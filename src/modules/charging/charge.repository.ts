@@ -654,6 +654,10 @@ export class InMemoryManualSettlementStore implements ManualSettlementStore {
     );
   }
 
+  async findById(tenantId: string, settlementId: string): Promise<StoredManualSettlement | undefined> {
+    return this.rows.find((row) => row.tenantId === tenantId && row.id === settlementId);
+  }
+
   reset(): void {
     this.rows.length = 0;
   }
@@ -695,5 +699,6 @@ export function createMemorySettlementUnitRunner(
       );
     },
     peekSettlement: (tenantId, actorUserId, clientActionId) => settlements.findByAction(tenantId, actorUserId, clientActionId),
+    findSettlementById: (tenantId, settlementId) => settlements.findById(tenantId, settlementId),
   };
 }

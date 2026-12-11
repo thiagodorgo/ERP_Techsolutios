@@ -1,0 +1,241 @@
+// B-LEG-M03-04b — T-10b: a porta HTTP lê o snapshot no PostgreSQL sob RLS,
+// exige os dois poderes de leitura e não revela atos de outra organização.
+import "dotenv/config";
+
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import type { Server } from "node:http";
+import test from "node:test";
+
+import express from "express";
+
+import { createChargeRouter } from "../src/modules/charging/charge.routes.js";
+import type { ChargeActorContext } from "../src/modules/charging/charge.types.js";
+
+const connectionString = process.env.DATABASE_URL;
+
+if (!connectionString) {
+  test("leitura do recibo sob PostgreSQL exige DATABASE_URL", {
+    skip: "Defina DATABASE_URL para executar a suíte -db.",
+  });
+} else {
+  process.env.CORE_SAAS_PERSISTENCE = "prisma";
+  process.env.LOG_LEVEL = "silent";
+
+  test("T-10b: a leitura é do tenant e exige impound:read + tela; cross-tenant é 404 indistinguível", async () => {
+    const h = await bootstrap(connectionString);
+    try {
+      const seeded = await seedCustody(h);
+      const accountId = await seedAccount(h, seeded.tenantId);
+      await h.charge.createManual(seeded.actor, seeded.processId, {
+        kind: "REMOVAL",
+        quantity: "1",
+        unit_amount: "150.00",
+      });
+      const settlement = await h.charge.settle(seeded.actor, seeded.processId, {
+        account_id: accountId,
+        payment_method: "cash",
+        amount: "150.00",
+        client_action_id: randomUUID(),
+        note: "Recebido no balcão",
+      });
+      assert.equal(settlement.kind, "settlement");
+      await h.charge.createManual(seeded.actor, seeded.processId, {
+        kind: "ADDITIONAL",
+        quantity: "1",
+        unit_amount: "40.00",
+      });
+
+      await withChargeRouter(h.charge, async (baseUrl) => {
+        const path = `/api/v1/impound-processes/${seeded.processId}/settlement-receipt/${settlement.receipt.settlementId}`;
+
+        const withoutImpoundRead = await request(baseUrl, path, headers(seeded, "screen:financial_receipt_detail"));
+        assert.equal(withoutImpoundRead.status, 403);
+        assert.equal(withoutImpoundRead.body.error?.reason, "permission_required");
+
+        const withoutReceiptScreen = await request(baseUrl, path, headers(seeded, "impound:read"));
+        assert.equal(withoutReceiptScreen.status, 403);
+        assert.equal(withoutReceiptScreen.body.error?.reason, "permission_required");
+
+        const crossTenant = await request(
+          baseUrl,
+          path,
+          {
+            "x-tenant-id": randomUUID(),
+            "x-user-id": randomUUID(),
+            "x-role": "manager",
+          },
+        );
+        assert.equal(crossTenant.status, 404);
+        assert.equal(crossTenant.body.error?.reason, "settlement_not_found");
+
+        const ok = await request(baseUrl, path, headers(seeded));
+        assert.equal(ok.status, 200);
+        const receipt = ok.body.data as Record<string, unknown>;
+        assert.equal(receipt.id, settlement.receipt.settlementId);
+        assert.equal(receipt.processId, seeded.processId);
+        assert.equal(receipt.originalAmount, "150.00");
+        assert.equal(receipt.paidAmount, "150.00");
+        assert.equal(receipt.settledTotal, "150.00");
+        assert.equal((receipt.lines as unknown[]).length, 1, "reimpressão não incorpora o reajuste posterior");
+        const serialized = JSON.stringify(ok.body);
+        assert.equal(serialized.includes(seeded.tenantId), false, "resposta não expõe tenant_id");
+        assert.equal(serialized.includes(seeded.userId), false, "resposta não expõe ator");
+      });
+    } finally {
+      await teardown(h);
+    }
+  });
+}
+
+type Harness = Awaited<ReturnType<typeof bootstrap>>;
+type Seed = {
+  tenantId: string;
+  processId: string;
+  userId: string;
+  actor: ChargeActorContext;
+};
+
+async function bootstrap(connection: string) {
+  const [{ createPrismaClient }, { withTenantRls }, chargeModule] = await Promise.all([
+    import("../src/database/pg-connection.js"),
+    import("../src/database/rls.js"),
+    import("../src/modules/charging/charge.service.js"),
+  ]);
+  const client = createPrismaClient(connection);
+  return {
+    client,
+    withTenantRls,
+    charge: await chargeModule.createDefaultChargeService(),
+    tenantIds: [] as string[],
+  };
+}
+
+async function seedCustody(h: Harness): Promise<Seed> {
+  const mark = `${Date.now()}-${randomUUID().slice(0, 8)}`;
+  const tenant = await h.client.tenant.create({
+    data: { name: `Recibo ${mark}`, slug: `recibo-${mark}` },
+  });
+  h.tenantIds.push(tenant.id);
+  const seeded = await h.withTenantRls(h.client, tenant.id, async (tx) => {
+    const [profile] = await tx.$queryRaw<Array<{ id: string }>>`
+      INSERT INTO jurisdiction_profiles (tenant_id, name, scope, daily_model, daily_cap)
+      VALUES (${tenant.id}::uuid, 'Perfil', 'PUBLIC_AGREEMENT', 'ROLLING_24H', 'SIX_MONTHS')
+      RETURNING id`;
+    assert.ok(profile);
+    const [process] = await tx.$queryRaw<Array<{ id: string }>>`
+      INSERT INTO impound_processes
+        (tenant_id, profile_id, origin_authority, vehicle_unidentified, unidentified_reason,
+         status, entered_at, frozen_at, custody_seq_head, custody_hash_head)
+      VALUES
+        (${tenant.id}::uuid, ${profile.id}::uuid, 'Autoridade', true, 'Aguardando vistoria',
+         'ACTIVE_CUSTODY', ${new Date(Date.now() - 3_600_000)}, NULL, 1, ${"a".repeat(64)})
+      RETURNING id`;
+    assert.ok(process);
+    const [user] = await tx.$queryRaw<Array<{ id: string }>>`
+      INSERT INTO users (tenant_id, name, email, status)
+      VALUES (${tenant.id}::uuid, 'Operador de teste', ${`fixture-${mark}@example.invalid`}, 'active')
+      RETURNING id`;
+    assert.ok(user);
+    await tx.$queryRaw`
+      INSERT INTO user_access_scopes (tenant_id, user_id, scope_type, created_by, updated_by)
+      VALUES (${tenant.id}::uuid, ${user.id}::uuid, 'ORGANIZATION', ${user.id}::uuid, ${user.id}::uuid)`;
+    return { processId: process.id, userId: user.id };
+  });
+  return {
+    tenantId: tenant.id,
+    processId: seeded.processId,
+    userId: seeded.userId,
+    actor: {
+      tenantId: tenant.id,
+      userId: seeded.userId,
+      roles: ["manager"],
+      permissions: ["charging:create", "charging:settle", "impound:read", "screen:financial_receipt_detail"],
+    },
+  };
+}
+
+async function seedAccount(h: Harness, tenantId: string): Promise<string> {
+  const account = await h.withTenantRls(h.client, tenantId, (tx) =>
+    tx.financialAccount.create({
+      data: {
+        tenant_id: tenantId,
+        name: `Caixa ${randomUUID().slice(0, 8)}`,
+        kind: "cash",
+        currency: "BRL",
+        opening_balance: 0,
+        status: "active",
+        is_active: true,
+      },
+    }),
+  );
+  return account.id;
+}
+
+function headers(seed: Seed, permissions?: string): Record<string, string> {
+  return {
+    "x-tenant-id": seed.tenantId,
+    "x-user-id": seed.userId,
+    "x-role": "manager",
+    ...(permissions ? { "x-permissions": permissions } : {}),
+  };
+}
+
+async function request(baseUrl: string, path: string, requestHeaders: Record<string, string>) {
+  const response = await fetch(`${baseUrl}${path}`, { headers: requestHeaders });
+  return {
+    status: response.status,
+    body: (await response.json()) as {
+      data?: unknown;
+      error?: { reason?: string };
+    },
+  };
+}
+
+async function withChargeRouter(
+  charge: Harness["charge"],
+  callback: (baseUrl: string) => Promise<void>,
+): Promise<void> {
+  const app = express();
+  app.use("/api/v1", createChargeRouter(async () => charge));
+  const server = app.listen(0);
+  await new Promise<void>((resolve) => server.once("listening", resolve));
+  try {
+    const address = server.address();
+    assert.ok(address && typeof address !== "string");
+    await callback(`http://127.0.0.1:${address.port}`);
+  } finally {
+    await closeServer(server);
+  }
+}
+
+async function closeServer(server: Server): Promise<void> {
+  await new Promise<void>((resolve, reject) => {
+    server.close((error) => (error ? reject(error) : resolve()));
+  });
+}
+
+async function teardown(h: Harness): Promise<void> {
+  try {
+    for (const tenantId of h.tenantIds) {
+      await h.client.$transaction(async (tx) => {
+        await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
+        await tx.$executeRawUnsafe("DELETE FROM impound_manual_settlement_lines WHERE tenant_id = $1::uuid", tenantId);
+        await tx.$executeRawUnsafe("DELETE FROM impound_manual_settlements WHERE tenant_id = $1::uuid", tenantId);
+        await tx.$executeRawUnsafe("DELETE FROM financial_entries WHERE tenant_id = $1::uuid", tenantId);
+        await tx.$executeRawUnsafe("DELETE FROM financial_titles WHERE tenant_id = $1::uuid", tenantId);
+        await tx.$executeRawUnsafe("DELETE FROM financial_accounts WHERE tenant_id = $1::uuid", tenantId);
+        await tx.$executeRawUnsafe("DELETE FROM process_charges WHERE tenant_id = $1::uuid", tenantId);
+        await tx.$executeRawUnsafe("DELETE FROM custody_events WHERE tenant_id = $1::uuid", tenantId);
+        await tx.$executeRawUnsafe("DELETE FROM impound_processes WHERE tenant_id = $1::uuid", tenantId);
+        await tx.$executeRawUnsafe("DELETE FROM jurisdiction_profiles WHERE tenant_id = $1::uuid", tenantId);
+        await tx.$executeRawUnsafe("DELETE FROM user_access_scopes WHERE tenant_id = $1::uuid", tenantId);
+        await tx.$executeRawUnsafe("DELETE FROM users WHERE tenant_id = $1::uuid", tenantId);
+        await tx.$executeRawUnsafe("DELETE FROM audit_logs WHERE tenant_id = $1::uuid", tenantId);
+      });
+      await h.client.tenant.deleteMany({ where: { id: tenantId } });
+    }
+  } finally {
+    await h.client.$disconnect();
+  }
+}

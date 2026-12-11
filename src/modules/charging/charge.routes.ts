@@ -109,6 +109,14 @@ export function createChargeRouter(resolveService: ChargeServiceResolver = creat
       sendResult(response, await controller.settle(request));
     }),
   );
+  router.get(
+    "/impound-processes/:processId/settlement-receipt/:id",
+    requirePermission("impound:read"),
+    requirePermission(M03_SCREEN_PERMISSIONS.financialReceipt),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.getSettlementReceipt(request));
+    }),
+  );
 
   return router;
 }
