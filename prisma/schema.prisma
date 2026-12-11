@@ -79,6 +79,7 @@ model Tenant {
   impound_late_entry_grants     ImpoundLateEntryGrant[]
   custody_events                CustodyEvent[]
   intake_inspections            IntakeInspection[]
+  intake_inspection_versions    IntakeInspectionVersion[] // B-LEG-M02-10b — histórico da vistoria de recepção (correção com motivo)
   impound_received_documents    ImpoundReceivedDocument[] // B-LEG-M01-08 — ofícios recebidos pelo processo (anular nunca apaga)
   impound_process_documents     ImpoundProcessDocument[] // B-LEG-M01-07 — atos versionados (termo de liberação/termo do arrematante)
   impound_presentations         ImpoundPresentation[] // B-LEG-M01-09 — obrigação após liberação para reparo
@@ -4796,6 +4797,7 @@ model ImpoundProcess {
   operational_profile    ProcessOperationalProfile?
   legal_restrictions     ProcessLegalRestriction[]
   intake_inspection      IntakeInspection?   // Ω5P PR-06 — 1 vistoria de recepção por processo (I3)
+  intake_inspection_versions IntakeInspectionVersion[] // B-LEG-M02-10b — versões da vistoria (original + correções)
   parked_spots           YardSpot[]          @relation("YardSpotCurrentProcess") // Ω5P PR-06 — FK dura da ocupação (I1)
   charges                ProcessCharge[]     // Ω5P PR-07 — ledger de encargos (diárias I4 + remoção/adicional/ajuste)
   charge_comments        ProcessChargeComment[]
@@ -5225,11 +5227,45 @@ model IntakeInspection {
   updated_at        DateTime       @default(now()) @updatedAt @db.Timestamptz(6)
   tenant            Tenant         @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   process           ImpoundProcess @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict)
+  versions          IntakeInspectionVersion[] // B-LEG-M02-10b — histórico das versões desta vistoria
 
   @@unique([tenant_id, id])
   @@unique([tenant_id, process_id])
   @@index([tenant_id, process_id])
   @@map("impound_intake_inspections")
+}
+
+// B-LEG-M02-10b — versões da vistoria de recepção (migração 20261211134500_add_intake_inspection_versions).
+// A vistoria concluída não se sobrescreve: a correção grava uma versão NOVA com motivo e autor, apontando a
+// anterior, e atualiza a projeção vigente (IntakeInspection) na MESMA transação, com o evento INSPECTION na
+// cadeia de custódia. A versão 1 é o laudo como foi concluído, gravada na primeira correção a partir da
+// projeção (sem backfill). `state` validado na APP (ORIGINAL | CORRECTION, sem enum-CHECK, como `kind`). O
+// `snapshot` traz o laudo completo e as fotos por ID de anexo; nunca storage key, caminho, bucket, base64 ou
+// bytes. CHECKs no SQL: versão >= 1; motivo 5–500 e autor obrigatórios para versão > 1; só a versão 1 sem
+// anterior. Só-inserção (trigger no SQL). RLS ENABLE+FORCE.
+model IntakeInspectionVersion {
+  id                  String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id           String   @db.Uuid
+  process_id          String   @db.Uuid
+  inspection_id       String   @db.Uuid
+  version             Int
+  state               String
+  snapshot            Json
+  reason              String?
+  author_id           String?  @db.Uuid // quem corrigiu (sem FK nativa, como completed_by)
+  previous_version_id String?  @db.Uuid
+  created_at          DateTime @default(now()) @db.Timestamptz(6)
+
+  tenant     Tenant                    @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  process    ImpoundProcess            @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict)
+  inspection IntakeInspection          @relation(fields: [tenant_id, inspection_id], references: [tenant_id, id], onDelete: Restrict)
+  previous   IntakeInspectionVersion?  @relation("IntakeInspectionVersionChain", fields: [tenant_id, previous_version_id], references: [tenant_id, id], onDelete: Restrict, map: "impound_intake_inspection_versions_previous_fkey")
+  next       IntakeInspectionVersion[] @relation("IntakeInspectionVersionChain")
+
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, process_id, version], map: "impound_intake_inspection_versions_tenant_process_version_key")
+  @@index([tenant_id, inspection_id])
+  @@map("impound_intake_inspection_versions")
 }
 
 // Ω5P PR-07 — LEDGER de encargos do processo de custódia (base de cálculo da guia + da quitação PR-10). É a

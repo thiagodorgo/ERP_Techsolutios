@@ -45,6 +45,8 @@ export type MonthSeriesChartProps = {
   readonly ariaLabel: string;
   /** Moeda do eixo (o texto de escala é formatado aqui dentro). */
   readonly currency?: string;
+  /** Mantém a escala monetária histórica ou usa marcas inteiras para contagens. */
+  readonly scale?: "money" | "count";
 };
 
 type Geometry = { readonly w: number; readonly h: number; readonly x0: number; readonly x1: number; readonly y0: number; readonly y1: number };
@@ -56,7 +58,8 @@ const COLOR_A = "#2563eb";
 const COLOR_B = "#ef4444";
 
 /** Escala curta da referência (`Rk`, a mesma do `ScatterPlot`): abaixo de 10 com centavos; de 1.000 em diante, "mil". */
-function scaleText(value: number, currency: string): string {
+function scaleText(value: number, currency: string, scale: "money" | "count"): string {
+  if (scale === "count") return Math.round(value).toLocaleString("pt-BR", { maximumFractionDigits: 0 });
   const symbol = currency === "BRL" ? "R$" : currency;
   const sign = value < 0 ? "−" : "";
   const abs = Math.abs(value);
@@ -72,18 +75,19 @@ function onKey(event: KeyboardEvent<SVGGElement>, select: () => void) {
   }
 }
 
-export function MonthSeriesChart({ mode, points, pressedKey = null, onSelect, ariaLabel, currency = "BRL" }: MonthSeriesChartProps) {
+export function MonthSeriesChart({ mode, points, pressedKey = null, onSelect, ariaLabel, currency = "BRL", scale = "money" }: MonthSeriesChartProps) {
   if (mode === "margin") return <MarginColumns points={points} pressedKey={pressedKey} onSelect={onSelect} ariaLabel={ariaLabel} />;
   if (mode === "trend") return <TrendLines points={points} ariaLabel={ariaLabel} />;
   const { w: W, h: H, x0: X0, x1: X1, y0: Y0, y1: Y1 } = GEOMETRY[mode];
   const values = points.flatMap((point) => (point.state === "ok" ? [point.a, point.b].filter((value): value is number => value !== null && Number.isFinite(value)) : []));
-  const peak = Math.max(1000, ...values.map((value) => Math.abs(value)));
-  const top = peak * 1.1;
+  const floor = scale === "count" ? 1 : 1000;
+  const peak = Math.max(floor, ...values.map((value) => Math.abs(value)));
+  const top = scale === "count" ? Math.max(4, Math.ceil(peak / 4) * 4) : peak * 1.1;
   const n = Math.max(1, points.length);
   const cw = (X1 - X0) / n;
   const y = (value: number) => Y0 - (Math.max(0, value) / top) * (Y0 - Y1);
   const cx = (index: number) => X0 + (index + 0.5) * cw;
-  const ticks = [0, 1, 2, 3, 4].map((k) => (peak * k) / 4);
+  const ticks = [0, 1, 2, 3, 4].map((k) => ((scale === "count" ? top : peak) * k) / 4);
 
   const path = (pick: (point: MonthSeriesPoint) => number | null) => {
     let d = "";
@@ -96,12 +100,12 @@ export function MonthSeriesChart({ mode, points, pressedKey = null, onSelect, ar
   };
 
   return (
-    <svg className={`ui-month-series ui-month-series--${mode}`} viewBox={`0 0 ${W} ${H}`} role="group" aria-label={ariaLabel}>
+    <svg className={`ui-month-series ui-month-series--${mode}`} viewBox={`0 0 ${W} ${H}`} role="group" aria-label={ariaLabel} data-scale={scale}>
       {ticks.map((tick) => (
         <g key={tick}>
           <line x1={X0} x2={X1} y1={y(tick)} y2={y(tick)} className="ui-month-series__grid" />
           <text x={X0 - 6} y={y(tick) + 3} className="ui-month-series__scale" textAnchor="end" data-escala="">
-            {scaleText(tick, currency)}
+            {scaleText(tick, currency, scale)}
           </text>
         </g>
       ))}

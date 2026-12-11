@@ -1,13 +1,73 @@
+import { useState } from "react";
+
+import { ApiError } from "../../../../services/api/client";
 import { PainelPatiosView } from "../components/PainelPatiosView";
 import { usePatiosDashboardSummary } from "../usePatiosDashboardSummary";
+import { currentMonthPeriod, exportPatiosStatistics, toggleIndicatorFilter, usePatiosStatistics, validateStatisticsPeriod } from "../usePatiosStatistics";
+import type { PatiosStatisticsPeriod, StatisticIndicatorKey, StatisticsExportFormat } from "../usePatiosStatistics";
 
 // Ω5P PR-20 — painel gerencial dos Pátios (/patios/painel). SÓ leitura/agregação sobre GET
 // /patios/dashboard/summary (impound:read, reusada). Page = fiação do hook; a apresentação (5 estados
 // obrigatórios §7, KPIs, tabelas) vive em PainelPatiosView (props-driven, mesmo padrão de GuiaDebitos —
 // testável por props sem depender de efeitos assíncronos). White-label: "autoridade solicitante / pátio",
 // nunca "polícia"/"tenant".
+// B-LEG-M13-06 (06b) — a page também fia as estatísticas por período: o painel de hoje segue no hook de sempre e o
+// período entra pelo hook novo (`usePatiosStatistics`), que busca a mesma rota com `startDate`/`endDate`. O estado do
+// filtro mora aqui para a view seguir testável por props.
 export function PainelPatiosPage() {
   const { summary, loading, error, denied, stale, updatedAt, reload } = usePatiosDashboardSummary();
+
+  // `draft` é o que está nos campos; `period` é o período aplicado (só muda no "Atualizar", depois de conferido).
+  const [draft, setDraft] = useState<PatiosStatisticsPeriod>(() => currentMonthPeriod());
+  const [period, setPeriod] = useState<PatiosStatisticsPeriod>(() => currentMonthPeriod());
+  const [periodError, setPeriodError] = useState<string | null>(null);
+  const [activeIndicator, setActiveIndicator] = useState<StatisticIndicatorKey | null>(null);
+  const [expandedProcessId, setExpandedProcessId] = useState<string | null>(null);
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
+
+  const stats = usePatiosStatistics(period, activeIndicator);
+
+  function applyPeriod() {
+    const problem = validateStatisticsPeriod(draft);
+    setPeriodError(problem);
+    if (problem) return;
+    // a linha aberta pode não existir no período novo
+    setExpandedProcessId(null);
+    if (draft.startDate === period.startDate && draft.endDate === period.endDate) {
+      void stats.reload();
+      return;
+    }
+    setPeriod(draft);
+  }
+
+  function selectIndicator(key: StatisticIndicatorKey) {
+    setExpandedProcessId(null);
+    setActiveIndicator(toggleIndicatorFilter(activeIndicator, key));
+  }
+
+  async function exportList(format: StatisticsExportFormat) {
+    setExporting(true);
+    setExportError(null);
+    try {
+      const { blob, fileName } = await exportPatiosStatistics(stats.context, period, activeIndicator, format);
+      if (typeof document === "undefined" || typeof URL === "undefined" || typeof URL.createObjectURL !== "function") return;
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = fileName ?? `estatisticas-patios.${format}`;
+      anchor.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setExportError(
+        err instanceof ApiError && (err.status === 401 || err.status === 403)
+          ? "Acesso não permitido: seu perfil não pode exportar as estatísticas."
+          : "Tente de novo em instantes. Nenhum arquivo foi gerado.",
+      );
+    } finally {
+      setExporting(false);
+    }
+  }
 
   return (
     <PainelPatiosView
@@ -18,6 +78,24 @@ export function PainelPatiosPage() {
       stale={stale}
       updatedAt={updatedAt}
       onReload={() => void reload()}
+      period={draft}
+      periodError={periodError}
+      onPeriodChange={(next) => {
+        setDraft(next);
+        setPeriodError(null);
+      }}
+      onPeriodSubmit={applyPeriod}
+      statistics={stats.statistics}
+      statisticsLoading={stats.loading}
+      statisticsError={stats.denied ? "Acesso não permitido: seu perfil não pode ver as estatísticas do período." : stats.error}
+      onStatisticsReload={() => void stats.reload()}
+      activeIndicator={activeIndicator}
+      onIndicatorSelect={selectIndicator}
+      expandedProcessId={expandedProcessId}
+      onRowSelect={(id) => setExpandedProcessId(expandedProcessId === id ? null : id)}
+      onExport={stats.canExport ? (format) => void exportList(format) : undefined}
+      exporting={exporting}
+      exportError={exportError}
     />
   );
 }

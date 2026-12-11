@@ -18783,6 +18783,7 @@ Origem de todas: o diário do orquestrador fora do repositório (`REGISTRO-PENDE
 
 - **status:** ABERTA · **gravidade:** MÉDIA · **dono:** `B-LEG-M10-05` · **bloqueia:** não a 01a (é da fatia 01c).
 - **fato:** o registro de ações do menu ⋮ (01c) importa a constante de estado do serviço; onde o serviço não exporta constante, a entrada fica `"any"` e o estado é garantido pelo 409 do servidor, sem inventar regra.
+- **medida 01c (PR da fatia 01c):** a ação de escrita "Emitir notificação" (`impound.issue-notification`) ficou `states: "any"` porque o serviço não exporta constante de estados de PROCESSO — `src/modules/impound/impound.notifications.service.ts` exporta só a máquina da NOTIFICAÇÃO (DUE→ISSUED/WAIVED/FAILED, congelamento JUDICIAL_HOLD no sweep). O estado continua garantido pelo servidor (regra do serviço); nenhuma regra foi inventada no registro.
 - **critério de encerramento:** o serviço exporta a constante de estado e a entrada do registro passa a apontar para ela por referência (identidade, não cópia).
 
 ## P-M10-01-APP-CONTEXTO-PLATAFORMA (2026-12-05) — ator com contexto de plataforma no app do guincho — MÉDIA
@@ -18998,3 +18999,126 @@ Origem de todas: o diário do orquestrador fora do repositório (`REGISTRO-PENDE
 - **conserto (raiz, não paliativo):** UMA condição no corpo de `getUserForTenant`, na forma já usada por `updateUser` — `if (!user || user.tenantId !== tenantId) throw notFound("user_not_found", ...)` — de modo que id sem cadastro e usuário de outra organização produzem o MESMO erro (404 `NOT_FOUND` `user_not_found`, mesma forma de mensagem), nos DOIS modos. `accessDeniedAcrossTenants` permanece intacta para os demais call-sites (guarda ator × tenant). Contrato documentado acima de `getUserForTenant` em `core-saas-service.interface.ts`; o comentário do `B-LEG-M09-02` em `users.routes.ts` foi atualizado — o colapso local continua de pé como DEFESA EM PROFUNDIDADE, não como correção de um 403 que a primitiva não emite mais. Nenhuma lógica de rota mudou; `src/modules/attachments/**` intocado (o comentário do resolvedor passou a ser verdadeiro sozinho). Quem lê/escreve assinatura e carteira segue o mesmo (`release:process` / `users.manage`); o 403 de permissão insuficiente continua 403 — o oráculo fechado é o de EXISTÊNCIA do alvo, não o de permissão do ator.
 - **prova:** PR #795 · merge commit `(backfill pós-merge)` · head aprovado `(backfill pós-merge)` · testes que exercitam a cadeia REAL (sem dublê): `tests/b-grave-m02-404-entre-orgs.test.ts` (T-01 primitiva, T-02 descriptor real `user_term_identity`, T-03 `AttachmentService` real, T-04 caminho positivo), `tests/b-grave-m02-404-entre-orgs-db.test.ts` (T-08 paridade do descriptor real no modo Prisma) e `tests/core-saas.test.ts` (T-05 `GET /users/:id` e T-06 `permission-grants` com asserção cross-tenant atualizada para 404 + reason; T-07 comparando a resposta HTTP INTEIRA de alvo alheio × id sem cadastro). Mutações M1 (ramo 403 reintroduzido), M2 (comparação de `tenantId` invertida) e M3 (verificação de organização removida) morrem nos testes nomeados no plano.
 - **critério de encerramento:** ATENDIDO — resposta uniforme 404 nos dois modos, presa por teste que exercita a cadeia real (a lacuna que deixou o defeito passar), com `npm run check`/`lint` verdes, censos e guardas verdes sem edição e CI `backend` + `backend-postgres` com TAP lido. **Nenhuma pendência nova nasce deste bloco:** o conserto-raiz cobre todas as rotas alcançadas pela primitiva; `getTenantForActor` fica como está, consistente entre os dois modos.
+
+## Atualização 2026-12-11 — B-REG-1112: as pendências do dia 11/12
+
+Registro diário `B-REG-1112` (redator `reg-1112-cl`, Claude Opus 5.5, nível menor, declarado). Fonte: a lista de pendências do dia que o orquestrador mantém fora do repositório (cada uma com dono), mais as que as decisões de 11/12 abriram. Três fecham neste mesmo PR: `P-GOV-827-CITACAO-TRUNCADA`, `P-M0210B-TEXTO-PERMISSAO` e `P-REG-VOTOS-824`.
+
+## P-USERS-A4 (2026-12-11) — achado A4 da revisão do #819, não grave, ficou como pendência permitida
+
+- **status:** ABERTA · **gravidade:** BAIXA (não grave, pela triagem da revisão) · **dono:** bloco `B-USERS-ACESSO-POR-MODULO` (próxima fatia) · **bloqueia:** não.
+- **origem:** revisão do PR #819 (`B-USERS-ACESSO-POR-MODULO`, merge `1007aa26a`); o conserto do #819 (diário `dev-fix819-px-1256`, fora do repositório) deixou o A4 como pendência permitida.
+- **critério de encerramento:** o bloco dono trata o A4 ou registra por que ele não se aplica.
+
+## P-USERS-VALID-MODULE-KEYS (2026-12-11) — a lista de módulos válidos repete à mão os 12 módulos do menu
+
+- **status:** ABERTA · **gravidade:** BAIXA · **dono:** `B-USERS-ACESSO-POR-MODULO` · **bloqueia:** não.
+- **fato:** `VALID_MODULE_KEYS` (`frontend/src/modules/auth/auth.adapter.ts:609`) repete à mão os 12 módulos de `MODULE_NAV` (`frontend/src/layouts/appSidebarNav.ts:201`). Um módulo novo posto só numa das listas some do menu; não abre acesso (falha fechada).
+- **critério de encerramento:** uma lista derivada da outra, com teste que falha se divergirem.
+
+## P-USERS-PR819-CONTAGEM (2026-12-11) — o corpo do #819 diz 11 testes; no merge são 14
+
+- **status:** ABERTA · **gravidade:** BAIXA (só registro) · **dono:** o orquestrador (nota no registro) · **bloqueia:** não.
+- **fato:** o corpo do PR #819 cita 11 testes; o conteúdo mergeado (`1007aa26a`) tem 14.
+- **critério de encerramento:** a contagem certa anotada no registro do bloco (este registro anota: 14).
+
+## P-M0818-T-D16 (2026-12-11) — T-D16 intermitente no teste de despacho de notificações
+
+- **status:** ABERTA · **gravidade:** MÉDIA (teste instável) · **escopo:** `pre-existente` ao #818 · **dono:** `B-LEG-M08-05` · **bloqueia:** não; pela `D-DONO-0312-TESTE-INSTAVEL-MORRE`, rerun não fecha o assunto.
+- **fato:** T-D16 em `tests/b-leg-m08-05-notification-dispatch-db.test.ts:787-800` (corrida do observador) falhou no CI da `main` em `1e7d1257b` (merge do #818) e passou em `1007aa26a`.
+- **critério de encerramento:** a causa medida e o conserto determinístico (sem `sleep`, timeout maior, retry ou skip), com vermelho-controle.
+
+## P-M1306-FAIXA-SEM-CARTAO (2026-12-11) — painel de pátios: a faixa de indicadores aparece sem cartão
+
+- **status:** ABERTA · **gravidade:** BAIXA (visual) · **escopo:** `pre-existente` (anterior à fatia 06b) · **dono:** o próximo bloco que mexer no painel de pátios · **bloqueia:** não.
+- **fato:** a faixa Ocupação / Processos ativos / … do painel de pátios aparece sem o cartão em volta.
+- **critério de encerramento:** a faixa no cartão do padrão, conferida contra a referência aprovada.
+
+## P-M0902-PORTAL-420PX (2026-12-11) — portal da autoridade: colunas cortam a 420 px
+
+- **status:** ABERTA · **gravidade:** BAIXA · **dono:** `B-LEG-M09-02` · **bloqueia:** não.
+- **fato:** no portal da autoridade (#821, merge `f5392764e`), as colunas Veículo e Pátio cortam a 420 px de largura; o detalhe mostra tudo.
+- **critério de encerramento:** as colunas legíveis a 420 px (ou recolhidas no detalhe), com captura.
+
+## P-M0902-PORTAL-APARENCIA-UNICA (2026-12-11) — o portal externo saiu com uma aparência só
+
+- **status:** ABERTA · **gravidade:** MÉDIA (regra do dono não cumprida) · **dono:** `B-LEG-M09-02` + `P-APARENCIA-POR-USUARIO` · **bloqueia:** não.
+- **fato:** o portal da autoridade (#821) saiu com uma aparência, contra `D-TELAS-SAEM-COM-TRES` (plano §3.3; regra de 20/11).
+- **critério de encerramento:** as 3 aparências aprovadas no portal, ou decisão do dono que isente o portal externo.
+
+## P-M0902-PORTAL-ALLOWLIST-ENDPOINTS (2026-12-11) — cliente do portal com regex genérica em vez da lista dos 7 endpoints
+
+- **status:** ABERTA · **gravidade:** BAIXA (achado BAIXO do revisor `rev-pr821-qt4-1260`) · **dono:** `B-LEG-M09-02` · **bloqueia:** não.
+- **fato:** o cliente do portal da autoridade aceita caminhos por uma regex genérica; o desenho pede a allowlist dos 7 endpoints.
+- **critério de encerramento:** a allowlist fechada dos 7 endpoints, com teste que recusa um caminho fora dela.
+
+## P-GOV-827-CITACAO-TRUNCADA (2026-12-11) — §C7 item 18 com a citação do dono incompleta
+
+- **status:** FECHADA (2026-12-11, neste PR, `B-REG-1112`) · **gravidade:** BAIXA (achado A3 da revisão `rev-pr827-qtd-1274`) · **dono:** PR de registro do dia · **bloqueia:** não.
+- **fato:** o #827 escreveu no §C7 item 18 do `CLAUDE.md` e do `AGENTS.md` a forma curta *"documente isso e difunda"*; o dono disse *"Documente isso e difunda, noticie para todo mundo."*
+- **conserto:** a citação completa nos dois contratos, idêntica; o diff dos itens 17 e 18 entre `CLAUDE.md` e `AGENTS.md` é vazio. A citação completa também entra em `decisoes.md` (atualização `B-REG-1112`).
+
+## P-M1001C-MUTACOES-VACUAS (2026-12-11) — mutações M-C3 e M-C5 do plano não mordem sobre os dados de hoje
+
+- **status:** ABERTA · **gravidade:** BAIXA (achado A1 da revisão `rev-pr832-qt4-1289`) · **dono:** `B-LEG-M10-01` · **bloqueia:** não.
+- **fato:** com todas as ações do menu do veículo em `states: "any"`, as mutações M-C3 e M-C5 do plano do #832 (`B-LEG-M10-01c`, merge `e984cadf9`) não têm o que matar.
+- **critério de encerramento:** refazer M-C3 e M-C5 quando houver ação com estado restrito, com o vermelho registrado.
+
+## P-M1001C-14-ESTADOS (2026-12-11) — plano e comentário dizem 14 estados; a lista tem 15
+
+- **status:** ABERTA · **gravidade:** BAIXA (achado A2 da mesma revisão) · **dono:** `B-LEG-M10-01` · **bloqueia:** não.
+- **fato:** o plano e o comentário de `src/modules/impound/impound.types.ts:12` dizem "14 estados"; `IMPOUND_STATUSES` tem 15.
+- **critério de encerramento:** texto e comentário com o número certo (ou derivado da lista).
+
+## P-M1001C-PORTAL-PERMISSION-NULL (2026-12-11) — canal portal com 4 ações de `permission: null`
+
+- **status:** ABERTA · **gravidade:** BAIXA (achado A3 da mesma revisão; registro de decisão de desenho) · **dono:** `B-LEG-M10-01` + `B-LEG-M09-02` · **bloqueia:** não.
+- **fato:** o canal portal oferece 4 ações com `permission: null`; o servidor guarda por Bearer do portal (desenho §4.2). Falta a decisão registrada.
+- **critério de encerramento:** a decisão de desenho escrita em `decisoes.md` (ou a permissão nomeada nas 4 ações).
+
+## P-FIN-TITULOS-TOTAL-NUMBER (2026-12-11) — o total da lista de títulos convertido com `Number()`
+
+- **status:** ABERTA · **gravidade:** MÉDIA (dinheiro, perda de precisão acima de 2^53) · **escopo:** `pre-existente` (achado da crítica `crit-volta823-cl`, fora do diff do #823) · **dono:** o próximo bloco do financeiro que tocar a lista de títulos · **bloqueia:** não.
+- **fato:** `src/modules/financial-titles/financial-title-prisma.repository.ts:148-150` converte o total da lista com `Number()`, com a mesma perda acima de 2^53 que o #823 corrige no seu próprio caminho (PX-823-01).
+- **critério de encerramento:** o total em decimal/inteiro de centavos sem `Number()`, com teste acima de 2^53.
+
+## P-M0210B-TEXTO-PERMISSAO (2026-12-11) — o contrato da correção da vistoria dizia "só gestão e admins"
+
+- **status:** FECHADA (2026-12-11, neste PR, `B-REG-1112`, pela `D-DONO-1112-CORRIGE-VISTORIA-IGUAL-AO-VELHO`) · **gravidade:** BAIXA (texto; ressalva R-1 do porteiro do #824) · **escopo:** `pre-existente` (os perfis do legado têm `impound:inspect` desde o #683, `B-LEG-M11-03`, 02/12) · **dono:** PR de registro do dia · **bloqueia:** não.
+- **fato:** o contrato `impound_intake_inspection_correction@2026-12-11.b-leg-m02-10b` e o corpo do #824 diziam que só gestão e admins corrigem a vistoria de recepção concluída; os perfis do legado Operador de pátio, Liberação, Supervisor de pátio e os gestores de unidade já têm `impound:inspect` (`src/modules/core-saas/permissions/legacy-access.catalog.ts:210-221`).
+- **resposta do dono:** *"igual ao velho"* — no sistema velho quem fazia a vistoria a corrigia. O código do #824 já é assim.
+- **conserto:** só o texto de `API_CONTRACTS.md` (§3.6.4): corrige quem tem `impound:inspect`, os perfis que vistoriam; a versão nova, o motivo e o autor continuam. O corpo do #824, já mergeado, fica como histórico.
+
+## P-MAIN-SUITE-MEMORIA (2026-12-11) — a suíte em memória (job `backend`) da `main` não concluiu desde o #824
+
+- **status:** ABERTA · **gravidade:** BAIXA (conferência pendente; ressalva R-2 do porteiro do #824) · **dono:** o orquestrador · **bloqueia:** não.
+- **fato:** os 3 runs do job `backend` na `main` depois do #824 foram cancelados por merges seguidos. O conteúdo do squash é igual ao head aprovado, que teve o `backend` verde (`# fail 0`).
+- **critério de encerramento:** `# fail 0` lido no `backend` do próximo run da `main` que concluir.
+
+## P-REG-VOTOS-824 (2026-12-11) — a pré-revisão e os 2 votos do #824 no registro
+
+- **status:** FECHADA (2026-12-11, neste PR, `B-REG-1112`) · **gravidade:** BAIXA (registro; ressalva R-3 do porteiro do #824) · **dono:** PR de registro do dia · **bloqueia:** não.
+- **conserto:** o resumo da junta do #824 (quem votou, modelo, objeto, veredito e o que mediu) está em `agent-orchestration/docs/status-geral.md`, seção de 2026-12-11. **Leitura do redator, declarada (§A6):** os arquivos completos (pré-revisão, 2 votos, parecer do porteiro e as sondas) ficam no registro do orquestrador, fora do repositório, porque trazem caminhos da máquina, que o repositório público não aceita.
+
+## P-PRINCIPAL-COPIA-TESTE-10B (2026-12-11) — cópia solta de um teste no diretório principal
+
+- **status:** ABERTA · **gravidade:** BAIXA (terreno local, fora do repositório) · **dono:** o dono ou o limpador autorizado (o orquestrador não mexe no diretório principal) · **bloqueia:** não.
+- **fato:** no diretório principal há `?? tests/b-leg-m02-10b-intake-version.test.ts`, cópia de um braço anterior; a `main` agora tem esse arquivo com outro conteúdo, então um checkout da `main` no principal será recusado (ressalva R-4 do porteiro do #824).
+- **critério de encerramento:** a cópia removida por caminho literal, nunca por curinga.
+
+## P-VISTORIA-CORRECOES-POR-SEMANA (2026-12-11) — a contagem de correções de vistoria por semana não existe no servidor
+
+- **status:** ABERTA · **gravidade:** BAIXA · **dono:** `B-LEG-M02-10` (fatia 10d, tela web) ou uma fatia de servidor antes dela · **bloqueia:** só o painel "Correções no pátio" da opção C.
+- **origem:** `D-CLAUDE-APROVA-MAQUETES-LOTE2-1112` — na maquete aprovada `vistoria-correcao-3opcoes.reference.html`, o painel da C traz o selo "Exemplo".
+- **critério de encerramento:** a contagem servida pelo servidor; na tela de produção o painel só entra com o dado real.
+
+## P-M01-01-BC-1 (2026-12-11) — lacunas de servidor da maquete de Outros destinos e Ordens judiciais
+
+- **status:** FECHADA como pergunta (2026-12-11, `D-DONO-1112-M0101-BC1-RECOMENDACAO`); o trabalho segue na fatia 01b2 · **dono:** `B-LEG-M01-01` (fatia de servidor 01b2) · **bloqueia:** a 01c (tela), até a 01b2 mergear.
+- **resposta do dono:** *"siga a recomendação, priorize nao deixar nada para traz, resolver tudo logo"*. Os filtros, o vínculo de origem, a flag de termo emitido e os agregados dos painéis B e C entram numa fatia de servidor própria, a 01b2; nada fica como "sem dado".
+
+## P-DOC-PADRAO-TELAS-P2-UMA-APARENCIA (2026-12-11) — `docs/padrao-de-telas.md` (P2) diz que a tela sai com uma aparência
+
+- **status:** ABERTA · **gravidade:** BAIXA (documento em conflito com o contrato canônico) · **dono:** o próximo PR de governança ou de registro · **bloqueia:** não; vale o `CLAUDE.md`.
+- **fato:** `docs/padrao-de-telas.md:28` diz "Toda tela sai com UMA aparência aprovada (P2)"; `D-TELAS-SAEM-COM-TRES` e o `CLAUDE.md` (§4 item 7) dizem três. Conflito registrado em `D-CLAUDE-APROVA-MAQUETES-M0104B-M0203C` (§A2).
+- **critério de encerramento:** o documento alinhado ao contrato, ou decisão do dono que mude o contrato.
