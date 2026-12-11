@@ -9405,13 +9405,9 @@ button.financeiro-bc__group-head:focus-visible { outline: 2px solid #2563eb; out
 .nt-legenda { display: flex; align-items: center; gap: 6px; padding: 8px 18px; color: var(--text-muted); font-size: 11px; border-top: 1px solid var(--border-subtle); }
 .nt-legenda svg { color: var(--color-status-danger); }
 .nt-alerta { display: inline-flex; color: var(--color-status-danger); cursor: help; }
-.nt-ret { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.nt-ret { display: inline-flex; align-items: center; gap: 6px; min-width: 0; white-space: nowrap; line-height: 1.2; }
 .nt-ret small { color: var(--text-muted); font-variant-numeric: tabular-nums; }
-.nt-res { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 99px; font-size: 10.5px; font-weight: 700; white-space: nowrap; }
-.nt-res--aguardando { background: var(--color-neutral-50); color: var(--color-status-info); }
-.nt-res--entregue { background: var(--ps-ok-fundo); color: var(--ps-ok); }
-.nt-res--devolvida { background: var(--ps-aviso-fundo); color: var(--ps-aviso); }
-.nt-res--anulado { background: var(--color-neutral-50); color: var(--text-muted); text-decoration: line-through; }
+.nt-res { display: inline-flex; line-height: 1; }
 .nt-dias { font-variant-numeric: tabular-nums; font-size: 12px; }
 .nt-dias--ok { color: var(--text-secondary); }
 .nt-dias--attention { color: var(--color-status-warning); }
@@ -9434,7 +9430,10 @@ button.financeiro-bc__group-head:focus-visible { outline: 2px solid #2563eb; out
 .nt-env__t small { color: var(--text-muted); font-weight: 600; }
 .nt-env__tab { width: 100%; border-collapse: collapse; font-size: 12px; table-layout: fixed; }
 .nt-env__tab th { padding: 6px 10px; text-align: left; color: var(--text-muted); font-size: 10.5px; font-weight: 800; border-bottom: 1px solid var(--border-subtle); }
-.nt-env__tab th:first-child { width: 40px; }
+.nt-env__c-n { width: 40px; }
+.nt-env__c-ar { width: 132px; }
+.nt-env__c-data { width: 96px; }
+.nt-env__c-res { width: 150px; }
 .nt-env__tab td { padding: 7px 10px; border-bottom: 1px solid var(--border-subtle); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .nt-env__tab tr:last-child td { border-bottom: 0; }
 .nt-linha-tempo { display: grid; gap: 0; border-left: 2px solid var(--border-subtle); margin-left: 6px; padding-left: 14px; }
@@ -9477,8 +9476,10 @@ button.financeiro-bc__group-head:focus-visible { outline: 2px solid #2563eb; out
 .nt-end-atual dt { color: var(--text-muted); font-weight: 700; }
 .nt-end-atual dd { margin: 0; color: var(--text-primary); }
 .nt-carta { display: grid; gap: 12px; }
+/* o modal grande (1180px) passa por baixo do menu lateral; a carta (A4, ~800px) cabe em 900px, centrada fora do menu */
+.ui-modal--lg:has(> .ui-modal__body > .nt-carta) { width: min(900px, 96vw); }
 .nt-carta__barra { display: flex; align-items: flex-end; gap: 14px; flex-wrap: wrap; }
-.nt-carta__folha { overflow: auto; max-height: 62vh; padding: 12px; border: 1px solid var(--border-subtle); border-radius: var(--radius-8); background: var(--color-neutral-50); }
+.nt-carta__folha { overflow: auto; max-height: 50vh; padding: 12px; border: 1px solid var(--border-subtle); border-radius: var(--radius-8); background: var(--color-neutral-50); }
 /* B — painel analítico */
 .nt-analitico { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 14px; }
 .nt-an-card { display: grid; gap: 10px; align-content: start; padding: 14px 16px; border: 1px solid var(--border-subtle); border-radius: 12px; background: var(--surface-panel); }

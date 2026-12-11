@@ -64,6 +64,22 @@ function failure(error: unknown, fallback: string): string {
   return fallback;
 }
 
+// Selos de resultado com o StatusPill da biblioteca; cores só por token.
+type ResultTone = "aguardando" | "entregue" | "devolvida" | "anulado";
+const RESULT_TONE: Record<ResultTone, { readonly bg: string; readonly fg: string }> = {
+  aguardando: { bg: "var(--color-neutral-50)", fg: "var(--color-status-info)" },
+  entregue: { bg: "var(--ps-ok-fundo)", fg: "var(--ps-ok)" },
+  devolvida: { bg: "var(--ps-aviso-fundo)", fg: "var(--ps-aviso)" },
+  anulado: { bg: "var(--color-neutral-50)", fg: "var(--text-muted)" },
+};
+function ResultPill({ tone, label, title }: { readonly tone: ResultTone; readonly label: string; readonly title?: string }) {
+  return (
+    <span className="nt-res" title={title}>
+      <StatusPill sm label={label} bg={RESULT_TONE[tone].bg} fg={RESULT_TONE[tone].fg} />
+    </span>
+  );
+}
+
 // ── células da lista (T1 e T2) ──────────────────────────────────────────────────────────────────────────────
 /** "Aguardando · N dias" (âmbar a partir de 15, vermelho acima de 20) ou o resultado do último retorno. */
 export function DeliveryCell({ delivery, issued, channel, now }: { readonly delivery: DeliverySummary; readonly issued: boolean; readonly channel: NotificationChannel | null; readonly now?: Date }) {
@@ -77,14 +93,14 @@ export function DeliveryCell({ delivery, issued, channel, now }: { readonly deli
     const days = daysSince(delivery.lastSentAt, now);
     return (
       <span className="nt-ret">
-        <span className="nt-res nt-res--aguardando">Aguardando</span>
+        <ResultPill tone="aguardando" label="Aguardando" />
         <strong className={`nt-dias nt-dias--${waitingTone(days)}`}>{days === null ? "—" : `${days} ${days === 1 ? "dia" : "dias"}`}</strong>
       </span>
     );
   }
   return (
     <span className="nt-ret">
-      <span className={delivery.returnedUndelivered ? "nt-res nt-res--devolvida" : "nt-res nt-res--entregue"}>{delivery.lastResultLabel ?? "—"}</span>
+      <ResultPill tone={delivery.returnedUndelivered ? "devolvida" : "entregue"} label={delivery.lastResultLabel ?? "—"} />
       <small>{formatInstantDate(delivery.lastReturnedAt)}</small>
     </span>
   );
@@ -111,17 +127,17 @@ export function DeliveryAlert({ delivery, now }: { readonly delivery: DeliverySu
 
 // ── histórico ───────────────────────────────────────────────────────────────────────────────────────────────
 function resultCell(dispatch: NotificationDispatch, now?: Date): ReactNode {
-  if (dispatch.voidedAt) return <span className="nt-res nt-res--anulado" title={dispatch.voidReason ?? undefined}>Anulado</span>;
+  if (dispatch.voidedAt) return <ResultPill tone="anulado" label="Anulado" title={dispatch.voidReason ?? undefined} />;
   if (!dispatch.returnedAt) {
     const days = daysSince(dispatch.sentAt, now);
     return (
       <span className="nt-ret">
-        <span className="nt-res nt-res--aguardando">Aguardando</span>
+        <ResultPill tone="aguardando" label="Aguardando" />
         <strong className={`nt-dias nt-dias--${waitingTone(days)}`}>{days === null ? "—" : `${days} ${days === 1 ? "dia" : "dias"}`}</strong>
       </span>
     );
   }
-  return <span className={dispatch.result === "DELIVERED" ? "nt-res nt-res--entregue" : "nt-res nt-res--devolvida"} title={dispatch.resultNote ?? undefined}>{dispatch.resultLabel ?? "—"}</span>;
+  return <ResultPill tone={dispatch.result === "DELIVERED" ? "entregue" : "devolvida"} label={dispatch.resultLabel ?? "—"} title={dispatch.resultNote ?? undefined} />;
 }
 
 function recipientText(dispatch: NotificationDispatch): string {
@@ -148,6 +164,14 @@ function DispatchTable({ items, now }: { readonly items: readonly NotificationDi
         </small>
       </div>
       <table className="nt-env__tab">
+        <colgroup>
+          <col className="nt-env__c-n" />
+          <col />
+          <col className="nt-env__c-ar" />
+          <col className="nt-env__c-data" />
+          <col className="nt-env__c-data" />
+          <col className="nt-env__c-res" />
+        </colgroup>
         <thead>
           <tr>
             <th scope="col">Nº</th>
