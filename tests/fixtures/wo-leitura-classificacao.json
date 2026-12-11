@@ -357,6 +357,12 @@
   "GET /api/v1/impound-processes/:processId/events": {
     "classe": "SEM-DADO-DE-OS"
   },
+  "GET /api/v1/impound-processes/:processId/exit-documents/:documentType": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/impound-processes/:processId/exit-documents/prints": {
+    "classe": "SEM-DADO-DE-OS"
+  },
   "GET /api/v1/impound-processes/:processId/external-owner-lookups": {
     "classe": "NAO-ALCANCADA"
   },
