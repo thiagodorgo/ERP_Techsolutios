@@ -188,6 +188,33 @@ export function getChecklistRunComparisonFromApi(context: ChecklistApiContext, r
   );
 }
 
+// B-LEG-M02-10 fatia 10d (EMENDA 10d-AP, item 3) — a gestão reabre pela web a vistoria CONCLUÍDA do guincho:
+// POST /mobile/checklist-runs/:runId/reopen (contrato `checklist_run_reopen@2026-12-08.b-leg-m02-10a`, gate
+// `checklist_runs:reopen`; o campo nunca reabre, Q6=A). Com `client_action_id` o ato é idempotente de forma durável: o
+// mesmo pedido reenviado (timeout, clique duplo) devolve a MESMA sucessora. 201 → os detalhes da sucessora + o id da
+// versão anterior. Nenhuma rota nova.
+export type ReopenedChecklistRunDetails = ChecklistRunDetails & { previousRunId: string };
+
+export type ReopenChecklistRunInput = {
+  reason: string;
+  clientActionId: string;
+};
+
+export function reopenChecklistRunFromApi(
+  context: ChecklistApiContext,
+  runId: string,
+  input: ReopenChecklistRunInput,
+): Promise<ReopenedChecklistRunDetails> {
+  return apiRequest<ApiResponse<ReopenedChecklistRunDetails>>(`/mobile/checklist-runs/${encodeURIComponent(runId)}/reopen`, {
+    ...toRequestOptions(context),
+    method: "POST",
+    body: {
+      reason: input.reason.trim(),
+      client_action_id: input.clientActionId,
+    },
+  }).then((response) => response.data);
+}
+
 function toRequestOptions(context: ChecklistApiContext) {
   return {
     token: context.token,
