@@ -153,3 +153,182 @@ export async function login(username: string, password: string): Promise<LoginOu
     return { kind: "error" };
   }
 }
+
+// B-LEG-M09-02 (fatia 3) — leituras das filas do órgão: GET /queues (descoberta), /impound-queue · /released ·
+// /other-destinations · /official-justice (lista paginada), /presentations e /dashboard. Sessão JWE em Bearer; o
+// escopo (órgão + unidades filhas) e a organização vêm SEMPRE da sessão no servidor — o portal nunca envia
+// credentialId, organização nem unidade. 401 = sessão expirada/revogada → volta ao login; 429 → aguarde.
+// O portal DESCOBRE as filas em /queues (nunca lista fixa); cada endpoint devolvido só é chamado se for uma leitura
+// do próprio BFF (/portal/v1/authority/<id>) — a sessão nunca vai para outro destino. A resposta é lida por
+// ALLOWLIST: só os campos abaixo passam para a tela; campo extra do servidor é descartado.
+export type PortalQueueMeta = { readonly id: string; readonly label: string; readonly endpoint: string };
+
+export type PortalQueueItem = {
+  readonly processId: string;
+  readonly vehiclePlate: string | null;
+  readonly vehicleBrand: string | null;
+  readonly vehicleModel: string | null;
+  readonly enteredAt: string | null;
+  readonly yardName: string | null;
+  readonly status: string;
+};
+
+export type PortalPresentationItem = {
+  readonly presentationId: string;
+  readonly vehiclePlate: string | null;
+  readonly dueAt: string;
+  readonly state: "OPEN" | "OVERDUE";
+};
+
+export type PortalPage<T> = { readonly items: readonly T[]; readonly total: number; readonly limit: number; readonly offset: number };
+
+export type PortalDashboardEntry = PortalQueueMeta & { readonly count: number };
+
+export type PageRequest = { readonly limit: number; readonly offset: number };
+
+export type ReadOutcome<T> =
+  | { readonly kind: "ok"; readonly value: T }
+  | { readonly kind: "session_expired" }
+  | { readonly kind: "rate_limited" }
+  | { readonly kind: "error" };
+
+const READ_TIMEOUT_MS = 15_000;
+const PORTAL_READ_ENDPOINT = /^\/portal\/v1\/authority\/[a-z][a-z-]{0,62}$/;
+
+export function isPortalReadEndpoint(endpoint: string): boolean {
+  return PORTAL_READ_ENDPOINT.test(endpoint);
+}
+
+type Json = Record<string, unknown>;
+
+function isObject(value: unknown): value is Json {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function str(value: unknown): string | undefined {
+  return typeof value === "string" ? value : undefined;
+}
+
+function strOrNull(value: unknown): string | null | undefined {
+  if (value === null) return null;
+  return typeof value === "string" ? value : undefined;
+}
+
+function count(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : undefined;
+}
+
+function parseMeta(raw: unknown): PortalQueueMeta | null {
+  if (!isObject(raw)) return null;
+  const id = str(raw.id);
+  const label = str(raw.label);
+  const endpoint = str(raw.endpoint);
+  if (!id || !label || !endpoint || !isPortalReadEndpoint(endpoint)) return null;
+  return { id, label, endpoint };
+}
+
+// Lista inteira ou nada: um item fora do contrato invalida a resposta (fail-closed — a tela mostra erro, nunca
+// meia lista). Exceção: entrada de fila com endpoint fora do BFF é DESCARTADA (não vira aba nem recebe a sessão).
+function parseList<T>(raw: unknown, parseItem: (item: unknown) => T | null): T[] | null {
+  if (!Array.isArray(raw)) return null;
+  const out: T[] = [];
+  for (const item of raw) {
+    const parsed = parseItem(item);
+    if (parsed === null) return null;
+    out.push(parsed);
+  }
+  return out;
+}
+
+function parseQueues(raw: unknown): readonly PortalQueueMeta[] | null {
+  if (!isObject(raw) || !Array.isArray(raw.queues)) return null;
+  return raw.queues.map(parseMeta).filter((meta): meta is PortalQueueMeta => meta !== null);
+}
+
+function parseDashboard(raw: unknown): readonly PortalDashboardEntry[] | null {
+  if (!isObject(raw) || !Array.isArray(raw.queues)) return null;
+  const entries: PortalDashboardEntry[] = [];
+  for (const item of raw.queues) {
+    const meta = parseMeta(item);
+    const total = isObject(item) ? count(item.count) : undefined;
+    if (meta && total !== undefined) entries.push({ ...meta, count: total });
+  }
+  return entries;
+}
+
+function parsePage<T>(raw: unknown, parseItem: (item: unknown) => T | null): PortalPage<T> | null {
+  if (!isObject(raw)) return null;
+  const items = parseList(raw.items, parseItem);
+  const total = count(raw.total);
+  const limit = count(raw.limit);
+  const offset = count(raw.offset);
+  if (items === null || total === undefined || limit === undefined || offset === undefined) return null;
+  return { items, total, limit, offset };
+}
+
+function parseQueueItem(raw: unknown): PortalQueueItem | null {
+  if (!isObject(raw)) return null;
+  const processId = str(raw.processId);
+  const status = str(raw.status);
+  const vehiclePlate = strOrNull(raw.vehiclePlate);
+  const vehicleBrand = strOrNull(raw.vehicleBrand);
+  const vehicleModel = strOrNull(raw.vehicleModel);
+  const enteredAt = strOrNull(raw.enteredAt);
+  const yardName = strOrNull(raw.yardName);
+  if (
+    !processId || !status || vehiclePlate === undefined || vehicleBrand === undefined ||
+    vehicleModel === undefined || enteredAt === undefined || yardName === undefined
+  ) {
+    return null;
+  }
+  return { processId, vehiclePlate, vehicleBrand, vehicleModel, enteredAt, yardName, status };
+}
+
+function parsePresentationItem(raw: unknown): PortalPresentationItem | null {
+  if (!isObject(raw)) return null;
+  const presentationId = str(raw.presentationId);
+  const vehiclePlate = strOrNull(raw.vehiclePlate);
+  const dueAt = str(raw.dueAt);
+  const state = raw.state === "OPEN" || raw.state === "OVERDUE" ? raw.state : undefined;
+  if (!presentationId || vehiclePlate === undefined || !dueAt || !state) return null;
+  return { presentationId, vehiclePlate, dueAt, state };
+}
+
+async function readPortal<T>(session: string, endpoint: string, query: PageRequest | null, parse: (data: unknown) => T | null): Promise<ReadOutcome<T>> {
+  if (!isPortalReadEndpoint(endpoint)) return { kind: "error" };
+  const url = query ? `${endpoint}?${new URLSearchParams({ limit: String(query.limit), offset: String(query.offset) }).toString()}` : endpoint;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), READ_TIMEOUT_MS);
+  try {
+    const response = await fetch(url, { headers: { authorization: `Bearer ${session}` }, signal: controller.signal });
+    if (response.status === 200) {
+      const body: unknown = await response.json();
+      const value = parse(isObject(body) ? body.data : undefined);
+      return value === null ? { kind: "error" } : { kind: "ok", value };
+    }
+    if (response.status === 401) return { kind: "session_expired" };
+    if (response.status === 429) return { kind: "rate_limited" };
+    return { kind: "error" };
+  } catch {
+    return { kind: "error" };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Sem unidade vinculada o servidor devolve { queues: [] } (falha fechada): a tela mostra "nenhuma fila".
+export function listQueues(session: string): Promise<ReadOutcome<readonly PortalQueueMeta[]>> {
+  return readPortal(session, "/portal/v1/authority/queues", null, parseQueues);
+}
+
+export function listQueue(session: string, endpoint: string, page: PageRequest): Promise<ReadOutcome<PortalPage<PortalQueueItem>>> {
+  return readPortal(session, endpoint, page, (data) => parsePage(data, parseQueueItem));
+}
+
+export function listPresentations(session: string, endpoint: string, page: PageRequest): Promise<ReadOutcome<PortalPage<PortalPresentationItem>>> {
+  return readPortal(session, endpoint, page, (data) => parsePage(data, parsePresentationItem));
+}
+
+export function getDashboard(session: string, endpoint: string): Promise<ReadOutcome<readonly PortalDashboardEntry[]>> {
+  return readPortal(session, endpoint, null, parseDashboard);
+}

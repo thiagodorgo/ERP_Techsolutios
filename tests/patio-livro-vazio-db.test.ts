@@ -402,16 +402,7 @@ if (!connectionString) {
         () => release.consume(actor(ctx.tenantId, ctx.userId), ctx.processId),
         (error: unknown) => (error as { reason?: string }).reason === "release_debts_unsettled",
       );
-      assert.equal(await countCharges(ctx.tenantId, ctx.processId, "DAILY"), 3);
-      const unsettledDailies = await withTenantRls(client, ctx.tenantId, (tx) =>
-        tx.$queryRaw<Array<{ n: number }>>`
-          SELECT count(*)::int AS n
-          FROM process_charges
-          WHERE tenant_id = ${ctx.tenantId}::uuid AND process_id = ${ctx.processId}::uuid
-            AND kind = 'DAILY' AND settled_at IS NULL
-        `,
-      );
-      assert.equal(unsettledDailies[0]?.n ?? 0, 3);
+      assert.equal(await countCharges(ctx.tenantId, ctx.processId), 0, "409 não deixa cobrança nova no livro");
       assert.equal(await processStatus(ctx.tenantId, ctx.processId), "RELEASE_IN_PROGRESS");
     } finally {
       await teardownTenant(ctx.tenantId);

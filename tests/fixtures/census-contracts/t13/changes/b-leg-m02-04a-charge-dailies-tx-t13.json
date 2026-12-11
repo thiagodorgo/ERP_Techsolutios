@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m02-04a-charge-dailies-tx-t13",
+  "reason": "Registra no ratchet T13 derivado as três chaves L2 do fechamento de diárias dentro da transação da liberação (B-LEG-M02-04a), com o motivo por chave já registrado em NOVAS do guarda.",
+  "decisionRef": "B-LEG-M02-04a",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/charging/charge.accrual.service.ts\tnew PrismaChargeRepository(client)\tPARAMETRO(client)\t×1",
+      "reason": "B-LEG-M02-04a: closeDailiesInReleaseTransaction recebe o client de consumeReleaseAtomic (PrismaReleaseRepository), que RlsPrismaReleaseRepository abre com withTenantRls(input.tenantId, ...); o setter do GUC da organização é a primeira instrução da transação (src/database/rls.ts) e os três repositórios de cobrança recebem esse MESMO tx da liberação, sem client raiz. ChargeService.accrueProcess grava as diárias na mesma transação; resolveTariff/resolvePublishedPriceTableIdsScoped resolvem tarifa e tabela de preço no mesmo tx. Provado em tests/b-leg-m02-04-release-db.test.ts (T-07). PrismaChargeRepository grava as diárias; ChargeService e repositório ficam dentro do tx da liberação."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/charging/charge.accrual.service.ts\tnew PrismaPriceTableRepository(client)\tPARAMETRO(client)\t×1",
+      "reason": "B-LEG-M02-04a: closeDailiesInReleaseTransaction recebe o client de consumeReleaseAtomic (PrismaReleaseRepository), que RlsPrismaReleaseRepository abre com withTenantRls(input.tenantId, ...); o setter do GUC da organização é a primeira instrução da transação (src/database/rls.ts) e os três repositórios de cobrança recebem esse MESMO tx da liberação, sem client raiz. ChargeService.accrueProcess grava as diárias na mesma transação; resolveTariff/resolvePublishedPriceTableIdsScoped resolvem tarifa e tabela de preço no mesmo tx. Provado em tests/b-leg-m02-04-release-db.test.ts (T-07). PrismaPriceTableRepository resolve as tabelas de preço publicadas escopadas à organização."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/charging/charge.accrual.service.ts\tnew PrismaTariffRepository(client)\tPARAMETRO(client)\t×1",
+      "reason": "B-LEG-M02-04a: closeDailiesInReleaseTransaction recebe o client de consumeReleaseAtomic (PrismaReleaseRepository), que RlsPrismaReleaseRepository abre com withTenantRls(input.tenantId, ...); o setter do GUC da organização é a primeira instrução da transação (src/database/rls.ts) e os três repositórios de cobrança recebem esse MESMO tx da liberação, sem client raiz. ChargeService.accrueProcess grava as diárias na mesma transação; resolveTariff/resolvePublishedPriceTableIdsScoped resolvem tarifa e tabela de preço no mesmo tx. Provado em tests/b-leg-m02-04-release-db.test.ts (T-07). PrismaTariffRepository resolve a tarifa ativa no mesmo tx."
+    }
+  ]
+}
