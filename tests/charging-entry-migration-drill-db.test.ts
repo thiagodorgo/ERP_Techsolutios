@@ -18,7 +18,7 @@ test("charging-entry-migration-drill-db", async (t) => {
     "PRIMARY KEY (tenant_id, actor_user_id, client_action_id)",
     "UNIQUE (tenant_id, process_id)",
     "charge_entry_receipts_exemption_check",
-    "charge_entry_receipts_immutable",
+    "CREATE TRIGGER \"charge_entry_receipts_immutable\"",
   ]) assert.equal(sql.split(literal).length - 1, 1, literal);
   if (!connectionString) return t.skip("PostgreSQL fixture required");
   const client = new pg.Client({ connectionString }); await client.connect();
