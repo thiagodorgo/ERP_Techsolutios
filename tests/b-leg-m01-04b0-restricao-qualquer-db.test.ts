@@ -28,7 +28,9 @@ type Repository = import("../src/modules/impound/impound-prisma.repository.js").
 type TenantCtx = {
   readonly tenantId: string;
   readonly profileId: string;
+  readonly secondaryProfileId: string;
   readonly yardId: string;
+  readonly secondaryYardId: string;
   readonly userId: string;
   readonly manager: ImpoundActorContext;
   readonly reader: ImpoundActorContext;
@@ -48,7 +50,7 @@ async function bootstrap(connection: string): Promise<{ admin: Admin; service: S
 
 async function seedTenant(admin: Admin, suffix: string): Promise<TenantCtx> {
   const tenant = await admin.tenant.create({ data: { name: `Restricao Qualquer ${suffix}`, slug: `restricao-qualquer-${suffix}` } });
-  const { profileId, yardId, userId, readerId } = await withTenantRls(admin, tenant.id, async (tx) => {
+  const { profileId, secondaryProfileId, yardId, secondaryYardId, userId, readerId } = await withTenantRls(admin, tenant.id, async (tx) => {
     const profiles = await tx.$queryRaw<Array<{ id: string }>>`
       INSERT INTO jurisdiction_profiles (tenant_id, name, scope)
       VALUES (${tenant.id}::uuid, ${`Setor ${suffix}`}, 'PUBLIC_AGREEMENT') RETURNING id
@@ -56,6 +58,14 @@ async function seedTenant(admin: Admin, suffix: string): Promise<TenantCtx> {
     const yards = await tx.$queryRaw<Array<{ id: string }>>`
       INSERT INTO yards (tenant_id, name, address)
       VALUES (${tenant.id}::uuid, ${`Pátio ${suffix}`}, 'Rua Sintética, 1') RETURNING id
+    `;
+    const secondaryProfiles = await tx.$queryRaw<Array<{ id: string }>>`
+      INSERT INTO jurisdiction_profiles (tenant_id, name, scope)
+      VALUES (${tenant.id}::uuid, ${`Setor secundário ${suffix}`}, 'PUBLIC_AGREEMENT') RETURNING id
+    `;
+    const secondaryYards = await tx.$queryRaw<Array<{ id: string }>>`
+      INSERT INTO yards (tenant_id, name, address)
+      VALUES (${tenant.id}::uuid, ${`Pátio secundário ${suffix}`}, 'Rua Sintética, 2') RETURNING id
     `;
     const users = await tx.$queryRaw<Array<{ id: string }>>`
       INSERT INTO users (tenant_id, name, email)
@@ -65,28 +75,43 @@ async function seedTenant(admin: Admin, suffix: string): Promise<TenantCtx> {
       INSERT INTO users (tenant_id, name, email)
       VALUES (${tenant.id}::uuid, 'Auditor de Teste', ${`auditor-${suffix}@example.invalid`}) RETURNING id
     `;
-    return { profileId: profiles[0]!.id, yardId: yards[0]!.id, userId: users[0]!.id, readerId: readers[0]!.id };
+    return {
+      profileId: profiles[0]!.id,
+      secondaryProfileId: secondaryProfiles[0]!.id,
+      yardId: yards[0]!.id,
+      secondaryYardId: secondaryYards[0]!.id,
+      userId: users[0]!.id,
+      readerId: readers[0]!.id,
+    };
   });
   return {
     tenantId: tenant.id,
     profileId,
+    secondaryProfileId,
     yardId,
+    secondaryYardId,
     userId,
     manager: { tenantId: tenant.id, userId, roles: ["manager"], permissions: WRITE },
     reader: { tenantId: tenant.id, userId: readerId, roles: ["auditor"], permissions: READ_ONLY },
   };
 }
 
-async function openProcess(service: Service, ctx: TenantCtx, plate = "ANY9A21"): Promise<string> {
+async function openProcess(
+  service: Service,
+  ctx: TenantCtx,
+  plate = "ANY9A21",
+  profileId = ctx.profileId,
+  yardId = ctx.yardId,
+): Promise<string> {
   const process = await service.create(ctx.manager, {
-    profile_id: ctx.profileId,
+    profile_id: profileId,
     origin_authority: "Autoridade de teste",
     vehicle_plate: plate,
     vehicle_brand: "Fiat",
     vehicle_model: "Uno",
     vehicle_color: "Prata",
     removal_document_number: "REM-2026-0001",
-    yard_id: ctx.yardId,
+    yard_id: yardId,
   });
   return process.id;
 }
@@ -112,16 +137,18 @@ if (!connectionString) {
   test("T-29 -db: ANY no PostgreSQL sob papel sem bypass, com oráculo SQL", async () => {
     const [a, b, c] = await Promise.all([seedTenant(admin, uniq()), seedTenant(admin, uniq()), seedTenant(admin, uniq())]);
     const p1 = await openProcess(service, a, "ANY1A21");
-    const p2 = await openProcess(service, a, "ANY1A22");
+    const p2 = await openProcess(service, a, "ANY1A22", a.secondaryProfileId, a.secondaryYardId);
     const p3 = await openProcess(service, a, "ANY1A23");
     const p4 = await openProcess(service, a, "ANY1A24");
     const p5 = await openProcess(service, a, "ANY1A25");
     const pB = await openProcess(service, b, "ANY1B21");
     const pC = await openProcess(service, c, "ANY1C21");
 
-    const past = "2026-12-01T00:00:00.000Z";
-    const future = "2027-12-01T00:00:00.000Z";
-    const closedValidTo = "2026-12-10T00:00:00.000Z";
+    const day = 86_400_000;
+    const now = Date.now();
+    const past = new Date(now - 2 * day).toISOString();
+    const future = new Date(now + day).toISOString();
+    const closedValidTo = new Date(now - day).toISOString();
 
     // P1: duas restrições ativas SEM fundir; P2: BLOCK ativo; P3: encerrada; P4: início futuro; P5: limpo.
     await service.createLegalRestriction(a.manager, p1, { type: "RENAJUD", reason: "Renajud ativo", origin: "MANUAL", valid_from: past });
@@ -174,6 +201,42 @@ if (!connectionString) {
         `SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user`,
       )) as Array<{ rolsuper: boolean; rolbypassrls: boolean }>;
       assert.deepEqual(atributos, { rolsuper: false, rolbypassrls: false }, "o papel de aplicação é NOSUPERUSER NOBYPASSRLS");
+
+      const { RlsPrismaImpoundRepository } = await import("../src/modules/impound/impound-prisma.repository.js");
+      const { ImpoundService } = await import("../src/modules/impound/impound.service.js");
+      const roleService = new ImpoundService(new RlsPrismaImpoundRepository(role.client));
+      const scopedRoleService = new ImpoundService(
+        new RlsPrismaImpoundRepository(role.client),
+        undefined,
+        {
+          listByUserForTenant: async (_userId: string, tenantId: string) =>
+            tenantId === a.tenantId
+              ? [{ scope_type: "AUTHORITY" as const, jurisdiction_profile_id: a.profileId }]
+              : [],
+        },
+      );
+
+      const anyASobPapel = await roleService.list(a.manager, { restriction_type: "ANY", limit: 50 });
+      assert.deepEqual(anyASobPapel.items.map((item) => item.id).sort(), [p1, p2].sort());
+      assert.equal(anyASobPapel.total, 2, "a lista do produto roda sob NOSUPERUSER NOBYPASSRLS");
+
+      const recorteSetor = await scopedRoleService.list(a.manager, { restriction_type: "ANY", limit: 50 });
+      assert.deepEqual(recorteSetor.items.map((item) => item.id), [p1], "o recorte AUTHORITY exclui o outro setor");
+      assert.equal(recorteSetor.total, 1);
+
+      const filtroCombinado = await roleService.list(a.manager, {
+        restriction_type: "ANY",
+        yard_id: a.yardId,
+        search: "ANY1A21",
+        limit: 50,
+      });
+      assert.deepEqual(filtroCombinado.items.map((item) => item.id), [p1], "ANY combina pátio e busca");
+      assert.equal(filtroCombinado.total, 1);
+
+      const anyBSobPapel = await roleService.list(b.manager, { restriction_type: "ANY", limit: 50 });
+      assert.deepEqual(anyBSobPapel.items.map((item) => item.id), [pB]);
+      const anyCSobPapel = await roleService.list(c.manager, { restriction_type: "ANY", limit: 50 });
+      assert.deepEqual(anyCSobPapel.items.map((item) => item.id), [pC]);
 
       const oracleSobRls = await withTenantRls(role.client, a.tenantId, async (tx) =>
         (await tx.$queryRawUnsafe(
