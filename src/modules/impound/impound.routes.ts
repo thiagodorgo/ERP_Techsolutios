@@ -264,6 +264,14 @@ export function createImpoundRouter(
       sendResult(response, await controller.transition(request));
     }),
   );
+  // B-LEG-M01-01a - saida para outro destino (ato imutavel ProcessExit). Permissao propria de dirigir a FSM.
+  router.post(
+    "/impound-processes/:processId/exits",
+    requirePermission(IMPOUND_PERMISSIONS.transition),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.exitToOtherDestination(request));
+    }),
+  );
 
   // ── Vistoria de recepção (I3) — impound:inspect ─────────────────────────────────────────────────────────
   // ── B-LEG-M01-04a: restrições legais (leitura ampla; escrita/encerramento sob impound:update) e perfil

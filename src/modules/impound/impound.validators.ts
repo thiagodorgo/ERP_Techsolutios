@@ -1,5 +1,6 @@
 import {
   CUSTODY_EVENT_TYPES,
+  IMPOUND_EXIT_DESTINATION_TYPES,
   IMPOUND_PERIOD_FIELDS,
   IMPOUND_QUEUES,
   IMPOUND_SORT_FIELDS,
@@ -11,6 +12,7 @@ import {
   type ImpoundSortDir,
   type ImpoundSortField,
   type ImpoundStatus,
+  type ImpoundExitDestinationType,
 } from "./impound.types.js";
 import { parseBusinessDate } from "../../config/business-time.js";
 import { normalizeChassisKey, normalizePlateKey, normalizeRenavamKey } from "../portal-shared/portal-crypto.js";
@@ -315,4 +317,47 @@ export function assertNoSealWrite(body: Record<string, unknown>): void {
     "seal_not_writable_here",
     "O lacre só é escrito no cadastro ou confirmado na chegada.",
   );
+}
+
+
+// B-LEG-M01-01a ? payload da saida para outro destino (ato imutavel ProcessExit). destination_type vem do
+// dominio fechado; saida para patio da MESMA organizacao exige destination_yard_id + destination_spot_id
+// (validados no servico). exit_at e o instante efetivo INFORMADO pelo operador.
+export type OtherDestinationExitDraft = {
+  readonly destinationType: ImpoundExitDestinationType;
+  readonly destinationRef?: string;
+  readonly destinationYardId?: string;
+  readonly destinationSpotId?: string;
+  readonly exitAt: Date;
+  readonly reason: string;
+};
+
+export function parseExitDestinationType(value: unknown): ImpoundExitDestinationType {
+  const normalized = typeof value === "string" ? value.trim().toUpperCase() : "";
+  if (!(IMPOUND_EXIT_DESTINATION_TYPES as readonly string[]).includes(normalized)) {
+    throw new ImpoundError(400, "IMPOUND_INVALID", "invalid_destination_type", `destination_type must be one of: ${IMPOUND_EXIT_DESTINATION_TYPES.join(", ")}.`);
+  }
+  return normalized as ImpoundExitDestinationType;
+}
+
+export function parseExitAt(value: unknown, field = "exit_at"): Date {
+  const normalized = typeof value === "string" ? value.trim() : "";
+  if (!normalized) {
+    throw new ImpoundError(400, "IMPOUND_INVALID", "required_field", `${field} is required.`, field);
+  }
+  const date = new Date(normalized);
+  if (Number.isNaN(date.getTime())) {
+    throw new ImpoundError(400, "IMPOUND_INVALID", "invalid_date", `${field} must be a valid ISO instant.`, field);
+  }
+  return date;
+}
+
+export function parseOtherDestinationExitBody(body: Record<string, unknown>): OtherDestinationExitDraft {
+  const destinationType = parseExitDestinationType(body.destination_type ?? body.destinationType);
+  const destinationRef = optionalString(body.destination_ref ?? body.destinationRef, 240);
+  const destinationYardId = parseOptionalUuid(body.destination_yard_id ?? body.destinationYardId, "destination_yard_id");
+  const destinationSpotId = parseOptionalUuid(body.destination_spot_id ?? body.destinationSpotId, "destination_spot_id");
+  const exitAt = parseExitAt(body.exit_at ?? body.exitAt);
+  const reason = assertNonEmptyString(body.reason, "reason", 500);
+  return { destinationType, destinationRef, destinationYardId, destinationSpotId, exitAt, reason };
 }

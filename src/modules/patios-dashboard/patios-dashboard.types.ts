@@ -30,6 +30,7 @@ export const PHASE_BUCKET_BY_STATUS: Readonly<Record<ImpoundStatus, ProcessPhase
   RELEASED: "CLOSED",
   AUCTION_CLOSED: "CLOSED",
   DIRECT_RECYCLING: "CLOSED",
+  TRANSFERRED_OUT: "CLOSED",
   CLOSED: "CLOSED",
 };
 

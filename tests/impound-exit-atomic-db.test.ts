@@ -1,0 +1,222 @@
+import "dotenv/config";
+
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import type { Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import test from "node:test";
+
+import { createPrismaClient } from "../src/database/pg-connection.js";
+import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
+
+const connectionString = process.env.DATABASE_URL;
+assert.ok(connectionString, "T-08 exige DATABASE_URL apontando para o PostgreSQL proprio da tarefa.");
+
+type Snapshot = {
+  readonly status: string | undefined;
+  readonly frozenAt: string | null;
+  readonly spotStatus: string | undefined;
+  readonly spotProcessId: string | null;
+  readonly exits: number;
+  readonly events: number;
+  readonly linked: number;
+};
+
+test("T-08/M6: o wrapper RLS delega toda a saida a uma unica transacao", () => {
+  const source = readFileSync(new URL("../src/modules/impound/impound-prisma.repository.ts", import.meta.url), "utf8");
+  assert.match(
+    source,
+    /performOtherDestinationExit\(input: OtherDestinationExitInput\): Promise<ImpoundProcessExitResult> \{\s+return withTenantRls\(this\.prismaClient, input\.tenantId, \(tx\) => new PrismaImpoundRepository\(tx\)\.performOtherDestinationExit\(input\)\);\s+\}/,
+    "o wrapper nao pode abrir uma segunda transacao para liberar a vaga",
+  );
+  const transactionBody = source.slice(
+    source.indexOf("async performOtherDestinationExit(input: OtherDestinationExitInput)"),
+    source.indexOf("private async createLinkedProcess(input: OtherDestinationExitInput)"),
+  );
+  assert.match(transactionBody, /await yard\.vacate\(/, "a liberacao da vaga precisa permanecer dentro do corpo transacional");
+});
+
+test("T-08: falhas depois do ato e da vaga revertem tudo; replay concorrente grava um unico ato", async () => {
+  const admin = createPrismaClient(connectionString);
+  const role = await createEphemeralRole(admin, connectionString);
+  let server: Server | undefined;
+
+  try {
+    process.env.CORE_SAAS_PERSISTENCE = "prisma";
+    process.env.LOG_LEVEL = "silent";
+    (globalThis as { prisma?: unknown }).prisma = role.client;
+    const [{ createApp }, { CoreSaasRegistry }, { MemoryCoreSaasAdapter }, { InMemoryCoreSaasStore }, { resetImpoundRuntimeForTests }] =
+      await Promise.all([
+        import("../src/app.js"),
+        import("../src/modules/core-saas/services/core-saas.service.js"),
+        import("../src/modules/core-saas/services/memory-core-saas.adapter.js"),
+        import("../src/modules/core-saas/store/core-saas.store.js"),
+        import("../src/modules/impound/impound.service.js"),
+      ]);
+    resetImpoundRuntimeForTests();
+    const store = new InMemoryCoreSaasStore();
+    const core = new CoreSaasRegistry(store);
+    const tenant = { id: randomUUID(), name: `T08 ${randomUUID().slice(0, 8)}`, status: "active" as const, modules: [] as const, createdAt: new Date() };
+    const user = {
+      id: randomUUID(),
+      tenantId: tenant.id,
+      name: "Operador T-08",
+      email: `t08-${randomUUID().slice(0, 8)}@example.com`,
+      roles: ["manager"] as const,
+      branchIds: [] as const,
+      teams: [] as const,
+      status: "active" as const,
+      createdAt: new Date(),
+    };
+    store.saveTenant(tenant);
+    store.saveUser(user);
+    await admin.tenant.create({ data: { id: tenant.id, name: tenant.name, slug: `t08-${tenant.id.slice(0, 8)}` } });
+    await admin.user.create({ data: { id: user.id, tenant_id: tenant.id, name: user.name, email: user.email } });
+    await admin.userAccessScope.create({
+      data: {
+        tenant_id: tenant.id,
+        user_id: user.id,
+        scope_type: "ORGANIZATION",
+        created_by: user.id,
+        updated_by: user.id,
+      },
+    });
+    const profile = await admin.jurisdictionProfile.create({
+      data: { tenant_id: tenant.id, name: "Perfil T-08", scope: "PUBLIC_AGREEMENT" },
+    });
+    const sourceYard = await admin.yard.create({
+      data: { tenant_id: tenant.id, name: "Patio origem T-08", address: "Endereco origem" },
+    });
+    const destinationYard = await admin.yard.create({
+      data: { tenant_id: tenant.id, name: "Patio destino T-08", address: "Endereco destino" },
+    });
+    const sourceArea = await admin.yardArea.create({
+      data: { tenant_id: tenant.id, yard_id: sourceYard.id, kind: "BLOCK", name: "Origem" },
+    });
+    const destinationArea = await admin.yardArea.create({
+      data: { tenant_id: tenant.id, yard_id: destinationYard.id, kind: "BLOCK", name: "Destino" },
+    });
+
+    const seedProcess = async (tag: string) => {
+      const process = await admin.impoundProcess.create({
+        data: {
+          tenant_id: tenant.id,
+          yard_id: sourceYard.id,
+          profile_id: profile.id,
+          regime_scope: profile.scope,
+          regime_owner_notif_days: profile.owner_notif_days,
+          regime_notice_edict_day: profile.notice_edict_day,
+          regime_auction_eligible_day: profile.auction_eligible_day,
+          regime_auction_edict_business_days: profile.auction_edict_business_days,
+          regime_daily_model: profile.daily_model,
+          regime_daily_cap: profile.daily_cap,
+          regime_release_requirements: profile.release_requirements,
+          status: "ACTIVE_CUSTODY",
+          entered_at: new Date(Date.now() - 60_000),
+          origin_authority: `Autoridade ${tag}`,
+          vehicle_unidentified: true,
+          unidentified_reason: `Sonda atomica ${tag}`,
+        },
+      });
+      const spot = await admin.yardSpot.create({
+        data: {
+          tenant_id: tenant.id,
+          area_id: sourceArea.id,
+          code: `OR-${tag}`,
+          status: "OCCUPIED",
+          current_process_id: process.id,
+        },
+      });
+      return { process, spot };
+    };
+
+    const afterAct = await seedProcess("ACT");
+    const afterVacate = await seedProcess("VACATE");
+    const concurrent = await seedProcess("RACE");
+    const destinationSpot = await admin.yardSpot.create({
+      data: { tenant_id: tenant.id, area_id: destinationArea.id, code: "DEST-ATOMIC", status: "FREE" },
+    });
+
+    const snapshot = async (processId: string, spotId: string): Promise<Snapshot> => {
+      const [process, spot, exits, events, linked] = await Promise.all([
+        admin.impoundProcess.findUnique({ where: { id: processId } }),
+        admin.yardSpot.findUnique({ where: { id: spotId } }),
+        admin.processExit.count({ where: { tenant_id: tenant.id, process_id: processId } }),
+        admin.custodyEvent.count({ where: { tenant_id: tenant.id, process_id: processId } }),
+        admin.impoundProcess.count({ where: { tenant_id: tenant.id, origin_process_id: processId } }),
+      ]);
+      return {
+        status: process?.status,
+        frozenAt: process?.frozen_at?.toISOString() ?? null,
+        spotStatus: spot?.status,
+        spotProcessId: spot?.current_process_id ?? null,
+        exits,
+        events,
+        linked,
+      };
+    };
+
+    const app = createApp(new MemoryCoreSaasAdapter(core));
+    server = app.listen(0, "127.0.0.1");
+    await new Promise<void>((resolve) => server!.once("listening", resolve));
+    const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const headers = {
+      "content-type": "application/json",
+      "x-tenant-id": tenant.id,
+      "x-user-id": user.id,
+      "x-role": "manager",
+      "x-permissions": "impound:read,impound:transition",
+    };
+    const post = (processId: string, body: Record<string, unknown>) => fetch(
+      `${baseUrl}/api/v1/impound-processes/${processId}/exits`,
+      { method: "POST", headers, body: JSON.stringify(body) },
+    );
+    const externalBody = () => ({
+      destination_type: "OTHER",
+      exit_at: new Date().toISOString(),
+      reason: "Sonda atomica",
+    });
+
+    const actBefore = await snapshot(afterAct.process.id, afterAct.spot.id);
+    const suffix = randomUUID().replaceAll("-", "");
+    const actFunction = `t08_fail_event_${suffix}`;
+    const actTrigger = `t08_fail_event_trg_${suffix}`;
+    await admin.$executeRawUnsafe(`CREATE FUNCTION ${actFunction}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.process_id = '${afterAct.process.id}'::uuid THEN RAISE EXCEPTION 't08_after_act'; END IF; RETURN NEW; END $$`);
+    await admin.$executeRawUnsafe(`CREATE TRIGGER ${actTrigger} BEFORE INSERT ON custody_events FOR EACH ROW EXECUTE FUNCTION ${actFunction}()`);
+    const actResponse = await post(afterAct.process.id, externalBody());
+    const actError = await actResponse.text();
+    assert.equal(actResponse.status, 400, actError);
+    await admin.$executeRawUnsafe(`DROP TRIGGER ${actTrigger} ON custody_events`);
+    await admin.$executeRawUnsafe(`DROP FUNCTION ${actFunction}()`);
+    assert.deepEqual(await snapshot(afterAct.process.id, afterAct.spot.id), actBefore, "erro depois do ato reverte processo/vaga/ato/evento/passagem");
+
+    const vacateBefore = await snapshot(afterVacate.process.id, afterVacate.spot.id);
+    const linkedFunction = `t08_fail_link_${suffix}`;
+    const linkedTrigger = `t08_fail_link_trg_${suffix}`;
+    await admin.$executeRawUnsafe(`CREATE FUNCTION ${linkedFunction}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.origin_process_id = '${afterVacate.process.id}'::uuid THEN RAISE EXCEPTION 't08_after_vacate'; END IF; RETURN NEW; END $$`);
+    await admin.$executeRawUnsafe(`CREATE TRIGGER ${linkedTrigger} BEFORE INSERT ON impound_processes FOR EACH ROW EXECUTE FUNCTION ${linkedFunction}()`);
+    const vacateResponse = await post(afterVacate.process.id, {
+      destination_type: "SAME_TENANT_YARD",
+      destination_yard_id: destinationYard.id,
+      destination_spot_id: destinationSpot.id,
+      exit_at: new Date().toISOString(),
+      reason: "Sonda depois da vaga",
+    });
+    const vacateError = await vacateResponse.text();
+    assert.equal(vacateResponse.status, 400, vacateError);
+    await admin.$executeRawUnsafe(`DROP TRIGGER ${linkedTrigger} ON impound_processes`);
+    await admin.$executeRawUnsafe(`DROP FUNCTION ${linkedFunction}()`);
+    assert.deepEqual(await snapshot(afterVacate.process.id, afterVacate.spot.id), vacateBefore, "erro depois da vaga reverte os cinco conjuntos");
+    assert.equal((await admin.yardSpot.findUnique({ where: { id: destinationSpot.id } }))?.status, "FREE");
+
+    const [raceA, raceB] = await Promise.all([post(concurrent.process.id, externalBody()), post(concurrent.process.id, externalBody())]);
+    assert.equal([raceA.status, raceB.status].filter((status) => status === 201).length, 1, `statuses=${raceA.status},${raceB.status}`);
+    assert.equal(await admin.processExit.count({ where: { tenant_id: tenant.id, process_id: concurrent.process.id } }), 1);
+    assert.equal(await admin.custodyEvent.count({ where: { tenant_id: tenant.id, process_id: concurrent.process.id } }), 1);
+  } finally {
+    if (server) await new Promise<void>((resolve) => server!.close(() => resolve()));
+    await role.drop();
+    await admin.$disconnect();
+  }
+});

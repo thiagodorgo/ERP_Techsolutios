@@ -38,6 +38,7 @@ export class PrismaBranchRepository implements BranchRepository {
           complement: input.complement ?? null,
           district: input.district ?? null,
           city: input.city ?? null,
+          letterhead_geometry: input.letterheadGeometry ?? "letterhead_70x70_120x70",
           city_ibge: input.cityIbge ?? null,
           state: input.state ?? null,
           contact_name: input.contactName ?? null,
@@ -93,6 +94,7 @@ export class PrismaBranchRepository implements BranchRepository {
           complement: input.complement,
           district: input.district,
           city: input.city,
+          letterhead_geometry: input.letterheadGeometry,
           city_ibge: input.cityIbge,
           state: input.state,
           contact_name: input.contactName,
@@ -177,6 +179,10 @@ function searchDigits(search: string): string {
   return search.replace(/\D/g, "");
 }
 
+function isLetterheadGeometry(value: string): value is NonNullable<Branch["letterheadGeometry"]> {
+  return value === "letterhead_70x70_120x70" || value === "letterhead_270x99";
+}
+
 function mapBranchRecord(record: {
   readonly id: string;
   readonly tenant_id: string;
@@ -197,6 +203,7 @@ function mapBranchRecord(record: {
   readonly complement: string | null;
   readonly district: string | null;
   readonly city: string | null;
+  readonly letterhead_geometry: string | null;
   readonly city_ibge: string | null;
   readonly state: string | null;
   readonly contact_name: string | null;
@@ -209,6 +216,9 @@ function mapBranchRecord(record: {
   readonly created_at: Date;
   readonly updated_at: Date;
 }): Branch {
+  if (record.letterhead_geometry !== null && !isLetterheadGeometry(record.letterhead_geometry)) {
+    throw new BranchError(500, "BRANCH_INVALID", "invalid_letterhead_geometry", "Stored letterhead geometry is invalid.");
+  }
   return {
     id: record.id,
     tenantId: record.tenant_id,
@@ -229,6 +239,7 @@ function mapBranchRecord(record: {
     complement: record.complement,
     district: record.district,
     city: record.city,
+    letterheadGeometry: record.letterhead_geometry,
     cityIbge: record.city_ibge,
     state: record.state,
     contactName: record.contact_name,

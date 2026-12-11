@@ -69,6 +69,7 @@ import type {
   ImpoundActorContext,
   ImpoundProcess,
   ImpoundProcessDetail,
+  ImpoundProcessExitResult,
   ImpoundProcessListRow,
   ImpoundQueue,
   ImpoundStatus,
@@ -79,7 +80,7 @@ import type {
   ProcessLegalRestriction,
   ProcessOperationalProfile,
 } from "./impound.types.js";
-import { ImpoundError, LEGAL_RESTRICTION_TYPES } from "./impound.types.js";
+import { ImpoundError, LEGAL_RESTRICTION_TYPES, assertOtherDestinationExitOrigin } from "./impound.types.js";
 import {
   assertIdentity,
   assertManualEntryMinimum,
@@ -97,6 +98,7 @@ import {
   parseOptionalDistance,
   parseOptionalQueue,
   parseOptionalReason,
+  parseOtherDestinationExitBody,
   parseOptionalStatus,
   parseOptionalUuid,
   parsePeriodField,
@@ -1321,6 +1323,40 @@ export class ImpoundService {
     });
   }
 
+  // B-LEG-M01-01a - saida para outro destino (ato imutavel ProcessExit). A FSM generica nao basta: este fluxo
+  // grava o ato final, libera a vaga, congela as diarias e (patio do mesmo tenant) abre a nova passagem ligada.
+  async exitToOtherDestination(actor: ImpoundActorContext, processId: string, body: RawRecord): Promise<ImpoundProcessExitResult> {
+    this.assertPermission(actor, "impound:transition", "exit_forbidden", "A saida para outro destino exige permissao de transicao.");
+    const { process } = await this.getWithScope(actor, processId);
+    const draft = parseOtherDestinationExitBody(body);
+    assertOtherDestinationExitOrigin(process.status);
+    const now = new Date();
+    const EXIT_FORWARD_SKEW_MS = 5 * 60_000;
+    if (draft.exitAt.getTime() > now.getTime() + EXIT_FORWARD_SKEW_MS) {
+      throw new ImpoundError(400, "IMPOUND_INVALID", "exit_at_in_future", "exit_at nao pode estar no futuro alem da tolerancia.");
+    }
+    if (process.enteredAt && draft.exitAt.getTime() < process.enteredAt.getTime()) {
+      throw new ImpoundError(400, "IMPOUND_INVALID", "exit_at_before_entry", "exit_at nao pode anteceder a entrada.");
+    }
+    let destinationYardId = draft.destinationYardId;
+    let destinationSpotId = draft.destinationSpotId;
+    if (draft.destinationType === "SAME_TENANT_YARD") {
+      destinationYardId = parseRequiredUuid(body.destination_yard_id ?? body.destinationYardId, "destinationYardId");
+      destinationSpotId = parseRequiredUuid(body.destination_spot_id ?? body.destinationSpotId, "destinationSpotId");
+    }
+    return this.repository.performOtherDestinationExit({
+      tenantId: actor.tenantId,
+      processId: process.id,
+      destinationType: draft.destinationType,
+      destinationRef: draft.destinationRef,
+      destinationYardId,
+      destinationSpotId,
+      exitAt: draft.exitAt,
+      reason: draft.reason,
+      actorId: actor.userId,
+      recordedAt: now,
+    });
+  }
   // ── B-LEG-M01-04a: restrições legais e perfil operacional ─────────────────────────────────────────────────
   // A7/§1.7 — a permissão é conferida AQUI (autoridade final), não só no middleware: chamada de serviço sem
   // HTTP passa pelo mesmo portão. O recorte (pátio/autoridade) e o tenant vêm das claims em getWithScope;

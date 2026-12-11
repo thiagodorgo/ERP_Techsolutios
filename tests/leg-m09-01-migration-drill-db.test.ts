@@ -377,6 +377,7 @@ if (!connectionString) {
         timeout: 900_000,
       });
       drill = createPrismaClient(target.toString());
+      await dropLaterLetterCadastrosTables(drill);
       await removeM09Objects(drill);
       assert.deepEqual(await m09Objects(drill), { tables: 0, fks: 0 });
 
@@ -398,6 +399,14 @@ if (!connectionString) {
       await adminClient.$disconnect();
     }
   });
+}
+
+async function dropLaterLetterCadastrosTables(db: ReturnType<typeof createPrismaClient>): Promise<void> {
+  // B-LEG-M08-05C é posterior ao M09-01 e suas FKs para authority_units não pertencem ao drill histórico.
+  await db.$transaction([
+    db.$executeRawUnsafe('DROP TABLE IF EXISTS "official_authority_seals"'),
+    db.$executeRawUnsafe('DROP TABLE IF EXISTS "official_signatories"'),
+  ]);
 }
 
 async function removeM09Objects(db: ReturnType<typeof createPrismaClient>): Promise<void> {
