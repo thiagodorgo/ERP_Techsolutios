@@ -219,6 +219,14 @@ const FROZEN_ALLOWLIST: ReadonlyMap<string, { readonly count: number; readonly r
           "B-LEG-M11-05F (E7-escopo/E7-R1): o T-D7 tira SELECT, UPDATE de mfa_enrollments do papel efêmero (REVOKE) para simular a avaliação do 2o fator quebrada no refresh e devolve no finally (GRANT); cada escrita roda dentro de withRoleCatalogLock, numa transação própria, porque a ACL de mfa_enrollments é a mesma tupla que createEphemeralRole escreve; o papel é criado e descartado pelo arnês",
       },
     ],
+    [
+      "b-leg-m08-06-print-atomicity-db.test.ts",
+      {
+        count: 8,
+        reason:
+          "B-LEG-M08-06 fatia fix828-qt4-1295 (NG-1, T-D11): escritor DENTRO de withRoleCatalogLock importado do arnês — CREATE ROLE 1 · DROP ROLE 1 · GRANT 4 (USAGE do esquema, DML, sequências e devolução do INSERT na trilha) · REVOKE 2 (1 SQL do roteiro S8 + 1 na prosa); o papel da aplicação é NOSUPERUSER NOBYPASSRLS e o REVOKE INSERT em party_data_access_logs é o objeto da prova; o DROP OWNED do teardown não conta",
+      },
+    ],
   ]);
 
 // Este próprio arquivo carrega os padrões como literais — é o detector, não um escritor. É o
