@@ -18783,6 +18783,7 @@ Origem de todas: o diário do orquestrador fora do repositório (`REGISTRO-PENDE
 
 - **status:** ABERTA · **gravidade:** MÉDIA · **dono:** `B-LEG-M10-05` · **bloqueia:** não a 01a (é da fatia 01c).
 - **fato:** o registro de ações do menu ⋮ (01c) importa a constante de estado do serviço; onde o serviço não exporta constante, a entrada fica `"any"` e o estado é garantido pelo 409 do servidor, sem inventar regra.
+- **medida 01c (PR da fatia 01c):** a ação de escrita "Emitir notificação" (`impound.issue-notification`) ficou `states: "any"` porque o serviço não exporta constante de estados de PROCESSO — `src/modules/impound/impound.notifications.service.ts` exporta só a máquina da NOTIFICAÇÃO (DUE→ISSUED/WAIVED/FAILED, congelamento JUDICIAL_HOLD no sweep). O estado continua garantido pelo servidor (regra do serviço); nenhuma regra foi inventada no registro.
 - **critério de encerramento:** o serviço exporta a constante de estado e a entrada do registro passa a apontar para ela por referência (identidade, não cópia).
 
 ## P-M10-01-APP-CONTEXTO-PLATAFORMA (2026-12-05) — ator com contexto de plataforma no app do guincho — MÉDIA
