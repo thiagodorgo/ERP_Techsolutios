@@ -34,6 +34,7 @@ import {
   type ReleaseView,
   type ReleaseTerm,
   type ReleaseTermReaders,
+  type YardExitProofPort,
 } from "./release.types.js";
 import {
   maskAuthorityReference,
@@ -77,6 +78,7 @@ export class ReleaseService {
     // B-LEG-M08-03 — pessoas do processo (opcional p/ composições existentes; o caminho por pessoa exige o port).
     private readonly parties?: ReleasePartiesPort,
     private readonly termReaders?: ReleaseTermReaders,
+    private readonly yardExitProof?: YardExitProofPort,
   ) {}
 
   private async resolveScope(actor: { tenantId: string; userId?: string }): Promise<EffectiveUserAccessScope | null> {
@@ -260,7 +262,7 @@ export class ReleaseService {
     if (!view) {
       throw new ReleaseError(404, "RELEASE_NOT_FOUND", "release_not_found", "No release in progress for this process.");
     }
-    return view;
+    return this.withDerivedYardExit(view);
   }
   private async resolveActiveReleaseView(actor: { tenantId: string }, processId: string): Promise<ReleaseView> {
     const normalizedId = parseRequiredUuid(processId, "processId");
@@ -268,7 +270,20 @@ export class ReleaseService {
     if (!view) {
       throw new ReleaseError(404, "RELEASE_NOT_FOUND", "release_not_found", "No release in progress for this process.");
     }
-    return view;
+    return this.withDerivedYardExit(view);
+  }
+
+  private async withDerivedYardExit(view: ReleaseView): Promise<ReleaseView> {
+    if (!view.checks.some((check) => check.code === "YARD_EXIT_INSPECTION")) return view;
+    const satisfied = this.yardExitProof
+      ? await this.yardExitProof(view.release.tenantId, view.release.processId)
+      : false;
+    return {
+      ...view,
+      checks: view.checks.map((check) =>
+        check.code === "YARD_EXIT_INSPECTION" ? { ...check, satisfied } : check,
+      ),
+    };
   }
 
 
@@ -391,28 +406,22 @@ export class ReleaseService {
       throw new ReleaseError(404, "RELEASE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
     await this.assertScopedToProcess(actor, process);
-    const view = await this.repository.getActiveReleaseView(actor.tenantId, normalizedId);
+    const rawView = await this.repository.getActiveReleaseView(actor.tenantId, normalizedId);
+    const view = rawView ? await this.withDerivedYardExit(rawView) : undefined;
     if (!view) {
       throw new ReleaseError(404, "RELEASE_NOT_FOUND", "release_not_found", "No release in progress for this process.");
     }
     resolveTransition(process, "RELEASED", { releaseGate: LEGALITY_ONLY_CONSUME_GATE });
-    const consumeClosing = await this.closeDailies(actor.tenantId, normalizedId, occurredAt, actor.userId);
-    if (consumeClosing.errors > 0) {
-      throw new ReleaseError(
-        409,
-        "RELEASE_GUARD_FAILED",
-        "release_daily_charges_unpostable",
-        "Could not post required daily charges due to missing service or active tariff.",
-      );
-    }
     const chargeState = await this.chargeState(actor.tenantId, normalizedId, occurredAt);
     const consumeChargeState = chargeState;
     if (!consumeChargeState) {
       throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "release_gate_unresolved", "Release gate state could not be resolved.");
     }
 
-    const chargesMissing = consumeChargeState.dailyShortfall > 0;
-    const noChargesPosted = consumeChargeState.exigibleCount === 0;
+    // O livro é fechado e estes quatro portões são reavaliados dentro de consumeReleaseAtomic. Usar o
+    // snapshot anterior aqui recriaria o TOCTOU e impediria que a própria transação lançasse a diária faltante.
+    const chargesMissing = false;
+    const noChargesPosted = consumeChargeState.dailyShortfall > 0 ? false : consumeChargeState.exigibleCount === 0;
     const debtsUnsettled = !consumeChargeState.debtsSettled;
     const reconciliationPending = !consumeChargeState.reconciliationConsistent;
     const requirementUnmet = view.checks.some((check) => check.required && !check.satisfied);
@@ -450,6 +459,7 @@ export class ReleaseService {
         enteredAt: chargeState.enteredAt ?? null,
         frozenAt: chargeState.frozenAt ?? null,
       },
+      closeDailiesInsideTransaction: true,
     });
   }
 
@@ -624,11 +634,13 @@ async function createPrismaReleaseService(): Promise<ReleaseService> {
   const { createPrismaImpoundRepository } = await import("../impound/impound-prisma.repository.js");
   const { createDefaultChargeService } = await import("../charging/charge.service.js");
   const { createDefaultProcessPartyService } = await import("../parties/process-party.service.js");
-  const [repository, impound, chargeService, parties] = await Promise.all([
+  const { createPrismaChecklistRepository } = await import("../checklists/checklist-prisma.repository.js");
+  const [repository, impound, chargeService, parties, checklists] = await Promise.all([
     createPrismaReleaseRepository(),
     createPrismaImpoundRepository(),
     createDefaultChargeService(),
     createDefaultProcessPartyService(),
+    createPrismaChecklistRepository(),
   ]);
   return new ReleaseService(
     repository,
@@ -637,6 +649,13 @@ async function createPrismaReleaseService(): Promise<ReleaseService> {
     (tenantId, processId, now, actorId) => chargeService.accrueProcess(tenantId, processId, now, actorId),
     parties,
     buildPrismaReleaseTermReaders(prisma),
+    async (tenantId, processId) => {
+      const exit = await checklists.getCurrentYardExitRun({ tenantId, processId });
+      if (!exit) return false;
+      if (exit.run.status === "completed") return true;
+      return exit.run.status === "completed_with_divergence" &&
+        exit.acknowledgements.some((acknowledgement) => Boolean(acknowledgement.observation?.trim()));
+    },
   );
 }
 

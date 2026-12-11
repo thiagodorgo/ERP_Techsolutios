@@ -2,6 +2,7 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
 import { moneyToCents } from "../charging/charge.validators.js";
+import { closeDailiesInReleaseTransaction } from "../charging/charge.accrual.service.js";
 import { computeEventHash, genesisHash } from "../impound/impound.hashchain.js";
 import { appendOutboxEventTx, buildOutboxPayloadFromCustodyEvent } from "../impound/impound.outbox.repository.js";
 import type { CanonicalValue, CustodyEventType } from "../impound/impound.types.js";
@@ -38,6 +39,33 @@ type LockedProcessRow = {
 };
 
 const ACTIVE_STATUSES = ["IN_PROGRESS", "AUTHORIZED"];
+
+function assertYardExitObservationAndAcknowledgement(exitRun: {
+  readonly status: string;
+  readonly observation: string | null;
+  readonly metadata: unknown;
+  readonly recipient_party_id: string | null;
+}): void {
+  if (exitRun.status !== "completed_with_divergence") return;
+  const metadata = exitRun.metadata && typeof exitRun.metadata === "object" && !Array.isArray(exitRun.metadata)
+    ? exitRun.metadata as Record<string, unknown>
+    : {};
+  if (
+    !exitRun.observation?.trim() ||
+    !exitRun.recipient_party_id ||
+    metadata.recipientPartyId !== exitRun.recipient_party_id
+  ) {
+    throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "yard_exit_acknowledgement_pending", "Yard exit differences require the current recipient acknowledgement and observation.");
+  }
+  if (metadata.refused !== true) return;
+  const reason = typeof metadata.refusalReason === "string" ? metadata.refusalReason.trim() : "";
+  const witnesses = Array.isArray(metadata.witnesses)
+    ? metadata.witnesses.filter((value): value is string => typeof value === "string" && value.trim().length > 0)
+    : [];
+  if (!reason || new Set(witnesses).size !== 2) {
+    throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "yard_exit_refusal_incomplete", "Yard exit refusal requires a reason and two distinct witnesses.");
+  }
+}
 
 // Repositório de baixo nível sobre um executor de tx. startReleaseAtomic/consumeReleaseAtomic rodam FOR UPDATE do
 // processo + INSERT/UPDATE da liberação + append do CustodyEvent (RÉPLICA FIEL de charge-prisma:appendChargeEventTx
@@ -247,8 +275,8 @@ export class PrismaReleaseRepository implements ReleaseRepository {
       throw new ReleaseError(409, "RELEASE_CONFLICT", "concurrent_custody_append", "The custody process changed concurrently; retry.");
     }
     // RE-VERIFICAÇÃO ATÔMICA do gate I5 sob o lock (fecha TOCTOU — invariante financeiro/probatório).
-    const releaseRows = await this.client.$queryRaw<Array<{ status: string; recipient_name: string | null; authority_approved_at: Date | null }>>`
-      SELECT status, recipient_name, authority_approved_at FROM impound_releases
+    const releaseRows = await this.client.$queryRaw<Array<{ status: string; recipient_name: string | null; recipient_party_id: string | null; authority_approved_at: Date | null }>>`
+      SELECT status, recipient_name, recipient_party_id, authority_approved_at FROM impound_releases
       WHERE tenant_id = ${input.tenantId}::uuid AND id = ${input.releaseId}::uuid
       FOR UPDATE
     `;
@@ -262,9 +290,17 @@ export class PrismaReleaseRepository implements ReleaseRepository {
     if (release.recipient_name === null) {
       throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "release_recipient_missing", "The person receiving the vehicle must be identified before release.");
     }
+    if (input.closeDailiesInsideTransaction) {
+      const closing = await closeDailiesInReleaseTransaction(input, this.client);
+      if (closing.errors > 0) {
+        throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "release_daily_charges_unpostable", "Could not post required daily charges due to missing service or active tariff.");
+      }
+    }
+    await this.assertYardExitInsideTransaction(input, release.recipient_party_id);
     const unmet = await this.client.$queryRaw<Array<{ n: number }>>`
       SELECT count(*)::int AS n FROM release_requirement_checks
-      WHERE tenant_id = ${input.tenantId}::uuid AND release_id = ${input.releaseId}::uuid AND required = true AND satisfied = false
+      WHERE tenant_id = ${input.tenantId}::uuid AND release_id = ${input.releaseId}::uuid
+        AND required = true AND satisfied = false AND code <> 'YARD_EXIT_INSPECTION'
     `;
     if ((unmet[0]?.n ?? 0) > 0) {
       throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "release_requirement_unmet", "All required release checklist items must be satisfied.");
@@ -333,6 +369,72 @@ export class PrismaReleaseRepository implements ReleaseRepository {
       orderBy: [{ code: "asc" }],
     });
     return { release: mapRelease(completed), checks: checks.map(mapCheck) };
+  }
+
+  private async assertYardExitInsideTransaction(
+    input: ConsumeReleaseInput,
+    recipientPartyId: string | null,
+  ): Promise<void> {
+    const required = await this.client.$queryRaw<Array<{ required: boolean }>>`
+      SELECT required FROM release_requirement_checks
+      WHERE tenant_id = ${input.tenantId}::uuid
+        AND release_id = ${input.releaseId}::uuid
+        AND code = 'YARD_EXIT_INSPECTION'
+      LIMIT 1
+    `;
+    if (required[0]?.required !== true) return;
+
+    const rows = await this.client.$queryRaw<Array<{
+      id: string;
+      status: string;
+      observation: string | null;
+      metadata: unknown;
+      recipient_party_id: string | null;
+    }>>`
+      WITH RECURSIVE exit_versions AS (
+        SELECT cr.id, cr.status, cr.created_at, 0 AS depth
+        FROM impound_process_checklist_links AS pcl
+        JOIN checklist_runs AS cr
+          ON cr.tenant_id = pcl.tenant_id AND cr.id = pcl.checklist_run_id
+        WHERE pcl.tenant_id = ${input.tenantId}::uuid
+          AND pcl.process_id = ${input.processId}::uuid
+          AND cr.tenant_id = ${input.tenantId}::uuid
+          AND cr.role = 'custody_exit'
+        UNION ALL
+        SELECT successor.id, successor.status, successor.created_at, current.depth + 1
+        FROM checklist_runs AS successor
+        JOIN exit_versions AS current ON successor.reopened_from_run_id = current.id
+        WHERE successor.tenant_id = ${input.tenantId}::uuid
+      ), current_exit AS (
+        SELECT version.id, version.status
+        FROM exit_versions AS version
+        WHERE NOT EXISTS (
+          SELECT 1 FROM checklist_runs AS successor
+          WHERE successor.tenant_id = ${input.tenantId}::uuid
+            AND successor.reopened_from_run_id = version.id
+        )
+        ORDER BY version.depth DESC, version.created_at DESC
+        LIMIT 1
+      )
+      SELECT current_exit.id, current_exit.status, acknowledgement.observation,
+             acknowledgement.metadata, ${recipientPartyId}::uuid AS recipient_party_id
+      FROM current_exit
+      JOIN checklist_runs AS locked_run
+        ON locked_run.tenant_id = ${input.tenantId}::uuid AND locked_run.id = current_exit.id
+      LEFT JOIN LATERAL (
+        SELECT observation, metadata
+        FROM checklist_acknowledgements
+        WHERE tenant_id = ${input.tenantId}::uuid AND run_id = current_exit.id
+        ORDER BY acknowledged_at DESC
+        LIMIT 1
+      ) AS acknowledgement ON true
+      FOR UPDATE OF locked_run
+    `;
+    const exitRun = rows[0];
+    if (!exitRun || !(exitRun.status === "completed" || exitRun.status === "completed_with_divergence")) {
+      throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "yard_exit_inspection_pending", "The current yard exit inspection must be completed before release.");
+    }
+    assertYardExitObservationAndAcknowledgement(exitRun);
   }
 
   // Ω5P PR-10b — MONTAR o dossiê FOR_REPAIR (IN_PROGRESS) sob lock do processo (defensivo: só a partir de

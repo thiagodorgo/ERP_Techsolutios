@@ -499,6 +499,14 @@ export function createImpoundRouter(
       );
     }),
   );
+  router.get(
+    "/impound-processes/:processId/yard-checklist-comparison",
+    requirePermission(IMPOUND_PERMISSIONS.read),
+    requirePermission("checklist_runs:read"),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await checklistLinkController.yardChecklistComparison(request));
+    }),
+  );
 
   // ── Ω-VID PR-09: Histórico de Custódias ─────────────────────────────────────────────────────────────────────
   // Os outros processos de custódia do MESMO veículo (identidade). Gate impound:read (mesma do dossiê — resumo
