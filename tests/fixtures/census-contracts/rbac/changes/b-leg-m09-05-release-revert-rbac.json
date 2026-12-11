@@ -1,0 +1,7 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m09-05-release-revert-rbac",
+  "reason": "B-LEG-M09-05 reusa a permissao release:revert ja presente no catalogo (legacy-access.catalog.ts:124,264,364,443) e nao acrescenta nem retira concessao de papel; a rota nova impoe a dupla porta release:revert + impound:transition. Registro apenas para rastreabilidade do bloco (diretorio rbacChanges lido por convencao).",
+  "decisionRef": "B-LEG-M09-05",
+  "operations": []
+}

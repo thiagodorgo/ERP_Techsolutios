@@ -20,6 +20,7 @@ const STATUS_LABELS: Record<ReleaseStatus, string> = {
   AUTHORIZED: "Autorizada",
   COMPLETED: "Concluída",
   RETURNED: "Retornada",
+  REVOKED: "Revogada",
 };
 
 const RELATIONSHIP_LABELS: Record<RecipientRelationship, string> = {

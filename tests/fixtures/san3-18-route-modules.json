@@ -551,6 +551,7 @@
  "POST /api/v1/impound-processes/:processId/release/for-repair/return": "{patios}",
  "POST /api/v1/impound-processes/:processId/release/for-repair/start": "{patios}",
  "POST /api/v1/impound-processes/:processId/release/recipient": "{patios}",
+ "POST /api/v1/impound-processes/:processId/release/revert": "{patios}",
  "POST /api/v1/impound-processes/:processId/release/start": "{patios}",
  "POST /api/v1/impound-processes/:processId/spot": "{patios}",
  "POST /api/v1/impound-processes/:processId/spot/move": "{patios}",

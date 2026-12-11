@@ -9,7 +9,7 @@ import {
 import { getMemoryImpoundRepositoryForTests } from "../impound/impound.service.js";
 import { getMemoryReleaseRepositoryForTests } from "../release/release.service.js";
 import { getMemoryAuthorityCredentialRepository } from "./authority-credential.repository.js";
-import type { AuthorityCredentialConsumptionReader } from "./authority-removal.repository.js";
+import type { AuthorityReleaseApprovalCredentialReader } from "./authority-release-approval.service.js";
 import { getMemoryAuthorityRemovalRepositoryForTests } from "./authority-removal.runtime.js";
 import { InMemoryAuthorityReleaseApprovalRepository, PrismaAuthorityReleaseApprovalRepository } from "./authority-release-approval.repository.js";
 import { AuthorityReleaseApprovalService } from "./authority-release-approval.service.js";
@@ -42,7 +42,7 @@ async function buildApprovals(): Promise<AuthorityReleaseApprovalRepository> {
   );
 }
 
-async function buildCredentials(): Promise<AuthorityCredentialConsumptionReader> {
+async function buildCredentials(): Promise<AuthorityReleaseApprovalCredentialReader> {
   if (env.CORE_SAAS_PERSISTENCE === "prisma") {
     const { createPrismaAuthorityCredentialRepository } = await import("./authority-credential.repository.js");
     return createPrismaAuthorityCredentialRepository();
@@ -50,12 +50,22 @@ async function buildCredentials(): Promise<AuthorityCredentialConsumptionReader>
   return getMemoryAuthorityCredentialRepository();
 }
 
+async function buildUnits(): Promise<{ descendantUnitIds(tenantId: string, rootId: string): Promise<readonly string[]> }> {
+  if (env.CORE_SAAS_PERSISTENCE === "prisma") {
+    const { createPrismaAuthorityUnitRepository } = await import("./authority-unit.repository.js");
+    return createPrismaAuthorityUnitRepository();
+  }
+  const { getMemoryAuthorityUnitRepository } = await import("./authority-unit.repository.js");
+  return getMemoryAuthorityUnitRepository();
+}
+
 export async function createDefaultAuthorityReleaseApprovalService(): Promise<AuthorityReleaseApprovalService> {
   singleton ??= (async () => {
-    const [approvals, credentials, accessLog] = await Promise.all([buildApprovals(), buildCredentials(), buildAccessLog()]);
+    const [approvals, credentials, units, accessLog] = await Promise.all([buildApprovals(), buildCredentials(), buildUnits(), buildAccessLog()]);
     return new AuthorityReleaseApprovalService({
       tenantId: env.PORTAL_TENANT_ID,
       credentials,
+      units,
       approvals,
       accessLog,
       antiAbuse: new AntiAbuse(AUTHORITY_ANTI_ABUSE_DEFAULTS),

@@ -21,6 +21,7 @@ import {
   type ReleaseView,
   type RequirementSnapshot,
   type ReturnFromRepairInput,
+  type RevertReleaseInput,
   type SetRecipientInput,
   type SetRequirementCheckInput,
   type StartForRepairInput,
@@ -258,6 +259,79 @@ export class PrismaReleaseRepository implements ReleaseRepository {
     return mapRelease(current); // já aprovada — no-op idempotente
   }
 
+  async revertReleaseAtomic(input: RevertReleaseInput): Promise<ReleaseView> {
+    const locked = await this.lockProcess(input.tenantId, input.processId);
+    if (!locked) {
+      throw new ReleaseError(404, "RELEASE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    }
+    if (locked.status !== input.expectedFrom) {
+      throw new ReleaseError(409, "RELEASE_CONFLICT", "concurrent_custody_append", "The custody process changed concurrently; retry.");
+    }
+    const releaseRows = await this.client.$queryRaw<Array<{ status: string; authority_approved_at: Date | null; authority_approved_by: string | null; authority_credential_id: string | null }>>`
+      SELECT status, authority_approved_at, authority_approved_by, authority_credential_id FROM impound_releases
+      WHERE tenant_id = ${input.tenantId}::uuid AND id = ${input.releaseId}::uuid
+      FOR UPDATE
+    `;
+    const release = releaseRows[0];
+    if (!release || !ACTIVE_STATUSES.includes(release.status)) {
+      throw new ReleaseError(409, "RELEASE_CONFLICT", "release_not_active", "The release is no longer in progress.");
+    }
+    if (release.authority_approved_at === null) {
+      throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "release_authority_missing", "The authority release must be registered before it can be revoked.");
+    }
+    if (input.actorUserId && release.authority_approved_by === input.actorUserId) {
+      throw new ReleaseError(409, "RELEASE_CONFLICT", "release_authority_self_revert", "The same authority that approved cannot revoke its own act.");
+    }
+    if (input.actorCredentialId && release.authority_credential_id === input.actorCredentialId) {
+      throw new ReleaseError(409, "RELEASE_CONFLICT", "release_authority_self_revert", "The same authority that approved cannot revoke its own act.");
+    }
+    const decisionRows = await this.client.$queryRaw<Array<{ id: string }>>`
+      SELECT id FROM release_authority_decisions
+      WHERE tenant_id = ${input.tenantId}::uuid AND release_id = ${input.releaseId}::uuid AND decision = 'APPROVED'
+      ORDER BY created_at ASC, id ASC
+      LIMIT 1
+    `;
+    const decisionId = decisionRows[0]?.id;
+    if (!decisionId) {
+      throw new ReleaseError(409, "RELEASE_CONFLICT", "release_authority_decision_missing", "No registerable authority decision exists for this release.");
+    }
+    const existingRows = await this.client.$queryRaw<Array<{ id: string }>>`
+      SELECT id FROM release_authority_reversals
+      WHERE tenant_id = ${input.tenantId}::uuid AND reverses_decision_id = ${decisionId}::uuid
+      LIMIT 1
+    `;
+    if (existingRows[0]) {
+      throw new ReleaseError(409, "RELEASE_CONFLICT", "release_already_revoked", "This authority decision has already been revoked.");
+    }
+    try {
+      await this.client.$executeRaw`
+        INSERT INTO release_authority_reversals (tenant_id, release_id, reverses_decision_id, decision, actor_credential_id, actor_user_id, reason, reference, decided_at)
+        VALUES (${input.tenantId}::uuid, ${input.releaseId}::uuid, ${decisionId}::uuid, 'REVOKED', ${input.actorCredentialId ?? null}::uuid, ${input.actorUserId ?? null}::uuid, ${input.reason}, ${input.reference}, ${input.occurredAt})
+      `;
+    } catch (error) {
+      if (isUniqueViolation(error)) {
+        throw new ReleaseError(409, "RELEASE_CONFLICT", "release_already_revoked", "This authority decision has already been revoked.");
+      }
+      throw error;
+    }
+    // Projeção preserva authority_approved_at/by/credential_id; só o estado vira REVOKED.
+    const updated = await this.client.impoundRelease.update({
+      where: { id: input.releaseId },
+      data: { status: "REVOKED", updated_by: input.actorUserId ?? null },
+    });
+    await this.client.impoundProcess.update({ where: { id: input.processId }, data: { status: "ACTIVE_CUSTODY" } });
+    await this.appendEventTx(input.tenantId, input.processId, locked, {
+      type: "STATUS_CHANGE",
+      payload: { from: input.expectedFrom, to: "ACTIVE_CUSTODY", reason: "release_authority_revoked" },
+      occurredAt: input.occurredAt,
+      actorId: input.actorUserId,
+    });
+    const checks = await this.client.releaseRequirementCheck.findMany({
+      where: { tenant_id: input.tenantId, release_id: input.releaseId },
+      orderBy: [{ code: "asc" }],
+    });
+    return { release: mapRelease(updated), checks: checks.map(mapCheck) };
+  }
   async consumeReleaseAtomic(input: ConsumeReleaseInput): Promise<ReleaseView> {
     const locked = await this.lockProcess(input.tenantId, input.processId);
     if (!locked) {
@@ -690,6 +764,9 @@ export class RlsPrismaReleaseRepository implements ReleaseRepository {
 
   consumeReleaseAtomic(input: ConsumeReleaseInput): Promise<ReleaseView> {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaReleaseRepository(tx).consumeReleaseAtomic(input));
+  }
+  revertReleaseAtomic(input: RevertReleaseInput): Promise<ReleaseView> {
+    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaReleaseRepository(tx).revertReleaseAtomic(input));
   }
 
   startForRepairDossier(input: StartForRepairInput): Promise<ReleaseView> {
