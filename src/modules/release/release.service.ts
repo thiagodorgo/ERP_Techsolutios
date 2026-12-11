@@ -655,8 +655,23 @@ async function createPrismaReleaseService(): Promise<ReleaseService> {
       const exit = await checklists.getCurrentYardExitRun({ tenantId, processId });
       if (!exit) return false;
       if (exit.run.status === "completed") return true;
-      return exit.run.status === "completed_with_divergence" &&
-        exit.acknowledgements.some((acknowledgement) => Boolean(acknowledgement.observation?.trim()));
+      if (exit.run.status !== "completed_with_divergence") return false;
+      const latest = exit.acknowledgements
+        .slice()
+        .sort((a, b) => b.acknowledgedAt.getTime() - a.acknowledgedAt.getTime())[0];
+      if (!latest?.observation?.trim()) return false;
+      const meta = latest.metadata && typeof latest.metadata === "object" && !Array.isArray(latest.metadata)
+        ? latest.metadata as Record<string, unknown>
+        : {};
+      if (!meta.recipientPartyId || typeof meta.recipientPartyId !== "string") return false;
+      if (meta.refused === true) {
+        const reason = typeof meta.refusalReason === "string" ? (meta.refusalReason as string).trim() : "";
+        const witnesses = Array.isArray(meta.witnesses)
+          ? (meta.witnesses as unknown[]).filter((v): v is string => typeof v === "string" && v.trim().length > 0)
+          : [];
+        if (!reason || new Set(witnesses).size !== 2) return false;
+      }
+      return true;
     },
   );
 }

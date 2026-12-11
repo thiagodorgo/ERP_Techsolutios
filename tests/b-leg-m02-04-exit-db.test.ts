@@ -5,6 +5,11 @@ import { randomUUID } from "node:crypto";
 import test, { after, before } from "node:test";
 
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { ChecklistService } from "../src/modules/checklists/checklist.service.js";
+import {
+  ImpoundChecklistLinkService,
+  yardSyncClientRunKey,
+} from "../src/modules/impound/impound.checklist-link.service.js";
 
 const connectionString = process.env.DATABASE_URL;
 const adminConnectionString = process.env.ADMIN_DATABASE_URL ?? connectionString;
@@ -115,6 +120,79 @@ if (!connectionString) {
     `;
     assert.deepEqual(counts, { runs: 0, links: 0 });
   });
+
+  test("M-09 falha do vínculo no sync reverte run + vínculo (caminho do SERVIÇO)", async () => {
+    const ctx = await seedYardForSync(admin);
+    const clientActionId = randomUUID();
+
+    const { RlsPrismaImpoundChecklistLinkRepository } = await import("../src/modules/impound/impound.checklist-link-prisma.repository.js");
+    const failingLinks = new RlsPrismaImpoundChecklistLinkRepository(runtime) as any;
+    failingLinks.createLinkInTransaction = async () => {
+      throw new Error("falha_injetada_link_no_sync");
+    };
+    failingLinks.createLink = async () => {
+      throw new Error("falha_injetada_link_no_sync");
+    };
+
+    const service = new ImpoundChecklistLinkService(
+      failingLinks,
+      async () => new ChecklistService(checklistRepo),
+    );
+
+    const actor = {
+      tenantId: ctx.tenantId,
+      userId: ctx.userId,
+      roles: ["manager"],
+      permissions: ["impound:yard_checklist_create", "checklist_runs:create"],
+    };
+
+    await assert.rejects(
+      () => service.createYardChecklistRunFromSync(actor, {
+        processId: ctx.processId,
+        phase: "exit",
+        clientActionId,
+      }),
+      /falha_injetada_link_no_sync/,
+    );
+
+    const runKey = yardSyncClientRunKey(ctx.userId, clientActionId);
+    const [counts] = await admin.$queryRaw`
+      SELECT
+        count(*) FILTER (WHERE cr.client_run_key = ${runKey})::int AS runs,
+        count(pcl.id)::int AS links
+      FROM checklist_runs cr
+      LEFT JOIN impound_process_checklist_links pcl
+        ON pcl.tenant_id = cr.tenant_id AND pcl.checklist_run_id = cr.id
+      WHERE cr.tenant_id = ${ctx.tenantId}::uuid
+        AND cr.client_run_key = ${runKey}
+    `;
+    assert.deepEqual(counts, { runs: 0, links: 0 });
+  });
+}
+
+async function seedYardForSync(admin: any) {
+  const suffix = randomUUID().slice(0, 8);
+  const tenant = await admin.tenant.create({ data: { name: `M09 ${suffix}`, slug: `m09-${suffix}`, modules: ["impound", "tenant_checklist"] } });
+  const user = await admin.user.create({ data: { tenant_id: tenant.id, name: "Gestor", email: `gestor-${suffix}@example.test`, status: "active" } });
+  const [profile] = await admin.$queryRaw`
+    INSERT INTO jurisdiction_profiles (tenant_id, name, scope) VALUES (${tenant.id}::uuid, 'Perfil', 'PUBLIC_AGREEMENT') RETURNING id
+  `;
+  const [vehicleType] = await admin.$queryRaw`
+    INSERT INTO vehicle_types (tenant_id, name, category) VALUES (${tenant.id}::uuid, ${`Veiculo ${suffix}`}, 'CAR') RETURNING id
+  `;
+  const [process] = await admin.$queryRaw`
+    INSERT INTO impound_processes (tenant_id, profile_id, vehicle_type_id, origin_authority, vehicle_unidentified, unidentified_reason, status, entered_at)
+    VALUES (${tenant.id}::uuid, ${profile.id}::uuid, ${vehicleType.id}::uuid, 'Autoridade', true, 'Sem placa', 'ACTIVE_CUSTODY', now()) RETURNING id
+  `;
+  const [template] = await admin.$queryRaw`
+    INSERT INTO checklist_templates (tenant_id, name, type, status, version, schema, published_at)
+    VALUES (${tenant.id}::uuid, 'Saida M09', 'custom', 'published', 1, '{}'::jsonb, now()) RETURNING id
+  `;
+  await admin.$executeRaw`
+    INSERT INTO checklist_applicability_rules (tenant_id, template_id, vehicle_inspection_type, role, is_active)
+    VALUES (${tenant.id}::uuid, ${template.id}::uuid, 'CAR', 'custody_exit', true)
+  `;
+  return { tenantId: tenant.id, userId: user.id, processId: process.id, templateId: template.id };
 }
 
 async function seedYard(admin: any, withRun = true) {

@@ -75,6 +75,21 @@ if (!connectionString) {
     );
     assert.deepEqual(await state(admin, unpostable), beforeClosing, "erro do fechamento reverte livro e liberação");
   });
+
+  test("T-07b fechamento dentro da tx reverte diárias quando o gate posterior 409", async () => {
+    const ctx = await seedRelease(admin, undefined, false, false, false, true);
+    const before = await dailyCount(admin, ctx);
+    await assert.rejects(
+      () => repo.consumeReleaseAtomic({ ...consumeInput(ctx), closeDailiesInsideTransaction: true }),
+      (error: any) => error?.statusCode === 409 && error?.reason === "yard_exit_inspection_pending",
+    );
+    assert.equal(await dailyCount(admin, ctx), before, "diárias fechadas antes do 409 posterior devem reverter na mesma tx");
+  });
+}
+
+async function dailyCount(admin: any, ctx: { tenantId: string; processId: string }) {
+  const rows = await admin.$queryRaw`SELECT count(*)::int AS n FROM process_charges WHERE tenant_id=${ctx.tenantId}::uuid AND process_id=${ctx.processId}::uuid AND kind='DAILY'`;
+  return (rows as any[])[0].n;
 }
 
 type Seed = {
@@ -85,13 +100,20 @@ type Seed = {
   frozenAt: Date;
 };
 
-async function seedRelease(admin: any, exitStatus?: string, reopened = false, accrualDue = false, acknowledged = false): Promise<Seed> {
+async function seedRelease(admin: any, exitStatus?: string, reopened = false, accrualDue = false, acknowledged = false, withDailyClosing = false): Promise<Seed> {
   const suffix = randomUUID().slice(0, 8);
   const tenant = await admin.tenant.create({ data: { name: `M0204 ${suffix}`, slug: `m0204-${suffix}`, modules: ["impound", "tenant_checklist"] } });
-  const enteredAt = new Date(Date.now() - (accrualDue ? 3 : 0) * 86_400_000);
+  let dailyServiceCatalogId: string | null = null;
+  if (withDailyClosing) {
+    const service = await admin.serviceCatalog.create({ data: { tenant_id: tenant.id, name: `Diária ${suffix}` } });
+    dailyServiceCatalogId = service.id;
+    const table = await admin.priceTable.create({ data: { tenant_id: tenant.id, name: `Tabela ${suffix}`, currency: "BRL", status: "published", is_active: true } });
+    await admin.tariff.create({ data: { tenant_id: tenant.id, price_table_id: table.id, service_catalog_id: service.id, name: "Diária", unit_price: "40.00", currency: "BRL", origin: "test", status: "active", is_active: true } });
+  }
+  const enteredAt = new Date(Date.now() - (accrualDue ? 3 * 86_400_000 : withDailyClosing ? 26 * 3_600_000 : 0));
   const frozenAt = new Date();
   const [profile] = await admin.$queryRaw`
-    INSERT INTO jurisdiction_profiles (tenant_id, name, scope) VALUES (${tenant.id}::uuid, 'Perfil', 'PUBLIC_AGREEMENT') RETURNING id
+    INSERT INTO jurisdiction_profiles (tenant_id, name, scope, daily_service_catalog_id) VALUES (${tenant.id}::uuid, 'Perfil', 'PUBLIC_AGREEMENT', ${dailyServiceCatalogId}::uuid) RETURNING id
   `;
   const [process] = await admin.$queryRaw`
     INSERT INTO impound_processes (tenant_id, profile_id, origin_authority, vehicle_unidentified, unidentified_reason, status, entered_at, frozen_at, custody_seq_head, custody_hash_head)
