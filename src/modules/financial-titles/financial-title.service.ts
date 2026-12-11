@@ -103,6 +103,7 @@ import {
   parseSourceType,
   parseTargetStatus,
   readOptionalBoolean,
+  readOptionalFilterFlag,
   roundMoney,
 } from "./financial-title.validators.js";
 
@@ -157,6 +158,8 @@ export function buildFinancialTitleListInput(actor: FinancialTitleActorContext, 
     status: parseFilterToken(query.status),
     partyType: parseFilterToken(query.party_type ?? query.partyType),
     costCenterId: parseFilterToken(query.cost_center_id ?? query.costCenterId),
+    // B-LEG-M12-08b-a (§3, t2-14) — "sem centro de custo" (IS NULL no SQL); vale com e sem vista.
+    withoutCostCenter: readOptionalFilterFlag(query.without_cost_center ?? query.withoutCostCenter, "withoutCostCenter"),
     financialCategoryId: parseFilterToken(query.financial_category_id ?? query.financialCategoryId),
     accountId: parseFilterToken(query.account_id ?? query.accountId),
     // B-LEG-M04-02b (§3.6) — filtros novos (lenientes, como os demais).

@@ -121,6 +121,67 @@ export type UpdateFinancialCategoryInput = Partial<
   readonly financialCategoryId: string;
 };
 
+// B-LEG-M12-08b-a (§3) — leitura agregada das classificações sobre os títulos EM ABERTO da organização do
+// ator (situações de FINANCIAL_TITLE_OPEN_STATUSES, sem excluídos). Valores sempre em centavos inteiros: a
+// tela só formata. `months` são as três competências da série ('YYYY-MM', da mais antiga para a atual), que
+// o serviço deriva do relógio injetado no fuso do negócio.
+export type ClassificationUsageQuery = {
+  readonly tenantId: string;
+  readonly direction?: string;
+  readonly months: readonly [string, string, string];
+};
+
+// Uma linha por classificação visível (centros da organização; origens da organização e comuns), com ou sem
+// uso. lastUsedAt = criação do título em aberto mais recente que a usa.
+export type ClassificationUsageRow = {
+  readonly id: string;
+  readonly name: string;
+  readonly isActive: boolean;
+  readonly isGlobal: boolean;
+  readonly openTitleCount: number;
+  readonly openAmountCents: number;
+  readonly lastUsedAt?: Date;
+  readonly monthlyOpenAmountCents: readonly [number, number, number];
+};
+
+export type ClassificationUsage = {
+  readonly id: string;
+  readonly name: string;
+  readonly isActive: boolean;
+  readonly isGlobal: boolean;
+  readonly openTitleCount: number;
+  readonly openAmountCents: number;
+  readonly lastUsedAt?: Date;
+  readonly usedLast90Days: boolean;
+  readonly monthlySeries: readonly { readonly month: string; readonly openAmountCents: number }[];
+  readonly averageOpenAmountCents: number;
+};
+
+export type ClassificationUsageReport = {
+  readonly months: readonly string[];
+  readonly items: readonly ClassificationUsage[];
+};
+
+// B-LEG-M12-08b-a (§3, MF-08) — a sugestão olha o histórico da MESMA parte do título (party_type + party_id,
+// nunca o nome) dentro da organização. Só devolve classificação ATIVA (centro ativo; origem ativa e de tipo
+// ORIGEM) e nunca grava nada.
+export type ClassificationSuggestionQuery = {
+  readonly tenantId: string;
+  readonly partyType: string;
+  readonly partyId: string;
+  readonly direction?: string;
+};
+
+export type SuggestedClassification = {
+  readonly id: string;
+  readonly name: string;
+};
+
+export type ClassificationSuggestion = {
+  readonly costCenter?: SuggestedClassification;
+  readonly originCategory?: SuggestedClassification;
+};
+
 export class FinancialClassificationError extends Error {
   constructor(
     readonly statusCode: number,

@@ -244,6 +244,9 @@ export type ListFinancialTitleInput = {
   readonly status?: string;
   readonly partyType?: string;
   readonly costCenterId?: string;
+  // B-LEG-M12-08b-a (§3, t2-14) — "sem centro de custo": cost_center_id IS NULL, nas linhas E no total. Com
+  // costCenterId explícito junto, o recorte fica vazio (os dois predicados valem).
+  readonly withoutCostCenter?: boolean;
   readonly financialCategoryId?: string;
   // B-LEG-M04-01 — filtro por CAIXA/conta de liquidação prevista (financeiro-001 "Caixa"; T-12).
   readonly accountId?: string;

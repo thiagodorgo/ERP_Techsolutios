@@ -4,6 +4,8 @@ import { recordRequestAuditBestEffort } from "../../core-saas/audit/audit-reques
 import { requireTenantContext } from "../../core-saas/middleware/rbac.middleware.js";
 import { readRouteParam } from "../../core-saas/routes/http.js";
 import {
+  toClassificationSuggestionDto,
+  toClassificationUsageReportDto,
   toCostCenterDto,
   toCostCenterListDto,
   toFinancialCategoryDto,
@@ -90,6 +92,22 @@ export class FinancialClassificationController {
       metadata: { name: item.name, kind: item.kind, isActive: item.isActive },
     });
     return { data: toFinancialCategoryDto(item) };
+  }
+
+  // B-LEG-M12-08b-a — leituras agregadas e sugestão (só leitura; sem auditoria de escrita).
+  async costCenterUsage(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    return { data: toClassificationUsageReportDto(await service.aggregateCostCenterUsage(actor, request.query as Record<string, unknown>)) };
+  }
+
+  async originUsage(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    return { data: toClassificationUsageReportDto(await service.aggregateOriginUsage(actor, request.query as Record<string, unknown>)) };
+  }
+
+  async suggestClassification(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    return { data: toClassificationSuggestionDto(await service.suggestClassification(actor, request.query as Record<string, unknown>)) };
   }
 
   private async resolveServiceWithActor(request: Request) {
