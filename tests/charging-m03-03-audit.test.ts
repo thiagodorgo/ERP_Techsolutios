@@ -178,6 +178,17 @@ test("charging-m03-03-audit — entrada e isenção", async () => {
     ["charging.entry_composition.registered", { itemCount: 1, kinds: ["ADDITIONAL"], idempotentReplay: false }],
     ["charging.entry_exemption.registered", { hasExemption: true }],
   ]);
+  // Allowlist EXATA por ação (o `pick` acima só confere os valores): fora o envelope comum do serviço de
+  // auditoria, nenhuma chave além das da ação — motivo, valor, tenant e payload nunca entram.
+  const envelope = new Set(["actorType", "actorEmail", "outcome", "severity", "correlationId", "requestId", "ipAddress", "userAgent", "resourceType", "resourceId"]);
+  const allowed: Record<string, readonly string[]> = {
+    "charging.entry_composition.registered": ["itemCount", "kinds", "idempotentReplay"],
+    "charging.entry_exemption.registered": ["hasExemption"],
+  };
+  for (const row of rows) {
+    const extra = Object.keys(row.metadata ?? {}).filter((key) => !envelope.has(key) && !allowed[row.action]!.includes(key));
+    assert.deepEqual(extra, [], `${row.action}: ${JSON.stringify(row.metadata)}`);
+  }
   const encoded = JSON.stringify(rows);
   assert.equal(encoded.includes(exemptionReason), false);
   assert.equal(encoded.includes("12.00"), false);
