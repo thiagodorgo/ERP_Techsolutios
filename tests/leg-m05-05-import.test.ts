@@ -126,6 +126,37 @@ test("B-LEG-M05-05 T-13: transformador e DTO aceitam as quatro origens e barram 
   }
 });
 
+test("B-LEG-M05-05 T-09: diferença de uma linha bloqueia fecho; manifesto correto fecha", async () => {
+  const archivedRows: string[] = [];
+  const target: M05ArchiveTarget = {
+    archive: async (record) => { archivedRows.push(`${record.sourceTable}:${record.sourceKey}`); },
+    hold: async () => {},
+    hasMap: async () => true,
+  };
+  const result = await archiveLegacyM05({
+    sourceSystem: "patio_legacy", importBatchId: "00000000-0000-4000-8000-000000000009",
+    inventory: m05Inventory(),
+    rows: {
+      patios: [m05Row("patios", "1", { pa_perc: "75,25" })],
+      patio_split: [m05Row("patio_split", "2", { ps_patio: "1", ps_nome_pessoa: "Teste", ps_perc: "40" })],
+    },
+  }, target);
+  assert.equal(result.archived, 2);
+  assert.equal(archivedRows.length, 2);
+  assert.ok(archivedRows.includes("patio_split:2"), "E02 original preservado no acervo");
+  const manifestBatchId = "00000000-0000-4000-8000-000000000009";
+  const correct = reconcileLegacySnapshot({ batchId: manifestBatchId, tables: result.tables, money: [], fiscal: [], media: [], parity: [] });
+  assert.equal(correct.status, "ready");
+  assert.equal(correct.counts.closedTables, result.tables.length);
+  const oneShort = result.tables.map((table) => table.sourceTable === "patios"
+    ? { ...table, preservedKeys: table.preservedKeys.slice(0, -1) }
+    : table);
+  const blocked = reconcileLegacySnapshot({ batchId: manifestBatchId, tables: oneShort, money: [], fiscal: [], media: [], parity: [] });
+  const patios = blocked.counts.tables.find((table) => table.sourceTable === "patios")!;
+  assert.equal(patios.closed, false);
+  assert.equal(patios.missingCount, 1);
+  assert.equal(blocked.status, "blocked");
+});
 function m05Row(source: typeof SOURCES[number], key: string, overrides: Record<string, unknown> = {}): Record<string, unknown> {
   const schema = LEGACY_ARCHIVE_PAYLOAD_SCHEMAS[source];
   return {
