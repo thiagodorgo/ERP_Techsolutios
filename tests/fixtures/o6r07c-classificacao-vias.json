@@ -827,6 +827,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/legacy-archive/summary": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/legacy-import/batches/:batchId/reconciliation": {
   "classe": "LEITURA",
   "n": 1
