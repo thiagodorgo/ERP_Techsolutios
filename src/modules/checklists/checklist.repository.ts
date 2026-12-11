@@ -245,6 +245,11 @@ export type CreateRunResult = {
   readonly created: boolean;
 };
 
+export type CurrentYardExitRunInput = {
+  readonly tenantId: string;
+  readonly processId: string;
+};
+
 export interface ChecklistRepository {
   listTemplates(tenantId: string): Promise<readonly ChecklistTemplate[]>;
   listPublishedTemplates(tenantId: string): Promise<readonly ChecklistTemplate[]>;
@@ -259,6 +264,8 @@ export interface ChecklistRepository {
   createRun(data: CreateRunData, template: ChecklistTemplate): Promise<CreateRunResult>;
   listRuns(tenantId: string): Promise<readonly ChecklistRun[]>;
   getRun(tenantId: string, runId: string): Promise<RepositoryRunDetails | null>;
+  /** Versão terminal vigente da vistoria de saída ligada ao processo, sempre recortada pelo tenant. */
+  getCurrentYardExitRun(input: CurrentYardExitRunInput): Promise<RepositoryRunDetails | null>;
   // P0a — lookup durável por chave de idempotência do mobile (local_run_id). tenant-scoped.
   getRunByClientKey(tenantId: string, clientRunKey: string): Promise<ChecklistRun | null>;
   // CHECKLIST P1 PR-04c (§8) — carimba a FASE numa run que já existe, SÓ quando ela ainda não tem fase.
@@ -590,6 +597,28 @@ export class InMemoryChecklistRepository implements ChecklistRepository {
     }
 
     return this.buildRunDetails(run);
+  }
+
+  async getCurrentYardExitRun(input: CurrentYardExitRunInput): Promise<RepositoryRunDetails | null> {
+    const roots = [...this.runs.values()]
+      .filter(
+        (run) =>
+          run.tenantId === input.tenantId &&
+          run.relatedEntityType === "impound_process" &&
+          run.relatedEntityId === input.processId &&
+          run.role === "custody_exit" &&
+          run.reopenedFromRunId === undefined,
+      )
+      .sort((left, right) => right.createdAt.getTime() - left.createdAt.getTime());
+    let current = roots[0];
+    while (current) {
+      const successor = [...this.runs.values()].find(
+        (run) => run.tenantId === input.tenantId && run.reopenedFromRunId === current?.id,
+      );
+      if (!successor) break;
+      current = successor;
+    }
+    return current ? this.buildRunDetails(current) : null;
   }
 
   async updateRun(data: UpdateRunData): Promise<RepositoryRunDetails | null> {

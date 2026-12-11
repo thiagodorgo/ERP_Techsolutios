@@ -315,6 +315,7 @@ test("(ii) salto B: 5 reasons DISTINTOS (reconciliation, debts, requirement, aut
   await seedMemoryTariff(tenantId, recon.dailyServiceCatalogId, 40);
   await accrueDailies(tenantId, recon.processId, 35);
   await release.start(who, recon.processId, { recipient_name: "R" });
+  await release.approve(who, recon.processId, {});
   await expectReason(release.consume(who, recon.processId), "release_reconciliation_pending");
 
   // release_debts_unsettled: REMOVAL não quitada, sem diárias (reconciliação vazia = consistente).
@@ -322,6 +323,7 @@ test("(ii) salto B: 5 reasons DISTINTOS (reconciliation, debts, requirement, aut
   await seedMemoryTariff(tenantId, debts.dailyServiceCatalogId, 40);
   await addRemoval(tenantId, debts.processId);
   await release.start(who, debts.processId, { recipient_name: "R" });
+  await release.approve(who, debts.processId, {});
   await expectReason(release.consume(who, debts.processId), "release_debts_unsettled");
 
   // release_requirement_unmet: quitado, mas requisito required não satisfeito.
@@ -413,6 +415,7 @@ test("(iii-M1) insider posta ADJUSTMENT parcial (−0,01) na DAILY sobre-acumula
   await release.start(who, ctx.processId, { recipient_name: "R" });
   const stateBefore = await charge.getReleaseChargeState(tenantId, ctx.processId);
   assert.equal(stateBefore?.reconciliationConsistent, false, "ADJUSTMENT parcial NÃO reconcilia (líquido≠0)");
+  await release.approve(who, ctx.processId, {});
   await expectReason(release.consume(who, ctx.processId), "release_reconciliation_pending");
 
   // settle posta o RESÍDUO que zera o líquido (−29,99), não a magnitude cheia da DAILY.
