@@ -373,10 +373,13 @@ export function parseInspectionCorrectionReason(value: unknown): string {
     throw new ImpoundError(400, "IMPOUND_INVALID", "inspection_correction_reason_invalid", "O motivo da correção deve ser um texto.", "reason");
   }
   const normalized = value.trim();
-  if (normalized.length < 5) {
+  // Conta CARACTERES (pontos de código), como o `char_length` do CHECK do banco; `.length` conta unidades
+  // UTF-16 e deixaria passar um motivo com emoji que o banco recusa (erro 500 em vez de 400).
+  const characters = Array.from(normalized).length;
+  if (characters < 5) {
     throw new ImpoundError(400, "IMPOUND_INVALID", "inspection_correction_reason_too_short", "O motivo da correção deve ter ao menos 5 caracteres.", "reason");
   }
-  if (normalized.length > 500) {
+  if (characters > 500) {
     throw new ImpoundError(400, "IMPOUND_INVALID", "inspection_correction_reason_too_long", "O motivo da correção deve ter no máximo 500 caracteres.", "reason");
   }
   return normalized;

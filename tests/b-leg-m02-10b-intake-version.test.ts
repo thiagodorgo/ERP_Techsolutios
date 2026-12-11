@@ -195,6 +195,9 @@ test("T-05c: GET histórico devolve original e correção com motivo, autor e da
       [{ reason: "   ", expected_version: 2, observations: "x" }, 400, "inspection_correction_reason_required"],
       [{ reason: "curt", expected_version: 2, observations: "x" }, 400, "inspection_correction_reason_too_short"],
       [{ reason: "x".repeat(501), expected_version: 2, observations: "x" }, 400, "inspection_correction_reason_too_long"],
+      // O limite conta caracteres, como o `char_length` do CHECK: 4 emojis são 8 unidades UTF-16, mas 4 caracteres.
+      [{ reason: "\u{1F600}".repeat(4), expected_version: 2, observations: "x" }, 400, "inspection_correction_reason_too_short"],
+      [{ reason: "\u{1F600}".repeat(501), expected_version: 2, observations: "x" }, 400, "inspection_correction_reason_too_long"],
       [{ reason: "Motivo valido", observations: "x" }, 400, "inspection_expected_version_required"],
       [{ reason: "Motivo valido", expected_version: 0, observations: "x" }, 400, "inspection_expected_version_required"],
       [{ reason: "Motivo valido", expected_version: 2 }, 400, "inspection_correction_empty"],
