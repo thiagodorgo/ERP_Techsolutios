@@ -5,7 +5,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 const connectionString = process.env.DATABASE_URL;
-const expectedIndex = "create unique index process_charges_removal_client_action_key on public.process_charges using btree (tenant_id, client_action_id) where ((client_action_id is not null) and ((kind)::text = 'removal'::text))";
+const expectedIndex = "create unique index process_charges_removal_client_action_key on public.process_charges using btree (tenant_id, client_action_id) where ((client_action_id is not null) and (kind = 'removal'::text))";
 
 if (!connectionString) {
   test("tow_charge exige DATABASE_URL", { skip: "Defina DATABASE_URL para a suíte -db." });
