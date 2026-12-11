@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-leg-m02-15b-media-db.test.ts",
+  "destination": "postgres",
+  "reason": "Testes de midia M02 (replay/conflito de hash, plug da assinatura pendente e isolamento de 3 organizacoes) exigem PostgreSQL com RLS e papel NOSUPERUSER NOBYPASSRLS."
+}

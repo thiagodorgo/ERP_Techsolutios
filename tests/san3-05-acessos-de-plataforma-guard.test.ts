@@ -1181,6 +1181,54 @@ const NOVAS: ReadonlyMap<string, string> = new Map([
     k("L1", "src/modules/parties/external-lookup/external-lookup-prisma.repository.ts", "-.lockPartyTx", "tx", "RAW-SQL($queryRaw) OPACO", "?", "PARAMETRO(tx)", "×1"),
     "B-FIX-M08-CONTATO-VIGENTE-UNICO: lockPartyTx é a trava da pessoa exigida pelo §3.2 — um SELECT p.id FROM parties p ... FOR UPDATE via $queryRaw, chamado como PRIMEIRA instrução de addMissingContacts (antes do findMany dos vigentes), para serializar por pessoa toda escrita de party_contacts na consulta externa. O tx vem do callback de withTenantRls (recordResult), com o GUC da organização já setado; o SQL é estático com bind tenant_id/id e não lê nem escreve outra tabela — a forma é a do precedente lockTenantRow (B-PROV-MODELOS-PATIO). Não muda ordem, resultado ordenado nem regra de negócio da escrita (P2 segue na fatia 2, PARADA).",
   ],
+  [
+    k("L1", "src/modules/legacy-import/importers/m02-media.import.ts", "-.applySlice", "tx.historicalAttachment", "historicalAttachment.findMany", "historical_attachments", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M02-15b: applySlice recebe tx de withTenantRls(client, tenantId, ...) via applyLegacyM02Media; historicalAttachment.findMany filtra por tenant_id no where. O bloco nao publica rota nem instancia o repositorio com o cliente global.",
+  ],
+  [
+    k("L1", "src/modules/legacy-import/importers/m02-media.import.ts", "-.applySlice", "tx.legacyImportIssue", "legacyImportIssue.upsert", "legacy_import_issues", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M02-15b: applySlice recebe tx de withTenantRls(client, tenantId, ...) via applyLegacyM02Media; legacyImportIssue.upsert inclui tenant_id no where (indice unico composto) e nos dados. O bloco nao publica rota nem instancia o repositorio com o cliente global.",
+  ],
+  [
+    k("L1", "src/modules/legacy-import/importers/m02-media.import.ts", "-.resolveCustody", "tx.historicalRecord", "historicalRecord.findFirst", "historical_records", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M02-15b: resolveCustody recebe tx de withTenantRls(client, tenantId, ...) via applyLegacyM02Media; historicalRecord.findFirst filtra por tenant_id no where. O bloco nao publica rota nem instancia o repositorio com o cliente global.",
+  ],
+  [
+    k("L1", "src/modules/legacy-import/importers/m02-media.import.ts", "-.resolveCustody", "tx.impoundProcess", "impoundProcess.findFirst", "impound_processes", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M02-15b: resolveCustody recebe tx de withTenantRls(client, tenantId, ...) via applyLegacyM02Media; impoundProcess.findFirst filtra por tenant_id no where. O bloco nao publica rota nem instancia o repositorio com o cliente global.",
+  ],
+  [
+    k("L1", "src/modules/legacy-import/importers/m02-media.import.ts", "-.storeOpenAttachment", "tx.attachment", "attachment.create", "attachments", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M02-15b: storeOpenAttachment recebe tx de withTenantRls(client, tenantId, ...) via applyLegacyM02Media; attachment.create inclui tenant_id nos dados (tabela FORCE RLS). O bloco nao publica rota nem instancia o repositorio com o cliente global.",
+  ],
+  [
+    k("L1", "src/modules/legacy-import/importers/m02-media.import.ts", "-.storeOpenAttachment", "tx.attachment", "attachment.findFirst", "attachments", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M02-15b: storeOpenAttachment recebe tx de withTenantRls(client, tenantId, ...) via applyLegacyM02Media; attachment.findFirst filtra por tenant_id no where. O bloco nao publica rota nem instancia o repositorio com o cliente global.",
+  ],
+  [
+    k("L1", "src/modules/legacy-import/importers/m02-media.import.ts", "-.upsertManifestRow", "tx.historicalAttachment", "historicalAttachment.create", "historical_attachments", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M02-15b: upsertManifestRow recebe tx de withTenantRls(client, tenantId, ...) via applyLegacyM02Media; historicalAttachment.create inclui tenant_id nos dados (tabela FORCE RLS). O bloco nao publica rota nem instancia o repositorio com o cliente global.",
+  ],
+  [
+    k("L1", "src/modules/legacy-import/importers/m02-media.import.ts", "-.upsertManifestRow", "tx.historicalAttachment", "historicalAttachment.findFirst", "historical_attachments", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M02-15b: upsertManifestRow recebe tx de withTenantRls(client, tenantId, ...) via applyLegacyM02Media; historicalAttachment.findFirst filtra por tenant_id no where. O bloco nao publica rota nem instancia o repositorio com o cliente global.",
+  ],
+  [
+    k("L1", "src/modules/legacy-import/importers/m02-media.import.ts", "-.upsertManifestRow", "tx.historicalAttachment", "historicalAttachment.update", "historical_attachments", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M02-15b: upsertManifestRow recebe tx de withTenantRls(client, tenantId, ...) via applyLegacyM02Media; historicalAttachment.update filtra por tenant_id no where (tenant_id_id). O bloco nao publica rota nem instancia o repositorio com o cliente global.",
+  ],
+  [
+    k("L1", "src/modules/legacy-import/media/ingest.ts", "-.persistPendingSignatureOnTx", "tx.historicalAttachment", "historicalAttachment.create", "historical_attachments", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M02-15b: persistPendingSignatureOnTx recebe tx de withTenantRls(client, tenantId, ...) (PrismaLegacyMediaPersistence.storePendingSignature e o executor M02); historicalAttachment.create inclui tenant_id nos dados (tabela FORCE RLS). O bloco nao publica rota nem instancia o repositorio com o cliente global.",
+  ],
+  [
+    k("L1", "src/modules/legacy-import/media/ingest.ts", "-.persistPendingSignatureOnTx", "tx.historicalAttachment", "historicalAttachment.findFirst", "historical_attachments", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M02-15b: persistPendingSignatureOnTx recebe tx de withTenantRls(client, tenantId, ...) (PrismaLegacyMediaPersistence.storePendingSignature e o executor M02); historicalAttachment.findFirst filtra por tenant_id no where. O bloco nao publica rota nem instancia o repositorio com o cliente global.",
+  ],
+  [
+    k("L1", "src/modules/legacy-import/media/ingest.ts", "-.persistPendingSignatureOnTx", "tx.historicalAttachment", "historicalAttachment.update", "historical_attachments", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M02-15b: persistPendingSignatureOnTx recebe tx de withTenantRls(client, tenantId, ...) (PrismaLegacyMediaPersistence.storePendingSignature e o executor M02); historicalAttachment.update filtra por tenant_id no where (tenant_id_id). O bloco nao publica rota nem instancia o repositorio com o cliente global.",
+  ],
 ]);
 
 type GeneratorRun = { readonly status: number | null; readonly stdout: string; readonly stderr: string; readonly keys: string[] };
