@@ -135,6 +135,22 @@ export class PrismaImpoundChecklistLinkRepository implements ImpoundChecklistLin
     };
   }
 
+  async getYardExitRecipientContext(tenantId: string, processId: string) {
+    const release = await this.client.impoundRelease.findFirst({
+      where: {
+        tenant_id: tenantId,
+        process_id: processId,
+        kind: "STANDARD",
+        status: { in: ["IN_PROGRESS", "AUTHORIZED"] },
+      },
+      orderBy: { created_at: "desc" },
+      select: { recipient_party_id: true },
+    });
+    return release
+      ? { ...(release.recipient_party_id ? { recipientPartyId: release.recipient_party_id } : {}) }
+      : undefined;
+  }
+
   async listYardInspectionTypesWithTemplate(
     tenantId: string,
     role: YardChecklistRole,
@@ -301,6 +317,12 @@ export class RlsPrismaImpoundChecklistLinkRepository implements ImpoundChecklist
   getYardProcessLocation(tenantId: string, processId: string): Promise<YardProcessLocation | undefined> {
     return withTenantRls(this.prismaClient, tenantId, (tx) =>
       new PrismaImpoundChecklistLinkRepository(tx).getYardProcessLocation(tenantId, processId),
+    );
+  }
+
+  getYardExitRecipientContext(tenantId: string, processId: string) {
+    return withTenantRls(this.prismaClient, tenantId, (tx) =>
+      new PrismaImpoundChecklistLinkRepository(tx).getYardExitRecipientContext(tenantId, processId),
     );
   }
 
