@@ -10,8 +10,17 @@ import type { ApprovalService } from "../work-orders/approval.service.js";
 import { createDefaultApprovalService } from "../work-orders/approval.service.js";
 import { legacyArchiveAuditMetadata, legacyArchiveSelectionHash } from "./legacy-archive.audit.js";
 import { toLegacyArchiveRecordDto, type LegacyArchiveRecordDto } from "./legacy-archive.dto.js";
+import type { LegacyArchivePeopleRepository } from "./legacy-archive-people-prisma.repository.js";
+import type { LegacyArchiveSummary, LegacyPeopleContext } from "./legacy-archive-people.js";
 import type { LegacyArchiveReadRepository } from "./legacy-archive-prisma.repository.js";
-import { encodeCursor, FINANCIAL_LEGACY_SOURCES, type LegacyArchiveFilters, type LegacyArchiveListInput } from "./legacy-archive.validators.js";
+import {
+  encodeCursor,
+  FINANCIAL_LEGACY_SOURCES,
+  SCREEN_SOURCES,
+  type LegacyArchiveFilters,
+  type LegacyArchiveListInput,
+  type LegacyArchiveScreen,
+} from "./legacy-archive.validators.js";
 
 const EXPORT_APPROVAL_HOURS = 24;
 
@@ -21,18 +30,59 @@ export class LegacyArchiveService {
     private readonly resolveApprovalService: () => Promise<ApprovalService> = createDefaultApprovalService,
     private readonly getStorageObject: (provider: "local" | "s3", storageKey: string) => Promise<ChecklistStorageObject> =
       (provider, storageKey) => createChecklistStorageProviderByName(provider).getObject({ storageKey }),
+    private readonly peopleRepository?: LegacyArchivePeopleRepository,
   ) {}
 
   async list(actor: AuthenticatedActor, input: LegacyArchiveListInput) {
     this.assertTenantActor(actor);
     this.assertFinancialAccess(actor, input);
-    const page = await this.repository.list(actor.tenantId, input);
-    const records = page.records.map(toLegacyArchiveRecordDto);
+    const isPeopleSource = input.sourceTable === "usuarios" || input.sourceTable === "perfil";
+    let effectiveInput: LegacyArchiveListInput = { ...input, recordIds: undefined };
+    if (input.peopleFilter && isPeopleSource) {
+      if (input.peopleFilter.accessMonth !== undefined) this.assertAccessLogPermission(actor);
+      if (input.peopleFilter.destination && !canSeeMigrationDestination(actor)) {
+        throw new LegacyArchiveError(403, "FORBIDDEN", "destination_permission_required", "Acesso não permitido.");
+      }
+      const recordIds = await this.requirePeopleRepository().matchingRecordIds(actor.tenantId, input.sourceTable as "usuarios" | "perfil", input.peopleFilter);
+      // Nenhum registro casa: página vazia e total 0, sem consultar a lista.
+      if (recordIds.length === 0) return { records: [], nextCursor: null, total: 0 };
+      effectiveInput = { ...effectiveInput, recordIds };
+    }
+    const page = await this.repository.list(actor.tenantId, effectiveInput);
+    let contexts: ReadonlyMap<string, LegacyPeopleContext> = new Map();
+    if (input.sourceTable === "usuarios" && this.peopleRepository && page.records.length > 0) {
+      contexts = await this.peopleRepository.contextFor(actor.tenantId, page.records, {
+        includeMigration: canSeeMigrationDestination(actor),
+        includeLastAccess: actor.permissions.includes("legacy_archive:read_access_log"),
+      });
+    }
+    const records = page.records.map((record) => {
+      const dto = toLegacyArchiveRecordDto(record);
+      const legacyContext = contexts.get(record.id);
+      return legacyContext ? { ...dto, legacyContext } : dto;
+    });
     const last = page.hasMore ? page.records.at(-1) : undefined;
     return {
       records,
       nextCursor: last ? encodeCursor({ businessDate: last.business_date?.toISOString() ?? null, id: last.id }) : null,
+      total: page.total,
     };
+  }
+
+  // B-LEG-M11-08b-0 — números do recorte numa resposta só: contagem por fonte (só as que o ator lê) e, em `people`,
+  // o resumo de usuários e perfis. Destino só para quem vê o destino (Q-08B-1 = A); acesso por mês só com
+  // `legacy_archive:read_access_log` (Q-08B-2 = A). Sem a permissão, a chave nem aparece.
+  async summary(actor: AuthenticatedActor, input: { readonly screen: LegacyArchiveScreen }): Promise<LegacyArchiveSummary> {
+    this.assertTenantActor(actor);
+    const canReadFinancial = actor.permissions.includes("legacy_archive:read_financial");
+    const sources = SCREEN_SOURCES[input.screen].filter((source) => !FINANCIAL_LEGACY_SOURCES.includes(source) || canReadFinancial);
+    const counts = await this.repository.countBySource(actor.tenantId, sources);
+    if (input.screen !== "people") return { screen: input.screen, sources: counts };
+    const people = await this.requirePeopleRepository().peopleSummary(actor.tenantId, {
+      includeDestination: canSeeMigrationDestination(actor),
+      includeAccessByMonth: actor.permissions.includes("legacy_archive:read_access_log"),
+    });
+    return { screen: input.screen, sources: counts, people };
   }
 
   async get(actor: AuthenticatedActor, recordId: string, filters: LegacyArchiveFilters): Promise<LegacyArchiveRecordDto> {
@@ -168,6 +218,17 @@ export class LegacyArchiveService {
     }
   }
 
+  private assertAccessLogPermission(actor: AuthenticatedActor): void {
+    if (!actor.permissions.includes("legacy_archive:read_access_log")) throw new LegacyArchiveError(403, "FORBIDDEN", "access_log_permission_required", "Acesso não permitido.");
+  }
+
+  private requirePeopleRepository(): LegacyArchivePeopleRepository {
+    if (!this.peopleRepository) {
+      throw new LegacyArchiveError(503, "LEGACY_ARCHIVE_UNAVAILABLE", "people_reader_unavailable", "Acervo temporariamente indisponível.");
+    }
+    return this.peopleRepository;
+  }
+
   private assertExportPermission(actor: AuthenticatedActor): void {
     if (!actor.permissions.includes("legacy_archive:export")) throw new LegacyArchiveError(403, "FORBIDDEN", "export_permission_required", "Acesso não permitido.");
   }
@@ -186,6 +247,14 @@ export class LegacyArchiveService {
       metadata: legacyArchiveAuditMetadata(filters, recordCount, outcome),
     });
   }
+}
+
+// Q-08B-1 = A — vê o destino de cada usuário antigo quem tem a mesma interseção do `GET /users`: a leitura do
+// acervo de pessoas (o portão da rota já exige `legacy_archive:read`) E `users.read`. Concessão individual vale:
+// é o conjunto efetivo de permissões do ator.
+function canSeeMigrationDestination(actor: AuthenticatedActor): boolean {
+  return actor.permissions.includes("users.read") && actor.permissions.includes("legacy_archive:read_people") &&
+    actor.permissions.includes("legacy_archive:read");
 }
 
 function isVerifiedAttachment(attachment: HistoricalAttachment): boolean {
@@ -212,7 +281,12 @@ function exportApprovalRequired(): LegacyArchiveError {
 
 let defaultService: LegacyArchiveService | undefined;
 export async function createDefaultLegacyArchiveService(): Promise<LegacyArchiveService> {
-  defaultService ??= new LegacyArchiveService(new (await import("./legacy-archive-prisma.repository.js")).PrismaLegacyArchiveReadRepository());
+  defaultService ??= new LegacyArchiveService(
+    new (await import("./legacy-archive-prisma.repository.js")).PrismaLegacyArchiveReadRepository(),
+    createDefaultApprovalService,
+    undefined,
+    new (await import("./legacy-archive-people-prisma.repository.js")).PrismaLegacyArchivePeopleRepository(),
+  );
   return Promise.resolve(defaultService);
 }
 
