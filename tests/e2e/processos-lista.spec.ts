@@ -77,6 +77,16 @@ test.beforeAll(async () => {
   }
 });
 
+// A linha não tem ação (D-PADRAO-BLOCOS-CLICAVEIS): "Abrir ficha do processo" fica no detalhe que a linha abre logo abaixo.
+async function abrirFichaPelaLinha(page: Page, placa: string) {
+  const linha = page.locator("tr[data-row-key]", { hasText: placa }).first();
+  await expect(linha.getByRole("link")).toHaveCount(0);
+  await expect(linha.getByRole("button")).toHaveCount(0);
+  if ((await linha.getAttribute("aria-expanded")) !== "true") await linha.click();
+  await expect(linha).toHaveAttribute("aria-expanded", "true");
+  await expect(linha.locator("xpath=following-sibling::tr[1]").getByRole("link", { name: "Abrir ficha do processo" })).toBeVisible();
+}
+
 async function buscar(page: Page, termo: string) {
   const resposta = page.waitForResponse(
     (response) => response.url().includes("/api/v1/impound-processes?") && new URL(response.url()).searchParams.get("search") === termo,
@@ -87,15 +97,15 @@ async function buscar(page: Page, termo: string) {
 
 test("aceite 001 — a fila Em pátio mostra o estoque inteiro (180) com o total do servidor, paginado no servidor", async ({ page }) => {
   await page.goto("/patios/processos?fila=em-patio");
-  await expect(page.getByRole("heading", { name: /Processos de custódia/ })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Processos", exact: true })).toBeVisible();
 
   await buscar(page, "QXZ");
   await expect(page.getByText(`${EM_PATIO} registro(s)`)).toBeVisible();
   await expect(page.getByText(`1–20 de ${EM_PATIO}`)).toBeVisible();
-  for (const coluna of ["Fabricante", "Modelo", "Cor", "Situação", "Entrada"]) {
+  for (const coluna of ["Fabricante", "Modelo", "Situação", "Entrada"]) {
     await expect(page.getByRole("columnheader", { name: coluna })).toBeVisible();
   }
-  await expect(page.getByRole("link", { name: /Abrir o dossiê do processo QXZ/ }).first()).toBeVisible();
+  await abrirFichaPelaLinha(page, "QXZ");
 
   // A página 2 é pedida AO SERVIDOR (offset), não recortada de uma janela carregada.
   const segunda = page.waitForRequest((request) => request.url().includes("/api/v1/impound-processes?") && new URL(request.url()).searchParams.get("offset") === "20");
@@ -106,11 +116,11 @@ test("aceite 001 — a fila Em pátio mostra o estoque inteiro (180) com o total
 
 test("aceite 008 — veículo liberado há 2 anos é achado no servidor pelo chassi e pelo RENAVAM, com o total", async ({ page }) => {
   await page.goto("/patios/processos");
-  await expect(page.getByRole("heading", { name: /Processos de custódia/ })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Processos", exact: true })).toBeVisible();
 
   for (const termo of [CHASSI_ANTIGO, RENAVAM_ANTIGO]) {
     await buscar(page, termo);
     await expect(page.getByText("1 registro(s)")).toBeVisible();
-    await expect(page.getByRole("link", { name: `Abrir o dossiê do processo ${PLACA_ANTIGA}` }).first()).toBeVisible();
+    await abrirFichaPelaLinha(page, PLACA_ANTIGA);
   }
 });

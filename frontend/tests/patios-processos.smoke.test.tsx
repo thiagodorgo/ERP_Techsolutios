@@ -92,8 +92,9 @@ async function renderProcessos(permissions: readonly string[], initialEntry = "/
 test("processos renderiza cabeçalho, subtítulo, filtros e estado vazio honesto (D-007)", async () => {
   const html = await renderProcessos(["impound:read", "impound:create"]);
 
-  assert.match(html, /Processos de custódia/);
-  assert.match(html, /Veículos sob custódia da organização/);
+  // B-LEG-M01-04 (04b): título e subtítulo da referência aprovada (`processos-3opcoes.reference.html`).
+  assert.match(html, /<h1[^>]*>Processos<\/h1>/);
+  assert.match(html, /Veículos sob custódia nos pátios da organização/);
   // Filtros: Fila + Situação + Pátio (page-header com ações à direita; §11). B-LEG-M01-02: a busca é de servidor multi-campo.
   assert.match(html, /Fila/);
   assert.match(html, /Situação/);
@@ -112,7 +113,7 @@ test("processos mostra 'Novo processo' com impound:create", async () => {
 
 test("processos esconde 'Novo processo' sem impound:create (a UI só molda; backend é a autoridade)", async () => {
   const html = await renderProcessos(["impound:read"]);
-  assert.match(html, /Processos de custódia/);
+  assert.match(html, /<h1[^>]*>Processos<\/h1>/);
   assert.match(html, /Nenhum processo de custódia/);
   assert.doesNotMatch(html, /Novo processo/);
 });

@@ -13,9 +13,12 @@ import {
 import { LEGACY_ACCESS_ROLE_KEYS } from "../../core-saas/permissions/legacy-access.catalog.js";
 import { generateInitialPassword } from "../../authority/authority-password.js";
 import {
+  assertRowsBelongToIdentity,
   assertRowsBelongToTenant,
   setIdentityRlsContext,
   setTenantRlsContext,
+  withTargetIdentityRlsContext,
+  withTenantRls,
   withTenantRlsBudget,
   type TenantRlsBudget,
 } from "../../../database/rls.js";
@@ -131,6 +134,36 @@ export type ResetPair = {
   readonly tenantId: string;
   readonly userId: string;
 };
+
+// B-SEG-RESET-GESTOR-GRUPO (§3.2 do plano; P-8 do dono, 12/12) — o alvo do reset é a identidade gestora do grupo
+// VIGENTE da organização ativa, e o ator não tem papel de plataforma. Erro INTERNO: nunca atravessa a rota; os dois
+// resets o convertem no `targetNotManageableError()` existente depois de gravar a auditoria de negação.
+class GroupManagerResetForbiddenError extends Error {
+  constructor() {
+    super("group_manager_reset_forbidden");
+    this.name = "GroupManagerResetForbiddenError";
+  }
+}
+
+// O que a catraca do gestor conferiu: a identidade do par que ela resolveu (null = par ainda sem vínculo). Ausente
+// (`undefined`) quando a catraca não chegou à identidade (ator de plataforma, pátio sem grupo vigente ou grupo
+// removido). ERRATA SEG-a E1 — os dois resets comparam esta identidade com a da linha TRAVADA do par.
+type GroupManagerCheck = { readonly checkedIdentityId: string | null };
+
+// As duas ações da auditoria de negação (§3.3 do plano), uma por reset.
+const GROUP_MANAGER_RESET_DENIED_ACTION = {
+  password: "user.password_reset_denied",
+  secondFactor: "user.second_factor_reset_denied",
+} as const;
+
+type GroupManagerResetDeniedAction =
+  (typeof GROUP_MANAGER_RESET_DENIED_ACTION)[keyof typeof GROUP_MANAGER_RESET_DENIED_ACTION];
+
+// ERRATA SEG-a E1 — corrida de religação: a catraca resolve a identidade ANTES das travas FOR UPDATE; se uma religação
+// confirmou no meio e moveu o par para outra identidade, a decisão da catraca não vale mais → 503 fixo, nada muda.
+function assertGroupManagerCheckHolds(check: GroupManagerCheck | undefined, lockedIdentityId: string): void {
+  if (check !== undefined && check.checkedIdentityId !== lockedIdentityId) throw resetUnavailableError();
+}
 
 function sameResetPair(a: ResetPair, b: ResetPair): boolean {
   return a.tenantId === b.tenantId && a.userId === b.userId;
@@ -882,7 +915,7 @@ export class IdentityLinkService {
           // B-GRAVE-HIERARQUIA-ACESSO (Fatia A) — a régua do passo 4b do 2º fator, DIRETO no pátio do
           // ator: é o MESMO método, não uma cópia (CA-A7). Depois do teste de plataforma e antes de
           // qualquer trava ou escrita, dentro de `withTenantRlsBudget`.
-          await this.assertOwnPairManageable(tx, actor, target.id, targetAssignments.map((assignment) => assignment.role.key), deadline);
+          const groupManagerCheck = await this.assertOwnPairManageable(tx, actor, target.id, targetAssignments.map((assignment) => assignment.role.key), deadline);
 
           // T1 (UEM-02, reset × religação) — trava FOR UPDATE do vínculo do PAR do alvo ANTES de ler a
           // identidade dele: a religação que move esse vínculo (o alvo como conta provada) trava a mesma linha
@@ -912,6 +945,9 @@ export class IdentityLinkService {
             await this.resolveResetFamily(tx, actor.tenantId, pairLink, deadline);
             throw resetUnavailableError();
           }
+
+          // ERRATA SEG-a E1 — a identidade travada é a que a catraca do gestor conferiu; senão 503, nada muda.
+          assertGroupManagerCheckHolds(groupManagerCheck, pairLink.identity_id);
 
           // B-APP-ORG-2S (1.8.3 §2.3, P1 (a)) — descobre e grava os pares pendentes em ordem de pátio; depois da
           // última escrita, repete a descoberta até uma volta não achar par novo. Assim, concessão em voo também
@@ -969,6 +1005,10 @@ export class IdentityLinkService {
         },
       );
     } catch (error) {
+      if (error instanceof GroupManagerResetForbiddenError) {
+        await this.denyGroupManagerReset(actor, targetUserId, GROUP_MANAGER_RESET_DENIED_ACTION.password);
+      }
+
       if (isIdentityLinkError(error)) {
         throw error;
       }
@@ -1047,7 +1087,7 @@ export class IdentityLinkService {
           // PODER do par (catálogo, `role_permissions` deste pátio e concessão individual `allow` não
           // revogada) vem de `readPairHeldPermissionKeys`, sob o GUC que já está na organização do
           // ator — a recusa continua dentro de `withTenantRlsBudget`, antes de qualquer escrita.
-          await this.assertOwnPairManageable(tx, actor, target.id, targetAssignments.map((assignment) => assignment.role.key), resetDeadline);
+          const groupManagerCheck = await this.assertOwnPairManageable(tx, actor, target.id, targetAssignments.map((assignment) => assignment.role.key), resetDeadline);
 
           // T1 (UEM-02) + GR5 — a identidade lida como pista ordena as travas; a identidade definitiva
           // vem da linha do próprio par sob FOR UPDATE.
@@ -1070,6 +1110,9 @@ export class IdentityLinkService {
             await this.resolveResetFamily(tx, actor.tenantId, pairLink, resetDeadline);
             throw resetUnavailableError();
           }
+
+          // ERRATA SEG-a E1 — a identidade travada é a que a catraca do gestor conferiu; senão 503, nada muda.
+          assertGroupManagerCheckHolds(groupManagerCheck, pairLink.identity_id);
 
           const actorTenant = await tx.tenant.findUnique({ where: { id: actor.tenantId }, select: { name: true } });
           const actorTenantName = actorTenant?.name ?? "";
@@ -1137,6 +1180,10 @@ export class IdentityLinkService {
         },
       );
     } catch (error) {
+      if (error instanceof GroupManagerResetForbiddenError) {
+        await this.denyGroupManagerReset(actor, targetUserId, GROUP_MANAGER_RESET_DENIED_ACTION.secondFactor);
+      }
+
       if (isIdentityLinkError(error)) {
         throw error;
       }
@@ -1152,15 +1199,19 @@ export class IdentityLinkService {
   // (PODER: catálogo, `role_permissions` do pátio e concessão individual `allow` não revogada) e o do
   // ATOR é `minActorRoleRank` (papéis do claim). `targetRank <= actorRank` → 403 `target_not_manageable`
   // lançado dentro da transação, antes de qualquer escrita.
+  // B-SEG-RESET-GESTOR-GRUPO (§3.2 do plano) — antes da comparação de degrau, a catraca do gestor do grupo: o gestor
+  // vivo do grupo vigente só é alcançado por papel de plataforma. ERRATA SEG-a E1 — devolve o que a catraca conferiu,
+  // para os dois resets o compararem com a identidade da linha travada.
   private async assertOwnPairManageable(
     tx: Prisma.TransactionClient,
     actor: AuthenticatedActor,
     targetUserId: string,
     targetRoleKeys: readonly string[],
     deadline: number,
-  ): Promise<void> {
+  ): Promise<GroupManagerCheck | undefined> {
     const actorHasOrgAdmin = actor.roles.includes("tenant_admin");
     const actorHasPlatform = actor.roles.some((role) => isPlatformRole(role));
+    const groupManagerCheck = await this.assertTargetIsNotGroupManager(tx, actor, targetUserId, deadline);
 
     if (!actorHasOrgAdmin && !actorHasPlatform) {
       const actorRank = minActorRoleRank(actor.roles);
@@ -1168,6 +1219,103 @@ export class IdentityLinkService {
 
       if (targetRank <= actorRank) throw targetNotManageableError();
     }
+
+    return groupManagerCheck;
+  }
+
+  // B-SEG-RESET-GESTOR-GRUPO (§3.2 do plano; P-8 do dono, 12/12) — a catraca do gestor do grupo, SÓ LEITURA, antes de
+  // qualquer trava ou escrita do reset. O alvo está protegido quando, no mesmo instante lógico: o par (organização do
+  // ator, alvo) resolve uma identidade; a organização ativa tem vínculo vigente hoje (dia de negócio de São Paulo,
+  // `[valid_from, valid_to)`, o MESMO relógio e a MESMA regra da família); o grupo não está removido; a identidade tem
+  // marca viva DESSE grupo; e o ator não tem papel de plataforma. A marca é lida pelo braço de IDENTIDADE da política
+  // (nunca pela organização da plataforma), sob o contexto temporário de `withTargetIdentityRlsContext`, com o canário de
+  // identidade. Marca viva → `GroupManagerResetForbiddenError`; senão a hierarquia segue.
+  private async assertTargetIsNotGroupManager(
+    tx: Prisma.TransactionClient,
+    actor: AuthenticatedActor,
+    targetUserId: string,
+    deadline: number,
+  ): Promise<GroupManagerCheck | undefined> {
+    const actorHasPlatform = actor.roles.some((role) => isPlatformRole(role));
+    if (actorHasPlatform) return;
+
+    await setTenantRlsContext(tx, actor.tenantId);
+    const day = todayBusinessDate(resetGroupClock.now());
+    const groupId = await this.groupOfTenantToday(tx, actor.tenantId, day);
+    if (groupId === null) return;
+
+    const liveGroup = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT id::text AS id FROM economic_groups
+      WHERE id = ${groupId}::uuid
+        AND deleted_at IS NULL
+    `;
+    if (liveGroup.length === 0) return;
+
+    const decision = await withTargetIdentityRlsContext(tx, actor, targetUserId, async (identityId) => {
+      if (identityId === null) return { checkedIdentityId: null, marked: false };
+
+      const marks = await tx.$queryRaw<Array<{ identityId: string }>>`
+        SELECT gm.identity_id::text AS "identityId"
+        FROM economic_group_managers gm
+        WHERE TRUE
+          AND gm.identity_id = ${identityId}::uuid
+          AND group_id = ${groupId}::uuid
+          AND revoked_at IS NULL
+      `;
+
+      assertRowsBelongToIdentity(marks, identityId, "economic_group_managers");
+      assertDeadline(deadline);
+
+      return { checkedIdentityId: identityId, marked: marks.length > 0 };
+    });
+
+    if (decision.marked) throw new GroupManagerResetForbiddenError();
+
+    return { checkedIdentityId: decision.checkedIdentityId };
+  }
+
+  // B-SEG-RESET-GESTOR-GRUPO (§3.3 do plano) — a recusa do gestor do grupo: grava a auditoria de negação e lança o
+  // reason público existente. Falha da auditoria (ERRATA SEG-a E6: também a falta do repositório) → 503 fixo; o reset
+  // já voltou inteiro, nada mudou.
+  private async denyGroupManagerReset(
+    actor: AuthenticatedActor,
+    targetUserId: string,
+    action: GroupManagerResetDeniedAction,
+  ): Promise<never> {
+    try {
+      await this.recordGroupManagerResetDenied(actor, targetUserId, action);
+    } catch {
+      throw resetUnavailableError();
+    }
+
+    throw targetNotManageableError();
+  }
+
+  // A auditoria de negação roda em transação PRÓPRIA da organização do ator, porque a do reset precisa voltar inteira.
+  // Allowlist: os campos principais (organização do ator, ator, recurso `user` + id do alvo, `denied`, `warning`) e, na
+  // metadata, SÓ o reason. Nada de senha, token, segredo, código, hash, sessão, identidade, grupo nem organização externa.
+  private async recordGroupManagerResetDenied(
+    actor: AuthenticatedActor,
+    targetUserId: string,
+    action: GroupManagerResetDeniedAction,
+  ): Promise<void> {
+    const createAuditLogRepository = this.createAuditLogRepository;
+
+    if (!createAuditLogRepository) throw resetUnavailableError();
+
+    await withTenantRls(this.prisma, actor.tenantId, async (tx) => {
+      await new EnterpriseAuditLogService(createAuditLogRepository(tx)).record({
+        tenantId: actor.tenantId,
+        actorId: actor.userId,
+        actorType: "user",
+        action,
+        resourceType: "user",
+        resourceId: targetUserId,
+        outcome: "denied",
+        severity: "warning",
+        metadata: { reason: "target_not_manageable" },
+      });
+    });
   }
 
   // VOLTA A-01 (em-2fa-volta-cl-0912; D-DONO-0712-2FA-HIERARQUIA-A, Q1 = A) — a régua de hierarquia do
