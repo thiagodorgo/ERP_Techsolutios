@@ -156,6 +156,7 @@ const LIFECYCLE_CATALOG: Catalog = {
     ...EXPECTED_CONSTRAINTS.filter((constraint) => constraint.name !== "fiscal_documents_status_chk"),
     { name: "fiscal_documents_archive_chk", definition: "CHECK (((archived_at IS NULL) OR (status = 'REJECTED'::text)))" },
     { name: "fiscal_documents_cancel_action_fkey", definition: "FOREIGN KEY (tenant_id, cancel_action_id) REFERENCES fiscal_document_actions(tenant_id, id) ON UPDATE CASCADE ON DELETE RESTRICT" },
+    { name: "fiscal_documents_cancel_intent_reason_chk", definition: "CHECK (((cancel_dispatch_state <> ALL (ARRAY['PENDING'::text, 'SENT'::text, 'UNKNOWN'::text])) OR ((NULLIF(btrim(cancel_reason), ''::text) IS NOT NULL) AND (cancel_requested_at IS NOT NULL))))" },
     { name: "fiscal_documents_cancel_dispatch_chk", definition: "CHECK ((cancel_dispatch_state = ANY (ARRAY['NONE'::text, 'PENDING'::text, 'SENT'::text, 'UNKNOWN'::text, 'DONE'::text, 'FAILED'::text])))" },
     { name: "fiscal_documents_cancel_reason_chk", definition: "CHECK (((cancel_requested_at IS NULL) OR (cancel_reason IS NOT NULL)))" },
     { name: "fiscal_documents_cancelling_reason_chk", definition: "CHECK (((status <> 'CANCELLING'::text) OR (NULLIF(btrim(cancel_reason), ''::text) IS NOT NULL)))" },

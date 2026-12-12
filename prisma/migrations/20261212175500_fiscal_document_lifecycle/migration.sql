@@ -25,6 +25,7 @@ ALTER TABLE "fiscal_documents" DROP CONSTRAINT "fiscal_documents_status_chk";
 ALTER TABLE "fiscal_documents" ADD CONSTRAINT "fiscal_documents_status_chk" CHECK ("status" IN ('DRAFT','PROCESSING','UNKNOWN','CONFIRMED','REJECTED','CANCELLING','CANCELLED'));
 ALTER TABLE "fiscal_documents" ADD CONSTRAINT "fiscal_documents_cancel_dispatch_chk" CHECK ("cancel_dispatch_state" IN ('NONE','PENDING','SENT','UNKNOWN','DONE','FAILED'));
 ALTER TABLE "fiscal_documents" ADD CONSTRAINT "fiscal_documents_cancel_reason_chk" CHECK ("cancel_requested_at" IS NULL OR "cancel_reason" IS NOT NULL);
+ALTER TABLE "fiscal_documents" ADD CONSTRAINT "fiscal_documents_cancel_intent_reason_chk" CHECK ("cancel_dispatch_state" NOT IN ('PENDING','SENT','UNKNOWN') OR (NULLIF(btrim("cancel_reason"), '') IS NOT NULL AND "cancel_requested_at" IS NOT NULL));
 ALTER TABLE "fiscal_documents" ADD CONSTRAINT "fiscal_documents_cancelling_reason_chk" CHECK ("status" <> 'CANCELLING' OR NULLIF(btrim("cancel_reason"), '') IS NOT NULL);
 ALTER TABLE "fiscal_documents" ADD CONSTRAINT "fiscal_documents_cancelling_requested_at_chk" CHECK ("status" <> 'CANCELLING' OR "cancel_requested_at" IS NOT NULL);
 ALTER TABLE "fiscal_documents" ADD CONSTRAINT "fiscal_documents_archive_chk" CHECK ("archived_at" IS NULL OR "status" = 'REJECTED');
@@ -90,7 +91,7 @@ ALTER TABLE "fiscal_document_events" ADD CONSTRAINT "fiscal_document_events_acto
 ALTER TABLE "fiscal_document_events" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "fiscal_document_events" FORCE ROW LEVEL SECURITY;
 CREATE POLICY "fiscal_document_events_tenant_isolation" ON "fiscal_document_events"
-  USING ("tenant_id" = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
+  USING (("tenant_id" = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid))
   WITH CHECK ("tenant_id" = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
 
 CREATE FUNCTION fiscal_document_events_block_mutation() RETURNS trigger LANGUAGE plpgsql AS $$
