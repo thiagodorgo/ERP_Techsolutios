@@ -51,7 +51,7 @@ if (!connectionString) {
     const h = await bootstrap(connection);
     try {
       const s = await seedCustody(h, "t05-pre", new Date(Date.now() - 3_600_000));
-      await h.charge.createManual(s.actor, s.processId, { kind: "REMOVAL", quantity: "1", unit_amount: "150.00" });
+      await seedRemoval(h, s, "150.00");
       const accountId = await seedAccount(h, s.tenantId);
       const antes = await snapshot(h, s.tenantId, s.processId);
 
@@ -92,7 +92,7 @@ if (!connectionString) {
     const h = await bootstrap(connection);
     try {
       const s = await seedCustody(h, "t05-pos", new Date(Date.now() - 3_600_000));
-      const removal = await h.charge.createManual(s.actor, s.processId, { kind: "REMOVAL", quantity: "1", unit_amount: "150.00" });
+      const removal = await seedRemoval(h, s, "150.00");
       const accountId = await seedAccount(h, s.tenantId);
       // FANTASMA: um ato anterior (OUTRA chave de ação) já baixou esta linha — título, recebimento e linha
       // de recibo gravados — enquanto o ledger segue com ela em aberto. É exatamente o estado que o UNIQUE
@@ -129,7 +129,7 @@ if (!connectionString) {
     const h = await bootstrap(connection);
     try {
       const s = await seedCustody(h, "t05-predicado", new Date(Date.now() - 3_600_000));
-      const first = await h.charge.createManual(s.actor, s.processId, { kind: "REMOVAL", quantity: "1", unit_amount: "150.00" });
+      const first = await seedRemoval(h, s, "150.00");
       const second = await h.charge.createManual(s.actor, s.processId, { kind: "ADDITIONAL", quantity: "1", unit_amount: "40.00" });
       const { createPrismaChargeRepository } = await import("../src/modules/charging/charge-prisma.repository.js");
       const repository = await createPrismaChargeRepository();
@@ -177,7 +177,7 @@ if (!connectionString) {
     const h = await bootstrap(connection);
     try {
       const s = await seedCustody(h, "t06-clique", new Date(Date.now() - 3_600_000));
-      await h.charge.createManual(s.actor, s.processId, { kind: "REMOVAL", quantity: "1", unit_amount: "150.00" });
+      await seedRemoval(h, s, "150.00");
       const accountId = await seedAccount(h, s.tenantId);
       const body = { account_id: accountId, payment_method: "cash", amount: "150.00", client_action_id: randomUUID() };
 
@@ -211,7 +211,7 @@ if (!connectionString) {
     const h = await bootstrap(connection);
     try {
       const s = await seedCustody(h, "t06-corrida", new Date(Date.now() - 3_600_000));
-      await h.charge.createManual(s.actor, s.processId, { kind: "REMOVAL", quantity: "1", unit_amount: "150.00" });
+      await seedRemoval(h, s, "150.00");
       const accountId = await seedAccount(h, s.tenantId);
       const antes = await snapshot(h, s.tenantId, s.processId);
       const body = { account_id: accountId, payment_method: "cash", amount: "150.00", client_action_id: randomUUID() };
@@ -273,7 +273,7 @@ if (!connectionString) {
     const h = await bootstrap(connection);
     try {
       const s = await seedCustody(h, "t07-periodo", new Date(Date.now() - 3_600_000));
-      await h.charge.createManual(s.actor, s.processId, { kind: "REMOVAL", quantity: "1", unit_amount: "150.00" });
+      await seedRemoval(h, s, "150.00");
       const accountId = await seedAccount(h, s.tenantId);
       const antes = await snapshot(h, s.tenantId, s.processId);
       await h.withTenantRls(h.client, s.tenantId, (tx) =>
@@ -370,7 +370,7 @@ if (!connectionString) {
     const h = await bootstrap(connection);
     try {
       const s = await seedCustody(h, "tp5b1", new Date(Date.now() - 3_600_000));
-      await h.charge.createManual(s.actor, s.processId, { kind: "REMOVAL", quantity: "1", unit_amount: "150.00" });
+      await seedRemoval(h, s, "150.00");
       const accountId = await seedAccount(h, s.tenantId);
 
       // 1º ato: quitação TOTAL (150.00) ⇒ 200.
@@ -519,6 +519,7 @@ async function bootstrap(connection: string) {
   assert.equal(env.CORE_SAAS_PERSISTENCE, "prisma", "a suíte fixa CORE_SAAS_PERSISTENCE=prisma ela mesma");
 
   const client = createPrismaClient(connection);
+  const { createPrismaChargeRepository } = await import("../src/modules/charging/charge-prisma.repository.js");
   // A tag TEM de ter chegado ao backend: barreira escopada que nunca casa nada é cegueira nova.
   await assertApplicationNamePropagated(client, applicationName);
   return {
@@ -526,9 +527,24 @@ async function bootstrap(connection: string) {
     withTenantRls,
     deriveCompetencia,
     charge: await chargeModule.createDefaultChargeService(),
+    chargeRepository: await createPrismaChargeRepository(),
     release: await releaseModule.createDefaultReleaseService(),
     tenantIds: [] as string[],
   };
+}
+
+async function seedRemoval(h: Harness, seed: Seed, amount: string) {
+  return h.chargeRepository.createManualCharge({
+    tenantId: seed.tenantId,
+    processId: seed.processId,
+    kind: "REMOVAL",
+    quantity: "1.00",
+    unitAmount: amount,
+    totalAmount: amount,
+    currency: "BRL",
+    actorId: seed.actor.userId,
+    occurredAt: new Date(),
+  });
 }
 
 // Processo de custódia descartável no molde de patio-livro-vazio-db (cadeia de custódia semeada no seq 1).
