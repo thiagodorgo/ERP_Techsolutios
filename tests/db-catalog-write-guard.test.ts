@@ -173,6 +173,13 @@ const FROZEN_ALLOWLIST: ReadonlyMap<string, { readonly count: number; readonly r
       },
     ],
     [
+      "leg-m05-05-issue-codes-migration-drill-db.test.ts",
+      {
+        count: 4,
+        reason: "B-LEG-M05-05 F1: drill em base própria; CREATE ROLE 1 e DROP ROLE 1 sob withRoleCatalogLock, GRANT 2 para esquema e tabela sob a mesma trava",
+      },
+    ],
+    [
       "inventory-migration-drill-db.test.ts",
       {
         count: 4,

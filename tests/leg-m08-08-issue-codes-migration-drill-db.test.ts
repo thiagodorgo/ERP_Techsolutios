@@ -25,6 +25,7 @@ const newCodes = [
   "CONDUTOR_PAPEL_AMBIGUO", "EMAIL_INVALIDO", "FONE_COM_TEXTO",
   "CONTA_BANCARIA_A_CONFIRMAR", "PESSOA_SEM_NOME", "TABELA_SEM_USO_NO_CODIGO", "MEDICAO_MISTURADA",
 ];
+const laterCodes = ["M05_E01", "M05_E02", "M05_E03", "M05_E04", "M05_E05", "M05_E06"];
 const executable = sql.split("\n").filter((line) => !line.trimStart().startsWith("--")).join("\n");
 const statements = executable.split(/;\s*\n/).map((part) => part.replace(/;\s*$/, "").trim())
   .filter((part) => part && !/^(BEGIN|COMMIT)$/i.test(part));
@@ -37,7 +38,7 @@ test("T-M1 migração tem duas sentenças em BEGIN/COMMIT e rollback escrito", (
   assert.equal(statements.length, 2);
   assert.match(sql, /-- Rollback,/);
   assert.equal(/\b(?:DROP\s+TABLE|TRUNCATE|RENAME|DELETE)\b/i.test(executable), false);
-  assert.equal(LEGACY_IMPORT_ISSUE_CODES.length, 22);
+  assert.equal(LEGACY_IMPORT_ISSUE_CODES.length, 28);
 });
 
 const sourceUrl = process.env.DATABASE_URL;
@@ -130,8 +131,8 @@ test("T-M2 drill por prefixo preserva 12 códigos e aceita 10 novos por INSERT r
   assert.equal(Number(rows[0]!.count), 22);
 });
 
-test("T-M3 pg_get_constraintdef coincide com o texto inteiro da lista de 22 códigos", async () => {
-  assert.deepEqual([...LEGACY_IMPORT_ISSUE_CODES], [...oldCodes, ...newCodes]);
+test("T-M3 pg_get_constraintdef coincide com o texto inteiro da lista de 28 códigos", async () => {
+  assert.deepEqual([...LEGACY_IMPORT_ISSUE_CODES], [...oldCodes, ...newCodes, ...laterCodes]);
   const actual = await definition();
   const expected = await db.$transaction(async (tx) => {
     await tx.$executeRawUnsafe(`CREATE TEMP TABLE d0808f1_expected (issue_code text CONSTRAINT legacy_import_issues_issue_code_check ${checkSql([...oldCodes, ...newCodes])}) ON COMMIT DROP`);
