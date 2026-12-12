@@ -2,7 +2,17 @@ import type { HistoricalAttachment, HistoricalRecord } from "@prisma/client";
 
 import { ApprovalService } from "../src/modules/work-orders/approval.service.js";
 import { InMemoryApprovalRepository } from "../src/modules/work-orders/approval.repository.js";
+import type { LegacyArchivePeopleRepository, LegacyPeopleSourceTable, LegacyPeopleSummaryOptions } from "../src/modules/legacy-archive/legacy-archive-people-prisma.repository.js";
+import {
+  legacyUserSituation,
+  sortSourceCounts,
+  type LegacyPeopleContext,
+  type LegacyPeopleContextOptions,
+  type LegacyPeopleFilter,
+  type LegacyPeopleSummaryCounts,
+} from "../src/modules/legacy-archive/legacy-archive-people.js";
 import type { LegacyArchiveReadRepository, LegacyExportApprovalRecord } from "../src/modules/legacy-archive/legacy-archive-prisma.repository.js";
+import type { LegacyArchiveSourceTable } from "../src/modules/legacy-archive/legacy-archive.types.js";
 import type { LegacyArchiveFilters, LegacyArchiveListInput } from "../src/modules/legacy-archive/legacy-archive.validators.js";
 
 export const TENANT_A = "10000000-0000-4000-8000-000000000001";
@@ -71,8 +81,16 @@ export class FakeLegacyArchiveRepository implements LegacyArchiveReadRepository 
   async list(tenantId: string, input: LegacyArchiveListInput) {
     this.calls.push(`list:${tenantId}`);
     this.lastListInput = input;
-    const visible = this.filtered(tenantId, input).slice(0, input.limit + 1);
-    return { records: visible.slice(0, input.limit), hasMore: visible.length > input.limit };
+    const all = this.filtered(tenantId, input);
+    const visible = all.slice(0, input.limit + 1);
+    return { records: visible.slice(0, input.limit), hasMore: visible.length > input.limit, total: all.length };
+  }
+  async countBySource(tenantId: string, sources: readonly LegacyArchiveSourceTable[]) {
+    this.calls.push(`countBySource:${tenantId}`);
+    return sortSourceCounts(sources.map((key) => ({
+      key,
+      total: this.records.filter((record) => record.tenant_id === tenantId && record.source_table === key).length,
+    })));
   }
   async listAll(tenantId: string, filters: LegacyArchiveFilters) {
     this.calls.push(`listAll:${tenantId}`);
@@ -100,11 +118,76 @@ export class FakeLegacyArchiveRepository implements LegacyArchiveReadRepository 
   async recordExportOutcome(tenantId: string, input: { approvalId?: string; actorUserId: string; outcome: "empty" | "denied" | "expired" | "failed"; metadata: unknown }) {
     this.exports.push({ tenantId, approvalId: input.approvalId ?? "", ...input });
   }
-  private filtered(tenantId: string, filters: LegacyArchiveFilters) {
-    return this.records.filter((record) => record.tenant_id === tenantId && record.source_table === filters.sourceTable);
+  private filtered(tenantId: string, filters: LegacyArchiveFilters | LegacyArchiveListInput) {
+    const ids = "recordIds" in filters && filters.recordIds ? new Set(filters.recordIds) : undefined;
+    return this.records.filter((record) => record.tenant_id === tenantId && record.source_table === filters.sourceTable &&
+      (!ids || ids.has(record.id)));
   }
 }
 
 export function memoryApprovalService(): ApprovalService {
   return new ApprovalService(new InMemoryApprovalRepository());
+}
+
+// B-LEG-M11-08b-0 — leitor de pessoas em memória, para os testes de rota. A prova do SQL é a do banco (-db).
+export class FakeLegacyArchivePeopleRepository implements LegacyArchivePeopleRepository {
+  calls: string[] = [];
+  constructor(private readonly archive: FakeLegacyArchiveRepository) {}
+
+  async matchingRecordIds(tenantId: string, sourceTable: LegacyPeopleSourceTable, filter: LegacyPeopleFilter) {
+    this.calls.push(`match:${tenantId}:${sourceTable}`);
+    return this.archive.records
+      .filter((record) => record.tenant_id === tenantId && record.source_table === sourceTable)
+      .filter((record) => {
+        const payload = record.payload as Record<string, unknown>;
+        if (filter.situation === "inativo_ou_apagado") {
+          const situation = legacyUserSituation(payload);
+          if (situation !== "inativo" && situation !== "apagado") return false;
+        } else if (filter.situation && legacyUserSituation(payload) !== filter.situation) return false;
+        if (filter.profileCompany !== undefined && (String(payload.us_empresa) !== filter.profileCompany || String(payload.us_nivel) !== filter.profileLevel)) return false;
+        if (filter.q !== undefined) {
+          const fields = sourceTable === "usuarios" ? ["us_nome", "us_email", "us_cod"] : ["pe_descricao", "pe_id"];
+          if (!fields.some((field) => String(payload[field] ?? "").toLowerCase().includes(filter.q!.toLowerCase()))) return false;
+        }
+        return true;
+      })
+      .map((record) => record.id);
+  }
+
+  async peopleSummary(tenantId: string, options: LegacyPeopleSummaryOptions): Promise<LegacyPeopleSummaryCounts> {
+    this.calls.push(`summary:${tenantId}`);
+    const users = this.archive.records.filter((record) => record.tenant_id === tenantId && record.source_table === "usuarios");
+    const bySituation = { ativo: 0, inativo: 0, apagado: 0, oculto: 0 };
+    for (const record of users) bySituation[legacyUserSituation(record.payload as Record<string, unknown>)] += 1;
+    return {
+      users: {
+        total: users.length,
+        test: users.filter((record) => record.record_class === "test").length,
+        bySituation,
+        lastImportedAt: users.length ? new Date(Math.max(...users.map((record) => record.imported_at.getTime()))).toISOString() : null,
+      },
+      profiles: { total: this.archive.records.filter((record) => record.tenant_id === tenantId && record.source_table === "perfil").length },
+      byProfile: [],
+      ...(options.includeDestination ? { destination: {
+        awaiting_invitation: 0, blocked_historical: 0, identity_pending: 0, permission_pending: 0, scope_pending: 0, authority_review: 0,
+        without_decision: users.length,
+      } } : {}),
+      ...(options.includeAccessByMonth ? { accessByMonth: [] } : {}),
+    };
+  }
+
+  async contextFor(tenantId: string, records: readonly HistoricalRecord[], options: LegacyPeopleContextOptions) {
+    const result = new Map<string, LegacyPeopleContext>();
+    for (const record of records) {
+      if (record.tenant_id !== tenantId || record.source_table !== "usuarios") continue;
+      result.set(record.id, {
+        situation: legacyUserSituation(record.payload as Record<string, unknown>),
+        profileName: null,
+        lotation: { yard: null, sector: null, uop: null, delegacia: null },
+        ...(options.includeMigration ? { migration: null } : {}),
+        ...(options.includeLastAccess ? { lastAccessOn: null } : {}),
+      });
+    }
+    return result;
+  }
 }

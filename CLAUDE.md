@@ -1236,7 +1236,7 @@ Norma permanente (não só de uma rodada). Substitui, onde aplicável, a aprova�
 
 18. **FORÇA TOTAL COM GUARDA DA MÁQUINA (decisão do dono, 2026-12-11 ~14:10 SP — `D-FORCA-TOTAL-COM-GUARDA`).** Nas palavras do dono (literais, ditadas por voz, com o corte que o orquestrador registrou):
    *"Quando eu digo força total, usar todo a força de trabalho apressar o serviço, isso não tira de você a obrigação de ver a memória e o computador se aguenta a demanda que você está jogando para ele, para não correr o risco do computador travar e a gente perder o trabalho que estamos fazendo. [...] Isso é um guard-rail seu. Você que é o dono dessa premissa."*;
-   e, sobre ela, *"documente isso e difunda"*.
+   e, sobre ela, *"Documente isso e difunda, noticie para todo mundo."*.
    O registro está em `agent-orchestration/controle/decisoes.md` (`D-FORCA-TOTAL-COM-GUARDA`). As horas são de São Paulo.
 
    **Este item REFORÇA o P8(c) do item 7 (orçamento da máquina); não o revoga.** O piso de 4 GB de commit livre, os sinais de saúde e a reação a sinal ruim do P8(c) continuam inteiros; o que este item acrescenta vale também sob "força total".

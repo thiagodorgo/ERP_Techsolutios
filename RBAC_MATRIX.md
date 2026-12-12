@@ -80,6 +80,7 @@ Baseline authorization matrix for the ERP Techsolutions multi-tenant SaaS ERP. T
 - `legacy_archive:read_yard`: tenant_admin, manager, operator, finance e auditor.
 - `legacy_archive:read_people` e `legacy_archive:read_access_log`: tenant_admin e auditor.
 - `legacy_archive:read_media`: tenant_admin, manager, operator, finance e auditor.
+- Destino de cada usuário antigo na migração, no acervo (B-LEG-M11-08b-0, Q-08B-1 = A): a mesma interseção de `GET /users` — `legacy_archive:read` + `legacy_archive:read_people` + `users.read` (hoje tenant_admin e auditor), pelo papel ou por concessão individual do administrador da organização; nenhuma permissão nova. Acesso ao sistema velho por mês (Q-08B-2 = A): só com `legacy_archive:read_access_log`.
 
 Área de espera da migração legada:
 
