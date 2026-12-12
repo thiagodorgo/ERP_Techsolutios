@@ -5,6 +5,8 @@
 // permissão); vínculo encargo→serviço só pela classificação ACTIVE única e inequívoca — nada de inferir por
 // descrição — e o emissor de produção permanece FECHADO (despacho parado).
 import { env } from "../../config/env.js";
+import { sniffMimeType } from "../evidence/content-sniff.js";
+import type { VerifiedFileToSend } from "../evidence/serve-verified-file.js";
 import type { ProcessPartyRoleRepository } from "../parties/process-party.repository.js";
 import { RlsPrismaProcessPartyRoleRepository } from "../parties/process-party-prisma.repository.js";
 import { getMemoryProcessPartyRoleRepositoryForTests } from "../parties/process-party.service.js";
@@ -21,11 +23,13 @@ import {
   type NfseDispatchOptions,
   type NfseDispatchRunResult,
 } from "./nfse-dispatch.jobs.js";
-import { ClosedNfseIssuer, type NfseIssueRequest, type NfseIssuerPort } from "./nfse-issuer.port.js";
+import { ClosedNfseIssuer, NfseDispatchClosedError, type NfseIssueRequest, type NfseIssuerPort } from "./nfse-issuer.port.js";
 import {
   FiscalDocumentError,
+  PRINTABLE_FISCAL_DOCUMENT_STATUSES,
   stableNfseDispatchKey,
   type FiscalDocument,
+  type FiscalDocumentProjection,
   type FiscalDocumentRecipient,
 } from "./fiscal-document.types.js";
 import {
@@ -35,7 +39,29 @@ import {
   type FiscalService,
   type FiscalYardAuthorizer,
 } from "./fiscal.service.js";
-import type { FiscalActor, FiscalServiceClassification, FiscalTaxRule, TenantFiscalSetting } from "./fiscal.types.js";
+import { FiscalError, type FiscalActor, type FiscalServiceClassification, type FiscalTaxRule, type TenantFiscalSetting } from "./fiscal.types.js";
+
+const MAX_FISCAL_PDF_BYTES = 10_485_760;
+const MAX_SUMMARY_PROCESS_IDS = 100;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const UNIFORM_READ_NOT_FOUND_REASONS: ReadonlySet<string> = new Set(["not_found", "yard_required"]);
+
+function uniformReadNotFound(error: unknown): never {
+  if (error instanceof FiscalDocumentError && UNIFORM_READ_NOT_FOUND_REASONS.has(error.reason)) {
+    throw new FiscalDocumentError(404, "NOT_FOUND", "process_not_found", "Impound process was not found.");
+  }
+  throw error;
+}
+
+function processNotFound(): FiscalDocumentError {
+  return new FiscalDocumentError(404, "NOT_FOUND", "process_not_found", "Impound process was not found.");
+}
+
+function printable(row: Pick<FiscalDocumentProjection, "status" | "externalId">): boolean {
+  return (PRINTABLE_FISCAL_DOCUMENT_STATUSES as readonly string[]).includes(row.status) && !!row.externalId?.trim();
+}
+
+export type FiscalDocumentListItem = FiscalDocumentProjection & { readonly canOpen: boolean };
 
 export type NfseIssueTarget = {
   readonly processId: string;
@@ -105,6 +131,74 @@ export class FiscalDocumentService {
     return document;
   }
 
+  async fetchPdf(actor: FiscalActor, target: NfseIssueTarget): Promise<{ document: FiscalDocument; file: VerifiedFileToSend }> {
+    if (!UUID.test(target.processId)) throw processNotFound();
+    const document = await this.status(actor, target).catch(uniformReadNotFound);
+    if (!(PRINTABLE_FISCAL_DOCUMENT_STATUSES as readonly string[]).includes(document.status)) {
+      throw new FiscalDocumentError(409, "FISCAL_DOCUMENT_CONFLICT", "document_not_printable", "The fiscal document is not printable.");
+    }
+    const externalId = document.externalId?.trim() ?? "";
+    if (externalId.length === 0) {
+      throw new FiscalDocumentError(409, "FISCAL_DOCUMENT_CONFLICT", "document_not_available", "The fiscal document has no issuer reference.");
+    }
+    let bytes: Uint8Array;
+    try {
+      bytes = (await this.issuer.fetchPdf({
+        tenantId: actor.tenantId, externalId, issuerSettingId: document.issuerSettingId, yardId: document.yardId,
+      })).bytes;
+    } catch (error) {
+      if (error instanceof NfseDispatchClosedError) throw pdfIssuerClosed();
+      throw pdfIssuerUnavailable();
+    }
+    if (!(bytes instanceof Uint8Array) || bytes.byteLength === 0 || bytes.byteLength > MAX_FISCAL_PDF_BYTES || sniffMimeType(bytes) !== "application/pdf") {
+      throw pdfIssuerUnavailable();
+    }
+    return { document, file: { body: Buffer.from(bytes), fileName: `nfse-${document.id}.pdf`, sizeBytes: bytes.byteLength } };
+  }
+
+  async listForProcess(actor: FiscalActor, processId: string): Promise<readonly FiscalDocumentListItem[]> {
+    if (!UUID.test(processId)) throw processNotFound();
+    const listContext = await this.documents.loadProcessContext(actor.tenantId, processId);
+    if (!listContext) throw processNotFound();
+    await this.assertYardScope(actor, listContext.yardId).catch(uniformReadNotFound);
+    const rows = await this.documents.listByProcessIds(actor.tenantId, [processId]);
+    const currentYardId = rows[0]?.currentYardId;
+    if (rows.length > 0 && currentYardId !== listContext.yardId) {
+      await this.assertYardScope(actor, currentYardId).catch(uniformReadNotFound);
+    }
+    return rows.map((row) => ({ ...row, canOpen: printable(row) }));
+  }
+
+  async summarizeForProcesses(actor: FiscalActor, rawProcessIds: readonly string[]) {
+    if (rawProcessIds.length === 0 || rawProcessIds.some((id) => !UUID.test(id)) || rawProcessIds.length > MAX_SUMMARY_PROCESS_IDS) {
+      throw new FiscalDocumentError(400, "VALIDATION_ERROR", "process_ids_invalid", "processIds must contain 1 to 100 UUIDs.");
+    }
+    const ids = [...new Set(rawProcessIds)];
+    const rows = await this.documents.listByProcessIds(actor.tenantId, ids);
+    const allowedYardIds = new Set<string>();
+    const checkedYardIds = new Set<string>();
+    for (const row of rows) {
+      if (!row.currentYardId || checkedYardIds.has(row.currentYardId)) continue;
+      checkedYardIds.add(row.currentYardId);
+      try {
+        await this.yardAuthorizer.assertAccess(actor, row.currentYardId);
+        allowedYardIds.add(row.currentYardId);
+      } catch (error) {
+        if (!(error instanceof FiscalError && error.reason === "yard_scope_forbidden")) throw error;
+      }
+    }
+    const grouped = new Map<string, { processId: string; documentTypes: string[]; canOpen: boolean }>();
+    for (const row of rows) {
+      if (!row.currentYardId) continue;
+      if (!allowedYardIds.has(row.currentYardId)) continue;
+      const item = grouped.get(row.processId) ?? { processId: row.processId, documentTypes: [], canOpen: false };
+      if (!item.documentTypes.includes(row.documentType)) item.documentTypes.push(row.documentType);
+      item.canOpen ||= printable(row);
+      grouped.set(row.processId, item);
+    }
+    return [...grouped.values()].sort((left, right) => left.processId.localeCompare(right.processId));
+  }
+
   dispatchNextPending(tenantId: string, options?: NfseDispatchOptions): Promise<NfseDispatchRunResult> {
     return dispatchNextPendingNfse(tenantId, this.dispatchDependencies(), options);
   }
@@ -167,6 +261,14 @@ export class FiscalDocumentService {
     }
     return setting;
   }
+}
+
+function pdfIssuerClosed(): FiscalDocumentError {
+  return new FiscalDocumentError(503, "FISCAL_ISSUER_UNAVAILABLE", "issuer_closed", "The fiscal issuer is closed.");
+}
+
+function pdfIssuerUnavailable(): FiscalDocumentError {
+  return new FiscalDocumentError(503, "FISCAL_ISSUER_UNAVAILABLE", "issuer_unavailable", "The fiscal issuer cannot provide a valid PDF.");
 }
 
 // Vínculo encargo→serviço (P3 SEM resposta): só a classificação ACTIVE única e vigente configura o vínculo

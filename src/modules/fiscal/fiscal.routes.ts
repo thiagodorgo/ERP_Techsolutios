@@ -4,6 +4,8 @@ import { createPersistentRbacContextMiddleware } from "../core-saas/middleware/p
 import { requirePermission } from "../core-saas/middleware/rbac.middleware.js";
 import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
+import { sendVerifiedFile } from "../evidence/serve-verified-file.js";
+import type { PersistentAuthorizationResolver } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
 import { FiscalController, type FiscalServiceResolver } from "./fiscal.controller.js";
 import { FiscalDocumentController, type FiscalDocumentServiceResolver } from "./fiscal-document.controller.js";
 import { createDefaultFiscalService } from "./fiscal.service.js";
@@ -20,12 +22,13 @@ export const FISCAL_DOCUMENT_ISSUE_PERMISSION = "fiscal_documents:issue" as cons
 export function createFiscalRouter(
   resolveService: FiscalServiceResolver = createDefaultFiscalService,
   resolveDocumentService: FiscalDocumentServiceResolver = createDefaultFiscalDocumentService,
+  resolveAuthorization?: PersistentAuthorizationResolver,
 ): Router {
   const router = Router();
   const controller = new FiscalController(resolveService);
   const documentController = new FiscalDocumentController(resolveDocumentService);
   router.use(tenantContextMiddleware);
-  router.use(createPersistentRbacContextMiddleware());
+  router.use(createPersistentRbacContextMiddleware({ resolveAuthorization }));
   router.get("/fiscal/configuration", requirePermission(FISCAL_PERMISSIONS.read), handleAsyncRoute(async (request, response) => send(response, await controller.list(request))));
   router.post("/fiscal/service-classifications", requirePermission(FISCAL_PERMISSIONS.manage), handleAsyncRoute(async (request, response) => send(response, await controller.createService(request))));
   router.post("/fiscal/tax-rules", requirePermission(FISCAL_PERMISSIONS.manage), handleAsyncRoute(async (request, response) => send(response, await controller.createTaxRule(request))));
@@ -42,6 +45,24 @@ export function createFiscalRouter(
     "/impound-processes/:processId/charges/:chargeId/nfse",
     requirePermission(FISCAL_PERMISSIONS.read),
     handleAsyncRoute(async (request, response) => send(response, await documentController.status(request))),
+  );
+  router.get(
+    "/impound-processes/:processId/charges/:chargeId/nfse/pdf",
+    requirePermission(FISCAL_PERMISSIONS.read),
+    handleAsyncRoute(async (request, response) => {
+      const result = await documentController.fetchPdf(request);
+      await sendVerifiedFile(response, result.file);
+    }),
+  );
+  router.get(
+    "/impound-processes/:processId/fiscal-documents",
+    requirePermission(FISCAL_PERMISSIONS.read),
+    handleAsyncRoute(async (request, response) => send(response, await documentController.listForProcess(request))),
+  );
+  router.get(
+    "/fiscal/process-summaries",
+    requirePermission(FISCAL_PERMISSIONS.read),
+    handleAsyncRoute(async (request, response) => send(response, await documentController.summarizeForProcesses(request))),
   );
   return router;
 }

@@ -63,6 +63,9 @@ const SECRET_REF = "secret://fiscal/ensaio-m0702a";
 type StubCall = { readonly kind: "issue" | "lookup"; readonly stableKey: string };
 
 class IssuerStub implements NfseIssuerPort {
+  async fetchPdf(_request: import("../src/modules/fiscal/nfse-issuer.port.js").NfsePdfRequest): Promise<import("../src/modules/fiscal/nfse-issuer.port.js").NfsePdfResult> {
+    return { bytes: new Uint8Array([37, 80, 68, 70, 45, 49, 46, 55]) };
+  }
   readonly calls: StubCall[] = [];
   readonly requests: NfseIssueRequest[] = [];
   issueOutcomes: Array<NfseIssueOutcome | "throw" | "closed"> = [];
