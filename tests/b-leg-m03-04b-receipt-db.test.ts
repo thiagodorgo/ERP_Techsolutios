@@ -27,7 +27,7 @@ if (!connectionString) {
       const seeded = await seedCustody(h);
       const accountId = await seedAccount(h, seeded.tenantId);
       await h.charge.createManual(seeded.actor, seeded.processId, {
-        kind: "REMOVAL",
+        kind: "ADDITIONAL",
         quantity: "1",
         unit_amount: "150.00",
       });
@@ -219,6 +219,7 @@ async function teardown(h: Harness): Promise<void> {
   try {
     for (const tenantId of h.tenantIds) {
       await h.client.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT set_config('app.current_tenant_id', ${tenantId}, true)`;
         await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
         await tx.$executeRawUnsafe("DELETE FROM impound_manual_settlement_lines WHERE tenant_id = $1::uuid", tenantId);
         await tx.$executeRawUnsafe("DELETE FROM impound_manual_settlements WHERE tenant_id = $1::uuid", tenantId);
