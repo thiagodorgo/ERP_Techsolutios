@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join, relative, sep } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 
 import React from "react";
 import { renderToString } from "react-dom/server";
@@ -159,7 +162,9 @@ test("ofícios: leitura defensiva do retorno do servidor", () => {
 test("tela: título, os 6 blocos clicáveis, a fila numa linha por item e nenhum termo técnico", () => {
   const html = render(model());
   assert.match(html, /Notificações ao proprietário/);
-  for (const label of ["Prazo vencido", "Vencem em 7 dias", "A notificar", "Emitidas", "Dispensadas", "Falharam"]) {
+  // B-LEG-M08-05b (aparência A): "Dispensadas" e "Falharam" viram filtro da aba "Notificações registradas" e os dois
+  // blocos novos de entrega entram no topo (referência aprovada, opção A).
+  for (const label of ["Prazo vencido", "Vencem em 7 dias", "A notificar", "Emitidas", "Aguardando retorno", "Cartas devolvidas"]) {
     assert.ok(html.includes(label), `bloco ${label}`);
   }
   assert.equal((html.match(/pat-kpi pat-kpi--clickable/g) ?? []).length, 6, "os 6 blocos são botões que filtram");
@@ -290,4 +295,123 @@ test("debounce: dispara uma única vez depois que a digitação para", async () 
   run.cancel();
   await delay(70);
   assert.equal(calls, 1);
+});
+
+// ── B-LEG-M08-05b — as 3 aparências, os estados §7, a B honesta e o diff sem hex nem termo técnico ──────────────
+const DELIVERY_TRAIL: TrailResult = adaptTrailResponse({
+  items: [
+    {
+      id: "n-ar",
+      processId: "p-ar",
+      kind: "OWNER_INITIAL",
+      status: "ISSUED",
+      dueAt: "2026-10-18T13:00:00.000Z",
+      issuedAt: "2026-10-15T13:00:00.000Z",
+      channel: "POSTAL",
+      channelLabel: "Postal",
+      delivery: { dispatchCount: 2, openDispatches: 0, lastSentAt: "2026-12-05T13:00:00.000Z", lastReturnedAt: "2026-12-09T13:00:00.000Z", lastResult: "WRONG_ADDRESS", lastResultLabel: "Endereço errado", returnedUndelivered: true, detailed: true },
+      vehicle: { processId: "p-ar", plate: "EXM2B45", processStatus: "ACTIVE_CUSTODY" },
+    },
+  ],
+  total: 1,
+  page: 1,
+  pageSize: 25,
+  counts: { DUE: 0, ISSUED: 1, WAIVED: 0, FAILED: 0 },
+  deliveryCounts: { awaitingReturn: 4, returnedUndelivered: 5 },
+});
+const APPEARANCES = ["A", "B", "C"] as const;
+const visible = (html: string) => html.replace(/data-[a-z-]+="[^"]*"/g, "").replace(/class="[^"]*"/g, "");
+
+test("T-F9 · A, B e C recebem o mesmo dado e cobrem carregando, vazio, erro, acesso e desatualizado", () => {
+  for (const appearance of APPEARANCES) {
+    const ready = render(model({ appearance }));
+    assert.match(ready, new RegExp(`data-aparencia="${appearance}"`), `${appearance}: raiz da aparência`);
+    assert.match(ready, /TST1A23/, `${appearance}: a mesma fila`);
+    const trail = render(model({ appearance, trail: DELIVERY_TRAIL, target: "registradas" }));
+    assert.match(trail, /EXM2B45/, `${appearance}: a mesma trilha`);
+    assert.match(trail, /Endereço errado/, `${appearance}: o último retorno registrado`);
+    // os números dos blocos novos vêm do servidor, iguais nas três
+    assert.match(visible(trail), /Aguardando retorno: 4|Registrar retorno: 4/, `${appearance}: aguardando retorno = 4`);
+    assert.match(visible(trail), /Cartas devolvidas: 5|Reenviar ou publicar edital: 5/, `${appearance}: cartas devolvidas = 5`);
+    assert.match(render(model({ appearance, status: "loading" })), /aria-busy="true"/, `${appearance}: carregando`);
+    assert.match(render(model({ appearance, queue: { ...QUEUE, items: [], total: 0 } })), /Nenhum prazo de notificação em aberto/, `${appearance}: vazio`);
+    const error = render(model({ appearance, status: "error" }));
+    assert.match(error, /Não foi possível carregar as notificações/, `${appearance}: erro`);
+    assert.match(error, /role="alert"/, `${appearance}: erro anunciado`);
+    const forbidden = render(model({ appearance, status: "forbidden" }));
+    assert.match(forbidden, /Acesso não permitido/, `${appearance}: acesso não permitido`);
+    assert.doesNotMatch(forbidden, /TST1A23|Aguardando retorno:/, `${appearance}: sem dado para quem não tem acesso`);
+    assert.match(render(model({ appearance, stale: true, lastUpdatedAt: new Date("2026-12-11T13:42:00.000Z") })), /Dados desatualizados/, `${appearance}: desatualizado`);
+  }
+  // trocar a aparência não refaz leitura: a página lê a aparência UMA vez e passa o mesmo modelo
+  const page = readFileSync(new URL("../src/modules/patios/notifications/pages/NotificacoesPage.tsx", import.meta.url), "utf8");
+  assert.equal((page.match(/useScreenAppearance\(/g) ?? []).length, 1, "uma leitura da aparência no contêiner");
+  assert.equal((page.match(/useNotificationQueues\(/g) ?? []).length, 1, "uma leitura dos dados para as três");
+});
+
+test("T-F10 · B não inventa resultado, faixas, taxa nem série sem o agregado do servidor", () => {
+  const b = render(model({ appearance: "B", trail: DELIVERY_TRAIL, analytics: null }));
+  assert.equal((b.match(/Dados analíticos ainda não disponíveis/g) ?? []).length, 2, "B: resultado das cartas e faixas de espera dizem que falta");
+  assert.match(b, /Prazos nas próximas semanas/, "B: o painel que tem dado aparece");
+  assert.match(b, /15 a 21 dias: 1 prazos/, "B: as barras dos prazos usam as contagens do servidor");
+  const cards = b.match(/<section class="nt-an-card"[\s\S]*?<\/section>/g) ?? [];
+  assert.equal(cards.length, 3);
+  for (const card of cards.slice(1)) {
+    assert.doesNotMatch(card, /<svg(?![^>]*lucide)/, "nenhum gráfico desenhado sem o agregado");
+    assert.doesNotMatch(card, /\d+\s*%/, "nenhuma taxa");
+    assert.doesNotMatch(card, /<button/, "nenhuma barra clicável inventada");
+  }
+  assert.doesNotMatch(visible(b), /\d+% das cartas|na semana|há \+?20 dias/, "nenhuma tendência fabricada nos blocos");
+  const c = render(model({ appearance: "C", trail: DELIVERY_TRAIL, analytics: null }));
+  assert.equal((c.match(/Dados analíticos ainda não disponíveis/g) ?? []).length, 2, "C: resultado e série semanal dizem que falta");
+});
+
+// Linha de base medida na ref `cdadec538` (antes da 05b): literais hex por arquivo. A 05b não cria hex novo: a contagem
+// não sobe e todo literal que sobra já existia no arquivo; arquivo novo nasce sem hex; o app.css não ganha nenhum.
+const HEX_BASELINE: Readonly<Record<string, { readonly count: number; readonly set: readonly string[] }>> = {
+  "src/modules/patios/notifications/components/NotificacaoProprietarioDocument.tsx": { count: 15, set: ["#000000", "#0F172A", "#334155", "#475569", "#64748B", "#CBD5E1", "#E2E8F0", "#F1F5F9", "#FFFFFF"] },
+  "src/modules/patios/notifications/components/NotificacoesView.tsx": { count: 18, set: ["#0F172A", "#15803D", "#1D4ED8", "#2563EB", "#475569", "#B45309", "#DC2626", "#DCFCE7", "#EFF6FF", "#F1F5F9", "#FCA5A5", "#FEF2F2", "#FEF3C7"] },
+  "src/modules/patios/notifications/components/ReceivedDocumentsSection.tsx": { count: 6, set: ["#1D4ED8", "#475569", "#B45309", "#EFF6FF", "#F1F5F9", "#FEF3C7"] },
+  "src/modules/patios/notifications/notifications.adapter.ts": { count: 8, set: ["#15803D", "#475569", "#B45309", "#DC2626", "#DCFCE7", "#F1F5F9", "#FEF2F2", "#FEF3C7"] },
+  "src/modules/patios/processes/pages/ProcessoDossiePage.tsx": { count: 1, set: ["#2563EB"] },
+  "src/styles/app.css": { count: 1490, set: [] },
+};
+const HEX = /#[0-9a-fA-F]{3,8}\b/g;
+
+function filesUnder(dir: string, acc: string[] = []): string[] {
+  for (const name of readdirSync(dir)) {
+    const full = join(dir, name);
+    if (statSync(full).isDirectory()) filesUnder(full, acc);
+    else if (/\.(ts|tsx)$/.test(name)) acc.push(full);
+  }
+  return acc;
+}
+
+test("T-F6 · diff da 05b não cria hex nem termo técnico visível", () => {
+  const root = fileURLToPath(new URL("..", import.meta.url));
+  const files = [...filesUnder(join(root, "src/modules/patios/notifications")), join(root, "src/modules/patios/processes/pages/ProcessoDossiePage.tsx"), join(root, "src/styles/app.css")];
+  assert.ok(files.length >= 12, `arquivos medidos: ${files.length}`);
+  const problems: string[] = [];
+  for (const file of files) {
+    const key = relative(root, file).split(sep).join("/");
+    const found = readFileSync(file, "utf8").match(HEX) ?? [];
+    const base = HEX_BASELINE[key];
+    if (!base) {
+      if (found.length > 0) problems.push(`${key}: arquivo novo com hex ${found.join(",")}`);
+      continue;
+    }
+    if (found.length > base.count) problems.push(`${key}: ${found.length} hex > ${base.count} da base`);
+    if (key !== "src/styles/app.css") {
+      const novos = [...new Set(found.map((hex) => hex.toUpperCase()))].filter((hex) => !base.set.includes(hex));
+      if (novos.length > 0) problems.push(`${key}: hex fora da base ${novos.join(",")}`);
+    }
+  }
+  assert.deepEqual(problems, [], "nenhum hex novo");
+  const TECH = /tenant|party|parties|dispatch|recipient|OWNER_INITIAL|REPAIR_PRESENTATION|ISSUED|WAIVED|DELIVERED|WRONG_ADDRESS|awaiting_return|returned_undelivered|impound|undefined|null/i;
+  for (const appearance of APPEARANCES) {
+    for (const extra of [{}, { trail: DELIVERY_TRAIL, target: "registradas" as const }, { target: "cartas-devolvidas" as const, trail: DELIVERY_TRAIL }]) {
+      const html = visible(render(model({ appearance, ...extra })));
+      assert.doesNotMatch(html, TECH, `${appearance}: termo técnico visível`);
+    }
+  }
 });

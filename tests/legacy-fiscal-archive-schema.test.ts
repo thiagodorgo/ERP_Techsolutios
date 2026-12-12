@@ -25,6 +25,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const MIGRATION = "20261204140000_add_fiscal_archive_issue_codes";
 const migrationSql = readFileSync(path.join(ROOT, "prisma", "migrations", MIGRATION, "migration.sql"), "utf8").replaceAll("\r\n", "\n");
 const partyMigrationSql = readFileSync(path.join(ROOT, "prisma", "migrations", "20261205152000_add_party_import_issue_codes", "migration.sql"), "utf8").replaceAll("\r\n", "\n");
+const m05MigrationSql = readFileSync(path.join(ROOT, "prisma", "migrations", "20261211090000_add_m05_legacy_issue_codes", "migration.sql"), "utf8").replaceAll("\r\n", "\n");
 const expectedSchema = readFileSync(path.join(ROOT, "docs", "migracao-legado", "esquema-esperado.csv"), "utf8").replaceAll("\r\n", "\n").trim().split("\n").slice(1);
 
 test("B-LEG-M07-08 E1: as três tabelas fiscais têm versão própria e cobrem exatamente as colunas do esquema esperado", () => {
@@ -122,7 +123,7 @@ test("B-LEG-M07-08 E5: espera fiscal FIS_* entra no catálogo e na trava do banc
   const body = executable.join("\n");
   const list = /ADD CONSTRAINT "legacy_import_issues_issue_code_check" CHECK \("issue_code" IN \(([^)]*)\)\)/.exec(body);
   assert.ok(list, "o CHECK de códigos é recriado com a lista explícita");
-  const codes = [...list![1]!.matchAll(/'([A-Z_]+)'/g)].map((match) => match[1]!).sort();
+  const codes = [...list![1]!.matchAll(/'([A-Z0-9_]+)'/g)].map((match) => match[1]!).sort();
   assert.deepEqual(codes, [
     "DATE_IMPOSSIBLE", "TEST_ROW", "NO_EXIT_DATE", "AMBIGUOUS_OPEN_STATE", "MISSING_MEDIA",
     "ORPHAN_PARENT", "UNKNOWN_CODE", "DUPLICATE_PERSON", "CREDENTIAL_REMOVED", "MONEY_UNEXPLAINED",
@@ -131,14 +132,28 @@ test("B-LEG-M07-08 E5: espera fiscal FIS_* entra no catálogo e na trava do banc
   const partyExecutable = partyMigrationSql.split("\n").filter((line) => !line.trimStart().startsWith("--")).join("\n");
   const partyList = /ADD CONSTRAINT "legacy_import_issues_issue_code_check" CHECK \("issue_code" IN \(([^)]*)\)\)/.exec(partyExecutable);
   assert.ok(partyList, "a migração M08 recria o CHECK com lista completa");
-  const allCodes = [...partyList![1]!.matchAll(/'([A-Z_]+)'/g)].map((match) => match[1]!).sort();
+  const allCodes = [...partyList![1]!.matchAll(/'([A-Z0-9_]+)'/g)].map((match) => match[1]!).sort();
   const newCodes = allCodes.filter((code) => !codes.includes(code));
   assert.deepEqual(newCodes, [
     "DOCUMENTO_INVALIDO", "DOCUMENTO_COM_FORMATO_DE_OUTRO_CAMPO", "PROCURADOR_SEM_DADOS",
     "CONDUTOR_PAPEL_AMBIGUO", "EMAIL_INVALIDO", "FONE_COM_TEXTO", "CONTA_BANCARIA_A_CONFIRMAR",
     "PESSOA_SEM_NOME", "TABELA_SEM_USO_NO_CODIGO", "MEDICAO_MISTURADA",
   ].sort(), "a migração M08 acrescenta exatamente dez códigos");
-  assert.deepEqual([...LEGACY_IMPORT_ISSUE_CODES].sort(), allCodes, "o catálogo equivale à união cumulativa das migrações");
+  const m05Executable = m05MigrationSql.split("\n").filter((line) => !line.trimStart().startsWith("--")).join("\n");
+  const m05Lines = m05Executable.split("\n").map((line) => line.trim()).filter(Boolean);
+  assert.equal(m05Lines[0], "BEGIN;");
+  assert.equal(m05Lines.at(-1), "COMMIT;");
+  assert.equal(/\b(?:DROP\s+TABLE|TRUNCATE|RENAME)\b/i.test(m05Executable), false);
+  const m05List = /ADD CONSTRAINT "legacy_import_issues_issue_code_check" CHECK \("issue_code" IN \(([^)]*)\)\)/.exec(m05Executable);
+  assert.ok(m05List, "a migração M05 recria o CHECK com lista completa");
+  const m05Codes = [...m05List![1]!.matchAll(/'([A-Z0-9_]+)'/g)].map((match) => match[1]!).sort();
+  assert.equal(m05Codes.length, 28);
+  assert.equal(new Set(m05Codes).size, 28);
+  assert.deepEqual(m05Codes.filter((code) => !allCodes.includes(code)), [
+    "M05_E01", "M05_E02", "M05_E03", "M05_E04", "M05_E05", "M05_E06",
+  ]);
+  assert.deepEqual(allCodes.filter((code) => !m05Codes.includes(code)), []);
+  assert.deepEqual([...LEGACY_IMPORT_ISSUE_CODES].sort(), m05Codes, "o catálogo equivale à união cumulativa das migrações");
   assert.equal(/\b(?:DROP\s+TABLE|TRUNCATE|RENAME)\b/i.test(migrationSql), false);
   assert.match(migrationSql, /ADD CONSTRAINT "legacy_import_issues_issue_code_check"/);
 });

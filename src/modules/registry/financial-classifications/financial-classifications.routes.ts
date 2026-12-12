@@ -37,6 +37,11 @@ export function createFinancialClassificationRouter(
   router.get("/cost-centers", requirePermission(COST_CENTER_PERMISSIONS.read), handleAsyncRoute(async (request, response) => {
     sendResult(response, await controller.listCostCenters(request));
   }));
+  // B-LEG-M12-08b-a (EM-03, A8.1) — leitura agregada e sugestão com a MESMA chave de leitura das listas,
+  // declaradas ANTES das rotas por id (o Express casa na ordem: depois, `:costCenterId` engoliria "usage").
+  router.get("/cost-centers/usage", requirePermission(COST_CENTER_PERMISSIONS.read), handleAsyncRoute(async (request, response) => {
+    sendResult(response, await controller.costCenterUsage(request));
+  }));
   router.post("/cost-centers", requirePermission(COST_CENTER_PERMISSIONS.create), handleAsyncRoute(async (request, response) => {
     sendResult(response, await controller.createCostCenter(request));
   }));
@@ -49,6 +54,12 @@ export function createFinancialClassificationRouter(
 
   router.get("/financial-categories", requirePermission(FINANCIAL_CATEGORY_PERMISSIONS.read), handleAsyncRoute(async (request, response) => {
     sendResult(response, await controller.listCategories(request));
+  }));
+  router.get("/financial-categories/origin-usage", requirePermission(FINANCIAL_CATEGORY_PERMISSIONS.read), handleAsyncRoute(async (request, response) => {
+    sendResult(response, await controller.originUsage(request));
+  }));
+  router.get("/financial-categories/suggestion", requirePermission(FINANCIAL_CATEGORY_PERMISSIONS.read), handleAsyncRoute(async (request, response) => {
+    sendResult(response, await controller.suggestClassification(request));
   }));
   router.post("/financial-categories", requirePermission(FINANCIAL_CATEGORY_PERMISSIONS.create), handleAsyncRoute(async (request, response) => {
     sendResult(response, await controller.createCategory(request));

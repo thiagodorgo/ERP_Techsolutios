@@ -384,6 +384,12 @@ export function readOptionalBoolean(value: unknown, field: string): boolean | un
   throw new FinancialTitleError(400, "FINANCIAL_TITLE_INVALID", "invalid_boolean", `${field} must be a boolean.`);
 }
 
+// B-LEG-M12-08b-a (§3, t2-14) — sinalizador de filtro: "true" liga o recorte; "false" ou ausente NÃO filtra
+// (false não é "com centro"). Valor fora de true/false segue o 400 invalid_boolean de readOptionalBoolean.
+export function readOptionalFilterFlag(value: unknown, field: string): true | undefined {
+  return readOptionalBoolean(value, field) === true ? true : undefined;
+}
+
 // B-LEG-M04-01 (A-SEG-01) — o cadastro rápido NÃO tem validação própria: cada campo do subconjunto passa
 // pelo parser CANÔNICO do módulo alvo (cliente ou fornecedor), com os mesmos limites, padrões e a mesma
 // normalização da rota direta. Assim o atalho nunca grava pessoa que o próprio cadastro recusaria, e o
