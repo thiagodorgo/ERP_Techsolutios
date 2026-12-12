@@ -12,6 +12,8 @@ import type {
   InspectionPhotoStageDescriptor,
   InspectionPhotoPositionDescriptor,
   InspectionView,
+  LegalRestriction,
+  OperationalProfile,
   EntryChargePreview,
   EntryChargePreviewDaily,
   EntryChargePreviewItem,
@@ -35,6 +37,7 @@ import type {
   InspectionVersionsData,
   InspectionVersionState,
   RepairPresentationPage,
+  RestrictionAlert,
   SignatureStatus,
   VerifyResult,
 } from "./processes.types";
@@ -696,6 +699,7 @@ function adaptListItem(input: unknown): ProcessListItem | null {
     uopId: readString(item, ["uopId", "uop_id"]) ?? null,
     uopName: readString(item, ["uopName", "uop_name"]) ?? null,
     sealNumber: readString(item, ["sealNumber", "seal_number"]) ?? null,
+    restrictionAlerts: adaptRestrictionAlerts(item),
     profileId: readString(item, ["profileId", "profile_id"]) ?? "",
     status,
     statusLabel: readString(item, ["statusLabel"]) ?? getStatusLabel(status),
@@ -739,6 +743,54 @@ function adaptDetail(input: unknown): ProcessDetail | null {
     declaredEnteredAt: readString(item, ["declaredEnteredAt", "declared_entered_at"]) ?? null,
     ownerName: readString(readRecord(item["owner"]), ["name"]) ?? null,
     ownerAddress: adaptOwnerAddress(readRecord(readRecord(item["owner"])?.["address"])),
+    legalRestrictions: (readArray(item.legalRestrictions) ?? readArray(item.legal_restrictions) ?? [])
+      .map(adaptLegalRestriction)
+      .filter((restriction): restriction is LegalRestriction => restriction !== null),
+    operationalProfile: adaptOperationalProfile(readRecord(item.operationalProfile) ?? readRecord(item.operational_profile)),
+  };
+}
+
+// B-LEG-M01-04 (04b, passo 3 do C3) — motivos em texto da linha. O vetor do servidor passa como veio: vazio continua
+// vazio (a tela diz "Nada registrado", T-03); item sem motivo é descartado (nunca alerta mudo, só de cor).
+function adaptRestrictionAlerts(item: Record<string, unknown>): RestrictionAlert[] {
+  return (readArray(item.restrictionAlerts) ?? readArray(item.restriction_alerts) ?? [])
+    .map((entry) => {
+      const record = readRecord(entry);
+      const type = readString(record, ["type"]);
+      const reason = readString(record, ["reason"]);
+      if (!type || !reason) return null;
+      return { type, typeLabel: readString(record, ["typeLabel", "type_label"]) ?? type, reason };
+    })
+    .filter((alert): alert is RestrictionAlert => alert !== null);
+}
+
+function adaptLegalRestriction(input: unknown): LegalRestriction | null {
+  const item = readRecord(input);
+  const id = readString(item, ["id"]);
+  const type = readString(item, ["type"]);
+  const validFrom = readString(item, ["validFrom", "valid_from"]);
+  if (!item || !id || !type || !validFrom) return null;
+  const origin = readString(item, ["origin"]) ?? "";
+  return {
+    id,
+    type,
+    typeLabel: readString(item, ["typeLabel", "type_label"]) ?? type,
+    reason: readString(item, ["reason"]) ?? "",
+    origin,
+    originLabel: readString(item, ["originLabel", "origin_label"]) ?? origin,
+    validFrom,
+    validTo: readString(item, ["validTo", "valid_to"]) ?? null,
+    caseNumber: readString(item, ["caseNumber", "case_number"]) ?? null,
+  };
+}
+
+function adaptOperationalProfile(input: Record<string, unknown> | undefined): OperationalProfile | null {
+  if (!input) return null;
+  return {
+    removalKm: readString(input, ["removalKm", "removal_km"]) ?? null,
+    removalPlatformType: readString(input, ["removalPlatformType", "removal_platform_type"]) ?? null,
+    declaredVehicleValue: readString(input, ["declaredVehicleValue", "declared_vehicle_value"]) ?? null,
+    updatedAt: readString(input, ["updatedAt", "updated_at"]) ?? null,
   };
 }
 
@@ -1116,4 +1168,20 @@ export function adaptCustodyHistoryResponse(response: unknown): CustodyHistoryIt
   const dataRecord = readRecord(payload?.data);
   const itemsSource = Array.isArray(response) ? response : readArray(dataRecord?.items) ?? readArray(payload?.items) ?? [];
   return itemsSource.map((item) => adaptCustodyHistoryItem(item)).filter((item): item is CustodyHistoryItem => Boolean(item));
+}
+
+// B-LEG-M01-04 (04b): textos e formato comuns à lista e à ficha. Ficam aqui, e não em processes.list.ts, para a ficha
+// não importar a configuração de colunas da lista (o censo B-PADRAO-00 acusaria "ações na linha" na rota da ficha).
+
+/** Texto honesto para o que o servidor não devolve (E-M.3): sem zero e sem traço que pareça valor. */
+export const NO_SERVER_DATA = "Sem dado do servidor";
+
+/** Linha sem restrição registrada: neutro, nunca "sem restrição" (T-03; lista vazia não prova ausência). */
+export const NO_RESTRICTION_TEXT = "Nada registrado";
+
+/** Contagem do servidor para a tela: carregando → "…"; sem resposta → "—" (nunca zero inventado). */
+export function formatCount(value: number | null | undefined): string {
+  if (value === undefined) return "…";
+  if (value === null) return "—";
+  return value.toLocaleString("pt-BR");
 }
