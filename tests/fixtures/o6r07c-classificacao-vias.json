@@ -25,7 +25,7 @@
  },
  "MIDDLEWARE /api/v1 · (anônima)": {
   "classe": "MIDDLEWARE",
-  "n": 162
+  "n": 163
  },
  "MIDDLEWARE /api/v1 · moduleGate": {
   "classe": "MIDDLEWARE",
@@ -363,6 +363,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/cost-centers/usage": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/customers": {
   "classe": "LEITURA",
   "n": 1
@@ -464,6 +468,14 @@
   "n": 1
  },
  "ROTA GET /api/v1/financial-categories/:financialCategoryId": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/financial-categories/origin-usage": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/financial-categories/suggestion": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -667,6 +679,14 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/impound-processes/:processId/exit-documents/:documentType": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/impound-processes/:processId/exit-documents/prints": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/impound-processes/:processId/external-owner-lookups": {
   "classe": "LEITURA",
   "n": 1
@@ -684,6 +704,10 @@
   "n": 1
  },
  "ROTA GET /api/v1/impound-processes/:processId/inspection/photos/history": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/impound-processes/:processId/inspection/versions": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -804,6 +828,10 @@
   "n": 1
  },
  "ROTA GET /api/v1/legacy-archive/records/:recordId/attachments/:attachmentId/file": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/legacy-archive/summary": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -2191,6 +2219,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/impound-processes/:processId/exit-documents/:documentType/prints": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/impound-processes/:processId/exits": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -2212,6 +2244,10 @@
   "n": 1
  },
  "ROTA POST /api/v1/impound-processes/:processId/inspection/photos/:photoId/invalidate": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/impound-processes/:processId/inspection/versions": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
@@ -2853,7 +2889,7 @@
  },
  "ROTEADOR /api/v1": {
   "classe": "ROTEADOR",
-  "n": 84
+  "n": 85
  },
  "ROTEADOR /api/v1/audit-events": {
   "classe": "ROTEADOR",

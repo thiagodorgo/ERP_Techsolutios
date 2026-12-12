@@ -468,3 +468,69 @@ export type CustodyHistoryItem = {
   readonly yardName: string | null;
   readonly isCurrent: boolean;
 };
+
+// ─────────────── B-LEG-M02-10 fatia 10d — versões da vistoria de recepção (dossiê web) ───────────────
+// Contrato `impound_intake_inspection_correction@2026-12-11.b-leg-m02-10b` (API_CONTRACTS.md §3.6.4): GET/POST
+// /impound-processes/:id/inspection/versions. Allowlist por desenho: só o laudo e os metadados da versão. O autor
+// (`authorId`), quem concluiu (`completedBy`) e os ids de anexo das fotos NÃO entram no front: são identificadores crus,
+// sem rótulo de exibição no servidor (§2.8/§3); as fotos seguem na aba Fotos.
+export type InspectionVersionState = "ORIGINAL" | "CORRECTION";
+
+/** O laudo congelado numa versão (os campos que se comparam entre versões). */
+export type InspectionLaudo = {
+  readonly inspectedAt: string;
+  readonly agentName: string | null;
+  readonly bodyworkState: string | null;
+  readonly paintState: string | null;
+  readonly tiresState: string | null;
+  readonly internalObjects: string | null;
+  readonly missingEquipment: string | null;
+  readonly odometerKm: string | null;
+  readonly observations: string | null;
+  readonly signerName: string | null;
+  readonly signatureStatus: SignatureStatus;
+  readonly signedAt: string | null;
+  readonly completedAt: string | null;
+};
+
+export type InspectionVersionItem = {
+  readonly id: string;
+  readonly version: number;
+  readonly state: InspectionVersionState;
+  readonly stateLabel: string;
+  /** O motivo só existe nas versões maiores que 1 (CHECK do banco); só vem a quem tem `impound:read`. */
+  readonly reason: string | null;
+  readonly previousVersionId: string | null;
+  readonly createdAt: string;
+  readonly laudo: InspectionLaudo;
+};
+
+/** Sem correção ainda: `currentVersion: 1` e `items: []` (a versão 1 só é gravada na primeira correção). */
+export type InspectionVersionsData = {
+  readonly currentVersion: number;
+  readonly items: readonly InspectionVersionItem[];
+};
+
+/** Campos do laudo que a gestão corrige pela web (placa, lacre e assinatura NÃO se corrigem aqui). */
+export type InspectionCorrectionField =
+  | "agentName"
+  | "odometerKm"
+  | "tiresState"
+  | "bodyworkState"
+  | "paintState"
+  | "internalObjects"
+  | "missingEquipment"
+  | "observations";
+
+export type InspectionCorrectionInput = {
+  readonly reason: string;
+  /** A versão vigente que a tela viu; divergente da do servidor = 409 `inspection_version_stale`, nada gravado. */
+  readonly expectedVersion: number;
+  /** Só os campos que mudaram; `null` limpa o campo. */
+  readonly changes: Readonly<Partial<Record<InspectionCorrectionField, string | null>>>;
+};
+
+export type InspectionCorrectionResult = {
+  readonly version: InspectionVersionItem;
+  readonly previous: InspectionVersionItem;
+};

@@ -9,6 +9,23 @@ export type LegacyArchiveJsonValue =
   | { readonly [key: string]: LegacyArchiveJsonValue };
 
 export const LEGACY_ARCHIVE_PAYLOAD_SCHEMAS = {
+  // B-LEG-M05-05 F1 — fontes documentadas sem linhas no acervo do sistema antigo.
+  "perc_rateio_contas": {
+    version: "perc_rateio_contas@1",
+    payloadFields: [],
+    attachmentFields: [],
+    redactedFields: [],
+    structureFields: [],
+    structureOnly: true,
+  },
+  "rateio_contas": {
+    version: "rateio_contas@1",
+    payloadFields: [],
+    attachmentFields: [],
+    redactedFields: [],
+    structureFields: [],
+    structureOnly: true,
+  },
   // B-LEG-M08-08 F1 — registro completo das 14 tabelas de pessoas do sistema antigo.
   "itens_planilha_setor_split": {
     version: "itens_planilha_setor_split@1",
@@ -42,7 +59,7 @@ export const LEGACY_ARCHIVE_PAYLOAD_SCHEMAS = {
     version: "patios@1",
     payloadFields: [
       "pa_id", "pa_descricao", "pa_empresa", "pa_setor", "pa_apagado",
-      "pa_url_cameras", "pa_perc", "pa_cpfcnpj", "pa_rgie", "pa_razao",
+      "pa_perc", "pa_cpfcnpj", "pa_rgie", "pa_razao",
       "pa_fantasia", "pa_endereco", "pa_end_num", "pa_end_comp", "pa_bairro",
       "pa_cidade", "pa_uf", "pa_cep", "pa_fone", "pa_email",
       "pa_resp_nome", "pa_resp_cpf", "pa_conta_num", "pa_conta_num_dig", "pa_conta_agencia",
@@ -53,7 +70,7 @@ export const LEGACY_ARCHIVE_PAYLOAD_SCHEMAS = {
     attachmentFields: [
     ],
     redactedFields: [
-      "pa_s2p_token", "pa_s2p_secretkey", "pa_s2p_tokensandbox", "pa_s2p_secretkeysandbox"
+      "pa_url_cameras", "pa_s2p_token", "pa_s2p_secretkey", "pa_s2p_tokensandbox", "pa_s2p_secretkeysandbox"
     ],
     structureFields: [
     ],
