@@ -39,6 +39,9 @@ export type ReserveFiscalDocumentResult = {
 export interface FiscalDocumentRepository {
   loadProcessContext(tenantId: string, processId: string): Promise<FiscalDocumentProcessContext | undefined>;
   findById(tenantId: string, documentId: string): Promise<FiscalDocument | undefined>;
+  claimRefresh(tenantId: string, documentId: string, now: Date, leaseMs: number): Promise<FiscalDocument | undefined>;
+  finishRefresh(tenantId: string, documentId: string, generation: number, next: FiscalDocument, event: FiscalDocumentTransitionEvent | null): Promise<FiscalDocument | undefined>;
+  releaseRefresh(tenantId: string, documentId: string, generation: number): Promise<void>;
   reserve(input: ReserveFiscalDocumentInput): Promise<ReserveFiscalDocumentResult>;
   findByCharge(tenantId: string, processId: string, chargeId: string): Promise<FiscalDocument | undefined>;
   leaseNextPending(tenantId: string, now: Date, leaseMs: number): Promise<FiscalDocument | undefined>;
@@ -50,6 +53,16 @@ export interface FiscalDocumentRepository {
   releaseLease(tenantId: string, documentId: string): Promise<void>;
   reset?(): void;
 }
+
+export type FiscalDocumentTransitionEvent = {
+  readonly action: string;
+  readonly actorId: string | null;
+  readonly fromStatus: FiscalDocument["status"];
+  readonly toStatus: FiscalDocument["status"];
+  readonly reasonCode?: string | null;
+  readonly providerReference?: string | null;
+  readonly occurredAt: Date;
+};
 
 export type FiscalLedgerProcess = {
   readonly status: string;
@@ -227,6 +240,7 @@ export function buildFiscalDocumentRecord(
 
 export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepository {
   private readonly rows: FiscalDocument[] = [];
+  private readonly events: Array<FiscalDocumentTransitionEvent & { tenantId: string; documentId: string }> = [];
 
   constructor(private readonly ledger: FiscalDocumentLedger = new MemoryFiscalDocumentLedger()) {}
 
@@ -236,6 +250,38 @@ export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepositor
 
   async findById(tenantId: string, documentId: string): Promise<FiscalDocument | undefined> {
     return this.rows.find((row) => row.tenantId === tenantId && row.id === documentId);
+  }
+
+  async claimRefresh(tenantId: string, documentId: string, now: Date, leaseMs: number): Promise<FiscalDocument | undefined> {
+    const current = await this.findById(tenantId, documentId);
+    if (!current || current.archivedAt || !["DRAFT", "PROCESSING", "UNKNOWN", "CONFIRMED", "CANCELLING"].includes(current.status)) return undefined;
+    if (current.refreshLeaseUntil && current.refreshLeaseUntil > now) return undefined;
+    if (current.dispatchState === "PENDING" || current.dispatchState === "LEASED" || current.dispatchState === "SENT") return undefined;
+    if (current.dispatchState === "UNKNOWN" && current.dispatchLeaseUntil && current.dispatchLeaseUntil > now) return undefined;
+    const claimed: FiscalDocument = {
+      ...current,
+      refreshGeneration: (current.refreshGeneration ?? 0) + 1,
+      refreshLeaseUntil: new Date(now.getTime() + leaseMs),
+      dispatchState: current.dispatchState === "UNKNOWN" ? "DONE" : current.dispatchState,
+      dispatchLeaseUntil: null,
+      dispatchGeneration: (current.dispatchGeneration ?? 0) + 1,
+    };
+    this.replace(current, claimed);
+    return claimed;
+  }
+
+  async finishRefresh(tenantId: string, documentId: string, generation: number, next: FiscalDocument, event: FiscalDocumentTransitionEvent | null): Promise<FiscalDocument | undefined> {
+    const current = await this.findById(tenantId, documentId);
+    if (!current || current.refreshGeneration !== generation || current.status !== event?.fromStatus && event !== null) return undefined;
+    const finished: FiscalDocument = { ...next, refreshLeaseUntil: null, dispatchState: next.status === "REJECTED" ? "REJECTED" : "DONE", dispatchLeaseUntil: null, dispatchGeneration: (current.dispatchGeneration ?? 0) + 1 };
+    this.replace(current, finished);
+    if (event) this.events.push({ ...event, tenantId, documentId });
+    return finished;
+  }
+
+  async releaseRefresh(tenantId: string, documentId: string, generation: number): Promise<void> {
+    const current = await this.findById(tenantId, documentId);
+    if (current?.refreshGeneration === generation) this.replace(current, { ...current, refreshLeaseUntil: null });
   }
 
   async reserve(input: ReserveFiscalDocumentInput): Promise<ReserveFiscalDocumentResult> {
@@ -335,6 +381,7 @@ export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepositor
 
   reset(): void {
     this.rows.length = 0;
+    this.events.length = 0;
   }
 
   private lease(row: FiscalDocument, now: Date, leaseMs: number): FiscalDocument {

@@ -76,6 +76,16 @@ export type FiscalDocument = {
   readonly payloadDigest: string;
   readonly dispatchState: FiscalDocumentDispatchState;
   readonly dispatchLeaseUntil?: Date | null;
+  readonly dispatchGeneration?: number;
+  readonly refreshLeaseUntil?: Date | null;
+  readonly refreshGeneration?: number;
+  readonly nextRefreshAt?: Date | null;
+  readonly cancelDispatchState?: string;
+  readonly cancelLeaseUntil?: Date | null;
+  readonly cancelGeneration?: number;
+  readonly cancelActionId?: string | null;
+  readonly cancelRequestedAt?: Date | null;
+  readonly cancelFailureCode?: string | null;
   readonly externalId?: string | null;
   readonly issuedAt?: Date | null;
   readonly failureCode?: string | null;

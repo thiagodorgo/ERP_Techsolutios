@@ -22,6 +22,7 @@ import {
   canonicalLedgerAmount,
   computePayloadDigest,
   type FiscalDocumentRepository,
+  type FiscalDocumentTransitionEvent,
   type ReserveFiscalDocumentInput,
   type ReserveFiscalDocumentResult,
 } from "./fiscal-document.repository.js";
@@ -54,6 +55,16 @@ type DocumentRow = {
   payload_digest: string;
   dispatch_state: string;
   dispatch_lease_until: Date | null;
+  dispatch_generation: number;
+  refresh_lease_until: Date | null;
+  refresh_generation: number;
+  next_refresh_at: Date | null;
+  cancel_dispatch_state: string;
+  cancel_lease_until: Date | null;
+  cancel_generation: number;
+  cancel_action_id: string | null;
+  cancel_requested_at: Date | null;
+  cancel_failure_code: string | null;
   external_id: string | null;
   issued_at: Date | null;
   failure_code: string | null;
@@ -90,6 +101,16 @@ function mapDocumentRow(row: DocumentRow): FiscalDocument {
     payloadDigest: row.payload_digest,
     dispatchState: row.dispatch_state as FiscalDocumentDispatchState,
     dispatchLeaseUntil: row.dispatch_lease_until,
+    dispatchGeneration: row.dispatch_generation,
+    refreshLeaseUntil: row.refresh_lease_until,
+    refreshGeneration: row.refresh_generation,
+    nextRefreshAt: row.next_refresh_at,
+    cancelDispatchState: row.cancel_dispatch_state,
+    cancelLeaseUntil: row.cancel_lease_until,
+    cancelGeneration: row.cancel_generation,
+    cancelActionId: row.cancel_action_id,
+    cancelRequestedAt: row.cancel_requested_at,
+    cancelFailureCode: row.cancel_failure_code,
     externalId: row.external_id,
     issuedAt: row.issued_at,
     failureCode: row.failure_code,
@@ -110,6 +131,74 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
       const row = await tx.fiscalDocument.findFirst({ where: { tenant_id: tenantId, id: documentId } });
       return row ? mapDocumentRow(row) : undefined;
     });
+  }
+
+  async claimRefresh(tenantId: string, documentId: string, now: Date, leaseMs: number): Promise<FiscalDocument | undefined> {
+    const leaseUntil = new Date(now.getTime() + leaseMs);
+    const rows = await withTenantRls(this.prisma, tenantId, (tx) => tx.$queryRaw<DocumentRow[]>`
+      UPDATE fiscal_documents
+         SET refresh_generation = refresh_generation + 1,
+             refresh_lease_until = ${leaseUntil},
+             dispatch_generation = dispatch_generation + 1,
+             dispatch_state = CASE WHEN dispatch_state = 'UNKNOWN' THEN 'DONE' ELSE dispatch_state END,
+             dispatch_lease_until = NULL
+       WHERE tenant_id = ${tenantId}::uuid AND id = ${documentId}::uuid
+         AND status IN ('DRAFT','PROCESSING','UNKNOWN','CONFIRMED','CANCELLING')
+         AND archived_at IS NULL
+         AND (refresh_lease_until IS NULL OR refresh_lease_until <= ${now})
+         AND cancel_dispatch_state NOT IN ('SENT','UNKNOWN')
+         AND dispatch_state NOT IN ('PENDING','LEASED','SENT')
+         AND (dispatch_state <> 'UNKNOWN' OR dispatch_lease_until IS NULL OR dispatch_lease_until <= ${now})
+      RETURNING *`);
+    return rows[0] ? mapDocumentRow(rows[0]) : undefined;
+  }
+
+  async finishRefresh(tenantId: string, documentId: string, generation: number, next: FiscalDocument, event: FiscalDocumentTransitionEvent | null): Promise<FiscalDocument | undefined> {
+    return withTenantRls(this.prisma, tenantId, async (tx) => {
+      const updated = await tx.fiscalDocument.updateMany({
+        where: { tenant_id: tenantId, id: documentId, refresh_generation: generation, status: event?.fromStatus ?? next.status, refresh_lease_until: { not: null } },
+        data: {
+          status: next.status,
+          number: next.number ?? null,
+          access_key: next.accessKey ?? null,
+          confirmed_at: next.confirmedAt ?? null,
+          cancelled_at: next.cancelledAt ?? null,
+          rejection_message: next.rejectionMessage ?? null,
+          failure_code: next.failureCode ?? null,
+          cancel_failure_code: next.cancelFailureCode ?? null,
+          dispatch_state: next.status === "REJECTED" ? "REJECTED" : "DONE",
+          dispatch_lease_until: null,
+          dispatch_generation: { increment: 1 },
+          refresh_lease_until: null,
+          next_refresh_at: next.status === "UNKNOWN" ? new Date((event?.occurredAt ?? new Date()).getTime() + 60_000) : null,
+          updated_at: event?.occurredAt ?? new Date(),
+          updated_by: event?.actorId ?? next.actorId,
+        },
+      });
+      if (updated.count === 0) return undefined;
+      if (event) await tx.fiscalDocumentEvent.create({
+        data: {
+          tenant_id: tenantId,
+          document_id: documentId,
+          action: event.action,
+          from_status: event.fromStatus,
+          to_status: event.toStatus,
+          actor_id: event.actorId,
+          reason_code: event.reasonCode ?? null,
+          provider_reference: event.providerReference ?? null,
+          occurred_at: event.occurredAt,
+        },
+      });
+      const row = await tx.fiscalDocument.findFirst({ where: { tenant_id: tenantId, id: documentId } });
+      return row ? mapDocumentRow(row) : undefined;
+    });
+  }
+
+  async releaseRefresh(tenantId: string, documentId: string, generation: number): Promise<void> {
+    await withTenantRls(this.prisma, tenantId, (tx) => tx.fiscalDocument.updateMany({
+      where: { tenant_id: tenantId, id: documentId, refresh_generation: generation },
+      data: { refresh_lease_until: null },
+    }));
   }
 
   async loadProcessContext(tenantId: string, processId: string): Promise<FiscalDocumentProcessContext | undefined> {
