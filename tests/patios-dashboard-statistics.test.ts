@@ -442,23 +442,23 @@ test("T-08 · validação do período: 400 (incompleto, inválido, futuro, inver
   await withMemoryRoute(async (base) => {
     const tenantId = randomUUID();
     const inverted = await fetch(`${base}${ROUTE}?startDate=2026-11-10&endDate=2026-11-01`, {
-      headers: routeHeaders(tenantId, "impound:read"),
+      headers: routeHeaders(tenantId, "impound:read,impound:read_dashboard"),
     });
     assert.equal(inverted.status, 400);
     const invertedBody = (await inverted.json()) as { error: { code: string; reason: string } };
     assert.equal(invertedBody.error.code, "PATIOS_DASHBOARD_INVALID_PERIOD");
     assert.equal(invertedBody.error.reason, "invalid_period_range");
-    const incomplete = await fetch(`${base}${ROUTE}?startDate=2026-11-01`, { headers: routeHeaders(tenantId, "impound:read") });
+    const incomplete = await fetch(`${base}${ROUTE}?startDate=2026-11-01`, { headers: routeHeaders(tenantId, "impound:read,impound:read_dashboard") });
     assert.equal(incomplete.status, 400);
     const future = await fetch(`${base}${ROUTE}?startDate=2099-01-01&endDate=2099-01-02`, {
-      headers: routeHeaders(tenantId, "impound:read"),
+      headers: routeHeaders(tenantId, "impound:read,impound:read_dashboard"),
     });
     assert.equal(future.status, 400);
     const badIndicator = await fetch(`${base}${ROUTE}?startDate=2026-11-01&endDate=2026-11-30&indicator=nope`, {
-      headers: routeHeaders(tenantId, "impound:read"),
+      headers: routeHeaders(tenantId, "impound:read,impound:read_dashboard"),
     });
     assert.equal(badIndicator.status, 400);
-    const withoutDates = await fetch(`${base}${ROUTE}`, { headers: routeHeaders(tenantId, "impound:read") });
+    const withoutDates = await fetch(`${base}${ROUTE}`, { headers: routeHeaders(tenantId, "impound:read,impound:read_dashboard") });
     assert.equal(withoutDates.status, 200, "sem datas = painel de hoje (comportamento anterior)");
   });
 });
@@ -472,7 +472,7 @@ test("T-10 · exportação auditada: metadado mínimo (formato, linhas, período
 
   await withMemoryRoute(async (base) => {
     const forbidden = await fetch(`${base}${ROUTE}?startDate=2026-11-01&endDate=2026-11-30&format=csv`, {
-      headers: routeHeaders(tenantId, "impound:read"),
+      headers: routeHeaders(tenantId, "impound:read,impound:read_dashboard"),
     });
     assert.equal(forbidden.status, 403, "exportar exige reports:export (§4)");
     assert.equal(
@@ -482,7 +482,7 @@ test("T-10 · exportação auditada: metadado mínimo (formato, linhas, período
     );
 
     const allowed = await fetch(`${base}${ROUTE}?startDate=2026-11-01&endDate=2026-11-30&format=csv`, {
-      headers: routeHeaders(tenantId, "impound:read,reports:export"),
+      headers: routeHeaders(tenantId, "impound:read,impound:read_dashboard,reports:export"),
     });
     assert.equal(allowed.status, 200);
     assert.equal(allowed.headers.get("content-type"), "text/csv; charset=utf-8");
@@ -494,7 +494,7 @@ test("T-10 · exportação auditada: metadado mínimo (formato, linhas, período
     assert.ok(!body.includes(p1.id), "o UUID interno NÃO está no CSV (allowlist §2.8)");
 
     const filtered = await fetch(`${base}${ROUTE}?startDate=2026-11-01&endDate=2026-11-30&format=xlsx&indicator=released`, {
-      headers: routeHeaders(tenantId, "impound:read,reports:export"),
+      headers: routeHeaders(tenantId, "impound:read,impound:read_dashboard,reports:export"),
     });
     assert.equal(filtered.status, 200);
     assert.match(filtered.headers.get("content-disposition") ?? "", /estatisticas-patios\.xlsx/);
@@ -531,7 +531,7 @@ test("T-11 · regressão: GET /summary sem período devolve exatamente as 8 chav
   const tenantId = randomUUID();
   await seedProcess(tenantId, new Date("2026-11-05T10:00:00.000Z"));
   await withMemoryRoute(async (base) => {
-    const response = await fetch(`${base}${ROUTE}`, { headers: routeHeaders(tenantId, "impound:read") });
+    const response = await fetch(`${base}${ROUTE}`, { headers: routeHeaders(tenantId, "impound:read,impound:read_dashboard") });
     assert.equal(response.status, 200);
     const payload = (await response.json()) as { data: Record<string, unknown> };
     assert.deepEqual(Object.keys(payload.data).sort(), [
@@ -547,7 +547,7 @@ test("T-11 · regressão: GET /summary sem período devolve exatamente as 8 chav
     assert.ok(!("statistics" in payload.data), "sem período, a chave statistics NÃO existe (JSON idêntico ao de hoje)");
 
     const withPeriod = await fetch(`${base}${ROUTE}?startDate=2026-11-01&endDate=2026-11-30`, {
-      headers: routeHeaders(tenantId, "impound:read"),
+      headers: routeHeaders(tenantId, "impound:read,impound:read_dashboard"),
     });
     assert.equal(withPeriod.status, 200);
     const periodPayload = (await withPeriod.json()) as { data: { statistics?: Record<string, unknown> } };

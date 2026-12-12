@@ -104,6 +104,7 @@ import {
   parseOptionalClock,
   parseOptionalDistance,
   parseOptionalQueue,
+  parseOptionalAnalyticsGroup,
   parseOptionalReason,
   parseOtherDestinationExitBody,
   parseOptionalStatus,
@@ -408,7 +409,22 @@ export class ImpoundService {
     const status = parseOptionalStatus(query.status);
     // B-LEG-M01-02 (conserto do achado 2): fila + situação combinam por E. Quando os dois vêm, a situação
     // restringe o conjunto da fila; situação fora do conjunto da fila não casa nada.
-    const statuses = queue ? statusesForQueue(queue).filter((candidate) => status === undefined || candidate === status) : status ? [status] : undefined;
+    // B-LEG-M01-11 (11a) — deep link do painel: `group=situation:<status>` abre a MESMA população do grupo;
+    // combinado com queue/status vira interseção (situação fora da fila não casa nada, como no status).
+    const groupStatus = parseOptionalAnalyticsGroup(query.group);
+    const baseStatuses = queue
+      ? statusesForQueue(queue).filter((candidate) => status === undefined || candidate === status)
+      : status
+        ? [status]
+        : undefined;
+    const statuses =
+      groupStatus === undefined
+        ? baseStatuses
+        : baseStatuses === undefined
+          ? [groupStatus]
+          : baseStatuses.includes(groupStatus)
+            ? [groupStatus]
+            : [];
 
     // B-LEG-M01-02 (conserto do achado 1): a fila de liberados filtra pela DATA DE SAÍDA (janela padrão de 3 meses);
     // as demais filas filtram pela entrada. O campo explícito do cliente, quando enviado, prevalece.

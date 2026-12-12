@@ -1,6 +1,7 @@
-import type { Prisma, PrismaClient } from "@prisma/client";
+import { Prisma, PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
+import { endOfBusinessDay, parseBusinessDate } from "../../config/business-time.js";
 import type { NotificationKind, NotificationStatus, ProcessNotification } from "../impound/impound.notifications.types.js";
 import type { ImpoundStatus } from "../impound/impound.types.js";
 import type { PatiosDashboardRepository } from "./patios-dashboard.repository.js";
@@ -12,6 +13,9 @@ import {
   PHASE_BUCKET_BY_STATUS,
   statisticsMonthKeys,
   toStatisticDate,
+  type PatiosDashboardAnalyticsGroup,
+  type PatiosDashboardEntriesMonth,
+  type PatiosDashboardLegacyCards,
   type PatiosDashboardSummary,
   type PatiosDashboardSummaryInput,
   type PatiosStatistics,
@@ -22,6 +26,12 @@ import {
   type StatisticsMonthPoint,
   type YardOccupancySummary,
 } from "./patios-dashboard.types.js";
+import {
+  buildSituationGroups,
+  buildTwelveMonthEntries,
+  EM_PATIO_DASHBOARD_STATUSES,
+  sumTwelveMonthEntries,
+} from "./patios-dashboard.analytics.js";
 
 type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
 
@@ -31,6 +41,27 @@ type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
 const DEADLINE_CANDIDATE_LIMIT = 200;
 const DEADLINE_ALERT_LIMIT = 20;
 
+// B-LEG-M01-11 (11a) — predicado de escopo pátio/unidade para as consultas raw ($queryRaw não recebe objeto
+// where do Prisma). Cada id é parametrizado e comparado com ::uuid; conjunto vazio explícito = FALSE (nada entra).
+function scopeRawFilter(allowedYardIds?: readonly string[], allowedBranchIds?: readonly string[]): Prisma.Sql {
+  if (allowedYardIds === undefined && allowedBranchIds === undefined) return Prisma.empty;
+  const parts: Prisma.Sql[] = [];
+  if (allowedYardIds !== undefined) {
+    parts.push(
+      allowedYardIds.length === 0
+        ? Prisma.sql`FALSE`
+        : Prisma.sql`ip.yard_id IN (${Prisma.join(allowedYardIds.map((id) => Prisma.sql`${id}::uuid`))})`,
+    );
+  }
+  if (allowedBranchIds !== undefined) {
+    parts.push(
+      allowedBranchIds.length === 0
+        ? Prisma.sql`FALSE`
+        : Prisma.sql`ip.branch_id IN (${Prisma.join(allowedBranchIds.map((id) => Prisma.sql`${id}::uuid`))})`,
+    );
+  }
+  return Prisma.sql` AND (${Prisma.join(parts, " AND ")})`;
+}
 /**
  * Computa o painel SERVER-SIDE com COUNT/GROUP BY/SELECT sobre as tabelas já existentes (OccupancyService/
  * YardSpot para I1, ProcessNotification para I6, SettlementAllocation para I7) — leitura pura, nenhuma tabela
@@ -187,10 +218,35 @@ export class PrismaPatiosDashboardRepository implements PatiosDashboardRepositor
    * Dinheiro sai do banco como `numeric(12,2)::text` — nunca float no caminho (§C3 invariante da casa).
    */
   async getStatistics(input: PatiosStatisticsInput): Promise<PatiosStatistics> {
-    const { tenantId, startDate, endDate, start, endExclusive, cutoff, indicator } = input;
+    const {
+      tenantId,
+      startDate,
+      endDate,
+      start,
+      endExclusive,
+      cutoff,
+      indicator,
+      analyticsType,
+      analyticsNow,
+      allowedYardIds,
+      allowedBranchIds,
+    } = input;
+
+    const scopedWhere: Prisma.ImpoundProcessWhereInput = {
+      tenant_id: tenantId,
+      ...(allowedYardIds !== undefined ? { yard_id: { in: [...allowedYardIds] } } : {}),
+      ...(allowedBranchIds !== undefined ? { branch_id: { in: [...allowedBranchIds] } } : {}),
+    };
+    const processScopeForJoin: Prisma.ImpoundProcessWhereInput | undefined =
+      allowedYardIds === undefined && allowedBranchIds === undefined
+        ? undefined
+        : {
+            ...(allowedYardIds !== undefined ? { yard_id: { in: [...allowedYardIds] } } : {}),
+            ...(allowedBranchIds !== undefined ? { branch_id: { in: [...allowedBranchIds] } } : {}),
+          };
 
     const cohortRows = await this.client.impoundProcess.findMany({
-      where: { tenant_id: tenantId, entered_at: { gte: start, lt: endExclusive } },
+      where: { ...scopedWhere, entered_at: { gte: start, lt: endExclusive } },
       orderBy: [{ entered_at: "asc" }, { id: "asc" }],
       select: {
         id: true,
@@ -204,12 +260,35 @@ export class PrismaPatiosDashboardRepository implements PatiosDashboardRepositor
     const cohortIds = cohortRows.map((row) => row.id);
 
     const releasedRows = await this.client.impoundRelease.findMany({
-      where: { tenant_id: tenantId, status: "COMPLETED", released_at: { gte: start, lt: endExclusive } },
+      where: {
+        tenant_id: tenantId,
+        status: "COMPLETED",
+        released_at: { gte: start, lt: endExclusive },
+        ...(processScopeForJoin === undefined ? {} : { process: processScopeForJoin }),
+      },
       select: { process_id: true, released_at: true },
     });
     const exitRows = cohortIds.length === 0 ? [] : await this.client.impoundRelease.findMany({
-      where: { tenant_id: tenantId, status: "COMPLETED", process_id: { in: cohortIds } },
+      where: {
+        tenant_id: tenantId,
+        status: "COMPLETED",
+        process_id: { in: cohortIds },
+      },
       select: { process_id: true, released_at: true },
+    });
+    // B-LEG-M01-01a — a saída para outro destino nasce no ato imutável `process_exits`; entra UMA vez na união
+    // com `impound_releases.released_at` (data física canônica; nunca status=CLOSED isolado).
+    const processExitRows = await this.client.processExit.findMany({
+      where: {
+        tenant_id: tenantId,
+        exit_at: { gte: start, lt: endExclusive },
+        ...(processScopeForJoin === undefined ? {} : { process: processScopeForJoin }),
+      },
+      select: { process_id: true, exit_at: true },
+    });
+    const cohortExitRows = cohortIds.length === 0 ? [] : await this.client.processExit.findMany({
+      where: { tenant_id: tenantId, process_id: { in: cohortIds } },
+      select: { process_id: true, exit_at: true },
     });
 
     const exitByProcess = new Map<string, Date>();
@@ -218,11 +297,19 @@ export class PrismaPatiosDashboardRepository implements PatiosDashboardRepositor
       const previous = exitByProcess.get(row.process_id);
       if (!previous || row.released_at.getTime() > previous.getTime()) exitByProcess.set(row.process_id, row.released_at);
     }
+    for (const row of [...processExitRows, ...cohortExitRows]) {
+      const previous = exitByProcess.get(row.process_id);
+      if (!previous || row.exit_at.getTime() > previous.getTime()) exitByProcess.set(row.process_id, row.exit_at);
+    }
     const releasedInPeriod = new Map<string, Date>();
     for (const row of releasedRows) {
       if (!row.released_at) continue;
       const previous = releasedInPeriod.get(row.process_id);
       if (!previous || row.released_at.getTime() > previous.getTime()) releasedInPeriod.set(row.process_id, row.released_at);
+    }
+    for (const row of processExitRows) {
+      const previous = releasedInPeriod.get(row.process_id);
+      if (!previous || row.exit_at.getTime() > previous.getTime()) releasedInPeriod.set(row.process_id, row.exit_at);
     }
 
     const facts = new Map<string, StatisticsFacts>();
@@ -230,7 +317,7 @@ export class PrismaPatiosDashboardRepository implements PatiosDashboardRepositor
     // `UNION` (sem ALL) devolve exatamente uma linha por processo, e contar linhas (e não o conjunto filtrado) é o
     // que deixa T-23 pegar M22 (`UNION ALL` → 5 linhas / "125.00"). A lista do card segue sem duplicatas (Set).
     let financialPendingRowCount = 0;
-    for (const row of await this.loadStatisticsFacts(tenantId, start, endExclusive, cutoff)) {
+    for (const row of await this.loadStatisticsFacts(tenantId, start, endExclusive, cutoff, allowedYardIds, allowedBranchIds)) {
       if (row.financial_pending_flag) financialPendingRowCount += 1;
       facts.set(row.process_id, {
         renajud: row.renajud_flag,
@@ -289,6 +376,11 @@ export class PrismaPatiosDashboardRepository implements PatiosDashboardRepositor
       releases: releasesByMonth.get(month) ?? 0,
     }));
 
+    const analytics =
+      analyticsType === "situation"
+        ? await this.loadSituationAnalytics(tenantId, startDate, endDate, analyticsNow ?? cutoff, allowedYardIds, allowedBranchIds)
+        : {};
+
     return {
       periodStart: startDate,
       periodEnd: endDate,
@@ -301,9 +393,92 @@ export class PrismaPatiosDashboardRepository implements PatiosDashboardRepositor
       }),
       analyticalList,
       monthlySeries,
+      ...analytics,
     };
   }
 
+  /**
+   * B-LEG-M01-11 (11a) — grupos 047 por situação + quatro indicadores legados + 12 buckets. O grupo do deep link
+   * é calculado com a MESMA fronteira da lista paginada (`buildPeriodWhere`): fim do dia com `endOfBusinessDay` e
+   * escopo pátio/unidade idêntico (T-09). A janela móvel de 12 meses é independente do período explícito (A-04).
+   */
+  private async loadSituationAnalytics(
+    tenantId: string,
+    startDate: string,
+    endDate: string,
+    analyticsNow: Date,
+    allowedYardIds?: readonly string[],
+    allowedBranchIds?: readonly string[],
+  ): Promise<{
+    readonly groups: readonly PatiosDashboardAnalyticsGroup[];
+    readonly legacyCards: PatiosDashboardLegacyCards;
+    readonly twelveMonthEntries: readonly PatiosDashboardEntriesMonth[];
+  }> {
+    const scopedWhere: Prisma.ImpoundProcessWhereInput = {
+      tenant_id: tenantId,
+      ...(allowedYardIds !== undefined ? { yard_id: { in: [...allowedYardIds] } } : {}),
+      ...(allowedBranchIds !== undefined ? { branch_id: { in: [...allowedBranchIds] } } : {}),
+    };
+
+    const periodStart = parseBusinessDate(startDate);
+    const periodEndClosed = endOfBusinessDay(parseBusinessDate(endDate));
+
+    const statusGroups = await this.client.impoundProcess.groupBy({
+      by: ["status"],
+      where: { ...scopedWhere, entered_at: { gte: periodStart, lte: periodEndClosed } },
+      _count: true,
+    });
+    const countsByStatus = new Map<ImpoundStatus, number>();
+    let total = 0;
+    for (const group of statusGroups) {
+      const status = group.status as ImpoundStatus;
+      countsByStatus.set(status, group._count);
+      total += group._count;
+    }
+    const groups = buildSituationGroups(countsByStatus, total);
+
+    const twelveWindowStart = new Date(Date.UTC(analyticsNow.getUTCFullYear(), analyticsNow.getUTCMonth() - 11, 1));
+    const monthRows = await this.client.$queryRaw<Array<{ month: string; entries: number }>>`
+      SELECT to_char(ip.entered_at AT TIME ZONE 'UTC', 'YYYY-MM') AS month, COUNT(*)::int AS entries
+      FROM impound_processes ip
+      WHERE ip.tenant_id = ${tenantId}::uuid
+        AND ip.entered_at IS NOT NULL
+        AND ip.entered_at >= ${twelveWindowStart}
+        AND ip.entered_at <= ${endOfBusinessDay(analyticsNow)}
+        ${scopeRawFilter(allowedYardIds, allowedBranchIds)}
+      GROUP BY 1
+    `;
+    const countsByMonth = new Map<string, number>();
+    for (const row of monthRows) countsByMonth.set(row.month, row.entries);
+    const twelveMonthEntries = buildTwelveMonthEntries(countsByMonth, analyticsNow);
+
+    const inYard = await this.client.impoundProcess.count({
+      where: { ...scopedWhere, status: { in: [...EM_PATIO_DASHBOARD_STATUSES] } },
+    });
+
+    const retiredRows = await this.client.$queryRaw<Array<{ retired: number }>>`
+      SELECT COUNT(*)::int AS retired
+      FROM impound_processes ip
+      WHERE ip.tenant_id = ${tenantId}::uuid
+        ${scopeRawFilter(allowedYardIds, allowedBranchIds)}
+        AND (
+          EXISTS (SELECT 1 FROM impound_releases ir WHERE ir.tenant_id = ip.tenant_id AND ir.process_id = ip.id AND ir.status = 'COMPLETED' AND ir.released_at IS NOT NULL)
+          OR EXISTS (SELECT 1 FROM process_exits pe WHERE pe.tenant_id = ip.tenant_id AND pe.process_id = ip.id)
+        )
+    `;
+    const retired = retiredRows[0]?.retired ?? 0;
+
+    return {
+      groups,
+      legacyCards: {
+        totalEntries12m: sumTwelveMonthEntries(countsByMonth, analyticsNow),
+        currentMonthEntries: countsByMonth.get(monthKeyOf(analyticsNow)) ?? 0,
+        inYard,
+        retired,
+      },
+      twelveMonthEntries,
+    };
+  }
   async recordStatisticsExport(record: StatisticsExportRecord): Promise<void> {
     await this.client.auditLog.create({
       data: {
@@ -324,7 +499,14 @@ export class PrismaPatiosDashboardRepository implements PatiosDashboardRepositor
    * o MESMO valor que `getPublicSummary` devolve quando o corte é `now` (T-27).
    * `UNION` (sem ALL) é o que conta o processo UMA vez na união financiamento ∪ débito em aberto.
    */
-  private async loadStatisticsFacts(tenantId: string, start: Date, endExclusive: Date, cutoff: Date) {
+  private async loadStatisticsFacts(
+    tenantId: string,
+    start: Date,
+    endExclusive: Date,
+    cutoff: Date,
+    allowedYardIds?: readonly string[],
+    allowedBranchIds?: readonly string[],
+  ) {
     return this.client.$queryRaw<
       Array<{
         process_id: string;
@@ -341,6 +523,7 @@ export class PrismaPatiosDashboardRepository implements PatiosDashboardRepositor
         FROM impound_processes ip
         WHERE ip.tenant_id = ${tenantId}::uuid
           AND ip.entered_at >= ${start} AND ip.entered_at < ${endExclusive}
+          ${scopeRawFilter(allowedYardIds, allowedBranchIds)}
       ),
       restricao AS (
         SELECT r.process_id, r.type, r.legacy_block_code
