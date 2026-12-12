@@ -175,6 +175,59 @@ test("T-10: rota real isola tres organizacoes, ignora tenant do body/header e re
       assert.equal(text.includes(processA.id), false, "lista nunca devolve processo de outra organizacao");
       assert.equal(text.includes(processAOutOfScope.id), false, "lista nunca devolve processo fora do tenant");
     }
+
+    // B-LEG-M01-01b (T-10) — a saída judicial dedicada isola da mesma forma: cross-tenant e fora do escopo → 404,
+    // o tenant do corpo é ignorado, e a fila O nunca devolve processo de outra organização.
+    const judicialHeadersFor = (context: (typeof contexts)[number], tenantOverride?: string) => ({
+      "content-type": "application/json",
+      "x-tenant-id": tenantOverride ?? context.tenant.id,
+      "x-user-id": context.user.id,
+      "x-role": "manager",
+      "x-permissions": "impound:read,impound:transition,release:process,impound:read_judicial_removals",
+    });
+    const judicialBody = (tenantId: string) => ({
+      tenant_id: tenantId,
+      court_case_number: "0001234-56.2026.8.26.0100",
+      court_name: "1a Vara Civel",
+      officer_name: "Oficial de Justica",
+      officer_functional_id: "FUNC-123",
+      order_reference: "Oficio 123/2026",
+      exit_at: new Date().toISOString(),
+    });
+    const judicialCross = await fetch(`${baseUrl}/api/v1/impound-processes/${processB.id}/judicial-exit`, {
+      method: "POST",
+      headers: judicialHeadersFor(contexts[0]!),
+      body: JSON.stringify(judicialBody(contexts[0]!.tenant.id)),
+    });
+    assert.equal(judicialCross.status, 404, await judicialCross.text());
+
+    const judicialScoped = await fetch(`${baseUrl}/api/v1/impound-processes/${processAOutOfScope.id}/judicial-exit`, {
+      method: "POST",
+      headers: judicialHeadersFor(contexts[0]!),
+      body: JSON.stringify(judicialBody(contexts[0]!.tenant.id)),
+    });
+    assert.equal(judicialScoped.status, 404, await judicialScoped.text());
+
+    const judicialOwn = await fetch(`${baseUrl}/api/v1/impound-processes/${processA.id}/judicial-exit`, {
+      method: "POST",
+      headers: judicialHeadersFor(contexts[0]!),
+      body: JSON.stringify(judicialBody(contexts[1]!.tenant.id)),
+    });
+    assert.notEqual(judicialOwn.status, 404, "processo do proprio tenant (no escopo) resolve; nao pode ser 404");
+
+    const judicialForged = await fetch(`${baseUrl}/api/v1/impound-processes/${processB.id}/judicial-exit`, {
+      method: "POST",
+      headers: judicialHeadersFor(contexts[0]!, contexts[1]!.tenant.id),
+      body: JSON.stringify(judicialBody(contexts[1]!.tenant.id)),
+    });
+    assert.ok(judicialForged.status === 403 || judicialForged.status === 404, `header forjado deve falhar fechado, status=${judicialForged.status}`);
+
+    for (const context of [contexts[1]!, contexts[2]!]) {
+      const list = await fetch(`${baseUrl}/api/v1/impound-processes?queue=judicial&limit=100`, { headers: judicialHeadersFor(context) });
+      const text = await list.text();
+      assert.equal(list.status, 200, text);
+      assert.equal(text.includes(processA.id), false, "fila O nunca devolve processo de outra organizacao");
+    }
   } finally {
     if (server) await new Promise<void>((resolve) => server!.close(() => resolve()));
     await role.drop();

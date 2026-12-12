@@ -38,6 +38,7 @@ import type {
   ImpoundProcess,
   ImpoundProcessExitResult,
   ImpoundProcessListRow,
+  JudicialExitInput,
   ProcessExit,
   ListImpoundProcessInput,
   ListImpoundProcessResult,
@@ -53,7 +54,7 @@ import type {
   UpsertOperationalProfileInput,
   VacateSpotAtomicInput,
 } from "./impound.types.js";
-import { assertOtherDestinationExitOrigin, IMPOUND_EXIT_DESTINATION_LABELS, ImpoundError } from "./impound.types.js";
+import { assertJudicialExitOrigin, assertOtherDestinationExitOrigin, IMPOUND_EXIT_DESTINATION_LABELS, ImpoundError } from "./impound.types.js";
 
 // ── B-LEG-M02-10b — regras puras da correção da vistoria (compartilhadas pelos dois repositórios) ──────────
 export function inspectionAlreadyCompletedError(): ImpoundError {
@@ -211,6 +212,9 @@ export interface ImpoundRepository {
   appendEvent(input: AppendEventInput): Promise<AppendEventResult>;
   // B-LEG-M01-01a — saída para outro destino: ProcessExit + status + evento + vaga + freeze numa única tx.
   performOtherDestinationExit(input: OtherDestinationExitInput): Promise<ImpoundProcessExitResult>;
+  // B-LEG-M01-01b — saída judicial: ato JUDICIAL + status RELEASED_BY_COURT + evento + vaga + freeze condicional
+  // + termo versionado, tudo na MESMA tx. O débito (snapshot/saldo) já vem apurado pelo serviço.
+  performJudicialExit(input: JudicialExitInput): Promise<ImpoundProcessExitResult>;
   // PR-06 (F-1) — abertura do SWEEP em UMA tx: create + abertura + RECEPTION (entered_at=completedAt). Sem half-open.
   openFromRemovalAtomic(input: OpenFromRemovalInput): Promise<ImpoundProcess>;
 
@@ -609,7 +613,12 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       ? 1
       : [...this.processes.values()].filter((other) => other.tenantId === process.tenantId && other.identityId === identityId).length;
     const releasedAt = this.releaseDates.get(process.id);
-    return { ...process, entryCount, ...(releasedAt !== undefined ? { releasedAt } : {}) };
+    // B-LEG-M01-01b — resumo do ato de saída (filas R/O). O DTO aplica a máscara de furto/judicial (A-10/A-11).
+    const exit = [...this.processExits.values()].find((candidate) => candidate.tenantId === process.tenantId && candidate.processId === process.id);
+    const exitSummary = exit
+      ? { kind: exit.kind, destinationType: exit.destinationType, destinationLabel: exit.destinationLabel, exitAt: exit.exitAt, reason: exit.reason, courtCaseNumber: exit.courtCaseNumber }
+      : undefined;
+    return { ...process, entryCount, ...(releasedAt !== undefined ? { releasedAt } : {}), ...(exitSummary ? { exit: exitSummary } : {}) };
   }
 
   async findProcessById(tenantId: string, processId: string): Promise<ImpoundProcess | undefined> {
@@ -895,6 +904,86 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     });
     return opened.process;
   }
+
+  // B-LEG-M01-01b — dublê em memória da saída judicial (espelha o Prisma): ato JUDICIAL append-only,
+  // STATUS_CHANGE, status RELEASED_BY_COURT, freeze condicional (frozenAt anterior sagrado), liberação da vaga e
+  // termo versionado no MESMO singleton de documentos. A atomicidade REAL é a do PostgreSQL (T-08 -db).
+  async performJudicialExit(input: JudicialExitInput): Promise<ImpoundProcessExitResult> {
+    const process = await this.findProcessById(input.tenantId, input.processId);
+    if (!process) {
+      throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
+    }
+    assertJudicialExitOrigin(process.status);
+    const exit: ProcessExit = {
+      id: randomUUID(),
+      tenantId: input.tenantId,
+      processId: input.processId,
+      kind: "JUDICIAL",
+      destinationType: "AUTHORITY",
+      destinationRef: input.officerFunctionalId,
+      destinationLabel: IMPOUND_EXIT_DESTINATION_LABELS.AUTHORITY,
+      exitAt: input.exitAt,
+      recordedAt: input.recordedAt,
+      courtCaseNumber: input.courtCaseNumber,
+      courtName: input.courtName,
+      officerName: input.officerName,
+      orderReference: input.orderReference,
+      debtOpenAmount: input.debtOpenAmount,
+      debtSnapshot: input.debtSnapshot,
+      createdBy: input.actorId,
+      createdAt: input.recordedAt,
+    };
+    this.processExits.set(exit.id, exit);
+
+    if (this.yardRepository && process.yardId) {
+      const occupiedSpot = (await this.yardRepository.listSpotsByYard({ tenantId: input.tenantId, yardId: process.yardId })).find(
+        (spot) => spot.currentProcessId === process.id,
+      );
+      if (occupiedSpot) {
+        await this.yardRepository.vacate({ tenantId: input.tenantId, spotId: occupiedSpot.id, actorId: input.actorId });
+      }
+    }
+
+    const patched: ImpoundProcess = { ...process, status: "RELEASED_BY_COURT", frozenAt: process.frozenAt ?? input.exitAt };
+    const appended = this.appendInternal(patched, {
+      type: "STATUS_CHANGE",
+      payload: { from: process.status, to: "RELEASED_BY_COURT", reason: null },
+      occurredAt: input.recordedAt,
+      actorId: input.actorId,
+    });
+
+    const { buildJudicialReleaseTermPayload, getMemoryImpoundDocumentRepositoryForTests } = await import("./impound.document.service.js");
+    const yardName = process.yardId && this.yardRepository
+      ? (await this.yardRepository.findYardById(input.tenantId, process.yardId))?.name
+      : undefined;
+    const subject = {
+      yardName,
+      vehiclePlate: process.vehiclePlate,
+      vehicleBrand: process.vehicleBrand,
+      vehicleModel: process.vehicleModel,
+      enteredAt: process.enteredAt,
+      exitAt: input.exitAt,
+      courtCaseNumber: input.courtCaseNumber,
+      courtName: input.courtName,
+      officerName: input.officerName,
+      officerFunctionalId: input.officerFunctionalId,
+      orderReference: input.orderReference,
+      debtOpenAmount: input.debtOpenAmount,
+    };
+    const documentRepository = getMemoryImpoundDocumentRepositoryForTests();
+    const term = await documentRepository.createDocument({
+      tenantId: input.tenantId,
+      processId: input.processId,
+      documentType: "JUDICIAL_RELEASE_TERM",
+      title: "TERMO DE LIBERAÇÃO DE VEÍCULO REMOVIDO AO PÁTIO",
+      payload: buildJudicialReleaseTermPayload(subject),
+      issuedBy: input.actorId,
+    });
+    documentRepository.registerProcessForTests(input.tenantId, input.processId);
+    documentRepository.registerJudicialReleaseForTests(input.tenantId, input.processId, subject);
+    return { process: appended.process, exit, termDocumentId: term.documentId };
+  }
+
   async appendEvent(input: AppendEventInput): Promise<AppendEventResult> {
     const process = await this.findProcessById(input.tenantId, input.processId);
     if (!process) {

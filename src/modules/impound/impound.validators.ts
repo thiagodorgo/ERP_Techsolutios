@@ -362,6 +362,29 @@ export function parseOtherDestinationExitBody(body: Record<string, unknown>): Ot
   return { destinationType, destinationRef, destinationYardId, destinationSpotId, exitAt, reason };
 }
 
+// B-LEG-M01-01b — payload da saída judicial. A ordem judicial É a autoridade: número do processo/mandado, vara,
+// identificação funcional do oficial e documento/referência da ordem são TODOS obrigatórios (authorityMissing/
+// recipientMissing do EM-3b nascem aqui, 400). O débito é apurado pelo SERVIDOR (chargeState/getPublicSummary),
+// nunca vem do corpo. exit_at é o instante efetivo informado pelo operador (mesma validação da saída comum).
+export type JudicialExitDraft = {
+  readonly courtCaseNumber: string;
+  readonly courtName: string;
+  readonly officerName: string;
+  readonly officerFunctionalId: string;
+  readonly orderReference: string;
+  readonly exitAt: Date;
+};
+
+export function parseJudicialExitBody(body: Record<string, unknown>): JudicialExitDraft {
+  const courtCaseNumber = assertNonEmptyString(body.court_case_number ?? body.courtCaseNumber, "court_case_number", 160);
+  const courtName = assertNonEmptyString(body.court_name ?? body.courtName, "court_name", 160);
+  const officerName = assertNonEmptyString(body.officer_name ?? body.officerName, "officer_name", 160);
+  const officerFunctionalId = assertNonEmptyString(body.officer_functional_id ?? body.officerFunctionalId, "officer_functional_id", 80);
+  const orderReference = assertNonEmptyString(body.order_reference ?? body.orderReference, "order_reference", 240);
+  const exitAt = parseExitAt(body.exit_at ?? body.exitAt);
+  return { courtCaseNumber, courtName, officerName, officerFunctionalId, orderReference, exitAt };
+}
+
 // B-LEG-M02-10b — motivo da correção da vistoria concluída: obrigatório, 5 a 500 caracteres depois do trim
 // (mesmo teto da reabertura da vistoria de pátio, checklist.validator.ts). O texto só sai no histórico
 // autenticado; nunca em log nem em metadado de auditoria.

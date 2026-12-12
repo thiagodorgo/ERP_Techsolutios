@@ -31,6 +31,8 @@ export const PHASE_BUCKET_BY_STATUS: Readonly<Record<ImpoundStatus, ProcessPhase
   AUCTION_CLOSED: "CLOSED",
   DIRECT_RECYCLING: "CLOSED",
   TRANSFERRED_OUT: "CLOSED",
+  // B-LEG-M01-01b — saída por ordem judicial encerra a custódia (bucket CLOSED).
+  RELEASED_BY_COURT: "CLOSED",
   CLOSED: "CLOSED",
 };
 

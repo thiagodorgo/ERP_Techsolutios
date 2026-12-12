@@ -5,6 +5,7 @@ import type {
   CreateImpoundDocumentInput,
   CreateImpoundDocumentVersionInput,
   ImpoundProcessDocument,
+  JudicialReleaseDocumentSubject,
   ReleaseDocumentSubject,
   RepairPresentationDocumentSubject,
 } from "./impound.document.types.js";
@@ -19,6 +20,7 @@ export interface ImpoundDocumentRepository {
   findCompletedReleaseSubject(tenantId: string, processId: string): Promise<ReleaseDocumentSubject | undefined>;
   findEffectiveSaleSubject(tenantId: string, processId: string): Promise<AuctionDocumentSubject | undefined>;
   findRepairPresentationSubject(tenantId: string, processId: string): Promise<RepairPresentationDocumentSubject | undefined>;
+  findJudicialReleaseSubject(tenantId: string, processId: string): Promise<JudicialReleaseDocumentSubject | undefined>;
 
   reset?(): void;
 }
@@ -29,6 +31,7 @@ export class InMemoryImpoundDocumentRepository implements ImpoundDocumentReposit
   private readonly releaseSubjects = new Map<string, ReleaseDocumentSubject>();
   private readonly saleSubjects = new Map<string, AuctionDocumentSubject>();
   private readonly presentationSubjects = new Map<string, RepairPresentationDocumentSubject>();
+  private readonly judicialSubjects = new Map<string, JudicialReleaseDocumentSubject>();
 
   async processExists(tenantId: string, processId: string): Promise<boolean> {
     return this.processes.has(`${tenantId}:${processId}`);
@@ -81,6 +84,10 @@ export class InMemoryImpoundDocumentRepository implements ImpoundDocumentReposit
     return this.presentationSubjects.get(`${tenantId}:${processId}`);
   }
 
+  async findJudicialReleaseSubject(tenantId: string, processId: string): Promise<JudicialReleaseDocumentSubject | undefined> {
+    return this.judicialSubjects.get(`${tenantId}:${processId}`);
+  }
+
   async createDocumentVersion(input: CreateImpoundDocumentVersionInput, nextVersion: number): Promise<ImpoundProcessDocument> {
     const row: ImpoundProcessDocument = {
       id: randomUUID(),
@@ -115,11 +122,16 @@ export class InMemoryImpoundDocumentRepository implements ImpoundDocumentReposit
     this.presentationSubjects.set(`${tenantId}:${processId}`, subject);
   }
 
+  registerJudicialReleaseForTests(tenantId: string, processId: string, subject: JudicialReleaseDocumentSubject): void {
+    this.judicialSubjects.set(`${tenantId}:${processId}`, subject);
+  }
+
   reset(): void {
     this.processes.clear();
     this.rows.length = 0;
     this.releaseSubjects.clear();
     this.saleSubjects.clear();
     this.presentationSubjects.clear();
+    this.judicialSubjects.clear();
   }
 }

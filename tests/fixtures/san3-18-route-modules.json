@@ -536,6 +536,7 @@
  "POST /api/v1/impound-processes/:processId/inspection/photos": "{patios}",
  "POST /api/v1/impound-processes/:processId/inspection/photos/:photoId/invalidate": "{patios}",
  "POST /api/v1/impound-processes/:processId/inspection/versions": "{patios}",
+ "POST /api/v1/impound-processes/:processId/judicial-exit": "{patios}",
  "POST /api/v1/impound-processes/:processId/legal-restrictions": "{patios}",
  "POST /api/v1/impound-processes/:processId/link-checklist-run": "{patios}",
  "POST /api/v1/impound-processes/:processId/notifications/:notificationId/dispatches": "{patios}",

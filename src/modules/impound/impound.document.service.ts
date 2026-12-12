@@ -10,6 +10,7 @@ import {
   type DocumentPayload,
   type ImpoundDocumentType,
   type ImpoundProcessDocument,
+  type JudicialReleaseDocumentSubject,
 } from "./impound.document.types.js";
 import { deriveImpoundQrKey, signImpoundQrCode, verifyImpoundQrCode } from "./impound.qr-code.js";
 import type { ImpoundActorContext } from "./impound.types.js";
@@ -26,6 +27,46 @@ export type ResponsibleAgentTermIdentity = {
 type ResponsibleAgentTermIdentityResolver = (
   actor: ImpoundActorContext,
 ) => Promise<ResponsibleAgentTermIdentity | undefined>;
+
+// B-LEG-M01-01b (A-imp/T-imp/M-imp) — declaração fixa do termo, transcrição literal do velho (§1.3 do plano
+// IMPRESSOS-F2; a linha 1 termina com espaço). Seis linhas, na ordem, sem alteração.
+const JUDICIAL_RELEASE_DECLARATION: readonly string[] = [
+  "Para os devidos fins, DECLARO ter recebido o veículo mencionado nas mesmas condições no momento de seu ",
+  "recolhimento, e ainda, declaro ter vistoriado o veículo e constatado não haver qualquer outra situação que",
+  "desabone a empresa responsável pela guarda e segurança do veículo.",
+  "Em caso de anomalias ou avarias de qualquer espécie no bem, o mesmo deve ser imediatamente relatado para",
+  "a empresa responsável pela guarda no momento de sua retirada, sendo que, não feito no momento da retirada,",
+  "compreende-se a fidelidade de condições, como no momento de seu recolhimento.",
+];
+
+// B-LEG-M01-01b — builder PURO do payload congelado do termo judicial, na ordem/textos do molde velho (variante
+// judicial: subtítulo "(Liberado por Ordem Judicial)", "Saldo Devedor: R$ ", "Data da Saída: ", SEM rodapé de
+// recibo). COMPARTILHADO pela emissão na saída (repositório do ato) e pelo case de resolveDocumentPayload
+// (reemissão via mecanismo versionado) — um só código, para que M-imp aqui mate T-imp por qualquer caminho.
+// Letterhead/itens cobrados são da folha (F2b, frontend), não do retrato do ato.
+export function buildJudicialReleaseTermPayload(subject: JudicialReleaseDocumentSubject): DocumentPayload {
+  return {
+    title: "TERMO DE LIBERAÇÃO DE VEÍCULO REMOVIDO AO PÁTIO",
+    subtitle: "(Liberado por Ordem Judicial)",
+    vehiclePlate: subject.vehiclePlate ?? null,
+    vehicleBrand: subject.vehicleBrand ?? null,
+    vehicleModel: subject.vehicleModel ?? null,
+    enteredAt: subject.enteredAt ? subject.enteredAt.toISOString() : null,
+    officerName: subject.officerName,
+    officerFunctionalId: subject.officerFunctionalId ?? null,
+    yardName: subject.yardName ?? null,
+    courtCaseNumber: subject.courtCaseNumber,
+    courtName: subject.courtName,
+    orderReference: subject.orderReference,
+    amountLabel: "Saldo Devedor: R$ ",
+    debtOpenAmount: subject.debtOpenAmount,
+    dateLabel: "Data da Saída: ",
+    exitAt: subject.exitAt.toISOString(),
+    declaration: [...JUDICIAL_RELEASE_DECLARATION],
+    signatureLeft: "Responsável pela Retirada",
+    signatureRight: "Responsável pela Entrega",
+  };
+}
 
 export class ImpoundDocumentService {
   constructor(
@@ -163,6 +204,13 @@ export class ImpoundDocumentService {
           dueAt: presentation.dueAt.toISOString(),
           presentedAt: presentation.presentedAt?.toISOString() ?? null,
         });
+      }
+      case "JUDICIAL_RELEASE_TERM": {
+        const judicial = await this.repository.findJudicialReleaseSubject(tenantId, processId);
+        if (!judicial) {
+          throw new ImpoundDocumentError(409, "IMPOUND_DOCUMENT_PRECONDITION", "process_not_judicially_released", "Judicial release term requires a judicial exit act for this custody process.");
+        }
+        return assertSafeDocumentPayload(buildJudicialReleaseTermPayload(judicial));
       }
     }
   }

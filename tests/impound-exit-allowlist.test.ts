@@ -69,3 +69,52 @@ test("T-13: DTO de saida com campos opcionais nulos retorna null sem quebrar", (
   assert.equal(dto.createdBy, null);
   assert.equal(dto.destinationYardId, null);
 });
+
+// B-LEG-M01-01b (T-13) — o detalhe AUTORIZADO do ato JUDICIAL preserva a referência da ordem, vara, oficial e o
+// retrato do débito (a fila R/O e o detalhe permissionado). O DTO nunca carrega chave de infraestrutura.
+test("T-13: detalhe autorizado do ato JUDICIAL preserva a referencia judicial e o retrato do debito", () => {
+  const snapshot = { debtsSettled: false, settledTotal: "0.00", exigibleCount: 2, dailyShortfall: 0 };
+  const exit = makeExit({
+    kind: "JUDICIAL",
+    destinationType: "AUTHORITY",
+    courtCaseNumber: "0001234-56.2026.8.26.0100",
+    courtName: "1a Vara Civel",
+    officerName: "Oficial de Justica",
+    orderReference: "Oficio 123/2026",
+    debtOpenAmount: "1500.00",
+    debtSnapshot: snapshot,
+  });
+
+  const dto = toProcessExitDto(exit);
+
+  assert.equal(dto.kind, "JUDICIAL");
+  assert.equal(dto.courtCaseNumber, "0001234-56.2026.8.26.0100");
+  assert.equal(dto.courtName, "1a Vara Civel");
+  assert.equal(dto.officerName, "Oficial de Justica");
+  assert.equal(dto.orderReference, "Oficio 123/2026");
+  assert.equal(dto.debtOpenAmount, "1500.00");
+  assert.deepEqual(dto.debtSnapshot, snapshot);
+});
+
+// B-LEG-M01-01b (T-13) — allowlist de infraestrutura: nem o detalhe judicial nem o resumo carregam
+// token/path/bucket/storage_key/base64/tenant_id. O dado de domínio do ato (ordem/oficial/saldo) é permitido
+// no detalhe autorizado; o que NUNCA pode aparecer é chave de segredo/infraestrutura.
+test("T-13: DTO de saida judicial nao carrega nenhuma chave de infraestrutura proibida", () => {
+  const exit = makeExit({
+    kind: "JUDICIAL",
+    destinationType: "AUTHORITY",
+    courtCaseNumber: "0001234-56.2026.8.26.0100",
+    courtName: "1a Vara Civel",
+    officerName: "Oficial de Justica",
+    orderReference: "Oficio 123/2026",
+    debtOpenAmount: "1500.00",
+    debtSnapshot: { debtsSettled: false, settledTotal: "0.00" },
+  });
+  const dto = toProcessExitDto(exit);
+  const forbidden = /^(token|access[_-]?token|refresh[_-]?token|authorization|bearer|password|secret|bucket|storage[_-]?key|file[_-]?url|absolute[_-]?path|local[_-]?path|path|base64|file[_-]?data|tenant[_-]?id)$/i;
+  for (const key of Object.keys(dto)) {
+    assert.equal(forbidden.test(key), false, `chave proibida no DTO: ${key}`);
+  }
+  assert.equal("tenantId" in dto, false);
+  assert.equal("tenant_id" in dto, false);
+});
