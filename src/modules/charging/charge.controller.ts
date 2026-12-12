@@ -6,7 +6,13 @@ import { readRouteParam } from "../core-saas/routes/http.js";
 import { createDefaultChargeCommentsService } from "./charge.comments.js";
 import { listEntryChargeOptions } from "./charge.entry-options.js";
 import { createDefaultEntryChargeOptionPorts } from "./charge.service.js";
-import { toChargeStatementDto, toManualSettlementDto, toProcessChargeDto, toProcessChargeListDto } from "./charge.dto.js";
+import {
+  toChargeStatementDto,
+  toManualSettlementDto,
+  toManualSettlementReceiptDto,
+  toProcessChargeDto,
+  toProcessChargeListDto,
+} from "./charge.dto.js";
 import type { ChargeService } from "./charge.service.js";
 
 export type ChargeServiceResolver = () => Promise<ChargeService>;
@@ -119,6 +125,22 @@ export class ChargeController {
             },
     });
     return { body: { data: toManualSettlementDto(result) } };
+  }
+
+  async getSettlementReceipt(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const processId = readRouteParam(request.params.processId);
+    const settlementId = readRouteParam(request.params.id);
+    const receipt = await service.getSettlementReceipt(actor, processId, settlementId);
+    await recordRequestAuditBestEffort(request, {
+      action: "charging.settlement_receipt.read",
+      resourceType: "process_charge_settlement",
+      resourceId: settlementId,
+      outcome: "success",
+      severity: "info",
+      metadata: { version: receipt.version, lineCount: receipt.lines.length },
+    });
+    return { body: { data: toManualSettlementReceiptDto(receipt) } };
   }
 
   private async resolveServiceWithActor(request: Request) {

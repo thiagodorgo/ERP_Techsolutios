@@ -443,6 +443,7 @@ export class ManualSettlementDuplicateActionError extends Error {
 export interface ManualSettlementStore {
   insert(input: InsertManualSettlementInput): Promise<StoredManualSettlement>;
   findByAction(tenantId: string, actorUserId: string, clientActionId: string): Promise<StoredManualSettlement | undefined>;
+  findById(tenantId: string, settlementId: string): Promise<StoredManualSettlement | undefined>;
 }
 
 /**
@@ -462,6 +463,8 @@ export interface SettlementUnitRunner {
   run<T>(tenantId: string, work: (ctx: SettlementUnitContext) => Promise<T>): Promise<T>;
   /** Leitura do vencedor FORA da tx abortada (replay × 409 depois do P2002). */
   peekSettlement(tenantId: string, actorUserId: string, clientActionId: string): Promise<StoredManualSettlement | undefined>;
+  /** Leitura tenant-scoped do snapshot imutável para reimpressão. */
+  findSettlementById(tenantId: string, settlementId: string): Promise<StoredManualSettlement | undefined>;
 }
 
 export type SettlementUnitResolver = () => Promise<SettlementUnitRunner>;

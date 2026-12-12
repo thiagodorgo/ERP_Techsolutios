@@ -452,6 +452,24 @@ export class ChargeService {
     }
   }
 
+  // GET /impound-processes/:processId/settlement-receipt/:id — leitura pura do snapshot imutável.
+  // O filtro explícito de tenant é repetido no repositório mesmo com RLS; processo divergente e outro tenant
+  // devolvem o mesmo 404 para não revelar a existência do ato.
+  async getSettlementReceipt(
+    actor: ChargeActorContext,
+    processId: string,
+    settlementId: string,
+  ): Promise<ManualSettlementReceipt> {
+    const normalizedProcessId = parseRequiredUuid(processId, "processId");
+    const normalizedSettlementId = parseRequiredUuid(settlementId, "settlementId");
+    const runner = await this.resolveSettlementUnit();
+    const stored = await runner.findSettlementById(actor.tenantId, normalizedSettlementId);
+    if (!stored || stored.processId !== normalizedProcessId) {
+      throw settlementNotFoundError();
+    }
+    return stored.receipt;
+  }
+
   // Estado do ledger para o GATE DE LIBERAÇÃO (I5) — consumido pelo release.service. Computa débitos quitados,
   // reconciliação (estorno das sobre-acumuladas), total quitado, e os sinais do freeze-retroactive (salto A).
   async getReleaseChargeState(tenantId: string, processId: string, now: Date = new Date()): Promise<ReleaseChargeState | undefined> {
@@ -911,6 +929,10 @@ type SettlementSelection =
 
 function processNotFoundError(): ChargeError {
   return new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+}
+
+function settlementNotFoundError(): ChargeError {
+  return new ChargeError(404, "CHARGE_SETTLEMENT_NOT_FOUND", "settlement_not_found", "Settlement receipt was not found.");
 }
 
 function noPendingChargesError(): ChargeError {

@@ -162,6 +162,7 @@
  "GET /api/v1/impound-processes/:processId/received-documents": "{patios}",
  "GET /api/v1/impound-processes/:processId/release": "{patios}",
  "GET /api/v1/impound-processes/:processId/release/term": "{patios}",
+ "GET /api/v1/impound-processes/:processId/settlement-receipt/:id": "{patios}",
  "GET /api/v1/impound-processes/:processId/verify": "{patios}",
  "GET /api/v1/impound-processes/:processId/yard-checklist-comparison": "{patios}",
  "GET /api/v1/impound-processes/branch-options": "{patios}",

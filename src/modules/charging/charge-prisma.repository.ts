@@ -801,6 +801,19 @@ export class PrismaManualSettlementStore implements ManualSettlementStore {
     }));
     return mapStoredSettlement(record as unknown as SettlementRecord, lines);
   }
+
+  async findById(tenantId: string, settlementId: string): Promise<StoredManualSettlement | undefined> {
+    const record = await this.tx.impoundManualSettlement.findFirst({
+      where: { tenant_id: tenantId, id: settlementId },
+      include: { lines: true },
+    });
+    if (!record) return undefined;
+    const lines = (record as unknown as { lines: Array<{ charge_id: string; amount: Prisma.Decimal }> }).lines.map((line) => ({
+      chargeId: line.charge_id,
+      amount: toMoneyString(Number(line.amount)),
+    }));
+    return mapStoredSettlement(record as unknown as SettlementRecord, lines);
+  }
 }
 
 /** Unidade do ato: UMA withTenantRls por quitação — contexto financeiro tx-bound (createFinancialUowContextForTx),
@@ -823,6 +836,12 @@ export class PrismaSettlementUnitRunner implements SettlementUnitRunner {
   peekSettlement(tenantId: string, actorUserId: string, clientActionId: string): Promise<StoredManualSettlement | undefined> {
     return withTenantRls(this.prismaClient, tenantId, (tx) =>
       new PrismaManualSettlementStore(tx).findByAction(tenantId, actorUserId, clientActionId),
+    );
+  }
+
+  findSettlementById(tenantId: string, settlementId: string): Promise<StoredManualSettlement | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) =>
+      new PrismaManualSettlementStore(tx).findById(tenantId, settlementId),
     );
   }
 }
