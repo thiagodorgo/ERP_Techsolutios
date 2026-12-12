@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { YARD_CHECKLIST_SOURCE_TABLES } from "../src/modules/checklists/yard-checklist.catalog.js";
+import { LEGACY_M02_TABLE_SPECS, planLegacyM02Projection } from "../src/modules/legacy-import/importers/m02.js";
 import {
   assertM02SliceReconciled,
   reconcileM02InspectionSlice,
@@ -9,10 +10,21 @@ import {
 } from "../src/modules/legacy-import/importers/m02.reconciliation.js";
 
 test("T04A-01: as seis fontes reconciliam cada coluna do catálogo", () => {
-  const expected = YARD_CHECKLIST_SOURCE_TABLES.map((source, index) => ({
-    sourceTable: source.table,
+  const plan = planLegacyM02Projection({ snapshotDate: "2026-12-01", tables: LEGACY_M02_TABLE_SPECS.map((source, index) => ({
+    name: source.name,
+    rows: [{
+      ...Object.fromEntries(source.columns.map((column) => [column, null])),
+      [source.keyColumn]: String(index + 1),
+      [source.vehicleColumn]: "100",
+      [source.directionColumn]: "E",
+      [source.dateColumn]: "2023-04-10",
+      ...(source.timeColumn ? { [source.timeColumn]: "14:30" } : {}),
+    }],
+  })) });
+  const expected = plan.rows.map((row, index) => ({
+    sourceTable: row.sourceTable,
     sourceKeyRef: `opaque-${index}`,
-    fields: Object.fromEntries(source.columns.map((column) => [column, `${source.table}:${column}`])),
+    fields: row.payload,
   }));
   const report = reconcileM02InspectionSlice(expected, structuredClone(expected));
   assert.equal(expected.length, 6);

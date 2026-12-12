@@ -106,9 +106,8 @@ function piece(ctx: Ctx, ref: string, overrides: Partial<LegacyM02MediaPieceInpu
   return { sourceRef: ref, sourceTable: "veiculos_fotos", sourceKey: ref, sourceColumn: "vef_nome_foto_adicional1", kind: "photo", stage: "ENTRY", position: "FRONT", custody: { kind: "open", processId: ctx.processId }, ...overrides };
 }
 
-if (!DATABASE_URL) {
-  test("B-LEG-M10-04a exige DATABASE_URL no job backend-postgres", () => assert.fail("DATABASE_URL ausente"));
-} else {
+if (!DATABASE_URL) throw new Error("B-LEG-M10-04a exige DATABASE_URL no job backend-postgres");
+{
   const admin = createPrismaClient(DATABASE_URL);
   const rolePromise = createEphemeralRole(admin, DATABASE_URL);
   const tenants: string[] = [];
