@@ -1,0 +1,1001 @@
+{
+  "marco": "86023d2f68f0240053760e5e1decc45eebd82570",
+  "historical": [
+    {
+      "path": "prisma/migrations/20260521000000_init_core_saas",
+      "sha256": "3ee05bb9fb25b7bb24f6ef7d93ff0bb86095f7141e5b44d3caf8aa2b6e28321c"
+    },
+    {
+      "path": "prisma/migrations/20260527000000_add_user_role_assignments",
+      "sha256": "9d8510a33252949ecbd4cbda0dc0a62b0564f2873f851c3d78e36e5821440b45"
+    },
+    {
+      "path": "prisma/migrations/20260528000000_add_local_auth_credentials",
+      "sha256": "6a7def7878f2f061b70fe2dfef61ce80e7226431576a41be20ee7575ae68a191"
+    },
+    {
+      "path": "prisma/migrations/20260607000000_add_tenant_checklists",
+      "sha256": "b28f2014da2031d72587be20d37199d5ea1d1801419519e9d79c915baf29797e"
+    },
+    {
+      "path": "prisma/migrations/20260608000000_enable_tenant_rls",
+      "sha256": "ccfe02d9891fb0fe20f7510cf086e419337aad959b8e55d56cb6cd6fd2dfea7f"
+    },
+    {
+      "path": "prisma/migrations/20260609000000_add_auth_sessions",
+      "sha256": "316f5a2f04506cef5d36ee3f93da217e24bebec788d6a7af9c38441e8e6d066c"
+    },
+    {
+      "path": "prisma/migrations/20260610000000_add_notifications",
+      "sha256": "97371a7b4c0e0a4fdb64e754d630d7c2f15098e78cb59c50ac3dd650c70c456d"
+    },
+    {
+      "path": "prisma/migrations/20260611000000_add_cloud_usage_metering",
+      "sha256": "0c6160269d69a6bc6eb6cdb793c592425cc7029e93f696f9ac8e8e37ab78a3cf"
+    },
+    {
+      "path": "prisma/migrations/20260612000000_add_aws_cur_cost_import",
+      "sha256": "f7ad4183172a34246f7e45230030b7c2aab2158f896307e396fe9f35bd2e85ec"
+    },
+    {
+      "path": "prisma/migrations/20260613000000_add_cloud_cost_allocation",
+      "sha256": "f389538185366ae092dbc976d4de312783a55aa98307ce87c2d7bc5f3ee427ee"
+    },
+    {
+      "path": "prisma/migrations/20260614000000_add_cloud_charge_markup_rules",
+      "sha256": "0f31495521752aef477b0e4018ebc2853e0691a9fa9a26dd04bed23be5f61eae"
+    },
+    {
+      "path": "prisma/migrations/20260615000000_add_field_operator_locations",
+      "sha256": "21ffbb2c652dcb852a429c54ffe904adf1a7a2a385651d86aa697cd4a2bde6d8"
+    },
+    {
+      "path": "prisma/migrations/20260616000000_add_work_orders",
+      "sha256": "8051f6809f8ecf45282d53e39eb7abd57017d0c320ff422882baec2ae0748174"
+    },
+    {
+      "path": "prisma/migrations/20260617000000_add_field_dispatches",
+      "sha256": "034d0d6cc491f83b847831c02e7610fbc9b3d835959c62f22d4b214f220fce2b"
+    },
+    {
+      "path": "prisma/migrations/20260618000000_add_commission_engine_foundation",
+      "sha256": "dbf65d04cc3ca80a1fc2ed5d7a1a83a641000abab5ebda9015f3637fab7466ef"
+    },
+    {
+      "path": "prisma/migrations/20260619000000_add_expense_management_foundation",
+      "sha256": "9ad07546093e58552cb3e733f73ad2901d5bdbb3294ff3ea94e616f6bcb4c1a4"
+    },
+    {
+      "path": "prisma/migrations/20260707000000_add_customers",
+      "sha256": "61b8a512edf348be487a78c39cebaa5d280af8840d4567cd37b03bb0bd01c5da"
+    },
+    {
+      "path": "prisma/migrations/20260708000000_add_vehicles",
+      "sha256": "587b7e32fba924543af9b21716c10d207384828d2a5a0bf2ab3146853c03adb3"
+    },
+    {
+      "path": "prisma/migrations/20260709000000_add_teams",
+      "sha256": "787fe817eafb858ae52544831d672463538952b8029599dc495479e2bc3783dc"
+    },
+    {
+      "path": "prisma/migrations/20260710000000_add_service_catalog",
+      "sha256": "5bec4f29950fdc2766a19a529fc3b4ea128539785dca34bb288da744a5b7dd9d"
+    },
+    {
+      "path": "prisma/migrations/20260711000000_add_work_order_registry_fks",
+      "sha256": "99c2bce5afe05f51d5c1602e5460939269d1c93151c618dc93b805cc64ae871b"
+    },
+    {
+      "path": "prisma/migrations/20260712000000_add_fuel_logs",
+      "sha256": "0c4cf757263205ff68eadb2c619c86a1fb45f9853d3be8f368542b6060680dd0"
+    },
+    {
+      "path": "prisma/migrations/20260713000000_add_maintenance_orders",
+      "sha256": "071cfe0dd09dac483b8403aff120bb400e594da18dc2ca52ed634e1b5a195787"
+    },
+    {
+      "path": "prisma/migrations/20260714000000_add_fines",
+      "sha256": "ef642d89fb77d2f85d125e676df2043020fcb4b26fc5fb1188f8a6470d293cce"
+    },
+    {
+      "path": "prisma/migrations/20260715000000_add_insurance_policies",
+      "sha256": "398752de68adfb0c504a39804d0c20674d9dd6539da3eeec4ff53ee81e11b915"
+    },
+    {
+      "path": "prisma/migrations/20260716000000_add_damages",
+      "sha256": "7807d472b8a97645d0a66a3381779d7a9e4368ec958225c9097e7308f4bd075c"
+    },
+    {
+      "path": "prisma/migrations/20260717000000_add_inventory_core",
+      "sha256": "f6b1cf1ec82ab0093c52a28300ceebcb1efb87c98bb9844a7b98416c227c6539"
+    },
+    {
+      "path": "prisma/migrations/20260718000000_add_cycle_counts",
+      "sha256": "f5d46e4c3fe2fbba012e8511ca30b429135938fb097c0305388afdb434ab1a10"
+    },
+    {
+      "path": "prisma/migrations/20260719000000_add_work_order_service_geocode",
+      "sha256": "fbc882850cc0aea61226d96d3abe94a19efc6823ea77e4ffd0d87e65f08ac260"
+    },
+    {
+      "path": "prisma/migrations/20260722000000_add_tenant_modules",
+      "sha256": "7a1ff419c955f99e5ff93800aff776885dd48c0522d6dc2c1c82d66dc5933a07"
+    },
+    {
+      "path": "prisma/migrations/20260723000000_add_price_tables",
+      "sha256": "96ae3c8faae9425ad24a6595427215736e34bf699f3a62957de37a8d1321da1d"
+    },
+    {
+      "path": "prisma/migrations/20260724000000_add_tariffs",
+      "sha256": "7539da71e74c22179e5ad66e1d2570265e0fad4928adb53d8be1c5c39af9b87c"
+    },
+    {
+      "path": "prisma/migrations/20260725000000_add_suppliers",
+      "sha256": "9e631bacd0c8a37f29ddb375f26b9946a8d0e95b0abbab4609a08a38f3253a3a"
+    },
+    {
+      "path": "prisma/migrations/20260726000000_add_operator_profiles",
+      "sha256": "8a3a8f9497e19f19a3662923ec3995aa019720f7093a2cf388b92fa7aa76e2e8"
+    },
+    {
+      "path": "prisma/migrations/20260727000000_add_tags",
+      "sha256": "f12674edc534d8a96fee60660035aeb3fb004772b65947d145b4e4d41b3102a9"
+    },
+    {
+      "path": "prisma/migrations/20260728000000_add_pois",
+      "sha256": "288ffe5f9ad5207c3fe9f58154ac284d4c6cbb483a21a0cac9e1d3912cf69cda"
+    },
+    {
+      "path": "prisma/migrations/20260729000000_add_tenant_settings",
+      "sha256": "230423ce75048e37c37e74ded86ed80f9fb238d7d311db22e02eded3b2752482"
+    },
+    {
+      "path": "prisma/migrations/20260730000000_add_service_quotes",
+      "sha256": "611a2ca540f41254d04f37862b8a5fe2430dd97eb222d0e69802462001e5d54f"
+    },
+    {
+      "path": "prisma/migrations/20260731000000_add_work_order_checklist_snapshot",
+      "sha256": "1c7860570beb587c1d23dde3dee647c28b2e92c3e7ee753f7d2ba46e89252e58"
+    },
+    {
+      "path": "prisma/migrations/20260801000000_add_work_order_attachments",
+      "sha256": "31eb241de1fe1ae8fb3970a62d466c84437989e3c28ad9021a737b25b21cf353"
+    },
+    {
+      "path": "prisma/migrations/20260802000000_workorder_origin_destination",
+      "sha256": "be6186814a4b175dbeb018346620582992a213b6316383dd85f08c669389390e"
+    },
+    {
+      "path": "prisma/migrations/20260803000000_add_work_order_financial_items",
+      "sha256": "850aecce9be06d26005972eb4d557ded78ed7ec569ec620c2b456ef96f784c3e"
+    },
+    {
+      "path": "prisma/migrations/20260804000000_add_service_quote_items",
+      "sha256": "c39c5a5baa7178c9983808676e2242baf1b873f11f660983d8b80858e5d1a374"
+    },
+    {
+      "path": "prisma/migrations/20260805000000_add_work_order_comments_tag_assignments",
+      "sha256": "8521e96326b9c029bfbc0b3a269bdeec684b0e8d42bbf74cd0fb89f1f679a86e"
+    },
+    {
+      "path": "prisma/migrations/20260806000000_add_work_order_cancel_decision_idempotency",
+      "sha256": "939cb107d672cef7a43b72b73b62c247c053b09d6ce5d7fe3a255edb0c56014f"
+    },
+    {
+      "path": "prisma/migrations/20260807000000_add_work_order_mileage",
+      "sha256": "97f03b91308575cbf4dfe3dee2676d396cd888309066939a8e5eb9d5deaf2257"
+    },
+    {
+      "path": "prisma/migrations/20260808000000_add_audit_logs_entity_index",
+      "sha256": "4ff1bade9807999ad8947077eef6b3a28fc8f662e65d055d74071d45846935e6"
+    },
+    {
+      "path": "prisma/migrations/20260809000000_add_financial_accounts",
+      "sha256": "7c37e146de0200a3d7c8d7e64a3a8ef2f4e0ea02fd045ff7201c0683c1da06cb"
+    },
+    {
+      "path": "prisma/migrations/20260810000000_add_financial_titles",
+      "sha256": "bb243a8211fa8eff9718658d10b85e51c146caa90baa9e821d26326efad684d1"
+    },
+    {
+      "path": "prisma/migrations/20260811000000_add_invoicing",
+      "sha256": "b7b6edbec1c0c9d89e1b224dfcde3b57a3e9a3245b26dc7f1c468da2aac89d5c"
+    },
+    {
+      "path": "prisma/migrations/20260812000000_add_financial_entries",
+      "sha256": "eee3445832bafd8410a3365ffce09fc44c07f107650c90a91c26bd9ad1a9c0d2"
+    },
+    {
+      "path": "prisma/migrations/20260813000000_add_reconciliation",
+      "sha256": "4ab01bc41810fccd5e469718f71d34a843a56b2969ab75d6adab242f0e17e942"
+    },
+    {
+      "path": "prisma/migrations/20260814000000_add_period_close",
+      "sha256": "4e681ef205475b0cf23490b2e7eef7ce7f8b1372a5bb020a6d8e5a2a9b38e7c3"
+    },
+    {
+      "path": "prisma/migrations/20260815000000_add_cheques",
+      "sha256": "709a6f62a19fee6e3bf996728391e03c962142f84a50b7d5af8c3f506821cacc"
+    },
+    {
+      "path": "prisma/migrations/20260816000000_add_cancel_decision_check",
+      "sha256": "b678cdab5112d2bbbe6a2ab9178d1f1db1867d5e07e546facad23d1b5cd97e47"
+    },
+    {
+      "path": "prisma/migrations/20260817000000_add_sla_due_at",
+      "sha256": "69bf820e9941ae3a0dda0f1518a71b70ab3535d82c51f6c47b5165dc4e444c7e"
+    },
+    {
+      "path": "prisma/migrations/20260821000000_add_attachments",
+      "sha256": "3f738cd63a401b4849941d58f5077eda5687f88f1f70fa37c598f3997583f12a"
+    },
+    {
+      "path": "prisma/migrations/20260822000000_add_financial_title_source",
+      "sha256": "80c9e6b6bcadf2795f1ef12ba3790ea8d22ac4edbf5fa47cce1ed42dd6be774b"
+    },
+    {
+      "path": "prisma/migrations/20260823000000_add_professional_statements",
+      "sha256": "b12a739f9bbf4f20ff53561b6b5b831de3584eb9c552537bf1d248c86ab64910"
+    },
+    {
+      "path": "prisma/migrations/20260824000000_add_scheduled_notifications",
+      "sha256": "21acdb0420955f3597a97636286f839f0f344e2c5d98b40adfe6135bf7bdf571"
+    },
+    {
+      "path": "prisma/migrations/20260825000000_add_fuel_log_supplier_station_type",
+      "sha256": "90fdc442d4acb9a7005a16270bd964209285b2266d76090b9061e29033b3c422"
+    },
+    {
+      "path": "prisma/migrations/20260826000000_add_maintenance_order_items_next_due",
+      "sha256": "e3805945a7d267289f4a96667967279f77cb33ef95ad2969f06ef3e0df16c65b"
+    },
+    {
+      "path": "prisma/migrations/20260827000000_add_fine_responsible_operator_profile",
+      "sha256": "5a058bb1dd8b94e7cb11a9898e554e377a087fe5fc5360864b33cceb59622c9a"
+    },
+    {
+      "path": "prisma/migrations/20260828000000_add_stock_custody_ledger",
+      "sha256": "586a6d8c4f396b237ede31f0428431d4a4665d57acda7eb824a5405081451975"
+    },
+    {
+      "path": "prisma/migrations/20260829000000_add_damage_responsible_and_fields",
+      "sha256": "47174f85e58d41cbde09a898e5e350c85927e52523274d15bf096b7bb46a185d"
+    },
+    {
+      "path": "prisma/migrations/20260830000000_add_commission_settlement",
+      "sha256": "21a6968283b19d41e231c561833b2d2d960c2e54987ce6b4a9a4ceead0790101"
+    },
+    {
+      "path": "prisma/migrations/20260831000000_add_telemetry_events",
+      "sha256": "bddab6d45634c3896cdb7364d520fa6884795113cce22263fd8994403f34151f"
+    },
+    {
+      "path": "prisma/migrations/20260832000000_add_consumer_stock_item_and_movement_source",
+      "sha256": "e1aaef8c9dd5232b56047d30036ff0e452f81689a6480e2b2ceb072c50fd1f8c"
+    },
+    {
+      "path": "prisma/migrations/20260833000000_add_yard",
+      "sha256": "d5e435f04150f93a3def601374e1aa81d3c42e31a770236faaffc8f6556591c1"
+    },
+    {
+      "path": "prisma/migrations/20260834000000_add_jurisdiction",
+      "sha256": "791622cf6948f87ce1f95984538c8947189b3f5db91b82e6c282c5ddbfe16dd7"
+    },
+    {
+      "path": "prisma/migrations/20260835000000_extend_price_tables_scope_category",
+      "sha256": "84238326fa1981cc5e4785a2d9f636d49245e960a1b2d2808a6bb5bc36962981"
+    },
+    {
+      "path": "prisma/migrations/20260836000000_add_impound",
+      "sha256": "425e6ece902a1dac29abafcf7b12d0e38fca587fdadf0cf2a214887c9d4aeddb"
+    },
+    {
+      "path": "prisma/migrations/20260837000000_add_intake_inspection_and_custody_fk",
+      "sha256": "ffa5274093ea82de11dc30d7b117ad0e9180f1aa55bdb24d5acb93b7d61d9594"
+    },
+    {
+      "path": "prisma/migrations/20260838000000_add_charging",
+      "sha256": "436e825600e6f821fe9950a574d2d5ef733f10d4b5db5626e7ba2322a16e6814"
+    },
+    {
+      "path": "prisma/migrations/20260839000000_add_process_notifications",
+      "sha256": "e5c366007d4c6faaed0700e31e68a6d98273d045db6778bec3bda0438fbcce9d"
+    },
+    {
+      "path": "prisma/migrations/20260840000000_add_release",
+      "sha256": "0a6a27671e96b57f7a2466279d38b42340af23ae8c06a7d11de6eb34b2ecb79e"
+    },
+    {
+      "path": "prisma/migrations/20260841000000_add_auction_attempts",
+      "sha256": "c1cf69cfc7782c6523e34fdb83cda8962d63c73f8546221d7c54a784c0f48091"
+    },
+    {
+      "path": "prisma/migrations/20260842000000_add_auction_edicts",
+      "sha256": "ece94013caf89abf646bda5a3e0923a23d613c7bfde44af47700dea2267f780a"
+    },
+    {
+      "path": "prisma/migrations/20260843000000_add_auction_sale_result",
+      "sha256": "0b7b5d5583b989376972410f3bbdae347702682a889d43b6663bea07beabb23f"
+    },
+    {
+      "path": "prisma/migrations/20260844000000_add_auction_default_link",
+      "sha256": "6dc9573d34e6ee7a44783886fd2343b47d1429d8aa1d9a1565687b5a8a98d096"
+    },
+    {
+      "path": "prisma/migrations/20260845000000_add_settlement",
+      "sha256": "6f59effbfb613e4d32ec586838b19dfd04a559aad0a6b005f4973a9948cd9250"
+    },
+    {
+      "path": "prisma/migrations/20260846000000_add_settlement_balance_cycle",
+      "sha256": "7111af9877aaea64b502e5da7570c6e63d16993617c76da0979d00992353e1fe"
+    },
+    {
+      "path": "prisma/migrations/20260847000000_add_portal_access_log",
+      "sha256": "f76c1d7cf299bf4c81d00faec4c94e45d771846dd38e6fd7329288518cbab239"
+    },
+    {
+      "path": "prisma/migrations/20260848000000_add_portal_release_request",
+      "sha256": "c89471d8f89087d380e3508641771a46106d06f10f7e0505964a89d2ee25ebc1"
+    },
+    {
+      "path": "prisma/migrations/20260849000000_add_authority_credential",
+      "sha256": "59b2cdc6cb668f95713bbb3245638b45962cc6004917d59fcf139ceac0280b06"
+    },
+    {
+      "path": "prisma/migrations/20260850000000_add_authority_removal_request",
+      "sha256": "ca43591a47045cc5aa66cbf5fdb57173c6a89cdf0da685a4bb8ead17ca762e01"
+    },
+    {
+      "path": "prisma/migrations/20260851000000_add_release_authority_decision",
+      "sha256": "3f5ead3dc4acb32d5ec240818e05f04392c9df6a741510df233b377666055187"
+    },
+    {
+      "path": "prisma/migrations/20260852000000_add_portal_photo_viewed_action",
+      "sha256": "3df0f31fb8769d4c7a5e74aa1d7aba62272137256a8336f01c9bf3863cf20f5c"
+    },
+    {
+      "path": "prisma/migrations/20260853000000_add_impound_outbox_events",
+      "sha256": "e0bb014d12dd990866faf280a7ed8105c0706d4b4e29bfd6bd4f7cf1fdc481fa"
+    },
+    {
+      "path": "prisma/migrations/20260854000000_add_vehicle_identity",
+      "sha256": "105183db3bbe1028384f15802000b3a404986c407acfc3b8df987c56d2b1236a"
+    },
+    {
+      "path": "prisma/migrations/20260855000000_add_impound_process_checklist_link",
+      "sha256": "f4622476fa6dbb0ac5a4993f5e410e3ba0cf4c5bcbcd2317506dac77a1d22f37"
+    },
+    {
+      "path": "prisma/migrations/20260856000000_add_identity_canonical_biconditional_chk",
+      "sha256": "7a10b857676e06c5f04d31f6f01b15295630f65bf1fca1e2f30f5241e5872a14"
+    },
+    {
+      "path": "prisma/migrations/20260857000000_add_checklist_run_client_key",
+      "sha256": "b7ec4cc4d7e310fd911c64527cc8045544e5fb075856a4e20d654ea7e21545ca"
+    },
+    {
+      "path": "prisma/migrations/20260858000000_extend_field_dispatch_event_type_check",
+      "sha256": "0057beb899c67448402364fdb14fa9408abf592ec232ab25110c638544dc35b5"
+    },
+    {
+      "path": "prisma/migrations/20260859000000_extend_checklist_component_type_check",
+      "sha256": "f84a700c1b79ad01600bb1aa002faadc5b487dc3df92aa0028e894070fd3bffb"
+    },
+    {
+      "path": "prisma/migrations/20260860000000_add_checklist_run_reopen_link",
+      "sha256": "598fc59ca6eb98ec84f1285d489f68ae2a503ce5305af80ee3f817fcf25c7654"
+    },
+    {
+      "path": "prisma/migrations/20260861000000_grant_checklist_run_reopen_permission",
+      "sha256": "66959f5199e9733e8b2d07ed7501f25bd991a7b9eb07ae77f0faef66933ff60d"
+    },
+    {
+      "path": "prisma/migrations/20260862000000_reconcile_role_permission_grants",
+      "sha256": "9f922722a40fa8a6e398aa421a48567d4bab4d4b11242aa2f5cb6484df996460"
+    },
+    {
+      "path": "prisma/migrations/20260863000000_revoke_checklist_run_create_drift",
+      "sha256": "1ea102a96624587970fbcb0126f0285843daef83490679b10c453b4eebcb12a2"
+    },
+    {
+      "path": "prisma/migrations/20260864000000_add_checklist_applicability_rules",
+      "sha256": "e0fa8a30768c446da64daab31ff9218a1889bad505681730f2baaaaa33c6bb5d"
+    },
+    {
+      "path": "prisma/migrations/20260865000000_add_work_order_checklists",
+      "sha256": "8e41dd68b6b2a364d2f278aa0c6c1ad960155812b644c11fb5f565c72c39508d"
+    },
+    {
+      "path": "prisma/migrations/20260866000000_add_checklist_run_role",
+      "sha256": "a4798923d0ce2e95308f8f16c46da9e2c45c8033dc4d8a5000dccea1d3f3bfda"
+    },
+    {
+      "path": "prisma/migrations/20260868000000_add_auth_identities",
+      "sha256": "bad1f9c86851a3bd43095301723ac9adedd2371e3917286027b3a0602cfc7cf9"
+    },
+    {
+      "path": "prisma/migrations/20260869000000_add_financial_invariants",
+      "sha256": "6a0d5feb29191515faab7265aae258445826fb76a47368b71788cfd2dad13d05"
+    },
+    {
+      "path": "prisma/migrations/20260870000000_add_reversal_pair_atomicity",
+      "sha256": "1bd235d12a1e63d6940c0fecb56a5e62be37e4deff97438fa311e3b2bd20ca43"
+    },
+    {
+      "path": "prisma/migrations/20260871000000_grant_work_orders_approve_permission",
+      "sha256": "559cc81c40ac3328ec6c9b7f52c3e0b6b2ab205b7bf6204b3b5aa169c2127af8"
+    },
+    {
+      "path": "prisma/migrations/20260872000000_add_reversal_pair_fk",
+      "sha256": "bd52e6a5195efecbdb78eb3abae863e18d8a9bea2a4088809101f16427015bca"
+    },
+    {
+      "path": "prisma/migrations/20260873000000_add_stock_movements_unique_backstops",
+      "sha256": "44b4c467d3389bd6419c80bee8537dbe6ba3a6f1cf57ae40aed790c8615d16c5"
+    },
+    {
+      "path": "prisma/migrations/20260874000000_traccar_ingestion_foundation",
+      "sha256": "46fd34e905fc79c35de70a8fc9caeef72f13945c1f994c48f9ea987fab942f1c"
+    },
+    {
+      "path": "prisma/migrations/20260875000000_validate_location_source_check",
+      "sha256": "2c650dc3ddb97e3851f2e1039c428ef3d5af2b321e67aefefebc1d8efb02129d"
+    },
+    {
+      "path": "prisma/migrations/20260876000000_work_orders_vehicle_assigned_at",
+      "sha256": "8406affdb330428af3a0cd2873e828a67daf46344bcb2aba96fd9af365009004"
+    },
+    {
+      "path": "prisma/migrations/20260877000000_backfill_work_order_assignment_from_active_dispatches",
+      "sha256": "d58d13de7918f6c26b2f9713cec756af28db0fff692f2ffa89bf95dad9583456"
+    },
+    {
+      "path": "prisma/migrations/20260878000000_invoice_complementary_title",
+      "sha256": "b6b50bcb282d94193b0e37d08a40c9083bd12c62124825e5f734379629ba6220"
+    },
+    {
+      "path": "prisma/migrations/20260879000000_vehicle_telemetry_events",
+      "sha256": "13e073820e0e4ce3f4dd9aa7b8b4fbbaee263dd9b25f12d281c8fdcfd565ae5f"
+    },
+    {
+      "path": "prisma/migrations/20260880000000_validate_receipt_message_kind_check",
+      "sha256": "e54d1725fb1dd040e183a210acbbf5548f49ed99ff53756c75f0d00a2575840e"
+    },
+    {
+      "path": "prisma/migrations/20260881000000_cheque_title_link",
+      "sha256": "ea71a0e2a091f7d050b69523f0089b59c716840f0b177a4a5ce7a37de1f2d456"
+    },
+    {
+      "path": "prisma/migrations/20260882000000_grant_finance_unreconcile_and_cheque_unlink_permissions",
+      "sha256": "6c2957d79114a9dc8412a2da933781fd9e8d7d561cea757a0c3915a097df05af"
+    },
+    {
+      "path": "prisma/migrations/20260890000000_impound_payment_intents",
+      "sha256": "491c18382a6fae82eee22dc6ead9b5690a0ad4404fb4cff1c13c25b6b17374b1"
+    },
+    {
+      "path": "prisma/migrations/20260891000000_impound_payment_refs",
+      "sha256": "7faa0f384352c97837a65a400b7b5988a7b4cad8c7df61a7399c16bdb83b5459"
+    },
+    {
+      "path": "prisma/migrations/20260892000000_grant_charging_online_payment",
+      "sha256": "d356b8350e17d426046b3825a34d807540b0c106f1e234bfb630612ba4091a2d"
+    },
+    {
+      "path": "prisma/migrations/20260893000000_ass02_subscription_plans",
+      "sha256": "bb0a520c30aa490a728a0ebf01e9ba8f09b99d067572c64d75f5a5a4ce9f3b4a"
+    },
+    {
+      "path": "prisma/migrations/20260894000000_ass02_platform_billing_permissions",
+      "sha256": "d0388fc7d8e0b669a03d7a746e0e90b5e20b66f134ccc2209e6f369ab59301a5"
+    },
+    {
+      "path": "prisma/migrations/20260895000000_ass02_seed_subscription_plans",
+      "sha256": "a66b2cf99a29fb60965c2f6a0070669d9ff3232c4255105c12964fb85f354827"
+    },
+    {
+      "path": "prisma/migrations/20260896000000_ass03_tenant_usage_daily",
+      "sha256": "6af6f0808e63fb38f5fd26b8d168c64cab5e987c3213e8244bdb6033c8956e85"
+    },
+    {
+      "path": "prisma/migrations/20260897000000_ass04_billing_permissions",
+      "sha256": "81ce48823f69c0f7bbce220413b31c7b3b91c586bd5e1fa91c6ca305c0bed37f"
+    },
+    {
+      "path": "prisma/migrations/20260898000000_ass04_subscription_statements",
+      "sha256": "6284e96bbffeca9f92fb822928e78dfb3904a540de358318c2022b07f6d13db0"
+    },
+    {
+      "path": "prisma/migrations/20260899000000_ass05_billing_vault",
+      "sha256": "a35e64342b10fae30dffe6e45f8e3816380b3374366a79e9eb2c28ad66a98663"
+    },
+    {
+      "path": "prisma/migrations/20260899100000_ass05_billing_providers_permission",
+      "sha256": "237d7a894c35e5fbcb9f1a01bd214a26ea4e18f7642e54c8aba958ce1828043d"
+    },
+    {
+      "path": "prisma/migrations/20260899200000_users_must_change_password",
+      "sha256": "42c5e9bbaef2012a0023d6b1c51e3e7ac221b183eaf1bc73f54dd465f9780c06"
+    },
+    {
+      "path": "prisma/migrations/20260900000000_ass08_billing_outbox",
+      "sha256": "a01fcc44dba2f8a2ef5b9d53d2d279eca8412bcfc9688ee1454792ec08bb0e47"
+    },
+    {
+      "path": "prisma/migrations/20260901000000_ass08b_provider_one_enabled_per_kind",
+      "sha256": "5fbaaa6d672d120b0bf702eaa3ceba27b1337b90344a9ce180d0dae4a581fecd"
+    },
+    {
+      "path": "prisma/migrations/20260901090000_field_dispatch_idempotency_key",
+      "sha256": "dadc26fbadbb38ec316da74b290e1f7d03d743c6d3af793dd5b03c9160ea2c9b"
+    },
+    {
+      "path": "prisma/migrations/20260901100000_impound_process_regime_snapshot",
+      "sha256": "f6d71c8d805a61fdac796f0e27e0509cd69c3d8378d426c7a452a5676dc2030f"
+    },
+    {
+      "path": "prisma/migrations/20260902000000_ass09a_allocation_run_import_id",
+      "sha256": "7765d740819f749fd6839058448bc51d1b50c5a4325e6c3e390ee476fceb1818"
+    },
+    {
+      "path": "prisma/migrations/20260903000000_ass09_economic_groups_fx_rates",
+      "sha256": "cfefb76ce541669b63d9358f4bda7a8e2a471bee36f851a9a99abf65b594a4ef"
+    },
+    {
+      "path": "prisma/migrations/20260904000000_operational_approvals",
+      "sha256": "39a61b69302c6a7512dff56fa674f9e31413bbf22d85b00d1d6bb2badcf10a0d"
+    },
+    {
+      "path": "prisma/migrations/20260905000000_plat_permissoes_de_organizacao",
+      "sha256": "882b6ee9cff1d951c047a784ce3520de33e854757a384342a3ac2b72824a855e"
+    },
+    {
+      "path": "prisma/migrations/20260906000000_group_managers",
+      "sha256": "7649e84566e3058328e4c8b8a5ce0370b79018d569866cd612df29e8a761966f"
+    },
+    {
+      "path": "prisma/migrations/20260907000000_apporg2s_registro_e_concessao",
+      "sha256": "29fc303379c72c61a41ee52d28e7cd7e5cbc97cf70ebc5aa8f7609ce58660979"
+    },
+    {
+      "path": "prisma/migrations/20261123000000_grant_auction_reclaim_permission",
+      "sha256": "ff9f33ba7ac630ba095bcd4c3bbb75970b749e013af28891649bd4f0b7649e20"
+    },
+    {
+      "path": "prisma/migrations/20261123010000_add_impound_daily_suspensions",
+      "sha256": "ae34f6073577fb34797bd08925d4e7caf073b428fd975a2590d17501761b8a03"
+    },
+    {
+      "path": "prisma/migrations/20261124000000_commission_engine_uniques",
+      "sha256": "bc639a9ed37e2573ebf7b090abe231ba6c72e8a0b75d2d901f5a24b152a2c203"
+    },
+    {
+      "path": "prisma/migrations/20261127000000_add_mobile_evidences",
+      "sha256": "b611638c158043c03a0198069bd5c8ca25f83f4e3ea84c3066c7eb88c7eca0bf"
+    },
+    {
+      "path": "prisma/migrations/20261130000000_add_branch_company_profile",
+      "sha256": "b5a708a87e9691bf9bf7cf0d4be3b706e4bc4d15cdd4799967388f8a187881dd"
+    },
+    {
+      "path": "prisma/migrations/20261130000000_add_charge_catalog_terms",
+      "sha256": "fa45d8beca425aa5df8ecba16e02569b736265f20ff746816d97960b920f61bd"
+    },
+    {
+      "path": "prisma/migrations/20261130000000_add_vehicle_types",
+      "sha256": "bb0e1788cba3fcd9fcee9ebd407462d880e7d670b563df6d961ac295b3a8a6b0"
+    },
+    {
+      "path": "prisma/migrations/20261130000000_b_leg_m01_10_yard_fiscal_and_price_sheet",
+      "sha256": "3b14e5b8ec3a6ba38859514b43c6152d0b5eb7ea0a3e475e775c389b5a98237a"
+    },
+    {
+      "path": "prisma/migrations/20261130000000_impound_process_documents",
+      "sha256": "19fdfacb3d6539640de2816f5ffed0358fee575619a684e9c8ff42c375f6e85c"
+    },
+    {
+      "path": "prisma/migrations/20261130010000_grant_vehicle_types_permissions",
+      "sha256": "3c8c101805d75fd5fa87fc0cad7efb083353f05188ca4760a92025e8ceb7971a"
+    },
+    {
+      "path": "prisma/migrations/20261130020000_allow_invalidated_attachment_status",
+      "sha256": "25dbd842d1384152b8abe2c77fa1247a4f97f040f1aa199702cdc354980d46a6"
+    },
+    {
+      "path": "prisma/migrations/20261130020000_yard_vehicle_class_category_map",
+      "sha256": "4d670c94292975fbf504db6dcf4b79c85431f88737b200d002f15fc257be6f43"
+    },
+    {
+      "path": "prisma/migrations/20261201000000_add_legacy_archive",
+      "sha256": "e578231fe2f35a527fe100f08c7ef89ee0eab6249a09a3842fe1972cc9704560"
+    },
+    {
+      "path": "prisma/migrations/20261201000000_impound_entry_identity",
+      "sha256": "9058ffc7033d0c4021b7288f418c5f9c684adfc128432bf5932b4f7563199954"
+    },
+    {
+      "path": "prisma/migrations/20261201000000_impound_received_documents",
+      "sha256": "8d1db8df89ed35cd2070deebd950def7df65807603a3698e297d9c1dceed6313"
+    },
+    {
+      "path": "prisma/migrations/20261201010000_grant_legacy_archive_permissions",
+      "sha256": "0d44ba2ded25824f8fdbb795e54eb1d244ae61328ec12187ea7fc0ebca20716d"
+    },
+    {
+      "path": "prisma/migrations/20261201010001_add_legacy_archive_verification",
+      "sha256": "83dc49d512c4510d7f968003e4417d8ffae56699ba6d7add3cd73d345c2594b4"
+    },
+    {
+      "path": "prisma/migrations/20261201120000_impound_entry_owner_late_grant",
+      "sha256": "819dc9b6597cb0134f6d57b93df871a018bf1f13de7f844bdede2a2817bbdc6b"
+    },
+    {
+      "path": "prisma/migrations/20261201170000_add_legacy_import_map",
+      "sha256": "1ab85f683bd4261fc058cfabadf74af7fc870e910b76611db8e2014b9cdd2cd1"
+    },
+    {
+      "path": "prisma/migrations/20261201180000_add_legacy_user_reconciliation",
+      "sha256": "9fb1bfeb1a7884709f7afe1056cf5e12a2ab5e856d4307d76427b48dfff1f156"
+    },
+    {
+      "path": "prisma/migrations/20261201180000_grant_legacy_import_run_permission",
+      "sha256": "37811ed8f1cec425804a1206405823c6777777dc472de2c1e1651c051961b209"
+    },
+    {
+      "path": "prisma/migrations/20261201190000_add_legacy_import_issue",
+      "sha256": "aa3664bc7117466134c0e7d3d2bd754c1ca3026120c08bcdd4a7449695ef3ac7"
+    },
+    {
+      "path": "prisma/migrations/20261201190000_add_user_permission_grants",
+      "sha256": "85ac3be516fd5b406de70b3fbf178d7e1398e0330b0558a0688056b2e317bfbe"
+    },
+    {
+      "path": "prisma/migrations/20261201200000_add_legacy_archive_period_state_historical",
+      "sha256": "6214c34689442be65542ab10151192b944fd28dec569b5b20cd5f8e625e79611"
+    },
+    {
+      "path": "prisma/migrations/20261201200000_add_m03_access_contract",
+      "sha256": "1ddefd1f04ed3bf25680c9ce04c29e380d26aa162ac5c627151027391d668ffa"
+    },
+    {
+      "path": "prisma/migrations/20261201200000_add_team_type",
+      "sha256": "3c1f6ba5ecdcf5b3bb745cf9cacc3e655374a68bfa79119d53a2edd47e775654"
+    },
+    {
+      "path": "prisma/migrations/20261201200000_add_user_access_scopes",
+      "sha256": "c60125957e1143f0c559078c2bc7c2284bd09b355c75c08d0f90e1cdc7e93f20"
+    },
+    {
+      "path": "prisma/migrations/20261201200000_add_yard_checklist_base",
+      "sha256": "051cf04c447c00919f20f7dde6d152e3c8fc24d55dc96732cc3d3f0277c1bd0f"
+    },
+    {
+      "path": "prisma/migrations/20261201210000_add_faq_and_reference_documents",
+      "sha256": "6f83ab234e6a25dae86a4db7d111ac43f480afb92a9945a27b37a7dbf29d42f9"
+    },
+    {
+      "path": "prisma/migrations/20261201210000_add_legacy_import_batch_source_organization_map_version",
+      "sha256": "43304525b584504c23e897fddbd7c94ecce53b361fcfaea48eb59310af07c9c0"
+    },
+    {
+      "path": "prisma/migrations/20261201220000_add_historical_records_branch_id",
+      "sha256": "ca1355a8b5af0dc8bd35d8216682f022115b1d574f0193415c11fa41446fcaa2"
+    },
+    {
+      "path": "prisma/migrations/20261201230000_add_historical_records_branch_tenant_fk",
+      "sha256": "e239011c22715ffc3184b884d8704c50b9770adc43cbd4003e8e6af545bde21e"
+    },
+    {
+      "path": "prisma/migrations/20261202000000_add_auction_action_permissions",
+      "sha256": "86d9a4b1471efe1115527eafcac639506ddd97c180eeaf19d6c9a0e012c6cbc6"
+    },
+    {
+      "path": "prisma/migrations/20261202000000_add_document_types",
+      "sha256": "2aa2a35f054d7a72f203acd5809a9cdad38baa464e12fcda11ea205e13cb5046"
+    },
+    {
+      "path": "prisma/migrations/20261202000000_add_financial_classifications",
+      "sha256": "42ba5dac95d55038f0ec168fc8e2aef16e86ab7c44a5c69d87e940a50ea348be"
+    },
+    {
+      "path": "prisma/migrations/20261202000000_add_financial_institutions",
+      "sha256": "61ea2a52c2b8a1858cf2a39e35e07ae791417d84e61aa368241481ee1eb40cfb"
+    },
+    {
+      "path": "prisma/migrations/20261202000000_add_geographic_codes",
+      "sha256": "42da96866a55afa8b3f6d586ad5239132368e4ba584974d60fba720966248816"
+    },
+    {
+      "path": "prisma/migrations/20261202000000_add_holiday_dates",
+      "sha256": "35e9aff2aba7e3e6b190c7a582f4a7b0754783e7af2751164b7da628782ba819"
+    },
+    {
+      "path": "prisma/migrations/20261202010000_add_branch_kind_hierarchy_uop",
+      "sha256": "7773c16df67d085f3b9a6ded2c461718e2ab61b487a18df9b2f2c105e3e99d1c"
+    },
+    {
+      "path": "prisma/migrations/20261202010000_add_impound_presentations",
+      "sha256": "c201ee1551ebedd2215783838db7ece32faf0f8019742cd29d01cafa34f91d5f"
+    },
+    {
+      "path": "prisma/migrations/20261202010000_add_parties_foundation",
+      "sha256": "adf16b2973db76a229d5856dc7174f9062d083a0878858cea4379c274431d974"
+    },
+    {
+      "path": "prisma/migrations/20261202010000_grant_document_types_permissions",
+      "sha256": "1524f925e99ca953664a0b3bee4a52bec98655e3e7b29e705705c4db509db874"
+    },
+    {
+      "path": "prisma/migrations/20261202010000_grant_financial_classifications_permissions",
+      "sha256": "3e75550cc03901a41db2218a4cdadc4e767e406a0e6b070e466c63f3cab56820"
+    },
+    {
+      "path": "prisma/migrations/20261202010000_grant_holiday_permissions",
+      "sha256": "def568c28cddcda586e106c98c6a15b78f5e69aa84fdd559e622a6c240c27ffa"
+    },
+    {
+      "path": "prisma/migrations/20261202020000_add_account_security_flows",
+      "sha256": "aa11bcf4405806b6172ba78ae964cc5904028fc342aa61cb2576116853125b9d"
+    },
+    {
+      "path": "prisma/migrations/20261202020000_add_legacy_reconciliation_results",
+      "sha256": "e09789299c4b56ba0d1e6100aba1527eaeca524e3664205ee9d6708c8122e95e"
+    },
+    {
+      "path": "prisma/migrations/20261202020000_grant_finance_billing_catalog",
+      "sha256": "7d333d25f694007b40b5e8fe57e0de96fc7004f9011b1e882b8a458a5d156a6c"
+    },
+    {
+      "path": "prisma/migrations/20261202020000_grant_holiday_screen",
+      "sha256": "afc3eaae6c175d1362cae6e317e73ac0047c7932bb2532cbe0b7ed9085d51661"
+    },
+    {
+      "path": "prisma/migrations/20261202230000_add_legacy_retention",
+      "sha256": "164d43c52440d2a938749f1771708f9a886b4454196fe4386ba455a4585b2fc3"
+    },
+    {
+      "path": "prisma/migrations/20261202230000_add_m12_tariff_branch_category",
+      "sha256": "6ff1b357c2d5ffb451a0f237bffbf4602fc0c35c24c10ef01307a20c9525177b"
+    },
+    {
+      "path": "prisma/migrations/20261203010000_grant_report_permissions",
+      "sha256": "9082a3cc113e8db4bb8157e2f03bb16fa43a7434c83b71368470a6fd5e4a2f30"
+    },
+    {
+      "path": "prisma/migrations/20261203020000_add_fiscal_configuration",
+      "sha256": "849927543005f382727fd810314429d9144031a89be9d244927646ff4f8cb089"
+    },
+    {
+      "path": "prisma/migrations/20261203020000_add_legal_parties_and_bank_accounts",
+      "sha256": "cf81d772c76a932e98b4f9cb03333dcfec192a5a101e7693f381bd12298c6e3b"
+    },
+    {
+      "path": "prisma/migrations/20261203020000_add_portal_custody_document_actions",
+      "sha256": "7dc9ac75fadb66544bc13ed3ea9babdd72680ab42c7ce94b7467a41940ebe14a"
+    },
+    {
+      "path": "prisma/migrations/20261203020000_grant_legacy_archive_promotion",
+      "sha256": "3c2cd321ba68d7a6bfecc829a0ba807f2d763c6c92147b611e97159f485e58fd"
+    },
+    {
+      "path": "prisma/migrations/20261203120000_add_branch_cnpj_email_logo",
+      "sha256": "8a17d8ca563fe7d17128fe942a5e9db3503e8e5bc3ebfee91433c49165d0efdf"
+    },
+    {
+      "path": "prisma/migrations/20261203120000_add_impound_entry_sector_uop",
+      "sha256": "097f0651c6f56630d2a09ee9ae3575554207010d61dd9985489eca4ce6bb776b"
+    },
+    {
+      "path": "prisma/migrations/20261203120000_add_m09_removal_foundation",
+      "sha256": "d2a3040fe4ade772c92277ede2f7091520ea7ea70383c5806bf38b511f44c507"
+    },
+    {
+      "path": "prisma/migrations/20261203120000_add_party_registry_fields",
+      "sha256": "260e4902a4e618c16054f321af116859292bc8ff60616be777f5f13749f7319f"
+    },
+    {
+      "path": "prisma/migrations/20261203120000_add_release_recipient_party",
+      "sha256": "7573fc7c94b234600da63a92169ae061c572a9e9961a0472ccac363cd9e3e439"
+    },
+    {
+      "path": "prisma/migrations/20261203120000_m04_01_financial_foundation",
+      "sha256": "4bdb608be365a474a8b6cee1e8daec30e2b1c302c56f6163cd3a65970205544a"
+    },
+    {
+      "path": "prisma/migrations/20261203123000_add_external_owner_lookup",
+      "sha256": "96da2497360b433eb2afdc2301a8c66b349a5bf311f664f5ed56974941d259e3"
+    },
+    {
+      "path": "prisma/migrations/20261203130000_cost_center_system_key",
+      "sha256": "53658e9572a01cbcc14c06de6d50998c32a9990942a86dc65f9d0b5d92a886dd"
+    },
+    {
+      "path": "prisma/migrations/20261203160000_add_impound_photo_permissions",
+      "sha256": "9ccfbeb4094892fc440f9fefd2c73bf97588d9bb04ed012647ae7a43009e14a6"
+    },
+    {
+      "path": "prisma/migrations/20261203200000_add_external_lookup_reservations",
+      "sha256": "a5393e5ba5e2536bb3a6eae24d684cbf59d8c2e5c337442a40c472fcadcf7c11"
+    },
+    {
+      "path": "prisma/migrations/20261203210000_add_economic_group_fiscal_source",
+      "sha256": "3be92228480efb06c4fbf771dd4b0bda6a64b23f81ee572a31cd5950f7683e6b"
+    },
+    {
+      "path": "prisma/migrations/20261203210000_add_impound_photo_stage_upload_permissions",
+      "sha256": "a9d2c2f4280b661c04980d14821a427ce9e4436b2660eca2f704bd0dd71b6472"
+    },
+    {
+      "path": "prisma/migrations/20261204100000_add_portal_repair_photo_actions",
+      "sha256": "857cc5bef4b1140d5fb45c0dc2276359f322053a89666a60e298986e562da8d3"
+    },
+    {
+      "path": "prisma/migrations/20261204110000_add_external_lookup_call_application",
+      "sha256": "ec9260e6386cc5691737a91f3f3f8e44da4f056a1ca7d96e7ccb7a6a829d38f0"
+    },
+    {
+      "path": "prisma/migrations/20261204110000_add_legacy_archive_screens",
+      "sha256": "0b940e947e34e5bd8fd3b224419a785a3b90219e952b5e8edd18d4af0ad1d682"
+    },
+    {
+      "path": "prisma/migrations/20261204110000_add_mfa_login_challenge",
+      "sha256": "4f77cfbbc06f1b5a54191d051740fd9f9aa77ca3b31b9a0af6bd412b5f95cfc3"
+    },
+    {
+      "path": "prisma/migrations/20261204110000_add_notification_dispatches",
+      "sha256": "cc7649dbe3159a13712df749257adff0d301c6afef14f5edde99205a1ceec13a"
+    },
+    {
+      "path": "prisma/migrations/20261204120000_add_impound_manual_removal_fields",
+      "sha256": "00c2dfa7e48c93f3ce0c78d8fa12f3ec57029ec667bfc850123d9a22ed568e4d"
+    },
+    {
+      "path": "prisma/migrations/20261204120000_add_m09_provider_driver_branch",
+      "sha256": "88694c7480edb6753608775606df9a9ec2752433862b17de304b234b46bbcc91"
+    },
+    {
+      "path": "prisma/migrations/20261204130000_grant_gestor_personal_and_narrow_address",
+      "sha256": "61472d855b85f580efcb062fdc78d615aa4100d9a0c2e8f2d799e4f6e0158ab7"
+    },
+    {
+      "path": "prisma/migrations/20261204140000_add_fiscal_archive_issue_codes",
+      "sha256": "eb63301980ac49ffd925ea515c8312962d1166a98b362f1019126b5993efd990"
+    },
+    {
+      "path": "prisma/migrations/20261204143000_grant_financial_institutions_screen",
+      "sha256": "41145849502f14bef3e4a8c5f336573b3075b0d05ce4aa935a4a8c1125d30e27"
+    },
+    {
+      "path": "prisma/migrations/20261204150000_grant_inspection_review_screen",
+      "sha256": "0f3263b64a3e61bf96ea2205caad3ed13fba100cfc2504c92ed79599700e5261"
+    },
+    {
+      "path": "prisma/migrations/20261204230000_m04_02a_financial_title_permission_keys",
+      "sha256": "5f6ba0b87746eeb2c57af788304c1322e4c68f3054f5f4686c1384cedbb80dbf"
+    },
+    {
+      "path": "prisma/migrations/20261205000000_m09_02_portal_queue_log_actions",
+      "sha256": "9e12f98152a5b2c91f2fa79e55e6172c2f56256a54c2eaff25391156e6e0dfec"
+    },
+    {
+      "path": "prisma/migrations/20261205010000_b_leg_m05_01_payout_rules",
+      "sha256": "902b8e208710867240d886fd1e35eff749a0b32166bd9685b215769142382539"
+    },
+    {
+      "path": "prisma/migrations/20261205120000_m03_03a_daily_date_regime",
+      "sha256": "bcd16b6c0599f6f0903843fd2e211a88e11f1df78499ecf7affc5c6c3b2dd12f"
+    },
+    {
+      "path": "prisma/migrations/20261205140000_m09_03_provider_registry",
+      "sha256": "5a97e9199a8c5d6ff7f29dd32c70daf9222b6523349a04bf1881380b973ba2ab"
+    },
+    {
+      "path": "prisma/migrations/20261205150000_grant_fiscal_documents_screen",
+      "sha256": "516bc079ae1ac6311631e56916991610396188007c7f2675ae537bcb6be14a84"
+    },
+    {
+      "path": "prisma/migrations/20261205150000_m04_02b_financial_title_launches",
+      "sha256": "69fc36840823b6a99cd750c7d9022a945297a7acd901dcb4c2ddf7aba0f51e25"
+    },
+    {
+      "path": "prisma/migrations/20261205152000_add_party_import_issue_codes",
+      "sha256": "8c41e97cfceda3a6e23cbaa0febc952c6e9386c6dce05d88ffdf3bc948824ced"
+    },
+    {
+      "path": "prisma/migrations/20261205170000_legacy_inspection_map",
+      "sha256": "86af961078a99a57453c73852d328b49333ed2e581d79b95721d6a98f7ea1bbd"
+    },
+    {
+      "path": "prisma/migrations/20261205173000_fiscal_documents_nfse",
+      "sha256": "e4b15b725582f9320930b2d28e7dbdca94a4081aec5e83e3c89e9ba512895412"
+    },
+    {
+      "path": "prisma/migrations/20261205180000_m09_03_supplier_access_scopes",
+      "sha256": "5e04252e2ba69323dc7ee4dafe62a7504716dfb77b4cbb4783ceb90645936a67"
+    },
+    {
+      "path": "prisma/migrations/20261205190000_grant_access_profiles_screen",
+      "sha256": "24487dfdb3ec22cdd2bbe4c92cc07c15bab4d2aec2a8341f831e7b41b5865b43"
+    },
+    {
+      "path": "prisma/migrations/20261205195900_impound_legal_restrictions_profile",
+      "sha256": "5301c45e4728f31ce4eb507b9482ddb9afdb836102a551a8a665d0056cafcdf1"
+    },
+    {
+      "path": "prisma/migrations/20261205202712_m03_03b_charge_item_provenance",
+      "sha256": "40a4b35b36cdf5c96e4cab31d51c130f2450483bc800682e84f7e56f3764b57a"
+    },
+    {
+      "path": "prisma/migrations/20261206120000_add_impound_declared_entry_date",
+      "sha256": "1210f5f91feb9c0a639b9d18cdc17bf4e0826387a769756fc738c31545a554b4"
+    },
+    {
+      "path": "prisma/migrations/20261206130000_m03_03d_charge_comments",
+      "sha256": "a2a1053d925c77c8fa8b520b243b2311b1ee92e7e59a0c80cc59d8ddb627edd1"
+    },
+    {
+      "path": "prisma/migrations/20261206190000_historical_attachment_pending_vocabulary",
+      "sha256": "3f4e59171e696d3c3b6ba9afb1c65656bccf3b9d243201365e072859b52a000a"
+    },
+    {
+      "path": "prisma/migrations/20261206210000_external_vehicle_lookup",
+      "sha256": "231ae7b3efade5b6de17c50e26701d90da1a537144a30172ecb92e2f804f3fde"
+    },
+    {
+      "path": "prisma/migrations/20261206230000_add_auction_events_lots",
+      "sha256": "40a7b83ba7fab4ba74ae797c304639ddf82c3e9df186a6f96c11277ff4b95e4a"
+    },
+    {
+      "path": "prisma/migrations/20261206230100_m10_01a_mobile_tow_access",
+      "sha256": "d822f1f798b45044b4bd36b5fb78ed191f39dcf92982ae402c89d326dc2e3cf5"
+    },
+    {
+      "path": "prisma/migrations/20261207120000_m03_04_manual_settlement",
+      "sha256": "f78dbd5d35da573859cf41cb4af52c2f45453447200be9d97ac48e03f277c3a4"
+    },
+    {
+      "path": "prisma/migrations/20261207191500_m04_02c_financial_title_changes",
+      "sha256": "87d0868a60a7f458a060effdc622db1d32d68d3aa47c199880f8ccbd78a46439"
+    },
+    {
+      "path": "prisma/migrations/20261208010100_official_letter_cadastros",
+      "sha256": "7dff9b701c4352e21a9f6d4c1834e891f9f887aae0c5a8354edbed6458e55b9a"
+    },
+    {
+      "path": "prisma/migrations/20261208011500_add_checklist_reopen_actions",
+      "sha256": "73cd0c7ceccaf01b132e2e0cb8fa603f5c2f2c08924f9a8a5a3ce86f88fe45f3"
+    },
+    {
+      "path": "prisma/migrations/20261209000000_process_exits",
+      "sha256": "557efa8a89cc2e5d033bcaa32309f7801ff3c30cadb6e208deef8dbd4c6a2547"
+    },
+    {
+      "path": "prisma/migrations/20261210120000_m09_03_tow_charge",
+      "sha256": "9c9535f2e9db96d099b01e94d5c2910833d92ca3621473a748198201bb9a8928"
+    },
+    {
+      "path": "prisma/migrations/20261211000000_m09_04a_removal_call_contract",
+      "sha256": "c95de6f7b78e9deb4c3f68d0f3df7235288678d63b9d5da42256dc255cbd9042"
+    },
+    {
+      "path": "prisma/migrations/20261211090000_add_m05_legacy_issue_codes",
+      "sha256": "6e20f6ad995d461d5d6bf5b58d5f2a6d0760c2357389199b55061075cea81004"
+    },
+    {
+      "path": "prisma/migrations/20261211120000_add_process_document_prints",
+      "sha256": "dee7704cb1f3c5f5bff29fcdf8cdcea81c57faa6b4b5645f96137dd9dd86c58b"
+    },
+    {
+      "path": "prisma/migrations/20261211134500_add_intake_inspection_versions",
+      "sha256": "ee61313fd79409abd6fe942dc0fc334e8df1881278f12e7afcc9ded21081443d"
+    },
+    {
+      "path": "prisma/migrations/20261211190000_m09_04a_authority_unit_fk",
+      "sha256": "c764b048ec27902d50a6d05ab82925ca6902ee58ea2e949d1dc2753ffcc8c3b3"
+    }
+  ],
+  "remediatedException": {
+    "path": "prisma/migrations/20261211100000_m04_03b_financial_entries_reverse/migration.sql",
+    "sha256": "53768e8cdafab1f45d94d8c29c883d6a6993020928ff8ccb66fa2ddc78b0b6b1"
+  }
+}

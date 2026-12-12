@@ -4,6 +4,7 @@ import {
   LEGACY_ACCESS_ROLE_PERMISSIONS,
   type LegacyAccessRole,
 } from "./legacy-access.catalog.js";
+import { ADMIN_INHERITANCE_BASELINE } from "./admin-inheritance.baseline.js";
 
 export const PERMISSION_CATALOG = [
   // SUPERADA por D-COBRANCA-ASSINATURA-FRANQUIA; órfãs até limpeza, sem apagar a tabela permissions.
@@ -562,9 +563,74 @@ export type RoleDefinition = {
   readonly permissions: readonly Permission[];
 };
 
-const TENANT_ADMIN_PERMISSIONS = PERMISSION_CATALOG.filter(
-  (permission) => !permission.startsWith("platform:"),
-) as Permission[];
+export type AdminRole = "super_admin" | "platform_admin" | "tenant_admin";
+export type AdminGrant = {
+  readonly permission: string;
+  readonly roles: readonly AdminRole[];
+  readonly decisionRef: string;
+};
+export type AdminWithdrawal = {
+  readonly permission: string;
+  readonly roles: readonly AdminRole[];
+  readonly decisionRef: string;
+};
+
+export const ADMIN_EXPLICIT_GRANTS: readonly AdminGrant[] = [
+  { permission: "financial_entries:reverse", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1206" },
+  { permission: "payouts:read", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1186" },
+  { permission: "payouts:manage_rules", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1186" },
+  { permission: "screen:finance.payouts", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1186" },
+  { permission: "screen:patios.yardPayoutRules", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1186" },
+  { permission: "impound:read_other_destinations", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1216" },
+  { permission: "impound:read_judicial_removals", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1216" },
+  { permission: "screen:patios.otherDestinations", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1216" },
+  { permission: "screen:patios.judicialRemovals", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1216" },
+  { permission: "impound:read_dashboard", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1216" },
+  { permission: "screen:reports.processMovements", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1216" },
+  { permission: "screen:reports.removals", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1216" },
+  { permission: "users:grant_organization_view", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1216" },
+];
+export const ADMIN_WITHDRAWN: readonly AdminWithdrawal[] = [];
+export const ADMIN_BASELINE = new Set<string>(ADMIN_INHERITANCE_BASELINE);
+
+export function isAdminRole(role: string): role is AdminRole {
+  return role === "super_admin" || role === "platform_admin" || role === "tenant_admin";
+}
+
+export function isNominallyApproved(
+  role: AdminRole,
+  permission: string,
+  grants: readonly AdminGrant[] = ADMIN_EXPLICIT_GRANTS,
+): boolean {
+  return grants.some((grant) => grant.permission === permission && grant.roles.includes(role));
+}
+
+export function isAdminPermissionAllowedForRole(
+  role: AdminRole,
+  permission: string,
+  baseline: ReadonlySet<string> = ADMIN_BASELINE,
+  grants: readonly AdminGrant[] = ADMIN_EXPLICIT_GRANTS,
+  withdrawn: readonly AdminWithdrawal[] = ADMIN_WITHDRAWN,
+): boolean {
+  if (role === "tenant_admin" && permission.startsWith("platform:")) return false;
+  if (withdrawn.some((item) => item.permission === permission && item.roles.includes(role))) return false;
+  return baseline.has(permission) || isNominallyApproved(role, permission, grants);
+}
+
+// A fonte de cada papel é filtrada antes da união: outro papel não-admin conserva seu direito.
+export function deriveAdminPermissions<T extends string>(
+  role: AdminRole,
+  catalog: readonly T[],
+  baseline: ReadonlySet<string> = ADMIN_BASELINE,
+  grants: readonly AdminGrant[] = ADMIN_EXPLICIT_GRANTS,
+  withdrawn: readonly AdminWithdrawal[] = ADMIN_WITHDRAWN,
+): T[] {
+  return catalog.filter((permission) => isAdminPermissionAllowedForRole(role, permission, baseline, grants, withdrawn));
+}
+
+const SUPER_ADMIN_PERMISSIONS = deriveAdminPermissions("super_admin", PERMISSION_CATALOG);
+const PLATFORM_ADMIN_PERMISSIONS = deriveAdminPermissions("platform_admin", PERMISSION_CATALOG);
+const TENANT_ADMIN_PERMISSIONS = deriveAdminPermissions("tenant_admin", PERMISSION_CATALOG);
 
 const PARTY_PERMISSIONS_BY_LEGACY_ROLE = {
   legacy_consultation: ["parties:read"],
@@ -676,7 +742,7 @@ legacyAccessRolePermissions.legacy_complement_transport_authorizations = [
 ];
 
 export const ROLE_PERMISSIONS = {
-  super_admin: PERMISSION_CATALOG,
+  super_admin: SUPER_ADMIN_PERMISSIONS,
   tenant_admin: TENANT_ADMIN_PERMISSIONS,
   manager: [
     "faq:read",
@@ -1075,7 +1141,7 @@ export const ROLE_PERMISSIONS = {
     "tenant_checklists:read",
     "checklist_runs:read",
   ],
-  platform_admin: PERMISSION_CATALOG,
+  platform_admin: PLATFORM_ADMIN_PERMISSIONS,
   operator: [
     "faq:read",
     "screen:ajuda:duvidas",
@@ -1485,6 +1551,16 @@ export const ROLE_PERMISSIONS = {
 // aplica no papel GLOBAL (`tenant_id IS NULL`), de forma idempotente (2ª execução remove 0), e a relata; `--dry-run`
 // só relata. O `satisfies` recusa papel ou permissão fora do catálogo: revogação órfã não compila.
 export const DELIBERATE_REVOCATIONS = [
+  {
+    role: "super_admin",
+    permission: "financial_entries:reverse",
+    decision: "B-SEG-PERM-NOVA-BLOQUEADA — decisoes-dono.md:1206",
+  },
+  {
+    role: "platform_admin",
+    permission: "financial_entries:reverse",
+    decision: "B-SEG-PERM-NOVA-BLOQUEADA — decisoes-dono.md:1206",
+  },
   {
     role: "legacy_unit_authority_manager",
     permission: "charging:settle",

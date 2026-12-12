@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": "b-seg-perm-reverse-admin-revokes",
+  "reason": "A chave de estorno permanece aprovada somente para o administrador da organização.",
+  "decisionRef": "decisoes-dono.md:1206",
+  "operations": [
+    { "kind": "revoke", "role": "super_admin", "permission": "financial_entries:reverse", "supersedes": "b-leg-m04-03b-financial-entries-reverse" },
+    { "kind": "revoke", "role": "platform_admin", "permission": "financial_entries:reverse", "supersedes": "b-leg-m04-03b-financial-entries-reverse" }
+  ]
+}

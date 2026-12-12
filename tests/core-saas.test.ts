@@ -58,7 +58,7 @@ test("valida papeis oficiais e rejeita papel inexistente", () => {
 });
 
 test("mantem catalogo de permissoes integro", () => {
-  assert.deepEqual(PERMISSION_CATALOG, RBAC_APROVADO.ROLE_PERMISSIONS.super_admin);
+  assert.deepEqual(ROLE_PERMISSIONS.super_admin, RBAC_APROVADO.ROLE_PERMISSIONS.super_admin);
   assert.equal(new Set(PERMISSION_CATALOG).size, PERMISSION_CATALOG.length);
 });
 
@@ -82,7 +82,7 @@ test("mantem roles padrao coerentes com o catalogo RBAC", () => {
     }
   }
 
-  assert.deepEqual(ROLE_PERMISSIONS.super_admin, PERMISSION_CATALOG);
+  assert.deepEqual(ROLE_PERMISSIONS.super_admin, RBAC_APROVADO.ROLE_PERMISSIONS.super_admin);
   assert.equal(ROLE_PERMISSIONS.tenant_admin.includes("platform:cloud-charge-rules:read"), false);
   assert.equal(ROLE_PERMISSIONS.tenant_admin.includes("platform:cloud-charge-rules:write"), false);
   assert.equal(ROLE_PERMISSIONS.tenant_admin.includes("platform:cloud-charges:read"), false);

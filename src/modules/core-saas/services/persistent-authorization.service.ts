@@ -1,4 +1,6 @@
 import {
+  isAdminPermissionAllowedForRole,
+  isAdminRole,
   isValidPermission,
   isValidRole,
   uniquePermissions,
@@ -114,15 +116,20 @@ export class PersistentAuthorizationService {
       .map((role) => role.key)
       .filter(isValidRole)
       .map((role) => role as Role);
+    const assignedRoles = [...roleEntries.values()];
     const permissionRecords = await Promise.all(
-      [...roleEntries.values()].map((role) =>
+      assignedRoles.map((role) =>
         this.roles.listPermissionsByRoleId(role.id),
       ),
     );
     const basePermissions = uniquePermissions(
       permissionRecords
-        .flat()
-        .map((entry) => entry.permission.key)
+        .flatMap((records, index) => records
+          .map((entry) => entry.permission.key)
+          .filter((permission) =>
+            !isAdminRole(assignedRoles[index]!.key) ||
+            isAdminPermissionAllowedForRole(assignedRoles[index]!.key as Extract<Role, "super_admin" | "platform_admin" | "tenant_admin">, permission),
+          ))
         .filter(isValidPermission)
         .map((permission) => permission as Permission),
     );
@@ -150,7 +157,15 @@ export class PersistentAuthorizationService {
         if (grant.effect === "deny") denied.add(permission);
       }
 
-      for (const permission of allowed) effective.add(permission);
+      for (const permission of allowed) {
+        // O allow individual não reabre uma chave nova bloqueada da fonte admin.
+        // Uma concessão independente de outro papel já está em effective.
+        const blockedByAdmin = validRoles.some((role) =>
+          isAdminRole(role) && !isAdminPermissionAllowedForRole(role, permission),
+        );
+        if (blockedByAdmin && !effective.has(permission)) continue;
+        effective.add(permission);
+      }
       // Negação individual sempre vence categoria, complemento e concessão individual.
       for (const permission of denied) {
         effective.delete(permission);

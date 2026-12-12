@@ -264,7 +264,7 @@ test("guard 11: imports do catálogo não podem alcançar env — é o que mant�
   const imports = [...catalogo.matchAll(/\bimport[\s\S]*?\bfrom\s+["']([^"']+)["'];/g)].map((m) => m[1]);
   assert.deepEqual(
     imports,
-    ["./legacy-access.catalog.js"],
+    ["./legacy-access.catalog.js", "./admin-inheritance.baseline.js"],
     "catalog.ts só pode importar o catálogo legado estático auditado por este guard; outro import pode " +
       "alcançar src/config/env.ts antes de a suíte -db fixar o modo Prisma.",
   );
