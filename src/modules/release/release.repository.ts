@@ -17,7 +17,9 @@ import {
   type ReleaseRequirementCheck,
   type ReleaseView,
   type RequirementSnapshot,
+  type ReleaseAuthorityReversal,
   type ReturnFromRepairInput,
+  type RevertReleaseInput,
   type SetRecipientInput,
   type SetRequirementCheckInput,
   type StartForRepairInput,
@@ -43,6 +45,9 @@ export interface ReleaseRepository {
   approve(input: ApproveReleaseInput): Promise<ImpoundRelease>;
   // Salto B ATÔMICO: RE-VERIFICA o gate I5 sob lock + append RELEASE + status=RELEASED + release COMPLETED + vacate.
   consumeReleaseAtomic(input: ConsumeReleaseInput): Promise<ReleaseView>;
+  // B-LEG-M09-05 — revogação PRÉ-SAÍDA atômica: lock do processo/release + decisão vigente + INSERT da linha
+  // REVOKED + projeção→REVOKED + STATUS_CHANGE de volta à custódia, tudo numa tx.
+  revertReleaseAtomic(input: RevertReleaseInput): Promise<ReleaseView>;
   // Ω5P PR-10b — SAÍDA p/ reparo (art. 271 §2º). Cria o dossiê FOR_REPAIR (IN_PROGRESS) SEM transicionar (montar).
   startForRepairDossier(input: StartForRepairInput): Promise<ReleaseView>;
   // Ω5P PR-10b — SAÍDA atômica: lock + re-verifica (aprovação+recipient+deadline) + status=RELEASED_FOR_REPAIR
@@ -63,6 +68,8 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
   private readonly checks: ReleaseRequirementCheck[] = [];
   private readonly profileRequirements = new Map<string, readonly RequirementSnapshot[]>();
   private readonly regimeByProcess = new Map<string, readonly RequirementSnapshot[]>();
+  private readonly authorityDecisionsByRelease = new Map<string, string>();
+  private readonly reversals: ReleaseAuthorityReversal[] = [];
 
   constructor(
     private readonly impound: ReleaseImpoundDep,
@@ -400,6 +407,60 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
     return { release: returned, checks: this.checksFor(input.tenantId, release.id) };
   }
 
+  async revertReleaseAtomic(input: RevertReleaseInput): Promise<ReleaseView> {
+    const index = this.requireActiveIndex(input.tenantId, input.releaseId);
+    const release = this.releases[index];
+    if (!release.authorityApprovedAt) {
+      throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "release_authority_missing", "The authority release must be registered before it can be revoked.");
+    }
+    if (this.sameAuthorityActor(release, input)) {
+      throw new ReleaseError(409, "RELEASE_CONFLICT", "release_authority_self_revert", "The same authority that approved cannot revoke its own act.");
+    }
+    const decisionId = this.authorityDecisionsByRelease.get(`${input.tenantId}:${input.releaseId}`);
+    if (!decisionId) {
+      throw new ReleaseError(409, "RELEASE_CONFLICT", "release_authority_decision_missing", "No registerable authority decision exists for this release.");
+    }
+    if (this.reversals.some((rev) => rev.tenantId === input.tenantId && rev.reversesDecisionId === decisionId)) {
+      throw new ReleaseError(409, "RELEASE_CONFLICT", "release_already_revoked", "This authority decision has already been revoked.");
+    }
+    const now = new Date();
+    this.reversals.push({
+      id: randomUUID(),
+      tenantId: input.tenantId,
+      releaseId: input.releaseId,
+      reversesDecisionId: decisionId,
+      decision: "REVOKED",
+      actorCredentialId: input.actorCredentialId,
+      actorUserId: input.actorUserId,
+      reason: input.reason,
+      reference: input.reference,
+      decidedAt: input.occurredAt,
+      createdAt: now,
+    });
+    await this.impound.applyTransition({
+      tenantId: input.tenantId,
+      processId: input.processId,
+      expectedFrom: input.expectedFrom,
+      to: "ACTIVE_CUSTODY",
+      setEnteredAt: false,
+      setFrozenAt: false,
+      event: {
+        type: "STATUS_CHANGE",
+        payload: { from: input.expectedFrom, to: "ACTIVE_CUSTODY", reason: "release_authority_revoked" },
+        occurredAt: input.occurredAt,
+        actorId: input.actorUserId,
+      },
+    });
+    const updated: ImpoundRelease = { ...release, status: "REVOKED", updatedBy: input.actorUserId ?? release.updatedBy, updatedAt: now };
+    this.releases[index] = updated;
+    return { release: updated, checks: this.checksFor(input.tenantId, release.id) };
+  }
+
+  private sameAuthorityActor(release: ImpoundRelease, input: RevertReleaseInput): boolean {
+    if (input.actorUserId && release.authorityApprovedBy === input.actorUserId) return true;
+    if (input.actorCredentialId && release.authorityCredentialId === input.actorCredentialId) return true;
+    return false;
+  }
   // ── helpers ─────────────────────────────────────────────────────────────────────────────────────────────────
   private checksFor(tenantId: string, releaseId: string): readonly ReleaseRequirementCheck[] {
     return this.checks
@@ -475,10 +536,19 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
     };
   }
 
+  seedAuthorityDecisionForTests(tenantId: string, releaseId: string, decisionId: string): void {
+    this.authorityDecisionsByRelease.set(`${tenantId}:${releaseId}`, decisionId);
+  }
+
+  readReversalsForTests(): readonly ReleaseAuthorityReversal[] {
+    return [...this.reversals];
+  }
   reset(): void {
     this.releases.length = 0;
     this.checks.length = 0;
     this.profileRequirements.clear();
     this.regimeByProcess.clear();
+    this.authorityDecisionsByRelease.clear();
+    this.reversals.length = 0;
   }
 }

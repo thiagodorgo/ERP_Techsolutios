@@ -23,6 +23,7 @@ export const RELEASE_PERMISSIONS = {
   read: "impound:read",
   process: "release:process",
   approve: "release:approve",
+  revert: "release:revert",
   transition: "impound:transition",
 } as const;
 
@@ -79,6 +80,15 @@ export function createReleaseRouter(resolveService: ReleaseServiceResolver = cre
     requirePermission(RELEASE_PERMISSIONS.approve),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.approve(request));
+    }),
+  );
+  // B-LEG-M09-05 — REVOGAR o ato da autoridade (Q3=A: dupla porta release:revert + impound:transition).
+  router.post(
+    "/impound-processes/:processId/release/revert",
+    requirePermission(RELEASE_PERMISSIONS.revert),
+    requirePermission(RELEASE_PERMISSIONS.transition),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.revert(request));
     }),
   );
   // Salto B — consumar a liberação (impound:transition).

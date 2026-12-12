@@ -53,6 +53,34 @@ import {
 
 type RawRecord = Record<string, unknown>;
 
+// B-LEG-M09-05 — validação local do contrato de revogação (release.validators.ts está FORA do escopo 05a).
+// Motivo e referência do ato são obrigatórios; campos longos demais são 400.
+const REVERT_REASON_MAX = 500;
+const REVERT_REFERENCE_MAX = 120;
+
+function parseRevertReason(value: unknown): string {
+  if (typeof value !== "string" || value.trim().length === 0) {
+    throw new ReleaseError(400, "RELEASE_INVALID", "release_reason_required", "A reason is required to revoke the authority release.");
+  }
+  const trimmed = value.trim();
+  if (trimmed.length > REVERT_REASON_MAX) {
+    throw new ReleaseError(400, "RELEASE_INVALID", "release_reason_too_long", `The reason must be at most ${REVERT_REASON_MAX} characters.`);
+  }
+  return trimmed;
+}
+
+function parseRevertReference(value: unknown): string {
+  if (typeof value !== "string" || value.trim().length === 0) {
+    throw new ReleaseError(400, "RELEASE_INVALID", "release_reference_required", "A reference to the revoked act is required.");
+  }
+  const trimmed = value.trim();
+  if (trimmed.length > REVERT_REFERENCE_MAX) {
+    throw new ReleaseError(400, "RELEASE_INVALID", "release_reference_too_long", `The reference must be at most ${REVERT_REFERENCE_MAX} characters.`);
+  }
+  return trimmed;
+}
+
+
 // Port do estado do ledger p/ o gate I5 (dono = charging). Injetado no runtime; testável por DI.
 export type ReleaseChargeStatePort = (tenantId: string, processId: string, now: Date) => Promise<ReleaseChargeState | undefined>;
 export type ReleaseCloseDailiesPort = (tenantId: string, processId: string, now: Date, actorId?: string) => Promise<AccrueProcessResult>;
@@ -395,6 +423,31 @@ export class ReleaseService {
     });
   }
 
+  // POST /impound-processes/:id/release/revert — B-LEG-M09-05 (release:revert + impound:transition).
+  async revert(actor: { tenantId: string; userId?: string }, processId: string, body: RawRecord): Promise<ReleaseView> {
+    const normalizedId = parseRequiredUuid(processId, "processId");
+    const occurredAt = new Date();
+    await this.assertWriteScope(actor, normalizedId);
+    const view = await this.resolveActiveReleaseView(actor, normalizedId);
+    const process = await this.impound.findProcessById(actor.tenantId, normalizedId);
+    if (!process) {
+      throw new ReleaseError(404, "RELEASE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    }
+    // Portão 1 + guarda de revogação RESOLVIDA pelo release.service (nunca pelo endpoint genérico de transição).
+    resolveTransition(process, "ACTIVE_CUSTODY", { releaseRevert: { active: true } });
+    const reason = parseRevertReason(body.reason ?? body.reason_text ?? body.reasonText);
+    const reference = parseRevertReference(body.reference ?? body.authority_reference ?? body.authorityReference);
+    return this.repository.revertReleaseAtomic({
+      tenantId: actor.tenantId,
+      processId: normalizedId,
+      releaseId: view.release.id,
+      expectedFrom: "RELEASE_IN_PROGRESS",
+      reason,
+      reference,
+      actorUserId: actor.userId,
+      occurredAt,
+    });
+  }
   // POST /impound-processes/:id/release/consume — SALTO B (impound:transition): consuma a liberação (I5 real).
   // As 5 pré-condições viram flags; resolveTransition (guardReleaseGate PURA) lança o 409 DISTINTO; a consumação
   // RE-VERIFICA sob lock e aplica o efeito atômico (RELEASE + release COMPLETED + vacate).
