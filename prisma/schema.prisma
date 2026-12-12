@@ -3271,7 +3271,8 @@ model FiscalDocument {
   classification        FiscalServiceClassification @relation(fields: [tenant_id, classification_id], references: [tenant_id, id], onDelete: Restrict, map: "fiscal_documents_classification_fkey")
   tax_rule              FiscalTaxRule @relation(fields: [tenant_id, tax_rule_id], references: [tenant_id, id], onDelete: Restrict, map: "fiscal_documents_tax_rule_fkey")
   issuer_setting        TenantFiscalSetting @relation(fields: [tenant_id, issuer_setting_id], references: [tenant_id, id], onDelete: Restrict, map: "fiscal_documents_issuer_fkey")
-  actions               FiscalDocumentAction[]
+  actions               FiscalDocumentAction[] @relation("FiscalDocumentActions")
+  cancel_action         FiscalDocumentAction? @relation("FiscalDocumentCancelAction", fields: [tenant_id, cancel_action_id], references: [tenant_id, id], onDelete: Restrict, map: "fiscal_documents_cancel_action_fkey")
   events                FiscalDocumentEvent[]
 
   @@unique([tenant_id, id])
@@ -3300,12 +3301,13 @@ model FiscalDocumentAction {
   created_at        DateTime  @default(now()) @db.Timestamptz(6)
   updated_at        DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
   tenant            Tenant    @relation(fields: [tenant_id], references: [id], onDelete: Restrict, map: "fiscal_document_actions_tenant_fkey")
-  document          FiscalDocument @relation(fields: [tenant_id, document_id], references: [tenant_id, id], onDelete: Restrict, map: "fiscal_document_actions_document_fkey")
+  document          FiscalDocument @relation("FiscalDocumentActions", fields: [tenant_id, document_id], references: [tenant_id, id], onDelete: Restrict, map: "fiscal_document_actions_document_fkey")
+  cancelled_documents FiscalDocument[] @relation("FiscalDocumentCancelAction")
   actor             User      @relation(fields: [tenant_id, actor_id], references: [tenant_id, id], onDelete: Restrict, map: "fiscal_document_actions_actor_fkey")
 
   @@unique([tenant_id, id])
-  @@unique([tenant_id, actor_id, client_action_id])
-  @@index([tenant_id, document_id, action])
+  @@unique([tenant_id, actor_id, client_action_id], map: "fiscal_document_actions_tenant_actor_action_key")
+  @@index([tenant_id, document_id, action], map: "fiscal_document_actions_tenant_document_action_idx")
   @@map("fiscal_document_actions")
 }
 
@@ -3325,7 +3327,7 @@ model FiscalDocumentEvent {
   actor              User?     @relation(fields: [tenant_id, actor_id], references: [tenant_id, id], onDelete: Restrict, map: "fiscal_document_events_actor_fkey")
 
   @@unique([tenant_id, id])
-  @@index([tenant_id, document_id, occurred_at])
+  @@index([tenant_id, document_id, occurred_at], map: "fiscal_document_events_tenant_document_occurred_idx")
   @@map("fiscal_document_events")
 }
 
