@@ -21,7 +21,7 @@ import {
   type NfseDispatchOptions,
   type NfseDispatchRunResult,
 } from "./nfse-dispatch.jobs.js";
-import { ClosedNfseIssuer, type NfseIssueRequest, type NfseIssuerPort } from "./nfse-issuer.port.js";
+import { ClosedNfseIssuer, type NfseIssueRequest, type NfseIssuerPort, type NfseLookupResult } from "./nfse-issuer.port.js";
 import {
   FiscalDocumentError,
   stableNfseDispatchKey,
@@ -68,6 +68,51 @@ export class FiscalDocumentService {
 
   async read(actor: FiscalActor, documentId: string): Promise<FiscalDocument> {
     return this.loadDocumentInScope(actor, documentId, "read");
+  }
+
+  async refresh(actor: FiscalActor, documentId: string): Promise<FiscalDocument> {
+    const document = await this.loadDocumentInScope(actor, documentId, "action");
+    if (document.archivedAt || document.status === "REJECTED" || document.status === "CANCELLED") {
+      throw new FiscalDocumentError(422, "FISCAL_DOCUMENT_INVALID_STATE", "refresh_invalid_state", "This fiscal document cannot be refreshed.");
+    }
+    if (!hasExternalDispatch(document)) {
+      throw new FiscalDocumentError(422, "FISCAL_DOCUMENT_NOT_EXTERNAL", "fiscal_document_not_external", "This fiscal document has no external dispatch.");
+    }
+    const result = await this.issuer.lookup(stableNfseDispatchKey(document.id));
+    return this.applyIssuerStatus(document, result, new Date(), actor.userId);
+  }
+
+  private async applyIssuerStatus(document: FiscalDocument, result: NfseLookupResult, now: Date, actorId: string | null): Promise<FiscalDocument> {
+    if (!result.found) return document;
+    const providerStatus = result.status ?? (result.rejected ? "REJEITADO" : "PROCESSANDO");
+    if (document.status === "CONFIRMED" && providerStatus !== "CANCELADO") {
+      throw new FiscalDocumentError(422, "FISCAL_DOCUMENT_INVALID_STATE", "refresh_invalid_state", "A confirmed fiscal document can only be refreshed to a cancelled state.");
+    }
+    let next: FiscalDocument;
+    switch (providerStatus) {
+      case "PROCESSANDO": return document;
+      case "CONCLUIDO":
+        next = document.status === "CANCELLING"
+          ? { ...document, status: "CANCELLED", cancelledAt: now, updatedAt: now }
+          : { ...document, status: "CONFIRMED", number: result.number ?? null, accessKey: result.accessKey ?? null, confirmedAt: now, updatedAt: now };
+        break;
+      case "CANCELADO":
+        next = { ...document, status: "CANCELLED", cancelledAt: now, updatedAt: now };
+        break;
+      case "REJEITADO":
+      case "RECUSADO":
+        next = document.status === "CANCELLING"
+          ? { ...document, status: "CONFIRMED", failureCode: result.code ?? providerStatus, updatedAt: now }
+          : { ...document, status: "REJECTED", rejectionMessage: result.rejectionMessage ?? null, failureCode: result.code ?? providerStatus, updatedAt: now };
+        break;
+      default:
+        next = { ...document, status: "UNKNOWN", failureCode: providerStatus, updatedAt: now };
+    }
+    const stored = await this.documents.applyTransition(document.tenantId, document.id, next, {
+      action: "refresh", expectedStatus: document.status, actorId, reasonCode: providerStatus, providerReference: result.externalId ?? null, occurredAt: now,
+    });
+    if (!stored) throw fiscalDocumentNotFound();
+    return stored;
   }
 
   private async loadDocumentInScope(actor: FiscalActor, documentId: string, scope: "read" | "action"): Promise<FiscalDocument> {
@@ -182,6 +227,10 @@ export class FiscalDocumentService {
     }
     return setting;
   }
+}
+
+function hasExternalDispatch(document: FiscalDocument): boolean {
+  return Boolean(document.externalId) || document.dispatchState === "SENT" || document.dispatchState === "UNKNOWN" || document.dispatchState === "DONE";
 }
 
 // Vínculo encargo→serviço (P3 SEM resposta): só a classificação ACTIVE única e vigente configura o vínculo
