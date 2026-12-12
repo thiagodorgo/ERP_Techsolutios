@@ -122,6 +122,7 @@ async function dropLaterGroupManagerTables(db: any): Promise<void> {
   // tenant_fiscal_settings/fiscal_tax_rules) e para fiscal_documents; as filhas
   // precisam sair antes do runbook down da M6.
   await db.$transaction([
+    db.$executeRawUnsafe(`ALTER TABLE fiscal_documents DROP CONSTRAINT IF EXISTS fiscal_documents_cancel_action_fkey`),
     db.$executeRawUnsafe(`DROP TABLE IF EXISTS fiscal_document_events`),
     db.$executeRawUnsafe(`DROP TABLE IF EXISTS fiscal_document_actions`),
     db.$executeRawUnsafe(`DROP TABLE IF EXISTS fiscal_documents`),
