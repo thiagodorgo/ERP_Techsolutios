@@ -5397,6 +5397,7 @@ model ProcessCharge {
   informed_quantity       Decimal?       @db.Decimal(12, 2) // B-LEG-M03-03b: quantidade digitada pelo operador
   franchise_applied       Decimal?       @db.Decimal(20, 6) // B-LEG-M03-03b: desconto da franquia (sempre >= 0)
   cap_applied             Decimal?       @db.Decimal(20, 6) // B-LEG-M03-03b: desconto do teto (sempre >= 0)
+  client_action_id        String?        @db.Uuid // B-LEG-M09-03b: idempotência do acionamento dedicado de remoção
   adjustment_of_charge_id String?        @db.Uuid // ADJUSTMENT: encargo corrigido (linkage append-only, soft)
   settled_at              DateTime?      @db.Timestamptz(6) // carimbo da LIBERAÇÃO (PR-10) — NÃO escrito em PR-07
   settlement_note         String? // idem PR-10

@@ -32,6 +32,21 @@ export function parseManualChargeKind(value: unknown): Exclude<ChargeKind, "DAIL
   return kind;
 }
 
+// B-LEG-M09-03b — a via manual sem item não aceita REMOVAL: o preço da remoção vem exclusivamente
+// da tarifa resolvida pelo servidor na rota dedicada. A via createWithItem continua no parser amplo.
+export function parseManualValueChargeKind(value: unknown): Exclude<ChargeKind, "DAILY"> {
+  const kind = parseManualChargeKind(value);
+  if (kind === "REMOVAL") {
+    throw new ChargeError(
+      422,
+      "CHARGE_INVALID",
+      "removal_manual_closed",
+      "O acionamento de remoção usa a rota dedicada /charges/removal e o preço vigente da tabela.",
+    );
+  }
+  return kind;
+}
+
 export function parseRequiredUuid(value: unknown, field: string): string {
   const normalized = typeof value === "string" ? value.trim() : "";
   if (!normalized) {

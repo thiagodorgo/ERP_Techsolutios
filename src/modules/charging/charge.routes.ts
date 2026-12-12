@@ -92,6 +92,14 @@ export function createChargeRouter(resolveService: ChargeServiceResolver = creat
     }),
   );
   router.post(
+    "/impound-processes/:processId/charges/removal",
+    requirePermission(CHARGING_PERMISSIONS.create),
+    requirePermission(M03_SCREEN_PERMISSIONS.charges),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.createRemoval(request));
+    }),
+  );
+  router.post(
     "/impound-processes/:processId/charges",
     requirePermission(CHARGING_PERMISSIONS.create),
     requirePermission(M03_SCREEN_PERMISSIONS.charges),

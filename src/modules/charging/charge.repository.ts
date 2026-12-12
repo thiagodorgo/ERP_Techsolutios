@@ -14,11 +14,14 @@ import {
   type AccrualRunStatus,
   type CreateChargeWithItemInput,
   type CreateManualChargeInput,
+  type CreateRemovalChargeInput,
   type DailyAccrualRun,
   type InsertManualSettlementInput,
   type ListChargesInput,
   type ManualSettlementStore,
   type ProcessCharge,
+  type RemovalUnitContext,
+  type RemovalUnitRunner,
   type ReverseDailyChargesInput,
   type SettlementChargePort,
   type SettlementProcessRef,
@@ -52,6 +55,8 @@ export interface ChargeRepository {
   maxDailyPeriodSeq(tenantId: string, processId: string): Promise<number>;
   // Manual (charging:create): REMOVAL/ADDITIONAL/ADJUSTMENT sem item do catálogo (comportamento de hoje).
   createManualCharge(input: CreateManualChargeInput): Promise<ProcessCharge>;
+  findRemovalByClientAction(tenantId: string, clientActionId: string): Promise<ProcessCharge | undefined>;
+  createRemovalCharge(input: CreateRemovalChargeInput): Promise<ProcessCharge>;
   // B-LEG-M03-03b: lançamento COM item do catálogo — sob a trava do processo, lê a base do teto e aplica R-1 a R-3
   // (applyItemTerms) na MESMA transação em que grava a linha e o CustodyEvent.
   createChargeWithItem(input: CreateChargeWithItemInput): Promise<ProcessCharge>;
@@ -246,6 +251,57 @@ export class InMemoryChargeRepository implements ChargeRepository {
       tenantId: input.tenantId,
       processId: input.processId,
       event: { type: chargeEventType(charge.kind), payload: buildChargeEventPayload(charge), occurredAt: input.occurredAt, actorId: input.actorId },
+    });
+    return charge;
+  }
+
+  async findRemovalByClientAction(tenantId: string, clientActionId: string): Promise<ProcessCharge | undefined> {
+    return this.charges.find(
+      (charge) => charge.tenantId === tenantId && charge.kind === "REMOVAL" && charge.clientActionId === clientActionId,
+    );
+  }
+
+  async createRemovalCharge(input: CreateRemovalChargeInput): Promise<ProcessCharge> {
+    const existingAction = await this.findRemovalByClientAction(input.tenantId, input.clientActionId);
+    if (existingAction) {
+      if (existingAction.processId === input.processId) return existingAction;
+      throw new ChargeError(409, "CHARGE_CONFLICT", "client_action_id_reused", "A chave de ação já foi usada em outro processo.");
+    }
+    const process = await this.impound.findProcessById(input.tenantId, input.processId);
+    if (!process) {
+      throw new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    }
+    if (this.charges.some((charge) => charge.tenantId === input.tenantId && charge.processId === input.processId && charge.kind === "REMOVAL")) {
+      throw new ChargeError(409, "CHARGE_CONFLICT", "removal_already_charged", "A removal charge already exists for this process.");
+    }
+    const now = new Date();
+    const charge: ProcessCharge = {
+      id: randomUUID(),
+      tenantId: input.tenantId,
+      processId: input.processId,
+      kind: "REMOVAL",
+      quantity: "1.00",
+      unitAmount: input.unitAmount,
+      totalAmount: input.unitAmount,
+      currency: input.currency,
+      tariffId: input.tariffId,
+      serviceCatalogId: input.serviceCatalogId,
+      clientActionId: input.clientActionId,
+      createdBy: input.actorId,
+      updatedBy: input.actorId,
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.charges.push(charge);
+    await this.impound.appendEvent({
+      tenantId: input.tenantId,
+      processId: input.processId,
+      event: {
+        type: chargeEventType(charge.kind),
+        payload: buildChargeEventPayload(charge),
+        occurredAt: input.occurredAt,
+        actorId: input.actorId,
+      },
     });
     return charge;
   }
@@ -592,6 +648,18 @@ export class InMemoryChargeRepository implements ChargeRepository {
     this.profiles.clear();
     this.regimeByProcess.clear();
     this.timezones.clear();
+  }
+}
+
+export class InMemoryRemovalUnitRunner implements RemovalUnitRunner {
+  constructor(private readonly context: RemovalUnitContext) {}
+
+  run<T>(_tenantId: string, work: (context: RemovalUnitContext) => Promise<T>): Promise<T> {
+    return work(this.context);
+  }
+
+  peekRemoval(tenantId: string, clientActionId: string): Promise<ProcessCharge | undefined> {
+    return this.context.charges.findRemovalByClientAction(tenantId, clientActionId);
   }
 }
 

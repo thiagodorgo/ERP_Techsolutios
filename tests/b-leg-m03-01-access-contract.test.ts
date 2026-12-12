@@ -49,7 +49,7 @@ async function close(server: Server): Promise<void> {
 }
 
 test("B-LEG-M03-01 registra poderes e telas no catálogo fechado", () => {
-  assert.equal(M03_CONTRACT_VERSION, "m03_access@2026-12-07.b-leg-m03-04a");
+  assert.equal(M03_CONTRACT_VERSION, "m03_access@2026-12-10.b-leg-m09-03b");
   for (const permission of [...Object.values(M03_POWER_PERMISSIONS), ...Object.values(M03_SCREEN_PERMISSIONS)]) {
     assert.ok(PERMISSION_CATALOG.includes(permission), permission);
   }
@@ -152,8 +152,8 @@ test("menu de catálogo exige cumulativamente poder, módulo e tela", () => {
   assert.ok(withScreen.some((item) => item.path === "/cadastros/servicos"));
 });
 
-test("contrato cobre 013, 015, 017–023, 025 e 034 com erro e idempotência", () => {
-  assert.deepEqual(Object.keys(M03_FLOW_CONTRACTS), ["012", "013", "015", "017", "018", "019", "020", "021", "022", "023", "025", "034"]);
+test("contrato conserva 012 e acrescenta 007, além de 013, 015, 017–023, 025 e 034", () => {
+  assert.deepEqual(Object.keys(M03_FLOW_CONTRACTS), ["007", "012", "013", "015", "017", "018", "019", "020", "021", "022", "023", "025", "034"]);
   for (const [flow, contract] of Object.entries(M03_FLOW_CONTRACTS)) {
     assert.ok(contract.errorCodes.length > 0, flow);
     assert.match(contract.idempotency, /^(resource_state|tenant_actor_client_action|provider_event)$/, flow);
