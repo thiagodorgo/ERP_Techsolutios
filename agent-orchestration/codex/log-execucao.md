@@ -5316,3 +5316,11 @@ A auditoria do último upgrade (pacote de 30/10, com o item 10 do PR #475) sobre
 - Fatias: F0 `ca88de58` (registro do conflito e comando), F1 `0afd407e` (D1, D2, D4), F2 `9aba4f89` (D3, D5, instantâneos), F3 `332392d1` (D6, D7), merge `4c96cd21`, F4 `36c0b7dd` (D8, Q1 a Q4, MQ1), F5 (documentos e registro). Mutações MS1 a MS6, MS2b, MA1 a MA3 e MQ1, cada uma vermelha pela asserção e restaurada.
 - Comando: `agent-orchestration/codex/comandos/B-O6R-04b-mobile-inventory-sync.md`. PR #582 (rascunho até a pré-revisão). Diário fora do repositório, na pasta do orquestrador (`revisoes/b-o6r-04b/`).
 - Sem `prisma/**`, `src/modules/inventory/**`, `.github/**`, `Kpis/**`, lockfiles, `pubspec.*` ou `.env`.
+
+## 2026-12-12 — B-LEG-M10-04a (PR #862)
+
+- Fatia 04a: reconciliação campo a campo de vistoria e mídia histórica no mesmo `withTenantRls` e antes do commit; 04b/04c permanecem fora do escopo. Base `b9e77f188`, branch `feat/leg-m10-04a`.
+- Estruturas `M02InspectionFieldParity`, `M02MediaParity`, `reconcileM02InspectionSlice`, `reconcileM02MediaSlice` e `assertM02SliceReconciled`; erro com código estável e identidade opaca. Checkpoint da vistoria avança apenas após o recibo; mídia usa importador direto e recibo próprio.
+- Testes T04A-01 a T04A-10: 10/10 verdes, inclusive Postgres sob papel sem bypass, rollback de fatia, replay, isolamento e nenhuma alteração financeira. M04A-01 a M04A-03: três mutações literais morreram e foram restauradas. Censo T13: 311→319, oito chaves novas, zero removida; guard 36/36. `npm run check`, `npm run lint`, `npm run build` e `git diff --check` verdes.
+- Regressão local M02-15a/15b: 22/23; o caso de 3.002 linhas expirou transação Prisma de 5 s durante uma escrita anterior à nova conferência. `npm test` local encontrou `spawn ENAMETOOLONG` antes do TAP; o CI do PR é a referência final. Registro de execução e classificação final no diário externo do bloco.
+- Sem schema, migração, configuração de CI, KPI, lockfile, `.env` ou módulo financeiro alterado. PR aberto; a junta e o merge cabem ao orquestrador.
