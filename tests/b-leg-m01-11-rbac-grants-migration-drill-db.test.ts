@@ -20,10 +20,15 @@ const NAMED_ROLES = [
   "platform_admin",
   "super_admin",
   "tenant_admin",
+  "manager",
+  "operator",
+  "field_technician",
+  "auditor",
+  "technician",
+  "field_dispatcher",
+  "viewer",
 ];
-// Num banco recém-migrado, os administradores (platform_admin/super_admin/tenant_admin) ainda não existem como
-// papel GLOBAL: nascem no provisionamento posterior (mesma nota do drill da tela Perfis de acesso). Por isso a
-// conferência de grants reais exige os 7 perfis principais do sistema antigo, e o arquivo nomeia os 10.
+
 const GLOBAL_ROLES = [
   "legacy_consultation",
   "legacy_management_consultation",
@@ -34,6 +39,7 @@ const GLOBAL_ROLES = [
   "legacy_yard_supervisor",
 ];
 
+
 test("B-LEG-M01-11: migração de grants é transacional, aditiva e idempotente", async () => {
   const sql = (await readFile(MIGRATION_URL, "utf8")).replaceAll("\r\n", "\n");
   assert.match(sql, /^--[\s\S]*?\nBEGIN;\n/);
@@ -43,7 +49,7 @@ test("B-LEG-M01-11: migração de grants é transacional, aditiva e idempotente"
   assert.doesNotMatch(sql, /(?:DROP|TRUNCATE|DELETE\s+FROM)/i);
   assert.match(sql, /\nCOMMIT;\s*$/);
   const named = [...sql.slice(sql.indexOf("r.key IN (")).matchAll(/'([a-z_]+)'/g)].map((match) => match[1]).sort();
-  assert.deepEqual(named, NAMED_ROLES, "papéis nomeados na migração");
+  assert.deepEqual(named, NAMED_ROLES.slice().sort(), "papéis nomeados na migração");
 });
 
 test("B-LEG-M01-11: catálogo aplicado contém a chave, concedida aos papéis globais nomeados", async () => {

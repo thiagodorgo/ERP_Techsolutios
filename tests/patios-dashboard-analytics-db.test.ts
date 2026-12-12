@@ -23,6 +23,7 @@ type BootstrapClient = Awaited<ReturnType<typeof bootstrap>>["client"];
 type TenantCtx = {
   tenantId: string;
   profileId: string;
+  profileIds: string[];
   yardIds: string[];
   branchIds: string[];
 };
@@ -40,6 +41,15 @@ function actorOf(ctx: TenantCtx) {
   };
 }
 
+function actorFor(ctx: TenantCtx, permissions: readonly string[]): any {
+  return {
+    tenantId: ctx.tenantId,
+    userId: "00000000-0000-4000-8000-000000000001",
+    roles: ["manager"],
+    permissions,
+  };
+}
+
 async function bootstrap(connection: string) {
   const [{ createPrismaClient }, { RlsPrismaImpoundRepository }, { RlsPatiosDashboardRepository }] = await Promise.all([
     import("../src/database/pg-connection.js"),
@@ -52,6 +62,7 @@ async function bootstrap(connection: string) {
   return {
     client,
     dashboard: new RlsPatiosDashboardRepository(client),
+    impoundRepo: repo,
     impound: new ImpoundService(repo),
   };
 }
@@ -62,6 +73,9 @@ async function seedTenant(client: BootstrapClient, suffix: string): Promise<Tena
   const ids = await withTenantRls(client, tenant.id, async (tx) => {
     const [profile] = await tx.$queryRaw<Array<{ id: string }>>`
       INSERT INTO jurisdiction_profiles (tenant_id, name, scope) VALUES (${tenant.id}::uuid, ${`Perfil ${suffix}`}, 'PUBLIC_AGREEMENT') RETURNING id
+    `;
+    const [profile2] = await tx.$queryRaw<Array<{ id: string }>>`
+      INSERT INTO jurisdiction_profiles (tenant_id, name, scope) VALUES (${tenant.id}::uuid, ${`Perfil 2 ${suffix}`}, 'PUBLIC_AGREEMENT') RETURNING id
     `;
     const [branch1] = await tx.$queryRaw<Array<{ id: string }>>`
       INSERT INTO branches (tenant_id, name, code) VALUES (${tenant.id}::uuid, ${`Filial 1 ${suffix}`}, ${`F1-${suffix}`}) RETURNING id
@@ -77,6 +91,7 @@ async function seedTenant(client: BootstrapClient, suffix: string): Promise<Tena
     `;
     return {
       profileId: profile.id as string,
+      profileIds: [profile.id, profile2.id] as string[],
       branchIds: [branch1.id, branch2.id] as string[],
       yardIds: [yard1.id, yard2.id] as string[],
     };
@@ -88,7 +103,7 @@ async function seedTenant(client: BootstrapClient, suffix: string): Promise<Tena
 async function seedProcess(
   client: BootstrapClient,
   ctx: TenantCtx,
-  input: { plate: string; status: string; enteredAt: Date; yardId?: string; branchId?: string; frozenAt?: Date },
+  input: { plate: string; status: string; enteredAt: Date; yardId?: string; branchId?: string; frozenAt?: Date; profileId?: string },
 ): Promise<string> {
   const { withTenantRls } = await import("../src/database/rls.js");
   return withTenantRls(client, ctx.tenantId, async (tx) => {
@@ -96,7 +111,7 @@ async function seedProcess(
       INSERT INTO impound_processes
         (tenant_id, profile_id, origin_authority, vehicle_plate, vehicle_unidentified, status, entered_at, yard_id, branch_id, frozen_at, custody_seq_head, custody_hash_head)
       VALUES
-        (${ctx.tenantId}::uuid, ${ctx.profileId}::uuid, 'Autoridade', ${input.plate}, false, ${input.status}, ${input.enteredAt}, ${input.yardId ?? null}::uuid, ${input.branchId ?? null}::uuid, ${input.frozenAt ?? null}, 1, ${"a".repeat(64)})
+        (${ctx.tenantId}::uuid, ${input.profileId ?? ctx.profileId}::uuid, 'Autoridade', ${input.plate}, false, ${input.status}, ${input.enteredAt}, ${input.yardId ?? null}::uuid, ${input.branchId ?? null}::uuid, ${input.frozenAt ?? null}, 1, ${"a".repeat(64)})
       RETURNING id
     `;
     await tx.$executeRaw`
@@ -131,19 +146,32 @@ async function seedProcessExit(client: BootstrapClient, ctx: TenantCtx, processI
 
 function statsInputFor(
   ctx: TenantCtx,
-  options: { allowedYardIds?: string[]; allowedBranchIds?: string[] } = {},
+  options: {
+    allowedYardIds?: string[];
+    allowedBranchIds?: string[];
+    allowedProfileIds?: string[];
+    requestedYardId?: string;
+    organizationWide?: boolean;
+    start?: Date;
+    endExclusive?: Date;
+    analyticsNow?: Date;
+    startDate?: string;
+    endDate?: string;
+  } = {},
 ) {
   return {
     tenantId: ctx.tenantId,
-    startDate: "2026-11-01",
-    endDate: "2026-11-30",
-    start: new Date("2026-11-01T00:00:00.000Z"),
-    endExclusive: new Date("2026-12-01T00:00:00.000Z"),
-    cutoff: new Date("2026-11-30T23:59:59.999Z"),
+    startDate: options.startDate ?? "2026-11-01",
+    endDate: options.endDate ?? "2026-11-30",
+    start: options.start ?? new Date("2026-11-01T00:00:00.000Z"),
+    endExclusive: options.endExclusive ?? new Date("2026-12-01T00:00:00.000Z"),
+    cutoff: options.endExclusive ?? new Date("2026-11-30T23:59:59.999Z"),
     analyticsType: "situation" as const,
-    analyticsNow: new Date("2026-12-15T12:00:00.000Z"),
+    analyticsNow: options.analyticsNow ?? new Date("2026-12-15T12:00:00.000Z"),
     ...(options.allowedYardIds ? { allowedYardIds: options.allowedYardIds } : {}),
     ...(options.allowedBranchIds ? { allowedBranchIds: options.allowedBranchIds } : {}),
+    ...(options.allowedProfileIds ? { allowedProfileIds: options.allowedProfileIds } : {}),
+    ...(options.requestedYardId ? { requestedYardId: options.requestedYardId } : {}),
   };
 }
 
@@ -151,6 +179,94 @@ function groupCount(statistics: any, key: string): number {
   const group = statistics.groups.find((candidate: any) => candidate.key === key);
   assert.ok(group, `grupo ${key} presente`);
   return group.count;
+}
+
+type ScopeRow = {
+  scope_type: string;
+  branch_id?: string | null;
+  yard_id?: string | null;
+  team_id?: string | null;
+  jurisdiction_profile_id?: string | null;
+};
+
+function yardScopeRow(yardId: string): ScopeRow {
+  return { scope_type: "YARD", yard_id: yardId };
+}
+
+function branchScopeRow(branchId: string): ScopeRow {
+  return { scope_type: "BRANCH", branch_id: branchId };
+}
+
+function authorityScopeRow(profileId: string): ScopeRow {
+  return { scope_type: "AUTHORITY", jurisdiction_profile_id: profileId };
+}
+
+async function scopedImpound(impoundRepo: any, rows: ScopeRow[]) {
+  const { ImpoundService } = await import("../src/modules/impound/impound.service.js");
+  return new ImpoundService(impoundRepo, undefined, {
+    async listByUserForTenant(): Promise<ScopeRow[]> {
+      return rows;
+    },
+  });
+}
+
+async function scopedPatiosDashboard(dashboardRepo: any, rows: ScopeRow[]) {
+  const { PatiosDashboardService } = await import("../src/modules/patios-dashboard/patios-dashboard.service.js");
+  return new PatiosDashboardService(dashboardRepo, {
+    async listByUserForTenant(): Promise<ScopeRow[]> {
+      return rows;
+    },
+  });
+}
+
+function indicatorOf(statistics: any, key: string): any {
+  const indicator = statistics.indicators.find((candidate: any) => candidate.key === key);
+  assert.ok(indicator, `indicador ${key} presente`);
+  return indicator;
+}
+
+async function seedVolta848Fixture(client: BootstrapClient, ctx: TenantCtx) {
+  const y1active = await seedProcess(client, ctx, {
+    plate: "VA1",
+    status: "ACTIVE_CUSTODY",
+    enteredAt: new Date("2026-11-05T12:00:00.000Z"),
+    yardId: ctx.yardIds[0],
+    branchId: undefined,
+    profileId: ctx.profileId,
+  });
+  const y1out = await seedProcess(client, ctx, {
+    plate: "VA2",
+    status: "TRANSFERRED_OUT",
+    enteredAt: new Date("2026-11-06T12:00:00.000Z"),
+    yardId: ctx.yardIds[0],
+    branchId: undefined,
+    frozenAt: new Date("2026-11-20T12:00:00.000Z"),
+    profileId: ctx.profileId,
+  });
+  await seedProcessExit(client, ctx, y1out, new Date("2026-11-20T12:00:00.000Z"));
+
+  const y2released = await seedProcess(client, ctx, {
+    plate: "VA3",
+    status: "RELEASED",
+    enteredAt: new Date("2026-11-07T12:00:00.000Z"),
+    yardId: ctx.yardIds[1],
+    branchId: ctx.branchIds[1],
+    profileId: ctx.profileIds[1],
+  });
+  await seedRelease(client, ctx, y2released, new Date("2026-11-21T12:00:00.000Z"));
+
+  const y2exited = await seedProcess(client, ctx, {
+    plate: "VA4",
+    status: "TRANSFERRED_OUT",
+    enteredAt: new Date("2026-11-08T12:00:00.000Z"),
+    yardId: ctx.yardIds[1],
+    branchId: ctx.branchIds[0],
+    frozenAt: new Date("2026-11-22T12:00:00.000Z"),
+    profileId: ctx.profileIds[1],
+  });
+  await seedProcessExit(client, ctx, y2exited, new Date("2026-11-22T12:00:00.000Z"));
+
+  return { y1: [y1active, y1out], y2: [y2released, y2exited] };
 }
 
 async function teardown(client: BootstrapClient, tenantId: string): Promise<void> {
@@ -237,7 +353,7 @@ if (!connectionString) {
       assert.equal(groupCount(onlyYard1, "situation:reception"), 0);
 
       const onlyBranch1 = await dashboard.getStatistics(statsInputFor(a, { allowedBranchIds: [a.branchIds[0]] }));
-      assert.equal(groupCount(onlyBranch1, "situation:active_custody"), 1);
+      assert.equal(groupCount(onlyBranch1, "situation:active_custody"), 2);
       assert.equal(groupCount(onlyBranch1, "situation:reception"), 0);
 
       const onlyMissingYard = await dashboard.getStatistics(
@@ -304,4 +420,362 @@ if (!connectionString) {
       await teardown(client, a.tenantId);
     }
   });
+  test("T-V848-01 · volta848_scope_yard_branch_authority_matches_impound_list_nobypass", async () => {
+    const { client, dashboard, impound, impoundRepo } = await bootstrap(connectionString);
+    const a = await seedTenant(client, `va-scope-${uniq()}`);
+    const b = await seedTenant(client, `vb-scope-${uniq()}`);
+    try {
+      const ids = await seedVolta848Fixture(client, a);
+      await seedProcess(client, b, {
+        plate: "VB1",
+        status: "ACTIVE_CUSTODY",
+        enteredAt: new Date("2026-11-05T12:00:00.000Z"),
+        yardId: b.yardIds[0],
+        branchId: b.branchIds[0],
+      });
+
+      const org = await dashboard.getStatistics(statsInputFor(a));
+      assert.equal(indicatorOf(org, "apprehended").count, 4);
+      assert.equal(indicatorOf(org, "released").count, 3);
+      assert.equal(org.legacyCards?.retired, 3);
+      assert.equal(org.legacyCards?.inYard, 1);
+
+      const orgYard = await dashboard.getStatistics(statsInputFor(a, { requestedYardId: a.yardIds[0] }));
+      assert.equal(indicatorOf(orgYard, "apprehended").count, 2);
+      assert.equal(indicatorOf(orgYard, "released").count, 1);
+      assert.equal(orgYard.legacyCards?.retired, 1);
+      assert.equal(orgYard.legacyCards?.inYard, 1);
+
+      const yard = await dashboard.getStatistics(statsInputFor(a, { allowedYardIds: [a.yardIds[0]] }));
+      assert.equal(indicatorOf(yard, "apprehended").count, 2);
+      assert.equal(indicatorOf(yard, "released").count, 1);
+      assert.equal(yard.legacyCards?.retired, 1);
+      assert.equal(yard.legacyCards?.inYard, 1);
+      assert.deepEqual(new Set(yard.analyticalList.map((row) => row.processId)), new Set(ids.y1));
+
+      const branch = await dashboard.getStatistics(statsInputFor(a, { allowedBranchIds: [a.branchIds[0]] }));
+      assert.equal(indicatorOf(branch, "apprehended").count, 2);
+      assert.equal(indicatorOf(branch, "released").count, 1);
+      assert.equal(branch.legacyCards?.retired, 1);
+      assert.equal(branch.legacyCards?.inYard, 1);
+      assert.deepEqual(new Set(branch.analyticalList.map((row) => row.processId)), new Set(ids.y1));
+
+      const authority = await dashboard.getStatistics(statsInputFor(a, { allowedProfileIds: [a.profileId] }));
+      assert.equal(indicatorOf(authority, "apprehended").count, 2);
+      assert.equal(indicatorOf(authority, "released").count, 1);
+      assert.equal(authority.legacyCards?.retired, 1);
+      assert.equal(authority.legacyCards?.inYard, 1);
+      assert.deepEqual(new Set(authority.analyticalList.map((row) => row.processId)), new Set(ids.y1));
+
+      const union = await dashboard.getStatistics(
+        statsInputFor(a, { allowedYardIds: [a.yardIds[0]], allowedProfileIds: [a.profileIds[1]] }),
+      );
+      assert.equal(indicatorOf(union, "apprehended").count, 4, "duas dimensões disjuntas viram união, nunca AND");
+
+      const empty = await dashboard.getStatistics(statsInputFor(a, { allowedYardIds: [], allowedBranchIds: [], allowedProfileIds: [] }));
+      assert.equal(indicatorOf(empty, "apprehended").count, 0);
+      assert.equal(empty.legacyCards?.retired, 0);
+      assert.equal(empty.legacyCards?.inYard, 0);
+
+      const orgList = await impound.list(actorOf(a), {});
+      assert.equal(orgList.total, 4, "lista org-wide é o oráculo para o painel org-wide");
+      const yardList = await (await scopedImpound(impoundRepo, [yardScopeRow(a.yardIds[0])])).list(actorOf(a), {});
+      assert.equal(yardList.total, 2);
+      assert.deepEqual(new Set(yardList.items.map((item) => item.id)), new Set(ids.y1));
+      const branchList = await (await scopedImpound(impoundRepo, [branchScopeRow(a.branchIds[0])])).list(actorOf(a), {});
+      assert.equal(branchList.total, 2, "a filial do pátio (não a filial própria do processo) é o recorte canônico");
+      assert.deepEqual(new Set(branchList.items.map((item) => item.id)), new Set(ids.y1));
+      const authorityList = await (await scopedImpound(impoundRepo, [authorityScopeRow(a.profileId)])).list(actorOf(a), {});
+      assert.equal(authorityList.total, 2);
+      assert.deepEqual(new Set(authorityList.items.map((item) => item.id)), new Set(ids.y1));
+      const unionList = await (
+        await scopedImpound(impoundRepo, [yardScopeRow(a.yardIds[0]), authorityScopeRow(a.profileIds[1])])
+      ).list(actorOf(a), {});
+      assert.equal(unionList.total, 4);
+
+      const bStats = await dashboard.getStatistics(statsInputFor(b));
+      assert.equal(indicatorOf(bStats, "apprehended").count, 1, "organização B não vê processos de A");
+    } finally {
+      await teardown(client, a.tenantId);
+      await teardown(client, b.tenantId);
+    }
+  });
+  test("T-V848-03 · volta848_raw_queries_apply_all_scope_dimensions", async () => {
+    const { client, dashboard } = await bootstrap(connectionString);
+    const a = await seedTenant(client, `vr-scope-${uniq()}`);
+    try {
+      const { buildImpoundAccessScopeWhere } = await import("../src/modules/impound/impound-prisma.repository.js");
+      assert.deepEqual(
+        buildImpoundAccessScopeWhere({ allowedYardIds: [a.yardIds[0]] }),
+        { OR: [{ yard_id: { in: [a.yardIds[0]] } }] },
+        "uma dimensão presente é um OR de uma só perna",
+      );
+      assert.deepEqual(
+        buildImpoundAccessScopeWhere({ allowedYardIds: [], allowedBranchIds: [], allowedProfileIds: [] }),
+        { OR: [] },
+        "as três dimensões vazias fecham a expressão sem autorizar ninguém",
+      );
+      assert.equal(buildImpoundAccessScopeWhere({}), undefined, "ausência das três dimensões é organization-wide");
+
+      const ids = await seedVolta848Fixture(client, a);
+      for (const scoped of [
+        statsInputFor(a, { allowedYardIds: [a.yardIds[0]] }),
+        statsInputFor(a, { allowedBranchIds: [a.branchIds[0]] }),
+        statsInputFor(a, { allowedProfileIds: [a.profileId] }),
+      ]) {
+        const stats = await dashboard.getStatistics(scoped);
+        assert.equal(indicatorOf(stats, "apprehended").count, 2);
+        assert.equal(indicatorOf(stats, "released").count, 1);
+        assert.equal(stats.legacyCards?.retired, 1);
+        assert.equal(stats.legacyCards?.inYard, 1);
+        assert.equal(stats.legacyCards?.totalEntries12m, 2);
+        assert.equal(stats.twelveMonthEntries?.find((point) => point.month === "2026-11")?.entries, 2);
+        assert.deepEqual(new Set(stats.analyticalList.map((row) => row.processId)), new Set(ids.y1));
+      }
+
+      const union = await dashboard.getStatistics(
+        statsInputFor(a, { allowedYardIds: [a.yardIds[0]], allowedProfileIds: [a.profileIds[1]] }),
+      );
+      assert.equal(indicatorOf(union, "apprehended").count, 4);
+      assert.deepEqual(new Set(union.analyticalList.map((row) => row.processId)), new Set([...ids.y1, ...ids.y2]));
+
+      const org = await dashboard.getStatistics(statsInputFor(a));
+      assert.equal(indicatorOf(org, "apprehended").count, 4);
+      const empty = await dashboard.getStatistics(statsInputFor(a, { allowedYardIds: [] }));
+      assert.equal(indicatorOf(empty, "apprehended").count, 0);
+      const allEmpty = await dashboard.getStatistics(statsInputFor(a, { allowedYardIds: [], allowedBranchIds: [], allowedProfileIds: [] }));
+      assert.equal(indicatorOf(allEmpty, "apprehended").count, 0);
+    } finally {
+      await teardown(client, a.tenantId);
+    }
+  });
+  test("T-V848-02 · volta848_export_matches_scoped_panel", async () => {
+    const { client, dashboard } = await bootstrap(connectionString);
+    const a = await seedTenant(client, `vx-export-${uniq()}`);
+    try {
+      const ids = await seedVolta848Fixture(client, a);
+      await client.user.create({
+        data: {
+          id: "00000000-0000-4000-8000-000000000001",
+          tenant_id: a.tenantId,
+          name: "Export Actor",
+          email: `export-${uniq()}@example.test`,
+          status: "active",
+        },
+      });
+      const cases = [
+        { rows: [yardScopeRow(a.yardIds[0])], permissions: ["impound:read", "reports:export"], expected: ids.y1 },
+        { rows: [branchScopeRow(a.branchIds[0])], permissions: ["impound:read", "reports:export"], expected: ids.y1 },
+        { rows: [authorityScopeRow(a.profileId)], permissions: ["impound:read", "reports:export"], expected: ids.y1 },
+      ];
+      for (const item of cases) {
+        const stats = await dashboard.getStatistics(
+          item.rows[0].scope_type === "YARD"
+            ? statsInputFor(a, { allowedYardIds: [item.rows[0].yard_id!] })
+            : item.rows[0].scope_type === "BRANCH"
+              ? statsInputFor(a, { allowedBranchIds: [item.rows[0].branch_id!] })
+              : statsInputFor(a, { allowedProfileIds: [item.rows[0].jurisdiction_profile_id!] }),
+        );
+        const service = await scopedPatiosDashboard(dashboard, item.rows);
+        for (const format of ["csv", "xlsx"] as const) {
+          const file = await service.exportStatistics(actorFor(a, item.permissions), {
+            period: { startDate: "2026-11-01", endDate: "2026-11-30" },
+            format,
+          });
+          assert.equal(file.rowCount, stats.analyticalList.length);
+          assert.equal(file.rowCount, item.expected.length);
+          if (format === "csv") {
+            const text = file.body.toString("utf8");
+            for (const id of item.expected) assert.ok(!text.includes(id), "CSV não vaza UUID interno");
+          } else {
+            assert.equal(file.body.subarray(0, 2).toString("ascii"), "PK");
+          }
+        }
+      }
+      await client.auditLog.deleteMany({ where: { tenant_id: a.tenantId } });
+      await client.user.deleteMany({ where: { id: "00000000-0000-4000-8000-000000000001" } });
+    } finally {
+      await teardown(client, a.tenantId);
+    }
+  });
+
+
+  test("T-V848-05 · volta848_business_day_window_is_consistent", async () => {
+    const { client, dashboard } = await bootstrap(connectionString);
+    const a = await seedTenant(client, `vj-window-${uniq()}`);
+    try {
+      const { resolveStatisticsWindow } = await import("../src/modules/patios-dashboard/patios-dashboard.service.js");
+      const window = resolveStatisticsWindow({ startDate: "2026-11-30", endDate: "2026-12-31" });
+      const beforeDate = new Date("2027-01-01T03:00:00.000Z");
+      const p1 = await seedProcess(client, a, {
+        plate: "VJ1",
+        status: "ACTIVE_CUSTODY",
+        enteredAt: new Date("2026-12-01T01:30:00.000Z"),
+        yardId: a.yardIds[0],
+        branchId: a.branchIds[0],
+      });
+      const p2 = await seedProcess(client, a, {
+        plate: "VJ2",
+        status: "ACTIVE_CUSTODY",
+        enteredAt: new Date("2027-01-01T01:00:00.000Z"),
+        yardId: a.yardIds[0],
+        branchId: a.branchIds[0],
+      });
+      await seedProcess(client, a, {
+        plate: "VJ3",
+        status: "ACTIVE_CUSTODY",
+        enteredAt: beforeDate,
+        yardId: a.yardIds[0],
+        branchId: a.branchIds[0],
+      });
+
+      const stats = await dashboard.getStatistics(
+        statsInputFor(a, {
+          start: window.start,
+          endExclusive: window.endExclusive,
+          cutoff: window.endExclusive,
+          startDate: "2026-11-30",
+          endDate: "2026-12-31",
+          analyticsNow: new Date("2027-01-15T12:00:00.000Z"),
+        }),
+      );
+      assert.equal(indicatorOf(stats, "apprehended").count, 2);
+      assert.equal(stats.analyticalList.length, 2);
+      assert.deepEqual(new Set(stats.analyticalList.map((row) => row.processId)), new Set([p1, p2]));
+      assert.deepEqual(new Set(stats.analyticalList.map((row) => row.entryDate)), new Set(["2026-11-30", "2026-12-31"]));
+      assert.equal(stats.monthlySeries.find((point) => point.month === "2026-11")?.entries, 1);
+      assert.equal(stats.monthlySeries.find((point) => point.month === "2026-12")?.entries, 1);
+      assert.equal(stats.legacyCards?.totalEntries12m, 3);
+    } finally {
+      await teardown(client, a.tenantId);
+    }
+  });
+
+  test("T-V848-07 · volta848_cohort_lower_bound_is_enforced", async () => {
+    const { client, dashboard } = await bootstrap(connectionString);
+    const a = await seedTenant(client, `vk-lower-${uniq()}`);
+    try {
+      const { resolveStatisticsWindow } = await import("../src/modules/patios-dashboard/patios-dashboard.service.js");
+      const window = resolveStatisticsWindow({ startDate: "2026-11-10", endDate: "2026-11-30" });
+      await seedProcess(client, a, {
+        plate: "VK1",
+        status: "ACTIVE_CUSTODY",
+        enteredAt: new Date("2026-11-10T02:59:59.000Z"),
+        yardId: a.yardIds[0],
+        branchId: a.branchIds[0],
+      });
+      const inside = await seedProcess(client, a, {
+        plate: "VK2",
+        status: "ACTIVE_CUSTODY",
+        enteredAt: new Date("2026-11-10T03:00:00.000Z"),
+        yardId: a.yardIds[0],
+        branchId: a.branchIds[0],
+      });
+
+      const stats = await dashboard.getStatistics(
+        statsInputFor(a, {
+          start: window.start,
+          endExclusive: window.endExclusive,
+          cutoff: window.endExclusive,
+          startDate: "2026-11-10",
+          endDate: "2026-11-30",
+          analyticsNow: new Date("2026-12-15T12:00:00.000Z"),
+        }),
+      );
+      assert.equal(indicatorOf(stats, "apprehended").count, 1);
+      assert.deepEqual(new Set(stats.analyticalList.map((row) => row.processId)), new Set([inside]));
+      assert.equal(groupCount(stats, "situation:active_custody"), 1);
+    } finally {
+      await teardown(client, a.tenantId);
+    }
+  });
+
+  test("T-V848-09 · volta848_retired_requires_physical_exit_and_deduplicates", async () => {
+    const { client, dashboard } = await bootstrap(connectionString);
+    const a = await seedTenant(client, `vl-retired-${uniq()}`);
+    try {
+      const released = await seedProcess(client, a, {
+        plate: "VL1",
+        status: "RELEASED",
+        enteredAt: new Date("2026-11-10T12:00:00.000Z"),
+        yardId: a.yardIds[0],
+        branchId: a.branchIds[0],
+      });
+      await seedRelease(client, a, released, new Date("2026-11-20T12:00:00.000Z"));
+
+      const exited = await seedProcess(client, a, {
+        plate: "VL2",
+        status: "TRANSFERRED_OUT",
+        enteredAt: new Date("2026-11-11T12:00:00.000Z"),
+        yardId: a.yardIds[0],
+        branchId: a.branchIds[0],
+        frozenAt: new Date("2026-11-21T12:00:00.000Z"),
+      });
+      await seedProcessExit(client, a, exited, new Date("2026-11-21T12:00:00.000Z"));
+
+      const both = await seedProcess(client, a, {
+        plate: "VL3",
+        status: "TRANSFERRED_OUT",
+        enteredAt: new Date("2026-11-12T12:00:00.000Z"),
+        yardId: a.yardIds[0],
+        branchId: a.branchIds[0],
+        frozenAt: new Date("2026-11-22T12:00:00.000Z"),
+      });
+      await seedRelease(client, a, both, new Date("2026-11-22T12:00:00.000Z"));
+      await seedProcessExit(client, a, both, new Date("2026-11-23T12:00:00.000Z"));
+
+      await seedProcess(client, a, {
+        plate: "VL4",
+        status: "CLOSED",
+        enteredAt: new Date("2026-11-13T12:00:00.000Z"),
+        yardId: a.yardIds[0],
+        branchId: a.branchIds[0],
+      });
+
+      const stats = await dashboard.getStatistics(
+        statsInputFor(a, { startDate: "2026-11-01", endDate: "2026-11-30" }),
+      );
+      assert.equal(stats.legacyCards?.retired, 3);
+      assert.equal(indicatorOf(stats, "released").count, 3);
+      const closedRow = stats.analyticalList.find((row) => row.plate === "VL4");
+      assert.equal(closedRow?.exitDate, null, "CLOSED sem saída física não tem data de saída");
+    } finally {
+      await teardown(client, a.tenantId);
+    }
+  });
+
+
+  test("T-V848-13 · volta848_rls_without_context_fails_closed", async () => {
+    const { client } = await bootstrap(connectionString);
+    const [{ RlsPatiosDashboardRepository, PrismaPatiosDashboardRepository }, { createEphemeralRole }] = await Promise.all([
+      import("../src/modules/patios-dashboard/patios-dashboard-prisma.repository.js"),
+      import("./helpers/auth-identity-fixture.js"),
+    ]);
+    const role = await createEphemeralRole(client, connectionString);
+    const a = await seedTenant(client, `vrls-a-${uniq()}`);
+    const b = await seedTenant(client, `vrls-b-${uniq()}`);
+    try {
+      await seedProcess(client, a, { plate: "RA1", status: "ACTIVE_CUSTODY", enteredAt: new Date("2026-11-05T12:00:00.000Z"), yardId: a.yardIds[0], branchId: a.branchIds[0] });
+      await seedProcess(client, b, { plate: "RB1", status: "ACTIVE_CUSTODY", enteredAt: new Date("2026-11-05T12:00:00.000Z"), yardId: b.yardIds[0], branchId: b.branchIds[0] });
+
+      const raw = await new PrismaPatiosDashboardRepository(role.client).getStatistics(statsInputFor(a));
+      assert.equal(raw.indicators.find((indicator) => indicator.key === "apprehended")?.count, 0, "sem contexto RLS lê zero");
+
+      const roleDashboard = new RlsPatiosDashboardRepository(role.client);
+      const aStats = await roleDashboard.getStatistics(statsInputFor(a));
+      assert.equal(aStats.indicators.find((indicator) => indicator.key === "apprehended")?.count, 1, "com contexto A lê apenas A");
+      assert.deepEqual(new Set(aStats.analyticalList.map((row) => row.plate)), new Set(["RA1"]));
+
+      const bWithYardA = await roleDashboard.getStatistics(statsInputFor(b, { allowedYardIds: [a.yardIds[0]] }));
+      assert.equal(bWithYardA.indicators.find((indicator) => indicator.key === "apprehended")?.count, 0, "tenant B/pátio A continua zero");
+    } finally {
+      await role.drop();
+      await teardown(client, a.tenantId);
+      await teardown(client, b.tenantId);
+    }
+  });
+
+
+
+
 }

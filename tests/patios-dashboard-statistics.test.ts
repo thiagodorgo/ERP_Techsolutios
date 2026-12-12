@@ -23,13 +23,15 @@ import { CoreSaasRegistry } from "../src/modules/core-saas/services/core-saas.se
 import { MemoryCoreSaasAdapter } from "../src/modules/core-saas/services/memory-core-saas.adapter.js";
 import { InMemoryCoreSaasStore } from "../src/modules/core-saas/store/core-saas.store.js";
 import { getMemoryImpoundRepositoryForTests } from "../src/modules/impound/impound.service.js";
-import type { LegalRestrictionType } from "../src/modules/impound/impound.types.js";
+import type { ImpoundProcess, LegalRestrictionType } from "../src/modules/impound/impound.types.js";
 import { parsePatiosStatisticsQuery } from "../src/modules/patios-dashboard/patios-dashboard.controller.js";
 import { buildPatiosStatisticsExport } from "../src/modules/patios-dashboard/patios-dashboard.export.js";
 import {
   createMemoryPatiosDashboardService,
   getMemoryPatiosDashboardRepositoryForTests,
+  PatiosDashboardService,
 } from "../src/modules/patios-dashboard/patios-dashboard.service.js";
+import { getMemoryYardRepositoryForTests } from "../src/modules/yard/yard.service.js";
 import {
   PatiosDashboardError,
   type PatiosDashboardActorContext,
@@ -662,4 +664,66 @@ test("T-30 · corte min(endExclusive, now) com relógio injetado: vigência que 
   const row = statistics.analyticalList[0]!;
   assert.equal(row.renajudFlag, false);
   assert.equal(row.theftFlag, true);
+});
+
+test("T-V848-04 · volta848_route_yard_id_narrows_or_returns_uniform_404", async () => {
+  const tenantId = randomUUID();
+  const yardRepository = getMemoryYardRepositoryForTests();
+  const yard1 = await yardRepository.createYard({ tenantId, name: "Pátio 1", address: "Rua A, 1", timezone: "America/Sao_Paulo" });
+  const yard2 = await yardRepository.createYard({ tenantId, name: "Pátio 2", address: "Rua B, 2", timezone: "America/Sao_Paulo" });
+  const seededAt = new Date();
+  const seedScopedProcess = (yardId: string, enteredAt: Date): void => {
+    const process: ImpoundProcess = {
+      id: randomUUID(),
+      tenantId,
+      vehicleUnidentified: false,
+      profileId: randomUUID(),
+      status: "ACTIVE_CUSTODY",
+      originAuthority: "Autoridade de teste",
+      custodySeqHead: 0,
+      createdAt: seededAt,
+      updatedAt: seededAt,
+      yardId,
+      enteredAt,
+    };
+    getMemoryImpoundRepositoryForTests().seedProcessForTests(process);
+  };
+  seedScopedProcess(yard1.id, new Date("2026-11-05T12:00:00.000Z"));
+  seedScopedProcess(yard2.id, new Date("2026-11-06T12:00:00.000Z"));
+
+  const parseNow = new Date("2026-12-01T00:00:00.000Z");
+  const yardError = (reason: string) => (error: unknown) =>
+    error instanceof PatiosDashboardError && error.statusCode === 400 && error.reason === reason;
+  assert.throws(() => parsePatiosStatisticsQuery({ yardId: yard1.id }, parseNow), yardError("period_required"));
+  assert.throws(() => parsePatiosStatisticsQuery({ yardId: yard1.id, startDate: "2026-11-01" }, parseNow), yardError("period_incomplete"));
+  assert.throws(
+    () => parsePatiosStatisticsQuery({ startDate: "2026-11-01", endDate: "2026-11-30", yardId: "nao-e-uuid" }, parseNow),
+    yardError("invalid_yard_id"),
+  );
+
+  await withMemoryRoute(async (base) => {
+    const headers = routeHeaders(tenantId, "impound:read,impound:read_dashboard");
+    const noDates = await fetch(`${base}${ROUTE}?yardId=${yard1.id}`, { headers });
+    assert.equal(noDates.status, 400);
+    assert.equal(((await noDates.json()) as { error: { reason: string } }).error.reason, "period_required");
+    const oneDate = await fetch(`${base}${ROUTE}?yardId=${yard1.id}&startDate=2026-11-01`, { headers });
+    assert.equal(oneDate.status, 400);
+    assert.equal(((await oneDate.json()) as { error: { reason: string } }).error.reason, "period_incomplete");
+    const badUuid = await fetch(`${base}${ROUTE}?startDate=2026-11-01&endDate=2026-11-30&yardId=nao-e-uuid`, { headers });
+    assert.equal(badUuid.status, 400);
+    assert.equal(((await badUuid.json()) as { error: { reason: string } }).error.reason, "invalid_yard_id");
+  });
+
+  const yardScopedService = new PatiosDashboardService(
+    getMemoryPatiosDashboardRepositoryForTests(),
+    { async listByUserForTenant() { return [{ scope_type: "YARD", yard_id: yard1.id }]; } },
+    yardRepository,
+  );
+  const actor = actorFor(tenantId, ["impound:read", "impound:read_dashboard"]);
+  const narrowed = await yardScopedService.getSummary(actor, { period: NOV, type: "situation", yardId: yard1.id });
+  assert.equal(narrowed.statistics!.indicators.find((indicator) => indicator.key === "apprehended")?.count, 1, "ator YARD vê só o pátio autorizado");
+  const notAuthorized = () => yardScopedService.getSummary(actor, { period: NOV, type: "situation", yardId: yard2.id });
+  await assert.rejects(notAuthorized, (error: unknown) => error instanceof PatiosDashboardError && error.statusCode === 404 && error.code === "PATIOS_DASHBOARD_YARD_NOT_FOUND");
+  const nonexistent = () => yardScopedService.getSummary(actor, { period: NOV, type: "situation", yardId: randomUUID() });
+  await assert.rejects(nonexistent, (error: unknown) => error instanceof PatiosDashboardError && error.statusCode === 404 && error.code === "PATIOS_DASHBOARD_YARD_NOT_FOUND");
 });

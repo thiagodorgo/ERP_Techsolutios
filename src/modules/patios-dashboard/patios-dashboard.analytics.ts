@@ -4,6 +4,7 @@ import type {
   PatiosDashboardAnalyticsGroup,
   PatiosDashboardEntriesMonth,
 } from "./patios-dashboard.types.js";
+import { deriveCompetencia } from "../../config/business-time.js";
 // versionado na ref do ERP (git ls-tree origin/main) — a transcrição abaixo usa o dump legado local e o §1 do
 // plano. O sintético "S" do velho já é coberto pelos 5 indicadores do B-LEG-M13-06 (`indicators`); aqui entra o
 // contrato de GRUPOS por situação, que o clique de cada grupo precisa abrir na lista paginada com a MESMA
@@ -91,9 +92,33 @@ export const RETIRED_STATUSES: readonly ImpoundStatus[] = [
   "AUCTION_CLOSED",
 ] as const;
 
-/** Percentual do grupo sobre o total da população: 2 casas, soma 100% após arredondamento documentado; base zero = "0.00". */
-export function formatAnalyticsGroupPercent(count: number, total: number): string {
-  const basisPoints = total === 0 ? 0 : Math.round((count * 10000) / total);
+/**
+ * Frações por grupo em basis points (1/100 de ponto percentual). A soma fecha exatamente em 10.000 para total > 0:
+ * os grupos são arredondados na ordem e o último grupo com contagem positiva absorve o saldo. Grupo zero permanece 0;
+ * total zero produz todos 0. `buildSituationGroups` usa SOMENTE esta alocação (R2-05).
+ */
+export function allocateAnalyticsGroupBasisPoints(counts: readonly number[], total: number): readonly number[] {
+  const result = counts.map(() => 0);
+  if (total <= 0) return result;
+  let lastPositiveIndex = -1;
+  for (let index = 0; index < counts.length; index += 1) {
+    if (counts[index] > 0) lastPositiveIndex = index;
+  }
+  let assignedBasisPoints = 0;
+  for (let index = 0; index < counts.length; index += 1) {
+    if (counts[index] <= 0) continue;
+    if (index === lastPositiveIndex) {
+      const residualBasisPoints = 10_000 - assignedBasisPoints;
+      result[index] = residualBasisPoints;
+      continue;
+    }
+    result[index] = Math.round((counts[index] * 10000) / total);
+    assignedBasisPoints += result[index];
+  }
+  return result;
+}
+
+function formatBasisPoints(basisPoints: number): string {
   const whole = Math.trunc(basisPoints / 100);
   const cents = String(Math.abs(basisPoints % 100)).padStart(2, "0");
   return `${whole}.${cents}`;
@@ -105,11 +130,21 @@ export function buildAnalyticsGroupDescriptor(groupKey: string): AnalyticsFilter
 }
 
 export function buildTwelveMonthKeys(now: Date): readonly string[] {
+  const current = deriveCompetencia(now);
   const keys: string[] = [];
-  const cursor = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 11, 1));
+  let year = Number(current.slice(0, 4));
+  let month = Number(current.slice(5, 7)) - 11;
+  while (month < 1) {
+    month += 12;
+    year -= 1;
+  }
   for (let index = 0; index < 12; index += 1) {
-    keys.push(cursor.toISOString().slice(0, 7));
-    cursor.setUTCMonth(cursor.getUTCMonth() + 1);
+    keys.push(`${year}-${String(month).padStart(2, "0")}`);
+    month += 1;
+    if (month > 12) {
+      month = 1;
+      year += 1;
+    }
   }
   return keys;
 }
@@ -118,13 +153,14 @@ export function buildSituationGroups(
   countsByStatus: ReadonlyMap<ImpoundStatus, number>,
   total: number,
 ): readonly PatiosDashboardAnalyticsGroup[] {
-  return SITUATION_GROUP_DEFINITIONS.map((definition) => {
-    const count = countsByStatus.get(definition.status) ?? 0;
+  const counts = SITUATION_GROUP_DEFINITIONS.map((definition) => countsByStatus.get(definition.status) ?? 0);
+  const basisPoints = allocateAnalyticsGroupBasisPoints(counts, total);
+  return SITUATION_GROUP_DEFINITIONS.map((definition, index) => {
     return {
       key: definition.key,
       label: definition.label,
-      count,
-      percent: formatAnalyticsGroupPercent(count, total),
+      count: counts[index],
+      percent: formatBasisPoints(basisPoints[index]),
       total,
       filter: buildAnalyticsGroupDescriptor(definition.key),
     };
@@ -135,7 +171,10 @@ export function buildTwelveMonthEntries(
   countsByMonth: ReadonlyMap<string, number>,
   now: Date,
 ): readonly PatiosDashboardEntriesMonth[] {
-  return buildTwelveMonthKeys(now).map((month) => ({ month, entries: countsByMonth.get(month) ?? 0 }));
+  return buildTwelveMonthKeys(now).map((month) => {
+    const entriesForMonth = countsByMonth.get(month) ?? 0;
+    return { month, entries: entriesForMonth };
+  });
 }
 
 export function sumTwelveMonthEntries(countsByMonth: ReadonlyMap<string, number>, now: Date): number {

@@ -28,10 +28,11 @@ export class PatiosDashboardController {
         period: query.period,
         indicator: query.indicator,
         format: query.format,
+        yardId: query.yardId,
       });
       return { status: 200, file };
     }
-    const summary = await service.getSummary(actor, { period: query.period, indicator: query.indicator, type: query.type });
+    const summary = await service.getSummary(actor, { period: query.period, indicator: query.indicator, type: query.type, yardId: query.yardId });
 
     return {
       data: toPatiosDashboardSummaryEnvelope(summary),
@@ -49,9 +50,11 @@ export type PatiosStatisticsQuery = {
   readonly indicator?: StatisticIndicatorKey;
   readonly type?: "situation";
   readonly format?: ReportExportFormat;
+  readonly yardId?: string;
 };
 
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
+const UUID_ONLY = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const EXPORT_FORMATS: readonly ReportExportFormat[] = ["csv", "xlsx"];
 
 /** Janela máxima do relatório 047 (período + tipo). */
@@ -65,6 +68,7 @@ const MAX_ANALYTICS_WINDOW_DAYS = 366;
 export function parsePatiosStatisticsQuery(query: Record<string, unknown>, now: Date = new Date()): PatiosStatisticsQuery {
   const startDate = readText(query.startDate);
   const endDate = readText(query.endDate);
+  const yardId = readText(query.yardId);
   const indicator = readText(query.indicator);
   const analyticsType = readText(query.type);
   const format = readText(query.format);
@@ -88,6 +92,11 @@ export function parsePatiosStatisticsQuery(query: Record<string, unknown>, now: 
     }
     period = { startDate, endDate };
   }
+
+  if (period === undefined && yardId !== undefined) {
+    throw invalidPeriod("period_required", "yardId requires startDate and endDate.");
+  }
+  const requestedYardId = parseOptionalUuid(yardId, "yardId");
 
   let parsedType: "situation" | undefined;
   if (analyticsType !== undefined) {
@@ -121,7 +130,13 @@ export function parsePatiosStatisticsQuery(query: Record<string, unknown>, now: 
     parsedFormat = format as ReportExportFormat;
   }
 
-  return { period, indicator: parsedIndicator, format: parsedFormat, ...(parsedType === undefined ? {} : { type: parsedType }) };
+  return {
+    period,
+    indicator: parsedIndicator,
+    format: parsedFormat,
+    ...(requestedYardId === undefined ? {} : { yardId: requestedYardId }),
+    ...(parsedType === undefined ? {} : { type: parsedType }),
+  };
 }
 
 /** Envelope público: o resumo de sempre + `statistics` (allowlist §2.8) somente quando o período foi pedido. */
@@ -197,6 +212,14 @@ export function toPatiosStatisticsDto(statistics: PatiosStatistics) {
 
 function readText(value: unknown): string | undefined {
   return typeof value === "string" && value !== "" ? value : undefined;
+}
+
+function parseOptionalUuid(value: string | undefined, field: string): string | undefined {
+  if (value === undefined) return undefined;
+  if (!UUID_ONLY.test(value)) {
+    throw invalidPeriod("invalid_yard_id", `Invalid UUID for ${field}.`);
+  }
+  return value;
 }
 
 function parseDateOnly(value: string): Date | undefined {

@@ -1,4 +1,4 @@
-import type { Prisma, PrismaClient, ProcessLegalRestriction as DbLegalRestriction, ProcessOperationalProfile as DbOperationalProfile } from "@prisma/client";
+import { Prisma, type PrismaClient, type ProcessLegalRestriction as DbLegalRestriction, type ProcessOperationalProfile as DbOperationalProfile } from "@prisma/client";
 
 import { endOfBusinessDay } from "../../config/business-time.js";
 import { setTenantRlsContext, withTenantRls } from "../../database/rls.js";
@@ -1950,6 +1950,53 @@ export async function createPrismaImpoundRepository(): Promise<RlsPrismaImpoundR
   return new RlsPrismaImpoundRepository(prisma);
 }
 
+export type ImpoundAccessScopeFilter = Pick<
+  ListImpoundProcessInput,
+  "allowedYardIds" | "allowedBranchIds" | "allowedProfileIds"
+>;
+
+function hasImpoundAccessDimension(scope: ImpoundAccessScopeFilter): boolean {
+  const dimensionValues = [scope.allowedYardIds, scope.allowedBranchIds, scope.allowedProfileIds];
+  const hasAccessDimension = dimensionValues.some((value) => value !== undefined);
+  return hasAccessDimension;
+}
+
+export function buildImpoundAccessScopeWhere(
+  scope: ImpoundAccessScopeFilter,
+): Prisma.ImpoundProcessWhereInput | undefined {
+  if (!hasImpoundAccessDimension(scope)) return undefined;
+  const yardIds = [...(scope.allowedYardIds ?? [])];
+  const branchIds = [...(scope.allowedBranchIds ?? [])];
+  const profileIds = [...(scope.allowedProfileIds ?? [])];
+  const dimensionFilters: Prisma.ImpoundProcessWhereInput[] = [];
+  if (yardIds.length > 0) dimensionFilters.push({ yard_id: { in: yardIds } });
+  if (branchIds.length > 0) dimensionFilters.push({ yard: { branch_id: { in: branchIds } } });
+  if (profileIds.length > 0) dimensionFilters.push({ profile_id: { in: profileIds } });
+  if (dimensionFilters.length === 0) return { OR: [] };
+  return { OR: dimensionFilters };
+}
+
+export function buildImpoundAccessScopeSql(scope: ImpoundAccessScopeFilter): Prisma.Sql {
+  if (!hasImpoundAccessDimension(scope)) return Prisma.empty;
+  const yardIds = [...(scope.allowedYardIds ?? [])];
+  const branchIds = [...(scope.allowedBranchIds ?? [])];
+  const profileIds = [...(scope.allowedProfileIds ?? [])];
+  const dimensionSql: Prisma.Sql[] = [];
+  if (yardIds.length > 0) {
+    dimensionSql.push(Prisma.sql`ip.yard_id IN (${Prisma.join(yardIds.map((id) => Prisma.sql`${id}::uuid`))})`);
+  }
+  if (branchIds.length > 0) {
+    dimensionSql.push(
+      Prisma.sql`EXISTS (SELECT 1 FROM yards y WHERE y.id = ip.yard_id AND y.tenant_id = ip.tenant_id AND y.branch_id IN (${Prisma.join(branchIds.map((id) => Prisma.sql`${id}::uuid`))}))`,
+    );
+  }
+  if (profileIds.length > 0) {
+    dimensionSql.push(Prisma.sql`ip.profile_id IN (${Prisma.join(profileIds.map((id) => Prisma.sql`${id}::uuid`))})`);
+  }
+  if (dimensionSql.length === 0) return Prisma.sql`AND FALSE`;
+  return Prisma.sql`AND (${Prisma.join(dimensionSql, " OR ")})`;
+}
+
 function buildWhere(input: ListImpoundProcessInput): Prisma.ImpoundProcessWhereInput {
   const search = input.search?.trim();
   const normalizedPlate = search ? normalizePlateKey(search) : undefined;
@@ -1990,21 +2037,11 @@ function buildWhere(input: ListImpoundProcessInput): Prisma.ImpoundProcessWhereI
 
   return {
     tenant_id: input.tenantId,
-    ...(input.allowedYardIds !== undefined && input.allowedProfileIds !== undefined
-      ? {
-          AND: [
-            {
-              OR: [
-                { yard_id: { in: [...input.allowedYardIds] } },
-                { profile_id: { in: [...input.allowedProfileIds] } },
-                ...(input.allowedBranchIds !== undefined
-                  ? [{ yard: { branch_id: { in: [...input.allowedBranchIds] } } }]
-                  : []),
-              ],
-            },
-          ],
-        }
-      : {}),
+    ...(buildImpoundAccessScopeWhere({
+      allowedYardIds: input.allowedYardIds,
+      allowedBranchIds: input.allowedBranchIds,
+      allowedProfileIds: input.allowedProfileIds,
+    }) ?? {}),
     ...(input.statuses !== undefined ? { status: { in: [...input.statuses] } } : {}),
     ...(input.yardId !== undefined ? { yard_id: input.yardId } : {}),
     ...(input.profileId !== undefined ? { profile_id: input.profileId } : {}),

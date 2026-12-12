@@ -1,6 +1,7 @@
 import type { Permission, Role } from "../core-saas/permissions/catalog.js";
 import type { NotificationKind } from "../impound/impound.notifications.types.js";
 import { IMPOUND_STATUSES, type ImpoundStatus } from "../impound/impound.types.js";
+import { deriveBusinessDate, deriveCompetencia } from "../../config/business-time.js";
 
 // Ω5P PR-20 — painel gerencial (dashboard consolidado) dos Pátios de Recolhimento. SÓ leitura/agregação sobre as
 // fontes de verdade já existentes (OccupancyService/YardSpot para I1, ProcessNotification para I6,
@@ -208,6 +209,10 @@ export type PatiosStatisticsInput = PatiosDashboardPeriodInput & {
   readonly allowedYardIds?: readonly string[];
   /** Escopo do ator: setores/filiais autorizados (ausente = organização inteira). */
   readonly allowedBranchIds?: readonly string[];
+  /** Escopo do ator: autoridades/perfis autorizados (ausente = organização inteira). */
+  readonly allowedProfileIds?: readonly string[];
+  /** Pátio solicitado na query (`yardId`): estreitamento ADICIONAL depois do recorte do ator. */
+  readonly requestedYardId?: string;
 };
 
 /** B-LEG-M01-11 (11a) — descritor do filtro de grupo que a LISTA paginada consome para abrir a MESMA população. */
@@ -267,24 +272,31 @@ export function formatIndicatorPercent(numerator: number, denominator: number): 
   return `${whole}.${cents}`;
 }
 
-/** "YYYY-MM-DD" (UTC) de um instante; `null` passa adiante. */
+/** "YYYY-MM-DD" (fuso de negócio) de um instante; `null` passa adiante. */
 export function toStatisticDate(value: Date | null | undefined): string | null {
-  return value ? value.toISOString().slice(0, 10) : null;
+  return value ? deriveBusinessDate(value) : null;
 }
 
-/** "YYYY-MM" (UTC) de um instante — chave da série mensal do gráfico. */
+/** "YYYY-MM" (fuso de negócio) de um instante — chave da série mensal do gráfico. */
 export function monthKeyOf(value: Date): string {
-  return value.toISOString().slice(0, 7);
+  return deriveCompetencia(value);
 }
 
 /** Meses do período, inclusivos, na ordem (a série do gráfico não inventa mês sem dado: o mês existe e vale 0). */
 export function statisticsMonthKeys(startDate: string, endDate: string): string[] {
   const keys: string[] = [];
-  const cursor = new Date(`${startDate.slice(0, 7)}-01T00:00:00.000Z`);
-  const last = new Date(`${endDate.slice(0, 7)}-01T00:00:00.000Z`);
-  while (cursor.getTime() <= last.getTime()) {
-    keys.push(cursor.toISOString().slice(0, 7));
-    cursor.setUTCMonth(cursor.getUTCMonth() + 1);
+  let year = Number(startDate.slice(0, 4));
+  let month = Number(startDate.slice(5, 7));
+  const last = `${endDate.slice(0, 4)}-${endDate.slice(5, 7)}`;
+  for (;;) {
+    const key = `${year}-${String(month).padStart(2, "0")}`;
+    keys.push(key);
+    if (key === last) break;
+    month += 1;
+    if (month > 12) {
+      month = 1;
+      year += 1;
+    }
   }
   return keys;
 }

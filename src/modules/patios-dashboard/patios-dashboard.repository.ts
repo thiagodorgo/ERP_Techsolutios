@@ -1,6 +1,6 @@
 import type { ImpoundRepository } from "../impound/impound.repository.js";
 import type { NotificationRepository } from "../impound/impound.notifications.repository.js";
-import type { ImpoundStatus } from "../impound/impound.types.js";
+import type { ImpoundProcess, ImpoundStatus } from "../impound/impound.types.js";
 import type { AuctionSettlementRepository } from "../auction/auction.settlement.repository.js";
 import type { ChargeRepository } from "../charging/charge.repository.js";
 import { dailyNetCents } from "../charging/charge.repository.js";
@@ -9,6 +9,7 @@ import { dailyNetCents } from "../charging/charge.repository.js";
 import { centsToMoney as centsToCanonicalMoney } from "../charging/charge.validators.js";
 import type { ReleaseRepository } from "../release/release.repository.js";
 import type { YardRepository } from "../yard/yard.repository.js";
+import { canAccessScopedResource, type EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import { computeDeadlineAlerts, type DeadlineAlertSource } from "./patios-dashboard.notifications.js";
 import {
   buildSituationGroups,
@@ -181,13 +182,18 @@ export class InMemoryPatiosDashboardRepository implements PatiosDashboardReposit
       analyticsNow,
       allowedYardIds,
       allowedBranchIds,
+      allowedProfileIds,
+      requestedYardId,
     } = input;
     const { items: allProcesses } = await this.impound.listProcesses({ tenantId, limit: SCAN_LIMIT, offset: 0 });
-    const processes = allProcesses.filter(
-      (process) =>
-        (allowedYardIds === undefined || (process.yardId !== undefined && allowedYardIds.includes(process.yardId))) &&
-        (allowedBranchIds === undefined || (process.branchId !== undefined && allowedBranchIds.includes(process.branchId))),
-    );
+    const effectiveScope = this.buildEffectiveScope(allowedYardIds, allowedBranchIds, allowedProfileIds);
+    const processes: readonly ImpoundProcess[] = (
+      await Promise.all(
+        allProcesses.map(async (process) =>
+          (await this.processIsInScope(tenantId, effectiveScope, process, requestedYardId)) ? process : undefined,
+        ),
+      )
+    ).filter((process): process is ImpoundProcess => process !== undefined);
 
     const cohort = processes
       .filter((process) => process.enteredAt !== undefined && inWindow(process.enteredAt, start, endExclusive))
@@ -307,6 +313,45 @@ export class InMemoryPatiosDashboardRepository implements PatiosDashboardReposit
       monthlySeries: monthlySeries(startDate, endDate, cohort.map((process) => process.enteredAt), [...releasedInPeriod.values()]),
       ...analytics,
     };
+  }
+
+  private buildEffectiveScope(
+    allowedYardIds?: readonly string[],
+    allowedBranchIds?: readonly string[],
+    allowedProfileIds?: readonly string[],
+  ): EffectiveUserAccessScope {
+    if (allowedYardIds === undefined && allowedBranchIds === undefined && allowedProfileIds === undefined) {
+      return {
+        organizationWide: true,
+        branchIds: new Set<string>(),
+        yardIds: new Set<string>(),
+        teamIds: new Set<string>(),
+        authorityIds: new Set<string>(),
+      };
+    }
+    return {
+      organizationWide: false,
+      branchIds: new Set(allowedBranchIds ?? []),
+      yardIds: new Set(allowedYardIds ?? []),
+      teamIds: new Set<string>(),
+      authorityIds: new Set(allowedProfileIds ?? []),
+    };
+  }
+
+  private async processIsInScope(
+    tenantId: string,
+    effectiveScope: EffectiveUserAccessScope,
+    process: ImpoundProcess,
+    requestedYardId?: string,
+  ): Promise<boolean> {
+    if (requestedYardId !== undefined && process.yardId !== requestedYardId) return false;
+    const yard = process.yardId ? await this.yard.findYardById(tenantId, process.yardId) : undefined;
+    const resourceScope = {
+      yardId: process.yardId ?? null,
+      branchId: yard?.branchId ?? null,
+      authorityId: process.profileId,
+    };
+    return canAccessScopedResource(effectiveScope, resourceScope);
   }
 
   private buildSituationAnalytics(

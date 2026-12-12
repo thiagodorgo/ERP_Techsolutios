@@ -18,11 +18,17 @@ import {
   createMemoryImpoundService,
   getMemoryImpoundRepositoryForTests,
 } from "../src/modules/impound/impound.service.js";
-import { IMPOUND_STATUSES, type ImpoundActorContext, type ImpoundProcess } from "../src/modules/impound/impound.types.js";
+import { IMPOUND_STATUSES, type ImpoundActorContext, type ImpoundProcess, type ImpoundStatus } from "../src/modules/impound/impound.types.js";
 import {
   createMemoryPatiosDashboardService,
   getMemoryPatiosDashboardRepositoryForTests,
 } from "../src/modules/patios-dashboard/patios-dashboard.service.js";
+import {
+  allocateAnalyticsGroupBasisPoints,
+  buildSituationGroups,
+  buildTwelveMonthEntries,
+  sumTwelveMonthEntries,
+} from "../src/modules/patios-dashboard/patios-dashboard.analytics.js";
 import type {
   PatiosDashboardActorContext,
   PatiosDashboardAnalyticsGroup,
@@ -170,7 +176,7 @@ test("T-03 · dashboard_four_legacy_cards_and_12_months", async () => {
   const tenantId = randomUUID();
   const now = new Date("2026-12-15T12:00:00.000Z");
   seedProcess(bareProcess(tenantId, { status: "ACTIVE_CUSTODY", enteredAt: new Date("2025-12-31T23:59:00.000Z") }));
-  seedProcess(bareProcess(tenantId, { status: "ACTIVE_CUSTODY", enteredAt: new Date("2026-01-01T00:00:00.000Z") }));
+  seedProcess(bareProcess(tenantId, { status: "ACTIVE_CUSTODY", enteredAt: new Date("2026-01-01T04:00:00.000Z") }));
   seedProcess(bareProcess(tenantId, { status: "RELEASED", enteredAt: new Date("2026-06-15T12:00:00.000Z") }));
   seedProcess(bareProcess(tenantId, { status: "ACTIVE_CUSTODY", enteredAt: new Date("2026-12-10T12:00:00.000Z") }));
   seedProcess(bareProcess(tenantId, { status: "AUCTION_ELIGIBLE", enteredAt: new Date("2026-12-11T12:00:00.000Z") }));
@@ -316,4 +322,70 @@ test("T-07 · dashboard_allowlist_and_empty_state", async () => {
 
     assert.equal(/"tenantId"|"tenant_id"|"token"|"bucket"|"storageKey"|"base64"/.test(raw), false, "resumo sem campos proibidos (§2.8)");
   });
+});
+
+// ── T-V848 (conserto do #848) ───────────────────────────────────────────────────────────────────────────
+test("T-V848-05 · volta848_business_day_window_is_consistent", async () => {
+  const tenantId = randomUUID();
+  const p1 = seedProcess(bareProcess(tenantId, { status: "ACTIVE_CUSTODY", enteredAt: new Date("2026-12-01T01:30:00.000Z") }));
+  const p2 = seedProcess(bareProcess(tenantId, { status: "ACTIVE_CUSTODY", enteredAt: new Date("2027-01-01T01:00:00.000Z") }));
+  seedProcess(bareProcess(tenantId, { status: "ACTIVE_CUSTODY", enteredAt: new Date("2027-01-01T03:00:00.000Z") }));
+
+  const statistics = await analyticsFor(tenantId, { startDate: "2026-11-30", endDate: "2026-12-31" }, new Date("2027-01-15T12:00:00.000Z"));
+  assert.equal(statistics.indicators.find((indicator) => indicator.key === "apprehended")?.count, 2);
+  assert.equal(statistics.analyticalList.length, 2);
+  assert.deepEqual(new Set(statistics.analyticalList.map((row) => row.processId)), new Set([p1.id, p2.id]));
+  assert.deepEqual(new Set(statistics.analyticalList.map((row) => row.entryDate)), new Set(["2026-11-30", "2026-12-31"]));
+  assert.equal(statistics.monthlySeries.find((point) => point.month === "2026-11")?.entries, 1);
+  assert.equal(statistics.monthlySeries.find((point) => point.month === "2026-12")?.entries, 1);
+  assert.equal(statistics.groups!.reduce((sum, group) => sum + group.count, 0), 2, "sum(groups)=apprehended=list.total");
+  assert.equal(statistics.legacyCards?.totalEntries12m, 3, "a janela de 12 meses inclui 01/01 BRT");
+  assert.equal(statistics.twelveMonthEntries!.find((point) => point.month === "2027-01")?.entries, 1);
+});
+
+test("T-V848-06 · volta848_group_percentages_close_exactly", () => {
+  for (const size of [3, 6] as const) {
+    const countsByStatus = new Map(IMPOUND_STATUSES.slice(0, size).map((status) => [status, 1] as const));
+    const groups = buildSituationGroups(countsByStatus, size);
+    const basisPoints = groups.reduce((sum, group) => sum + Math.round(Number(group.percent) * 100), 0);
+    assert.equal(basisPoints, 10_000, `${size} grupos unitários somam exatamente 10.000 basis points`);
+    assert.equal(groups.filter((group) => group.count > 0).length, size);
+    assert.ok(groups.filter((group) => group.count === 0).every((group) => group.percent === "0.00"));
+  }
+  const emptyGroups = buildSituationGroups(new Map<ImpoundStatus, number>(), 0);
+  assert.ok(emptyGroups.every((group) => group.count === 0 && group.percent === "0.00"));
+  assert.deepEqual(allocateAnalyticsGroupBasisPoints([0, 0, 0], 0), [0, 0, 0]);
+});
+
+test("T-V848-07 · volta848_cohort_lower_bound_is_enforced", async () => {
+  const tenantId = randomUUID();
+  seedProcess(bareProcess(tenantId, { status: "ACTIVE_CUSTODY", enteredAt: new Date("2026-11-09T12:00:00.000Z") }));
+  const inside = seedProcess(bareProcess(tenantId, { status: "ACTIVE_CUSTODY", enteredAt: new Date("2026-11-12T12:00:00.000Z") }));
+
+  const statistics = await analyticsFor(tenantId, { startDate: "2026-11-10", endDate: "2026-11-30" }, new Date("2026-12-15T12:00:00.000Z"));
+  assert.equal(statistics.indicators.find((indicator) => indicator.key === "apprehended")?.count, 1);
+  assert.equal(statistics.analyticalList.length, 1);
+  assert.deepEqual(statistics.analyticalList.map((row) => row.processId), [inside.id]);
+  assert.equal(groupOf(statistics, "situation:active_custody").count, 1);
+  assert.equal(statistics.monthlySeries.find((point) => point.month === "2026-11")?.entries, 1);
+});
+
+test("T-V848-08 · volta848_missing_month_bucket_is_zero", () => {
+  const now = new Date("2026-12-15T12:00:00.000Z");
+  const countsByMonth = new Map<string, number>([["2026-11", 1]]);
+  const entries = buildTwelveMonthEntries(countsByMonth, now);
+  assert.equal(entries.find((point) => point.month === "2026-11")?.entries, 1);
+  assert.equal(entries.filter((point) => point.month !== "2026-11").reduce((sum, point) => sum + point.entries, 0), 0);
+  assert.equal(sumTwelveMonthEntries(countsByMonth, now), 1);
+});
+
+test("T-V848-09 · volta848_retired_requires_physical_exit_and_deduplicates", async () => {
+  const tenantId = randomUUID();
+  seedProcess(bareProcess(tenantId, { status: "CLOSED", enteredAt: new Date("2026-11-05T10:00:00.000Z") }));
+  const dual = seedProcess(bareProcess(tenantId, { status: "TRANSFERRED_OUT", enteredAt: new Date("2026-11-06T10:00:00.000Z"), frozenAt: new Date("2026-11-22T10:00:00.000Z") }));
+  await seedReleaseEvent(tenantId, dual.id, new Date("2026-11-23T10:00:00.000Z"));
+
+  const statistics = await analyticsFor(tenantId, NOV, new Date("2026-12-15T12:00:00.000Z"));
+  assert.equal(statistics.legacyCards?.retired, 1, "CLOSED sem saída não conta; saída dupla conta uma vez");
+  assert.equal(statistics.indicators.find((indicator) => indicator.key === "released")?.count, 1);
 });

@@ -25,7 +25,8 @@ SELECT r.id, p.id
      'super_admin', 'platform_admin', 'tenant_admin',
      'legacy_consultation', 'legacy_management_consultation', 'legacy_yard_operator',
      'legacy_release_operator', 'legacy_yard_supervisor', 'legacy_unit_manager',
-     'legacy_unit_authority_manager'
+     'legacy_unit_authority_manager',
+     'manager', 'operator', 'field_technician', 'auditor', 'technician', 'field_dispatcher', 'viewer'
    )
 ON CONFLICT (role_id, permission_id) DO NOTHING;
 
