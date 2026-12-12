@@ -319,7 +319,23 @@ export class PrismaReleaseRepository implements ReleaseRepository {
       where: { id: input.releaseId },
       data: { status: "REVOKED", updated_by: input.actorUserId ?? null },
     });
-    await this.client.impoundProcess.update({ where: { id: input.processId }, data: { status: "ACTIVE_CUSTODY" } });
+    // O período entre a abertura da liberação e a revogação não gera diária.
+    // Registrar o intervalo antes de descongelar mantém a projeção anterior e permite só as diárias futuras.
+    if (locked.frozen_at) {
+      await this.client.impoundDailySuspension.create({
+        data: {
+          tenant_id: input.tenantId,
+          process_id: input.processId,
+          started_at: locked.frozen_at,
+          ended_at: input.occurredAt,
+          reason: "RELEASE_REVOCATION",
+        },
+      });
+    }
+    await this.client.impoundProcess.update({
+      where: { id: input.processId },
+      data: { status: "ACTIVE_CUSTODY", frozen_at: null },
+    });
     await this.appendEventTx(input.tenantId, input.processId, locked, {
       type: "STATUS_CHANGE",
       payload: { from: input.expectedFrom, to: "ACTIVE_CUSTODY", reason: "release_authority_revoked" },

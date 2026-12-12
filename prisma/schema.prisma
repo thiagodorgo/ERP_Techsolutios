@@ -5997,11 +5997,11 @@ model AuctionLot {
   @@map("auction_lots")
 }
 
-// E11.2 — PERÍODO SEM DIÁRIA (leilão/legado congelado). Registro aditivo, sem exclusão: a linha nasce quando a
-// diária para (AUCTION na preparação; LEGACY_FREEZE na conversão do congelamento antigo) e só se fecha quando o
-// processo sai do leilão. Idempotência de "um período aberto por processo" = índice PARCIAL único raw-only na
+// E11.2 — PERÍODO SEM DIÁRIA. Registro aditivo, sem exclusão: AUCTION/LEGACY_FREEZE nasce aberto quando a
+// diária para; RELEASE_REVOCATION nasce fechado, do congelamento da liberação até sua revogação.
+// Idempotência de "um período aberto por processo" = índice PARCIAL único raw-only na
 // migração (Prisma não modela índice parcial). CHECK ended_at >= started_at também na migração. reason
-// AUCTION|LEGACY_FREEZE validado na aplicação (sem enum no banco).
+// AUCTION|LEGACY_FREEZE|RELEASE_REVOCATION validado na aplicação (sem enum no banco).
 model ImpoundDailySuspension {
   id         String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id  String         @db.Uuid

@@ -10,6 +10,8 @@ import { assertApplicationNamePropagated, buildApplicationName, captureSettled, 
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { setTenantRlsContext, withTenantRls } from "../src/database/rls.js";
 import { RlsPrismaReleaseRepository } from "../src/modules/release/release-prisma.repository.js";
+import { RlsPrismaChargeRepository } from "../src/modules/charging/charge-prisma.repository.js";
+import { ChargeService } from "../src/modules/charging/charge.service.js";
 import type { ReleaseService } from "../src/modules/release/release.service.js";
 
 const APP_NAME = buildApplicationName("m0905a-release-reversal");
@@ -155,7 +157,10 @@ if (!connectionString) {
          VALUES ('${ctx.tenantId}'::uuid, '${ctx.releaseId}'::uuid, '${ctx.decisionId}'::uuid, 'REVOKED', '${ctx.revokerId}'::uuid, '   ', 'OF', now())`,
       ];
       for (const sql of rejects) {
-        await assert.rejects(() => admin.$executeRawUnsafe(sql), /check constraint|violates/i);
+        await assert.rejects(() => admin.$executeRawUnsafe(sql), (error: unknown) => {
+          assert.match(String(error), /\b23514\b/, "o CHECK deve recusar a escrita em qualquer idioma do servidor");
+          return true;
+        });
       }
       const [n] = await admin.$queryRaw`SELECT count(*)::int AS n FROM release_authority_reversals WHERE tenant_id = ${ctx.tenantId}::uuid`;
       assert.equal(n.n, 0, "nenhuma linha persistida nos negativos");
@@ -258,6 +263,59 @@ if (!connectionString) {
     }
   });
 
+  test("T-G01 revogação pela rota retoma diárias futuras sem cobrar o intervalo congelado", async () => {
+    const ctx = await seedRelease(admin, { approved: true });
+    const dayMs = 24 * 60 * 60 * 1000;
+    const enteredAt = new Date(Date.now() - 5 * dayMs);
+    const frozenAt = new Date(Date.now() - 3 * dayMs);
+    try {
+      await admin.$executeRaw`
+        UPDATE impound_processes SET entered_at = ${enteredAt}, frozen_at = ${frozenAt}
+        WHERE tenant_id = ${ctx.tenantId}::uuid AND id = ${ctx.processId}::uuid
+      `;
+      const charges = new RlsPrismaChargeRepository(runtime);
+      const statement = new ChargeService(charges, async () => undefined);
+      const actor = { tenantId: ctx.tenantId, userId: ctx.revokerId, roles: [], permissions: [] };
+      const before = await statement.getStatement(actor, ctx.processId);
+      assert.equal(before.asOfSource, "frozen");
+      assert.equal(before.asOf, frozenAt.toISOString());
+
+      const service = await buildService();
+      await withRouter(service, async (baseUrl) => {
+        const result = await post(baseUrl, ctx, "release:revert,impound:transition", { reason: "Reanálise", reference: "OF-APROV" }, ctx.revokerId);
+        assert.equal(result.status, 200, result.text);
+      });
+
+      const [process] = await admin.$queryRaw<Array<{ status: string; frozen_at: Date | null }>>`
+        SELECT status, frozen_at FROM impound_processes
+        WHERE tenant_id = ${ctx.tenantId}::uuid AND id = ${ctx.processId}::uuid
+      `;
+      assert.equal(process.status, "ACTIVE_CUSTODY");
+      assert.equal(process.frozen_at, null, "a custódia reaberta sai do congelamento");
+      assert.ok((await charges.listAccrualCandidates(ctx.tenantId, 100)).includes(ctx.processId), "o sweep volta a selecionar o processo");
+
+      const [suspension] = await admin.$queryRaw<Array<{ started_at: Date; ended_at: Date }>>`
+        SELECT started_at, ended_at FROM impound_daily_suspensions
+        WHERE tenant_id = ${ctx.tenantId}::uuid AND process_id = ${ctx.processId}::uuid
+      `;
+      assert.ok(suspension, "o intervalo congelado permanece fora das diárias");
+      assert.equal(suspension.started_at.toISOString(), frozenAt.toISOString());
+      assert.ok(suspension.ended_at.getTime() >= frozenAt.getTime());
+
+      const after = await statement.getStatement(actor, ctx.processId);
+      assert.equal(after.asOfSource, "now");
+      assert.ok(new Date(after.asOf).getTime() > frozenAt.getTime(), "o demonstrativo avança além do instante antigo");
+      assert.ok(Math.abs(new Date(after.asOf).getTime() - suspension.ended_at.getTime()) < 60_000, "a suspensão termina na revogação");
+      assert.ok(before.cap && after.cap, "o demonstrativo conserva a projeção das diárias");
+      assert.ok(after.cap.nDue <= before.cap.nDue + 1, "o intervalo congelado não vira diárias retroativas");
+      const future = await statement.getStatement(actor, ctx.processId, new Date(suspension.ended_at.getTime() + 2 * dayMs));
+      assert.ok(future.cap, "a projeção futura está disponível");
+      assert.ok(future.cap.nDue > after.cap.nDue, "diárias futuras voltam a acumular");
+    } finally {
+      await teardownTenant(admin, ctx.tenantId);
+    }
+  });
+
   test("T-12 duas chamadas, replay e corrida — uma revogação só e um delta só", async () => {
     const ctx = await seedRelease(admin, { approved: true });
     let releaseHolder: (() => void) | undefined;
@@ -321,13 +379,17 @@ if (!connectionString) {
   test("T-13 injeção de erro pela rota antes do commit deixa tabelas ordenadas byte-exatas", async () => {
     const ctx = await seedRelease(admin, { approved: true, corruptHash: true });
     try {
+      await admin.$executeRaw`
+        UPDATE impound_processes SET frozen_at = ${new Date(Date.now() - 2 * 24 * 60 * 60 * 1000)}
+        WHERE tenant_id = ${ctx.tenantId}::uuid AND id = ${ctx.processId}::uuid
+      `;
       const service = await buildService();
       const before = await orderedSnapshot(admin, ctx);
       await withRouter(service, async (baseUrl) => {
         const res = await post(baseUrl, ctx, "release:revert,impound:transition", { reason: "Reanálise", reference: "OF" }, ctx.revokerId);
         assert.ok([409, 500].includes(res.status), `falha no append da cadeia recusa a revogação (status=${res.status})`);
       });
-      assert.deepEqual(await orderedSnapshot(admin, ctx), before, "nada mudou: reversal, release, evento e decisão");
+      assert.deepEqual(await orderedSnapshot(admin, ctx), before, "erro não altera revogação, custódia, suspensão ou cobrança");
     } finally {
       await teardownTenant(admin, ctx.tenantId);
     }
@@ -503,6 +565,8 @@ async function orderedSnapshot(admin: any, ctx: Seed): Promise<Record<string, un
       (SELECT coalesce(json_agg(t ORDER BY t.id), '[]') FROM (SELECT id, tenant_id, release_id, reverses_decision_id, decision, actor_credential_id, actor_user_id, reason, reference, decided_at, created_at FROM release_authority_reversals WHERE tenant_id = '${ctx.tenantId}'::uuid) t) AS reversals,
       (SELECT coalesce(json_agg(t ORDER BY t.id), '[]') FROM (SELECT id, tenant_id, process_id, kind, status, authority_approved_at, authority_approved_by, authority_credential_id, recipient_name FROM impound_releases WHERE tenant_id = '${ctx.tenantId}'::uuid) t) AS releases,
       (SELECT coalesce(json_agg(t ORDER BY t.id), '[]') FROM (SELECT id, tenant_id, release_id, credential_id, decision, reference, note, decided_at FROM release_authority_decisions WHERE tenant_id = '${ctx.tenantId}'::uuid) t) AS decisions,
+      (SELECT coalesce(json_agg(t ORDER BY t.id), '[]') FROM (SELECT id, tenant_id, status, frozen_at FROM impound_processes WHERE tenant_id = '${ctx.tenantId}'::uuid) t) AS processes,
+      (SELECT coalesce(json_agg(t ORDER BY t.id), '[]') FROM (SELECT id, tenant_id, process_id, started_at, ended_at, reason FROM impound_daily_suspensions WHERE tenant_id = '${ctx.tenantId}'::uuid) t) AS suspensions,
       (SELECT coalesce(json_agg(t ORDER BY t.seq), '[]') FROM (SELECT tenant_id, process_id, seq, type, payload, hash FROM custody_events WHERE tenant_id = '${ctx.tenantId}'::uuid) t) AS events,
       (SELECT coalesce(json_agg(t ORDER BY t.id), '[]') FROM (SELECT id, tenant_id, process_id, kind, quantity, unit_amount, total_amount, settled_at FROM process_charges WHERE tenant_id = '${ctx.tenantId}'::uuid) t) AS charges
   `);
@@ -577,6 +641,7 @@ async function teardownTenant(admin: any, tenantId: string): Promise<void> {
     await tx.$executeRawUnsafe(`DELETE FROM impound_releases WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM authority_removal_requests WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM custody_events WHERE tenant_id = '${tenantId}'::uuid`);
+    await tx.$executeRawUnsafe(`DELETE FROM impound_daily_suspensions WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM impound_processes WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM work_orders WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM service_catalog WHERE tenant_id = '${tenantId}'::uuid`);
