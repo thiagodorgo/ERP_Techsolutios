@@ -446,10 +446,10 @@ export function ProcessosPage() {
     </span>
   ) : null;
 
-  // Indicador "Financiados" do B-LEG-M12-07b: o número é o total do servidor (em pátio, com financiamento), nunca soma
-  // feita na tela; o clique liga e desliga o filtro de financiados, como antes.
+  // Indicador "Financiados" do B-LEG-M12-07b: o número e o foco da lista usam a mesma consulta do servidor.
   const financedSpecs = useMemo(() => ({ financed: { queue: "in_yard" as const, financed: true } }), []);
   const { counts: financedCounts } = useProcessCounts(financedSpecs);
+  const financedFocused = focus?.key === "financed";
   const extraIndicator = (
     <KpiStatCard
       icon={Landmark}
@@ -457,11 +457,12 @@ export function ProcessosPage() {
       iconColor="var(--color-status-info)"
       value={formatCount(financedCounts.financed)}
       label="Financiados"
-      hint={financedOnly ? "clique para tirar o filtro" : "em pátio · clique para filtrar a lista"}
-      pressed={financedOnly}
+      hint={financedFocused ? "clique para tirar o filtro" : "em pátio · clique para filtrar a lista"}
+      pressed={financedFocused}
       onClick={() => {
-        setFinancedOnly((current) => !current);
-        if (financedOnly) setFinancialInstitutionFilter("");
+        setFinancedOnly(false);
+        setFinancialInstitutionFilter("");
+        setFocus((current) => current?.key === "financed" ? null : { key: "financed", label: "Financiados", filters: financedSpecs.financed });
       }}
     />
   );

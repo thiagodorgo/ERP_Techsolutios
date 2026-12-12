@@ -90,12 +90,16 @@ const row = (over: Record<string, unknown>) => ({
 const P1 = row({
   id: "proc-1",
   vehiclePlate: "ABC1D23",
+  financialInstitutionId: "fi-1",
+  financialInstitutionName: "Financeira de teste",
   sealNumber: "LAC-0042",
   restrictionAlerts: [alert("RENAJUD", "Renajud", "Restrição judicial de transferência"), alert("FINANCING", "Financiamento", "Alienação fiduciária em aberto")],
 });
 const P2 = row({ id: "proc-2", vehiclePlate: "XYZ9K87", status: "RECEPTION", statusLabel: "Recepção", restrictionAlerts: [] });
 const P3 = row({ id: "proc-3", vehiclePlate: "JUD4A11", status: "JUDICIAL_HOLD", statusLabel: "Bloqueio judicial", restrictionAlerts: [alert("JUDICIAL_CASE", "Processo judicial", "Ordem de manter o veículo")] });
 const FIXTURE = [P1, P2, P3];
+const RELEASED_FINANCED = row({ id: "proc-liberado", vehiclePlate: "LIB1E23", status: "RELEASED", statusLabel: "Liberado", financialInstitutionId: "fi-2", financialInstitutionName: "Outra financeira" });
+let includeReleasedFinanced = false;
 
 // Totais que o servidor devolve para as consultas de contagem (limit=1). A soma dos 5 tipos (9) é DIFERENTE do total
 // com ANY (7): um processo com dois tipos está em duas barras. Se a tela somar tipos, o número sai errado.
@@ -113,6 +117,7 @@ const calls: Call[] = [];
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
 function countTotal(params: URLSearchParams): number {
+  if (params.get("financed") === "true") return params.get("queue") === "in_yard" ? 1 : 2;
   const restriction = params.get("restriction_type");
   if (restriction === "ANY") return TOTAL_ANY;
   if (restriction) return TYPE_TOTALS[restriction] ?? 0;
@@ -129,8 +134,10 @@ function countTotal(params: URLSearchParams): number {
 function listRows(params: URLSearchParams) {
   const restriction = params.get("restriction_type");
   const status = params.get("status");
-  return FIXTURE.filter((item) => {
+  return (includeReleasedFinanced ? [...FIXTURE, RELEASED_FINANCED] : FIXTURE).filter((item) => {
     const alerts = item.restrictionAlerts as { type: string }[];
+    if (params.get("queue") === "in_yard" && item.status === "RELEASED") return false;
+    if (params.get("financed") === "true" && !item.financialInstitutionId) return false;
     if (restriction === "ANY" && alerts.length === 0) return false;
     if (restriction && restriction !== "ANY" && !alerts.some((a) => a.type === restriction)) return false;
     if (status && item.status !== status) return false;
@@ -404,5 +411,27 @@ test("T-33 os agregados sem servidor mostram \"Sem dado do servidor\" (Processos
     assert.match(text(detail!), /Custódia ativa/, "C: a etapa (situação) é dado real");
   } finally {
     await c.unmount();
+  }
+});
+
+test("T-N1 clique em Financiados mostra só as linhas do número do cartão e limpa o filtro em um clique", async () => {
+  includeReleasedFinanced = true;
+  const { container, unmount } = await mount();
+  try {
+    const indicator = kpi(container, "Financiados");
+    assert.equal(kpiValue(indicator), "1", "o cartão conta só o financiado em pátio");
+    await press(indicator);
+    const lastList = listCalls().at(-1);
+    assert.equal(lastList?.get("queue"), "in_yard", "a lista consulta a mesma fila do cartão");
+    assert.equal(lastList?.get("financed"), "true");
+    assert.deepEqual(elements(container, (el) => el.localName === "tr" && el.hasAttribute("data-row-key")).map((el) => el.getAttribute("data-row-key")), ["proc-1"], "o financiado liberado não entra na lista do cartão");
+    const clear = elements(container, (el) => el.localName === "button" && el.getAttribute("aria-label") === "Limpar o filtro")[0];
+    assert.ok(clear, "filtro removível aparece acima da lista");
+    await press(clear);
+    assert.equal(listCalls().at(-1)?.get("financed"), null, "um clique remove o filtro de financiados");
+    assert.equal(listCalls().at(-1)?.get("queue"), null, "um clique também remove a fila aplicada pelo cartão");
+  } finally {
+    includeReleasedFinanced = false;
+    await unmount();
   }
 });
