@@ -312,6 +312,8 @@ if (!url) {
     await seedRelease(TENANT_A, "b1302000-c000-4000-8000-000000000002", processId(14), RELEASED_2);
     await seedProcess(TENANT_A, processId(15), { plate: "CNT-6", status: "ACTIVE_CUSTODY", enteredAt: ENTERED_OLD, vehicleTypeId: null });
     await seedCharge(TENANT_A, "b1302000-d000-4000-8000-000000000001", processId(15), SETTLED);
+    await seedProcess(TENANT_A, processId(16), { plate: "CNT-7", status: "AUCTIONED", enteredAt: ENTERED_1, vehicleTypeId: VT_A });
+    await seedRelease(TENANT_A, "b1302000-c000-4000-8000-000000000003", processId(16), new Date("2026-12-05T12:00:00.000Z"));
 
     const service = serviceFor(TENANT_A, USER_A);
     const result = await service.queryMovements(actorOrgA, filters({ from: FROM, toExclusive: TO_EXCLUSIVE }), { limit: 50, offset: 0 });
@@ -373,12 +375,12 @@ if (!url) {
       await seedProcess(TENANT_A, processId(100 + index), { plate: `PAG-${index}`, status: "ACTIVE_CUSTODY", enteredAt: ENTERED_1 });
     }
     const service = serviceFor(TENANT_A, USER_A);
-    const seen = new Set<string>();
+    const collected: string[] = [];
     for (const offset of [0, 10, 20]) {
       const page = await service.queryMovements(actorOrgA, filters({ from: FROM, toExclusive: TO_EXCLUSIVE }), { limit: 10, offset });
-      for (const item of page.items) seen.add(item.id);
+      collected.push(...page.items.map((item) => item.id));
     }
-    assert.equal(seen.size, 25);
+    assert.deepEqual(collected, Array.from({ length: 25 }, (_, index) => processId(124 - index)));
   });
 
   test("M13-02 T-D6: date_type=auto no banco real, com os tres ramos (A3)", async () => {

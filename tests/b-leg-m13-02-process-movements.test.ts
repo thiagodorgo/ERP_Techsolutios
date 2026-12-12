@@ -133,12 +133,13 @@ test("M13-02 T-02: paridade de conjunto — mesmos veículos pelos mesmos filtro
   getMemoryProcessReportRepositoryForTests().setProcesses(TENANT_A, [
     seed("0d130300-0000-4000-8000-000000000011", { plate: "P1A2B34", originAuthority: "PRF" }),
     seed("0d130300-0000-4000-8000-000000000012", { plate: "P2A2B34", originAuthority: "PRF-2" }),
+    seed("0d130300-0000-4000-8000-000000000013", { plate: "P3A2B34", originAuthority: "PRF", enteredAt: new Date("2026-11-30T12:00:00.000Z") }),
   ]);
   await withServer(async (base) => {
     const url = `${base}/api/v1/reports/process-movements?from=2026-11-01&to=2026-11-30`;
     const prf = await fetch(`${url}&origin=PRF`, { headers: { "x-tenant-id": TENANT_A, "x-user-id": USER_A, "x-role": "manager", "x-permissions": "reports:read" } });
     const prfPayload = await prf.json() as { data: { items: { plate: string | null }[] } };
-    assert.deepEqual(prfPayload.data.items.map((item) => item.plate), ["P1A2B34"]);
+    assert.deepEqual(new Set(prfPayload.data.items.map((item) => item.plate)), new Set(["P1A2B34", "P3A2B34"]));
     const prf2 = await fetch(`${url}&origin=PRF-2`, { headers: { "x-tenant-id": TENANT_A, "x-user-id": USER_A, "x-role": "manager", "x-permissions": "reports:read" } });
     const prf2Payload = await prf2.json() as { data: { items: { plate: string | null }[] } };
     assert.deepEqual(prf2Payload.data.items.map((item) => item.plate), ["P2A2B34"]);
@@ -158,12 +159,14 @@ test("M13-02 T-04: date_type=auto escolhe entrada, saída ou pagamento por situa
     seed("0d130300-0000-4000-8000-000000000022", { status: "RELEASED", enteredAt: new Date("2026-11-01T12:00:00.000Z"), releasedAtList: [RELEASED] }),
     seed("0d130300-0000-4000-8000-000000000023", { status: "ACTIVE_CUSTODY", enteredAt: new Date("2026-11-01T12:00:00.000Z"), settledAtList: [SETTLED] }),
     seed("0d130300-0000-4000-8000-000000000024", { status: "ACTIVE_CUSTODY", enteredAt: new Date("2026-12-02T12:00:00.000Z") }),
+    seed("0d130300-0000-4000-8000-000000000025", { status: "ACTIVE_CUSTODY", enteredAt: new Date("2026-11-30T12:00:00.000Z") }),
   ]);
   const service = new ProcessReportService(repo);
-  const result = await service.queryMovements(actorA, movementFilters({ from: FROM, toExclusive: TO_EXCLUSIVE }), { limit: 50, offset: 0 });
-  assert.deepEqual(new Set(result.items.map((item) => item.id)), new Set(["0d130300-0000-4000-8000-000000000021", "0d130300-0000-4000-8000-000000000022", "0d130300-0000-4000-8000-000000000023"]));
-  assert.equal(result.pagination.total, 3);
-  assert.equal(result.totalVehicles, 3);
+  const parsed = parseProcessReportFilters({ from: "2026-11-01", to: "2026-11-30", date_type: "auto" });
+  const result = await service.queryMovements(actorA, parsed, { limit: 50, offset: 0 });
+  assert.deepEqual(new Set(result.items.map((item) => item.id)), new Set(["0d130300-0000-4000-8000-000000000021", "0d130300-0000-4000-8000-000000000022", "0d130300-0000-4000-8000-000000000023", "0d130300-0000-4000-8000-000000000025"]));
+  assert.equal(result.pagination.total, 4);
+  assert.equal(result.totalVehicles, 4);
 });
 
 test("M13-02 T-05: date_type explícito entry/exit/payment ignora a regra automática", async () => {
@@ -217,10 +220,12 @@ test("M13-02 T-08: os três ramos do auto são disjuntos (A3)", async () => {
   const repo = new InMemoryProcessReportRepository();
   repo.setProcesses(TENANT_A, [
     seed("0d130300-0000-4000-8000-000000000051", { status: "RELEASED", enteredAt: new Date("2026-11-01T12:00:00.000Z"), releasedAtList: [RELEASED], settledAtList: [SETTLED] }),
+    seed("0d130300-0000-4000-8000-000000000052", { status: "RELEASED", enteredAt: new Date("2026-11-01T12:00:00.000Z"), releasedAtList: [], settledAtList: [] }),
   ]);
   const service = new ProcessReportService(repo);
   const result = await service.queryMovements(actorA, movementFilters({ from: FROM, toExclusive: TO_EXCLUSIVE }), { limit: 50, offset: 0 });
-  assert.equal(result.items.filter((item) => item.id === "0d130300-0000-4000-8000-000000000051").length, 1);
+  assert.deepEqual(new Set(result.items.map((item) => item.id)), new Set(["0d130300-0000-4000-8000-000000000051"]));
+  assert.equal(result.pagination.total, 1);
   assert.equal(result.totalVehicles, 1);
 });
 
@@ -232,6 +237,7 @@ test("M13-02 T-09: cada bloco é o total da lista filtrada por ele (A5, A13)", a
     seed("0d130300-0000-4000-8000-000000000063", { status: "ACTIVE_CUSTODY", enteredAt: new Date("2026-11-03T12:00:00.000Z") }),
     seed("0d130300-0000-4000-8000-000000000064", { status: "RELEASED", enteredAt: new Date("2026-12-01T12:00:00.000Z"), releasedAtList: [RELEASED] }),
     seed("0d130300-0000-4000-8000-000000000065", { status: "AUCTION_CLOSED", enteredAt: new Date("2026-12-01T12:00:00.000Z"), releasedAtList: [new Date("2026-11-15T12:00:00.000Z")] }),
+    seed("0d130300-0000-4000-8000-000000000066", { status: "AUCTIONED", enteredAt: new Date("2026-11-20T12:00:00.000Z"), releasedAtList: [new Date("2026-12-05T12:00:00.000Z")] }),
   ]);
   const service = new ProcessReportService(repo);
   for (const group of ["entered", "exited", "still_in_yard", "auction_exit"] as const) {
@@ -239,7 +245,7 @@ test("M13-02 T-09: cada bloco é o total da lista filtrada por ele (A5, A13)", a
     assert.equal(result.pagination.total, result.groups[group], group);
   }
   const still = await service.queryMovements(actorA, movementFilters({ group: "still_in_yard", from: FROM, toExclusive: TO_EXCLUSIVE }), { limit: 50, offset: 0 });
-  assert.deepEqual(still.groups, { entered: 3, exited: 2, still_in_yard: 3, auction_exit: 1 });
+  assert.deepEqual(still.groups, { entered: 4, exited: 2, still_in_yard: 4, auction_exit: 1 });
 });
 
 test("M13-02 T-10: validação falha fechada com reason nomeado (A17, A18)", () => {
@@ -296,7 +302,7 @@ test("M13-02 T-13: exportação é a mesma consulta da tela e a auditoria é all
   const csv = exported.file.body.toString("utf8").replace(/^\ufeff/, "");
   const lines = csv.trimEnd().split("\r\n");
   assert.equal(lines.length, 4);
-  assert.deepEqual(lines[0]!.split(";"), [...MOVEMENT_HEADERS]);
+  assert.deepEqual(lines[0]!.split(";"), ["Placa", "Marca", "Modelo", "DRV", "Proprietário", "Status", "Pátio", "Entrada", "Saída"]);
   assert.equal(listed.items.length, exported.file.rowCount);
   const rows = await service.queryMovements(actorA, movementFilters({ sortBy: "entered_at", sortDir: "desc" }), { limit: 50, offset: 0 });
   assert.deepEqual(rows.items.map((item) => item.plate), lines.slice(1, -1).map((line) => line.split(";")[0]));
@@ -439,6 +445,7 @@ test("M13-02 T-19: catálogo, contrato de censo e forma da migração (A14)", ()
 
   const sql = readFileSync("prisma/migrations/20261211210000_grant_reports_movement_screens/migration.sql", "utf8").replace(/\r/g, "");
   assert.match(sql, /BEGIN;/);
+  assert.match(sql, /WHERE r\.tenant_id IS NULL/);
   assert.equal((sql.match(/ON CONFLICT \(key\) DO NOTHING;/g) ?? []).length, 2);
   assert.equal((sql.match(/ON CONFLICT \(role_id, permission_id\) DO NOTHING;/g) ?? []).length, 1);
   assert.doesNotMatch(sql, /(?:DROP|TRUNCATE|DELETE\s+FROM)/i);
