@@ -67,6 +67,38 @@ test("B-LEG-M14-03 R1c: download pendente usa o mesmo 404 de ausente ou alheio",
   );
 });
 
+test("B-LEG-M05-05 T-14: rota M05 exige tela e chave financeira, sem consulta ao negar", async () => {
+  process.env.CORE_SAAS_PERSISTENCE = "memory";
+  const { createApp } = await import("../src/app.js");
+  const core = new CoreSaasRegistry(new InMemoryCoreSaasStore());
+  const tenant = core.createTenant({ name: "Organização sintética", modules: [] });
+  const user = core.createUser({ tenantId: tenant.id, name: "Usuário sintético", email: "synthetic@example.invalid", roles: ["tenant_admin"] });
+  const repository = new FakeLegacyArchiveRepository();
+  const service = new LegacyArchiveService(repository, async () => memoryApprovalService());
+  const app = createApp(new MemoryCoreSaasAdapter(core), { resolveLegacyArchiveService: async () => service });
+  const server = app.listen(0);
+  const baseUrl = await baseUrlOf(server);
+  const endpoint = (screen: string, source: string) => `${baseUrl}/api/v1/legacy-archive/records?screen=${screen}&source_table=${source}`;
+  const headers = { "x-tenant-id": tenant.id, "x-user-id": user.id, "x-role": "tenant_admin" };
+  try {
+    for (const source of ["patios", "patio_split", "itens_planilha_setor_split"]) {
+      const response = await fetch(endpoint("yard", source), { headers: { ...headers, "x-permissions": "legacy_archive:read,legacy_archive:read_yard" } });
+      assert.equal(response.status, 403, source);
+    }
+    const noPeople = await fetch(endpoint("people", "pessoas"), { headers: { ...headers, "x-permissions": "legacy_archive:read,legacy_archive:read_financial" } });
+    assert.equal(noPeople.status, 403);
+    const noFinancial = await fetch(endpoint("people", "pessoas"), { headers: { ...headers, "x-permissions": "legacy_archive:read,legacy_archive:read_people" } });
+    assert.equal(noFinancial.status, 403);
+    assert.deepEqual(repository.calls, []);
+    for (const [screen, source] of [["yard", "patios"], ["yard", "patio_split"], ["yard", "itens_planilha_setor_split"], ["people", "pessoas"]] as const) {
+      const response = await fetch(endpoint(screen, source), { headers: { ...headers, "x-permissions": `legacy_archive:read,legacy_archive:read_${screen},legacy_archive:read_financial` } });
+      assert.equal(response.status, 200, `${screen}/${source}`);
+    }
+  } finally {
+    await close(server);
+  }
+});
+
 test("B-LEG-M14-03 R2: HTTP lista/detalhe só retornam projeção pública", async () => {
   process.env.LOG_LEVEL = "silent";
   process.env.CORE_SAAS_PERSISTENCE = "memory";

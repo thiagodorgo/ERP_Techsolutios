@@ -2,6 +2,7 @@ import type { HistoricalRecord, LegacyImportBatch, LegacyRecordMap } from "@pris
 
 import type { PersistLegacyDictionaryEntry } from "./dictionaries/index.js";
 import type { LegacyImportIssueDraft } from "./legacy-import-issues.types.js";
+import type { M05ArchiveInput, M05ArchiveCounters } from "./importers/m05.import.js";
 
 export const LEGACY_IMPORT_SCOPES = [
   "organization",
@@ -208,6 +209,8 @@ export interface LegacyImportRepository {
   projectBranches?(tenantId: string, input: ProjectLegacyBranchesInput): Promise<void>;
   /** B-LEG-M09-01 — fundação de remoção: unidades, reboques, motoristas, credenciais e chamados. */
   projectM09Foundation?(tenantId: string, input: ProjectLegacyM09FoundationInput): Promise<LegacyM09FoundationCounters>;
+  /** Acervo M05 adicional ao manifesto fechado M14; nunca cria regra de pagamento. */
+  projectM05Archive?(tenantId: string, input: M05ArchiveInput): Promise<M05ArchiveCounters>;
   /** B-LEG-M02-15a — projetor de vistorias históricas: planeja e grava ChecklistRun + LegacyInspectionMap em transação única. */
   projectM02Inspections?(tenantId: string, input: ProjectLegacyM02InspectionsInput): Promise<LegacyM02InspectionCounters>;
   /** Devolve, dentre `branchIds`, só os que são filiais da organização `tenantId` (RLS + filtro explícito). */

@@ -377,6 +377,8 @@ export class InMemoryFinancialTitleRepository implements FinancialTitleRepositor
     if (input.status !== undefined && title.status !== input.status) return false;
     if (input.partyType !== undefined && title.partyType !== input.partyType) return false;
     if (input.costCenterId !== undefined && title.costCenterId !== input.costCenterId) return false;
+    // B-LEG-M12-08b-a (§3) — o espelho do cost_center_id IS NULL do SQL.
+    if (input.withoutCostCenter === true && title.costCenterId !== undefined) return false;
     if (input.financialCategoryId !== undefined && title.financialCategoryId !== input.financialCategoryId) return false;
     if (input.accountId !== undefined && title.accountId !== input.accountId) return false;
     // B-LEG-M04-02b (§3.6) — filtros novos da lista.

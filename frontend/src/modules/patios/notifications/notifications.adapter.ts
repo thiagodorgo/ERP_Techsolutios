@@ -1,5 +1,16 @@
 import type {
+  DeliveryCounts,
+  DeliverySummary,
+  DispatchRecipient,
+  DispatchResult,
   NotificationChannel,
+  NotificationDispatch,
+  NotificationLetter,
+  NotificationLetterAddress,
+  NotificationLetterPerson,
+  PartyAddressCorrection,
+  ProcessNotificationItem,
+  RecipientOption,
   NotificationKind,
   NotificationStatus,
   NotificationsTarget,
@@ -18,7 +29,8 @@ import type {
 
 type Raw = Record<string, unknown>;
 
-const KINDS: readonly NotificationKind[] = ["OWNER_INITIAL", "COMPLEMENTARY_EDICT", "AUCTION_EDICT"];
+const KINDS: readonly NotificationKind[] = ["OWNER_INITIAL", "COMPLEMENTARY_EDICT", "AUCTION_EDICT", "REPAIR_PRESENTATION_OVERDUE"];
+const RESULTS: readonly DispatchResult[] = ["DELIVERED", "REFUSED", "ABSENT", "WRONG_ADDRESS", "OTHER"];
 const STATUSES: readonly NotificationStatus[] = ["DUE", "ISSUED", "WAIVED", "FAILED"];
 const CHANNELS: readonly NotificationChannel[] = ["POSTAL", "SNE", "EDICT", "IN_PERSON"];
 const RESPONSE_STATES: readonly ReceivedDocumentResponseState[] = ["NONE", "OPEN", "DUE_TODAY", "OVERDUE"];
@@ -27,6 +39,7 @@ export const KIND_LABELS: Record<NotificationKind, string> = {
   OWNER_INITIAL: "Notificação inicial ao proprietário",
   COMPLEMENTARY_EDICT: "Edital complementar",
   AUCTION_EDICT: "Edital de leilão",
+  REPAIR_PRESENTATION_OVERDUE: "Reapresentação após reparo vencida",
 };
 
 export const STATUS_LABELS: Record<NotificationStatus, string> = {
@@ -160,37 +173,276 @@ export function returnedLetterPresentation(item: ToNotifyItem | TrailItem): Retu
   };
 }
 
+const EMPTY_DELIVERY: DeliverySummary = {
+  dispatchCount: 0,
+  openDispatches: 0,
+  firstSentAt: null,
+  lastSentAt: null,
+  lastReturnedAt: null,
+  lastResult: null,
+  lastResultLabel: null,
+  returnedUndelivered: false,
+  detailed: false,
+};
+
+// B-LEG-M08-05b — resumo de entrega (§4.1). Sem o bloco, nada é inventado: zero envio, não detalhado.
+export function adaptDelivery(value: unknown): DeliverySummary {
+  const raw = asRecord(value);
+  if (!raw) return EMPTY_DELIVERY;
+  const lastResult = oneOf(raw.lastResult, RESULTS);
+  return {
+    dispatchCount: num(raw.dispatchCount),
+    openDispatches: num(raw.openDispatches),
+    firstSentAt: text(raw.firstSentAt),
+    lastSentAt: text(raw.lastSentAt),
+    lastReturnedAt: text(raw.lastReturnedAt),
+    lastResult,
+    lastResultLabel: lastResult ? (text(raw.lastResultLabel) ?? RESULT_LABELS[lastResult]) : null,
+    returnedUndelivered: raw.returnedUndelivered === true,
+    detailed: raw.detailed === true,
+  };
+}
+
+function adaptNotificationBase(raw: Raw | null, processId: string | null): ProcessNotificationItem | null {
+  const id = text(raw?.id);
+  const kind = oneOf(raw?.kind, KINDS);
+  const status = oneOf(raw?.status, STATUSES);
+  const dueAt = text(raw?.dueAt);
+  if (!raw || !id || !processId || !kind || !status || !dueAt) return null;
+  const channel = oneOf(raw.channel, CHANNELS);
+  return {
+    id,
+    processId,
+    kind,
+    kindLabel: text(raw.kindLabel) ?? KIND_LABELS[kind],
+    status,
+    statusLabel: text(raw.statusLabel) ?? STATUS_LABELS[status],
+    dueAt,
+    issuedAt: text(raw.issuedAt),
+    channel,
+    channelLabel: channel ? (text(raw.channelLabel) ?? null) : null,
+    recipientRef: text(raw.recipientRef),
+    reason: text(raw.reason),
+    issueNote: text(raw.issueNote),
+    delivery: adaptDelivery(raw.delivery),
+  };
+}
+
 export function adaptTrailResponse(response: unknown): TrailResult {
   const record = asRecord(response);
   const rawCounts = asRecord(record?.counts);
+  const rawDelivery = asRecord(record?.deliveryCounts);
   const items: TrailItem[] = [];
   for (const entry of itemsOf(response)) {
     const raw = asRecord(entry);
-    const id = text(raw?.id);
-    const kind = oneOf(raw?.kind, KINDS);
-    const status = oneOf(raw?.status, STATUSES);
     const vehicle = adaptVehicle(asRecord(raw?.vehicle));
-    const dueAt = text(raw?.dueAt);
-    if (!raw || !id || !kind || !status || !vehicle || !dueAt) continue;
-    const channel = oneOf(raw.channel, CHANNELS);
-    items.push({
-      id,
-      processId: vehicle.processId,
-      kind,
-      kindLabel: text(raw.kindLabel) ?? KIND_LABELS[kind],
-      status,
-      statusLabel: text(raw.statusLabel) ?? STATUS_LABELS[status],
-      dueAt,
-      issuedAt: text(raw.issuedAt),
-      channel,
-      channelLabel: channel ? (text(raw.channelLabel) ?? null) : null,
-      recipientRef: text(raw.recipientRef),
-      reason: text(raw.reason),
-      vehicle,
-    });
+    const base = adaptNotificationBase(raw, vehicle?.processId ?? null);
+    if (!base || !vehicle) continue;
+    items.push({ ...base, vehicle });
   }
   const counts: TrailCounts = { DUE: num(rawCounts?.DUE), ISSUED: num(rawCounts?.ISSUED), WAIVED: num(rawCounts?.WAIVED), FAILED: num(rawCounts?.FAILED) };
-  return { items, total: num(record?.total), page: num(record?.page) || 1, pageSize: num(record?.pageSize) || 25, counts };
+  const deliveryCounts: DeliveryCounts = { awaitingReturn: num(rawDelivery?.awaitingReturn), returnedUndelivered: num(rawDelivery?.returnedUndelivered) };
+  return { items, total: num(record?.total), page: num(record?.page) || 1, pageSize: num(record?.pageSize) || 25, counts, deliveryCounts };
+}
+
+/** `GET /impound-processes/:id/notifications` — as notificações do processo (dossiê). */
+export function adaptProcessNotificationsResponse(response: unknown): ProcessNotificationItem[] {
+  return itemsOf(response)
+    .map((entry) => {
+      const raw = asRecord(entry);
+      return adaptNotificationBase(raw, text(raw?.processId));
+    })
+    .filter((item): item is ProcessNotificationItem => item !== null);
+}
+
+// ── B-LEG-M08-05b — envios com AR ───────────────────────────────────────────────────────────────────────────
+export const RESULT_LABELS: Record<DispatchResult, string> = {
+  DELIVERED: "Entregue",
+  REFUSED: "Recusado",
+  ABSENT: "Ausente",
+  WRONG_ADDRESS: "Endereço errado",
+  OTHER: "Outro",
+};
+
+export const RESULT_OPTIONS: readonly { readonly value: DispatchResult; readonly label: string }[] = RESULTS.map((value) => ({ value, label: RESULT_LABELS[value] }));
+
+function adaptRecipient(value: unknown): DispatchRecipient | null {
+  const raw = asRecord(value);
+  if (!raw) return null;
+  return {
+    role: text(raw.role),
+    roleLabel: text(raw.roleLabel),
+    label: text(raw.label),
+    hasAddress: raw.hasAddress === true,
+    addressIsCurrent: raw.addressIsCurrent !== false,
+  };
+}
+
+export function adaptDispatch(entry: unknown): NotificationDispatch | null {
+  const raw = asRecord(entry);
+  const id = text(raw?.id);
+  const channel = oneOf(raw?.channel, CHANNELS);
+  const sentAt = text(raw?.sentAt);
+  const sequence = num(raw?.sequence);
+  if (!raw || !id || !channel || !sentAt || sequence < 1) return null;
+  const result = oneOf(raw.result, RESULTS);
+  return {
+    id,
+    sequence,
+    channel,
+    channelLabel: text(raw.channelLabel) ?? CHANNEL_OPTIONS.find((option) => option.value === channel)?.label ?? "—",
+    recipient: adaptRecipient(raw.recipient),
+    arNumber: text(raw.arNumber),
+    sentAt,
+    returnedAt: text(raw.returnedAt),
+    result,
+    resultLabel: result ? (text(raw.resultLabel) ?? RESULT_LABELS[result]) : null,
+    resultNote: text(raw.resultNote),
+    voidedAt: text(raw.voidedAt),
+    voidReason: text(raw.voidReason),
+    createdAt: text(raw.createdAt) ?? sentAt,
+  };
+}
+
+/** Do mais novo para o mais antigo, como o servidor entrega; linha sem id, canal ou data é descartada. */
+export function adaptDispatchesResponse(response: unknown): NotificationDispatch[] {
+  return itemsOf(response)
+    .map(adaptDispatch)
+    .filter((dispatch): dispatch is NotificationDispatch => dispatch !== null)
+    .sort((a, b) => b.sequence - a.sequence);
+}
+
+/** Envio aguardando retorno: não anulado e sem retorno. */
+export function isOpenDispatch(dispatch: NotificationDispatch): boolean {
+  return !dispatch.voidedAt && !dispatch.returnedAt;
+}
+
+function adaptLetterAddress(value: unknown): NotificationLetterAddress | null {
+  const raw = asRecord(value);
+  const street = text(raw?.street);
+  if (!raw || !street) return null;
+  return {
+    street,
+    number: text(raw.number),
+    complement: text(raw.complement),
+    neighborhood: text(raw.neighborhood),
+    city: text(raw.city),
+    state: text(raw.state),
+    postalCode: text(raw.postalCode),
+  };
+}
+
+function adaptLetterPerson(raw: Raw | null): NotificationLetterPerson {
+  const documentType = raw?.documentType === "CPF" || raw?.documentType === "CNPJ" ? raw.documentType : null;
+  return {
+    roleLabel: text(raw?.roleLabel),
+    name: text(raw?.name),
+    address: adaptLetterAddress(raw?.address),
+    documentType,
+    documentNumber: text(raw?.documentNumber),
+  };
+}
+
+/** A carta (`POST …/letter`), na allowlist do servidor; vive só em memória. Sem `recipient`, não há carta. */
+export function adaptNotificationLetter(response: unknown): NotificationLetter | null {
+  const data = asRecord(asRecord(response)?.data);
+  const recipient = asRecord(data?.recipient);
+  const issuer = asRecord(data?.issuer);
+  if (!data || !recipient || !issuer) return null;
+  const footer = asRecord(issuer.footer);
+  const buyer = asRecord(data.buyer);
+  const restricted = data.restricted === true;
+  return {
+    source: data.source === "dispatch" ? "dispatch" : "preview",
+    restricted,
+    ...(restricted ? { restrictedReason: "personal_data_permission_required" as const } : {}),
+    recipient: {
+      ...adaptLetterPerson(recipient),
+      label: text(recipient.label) ?? "",
+      hasAddress: recipient.hasAddress === true,
+      phone: text(recipient.phone),
+    },
+    buyer: buyer ? adaptLetterPerson(buyer) : null,
+    issuer: {
+      organizationName: text(issuer.organizationName),
+      branchCity: text(issuer.branchCity),
+      branchAddress: text(issuer.branchAddress),
+      branchPhone: text(issuer.branchPhone),
+      branchEmail: text(issuer.branchEmail),
+      footer: { address: text(footer?.address) ?? "", phone: text(footer?.phone) ?? "", email: text(footer?.email) ?? "" },
+    },
+    marks: { primaryLogoAvailable: asRecord(data.marks)?.primaryLogoAvailable === true },
+  };
+}
+
+const RECIPIENT_ROLES = ["OWNER", "BUYER", "DRIVER", "ATTORNEY", "PAYER"] as const;
+
+/** Iniciais ("A. B."), do jeito que o servidor mascara o nome: a escolha do destinatário nunca mostra o nome inteiro. */
+export function initialsLabel(name: string | null): string {
+  if (!name) return "";
+  return name
+    .split(/\s+/)
+    .map((part) => part.replace(/[^\p{L}\p{N}]/gu, ""))
+    .filter(Boolean)
+    .map((part) => `${part[0]!.toUpperCase()}.`)
+    .join(" ");
+}
+
+function addressLineOf(contact: Raw): string | null {
+  const parts = [text(contact.street), text(contact.number), text(contact.neighborhood), text(contact.city), text(contact.state)].filter((part): part is string => Boolean(part));
+  return parts.length > 0 ? parts.join(" · ") : null;
+}
+
+/** `GET /impound-processes/:id/parties` → as pessoas ATIVAS do processo que podem receber a carta. */
+export function adaptRecipientOptions(response: unknown): RecipientOption[] {
+  const data = asRecord(response)?.data;
+  const rows = Array.isArray(data) ? data : [];
+  const options: RecipientOption[] = [];
+  for (const entry of rows) {
+    const raw = asRecord(entry);
+    const roleId = text(raw?.id);
+    const partyId = text(raw?.partyId);
+    const role = oneOf(raw?.role, RECIPIENT_ROLES);
+    if (!raw || !roleId || !partyId || !role || text(raw.endedAt)) continue;
+    const party = asRecord(raw.party);
+    const contacts = Array.isArray(party?.contacts) ? party.contacts : [];
+    const address = contacts.map(asRecord).find((contact): contact is Raw => Boolean(contact) && contact!.kind === "ADDRESS" && contact!.isCurrent === true) ?? null;
+    const roleLabel = text(raw.roleLabel) ?? role;
+    const initials = initialsLabel(text(party?.displayName));
+    options.push({
+      roleId,
+      partyId,
+      role,
+      roleLabel,
+      label: initials ? `${roleLabel} · ${initials}` : roleLabel,
+      hasAddress: Boolean(address),
+      addressSince: address ? text(address.validFrom) : null,
+      addressLine: address ? addressLineOf(address) : null,
+    });
+  }
+  return options;
+}
+
+export function adaptAddressCorrection(response: unknown): PartyAddressCorrection {
+  const data = asRecord(asRecord(response)?.data);
+  return { unchanged: data?.unchanged === true, validFrom: text(data?.validFrom) };
+}
+
+/** Dias inteiros (calendário de São Paulo) entre um instante e hoje; nunca negativo. */
+export function daysSince(value: string | null, now: Date = new Date()): number | null {
+  if (!value) return null;
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return null;
+  const day = (instant: Date) => Date.parse(`${todayBusinessDay(instant)}T00:00:00Z`);
+  return Math.max(0, Math.round((day(now) - day(date)) / 86_400_000));
+}
+
+/** Tom dos dias aguardando retorno: âmbar a partir de 15, vermelho acima de 20 (o alerta do sistema velho). */
+export function waitingTone(days: number | null): "ok" | "attention" | "late" {
+  if (days === null) return "ok";
+  if (days > 20) return "late";
+  if (days >= 15) return "attention";
+  return "ok";
 }
 
 export function adaptReceivedDocument(entry: unknown): ReceivedDocument | null {
@@ -290,7 +542,7 @@ export function responseLabel(document: Pick<ReceivedDocument, "responseState" |
 
 // ── blocos clicáveis → consulta do servidor ─────────────────────────────────────────────────────────────────
 export const QUEUE_TARGETS: readonly NotificationsTarget[] = ["vencidas", "vencem-7-dias", "vencem-8-14", "vencem-15-21", "vencem-depois-21", "a-notificar"];
-export const TRAIL_TARGETS: readonly NotificationsTarget[] = ["registradas", "devidas", "emitidas", "dispensadas", "falharam"];
+export const TRAIL_TARGETS: readonly NotificationsTarget[] = ["registradas", "devidas", "emitidas", "dispensadas", "falharam", "aguardando-retorno", "cartas-devolvidas"];
 
 export const TARGET_LABELS: Record<NotificationsTarget, string> = {
   vencidas: "Prazo vencido",
@@ -304,6 +556,8 @@ export const TARGET_LABELS: Record<NotificationsTarget, string> = {
   emitidas: "Emitidas",
   dispensadas: "Dispensadas",
   falharam: "Falharam",
+  "aguardando-retorno": "Aguardando retorno",
+  "cartas-devolvidas": "Cartas devolvidas",
 };
 
 const TARGET_STATUS: Partial<Record<NotificationsTarget, NotificationStatus>> = {
@@ -332,10 +586,17 @@ export function toNotifyQuery(target: NotificationsTarget | null, plate: string,
   return params.toString();
 }
 
+// B-LEG-M08-05b — os dois blocos de entrega viram o filtro `delivery` que o servidor já aceita (§3.6).
+const DELIVERY_QUERY: Partial<Record<NotificationsTarget, string>> = {
+  "aguardando-retorno": "delivery=awaiting_return",
+  "cartas-devolvidas": "delivery=returned_undelivered",
+};
+
 export function trailQuery(target: NotificationsTarget | null, plate: string, page: number, pageSize: number): string {
   const params = new URLSearchParams({ page: String(page), pageSize: String(pageSize) });
   const status = target ? TARGET_STATUS[target] : undefined;
   if (status) params.set("status", status);
   if (plate.trim()) params.set("plate", plate.trim());
-  return params.toString();
+  const delivery = target ? DELIVERY_QUERY[target] : undefined;
+  return delivery ? `${params.toString()}&${delivery}` : params.toString();
 }
