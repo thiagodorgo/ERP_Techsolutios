@@ -8,7 +8,7 @@ import { createDefaultTenantSettingService } from "../tenant-settings/tenant-set
 import { TenantSettingError } from "../tenant-settings/tenant-setting.types.js";
 import { toApprovalDto } from "../work-orders/approval.controller.js";
 import { createDefaultLegacyArchiveService, type LegacyArchiveService } from "./legacy-archive.service.js";
-import { parseLegacyArchiveFilters, parseLegacyArchiveListInput } from "./legacy-archive.validators.js";
+import { parseLegacyArchiveFilters, parseLegacyArchiveListInput, parseLegacyArchiveSummaryInput } from "./legacy-archive.validators.js";
 
 export type LegacyArchiveServiceResolver = () => Promise<LegacyArchiveService>;
 export type LegacyArchiveTimezoneResolver = (actor: AuthenticatedActor) => Promise<string>;
@@ -22,7 +22,13 @@ export class LegacyArchiveController {
   async list(request: Request) {
     const [service, actor, timeZone] = await this.resolve(request);
     const page = await service.list(actor, parseLegacyArchiveListInput(request.query as Record<string, unknown>, timeZone));
-    return { data: page.records, meta: { next_cursor: page.nextCursor } };
+    return { data: page.records, meta: { next_cursor: page.nextCursor, total: page.total } };
+  }
+
+  async summary(request: Request) {
+    const actor = requireTenantContext(request);
+    const service = await this.resolveService();
+    return { data: await service.summary(actor, parseLegacyArchiveSummaryInput(request.query as Record<string, unknown>)) };
   }
 
   async get(request: Request) {

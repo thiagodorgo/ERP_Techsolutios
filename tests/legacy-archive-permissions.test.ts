@@ -49,6 +49,22 @@ test("B-LEG-M14-03 P3b: tabelas de dinheiro do pátio exigem chave financeira al
   }
 });
 
+test("B-LEG-M05-05 T-14: quatro origens M05 negam leitura sem chave financeira antes de consultar", async () => {
+  const repository = new FakeLegacyArchiveRepository();
+  const service = new LegacyArchiveService(repository, async () => memoryApprovalService());
+  const actor: AuthenticatedActor = {
+    tenantId: TENANT_A, userId: USER_FINANCE, roles: ["manager"],
+    permissions: ["legacy_archive:read", "legacy_archive:read_yard", "legacy_archive:read_people"], explicitPermissions: true,
+  };
+  for (const sourceTable of ["patios", "patio_split", "itens_planilha_setor_split", "pessoas"] as const) {
+    await assert.rejects(
+      service.list(actor, { screen: sourceTable === "pessoas" ? "people" : "yard", sourceTable, limit: 50 }),
+      (error: unknown) => error instanceof LegacyArchiveError && error.statusCode === 403 && error.reason === "financial_permission_required",
+    );
+  }
+  assert.deepEqual(repository.calls, []);
+});
+
 test("B-LEG-M14-03 P4: portal da autoridade recusa 403 antes de qualquer serviço", async () => {
   const { createAuthorityPortalRouter } = await import("../src/modules/authority/authority-portal.routes.js");
   let resolved = false;

@@ -80,6 +80,7 @@ Baseline authorization matrix for the ERP Techsolutions multi-tenant SaaS ERP. T
 - `legacy_archive:read_yard`: tenant_admin, manager, operator, finance e auditor.
 - `legacy_archive:read_people` e `legacy_archive:read_access_log`: tenant_admin e auditor.
 - `legacy_archive:read_media`: tenant_admin, manager, operator, finance e auditor.
+- Destino de cada usuário antigo na migração, no acervo (B-LEG-M11-08b-0, Q-08B-1 = A): a mesma interseção de `GET /users` — `legacy_archive:read` + `legacy_archive:read_people` + `users.read` (hoje tenant_admin e auditor), pelo papel ou por concessão individual do administrador da organização; nenhuma permissão nova. Acesso ao sistema velho por mês (Q-08B-2 = A): só com `legacy_archive:read_access_log`.
 
 Área de espera da migração legada:
 
@@ -267,6 +268,8 @@ A autorização efetiva é a união das categorias, complementos e concessões i
 
 - **B-GRAVE-HIERARQUIA-ACESSO (Fatia A):** o reset de senha por administrador (`POST /api/v1/auth/users/:userId/reset-password`) passa a seguir a MESMA régua de hierarquia do reset do 2º fator (`B-GRAVE-M11-2FA-RESET`), no mesmo código: quem tem `users.manage` só por concessão individual alcança alvo em degrau MENOR, medido pelo PODER do par (categoria/complemento do catálogo, `role_permissions` daquele pátio e concessão individual `allow` não revogada) e não só pelo nome do papel; `tenant_admin` e papel de plataforma são exceção no pátio do ator, e nos pátios irmãos o `tenant_admin` do ator compara como degrau 0. A régua vale em cada pátio da família do grupo econômico vigente, e um par de degrau maior ou igual — ou com papel de plataforma — recusa o reset inteiro com `403 target_not_manageable`, sem gravar nada. `legacy_unit_manager` e `legacy_unit_authority_manager` valem degrau 1 como ator; todo outro papel legado não alcança ninguém. Não cria papel, permissão, concessão nem rota.
 - Exceção de leitura de imagem (B-LEG-IMPRESSOS-F2a): qualquer membro autenticado da organização, com papel, pode ler o binário do logotipo por filial ou por pátio, inclusive fora de sua alçada operacional. Isso não concede branches:read, yard:read nem acesso a anexos genéricos; outra organização recebe 404. POST/DELETE do logo continuam com branches:update; nenhuma permissão ou papel novo.
+
+- **B-LEG-M09-04a — contrato completo do chamado de remoção (E-204):** o `POST /portal/v1/authority/removals` amplia o corpo (tudo opcional exceto `plate`) e persiste/gera a OS sem conceder permissão, papel, rota ou tela nova — reusa a autorização por sessão JWE da credencial (authority-portal) e as permissões existentes (linha "reusa as existentes"). Nenhuma célula da tabela muda.
 
 ## App do guincho — canal e telas (B-LEG-M10-01a)
 
