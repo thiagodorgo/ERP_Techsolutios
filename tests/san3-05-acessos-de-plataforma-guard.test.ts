@@ -1229,6 +1229,18 @@ const NOVAS: ReadonlyMap<string, string> = new Map([
     k("L1", "src/modules/legacy-import/legacy-import-prisma.repository.ts", "-.persistPendingSignatureOnTx", "tx.historicalAttachment", "historicalAttachment.update", "historical_attachments", "PARAMETRO(tx)", "×1"),
     "B-LEG-M02-15b: persistPendingSignatureOnTx recebe tx de withTenantRls(client, tenantId, ...) (PrismaLegacyMediaPersistence.storePendingSignature e o executor M02); historicalAttachment.update filtra por tenant_id no where (tenant_id_id). O bloco nao publica rota nem instancia o repositorio com o cliente global.",
   ],
+  [
+    k("L1", "src/modules/legacy-import/importers/m02-media.import.ts", "-.findLegacyM02MediaManifestRow", "tx.historicalAttachment", "historicalAttachment.findFirst", "historical_attachments", "PARAMETRO(tx)", "×2"),
+    "B-LEG-M02-15b Emenda 5 (VOLTA do #826, R5): findLegacyM02MediaManifestRow recebe o tx de withTenantRls(client, tenantId, ...) via applyLegacyM02Media/applySlice/recordLegacyM02MediaNonStoredState; as duas historicalAttachment.findFirst (assinatura por registro historico + tabela + coluna; demais por manifest_ref + coluna) filtram por tenant_id no where. Sem rota nova e sem cliente global. Provado em tests/b-leg-m02-15b-media-db.test.ts (T-10, T-11, T-12, T-14). Chave registrada tambem em tests/fixtures/census-contracts/t13/changes/b-leg-m02-15b-t13.json.",
+  ],
+  [
+    k("L1", "src/modules/legacy-import/importers/m02-media.import.ts", "-.recordLegacyM02MediaNonStoredState", "tx.historicalAttachment", "historicalAttachment.create", "historical_attachments", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M02-15b Emenda 5 (VOLTA do #826, R1/R2): recordLegacyM02MediaNonStoredState recebe o tx de withTenantRls(client, tenantId, ...) via applyLegacyM02Media/applySlice; sem linha na coluna, historicalAttachment.create inclui tenant_id nos dados (tabela FORCE RLS), com status nao-stored e sem storage. Sem rota nova e sem cliente global. Provado em tests/b-leg-m02-15b-media-db.test.ts (T-12, T-14). Chave registrada tambem em tests/fixtures/census-contracts/t13/changes/b-leg-m02-15b-t13.json.",
+  ],
+  [
+    k("L1", "src/modules/legacy-import/importers/m02-media.import.ts", "-.recordLegacyM02MediaNonStoredState", "tx.historicalAttachment", "historicalAttachment.updateMany", "historical_attachments", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M02-15b Emenda 5 (VOLTA do #826, R1/R2): recordLegacyM02MediaNonStoredState recebe o tx de withTenantRls(client, tenantId, ...) via applyLegacyM02Media/applySlice; historicalAttachment.updateMany filtra por tenant_id + id e pela condicao status diferente de stored no where (zero linha afetada = midia stored preservada). Sem rota nova e sem cliente global. Provado em tests/b-leg-m02-15b-media-db.test.ts (T-10, T-11, T-12, T-14). Chave registrada tambem em tests/fixtures/census-contracts/t13/changes/b-leg-m02-15b-t13.json.",
+  ],
 
   // B-LEG-M02-04a — as 3 chaves L2 do fechamento de diárias dentro da transação da liberação.
   // Coladas da saída do gerador no head do bloco; gerador e WRAPPERS intocados.

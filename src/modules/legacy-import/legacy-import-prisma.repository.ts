@@ -22,6 +22,7 @@ import { planLegacyBranches, type LegacySectorRow, type LegacyUopRow } from "./i
 import { applyLegacyM09Foundation, type M09ProjectionTarget } from "./importers/m09.import.js";
 import { applyLegacyM02Inspections } from "./importers/m02.import.js";
 import type { LegacyMediaPersistence } from "./media/ingest.js";
+import { LegacyMediaIngestError } from "./media/ingest-error.js";
 
 export class PrismaLegacyImportRepository implements LegacyImportRepository {
   constructor(private readonly client: PrismaClient) {}
@@ -1011,7 +1012,7 @@ export async function persistPendingSignatureOnTx(
   if (existing !== null) {
     if (existing.status === "stored") {
       if (existing.checksum_sha256 === input.checksumSha256) return { id: existing.id, replayed: true };
-      throw new Error("legacy_media_ingest_failed:source_record_changed");
+      throw new LegacyMediaIngestError("source_record_changed");
     }
     const updated = await tx.historicalAttachment.update({
       where: { tenant_id_id: { tenant_id: input.tenantId, id: existing.id } },

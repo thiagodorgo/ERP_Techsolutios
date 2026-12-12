@@ -15,8 +15,10 @@ import {
 } from "../src/modules/legacy-import/importers/m02-media.js";
 import {
   isServableLegacyM02Media,
+  mergeLegacyM02MediaIssueDrafts,
   verifyLegacyM02MediaPieceHash,
 } from "../src/modules/legacy-import/importers/m02-media.import.js";
+import type { LegacyImportIssueDraft } from "../src/modules/legacy-import/legacy-import-issues.types.js";
 
 const SOURCE_SYSTEM = "legacy-synthetic";
 const PROCESS_ID = "11111111-1111-4111-8111-111111111111";
@@ -178,4 +180,31 @@ test("B-LEG-M02-15b T-07: sumário do manifesto reconcilia referências × objet
   assert.equal(summary.references_by_status.pending_ingestion, 1);
   assert.equal(summary.references_by_status.quarantine, 1);
   assert.equal(summary.objects_distinct, 4);
+});
+
+test("B-LEG-M02-15b T-16: pendências da mesma origem se fundem na passada", () => {
+  const draft = (sourceKeyRef: string, reason: string, overrides: Partial<LegacyImportIssueDraft> = {}): LegacyImportIssueDraft => ({
+    sourceTable: "veiculos_fotos",
+    sourceKeyRef,
+    issueCode: "MISSING_MEDIA",
+    severity: "review",
+    reason,
+    ...overrides,
+  });
+  const merged = mergeLegacyM02MediaIssueDrafts([
+    draft("key-1", "vef_nome_foto_adicional1:absent;vef_nome_foto_adicional2:absent"),
+    draft("key-2", "vef_nome_foto_adicional1:absent"),
+    draft("key-1", "vef_nome_foto_adicional1:stored_preserved:origin_absent"),
+    draft("key-1", "vef_nome_foto_adicional2:absent"),
+    draft("key-1", "vef_nome_foto_adicional1:no_unique_destination", { issueCode: "ORPHAN_PARENT" }),
+    draft("key-1", "ve_doctoPDF1:absent", { sourceTable: "veiculos_docto" }),
+    draft("key-2", "vef_nome_foto_adicional1:hash_divergence"),
+  ]);
+  assert.deepEqual(merged, [
+    draft("key-1", "vef_nome_foto_adicional1:absent;vef_nome_foto_adicional2:absent;vef_nome_foto_adicional1:stored_preserved:origin_absent"),
+    draft("key-2", "vef_nome_foto_adicional1:absent;vef_nome_foto_adicional1:hash_divergence"),
+    draft("key-1", "vef_nome_foto_adicional1:no_unique_destination", { issueCode: "ORPHAN_PARENT" }),
+    draft("key-1", "ve_doctoPDF1:absent", { sourceTable: "veiculos_docto" }),
+  ]);
+  assert.deepEqual(mergeLegacyM02MediaIssueDrafts([]), []);
 });

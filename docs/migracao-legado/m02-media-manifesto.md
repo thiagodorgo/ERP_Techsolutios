@@ -58,6 +58,26 @@ existente no lugar (`persistPendingSignatureOnTx`), buscando por
 - repetir a mesma hash mantém 1 linha por coluna (regra da 15a);
 - hash divergente para a mesma coluna falha fechado (`source_record_changed`), sem segunda linha.
 
+## Mídia `stored` nunca rebaixa por replay (Emenda 5, VOLTA do #826)
+
+R1: uma linha `stored` de `historical_attachments` só muda por prova de bytes com o mesmo hash; origem
+ausente, `scan_failed`, `pending_review`, `corrupt` ou hash declarado divergente numa passada posterior não
+alteram status, provedor, chave, hash, tamanho nem as duas provas. R2: a gravação de estado não-`stored` em
+linha existente é condicional no próprio `updateMany` (`status` diferente de `stored`); zero linha afetada
+significa mídia preservada. R3: nada é escrito em `historical_attachments` nem em `attachments`; a peça conta
+como retida (`held`), nunca como ausente, e abre pendência `MISSING_MEDIA` (`review`) com o motivo
+`<coluna>:stored_preserved:<causa>`, causa `origin_absent`, `scan_failed` ou `quarantine`. R4: na mesma
+passada, pendências com a mesma tabela, origem e código se fundem, com os motivos unidos por `;` sem
+repetição. R5: a linha se localiza por uma busca só (assinatura em custódia encerrada pelo registro
+histórico + tabela + coluna; as demais por `manifest_ref` + coluna), e a linha `pending_ingestion` sem
+origem é atualizada no lugar, sem segunda linha na coluna. Pendências que não seguram a fatia, dono M14
+(carga da virada): `P-M02-15B-PENDENCIA-PRIMEIRA-VENCE` (entre passadas, o motivo novo não se acrescenta a
+pendência já aberta), `P-M02-15B-DUAS-CARGAS-AO-MESMO-TEMPO` (duas passadas simultâneas podem duplicar
+`stored`+`missing` ou criar duas linhas `stored` de hashes divergentes pelo ramo `stored`; mitigação: uma
+carga por organização) e `P-M02-15B-R5-CUSTODIA-MUDA` (premissa de custódia estática no acervo congelado;
+se a custódia mudar de aberta para encerrada nasce segunda linha, sem perder a `stored`; alternativa futura:
+busca de reserva por `manifest_ref`).
+
 ## Isolamento
 
 Storage, `Attachment` e `HistoricalAttachment` são tenant-scoped. A chave de objeto carrega o tenant;

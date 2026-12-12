@@ -6,6 +6,9 @@
 // Escritas em fatias de no máximo LEGACY_M02_MEDIA_SLICE_SIZE peças, cada fatia numa transação
 // `withTenantRls`; dentro da fatia, primeiro se lê o manifesto existente e só depois se escreve.
 // A assinatura pendente da 15a é atualizada no lugar (plug do ingestor), sem segunda linha da coluna.
+// Emenda 5 (VOLTA do #826): linha `stored` só muda por prova de bytes (R1). A gravação de estado não-`stored`
+// em linha existente é condicional no próprio `updateMany` (R2); zero linha afetada = mídia preservada, que
+// conta como retida e abre pendência `stored_preserved` (R3). Pendências da mesma origem se fundem (R4).
 
 import type { Prisma, PrismaClient } from "@prisma/client";
 
@@ -200,24 +203,27 @@ async function applySlice(
       continue;
     }
 
-    // Ausente / scan_failed / quarantine: registra o estado no manifesto, sem storage e sem bytes.
-    await upsertManifestRow(tx, tenantId, piece, {
+    // Ausente / scan_failed / quarantine: registra o estado no manifesto, sem storage e sem bytes — mas
+    // nunca sobre linha `stored` (R1/R2): a decisão é do `updateMany` condicional, não de uma leitura prévia.
+    const outcome = await recordLegacyM02MediaNonStoredState(tx, tenantId, piece, {
       historicalRecordId: target.historicalRecordId,
       status: piece.status,
-      storageProvider: null,
-      storageKey: null,
       checksumSha256: piece.checksumSha256,
       sizeBytes: piece.sizeBytes === null ? null : BigInt(piece.sizeBytes),
-      integrityVerifiedAt: null,
-      contentCheckApprovedAt: null,
       importBatchId: input.importBatchId,
       actorUserId: input.actorUserId ?? null,
     });
+    if (outcome === "stored_preserved") {
+      // R3: a mídia gravada fica intacta; a peça conta como retida (não como ausente) e vira pendência.
+      issues.push(storedPreservedIssue(input.sourceSystem, piece, piece.status === "missing" ? "origin_absent" : piece.status));
+      held += 1;
+      continue;
+    }
     if (piece.status === "missing") absent += 1;
     else held += 1;
   }
 
-  for (const issue of issues) {
+  for (const issue of mergeLegacyM02MediaIssueDrafts(issues)) {
     await tx.legacyImportIssue.upsert({
       where: {
         tenant_id_import_batch_id_source_table_source_key_ref_issue_code: {
@@ -317,6 +323,106 @@ async function upsertManifestRow(
   });
 }
 
+/**
+ * R5: localiza a linha do manifesto de UMA peça por uma busca só. Assinatura em custódia encerrada: pela
+ * mesma chave do `persistPendingSignatureOnTx` (registro histórico + tabela + coluna), que enxerga a linha
+ * `pending_ingestion` da 15a; demais peças: por `manifest_ref` + coluna. `tenant_id` sempre no `where`.
+ */
+async function findLegacyM02MediaManifestRow(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  piece: PlannedLegacyM02MediaPiece,
+  historicalRecordId: string | null,
+): Promise<{ readonly id: string } | null> {
+  if (piece.kind === "signature" && historicalRecordId !== null) {
+    return tx.historicalAttachment.findFirst({
+      where: { tenant_id: tenantId, historical_record_id: historicalRecordId, source_table: piece.sourceTable, source_column: piece.sourceColumn },
+      select: { id: true },
+    });
+  }
+  return tx.historicalAttachment.findFirst({
+    where: { tenant_id: tenantId, manifest_ref: piece.sourceRef, source_column: piece.sourceColumn },
+    select: { id: true },
+  });
+}
+
+/**
+ * R1/R2: grava o estado não-`stored` (ausente, scan_failed, quarantine) de uma peça. Sem linha → cria. Com
+ * linha → `updateMany` condicional (`status` diferente de `stored`); zero linha afetada = a mídia `stored`
+ * foi preservada. Não toca `kind`. Sem leitura de status antes do `updateMany`: outra passada pode gravar
+ * `stored` no intervalo.
+ */
+async function recordLegacyM02MediaNonStoredState(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  piece: PlannedLegacyM02MediaPiece,
+  data: {
+    readonly historicalRecordId: string | null;
+    readonly status: string;
+    readonly checksumSha256: string | null;
+    readonly sizeBytes: bigint | null;
+    readonly importBatchId: string;
+    readonly actorUserId: string | null;
+  },
+): Promise<"written" | "stored_preserved"> {
+  const existing = await findLegacyM02MediaManifestRow(tx, tenantId, piece, data.historicalRecordId);
+  if (existing === null) {
+    await tx.historicalAttachment.create({
+      data: {
+        tenant_id: tenantId,
+        historical_record_id: data.historicalRecordId,
+        source_table: piece.sourceTable,
+        source_column: piece.sourceColumn,
+        kind: piece.kind,
+        status: data.status,
+        storage_provider: null,
+        storage_key: null,
+        checksum_sha256: data.checksumSha256,
+        size_bytes: data.sizeBytes,
+        manifest_ref: piece.sourceRef,
+        import_batch_id: data.importBatchId,
+        integrity_verified_at: null,
+        content_check_approved_at: null,
+        created_by: data.actorUserId,
+        updated_by: data.actorUserId,
+      },
+    });
+    return "written";
+  }
+  const updated = await tx.historicalAttachment.updateMany({
+    where: { tenant_id: tenantId, id: existing.id, status: { not: "stored" } },
+    data: {
+      status: data.status,
+      storage_provider: null,
+      storage_key: null,
+      checksum_sha256: data.checksumSha256,
+      size_bytes: data.sizeBytes,
+      integrity_verified_at: null,
+      content_check_approved_at: null,
+      manifest_ref: piece.sourceRef,
+      updated_by: data.actorUserId,
+    },
+  });
+  return updated.count === 0 ? "stored_preserved" : "written";
+}
+
+/**
+ * R4: funde, na passada, as pendências com a mesma chave (tabela + origem + código) num rascunho só; os
+ * motivos se unem por `;`, sem repetição, na ordem de chegada. Pura.
+ */
+export function mergeLegacyM02MediaIssueDrafts(drafts: readonly LegacyImportIssueDraft[]): LegacyImportIssueDraft[] {
+  const merged = new Map<string, { readonly draft: LegacyImportIssueDraft; readonly reasons: string[] }>();
+  for (const draft of drafts) {
+    const key = JSON.stringify([draft.sourceTable, draft.sourceKeyRef, draft.issueCode]);
+    const entry = merged.get(key) ?? { draft, reasons: [] };
+    for (const reason of draft.reason.split(";")) {
+      if (reason !== "" && !entry.reasons.includes(reason)) entry.reasons.push(reason);
+    }
+    merged.set(key, entry);
+  }
+  return [...merged.values()].map(({ draft, reasons }) => ({ ...draft, reason: reasons.join(";") }));
+}
+
 async function storeOpenAttachment(
   tx: Prisma.TransactionClient,
   tenantId: string,
@@ -372,6 +478,17 @@ function orphanIssue(sourceSystem: string, piece: PlannedLegacyM02MediaPiece): L
     issueCode: "ORPHAN_PARENT",
     severity: "review",
     reason: `${piece.sourceColumn}:no_unique_destination`,
+  };
+}
+
+/** R3: pendência da mídia `stored` preservada; `cause` ∈ origin_absent · scan_failed · quarantine. */
+function storedPreservedIssue(sourceSystem: string, piece: PlannedLegacyM02MediaPiece, cause: string): LegacyImportIssueDraft {
+  return {
+    sourceTable: piece.sourceTable,
+    sourceKeyRef: legacyIssueKeyRef(sourceSystem, piece.sourceTable, piece.sourceKey),
+    issueCode: "MISSING_MEDIA",
+    severity: "review",
+    reason: `${piece.sourceColumn}:stored_preserved:${cause}`,
   };
 }
 

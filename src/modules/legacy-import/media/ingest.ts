@@ -1,5 +1,8 @@
 import type { UploadVerification } from "../../evidence/upload-gate.js";
 import { verifyLegacyMediaBuffer, type LegacyMediaVerification } from "./verify.js";
+import { LegacyMediaIngestError } from "./ingest-error.js";
+
+export { LegacyMediaIngestError } from "./ingest-error.js";
 
 export type LegacyMediaKind = "photo" | "signature" | "pdf" | "dfe_link" | "message_body" | "webhook_body";
 
@@ -199,11 +202,4 @@ function decodeBase64Strict(value: string): Buffer {
   const buffer = Buffer.from(normalized, "base64");
   if (buffer.toString("base64") !== normalized) throw new LegacyMediaIngestError("base64_invalid");
   return buffer;
-}
-
-export class LegacyMediaIngestError extends Error {
-  constructor(readonly reason: string) {
-    super(`legacy_media_ingest_failed:${reason}`);
-    this.name = "LegacyMediaIngestError";
-  }
 }
