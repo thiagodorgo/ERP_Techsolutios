@@ -18,6 +18,7 @@ import type { LegacyImportIssueDraft } from "../legacy-import-issues.types.js";
 import { persistPendingSignatureOnTx } from "../legacy-import-prisma.repository.js";
 import type { LegacyMediaObjectStore } from "../media/ingest.js";
 import { verifyLegacyMediaBuffer } from "../media/verify.js";
+import { assertM02SliceReconciled, reconcileM02MediaSlice, type M02ReconciliationRow } from "./m02.reconciliation.js";
 import {
   planLegacyM02Media,
   type LegacyM02MediaCounterInput,
@@ -249,7 +250,68 @@ async function applySlice(
     });
   }
 
+  const mediaReport = await readMediaParity(tx, tenantId, input.sourceSystem, slice, existingByRef, declaredByRef);
+  assertM02SliceReconciled(mediaReport);
   return { total: slice.length, stored, absent, held };
+}
+
+async function readMediaParity(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  sourceSystem: string,
+  slice: readonly PlannedLegacyM02MediaPiece[],
+  existingByRef: ReadonlyMap<string, { readonly status: string; readonly checksumSha256: string | null }>,
+  declaredByRef: ReadonlyMap<string, string | null>,
+) {
+  const expected: M02ReconciliationRow[] = [];
+  const observed: M02ReconciliationRow[] = [];
+  for (const piece of slice) {
+    const sourceKeyRef = legacyIssueKeyRef(sourceSystem, piece.sourceTable, piece.sourceKey);
+    const target = await resolveCustody(tx, tenantId, piece);
+    const manifest = await tx.historicalAttachment.findFirst({ where: {
+      tenant_id: tenantId, manifest_ref: piece.sourceRef, source_column: piece.sourceColumn,
+    } });
+    const attachment = target?.processId ? await tx.attachment.findFirst({ where: {
+      tenant_id: tenantId, entity_type: "impound_process", entity_id: target.processId, deleted_at: null,
+      metadata: { path: ["sourceRef"], equals: piece.sourceRef },
+    } }) : null;
+    const prior = existingByRef.get(piece.sourceRef);
+    const conflict = piece.status === "stored" && piece.checksumSha256 !== null && verifyLegacyM02MediaPieceHash({
+      declaredSha256: declaredByRef.get(piece.sourceRef) ?? null,
+      savedSha256: prior?.checksumSha256 ?? null,
+      computedSha256: piece.checksumSha256,
+    }).conflict;
+    const expectedStatus = target === null ? null : conflict ? prior?.status ?? null :
+      piece.status !== "stored" && prior?.status === "stored" ? "stored" : piece.status;
+    const expectedChecksum = target === null ? null : conflict || (piece.status !== "stored" && prior?.status === "stored")
+      ? prior?.checksumSha256 ?? null : piece.checksumSha256;
+    const shouldHaveOpenAttachment = target?.processId !== null && target?.processId !== undefined && expectedStatus === "stored";
+    const expectedFields: Record<string, unknown> = {
+      "manifest.status": expectedStatus,
+      "manifest.checksum_sha256": expectedChecksum,
+      "manifest.source_table": expectedStatus === null ? null : piece.sourceTable,
+      "manifest.source_column": expectedStatus === null ? null : piece.sourceColumn,
+      "attachment.present": shouldHaveOpenAttachment,
+    };
+    const actualFields: Record<string, unknown> = {
+      "manifest.status": manifest?.status ?? null,
+      "manifest.checksum_sha256": manifest?.checksum_sha256 ?? null,
+      "manifest.source_table": manifest?.source_table ?? null,
+      "manifest.source_column": manifest?.source_column ?? null,
+      "attachment.present": attachment !== null,
+    };
+    if (shouldHaveOpenAttachment) {
+      expectedFields["attachment.checksum_sha256"] = expectedChecksum;
+      expectedFields["attachment.stage"] = piece.stage;
+      expectedFields["attachment.position"] = piece.position;
+      actualFields["attachment.checksum_sha256"] = attachment?.checksum_sha256 ?? null;
+      actualFields["attachment.stage"] = (attachment?.metadata as Record<string, unknown> | null)?.stage ?? null;
+      actualFields["attachment.position"] = (attachment?.metadata as Record<string, unknown> | null)?.position ?? null;
+    }
+    expected.push({ sourceTable: piece.sourceTable, sourceKeyRef, fields: expectedFields });
+    observed.push({ sourceTable: piece.sourceTable, sourceKeyRef, fields: actualFields });
+  }
+  return reconcileM02MediaSlice(expected, observed);
 }
 
 async function resolveCustody(

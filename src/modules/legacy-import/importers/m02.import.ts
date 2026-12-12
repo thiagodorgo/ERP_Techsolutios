@@ -11,6 +11,7 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../../database/rls.js";
 import type { YardVehicleInspectionType } from "../../checklists/yard-checklist.types.js";
+import { assertM02SliceReconciled, reconcileM02InspectionSlice, type M02ReconciliationRow } from "./m02.reconciliation.js";
 import { legacyIssueKeyRef } from "../legacy-import-issues.service.js";
 import type { LegacyImportIssueCode, LegacyImportIssueDraft } from "../legacy-import-issues.types.js";
 import {
@@ -129,6 +130,7 @@ async function applySlice(
 
   let projected = 0;
   let held = 0;
+  const expectedProcessByOrigin = new Map<string, string | null>();
   for (const row of slice) {
     const existing = existingMaps.get(originKey(row.sourceTable, row.sourceKey)) ?? null;
 
@@ -162,6 +164,7 @@ async function applySlice(
         });
       }
     }
+    expectedProcessByOrigin.set(originKey(row.sourceTable, row.sourceKey), process?.id ?? null);
 
     // E3.2-D3 — o original inteiro vai ao acervo SEMPRE (upsert pela origem), e a conferência de
     // identidade roda para toda linha, em toda execução, antes de o D8 decidir pular.
@@ -308,7 +311,92 @@ async function applySlice(
     if (runId !== null) projected += 1;
     else held += 1;
   }
+  const inspectionReport = await readInspectionParity(tx, tenantId, input, componentsByType, slice, expectedProcessByOrigin);
+  assertM02SliceReconciled(inspectionReport);
   return { total: slice.length, projected, held };
+}
+
+async function readInspectionParity(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  input: ProjectLegacyM02InspectionsInput,
+  componentsByType: ReadonlyMap<YardVehicleInspectionType, ReadonlyMap<string, string>>,
+  slice: readonly PlannedLegacyM02Row[],
+  expectedProcessByOrigin: ReadonlyMap<string, string | null>,
+) {
+  const expected: M02ReconciliationRow[] = [];
+  const observed: M02ReconciliationRow[] = [];
+  for (const row of slice) {
+    const sourceKeyRef = legacyIssueKeyRef(input.sourceSystem, row.sourceTable, row.sourceKey);
+    const record = await tx.historicalRecord.findFirst({ where: {
+      tenant_id: tenantId, source_table: row.sourceTable, source_key: row.sourceKey,
+    } });
+    const map = await tx.legacyInspectionMap.findFirst({ where: {
+      tenant_id: tenantId, source_system: input.sourceSystem, source_table: row.sourceTable, source_key: row.sourceKey,
+    } });
+    const processId = expectedProcessByOrigin.get(originKey(row.sourceTable, row.sourceKey)) ?? null;
+    const shouldHaveRun = row.run !== null && processId !== null;
+    const run = map?.run_id ? await tx.checklistRun.findFirst({ where: { tenant_id: tenantId, id: map.run_id } }) : null;
+    const answers = run ? await tx.checklistRunAnswer.findMany({ where: { tenant_id: tenantId, run_id: run.id } }) : [];
+    const link = run ? await tx.impoundProcessChecklistLink.findFirst({ where: { tenant_id: tenantId, checklist_run_id: run.id } }) : null;
+    const signatures = record && row.signatureColumns.length > 0
+      ? await tx.historicalAttachment.findMany({ where: { tenant_id: tenantId, historical_record_id: record.id, source_column: { in: [...row.signatureColumns] } } })
+      : [];
+    const expectedFields: Record<string, unknown> = {
+      ...row.payload,
+      "record.present": true,
+      "record.integrity_sha256": row.integritySha256,
+      "record.source_system": input.sourceSystem,
+      "record.payload_schema_version": `${row.sourceTable}@1`,
+      "map.present": true,
+      "map.historical_record_id": record?.id ?? null,
+      "map.epoch": row.epoch,
+      "map.direction": row.direction,
+      "map.vehicle_kind": row.vehicleInspectionType,
+      "run.present": shouldHaveRun,
+    };
+    const actualFields: Record<string, unknown> = {
+      ...(record?.payload && typeof record.payload === "object" && !Array.isArray(record.payload) ? record.payload as Record<string, unknown> : {}),
+      "record.present": record !== null,
+      "record.integrity_sha256": record?.integrity_sha256 ?? null,
+      "record.source_system": record?.source_system ?? null,
+      "record.payload_schema_version": record?.payload_schema_version ?? null,
+      "map.present": map !== null,
+      "map.historical_record_id": map?.historical_record_id ?? null,
+      "map.epoch": map?.epoch ?? null,
+      "map.direction": map?.direction ?? null,
+      "map.vehicle_kind": map?.vehicle_kind ?? null,
+      "run.present": run !== null,
+    };
+    if (shouldHaveRun && row.run) {
+      expectedFields["run.role"] = row.run.role;
+      expectedFields["run.status"] = "completed";
+      expectedFields["run.started_at"] = row.run.startedAt;
+      expectedFields["run.completed_at"] = row.run.completedAt;
+      expectedFields["run.process_id"] = processId;
+      expectedFields["run.answer_count"] = row.run.answers.length;
+      actualFields["run.role"] = run?.role ?? null;
+      actualFields["run.status"] = run?.status ?? null;
+      actualFields["run.started_at"] = run?.started_at?.toISOString() ?? null;
+      actualFields["run.completed_at"] = run?.completed_at?.toISOString() ?? null;
+      actualFields["run.process_id"] = link?.process_id ?? null;
+      actualFields["run.answer_count"] = answers.length;
+      for (const answer of row.run.answers) {
+        const componentId = componentsByType.get(row.vehicleInspectionType)?.get(answer.componentKey);
+        const key = `answer.${answer.componentKey}`;
+        expectedFields[key] = answer.value;
+        actualFields[key] = answers.find((item) => item.component_id === componentId)?.value ?? null;
+      }
+    }
+    for (const column of row.signatureColumns) {
+      const key = `signature.${column}`;
+      expectedFields[key] = true;
+      actualFields[key] = signatures.some((item) => item.source_column === column);
+    }
+    expected.push({ sourceTable: row.sourceTable, sourceKeyRef, fields: expectedFields });
+    observed.push({ sourceTable: row.sourceTable, sourceKeyRef, fields: actualFields });
+  }
+  return reconcileM02InspectionSlice(expected, observed);
 }
 
 async function archiveRow(
