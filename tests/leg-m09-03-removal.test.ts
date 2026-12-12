@@ -5,7 +5,9 @@ import { readFile } from "node:fs/promises";
 
 import { classifyApiRoute } from "../src/modules/navigation/route-modules.js";
 import { M03_FLOW_CONTRACTS, M03_SCREEN_PERMISSIONS } from "../src/modules/charging/m03-access.contract.js";
-import { createChargeServiceWithRemovalRunner } from "../src/modules/charging/charge.service.js";
+import { createChargeServiceWithRemovalRunner, getMemoryChargeRepositoryForTests, resetChargeRuntimeForTests } from "../src/modules/charging/charge.service.js";
+import { getMemoryImpoundRepositoryForTests, resetImpoundRuntimeForTests } from "../src/modules/impound/impound.service.js";
+import { getMemoryServiceCatalogRepositoryForTests, resetServiceCatalogRuntimeForTests } from "../src/modules/service-catalog/service-catalog.service.js";
 import { ChargeError, type AccrualContext, type CreateRemovalChargeInput, type ProcessCharge,
   type RemovalChargePort, type RemovalTariffTieBreakRecorder, type RemovalUnitContext,
   type RemovalUnitRunner } from "../src/modules/charging/charge.types.js";
@@ -90,10 +92,42 @@ test("T-08: createManual REMOVAL fecha; createWithItem REMOVAL continua aceito",
   assert.throws(() => parseManualValueChargeKind("REMOVAL"),
     (error: unknown) => error instanceof ChargeError && error.statusCode === 422 && error.code === "CHARGE_INVALID" && error.reason === "removal_manual_closed");
   assert.equal(parseManualChargeKind("REMOVAL"), "REMOVAL");
-  const serviceSource = await readFile(new URL("../src/modules/charging/charge.service.ts", import.meta.url), "utf8");
-  const createWithItem = serviceSource.slice(serviceSource.indexOf("async createWithItem"), serviceSource.indexOf("async listComments"));
-  assert.match(createWithItem, /const kind = parseManualChargeKind\(body\.kind\)/);
-  assert.doesNotMatch(createWithItem, /parseManualValueChargeKind/);
+
+  const { service } = await fixture();
+  await assert.rejects(() => service.createManual(ACTOR, PROCESS_A, { kind: "REMOVAL", unit_amount: "10.00" }),
+    (error: unknown) => error instanceof ChargeError && error.statusCode === 422 && error.reason === "removal_manual_closed");
+
+  resetImpoundRuntimeForTests();
+  resetChargeRuntimeForTests();
+  resetServiceCatalogRuntimeForTests();
+  try {
+    const impound = getMemoryImpoundRepositoryForTests();
+    const charges = getMemoryChargeRepositoryForTests();
+    const catalog = getMemoryServiceCatalogRepositoryForTests();
+    const profileId = randomUUID();
+    const enteredAt = new Date("2026-12-10T10:00:00.000Z");
+    const opened = await impound.openFromRemovalAtomic({ tenantId: TENANT, serviceOrderId: randomUUID(), profileId, originAuthority: "Autoridade", unidentifiedReason: "Aguardando vistoria", completedAt: enteredAt, actorId: undefined });
+    await impound.applyTransition({ tenantId: TENANT, processId: opened.id, expectedFrom: "IN_REMOVAL", to: "RECEPTION", setEnteredAt: true, setFrozenAt: false, event: { type: "STATUS_CHANGE", payload: { from: "IN_REMOVAL", to: "RECEPTION", reason: null }, occurredAt: enteredAt, actorId: undefined } });
+    charges.setProfileForTests(TENANT, profileId, { scope: "PUBLIC_AGREEMENT", model: "ROLLING_24H", cap: "SIX_MONTHS", dailyServiceCatalogId: randomUUID() });
+    charges.setTimezoneForTests(TENANT, opened.id, "UTC");
+    const item = await catalog.create({ tenantId: TENANT, name: "Guincho", requiresDestination: false, status: "active" });
+    const tariffRepo = new InMemoryTariffRepository();
+    const tariff = await tariffRepo.create({ tenantId: TENANT, priceTableId: TABLE, serviceCatalogId: item.id, unitPrice: 125.5, currency: "BRL", origin: "test-unit", billingMode: "UNIT", status: "active", validFrom: new Date("2026-01-01T00:00:00.000Z"), isActive: true });
+    const port = new RemovalMemoryPort();
+    const unit: RemovalUnitRunner = {
+      async run(_tenantId, work) { return work({ charges: port, resolveCatalog: async () => item.id, tariffRepo, scopedResolver: async () => new Set([TABLE]), recordTieBreak: () => undefined }); },
+      peekRemoval: (tenantId, actionId) => port.findRemovalByClientAction(tenantId, actionId),
+    };
+    const itemService = createChargeServiceWithRemovalRunner(async () => tariff, unit);
+    const row = await itemService.createWithItem(ACTOR, opened.id, { kind: "REMOVAL", service_catalog_id: item.id, informed_quantity: "1.00" });
+    assert.equal(row.kind, "REMOVAL");
+    assert.equal(row.serviceCatalogId, item.id);
+    assert.equal(row.unitAmount, "125.50");
+  } finally {
+    resetImpoundRuntimeForTests();
+    resetChargeRuntimeForTests();
+    resetServiceCatalogRuntimeForTests();
+  }
 });
 
 test("T-09: tarifa ausente, vencida ou não publicada falha fechado sem estado", async () => {

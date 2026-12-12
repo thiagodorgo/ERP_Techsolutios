@@ -7,7 +7,7 @@ import type { AddressInfo } from "node:net";
 import test from "node:test";
 
 import type { PrismaClient } from "@prisma/client";
-import type { ChargeActorContext } from "../src/modules/charging/charge.types.js";
+import type { ChargeActorContext, ProcessCharge } from "../src/modules/charging/charge.types.js";
 
 const connectionString = process.env.DATABASE_URL;
 
@@ -187,6 +187,56 @@ if (!connectionString) {
       assert.deepEqual(await snapshot(h.admin, h.tenantId, h.processA), before);
     } finally { await teardown(h); }
   });
+
+  test("T-10: mesma client_action_id em processos distintos sob intercalação forçada devolve 409 client_action_id_reused", async () => {
+    const h = await bootstrap(connectionString);
+    try {
+      const action = randomUUID();
+      const result = await interleaveRemoval(h, { winnerProcess: h.processA, loserProcess: h.processB, winnerAction: action, loserAction: action });
+      assert.equal(result.winner.processId, h.processA);
+      assert.ok(result.loserError !== undefined, "o perdedor precisa falhar, não receber a linha do outro processo");
+      assert.equal((result.loserError as { statusCode?: unknown }).statusCode, 409);
+      assert.ok(hasReason(result.loserError, "client_action_id_reused"), JSON.stringify(result.loserError));
+      const rows = await h.admin.$queryRawUnsafe<Array<{ process_id: string }>>(
+        "SELECT process_id::text FROM process_charges WHERE tenant_id=$1::uuid AND kind='REMOVAL'", h.tenantId);
+      assert.deepEqual(rows.map((row) => row.process_id), [h.processA]);
+      const eventsB = await h.admin.$queryRawUnsafe<Array<{ count: bigint }>>(
+        "SELECT count(*)::bigint AS count FROM custody_events WHERE tenant_id=$1::uuid AND process_id=$2::uuid AND type='CHARGE_ACCRUAL'", h.tenantId, h.processB);
+      assert.equal(Number(eventsB[0]?.count), 0);
+    } finally { await teardown(h); }
+  });
+
+  test("T-10: outra client_action_id no mesmo processo pela rota real devolve 409 removal_already_charged", async () => {
+    const h = await bootstrap(connectionString);
+    try {
+      const winner = await h.service.createRemoval(h.actor, h.processA, { client_action_id: randomUUID() });
+      assert.equal(winner.processId, h.processA);
+      const loserError = await h.service.createRemoval(h.actor, h.processA, { client_action_id: randomUUID() })
+        .then(() => undefined, (error) => error);
+      assert.ok(loserError !== undefined, "a segunda remoção do mesmo processo precisa falhar");
+      assert.equal((loserError as { statusCode?: unknown }).statusCode, 409);
+      assert.ok(hasReason(loserError, "removal_already_charged"), JSON.stringify(loserError));
+      const rows = await h.admin.$queryRawUnsafe<Array<{ count: bigint }>>(
+        "SELECT count(*)::bigint AS count FROM process_charges WHERE tenant_id=$1::uuid AND process_id=$2::uuid AND kind='REMOVAL'", h.tenantId, h.processA);
+      assert.equal(Number(rows[0]?.count), 1);
+    } finally { await teardown(h); }
+  });
+
+  test("T-10: P2002 no append da remoção falha fechado em 409 client_action_id_reused e não deixa estado", async () => {
+    const h = await bootstrap(connectionString);
+    try {
+      const before = await snapshot(h.admin, h.tenantId, h.processA);
+      const error = await forceRemovalAppendP2002(h);
+      assert.ok(error !== undefined, "a remoção precisa falhar pelo P2002 do append");
+      assert.equal((error as { statusCode?: unknown }).statusCode, 409);
+      assert.ok(hasReason(error, "client_action_id_reused"), JSON.stringify(error));
+      const after = await snapshot(h.admin, h.tenantId, h.processA);
+      assert.equal(after.charges, before.charges);
+      const accrual = await h.admin.$queryRawUnsafe<Array<{ count: bigint }>>(
+        "SELECT count(*)::bigint AS count FROM custody_events WHERE tenant_id=$1::uuid AND process_id=$2::uuid AND type='CHARGE_ACCRUAL'", h.tenantId, h.processA);
+      assert.equal(Number(accrual[0]?.count), 0);
+    } finally { await teardown(h); }
+  });
 }
 
 async function bootstrap(url: string, processCount = 2) {
@@ -251,4 +301,61 @@ async function teardown(h: Awaited<ReturnType<typeof bootstrap>>) {
   });
   await h.admin.tenant.deleteMany({ where: { id: h.tenantId } });
   await h.admin.$disconnect();
+}
+
+async function waitForLockWait(h: Awaited<ReturnType<typeof bootstrap>>, queryFragment: string): Promise<void> {
+  for (let attempt = 0; attempt < 400; attempt += 1) {
+    const waits = await h.admin.$queryRawUnsafe<Array<{ count: bigint }>>(
+      "SELECT count(*)::bigint AS count FROM pg_stat_activity WHERE usename=$1 AND wait_event_type='Lock' AND state='active' AND query ILIKE '%' || $2 || '%'",
+      h.roleName, queryFragment);
+    if (Number(waits[0]?.count) > 0) return;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  throw new Error(`backend never waited on lock for ${queryFragment}`);
+}
+
+async function interleaveRemoval(
+  h: Awaited<ReturnType<typeof bootstrap>>,
+  options: { winnerProcess: string; loserProcess: string; winnerAction: string; loserAction: string },
+): Promise<{ winner: ProcessCharge; loserError: unknown }> {
+  let releaseLoserLock!: () => void;
+  const loserLockHeld = new Promise<void>((resolve) => { releaseLoserLock = resolve; });
+  let signalLoserLocked!: () => void;
+  const loserLocked = new Promise<void>((resolve) => { signalLoserLocked = resolve; });
+  const adminTx = h.admin.$transaction(async (tx) => {
+    await tx.$queryRawUnsafe("SELECT id FROM impound_processes WHERE tenant_id=$1::uuid AND id=$2::uuid FOR UPDATE", h.tenantId, options.loserProcess);
+    signalLoserLocked();
+    await loserLockHeld;
+  }, { timeout: 30_000 });
+  await loserLocked;
+  const loserPromise = h.service.createRemoval(h.actor, options.loserProcess, { client_action_id: options.loserAction })
+    .then((value) => ({ value, error: undefined as unknown }), (error) => ({ value: undefined as ProcessCharge | undefined, error }));
+  try {
+    await waitForLockWait(h, "FOR UPDATE");
+    const winner = await h.service.createRemoval(h.actor, options.winnerProcess, { client_action_id: options.winnerAction });
+    releaseLoserLock();
+    await adminTx;
+    const loser = await loserPromise;
+    return { winner, loserError: loser.error };
+  } catch (error) {
+    releaseLoserLock();
+    await adminTx.catch(() => undefined);
+    await loserPromise.catch(() => undefined);
+    throw error;
+  }
+}
+
+async function forceRemovalAppendP2002(h: Awaited<ReturnType<typeof bootstrap>>): Promise<unknown> {
+  const head = await h.admin.$queryRawUnsafe<Array<{ custody_seq_head: number }>>(
+    "SELECT custody_seq_head FROM impound_processes WHERE tenant_id=$1::uuid AND id=$2::uuid", h.tenantId, h.processA);
+  const nextSeq = Number(head[0]?.custody_seq_head) + 1;
+  await h.admin.$executeRawUnsafe(
+    "INSERT INTO custody_events (tenant_id,process_id,seq,type,payload,occurred_at,prev_hash,hash) VALUES ($1::uuid,$2::uuid,$3,'STATUS_CHANGE','{}'::jsonb,now(),$4,$5)",
+    h.tenantId, h.processA, nextSeq, "0".repeat(64), "f".repeat(64));
+  try {
+    await h.service.createRemoval(h.actor, h.processA, { client_action_id: randomUUID() });
+    return undefined;
+  } catch (error) {
+    return error;
+  }
 }

@@ -263,7 +263,10 @@ export class InMemoryChargeRepository implements ChargeRepository {
 
   async createRemovalCharge(input: CreateRemovalChargeInput): Promise<ProcessCharge> {
     const existingAction = await this.findRemovalByClientAction(input.tenantId, input.clientActionId);
-    if (existingAction) return existingAction;
+    if (existingAction) {
+      if (existingAction.processId === input.processId) return existingAction;
+      throw new ChargeError(409, "CHARGE_CONFLICT", "client_action_id_reused", "A chave de ação já foi usada em outro processo.");
+    }
     const process = await this.impound.findProcessById(input.tenantId, input.processId);
     if (!process) {
       throw new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");

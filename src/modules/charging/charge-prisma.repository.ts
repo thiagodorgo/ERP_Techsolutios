@@ -147,7 +147,10 @@ export class PrismaChargeRepository implements ChargeRepository {
       throw new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
     const existingAction = await this.findRemovalByClientAction(input.tenantId, input.clientActionId);
-    if (existingAction) return existingAction;
+    if (existingAction) {
+      if (existingAction.processId === input.processId) return existingAction;
+      throw new ChargeError(409, "CHARGE_CONFLICT", "client_action_id_reused", "A chave de ação já foi usada em outro processo.");
+    }
     const existingRemoval = await this.client.processCharge.findFirst({
       where: { tenant_id: input.tenantId, process_id: input.processId, kind: "REMOVAL" },
     });
