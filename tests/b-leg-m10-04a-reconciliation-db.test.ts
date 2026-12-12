@@ -103,7 +103,7 @@ function mediaInput(ctx: Ctx, pieces: readonly LegacyM02MediaPieceInput[], files
 }
 
 function piece(ctx: Ctx, ref: string, overrides: Partial<LegacyM02MediaPieceInput> = {}): LegacyM02MediaPieceInput {
-  return { sourceRef: ref, sourceTable: "veiculos_fotos", sourceKey: ref, sourceColumn: "vef_nome_foto_adicional1", kind: "photo", stage: "ENTRY", position: "FRONT", custody: { kind: "open", processId: ctx.processId }, ...overrides };
+  return { sourceRef: ref, sourceTable: "veiculos_fotos", sourceKey: "vehicle-1", sourceColumn: "vef_nome_foto_adicional1", kind: "photo", stage: "ENTRY", position: "FRONT", custody: { kind: "open", processId: ctx.processId }, ...overrides };
 }
 
 if (!DATABASE_URL) throw new Error("B-LEG-M10-04a exige DATABASE_URL no job backend-postgres");
@@ -252,6 +252,10 @@ if (!DATABASE_URL) throw new Error("B-LEG-M10-04a exige DATABASE_URL no job back
     assert.equal(attempted.count, 0);
     const bRecord = await admin.historicalRecord.findFirstOrThrow({ where: { tenant_id: b.tenantId, source_table: "vistoriacarro", source_key: "1" } });
     assert.equal(bRecord.payload_schema_version, "vistoriacarro@1");
+    const outside = await a.runner.run({ ...runnerInput(a, []), existingBatchId: b.batchId }).then(() => "accepted", (error: Error) => error.message);
+    const unknown = await a.runner.run({ ...runnerInput(a, []), existingBatchId: randomUUID() }).then(() => "accepted", (error: Error) => error.message);
+    assert.equal(outside, unknown);
+    assert.match(outside, /legacy_import_batch_not_found/);
   });
 
   test("T04A-08: replay das duas portas não duplica run, mapa, anexo nem contador", async () => {

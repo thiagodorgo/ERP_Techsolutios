@@ -1,5 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 
+import { LegacyImportError } from "../legacy-import.types.js";
+
 /** A parity row carries only an opaque identity and a verdict. Values never enter errors or logs. */
 export type M02InspectionFieldParity = {
   readonly sourceTable: string;
@@ -13,11 +15,13 @@ export type M02MediaParity = M02InspectionFieldParity;
 export type M02ReconciliationRow = {
   readonly sourceTable: string;
   readonly sourceKeyRef: string;
+  /** Distingue peças de mídia da mesma linha legada; nunca entra no relatório ou no erro. */
+  readonly originRef?: string;
   readonly fields: Readonly<Record<string, unknown>>;
 };
 
-function identity(row: Pick<M02ReconciliationRow, "sourceTable" | "sourceKeyRef">): string {
-  return JSON.stringify([row.sourceTable, row.sourceKeyRef]);
+function identity(row: Pick<M02ReconciliationRow, "sourceTable" | "sourceKeyRef" | "originRef">): string {
+  return JSON.stringify([row.sourceTable, row.sourceKeyRef, row.originRef ?? null]);
 }
 
 function reconcileRows(
@@ -69,6 +73,9 @@ function safeToken(value: string): string {
 export function assertM02SliceReconciled(report: readonly M02InspectionFieldParity[]): void {
   const mismatch = report.find((row) => !row.matched);
   if (mismatch) {
-    throw new Error(`legacy_m02_reconciliation_mismatch:${safeToken(mismatch.sourceTable)}:${safeToken(mismatch.sourceColumn)}:${safeToken(mismatch.sourceKeyRef)}`);
+    throw new LegacyImportError(
+      "legacy_m02_reconciliation_mismatch",
+      `${safeToken(mismatch.sourceTable)}:${safeToken(mismatch.sourceColumn)}:${safeToken(mismatch.sourceKeyRef)}`,
+    );
   }
 }

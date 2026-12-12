@@ -53,11 +53,13 @@ test("T04A-02: direção e papel das assinaturas não podem ser trocados", () =>
 
 test("T04A-03: scan_failed e pending_review não se tornam stored", () => {
   const expected = [
-    { sourceTable: "veiculos_fotos", sourceKeyRef: "opaque-1", fields: { status: "scan_failed", "manifest.status": "scan_failed" } },
-    { sourceTable: "veiculos_fotos", sourceKeyRef: "opaque-2", fields: { status: "pending_review", "manifest.status": "pending_review" } },
+    { sourceTable: "veiculos_fotos", sourceKeyRef: "same-vehicle", originRef: "piece-1", fields: { status: "scan_failed", "manifest.status": "scan_failed" } },
+    { sourceTable: "veiculos_fotos", sourceKeyRef: "same-vehicle", originRef: "piece-2", fields: { status: "pending_review", "manifest.status": "pending_review" } },
+    { sourceTable: "veiculos_fotos", sourceKeyRef: "same-vehicle", originRef: "piece-3", fields: { status: "pending_review", "manifest.status": "pending_review" } },
   ];
-  const observed = expected.map((piece) => ({ ...piece, fields: { status: "stored", "manifest.status": "stored" } }));
+  const observed = expected.map((piece, index) => index < 2 ? { ...piece, fields: { status: "stored", "manifest.status": "stored" } } : piece);
   const report = reconcileM02MediaSlice(expected, observed);
+  assert.equal(report.length, 6);
   assert.equal(report.filter((entry) => !entry.matched).length, 4);
   assert.throws(() => assertM02SliceReconciled(report), /legacy_m02_reconciliation_mismatch/);
 });

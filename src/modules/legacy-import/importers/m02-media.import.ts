@@ -281,9 +281,9 @@ async function readMediaParity(
       savedSha256: prior?.checksumSha256 ?? null,
       computedSha256: piece.checksumSha256,
     }).conflict;
-    const expectedStatus = target === null ? null : conflict ? prior?.status ?? null :
+    const expectedStatus = target === null ? prior?.status ?? null : conflict ? prior?.status ?? null :
       piece.status !== "stored" && prior?.status === "stored" ? "stored" : piece.status;
-    const expectedChecksum = target === null ? null : conflict || (piece.status !== "stored" && prior?.status === "stored")
+    const expectedChecksum = target === null ? prior?.checksumSha256 ?? null : conflict || (piece.status !== "stored" && prior?.status === "stored")
       ? prior?.checksumSha256 ?? null : piece.checksumSha256;
     const shouldHaveOpenAttachment = target?.processId !== null && target?.processId !== undefined && expectedStatus === "stored";
     const expectedFields: Record<string, unknown> = {
@@ -291,6 +291,10 @@ async function readMediaParity(
       "manifest.checksum_sha256": expectedChecksum,
       "manifest.source_table": expectedStatus === null ? null : piece.sourceTable,
       "manifest.source_column": expectedStatus === null ? null : piece.sourceColumn,
+      "manifest.kind": expectedStatus === null ? null : piece.kind,
+      "manifest.has_storage": expectedStatus === "stored",
+      "manifest.integrity_verified": expectedStatus === "stored",
+      "manifest.content_approved": expectedStatus === "stored",
       "attachment.present": shouldHaveOpenAttachment,
     };
     const actualFields: Record<string, unknown> = {
@@ -298,6 +302,10 @@ async function readMediaParity(
       "manifest.checksum_sha256": manifest?.checksum_sha256 ?? null,
       "manifest.source_table": manifest?.source_table ?? null,
       "manifest.source_column": manifest?.source_column ?? null,
+      "manifest.kind": manifest?.kind ?? null,
+      "manifest.has_storage": manifest?.storage_key !== null && manifest?.storage_key !== undefined,
+      "manifest.integrity_verified": manifest?.integrity_verified_at !== null && manifest?.integrity_verified_at !== undefined,
+      "manifest.content_approved": manifest?.content_check_approved_at !== null && manifest?.content_check_approved_at !== undefined,
       "attachment.present": attachment !== null,
     };
     if (shouldHaveOpenAttachment) {
@@ -308,8 +316,8 @@ async function readMediaParity(
       actualFields["attachment.stage"] = (attachment?.metadata as Record<string, unknown> | null)?.stage ?? null;
       actualFields["attachment.position"] = (attachment?.metadata as Record<string, unknown> | null)?.position ?? null;
     }
-    expected.push({ sourceTable: piece.sourceTable, sourceKeyRef, fields: expectedFields });
-    observed.push({ sourceTable: piece.sourceTable, sourceKeyRef, fields: actualFields });
+    expected.push({ sourceTable: piece.sourceTable, sourceKeyRef, originRef: piece.sourceRef, fields: expectedFields });
+    observed.push({ sourceTable: piece.sourceTable, sourceKeyRef, originRef: piece.sourceRef, fields: actualFields });
   }
   return reconcileM02MediaSlice(expected, observed);
 }
