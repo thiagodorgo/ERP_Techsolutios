@@ -41,6 +41,8 @@ import type {
   ProcessExit,
   ListImpoundProcessInput,
   ListImpoundProcessResult,
+  ImpoundProcessSummary,
+  PersonGap,
   LegalRestrictionType,
   ProcessLegalRestriction,
   ProcessOperationalProfile,
@@ -186,6 +188,8 @@ export type SpotAccessScope = {
 export interface ImpoundRepository {
   createProcess(input: CreateImpoundProcessInput): Promise<ImpoundProcess>;
   listProcesses(input: ListImpoundProcessInput): Promise<ListImpoundProcessResult>;
+  // B-LEG-M08-03b — resumo escopado (tenant + filial/pátio/perfil) para o insights; scope undefined = org inteira.
+  listScopedProcesses(tenantId: string, scope?: { allowedYardIds: readonly string[]; allowedProfileIds: readonly string[]; allowedBranchIds: readonly string[] }): Promise<readonly ImpoundProcessSummary[]>;
   findProcessById(tenantId: string, processId: string): Promise<ImpoundProcess | undefined>;
   listLegalRestrictions(tenantId: string, processId: string): Promise<readonly ProcessLegalRestriction[]>;
   listActiveLegalRestrictions(tenantId: string, processIds: readonly string[]): Promise<readonly ProcessLegalRestriction[]>;
@@ -294,6 +298,9 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
   // B-LEG-M01-02 (conserto do achado 1) — data de saída por processo para o filtro de período "exit". Test-only:
   // em produção a data nasce em impound_releases.released_at (consumação da liberação, bloco 06).
   private readonly releaseDates = new Map<string, Date>();
+  // B-LEG-M08-03b — test-only: fatos de papel/contato para o person_gap da lista em memória.
+  private readonly processPartyRoles = new Map<string, Map<string, { role: string; partyId: string; endedAt?: Date }[]>>();
+  private readonly partyContacts = new Map<string, { street?: string; postalCode?: string; isCurrent?: boolean }[]>();
   private readonly lateEntryGrants: LateEntryGrant[] = [];
   private readonly processExits = new Map<string, ProcessExit>();
   private readonly entryCorrectionQueue = new Map<string, Promise<void>>();
@@ -541,6 +548,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       .filter((process) => input.financialInstitutionId === undefined || process.financialInstitutionId === input.financialInstitutionId)
       .filter((process) => input.financed === undefined || (process.financialInstitutionId !== undefined) === input.financed)
       .filter((process) => restrictionProcessIds === undefined || restrictionProcessIds.has(process.id))
+      .filter((process) => input.personGap === undefined || this.personGapMatches(process, input.personGap))
       .filter(
         (process) =>
           input.allowedYardIds === undefined ||
@@ -574,6 +582,18 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       byType.set(restriction.type, bucket);
     }
     return byType;
+  }
+
+  // B-LEG-M08-03b — predicado de lacuna de pessoa, espelho do buildWhere (Prisma).
+  private personGapMatches(process: ImpoundProcess, gap: PersonGap): boolean {
+    const rolesByParty = this.processPartyRoles.get(process.id);
+    const roles = [...(rolesByParty?.values() ?? [])].flat();
+    const owners = roles.filter((r) => r.role === "OWNER" && !r.endedAt);
+    if (gap === "missing_owner") return owners.length === 0;
+    return owners.some((owner) => {
+      const contacts = this.partyContacts.get(owner.partyId) ?? [];
+      return !contacts.some((c) => c.isCurrent !== false && (c.street != null || c.postalCode != null));
+    });
   }
 
   private hasMissingRequiredEntryPhotos(process: ImpoundProcess): boolean {
@@ -610,6 +630,16 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
   async findProcessById(tenantId: string, processId: string): Promise<ImpoundProcess | undefined> {
     const process = this.processes.get(processId);
     return process?.tenantId === tenantId ? process : undefined;
+  }
+
+  async listScopedProcesses(tenantId: string, scope?: { allowedYardIds: readonly string[]; allowedProfileIds: readonly string[]; allowedBranchIds: readonly string[] }): Promise<readonly ImpoundProcessSummary[]> {
+    return [...this.processes.values()]
+      .filter((p) => p.tenantId === tenantId)
+      .filter((p) => scope === undefined
+        || (p.yardId !== undefined && scope.allowedYardIds.includes(p.yardId))
+        || scope.allowedProfileIds.includes(p.profileId)
+        || (p.branchId !== undefined && scope.allowedBranchIds.includes(p.branchId)))
+      .map((p) => ({ id: p.id, yardId: p.yardId, profileId: p.profileId, branchId: p.branchId, createdAt: p.createdAt }));
   }
 
   async listLegalRestrictions(tenantId: string, processId: string): Promise<readonly ProcessLegalRestriction[]> {
@@ -1424,6 +1454,20 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     this.releaseDates.set(processId, releasedAt);
   }
 
+  seedProcessPartyRoleForTests(processId: string, partyId: string, role: string, endedAt?: Date): void {
+    const byParty = this.processPartyRoles.get(processId) ?? new Map<string, { role: string; partyId: string; endedAt?: Date }[]>();
+    const rows = byParty.get(partyId) ?? [];
+    rows.push({ role, partyId, endedAt });
+    byParty.set(partyId, rows);
+    this.processPartyRoles.set(processId, byParty);
+  }
+
+  seedPartyContactForTests(partyId: string, contact: { street?: string; postalCode?: string; isCurrent?: boolean }): void {
+    const rows = this.partyContacts.get(partyId) ?? [];
+    rows.push(contact);
+    this.partyContacts.set(partyId, rows);
+  }
+
   async findProfileRequiredSets(tenantId: string, profileId: string): Promise<readonly string[] | null> {
     return this.profileRequiredSets.get(`${tenantId}:${profileId}`) ?? null;
   }
@@ -1503,6 +1547,8 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     this.lateEntryGrants.length = 0;
     this.entryPricingProfiles.clear();
     this.removalCatalogLinks.length = 0;
+    this.processPartyRoles.clear();
+    this.partyContacts.clear();
   }
 
   getAuditAnchorsForTests(): readonly CustodyAuditAnchor[] {

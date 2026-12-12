@@ -7,7 +7,7 @@ import type {
   ReleaseView,
   ReleaseTerm,
 } from "./release.types.js";
-import { maskDocument } from "../parties/party.dto.js";
+import { maskDocument, maskName } from "../parties/party.dto.js";
 
 // Labels PT-BR (neutralidade white-label: "autoridade/órgão/proprietário/quem retira", NUNCA "polícia").
 const KIND_LABELS: Record<ReleaseKind, string> = {
@@ -51,7 +51,7 @@ export function toImpoundReleaseDto(release: ImpoundRelease, personalDataRead = 
     authorityApprovedAt: release.authorityApprovedAt ? release.authorityApprovedAt.toISOString() : null,
     authorityReference: release.authorityReference ?? null,
     authorityNote: release.authorityNote ?? null,
-    recipientName: release.recipientName ?? null,
+    recipientName: personalDataRead ? release.recipientName ?? null : maskName(release.recipientName),
     recipientDocument: personalDataRead ? release.recipientDocument ?? null : maskDocument(release.recipientDocument),
     recipientRelationship: release.recipientRelationship ?? null,
     recipientRelationshipLabel: release.recipientRelationship ? RELATIONSHIP_LABELS[release.recipientRelationship] : null,
