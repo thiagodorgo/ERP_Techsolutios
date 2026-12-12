@@ -18,6 +18,10 @@ const connectionString = baseConnectionString ? withApplicationName(baseConnecti
 if (connectionString) process.env.DATABASE_URL = connectionString;
 const rawAdminConnectionString = process.env.ADMIN_DATABASE_URL ?? baseConnectionString;
 const adminConnectionString = rawAdminConnectionString ? withApplicationName(rawAdminConnectionString, `${APP_NAME}-adm`) : undefined;
+let admin: ReturnType<typeof createPrismaClient>;
+let role: EphemeralRole;
+let runtime: ReturnType<typeof createPrismaClient>;
+let repo: RlsPrismaReleaseRepository;
 
 const REVERSAL_COLUMNS = {
   decisionChk: "release_authority_reversals_decision_chk",
@@ -38,10 +42,7 @@ const REVERSAL_FKS = [
 if (!connectionString) {
   test("B-LEG-M09-05 release-reversal -db requer DATABASE_URL", { skip: "Defina DATABASE_URL para o PostgreSQL descartável." });
 } else {
-  let admin: ReturnType<typeof createPrismaClient>;
-  let role: EphemeralRole;
-  let runtime: ReturnType<typeof createPrismaClient>;
-  let repo: RlsPrismaReleaseRepository;
+
 
   before(async () => {
     admin = createPrismaClient(adminConnectionString!);
@@ -85,11 +86,11 @@ if (!connectionString) {
       const beforeDecision = await md5Decision(admin, ctx);
       await assert.rejects(
         () => admin.$executeRaw`UPDATE release_authority_reversals SET reason = 'X' WHERE tenant_id = ${ctx.tenantId}::uuid`,
-        /restrict_violation/,
+        /append-only|23001/,
       );
       await assert.rejects(
         () => admin.$executeRaw`DELETE FROM release_authority_reversals WHERE tenant_id = ${ctx.tenantId}::uuid`,
-        /restrict_violation/,
+        /append-only|23001/,
       );
       const afterDecision = await md5Decision(admin, ctx);
       assert.equal(afterDecision, beforeDecision, "a decisão APPROVED original não muda");
@@ -136,7 +137,7 @@ if (!connectionString) {
       assert.equal(afterHead.hash, afterHead.latestEventHash, "âncora do processo casa com a ponta da cadeia");
       await assert.rejects(
         () => admin.$executeRaw`UPDATE release_authority_reversals SET reason = 'Y' WHERE tenant_id = ${ctx.tenantId}::uuid`,
-        /restrict_violation/,
+        /append-only|23001/,
       );
     } finally {
       await teardownTenant(admin, ctx.tenantId);

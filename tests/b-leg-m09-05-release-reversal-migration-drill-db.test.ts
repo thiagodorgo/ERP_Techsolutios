@@ -215,11 +215,12 @@ if (!connectionString) {
             `WO-${tag}`,
           )) as Array<{ id: string }>;
           const [process] = (await db.$queryRawUnsafe(
-            `INSERT INTO impound_processes (tenant_id, profile_id, service_order_id, origin_authority, vehicle_unidentified, unidentified_reason, status, entered_at)
-             VALUES ($1::uuid, $2::uuid, $3::uuid, 'Autoridade', false, NULL, 'RELEASE_IN_PROGRESS', now()) RETURNING id`,
+            `INSERT INTO impound_processes (tenant_id, profile_id, service_order_id, origin_authority, vehicle_plate, vehicle_unidentified, unidentified_reason, status, entered_at)
+             VALUES ($1::uuid, $2::uuid, $3::uuid, 'Autoridade', $4, false, NULL, 'RELEASE_IN_PROGRESS', now()) RETURNING id`,
             tenantId,
             profile.id,
             workOrder.id,
+            `PLA-${tag}`,
           )) as Array<{ id: string }>;
           const [release] = (await db.$queryRawUnsafe(
             `INSERT INTO impound_releases (tenant_id, process_id, kind, status, recipient_name, authority_approved_by, authority_approved_at)
