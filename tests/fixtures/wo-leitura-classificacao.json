@@ -796,6 +796,24 @@
   "GET /api/v1/reports/financial-titles/export": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/reports/process-movements": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/reports/process-movements/export": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/reports/process-movements/exports/:exportJobId": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/reports/removals": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/reports/removals/export": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/reports/removals/exports/:exportJobId": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/reports/scopes": {
     "classe": "SEM-DADO-DE-OS"
   },
