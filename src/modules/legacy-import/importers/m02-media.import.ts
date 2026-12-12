@@ -104,14 +104,24 @@ async function applySlice(
   slice: readonly PlannedLegacyM02MediaPiece[],
 ): Promise<LegacyM02MediaCounters> {
   // Lê o manifesto existente das origens da fatia ANTES de escrever (repetição converge).
-  const existingByRef = new Map<string, { readonly id: string; readonly checksumSha256: string | null; readonly status: string }>();
+  const existingByRef = new Map<string, { readonly id: string; readonly checksumSha256: string | null; readonly status: string; readonly kind: string }>();
+  const existingKindByHistoricalOrigin = new Map<string, string>();
   if (slice.length > 0) {
+    const historicalOrigins = slice.flatMap((piece) => piece.kind === "signature" && piece.custody.kind === "closed"
+      ? [{ historical_record_id: piece.custody.historicalRecordId, source_table: piece.sourceTable, source_column: piece.sourceColumn }]
+      : []);
+    if (historicalOrigins.length > 0) {
+      const historicalRows = await tx.historicalAttachment.findMany({ where: { tenant_id: tenantId, OR: historicalOrigins } });
+      for (const row of historicalRows) {
+        existingKindByHistoricalOrigin.set(JSON.stringify([row.historical_record_id, row.source_table, row.source_column]), row.kind);
+      }
+    }
     const found = await tx.historicalAttachment.findMany({
       where: { tenant_id: tenantId, manifest_ref: { in: slice.map((piece) => piece.sourceRef) } },
     });
     for (const row of found) {
       if (row.manifest_ref !== null) {
-        existingByRef.set(row.manifest_ref, { id: row.id, checksumSha256: row.checksum_sha256, status: row.status });
+        existingByRef.set(row.manifest_ref, { id: row.id, checksumSha256: row.checksum_sha256, status: row.status, kind: row.kind });
       }
     }
   }
@@ -250,7 +260,7 @@ async function applySlice(
     });
   }
 
-  const mediaReport = await readMediaParity(tx, tenantId, input.sourceSystem, slice, existingByRef, declaredByRef);
+  const mediaReport = await readMediaParity(tx, tenantId, input.sourceSystem, slice, existingByRef, existingKindByHistoricalOrigin, declaredByRef);
   assertM02SliceReconciled(mediaReport);
   return { total: slice.length, stored, absent, held };
 }
@@ -260,7 +270,8 @@ async function readMediaParity(
   tenantId: string,
   sourceSystem: string,
   slice: readonly PlannedLegacyM02MediaPiece[],
-  existingByRef: ReadonlyMap<string, { readonly status: string; readonly checksumSha256: string | null }>,
+  existingByRef: ReadonlyMap<string, { readonly status: string; readonly checksumSha256: string | null; readonly kind: string }>,
+  existingKindByHistoricalOrigin: ReadonlyMap<string, string>,
   declaredByRef: ReadonlyMap<string, string | null>,
 ) {
   const expected: M02ReconciliationRow[] = [];
@@ -285,13 +296,18 @@ async function readMediaParity(
       piece.status !== "stored" && prior?.status === "stored" ? "stored" : piece.status;
     const expectedChecksum = target === null ? prior?.checksumSha256 ?? null : conflict || (piece.status !== "stored" && prior?.status === "stored")
       ? prior?.checksumSha256 ?? null : piece.checksumSha256;
+    const initialHistoricalKind = piece.custody.kind === "closed"
+      ? existingKindByHistoricalOrigin.get(JSON.stringify([piece.custody.historicalRecordId, piece.sourceTable, piece.sourceColumn]))
+      : undefined;
+    const keepsPriorKind = target === null || conflict || (prior?.status === "stored") || piece.status !== "stored";
+    const expectedKind = expectedStatus === null ? null : keepsPriorKind ? prior?.kind ?? initialHistoricalKind ?? piece.kind : piece.kind;
     const shouldHaveOpenAttachment = target?.processId !== null && target?.processId !== undefined && expectedStatus === "stored";
     const expectedFields: Record<string, unknown> = {
       "manifest.status": expectedStatus,
       "manifest.checksum_sha256": expectedChecksum,
       "manifest.source_table": expectedStatus === null ? null : piece.sourceTable,
       "manifest.source_column": expectedStatus === null ? null : piece.sourceColumn,
-      "manifest.kind": expectedStatus === null ? null : piece.kind,
+      "manifest.kind": expectedKind,
       "manifest.has_storage": expectedStatus === "stored",
       "manifest.integrity_verified": expectedStatus === "stored",
       "manifest.content_approved": expectedStatus === "stored",
