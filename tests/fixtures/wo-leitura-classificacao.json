@@ -411,6 +411,9 @@
   "GET /api/v1/impound-processes/:processId/release/term": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/impound-processes/:processId/settlement-receipt/:id": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/impound-processes/:processId/verify": {
     "classe": "SEM-DADO-DE-OS"
   },

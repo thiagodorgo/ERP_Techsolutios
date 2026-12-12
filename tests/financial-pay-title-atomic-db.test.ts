@@ -362,7 +362,7 @@ async function seedTenant(h: Harness, tag: string) {
     userId: user.id,
     accountId: account.id,
     titleId: title.id,
-    actor: { tenantId: tenant.id, userId: user.id, roles: [], permissions: [] },
+    actor: { tenantId: tenant.id, userId: user.id, roles: [], permissions: ["financial_receivables:read" as const] },
   };
 }
 

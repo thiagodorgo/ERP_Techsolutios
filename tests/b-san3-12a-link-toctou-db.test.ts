@@ -197,7 +197,7 @@ async function seed(h: Harness, tag: string) {
     otherTitleId: t2.id,
     actor: {
       tenantId: tenant.id, userId: user.id, roles: ["finance" as const],
-      permissions: ["cheques:read" as const, "cheques:create" as const, "cheques:update" as const, "financial_entries:create" as const, "financial_entries:read" as const],
+      permissions: ["cheques:read" as const, "cheques:create" as const, "cheques:update" as const, "financial_entries:create" as const, "financial_entries:read" as const, "financial_receivables:read" as const],
     },
   };
 }
