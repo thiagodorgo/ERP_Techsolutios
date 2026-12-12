@@ -78,6 +78,7 @@ import type {
   ImpoundProcessDetail,
   ImpoundProcessExitResult,
   ImpoundProcessListRow,
+  AuctionFunnelResult,
   ImpoundQueue,
   ImpoundStatus,
   LegalRestrictionAlert,
@@ -87,7 +88,7 @@ import type {
   ProcessLegalRestriction,
   ProcessOperationalProfile,
 } from "./impound.types.js";
-import { ImpoundError, LEGAL_RESTRICTION_TYPES, assertOtherDestinationExitOrigin } from "./impound.types.js";
+import { AUCTION_FUNNEL_STATUSES, ImpoundError, LEGAL_RESTRICTION_TYPES, assertOtherDestinationExitOrigin } from "./impound.types.js";
 import {
   assertIdentity,
   assertManualEntryMinimum,
@@ -189,6 +190,8 @@ function statusesForQueue(queue: ImpoundQueue): readonly ImpoundStatus[] {
       return ["ACTIVE_CUSTODY", "RECEPTION", "JUDICIAL_HOLD", "AUCTION_ELIGIBLE", "AUCTION_PREP", "LOTTED", "AUCTIONED", "AUCTION_CLOSED"];
     case "released":
       return ["RELEASED", "RELEASED_FOR_REPAIR"];
+    case "auction":
+      return AUCTION_FUNNEL_STATUSES;
   }
 }
 
@@ -436,6 +439,7 @@ export class ImpoundService {
     );
     const financed = readOptionalBoolean(query.financed);
     const restrictionType = parseOptionalRestrictionType(query.restriction_type ?? query.restrictionType);
+    const withoutActiveAuctionLot = readOptionalBoolean(query.without_auction_lot ?? query.withoutAuctionLot);
     const result = await this.repository.listProcesses({
       tenantId: actor.tenantId,
       statuses,
@@ -447,6 +451,7 @@ export class ImpoundService {
       ...(financialInstitutionId === undefined ? {} : { financialInstitutionId }),
       ...(financed === undefined ? {} : { financed }),
       ...(restrictionType === undefined ? {} : { restrictionType }),
+      ...(withoutActiveAuctionLot === undefined ? {} : { withoutActiveAuctionLot }),
       ...(scope.organizationWide
         ? {}
         : {
@@ -1809,6 +1814,26 @@ export class ImpoundService {
       crossAnchors: snapshot.crossAnchors,
     });
   }
+
+  async auctionFunnel(actor: ImpoundActorContext): Promise<AuctionFunnelResult> {
+    const scope = await this.resolveScope(actor);
+    const restriction = this.scopeRestriction(scope);
+    const stages = [];
+    let total = 0;
+    for (const status of AUCTION_FUNNEL_STATUSES) {
+      const page = await this.repository.listProcesses({ tenantId: actor.tenantId, statuses: [status], ...restriction, includeListColumns: false, limit: 1, offset: 0 });
+      const count = page.total;
+      stages.push({ status, count });
+      total += count;
+    }
+    const eligible = await this.repository.listProcesses({ tenantId: actor.tenantId, statuses: ["AUCTION_ELIGIBLE"], withoutActiveAuctionLot: true, ...restriction, includeListColumns: false, limit: 1, offset: 0 });
+    const byVehicleType = await this.repository.countAuctionEligibleWithoutLotByVehicleType({ tenantId: actor.tenantId, statuses: ["AUCTION_ELIGIBLE"], withoutActiveAuctionLot: true, ...restriction, includeListColumns: false, limit: 1, offset: 0 });
+    return { stages, total, eligible_without_lot: { total: eligible.total, by_vehicle_type: byVehicleType.map(({ vehicleTypeId, name, count }) => ({ vehicle_type_id: vehicleTypeId, name, count })) } };
+  }
+
+  private scopeRestriction(scope: EffectiveUserAccessScope) {
+    return scope.organizationWide ? {} : { allowedBranchIds: [...scope.branchIds], allowedYardIds: [...scope.yardIds], allowedProfileIds: [...scope.authorityIds] };
+  }
 }
 
 // Type-only usage of a parser to satisfy lint on rare code paths (plate patch normalization).
@@ -1964,7 +1989,6 @@ function assertNoPlateConfirmationInCorrection(body: RawRecord): void {
     );
   }
 }
-
 // ── runtime (env-gate memory×prisma), espelha yard/jurisdiction ─────────────────────────────────────────────
 // O repo de memória recebe o repo de PÁTIO de memória (mesmo singleton do OccupancyService de memória) → a
 // alocação atômica (assignSpotAtomic) compõe yard+impound de forma consistente nos testes InMemory.

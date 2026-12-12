@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import type { AuctionEventChangeRecord, AuctionEventFields, AuctionEventListQuery, AuctionEventRecord, AuctionLotRecord } from "./auction.types.js";
+import type { AuctionClassification, AuctionEventChangeRecord, AuctionEventFields, AuctionEventListQuery, AuctionEventRecord, AuctionEventSummary, AuctionLotListResult, AuctionLotProcessSnapshot, AuctionLotRecord } from "./auction.types.js";
+import { AUCTION_CLASSIFICATIONS } from "./auction.types.js";
 
 import type { ImpoundRepository, MemoryImpoundAuctionDep } from "../impound/impound.repository.js";
 import { FEDERAL_DEFAULTS } from "../jurisdiction/jurisdiction.defaults.js";
@@ -31,6 +32,7 @@ import {
   type WithdrawSettledInput,
 } from "./auction.types.js";
 import { isBelowMinBid, isPositiveMoney, maskEdictReference } from "./auction.validators.js";
+import { LEGAL_RESTRICTION_TYPE_LABELS } from "../impound/impound.dto.js";
 
 // Piso do prazo do edital em dias úteis (Lei 14.133/2021) — fonte única FEDERAL_DEFAULTS. A SUCATA (mais destrutiva
 // que a venda) exige o MESMO piso que a venda (sucata >= venda em rigor): um edital que embasa a sucata só é COMPLETO
@@ -69,7 +71,9 @@ export interface AuctionEventRepository {
   update(tenantId: string, eventId: string, actorId: string, expectedVersion: number, fields: AuctionEventFields, reason: string | null): Promise<AuctionEventRecord>;
   cancel(tenantId: string, eventId: string, actorId: string, expectedVersion: number, reason: string): Promise<AuctionEventRecord>;
   addLot(tenantId: string, eventId: string, processId: string, actorId: string, classification: AuctionLotRecord["classification"], legacyLabel: string | null): Promise<{ lot: AuctionLotRecord; created: boolean }>;
-  listLots(tenantId: string, eventId: string, offset: number, limit: number): Promise<{ items: AuctionLotRecord[]; total: number }>;
+  listLots(tenantId: string, eventId: string, offset: number, limit: number): Promise<AuctionLotListResult>;
+  summary(tenantId: string, query: { today: string; month: string }, isVisible: (process: { yardId?: string | null; profileId?: string }) => boolean): Promise<AuctionEventSummary>;
+  publishByEvent(tenantId: string, eventId: string, actorId: string, expectedVersion: number, edictOn: Date): Promise<AuctionEventRecord>;
   publish(tenantId: string, eventId: string, actorId: string, publishedAt: Date): Promise<void>;
 }
 
@@ -79,7 +83,9 @@ export class InMemoryAuctionEventRepository implements AuctionEventRepository {
   private readonly lots: AuctionLotRecord[] = [];
   constructor(private readonly processExists: (tenantId: string, processId: string) => Promise<boolean>,
     private readonly hasSale: (tenantId: string, processId: string) => Promise<boolean>,
-    private readonly branchExists: (tenantId: string, branchId: string) => Promise<boolean> = async () => false) {}
+    private readonly branchExists: (tenantId: string, branchId: string) => Promise<boolean> = async () => false,
+    private readonly processSnapshots?: (tenantId: string, processIds: readonly string[]) => Promise<Map<string, AuctionLotProcessSnapshot>>,
+    private readonly branchNames?: (tenantId: string, branchIds: readonly string[]) => Promise<Map<string, string>>) {}
 
   private async assertBranch(tenantId: string, branchId: string | null): Promise<void> {
     if (branchId && !await this.branchExists(tenantId, branchId))
@@ -90,8 +96,9 @@ export class InMemoryAuctionEventRepository implements AuctionEventRepository {
     const existing = this.events.find((row) => row.tenantId === tenantId && row.createdBy === actorId && row.clientActionId === actionId);
     if (existing) return { event: existing, created: false };
     await this.assertBranch(tenantId, fields.branchId);
+    const branchName = fields.branchId ? await this.branchNameFor(tenantId, fields.branchId) : null;
     const now = new Date();
-    const event: AuctionEventRecord = { id: randomUUID(), tenantId, ...fields, status: "DRAFT", version: 1,
+    const event: AuctionEventRecord = { id: randomUUID(), tenantId, ...fields, branchName, status: "DRAFT", version: 1,
       publishedAt: null, cancelledAt: null, cancelledBy: null, cancelledReason: null,
       createdBy: actorId, updatedBy: actorId, clientActionId: actionId, createdAt: now, updatedAt: now };
     this.events.push(event);
@@ -101,8 +108,7 @@ export class InMemoryAuctionEventRepository implements AuctionEventRepository {
   }
 
   async list(tenantId: string, query: AuctionEventListQuery) {
-    const rows = this.events.filter((row) => row.tenantId === tenantId && (query.includeCancelled || row.status !== "CANCELLED")
-      && matchesAuctionEventSearch(row, query.search));
+    const rows = this.events.filter((row) => row.tenantId === tenantId && matchesAuctionEventFilter(row, query));
     const direction = query.order === "asc" ? 1 : -1;
     rows.sort((a, b) => {
       if (query.sort === "id") return direction * compareText(a.id, b.id);
@@ -111,7 +117,7 @@ export class InMemoryAuctionEventRepository implements AuctionEventRepository {
       if (left === null || right === null) return left === right ? compareText(a.id, b.id) : left === null ? 1 : -1;
       return direction * compareText(left, right) || compareText(a.id, b.id);
     });
-    return { items: rows.slice(query.offset, query.offset + query.limit).map((event) => ({ event, lotCount: this.lots.filter((lot) => lot.tenantId === tenantId && lot.eventId === event.id && lot.status === "PLANNED").length })), total: rows.length };
+    return { items: rows.slice(query.offset, query.offset + query.limit).map((event) => ({ event, lotCount: this.plannedLotCount(tenantId, event.id) })), total: rows.length };
   }
 
   async get(tenantId: string, eventId: string) { return this.events.find((row) => row.tenantId === tenantId && row.id === eventId); }
@@ -124,7 +130,8 @@ export class InMemoryAuctionEventRepository implements AuctionEventRepository {
     if (before.version !== expectedVersion || before.status === "CANCELLED") throw new AuctionError(409, "AUCTION_CONFLICT", "version_conflict", "Auction event version changed.");
     if (before.status === "PUBLISHED" && !reason) throw new AuctionError(422, "AUCTION_INVALID", "reason_required", "A reason is required after publication.");
     if (fields.branchId !== before.branchId) await this.assertBranch(tenantId, fields.branchId);
-    const event = { ...before, ...fields, version: before.version + 1, updatedBy: actorId, updatedAt: new Date() };
+    const branchName = fields.branchId !== before.branchId ? await this.branchNameFor(tenantId, fields.branchId) : before.branchName ?? null;
+    const event = { ...before, ...fields, branchName, version: before.version + 1, updatedBy: actorId, updatedAt: new Date() };
     this.events[index] = event;
     this.changesRows.push({ id: randomUUID(), tenantId, eventId, version: event.version, actorId, reason,
       before: publicEventFields(before), after: publicEventFields(event), createdAt: event.updatedAt });
@@ -165,8 +172,14 @@ export class InMemoryAuctionEventRepository implements AuctionEventRepository {
   }
 
   async listLots(tenantId: string, eventId: string, offset: number, limit: number) {
-    const items = this.lots.filter((row) => row.tenantId === tenantId && row.eventId === eventId);
-    return { items: items.slice(offset, offset + limit), total: items.length };
+    const rows = this.lots.filter((row) => row.tenantId === tenantId && row.eventId === eventId);
+    const page = rows.slice(offset, offset + limit);
+    const snapshots = this.processSnapshots ? await this.processSnapshots(tenantId, page.map((lot) => lot.processId)) : undefined;
+    const items = page.map((lot) => {
+      const process = snapshots?.get(lot.processId) ?? null;
+      return { lot, process, process_restricted: false };
+    });
+    return { items, total: rows.length };
   }
 
   async publish(tenantId: string, eventId: string, actorId: string, publishedAt: Date) {
@@ -179,6 +192,147 @@ export class InMemoryAuctionEventRepository implements AuctionEventRepository {
     this.events[index] = next;
     this.changesRows.push({ id: randomUUID(), tenantId, eventId, version: next.version, actorId, reason: null,
       before: publicEventFields(event), after: publicEventFields(next), createdAt: next.updatedAt });
+  }
+
+  async publishByEvent(tenantId: string, eventId: string, actorId: string, expectedVersion: number, edictOn: Date): Promise<AuctionEventRecord> {
+    const event = await this.get(tenantId, eventId);
+    if (!event) throw new AuctionError(404, "AUCTION_EVENT_NOT_FOUND", "event_not_found", "Auction event was not found.");
+    if (event.status === "CANCELLED") throw new AuctionError(409, "AUCTION_CONFLICT", "event_cancelled", "Cancelled event cannot be published.");
+    if (event.status === "PUBLISHED") throw new AuctionError(409, "AUCTION_CONFLICT", "already_published", "Auction event is already published.");
+    if (event.version !== expectedVersion) throw new AuctionError(409, "AUCTION_CONFLICT", "version_conflict", "Auction event version changed.");
+    if (!event.classification) throw new AuctionError(422, "AUCTION_INVALID", "publish_requires_classification", "Classify the auction before publishing.");
+    const plannedLots = this.plannedLotCount(tenantId, eventId);
+    if (plannedLots === 0) throw new AuctionError(422, "AUCTION_INVALID", "publish_requires_lots", "Add vehicles before publishing.");
+    const index = this.events.indexOf(event);
+    const now = new Date();
+    const next: AuctionEventRecord = { ...event, status: "PUBLISHED", edictOn, publishedAt: now, version: event.version + 1, updatedBy: actorId, updatedAt: now };
+    this.events[index] = next;
+    this.changesRows.push({ id: randomUUID(), tenantId, eventId, version: next.version, actorId, reason: null,
+      before: publicEventFields(event), after: publicEventFields(next), createdAt: now });
+    return next;
+  }
+
+  async summary(tenantId: string, query: { today: string; month: string }, isVisible: (process: { yardId?: string | null; profileId?: string }) => boolean): Promise<AuctionEventSummary> {
+    const base: AuctionEventListQuery = { search: "", sort: "auction_on", order: "asc", offset: 0, limit: Number.MAX_SAFE_INTEGER, includeCancelled: false, today: query.today };
+    const countRows = (extra: Partial<AuctionEventListQuery>) =>
+      this.events.filter((row) => row.tenantId === tenantId && matchesAuctionEventFilter(row, { ...base, ...extra })).length;
+    const filterRows = (extra: Partial<AuctionEventListQuery>) =>
+      this.events.filter((row) => row.tenantId === tenantId && matchesAuctionEventFilter(row, { ...base, ...extra }));
+    const active = filterRows({});
+    const upcoming = filterRows({ auctionOnFrom: query.today });
+    const monthEnd = businessDateEndOfMonth(query.month);
+    const monthlyUpcoming = upcoming.filter((row) => row.auctionOn.toISOString().slice(0, 10) <= monthEnd);
+    const nextEvent = active
+      .filter((row) => row.auctionOn.toISOString().slice(0, 10) >= query.today)
+      .sort((left, right) => compareText(left.auctionOn.toISOString().slice(0, 10), right.auctionOn.toISOString().slice(0, 10)) || compareText(left.id, right.id))[0] ?? null;
+    const todayMonth = query.today.slice(0, 7);
+    const byMonth = Array.from({ length: 6 }, (_, index) => {
+      const shifted = new Date(Date.UTC(Number(todayMonth.slice(0, 4)), Number(todayMonth.slice(5, 7)) - 1 + (index - 2), 1));
+      const month = shifted.toISOString().slice(0, 7);
+      const start = month + "-01";
+      const end = businessDateEndOfMonth(month);
+      const rows = active.filter((row) => {
+        const day = row.auctionOn.toISOString().slice(0, 10);
+        return day >= start && day <= end;
+      });
+      return { month, events: rows.length, lots: rows.reduce((sum, row) => sum + this.plannedLotCount(tenantId, row.id), 0) };
+    });
+    const byClassification = [...AUCTION_CLASSIFICATIONS, null].map((classification) => ({
+      classification: classification as AuctionClassification | null,
+      events: active.filter((row) => row.classification === classification).length,
+    }));
+    const branchGroups = new Map<string | null, { name: string | null; events: number }>();
+    for (const row of active) {
+      const bucket = branchGroups.get(row.branchId) ?? { name: row.branchName ?? null, events: 0 };
+      bucket.events += 1;
+      branchGroups.set(row.branchId, bucket);
+    }
+    const branches = [...branchGroups.entries()].filter(([id]) => id !== null).map(([id, value]) => ({ id, name: value.name, events: value.events }));
+    const days = this.calendarDays(active, query.month);
+    const restrictionAlertCount = nextEvent ? await this.restrictionAlertCount(tenantId, nextEvent.id, isVisible) : 0;
+    const createdLast30 = active.filter((row) => row.createdAt.getTime() >= new Date().getTime() - 30 * 24 * 60 * 60 * 1000).length;
+    const publishedLast7 = active.filter((row) => row.status === "PUBLISHED" && row.publishedAt && row.publishedAt.getTime() >= new Date().getTime() - 7 * 24 * 60 * 60 * 1000).length;
+    const upcomingCounts = {
+        lotsUpcoming: upcoming.reduce((sum, row) => sum + this.plannedLotCount(tenantId, row.id), 0),
+    };
+    return {
+      today: query.today,
+      active: countRows({}),
+      cancelled: countRows({ situation: "cancelled" }),
+      draft: countRows({ situation: "draft" }),
+      published: countRows({ situation: "published" }),
+      passed: countRows({ situation: "passed" }),
+      next_30: countRows({ window: "next_30" }),
+      next_7: countRows({ auctionOnFrom: query.today, auctionOnTo: businessDateAddDays(query.today, 7) }),
+      no_classification: countRows({ classification: "none" }),
+      lots_upcoming: upcomingCounts.lotsUpcoming,
+      last_upcoming_month: monthlyUpcoming.reduce((sum, row) => sum + this.plannedLotCount(tenantId, row.id), 0),
+      created_last_30: createdLast30,
+      published_last_7: publishedLast7,
+      by_month: byMonth,
+      by_classification: byClassification,
+      branches,
+      calendar: { month: query.month, days },
+      next_event: nextEvent ? {
+        id: nextEvent.id,
+        name: nextEvent.name,
+        auction_on: nextEvent.auctionOn.toISOString().slice(0, 10),
+        edict_on: nextEvent.edictOn?.toISOString().slice(0, 10) ?? null,
+        published_at: nextEvent.publishedAt?.toISOString() ?? null,
+        status: nextEvent.status,
+        classification: nextEvent.classification,
+        lot_count: this.plannedLotCount(tenantId, nextEvent.id),
+        restriction_alert_count: restrictionAlertCount,
+      } : null,
+    };
+  }
+
+  activeAuctionEventFor(tenantId: string, processId: string): { id: string; name: string } | null {
+    const lot = this.lots.find((row) => row.tenantId === tenantId && row.processId === processId && row.status === "PLANNED");
+    if (!lot) return null;
+    const event = this.events.find((row) => row.tenantId === tenantId && row.id === lot.eventId);
+    return event ? { id: event.id, name: event.name } : null;
+  }
+
+  private plannedLotCount(tenantId: string, eventId: string): number {
+    return this.lots.filter((lot) => lot.tenantId === tenantId && lot.eventId === eventId && lot.status === "PLANNED").length;
+  }
+
+  private plannedLotProcessIds(tenantId: string, eventId: string): readonly string[] {
+    return this.lots.filter((lot) => lot.tenantId === tenantId && lot.eventId === eventId && lot.status === "PLANNED").map((lot) => lot.processId);
+  }
+
+  private async branchNameFor(tenantId: string, branchId: string | null): Promise<string | null> {
+    if (!branchId || !this.branchNames) return null;
+    const names = await this.branchNames(tenantId, [branchId]);
+    return names.get(branchId) ?? null;
+  }
+
+  private calendarDays(rows: readonly AuctionEventRecord[], month: string): { date: string; auctions: number; edicts: number }[] {
+    const start = month + "-01";
+    const end = businessDateEndOfMonth(month);
+    const days: { date: string; auctions: number; edicts: number }[] = [];
+    for (let cursor = start; cursor <= end; cursor = businessDateAddDays(cursor, 1)) {
+      days.push({
+        date: cursor,
+        auctions: rows.filter((row) => row.auctionOn.toISOString().slice(0, 10) === cursor).length,
+        edicts: rows.filter((row) => row.edictOn?.toISOString().slice(0, 10) === cursor).length,
+      });
+    }
+    return days;
+  }
+
+  private async restrictionAlertCount(tenantId: string, eventId: string, isVisible: (process: { yardId?: string | null; profileId?: string }) => boolean): Promise<number> {
+    const processIds = this.plannedLotProcessIds(tenantId, eventId);
+    if (processIds.length === 0 || !this.processSnapshots) return 0;
+    const snapshots = await this.processSnapshots(tenantId, processIds);
+    let count = 0;
+    for (const processId of processIds) {
+      const snapshot = snapshots.get(processId);
+      if (!snapshot || !isVisible({ yardId: snapshot.yardId, profileId: snapshot.profileId })) continue;
+      if (snapshot.restrictionAlerts.length > 0) count += 1;
+    }
+    return count;
   }
 }
 
@@ -213,6 +367,56 @@ export function publicEventFields(event: AuctionEventRecord): Record<string, unk
     edictOn: event.edictOn?.toISOString().slice(0, 10) ?? null, classification: event.classification,
     status: event.status };
 }
+
+export function businessDateAddDays(value: string, days: number): string {
+  const [year, month, day] = value.split("-").map(Number);
+  return new Date(Date.UTC(year, month - 1, day + days)).toISOString().slice(0, 10);
+}
+
+export function businessDateEndOfMonth(value: string): string {
+  const [year, month] = value.split("-").map(Number);
+  return new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10);
+}
+
+export function auctionLotVehicleLabel(brand: string | undefined, model: string | undefined): string | null {
+  const parts = [brand, model].map((value) => value?.trim()).filter((value): value is string => Boolean(value));
+  return parts.length ? parts.join(" ") : null;
+}
+
+export function matchesAuctionEventFilter(row: AuctionEventRecord, query: AuctionEventListQuery): boolean {
+  if (!matchesAuctionEventSearch(row, query.search)) return false;
+  const auctionOn = row.auctionOn.toISOString().slice(0, 10);
+  const edictOn = row.edictOn?.toISOString().slice(0, 10) ?? null;
+  if (query.situation !== undefined) {
+    switch (query.situation) {
+      case "draft":
+        if (row.status !== "DRAFT") return false;
+        break;
+      case "published":
+        if (row.status !== "PUBLISHED" || auctionOn < query.today) return false;
+        break;
+      case "passed": return row.status === "PUBLISHED" && auctionOn < query.today;
+      case "cancelled":
+        if (row.status !== "CANCELLED") return false;
+        break;
+    }
+  } else if (!query.includeCancelled && row.status === "CANCELLED") {
+    return false;
+  }
+  if (query.window === "next_30") {
+    if (!(auctionOn >= query.today && auctionOn <= businessDateAddDays(query.today, 30))) return false;
+  }
+  if (query.classification !== undefined) {
+    if (query.classification === "none") return row.classification === null;
+    if (row.classification !== query.classification) return false;
+  }
+  if (query.branchId !== undefined && row.branchId !== query.branchId) return false;
+  if (query.auctionOnFrom !== undefined && auctionOn < query.auctionOnFrom) return false;
+  if (query.auctionOnTo !== undefined && auctionOn > query.auctionOnTo) return false;
+  if (query.onDate !== undefined && auctionOn !== query.onDate && edictOn !== query.onDate) return false;
+  return true;
+}
+
 
 // B-LEILAO-REVENDA (E2.1.5): revenda pendente = processo em LOTTED, sem venda efetiva, e com uma venda na rodada do
 // edital em lote (a venda que foi inadimplida). Depois do relote a rodada em lote é a nova, sem resultado, e a pendência acaba.

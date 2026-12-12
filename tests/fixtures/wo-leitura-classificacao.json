@@ -24,6 +24,9 @@
   "GET /api/v1/auction-events/:eventId/lots": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/auction-events/summary": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/audit-events": {
     "classe": "NAO-ALCANCADA"
   },
@@ -415,6 +418,9 @@
     "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/impound-processes/:processId/yard-checklist-comparison": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/impound-processes/auction-funnel": {
     "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/impound-processes/branch-options": {

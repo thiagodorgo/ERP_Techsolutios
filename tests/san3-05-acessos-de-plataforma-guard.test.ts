@@ -1196,6 +1196,36 @@ const NOVAS: ReadonlyMap<string, string> = new Map([
     k("L2", "src/modules/charging/charge.accrual.service.ts", "new PrismaTariffRepository(client)", "PARAMETRO(client)", "×1"),
     "B-LEG-M02-04a: mesmo client/tx de withTenantRls(input.tenantId, ...) de consumeReleaseAtomic; resolveTariff usa o PrismaTariffRepository para resolver a tarifa ativa dentro da MESMA transação da liberação (serializada por FOR UPDATE do processo), sem client raiz. PARAMETRO(client) é a forma do cliente por parâmetro (o tx da liberação). Provado em tests/b-leg-m02-04-release-db.test.ts (T-07).",
   ],
+  // B-LEG-M06-01 01c0: os acessos novos do servidor dos números de Leilões, coladas da saída do
+  // gerador no head da fatia; todos sob withTenantRls (o tx do wrapper RLS do repositório de leilão).
+  [
+    k("L1", "src/modules/auction/auction-prisma.repository.ts", "-.buildAuctionLotProcessSnapshots", "tx.impoundProcess", "impoundProcess.findMany", "impound_processes", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M06-01 01c0: buildAuctionLotProcessSnapshots só roda dentro do callback de withTenantRls de RlsPrismaAuctionEventRepository (listLots e restrictionAlertCountFor); tx.impoundProcess.findMany filtra tenant_id no where. PARAMETRO(tx) é a forma do gerador para o tx recebido pelo callback, que seta o GUC da organização antes."
+  ],
+  [
+    k("L1", "src/modules/auction/auction-prisma.repository.ts", "-.buildAuctionLotProcessSnapshots", "tx.vehicleType", "vehicleType.findMany", "vehicle_types", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M06-01 01c0: buildAuctionLotProcessSnapshots só roda dentro do callback de withTenantRls de RlsPrismaAuctionEventRepository; tx.vehicleType.findMany filtra tenant_id no where. PARAMETRO(tx) é a forma do gerador para o tx do callback, que seta o GUC da organização antes."
+  ],
+  [
+    k("L1", "src/modules/auction/auction-prisma.repository.ts", "-.restrictionAlertCountFor", "tx.auctionLot", "auctionLot.findMany", "auction_lots", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M06-01 01c0: restrictionAlertCountFor roda dentro do callback de withTenantRls do resumo (RlsPrismaAuctionEventRepository.summary); tx.auctionLot.findMany filtra tenant_id e event_id no where. PARAMETRO(tx) é a forma do gerador para o tx do callback, que seta o GUC da organização antes."
+  ],
+  [
+    k("L2", "src/modules/auction/auction-prisma.repository.ts", "new PrismaImpoundRepository(tx)", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M06-01 01c0: buildAuctionLotProcessSnapshots instancia PrismaImpoundRepository com o MESMO tx do callback de withTenantRls e chama listActiveLegalRestrictions, cujo findMany filtra tenant_id. Não usa client raiz nem cria acesso sem contexto."
+  ],
+  [
+    k("L2", "src/modules/impound/impound-prisma.repository.ts", "new PrismaImpoundChecklistLinkRepository(this.client)", "INJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/auction/auction-prisma.repository.ts:new PrismaImpoundRepository(tx) PARAMETRO(tx))", "×1"),
+    "B-LEG-M06-01 01c0: construtor interno de PrismaImpoundRepository alcançado transitivamente pelo new PrismaImpoundRepository(tx) acima; this.client é o mesmo tx do withTenantRls de leilão (sem client raiz), e o repositório filho não faz acesso FORCE sem o contexto da organização."
+  ],
+  [
+    k("L2", "src/modules/impound/impound-prisma.repository.ts", "new PrismaVehicleIdentityRepository(this.client)", "INJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/auction/auction-prisma.repository.ts:new PrismaImpoundRepository(tx) PARAMETRO(tx))", "×2"),
+    "B-LEG-M06-01 01c0: construtor interno de PrismaImpoundRepository alcançado transitivamente pelo new PrismaImpoundRepository(tx) acima; this.client é o mesmo tx do withTenantRls de leilão (sem client raiz), e o repositório filho não faz acesso FORCE sem o contexto da organização."
+  ],
+  [
+    k("L2", "src/modules/impound/impound-prisma.repository.ts", "new PrismaYardRepository(this.client)", "INJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/auction/auction-prisma.repository.ts:new PrismaImpoundRepository(tx) PARAMETRO(tx))", "×1"),
+    "B-LEG-M06-01 01c0: construtor interno de PrismaImpoundRepository alcançado transitivamente pelo new PrismaImpoundRepository(tx) acima; this.client é o mesmo tx do withTenantRls de leilão (sem client raiz), e o repositório filho não faz acesso FORCE sem o contexto da organização."
+  ],
 ]);
 
 type GeneratorRun = { readonly status: number | null; readonly stdout: string; readonly stderr: string; readonly keys: string[] };

@@ -1,14 +1,14 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 import type { AuctionEventRepository } from "./auction.repository.js";
-import { AUCTION_EVENT_SEARCH_DATE, AUCTION_EVENT_SEARCH_UUID, publicEventFields } from "./auction.repository.js";
-import type { AuctionEventChangeRecord, AuctionEventFields, AuctionEventListQuery, AuctionEventRecord, AuctionLotRecord } from "./auction.types.js";
+import { AUCTION_EVENT_SEARCH_DATE, AUCTION_EVENT_SEARCH_UUID, auctionLotVehicleLabel, businessDateAddDays, businessDateEndOfMonth, publicEventFields } from "./auction.repository.js";
+import type { AuctionEventChangeRecord, AuctionEventFields, AuctionEventListQuery, AuctionEventRecord, AuctionEventSummary, AuctionLotListResult, AuctionLotProcessSnapshot, AuctionLotRecord } from "./auction.types.js";
 
 import { withTenantRls } from "../../database/rls.js";
 import { createLockedChargeReader } from "../charging/charge-locked-reader.js";
 import { computeEventHash, genesisHash, verifyChain, type VerifyChainResult } from "../impound/impound.hashchain.js";
 import { isIntakeComplete } from "../impound/impound.intake.js";
 import { appendOutboxEventTx, buildOutboxPayloadFromCustodyEvent } from "../impound/impound.outbox.repository.js";
-import type { CanonicalValue, CustodyEventType, ImpoundStatus } from "../impound/impound.types.js";
+import type { CanonicalValue, CustodyEventType, ImpoundStatus, LegalRestrictionType } from "../impound/impound.types.js";
 import type { ProfileScope } from "../jurisdiction/jurisdiction.types.js";
 import {
   buildAuctionClosedEventPayload,
@@ -56,6 +56,8 @@ import {
   type WithdrawSettledInput,
 } from "./auction.types.js";
 import { isBelowMinBid, isPositiveMoney, maskEdictReference } from "./auction.validators.js";
+import { PrismaImpoundRepository } from "../impound/impound-prisma.repository.js";
+import { LEGAL_RESTRICTION_TYPE_LABELS } from "../impound/impound.dto.js";
 import type {
   AuctionActiveReleasePort,
   AuctionNotificationsPort,
@@ -1089,7 +1091,8 @@ type EventDbRow = Awaited<ReturnType<Prisma.TransactionClient["auctionEvent"]["f
 type LotDbRow = Awaited<ReturnType<Prisma.TransactionClient["auctionLot"]["findFirst"]>>;
 
 function eventFromDb(row: NonNullable<EventDbRow>): AuctionEventRecord {
-  return { id: row.id, tenantId: row.tenant_id, branchId: row.branch_id, name: row.name,
+  const branchName = (row as unknown as { branch?: { name: string | null } | null }).branch?.name ?? null;
+  return { id: row.id, tenantId: row.tenant_id, branchId: row.branch_id, branchName, name: row.name,
     auctionOn: row.auction_on, edictOn: row.edict_on, classification: row.classification as AuctionEventRecord["classification"],
     legacyClassificationLabel: row.legacy_classification_label, status: row.status as AuctionEventRecord["status"],
     version: row.version, publishedAt: row.published_at, cancelledAt: row.cancelled_at, cancelledBy: row.cancelled_by,
@@ -1107,6 +1110,101 @@ function lotFromDb(row: NonNullable<LotDbRow>): AuctionLotRecord {
 // Filial de outra organização (ou inexistente) responde 404 indistinguível, antes da FK composta virar erro 500.
 function assertBranchFound(rows: readonly unknown[]): void {
   if (!rows.length) throw new AuctionError(404, "AUCTION_BRANCH_NOT_FOUND", "branch_not_found", "Branch was not found.");
+}
+
+function dateOnly(value: string): Date {
+  return new Date(value + "T00:00:00.000Z");
+}
+
+function buildAuctionEventWhere(tenantId: string, query: AuctionEventListQuery): Prisma.AuctionEventWhereInput {
+  const conditions: Prisma.AuctionEventWhereInput[] = [{ tenant_id: tenantId }];
+  if (query.search) {
+    const search = query.search;
+    const anyOf: Prisma.AuctionEventWhereInput[] = [
+      { name: { contains: search, mode: "insensitive" } },
+      { status: { contains: search, mode: "insensitive" } },
+      { classification: { contains: search, mode: "insensitive" } },
+      ...(AUCTION_EVENT_SEARCH_UUID.test(search) ? [{ id: search.toLowerCase() }] : []),
+      ...(AUCTION_EVENT_SEARCH_DATE.test(search) && !Number.isNaN(new Date(search + "T00:00:00.000Z").getTime())
+        ? [{ auction_on: new Date(search + "T00:00:00.000Z") }, { edict_on: new Date(search + "T00:00:00.000Z") }] : []),
+    ];
+    conditions.push({ OR: anyOf });
+  }
+  if (query.situation !== undefined) {
+    const today = dateOnly(query.today);
+    switch (query.situation) {
+      case "draft": conditions.push({ status: "DRAFT" }); break;
+      case "published": conditions.push({ status: "PUBLISHED", auction_on: { gte: today } }); break;
+      case "passed": conditions.push({ status: "PUBLISHED", auction_on: { lt: today } }); break;
+      case "cancelled": conditions.push({ status: "CANCELLED" }); break;
+    }
+  } else if (!query.includeCancelled) {
+    conditions.push({ status: { not: "CANCELLED" } });
+  }
+  if (query.window === "next_30") {
+    conditions.push({ auction_on: { gte: dateOnly(query.today), lte: dateOnly(businessDateAddDays(query.today, 30)) } });
+  }
+  if (query.classification !== undefined) {
+    conditions.push(query.classification === "none" ? { classification: null } : { classification: query.classification });
+  }
+  if (query.branchId !== undefined) conditions.push({ branch_id: query.branchId });
+  if (query.auctionOnFrom !== undefined || query.auctionOnTo !== undefined) {
+    conditions.push({ auction_on: {
+      ...(query.auctionOnFrom !== undefined ? { gte: dateOnly(query.auctionOnFrom) } : {}),
+      ...(query.auctionOnTo !== undefined ? { lte: dateOnly(query.auctionOnTo) } : {}),
+    } });
+  }
+  if (query.onDate !== undefined) {
+    conditions.push({ OR: [{ auction_on: dateOnly(query.onDate) }, { edict_on: dateOnly(query.onDate) }] });
+  }
+  return conditions.length === 1 ? conditions[0] : { AND: conditions };
+}
+
+async function buildAuctionLotProcessSnapshots(tx: Prisma.TransactionClient, tenantId: string, processIds: readonly string[]): Promise<Map<string, AuctionLotProcessSnapshot>> {
+  const map = new Map<string, AuctionLotProcessSnapshot>();
+  if (processIds.length === 0) return map;
+  const [processes, restrictions] = await Promise.all([
+    tx.impoundProcess.findMany({
+      where: { tenant_id: tenantId, id: { in: [...processIds] } },
+      select: { id: true, yard_id: true, profile_id: true, vehicle_plate: true, vehicle_brand: true, vehicle_model: true, vehicle_type_id: true, entered_at: true },
+    }),
+    new PrismaImpoundRepository(tx).listActiveLegalRestrictions(tenantId, processIds),
+  ]);
+  const typeIds = [...new Set(processes.flatMap((process) => (process.vehicle_type_id ? [process.vehicle_type_id] : [])))];
+  const types = typeIds.length === 0 ? [] : await tx.vehicleType.findMany({ where: { tenant_id: tenantId, id: { in: typeIds } }, select: { id: true, name: true } });
+  const typeName = new Map(types.map((row) => [row.id, row.name] as const));
+  const restrictionByProcess = new Map<string, Array<{ type: LegalRestrictionType; label: string }>>();
+  for (const restriction of restrictions) {
+    const list = restrictionByProcess.get(restriction.processId) ?? [];
+    list.push({ type: restriction.type, label: LEGAL_RESTRICTION_TYPE_LABELS[restriction.type] });
+    restrictionByProcess.set(restriction.processId, list);
+  }
+  for (const process of processes) {
+    map.set(process.id, {
+      yardId: process.yard_id ?? null,
+      profileId: process.profile_id,
+      plate: process.vehicle_plate ?? null,
+      vehicleLabel: auctionLotVehicleLabel(process.vehicle_brand ?? undefined, process.vehicle_model ?? undefined),
+      vehicleTypeName: process.vehicle_type_id ? typeName.get(process.vehicle_type_id) ?? null : null,
+      enteredAt: process.entered_at ?? null,
+      restrictionAlerts: restrictionByProcess.get(process.id) ?? [],
+    });
+  }
+  return map;
+}
+
+async function restrictionAlertCountFor(tx: Prisma.TransactionClient, tenantId: string, eventId: string, isVisible: (process: { yardId?: string | null; profileId?: string }) => boolean): Promise<number> {
+  const lots = await tx.auctionLot.findMany({ where: { tenant_id: tenantId, event_id: eventId, status: "PLANNED" }, select: { process_id: true } });
+  if (lots.length === 0) return 0;
+  const processIds = lots.map((lot) => lot.process_id);
+  const snapshots = await buildAuctionLotProcessSnapshots(tx, tenantId, processIds);
+  let count = 0;
+  for (const id of processIds) {
+    const snapshot = snapshots.get(id);
+    if (!snapshot || !isVisible({ yardId: snapshot.yardId, profileId: snapshot.profileId })) continue;
+    if (snapshot.restrictionAlerts.length > 0) count += 1;
+  }
+  return count;
 }
 
 export class RlsPrismaAuctionEventRepository implements AuctionEventRepository {
@@ -1140,25 +1238,14 @@ export class RlsPrismaAuctionEventRepository implements AuctionEventRepository {
 
   list(tenantId: string, query: AuctionEventListQuery) {
     return withTenantRls(this.prismaClient, tenantId, async (tx) => {
-      const search = query.search;
-      const anyOf: Prisma.AuctionEventWhereInput[] = search ? [
-        { name: { contains: search, mode: "insensitive" } },
-        { status: { contains: search, mode: "insensitive" } },
-        { classification: { contains: search, mode: "insensitive" } },
-        ...(AUCTION_EVENT_SEARCH_UUID.test(search) ? [{ id: search.toLowerCase() }] : []),
-        ...(AUCTION_EVENT_SEARCH_DATE.test(search) && !Number.isNaN(new Date(`${search}T00:00:00.000Z`).getTime())
-          ? [{ auction_on: new Date(`${search}T00:00:00.000Z`) }, { edict_on: new Date(`${search}T00:00:00.000Z`) }] : []),
-      ] : [];
-      const where: Prisma.AuctionEventWhereInput = { tenant_id: tenantId,
-        ...(!query.includeCancelled ? { status: { not: "CANCELLED" } } : {}),
-        ...(anyOf.length ? { OR: anyOf } : {}) };
+      const where = buildAuctionEventWhere(tenantId, query);
       const orderBy: Prisma.AuctionEventOrderByWithRelationInput[] = query.sort === "id" ? [{ id: query.order }]
         : query.sort === "edict_on" || query.sort === "classification"
           ? [{ [query.sort]: { sort: query.order, nulls: "last" } }, { id: "asc" }]
           : [{ [query.sort]: query.order }, { id: "asc" }];
       const [rows, total] = await Promise.all([
         tx.auctionEvent.findMany({ where, orderBy, skip: query.offset, take: query.limit,
-          include: { _count: { select: { lots: { where: { status: "PLANNED" } } } } } }),
+          include: { branch: { select: { name: true } }, _count: { select: { lots: { where: { status: "PLANNED" } } } } } }),
         tx.auctionEvent.count({ where }),
       ]);
       return { items: rows.map((row) => ({ event: eventFromDb(row), lotCount: row._count.lots })), total };
@@ -1167,7 +1254,7 @@ export class RlsPrismaAuctionEventRepository implements AuctionEventRepository {
 
   get(tenantId: string, eventId: string) {
     return withTenantRls(this.prismaClient, tenantId, async (tx) => {
-      const row = await tx.auctionEvent.findFirst({ where: { tenant_id: tenantId, id: eventId } });
+      const row = await tx.auctionEvent.findFirst({ where: { tenant_id: tenantId, id: eventId }, include: { branch: { select: { name: true } } } });
       return row ? eventFromDb(row) : undefined;
     });
   }
@@ -1255,7 +1342,9 @@ export class RlsPrismaAuctionEventRepository implements AuctionEventRepository {
     return withTenantRls(this.prismaClient, tenantId, async (tx) => {
       const where = { tenant_id: tenantId, event_id: eventId };
       const [rows, total] = await Promise.all([tx.auctionLot.findMany({ where, orderBy: { created_at: "asc" }, skip: offset, take: limit }), tx.auctionLot.count({ where })]);
-      return { items: rows.map(lotFromDb), total };
+      const snapshots = await buildAuctionLotProcessSnapshots(tx, tenantId, rows.map((row) => row.process_id));
+      const items = rows.map((row) => ({ lot: lotFromDb(row), process: snapshots.get(row.process_id) ?? null, process_restricted: false }));
+      return { items, total };
     });
   }
 
@@ -1270,6 +1359,125 @@ export class RlsPrismaAuctionEventRepository implements AuctionEventRepository {
       await tx.auctionEventChange.create({ data: { tenant_id: tenantId, event_id: eventId, version: row.version, actor_id: actorId,
         before: publicEventFields(eventFromDb(current)) as Prisma.InputJsonValue,
         after: publicEventFields(eventFromDb(row)) as Prisma.InputJsonValue } });
+    });
+  }
+
+  publishByEvent(tenantId: string, eventId: string, actorId: string, expectedVersion: number, edictOn: Date): Promise<AuctionEventRecord> {
+    return withTenantRls(this.prismaClient, tenantId, async (tx) => {
+      const locked = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT id FROM auction_events WHERE tenant_id = ${tenantId}::uuid AND id = ${eventId}::uuid FOR UPDATE`;
+      if (!locked.length) throw new AuctionError(404, "AUCTION_EVENT_NOT_FOUND", "event_not_found", "Auction event was not found.");
+      const current = await tx.auctionEvent.findFirstOrThrow({ where: { tenant_id: tenantId, id: eventId } });
+      if (current.status === "CANCELLED") throw new AuctionError(409, "AUCTION_CONFLICT", "event_cancelled", "Cancelled event cannot be published.");
+      if (current.status === "PUBLISHED") throw new AuctionError(409, "AUCTION_CONFLICT", "already_published", "Auction event is already published.");
+      if (current.version !== expectedVersion) throw new AuctionError(409, "AUCTION_CONFLICT", "version_conflict", "Auction event version changed.");
+      if (!current.classification) throw new AuctionError(422, "AUCTION_INVALID", "publish_requires_classification", "Classify the auction before publishing.");
+      const plannedLots = await tx.auctionLot.count({ where: { tenant_id: tenantId, event_id: eventId, status: "PLANNED" } });
+      if (plannedLots === 0) throw new AuctionError(422, "AUCTION_INVALID", "publish_requires_lots", "Add vehicles before publishing.");
+      const next = await tx.auctionEvent.updateMany({ where: { tenant_id: tenantId, id: eventId, version: expectedVersion, status: "DRAFT" },
+        data: { status: "PUBLISHED", edict_on: edictOn, published_at: new Date(), version: { increment: 1 }, updated_by: actorId } });
+      if (next.count !== 1) throw new AuctionError(409, "AUCTION_CONFLICT", "version_conflict", "Auction event version changed.");
+      const row = await tx.auctionEvent.findFirstOrThrow({ where: { tenant_id: tenantId, id: eventId }, include: { branch: { select: { name: true } } } });
+      const event = eventFromDb(row);
+      await tx.auctionEventChange.create({ data: { tenant_id: tenantId, event_id: eventId, version: event.version, actor_id: actorId,
+        reason: null, before: publicEventFields(eventFromDb(current)) as Prisma.InputJsonValue,
+        after: publicEventFields(event) as Prisma.InputJsonValue } });
+      return event;
+    });
+  }
+
+  summary(tenantId: string, query: { today: string; month: string }, isVisible: (process: { yardId?: string | null; profileId?: string }) => boolean): Promise<AuctionEventSummary> {
+    return withTenantRls(this.prismaClient, tenantId, async (tx) => {
+      const base: AuctionEventListQuery = { search: "", sort: "auction_on", order: "asc", offset: 0, limit: Number.MAX_SAFE_INTEGER, includeCancelled: false, today: query.today };
+      const whereFor = (extra: Partial<AuctionEventListQuery>) => buildAuctionEventWhere(tenantId, { ...base, ...extra });
+      const today = dateOnly(query.today);
+      const nextEvent = await tx.auctionEvent.findFirst({
+        where: { tenant_id: tenantId, status: { not: "CANCELLED" }, auction_on: { gte: today } },
+        orderBy: [{ auction_on: "asc" }, { id: "asc" }],
+        include: { branch: { select: { name: true } }, _count: { select: { lots: { where: { status: "PLANNED" } } } } },
+      });
+      const [active, cancelled, draft, published, passed, next30, next7, noClassification, conserved, scrap, unrecoverable, createdLast30, publishedLast7, upcomingLots, monthLots] = await Promise.all([
+        tx.auctionEvent.count({ where: whereFor({}) }),
+        tx.auctionEvent.count({ where: whereFor({ situation: "cancelled" }) }),
+        tx.auctionEvent.count({ where: whereFor({ situation: "draft" }) }),
+        tx.auctionEvent.count({ where: whereFor({ situation: "published" }) }),
+        tx.auctionEvent.count({ where: whereFor({ situation: "passed" }) }),
+        tx.auctionEvent.count({ where: whereFor({ window: "next_30" }) }),
+        tx.auctionEvent.count({ where: whereFor({ auctionOnFrom: query.today, auctionOnTo: businessDateAddDays(query.today, 7) }) }),
+        tx.auctionEvent.count({ where: whereFor({ classification: "none" }) }),
+        tx.auctionEvent.count({ where: whereFor({ classification: "CONSERVED" }) }),
+        tx.auctionEvent.count({ where: whereFor({ classification: "SCRAP" }) }),
+        tx.auctionEvent.count({ where: whereFor({ classification: "UNRECOVERABLE" }) }),
+        tx.auctionEvent.count({ where: { tenant_id: tenantId, status: { not: "CANCELLED" }, created_at: { gte: new Date(Date.now() - 30 * 24 * 60 * 60 * 1000) } } }),
+        tx.auctionEvent.count({ where: { tenant_id: tenantId, status: "PUBLISHED", published_at: { gte: new Date(Date.now() - 7 * 24 * 60 * 60 * 1000) } } }),
+        tx.auctionLot.count({ where: { tenant_id: tenantId, status: "PLANNED", event: { tenant_id: tenantId, status: { not: "CANCELLED" }, auction_on: { gte: today } } } }),
+        tx.auctionLot.count({ where: { tenant_id: tenantId, status: "PLANNED", event: { tenant_id: tenantId, status: { not: "CANCELLED" }, auction_on: { gte: today, lte: dateOnly(businessDateEndOfMonth(query.month)) } } } }),
+      ]);
+      const todayMonth = query.today.slice(0, 7);
+      const byMonth = Array.from({ length: 6 }, (_, index) => {
+        const shifted = new Date(Date.UTC(Number(todayMonth.slice(0, 4)), Number(todayMonth.slice(5, 7)) - 1 + (index - 2), 1));
+        const month = shifted.toISOString().slice(0, 7);
+        return { month, start: month + "-01", end: businessDateEndOfMonth(month) };
+      });
+      const monthRows = await tx.auctionEvent.findMany({
+        where: { tenant_id: tenantId, status: { not: "CANCELLED" }, auction_on: { gte: dateOnly(byMonth[0].start), lte: dateOnly(byMonth[byMonth.length - 1].end) } },
+        select: { auction_on: true, id: true, _count: { select: { lots: { where: { status: "PLANNED" } } } } },
+      });
+      const byMonthResult = byMonth.map((bucket) => {
+        const rows = monthRows.filter((row) => { const day = row.auction_on.toISOString().slice(0, 10); return day >= bucket.start && day <= bucket.end; });
+        return { month: bucket.month, events: rows.length, lots: rows.reduce((sum, row) => sum + row._count.lots, 0) };
+      });
+      const branchGroups = await tx.auctionEvent.groupBy({ by: ["branch_id"], where: whereFor({}), _count: { _all: true } });
+      const branchIds = branchGroups.map((group) => group.branch_id).filter((id): id is string => id !== null);
+      const branchesByName = branchIds.length === 0 ? [] : await tx.branch.findMany({ where: { tenant_id: tenantId, id: { in: branchIds } }, select: { id: true, name: true } });
+      const branchName = new Map(branchesByName.map((row) => [row.id, row.name] as const));
+      const branches = branchGroups
+        .filter((group) => group.branch_id !== null)
+        .map((group) => ({ id: group.branch_id, name: branchName.get(group.branch_id!) ?? null, events: group._count._all }));
+      const calendarStart = query.month + "-01";
+      const calendarEnd = businessDateEndOfMonth(query.month);
+      const calendarRows = await tx.auctionEvent.findMany({ where: { tenant_id: tenantId, status: { not: "CANCELLED" },
+        OR: [{ auction_on: { gte: dateOnly(calendarStart), lte: dateOnly(calendarEnd) } }, { edict_on: { gte: dateOnly(calendarStart), lte: dateOnly(calendarEnd) } }] }, select: { auction_on: true, edict_on: true } });
+      const days: { date: string; auctions: number; edicts: number }[] = [];
+      for (let cursor = calendarStart; cursor <= calendarEnd; cursor = businessDateAddDays(cursor, 1)) {
+        days.push({ date: cursor, auctions: calendarRows.filter((row) => row.auction_on.toISOString().slice(0, 10) === cursor).length, edicts: calendarRows.filter((row) => row.edict_on?.toISOString().slice(0, 10) === cursor).length });
+      }
+      const restrictionAlertCount = nextEvent ? await restrictionAlertCountFor(tx, tenantId, nextEvent.id, isVisible) : 0;
+      return {
+        today: query.today,
+        active,
+        cancelled,
+        draft,
+        published,
+        passed,
+        next_30: next30,
+        next_7: next7,
+        no_classification: noClassification,
+        lots_upcoming: upcomingLots,
+        last_upcoming_month: monthLots,
+        created_last_30: createdLast30,
+        published_last_7: publishedLast7,
+        by_month: byMonthResult,
+        by_classification: [
+          { classification: "CONSERVED" as const, events: conserved },
+          { classification: "SCRAP" as const, events: scrap },
+          { classification: "UNRECOVERABLE" as const, events: unrecoverable },
+          { classification: null, events: noClassification },
+        ],
+        branches,
+        calendar: { month: query.month, days },
+        next_event: nextEvent ? {
+          id: nextEvent.id,
+          name: nextEvent.name,
+          auction_on: nextEvent.auction_on.toISOString().slice(0, 10),
+          edict_on: nextEvent.edict_on?.toISOString().slice(0, 10) ?? null,
+          published_at: nextEvent.published_at?.toISOString() ?? null,
+          status: nextEvent.status as AuctionEventRecord["status"],
+          classification: nextEvent.classification as AuctionClassification | null,
+          lot_count: nextEvent._count.lots,
+          restriction_alert_count: restrictionAlertCount,
+        } : null,
+      };
     });
   }
 }
