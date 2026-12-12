@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useAuth } from "../../../providers/AuthProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
-import { listProcessesFromApi } from "./processes.service";
+import { countProcesses, listProcessesFromApi } from "./processes.service";
 import type { ProcessesData, ProcessesFilters } from "./processes.types";
 
 // Hook de listagem de Processos de custódia. Carrega a janela (limit) uma vez; filtros de estado/pátio/placa são
@@ -14,6 +14,12 @@ export function useProcesses(filters: ProcessesFilters) {
   const [loading, setLoading] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // B-LEG-M01-04 (04b, §7) — "acesso não permitido" e "desatualizado" como estados próprios. Desatualizado: havia
+  // dado na tela e a atualização em segundo plano falhou; o dado fica, a faixa avisa.
+  const [denied, setDenied] = useState(false);
+  const [stale, setStale] = useState(false);
+  const [lastUpdatedAt, setLastUpdatedAt] = useState<string | null>(null);
+  const loadedOnce = useRef(false);
 
   const context = useMemo(
     () => ({
@@ -33,8 +39,20 @@ export function useProcesses(filters: ProcessesFilters) {
     else setLoading(true);
     setError(null);
     const nextData = await listProcessesFromApi(context, filters);
-    setData(nextData);
-    if (nextData.source === "fallback") setError(nextData.fallbackReason ?? "Fallback local ativo.");
+    const failed = nextData.source === "fallback";
+    const deniedNow = failed && (nextData.fallbackStatus === 401 || nextData.fallbackStatus === 403);
+    setDenied(deniedNow);
+    if (failed && background && !deniedNow && loadedOnce.current) {
+      setStale(true);
+    } else {
+      setData(nextData);
+      setStale(false);
+      if (failed) setError(nextData.fallbackReason ?? "Fallback local ativo.");
+      else {
+        loadedOnce.current = true;
+        setLastUpdatedAt(new Date().toISOString());
+      }
+    }
     setLoading(false);
     setIsRefreshing(false);
   }, [activeContext, context, filters]);
@@ -50,6 +68,50 @@ export function useProcesses(filters: ProcessesFilters) {
     loading,
     isRefreshing,
     error,
+    denied,
+    stale,
+    lastUpdatedAt,
     refresh,
   };
+}
+
+/**
+ * B-LEG-M01-04 (04b, E-M.3) — contagens dos indicadores: cada chave é UMA consulta (`countProcesses`, limit=1) e o número
+ * é o `pagination.total` dela. Nada de somar chaves. Enquanto carrega, a chave falta (undefined); erro/negado → null.
+ */
+export function useProcessCounts<K extends string>(specs: Readonly<Record<K, Partial<ProcessesFilters>>>, enabled = true) {
+  const { session } = useAuth();
+  const { activeContext } = useTenantContext();
+  const [counts, setCounts] = useState<Partial<Record<K, number | null>>>({});
+  const [loading, setLoading] = useState(false);
+  const signature = JSON.stringify(specs);
+
+  const context = useMemo(
+    () => ({
+      token: session?.accessToken,
+      tenantId: activeContext?.tenantId,
+      branchId: activeContext?.branchId,
+      role: activeContext?.role,
+      permissions: activeContext?.permissions,
+    }),
+    [activeContext, session?.accessToken],
+  );
+
+  useEffect(() => {
+    if (!activeContext || !enabled) return undefined;
+    let active = true;
+    const parsed = JSON.parse(signature) as Record<K, Partial<ProcessesFilters>>;
+    const keys = Object.keys(parsed) as K[];
+    setLoading(true);
+    void Promise.all(keys.map(async (key) => [key, await countProcesses(context, parsed[key])] as const)).then((entries) => {
+      if (!active) return;
+      setCounts(Object.fromEntries(entries) as Partial<Record<K, number | null>>);
+      setLoading(false);
+    });
+    return () => {
+      active = false;
+    };
+  }, [activeContext, context, enabled, signature]);
+
+  return { counts, loading };
 }

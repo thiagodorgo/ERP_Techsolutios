@@ -63,14 +63,36 @@ export async function listProcessesFromApi(context: ProcessesApiContext, params:
   try {
     const response = await apiRequest<unknown>(`/impound-processes${buildQuery(params)}`, context);
     return adaptProcessesResponse(response, "api");
-  } catch {
+  } catch (error) {
     return {
       items: [],
       pagination: { ...EMPTY_PAGINATION },
       source: "fallback",
       fallbackReason: "Não foi possível consultar os processos de custódia.",
+      ...(error instanceof ApiError ? { fallbackStatus: error.status } : {}),
     };
   }
+}
+
+// B-LEG-M01-04 (04b, E-M.3) — contagem de UMA consulta: a mesma lista com `limit=1`, lida pelo `pagination.total` do
+// servidor. Nenhuma soma nem combinação de consultas na tela. Mock, erro ou negado → null (a tela mostra "—", nunca 0).
+export async function countProcesses(context: ProcessesApiContext, params: Partial<ProcessesFilters>): Promise<number | null> {
+  if (isMockMode()) return null;
+  try {
+    const response = await apiRequest<unknown>(`/impound-processes${buildQuery({ ...params, limit: 1, offset: 0, sortBy: undefined })}`, context);
+    return serverTotal(response);
+  } catch {
+    return null;
+  }
+}
+
+// Só o total que o servidor DEVOLVEU (`pagination.total`, na raiz ou em `data`); sem ele, null (nunca o tamanho da página).
+function serverTotal(response: unknown): number | null {
+  const root = typeof response === "object" && response !== null ? (response as Record<string, unknown>) : {};
+  const data = typeof root.data === "object" && root.data !== null && !Array.isArray(root.data) ? (root.data as Record<string, unknown>) : {};
+  const pagination = (root.pagination ?? data.pagination) as Record<string, unknown> | undefined;
+  const total = typeof pagination === "object" && pagination !== null ? pagination.total : undefined;
+  return typeof total === "number" && Number.isFinite(total) && total >= 0 ? total : null;
 }
 
 // Processos de um pátio — usado no JOIN client-side do mapa (placa/status por currentProcessId). Mock → vazio.
@@ -432,6 +454,9 @@ export function buildQuery(params: Partial<ProcessesFilters>): string {
   if (authority) query.set("authority", authority);
   if (params.periodStart?.trim()) query.set("period_start", params.periodStart.trim());
   if (params.periodEnd?.trim()) query.set("period_end", params.periodEnd.trim());
+  // B-LEG-M01-04 (04b) — campo de data do período (entrada/saída) e filtro de restrição ativa (um tipo ou ANY).
+  if (params.periodField) query.set("period_field", params.periodField);
+  if (params.restrictionType) query.set("restriction_type", params.restrictionType);
   if (params.missingRequiredEntryPhotos === true) query.set("missing_required_entry_photos", "true");
   if (params.limit && Number.isFinite(params.limit)) query.set("limit", String(params.limit));
   if (Number.isFinite(params.offset) && (params.offset ?? 0) > 0) query.set("offset", String(params.offset));
