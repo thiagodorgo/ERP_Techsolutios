@@ -84,7 +84,7 @@ if (!connectionString) {
   // ── VOLTA cl-14 (P5/P6/P7) e triagem do orquestrador: fila+situação, período de saída, fim do dia de negócio,
   // ordenação, "Saída" e "Ent." na consulta PRISMA de produção (o serviço real sobre o repositório Prisma).
   test("listProcesses (prisma): fila + situação filtra pelo conjunto de estados (P6)", async () => {
-    const { client, service } = await bootstrap(connectionString);
+    const { client, service, repo } = await bootstrap(connectionString);
     const a = await seedTenant(client, uniq());
     try {
       await seedProcess(client, a, { plate: "STC0001", authority: "A", status: "ACTIVE_CUSTODY" });
@@ -197,7 +197,7 @@ if (!connectionString) {
   });
 
   test("listProcesses (prisma): person_gap filtra antes do total e não vaza outro tenant (T-12)", async () => {
-    const { client, service } = await bootstrap(connectionString);
+    const { client, service, repo } = await bootstrap(connectionString);
     const a = await seedTenant(client, uniq());
     const b = await seedTenant(client, uniq());
     const c = await seedTenant(client, uniq());
@@ -217,19 +217,29 @@ if (!connectionString) {
       await seedProcessPartyRole(client, b, bOwner, bParty, "OWNER");
       await seedPartyContactAddress(client, b, bParty);
       await seedProcess(client, c, { plate: "GAP0006", authority: "C" });
+      const { withTenantRls } = await import("../src/database/rls.js");
+      const [profileTwo] = await withTenantRls(client, a.tenantId, (tx) => tx.$queryRaw<Array<{ id: string }>>`
+        INSERT INTO jurisdiction_profiles (tenant_id, name, scope) VALUES (${a.tenantId}::uuid, 'Perfil Dois', 'PUBLIC_AGREEMENT') RETURNING id
+      `);
+      await seedProcess(client, a, { plate: "GAP0007", authority: "A", profileId: profileTwo.id });
 
       const missing = await service.list(actorOf(a), { person_gap: "missing_owner" });
-      assert.equal(missing.total, 1, "só processos do tenant A: sem OWNER ativo");
-      assert.deepEqual(missing.items.map((p) => p.vehiclePlate), ["GAP0001"]);
+      assert.equal(missing.total, 2, "só os processos sem OWNER ativo do tenant A (B e C não vazam)");
+      assert.deepEqual(missing.items.map((p) => p.vehiclePlate).sort(), ["GAP0001", "GAP0007"]);
 
       const addressGap = await service.list(actorOf(a), { person_gap: "owner_missing_address" });
       assert.equal(addressGap.total, 1, "só o OWNER sem endereço do tenant A");
       assert.deepEqual(addressGap.items.map((p) => p.vehiclePlate), ["GAP0003"]);
 
+      // Escopo do ator: o filtro de lacuna entra no MESMO recorte de filial/pátio/perfil.
+      const scoped = await repo.listProcesses({ tenantId: a.tenantId, personGap: "missing_owner", allowedYardIds: [], allowedProfileIds: [a.profileId], allowedBranchIds: [], limit: 20, offset: 0 });
+      assert.equal(scoped.total, 1, "person_gap respeita o escopo de perfil do ator");
+      assert.deepEqual(scoped.items.map((p) => p.vehiclePlate), ["GAP0001"]);
+
       // Paginação coerente: o total é de servidor; a página respeita o filtro.
       const paged = await service.list(actorOf(a), { person_gap: "missing_owner", limit: 10, offset: 0 });
-      assert.equal(paged.total, 1);
-      assert.deepEqual(paged.items.map((p) => p.vehiclePlate), ["GAP0001"]);
+      assert.equal(paged.total, 2);
+      assert.deepEqual(paged.items.map((p) => p.vehiclePlate).sort(), ["GAP0001", "GAP0007"]);
     } finally {
       await teardown(client, a.tenantId);
       await teardown(client, b.tenantId);
@@ -277,7 +287,7 @@ async function seedTenant(client: BootstrapClient, suffix: string): Promise<Tena
 async function seedProcess(
   client: BootstrapClient,
   ctx: TenantCtx,
-  input: { plate?: string; chassis?: string; renavam?: string; brand?: string; authority: string; status?: string; enteredAt?: Date; identityId?: string },
+  input: { plate?: string; chassis?: string; renavam?: string; brand?: string; authority: string; status?: string; enteredAt?: Date; identityId?: string; profileId?: string },
 ): Promise<string> {
   const { withTenantRls } = await import("../src/database/rls.js");
   return withTenantRls(client, ctx.tenantId, async (tx) => {
@@ -285,7 +295,7 @@ async function seedProcess(
       INSERT INTO impound_processes
         (tenant_id, profile_id, origin_authority, vehicle_plate, vehicle_chassis, vehicle_renavam, vehicle_brand, vehicle_unidentified, status, entered_at, identity_id)
       VALUES
-        (${ctx.tenantId}::uuid, ${ctx.profileId}::uuid, ${input.authority}, ${input.plate ?? null}, ${input.chassis ?? null}, ${input.renavam ?? null}, ${input.brand ?? null}, false, ${input.status ?? "ACTIVE_CUSTODY"}, ${input.enteredAt ?? null}, ${input.identityId ?? null}::uuid)
+        (${ctx.tenantId}::uuid, ${input.profileId ?? ctx.profileId}::uuid, ${input.authority}, ${input.plate ?? null}, ${input.chassis ?? null}, ${input.renavam ?? null}, ${input.brand ?? null}, false, ${input.status ?? "ACTIVE_CUSTODY"}, ${input.enteredAt ?? null}, ${input.identityId ?? null}::uuid)
       RETURNING id
     `;
     return rows[0].id;
