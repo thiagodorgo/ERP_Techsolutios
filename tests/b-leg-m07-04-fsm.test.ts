@@ -8,6 +8,7 @@ import { ClosedNfseIssuer, NfseDispatchClosedError } from "../src/modules/fiscal
 import { FiscalDocumentService } from "../src/modules/fiscal/fiscal-document.service.js";
 import type { FiscalDocument } from "../src/modules/fiscal/fiscal-document.types.js";
 import type { NfseStatusResult } from "../src/modules/fiscal/nfse-issuer.port.js";
+import { InMemoryFiscalDocumentRepository, type FiscalDocumentLedger, type ReserveFiscalDocumentInput } from "../src/modules/fiscal/fiscal-document.repository.js";
 
 test("T-25 situação e cancel usam o emissor da nota", async () => {
   const tenantId = randomUUID();
@@ -26,6 +27,17 @@ test("T-25 situação e cancel usam o emissor da nota", async () => {
   assert.equal(context.issuerSettingId, originalId);
   assert.equal(context.document, "issuer-A");
   assert.equal(context.credentialSecretRef, "opaque-A");
+  const documentService = new FiscalDocumentService(
+    {} as never,
+    { resolveDocumentIssuer: async () => context, resolveIssuerSetting: async () => current } as never,
+    {} as never,
+    { assertAccess: async () => {} },
+  );
+  const request = await documentService.buildIssueRequest(tenantId, {
+    id: randomUUID(), issuerSettingId: originalId, actorId: randomUUID(), recipientSnapshot: {} as never, serviceSnapshot: {} as never,
+  } as FiscalDocument);
+  assert.equal(request.issuer.document, "issuer-A");
+  assert.equal(request.issuer.credentialSecretRef, "opaque-A");
   await assert.rejects(
     service.resolveDocumentIssuer(tenantId, randomUUID()),
     (error: unknown) => error !== null && typeof error === "object" && "reason" in error && error.reason === "document_issuer_unavailable",
@@ -86,4 +98,42 @@ test("T-01 refresh — mapa completo do emissor", async () => {
     if (provider.kind === "rejected") assert.equal(result.rejectionMessage, "Recusa do emissor");
     if (provider.kind === "other") assert.equal(result.failureCode, "texto desconhecido");
   }
+});
+
+test("T-21 despacho antigo não revalida documento após troca de posse", async () => {
+  const tenantId = randomUUID();
+  const processId = randomUUID();
+  const chargeId = randomUUID();
+  const yardId = randomUUID();
+  const actorId = randomUUID();
+  const ledger: FiscalDocumentLedger = {
+    loadProcess: async () => ({ status: "RELEASED", yardId, removalDocumentNumber: null }),
+    loadCharge: async () => ({ id: chargeId, kind: "REMOVAL", totalAmount: "150.00", currency: "BRL", description: null, refDate: null, settledAt: new Date() }),
+    loadYard: async () => ({ id: yardId, cityIbgeCode: "3550308" }),
+  };
+  const repository = new InMemoryFiscalDocumentRepository(ledger);
+  const input = {
+    tenantId, processId, chargeId, actorId, clientActionId: randomUUID(), now: new Date(),
+    recipient: { role: "OWNER", partyId: randomUUID() },
+    classification: { id: randomUUID(), serviceCode: "06.04", description: "Remoção" },
+    taxRule: { id: randomUUID(), status: "ACTIVE", approvedBy: actorId, approvedAt: new Date(), regime: "1", ratePercent: "5", taxCode: "ISS" },
+    issuerSetting: { id: randomUUID(), issuerMunicipalityCode: "3550308" },
+  } as unknown as ReserveFiscalDocumentInput;
+  const document = (await repository.reserve(input)).document;
+  const leased = await repository.leaseNextPending(tenantId, new Date(), 30_000);
+  assert.ok(leased);
+  assert.ok(leased.dispatchGeneration);
+  assert.equal(await repository.markSent(tenantId, document.id, new Date(), 30_000, leased.dispatchGeneration), true);
+  assert.equal((await repository.markProcessing(tenantId, document.id, "external-1", new Date(), leased.dispatchGeneration))?.status, "PROCESSING");
+  const claimed = await repository.claimRefresh(tenantId, document.id, new Date(), 30_000);
+  assert.ok(claimed);
+  const next = { ...claimed, status: "CANCELLING" as const };
+  const after = await repository.finishRefresh(tenantId, document.id, claimed.refreshGeneration!, next, {
+    action: "refresh", actorId, fromStatus: "PROCESSING", toStatus: "CANCELLING", occurredAt: new Date(),
+  });
+  assert.equal(after?.status, "CANCELLING");
+  assert.equal(await repository.markProcessing(tenantId, document.id, "external-stale", new Date(), leased.dispatchGeneration), undefined);
+  assert.equal(await repository.markRejected(tenantId, document.id, "stale", new Date(), leased.dispatchGeneration), undefined);
+  assert.equal(await repository.markUnknown(tenantId, document.id, new Date(), leased.dispatchGeneration), undefined);
+  assert.equal((await repository.findById(tenantId, document.id))?.status, "CANCELLING");
 });

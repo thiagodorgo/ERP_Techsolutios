@@ -192,13 +192,12 @@ export class FiscalDocumentService {
   async buildIssueRequest(tenantId: string, document: FiscalDocument): Promise<NfseIssueRequest> {
     // Despacho e reserva exigem o mesmo predicado: ACTIVE + vigente + referência de credencial,
     // antes de markSent e de qualquer chamada externa (422 issuer_setting_not_active).
-    const businessDate = isoBusinessDateUtc(new Date());
-    const setting = await this.resolveIssuerSetting({ tenantId, userId: document.actorId, roles: [], permissions: [] }, businessDate);
+    const setting = await this.fiscal.resolveDocumentIssuer(tenantId, document.issuerSettingId, true);
     return {
       stableKey: stableNfseDispatchKey(document.id),
       issuer: {
-        document: setting.issuerDocument,
-        municipalityCode: setting.issuerMunicipalityCode,
+        document: setting.document,
+        municipalityCode: setting.municipalityCode,
         credentialSecretRef: setting.credentialSecretRef,
       },
       recipient: document.recipientSnapshot,

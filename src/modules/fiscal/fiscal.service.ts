@@ -142,10 +142,14 @@ export class FiscalService {
     throw new FiscalError(422, "FISCAL_SETTING_PENDING", "issuer_setting_required", "An issuer setting is required.");
   }
 
-  async resolveDocumentIssuer(tenantId: string, issuerSettingId: string): Promise<NfseIssuerContext> {
+  async resolveDocumentIssuer(tenantId: string, issuerSettingId: string, requireActive = false): Promise<NfseIssuerContext> {
     const setting = await this.repository.findIssuerSettingById(tenantId, issuerSettingId);
     if (!setting || !setting.credentialSecretRef || !setting.issuerDocument || !setting.issuerMunicipalityCode) {
       throw new FiscalError(422, "FISCAL_SETTING_PENDING", "document_issuer_unavailable", "The original issuer setting is unavailable for this fiscal document.");
+    }
+    const today = new Date().toISOString().slice(0, 10);
+    if (requireActive && (setting.status !== "ACTIVE" || (setting.effectiveFrom && setting.effectiveFrom > today) || (setting.effectiveTo && setting.effectiveTo <= today))) {
+      throw new FiscalError(422, "FISCAL_SETTING_PENDING", "issuer_setting_not_active", "The original issuer setting is not active for dispatch.");
     }
     return {
       issuerSettingId: setting.id,

@@ -123,6 +123,10 @@ function isUniqueViolation(error: unknown): boolean {
   return error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002";
 }
 
+function canApplyDispatchOutcome(expectedGeneration: number): Prisma.Sql {
+  return Prisma.sql`status IN ('DRAFT','PROCESSING','UNKNOWN') AND dispatch_state IN ('LEASED','SENT','UNKNOWN') AND dispatch_generation = ${expectedGeneration} AND refresh_lease_until IS NULL`;
+}
+
 export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository {
   constructor(private readonly prisma: PrismaClient) {}
 
@@ -349,11 +353,13 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
     const rows = await withTenantRls(this.prisma, tenantId, (tx) =>
       tx.$queryRaw<DocumentRow[]>`
         UPDATE fiscal_documents
-           SET dispatch_state = 'LEASED', dispatch_lease_until = ${until}, updated_at = now()
+           SET dispatch_state = 'LEASED', dispatch_lease_until = ${until}, dispatch_generation = dispatch_generation + 1, updated_at = now()
          WHERE id = (
            SELECT id FROM fiscal_documents
             WHERE tenant_id = ${tenantId}::uuid
               AND dispatch_state IN (${Prisma.join(states)})
+              AND status IN ('DRAFT','PROCESSING','UNKNOWN')
+              AND refresh_lease_until IS NULL
               AND (dispatch_lease_until IS NULL OR dispatch_lease_until <= ${now})
             ORDER BY created_at ASC
             LIMIT 1
@@ -364,58 +370,66 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
     return rows[0] ? mapDocumentRow(rows[0]) : undefined;
   }
 
-  async markSent(tenantId: string, documentId: string, now: Date, leaseMs: number): Promise<void> {
+  async markSent(tenantId: string, documentId: string, now: Date, leaseMs: number, expectedGeneration: number): Promise<boolean> {
     const until = new Date(now.getTime() + leaseMs);
-    await withTenantRls(this.prisma, tenantId, (tx) =>
+    const count = await withTenantRls(this.prisma, tenantId, (tx) =>
       tx.$executeRaw`
         UPDATE fiscal_documents
            SET dispatch_state = 'SENT', dispatch_lease_until = ${until}, updated_at = now()
-         WHERE tenant_id = ${tenantId}::uuid AND id = ${documentId}::uuid`,
+         WHERE tenant_id = ${tenantId}::uuid AND id = ${documentId}::uuid
+           AND status IN ('DRAFT','PROCESSING','UNKNOWN') AND dispatch_state = 'LEASED'
+           AND dispatch_generation = ${expectedGeneration} AND refresh_lease_until IS NULL`,
     );
+    return count === 1;
   }
 
-  async markProcessing(tenantId: string, documentId: string, externalId: string, at: Date): Promise<FiscalDocument | undefined> {
+  async markProcessing(tenantId: string, documentId: string, externalId: string, at: Date, expectedGeneration: number): Promise<FiscalDocument | undefined> {
     const rows = await withTenantRls(this.prisma, tenantId, (tx) =>
       tx.$queryRaw<DocumentRow[]>`
         UPDATE fiscal_documents
            SET status = 'PROCESSING', dispatch_state = 'DONE', dispatch_lease_until = NULL,
-               external_id = ${externalId}, issued_at = ${at}, failure_code = NULL, updated_at = ${at}
+               external_id = ${externalId}, issued_at = ${at}, failure_code = NULL, dispatch_generation = dispatch_generation + 1, updated_at = ${at}
          WHERE tenant_id = ${tenantId}::uuid AND id = ${documentId}::uuid
+           AND ${canApplyDispatchOutcome(expectedGeneration)}
         RETURNING *`,
     );
     return rows[0] ? mapDocumentRow(rows[0]) : undefined;
   }
 
-  async markRejected(tenantId: string, documentId: string, code: string, at: Date): Promise<FiscalDocument | undefined> {
+  async markRejected(tenantId: string, documentId: string, code: string, at: Date, expectedGeneration: number): Promise<FiscalDocument | undefined> {
     const rows = await withTenantRls(this.prisma, tenantId, (tx) =>
       tx.$queryRaw<DocumentRow[]>`
         UPDATE fiscal_documents
            SET status = 'REJECTED', dispatch_state = 'REJECTED', dispatch_lease_until = NULL,
-               failure_code = ${code}, updated_at = ${at}
+               failure_code = ${code}, dispatch_generation = dispatch_generation + 1, updated_at = ${at}
          WHERE tenant_id = ${tenantId}::uuid AND id = ${documentId}::uuid
+           AND ${canApplyDispatchOutcome(expectedGeneration)}
         RETURNING *`,
     );
     return rows[0] ? mapDocumentRow(rows[0]) : undefined;
   }
 
-  async markUnknown(tenantId: string, documentId: string, at: Date): Promise<FiscalDocument | undefined> {
+  async markUnknown(tenantId: string, documentId: string, at: Date, expectedGeneration: number): Promise<FiscalDocument | undefined> {
     const rows = await withTenantRls(this.prisma, tenantId, (tx) =>
       tx.$queryRaw<DocumentRow[]>`
         UPDATE fiscal_documents
-           SET status = 'UNKNOWN', dispatch_state = 'UNKNOWN', dispatch_lease_until = NULL, updated_at = ${at}
+           SET status = 'UNKNOWN', dispatch_state = 'UNKNOWN', dispatch_lease_until = NULL, dispatch_generation = dispatch_generation + 1, updated_at = ${at}
          WHERE tenant_id = ${tenantId}::uuid AND id = ${documentId}::uuid
+           AND ${canApplyDispatchOutcome(expectedGeneration)}
         RETURNING *`,
     );
     return rows[0] ? mapDocumentRow(rows[0]) : undefined;
   }
 
-  async releaseLease(tenantId: string, documentId: string): Promise<void> {
+  async releaseLease(tenantId: string, documentId: string, expectedGeneration: number, knownNoSend = false): Promise<void> {
     await withTenantRls(this.prisma, tenantId, (tx) =>
       tx.$executeRaw`
         UPDATE fiscal_documents
-           SET dispatch_state = 'PENDING', dispatch_lease_until = NULL, updated_at = now()
+           SET dispatch_state = CASE WHEN ${knownNoSend} OR dispatch_state = 'LEASED' THEN 'PENDING' ELSE 'UNKNOWN' END,
+               dispatch_lease_until = NULL, dispatch_generation = dispatch_generation + 1, updated_at = now()
          WHERE tenant_id = ${tenantId}::uuid AND id = ${documentId}::uuid
-           AND dispatch_state IN ('LEASED','SENT')`,
+           AND dispatch_state IN ('LEASED','SENT') AND status IN ('DRAFT','PROCESSING','UNKNOWN')
+           AND dispatch_generation = ${expectedGeneration} AND refresh_lease_until IS NULL`,
     );
   }
 }

@@ -30,8 +30,8 @@ test("T-06 reemissão conserva a rejeitada e reserva uma nova nota viva para o m
   } as unknown as ReserveFiscalDocumentInput;
   const first = (await repository.reserve(input)).document;
   assert.equal((await repository.findByCharge(tenantId, processId, chargeId))?.id, first.id);
-  await repository.leaseNextPending(tenantId, new Date(), 30_000);
-  const rejected = await repository.markRejected(tenantId, first.id, "provider_rejected", new Date());
+  const lease = await repository.leaseNextPending(tenantId, new Date(), 30_000);
+  const rejected = await repository.markRejected(tenantId, first.id, "provider_rejected", new Date(), lease!.dispatchGeneration!);
   assert.equal(rejected?.status, "REJECTED");
   const second = (await repository.reserve({ ...input, clientActionId: randomUUID() })).document;
   assert.notEqual(second.id, first.id);
