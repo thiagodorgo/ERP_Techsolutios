@@ -1,4 +1,4 @@
-import type { Prisma, PrismaClient } from "@prisma/client";
+import { Prisma, type PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
 import {
@@ -95,11 +95,12 @@ export class PrismaImpoundChecklistLinkRepository implements ImpoundChecklistLin
   // auto de infração e documento ficam FORA — o campo não ganha leitura ampla de dossiê (§2.7 do plano).
   async listYardProcesses(tenantId: string, query: YardProcessQuery): Promise<YardProcessPage> {
     const where = buildYardProcessWhere(tenantId, query);
+    const entryInspectionStatuses = query.entryInspectionStatuses;
 
     // Sem filtro de situação: a página e o total saem do banco como antes; a situação e os nomes enriquecem
-    // SÓ a página. Com filtro: a situação é resolvida para os candidatos ANTES da página, o total conta o
-    // conjunto filtrado (mesmo predicado, dentro do recorte do ator) e a página corta esse conjunto.
-    if (!query.entryInspectionStatuses) {
+    // SÓ a página. Com filtro: o banco resolve as runs correntes e devolve os ids que satisfazem a situação
+    // dentro do MESMO recorte. O findMany e o count recebem o mesmo where filtrado; só o findMany pagina.
+    if (!entryInspectionStatuses) {
       const [rows, total] = await Promise.all([
         this.client.impoundProcess.findMany({
           where,
@@ -130,32 +131,165 @@ export class PrismaImpoundChecklistLinkRepository implements ImpoundChecklistLin
       return { items, total };
     }
 
-    const rows = await this.client.impoundProcess.findMany({
-      where,
-      select: {
-        id: true,
-        status: true,
-        vehicle_plate: true,
-        entered_at: true,
-        branch_id: true,
-        uop_id: true,
-        yard_id: true,
-        profile_id: true,
-        service_order_id: true,
-        vehicle_type: { select: { name: true, category: true } },
-      },
-      orderBy: [{ created_at: "desc" }, { id: "asc" }],
-    });
+    const matchingIds = await this.findYardProcessIdsByEntryInspectionStatus(
+      tenantId,
+      query,
+      entryInspectionStatuses,
+    );
+    const filteredWhere: Prisma.ImpoundProcessWhereInput =
+      matchingIds === undefined ? where : { AND: [where, { id: { in: [...matchingIds] } }] };
+    const [rows, total] = await Promise.all([
+      this.client.impoundProcess.findMany({
+        where: filteredWhere,
+        select: {
+          id: true,
+          status: true,
+          vehicle_plate: true,
+          entered_at: true,
+          branch_id: true,
+          uop_id: true,
+          yard_id: true,
+          profile_id: true,
+          service_order_id: true,
+          vehicle_type: { select: { name: true, category: true } },
+        },
+        orderBy: [{ created_at: "desc" }, { id: "asc" }],
+        take: query.limit,
+        skip: query.offset,
+      }),
+      this.client.impoundProcess.count({ where: filteredWhere }),
+    ]);
     const summaries = rows.map(mapYardProcess);
     const situations = await this.loadYardEntrySituations(tenantId, summaries);
-    const wanted = new Set(query.entryInspectionStatuses);
-    const filtradas = summaries
-      .map((summary) => ({ ...summary, ...(situations.get(summary.id) ?? {}) }))
-      .filter((summary) => wanted.has(summary.entryInspectionStatus ?? "none"));
-    const total = filtradas.length;
-    const pagina = filtradas.slice(query.offset, query.offset + query.limit);
-    const items = await this.withYardLocationNames(tenantId, pagina);
+    const items = await this.withYardLocationNames(
+      tenantId,
+      summaries.map((summary) => ({ ...summary, ...(situations.get(summary.id) ?? {}) })),
+    );
     return { items, total };
+  }
+
+  /**
+   * Resolve o predicado de situação NO PostgreSQL. A CTE preserva a regra existente: último vínculo
+   * compatível com papel+modelo e, a partir dele, a sucessora corrente da cadeia de reaberturas. O caminho
+   * visitado fecha ciclos corrompidos com a mesma semântica defensiva de `resolveCurrentRunId`.
+   *
+   * `undefined` significa que não existe modelo aplicável e o filtro pediu `none`: nesse caso TODO processo
+   * do where-base casa e não é preciso materializar uma lista de ids. Os demais casos devolvem apenas ids.
+   */
+  private async findYardProcessIdsByEntryInspectionStatus(
+    tenantId: string,
+    query: YardProcessQuery,
+    entryInspectionStatuses: readonly string[],
+  ): Promise<readonly string[] | undefined> {
+    const [vehicleTypes, rules] = await Promise.all([
+      this.client.vehicleType.findMany({
+        where: { tenant_id: tenantId },
+        select: { id: true, name: true, category: true },
+      }),
+      this.client.checklistApplicabilityRule.findMany({
+        where: {
+          tenant_id: tenantId,
+          role: "custody_yard",
+          is_active: true,
+          deleted_at: null,
+          vehicle_inspection_type: { in: [...YARD_VEHICLE_INSPECTION_TYPES] },
+          template: { status: "published" },
+        },
+        orderBy: [{ created_at: "desc" }, { id: "asc" }],
+        select: { vehicle_inspection_type: true, template_id: true },
+      }),
+    ]);
+
+    const templateByType = new Map<string, string>();
+    for (const rule of rules) {
+      if (rule.vehicle_inspection_type && !templateByType.has(rule.vehicle_inspection_type)) {
+        templateByType.set(rule.vehicle_inspection_type, rule.template_id);
+      }
+    }
+    const applicable = vehicleTypes.flatMap((vehicleType) => {
+      const inspectionType = resolveYardVehicleInspectionType(vehicleType);
+      const templateId = inspectionType ? templateByType.get(inspectionType) : undefined;
+      return templateId ? [{ vehicleTypeId: vehicleType.id, templateId }] : [];
+    });
+
+    const includeNone = entryInspectionStatuses.includes("none");
+    const runStatuses = entryInspectionStatuses.filter((status) => status !== "none");
+    if (applicable.length === 0) return includeNone ? undefined : [];
+
+    const basePredicates: Prisma.Sql[] = [Prisma.sql`process.tenant_id = ${tenantId}::uuid`];
+    if (query.statuses && query.statuses.length > 0) {
+      basePredicates.push(Prisma.sql`process.status = ANY(${[...query.statuses]}::text[])`);
+    }
+    if (query.branchId) basePredicates.push(Prisma.sql`process.branch_id = ${query.branchId}::uuid`);
+    if (query.uopId) basePredicates.push(Prisma.sql`process.uop_id = ${query.uopId}::uuid`);
+    if (query.yardId) basePredicates.push(Prisma.sql`process.yard_id = ${query.yardId}::uuid`);
+    if (query.search) basePredicates.push(Prisma.sql`process.vehicle_plate ILIKE ${`%${query.search}%`}`);
+    if (query.scope) {
+      basePredicates.push(Prisma.sql`(
+        process.branch_id = ANY(${[...query.scope.branchIds]}::uuid[])
+        OR process.uop_id = ANY(${[...query.scope.branchIds]}::uuid[])
+        OR process.yard_id = ANY(${[...query.scope.yardIds]}::uuid[])
+        OR process.profile_id = ANY(${[...query.scope.authorityIds]}::uuid[])
+      )`);
+    }
+
+    const statusPredicates: Prisma.Sql[] = [];
+    if (includeNone) statusPredicates.push(Prisma.sql`current_runs.current_run_id IS NULL`);
+    if (runStatuses.length > 0) {
+      statusPredicates.push(Prisma.sql`current_run.status = ANY(${runStatuses}::text[])`);
+    }
+
+    const applicableValues = applicable.map(({ vehicleTypeId, templateId }) =>
+      Prisma.sql`(${vehicleTypeId}::uuid, ${templateId}::uuid)`,
+    );
+    const rows = await this.client.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+      WITH RECURSIVE applicable(vehicle_type_id, template_id) AS (
+        VALUES ${Prisma.join(applicableValues)}
+      ),
+      roots AS (
+        SELECT DISTINCT ON (link.process_id)
+          link.process_id,
+          run.id AS root_run_id
+        FROM impound_process_checklist_links AS link
+        JOIN impound_processes AS linked_process
+          ON linked_process.tenant_id = link.tenant_id
+         AND linked_process.id = link.process_id
+        JOIN applicable
+          ON applicable.vehicle_type_id = linked_process.vehicle_type_id
+        JOIN checklist_runs AS run
+          ON run.tenant_id = link.tenant_id
+         AND run.id = link.checklist_run_id
+         AND run.role = 'custody_yard'
+         AND run.template_id = applicable.template_id
+        WHERE link.tenant_id = ${tenantId}::uuid
+        ORDER BY link.process_id, link.created_at DESC
+      ),
+      run_chain(process_id, current_run_id, path) AS (
+        SELECT roots.process_id, roots.root_run_id, ARRAY[roots.root_run_id]
+        FROM roots
+        UNION ALL
+        SELECT run_chain.process_id, successor.id, run_chain.path || successor.id
+        FROM run_chain
+        JOIN checklist_runs AS successor
+          ON successor.tenant_id = ${tenantId}::uuid
+         AND successor.reopened_from_run_id = run_chain.current_run_id
+        WHERE NOT successor.id = ANY(run_chain.path)
+      ),
+      current_runs AS (
+        SELECT DISTINCT ON (process_id) process_id, current_run_id
+        FROM run_chain
+        ORDER BY process_id, cardinality(path) DESC
+      )
+      SELECT process.id
+      FROM impound_processes AS process
+      LEFT JOIN current_runs ON current_runs.process_id = process.id
+      LEFT JOIN checklist_runs AS current_run
+        ON current_run.tenant_id = process.tenant_id
+       AND current_run.id = current_runs.current_run_id
+      WHERE ${Prisma.join(basePredicates, " AND ")}
+        AND (${Prisma.join(statusPredicates, " OR ")})
+    `);
+    return rows.map((row) => row.id);
   }
 
   /**

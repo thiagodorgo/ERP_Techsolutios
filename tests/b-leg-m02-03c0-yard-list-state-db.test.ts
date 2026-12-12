@@ -15,6 +15,10 @@ import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
 import test, { after } from "node:test";
 
+import { PrismaClient } from "@prisma/client";
+
+import { createPgAdapter } from "../src/database/pg-connection.js";
+
 import {
   closeServer,
   createEphemeralRole,
@@ -50,6 +54,7 @@ if (!connectionString) {
   let runtime: any;
   let server: Server | undefined;
   let baseUrl = "";
+  const prismaQueries: string[] = [];
 
   const seed: {
     tenantA: string; tenantB: string; tenantC: string;
@@ -110,7 +115,14 @@ if (!connectionString) {
 
     const { createPrismaClient } = await import("../src/database/pg-connection.js");
     admin = createPrismaClient(adminConnectionString!);
-    role = await createEphemeralRole(admin, adminConnectionString!, createPrismaClient);
+    role = await createEphemeralRole(admin, adminConnectionString!, (url) => {
+      const client = new PrismaClient({
+        adapter: createPgAdapter(url),
+        log: [{ emit: "event", level: "query" }],
+      });
+      client.$on("query", (event) => prismaQueries.push(event.query));
+      return client;
+    });
     runtime = role.client;
 
     const [posture] = (await runtime.$queryRaw`SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user`) as Array<{ rolsuper: boolean; rolbypassrls: boolean }>;
@@ -432,5 +444,53 @@ if (!connectionString) {
     assert.equal(serializadoB.includes(NOME_SETOR_A), false, "a lista de B não carrega nome de A");
     assert.equal(serializadoB.includes(seed.tenantA), false, "a lista de B não carrega o tenant A");
     assert.equal(serializadoB.includes(seed.pProgress), false, "a custódia de A não aparece em B");
+  });
+
+  test("T-18-db · filtro pagina no banco com take e preserva a página e o total do oráculo SQL", async () => {
+    prismaQueries.length = 0;
+
+    const resposta = await requestJson(
+      baseUrl,
+      "/api/v1/mobile/yard-processes?entry_inspection_status=none,in_progress&limit=2&offset=1",
+      { headers: cabecalhos(seed.tenantA, seed.guincheiroA, "field_technician") },
+    );
+    assert.equal(resposta.status, 200, JSON.stringify(resposta.body));
+    const data = (resposta.body as Json).data;
+
+    const candidatos = [seed.pNone, seed.pSemNome, seed.pFora, seed.pProgress, seed.pReopened];
+    const oraculo = await sobRls(seed.tenantA, async (tx) => {
+      const rows = (await tx.$queryRaw`
+        SELECT id
+        FROM impound_processes
+        WHERE tenant_id = ${seed.tenantA}::uuid
+          AND id = ANY(${candidatos}::uuid[])
+        ORDER BY created_at DESC, id ASC
+        LIMIT 2 OFFSET 1
+      `) as Array<{ id: string }>;
+      const [total] = (await tx.$queryRaw`
+        SELECT count(*)::int AS n
+        FROM impound_processes
+        WHERE tenant_id = ${seed.tenantA}::uuid
+          AND id = ANY(${candidatos}::uuid[])
+      `) as Array<{ n: number }>;
+      return { ids: rows.map((row) => row.id), total: total!.n };
+    });
+
+    assert.deepEqual(
+      data.items.map((item: Json) => item.process_id),
+      oraculo.ids,
+      "a página filtrada conserva ORDER BY created_at DESC, id ASC do banco",
+    );
+    assert.equal(data.pagination.total, oraculo.total, "o total filtrado é o total do oráculo antes da página");
+
+    const consultaDaPagina = prismaQueries.find(
+      (query) =>
+        query.includes('FROM "public"."impound_processes"') &&
+        query.includes('"vehicle_plate"') &&
+        query.includes("ORDER BY"),
+    );
+    assert.ok(consultaDaPagina, "a rota executou a consulta Prisma da página de custódias");
+    assert.match(consultaDaPagina, /LIMIT\s+\$\d+/i, "findMany filtrado usa take/limit no banco");
+    assert.match(consultaDaPagina, /OFFSET\s+\$\d+/i, "findMany filtrado usa skip/offset no banco");
   });
 }
