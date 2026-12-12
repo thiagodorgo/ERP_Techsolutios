@@ -110,6 +110,57 @@ async function catalog(db: PrismaClient): Promise<Record<string, number>> {
 }
 
 const EXPECTED_CATALOG = { table_count: 1, forced: 1, policies: 1, checks: 3, uniques: 2, fks: 5, trigger_count: 1 };
+async function assertCatalogTexts(db: PrismaClient): Promise<void> {
+  const normalizeSql = (value: string): string => value.replace(/\s+/g, " ").trim();
+  const constraints = await db.$queryRawUnsafe<Array<{ name: string; def: string }>>(`
+    SELECT conname AS name, pg_get_constraintdef(oid, true) AS def
+    FROM pg_constraint
+    WHERE conrelid = 'release_authority_reversals'::regclass
+      AND contype IN ('c','f')
+    ORDER BY conname
+  `);
+  const indexes = await db.$queryRawUnsafe<Array<{ name: string; def: string }>>(`
+    SELECT c.relname AS name, pg_get_indexdef(c.oid) AS def
+    FROM pg_class c
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'public'
+      AND c.relkind = 'i'
+      AND c.relname LIKE 'release_authority_reversals%'
+      AND c.relname <> 'release_authority_reversals_pkey'
+    ORDER BY c.relname
+  `);
+  const [meta] = await db.$queryRawUnsafe<Array<{ function_count: number; trigger_count: number }>>(`
+    SELECT
+      (SELECT count(*)::int FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+        WHERE n.nspname = 'public' AND p.proname = 'release_authority_reversals_block_mutation') AS function_count,
+      (SELECT count(*)::int FROM pg_trigger
+        WHERE tgname = 'release_authority_reversals_block_mutation' AND NOT tgisinternal) AS trigger_count
+  `);
+  assert.deepEqual(meta, { function_count: 1, trigger_count: 1 });
+  assert.deepEqual(
+    constraints.map((row) => `${row.name}=${normalizeSql(row.def)}`).sort(),
+    [
+      `${OBJECT_NAMES.actorChk}=CHECK ((actor_credential_id IS NULL) <> (actor_user_id IS NULL))`,
+      `${OBJECT_NAMES.decisionChk}=CHECK (decision = 'REVOKED'::text)`,
+      `${OBJECT_NAMES.reasonChk}=CHECK (btrim(reason) <> ''::text)`,
+      `${FK_NAMES[0]}=FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON UPDATE CASCADE ON DELETE RESTRICT`,
+      `${FK_NAMES[1]}=FOREIGN KEY (tenant_id, release_id) REFERENCES impound_releases(tenant_id, id) ON UPDATE CASCADE ON DELETE RESTRICT`,
+      `${FK_NAMES[2]}=FOREIGN KEY (tenant_id, reverses_decision_id) REFERENCES release_authority_decisions(tenant_id, id) ON UPDATE CASCADE ON DELETE RESTRICT`,
+      `${FK_NAMES[3]}=FOREIGN KEY (tenant_id, actor_credential_id) REFERENCES authority_credentials(tenant_id, id) ON UPDATE CASCADE ON DELETE RESTRICT`,
+      `${FK_NAMES[4]}=FOREIGN KEY (tenant_id, actor_user_id) REFERENCES users(tenant_id, id) ON UPDATE CASCADE ON DELETE RESTRICT`,
+    ].sort(),
+  );
+  assert.deepEqual(
+    indexes.map((row) => `${row.name}=${normalizeSql(row.def)}`).sort(),
+    [
+      "release_authority_reversals_tenant_id_release_id_idx=CREATE INDEX release_authority_reversals_tenant_id_release_id_idx ON public.release_authority_reversals USING btree (tenant_id, release_id)",
+      "release_authority_reversals_tenant_id_actor_credential_id_idx=CREATE INDEX release_authority_reversals_tenant_id_actor_credential_id_idx ON public.release_authority_reversals USING btree (tenant_id, actor_credential_id)",
+      "release_authority_reversals_tenant_id_actor_user_id_idx=CREATE INDEX release_authority_reversals_tenant_id_actor_user_id_idx ON public.release_authority_reversals USING btree (tenant_id, actor_user_id)",
+      `${OBJECT_NAMES.uniqueId}=CREATE UNIQUE INDEX release_authority_reversals_tenant_id_id_key ON public.release_authority_reversals USING btree (tenant_id, id)`,
+      `${OBJECT_NAMES.uniqueDecision}=CREATE UNIQUE INDEX release_authority_reversals_tenant_id_reverses_decision_id_key ON public.release_authority_reversals USING btree (tenant_id, reverses_decision_id)`,
+    ].sort(),
+  );
+}
 
 if (!connectionString) {
   test("B-LEG-M09-05 · drill exige DATABASE_URL e CREATE DATABASE", {
@@ -154,6 +205,7 @@ if (!connectionString) {
     db = new TargetClient({ adapter: new TargetPg({ connectionString: targetUrl() }) });
     await deploy();
     assert.deepEqual(await catalog(db), EXPECTED_CATALOG);
+    await assertCatalogTexts(db);
   });
 
   test("B-LEG-M09-05 D2: down em transação única + re-up por sentença converge; prefixo quebrado é atômico", async () => {
@@ -168,6 +220,7 @@ if (!connectionString) {
 
     await db.$transaction(statements.map((s) => db.$executeRawUnsafe(s)));
     assert.deepEqual(await catalog(db), EXPECTED_CATALOG, "re-up por sentença converge");
+    await assertCatalogTexts(db);
 
     await db.$transaction([...DOWN.map((s) => db.$executeRawUnsafe(s))]);
     for (let k = 1; k <= statements.length; k += 1) {
@@ -177,6 +230,7 @@ if (!connectionString) {
     }
     await db.$transaction(statements.map((s) => db.$executeRawUnsafe(s)));
     assert.deepEqual(await catalog(db), EXPECTED_CATALOG, "re-up final deixa a tabela pronta para o D3");
+    await assertCatalogTexts(db);
   });
 
   test("B-LEG-M09-05 D3: papel NOSUPERUSER NOBYPASSRLS sem GUC vê zero; com o GUC de A não vê B", async () => {

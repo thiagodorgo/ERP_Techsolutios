@@ -59,21 +59,61 @@ if (!connectionString) {
     await runtime?.$disconnect();
     await admin?.$disconnect();
   });
-  test("T-16 objetos do §1.1 conferidos pelo nome (3 CHECK, 2 únicos, FKs, trigger, RLS FORCE)", async () => {
-    const [row] = await admin.$queryRawUnsafe(`
+  test("T-16 objetos do §1.1 conferidos pelo nome e pelo texto inteiro (3 CHECK, 3 índices e 2 únicos, FKs, trigger, RLS FORCE)", async () => {
+    const normalizeSql = (value: string): string => value.replace(/\s+/g, " ").trim();
+    const constraints = await admin.$queryRawUnsafe<Array<{ name: string; def: string }>>(`
+      SELECT conname AS name, pg_get_constraintdef(oid, true) AS def
+      FROM pg_constraint
+      WHERE conrelid = 'release_authority_reversals'::regclass
+        AND contype IN ('c','f')
+      ORDER BY conname
+    `);
+    const indexes = await admin.$queryRawUnsafe<Array<{ name: string; def: string }>>(`
+      SELECT c.relname AS name, pg_get_indexdef(c.oid) AS def
+      FROM pg_class c
+      JOIN pg_namespace n ON n.oid = c.relnamespace
+      WHERE n.nspname = 'public'
+        AND c.relkind = 'i'
+        AND c.relname LIKE 'release_authority_reversals%'
+        AND c.relname <> 'release_authority_reversals_pkey'
+      ORDER BY c.relname
+    `);
+    const [meta] = await admin.$queryRawUnsafe<Array<{ table_count: number; forced: number; function_count: number; trigger_count: number }>>(`
       SELECT
         (SELECT count(*)::int FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
           WHERE n.nspname = 'public' AND c.relkind = 'r' AND c.relname = 'release_authority_reversals') AS table_count,
         (SELECT count(*)::int FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-          WHERE n.nspname = 'public' AND c.relname = 'release_authority_reversals' AND c.relrowsecurity AND c.relforcerowsecurity) AS forced,
-        (SELECT count(*)::int FROM pg_constraint
-          WHERE conname IN ('${REVERSAL_COLUMNS.decisionChk}','${REVERSAL_COLUMNS.actorChk}','${REVERSAL_COLUMNS.reasonChk}')) AS checks,
-        (SELECT count(*)::int FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-          WHERE n.nspname = 'public' AND c.relkind = 'i' AND c.relname IN ('${REVERSAL_COLUMNS.uniqueId}','${REVERSAL_COLUMNS.uniqueDecision}')) AS uniques,
-        (SELECT count(*)::int FROM pg_constraint WHERE conname IN ('${REVERSAL_FKS.join("','")}')) AS fks,
-        (SELECT count(*)::int FROM pg_trigger WHERE tgname = 'release_authority_reversals_block_mutation' AND NOT tgisinternal) AS trigger_count
+          WHERE n.nspname = 'public' AND c.relname = 'release_authority_reversals'
+            AND c.relrowsecurity AND c.relforcerowsecurity) AS forced,
+        (SELECT count(*)::int FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+          WHERE n.nspname = 'public' AND p.proname = 'release_authority_reversals_block_mutation') AS function_count,
+        (SELECT count(*)::int FROM pg_trigger
+          WHERE tgname = 'release_authority_reversals_block_mutation' AND NOT tgisinternal) AS trigger_count
     `);
-    assert.deepEqual(row, { table_count: 1, forced: 1, checks: 3, uniques: 2, fks: 5, trigger_count: 1 });
+    assert.deepEqual(meta, { table_count: 1, forced: 1, function_count: 1, trigger_count: 1 });
+    assert.deepEqual(
+      constraints.map((row) => `${row.name}=${normalizeSql(row.def)}`).sort(),
+      [
+        `${REVERSAL_COLUMNS.actorChk}=CHECK ((actor_credential_id IS NULL) <> (actor_user_id IS NULL))`,
+        `${REVERSAL_COLUMNS.decisionChk}=CHECK (decision = 'REVOKED'::text)`,
+        `${REVERSAL_COLUMNS.reasonChk}=CHECK (btrim(reason) <> ''::text)`,
+        "release_authority_reversals_tenant_id_actor_credential_id_fkey=FOREIGN KEY (tenant_id, actor_credential_id) REFERENCES authority_credentials(tenant_id, id) ON UPDATE CASCADE ON DELETE RESTRICT",
+        "release_authority_reversals_tenant_id_actor_user_id_fkey=FOREIGN KEY (tenant_id, actor_user_id) REFERENCES users(tenant_id, id) ON UPDATE CASCADE ON DELETE RESTRICT",
+        "release_authority_reversals_tenant_id_fkey=FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON UPDATE CASCADE ON DELETE RESTRICT",
+        "release_authority_reversals_tenant_id_release_id_fkey=FOREIGN KEY (tenant_id, release_id) REFERENCES impound_releases(tenant_id, id) ON UPDATE CASCADE ON DELETE RESTRICT",
+        "release_authority_reversals_tenant_id_reverses_decision_id_fkey=FOREIGN KEY (tenant_id, reverses_decision_id) REFERENCES release_authority_decisions(tenant_id, id) ON UPDATE CASCADE ON DELETE RESTRICT",
+      ].sort(),
+    );
+    assert.deepEqual(
+      indexes.map((row) => `${row.name}=${normalizeSql(row.def)}`).sort(),
+      [
+        "release_authority_reversals_tenant_id_release_id_idx=CREATE INDEX release_authority_reversals_tenant_id_release_id_idx ON public.release_authority_reversals USING btree (tenant_id, release_id)",
+        "release_authority_reversals_tenant_id_actor_credential_id_idx=CREATE INDEX release_authority_reversals_tenant_id_actor_credential_id_idx ON public.release_authority_reversals USING btree (tenant_id, actor_credential_id)",
+        "release_authority_reversals_tenant_id_actor_user_id_idx=CREATE INDEX release_authority_reversals_tenant_id_actor_user_id_idx ON public.release_authority_reversals USING btree (tenant_id, actor_user_id)",
+        `${REVERSAL_COLUMNS.uniqueId}=CREATE UNIQUE INDEX release_authority_reversals_tenant_id_id_key ON public.release_authority_reversals USING btree (tenant_id, id)`,
+        `${REVERSAL_COLUMNS.uniqueDecision}=CREATE UNIQUE INDEX release_authority_reversals_tenant_id_reverses_decision_id_key ON public.release_authority_reversals USING btree (tenant_id, reverses_decision_id)`,
+      ].sort(),
+    );
   });
 
   test("T-17 append-only: UPDATE/DELETE estouram restrict_violation e a APPROVED original segue byte-idêntica", async () => {
