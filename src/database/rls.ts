@@ -197,3 +197,71 @@ export async function setIdentityRlsContext(
 
   return identityId;
 }
+
+// B-SEG-RESET-GESTOR-GRUPO (§3.1 do plano; ERRATA SEG-a E3/E8) — canário de IDENTIDADE: numa leitura pelo braço de
+// identidade da política, uma linha de OUTRA identidade derruba a leitura com erro de integridade de código fixo. Nunca
+// vira `false` nem resposta parcial.
+export class IdentityRowsLeakError extends Error {
+  readonly code = "rows_from_another_identity";
+
+  constructor(readonly table: string) {
+    super(`rows_from_another_identity: ${table} devolveu linha de outra identidade sob o contexto do alvo.`);
+    this.name = "IdentityRowsLeakError";
+  }
+}
+
+export function assertRowsBelongToIdentity(
+  rows: readonly { readonly identityId: string }[],
+  identityId: string,
+  table: string,
+): void {
+  if (rows.some((row) => row.identityId !== identityId)) {
+    throw new IdentityRowsLeakError(table);
+  }
+}
+
+async function restoreTenantRlsContext(tx: Prisma.TransactionClient, previousTenantId: string): Promise<void> {
+  await tx.$executeRaw`SELECT set_config('app.current_tenant_id', ${previousTenantId}, true)`;
+}
+
+async function restoreIdentityRlsContext(tx: Prisma.TransactionClient, previousIdentityId: string): Promise<void> {
+  await tx.$executeRaw`SELECT set_config(${IDENTITY_RLS_GUC}, ${previousIdentityId}, true)`;
+}
+
+// B-SEG-RESET-GESTOR-GRUPO (§3.1 do plano) — contexto TEMPORÁRIO da identidade do ALVO de um reset por administrador,
+// para ler a marca de gestor do grupo pelo braço de identidade da política. Contrato:
+//   - guarda os dois GUCs (organização e identidade) que encontrou, inclusive vazios;
+//   - seta a organização SÓ a partir de `actor.tenantId` (o ator canônico do JWT; nunca a plataforma);
+//   - resolve a identidade do par (organização do ator, `targetUserId`) e põe no GUC SÓ a que acabou de ler — nunca
+//     aceita identidade pronta do chamador e nunca fabrica outro ator;
+//   - em `finally`, devolve os dois GUCs exatamente como estavam. Erro de consulta ou de restauração sobe ao chamador.
+export async function withTargetIdentityRlsContext<T>(
+  tx: Prisma.TransactionClient,
+  actor: AuthenticatedActor,
+  targetUserId: string,
+  work: (identityId: string | null) => Promise<T>,
+): Promise<T> {
+  const previous = await tx.$queryRaw<Array<{ tenantId: string | null; identityId: string | null }>>`
+    SELECT current_setting('app.current_tenant_id', true) AS "tenantId",
+           current_setting(${IDENTITY_RLS_GUC}, true) AS "identityId"
+  `;
+  const previousTenantId = previous[0]?.tenantId ?? "";
+  const previousIdentityId = previous[0]?.identityId ?? "";
+
+  try {
+    await setTenantRlsContext(tx, actor.tenantId);
+
+    const rows = await tx.$queryRaw<Array<{ identity_id: string }>>`
+      SELECT identity_id::text AS identity_id FROM auth_identity_links
+      WHERE tenant_id = ${actor.tenantId}::uuid AND user_id = ${targetUserId}::uuid
+    `;
+    const identityId = rows[0]?.identity_id ?? null;
+
+    await tx.$executeRaw`SELECT set_config(${IDENTITY_RLS_GUC}, ${identityId ?? ""}, true)`;
+
+    return await work(identityId);
+  } finally {
+    await restoreTenantRlsContext(tx, previousTenantId);
+    await restoreIdentityRlsContext(tx, previousIdentityId);
+  }
+}

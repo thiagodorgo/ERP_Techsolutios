@@ -22,6 +22,7 @@ export function createProcessPartyRouter(
   ] as const;
 
   r.get("/impound-processes/:processId/parties", ...routeContext, requirePermission("impound:read"), handleAsyncRoute(async (q, s) => send(s, await c.list(q))));
+  r.get("/impound-processes/:processId/parties/insights", ...routeContext, requirePermission("impound:read"), handleAsyncRoute(async (q, s) => send(s, await c.insights(q))));
   r.post("/impound-processes/:processId/parties", ...routeContext, requirePermission("impound:update"), handleAsyncRoute(async (q, s) => send(s, await c.register(q))));
   r.post("/impound-processes/:processId/parties/:roleId/end", ...routeContext, requirePermission("impound:update"), handleAsyncRoute(async (q, s) => send(s, await c.end(q))));
   return r;

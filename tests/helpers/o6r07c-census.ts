@@ -454,6 +454,10 @@ export function classificar(c3: any, s3: any, snap: Instantaneo | null): Classif
     "ROTA POST /api/v1/auth/mfa/challenge/enroll",
     "ROTA POST /api/v1/auth/mfa/challenge/confirm",
   ]) N.add(chave);
+  // B-LEG-M08-03b (03b-a) — a preferência processFilters (PUT) entra em N: user-scoped (chave tenant+user em
+  // ui_preferences), alcança só o perfil do ator e não toca OS, vistoria, despacho nem evidência — mesmo critério
+  // do POST /api/v1/mobile/location-consent. A permissão segue impound:read (operator lembra o filtro).
+  N.add("ROTA PUT /api/v1/parties/process-filters/preferences");
   const lotes = new Set(s3.lotes);
   const vivas = new Map<string, any>();
   for (const [k, n] of Object.entries(c3.contagem)) vivas.set(k, { k, n, tipo: k.split(" ")[0] });

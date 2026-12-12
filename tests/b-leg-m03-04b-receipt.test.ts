@@ -87,7 +87,7 @@ test("T-10: reimpressão do recibo lê o snapshot e não recalcula após reajust
   const who = actor(tenantId);
   const processId = await openProcess(tenantId);
   const service = createMemoryChargeService();
-  await service.createManual(who, processId, { kind: "REMOVAL", quantity: "1", unit_amount: "150.00" });
+  await service.createManual(who, processId, { kind: "ADDITIONAL", quantity: "1", unit_amount: "150.00" });
   const accountId = await seedAccount(tenantId);
   const settlement = await service.settle(who, processId, {
     account_id: accountId,

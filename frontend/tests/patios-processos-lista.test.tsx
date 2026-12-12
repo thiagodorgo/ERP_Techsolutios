@@ -140,17 +140,18 @@ test("colunas: o seletor da biblioteca lista as opcionais com o estado de cada u
   assert.match(html, /Saída/);
   assert.match(html, /Ent\./);
   assert.match(html, /N\. Chassi/);
-  assert.doesNotMatch(html, /Lacre/, "coluna Lacre (M01-04) não é oferecida neste bloco");
+  // B-LEG-M01-04 (04b): o Lacre chegou ao seletor como coluna opcional (passo 2 do C3 do plano).
+  assert.match(html, /Lacre/, "coluna Lacre opcional (B-LEG-M01-04)");
   assert.match(html, /Documento de remoção/, "coluna de remoção pertence ao B-LEG-M01-03");
   assert.match(html, /Visão alternativa/, "aceite 010 (visão alternativa) é entregue no B-LEG-M01-03");
   assert.doesNotMatch(html, /Identificação/, "travada não aparece no seletor");
   assert.equal((html.match(/checked=""/g) ?? []).length, 1, "só Fabricante está marcada");
 });
 
-test("colunas: Lacre segue fora; documento de remoção entrou no bloco de destino (E-M01-02)", async () => {
+test("colunas: Lacre entrou no B-LEG-M01-04; documento de remoção entrou no bloco de destino (E-M01-02)", async () => {
   const mod = await import("../src/modules/patios/processes/processes.list");
   const keys = mod.PROCESS_COLUMN_OPTIONS.map((column) => column.key);
-  assert.ok(!keys.includes("seal"), "Lacre foi movido a B-LEG-M01-04");
+  assert.ok(keys.includes("seal"), "Lacre implementado no B-LEG-M01-04 (fatia 04b)");
   assert.ok(keys.includes("removalDocument"), "Documento de remoção foi implementado no B-LEG-M01-03");
   assert.deepEqual(mod.PROCESS_ALTERNATE_COLUMNS, ["chassis", "removalDocument"], "aceite 010: visão alternativa mostra chassi e documento de remoção");
 });
