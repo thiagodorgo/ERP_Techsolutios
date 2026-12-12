@@ -296,12 +296,12 @@ if (!connectionString) {
     // O índice único que garante a exclusividade existe, pelo nome.
     const uniqueIndex = await client.$queryRawUnsafe(
       `SELECT indexdef FROM pg_indexes WHERE schemaname = 'public' AND tablename = 'fiscal_documents' AND indexname = $1`,
-      "fiscal_documents_tenant_charge_type_key",
+      "fiscal_documents_live_charge_type_key",
     ) as Array<{ indexdef: string }>;
     assert.equal(uniqueIndex.length, 1);
     assert.equal(
       uniqueIndex[0]!.indexdef.trim(),
-      "CREATE UNIQUE INDEX fiscal_documents_tenant_charge_type_key ON public.fiscal_documents USING btree (tenant_id, charge_id, document_type)",
+      "CREATE UNIQUE INDEX fiscal_documents_live_charge_type_key ON public.fiscal_documents USING btree (tenant_id, charge_id, document_type) WHERE (status = ANY (ARRAY['DRAFT'::text, 'PROCESSING'::text, 'UNKNOWN'::text, 'CONFIRMED'::text, 'CANCELLING'::text]))",
     );
   });
 
