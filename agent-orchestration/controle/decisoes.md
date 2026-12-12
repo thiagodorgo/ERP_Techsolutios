@@ -8046,6 +8046,19 @@ Registro diário `B-REG-1112` (redator `reg-1112-cl`, Claude Opus 5.5, nível me
 - **Palavras do dono:** *"siga a recomendação, priorize nao deixar nada para traz, resolver tudo logo"*.
 - **Aplicação (do orquestrador, declarada):** nada fica como "sem dado". Os itens baratos (filtros por `destination_type`/tipo e por tempo no pátio, o vínculo `origin_process_id` na linha, a flag "termo já emitido") e os agregados dos painéis B e C (série mensal, por vara, por pátio, tendência) entram numa fatia de SERVIDOR própria, a 01b2, depois da 01b (que já está em dev e não é mexida) e antes da 01c (tela). A 01c entrega as 3 aparências com dado real. Somar consultas no navegador continua proibido.
 
+## D-POPUP-PAISAGEM (2026-12-11 ~20:25 SP) — pop-up (modal) em paisagem, tudo à vista, em todo o sistema
+
+- **Origem:** o dono viu a captura da maquete de Pessoas (painel "Registrar pessoa no processo"), que abria como uma tira vertical.
+- **Palavras do dono:** *"O pop-up ... ele está como uma tira na vertical. Eu gostaria que ele ficasse na mesma proporção da tela, em paisagem, com os campos. ... não ia precisar ficar rolando no mouse para chegar no botão de registrar ... Eu quero que ele fique todo, o pop-up que aparecer, fique todo na frente da janela. ... A partir de agora, de quando nós passar novamente, ajeita o que a gente já fez. Mas por enquanto vamos só para frente. ... Tem como a gente padronizar isso daqui para frente e deixar registrado?"*
+- **Regra:**
+  1. Pop-up (modal) de formulário é centralizado e em PAISAGEM (mais largo que alto, na proporção da tela), nunca tira vertical nem gaveta lateral estreita.
+  2. Os campos se distribuem em 2 a 3 colunas; o pop-up inteiro, com o botão de ação, fica visível de uma vez, sem rolar a página nem o pop-up.
+  3. Os botões de ação (Cancelar, Registrar/Salvar) ficam sempre à vista, no rodapé do pop-up.
+  4. **Leitura do orquestrador, declarada (§A6):** "caber" se confere em 1366×768 e em 1440×900; o pop-up ocupa no máximo ~90% da altura e ~90% da largura da janela. Se, mesmo em colunas, o conteúdo não couber, rola só o miolo, com cabeçalho e rodapé fixos: exceção declarada no plano do bloco, nunca padrão.
+  5. Alcance: toda tela e maquete web NOVA a partir de agora. Tela que já existe se ajusta quando for refeita ou tocada de novo ("quando nós passar novamente"); não se abre bloco só para isso agora. A maquete de Pessoas, ainda não implementada, já sai no padrão novo.
+  6. **Leitura do orquestrador, declarada (§A6):** o mobile (Flutter) não entra, porque tela de celular é retrato e vale o padrão do app. O dono pode estender.
+- **Onde ficou:** `CLAUDE.md` e `AGENTS.md`, Parte B §4 item 8 e checkbox na §10 (Definition of Done). `DESIGN_SYSTEM.md` e `COMPONENT_LIBRARY.md` não têm seção de Modal; não foram tocados.
+
 ## REGISTRO-CONF-4-PROVEDORES (2026-12-12 ~11:15 SP) — CONF-4: no módulo de provedores, a marca de gestor do grupo basta
 
 - **Bloco:** `B-PROVEDORES-POR-PATIO` (emenda E1.2 e E6 do plano). Conflito registrado ANTES de consolidar (§A2); este registro é a premissa da fatia F1, que só começa com ele na `main`. Redator `reg-prov-cl-1406`, Claude Opus 5.5, nível menor, declarado.

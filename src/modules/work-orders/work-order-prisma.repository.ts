@@ -139,6 +139,10 @@ export class PrismaWorkOrderRepository implements WorkOrderRepository {
         destination_latitude: input.destinationLatitude ?? null,
         destination_longitude: input.destinationLongitude ?? null,
         service_details: input.serviceDetails === undefined ? Prisma.DbNull : (input.serviceDetails as Prisma.InputJsonObject),
+        occurrence_type: input.occurrenceType ?? null,
+        removal_tow_type: input.removalTowType ?? null,
+        removal_requested_at: input.removalRequestedAt ?? null,
+        authority_unit_id: input.authorityUnitId ?? null,
         priority: input.priority,
         status: input.status ?? "open",
         assigned_operator_id: input.assignedOperatorId ?? null,
@@ -1052,6 +1056,10 @@ function mapWorkOrderRecord(record: {
   readonly destination_geocoded_at: Date | null;
   readonly destination_geocode_source: string | null;
   readonly service_details: Prisma.JsonValue | null;
+  readonly occurrence_type: string | null;
+  readonly removal_tow_type: string | null;
+  readonly removal_requested_at: Date | null;
+  readonly authority_unit_id: string | null;
   readonly priority: string;
   readonly status: string;
   readonly assigned_operator_id: string | null;
@@ -1106,6 +1114,10 @@ function mapWorkOrderRecord(record: {
     destinationGeocodedAt: record.destination_geocoded_at ?? undefined,
     destinationGeocodeSource: record.destination_geocode_source ?? undefined,
     serviceDetails: (record.service_details as Record<string, unknown> | null) ?? undefined,
+    occurrenceType: record.occurrence_type ?? undefined,
+    removalTowType: record.removal_tow_type ?? undefined,
+    removalRequestedAt: record.removal_requested_at ?? undefined,
+    authorityUnitId: record.authority_unit_id ?? undefined,
     priority: record.priority as WorkOrderPriority,
     status: record.status as WorkOrderStatus,
     assignedOperatorId: record.assigned_operator_id ?? undefined,

@@ -100,9 +100,19 @@ export class AuthorityRemovalService {
       plate: ctx.body.plate,
       legalBasis: ctx.body.legalBasis,
       locationNote: ctx.body.locationNote,
+      address: ctx.body.address,
+      latitude: ctx.body.latitude,
+      longitude: ctx.body.longitude,
+      towType: ctx.body.towType,
+      occurrenceType: ctx.body.occurrenceType,
+      city: ctx.body.city,
+      state: ctx.body.state,
+      vehicleQuantity: ctx.body.vehicleQuantity,
+      vehicleDetail: ctx.body.vehicleDetail,
+      authorityUnitId: consumption.authorityUnitId, // da credencial (server-side); nunca do corpo
       sessionRef: credKey.slice(0, 24), // ref OPACA (HMAC truncado); nunca a JWE
       removalServiceCatalogId: consumption.removalServiceCatalogId, // resolvido server-side (D-06)
-      requestedAt: new Date(),
+      requestedAt: new Date(), // relógio do SERVIDOR (A-05) — corpo com requestedAt é ignorado
     });
     // Resposta genérica em TODOS os desfechos (originada/enfileirada/duplicada) → sem oráculo.
     await this.log("AUTHORIZED", { ip, ua, credKey });
