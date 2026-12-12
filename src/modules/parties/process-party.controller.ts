@@ -14,7 +14,17 @@ export class ProcessPartyController {
     const s = await this.resolve(), a = this.actor(req);
     const entries = await s.list(a, readRouteParam(req.params.processId));
     const personal = a.permissions.includes("parties:read_personal");
-    return { data: entries.map((e) => toProcessPartyDto(e, personal)) };
+    const names = personal
+      ? await s.recordedByNames(a.tenantId, entries.map((entry) => entry.role.createdBy).filter((id): id is string => Boolean(id)))
+      : new Map<string, string>();
+    return {
+      data: entries.map((entry) => toProcessPartyDto(entry, personal, personal ? (entry.role.createdBy ? names.get(entry.role.createdBy) ?? null : null) : null)),
+    };
+  }
+
+  async insights(req: Request) {
+    const s = await this.resolve(), a = this.actor(req);
+    return { data: await s.insights(a, readRouteParam(req.params.processId)) };
   }
 
   async register(req: Request) {

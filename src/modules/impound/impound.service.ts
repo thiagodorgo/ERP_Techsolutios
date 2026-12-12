@@ -83,11 +83,12 @@ import type {
   LegalRestrictionAlert,
   LegalRestrictionType,
   ListImpoundProcessResult,
+  PersonGap,
   LateEntryGrant,
   ProcessLegalRestriction,
   ProcessOperationalProfile,
 } from "./impound.types.js";
-import { ImpoundError, LEGAL_RESTRICTION_TYPES, assertOtherDestinationExitOrigin } from "./impound.types.js";
+import { ImpoundError, LEGAL_RESTRICTION_TYPES, PERSON_GAPS, assertOtherDestinationExitOrigin } from "./impound.types.js";
 import {
   assertIdentity,
   assertManualEntryMinimum,
@@ -182,6 +183,15 @@ function parseOptionalRestrictionType(value: unknown): LegalRestrictionType | "A
     throw new ImpoundError(400, "IMPOUND_INVALID", "invalid_restriction_type", "Tipo de restrição inválido.");
   }
   return value as LegalRestrictionType;
+}
+
+// B-LEG-M08-03b — person_gap na lista: allowlist; inválido é 422 com reason (C3 passo 6).
+function parseOptionalPersonGap(value: unknown): PersonGap | undefined {
+  if (value === undefined || value === null || value === "") return undefined;
+  if (typeof value !== "string" || !(PERSON_GAPS as readonly string[]).includes(value)) {
+    throw new ImpoundError(422, "IMPOUND_INVALID", "person_gap", "Filtro person_gap inválido.");
+  }
+  return value as PersonGap;
 }
 
 function statusesForQueue(queue: ImpoundQueue): readonly ImpoundStatus[] {
@@ -437,6 +447,7 @@ export class ImpoundService {
     );
     const financed = readOptionalBoolean(query.financed);
     const restrictionType = parseOptionalRestrictionType(query.restriction_type ?? query.restrictionType);
+    const personGap = parseOptionalPersonGap(query.person_gap ?? query.personGap);
     const result = await this.repository.listProcesses({
       tenantId: actor.tenantId,
       statuses,
@@ -448,6 +459,7 @@ export class ImpoundService {
       ...(financialInstitutionId === undefined ? {} : { financialInstitutionId }),
       ...(financed === undefined ? {} : { financed }),
       ...(restrictionType === undefined ? {} : { restrictionType }),
+      ...(personGap === undefined ? {} : { personGap }),
       ...(scope.organizationWide
         ? {}
         : {
