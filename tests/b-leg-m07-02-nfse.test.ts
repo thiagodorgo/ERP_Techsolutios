@@ -416,11 +416,15 @@ test("T-05: rejeição e timeout depois do aceite mantêm resposta/estado coeren
   const timedOutDocument = await service.issue(who, { processId: context.processId, chargeId: context.chargeIds[1]! }, { recipientRole: "OWNER", client_action_id: `ca-${randomUUID()}` });
   const crashedDocument = await service.issue(who, { processId: context.processId, chargeId: context.chargeIds[2]! }, { recipientRole: "OWNER", client_action_id: `ca-${randomUUID()}` });
 
-  // Rejeição inequívoca depois do envio: estado REJECTED com failure_code; a nota permanece (exclusividade).
+  // Rejeição inequívoca depois do envio: a nota permanece no histórico e libera a cobrança.
   stub.issueOutcomes.push({ kind: "rejected", code: "provider_schema_invalid" });
   const rejectedRun = await service.dispatchNextPending(tenantId);
   assert.equal(rejectedRun.outcome, "rejected");
-  const rejectedAfter = await service.status(who, { processId: context.processId, chargeId: context.chargeIds[0]! });
+  await assert.rejects(
+    service.status(who, { processId: context.processId, chargeId: context.chargeIds[0]! }),
+    (error: unknown) => error !== null && typeof error === "object" && "statusCode" in error && error.statusCode === 404 && "code" in error && error.code === "NOT_FOUND" && "reason" in error && error.reason === "document_not_found",
+  );
+  const rejectedAfter = await service.read(who, rejectedDocument.document.id);
   assert.equal(rejectedAfter.id, rejectedDocument.document.id);
   assert.equal(rejectedAfter.status, "REJECTED");
   assert.equal(rejectedAfter.failureCode, "provider_schema_invalid");
