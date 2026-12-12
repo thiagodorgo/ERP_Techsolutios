@@ -36,7 +36,7 @@ SELECT r.id, p.id
   FROM roles r
  CROSS JOIN permissions p
  WHERE r.tenant_id IS NULL
-   AND p.key IN ('impound:read_other_destinations', 'impound:read_judicial_removals')
+   AND p.key = ANY(ARRAY['impound:read_other_destinations', 'impound:read_judicial_removals'])
    AND r.key IN (
      'super_admin', 'platform_admin', 'tenant_admin', 'manager',
      'legacy_yard_operator', 'legacy_release_operator', 'legacy_yard_supervisor',
@@ -49,7 +49,7 @@ SELECT r.id, p.id
   FROM roles r
  CROSS JOIN permissions p
  WHERE r.tenant_id IS NULL
-   AND p.key IN ('screen:patios.otherDestinations', 'screen:patios.judicialRemovals')
+   AND p.key = ANY(ARRAY['screen:patios.otherDestinations', 'screen:patios.judicialRemovals'])
    AND r.key IN (
      'super_admin', 'platform_admin', 'tenant_admin',
      'legacy_consultation', 'legacy_management_consultation', 'legacy_yard_operator',
