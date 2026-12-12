@@ -29,6 +29,8 @@ const [
   { maskDocument, maskEmail, maskName, maskText },
   { EXIT_DOCUMENT_LABELS },
   { REGISTERABLE_PROCESS_PARTY_ROLES },
+  { getMemoryUserAccessScopeStoreForTests },
+  { getMemoryYardRepositoryForTests, resetYardRuntimeForTests },
 ] = await Promise.all([
   import("../src/app.js"),
   import("../src/modules/core-saas/services/core-saas.service.js"),
@@ -43,6 +45,8 @@ const [
   import("../src/modules/parties/party.dto.js"),
   import("../src/modules/parties/process-document.types.js"),
   import("../src/modules/parties/process-party.types.js"),
+  import("../src/modules/core-saas/services/user-access-scope.service.js"),
+  import("../src/modules/yard/yard.service.js"),
 ]);
 
 const MS_PER_DAY = 86_400_000;
@@ -140,6 +144,37 @@ function resetAll(): void {
   resetProcessPartyRuntimeForTests();
   resetProcessDocumentRuntimeForTests();
   resetReleaseRuntimeForTests();
+  resetYardRuntimeForTests();
+  getMemoryUserAccessScopeStoreForTests().reset();
+  defaultYardByTenant.clear();
+}
+
+// B-LEG-M08-06b — o portão de pátio/autoridade é fail-closed: sem concessão, nada. Os atores dos testes
+// recebem a concessão ORGANIZATION de forma EXPLÍCITA (nunca por bypass); T-E1 troca por pátio/autoridade.
+// Cada organização sintética ganha um pátio padrão (o impresso lê o pátio do processo; sem pátio, 404).
+const defaultYardByTenant = new Map<string, string>();
+type ScopeEntry = { scopeType: "ORGANIZATION" | "YARD" | "AUTHORITY"; resourceId: string | null };
+async function grantScopes(tenantId: string, userId: string, scopes: readonly ScopeEntry[]): Promise<void> {
+  await getMemoryUserAccessScopeStoreForTests().replace({ tenantId, userId, actorUserId: userId, scopes: scopes as never });
+}
+const YARD_FIELDS = {
+  street: "Rua do Pátio Sintético",
+  addressNumber: "100",
+  addressNeighborhood: "Bairro Sintético",
+  addressCity: "Cidade Sintética",
+  addressState: "SP",
+  phone: "1130000000",
+  email: "patio.sintetico@example.invalid",
+};
+async function seedYard(tenantId: string, name: string): Promise<string> {
+  const yard = await getMemoryYardRepositoryForTests().createYard({
+    tenantId,
+    name,
+    address: "Rua do Pátio Sintético, 100",
+    timezone: "America/Sao_Paulo",
+    ...YARD_FIELDS,
+  });
+  return yard.id;
 }
 
 // Sobe o app real (src/app.ts) com o adapter de memória, no padrão de tests/parties/process-party-routes.test.ts.
@@ -163,6 +198,16 @@ async function withApi(run: (api: Api) => Promise<void>): Promise<void> {
     auditorA: user(tenantA, "AU1", "auditor"),
     adminB: user(tenantB, "B1", "tenant_admin"),
   };
+  for (const [tenant, member] of [
+    [tenantA, seed.adminA],
+    [tenantA, seed.managerA],
+    [tenantA, seed.auditorA],
+    [tenantB, seed.adminB],
+  ] as const) {
+    await grantScopes(tenant.id, member.id, [{ scopeType: "ORGANIZATION", resourceId: null }]);
+  }
+  defaultYardByTenant.set(tenantA.id, await seedYard(tenantA.id, "Pátio Sintético A"));
+  defaultYardByTenant.set(tenantB.id, await seedYard(tenantB.id, "Pátio Sintético B"));
   const server: Server = createApp(new MemoryCoreSaasAdapter(core)).listen(0, "127.0.0.1");
   if (!server.listening) await new Promise<void>((resolve) => server.once("listening", resolve));
   const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -212,7 +257,7 @@ function seedProcess(tenantId: string, overrides: Partial<ImpoundProcess> = {}):
     authorityCaseNumber: "AUTO-SINT-0001",
     incidentReportNumber: "BO-SINT-0001",
     legalBasis: "Art. 271",
-    yardId: null,
+    yardId: defaultYardByTenant.get(tenantId) ?? null,
     custodySeqHead: 0,
     enteredAt: now,
     createdAt: now,
@@ -331,6 +376,10 @@ async function makeProcessForRelease(tenantId: string): Promise<string> {
     dailyServiceCatalogId: randomUUID(),
   });
   getMemoryReleaseRepositoryForTests().setProfileRequirementsForTests(tenantId, profileId, []);
+  // B-LEG-M08-06b — o processo aberto pela remoção nasce sem pátio; o impresso exige o pátio do processo.
+  const opened = await impound.findProcessById(tenantId, process.id);
+  assert.ok(opened, "o processo aberto existe");
+  impound.seedProcessForTests({ ...opened, yardId: defaultYardByTenant.get(tenantId) ?? null } as ImpoundProcess);
   return process.id;
 }
 
@@ -356,7 +405,7 @@ const printCount = (tenantId: string, processId: string) =>
   getMemoryProcessDocumentPrintRepositoryForTests().countByProcess(tenantId, processId);
 
 // ── T-U1 · Autorização de Transporte completa para quem pode ver dado pessoal ─────────────────────────
-test("T-U1 — Autorização de Transporte: veículo completo e transportador autorizado sem máscara", async () => {
+test("T-U1 — Autorização de Transporte: veículo completo e, com party_id antigo de transportador, nenhuma pessoa na carga", async () => {
   await withApi(async (api) => {
     const who = admin(api);
     const process = seedProcess(api.seed.tenantA.id, { status: "ACTIVE_CUSTODY" });
@@ -370,7 +419,7 @@ test("T-U1 — Autorização de Transporte: veículo completo e transportador au
     const data = response.body.data;
     assert.equal(data.documentType, "TRANSPORT_AUTHORIZATION");
     assert.equal(data.documentTypeLabel, EXIT_DOCUMENT_LABELS.TRANSPORT_AUTHORIZATION);
-    assert.equal(data.personalData, true);
+    assert.equal(data.personalData, false, "B-LEG-M08-06b: o papel não imprime pessoa (decisoes-dono.md:1197)");
     assert.equal(data.process.vehiclePlate, "SYN0A01");
     assert.equal(data.process.vehicleChassis, "9BWZZZ377VT004251");
     assert.equal(data.process.vehicleRenavam, "12345678901");
@@ -378,68 +427,77 @@ test("T-U1 — Autorização de Transporte: veículo completo e transportador au
     assert.equal(data.process.vehicleModel, "Modelo Sintético");
     assert.equal(data.process.vehicleColor, "Prata");
     assert.equal(data.process.statusLabel, "Custódia ativa");
-    assert.equal(data.party.id, transporter.id);
-    assert.equal(data.party.displayName, "Transportador Sintético Um");
-    assert.equal(data.party.document, "52998224725");
-    assert.deepEqual(
-      data.party.contacts.filter((contact: Json) => contact.kind === "PHONE").map((contact: Json) => contact.phone),
-      ["11911110000"],
-    );
+    // B-LEG-M08-06b: o party_id antigo é só validado e IGNORADO — nada da pessoa sai nem é lido com trilha.
+    assert.equal(data.party, null);
+    const serialized = JSON.stringify(response.body);
+    for (const sentinel of ["Transportador Sintético Um", "52998224725", "11911110000", transporter.id]) {
+      assert.ok(!serialized.includes(sentinel), `a carga não traz ${sentinel}`);
+    }
+    assert.equal(accessesOf(transporter.id).length, 0, "nenhuma trilha de acesso a dado pessoal");
     assert.equal(data.release, null);
   });
 });
 
 // ── T-U2 · a máscara é decidida NO SERVIDOR e é a mesma função de party.dto.ts ────────────────────────
-test("T-U2 — sem parties:read_personal a resposta já sai mascarada do servidor, com as máscaras de party.dto", async () => {
+test("T-U2 — com ou sem parties:read_personal a carga sai sem pessoa: nem nome, nem documento, nem máscara", async () => {
   await withApi(async (api) => {
     const process = seedProcess(api.seed.tenantA.id, { status: "ACTIVE_CUSTODY" });
     const transporter = await createTransporter(api, admin(api), "Transportador Sintético Um", "52998224725");
     const route = `${documentRoute(process.id, "transport-authorization")}?party_id=${transporter.id}`;
     // manager SEM parties:read_personal via x-permissions (interseção com o catálogo — costura do
     // #743/E5.11, mesma de tests/release-term.test.ts): tem release:process e impound:read → mascarado.
-    const response = await requestJson(api.baseUrl, route, { who: maskedManager(api) });
-    assert.equal(response.status, 200, JSON.stringify(response.body));
-    const data = response.body.data;
-    assert.equal(data.personalData, false);
-    assert.equal(data.party.displayName, maskName("Transportador Sintético Um"));
-    assert.equal(data.party.document, maskDocument("52998224725"));
-    const phone = data.party.contacts.find((contact: Json) => contact.kind === "PHONE");
-    const email = data.party.contacts.find((contact: Json) => contact.kind === "EMAIL");
-    const address = data.party.contacts.find((contact: Json) => contact.kind === "ADDRESS");
-    assert.equal(phone.phone, maskDocument("11911110000"));
-    assert.equal(email.email, maskEmail("transportador.sintetico@example.invalid"));
-    assert.equal(address.street, maskText("Rua Sintética"));
-    assert.equal(address.city, maskText("Cidade Sintética"));
-    assert.equal(address.postalCode, maskDocument("01001000"));
-    assert.equal(address.number, null);
-    assert.equal(address.state, null);
-    // Servir mascarado NÃO grava trilha de acesso a dado pessoal (A11).
+    // B-LEG-M08-06b (decisoes-dono.md:1197): o mesmo resultado para quem tem e para quem não tem a
+    // permissão de dado pessoal — sem pessoa, sem máscara, sem trilha.
+    const sentinels = [
+      "Transportador Sintético Um",
+      maskName("Transportador Sintético Um"),
+      "52998224725",
+      maskDocument("52998224725"),
+      maskDocument("11911110000"),
+      maskEmail("transportador.sintetico@example.invalid"),
+      maskText("Rua Sintética"),
+      maskText("Cidade Sintética"),
+      maskDocument("01001000"),
+    ].filter((value): value is string => typeof value === "string" && value.length > 0);
+    for (const who of [maskedManager(api), admin(api)]) {
+      const response = await requestJson(api.baseUrl, route, { who });
+      assert.equal(response.status, 200, JSON.stringify(response.body));
+      const data = response.body.data;
+      assert.equal(data.personalData, false);
+      assert.equal(data.party, null);
+      const serialized = JSON.stringify(response.body);
+      for (const sentinel of sentinels) assert.ok(!serialized.includes(sentinel), `a carga não traz ${sentinel}`);
+    }
     assert.equal(accessesOf(transporter.id).length, 0);
   });
 });
 
 // ── T-U13 · trilha de acesso a dado pessoal ───────────────────────────────────────────────────────────
-test("T-U13 — dado completo grava 1 acesso por pessoa (purpose exit_document) e mascarado não grava nada", async () => {
+test("T-U13 — emitir repetidas vezes, com ou sem permissão de dado pessoal, não grava nenhum acesso a dado pessoal", async () => {
   await withApi(async (api) => {
     const process = seedProcess(api.seed.tenantA.id, { status: "ACTIVE_CUSTODY" });
     const transporter = await createTransporter(api, admin(api), "Transportador Sintético Um", "52998224725");
     const route = `${documentRoute(process.id, "transport-authorization")}?party_id=${transporter.id}`;
     const full = await requestJson(api.baseUrl, route, { who: admin(api) });
     assert.equal(full.status, 200, JSON.stringify(full.body));
+    assert.equal(full.body.data.party, null);
+    assert.equal(full.body.data.personalData, false);
     const logged = accessesOf(transporter.id);
-    assert.equal(logged.length, 1);
-    assert.equal(logged[0].purpose, "exit_document");
-    assert.equal(logged[0].fieldClass, "PERSONAL_DATA");
-    assert.equal(logged[0].tenantId, api.seed.tenantA.id);
-    // Emitir de novo completa mais um acesso; a leitura mascarada não acrescenta nenhum.
+    assert.equal(logged.length, 0, "B-LEG-M08-06b: sem pessoa na carga, nenhum acesso registrado");
+    // Emitir de novo também não grava; a leitura sem a permissão pessoal também não.
     await requestJson(api.baseUrl, route, { who: admin(api) });
-    assert.equal(accessesOf(transporter.id).length, 2);
+    assert.equal(accessesOf(transporter.id).length, 0);
     await requestJson(api.baseUrl, route, { who: maskedManager(api) });
-    assert.equal(accessesOf(transporter.id).length, 2);
+    assert.equal(accessesOf(transporter.id).length, 0);
+    assert.equal(
+      getMemoryPartyRepositoryForTests().accesses.filter((row) => row.purpose === "exit_document").length,
+      0,
+      "nenhuma trilha com o propósito do documento de saída",
+    );
   });
 });
 // ── T-U19 · NG-3 da junta do PR #828 — o registro de quem imprime mascarado ─────────────────────────
-test("T-U19 — quem imprime mascarado registra with_personal_data=false (MJ2: true fixo fica vermelho)", async () => {
+test("T-U19 — com ou sem permissão de dado pessoal o registro sai with_personal_data=false e sem pessoa (MJ2: true fixo fica vermelho)", async () => {
   await withApi(async (api) => {
     const tenantId = api.seed.tenantA.id;
     const process = seedProcess(tenantId, { status: "ACTIVE_CUSTODY" });
@@ -450,24 +508,28 @@ test("T-U19 — quem imprime mascarado registra with_personal_data=false (MJ2: t
     });
     assert.equal(printed.status, 201, JSON.stringify(printed.body));
     assert.equal(printed.body.data.withPersonalData, false, "a emissão mascarada não saiu com dado pessoal");
+    assert.equal(printed.body.data.partyId, null, "o registro sai sem pessoa");
     const rows = await printsOf(tenantId, process.id);
     assert.equal(rows.length, 1);
     assert.equal(rows[0]!.withPersonalData, false, "o registro gravado reflete a máscara da emissão");
-    const trilhaDaEmissao = accessesOf(rows[0]!.partyId).filter((row) => row.purpose === "exit_document");
-    assert.equal(trilhaDaEmissao.length, 0, "emissão mascarada não grava trilha de acesso (o cadastro do papel tem trilha própria, de outro propósito)");
+    assert.equal(rows[0]!.partyId, null);
+    const trilhaDaEmissao = getMemoryPartyRepositoryForTests().accesses.filter((row) => row.purpose === "exit_document");
+    assert.equal(trilhaDaEmissao.length, 0, "emissão sem pessoa não grava trilha de acesso (o cadastro do papel tem trilha própria, de outro propósito)");
     const full = await requestJson(api.baseUrl, `${documentRoute(process.id, "driver-term")}/prints`, {
       method: "POST",
       who: admin(api),
     });
     assert.equal(full.status, 201, JSON.stringify(full.body));
-    assert.equal(full.body.data.withPersonalData, true, "controle positivo: quem tem parties:read_personal registra true");
+    assert.equal(full.body.data.withPersonalData, false, "B-LEG-M08-06b: nem quem tem parties:read_personal registra dado pessoal");
+    assert.equal(full.body.data.partyId, null);
     const depois = await printsOf(tenantId, process.id);
     assert.equal(depois.length, 2);
-    assert.equal(depois.find((row) => row.id === full.body.data.id)!.withPersonalData, true);
+    assert.equal(depois.find((row) => row.id === full.body.data.id)!.withPersonalData, false);
+    assert.equal(getMemoryPartyRepositoryForTests().accesses.filter((row) => row.purpose === "exit_document").length, 0);
   });
 });
 // ── T-U3 · Termo do Condutor sai do RETRATO do papel ──────────────────────────────────────────────────
-test("T-U3 — Termo do Condutor traz o contato do retrato (o cadastro tem outro) e sem papel ativo recusa", async () => {
+test("T-U3 — Termo do Condutor sai sem pessoa: nem o contato do retrato nem o do cadastro, e sem papel ativo também emite", async () => {
   await withApi(async (api) => {
     const who = admin(api);
     const process = seedProcess(api.seed.tenantA.id, { status: "ACTIVE_CUSTODY" });
@@ -486,19 +548,19 @@ test("T-U3 — Termo do Condutor traz o contato do retrato (o cadastro tem outro
     const data = response.body.data;
     assert.equal(data.documentType, "DRIVER_TERM");
     assert.equal(data.documentTypeLabel, EXIT_DOCUMENT_LABELS.DRIVER_TERM);
-    assert.equal(data.party.role, "DRIVER");
-    assert.equal(data.party.partyRoleId, registered.body.data.id);
-    assert.equal(data.party.displayName, "Condutor Sintético");
-    assert.deepEqual(
-      data.party.contacts.map((contact: Json) => contact.phone),
-      ["11944440000"],
-    );
-    assert.ok(!JSON.stringify(data.party.contacts).includes("11933330000"), "o contato do cadastro não entra no termo");
-    // Sem papel DRIVER ativo no processo → 422 PROCESS_PARTY_ROLE_MISSING.
+    // B-LEG-M08-06b (decisoes-dono.md:1197): o termo deixa a pessoa em branco, igual ao velho.
+    assert.equal(data.party, null);
+    assert.equal(data.personalData, false);
+    const serialized = JSON.stringify(response.body);
+    assert.ok(!serialized.includes("11944440000"), "o contato do retrato não entra no termo");
+    assert.ok(!serialized.includes("11933330000"), "o contato do cadastro não entra no termo");
+    assert.ok(!serialized.includes("Condutor Sintético"), "o nome da pessoa não entra no termo");
+    assert.ok(!serialized.includes(registered.body.data.id), "o id do papel não entra no termo");
+    // Sem papel DRIVER ativo no processo → 200, sem pessoa (o velho imprimia sem pré-condição de pessoa).
     const empty = seedProcess(api.seed.tenantA.id, { status: "ACTIVE_CUSTODY" });
     const missing = await requestJson(api.baseUrl, documentRoute(empty.id, "driver-term"), { who });
-    assert.equal(missing.status, 422, JSON.stringify(missing.body));
-    assert.equal(missing.body.error.code, "PROCESS_PARTY_ROLE_MISSING");
+    assert.equal(missing.status, 200, JSON.stringify(missing.body));
+    assert.equal(missing.body.data.party, null);
   });
 });
 
@@ -517,7 +579,7 @@ test("T-U4 — Termo da Oficina traz a liberação FOR_REPAIR em curso e fica nu
     assert.equal(data.documentType, "REPAIR_SHOP_TERM");
     assert.equal(data.process.status, "RELEASED_FOR_REPAIR");
     assert.equal(data.process.statusLabel, "Liberado para reparo");
-    assert.equal(data.party.role, "REPAIR_SHOP_CONTACT");
+    assert.equal(data.party, null, "B-LEG-M08-06b: o responsável da oficina fica em branco no termo");
     assert.equal(data.release.kind, "FOR_REPAIR");
     assert.equal(data.release.kindLabel, "Saída para reparo");
     assert.equal(data.release.repairDeadline, exited.view.release.repairDeadline?.toISOString());
@@ -534,11 +596,12 @@ test("T-U4 — Termo da Oficina traz a liberação FOR_REPAIR em curso e fica nu
     const idleResponse = await requestJson(api.baseUrl, documentRoute(idle.id, "repair-shop-term"), { who });
     assert.equal(idleResponse.status, 200, JSON.stringify(idleResponse.body));
     assert.equal(idleResponse.body.data.release, null);
+    assert.equal(idleResponse.body.data.party, null);
   });
 });
 
 // ── T-U5 · responsável da oficina sem documento ───────────────────────────────────────────────────────
-test("T-U5 — responsável da oficina com documentType NONE não gera o termo (422)", async () => {
+test("T-U5 — responsável da oficina com documentType NONE não impede o termo: 200 sem pessoa", async () => {
   await withApi(async (api) => {
     const who = admin(api);
     const process = seedProcess(api.seed.tenantA.id, { status: "ACTIVE_CUSTODY" });
@@ -550,10 +613,11 @@ test("T-U5 — responsável da oficina com documentType NONE não gera o termo (
     });
     assert.equal(registered.status, 201, JSON.stringify(registered.body));
     const response = await requestJson(api.baseUrl, documentRoute(process.id, "repair-shop-term"), { who });
-    assert.equal(response.status, 422, JSON.stringify(response.body));
-    assert.equal(response.body.error.code, "REPAIR_SHOP_DOCUMENT_REQUIRED");
-    assert.equal(response.body.error.reason, "repair_shop_document_required");
-    assert.equal(await printCount(api.seed.tenantA.id, process.id), 0);
+    assert.equal(response.status, 200, JSON.stringify(response.body));
+    assert.equal(response.body.data.party, null);
+    assert.ok(!JSON.stringify(response.body).includes("REPAIR_SHOP_DOCUMENT_REQUIRED"));
+    assert.ok(!JSON.stringify(response.body).includes("Oficina Sem Documento"), "o nome da oficina não entra no termo");
+    assert.equal(await printCount(api.seed.tenantA.id, process.id), 0, "o GET não registra impressão");
   });
 });
 
@@ -624,7 +688,7 @@ test("T-U7 — auditor (impound:read, sem release:process) leva 403 na emissão 
 });
 
 // ── T-U8 · isolamento entre organizações ──────────────────────────────────────────────────────────────
-test("T-U8 — processo ou pessoa de outra organização devolve 404 nas três rotas (nunca 403)", async () => {
+test("T-U8 — processo de outra organização devolve 404 nas três rotas (nunca 403); party_id de outra organização é ignorado", async () => {
   await withApi(async (api) => {
     const tenantId = api.seed.tenantA.id;
     const foreignProcess = seedProcess(api.seed.tenantB.id, { status: "ACTIVE_CUSTODY" });
@@ -646,20 +710,26 @@ test("T-U8 — processo ou pessoa de outra organização devolve 404 nas três r
       who: admin(api),
     });
     assert.equal(deniedPost.status, 404, JSON.stringify(deniedPost.body));
-    // party_id de outra organização num processo daqui → 404, e nada é gravado.
+    // party_id de outra organização num processo daqui → ignorado (ERRATAS-CONF 1): 200/201 sem pessoa,
+    // sem leitura da pessoa e nada escrito na organização B.
     const crossGet = await requestJson(
       api.baseUrl,
       `${documentRoute(localProcess.id, "transport-authorization")}?party_id=${foreignTransporter.id}`,
       { who: admin(api) },
     );
-    assert.equal(crossGet.status, 404, JSON.stringify(crossGet.body));
+    assert.equal(crossGet.status, 200, JSON.stringify(crossGet.body));
+    assert.equal(crossGet.body.data.party, null);
+    assert.ok(!JSON.stringify(crossGet.body).includes("Transportador Sintético B"));
     const crossPost = await requestJson(api.baseUrl, `${documentRoute(localProcess.id, "transport-authorization")}/prints`, {
       method: "POST",
       who: admin(api),
       body: { party_id: foreignTransporter.id },
     });
-    assert.equal(crossPost.status, 404, JSON.stringify(crossPost.body));
-    assert.equal(await printCount(tenantId, localProcess.id), 0);
+    assert.equal(crossPost.status, 201, JSON.stringify(crossPost.body));
+    assert.equal(crossPost.body.data.partyId, null);
+    assert.equal(await printCount(tenantId, localProcess.id), 1);
+    assert.equal(await printCount(api.seed.tenantB.id, foreignProcess.id), 0, "nada escrito na organização B");
+    assert.equal(accessesOf(foreignTransporter.id).length, 0, "nenhum acesso à pessoa da organização B");
     // A organização B enxerga o próprio processo com os mesmos ids.
     const own = await requestJson(
       api.baseUrl,
@@ -667,7 +737,7 @@ test("T-U8 — processo ou pessoa de outra organização devolve 404 nas três r
       { who: adminB(api) },
     );
     assert.equal(own.status, 200, JSON.stringify(own.body));
-    assert.equal(own.body.data.party.id, foreignTransporter.id);
+    assert.equal(own.body.data.party, null);
   });
 });
 
@@ -688,11 +758,13 @@ test("T-U9 — o 201 traz exatamente as chaves do §4.1 e a linha gravada é da 
     assert.equal(data.processId, process.id);
     assert.equal(data.documentType, "DRIVER_TERM");
     assert.equal(data.documentTypeLabel, EXIT_DOCUMENT_LABELS.DRIVER_TERM);
-    assert.equal(data.partyRole, "DRIVER");
-    assert.equal(data.partyRoleLabel, "Condutor");
-    assert.equal(data.withPersonalData, true);
+    // B-LEG-M08-06b (decisoes-dono.md:1197): o registro sai sem pessoa, sem papel e sem dado pessoal.
+    assert.equal(data.partyId, null);
+    assert.equal(data.partyRole, null);
+    assert.equal(data.partyRoleLabel, null);
+    assert.equal(data.withPersonalData, false);
     assert.equal(data.printedBy, api.seed.adminA.id);
-    assert.ok(data.partyRoleId, "o id do papel vem junto com o papel");
+    assert.equal(data.partyRoleId, null, "sem papel, sem id do papel (par papel×id)");
     const stored = await printsOf(tenantId, process.id);
     assert.equal(stored.length, 1);
     assert.equal(stored[0].id, data.id);
@@ -703,7 +775,7 @@ test("T-U9 — o 201 traz exatamente as chaves do §4.1 e a linha gravada é da 
 });
 
 // ── T-U10 · o POST re-executa as guardas (fail-closed) ────────────────────────────────────────────────
-test("T-U10 — registro recusado por estado, por transportador ou por papel não grava nenhuma linha", async () => {
+test("T-U10 — registro recusado por estado não grava linha; transportador sem credenciamento e termo sem papel registram sem pessoa", async () => {
   await withApi(async (api) => {
     const who = admin(api);
     const tenantId = api.seed.tenantA.id;
@@ -729,21 +801,21 @@ test("T-U10 — registro recusado por estado, por transportador ou por papel nã
       who,
       body: { party_id: plain.id },
     });
-    assert.equal(byTransporter.status, 422, JSON.stringify(byTransporter.body));
-    assert.equal(byTransporter.body.error.code, "TRANSPORTER_NOT_AUTHORIZED");
+    assert.equal(byTransporter.status, 201, JSON.stringify(byTransporter.body));
+    assert.equal(byTransporter.body.data.partyId, null);
     const byRole = await requestJson(api.baseUrl, `${documentRoute(process.id, "repair-shop-term")}/prints`, {
       method: "POST",
       who,
     });
-    assert.equal(byRole.status, 422, JSON.stringify(byRole.body));
-    assert.equal(byRole.body.error.code, "PROCESS_PARTY_ROLE_MISSING");
-    assert.equal(await printCount(tenantId, process.id), 0);
-    assert.equal(accessesOf(plain.id).length, 0, "tentativa recusada não grava trilha de acesso");
+    assert.equal(byRole.status, 201, JSON.stringify(byRole.body));
+    assert.equal(byRole.body.data.partyId, null);
+    assert.equal(await printCount(tenantId, process.id), 2, "uma impressão por POST");
+    assert.equal(accessesOf(plain.id).length, 0, "sem pessoa, nenhuma trilha de acesso");
   });
 });
 
 // ── T-U11 · party_id divergente, ausente no transporte e tipo fora da tabela ──────────────────────────
-test("T-U11 — party_id de outra pessoa dá 422, transporte sem party_id dá 400 e tipo inválido dá 400", async () => {
+test("T-U11 — party_id de outra pessoa e transporte sem party_id saem sem pessoa (200/201); party_id malformado e tipo inválido dão 400", async () => {
   await withApi(async (api) => {
     const who = admin(api);
     const tenantId = api.seed.tenantA.id;
@@ -757,24 +829,42 @@ test("T-U11 — party_id de outra pessoa dá 422, transporte sem party_id dá 40
       contacts: [{ kind: "PHONE", source: "LEGACY", phone: "11977770000" }],
     });
     const mismatch = await requestJson(api.baseUrl, `${documentRoute(process.id, "driver-term")}?party_id=${other.id}`, { who });
-    assert.equal(mismatch.status, 422, JSON.stringify(mismatch.body));
-    assert.equal(mismatch.body.error.code, "PARTY_ROLE_MISMATCH");
+    assert.equal(mismatch.status, 200, JSON.stringify(mismatch.body));
+    assert.equal(mismatch.body.data.party, null);
+    assert.ok(!JSON.stringify(mismatch.body).includes("Outra Pessoa Sintética"));
     const mismatchPost = await requestJson(api.baseUrl, `${documentRoute(process.id, "driver-term")}/prints`, {
       method: "POST",
       who,
       body: { party_id: other.id },
     });
-    assert.equal(mismatchPost.status, 422, JSON.stringify(mismatchPost.body));
-    assert.equal(mismatchPost.body.error.code, "PARTY_ROLE_MISMATCH");
-    assert.equal(await printCount(tenantId, process.id), 0);
+    assert.equal(mismatchPost.status, 201, JSON.stringify(mismatchPost.body));
+    assert.equal(mismatchPost.body.data.partyId, null);
+    assert.equal(await printCount(tenantId, process.id), 1);
+    assert.equal(accessesOf(other.id).length, 0, "party_id ignorado: nenhuma trilha");
 
     const noParty = await requestJson(api.baseUrl, documentRoute(process.id, "transport-authorization"), { who });
-    assert.equal(noParty.status, 400, JSON.stringify(noParty.body));
-    assert.equal(noParty.body.error.code, "DOCUMENT_VALIDATION_ERROR");
-    assert.equal(noParty.body.error.reason, "party_id");
+    assert.equal(noParty.status, 200, JSON.stringify(noParty.body));
+    assert.equal(noParty.body.data.party, null);
+    const noPartyPost = await requestJson(api.baseUrl, `${documentRoute(process.id, "transport-authorization")}/prints`, {
+      method: "POST",
+      who,
+      body: {},
+    });
+    assert.equal(noPartyPost.status, 201, JSON.stringify(noPartyPost.body));
+    assert.equal(noPartyPost.body.data.partyId, null);
+    assert.equal(await printCount(tenantId, process.id), 2);
     const badUuid = await requestJson(api.baseUrl, `${documentRoute(process.id, "transport-authorization")}?party_id=nao-e-uuid`, { who });
     assert.equal(badUuid.status, 400, JSON.stringify(badUuid.body));
+    assert.equal(badUuid.body.error.code, "DOCUMENT_VALIDATION_ERROR");
     assert.equal(badUuid.body.error.reason, "party_id");
+    const badUuidPost = await requestJson(api.baseUrl, `${documentRoute(process.id, "driver-term")}/prints`, {
+      method: "POST",
+      who,
+      body: { party_id: "nao-e-uuid" },
+    });
+    assert.equal(badUuidPost.status, 400, JSON.stringify(badUuidPost.body));
+    assert.equal(badUuidPost.body.error.reason, "party_id");
+    assert.equal(await printCount(tenantId, process.id), 2, "o 400 não registra impressão");
     const badType = await requestJson(api.baseUrl, documentRoute(process.id, "nota-fiscal"), { who });
     assert.equal(badType.status, 400, JSON.stringify(badType.body));
     assert.equal(badType.body.error.code, "DOCUMENT_VALIDATION_ERROR");
@@ -783,7 +873,7 @@ test("T-U11 — party_id de outra pessoa dá 422, transporte sem party_id dá 40
 });
 
 // ── T-U12 · transportador não autorizado ──────────────────────────────────────────────────────────────
-test("T-U12 — pessoa sem o kind, inativa ou fundida não gera a Autorização de Transporte (422)", async () => {
+test("T-U12 — pessoa indicada sem o kind, inativa ou fundida não afeta a Autorização de Transporte: 200 sem pessoa", async () => {
   await withApi(async (api) => {
     const who = admin(api);
     const tenantId = api.seed.tenantA.id;
@@ -799,25 +889,26 @@ test("T-U12 — pessoa sem o kind, inativa ou fundida não gera a Autorização 
       contacts: [{ kind: "PHONE", source: "LEGACY", phone: "11977770000" }],
     });
     const noKind = await emit(plain.id);
-    assert.equal(noKind.status, 422, JSON.stringify(noKind.body));
-    assert.equal(noKind.body.error.code, "TRANSPORTER_NOT_AUTHORIZED");
+    assert.equal(noKind.status, 200, JSON.stringify(noKind.body));
+    assert.equal(noKind.body.data.party, null);
 
     const inactive = await createTransporter(api, who, "Transportador Sintético Inativo", "30639151060");
     const patched = await requestJson(api.baseUrl, `/api/v1/parties/${inactive.id}`, { method: "PATCH", who, body: { is_active: false } });
     assert.equal(patched.status, 200, JSON.stringify(patched.body));
     const inactiveResponse = await emit(inactive.id);
-    assert.equal(inactiveResponse.status, 422, JSON.stringify(inactiveResponse.body));
-    assert.equal(inactiveResponse.body.error.code, "TRANSPORTER_NOT_AUTHORIZED");
+    assert.equal(inactiveResponse.status, 200, JSON.stringify(inactiveResponse.body));
+    assert.equal(inactiveResponse.body.data.party, null);
 
     const merged = await createTransporter(api, who, "Transportador Sintético Fundido", "58401073014");
     const row = await getMemoryPartyRepositoryForTests().findById(tenantId, merged.id);
     assert.ok(row);
     getMemoryPartyRepositoryForTests().replaceRow({ ...row, canonicalPartyId: plain.id, identityConfidence: "MERGED" });
     const mergedResponse = await emit(merged.id);
-    assert.equal(mergedResponse.status, 422, JSON.stringify(mergedResponse.body));
-    assert.equal(mergedResponse.body.error.code, "TRANSPORTER_NOT_AUTHORIZED");
+    assert.equal(mergedResponse.status, 200, JSON.stringify(mergedResponse.body));
+    assert.equal(mergedResponse.body.data.party, null);
 
     assert.equal(await printCount(tenantId, process.id), 0);
+    for (const id of [plain.id, inactive.id, merged.id]) assert.equal(accessesOf(id).length, 0, "nenhum cadastro lido com trilha");
   });
 });
 // ── T-U14 · listagem das impressões ───────────────────────────────────────────────────────────────────
@@ -966,7 +1057,7 @@ test("T-U15 — REPAIR_SHOP_CONTACT e TRANSPORTER entram no cadastro; RECIPIENT 
     // Os dois papéis recém-liberados alimentam os documentos deste bloco.
     const term = await requestJson(api.baseUrl, documentRoute(process.id, "repair-shop-term"), { who });
     assert.equal(term.status, 200, JSON.stringify(term.body));
-    assert.equal(term.body.data.party.role, "REPAIR_SHOP_CONTACT");
+    assert.equal(term.body.data.party, null, "B-LEG-M08-06b: o termo sai sem pessoa mesmo com o papel registrado");
   });
 });
 
@@ -1026,7 +1117,13 @@ test("T-U16 — nenhuma resposta nova carrega tenant, token, path, bucket, stora
 // qual a emenda remete. T-imp compara a SEQUÊNCIA COMPLETA de campos, títulos e textos fixos do DTO de
 // impressão que o servidor entrega à tela — não "contém algumas palavras".
 const MOLDE = {
-  raiz: ["documentType", "documentTypeLabel", "issuedAt", "personalData", "process", "party", "release"],
+  // B-LEG-M08-06b (ERRATA-R2 2): a raiz ganha `print` como ÚLTIMA chave, depois de `release`.
+  raiz: ["documentType", "documentTypeLabel", "issuedAt", "personalData", "process", "party", "release", "print"],
+  impresso: ["issuer", "letterhead", "yard", "vehicleTypeName", "issuedDateLong", "ombudsman"],
+  emitente: ["legalName", "document"],
+  timbre: ["branchId", "hasLogo", "address", "phone", "email"],
+  patio: ["name", "street", "number", "neighborhood", "city", "state", "timezone"],
+  ouvidoria: ["phone", "email"],
   processo: [
     "id",
     "status",
@@ -1087,19 +1184,15 @@ function assertMolde(data: Json, titulo: keyof typeof MOLDE.titulos): void {
     MOLDE.estados[data.process.status as keyof typeof MOLDE.estados],
     `rótulo fixo do estado — ${titulo}`,
   );
-  assert.deepEqual(Object.keys(data.party), [...MOLDE.pessoa], `sequência da pessoa — ${titulo}`);
-  if (data.party.role !== null) {
-    assert.equal(
-      data.party.roleLabel,
-      MOLDE.papeis[data.party.role as keyof typeof MOLDE.papeis],
-      `rótulo fixo do papel — ${titulo}`,
-    );
-  } else {
-    assert.equal(data.party.roleLabel, null, `papel ausente sai sem rótulo — ${titulo}`);
-  }
-  for (const contact of data.party.contacts) {
-    assert.deepEqual(Object.keys(contact), [...MOLDE.contato], `sequência do contato — ${titulo}`);
-  }
+  // B-LEG-M08-06b (decisoes-dono.md:1197): a pessoa sai em branco nos três documentos.
+  assert.equal(data.party, null, `pessoa em branco — ${titulo}`);
+  assert.equal(data.personalData, false, `sem dado pessoal — ${titulo}`);
+  assert.deepEqual(Object.keys(data.print), [...MOLDE.impresso], `sequência do envelope do impresso — ${titulo}`);
+  assert.deepEqual(Object.keys(data.print.issuer), [...MOLDE.emitente], `sequência do emitente — ${titulo}`);
+  assert.deepEqual(Object.keys(data.print.letterhead), [...MOLDE.timbre], `sequência do timbre — ${titulo}`);
+  assert.deepEqual(Object.keys(data.print.yard), [...MOLDE.patio], `sequência do pátio — ${titulo}`);
+  assert.deepEqual(Object.keys(data.print.ombudsman), [...MOLDE.ouvidoria], `sequência da Ouvidoria — ${titulo}`);
+  assert.deepEqual(data.print.ombudsman, { phone: "", email: "" }, `Ouvidoria vazia até o B-EMPRESA-OUVIDORIA — ${titulo}`);
   if (data.release === null) return;
   assert.deepEqual(Object.keys(data.release), [...MOLDE.liberacao], `sequência da liberação — ${titulo}`);
   assert.equal(data.release.kindLabel, "Saída para reparo", `rótulo fixo da liberação — ${titulo}`);
@@ -1111,6 +1204,13 @@ test("T-IMP-1 — Autorização de Transporte: sequência de campos, títulos e 
     const tenantId = api.seed.tenantA.id;
     const process = seedProcess(tenantId, { status: "ACTIVE_CUSTODY" });
     const transporter = await createTransporter(api, who, "Transportador Sintético Um", "52998224725");
+    const issuerParty = await createParty(api, who, {
+      kind: "COMPANY",
+      display_name: "Empresa Sintética Ltda",
+      document_type: "CNPJ",
+      document: "11222333000181",
+    });
+    assert.equal(await getMemoryPartyRepositoryForTests().linkLegalParty(tenantId, issuerParty.id, { type: "ORGANIZATION" }), true);
     const response = await requestJson(
       api.baseUrl,
       `${documentRoute(process.id, "transport-authorization")}?party_id=${transporter.id}`,
@@ -1118,8 +1218,8 @@ test("T-IMP-1 — Autorização de Transporte: sequência de campos, títulos e 
     );
     assert.equal(response.status, 200, JSON.stringify(response.body));
     assertMolde(response.body.data, "TRANSPORT_AUTHORIZATION");
-    // O veículo sai rebocado: os campos do veículo e do transportador vêm na ordem do velho, e quem
-    // figura no documento é o transportador autorizado do cadastro (M08-07).
+    // O veículo sai rebocado: os campos do veículo vêm na ordem do velho; o transportador NÃO figura no
+    // papel (B-LEG-M08-06b: linhas "Retirado Por"/"Autorizado Por" em branco).
     assert.deepEqual(
       [
         response.body.data.process.vehiclePlate,
@@ -1128,11 +1228,34 @@ test("T-IMP-1 — Autorização de Transporte: sequência de campos, títulos e 
       ],
       ["SYN0A01", "9BWZZZ377VT004251", "12345678901"],
     );
-    assert.deepEqual(
-      [response.body.data.party.displayName, response.body.data.party.document],
-      ["Transportador Sintético Um", "52998224725"],
-    );
+    assert.equal(response.body.data.party, null, "o transportador não entra na carga");
+    assert.ok(!JSON.stringify(response.body).includes("Transportador Sintético Um"));
     assert.equal(response.body.data.release, null, "o transporte não depende de liberação em curso");
+    // O envelope do impresso: emitente da organização, timbre e pátio do processo, data por extenso no fuso do pátio.
+    const print = response.body.data.print;
+    assert.deepEqual(print.issuer, { legalName: "Empresa Sintética Ltda", document: "11222333000181" });
+    assert.deepEqual(print.letterhead, {
+      branchId: null,
+      hasLogo: false,
+      address: "Rua do Pátio Sintético, 100, Bairro Sintético, Cidade Sintética, SP",
+      phone: "1130000000",
+      email: "patio.sintetico@example.invalid",
+    });
+    assert.deepEqual(print.yard, {
+      name: "Pátio Sintético A",
+      street: "Rua do Pátio Sintético",
+      number: "100",
+      neighborhood: "Bairro Sintético",
+      city: "Cidade Sintética",
+      state: "SP",
+      timezone: "America/Sao_Paulo",
+    });
+    assert.equal(print.vehicleTypeName, null, "sem tipo cadastrado no processo, sem nome inventado");
+    const expectedLong = new Intl.DateTimeFormat("en-US", { timeZone: "America/Sao_Paulo", day: "numeric", month: "numeric", year: "numeric" })
+      .formatToParts(new Date(response.body.data.issuedAt));
+    const part = (type: string) => Number(expectedLong.find((entry) => entry.type === type)!.value);
+    const meses = ["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"];
+    assert.equal(print.issuedDateLong, `${part("day")} de ${meses[part("month") - 1]} de ${part("year")}`);
   });
 });
 
@@ -1145,11 +1268,11 @@ test("T-IMP-2 — Termo do Condutor: sequência de campos, títulos e textos fix
     const response = await requestJson(api.baseUrl, documentRoute(process.id, "driver-term"), { who });
     assert.equal(response.status, 200, JSON.stringify(response.body));
     assertMolde(response.body.data, "DRIVER_TERM");
-    assert.equal(response.body.data.party.role, "DRIVER");
-    assert.deepEqual(
-      [response.body.data.party.displayName, response.body.data.party.documentType, response.body.data.party.document],
-      ["Condutor Sintético", "CPF", "58401073014"],
-    );
+    // B-LEG-M08-06b: o condutor fica em branco no termo (nome, CPF e contato), mesmo com o papel registrado.
+    assert.equal(response.body.data.party, null);
+    for (const sentinel of ["Condutor Sintético", "58401073014"]) {
+      assert.ok(!JSON.stringify(response.body).includes(sentinel), `o termo não traz ${sentinel}`);
+    }
     assert.equal(response.body.data.release, null, "o termo do condutor não traz liberação");
   });
 });
@@ -1165,11 +1288,11 @@ test("T-IMP-3 — Termo da Oficina: sequência de campos, títulos e textos fixo
     const response = await requestJson(api.baseUrl, documentRoute(processId, "repair-shop-term"), { who });
     assert.equal(response.status, 200, JSON.stringify(response.body));
     assertMolde(response.body.data, "REPAIR_SHOP_TERM");
-    assert.equal(response.body.data.party.role, "REPAIR_SHOP_CONTACT");
-    assert.deepEqual(
-      [response.body.data.party.displayName, response.body.data.party.documentType, response.body.data.party.document],
-      ["Oficina Sintética", "CNPJ", "11222333000181"],
-    );
+    // B-LEG-M08-06b: o responsável e a oficina ficam em branco no termo.
+    assert.equal(response.body.data.party, null);
+    for (const sentinel of ["Oficina Sintética", "11222333000181"]) {
+      assert.ok(!JSON.stringify(response.body).includes(sentinel), `o termo não traz ${sentinel}`);
+    }
     // O ato que autorizou a saída vem depois da pessoa, na ordem do molde, com o prazo real do dossiê.
     assert.deepEqual(
       [response.body.data.release.kind, response.body.data.release.kindLabel],
@@ -1184,5 +1307,86 @@ test("T-IMP-3 — Termo da Oficina: sequência de campos, títulos e textos fixo
     assert.equal(idleResponse.status, 200, JSON.stringify(idleResponse.body));
     assertMolde(idleResponse.body.data, "REPAIR_SHOP_TERM");
     assert.equal(idleResponse.body.data.release, null);
+  });
+});
+
+// ── B-LEG-M08-06b ─────────────────────────────────────────────────────────────────────────────────────
+// T-E1 · o portão de pátio/autoridade do serviço vale nas TRÊS rotas, antes de qualquer leitura ou escrita.
+test("documentos de saída respeitam pátio e autoridade no serviço", async () => {
+  await withApi(async (api) => {
+    const tenantId = api.seed.tenantA.id;
+    const yardA = defaultYardByTenant.get(tenantId)!;
+    const yardB = await seedYard(tenantId, "Pátio Sintético Dois");
+    const inYardA = seedProcess(tenantId, { status: "ACTIVE_CUSTODY", yardId: yardA });
+    const inYardB = seedProcess(tenantId, { status: "ACTIVE_CUSTODY", yardId: yardB });
+    const who = manager(api);
+    // O gestor passa a enxergar SÓ o pátio A (concessão de pátio, sem organização).
+    await grantScopes(tenantId, api.seed.managerA.id, [{ scopeType: "YARD", resourceId: yardA }]);
+    const logsBefore = getMemoryPartyRepositoryForTests().accesses.length;
+
+    for (const segment of DOCUMENTOS) {
+      const allowed = await requestJson(api.baseUrl, documentRoute(inYardA.id, segment), { who });
+      assert.equal(allowed.status, 200, `${segment} no pátio concedido: ${JSON.stringify(allowed.body)}`);
+      const deniedGet = await requestJson(api.baseUrl, documentRoute(inYardB.id, segment), { who });
+      assert.equal(deniedGet.status, 404, `${segment} no pátio fora do escopo: ${JSON.stringify(deniedGet.body)}`);
+      assert.equal(deniedGet.body.error.code, "PARTY_PROCESS_NOT_FOUND");
+      const deniedPost = await requestJson(api.baseUrl, `${documentRoute(inYardB.id, segment)}/prints`, { method: "POST", who, body: {} });
+      assert.equal(deniedPost.status, 404, `${segment} POST fora do escopo: ${JSON.stringify(deniedPost.body)}`);
+      assert.equal(deniedPost.body.error.code, "PARTY_PROCESS_NOT_FOUND");
+    }
+    const deniedList = await requestJson(api.baseUrl, documentRoute(inYardB.id, "prints"), { who });
+    assert.equal(deniedList.status, 404, JSON.stringify(deniedList.body));
+    assert.equal(deniedList.body.error.code, "PARTY_PROCESS_NOT_FOUND");
+    assert.equal(await printCount(tenantId, inYardB.id), 0, "fora do escopo nada é gravado");
+    // O 404 de fora do escopo é IDÊNTICO ao de processo inexistente (não revela existência).
+    const missing = await requestJson(api.baseUrl, documentRoute(randomUUID(), "driver-term"), { who });
+    assert.deepEqual(missing.body, (await requestJson(api.baseUrl, documentRoute(inYardB.id, "driver-term"), { who })).body);
+
+    // Concessão por AUTORIDADE (perfil do processo) também abre, mesmo em outro pátio.
+    await grantScopes(tenantId, api.seed.managerA.id, [{ scopeType: "AUTHORITY", resourceId: inYardB.profileId }]);
+    const byAuthority = await requestJson(api.baseUrl, documentRoute(inYardB.id, "driver-term"), { who });
+    assert.equal(byAuthority.status, 200, JSON.stringify(byAuthority.body));
+    const otherAuthority = await requestJson(api.baseUrl, documentRoute(inYardA.id, "driver-term"), { who });
+    assert.equal(otherAuthority.status, 404, JSON.stringify(otherAuthority.body));
+
+    // Sem concessão nenhuma: fail-closed nas três rotas.
+    await grantScopes(tenantId, api.seed.managerA.id, []);
+    for (const route of [documentRoute(inYardA.id, "transport-authorization"), documentRoute(inYardA.id, "prints")]) {
+      const none = await requestJson(api.baseUrl, route, { who });
+      assert.equal(none.status, 404, `${route} sem concessão: ${JSON.stringify(none.body)}`);
+    }
+    const nonePost = await requestJson(api.baseUrl, `${documentRoute(inYardA.id, "driver-term")}/prints`, { method: "POST", who, body: {} });
+    assert.equal(nonePost.status, 404, JSON.stringify(nonePost.body));
+    assert.equal(await printCount(tenantId, inYardA.id), 0, "sem concessão nada é gravado");
+    assert.equal(getMemoryPartyRepositoryForTests().accesses.length, logsBefore, "nenhuma trilha de dado pessoal");
+  });
+});
+
+// T-E5 · os três documentos saem SEM pessoa (decisoes-dono.md:1197): GET 200 com party:null e POST 201 com
+// partyId:null, sem papel ativo, sem party_id, e sem nenhuma trilha de acesso a dado pessoal.
+test("autorização sem party_id emite e registra sem dado pessoal", async () => {
+  await withApi(async (api) => {
+    const tenantId = api.seed.tenantA.id;
+    const process = seedProcess(tenantId, { status: "ACTIVE_CUSTODY" });
+    const logsBefore = getMemoryPartyRepositoryForTests().accesses.length;
+    let expectedPrints = 0;
+    for (const who of [admin(api), maskedManager(api)]) {
+      for (const segment of DOCUMENTOS) {
+        const issued = await requestJson(api.baseUrl, documentRoute(process.id, segment), { who });
+        assert.equal(issued.status, 200, `${segment} GET sem pessoa: ${JSON.stringify(issued.body)}`);
+        assert.equal(issued.body.data.party, null, `${segment}: party nula`);
+        assert.equal(issued.body.data.personalData, false, `${segment}: sem dado pessoal`);
+        const printed = await requestJson(api.baseUrl, `${documentRoute(process.id, segment)}/prints`, { method: "POST", who, body: {} });
+        assert.equal(printed.status, 201, `${segment} POST sem pessoa: ${JSON.stringify(printed.body)}`);
+        expectedPrints += 1;
+        assert.equal(printed.body.data.partyId, null);
+        assert.equal(printed.body.data.partyRole, null);
+        assert.equal(printed.body.data.partyRoleLabel, null);
+        assert.equal(printed.body.data.partyRoleId, null);
+        assert.equal(printed.body.data.withPersonalData, false);
+        assert.equal(await printCount(tenantId, process.id), expectedPrints, `${segment}: uma impressão por POST`);
+      }
+    }
+    assert.equal(getMemoryPartyRepositoryForTests().accesses.length, logsBefore, "zero trilha de acesso a dado pessoal");
   });
 });

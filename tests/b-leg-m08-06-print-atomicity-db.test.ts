@@ -1,7 +1,9 @@
-// B-LEG-M08-06 · T-D11 (NG-1 da junta do PR #828) — atomicidade do registro de impressão pela ROTA.
-// A linha de impressão e a trilha de acesso a dado pessoal nascem na MESMA transação: com o INSERT
-// em party_data_access_logs REVOGADO do papel da aplicação (roteiro S8 da ata do Claude), o POST
-// responde erro e a contagem de impressões NÃO muda. O app roda sobre papel NOSUPERUSER NOBYPASSRLS:
+// B-LEG-M08-06 · T-D11 (NG-1 da junta do PR #828), reordenado no B-LEG-M08-06b (EMENDA-EIXOS-R2).
+// Desde a decisão do dono (decisoes-dono.md:1197) o documento de saída não tem pessoa: nenhum dado pessoal
+// é lido e a trilha de acesso NÃO é tocada. Com o INSERT em party_data_access_logs REVOGADO, o GET e o
+// POST seguem 200/201 sem trilha; com o INSERT em process_document_prints REVOGADO, o POST responde um
+// erro específico e nenhuma linha fica gravada; devolvido o GRANT, a mesma rota volta a gravar. O app roda
+// sobre papel NOSUPERUSER NOBYPASSRLS:
 // o DATABASE_URL do processo é trocado para a URL do papel ANTES de importar o app, então o singleton
 // Prisma que as rotas de documento usam nasce restrito. A semeadura e a limpeza usam a conexão
 // privilegiada (superusuário), como nos moldes -db da casa.
@@ -32,7 +34,7 @@ if (!adminUrl) {
       import("./helpers/db-permissions.js"),
     ]);
 
-  test("T-D11 — trilha negada (REVOKE INSERT): POST responde erro e NENHUMA impressão fica gravada", async () => {
+  test("T-D11-reg — trilha negada devolve erro sem impressão", async () => {
     const admin = createPrismaClient(adminUrl);
     const sufixo = randomUUID().slice(0, 8);
     const roleName = `dfix828qt41295_${sufixo}`;
@@ -59,6 +61,19 @@ if (!adminUrl) {
         tenantId,
         profile.id,
       )) as Array<{ id: string }>;
+      // O impresso lê o pátio do processo (ERRATA-R2 2); sem pátio a rota responde 404.
+      const yardRows = (await admin.$queryRawUnsafe(
+        `INSERT INTO yards (tenant_id, name, address, street, address_number, address_neighborhood, address_city, address_state)
+         VALUES ($1::uuid, 'Pátio Sintético T-D11', 'Endereço Sintético', 'Rua Sintética', '1', 'Bairro Sintético', 'Cidade Sintética', 'SP')
+         RETURNING id`,
+        tenantId,
+      )) as Array<{ id: string }>;
+      await admin.$executeRawUnsafe(
+        `UPDATE impound_processes SET yard_id = $2::uuid WHERE tenant_id = $1::uuid AND id = $3::uuid`,
+        tenantId,
+        yardRows[0]!.id,
+        processoRows[0]!.id,
+      );
       const processId = processoRows[0]!.id;
       const partyRows = (await admin.$queryRawUnsafe(
         `INSERT INTO parties (tenant_id, kind, display_name, document_type, document_key, identity_confidence)
@@ -84,9 +99,15 @@ if (!adminUrl) {
         await admin.rolePermission.create({ data: { role_id: papel.id, permission_id: permission.id } });
       }
       await admin.userRoleAssignment.create({ data: { tenant_id: tenantId, user_id: user.id, role_id: papel.id } });
+      // 1) Grant de escopo: o portão do serviço lê user_access_scopes (falha fechada sem concessão).
+      await admin.$executeRawUnsafe(
+        "INSERT INTO user_access_scopes (tenant_id,user_id,scope_type,created_by,updated_by) VALUES ($1::uuid,$2::uuid,'ORGANIZATION',$2::uuid,$2::uuid)",
+        tenantId,
+        user.id,
+      );
 
-      // Papel da aplicação: DML concedido e INSERT na trilha REVOGADO (S8). Toda escrita de catálogo
-      // passa pelo lock de catálogo do arnês da casa (tests/helpers/auth-identity-fixture.ts).
+      // Papel da aplicação com DML concedido. Toda escrita de catálogo passa pelo lock de catálogo do
+      // arnês da casa (tests/helpers/auth-identity-fixture.ts).
       await withRoleCatalogLock(admin as any, async (tx) => {
         await tx.$executeRawUnsafe(
           `CREATE ROLE "${roleName}" LOGIN PASSWORD '${rolePassword}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT`,
@@ -94,15 +115,13 @@ if (!adminUrl) {
         await tx.$executeRawUnsafe(`GRANT USAGE ON SCHEMA public TO "${roleName}"`);
         await tx.$executeRawUnsafe(`GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO "${roleName}"`);
         await tx.$executeRawUnsafe(`GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO "${roleName}"`);
-        await tx.$executeRawUnsafe(`REVOKE INSERT ON party_data_access_logs FROM "${roleName}"`);
       });
-      const privileges = (await admin.$queryRawUnsafe(
-        `SELECT has_table_privilege($1, 'party_data_access_logs', 'INSERT') AS insert_trilha,
-                has_table_privilege($1, 'process_document_prints', 'INSERT') AS insert_impressao`,
-        roleName,
-      )) as Array<{ insert_trilha: boolean; insert_impressao: boolean }>;
-      assert.equal(privileges[0]!.insert_trilha, false, "o INSERT na trilha está revogado do papel da aplicação");
-      assert.equal(privileges[0]!.insert_impressao, true, "o INSERT na impressão continua concedido");
+      const privileges = async () =>
+        ((await admin.$queryRawUnsafe(
+          `SELECT has_table_privilege($1, 'party_data_access_logs', 'INSERT') AS insert_trilha,
+                  has_table_privilege($1, 'process_document_prints', 'INSERT') AS insert_impressao`,
+          roleName,
+        )) as Array<{ insert_trilha: boolean; insert_impressao: boolean }>)[0]!;
 
       // O app nasce DEPOIS da troca: o singleton Prisma das rotas de documento usa o papel restrito.
       process.env.DATABASE_URL = buildConnectionStringForRole(adminUrl, roleName, rolePassword);
@@ -163,24 +182,57 @@ if (!adminUrl) {
 
       assert.equal(await countPrints(), 0);
       assert.equal(await countLogs(), 0);
+      const documento = `${baseUrl}/api/v1/impound-processes/${processId}/exit-documents/driver-term`;
 
-      // Trilha negada: a resposta é erro e a impressão NÃO fica (mesma transação).
-      const negado = await fetch(rota, { method: "POST", headers: authHeaders, body: "{}" });
-      const negadoBody = await negado.text();
-      assert.ok(negado.status >= 400, `a trilha negada tem de derrubar o POST (veio ${negado.status}: ${negadoBody})`);
-      assert.equal(await countPrints(), 0, "resposta de erro não deixou linha de impressão gravada");
-      assert.equal(await countLogs(), 0, "a trilha negada não gravou nada");
+      // 3) GET 200 sem pessoa e sem trilha (o papel DRIVER existe no banco e não é lido).
+      const lido = await fetch(documento, { headers: authHeaders });
+      const lidoBody = (await lido.json()) as any;
+      assert.equal(lido.status, 200, JSON.stringify(lidoBody));
+      assert.equal(lidoBody.data.party, null);
+      assert.equal(lidoBody.data.personalData, false);
+      assert.equal(await countLogs(), 0, "o GET não gravou trilha");
 
-      // Controle positivo: devolvido o INSERT, a MESMA rota grava a impressão E a trilha.
+      // 4) REVOKE INSERT na trilha.
       await withRoleCatalogLock(admin as any, async (tx) => {
-        await tx.$executeRawUnsafe(`GRANT INSERT ON party_data_access_logs TO "${roleName}"`);
+        await tx.$executeRawUnsafe(`REVOKE INSERT ON party_data_access_logs FROM "${roleName}"`);
+      });
+      assert.deepEqual({ ...(await privileges()) }, { insert_trilha: false, insert_impressao: true });
+
+      // 5) POST 201 com a trilha negada: o documento sem pessoa não depende da trilha.
+      const semTrilha = await fetch(rota, { method: "POST", headers: authHeaders, body: "{}" });
+      const semTrilhaBody = (await semTrilha.json()) as any;
+      assert.equal(semTrilha.status, 201, JSON.stringify(semTrilhaBody));
+      assert.equal(semTrilhaBody.data.withPersonalData, false);
+      assert.equal(semTrilhaBody.data.partyId, null);
+      assert.equal(await countPrints(), 1, "o 201 gravou exatamente uma impressão");
+      assert.equal(await countLogs(), 0, "nenhuma trilha");
+
+      // 6) REVOKE INSERT na impressão.
+      await withRoleCatalogLock(admin as any, async (tx) => {
+        await tx.$executeRawUnsafe(`REVOKE INSERT ON process_document_prints FROM "${roleName}"`);
+      });
+      assert.deepEqual({ ...(await privileges()) }, { insert_trilha: false, insert_impressao: false });
+
+      // 7) POST com o INSERT negado: erro específico, contagens inalteradas. O 42501 do driver é erro
+      // "opaco" para o tratador comum de rota (src/modules/core-saas/routes/http.ts), que responde o 400
+      // fixo, sem a mensagem do banco — medido nesta suíte.
+      const negado = await fetch(rota, { method: "POST", headers: authHeaders, body: "{}" });
+      const negadoBody = (await negado.json()) as any;
+      assert.equal(negado.status, 400, `o INSERT negado derruba o POST (veio ${negado.status}: ${JSON.stringify(negadoBody)})`);
+      assert.deepEqual(negadoBody, { error: { code: "BAD_REQUEST", reason: "invalid_request", message: "Invalid request." } });
+      assert.equal(await countPrints(), 1, "resposta de erro não deixou linha de impressão gravada");
+      assert.equal(await countLogs(), 0, "nem trilha");
+
+      // 8) GRANT de volta e 9) a MESMA rota grava de novo.
+      await withRoleCatalogLock(admin as any, async (tx) => {
+        await tx.$executeRawUnsafe(`GRANT INSERT ON process_document_prints TO "${roleName}"`);
       });
       const emitido = await fetch(rota, { method: "POST", headers: authHeaders, body: "{}" });
       const emitidoBody = (await emitido.json()) as any;
       assert.equal(emitido.status, 201, JSON.stringify(emitidoBody));
-      assert.equal(emitidoBody.data.withPersonalData, true);
-      assert.equal(await countPrints(), 1, "o 201 gravou exatamente uma impressão");
-      assert.equal(await countLogs(), 1, "o 201 gravou exatamente uma trilha de acesso");
+      assert.equal(emitidoBody.data.withPersonalData, false);
+      assert.equal(await countPrints(), 2, "o 201 gravou exatamente mais uma impressão");
+      assert.equal(await countLogs(), 0, "e nenhuma trilha");
     } finally {
       if (server) await new Promise<void>((resolve) => server!.close(() => resolve()));
       if (appPrisma) await appPrisma.$disconnect();
@@ -194,6 +246,8 @@ if (!adminUrl) {
         await admin.$executeRawUnsafe("DELETE FROM cloud_usage_events WHERE tenant_id = $1::uuid", tenantId);
         await admin.processPartyRole.deleteMany({ where: { tenant_id: tenantId } });
         await admin.impoundProcess.deleteMany({ where: { tenant_id: tenantId } });
+        await admin.$executeRawUnsafe("DELETE FROM user_access_scopes WHERE tenant_id = $1::uuid", tenantId);
+        await admin.$executeRawUnsafe("DELETE FROM yards WHERE tenant_id = $1::uuid", tenantId);
         await admin.jurisdictionProfile.deleteMany({ where: { tenant_id: tenantId } });
         await admin.party.deleteMany({ where: { tenant_id: tenantId } });
         await admin.userRoleAssignment.deleteMany({ where: { tenant_id: tenantId } });
