@@ -4,6 +4,7 @@ import test from "node:test";
 
 import { FiscalService } from "../src/modules/fiscal/fiscal.service.js";
 import type { TenantFiscalSetting } from "../src/modules/fiscal/fiscal.types.js";
+import { ClosedNfseIssuer, NfseDispatchClosedError } from "../src/modules/fiscal/nfse-issuer.port.js";
 
 test("T-25 situação e cancel usam o emissor da nota", async () => {
   const tenantId = randomUUID();
@@ -26,4 +27,12 @@ test("T-25 situação e cancel usam o emissor da nota", async () => {
     service.resolveDocumentIssuer(tenantId, randomUUID()),
     (error: unknown) => error !== null && typeof error === "object" && "reason" in error && error.reason === "document_issuer_unavailable",
   );
+});
+
+test("T-12 emissor fechado não executa consulta nem cancelamento", async () => {
+  const issuer = new ClosedNfseIssuer();
+  const context = { issuerSettingId: randomUUID(), document: "issuer-A", municipalityCode: "3550308", credentialSecretRef: "opaque-A" };
+  await assert.rejects(issuer.queryStatus(context, { stableKey: "nfse-opaque" }), NfseDispatchClosedError);
+  await assert.rejects(issuer.cancel({ issuer: context, target: { stableKey: "nfse-opaque" }, stableKey: "nfse-cancel-opaque", reason: "motivo" }), NfseDispatchClosedError);
+  await assert.rejects(issuer.lookupCancel(context, "nfse-cancel-opaque"), NfseDispatchClosedError);
 });
