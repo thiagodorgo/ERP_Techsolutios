@@ -1,11 +1,29 @@
 import { apiRequest } from "../../../services/api/client";
 import {
+  adaptAddressCorrection,
+  adaptDispatch,
+  adaptDispatchesResponse,
+  adaptNotificationLetter,
+  adaptProcessNotificationsResponse,
   adaptReceivedDocument,
   adaptReceivedDocumentsResponse,
+  adaptRecipientOptions,
   adaptToNotifyResponse,
   adaptTrailResponse,
 } from "./notifications.adapter";
-import type { NotificationChannel, NotificationsApiContext, ReceivedDocument, ToNotifyResult, TrailResult } from "./notifications.types";
+import type {
+  DispatchResult,
+  NotificationChannel,
+  NotificationDispatch,
+  NotificationLetter,
+  NotificationsApiContext,
+  PartyAddressCorrection,
+  ProcessNotificationItem,
+  ReceivedDocument,
+  RecipientOption,
+  ToNotifyResult,
+  TrailResult,
+} from "./notifications.types";
 
 // B-LEG-M01-08 — chamadas do console. O backend é a autoridade de permissão e de organização (o tenant sai da sessão,
 // nunca do corpo). Erro sobe como ApiError: a tela distingue "sem permissão" (403) de falha.
@@ -18,13 +36,120 @@ export async function fetchTrail(context: NotificationsApiContext, query: string
   return adaptTrailResponse(await apiRequest<unknown>(`/impound-notifications?${query}`, context));
 }
 
+// B-LEG-M08-05b — o que um envio leva (§4.1/§4.2 do plano): destinatário escolhido entre as pessoas do processo
+// (`recipient_role_id`) OU um rótulo curto (`recipient_label`), o número do AR e a chave de idempotência do clique.
+export type DispatchInput = {
+  readonly channel: NotificationChannel;
+  readonly recipientRoleId?: string;
+  readonly recipientLabel?: string;
+  readonly arNumber?: string;
+  readonly clientActionId?: string;
+};
+
+/** O corpo contratado de um envio, montado num lugar só (emissão com o envio nº 1 e novo envio). */
+export function dispatchBody(input: DispatchInput) {
+  return {
+    channel: input.channel,
+    recipient_role_id: input.recipientRoleId || undefined,
+    recipient_label: input.recipientRoleId ? undefined : input.recipientLabel?.trim() || undefined,
+    ar_number: input.arNumber,
+    client_action_id: input.clientActionId,
+  };
+}
+
+/** "Registrar envio": emite a notificação DEVIDA e grava o envio nº 1 na mesma transação do servidor. */
 export async function issueNotification(
   context: NotificationsApiContext,
   processId: string,
   notificationId: string,
-  body: { readonly channel: NotificationChannel; readonly recipientRef?: string; readonly issuedAt?: string },
+  input: Partial<DispatchInput> & { readonly channel: NotificationChannel; readonly issuedAt?: string; readonly note?: string },
 ): Promise<void> {
+  const body = {
+    ...dispatchBody({ ...input, arNumber: input.arNumber?.trim() || undefined }),
+    // O rótulo digitado também fica na emissão (o campo de antes), como sempre ficou.
+    recipientRef: input.recipientRoleId ? undefined : input.recipientLabel?.trim() || undefined,
+    issuedAt: input.issuedAt,
+    note: input.note?.trim() || undefined,
+  };
   await apiRequest<unknown>(`/impound-processes/${processId}/notifications/${notificationId}/issue`, { ...context, method: "POST", body });
+}
+
+const notificationPath = (processId: string, notificationId: string) => `/impound-processes/${processId}/notifications/${notificationId}`;
+
+export async function fetchDispatches(context: NotificationsApiContext, processId: string, notificationId: string): Promise<NotificationDispatch[]> {
+  return adaptDispatchesResponse(await apiRequest<unknown>(`${notificationPath(processId, notificationId)}/dispatches`, context));
+}
+
+export async function createDispatch(
+  context: NotificationsApiContext,
+  processId: string,
+  notificationId: string,
+  input: DispatchInput & { readonly sentAt?: string },
+): Promise<NotificationDispatch | null> {
+  const body = { ...dispatchBody({ ...input, arNumber: input.arNumber?.trim() || undefined }), sent_at: input.sentAt };
+  return adaptDispatch(await apiRequest<unknown>(`${notificationPath(processId, notificationId)}/dispatches`, { ...context, method: "POST", body }));
+}
+
+export async function returnDispatch(
+  context: NotificationsApiContext,
+  processId: string,
+  notificationId: string,
+  dispatchId: string,
+  input: { readonly returnedAt: string; readonly result: DispatchResult; readonly note?: string },
+): Promise<void> {
+  await apiRequest<unknown>(`${notificationPath(processId, notificationId)}/dispatches/${dispatchId}/return`, {
+    ...context,
+    method: "POST",
+    body: { returned_at: input.returnedAt, result: input.result, note: input.note?.trim() || undefined },
+  });
+}
+
+export async function voidDispatch(context: NotificationsApiContext, processId: string, notificationId: string, dispatchId: string, reason: string): Promise<void> {
+  await apiRequest<unknown>(`${notificationPath(processId, notificationId)}/dispatches/${dispatchId}/void`, { ...context, method: "POST", body: { reason: reason.trim() } });
+}
+
+/** A carta de UM envio: o servidor devolve o endereço usado NAQUELE envio e registra quem abriu (POST, sem cache). */
+export async function fetchDispatchLetter(context: NotificationsApiContext, processId: string, notificationId: string, dispatchId: string): Promise<NotificationLetter | null> {
+  return adaptNotificationLetter(await apiRequest<unknown>(`${notificationPath(processId, notificationId)}/letter`, { ...context, method: "POST", body: { dispatch_id: dispatchId } }));
+}
+
+export async function fetchProcessNotifications(context: NotificationsApiContext, processId: string): Promise<ProcessNotificationItem[]> {
+  return adaptProcessNotificationsResponse(await apiRequest<unknown>(`/impound-processes/${processId}/notifications`, context));
+}
+
+export async function fetchRecipientOptions(context: NotificationsApiContext, processId: string): Promise<RecipientOption[]> {
+  return adaptRecipientOptions(await apiRequest<unknown>(`/impound-processes/${processId}/parties`, context));
+}
+
+/** Correção ESTREITA de endereço (PR 743): grava um contato novo e guarda o anterior com a data; nunca o PATCH amplo. */
+export async function correctPartyAddress(
+  context: NotificationsApiContext,
+  partyId: string,
+  address: {
+    readonly street: string;
+    readonly number?: string;
+    readonly complement?: string;
+    readonly neighborhood?: string;
+    readonly city: string;
+    readonly state: string;
+    readonly postalCode?: string;
+    readonly ibgeCode?: string;
+    /** Origem gravada no contato novo; quem corrige pela notificação diz de onde veio. */
+    readonly source: string;
+  },
+): Promise<PartyAddressCorrection> {
+  const body = {
+    street: address.street,
+    number: address.number || undefined,
+    complement: address.complement || undefined,
+    neighborhood: address.neighborhood || undefined,
+    city: address.city,
+    state: address.state,
+    postal_code: address.postalCode || undefined,
+    ibge_code: address.ibgeCode || undefined,
+    source: address.source,
+  };
+  return adaptAddressCorrection(await apiRequest<unknown>(`/parties/${partyId}/address`, { ...context, method: "PATCH", body }));
 }
 
 export async function waiveNotification(context: NotificationsApiContext, processId: string, notificationId: string, reason: string): Promise<void> {

@@ -2,7 +2,7 @@ import { Printer, X } from "lucide-react";
 import type { CSSProperties } from "react";
 import { useEffect, useState } from "react";
 
-import { Alert, Button, Skeleton } from "../../../../components/ui";
+import { Alert, Button, Modal, Skeleton } from "../../../../components/ui";
 import { ApiError } from "../../../../services/api/client";
 import { BranchLetterhead, branchDisplayName } from "../../../registry/branches/components/BranchLetterhead";
 import { formatBranchAddress, formatCnpj } from "../../../registry/branches/branches.adapter";
@@ -17,7 +17,10 @@ import {
 import { formatDateTime } from "../../processes/processes.adapter";
 import { getProcess } from "../../processes/processes.service";
 import type { ProcessDetail } from "../../processes/processes.types";
+import { formatInstantDate } from "../notifications.adapter";
+import { fetchDispatchLetter } from "../notifications.service";
 import type {
+  NotificationDispatch,
   NotificationLetter,
   NotificationLetterAddress,
   NotificationLetterPerson,
@@ -379,6 +382,145 @@ export function NotificacaoProprietarioPrint({
         </div>
       </section>
     </div>
+  );
+}
+
+// ── B-LEG-M08-05b (T3) — imprimir a carta de UM envio ─────────────────────────────────────────────────────────
+// A carta vem do servidor pelo envio (`POST …/letter` com `dispatch_id`): a reimpressão de um envio usa o endereço
+// usado NAQUELE envio, nunca o vigente (A18). Imprimir só libera com a carta e o veículo carregados. Sem a permissão de
+// dado pessoal o servidor devolve a carta restrita: ela sai sem o bloco de destinatário, Imprimir continua habilitado e
+// a tela diz o porquê (A19). Cada abertura do nome e do endereço fica registrada no servidor.
+
+export const CARTA_RESTRITA_AVISO = "Seu perfil não abre o nome e o endereço completos. A carta sai sem o bloco de destinatário.";
+
+type LetterLoad =
+  | { readonly status: "loading" }
+  | { readonly status: "ready"; readonly letter: NotificationLetter }
+  | { readonly status: "error"; readonly message: string };
+
+function letterFailure(error: unknown): string {
+  if (error instanceof ApiError) {
+    if (error.status === 403) return "O seu perfil não pode imprimir a carta deste envio.";
+    if (error.status === 422) return "Este envio não tem pessoa do processo como destinatário: não há carta para imprimir.";
+    if (error.status === 503) return "Não foi possível abrir os dados da carta agora. Nada foi impresso e nenhum dado saiu.";
+  }
+  return "Não foi possível abrir os dados da carta. Nada foi impresso e nenhum dado saiu.";
+}
+
+function dispatchOptionLabel(dispatch: NotificationDispatch): string {
+  const address = dispatch.recipient?.hasAddress ? (dispatch.recipient.addressIsCurrent ? " · endereço atual" : " · endereço antigo") : "";
+  return `Envio nº ${dispatch.sequence} · ${formatInstantDate(dispatch.sentAt)}${address}`;
+}
+
+export function CartaEnvioPrint({
+  context,
+  processId,
+  notificationId,
+  dispatches,
+  initialDispatchId,
+  onClose,
+}: {
+  readonly context: NotificationsApiContext;
+  readonly processId: string;
+  readonly notificationId: string;
+  readonly dispatches: readonly NotificationDispatch[];
+  readonly initialDispatchId: string;
+  readonly onClose: () => void;
+}) {
+  const [dispatchId, setDispatchId] = useState(initialDispatchId);
+  const [attempt, setAttempt] = useState(0);
+  const [processLoad, setProcessLoad] = useState<ProcessLoad>({ status: "loading" });
+  const [letterLoad, setLetterLoad] = useState<LetterLoad>({ status: "loading" });
+
+  useEffect(() => {
+    let cancelled = false;
+    getProcess(context, processId)
+      .then((process) => {
+        if (!cancelled) setProcessLoad(process ? { status: "ready", process } : { status: "error" });
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) setProcessLoad(error instanceof ApiError && error.status === 403 ? { status: "forbidden" } : { status: "error" });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [context, processId, attempt]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLetterLoad({ status: "loading" });
+    fetchDispatchLetter(context, processId, notificationId, dispatchId)
+      .then((result) => {
+        if (!cancelled) setLetterLoad(result ? { status: "ready", letter: result } : { status: "error", message: letterFailure(null) });
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) setLetterLoad({ status: "error", message: letterFailure(error) });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [context, dispatchId, notificationId, processId, attempt]);
+
+  const letter = letterLoad.status === "ready" && processLoad.status === "ready" ? letterLoad.letter : null;
+  const loading = letterLoad.status === "loading" || processLoad.status === "loading";
+  const failed = letterLoad.status === "error" || processLoad.status === "error" || processLoad.status === "forbidden";
+  const restricted = letter?.restricted === true;
+
+  return (
+    <Modal title="Imprimir carta ao proprietário" open onClose={onClose} size="lg">
+      <style>{PRINT_STYLE}</style>
+      <div className="nt-carta notificacao-proprietario-print">
+        <div className="nt-carta__barra notificacao-proprietario-noprint">
+          <label className="ui-field">
+            <span>Qual carta</span>
+            <select className="ui-input" value={dispatchId} onChange={(event) => setDispatchId(event.target.value)} aria-label="Qual carta imprimir">
+              {dispatches.map((dispatch) => (
+                <option key={dispatch.id} value={dispatch.id}>
+                  {dispatchOptionLabel(dispatch)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <span className="nt-dica">A reimpressão de um envio usa o endereço daquele envio.</span>
+        </div>
+        {restricted ? (
+          <div className="nt-aviso nt-aviso--atencao notificacao-proprietario-noprint" role="status">
+            {CARTA_RESTRITA_AVISO}
+          </div>
+        ) : null}
+        <div className="nt-carta__folha">
+          {loading ? (
+            <div aria-busy="true">
+              <Skeleton lines={8} />
+              <span className="nt-sr" role="status">
+                Carregando os dados da carta…
+              </span>
+            </div>
+          ) : null}
+          {!loading && failed ? (
+            <div role="alert">
+              <Alert title="Não foi possível abrir os dados da carta" tone="danger">
+                {letterLoad.status === "error" ? letterLoad.message : "Não foi possível carregar os dados do veículo."}{" "}
+                <button type="button" className="pat-link" onClick={() => setAttempt((value) => value + 1)}>
+                  Tentar de novo
+                </button>
+              </Alert>
+            </div>
+          ) : null}
+          {letter && processLoad.status === "ready" ? <CartaProprietarioDocument letter={letter} process={processLoad.process} /> : null}
+        </div>
+        <div className="nt-modal__pe notificacao-proprietario-noprint">
+          <span className="nt-dica">{restricted ? "Nenhum dado pessoal foi aberto." : "Esta abertura do nome e do endereço fica registrada: quem abriu e quando."}</span>
+          <button type="button" className="pat-btn" onClick={onClose}>
+            Cancelar
+          </button>
+          <button type="button" className="pat-btn pat-btn--primary" disabled={!letter} title={letter ? undefined : "Imprimir só libera com os dados carregados"} onClick={() => window.print()}>
+            <Printer size={14} aria-hidden="true" />
+            Imprimir
+          </button>
+        </div>
+      </div>
+    </Modal>
   );
 }
 

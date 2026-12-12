@@ -5,7 +5,7 @@ import { createMemoryPartyService, getMemoryPartyRepositoryForTests, type PartyS
 import type { PartyRepository } from "./party.repository.js";
 import { arrays, contacts, document, optional, required, uuid } from "./party.validators.js";
 import { InMemoryProcessPartyRoleRepository, type ProcessPartyRoleRepository } from "./process-party.repository.js";
-import { PROCESS_PARTY_ROLES, type PartyRoleSnapshot, type ProcessPartyRole, type ProcessPartyRoleKind, type SnapshotContact, type SnapshotDocument } from "./process-party.types.js";
+import { REGISTERABLE_PROCESS_PARTY_ROLES, type PartyRoleSnapshot, type ProcessPartyRole, type ProcessPartyRoleKind, type SnapshotContact, type SnapshotDocument } from "./process-party.types.js";
 import { PartyError, type Party, type PartyActor } from "./party.types.js";
 
 type Raw = Record<string, unknown>;
@@ -132,8 +132,8 @@ export class ProcessPartyService {
 
 function parseRole(value: unknown): ProcessPartyRoleKind {
   const normalized = typeof value === "string" ? value.trim().toUpperCase() : "";
-  if (!(PROCESS_PARTY_ROLES as readonly string[]).includes(normalized)) {
-    throw new PartyError(400, "PARTY_VALIDATION_ERROR", "role", `role must be one of: ${PROCESS_PARTY_ROLES.join(", ")}.`);
+  if (!(REGISTERABLE_PROCESS_PARTY_ROLES as readonly string[]).includes(normalized)) {
+    throw new PartyError(400, "PARTY_VALIDATION_ERROR", "role", `role must be one of: ${REGISTERABLE_PROCESS_PARTY_ROLES.join(", ")}.`);
   }
   return normalized as ProcessPartyRoleKind;
 }

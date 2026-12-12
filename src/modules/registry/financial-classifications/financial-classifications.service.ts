@@ -1,4 +1,7 @@
+import { deriveCompetencia } from "../../../config/business-time.js";
 import { env } from "../../../config/env.js";
+import { allowedTitleDirections, canActOnTitle, directionForbiddenError } from "../../financial-titles/financial-title.access.js";
+import { FINANCIAL_TITLE_DIRECTIONS, type FinancialTitleDirection } from "../../financial-titles/financial-title.types.js";
 import {
   InMemoryCostCenterRepository,
   InMemoryFinancialCategoryRepository,
@@ -6,6 +9,11 @@ import {
   type FinancialCategoryRepository,
 } from "./financial-classifications.repository.js";
 import type {
+  ClassificationSuggestion,
+  ClassificationUsage,
+  ClassificationUsageQuery,
+  ClassificationUsageReport,
+  ClassificationUsageRow,
   CostCenter,
   CreateCostCenterInput,
   CreateFinancialCategoryInput,
@@ -20,6 +28,7 @@ import type {
 } from "./financial-classifications.types.js";
 import { DEFAULT_COST_CENTER_NAME, DEFAULT_COST_CENTER_SYSTEM_KEY, FinancialClassificationError, assertProtectedCostCenterEditable } from "./financial-classifications.types.js";
 import {
+  assertNonEmptyString,
   parseKind,
   parseLimit,
   parseName,
@@ -33,12 +42,70 @@ import {
 
 type RawRecord = Record<string, unknown>;
 
+// B-LEG-M12-08b-a (§3) — "sem uso há 90 dias": o último uso (criação do título em aberto mais recente) ficou
+// antes de agora − 90 dias. Exatamente 90 dias ainda conta como em uso.
+export const CLASSIFICATION_UNUSED_AFTER_MS = 90 * 24 * 60 * 60 * 1000;
+
+export type FinancialClassificationServiceOptions = {
+  // Relógio injetável (padrão authority-portal-queue.service.ts): o corte dos 90 dias e os três meses da
+  // série nunca leem Date.now() cravado.
+  readonly now?: () => number;
+};
+
 // Uma instância serve os DOIS cadastros da mesma tela (abas Centros de Custo / Origens / Históricos).
 export class FinancialClassificationService {
+  private readonly now: () => number;
+
   constructor(
     private readonly costCenters: CostCenterRepository,
     private readonly categories: FinancialCategoryRepository,
-  ) {}
+    options: FinancialClassificationServiceOptions = {},
+  ) {
+    this.now = options.now ?? Date.now;
+  }
+
+  // B-LEG-M12-08b-a (t2-07, t2-09) — centros da organização com contas abertas, valor em aberto, último uso,
+  // sem uso há 90 dias e a série dos três últimos meses (competência), com a média. `direction` filtra o lado
+  // (ex.: o gráfico "Contas a pagar em aberto, por centro de custo" pede payable).
+  async aggregateCostCenterUsage(actor: FinancialClassificationActorContext, query: RawRecord): Promise<ClassificationUsageReport> {
+    const usageQuery = this.usageQuery(actor, query);
+    return this.usageReport(usageQuery, await this.costCenters.aggregateUsage(usageQuery));
+  }
+
+  // B-LEG-M12-08b-a (t2-07, t2-08) — o mesmo, por ORIGEM (kind ORIGEM). HISTÓRICO fica só no cadastro (§3).
+  async aggregateOriginUsage(actor: FinancialClassificationActorContext, query: RawRecord): Promise<ClassificationUsageReport> {
+    const usageQuery = this.usageQuery(actor, query);
+    return this.usageReport(usageQuery, await this.categories.aggregateOriginUsage(usageQuery));
+  }
+
+  // B-LEG-M12-08b-a (t2-12, MF-08) — sugestão da classificação mais usada com o mesmo fornecedor ou cliente
+  // (party_type + party_id). Só lê: quem salva é a pessoa, no detalhe da conta (F3).
+  async suggestClassification(actor: FinancialClassificationActorContext, query: RawRecord): Promise<ClassificationSuggestion> {
+    const suggestionQuery = {
+      tenantId: actor.tenantId,
+      partyType: parseSuggestionPartyType(query.party_type ?? query.partyType),
+      partyId: parseRequiredUuid(query.party_id ?? query.partyId, "partyId"),
+      directions: resolveUsageDirections(actor, parseUsageDirection(query.direction)),
+    };
+    const [costCenter, originCategory] = await Promise.all([
+      this.costCenters.suggestForParty(suggestionQuery),
+      this.categories.suggestOriginForParty(suggestionQuery),
+    ]);
+    return { ...(costCenter ? { costCenter } : {}), ...(originCategory ? { originCategory } : {}) };
+  }
+
+  private usageQuery(actor: FinancialClassificationActorContext, query: RawRecord): ClassificationUsageQuery {
+    return {
+      tenantId: actor.tenantId,
+      directions: resolveUsageDirections(actor, parseUsageDirection(query.direction)),
+      months: lastThreeCompetencias(new Date(this.now())),
+    };
+  }
+
+  private usageReport(query: ClassificationUsageQuery, rows: readonly ClassificationUsageRow[]): ClassificationUsageReport {
+    const unusedBefore = this.now() - CLASSIFICATION_UNUSED_AFTER_MS;
+    return { months: [...query.months], items: rows.map((row) => toUsage(row, query.months, unusedBefore)) };
+  }
 
   async listCostCenters(actor: FinancialClassificationActorContext, query: RawRecord): Promise<ListCostCenterResult> {
     const input: ListCostCenterInput = {
@@ -166,6 +233,66 @@ export class FinancialClassificationService {
     }
     return `${DEFAULT_COST_CENTER_NAME}.${suffix}`;
   }
+}
+
+function toUsage(row: ClassificationUsageRow, months: ClassificationUsageQuery["months"], unusedBefore: number): ClassificationUsage {
+  const [first, second, third] = row.monthlyOpenAmountCents;
+  return {
+    id: row.id,
+    name: row.name,
+    isActive: row.isActive,
+    isGlobal: row.isGlobal,
+    openTitleCount: row.openTitleCount,
+    openAmountCents: row.openAmountCents,
+    lastUsedAt: row.lastUsedAt,
+    usedLast90Days: row.lastUsedAt !== undefined && row.lastUsedAt.getTime() >= unusedBefore,
+    monthlySeries: months.map((month, index) => ({ month, openAmountCents: row.monthlyOpenAmountCents[index] ?? "0" })),
+    // VOLTA-823 — média aritmética exata dos três meses em centavos inteiros (BigInt, sem float).
+    averageOpenAmountCents: averageCentsExact([first, second, third]),
+  };
+}
+
+// As três competências da série, da mais antiga à atual, no fuso do negócio.
+function lastThreeCompetencias(now: Date): ClassificationUsageQuery["months"] {
+  const current = deriveCompetencia(now);
+  const [year, month] = current.split("-").map(Number) as [number, number];
+  const shift = (back: number): string => {
+    const index = year * 12 + (month - 1) - back;
+    return `${Math.floor(index / 12)}-${String((index % 12) + 1).padStart(2, "0")}`;
+  };
+  return [shift(2), shift(1), current];
+}
+
+// Lado da agregação/sugestão — o token é normalizado aqui; a decisão por lado (403 para lado negado ou
+// token fora do domínio, precedente da 02a) é do resolveUsageDirections.
+function parseUsageDirection(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim() !== "" ? value.trim().toLowerCase() : undefined;
+}
+
+// VOLTA-823 (02a) — recorte por lado único para agregado e sugestão: sem direction, os lados que o ator
+// pode ler (itens E total); lado pedido e negado, ou token desconhecido, é 403 ANTES de consultar; lado
+// conhecido e permitido volta somente ele. O repositório recebe o conjunto pronto e nunca decide acesso.
+function resolveUsageDirections(
+  actor: FinancialClassificationActorContext,
+  requestedDirection: string | undefined,
+): readonly FinancialTitleDirection[] {
+  const allowed = allowedTitleDirections(actor, "read");
+  if (requestedDirection !== undefined && !canActOnTitle(actor, "read", requestedDirection)) {
+    throw directionForbiddenError();
+  }
+  if (requestedDirection === undefined) return allowed;
+  return FINANCIAL_TITLE_DIRECTIONS.filter((direction) => direction === requestedDirection && allowed.includes(direction));
+}
+
+// VOLTA-823 — média exata em centavos: soma em BigInt e arredondamento da divisão não negativa por três
+// ((soma + 1) / 3), devolvendo string canônica. Nunca Math.round/float sobre dinheiro.
+function averageCentsExact(values: readonly [string, string, string]): string {
+  const sum = values.reduce((total, value) => total + BigInt(value), 0n);
+  return ((sum + 1n) / 3n).toString();
+}
+
+function parseSuggestionPartyType(value: unknown): string {
+  return assertNonEmptyString(value, "partyType", 40).toLowerCase();
 }
 
 const memoryCostCenters = new InMemoryCostCenterRepository();
