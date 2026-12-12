@@ -29,6 +29,7 @@ import {
 } from "../src/modules/impound/impound.service.js";
 import {
   createMemoryChargeService,
+  getMemoryChargeRepositoryForTests,
   resetChargeRuntimeForTests,
 } from "../src/modules/charging/charge.service.js";
 import {
@@ -129,7 +130,17 @@ async function seedProcessWithSession(input: {
   const received = await impound.transition(actor(), process.id, { to: "RECEPTION" });
 
   const charge = createMemoryChargeService();
-  await charge.createManual(actor(), process.id, { kind: "REMOVAL", unit_amount: "150.00", quantity: "1" });
+  await getMemoryChargeRepositoryForTests().createManualCharge({
+    tenantId: TENANT,
+    processId: process.id,
+    kind: "REMOVAL",
+    quantity: "1.00",
+    unitAmount: "150.00",
+    totalAmount: "150.00",
+    currency: "BRL",
+    actorId: actor().userId,
+    occurredAt: new Date(),
+  });
   await charge.createManual(actor(), process.id, { kind: "ADDITIONAL", unit_amount: "40.00", quantity: "1", description: "Içamento" });
 
   const session = await signOwnerSession({ processId: process.id }, { secret: SESSION_SECRET });

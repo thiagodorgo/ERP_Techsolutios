@@ -2,7 +2,7 @@ import type { Permission } from "../core-saas/permissions/catalog.js";
 
 // B-LEG-M03-01 — contrato versionado das portas do M03. Os blocos seguintes implementam
 // os fluxos ainda planejados; este arquivo impede que erro, idempotência ou gate mudem em silêncio.
-export const M03_CONTRACT_VERSION = "m03_access@2026-12-07.b-leg-m03-04a" as const;
+export const M03_CONTRACT_VERSION = "m03_access@2026-12-10.b-leg-m09-03b" as const;
 
 export const M03_SCREEN_PERMISSIONS = {
   billingCatalog: "screen:billing_catalog",
@@ -29,6 +29,19 @@ type M03FlowContract = {
 };
 
 export const M03_FLOW_CONTRACTS = {
+  // B-LEG-M09-03b — acionamento de remoção com preço da tarifa e idempotência tenant+client_action_id.
+  "007": {
+    implementation: "active",
+    errorCodes: [
+      "client_action_id_reused",
+      "process_not_found",
+      "removal_already_charged",
+      "removal_manual_closed",
+      "removal_service_catalog_unresolved",
+      "tariff_not_found_for_service",
+    ],
+    idempotency: "resource_state",
+  },
   // B-LEG-M03-03b — memória de cálculo com pago/saldo do servidor e a simulação por data (R-8, R-9).
   "012": {
     implementation: "active",

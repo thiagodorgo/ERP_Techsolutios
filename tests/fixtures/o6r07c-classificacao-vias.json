@@ -755,6 +755,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/impound-processes/:processId/settlement-receipt/:id": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/impound-processes/:processId/verify": {
   "classe": "LEITURA",
   "n": 1
@@ -2209,6 +2213,10 @@
  },
  "ROTA POST /api/v1/impound-processes/:processId/charges/:chargeId/nfse": {
   "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/impound-processes/:processId/charges/removal": {
+  "classe": "LOTE",
   "n": 1
  },
  "ROTA POST /api/v1/impound-processes/:processId/charges/settle": {

@@ -76,7 +76,17 @@ async function scenario() {
   const processId = await openProcess(tenantId);
   const service = createMemoryChargeService();
   const who = actor(tenantId);
-  const removal = await service.createManual(who, processId, { kind: "REMOVAL", quantity: "1", unit_amount: "150.00" });
+  const removal = await getMemoryChargeRepositoryForTests().createManualCharge({
+    tenantId: who.tenantId,
+    processId,
+    kind: "REMOVAL",
+    quantity: "1.00",
+    unitAmount: "150.00",
+    totalAmount: "150.00",
+    currency: "BRL",
+    actorId: who.userId,
+    occurredAt: new Date(),
+  });
   await service.createManual(who, processId, { kind: "ADDITIONAL", quantity: "2", unit_amount: "10.50" });
   const settled = await quitFull(service, tenantId, processId);
   assert.equal(settled.receipt.settledCount, 2);

@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m04-03b-financial-entries-reverse",
+  "reason": "Separa o estorno de outras edições sem retirar o direito vigente: os cinco perfis que tinham financial_entries:update recebem financial_entries:reverse.",
+  "decisionRef": "B-LEG-M04-03b",
+  "operations": [
+    { "kind": "grant", "role": "super_admin", "permission": "financial_entries:reverse", "after": "financial_entries:update" },
+    { "kind": "grant", "role": "platform_admin", "permission": "financial_entries:reverse", "after": "financial_entries:update" },
+    { "kind": "grant", "role": "tenant_admin", "permission": "financial_entries:reverse", "after": "financial_entries:update" },
+    { "kind": "grant", "role": "finance", "permission": "financial_entries:reverse", "after": "financial_entries:update" },
+    { "kind": "grant", "role": "legacy_finance", "permission": "financial_entries:reverse", "after": "financial_entries:update" }
+  ]
+}
