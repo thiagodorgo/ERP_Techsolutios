@@ -176,6 +176,13 @@ export function createImpoundRouter(
       sendResult(response, await controller.listBranchOptions(request));
     }),
   );
+  router.get(
+    "/impound-processes/auction-funnel",
+    requirePermission(IMPOUND_PERMISSIONS.read),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.auctionFunnel(request));
+    }),
+  );
   // B-LEG-M12-12C — prévia dos itens de cobrança da entrada (leitura). Montada ANTES de
   // "/impound-processes/:processId" (senão o parâmetro a captura); exige também charging:read.
   router.get(

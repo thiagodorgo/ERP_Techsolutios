@@ -426,6 +426,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       : undefined;
     const conditions: Prisma.ImpoundProcessWhereInput[] = [baseWhere];
     if (missingIds !== undefined) conditions.push({ id: { in: [...missingIds] } });
+    if (input.withoutActiveAuctionLot === true) conditions.push({ auction_lots: { none: { tenant_id: input.tenantId, status: "PLANNED" } } });
     if (input.restrictionType === "ANY") {
       conditions.push({ legal_restrictions: { some: {
         tenant_id: input.tenantId, valid_from: { lte: new Date() }, valid_to: null,
@@ -444,19 +445,55 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     if (!input.includeListColumns || processes.length === 0) {
       return { items: processes, total, limit: input.limit, offset: input.offset };
     }
-    const [releasedAtById, entryCountByIdentity] = await Promise.all([
-      this.latestReleasedAt(input.tenantId, processes.map((process) => process.id)),
+    const processIds = processes.map((process) => process.id);
+    const [releasedAtById, entryCountByIdentity, activeAuctionById, typeNamesById] = await Promise.all([
+      this.latestReleasedAt(input.tenantId, processIds),
       this.entryCountsByIdentity(input.tenantId, processes),
+      this.activeAuctionEvents(input.tenantId, processIds),
+      this.vehicleTypeNames(input.tenantId, processes),
     ]);
     const rows: ImpoundProcessListRow[] = processes.map((process) => {
       const releasedAt = releasedAtById.get(process.id);
       return {
         ...process,
         entryCount: process.identityId === undefined ? 1 : entryCountByIdentity.get(process.identityId) ?? 1,
+        vehicleTypeName: process.vehicleTypeId ? typeNamesById.get(process.vehicleTypeId) ?? null : null,
+        activeAuctionEvent: activeAuctionById.get(process.id) ?? null,
         ...(releasedAt !== undefined ? { releasedAt } : {}),
       };
     });
     return { items: rows, total, limit: input.limit, offset: input.offset };
+  }
+
+  async countAuctionEligibleWithoutLotByVehicleType(input: ListImpoundProcessInput): Promise<Array<{ vehicleTypeId: string | null; name: string | null; count: number }>> {
+    const where: Prisma.ImpoundProcessWhereInput = input.withoutActiveAuctionLot === true
+      ? { AND: [buildWhere(input), { auction_lots: { none: { tenant_id: input.tenantId, status: "PLANNED" } } }] }
+      : buildWhere(input);
+    const groups = await this.client.impoundProcess.groupBy({ by: ["vehicle_type_id"], where, _count: { _all: true } });
+    const ids = groups.map((group) => group.vehicle_type_id).filter((id): id is string => id !== null);
+    const types = ids.length === 0 ? [] : await this.client.vehicleType.findMany({ where: { tenant_id: input.tenantId, id: { in: ids } }, select: { id: true, name: true } });
+    const nameById = new Map(types.map((type) => [type.id, type.name] as const));
+    return groups.map((group) => ({ vehicleTypeId: group.vehicle_type_id, name: group.vehicle_type_id ? nameById.get(group.vehicle_type_id) ?? null : null, count: group._count._all }));
+  }
+
+  private async activeAuctionEvents(tenantId: string, processIds: readonly string[]): Promise<Map<string, { id: string; name: string }>> {
+    const map = new Map<string, { id: string; name: string }>();
+    if (processIds.length === 0) return map;
+    const lots = await this.client.auctionLot.findMany({
+      where: { tenant_id: tenantId, process_id: { in: [...processIds] }, status: "PLANNED" },
+      select: { process_id: true, event: { select: { id: true, name: true } } },
+    });
+    for (const lot of lots) map.set(lot.process_id, { id: lot.event.id, name: lot.event.name });
+    return map;
+  }
+
+  private async vehicleTypeNames(tenantId: string, processes: readonly ImpoundProcess[]): Promise<Map<string, string>> {
+    const ids = [...new Set(processes.map((process) => process.vehicleTypeId).filter((id): id is string => id !== undefined && id !== null))];
+    const map = new Map<string, string>();
+    if (ids.length === 0) return map;
+    const types = await this.client.vehicleType.findMany({ where: { tenant_id: tenantId, id: { in: ids } }, select: { id: true, name: true } });
+    for (const type of types) map.set(type.id, type.name);
+    return map;
   }
 
   private async findProcessesMissingRequiredEntryPhotos(
@@ -1766,6 +1803,10 @@ export class RlsPrismaImpoundRepository implements ImpoundRepository {
 
   listProcesses(input: ListImpoundProcessInput): Promise<ListImpoundProcessResult> {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaImpoundRepository(tx).listProcesses(input));
+  }
+
+  countAuctionEligibleWithoutLotByVehicleType(input: ListImpoundProcessInput): Promise<Array<{ vehicleTypeId: string | null; name: string | null; count: number }>> {
+    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaImpoundRepository(tx).countAuctionEligibleWithoutLotByVehicleType(input));
   }
 
   findProcessById(tenantId: string, processId: string): Promise<ImpoundProcess | undefined> {

@@ -251,6 +251,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/auction-events/summary": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/audit-events": {
   "classe": "LEITURA",
   "n": 1
@@ -764,6 +768,10 @@
   "n": 1
  },
  "ROTA GET /api/v1/impound-processes/:processId/yard-checklist-comparison": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/impound-processes/auction-funnel": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -1844,6 +1852,10 @@
   "n": 1
  },
  "ROTA POST /api/v1/auction-events/:eventId/lots": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/auction-events/:eventId/publish": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },

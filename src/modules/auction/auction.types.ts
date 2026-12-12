@@ -1,5 +1,5 @@
 import type { Permission, Role } from "../core-saas/permissions/catalog.js";
-import type { ImpoundStatus } from "../impound/impound.types.js";
+import type { ImpoundStatus, LegalRestrictionType } from "../impound/impound.types.js";
 import type { ReleaseChargeBasis } from "../release/release.types.js";
 import type { ProfileScope } from "../jurisdiction/jurisdiction.types.js";
 
@@ -11,7 +11,7 @@ export type AuctionActorContext = {
 };
 
 export type AuctionEventRecord = {
-  id: string; tenantId: string; branchId: string | null; name: string;
+  id: string; tenantId: string; branchId: string | null; branchName?: string | null; name: string;
   auctionOn: Date; edictOn: Date | null; classification: AuctionClassification | null;
   legacyClassificationLabel: string | null; status: "DRAFT" | "PUBLISHED" | "CANCELLED";
   version: number; publishedAt: Date | null; cancelledAt: Date | null;
@@ -41,8 +41,61 @@ export const AUCTION_EVENT_SORT_FIELDS = ["auction_on", "edict_on", "name", "cla
 export type AuctionEventListQuery = {
   search: string; sort: (typeof AUCTION_EVENT_SORT_FIELDS)[number]; order: "asc" | "desc";
   offset: number; limit: number; includeCancelled: boolean;
+  today: string;
+  situation?: AuctionEventSituation;
+  window?: AuctionEventWindow;
+  classification?: AuctionClassification | "none";
+  branchId?: string;
+  auctionOnFrom?: string;
+  auctionOnTo?: string;
+  onDate?: string;
 };
 
+
+export const AUCTION_EVENT_SITUATIONS = ["draft", "published", "passed", "cancelled"] as const;
+export type AuctionEventSituation = (typeof AUCTION_EVENT_SITUATIONS)[number];
+export const AUCTION_EVENT_WINDOWS = ["next_30"] as const;
+export type AuctionEventWindow = (typeof AUCTION_EVENT_WINDOWS)[number];
+
+export type AuctionLotProcessSnapshot = {
+  readonly yardId: string | null;
+  readonly profileId: string;
+  readonly plate: string | null;
+  readonly vehicleLabel: string | null;
+  readonly vehicleTypeName: string | null;
+  readonly enteredAt: Date | null;
+  readonly restrictionAlerts: readonly { type: LegalRestrictionType; label: string }[];
+};
+
+export type AuctionLotListResult = {
+  readonly items: Array<{ readonly lot: AuctionLotRecord; readonly process: AuctionLotProcessSnapshot | null; readonly process_restricted: boolean }>;
+  readonly total: number;
+};
+
+export type AuctionEventSummary = {
+  readonly today: string;
+  readonly active: number;
+  readonly cancelled: number;
+  readonly draft: number;
+  readonly published: number;
+  readonly passed: number;
+  readonly next_30: number;
+  readonly next_7: number;
+  readonly no_classification: number;
+  readonly lots_upcoming: number;
+  readonly last_upcoming_month: number;
+  readonly created_last_30: number;
+  readonly published_last_7: number;
+  readonly by_month: { month: string; events: number; lots: number }[];
+  readonly by_classification: { classification: AuctionClassification | null; events: number }[];
+  readonly branches: { id: string | null; name: string | null; events: number }[];
+  readonly calendar: { month: string; days: { date: string; auctions: number; edicts: number }[] };
+  readonly next_event: {
+    id: string; name: string; auction_on: string; edict_on: string | null; published_at: string | null;
+    status: AuctionEventRecord["status"]; classification: AuctionClassification | null;
+    lot_count: number; restriction_alert_count: number;
+  } | null;
+};
 // Ω5P PR-12 — enums em INGLÊS validados na APP (SEM CHECK de enum no banco). Labels PT-BR ficam no DTO.
 // DESERTED   = rodada de leilão SEM arremate (deserta) — o único outcome que PR-12 GRAVA (regra dos 2-strikes I8).
 // SOLD       = arrematado (rodada com venda) — DECLARADO p/ o PR-13 USÁ-LO; PR-12 NÃO produz.
