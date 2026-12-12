@@ -39,7 +39,6 @@ export type ReserveFiscalDocumentResult = {
 export interface FiscalDocumentRepository {
   loadProcessContext(tenantId: string, processId: string): Promise<FiscalDocumentProcessContext | undefined>;
   findById(tenantId: string, documentId: string): Promise<FiscalDocument | undefined>;
-  applyTransition(tenantId: string, documentId: string, next: FiscalDocument, event: FiscalDocumentTransitionEvent): Promise<FiscalDocument | undefined>;
   reserve(input: ReserveFiscalDocumentInput): Promise<ReserveFiscalDocumentResult>;
   findByCharge(tenantId: string, processId: string, chargeId: string): Promise<FiscalDocument | undefined>;
   leaseNextPending(tenantId: string, now: Date, leaseMs: number): Promise<FiscalDocument | undefined>;
@@ -51,15 +50,6 @@ export interface FiscalDocumentRepository {
   releaseLease(tenantId: string, documentId: string): Promise<void>;
   reset?(): void;
 }
-
-export type FiscalDocumentTransitionEvent = {
-  readonly action: string;
-  readonly expectedStatus: FiscalDocument["status"];
-  readonly actorId: string | null;
-  readonly reasonCode?: string | null;
-  readonly providerReference?: string | null;
-  readonly occurredAt: Date;
-};
 
 export type FiscalLedgerProcess = {
   readonly status: string;
@@ -237,7 +227,6 @@ export function buildFiscalDocumentRecord(
 
 export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepository {
   private readonly rows: FiscalDocument[] = [];
-  private readonly events: Array<FiscalDocumentTransitionEvent & { tenantId: string; documentId: string; fromStatus: string; toStatus: string }> = [];
 
   constructor(private readonly ledger: FiscalDocumentLedger = new MemoryFiscalDocumentLedger()) {}
 
@@ -247,15 +236,6 @@ export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepositor
 
   async findById(tenantId: string, documentId: string): Promise<FiscalDocument | undefined> {
     return this.rows.find((row) => row.tenantId === tenantId && row.id === documentId);
-  }
-
-  async applyTransition(tenantId: string, documentId: string, next: FiscalDocument, event: FiscalDocumentTransitionEvent): Promise<FiscalDocument | undefined> {
-    const current = await this.findById(tenantId, documentId);
-    if (!current) return undefined;
-    if (current.status !== event.expectedStatus) throw new FiscalDocumentError(409, "FISCAL_DOCUMENT_CONFLICT", "status_changed", "Fiscal document status changed during the request.");
-    this.replace(current, next);
-    this.events.push({ ...event, tenantId, documentId, fromStatus: current.status, toStatus: next.status });
-    return next;
   }
 
   async reserve(input: ReserveFiscalDocumentInput): Promise<ReserveFiscalDocumentResult> {
@@ -355,7 +335,6 @@ export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepositor
 
   reset(): void {
     this.rows.length = 0;
-    this.events.length = 0;
   }
 
   private lease(row: FiscalDocument, now: Date, leaseMs: number): FiscalDocument {

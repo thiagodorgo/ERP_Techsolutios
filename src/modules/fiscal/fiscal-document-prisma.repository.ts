@@ -22,7 +22,6 @@ import {
   canonicalLedgerAmount,
   computePayloadDigest,
   type FiscalDocumentRepository,
-  type FiscalDocumentTransitionEvent,
   type ReserveFiscalDocumentInput,
   type ReserveFiscalDocumentResult,
 } from "./fiscal-document.repository.js";
@@ -108,45 +107,6 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
 
   async findById(tenantId: string, documentId: string): Promise<FiscalDocument | undefined> {
     return withTenantRls(this.prisma, tenantId, async (tx) => {
-      const row = await tx.fiscalDocument.findFirst({ where: { tenant_id: tenantId, id: documentId } });
-      return row ? mapDocumentRow(row) : undefined;
-    });
-  }
-
-  async applyTransition(tenantId: string, documentId: string, next: FiscalDocument, event: FiscalDocumentTransitionEvent): Promise<FiscalDocument | undefined> {
-    return withTenantRls(this.prisma, tenantId, async (tx) => {
-      const updated = await tx.fiscalDocument.updateMany({
-        where: { tenant_id: tenantId, id: documentId, status: event.expectedStatus },
-        data: {
-          status: next.status,
-          number: next.number ?? null,
-          access_key: next.accessKey ?? null,
-          confirmed_at: next.confirmedAt ?? null,
-          cancelled_at: next.cancelledAt ?? null,
-          rejection_message: next.rejectionMessage ?? null,
-          failure_code: next.failureCode ?? null,
-          updated_at: event.occurredAt,
-          updated_by: event.actorId ?? next.actorId,
-        },
-      });
-      if (updated.count === 0) {
-        const current = await tx.fiscalDocument.findFirst({ where: { tenant_id: tenantId, id: documentId }, select: { id: true } });
-        if (current) throw new FiscalDocumentError(409, "FISCAL_DOCUMENT_CONFLICT", "status_changed", "Fiscal document status changed during the request.");
-        return undefined;
-      }
-      await tx.fiscalDocumentEvent.create({
-        data: {
-          tenant_id: tenantId,
-          document_id: documentId,
-          action: event.action,
-          from_status: event.expectedStatus,
-          to_status: next.status,
-          actor_id: event.actorId,
-          reason_code: event.reasonCode ?? null,
-          provider_reference: event.providerReference ?? null,
-          occurred_at: event.occurredAt,
-        },
-      });
       const row = await tx.fiscalDocument.findFirst({ where: { tenant_id: tenantId, id: documentId } });
       return row ? mapDocumentRow(row) : undefined;
     });

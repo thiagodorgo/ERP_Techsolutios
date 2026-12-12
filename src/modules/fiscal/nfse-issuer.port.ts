@@ -22,7 +22,7 @@ export type NfseIssueOutcome =
   | { readonly kind: "unknown" };
 
 export type NfseLookupResult =
-  | { readonly found: true; readonly externalId?: string; readonly rejected?: boolean; readonly code?: string; readonly status?: string; readonly number?: string; readonly accessKey?: string; readonly rejectionMessage?: string }
+  | { readonly found: true; readonly externalId?: string; readonly rejected?: boolean; readonly code?: string }
   | { readonly found: false };
 
 export interface NfseIssuerPort {
