@@ -672,12 +672,12 @@ test("T-V848-04 · volta848_route_yard_id_narrows_or_returns_uniform_404", async
   const yard1 = await yardRepository.createYard({ tenantId, name: "Pátio 1", address: "Rua A, 1", timezone: "America/Sao_Paulo" });
   const yard2 = await yardRepository.createYard({ tenantId, name: "Pátio 2", address: "Rua B, 2", timezone: "America/Sao_Paulo" });
   const seededAt = new Date();
-  const seedScopedProcess = (yardId: string, enteredAt: Date): void => {
+  const seedScopedProcess = (yardId: string, enteredAt: Date, profileId: string = randomUUID()): void => {
     const process: ImpoundProcess = {
       id: randomUUID(),
       tenantId,
       vehicleUnidentified: false,
-      profileId: randomUUID(),
+      profileId,
       status: "ACTIVE_CUSTODY",
       originAuthority: "Autoridade de teste",
       custodySeqHead: 0,
@@ -726,4 +726,17 @@ test("T-V848-04 · volta848_route_yard_id_narrows_or_returns_uniform_404", async
   await assert.rejects(notAuthorized, (error: unknown) => error instanceof PatiosDashboardError && error.statusCode === 404 && error.code === "PATIOS_DASHBOARD_YARD_NOT_FOUND");
   const nonexistent = () => yardScopedService.getSummary(actor, { period: NOV, type: "situation", yardId: randomUUID() });
   await assert.rejects(nonexistent, (error: unknown) => error instanceof PatiosDashboardError && error.statusCode === 404 && error.code === "PATIOS_DASHBOARD_YARD_NOT_FOUND");
+  const authorityId = randomUUID();
+  seedScopedProcess(yard1.id, new Date("2026-11-07T12:00:00.000Z"), authorityId);
+  const authorityScopedService = new PatiosDashboardService(
+    getMemoryPatiosDashboardRepositoryForTests(),
+    { async listByUserForTenant() { return [{ scope_type: "AUTHORITY", jurisdiction_profile_id: authorityId }]; } },
+    yardRepository,
+  );
+  const authorityNarrowed = await authorityScopedService.getSummary(actor, { period: NOV, type: "situation" });
+  assert.equal(
+    authorityNarrowed.statistics!.indicators.find((indicator) => indicator.key === "apprehended")?.count,
+    1,
+    "ator AUTHORITY vê só os processos do perfil jurisdicionado",
+  );
 });

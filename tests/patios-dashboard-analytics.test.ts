@@ -327,6 +327,7 @@ test("T-07 · dashboard_allowlist_and_empty_state", async () => {
 // ── T-V848 (conserto do #848) ───────────────────────────────────────────────────────────────────────────
 test("T-V848-05 · volta848_business_day_window_is_consistent", async () => {
   const tenantId = randomUUID();
+  seedProcess(bareProcess(tenantId, { status: "ACTIVE_CUSTODY", enteredAt: new Date("2026-11-30T01:00:00.000Z") }));
   const p1 = seedProcess(bareProcess(tenantId, { status: "ACTIVE_CUSTODY", enteredAt: new Date("2026-12-01T01:30:00.000Z") }));
   const p2 = seedProcess(bareProcess(tenantId, { status: "ACTIVE_CUSTODY", enteredAt: new Date("2027-01-01T01:00:00.000Z") }));
   seedProcess(bareProcess(tenantId, { status: "ACTIVE_CUSTODY", enteredAt: new Date("2027-01-01T03:00:00.000Z") }));
@@ -339,7 +340,7 @@ test("T-V848-05 · volta848_business_day_window_is_consistent", async () => {
   assert.equal(statistics.monthlySeries.find((point) => point.month === "2026-11")?.entries, 1);
   assert.equal(statistics.monthlySeries.find((point) => point.month === "2026-12")?.entries, 1);
   assert.equal(statistics.groups!.reduce((sum, group) => sum + group.count, 0), 2, "sum(groups)=apprehended=list.total");
-  assert.equal(statistics.legacyCards?.totalEntries12m, 3, "a janela de 12 meses inclui 01/01 BRT");
+  assert.equal(statistics.legacyCards?.totalEntries12m, 4, "a janela de 12 meses inclui 01/01 BRT");
   assert.equal(statistics.twelveMonthEntries!.find((point) => point.month === "2027-01")?.entries, 1);
 });
 

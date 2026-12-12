@@ -646,6 +646,7 @@ if (!connectionString) {
       assert.equal(stats.monthlySeries.find((point) => point.month === "2026-11")?.entries, 1);
       assert.equal(stats.monthlySeries.find((point) => point.month === "2026-12")?.entries, 1);
       assert.equal(stats.legacyCards?.totalEntries12m, 3);
+      assert.equal(stats.twelveMonthEntries?.find((point) => point.month === "2026-11")?.entries, 1);
     } finally {
       await teardown(client, a.tenantId);
     }
