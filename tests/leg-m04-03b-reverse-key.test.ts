@@ -5,6 +5,8 @@ import test from "node:test";
 import { createMemoryFinancialAccountService, resetFinancialAccountRuntimeForTests } from "../src/modules/financial-accounts/financial-account.service.js";
 import { createMemoryFinancialEntryService, resetFinancialEntryRuntimeForTests, type FinancialEntryActorContext } from "../src/modules/financial-entries/index.js";
 import { createMemoryFinancialTitleService, resetFinancialTitleRuntimeForTests } from "../src/modules/financial-titles/index.js";
+import { createMemoryChequeService, resetChequeRuntimeForTests } from "../src/modules/cheques/index.js";
+import type { ChequeActorContext } from "../src/modules/cheques/cheque.types.js";
 
 function actor(tenantId = randomUUID()): FinancialEntryActorContext {
   return {
@@ -91,5 +93,58 @@ test("T8: negação vigente do lado ou da chave geral vence a permissão geral",
       (error: unknown) => (error as { statusCode?: number; reason?: string }).statusCode === 403 && (error as { reason?: string }).reason === "direction_forbidden",
     );
   }
+  resetAll();
+});
+
+test("T8c: vincular cheque a título e compensar cheque vinculado respeitam o lado", async () => {
+  resetAll();
+  resetChequeRuntimeForTests();
+  const owner = actor();
+  const titles = createMemoryFinancialTitleService();
+  const accounts = createMemoryFinancialAccountService();
+  const cheques = createMemoryChequeService();
+  const title = await titles.create(owner, {
+    direction: "receivable", party_type: "customer", party_name: "Cliente cheque", amount: 100,
+    due_date: "2027-01-10", issue_date: "2027-01-01",
+  });
+  const account = await accounts.create(owner, { name: "Caixa cheque" });
+  const chequeKeys = ["cheques:read", "cheques:create", "cheques:update", "financial_entries:read", "financial_entries:create"] as const;
+  const otherSide: ChequeActorContext = { ...owner, permissions: [...chequeKeys, "financial_payables:read"] };
+  const sideOnly: ChequeActorContext = { ...owner, permissions: [...chequeKeys, "financial_receivables:read"] };
+  const body = { account_id: account.id, title_id: title.id, direction: "received", cheque_number: `T8C-${randomUUID().slice(0, 10)}`, bank: "Banco T8c", amount: 100 };
+  const forbidden = (error: unknown) => (error as { statusCode?: number }).statusCode === 403 && (error as { reason?: string }).reason === "direction_forbidden";
+
+  await assert.rejects(() => cheques.create(otherSide, body), forbidden);
+  const cheque = await cheques.create(sideOnly, body);
+  await cheques.deposit(sideOnly, cheque.id);
+  await assert.rejects(() => cheques.clear(otherSide, cheque.id), forbidden);
+  assert.equal((await cheques.clear(sideOnly, cheque.id)).status, "cleared");
+  resetChequeRuntimeForTests();
+  resetAll();
+});
+
+test("T8d: no caminho do cheque a negação vigente do lado vence a chave geral (o contexto da rota chega inteiro ao serviço)", async () => {
+  resetAll();
+  resetChequeRuntimeForTests();
+  const owner = actor();
+  const titles = createMemoryFinancialTitleService();
+  const accounts = createMemoryFinancialAccountService();
+  const cheques = createMemoryChequeService();
+  const title = await titles.create(owner, {
+    direction: "receivable", party_type: "customer", party_name: "Cliente cheque negado", amount: 100,
+    due_date: "2027-01-10", issue_date: "2027-01-01",
+  });
+  const account = await accounts.create(owner, { name: "Caixa cheque negado" });
+  const requestContext = {
+    ...owner,
+    permissions: ["cheques:read", "cheques:create", "cheques:update", "financial_entries:read", "financial_entries:create", "financial_titles:read"] as FinancialEntryActorContext["permissions"],
+    deniedPermissions: ["financial_receivables:read"] as FinancialEntryActorContext["permissions"],
+  };
+  const body = { account_id: account.id, title_id: title.id, direction: "received", cheque_number: `T8D-${randomUUID().slice(0, 10)}`, bank: "Banco T8d", amount: 100 };
+  await assert.rejects(
+    () => cheques.create(requestContext, body),
+    (error: unknown) => (error as { statusCode?: number }).statusCode === 403 && (error as { reason?: string }).reason === "direction_forbidden",
+  );
+  resetChequeRuntimeForTests();
   resetAll();
 });

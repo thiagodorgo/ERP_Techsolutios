@@ -13,8 +13,12 @@ if (!connectionString) {
 } else {
   test("T7: migração é transacional, idempotente e preserva todos os indexdef de financial_entries", async () => {
     const { createPrismaClient } = await import("../src/database/pg-connection.js");
+    const { ensurePermission } = await import("./helpers/db-permissions.js");
+    const { createEphemeralRole } = await import("./helpers/auth-identity-fixture.js");
     const db = createPrismaClient(connectionString);
+    let restrictedRole: Awaited<ReturnType<typeof createEphemeralRole>> | undefined;
     try {
+      await ensurePermission(db, "financial_entries:update");
       const sql = await readFile(migrationUrl, "utf8");
       assert.match(sql, /^BEGIN;/m);
       assert.match(sql, /SET LOCAL row_security = off;/);
@@ -69,16 +73,9 @@ if (!connectionString) {
       );
       assert.deepEqual(after, before);
 
-      await db.$executeRawUnsafe(`
-        DO $do$ BEGIN
-          IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='m0403b_test_app') THEN
-            CREATE ROLE m0403b_test_app NOSUPERUSER NOBYPASSRLS;
-          END IF;
-        END $do$;
-        GRANT SELECT,INSERT ON permissions,roles,role_permissions,user_permission_grants TO m0403b_test_app;
-      `);
+      restrictedRole = await createEphemeralRole(db, connectionString);
       const applicationRole = await db.$queryRawUnsafe<Array<{ rolsuper: boolean; rolbypassrls: boolean }>>(
-        "SELECT rolsuper,rolbypassrls FROM pg_roles WHERE rolname='m0403b_test_app'",
+        `SELECT rolsuper,rolbypassrls FROM pg_roles WHERE rolname='${restrictedRole.roleName}'`,
       );
       assert.deepEqual(applicationRole, [{ rolsuper: false, rolbypassrls: false }]);
       const probeKey = `financial_entries:reverse_probe_${tenantId.replaceAll("-", "")}`;
@@ -86,7 +83,7 @@ if (!connectionString) {
       const restricted = new Client({ connectionString });
       await restricted.connect();
       try {
-        await restricted.query("SET ROLE m0403b_test_app");
+        await restricted.query(`SET ROLE "${restrictedRole.roleName}"`);
         await assert.rejects(() => restricted.query(probeSql));
         await restricted.query("ROLLBACK");
         await restricted.query("RESET ROLE");
@@ -96,6 +93,7 @@ if (!connectionString) {
       const probe = await db.$queryRawUnsafe<Array<{ count: number }>>(`SELECT count(*)::int AS count FROM permissions WHERE key='${probeKey}'`);
       assert.equal(probe[0]?.count, 0, "a resposta de erro precisa reverter a inserção inicial da transação");
     } finally {
+      await restrictedRole?.drop();
       await db.$disconnect();
     }
   });

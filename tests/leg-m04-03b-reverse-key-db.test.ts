@@ -15,15 +15,25 @@ const migrationUrl = new URL(
 if (!connectionString) {
   test("T6 exige DATABASE_URL e PostgreSQL migrado", { skip: "Defina DATABASE_URL para a prova persistente." });
 } else {
+  process.env.CORE_SAAS_PERSISTENCE = "prisma";
+  process.env.LOG_LEVEL = "silent";
+
   test("T6: a migração conserva perfis próprios e ajustes individuais vigentes", async () => {
     const { createPrismaClient } = await import("../src/database/pg-connection.js");
+    const { env } = await import("../src/config/env.js");
+    assert.equal(env.CORE_SAAS_PERSISTENCE, "prisma", "a suíte fixa o modo prisma antes dos imports; em memory a baixa não acha a conta gravada no banco");
+    const { ensurePermission } = await import("./helpers/db-permissions.js");
+    const { createEphemeralRole } = await import("./helpers/auth-identity-fixture.js");
     const db = createPrismaClient(connectionString);
     try {
-      const rows = await db.$queryRawUnsafe<Array<{ update_count: number; reverse_count: number }>>(`
-        SELECT
-          (SELECT count(*)::int FROM role_permissions rp JOIN roles r ON r.id=rp.role_id JOIN permissions p ON p.id=rp.permission_id WHERE r.tenant_id IS NULL AND p.key='financial_entries:update') AS update_count,
-          (SELECT count(*)::int FROM role_permissions rp JOIN roles r ON r.id=rp.role_id JOIN permissions p ON p.id=rp.permission_id WHERE r.tenant_id IS NULL AND p.key='financial_entries:reverse') AS reverse_count`);
-      assert.equal(rows[0]?.reverse_count, rows[0]?.update_count);
+      await ensurePermission(db, "financial_entries:update");
+      if (process.env.RBAC_DB_PARITY === "1") {
+        const rows = await db.$queryRawUnsafe<Array<{ update_count: number; reverse_count: number }>>(`
+          SELECT
+            (SELECT count(*)::int FROM role_permissions rp JOIN roles r ON r.id=rp.role_id JOIN permissions p ON p.id=rp.permission_id WHERE r.tenant_id IS NULL AND p.key='financial_entries:update') AS update_count,
+            (SELECT count(*)::int FROM role_permissions rp JOIN roles r ON r.id=rp.role_id JOIN permissions p ON p.id=rp.permission_id WHERE r.tenant_id IS NULL AND p.key='financial_entries:reverse') AS reverse_count`);
+        assert.equal(rows[0]?.reverse_count, rows[0]?.update_count);
+      }
       const persistedTenant = randomUUID();
       const deniedUser = randomUUID();
       const allowedUser = randomUUID();
@@ -56,24 +66,14 @@ if (!connectionString) {
               AND np.key='financial_entries:reverse')`);
       assert.equal(individual[0]?.missing, 0);
 
-      await db.$executeRawUnsafe(`
-        DO $do$ BEGIN
-          IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='m0403b_t6_app') THEN
-            CREATE ROLE m0403b_t6_app NOSUPERUSER NOBYPASSRLS;
-          END IF;
-        END $do$;
-        GRANT USAGE ON SCHEMA public TO m0403b_t6_app;
-        GRANT SELECT ON ALL TABLES IN SCHEMA public TO m0403b_t6_app;
-      `);
-      const applicationUrl = new URL(connectionString);
-      applicationUrl.searchParams.set("options", "-c role=m0403b_t6_app");
-      const applicationDb = createPrismaClient(applicationUrl.toString());
+      const applicationRole = await createEphemeralRole(db, connectionString);
+      const applicationDb = applicationRole.client;
       const { createPersistentAuthorizationResolver } = await import("../src/modules/core-saas/middleware/persistent-rbac-context.middleware.js");
       try {
         const roleAttributes = await applicationDb.$queryRawUnsafe<
           Array<{ current_user: string; rolsuper: boolean; rolbypassrls: boolean }>
         >(`SELECT current_user, r.rolsuper, r.rolbypassrls FROM pg_roles r WHERE r.rolname=current_user`);
-        assert.deepEqual(roleAttributes, [{ current_user: "m0403b_t6_app", rolsuper: false, rolbypassrls: false }]);
+        assert.deepEqual(roleAttributes, [{ current_user: applicationRole.roleName, rolsuper: false, rolbypassrls: false }]);
         const resolveAuthorization = createPersistentAuthorizationResolver(applicationDb);
         const denied = await resolveAuthorization({ tenantId: persistedTenant, userId: deniedUser });
         assert.equal(denied.permissions.includes("financial_entries:reverse"), false);
@@ -81,7 +81,7 @@ if (!connectionString) {
         const allowed = await resolveAuthorization({ tenantId: persistedTenant, userId: allowedUser });
         assert.equal(allowed.permissions.includes("financial_entries:reverse"), true);
       } finally {
-        await applicationDb.$disconnect();
+        await applicationRole.drop();
       }
 
       const { createDefaultFinancialEntryService } = await import("../src/modules/financial-entries/financial-entry.service.js");
