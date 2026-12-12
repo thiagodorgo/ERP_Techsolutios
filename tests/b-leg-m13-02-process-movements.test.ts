@@ -24,6 +24,7 @@ import { parseProcessReportFilters, parseProcessReportGroup, parseRemovalsFilter
 import { EXPORT_PAGE_SIZE, SYNC_EXPORT_LIMIT } from "../src/modules/reports/report.service.js";
 import type { ReportActor } from "../src/modules/reports/report.types.js";
 import { ReportError } from "../src/modules/reports/report.types.js";
+import { ROUTE_MODULE_OVERRIDES } from "../src/modules/navigation/route-modules.js";
 
 const TENANT_A = "11111111-1111-4111-8111-111111111111";
 const TENANT_B = "22222222-2222-4222-8222-222222222222";
@@ -460,4 +461,6 @@ test("M13-02 T-20: rotas novas classificadas no censo de módulos (A16)", () => 
   ]) {
     assert.equal(snapshot[key], "{patios}", key);
   }
+  assert.ok(ROUTE_MODULE_OVERRIDES.some((override) => override.pattern === "/reports/process-movements" && override.modules?.includes("patios")));
+  assert.ok(ROUTE_MODULE_OVERRIDES.some((override) => override.pattern === "/reports/removals" && override.modules?.includes("patios")));
 });
