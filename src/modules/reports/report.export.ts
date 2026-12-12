@@ -17,7 +17,7 @@ export function buildReportExport(format: ReportExportFormat, filters: Financial
 
 function moneyTotal(rows: readonly FinancialReportRow[], field: "amount" | "paidAmount"): string { return rows.reduce((sum, row) => sum + Number(row[field]), 0).toFixed(2); }
 
-function csvCell(value: string): string {
+export function csvCell(value: string): string {
   const safe = /^[=+\-@]/.test(value) ? `'${value}` : value;
   return /[";\r\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
 }
@@ -26,7 +26,7 @@ function statusLabel(status: string): string {
   return ({ open: "Em aberto", scheduled: "Agendado", partially_paid: "Parcialmente pago", paid: "Pago", in_dispute: "Em contestação", cancelled: "Cancelado" } as Record<string, string>)[status] ?? status;
 }
 
-function buildXlsx(headers: readonly string[], rows: readonly (readonly string[])[]): Buffer {
+export function buildXlsx(headers: readonly string[], rows: readonly (readonly string[])[]): Buffer {
   const sheetRows = [headers, ...rows].map((row, index) => `<row r="${index + 1}">${row.map((cell, column) => `<c r="${columnName(column)}${index + 1}" t="inlineStr"><is><t>${xml(cell)}</t></is></c>`).join("")}</row>`).join("");
   const files: Record<string, string> = {
     "[Content_Types].xml": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>`,
@@ -38,7 +38,7 @@ function buildXlsx(headers: readonly string[], rows: readonly (readonly string[]
   return zipStored(files);
 }
 
-function zipStored(files: Record<string, string>): Buffer {
+export function zipStored(files: Record<string, string>): Buffer {
   const locals: Buffer[] = []; const centrals: Buffer[] = []; let offset = 0;
   for (const [name, text] of Object.entries(files)) {
     const fileName = Buffer.from(name); const data = Buffer.from(text); const crc = crc32(data);

@@ -10,9 +10,9 @@ import { InMemoryReportRepository, PrismaReportRepository, type ReportRepository
 import type { FinancialReportFilters, ReportActor, ReportExportFile, ReportExportFormat, StockReportFilters, StockReportItem, StockReportResult } from "./report.types.js";
 import { ReportError } from "./report.types.js";
 
-const SYNC_EXPORT_LIMIT = 10_000;
-const EXPORT_PAGE_SIZE = 2_000;
-const JOB_TTL_MS = 15 * 60_000;
+export const SYNC_EXPORT_LIMIT = 10_000;
+export const EXPORT_PAGE_SIZE = 2_000;
+export const JOB_TTL_MS = 15 * 60_000;
 
 type ExportJob = { tenantId: string; userId: string; status: "queued" | "ready" | "failed"; expiresAt: number; file?: ReportExportFile };
 
