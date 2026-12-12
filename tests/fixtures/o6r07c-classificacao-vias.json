@@ -739,6 +739,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/impound-processes/:processId/parties/insights": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/impound-processes/:processId/qr-label": {
   "classe": "LEITURA",
   "n": 1
@@ -1036,6 +1040,10 @@
   "n": 1
  },
  "ROTA GET /api/v1/parties/merges": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/parties/process-filters/preferences": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -2865,6 +2873,10 @@
  },
  "ROTA PUT /api/v1/parties/legal-entities/yards/:targetId/:partyId": {
   "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA PUT /api/v1/parties/process-filters/preferences": {
+  "classe": "N",
   "n": 1
  },
  "ROTA PUT /api/v1/parties/registry/preferences": {

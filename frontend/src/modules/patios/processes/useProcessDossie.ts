@@ -1,8 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
 import { useAuth } from "../../../providers/AuthProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
+import { fetchReceivedDocuments } from "../notifications/notifications.service";
+import { getRelease } from "../release/release.service";
+import type { ReleaseView } from "../release/release.types";
 import { getYardOccupancy, listYardsFromApi } from "../yards/yards.service";
 import { getInspection, getProcess, listEvents, verifyChain } from "./processes.service";
 import type { CustodyEventItem, InspectionView, ProcessDetail, ProcessesApiContext, VerifyResult } from "./processes.types";
@@ -23,6 +26,12 @@ export type ProcessDossie = {
   readonly loading: boolean;
   readonly error: string | null;
   readonly notFound: boolean;
+  // B-LEG-M01-04 (04b, §7) — estados próprios: 401/403 é "acesso não permitido" (não erro genérico); "desatualizado" é
+  // a atualização em segundo plano que falhou depois de a ficha ter carregado (o dado fica, a tela avisa). O `error`
+  // continua como antes (o VehicleDossieModal o lê).
+  readonly denied: boolean;
+  readonly stale: boolean;
+  readonly lastUpdatedAt: string | null;
   readonly reload: (background?: boolean) => Promise<void>;
   readonly context: ProcessesApiContext;
 };
@@ -40,6 +49,10 @@ export function useProcessDossie(processId: string | undefined, enabled = true):
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notFound, setNotFound] = useState(false);
+  const [denied, setDenied] = useState(false);
+  const [stale, setStale] = useState(false);
+  const [lastUpdatedAt, setLastUpdatedAt] = useState<string | null>(null);
+  const loadedOnce = useRef(false);
 
   const context = useMemo<ProcessesApiContext>(
     () => ({
@@ -66,6 +79,10 @@ export function useProcessDossie(processId: string | undefined, enabled = true):
           return;
         }
         setProcess(detail);
+        loadedOnce.current = true;
+        setDenied(false);
+        setStale(false);
+        setLastUpdatedAt(new Date().toISOString());
 
         const [eventList, verifyResult, inspectionView] = await Promise.all([
           listEvents(context, processId).catch(() => []),
@@ -92,7 +109,11 @@ export function useProcessDossie(processId: string | undefined, enabled = true):
       } catch (err) {
         const status = err && typeof err === "object" && "status" in err ? (err as { status?: number }).status : undefined;
         if (status === 404) setNotFound(true);
-        else setError("Não foi possível carregar o dossiê do processo.");
+        else if (status === 401 || status === 403) setDenied(true);
+        else {
+          setError("Não foi possível carregar o dossiê do processo.");
+          if (background && loadedOnce.current) setStale(true);
+        }
       } finally {
         setLoading(false);
       }
@@ -106,5 +127,44 @@ export function useProcessDossie(processId: string | undefined, enabled = true):
 
   useAutoRefresh(reload, { enabled: Boolean(processId && activeContext && enabled) });
 
-  return { process, events, verify, inspection, yardName, currentSpot, loading, error, notFound, reload, context };
+  return { process, events, verify, inspection, yardName, currentSpot, loading, error, notFound, denied, stale, lastUpdatedAt, reload, context };
+}
+
+/**
+ * B-LEG-M01-04 (04b, EMENDA 04b-M) — o que a Ficha B/C mostra além do detalhe: os checks da liberação (o que falta para
+ * liberar, T-34) e quantos ofícios recebidos há. As duas leituras vêm do servidor, sem lista montada na tela:
+ * - `release`: `undefined` carregando; `null` quando a liberação ainda não foi aberta (404 do servidor); erro → `releaseFailed`.
+ * - `documentsCount`: `undefined` carregando; `null` sem resposta (nunca zero inventado).
+ * `version` refaz as leituras quando a ficha recarrega.
+ */
+export function useDossieIndicators(processId: string | undefined, context: ProcessesApiContext, version: string | null, enabled = true) {
+  const [release, setRelease] = useState<ReleaseView | null | undefined>(undefined);
+  const [releaseFailed, setReleaseFailed] = useState(false);
+  const [documentsCount, setDocumentsCount] = useState<number | null | undefined>(undefined);
+
+  useEffect(() => {
+    if (!processId || !enabled || !context.tenantId) return undefined;
+    let active = true;
+    void getRelease(context, processId)
+      .then((view) => {
+        if (!active) return;
+        setRelease(view);
+        setReleaseFailed(false);
+      })
+      .catch(() => {
+        if (active) setReleaseFailed(true);
+      });
+    void fetchReceivedDocuments(context, processId, false)
+      .then((documents) => {
+        if (active) setDocumentsCount(documents.length);
+      })
+      .catch(() => {
+        if (active) setDocumentsCount(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [context, enabled, processId, version]);
+
+  return { release, releaseFailed, documentsCount };
 }

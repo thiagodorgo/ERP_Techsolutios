@@ -64,6 +64,8 @@ import type {
   ImpoundProcess,
   ImpoundProcessExitResult,
   ImpoundProcessListRow,
+  ImpoundProcessSummary,
+  PersonGap,
   ImpoundStatus,
   ListImpoundProcessInput,
   ListImpoundProcessResult,
@@ -586,6 +588,25 @@ export class PrismaImpoundRepository implements ImpoundRepository {
   async findProcessById(tenantId: string, processId: string): Promise<ImpoundProcess | undefined> {
     const process = await this.client.impoundProcess.findFirst({ where: { tenant_id: tenantId, id: processId }, include: { financial_institution: { select: { id: true, name: true } } } });
     return process ? mapProcess(process) : undefined;
+  }
+
+  async listScopedProcesses(tenantId: string, scope?: { allowedYardIds: readonly string[]; allowedProfileIds: readonly string[]; allowedBranchIds: readonly string[] }): Promise<readonly ImpoundProcessSummary[]> {
+    const where: Prisma.ImpoundProcessWhereInput = {
+      tenant_id: tenantId,
+      ...(scope
+        ? {
+            AND: [{
+              OR: [
+                { yard_id: { in: [...scope.allowedYardIds] } },
+                { profile_id: { in: [...scope.allowedProfileIds] } },
+                ...(scope.allowedBranchIds.length > 0 ? [{ yard: { branch_id: { in: [...scope.allowedBranchIds] } } }] : []),
+              ],
+            }],
+          }
+        : {}),
+    };
+    const rows = await this.client.impoundProcess.findMany({ where, select: { id: true, yard_id: true, profile_id: true, branch_id: true, created_at: true } });
+    return rows.map((r) => ({ id: r.id, yardId: r.yard_id ?? undefined, profileId: r.profile_id, branchId: r.branch_id ?? undefined, createdAt: r.created_at }));
   }
 
   async listLegalRestrictions(tenantId: string, processId: string): Promise<readonly ProcessLegalRestriction[]> {
@@ -1792,6 +1813,10 @@ export class RlsPrismaImpoundRepository implements ImpoundRepository {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundRepository(tx).findProcessById(tenantId, processId));
   }
 
+  listScopedProcesses(tenantId: string, scope?: { allowedYardIds: readonly string[]; allowedProfileIds: readonly string[]; allowedBranchIds: readonly string[] }): Promise<readonly ImpoundProcessSummary[]> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundRepository(tx).listScopedProcesses(tenantId, scope));
+  }
+
   listLegalRestrictions(tenantId: string, processId: string): Promise<readonly ProcessLegalRestriction[]> {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundRepository(tx).listLegalRestrictions(tenantId, processId));
   }
@@ -1991,6 +2016,27 @@ export async function createPrismaImpoundRepository(): Promise<RlsPrismaImpoundR
   return new RlsPrismaImpoundRepository(prisma);
 }
 
+// B-LEG-M08-03b — lacuna de pessoa: Sem proprietário / Proprietário sem endereço (predicado no MESMO where).
+function personGapWhere(gap: PersonGap): Prisma.ProcessPartyRoleListRelationFilter {
+  if (gap === "missing_owner") {
+    return { none: { role: "OWNER", ended_at: null } };
+  }
+  return {
+    some: {
+      role: "OWNER",
+      ended_at: null,
+      party: {
+        contacts: {
+          none: {
+            is_current: true,
+            OR: [{ street: { not: null } }, { postal_code: { not: null } }],
+          },
+        },
+      },
+    },
+  };
+}
+
 function buildWhere(input: ListImpoundProcessInput): Prisma.ImpoundProcessWhereInput {
   const search = input.search?.trim();
   const normalizedPlate = search ? normalizePlateKey(search) : undefined;
@@ -2031,6 +2077,7 @@ function buildWhere(input: ListImpoundProcessInput): Prisma.ImpoundProcessWhereI
 
   return {
     tenant_id: input.tenantId,
+    ...(input.personGap !== undefined ? { party_roles: personGapWhere(input.personGap) } : {}),
     ...(input.allowedYardIds !== undefined && input.allowedProfileIds !== undefined
       ? {
           AND: [
