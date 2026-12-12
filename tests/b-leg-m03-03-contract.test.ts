@@ -11,9 +11,12 @@ import {
 } from "../src/modules/charging/m03-access.contract.js";
 import { PERMISSION_CATALOG } from "../src/modules/core-saas/permissions/catalog.js";
 
-test("contrato M03 — chave 006 aditiva", () => {
-  assert.equal(M03_CONTRACT_VERSION, "m03_access@2026-12-11.b-leg-m03-03c");
-  assert.deepEqual(M03_FLOW_CONTRACTS["006"], {
+test("T-42/A-34: versão do contrato é a posterior às fatias 03c e 09-03b", () => {
+  assert.equal(M03_CONTRACT_VERSION, "m03_access@2026-12-12.b-leg-m03-03c");
+});
+
+test("contrato M03 — chave 035 aditiva", () => {
+  assert.deepEqual(M03_FLOW_CONTRACTS["035"], {
     implementation: "active",
     errorCodes: [
       "no_charge_items", "exemption_with_items", "zero_quantity", "quantity_below_allowance",
@@ -37,4 +40,8 @@ test("T-42/A-34: fluxo 012 ativo, com os códigos do §4.2 e idempotência resou
 test("T-42: a simulação usa um poder que já existe no catálogo (nenhuma permissão nova, §5)", () => {
   assert.equal(M03_POWER_PERMISSIONS.project, "charging:project");
   assert.ok(PERMISSION_CATALOG.includes("charging:project"));
+});
+
+test("T-42: a entrada 03c entra como 035 na união com a 09-03b (006 continua vazio)", () => {
+  assert.equal(Object.hasOwn(M03_FLOW_CONTRACTS, "006"), false);
 });

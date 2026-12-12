@@ -1,0 +1,1562 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pessoas do processo · 3 opções (Claude) · Pátio Sul</title>
+<style>
+/* ─── SIDEBAR E SHELL DE PRODUÇÃO (sidebar-patiosul.reference.html; Sidebar.tsx, AppShell.tsx) ─── */
+/* ==========================================================================================================
+   REFERÊNCIA RENDERIZADA da sidebar da marca Pátio Sul ERP no shell da organização (CLAUDE.md §11; bloco
+   B-MARCA-LOGIN-SIDEBAR, fatia S1, passo 2 da seção 6.3 do plano).
+   - O desenho é o modelo aprovado pelo dono em 27/11/2026 (D-DONO-2711-SIDEBAR-MODELO-VIDEO), na maquete da
+     plataforma, aplicado ao menu que JÁ existe no shell da organização: grupos, itens, ordem e ícones saem do
+     buildSidebarNav da origin/main 201c503892ecb734883af9d86fe97246bb0c8c62 para o perfil de administrador (7 grupos,
+     52 itens), sem itens escondidos e sem o Painel do grupo. O menu rola dentro da sidebar.
+   - Respostas do dono aplicadas (27/11): sb-03 amarelo · sb-04 sidebar (sem barra de cima) · sb-05 topo ·
+     sb-06 contadores reais · sb-07 flutua. A sb-01 vale para o console da plataforma; aqui ficam os 7 grupos.
+   - Dois estados: aberta (236 px) e recolhida (74 px). O botão redondo da borda alterna; com #recolhida no fim
+     do endereço, a página abre recolhida.
+   - Números de exemplo: 7 não lidas e 120 aprovações pendentes (aparece "99+"). No sistema, só número
+     real, das leituras que o AppShell já faz; zero não aparece.
+   - Cor só por variável: os tokens --ps-* do DESIGN_SYSTEM.md (seção "Marca Pátio Sul ERP") e os da sidebar
+     (plano 4.1 com a Emenda 2, E2.4). Os valores de apoio sem token no plano estão marcados como "apoio".
+   - Nomes fictícios: "Organização Exemplo" e "Usuário Exemplo".
+   - Os links não navegam (é uma referência); clicar num item só move o destaque.
+   - Montada por um Claude (D-DESIGN-SO-CLAUDE), fora do repositório, a partir da maquete aprovada, que não entra
+     no repositório. Abaixo da tela, a "camada de revisão" é nota para quem confere e não faz parte da tela.
+   ========================================================================================================== */
+*,*::before,*::after{box-sizing:border-box}
+html,body{margin:0}
+html{-webkit-text-size-adjust:100%}
+
+/* ---------- tokens ---------- */
+:root{
+  /* pilha de fontes do sistema (frontend/src/styles/tokens/tokens.css, l.70-71) */
+  --font-sans:Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+  --font-mono:"Roboto Mono","SFMono-Regular",Consolas,monospace;
+  /* marca, já na main (fatia L, tokens.css) */
+  --ps-grafite:#3A3E3E;
+  --ps-grafite-fundo:#2B2E2E;
+  --ps-painel:linear-gradient(155deg,#6F7373 0%,#4C5050 45%,#2B2E2E 100%);
+  --ps-amarelo:#FDC300;
+  --ps-sobre-amarelo:#1A1A1A;
+  --ps-superficie:#FFFFFF;
+  --ps-texto:#232626;
+  --ps-texto-mudo:#585C5C;
+  --ps-fio:#E4E4E0;
+  /* sidebar: plano, seção 4.1, com a Emenda 2 (E2.4) */
+  --ps-sb-vidro:linear-gradient(180deg,rgba(78,82,82,.66),rgba(36,39,39,.78));
+  --ps-sb-desfoque:blur(18px) saturate(140%);
+  --ps-sb-solido:#34383A;
+  --ps-sb-texto:#DCDCD8;
+  --ps-sb-texto-forte:#FFFFFF;
+  --ps-sb-rotulo:rgba(255,255,255,.80);
+  --ps-sb-contador:#BF0000;
+  --ps-sb-ok:#5BD66B;
+  --ps-sb-ativo-fundo:#FDC300;
+  --ps-sb-ativo-texto:#1A1A1A;
+  /* apoio: valores literais da maquete, SEM token no plano (o dev decide: classe .ps-sb… em marca.css ou --ps-sb-*, só acréscimo) */
+  --ps-sb-brasa:radial-gradient(42% 60% at 6% 100%,rgba(184,64,30,.45),rgba(184,64,30,0) 70%);
+  --ps-sb-borda:rgba(255,255,255,.11);
+  --ps-sb-sombra:inset 0 1px 0 rgba(255,255,255,.09),0 18px 40px rgba(0,0,0,.35);
+  --ps-sb-fio:rgba(255,255,255,.09);
+  --ps-sb-realce:rgba(255,255,255,.06);
+  --ps-sb-realce-hover:rgba(255,255,255,.08);
+  --ps-sb-btn-borda:rgba(255,255,255,.13);
+  --ps-sb-btn-hover:rgba(255,255,255,.13);
+  --ps-sb-btn-icone:#E9E9E6;
+  --ps-sb-marca-fundo:rgba(0,0,0,.28);
+  --ps-sb-marca-borda:rgba(255,255,255,.10);
+  --ps-sb-campo-fundo:rgba(0,0,0,.24);
+  --ps-sb-campo-texto:rgba(255,255,255,.60);
+  --ps-sb-campo-hover:rgba(255,255,255,.20);
+  --ps-sb-kbd-borda:rgba(255,255,255,.20);
+  --ps-sb-kbd-texto:rgba(255,255,255,.62);
+  --ps-sb-traco:rgba(255,255,255,.16);
+  --ps-sb-rolagem:rgba(255,255,255,.20);
+  --ps-sb-borda-botao:#F4F4F2;
+  --ps-sb-borda-botao-sombra:0 2px 8px rgba(0,0,0,.35);
+  --ps-conteudo-fundo:#F7F7F5;
+  --ps-conteudo-sombra:0 18px 40px rgba(0,0,0,.25);
+}
+
+body{background:var(--ps-grafite-fundo);color:var(--ps-texto);font-family:var(--font-sans);font-size:14px;line-height:1.5;-webkit-font-smoothing:antialiased}
+button{font:inherit}
+.ps-sr,
+[data-estado="recolhida"] .ps-sb__texto,
+[data-estado="recolhida"] .ps-sb__busca-texto,
+[data-estado="recolhida"] .ps-sb__nome,
+[data-estado="recolhida"] .ps-sb__info{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap;border:0}
+
+/* ---------- a tela: o shell solto (sb-07 = flutua) ---------- */
+.ps-palco{position:relative;height:100vh;min-height:600px;overflow:hidden}
+.ps-shell{position:absolute;inset:0;display:flex;background:var(--ps-painel)}
+.ps-shell::before{content:"";position:absolute;inset:0;background:var(--ps-sb-brasa);pointer-events:none}
+
+/* ---------- a sidebar: painel de vidro grafite, solto da borda ---------- */
+.ps-sb{position:relative;z-index:2;flex-shrink:0;width:236px;min-height:0;margin:12px 0 12px 12px;display:flex;flex-direction:column;
+  color:var(--ps-sb-texto);background:var(--ps-sb-vidro);border:1px solid var(--ps-sb-borda);border-radius:18px;box-shadow:var(--ps-sb-sombra);
+  -webkit-backdrop-filter:var(--ps-sb-desfoque);backdrop-filter:var(--ps-sb-desfoque);transition:width .18s ease}
+.ps-sb[data-estado="recolhida"]{width:74px}
+@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){.ps-sb{background:var(--ps-sb-solido)}}
+@media (prefers-reduced-motion:reduce){.ps-sb{transition:none}}
+.ps-sb :focus-visible{outline:2px solid var(--ps-amarelo);outline-offset:2px}
+
+/* botão de recolher/expandir, redondo, na borda (o ÚNICO botão com esse nome) */
+.ps-sb__borda{position:absolute;top:22px;right:-12px;z-index:3;width:24px;height:24px;padding:0;border:0;border-radius:50%;display:grid;place-items:center;
+  background:var(--ps-sb-borda-botao);color:var(--ps-texto);box-shadow:var(--ps-sb-borda-botao-sombra);cursor:pointer}
+.ps-sb__borda:hover{background:var(--ps-amarelo)}
+/* aberta: a área de 44 px da borda termina na borda do cartão (x 216..260); o sino fica 14 px à esquerda para caber (decisão do dono, 28/11) */
+.ps-sb__borda::before{content:"";position:absolute;left:50%;top:50%;width:44px;height:44px;transform:translate(calc(-50% - 9px),-50%)}
+/* recolhida: a área de 44 px da borda sobe 4 px e fica do lado de dentro do cartão (x 54..98), sem encostar na do sino */
+[data-estado="recolhida"] .ps-sb__borda::before{transform:translate(calc(-50% - 9px),calc(-50% - 4px))}
+/* foco da borda: filete escuro dos dois lados do anel amarelo, que cruza a sidebar e o cartão claro */
+.ps-sb__borda:focus-visible{box-shadow:0 0 0 6px var(--ps-sobre-amarelo),var(--ps-sb-borda-botao-sombra)}
+.ps-sb__chev-e,.ps-sb__chev-d{display:block;line-height:0}
+.ps-sb__chev-d,[data-estado="recolhida"] .ps-sb__chev-e{display:none}
+[data-estado="recolhida"] .ps-sb__chev-d{display:block}
+
+/* topo: marca + nome da organização + sino */
+.ps-sb__topo{display:flex;align-items:center;gap:10px;padding:14px 38px 10px 12px}
+[data-estado="recolhida"] .ps-sb__topo{flex-direction:column;gap:8px;padding:14px 0 6px}
+.ps-sb__marca{flex-shrink:0;width:38px;height:38px;display:grid;place-items:center;border-radius:11px;background:var(--ps-sb-marca-fundo);border:1px solid var(--ps-sb-marca-borda)}
+.ps-sb__marca img{display:block;width:32px;height:32px;object-fit:contain}
+.ps-sb__nome{flex:1;min-width:0;line-height:1.15}
+.ps-sb__nome b{display:block;font-size:15px;font-weight:800;letter-spacing:-.01em;color:var(--ps-sb-texto-forte)}
+.ps-sb__org{display:block;margin-top:2px;font-size:11px;font-weight:600;color:var(--ps-sb-rotulo);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* botões pequenos (sino, aparência): desenho de 32 px, área de clique de 44 px */
+.ps-sb__btn{position:relative;flex-shrink:0;width:32px;height:32px;padding:0;display:grid;place-items:center;border-radius:10px;
+  border:1px solid var(--ps-sb-btn-borda);background:var(--ps-sb-realce);color:var(--ps-sb-btn-icone);cursor:pointer;text-decoration:none}
+.ps-sb__btn:hover{background:var(--ps-sb-btn-hover)}
+.ps-alvo::before{content:"";position:absolute;left:50%;top:50%;width:max(44px,100%);height:max(44px,100%);transform:translate(-50%,-50%)}
+/* áreas que se tocam: a de cima fica por cima da de baixo (aparência > busca > itens do menu) */
+.ps-sb__usuario .ps-alvo::before{z-index:2}
+.ps-sb__busca::before{z-index:1}
+.ps-sb__bolha{position:absolute;top:-6px;right:-6px;min-width:18px;height:18px;padding:0 4px;border-radius:9px;display:grid;place-items:center;
+  background:var(--ps-sb-contador);color:var(--ps-sb-texto-forte);font-size:10px;font-weight:800;line-height:1;border:2px solid var(--ps-sb-solido)}
+
+/* quem entrou (sb-05 = topo): iniciais, nome, perfil e o gatilho de aparência; não é botão */
+.ps-sb__usuario{display:flex;align-items:center;gap:10px;min-width:0;margin:2px 10px 10px;padding:9px 10px;border-radius:13px;background:var(--ps-sb-realce);border:1px solid var(--ps-sb-fio)}
+[data-estado="recolhida"] .ps-sb__usuario{flex-direction:column;gap:12px;margin:2px auto 10px;padding:0;background:none;border:0}
+.ps-sb__avatar{position:relative;flex-shrink:0;width:34px;height:34px;border-radius:50%;display:grid;place-items:center;background:var(--ps-amarelo);color:var(--ps-sobre-amarelo);font-size:12.5px;font-weight:800}
+.ps-sb__avatar::after{content:"";position:absolute;right:-1px;bottom:-1px;width:10px;height:10px;border-radius:50%;background:var(--ps-sb-ok);border:2px solid var(--ps-grafite)}
+.ps-sb__info{flex:1;min-width:0;line-height:1.2}
+.ps-sb__info b{display:block;font-size:13px;color:var(--ps-sb-texto-forte);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ps-sb__info small{display:block;font-size:11px;color:var(--ps-sb-rotulo);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* busca: abre a paleta de comandos (Ctrl+K continua) */
+.ps-sb__busca{position:relative;flex-shrink:0;display:flex;align-items:center;gap:8px;width:calc(100% - 20px);height:36px;margin:0 10px 6px;padding:0 10px;
+  border-radius:10px;border:1px solid var(--ps-sb-fio);background:var(--ps-sb-campo-fundo);color:var(--ps-sb-campo-texto);font-size:12.5px;text-align:left;cursor:pointer}
+.ps-sb__busca:hover{border-color:var(--ps-sb-campo-hover)}
+.ps-sb__busca svg{flex-shrink:0}
+.ps-sb__busca-texto{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ps-sb__kbd{flex-shrink:0;margin-left:auto;padding:2px 5px;border-radius:5px;border:1px solid var(--ps-sb-kbd-borda);color:var(--ps-sb-kbd-texto);font:600 10px/1.2 var(--font-mono)}
+[data-estado="recolhida"] .ps-sb__busca{width:44px;margin:0 auto 4px;padding:0;justify-content:center}
+[data-estado="recolhida"] .ps-sb__kbd{display:none}
+
+/* o menu: um único nav, "Menu principal"; rola por dentro */
+.ps-sb__menu{flex:1;min-height:0;overflow-y:auto;padding:0 10px 10px;scrollbar-width:thin;scrollbar-color:var(--ps-sb-rolagem) transparent}
+/* o Tab traz o item à vista com folga para o anel de foco inteiro (contorno de 2 px + afastamento de 2 px) */
+.ps-sb__menu{scroll-padding-block:4px}
+[data-estado="recolhida"] .ps-sb__menu{padding:0 0 10px}
+.ps-sb__grupo{margin-top:12px}
+.ps-sb__rotulo{margin:0;padding:2px 10px 6px;font-size:10px;font-weight:800;letter-spacing:.16em;text-transform:uppercase;white-space:nowrap;color:var(--ps-sb-rotulo)}
+[data-estado="recolhida"] .ps-sb__rotulo{width:30px;height:1px;margin:4px auto 8px;padding:0;font-size:0;letter-spacing:0;overflow:hidden;background:var(--ps-sb-traco)}
+.ps-sb__lista{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:2px}
+[data-estado="recolhida"] .ps-sb__lista{align-items:center}
+
+/* item: link de 44 px; ativo em faixa amarela cheia (sb-03) */
+.ps-sb__item{position:relative;display:flex;align-items:center;gap:11px;width:100%;height:44px;padding:0 10px;border:0;border-radius:10px;
+  background:transparent;color:var(--ps-sb-texto);font:500 13.5px/1.2 var(--font-sans);text-align:left;text-decoration:none;cursor:pointer}
+.ps-sb__item svg{flex-shrink:0}
+.ps-sb__item:hover{background:var(--ps-sb-realce-hover);color:var(--ps-sb-texto-forte)}
+.ps-sb__texto{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ps-sb__cont{flex-shrink:0;min-width:20px;height:20px;padding:0 6px;border-radius:10px;display:grid;place-items:center;
+  background:var(--ps-sb-contador);color:var(--ps-sb-texto-forte);font-size:11px;font-weight:800;line-height:1}
+.ps-sb__item[aria-current="page"],.ps-amostra .ps-sb__item[data-ativo]{background:var(--ps-sb-ativo-fundo);color:var(--ps-sb-ativo-texto);font-weight:700}
+.ps-sb__item[aria-current="page"] .ps-sb__cont,.ps-amostra .ps-sb__item[data-ativo] .ps-sb__cont{background:var(--ps-sb-ativo-texto);color:var(--ps-sb-ativo-fundo)}
+[data-estado="recolhida"] .ps-sb__item{width:44px;padding:0;justify-content:center}
+[data-estado="recolhida"] .ps-sb__cont{position:absolute;top:2px;right:0;min-width:17px;height:17px;padding:0 4px;font-size:9.5px;border:2px solid var(--ps-sb-solido)}
+
+/* Sair: por último, à parte, fora das listas e fora da área que rola */
+.ps-sb__fim{flex-shrink:0;padding:8px 10px 10px;border-top:1px solid var(--ps-sb-fio)}
+[data-estado="recolhida"] .ps-sb__fim{display:flex;justify-content:center;padding:8px 0 10px}
+
+/* ---------- o conteúdo: cartão claro, solto (ilustrativo; a S1 não muda as telas) ---------- */
+.ps-conteudo{position:relative;z-index:1;flex:1;min-width:0;margin:12px;border-radius:18px;background:var(--ps-conteudo-fundo);box-shadow:var(--ps-conteudo-sombra);overflow:hidden}
+.ps-ilustra{display:grid;gap:14px;padding:22px 26px}
+.ps-ilustra i{display:block;border-radius:7px;background:var(--ps-fio)}
+.ps-ilustra__cab{display:flex;align-items:center;gap:12px;min-height:52px}
+.ps-ilustra__tit{display:grid;gap:8px;flex:1}
+.ps-ilustra__tit i:first-child{width:220px;height:18px}
+.ps-ilustra__tit i:last-child{width:340px;height:10px}
+.ps-ilustra__acao{width:120px;height:36px;border-radius:10px;border:1px solid var(--ps-fio);background:var(--ps-superficie)}
+.ps-ilustra__kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.ps-ilustra__grade{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:12px}
+.ps-ilustra__card{background:var(--ps-superficie);border:1px solid var(--ps-fio);border-radius:14px;padding:14px 16px;display:grid;gap:10px;align-content:start}
+.ps-ilustra__kpis .ps-ilustra__card{height:96px}
+.ps-ilustra__grade .ps-ilustra__card{height:300px}
+.ps-ilustra__card i{height:10px}
+.ps-ilustra__card i:nth-child(1){width:46%}
+.ps-ilustra__card i:nth-child(2){width:30%;height:22px}
+.ps-ilustra__card i:nth-child(3){width:64%}
+
+/* ---------- camada de revisão (fora da tela) ---------- */
+.ps-revisao{--rev-fundo:#ECEBE6;--rev-cartao:#FFFFFF;--rev-linha:#D6D4CD;--rev-codigo:#F4F3EF;--rev-fio:#EFEFEB;
+  background:var(--rev-fundo);color:var(--ps-texto);border-top:4px solid var(--ps-amarelo);padding:32px 16px 56px}
+.ps-revisao__wrap{max-width:1180px;margin:0 auto;display:grid;gap:16px}
+.ps-revisao h2{margin:0;font-size:20px;font-weight:800;letter-spacing:-.01em}
+.ps-revisao h3{margin:0 0 8px;font-size:15px;font-weight:800}
+.ps-revisao p{margin:0;max-width:92ch;font-size:13.5px}
+.ps-revisao__cartao{background:var(--rev-cartao);border:1px solid var(--rev-linha);border-radius:16px;padding:16px 18px;min-width:0}
+.ps-revisao ul,.ps-revisao ol{margin:0;padding-left:20px;display:grid;gap:6px;font-size:13.5px}
+.ps-revisao code{font:600 12px var(--font-mono);background:var(--rev-codigo);padding:1px 5px;border-radius:5px;overflow-wrap:anywhere}
+.ps-motivo{color:var(--ps-texto-mudo)}
+.ps-rolagem-x{overflow-x:auto}
+.ps-tabela{width:100%;min-width:640px;border-collapse:collapse;font-size:13px}
+.ps-tabela th,.ps-tabela td{text-align:left;padding:7px 10px;border-bottom:1px solid var(--rev-fio);vertical-align:top}
+.ps-tabela th{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--ps-texto-mudo)}
+.ps-cor{display:inline-block;width:14px;height:14px;margin-right:6px;border-radius:4px;vertical-align:-2px;border:1px solid var(--rev-linha)}
+.ps-amostra{display:flex;flex-wrap:wrap;gap:18px;align-items:flex-start}
+.ps-amostra figure{margin:0}
+.ps-amostra figcaption{max-width:236px;margin-top:6px;font-size:12px;color:var(--ps-texto-mudo)}
+.ps-amostra__painel{display:flex;flex-direction:column;gap:2px;padding:10px;border-radius:18px;background:var(--ps-sb-solido);color:var(--ps-sb-texto)}
+.ps-amostra__painel[data-estado="aberta"]{width:236px}
+.ps-amostra__painel[data-estado="recolhida"]{width:74px;align-items:center}
+.ps-amostra__sinos{flex-direction:row;gap:18px;padding:16px 14px 12px}
+@media (max-width:720px){.ps-revisao{padding-inline:16px}}
+/* ─── TOKENS DO REPOSITÓRIO (frontend/src/styles/tokens/tokens.css) ─── */
+:root{
+  --color-core-primary:#12385c;--color-core-primary-strong:#0b263f;--color-core-accent:#0f8fbf;
+  --color-neutral-100:#dde6ee;--color-neutral-900:#121a22;
+  --color-status-success:#1f8a5b;--color-status-warning:#a96b00;--color-status-danger:#DC2626;
+  --color-status-info:#206bc4;--color-status-pending:#7652b7;--color-status-audit:#475569;
+  --surface-page:#e8edf2;--surface-panel:#ffffff;--surface-panel-muted:#f8fafc;
+  --border-subtle:#d8e1ea;--border-strong:#9fb0bf;--border-critical:#dc6a60;
+  --text-primary:#17212c;--text-secondary:#526273;--text-muted:#718196;--text-inverse:#f8fafc;
+  --space-4:.25rem;--space-6:.375rem;--space-8:.5rem;--space-10:.625rem;--space-12:.75rem;--space-16:1rem;--space-24:1.5rem;
+  --radius-4:4px;--radius-6:6px;--radius-8:8px;
+  --shadow-surface:0 1px 2px rgb(18 26 34 / 8%);--shadow-overlay:0 16px 40px rgb(18 26 34 / 22%);
+  --font-sans:Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+  --font-mono:"JetBrains Mono","Roboto Mono","SFMono-Regular",Consolas,monospace;
+  --text-xs:.75rem;--text-sm:.875rem;--text-lg:1.125rem;--text-title:1.5rem;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+[hidden]{display:none!important}
+button{font-family:inherit}
+
+.browser-banner{background:#0f172a;padding:10px 20px;display:flex;align-items:center;justify-content:space-between;font-size:12px;color:#94a3b8;border-bottom:1px solid rgba(255,255,255,.08)}
+.browser-banner__dots{display:flex;gap:6px}.browser-banner__dot{width:10px;height:10px;border-radius:50%}
+.browser-banner__pill{background:rgba(255,255,255,.06);padding:4px 14px;border-radius:99px;color:#cbd5e1;font-size:11.5px}
+.browser-banner__tag{font-size:11px;font-weight:700;color:#60a5fa;background:rgba(37,99,235,.18);padding:3px 9px;border-radius:6px}
+
+/* ─── CLASSES REAIS DO PADRÃO (.pat-*) — app.css:3017-4140 ─── */
+.pat-mono{font-family:var(--font-mono);font-variant-numeric:tabular-nums}
+.pat-page-header{display:flex;align-items:flex-end;justify-content:space-between;gap:24px;flex-wrap:wrap;margin-bottom:18px;padding-bottom:16px;border-bottom:1px solid #e2e8f0}
+.pat-page-header__lead{min-width:320px;flex:1 1 320px}
+.pat-page-header__kicker{font-size:11px;font-weight:800;letter-spacing:.09em;color:#2563eb;margin-bottom:6px;text-transform:uppercase}
+.pat-page-header__title{font-size:22px;font-weight:800;letter-spacing:-.4px;line-height:1.1;color:#0f172a}
+.pat-page-header__subtitle{margin:5px 0 0;font-size:13px;color:#64748b;font-weight:500}
+.pat-page-header__actions{display:flex;align-items:center;gap:8px;flex-shrink:0;flex-wrap:wrap}
+.pat-btn{display:inline-flex;align-items:center;gap:7px;padding:9px 14px;background:#fff;border:1px solid #e2e8f0;border-radius:9px;font-size:12.5px;font-weight:700;color:#475569;cursor:pointer}
+.pat-btn:hover{border-color:#2563eb;color:#2563eb}
+.pat-btn--primary{padding:9px 16px;background:#2563eb;border-color:#2563eb;color:#fff}
+.pat-btn--primary:hover{background:#1d4ed8;border-color:#1d4ed8;color:#fff}
+.pat-link{padding:0;border:0;background:none;font-size:12px;font-weight:700;color:#2563eb;cursor:pointer;text-decoration:none}
+.pat-link:hover{color:#1d4ed8;text-decoration:underline}
+.pat-kpi{display:block;width:100%;background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:15px 16px;text-align:left;color:#0f172a}
+.pat-kpi--clickable{cursor:pointer}
+.pat-kpi--clickable:hover{border-color:#93c5fd}
+.pat-kpi--clickable[aria-pressed="true"]{border-color:#2563eb;box-shadow:0 0 0 3px #dbeafe}
+.pat-kpi__head{display:flex;align-items:center;justify-content:space-between;margin-bottom:9px}
+.pat-kpi__tile{width:30px;height:30px;border-radius:9px;display:flex;align-items:center;justify-content:center}
+.pat-kpi__tag{font-size:10.5px;font-weight:700;padding:3px 8px;border-radius:99px;white-space:nowrap}
+.pat-kpi__value{font-size:27px;font-weight:800;letter-spacing:-.8px;line-height:1;font-variant-numeric:tabular-nums}
+.pat-kpi__label{font-size:12.5px;font-weight:600;color:#334155;margin-top:6px}
+.pat-kpi__hint{font-size:11px;color:#94a3b8;margin-top:2px}
+.pat-pill{display:inline-flex;align-items:center;gap:6px;font-size:10.5px;font-weight:700;padding:3px 9px;border-radius:99px;white-space:nowrap;line-height:1.3}
+.pat-pill__dot{width:6px;height:6px;border-radius:50%}
+.pat-table{background:#fff;border:1px solid #e2e8f0;border-radius:14px;overflow:hidden}
+.pat-table__topbar{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:13px 18px;border-bottom:1px solid #f1f5f9;flex-wrap:wrap}
+.pat-table__count{font-size:11.5px;font-weight:600;color:#64748b;font-variant-numeric:tabular-nums}
+.pat-table__sort{border:none;background:none;padding:0;font:inherit;font-size:10.5px;font-weight:800;letter-spacing:.07em;color:#64748b;cursor:pointer}
+.pat-table__sort:hover{color:#2563eb}
+.pat-table__empty{padding:48px 18px;text-align:center}
+.pat-table__empty-title{font-size:14px;font-weight:700;color:#0f172a}
+.pat-table__empty-detail{font-size:12.5px;color:#64748b;margin-top:4px}
+.pat-os-tabs{display:flex;gap:4px;background:#f1f5f9;padding:3px;border-radius:9px;flex-wrap:wrap}
+.pat-os-tab{padding:6px 13px;border:none;border-radius:7px;font-size:12px;font-weight:700;cursor:pointer;background:transparent;color:#64748b}
+.pat-os-tab--active{background:#fff;color:#2563eb}
+.pat-header-search{display:flex;align-items:center;gap:8px;padding:9px 12px;background:#fff;border:1px solid #e2e8f0;border-radius:9px;width:250px;color:#94a3b8}
+.pat-header-search:focus-within{border-color:#2563eb}
+.pat-header-search input{border:none;outline:none;background:transparent;font-size:12.5px;color:#0f172a;width:100%;font-family:inherit}
+.pat-banner{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 14px;border-radius:10px;margin-bottom:12px;font-size:12.5px;font-weight:600}
+.pat-banner--warning{background:#fffbeb;border:1px solid #fde68a;color:#92400e}
+.pat-skel{background:#f1f5f9;border-radius:6px;display:inline-block}
+.pat-patio-tile{width:28px;height:28px;border-radius:8px;background:#eff6ff;color:#2563eb;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;vertical-align:middle}
+.pat-pager{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:13px 18px;flex-wrap:wrap;border-top:1px solid #f1f5f9}
+.pat-pager__size{display:flex;align-items:center;gap:9px;font-size:12px;color:#64748b;font-weight:600}
+.pat-pager__size select{padding:6px 10px;border:1px solid #e2e8f0;border-radius:8px;font-size:12px;font-weight:600;color:#334155;background:#fff;font-family:inherit}
+.pat-pager__nav{display:flex;align-items:center;gap:10px}
+.pat-pager__range{font-size:12px;color:#64748b;font-variant-numeric:tabular-nums}
+.pat-pager__btn{display:flex;align-items:center;gap:6px;padding:7px 12px;background:#fff;border:1px solid #e2e8f0;border-radius:8px;font-size:12px;font-weight:700;color:#475569;cursor:pointer}
+.pat-pager__btn:disabled{color:#cbd5e1;cursor:not-allowed}
+.pat-btn:focus-visible,.pat-link:focus-visible,.pat-kpi--clickable:focus-visible,.pat-os-tab:focus-visible,.pat-table__sort:focus-visible,.pat-pager__btn:focus-visible{outline:2px solid #2563eb;outline-offset:2px}
+
+/* ─── Padrão aprovado: linha de 1 linha + detalhe embaixo (financeiro-ab.reference.html) ─── */
+.pat-filtro-chip-bar{padding:10px 18px 4px;display:flex;align-items:center}
+.pat-filtro-chip{display:inline-flex;align-items:center;gap:8px;padding:4px 10px;border-radius:99px;background:#eff6ff;border:1px solid #bfdbfe;color:#1d4ed8;font-size:11.5px;font-weight:700}
+.pat-filtro-chip button{background:none;border:none;color:#1d4ed8;font-weight:800;cursor:pointer;padding:2px 5px;border-radius:50%;font-size:11px;line-height:1}
+.pat-filtro-chip button:hover{background:#dbeafe}
+.pat-ab-table{width:100%;border-collapse:collapse;table-layout:fixed;background:#fff}
+.pat-ab-table thead th{padding:8px 12px;background:#f8fafc;border-bottom:1px solid #e2e8f0;font-size:10.5px;font-weight:800;letter-spacing:.07em;color:#64748b;text-align:left;white-space:nowrap;overflow:hidden}
+.pat-ab-row{height:40px;cursor:pointer;border-bottom:1px solid #f1f5f9;outline:none}
+.pat-ab-row:hover{background:#f8fafc}
+.pat-ab-row:focus-visible{outline:2px solid #2563eb;outline-offset:-2px}
+.pat-ab-row[aria-expanded="true"]{background:#eff6ff;border-bottom-color:#bfdbfe}
+.pat-ab-row td{padding:0 12px;height:40px;max-height:40px;line-height:40px;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;vertical-align:middle;color:#475569}
+.pat-ab-row td:last-child{padding:0 8px;text-overflow:clip}
+.pat-chevron-icon{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;color:#94a3b8;transition:transform .2s ease;vertical-align:middle}
+.pat-ab-row[aria-expanded="true"] .pat-chevron-icon{transform:rotate(180deg);color:#2563eb}
+.pat-ab-detail-row{background:#f8fafc;border-bottom:2px solid #e2e8f0}
+.pat-ab-detail-cell{padding:16px 20px;line-height:1.5}
+.pat-ab-detail-content{display:flex;flex-direction:column;gap:12px}
+.pat-ab-detail-grid{display:grid;grid-template-columns:1.4fr 1.1fr 1fr;gap:16px;background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:14px 16px}
+.pat-ab-detail-col{display:flex;flex-direction:column;gap:6px;min-width:0}
+.pat-ab-detail-field{font-size:12px;color:#334155;display:flex;align-items:baseline;gap:6px;line-height:1.4}
+.pat-ab-detail-label{font-weight:700;color:#64748b;font-size:11px;text-transform:uppercase;letter-spacing:.04em;flex-shrink:0}
+.pat-ab-detail-val{color:#0f172a}
+.pat-ab-detail-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.nome-patio{font-size:13px;font-weight:700;color:#0f172a;text-decoration:none}
+.nome-patio:hover{color:#2563eb;text-decoration:underline}
+.nome-patio:focus-visible{outline:2px solid #2563eb;outline-offset:2px;border-radius:3px}
+.occ-inline{display:inline-flex;align-items:center;gap:8px;line-height:1.2;vertical-align:middle;width:100%}
+.occ-inline__txt{font-size:12px;font-weight:700;color:#334155;white-space:nowrap}
+.occ-inline__bar{flex:1;min-width:40px;height:6px;background:#f1f5f9;border-radius:99px;overflow:hidden}
+.occ-inline__bar i{display:block;height:100%;border-radius:99px}
+.occ-inline__pct{font-size:12px;font-weight:800;min-width:34px;text-align:right}
+
+/* ─── Componentes ui-* (app.css:390-805) ─── */
+.ui-button{display:inline-flex;align-items:center;justify-content:center;gap:var(--space-8);min-height:38px;border:1px solid transparent;border-radius:var(--radius-6);padding:0 .875rem;cursor:pointer;font-weight:800;white-space:nowrap;font-size:13px}
+.ui-button:disabled{cursor:not-allowed;opacity:.55}
+.ui-button--primary{background:var(--color-core-primary);color:var(--text-inverse)}
+.ui-button--secondary{background:var(--surface-panel);color:var(--color-core-primary);border-color:var(--border-strong)}
+.ui-button--ghost{background:transparent;color:var(--color-core-primary)}
+.ui-button--danger{background:var(--color-status-danger);color:var(--text-inverse)}
+.ui-button--sm{min-height:32px;padding:0 var(--space-10);font-size:var(--text-sm)}
+.ui-button:focus-visible{outline:2px solid #2563eb;outline-offset:2px}
+.ui-badge,.ui-chip{display:inline-flex;align-items:center;gap:4px;width:fit-content;min-height:24px;border:1px solid var(--border-subtle);border-radius:var(--radius-4);padding:0 var(--space-8);font-size:var(--text-xs);font-weight:900;text-transform:uppercase;background:var(--surface-panel-muted);color:var(--text-secondary);vertical-align:middle;white-space:nowrap}
+.ui-chip{border-radius:999px;text-transform:none}
+.ui-tone-success{background:#e8f7ef;color:var(--color-status-success);border-color:#b7e2ca}
+.ui-tone-warning{background:#fff3d8;color:var(--color-status-warning);border-color:#f4d38b}
+.ui-tone-danger{background:#fff0ef;color:var(--color-status-danger);border-color:#f0b6b0}
+.ui-tone-info{background:#e9f5fb;color:var(--color-status-info);border-color:#b6dcee}
+.ui-tone-pending{background:#f1ebff;color:var(--color-status-pending);border-color:#d8c6ff}
+.ui-card{background:var(--surface-panel);border:1px solid var(--border-subtle);border-radius:var(--radius-8);box-shadow:var(--shadow-surface);padding:var(--space-16);min-width:0}
+.ui-card__header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:var(--space-12)}
+.ui-card__header h2{font-size:var(--text-lg)}
+.ui-alert{display:flex;gap:var(--space-10);padding:var(--space-12);border:1px solid #f4d38b;border-radius:var(--radius-6);background:#fff8e9;color:var(--color-status-warning)}
+.ui-state{border:1px dashed var(--border-strong);border-radius:var(--radius-8);padding:var(--space-24);background:var(--surface-panel);color:var(--text-secondary)}
+.ui-state strong{display:block;color:var(--text-primary);margin-bottom:4px}
+.ui-state p{font-size:var(--text-sm)}
+.ui-table-wrap{overflow-x:auto}
+.ui-table{width:100%;border-collapse:collapse;font-size:var(--text-sm)}
+.ui-table th,.ui-table td{padding:var(--space-10);border-bottom:1px solid var(--border-subtle);text-align:left;vertical-align:middle}
+.ui-table th{color:var(--text-secondary);font-size:var(--text-xs);text-transform:uppercase;background:var(--surface-panel-muted)}
+.ui-table tbody tr:hover{background:#f6fbfd}
+.ui-tabs{display:inline-flex;padding:var(--space-4);border:1px solid var(--border-subtle);border-radius:var(--radius-6);background:var(--surface-panel-muted)}
+.ui-tabs button{border:0;border-radius:var(--radius-4);padding:var(--space-8) var(--space-10);background:transparent;cursor:pointer;font-size:13.5px;color:var(--text-primary);white-space:nowrap}
+.ui-tabs button.is-active{background:var(--surface-panel);color:var(--color-core-primary);font-weight:900}
+.ui-tabs button:focus-visible{outline:2px solid #2563eb;outline-offset:1px}
+.ui-field{display:grid;gap:var(--space-6);font-size:13px;font-weight:700;color:#334155}
+.ui-input{border:1px solid var(--border-strong);border-radius:var(--radius-6);padding:8px 10px;font:inherit;font-weight:400;resize:vertical}
+.ui-overlay{position:fixed;inset:0;z-index:60;background:rgb(18 26 34 / 42%);display:flex}
+.ui-overlay--center{align-items:center;justify-content:center}
+.ui-modal{background:var(--surface-panel);box-shadow:var(--shadow-overlay);padding:var(--space-16);border-radius:var(--radius-8)}
+.ui-modal header{display:flex;align-items:center;justify-content:space-between}
+.ui-modal header h2{font-size:var(--text-lg)}
+.ui-modal--lg header button{width:44px;height:44px;border:0;background:transparent;border-radius:8px;cursor:pointer;color:#334155;display:inline-flex;align-items:center;justify-content:center}
+.ui-modal--lg header button:hover{background:#f1f5f9}
+.ui-modal--lg header button:focus-visible{outline:2px solid #7cc4e6;outline-offset:2px}
+
+/* ─── Opção A/B: grade de KPIs ─── */
+.kpi-grid{display:grid;gap:12px;margin-bottom:14px}
+.kpi-grid--4{grid-template-columns:repeat(4,minmax(0,1fr))}
+.kpi-grid--5{grid-template-columns:repeat(5,minmax(0,1fr))}
+
+/* ─── Opção B: faixa analítica ─── */
+.analitico{display:grid;grid-template-columns:1fr 1.35fr 1fr;gap:12px;margin-bottom:14px}
+.an-card{background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:14px 16px;min-width:0}
+.an-card__title{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13px;font-weight:800;color:#0f172a;margin-bottom:10px}
+.an-card__title small{font-size:11px;font-weight:600;color:#94a3b8}
+.donut-wrap{display:flex;align-items:center;gap:14px}
+.lg-list{display:flex;flex-direction:column;gap:6px;font-size:12px;color:#475569}
+.lg-list div{display:flex;align-items:center;gap:7px}
+.lg-list b{color:#0f172a;margin-left:auto;font-variant-numeric:tabular-nums}
+.lg-sw{width:9px;height:9px;border-radius:3px;flex-shrink:0}
+.bars-svg g[role="button"]{cursor:pointer}
+.bars-svg g[role="button"]:hover rect.bar-bg{fill:#e2e8f0}
+.bars-svg g[role="button"]:focus{outline:none}
+.bars-svg g[role="button"]:focus-visible rect.bar-bg{stroke:#2563eb;stroke-width:1.5}
+.fase-bar{display:flex;height:12px;border-radius:99px;overflow:hidden;background:#f1f5f9;margin:4px 0 12px}
+.minimapa{display:flex;flex-direction:column;gap:6px;background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:12px 14px}
+.minimapa__titulo{display:flex;justify-content:space-between;align-items:center;font-size:12px;font-weight:800;color:#0f172a}
+.minimapa__linha{display:flex;align-items:center;gap:8px}
+.minimapa__area{width:84px;flex-shrink:0;font-size:11px;font-weight:700;color:#64748b;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.minimapa__quadros{display:flex;flex-wrap:wrap;gap:3px}
+.mini{width:13px;height:13px;border-radius:3px;border:1px solid}
+.mini--livre{background:#F0FDF4;border-color:#86efac}
+.mini--ocupada{background:#fde68a;border-color:#f59e0b;cursor:pointer}
+.mini--ocupada:hover{background:#f59e0b;transform:scale(1.25)}
+.mini--bloqueada{background:#fecaca;border-color:#f87171}
+.b-detalhe{display:grid;grid-template-columns:1.25fr 1fr;gap:14px}
+.b-props{display:flex;flex-direction:column;gap:6px;background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:14px 16px}
+
+/* ─── Opção C: mesa de pátio (lista + vagas lado a lado) ─── */
+.blocos-c{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-bottom:14px}
+.bloco-c{display:flex;align-items:center;gap:12px;background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:12px 14px;cursor:pointer;text-align:left}
+.bloco-c:hover{border-color:#93c5fd}
+.bloco-c[aria-pressed="true"]{border-color:#2563eb;box-shadow:0 0 0 3px #dbeafe}
+.bloco-c:focus-visible{outline:2px solid #2563eb;outline-offset:2px}
+.bloco-c b{font-size:22px;font-weight:800;font-variant-numeric:tabular-nums;line-height:1}
+.bloco-c span{font-size:12px;font-weight:600;color:#334155;line-height:1.3}
+.mesa{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.12fr);gap:14px;align-items:start}
+.board{position:sticky;top:12px;background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:14px 16px;min-width:0}
+.board__head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;margin-bottom:10px}
+.board__title{font-size:14.5px;font-weight:800;color:#0f172a}
+.board__sub{font-size:11.5px;color:#94a3b8;margin-top:2px}
+.board__tabs{margin-bottom:10px}
+.c-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(80px,1fr));gap:6px}
+.vaga-c{display:flex;flex-direction:column;align-items:flex-start;gap:2px;border:1px solid;border-radius:9px;padding:6px 8px;min-height:46px;cursor:pointer;text-align:left;font-size:11px}
+.vaga-c b{font-size:12px;color:#0f172a}
+.vaga-c span{font-family:var(--font-mono);font-size:11px;font-weight:700;white-space:nowrap}
+.vaga-c--livre{background:#F0FDF4;border-color:#BBF7D0;color:#15803d}
+.vaga-c--ocupada{background:#FFFBEB;border-color:#FDE68A;color:#2563eb}
+.vaga-c--ocupada:hover{border-color:#f59e0b}
+.vaga-c--bloqueada{background:#FEF2F2;border-color:#FECACA;color:#b91c1c}
+.vaga-c:focus-visible{outline:2px solid #2563eb;outline-offset:1px}
+.pat-ab-row[aria-current="true"] td:first-child{box-shadow:inset 3px 0 0 #2563eb}
+.board__hint{font-size:11.5px;color:#64748b;margin-top:10px}
+
+/* ─── seletor e quadro de notas (molde patios-3opcoes) ─── */
+.seletor-opcoes{position:fixed;right:20px;bottom:20px;z-index:80;display:flex;gap:6px;background:#0f172a;border:1px solid #334155;border-radius:12px;padding:6px;box-shadow:0 12px 30px rgba(0,0,0,.45)}
+.seletor-opcoes button{border:0;border-radius:8px;padding:9px 13px;font-size:12.5px;font-weight:800;cursor:pointer;background:transparent;color:#cbd5e1}
+.seletor-opcoes button[aria-pressed="true"]{background:#2563eb;color:#fff}
+.seletor-opcoes button:focus-visible{outline:2px solid #60a5fa;outline-offset:2px}
+.review-layer{max-width:1440px;margin:32px auto 0;background:#0f172a;border:1px solid #334155;border-radius:14px;padding:24px 30px;color:#e2e8f0}
+.review-layer__top{display:flex;align-items:flex-start;justify-content:space-between;gap:16px}
+.review-layer__badge{display:inline-flex;padding:4px 10px;border-radius:99px;background:#1e293b;color:#38bdf8;font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;margin-bottom:10px;border:1px solid #38bdf840}
+.review-layer h2{font-size:19px;font-weight:800;color:#fff;margin-bottom:6px}
+.review-layer p.desc{font-size:13px;color:#94a3b8;line-height:1.55;margin-bottom:18px}
+.review-layer button.rv-btn{background:#1e293b;color:#e2e8f0;border:1px solid #334155;border-radius:8px;padding:7px 12px;font-size:12px;font-weight:700;cursor:pointer}
+.review-layer button.rv-btn[aria-pressed="true"]{background:#2563eb;border-color:#2563eb;color:#fff}
+.review-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-bottom:16px}
+.review-grid--2{grid-template-columns:1.2fr 1fr}
+.review-box{background:#1e293b;border:1px solid rgba(255,255,255,.08);border-radius:10px;padding:16px 18px}
+.review-box h3{font-size:13px;font-weight:800;color:#f8fafc;margin-bottom:10px}
+.review-list{list-style:none;font-size:12.5px;line-height:1.55;color:#cbd5e1}
+.review-list li{margin-bottom:8px;padding-left:14px;position:relative}
+.review-list li::before{content:"•";position:absolute;left:0;color:#38bdf8;font-weight:bold}
+.review-list strong{color:#f1f5f9}
+.review-list code{font-family:var(--font-mono);font-size:11.5px;color:#7dd3fc}
+.estados-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12.5px;color:#cbd5e1;margin-bottom:16px}
+.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:90;background:#0f172a;color:#f8fafc;border:1px solid #334155;border-radius:10px;padding:10px 16px;font-size:13px;font-weight:600;box-shadow:0 12px 30px rgba(0,0,0,.4);max-width:640px}
+/* ─── MOLDURA DA MAQUETE (fora do produto): faixa do navegador + shell do tamanho da janela + quadro abaixo ─── */
+html,body{background:#090e17}
+body{padding:0 0 110px;font-family:var(--font-sans);color:#0f172a}
+.moldura{max-width:1440px;margin:0 auto;overflow:clip;box-shadow:0 25px 60px -15px rgba(0,0,0,.6)}
+.browser-banner{height:37px;background:#0f172a;padding:0 20px;display:flex;align-items:center;justify-content:space-between;font-size:12px;color:#94a3b8;border-bottom:1px solid rgba(255,255,255,.08)}
+.browser-banner__dots{display:flex;gap:6px}.browser-banner__dot{width:10px;height:10px;border-radius:50%}
+.browser-banner__pill{background:rgba(255,255,255,.06);padding:4px 14px;border-radius:99px;color:#cbd5e1;font-size:11.5px}
+.browser-banner__tag{font-size:11px;font-weight:700;color:#60a5fa;background:rgba(37,99,235,.18);padding:3px 9px;border-radius:6px}
+.ps-palco{height:calc(100vh - 37px);min-height:760px}
+.ps-conteudo__rolagem{height:100%;overflow-y:auto;padding:22px 26px 28px;scrollbar-width:thin}
+body.captura .seletor-opcoes,body.captura .toast{display:none!important}
+.review-layer{margin-top:28px}
+.review-layer code{font-family:var(--font-mono);font-size:11.5px;color:#7dd3fc;overflow-wrap:anywhere}
+.review-box--pergunta{border-color:#2563eb;background:#172554}
+.estados-bar .rv-btn[aria-pressed="true"]{background:#2563eb;border-color:#2563eb;color:#fff}
+.rv-tabela{width:100%;border-collapse:collapse;font-size:12px;color:#cbd5e1}
+.rv-tabela th,.rv-tabela td{padding:7px 8px;border-bottom:1px solid #334155;text-align:left;vertical-align:top;overflow-wrap:anywhere}
+.rv-tabela th{color:#f1f5f9;font-size:11.5px}
+/* StatePanel (StatePanel.tsx) */
+.sp{background:#fff;border:1px solid #E2E8F0;border-radius:13px;padding:50px 32px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:10px}
+.sp__c{width:60px;height:60px;border-radius:50%;display:flex;align-items:center;justify-content:center}
+.sp__t{font-size:16px;font-weight:800;color:#334155}
+.sp__d{font-size:13px;color:#94A3B8;max-width:340px;line-height:1.5}
+.sp .pat-btn{margin-top:4px}
+/* faixa de dados desatualizados (StaleDataBanner.tsx = .pat-banner--warning) */
+.pat-banner .pat-link{margin-left:auto}
+/* esqueleto */
+.sk{background:linear-gradient(90deg,#E2E8F0 0%,#F1F5F9 50%,#E2E8F0 100%);background-size:200% 100%;border-radius:6px;animation:sk 1.4s ease-in-out infinite;display:block}
+@keyframes sk{0%{background-position:200% 0}100%{background-position:-200% 0}}
+@media (prefers-reduced-motion:reduce){.sk{animation:none}}
+
+/* ─── Ficha do processo: classes reais (app.css, via patios-3opcoes) + o que a tela soma ─── */
+.back-link{display:inline-flex;align-items:center;gap:6px;color:#2563EB;font-size:13px;font-weight:700;background:none;border:0;cursor:pointer;width:fit-content;padding:0;margin-bottom:10px}
+.back-link:hover{text-decoration:underline}
+.back-link:focus-visible{outline:2px solid #2563eb;outline-offset:2px}
+.pat-page-header{margin-bottom:16px}
+.pat-btn--sm{padding:6px 10px;font-size:12px}
+.dossie-tit{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.placa-g{font-family:var(--font-mono);letter-spacing:.03em}
+.fin-chip{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;font-weight:700;color:#475569;background:#f1f5f9;border:1px solid #e2e8f0;border-radius:99px;padding:3px 10px}
+.pilha{display:flex;flex-direction:column;gap:14px;min-width:0}
+.duas{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:14px;align-items:start}
+.fcard{border-radius:12px;border-color:#e2e8f0;box-shadow:none;padding:16px 18px}
+.fcard .ui-card__header{margin-bottom:12px}
+.fcard .ui-card__header h2{display:flex;align-items:center;gap:8px;font-size:14px;font-weight:800;color:#0f172a;margin-right:auto}
+.fcard .ui-card__header h2 svg{color:#64748b}
+.fcard--alerta{border-color:#FED7AA;background:linear-gradient(180deg,#FFF7ED 0,#fff 56px)}
+.cont{font-size:11.5px;font-weight:700;color:#64748b}
+.info-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:12px 16px}
+.info{display:flex;flex-direction:column;gap:2px;min-width:0}
+.info span{font-size:10.5px;color:#64748B;font-weight:800;text-transform:uppercase;letter-spacing:.04em}
+.info b{font-size:13.5px;color:#0F172A;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.info small{font-size:11px;color:#94a3b8}
+.mono{font-family:var(--font-mono);font-size:12.5px!important}
+.nao-inf{color:#94a3b8!important;font-style:italic}
+.rpill{display:inline-flex;align-items:center;font-size:10.5px;font-weight:800;padding:2px 8px;border-radius:99px;white-space:nowrap;line-height:1.35}
+.rtab{font-size:12.5px}
+.rtab th{font-size:10.5px;letter-spacing:.05em;font-weight:800;color:#64748b;background:#f8fafc}
+.rtab td{color:#0f172a;padding:9px 10px}
+.rodape-r{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:10px;font-size:12px;color:#64748b}
+.rodape-r .pat-link{margin-left:auto}
+.neutro{display:flex;align-items:flex-start;gap:8px;font-size:13px;color:#475569;line-height:1.5}
+.neutro svg{flex-shrink:0;margin-top:2px;color:#64748b}
+.selo{display:flex;align-items:flex-start;gap:10px;padding:12px 14px;border-radius:12px;border:1px solid #BBF7D0;background:#F0FDF4;color:#166534}
+.selo svg{flex-shrink:0;margin-top:1px}
+.selo b{display:block;font-size:13px}
+.selo small{display:block;font-family:var(--font-mono);font-size:11.5px;color:#526273;margin-top:2px}
+.timeline{list-style:none;position:relative;margin:0;padding:0}
+.timeline li{position:relative;padding-left:26px;padding-bottom:14px;border-left:2px solid #E2E8F0;margin-left:6px}
+.timeline li:last-child{padding-bottom:0}
+.timeline .dot{position:absolute;left:-7px;top:2px;width:12px;height:12px;border-radius:50%;background:#2563EB;border:2px solid #fff}
+.timeline .seq{display:inline-flex;min-width:22px;height:20px;align-items:center;justify-content:center;border-radius:6px;background:#EFF6FF;color:#1D4ED8;font-size:11px;font-weight:800;margin-right:8px}
+.timeline .data{font-size:12px;color:#526273;font-family:var(--font-mono)}
+.timeline .payload{font-size:13px;color:#334155;margin-top:3px}
+.galeria{display:flex;flex-wrap:wrap;gap:10px}
+.foto{width:112px;border:0;background:none;padding:0;cursor:zoom-in;text-align:left}
+.foto--falta{cursor:default}
+.foto__img{width:112px;height:80px;border-radius:8px;display:flex;align-items:center;justify-content:center}
+.foto__img--ok{background:linear-gradient(135deg,#cbd5e1,#94a3b8);color:#f8fafc;border:1px solid #E2E8F0}
+.foto__img--falta{background:#fff;border:1.5px dashed #FCA5A5;color:#F87171}
+.foto__cap{display:block;font-size:12px;font-weight:700;color:#0f172a;margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.foto__set{display:block;font-size:11px;color:#64748b}
+.foto__set.falta{color:#B91C1C;font-weight:700}
+.foto:focus-visible .foto__img{outline:2px solid #2563eb;outline-offset:2px}
+.doc-lista{list-style:none;display:flex;flex-direction:column}
+.doc-lista li{display:flex;align-items:center;gap:8px;min-height:40px;border-top:1px solid #f1f5f9;font-size:13px;color:#0f172a}
+.doc-lista li:first-child{border-top:0}
+.doc-lista svg{color:#64748b}
+.doc-lista small{margin-left:auto;color:#94a3b8;font-size:12px}
+.req{list-style:none;display:flex;flex-direction:column;gap:8px}
+.req li{display:flex;align-items:center;gap:8px;font-size:13px;color:#334155}
+.req li.ok svg{color:#059669}
+.req li.pend svg{color:#CBD5E1}
+.mais-secoes{font-size:12px;color:#94a3b8;margin-top:2px}
+.sk-cab{margin:6px 0 18px}
+.sk-cab .sk{display:block}
+.pilha-sk{display:flex;flex-direction:column;gap:14px}
+.ui-card.fcard[aria-busy] {margin-bottom:14px}
+.sp-espaco{height:14px}
+/* B */
+.kpi-grid{margin-bottom:14px}
+.pat-kpi__hint{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.abas-b{margin-bottom:14px;max-width:100%;overflow-x:auto}
+.abas-b button{min-height:36px}
+/* C */
+.blocos-c{grid-template-columns:repeat(4,minmax(0,1fr))}
+.bloco-c__t{display:flex;flex-direction:column;gap:2px;min-width:0}
+.mesa-c{display:grid;grid-template-columns:minmax(0,1fr) 290px;gap:14px;align-items:start}
+.lado-c{display:flex;flex-direction:column;gap:12px}
+.sec-lista{background:#fff;border:1px solid #e2e8f0;border-radius:14px;overflow:hidden}
+.sec-row{display:flex;align-items:center;gap:12px;height:44px;padding:0 12px 0 16px;border-top:1px solid #f1f5f9;cursor:pointer;outline:none;font-size:13px}
+.sec-lista>.sec-row:first-child{border-top:0}
+.sec-row:hover{background:#f8fafc}
+.sec-row:focus-visible{outline:2px solid #2563eb;outline-offset:-2px}
+.sec-row[aria-expanded="true"]{background:#eff6ff;border-bottom:1px solid #bfdbfe}
+.sec-row[aria-expanded="true"] .pat-chevron-icon{transform:rotate(180deg);color:#2563eb}
+.sec-row__ic{display:flex;color:#64748b}
+.sec-row b{flex-shrink:0;width:220px;color:#0f172a;font-weight:700}
+.sec-row__r{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#64748b}
+.sec-det{padding:16px 18px;background:#f8fafc;border-bottom:2px solid #e2e8f0}
+
+
+/* ─── Cartão Pessoas do processo (B-LEG-M08-03b, fatia 03b-b) · só o que a tela soma ─── */
+.fcard__h-r{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.ident-c{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:10px 16px}
+.cartao-existe{font-size:11px;font-weight:600;color:#94a3b8}
+/* faixa de prontidão (resumo derivado do que o servidor devolve) */
+.faixa-p{display:flex;align-items:center;gap:8px 14px;flex-wrap:wrap;padding:9px 12px;border:1px solid #e2e8f0;border-radius:10px;background:#f8fafc;font-size:12.5px;color:#334155;margin-bottom:10px}
+.faixa-p b{display:inline-flex;align-items:center;gap:5px;color:#0f172a}
+.faixa-p .ok{color:#047857;font-weight:600}
+.faixa-p .pend{color:#b45309;font-weight:600}
+.faixa-p .sep{width:1px;height:16px;background:#e2e8f0}
+.faixa-p .pat-link{margin-left:auto}
+.fora{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 12px;font-size:12.5px;color:#475569}
+.tom-aviso{background:#FFFBEB;color:#B45309;border:1px solid #FDE68A}
+.tom-ok{background:#ECFDF5;color:#047857;border:1px solid #A7F3D0}
+.tom-info{background:#EFF6FF;color:#1D4ED8;border:1px solid #BFDBFE}
+.tom-neutro{background:#F1F5F9;color:#475569;border:1px solid #E2E8F0}
+.tom-erro{background:#FEF2F2;color:#B91C1C;border:1px solid #FECACA}
+/* A: um bloco clicável por papel */
+.papeis{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;margin-bottom:12px}
+.papel{display:flex;flex-direction:column;align-items:flex-start;gap:4px;min-width:0;background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:11px 12px;text-align:left;cursor:pointer;font:inherit;color:#0f172a}
+.papel:hover{border-color:#93c5fd}
+.papel[aria-expanded="true"]{border-color:#2563eb;box-shadow:0 0 0 3px #dbeafe;background:#f8fbff}
+.papel:focus-visible{outline:2px solid #2563eb;outline-offset:2px}
+.papel__r{display:flex;align-items:center;justify-content:space-between;width:100%;font-size:10.5px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:#64748b}
+.papel__r svg{color:#94a3b8;transition:transform .2s}
+.papel[aria-expanded="true"] .papel__r svg{transform:rotate(180deg);color:#2563eb}
+.papel__n{font-size:14px;font-weight:800;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.papel__d{font-size:12px;color:#64748b;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+.papel__s{display:flex;gap:4px;flex-wrap:wrap;margin-top:2px}
+.papel--vazio{border-style:dashed;background:#fcfcfd;cursor:default;color:#64748b}
+.papel--vazio .papel__n{color:#94a3b8;font-weight:700;font-size:13px}
+.papel--vazio:hover{border-color:#cbd5e1}
+/* detalhe do papel (um aberto por vez, logo abaixo) */
+.det-p{border:1px solid #bfdbfe;background:#f8fbff;border-radius:12px;padding:14px 16px;margin-bottom:12px}
+.det-p__g{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px}
+.det-p__col{background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:12px 14px;min-width:0}
+.secao-t{font-size:10.5px;font-weight:800;letter-spacing:.07em;text-transform:uppercase;color:#64748b;margin-bottom:8px}
+.campo-l{display:grid;grid-template-columns:118px minmax(0,1fr);gap:8px;font-size:12.5px;line-height:1.45;padding:3px 0}
+.campo-l>span{color:#64748b;font-weight:700;font-size:11.5px}
+.campo-l>b{font-weight:500;color:#0f172a;min-width:0;overflow-wrap:anywhere}
+.campo-l .mute,.mute{color:#94a3b8;font-weight:500}
+.nota-p{display:flex;align-items:flex-start;gap:6px;font-size:11.5px;color:#64748b;line-height:1.45;margin-top:6px}
+.nota-p svg{flex-shrink:0;margin-top:1px}
+.alerta-p{display:flex;align-items:flex-start;gap:8px;border-radius:9px;padding:8px 10px;font-size:12px;line-height:1.45;margin-top:8px}
+.alerta-p svg{flex-shrink:0;margin-top:1px}
+.alerta-p b{display:block;font-size:12.5px}
+.det-p__acoes{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:12px}
+.det-p__acoes .mute{font-size:11.5px}
+.pat-btn--perigo{color:#b91c1c;border-color:#fecaca}
+.pat-btn--perigo:hover{border-color:#b91c1c;color:#b91c1c}
+.rodape-p{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;align-items:start}
+.rodape-p details summary{cursor:pointer;font-size:12.5px;font-weight:700;color:#0f172a;min-height:30px;display:flex;align-items:center;gap:6px}
+.rodape-p details summary:focus-visible{outline:2px solid #2563eb;outline-offset:2px;border-radius:4px}
+.enc{font-size:12.5px;color:#334155;padding:6px 0;border-top:1px solid #f1f5f9}
+.priv{display:flex;align-items:center;gap:6px;font-size:11.5px;color:#64748b;margin-top:12px;padding-top:10px;border-top:1px solid #f1f5f9}
+.pill-s{display:inline-flex;align-items:center;gap:4px;font-size:10.5px;font-weight:700;padding:2px 8px;border-radius:99px;white-space:nowrap;line-height:1.35}
+/* B: indicadores do cartão + tabela de papéis + gráfico que filtra */
+.kpi-p{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-bottom:12px}
+.kpi-p .pat-kpi{padding:11px 13px}
+.kpi-p .pat-kpi__value{font-size:22px}
+.kpi-p .pat-kpi__head{margin-bottom:6px}
+.kpi-p .pat-kpi__tile{width:26px;height:26px}
+.b-mesa{display:grid;grid-template-columns:minmax(0,1fr) 330px;gap:14px;align-items:start}
+.b-tab{border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;background:#fff}
+.b-tab .pat-ab-table thead th:last-child{width:34px}
+.b-graf{border:1px solid #e2e8f0;border-radius:12px;background:#fff;padding:12px 14px}
+.b-graf__t{display:flex;align-items:baseline;justify-content:space-between;gap:8px;font-size:12.5px;font-weight:800;color:#0f172a;margin-bottom:8px}
+.b-graf__t small{font-size:11px;font-weight:600;color:#94a3b8}
+.barra-l{display:grid;grid-template-columns:96px minmax(0,1fr) 54px;align-items:center;gap:8px;width:100%;min-height:30px;border:0;background:none;padding:2px 4px;border-radius:7px;cursor:pointer;font:inherit;text-align:left}
+.barra-l:hover{background:#f8fafc}
+.barra-l[aria-pressed="true"]{background:#eff6ff}
+.barra-l:focus-visible{outline:2px solid #2563eb;outline-offset:1px}
+.barra-l__r{font-size:11.5px;font-weight:700;color:#334155;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.barra-l__t{position:relative;height:10px;background:#f1f5f9;border-radius:99px}
+.barra-l__t i{position:absolute;left:0;top:0;bottom:0;border-radius:99px}
+.barra-l__t em{position:absolute;top:-4px;bottom:-4px;width:0;border-left:2px dashed #64748b}
+.barra-l__v{font-size:11.5px;font-weight:800;color:#0f172a;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.legenda-p{display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:11px;color:#64748b;margin-top:8px}
+.legenda-p i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:4px;vertical-align:-1px}
+.legenda-p em{display:inline-block;width:0;height:11px;border-left:2px dashed #64748b;margin-right:5px;vertical-align:-1px}
+.indisp{display:flex;align-items:flex-start;gap:8px;border:1px dashed #cbd5e1;border-radius:10px;padding:10px 12px;font-size:12px;color:#64748b;background:#fcfcfd;line-height:1.45}
+.indisp b{color:#475569}
+.indisp svg{flex-shrink:0;margin-top:1px}
+.spark-off{height:34px;margin-top:6px;border-radius:6px;background:repeating-linear-gradient(90deg,#f1f5f9 0 10px,#fff 10px 14px)}
+/* C: linhas por papel + painel do lado */
+.c-mesa{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:14px;align-items:start}
+.c-lista{background:#fff;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden}
+.c-row{display:grid;grid-template-columns:22px 150px minmax(0,1fr) 160px auto 20px;align-items:center;gap:10px;height:44px;padding:0 12px 0 14px;border-top:1px solid #f1f5f9;cursor:pointer;outline:none;font-size:12.5px}
+.c-lista>.c-row:first-child{border-top:0}
+.c-row:hover{background:#f8fafc}
+.c-row:focus-visible{outline:2px solid #2563eb;outline-offset:-2px}
+.c-row[aria-expanded="true"]{background:#eff6ff;border-bottom:1px solid #bfdbfe}
+.c-row[aria-expanded="true"] .pat-chevron-icon{transform:rotate(180deg);color:#2563eb}
+.c-row>svg,.c-row__ic{color:#64748b;display:flex}
+.c-row__r{font-weight:800;color:#0f172a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.c-row__n{color:#334155;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.c-row__d{color:#64748b;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+.c-row__s{display:flex;gap:4px;justify-content:flex-end;min-width:0;overflow:hidden}
+.c-row--vazio{cursor:default;color:#94a3b8}
+.c-row--vazio:hover{background:#fff}
+.c-row--vazio .c-row__r{color:#64748b}
+.c-row--sec{background:#fafafa}
+.c-det{padding:14px 16px;background:#f8fafc;border-bottom:2px solid #e2e8f0}
+.c-lado{display:flex;flex-direction:column;gap:12px}
+.c-lado .fcard{padding:14px 15px}
+.c-lado .fcard .ui-card__header{margin-bottom:10px}
+.req-p{list-style:none;display:flex;flex-direction:column;gap:7px;margin:0;padding:0}
+.req-p li{display:flex;align-items:flex-start;gap:7px;font-size:12.5px;color:#334155;line-height:1.4}
+.req-p li svg{flex-shrink:0;margin-top:1px}
+.req-p li.ok svg{color:#059669}
+.req-p li.av svg{color:#d97706}
+.req-p li.pend svg{color:#cbd5e1}
+.gap2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.gap-b{display:flex;flex-direction:column;gap:2px;border:1px solid #e2e8f0;border-radius:10px;padding:9px 10px;background:#fff;text-align:left;cursor:pointer;font:inherit}
+.gap-b:hover{border-color:#93c5fd}
+.gap-b:focus-visible{outline:2px solid #2563eb;outline-offset:2px}
+.gap-b b{font-size:20px;font-weight:800;font-variant-numeric:tabular-nums;line-height:1.1}
+.gap-b span{font-size:11.5px;font-weight:600;color:#334155;line-height:1.3}
+.gap-b small{font-size:10.5px;color:#94a3b8}
+.seg{display:inline-flex;padding:3px;border:1px solid #e2e8f0;border-radius:8px;background:#f8fafc}
+.seg button{border:0;background:none;border-radius:6px;padding:5px 10px;font:inherit;font-size:12px;font-weight:700;color:#475569;cursor:pointer;min-height:28px}
+.seg button[aria-pressed="true"]{background:#fff;color:#1d4ed8;box-shadow:0 1px 2px rgba(15,23,42,.08)}
+.seg button:focus-visible{outline:2px solid #2563eb;outline-offset:1px}
+.seg button:disabled{color:#cbd5e1;cursor:not-allowed}
+/* Quem retira (LiberacaoPanel / DossieLiberacao, cartão que já existe, ajustado) */
+.ret-g{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:16px}
+.ret-op{display:flex;flex-direction:column;gap:6px}
+.ret-op label{display:grid;grid-template-columns:18px minmax(0,1fr) auto;align-items:center;gap:8px;min-height:40px;border:1px solid #e2e8f0;border-radius:9px;padding:6px 10px;font-size:12.5px;cursor:pointer;background:#fff}
+.ret-op label:hover{border-color:#93c5fd}
+.ret-op label.is-on{border-color:#2563eb;background:#f8fbff}
+.ret-op label.is-off{cursor:not-allowed;color:#94a3b8;background:#fafafa}
+.ret-op input{accent-color:#2563eb;margin:0}
+.ret-op label:focus-within{outline:2px solid #2563eb;outline-offset:1px}
+.ret-op b{font-weight:700;color:#0f172a}
+.rot{display:block;font-size:11.5px;font-weight:800;color:#334155;margin-bottom:6px}
+.ajuda{display:block;font-size:11.5px;color:#64748b;margin-top:5px;line-height:1.4}
+/* Pop-up "Registrar pessoa": modal centralizado em paisagem (D-DONO-1112-POPUP-PAISAGEM) */
+.gaveta-fundo{position:fixed;inset:0;z-index:70;background:rgb(18 26 34 / 48%);display:flex;align-items:center;justify-content:center;padding:2vh 2vw}
+.gaveta{width:min(1080px,90vw);max-height:90vh;background:#fff;border-radius:12px;box-shadow:0 24px 60px rgba(15,23,42,.32);display:flex;flex-direction:column;overflow:hidden}
+.gaveta__h{flex:none;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:14px 20px;border-bottom:1px solid #e2e8f0}
+.gaveta__h h2{font-size:16px;font-weight:800;color:#0f172a}
+.gaveta__h p{font-size:12px;color:#64748b;margin-top:2px}
+.gaveta__x{width:44px;height:44px;border:0;background:none;border-radius:8px;cursor:pointer;color:#334155;display:inline-flex;align-items:center;justify-content:center}
+.gaveta__x:hover{background:#f1f5f9}
+.gaveta__x:focus-visible{outline:2px solid #2563eb;outline-offset:2px}
+.gaveta__b{flex:1 1 auto;min-height:0;overflow-y:auto;padding:14px 20px 16px;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.45fr) minmax(0,.85fr);gap:14px 22px;align-content:start}
+.gaveta__papel{grid-column:1/-1}
+.gaveta__papel .seg{flex-wrap:wrap}
+.gaveta__col{display:flex;flex-direction:column;gap:12px;min-width:0}
+.gaveta__col + .gaveta__col{border-left:1px solid #eef2f7;padding-left:22px}
+.gaveta__tit{font-size:11px;font-weight:800;color:#64748b;letter-spacing:.06em;text-transform:uppercase}
+.gaveta__col .alerta-p{margin-top:0}
+.gaveta__f{flex:none;display:flex;justify-content:flex-end;gap:8px;padding:12px 20px;border-top:1px solid #e2e8f0;background:#f8fafc}
+@media (max-width:900px){.gaveta__b{grid-template-columns:1fr}.gaveta__col + .gaveta__col{border-left:0;padding-left:0}}
+.campo-f{display:flex;flex-direction:column;gap:5px}
+.campo-f .ui-input{font-size:13px;min-height:38px}
+.campo-f .ui-input:focus-visible{outline:2px solid #2563eb;outline-offset:1px}
+.campo-f--erro .ui-input{border-color:#dc2626}
+.campo-f__erro{font-size:11.5px;color:#b91c1c;font-weight:700}
+.duas-f{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.achado{display:flex;align-items:center;justify-content:space-between;gap:8px;border:1px solid #e2e8f0;border-radius:9px;padding:8px 10px;font-size:12.5px}
+.ou{display:flex;align-items:center;gap:8px;font-size:11px;font-weight:800;color:#94a3b8;letter-spacing:.06em}
+.ou::before,.ou::after{content:"";flex:1;height:1px;background:#e2e8f0}
+/* Lista de processos: blocos de pessoas */
+.lista-kpi{display:grid;grid-template-columns:repeat(3,minmax(0,250px));gap:12px;margin-bottom:12px}
+.seu-jeito{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12.5px;color:#475569;margin:0 0 10px}
+.seu-jeito svg{color:#059669}
+.tab-l{background:#fff;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden}
+.tab-l__top{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 16px;border-bottom:1px solid #e2e8f0}
+.tab-l__top b{font-size:14px;color:#0f172a}
+.tab-l__top small{font-size:12px;color:#64748b}
+.pat-ab-row a.placa-l{font-family:var(--font-mono);font-weight:800;color:#0f172a;text-decoration:none}
+.pat-ab-row a.placa-l:hover{color:#2563eb;text-decoration:underline}
+.pager-l{display:flex;align-items:center;justify-content:space-between;padding:10px 16px;border-top:1px solid #e2e8f0;font-size:12px;color:#64748b}
+.prop{display:flex;height:16px;border-radius:99px;overflow:hidden;background:#f1f5f9;margin:6px 0 8px}
+.prop button,.prop span{border:0;padding:0;height:100%;display:block}
+.prop button{cursor:pointer}
+.prop button:hover{filter:brightness(.92)}
+.prop button:focus-visible{outline:2px solid #0f172a;outline-offset:-2px}
+.prop button[aria-pressed="true"]{box-shadow:inset 0 0 0 2px #0f172a}
+.l-an{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:12px;margin-bottom:12px}
+.l-mesa{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:14px;align-items:start}
+.filtro-l{display:flex;align-items:center;gap:8px;margin:0 0 10px}
+/* ajustes depois da 1ª captura */
+.kpi-p .pat-kpi{display:grid;grid-template-columns:26px auto minmax(0,1fr);grid-template-rows:auto auto;column-gap:10px;row-gap:1px;align-items:center;padding:10px 12px}
+.kpi-p .pat-kpi .pat-kpi__tile{grid-row:1 / span 2}
+.kpi-p .pat-kpi .pat-kpi__value{grid-row:1 / span 2;font-size:22px}
+.kpi-p .pat-kpi .pat-kpi__label{margin-top:0;font-size:12px}
+.kpi-p .pat-kpi .pat-kpi__hint{margin-top:0;grid-column:3}
+.b-graf__t--col{flex-direction:column;align-items:flex-start;gap:1px}
+.c-row{grid-template-columns:22px 140px minmax(0,1fr) 180px 180px 20px}
+.l-an{align-items:start}
+.gap3{display:flex;flex-direction:column;gap:8px}
+.gap-b--l{flex-direction:row;align-items:center;gap:10px}
+.gap-b--l b{margin-left:auto;font-size:20px}
+.gap-b__t{display:flex;flex-direction:column;gap:1px;min-width:0}
+.gap-b[aria-pressed="true"]{border-color:#2563eb;box-shadow:0 0 0 3px #dbeafe}
+.l-mesa{grid-template-columns:minmax(0,1fr) 280px}
+.b-tab .pat-link{display:inline-flex;align-items:center;gap:4px;min-height:32px}
+
+</style>
+</head>
+<body>
+<div class="moldura">
+  <div class="browser-banner">
+    <div class="browser-banner__dots"><span class="browser-banner__dot" style="background:#ef4444"></span><span class="browser-banner__dot" style="background:#f59e0b"></span><span class="browser-banner__dot" style="background:#10b981"></span></div>
+    <div class="browser-banner__pill">Pátio Sul &nbsp;·&nbsp; Organização: <strong>Organização Exemplo</strong></div>
+    <div class="browser-banner__tag" id="banner-tag">Ficha do processo · Opção A</div>
+  </div>
+  <div class="ps-palco">
+    <div class="ps-shell">
+    <aside class="ps-sb" id="ps-sb" data-estado="aberta">
+      <button type="button" class="ps-sb__borda" aria-controls="ps-sb" aria-expanded="true" aria-label="Recolher menu" title="Recolher menu"><span class="ps-sb__chev-e"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m15 18-6-6 6-6"></path></svg></span><span class="ps-sb__chev-d"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m9 18 6-6-6-6"></path></svg></span></button>
+      <div class="ps-sb__topo">
+        <span class="ps-sb__marca"><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAYAAABS3GwHAAAAGXRFWHRTb2Z0d2FyZQBBZG9iZSBJbWFnZVJlYWR5ccllPAAAA4RpVFh0WE1MOmNvbS5hZG9iZS54bXAAAAAAADw/eHBhY2tldCBiZWdpbj0i77u/IiBpZD0iVzVNME1wQ2VoaUh6cmVTek5UY3prYzlkIj8+IDx4OnhtcG1ldGEgeG1sbnM6eD0iYWRvYmU6bnM6bWV0YS8iIHg6eG1wdGs9IkFkb2JlIFhNUCBDb3JlIDUuNS1jMDIxIDc5LjE1NTc3MiwgMjAxNC8wMS8xMy0xOTo0NDowMCAgICAgICAgIj4gPHJkZjpSREYgeG1sbnM6cmRmPSJodHRwOi8vd3d3LnczLm9yZy8xOTk5LzAyLzIyLXJkZi1zeW50YXgtbnMjIj4gPHJkZjpEZXNjcmlwdGlvbiByZGY6YWJvdXQ9IiIgeG1sbnM6eG1wTU09Imh0dHA6Ly9ucy5hZG9iZS5jb20veGFwLzEuMC9tbS8iIHhtbG5zOnN0UmVmPSJodHRwOi8vbnMuYWRvYmUuY29tL3hhcC8xLjAvc1R5cGUvUmVzb3VyY2VSZWYjIiB4bWxuczp4bXA9Imh0dHA6Ly9ucy5hZG9iZS5jb20veGFwLzEuMC8iIHhtcE1NOk9yaWdpbmFsRG9jdW1lbnRJRD0ieG1wLmRpZDphNTlkNjRjMS0zNjAwLWEwNGQtYmVkMS0yOTE0Njg3ODk5YWMiIHhtcE1NOkRvY3VtZW50SUQ9InhtcC5kaWQ6RDlBODgxQkUxMThBMTFFQ0JCNjRCRjgwQkUwQjYyM0YiIHhtcE1NOkluc3RhbmNlSUQ9InhtcC5paWQ6RDlBODgxQkQxMThBMTFFQ0JCNjRCRjgwQkUwQjYyM0YiIHhtcDpDcmVhdG9yVG9vbD0iQWRvYmUgUGhvdG9zaG9wIENDIDIwMTQgKFdpbmRvd3MpIj4gPHhtcE1NOkRlcml2ZWRGcm9tIHN0UmVmOmluc3RhbmNlSUQ9InhtcC5paWQ6NzI1YTZiNGEtMDdkMS1iZjQ0LWJiZTgtMmRmMTFkMTc4YWI3IiBzdFJlZjpkb2N1bWVudElEPSJhZG9iZTpkb2NpZDpwaG90b3Nob3A6MzIyZTg5MWEtMTE4Ny0xMWVjLWI0MWMtZDhlMDM1MjA3MzBiIi8+IDwvcmRmOkRlc2NyaXB0aW9uPiA8L3JkZjpSREY+IDwveDp4bXBtZXRhPiA8P3hwYWNrZXQgZW5kPSJyIj8+T551zAAAEqJJREFUeNrsXQmUHEUZ/peEm4DDIY9LZBIEURCZKARwDTIrh4BybBB40YRjgy+IXLILXuFFcAcUHgJC9gGK8kR3gBgISsiIGG7Y4YaAIYMXl2iGoJwhjPXTNaTTO91dfXd1f997/0t2pqa6uur/qv6q+uuvrlarRQCQV6yBKgBAAAAAAQAABAAAEAAAQAAAAAEAAAQAABAAAEAAAAABAAAEAAAQAABAAAAAAQAABAAAEAAAQAAAAAEAAAQAABAAAEAAAEghxiZegkVdaAUDBSEly2e1zL91dyvjBFjUxY06qJi6KaQuRbXx+4T0uuQ5IKTRQeHmyH/9oCpkyCWfdhonpe+TUrRJUzfl01QkEtdHWebZiVQNU77mPJ3aakD+RqX+zO/tJc9MjgBlKaroNSluRYpTY89RyLMhK5ssjd0b8N2GFPIZcqiXYQUClqT0C+lxUZg+qWwFl/Zog+tuilRYt7YqW56t+t5e8sQcwKLcgy4KXvZAwjShpKj81vpY2KFHNyu/nxGtiElwutEnez87RVJVuEKK3mnYZ3kK8rd2nYUf1EGA9KM/hJ69nCJCB+l1izIPq9lYAAGyS4BCB3uz4GEEII9poyZA2Hn4fbem4sQ6s0h6GbRGq1Z7ii7KUQzYo5c7PHvAQ+88RKuvJPlZoiy6KOuAadLf72DWtE26poIdPyTzbVo6jhKNXhkDARIgQMXSI/UrEsBOkao2qxNWpSEavcJUdlCmKgVfly+5mCIVS9l6HX5TplWrN2513LTUcY3ysMegoQlUC2EEqDn0bEnPA5x66qriZ53yarjMnwpQdb3nAOTB/q87TOxKKX6npuJnndBwGXWWhjT3AAFSgrKLKVFP6QhQ9qjEDcW8qgodxhwQIf0E6FVUkJKLCVV3mTxmDQ1y3jE3m01MhIWU8w2wtEyCyxblVCVA2ScBvEwedUNFvltJsd5HyN21AiNADAQYlOLml1NTGAEaJtu5oeE8IOgcoscDud1cK0CAlA3xdQU7umaZC6RxHhA1CaZIaSiSYBAESD8GFHvwZUJaUnpTOA+ouyijymcqefEoMF7IDAUilPM8H9CBADMsw3oYPXhSo0DTZYKq8plKXm0MSSIMpLQ+QACXXmwijfanD6OxSikkQMljOb348Kicq3BD0QM5tUGafIHMk9daxD1VUj2ek9nSdnuom5S/V3G+w+iX9VftQI6C4js3XcrXdgdx89tS9TEq0qKusm1ddbeaeSBAxUP6sHruTn5BcRGg4dB7jpgU223TzLos3J7MzrH5nhQUtuEySiz0sGihgj4HIlXlZD7TBEiy5y5RMg5hQ+S88lJWzMOpYyh6NFHqpg6pGcIiQRj1GstCxRoZIsDGQrosUknhPED1cLuTmTIUoj1udfOuhKD82myurZER5W/YKFXDZ35RT4QHAvx+oMO7FkMsy1AABQ76biCAzx677mMoTnLpb8inoswg5zArXnvq8R3I1N5R9mrGNEhD14o4CNAIYbLktELRXvmwy7/mIb+6Q9qGx9GHXJSh4kHRajKtnfL3yAljRUEBq5JIPS512s6z6mKy1WR+E22e3fBp8sUyP+tqtZKNzIXIcB+YMKUOpkyDRp/o8pKn9dBMkCOQ1jMYQfMzkHBkuOQJAACYAwBAMohnHyBcM+cYIROEPCHkBjRhxhGxiaTbRtjnhBwtbdunhCwR8hi0BMgDAfbiscT0945CDhPyLSE/RVMCWZ4DrCnkZpvvLhZyIxk7wQCQSQJcT86+IYcKeVrIIWhSIGsEOE5RsTcTMk/IhWhWICsE2E7IlR5/c6qQB4XsjOYFdCfAJT5/x9vyvDp0MpoY0JUAawnZJ2AePEGeK+RDaGpAxxEgjB20r5CxZ3AQmhvQiQDvCLkrpLy2IGMZFRNkYPUeNhZnOP+uEB8T8kzIpeEJ8nQhT2redl8WsqGQFSGNlFGgZTJnG746tIhdIdJOAMZkIX+KoFQzhfxMx05LyHwhB2pY9iuEfCNNBNBhH+AOMg5nhI3LyHCm020HeYKmys84Uci+mAN4Bx8KOSCCfA+TE+QDNFKidTQ33U4CAfzhViEHC3k95Hw3F/J7IedrUg8rNScAt+E4EMAf5ksiRIFvC3lAyE4azAF0xhiKIeBVVgnAeDvCvD9DxurQzBS/fxbOsE5LS0HGalh5cZT5UjJ2oY8V8hplAzXZebQiJid77e7tko6/572ZF0GA9OJwIZMkCRZkoMe9JsbnnSHkApc0fLT1xzCB0o0t5ZzjR5q/xz0xP48V+1WXNMdjDqAPOIrbfRpMkO2wWQLPvMnl+x2EfAoECA+LI85/dyGPkxEFTTcksXKkErFjKggQHr5H0e+Qcn3xdv6vyfDDAeyxgNxX7I4GAcLDR4T8QchZMTzrKDJ2kHs0qZskRoC3yX3PhleCPg8ChIN2jzwoR4OosZWQ24Scp0HdJLV3cL1CmuNAgHBgdhH4oZBzYnruWXKCvAOsnlHgMxjvuaQ5QsjaIED4mCVkdkzP2l2aRCdC51fDclo9mFknrEvGqT0QIAJ8n4Jf+eOlLi8XMixkI+j+B6gqpJkOAkQHXsOP8yhkrxwN9oXuv4+5Cmn2E7IpCBAdTicjQkRc4B1k9r05F/r/vr/PfQrpjgEBosUp5D/OkF+cTcY52KQnyEm7UKusBk0DAaIHB8q6MuZn7iVNohNgBjliVyHbgwDRgxXx6gTqmS+4u1bIejmsc44IoeKq8nUQIB7w5stvEnjuMVIRenJY5ypm0FQQID57lt0ZqgmUn102bsvhBPkGxbqZBALEBz6bOj+hZ/ME+W4ybrrJAx4V8te0TYZxHsCIUnBrQs/ek4zL/o7LSV2rmEFTKMZVKxDAAMcFSurYI0dJ4JUpdrFeP6JnpOUgvYoZxJG8vwQCxI/9pW2eFNou1lneQeYNsZcV0h0PAiQD3pL/c4LP50lg1neQf6eQhkeADUCAZDBZyJ0Jl+FsRUXRESpmEEcr+WrWCcAbUrPIcB5LG7pJzX8lSnD48/4MEoAjfS9XSDc9ywTgSuCd0R+Q4T58VQobildoHki4DHzaLAzX6jRFk3tXcXTbU5qEmSPAydLMMIODT/WkrDH5OezH83CCysLtc2QGRwHVedaULBJgP5vPVVc/7I7YRbF2zL3VHpTsbTK7hZBH2gLqvuBhFM4cAVYGLMtGMb8L31XGRx6fTkhZxmRwBFAl5MezSAC7deCJir+3SxdlENvXJQmWpajD0HkEUNW7TbJIgKdsPt9HgfEcSMkuzN+jEZebCTaNgDQSRSsCOF14N9dhyP+okDk233EQprtiKDuH+XgCehkb3ssiAR4R8pzNd3x08DFa/Yb4NcnYK6iT/e7gLdJWjwNDGipS2u44+G9aCpLU/QCDDr05R2C+XcizZByoLpIRhc0JlRjLvkhDAnwY5UkXAbgX5e3+bR3STJDiBo4HGueG1StyaNbJjeSXQq4T8qYst9ukuEXRLStzIKypeScA41AhDwXM4w2KyWfEohwrNSMAB6E9DVOKdMwB2uAd1qBur+UE7FuVHhQAAZTAPkB+IgHwejw7rN2LJgR0JkDbPt1F2vIquFZOlO9E8wE6zwHM4KuH+HaXyWQ4QE2Sdus60s7nuDJ3CPmtTAsAmSJAG3dIIan8HDf+LYr2cmwABEgl3pKSd7RQBdmeA+iGuFeAxoAQIECa8M+YldC6zPsimkBfE4gvQdiaVjk56baezhtgW8bccWxHxqoXt9UKisFHHgSIBrwTOUvIOFS7JxwmBdCYABx06ieobiCvc4BTUdVAngmwHqoayDMBsJ4P5JoAAAACAEBeCQD/eQAjAADklQDwXwEwAgAA5gAAAAIAQL4I8B6qGsAcAABgAgEACAAAuSJA2vYB+Jjhq4T9CT/11szSnC5PBBgR8k0hO5NxLHMbMo4bHkHGTZVAZ/DFI6cLKVnqjU+p/Ur3l+tqtWLQzUVdC8mI45kEOCLxTHKP6/9ZMkK27wqd/wCnCLnYJQ2fUeYQl5MieP4r1N2KNJR6XCNAUqtNfLfXbqR2qQWHWP80Od9gkxdwr/gFBeVnLCbjNscbdHzRrJtAfPXq4z5+szTnBPiij46ATcmHQID0EOBcIff7LOvBOVb+K4TUfP72ABAgHeAVnu8G+P3inE6M+Z61MwL8/l9CLgMBRmOtmN/rqhDyuCiHBBiW86YguDDE8ozNCgHejbkhbwkhDzaf/pMzAswLIQ8OZf+XkMqTmWtSr4ixEdmGXxJSPg/ljACLQ8qnHlI+V2aFAFUywiLGcZcv2///Dimvl3Ok/CukDR8GwsiHb7UciPql44wNeo5k9LYdhjaVVSK+JKNHyPkKE7mwTC6VctUkucekWLF5F/cSBXMjTlOVd+ZPodGXDvLF6HwV7WNxFCLu6NDPSwmikG4E2ERIQVZiUGyskIYb6u6U9+5LFQiwtnzfZgjPKyikWZKGetNtGXQtRVIXQ3reLgpp3tGg3lRDU+4c0vNU3ElSES1QNwJwT7ZSId2BITyL3SK2UUj3nAb19rzivOigEJ61tWLH8RwI4B3LSM1N4YQQnnWSYjodVopWKNbbkRT87MYMnepNx53gBxTS8BWrJwd4Bt8Cc6xCuuVCHtGk3u5TSLMBGS4kfsGXn5ypmPZ+EMAfVP1U2JNxO5/PmK+Yjh3G3tWk3m5WTHcWGR60flBVnKeNUHhL1bkjwFwPSne3tEm9YFja/yq4XqN6u92D0jGxd/SY/6VC9lNMe11aKkVHArzmQfHYFOJlykMU0o4X8kchvYp5v0l6+cDzEvLPFdNuSMZJsK8pmovcHjM9lOVqECAYzvOQltek50kTgI/xbWr6bn0he0tz6RkyDoGoYpD0u/jDyz1tbMpcI0eDaUK2Mn23rpA9hFxAxnr+4R7y5TxfTUuFxHUkMopc5yn27Fa8IeQFMpZTN7EQQhWs+BuRHnsAVlwu5EQfv+OVpH/Id+c683tUcStZ/2roboEANthcyEsJKdF0Ib/QdPTkUe8V2YvHDXaHmeXpFxETQOcDMeyoNiOB596psfIz2N//qASe+5Rn5cccwBV82P3aGJ/HfjIHkf5g8zHOAz+8YNCTxorIwpHIqWQs8UUNtoE5+sFrlA2cJuTGmJ61rye7HwTwVcELIsz/f2SsejxN2QKv3kS9l8ERJu5NawVk6VD8/hTNgeyHhXySsns6jPc9zosg32fJ8ApdmOaXz1pUiJNkr/a3kPLjde7dQswvrfiO7ECeDCk/jrD3CTI20wgEiBds125Phk+L38M3vFnDvvFnUn6wQI50fErLb2CwudJU5H0GLfZIdN4HUME6ZEQsYx8Vjl3JB2U6FYZ9ZB6USnAT6eHjH6leyHrjUaFbyASbdMulicj1xm4hS0IvCTbCQiPCRDIcvJgEG8hG5pWdv5MRyoPdrF8iwIwxsuPYiYyz3OPkZ+yM+IK080ciNREzQQAASCnG5r4GnEcnHi3a3qEc66aWuffvzncHiEvynMEEGJRS8vA7PlPAy3/9qEKMADqAlbsdysPcy/P/e0wjgJUcRdN35nAi5jMFFRtiFeXco+FStoKUhunvInWOvmb3Hl7TYATIiflTkJO4Edljs7QsytL+vM/0Oa9zLzV9x4f12zfg9FkUvd+izMOm37b/NcfR6ZdlaMm07UAAw6ZnjdDq0atLps/NZeq1PNvpXTECeFQebui9Uv5+jwgb18npq9fFtCnY9N59LnlaTaiKiRzmOUVJEofTzHDJq9em7O3Rp9Ch7JxvVfFddW7nZ0U7z47bBJpMybjVegEfibxIUcEHbMyVTgRog5VriuX7umk0aFpMFbPyT5QK2k/296cNyDL22/zdLn9Dmmptk2ZEKnsx4Lvq0s5cn74IEMQE0sF8ciuj2QYelKZGWeE3TZNCL7OYOQOWhumxmCptEi00EaLo0LBNh7/Nyt0ry9+y6en9vGtW2jmSl3tbg4pxPrPb3arLHrxhUUy30Irm3rZtavR5KFdBKl9YIRz7pBRlz96wIdPod13UVcx8O0dEgM01qJgtFNKwIo+39NxukSHaJkePy28KFiWvm0wjDkTbJWXjgO9ZNr3LgMPKkp931aGdt/b7wyBzAI65My7lFXOPywSvTJ3ddd0iJC+zIYX59wVpiiylVf5HVVq1DDkif8N/D1GwWPgNExHs7mT2+646tPMT8RPAmHXPJr1hZytXHZSjZKOA5ruIK9IssqJimsQWFUygpuLfQyaTqiD/7rOkd3vXLLezLeALZOwFlEyK3FD8pd1Kj9n8KTlMXMsdJqdRY/S75twVAgQAcg34AgEgAACAAAAAAgAACAAAIAAAgAAAAAIAAAgAACAAAIAAAAACAAAIAAAgAADojP8LMAAuRt6gbqPEeQAAAABJRU5ErkJggg==" alt="" width="32" height="32"></span>
+        <div class="ps-sb__nome"><b>Pátio Sul</b><small class="ps-sb__org" title="Organização Exemplo">Organização Exemplo</small></div>
+        <a class="ps-sb__btn ps-sb__sino ps-alvo" href="/notifications" title="Notificações"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M10.268 21a2 2 0 0 0 3.464 0"></path><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"></path></svg><span class="ps-sb__bolha" aria-hidden="true">7</span><span class="ps-sr">Notificações, 7 não lidas</span></a>
+      </div>
+      <div class="ps-sb__usuario">
+        <span class="ps-sb__avatar" aria-hidden="true">UE</span>
+        <div class="ps-sb__info"><b>Usuário Exemplo</b><small>Administrador</small></div>
+        <button type="button" class="ps-sb__btn ps-alvo" aria-label="Aparência das telas" title="Aparência das telas" aria-haspopup="menu" aria-expanded="false"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 22a1 1 0 0 1 0-20 10 9 0 0 1 10 9 5 5 0 0 1-5 5h-2.25a1.75 1.75 0 0 0-1.4 2.8l.3.4a1.75 1.75 0 0 1-1.4 2.8z"></path><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"></circle><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"></circle><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"></circle><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"></circle></svg></button>
+      </div>
+      <button type="button" class="ps-sb__busca ps-alvo" aria-keyshortcuts="Control+K"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m21 21-4.34-4.34"></path><circle cx="11" cy="11" r="8"></circle></svg><span class="ps-sb__busca-texto">Buscar ou ir para…</span><kbd class="ps-sb__kbd" aria-hidden="true">Ctrl K</kbd></button>
+      <nav class="ps-sb__menu" aria-label="Menu principal">
+        <div class="ps-sb__grupo" role="group" aria-labelledby="ps-g1">
+          <p class="ps-sb__rotulo" id="ps-g1" aria-hidden="true">VISÃO GERAL</p>
+          <ul class="ps-sb__lista">
+            <li><a class="ps-sb__item" href="/dashboard" data-icone="LayoutDashboard"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect width="7" height="9" x="3" y="3" rx="1"></rect><rect width="7" height="5" x="14" y="3" rx="1"></rect><rect width="7" height="9" x="14" y="12" rx="1"></rect><rect width="7" height="5" x="3" y="16" rx="1"></rect></svg><span class="ps-sb__texto">Dashboard</span></a></li>
+          </ul>
+        </div>
+        <div class="ps-sb__grupo" role="group" aria-labelledby="ps-g2">
+          <p class="ps-sb__rotulo" id="ps-g2" aria-hidden="true">OPERAÇÃO</p>
+          <ul class="ps-sb__lista">
+            <li><a class="ps-sb__item" href="/work-orders" data-icone="ClipboardList"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect width="8" height="4" x="8" y="2" rx="1" ry="1"></rect><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"></path><path d="M12 11h4"></path><path d="M12 16h4"></path><path d="M8 11h.01"></path><path d="M8 16h.01"></path></svg><span class="ps-sb__texto">Ordens de Serviço</span></a></li>
+            <li><a class="ps-sb__item" href="/operations/dispatches" data-icone="Send"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z"></path><path d="m21.854 2.147-10.94 10.939"></path></svg><span class="ps-sb__texto">Despachos</span></a></li>
+            <li><a class="ps-sb__item" href="/operations/map" data-icone="MapPin"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0"></path><circle cx="12" cy="10" r="3"></circle></svg><span class="ps-sb__texto">Mapa Operacional</span></a></li>
+            <li><a class="ps-sb__item" href="/operations/quotes" data-icone="Calculator"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect width="16" height="20" x="4" y="2" rx="2"></rect><line x1="8" x2="16" y1="6" y2="6"></line><line x1="16" x2="16" y1="14" y2="18"></line><path d="M16 10h.01"></path><path d="M12 10h.01"></path><path d="M8 10h.01"></path><path d="M12 14h.01"></path><path d="M8 14h.01"></path><path d="M12 18h.01"></path><path d="M8 18h.01"></path></svg><span class="ps-sb__texto">Orçamentos</span></a></li>
+            <li><a class="ps-sb__item" href="/approvals" data-icone="CheckCircle" aria-label="Aprovações, 120 pendentes"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M21.801 10A10 10 0 1 1 17 3.335"></path><path d="m9 11 3 3L22 4"></path></svg><span class="ps-sb__texto">Aprovações</span><span class="ps-sb__cont" aria-hidden="true">99+</span></a></li>
+            <li><a class="ps-sb__item" href="/operations/checklists" data-icone="ListChecks"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m3 17 2 2 4-4"></path><path d="m3 7 2 2 4-4"></path><path d="M13 6h8"></path><path d="M13 12h8"></path><path d="M13 18h8"></path></svg><span class="ps-sb__texto">Checklists</span></a></li>
+          </ul>
+        </div>
+        <div class="ps-sb__grupo" role="group" aria-labelledby="ps-g3">
+          <p class="ps-sb__rotulo" id="ps-g3" aria-hidden="true">FROTA</p>
+          <ul class="ps-sb__lista">
+            <li><a class="ps-sb__item" href="/cadastros/viaturas" data-icone="Truck"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M14 18V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v11a1 1 0 0 0 1 1h2"></path><path d="M15 18H9"></path><path d="M19 18h2a1 1 0 0 0 1-1v-3.65a1 1 0 0 0-.22-.624l-3.48-4.35A1 1 0 0 0 17.52 8H14"></path><circle cx="17" cy="18" r="2"></circle><circle cx="7" cy="18" r="2"></circle></svg><span class="ps-sb__texto">Viaturas</span></a></li>
+            <li><a class="ps-sb__item" href="/fleet/fuel" data-icone="Fuel"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><line x1="3" x2="15" y1="22" y2="22"></line><line x1="4" x2="14" y1="9" y2="9"></line><path d="M14 22V4a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v18"></path><path d="M14 13h2a2 2 0 0 1 2 2v2a2 2 0 0 0 2 2a2 2 0 0 0 2-2V9.83a2 2 0 0 0-.59-1.42L18 5"></path></svg><span class="ps-sb__texto">Abastecimento</span></a></li>
+            <li><a class="ps-sb__item" href="/fleet/maintenance" data-icone="Wrench"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"></path></svg><span class="ps-sb__texto">Manutenção</span></a></li>
+            <li><a class="ps-sb__item" href="/fleet/fines" data-icone="Gavel"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m14.5 12.5-8 8a2.119 2.119 0 1 1-3-3l8-8"></path><path d="m16 16 6-6"></path><path d="m8 8 6-6"></path><path d="m9 7 8 8"></path><path d="m21 11-8-8"></path></svg><span class="ps-sb__texto">Multas</span></a></li>
+            <li><a class="ps-sb__item" href="/fleet/insurance" data-icone="ShieldCheck"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"></path><path d="m9 12 2 2 4-4"></path></svg><span class="ps-sb__texto">Seguros</span></a></li>
+            <li><a class="ps-sb__item" href="/fleet/damages" data-icone="AlertTriangle"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"></path><path d="M12 9v4"></path><path d="M12 17h.01"></path></svg><span class="ps-sb__texto">Danos</span></a></li>
+            <li><a class="ps-sb__item" href="/fleet/statement" data-icone="BookUser"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M15 13a3 3 0 1 0-6 0"></path><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H19a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H6.5a1 1 0 0 1 0-5H20"></path><circle cx="12" cy="8" r="2"></circle></svg><span class="ps-sb__texto">Extrato do Profissional</span></a></li>
+          </ul>
+        </div>
+        <div class="ps-sb__grupo" role="group" aria-labelledby="ps-g4">
+          <p class="ps-sb__rotulo" id="ps-g4" aria-hidden="true">GESTÃO</p>
+          <ul class="ps-sb__lista">
+            <li><a class="ps-sb__item" href="/cadastros/clientes" data-icone="Contact"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M16 2v2"></path><path d="M7 22v-2a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v2"></path><path d="M8 2v2"></path><circle cx="12" cy="11" r="3"></circle><rect x="3" y="4" width="18" height="18" rx="2"></rect></svg><span class="ps-sb__texto">Clientes</span></a></li>
+            <li><a class="ps-sb__item" href="/cadastros/filiais" data-icone="Building2"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M6 22V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v18Z"></path><path d="M6 12H4a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"></path><path d="M18 9h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-2"></path><path d="M10 6h4"></path><path d="M10 10h4"></path><path d="M10 14h4"></path><path d="M10 18h4"></path></svg><span class="ps-sb__texto">Filiais</span></a></li>
+            <li><a class="ps-sb__item" href="/cadastros/fornecedores" data-icone="Factory"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 16h.01"></path><path d="M16 16h.01"></path><path d="M3 19a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8.5a.5.5 0 0 0-.769-.422l-4.462 2.844A.5.5 0 0 1 15 10.5v-2a.5.5 0 0 0-.769-.422L9.77 10.922A.5.5 0 0 1 9 10.5V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2z"></path><path d="M8 16h.01"></path></svg><span class="ps-sb__texto">Fornecedores</span></a></li>
+            <li><a class="ps-sb__item" href="/cadastros/equipes" data-icone="UsersRound"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M18 21a8 8 0 0 0-16 0"></path><circle cx="10" cy="8" r="5"></circle><path d="M22 20c0-3.37-2-6.5-4-8a5 5 0 0 0-.45-8.3"></path></svg><span class="ps-sb__texto">Equipes</span></a></li>
+            <li><a class="ps-sb__item" href="/cadastros/profissionais" data-icone="IdCard"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M16 10h2"></path><path d="M16 14h2"></path><path d="M6.17 15a3 3 0 0 1 5.66 0"></path><circle cx="9" cy="11" r="2"></circle><rect x="2" y="5" width="20" height="14" rx="2"></rect></svg><span class="ps-sb__texto">Profissionais</span></a></li>
+            <li><a class="ps-sb__item" href="/cadastros/servicos" data-icone="ConciergeBell"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 20a1 1 0 0 1-1-1v-1a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v1a1 1 0 0 1-1 1Z"></path><path d="M20 16a8 8 0 1 0-16 0"></path><path d="M12 4v4"></path><path d="M10 4h4"></path></svg><span class="ps-sb__texto">Serviços</span></a></li>
+            <li><a class="ps-sb__item" href="/cadastros/tabelas-valores" data-icone="Coins"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="8" cy="8" r="6"></circle><path d="M18.09 10.37A6 6 0 1 1 10.34 18"></path><path d="M7 6h1v4"></path><path d="m16.71 13.88.7.71-2.82 2.82"></path></svg><span class="ps-sb__texto">Tabela de Valores</span></a></li>
+            <li><a class="ps-sb__item" href="/cadastros/tarifas" data-icone="Tags"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m15 5 6.3 6.3a2.4 2.4 0 0 1 0 3.4L17 19"></path><path d="M9.586 5.586A2 2 0 0 0 8.172 5H3a1 1 0 0 0-1 1v5.172a2 2 0 0 0 .586 1.414L8.29 18.29a2.426 2.426 0 0 0 3.42 0l3.58-3.58a2.426 2.426 0 0 0 0-3.42z"></path><circle cx="6.5" cy="9.5" r=".5" fill="currentColor"></circle></svg><span class="ps-sb__texto">Tarifas</span></a></li>
+            <li><a class="ps-sb__item" href="/cadastros/tags" data-icone="Tag"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z"></path><circle cx="7.5" cy="7.5" r=".5" fill="currentColor"></circle></svg><span class="ps-sb__texto">Tags</span></a></li>
+            <li><a class="ps-sb__item" href="/cadastros/pontos-interesse" data-icone="MapPin"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0"></path><circle cx="12" cy="10" r="3"></circle></svg><span class="ps-sb__texto">Pontos de Interesse</span></a></li>
+            <li><a class="ps-sb__item" href="/inventory" data-icone="Package"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z"></path><path d="M12 22V12"></path><polyline points="3.29 7 12 12 20.71 7"></polyline><path d="m7.5 4.27 9 5.15"></path></svg><span class="ps-sb__texto">Estoque</span></a></li>
+            <li><a class="ps-sb__item" href="/finance/commissions" data-icone="Wallet"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"></path><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"></path></svg><span class="ps-sb__texto">Remunerações</span></a></li>
+            <li><a class="ps-sb__item" href="/finance" data-icone="Receipt"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"></path><path d="M16 8h-6a2 2 0 1 0 0 4h4a2 2 0 1 1 0 4H8"></path><path d="M12 17.5v-11"></path></svg><span class="ps-sb__texto">Financeiro</span></a></li>
+            <li><a class="ps-sb__item" href="/finance?aba=rec" data-icone="HandCoins"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M11 15h2a2 2 0 1 0 0-4h-3c-.6 0-1.1.2-1.4.6L3 17"></path><path d="m7 21 1.6-1.4c.3-.4.8-.6 1.4-.6h4c1.1 0 2.1-.4 2.8-1.2l4.6-4.4a2 2 0 0 0-2.75-2.91l-4.2 3.9"></path><path d="m2 16 6 6"></path><circle cx="16" cy="9" r="2.9"></circle><circle cx="6" cy="5" r="3"></circle></svg><span class="ps-sb__texto">Cobranças</span></a></li>
+            <li><a class="ps-sb__item" href="/finance?aba=pag" data-icone="CreditCard"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect width="20" height="14" x="2" y="5" rx="2"></rect><line x1="2" x2="22" y1="10" y2="10"></line></svg><span class="ps-sb__texto">Pagamentos</span></a></li>
+            <li><a class="ps-sb__item" href="/finance/cheques" data-icone="Banknote"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect width="20" height="12" x="2" y="6" rx="2"></rect><circle cx="12" cy="12" r="2"></circle><path d="M6 12h.01M18 12h.01"></path></svg><span class="ps-sb__texto">Cheques</span></a></li>
+            <li><a class="ps-sb__item" href="/finance/fechamento" data-icone="CalendarCheck"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M8 2v4"></path><path d="M16 2v4"></path><rect width="18" height="18" x="3" y="4" rx="2"></rect><path d="M3 10h18"></path><path d="m9 16 2 2 4-4"></path></svg><span class="ps-sb__texto">Fechamento do mês</span></a></li>
+          </ul>
+        </div>
+        <div class="ps-sb__grupo" role="group" aria-labelledby="ps-g5">
+          <p class="ps-sb__rotulo" id="ps-g5" aria-hidden="true">PÁTIOS</p>
+          <ul class="ps-sb__lista">
+            <li><a class="ps-sb__item" href="/patios/painel" data-icone="LayoutPanelTop"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect width="18" height="7" x="3" y="3" rx="1"></rect><rect width="7" height="7" x="3" y="14" rx="1"></rect><rect width="7" height="7" x="14" y="14" rx="1"></rect></svg><span class="ps-sb__texto">Painel</span></a></li>
+            <li><a class="ps-sb__item" href="/patios/patios" data-icone="Warehouse"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M18 21V10a1 1 0 0 0-1-1H7a1 1 0 0 0-1 1v11"></path><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 1.132-1.803l7.95-3.974a2 2 0 0 1 1.837 0l7.948 3.974A2 2 0 0 1 22 8z"></path><path d="M6 13h12"></path><path d="M6 17h12"></path></svg><span class="ps-sb__texto">Pátios</span></a></li>
+            <li><a class="ps-sb__item" aria-current="page" href="/patios/processos" data-icone="FileStack"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M21 7h-3a2 2 0 0 1-2-2V2"></path><path d="M21 6v6.5c0 .8-.7 1.5-1.5 1.5h-7c-.8 0-1.5-.7-1.5-1.5v-9c0-.8.7-1.5 1.5-1.5H17Z"></path><path d="M7 8v8.8c0 .3.2.6.4.8.2.2.5.4.8.4H15"></path><path d="M3 12v8.8c0 .3.2.6.4.8.2.2.5.4.8.4H11"></path></svg><span class="ps-sb__texto">Processos</span></a></li>
+            <li><a class="ps-sb__item" href="/patios/liberacoes" data-icone="Unlock"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 9.9-1"></path></svg><span class="ps-sb__texto">Liberações</span></a></li>
+            <li><a class="ps-sb__item" href="/patios/leiloes" data-icone="Gavel"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m14.5 12.5-8 8a2.119 2.119 0 1 1-3-3l8-8"></path><path d="m16 16 6-6"></path><path d="m8 8 6-6"></path><path d="m9 7 8 8"></path><path d="m21 11-8-8"></path></svg><span class="ps-sb__texto">Leilões</span></a></li>
+            <li><a class="ps-sb__item" href="/patios/perfis" data-icone="Scale"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m16 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z"></path><path d="m2 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z"></path><path d="M7 21h10"></path><path d="M12 3v18"></path><path d="M3 7h2c2 0 5-1 7-2 2 1 5 2 7 2h2"></path></svg><span class="ps-sb__texto">Perfis Normativos</span></a></li>
+            <li><a class="ps-sb__item" href="/patios/tarifas" data-icone="Coins"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="8" cy="8" r="6"></circle><path d="M18.09 10.37A6 6 0 1 1 10.34 18"></path><path d="M7 6h1v4"></path><path d="m16.71 13.88.7.71-2.82 2.82"></path></svg><span class="ps-sb__texto">Tabela de Valores</span></a></li>
+          </ul>
+        </div>
+        <div class="ps-sb__grupo" role="group" aria-labelledby="ps-g6">
+          <p class="ps-sb__rotulo" id="ps-g6" aria-hidden="true">TELEMETRIA</p>
+          <ul class="ps-sb__lista">
+            <li><a class="ps-sb__item" href="/telemetria/quilometragem" data-icone="Gauge"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m12 14 4-4"></path><path d="M3.34 19a10 10 0 1 1 17.32 0"></path></svg><span class="ps-sb__texto">Quilometragem</span></a></li>
+            <li><a class="ps-sb__item" href="/telemetria/acessos" data-icone="Smartphone"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect width="14" height="20" x="5" y="2" rx="2" ry="2"></rect><path d="M12 18h.01"></path></svg><span class="ps-sb__texto">Acessos</span></a></li>
+            <li><a class="ps-sb__item" href="/telemetria/recusas" data-icone="Ban"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="10"></circle><path d="m4.9 4.9 14.2 14.2"></path></svg><span class="ps-sb__texto">Recusas</span></a></li>
+            <li><a class="ps-sb__item" href="/telemetria/dispositivos" data-icone="Tablet"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect width="16" height="20" x="4" y="2" rx="2" ry="2"></rect><line x1="12" x2="12.01" y1="18" y2="18"></line></svg><span class="ps-sb__texto">Dispositivos</span></a></li>
+            <li><a class="ps-sb__item" href="/telemetria/rastreamento" data-icone="Route"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="6" cy="19" r="3"></circle><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15"></path><circle cx="18" cy="5" r="3"></circle></svg><span class="ps-sb__texto">Rastreamento</span></a></li>
+          </ul>
+        </div>
+        <div class="ps-sb__grupo" role="group" aria-labelledby="ps-g7">
+          <p class="ps-sb__rotulo" id="ps-g7" aria-hidden="true">ADMINISTRAÇÃO</p>
+          <ul class="ps-sb__lista">
+            <li><a class="ps-sb__item" href="/users" data-icone="Users"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path><path d="M16 3.128a4 4 0 0 1 0 7.744"></path><path d="M22 21v-2a4 4 0 0 0-3-3.87"></path><circle cx="9" cy="7" r="4"></circle></svg><span class="ps-sb__texto">Usuários</span></a></li>
+            <li><a class="ps-sb__item" href="/controle/usuarios/acessos" data-icone="LogIn"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m10 17 5-5-5-5"></path><path d="M15 12H3"></path><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"></path></svg><span class="ps-sb__texto">Acessos</span></a></li>
+            <li><a class="ps-sb__item" href="/controle/usuarios/sessoes" data-icone="MonitorSmartphone"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M18 8V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h8"></path><path d="M10 19v-3.96 3.15"></path><path d="M7 19h5"></path><rect width="6" height="10" x="16" y="12" rx="2"></rect></svg><span class="ps-sb__texto">Sessões</span></a></li>
+            <li><a class="ps-sb__item" href="/notifications" data-icone="Bell" aria-label="Notificações, 7 não lidas"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M10.268 21a2 2 0 0 0 3.464 0"></path><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"></path></svg><span class="ps-sb__texto">Notificações</span><span class="ps-sb__cont" aria-hidden="true">7</span></a></li>
+            <li><a class="ps-sb__item" href="/controle/notificacoes" data-icone="BellRing"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M10.268 21a2 2 0 0 0 3.464 0"></path><path d="M22 8c0-2.3-.8-4.3-2-6"></path><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"></path><path d="M4 2C2.8 3.7 2 5.7 2 8"></path></svg><span class="ps-sb__texto">Central de Notificações</span></a></li>
+            <li><a class="ps-sb__item" href="/administrator/checklists" data-icone="ClipboardList"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect width="8" height="4" x="8" y="2" rx="1" ry="1"></rect><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"></path><path d="M12 11h4"></path><path d="M12 16h4"></path><path d="M8 11h.01"></path><path d="M8 16h.01"></path></svg><span class="ps-sb__texto">Modelos de Checklist</span></a></li>
+            <li><a class="ps-sb__item" href="/administrator/settings" data-icone="Settings"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"></path><circle cx="12" cy="12" r="3"></circle></svg><span class="ps-sb__texto">Configurações</span></a></li>
+            <li><a class="ps-sb__item" href="/audit" data-icone="ScrollText"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M15 12h-5"></path><path d="M15 8h-5"></path><path d="M19 17V5a2 2 0 0 0-2-2H4"></path><path d="M8 21h12a2 2 0 0 0 2-2v-1a1 1 0 0 0-1-1H11a1 1 0 0 0-1 1v1a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v2a1 1 0 0 0 1 1h3"></path></svg><span class="ps-sb__texto">Auditoria</span></a></li>
+            <li><a class="ps-sb__item" href="/administrator/subscription" data-icone="CreditCard"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect width="20" height="14" x="2" y="5" rx="2"></rect><line x1="2" x2="22" y1="10" y2="10"></line></svg><span class="ps-sb__texto">Minha assinatura</span></a></li>
+          </ul>
+        </div>
+      </nav>
+      <div class="ps-sb__fim">
+        <button type="button" class="ps-sb__item ps-sb__sair"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m16 17 5-5-5-5"></path><path d="M21 12H9"></path><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path></svg><span class="ps-sb__texto">Sair</span></button>
+      </div>
+    </aside>
+      <main class="ps-conteudo" aria-label="Conteúdo da página">
+        <div class="ps-conteudo__rolagem" id="rolagem">
+          <div data-view="a"></div>
+          <div data-view="b" hidden></div>
+          <div data-view="c" hidden></div>
+        </div>
+      </main>
+    </div>
+  </div>
+</div>
+
+<section class="review-layer" aria-label="Quadro de notas da maquete">
+  <div class="review-layer__top">
+    <div>
+      <div class="review-layer__badge">Quadro de notas · para o dono aprovar</div>
+      <h2 id="rv-titulo">Opção A — Blocos por papel (a do lote aprovado)</h2>
+    </div>
+    <button type="button" class="rv-btn" id="rv-recolher" aria-expanded="true" aria-controls="rv-corpo">Recolher notas</button>
+  </div>
+  <div id="rv-corpo">
+    <p class="desc"><strong>Maquete do Claude (designer, Opus; <code>D-DESIGN-SO-CLAUDE</code>) para o bloco <code>B-LEG-M08-03b</code>, fatia 03b-b: o cartão "Pessoas do processo" na ficha do processo, o "Quem retira" da liberação e os dois blocos de pessoas na lista de Processos.</strong> Responde à <code>Q-03B-APARENCIA</code> pela alternativa A da emenda de 11/12: a opção A é a aparência já aprovada no lote de 03/12 (itens <code>t2-01</code> a <code>t2-21</code>), agora no shell de produção; B e C são as outras duas aparências pessoais. Parte da tela-modelo que está no ar (<code>frontend/src/modules/patios/processes/pages/ProcessoDossiePage.tsx</code>, cartão novo logo depois de <code>ProcessIdentityCard</code>; <code>DossieLiberacao.tsx</code> dentro do <code>LiberacaoPanel</code>; <code>ProcessosPage.tsx</code> com o <code>KpiStatCard</code> "Financiados" como modelo dos blocos) e de <code>processo-dossie-3opcoes.reference.html</code>. Linha de uma altura que abre o detalhe embaixo, um por vez, Enter e Espaço abrem, Esc fecha (<code>D-PADRAO-BLOCOS-CLICAVEIS</code>). Cor só por token; os hex desta página copiam os valores de <code>app.css</code>, como as outras referências.</p>
+    <div class="estados-bar">Tela:
+      <button type="button" class="rv-btn" data-tela="ficha" aria-pressed="true">Ficha do processo · Pessoas</button>
+      <button type="button" class="rv-btn" data-tela="lista" aria-pressed="false">Lista de processos · blocos de pessoas</button>
+      &nbsp;Perfil:
+      <button type="button" class="rv-btn" data-perfil="consulta" aria-pressed="true">Consulta (dados mascarados)</button>
+      <button type="button" class="rv-btn" data-perfil="gestor" aria-pressed="false">Gestor (dados pessoais e edição)</button>
+    </div>
+    <div class="estados-bar">Estado do cartão:
+      <button type="button" class="rv-btn" data-estado="normal" aria-pressed="true">Com dados</button>
+      <button type="button" class="rv-btn" data-estado="carregando" aria-pressed="false">Carregando</button>
+      <button type="button" class="rv-btn" data-estado="vazio" aria-pressed="false">Vazio</button>
+      <button type="button" class="rv-btn" data-estado="erro" aria-pressed="false">Erro</button>
+      <button type="button" class="rv-btn" data-estado="acesso" aria-pressed="false">Acesso não permitido</button>
+      <button type="button" class="rv-btn" data-estado="desatualizado" aria-pressed="false">Dados desatualizados</button>
+    </div>
+    <div class="review-grid review-grid--2">
+      <div class="review-box"><h3>O que vale para as três opções</h3><ul class="review-list">
+        <li><strong>Máscara por padrão:</strong> quem só consulta (<code>impound:read</code> sem <code>parties:read_personal</code>) vê iniciais ("A. E."), o documento com o meio ("***.456.789-**"), a cidade abreviada e o telefone e o e-mail cortados. Quem mascara é o servidor; a tela nunca desmascara, e nome ou documento nunca vão para o endereço da página, o estado guardado ou a telemetria (A-10). No perfil Gestor aparece também quem registrou o papel, pelo nome, nunca o identificador (<code>t2-02</code>, A-11).</li>
+        <li><strong>Ações só com permissão:</strong> Registrar pessoa, Corrigir o cadastro e Encerrar o papel com <code>impound:update</code>; escolher quem retira e quem recebe a nota com <code>release:process</code>. Sem elas, o cartão mostra o resumo e diz por quê. O servidor decide; a tela só esconde.</li>
+        <li><strong>Pop-up Registrar pessoa</strong> (perfil Gestor, botão do cartão; modal centralizado em paisagem, campos em 3 colunas e Cancelar/Registrar sempre à vista no rodapé, sem rolar em 1366×768, <code>D-DONO-1112-POPUP-PAISAGEM</code>): papel ativo repetido fica desabilitado com o motivo, busca de pessoa já cadastrada, cadastro na hora com CPF, CNPJ ou estrangeiro, procuração obrigatória para o procurador e a ajuda no ponto de uso (<code>t2-06</code>, <code>t2-07</code>, <code>t2-21</code>).</li>
+        <li><strong>Quem retira</strong> sai das pessoas ativas, por identificador; "Outra pessoa" exige a autorização; "Quem recebe a nota" só entre Proprietário, Procurador e Condutor ativos, o resto desabilitado com o motivo; e o próximo passo leva ao requisito que falta (<code>t2-15</code>, <code>t2-16</code>, <code>t2-19</code>).</li>
+        <li><strong>Lista de processos:</strong> "Sem proprietário" e "Proprietário sem endereço" filtram a lista pelo servidor (<code>person_gap</code>), com o total do servidor, chip que sai com um clique e "Do seu jeito" com "Começar do zero" (<code>t2-17</code>, <code>t2-18</code>).</li>
+        <li><strong>Estados §7</strong> no seletor acima, no cartão (o resto da ficha segue de pé) e na lista: esqueleto, vazio, erro com "Tentar de novo", acesso não permitido e a faixa de dados desatualizados.</li>
+      </ul></div>
+      <div class="review-box review-box--pergunta"><h3>Pontos para decidir (o Claude aprova por delegação, 11/12)</h3><ul class="review-list">
+        <li><strong>Aparência inicial sugerida:</strong> A, porque é a aprovada no lote de 03/12 e todo número dela vem da 03b-a. B e C entram como aparências pessoais pelo seletor que já existe (<code>appearance.registry.ts</code>).</li>
+        <li><strong>Ficam ocultos até o bloco dono entrar</strong> (pendência com dono no PR, como manda a emenda do lote): <code>t2-04</code> prazo da notificação ligada à pessoa (B-LEG-M08-05), <code>t2-12</code> "pode ser a mesma pessoa" (B-LEG-M08-04) e <code>t2-14</code> Renajud, roubo e furto, bloqueios e pendência no cartão (M01, integração na 03b-c).</li>
+        <li><strong>A média de tempo até registrar:</strong> a maquete lê o <code>avgRoleDelayHours</code> da 03b-a como a média do escopo do usuário. Se a emenda de contrato do passo 1 fixar outro recorte (por pessoa, por papel), muda só o texto do destaque.</li>
+      </ul></div>
+    </div>
+
+    <div class="nota" data-nota="a">
+      <div class="review-grid">
+        <div class="review-box"><h3>(i) O que já tem dado</h3><ul class="review-list">
+          <li><strong>Pessoas e papéis:</strong> <code>GET /impound-processes/:id/parties</code> (M08-03, #708) devolve os papéis ativos e encerrados com retrato, origem e data, já mascarados pelo servidor sem <code>parties:read_personal</code>.</li>
+          <li><strong>Da 03b-a:</strong> <code>recordedByName</code> só para quem pode, o resumo de prontidão (Para notificar, Para liberar), e <code>/parties/insights</code> com <code>erpCount</code> por pessoa, <code>historicalCount: null</code> e a média até registrar.</li>
+          <li><strong>Lista:</strong> o total de <code>person_gap=missing_owner</code> e <code>owner_missing_address</code>, e a preferência <code>processFilters</code> (GET e PUT, por usuário e organização).</li>
+          <li><strong>Financiamento</strong> já está no processo (B-LEG-M12-07).</li>
+        </ul></div>
+        <div class="review-box"><h3>(ii) O que falta no servidor</h3><ul class="review-list">
+          <li>A <strong>lista dos outros processos da pessoa</strong> ao clicar na contagem: a 03b-a só dá o número. Por isso a contagem não tem link.</li>
+          <li><strong>Histórico do sistema antigo</strong>: <code>historicalCount</code> é <code>null</code> até a virada (M14); a tela escreve "ainda não disponível", nunca 0.</li>
+          <li>Nada mais: a A não pede servidor além da 03b-a.</li>
+        </ul></div>
+        <div class="review-box"><h3>(iii) Prós e contras</h3><ul class="review-list">
+          <li><strong>Prós:</strong> é a aparência aprovada; o operador vê os cinco papéis de uma vez, o vazio tracejado diz o que falta; retrato e cadastro atual lado a lado resolvem o endereço sobrescrito do sistema antigo.</li>
+          <li><strong>Contras:</strong> o cartão fica alto com um papel aberto; o BI desta ficha é discreto (a linha "fora do normal" e a contagem), e o gráfico fica só na lista.</li>
+        </ul></div>
+      </div>
+    </div>
+    <div class="nota" data-nota="b" hidden>
+      <div class="review-grid">
+        <div class="review-box"><h3>(i) O que já tem dado</h3><ul class="review-list">
+          <li><strong>Indicadores do cartão</strong> (papéis ativos, pendências, fora do normal, encerrados) saem da lista de papéis e do resumo de prontidão; cada um filtra a tabela, com chip.</li>
+          <li><strong>Gráfico "Tempo até registrar"</strong>: a data de cada papel e a de entrada já vêm; a linha da média é a da 03b-a. Clicar numa barra filtra a tabela pelo papel.</li>
+          <li><strong>"Processos de cada pessoa"</strong>: <code>erpCount</code> da 03b-a; clicar abre a linha da pessoa.</li>
+          <li><strong>Lista:</strong> a barra de proporção usa o total da lista e os dois totais de <code>person_gap</code>; "com proprietário e endereço" é a diferença, sem clique, porque não há esse filtro.</li>
+        </ul></div>
+        <div class="review-box"><h3>(ii) O que falta no servidor</h3><ul class="review-list">
+          <li><strong>Tendência mês a mês</strong> (na ficha e na lista): o servidor devolve o total de hoje, não a série. O quadro aparece como "ainda não disponível", sem número.</li>
+          <li>Histórico do sistema antigo e a lista dos processos da pessoa, como na A.</li>
+        </ul></div>
+        <div class="review-box"><h3>(iii) Prós e contras</h3><ul class="review-list">
+          <li><strong>Prós:</strong> a opção com mais BI: indicadores clicáveis, dois gráficos que filtram ou abrem, a tabela densa de uma linha por papel, igual ao padrão do Financeiro.</li>
+          <li><strong>Contras:</strong> mais longe do lote aprovado; o cartão é largo e pede a tela grande; os dois quadros de tendência ficam vazios até haver série no servidor.</li>
+        </ul></div>
+      </div>
+    </div>
+    <div class="nota" data-nota="c" hidden>
+      <div class="review-grid">
+        <div class="review-box"><h3>(i) O que já tem dado</h3><ul class="review-list">
+          <li><strong>Linhas por papel</strong> com os ativos, os vazios e os encerrados (seletor Ativos, Encerrados, Todos), da lista de papéis.</li>
+          <li><strong>Painel do lado:</strong> Prontidão (resumo da 03b-a), Fora do normal (<code>erpCount</code> e a média, clicar abre a pessoa) e "No seu escopo" com os dois totais de <code>person_gap</code>, que abrem a lista já filtrada.</li>
+          <li><strong>Lista:</strong> os mesmos blocos no painel do lado, com a proporção e "Do seu jeito".</li>
+        </ul></div>
+        <div class="review-box"><h3>(ii) O que falta no servidor</h3><ul class="review-list">
+          <li>Tendência mês a mês na lista, histórico antigo e a lista dos processos da pessoa, como em A e B.</li>
+          <li>Os totais "No seu escopo" pedem duas leituras da lista com <code>person_gap</code> ao abrir a ficha; se custar caro, viram leitura sob demanda.</li>
+        </ul></div>
+        <div class="review-box"><h3>(iii) Prós e contras</h3><ul class="review-list">
+          <li><strong>Prós:</strong> a mais compacta: as linhas de 44 px deixam ver tudo sem rolar, e o painel do lado junta o que decide notificar e liberar; leva da ficha à lista filtrada num clique.</li>
+          <li><strong>Contras:</strong> com o painel do lado, a linha corta nome e cidade mais cedo; o retrato aberto fica mais estreito que na A.</li>
+        </ul></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<div class="seletor-opcoes" id="seletor-opcoes" role="group" aria-label="Trocar a opção da maquete">
+  <button type="button" data-opcao="a" aria-pressed="true">A · Blocos por papel</button>
+  <button type="button" data-opcao="b" aria-pressed="false">B · Indicadores e tabela</button>
+  <button type="button" data-opcao="c" aria-pressed="false">C · Linhas e painel do lado</button>
+</div>
+<div class="toast" id="toast" role="status" hidden></div>
+<div id="gaveta-raiz"></div>
+
+<script>
+(function () {
+  var sb = document.getElementById('ps-sb');
+  var borda = sb.querySelector('.ps-sb__borda');
+  var comTitulo = sb.querySelectorAll('.ps-sb__menu .ps-sb__item, .ps-sb__sair, .ps-sb__busca');
+  function nome(el) { var t = el.querySelector('.ps-sb__texto, .ps-sb__busca-texto'); return t && t.firstChild ? t.firstChild.textContent.trim() : ''; }
+  function aplica(recolhida) {
+    var rotulo = recolhida ? 'Expandir menu' : 'Recolher menu';
+    sb.setAttribute('data-estado', recolhida ? 'recolhida' : 'aberta');
+    borda.setAttribute('aria-expanded', recolhida ? 'false' : 'true');
+    borda.setAttribute('aria-label', rotulo);
+    borda.setAttribute('title', rotulo);
+    Array.prototype.forEach.call(comTitulo, function (el) {
+      if (recolhida) el.setAttribute('title', nome(el)); else el.removeAttribute('title');
+    });
+  }
+  aplica(window.location.hash === '#recolhida');
+  borda.addEventListener('click', function () { aplica(sb.getAttribute('data-estado') !== 'recolhida'); });
+  window.addEventListener('hashchange', function () { aplica(window.location.hash === '#recolhida'); });
+  // Referência: os links não navegam; clicar num item do menu só move o destaque (aria-current).
+  sb.addEventListener('click', function (ev) {
+    var a = ev.target.closest('a');
+    if (!a) return;
+    ev.preventDefault();
+    if (!a.closest('.ps-sb__menu')) return;
+    var atual = sb.querySelector('.ps-sb__menu [aria-current="page"]');
+    if (atual) atual.removeAttribute('aria-current');
+    a.setAttribute('aria-current', 'page');
+  });
+})();
+(function () {
+  /* o menu rola por dentro: mostra o grupo PÁTIOS com o item ativo */
+  var menu = document.querySelector('.ps-sb__menu'), at = menu && menu.querySelector('[aria-current="page"]');
+  if (at) { var r = at.getBoundingClientRect(), mr = menu.getBoundingClientRect(); menu.scrollTop += (r.top - mr.top) - mr.height / 2 + r.height / 2; }
+})();
+/* ─── utilidades da maquete (fora do produto) ─── */
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => Array.prototype.slice.call(r.querySelectorAll(s));
+const P = {
+  search: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
+  filter: '<polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/>',
+  columns: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/><path d="M15 3v18"/>',
+  download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/>',
+  plus: '<path d="M5 12h14"/><path d="M12 5v14"/>',
+  alert: '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
+  chevD: '<path d="m6 9 6 6 6-6"/>',
+  chevR: '<path d="m9 18 6-6-6-6"/>',
+  chevL: '<path d="m15 18-6-6 6-6"/>',
+  arrowL: '<path d="m12 19-7-7 7-7"/><path d="M19 12H5"/>',
+  car: '<path d="M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9C18.7 10.6 16 10 16 10s-1.3-1.4-2.2-2.3c-.5-.4-1.1-.7-1.8-.7H5c-.6 0-1.1.4-1.4.9l-1.4 2.9A3.7 3.7 0 0 0 2 12v4c0 .6.4 1 1 1h2"/><circle cx="7" cy="17" r="2"/><path d="M9 17h6"/><circle cx="17" cy="17" r="2"/>',
+  truck: '<path d="M14 18V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v11a1 1 0 0 0 1 1h2"/><path d="M15 18H9"/><path d="M19 18h2a1 1 0 0 0 1-1v-3.65a1 1 0 0 0-.22-.624l-3.48-4.35A1 1 0 0 0 17.52 8H14"/><circle cx="17" cy="18" r="2"/><circle cx="7" cy="18" r="2"/>',
+  bike: '<circle cx="18.5" cy="17.5" r="3.5"/><circle cx="5.5" cy="17.5" r="3.5"/><circle cx="15" cy="5" r="1"/><path d="M12 17.5V14l-3-3 4-3 2 3h2"/>',
+  clock: '<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>',
+  shield: '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/>',
+  scale: '<path d="m16 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z"/><path d="m2 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z"/><path d="M7 21h10"/><path d="M12 3v18"/><path d="M3 7h2c2 0 5-1 7-2 2 1 5 2 7 2h2"/>',
+  inbox: '<polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>',
+  stack: '<path d="M21 7h-3a2 2 0 0 1-2-2V2"/><path d="M21 6v6.5c0 .8-.7 1.5-1.5 1.5h-7c-.8 0-1.5-.7-1.5-1.5v-9c0-.8.7-1.5 1.5-1.5H17Z"/><path d="M7 8v8.8c0 .3.2.6.4.8.2.2.5.4.8.4H15"/><path d="M3 12v8.8c0 .3.2.6.4.8.2.2.5.4.8.4H11"/>',
+  refresh: '<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>',
+  x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+  check: '<path d="M20 6 9 17l-5-5"/>',
+  checkCircle: '<path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><path d="m9 11 3 3L22 4"/>',
+  circle: '<circle cx="12" cy="12" r="10"/>',
+  mapPin: '<path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0"/><circle cx="12" cy="10" r="3"/>',
+  printer: '<path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><path d="M6 9V3a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v6"/><rect x="6" y="14" width="12" height="8" rx="1"/>',
+  pencil: '<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/>',
+  move: '<path d="m16 3 4 4-4 4"/><path d="M20 7H4"/><path d="m8 21-4-4 4-4"/><path d="M4 17h16"/>',
+  camera: '<path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/>',
+  file: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/>',
+  lock: '<rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
+  landmark: '<line x1="3" x2="21" y1="22" y2="22"/><line x1="6" x2="6" y1="18" y2="11"/><line x1="10" x2="10" y1="18" y2="11"/><line x1="14" x2="14" y1="18" y2="11"/><line x1="18" x2="18" y1="18" y2="11"/><polygon points="12 2 20 7 4 7"/>',
+  history: '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/>',
+  clipboard: '<rect width="8" height="4" x="8" y="2" rx="1" ry="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M12 11h4"/><path d="M12 16h4"/><path d="M8 11h.01"/><path d="M8 16h.01"/>',
+  wifiOff: '<path d="M12 20h.01"/><path d="M8.5 16.429a5 5 0 0 1 7 0"/><path d="M5 12.859a10 10 0 0 1 5.17-2.69"/><path d="M19 12.859a10 10 0 0 0-2.007-1.523"/><path d="M2 8.82a15 15 0 0 1 4.177-2.643"/><path d="M22 8.82a15 15 0 0 0-11.288-3.764"/><path d="m2 2 20 20"/>',
+  cloudUp: '<path d="M12 13v8"/><path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242"/><path d="m8 17 4-4 4 4"/>',
+  home: '<path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+  map: '<path d="M14.106 5.553a2 2 0 0 0 1.788 0l3.659-1.83A1 1 0 0 1 21 4.619v12.764a1 1 0 0 1-.553.894l-4.553 2.277a2 2 0 0 1-1.788 0l-4.212-2.106a2 2 0 0 0-1.788 0l-3.659 1.83A1 1 0 0 1 3 19.381V6.618a1 1 0 0 1 .553-.894l4.553-2.277a2 2 0 0 1 1.788 0z"/><path d="M15 5.764v15"/><path d="M9 3.236v15"/>',
+  wallet: '<path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/>',
+  user: '<path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>',
+  sign: '<path d="M12 20h9"/><path d="M16.376 3.622a1 1 0 0 1 3.002 3.002L7.368 18.635a2 2 0 0 1-.855.506l-2.872.838a.5.5 0 0 1-.62-.62l.838-2.872a2 2 0 0 1 .506-.854z"/>',
+  fuel: '<line x1="3" x2="15" y1="22" y2="22"/><line x1="4" x2="14" y1="9" y2="9"/><path d="M14 22V4a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v18"/><path d="M14 13h2a2 2 0 0 1 2 2v2a2 2 0 0 0 2 2a2 2 0 0 0 2-2V9.83a2 2 0 0 0-.59-1.42L18 5"/>',
+  gauge: '<path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/>',
+  clip: '<path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/>',
+  scan: '<path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M7 12h10"/>',
+  info: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>',
+  trend: '<polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/>',
+  link: '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
+  more: '<circle cx="12" cy="12" r="1"/><circle cx="12" cy="5" r="1"/><circle cx="12" cy="19" r="1"/>',
+  warehouse: '<path d="M18 21V10a1 1 0 0 0-1-1H7a1 1 0 0 0-1 1v11"/><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 1.132-1.803l7.95-3.974a2 2 0 0 1 1.837 0l7.948 3.974A2 2 0 0 1 22 8z"/><path d="M6 13h12"/><path d="M6 17h12"/>',
+  key: '<path d="m15.5 7.5 2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4"/><path d="m21 2-9.6 9.6"/><circle cx="7.5" cy="15.5" r="5.5"/>',
+  gavel: '<path d="m14.5 12.5-8 8a2.119 2.119 0 1 1-3-3l8-8"/><path d="m16 16 6-6"/><path d="m8 8 6-6"/><path d="m9 7 8 8"/><path d="m21 11-8-8"/>',
+  tag: '<path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z"/><circle cx="7.5" cy="7.5" r=".5" fill="currentColor"/>',
+  sync: '<path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/>',
+  signal: '<path d="M2 20h.01"/><path d="M7 20v-4"/><path d="M12 20v-8"/><path d="M17 20V8"/>',
+  battery: '<rect width="16" height="10" x="2" y="7" rx="2" ry="2"/><line x1="22" x2="22" y1="11" y2="13"/><rect width="9" height="6" x="4" y="9" rx="1" fill="currentColor" stroke="none"/>'
+};
+function ic(n, s, extra) { s = s || 16; return '<svg width="' + s + '" height="' + s + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"' + (extra ? ' ' + extra : '') + '>' + (P[n] || '') + '</svg>'; }
+function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+/* StatePanel (frontend/src/components/patterns/StatePanel.tsx): card branco, círculo 60, título 16/800, detalhe 13 */
+function statePanel(tone, title, detail, action) {
+  const T = {
+    error: { b: '#FECACA', c: '#FEF2F2', i: '#DC2626', ic: 'alert' },
+    forbidden: { b: '#E2E8F0', c: '#F1F5F9', i: '#94A3B8', ic: 'shield' },
+    empty: { b: '#E2E8F0', c: '#F1F5F9', i: '#94A3B8', ic: 'clipboard' }
+  }[tone];
+  return '<div class="sp" data-state="' + tone + '"' + (tone === 'error' ? ' role="alert"' : '') + ' style="border-color:' + T.b + '">' +
+    '<span class="sp__c" style="background:' + T.c + ';color:' + T.i + '">' + ic(T.ic, 28) + '</span>' +
+    '<b class="sp__t">' + esc(title) + '</b><p class="sp__d">' + detail + '</p>' +
+    (action ? '<button type="button" class="pat-btn pat-btn--primary" data-acao-estado>' + action + '</button>' : '') + '</div>';
+}
+
+Object.assign(P, {
+  mail: '<rect width="20" height="16" x="2" y="4" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/>',
+  users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+  userPlus: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="19" x2="19" y1="8" y2="14"/><line x1="22" x2="16" y1="11" y2="11"/>',
+  userX: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="17" x2="22" y1="8" y2="13"/><line x1="22" x2="17" y1="8" y2="13"/>',
+  eyeOff: '<path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49"/><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"/><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"/><path d="m2 2 20 20"/>',
+  pause: '<rect x="14" y="4" width="4" height="16" rx="1"/><rect x="6" y="4" width="4" height="16" rx="1"/>',
+  calendar: '<path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/>',
+  help: '<circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/>',
+  arrowR: '<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>',
+  sparkles: '<path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/>',
+  receipt: '<path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"/><path d="M16 8h-6a2 2 0 1 0 0 4h4a2 2 0 1 1 0 4H8"/><path d="M12 17.5v-11"/>',
+  barChart: '<path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/>',
+  unlock: '<rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/>'
+});
+
+/* estado da maquete pela URL: #opcao=b&tela=lista&estado=vazio&perfil=gestor&gaveta=1&rolar=retira&captura=1 */
+const M = (function () {
+  const q = new URLSearchParams(location.hash.replace(/^#/, ''));
+  return {
+    opcao: (q.get('opcao') || 'a').toLowerCase(), tela: q.get('tela') || 'ficha', estado: q.get('estado') || 'normal',
+    perfil: q.get('perfil') || 'consulta', abre: q.get('abre') || '', gaveta: q.get('gaveta') === '1', rolar: q.get('rolar') || '', captura: q.get('captura') === '1'
+  };
+})();
+function gravaHash() {
+  const q = new URLSearchParams();
+  q.set('opcao', M.opcao); if (M.tela !== 'ficha') q.set('tela', M.tela); if (M.estado !== 'normal') q.set('estado', M.estado);
+  if (M.perfil !== 'consulta') q.set('perfil', M.perfil); if (M.gaveta) q.set('gaveta', '1'); if (M.captura) q.set('captura', '1');
+  history.replaceState(null, '', '#' + q.toString());
+}
+function toast(msg) {
+  const t = $('#toast'); if (!t || M.captura) return;
+  t.textContent = msg; t.hidden = false; clearTimeout(toast._t); toast._t = setTimeout(function () { t.hidden = true; }, 2600);
+}
+const GESTOR = function () { return M.perfil === 'gestor'; };
+
+/* ─── dados de exemplo (fictícios: placa EXM, nomes "Exemplo", documentos que não existem) ─── */
+const D = { placa: 'EXM2B45', aut: 'PRF', doc: 'AR 2026/01588', dias: 69, fin: 'Financeira Exemplo', entrada: '03/10/2026 09:40', media: 3 };
+const R = [
+  { id: 'r1', papel: 'OWNER', rot: 'Proprietário', ico: 'user', nome: 'Ana Exemplo Lima', tipo: 'CPF', num: '000.456.789-00', mask: '***.456.789-**',
+    end: 'Rua Exemplo, 100 · Centro · Campinas/SP · CEP 13000-000', cid: 'Campinas', uf: 'SP', fone: '(19) 90000-0101', email: 'ana@exemplo.com.br',
+    reg: '03/10/2026 09:52', por: 'Usuário Exemplo', fonte: 'Operação do pátio', atrasoH: 0.2, atrasoT: '12 min',
+    atual: 'Rua Modelo, 200 · Jardim Exemplo · Campinas/SP', desde: '02/12/2026', erp: 3, selos: [['endereço mudou', 'aviso']] },
+  { id: 'r2', papel: 'BUYER', rot: 'Comprador', ico: 'user', nome: 'Bruno Exemplo Reis', tipo: 'CPF', num: '000.333.444-00', mask: '***.333.444-**',
+    end: '', cid: 'Sumaré', uf: 'SP', fone: '(19) 90000-0202', email: '', reg: '05/10/2026 10:15', por: 'Usuário Exemplo', fonte: 'Operação do pátio',
+    atrasoH: 48.6, atrasoT: '2 dias', atual: '', desde: '', erp: 2, tarde: true, selos: [['sem endereço', 'aviso']] },
+  { id: 'r3', papel: 'DRIVER', rot: 'Condutor na remoção', curto: 'Condutor', ico: 'truck', nome: 'Carlos Exemplo Ruiz', tipo: 'Estrangeiro', num: '4.000.456', pais: 'Paraguai', mask: 'final 456',
+    end: '', cid: '', uf: '', fone: '', email: '', reg: '03/10/2026 09:45', por: 'Agente Exemplo', fonte: 'Remoção (guincho)', atrasoH: 0.1, atrasoT: '5 min',
+    atual: '', desde: '', erp: 1, selos: [['sem telefone', 'neutro']] }
+];
+const VAZIOS = [['ATTORNEY', 'Procurador', 'exige a procuração'], ['PAYER', 'Pagador', 'quem paga a guia']];
+const ENC = [{ rot: 'Pagador', nome: 'Dora Exemplo Melo', de: '03/10/2026', ate: '04/10/2026', motivo: 'trocado pelo operador', por: 'Usuário Exemplo' }];
+const LISTA = { total: 128, semProp: 14, semEnd: 9, fin: 31 };
+const PROC = [
+  ['EXM1A07', 'Fiat Uno', 'Vermelho', 'Custódia ativa', 'Pátio Central', '28/11/2026', 'PRF'],
+  ['EXM3C21', 'VW Gol', 'Branco', 'Custódia ativa', 'Pátio Central', '25/11/2026', 'Prefeitura Exemplo'],
+  ['EXM0D58', 'Honda CG 160', 'Preto', 'Recepção', 'Pátio Norte', '24/11/2026', 'Polícia Militar'],
+  ['EXM6F12', 'Renault Sandero', 'Prata', 'Custódia ativa', 'Pátio Central', '19/11/2026', 'PRF'],
+  ['EXM9H33', 'Ford Ka', 'Azul', 'Notificação enviada', 'Pátio Norte', '12/11/2026', 'Detran Exemplo'],
+  ['EXM4J90', 'Chevrolet Prisma', 'Cinza', 'Custódia ativa', 'Pátio Central', '06/11/2026', 'Prefeitura Exemplo'],
+  ['EXM2K15', 'Yamaha Factor', 'Vermelho', 'Notificação enviada', 'Pátio Norte', '30/10/2026', 'Polícia Militar'],
+  ['EXM8L44', 'Toyota Corolla', 'Preto', 'Custódia ativa', 'Pátio Central', '21/10/2026', 'PRF']
+];
+/* estado de interação por opção */
+const F = { a: { aberto: 'r1', filtroL: 'semEnd' }, b: { aberto: null, filtro: null, filtroL: 'semEnd' }, c: { aberto: 'r2', vista: 'ativos', filtroL: 'semEnd' }, retira: 'r1', recebe: 'OWNER', gPapel: 'ATTORNEY' };
+
+/* ─── máscara (feita pelo servidor; a tela só mostra o que vem) ─── */
+function ini(n) { return n.split(/\s+/).filter(Boolean).map(function (w) { return w.charAt(0).toUpperCase() + '.'; }).join(' '); }
+function nomeV(r) { return GESTOR() ? r.nome : ini(r.nome); }
+function docV(r) {
+  if (r.tipo === 'Estrangeiro') return GESTOR() ? 'Estrangeiro ' + r.num : 'Estrangeiro · ' + r.mask;
+  return r.tipo + ' ' + (GESTOR() ? r.num : r.mask);
+}
+function cidV(r) { if (!r.cid) return '<span class="mute">sem cidade</span>'; return GESTOR() ? esc(r.cid + ' / ' + r.uf) : esc(r.cid.charAt(0) + '. / ' + r.uf); }
+function pillS(t, tom) { return '<span class="pill-s tom-' + tom + '">' + esc(t) + '</span>'; }
+function selos(r) { return r.selos.length ? r.selos.map(function (s) { return pillS(s[0], s[1]); }).join('') : pillS('completo', 'ok'); }
+function campoL(rot, val) { return '<div class="campo-l"><span>' + rot + '</span><b>' + val + '</b></div>'; }
+
+/* ─── pedaços comuns à ficha ─── */
+function voltar() { return '<button type="button" class="back-link">' + ic('arrowL', 14) + 'Voltar aos processos</button>'; }
+function cabecalho() {
+  return voltar() + '<header class="pat-page-header"><div class="pat-page-header__lead"><div class="pat-page-header__kicker">PÁTIOS · PROCESSOS</div>' +
+    '<h1 class="pat-page-header__title dossie-tit"><span class="placa-g">' + D.placa + '</span><span class="pat-pill" style="background:#EFF6FF;color:#1D4ED8"><span class="pat-pill__dot" style="background:#2563EB"></span>Custódia ativa</span>' +
+    '<span class="fin-chip">' + ic('landmark', 12) + 'Financiado · ' + D.fin + '</span></h1>' +
+    '<p class="pat-page-header__subtitle">Autoridade solicitante: ' + D.aut + ' · Documento de remoção ' + D.doc + ' · ' + D.dias + ' dias no pátio</p></div>' +
+    '<div class="pat-page-header__actions"><button type="button" class="pat-btn">' + ic('printer', 14) + 'Imprimir</button>' + (GESTOR() ? '<button type="button" class="pat-btn">' + ic('pencil', 14) + 'Corrigir dados</button><button type="button" class="pat-btn pat-btn--primary">' + ic('move', 14) + 'Mover vaga</button>' : '') + '</div></header>';
+}
+function identC() {
+  const f = [['Placa', 'EXM2B45', 1], ['Marca / modelo', 'Chevrolet Onix'], ['Cor', 'Prata'], ['Ano', '2019'], ['Documento de remoção', 'AR 2026/01588'], ['Entrada no pátio', D.entrada, 1]];
+  return '<section class="ui-card fcard"><div class="ui-card__header"><h2>' + ic('car', 16) + 'Identificação e origem</h2><span class="cartao-existe">resumo · o cartão de hoje segue igual</span></div><div class="ident-c">' +
+    f.map(function (x) { return '<div class="info"><span>' + x[0] + '</span><b class="' + (x[2] ? 'mono' : '') + '">' + x[1] + '</b></div>'; }).join('') + '</div></section>';
+}
+function desat() { return M.estado === 'desatualizado' ? '<div class="pat-banner pat-banner--warning" role="status">' + ic('clock', 15) + 'Mostrando as pessoas do processo como estavam às 10:42. Não foi possível atualizar agora.<button type="button" class="pat-link">Atualizar</button></div>' : ''; }
+function regPor(r) {
+  return esc(r.reg) + (GESTOR() ? ' · por <b>' + esc(r.por) + '</b>' : '') + ' <span class="mute">· ' + esc(r.fonte) + '</span>';
+}
+function faixa() {
+  return '<div class="faixa-p" role="note"><b>' + ic('mail', 14) + 'Para notificar:</b><span class="ok">' + ic('check', 13) + ' endereço do proprietário completo</span><span class="pend">· o endereço mudou em 02/12, confira</span>' +
+    '<span class="sep" aria-hidden="true"></span><b>' + ic('unlock', 14) + 'Para liberar:</b><span class="pend">quem retira ainda não foi escolhido</span>' +
+    '<button type="button" class="pat-link" data-ir="retira">Ir para Quem retira ' + ic('arrowR', 12) + '</button></div>';
+}
+function foraNormal() {
+  return '<div class="fora">' + pillS('fora do normal', 'aviso') + '<span>' + (GESTOR() ? 'Bruno Exemplo Reis' : 'O comprador') + ' foi registrado <b>2 dias</b> depois da entrada; no seu escopo, a média é de <b>' + D.media + ' h</b>. Ele aparece em outro processo desta organização.</span></div>';
+}
+function contagem(r) {
+  return '<div class="alerta-p tom-info">' + ic('car', 15) + '<div><b>Aparece em ' + r.erp + ' processo' + (r.erp > 1 ? 's' : '') + ' desta organização</b>' +
+    (r.erp > 1 ? 'Este e mais ' + (r.erp - 1) + ', no seu escopo de pátios.' : 'Só neste, no seu escopo de pátios.') + ' Histórico do sistema antigo: ainda não disponível.</div></div>';
+}
+function detalhe(r) {
+  let h = '<div class="det-p__g"><div class="det-p__col"><div class="secao-t">Retrato desta entrada</div>' +
+    campoL('Nome', '<strong>' + esc(nomeV(r)) + '</strong>') + campoL('Documento', esc(docV(r)) + (r.pais ? ' <span class="mute">· ' + r.pais + '</span>' : '')) +
+    campoL('Endereço', r.end ? esc(GESTOR() ? r.end : r.cid.charAt(0) + '. / ' + r.uf) : pillS('sem endereço', 'aviso')) +
+    campoL('Telefone', r.fone ? esc(GESTOR() ? r.fone : 'final ' + r.fone.replace(/\D/g, '').slice(-3)) : '<span class="mute">não informado</span>') +
+    campoL('E-mail', r.email ? esc(GESTOR() ? r.email : '***@' + r.email.split('@')[1]) : '<span class="mute">não informado</span>') +
+    campoL('Registrado em', regPor(r)) +
+    '<p class="nota-p">' + ic('info', 12) + 'O retrato guarda o que foi escrito nesta entrada e não muda.</p></div>';
+  h += '<div class="det-p__col"><div class="secao-t">Cadastro atual da pessoa</div>';
+  if (r.atual) {
+    h += campoL('Endereço vigente', esc(GESTOR() ? r.atual : 'C. / SP') + ' <span class="mute">· desde ' + r.desde + '</span>');
+    h += '<div class="alerta-p tom-aviso">' + ic('mapPin', 15) + '<div><b>O endereço mudou depois desta entrada</b>O retrato continua com o endereço de 03/10. Confira qual usar antes de notificar.</div></div>';
+  } else h += campoL('Endereço vigente', pillS('sem endereço', 'aviso') + ' <span class="mute">complete para notificar</span>');
+  if (r.tarde) h += '<div class="alerta-p tom-aviso">' + ic('clock', 15) + '<div><b>Registrado ' + r.atrasoT + ' depois da entrada</b>No seu escopo, a média até registrar um papel é de ' + D.media + ' h.</div></div>';
+  h += contagem(r) + '</div></div>';
+  h += '<div class="det-p__acoes">' + (GESTOR()
+    ? '<button type="button" class="pat-btn pat-btn--sm">' + ic('pencil', 13) + 'Corrigir o cadastro</button><button type="button" class="pat-btn pat-btn--sm pat-btn--perigo">' + ic('pause', 13) + 'Encerrar o papel…</button><button type="button" class="pat-btn pat-btn--sm">' + ic('users', 13) + 'Abrir em Pessoas</button><span class="mute">Corrigir cria contato novo e guarda o anterior; para trocar a pessoa, encerre o papel e registre outra.</span>'
+    : '<span class="mute">' + ic('lock', 12) + ' Seu perfil vê o resumo das pessoas do processo, sem ações.</span>') + '</div>';
+  return h;
+}
+function historico() {
+  return '<details><summary>' + ic('history', 14) + ENC.length + ' papel encerrado</summary>' + ENC.map(function (e) {
+    return '<div class="enc"><b>' + e.rot + '</b> · ' + esc(GESTOR() ? e.nome : ini(e.nome)) + ' <span class="mute">· de ' + e.de + ' a ' + e.ate + ' · ' + e.motivo + (GESTOR() ? ' · por ' + e.por : '') + '</span></div>';
+  }).join('') + '<p class="nota-p">' + ic('info', 12) + 'Papel encerrado não some: o retrato fica guardado como foi escrito.</p></details>';
+}
+function financ() { return '<div class="secao-t">Financiamento</div><div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12.5px;color:#334155">' + pillS(D.fin, 'info') + '<span class="mute">fora dos papéis; não muda o proprietário</span></div>'; }
+function priv() {
+  return '<p class="priv">' + ic(GESTOR() ? 'shield' : 'eyeOff', 13) + (GESTOR() ? 'Você vê os dados completos porque tem a permissão de dados pessoais; esta abertura fica registrada.' : 'Você vê iniciais, parte do documento e a cidade abreviada. Os dados completos ficam com quem tem a permissão de dados pessoais.') + '</p>';
+}
+function botaoRegistrar() { return GESTOR() ? '<button type="button" class="pat-btn pat-btn--sm pat-btn--primary" data-gaveta>' + ic('userPlus', 14) + 'Registrar pessoa</button>' : ''; }
+function cabCartao(extra) {
+  return '<div class="ui-card__header"><h2>' + ic('users', 16) + 'Pessoas do processo</h2><div class="fcard__h-r">' + (extra || '') + '<span class="cont">3 papéis ativos · 1 encerrado</span>' + botaoRegistrar() + '</div></div>';
+}
+/* estados §7 no cartão (o resto da ficha segue) */
+function estadoCartao(cab) {
+  const head = '<section class="ui-card fcard" id="sec-pessoas"><div class="ui-card__header"><h2>' + ic('users', 16) + 'Pessoas do processo</h2></div>';
+  if (M.estado === 'carregando') return head + '<div class="papeis" aria-busy="true">' + [1, 2, 3, 4, 5].map(function () { return '<div class="papel" style="cursor:default"><span class="sk" style="width:60%;height:10px"></span><span class="sk" style="width:85%;height:15px;margin-top:6px"></span><span class="sk" style="width:55%;height:10px;margin-top:6px"></span></div>'; }).join('') + '</div><span class="sk" style="height:120px"></span><span class="ps-sr" role="status">Carregando as pessoas do processo…</span></section>';
+  if (M.estado === 'vazio') return head + statePanel('empty', 'Nenhuma pessoa registrada neste processo', 'Registre o proprietário para notificar e para liberar. Veículos da migração chegam com as pessoas do sistema antigo.', GESTOR() ? ic('userPlus', 14) + 'Registrar o proprietário' : null) + '</section>';
+  if (M.estado === 'erro') return head + statePanel('error', 'Não foi possível carregar as pessoas do processo', 'O resto da ficha continua disponível. Verifique a conexão e tente de novo.', ic('refresh', 14) + 'Tentar de novo') + '</section>';
+  if (M.estado === 'acesso') return head + statePanel('forbidden', 'Acesso não permitido', 'O seu perfil não vê as pessoas deste processo. Peça acesso ao administrador da organização.', null) + '</section>';
+  return null;
+}
+/* Quem retira (cartão da liberação que já existe, ajustado) */
+function quemRetira() {
+  if (M.estado !== 'normal' && M.estado !== 'desatualizado') {
+    const msg = { carregando: '', vazio: 'Ninguém registrado neste processo ainda. Registre o proprietário para escolher quem retira entre as pessoas do processo.', erro: 'As pessoas do processo não carregaram. A escolha de quem retira volta quando elas carregarem.', acesso: 'O seu perfil não vê as pessoas deste processo, então não escolhe quem retira.' }[M.estado];
+    return '<section class="ui-card fcard" id="sec-retira"><div class="ui-card__header"><h2>' + ic('unlock', 16) + 'Quem retira e quem recebe a nota</h2><span class="cartao-existe">no painel de Liberação de hoje</span></div>' + (msg ? '<p class="neutro">' + ic('info', 14) + msg + '</p>' : '<span class="sk" style="height:90px" aria-busy="true"></span>') + '</section>';
+  }
+  const ops = R.map(function (r) { return [r.id, r.rot, nomeV(r) + ' · ' + docV(r), r.papel]; }).concat([['terceiro', 'Outra pessoa', 'exige a autorização do proprietário', '']]);
+  const sel = F.retira;
+  const lista = '<div class="ret-op" role="radiogroup" aria-label="Quem retira">' + ops.map(function (o) {
+    const on = GESTOR() && sel === o[0];
+    return '<label class="' + (on ? 'is-on' : '') + (GESTOR() ? '' : ' is-off') + '"><input type="radio" name="retira" value="' + o[0] + '"' + (on ? ' checked' : '') + (GESTOR() ? '' : ' disabled') + '><span><b>' + o[1] + '</b> <span class="mute">· ' + esc(o[2]) + '</span></span>' +
+      (o[3] === 'OWNER' ? pillS('prevalece', 'info') : o[0] === 'terceiro' ? pillS('autorização', 'neutro') : '') + '</label>';
+  }).join('') + '</div>';
+  const nota = '<span class="rot">Quem recebe a nota</span><div class="seg" role="group" aria-label="Quem recebe a nota">' +
+    [['OWNER', 'Proprietário', ''], ['ATTORNEY', 'Procurador', 'Não há procurador ativo neste processo'], ['DRIVER', 'Condutor', '']].map(function (n) {
+      return '<button type="button" data-recebe="' + n[0] + '" aria-pressed="' + (F.recebe === n[0]) + '"' + (n[2] || !GESTOR() ? ' disabled' : '') + (n[2] ? ' title="' + n[2] + '"' : '') + '>' + n[1] + '</button>';
+    }).join('') + '</div><span class="ajuda">Só quem tem papel ativo. Procurador: nenhum registrado neste processo.</span>';
+  const prox = '<div class="alerta-p tom-aviso" style="margin-top:12px">' + ic('sparkles', 15) + '<div><b>Próximo passo</b>' + (GESTOR() ? 'Com quem retira escolhido, só falta a autorização da autoridade. <button type="button" class="pat-btn pat-btn--sm" style="margin-top:6px">Registrar a autorização</button>' : 'Falta escolher quem retira e a autorização da autoridade.') + '</div></div>';
+  return '<section class="ui-card fcard" id="sec-retira"><div class="ui-card__header"><h2>' + ic('unlock', 16) + 'Quem retira e quem recebe a nota</h2><span class="cartao-existe">no painel de Liberação de hoje</span></div>' +
+    '<div class="ret-g"><div><span class="rot">Quem retira</span>' + lista + '<span class="ajuda">Escolhido entre as pessoas do processo; nome, documento e relação vêm do papel. Procurador exige a procuração.</span></div>' +
+    '<div>' + nota + prox + (GESTOR() ? '' : '<p class="nota-p" style="margin-top:10px">' + ic('lock', 12) + 'Seu perfil vê o resumo; registrar a retirada é de quem processa a liberação.</p>') + '</div></div></section>';
+}
+function maisSecoes() { return '<p class="mais-secoes">Continuam abaixo, como hoje: Integridade, Linha do tempo, Vistoria e fotos, Checklist, Guia de débitos, Liberação, Leilão e Liquidação.</p>'; }
+function especialFicha() {
+  if (M.estado === 'acesso-ficha') return null;
+  return null;
+}
+
+/* ─── A · blocos por papel (a aparência aprovada no lote de 03/12, no shell de produção) ─── */
+function opA() {
+  const e = estadoCartao();
+  let card = e;
+  if (!card) {
+    const f = F.a;
+    let h = '<section class="ui-card fcard" id="sec-pessoas">' + cabCartao() + desat() + faixa() + foraNormal();
+    h += '<div class="papeis">' + R.map(function (r) {
+      return '<button type="button" class="papel" data-papel="' + r.id + '" aria-expanded="' + (f.aberto === r.id) + '"><span class="papel__r">' + r.rot + ic('chevD', 14) + '</span>' +
+        '<span class="papel__n" title="' + esc(nomeV(r)) + '">' + esc(nomeV(r)) + '</span><span class="papel__d">' + esc(docV(r)) + '</span><span class="papel__d">' + cidV(r) + '</span><span class="papel__s">' + selos(r) + '</span></button>';
+    }).join('') + VAZIOS.map(function (v) {
+      return '<div class="papel papel--vazio" role="group" aria-label="' + v[1] + ', não registrado"><span class="papel__r">' + v[1] + '</span><span class="papel__n">não registrado</span><span class="papel__d">' + v[2] + '</span>' +
+        (GESTOR() ? '<span class="papel__s"><button type="button" class="pat-btn pat-btn--sm" data-gaveta data-papel-novo="' + v[0] + '">' + ic('plus', 12) + 'Registrar</button></span>' : '') + '</div>';
+    }).join('') + '</div>';
+    const ab = R.filter(function (r) { return r.id === f.aberto; })[0];
+    h += ab ? '<div class="det-p" id="det-' + ab.id + '">' + detalhe(ab) + '</div>' : '<p class="nota-p" style="margin:0 0 12px">' + ic('info', 12) + 'Clique num papel para ver o retrato desta entrada ao lado do cadastro atual da pessoa.</p>';
+    h += '<div class="rodape-p"><div>' + financ() + '</div><div><div class="secao-t">Histórico de papéis</div>' + historico() + '</div></div>' + priv() + '</section>';
+    card = h;
+  }
+  return cabecalho() + '<div class="pilha">' + identC() + card + quemRetira() + maisSecoes() + '</div>';
+}
+
+/* ─── B · indicadores do cartão, tabela de papéis (linha que abre) e gráfico que filtra ─── */
+function opB() {
+  const e = estadoCartao();
+  let card = e;
+  if (!card) {
+    const f = F.b;
+    const K = [
+      ['ativos', 'users', '#2563EB', '#EFF6FF', '3', 'Papéis ativos', 'proprietário, comprador e condutor'],
+      ['pend', 'alert', '#D97706', '#FFFBEB', '2', 'Pendências', 'a conferir antes de notificar'],
+      ['fora', 'clock', '#EA580C', '#FFF7ED', '1', 'Fora do normal', 'registrado depois da média'],
+      ['enc', 'history', '#64748B', '#F1F5F9', '1', 'Encerrados', 'histórico guardado']
+    ];
+    const kp = '<div class="kpi-p">' + K.map(function (k) {
+      return '<button type="button" class="pat-kpi pat-kpi--clickable" data-filtro="' + k[0] + '" aria-pressed="' + (f.filtro === k[0]) + '"><span class="pat-kpi__tile" style="background:' + k[3] + ';color:' + k[2] + '">' + ic(k[1], 14) + '</span><div class="pat-kpi__value">' + k[4] + '</div><div class="pat-kpi__label">' + k[5] + '</div><div class="pat-kpi__hint" title="' + k[6] + '">' + k[6] + '</div></button>';
+    }).join('') + '</div>';
+    const ROT_F = { ativos: 'Papéis ativos', pend: 'Pendências', fora: 'Fora do normal', enc: 'Encerrados', OWNER: 'Proprietário', BUYER: 'Comprador', DRIVER: 'Condutor na remoção' };
+    let linhas = R.map(function (r) { return { r: r, enc: false }; });
+    if (f.filtro === 'pend') linhas = linhas.filter(function (x) { return x.r.selos.some(function (s) { return s[1] === 'aviso'; }); });
+    else if (f.filtro === 'fora') linhas = linhas.filter(function (x) { return x.r.tarde; });
+    else if (f.filtro === 'enc') linhas = [];
+    else if (f.filtro && f.filtro !== 'ativos') linhas = linhas.filter(function (x) { return x.r.papel === f.filtro; });
+    const chip = f.filtro ? '<div class="filtro-l"><span class="pat-filtro-chip">' + ROT_F[f.filtro] + '<button type="button" data-limpa-b aria-label="Tirar o filtro ' + ROT_F[f.filtro] + '">' + ic('x', 11) + '</button></span><span class="mute" style="font-size:12px">' + (f.filtro === 'enc' ? '1 papel encerrado' : linhas.length + ' de 3 papéis ativos') + '</span></div>' : '';
+    let corpo = '';
+    if (f.filtro === 'enc') {
+      corpo = ENC.map(function (en) { return '<tr class="pat-ab-row" tabindex="0"><td><b style="color:#0f172a">' + en.rot + '</b></td><td>' + esc(GESTOR() ? en.nome : ini(en.nome)) + '</td><td class="mute">—</td><td>' + en.de + ' a ' + en.ate + '</td><td>' + pillS('encerrado', 'neutro') + '</td><td></td></tr>'; }).join('');
+    } else {
+      corpo = linhas.map(function (x) {
+        const r = x.r, ab = f.aberto === r.id;
+        return '<tr class="pat-ab-row" tabindex="0" role="button" data-linha-b="' + r.id + '" aria-expanded="' + ab + '"><td title="' + r.rot + '"><b style="color:#0f172a">' + (r.curto || r.rot) + '</b></td><td title="' + esc(nomeV(r)) + '">' + esc(nomeV(r)) + '</td><td title="' + esc(docV(r)) + '">' + esc(docV(r)) + '</td><td title="' + esc(r.reg) + '">' + r.reg.slice(0, 10) + (r.tarde ? ' <b style="color:#B45309">+2 dias</b>' : '') + '</td><td>' + selos(r) + '</td><td><span class="pat-chevron-icon">' + ic('chevD', 16) + '</span></td></tr>' +
+          (ab ? '<tr class="pat-ab-detail-row"><td colspan="6" class="pat-ab-detail-cell">' + detalhe(r) + '</td></tr>' : '');
+      }).join('');
+      if (!f.filtro || f.filtro === 'ativos') corpo += VAZIOS.map(function (v) { return '<tr class="pat-ab-row" style="cursor:default"><td><b style="color:#64748b">' + v[1] + '</b></td><td class="mute" colspan="3">não registrado · ' + v[2] + '</td><td>' + (GESTOR() ? '<button type="button" class="pat-link" data-gaveta>' + ic('plus', 12) + ' Registrar</button>' : '') + '</td><td></td></tr>'; }).join('');
+    }
+    const tabela = '<div class="b-tab"><table class="pat-ab-table"><colgroup><col style="width:14%"><col style="width:22%"><col style="width:22%"><col style="width:19%"><col style="width:23%"><col style="width:34px"></colgroup><thead><tr><th>Papel</th><th>Pessoa</th><th>Documento</th><th>Registrado em</th><th>Situação</th><th></th></tr></thead><tbody>' + corpo + '</tbody></table></div>';
+    const max = 50;
+    const graf = '<div class="b-graf"><div class="b-graf__t b-graf__t--col">Tempo até registrar cada papel<small>clique numa barra para filtrar a tabela</small></div>' + R.map(function (r) {
+      const w = Math.max(3, Math.min(100, r.atrasoH / max * 100)), cor = r.tarde ? '#F59E0B' : '#93C5FD';
+      return '<button type="button" class="barra-l" data-filtro="' + r.papel + '" aria-pressed="' + (f.filtro === r.papel) + '" aria-label="' + r.rot + ': ' + r.atrasoT + ' depois da entrada"><span class="barra-l__r">' + (r.curto || r.rot) + '</span><span class="barra-l__t"><i style="width:' + w + '%;background:' + cor + '"></i><em style="left:' + (D.media / max * 100) + '%"></em></span><span class="barra-l__v">' + r.atrasoT + '</span></button>';
+    }).join('') + '<div class="legenda-p"><span><i style="background:#93C5FD"></i>no tempo</span><span><i style="background:#F59E0B"></i>depois da média</span><span><em></em>média (' + D.media + ' h)</span></div></div>';
+    const proc = '<div class="b-graf"><div class="b-graf__t">Processos de cada pessoa<small>nesta organização</small></div>' + R.map(function (r) {
+      return '<button type="button" class="barra-l" data-abre-b="' + r.id + '" aria-label="' + r.rot + ': aparece em ' + r.erp + ' processos"><span class="barra-l__r" title="' + esc(nomeV(r)) + '">' + (r.curto || r.rot) + '</span><span class="barra-l__t"><i style="width:' + (r.erp / 4 * 100) + '%;background:#818CF8"></i></span><span class="barra-l__v">' + r.erp + '</span></button>';
+    }).join('') + '<div class="indisp" style="margin-top:8px">' + ic('info', 14) + '<div><b>Sistema antigo e tendência mês a mês: ainda não disponível.</b> O histórico chega na virada; a série por mês não vem do servidor.</div></div></div>';
+    card = '<section class="ui-card fcard" id="sec-pessoas">' + cabCartao() + desat() + kp + chip + '<div class="b-mesa"><div class="pilha" style="gap:10px">' + tabela + '<div class="rodape-p">' + '<div>' + financ() + '</div><div><div class="secao-t">Histórico de papéis</div>' + historico() + '</div></div></div><div class="pilha" style="gap:10px">' + graf + proc + '</div></div>' + priv() + '</section>';
+  }
+  return cabecalho() + '<div class="pilha">' + identC() + card + quemRetira() + maisSecoes() + '</div>';
+}
+
+/* ─── C · uma linha por papel (abre embaixo) e o painel do lado: prontidão, fora do normal, no pátio ─── */
+function opC() {
+  const e = estadoCartao();
+  let card = e;
+  if (!card) {
+    const f = F.c;
+    const vis = '<div class="seg" role="group" aria-label="Quais papéis"><button type="button" data-vista="ativos" aria-pressed="' + (f.vista === 'ativos') + '">Ativos 3</button><button type="button" data-vista="enc" aria-pressed="' + (f.vista === 'enc') + '">Encerrados 1</button><button type="button" data-vista="todos" aria-pressed="' + (f.vista === 'todos') + '">Todos</button></div>';
+    let linhas = '';
+    if (f.vista !== 'enc') {
+      linhas += R.map(function (r) {
+        const ab = f.aberto === r.id;
+        return '<div class="c-row" role="button" tabindex="0" data-linha-c="' + r.id + '" aria-expanded="' + ab + '"><span class="c-row__ic">' + ic(r.ico, 15) + '</span><span class="c-row__r">' + r.rot + '</span><span class="c-row__n" title="' + esc(nomeV(r)) + '">' + esc(nomeV(r)) + '</span><span class="c-row__d" title="' + esc(docV(r)) + '">' + esc(docV(r)) + '</span><span class="c-row__s">' + selos(r) + (r.tarde ? pillS('fora do normal', 'aviso') : '') + '</span><span class="pat-chevron-icon">' + ic('chevD', 16) + '</span></div>' +
+          (ab ? '<div class="c-det">' + detalhe(r) + '</div>' : '');
+      }).join('');
+      linhas += VAZIOS.map(function (v) { return '<div class="c-row c-row--vazio" role="group" aria-label="' + v[1] + ', não registrado"><span class="c-row__ic">' + ic('userPlus', 15) + '</span><span class="c-row__r">' + v[1] + '</span><span class="c-row__n" style="grid-column:span 2">não registrado · ' + v[2] + '</span><span class="c-row__s">' + (GESTOR() ? '<button type="button" class="pat-btn pat-btn--sm" data-gaveta>' + ic('plus', 12) + 'Registrar</button>' : '') + '</span><span></span></div>'; }).join('');
+    }
+    if (f.vista !== 'ativos') linhas += ENC.map(function (en) { return '<div class="c-row c-row--sec" tabindex="0"><span class="c-row__ic">' + ic('history', 15) + '</span><span class="c-row__r">' + en.rot + '</span><span class="c-row__n">' + esc(GESTOR() ? en.nome : ini(en.nome)) + ' <span class="mute">· ' + en.motivo + '</span></span><span class="c-row__d">' + en.de + ' a ' + en.ate + '</span><span class="c-row__s">' + pillS('encerrado', 'neutro') + '</span><span></span></div>'; }).join('');
+    const lista = '<div class="c-lista">' + linhas + '</div>';
+    const pront = '<section class="ui-card fcard"><div class="ui-card__header"><h2>' + ic('checkCircle', 15) + 'Prontidão</h2></div><ul class="req-p">' +
+      '<li class="ok">' + ic('checkCircle', 15) + '<span>Para notificar: endereço do proprietário completo</span></li>' +
+      '<li class="av">' + ic('alert', 15) + '<span>O endereço do proprietário mudou em 02/12: confira antes de emitir</span></li>' +
+      '<li class="pend">' + ic('circle', 15) + '<span>Para liberar: quem retira ainda não foi escolhido</span></li></ul>' +
+      '<button type="button" class="pat-btn pat-btn--sm" data-ir="retira" style="margin-top:10px">' + ic('arrowR', 13) + 'Ir para Quem retira</button></section>';
+    const fora = '<section class="ui-card fcard"><div class="ui-card__header"><h2>' + ic('sparkles', 15) + 'Fora do normal</h2><span class="cont">clique para abrir</span></div>' +
+      '<div class="secao-t" style="margin-bottom:4px">Processos de cada pessoa nesta organização</div>' + R.map(function (r) {
+        return '<button type="button" class="barra-l" data-abre-c="' + r.id + '" aria-pressed="' + (f.aberto === r.id) + '" aria-label="' + r.rot + ': aparece em ' + r.erp + ' processos"><span class="barra-l__r">' + (r.curto || r.rot) + '</span><span class="barra-l__t"><i style="width:' + (r.erp / 4 * 100) + '%;background:' + (r.erp > 1 ? '#818CF8' : '#C7D2FE') + '"></i></span><span class="barra-l__v">' + r.erp + '</span></button>';
+      }).join('') +
+      '<div class="alerta-p tom-aviso">' + ic('clock', 14) + '<div><b>Comprador registrado 2 dias depois</b>No seu escopo, a média é de ' + D.media + ' h.</div></div>' +
+      '<p class="nota-p">' + ic('info', 12) + 'Sistema antigo: ainda não disponível.</p></section>';
+    const patio = '<section class="ui-card fcard"><div class="ui-card__header"><h2>' + ic('warehouse', 15) + 'No seu escopo</h2><span class="cont">abre a lista</span></div><div class="gap2">' +
+      '<button type="button" class="gap-b" data-ir-lista="semProp"><b style="color:#B91C1C">' + LISTA.semProp + '</b><span>Sem proprietário</span><small>não dá para notificar</small></button>' +
+      '<button type="button" class="gap-b" data-ir-lista="semEnd"><b style="color:#B45309">' + LISTA.semEnd + '</b><span>Proprietário sem endereço</span><small>a carta não sai</small></button></div></section>';
+    card = '<section class="ui-card fcard" id="sec-pessoas">' + cabCartao(vis) + desat() + '<div class="c-mesa"><div class="pilha" style="gap:12px">' + lista + '<div class="rodape-p"><div>' + financ() + '</div><div class="mute" style="font-size:12px;line-height:1.5">Uma linha por papel; clique ou Enter abre o retrato desta entrada e o cadastro atual logo abaixo. Esc fecha.</div></div>' + priv() + '</div>' +
+      '<aside class="c-lado">' + pront + fora + patio + '</aside></div></section>';
+  }
+  return cabecalho() + '<div class="pilha">' + identC() + card + quemRetira() + maisSecoes() + '</div>';
+}
+
+/* ─── Lista de Processos: os blocos de pessoas (t2-17) e a preferência (t2-18) ─── */
+function cabLista() {
+  return '<header class="pat-page-header"><div class="pat-page-header__lead"><div class="pat-page-header__kicker">PÁTIOS</div><h1 class="pat-page-header__title">' + ic('stack', 20) + ' Processos de custódia</h1>' +
+    '<p class="pat-page-header__subtitle">Veículos sob custódia da organização: situação, pátio, data de entrada e autoridade solicitante de cada processo.</p></div>' +
+    '<div class="pat-page-header__actions"><div class="pat-header-search" style="display:flex;align-items:center;gap:8px;border:1px solid #e2e8f0;border-radius:9px;padding:8px 12px;background:#fff;min-width:300px;color:#94a3b8;font-size:12.5px">' + ic('search', 14) + 'Buscar por placa, chassi, RENAVAM…</div>' + (GESTOR() ? '<button type="button" class="pat-btn pat-btn--primary">' + ic('plus', 14) + 'Novo processo</button>' : '') + '</div></header>';
+}
+const GAP = { semProp: ['Sem proprietário', 'não dá para notificar', 'userX', '#B91C1C', '#FEF2F2', 'missing_owner'], semEnd: ['Proprietário sem endereço', 'a carta não sai', 'mapPin', '#B45309', '#FFFBEB', 'owner_missing_address'], fin: ['Financiados', 'em pátio · clique para filtrar a lista', 'landmark', '#0284C7', '#F1F5F9', ''] };
+function kpiL(k, f) {
+  const g = GAP[k], v = LISTA[k];
+  return '<button type="button" class="pat-kpi pat-kpi--clickable" data-filtro-l="' + k + '" aria-pressed="' + (f.filtroL === k) + '"><div class="pat-kpi__head"><span class="pat-kpi__tile" style="background:' + g[4] + ';color:' + g[3] + '">' + ic(g[2], 16) + '</span>' + (k !== 'fin' ? '<span class="pat-kpi__tag" style="background:' + g[4] + ';color:' + g[3] + '">pessoas</span>' : '') + '</div><div class="pat-kpi__value">' + v + '</div><div class="pat-kpi__label">' + g[0] + '</div><div class="pat-kpi__hint">' + (f.filtroL === k ? 'na lista · clique para tirar o filtro' : g[1]) + '</div></button>';
+}
+function seuJeito(f) {
+  if (!f.filtroL || f.filtroL === 'fin') return '';
+  return '<div class="seu-jeito">' + ic('checkCircle', 14) + '<span><b>Do seu jeito:</b> a lista abriu no último bloco que você usou (' + GAP[f.filtroL][0] + '). Fica guardado para você nesta organização, em qualquer computador.</span><button type="button" class="pat-btn pat-btn--sm" data-zero>Começar do zero</button></div>';
+}
+function chipL(f) { return f.filtroL ? '<div class="filtro-l"><span class="pat-filtro-chip">' + GAP[f.filtroL][0] + '<button type="button" data-limpa-l aria-label="Tirar o filtro ' + GAP[f.filtroL][0] + '">' + ic('x', 11) + '</button></span></div>' : ''; }
+function stL(t) { const c = { 'Custódia ativa': ['#EFF6FF', '#1D4ED8', '#2563EB'], 'Recepção': ['#F1F5F9', '#475569', '#94A3B8'], 'Notificação enviada': ['#F5F3FF', '#6D28D9', '#7C3AED'] }[t]; return '<span class="pat-pill" style="background:' + c[0] + ';color:' + c[1] + '"><span class="pat-pill__dot" style="background:' + c[2] + '"></span>' + t + '</span>'; }
+function tabelaL(f) {
+  const n = f.filtroL ? LISTA[f.filtroL] : LISTA.total;
+  const rows = PROC.slice(0, Math.min(8, n));
+  if (M.estado === 'carregando') return '<div class="tab-l" aria-busy="true"><div class="tab-l__top"><span class="sk" style="width:160px;height:14px"></span></div>' + [1, 2, 3, 4, 5, 6].map(function () { return '<div style="padding:13px 16px;border-top:1px solid #f1f5f9"><span class="sk" style="height:12px"></span></div>'; }).join('') + '</div>';
+  if (M.estado === 'erro') return statePanel('error', 'Não foi possível carregar os processos', 'Verifique a conexão e tente de novo.', ic('refresh', 14) + 'Tentar de novo');
+  if (M.estado === 'acesso') return statePanel('forbidden', 'Acesso não permitido', 'O seu perfil não vê os processos de custódia. Peça acesso ao administrador da organização.', null);
+  if (M.estado === 'vazio') return statePanel('empty', 'Nenhum processo neste bloco', 'Todos os processos do seu escopo têm proprietário com endereço. Tire o filtro para ver a lista inteira.', ic('x', 14) + 'Tirar o filtro');
+  return '<div class="tab-l"><div class="tab-l__top"><b>Processos · ' + n + '</b><small>' + (f.filtroL ? GAP[f.filtroL][0].toLowerCase() + ' · total do servidor, no seu escopo' : 'no seu escopo') + '</small></div>' +
+    '<table class="pat-ab-table"><colgroup>' + (M.opcao === 'c' ? [11, 16, 10, 20, 14, 12, 17] : [12, 18, 9, 18, 13, 13, 17]).map(function (w) { return '<col style="width:' + w + '%">'; }).join('') + '</colgroup><thead><tr><th>Identificação</th><th>Fabricante / modelo</th><th>Cor</th><th>Situação</th><th>Pátio</th><th>Entrada</th><th>Autoridade</th></tr></thead><tbody>' +
+    rows.map(function (p) { return '<tr class="pat-ab-row"><td><a class="placa-l" href="#" data-dossie>' + p[0] + '</a></td><td>' + p[1] + '</td><td>' + p[2] + '</td><td>' + stL(p[3]) + '</td><td>' + p[4] + '</td><td class="mono">' + p[5] + '</td><td title="' + p[6] + '">' + p[6] + '</td></tr>'; }).join('') +
+    '</tbody></table><div class="pager-l"><span>1–' + rows.length + ' de ' + n + '</span><span>' + ic('chevL', 14) + ' ' + ic('chevR', 14) + '</span></div></div>';
+}
+function propL(f) {
+  const c = LISTA.total - LISTA.semProp - LISTA.semEnd;
+  const pct = function (v) { return (v / LISTA.total * 100).toFixed(2); };
+  return '<div class="b-graf"><div class="b-graf__t">Pessoas dos ' + LISTA.total + ' processos do seu escopo<small>clique para filtrar</small></div><div class="prop">' +
+    '<span style="width:' + pct(c) + '%;background:#A7F3D0" title="Com proprietário e endereço: ' + c + ' (sem filtro no servidor)"></span>' +
+    '<button type="button" data-filtro-l="semEnd" aria-pressed="' + (f.filtroL === 'semEnd') + '" style="width:' + pct(LISTA.semEnd) + '%;background:#FBBF24" aria-label="Proprietário sem endereço: ' + LISTA.semEnd + '"></button>' +
+    '<button type="button" data-filtro-l="semProp" aria-pressed="' + (f.filtroL === 'semProp') + '" style="width:' + pct(LISTA.semProp) + '%;background:#F87171" aria-label="Sem proprietário: ' + LISTA.semProp + '"></button></div>' +
+    '<div class="legenda-p"><span><i style="background:#A7F3D0"></i>com proprietário e endereço · ' + c + '</span><span><i style="background:#FBBF24"></i>proprietário sem endereço · ' + LISTA.semEnd + '</span><span><i style="background:#F87171"></i>sem proprietário · ' + LISTA.semProp + '</span></div>' +
+    '<p class="nota-p" style="margin-top:8px">' + ic('info', 12) + (LISTA.semProp + LISTA.semEnd) + ' de ' + LISTA.total + ' (' + Math.round((LISTA.semProp + LISTA.semEnd) / LISTA.total * 100) + '%) ainda não dão para notificar pela carta. A parte verde é a diferença e não filtra: o servidor só filtra as duas lacunas.</p></div>';
+}
+function tendOff() { return '<div class="b-graf"><div class="b-graf__t">Tendência mês a mês<small>sem proprietário e sem endereço</small></div><div class="indisp">' + ic('barChart', 14) + '<div><b>Ainda não disponível.</b> O servidor devolve o total de hoje, não a série por mês.</div></div><div class="spark-off" aria-hidden="true"></div></div>'; }
+function listaA() { const f = F.a; return cabLista() + '<div class="lista-kpi">' + kpiL('fin', f) + kpiL('semProp', f) + kpiL('semEnd', f) + '</div>' + seuJeito(f) + chipL(f) + tabelaL(f); }
+function listaB() { const f = F.b; return cabLista() + '<div class="lista-kpi">' + kpiL('fin', f) + kpiL('semProp', f) + kpiL('semEnd', f) + '</div><div class="l-an">' + propL(f) + tendOff() + '</div>' + seuJeito(f) + chipL(f) + tabelaL(f); }
+function listaC() {
+  const f = F.c;
+  const bloco = function (k) { const g = GAP[k]; return '<button type="button" class="gap-b gap-b--l" data-filtro-l="' + k + '" aria-pressed="' + (f.filtroL === k) + '"><span class="pat-kpi__tile" style="background:' + g[4] + ';color:' + g[3] + '">' + ic(g[2], 15) + '</span><span class="gap-b__t"><span>' + g[0] + '</span><small>' + (k === 'fin' ? 'em pátio' : g[1]) + '</small></span><b style="color:' + g[3] + '">' + LISTA[k] + '</b></button>'; };
+  const lado = '<aside class="c-lado"><section class="ui-card fcard"><div class="ui-card__header"><h2>' + ic('filter', 15) + 'Blocos que filtram a lista</h2></div><div class="gap3">' + bloco('fin') + bloco('semProp') + bloco('semEnd') + '</div>' +
+    propL(f).replace('class="b-graf"', 'class="b-graf" style="border:0;padding:12px 0 0"') + '</section>' +
+    '<section class="ui-card fcard"><div class="ui-card__header"><h2>' + ic('sparkles', 15) + 'Do seu jeito</h2></div><p style="font-size:12.5px;color:#475569;line-height:1.5">A lista abre no último bloco de pessoas que você usou' + (f.filtroL && f.filtroL !== 'fin' ? ' (' + GAP[f.filtroL][0] + ')' : '') + '. Fica guardado para você nesta organização.</p><button type="button" class="pat-btn pat-btn--sm" data-zero style="margin-top:8px">Começar do zero</button></section>' +
+    tendOff().replace('class="b-graf"', 'class="b-graf fcard"') + '</aside>';
+  return cabLista() + '<div class="l-mesa"><div>' + chipL(f) + tabelaL(f) + '</div>' + lado + '</div>';
+}
+
+/* ─── Pop-up "Registrar pessoa" (t2-06, t2-07, t2-21): modal em paisagem, D-DONO-1112-POPUP-PAISAGEM ─── */
+function gaveta() {
+  if (!M.gaveta || M.tela !== 'ficha' || !GESTOR()) return '';
+  const pap = [['OWNER', 'Proprietário', 'já registrado'], ['BUYER', 'Comprador', 'já registrado'], ['DRIVER', 'Condutor', 'já registrado'], ['ATTORNEY', 'Procurador', ''], ['PAYER', 'Pagador', '']];
+  return '<div class="gaveta-fundo" data-fecha-gaveta><aside class="gaveta" role="dialog" aria-modal="true" aria-labelledby="g-tit"><div class="gaveta__h"><div><h2 id="g-tit">Registrar pessoa no processo</h2><p>' + D.placa + ' · o que você escreve vira o retrato desta entrada</p></div><button type="button" class="gaveta__x" data-fecha-gaveta aria-label="Fechar">' + ic('x', 18) + '</button></div>' +
+    '<div class="gaveta__b">' +
+    '<div class="gaveta__papel"><span class="rot">Papel *</span><div class="seg" role="group" aria-label="Papel">' + pap.map(function (p) { return '<button type="button" data-gpapel="' + p[0] + '" aria-pressed="' + (F.gPapel === p[0]) + '"' + (p[2] ? ' disabled title="' + p[1] + ' ' + p[2] + ' (encerre o papel para trocar)"' : '') + '>' + p[1] + '</button>'; }).join('') + '</div><span class="ajuda">Proprietário, comprador e condutor já têm papel ativo: para trocar, encerre o papel e registre outra pessoa.</span></div>' +
+    '<div class="gaveta__col"><span class="gaveta__tit">Usar pessoa já cadastrada</span>' +
+    '<label class="campo-f"><span class="rot">Buscar por nome ou documento</span><input class="ui-input" value="Exemplo" aria-label="Buscar por nome ou documento"></label>' +
+    '<div class="achado"><span><b>Elisa Exemplo Prado</b> <span class="mute">· CPF 000.555.666-00 · Campinas/SP</span></span><button type="button" class="pat-btn pat-btn--sm">Usar</button></div></div>' +
+    '<div class="gaveta__col"><span class="gaveta__tit">Ou cadastre na hora</span>' +
+    '<div class="duas-f"><label class="campo-f"><span class="rot">Nome completo *</span><input class="ui-input" value=""></label><label class="campo-f"><span class="rot">Documento *</span><div class="seg" role="group" aria-label="Tipo de documento"><button type="button" aria-pressed="true">CPF</button><button type="button" aria-pressed="false">CNPJ</button><button type="button" aria-pressed="false">Estrangeiro</button></div></label></div>' +
+    '<div class="duas-f"><label class="campo-f"><span class="rot">Número</span><input class="ui-input" value=""></label><label class="campo-f"><span class="rot">CEP</span><input class="ui-input" value="" placeholder="00000-000"></label></div>' +
+    '<label class="campo-f campo-f--erro"><span class="rot">Procuração *</span><input class="ui-input" value="" aria-invalid="true" aria-describedby="proc-erro"><span class="campo-f__erro" id="proc-erro">Informe a procuração: número, livro e folha, ou a referência do documento.</span></label></div>' +
+    '<div class="gaveta__col"><div class="alerta-p tom-info">' + ic('help', 15) + '<div><b>Ajuda aqui</b>Procurador: tenha a procuração em mãos (livro e folha ou a referência). Condutor estrangeiro: documento do país, sem a regra do CPF. O que você escreve aqui vira o retrato desta entrada e não muda depois.</div></div></div>' +
+    '</div><div class="gaveta__f"><button type="button" class="pat-btn" data-fecha-gaveta>Cancelar</button><button type="button" class="pat-btn pat-btn--primary">' + ic('userPlus', 14) + 'Registrar</button></div></aside></div>';
+}
+
+const ROT = { a: 'Blocos por papel (a do lote aprovado)', b: 'Indicadores, tabela de papéis e gráficos que filtram', c: 'Uma linha por papel e painel do lado' };
+function render() {
+  const v = $('[data-view="' + M.opcao + '"]');
+  if (M.tela === 'lista') v.innerHTML = { a: listaA, b: listaB, c: listaC }[M.opcao]();
+  else v.innerHTML = { a: opA, b: opB, c: opC }[M.opcao]();
+  $('#gaveta-raiz').innerHTML = gaveta();
+}
+function aplica() {
+  $$('[data-view]').forEach(function (v) { v.hidden = v.getAttribute('data-view') !== M.opcao; });
+  $$('#seletor-opcoes button').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.opcao === M.opcao)); });
+  $$('.nota').forEach(function (n) { n.hidden = n.getAttribute('data-nota') !== M.opcao; });
+  $$('[data-estado]').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.estado === M.estado)); });
+  $$('[data-tela]').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.tela === M.tela)); });
+  $$('[data-perfil]').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.perfil === M.perfil)); });
+  const tag = $('#banner-tag'); if (tag) tag.textContent = (M.tela === 'lista' ? 'Lista de processos · blocos de pessoas' : 'Ficha do processo · Pessoas') + ' · Opção ' + M.opcao.toUpperCase();
+  const tit = $('#rv-titulo'); if (tit) tit.textContent = 'Opção ' + M.opcao.toUpperCase() + ' — ' + ROT[M.opcao];
+  $$('.ps-sb__menu [aria-current="page"]').forEach(function (a) { a.removeAttribute('aria-current'); });
+  const at = $('.ps-sb__menu a[href="/patios/processos"]'); if (at) at.setAttribute('aria-current', 'page');
+  render(); gravaHash();
+}
+(function liga() {
+  if (M.captura) document.body.classList.add('captura');
+  $('#seletor-opcoes').addEventListener('click', function (e) { const b = e.target.closest('button[data-opcao]'); if (!b) return; M.opcao = b.dataset.opcao; aplica(); });
+  $$('[data-estado]').forEach(function (b) { b.addEventListener('click', function () { M.estado = b.dataset.estado; aplica(); }); });
+  $$('[data-tela]').forEach(function (b) { b.addEventListener('click', function () { M.tela = b.dataset.tela; M.gaveta = false; aplica(); $('#rolagem').scrollTop = 0; }); });
+  $$('[data-perfil]').forEach(function (b) { b.addEventListener('click', function () { M.perfil = b.dataset.perfil; if (!GESTOR()) M.gaveta = false; aplica(); }); });
+  const rec = $('#rv-recolher');
+  rec.addEventListener('click', function () { const c = $('#rv-corpo'); const ab = !c.hidden; c.hidden = ab; rec.setAttribute('aria-expanded', String(!ab)); rec.textContent = ab ? 'Abrir notas' : 'Recolher notas'; });
+  document.addEventListener('keydown', function (e) {
+    if (e.target.closest && e.target.closest('input,textarea,select')) return;
+    if (/^[abc]$/i.test(e.key) && e.altKey) { M.opcao = e.key.toLowerCase(); aplica(); }
+  });
+  if (M.abre) F[M.opcao].aberto = M.abre;
+  aplica();
+  if (M.rolar === 'retira') { const s = $('[data-view="' + M.opcao + '"] #sec-retira'); if (s) $('#rolagem').scrollTop = s.offsetTop - 20; }
+})();
+
+function foca(sel) { const n = $(sel); if (n) n.focus(); }
+document.addEventListener('click', function (e) {
+  const t = e.target;
+  if (t.closest('.seletor-opcoes')) return;
+  let x;
+  if ((x = t.closest('[data-papel]'))) { F.a.aberto = F.a.aberto === x.dataset.papel ? null : x.dataset.papel; render(); foca('[data-papel="' + x.dataset.papel + '"]'); return; }
+  if ((x = t.closest('[data-linha-b]'))) { if (t.closest('.pat-ab-detail-row')) return; F.b.aberto = F.b.aberto === x.dataset.linhaB ? null : x.dataset.linhaB; render(); foca('[data-linha-b="' + x.dataset.linhaB + '"]'); return; }
+  if ((x = t.closest('[data-abre-b]'))) { F.b.filtro = null; F.b.aberto = x.dataset.abreB; render(); foca('[data-linha-b="' + x.dataset.abreB + '"]'); return; }
+  if ((x = t.closest('[data-filtro]'))) { F.b.filtro = F.b.filtro === x.dataset.filtro ? null : x.dataset.filtro; F.b.aberto = null; render(); return; }
+  if (t.closest('[data-limpa-b]')) { F.b.filtro = null; render(); return; }
+  if ((x = t.closest('[data-linha-c]'))) { if (t.closest('.c-det')) return; F.c.aberto = F.c.aberto === x.dataset.linhaC ? null : x.dataset.linhaC; render(); foca('[data-linha-c="' + x.dataset.linhaC + '"]'); return; }
+  if ((x = t.closest('[data-abre-c]'))) { F.c.vista = 'ativos'; F.c.aberto = x.dataset.abreC; render(); foca('[data-linha-c="' + x.dataset.abreC + '"]'); return; }
+  if ((x = t.closest('[data-vista]'))) { F.c.vista = x.dataset.vista; render(); return; }
+  if ((x = t.closest('[data-filtro-l]'))) { const f = F[M.opcao]; f.filtroL = f.filtroL === x.dataset.filtroL ? null : x.dataset.filtroL; render(); return; }
+  if (t.closest('[data-limpa-l]') || t.closest('[data-zero]')) { F[M.opcao].filtroL = null; render(); toast(t.closest('[data-zero]') ? 'A lista volta a abrir sem filtro. Só a sua preferência foi limpa.' : 'Filtro tirado.'); return; }
+  if ((x = t.closest('[data-ir-lista]'))) { F[M.opcao].filtroL = x.dataset.irLista; M.tela = 'lista'; aplica(); $('#rolagem').scrollTop = 0; return; }
+  if (t.closest('[data-ir]')) { const s = $('[data-view="' + M.opcao + '"] #sec-retira'); if (s) $('#rolagem').scrollTo({ top: s.offsetTop - 20, behavior: 'smooth' }); return; }
+  if ((x = t.closest('[data-recebe]'))) { F.recebe = x.dataset.recebe; render(); return; }
+  if ((x = t.closest('input[name="retira"]'))) { F.retira = x.value; render(); return; }
+  if ((x = t.closest('[data-gpapel]'))) { F.gPapel = x.dataset.gpapel; render(); return; }
+  if (t.closest('[data-gaveta]')) { M.gaveta = true; render(); gravaHash(); foca('.gaveta__x'); return; }
+  if (t.closest('[data-fecha-gaveta]') && (t.classList.contains('gaveta-fundo') || t.closest('button[data-fecha-gaveta]'))) { M.gaveta = false; render(); gravaHash(); return; }
+  if (t.closest('[data-dossie]')) { e.preventDefault(); M.tela = 'ficha'; aplica(); $('#rolagem').scrollTop = 0; return; }
+  if (t.closest('[data-acao-estado]')) { M.estado = 'normal'; aplica(); }
+});
+document.addEventListener('keydown', function (e) {
+  const r = e.target.closest && e.target.closest('.c-row[data-linha-c], .pat-ab-row[data-linha-b]');
+  if (r && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); r.click(); }
+  if (e.key === 'Escape') {
+    if (M.gaveta) { M.gaveta = false; render(); gravaHash(); return; }
+    if (M.opcao === 'a' && F.a.aberto) { const p = F.a.aberto; F.a.aberto = null; render(); foca('[data-papel="' + p + '"]'); }
+    if (M.opcao === 'b' && F.b.aberto) { const p = F.b.aberto; F.b.aberto = null; render(); foca('[data-linha-b="' + p + '"]'); }
+    if (M.opcao === 'c' && F.c.aberto) { const p = F.c.aberto; F.c.aberto = null; render(); foca('[data-linha-c="' + p + '"]'); }
+  }
+});
+
+</script>
+</body>
+</html>

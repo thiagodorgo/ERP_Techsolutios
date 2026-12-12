@@ -18,6 +18,9 @@ export type AuthorityConsumptionContext = {
   readonly status: string; // ACTIVE | SUSPENDED | REVOKED (o serviço exige ACTIVE)
   readonly authorityName: string; // nome do ÓRGÃO — NUNCA entra na OS (só existe para trilha/labels internas)
   readonly removalServiceCatalogId: string | null;
+  // B-LEG-M09-04a — unidade da credencial da sessão (resolve server-side; anti-spoof). null quando a
+  // credencial não tem unidade vinculada → a solicitação/OS nascem sem authority_unit_id (fail-closed).
+  readonly authorityUnitId: string | null;
 };
 
 // Porta de CONSUMO ESTREITA (NÃO o repositório cheio): resolve a credencial (status/nome) + o catálogo de remoção
@@ -35,6 +38,17 @@ export type CreateAuthorityRemovalInput = {
   readonly plate: string; // normalizada (maiúsculas/alfanumérica)
   readonly legalBasis?: string; // fundamento legal (art.14 do Termo); texto curto sanitizado
   readonly locationNote?: string; // local do bem (art.14); texto curto sanitizado (§2.8: sem PII do proprietário)
+  // B-LEG-M09-04a — contrato completo E-204: tudo opcional exceto plate. Campos sanitizados pelo validador.
+  readonly address?: string; // endereço (location.address | location string | freeText), ≤ 500
+  readonly latitude?: number; // Decimal(10,7) — coordenada numérica (não mais colapsada em texto)
+  readonly longitude?: number;
+  readonly towType?: string; // ≤ 30 sanitizado → request.tow_type + work_orders.removal_tow_type
+  readonly occurrenceType?: string; // ≤ 30 sanitizado → request.occurrence_type + work_orders.occurrence_type
+  readonly city?: string; // ≤ 80 → request.city + work_orders.service_city
+  readonly state?: string; // 2 maiúsculas ^[A-Z]{2}$ → request.state + work_orders.service_state
+  readonly vehicleQuantity?: number; // 1..20 → request.vehicle_quantity + work_orders.service_details.quantity
+  readonly vehicleDetail?: { readonly kind?: string; readonly make?: string; readonly model?: string; readonly note?: string } | null;
+  readonly authorityUnitId?: string | null; // coluna authority_unit_id (server-side, da credencial)
   readonly sessionRef?: string; // ref OPACA da sessão (HMAC truncado; NUNCA a JWE crua)
   readonly removalServiceCatalogId: string | null; // resolvido server-side; null ⇒ enfileirada (sem OS)
   readonly requestedAt: Date;
