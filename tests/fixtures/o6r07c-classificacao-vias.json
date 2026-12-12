@@ -2860,7 +2860,7 @@
   "n": 1
  },
  "ROTA PUT /api/v1/parties/process-filters/preferences": {
-  "classe": "NAO-CLASSIFICADA",
+  "classe": "N",
   "n": 1
  },
  "ROTA PUT /api/v1/parties/registry/preferences": {

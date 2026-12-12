@@ -16,6 +16,7 @@ import { ProcessPartyService } from "../../src/modules/parties/process-party.ser
 import { RlsPrismaImpoundRepository } from "../../src/modules/impound/impound-prisma.repository.js";
 import { RlsUserAccessScopeRepository } from "../../src/modules/core-saas/repositories/user-access-scope.repository.js";
 import { createEphemeralRole, type EphemeralRole } from "../helpers/auth-identity-fixture.js";
+import type { PersistentAuthorizationResult } from "../../src/modules/core-saas/services/persistent-authorization.service.js";
 
 // B-LEG-M08-03b (T-11) — insights de pessoas no Postgres, sob papel NOSUPERUSER NOBYPASSRLS.
 // Prova contagem ERP escopada por tenant + pátio, historicalCount NULL, média real, recordedByName
@@ -34,7 +35,7 @@ if (!connectionString) {
   let orgA: Org | undefined;
   let server: ReturnType<ReturnType<typeof express>["listen"]> | undefined;
   let base = "";
-  let currentPermissions: readonly string[] = ["impound:read"];
+  let currentPermissions: PersistentAuthorizationResult["permissions"] = ["impound:read"];
 
   type Org = {
     readonly tenant: string;
@@ -67,23 +68,23 @@ if (!connectionString) {
 
   async function seedOrg(tag: string): Promise<Org> {
     const slug = `m0803b-${tag}-${randomUUID().slice(0, 8)}`;
-    const [tenant] = await q<Array<{ id: string }>>(
+    const [tenant] = await q<{ id: string }>(
       `INSERT INTO tenants (name, slug) VALUES ($1, $1) RETURNING id::text`,
       slug,
     );
-    const [profile] = await q<Array<{ id: string }>>(
+    const [profile] = await q<{ id: string }>(
       `INSERT INTO jurisdiction_profiles (tenant_id, name, scope) VALUES ($1::uuid, 'Perfil Sintético', 'PUBLIC_AGREEMENT') RETURNING id::text`,
       tenant.id,
     );
-    const [yard1] = await q<Array<{ id: string }>>(
+    const [yard1] = await q<{ id: string }>(
       `INSERT INTO yards (tenant_id, name, address) VALUES ($1::uuid, 'Pátio Um', 'Endereço Um') RETURNING id::text`,
       tenant.id,
     );
-    const [yard2] = await q<Array<{ id: string }>>(
+    const [yard2] = await q<{ id: string }>(
       `INSERT INTO yards (tenant_id, name, address) VALUES ($1::uuid, 'Pátio Dois', 'Endereço Dois') RETURNING id::text`,
       tenant.id,
     );
-    const [userFull] = await q<Array<{ id: string }>>(
+    const [userFull] = await q<{ id: string }>(
       `INSERT INTO users (tenant_id, name, email, status, ui_preferences)
        VALUES ($1::uuid, $2, $3, 'ACTIVE', $4::jsonb) RETURNING id::text`,
       tenant.id,
@@ -91,7 +92,7 @@ if (!connectionString) {
       `gestor-${slug}@example.invalid`,
       JSON.stringify({ partyRegistry: { kind: "PERSON", filter: "all", pageSize: 25 } }),
     );
-    const [userScoped] = await q<Array<{ id: string }>>(
+    const [userScoped] = await q<{ id: string }>(
       `INSERT INTO users (tenant_id, name, email, status) VALUES ($1::uuid, $2, $3, 'ACTIVE') RETURNING id::text`,
       tenant.id,
       `Operador ${tag}`,
@@ -119,7 +120,7 @@ if (!connectionString) {
     const role2Created = new Date(now - 7 * hour);
     const role3Created = new Date(now - 2 * hour);
 
-    const [process1] = await q<Array<{ id: string }>>(
+    const [process1] = await q<{ id: string }>(
       `INSERT INTO impound_processes (tenant_id, profile_id, yard_id, vehicle_plate, origin_authority, vehicle_unidentified, unidentified_reason, status, entered_at, created_at)
        VALUES ($1::uuid, $2::uuid, $3::uuid, $4, 'Autoridade Sintética', true, 'Placa legível', 'ACTIVE_CUSTODY', now(), $5::timestamptz) RETURNING id::text`,
       tenant.id,
@@ -128,7 +129,7 @@ if (!connectionString) {
       `P1${tag}`,
       process1Created,
     );
-    const [process2] = await q<Array<{ id: string }>>(
+    const [process2] = await q<{ id: string }>(
       `INSERT INTO impound_processes (tenant_id, profile_id, yard_id, vehicle_plate, origin_authority, vehicle_unidentified, unidentified_reason, status, entered_at, created_at)
        VALUES ($1::uuid, $2::uuid, $3::uuid, $4, 'Autoridade Sintética', true, 'Placa legível', 'ACTIVE_CUSTODY', now(), $5::timestamptz) RETURNING id::text`,
       tenant.id,
@@ -137,12 +138,12 @@ if (!connectionString) {
       `P2${tag}`,
       process2Created,
     );
-    const [party1] = await q<Array<{ id: string }>>(
+    const [party1] = await q<{ id: string }>(
       `INSERT INTO parties (tenant_id, kind, display_name, document_type, identity_confidence) VALUES ($1::uuid, 'PERSON', $2, 'NONE', 'PROVISIONAL') RETURNING id::text`,
       tenant.id,
       `Pessoa Um ${tag}`,
     );
-    const [party2] = await q<Array<{ id: string }>>(
+    const [party2] = await q<{ id: string }>(
       `INSERT INTO parties (tenant_id, kind, display_name, document_type, identity_confidence) VALUES ($1::uuid, 'PERSON', $2, 'NONE', 'PROVISIONAL') RETURNING id::text`,
       tenant.id,
       `Pessoa Dois ${tag}`,
@@ -259,8 +260,8 @@ if (!connectionString) {
 
   test("insights: contagem escopada por tenant/pátio, histórico NULL e média real", async () => {
     const org = currentOrg();
-    const actorFull = { tenantId: org.tenant, userId: org.userFull, roles: ["manager"], permissions: ["impound:read", "parties:read_personal"] };
-    const actorScoped = { tenantId: org.tenant, userId: org.userScoped, roles: ["manager"], permissions: ["impound:read"] };
+    const actorFull = { tenantId: org.tenant, userId: org.userFull, roles: ["manager"] as const, permissions: ["impound:read", "parties:read_personal"] as const };
+    const actorScoped = { tenantId: org.tenant, userId: org.userScoped, roles: ["manager"] as const, permissions: ["impound:read"] as const };
 
     const routePath = `/impound-processes/${org.process1}/parties/insights`;
     currentPermissions = ["impound:read", "parties:read_personal"];
@@ -270,6 +271,7 @@ if (!connectionString) {
     const p1 = rows.find((row) => row.partyId === org.party1);
     const p2 = rows.find((row) => row.partyId === org.party2);
     assert.ok(p1, "uma entrada por pessoa distinta do processo");
+    assert.ok(p2, "todas as pessoas do processo têm linha de insight");
     assert.equal(p1.erpCount, 2, "Pessoa Um tem papéis em 2 processos da organização");
     assert.equal(p1.historicalCount, null, "historicalCount é NULL até a virada (M14)");
     assert.equal(p1.avgRoleDelayHours, 3, "média real (2h e 4h)");
@@ -301,7 +303,7 @@ if (!connectionString) {
     assert.equal(licensed.body?.data?.[0]?.recordedByName, "Gestor A", "parties:read_personal autoriza o nome");
 
     await new RlsPrismaPartyRepository(appRole().client).saveProcessFilters(org.tenant, org.userFull, { personGap: "missing_owner" });
-    const [preference] = await q<Array<{ ui_preferences: { partyRegistry?: Record<string, unknown>; processFilters?: Record<string, unknown> } }>>(
+    const [preference] = await q<{ ui_preferences: { partyRegistry?: Record<string, unknown>; processFilters?: Record<string, unknown> } }>(
       `SELECT ui_preferences FROM users WHERE tenant_id = $1::uuid AND id = $2::uuid`,
       org.tenant,
       org.userFull,
