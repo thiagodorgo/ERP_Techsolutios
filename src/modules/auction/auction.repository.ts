@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { canAccessScopedResource, type EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import type { AuctionClassification, AuctionEventChangeRecord, AuctionEventFields, AuctionEventListQuery, AuctionEventRecord, AuctionEventSummary, AuctionLotListResult, AuctionLotProcessSnapshot, AuctionLotRecord } from "./auction.types.js";
 import { AUCTION_CLASSIFICATIONS } from "./auction.types.js";
 
@@ -72,7 +73,7 @@ export interface AuctionEventRepository {
   cancel(tenantId: string, eventId: string, actorId: string, expectedVersion: number, reason: string): Promise<AuctionEventRecord>;
   addLot(tenantId: string, eventId: string, processId: string, actorId: string, classification: AuctionLotRecord["classification"], legacyLabel: string | null): Promise<{ lot: AuctionLotRecord; created: boolean }>;
   listLots(tenantId: string, eventId: string, offset: number, limit: number): Promise<AuctionLotListResult>;
-  summary(tenantId: string, query: { today: string; month: string }, isVisible: (process: { yardId?: string | null; profileId?: string }) => boolean): Promise<AuctionEventSummary>;
+  summary(tenantId: string, query: { today: string; month: string }, isVisible: (process: { yardId?: string | null; profileId?: string }) => boolean, scope: EffectiveUserAccessScope): Promise<AuctionEventSummary>;
   publishByEvent(tenantId: string, eventId: string, actorId: string, expectedVersion: number, edictOn: Date): Promise<AuctionEventRecord>;
   publish(tenantId: string, eventId: string, actorId: string, publishedAt: Date): Promise<void>;
 }
@@ -212,12 +213,14 @@ export class InMemoryAuctionEventRepository implements AuctionEventRepository {
     return next;
   }
 
-  async summary(tenantId: string, query: { today: string; month: string }, isVisible: (process: { yardId?: string | null; profileId?: string }) => boolean): Promise<AuctionEventSummary> {
+  async summary(tenantId: string, query: { today: string; month: string }, isVisible: (process: { yardId?: string | null; profileId?: string }) => boolean, scope: EffectiveUserAccessScope): Promise<AuctionEventSummary> {
     const base: AuctionEventListQuery = { search: "", sort: "auction_on", order: "asc", offset: 0, limit: Number.MAX_SAFE_INTEGER, includeCancelled: false, today: query.today };
+    const eventIsVisible = (row: AuctionEventRecord) =>
+      scope.organizationWide || canAccessScopedResource(scope, { branchId: row.branchId });
     const countRows = (extra: Partial<AuctionEventListQuery>) =>
-      this.events.filter((row) => row.tenantId === tenantId && matchesAuctionEventFilter(row, { ...base, ...extra })).length;
+      this.events.filter((row) => row.tenantId === tenantId && eventIsVisible(row) && matchesAuctionEventFilter(row, { ...base, ...extra })).length;
     const filterRows = (extra: Partial<AuctionEventListQuery>) =>
-      this.events.filter((row) => row.tenantId === tenantId && matchesAuctionEventFilter(row, { ...base, ...extra }));
+      this.events.filter((row) => row.tenantId === tenantId && eventIsVisible(row) && matchesAuctionEventFilter(row, { ...base, ...extra }));
     const active = filterRows({});
     const upcoming = filterRows({ auctionOnFrom: query.today });
     const monthEnd = businessDateEndOfMonth(query.month);
@@ -395,7 +398,9 @@ export function matchesAuctionEventFilter(row: AuctionEventRecord, query: Auctio
       case "published":
         if (row.status !== "PUBLISHED" || auctionOn < query.today) return false;
         break;
-      case "passed": return row.status === "PUBLISHED" && auctionOn < query.today;
+      case "passed":
+        if (row.status !== "PUBLISHED" || auctionOn >= query.today) return false;
+        break;
       case "cancelled":
         if (row.status !== "CANCELLED") return false;
         break;

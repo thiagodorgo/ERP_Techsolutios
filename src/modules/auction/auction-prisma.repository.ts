@@ -1,4 +1,5 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
+import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import type { AuctionEventRepository } from "./auction.repository.js";
 import { AUCTION_EVENT_SEARCH_DATE, AUCTION_EVENT_SEARCH_UUID, auctionLotVehicleLabel, businessDateAddDays, businessDateEndOfMonth, publicEventFields } from "./auction.repository.js";
 import type { AuctionEventChangeRecord, AuctionEventFields, AuctionEventListQuery, AuctionEventRecord, AuctionEventSummary, AuctionLotListResult, AuctionLotProcessSnapshot, AuctionLotRecord } from "./auction.types.js";
@@ -1386,18 +1387,23 @@ export class RlsPrismaAuctionEventRepository implements AuctionEventRepository {
     });
   }
 
-  summary(tenantId: string, query: { today: string; month: string }, isVisible: (process: { yardId?: string | null; profileId?: string }) => boolean): Promise<AuctionEventSummary> {
+  summary(tenantId: string, query: { today: string; month: string }, isVisible: (process: { yardId?: string | null; profileId?: string }) => boolean, scope: EffectiveUserAccessScope): Promise<AuctionEventSummary> {
     return withTenantRls(this.prismaClient, tenantId, async (tx) => {
       const base: AuctionEventListQuery = { search: "", sort: "auction_on", order: "asc", offset: 0, limit: Number.MAX_SAFE_INTEGER, includeCancelled: false, today: query.today };
-      const whereFor = (extra: Partial<AuctionEventListQuery>) => buildAuctionEventWhere(tenantId, { ...base, ...extra });
+      const eventScopeWhere = (): Prisma.AuctionEventWhereInput => scope.organizationWide ? {} : { branch_id: { in: [...scope.branchIds] } };
+      const whereFor = (extra: Partial<AuctionEventListQuery>) => {
+        const where = buildAuctionEventWhere(tenantId, { ...base, ...extra });
+        return scope.organizationWide ? where : { AND: [where, eventScopeWhere()] };
+      };
+      const activeWhere = whereFor({});
       const today = dateOnly(query.today);
       const nextEvent = await tx.auctionEvent.findFirst({
-        where: { tenant_id: tenantId, status: { not: "CANCELLED" }, auction_on: { gte: today } },
+        where: whereFor({ auctionOnFrom: query.today }),
         orderBy: [{ auction_on: "asc" }, { id: "asc" }],
         include: { branch: { select: { name: true } }, _count: { select: { lots: { where: { status: "PLANNED" } } } } },
       });
       const [active, cancelled, draft, published, passed, next30, next7, noClassification, conserved, scrap, unrecoverable, createdLast30, publishedLast7, upcomingLots, monthLots] = await Promise.all([
-        tx.auctionEvent.count({ where: whereFor({}) }),
+        tx.auctionEvent.count({ where: activeWhere }),
         tx.auctionEvent.count({ where: whereFor({ situation: "cancelled" }) }),
         tx.auctionEvent.count({ where: whereFor({ situation: "draft" }) }),
         tx.auctionEvent.count({ where: whereFor({ situation: "published" }) }),
@@ -1408,10 +1414,10 @@ export class RlsPrismaAuctionEventRepository implements AuctionEventRepository {
         tx.auctionEvent.count({ where: whereFor({ classification: "CONSERVED" }) }),
         tx.auctionEvent.count({ where: whereFor({ classification: "SCRAP" }) }),
         tx.auctionEvent.count({ where: whereFor({ classification: "UNRECOVERABLE" }) }),
-        tx.auctionEvent.count({ where: { tenant_id: tenantId, status: { not: "CANCELLED" }, created_at: { gte: new Date(Date.now() - 30 * 24 * 60 * 60 * 1000) } } }),
-        tx.auctionEvent.count({ where: { tenant_id: tenantId, status: "PUBLISHED", published_at: { gte: new Date(Date.now() - 7 * 24 * 60 * 60 * 1000) } } }),
-        tx.auctionLot.count({ where: { tenant_id: tenantId, status: "PLANNED", event: { tenant_id: tenantId, status: { not: "CANCELLED" }, auction_on: { gte: today } } } }),
-        tx.auctionLot.count({ where: { tenant_id: tenantId, status: "PLANNED", event: { tenant_id: tenantId, status: { not: "CANCELLED" }, auction_on: { gte: today, lte: dateOnly(businessDateEndOfMonth(query.month)) } } } }),
+        tx.auctionEvent.count({ where: { AND: [activeWhere, { created_at: { gte: new Date(Date.now() - 30 * 24 * 60 * 60 * 1000) } }] } }),
+        tx.auctionEvent.count({ where: { AND: [activeWhere, { status: "PUBLISHED", published_at: { gte: new Date(Date.now() - 7 * 24 * 60 * 60 * 1000) } }] } }),
+        tx.auctionLot.count({ where: { tenant_id: tenantId, status: "PLANNED", event: { tenant_id: tenantId, status: { not: "CANCELLED" }, auction_on: { gte: today }, ...eventScopeWhere() } } }),
+        tx.auctionLot.count({ where: { tenant_id: tenantId, status: "PLANNED", event: { tenant_id: tenantId, status: { not: "CANCELLED" }, auction_on: { gte: today, lte: dateOnly(businessDateEndOfMonth(query.month)) }, ...eventScopeWhere() } } }),
       ]);
       const todayMonth = query.today.slice(0, 7);
       const byMonth = Array.from({ length: 6 }, (_, index) => {
@@ -1420,7 +1426,7 @@ export class RlsPrismaAuctionEventRepository implements AuctionEventRepository {
         return { month, start: month + "-01", end: businessDateEndOfMonth(month) };
       });
       const monthRows = await tx.auctionEvent.findMany({
-        where: { tenant_id: tenantId, status: { not: "CANCELLED" }, auction_on: { gte: dateOnly(byMonth[0].start), lte: dateOnly(byMonth[byMonth.length - 1].end) } },
+        where: { tenant_id: tenantId, status: { not: "CANCELLED" }, auction_on: { gte: dateOnly(byMonth[0].start), lte: dateOnly(byMonth[byMonth.length - 1].end) }, ...eventScopeWhere() },
         select: { auction_on: true, id: true, _count: { select: { lots: { where: { status: "PLANNED" } } } } },
       });
       const byMonthResult = byMonth.map((bucket) => {
@@ -1436,7 +1442,7 @@ export class RlsPrismaAuctionEventRepository implements AuctionEventRepository {
         .map((group) => ({ id: group.branch_id, name: branchName.get(group.branch_id!) ?? null, events: group._count._all }));
       const calendarStart = query.month + "-01";
       const calendarEnd = businessDateEndOfMonth(query.month);
-      const calendarRows = await tx.auctionEvent.findMany({ where: { tenant_id: tenantId, status: { not: "CANCELLED" },
+      const calendarRows = await tx.auctionEvent.findMany({ where: { tenant_id: tenantId, status: { not: "CANCELLED" }, ...eventScopeWhere(),
         OR: [{ auction_on: { gte: dateOnly(calendarStart), lte: dateOnly(calendarEnd) } }, { edict_on: { gte: dateOnly(calendarStart), lte: dateOnly(calendarEnd) } }] }, select: { auction_on: true, edict_on: true } });
       const days: { date: string; auctions: number; edicts: number }[] = [];
       for (let cursor = calendarStart; cursor <= calendarEnd; cursor = businessDateAddDays(cursor, 1)) {

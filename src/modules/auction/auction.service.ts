@@ -923,8 +923,9 @@ export class AuctionEventService {
     const today = deriveBusinessDate(new Date());
     const month = parseSummaryMonth(query.month);
     const scope = await this.resolveScope(actor);
-    return this.repository.summary(actor.tenantId, { today, month }, (process) =>
-      scope.organizationWide || canAccessScopedResource(scope, { yardId: process.yardId ?? undefined, authorityId: process.profileId }));
+    return this.repository.summary(actor.tenantId, { today, month },
+      (process) => scope.organizationWide || canAccessScopedResource(scope, { yardId: process.yardId ?? undefined, authorityId: process.profileId }),
+      scope);
   }
   async update(actor: AuctionActorContext, eventId: string, body: RawRecord) {
     const id = parseRequiredUuid(eventId, "eventId");
@@ -964,6 +965,12 @@ export class AuctionEventService {
   }
   async publish(actor: AuctionActorContext, eventId: string, body: RawRecord): Promise<AuctionEventRecord> {
     const id = parseRequiredUuid(eventId, "eventId");
+    const event = await this.repository.get(actor.tenantId, id);
+    if (!event) throw new AuctionError(404, "AUCTION_EVENT_NOT_FOUND", "event_not_found", "Auction event was not found.");
+    const scope = await this.resolveScope(actor);
+    if (!scope.organizationWide && !canAccessScopedResource(scope, { branchId: event.branchId })) {
+      throw new AuctionError(404, "AUCTION_EVENT_NOT_FOUND", "event_not_found", "Auction event was not found.");
+    }
     return this.repository.publishByEvent(actor.tenantId, id, actor.userId, expectedVersion(body), parseRequiredEdictOn(body));
   }
 }
