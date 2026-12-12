@@ -30,11 +30,11 @@ const HIDDEN_COLUMNS = new Set(["seal", "yard", "sectorUop"]);
 
 type GroupKey = "reception" | "restricted" | "judicial" | "auction" | "release" | "ok";
 const GROUPS: readonly { readonly key: GroupKey; readonly label: string; readonly fg: string; readonly bg: string }[] = [
-  { key: "reception", label: "Em recepção — confirmar a entrada", fg: "var(--color-status-warning)", bg: "#FFFBEB" },
-  { key: "restricted", label: "Com restrição a tratar", fg: "var(--color-status-escalated)", bg: "#FFF7ED" },
-  { key: "judicial", label: "Bloqueio judicial — não liberar", fg: "var(--color-status-danger)", bg: "#FEF2F2" },
-  { key: "auction", label: "Elegíveis a leilão", fg: "var(--color-status-audit)", bg: "#F5F3FF" },
-  { key: "release", label: "Liberação em andamento", fg: "var(--color-status-info)", bg: "#EFF6FF" },
+  { key: "reception", label: "Em recepção — confirmar a entrada", fg: "var(--color-status-warning)", bg: "color-mix(in srgb, var(--color-status-warning) 12%, var(--surface-panel))" },
+  { key: "restricted", label: "Com restrição a tratar", fg: "var(--color-status-escalated)", bg: "color-mix(in srgb, var(--color-status-escalated) 12%, var(--surface-panel))" },
+  { key: "judicial", label: "Bloqueio judicial — não liberar", fg: "var(--color-status-danger)", bg: "color-mix(in srgb, var(--color-status-danger) 12%, var(--surface-panel))" },
+  { key: "auction", label: "Elegíveis a leilão", fg: "var(--color-status-audit)", bg: "color-mix(in srgb, var(--color-status-audit) 12%, var(--surface-panel))" },
+  { key: "release", label: "Liberação em andamento", fg: "var(--color-status-info)", bg: "color-mix(in srgb, var(--color-status-info) 12%, var(--surface-panel))" },
   { key: "ok", label: "Em custódia, sem pendência aparente", fg: "var(--text-secondary)", bg: "var(--surface-panel-muted)" },
 ];
 
@@ -141,11 +141,12 @@ export function ProcessosViewC(props: ProcessosViewProps) {
     <div data-aparencia="C">
       <PageHeader kicker="PÁTIOS" title={PROCESSOS_TITLE} subtitle={PROCESSOS_SUBTITLE} actions={headerActions} />
       <ProcessosBanners {...props} />
-      <div className="pat-kpi-row" style={{ gridTemplateColumns: "repeat(4, minmax(0, 1fr))" }} aria-live="polite">
+      <div className="pat-kpi-row" style={{ gridTemplateColumns: `repeat(${props.extraIndicator ? 5 : 4}, minmax(0, 1fr))` }} aria-live="polite">
         <IndicatorCard focusKey="reception" label="Confirmar entrada" hint="processos em recepção" icon={Inbox} tone="amber" value={counts.reception} filters={specs.reception} focus={focus} onFocus={onFocus} />
         <IndicatorCard focusKey="restricted" label="Restrição a tratar" hint="em pátio, com restrição ativa" icon={AlertTriangle} tone="orange" value={counts.restricted} filters={specs.restricted} focus={focus} onFocus={onFocus} />
         <IndicatorCard focusKey="judicial" label="Bloqueio judicial" hint="só sai com ordem judicial" icon={Gavel} tone="red" value={counts.judicial} filters={specs.judicial} focus={focus} onFocus={onFocus} />
         <IndicatorCard focusKey="auction" label="Elegíveis a leilão" hint="prazo de leilão alcançado" icon={Landmark} tone="violet" value={counts.auction} filters={specs.auction} focus={focus} onFocus={onFocus} />
+        {props.extraIndicator}
       </div>
 
       <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) 280px", gap: 14, alignItems: "start" }}>

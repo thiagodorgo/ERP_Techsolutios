@@ -1,4 +1,4 @@
-import { AlertTriangle, Plus, X } from "lucide-react";
+import { AlertTriangle, Landmark, Plus, X } from "lucide-react";
 import type { CSSProperties, ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
@@ -15,7 +15,7 @@ import {
   writeScreenColumns,
 } from "../../../../components/dense-list";
 import type { DenseColumn, DenseListSort } from "../../../../components/dense-list";
-import { StatusPill } from "../../../../components/patterns";
+import { KpiStatCard, StatusPill } from "../../../../components/patterns";
 import { Alert, Button, Input, SearchBar, Select } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { useAuth } from "../../../../providers/AuthProvider";
@@ -33,7 +33,7 @@ import { ProcessosViewA } from "../components/aparencias/ProcessosViewA";
 import type { ListFocus, ProcessosViewProps } from "../components/aparencias/ProcessosViewA";
 import { ProcessosViewB } from "../components/aparencias/ProcessosViewB";
 import { ProcessosViewC } from "../components/aparencias/ProcessosViewC";
-import { formatDate, getVehicleLabel, STATUS_OPTIONS } from "../processes.adapter";
+import { formatCount, formatDate, getVehicleLabel, STATUS_OPTIONS } from "../processes.adapter";
 import {
   NO_RESTRICTION_DETAIL,
   NO_RESTRICTION_TEXT,
@@ -54,7 +54,7 @@ import {
 } from "../processes.list";
 import { listProcessBranchOptions } from "../processes.service";
 import type { ImpoundQueueFilter, ProcessBranchOption, ProcessCreateWarning, ProcessListItem, ProcessesFilters, ProcessRestrictionFilter, ProcessStatusFilter } from "../processes.types";
-import { useProcesses } from "../useProcesses";
+import { useProcessCounts, useProcesses } from "../useProcesses";
 
 // Ω5P PR-08a — Processos de custódia ligada a GET /api/v1/impound-processes. B-LEG-M01-02: a busca multi-campo,
 // a fila, a situação, o pátio, a paginação (offset/limit) E a ordenação por coluna vão para o SERVIDOR — o total é o
@@ -446,6 +446,26 @@ export function ProcessosPage() {
     </span>
   ) : null;
 
+  // Indicador "Financiados" do B-LEG-M12-07b: o número é o total do servidor (em pátio, com financiamento), nunca soma
+  // feita na tela; o clique liga e desliga o filtro de financiados, como antes.
+  const financedSpecs = useMemo(() => ({ financed: { queue: "in_yard" as const, financed: true } }), []);
+  const { counts: financedCounts } = useProcessCounts(financedSpecs);
+  const extraIndicator = (
+    <KpiStatCard
+      icon={Landmark}
+      iconBg="var(--surface-panel-muted)"
+      iconColor="var(--color-status-info)"
+      value={formatCount(financedCounts.financed)}
+      label="Financiados"
+      hint={financedOnly ? "clique para tirar o filtro" : "em pátio · clique para filtrar a lista"}
+      pressed={financedOnly}
+      onClick={() => {
+        setFinancedOnly((current) => !current);
+        if (financedOnly) setFinancialInstitutionFilter("");
+      }}
+    />
+  );
+
   const pager = (
     <DenseListPagination
       page={page}
@@ -488,6 +508,7 @@ export function ProcessosPage() {
     onFocus: (next) => setFocus((current) => (current?.key === next.key ? null : next)),
     onClearFocus: () => setFocus(null),
     today,
+    extraIndicator,
   };
 
   // A aparência é escolha PESSOAL do usuário (Configurações e o menu do topo); as três desenham os mesmos dados.
@@ -526,7 +547,7 @@ function RestrictionCell({ process }: { readonly process: ProcessListItem }) {
   const [first] = alerts;
   return (
     <span style={ellipsisStyle} title={alerts.map((item) => `${item.typeLabel} — ${item.reason}`).join("\n")}>
-      <StatusPill label={first!.typeLabel} bg="#FFF7ED" fg="#C2410C" sm />
+      <StatusPill label={first!.typeLabel} bg="color-mix(in srgb, var(--color-status-escalated) 12%, var(--surface-panel))" fg="var(--color-status-escalated)" sm />
       <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{first!.reason}</span>
       {alerts.length > 1 ? <strong style={mutedStyle}>+{alerts.length - 1}</strong> : null}
     </span>

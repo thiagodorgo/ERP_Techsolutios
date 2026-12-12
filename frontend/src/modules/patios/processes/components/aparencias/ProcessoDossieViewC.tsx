@@ -5,8 +5,7 @@ import type { ReactNode } from "react";
 import { DenseExpandableRow } from "../../../../../components/dense-list";
 import { KpiStatCard } from "../../../../../components/patterns";
 import { Card } from "../../../../../components/ui";
-import { NO_RESTRICTION_TEXT } from "../../processes.list";
-import { formatCount } from "./ProcessosViewA";
+import { formatCount, NO_RESTRICTION_TEXT } from "../../processes.adapter";
 import { photosStatus, RequiredSetsCard } from "./ProcessoDossieViewB";
 import {
   activeRestrictions,

@@ -112,11 +112,7 @@ export function queueFromSearchParam(value: string | null): ImpoundQueueFilter {
 
 // ─────────────── B-LEG-M01-04 (04b) — restrições, indicadores e números com fonte (EMENDA 04b-M, E-M.3) ───────────────
 
-/** Texto honesto para o que o servidor não devolve (E-M.3): sem zero e sem traço que pareça valor. */
-export const NO_SERVER_DATA = "Sem dado do servidor";
-
-/** Linha sem restrição registrada: neutro, nunca "sem restrição" (T-03; lista vazia não prova ausência). */
-export const NO_RESTRICTION_TEXT = "Nada registrado";
+export { NO_RESTRICTION_TEXT, NO_SERVER_DATA } from "./processes.adapter";
 export const NO_RESTRICTION_TITLE = "Nenhuma restrição registrada no sistema. Isso não quer dizer que o veículo esteja livre de restrição.";
 export const NO_RESTRICTION_DETAIL = "Nenhuma restrição registrada no sistema. Isso não quer dizer que o veículo esteja livre de restrição: confira na ficha antes de liberar.";
 

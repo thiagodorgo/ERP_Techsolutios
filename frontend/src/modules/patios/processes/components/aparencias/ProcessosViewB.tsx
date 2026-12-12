@@ -62,7 +62,7 @@ export function ProcessosViewB(props: ProcessosViewProps) {
     <div data-aparencia="B">
       <PageHeader kicker="PÁTIOS" title={PROCESSOS_TITLE} subtitle={PROCESSOS_SUBTITLE} actions={headerActions} />
       <ProcessosBanners {...props} />
-      <div className="pat-kpi-row pat-kpi-row--5" aria-live="polite">
+      <div className={`pat-kpi-row ${props.extraIndicator ? "pat-kpi-row--6" : "pat-kpi-row--5"}`} aria-live="polite">
         {LIST_INDICATORS.map((indicator) => (
           <IndicatorCard
             key={indicator.key}
@@ -78,6 +78,7 @@ export function ProcessosViewB(props: ProcessosViewProps) {
             onFocus={onFocus}
           />
         ))}
+        {props.extraIndicator}
       </div>
       <p style={{ margin: "-4px 0 12px", fontSize: 12, color: "var(--text-secondary)" }}>
         Tendência em relação ao período anterior: <strong>{NO_SERVER_DATA}</strong>
@@ -114,8 +115,8 @@ export function ProcessosViewB(props: ProcessosViewProps) {
           <p style={{ ...noDataStyle, margin: "4px 0 12px" }}>O sistema ainda não devolve a série diária de entradas e saídas.</p>
           <KpiStatCard
             icon={LogIn}
-            iconColor="#2563EB"
-            iconBg="#EFF6FF"
+            iconColor="var(--color-status-info)"
+            iconBg="color-mix(in srgb, var(--color-status-info) 12%, var(--surface-panel))"
             value={formatCount(counts.last7)}
             label="Entradas nos últimos 7 dias"
             hint="pela data de entrada"

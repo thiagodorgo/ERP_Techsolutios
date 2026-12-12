@@ -12,6 +12,7 @@ import { indicatorFilters, PROCESS_INDICATOR_LABELS } from "../../processes.list
 import type { ProcessIndicatorKey } from "../../processes.list";
 import type { ProcessesFilters, ProcessListItem } from "../../processes.types";
 import { useProcessCounts } from "../../useProcesses";
+import { formatCount } from "../../processes.adapter";
 
 // B-LEG-M01-04 (fatia 04b) — Processos, aparência A · "Lista padrão com indicadores" (referência aprovada
 // `screen-refs/processos-3opcoes.reference.html`, opção A; molde `yards/components/aparencias/PatiosViewA.tsx`).
@@ -55,23 +56,20 @@ export type ProcessosViewProps = {
   readonly onClearFocus: () => void;
   /** "Hoje" fixo da montagem: as janelas de período das contagens não mudam a cada render. */
   readonly today: Date;
+  /** Indicador "Financiados" do B-LEG-M12-07b, montado pelo contêiner com a contagem do servidor. */
+  readonly extraIndicator?: ReactNode;
 };
 
-/** Contagem do servidor para a tela: carregando → "…"; sem resposta → "—" (nunca zero inventado). */
-export function formatCount(value: number | null | undefined): string {
-  if (value === undefined) return "…";
-  if (value === null) return "—";
-  return value.toLocaleString("pt-BR");
-}
+export { formatCount };
 
 export type IndicatorTone = "blue" | "amber" | "orange" | "red" | "violet" | "slate";
 const TONES: Readonly<Record<IndicatorTone, { readonly fg: string; readonly bg: string }>> = {
-  blue: { fg: "#2563EB", bg: "#EFF6FF" },
-  amber: { fg: "#D97706", bg: "#FFFBEB" },
-  orange: { fg: "#EA580C", bg: "#FFF7ED" },
-  red: { fg: "#DC2626", bg: "#FEF2F2" },
-  violet: { fg: "#7C3AED", bg: "#F5F3FF" },
-  slate: { fg: "#475569", bg: "#F1F5F9" },
+  blue: { fg: "var(--color-status-info)", bg: "color-mix(in srgb, var(--color-status-info) 12%, var(--surface-panel))" },
+  amber: { fg: "var(--color-status-warning)", bg: "color-mix(in srgb, var(--color-status-warning) 12%, var(--surface-panel))" },
+  orange: { fg: "var(--color-status-escalated)", bg: "color-mix(in srgb, var(--color-status-escalated) 12%, var(--surface-panel))" },
+  red: { fg: "var(--color-status-danger)", bg: "color-mix(in srgb, var(--color-status-danger) 12%, var(--surface-panel))" },
+  violet: { fg: "var(--color-status-pending)", bg: "color-mix(in srgb, var(--color-status-pending) 12%, var(--surface-panel))" },
+  slate: { fg: "var(--color-status-audit)", bg: "color-mix(in srgb, var(--color-status-audit) 12%, var(--surface-panel))" },
 };
 
 /** Indicador que filtra a lista: o número é a contagem do servidor; o clique liga o foco da mesma consulta. */
@@ -198,9 +196,9 @@ export type ListIndicatorKey = Exclude<ProcessIndicatorKey, "auction">;
 
 export const LIST_INDICATORS: readonly { readonly key: ListIndicatorKey; readonly hint: string; readonly icon: LucideIcon; readonly tone: IndicatorTone; readonly tag?: KpiStatTag }[] = [
   { key: "inYard", hint: "nas filas do pátio", icon: Warehouse, tone: "blue" },
-  { key: "reception", hint: "entrada a confirmar", icon: Inbox, tone: "amber", tag: { label: "confirmar", bg: "#FFFBEB", fg: "#B45309" } },
+  { key: "reception", hint: "entrada a confirmar", icon: Inbox, tone: "amber", tag: { label: "confirmar", bg: "color-mix(in srgb, var(--color-status-warning) 12%, var(--surface-panel))", fg: "var(--color-status-warning)" } },
   { key: "restricted", hint: "Renajud, financiamento, furto…", icon: AlertTriangle, tone: "orange" },
-  { key: "judicial", hint: "só sai com ordem judicial", icon: Gavel, tone: "red", tag: { label: "não liberar", bg: "#FEF2F2", fg: "#B91C1C" } },
+  { key: "judicial", hint: "só sai com ordem judicial", icon: Gavel, tone: "red", tag: { label: "não liberar", bg: "color-mix(in srgb, var(--color-status-danger) 12%, var(--surface-panel))", fg: "var(--color-status-danger)" } },
   { key: "over30", hint: "contados da entrada", icon: CalendarClock, tone: "slate" },
 ];
 
@@ -232,7 +230,7 @@ export function ProcessosViewA(props: ProcessosViewProps) {
     <div data-aparencia="A">
       <PageHeader kicker="PÁTIOS" title={PROCESSOS_TITLE} subtitle={PROCESSOS_SUBTITLE} actions={headerActions} />
       <ProcessosBanners {...props} />
-      <div className="pat-kpi-row pat-kpi-row--5" aria-live="polite">
+      <div className={`pat-kpi-row ${props.extraIndicator ? "pat-kpi-row--6" : "pat-kpi-row--5"}`} aria-live="polite">
         {LIST_INDICATORS.map((indicator) => (
           <IndicatorCard
             key={indicator.key}
@@ -248,6 +246,7 @@ export function ProcessosViewA(props: ProcessosViewProps) {
             onFocus={onFocus}
           />
         ))}
+        {props.extraIndicator}
       </div>
       <ProcessListCard {...props} />
     </div>

@@ -1169,3 +1169,19 @@ export function adaptCustodyHistoryResponse(response: unknown): CustodyHistoryIt
   const itemsSource = Array.isArray(response) ? response : readArray(dataRecord?.items) ?? readArray(payload?.items) ?? [];
   return itemsSource.map((item) => adaptCustodyHistoryItem(item)).filter((item): item is CustodyHistoryItem => Boolean(item));
 }
+
+// B-LEG-M01-04 (04b): textos e formato comuns à lista e à ficha. Ficam aqui, e não em processes.list.ts, para a ficha
+// não importar a configuração de colunas da lista (o censo B-PADRAO-00 acusaria "ações na linha" na rota da ficha).
+
+/** Texto honesto para o que o servidor não devolve (E-M.3): sem zero e sem traço que pareça valor. */
+export const NO_SERVER_DATA = "Sem dado do servidor";
+
+/** Linha sem restrição registrada: neutro, nunca "sem restrição" (T-03; lista vazia não prova ausência). */
+export const NO_RESTRICTION_TEXT = "Nada registrado";
+
+/** Contagem do servidor para a tela: carregando → "…"; sem resposta → "—" (nunca zero inventado). */
+export function formatCount(value: number | null | undefined): string {
+  if (value === undefined) return "…";
+  if (value === null) return "—";
+  return value.toLocaleString("pt-BR");
+}

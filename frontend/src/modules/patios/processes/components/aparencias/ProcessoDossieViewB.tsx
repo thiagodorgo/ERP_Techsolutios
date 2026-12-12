@@ -3,9 +3,8 @@ import { useState } from "react";
 
 import { KpiStatCard } from "../../../../../components/patterns";
 import { Card, Tabs } from "../../../../../components/ui";
-import { NO_SERVER_DATA } from "../../processes.list";
+import { formatCount, NO_SERVER_DATA } from "../../processes.adapter";
 import type { InspectionView } from "../../processes.types";
-import { formatCount } from "./ProcessosViewA";
 import {
   activeRestrictions,
   daysInYard,
