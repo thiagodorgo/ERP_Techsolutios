@@ -520,10 +520,10 @@ async function seedOrg(admin: any): Promise<OrgSeed> {
     tenantId,
     tenantBId,
     processId: process.id,
-    tokenRoot: signAuthoritySession({ credentialId: credRoot }, { secret }),
-    tokenChild: signAuthoritySession({ credentialId: credChild }, { secret }),
-    tokenOut: signAuthoritySession({ credentialId: credOut }, { secret }),
-    tokenB: signAuthoritySession({ credentialId: credB }, { secret }),
+    tokenRoot: await signAuthoritySession({ credentialId: credRoot }, { secret }),
+    tokenChild: await signAuthoritySession({ credentialId: credChild }, { secret }),
+    tokenOut: await signAuthoritySession({ credentialId: credOut }, { secret }),
+    tokenB: await signAuthoritySession({ credentialId: credB }, { secret }),
   };
 }
 
