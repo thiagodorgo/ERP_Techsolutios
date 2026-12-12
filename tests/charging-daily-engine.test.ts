@@ -467,7 +467,17 @@ test("statement (RN-DIA-06): memória de cálculo com subtotais por kind + statu
   const t0 = new Date("2024-05-01T12:00:00.000Z");
   const processId = await makeProcess(tenantId, profileId, t0, { scope: "PUBLIC_AGREEMENT", model: "ROLLING_24H", cap: "THIRTY_DAYS_LEGACY", dailyServiceCatalogId: randomUUID() });
   const service = createChargeServiceWithResolver(fixedResolver(10));
-  await service.createManual(actor(tenantId), processId, { kind: "REMOVAL", unit_amount: "150.00", quantity: "1" });
+  await getMemoryChargeRepositoryForTests().createManualCharge({
+    tenantId,
+    processId,
+    kind: "REMOVAL",
+    quantity: "1.00",
+    unitAmount: "150.00",
+    totalAmount: "150.00",
+    currency: "BRL",
+    actorId: actor(tenantId).userId,
+    occurredAt: new Date(),
+  });
   await service.accrueProcess(tenantId, processId, new Date(t0.getTime() + 5 * MS_PER_DAY));
   const statement = await service.getStatement(actor(tenantId), processId, new Date(t0.getTime() + 5 * MS_PER_DAY));
   assert.equal(statement.total, "200.00", "150 remoção + 5×10 diárias");

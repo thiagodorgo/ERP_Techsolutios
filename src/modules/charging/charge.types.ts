@@ -2,6 +2,10 @@ import type { Permission, Role } from "../core-saas/permissions/catalog.js";
 import type { FinancialUowContext } from "../financial-uow/index.js";
 import type { DailyCap, DailyModel, ProfileScope } from "../jurisdiction/jurisdiction.types.js";
 import type { AccrualSuspension } from "./charge.accrual.js";
+import type { RemovalCatalogResolver } from "../authority/authority-removal.repository.js";
+import type { TariffRepository } from "../tariffs/tariff.repository.js";
+import type { ScopedPublishedResolver } from "../tariffs/tariff-resolution.js";
+import type { RemovalTariffTieBreakRecorder } from "./charge-removal-tariff.js";
 
 export type ChargeActorContext = {
   readonly tenantId: string;
@@ -41,6 +45,7 @@ export type ProcessCharge = {
   readonly informedQuantity?: string;
   readonly franchiseApplied?: string;
   readonly capApplied?: string;
+  readonly clientActionId?: string;
   readonly adjustmentOfChargeId?: string;
   readonly settledAt?: Date;
   readonly settlementNote?: string;
@@ -90,6 +95,44 @@ export type CreateManualChargeInput = {
   readonly actorId?: string;
   readonly occurredAt: Date;
 };
+
+export type CreateRemovalChargeInput = {
+  readonly tenantId: string;
+  readonly processId: string;
+  readonly clientActionId: string;
+  readonly serviceCatalogId: string;
+  readonly tariffId: string;
+  readonly unitAmount: string;
+  readonly currency: string;
+  readonly actorId: string;
+  readonly occurredAt: Date;
+};
+
+export interface RemovalChargePort {
+  loadAccrualContext(tenantId: string, processId: string): Promise<AccrualContext | undefined>;
+  findRemovalByClientAction(tenantId: string, clientActionId: string): Promise<ProcessCharge | undefined>;
+  createRemovalCharge(input: CreateRemovalChargeInput): Promise<ProcessCharge>;
+}
+
+export type RemovalUnitContext = {
+  readonly charges: RemovalChargePort;
+  readonly resolveCatalog: RemovalCatalogResolver;
+  readonly tariffRepo: Pick<TariffRepository, "findApplicable" | "list">;
+  readonly scopedResolver: ScopedPublishedResolver;
+  readonly recordTieBreak: RemovalTariffTieBreakRecorder;
+};
+
+export interface RemovalUnitRunner {
+  run<T>(tenantId: string, work: (context: RemovalUnitContext) => Promise<T>): Promise<T>;
+  peekRemoval(tenantId: string, clientActionId: string): Promise<ProcessCharge | undefined>;
+}
+
+export class RemovalDuplicateActionError extends Error {
+  constructor() {
+    super("Removal client action already exists.");
+    this.name = "RemovalDuplicateActionError";
+  }
+}
 
 type AccrueDailyChargeBase = {
   readonly tenantId: string;
