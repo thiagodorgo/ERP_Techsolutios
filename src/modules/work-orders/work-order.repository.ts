@@ -856,6 +856,21 @@ export function systemRemovalWorkOrderDescription(plate: string): string {
   return `Solicitação de remoção registrada para o veículo de placa ${plate}. A custódia é aberta apenas quando a ordem for concluída pela operação de campo.`;
 }
 
+// B-LEG-M09-04a — service_details da OS de remoção: placa (referência do check-in) + os campos do veículo
+// declarados no contrato E-204. Só tipo/marca/modelo/observação do BEM e a quantidade — nunca PII do proprietário.
+export function systemRemovalServiceDetails(input: SystemRemovalWorkOrderInput): Record<string, unknown> {
+  const details: Record<string, unknown> = { plate: input.plate };
+  if (input.vehicleDetail) {
+    const { kind, make, model, note } = input.vehicleDetail;
+    if (kind !== undefined) details.vehicleKind = kind;
+    if (make !== undefined) details.vehicleMake = make;
+    if (model !== undefined) details.vehicleModel = model;
+    if (note !== undefined) details.vehicleNote = note;
+  }
+  if (input.vehicleQuantity !== undefined) details.quantity = input.vehicleQuantity;
+  return details;
+}
+
 // Ω5P PR-18b — método SYSTEM-only (ator SISTEMA, SEM rota/controller, inalcançável por HTTP) que ORIGINA a OS de
 // remoção. Espelha o openFromRemoval do sweep: shape controlado, NÃO passa pelo create REST (nenhuma validação de
 // cliente/veículo/tarifa/destino). A OS nasce 'open' (SoD: a custódia só abre na CONCLUSÃO pelo operador de campo,
@@ -874,8 +889,18 @@ export async function originateSystemRemovalWorkOrder(
     description: systemRemovalWorkOrderDescription(input.plate),
     priority: "medium",
     serviceCatalogId: input.serviceCatalogId,
-    // B-SAN3-26 — a placa da solicitação é a referência do check-in do guincheiro (sem ela, a OS só andaria pela base).
-    serviceDetails: { plate: input.plate },
+    serviceAddress: input.serviceAddress,
+    serviceCity: input.serviceCity,
+    serviceState: input.serviceState,
+    serviceLatitude: input.serviceLatitude,
+    serviceLongitude: input.serviceLongitude,
+    occurrenceType: input.occurrenceType,
+    removalTowType: input.removalTowType,
+    removalRequestedAt: input.removalRequestedAt,
+    authorityUnitId: input.authorityUnitId ?? undefined,
+    // B-SAN3-26 — a placa da solicitação é a referência do check-in do guincheiro. B-LEG-M09-04a soma os
+    // campos do veículo do contrato E-204 (tipo/marca/modelo/observação/quantidade) à mesma chave JSON.
+    serviceDetails: systemRemovalServiceDetails(input),
     // Ator SISTEMA: created_by/updated_by ausentes (NULL). Veículo NÃO identificado: sem vehicleId/customer.
     status: "open",
   });

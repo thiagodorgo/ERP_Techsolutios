@@ -3511,6 +3511,7 @@ model WorkOrder {
   removal_reason                  String?
   occurrence_type                 String?
   removal_requested_at            DateTime?                 @db.Timestamptz(6)
+  removal_tow_type                String?
   tow_km_to_delivery              Decimal?                  @db.Decimal(10, 1)
   authority_unit_id               String?                   @db.Uuid
   created_by                      String?                   @db.Uuid
@@ -5241,6 +5242,16 @@ model AuthorityRemovalRequest {
   plate         String // normalizada (maiúsculas/alfanumérica) — chave da partial-unique anti-spam
   legal_basis   String? // fundamento legal (art.14); texto curto sanitizado
   location_note String? // local do bem (art.14); texto curto sanitizado (§2.8: sem PII do proprietário)
+  tow_type         String? // B-LEG-M09-04a — tipo de reboque (tow_type); sanitizado, ≤ 30
+  occurrence_type  String? // B-LEG-M09-04a — tipo de ocorrência; sanitizado, ≤ 30
+  city             String? // B-LEG-M09-04a — cidade do chamado, ≤ 80
+  state            String? // B-LEG-M09-04a — UF em 2 letras maiúsculas (CHECK ^[A-Z]{2}$)
+  address          String? // B-LEG-M09-04a — endereço do chamado, ≤ 500
+  latitude         Decimal?              @db.Decimal(10, 7) // B-LEG-M09-04a — coordenada numérica (não mais texto)
+  longitude        Decimal?              @db.Decimal(10, 7) // B-LEG-M09-04a
+  vehicle_quantity Int? // B-LEG-M09-04a — quantidade de veículos 1..20 (CHECK > 0)
+  vehicle_detail   Json? // B-LEG-M09-04a — {kind, make, model, note}; sem PII do proprietário
+  authority_unit_id String?              @db.Uuid // B-LEG-M09-04a — unidade da credencial (server-side)
   status        String              @default("OPEN") // OPEN | DISPATCHED | CANCELLED (app-validado + CHECK)
   session_ref   String? // ref OPACA da sessão (HMAC truncado; NUNCA a JWE crua)
   requested_at  DateTime            @default(now()) @db.Timestamptz(6)
@@ -5249,6 +5260,7 @@ model AuthorityRemovalRequest {
   tenant        Tenant              @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   credential    AuthorityCredential @relation(fields: [tenant_id, credential_id], references: [tenant_id, id], onDelete: Restrict)
   work_order    WorkOrder?          @relation(fields: [tenant_id, work_order_id], references: [tenant_id, id], onDelete: Restrict)
+  authority_unit AuthorityUnit?     @relation(fields: [tenant_id, authority_unit_id], references: [tenant_id, id], onDelete: Restrict)
 
   @@unique([tenant_id, id])
   @@index([tenant_id, status])
@@ -7105,6 +7117,7 @@ model AuthorityUnit {
   child_units  AuthorityUnit[]       @relation("AuthorityUnitParent")
   default_yard Yard?                 @relation(fields: [tenant_id, default_yard_id], references: [tenant_id, id], onDelete: Restrict)
   credentials  AuthorityCredential[]
+  removal_requests AuthorityRemovalRequest[]
   work_orders  WorkOrder[]
   official_signatories OfficialSignatory[]
   official_authority_seals OfficialAuthoritySeal[]

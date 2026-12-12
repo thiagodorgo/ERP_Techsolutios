@@ -30,7 +30,7 @@ export type RemovalCatalogResolver = (tenantId: string) => Promise<string | null
 
 // Porta de leitura da credencial que o consumo precisa (subset — NUNCA o repo cheio de provisionamento).
 export interface AuthorityCredentialConsumptionReader {
-  findById(tenantId: string, id: string): Promise<{ readonly status: string; readonly authorityName: string } | undefined>;
+  findById(tenantId: string, id: string): Promise<{ readonly status: string; readonly authorityName: string; readonly authorityUnitId: string | null } | undefined>;
 }
 
 // Adapter genérico (memory×prisma): a leitura da credencial vem de um reader estreito; o catálogo, de um resolver
@@ -45,7 +45,7 @@ export class AuthorityRemovalConsumptionAdapter implements AuthorityRemovalConsu
     const credential = await this.credentials.findById(tenantId, credentialId);
     if (!credential) return undefined;
     const removalServiceCatalogId = await this.resolveCatalog(tenantId);
-    return { status: credential.status, authorityName: credential.authorityName, removalServiceCatalogId };
+    return { status: credential.status, authorityName: credential.authorityName, removalServiceCatalogId, authorityUnitId: credential.authorityUnitId };
   }
 }
 
@@ -71,6 +71,16 @@ type Row = {
   readonly plate: string;
   readonly legalBasis: string | null;
   readonly locationNote: string | null;
+  readonly address: string | null;
+  readonly latitude: number | null;
+  readonly longitude: number | null;
+  readonly towType: string | null;
+  readonly occurrenceType: string | null;
+  readonly city: string | null;
+  readonly state: string | null;
+  readonly vehicleQuantity: number | null;
+  readonly vehicleDetail: Record<string, unknown> | null;
+  readonly authorityUnitId: string | null;
   status: AuthorityRemovalStatus;
   readonly sessionRef: string | null;
   readonly requestedAt: Date;
@@ -95,6 +105,17 @@ export class InMemoryAuthorityRemovalRepository implements AuthorityRemovalRepos
         tenantId: input.tenantId,
         plate: input.plate,
         serviceCatalogId: input.removalServiceCatalogId,
+        serviceAddress: input.address,
+        serviceCity: input.city,
+        serviceState: input.state,
+        serviceLatitude: input.latitude,
+        serviceLongitude: input.longitude,
+        occurrenceType: input.occurrenceType,
+        removalTowType: input.towType,
+        removalRequestedAt: input.requestedAt,
+        authorityUnitId: input.authorityUnitId ?? null,
+        vehicleDetail: input.vehicleDetail ?? undefined,
+        vehicleQuantity: input.vehicleQuantity,
       });
       workOrderId = workOrder.id;
     }
@@ -106,6 +127,16 @@ export class InMemoryAuthorityRemovalRepository implements AuthorityRemovalRepos
       plate: input.plate,
       legalBasis: input.legalBasis ?? null,
       locationNote: input.locationNote ?? null,
+      address: input.address ?? null,
+      latitude: input.latitude ?? null,
+      longitude: input.longitude ?? null,
+      towType: input.towType ?? null,
+      occurrenceType: input.occurrenceType ?? null,
+      city: input.city ?? null,
+      state: input.state ?? null,
+      vehicleQuantity: input.vehicleQuantity ?? null,
+      vehicleDetail: input.vehicleDetail ?? null,
+      authorityUnitId: input.authorityUnitId ?? null,
       status: "OPEN",
       sessionRef: input.sessionRef ?? null,
       requestedAt: input.requestedAt,
@@ -154,13 +185,25 @@ export class PrismaAuthorityRemovalRepository implements AuthorityRemovalReposit
         // (antes de qualquer OS ser criada) → a tx inteira aborta. RAW insert (a partial-unique é raw-only).
         const inserted = await tx.$queryRaw<Array<{ id: string }>>`
           INSERT INTO authority_removal_requests
-            (tenant_id, credential_id, plate, legal_basis, location_note, status, session_ref, requested_at)
+            (tenant_id, credential_id, plate, legal_basis, location_note, address, latitude, longitude,
+             tow_type, occurrence_type, city, state, vehicle_quantity, vehicle_detail, authority_unit_id,
+             status, session_ref, requested_at)
           VALUES (
             ${input.tenantId}::uuid,
             ${input.credentialId}::uuid,
             ${input.plate},
             ${input.legalBasis ?? null},
             ${input.locationNote ?? null},
+            ${input.address ?? null},
+            ${input.latitude ?? null}::numeric(10,7),
+            ${input.longitude ?? null}::numeric(10,7),
+            ${input.towType ?? null},
+            ${input.occurrenceType ?? null},
+            ${input.city ?? null},
+            ${input.state ?? null},
+            ${input.vehicleQuantity ?? null},
+            ${input.vehicleDetail ? JSON.stringify(input.vehicleDetail) : null}::jsonb,
+            ${input.authorityUnitId ?? null}::uuid,
             'OPEN',
             ${input.sessionRef ?? null},
             ${input.requestedAt}
@@ -177,6 +220,17 @@ export class PrismaAuthorityRemovalRepository implements AuthorityRemovalReposit
             tenantId: input.tenantId,
             plate: input.plate,
             serviceCatalogId: input.removalServiceCatalogId,
+            serviceAddress: input.address,
+            serviceCity: input.city,
+            serviceState: input.state,
+            serviceLatitude: input.latitude,
+            serviceLongitude: input.longitude,
+            occurrenceType: input.occurrenceType,
+            removalTowType: input.towType,
+            removalRequestedAt: input.requestedAt,
+            authorityUnitId: input.authorityUnitId ?? null,
+            vehicleDetail: input.vehicleDetail ?? undefined,
+            vehicleQuantity: input.vehicleQuantity,
           });
           workOrderId = workOrder.id;
           await tx.$executeRaw`

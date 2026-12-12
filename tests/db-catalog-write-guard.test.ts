@@ -227,6 +227,14 @@ const FROZEN_ALLOWLIST: ReadonlyMap<string, { readonly count: number; readonly r
       },
     ],
     [
+      "leg-m09-04a-removal-call-contract-db.test.ts",
+      {
+        count: 3,
+        reason:
+          "B-LEG-M09-04a A-3: papel efêmero NOSUPERUSER NOBYPASSRLS criado e provisionado dentro de withRoleCatalogLock; limpeza reutiliza dropEphemeralRoleResilient do arnês",
+      },
+    ],
+    [
       "b-leg-m08-06-print-atomicity-db.test.ts",
       {
         count: 8,

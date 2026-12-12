@@ -1,5 +1,8 @@
 import type { UploadVerification } from "../../evidence/upload-gate.js";
 import { verifyLegacyMediaBuffer, type LegacyMediaVerification } from "./verify.js";
+import { LegacyMediaIngestError } from "./ingest-error.js";
+
+export { LegacyMediaIngestError } from "./ingest-error.js";
 
 export type LegacyMediaKind = "photo" | "signature" | "pdf" | "dfe_link" | "message_body" | "webhook_body";
 
@@ -42,6 +45,22 @@ export interface LegacyMediaPersistence {
     readonly integrityVerifiedAt: Date;
     readonly contentCheckApprovedAt: Date;
   }): Promise<{ readonly id: string }>;
+  storePendingSignature?(input: {
+    readonly tenantId: string;
+    readonly historicalRecordId: string;
+    readonly sourceTable: string;
+    readonly sourceColumn: string;
+    readonly kind: "photo" | "signature";
+    readonly storageProvider: "local" | "s3";
+    readonly storageKey: string;
+    readonly checksumSha256: string;
+    readonly sizeBytes: bigint;
+    readonly manifestRef: string;
+    readonly importBatchId: string;
+    readonly integrityVerifiedAt: Date;
+    readonly contentCheckApprovedAt: Date;
+    readonly actorUserId?: string | null;
+  }): Promise<{ readonly id: string; readonly replayed: boolean }>;
 }
 
 type Verifier = (input: { readonly tenantId: string; readonly evidenceId: string; readonly buffer: Buffer }) => Promise<LegacyMediaVerification>;
@@ -93,6 +112,50 @@ export class LegacyMediaIngestor {
     return { attachment_id: attachment.id, kind: input.kind, availability: "disponivel" };
   }
 
+  async ingestPendingSignature(input: {
+    readonly tenantId: string;
+    readonly importBatchId: string;
+    readonly historicalRecordId: string;
+    readonly sourceTable: string;
+    readonly sourceColumn: string;
+    readonly kind: Extract<LegacyMediaKind, "photo" | "signature">;
+    readonly base64: string;
+    readonly manifestRef: string;
+    readonly actorUserId?: string | null;
+  }): Promise<LegacyMediaPublicReference> {
+    if (!this.persistence.storePendingSignature) {
+      throw new LegacyMediaIngestError("pending_persistence_unavailable");
+    }
+    const buffer = decodeBase64Strict(input.base64);
+    const verified = await this.verify({ tenantId: input.tenantId, evidenceId: input.manifestRef, buffer });
+    const stored = await this.objects.storeVerified({
+      tenantId: input.tenantId,
+      importBatchId: input.importBatchId,
+      buffer,
+      checksumSha256: verified.checksumSha256,
+      sizeBytes: verified.sizeBytes,
+      mimeType: verified.mimeType,
+      verification: verified.storageVerification,
+    });
+    const attachment = await this.persistence.storePendingSignature({
+      tenantId: input.tenantId,
+      historicalRecordId: input.historicalRecordId,
+      sourceTable: input.sourceTable,
+      sourceColumn: input.sourceColumn,
+      kind: input.kind,
+      storageProvider: stored.storageProvider,
+      storageKey: stored.storageKey,
+      checksumSha256: verified.checksumSha256,
+      sizeBytes: BigInt(verified.sizeBytes),
+      manifestRef: input.manifestRef,
+      importBatchId: input.importBatchId,
+      integrityVerifiedAt: verified.integrityVerifiedAt,
+      contentCheckApprovedAt: verified.contentCheckApprovedAt,
+      actorUserId: input.actorUserId ?? null,
+    });
+    return { attachment_id: attachment.id, kind: input.kind, availability: "disponivel" };
+  }
+
   async archiveWebhookBody(input: {
     readonly tenantId: string;
     readonly importBatchId: string;
@@ -139,11 +202,4 @@ function decodeBase64Strict(value: string): Buffer {
   const buffer = Buffer.from(normalized, "base64");
   if (buffer.toString("base64") !== normalized) throw new LegacyMediaIngestError("base64_invalid");
   return buffer;
-}
-
-export class LegacyMediaIngestError extends Error {
-  constructor(readonly reason: string) {
-    super(`legacy_media_ingest_failed:${reason}`);
-    this.name = "LegacyMediaIngestError";
-  }
 }
