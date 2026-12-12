@@ -32,3 +32,17 @@ export function toFiscalDocumentDto(document: import("./fiscal-document.types.js
     recipientRole: document.recipientRole,
   };
 }
+
+export function toFiscalDocumentReadDto(document: import("./fiscal-document.types.js").FiscalDocument) {
+  return {
+    ...toFiscalDocumentDto(document),
+    number: document.number ?? null,
+    confirmedAt: document.confirmedAt?.toISOString() ?? null,
+    cancelledAt: document.cancelledAt?.toISOString() ?? null,
+    rejectionMessage: document.rejectionMessage ?? null,
+    cancelReason: document.cancelReason ?? null,
+    canRefresh: false,
+    canCancel: false,
+    canArchive: false,
+  };
+}

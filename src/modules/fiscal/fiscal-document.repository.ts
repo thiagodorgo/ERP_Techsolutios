@@ -37,6 +37,7 @@ export type ReserveFiscalDocumentResult = {
 
 export interface FiscalDocumentRepository {
   loadProcessContext(tenantId: string, processId: string): Promise<FiscalDocumentProcessContext | undefined>;
+  findById(tenantId: string, documentId: string): Promise<FiscalDocument | undefined>;
   reserve(input: ReserveFiscalDocumentInput): Promise<ReserveFiscalDocumentResult>;
   findByCharge(tenantId: string, processId: string, chargeId: string): Promise<FiscalDocument | undefined>;
   leaseNextPending(tenantId: string, now: Date, leaseMs: number): Promise<FiscalDocument | undefined>;
@@ -230,6 +231,10 @@ export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepositor
 
   async loadProcessContext(tenantId: string, processId: string): Promise<FiscalDocumentProcessContext | undefined> {
     return this.ledger.loadProcess(tenantId, processId);
+  }
+
+  async findById(tenantId: string, documentId: string): Promise<FiscalDocument | undefined> {
+    return this.rows.find((row) => row.tenantId === tenantId && row.id === documentId);
   }
 
   async reserve(input: ReserveFiscalDocumentInput): Promise<ReserveFiscalDocumentResult> {

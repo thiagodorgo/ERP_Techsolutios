@@ -6,7 +6,7 @@ import { CoreSaasError } from "../core-saas/types/core-saas.types.js";
 export const FISCAL_DOCUMENT_TYPE = "NFSE" as const;
 export type FiscalDocumentType = typeof FISCAL_DOCUMENT_TYPE;
 
-export const FISCAL_DOCUMENT_STATUSES = ["DRAFT", "PROCESSING", "UNKNOWN", "CONFIRMED", "REJECTED", "CANCELLED"] as const;
+export const FISCAL_DOCUMENT_STATUSES = ["DRAFT", "PROCESSING", "UNKNOWN", "CONFIRMED", "REJECTED", "CANCELLING", "CANCELLED"] as const;
 export type FiscalDocumentStatus = (typeof FISCAL_DOCUMENT_STATUSES)[number];
 
 export const FISCAL_DOCUMENT_DISPATCH_STATES = ["PENDING", "LEASED", "SENT", "UNKNOWN", "DONE", "REJECTED"] as const;
@@ -54,6 +54,13 @@ export type FiscalDocument = {
   readonly yardId: string;
   readonly documentType: FiscalDocumentType;
   readonly status: FiscalDocumentStatus;
+  readonly number?: string | null;
+  readonly accessKey?: string | null;
+  readonly confirmedAt?: Date | null;
+  readonly cancelledAt?: Date | null;
+  readonly rejectionMessage?: string | null;
+  readonly archivedAt?: Date | null;
+  readonly cancelReason?: string | null;
   readonly totalAmount: string;
   readonly currency: string;
   readonly recipientRole: FiscalRecipientRole;

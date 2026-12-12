@@ -2,7 +2,7 @@ import type { Request } from "express";
 
 import { recordRequestAuditBestEffort } from "../core-saas/audit/audit-request-context.js";
 import { requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
-import { toFiscalDocumentDto } from "./fiscal.dto.js";
+import { toFiscalDocumentDto, toFiscalDocumentReadDto } from "./fiscal.dto.js";
 import type { FiscalDocumentService } from "./fiscal-document.service.js";
 
 export type FiscalDocumentServiceResolver = () => Promise<FiscalDocumentService>;
@@ -27,6 +27,13 @@ export class FiscalDocumentController {
     const document = await service.status(actor, this.target(request));
     await this.audit(request, "fiscal.document.read", document.id, { status: document.status });
     return { status: 200, data: toFiscalDocumentDto(document) };
+  }
+
+  async read(request: Request) {
+    const [service, actor] = await this.context(request);
+    const document = await service.read(actor, String(request.params.documentId));
+    await this.audit(request, "fiscal.document.read", document.id, { status: document.status });
+    return { status: 200, data: toFiscalDocumentReadDto(document) };
   }
 
   private target(request: Request) {

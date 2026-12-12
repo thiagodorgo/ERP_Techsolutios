@@ -47,6 +47,10 @@ export type IssueNfseResult = {
   readonly replayed: boolean;
 };
 
+function fiscalDocumentNotFound(): FiscalDocumentError {
+  return new FiscalDocumentError(404, "NOT_FOUND", "not_found", "Impound process was not found.");
+}
+
 // Memória = dev/teste: o escopo persistido (user_access_scopes) não existe; quem decide é o modo Prisma com o
 // autorizador real (PrismaFiscalYardAuthorizer, fail-closed).
 export class AllowMemoryFiscalYardAuthorizer implements FiscalYardAuthorizer {
@@ -61,6 +65,17 @@ export class FiscalDocumentService {
     private readonly yardAuthorizer: FiscalYardAuthorizer,
     private readonly issuer: NfseIssuerPort = new ClosedNfseIssuer(),
   ) {}
+
+  async read(actor: FiscalActor, documentId: string): Promise<FiscalDocument> {
+    return this.loadDocumentInScope(actor, documentId, "read");
+  }
+
+  private async loadDocumentInScope(actor: FiscalActor, documentId: string, scope: "read" | "action"): Promise<FiscalDocument> {
+    const document = await this.documents.findById(actor.tenantId, documentId);
+    if (!document) throw fiscalDocumentNotFound();
+    if (scope === "read" || scope === "action") await this.assertYardScope(actor, document.yardId);
+    return document;
+  }
 
   async issue(actor: FiscalActor, target: NfseIssueTarget, body: unknown): Promise<IssueNfseResult> {
     const parsed = parseNfseIssueBody(body);
@@ -146,7 +161,7 @@ export class FiscalDocumentService {
     try {
       await this.yardAuthorizer.assertAccess(actor, yardId);
     } catch {
-      throw new FiscalDocumentError(404, "NOT_FOUND", "not_found", "Impound process was not found.");
+      throw fiscalDocumentNotFound();
     }
   }
 

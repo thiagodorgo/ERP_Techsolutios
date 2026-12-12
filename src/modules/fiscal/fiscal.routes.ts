@@ -43,6 +43,11 @@ export function createFiscalRouter(
     requirePermission(FISCAL_PERMISSIONS.read),
     handleAsyncRoute(async (request, response) => send(response, await documentController.status(request))),
   );
+  router.get(
+    "/fiscal/documents/:documentId",
+    requirePermission(FISCAL_PERMISSIONS.read),
+    handleAsyncRoute(async (request, response) => send(response, await documentController.read(request))),
+  );
   router.post("/fiscal/documents/:documentId/refresh", (_request, response) => denyPendingFiscalAction(response, "refresh"));
   router.post("/fiscal/documents/:documentId/cancel", (_request, response) => denyPendingFiscalAction(response, "cancel"));
   router.post("/fiscal/documents/:documentId/archive", (_request, response) => denyPendingFiscalAction(response, "archive"));

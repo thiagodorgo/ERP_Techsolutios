@@ -6,6 +6,43 @@ import test from "node:test";
 
 import { ROLE_PERMISSIONS } from "../src/modules/core-saas/permissions/catalog.js";
 import { LEGACY_ACCESS_ROLE_PERMISSIONS } from "../src/modules/core-saas/permissions/legacy-access.catalog.js";
+import { FiscalDocumentService } from "../src/modules/fiscal/fiscal-document.service.js";
+
+test("T-04/T-08 leitura por ID usa 404 idêntico para ausente, outra organização e outro pátio", async () => {
+  const tenantId = randomUUID();
+  const otherTenantId = randomUUID();
+  const documentId = randomUUID();
+  const ownYardId = randomUUID();
+  const otherYardId = randomUUID();
+  const actor = { tenantId, userId: randomUUID(), roles: [], permissions: [] };
+  const rows = new Map([
+    [documentId, { id: documentId, tenantId, yardId: ownYardId }],
+    [otherYardId, { id: otherYardId, tenantId, yardId: otherYardId }],
+    [otherTenantId, { id: otherTenantId, tenantId: otherTenantId, yardId: ownYardId }],
+  ]);
+  const service = new FiscalDocumentService(
+    { findById: async (tenant: string, id: string) => {
+      const row = rows.get(id);
+      return row?.tenantId === tenant ? row : undefined;
+    } } as never,
+    {} as never,
+    {} as never,
+    { assertAccess: async (_actor: unknown, yardId: string) => {
+      if (yardId !== ownYardId) throw new Error("yard_scope_forbidden");
+    } },
+  );
+  const read = (id: string) => (service as unknown as { read: (who: typeof actor, id: string) => Promise<unknown> }).read(actor, id);
+  assert.equal((await read(documentId) as { id: string }).id, documentId);
+  const denied = await Promise.all([randomUUID(), otherTenantId, otherYardId].map(async (id) => {
+    try { await read(id); return null; } catch (error) {
+      const actual = error as { statusCode: number; code: string; reason: string; message: string };
+      return { statusCode: actual.statusCode, code: actual.code, reason: actual.reason, message: actual.message };
+    }
+  }));
+  assert.deepEqual(denied[0], { statusCode: 404, code: "NOT_FOUND", reason: "not_found", message: "Impound process was not found." });
+  assert.deepEqual(denied[1], denied[0]);
+  assert.deepEqual(denied[2], denied[0]);
+});
 
 test("T-35 nenhuma chave de ação fiscal nasce herdada", () => {
   for (const [role, permissions] of Object.entries({ ...ROLE_PERMISSIONS, ...LEGACY_ACCESS_ROLE_PERMISSIONS })) {

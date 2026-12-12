@@ -33,6 +33,13 @@ type DocumentRow = {
   yard_id: string;
   document_type: string;
   status: string;
+  number: string | null;
+  access_key: string | null;
+  confirmed_at: Date | null;
+  cancelled_at: Date | null;
+  rejection_message: string | null;
+  archived_at: Date | null;
+  cancel_reason: string | null;
   total_amount: { toFixed(scale: number): string };
   currency: string;
   recipient_role: string;
@@ -62,6 +69,13 @@ function mapDocumentRow(row: DocumentRow): FiscalDocument {
     yardId: row.yard_id,
     documentType: row.document_type as FiscalDocument["documentType"],
     status: row.status as FiscalDocumentStatus,
+    number: row.number,
+    accessKey: row.access_key,
+    confirmedAt: row.confirmed_at,
+    cancelledAt: row.cancelled_at,
+    rejectionMessage: row.rejection_message,
+    archivedAt: row.archived_at,
+    cancelReason: row.cancel_reason,
     totalAmount: canonicalLedgerAmount(row.total_amount),
     currency: row.currency,
     recipientRole: row.recipient_role as FiscalDocument["recipientRole"],
@@ -89,6 +103,13 @@ function isUniqueViolation(error: unknown): boolean {
 
 export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository {
   constructor(private readonly prisma: PrismaClient) {}
+
+  async findById(tenantId: string, documentId: string): Promise<FiscalDocument | undefined> {
+    return withTenantRls(this.prisma, tenantId, async (tx) => {
+      const row = await tx.fiscalDocument.findFirst({ where: { tenant_id: tenantId, id: documentId } });
+      return row ? mapDocumentRow(row) : undefined;
+    });
+  }
 
   async loadProcessContext(tenantId: string, processId: string): Promise<FiscalDocumentProcessContext | undefined> {
     return withTenantRls(this.prisma, tenantId, async (tx) => {
