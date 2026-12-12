@@ -452,3 +452,36 @@ test("janela de liberados: começa à meia-noite de SP do mesmo dia 3 meses atr�
   // 31/05 → 31/02 não existe → último dia de fevereiro.
   assert.equal(releasedWindowStart(new Date("2026-05-31T15:00:00Z")).toISOString(), "2026-02-28T03:00:00.000Z");
 });
+
+// ── B-LEG-M08-03b (A-14/T-12 memória): lacuna de pessoa filtra ANTES do total e da página ─────────────────────
+test("lista: person_gap (sem proprietário / proprietário sem endereço) filtra antes do total e é tenant-scoped", async () => {
+  const service = setup();
+  const a = actor();
+  const other = actor();
+  const repo = getMemoryImpoundRepositoryForTests();
+
+  const missingOwner = bareProcess(a.tenantId, { vehiclePlate: "GAP0001" });
+  repo.seedProcessForTests(missingOwner);
+  const ownerWithAddress = bareProcess(a.tenantId, { vehiclePlate: "GAP0002" });
+  repo.seedProcessForTests(ownerWithAddress);
+  repo.seedProcessPartyRoleForTests(ownerWithAddress.id, "party-with-address", "OWNER");
+  repo.seedPartyContactForTests("party-with-address", { street: "Rua Sintética", isCurrent: true });
+  const ownerMissingAddress = bareProcess(a.tenantId, { vehiclePlate: "GAP0003" });
+  repo.seedProcessForTests(ownerMissingAddress);
+  repo.seedProcessPartyRoleForTests(ownerMissingAddress.id, "party-without-address", "OWNER");
+  const otherMissing = bareProcess(other.tenantId, { vehiclePlate: "GAP0004" });
+  repo.seedProcessForTests(otherMissing);
+
+  const missing = await service.list(a, { person_gap: "missing_owner" });
+  assert.equal(missing.total, 1, "só o processo sem OWNER ativo; total de servidor");
+  assert.deepEqual(missing.items.map((p) => p.id), [missingOwner.id]);
+
+  const addressGap = await service.list(a, { person_gap: "owner_missing_address" });
+  assert.equal(addressGap.total, 1, "só o OWNER sem endereço atual");
+  assert.deepEqual(addressGap.items.map((p) => p.id), [ownerMissingAddress.id]);
+
+  await assert.rejects(
+    () => service.list(a, { person_gap: "invalid" as never }),
+    (e: unknown) => e instanceof ImpoundError && e.statusCode === 422 && e.reason === "person_gap",
+  );
+});
