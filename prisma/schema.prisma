@@ -223,6 +223,8 @@ model Tenant {
   official_authority_seals        OfficialAuthoritySeal[]
   provider_vehicles               ProviderVehicle[]
   tow_drivers                     TowDriver[]
+  // B-LEG-M08-06 — relacao reversa do registro de impressao dos documentos de saida (sem coluna em tenants).
+  document_prints                 ProcessDocumentPrint[]
     fiscal_documents              FiscalDocument[]
 @@map("tenants")
 }
@@ -4493,6 +4495,7 @@ model Party {
   legal_yards         Yard[]               @relation("YardLegalParty")
   release_recipients  ImpoundRelease[]     @relation("ReleaseRecipientParty")
   external_lookup_calls ExternalLookupCall[]
+  document_prints     ProcessDocumentPrint[]
   notification_dispatches ProcessNotificationDispatch[]
 
   @@unique([tenant_id, id])
@@ -4644,11 +4647,39 @@ model ProcessPartyRole {
   tenant  Tenant         @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   process ImpoundProcess @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict)
   party   Party          @relation(fields: [tenant_id, party_id], references: [tenant_id, id], onDelete: Restrict)
+  document_prints ProcessDocumentPrint[]
 
   @@unique([tenant_id, id])
   @@index([tenant_id, process_id, role])
   @@index([tenant_id, party_id])
   @@map("process_party_roles")
+}
+
+// B-LEG-M08-06 — registro de impressao dos documentos de saida. Append-only e SEM dado pessoal: so ids,
+// o codigo do papel, quem imprimiu e quando (§2.8 · D-MIG-PARIDADE-MINIMA: "cada impressao fica registrada").
+// A prova do CONTEUDO impresso e do B-LEG-M02-12 (snapshot versionado); esta tabela prova QUE imprimiu.
+model ProcessDocumentPrint {
+  id                 String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id          String   @db.Uuid
+  process_id         String   @db.Uuid
+  document_type      String
+  party_id           String   @db.Uuid
+  party_role         String?
+  party_role_id      String?  @db.Uuid
+  with_personal_data Boolean  @default(false)
+  printed_by         String   @db.Uuid
+  printed_at         DateTime @default(now()) @db.Timestamptz(6)
+
+  tenant         Tenant            @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  process        ImpoundProcess    @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict)
+  party          Party             @relation(fields: [tenant_id, party_id], references: [tenant_id, id], onDelete: Restrict)
+  party_role_row ProcessPartyRole? @relation(fields: [tenant_id, party_role_id], references: [tenant_id, id], onDelete: Restrict)
+
+  @@unique([tenant_id, id])
+  @@index([tenant_id, process_id, printed_at])
+  @@index([tenant_id, party_id])
+  @@index([tenant_id, printed_by, printed_at])
+  @@map("process_document_prints")
 }
 
 model PartyMergeEvent {
@@ -4897,6 +4928,7 @@ model ImpoundProcess {
   party_roles            ProcessPartyRole[]
   external_lookup_calls  ExternalLookupCall[]
   external_lookup_reservations ExternalLookupReservation[]
+  document_prints          ProcessDocumentPrint[]
 
   @@unique([tenant_id, id])
   @@index([tenant_id, yard_id, status])
