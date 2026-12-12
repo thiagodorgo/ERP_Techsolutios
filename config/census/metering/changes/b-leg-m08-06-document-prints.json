@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m08-06-document-prints",
+  "reason": "B-LEG-M08-06 cria uma tabela tenant-scoped com RLS forcado para o registro de impressao dos documentos de saida.",
+  "decisionRef": "EM-GLOBAL-custo-no-rateio",
+  "operations": [
+    { "kind": "include", "table": "process_document_prints" }
+  ]
+}

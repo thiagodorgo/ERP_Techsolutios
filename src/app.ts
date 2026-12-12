@@ -25,7 +25,7 @@ import { createSubscriptionBillingWebhookRouterForApp } from "./modules/subscrip
 import { BILLING_WEBHOOK_MOUNT_PATH, WEBHOOK_SECRET_HEADERS } from "./modules/subscription-billing/webhooks/subscription-billing.webhook.routes.js";
 import { createCommissionRouter } from "./modules/commissions/index.js";
 import { createCustomerRouter } from "./modules/customers/index.js";
-import { createPartyRouter, createProcessPartyRouter } from "./modules/parties/index.js";
+import { createPartyRouter, createProcessDocumentRouter, createProcessPartyRouter } from "./modules/parties/index.js";
 import { createPartyAddressRouter } from "./modules/parties/party-address.routes.js";
 import { withPersonalReadLog } from "./modules/parties/party-personal-read-log.js";
 import { createDefaultPartyService } from "./modules/parties/party.service.js";
@@ -211,6 +211,12 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   app.use("/api/v1", attachAuthenticatedActor(), createPartyRouter(withPersonalReadLog(createDefaultPartyService)));
   // B-LEG-M08-03 — pessoas do processo (papéis com retrato imutável) no dossiê de custódia.
   app.use("/api/v1", attachAuthenticatedActor(), createProcessPartyRouter());
+  // B-LEG-M08-06 — documentos de saída do veículo (Autorização de Transporte, Termo do Condutor, Termo
+  // da Oficina) gerados das pessoas do processo, com guarda por estado no servidor e registro
+  // append-only de cada impressão. Router NOVO sob /api/v1.
+  // Emitir exige release:process (existente); listar as impressões exige só impound:read. Montado junto
+  // do router de pessoas do processo: o segmento exit-documents não colide com parties/release/charges.
+  app.use("/api/v1", attachAuthenticatedActor(), createProcessDocumentRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createPartyAddressRouter());
   // B-ASS-04 · F9 — a organização vê a própria assinatura (núcleo, sem módulo; sem nenhum valor em dinheiro).
   app.use("/api/v1", attachAuthenticatedActor(), createSubscriptionBillingTenantRouter());
