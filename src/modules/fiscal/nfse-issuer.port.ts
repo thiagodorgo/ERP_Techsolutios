@@ -16,6 +16,8 @@ export type NfseIssueRequest = {
   readonly service: FiscalDocumentServiceSnapshot;
 };
 
+export type NfseIssuerContext = NfseIssueRequest["issuer"] & { readonly issuerSettingId: string };
+
 export type NfseIssueOutcome =
   | { readonly kind: "accepted"; readonly externalId: string }
   | { readonly kind: "rejected"; readonly code: string }

@@ -8,6 +8,7 @@ import { FiscalError, type FiscalActor, type FiscalTaxRule, type TenantFiscalSet
 import { InMemoryFiscalRepository, type FiscalRepository } from "./fiscal.repository.js";
 import { fiscalMembershipDay, RlsPrismaFiscalRepository, systemFiscalClock, type FiscalClock } from "./fiscal-prisma.repository.js";
 import { isIsoCalendarDate, parseIssuerSetting, parseServiceClassification, parseTaxRule } from "./fiscal.validators.js";
+import type { NfseIssuerContext } from "./nfse-issuer.port.js";
 
 type Raw = Record<string, unknown>;
 
@@ -139,6 +140,19 @@ export class FiscalService {
     const local = configuration.issuerSettings.filter((setting) => setting.scopeType === "TENANT");
     if (local.length > 0) return singleCurrentIssuerSetting(local);
     throw new FiscalError(422, "FISCAL_SETTING_PENDING", "issuer_setting_required", "An issuer setting is required.");
+  }
+
+  async resolveDocumentIssuer(tenantId: string, issuerSettingId: string): Promise<NfseIssuerContext> {
+    const setting = await this.repository.findIssuerSettingById(tenantId, issuerSettingId);
+    if (!setting || !setting.credentialSecretRef || !setting.issuerDocument || !setting.issuerMunicipalityCode) {
+      throw new FiscalError(422, "FISCAL_SETTING_PENDING", "document_issuer_unavailable", "The original issuer setting is unavailable for this fiscal document.");
+    }
+    return {
+      issuerSettingId: setting.id,
+      document: setting.issuerDocument,
+      municipalityCode: setting.issuerMunicipalityCode,
+      credentialSecretRef: setting.credentialSecretRef,
+    };
   }
 }
 

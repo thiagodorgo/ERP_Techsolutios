@@ -42,6 +42,11 @@ export class PrismaFiscalRepository implements FiscalRepository {
     };
   }
 
+  async findIssuerSettingById(tenantId: string, issuerSettingId: string): Promise<TenantFiscalSetting | undefined> {
+    const row = await this.tx.tenantFiscalSetting.findFirst({ where: { tenant_id: tenantId, id: issuerSettingId } });
+    return row ? mapSetting(row) : undefined;
+  }
+
   async listGroup(tenantId: string, groupId: string): Promise<Pick<FiscalConfiguration, "taxRules" | "issuerSettings">> {
     const [taxRules, issuerSettings] = await Promise.all([
       this.tx.fiscalTaxRule.findMany({
@@ -195,6 +200,10 @@ export class RlsPrismaFiscalRepository implements FiscalRepository {
       taxRules: uniqueById([...localOnly.taxRules, ...inherited.taxRules]),
       issuerSettings: uniqueById([...localOnly.issuerSettings, ...inherited.issuerSettings]),
     };
+  }
+
+  findIssuerSettingById(tenantId: string, issuerSettingId: string): Promise<TenantFiscalSetting | undefined> {
+    return withTenantRls(this.prisma, tenantId, (tx) => new PrismaFiscalRepository(tx, this.clock).findIssuerSettingById(tenantId, issuerSettingId));
   }
 
   createServiceClassification(input: CreateServiceClassificationInput) { return withTenantRls(this.prisma, input.tenantId, (tx) => new PrismaFiscalRepository(tx, this.clock).createServiceClassification(input)); }
