@@ -1,29 +1,34 @@
 import { pathToFileURL } from "node:url";
 
-const STATUSES = new Set(["stored", "missing", "quarantine"]);
+const STATUSES = new Set(["stored", "missing", "quarantine", "scan_failed", "pending_ingestion"]);
 
 /**
  * Resume referências e objetos sem confundir as duas grandezas.
  * Uma mesma chave pode aparecer em várias colunas: conta N referências e um objeto distinto.
- * @param {readonly { status: "stored" | "missing" | "quarantine"; object_ref?: string | null }[]} entries
+ * Os status base (stored/missing/quarantine) estão sempre no sumário; scan_failed/pending_ingestion
+ * só entram quando há referência com esse status, preservando o contrato dos consumidores antigos.
+ * @param {readonly { status: string; object_ref?: string | null }[]} entries
  */
 export function summarizeLegacyMediaManifest(entries) {
   const referencesByStatus = { stored: 0, missing: 0, quarantine: 0 };
   const storedObjects = new Set();
   const quarantinedObjects = new Set();
+  const distinctObjects = new Set();
 
   for (const entry of entries) {
     if (!STATUSES.has(entry.status)) throw new Error(`legacy_media_manifest_invalid_status:${entry.status}`);
+    if (!(entry.status in referencesByStatus)) referencesByStatus[entry.status] = 0;
     referencesByStatus[entry.status] += 1;
     if (entry.status === "missing") continue;
     const objectRef = entry.object_ref?.trim();
     if (!objectRef) throw new Error("legacy_media_manifest_object_ref_required");
-    (entry.status === "stored" ? storedObjects : quarantinedObjects).add(objectRef);
+    distinctObjects.add(objectRef);
+    if (entry.status === "stored") storedObjects.add(objectRef);
+    else if (entry.status === "quarantine") quarantinedObjects.add(objectRef);
   }
 
-  const distinctObjects = new Set([...storedObjects, ...quarantinedObjects]);
   const references = entries.length;
-  const classifiedReferences = referencesByStatus.stored + referencesByStatus.missing + referencesByStatus.quarantine;
+  const classifiedReferences = Object.values(referencesByStatus).reduce((total, count) => total + count, 0);
   if (references !== classifiedReferences) throw new Error("legacy_media_manifest_reference_total_mismatch");
 
   return Object.freeze({

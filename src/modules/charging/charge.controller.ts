@@ -91,6 +91,12 @@ export class ChargeController {
     return { status: 201, data: toProcessChargeDto(charge) };
   }
 
+  async createRemoval(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const charge = await service.createRemoval(actor, readRouteParam(request.params.processId), request.body ?? {});
+    return { status: 201, data: toProcessChargeDto(charge) };
+  }
+
   // POST /impound-processes/:id/charges/settle — QUITAÇÃO manual (charging:settle; B-LEG-M03-04a). Auditoria
   // §2.8: só contagens/flag de replay (nunca valor, placa/origem/PII, tenant_id de body).
   async settle(request: Request) {

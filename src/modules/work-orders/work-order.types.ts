@@ -249,6 +249,11 @@ export type WorkOrder = {
   // Ω3F-2a — campos dinâmicos por tipo (socorro {plate,vehicle,color}; residencial {access_code,object,
   // description}). §2.8: access_code é SENSÍVEL — vive aqui (payload funcional), NUNCA em metadata/log.
   readonly serviceDetails?: Record<string, unknown>;
+  // B-LEG-M09-04a — campos do CHAMADO importados na OS originada pela autoridade (aditivos/opcionais).
+  readonly occurrenceType?: string;
+  readonly removalTowType?: string;
+  readonly removalRequestedAt?: Date;
+  readonly authorityUnitId?: string;
   readonly priority: WorkOrderPriority;
   readonly status: WorkOrderStatus;
   readonly assignedOperatorId?: string;
@@ -436,6 +441,18 @@ export type SystemRemovalWorkOrderInput = {
   readonly tenantId: string;
   readonly plate: string; // normalizada (maiúsculas/alfanumérica) — a mesma chave anti-spam da solicitação
   readonly serviceCatalogId: string; // catálogo de remoção resolvido server-side (D-Ω5P-AUTH-06); nunca do corpo
+  // B-LEG-M09-04a — campos do contrato E-204 copiados para a OS na mesma transação (server-side).
+  readonly serviceAddress?: string;
+  readonly serviceCity?: string;
+  readonly serviceState?: string;
+  readonly serviceLatitude?: number;
+  readonly serviceLongitude?: number;
+  readonly occurrenceType?: string;
+  readonly removalTowType?: string;
+  readonly removalRequestedAt?: Date;
+  readonly authorityUnitId?: string | null;
+  readonly vehicleDetail?: { readonly kind?: string; readonly make?: string; readonly model?: string; readonly note?: string };
+  readonly vehicleQuantity?: number;
 };
 
 export type UpdateWorkOrderInput = Partial<

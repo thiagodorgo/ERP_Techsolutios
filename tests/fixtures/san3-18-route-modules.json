@@ -524,6 +524,7 @@
  "POST /api/v1/impound-processes/:processId/charge-comments": "{patios}",
  "POST /api/v1/impound-processes/:processId/charges": "{patios}",
  "POST /api/v1/impound-processes/:processId/charges/:chargeId/nfse": "{patios}",
+ "POST /api/v1/impound-processes/:processId/charges/removal": "{patios}",
  "POST /api/v1/impound-processes/:processId/charges/settle": "{patios}",
  "POST /api/v1/impound-processes/:processId/checklist-runs": "{patios}",
  "POST /api/v1/impound-processes/:processId/documents": "{patios}",
