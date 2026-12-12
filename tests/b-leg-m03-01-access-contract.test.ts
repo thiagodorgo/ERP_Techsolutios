@@ -152,8 +152,8 @@ test("menu de catálogo exige cumulativamente poder, módulo e tela", () => {
   assert.ok(withScreen.some((item) => item.path === "/cadastros/servicos"));
 });
 
-test("contrato conserva 007 e acrescenta 035, além de 012, 013, 015, 017–023, 025 e 034", () => {
-  assert.deepEqual(Object.keys(M03_FLOW_CONTRACTS), ["007", "012", "013", "015", "017", "018", "019", "020", "021", "022", "023", "025", "034", "035"]);
+test("contrato conserva 007 e acrescenta 006, além de 012, 013, 015, 017–023, 025 e 034", () => {
+  assert.deepEqual(Object.keys(M03_FLOW_CONTRACTS), ["007", "012", "013", "015", "017", "018", "019", "020", "021", "022", "023", "025", "034", "006"]);
   for (const [flow, contract] of Object.entries(M03_FLOW_CONTRACTS)) {
     assert.ok(contract.errorCodes.length > 0, flow);
     assert.match(contract.idempotency, /^(resource_state|tenant_actor_client_action|provider_event)$/, flow);

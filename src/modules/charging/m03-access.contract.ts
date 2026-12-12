@@ -118,7 +118,7 @@ export const M03_FLOW_CONTRACTS = {
     idempotency: "resource_state",
   },
   // B-LEG-M03-03c — composição de entrada com recibo e trava de custódia (R-4, R-5 e R-7).
-  "035": {
+  "006": {
     implementation: "active",
     errorCodes: [
       "no_charge_items", "exemption_with_items", "zero_quantity", "quantity_below_allowance",
