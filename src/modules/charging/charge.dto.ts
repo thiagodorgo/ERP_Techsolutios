@@ -1,4 +1,4 @@
-import type { ChargeKind, ChargeStatement, DailyAccrualRun, ManualSettlementResult, ProcessCharge, SettleResult } from "./charge.types.js";
+import type { ChargeKind, ChargeStatement, DailyAccrualRun, ManualSettlementResult, ProcessCharge, RegisterEntryCompositionResult, SettleResult } from "./charge.types.js";
 
 // Labels PT-BR (neutralidade white-label: "pátio/autoridade/órgão", NUNCA termo de público-alvo/"polícia").
 const KIND_LABELS: Record<ChargeKind, string> = {
@@ -44,6 +44,14 @@ export function toProcessChargeDto(charge: ProcessCharge) {
 
 export function toProcessChargeListDto(charges: readonly ProcessCharge[]) {
   return { items: charges.map(toProcessChargeDto) };
+}
+
+export function toEntryCompositionDto(result: RegisterEntryCompositionResult) {
+  return {
+    charges: result.charges.map(toProcessChargeDto),
+    exempt: result.receipt.exempt,
+    idempotentReplay: result.idempotentReplay,
+  };
 }
 
 // Memória de cálculo (RN-DIA-06) — linhas discriminadas + subtotais por kind + status do teto + projeção até asOf.

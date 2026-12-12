@@ -19,6 +19,7 @@ import { withChargeCatalogNames } from "./charge.names.js";
 import { getMemoryServiceCatalogRepositoryForTests } from "../service-catalog/service-catalog.service.js";
 import { createMemoryResolveTariff, type TariffResolver } from "../tariffs/tariff-resolution.js";
 import type { EntryChargeOptionPorts } from "./charge.entry-options.js";
+import { canonicalEntryRequestHash, validateEntryComposition, type ResolvedEntryItem } from "./charge.entry.js";
 import { buildAccrualParams, computeDuePeriods, localWallClock, summarizeAccrual, type DuePeriod } from "./charge.accrual.js";
 import { assertSettlementBeforeAuctionList } from "./charge.settlement-cutoff.js";
 import {
@@ -42,6 +43,8 @@ import {
   type ManualSettlementReceipt,
   type ManualSettlementResult,
   type ProcessCharge,
+  type RegisterEntryCompositionResult,
+  type CreateChargeWithItemInput,
   type ReleaseChargeState,
   type ServiceCatalogMetaResolver,
   type SettlementUnitContext,
@@ -246,6 +249,100 @@ export class ChargeService {
       actorId: actor.userId,
       occurredAt: new Date(),
     });
+  }
+
+  async getEntryComposition(actor: ChargeActorContext, processId: string) {
+    const normalizedId = parseRequiredUuid(processId, "processId");
+    if (!await this.repository.loadAccrualContext(actor.tenantId, normalizedId)) {
+      throw new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    }
+    const receipt = await this.repository.getEntryComposition(actor.tenantId, normalizedId);
+    return receipt
+      ? { registered: true, exempt: receipt.exempt, exemptionReason: receipt.exemptionReason ?? null, itemCount: receipt.chargeIds.length, createdAt: receipt.createdAt }
+      : { registered: false, exempt: false, exemptionReason: null, itemCount: 0, createdAt: null };
+  }
+
+  async registerEntryComposition(actor: ChargeActorContext, processId: string, body: RawRecord): Promise<RegisterEntryCompositionResult> {
+    const normalizedId = parseRequiredUuid(processId, "processId");
+    const clientActionId = parseRequiredUuid(body.clientActionId ?? body.client_action_id, "clientActionId");
+    const exemptionReason = optionalString(body.exemptionReason ?? body.exemption_reason, 500);
+    const rawItems = body.items;
+    if (rawItems !== undefined && !Array.isArray(rawItems)) throw new ChargeError(400, "CHARGE_INVALID", "invalid_items", "items must be an array.");
+    const itemBodies: RawRecord[] = [];
+    const requested: Array<Record<string, unknown>> = [];
+    for (const raw of (rawItems ?? []) as unknown[]) {
+      if (typeof raw !== "object" || raw === null || Array.isArray(raw)) throw new ChargeError(400, "CHARGE_INVALID", "invalid_items", "Each item must be an object.");
+      const item = raw as RawRecord;
+      itemBodies.push(item);
+      const serviceCatalogId = parseRequiredUuid(item.serviceCatalogId ?? item.service_catalog_id, "serviceCatalogId");
+      const kind = item.kind === undefined ? "ADDITIONAL" : parseManualChargeKind(item.kind);
+      if (kind === "ADJUSTMENT") throw new ChargeError(400, "CHARGE_INVALID", "invalid_kind", "Entry items must be REMOVAL or ADDITIONAL.");
+      requested.push({
+        serviceCatalogId,
+        kind,
+        informedQuantity: canonicalClientValue(item.informedQuantity ?? item.informed_quantity),
+        unitAmount: canonicalClientValue(item.unitAmount ?? item.unit_amount),
+      });
+    }
+    validateRequestedEntryShape(requested.length, exemptionReason);
+    const requestHash = canonicalEntryRequestHash({ clientActionId, items: requested, exemptionReason: exemptionReason ?? null });
+    const existing = await this.repository.getEntryComposition(actor.tenantId, normalizedId);
+    if (existing) {
+      if (existing.actorUserId === actor.userId && existing.clientActionId === clientActionId) {
+        if (existing.requestHash !== requestHash) {
+          throw new ChargeError(409, "CHARGE_CONFLICT", "idempotency_key_reused", "The idempotency key was already used with another request.");
+        }
+        const charges = (await this.repository.listCharges({ tenantId: actor.tenantId, processId: normalizedId }))
+          .filter((charge) => existing.chargeIds.includes(charge.id));
+        return { receipt: existing, charges, idempotentReplay: true };
+      }
+      throw new ChargeError(409, "CHARGE_CONFLICT", "entry_composition_already_registered", "Entry composition was already registered.");
+    }
+
+    const drafts: CreateChargeWithItemInput[] = [];
+    const resolved: ResolvedEntryItem[] = [];
+    for (const item of itemBodies) {
+      const draft = await this.resolveEntryChargeDraft(actor, normalizedId, item);
+      drafts.push(draft);
+      resolved.push({
+        serviceCatalogId: draft.serviceCatalogId, kind: draft.kind, billingMode: draft.billingMode,
+        informedQuantity: draft.informedQuantity, unitAmount: draft.unitAmount,
+        freeAllowance: draft.franchise === null ? null : String(draft.franchise),
+        quantityCap: draft.itemCap === null ? null : String(draft.itemCap),
+      });
+    }
+    const validated = validateEntryComposition({ items: resolved, exemptionReason });
+    return this.repository.registerEntryComposition({
+      tenantId: actor.tenantId, actorUserId: actor.userId, clientActionId, processId: normalizedId,
+      requestHash, exemptionReason: validated.exemptionReason, charges: drafts,
+    });
+  }
+
+  private async resolveEntryChargeDraft(actor: ChargeActorContext, processId: string, body: RawRecord): Promise<CreateChargeWithItemInput> {
+    const serviceCatalogId = parseRequiredUuid(body.serviceCatalogId ?? body.service_catalog_id, "serviceCatalogId");
+    const parsedKind = body.kind === undefined ? "ADDITIONAL" : parseManualChargeKind(body.kind);
+    if (parsedKind === "ADJUSTMENT") throw new ChargeError(400, "CHARGE_INVALID", "invalid_kind", "Entry items must be REMOVAL or ADDITIONAL.");
+    const ctx = await this.repository.loadAccrualContext(actor.tenantId, processId);
+    if (!ctx) throw new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    const catalogTerms = await this.resolveCatalogMeta({ tenantId: actor.tenantId, serviceCatalogId });
+    if (!catalogTerms) throw new ChargeError(422, "CHARGE_INVALID", "no_current_tariff", "There is no current tariff for this service.");
+    const tariff = await this.resolveTariff({ tenantId: actor.tenantId, serviceCatalogId, scope: ctx.scope, branchId: ctx.branchId, vehicleCategory: ctx.vehicleCategory, date: ctx.enteredAt ?? new Date() });
+    if (!tariff) throw new ChargeError(422, "CHARGE_INVALID", "no_current_tariff", "There is no current tariff for this service.");
+    if (!tariff.billingMode) throw new ChargeError(422, "CHARGE_INVALID", "billing_mode_unset", "The tariff of this service has no billing mode.");
+    const billingMode = tariff.billingMode;
+    const rawQuantity = body.informedQuantity ?? body.informed_quantity;
+    const unitAmount = billingMode === "AMOUNT" ? parseMoney(body.unitAmount ?? body.unit_amount, "unitAmount") : toMoneyString(tariff.unitPrice);
+    const informedQuantity = billingMode === "AMOUNT" || billingMode === "DAILY"
+      ? "1.00"
+      : billingMode === "UNIT" && (rawQuantity === undefined || rawQuantity === "")
+        ? "1.00"
+        : parseInformedQuantity(rawQuantity, "informedQuantity");
+    return {
+      tenantId: actor.tenantId, processId, kind: parsedKind, serviceCatalogId, tariffId: tariff.id,
+      billingMode: billingMode as Exclude<typeof billingMode, "DAILY">, informedQuantity,
+      franchise: catalogTerms.freeAllowance, itemCap: catalogTerms.quantityCap, unitAmount,
+      currency: tariff.currency ?? "BRL", actorId: actor.userId, occurredAt: new Date(),
+    };
   }
 
   // GET /impound-processes/:id/charges/statement — a MEMÓRIA DE CÁLCULO (RN-DIA-06): linhas discriminadas +
@@ -1206,9 +1303,28 @@ export function createChargeServiceWithResolver(resolveTariff: TariffResolver): 
 function catalogTermsResolver(repository: Pick<ServiceCatalogRepository, "findById">): ServiceCatalogMetaResolver {
   return async ({ tenantId, serviceCatalogId }) => {
     const service = await repository.findById(tenantId, serviceCatalogId);
-    if (!service) return undefined;
+    if (!service || !service.isActive || service.status !== "active") return undefined;
     return { freeAllowance: service.freeAllowance ?? null, quantityCap: service.quantityCap ?? null };
   };
+}
+
+function canonicalClientValue(value: unknown): string | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value === "number" && Number.isFinite(value)) return String(value);
+  if (typeof value === "string") return value.trim();
+  return JSON.stringify(value) ?? String(value);
+}
+
+function validateRequestedEntryShape(itemCount: number, exemptionReason: string | undefined): void {
+  if (itemCount === 0 && !exemptionReason) {
+    throw new ChargeError(422, "CHARGE_INVALID", "no_charge_items", "Entry composition requires items or an exemption.");
+  }
+  if (itemCount > 0 && exemptionReason) {
+    throw new ChargeError(422, "CHARGE_INVALID", "exemption_with_items", "Entry composition cannot combine items and an exemption.");
+  }
+  if (exemptionReason && exemptionReason.length < 5) {
+    throw new ChargeError(422, "CHARGE_INVALID", "invalid_exemption_reason", "Exemption reason must contain 5 to 500 characters.");
+  }
 }
 
 const NO_CATALOG_TERMS: ServiceCatalogMetaResolver = async () => undefined;

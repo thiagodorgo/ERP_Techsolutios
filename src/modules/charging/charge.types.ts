@@ -293,14 +293,42 @@ export type CreateChargeWithItemInput = {
   readonly tariffId?: string;
   readonly billingMode: "DISTANCE" | "HOURLY" | "UNIT" | "AMOUNT";
   readonly informedQuantity: string; // "0.00" — a quantidade digitada (AMOUNT: "1.00")
-  readonly franchise: number | null; // service_catalog.free_allowance (NULL = não configurado)
-  readonly itemCap: number | null; // service_catalog.quantity_cap (NULL = não configurado)
+  readonly franchise: string | number | null; // service_catalog.free_allowance (NULL = não configurado)
+  readonly itemCap: string | number | null; // service_catalog.quantity_cap (NULL = não configurado)
   readonly unitAmount: string; // "0.00" — tarifa vigente na entrada (AMOUNT: o valor digitado)
   readonly currency: string;
   readonly description?: string;
   readonly refDate?: string;
   readonly actorId?: string;
   readonly occurredAt: Date;
+};
+
+export type EntryCompositionReceipt = {
+  readonly tenantId: string;
+  readonly actorUserId: string;
+  readonly clientActionId: string;
+  readonly processId: string;
+  readonly requestHash: string;
+  readonly exempt: boolean;
+  readonly exemptionReason?: string;
+  readonly chargeIds: readonly string[];
+  readonly createdAt: Date;
+};
+
+export type RegisterEntryCompositionInput = {
+  readonly tenantId: string;
+  readonly actorUserId: string;
+  readonly clientActionId: string;
+  readonly processId: string;
+  readonly requestHash: string;
+  readonly exemptionReason?: string;
+  readonly charges: readonly CreateChargeWithItemInput[];
+};
+
+export type RegisterEntryCompositionResult = {
+  readonly receipt: EntryCompositionReceipt;
+  readonly charges: readonly ProcessCharge[];
+  readonly idempotentReplay: boolean;
 };
 
 // ── B-LEG-M03-04a — ATO de quitação manual no balcão (fluxo 015; plano B-LEG-M03-04 §3) ─────────────────

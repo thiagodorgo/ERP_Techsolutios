@@ -41,6 +41,8 @@ export const IMPOUND_TRANSITIONS: Readonly<Record<ImpoundStatus, readonly Impoun
 export type TransitionInputs = {
   readonly reason?: string;
   readonly inspectionComplete?: boolean;
+  readonly entryCompositionRequired?: boolean;
+  readonly entryCompositionResolved?: boolean;
   // Ω5P PR-10a (I5) — insumos SINTÉTICOS das guardas de liberação (mesmo padrão do inspectionComplete/F2). O
   // release.service computa as precondições REAIS via repositório (charging + release) e injeta AQUI; as guardas
   // são PURAS e só leem estas flags. Ausência numa aresta de release ⇒ 409 defensivo release_gate_unresolved (a
@@ -219,13 +221,21 @@ const edgeKey = (from: ImpoundStatus, to: ImpoundStatus): string => `${from}->${
 
 // I3 — CUSTODIA_ATIVA só com vistoria de recepção completa (art. 9º I). Em PR-05 o predicado exige o marcador
 // `inspectionComplete` (flag/guardInput sintético); PR-06 lê a vistoria real. Reason DISTINTO da legalidade.
-function guardReceptionInspection(_process: ImpoundProcess, inputs: TransitionInputs): void {
-  if (inputs.inspectionComplete !== true) {
+function guardReceptionInspection(_process: ImpoundProcess, input: TransitionInputs): void {
+  if (input.inspectionComplete !== true) {
     throw new ImpoundError(
       409,
       "IMPOUND_GUARD_FAILED",
       "reception_inspection_incomplete",
       "ACTIVE_CUSTODY requires a complete reception inspection (art. 9º I).",
+    );
+  }
+  if (input.entryCompositionRequired && !input.entryCompositionResolved) { // M03-03c entry gate
+    throw new ImpoundError(
+      409,
+      "IMPOUND_GUARD_FAILED",
+      "entry_composition_missing",
+      "Entry charges or a justified exemption must be registered before active custody.",
     );
   }
 }

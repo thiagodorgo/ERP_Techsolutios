@@ -1,0 +1,441 @@
+import "dotenv/config";
+
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import type { Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import test, { after, before } from "node:test";
+
+import { PrismaClient } from "@prisma/client";
+import express from "express";
+
+import { createPgAdapter } from "../src/database/pg-connection.js";
+import { RlsPrismaChargeRepository } from "../src/modules/charging/charge-prisma.repository.js";
+import { createChargeRouter } from "../src/modules/charging/charge.routes.js";
+import { ChargeService } from "../src/modules/charging/charge.service.js";
+import type { RegisterEntryCompositionInput } from "../src/modules/charging/charge.types.js";
+import {
+  createEphemeralRole,
+  type EphemeralRole,
+} from "./helpers/auth-identity-fixture.js";
+
+const adminUrl = process.env.DATABASE_URL;
+
+if (!adminUrl) {
+  test("charging-entry-idempotency-db requires DATABASE_URL", {
+    skip: "PostgreSQL fixture required",
+  });
+} else {
+  let admin: PrismaClient;
+  let role: EphemeralRole;
+  let repository: RlsPrismaChargeRepository;
+
+  before(async () => {
+    admin = new PrismaClient({ adapter: createPgAdapter(adminUrl) });
+    role = await createEphemeralRole(admin, adminUrl);
+    repository = new RlsPrismaChargeRepository(role.client);
+  });
+  after(async () => {
+    await role.drop();
+    await admin.$disconnect();
+  });
+
+  test("charging-entry-idempotency-db — replay idêntico", async () => {
+    const fixture = await seed();
+    const input = draft(fixture);
+    const first = await repository.registerEntryComposition(input);
+    const replay = await repository.registerEntryComposition(input);
+    assert.equal(first.idempotentReplay, false);
+    assert.equal(replay.idempotentReplay, true);
+    assert.deepEqual(replay.receipt.chargeIds, first.receipt.chargeIds);
+    assert.deepEqual(await counts(fixture.processId), {
+      charges: 1,
+      receipts: 1,
+      events: 1,
+    });
+  });
+
+  test("charging-entry-idempotency-db — hash/processo divergente", async () => {
+    const fixture = await seed();
+    const input = draft(fixture);
+    await repository.registerEntryComposition(input);
+    await assert.rejects(
+      repository.registerEntryComposition({
+        ...input,
+        requestHash: "b".repeat(64),
+      }),
+      (error: any) => error.reason === "idempotency_key_reused",
+    );
+    assert.deepEqual(await counts(fixture.processId), {
+      charges: 1,
+      receipts: 1,
+      events: 1,
+    });
+  });
+
+  test("charging-entry-idempotency-db — outro ator mesmo clientActionId", async () => {
+    const fixture = await seed();
+    const input = draft(fixture);
+    await repository.registerEntryComposition(input);
+    const actor = await insertUser(fixture.tenantId);
+    await assert.rejects(
+      repository.registerEntryComposition({ ...input, actorUserId: actor }),
+      (error: any) => error.reason === "entry_composition_already_registered",
+    );
+    assert.deepEqual(await counts(fixture.processId), {
+      charges: 1,
+      receipts: 1,
+      events: 1,
+    });
+  });
+
+  test("charging-entry-idempotency-db — corridas com barreira", async () => {
+    const fixture = await seed();
+    const input = draft(fixture);
+    const results = await Promise.all([
+      repository.registerEntryComposition(input),
+      repository.registerEntryComposition(input),
+    ]);
+    assert.deepEqual(results.map((result) => result.idempotentReplay).sort(), [
+      false,
+      true,
+    ]);
+    assert.deepEqual(await counts(fixture.processId), {
+      charges: 1,
+      receipts: 1,
+      events: 1,
+    });
+
+    // 201/409 (a): mesma chave (ator + clientActionId) em DOIS processos. A trava é por processo, então os dois
+    // passam da busca do recibo; a barreira (o ator travado pelo admin) segura os dois DEPOIS da busca e só a PK
+    // decide. O perdedor recebe 409 idempotency_key_reused (nunca 500) e não deixa encargo, evento nem recibo.
+    const first = await seedProcess(fixture);
+    const other = await seedProcess(fixture);
+    const sameKey = draft({ ...fixture, processId: first });
+    const onOther: RegisterEntryCompositionInput = {
+      ...sameKey,
+      processId: other,
+      charges: sameKey.charges.map((charge) => ({ ...charge, processId: other })),
+    };
+    const settled = await withActorBarrier(fixture.actorUserId, 2, () => [
+      repository.registerEntryComposition(sameKey),
+      repository.registerEntryComposition(onOther),
+    ]);
+    assert.deepEqual(settled.map((result) => result.status).sort(), ["fulfilled", "rejected"]);
+    const lost = settled.find((result) => result.status === "rejected") as PromiseRejectedResult;
+    assert.equal(lost.reason?.reason, "idempotency_key_reused");
+    assert.equal(lost.reason?.statusCode, 409);
+    const [a, b] = [await counts(sameKey.processId), await counts(other)];
+    assert.deepEqual(
+      [a, b].map((row) => `${row.charges}/${row.receipts}/${row.events}`).sort(),
+      ["0/0/0", "1/1/1"],
+    );
+
+    // 201/409 (b): dois atores no MESMO processo — a trava do processo serializa; o segundo vê o recibo.
+    const third = await seedProcess(fixture);
+    const secondActor = await insertUser(fixture.tenantId);
+    const byFirstActor = draft({ ...fixture, processId: third });
+    const bySecondActor = draft({ ...fixture, processId: third, actorUserId: secondActor });
+    const pair = await Promise.allSettled([
+      repository.registerEntryComposition(byFirstActor),
+      repository.registerEntryComposition(bySecondActor),
+    ]);
+    assert.deepEqual(pair.map((result) => result.status).sort(), ["fulfilled", "rejected"]);
+    const loser = pair.find((result) => result.status === "rejected") as PromiseRejectedResult;
+    assert.equal(loser.reason?.reason, "entry_composition_already_registered");
+    assert.deepEqual(await counts(third), { charges: 1, receipts: 1, events: 1 });
+  });
+
+  test("charging-entry-idempotency-db — atomicidade do repositório", async () => {
+    const fixture = await seed();
+    const input = draft(fixture);
+    const duplicateRemoval = { ...input.charges[0]!, kind: "REMOVAL" as const };
+    await assert.rejects(
+      repository.registerEntryComposition({
+        ...input,
+        charges: [input.charges[0]!, duplicateRemoval],
+      }),
+      (error: any) => error.reason === "removal_already_charged",
+    );
+    assert.deepEqual(await counts(fixture.processId), {
+      charges: 0,
+      receipts: 0,
+      events: 0,
+    });
+
+    // Revalidação R-4 SOB a trava: a tarifa virou DISTANCE com franquia 10 depois que o serviço montou o
+    // rascunho (UNIT, 1). Os termos relidos na transação recusam (1 < 10) e nada é gravado.
+    await admin.tariff.update({ where: { id: fixture.tariffId }, data: { billing_mode: "DISTANCE" } });
+    await admin.serviceCatalog.update({ where: { id: fixture.serviceCatalogId }, data: { free_allowance: "10" } });
+    await assert.rejects(
+      repository.registerEntryComposition(draft(fixture)),
+      (error: any) => error.reason === "quantity_below_allowance" && error.statusCode === 422,
+    );
+    assert.deepEqual(await counts(fixture.processId), {
+      charges: 0,
+      receipts: 0,
+      events: 0,
+    });
+  });
+
+  test("charging-entry-idempotency-db — falha injetada no recibo reverte pela rota real", async () => {
+    const fixture = await seed();
+    const faultRepository = new RlsPrismaChargeRepository(receiptFailingClient(role.client));
+    const service = new ChargeService(faultRepository, async () => undefined, async () => undefined);
+    const app = express();
+    app.use(express.json());
+    app.use("/api/v1", createChargeRouter(async () => service));
+    app.use((error: any, _request: unknown, response: any, _next: unknown) => {
+      response.status(error?.statusCode ?? 500).json({ error: { reason: error?.reason ?? "internal_error" } });
+    });
+    const server: Server = app.listen(0, "127.0.0.1");
+    await new Promise<void>((resolve) => server.once("listening", resolve));
+    try {
+      const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+      const response = await fetch(`${base}/api/v1/impound-processes/${fixture.processId}/entry-charges`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-tenant-id": fixture.tenantId,
+          "x-user-id": fixture.actorUserId,
+          "x-role": "tenant_admin",
+          "x-permissions": "charging:create,screen:impound_charges",
+        },
+        body: JSON.stringify({ clientActionId: randomUUID(), exemptionReason: "Ordem administrativa válida" }),
+      });
+      assert.equal(response.status, 400, await response.text());
+      assert.deepEqual(await counts(fixture.processId), { charges: 0, receipts: 0, events: 0 });
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  test("charging-entry-idempotency-db — revalidação sob trava exige catálogo, tarifa e tabela vigentes", async () => {
+    const cases: Array<{
+      readonly label: string;
+      readonly invalidate: (fixture: Awaited<ReturnType<typeof seed>>) => Promise<unknown>;
+    }> = [
+      { label: "catálogo inativo", invalidate: (fixture) => admin.serviceCatalog.update({ where: { id: fixture.serviceCatalogId }, data: { is_active: false } }) },
+      { label: "tarifa inativa", invalidate: (fixture) => admin.tariff.update({ where: { id: fixture.tariffId }, data: { is_active: false } }) },
+      { label: "tarifa futura", invalidate: (fixture) => admin.tariff.update({ where: { id: fixture.tariffId }, data: { valid_from: new Date("2999-01-01T00:00:00.000Z") } }) },
+      { label: "tabela não publicada", invalidate: (fixture) => admin.priceTable.update({ where: { id: fixture.priceTableId }, data: { status: "draft" } }) },
+    ];
+    for (const scenario of cases) {
+      const fixture = await seed();
+      await scenario.invalidate(fixture);
+      await assert.rejects(
+        repository.registerEntryComposition(draft(fixture)),
+        (error: any) => error.reason === "no_current_tariff" && error.statusCode === 422,
+        scenario.label,
+      );
+      assert.deepEqual(await counts(fixture.processId), { charges: 0, receipts: 0, events: 0 }, scenario.label);
+    }
+  });
+
+  async function seed() {
+    const slug = `m0303c-${randomUUID()}`;
+    const tenant = await admin.tenant.create({ data: { name: slug, slug } });
+    const actor = await insertUser(tenant.id);
+    const profile = await admin.jurisdictionProfile.create({
+      data: {
+        tenant_id: tenant.id,
+        name: "Perfil",
+        scope: "PUBLIC_AGREEMENT",
+        release_requirements: [],
+      },
+    });
+    const catalog = await admin.serviceCatalog.create({
+      data: { tenant_id: tenant.id, name: "Entrada", status: "active" },
+    });
+    const priceTable = await admin.priceTable.create({
+      data: { tenant_id: tenant.id, name: "Tabela", status: "published" },
+    });
+    const tariff = await admin.tariff.create({
+      data: {
+        tenant_id: tenant.id,
+        price_table_id: priceTable.id,
+        service_catalog_id: catalog.id,
+        name: "Tarifa",
+        unit_price: "10.00",
+        currency: "BRL",
+        origin: "test",
+        status: "active",
+        billing_mode: "UNIT",
+      },
+    });
+    const process = await admin.impoundProcess.create({
+      data: {
+        tenant_id: tenant.id,
+        profile_id: profile.id,
+        vehicle_unidentified: true,
+        unidentified_reason: "Aguardando vistoria",
+        origin_authority: "Autoridade",
+        regime_scope: "PUBLIC_AGREEMENT",
+        regime_owner_notif_days: 10,
+        regime_notice_edict_day: 30,
+        regime_auction_eligible_day: 60,
+        regime_auction_edict_business_days: 15,
+        regime_daily_model: "ROLLING_24H",
+        regime_daily_cap: "SIX_MONTHS",
+        regime_release_requirements: [],
+      },
+    });
+    return {
+      tenantId: tenant.id,
+      actorUserId: actor,
+      processId: process.id,
+      serviceCatalogId: catalog.id,
+      priceTableId: priceTable.id,
+      tariffId: tariff.id,
+    };
+  }
+
+  async function seedProcess(fixture: { tenantId: string; processId: string }): Promise<string> {
+    const base = await admin.impoundProcess.findUniqueOrThrow({ where: { id: fixture.processId } });
+    const created = await admin.impoundProcess.create({
+      data: {
+        tenant_id: fixture.tenantId,
+        profile_id: base.profile_id,
+        vehicle_unidentified: true,
+        unidentified_reason: "Aguardando vistoria",
+        origin_authority: "Autoridade",
+        regime_scope: "PUBLIC_AGREEMENT",
+        regime_owner_notif_days: 10,
+        regime_notice_edict_day: 30,
+        regime_auction_eligible_day: 60,
+        regime_auction_edict_business_days: 15,
+        regime_daily_model: "ROLLING_24H",
+        regime_daily_cap: "SIX_MONTHS",
+        regime_release_requirements: [],
+      },
+    });
+    return created.id;
+  }
+
+  // Barreira determinística: o admin trava a linha do ator (FOR UPDATE); a FK dos inserts que citam o ator
+  // (evento de custódia, recibo) espera por ela. Só soltamos quando `waiters` sessões do papel efêmero estão
+  // em espera de trava (pg_stat_activity), ou seja, todas já passaram da busca do recibo.
+  async function withActorBarrier<T>(
+    actorUserId: string,
+    waiters: number,
+    start: () => Promise<T>[],
+  ): Promise<PromiseSettledResult<T>[]> {
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => { release = resolve; });
+    let locked!: () => void;
+    const lockHeld = new Promise<void>((resolve) => { locked = resolve; });
+    const holder = admin.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM users WHERE id = ${actorUserId}::uuid FOR UPDATE`;
+      locked();
+      await released;
+    }, { timeout: 60_000, maxWait: 10_000 });
+    await lockHeld;
+    const racers = Promise.allSettled(start());
+    try {
+      const deadline = Date.now() + 4_000; // abaixo do timeout de 5 s da transação interativa
+      for (;;) {
+        const [row] = await admin.$queryRaw<Array<{ n: number }>>`
+          SELECT count(*)::int AS n FROM pg_stat_activity
+          WHERE usename = ${role.roleName} AND wait_event_type = 'Lock'
+        `;
+        if ((row?.n ?? 0) >= waiters) break;
+        if (Date.now() > deadline) {
+          const sessions = await admin.$queryRaw<Array<Record<string, unknown>>>`
+            SELECT state, wait_event_type, wait_event, left(query, 80) AS query FROM pg_stat_activity
+            WHERE usename = ${role.roleName}
+          `;
+          release();
+          await holder;
+          const outcome = (await racers).map((r) => r.status === "fulfilled" ? "ok" : String((r.reason as Error)?.message ?? r.reason));
+          throw new Error(`barreira: ${row?.n ?? 0}/${waiters} sessões em espera ${JSON.stringify(sessions)} ${JSON.stringify(outcome)}`);
+        }
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+    } finally {
+      release();
+      await holder;
+    }
+    return racers;
+  }
+
+  async function insertUser(tenantId: string): Promise<string> {
+    return (
+      await admin.user.create({
+        data: {
+          tenant_id: tenantId,
+          name: "Operador",
+          email: `${randomUUID()}@example.test`,
+        },
+      })
+    ).id;
+  }
+
+  function draft(fixture: {
+    tenantId: string;
+    actorUserId: string;
+    processId: string;
+    serviceCatalogId: string;
+    tariffId: string;
+  }): RegisterEntryCompositionInput {
+    return {
+      ...fixture,
+      clientActionId: randomUUID(),
+      requestHash: "a".repeat(64),
+      charges: [
+        {
+          tenantId: fixture.tenantId,
+          processId: fixture.processId,
+          kind: "REMOVAL",
+          serviceCatalogId: fixture.serviceCatalogId,
+          tariffId: fixture.tariffId,
+          billingMode: "UNIT",
+          informedQuantity: "1.00",
+          franchise: null,
+          itemCap: null,
+          unitAmount: "10.00",
+          currency: "BRL",
+          actorId: fixture.actorUserId,
+          occurredAt: new Date(),
+        },
+      ],
+    };
+  }
+
+  async function counts(processId: string) {
+    const [row] = await admin.$queryRaw<
+      Array<{ charges: number; receipts: number; events: number }>
+    >`
+      SELECT
+        (SELECT count(*)::int FROM process_charges WHERE process_id = ${processId}::uuid) charges,
+        (SELECT count(*)::int FROM charge_entry_receipts WHERE process_id = ${processId}::uuid) receipts,
+        (SELECT count(*)::int FROM custody_events WHERE process_id = ${processId}::uuid AND type = 'CHARGE_ACCRUAL') events
+    `;
+    return row!;
+  }
+
+  function receiptFailingClient(client: any): any {
+    const bind = (target: any, value: any) => typeof value === "function" ? value.bind(target) : value;
+    return new Proxy(client, {
+      get(target, property) {
+        if (property !== "$transaction") return bind(target, Reflect.get(target, property));
+        return async (work: any, options?: any) => {
+          if (typeof work !== "function") return target.$transaction(work, options);
+          return target.$transaction(async (tx: any) => work(new Proxy(tx, {
+            get(transaction, modelName) {
+              if (modelName !== "chargeEntryReceipt") return bind(transaction, Reflect.get(transaction, modelName));
+              return new Proxy(transaction.chargeEntryReceipt, {
+                get(model, operation) {
+                  if (operation !== "create") return bind(model, Reflect.get(model, operation));
+                  return async (args: any) => {
+                    await model.create(args);
+                    throw new Error("receipt_write_injected_failure");
+                  };
+                },
+              });
+            },
+          })), options);
+        };
+      },
+    });
+  }
+}

@@ -675,6 +675,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/impound-processes/:processId/entry-charges": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/impound-processes/:processId/events": {
   "classe": "LEITURA",
   "n": 1
@@ -2212,6 +2216,10 @@
   "n": 1
  },
  "ROTA POST /api/v1/impound-processes/:processId/documents/:documentId/versions": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/impound-processes/:processId/entry-charges": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },

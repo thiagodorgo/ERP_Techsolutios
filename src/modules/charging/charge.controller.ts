@@ -6,7 +6,8 @@ import { readRouteParam } from "../core-saas/routes/http.js";
 import { createDefaultChargeCommentsService } from "./charge.comments.js";
 import { listEntryChargeOptions } from "./charge.entry-options.js";
 import { createDefaultEntryChargeOptionPorts } from "./charge.service.js";
-import { toChargeStatementDto, toManualSettlementDto, toProcessChargeDto, toProcessChargeListDto } from "./charge.dto.js";
+import { toChargeStatementDto, toEntryCompositionDto, toManualSettlementDto, toProcessChargeDto, toProcessChargeListDto } from "./charge.dto.js";
+import { ChargeEntryItemError } from "./charge.entry.js";
 import type { ChargeService } from "./charge.service.js";
 
 export type ChargeServiceResolver = () => Promise<ChargeService>;
@@ -46,6 +47,39 @@ export class ChargeController {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const charges = await service.list(actor, readRouteParam(request.params.processId));
     return { body: toProcessChargeListDto(charges) };
+  }
+
+  async getEntryComposition(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    return { data: await service.getEntryComposition(actor, readRouteParam(request.params.processId)) };
+  }
+
+  async registerEntryComposition(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    let result;
+    try {
+      result = await service.registerEntryComposition(actor, readRouteParam(request.params.processId), request.body ?? {});
+    } catch (error) {
+      if (!(error instanceof ChargeEntryItemError)) throw error;
+      return {
+        status: error.statusCode,
+        body: { error: { code: error.code, reason: error.reason, message: "O item da composição de entrada é inválido.", details: {
+          itemIndex: error.itemIndex, ...(error.serviceCatalogId ? { serviceCatalogId: error.serviceCatalogId } : {}),
+        } } },
+      };
+    }
+    const itemCount = result.charges.length;
+    const kinds = [...new Set(result.charges.map((charge) => charge.kind))].sort();
+    const idempotentReplay = result.idempotentReplay;
+    await recordRequestAuditBestEffort(request, result.receipt.exempt ? {
+      action: "charging.entry_exemption.registered", resourceType: "charge_entry_receipt", resourceId: result.receipt.processId,
+      outcome: "success", severity: "info", metadata: { hasExemption: true },
+    } : {
+      action: "charging.entry_composition.registered", resourceType: "charge_entry_receipt", resourceId: result.receipt.processId,
+      outcome: "success", severity: "info",
+      metadata: { itemCount, kinds, idempotentReplay }, // M03-03c audit allowlist
+    });
+    return { status: result.idempotentReplay ? 200 : 201, data: toEntryCompositionDto(result) };
   }
 
   async statement(request: Request) {

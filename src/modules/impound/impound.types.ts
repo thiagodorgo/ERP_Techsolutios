@@ -85,6 +85,7 @@ export type ProcessRegime = {
   readonly dailyDateOvernightRule?: boolean;
   readonly dailyFreeAllowance?: string;
   readonly dailyQuantityCap?: string;
+  readonly entryCompositionRequired?: boolean;
 };
 
 export type ImpoundProcess = {

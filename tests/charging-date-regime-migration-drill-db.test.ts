@@ -32,6 +32,7 @@ const { Client } = pg;
 // tests/charging-date-regime-db.test.ts (T-06). Este drill roda como dono da base própria e descartável.
 
 const MIGRATION_NAME = "20261205120000_m03_03a_daily_date_regime";
+const MIGRACAO_ENTRADA_03C = "20261211150000_m03_03c_entry_composition";
 const RETRATO_NAME = "20260901100000_impound_process_regime_snapshot";
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1")), "..");
 const MIGRATIONS = path.join(ROOT, "prisma/migrations");
@@ -202,6 +203,10 @@ if (!connectionString) {
     const dir = path.join(tempRoot, `migrations-${rotulo}`);
     mkdirSync(dir);
     for (const entrada of readdirSync(MIGRATIONS)) {
+      // B-LEG-M03-03c — a composição de entrada recria as mesmas duas funções (com a coluna nova do retrato) e
+      // depende das colunas desta migração; fica fora da base "antes", como a 03a fica fora do drill do B-O6R-12.
+      // O drill dela é tests/charging-entry-migration-drill-db.test.ts. Nenhuma asserção foi afrouxada.
+      if (entrada === MIGRACAO_ENTRADA_03C) continue;
       if (entrada === MIGRATION_NAME) {
         if (sqlDoBloco === null) continue;
         mkdirSync(path.join(dir, entrada));

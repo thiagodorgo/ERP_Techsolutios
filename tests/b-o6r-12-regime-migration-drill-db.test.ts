@@ -36,6 +36,10 @@ const MIGRATION_NAME = "20260901100000_impound_process_regime_snapshot";
 // criada e este drill deixaria de medir a migração do B-O6R-12. Fica omitida daqui; o drill dela é
 // tests/charging-date-regime-migration-drill-db.test.ts. Nenhuma asserção deste arquivo foi afrouxada por isso.
 const MIGRACAO_DIARIA_POR_DATA = "20261205120000_m03_03a_daily_date_regime";
+// B-LEG-M03-03c — idem: a composição de entrada recria as mesmas duas funções (com a coluna nova do retrato) e
+// depende das colunas deste bloco. Omitida da base "antes" pelo mesmo motivo; o drill dela é
+// tests/charging-entry-migration-drill-db.test.ts. Nenhuma asserção deste arquivo foi afrouxada por isso.
+const MIGRACAO_ENTRADA_03C = "20261211150000_m03_03c_entry_composition";
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1")), "..");
 const MIGRATION_PATH = path.join(ROOT, "prisma/migrations", MIGRATION_NAME, "migration.sql");
 const connectionString = process.env.DATABASE_URL;
@@ -167,7 +171,7 @@ if (!connectionString) {
     mkdirSync(dir);
     const origem = path.join(ROOT, "prisma/migrations");
     for (const entrada of readdirSync(origem)) {
-      if (entrada === MIGRACAO_DIARIA_POR_DATA) continue;
+      if (entrada === MIGRACAO_DIARIA_POR_DATA || entrada === MIGRACAO_ENTRADA_03C) continue;
       if (entrada === MIGRATION_NAME) {
         if (sqlDoBloco === null) continue;
         mkdirSync(path.join(dir, entrada));

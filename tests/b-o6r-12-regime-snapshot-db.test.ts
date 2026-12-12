@@ -217,6 +217,7 @@ if (!connectionString) {
         "regime_daily_model=NO",
         "regime_daily_quantity_cap=YES",
         "regime_daily_service_catalog_id=YES",
+        "regime_entry_composition_required=NO",
         "regime_notice_edict_day=NO",
         "regime_owner_notif_days=NO",
         "regime_release_requirements=NO",
