@@ -9,6 +9,8 @@ import { createMemoryChargeService, getMemoryChargeRepositoryForTests, resetChar
 import { getMemoryFinancialAccountRepositoryForTests } from "../src/modules/financial-accounts/financial-account.service.js";
 import { verifyChain } from "../src/modules/impound/impound.hashchain.js";
 import { getMemoryImpoundRepositoryForTests, resetImpoundRuntimeForTests } from "../src/modules/impound/impound.service.js";
+import { createMemoryPartyService, resetPartyRuntimeForTests } from "../src/modules/parties/party.service.js";
+import { getMemoryProcessPartyRoleRepositoryForTests, resetProcessPartyRuntimeForTests } from "../src/modules/parties/process-party.service.js";
 import {
   createMemoryReleaseService,
   getMemoryReleaseRepositoryForTests,
@@ -39,6 +41,8 @@ async function reset(): Promise<string> {
   resetReleaseRuntimeForTests();
   resetPriceTableRuntimeForTests();
   resetTariffRuntimeForTests();
+  resetPartyRuntimeForTests();
+  resetProcessPartyRuntimeForTests();
   return randomUUID();
 }
 
@@ -511,4 +515,35 @@ test("cross-tenant: start em processo de outro tenant ⇒ 404 process_not_found"
   const release = createMemoryReleaseService();
   const other = actor(randomUUID());
   await expectReason(release.start(other, ctx.processId, {}), "process_not_found");
+});
+
+// ── T-08: erro na retirada não deixa retirada nem papel RECIPIENT parcialmente gravados ──────────────────────
+test("erro na retirada (terceiro sem autorização) não grava retirada nem papel RECIPIENT", async () => {
+  const tenantId = await reset();
+  const ctx = await makeActiveProcess(tenantId, { t0: new Date(Date.now() - 2 * MS_PER_DAY) });
+  await seedMemoryTariff(tenantId, ctx.dailyServiceCatalogId, 40);
+  const release = createMemoryReleaseService();
+  const who = actor(tenantId);
+  await release.start(who, ctx.processId, {});
+
+  const stranger = await createMemoryPartyService().create(
+    { tenantId, userId: who.userId, roles: ["tenant_admin"], permissions: ["parties:create", "parties:read"] } as never,
+    { kind: "PERSON", display_name: "Terceiro Sintético", document_type: "CPF", document: "11144477735" },
+  );
+
+  await expectReason(
+    release.setRecipient(who, ctx.processId, { recipient_party_id: stranger.id }),
+    "third_party_authorization_required",
+  );
+
+  const view = await getMemoryReleaseRepositoryForTests().getActiveReleaseView(tenantId, ctx.processId);
+  assert.ok(view, "a liberação em curso ainda existe");
+  assert.equal(view.release.recipientPartyId, undefined);
+  assert.equal(view.release.recipientName, undefined);
+  assert.equal(view.release.recipientDocument, undefined);
+  assert.equal(
+    (await getMemoryProcessPartyRoleRepositoryForTests().findActiveByParty(tenantId, ctx.processId, stranger.id)).length,
+    0,
+    "nenhum papel RECIPIENT parcial é gravado em caminho de erro",
+  );
 });
