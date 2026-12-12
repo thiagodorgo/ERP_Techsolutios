@@ -1,18 +1,10 @@
 // B-LEG-M08-04 — tipos da fila de sugestões, da fusão e da desfusão de pessoas.
 import type { Party, PartyContact } from "../party.types.js";
+import type { ProcessPartyRoleKind } from "../process-party.types.js";
 
-export const PROCESS_PARTY_ROLES = [
-  "OWNER",
-  "BUYER",
-  "DRIVER",
-  "ATTORNEY",
-  "PAYER",
-  "RECIPIENT",
-  "REPAIR_SHOP_CONTACT",
-  "TRANSPORTER",
-  "AUCTION_WINNER",
-] as const;
-export type ProcessPartyRoleKind = (typeof PROCESS_PARTY_ROLES)[number];
+// B-LEG-M08-06 (§3.2) — o vocabulário de papéis tem UMA fonte só: ../process-party.types.ts (igual ao
+// CHECK process_party_roles_role_chk do banco). Re-export para não mudar nenhum importador deste módulo.
+export { PROCESS_PARTY_ROLES, type ProcessPartyRoleKind } from "../process-party.types.js";
 
 // O retrato do que a fusão mudou. Só ids e estado de controle da linha — NUNCA nome, documento ou
 // contato: é o bastante para a desfusão devolver exatamente o que existia.

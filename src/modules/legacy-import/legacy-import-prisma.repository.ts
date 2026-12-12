@@ -23,6 +23,7 @@ import { applyLegacyM09Foundation, type M09ProjectionTarget } from "./importers/
 import { applyLegacyM02Inspections } from "./importers/m02.import.js";
 import type { LegacyMediaPersistence } from "./media/ingest.js";
 import { LegacyMediaIngestError } from "./media/ingest-error.js";
+import { archiveLegacyM05, type M05ArchiveInput, type M05ArchiveCounters, type M05ArchiveTarget } from "./importers/m05.import.js";
 
 export class PrismaLegacyImportRepository implements LegacyImportRepository {
   constructor(private readonly client: PrismaClient) {}
@@ -585,6 +586,71 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
           });
         }
       }
+    });
+  }
+
+  projectM05Archive(tenantId: string, input: M05ArchiveInput): Promise<M05ArchiveCounters> {
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      const batch = await tx.legacyImportBatch.findFirst({ where: { tenant_id: tenantId, id: input.importBatchId }, select: { id: true } });
+      if (!batch) throw new LegacyImportError("legacy_import_batch_not_found", "batch_not_found");
+      const actor = input.actorUserId ?? null;
+      const target: M05ArchiveTarget = {
+        hasMap: async (sourceTable, sourceKey) => Boolean(await tx.legacyRecordMap.findFirst({
+          where: { tenant_id: tenantId, source_system: input.sourceSystem, source_table: sourceTable, source_key: sourceKey,
+            target_model: { not: LEGACY_HISTORICAL_RECORD_TARGET_MODEL } },
+          select: { id: true },
+        })),
+        archive: async (record) => {
+          const historical = await tx.historicalRecord.upsert({
+            where: { tenant_id_source_table_source_key: { tenant_id: tenantId, source_table: record.sourceTable, source_key: record.sourceKey } },
+            create: {
+              tenant_id: tenantId, source_system: record.sourceSystem, source_table: record.sourceTable,
+              source_key: record.sourceKey, record_class: record.recordClass, period_state: record.periodState,
+              branch_id: record.branchId ?? null, business_date: record.businessDate,
+              payload: record.payload as Prisma.InputJsonValue, payload_schema_version: record.payloadSchemaVersion,
+              integrity_sha256: record.integritySha256, import_batch_id: input.importBatchId,
+              created_by: actor, updated_by: actor,
+            },
+            update: {},
+          });
+          if (historical.integrity_sha256 !== record.integritySha256) {
+            throw new LegacyImportError(
+              "legacy_import_checkpoint_identity_mismatch",
+              `source_record_changed:${record.sourceTable}:${record.sourceKey}`,
+            );
+          }
+          for (const map of record.recordMaps) {
+            await tx.legacyRecordMap.upsert({
+              where: { tenant_id_source_system_source_table_source_key_target_model_target_id: {
+                tenant_id: tenantId, source_system: input.sourceSystem, source_table: map.sourceTable,
+                source_key: map.sourceKey, target_model: LEGACY_HISTORICAL_RECORD_TARGET_MODEL,
+                target_id: historical.id,
+              } },
+              create: {
+                tenant_id: tenantId, source_system: input.sourceSystem, source_table: map.sourceTable,
+                source_key: map.sourceKey, source_key_normalized: normalizeLegacySourceKey(map.sourceKey),
+                target_model: LEGACY_HISTORICAL_RECORD_TARGET_MODEL, target_id: historical.id,
+                relation_type: map.relationType, import_batch_id: input.importBatchId,
+                created_by: actor, updated_by: actor,
+              }, update: {},
+            });
+          }
+        },
+        hold: async (issue) => {
+          await tx.legacyImportIssue.upsert({
+            where: { tenant_id_import_batch_id_source_table_source_key_ref_issue_code: {
+              tenant_id: tenantId, import_batch_id: input.importBatchId, source_table: issue.sourceTable,
+              source_key_ref: issue.sourceKeyRef, issue_code: issue.issueCode,
+            } },
+            create: {
+              tenant_id: tenantId, import_batch_id: input.importBatchId, source_table: issue.sourceTable,
+              source_key_ref: issue.sourceKeyRef, issue_code: issue.issueCode, severity: issue.severity,
+              reason: issue.reason, created_by: actor, updated_by: actor,
+            }, update: {},
+          });
+        },
+      };
+      return archiveLegacyM05(input, target);
     });
   }
 
