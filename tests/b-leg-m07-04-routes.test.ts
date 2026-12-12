@@ -4,6 +4,17 @@ import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
 
+import { ROLE_PERMISSIONS } from "../src/modules/core-saas/permissions/catalog.js";
+import { LEGACY_ACCESS_ROLE_PERMISSIONS } from "../src/modules/core-saas/permissions/legacy-access.catalog.js";
+
+test("T-35 nenhuma chave de ação fiscal nasce herdada", () => {
+  for (const [role, permissions] of Object.entries({ ...ROLE_PERMISSIONS, ...LEGACY_ACCESS_ROLE_PERMISSIONS })) {
+    for (const key of ["fiscal_documents:refresh", "fiscal_documents:archive_rejected"]) {
+      assert.equal(permissions.includes(key as never), false, `${role} herdou ${key}`);
+    }
+  }
+});
+
 test("T-09 ações fiscais públicas permanecem fechadas para papéis e complemento legado", async () => {
   process.env.CORE_SAAS_PERSISTENCE = "memory";
   process.env.LOG_LEVEL = "silent";
