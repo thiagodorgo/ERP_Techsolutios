@@ -10,6 +10,9 @@ export interface ProcessPartyRoleRepository {
   // Encerrar é o ÚNICO caminho de escrita depois do registro: marca ended_at e NUNCA toca o retrato.
   end(tenantId: string, roleId: string, actorId?: string): Promise<ProcessPartyRole | undefined>;
   reset?(): void;
+  // B-LEG-M08-03b — nome de quem registrou (created_by -> User.name, mesmo tenant) e papéis da pessoa.
+  recordedByNames(tenantId: string, userIds: readonly string[]): Promise<ReadonlyMap<string, string>>;
+  listByParty(tenantId: string, partyId: string): Promise<readonly ProcessPartyRole[]>;
 }
 
 function freezeSnapshot(snapshot: PartyRoleSnapshot): PartyRoleSnapshot {
@@ -22,6 +25,7 @@ function freezeSnapshot(snapshot: PartyRoleSnapshot): PartyRoleSnapshot {
 
 export class InMemoryProcessPartyRoleRepository implements ProcessPartyRoleRepository {
   private readonly rows: ProcessPartyRole[] = [];
+  private readonly userNames = new Map<string, string>();
 
   async create(input: RegisterProcessPartyRoleInput): Promise<ProcessPartyRole> {
     const now = new Date();
@@ -67,7 +71,25 @@ export class InMemoryProcessPartyRoleRepository implements ProcessPartyRoleRepos
     return ended;
   }
 
+  async recordedByNames(tenantId: string, userIds: readonly string[]): Promise<ReadonlyMap<string, string>> {
+    const names = new Map<string, string>();
+    for (const userId of userIds) {
+      const name = this.userNames.get(tenantId + ":" + userId);
+      if (name !== undefined) names.set(userId, name);
+    }
+    return names;
+  }
+
+  async listByParty(tenantId: string, partyId: string): Promise<readonly ProcessPartyRole[]> {
+    return this.rows.filter((r) => r.tenantId === tenantId && r.partyId === partyId);
+  }
+
+  seedUserNameForTests(tenantId: string, userId: string, name: string): void {
+    this.userNames.set(tenantId + ":" + userId, name);
+  }
+
   reset(): void {
     this.rows.length = 0;
+    this.userNames.clear();
   }
 }

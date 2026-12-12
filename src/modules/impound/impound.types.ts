@@ -425,6 +425,8 @@ export type ListImpoundProcessInput = {
   readonly financialInstitutionId?: string;
   readonly financed?: boolean;
   readonly restrictionType?: LegalRestrictionType | "ANY";
+  // B-LEG-M08-03b — lacuna de pessoa (Sem proprietário / Proprietário sem endereço).
+  readonly personGap?: PersonGap;
   readonly allowedBranchIds?: readonly string[];
   readonly allowedYardIds?: readonly string[];
   readonly allowedProfileIds?: readonly string[];
@@ -528,6 +530,18 @@ export type UpsertOperationalProfileInput = {
   readonly removalKm?: string;
   readonly removalPlatformType?: string;
   readonly updatedBy: string;
+};
+
+export const PERSON_GAPS = ["missing_owner", "owner_missing_address"] as const;
+export type PersonGap = (typeof PERSON_GAPS)[number];
+
+// Resumo de processo para contagens escopadas da fatia 03b-a (insights). Sem PII.
+export type ImpoundProcessSummary = {
+  readonly id: string;
+  readonly yardId?: string;
+  readonly profileId: string;
+  readonly branchId?: string;
+  readonly createdAt: Date;
 };
 
 export type ListImpoundProcessResult = {

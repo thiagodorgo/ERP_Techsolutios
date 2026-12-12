@@ -1,4 +1,13 @@
-import type { ChargeKind, ChargeStatement, DailyAccrualRun, ManualSettlementResult, ProcessCharge, RegisterEntryCompositionResult, SettleResult } from "./charge.types.js";
+import type {
+  ChargeKind,
+  ChargeStatement,
+  DailyAccrualRun,
+  ManualSettlementReceipt,
+  ManualSettlementResult,
+  ProcessCharge,
+  RegisterEntryCompositionResult,
+  SettleResult,
+} from "./charge.types.js";
 
 // Labels PT-BR (neutralidade white-label: "pátio/autoridade/órgão", NUNCA termo de público-alvo/"polícia").
 const KIND_LABELS: Record<ChargeKind, string> = {
@@ -142,6 +151,33 @@ export function toManualSettlementDto(result: ManualSettlementResult) {
       currency: receipt.currency,
       paidAt: receipt.paidAt,
     },
+  };
+}
+
+// B-LEG-M03-04b — detalhe/reimpressão do snapshot. Allowlist explícita: não há tenant, ator, storage ou token.
+export function toManualSettlementReceiptDto(receipt: ManualSettlementReceipt) {
+  return {
+    id: receipt.settlementId,
+    processId: receipt.processId,
+    titleId: receipt.titleId,
+    entryId: receipt.entryId,
+    originalAmount: receipt.amount,
+    paidAmount: receipt.amount,
+    paidAt: receipt.paidAt,
+    paymentMethod: receipt.paymentMethod,
+    accountId: receipt.accountId,
+    currency: receipt.currency,
+    partyName: receipt.partyName,
+    note: receipt.note ?? null,
+    settledTotal: receipt.settledTotal,
+    lines: receipt.lines.map((line) => ({
+      chargeId: line.chargeId,
+      kind: line.kind,
+      kindLabel: KIND_LABELS[line.kind],
+      refDate: line.refDate ?? null,
+      description: line.description ?? null,
+      amount: line.amount,
+    })),
   };
 }
 

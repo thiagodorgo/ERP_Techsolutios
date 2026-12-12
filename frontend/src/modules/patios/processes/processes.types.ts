@@ -65,6 +65,9 @@ export type ProcessListItem = {
   readonly uopId?: string | null;
   readonly uopName?: string | null;
   readonly sealNumber?: string | null;
+  // B-LEG-M01-04 (04b) — motivos EM TEXTO das restrições ativas (A4 da 04a). Vetor vazio = nada registrado no sistema,
+  // NUNCA "sem restrição" (T-03). A lista não traz o número do processo judicial (A9): ele fica só na ficha.
+  readonly restrictionAlerts?: readonly RestrictionAlert[];
   readonly profileId: string;
   readonly status: ImpoundStatus;
   readonly statusLabel: string;
@@ -108,6 +111,44 @@ export type ProcessDetail = ProcessListItem & {
   readonly ownerAddress?: ProcessOwnerAddress | null;
   // B-LEG-M12-12C — data de entrada INFORMADA na criação; vira a entrada no pátio quando a recepção confirma.
   readonly declaredEnteredAt?: string | null;
+  // B-LEG-M01-04 (04b) — restrições legais (ativas e encerradas) e perfil operacional do dossiê (A5 da 04a, aditivo).
+  readonly legalRestrictions?: readonly LegalRestriction[];
+  readonly operationalProfile?: OperationalProfile | null;
+};
+
+// B-LEG-M01-04 — tipos de restrição legal (espelham LEGAL_RESTRICTION_TYPES do backend, impound.types.ts).
+export type LegalRestrictionType = "RENAJUD" | "FINANCING" | "THEFT" | "BLOCK" | "JUDICIAL_CASE";
+
+// Filtro de restrição da lista: vazio = sem filtro; "ANY" = pelo menos uma restrição ativa (04b-0); ou um tipo. Sem
+// variante negativa: lista vazia não prova ausência de restrição (E7).
+export type ProcessRestrictionFilter = "" | "ANY" | LegalRestrictionType;
+
+export type RestrictionAlert = {
+  readonly type: string;
+  readonly typeLabel: string;
+  readonly reason: string;
+};
+
+// Restrição do dossiê (toLegalRestrictionDto). `caseNumber` só existe na superfície autenticada da ficha (A9/E6).
+export type LegalRestriction = {
+  readonly id: string;
+  readonly type: string;
+  readonly typeLabel: string;
+  readonly reason: string;
+  readonly origin: string;
+  readonly originLabel: string;
+  readonly validFrom: string;
+  readonly validTo: string | null;
+  readonly caseNumber: string | null;
+};
+
+// Perfil operacional (toOperationalProfileDto): valores como o servidor os devolve (texto decimal). Ausente = null,
+// que a tela mostra como "Não informado", nunca zero.
+export type OperationalProfile = {
+  readonly removalKm: string | null;
+  readonly removalPlatformType: string | null;
+  readonly declaredVehicleValue: string | null;
+  readonly updatedAt: string | null;
 };
 
 // B-LEG-M12-12b — setores e UOPs do recorte do usuário (GET /impound-processes/branch-options), com os padrões que
@@ -231,6 +272,8 @@ export type ProcessesData = {
   readonly pagination: ProcessesPagination;
   readonly source: ProcessesSource;
   readonly fallbackReason?: string;
+  // B-LEG-M01-04 (04b) — status HTTP da falha (401/403 → "acesso não permitido"); ausente quando não houve resposta.
+  readonly fallbackStatus?: number;
 };
 
 // Filtro de estado da dense-list ("all" ou um dos 14 estados). Vocabulário PT-BR vem do backend em statusLabel.
@@ -255,6 +298,9 @@ export type ProcessesFilters = {
   readonly periodStart?: string;
   readonly periodEnd?: string;
   readonly missingRequiredEntryPhotos?: boolean;
+  // B-LEG-M01-04 (04b) — filtro de restrição ativa (restriction_type) e o campo de data do período (period_field).
+  readonly restrictionType?: ProcessRestrictionFilter;
+  readonly periodField?: "entry" | "exit";
   readonly offset?: number;
   // Ordenação de SERVIDOR (o estoque inteiro, não só a página carregada). Campo da allowlist do backend.
   readonly sortBy?: ProcessSortField;
