@@ -210,9 +210,9 @@ if (!DATABASE_URL) {
 
     const divergent = await prepare("t05-divergent");
     const changedRead = (divergent.role.client as PrismaClient).$extends({ query: { historicalRecord: {
-      async findFirst({ args, query }) {
+      async findMany({ args, query }) {
         const result = await query(args);
-        return result?.source_key === "1" ? { ...result, payload: { ...(result.payload as Record<string, unknown>), vi_obs: "ALTERADO" } } : result;
+        return result.map((record) => record.source_key === "1" ? { ...record, payload: { ...(record.payload as Record<string, unknown>), vi_obs: "ALTERADO" } } : record);
       },
     } } }) as unknown as PrismaClient;
     const divergentRunner = new LegacyImportBatchRunner(new PrismaLegacyImportRepository(changedRead));
@@ -223,10 +223,9 @@ if (!DATABASE_URL) {
   test("T04A-06: divergência na segunda fatia desfaz só suas escritas", async () => {
     const ctx = await prepare("t06");
     const modifiedClient = (ctx.role.client as PrismaClient).$extends({ query: { historicalRecord: {
-      async findFirst({ args, query }) {
+      async findMany({ args, query }) {
         const result = await query(args);
-        if (result?.source_key !== "51") return result;
-        return { ...result, payload: { ...(result.payload as Record<string, unknown>), vi_obs: "CORROMPIDO" } };
+        return result.map((record) => record.source_key === "51" ? { ...record, payload: { ...(record.payload as Record<string, unknown>), vi_obs: "CORROMPIDO" } } : record);
       },
     } } }) as unknown as PrismaClient;
     const runner = new LegacyImportBatchRunner(new PrismaLegacyImportRepository(modifiedClient));

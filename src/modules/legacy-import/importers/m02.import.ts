@@ -326,22 +326,34 @@ async function readInspectionParity(
 ) {
   const expected: M02ReconciliationRow[] = [];
   const observed: M02ReconciliationRow[] = [];
+  if (slice.length === 0) return [];
+  const origins = slice.map((row) => ({ source_table: row.sourceTable, source_key: row.sourceKey }));
+  const records = await tx.historicalRecord.findMany({ where: { tenant_id: tenantId, OR: origins } });
+  const maps = await tx.legacyInspectionMap.findMany({ where: {
+    tenant_id: tenantId, source_system: input.sourceSystem, OR: origins,
+  } });
+  const recordByOrigin = new Map(records.map((record) => [originKey(record.source_table, record.source_key), record]));
+  const mapByOrigin = new Map(maps.map((map) => [originKey(map.source_table, map.source_key), map]));
+  const runIds = maps.flatMap((map) => map.run_id ? [map.run_id] : []);
+  const runs = runIds.length ? await tx.checklistRun.findMany({ where: { tenant_id: tenantId, id: { in: runIds } } }) : [];
+  const answers = runIds.length ? await tx.checklistRunAnswer.findMany({ where: { tenant_id: tenantId, run_id: { in: runIds } } }) : [];
+  const links = runIds.length ? await tx.impoundProcessChecklistLink.findMany({ where: { tenant_id: tenantId, checklist_run_id: { in: runIds } } }) : [];
+  const recordIds = records.map((record) => record.id);
+  const signatures = recordIds.length ? await tx.historicalAttachment.findMany({ where: {
+    tenant_id: tenantId, historical_record_id: { in: recordIds },
+  } }) : [];
+  const runById = new Map(runs.map((run) => [run.id, run]));
+  const linkByRunId = new Map(links.map((link) => [link.checklist_run_id, link]));
   for (const row of slice) {
     const sourceKeyRef = legacyIssueKeyRef(input.sourceSystem, row.sourceTable, row.sourceKey);
-    const record = await tx.historicalRecord.findFirst({ where: {
-      tenant_id: tenantId, source_table: row.sourceTable, source_key: row.sourceKey,
-    } });
-    const map = await tx.legacyInspectionMap.findFirst({ where: {
-      tenant_id: tenantId, source_system: input.sourceSystem, source_table: row.sourceTable, source_key: row.sourceKey,
-    } });
+    const record = recordByOrigin.get(originKey(row.sourceTable, row.sourceKey)) ?? null;
+    const map = mapByOrigin.get(originKey(row.sourceTable, row.sourceKey)) ?? null;
     const processId = expectedProcessByOrigin.get(originKey(row.sourceTable, row.sourceKey)) ?? null;
     const shouldHaveRun = row.run !== null && processId !== null;
-    const run = map?.run_id ? await tx.checklistRun.findFirst({ where: { tenant_id: tenantId, id: map.run_id } }) : null;
-    const answers = run ? await tx.checklistRunAnswer.findMany({ where: { tenant_id: tenantId, run_id: run.id } }) : [];
-    const link = run ? await tx.impoundProcessChecklistLink.findFirst({ where: { tenant_id: tenantId, checklist_run_id: run.id } }) : null;
-    const signatures = record && row.signatureColumns.length > 0
-      ? await tx.historicalAttachment.findMany({ where: { tenant_id: tenantId, historical_record_id: record.id, source_column: { in: [...row.signatureColumns] } } })
-      : [];
+    const run = map?.run_id ? runById.get(map.run_id) ?? null : null;
+    const rowAnswers = run ? answers.filter((answer) => answer.run_id === run.id) : [];
+    const link = run ? linkByRunId.get(run.id) ?? null : null;
+    const rowSignatures = record ? signatures.filter((signature) => signature.historical_record_id === record.id) : [];
     const expectedFields: Record<string, unknown> = {
       ...row.payload,
       "record.present": true,
@@ -380,18 +392,18 @@ async function readInspectionParity(
       actualFields["run.started_at"] = run?.started_at?.toISOString() ?? null;
       actualFields["run.completed_at"] = run?.completed_at?.toISOString() ?? null;
       actualFields["run.process_id"] = link?.process_id ?? null;
-      actualFields["run.answer_count"] = answers.length;
+      actualFields["run.answer_count"] = rowAnswers.length;
       for (const answer of row.run.answers) {
         const componentId = componentsByType.get(row.vehicleInspectionType)?.get(answer.componentKey);
         const key = `answer.${answer.componentKey}`;
         expectedFields[key] = answer.value;
-        actualFields[key] = answers.find((item) => item.component_id === componentId)?.value ?? null;
+        actualFields[key] = rowAnswers.find((item) => item.component_id === componentId)?.value ?? null;
       }
     }
     for (const column of row.signatureColumns) {
       const key = `signature.${column}`;
       expectedFields[key] = true;
-      actualFields[key] = signatures.some((item) => item.source_column === column);
+      actualFields[key] = rowSignatures.some((item) => item.source_column === column);
     }
     expected.push({ sourceTable: row.sourceTable, sourceKeyRef, fields: expectedFields });
     observed.push({ sourceTable: row.sourceTable, sourceKeyRef, fields: actualFields });
