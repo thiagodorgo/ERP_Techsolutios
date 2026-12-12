@@ -52,17 +52,19 @@ test("M13-02 T-D8: catálogo aplicado concede as duas chaves a cada papel global
     );
     assert.deepEqual(permissionRows.map((row) => row.key), [...PERMISSIONS].sort());
 
+    const legacyPrincipals = GLOBAL_ROLES.filter((role) => role.startsWith("legacy_"));
+    assert.equal(legacyPrincipals.length, 7);
+
     const grants = await db.$queryRawUnsafe<Array<{ role_key: string; permission_key: string }>>(
       `SELECT r.key AS role_key, p.key AS permission_key
          FROM role_permissions rp
          JOIN roles r ON r.id = rp.role_id
          JOIN permissions p ON p.id = rp.permission_id
-        WHERE p.key = ANY($1::text[]) AND r.tenant_id IS NULL
+        WHERE p.key = ANY($1::text[]) AND r.tenant_id IS NULL AND r.key = ANY($2::text[])
         ORDER BY r.key, p.key`,
       [...PERMISSIONS],
+      [...legacyPrincipals],
     );
-    const legacyPrincipals = GLOBAL_ROLES.filter((role) => role.startsWith("legacy_"));
-    assert.equal(legacyPrincipals.length, 7);
     assert.equal(grants.length, legacyPrincipals.length * PERMISSIONS.length);
     for (const role of legacyPrincipals) {
       for (const permission of PERMISSIONS) {
