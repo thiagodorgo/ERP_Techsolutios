@@ -7,6 +7,7 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 import { withTenantRls } from "../../database/rls.js";
 import {
   FISCAL_DOCUMENT_TYPE,
+  FISCAL_DOCUMENT_LIVE_STATUSES,
   FiscalDocumentError,
   type FiscalDocument,
   type FiscalDocumentDispatchState,
@@ -168,7 +169,7 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
           },
         });
         const existingDocument = await tx.fiscalDocument.findFirst({
-          where: { tenant_id: input.tenantId, charge_id: input.chargeId, document_type: FISCAL_DOCUMENT_TYPE },
+          where: { tenant_id: input.tenantId, charge_id: input.chargeId, document_type: FISCAL_DOCUMENT_TYPE, status: { in: [...FISCAL_DOCUMENT_LIVE_STATUSES] } },
           select: { id: true },
         });
         if (existingDocument) {
@@ -227,7 +228,7 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
       });
       if (existingByKey && existingByKey.payload_digest === digest) return { document: mapDocumentRow(existingByKey), replayed: true };
       const existingByCharge = await tx.fiscalDocument.findFirst({
-        where: { tenant_id: input.tenantId, charge_id: input.chargeId, document_type: FISCAL_DOCUMENT_TYPE },
+        where: { tenant_id: input.tenantId, charge_id: input.chargeId, document_type: FISCAL_DOCUMENT_TYPE, status: { in: [...FISCAL_DOCUMENT_LIVE_STATUSES] } },
         select: { id: true },
       });
       if (existingByCharge) {
@@ -240,7 +241,7 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
   async findByCharge(tenantId: string, processId: string, chargeId: string): Promise<FiscalDocument | undefined> {
     return withTenantRls(this.prisma, tenantId, async (tx) => {
       const row = await tx.fiscalDocument.findFirst({
-        where: { tenant_id: tenantId, process_id: processId, charge_id: chargeId, document_type: FISCAL_DOCUMENT_TYPE },
+        where: { tenant_id: tenantId, process_id: processId, charge_id: chargeId, document_type: FISCAL_DOCUMENT_TYPE, status: { in: [...FISCAL_DOCUMENT_LIVE_STATUSES] } },
       });
       return row ? mapDocumentRow(row) : undefined;
     });

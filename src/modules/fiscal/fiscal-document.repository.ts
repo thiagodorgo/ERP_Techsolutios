@@ -9,6 +9,7 @@ import { getMemoryImpoundRepositoryForTests } from "../impound/impound.service.j
 import { getMemoryYardRepositoryForTests } from "../yard/yard.service.js";
 import {
   FISCAL_DOCUMENT_TYPE,
+  FISCAL_DOCUMENT_LIVE_STATUSES,
   FiscalDocumentError,
   type FiscalDocument,
   type FiscalDocumentProcessContext,
@@ -256,7 +257,7 @@ export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepositor
     }
     const yard = process.yardId ? await this.ledger.loadYard(input.tenantId, process.yardId) : undefined;
     assertLedgerEligibility({ process, yardCityIbgeCode: yard?.cityIbgeCode ?? null, charge });
-    if (this.rows.some((row) => row.tenantId === input.tenantId && row.chargeId === input.chargeId && row.documentType === FISCAL_DOCUMENT_TYPE)) {
+    if (this.rows.some((row) => row.tenantId === input.tenantId && row.chargeId === input.chargeId && row.documentType === FISCAL_DOCUMENT_TYPE && (FISCAL_DOCUMENT_LIVE_STATUSES as readonly string[]).includes(row.status))) {
       throw new FiscalDocumentError(409, "FISCAL_DOCUMENT_CONFLICT", "document_exists", "An NFS-e document already exists for this charge.");
     }
     const document = buildFiscalDocumentRecord(input, { process, yardCityIbgeCode: yard!.cityIbgeCode, charge });
@@ -266,7 +267,7 @@ export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepositor
 
   async findByCharge(tenantId: string, processId: string, chargeId: string): Promise<FiscalDocument | undefined> {
     return this.rows.find(
-      (row) => row.tenantId === tenantId && row.processId === processId && row.chargeId === chargeId && row.documentType === FISCAL_DOCUMENT_TYPE,
+      (row) => row.tenantId === tenantId && row.processId === processId && row.chargeId === chargeId && row.documentType === FISCAL_DOCUMENT_TYPE && (FISCAL_DOCUMENT_LIVE_STATUSES as readonly string[]).includes(row.status),
     );
   }
 

@@ -9,6 +9,8 @@ export type FiscalDocumentType = typeof FISCAL_DOCUMENT_TYPE;
 export const FISCAL_DOCUMENT_STATUSES = ["DRAFT", "PROCESSING", "UNKNOWN", "CONFIRMED", "REJECTED", "CANCELLING", "CANCELLED"] as const;
 export type FiscalDocumentStatus = (typeof FISCAL_DOCUMENT_STATUSES)[number];
 
+export const FISCAL_DOCUMENT_LIVE_STATUSES = ["DRAFT", "PROCESSING", "UNKNOWN", "CONFIRMED", "CANCELLING"] as const;
+
 export const FISCAL_DOCUMENT_DISPATCH_STATES = ["PENDING", "LEASED", "SENT", "UNKNOWN", "DONE", "REJECTED"] as const;
 export type FiscalDocumentDispatchState = (typeof FISCAL_DOCUMENT_DISPATCH_STATES)[number];
 
