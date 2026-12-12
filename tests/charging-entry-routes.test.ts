@@ -10,6 +10,20 @@ import type { Tenant } from "../src/modules/core-saas/types/core-saas.types.js";
 const CREATE = ["charging:create", "screen:impound_charges"];
 const READ = ["charging:read", "screen:impound_charges"];
 
+test("charging-entry-contract — A-34 documenta corpo, resposta, replay e falhas", () => {
+  const contract = readFileSync(new URL("../API_CONTRACTS.md", import.meta.url), "utf8");
+  const row = contract.split("\n").find((line) => line.includes("`/impound-processes/:id/entry-charges`"));
+  assert.ok(row, "a rota A-34 precisa constar em API_CONTRACTS.md");
+  for (const literal of [
+    "entry_charge_composition@2026-12-12.b-leg-m03-03c",
+    "idempotentReplay:false",
+    "idempotentReplay:true",
+    "idempotency_key_reused",
+    "no_current_tariff",
+    "billing_mode_unset",
+  ]) assert.ok(row.includes(literal), `contrato A-34 sem ${literal}`);
+});
+
 test("charging-entry-routes — dois itens válidos", async () => withApi(async (api) => {
   const processId = await api.open(api.a);
   const distance = await api.item(api.a, "DISTANCE", 0.3);
@@ -83,6 +97,63 @@ test("charging-entry-routes — isenção", async () => withApi(async (api) => {
   assert.equal(read.body.data.exemptionReason, "Ordem administrativa válida");
 }));
 
+test("charging-entry-routes — replay usa o corpo canônico do cliente", async () => withApi(async (api) => {
+  const processId = await api.open(api.a);
+  const serviceCatalogId = await api.item(api.a, "UNIT", 10);
+  const clientActionId = randomUUID();
+  const body = { clientActionId, items: [{ serviceCatalogId }] };
+  const created = await api.post(api.a, processId, body);
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  await api.reprice(api.a, serviceCatalogId, 99);
+  const replay = await api.post(api.a, processId, body);
+  assert.equal(replay.status, 200, JSON.stringify(replay.body));
+  assert.equal(replay.body.data.idempotentReplay, true);
+  assert.equal(replay.body.data.charges[0].totalAmount, "10.00");
+  assert.deepEqual(await api.counts(api.a, processId), { charges: 1, receipts: 1, events: 1 });
+  await api.deactivateCatalog(api.a, serviceCatalogId);
+  const replayAfterDeactivation = await api.post(api.a, processId, body);
+  assert.equal(replayAfterDeactivation.status, 200, JSON.stringify(replayAfterDeactivation.body));
+  assert.equal(replayAfterDeactivation.body.data.idempotentReplay, true);
+  const divergent = await api.post(api.a, processId, {
+    clientActionId,
+    items: [{ serviceCatalogId, informedQuantity: "2" }],
+  });
+  assert.equal(divergent.status, 409, JSON.stringify(divergent.body));
+  assert.equal(divergent.body.error.reason, "idempotency_key_reused");
+}));
+
+test("charging-entry-routes — isenção em memória exige processo da organização", async () => withApi(async (api) => {
+  const response = await api.post(api.a, randomUUID(), {
+    clientActionId: randomUUID(),
+    exemptionReason: "Ordem administrativa válida",
+  });
+  assert.equal(response.status, 404, JSON.stringify(response.body));
+  assert.equal(response.body.error.reason, "process_not_found");
+}));
+
+test("charging-entry-routes — leitura exige os dois portões e razões tarifárias são estáveis", async () => withApi(async (api) => {
+  const processId = await api.open(api.a);
+  assert.equal((await api.get(api.a, processId, ["charging:read"])).status, 403);
+
+  const withoutTariff = await api.catalog(api.a);
+  const missing = await api.post(api.a, processId, {
+    clientActionId: randomUUID(),
+    items: [{ serviceCatalogId: withoutTariff }],
+  });
+  assert.equal(missing.status, 422, JSON.stringify(missing.body));
+  assert.equal(missing.body.error.reason, "no_current_tariff");
+
+  const otherProcess = await api.open(api.a);
+  const withoutMode = await api.catalog(api.a);
+  await api.addTariff(api.a, withoutMode, undefined, 10);
+  const unset = await api.post(api.a, otherProcess, {
+    clientActionId: randomUUID(),
+    items: [{ serviceCatalogId: withoutMode }],
+  });
+  assert.equal(unset.status, 422, JSON.stringify(unset.body));
+  assert.equal(unset.body.error.reason, "billing_mode_unset");
+}));
+
 test("charging-entry-routes — papéis, dois portões e tenant", async () => withApi(async (api) => {
   const repositorySource = readFileSync(new URL("../src/modules/charging/charge.repository.ts", import.meta.url), "utf8");
   assert.equal(repositorySource.split("where: { tenantId_processId: { tenantId, processId } }, // M03-03c receipt tenant filter").length - 1, 1);
@@ -103,6 +174,11 @@ type Api = {
   a: Tenant; b: Tenant;
   open(tenant: Tenant): Promise<string>;
   item(tenant: Tenant, mode: "DAILY" | "DISTANCE" | "HOURLY" | "UNIT" | "AMOUNT", price: number, allowance?: number): Promise<string>;
+  catalog(tenant: Tenant): Promise<string>;
+  addTariff(tenant: Tenant, serviceCatalogId: string, mode: "DAILY" | "DISTANCE" | "HOURLY" | "UNIT" | "AMOUNT" | undefined, price: number): Promise<void>;
+  reprice(tenant: Tenant, serviceCatalogId: string, price: number): Promise<void>;
+  deactivateCatalog(tenant: Tenant, serviceCatalogId: string): Promise<void>;
+  counts(tenant: Tenant, processId: string): Promise<{ charges: number; receipts: number; events: number }>;
   post(tenant: Tenant, processId: string, body: unknown, permissions?: readonly string[]): Promise<{ status: number; body: any }>;
   get(tenant: Tenant, processId: string, permissions?: readonly string[]): Promise<{ status: number; body: any }>;
 };
@@ -126,6 +202,7 @@ async function withApi(run: (api: Api) => Promise<void>): Promise<void> {
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const actor = randomUUID();
   const tables = new Map<string, string>();
+  const tariffIds = new Map<string, string>();
   const table = async (tenant: Tenant) => {
     const known = tables.get(tenant.id); if (known) return known;
     const made = await prices.getMemoryPriceTableRepositoryForTests().create({ tenantId: tenant.id, name: "Tabela", currency: "BRL", version: 1, status: "published" });
@@ -139,10 +216,34 @@ async function withApi(run: (api: Api) => Promise<void>): Promise<void> {
       charge.getMemoryChargeRepositoryForTests().setProfileForTests(tenant.id, profileId, { scope: "PUBLIC_AGREEMENT", model: "ROLLING_24H", cap: "SIX_MONTHS" });
       return opened.id;
     },
+    async catalog(tenant) {
+      const item = await catalog.getMemoryServiceCatalogRepositoryForTests().create({ tenantId: tenant.id, name: `Item ${randomUUID()}`, requiresDestination: false, status: "active" });
+      return item.id;
+    },
+    async addTariff(tenant, serviceCatalogId, mode, price) {
+      const tariff = await tariffs.getMemoryTariffRepositoryForTests().create({ tenantId: tenant.id, priceTableId: await table(tenant), serviceCatalogId, name: "Tarifa", unitPrice: price, currency: "BRL", origin: "test", ...(mode === undefined ? {} : { billingMode: mode }), status: "active" });
+      tariffIds.set(`${tenant.id}:${serviceCatalogId}`, tariff.id);
+    },
     async item(tenant, mode, price, allowance) {
       const item = await catalog.getMemoryServiceCatalogRepositoryForTests().create({ tenantId: tenant.id, name: `Item ${randomUUID()}`, requiresDestination: false, status: "active", ...(allowance === undefined ? {} : { freeAllowance: allowance }) });
-      await tariffs.getMemoryTariffRepositoryForTests().create({ tenantId: tenant.id, priceTableId: await table(tenant), serviceCatalogId: item.id, name: "Tarifa", unitPrice: price, currency: "BRL", origin: "test", billingMode: mode, status: "active" });
+      await api.addTariff(tenant, item.id, mode, price);
       return item.id;
+    },
+    async reprice(tenant, serviceCatalogId, price) {
+      const tariffId = tariffIds.get(`${tenant.id}:${serviceCatalogId}`);
+      assert.ok(tariffId);
+      await tariffs.getMemoryTariffRepositoryForTests().update({ tenantId: tenant.id, tariffId, unitPrice: price });
+    },
+    async deactivateCatalog(tenant, serviceCatalogId) {
+      await catalog.getMemoryServiceCatalogRepositoryForTests().update({ tenantId: tenant.id, serviceCatalogId, isActive: false });
+    },
+    async counts(tenant, processId) {
+      const [charges, receipt, events] = await Promise.all([
+        charge.getMemoryChargeRepositoryForTests().listCharges({ tenantId: tenant.id, processId }),
+        charge.getMemoryChargeRepositoryForTests().getEntryComposition(tenant.id, processId),
+        impound.getMemoryImpoundRepositoryForTests().listEvents(tenant.id, processId),
+      ]);
+      return { charges: charges.length, receipts: receipt ? 1 : 0, events: events.filter((event) => event.type === "CHARGE_ACCRUAL").length };
     },
     post: (tenant, processId, body, permissions = CREATE) => request(base, tenant, actor, "POST", processId, body, permissions),
     get: (tenant, processId, permissions = READ) => request(base, tenant, actor, "GET", processId, undefined, permissions),

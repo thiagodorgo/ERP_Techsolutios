@@ -2,12 +2,17 @@ import "dotenv/config";
 
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import type { Server } from "node:http";
+import type { AddressInfo } from "node:net";
 import test, { after, before } from "node:test";
 
 import { PrismaClient } from "@prisma/client";
+import express from "express";
 
 import { createPgAdapter } from "../src/database/pg-connection.js";
 import { RlsPrismaChargeRepository } from "../src/modules/charging/charge-prisma.repository.js";
+import { createChargeRouter } from "../src/modules/charging/charge.routes.js";
+import { ChargeService } from "../src/modules/charging/charge.service.js";
 import type { RegisterEntryCompositionInput } from "../src/modules/charging/charge.types.js";
 import {
   createEphemeralRole,
@@ -141,7 +146,7 @@ if (!adminUrl) {
     assert.deepEqual(await counts(third), { charges: 1, receipts: 1, events: 1 });
   });
 
-  test("charging-entry-idempotency-db — atomicidade pela rota", async () => {
+  test("charging-entry-idempotency-db — atomicidade do repositório", async () => {
     const fixture = await seed();
     const input = draft(fixture);
     const duplicateRemoval = { ...input.charges[0]!, kind: "REMOVAL" as const };
@@ -171,6 +176,60 @@ if (!adminUrl) {
       receipts: 0,
       events: 0,
     });
+  });
+
+  test("charging-entry-idempotency-db — falha injetada no recibo reverte pela rota real", async () => {
+    const fixture = await seed();
+    const faultRepository = new RlsPrismaChargeRepository(receiptFailingClient(role.client));
+    const service = new ChargeService(faultRepository, async () => undefined, async () => undefined);
+    const app = express();
+    app.use(express.json());
+    app.use("/api/v1", createChargeRouter(async () => service));
+    app.use((error: any, _request: unknown, response: any, _next: unknown) => {
+      response.status(error?.statusCode ?? 500).json({ error: { reason: error?.reason ?? "internal_error" } });
+    });
+    const server: Server = app.listen(0, "127.0.0.1");
+    await new Promise<void>((resolve) => server.once("listening", resolve));
+    try {
+      const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+      const response = await fetch(`${base}/api/v1/impound-processes/${fixture.processId}/entry-charges`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-tenant-id": fixture.tenantId,
+          "x-user-id": fixture.actorUserId,
+          "x-role": "tenant_admin",
+          "x-permissions": "charging:create,screen:impound_charges",
+        },
+        body: JSON.stringify({ clientActionId: randomUUID(), exemptionReason: "Ordem administrativa válida" }),
+      });
+      assert.equal(response.status, 400, await response.text());
+      assert.deepEqual(await counts(fixture.processId), { charges: 0, receipts: 0, events: 0 });
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  test("charging-entry-idempotency-db — revalidação sob trava exige catálogo, tarifa e tabela vigentes", async () => {
+    const cases: Array<{
+      readonly label: string;
+      readonly invalidate: (fixture: Awaited<ReturnType<typeof seed>>) => Promise<unknown>;
+    }> = [
+      { label: "catálogo inativo", invalidate: (fixture) => admin.serviceCatalog.update({ where: { id: fixture.serviceCatalogId }, data: { is_active: false } }) },
+      { label: "tarifa inativa", invalidate: (fixture) => admin.tariff.update({ where: { id: fixture.tariffId }, data: { is_active: false } }) },
+      { label: "tarifa futura", invalidate: (fixture) => admin.tariff.update({ where: { id: fixture.tariffId }, data: { valid_from: new Date("2999-01-01T00:00:00.000Z") } }) },
+      { label: "tabela não publicada", invalidate: (fixture) => admin.priceTable.update({ where: { id: fixture.priceTableId }, data: { status: "draft" } }) },
+    ];
+    for (const scenario of cases) {
+      const fixture = await seed();
+      await scenario.invalidate(fixture);
+      await assert.rejects(
+        repository.registerEntryComposition(draft(fixture)),
+        (error: any) => error.reason === "no_current_tariff" && error.statusCode === 422,
+        scenario.label,
+      );
+      assert.deepEqual(await counts(fixture.processId), { charges: 0, receipts: 0, events: 0 }, scenario.label);
+    }
   });
 
   async function seed() {
@@ -226,6 +285,7 @@ if (!adminUrl) {
       actorUserId: actor,
       processId: process.id,
       serviceCatalogId: catalog.id,
+      priceTableId: priceTable.id,
       tariffId: tariff.id,
     };
   }
@@ -351,5 +411,31 @@ if (!adminUrl) {
         (SELECT count(*)::int FROM custody_events WHERE process_id = ${processId}::uuid AND type = 'CHARGE_ACCRUAL') events
     `;
     return row!;
+  }
+
+  function receiptFailingClient(client: any): any {
+    const bind = (target: any, value: any) => typeof value === "function" ? value.bind(target) : value;
+    return new Proxy(client, {
+      get(target, property) {
+        if (property !== "$transaction") return bind(target, Reflect.get(target, property));
+        return async (work: any, options?: any) => {
+          if (typeof work !== "function") return target.$transaction(work, options);
+          return target.$transaction(async (tx: any) => work(new Proxy(tx, {
+            get(transaction, modelName) {
+              if (modelName !== "chargeEntryReceipt") return bind(transaction, Reflect.get(transaction, modelName));
+              return new Proxy(transaction.chargeEntryReceipt, {
+                get(model, operation) {
+                  if (operation !== "create") return bind(model, Reflect.get(model, operation));
+                  return async (args: any) => {
+                    await model.create(args);
+                    throw new Error("receipt_write_injected_failure");
+                  };
+                },
+              });
+            },
+          })), options);
+        };
+      },
+    });
   }
 }

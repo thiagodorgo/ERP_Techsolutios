@@ -268,11 +268,40 @@ export class ChargeService {
     const exemptionReason = optionalString(body.exemptionReason ?? body.exemption_reason, 500);
     const rawItems = body.items;
     if (rawItems !== undefined && !Array.isArray(rawItems)) throw new ChargeError(400, "CHARGE_INVALID", "invalid_items", "items must be an array.");
-    const drafts: CreateChargeWithItemInput[] = [];
-    const resolved: ResolvedEntryItem[] = [];
+    const itemBodies: RawRecord[] = [];
+    const requested: Array<Record<string, unknown>> = [];
     for (const raw of (rawItems ?? []) as unknown[]) {
       if (typeof raw !== "object" || raw === null || Array.isArray(raw)) throw new ChargeError(400, "CHARGE_INVALID", "invalid_items", "Each item must be an object.");
       const item = raw as RawRecord;
+      itemBodies.push(item);
+      const serviceCatalogId = parseRequiredUuid(item.serviceCatalogId ?? item.service_catalog_id, "serviceCatalogId");
+      const kind = item.kind === undefined ? "ADDITIONAL" : parseManualChargeKind(item.kind);
+      if (kind === "ADJUSTMENT") throw new ChargeError(400, "CHARGE_INVALID", "invalid_kind", "Entry items must be REMOVAL or ADDITIONAL.");
+      requested.push({
+        serviceCatalogId,
+        kind,
+        informedQuantity: canonicalClientValue(item.informedQuantity ?? item.informed_quantity),
+        unitAmount: canonicalClientValue(item.unitAmount ?? item.unit_amount),
+      });
+    }
+    validateRequestedEntryShape(requested.length, exemptionReason);
+    const requestHash = canonicalEntryRequestHash({ clientActionId, items: requested, exemptionReason: exemptionReason ?? null });
+    const existing = await this.repository.getEntryComposition(actor.tenantId, normalizedId);
+    if (existing) {
+      if (existing.actorUserId === actor.userId && existing.clientActionId === clientActionId) {
+        if (existing.requestHash !== requestHash) {
+          throw new ChargeError(409, "CHARGE_CONFLICT", "idempotency_key_reused", "The idempotency key was already used with another request.");
+        }
+        const charges = (await this.repository.listCharges({ tenantId: actor.tenantId, processId: normalizedId }))
+          .filter((charge) => existing.chargeIds.includes(charge.id));
+        return { receipt: existing, charges, idempotentReplay: true };
+      }
+      throw new ChargeError(409, "CHARGE_CONFLICT", "entry_composition_already_registered", "Entry composition was already registered.");
+    }
+
+    const drafts: CreateChargeWithItemInput[] = [];
+    const resolved: ResolvedEntryItem[] = [];
+    for (const item of itemBodies) {
       const draft = await this.resolveEntryChargeDraft(actor, normalizedId, item);
       drafts.push(draft);
       resolved.push({
@@ -283,7 +312,6 @@ export class ChargeService {
       });
     }
     const validated = validateEntryComposition({ items: resolved, exemptionReason });
-    const requestHash = canonicalEntryRequestHash({ clientActionId, items: validated.items, exemptionReason: validated.exemptionReason ?? null });
     return this.repository.registerEntryComposition({
       tenantId: actor.tenantId, actorUserId: actor.userId, clientActionId, processId: normalizedId,
       requestHash, exemptionReason: validated.exemptionReason, charges: drafts,
@@ -1275,9 +1303,28 @@ export function createChargeServiceWithResolver(resolveTariff: TariffResolver): 
 function catalogTermsResolver(repository: Pick<ServiceCatalogRepository, "findById">): ServiceCatalogMetaResolver {
   return async ({ tenantId, serviceCatalogId }) => {
     const service = await repository.findById(tenantId, serviceCatalogId);
-    if (!service) return undefined;
+    if (!service || !service.isActive || service.status !== "active") return undefined;
     return { freeAllowance: service.freeAllowance ?? null, quantityCap: service.quantityCap ?? null };
   };
+}
+
+function canonicalClientValue(value: unknown): string | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value === "number" && Number.isFinite(value)) return String(value);
+  if (typeof value === "string") return value.trim();
+  return JSON.stringify(value) ?? String(value);
+}
+
+function validateRequestedEntryShape(itemCount: number, exemptionReason: string | undefined): void {
+  if (itemCount === 0 && !exemptionReason) {
+    throw new ChargeError(422, "CHARGE_INVALID", "no_charge_items", "Entry composition requires items or an exemption.");
+  }
+  if (itemCount > 0 && exemptionReason) {
+    throw new ChargeError(422, "CHARGE_INVALID", "exemption_with_items", "Entry composition cannot combine items and an exemption.");
+  }
+  if (exemptionReason && exemptionReason.length < 5) {
+    throw new ChargeError(422, "CHARGE_INVALID", "invalid_exemption_reason", "Exemption reason must contain 5 to 500 characters.");
+  }
 }
 
 const NO_CATALOG_TERMS: ServiceCatalogMetaResolver = async () => undefined;

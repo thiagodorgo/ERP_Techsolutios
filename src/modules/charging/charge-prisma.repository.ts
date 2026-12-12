@@ -52,6 +52,7 @@ type LockedProcessRow = {
   readonly status: string;
   readonly custody_seq_head: number;
   readonly custody_hash_head: string | null;
+  readonly entered_at: Date | null;
 };
 
 function toAccrualSuspension(row: { started_at: Date; ended_at: Date | null }): AccrualSuspension {
@@ -122,10 +123,30 @@ export class PrismaChargeRepository implements ChargeRepository {
       throw new ChargeError(409, "CHARGE_CONFLICT", "entry_composition_already_registered", "Entry composition was already registered.");
     }
     const revalidated: CreateChargeWithItemInput[] = [];
+    const tariffDate = locked.entered_at ?? new Date();
     for (const draft of input.charges) {
-      const catalog = await this.client.serviceCatalog.findFirst({ where: { tenant_id: input.tenantId, id: draft.serviceCatalogId, status: "active" } });
+      const catalog = await this.client.serviceCatalog.findFirst({ where: {
+        tenant_id: input.tenantId, id: draft.serviceCatalogId, status: "active", is_active: true,
+      } });
       const tariff = draft.tariffId ? await this.client.tariff.findFirst({ where: {
-        tenant_id: input.tenantId, id: draft.tariffId, service_catalog_id: draft.serviceCatalogId, status: "active",
+        tenant_id: input.tenantId,
+        id: draft.tariffId,
+        service_catalog_id: draft.serviceCatalogId,
+        status: "active",
+        is_active: true,
+        AND: [
+          { OR: [{ valid_from: null }, { valid_from: { lte: tariffDate } }] },
+          { OR: [{ valid_to: null }, { valid_to: { gte: tariffDate } }] },
+        ],
+        price_table: { is: {
+          tenant_id: input.tenantId,
+          status: "published",
+          is_active: true,
+          AND: [
+            { OR: [{ valid_from: null }, { valid_from: { lte: tariffDate } }] },
+            { OR: [{ valid_to: null }, { valid_to: { gte: tariffDate } }] },
+          ],
+        } },
       } }) : undefined;
       if (!catalog || !tariff) throw new ChargeError(422, "CHARGE_INVALID", "no_current_tariff", "There is no current tariff for this service.");
       if (!tariff.billing_mode) throw new ChargeError(422, "CHARGE_INVALID", "billing_mode_unset", "The tariff of this service has no billing mode.");
@@ -585,7 +606,7 @@ export class PrismaChargeRepository implements ChargeRepository {
 
   private async lockProcess(tenantId: string, processId: string): Promise<LockedProcessRow | undefined> {
     const rows = await this.client.$queryRaw<LockedProcessRow[]>`
-      SELECT status, custody_seq_head, custody_hash_head
+      SELECT status, custody_seq_head, custody_hash_head, entered_at
       FROM impound_processes
       WHERE tenant_id = ${tenantId}::uuid AND id = ${processId}::uuid
       FOR UPDATE
