@@ -157,6 +157,30 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
     return rows[0] ? mapDocumentRow(rows[0]) : undefined;
   }
 
+  async claimNextDueRefresh(tenantId: string, now: Date, leaseMs: number): Promise<FiscalDocument | undefined> {
+    const leaseUntil = new Date(now.getTime() + leaseMs);
+    const rows = await withTenantRls(this.prisma, tenantId, (tx) => tx.$queryRaw<DocumentRow[]>`
+      UPDATE fiscal_documents
+         SET refresh_generation = refresh_generation + 1,
+             refresh_lease_until = ${leaseUntil},
+             dispatch_generation = dispatch_generation + 1,
+             dispatch_state = CASE WHEN dispatch_state = 'UNKNOWN' THEN 'DONE' ELSE dispatch_state END,
+             dispatch_lease_until = NULL
+       WHERE id = (
+         SELECT id FROM fiscal_documents
+          WHERE tenant_id = ${tenantId}::uuid
+            AND status IN ('PROCESSING','UNKNOWN','CANCELLING') AND archived_at IS NULL
+            AND (next_refresh_at IS NULL OR next_refresh_at <= ${now})
+            AND (refresh_lease_until IS NULL OR refresh_lease_until <= ${now})
+            AND (dispatch_lease_until IS NULL OR dispatch_lease_until <= ${now})
+            AND dispatch_state NOT IN ('PENDING','LEASED','SENT')
+            AND cancel_dispatch_state NOT IN ('SENT','UNKNOWN')
+          ORDER BY COALESCE(next_refresh_at, created_at), created_at
+          LIMIT 1 FOR UPDATE SKIP LOCKED
+       ) RETURNING *`);
+    return rows[0] ? mapDocumentRow(rows[0]) : undefined;
+  }
+
   async finishRefresh(tenantId: string, documentId: string, generation: number, next: FiscalDocument, event: FiscalDocumentTransitionEvent | null): Promise<FiscalDocument | undefined> {
     return withTenantRls(this.prisma, tenantId, async (tx) => {
       const updated = await tx.fiscalDocument.updateMany({
@@ -174,7 +198,7 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
           dispatch_lease_until: null,
           dispatch_generation: { increment: 1 },
           refresh_lease_until: null,
-          next_refresh_at: next.status === "UNKNOWN" ? new Date((event?.occurredAt ?? new Date()).getTime() + 60_000) : null,
+          next_refresh_at: ["PROCESSING", "UNKNOWN", "CANCELLING"].includes(next.status) ? new Date((event?.occurredAt ?? new Date()).getTime() + 60_000) : null,
           updated_at: event?.occurredAt ?? new Date(),
           updated_by: event?.actorId ?? next.actorId,
         },

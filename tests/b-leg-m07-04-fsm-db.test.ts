@@ -12,6 +12,7 @@ if (!connectionString) {
   const { createPrismaClient } = await import("../src/database/pg-connection.js");
   const { withTenantRls } = await import("../src/database/rls.js");
   const { PrismaFiscalDocumentRepository } = await import("../src/modules/fiscal/fiscal-document-prisma.repository.js");
+  const { FiscalDocumentService } = await import("../src/modules/fiscal/fiscal-document.service.js");
   const { createEphemeralRole } = await import("./helpers/auth-identity-fixture.js");
 
   test("T-21 despacho atrasado não altera situação confirmada nem cancelamento", async () => {
@@ -115,10 +116,29 @@ if (!connectionString) {
       assert.equal(cancelling?.status, "CANCELLING");
       assert.equal(cancelling.cancelReason, "Motivo persistido");
       assert.equal(cancelling.number, "NF-TEST-1");
+      const jobClaim = await repository.claimNextDueRefresh(tenant.id, new Date(at.getTime() + 2), 30_000);
+      assert.equal(jobClaim?.id, ids.documentId);
+      const service = new FiscalDocumentService(
+        repository,
+        { resolveDocumentIssuer: async (_tenant: string, settingId: string) => ({
+          issuerSettingId: settingId, document: "12345678000190", municipalityCode: "3550308", credentialSecretRef: "secret://fiscal/test",
+        }) } as never,
+        {} as never,
+        { assertAccess: async () => {} },
+        { issue: async () => ({ kind: "unknown" }), lookup: async () => ({ found: false }),
+          queryStatus: async (context: { issuerSettingId: string }) => {
+            assert.equal(context.issuerSettingId, jobClaim!.issuerSettingId);
+            return { kind: "cancelled" };
+          } } as never,
+      );
+      const cancelled = await service.refreshClaimed(tenant.id, jobClaim!, null);
+      assert.equal(cancelled.status, "CANCELLED");
+      assert.equal(cancelled.cancelReason, "Motivo persistido");
+      assert.equal(cancelled.number, "NF-TEST-1");
       const events = await withTenantRls(role.client, tenant.id, (tx) => tx.fiscalDocumentEvent.count({
         where: { tenant_id: tenant.id, document_id: ids.documentId },
       }));
-      assert.equal(events, 1);
+      assert.equal(events, 2);
     } finally {
       await role?.drop();
       await admin.$transaction(async (tx) => {

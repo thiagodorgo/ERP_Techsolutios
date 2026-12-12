@@ -21,6 +21,7 @@ import {
   type NfseDispatchOptions,
   type NfseDispatchRunResult,
 } from "./nfse-dispatch.jobs.js";
+import { refreshNextFiscalDocument, type FiscalStatusJobResult } from "./fiscal-status.jobs.js";
 import { ClosedNfseIssuer, NfseDispatchClosedError, type NfseIssueRequest, type NfseIssuerPort, type NfseStatusResult, type NfseStatusTarget } from "./nfse-issuer.port.js";
 import {
   FiscalDocumentError,
@@ -81,25 +82,36 @@ export class FiscalDocumentService {
     if (dispatchInFlight(document.dispatchState)) {
       throw new FiscalDocumentError(409, "FISCAL_DOCUMENT_CONFLICT", "dispatch_in_flight", "Fiscal document dispatch is in progress.");
     }
-    const context = await this.fiscal.resolveDocumentIssuer(actor.tenantId, document.issuerSettingId);
-    const target: NfseStatusTarget = document.externalId ? { externalId: document.externalId } : { stableKey: stableNfseDispatchKey(document.id) };
     const claimed = await this.documents.claimRefresh(actor.tenantId, document.id, new Date(), 30_000);
     if (!claimed) throw new FiscalDocumentError(409, "FISCAL_DOCUMENT_CONFLICT", "refresh_in_progress", "Fiscal document refresh is in progress.");
+    return this.refreshClaimed(actor.tenantId, claimed, actor.userId);
+  }
+
+  refreshNextDue(tenantId: string, options: { now?: Date; leaseMs?: number } = {}): Promise<FiscalStatusJobResult> {
+    return refreshNextFiscalDocument(tenantId, {
+      repository: this.documents,
+      refreshClaimed: (claimed) => this.refreshClaimed(tenantId, claimed, null),
+    }, options);
+  }
+
+  async refreshClaimed(tenantId: string, claimed: FiscalDocument, actorId: string | null): Promise<FiscalDocument> {
     const generation = claimed.refreshGeneration!;
     try {
+      const context = await this.fiscal.resolveDocumentIssuer(tenantId, claimed.issuerSettingId);
+      const target: NfseStatusTarget = claimed.externalId ? { externalId: claimed.externalId } : { stableKey: stableNfseDispatchKey(claimed.id) };
       if (!this.issuer.queryStatus) throw new NfseDispatchClosedError();
       const providerStatus = await this.issuer.queryStatus(context, target);
       const now = new Date();
       const next = this.applyIssuerStatus(claimed, providerStatus, now);
       const changed = next.status !== claimed.status || next.failureCode !== claimed.failureCode || next.cancelFailureCode !== claimed.cancelFailureCode;
-      const stored = await this.documents.finishRefresh(actor.tenantId, document.id, generation, next, changed ? {
-        action: "refresh", actorId: actor.userId, fromStatus: claimed.status, toStatus: next.status,
+      const stored = await this.documents.finishRefresh(tenantId, claimed.id, generation, next, changed ? {
+        action: "refresh", actorId, fromStatus: claimed.status, toStatus: next.status,
         reasonCode: providerStatus.kind, providerReference: claimed.externalId ?? null, occurredAt: now,
       } : null);
       if (!stored) throw new FiscalDocumentError(409, "FISCAL_DOCUMENT_CONFLICT", "refresh_superseded", "Fiscal document refresh was superseded.");
       return stored;
     } catch (error) {
-      await this.documents.releaseRefresh(actor.tenantId, document.id, generation);
+      await this.documents.releaseRefresh(tenantId, claimed.id, generation);
       if (error instanceof NfseDispatchClosedError) {
         throw new FiscalDocumentError(503, "FISCAL_ISSUER_CLOSED", "nfse_dispatch_closed", "The fiscal issuer is not available.");
       }

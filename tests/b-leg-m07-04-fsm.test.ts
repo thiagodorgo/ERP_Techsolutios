@@ -52,6 +52,54 @@ test("T-12 emissor fechado não executa consulta nem cancelamento", async () => 
   await assert.rejects(issuer.lookupCancel(context, "nfse-cancel-opaque"), NfseDispatchClosedError);
 });
 
+test("T-12 job consulta somente nota devida da organização e respeita próxima consulta", async () => {
+  const tenantId = randomUUID();
+  const otherTenantId = randomUUID();
+  const actorId = randomUUID();
+  const yardId = randomUUID();
+  const ledger: FiscalDocumentLedger = {
+    loadProcess: async () => ({ status: "RELEASED", yardId, removalDocumentNumber: null }),
+    loadCharge: async (_tenant, _process, chargeId) => ({ id: chargeId, kind: "REMOVAL", totalAmount: "150.00", currency: "BRL", description: null, refDate: null, settledAt: new Date() }),
+    loadYard: async () => ({ id: yardId, cityIbgeCode: "3550308" }),
+  };
+  const repository = new InMemoryFiscalDocumentRepository(ledger);
+  const originalId = randomUUID();
+  const reserve = async (tenant: string) => repository.reserve({
+    tenantId: tenant, processId: randomUUID(), chargeId: randomUUID(), actorId,
+    clientActionId: randomUUID(), now: new Date(),
+    recipient: { role: "OWNER", partyId: randomUUID() },
+    classification: { id: randomUUID(), serviceCode: "06.04", description: "Remoção" },
+    taxRule: { id: randomUUID(), status: "ACTIVE", approvedBy: actorId, approvedAt: new Date(), regime: "1", ratePercent: "5", taxCode: "ISS" },
+    issuerSetting: { id: originalId, issuerMunicipalityCode: "3550308" },
+  } as unknown as ReserveFiscalDocumentInput);
+  const own = (await reserve(tenantId)).document;
+  const other = (await reserve(otherTenantId)).document;
+  for (const [tenant, document] of [[tenantId, own], [otherTenantId, other]] as const) {
+    const leased = await repository.leaseNextPending(tenant, new Date(), 30_000);
+    assert.equal(leased?.id, document.id);
+    assert.equal(await repository.markSent(tenant, document.id, new Date(), 30_000, leased!.dispatchGeneration!), true);
+    assert.equal((await repository.markProcessing(tenant, document.id, "external-1", new Date(), leased!.dispatchGeneration!))?.status, "PROCESSING");
+  }
+  let queries = 0;
+  const service = new FiscalDocumentService(
+    repository,
+    { resolveDocumentIssuer: async (_tenant: string, settingId: string) => ({ issuerSettingId: settingId, document: "issuer-A", municipalityCode: "3550308", credentialSecretRef: "opaque-A" }) } as never,
+    {} as never,
+    { assertAccess: async () => {} },
+    { issue: async () => ({ kind: "unknown" }), lookup: async () => ({ found: false }),
+      queryStatus: async () => { queries++; return { kind: "processing" }; } } as never,
+  );
+  const first = await service.refreshNextDue(tenantId);
+  assert.equal(first.outcome, "refreshed");
+  assert.equal(first.documentId, own.id);
+  assert.equal(queries, 1);
+  assert.equal((await repository.findById(otherTenantId, other.id))?.status, "PROCESSING");
+  assert.equal((await service.refreshNextDue(tenantId)).outcome, "idle");
+  assert.equal(queries, 1, "next_refresh_at impede consulta imediata repetida");
+  assert.equal((await service.refreshNextDue(otherTenantId)).documentId, other.id);
+  assert.equal(queries, 2);
+});
+
 test("T-01 refresh — mapa completo do emissor", async () => {
   const cases: Array<[NfseStatusResult, string]> = [
     [{ kind: "processing" }, "PROCESSING"],
