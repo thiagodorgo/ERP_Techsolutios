@@ -44,6 +44,18 @@ export type YardProcessQuery = {
   readonly yardId?: string;
   readonly search?: string;
   readonly scope?: YardProcessScopeFilter;
+  /**
+   * B-LEG-M02-03c-0 — união de situações da vistoria de ENTRADA (`none` + os 5 status de run). Aplicada
+   * ANTES da paginação, por E com os demais filtros; o `total` conta os processos depois do filtro.
+   */
+  readonly entryInspectionStatuses?: readonly string[];
+  /**
+   * Leitura FRESCA do status da run corrente, injetada pelo serviço (a mesma leitura de `findCurrentYardRun`:
+   * `checklists.getRun`). O espelho em memória abaixo só é escrito na CRIAÇÃO da run — depois de concluir ou
+   * reabrir, o status do espelho fica velho; sem este hook a lista divergiria do `available`. O repositório
+   * Prisma lê `checklist_runs` direto (sempre fresco) e ignora o hook.
+   */
+  readonly readRunStatus?: (runId: string) => Promise<string | undefined>;
   readonly limit: number;
   readonly offset: number;
 };
@@ -56,6 +68,13 @@ export type YardProcessSummary = YardProcessLocation & {
   readonly vehicleInspectionType?: YardVehicleInspectionType;
   readonly hasServiceOrder: boolean;
   readonly enteredAt?: Date;
+  // B-LEG-M02-03c-0 — nomes da organização do ator (null no DTO quando não há cadastro) e a situação da
+  // vistoria de entrada, igual à que o `available` devolve (null quando não há run de pátio).
+  readonly yardName?: string;
+  readonly branchName?: string;
+  readonly uopName?: string;
+  readonly entryInspectionRunId?: string;
+  readonly entryInspectionStatus?: string;
 };
 
 export type YardProcessPage = {
@@ -156,6 +175,8 @@ export class InMemoryImpoundChecklistLinkRepository implements ImpoundChecklistL
   private readonly processRecords = new Map<string, YardProcessSummary>();
   private readonly yardTemplates = new Map<string, string>();
   private readonly exitRecipients = new Map<string, YardExitRecipientContext>();
+  private readonly branchNames = new Map<string, string>(); // key = `${tenantId}:${branchId}`
+  private readonly yardNames = new Map<string, string>(); // key = `${tenantId}:${yardId}`
 
   async processExists(tenantId: string, processId: string): Promise<boolean> {
     return this.processes.has(`${tenantId}:${processId}`);
@@ -217,9 +238,70 @@ export class InMemoryImpoundChecklistLinkRepository implements ImpoundChecklistL
           (right.enteredAt?.getTime() ?? 0) - (left.enteredAt?.getTime() ?? 0) || left.id.localeCompare(right.id),
       );
 
+    // O filtro de situação entra ANTES da página: a união é avaliada por processo e o total sai do mesmo
+    // predicado. Sem filtro, a situação só é resolvida para a página (o total é o da organização/recorte).
+    const wanted = query.entryInspectionStatuses ? new Set(query.entryInspectionStatuses) : undefined;
+    const filtradas: YardProcessSummary[] = [];
+    for (const process of matched) {
+      if (!wanted) {
+        filtradas.push(process);
+        continue;
+      }
+      const comSituacao = { ...process, ...(await this.resolveYardEntrySituation(tenantId, process, query.readRunStatus)) };
+      if (wanted.has(comSituacao.entryInspectionStatus ?? "none")) filtradas.push(comSituacao);
+    }
+
+    const total = filtradas.length;
+    const pagina = filtradas.slice(query.offset, query.offset + query.limit);
+    const items = await Promise.all(
+      pagina.map(async (process) => {
+        const comSituacao = wanted
+          ? process
+          : { ...process, ...(await this.resolveYardEntrySituation(tenantId, process, query.readRunStatus)) };
+        return this.withYardLocationNames(tenantId, comSituacao);
+      }),
+    );
+
+    return { items, total };
+  }
+
+  /**
+   * A MESMA regra de `findCurrentYardRun` do serviço: modelo publicado do tipo para `custody_yard` → raiz
+   * vinculada por papel+modelo (na ordem de `listChecklistRunsForProcess`) → `currentRunId ?? id` → status
+   * fresco da run. Sem tipo, modelo, raiz ou run: nada (a lista mostra null; o filtro trata como `none`).
+   */
+  private async resolveYardEntrySituation(
+    tenantId: string,
+    process: YardProcessSummary,
+    readRunStatus?: (runId: string) => Promise<string | undefined>,
+  ): Promise<Pick<YardProcessSummary, "entryInspectionRunId" | "entryInspectionStatus">> {
+    if (!process.vehicleInspectionType) return {};
+    const templateId = this.yardTemplates.get(`${tenantId}:${process.vehicleInspectionType}:custody_yard`);
+    if (!templateId) return {};
+
+    const linked = await this.listChecklistRunsForProcess(tenantId, process.id);
+    const root = linked.find((run) => run.role === "custody_yard" && run.templateId === templateId);
+    const currentRunId = root?.currentRunId ?? root?.id;
+    if (!currentRunId) return {};
+
+    const status = readRunStatus
+      ? await readRunStatus(currentRunId)
+      : this.runs.get(`${tenantId}:${currentRunId}`)?.status;
+    if (status === undefined) return {};
+
+    return { entryInspectionRunId: currentRunId, entryInspectionStatus: status };
+  }
+
+  /** Nomes lidos por id DENTRO da organização do ator; sem cadastro, o nome fica ausente (nunca inventado). */
+  private withYardLocationNames(tenantId: string, process: YardProcessSummary): YardProcessSummary {
+    const branchName = process.branchId ? this.branchNames.get(`${tenantId}:${process.branchId}`) : undefined;
+    const uopName = process.uopId ? this.branchNames.get(`${tenantId}:${process.uopId}`) : undefined;
+    const yardName = process.yardId ? this.yardNames.get(`${tenantId}:${process.yardId}`) : undefined;
     return {
-      items: matched.slice(query.offset, query.offset + query.limit),
-      total: matched.length,
+      ...process,
+      ...(branchName === undefined ? {} : { branchName }),
+      ...(uopName === undefined ? {} : { uopName }),
+      ...(yardName === undefined ? {} : { yardName }),
     };
   }
 
@@ -334,6 +416,14 @@ export class InMemoryImpoundChecklistLinkRepository implements ImpoundChecklistL
     this.exitRecipients.set(`${tenantId}:${processId}`, { recipientPartyId });
   }
 
+  registerBranchNameForTests(tenantId: string, branchId: string, name: string): void {
+    this.branchNames.set(`${tenantId}:${branchId}`, name);
+  }
+
+  registerYardNameForTests(tenantId: string, yardId: string, name: string): void {
+    this.yardNames.set(`${tenantId}:${yardId}`, name);
+  }
+
   registerChecklistRunForTests(run: ChecklistRunSummary): void {
     this.runs.set(`${run.tenantId}:${run.id}`, run);
   }
@@ -350,5 +440,7 @@ export class InMemoryImpoundChecklistLinkRepository implements ImpoundChecklistL
     this.processRecords.clear();
     this.yardTemplates.clear();
     this.exitRecipients.clear();
+    this.branchNames.clear();
+    this.yardNames.clear();
   }
 }

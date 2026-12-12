@@ -5,7 +5,7 @@ import {
   type UserAccessScopeReader,
 } from "../core-saas/access-scope/user-access-scope.js";
 import { createDefaultChecklistService, type ChecklistService } from "../checklists/checklist.service.js";
-import type { ChecklistRun, ChecklistTemplate } from "../checklists/checklist.types.js";
+import { CHECKLIST_RUN_STATUSES, type ChecklistRun, type ChecklistRunStatus, type ChecklistTemplate } from "../checklists/checklist.types.js";
 import {
   compareYardEntryExit,
   type YardComparisonRun,
@@ -96,6 +96,37 @@ export type YardExitWriteContext = {
  */
 export function yardSyncClientRunKey(userId: string, clientActionId: string): string {
   return `yard-sync:${userId}:${clientActionId}`;
+}
+
+// B-LEG-M02-03c-0 — valores aceitos no filtro de situação da vistoria de entrada: `none` (sem run de pátio)
+// e os 5 status de run da fonte única. Valor fora da lista, segmento vazio depois da vírgula ou valor
+// não-textual dão 400 `invalid_entry_inspection_status` — nunca filtro silenciosamente ignorado.
+const ENTRY_INSPECTION_FILTER_VALUES: readonly string[] = ["none", ...CHECKLIST_RUN_STATUSES];
+
+export function parseEntryInspectionStatusFilter(value: unknown): readonly ("none" | ChecklistRunStatus)[] | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== "string") {
+    throw new ImpoundChecklistLinkError(
+      400,
+      "IMPOUND_INVALID",
+      "invalid_entry_inspection_status",
+      "entry_inspection_status must be a comma-separated list of none, in_progress, completed, completed_with_divergence, pending_acknowledgement, cancelled.",
+    );
+  }
+  const parts = value.split(",");
+  const parsed: ("none" | ChecklistRunStatus)[] = [];
+  for (const part of parts) {
+    if (!ENTRY_INSPECTION_FILTER_VALUES.includes(part)) {
+      throw new ImpoundChecklistLinkError(
+        400,
+        "IMPOUND_INVALID",
+        "invalid_entry_inspection_status",
+        "entry_inspection_status must be a comma-separated list of none, in_progress, completed, completed_with_divergence, pending_acknowledgement, cancelled.",
+      );
+    }
+    parsed.push(part as "none" | ChecklistRunStatus);
+  }
+  return parsed;
 }
 
 const YARD_RELATED_ENTITY_TYPE = "impound_process";
@@ -190,7 +221,9 @@ export class ImpoundChecklistLinkService {
     const limit = parseLimit(query.limit);
     const offset = parseOffset(query.offset);
     const status = parseOptionalStatus(query.status ?? query.statuses);
+    const entryInspectionStatuses = parseEntryInspectionStatusFilter(query.entry_inspection_status ?? query.entryInspectionStatus);
     const scope = await this.resolveScope(actor);
+    const checklists = await this.resolveChecklistService();
     const page = await this.repository.listYardProcesses(actor.tenantId, {
       ...(status ? { statuses: [status] } : {}),
       ...(optionalQueryUuid(query.branch_id ?? query.branchId, "branchId") ?? {}),
@@ -198,6 +231,20 @@ export class ImpoundChecklistLinkService {
       ...(optionalQueryUuid(query.yard_id ?? query.yardId, "yardId") ?? {}),
       ...(parseSearch(query.search ?? query.q) === undefined ? {} : { search: parseSearch(query.search ?? query.q) }),
       ...(scope.organizationWide ? {} : { scope: toYardScopeFilter(scope) }),
+      ...(entryInspectionStatuses ? { entryInspectionStatuses } : {}),
+      // A mesma leitura fresca de `findCurrentYardRun`: o espelho em memória do repositório de vínculo só é
+      // escrito na criação; concluir/reabrir mudam o status na fonte (checklists), e a lista tem de ler de lá
+      // para devolver exatamente a situação que o `available` devolve. Run que não existe mais: sem situação.
+      readRunStatus: async (runId: string) => {
+        try {
+          return (await checklists.getRun(actor, runId)).run.status;
+        } catch (error) {
+          if (typeof error === "object" && error !== null && (error as { statusCode?: unknown }).statusCode === 404) {
+            return undefined;
+          }
+          throw error;
+        }
+      },
       limit,
       offset,
     });
