@@ -3,12 +3,16 @@ import type { HistoricalAttachment, HistoricalRecord, Prisma, PrismaClient } fro
 import { acquireNamedLockExclusive } from "../../database/financial-period-lock.js";
 import { prisma } from "../../database/prisma.js";
 import { withTenantRls } from "../../database/rls.js";
+import { sortSourceCounts, type LegacyArchiveSourceCount } from "./legacy-archive-people.js";
+import type { LegacyArchiveSourceTable } from "./legacy-archive.types.js";
 import type { LegacyArchiveFilters, LegacyArchiveListInput } from "./legacy-archive.validators.js";
 
-export type LegacyArchivePage = { readonly records: readonly HistoricalRecord[]; readonly hasMore: boolean };
+// `total` = registros do mesmo `where` da página, sem o cursor (o mesmo filtro, a mesma foto).
+export type LegacyArchivePage = { readonly records: readonly HistoricalRecord[]; readonly hasMore: boolean; readonly total: number };
 
 export interface LegacyArchiveReadRepository {
   list(tenantId: string, input: LegacyArchiveListInput): Promise<LegacyArchivePage>;
+  countBySource(tenantId: string, sources: readonly LegacyArchiveSourceTable[]): Promise<readonly LegacyArchiveSourceCount[]>;
   listAll(tenantId: string, filters: LegacyArchiveFilters): Promise<readonly HistoricalRecord[]>;
   findById(tenantId: string, recordId: string): Promise<HistoricalRecord | null>;
   listAttachments(tenantId: string, recordId: string): Promise<readonly HistoricalAttachment[]>;
@@ -39,7 +43,23 @@ export class PrismaLegacyArchiveReadRepository implements LegacyArchiveReadRepos
         orderBy: [{ business_date: { sort: "desc", nulls: "last" } }, { id: "desc" }],
         take: input.limit + 1,
       });
-      return { records: records.slice(0, input.limit), hasMore: records.length > input.limit };
+      // Mesmo callback, mesmo `where` sem o cursor: o total e a página leem a mesma foto (T-S6-db).
+      const total = await tx.historicalRecord.count({ where: buildWhere(tenantId, { ...input, cursor: undefined }) });
+      return { records: records.slice(0, input.limit), hasMore: records.length > input.limit, total };
+    });
+  }
+
+  // B-LEG-M11-08b-0 — contagem por fonte, só das fontes pedidas (o serviço já tirou as que o ator não lê);
+  // as de total 0 também aparecem. Ordem: total desc, nome asc.
+  countBySource(tenantId: string, sources: readonly LegacyArchiveSourceTable[]): Promise<readonly LegacyArchiveSourceCount[]> {
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      const grouped = await tx.historicalRecord.groupBy({
+        by: ["source_table"],
+        where: { tenant_id: tenantId, source_table: { in: [...sources] } },
+        _count: { _all: true },
+      });
+      const totals = new Map(grouped.map((row) => [row.source_table, row._count._all]));
+      return sortSourceCounts(sources.map((key) => ({ key, total: totals.get(key) ?? 0 })));
     });
   }
 
@@ -127,6 +147,7 @@ function buildWhere(tenantId: string, filters: LegacyArchiveFilters | LegacyArch
     source_table: filters.sourceTable,
     ...(filters.recordClass ? { record_class: filters.recordClass } : {}),
     ...(filters.periodState ? { period_state: filters.periodState } : {}),
+    ...("recordIds" in filters && filters.recordIds ? { id: { in: [...filters.recordIds] } } : {}),
   };
   if (filters.withoutBusinessDate) where.business_date = null;
   else if (filters.businessDateFrom || filters.businessDateTo) {

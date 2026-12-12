@@ -14,6 +14,7 @@ import { useStatement } from "../../charges/useStatement";
 import { useChargeComments } from "../../charges/useChargeComments";
 import { LiberacaoPanel } from "../../release/components/LiberacaoPanel";
 import { LiquidacaoPanel } from "../../settlement/components/LiquidacaoPanel";
+import { NotificationsDossierSection } from "../../notifications/components/NotificationDispatchPanel";
 import { ReceivedDocumentsSection } from "../../notifications/components/ReceivedDocumentsSection";
 import { ChecklistRunsPanel } from "../components/ChecklistRunsPanel";
 import { CustodyHistoryPanel } from "../components/CustodyHistoryPanel";
@@ -183,6 +184,11 @@ export function ProcessoDossiePage() {
           {/* B-LEG-M01-08 — Ofícios recebidos (data, descrição, prazo de resposta e arquivo). Ler: impound:read;
               registrar/anular/anexar: impound:notify (o backend é a autoridade). Anular nunca apaga. */}
           <ReceivedDocumentsSection processId={process.id} context={context} canNotify={canNotify} />
+
+          {/* B-LEG-M08-05b (T2) — Notificações e AR, logo depois dos Ofícios recebidos: as notificações do processo, os
+              envios com AR de cada uma e as mesmas ações da lista (painel compartilhado). Ler: impound:read; registrar:
+              impound:notify; corrigir endereço: parties:update_address (o backend é a autoridade). */}
+          <NotificationsDossierSection processId={process.id} context={context} />
 
           {/* P-DOSSIE-PAGE-TABS — Checklist do Guincho (PR-08): só para quem tem checklist_runs:read (gate duplo). */}
           {canReadChecklist ? (

@@ -361,3 +361,26 @@ export function parseOtherDestinationExitBody(body: Record<string, unknown>): Ot
   const reason = assertNonEmptyString(body.reason, "reason", 500);
   return { destinationType, destinationRef, destinationYardId, destinationSpotId, exitAt, reason };
 }
+
+// B-LEG-M02-10b — motivo da correção da vistoria concluída: obrigatório, 5 a 500 caracteres depois do trim
+// (mesmo teto da reabertura da vistoria de pátio, checklist.validator.ts). O texto só sai no histórico
+// autenticado; nunca em log nem em metadado de auditoria.
+export function parseInspectionCorrectionReason(value: unknown): string {
+  if (value === undefined || value === null || (typeof value === "string" && value.trim().length === 0)) {
+    throw new ImpoundError(400, "IMPOUND_INVALID", "inspection_correction_reason_required", "Informe o motivo da correção da vistoria.", "reason");
+  }
+  if (typeof value !== "string") {
+    throw new ImpoundError(400, "IMPOUND_INVALID", "inspection_correction_reason_invalid", "O motivo da correção deve ser um texto.", "reason");
+  }
+  const normalized = value.trim();
+  // Conta CARACTERES (pontos de código), como o `char_length` do CHECK do banco; `.length` conta unidades
+  // UTF-16 e deixaria passar um motivo com emoji que o banco recusa (erro 500 em vez de 400).
+  const characters = Array.from(normalized).length;
+  if (characters < 5) {
+    throw new ImpoundError(400, "IMPOUND_INVALID", "inspection_correction_reason_too_short", "O motivo da correção deve ter ao menos 5 caracteres.", "reason");
+  }
+  if (characters > 500) {
+    throw new ImpoundError(400, "IMPOUND_INVALID", "inspection_correction_reason_too_long", "O motivo da correção deve ter no máximo 500 caracteres.", "reason");
+  }
+  return normalized;
+}

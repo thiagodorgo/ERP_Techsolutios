@@ -38,7 +38,14 @@ import {
   isIntakeComplete,
   resolveRequiredPhotoSets,
 } from "./impound.intake.js";
-import type { InspectionPhoto, InspectionPhotoAttachment, IntakeInspection } from "./impound.intake.types.js";
+import type {
+  CorrectInspectionVersionResult,
+  InspectionCorrectionPatch,
+  InspectionPhoto,
+  InspectionPhotoAttachment,
+  IntakeInspection,
+  IntakeInspectionVersion,
+} from "./impound.intake.types.js";
 import {
   parseInspectedAt,
   parseNullableDate,
@@ -100,6 +107,7 @@ import {
   parseOptionalReason,
   parseOtherDestinationExitBody,
   parseOptionalStatus,
+  parseInspectionCorrectionReason,
   parseOptionalUuid,
   parsePeriodField,
   parsePlate,
@@ -1476,6 +1484,17 @@ export class ImpoundService {
   async saveInspection(actor: ImpoundActorContext, processId: string, body: RawRecord): Promise<IntakeInspection> {
     const process = await this.get(actor, processId);
     assertNoSealWrite(body);
+    // B-LEG-M02-10b (A-06) — a vistoria CONCLUÍDA é prova: o PUT não a sobrescreve. A correção é por versão
+    // nova, com motivo (POST .../inspection/versions). Recusa ANTES de qualquer gravação.
+    const existing = await this.repository.findInspectionByProcess(actor.tenantId, process.id);
+    if (existing?.completedAt) {
+      throw new ImpoundError(
+        409,
+        "IMPOUND_INSPECTION_COMPLETED",
+        "inspection_already_completed",
+        "A vistoria já foi concluída; a correção é feita por uma versão nova, com motivo.",
+      );
+    }
     const inspectedAtRaw = body.inspected_at ?? body.inspectedAt;
     const inspectedAt =
       inspectedAtRaw === undefined || inspectedAtRaw === null || inspectedAtRaw === "" ? undefined : parseInspectedAt(inspectedAtRaw);
@@ -1497,6 +1516,45 @@ export class ImpoundService {
       confirmedPlateKey: parseConfirmedPlateKey(body),
       actorId: actor.userId,
     });
+  }
+
+  // B-LEG-M02-10b — correção da vistoria CONCLUÍDA por versão nova (A-06/A-07). Exige `impound:inspect`
+  // (gestão + admins; o campo nunca — Q6=A) também aqui, além da rota: o serviço bloqueia chamada direta sem
+  // a permissão (A-02). Processo fora da organização/filial do ator = 404 uniforme (`this.get`). O motivo é
+  // obrigatório (5–500); `expected_version` é a versão vigente que o cliente viu (trava otimista).
+  async correctInspection(actor: ImpoundActorContext, processId: string, body: RawRecord): Promise<CorrectInspectionVersionResult> {
+    this.assertPermission(actor, "impound:inspect", "inspection_correction_forbidden", "A correção da vistoria exige permissão de vistoria.");
+    const process = await this.get(actor, processId);
+    assertNoSealWrite(body);
+    assertNoPlateConfirmationInCorrection(body);
+    const reason = parseInspectionCorrectionReason(body.reason);
+    const expectedVersion = parseExpectedInspectionVersion(body.expected_version ?? body.expectedVersion);
+    const patch = parseInspectionCorrectionPatch(body);
+    return this.repository.correctInspectionVersion({
+      tenantId: actor.tenantId,
+      processId: process.id,
+      expectedVersion,
+      reason,
+      patch,
+      actorId: actor.userId,
+      occurredAt: new Date(),
+    });
+  }
+
+  // B-LEG-M02-10b — histórico da vistoria: as versões gravadas, em ordem, e a versão vigente. Antes da primeira
+  // correção a lista vem vazia e a vigente é a 1 (o laudo da projeção, lido em GET .../inspection).
+  async listInspectionVersions(
+    actor: ImpoundActorContext,
+    processId: string,
+  ): Promise<{ readonly currentVersion: number; readonly items: readonly IntakeInspectionVersion[] }> {
+    this.assertPermission(actor, "impound:read", "inspection_versions_forbidden", "A leitura do histórico da vistoria exige permissão.");
+    const process = await this.get(actor, processId);
+    const inspection = await this.repository.findInspectionByProcess(actor.tenantId, process.id);
+    if (!inspection) {
+      throw new ImpoundError(404, "IMPOUND_INSPECTION_NOT_FOUND", "inspection_not_found", "No intake inspection registered for this process.");
+    }
+    const items = await this.repository.listInspectionVersions(actor.tenantId, process.id);
+    return { currentVersion: items.at(-1)?.version ?? 1, items };
   }
 
   // Anexa 1 arquivo verificado à etapa/posição da vistoria. O cliente nunca fornece file_url/storage_key:
@@ -1850,6 +1908,62 @@ function parseConfirmedPlateKey(body: RawRecord): string | undefined {
   if (!confirmed) return undefined;
   const plateKey = normalizePlateKey(confirmed);
   return plateKey.length > 0 ? plateKey : undefined;
+}
+
+// B-LEG-M02-10b — campos corrigíveis do laudo, com os MESMOS parsers do PUT. Pelo menos um campo tem de vir:
+// correção sem mudança declarada não é correção.
+function parseInspectionCorrectionPatch(body: RawRecord): InspectionCorrectionPatch {
+  // `null` explícito LIMPA o campo (mesma semântica do PUT); por isso a leitura não usa `??`, que trataria o
+  // null do nome snake_case como ausente e cairia no camelCase.
+  const field = (snake: string, camel: string): unknown => (Object.prototype.hasOwnProperty.call(body, snake) ? body[snake] : body[camel]);
+  const inspectedAtRaw = field("inspected_at", "inspectedAt");
+  const patch: InspectionCorrectionPatch = {
+    inspectedAt:
+      inspectedAtRaw === undefined || inspectedAtRaw === null || inspectedAtRaw === "" ? undefined : parseInspectedAt(inspectedAtRaw),
+    agentName: nullableString(field("agent_name", "agentName"), 160),
+    bodyworkState: nullableString(field("bodywork_state", "bodyworkState"), 500),
+    paintState: nullableString(field("paint_state", "paintState"), 500),
+    tiresState: nullableString(field("tires_state", "tiresState"), 500),
+    internalObjects: nullableString(field("internal_objects", "internalObjects"), 2000),
+    missingEquipment: nullableString(field("missing_equipment", "missingEquipment"), 2000),
+    odometerKm: parseNullableOdometer(field("odometer_km", "odometerKm")),
+    observations: nullableString(body.observations, 2000),
+    signerName: nullableString(field("signer_name", "signerName"), 160),
+    signatureStatus: parseSignatureStatus(field("signature_status", "signatureStatus")),
+    signedAt: parseNullableDate(field("signed_at", "signedAt"), "signed_at"),
+  };
+  if (Object.values(patch).every((value) => value === undefined)) {
+    throw new ImpoundError(400, "IMPOUND_INVALID", "inspection_correction_empty", "Informe ao menos um campo da vistoria a corrigir.");
+  }
+  return patch;
+}
+
+function parseExpectedInspectionVersion(value: unknown): number {
+  const parsed = typeof value === "string" && /^[0-9]+$/.test(value.trim()) ? Number(value.trim()) : value;
+  if (typeof parsed !== "number" || !Number.isInteger(parsed) || parsed < 1) {
+    throw new ImpoundError(
+      400,
+      "IMPOUND_INVALID",
+      "inspection_expected_version_required",
+      "Informe a versão vigente da vistoria (expected_version) que está sendo corrigida.",
+      "expected_version",
+    );
+  }
+  return parsed;
+}
+
+// A confirmação de placa (reconciliação de identidade do veículo) é ato do PUT da vistoria aberta; a correção
+// não a faz. Recusada com 400 em vez de ignorada em silêncio.
+function assertNoPlateConfirmationInCorrection(body: RawRecord): void {
+  const keys = ["confirmed_plate", "confirmedPlate", "vehicle_plate", "vehiclePlate", "plate"];
+  if (keys.some((key) => body[key] !== undefined && body[key] !== null && body[key] !== "")) {
+    throw new ImpoundError(
+      400,
+      "IMPOUND_INVALID",
+      "inspection_correction_field_not_allowed",
+      "A correção da vistoria não confirma placa; isso é feito na vistoria aberta.",
+    );
+  }
 }
 
 // ── runtime (env-gate memory×prisma), espelha yard/jurisdiction ─────────────────────────────────────────────

@@ -1,9 +1,12 @@
 import type { Request } from "express";
 
 import { recordRequestAuditBestEffort } from "../../core-saas/audit/audit-request-context.js";
+import { readDeniedPermissions } from "../../core-saas/middleware/persistent-rbac-context.middleware.js";
 import { requireTenantContext } from "../../core-saas/middleware/rbac.middleware.js";
 import { readRouteParam } from "../../core-saas/routes/http.js";
 import {
+  toClassificationSuggestionDto,
+  toClassificationUsageReportDto,
   toCostCenterDto,
   toCostCenterListDto,
   toFinancialCategoryDto,
@@ -92,7 +95,27 @@ export class FinancialClassificationController {
     return { data: toFinancialCategoryDto(item) };
   }
 
+  // B-LEG-M12-08b-a — leituras agregadas e sugestão (só leitura; sem auditoria de escrita).
+  async costCenterUsage(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    return { data: toClassificationUsageReportDto(await service.aggregateCostCenterUsage(actor, request.query as Record<string, unknown>)) };
+  }
+
+  async originUsage(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    return { data: toClassificationUsageReportDto(await service.aggregateOriginUsage(actor, request.query as Record<string, unknown>)) };
+  }
+
+  async suggestClassification(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    return { data: toClassificationSuggestionDto(await service.suggestClassification(actor, request.query as Record<string, unknown>)) };
+  }
+
   private async resolveServiceWithActor(request: Request) {
-    return [await this.resolveService(), requireTenantContext(request)] as const;
+    const context = requireTenantContext(request);
+    // VOLTA-823 (02a) — o ator leva as negações vigentes para a regra por lado do serviço, como no
+    // controller de títulos (financial-title.controller.ts).
+    const actor = { ...context, deniedPermissions: readDeniedPermissions(context) };
+    return [await this.resolveService(), actor] as const;
   }
 }
