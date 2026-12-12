@@ -475,7 +475,7 @@ export type ListImpoundProcessInput = {
   readonly vehicleTypeId?: string;
   readonly financialInstitutionId?: string;
   readonly financed?: boolean;
-  readonly restrictionType?: LegalRestrictionType;
+  readonly restrictionType?: LegalRestrictionType | "ANY";
   readonly allowedBranchIds?: readonly string[];
   readonly allowedYardIds?: readonly string[];
   readonly allowedProfileIds?: readonly string[];

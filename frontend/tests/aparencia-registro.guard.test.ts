@@ -45,6 +45,8 @@ export const SCREEN_REFERENCES: Readonly<Record<string, string>> = {
   "platform-billing": "platform-cobranca-3opcoes.reference.html",
   "minha-assinatura": "minha-assinatura-3opcoes.reference.html",
   "os-vistorias": "os-vistorias-3opcoes.reference.html",
+  "notificacoes-ar": "notificacoes-ar-3opcoes.reference.html",
+  "vistoria-correcao": "vistoria-correcao-3opcoes.reference.html",
 };
 
 const LABEL_EXCEPTIONS: ReadonlySet<string> = new Set(["patios:A"]);

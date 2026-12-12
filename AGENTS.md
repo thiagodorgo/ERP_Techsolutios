@@ -320,6 +320,21 @@ Detalhe da Organização · Console Dispatcher · Cobranças.
      - **A tela sai UMA**, como o dono definiu, no padrão do sistema (itens 1 a 6 deste §4). Não há maquete de 3 opções nem as 3 aparências para essas telas.
      - **As que já têm as 3 aparências aprovadas ficam como estão**, com o seletor de aparência por usuário funcionando.
      - **Leitura do orquestrador, declarada (§A6):** "tem que deixar na ordem" quer dizer que a tela fica arrumada, no padrão do sistema. A ordem dos lotes é do orquestrador. Quem monta o lote e a tela é o Claude (`D-DESIGN-SO-CLAUDE`).
+8. **Pop-up (modal) em paisagem, tudo à vista** (decisão do dono, 2026-12-11, `D-POPUP-PAISAGEM`). Nas palavras do
+   dono, sobre um painel de registro que abria como uma tira vertical: *"O pop-up ... ele está como uma tira na vertical. Eu gostaria que ele ficasse na mesma proporção da tela, em paisagem, com os campos. ... não ia precisar ficar rolando no mouse para chegar no botão de registrar ... Eu quero que ele fique todo, o pop-up que aparecer, fique todo na frente da janela. ... A partir de agora, de quando nós passar novamente, ajeita o que a gente já fez. Mas por enquanto vamos só para frente. ... Tem como a gente padronizar isso daqui para frente e deixar registrado?"*
+   - **Forma:** pop-up (modal) de formulário é centralizado e em PAISAGEM, mais largo que alto, na proporção da tela;
+     nunca tira vertical nem gaveta lateral estreita.
+   - **Campos em colunas:** os campos se distribuem em 2 a 3 colunas, e o pop-up inteiro, com o botão de ação, fica
+     visível de uma vez, sem rolar a página nem o pop-up.
+   - **Ações sempre à vista:** os botões de ação (Cancelar, Registrar/Salvar) ficam no rodapé do pop-up, sempre visíveis.
+   - **Leitura do orquestrador, declarada (§A6):** "caber" se confere em 1366×768 e em 1440×900; o pop-up ocupa no
+     máximo ~90% da altura e ~90% da largura da janela. Se, mesmo em colunas, o conteúdo não couber, rola só o miolo,
+     com cabeçalho e rodapé fixos: exceção declarada no plano do bloco, nunca padrão.
+   - **Alcance:** toda tela e maquete web NOVA a partir de agora. Tela que já existe se ajusta quando for refeita ou
+     tocada de novo ("quando nós passar novamente"); não se abre bloco só para isso agora. A maquete de Pessoas, ainda
+     não implementada, já sai no padrão novo.
+   - **Leitura do orquestrador, declarada (§A6):** o mobile (Flutter) não entra, porque tela de celular é retrato e vale
+     o padrão do app. O dono pode estender.
 
 ## 5. Mobile (Flutter em `mobile/flutter_app/`)
 
@@ -1264,7 +1279,7 @@ Norma permanente (não só de uma rodada). Substitui, onde aplicável, a aprova�
 
 18. **FORÇA TOTAL COM GUARDA DA MÁQUINA (decisão do dono, 2026-12-11 ~14:10 SP — `D-FORCA-TOTAL-COM-GUARDA`).** Nas palavras do dono (literais, ditadas por voz, com o corte que o orquestrador registrou):
    *"Quando eu digo força total, usar todo a força de trabalho apressar o serviço, isso não tira de você a obrigação de ver a memória e o computador se aguenta a demanda que você está jogando para ele, para não correr o risco do computador travar e a gente perder o trabalho que estamos fazendo. [...] Isso é um guard-rail seu. Você que é o dono dessa premissa."*;
-   e, sobre ela, *"documente isso e difunda"*.
+   e, sobre ela, *"Documente isso e difunda, noticie para todo mundo."*.
    O registro está em `agent-orchestration/controle/decisoes.md` (`D-FORCA-TOTAL-COM-GUARDA`). As horas são de São Paulo.
 
    **Este item REFORÇA o P8(c) do item 7 (orçamento da máquina); não o revoga.** O piso de 4 GB de commit livre, os sinais de saúde e a reação a sinal ruim do P8(c) continuam inteiros; o que este item acrescenta vale também sob "força total".
@@ -1341,6 +1356,9 @@ ao PR corrente**.
       skills `ts-frontend-full` e `ui-ux-pro-max`; nada de layout ou componente novo onde o sistema já tem o equivalente.
 - [ ] **3 opções aprovadas (§4 item 7, `D-TELAS-TRES-OPCOES`):** a tela sai com as 3 opções aprovadas pelo dono, como aparências que cada usuário escolhe (`D-APARENCIA-POR-USUARIO`, `D-TELAS-SAEM-COM-TRES`),
       registrada em `screen-refs/`. **Tela nova (sem as 3 aprovadas):** sai UMA, como o dono definiu no lote (`D-DONO-2011-UMA-TELA-POR-LOTE`).
+- [ ] **Pop-up em paisagem (§4 item 8, `D-POPUP-PAISAGEM`):** todo pop-up (modal) de formulário novo ou tocado é centralizado,
+      em paisagem, com os campos em 2 a 3 colunas e o rodapé de ações à vista, inteiro sem rolar em 1366×768 e 1440×900
+      (até ~90% da janela; rolar só o miolo é exceção declarada no plano). Mobile fora.
 - [ ] **Fidelidade visual (§11):** a tela bate com a referência renderizada em `screen-refs/` (quando existir) — sem simplificar, sem inventar abas, sem andaime de dev na UI.
 
 ## 11. Fidelidade visual — referências renderizadas (`screen-refs/`)
