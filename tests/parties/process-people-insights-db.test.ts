@@ -279,13 +279,24 @@ if (!connectionString) {
     assert.equal(p2.historicalCount, null);
     assert.equal(p2.avgRoleDelayHours, 3);
 
-    const scoped = await prodService().insights(actorScoped, org.process1);
+    const scoped = await prodService().insights(actorScoped, org.process2);
     const scopedP1 = scoped.find((row) => row.partyId === org.party1);
-    const scopedP2 = scoped.find((row) => row.partyId === org.party2);
-    assert.equal(scopedP1?.erpCount, 1, "escopo YARD restringe aos processos do pátio 2");
+    assert.equal(scopedP1?.erpCount, 1, "escopo YARD restringe aos processos do pátio 2 (papel no pátio 1 não conta)");
     assert.equal(scopedP1?.avgRoleDelayHours, 4);
-    assert.equal(scopedP2?.erpCount, 0, "pessoa sem processo no recorte");
-    assert.equal(scopedP2?.avgRoleDelayHours, null);
+    assert.ok(!scoped.some((row) => row.partyId === org.party2), "o pátio 2 só tem a Pessoa Um");
+  });
+
+  test("insights: processo de outro pátio responde 404 sem revelar partyId (03ba-FX)", async () => {
+    const org = currentOrg();
+
+    currentPermissions = ["impound:read"];
+    const crossYard = await getJson(`/impound-processes/${org.process1}/parties/insights`, requestHeaders(org, org.userScoped));
+    assert.equal(crossYard.status, 404, JSON.stringify(crossYard.body));
+    assert.ok(!JSON.stringify(crossYard.body ?? {}).includes("partyId"), "404 não revela partyId nem contagem");
+
+    const ownYard = await getJson(`/impound-processes/${org.process2}/parties/insights`, requestHeaders(org, org.userScoped));
+    assert.equal(ownYard.status, 200, JSON.stringify(ownYard.body));
+    assert.ok(Array.isArray(ownYard.body?.data), "200 devolve a lista de insights");
   });
 
   test("recordedByName autorizado e merge processFilters preserva partyRegistry", async () => {
@@ -310,6 +321,24 @@ if (!connectionString) {
     );
     assert.ok(preference?.ui_preferences?.partyRegistry, "partyRegistry preservado no merge");
     assert.deepEqual(preference.ui_preferences.processFilters, { personGap: "missing_owner" });
+  });
+
+  test("processFilters: Começar do zero limpa a preferência no Prisma", async () => {
+    const org = currentOrg();
+    const repo = new RlsPrismaPartyRepository(appRole().client);
+
+    await repo.saveProcessFilters(org.tenant, org.userScoped, { personGap: "missing_owner" });
+    assert.deepEqual(await repo.getProcessFilters(org.tenant, org.userScoped), { personGap: "missing_owner" });
+
+    await repo.saveProcessFilters(org.tenant, org.userScoped, {});
+    assert.deepEqual(await repo.getProcessFilters(org.tenant, org.userScoped), {});
+
+    const [row] = await q<{ ui_preferences: { processFilters?: unknown } }>(
+      `SELECT ui_preferences FROM users WHERE tenant_id = $1::uuid AND id = $2::uuid`,
+      org.tenant,
+      org.userScoped,
+    );
+    assert.deepEqual(row.ui_preferences.processFilters, {}, "processFilters fica vazio após Começar do zero");
   });
 
   after(async () => {

@@ -50,9 +50,6 @@ export class ProcessPartyService {
   // B-LEG-M08-03b — insights por pessoa (A-13/A-16): contagem ERP escopada, histórico null e média de atraso.
   async insights(actor: PartyActor, processId: string): Promise<readonly ProcessPartyInsight[]> {
     const normalizedId = uuid(processId, "processId");
-    await this.requireProcess(actor.tenantId, normalizedId);
-    const rows = await this.roles.listByProcess(actor.tenantId, normalizedId);
-    const partyIds = [...new Set(rows.map((entry) => entry.partyId))];
     const scope = await this.resolveScope(actor);
     const summaries = await this.impound.listScopedProcesses(
       actor.tenantId,
@@ -60,6 +57,13 @@ export class ProcessPartyService {
         ? undefined
         : { allowedYardIds: [...scope.yardIds], allowedProfileIds: [...scope.authorityIds], allowedBranchIds: [...scope.branchIds] },
     );
+    // EMENDA 03ba-FX (G-1): o processo-alvo passa pelo MESMO recorte de pátio/perfil/filial da
+    // lista. Fora do escopo responde 404 indistinguível do inexistente, sem partyId nem contagem.
+    if (!summaries.some((summary) => summary.id === normalizedId)) {
+      throw new PartyError(404, "PARTY_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    }
+    const rows = await this.roles.listByProcess(actor.tenantId, normalizedId);
+    const partyIds = [...new Set(rows.map((entry) => entry.partyId))];
     const summaryByProcess = new Map(summaries.map((summary) => [summary.id, summary]));
     const insights: ProcessPartyInsight[] = [];
     for (const partyId of partyIds) {

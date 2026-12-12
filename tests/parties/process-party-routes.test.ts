@@ -67,6 +67,39 @@ test("rotas de pessoas do processo: permissão no backend e máscara no servidor
   }
 });
 
+test("GET de pessoas de processo de outra organização responde 404", async () => {
+  process.env.LOG_LEVEL = "silent"; process.env.CORE_SAAS_PERSISTENCE = "memory";
+  const [{ createApp }, { CoreSaasRegistry }, { MemoryCoreSaasAdapter }, { InMemoryCoreSaasStore }, { getMemoryImpoundRepositoryForTests, resetImpoundRuntimeForTests }, { resetPartyRuntimeForTests }, { resetProcessPartyRuntimeForTests }] = await Promise.all([
+    import("../../src/app.js"),
+    import("../../src/modules/core-saas/services/core-saas.service.js"),
+    import("../../src/modules/core-saas/services/memory-core-saas.adapter.js"),
+    import("../../src/modules/core-saas/store/core-saas.store.js"),
+    import("../../src/modules/impound/impound.service.js"),
+    import("../../src/modules/parties/party.service.js"),
+    import("../../src/modules/parties/process-party.service.js"),
+  ]);
+  resetImpoundRuntimeForTests(); resetPartyRuntimeForTests(); resetProcessPartyRuntimeForTests();
+  const core = new CoreSaasRegistry(new InMemoryCoreSaasStore());
+  const tenantA = core.createTenant({ name: "Organização A", modules: ["customers"] });
+  const tenantB = core.createTenant({ name: "Organização B", modules: ["customers"] });
+  const adminA = core.createUser({ tenantId: tenantA.id, name: "Admin A", email: "adm-a@example.invalid", roles: ["tenant_admin"] });
+  const processB = await getMemoryImpoundRepositoryForTests().openFromRemovalAtomic({
+    tenantId: tenantB.id, serviceOrderId: randomUUID(), profileId: randomUUID(), originAuthority: "Autoridade Sintética B", unidentifiedReason: "Aguardando vistoria", completedAt: new Date(), actorId: undefined,
+  });
+  const server: Server = createApp(new MemoryCoreSaasAdapter(core)).listen(0, "127.0.0.1");
+  await new Promise<void>((resolve) => server.once("listening", resolve));
+  try {
+    const port = (server.address() as AddressInfo).port;
+    const response = await fetch(`http://127.0.0.1:${port}/api/v1/impound-processes/${processB.id}/parties`, {
+      headers: { "x-tenant-id": tenantA.id, "x-user-id": adminA.id, "x-role": "tenant_admin" },
+    });
+    assert.equal(response.status, 404);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    resetImpoundRuntimeForTests(); resetPartyRuntimeForTests(); resetProcessPartyRuntimeForTests();
+  }
+});
+
 test("roteador de pessoas do processo não resolve RBAC para rota alheia", async () => {
   let authorizationCalls = 0;
   const app = express();
