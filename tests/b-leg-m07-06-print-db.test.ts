@@ -270,18 +270,15 @@ if (!url) {
 
 type Item = { yard: string; process: string; charge: string; document: string };
 
-async function provisionFiscalReaderRole(db: ReturnType<typeof createPrismaClient>): Promise<string> {
+async function provisionFiscalReaderRole(db: ReturnType<typeof createPrismaClient>, tenant: string): Promise<string> {
   await db.$executeRawUnsafe(
     "INSERT INTO permissions (key, description) VALUES ('fiscal_documents:read', 'Abrir e imprimir documento fiscal') ON CONFLICT (key) DO NOTHING",
   );
+  const roleId = randomUUID();
   await db.$executeRawUnsafe(
-    "INSERT INTO roles (key, name, scope, tenant_id) SELECT 'finance', 'Financeiro', 'system', NULL WHERE NOT EXISTS (SELECT 1 FROM roles WHERE key = 'finance' AND tenant_id IS NULL)",
+    "INSERT INTO roles (id, tenant_id, key, name, scope) VALUES ($1::uuid, $2::uuid, 'finance', 'Financeiro', 'tenant') ON CONFLICT (id) DO NOTHING",
+    roleId, tenant,
   );
-  const rows = await db.$queryRawUnsafe<Array<{ id: string }>>(
-    "SELECT id FROM roles WHERE key = 'finance' AND tenant_id IS NULL ORDER BY created_at ASC LIMIT 1",
-  );
-  const roleId = rows[0]?.id;
-  assert.ok(roleId, "papel global finance provisionado");
   await db.$executeRawUnsafe(
     "INSERT INTO role_permissions (role_id, permission_id) SELECT $1::uuid, id FROM permissions WHERE key = 'fiscal_documents:read' ON CONFLICT (role_id, permission_id) DO NOTHING",
     roleId,
@@ -301,7 +298,7 @@ async function seed(db: ReturnType<typeof createPrismaClient>, tenant: string, u
     "INSERT INTO users (id, tenant_id, name, email, status) VALUES ($1::uuid, $2::uuid, 'Controle de pátio sintético', $3, 'active')",
     CONTROL_USER, tenant, `m0706-${CONTROL_USER}@example.invalid`,
   );
-  const financeRoleId = await provisionFiscalReaderRole(db);
+  const financeRoleId = await provisionFiscalReaderRole(db, tenant);
   await db.$executeRawUnsafe(
     "INSERT INTO user_role_assignments (tenant_id, user_id, role_id) VALUES ($1::uuid, $2::uuid, $3::uuid)",
     tenant, user, financeRoleId,
@@ -361,6 +358,8 @@ async function cleanup(db: ReturnType<typeof createPrismaClient>, tenant: string
     for (const table of ["audit_logs", "economic_group_managers", "auth_identity_links", "user_permission_grants", "fiscal_documents", "process_charges", "impound_processes", "user_access_scopes", "user_role_assignments", "economic_group_members", "fiscal_service_classifications", "fiscal_tax_rules", "tenant_fiscal_settings", "yards", "jurisdiction_profiles", "users"]) {
       await tx.$executeRawUnsafe(`DELETE FROM "${table}" WHERE tenant_id = $1::uuid`, tenant);
     }
+    await tx.$executeRawUnsafe("DELETE FROM role_permissions WHERE role_id IN (SELECT id FROM roles WHERE tenant_id = $1::uuid)", tenant);
+    await tx.$executeRawUnsafe("DELETE FROM roles WHERE tenant_id = $1::uuid", tenant);
   });
   await db.$executeRawUnsafe("DELETE FROM tenants WHERE id = $1::uuid", tenant);
   if (identity) await db.$executeRawUnsafe("DELETE FROM auth_identities WHERE id = $1::uuid", identity);
