@@ -1,9 +1,14 @@
 {
   "schemaVersion": 1,
   "id": "B-LEG-M10-04a-t13",
-  "reason": "Oito consultas de reconciliação pós-escrita, todas no tx de withTenantRls e filtradas pela organização.",
+  "reason": "Nove consultas novas de reconciliação histórica, todas no tx de withTenantRls e filtradas pela organização.",
   "decisionRef": "src/database/rls.ts",
   "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/importers/m02-media.import.ts\t-.readInitialHistoricalKinds\ttx.historicalAttachment\thistoricalAttachment.findMany\thistorical_attachments\tPARAMETRO(tx)\t×1",
+      "reason": "B-LEG-M10-04a: readInitialHistoricalKinds usa o tx de withTenantRls e filtra tenant_id, registro, tabela e coluna antes da escrita; preserva o kind da assinatura histórica pendente quando a origem está ausente. T-12 da 15b e T04A-10 exercitam o recibo."
+    },
     {
       "kind": "add",
       "key": "L1\tsrc/modules/legacy-import/importers/m02-media.import.ts\t-.readMediaParity\ttx.attachment\tattachment.findFirst\tattachments\tPARAMETRO(tx)\t×1",

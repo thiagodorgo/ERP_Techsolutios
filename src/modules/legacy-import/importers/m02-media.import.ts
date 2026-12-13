@@ -105,17 +105,8 @@ async function applySlice(
 ): Promise<LegacyM02MediaCounters> {
   // Lê o manifesto existente das origens da fatia ANTES de escrever (repetição converge).
   const existingByRef = new Map<string, { readonly id: string; readonly checksumSha256: string | null; readonly status: string; readonly kind: string }>();
-  const existingKindByHistoricalOrigin = new Map<string, string>();
+  const existingKindByHistoricalOrigin = await readInitialHistoricalKinds(tx, tenantId, slice);
   if (slice.length > 0) {
-    const historicalOrigins = slice.flatMap((piece) => piece.kind === "signature" && piece.custody.kind === "closed"
-      ? [{ historical_record_id: piece.custody.historicalRecordId, source_table: piece.sourceTable, source_column: piece.sourceColumn }]
-      : []);
-    if (historicalOrigins.length > 0) {
-      const historicalRows = await tx.historicalAttachment.findMany({ where: { tenant_id: tenantId, OR: historicalOrigins } });
-      for (const row of historicalRows) {
-        existingKindByHistoricalOrigin.set(JSON.stringify([row.historical_record_id, row.source_table, row.source_column]), row.kind);
-      }
-    }
     const found = await tx.historicalAttachment.findMany({
       where: { tenant_id: tenantId, manifest_ref: { in: slice.map((piece) => piece.sourceRef) } },
     });
@@ -263,6 +254,23 @@ async function applySlice(
   const mediaReport = await readMediaParity(tx, tenantId, input.sourceSystem, slice, existingByRef, existingKindByHistoricalOrigin, declaredByRef);
   assertM02SliceReconciled(mediaReport);
   return { total: slice.length, stored, absent, held };
+}
+
+async function readInitialHistoricalKinds(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  slice: readonly PlannedLegacyM02MediaPiece[],
+): Promise<ReadonlyMap<string, string>> {
+  const origins = slice.flatMap((piece) => piece.kind === "signature" && piece.custody.kind === "closed"
+    ? [{ historical_record_id: piece.custody.historicalRecordId, source_table: piece.sourceTable, source_column: piece.sourceColumn }]
+    : []);
+  const kinds = new Map<string, string>();
+  if (origins.length === 0) return kinds;
+  const rows = await tx.historicalAttachment.findMany({ where: { tenant_id: tenantId, OR: origins } });
+  for (const row of rows) {
+    kinds.set(JSON.stringify([row.historical_record_id, row.source_table, row.source_column]), row.kind);
+  }
+  return kinds;
 }
 
 async function readMediaParity(
