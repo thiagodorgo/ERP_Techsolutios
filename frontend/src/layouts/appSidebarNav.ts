@@ -153,7 +153,8 @@ const LIBERACOES: NavItem = { label: "Liberações", path: "/patios/liberacoes",
 // B-LEG-M01-08 — Notificações ao proprietário (prazos a notificar + trilha de emissões/dispensas; governado por
 // impound:read, ESPELHA Liberações; registrar emissão/dispensa exige impound:notify, o backend é a autoridade).
 const NOTIFICACOES_PATIO: NavItem = { label: "Notificações ao proprietário", path: "/patios/notificacoes", icon: BellRing };
-// Ω5P PR-15a — Leilões (funil do leilão administrativo; governado por impound:read; ESPELHA Liberações).
+// Ω5P PR-15a + B-LEG-M06-01 01c — Leilões; o menu governado só devolve este path com
+// screen:patios.auctions + impound:read, e o esconde-fino o retira da Sidebar sem qualquer uma delas.
 const LEILOES: NavItem = { label: "Leilões", path: "/patios/leiloes", icon: Gavel };
 const PERFIS_NORMATIVOS: NavItem = { label: "Perfis Normativos", path: "/patios/perfis", icon: Scale };
 const TABELA_VALORES_PATIO: NavItem = { label: "Tabela de Valores", path: "/patios/tarifas", icon: Coins };
@@ -408,17 +409,24 @@ export function buildSidebarNav(
 /**
  * Ω-ACESSO — paths a esconder do sidebar: os itens "planned" do menu backend MAIS o gating dinâmico por
  * provisionamento — um path GOVERNADO pelo backend que NÃO veio no menu do tenant (módulo/feature não
- * provisionado ou papel sem permissão) é escondido. No fallback (backend indisponível) `governedPaths` é
- * vazio, então nada extra é escondido (o sidebar volta ao comportamento por papel).
+ * provisionado ou papel sem permissão) é escondido. No fallback (backend indisponível), as permissões da
+ * sessão ainda fecham entradas com predicado cumulativo, para que uma falha de catálogo nunca amplie acesso.
  */
 export function computeHiddenNavPaths(
   menuItems: readonly { readonly path: string; readonly status?: string }[],
   governedPaths: readonly string[],
+  permissions?: readonly string[],
 ): Set<string> {
   const hidden = new Set<string>(menuItems.filter((item) => item.status === "planned").map((item) => item.path));
   const visible = new Set(menuItems.map((item) => item.path));
   for (const path of governedPaths) {
     if (!visible.has(path)) hidden.add(path);
+  }
+  if (
+    permissions &&
+    !(permissions.includes("screen:patios.auctions") && permissions.includes("impound:read"))
+  ) {
+    hidden.add(LEILOES.path);
   }
   return hidden;
 }

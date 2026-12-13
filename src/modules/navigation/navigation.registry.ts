@@ -700,9 +700,9 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
       "POST /api/v1/impound-processes/:processId/charges/settle",
     ],
   },
-  // Ω5P PR-15a — Leilões (funil do leilão administrativo): path GOVERNADO por impound:read (esconde-fino, ESPELHA
-  // patios.processes/patios.releases). SEM requiredModules até o B-SAN3-18 (hoje com o módulo da área) (permissão pura). Quem não tem impound:read (finance/
-  // inventory/support) NÃO vê o item e segue barrado no 403 do backend. As AÇÕES do leilão exigem impound:transition;
+  // Ω5P PR-15a + B-LEG-M06-01 01c — Leilões: o item repete o predicado de leitura dos endpoints da tela,
+  // screen:patios.auctions + impound:read. Quem não tem qualquer uma delas NÃO vê o item; o 403 fica apenas como
+  // rede de segurança. As AÇÕES do leilão exigem permissões próprias e não ampliam a visibilidade da tela;
   // a avaliação sigilosa exige auction:appraise (art. 28) — a UI molda por can(...), o backend é a autoridade. O funil
   // reusa GET /impound-processes (sem N+1); o dossiê /patios/processos/:id hospeda o painel de leilão.
   {
@@ -714,14 +714,8 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     group: "tenant",
     order: 268,
     status: "implemented",
-    requiredPermissions: [
-      "impound:read",
-      "impound:transition",
-      "auction:manage",
-      "auction:record_result",
-      "auction:appraise",
-      "auction:reclaim",
-    ],
+    requiredPermissions: ["impound:read"],
+    requiredScreenPermissions: ["screen:patios.auctions"],
     requiredModules: ["patios"],
     tenantOnly: true,
     relatedEndpoints: [

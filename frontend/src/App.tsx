@@ -510,8 +510,10 @@ export function App() {
             <Route
               path="/patios/leiloes"
               element={
-                <PermissionGuard permissions={["impound:read"]}>
-                  <LeiloesPage />
+                <PermissionGuard permissions={["screen:patios.auctions"]}>
+                  <PermissionGuard permissions={["impound:read"]}>
+                    <LeiloesPage />
+                  </PermissionGuard>
                 </PermissionGuard>
               }
             />

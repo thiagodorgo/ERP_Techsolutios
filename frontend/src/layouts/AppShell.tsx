@@ -50,9 +50,9 @@ export function AppShell() {
   const groupPanelOrganizations = useGroupPanelMenuScope(groupPanelContext);
   const nav = useMemo(() => {
     // Ω-ACESSO — esconde "planned" + gating dinâmico por provisionamento (governedPaths não visíveis).
-    const hidden = computeHiddenNavPaths(menu.items, menu.governedPaths);
+    const hidden = computeHiddenNavPaths(menu.items, menu.governedPaths, permissions);
     return buildSidebarNav(session?.user?.roles ?? [], hidden, groupPanelOrganizations);
-  }, [session?.user?.roles, menu.items, menu.governedPaths, groupPanelOrganizations]);
+  }, [session?.user?.roles, menu.items, menu.governedPaths, permissions, groupPanelOrganizations]);
 
   const notificationContext = useMemo(() => {
     if (!activeContext || !permissions.includes("notifications:read")) return null;
