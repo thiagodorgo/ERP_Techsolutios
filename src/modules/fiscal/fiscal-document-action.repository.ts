@@ -77,6 +77,12 @@ export class InMemoryFiscalDocumentActionRepository implements FiscalDocumentAct
     }
     const prior = await this.documents.findById(input.tenantId, input.documentId);
     if (!prior) throw actionConflict("action_not_found");
+    if (input.action === "cancel" && prior.status !== "CONFIRMED") {
+      throw new FiscalDocumentError(422, "FISCAL_DOCUMENT_INVALID_STATE", "cancel_invalid_state", "Only confirmed fiscal documents may be cancelled.");
+    }
+    if (input.action === "archive" && (prior.status !== "REJECTED" || prior.archivedAt)) {
+      throw new FiscalDocumentError(422, "FISCAL_DOCUMENT_INVALID_STATE", "archive_invalid_state", "Only unarchived rejected fiscal documents may be archived.");
+    }
     const id = randomUUID();
     const generation = (prior.cancelGeneration ?? 0) + 1;
     const stableKey = input.action === "cancel" ? stableNfseCancelKey(input.documentId) : null;
@@ -100,7 +106,7 @@ export class InMemoryFiscalDocumentActionRepository implements FiscalDocumentAct
       (current) => current.status === "REJECTED" && !current.archivedAt,
       (current) => ({ ...current, archivedAt: input.now, updatedAt: input.now }),
       { action: "archive", actorId: input.actorId, fromStatus: "REJECTED", toStatus: "REJECTED", occurredAt: input.now });
-    if (!archived) throw actionConflict("archive_invalid_state");
+    if (!archived) throw new FiscalDocumentError(422, "FISCAL_DOCUMENT_INVALID_STATE", "archive_invalid_state", "Only unarchived rejected fiscal documents may be archived.");
     const action: FiscalDocumentAction = { id, tenantId: input.tenantId, actorId: input.actorId,
       documentId: input.documentId, clientActionId: input.clientActionId, action: input.action,
       payloadDigest: digest, state: "COMPLETED", reason: null, stableKey: null, generation: 0,

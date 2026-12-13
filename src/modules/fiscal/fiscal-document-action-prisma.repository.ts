@@ -74,6 +74,12 @@ export class PrismaFiscalDocumentActionRepository implements FiscalDocumentActio
         }
         const document = await tx.fiscalDocument.findFirst({ where: { tenant_id: input.tenantId, id: input.documentId } });
         if (!document) throw conflict("action_not_found");
+        if (input.action === "cancel" && document.status !== "CONFIRMED") {
+          throw new FiscalDocumentError(422, "FISCAL_DOCUMENT_INVALID_STATE", "cancel_invalid_state", "Only confirmed fiscal documents may be cancelled.");
+        }
+        if (input.action === "archive" && (document.status !== "REJECTED" || document.archived_at)) {
+          throw new FiscalDocumentError(422, "FISCAL_DOCUMENT_INVALID_STATE", "archive_invalid_state", "Only unarchived rejected fiscal documents may be archived.");
+        }
         const generation = input.action === "cancel" ? document.cancel_generation + 1 : 0;
         const action = await tx.fiscalDocumentAction.create({ data: {
           tenant_id: input.tenantId, document_id: input.documentId, actor_id: input.actorId,
@@ -108,7 +114,7 @@ export class PrismaFiscalDocumentActionRepository implements FiscalDocumentActio
           const updated = await tx.fiscalDocument.updateMany({ where: {
             tenant_id: input.tenantId, id: input.documentId, status: "REJECTED", archived_at: null,
           }, data: { archived_at: input.now, updated_at: input.now, updated_by: input.actorId } });
-          if (updated.count !== 1) throw conflict("archive_invalid_state");
+          if (updated.count !== 1) throw new FiscalDocumentError(422, "FISCAL_DOCUMENT_INVALID_STATE", "archive_invalid_state", "Only unarchived rejected fiscal documents may be archived.");
           await tx.fiscalDocumentEvent.create({ data: {
             tenant_id: input.tenantId, document_id: input.documentId, action: "archive",
             from_status: "REJECTED", to_status: "REJECTED", actor_id: input.actorId, occurred_at: input.now,

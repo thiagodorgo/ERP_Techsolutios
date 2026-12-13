@@ -57,7 +57,7 @@ if (!connectionString) {
           VALUES (${tenant.id}::uuid, 'TENANT', '12345678000190', '3550308',
             'secret://fiscal/test', 'ACTIVE', ${user!.id}::uuid, now(), ${user!.id}::uuid) RETURNING id`;
         const documentIds: string[] = [];
-        for (let index = 0; index < 5; index++) {
+        for (let index = 0; index < 6; index++) {
           const targetProcessId = index === 0 ? process!.id : (await tx.$queryRaw<Array<{ id: string }>>`
             INSERT INTO impound_processes (tenant_id, profile_id, origin_authority, vehicle_unidentified,
               unidentified_reason, status, entered_at, yard_id, removal_document_number, custody_seq_head)
@@ -68,13 +68,14 @@ if (!connectionString) {
               unit_amount, total_amount, currency, settled_at)
             VALUES (${tenant.id}::uuid, ${targetProcessId}::uuid, 'REMOVAL', 'Encargo', 1, 150, 150, 'BRL', now()) RETURNING id`;
           const documentId = randomUUID();
+          const fiscalStatus = index === 5 ? "REJECTED" : "CONFIRMED";
           await tx.$executeRaw`
             INSERT INTO fiscal_documents (id, tenant_id, process_id, charge_id, yard_id, document_type,
               status, number, confirmed_at, total_amount, currency, recipient_role, recipient_snapshot,
               classification_id, tax_rule_id, issuer_setting_id, service_snapshot, actor_id, client_action_id,
               payload_digest, dispatch_state, external_id, created_by, updated_by)
             VALUES (${documentId}::uuid, ${tenant.id}::uuid, ${targetProcessId}::uuid, ${charge!.id}::uuid,
-              ${yard!.id}::uuid, 'NFSE', 'CONFIRMED', ${`NF-${index}`}, now(), 150, 'BRL', 'OWNER', '{}'::jsonb,
+              ${yard!.id}::uuid, 'NFSE', ${fiscalStatus}, ${`NF-${index}`}, now(), 150, 'BRL', 'OWNER', '{}'::jsonb,
               ${classification!.id}::uuid, ${tax!.id}::uuid, ${setting!.id}::uuid, '{}'::jsonb,
               ${user!.id}::uuid, ${`cancel-${suffix}-${index}`}, repeat('a',64), 'DONE', ${`ext-${index}`},
               ${user!.id}::uuid, ${user!.id}::uuid)`;
@@ -308,6 +309,78 @@ if (!connectionString) {
         const stored = await repository.findById(tenant.id, ids.documentIds[4]!);
         assert.equal(stored?.status, "CANCELLING");
         assert.equal(stored.cancelReason, "Motivo estável");
+      });
+
+      await t.test("T-05 archive -db: documento e evento na mesma transação, replay sem duplicar", async () => {
+        const service = new FiscalDocumentService(repository, {} as never, {} as never,
+          { assertAccess: async () => {} }, new ClosedNfseIssuer(), actions);
+        const key = randomUUID();
+        const first = await service.archiveRejected(actor, ids.documentIds[5]!, { client_action_id: key });
+        assert.equal(first.document.status, "REJECTED");
+        assert.ok(first.document.archivedAt);
+        assert.equal(first.replayed, false);
+        const second = await service.archiveRejected(actor, ids.documentIds[5]!, { client_action_id: key });
+        assert.equal(second.replayed, true);
+        assert.equal(second.document.archivedAt?.getTime(), first.document.archivedAt.getTime());
+        const rows = await withTenantRls(role!.client, tenant.id, async (tx) => ({
+          document: await tx.fiscalDocument.findFirst({ where: { tenant_id: tenant.id, id: ids.documentIds[5]! } }),
+          actions: await tx.fiscalDocumentAction.findMany({ where: { tenant_id: tenant.id, document_id: ids.documentIds[5]! } }),
+          events: await tx.fiscalDocumentEvent.findMany({ where: { tenant_id: tenant.id, document_id: ids.documentIds[5]! } }),
+        }));
+        assert.equal(rows.document?.archived_at?.getTime(), first.document.archivedAt.getTime());
+        assert.equal(rows.actions.length, 1);
+        assert.equal(rows.actions[0]?.state, "COMPLETED");
+        assert.equal(rows.events.length, 1);
+        assert.equal(rows.events[0]?.action, "archive");
+        assert.equal(rows.events[0]?.from_status, "REJECTED");
+        assert.equal(rows.events[0]?.to_status, "REJECTED");
+        assert.equal(rows.events[0]?.actor_id, actor.userId);
+        assert.equal(rows.events[0]?.reason_code, null);
+        assert.equal(rows.events[0]?.provider_reference, null);
+        await assert.rejects(service.archiveRejected(actor, ids.documentIds[5]!, { client_action_id: randomUUID() }),
+          (error: unknown) => typeof error === "object" && error !== null && "statusCode" in error &&
+            error.statusCode === 422 && "reason" in error && error.reason === "archive_invalid_state");
+      });
+
+      await t.test("T-26 eventos fiscais são imutáveis no banco", async () => {
+        const catalog = await role!.client.$queryRaw<Array<{ triggerdef: string; functiondef: string }>>`
+          SELECT pg_get_triggerdef(t.oid) AS triggerdef, pg_get_functiondef(p.oid) AS functiondef
+            FROM pg_trigger t JOIN pg_proc p ON p.oid = t.tgfoid
+           WHERE t.tgname = 'fiscal_document_events_block_mutation'
+             AND t.tgrelid = 'fiscal_document_events'::regclass`;
+        const normalize = (value: string) => value.replace(/\s+/g, " ").trim();
+        assert.equal(catalog.length, 1);
+        assert.equal(normalize(catalog[0]!.triggerdef),
+          "CREATE TRIGGER fiscal_document_events_block_mutation BEFORE DELETE OR UPDATE ON public.fiscal_document_events FOR EACH ROW EXECUTE FUNCTION fiscal_document_events_block_mutation()");
+        assert.equal(normalize(catalog[0]!.functiondef),
+          "CREATE OR REPLACE FUNCTION public.fiscal_document_events_block_mutation() RETURNS trigger LANGUAGE plpgsql AS $function$ BEGIN RAISE EXCEPTION 'Fiscal document events are immutable' USING ERRCODE = '23001'; END; $function$");
+        const before = await withTenantRls(role!.client, tenant.id, (tx) => tx.fiscalDocumentEvent.findFirst({
+          where: { tenant_id: tenant.id, document_id: ids.documentIds[5]! },
+        }));
+        assert.ok(before);
+        const immutableError = (error: unknown) => {
+          if (typeof error !== "object" || error === null) return false;
+          const detail = error as { code?: unknown; message?: unknown };
+          return detail.code === "P2010" && typeof detail.message === "string" &&
+            detail.message.includes("Code: `23001`. Message: `Fiscal document events are immutable`");
+        };
+        await assert.rejects(withTenantRls(role!.client, tenant.id, (tx) => tx.$executeRaw`
+          UPDATE fiscal_document_events SET action = 'changed'
+           WHERE tenant_id = ${tenant.id}::uuid AND id = ${before.id}::uuid`), immutableError);
+        await assert.rejects(withTenantRls(role!.client, tenant.id, (tx) => tx.$executeRaw`
+          DELETE FROM fiscal_document_events
+           WHERE tenant_id = ${tenant.id}::uuid AND id = ${before.id}::uuid`), immutableError);
+        const after = await withTenantRls(role!.client, tenant.id, (tx) => tx.fiscalDocumentEvent.findFirst({
+          where: { tenant_id: tenant.id, id: before.id },
+        }));
+        assert.deepEqual(after, before);
+        await withTenantRls(role!.client, tenant.id, (tx) => tx.fiscalDocumentEvent.create({ data: {
+          tenant_id: tenant.id, document_id: ids.documentIds[5]!, action: "probe",
+          from_status: "REJECTED", to_status: "REJECTED", actor_id: ids.userId,
+        } }));
+        assert.equal(await withTenantRls(role!.client, tenant.id, (tx) => tx.fiscalDocumentEvent.count({
+          where: { tenant_id: tenant.id, document_id: ids.documentIds[5]! },
+        })), 2);
       });
     } finally {
       await role?.drop();
