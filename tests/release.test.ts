@@ -247,13 +247,15 @@ async function rerunSettleExpectsNoPending(
   );
 }
 // ── (i) libera só com TUDO cumprido → RELEASED + RELEASE na cadeia + vaga liberada ────────────────────────────
-test("(i) happy path: start→settle→approve→consume ⇒ RELEASED + RELEASE na cadeia + vaga liberada", async () => {
+test("T-M02-14-04: liberação preserva os portões próprios sem exigir vistoria de recepção", async () => {
   const tenantId = await reset();
   const ctx = await makeActiveProcess(tenantId, {
     t0: new Date(Date.now() - 3_600_000),
     requirements: [{ code: "MANUAL_RELEASE_CHECK", label: "Conferência manual", required: true }],
     withSpot: true,
   });
+  const intake = await getMemoryImpoundRepositoryForTests().getIntakeState(tenantId, ctx.processId);
+  assert.equal(intake?.inspection, undefined, "o processo ativo foi montado sem vistoria de recepção");
   await seedMemoryTariff(tenantId, ctx.dailyServiceCatalogId, 40);
   await addRemoval(tenantId, ctx.processId, "150.00");
   const release = createMemoryReleaseService();
@@ -288,6 +290,7 @@ test("(i) happy path: start→settle→approve→consume ⇒ RELEASED + RELEASE 
   // vaga liberada:
   const spots = await getMemoryYardRepositoryForTests().listSpotsByYard({ tenantId, yardId: process!.yardId! });
   assert.equal(spots.find((spot) => spot.id === ctx.spotId)?.status, "FREE", "vaga liberada na consumação");
+  assert.equal((await getMemoryImpoundRepositoryForTests().getIntakeState(tenantId, ctx.processId))?.inspection, undefined);
 });
 
 // ── (ii) bloqueia por cada precondição faltante (5×409 distinto) + already + freeze retroactive ───────────────
