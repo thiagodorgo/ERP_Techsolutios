@@ -224,7 +224,27 @@ if (!connectionString) {
       MIGRATION_NAME,
     )) as Array<{ n: number }>;
     assert.equal(applied[0]?.n, 1, "a migração foi aplicada pelo deploy");
-    assert.deepEqual(await catalog(), FULL, "o deploy deixa o catálogo completo");
+    // B-LEG-M08-06b (decisoes-dono.md:1197): o deploy inteiro inclui a migração seguinte
+    // (20261212190000_make_exit_document_party_optional), que acrescenta o 4º CHECK — "sem pessoa, sem papel e
+    // sem dado pessoal". FULL, STEP_DELTAS e os itens (b)/(c) seguem com os 3 CHECKs deste arquivo.
+    assert.deepEqual(await catalog(), { ...FULL, checks: 4 }, "o deploy deixa o catálogo completo (3 CHECKs + o do 06b)");
+    const fourth = (await db.$queryRawUnsafe(
+      `SELECT con.conname, pg_get_constraintdef(con.oid) AS def FROM pg_constraint con
+         JOIN pg_class c ON c.oid = con.conrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = 'public' AND c.relname = $1 AND con.contype = 'c'
+          AND con.conname NOT IN ('process_document_prints_type_chk', 'process_document_prints_role_chk', 'process_document_prints_role_pair_chk')`,
+      TABLE,
+    )) as Array<{ conname: string; def: string }>;
+    assert.deepEqual(
+      fourth.map((row) => ({ conname: row.conname, def: row.def.replace(/\s+/g, " ").trim() })),
+      [
+        {
+          conname: "process_document_prints_party_required_chk",
+          def: "CHECK (((party_id IS NOT NULL) OR ((party_role IS NULL) AND (party_role_id IS NULL) AND (with_personal_data = false))))",
+        },
+      ],
+      "o 4º CHECK pelo nome e pelo texto inteiro normalizado",
+    );
   });
 
   test("T-D8 (b): cada etapa do corpo, aplicada em ordem, deixa EXATAMENTE o catálogo daquela etapa", async () => {

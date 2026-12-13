@@ -98,6 +98,10 @@ if (!connectionString) {
     driverRoleB: "",
     userA: "",
     printA: "",
+    yardA1: "",
+    yardA2: "",
+    yardB: "",
+    processA2: "",
   };
 
   async function query<T>(sql: string, params: unknown[] = []): Promise<T[]> {
@@ -164,16 +168,28 @@ if (!connectionString) {
     return rows[0]!.n;
   }
 
-  async function makeProcess(tenantId: string, profileId: string, status: string): Promise<string> {
+  async function makeProcess(tenantId: string, profileId: string, status: string, yardId: string | null = null): Promise<string> {
     const rows = await query<{ id: string }>(
       `INSERT INTO impound_processes
-         (tenant_id, profile_id, origin_authority, vehicle_plate, status, entered_at,
+         (tenant_id, profile_id, yard_id, origin_authority, vehicle_plate, status, entered_at,
           regime_scope, regime_owner_notif_days, regime_notice_edict_day, regime_auction_eligible_day,
           regime_auction_edict_business_days, regime_daily_model, regime_daily_cap, regime_release_requirements)
-       VALUES ($1::uuid, $2::uuid, 'Autoridade Sintética', 'SYN0A01', $3, now(),
+       VALUES ($1::uuid, $2::uuid, $4::uuid, 'Autoridade Sintética', 'SYN0A01', $3, now(),
                'PUBLIC_AGREEMENT', 10, 30, 60, 15, 'ROLLING_24H', 'SIX_MONTHS', '[]'::jsonb)
        RETURNING id`,
-      [tenantId, profileId, status],
+      [tenantId, profileId, status, yardId],
+    );
+    return rows[0]!.id;
+  }
+
+  // B-LEG-M08-06b: o impresso lê o pátio do processo (ERRATA-R2 2) e o portão de escopo usa o pátio.
+  async function makeYard(tenantId: string, name: string): Promise<string> {
+    const rows = await query<{ id: string }>(
+      `INSERT INTO yards (tenant_id, name, address, street, address_number, address_neighborhood, address_city, address_state, phone, email)
+       VALUES ($1::uuid, $2, 'Endereço Sintético', 'Rua do Pátio Sintético', '100', 'Bairro Sintético', 'Cidade Sintética', 'SP',
+               '1130000000', 'patio.sintetico@example.invalid')
+       RETURNING id`,
+      [tenantId, name],
     );
     return rows[0]!.id;
   }
@@ -206,9 +222,13 @@ if (!connectionString) {
     const profileB = await prisma.jurisdictionProfile.create({ data: { tenant_id: tenantB.id, name: `Perfil B ${suffix}`, scope: "PUBLIC_AGREEMENT" } });
     fx.profileA = profileA.id;
     fx.profileB = profileB.id;
-    fx.processActive = await makeProcess(tenantA.id, profileA.id, "ACTIVE_CUSTODY");
-    fx.processClosed = await makeProcess(tenantA.id, profileA.id, "CLOSED");
-    fx.processB = await makeProcess(tenantB.id, profileB.id, "ACTIVE_CUSTODY");
+    fx.yardA1 = await makeYard(tenantA.id, "Pátio Sintético A1");
+    fx.yardA2 = await makeYard(tenantA.id, "Pátio Sintético A2");
+    fx.yardB = await makeYard(tenantB.id, "Pátio Sintético B");
+    fx.processActive = await makeProcess(tenantA.id, profileA.id, "ACTIVE_CUSTODY", fx.yardA1);
+    fx.processClosed = await makeProcess(tenantA.id, profileA.id, "CLOSED", fx.yardA1);
+    fx.processB = await makeProcess(tenantB.id, profileB.id, "ACTIVE_CUSTODY", fx.yardB);
+    fx.processA2 = await makeProcess(tenantA.id, profileA.id, "ACTIVE_CUSTODY", fx.yardA2);
     fx.transporterA = await makeParty(tenantA.id, "Transportador Sintético A", "52998224725");
     fx.driverA = await makeParty(tenantA.id, "Condutor Sintético A", "11144477735");
     fx.partyB = await makeParty(tenantB.id, "Pessoa Sintética B", "30639151060");
@@ -243,6 +263,8 @@ if (!connectionString) {
         await prisma.$executeRawUnsafe("DELETE FROM user_permission_grants WHERE tenant_id = $1::uuid", tenantId);
         await prisma.processPartyRole.deleteMany({ where: { tenant_id: tenantId } });
         await prisma.impoundProcess.deleteMany({ where: { tenant_id: tenantId } });
+        await prisma.$executeRawUnsafe("DELETE FROM user_access_scopes WHERE tenant_id = $1::uuid", tenantId);
+        await prisma.$executeRawUnsafe("DELETE FROM yards WHERE tenant_id = $1::uuid", tenantId);
         await prisma.jurisdictionProfile.deleteMany({ where: { tenant_id: tenantId } });
         await prisma.partyKind.deleteMany({ where: { tenant_id: tenantId } });
         await prisma.partyContact.deleteMany({ where: { tenant_id: tenantId } });
@@ -549,7 +571,12 @@ if (!connectionString) {
   });
 
   // ── T-D10 · atomicidade pela ROTA (não pelo repositório) ───────────────────────────────────────────
-  test("T-D10 — pela rota real em prisma: resposta de erro não muda nada no banco; resposta 201 grava uma linha", async () => {
+  // Usuário, papel e app pela rota real em prisma; o escopo de acesso (pátio/autoridade/organização) é
+  // gravado em user_access_scopes antes da chamada — o portão do serviço lê o banco, falha fechada.
+  async function withRouteApp(
+    scopes: Array<{ scopeType: "ORGANIZATION" } | { scopeType: "YARD"; yardId: string }>,
+    work: (baseUrl: string, authHeaders: Record<string, string>) => Promise<void>,
+  ): Promise<void> {
     const [{ createApp }, { PrismaCoreSaasService }, { PrismaCoreSaasStore }, repositories, { signAccessToken }] = await Promise.all([
       import("../src/app.js"),
       import("../src/modules/core-saas/services/prisma-core-saas.service.js"),
@@ -571,6 +598,15 @@ if (!connectionString) {
       await prisma.rolePermission.create({ data: { role_id: role.id, permission_id: permission.id } });
     }
     await prisma.userRoleAssignment.create({ data: { tenant_id: fx.tenantA, user_id: user.id, role_id: role.id } });
+    for (const scope of scopes) {
+      await prisma.$executeRawUnsafe(
+        "INSERT INTO user_access_scopes (tenant_id,user_id,scope_type,yard_id,created_by,updated_by) VALUES ($1::uuid,$2::uuid,$3,$4::uuid,$2::uuid,$2::uuid)",
+        fx.tenantA,
+        user.id,
+        scope.scopeType,
+        scope.scopeType === "YARD" ? scope.yardId : null,
+      );
+    }
 
     const service = new PrismaCoreSaasService(
       new PrismaCoreSaasStore(
@@ -590,6 +626,19 @@ if (!connectionString) {
     const authHeaders = { authorization: `Bearer ${token}`, "content-type": "application/json" };
 
     try {
+      await work(baseUrl, authHeaders);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      await prisma.$executeRawUnsafe("DELETE FROM user_access_scopes WHERE tenant_id = $1::uuid AND user_id = $2::uuid", fx.tenantA, user.id);
+      await prisma.userRoleAssignment.deleteMany({ where: { tenant_id: fx.tenantA, user_id: user.id } });
+      await prisma.rolePermission.deleteMany({ where: { role_id: role.id } });
+      await prisma.role.deleteMany({ where: { id: role.id } });
+      await prisma.user.deleteMany({ where: { id: user.id } });
+    }
+  }
+
+  test("T-D10 — pela rota real em prisma: resposta de erro não muda nada no banco; resposta 201 grava uma linha", async () => {
+    await withRouteApp([{ scopeType: "ORGANIZATION" }], async (baseUrl, authHeaders) => {
       const printsClosedBefore = await countPrints(fx.tenantA, fx.processClosed);
       const printsActiveBefore = await countPrints(fx.tenantA, fx.processActive);
       const logsBefore = await countAccessLogs(fx.tenantA);
@@ -599,56 +648,106 @@ if (!connectionString) {
       assert.equal(denied.status, 409, JSON.stringify(denied.body));
       assert.equal(denied.body.error.code, "DOCUMENT_STATUS_NOT_ALLOWED");
 
-      // (b) transportador não autorizado (a pessoa existe, mas não tem o kind) → 422 e nada gravado.
-      const unauthorized = await call(
+      assert.equal(await countPrints(fx.tenantA, fx.processClosed), printsClosedBefore, "409 não gravou impressão");
+      assert.equal(await countAccessLogs(fx.tenantA), logsBefore, "resposta de erro não gravou trilha de acesso");
+
+      // (b) B-LEG-M08-06b (decisoes-dono.md:1197): o party_id antigo é IGNORADO — a autorização sai sem
+      // pessoa, 201, uma linha com partyId null e nenhuma trilha (era 422 TRANSPORTER_NOT_AUTHORIZED).
+      const transport = await call(
         baseUrl,
         `/api/v1/impound-processes/${fx.processActive}/exit-documents/transport-authorization/prints`,
         authHeaders,
         { method: "POST", body: { party_id: fx.driverA } },
       );
-      assert.equal(unauthorized.status, 422, JSON.stringify(unauthorized.body));
-      assert.equal(unauthorized.body.error.code, "TRANSPORTER_NOT_AUTHORIZED");
+      assert.equal(transport.status, 201, JSON.stringify(transport.body));
+      assert.equal(transport.body.data.partyId, null);
+      assert.equal(transport.body.data.withPersonalData, false);
+      assert.equal(await countPrints(fx.tenantA, fx.processActive), printsActiveBefore + 1, "o 201 sem pessoa gravou uma linha");
 
-      // (c) papel ausente → 422 e nada gravado.
-      const missingRole = await call(
+      // (c) sem papel de oficina: o termo sai sem pessoa, 201 (era 422 PROCESS_PARTY_ROLE_MISSING).
+      const repair = await call(
         baseUrl,
         `/api/v1/impound-processes/${fx.processActive}/exit-documents/repair-shop-term/prints`,
         authHeaders,
         { method: "POST", body: {} },
       );
-      assert.equal(missingRole.status, 422, JSON.stringify(missingRole.body));
-      assert.equal(missingRole.body.error.code, "PROCESS_PARTY_ROLE_MISSING");
+      assert.equal(repair.status, 201, JSON.stringify(repair.body));
+      assert.equal(repair.body.data.partyId, null);
+      assert.equal(repair.body.data.partyRole, null);
+      assert.equal(await countPrints(fx.tenantA, fx.processActive), printsActiveBefore + 2);
+      assert.equal(await countAccessLogs(fx.tenantA), logsBefore, "sem pessoa não há trilha de acesso");
 
-      assert.equal(await countPrints(fx.tenantA, fx.processClosed), printsClosedBefore, "409 não gravou impressão");
-      assert.equal(await countPrints(fx.tenantA, fx.processActive), printsActiveBefore, "422 não gravou impressão");
-      assert.equal(await countAccessLogs(fx.tenantA), logsBefore, "resposta de erro não gravou trilha de acesso");
-
-      // Controle positivo: com as guardas satisfeitas a MESMA rota grava uma linha e uma trilha.
+      // A MESMA rota do termo do condutor grava uma linha SEM pessoa e sem trilha.
       const issued = await call(baseUrl, `/api/v1/impound-processes/${fx.processActive}/exit-documents/driver-term/prints`, authHeaders, { method: "POST", body: {} });
       assert.equal(issued.status, 201, JSON.stringify(issued.body));
       assert.equal(issued.body.data.tenantId, undefined, "a resposta não expõe tenantId (§4.1 / A10)");
-      assert.equal(issued.body.data.partyRole, "DRIVER");
-      assert.equal(await countPrints(fx.tenantA, fx.processActive), printsActiveBefore + 1);
-      assert.equal(await countAccessLogs(fx.tenantA), logsBefore + 1);
+      assert.equal(issued.body.data.partyRole, null);
+      assert.equal(issued.body.data.partyId, null);
+      assert.equal(issued.body.data.withPersonalData, false);
+      assert.equal(await countPrints(fx.tenantA, fx.processActive), printsActiveBefore + 3);
+      assert.equal(await countAccessLogs(fx.tenantA), logsBefore);
+      const stored = await one<{ party_id: string | null; party_role: string | null; party_role_id: string | null; with_personal_data: boolean }>(
+        `SELECT party_id, party_role, party_role_id, with_personal_data FROM process_document_prints WHERE tenant_id = $1::uuid AND id = $2::uuid`,
+        [fx.tenantA, issued.body.data.id],
+      );
+      assert.deepEqual(stored, { party_id: null, party_role: null, party_role_id: null, with_personal_data: false }, "a linha no banco não guarda pessoa");
 
       // A lista lê pela RLS do repositório Prisma e devolve só as linhas desta organização
       // (a mais recente primeiro: `printed_at desc, id desc`), sem nada da outra organização.
       const list = await call(baseUrl, `/api/v1/impound-processes/${fx.processActive}/exit-documents/prints`, authHeaders);
       assert.equal(list.status, 200, JSON.stringify(list.body));
-      assert.deepEqual(list.body.data.map((row: any) => row.id), [issued.body.data.id, fx.printA]);
-      // O documento emitido pela rota real traz o retrato gravado no banco.
+      assert.deepEqual(list.body.data.map((row: any) => row.id), [issued.body.data.id, repair.body.data.id, transport.body.data.id, fx.printA]);
+      // O documento emitido pela rota real não lê nem devolve pessoa (o papel do condutor existe no banco).
       const document = await call(baseUrl, `/api/v1/impound-processes/${fx.processActive}/exit-documents/driver-term`, authHeaders);
       assert.equal(document.status, 200, JSON.stringify(document.body));
-      assert.equal(document.body.data.personalData, true);
-      assert.equal(document.body.data.party.displayName, "Condutor Sintético A");
-      assert.equal(document.body.data.party.document, "11144477735");
-    } finally {
-      await new Promise<void>((resolve) => server.close(() => resolve()));
-      await prisma.userRoleAssignment.deleteMany({ where: { tenant_id: fx.tenantA, user_id: user.id } });
-      await prisma.rolePermission.deleteMany({ where: { role_id: role.id } });
-      await prisma.role.deleteMany({ where: { id: role.id } });
-      await prisma.user.deleteMany({ where: { id: user.id } });
-    }
+      assert.equal(document.body.data.personalData, false);
+      assert.equal(document.body.data.party, null);
+      const raw = JSON.stringify(document.body);
+      assert.ok(!raw.includes("Condutor Sintético A"), "o nome do condutor não entra na carga");
+      assert.ok(!raw.includes("11144477735"), "o documento do condutor não entra na carga");
+      assert.equal(document.body.data.print.yard.name, "Pátio Sintético A1", "o impresso traz o pátio do processo");
+      assert.equal(await countAccessLogs(fx.tenantA), logsBefore, "o GET sem pessoa não gravou trilha");
+    });
+  });
+
+  // ── T-E2-db · portão de pátio e de organização pela ROTA real (EMENDA-EIXOS-R2) ────────────────────
+  test("documentos de saída isolam pátio e organização na rota real", async () => {
+    await withRouteApp([{ scopeType: "YARD", yardId: fx.yardA1 }], async (baseUrl, authHeaders) => {
+      const routes = (processId: string) => [
+        { method: "GET", path: `/api/v1/impound-processes/${processId}/exit-documents/transport-authorization` },
+        { method: "GET", path: `/api/v1/impound-processes/${processId}/exit-documents/driver-term` },
+        { method: "GET", path: `/api/v1/impound-processes/${processId}/exit-documents/repair-shop-term` },
+        { method: "GET", path: `/api/v1/impound-processes/${processId}/exit-documents/prints` },
+        { method: "POST", path: `/api/v1/impound-processes/${processId}/exit-documents/transport-authorization/prints` },
+        { method: "POST", path: `/api/v1/impound-processes/${processId}/exit-documents/driver-term/prints` },
+        { method: "POST", path: `/api/v1/impound-processes/${processId}/exit-documents/repair-shop-term/prints` },
+      ];
+      const snapshot = async () => ({
+        a2: await countPrints(fx.tenantA, fx.processA2),
+        b: await countPrints(fx.tenantB, fx.processB),
+        logsA: await countAccessLogs(fx.tenantA),
+        logsB: await countAccessLogs(fx.tenantB),
+      });
+      const before = await snapshot();
+      const missing = randomUUID();
+      for (const [index, route] of routes(missing).entries()) {
+        const absent = await call(baseUrl, route.path, authHeaders, route.method === "POST" ? { method: "POST", body: {} } : {});
+        assert.equal(absent.status, 404, `${route.method} ${route.path}: ${JSON.stringify(absent.body)}`);
+        assert.equal(absent.body.error.code, "PARTY_PROCESS_NOT_FOUND");
+        for (const processId of [fx.processA2, fx.processB]) {
+          const target = routes(processId)[index]!;
+          const denied = await call(baseUrl, target.path, authHeaders, target.method === "POST" ? { method: "POST", body: {} } : {});
+          assert.equal(denied.status, 404, `${target.method} ${target.path}: ${JSON.stringify(denied.body)}`);
+          assert.deepEqual(denied.body.error, absent.body.error, "fora do escopo responde o MESMO 404 do processo inexistente");
+        }
+      }
+      assert.deepEqual(await snapshot(), before, "nenhum 404 gravou impressão nem trilha");
+
+      // Controle positivo: o pátio concedido abre o GET e o POST com o MESMO usuário.
+      const own = await call(baseUrl, `/api/v1/impound-processes/${fx.processActive}/exit-documents/driver-term`, authHeaders);
+      assert.equal(own.status, 200, JSON.stringify(own.body));
+      assert.equal(own.body.data.party, null);
+    });
   });
 
   // ── T-D12 · NG-2 da junta do PR #828 — cursor composto (printed_at, id) ────────────────────────────
