@@ -46,6 +46,17 @@ export type CashFlowPoint = {
   readonly outflow: number;
 };
 
+// B-LEG-M13-08 (08a) — liquidado NA competência CORRENTE agrupado por MEIO DE PAGAMENTO e direção (D-MIG-M13-RECOMENDACAO
+// decisão 2). Calculado NO BACKEND; o front nunca soma. `paymentMethod` é um dos seis tokens do allowlist
+// (FINANCIAL_ENTRY_PAYMENT_METHODS) ou SETTLED_PAYMENT_METHOD_OTHER para tokens legados fora do allowlist. `net` = inflow − outflow.
+export type PaymentMethodSettlement = {
+  readonly paymentMethod: string;
+  readonly inflow: number;
+  readonly outflow: number;
+  readonly net: number;
+  readonly entryCount: number;
+};
+
 // Projeção mínima de um título recente (sem PII crua além de party_name já modelado; sem tenant_id).
 export type RecentTitle = {
   readonly id: string;
@@ -75,6 +86,8 @@ export type FinancialSummary = {
   readonly cheques: ChequeSummary;
   readonly cashFlow: readonly CashFlowPoint[];
   readonly recentTitles: readonly RecentTitle[];
+  // B-LEG-M13-08 (08a) — SEMPRE os seis meios do allowlist (inclusive zerados), mais "Outro" quando houver token legado.
+  readonly settledByPaymentMethod: readonly PaymentMethodSettlement[];
 };
 
 // Nº de meses do gráfico de fluxo de caixa e de títulos recentes.

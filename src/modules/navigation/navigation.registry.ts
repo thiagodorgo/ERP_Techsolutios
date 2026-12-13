@@ -1155,7 +1155,7 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     group: "tenant",
     order: 255,
     status: "implemented",
-    requiredPermissions: [],
+    requiredPermissions: ["impound:read", "impound:read_dashboard"],
     requiredModules: ["patios"],
     tenantOnly: true,
     relatedEndpoints: [

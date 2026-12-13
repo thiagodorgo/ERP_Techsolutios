@@ -80,7 +80,7 @@ if (!connectionString) {
     try {
       const ids = [...h.tenants];
       if (ids.length > 0) {
-        for (const table of ["impound_payment_refs", "impound_payment_intents", "impound_processes", "jurisdiction_profiles"]) {
+        for (const table of ["impound_payment_refs", "impound_payment_intents", "impound_processes", "jurisdiction_profiles", "user_access_scopes", "users"]) {
           await h.admin.$executeRawUnsafe(`DELETE FROM ${table} WHERE tenant_id = ANY($1::uuid[])`, ids);
         }
         await h.admin.$executeRawUnsafe(`DELETE FROM tenants WHERE id = ANY($1::uuid[])`, ids);
@@ -97,6 +97,22 @@ if (!connectionString) {
     const rows = await h.admin.$queryRawUnsafe<Array<{ id: string }>>(`INSERT INTO tenants (name, slug) VALUES ($1, $1) RETURNING id`, slug);
     h.tenants.push(rows[0]!.id);
     return rows[0]!.id;
+  }
+
+  // B-SEG-RECORTE-PATIO F01 (EMENDA-READER): o serviço resolve o recorte do ATOR pelo leitor canônico; o ator destes cenários
+  // é da organização inteira, então ganha a concessão ORGANIZATION explícita (nenhuma asserção muda).
+  async function orgActor(h: Harness, tenantId: string) {
+    const userId = await h.rls.withTenantRls(h.admin, tenantId, async (tx) => {
+      const [user] = await tx.$queryRaw<Array<{ id: string }>>`
+        INSERT INTO users (tenant_id, name, email, status) VALUES (${tenantId}::uuid, 'Gestor REC-01', ${`rec01-${randomUUID().slice(0, 8)}@rec01.invalid`}, 'active') RETURNING id
+      `;
+      await tx.$executeRaw`
+        INSERT INTO user_access_scopes (tenant_id, user_id, scope_type, created_by, updated_by)
+        VALUES (${tenantId}::uuid, ${user!.id}::uuid, 'ORGANIZATION', ${user!.id}::uuid, ${user!.id}::uuid)
+      `;
+      return user!.id;
+    });
+    return { tenantId, userId, roles: ["manager" as const], permissions: [] };
   }
 
   async function newProcess(h: Harness, tenantId: string): Promise<string> {
@@ -226,8 +242,8 @@ if (!connectionString) {
     );
     assert.equal(seenByA[0]!.n, 1, "controle: A vê a própria cobrança sob o papel sem bypass");
 
-    const service = new h.service.ImpoundPaymentService(new h.prismaRepo.RlsPrismaImpoundPaymentRepository(roleClient));
-    await assert.rejects(service.list({ tenantId: tenantB }, processA), (error: unknown) => (error as { statusCode?: number }).statusCode === 404);
+    const service = await h.service.buildPrismaImpoundPaymentService(roleClient);
+    await assert.rejects(service.list(await orgActor(h, tenantB), processA), (error: unknown) => (error as { statusCode?: number }).statusCode === 404);
     // A política recusa a escrita com 42501 (new row violates row-level security policy).
     let writeOutcome = "insert ok";
     try {
@@ -333,10 +349,10 @@ if (!connectionString) {
         methods: ["pix", "credit_card", "debit_card"] as const,
       }),
     };
-    const service = new h.service.ImpoundPaymentService(new h.prismaRepo.RlsPrismaImpoundPaymentRepository(h.admin), port, { isEnabled: async () => true });
+    const service = await h.service.buildPrismaImpoundPaymentService(h.admin, { connections: port, gate: { isEnabled: async () => true } });
     let outcome = "created";
     try {
-      await service.create({ tenantId: tenantA, userId: randomUUID(), roles: ["manager"], permissions: [] }, processA, { payerName: "Maria", payerDocument: "529.982.247-25" });
+      await service.create(await orgActor(h, tenantA), processA, { payerName: "Maria", payerDocument: "529.982.247-25" });
     } catch (error) {
       outcome = (error as { reason?: string }).reason ?? String(error);
     }
@@ -400,12 +416,13 @@ if (!connectionString) {
     const [intentB] = await insertIntent(h.admin, tenantB, processB, { status: "cancelled", cancel_reason: "cancel" });
 
     const repository = new h.prismaRepo.RlsPrismaImpoundPaymentRepository(h.admin);
-    const service = new h.service.ImpoundPaymentService(repository);
-    await assert.rejects(service.list({ tenantId: tenantA }, processB), (error: unknown) => (error as { statusCode?: number }).statusCode === 404, "expected 404, got 200");
+    const service = await h.service.buildPrismaImpoundPaymentService(h.admin);
+    const actorA = await orgActor(h, tenantA);
+    await assert.rejects(service.list(actorA, processB), (error: unknown) => (error as { statusCode?: number }).statusCode === 404, "expected 404, got 200");
     assert.deepEqual(await repository.listByProcess(tenantA, processB), [], "listByProcess trouxe a cobrança de B para A");
     assert.equal(await repository.findById(tenantA, intentB!.id), undefined, "findById trouxe a cobrança de B para A");
     assert.equal(await repository.findLiveByProcess(tenantA, processB), undefined);
-    const own = await service.list({ tenantId: tenantA }, processA);
+    const own = await service.list(actorA, processA);
     assert.deepEqual(own.map((intent) => [intent.id, intent.tenantId]), [[intentA!.id, tenantA]]);
   });
 }

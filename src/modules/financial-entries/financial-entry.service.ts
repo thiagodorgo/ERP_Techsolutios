@@ -332,6 +332,8 @@ export class FinancialEntryService {
       accountId: parseOptionalFilterUuid(query.account_id ?? query.accountId),
       direction: parseFilterToken(query.direction),
       category: parseFilterToken(query.category),
+      // B-LEG-M13-08 (08a, R-1850.1) — mesmo parseFilterToken de direction/category; o clique do bloco de meio vem como `payment_method`.
+      paymentMethod: parseFilterToken(query.payment_method ?? query.paymentMethod),
       reconciled: parseOptionalFilterBoolean(query.reconciled),
       divergenceType: parseFilterToken(query.divergence_type ?? query.divergenceType),
       occurredFrom: parseOptionalFilterDate(query.from ?? query.occurredFrom),

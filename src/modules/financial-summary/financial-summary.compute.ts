@@ -1,6 +1,11 @@
+import { FINANCIAL_ENTRY_PAYMENT_METHODS } from "../financial-entries/financial-entry.types.js";
 import { deriveCompetencia, roundMoney } from "../financial-titles/index.js";
-import type { CashFlowPoint, DirectionSummary, FinancialSummary, RecentTitle } from "./financial-summary.types.js";
+import type { CashFlowPoint, DirectionSummary, FinancialSummary, PaymentMethodSettlement, RecentTitle } from "./financial-summary.types.js";
 import { CASH_FLOW_MONTHS, RECENT_TITLES_LIMIT } from "./financial-summary.types.js";
+
+// B-LEG-M13-08 (08a) — rótulo técnico do bucket de meios fora do allowlist (dado legado); a UI o mostra como "Outro"
+// e NÃO o torna clicável (P-R1850-1 parada). Não é um dos seis meios canônicos.
+export const SETTLED_PAYMENT_METHOD_OTHER = "other";
 
 // Projeções mínimas (o que o agregado precisa de cada fonte) — desacopla o compute PURO dos tipos completos
 // dos módulos, para InMemory e Prisma alimentarem os mesmos cálculos.
@@ -14,7 +19,8 @@ export type TitleRow = {
   readonly partyName?: string;
   readonly createdAt: Date;
 };
-export type EntryRow = { readonly direction: string; readonly amount: number; readonly competencia: string };
+// B-LEG-M13-08 (08a) — `paymentMethod` é OPCIONAL: projeção antiga sem o campo cai em "Outro" (nunca quebra o resumo).
+export type EntryRow = { readonly direction: string; readonly amount: number; readonly competencia: string; readonly paymentMethod?: string };
 export type ChequeRow = {
   readonly direction: string;
   readonly status: string;
@@ -112,6 +118,36 @@ function isChequePending(status: string): boolean {
   return status === "registered" || status === "deposited";
 }
 
+const ALLOWLISTED_PAYMENT_METHODS = new Set<string>(FINANCIAL_ENTRY_PAYMENT_METHODS);
+
+function toSettlement(method: string, acc: { inflow: number; outflow: number; count: number }): PaymentMethodSettlement {
+  const inflow = roundMoney(acc.inflow);
+  const outflow = roundMoney(acc.outflow);
+  return { paymentMethod: method, inflow, outflow, net: roundMoney(inflow - outflow), entryCount: acc.count };
+}
+
+// B-LEG-M13-08 (08a) — liquidado por MEIO DE PAGAMENTO da competência CORRENTE. Soma NO BACKEND (o front nunca soma):
+// agrupa in/out por meio, SEMPRE devolve os seis meios do allowlist (inclusive zerados, na ordem canônica) e, só quando
+// houver token fora do allowlist (dado legado), acrescenta um item "Outro" no fim — sem inventar valor (R-1850.4).
+export function summarizeByPaymentMethod(entries: readonly EntryRow[], competencia: string): PaymentMethodSettlement[] {
+  const acc = new Map<string, { inflow: number; outflow: number; count: number }>();
+  for (const entry of entries) {
+    if (entry.competencia !== competencia) continue;
+    const method = entry.paymentMethod !== undefined && ALLOWLISTED_PAYMENT_METHODS.has(entry.paymentMethod) ? entry.paymentMethod : SETTLED_PAYMENT_METHOD_OTHER;
+    const bucket = acc.get(method) ?? { inflow: 0, outflow: 0, count: 0 };
+    if (entry.direction === "in") bucket.inflow += entry.amount;
+    else if (entry.direction === "out") bucket.outflow += entry.amount;
+    bucket.count += 1;
+    acc.set(method, bucket);
+  }
+  const out: PaymentMethodSettlement[] = FINANCIAL_ENTRY_PAYMENT_METHODS.map((method) =>
+    toSettlement(method, acc.get(method) ?? { inflow: 0, outflow: 0, count: 0 }),
+  );
+  const other = acc.get(SETTLED_PAYMENT_METHOD_OTHER);
+  if (other && other.count > 0) out.push(toSettlement(SETTLED_PAYMENT_METHOD_OTHER, other));
+  return out;
+}
+
 // Monta o agregado completo a partir das projeções já carregadas (título/lançamento/cheque/saldos de conta).
 export function computeFinancialSummary(input: {
   readonly titles: readonly TitleRow[];
@@ -176,5 +212,6 @@ export function computeFinancialSummary(input: {
     },
     cashFlow: buildCashFlow(input.entries, cashFlowCompetencias(input.now, CASH_FLOW_MONTHS)),
     recentTitles,
+    settledByPaymentMethod: summarizeByPaymentMethod(input.entries, competencia),
   };
 }

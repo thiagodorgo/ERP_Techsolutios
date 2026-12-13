@@ -302,6 +302,7 @@ function buildWhere(input: ListFinancialEntryInput): Prisma.FinancialEntryWhereI
   if (input.accountId !== undefined) and.push({ account_id: input.accountId });
   if (input.direction !== undefined) and.push({ direction: input.direction });
   if (input.category !== undefined) and.push({ category: input.category });
+  if (input.paymentMethod !== undefined) and.push({ payment_method: input.paymentMethod });
   if (input.reconciled !== undefined) and.push({ reconciled: input.reconciled });
   if (input.divergenceType !== undefined) and.push({ divergence_type: input.divergenceType });
   if (input.occurredFrom !== undefined) and.push({ occurred_at: { gte: input.occurredFrom } });

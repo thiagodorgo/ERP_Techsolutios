@@ -119,6 +119,9 @@ export type ListFinancialEntryInput = {
   readonly accountId?: string;
   readonly direction?: string;
   readonly category?: string;
+  // B-LEG-M13-08 (08a, R-1850.1) — filtro por MEIO DE PAGAMENTO do extrato, por igualdade, aplicado no servidor (o
+  // bloco de meio clicável). Só leitura: não toca create/update/reconcile nem o agregado dos cards.
+  readonly paymentMethod?: string;
   readonly reconciled?: boolean;
   readonly divergenceType?: string;
   readonly occurredFrom?: Date;
