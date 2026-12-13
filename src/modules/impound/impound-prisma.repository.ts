@@ -1,4 +1,4 @@
-import type { Prisma, PrismaClient, ProcessLegalRestriction as DbLegalRestriction, ProcessOperationalProfile as DbOperationalProfile } from "@prisma/client";
+import { Prisma, type PrismaClient, type ProcessLegalRestriction as DbLegalRestriction, type ProcessOperationalProfile as DbOperationalProfile } from "@prisma/client";
 
 import { endOfBusinessDay } from "../../config/business-time.js";
 import { setTenantRlsContext, withTenantRls } from "../../database/rls.js";
@@ -2016,6 +2016,55 @@ export async function createPrismaImpoundRepository(): Promise<RlsPrismaImpoundR
   return new RlsPrismaImpoundRepository(prisma);
 }
 
+export type ImpoundAccessScopeFilter = Pick<
+  ListImpoundProcessInput,
+  "allowedYardIds" | "allowedBranchIds" | "allowedProfileIds"
+>;
+
+function hasImpoundAccessDimension(scope: ImpoundAccessScopeFilter): boolean {
+  const dimensionValues = [scope.allowedYardIds, scope.allowedBranchIds, scope.allowedProfileIds];
+  const hasAccessDimension = dimensionValues.some((value) => value !== undefined);
+  return hasAccessDimension;
+}
+
+export function buildImpoundAccessScopeWhere(
+  scope: ImpoundAccessScopeFilter,
+): Prisma.ImpoundProcessWhereInput | undefined {
+  if (!hasImpoundAccessDimension(scope)) return undefined;
+  const yardIds = [...(scope.allowedYardIds ?? [])];
+  const branchIds = [...(scope.allowedBranchIds ?? [])];
+  const profileIds = [...(scope.allowedProfileIds ?? [])];
+  const dimensionFilters: Prisma.ImpoundProcessWhereInput[] = [];
+  if (yardIds.length > 0) dimensionFilters.push({ yard_id: { in: yardIds } });
+  if (branchIds.length > 0) dimensionFilters.push({ yard: { branch_id: { in: branchIds } } });
+  if (profileIds.length > 0) dimensionFilters.push({ profile_id: { in: profileIds } });
+  // B-LEG-M01-11 R3-02 (VOLTA-848): três dimensões presentes e vazias = NEGAÇÃO explícita. Nunca `{ OR: [] }`,
+  // que dentro de um AND vira verdadeiro no Prisma 7.8 e liberaria a organização inteira a quem não tem grant.
+  if (dimensionFilters.length === 0) return { id: { in: [] } };
+  return { OR: dimensionFilters };
+}
+
+export function buildImpoundAccessScopeSql(scope: ImpoundAccessScopeFilter): Prisma.Sql {
+  if (!hasImpoundAccessDimension(scope)) return Prisma.empty;
+  const yardIds = [...(scope.allowedYardIds ?? [])];
+  const branchIds = [...(scope.allowedBranchIds ?? [])];
+  const profileIds = [...(scope.allowedProfileIds ?? [])];
+  const dimensionSql: Prisma.Sql[] = [];
+  if (yardIds.length > 0) {
+    dimensionSql.push(Prisma.sql`ip.yard_id IN (${Prisma.join(yardIds.map((id) => Prisma.sql`${id}::uuid`))})`);
+  }
+  if (branchIds.length > 0) {
+    dimensionSql.push(
+      Prisma.sql`EXISTS (SELECT 1 FROM yards y WHERE y.id = ip.yard_id AND y.tenant_id = ip.tenant_id AND y.branch_id IN (${Prisma.join(branchIds.map((id) => Prisma.sql`${id}::uuid`))}))`,
+    );
+  }
+  if (profileIds.length > 0) {
+    dimensionSql.push(Prisma.sql`ip.profile_id IN (${Prisma.join(profileIds.map((id) => Prisma.sql`${id}::uuid`))})`);
+  }
+  if (dimensionSql.length === 0) return Prisma.sql`AND FALSE`;
+  return Prisma.sql`AND (${Prisma.join(dimensionSql, " OR ")})`;
+}
+
 // B-LEG-M08-03b — lacuna de pessoa: Sem proprietário / Proprietário sem endereço (predicado no MESMO where).
 function personGapWhere(gap: PersonGap): Prisma.ProcessPartyRoleListRelationFilter {
   if (gap === "missing_owner") {
@@ -2075,37 +2124,35 @@ function buildWhere(input: ListImpoundProcessInput): Prisma.ImpoundProcessWhereI
     }
   }
 
+  const scopeWhere = buildImpoundAccessScopeWhere({
+    allowedYardIds: input.allowedYardIds,
+    allowedBranchIds: input.allowedBranchIds,
+    allowedProfileIds: input.allowedProfileIds,
+  });
+
+  // B-LEG-M01-11 R3-01 (VOLTA-848): o recorte do ator e a busca textual são elementos PRÓPRIOS de AND — cada um
+  // carrega o seu próprio `OR` e nenhum sobrescreve o outro por spread no nível de cima do `where`.
   return {
-    tenant_id: input.tenantId,
-    ...(input.personGap !== undefined ? { party_roles: personGapWhere(input.personGap) } : {}),
-    ...(input.allowedYardIds !== undefined && input.allowedProfileIds !== undefined
-      ? {
-          AND: [
-            {
-              OR: [
-                { yard_id: { in: [...input.allowedYardIds] } },
-                { profile_id: { in: [...input.allowedProfileIds] } },
-                ...(input.allowedBranchIds !== undefined
-                  ? [{ yard: { branch_id: { in: [...input.allowedBranchIds] } } }]
-                  : []),
-              ],
-            },
-          ],
-        }
-      : {}),
-    ...(input.statuses !== undefined ? { status: { in: [...input.statuses] } } : {}),
-    ...(input.yardId !== undefined ? { yard_id: input.yardId } : {}),
-    ...(input.profileId !== undefined ? { profile_id: input.profileId } : {}),
-    ...(input.branchId !== undefined ? { branch_id: input.branchId } : {}),
-    ...(input.uopId !== undefined ? { uop_id: input.uopId } : {}),
-    ...(input.vehicleTypeId !== undefined ? { vehicle_type_id: input.vehicleTypeId } : {}),
-    ...(input.financialInstitutionId !== undefined ? { financial_institution_id: input.financialInstitutionId } : {}),
-    ...(input.financed === true ? { financial_institution_id: { not: null } } : {}),
-    ...(input.financed === false ? { financial_institution_id: null } : {}),
-    ...(input.plate !== undefined ? { vehicle_plate: input.plate } : {}),
-    ...(input.authority !== undefined ? { origin_authority: { contains: input.authority, mode: "insensitive" } } : {}),
-    ...(searchOr ? { OR: searchOr } : {}),
-    ...(periodWhere ?? {}),
+    AND: [
+      {
+        tenant_id: input.tenantId,
+        ...(input.personGap !== undefined ? { party_roles: personGapWhere(input.personGap) } : {}),
+        ...(input.statuses !== undefined ? { status: { in: [...input.statuses] } } : {}),
+        ...(input.yardId !== undefined ? { yard_id: input.yardId } : {}),
+        ...(input.profileId !== undefined ? { profile_id: input.profileId } : {}),
+        ...(input.branchId !== undefined ? { branch_id: input.branchId } : {}),
+        ...(input.uopId !== undefined ? { uop_id: input.uopId } : {}),
+        ...(input.vehicleTypeId !== undefined ? { vehicle_type_id: input.vehicleTypeId } : {}),
+        ...(input.financialInstitutionId !== undefined ? { financial_institution_id: input.financialInstitutionId } : {}),
+        ...(input.financed === true ? { financial_institution_id: { not: null } } : {}),
+        ...(input.financed === false ? { financial_institution_id: null } : {}),
+        ...(input.plate !== undefined ? { vehicle_plate: input.plate } : {}),
+        ...(input.authority !== undefined ? { origin_authority: { contains: input.authority, mode: "insensitive" } } : {}),
+        ...(periodWhere ?? {}),
+      },
+      ...(scopeWhere ? [scopeWhere] : []),
+      ...(searchOr ? [{ OR: searchOr }] : []),
+    ],
   };
 }
 

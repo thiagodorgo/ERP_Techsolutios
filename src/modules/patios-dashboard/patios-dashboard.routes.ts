@@ -15,10 +15,11 @@ type ControllerResult = {
   readonly file?: ReportExportFile;
 };
 
-// impound:read REUSADA (D-Ω5P-DASH-01, plano PR-20 §d) — sem permissão nova; mesma distribuição de papéis do
-// módulo de pátios inteiro.
+// impound:read REUSADA (D-Ω5P-DASH-01, plano PR-20 §d) + a chave própria da tela do painel (B-LEG-M01-11 11a,
+// Q25 = A: espelha impound:read). As DUAS são exigidas: `dashboard:read` isolado NÃO abre o painel (A-06).
 export const PATIOS_DASHBOARD_PERMISSIONS = {
   read: "impound:read",
+  readDashboard: "impound:read_dashboard",
 } as const;
 
 export function createPatiosDashboardRouter(
@@ -33,6 +34,7 @@ export function createPatiosDashboardRouter(
   router.get(
     "/patios/dashboard/summary",
     requirePermission(PATIOS_DASHBOARD_PERMISSIONS.read),
+    requirePermission(PATIOS_DASHBOARD_PERMISSIONS.readDashboard),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.summary(request));
     }),

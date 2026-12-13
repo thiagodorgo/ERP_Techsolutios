@@ -12,6 +12,7 @@ export function getMenuForCurrentUser(context: NavigationMenuContext): Navigatio
       filterNavigationByPermissions(
         filterNavigationByActorBoundary(NAVIGATION_REGISTRY, context),
         context.permissions,
+        context.roles,
       ),
       context.enabledModules,
     ),
@@ -22,13 +23,15 @@ export function getMenuForCurrentUser(context: NavigationMenuContext): Navigatio
 export function filterNavigationByPermissions(
   items: readonly NavigationItem[],
   permissions: readonly string[],
+  roles: readonly string[] = [],
 ): NavigationItem[] {
   const permissionSet = new Set(permissions);
+  const roleSet = new Set(roles.map((role) => role.trim().toLowerCase()));
 
   return sortItems(items)
-    .map((item) => filterItemChildren(item, (child) => hasPermission(child, permissionSet)))
+    .map((item) => filterItemChildren(item, (child) => hasPermission(child, permissionSet, roleSet)))
     .filter((item): item is NavigationItem => item !== null)
-    .filter((item) => hasPermission(item, permissionSet) || Boolean(item.children?.length))
+    .filter((item) => hasPermission(item, permissionSet, roleSet) || Boolean(item.children?.length))
     .map(sanitizeNavigationItem);
 }
 
@@ -108,7 +111,19 @@ function isPlatformActor(context: NavigationMenuContext): boolean {
   return context.roles.map((role) => role.trim().toLowerCase()).some((role) => platformRoles.has(role));
 }
 
-function hasPermission(item: NavigationItem, permissions: ReadonlySet<string>): boolean {
+function hasPermission(
+  item: NavigationItem,
+  permissions: ReadonlySet<string>,
+  roles: ReadonlySet<string>,
+): boolean {
+  if (item.id === "tenant.legacyArchive") {
+    if ([...roles].some((role) => platformRoles.has(role))) return false;
+    return permissions.has("legacy_archive:read_yard") || (
+      permissions.has("legacy_archive:read")
+      && permissions.has("legacy_archive:read_people")
+      && permissions.has("users.read")
+    );
+  }
   const hasPower = item.requiredPermissions.length === 0 || item.requiredPermissions.some((permission) => permissions.has(permission));
   const hasScreen = !item.requiredScreenPermissions?.length
     || item.requiredScreenPermissions.some((permission) => permissions.has(permission));

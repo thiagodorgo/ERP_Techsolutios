@@ -247,6 +247,48 @@ if (!connectionString) {
       await client.$disconnect();
     }
   });
+
+  // B-LEG-M01-11 R3-01 (VOLTA-848) — a busca textual NÃO pode soltar o recorte do ator. No head defeituoso o
+  // `OR` da busca sobrescrevia o `OR` do recorte no nível de cima do `where`, e YARD/AUTHORITY passavam a ver a
+  // organização inteira ao digitar uma busca. Leitura sob papel NOSUPERUSER NOBYPASSRLS (ERRATA C4).
+  test("T-V848-14 · volta848_text_search_preserves_yard_and_authority_scope_db", async () => {
+    const { client } = await bootstrap(connectionString);
+    const { createEphemeralRole } = await import("./helpers/auth-identity-fixture.js");
+    const { RlsPrismaImpoundRepository } = await import("../src/modules/impound/impound-prisma.repository.js");
+    const a = await seedScopedTenant(client, uniq());
+    const role = await createEphemeralRole(client, connectionString);
+    const scopedRepo = new RlsPrismaImpoundRepository(role.client);
+    try {
+      const [roleAttrs] = await client.$queryRawUnsafe<Array<{ rolsuper: boolean; rolbypassrls: boolean }>>(
+        "SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = $1",
+        role.roleName,
+      );
+      assert.equal(roleAttrs.rolsuper, false, "o papel de leitura não é superusuário");
+      assert.equal(roleAttrs.rolbypassrls, false, "o papel de leitura não faz bypass de RLS");
+
+      await seedProcess(client, a, { plate: "QQA1A11", authority: "Autoridade A", yardId: a.yardIds[0], branchId: a.branchIds[0], profileId: a.profileIds[0] });
+      await seedProcess(client, a, { plate: "QQA2A22", authority: "Autoridade A", yardId: a.yardIds[1], branchId: a.branchIds[1], profileId: a.profileIds[1] });
+
+      // Controle: o recorte YARD Y1 sem busca já estreita para o pátio Y1.
+      const yardPlain = await scopedRepo.listProcesses({ tenantId: a.tenantId, allowedYardIds: [a.yardIds[0]], allowedBranchIds: [], allowedProfileIds: [], limit: 20, offset: 0 });
+      assert.equal(yardPlain.total, 1, "YARD Y1 sem busca vê só o processo de Y1");
+      assert.deepEqual(yardPlain.items.map((p) => p.vehiclePlate), ["QQA1A11"]);
+
+      // R3-01: a busca "QQA" casa as duas placas, mas o recorte YARD Y1 tem de permanecer.
+      const yardSearch = await scopedRepo.listProcesses({ tenantId: a.tenantId, allowedYardIds: [a.yardIds[0]], allowedBranchIds: [], allowedProfileIds: [], search: "QQA", limit: 20, offset: 0 });
+      assert.equal(yardSearch.total, 1, "YARD Y1 com busca QQA continua só em Y1 (não vaza o pátio Y2)");
+      assert.deepEqual(yardSearch.items.map((p) => p.vehiclePlate), ["QQA1A11"]);
+
+      // AUTHORITY P1 com a mesma busca: idem, só o processo do perfil P1.
+      const authoritySearch = await scopedRepo.listProcesses({ tenantId: a.tenantId, allowedYardIds: [], allowedBranchIds: [], allowedProfileIds: [a.profileIds[0]], search: "QQA", limit: 20, offset: 0 });
+      assert.equal(authoritySearch.total, 1, "AUTHORITY P1 com busca QQA continua só no perfil P1");
+      assert.deepEqual(authoritySearch.items.map((p) => p.vehiclePlate), ["QQA1A11"]);
+    } finally {
+      await role.drop();
+      await teardownScoped(client, a.tenantId);
+      await client.$disconnect();
+    }
+  });
 }
 
 // ── infra (mesmo padrão de tests/impound-custody-history-db.test.ts) ─────────────────────────────────────────────
@@ -287,18 +329,55 @@ async function seedTenant(client: BootstrapClient, suffix: string): Promise<Tena
 async function seedProcess(
   client: BootstrapClient,
   ctx: TenantCtx,
-  input: { plate?: string; chassis?: string; renavam?: string; brand?: string; authority: string; status?: string; enteredAt?: Date; identityId?: string; profileId?: string },
+  input: { plate?: string; chassis?: string; renavam?: string; brand?: string; authority: string; status?: string; enteredAt?: Date; identityId?: string; profileId?: string; yardId?: string; branchId?: string },
 ): Promise<string> {
   const { withTenantRls } = await import("../src/database/rls.js");
   return withTenantRls(client, ctx.tenantId, async (tx) => {
     const rows = await tx.$queryRaw<Array<{ id: string }>>`
       INSERT INTO impound_processes
-        (tenant_id, profile_id, origin_authority, vehicle_plate, vehicle_chassis, vehicle_renavam, vehicle_brand, vehicle_unidentified, status, entered_at, identity_id)
+        (tenant_id, profile_id, origin_authority, vehicle_plate, vehicle_chassis, vehicle_renavam, vehicle_brand, vehicle_unidentified, status, entered_at, identity_id, yard_id, branch_id)
       VALUES
-        (${ctx.tenantId}::uuid, ${input.profileId ?? ctx.profileId}::uuid, ${input.authority}, ${input.plate ?? null}, ${input.chassis ?? null}, ${input.renavam ?? null}, ${input.brand ?? null}, false, ${input.status ?? "ACTIVE_CUSTODY"}, ${input.enteredAt ?? null}, ${input.identityId ?? null}::uuid)
+        (${ctx.tenantId}::uuid, ${input.profileId ?? ctx.profileId}::uuid, ${input.authority}, ${input.plate ?? null}, ${input.chassis ?? null}, ${input.renavam ?? null}, ${input.brand ?? null}, false, ${input.status ?? "ACTIVE_CUSTODY"}, ${input.enteredAt ?? null}, ${input.identityId ?? null}::uuid, ${input.yardId ?? null}::uuid, ${input.branchId ?? null}::uuid)
       RETURNING id
     `;
     return rows[0].id;
+  });
+}
+
+// B-LEG-M01-11 R3 (T-V848-14) — tenant com 2 perfis, 2 filiais e 2 pátios (Y1 em B1, Y2 em B2), para o recorte
+// YARD/AUTHORITY da lista. Dado sintético; teardown escopado em teardownScoped.
+type ScopedTenantCtx = TenantCtx & { profileIds: string[]; branchIds: string[]; yardIds: string[] };
+
+async function seedScopedTenant(client: BootstrapClient, suffix: string): Promise<ScopedTenantCtx> {
+  const { withTenantRls } = await import("../src/database/rls.js");
+  const tenant = await client.tenant.create({ data: { name: `Impound Scope ${suffix}`, slug: `impound-scope-${suffix}` } });
+  const ids = await withTenantRls(client, tenant.id, async (tx) => {
+    const [p1] = await tx.$queryRaw<Array<{ id: string }>>`
+      INSERT INTO jurisdiction_profiles (tenant_id, name, scope) VALUES (${tenant.id}::uuid, ${`Perfil 1 ${suffix}`}, 'PUBLIC_AGREEMENT') RETURNING id`;
+    const [p2] = await tx.$queryRaw<Array<{ id: string }>>`
+      INSERT INTO jurisdiction_profiles (tenant_id, name, scope) VALUES (${tenant.id}::uuid, ${`Perfil 2 ${suffix}`}, 'PUBLIC_AGREEMENT') RETURNING id`;
+    const [b1] = await tx.$queryRaw<Array<{ id: string }>>`
+      INSERT INTO branches (tenant_id, name, code) VALUES (${tenant.id}::uuid, ${`Filial 1 ${suffix}`}, ${`F1-${suffix}`}) RETURNING id`;
+    const [b2] = await tx.$queryRaw<Array<{ id: string }>>`
+      INSERT INTO branches (tenant_id, name, code) VALUES (${tenant.id}::uuid, ${`Filial 2 ${suffix}`}, ${`F2-${suffix}`}) RETURNING id`;
+    const [y1] = await tx.$queryRaw<Array<{ id: string }>>`
+      INSERT INTO yards (tenant_id, branch_id, name, address) VALUES (${tenant.id}::uuid, ${b1.id}::uuid, ${`Pátio 1 ${suffix}`}, 'Rua A, 1') RETURNING id`;
+    const [y2] = await tx.$queryRaw<Array<{ id: string }>>`
+      INSERT INTO yards (tenant_id, branch_id, name, address) VALUES (${tenant.id}::uuid, ${b2.id}::uuid, ${`Pátio 2 ${suffix}`}, 'Rua B, 2') RETURNING id`;
+    return { profileIds: [p1.id, p2.id] as string[], branchIds: [b1.id, b2.id] as string[], yardIds: [y1.id, y2.id] as string[] };
+  });
+  return { tenantId: tenant.id, profileId: ids.profileIds[0], ...ids };
+}
+
+async function teardownScoped(client: BootstrapClient, tenantId: string): Promise<void> {
+  await client.$transaction(async (tx) => {
+    await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
+    await tx.$executeRawUnsafe(`DELETE FROM impound_releases WHERE tenant_id = '${tenantId}'::uuid`);
+    await tx.$executeRawUnsafe(`DELETE FROM impound_processes WHERE tenant_id = '${tenantId}'::uuid`);
+    await tx.$executeRawUnsafe(`DELETE FROM yards WHERE tenant_id = '${tenantId}'::uuid`);
+    await tx.$executeRawUnsafe(`DELETE FROM branches WHERE tenant_id = '${tenantId}'::uuid`);
+    await tx.$executeRawUnsafe(`DELETE FROM jurisdiction_profiles WHERE tenant_id = '${tenantId}'::uuid`);
+    await tx.$executeRawUnsafe(`DELETE FROM tenants WHERE id = '${tenantId}'::uuid`);
   });
 }
 
