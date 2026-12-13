@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { LEGACY_IMPORT_ISSUE_CODES } from "../src/modules/legacy-import/legacy-import-issues.types.js";
-import { withRoleCatalogLock } from "./helpers/auth-identity-fixture.js";
+import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const MIGRATION = "20261213130000_add_m12_geographic_issue_codes";
@@ -70,8 +70,8 @@ const sourceUrl = process.env.DATABASE_URL;
 assert.ok(sourceUrl, "T-R1854-G1-01/02 exigem DATABASE_URL em Postgres próprio ou no backend-postgres do CI");
 let admin: ReturnType<typeof createPrismaClient>;
 let db: ReturnType<typeof createPrismaClient>;
+let role: EphemeralRole | undefined;
 let databaseName: string;
-let roleName: string;
 let tenantId: string;
 let batchId: string;
 
@@ -95,12 +95,7 @@ before(async () => {
     cwd: ROOT, env: { ...process.env, DATABASE_URL: drillUrl }, stdio: "pipe", timeout: 900_000,
   });
   db = createPrismaClient(drillUrl);
-  roleName = `d1201a0_role_${randomUUID().replaceAll("-", "").slice(0, 12)}`;
-  await withRoleCatalogLock(admin, (tx) => tx.$executeRawUnsafe(`CREATE ROLE "${roleName}" LOGIN NOSUPERUSER NOBYPASSRLS`));
-  await withRoleCatalogLock(db, async (tx) => {
-    await tx.$executeRawUnsafe(`GRANT USAGE ON SCHEMA public TO "${roleName}"`);
-    await tx.$executeRawUnsafe(`GRANT INSERT, SELECT ON legacy_import_issues TO "${roleName}"`);
-  });
+  role = await createEphemeralRole(db, drillUrl);
   const tenants = await db.$queryRawUnsafe<Array<{ id: string }>>(
     `INSERT INTO tenants (name, slug) VALUES ($1, $1) RETURNING id`, databaseName,
   );
@@ -114,19 +109,20 @@ before(async () => {
 
 after(async () => {
   try {
-    await db?.$disconnect();
-    if (admin && databaseName) await admin.$executeRawUnsafe(`DROP DATABASE "${databaseName}"`);
+    await role?.drop();
   } finally {
-    if (admin && roleName) {
-      await withRoleCatalogLock(admin, (tx) => tx.$executeRawUnsafe(`DROP ROLE "${roleName}"`));
+    try {
+      await db?.$disconnect();
+      if (admin && databaseName) await admin.$executeRawUnsafe(`DROP DATABASE "${databaseName}"`);
+    } finally {
+      await admin?.$disconnect();
     }
-    await admin?.$disconnect();
   }
 });
 
 async function insert(code: string) {
-  await db.$transaction(async (tx) => {
-    await tx.$executeRawUnsafe(`SET LOCAL ROLE "${roleName}"`);
+  assert.ok(role, "papel efêmero ausente");
+  await role.client.$transaction(async (tx) => {
     await tx.$queryRawUnsafe(`SELECT set_config('app.current_tenant_id', $1, true)`, tenantId);
     await tx.$executeRawUnsafe(
       `INSERT INTO legacy_import_issues (tenant_id, import_batch_id, source_table, source_key_ref, issue_code, severity, reason)
