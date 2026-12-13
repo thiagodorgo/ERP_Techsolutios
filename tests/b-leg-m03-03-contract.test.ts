@@ -1,6 +1,6 @@
 // B-LEG-M03-03b — T-42 do plano v3 (§9) e A-34: o contrato M03 ganha a chave 012 ATIVA (memória de cálculo com pago e
-// saldo do servidor e a simulação por data, R-8 e R-9) e a versão nova. A chave 006 (entrada com itens) é da fatia 03c
-// e NÃO entra aqui; o teste trava isso para a 03c ter de mudar este arquivo junto (§8, PERMITIDO da 03c).
+// saldo do servidor e a simulação por data, R-8 e R-9) e a versão nova. A chave 006 (entrada com itens) entra aqui
+// pela fatia 03c (§8, PERMITIDO da 03c), na união com a 09-03b que trouxe a 007.
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -11,8 +11,22 @@ import {
 } from "../src/modules/charging/m03-access.contract.js";
 import { PERMISSION_CATALOG } from "../src/modules/core-saas/permissions/catalog.js";
 
-test("T-42/A-34: versão do contrato é a da fatia 03b", () => {
-  assert.equal(M03_CONTRACT_VERSION, "m03_access@2026-12-10.b-leg-m09-03b");
+test("T-42/A-34: versão do contrato é a posterior às fatias 03c e 09-03b", () => {
+  assert.equal(M03_CONTRACT_VERSION, "m03_access@2026-12-12.b-leg-m03-03c");
+});
+
+test("contrato M03 — chave 006 aditiva", () => {
+  assert.deepEqual(M03_FLOW_CONTRACTS["006"], {
+    implementation: "active",
+    errorCodes: [
+      "no_charge_items", "exemption_with_items", "zero_quantity", "quantity_below_allowance",
+      "invalid_unit_amount", "invalid_quantity", "daily_item_is_engine_only", "no_current_tariff",
+      "billing_mode_unset", "removal_already_charged", "idempotency_key_reused",
+      "entry_composition_already_registered", "entry_composition_missing", "process_not_found",
+    ],
+    idempotency: "tenant_actor_client_action",
+  });
+  assert.ok(Object.hasOwn(M03_FLOW_CONTRACTS, "012"));
 });
 
 test("T-42/A-34: fluxo 012 ativo, com os códigos do §4.2 e idempotência resource_state", () => {
@@ -28,6 +42,6 @@ test("T-42: a simulação usa um poder que já existe no catálogo (nenhuma perm
   assert.ok(PERMISSION_CATALOG.includes("charging:project"));
 });
 
-test("T-42: a chave 006 (entrada com itens) ainda não existe — é da fatia 03c", () => {
-  assert.equal(Object.hasOwn(M03_FLOW_CONTRACTS, "006"), false);
+test("T-42: a chave 006 (entrada com itens) existe agora pela fatia 03c", () => {
+  assert.equal(Object.hasOwn(M03_FLOW_CONTRACTS, "006"), true);
 });

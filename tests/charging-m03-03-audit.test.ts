@@ -120,6 +120,10 @@ async function call(method: string, route: string, body?: unknown): Promise<{ st
   return { status: response.status, body: text ? JSON.parse(text) : null };
 }
 
+async function callTo(targetProcessId: string, body: unknown): Promise<{ status: number; body: any }> {
+  return call("POST", `/api/v1/impound-processes/${targetProcessId}/entry-charges`, body);
+}
+
 function tomorrowInSaoPaulo(): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(Date.now() + 86_400_000));
 }
@@ -150,6 +154,44 @@ test("T-41/A-33: lançamento com item e manual registram charging.charge.created
     { kind: "ADDITIONAL", hasCatalogItem: true },
     { kind: "ADDITIONAL", hasCatalogItem: false },
   ]);
+});
+
+test("charging-m03-03-audit — entrada e isenção", async () => {
+  captured.length = 0;
+  const impound = await import("../src/modules/impound/impound.service.js");
+  const open = async () => (await impound.getMemoryImpoundRepositoryForTests().openFromRemovalAtomic({
+    tenantId, serviceOrderId: randomUUID(), profileId: randomUUID(), originAuthority: "Autoridade",
+    unidentifiedReason: "Aguardando vistoria", completedAt: new Date(),
+  })).id;
+  const itemProcess = await open();
+  const exemptionProcess = await open();
+  const entry = await callTo(itemProcess, {
+    clientActionId: randomUUID(), items: [{ serviceCatalogId, informedQuantity: "12.00" }],
+  });
+  assert.equal(entry.status, 201, JSON.stringify(entry.body));
+  const exemptionReason = "SENTINELA-MOTIVO-ISENCAO-M0303C";
+  const exemption = await callTo(exemptionProcess, { clientActionId: randomUUID(), exemptionReason });
+  assert.equal(exemption.status, 201, JSON.stringify(exemption.body));
+  const rows = captured.filter((row) => row.action.startsWith("charging.entry_"));
+  assert.deepEqual(rows.map((row) => [row.action, pick(row.metadata, row.action === "charging.entry_composition.registered"
+    ? ["itemCount", "kinds", "idempotentReplay"] : ["hasExemption"])]), [
+    ["charging.entry_composition.registered", { itemCount: 1, kinds: ["ADDITIONAL"], idempotentReplay: false }],
+    ["charging.entry_exemption.registered", { hasExemption: true }],
+  ]);
+  // Allowlist EXATA por ação (o `pick` acima só confere os valores): fora o envelope comum do serviço de
+  // auditoria, nenhuma chave além das da ação — motivo, valor, tenant e payload nunca entram.
+  const envelope = new Set(["actorType", "actorEmail", "outcome", "severity", "correlationId", "requestId", "ipAddress", "userAgent", "resourceType", "resourceId"]);
+  const allowed: Record<string, readonly string[]> = {
+    "charging.entry_composition.registered": ["itemCount", "kinds", "idempotentReplay"],
+    "charging.entry_exemption.registered": ["hasExemption"],
+  };
+  for (const row of rows) {
+    const extra = Object.keys(row.metadata ?? {}).filter((key) => !envelope.has(key) && !allowed[row.action]!.includes(key));
+    assert.deepEqual(extra, [], `${row.action}: ${JSON.stringify(row.metadata)}`);
+  }
+  const encoded = JSON.stringify(rows);
+  assert.equal(encoded.includes(exemptionReason), false);
+  assert.equal(encoded.includes("12.00"), false);
 });
 
 test("T-41/A-33: a simulação registra charging.statement.projected só com {asOfDate}; sem asOf, nenhuma linha", async () => {

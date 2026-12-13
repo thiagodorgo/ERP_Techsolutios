@@ -5,6 +5,7 @@ import type {
   ManualSettlementReceipt,
   ManualSettlementResult,
   ProcessCharge,
+  RegisterEntryCompositionResult,
   SettleResult,
 } from "./charge.types.js";
 
@@ -52,6 +53,14 @@ export function toProcessChargeDto(charge: ProcessCharge) {
 
 export function toProcessChargeListDto(charges: readonly ProcessCharge[]) {
   return { items: charges.map(toProcessChargeDto) };
+}
+
+export function toEntryCompositionDto(result: RegisterEntryCompositionResult) {
+  return {
+    charges: result.charges.map(toProcessChargeDto),
+    exempt: result.receipt.exempt,
+    idempotentReplay: result.idempotentReplay,
+  };
 }
 
 // Memória de cálculo (RN-DIA-06) — linhas discriminadas + subtotais por kind + status do teto + projeção até asOf.
