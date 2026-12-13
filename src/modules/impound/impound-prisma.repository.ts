@@ -9,7 +9,7 @@ import { PrismaVehicleIdentityRepository } from "../vehicle-identities/vehicle-i
 import { PrismaImpoundChecklistLinkRepository } from "./impound.checklist-link-prisma.repository.js";
 import type { EntryCorrectionScope } from "./impound-entry-correction.js";
 import { computeEventHash, genesisHash, type CrossAnchor } from "./impound.hashchain.js";
-import { resolveRequiredPhotoSets } from "./impound.intake.js";
+import { entryDraftContentMatches, entryDraftRevision, resolveRequiredPhotoSets } from "./impound.intake.js";
 import type { InspectionReviewFacts } from "./impound.inspection-review.js";
 import { appendOutboxEventTx, buildOutboxPayloadFromCustodyEvent } from "./impound.outbox.repository.js";
 import {
@@ -961,10 +961,10 @@ export class PrismaImpoundRepository implements ImpoundRepository {
   }
 
   async upsertInspection(input: UpsertIntakeInspectionInput): Promise<IntakeInspection> {
-    const current = await this.client.intakeInspection.findFirst({ where: { tenant_id: input.tenantId, process_id: input.processId } });
+    const currentRow = await this.client.intakeInspection.findFirst({ where: { tenant_id: input.tenantId, process_id: input.processId } });
     let inspection: IntakeInspection;
     try {
-      if (!current) {
+      if (!currentRow) {
         const created = await this.client.intakeInspection.create({
           data: {
             tenant_id: input.tenantId,
@@ -990,7 +990,22 @@ export class PrismaImpoundRepository implements ImpoundRepository {
         // B-LEG-M02-10b — a vistoria CONCLUÍDA não se sobrescreve pelo PUT: a correção é por versão nova. O
         // serviço já recusa antes; aqui a gravação é condicional a `completed_at IS NULL`, o que fecha a corrida
         // com uma conclusão concorrente (o UPDATE reavalia o WHERE depois de esperar a linha).
-        if (current.completed_at) throw inspectionAlreadyCompletedError();
+        if (currentRow.completed_at) throw inspectionAlreadyCompletedError();
+        // B-LEG-M10-04b — o curto-circuito de A-11 roda ANTES da comparação de revisão e SÓ para linha aberta.
+        const current = mapInspection(currentRow);
+        const enforceDraftRevision = input.expectedDraftRevision !== undefined;
+        const expectedDraftRevision = input.expectedDraftRevision;
+        const currentDraftRevision = entryDraftRevision(current);
+        if (enforceDraftRevision) {
+          if (entryDraftContentMatches(current, input)) {
+            return current;
+          }
+        }
+        if (expectedDraftRevision !== undefined) {
+          if (expectedDraftRevision !== currentDraftRevision) {
+            throw new ImpoundError(409, "IMPOUND_CONFLICT", "entry_draft_conflict", "O rascunho mudou desde a captura; recarregue antes de salvar.");
+          }
+        }
         const guarded = await this.client.intakeInspection.updateMany({
           where: { id: current.id, completed_at: null },
           data: compact({
