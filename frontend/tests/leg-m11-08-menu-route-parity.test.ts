@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { buildSidebarNav, computeHiddenNavPaths } from "../frontend/src/layouts/appSidebarNav.js";
-import { getGovernedNavigationPaths, getMenuForCurrentUser } from "../src/modules/navigation/index.js";
+import { buildSidebarNav, computeHiddenNavPaths } from "../src/layouts/appSidebarNav.js";
+import { getGovernedNavigationPaths, getMenuForCurrentUser } from "../../src/modules/navigation/navigation.service.js";
 
 const PATH = "/legacy-archive";
 const INDIVIDUAL_GRANT = ["legacy_archive:read", "legacy_archive:read_people", "users.read"] as const;
