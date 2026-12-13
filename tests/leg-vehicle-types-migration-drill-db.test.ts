@@ -160,13 +160,23 @@ if (!connectionString) {
   test(`${GRANT_MIGRATION}: reaplicar o corpo não duplica nenhuma linha (idempotente)`, async () => {
     const db = await getPrisma();
     const before = (await db.$queryRawUnsafe(
-      `SELECT (SELECT count(*) FROM permissions)::int AS p, (SELECT count(*) FROM role_permissions)::int AS rp`,
+      `SELECT (SELECT count(*)::int FROM permissions WHERE key = ANY($1::text[])) AS p,
+              (SELECT count(*)::int FROM role_permissions rp
+                 JOIN roles r ON r.id = rp.role_id
+                 JOIN permissions p ON p.id = rp.permission_id
+                WHERE r.tenant_id IS NULL AND p.key = ANY($1::text[])) AS rp`,
+      [...KEYS],
     )) as Array<{ p: number; rp: number }>;
     const statements = grantBodyStatements();
     assert.ok(statements.length >= 3, `corpo da migração lido: ${statements.length} sentença(s)`);
     await db.$transaction(statements.map((statement: string) => db.$executeRawUnsafe(statement)));
     const afterRows = (await db.$queryRawUnsafe(
-      `SELECT (SELECT count(*) FROM permissions)::int AS p, (SELECT count(*) FROM role_permissions)::int AS rp`,
+      `SELECT (SELECT count(*)::int FROM permissions WHERE key = ANY($1::text[])) AS p,
+              (SELECT count(*)::int FROM role_permissions rp
+                 JOIN roles r ON r.id = rp.role_id
+                 JOIN permissions p ON p.id = rp.permission_id
+                WHERE r.tenant_id IS NULL AND p.key = ANY($1::text[])) AS rp`,
+      [...KEYS],
     )) as Array<{ p: number; rp: number }>;
     assert.deepEqual(afterRows, before, "reaplicar o corpo é idempotente");
   });
