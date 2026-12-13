@@ -212,16 +212,14 @@ type Harness = Awaited<ReturnType<typeof bootstrap>>;
 
 async function bootstrap(connection: string) {
   const [
-    { PrismaPg },
-    { PrismaClient },
+    { createPrismaClient },
     { env },
     { setTenantRlsContext, withTenantRls },
     { deriveCompetencia },
     { PrismaFinancialEntryRepository, RlsPrismaFinancialEntryRepository },
     { createDefaultFinancialEntryService },
   ] = await Promise.all([
-    import("@prisma/adapter-pg"),
-    import("@prisma/client"),
+    import("../src/database/pg-connection.js"),
     import("../src/config/env.js"),
     import("../src/database/rls.js"),
     import("../src/modules/financial-titles/index.js"),
@@ -231,7 +229,7 @@ async function bootstrap(connection: string) {
 
   assert.equal(env.CORE_SAAS_PERSISTENCE, "prisma", "assert do modo: a suíte fixa prisma ela mesma; rodar em memory é verde-cego");
 
-  const client = new PrismaClient({ adapter: new PrismaPg({ connectionString: connection }) });
+  const client = createPrismaClient(connection);
   const entryService = await createDefaultFinancialEntryService();
 
   return {

@@ -228,8 +228,7 @@ type DomainRejection = { statusCode?: number; reason?: string; details?: Record<
 
 async function bootstrap(connection: string) {
   const [
-    { PrismaPg },
-    { PrismaClient },
+    { createPrismaClient },
     { env },
     { setTenantRlsContext, withTenantRls },
     { deriveCompetencia },
@@ -239,8 +238,7 @@ async function bootstrap(connection: string) {
     entryServiceModule,
     { createDefaultFinancialUnitOfWork },
   ] = await Promise.all([
-    import("@prisma/adapter-pg"),
-    import("@prisma/client"),
+    import("../src/database/pg-connection.js"),
     import("../src/config/env.js"),
     import("../src/database/rls.js"),
     import("../src/modules/financial-titles/index.js"),
@@ -253,7 +251,7 @@ async function bootstrap(connection: string) {
 
   assert.equal(env.CORE_SAAS_PERSISTENCE, "prisma", "assert do modo: a suíte fixa prisma ela mesma; rodar em memory é verde-cego");
 
-  const client = new PrismaClient({ adapter: new PrismaPg({ connectionString: connection }) });
+  const client = createPrismaClient(connection);
   await assertApplicationNamePropagated(client, applicationName);
   const entryService = await entryServiceModule.createDefaultFinancialEntryService();
 
