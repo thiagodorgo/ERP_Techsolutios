@@ -132,7 +132,7 @@ export class FiscalDocumentService {
   }
 
   async fetchPdf(actor: FiscalActor, target: NfseIssueTarget): Promise<{ document: FiscalDocument; file: VerifiedFileToSend }> {
-    if (!UUID.test(target.processId)) throw processNotFound();
+    if (!UUID.test(target.processId) || !UUID.test(target.chargeId)) throw processNotFound();
     const document = await this.status(actor, target).catch(uniformReadNotFound);
     if (!(PRINTABLE_FISCAL_DOCUMENT_STATUSES as readonly string[]).includes(document.status)) {
       throw new FiscalDocumentError(409, "FISCAL_DOCUMENT_CONFLICT", "document_not_printable", "The fiscal document is not printable.");
