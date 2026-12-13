@@ -324,7 +324,14 @@ if (!connectionString) {
       assert.equal(fulfilled.length, 1, "uma única requisição pode vencer");
       const rejected = results.find((result): result is PromiseRejectedResult => result.status === "rejected");
       assert.ok(rejected);
-      assert.equal(isDomainError(rejected.reason, 409, "duplicate_payment"), true);
+      // A perdedora tem dois desfechos legítimos, conforme o instante em que o pré-check assertPayable (fora da transação)
+      // olha o título: dentro da corrida, o índice de idempotência a barra com 409 duplicate_payment; se a vencedora já
+      // commitou, o título pago a barra antes, com 422 title_already_paid. Os dois deixam o estado intacto.
+      assert.equal(
+        isDomainError(rejected.reason, 409, "duplicate_payment") || isDomainError(rejected.reason, 422, "title_already_paid"),
+        true,
+        "a perdedora precisa ser recusada por duplicate_payment (409) ou title_already_paid (422)",
+      );
 
       const persisted = await h.withTenantRls(h.admin, seed.tenantId, (tx) =>
         tx.financialEntry.findMany({ where: { tenant_id: seed.tenantId } }),
