@@ -27,15 +27,15 @@
 
 | | qtde |
 |---|---:|
-| Cabecalhos `## P-` | **1571** |
-| IDs distintos | 1555 |
-| **ABERTAS** | **1217** |
+| Cabecalhos `## P-` | **1574** |
+| IDs distintos | 1558 |
+| **ABERTAS** | **1220** |
 | — das quais **diferidas** (balde C) | 61 |
-| — das quais **ativas nesta rodada** | **1156** |
+| — das quais **ativas nesta rodada** | **1159** |
 | **CONTRADITORIAS** (exigem decisao) | **0** |
 | FECHADAS | 350 |
 
-> O placar conta **cabecalhos**, nao pendencias distintas: **1571 cabecalhos para 1555 IDs**, porque
+> O placar conta **cabecalhos**, nao pendencias distintas: **1574 cabecalhos para 1558 IDs**, porque
 > **11 IDs aparecem mais de uma vez** (emendas apensadas, §A2). Quem citar "N pendencias abertas"
 > deve dizer qual das duas reguas esta usando.
 
@@ -70,7 +70,7 @@
 | ID | linha | severidade | dono | titulo |
 |---|--:|---|---|---|
 
-## ABERTAS · balde A — material — 470
+## ABERTAS · balde A — material — 472
 
 | ID | linha | severidade | dono | titulo |
 |---|--:|---|---|---|
@@ -544,8 +544,10 @@
 | `P-M0818-T-D16` | 19025 | MÉDIA | sim | P-M0818-T-D16 (2026-12-11) — T-D16 intermitente no teste de despacho de notificações |
 | `P-M0902-PORTAL-APARENCIA-UNICA` | 19043 | MÉDIA | sim | P-M0902-PORTAL-APARENCIA-UNICA (2026-12-11) — o portal externo saiu com uma aparência só |
 | `P-FIN-TITULOS-TOTAL-NUMBER` | 19079 | CRÍTICA | sim | P-FIN-TITULOS-TOTAL-NUMBER (2026-12-11) — o total da lista de títulos convertido com `Nu |
+| `P-M10-01M-APP-INATIVO` | 19126 | MÉDIA | sim | P-M10-01M-APP-INATIVO (2026-12-13) — o app ainda não traduz o 403 `user_inactive` |
+| `P-M10-01P-TELA-FOTO` | 19138 | MÉDIA | sim | P-M10-01P-TELA-FOTO (2026-12-13) — falta o interruptor de permissão de foto da credencia |
 
-## ABERTAS · balde B — processo/registro — 686
+## ABERTAS · balde B — processo/registro — 687
 
 | ID | linha | severidade | dono | titulo |
 |---|--:|---|---|---|
@@ -1235,6 +1237,7 @@
 | `P-PRINCIPAL-COPIA-TESTE-10B` | 19103 | BAIXA | sim | P-PRINCIPAL-COPIA-TESTE-10B (2026-12-11) — cópia solta de um teste no diretório principa |
 | `P-VISTORIA-CORRECOES-POR-SEMANA` | 19109 | BAIXA | sim | P-VISTORIA-CORRECOES-POR-SEMANA (2026-12-11) — a contagem de correções de vistoria por s |
 | `P-DOC-PADRAO-TELAS-P2-UMA-APARENCIA` | 19120 | BAIXA | sim | P-DOC-PADRAO-TELAS-P2-UMA-APARENCIA (2026-12-11) — `docs/padrao-de-telas.md` (P2) diz qu |
+| `P-M10-01-TELA-ORG-SUSPENSA` | 19132 | BAIXA | sim | P-M10-01-TELA-ORG-SUSPENSA (2026-12-13) — login não mostra mensagem própria de organizaç |
 
 ## ABERTAS · balde C — DIFERIDO-LEVE (lista nominal, vetavel) — 61
 
