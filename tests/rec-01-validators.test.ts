@@ -5,7 +5,7 @@ import test from "node:test";
 import { CHARGE_KINDS } from "../src/modules/charging/charge.types.js";
 import { centsToMoney, moneyToCents } from "../src/modules/charging/charge.validators.js";
 import { InMemoryImpoundPaymentRepository } from "../src/modules/impound-payments/impound-payment.repository.js";
-import { ImpoundPaymentService } from "../src/modules/impound-payments/impound-payment.service.js";
+import { ImpoundPaymentService, ORGANIZATION_SCOPE_READER, type ImpoundProcessScopePort } from "../src/modules/impound-payments/impound-payment.service.js";
 import {
   PAYABLE_CHARGE_KINDS,
   PAYMENT_METHODS,
@@ -96,6 +96,10 @@ test("T-DOM-6 · P-REC-3: só a taxa de pátio é cobrável on-line (remoção, 
   assert.ok(!PAYABLE_CHARGE_KINDS.some((kind) => /AGENCY|FINE|MULTA|ORGAO|AUTHORITY/i.test(kind)), "multa ou taxa do órgão entrou no cobrável");
 });
 
+// B-SEG-RECORTE-PATIO F01 (EMENDA-READER): leitor ORGANIZATION explícito da fatia e o processo do cenário na organização do
+// ator (quem diz se ele existe continua sendo o repositório falso). Sem leitor o serviço responde 503 (falha fechada).
+const ORG_PROCESS: ImpoundProcessScopePort = { get: async () => ({}) };
+
 test("T-DOM-27 · P-REC-22b: porta que devolve a conta da PLATAFORMA → 422 account_not_allowed, 0 intenção e 0 linha de fila", async () => {
   const tenantId = randomUUID();
   const processId = randomUUID();
@@ -111,7 +115,7 @@ test("T-DOM-27 · P-REC-22b: porta que devolve a conta da PLATAFORMA → 422 acc
       methods: PAYMENT_METHODS,
     }),
   };
-  const service = new ImpoundPaymentService(repository, platformPort, { isEnabled: async () => true });
+  const service = new ImpoundPaymentService(repository, platformPort, { isEnabled: async () => true }, undefined, ORGANIZATION_SCOPE_READER, ORG_PROCESS);
   const actor: ImpoundPaymentActorContext = { tenantId, userId: randomUUID(), roles: ["manager"], permissions: [] };
 
   let outcome: string;
