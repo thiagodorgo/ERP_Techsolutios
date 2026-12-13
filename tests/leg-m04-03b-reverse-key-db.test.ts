@@ -11,6 +11,10 @@ const migrationUrl = new URL(
   "../prisma/migrations/20261211100000_m04_03b_financial_entries_reverse/migration.sql",
   import.meta.url,
 );
+const adminRevocationUrl = new URL(
+  "../prisma/migrations/20261212220000_seg_perm_reverse_platform_admins/migration.sql",
+  import.meta.url,
+);
 
 if (!connectionString) {
   test("T6 exige DATABASE_URL e PostgreSQL migrado", { skip: "Defina DATABASE_URL para a prova persistente." });
@@ -28,11 +32,15 @@ if (!connectionString) {
     try {
       await ensurePermission(db, "financial_entries:update");
       if (process.env.RBAC_DB_PARITY === "1") {
-        const rows = await db.$queryRawUnsafe<Array<{ update_count: number; reverse_count: number }>>(`
-          SELECT
-            (SELECT count(*)::int FROM role_permissions rp JOIN roles r ON r.id=rp.role_id JOIN permissions p ON p.id=rp.permission_id WHERE r.tenant_id IS NULL AND p.key='financial_entries:update') AS update_count,
-            (SELECT count(*)::int FROM role_permissions rp JOIN roles r ON r.id=rp.role_id JOIN permissions p ON p.id=rp.permission_id WHERE r.tenant_id IS NULL AND p.key='financial_entries:reverse') AS reverse_count`);
-        assert.equal(rows[0]?.reverse_count, rows[0]?.update_count);
+        const rows = await db.$queryRawUnsafe<Array<{ key: string; has_update: boolean; has_reverse: boolean }>>(`
+          SELECT r.key,
+            EXISTS (SELECT 1 FROM role_permissions rp JOIN permissions p ON p.id=rp.permission_id WHERE rp.role_id=r.id AND p.key='financial_entries:update') AS has_update,
+            EXISTS (SELECT 1 FROM role_permissions rp JOIN permissions p ON p.id=rp.permission_id WHERE rp.role_id=r.id AND p.key='financial_entries:reverse') AS has_reverse
+          FROM roles r WHERE r.tenant_id IS NULL ORDER BY r.key`);
+        for (const row of rows) {
+          const expected = row.key === "super_admin" || row.key === "platform_admin" ? false : row.has_update;
+          assert.equal(row.has_reverse, expected, row.key);
+        }
       }
       const persistedTenant = randomUUID();
       const deniedUser = randomUUID();
@@ -56,6 +64,7 @@ if (!connectionString) {
       `);
       const migrationSql = await readFile(migrationUrl, "utf8");
       await db.$executeRawUnsafe(migrationSql);
+      await db.$executeRawUnsafe(await readFile(adminRevocationUrl, "utf8"));
       const individual = await db.$queryRawUnsafe<Array<{ missing: number }>>(`
         SELECT count(*)::int AS missing FROM user_permission_grants old
         JOIN permissions op ON op.id=old.permission_id AND op.key='financial_entries:update'

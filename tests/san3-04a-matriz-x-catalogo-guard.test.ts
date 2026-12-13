@@ -713,6 +713,7 @@ test("[órfãs] as 27 chaves que nenhuma rota compara são exatamente as nomeada
     .map((f) => f.split("\\").join("/"))
     .filter((f) =>
       !f.endsWith("permissions/catalog.ts") &&
+      !f.endsWith("permissions/admin-inheritance.baseline.ts") &&
       !f.includes("navigation.registry") &&
       !f.endsWith("navigation/screen-access.registry.ts"),
     );

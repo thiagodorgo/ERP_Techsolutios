@@ -6,11 +6,14 @@ import { PERMISSION_CATALOG, ROLE_PERMISSIONS } from "../src/modules/core-saas/p
 import { LEGACY_ACCESS_ROLE_PERMISSIONS } from "../src/modules/core-saas/permissions/legacy-access.catalog.js";
 import { FINANCIAL_ENTRY_PERMISSIONS } from "../src/modules/financial-entries/financial-entry.routes.js";
 
-test("T5: catálogo conserva reverse exatamente onde existe update e o portão real usa reverse", async () => {
+test("T5: catálogo aplica a decisão nominal de reverse e o portão real usa reverse", async () => {
   assert.equal((FINANCIAL_ENTRY_PERMISSIONS as Record<string, string>).reverse, "financial_entries:reverse");
   assert.equal(PERMISSION_CATALOG.includes("financial_entries:reverse" as never), true);
   for (const [role, permissions] of Object.entries(ROLE_PERMISSIONS)) {
-    assert.equal(permissions.includes("financial_entries:reverse" as never), permissions.includes("financial_entries:update"), role);
+    const expected = role === "super_admin" || role === "platform_admin"
+      ? false
+      : permissions.includes("financial_entries:update" as never);
+    assert.equal(permissions.includes("financial_entries:reverse" as never), expected, role);
   }
   assert.equal(LEGACY_ACCESS_ROLE_PERMISSIONS.legacy_finance.includes("financial_entries:reverse" as never), true);
 
@@ -23,6 +26,9 @@ test("T5: catálogo conserva reverse exatamente onde existe update e o portão r
   assert.match(routes, /"\/financial-entries\/:financialEntryId\/reverse"[\s\S]*?requirePermission\(FINANCIAL_ENTRY_PERMISSIONS\.reverse\)/);
   assert.match(routes, /"\/financial-titles\/:financialTitleId\/pay"[\s\S]*?requirePermission\(FINANCIAL_ENTRY_PERMISSIONS\.create\)/);
   for (const [role, permissions] of Object.entries({ ...ROLE_PERMISSIONS, ...LEGACY_ACCESS_ROLE_PERMISSIONS })) {
-    assert.equal(permissions.includes("financial_entries:reverse" as never), permissions.includes("financial_entries:update" as never), `reverse conserva update em ${role}`);
+    const expected = role === "super_admin" || role === "platform_admin"
+      ? false
+      : permissions.includes("financial_entries:update" as never);
+    assert.equal(permissions.includes("financial_entries:reverse" as never), expected, `reverse segue decisão nominal em ${role}`);
   }
 });
