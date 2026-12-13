@@ -151,7 +151,11 @@ if (!connectionString) {
           document: "12345678000190", municipalityCode: "3550308", credentialSecretRef: "secret://fiscal/test" }) } as never,
         {} as never, { assertAccess: async () => {} },
         { issue: async () => ({ kind: "unknown" }), lookup: async () => ({ found: false }),
-          cancel: async () => { raceCalls++; entered(); await allowPort; return { kind: "accepted" }; } } as never, actions);
+          cancel: async () => {
+            raceCalls++;
+            if (raceCalls > 1) return { kind: "accepted" };
+            entered(); await allowPort; return { kind: "accepted" };
+          } } as never, actions);
       const winner = racingService.cancel(actor, ids.documentIds[2]!, { client_action_id: randomUUID(), reason: "Vencedor" });
       await atPort;
       try {
