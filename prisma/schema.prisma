@@ -4664,7 +4664,9 @@ model ProcessDocumentPrint {
   tenant_id          String   @db.Uuid
   process_id         String   @db.Uuid
   document_type      String
-  party_id           String   @db.Uuid
+  // B-LEG-M08-06b — NULL quando o documento sai sem pessoa (decisao do dono 12/12); CHECK
+  // process_document_prints_party_required_chk: sem pessoa => sem papel e sem dado pessoal.
+  party_id           String?  @db.Uuid
   party_role         String?
   party_role_id      String?  @db.Uuid
   with_personal_data Boolean  @default(false)
@@ -4673,7 +4675,7 @@ model ProcessDocumentPrint {
 
   tenant         Tenant            @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   process        ImpoundProcess    @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict)
-  party          Party             @relation(fields: [tenant_id, party_id], references: [tenant_id, id], onDelete: Restrict)
+  party          Party?            @relation(fields: [tenant_id, party_id], references: [tenant_id, id], onDelete: Restrict)
   party_role_row ProcessPartyRole? @relation(fields: [tenant_id, party_role_id], references: [tenant_id, id], onDelete: Restrict)
 
   @@unique([tenant_id, id])

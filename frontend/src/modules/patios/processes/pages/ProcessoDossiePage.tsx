@@ -14,6 +14,7 @@ import { LancamentoChargeModal } from "../../charges/components/LancamentoCharge
 import { useStatement } from "../../charges/useStatement";
 import { useChargeComments } from "../../charges/useChargeComments";
 import { LiberacaoPanel } from "../../release/components/LiberacaoPanel";
+import { ExitDocumentsPanel } from "../components/ExitDocumentsPanel";
 import { LiquidacaoPanel } from "../../settlement/components/LiquidacaoPanel";
 import { NotificationsDossierSection } from "../../notifications/components/NotificationDispatchPanel";
 import { ReceivedDocumentsSection } from "../../notifications/components/ReceivedDocumentsSection";
@@ -284,15 +285,18 @@ export function ProcessoDossiePage() {
       // Ω5P PR-11 — Liberação I5. O painel orquestra por process.status × liberação em curso e consome os módulos
       // backend release/charging:settle.
       release: (
-        <LiberacaoPanel
-          process={process}
-          statement={statement}
-          context={context}
-          onDone={() => {
-            void reload();
-            void reloadStatement();
-          }}
-        />
+        <>
+          <LiberacaoPanel
+            process={process}
+            statement={statement}
+            context={context}
+            onDone={() => {
+              void reload();
+              void reloadStatement();
+            }}
+          />
+          <ExitDocumentsPanel processId={process.id} context={context} />
+        </>
       ),
       // Ω5P PR-15a/15b — Leilão administrativo (FSM de leilão, gate I8, sigilo art. 28) e a liquidação em cascata §6º
       // (cascata I7 + ciclo do saldo §12), silenciosa fora de AUCTION_CLOSED sem liquidação.
