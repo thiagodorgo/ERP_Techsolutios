@@ -170,7 +170,10 @@ export class FiscalDocumentService {
   }
 
   async summarizeForProcesses(actor: FiscalActor, rawProcessIds: readonly string[]) {
-    if (rawProcessIds.length === 0 || rawProcessIds.some((id) => !UUID.test(id)) || rawProcessIds.length > MAX_SUMMARY_PROCESS_IDS) {
+    if (rawProcessIds.length > MAX_SUMMARY_PROCESS_IDS) {
+      throw new FiscalDocumentError(400, "VALIDATION_ERROR", "process_ids_invalid", "processIds must contain 1 to 100 UUIDs.");
+    }
+    if (rawProcessIds.length === 0 || rawProcessIds.some((id) => !UUID.test(id))) {
       throw new FiscalDocumentError(400, "VALIDATION_ERROR", "process_ids_invalid", "processIds must contain 1 to 100 UUIDs.");
     }
     const ids = [...new Set(rawProcessIds)];

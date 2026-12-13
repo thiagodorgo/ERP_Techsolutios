@@ -36,6 +36,14 @@ class Ledger implements FiscalDocumentLedger {
   async loadYard() { return undefined; }
 }
 
+class CountingRepository extends InMemoryFiscalDocumentRepository {
+  listCount = 0;
+  override async listByProcessIds(tenantId: string, processIds: readonly string[]) {
+    this.listCount++;
+    return super.listByProcessIds(tenantId, processIds);
+  }
+}
+
 function document(overrides: Partial<FiscalDocument> = {}): FiscalDocument {
   const now = new Date("2026-12-01T12:00:00.000Z");
   return {
@@ -58,8 +66,9 @@ function document(overrides: Partial<FiscalDocument> = {}): FiscalDocument {
 
 function fixture(options: { deny?: readonly string[]; issuer?: NfseIssuerPort } = {}) {
   const ledger = new Ledger();
-  const repository = new InMemoryFiscalDocumentRepository(ledger);
+  const repository = new CountingRepository(ledger);
   const calls: NfsePdfRequest[] = [];
+  const authCalls: string[] = [];
   const issuer: NfseIssuerPort = options.issuer ?? {
     async issue() { return { kind: "accepted", externalId: "synthetic" }; },
     async lookup() { return { found: false }; },
@@ -67,19 +76,20 @@ function fixture(options: { deny?: readonly string[]; issuer?: NfseIssuerPort } 
   };
   const yardAuthorizer: FiscalYardAuthorizer = {
     async assertAccess(_actor, yardId) {
+      authCalls.push(yardId);
       if (options.deny?.includes(yardId)) throw new FiscalError(403, "FORBIDDEN", "yard_scope_forbidden", "Yard denied.");
     },
   };
   const service = new FiscalDocumentService(repository, {} as FiscalService, {} as ProcessPartyRoleRepository, yardAuthorizer, issuer);
   const actor = { tenantId: tenant, userId: randomUUID(), roles: ["finance"], permissions: ["fiscal_documents:read"] };
-  return { ledger, repository, service, actor, calls };
+  return { ledger, repository, service, actor, calls, authCalls };
 }
 
-async function withHttp(service: FiscalDocumentService, run: (base: string) => Promise<void>, permissions = ["fiscal_documents:read"]) {
+async function withHttp(service: FiscalDocumentService, run: (base: string) => Promise<void>, permissions = ["fiscal_documents:read"], tenantId = tenant) {
   const app = express();
   const userId = randomUUID();
   app.use((request, _response, next) => {
-    request.actor = { tenantId: tenant, userId, email: `m0706-${userId}@example.invalid`, authType: "jwt", roles: ["finance"], permissions };
+    request.actor = { tenantId, userId, email: `m0706-${userId}@example.invalid`, authType: "jwt", roles: ["finance"], permissions };
     next();
   });
   app.use("/api/v1", createFiscalRouter(undefined, async () => service, async () => ({ roles: ["finance"], permissions, source: "persistent_rbac" })));
@@ -145,6 +155,17 @@ test("T-03 processo alheio desconhecido e id malformado têm o mesmo 404", async
   await assert.rejects(c.service.fetchPdf(actor(otherTenant), { processId: processA, chargeId: chargeA }), { reason: "process_not_found", statusCode: 404 });
   assert.equal(c.calls.length, 0);
   assert.ok(await c.service.fetchPdf(c.actor, { processId: processA, chargeId: chargeA }));
+  await withHttp(c.service, async (base) => {
+    const read = async (processId: string) => {
+      const response = await fetch(base + pdfPath(processId));
+      return { status: response.status, body: await response.json() };
+    };
+    const expected = await read(unknown);
+    assert.equal(expected.status, 404);
+    assert.equal((expected.body as { error: { reason: string } }).error.reason, "process_not_found");
+    assert.deepEqual(await read(processA), expected);
+    assert.deepEqual(await read("not-a-uuid"), expected);
+  }, ["fiscal_documents:read"], otherTenant);
 });
 
 test("T-04b fora do pátio e pátio nulo respondem como processo desconhecido", async () => {
@@ -161,6 +182,12 @@ test("T-04b fora do pátio e pátio nulo respondem como processo desconhecido", 
     assert.deepEqual(await read(pdfPath(processB, chargeB)), expected);
     assert.deepEqual(await read(listPath(processB)), expected);
   });
+  await withHttp(c.service, async (base) => {
+    const read = async (path: string) => { const r = await fetch(base + path); return { status: r.status, body: await r.json() }; };
+    const unknown = await read(pdfPath(randomUUID(), chargeB));
+    assert.deepEqual(await read(pdfPath(processB, chargeB)), unknown);
+    assert.deepEqual(await read(listPath(processB)), unknown);
+  }, ["fiscal_documents:read"], otherTenant);
   assert.equal(c.calls.length, 0);
 });
 
@@ -225,11 +252,17 @@ test("T-07 lista e resume uma página de cem processos", async () => {
   const one = await c.service.summarizeForProcesses(c.actor, [processA]);
   assert.deepEqual(one, [{ processId: processA, documentTypes: ["NFSE"], canOpen: true }]);
   const hundred = Array.from({ length: 100 }, (_, index) => index === 0 ? processA : randomUUID());
+  const beforeHundred = c.repository.listCount;
   assert.deepEqual(await c.service.summarizeForProcesses(c.actor, hundred), one);
+  assert.equal(c.repository.listCount - beforeHundred, 1, "um lote faz uma consulta de documentos");
+  const beforeInvalid = c.repository.listCount;
   for (const ids of [[], ["not-a-uuid"], [...hundred, processA]]) {
     await assert.rejects(c.service.summarizeForProcesses(c.actor, ids), { statusCode: 400, reason: "process_ids_invalid" });
   }
+  assert.equal(c.repository.listCount, beforeInvalid, "lote inválido não consulta documentos");
+  const beforeDuplicate = c.repository.listCount;
   assert.deepEqual(await c.service.summarizeForProcesses(c.actor, [processA, processA]), one);
+  assert.equal(c.repository.listCount - beforeDuplicate, 1);
   assert.deepEqual(await c.service.listForProcess(c.actor, randomUUID()).catch((error: unknown) => ({ reason: (error as { reason: string }).reason })), { reason: "process_not_found" });
   c.ledger.yards.set(`${tenant}:${processB}`, yardB);
   assert.deepEqual(await c.service.listForProcess(c.actor, processB), []);
