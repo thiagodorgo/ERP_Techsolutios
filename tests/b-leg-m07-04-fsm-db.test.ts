@@ -15,7 +15,7 @@ if (!connectionString) {
   const { FiscalDocumentService } = await import("../src/modules/fiscal/fiscal-document.service.js");
   const { createEphemeralRole } = await import("./helpers/auth-identity-fixture.js");
 
-  test("T-21 despacho atrasado não altera situação confirmada nem cancelamento", async () => {
+  test("T-21 despacho atrasado não altera situação confirmada nem cancelamento", async (t) => {
     const admin = createPrismaClient(connectionString);
     const suffix = randomUUID();
     const tenant = await admin.tenant.create({ data: { name: "Fiscal FSM DB", slug: `fiscal-fsm-${suffix}` } });
@@ -79,6 +79,25 @@ if (!connectionString) {
       assert.equal(leased?.id, ids.documentId);
       assert.ok(leased?.dispatchGeneration);
       assert.equal(await repository.markSent(tenant.id, ids.documentId, at, 30_000, leased.dispatchGeneration), true);
+      await t.test("T-22 despacho SENT bloqueia refresh e o job não consulta o emissor", async () => {
+        let queries = 0;
+        const service = new FiscalDocumentService(repository,
+          { resolveDocumentIssuer: async () => { queries++; throw new Error("unexpected_issuer_lookup"); } } as never,
+          {} as never, { assertAccess: async () => {} },
+          { queryStatus: async () => { queries++; throw new Error("unexpected_status_query"); } } as never);
+        const before = await withTenantRls(role!.client, tenant.id, (tx) => tx.fiscalDocument.findFirst({
+          where: { tenant_id: tenant.id, id: ids.documentId },
+        }));
+        await assert.rejects(service.refresh({ tenantId: tenant.id, userId: ids.userId,
+          roles: ["manager"], permissions: [] }, ids.documentId),
+        (error: unknown) => typeof error === "object" && error !== null && "statusCode" in error &&
+          error.statusCode === 409 && "reason" in error && error.reason === "dispatch_in_flight");
+        assert.equal(await repository.claimNextDueRefresh(tenant.id, at, 30_000), undefined);
+        assert.equal(queries, 0);
+        assert.deepEqual(await withTenantRls(role!.client, tenant.id, (tx) => tx.fiscalDocument.findFirst({
+          where: { tenant_id: tenant.id, id: ids.documentId },
+        })), before);
+      });
       const unknown = await repository.markUnknown(tenant.id, ids.documentId, at, leased.dispatchGeneration);
       assert.equal(unknown?.status, "UNKNOWN");
 
