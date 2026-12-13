@@ -1,4 +1,4 @@
-import { AlertTriangle, Banknote, CheckCircle2, Play, Receipt, SkipForward } from "lucide-react";
+import { AlertTriangle, Banknote, CheckCircle2, Play, Plus, Receipt, SkipForward } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { ColumnBars, DayBars, type ColumnBarTone, type DayBar } from "../../../../components/charts";
@@ -186,12 +186,20 @@ export function FinanceiroViewC(model: FinanceiroViewModel) {
       title="Conferência do caixa"
       subtitle={`${longToday()} · baixe o que venceu, confira o que entrou e saiu e concilie com o banco.`}
       actions={
-        canStart && !model.failed && model.access.readEntries && model.access.readTitles ? (
-          <button type="button" className="pat-btn pat-btn--primary" onClick={startConference}>
-            <Play size={14} aria-hidden="true" />
-            Começar a conferência
-          </button>
-        ) : undefined
+        <>
+          {canStart && !model.failed && model.access.readEntries && model.access.readTitles ? (
+            <button type="button" className="pat-btn pat-btn--primary" onClick={startConference}>
+              <Play size={14} aria-hidden="true" />
+              Começar a conferência
+            </button>
+          ) : null}
+          {model.access.createEntry && !model.failed ? (
+            <button type="button" className="pat-btn" onClick={model.onNewEntry}>
+              <Plus size={15} aria-hidden="true" />
+              Lançamento avulso
+            </button>
+          ) : null}
+        </>
       }
     />
   );

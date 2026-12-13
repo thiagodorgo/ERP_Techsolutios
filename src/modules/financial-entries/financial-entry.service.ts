@@ -26,6 +26,8 @@ import {
   type ChequePendingReaderResolver,
 } from "../financial-titles/cheque-pending-reader.js";
 import { BUSINESS_TIMEZONE, deriveBusinessDate, parseBusinessDate } from "../../config/business-time.js";
+import { getMemoryFinancialCategoryRepositoryForTests } from "../registry/financial-classifications/financial-classifications.service.js";
+import type { FinancialCategory } from "../registry/financial-classifications/financial-classifications.types.js";
 import {
   assertUndoOrdersCoverEveryRefusal,
   buildUndoOwnerPolicies,
@@ -46,6 +48,7 @@ import {
   currencyMismatchError,
   entryNotFoundError,
   invalidAccountReferenceError,
+  invalidFinancialCategoryReferenceError,
   periodClosedError,
   reconciliationStaleError,
   settlementEntryImmutableError,
@@ -83,6 +86,7 @@ import {
   parseOptionalFilterDate,
   parseOptionalFilterUuid,
   parseOptionalReconciliationRef,
+  parseOptionalUuid,
   parsePaymentMethod,
   parseReconciledFlag,
   parseRequiredUuid,
@@ -138,6 +142,11 @@ const AGGREGATE_MAX_DAYS = 92;
 const AGGREGATE_MAX_MONTHS = 24;
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
 
+export type FinancialEntryClassificationResolver = {
+  /** B-LEG-M12-08H — devolve a categoria visível (global ou do tenant). O PREDICADO de tipo/atividade vive em `resolveActiveHistoryCategory`, num lugar só. */
+  financialCategory: (tenantId: string, financialCategoryId: string) => Promise<FinancialCategory | undefined>;
+};
+
 /** As portas novas do B-SAN3-12a, num objeto (o 7º parâmetro), para não reordenar os seis de antes. */
 export type FinancialEntryServiceExtras = {
   /** §4.2 — conjunto "cheque pendente do título" pelo POOL (fast-fail). Default: a porta estreita do título. */
@@ -146,6 +155,8 @@ export type FinancialEntryServiceExtras = {
   readonly readUnreconcileDelegation?: ReconciliationDelegationReader;
   /** §4.5 — fonte do agregado. Default: o próprio repositório, quando ele o implementa. */
   readonly aggregateReader?: FinancialEntryAggregateReader;
+  /** B-LEG-M12-08H — portal da lista fechada do histórico. Default: as fábricas de memória/Prisma injetam. */
+  readonly financialCategoryResolver?: FinancialEntryClassificationResolver;
 };
 
 function titleHasPendingChequeError(cheques: readonly { readonly id: string; readonly amount: number }[]): FinancialEntryError {
@@ -341,11 +352,16 @@ export class FinancialEntryService {
     const amount = parseAmount(body.amount);
     const paymentMethod = parsePaymentMethod(body.payment_method ?? body.paymentMethod);
     const category = parseOptionalCategory(body.category);
+    const financialCategoryId = parseOptionalUuid(body.financial_category_id ?? body.financialCategoryId, "financialCategoryId");
     const description = parseOptionalDescription(body.description);
     const clientActionId = parseOptionalClientActionId(body.client_action_id ?? body.clientActionId);
     // B-SAN3-20 (D4, decisão do dono = A) — dinheiro de cheque só entra pela compensação do cheque registrado.
     // Precedência pública: 400 de corpo → 400/422 de conta → 422 cheque_required → 422 period_closed.
     if (paymentMethod === "check") throw chequeRequiredError();
+
+    if (financialCategoryId !== undefined) {
+      await this.resolveActiveHistoryCategory(actor.tenantId, financialCategoryId);
+    }
 
     // CHOKEPOINT (D-Ω4-A3) — toda escrita de lançamento atravessa ANTES de gravar (competência fechada
     // → 422 period_closed). Mesma tabela financial_period_closes do título (chokepoint reusado).
@@ -359,6 +375,7 @@ export class FinancialEntryService {
       currency,
       paymentMethod,
       category,
+      financialCategoryId,
       occurredAt,
       competencia,
       description,
@@ -503,6 +520,7 @@ export class FinancialEntryService {
         currency: locked.currency,
         paymentMethod: locked.paymentMethod,
         category: locked.category,
+        financialCategoryId: locked.financialCategoryId,
         occurredAt,
         competencia,
         description: `Estorno de ${locked.id}`,
@@ -662,6 +680,7 @@ export class FinancialEntryService {
     const competencia = deriveCompetencia(occurredAt);
     const description = parseOptionalDescription(body.description);
     const clientActionId = parseOptionalClientActionId(body.client_action_id ?? body.clientActionId);
+    const financialCategoryId = parseOptionalUuid(body.financial_category_id ?? body.financialCategoryId, "financialCategoryId");
 
     const titleService = await this.resolveTitleService();
     const titleActor = this.toTitleActor(actor);
@@ -684,6 +703,10 @@ export class FinancialEntryService {
     // receivable → dinheiro ENTRA (in); payable → dinheiro SAI (out).
     const direction = title.direction === "receivable" ? "in" : "out";
 
+    if (financialCategoryId !== undefined) {
+      await this.resolveActiveHistoryCategory(actor.tenantId, financialCategoryId);
+    }
+
     await this.assertPeriodOpen(actor.tenantId, competencia);
 
     const uow = await this.resolveUow();
@@ -705,6 +728,7 @@ export class FinancialEntryService {
         competencia,
         description,
         clientActionId,
+        financialCategoryId,
       });
     });
   }
@@ -753,6 +777,18 @@ export class FinancialEntryService {
 
   private async assertNoPendingCheque(pending: readonly { readonly id: string; readonly amount: number }[]): Promise<void> {
     if (pending.length > 0) throw titleHasPendingChequeError(pending);
+  }
+
+  // B-LEG-M12-08H — a lista fechada do histórico: categoria visível (global ou do tenant), ativa e kind=HISTORICO.
+  private async resolveActiveHistoryCategory(tenantId: string, financialCategoryId: string): Promise<void> {
+    const resolver = this.extras.financialCategoryResolver;
+    if (!resolver) {
+      throw invalidFinancialCategoryReferenceError();
+    }
+    const item = await resolver.financialCategory(tenantId, financialCategoryId);
+    if (!(item !== undefined && item.isActive && item.kind === "HISTORICO")) {
+      throw invalidFinancialCategoryReferenceError();
+    }
   }
 
   private assertMutable(entry: FinancialEntry): void {
@@ -885,6 +921,7 @@ export type TitlePaymentInUnitInput = {
   readonly competencia: string;
   readonly description?: string;
   readonly clientActionId?: string;
+  readonly financialCategoryId?: string;
 };
 
 /**
@@ -918,6 +955,7 @@ export async function applyTitlePaymentInUnit(ctx: FinancialUowContext, input: T
     competencia: input.competencia,
     description: input.description,
     clientActionId: input.clientActionId,
+    financialCategoryId: input.financialCategoryId,
     createdBy: input.userId,
     updatedBy: input.userId,
   });
@@ -965,6 +1003,11 @@ export async function applyTitlePaymentInUnit(ctx: FinancialUowContext, input: T
 const memoryEntryRepository = new InMemoryFinancialEntryRepository();
 let defaultServicePromise: Promise<FinancialEntryService> | undefined;
 
+const memoryClassificationResolver: FinancialEntryClassificationResolver = {
+  financialCategory: (tenantId, financialCategoryId) =>
+    getMemoryFinancialCategoryRepositoryForTests().findVisibleById(tenantId, financialCategoryId),
+};
+
 // AccountReader InMemory: lê o repositório InMemory de Contas (mesmo singleton do Ω4-1) para moeda/
 // atividade/saldo de abertura.
 const memoryAccountReader: AccountReader = {
@@ -985,7 +1028,7 @@ export function createMemoryFinancialEntryService(): FinancialEntryService {
     () => Promise.resolve(createMemoryFinancialTitleService()),
     undefined,
     undefined,
-    { aggregateReader: memoryEntryRepository },
+    { aggregateReader: memoryEntryRepository, financialCategoryResolver: memoryClassificationResolver },
   );
 }
 
@@ -1007,19 +1050,25 @@ export function resetFinancialEntryRuntimeForTests(): void {
 }
 
 async function createPrismaFinancialEntryService(): Promise<FinancialEntryService> {
-  const [{ createPrismaFinancialEntryRepository, createPrismaAccountReader }, { createPrismaFinancialPeriodCloseRepository }, { createDefaultFinancialTitleService }] =
+  const [{ createPrismaFinancialEntryRepository, createPrismaAccountReader }, { createPrismaFinancialPeriodCloseRepository }, { createDefaultFinancialTitleService }, { createPrismaFinancialCategoryRepository }] =
     await Promise.all([
       import("./financial-entry-prisma.repository.js"),
       import("../financial-titles/financial-title-prisma.repository.js"),
       import("../financial-titles/financial-title.service.js"),
+      import("../registry/financial-classifications/financial-classifications-prisma.repository.js"),
     ]);
-  const [repository, accountReader, periodCloseRepository] = await Promise.all([
+  const [repository, accountReader, periodCloseRepository, categories] = await Promise.all([
     createPrismaFinancialEntryRepository(),
     createPrismaAccountReader(),
     createPrismaFinancialPeriodCloseRepository(),
+    createPrismaFinancialCategoryRepository(),
   ]);
+  const financialCategoryResolver: FinancialEntryClassificationResolver = {
+    financialCategory: (tenantId, financialCategoryId) => categories.findVisibleById(tenantId, financialCategoryId),
+  };
   // Chokepoint REUSADO: mesma tabela financial_period_closes (repo de fechamento do título).
   return new FinancialEntryService(repository, periodCloseRepository, accountReader, createDefaultFinancialTitleService, undefined, undefined, {
     aggregateReader: repository,
+    financialCategoryResolver,
   });
 }

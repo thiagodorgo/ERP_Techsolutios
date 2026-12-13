@@ -39,6 +39,7 @@ export type FinancialEntry = {
   readonly currency: string;
   readonly paymentMethod: string;
   readonly category?: string;
+  readonly financialCategoryId?: string;
   readonly occurredAt: Date;
   readonly competencia: string;
   readonly description?: string;
@@ -67,6 +68,7 @@ export type CreateFinancialEntryInput = {
   readonly currency: string;
   readonly paymentMethod: string;
   readonly category?: string;
+  readonly financialCategoryId?: string;
   readonly occurredAt: Date;
   readonly competencia: string;
   readonly description?: string;

@@ -42,6 +42,7 @@ export class PrismaFinancialEntryRepository implements FinancialEntryRepository,
           currency: input.currency,
           payment_method: input.paymentMethod,
           category: input.category ?? null,
+          financial_category_id: input.financialCategoryId ?? null,
           occurred_at: input.occurredAt,
           competencia: input.competencia,
           description: input.description ?? null,
@@ -301,6 +302,7 @@ function mapRecord(record: {
   readonly currency: string;
   readonly payment_method: string;
   readonly category: string | null;
+  readonly financial_category_id: string | null;
   readonly occurred_at: Date;
   readonly competencia: string;
   readonly description: string | null;
@@ -327,6 +329,7 @@ function mapRecord(record: {
     currency: record.currency,
     paymentMethod: record.payment_method,
     category: record.category ?? undefined,
+    financialCategoryId: record.financial_category_id ?? undefined,
     occurredAt: record.occurred_at,
     competencia: record.competencia,
     description: record.description ?? undefined,

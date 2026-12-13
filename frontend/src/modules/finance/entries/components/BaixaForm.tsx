@@ -6,6 +6,7 @@ import type { FinancialAccount } from "../../accounts/financial-accounts.types";
 import { formatBRL } from "../../titles/financial-titles.adapter";
 import type { BaixaPaymentMethod, FinancialTitle, PayFinancialTitlePayload } from "../../titles/financial-titles.types";
 import { financeErrorMessage, financeErrorReason } from "../finance-errors";
+import type { HistoryCategory } from "../../classifications/financial-categories.types";
 import type { TitleCheque, UnlinkResult } from "../financial-entries.types";
 import { BAIXA_PAYMENT_METHODS, formatMoneyInput, newClientActionId, payPayloadFor, titleOpenBalance } from "../useFinanceActions";
 import { DesvincularChequeModal } from "./DesvincularChequeModal";
@@ -58,6 +59,7 @@ export function BaixaForm({
   canUnlinkCheque,
   canCancelCheque,
   actions,
+  history,
   onDone,
   onClose,
 }: {
@@ -69,6 +71,13 @@ export function BaixaForm({
   /** `cheques:update` — o gate exato da rota POST /cheques/:id/cancel (CE-G2). */
   readonly canCancelCheque: boolean;
   readonly actions: BaixaActions;
+  /** B-LEG-M12-08H — estado da lista fechada de históricos (obrigatória na tela). */
+  readonly history: {
+    readonly items: readonly HistoryCategory[];
+    readonly loading: boolean;
+    readonly error: string | null;
+    readonly forbidden: boolean;
+  };
   readonly onDone: (title: FinancialTitle) => void;
   readonly onClose: () => void;
 }) {
@@ -77,6 +86,7 @@ export function BaixaForm({
   const [clientActionId] = useState(newClientActionId);
   const [current, setCurrent] = useState(title);
   const [accountId, setAccountId] = useState(() => (activeAccounts.some((account) => account.id === initialAccountId) ? (initialAccountId as string) : ""));
+  const [financialCategoryId, setFinancialCategoryId] = useState("");
   const [amountText, setAmountText] = useState(() => formatMoneyInput(titleOpenBalance(title)));
   const [date, setDate] = useState(() => localIsoDate());
   const [method, setMethod] = useState<BaixaPaymentMethod>("pix");
@@ -142,9 +152,9 @@ export function BaixaForm({
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (phase !== "form") return;
-    const payload = payPayloadFor({ accountId, amountText, date, method }, clientActionId);
+    const payload = payPayloadFor({ accountId, amountText, date, method, financialCategoryId }, clientActionId);
     if (!payload) {
-      setMessage(!accountId ? "Escolha a conta." : "Informe um valor maior que zero e a data.");
+      setMessage(!accountId ? "Escolha a conta." : !financialCategoryId ? "Escolha o histórico bancário." : "Informe um valor maior que zero e a data.");
       return;
     }
     setMessage(null);
@@ -325,6 +335,23 @@ export function BaixaForm({
         <label className="ui-field">
           <span>{receivable ? "Data do recebimento" : "Data do pagamento"}</span>
           <input className="ui-input" name="data" type="date" value={date} disabled={locked} onChange={(event) => setDate(event.target.value)} />
+        </label>
+        <label className="ui-field">
+          <span>Histórico bancário</span>
+          <select className="ui-input" name="historico" value={financialCategoryId} disabled={locked || history.loading} onChange={(event) => setFinancialCategoryId(event.target.value)}>
+            <option value="">Escolha o histórico</option>
+            {history.items.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.name}
+              </option>
+            ))}
+          </select>
+          {history.loading ? <small style={{ color: "#64748B" }}>Carregando históricos…</small> : null}
+          {history.forbidden ? <small style={{ color: "#B91C1C" }}>Seu perfil não pode consultar os históricos.</small> : null}
+          {history.error ? <small style={{ color: "#B91C1C" }}>{history.error}</small> : null}
+          {!history.loading && !history.forbidden && !history.error && history.items.length === 0 ? (
+            <small style={{ color: "#B45309" }}>Nenhum histórico ativo disponível.</small>
+          ) : null}
         </label>
         <label className="ui-field">
           <span>{receivable ? "Conta que recebeu" : "Conta de saída"}</span>

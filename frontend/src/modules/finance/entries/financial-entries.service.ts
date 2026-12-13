@@ -9,6 +9,7 @@ import {
   adaptUnlinkResult,
 } from "./financial-entries.adapter";
 import type {
+  CreateFinancialEntryPayload,
   EntriesAggregate,
   EntriesAggregateQuery,
   FinanceApiContext,
@@ -50,6 +51,14 @@ export async function listFinancialEntries(context: FinanceApiContext, filters: 
   } catch {
     return { items: [], pagination: { limit: 0, offset: 0, total: 0 }, source: "fallback", fallbackReason: "Não foi possível consultar o extrato." };
   }
+}
+
+export async function createFinancialEntry(context: FinanceApiContext, payload: CreateFinancialEntryPayload): Promise<FinancialEntry> {
+  const entry = adaptFinancialEntryResponse(
+    await apiRequest<unknown>("/financial-entries", { ...context, method: "POST", body: payload }),
+  );
+  if (!entry) throw new Error("invalid_financial_entry_response");
+  return entry;
 }
 
 export async function getFinancialEntry(context: FinanceApiContext, entryId: string): Promise<FinancialEntry> {
