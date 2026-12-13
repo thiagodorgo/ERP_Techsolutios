@@ -74,17 +74,19 @@ export class AuctionEventController {
     return { status: 207, body: toRecordResultsDto(result) };
   }
 
-  // B-LEG-M06-04 — importação de arquivo (tela + record_result + transition). §2.8: só import_id/row_count/applied_count.
+  // B-LEG-M06-04 — importação de arquivo (tela + record_result + transition). §2.8: só import_id/contagens.
   async importResults(request: Request) {
     const actor = requireTenantContext(request);
     if (!this.resolveAuctionService) throw new Error("AuctionService resolver not configured");
     const result = await (await this.resolveAuctionService()).importResults(actor, readRouteParam(request.params.eventId), request.body ?? {});
     await recordRequestAuditBestEffort(request, { action: "auction.result.imported", resourceType: "auction_event",
       resourceId: readRouteParam(request.params.eventId),
-      outcome: result.status === "REJECTED" ? "failure" : "success",
-      severity: result.status === "REJECTED" ? "warning" : "info",
-      metadata: { import_id: result.importId ?? null, row_count: result.rowCount, applied_count: result.appliedCount } });
-    return { status: result.created ? 201 : 200, body: toImportResultsDto(result) };
+      outcome: result.status === "INTERRUPTED" ? "failure" : "success",
+      severity: result.status === "INTERRUPTED" ? "warning" : "info",
+      metadata: { import_id: result.importId ?? null, row_count: result.rowCount, applied_count: result.appliedCount, rejected_count: result.rejectedCount } });
+    // R2-1886: 201 primeira execução totalmente aplicada; 200 replay; 207 PARTIAL (mistura); 500 INTERRUPTED.
+    const status = !result.created ? 200 : result.status === "COMPLETE" ? 201 : result.status === "PARTIAL" ? 207 : 500;
+    return { status, body: toImportResultsDto(result) };
   }
 
   // B-LEG-M06-04 — retirada de lote (tela + manage + transition). §2.8: só lotId no audit.

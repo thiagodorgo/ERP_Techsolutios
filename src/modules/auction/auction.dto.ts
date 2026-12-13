@@ -1,6 +1,7 @@
 import {
   maskEdictReference,
 } from "./auction.validators.js";
+import { centsToMoney, moneyToCents } from "../charging/charge.validators.js";
 import type {
   AuctionAttempt,
   AuctionClassification,
@@ -106,6 +107,17 @@ export function toAuctionEdictDto(edict: AuctionEdict, canAppraise = false) {
   };
 }
 
+// E-DONO-180 (b) — resíduo de 1ª ordem: max(0, dívida congelada − valor arrematado), em centavos exatos (NUNCA float).
+// DERIVADO dos dois operandos JÁ persistidos e imutáveis na linha SOLD; não cria coluna. Herda a visibilidade de
+// debt_snapshot_amount (o campo só emerge onde o snapshot emerge). null quando não há fotografia (não é linha SOLD
+// com snapshot). "0.00" quando a venda cobre a dívida.
+function residualFromSale(debtSnapshotAmount: string | null | undefined, soldAmount: string | null | undefined): string | null {
+  if (debtSnapshotAmount === undefined || debtSnapshotAmount === null) return null;
+  const sold = soldAmount === undefined || soldAmount === null ? "0.00" : soldAmount;
+  const residualCents = moneyToCents(debtSnapshotAmount) - moneyToCents(sold);
+  return centsToMoney(Math.max(0, residualCents));
+}
+
 // §allowlist: tenant_id NUNCA é exposto (resolvido pelo ator autenticado). Superfície do CONSOLE AUTENTICADO
 // (impound:read/transition). notes é dado de domínio visível ao operador autorizado (RLS + permissão), mas JAMAIS
 // entra no payload da cadeia nem no audit.
@@ -180,6 +192,8 @@ export function toRecordSaleDto(result: RecordSaleResult) {
       attempt: { ...toAuctionAttemptDto(result.attempt),
         debt_snapshot_amount: attempt.debtSnapshotAmount ?? null,
         debt_snapshot_at: attempt.debtSnapshotAt ? attempt.debtSnapshotAt.toISOString() : null,
+        // E-DONO-180 (b): o que a venda não cobrir fica ANOTADO (mesma visibilidade de debt_snapshot_amount).
+        saldo_devedor_residual: residualFromSale(attempt.debtSnapshotAmount, result.attempt.soldAmount),
         lot_number: attempt.lotNumber ?? null,
         external_ref: attempt.externalRef ?? null,
         origin: attempt.origin ?? null,
@@ -203,11 +217,12 @@ export function toRecordResultsDto(result: { readonly rows: unknown[]; readonly 
 }
 
 // B-LEG-M06-04 — importação de arquivo (importResults): import_id, sha, contagens, linhas
-// §2.8: file_name sem path; sha+contagens; sem base64/bucket/key
-export function toImportResultsDto(result: { readonly importId?: string; readonly fileSha256?: string; readonly rowCount: number; readonly appliedCount: number; readonly status: string; readonly rows: unknown[]; readonly created: boolean }) {
+// §2.8: file_name sem path; sha+contagens; sem base64/bucket/key; linhas só com row/status/code/reason/attempt_id.
+export function toImportResultsDto(result: { readonly importId?: string; readonly fileSha256?: string; readonly rowCount: number; readonly appliedCount: number; readonly replayedCount?: number; readonly rejectedCount?: number; readonly status: string; readonly rows: unknown[]; readonly created: boolean }) {
   return { data: { import_id: result.importId ?? null, file_sha256: result.fileSha256 ?? null,
-    row_count: result.rowCount, applied_count: result.appliedCount, status: result.status,
-    rows: result.rows, created: result.created } };
+    row_count: result.rowCount, applied_count: result.appliedCount,
+    replayed_count: result.replayedCount ?? 0, rejected_count: result.rejectedCount ?? 0,
+    status: result.status, rows: result.rows, created: result.created } };
 }
 
 // B-LEG-M06-04 — retirada de lote (withdrawLot): lote atualizado

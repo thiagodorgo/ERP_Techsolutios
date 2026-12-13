@@ -486,8 +486,10 @@ export type ImportResultsInput = {
 
 export type ImportResultRow = {
   readonly row: number;
+  readonly status: AuctionResultImportRowStatus; // PENDING|APPLIED|REPLAYED|REJECTED|INTERRUPTED
   readonly code?: string;
   readonly reason?: string; // PT-BR, sem PII
+  readonly attempt_id?: string;
 };
 
 export type ImportResultsResult = {
@@ -495,7 +497,9 @@ export type ImportResultsResult = {
   readonly fileSha256: string;
   readonly rowCount: number;
   readonly appliedCount: number;
-  readonly status: string;
+  readonly replayedCount: number;
+  readonly rejectedCount: number;
+  readonly status: AuctionResultImportStatus;
   readonly rows: readonly ImportResultRow[];
   readonly created: boolean;
 };
@@ -515,7 +519,10 @@ export type WithdrawLotResult = {
   readonly processStatus?: ImpoundStatus;
 };
 
-// B-LEG-M06-04 — registro de import (para DTO)
+// B-LEG-M06-04 — registro de import (R2-1886 G2; contagens derivadas dos recibos)
+export type AuctionResultImportStatus = "PROCESSING" | "COMPLETE" | "PARTIAL" | "INTERRUPTED";
+export type AuctionResultImportRowStatus = "PENDING" | "APPLIED" | "REPLAYED" | "REJECTED" | "INTERRUPTED";
+
 export type AuctionResultImportRecord = {
   readonly id: string;
   readonly tenantId: string;
@@ -524,9 +531,29 @@ export type AuctionResultImportRecord = {
   readonly fileName: string;
   readonly rowCount: number;
   readonly appliedCount: number;
-  readonly status: string;
+  readonly replayedCount: number;
+  readonly rejectedCount: number;
+  readonly status: AuctionResultImportStatus;
   readonly createdBy?: string;
   readonly createdAt: Date;
+  readonly updatedAt?: Date;
+};
+
+// Recibo por linha (espelha auction_result_import_rows; §2.8 sem PII)
+export type AuctionResultImportRowRecord = {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly importId: string;
+  readonly rowNumber: number;
+  readonly outcome?: string;
+  readonly externalRef?: string;
+  readonly processId?: string;
+  readonly attemptId?: string;
+  readonly status: AuctionResultImportRowStatus;
+  readonly errorCode?: string;
+  readonly errorReason?: string;
+  readonly createdAt: Date;
+  readonly completedAt?: Date;
 };
 
 export class AuctionError extends Error {

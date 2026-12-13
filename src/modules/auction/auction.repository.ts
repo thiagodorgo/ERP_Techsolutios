@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { canAccessScopedResource, type EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
-import type { AuctionClassification, AuctionEventChangeRecord, AuctionEventFields, AuctionEventListQuery, AuctionEventRecord, AuctionEventSummary, AuctionLotListResult, AuctionLotProcessSnapshot, AuctionLotRecord, AuctionResultImportRecord } from "./auction.types.js";
+import type { AuctionClassification, AuctionEventChangeRecord, AuctionEventFields, AuctionEventListQuery, AuctionEventRecord, AuctionEventSummary, AuctionLotListResult, AuctionLotProcessSnapshot, AuctionLotRecord, AuctionResultImportRecord, AuctionResultImportRowRecord } from "./auction.types.js";
 import { AUCTION_CLASSIFICATIONS } from "./auction.types.js";
 
 import type { ImpoundRepository, MemoryImpoundAuctionDep } from "../impound/impound.repository.js";
@@ -524,6 +524,11 @@ export interface AuctionRepository {
   getLotById?(tenantId: string, eventId: string, lotId: string): Promise<import("./auction.types.js").AuctionLotRecord | undefined>;
   withdrawLotAtomic?(input: { tenantId: string; eventId: string; lotId: string; reason: string; actorId?: string; occurredAt: Date }): Promise<import("./auction.types.js").AuctionLotRecord>;
   getResultImportBySha256?(tenantId: string, eventId: string, fileSha256: string): Promise<import("./auction.types.js").AuctionResultImportRecord | undefined>;
+  // R2-1886 G2 — import por linha idempotente (recibos)
+  createResultImport?(record: import("./auction.types.js").AuctionResultImportRecord): Promise<void>;
+  listResultImportRows?(tenantId: string, importId: string): Promise<readonly import("./auction.types.js").AuctionResultImportRowRecord[]>;
+  saveResultImportRow?(record: import("./auction.types.js").AuctionResultImportRowRecord): Promise<void>;
+  finalizeResultImport?(input: { tenantId: string; importId: string; status: import("./auction.types.js").AuctionResultImportStatus; appliedCount: number; replayedCount: number; rejectedCount: number }): Promise<void>;
   saveResultImport?(record: import("./auction.types.js").AuctionResultImportRecord): Promise<void>;
   reset?(): void;
 }
@@ -604,6 +609,7 @@ export class InMemoryAuctionRepository implements AuctionRepository {
   // B-LEG-M06-04 — in-memory lots store (for getLotById/withdrawLotAtomic tests)
   private readonly lotsById = new Map<string, AuctionLotRecord>();
   private readonly resultImports = new Map<string, AuctionResultImportRecord>();
+  private readonly resultImportRows = new Map<string, AuctionResultImportRowRecord>();
   private readonly profiles = new Map<string, AuctionProfile>();
   private readonly regimeByProcess = new Map<string, AuctionProfile>();
 
@@ -1045,6 +1051,12 @@ export class InMemoryAuctionRepository implements AuctionRepository {
       winnerRef: input.winnerRef,
       soldAmount,
       saleNoteReference: input.saleNoteReference,
+      // B-LEG-M06-04 — resultado e fotografia da dívida no arremate (espelha o repo Prisma)
+      lotNumber: input.lotNumber ?? undefined,
+      origin: input.origin ?? "MANUAL",
+      externalRef: input.externalRef ?? undefined,
+      debtSnapshotAmount: input.debtSnapshotAmount ?? "0.00",
+      debtSnapshotAt: input.debtSnapshotAt,
       recordedBy: input.actorId,
       createdAt: now,
       updatedAt: now,
@@ -1286,9 +1298,41 @@ export class InMemoryAuctionRepository implements AuctionRepository {
     return undefined;
   }
 
-  // B-LEG-M06-04 — in-memory saveResultImport
+  // B-LEG-M06-04 — in-memory createResultImport (batch)
+  async createResultImport(record: AuctionResultImportRecord): Promise<void> {
+    this.resultImports.set(record.id, record);
+  }
+
+  // B-LEG-M06-04 — in-memory saveResultImport (compat; alias de createResultImport)
   async saveResultImport(record: AuctionResultImportRecord): Promise<void> {
     this.resultImports.set(record.id, record);
+  }
+
+  // B-LEG-M06-04 — in-memory listResultImportRows
+  async listResultImportRows(tenantId: string, importId: string): Promise<readonly AuctionResultImportRowRecord[]> {
+    return [...this.resultImportRows.values()]
+      .filter((row) => row.tenantId === tenantId && row.importId === importId)
+      .sort((left, right) => left.rowNumber - right.rowNumber);
+  }
+
+  // B-LEG-M06-04 — in-memory saveResultImportRow (upsert por row_number)
+  async saveResultImportRow(record: AuctionResultImportRowRecord): Promise<void> {
+    const key = `${record.importId}:${record.rowNumber}`;
+    this.resultImportRows.set(key, record);
+  }
+
+  // B-LEG-M06-04 — in-memory finalizeResultImport (contagens derivadas dos recibos)
+  async finalizeResultImport(input: { tenantId: string; importId: string; status: "PROCESSING" | "COMPLETE" | "PARTIAL" | "INTERRUPTED"; appliedCount: number; replayedCount: number; rejectedCount: number }): Promise<void> {
+    const existing = this.resultImports.get(input.importId);
+    if (!existing) return;
+    this.resultImports.set(input.importId, {
+      ...existing,
+      status: input.status,
+      appliedCount: input.appliedCount,
+      replayedCount: input.replayedCount,
+      rejectedCount: input.rejectedCount,
+      updatedAt: new Date(),
+    });
   }
 
   // Test-only helpers for B-LEG-M06-04
@@ -1354,5 +1398,6 @@ export class InMemoryAuctionRepository implements AuctionRepository {
     this.regimeByProcess.clear();
     this.lotsById.clear();
     this.resultImports.clear();
+    this.resultImportRows.clear();
   }
 }

@@ -747,6 +747,13 @@ export class AuctionService {
           // recordDesertedAfterLot requires custody_seq (optimistic lock).
           // In batch mode, we fetch the current custodySeqHead from the process and inject it.
           const desertProcess = await this.impound.findProcessById(actor.tenantId, resolvedProcessId);
+          // R2-1886 §1 (A-R1.2): DESERTED sobre processo LOTTED reusa recordDesertedAfterLot, cuja rota dedicada
+          // exige auction:reclaim. Ato por outcome+estado → exige a MESMA autoridade; sem ela, erro de linha e ZERO escrita.
+          if (desertProcess?.status === "LOTTED" && !(actor.permissions ?? []).includes("auction:reclaim")) {
+            rows.push({ row: i + 1, code: "AUC_PERMISSAO_INSUFICIENTE", reason: "O registro de deserto sobre lote lotado exige a permissão auction:reclaim." });
+            failedCount++;
+            continue;
+          }
           const desertItemBody: RawRecord = { ...itemBody, custody_seq: desertProcess?.custodySeqHead ?? 0 };
           result = await this.recordDesertedAfterLot(actor, resolvedProcessId, desertItemBody);
         } else {
@@ -764,97 +771,181 @@ export class AuctionService {
     return { rows, appliedCount, failedCount };
   }
 
-  // B-LEG-M06-04 §2.3 — POST /auction-events/:eventId/result-import (importação de arquivo CSV)
-  // Note: full CSV parsing with identity verification is a larger piece; this scaffolding handles the
-  // idempotency and basic structure. Full validation per plan §2.3 is in the test + the atomic.
-  async importResults(actor: AuctionActorContext, eventId: string, body: RawRecord): Promise<{ readonly importId?: string; readonly fileSha256?: string; readonly rowCount: number; readonly appliedCount: number; readonly status: string; readonly rows: unknown[]; readonly created: boolean }> {
+  // B-LEG-M06-04 §2.3 (R2-1886 G2) — POST /auction-events/:eventId/result-import (importação de arquivo CSV).
+  // Semântica POR LINHA: cada linha é uma unidade transacional e idempotente; o arquivo é um lote rastreável de
+  // recibos (PENDING/APPLIED/REPLAYED/REJECTED/INTERRUPTED). Retirado o "tudo-ou-nada por arquivo" (R2 §2.1).
+  async importResults(actor: AuctionActorContext, eventId: string, body: RawRecord): Promise<{ readonly importId?: string; readonly fileSha256?: string; readonly rowCount: number; readonly appliedCount: number; readonly replayedCount: number; readonly rejectedCount: number; readonly status: string; readonly rows: unknown[]; readonly created: boolean }> {
     const normalizedEventId = parseRequiredUuid(eventId, "eventId");
     const fileContent = typeof body.content === "string" ? body.content : typeof body.file_content === "string" ? body.file_content : "";
     const fileName = typeof body.file_name === "string" ? body.file_name.trim() : "import.csv";
     if (!fileContent) {
       throw new AuctionError(422, "AUCTION_INVALID", "file_empty", "File content is required.");
     }
-    // Compute sha256
     const { createHash } = await import("node:crypto");
     const fileSha256 = createHash("sha256").update(fileContent, "utf8").digest("hex");
-    // Idempotency: check if same sha256 already imported for this event
+
+    // Idempotência de arquivo (a): replay do MESMO sha → MESMO batch + recibos já persistidos, sem novo efeito.
     const existing = await this.repository.getResultImportBySha256?.(actor.tenantId, normalizedEventId, fileSha256);
     if (existing) {
-      return { importId: existing.id, fileSha256: existing.fileSha256, rowCount: existing.rowCount, appliedCount: existing.appliedCount, status: existing.status, rows: [], created: false };
+      const receipts = (await this.repository.listResultImportRows?.(actor.tenantId, existing.id)) ?? [];
+      return {
+        importId: existing.id, fileSha256: existing.fileSha256, rowCount: existing.rowCount,
+        appliedCount: existing.appliedCount, replayedCount: existing.replayedCount, rejectedCount: existing.rejectedCount,
+        status: existing.status,
+        rows: receipts.map((r) => ({ row: r.rowNumber, status: r.status, code: r.errorCode, reason: r.errorReason, attempt_id: r.attemptId })),
+        created: false,
+      };
     }
-    // Parse CSV lines
+
+    // Parse estrutural (422 antes de QUALQUER linha de negócio): cabeçalho e enumeração de linhas.
     const lines = fileContent.split(/\r?\n/).filter((l) => l.trim().length > 0);
     const header = lines[0] ?? "";
     const dataLines = lines.slice(1);
     const headers = header.split(",").map((h) => h.trim());
+    if (headers.filter((h) => h.length > 0).length === 0 || !headers.includes("outcome") || !headers.includes("round_number")) {
+      throw new AuctionError(422, "AUCTION_INVALID", "import_header_invalid", "CSV header must include outcome and round_number columns.");
+    }
+    if (dataLines.length === 0) {
+      throw new AuctionError(422, "AUCTION_INVALID", "import_empty", "CSV file has no data lines.");
+    }
     const getCol = (cols: string[], name: string): string | undefined => {
       const idx = headers.indexOf(name);
       return idx >= 0 ? (cols[idx] ?? "").trim() : undefined;
     };
-    const rows: unknown[] = [];
+
+    // Cria o batch PROCESSING
+    const importId = randomUUID();
+    if (this.repository.createResultImport) {
+      await this.repository.createResultImport({
+        id: importId, tenantId: actor.tenantId, eventId: normalizedEventId, fileSha256, fileName,
+        rowCount: dataLines.length, appliedCount: 0, replayedCount: 0, rejectedCount: 0,
+        status: "PROCESSING", createdBy: actor.userId, createdAt: new Date(),
+      });
+    }
+
+    // Materializa recibos PENDING por row_number (R2 §2.3.3; sem PII)
+    for (let i = 0; i < dataLines.length; i++) {
+      const cols = (dataLines[i] ?? "").split(",");
+      const outcome = getCol(cols, "outcome") ?? "";
+      await this.saveImportReceipt(actor.tenantId, importId, i + 2, {
+        outcome: outcome || undefined, externalRef: getCol(cols, "external_ref"),
+        processId: getCol(cols, "process_id"),
+        status: "PENDING",
+      });
+    }
+
+    // Processa em ordem determinística (nunca paralelo)
     let appliedCount = 0;
-    let failedCount = 0;
-    // Tudo-ou-nada: validate all first, then apply
+    let replayedCount = 0;
+    let rejectedCount = 0;
+    const rows: unknown[] = [];
     for (let i = 0; i < dataLines.length; i++) {
       const cols = (dataLines[i] ?? "").split(",");
+      const lineNo = i + 2;
       const outcome = getCol(cols, "outcome") ?? "";
-      if (!["SOLD", "DESERTED", "NO_PAYMENT"].includes(outcome)) {
-        rows.push({ row: i + 2, code: "OUTCOME_INVALID", reason: `Resultado inválido: "${outcome}"` });
-        failedCount++;
-      }
-    }
-    if (failedCount > 0) {
-      return { fileSha256, rowCount: dataLines.length, appliedCount: 0, status: "REJECTED", rows, created: false };
-    }
-    // Apply
-    for (let i = 0; i < dataLines.length; i++) {
-      const cols = (dataLines[i] ?? "").split(",");
-      const outcome = getCol(cols, "outcome") ?? "";
-      const roundNumber = Number(getCol(cols, "round_number") ?? "0");
-      const processId = getCol(cols, "process_id");
-      if (!processId) { rows.push({ row: i + 2, code: "PROCESS_MISSING", reason: "process_id obrigatório na importação." }); failedCount++; continue; }
+      const externalRef = getCol(cols, "external_ref");
       try {
+        if (!["SOLD", "DESERTED", "NO_PAYMENT"].includes(outcome)) {
+          rows.push({ row: lineNo, status: "REJECTED", code: "OUTCOME_INVALID", reason: `Resultado inválido: "${outcome}"` });
+          rejectedCount++;
+          await this.saveImportReceipt(actor.tenantId, importId, lineNo, { outcome: outcome || undefined, externalRef, status: "REJECTED", errorCode: "OUTCOME_INVALID", errorReason: `Resultado inválido: "${outcome}"` });
+          continue;
+        }
+        const roundNumber = Number(getCol(cols, "round_number") ?? "0");
+        if (!Number.isInteger(roundNumber) || roundNumber < 1) {
+          rows.push({ row: lineNo, status: "REJECTED", code: "ROUND_INVALID", reason: "round_number deve ser inteiro >= 1." });
+          rejectedCount++;
+          await this.saveImportReceipt(actor.tenantId, importId, lineNo, { outcome: outcome || undefined, externalRef, status: "REJECTED", errorCode: "ROUND_INVALID", errorReason: "round_number deve ser inteiro >= 1." });
+          continue;
+        }
+        let resolvedProcessId = getCol(cols, "process_id");
+        const lotId = getCol(cols, "lot_id");
+        if (!resolvedProcessId && lotId) {
+          const lot = await this.repository.getLotById?.(actor.tenantId, normalizedEventId, lotId);
+          if (!lot) {
+            rows.push({ row: lineNo, status: "REJECTED", code: "LOT_NOT_FOUND", reason: "Lote não encontrado ou pertence a outra organização." });
+            rejectedCount++;
+            await this.saveImportReceipt(actor.tenantId, importId, lineNo, { outcome: outcome || undefined, externalRef, status: "REJECTED", errorCode: "LOT_NOT_FOUND", errorReason: "Lote não encontrado ou pertence a outra organização." });
+            continue;
+          }
+          resolvedProcessId = lot.processId;
+        }
+        if (!resolvedProcessId) {
+          rows.push({ row: lineNo, status: "REJECTED", code: "PROCESS_MISSING", reason: "process_id ou lot_id obrigatório na importação." });
+          rejectedCount++;
+          await this.saveImportReceipt(actor.tenantId, importId, lineNo, { outcome: outcome || undefined, externalRef, status: "REJECTED", errorCode: "PROCESS_MISSING", errorReason: "process_id ou lot_id obrigatório na importação." });
+          continue;
+        }
         const itemBody: RawRecord = {
-          round_number: roundNumber,
-          outcome,
-          sold_amount: getCol(cols, "sold_amount"),
-          winner_ref: getCol(cols, "winner_ref"),
-          sale_note_reference: getCol(cols, "sale_note_reference"),
-          lot_number: getCol(cols, "lot_number"),
-          external_ref: getCol(cols, "external_ref"),
-          origin: "FILE_IMPORT",
+          round_number: roundNumber, outcome,
+          sold_amount: getCol(cols, "sold_amount"), winner_ref: getCol(cols, "winner_ref"),
+          sale_note_reference: getCol(cols, "sale_note_reference"), lot_number: getCol(cols, "lot_number") || undefined,
+          external_ref: externalRef || undefined, origin: "FILE_IMPORT",
         };
-        if (outcome === "SOLD") await this.recordSale(actor, processId, itemBody);
-        else if (outcome === "DESERTED") {
-          const importDesertProcess = await this.impound.findProcessById(actor.tenantId, processId);
-          const importDesertBody: RawRecord = { ...itemBody, custody_seq: importDesertProcess?.custodySeqHead ?? 0 };
-          await this.recordDesertedAfterLot(actor, processId, importDesertBody);
-        } else await this.defaultAuction(actor, processId, itemBody);
-        rows.push({ row: i + 2, code: undefined, reason: undefined });
-        appliedCount++;
+        let attemptId: string | undefined;
+        let replayed = false;
+        if (outcome === "SOLD") {
+          const soldRes = await this.recordSale(actor, resolvedProcessId, itemBody);
+          attemptId = soldRes.attempt.id;
+          replayed = soldRes.created === false;
+        } else if (outcome === "DESERTED") {
+          // R2-1886 §1: DESERTED reusa recordDesertedAfterLot SÓ em LOTTED, e esse ato exige auction:reclaim.
+          const desertProcess = await this.impound.findProcessById(actor.tenantId, resolvedProcessId);
+          if (!desertProcess) throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+          if (desertProcess.status !== "LOTTED") {
+            rows.push({ row: lineNo, status: "REJECTED", code: "invalid_transition", reason: "Resultado DESERTED só é suportado pela FSM sobre processo LOTTED." });
+            rejectedCount++;
+            await this.saveImportReceipt(actor.tenantId, importId, lineNo, { outcome, externalRef, processId: resolvedProcessId, status: "REJECTED", errorCode: "invalid_transition", errorReason: "Resultado DESERTED só é suportado pela FSM sobre processo LOTTED." });
+            continue;
+          }
+          if (!(actor.permissions ?? []).includes("auction:reclaim")) {
+            rows.push({ row: lineNo, status: "REJECTED", code: "AUC_PERMISSAO_INSUFICIENTE", reason: "O registro de deserto sobre lote lotado exige a permissão auction:reclaim." });
+            rejectedCount++;
+            await this.saveImportReceipt(actor.tenantId, importId, lineNo, { outcome, externalRef, processId: resolvedProcessId, status: "REJECTED", errorCode: "AUC_PERMISSAO_INSUFICIENTE", errorReason: "O registro de deserto sobre lote lotado exige a permissão auction:reclaim." });
+            continue;
+          }
+          const desertItemBody: RawRecord = { ...itemBody, custody_seq: desertProcess.custodySeqHead ?? 0 };
+          await this.recordDesertedAfterLot(actor, resolvedProcessId, desertItemBody);
+        } else {
+          const defaultRes = await this.defaultAuction(actor, resolvedProcessId, itemBody);
+          attemptId = defaultRes.attempt.id;
+          replayed = defaultRes.created === false;
+        }
+        const finalStatus = replayed ? "REPLAYED" : "APPLIED";
+        if (replayed) replayedCount++; else appliedCount++;
+        rows.push({ row: lineNo, status: finalStatus, attempt_id: attemptId });
+        await this.saveImportReceipt(actor.tenantId, importId, lineNo, { outcome, externalRef, processId: resolvedProcessId, attemptId, status: finalStatus });
       } catch (err) {
         const ae = err instanceof AuctionError ? err : null;
-        rows.push({ row: i + 2, code: ae?.reason ?? "ERROR", reason: ae?.message ?? String(err) });
-        failedCount++;
+        rejectedCount++;
+        const code = ae?.reason ?? "ERROR";
+        const reason = ae?.message ?? String(err);
+        rows.push({ row: lineNo, status: "REJECTED", code, reason });
+        await this.saveImportReceipt(actor.tenantId, importId, lineNo, { outcome: outcome || undefined, externalRef, status: "REJECTED", errorCode: code, errorReason: reason });
       }
     }
-    const status = failedCount > 0 ? "PARTIAL" : "APPLIED";
-    const importId = randomUUID();
-    // Save import record for idempotency (future replays return created=false)
-    const importRecord = {
-      id: importId,
-      tenantId: actor.tenantId,
-      eventId: normalizedEventId,
-      fileSha256,
-      fileName,
-      rowCount: dataLines.length,
-      appliedCount,
-      status,
-      createdBy: actor.userId,
-      createdAt: new Date(),
-    };
-    await this.repository.saveResultImport?.(importRecord);
-    return { importId, fileSha256, rowCount: dataLines.length, appliedCount, status, rows, created: true };
+
+    const status = rejectedCount > 0 ? "PARTIAL" : "COMPLETE";
+    if (this.repository.finalizeResultImport) {
+      await this.repository.finalizeResultImport({ tenantId: actor.tenantId, importId, status, appliedCount, replayedCount, rejectedCount });
+    }
+    return { importId, fileSha256, rowCount: dataLines.length, appliedCount, replayedCount, rejectedCount, status, rows, created: true };
+  }
+
+  // Grava/atualiza um recibo de linha (upsert por (tenant,import,row_number)). Sem PII na reason/code.
+  private async saveImportReceipt(
+    tenantId: string,
+    importId: string,
+    rowNumber: number,
+    receipt: { outcome?: string; externalRef?: string; processId?: string; attemptId?: string; status: "PENDING" | "APPLIED" | "REPLAYED" | "REJECTED" | "INTERRUPTED"; errorCode?: string; errorReason?: string },
+  ): Promise<void> {
+    if (!this.repository.saveResultImportRow) return;
+    await this.repository.saveResultImportRow({
+      id: randomUUID(), tenantId, importId, rowNumber,
+      outcome: receipt.outcome, externalRef: receipt.externalRef, processId: receipt.processId, attemptId: receipt.attemptId,
+      status: receipt.status, errorCode: receipt.errorCode, errorReason: receipt.errorReason,
+      createdAt: new Date(), completedAt: receipt.status === "PENDING" ? undefined : new Date(),
+    });
   }
 
   // B-LEG-M06-04 §2.5 — POST /auction-events/:eventId/lots/:lotId/withdraw (retirada do lote)
@@ -885,6 +976,11 @@ export class AuctionService {
     // LOTTED: dirige reclaim (LOTTED→ACTIVE_CUSTODY)
     const occurredAt = new Date();
     if (process.status === "LOTTED") {
+      // R2-1886 §1 (A-R1.3): o reclaim tem rota dedicada que exige auction:reclaim — reusar o ato por esta rota
+      // exige a MESMA autoridade no backend (escalonamento de permissão = GRAVE). Sem a chave → 403, ZERO escrita.
+      if (!(actor.permissions ?? []).includes("auction:reclaim")) {
+        throw new AuctionError(403, "AUCTION_PERMISSION_DENIED", "AUC_PERMISSAO_INSUFICIENTE", "A retirada de um lote LOTTED dirige o reclaim e exige a permissão auction:reclaim.");
+      }
       const custodySeq = typeof body.custody_seq === "number" ? body.custody_seq : (state?.custodySeqHead ?? 0);
       await this.repository.reclaimAtomic({
         tenantId: actor.tenantId,

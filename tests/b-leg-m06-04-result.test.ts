@@ -294,11 +294,13 @@ test("T-05: recordResults sem auction:record_result → erro; RBAC guards corret
   const auction2 = createMemoryAuctionService();
   const who2: AuctionActorContext = { ...whoManager, tenantId: tenantId2 };
   await makeLotted(ctx2, auction2, who2);
-  // Importar round 1 DESERTED via CSV com process_id (não exige integration_manage)
-  const csvWithProcess = `lot_number,plate,external_ref,renavam,chassis,outcome,round_number,sold_amount,winner_ref,sale_note_reference,process_id\nL001,,,,chassis1,DESERTED,1,,,,,${ctx2.processId}\n`;
+  // Importar round 1 DESERTED via CSV com process_id (não exige integration_manage). O ator manager NÃO tem
+  // auction:reclaim → DESERTED sobre LOTTED deve ser linha REJECTED (AUC_PERMISSAO_INSUFICIENTE), não erro de guarda.
+  const csvWithProcess = `lot_number,plate,external_ref,renavam,chassis,outcome,round_number,sold_amount,winner_ref,sale_note_reference,process_id\nL001,,,,chassis1,DESERTED,1,,,,${ctx2.processId}\n`;
   const importResult = await auction2.importResults(who2, randomUUID(), { content: csvWithProcess, file_name: "test.csv" });
   // Should work without integration_manage — if it fails, it's because of business rules not permission
   assert.ok(importResult, "importResults deve funcionar sem integration_manage");
+  assert.equal(importResult.appliedCount, 0, "DESERTED sem auction:reclaim deve ser rejeitado (zero escrita)");
 });
 
 // ── T-06: DTO/auditoria allowlist — sem tenant_id/PII/avaliação sigilosa ─────────────────────────────────────
@@ -348,20 +350,140 @@ test("T-07: importResults não cria Settlement; não dispara repasse; não emite
   await makeLotted(ctx, auction, who);
 
   // CSV com DESERTED para evitar arremate (mais simples de provar sem efeito proibido)
-  const csv = `lot_number,plate,external_ref,renavam,chassis,outcome,round_number,sold_amount,winner_ref,sale_note_reference,process_id\nL001,,,,,,DESERTED,1,,,${ctx.processId}\n`;
+  const csv = `lot_number,plate,external_ref,renavam,chassis,outcome,round_number,sold_amount,winner_ref,sale_note_reference,process_id\nL001,,,,,DESERTED,1,,,,${ctx.processId}\n`;
   const importResult = await auction.importResults(who, randomUUID(), { content: csv, file_name: "test.csv" });
   assert.ok(importResult, "import deve retornar resultado");
 
   // Verificar que o import não criou charges (ausência de liquidação):
-  // O importResults não chama settlement.distribute (não existe método de Settlement no serviço de auction)
-  // Verificamos que o status é possível de ser REJECTED (linhas inválidas) ou APPLIED/PARTIAL
-  // A prova de ausência é que o serviço não tem acesso a nenhum SettlementService
-  // e os únicos efeitos são: attempt + STATUS_CHANGE_AUCTIONED (já existente) ou nada (deserto)
-  assert.ok(["APPLIED", "PARTIAL", "REJECTED"].includes(importResult.status), "status deve ser APPLIED, PARTIAL ou REJECTED");
+  // O importResults não chama settlement.distribute (não existe método de Settlement no serviço de auction).
+  // A prova de ausência é que o serviço não tem acesso a nenhum SettlementService e os únicos efeitos são:
+  // attempt + STATUS_CHANGE_AUCTIONED (já existente) ou nada (deserto).
+  assert.ok(["COMPLETE", "PARTIAL"].includes(importResult.status), "status deve ser COMPLETE ou PARTIAL");
 
-  // Verificar imutabilidade: após import com linha inválida, o banco deve permanecer inalterado (zero escrita)
-  const csvInvalid = `lot_number,plate,external_ref,renavam,chassis,outcome,round_number,process_id\nL001,,,,,,INVALIDO_OUTCOME,1,${ctx.processId}\n`;
+  // R2-1886 G2: linha inválida (outcome) → REJECTED por linha; batch PARTIAL; nada de efeito dessa linha (zero escrita).
+  const csvInvalid = `lot_number,plate,external_ref,renavam,chassis,outcome,round_number,process_id\nL001,,,,,INVALIDO_OUTCOME,1,${ctx.processId}\n`;
   const importInvalid = await auction.importResults(who, randomUUID(), { content: csvInvalid, file_name: "invalid.csv" });
-  assert.equal(importInvalid.status, "REJECTED", "arquivo com outcome inválido deve ser REJECTED");
-  assert.equal(importInvalid.appliedCount, 0, "nenhuma linha deve ser aplicada em arquivo REJECTED");
+  assert.equal(importInvalid.status, "PARTIAL", "arquivo com linha inválida deve fechar como PARTIAL (não rollback global)");
+  assert.equal(importInvalid.appliedCount, 0, "nenhuma linha deve ser aplicada em arquivo com apenas linha inválida");
+});
+
+// ── R2-1886 §1.3 — T-R1a/b/c (permissão por outcome+estado) ────────────────────────────────────────────────
+// ator sem auction:reclaim (operador de pátio: manage/record_result/transition, sem reclaim)
+function actorWithoutReclaim(tenantId: string): AuctionActorContext {
+  return { tenantId, userId: randomUUID(), roles: ["manager"],
+    permissions: ["impound:read", "impound:transition", "auction:manage", "auction:record_result", "auction:appraise", "screen:patios.auctions"] };
+}
+
+test("T-R1a: NO_PAYMENT sobre processo AUCTIONED NÃO exige auction:reclaim (segue o default)", async () => {
+  const tenantId = await reset();
+  const ctx = await makeEligibleProcess(tenantId);
+  const auction = createMemoryAuctionService();
+  const who = actor(tenantId);
+  await makeLotted(ctx, auction, who);
+  // Arremate → AUCTIONED
+  await auction.recordSale(who, ctx.processId, { round_number: 1, outcome: "SOLD", sold_amount: "9000.00", winner_ref: "X", sale_note_reference: "NF" });
+
+  const whoNoReclaim = actorWithoutReclaim(tenantId);
+  const csv = `lot_number,plate,external_ref,renavam,chassis,outcome,round_number,sold_amount,winner_ref,sale_note_reference,process_id\nL001,,,,,NO_PAYMENT,2,,,,${ctx.processId}\n`;
+  const result = await auction.importResults(whoNoReclaim, randomUUID(), { content: csv, file_name: "np.csv" });
+  assert.equal(result.appliedCount, 1, "NO_PAYMENT sobre AUCTIONED deve aplicar via default (sem erro de permissão)");
+  assert.ok(!result.rows.some((r) => (r as { code?: string }).code === "AUC_PERMISSAO_INSUFICIENTE"), "não deve haver erro de permissão para NO_PAYMENT");
+});
+
+test("T-R1b: DESERTED sobre processo LOTTED exige auction:reclaim e NÃO escreve", async () => {
+  const tenantId = await reset();
+  const ctx = await makeEligibleProcess(tenantId);
+  const auction = createMemoryAuctionService();
+  const who = actor(tenantId);
+  await makeLotted(ctx, auction, who);
+
+  const whoNoReclaim = actorWithoutReclaim(tenantId);
+  const csv = `lot_number,plate,external_ref,renavam,chassis,outcome,round_number,sold_amount,winner_ref,sale_note_reference,process_id\nL001,,,,,DESERTED,1,,,,${ctx.processId}\n`;
+  const result = await auction.importResults(whoNoReclaim, randomUUID(), { content: csv, file_name: "deserted.csv" });
+  assert.equal(result.appliedCount, 0, "DESERTED LOTTED sem reclaim não deve aplicar (zero escrita)");
+  const rejectedRow = result.rows[0] as { code: string; status: string };
+  assert.equal(rejectedRow.code, "AUC_PERMISSAO_INSUFICIENTE", "erro de linha deve ser AUC_PERMISSAO_INSUFICIENTE");
+  assert.equal(rejectedRow.status, "REJECTED");
+
+  // Zero escrita: processo segue LOTTED, sem attempt DESERTED, sem transição
+  const impound = getMemoryImpoundRepositoryForTests();
+  const process = await impound.findProcessById(tenantId, ctx.processId);
+  assert.equal(process?.status, "LOTTED", "processo deve permanecer LOTTED (zero escrita)");
+  const view = await auction.get(who, ctx.processId);
+  assert.ok(!view.attempts.some((a) => a.outcome === "DESERTED"), "nenhum attempt DESERTED deve ser gravado");
+});
+
+test("T-R1c: retirada de lote LOTTED exige auction:reclaim e NÃO escreve (403)", async () => {
+  const tenantId = await reset();
+  const ctx = await makeEligibleProcess(tenantId);
+  const auction = createMemoryAuctionService();
+  const who = actor(tenantId);
+  await makeLotted(ctx, auction, who);
+
+  const eventId = randomUUID();
+  const lotId = randomUUID();
+  getMemoryAuctionRepositoryForTests().addLotForTests({
+    id: lotId, tenantId, eventId, processId: ctx.processId, classification: "CONSERVED",
+    legacyClassificationLabel: null, status: "PLANNED",
+    createdBy: who.userId, updatedBy: who.userId, createdAt: new Date(), updatedAt: new Date(),
+  });
+
+  const whoNoReclaim = actorWithoutReclaim(tenantId);
+  await assert.rejects(() => auction.withdrawLot(whoNoReclaim, eventId, lotId, { reason: "Retirada" }),
+    (error: unknown) => (error as { statusCode?: number; reason?: string }).statusCode === 403 && (error as { reason?: string }).reason === "AUC_PERMISSAO_INSUFICIENTE");
+
+  // Zero escrita: processo segue LOTTED e o lote não foi retirado
+  const impound = getMemoryImpoundRepositoryForTests();
+  const process = await impound.findProcessById(tenantId, ctx.processId);
+  assert.equal(process?.status, "LOTTED", "processo deve permanecer LOTTED (zero escrita)");
+  const lotAfter = await getMemoryAuctionRepositoryForTests().getLotById(tenantId, eventId, lotId);
+  assert.ok(!lotAfter?.withdrawnAt, "lote não deve ser marcado retirado");
+
+  // O mesmo ator AINDA retira lote não-LOTTED (ELIGIBLE/PREP) com manage
+  const tenantId2 = await reset();
+  const ctx2 = await makeEligibleProcess(tenantId2);
+  const auction2 = createMemoryAuctionService();
+  const who2 = actor(tenantId2);
+  const eventId2 = randomUUID();
+  const lotId2 = randomUUID();
+  getMemoryAuctionRepositoryForTests().addLotForTests({
+    id: lotId2, tenantId: tenantId2, eventId: eventId2, processId: ctx2.processId, classification: "CONSERVED",
+    legacyClassificationLabel: null, status: "PLANNED",
+    createdBy: who2.userId, updatedBy: who2.userId, createdAt: new Date(), updatedAt: new Date(),
+  });
+  const who2NoReclaim = actorWithoutReclaim(tenantId2);
+  const withdrawn = await auction2.withdrawLot(who2NoReclaim, eventId2, lotId2, { reason: "Retirada antes do lote" });
+  assert.ok((withdrawn as { lot?: { withdrawnAt?: Date } }).lot?.withdrawnAt, "lote não-LOTTED pode ser retirado com manage (sem reclaim)");
+});
+
+// ── E-DONO-180 (b) — T-R4: saldo_devedor_residual derivado, exato, nunca float ────────────────────────────────
+test("T-R4: saldo_devedor_residual = max(0, debt_snapshot - sold) derivado no DTO (nunca float)", async () => {
+  const { toRecordSaleDto, toAuctionAttemptDto } = await import("../src/modules/auction/auction.dto.js");
+  const base = { tenantId: "t", processId: "p", roundNumber: 1, outcome: "SOLD" as const, notes: undefined,
+    recordedBy: "u", createdAt: new Date("2026-12-01T00:00:00Z"), updatedAt: new Date("2026-12-01T00:00:00Z") };
+  const mk = (extra: Record<string, unknown>) => Object.assign({ id: "a" }, base, extra);
+
+  // subcobertura: 10000.00 de dívida, 9000.00 vendido → 1000.00
+  const underAttempt = mk({ debtSnapshotAmount: "10000.00", debtSnapshotAt: new Date("2026-12-01T00:00:00Z"), soldAmount: "9000.00" });
+  const under = toRecordSaleDto({ attempt: underAttempt as never, created: true, status: "AUCTIONED" as never });
+  assert.equal((under.data.attempt as { saldo_devedor_residual: string }).saldo_devedor_residual, "1000.00");
+
+  // cobertura: 9000.00 de dívida, 10000.00 vendido → "0.00"
+  const overAttempt = mk({ debtSnapshotAmount: "9000.00", debtSnapshotAt: new Date("2026-12-01T00:00:00Z"), soldAmount: "10000.00" });
+  const over = toRecordSaleDto({ attempt: overAttempt as never, created: true, status: "AUCTIONED" as never });
+  assert.equal((over.data.attempt as { saldo_devedor_residual: string }).saldo_devedor_residual, "0.00");
+
+  // sem fotografia → null (herda visibilidade de debt_snapshot_amount)
+  const noSnapAttempt = mk({ soldAmount: "9000.00" });
+  const noSnap = toRecordSaleDto({ attempt: noSnapAttempt as never, created: true, status: "AUCTIONED" as never });
+  assert.equal((noSnap.data.attempt as { saldo_devedor_residual: string | null }).saldo_devedor_residual, null);
+
+  // nunca float: string canônica com exatamente 2 casas, e aritmética de centavos (0.1 + 0.2 não corrompe)
+  const tinyAttempt = mk({ debtSnapshotAmount: "1000.10", debtSnapshotAt: new Date("2026-12-01T00:00:00Z"), soldAmount: "0.07" });
+  const tiny = toRecordSaleDto({ attempt: tinyAttempt as never, created: true, status: "AUCTIONED" as never });
+  assert.equal((tiny.data.attempt as { saldo_devedor_residual: string }).saldo_devedor_residual, "1000.03");
+
+  // toAuctionAttemptDto (que reusa no lote) NÃO vaza o residual fora do snapshot
+  const plain = toAuctionAttemptDto(underAttempt as never);
+  assert.ok(!("saldo_devedor_residual" in plain), "o residual só emerge junto de debt_snapshot_amount (toRecordSaleDto)");
 });

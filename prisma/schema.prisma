@@ -6033,7 +6033,6 @@ model AuctionLot {
   tenant                      Tenant         @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   event                       AuctionEvent   @relation(fields: [tenant_id, event_id], references: [tenant_id, id], onDelete: Restrict)
   process                     ImpoundProcess @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict)
-  result_import_rows           AuctionResultImportRow[]
 
   @@unique([tenant_id, id])
   @@unique([tenant_id, event_id, process_id])
@@ -6043,19 +6042,22 @@ model AuctionLot {
 
 // B-LEG-M06-04 — importação de arquivo de resultado (R2-1886; idempotência por sha256). RLS FORCE.
 model AuctionResultImport {
-  id            String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  tenant_id     String         @db.Uuid
-  event_id      String         @db.Uuid
-  file_sha256   String // sha256 hex do arquivo importado (chave de idempotência)
-  file_name     String // nome do arquivo SEM path (§2.8: sem path/bucket/storage key)
-  row_count     Int // total de linhas do arquivo (>= 0)
-  applied_count Int // linhas aplicadas com sucesso (>= 0, <= row_count)
-  status        String         @default("PENDING") // PENDING|APPLIED|PARTIAL|REJECTED
-  created_by    String?        @db.Uuid
-  created_at    DateTime       @default(now()) @db.Timestamptz(6)
-  tenant        Tenant         @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
-  event         AuctionEvent   @relation(fields: [tenant_id, event_id], references: [tenant_id, id], onDelete: Restrict)
-  rows          AuctionResultImportRow[]
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id      String   @db.Uuid
+  event_id       String   @db.Uuid
+  file_sha256    String // sha256 hex do arquivo importado (chave de idempotência)
+  file_name      String // nome do arquivo SEM path (§2.8: sem path/bucket/storage key)
+  row_count      Int // total de linhas do arquivo (>= 0)
+  applied_count  Int      @default(0) // linhas aplicadas com sucesso (>= 0, <= row_count)
+  replayed_count Int      @default(0) // linhas re-executadas por idempotência (>= 0)
+  rejected_count Int      @default(0) // linhas rejeitadas (>= 0)
+  status         String   @default("PROCESSING") // PROCESSING|COMPLETE|PARTIAL|INTERRUPTED
+  created_by     String?  @db.Uuid
+  created_at     DateTime @default(now()) @db.Timestamptz(6)
+  updated_at     DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+  tenant         Tenant   @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  event          AuctionEvent @relation(fields: [tenant_id, event_id], references: [tenant_id, id], onDelete: Restrict)
+  rows           AuctionResultImportRow[]
 
   @@unique([tenant_id, id])
   @@unique([tenant_id, event_id, file_sha256], map: "auction_result_imports_file_idem_key")
@@ -6063,22 +6065,26 @@ model AuctionResultImport {
   @@map("auction_result_imports")
 }
 
-// B-LEG-M06-04 — linha do arquivo de resultado (vínculo import↔lote↔tentativa). RLS FORCE.
+// B-LEG-M06-04 — recibo por linha do arquivo (R2-1886 §2.2). RLS FORCE. Sem PII (sem plate/renavam/chassi/winner/base64).
 model AuctionResultImportRow {
-  id               String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  tenant_id        String              @db.Uuid
-  import_id        String              @db.Uuid
-  lot_id           String?             @db.Uuid // null quando linha rejeitada (lot não identificado)
-  row_number       Int // 1-based, número da linha no arquivo
-  outcome          String? // SOLD|DESERTED|NO_PAYMENT|REJECTED
-  code             String? // código de erro (null = sucesso)
-  reason           String? // motivo PT-BR (null = sucesso); §2.8 sem PII
-  created_at       DateTime            @default(now()) @db.Timestamptz(6)
-  tenant           Tenant              @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
-  import           AuctionResultImport @relation(fields: [tenant_id, import_id], references: [tenant_id, id], onDelete: Restrict)
-  lot              AuctionLot?         @relation(fields: [tenant_id, lot_id], references: [tenant_id, id], onDelete: Restrict)
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id    String   @db.Uuid
+  import_id    String   @db.Uuid
+  row_number   Int // 1-based, número da linha no arquivo (posição do HEADER é a linha 1)
+  outcome      String? // SOLD|DESERTED|NO_PAYMENT (app-validado)
+  external_ref String? // ref do leiloeiro/DRV (chave de idempotência externa)
+  process_id   String?  @db.Uuid // processo resolvido da linha
+  attempt_id   String?  @db.Uuid // attempt gravado quando a linha aplicou um ato
+  status       String   @default("PENDING") // PENDING|APPLIED|REPLAYED|REJECTED|INTERRUPTED
+  error_code   String? // código allowlisted (null = sucesso)
+  error_reason String? // motivo PT-BR (null = sucesso); §2.8 sem PII
+  created_at   DateTime @default(now()) @db.Timestamptz(6)
+  completed_at DateTime? @db.Timestamptz(6)
+  tenant       Tenant   @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  import       AuctionResultImport @relation(fields: [tenant_id, import_id], references: [tenant_id, id], onDelete: Restrict)
 
   @@unique([tenant_id, id])
+  @@unique([tenant_id, import_id, row_number], map: "auction_result_import_rows_row_key")
   @@index([tenant_id, import_id])
   @@map("auction_result_import_rows")
 }

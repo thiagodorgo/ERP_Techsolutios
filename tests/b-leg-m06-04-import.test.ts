@@ -109,8 +109,8 @@ async function makeLotted(ctx: Ctx, auction = createMemoryAuctionService(), who 
   await auction.lotForAuction(who, ctx.processId, { round_number: 1 });
 }
 
-// ── T-08: arquivo misto tudo-ou-nada: 1 linha inválida → 422/REJECTED relatório por linha, zero escrita ────────
-test("T-08: arquivo com outcome inválido → REJECTED com relatório; zero tentativas gravadas", async () => {
+// ── T-08 (reescrito por R2-1886): parse estrutural 422 antes de linhas; linha inválida → PARTIAL ──────────────
+test("T-08: parse estrutural 422; linha inválida → PARTIAL com relatório; arquivo válido → COMPLETE", async () => {
   const tenantId = await reset();
   const ctx = await makeEligibleProcess(tenantId);
   const auction = createMemoryAuctionService();
@@ -118,29 +118,35 @@ test("T-08: arquivo com outcome inválido → REJECTED com relatório; zero tent
   await makeLotted(ctx, auction, who);
   const eventId = randomUUID();
 
-  // CSV com linha inválida (outcome inválido)
+  // Parse estrutural: cabeçalho sem outcome → 422 (nenhuma linha de negócio executada)
+  const csvNoHeader = "lot_number,round_number\nL001,1\n";
+  await assert.rejects(() => auction.importResults(who, eventId, { content: csvNoHeader, file_name: "nohdr.csv" }),
+    (error: unknown) => (error as { statusCode?: number; reason?: string }).statusCode === 422 && (error as { reason?: string }).reason === "import_header_invalid");
+
+  // CSV com linha inválida (outcome inválido) → PARTIAL (não rollback global), zero escrita
   const csvBad = [
     "lot_number,plate,external_ref,renavam,chassis,outcome,round_number,sold_amount,winner_ref,sale_note_reference,process_id",
-    `L001,,,,chassis1,INVALIDO,1,,,${ctx.processId}`,
+    `L001,,,,,INVALIDO,1,,,,${ctx.processId}`,
   ].join("\n");
 
   const result = await auction.importResults(who, eventId, { content: csvBad, file_name: "bad.csv" });
-  assert.equal(result.status, "REJECTED", "arquivo com linha inválida deve ser REJECTED");
+  assert.equal(result.status, "PARTIAL", "arquivo com linha inválida deve ser PARTIAL");
   assert.equal(result.appliedCount, 0, "zero tentativas devem ser aplicadas");
   assert.ok(Array.isArray(result.rows) && result.rows.length > 0, "relatório de erros deve ter linhas");
-  const errRow = result.rows[0] as { code: string; row: number };
+  const errRow = result.rows[0] as { code: string; row: number; status: string };
   assert.ok(errRow.code, "linha de erro deve ter código");
+  assert.equal(errRow.status, "REJECTED");
   assert.equal(errRow.row, 2, "row number deve ser 2 (primeira linha de dados)");
 
-  // Arquivo válido → aplica (ou pelo menos não rejeita por formato)
+  // Arquivo válido (SOLD; operador com record_result, sem reclaim) → COMPLETE
   const csvGood = [
     "lot_number,plate,external_ref,renavam,chassis,outcome,round_number,sold_amount,winner_ref,sale_note_reference,process_id",
-    `L001,,,,chassis1,DESERTED,1,,,${ctx.processId}`,
+    `L001,,,,,SOLD,1,9000.00,W1,NF-1,${ctx.processId}`,
   ].join("\n");
   const result2 = await auction.importResults(who, eventId, { content: csvGood, file_name: "good.csv" });
-  assert.ok(["APPLIED", "PARTIAL"].includes(result2.status), `arquivo válido deve ser APPLIED ou PARTIAL (got ${result2.status})`);
+  assert.equal(result2.status, "COMPLETE", `arquivo válido deve ser COMPLETE (got ${result2.status})`);
 
-  // Replay mesmo sha → mesmo batch (idempotência; getResultImportBySha256 está implementado em memória)
+  // Replay mesmo sha → mesmo batch (idempotência)
   const result3 = await auction.importResults(who, eventId, { content: csvGood, file_name: "good.csv" });
   assert.equal(result3.created, false, "replay do mesmo arquivo deve ter created=false");
 });
@@ -209,10 +215,54 @@ test("T-10: defaultAuction preserva SOLD imutável + defaulted_sale_round; relot
   // Import não sobrescreve SOLD: tentar importar DESERTED na rodada 2 (já está NO_PAYMENT)
   const csvConflict = [
     "lot_number,plate,external_ref,renavam,chassis,outcome,round_number,sold_amount,winner_ref,sale_note_reference,process_id",
-    `L001,,,,chassis1,DESERTED,2,,,${ctx.processId}`,
+    `L001,,,,,DESERTED,2,,,,${ctx.processId}`,
   ].join("\n");
   const importConflict = await auction.importResults(who, randomUUID(), { content: csvConflict, file_name: "conflict.csv" });
-  // A rodada 2 já tem NO_PAYMENT → round_conflict → linha falha
+  // A rodada 2 já tem NO_PAYMENT → o import falha (sem reclaim: AUC_PERMISSAO_INSUFICIENTE; com reclaim: round conflict)
   assert.ok(importConflict.appliedCount === 0 || importConflict.rows.some((r) => (r as { code?: string }).code !== undefined),
     "import na rodada com resultado existente deve falhar (round_conflict ou erro)");
+});
+
+// ── R2-1886 §2.5 — T-R5: import por linha idempotente (207 PARTIAL, recibos persistidos, replay) ─────────────
+test("T-R5: PARTIAL com recibos persistidos = resposta; replay devolve o mesmo batch sem efeito novo", async () => {
+  const tenantId = await reset();
+  const ctx = await makeEligibleProcess(tenantId);
+  const auction = createMemoryAuctionService();
+  const who = actor(tenantId);
+  await makeLotted(ctx, auction, who);
+  const eventId = randomUUID();
+
+  // linha 1 (row 2): SOLD válida; linha 2 (row 3): outcome inválido
+  const csvMixed = [
+    "lot_number,plate,external_ref,renavam,chassis,outcome,round_number,sold_amount,winner_ref,sale_note_reference,process_id",
+    `L001,,,,,SOLD,1,9000.00,W1,NF-1,${ctx.processId}`,
+    `L002,,,,,INVALIDO,2,,,,${ctx.processId}`,
+  ].join("\n");
+
+  const result = await auction.importResults(who, eventId, { content: csvMixed, file_name: "mixed.csv" });
+  assert.equal(result.status, "PARTIAL", "mistura de sucesso e rejeição → PARTIAL");
+  assert.equal(result.appliedCount, 1, "linha SOLD aplicada");
+  assert.equal(result.rejectedCount, 1, "linha inválida rejeitada");
+  const soldRow = result.rows[0] as { row: number; status: string; attempt_id?: string };
+  const badRow = result.rows[1] as { row: number; status: string; code: string };
+  assert.equal(soldRow.status, "APPLIED", "linha 1 (row 2) APPLIED");
+  assert.ok(soldRow.attempt_id, "linha aplicada deve ter attempt_id");
+  assert.equal(badRow.status, "REJECTED", "linha 2 (row 3) REJECTED");
+  assert.equal(badRow.code, "OUTCOME_INVALID");
+
+  // recibos persistidos coincidem com a resposta
+  const repo = getMemoryAuctionRepositoryForTests();
+  const receipts = await repo.listResultImportRows(tenantId, result.importId!);
+  assert.equal(receipts.length, 2, "2 recibos persistidos");
+  assert.equal(receipts.find((r) => r.rowNumber === 2)?.status, "APPLIED");
+  assert.equal(receipts.find((r) => r.rowNumber === 3)?.status, "REJECTED");
+
+  // replay do MESMO sha → mesmo batch, created=false, zero efeito novo
+  const attemptsBefore = (await auction.get(who, ctx.processId)).attempts.length;
+  const replay = await auction.importResults(who, eventId, { content: csvMixed, file_name: "mixed.csv" });
+  assert.equal(replay.created, false, "replay do mesmo sha → created=false");
+  assert.equal(replay.importId, result.importId, "replay devolve o MESMO import_id");
+  assert.equal(replay.status, "PARTIAL", "replay preserva o status PARTIAL");
+  const attemptsAfter = (await auction.get(who, ctx.processId)).attempts.length;
+  assert.equal(attemptsAfter, attemptsBefore, "replay não cria novo attempt");
 });

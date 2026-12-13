@@ -832,7 +832,94 @@ export class PrismaAuctionRepository implements AuctionRepository {
       where: { tenant_id: tenantId, event_id: eventId, file_sha256: fileSha256 },
     });
     if (!row) return undefined;
-    return { id: row.id, tenantId: row.tenant_id, eventId: row.event_id, fileSha256: row.file_sha256, fileName: row.file_name, rowCount: row.row_count, appliedCount: row.applied_count, status: row.status, createdBy: row.created_by ?? undefined, createdAt: row.created_at };
+    return {
+      id: row.id, tenantId: row.tenant_id, eventId: row.event_id, fileSha256: row.file_sha256, fileName: row.file_name,
+      rowCount: row.row_count, appliedCount: row.applied_count, replayedCount: row.replayed_count, rejectedCount: row.rejected_count,
+      status: row.status as import("./auction.types.js").AuctionResultImportStatus,
+      createdBy: row.created_by ?? undefined, createdAt: row.created_at, updatedAt: row.updated_at,
+    };
+  }
+
+  // B-LEG-M06-04 §2.3 (R2-1886 G2) — criação do batch de import.
+  async createResultImport(record: import("./auction.types.js").AuctionResultImportRecord): Promise<void> {
+    await this.client.auctionResultImport.create({
+      data: {
+        id: record.id,
+        tenant_id: record.tenantId,
+        event_id: record.eventId,
+        file_sha256: record.fileSha256,
+        file_name: record.fileName,
+        row_count: record.rowCount,
+        applied_count: record.appliedCount,
+        replayed_count: record.replayedCount,
+        rejected_count: record.rejectedCount,
+        status: record.status,
+        created_by: record.createdBy ?? null,
+      },
+    });
+  }
+
+  // B-LEG-M06-04 §2.3 — recibos por linha do batch.
+  async listResultImportRows(tenantId: string, importId: string): Promise<readonly import("./auction.types.js").AuctionResultImportRowRecord[]> {
+    const rows = await this.client.auctionResultImportRow.findMany({
+      where: { tenant_id: tenantId, import_id: importId },
+      orderBy: { row_number: "asc" },
+    });
+    return rows.map((row) => ({
+      id: row.id, tenantId: row.tenant_id, importId: row.import_id, rowNumber: row.row_number,
+      outcome: row.outcome ?? undefined, externalRef: row.external_ref ?? undefined,
+      processId: row.process_id ?? undefined, attemptId: row.attempt_id ?? undefined,
+      status: row.status as import("./auction.types.js").AuctionResultImportRowStatus,
+      errorCode: row.error_code ?? undefined, errorReason: row.error_reason ?? undefined,
+      createdAt: row.created_at, completedAt: row.completed_at ?? undefined,
+    }));
+  }
+
+  // B-LEG-M06-04 §2.3 — grava/atualiza o recibo de uma linha (upsert por (tenant,import,row_number)).
+  async saveResultImportRow(record: import("./auction.types.js").AuctionResultImportRowRecord): Promise<void> {
+    await this.client.auctionResultImportRow.upsert({
+      where: { tenant_id_import_id_row_number: { tenant_id: record.tenantId, import_id: record.importId, row_number: record.rowNumber } },
+      create: {
+        id: record.id,
+        tenant_id: record.tenantId,
+        import_id: record.importId,
+        row_number: record.rowNumber,
+        outcome: record.outcome ?? null,
+        external_ref: record.externalRef ?? null,
+        process_id: record.processId ?? null,
+        attempt_id: record.attemptId ?? null,
+        status: record.status,
+        error_code: record.errorCode ?? null,
+        error_reason: record.errorReason ?? null,
+        completed_at: record.completedAt ?? null,
+      },
+      update: {
+        status: record.status,
+        attempt_id: record.attemptId ?? null,
+        process_id: record.processId ?? null,
+        error_code: record.errorCode ?? null,
+        error_reason: record.errorReason ?? null,
+        completed_at: record.completedAt ?? null,
+      },
+    });
+  }
+
+  // B-LEG-M06-04 §2.3 — fecha o batch com contagens derivadas dos recibos.
+  async finalizeResultImport(input: { tenantId: string; importId: string; status: import("./auction.types.js").AuctionResultImportStatus; appliedCount: number; replayedCount: number; rejectedCount: number }): Promise<void> {
+    await this.client.auctionResultImport.update({
+      where: { id: input.importId },
+      data: {
+        status: input.status,
+        applied_count: input.appliedCount,
+        replayed_count: input.replayedCount,
+        rejected_count: input.rejectedCount,
+      },
+    });
+  }
+
+  // B-LEG-M06-04 §2.3 — compat retroativa com saveResultImport (mesmo efeito de createResultImport).
+  async saveResultImport(record: import("./auction.types.js").AuctionResultImportRecord): Promise<void> {
+    await this.createResultImport(record);
   }
 
   // Abre um período sem diária sob o FOR UPDATE do processo (não abre um segundo se já há um aberto).
