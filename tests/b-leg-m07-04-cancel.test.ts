@@ -6,7 +6,7 @@ import { FiscalDocumentService } from "../src/modules/fiscal/fiscal-document.ser
 import { InMemoryFiscalDocumentRepository, type FiscalDocumentLedger, type ReserveFiscalDocumentInput } from "../src/modules/fiscal/fiscal-document.repository.js";
 import { ClosedNfseIssuer, type NfseIssuerPort } from "../src/modules/fiscal/nfse-issuer.port.js";
 
-async function fixture(issuer: NfseIssuerPort) {
+async function fixture(issuer: NfseIssuerPort, skipDispatch = false) {
   const tenantId = randomUUID();
   const actorId = randomUUID();
   const yardId = randomUUID();
@@ -26,17 +26,19 @@ async function fixture(issuer: NfseIssuerPort) {
     taxRule: { id: randomUUID(), status: "ACTIVE", approvedBy: actorId, approvedAt: new Date(), regime: "1", ratePercent: "5", taxCode: "ISS" },
     issuerSetting: { id: originalIssuerId, issuerMunicipalityCode: "3550308" },
   } as unknown as ReserveFiscalDocumentInput);
-  const leased = await repository.leaseNextPending(tenantId, new Date(), 30_000);
-  assert.equal(leased?.id, reserved.document.id);
-  assert.equal(await repository.markSent(tenantId, reserved.document.id, new Date(), 30_000, leased!.dispatchGeneration!), true);
-  const processing = await repository.markProcessing(tenantId, reserved.document.id, "external-1", new Date(), leased!.dispatchGeneration!);
-  assert.equal(processing?.status, "PROCESSING");
-  const claimed = await repository.claimRefresh(tenantId, reserved.document.id, new Date(), 30_000);
-  assert.ok(claimed);
-  const confirmed = await repository.finishRefresh(tenantId, reserved.document.id, claimed.refreshGeneration!, {
-    ...claimed, status: "CONFIRMED", number: "NF-1", confirmedAt: new Date(),
-  }, { action: "refresh", actorId, fromStatus: "PROCESSING", toStatus: "CONFIRMED", occurredAt: new Date() });
-  assert.equal(confirmed?.status, "CONFIRMED");
+  if (!skipDispatch) {
+    const leased = await repository.leaseNextPending(tenantId, new Date(), 30_000);
+    assert.equal(leased?.id, reserved.document.id);
+    assert.equal(await repository.markSent(tenantId, reserved.document.id, new Date(), 30_000, leased!.dispatchGeneration!), true);
+    const processing = await repository.markProcessing(tenantId, reserved.document.id, "external-1", new Date(), leased!.dispatchGeneration!);
+    assert.equal(processing?.status, "PROCESSING");
+    const claimed = await repository.claimRefresh(tenantId, reserved.document.id, new Date(), 30_000);
+    assert.ok(claimed);
+    const confirmed = await repository.finishRefresh(tenantId, reserved.document.id, claimed.refreshGeneration!, {
+      ...claimed, status: "CONFIRMED", number: "NF-1", confirmedAt: new Date(),
+    }, { action: "refresh", actorId, fromStatus: "PROCESSING", toStatus: "CONFIRMED", occurredAt: new Date() });
+    assert.equal(confirmed?.status, "CONFIRMED");
+  }
   const service = new FiscalDocumentService(repository,
     { resolveDocumentIssuer: async (_tenant: string, settingId: string) => ({ issuerSettingId: settingId, document: "issuer-A", municipalityCode: "3550308", credentialSecretRef: "opaque-A" }) } as never,
     {} as never, { assertAccess: async () => {} }, issuer);
@@ -86,4 +88,25 @@ test("T-03 emissor fechado devolve 503 sem alterar documento", async () => {
     (error: unknown) => typeof error === "object" && error !== null && "statusCode" in error && error.statusCode === 503,
   );
   assert.deepEqual(await repository.findById(actor.tenantId, documentId), before);
+});
+
+test("T-16 cancelamento exige despacho externo real e admite nota externa", async () => {
+  let calls = 0;
+  const issuer = {
+    issue: async () => ({ kind: "unknown" }), lookup: async () => ({ found: false }),
+    cancel: async () => { calls++; return { kind: "accepted" }; },
+  } as NfseIssuerPort;
+  const pending = await fixture(issuer, true);
+  await assert.rejects(pending.service.cancel(pending.actor, pending.documentId, {
+    client_action_id: randomUUID(), reason: "Pedido válido",
+  }), (error: unknown) => typeof error === "object" && error !== null && "statusCode" in error &&
+    error.statusCode === 422 && "reason" in error && error.reason === "fiscal_document_not_external");
+  assert.equal(calls, 0);
+  assert.equal((await pending.repository.findById(pending.actor.tenantId, pending.documentId))?.dispatchState, "PENDING");
+  const external = await fixture(issuer);
+  const result = await external.service.cancel(external.actor, external.documentId, {
+    client_action_id: randomUUID(), reason: "Pedido válido",
+  });
+  assert.equal(result.document.status, "CANCELLING");
+  assert.equal(calls, 1);
 });
