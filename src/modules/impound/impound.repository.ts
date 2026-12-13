@@ -24,6 +24,7 @@ import type {
   PhotoStage,
   UpsertIntakeInspectionInput,
 } from "./impound.intake.types.js";
+import { entryDraftContentMatches, entryDraftRevision } from "./impound.intake.js";
 import type {
   AppendEventInput,
   AppendEventResult,
@@ -1076,6 +1077,17 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       createdAt: now,
       updatedAt: now,
     };
+    if (current) {
+      const enforceDraftRevision = input.expectedDraftRevision !== undefined;
+      if (enforceDraftRevision) {
+        if (entryDraftContentMatches(current, input)) {
+          return current;
+        }
+        if (input.expectedDraftRevision !== entryDraftRevision(current)) {
+          throw new ImpoundError(409, "IMPOUND_CONFLICT", "entry_draft_conflict", "O rascunho mudou desde a captura; recarregue antes de salvar.");
+        }
+      }
+    }
     const updated: IntakeInspection = {
       ...base,
       inspectedAt: input.inspectedAt ?? base.inspectedAt,

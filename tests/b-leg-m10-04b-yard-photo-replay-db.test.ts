@@ -219,6 +219,36 @@ if (!connectionString) {
     }
   });
 
+  test("T04B-23-db s2b — primeiro envio sem data grava inspected_at não nulo", async () => {
+    const { client, service } = await bootstrap(connectionString);
+    const ctx = await seedTenant(client, `d${Date.now()}-${randomUUID().slice(0, 8)}`);
+    try {
+      const process = await service.create(ctx.actor, {
+        profile_id: ctx.profileId,
+        origin_authority: "Autoridade de teste",
+        vehicle_plate: "TST2B34",
+        vehicle_brand: "Fiat",
+        vehicle_model: "Uno",
+        vehicle_color: "Prata",
+        removal_document_number: "REM-2026-0002",
+        yard_id: ctx.yardId,
+      });
+      await service.transition(ctx.actor, process.id, { to: "RECEPTION" });
+      const saved = await service.saveInspection(ctx.actor, process.id, {
+        bodywork_state: "Sem avarias aparentes",
+        signature_status: "ABSENT",
+      });
+      assert.ok(saved.inspectedAt, "inspected_at não nulo no retorno do PUT sem data");
+      const rows = await client.$queryRawUnsafe<Array<{ inspected_at: Date | null }>>(
+        `SELECT inspected_at FROM impound_intake_inspections WHERE tenant_id = $1::uuid AND process_id = $2::uuid`,
+        ctx.tenantId,
+        process.id,
+      );
+      assert.ok(rows[0]?.inspected_at, "inspected_at gravado no banco pelo default do INSERT");
+    } finally {
+      await teardown(client, ctx.tenantId);
+    }
+  });
   test("T04B-26-db — identidade única e zero vínculos de fábrica para a chave da 04b", async () => {
     const { client } = await bootstrap(connectionString);
     const rows = await client.$queryRawUnsafe<Array<{ id: string }>>(

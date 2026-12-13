@@ -63,9 +63,16 @@ export function buildRbacContract(baseFile, changesDirectory) {
   const seen = new Set();
   const touched = new Map();
   const orderSlots = new Set();
+  const pendingCatalogOnly = [];
   for (const { file, value: event } of readChanges(changesDirectory)) {
     assertEvent(event, file, seen);
     for (const operation of event.operations ?? []) {
+      if (operation.kind === "catalog-only") {
+        assertText(operation.key, `${file}: key`);
+        if (!Object.hasOwn(operation, "after")) throw new Error(`${file}: catalog-only sem after`);
+        pendingCatalogOnly.push({ key: operation.key, after: operation.after, file });
+        continue;
+      }
       const key = operation.kind === "add-role" ? `role:${operation.role}` : `grant:${operation.role}/${operation.permission}`;
       const previousEventId = touched.get(key);
       const hasSupersedes = Object.hasOwn(operation, "supersedes");
@@ -112,6 +119,14 @@ export function buildRbacContract(baseFile, changesDirectory) {
       }
     }
   }
+  const catalogOrder = Array.isArray(base.ROLE_PERMISSIONS?.super_admin)
+    ? [...base.ROLE_PERMISSIONS.super_admin]
+    : [];
+  for (const insert of pendingCatalogOnly) {
+    insertAfter(catalogOrder, insert.key, insert.after, insert.file);
+  }
+  base.CATALOG_ORDER = catalogOrder;
+  base.CATALOG_ONLY_PERMISSIONS = pendingCatalogOnly.map((insert) => insert.key);
   if (new Set(base.DEFAULT_ROLES).size !== base.DEFAULT_ROLES.length) throw new Error("RBAC: papéis duplicados");
   if (new Set(base.ROLE_PERMISSIONS_KEY_ORDER).size !== base.ROLE_PERMISSIONS_KEY_ORDER.length) throw new Error("RBAC: ordem duplicada");
   if (JSON.stringify(Object.keys(base.ROLE_PERMISSIONS)) !== JSON.stringify(base.ROLE_PERMISSIONS_KEY_ORDER)) throw new Error("RBAC: ordem das chaves divergiu");

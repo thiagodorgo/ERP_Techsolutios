@@ -58,8 +58,10 @@ test("valida papeis oficiais e rejeita papel inexistente", () => {
 });
 
 test("mantem catalogo de permissoes integro", () => {
-  assert.deepEqual(PERMISSION_CATALOG, RBAC_APROVADO.ROLE_PERMISSIONS.super_admin);
+  assert.deepEqual(PERMISSION_CATALOG, RBAC_APROVADO.CATALOG_ORDER);
+  assert.deepEqual(RBAC_APROVADO.CATALOG_ONLY_PERMISSIONS, ["impound:record_entry_inspection"]);
   assert.equal(new Set(PERMISSION_CATALOG).size, PERMISSION_CATALOG.length);
+  assert.equal(PERMISSION_CATALOG.includes("impound:record_entry_inspection"), true);
 });
 
 test("mantem roles padrao coerentes com o catalogo RBAC", () => {
@@ -82,7 +84,12 @@ test("mantem roles padrao coerentes com o catalogo RBAC", () => {
     }
   }
 
-  assert.deepEqual(ROLE_PERMISSIONS.super_admin, PERMISSION_CATALOG);
+  for (const role of Object.keys(ROLE_PERMISSIONS)) {
+    assert.deepEqual(ROLE_PERMISSIONS[role], RBAC_APROVADO.ROLE_PERMISSIONS[role]);
+  }
+  assert.equal(ROLE_PERMISSIONS.super_admin.includes("impound:record_entry_inspection"), false);
+  assert.equal(PERMISSION_CATALOG.includes("impound:record_entry_inspection"), true);
+  assert.equal(ROLE_PERMISSIONS.super_admin.length + 1, PERMISSION_CATALOG.length);
   assert.equal(ROLE_PERMISSIONS.tenant_admin.includes("platform:cloud-charge-rules:read"), false);
   assert.equal(ROLE_PERMISSIONS.tenant_admin.includes("platform:cloud-charge-rules:write"), false);
   assert.equal(ROLE_PERMISSIONS.tenant_admin.includes("platform:cloud-charges:read"), false);

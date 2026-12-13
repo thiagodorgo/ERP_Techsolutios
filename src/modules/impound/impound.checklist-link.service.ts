@@ -1,4 +1,5 @@
 import { env } from "../../config/env.js";
+import { withTenantRls } from "../../database/rls.js";
 import {
   resolveActorAccessScope,
   type EffectiveUserAccessScope,
@@ -651,17 +652,19 @@ async function createPrismaImpoundChecklistLinkService(): Promise<ImpoundCheckli
   // B-LEG-M02-03a — o MESMO leitor de escopo que o `ImpoundService` usa: a lista de pátio e a criação da
   // vistoria respeitam a filial/UOP/pátio/órgão concedidos ao ator, e a ausência de grant falha fechada.
   const readRequiredPhotoSets: YardRequiredPhotoSetsReader = async (tenantId, processId) => {
-    const process = await prisma.impoundProcess.findFirst({
-      where: { tenant_id: tenantId, id: processId },
-      select: { profile_id: true },
+    return withTenantRls(prisma, tenantId, async (tx) => {
+      const process = await tx.impoundProcess.findFirst({
+        where: { tenant_id: tenantId, id: processId },
+        select: { profile_id: true },
+      });
+      if (!process) return null;
+      const profile = await tx.jurisdictionProfile.findFirst({
+        where: { tenant_id: tenantId, id: process.profile_id },
+        select: { required_photo_sets: true },
+      });
+      if (!Array.isArray(profile?.required_photo_sets)) return null;
+      return profile.required_photo_sets.map((entry) => String(entry));
     });
-    if (!process) return null;
-    const profile = await prisma.jurisdictionProfile.findFirst({
-      where: { tenant_id: tenantId, id: process.profile_id },
-      select: { required_photo_sets: true },
-    });
-    if (!Array.isArray(profile?.required_photo_sets)) return null;
-    return profile.required_photo_sets.map((entry) => String(entry));
   };
 
   return new ImpoundChecklistLinkService(
