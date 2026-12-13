@@ -237,9 +237,9 @@ const FROZEN_ALLOWLIST: ReadonlyMap<string, { readonly count: number; readonly r
     [
       "b-leg-m08-06-print-atomicity-db.test.ts",
       {
-        count: 8,
+        count: 12,
         reason:
-          "B-LEG-M08-06 fatia fix828-qt4-1295 (NG-1, T-D11): escritor DENTRO de withRoleCatalogLock importado do arnês — CREATE ROLE 1 · DROP ROLE 1 · GRANT 4 (USAGE do esquema, DML, sequências e devolução do INSERT na trilha) · REVOKE 2 (1 SQL do roteiro S8 + 1 na prosa); o papel da aplicação é NOSUPERUSER NOBYPASSRLS e o REVOKE INSERT em party_data_access_logs é o objeto da prova; o DROP OWNED do teardown não conta",
+          "B-LEG-M08-06b T-D11-reg: 8 -> 12; as quatro menções novas são GRANT 2 e REVOKE 2 (prosa e SQL da impressão), com as escritas executáveis dentro de withRoleCatalogLock. O papel da aplicação é NOSUPERUSER NOBYPASSRLS; o DROP OWNED do teardown não conta",
       },
     ],
   ]);

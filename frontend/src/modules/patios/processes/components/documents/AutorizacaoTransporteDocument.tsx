@@ -14,8 +14,8 @@ import type { ExitDocumentPayload } from "../../exit-documents.types";
 
 export const EXIT_SHEET_HEIGHT_PT = 841.89;
 const FONT_FAMILY = "Helvetica, Arial, sans-serif";
-const SHEET_WHITE = "#FFFFFF";
-const STROKE = "#000000";
+const SHEET_WHITE = "var(--color-neutral-0)";
+const STROKE = "var(--color-neutral-900)";
 
 export function ExitSheet({ kind, children }: { readonly kind: string; readonly children: ReactNode }) {
   return (

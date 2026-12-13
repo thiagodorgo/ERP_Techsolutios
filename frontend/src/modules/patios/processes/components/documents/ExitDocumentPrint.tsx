@@ -18,19 +18,19 @@ import { TermoOficinaDocument } from "./TermoOficinaDocument";
 // registra a impressão no servidor (POST …/prints) e SÓ DEPOIS do 201 chama `window.print()`; sem o registro, o papel
 // não sai. Imprimir fica desabilitado até a carga chegar e o logo estar decidido. Só a folha vai para o papel.
 const overlay: CSSProperties = { position: "fixed", inset: 0, background: "rgba(15,23,42,.5)", display: "flex", alignItems: "flex-start", justifyContent: "center", padding: 24, overflow: "auto", zIndex: 60 };
-const sheet: CSSProperties = { background: "#FFFFFF", borderRadius: 12, width: "min(760px, 100%)", boxShadow: "0 20px 45px rgba(15,23,42,.25)" };
-const header: CSSProperties = { display: "flex", alignItems: "center", justifyContent: "space-between", padding: "16px 20px", borderBottom: "1px solid #E2E8F0" };
+const sheet: CSSProperties = { background: "var(--color-neutral-0)", borderRadius: 12, width: "min(760px, 100%)", boxShadow: "0 20px 45px rgba(15,23,42,.25)" };
+const header: CSSProperties = { display: "flex", alignItems: "center", justifyContent: "space-between", padding: "16px 20px", borderBottom: "1px solid var(--border-subtle)" };
 const body: CSSProperties = { padding: "20px 24px", display: "flex", flexDirection: "column", gap: 14 };
 
 const PRINT_STYLE = `@media screen {
-  [data-exit-print-sheet] { border: 1px solid #E2E8F0; }
+  [data-exit-print-sheet] { border: 1px solid var(--border-subtle); }
 }
 @page { size: A4; margin: 0; }
 @media print {
   html, body { margin: 0 !important; padding: 0 !important; height: 297mm !important; overflow: hidden !important; }
   body * { visibility: hidden !important; }
   [data-exit-print-sheet], [data-exit-print-sheet] * { visibility: visible !important; }
-  [data-exit-print-sheet] { position: fixed; left: 0; top: 0; width: 210mm; height: 297mm; margin: 0; padding: 0; border: 0; background: #FFFFFF; }
+  [data-exit-print-sheet] { position: fixed; left: 0; top: 0; width: 210mm; height: 297mm; margin: 0; padding: 0; border: 0; background: var(--color-neutral-0); }
   [data-exit-print-sheet] > svg { width: 210mm; height: 297mm; }
   .exit-document-noprint { display: none !important; }
 }`;
@@ -109,8 +109,8 @@ export function ExitDocumentPrint({
       <section style={sheet} role="dialog" aria-modal="true" aria-label={label}>
         <header style={header} className="exit-document-noprint">
           <div>
-            <strong style={{ fontSize: 16, color: "#0F172A" }}>{label}</strong>
-            <p style={{ fontSize: 12, color: "#64748B", margin: "2px 0 0" }}>Documento de saída do veículo</p>
+            <strong style={{ fontSize: 16, color: "var(--text-strong)" }}>{label}</strong>
+            <p style={{ fontSize: 12, color: "var(--color-status-draft)", margin: "2px 0 0" }}>Documento de saída do veículo</p>
           </div>
           <div style={{ display: "flex", gap: 8 }}>
             <Button type="button" variant="secondary" size="sm" onClick={() => void handlePrint()} disabled={!printReady} aria-label={`Imprimir ${label.toLowerCase()}`}>

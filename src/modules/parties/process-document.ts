@@ -79,8 +79,10 @@ const MONTHS_PT_BR = [
 // inicial maiúscula), calculada UMA vez por emissão, no fuso do pátio do processo.
 export function formatIssuedDateLong(issuedAt: Date, timeZone: string): string {
   const parts = new Intl.DateTimeFormat("en-US", { timeZone, day: "numeric", month: "numeric", year: "numeric" }).formatToParts(issuedAt);
-  const part = (type: string) => Number(parts.find((entry) => entry.type === type)?.value);
-  return `${part("day")} de ${MONTHS_PT_BR[part("month") - 1]} de ${part("year")}`;
+  const day = Number(parts.find((entry) => entry.type === "day")?.value);
+  const month = Number(parts.find((entry) => entry.type === "month")?.value);
+  const year = Number(parts.find((entry) => entry.type === "year")?.value);
+  return `${day} de ${MONTHS_PT_BR[month - 1]} de ${year}`;
 }
 
 // B-LEG-M08-06b (decisoes-dono.md:1197) — o documento sai SEM pessoa nos três tipos: nada de pessoa, contato,

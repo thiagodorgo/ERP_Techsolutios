@@ -41,6 +41,16 @@ function bodyStatements(): string[] {
     .filter((statement) => statement && !/^(BEGIN|COMMIT)$/i.test(statement));
 }
 
+const connectionString = process.env.DATABASE_URL;
+const dbModules = connectionString
+  ? await Promise.all([
+      import("../src/database/pg-connection.js"),
+      import("pg"),
+      import("./helpers/san3-18-modulos.js"),
+      import("./helpers/db-permissions.js"),
+    ])
+  : null;
+
 test("T-E4 (estático): a migração do 06b é atômica, aditiva e tem as duas sentenças do plano", () => {
   const sql = migrationSql();
   assert.match(sql, /^BEGIN;/m, "o arquivo abre transação explícita (§C4)");
@@ -56,8 +66,6 @@ test("T-E4 (estático): a migração do 06b é atômica, aditiva e tem as duas s
   );
 });
 
-const connectionString = process.env.DATABASE_URL;
-
 if (!connectionString) {
   test("T-E4-db (drill em base própria) exige DATABASE_URL e permissão de CREATE DATABASE", {
     skip: "Defina DATABASE_URL, suba o PostgreSQL e rode as migrations para executar este drill.",
@@ -68,12 +76,7 @@ if (!connectionString) {
   process.env.JWT_SECRET ??= "dev-only-change-me";
   process.env.JWT_EXPIRES_IN ??= "15m";
 
-  const [{ createPrismaClient }, pg, { TODOS_OS_MODULOS }, { ensurePermission }] = await Promise.all([
-    import("../src/database/pg-connection.js"),
-    import("pg"),
-    import("./helpers/san3-18-modulos.js"),
-    import("./helpers/db-permissions.js"),
-  ]);
+  const [{ createPrismaClient }, pg, { TODOS_OS_MODULOS }, { ensurePermission }] = dbModules!;
 
   let admin: any;
   let db: any;
