@@ -104,6 +104,29 @@ test("T-16/A-16 (R-8): pago, saldo e total com linhas pagas, abertas e ajustadas
   assert.equal(statement.balance, "30.00", "o ajuste da linha aberta entra no saldo");
 });
 
+test("T-M02-14-01: lançamento manual e memória sem vistoria de recepção", async () => {
+  const tenantId = randomUUID();
+  const processId = await openProcess(tenantId);
+  const intake = await getMemoryImpoundRepositoryForTests().getIntakeState(tenantId, processId);
+  assert.equal(intake?.inspection, undefined, "a recepção começa sem vistoria");
+
+  const service = createMemoryChargeService();
+  const who = actor(tenantId);
+  const created = await service.createManual(who, processId, {
+    kind: "ADDITIONAL",
+    quantity: "1",
+    unit_amount: "150.00",
+  });
+  assert.deepEqual([created.kind, created.quantity, created.unitAmount, created.totalAmount], ["ADDITIONAL", "1.00", "150.00", "150.00"]);
+
+  const statement = await service.getStatement(who, processId);
+  assert.equal(statement.total, "150.00");
+  assert.equal(statement.balance, "150.00");
+  assert.equal(statement.lines.length, 1);
+  assert.equal(statement.lines[0]?.id, created.id);
+  assert.equal((await getMemoryImpoundRepositoryForTests().getIntakeState(tenantId, processId))?.inspection, undefined);
+});
+
 test("T-16/A-16 (R-8): o saldo da memória é o MESMO número do resumo público, ao centavo", async () => {
   const { tenantId, processId, service, who } = await scenario();
   const statement = await service.getStatement(who, processId);

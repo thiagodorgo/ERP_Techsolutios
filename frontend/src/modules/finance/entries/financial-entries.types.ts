@@ -60,6 +60,8 @@ export type FinancialEntriesData = {
 export type FinancialEntriesFilters = {
   readonly accountId?: string | null;
   readonly direction?: FinancialEntryDirection | null;
+  // B-LEG-M13-08 (08a, R-1850.1) — filtro por MEIO DE PAGAMENTO do extrato, aplicado no servidor (bloco de meio clicável).
+  readonly paymentMethod?: string | null;
   readonly reconciled?: boolean | null;
   readonly divergenceType?: DivergenceType | null;
   /** Datas civis do negócio, `YYYY-MM-DD`, inclusivas. */

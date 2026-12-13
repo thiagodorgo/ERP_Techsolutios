@@ -107,6 +107,13 @@ export const LEITORES_VIVOS: readonly Leitor[] = [
     pendencia: null,
   },
   {
+    arquivo: "src/modules/reports/report.process.repository.ts",
+    regra: "R1",
+    texto: "LEFT JOIN jurisdiction_profiles jp ON jp.tenant_id = ip.tenant_id AND jp.id = ip.profile_id",
+    motivo: "relatório de movimentação/remoções lê o nome da delegacia (profileName) para a linha do relatório, sempre pelo tenant do processo",
+    pendencia: null,
+  },
+  {
     arquivo: "src/modules/subscription-billing/charges/charge-request.service.ts",
     regra: "R3",
     texto:

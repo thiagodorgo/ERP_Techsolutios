@@ -31,6 +31,7 @@ export const ENTRIES_PAGE_LIMIT = 100;
 function filterQuery(filters: FinancialEntriesFilters, params: URLSearchParams): void {
   if (filters.accountId) params.set("account_id", filters.accountId);
   if (filters.direction) params.set("direction", filters.direction);
+  if (filters.paymentMethod) params.set("payment_method", filters.paymentMethod);
   if (typeof filters.reconciled === "boolean") params.set("reconciled", String(filters.reconciled));
   if (filters.divergenceType) params.set("divergence_type", filters.divergenceType);
   if (filters.from) params.set("from", filters.from);

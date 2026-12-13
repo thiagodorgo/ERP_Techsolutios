@@ -1,7 +1,12 @@
+import type { PrismaClient } from "@prisma/client";
+
 import { env } from "../../config/env.js";
 import { assertRowsBelongToTenant } from "../../database/rls.js";
 import { ChargeService, getMemoryChargeRepositoryForTests } from "../charging/charge.service.js";
-import { getMemoryImpoundRepositoryForTests } from "../impound/impound.service.js";
+import type { UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
+import { RlsUserAccessScopeRepository } from "../core-saas/repositories/user-access-scope.repository.js";
+import { ImpoundService, getMemoryImpoundRepositoryForTests } from "../impound/impound.service.js";
+import { ImpoundError, type ImpoundActorContext } from "../impound/impound.types.js";
 import { getMemoryReleaseRepositoryForTests } from "../release/release.service.js";
 import type { TariffResolver } from "../tariffs/tariff-resolution.js";
 import {
@@ -46,25 +51,41 @@ export const CLOSED_CHANNEL_GATE: OnlinePaymentChannelGate = {
   },
 };
 
+// B-SEG-RECORTE-PATIO F01 — o portão de pátio do processo. É o `ImpoundService.get` (leitor canônico
+// `resolveActorAccessScope` + `canAccessScopedResource`), montado com o MESMO client e o MESMO leitor do serviço; nunca um
+// leitor paralelo. Processo fora do recorte, de outra organização ou inexistente → o mesmo 404 da rota.
+export type ImpoundProcessScopePort = {
+  get(actor: ImpoundActorContext, processId: string): Promise<unknown>;
+};
+
 export class ImpoundPaymentService {
   constructor(
     private readonly repository: ImpoundPaymentRepository,
     private readonly connections: PaymentConnectionPort = REFUSING_PAYMENT_CONNECTION_PORT,
     private readonly gate: OnlinePaymentChannelGate = CLOSED_CHANNEL_GATE,
     private readonly clock: () => Date = () => new Date(),
+    // F01 — sem leitor (ou sem o portão de processo montado sobre ele) o serviço falha FECHADO: 503 antes de qualquer
+    // leitura, idempotência, escrita ou auditoria, inclusive para ORGANIZATION. Nunca `organizationWide` por ausência.
+    private readonly scopeReader?: UserAccessScopeReader,
+    private readonly processes?: ImpoundProcessScopePort,
   ) {}
 
   // POST /impound-processes/:id/online-payment — v3 §5.2, em ordem. (a) e (b) fora da trava; (c) a (g) sob a trava do
   // processo, no mesmo `tx`. A organização vem SÓ do ator autenticado (R-ISO).
   async create(actor: ImpoundPaymentActorContext, processId: string, body: unknown): Promise<ImpoundPaymentIntent> {
+    const processes = this.requireScope();
     const tenantId = actor.tenantId;
     const normalizedId = parseRequiredUuid(processId, "processId");
 
     // (a) canal ligado. Vem ANTES de ler o corpo: com o canal desligado, a resposta é a mesma para qualquer corpo (nada do
-    // pedido é avaliado nem ecoado).
+    // pedido é avaliado nem ecoado) — e para qualquer processo, dentro ou fora do recorte (não vaza existência).
     if (!(await this.gate.isEnabled(tenantId))) {
       throw new ImpoundPaymentError(422, "ONLINE_PAYMENT_UNAVAILABLE", "channel_disabled", "Online payment is not enabled.");
     }
+
+    // F01 — o portão de pátio do processo vem antes da conta, do corpo, da trava, do devido, das irmãs (idempotência) e de
+    // toda escrita: processo fora do recorte nunca chega ao `tx`.
+    await this.assertProcessInScope(processes, actor, normalizedId); // segrecorte:F01:create predicate
 
     // (b) resolução da conta (fail-closed). A conta tem de ser a da organização ou a do grupo dela; nunca a da plataforma.
     const resolution = await this.connections.resolve(tenantId);
@@ -158,22 +179,54 @@ export class ImpoundPaymentService {
   }
 
   // GET /impound-processes/:id/online-payment — a intenção viva (ou nula).
-  async getLive(actor: Pick<ImpoundPaymentActorContext, "tenantId">, processId: string): Promise<ImpoundPaymentIntent | null> {
-    const intents = await this.list(actor, processId);
+  async getLive(actor: ImpoundPaymentActorContext, processId: string): Promise<ImpoundPaymentIntent | null> {
+    const processes = this.requireScope();
+    const normalizedId = parseRequiredUuid(processId, "processId");
+    await this.assertProcessInScope(processes, actor, normalizedId); // segrecorte:F01:getLive predicate
+    const intents = await this.readIntents(actor.tenantId, normalizedId);
     const live = intents.filter((intent) => (LIVE_INTENT_STATUSES as readonly string[]).includes(intent.status));
     return live.at(-1) ?? null;
   }
 
-  // GET /impound-processes/:id/online-payments — o histórico. Processo de outra organização → 404 (R-ISO).
-  async list(actor: Pick<ImpoundPaymentActorContext, "tenantId">, processId: string): Promise<readonly ImpoundPaymentIntent[]> {
-    const tenantId = actor.tenantId;
+  // GET /impound-processes/:id/online-payments — o histórico. Coleção SUBORDINADA ao processo: processo fora do recorte, de
+  // outra organização ou inexistente → 404 uniforme; processo visível → a lista, inclusive vazia.
+  async list(actor: ImpoundPaymentActorContext, processId: string): Promise<readonly ImpoundPaymentIntent[]> {
+    const processes = this.requireScope();
     const normalizedId = parseRequiredUuid(processId, "processId");
-    if (!(await this.repository.processExists(tenantId, normalizedId))) {
+    await this.assertProcessInScope(processes, actor, normalizedId); // segrecorte:F01:list predicate
+    return this.readIntents(actor.tenantId, normalizedId);
+  }
+
+  private async readIntents(tenantId: string, processId: string): Promise<readonly ImpoundPaymentIntent[]> {
+    if (!(await this.repository.processExists(tenantId, processId))) {
       throw notFound();
     }
-    const intents = await this.repository.listByProcess(tenantId, normalizedId);
+    const intents = await this.repository.listByProcess(tenantId, processId);
     assertRowsBelongToTenant(intents, tenantId, INTENTS_TABLE);
     return intents;
+  }
+
+  // E3-b — o leitor é conferido ANTES de delegar: sem ele, nem o portão de processo nem o repositório são chamados.
+  private requireScope(): ImpoundProcessScopePort {
+    if (!this.scopeReader || !this.processes) {
+      throw new ImpoundPaymentError(503, "ONLINE_PAYMENT_SCOPE_UNAVAILABLE", "scope_reader_unavailable", "Access scope is unavailable.");
+    }
+    return this.processes;
+  }
+
+  // O alcance vem do ATOR autenticado (organização e usuário). Sem usuário não há recorte a resolver: 404 (falha fechada).
+  private async assertProcessInScope(processes: ImpoundProcessScopePort, actor: ImpoundPaymentActorContext, processId: string): Promise<void> {
+    if (!actor.userId) {
+      throw notFound();
+    }
+    try {
+      await processes.get(actor, processId); // segrecorte:F01 predicate
+    } catch (error) {
+      if (error instanceof ImpoundError && error.statusCode === 404) {
+        throw notFound();
+      }
+      throw error;
+    }
   }
 }
 
@@ -209,8 +262,16 @@ function memorySources(): MemoryImpoundPaymentSources {
 const memoryRepository = new InMemoryImpoundPaymentRepository(memorySources());
 let defaultServicePromise: Promise<ImpoundPaymentService> | undefined;
 
+// E3-e — em memória, o leitor é EXPLÍCITO e devolve ORGANIZATION ao ator autenticado (o runtime de memória não tem concessão
+// persistida). Ausência de leitor nunca vira ORGANIZATION: o construtor sem leitor responde 503.
+export const ORGANIZATION_SCOPE_READER: UserAccessScopeReader = {
+  listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }],
+};
+
 export function createMemoryImpoundPaymentService(ports: ImpoundPaymentPorts = {}): ImpoundPaymentService {
-  return new ImpoundPaymentService(memoryRepository, ports.connections, ports.gate, ports.clock);
+  const scopeReader = ORGANIZATION_SCOPE_READER;
+  const processes = new ImpoundService(getMemoryImpoundRepositoryForTests(), undefined, scopeReader);
+  return new ImpoundPaymentService(memoryRepository, ports.connections, ports.gate, ports.clock, scopeReader, processes);
 }
 
 export function getMemoryImpoundPaymentRepositoryForTests(): InMemoryImpoundPaymentRepository {
@@ -233,6 +294,19 @@ export async function createDefaultImpoundPaymentService(): Promise<ImpoundPayme
 }
 
 async function createPrismaImpoundPaymentService(): Promise<ImpoundPaymentService> {
-  const { createPrismaImpoundPaymentRepository } = await import("./impound-payment-prisma.repository.js");
-  return new ImpoundPaymentService(await createPrismaImpoundPaymentRepository());
+  const { prisma } = await import("../../database/prisma.js");
+  return buildPrismaImpoundPaymentService(prisma);
+}
+
+// B-SEG-RECORTE-PATIO F01 (R2.3, E3-a/E3-b) — a ÚNICA composição Prisma do serviço: o default de produção a chama com o
+// Prisma global; o teste -db, com o client do papel sem bypass. Repositório, leitor canônico e o `ImpoundService` do portão
+// usam o MESMO client; o portão usa o MESMO leitor.
+export async function buildPrismaImpoundPaymentService(client: PrismaClient, ports: ImpoundPaymentPorts = {}): Promise<ImpoundPaymentService> {
+  const [{ RlsPrismaImpoundPaymentRepository }, { RlsPrismaImpoundRepository }] = await Promise.all([
+    import("./impound-payment-prisma.repository.js"),
+    import("../impound/impound-prisma.repository.js"),
+  ]);
+  const scopeReader: UserAccessScopeReader | undefined = new RlsUserAccessScopeRepository(client); // segrecorte:F01 wire
+  const processes = scopeReader ? new ImpoundService(new RlsPrismaImpoundRepository(client), undefined, scopeReader) : undefined;
+  return new ImpoundPaymentService(new RlsPrismaImpoundPaymentRepository(client), ports.connections, ports.gate, ports.clock, scopeReader, processes);
 }
