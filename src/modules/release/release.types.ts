@@ -26,7 +26,7 @@ export type ReleaseKind = (typeof RELEASE_KINDS)[number];
 
 // IN_PROGRESS = dossiê aberto (freeze T_stop feito). AUTHORIZED = ato da autoridade registrado. COMPLETED =
 // consumada (RELEASED, sink I9). RETURNED = retorno do reparo (PR-10b).
-export const RELEASE_STATUSES = ["IN_PROGRESS", "AUTHORIZED", "COMPLETED", "RETURNED"] as const;
+export const RELEASE_STATUSES = ["IN_PROGRESS", "AUTHORIZED", "COMPLETED", "RETURNED", "REVOKED"] as const;
 export type ReleaseStatus = (typeof RELEASE_STATUSES)[number];
 
 // B-LEG-M08-03 — DRIVER entra como relação de quem retira (o condutor das pessoas do processo; o velho guardava
@@ -234,6 +234,34 @@ export type ConsumeReleaseInput = {
   readonly closeDailiesInsideTransaction?: boolean;
 };
 
+// B-LEG-M09-05 — ato de revogação da liberação pela autoridade/console. O APPROVED original fica intacto;
+// esta linha nova aponta para ele via reverses_decision_id e guarda o revogador em forma exclusiva.
+export type ReleaseAuthorityReversal = {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly releaseId: string;
+  readonly reversesDecisionId: string;
+  readonly decision: "REVOKED";
+  readonly actorCredentialId?: string;
+  readonly actorUserId?: string;
+  readonly reason: string;
+  readonly reference?: string;
+  readonly decidedAt: Date;
+  readonly createdAt: Date;
+};
+
+// Revogação PRÉ-SAÍDA (05a): devolve o processo à custódia sem tocar released_at nem quitação.
+export type RevertReleaseInput = {
+  readonly tenantId: string;
+  readonly processId: string;
+  readonly releaseId: string;
+  readonly expectedFrom: ImpoundStatus; // RELEASE_IN_PROGRESS
+  readonly reason: string;
+  readonly reference: string;
+  readonly actorUserId?: string;
+  readonly actorCredentialId?: string;
+  readonly occurredAt: Date;
+};
 // B-LEG-M08-03 — port de pessoas para a liberação (dono = módulo parties; release só consome). Opcional no
 // construtor do serviço para não quebrar composições existentes; sem ele, o caminho por pessoa recusa.
 export type ReleasePartiesPort = {
