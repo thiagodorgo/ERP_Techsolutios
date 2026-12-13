@@ -62,7 +62,7 @@ if (!connectionString) {
           VALUES (${tenant.id}::uuid, 'TENANT', '12345678000190', '3550308',
             'secret://fiscal/test', 'ACTIVE', ${user!.id}::uuid, now(), ${user!.id}::uuid) RETURNING id`;
         const documentIds: string[] = [];
-        for (let index = 0; index < 6; index++) {
+        for (let index = 0; index < 8; index++) {
           const targetProcessId = index === 0 ? process!.id : (await tx.$queryRaw<Array<{ id: string }>>`
             INSERT INTO impound_processes (tenant_id, profile_id, origin_authority, vehicle_unidentified,
               unidentified_reason, status, entered_at, yard_id, removal_document_number, custody_seq_head)
@@ -166,6 +166,38 @@ if (!connectionString) {
       assert.deepEqual(after.document, before);
       assert.equal(after.actions, 0);
       assert.equal(after.events, 0);
+
+      await t.test("T-07 mesma chave por atores distintos e digest de replay no banco", async () => {
+        let actionCalls = 0;
+        const independentService = new FiscalDocumentService(repository,
+          { resolveDocumentIssuer: async (_tenant: string, settingId: string) => ({ issuerSettingId: settingId,
+            document: "12345678000190", municipalityCode: "3550308", credentialSecretRef: "secret://fiscal/test" }) } as never,
+          {} as never, { assertAccess: async () => {} },
+          { issue: async () => ({ kind: "unknown" }), lookup: async () => ({ found: false }),
+            cancel: async () => { actionCalls++; return { kind: "accepted" }; } } as never, actions);
+        const clientActionId = randomUUID();
+        const payload = { client_action_id: clientActionId, reason: "Motivo DB" };
+        const first = await independentService.cancel(actor, ids.documentIds[6]!, payload);
+        assert.equal(first.document.status, "CANCELLING");
+        const replay = await independentService.cancel(actor, ids.documentIds[6]!, payload);
+        assert.equal(replay.replayed, true);
+        await assert.rejects(independentService.cancel(actor, ids.documentIds[6]!, {
+          ...payload, reason: "Outro motivo",
+        }), (error: unknown) => typeof error === "object" && error !== null && "statusCode" in error &&
+          error.statusCode === 409 && "reason" in error && error.reason === "idempotency_conflict");
+        const other = await independentService.cancel({ ...actor, userId: ids.otherUserId }, ids.documentIds[7]!, payload);
+        assert.equal(other.document.status, "CANCELLING");
+        assert.equal(actionCalls, 2);
+        const rows = await withTenantRls(role!.client, tenant.id, async (tx) => ({
+          actions: await tx.fiscalDocumentAction.findMany({ where: { tenant_id: tenant.id,
+            document_id: { in: [ids.documentIds[6]!, ids.documentIds[7]!] } } }),
+          events: await tx.fiscalDocumentEvent.findMany({ where: { tenant_id: tenant.id,
+            document_id: { in: [ids.documentIds[6]!, ids.documentIds[7]!] } } }),
+        }));
+        assert.equal(rows.actions.length, 2);
+        assert.equal(rows.events.length, 2);
+        assert.deepEqual(new Set(rows.actions.map((row) => row.actor_id)), new Set([ids.userId, ids.otherUserId]));
+      });
 
       await t.test("T-23 cancelamentos distintos disputam a mesma nota", async () => {
       let entered!: () => void;
