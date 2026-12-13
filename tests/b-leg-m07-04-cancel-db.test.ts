@@ -2,6 +2,8 @@ import "dotenv/config";
 
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import type { Server } from "node:http";
+import type { AddressInfo } from "node:net";
 import test from "node:test";
 
 const connectionString = process.env.DATABASE_URL;
@@ -15,6 +17,9 @@ if (!connectionString) {
   const { PrismaFiscalDocumentActionRepository } = await import("../src/modules/fiscal/fiscal-document-action-prisma.repository.js");
   const { FiscalDocumentService } = await import("../src/modules/fiscal/fiscal-document.service.js");
   const { ClosedNfseIssuer } = await import("../src/modules/fiscal/nfse-issuer.port.js");
+  const { FiscalDocumentController } = await import("../src/modules/fiscal/fiscal-document.controller.js");
+  const { handleAsyncRoute } = await import("../src/modules/core-saas/routes/http.js");
+  const { default: express } = await import("express");
   const { createEphemeralRole } = await import("./helpers/auth-identity-fixture.js");
 
   test("T-03 cancel -db: intento visível antes da porta e 503 não grava efeito", async (t) => {
@@ -128,10 +133,31 @@ if (!connectionString) {
       const before = await withTenantRls(role.client, tenant.id, (tx) => tx.fiscalDocument.findFirst({
         where: { tenant_id: tenant.id, id: ids.documentIds[1]! },
       }));
-      await assert.rejects(closedService.cancel(actor, ids.documentIds[1]!, {
-        client_action_id: randomUUID(), reason: "Motivo DB",
-      }), (error: unknown) => typeof error === "object" && error !== null && "statusCode" in error &&
-        error.statusCode === 503 && "reason" in error && error.reason === "nfse_dispatch_closed");
+      const privateApp = express();
+      privateApp.use(express.json());
+      privateApp.use((request, _response, next) => {
+        request.tenantContext = { ...actor, explicitPermissions: false } as never;
+        next();
+      });
+      const privateController = new FiscalDocumentController(async () => closedService);
+      privateApp.post("/fiscal/documents/:documentId/cancel", handleAsyncRoute(async (request, response) => {
+        const result = await privateController.cancel(request);
+        response.status(result.status).json({ data: result.data });
+      }));
+      const privateServer: Server = privateApp.listen(0, "127.0.0.1");
+      await new Promise<void>((resolve) => privateServer.once("listening", resolve));
+      try {
+        const privateUrl = `http://127.0.0.1:${(privateServer.address() as AddressInfo).port}`;
+        const closedResponse = await fetch(`${privateUrl}/fiscal/documents/${ids.documentIds[1]!}/cancel`, {
+          method: "POST", headers: { "content-type": "application/json" },
+          body: JSON.stringify({ client_action_id: randomUUID(), reason: "Motivo DB" }),
+          signal: AbortSignal.timeout(15_000),
+        });
+        assert.equal(closedResponse.status, 503);
+        assert.equal((await closedResponse.json() as { error: { reason: string } }).error.reason, "nfse_dispatch_closed");
+      } finally {
+        await new Promise<void>((resolve, reject) => privateServer.close((error) => error ? reject(error) : resolve()));
+      }
       const after = await withTenantRls(role.client, tenant.id, async (tx) => ({
         document: await tx.fiscalDocument.findFirst({ where: { tenant_id: tenant.id, id: ids.documentIds[1]! } }),
         actions: await tx.fiscalDocumentAction.count({ where: { tenant_id: tenant.id, document_id: ids.documentIds[1]! } }),
