@@ -24,6 +24,7 @@ import {
   type NfseDispatchRunResult,
 } from "./nfse-dispatch.jobs.js";
 import { refreshNextFiscalDocument, type FiscalStatusJobResult } from "./fiscal-status.jobs.js";
+import { resolveStalledNfseCancel, type FiscalCancelJobResult } from "./fiscal-cancel.jobs.js";
 import { ClosedNfseIssuer, NfseDispatchClosedError, type NfseIssueRequest, type NfseIssuerPort, type NfseStatusResult, type NfseStatusTarget } from "./nfse-issuer.port.js";
 import {
   FiscalDocumentError,
@@ -119,6 +120,10 @@ export class FiscalDocumentService {
       documentId, clientActionId: parsed.clientActionId, action: "archive", reason: null,
       now: new Date(), leaseMs: 0 });
     return { document: result.document, replayed: result.replayed };
+  }
+
+  resolveStalledCancel(tenantId: string, options: { now?: Date; leaseMs?: number } = {}): Promise<FiscalCancelJobResult> {
+    return resolveStalledNfseCancel(tenantId, { actions: this.actions, fiscal: this.fiscal, issuer: this.issuer }, options);
   }
 
   async refresh(actor: FiscalActor, documentId: string): Promise<FiscalDocument> {

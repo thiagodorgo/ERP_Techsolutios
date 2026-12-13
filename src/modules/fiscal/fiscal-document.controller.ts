@@ -36,6 +36,37 @@ export class FiscalDocumentController {
     return { status: 200, data: toFiscalDocumentReadDto(document) };
   }
 
+  async refresh(request: Request) {
+    const [service, actor] = await this.context(request);
+    const document = await service.refresh(actor, String(request.params.documentId));
+    await this.audit(request, "fiscal.document.refresh", document.id, { status: document.status });
+    return { status: 200, data: this.actionData(actor.permissions, document) };
+  }
+
+  async cancel(request: Request) {
+    const [service, actor] = await this.context(request);
+    const result = await service.cancel(actor, String(request.params.documentId), request.body ?? {});
+    await this.audit(request, "fiscal.document.cancel_requested", result.document.id, {
+      status: result.document.status, replayed: result.replayed,
+    });
+    return { status: 202, data: this.actionData(actor.permissions, result.document) };
+  }
+
+  async archive(request: Request) {
+    const [service, actor] = await this.context(request);
+    const result = await service.archiveRejected(actor, String(request.params.documentId), request.body ?? {});
+    await this.audit(request, "fiscal.document.archived", result.document.id, {
+      status: result.document.status, replayed: result.replayed,
+    });
+    return { status: 200, data: this.actionData(actor.permissions, result.document) };
+  }
+
+  private actionData(permissions: readonly string[], document: import("./fiscal-document.types.js").FiscalDocument) {
+    return permissions.includes("fiscal_documents:read")
+      ? toFiscalDocumentReadDto(document)
+      : { id: document.id, status: document.status };
+  }
+
   private target(request: Request) {
     return { processId: String(request.params.processId), chargeId: String(request.params.chargeId) };
   }

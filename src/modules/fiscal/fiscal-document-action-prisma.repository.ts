@@ -6,6 +6,7 @@ import { FiscalDocumentError, stableNfseCancelKey, type FiscalDocument } from ".
 import {
   fiscalActionDigest,
   type CompleteFiscalDocumentActionInput,
+  type ClaimedFiscalCancel,
   type FiscalDocumentAction,
   type FiscalDocumentActionRepository,
   type ReserveFiscalDocumentActionInput,
@@ -162,7 +163,7 @@ export class PrismaFiscalDocumentActionRepository implements FiscalDocumentActio
           ? { cancel_dispatch_state: "FAILED", cancel_reason: null, cancel_requested_at: null,
             cancel_action_id: null, cancel_lease_until: null, cancel_failure_code: input.code ?? "cancel_refused",
             updated_at: input.now, updated_by: action.actor_id }
-          : { cancel_dispatch_state: "UNKNOWN", cancel_lease_until: input.now, updated_at: input.now,
+          : { cancel_dispatch_state: "UNKNOWN", cancel_lease_until: new Date(input.now.getTime() + 60_000), updated_at: input.now,
             updated_by: action.actor_id };
         const changed = await tx.fiscalDocument.updateMany({ where: {
           tenant_id: input.tenantId, id: action.document_id, status: "CONFIRMED",
@@ -202,6 +203,34 @@ export class PrismaFiscalDocumentActionRepository implements FiscalDocumentActio
       } });
       if (restored.count !== 1) throw conflict("cancel_intent_superseded");
       await tx.fiscalDocumentAction.delete({ where: { id: actionId } });
+    });
+  }
+
+  async claimNextStalledCancel(tenantId: string, now: Date, leaseMs: number): Promise<ClaimedFiscalCancel | undefined> {
+    return withTenantRls(this.prisma, tenantId, async (tx) => {
+      const [candidate] = await tx.$queryRaw<DocumentRow[]>`
+        SELECT * FROM fiscal_documents
+         WHERE tenant_id = ${tenantId}::uuid AND status = 'CONFIRMED'
+           AND cancel_dispatch_state IN ('SENT','UNKNOWN')
+           AND cancel_action_id IS NOT NULL
+           AND cancel_lease_until <= ${now}
+           AND refresh_lease_until IS NULL
+         ORDER BY cancel_lease_until, created_at
+         LIMIT 1 FOR UPDATE SKIP LOCKED`;
+      if (!candidate?.cancel_action_id) return undefined;
+      const action = await tx.fiscalDocumentAction.findFirst({ where: {
+        tenant_id: tenantId, id: candidate.cancel_action_id, state: "PENDING",
+      } });
+      if (!action) return undefined;
+      const generation = candidate.cancel_generation + 1;
+      const document = await tx.fiscalDocument.update({ where: { id: candidate.id }, data: {
+        cancel_dispatch_state: "SENT", cancel_generation: generation,
+        cancel_lease_until: new Date(now.getTime() + leaseMs),
+      } });
+      const claimedAction = await tx.fiscalDocumentAction.update({ where: { id: action.id }, data: {
+        generation, updated_at: now,
+      } });
+      return { action: mapAction(claimedAction, null), document: mapDocumentRow(document) };
     });
   }
 }

@@ -43,11 +43,13 @@ export type CompleteFiscalDocumentActionInput = {
   readonly code?: string;
   readonly now: Date;
 };
+export type ClaimedFiscalCancel = { readonly action: FiscalDocumentAction; readonly document: FiscalDocument };
 
 export interface FiscalDocumentActionRepository {
   reserveAction(input: ReserveFiscalDocumentActionInput): Promise<ReserveFiscalDocumentActionResult>;
   completeAction(input: CompleteFiscalDocumentActionInput): Promise<FiscalDocument | undefined>;
   undoClosedIntent(tenantId: string, actionId: string, generation: number): Promise<void>;
+  claimNextStalledCancel(tenantId: string, now: Date, leaseMs: number): Promise<ClaimedFiscalCancel | undefined>;
 }
 
 export function fiscalActionDigest(input: Pick<ReserveFiscalDocumentActionInput, "documentId" | "action" | "reason">): string {
@@ -121,7 +123,7 @@ export class InMemoryFiscalDocumentActionRepository implements FiscalDocumentAct
         : input.outcome === "rejected"
           ? { ...current, cancelDispatchState: "FAILED", cancelReason: null, cancelRequestedAt: null,
             cancelActionId: null, cancelLeaseUntil: null, cancelFailureCode: input.code ?? "cancel_refused", updatedAt: input.now }
-          : { ...current, cancelDispatchState: "UNKNOWN", cancelLeaseUntil: input.now, updatedAt: input.now },
+          : { ...current, cancelDispatchState: "UNKNOWN", cancelLeaseUntil: new Date(input.now.getTime() + 60_000), updatedAt: input.now },
       input.outcome === "accepted" ? { action: "cancel", actorId: action.actorId, fromStatus: "CONFIRMED",
         toStatus: "CANCELLING", reasonCode: "accepted", occurredAt: input.now } : undefined);
     if (!next) return undefined;
@@ -139,5 +141,17 @@ export class InMemoryFiscalDocumentActionRepository implements FiscalDocumentAct
       (current) => current.cancelActionId === actionId && current.cancelGeneration === generation && current.cancelDispatchState === "SENT",
       () => action.priorDocument!);
     if (restored) this.actions.delete(key);
+  }
+
+  async claimNextStalledCancel(tenantId: string, now: Date, leaseMs: number): Promise<ClaimedFiscalCancel | undefined> {
+    const document = this.documents.claimStalledCancelAtomically(tenantId, now, leaseMs);
+    if (!document?.cancelActionId) return undefined;
+    const entry = [...this.actions.entries()].find(([, action]) => action.tenantId === tenantId &&
+      action.id === document.cancelActionId && action.state === "PENDING");
+    if (!entry) return undefined;
+    const [key, action] = entry;
+    const claimed = { ...action, generation: document.cancelGeneration! };
+    this.actions.set(key, claimed);
+    return { action: claimed, document };
   }
 }

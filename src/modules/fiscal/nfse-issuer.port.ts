@@ -54,6 +54,7 @@ export type NfseLookupResult =
   | { readonly found: false };
 
 export interface NfseIssuerPort {
+  readonly cancelIdempotent?: boolean;
   issue(request: NfseIssueRequest): Promise<NfseIssueOutcome>;
   lookup(stableKey: string): Promise<NfseLookupResult>;
   queryStatus?(context: NfseIssuerContext, target: NfseStatusTarget): Promise<NfseStatusResult>;

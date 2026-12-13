@@ -36,13 +36,15 @@ export function toFiscalDocumentDto(document: import("./fiscal-document.types.js
 export function toFiscalDocumentReadDto(document: import("./fiscal-document.types.js").FiscalDocument) {
   return {
     ...toFiscalDocumentDto(document),
+    documentType: document.documentType,
     number: document.number ?? null,
+    issuedAt: document.issuedAt?.toISOString() ?? null,
     confirmedAt: document.confirmedAt?.toISOString() ?? null,
     cancelledAt: document.cancelledAt?.toISOString() ?? null,
     rejectionMessage: document.rejectionMessage ?? null,
     cancelReason: document.cancelReason ?? null,
-    canRefresh: false,
-    canCancel: false,
-    canArchive: false,
+    failureCode: document.failureCode ?? null,
+    archivedAt: document.archivedAt?.toISOString() ?? null,
+    capabilities: { canRefresh: false, canCancel: false, canArchive: false },
   };
 }

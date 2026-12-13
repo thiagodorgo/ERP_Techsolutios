@@ -57,7 +57,7 @@ if (!connectionString) {
           VALUES (${tenant.id}::uuid, 'TENANT', '12345678000190', '3550308',
             'secret://fiscal/test', 'ACTIVE', ${user!.id}::uuid, now(), ${user!.id}::uuid) RETURNING id`;
         const documentIds: string[] = [];
-        for (let index = 0; index < 3; index++) {
+        for (let index = 0; index < 5; index++) {
           const targetProcessId = index === 0 ? process!.id : (await tx.$queryRaw<Array<{ id: string }>>`
             INSERT INTO impound_processes (tenant_id, profile_id, origin_authority, vehicle_unidentified,
               unidentified_reason, status, entered_at, yard_id, removal_document_number, custody_seq_head)
@@ -207,6 +207,107 @@ if (!connectionString) {
         const valid = await actions.completeAction({ tenantId: tenant.id, actionId: intent.action.id,
           generation: nextGeneration, outcome: "accepted", now: new Date() });
         assert.equal(valid?.status, "CANCELLING");
+      });
+
+      await t.test("T-24 queda após aceite resolve pela mesma chave e conserva motivo", async () => {
+        let stableKey = "";
+        let lookupCalls = 0;
+        let resendCalls = 0;
+        const issuer = {
+          cancelIdempotent: true,
+          issue: async () => ({ kind: "unknown" }), lookup: async () => ({ found: false }),
+          cancel: async (request: { stableKey: string; reason: string }) => {
+            resendCalls++;
+            stableKey = request.stableKey;
+            assert.equal(request.reason, "Motivo durável");
+            return { kind: "accepted" };
+          },
+          lookupCancel: async (context: { issuerSettingId: string }, key: string) => {
+            lookupCalls++;
+            assert.equal(context.issuerSettingId, ids.settingId);
+            assert.equal(key, stableKey);
+            return { found: true, outcome: "accepted" };
+          },
+        } as never;
+        const fiscal = { resolveDocumentIssuer: async (_tenant: string, settingId: string) => ({
+          issuerSettingId: settingId, document: "12345678000190", municipalityCode: "3550308",
+          credentialSecretRef: "secret://fiscal/test",
+        }) } as never;
+        const crashingActions = {
+          reserveAction: actions.reserveAction.bind(actions),
+          completeAction: async () => { throw new Error("simulated_crash_after_external_acceptance"); },
+          undoClosedIntent: actions.undoClosedIntent.bind(actions),
+          claimNextStalledCancel: actions.claimNextStalledCancel.bind(actions),
+        } as never;
+        const crashingService = new FiscalDocumentService(repository, fiscal, {} as never,
+          { assertAccess: async () => {} }, issuer, crashingActions);
+        await assert.rejects(crashingService.cancel(actor, ids.documentIds[3]!, {
+          client_action_id: randomUUID(), reason: "Motivo durável",
+        }), /simulated_crash_after_external_acceptance/);
+        const stranded = await withTenantRls(admin, tenant.id, async (tx) => ({
+          document: await tx.fiscalDocument.findFirst({ where: { tenant_id: tenant.id, id: ids.documentIds[3]! } }),
+          actions: await tx.fiscalDocumentAction.findMany({ where: { tenant_id: tenant.id, document_id: ids.documentIds[3]! } }),
+          events: await tx.fiscalDocumentEvent.count({ where: { tenant_id: tenant.id, document_id: ids.documentIds[3]! } }),
+        }));
+        assert.equal(stranded.document?.status, "CONFIRMED");
+        assert.equal(stranded.document?.cancel_dispatch_state, "SENT");
+        assert.equal(stranded.document?.cancel_reason, "Motivo durável");
+        assert.equal(stranded.actions.length, 1);
+        assert.equal(stranded.events, 0);
+        const restarted = new FiscalDocumentService(repository, fiscal, {} as never,
+          { assertAccess: async () => {} }, issuer, actions);
+        const result = await restarted.resolveStalledCancel(tenant.id, {
+          now: new Date(stranded.document!.cancel_lease_until!.getTime() + 1),
+        });
+        assert.equal(result.outcome, "resolved");
+        assert.equal(result.documentId, ids.documentIds[3]);
+        assert.equal(lookupCalls, 1);
+        assert.equal(resendCalls, 1, "lookup encontrado impede novo cancel");
+        const resolved = await withTenantRls(role!.client, tenant.id, async (tx) => ({
+          document: await tx.fiscalDocument.findFirst({ where: { tenant_id: tenant.id, id: ids.documentIds[3]! } }),
+          actions: await tx.fiscalDocumentAction.findMany({ where: { tenant_id: tenant.id, document_id: ids.documentIds[3]! } }),
+          events: await tx.fiscalDocumentEvent.count({ where: { tenant_id: tenant.id, document_id: ids.documentIds[3]! } }),
+        }));
+        assert.equal(resolved.document?.status, "CANCELLING");
+        assert.equal(resolved.document?.cancel_reason, "Motivo durável");
+        assert.equal(resolved.actions.length, 1);
+        assert.equal(resolved.actions[0]?.state, "COMPLETED");
+        assert.equal(resolved.events, 1);
+      });
+
+      await t.test("T-24 lookup ausente reenvia somente com adaptador idempotente", async () => {
+        let calls = 0;
+        let originalKey = "";
+        const issuer = {
+          cancelIdempotent: true,
+          issue: async () => ({ kind: "unknown" }), lookup: async () => ({ found: false }),
+          cancel: async (request: { stableKey: string; reason: string }) => {
+            calls++;
+            assert.equal(request.reason, "Motivo estável");
+            if (calls === 1) { originalKey = request.stableKey; return { kind: "unknown" }; }
+            assert.equal(request.stableKey, originalKey);
+            return { kind: "accepted" };
+          },
+          lookupCancel: async (_context: unknown, key: string) => {
+            assert.equal(key, originalKey);
+            return { found: false };
+          },
+        } as never;
+        const service = new FiscalDocumentService(repository,
+          { resolveDocumentIssuer: async (_tenant: string, settingId: string) => ({ issuerSettingId: settingId,
+            document: "12345678000190", municipalityCode: "3550308", credentialSecretRef: "secret://fiscal/test" }) } as never,
+          {} as never, { assertAccess: async () => {} }, issuer, actions);
+        const first = await service.cancel(actor, ids.documentIds[4]!, { client_action_id: randomUUID(), reason: "Motivo estável" });
+        assert.equal(first.document.status, "CONFIRMED");
+        assert.equal(first.document.cancelDispatchState, "UNKNOWN");
+        assert.equal(calls, 1);
+        const due = first.document.cancelLeaseUntil!;
+        const resolved = await service.resolveStalledCancel(tenant.id, { now: new Date(due.getTime() + 1) });
+        assert.equal(resolved.outcome, "resolved");
+        assert.equal(calls, 2);
+        const stored = await repository.findById(tenant.id, ids.documentIds[4]!);
+        assert.equal(stored?.status, "CANCELLING");
+        assert.equal(stored.cancelReason, "Motivo estável");
       });
     } finally {
       await role?.drop();

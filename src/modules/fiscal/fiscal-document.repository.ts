@@ -268,6 +268,18 @@ export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepositor
     return next;
   }
 
+  claimStalledCancelAtomically(tenantId: string, now: Date, leaseMs: number): FiscalDocument | undefined {
+    const current = this.rows.find((row) => row.tenantId === tenantId && row.status === "CONFIRMED" &&
+      ["SENT", "UNKNOWN"].includes(row.cancelDispatchState ?? "NONE") && row.cancelActionId &&
+      row.cancelLeaseUntil && row.cancelLeaseUntil <= now && !row.refreshLeaseUntil);
+    if (!current) return undefined;
+    const next = { ...current, cancelDispatchState: "SENT",
+      cancelGeneration: (current.cancelGeneration ?? 0) + 1,
+      cancelLeaseUntil: new Date(now.getTime() + leaseMs) };
+    this.replace(current, next);
+    return next;
+  }
+
   async claimRefresh(tenantId: string, documentId: string, now: Date, leaseMs: number): Promise<FiscalDocument | undefined> {
     const current = await this.findById(tenantId, documentId);
     if (!current || current.archivedAt || !["DRAFT", "PROCESSING", "UNKNOWN", "CONFIRMED", "CANCELLING"].includes(current.status)) return undefined;
