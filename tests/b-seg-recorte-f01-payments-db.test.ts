@@ -53,12 +53,16 @@ if (!connectionString) {
           import("../src/modules/impound-payments/impound-payment.types.js"),
         ]);
 
+      const routePermissions = ["impound_payments:read", "charging:online_payment", "screen:impound_online_payment"];
       const grants = ROLE_PERMISSIONS as Record<string, readonly string[]>;
-      for (const permission of ["impound_payments:read", "charging:online_payment", "screen:impound_online_payment"]) {
+      for (const permission of routePermissions) {
         assert.ok((grants.tenant_admin ?? []).includes(permission), `tenant_admin precisa de ${permission}`);
       }
-      const [adminRole] = await admin.$queryRawUnsafe<Array<{ id: string; key: string }>>("SELECT id, key FROM roles WHERE tenant_id IS NULL AND key = 'tenant_admin'");
-      assert.ok(adminRole, "papel de sistema tenant_admin semeado");
+      // As linhas de `permissions` nascem nas migrações; o papel de sistema e o seu vínculo com elas dependem da semeadura
+      // (no job `backend` da CI só há `migrate deploy`). Para a autorização da ROTA não depender da ordem dos testes, cada ator tem
+      // o papel da própria organização e a concessão individual `allow` das 3 permissões da rota (user_permission_grants).
+      const permissionRows = await admin.$queryRawUnsafe<Array<{ id: string; key: string }>>("SELECT id, key FROM permissions WHERE key = ANY($1::text[]) ORDER BY key", routePermissions);
+      assert.deepEqual(permissionRows.map((row) => row.key), [...routePermissions].sort(), "as 3 permissões da rota existem no banco");
 
       // ------------------------------------------------------------------ semeadura (conexão privilegiada)
       const marca = randomUUID().slice(0, 8);
@@ -71,7 +75,12 @@ if (!connectionString) {
           tenant.id,
           `Perfil ${label} ${marca}`,
         );
-        return { id: tenant.id, ownerId: owner.id, profileId: profile!.id };
+        // Papel da própria organização do teste (não depende de outro teste ter semeado o papel de sistema).
+        const [role] = await admin.$queryRawUnsafe<Array<{ id: string }>>(
+          "INSERT INTO roles (tenant_id, key, name, scope) VALUES ($1::uuid, 'tenant_admin', 'Administrador', 'tenant') RETURNING id",
+          tenant.id,
+        );
+        return { id: tenant.id, ownerId: owner.id, profileId: profile!.id, roleId: role!.id };
       };
       const newBranch = async (tenantId: string, code: string) =>
         (await admin.$queryRawUnsafe<Array<{ id: string }>>("INSERT INTO branches (tenant_id, name, code) VALUES ($1::uuid, $2, $3) RETURNING id", tenantId, `Filial ${code}`, `${code}-${marca}`))[0]!.id;
@@ -130,11 +139,21 @@ if (!connectionString) {
       const randomProcess = randomUUID();
 
       type Grant = { scope: "ORGANIZATION" } | { scope: "YARD"; yardId: string } | { scope: "BRANCH"; branchId: string } | { scope: "LEGACY"; branchId: string } | { scope: "NONE" };
-      const newActor = async (tenant: { id: string; ownerId: string }, label: string, grant: Grant) => {
+      const newActor = async (tenant: { id: string; ownerId: string; roleId: string }, label: string, grant: Grant) => {
         const user = await admin.user.create({
           data: { tenant_id: tenant.id, name: `F01 ${label}`, email: `f01-${label}-${randomUUID().slice(0, 8)}@example.com`, branch_id: grant.scope === "LEGACY" ? grant.branchId : null },
         });
-        await admin.userRoleAssignment.create({ data: { tenant_id: tenant.id, user_id: user.id, role_id: adminRole.id } });
+        await admin.userRoleAssignment.create({ data: { tenant_id: tenant.id, user_id: user.id, role_id: tenant.roleId } });
+        for (const permission of permissionRows) {
+          await admin.$executeRawUnsafe(
+            `INSERT INTO user_permission_grants (tenant_id, user_id, permission_id, effect, starts_at, expires_at, reason, created_by, updated_by)
+             VALUES ($1::uuid, $2::uuid, $3::uuid, 'allow', now() - interval '1 hour', now() + interval '1 day', 'Concessão do teste F01', $4::uuid, $4::uuid)`,
+            tenant.id,
+            user.id,
+            permission.id,
+            tenant.ownerId,
+          );
+        }
         if (grant.scope === "ORGANIZATION" || grant.scope === "YARD" || grant.scope === "BRANCH") {
           await admin.userAccessScope.create({
             data: {
