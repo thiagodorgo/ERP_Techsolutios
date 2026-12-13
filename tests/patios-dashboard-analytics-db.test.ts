@@ -512,8 +512,8 @@ if (!connectionString) {
       );
       assert.deepEqual(
         buildImpoundAccessScopeWhere({ allowedYardIds: [], allowedBranchIds: [], allowedProfileIds: [] }),
-        { OR: [] },
-        "as três dimensões vazias fecham a expressão sem autorizar ninguém",
+        { id: { in: [] } },
+        "as três dimensões vazias NEGAM explicitamente (nunca { OR: [] }, que vira verdadeiro dentro de AND no Prisma 7.8)",
       );
       assert.equal(buildImpoundAccessScopeWhere({}), undefined, "ausência das três dimensões é organization-wide");
 
@@ -776,7 +776,162 @@ if (!connectionString) {
     }
   });
 
+  // B-LEG-M01-11 R3-02/R3-03 (VOLTA-848) — usuário SEM nenhum grant (não é a organização inteira) NÃO vê processo
+  // nenhum: no head defeituoso o helper devolvia `{ OR: [] }`, que dentro de AND vira verdadeiro no Prisma 7.8, e a
+  // lista/contagem/painel liberavam a organização inteira; o `released` do painel ainda contava liberações de pátios
+  // fora do alcance. Leitura sob papel NOSUPERUSER NOBYPASSRLS.
+  test("T-V848-15 · volta848_no_grant_denies_list_count_and_dashboard_db", async () => {
+    const { client } = await bootstrap(connectionString);
+    const [{ createEphemeralRole }, { RlsPrismaImpoundRepository }, { RlsPatiosDashboardRepository }] = await Promise.all([
+      import("./helpers/auth-identity-fixture.js"),
+      import("../src/modules/impound/impound-prisma.repository.js"),
+      import("../src/modules/patios-dashboard/patios-dashboard-prisma.repository.js"),
+    ]);
+    const a = await seedTenant(client, `vn-nogrant-${uniq()}`);
+    const role = await createEphemeralRole(client, connectionString);
+    const roleImpound = new RlsPrismaImpoundRepository(role.client);
+    const roleDashboard = new RlsPatiosDashboardRepository(role.client);
+    try {
+      const [roleAttrs] = await client.$queryRawUnsafe<Array<{ rolsuper: boolean; rolbypassrls: boolean }>>(
+        "SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = $1",
+        role.roleName,
+      );
+      assert.equal(roleAttrs.rolsuper, false, "o papel de leitura não é superusuário");
+      assert.equal(roleAttrs.rolbypassrls, false, "o papel de leitura não faz bypass de RLS");
 
+      await seedVolta848Fixture(client, a);
 
+      // Controle: a organização inteira (sem allowed*) vê os 4 processos.
+      const orgList = await roleImpound.listProcesses({ tenantId: a.tenantId, limit: 50, offset: 0 });
+      assert.equal(orgList.total, 4, "controle: org-wide vê os 4 processos");
+      const orgStats = await roleDashboard.getStatistics(statsInputFor(a));
+      assert.equal(orgStats.indicators.find((i) => i.key === "apprehended")?.count, 4, "controle: painel org-wide vê 4");
 
+      // Sem grant nenhum (três dimensões presentes e vazias): lista e contagem ZERO.
+      const noGrantList = await roleImpound.listProcesses({
+        tenantId: a.tenantId,
+        allowedYardIds: [],
+        allowedBranchIds: [],
+        allowedProfileIds: [],
+        limit: 50,
+        offset: 0,
+      });
+      assert.equal(noGrantList.total, 0, "sem grant não vê processo nenhum");
+      assert.deepEqual(noGrantList.items.map((p) => p.vehiclePlate), [], "sem grant a página vem vazia");
+
+      // Busca textual não reabre o acesso de quem não tem grant.
+      const noGrantSearch = await roleImpound.listProcesses({
+        tenantId: a.tenantId,
+        allowedYardIds: [],
+        allowedBranchIds: [],
+        allowedProfileIds: [],
+        search: "VA",
+        limit: 50,
+        offset: 0,
+      });
+      assert.equal(noGrantSearch.total, 0, "sem grant com busca continua vazio");
+
+      // Painel sem grant: TODOS os indicadores zero, inclusive `released` (a saída física que vazava).
+      const noGrantStats = await roleDashboard.getStatistics(
+        statsInputFor(a, { allowedYardIds: [], allowedBranchIds: [], allowedProfileIds: [] }),
+      );
+      assert.equal(indicatorOf(noGrantStats, "apprehended").count, 0, "sem grant: apreendidos 0");
+      assert.equal(indicatorOf(noGrantStats, "released").count, 0, "sem grant: liberados 0 (nada de pátio fora do alcance)");
+      assert.equal(noGrantStats.legacyCards?.retired, 0, "sem grant: retirados 0");
+      assert.equal(noGrantStats.legacyCards?.inYard, 0, "sem grant: em pátio 0");
+      assert.deepEqual(noGrantStats.analyticalList, [], "sem grant: lista analítica vazia");
+      for (const group of noGrantStats.groups) {
+        assert.equal(group.count, 0, `sem grant: grupo ${group.key} vazio`);
+      }
+    } finally {
+      await role.drop();
+      await teardown(client, a.tenantId);
+    }
+  });
+
+  // B-LEG-M01-11 R3-03 (VOLTA-848) — paridade de recorte entre a lista de processos, o painel (indicadores + lista
+  // analítica) e a exportação, para YARD/BRANCH/AUTHORITY, organização e sem grant. Y1/P1/B1 nunca traz os
+  // processos de Y2; sem grant tudo zero. A composição do recorte é um elemento próprio de AND em cada consulta.
+  test("T-V848-16 · volta848_list_count_panel_export_same_scope_db", async () => {
+    const { client, dashboard } = await bootstrap(connectionString);
+    const [{ createEphemeralRole }, { RlsPrismaImpoundRepository }, { RlsPatiosDashboardRepository }] = await Promise.all([
+      import("./helpers/auth-identity-fixture.js"),
+      import("../src/modules/impound/impound-prisma.repository.js"),
+      import("../src/modules/patios-dashboard/patios-dashboard-prisma.repository.js"),
+    ]);
+    const a = await seedTenant(client, `vp-parity-${uniq()}`);
+    const role = await createEphemeralRole(client, connectionString);
+    const roleImpound = new RlsPrismaImpoundRepository(role.client);
+    const roleDashboard = new RlsPatiosDashboardRepository(role.client);
+    try {
+      const [roleAttrs] = await client.$queryRawUnsafe<Array<{ rolsuper: boolean; rolbypassrls: boolean }>>(
+        "SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = $1",
+        role.roleName,
+      );
+      assert.equal(roleAttrs.rolsuper, false, "o papel de leitura não é superusuário");
+      assert.equal(roleAttrs.rolbypassrls, false, "o papel de leitura não faz bypass de RLS");
+
+      const ids = await seedVolta848Fixture(client, a);
+      const { randomUUID } = await import("node:crypto");
+      const exportUserId = randomUUID();
+      await client.user.create({
+        data: {
+          id: exportUserId,
+          tenant_id: a.tenantId,
+          name: "Export Actor",
+          email: `export-${uniq()}@example.test`,
+          status: "active",
+        },
+      });
+      const exportActor = { tenantId: a.tenantId, userId: exportUserId, roles: ["manager"], permissions: ["impound:read", "reports:export"] };
+
+      type Case = {
+        label: string;
+        repoScope: { allowedYardIds?: string[]; allowedBranchIds?: string[]; allowedProfileIds?: string[] };
+        panelScope: { allowedYardIds?: string[]; allowedBranchIds?: string[]; allowedProfileIds?: string[] };
+        rows: ScopeRow[] | null;
+        expected: string[];
+      };
+      const cases: Case[] = [
+        { label: "YARD Y1", repoScope: { allowedYardIds: [a.yardIds[0]], allowedBranchIds: [], allowedProfileIds: [] }, panelScope: { allowedYardIds: [a.yardIds[0]] }, rows: [yardScopeRow(a.yardIds[0])], expected: ids.y1 },
+        { label: "BRANCH B1", repoScope: { allowedYardIds: [], allowedBranchIds: [a.branchIds[0]], allowedProfileIds: [] }, panelScope: { allowedBranchIds: [a.branchIds[0]] }, rows: [branchScopeRow(a.branchIds[0])], expected: ids.y1 },
+        { label: "AUTHORITY P1", repoScope: { allowedYardIds: [], allowedBranchIds: [], allowedProfileIds: [a.profileId] }, panelScope: { allowedProfileIds: [a.profileId] }, rows: [authorityScopeRow(a.profileId)], expected: ids.y1 },
+        { label: "ORG", repoScope: {}, panelScope: {}, rows: null, expected: [...ids.y1, ...ids.y2] },
+        { label: "SEM GRANT", repoScope: { allowedYardIds: [], allowedBranchIds: [], allowedProfileIds: [] }, panelScope: { allowedYardIds: [], allowedBranchIds: [], allowedProfileIds: [] }, rows: [], expected: [] },
+      ];
+
+      for (const item of cases) {
+        const list = await roleImpound.listProcesses({ tenantId: a.tenantId, ...item.repoScope, limit: 50, offset: 0 });
+        assert.equal(list.total, item.expected.length, `${item.label}: total da lista`);
+        assert.deepEqual(new Set(list.items.map((p) => p.id)), new Set(item.expected), `${item.label}: IDs da lista`);
+
+        const panel = await roleDashboard.getStatistics(statsInputFor(a, item.panelScope));
+        assert.equal(indicatorOf(panel, "apprehended").count, item.expected.length, `${item.label}: apreendidos = total da lista`);
+        assert.deepEqual(new Set(panel.analyticalList.map((r) => r.processId)), new Set(item.expected), `${item.label}: lista analítica = lista de processos`);
+
+        // Export: scoped service (ator com reports:export) — mesma lista analítica autorizada.
+        // organização inteira = serviço sem accessScopes (org-wide); demais casos = accessScopes das rows.
+        const { PatiosDashboardService } = await import("../src/modules/patios-dashboard/patios-dashboard.service.js");
+        const exportService = item.rows === null
+          ? new PatiosDashboardService(dashboard)
+          : await scopedPatiosDashboard(dashboard, item.rows);
+        for (const format of ["csv", "xlsx"] as const) {
+          const file = await (exportService as any).exportStatistics(exportActor, { period: { startDate: "2026-11-01", endDate: "2026-11-30" }, format });
+          assert.equal(file.rowCount, item.expected.length, `${item.label}: exportação ${format} rowCount`);
+        }
+
+        if (item.label === "SEM GRANT") {
+          assert.equal(indicatorOf(panel, "released").count, 0, "sem grant: liberados 0 na paridade");
+          assert.equal(panel.legacyCards?.retired, 0, "sem grant: retirados 0 na paridade");
+          assert.equal(panel.legacyCards?.inYard, 0, "sem grant: em pátio 0 na paridade");
+        }
+      }
+
+      await client.auditLog.deleteMany({ where: { tenant_id: a.tenantId } });
+      await client.user.deleteMany({ where: { id: exportUserId } });
+    } finally {
+      await role.drop();
+      await teardown(client, a.tenantId);
+    }
+  });
 }

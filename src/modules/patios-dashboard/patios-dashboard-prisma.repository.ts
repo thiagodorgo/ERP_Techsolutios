@@ -46,6 +46,17 @@ type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
 const DEADLINE_CANDIDATE_LIMIT = 200;
 const DEADLINE_ALERT_LIMIT = 20;
 
+// B-LEG-M01-11 R3-03 (VOLTA-848): recorte do painel/coorte e das relações de saída. tenant, recorte do ator e
+// pátio pedido entram como ELEMENTOS PRÓPRIOS de AND — nunca spread de um objeto que carrega `OR`. O recorte do
+// ator vem de `buildImpoundAccessScopeWhere`, que nega explicitamente (`{ id: { in: [] } }`) quando não há grant.
+function buildScopedImpoundProcessWhere(
+  tenantId: string,
+  actorProcessWhere: Prisma.ImpoundProcessWhereInput,
+  requestedYardWhere: Prisma.ImpoundProcessWhereInput,
+): Prisma.ImpoundProcessWhereInput {
+  return { AND: [{ tenant_id: tenantId }, actorProcessWhere, requestedYardWhere] };
+}
+
 /**
  * Computa o painel SERVER-SIDE com COUNT/GROUP BY/SELECT sobre as tabelas já existentes (OccupancyService/
  * YardSpot para I1, ProcessNotification para I6, SettlementAllocation para I7) — leitura pura, nenhuma tabela
@@ -225,12 +236,8 @@ export class PrismaPatiosDashboardRepository implements PatiosDashboardRepositor
     };
     const actorProcessWhere = buildImpoundAccessScopeWhere(scope) ?? {};
     const requestedYardWhere: Prisma.ImpoundProcessWhereInput = requestedYardId ? { yard_id: requestedYardId } : {};
-    const scopedWhere: Prisma.ImpoundProcessWhereInput = {
-      tenant_id: tenantId,
-      ...actorProcessWhere,
-      ...requestedYardWhere,
-    };
-    const processScopeForJoin = { AND: [actorProcessWhere, requestedYardWhere] };
+    const scopedWhere = buildScopedImpoundProcessWhere(tenantId, actorProcessWhere, requestedYardWhere);
+    const processScopeForJoin = scopedWhere;
 
     const cohortRows = await this.client.impoundProcess.findMany({
       where: { ...scopedWhere, entered_at: { gte: start, lt: endExclusive } },
@@ -403,11 +410,7 @@ export class PrismaPatiosDashboardRepository implements PatiosDashboardRepositor
   }> {
     const actorProcessWhere = buildImpoundAccessScopeWhere(scope) ?? {};
     const requestedYardWhere: Prisma.ImpoundProcessWhereInput = requestedYardId ? { yard_id: requestedYardId } : {};
-    const scopedWhere: Prisma.ImpoundProcessWhereInput = {
-      tenant_id: tenantId,
-      ...actorProcessWhere,
-      ...requestedYardWhere,
-    };
+    const scopedWhere = buildScopedImpoundProcessWhere(tenantId, actorProcessWhere, requestedYardWhere);
     const scopeSql = buildImpoundAccessScopeSql(scope);
     const requestedYardSql = requestedYardId
       ? Prisma.sql`AND ip.yard_id = ${requestedYardId}::uuid`

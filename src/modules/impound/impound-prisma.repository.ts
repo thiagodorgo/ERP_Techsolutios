@@ -2038,7 +2038,9 @@ export function buildImpoundAccessScopeWhere(
   if (yardIds.length > 0) dimensionFilters.push({ yard_id: { in: yardIds } });
   if (branchIds.length > 0) dimensionFilters.push({ yard: { branch_id: { in: branchIds } } });
   if (profileIds.length > 0) dimensionFilters.push({ profile_id: { in: profileIds } });
-  if (dimensionFilters.length === 0) return { OR: [] };
+  // B-LEG-M01-11 R3-02 (VOLTA-848): três dimensões presentes e vazias = NEGAÇÃO explícita. Nunca `{ OR: [] }`,
+  // que dentro de um AND vira verdadeiro no Prisma 7.8 e liberaria a organização inteira a quem não tem grant.
+  if (dimensionFilters.length === 0) return { id: { in: [] } };
   return { OR: dimensionFilters };
 }
 
@@ -2122,27 +2124,35 @@ function buildWhere(input: ListImpoundProcessInput): Prisma.ImpoundProcessWhereI
     }
   }
 
+  const scopeWhere = buildImpoundAccessScopeWhere({
+    allowedYardIds: input.allowedYardIds,
+    allowedBranchIds: input.allowedBranchIds,
+    allowedProfileIds: input.allowedProfileIds,
+  });
+
+  // B-LEG-M01-11 R3-01 (VOLTA-848): o recorte do ator e a busca textual são elementos PRÓPRIOS de AND — cada um
+  // carrega o seu próprio `OR` e nenhum sobrescreve o outro por spread no nível de cima do `where`.
   return {
-    tenant_id: input.tenantId,
-    ...(input.personGap !== undefined ? { party_roles: personGapWhere(input.personGap) } : {}),
-    ...(buildImpoundAccessScopeWhere({
-      allowedYardIds: input.allowedYardIds,
-      allowedBranchIds: input.allowedBranchIds,
-      allowedProfileIds: input.allowedProfileIds,
-    }) ?? {}),
-    ...(input.statuses !== undefined ? { status: { in: [...input.statuses] } } : {}),
-    ...(input.yardId !== undefined ? { yard_id: input.yardId } : {}),
-    ...(input.profileId !== undefined ? { profile_id: input.profileId } : {}),
-    ...(input.branchId !== undefined ? { branch_id: input.branchId } : {}),
-    ...(input.uopId !== undefined ? { uop_id: input.uopId } : {}),
-    ...(input.vehicleTypeId !== undefined ? { vehicle_type_id: input.vehicleTypeId } : {}),
-    ...(input.financialInstitutionId !== undefined ? { financial_institution_id: input.financialInstitutionId } : {}),
-    ...(input.financed === true ? { financial_institution_id: { not: null } } : {}),
-    ...(input.financed === false ? { financial_institution_id: null } : {}),
-    ...(input.plate !== undefined ? { vehicle_plate: input.plate } : {}),
-    ...(input.authority !== undefined ? { origin_authority: { contains: input.authority, mode: "insensitive" } } : {}),
-    ...(searchOr ? { OR: searchOr } : {}),
-    ...(periodWhere ?? {}),
+    AND: [
+      {
+        tenant_id: input.tenantId,
+        ...(input.personGap !== undefined ? { party_roles: personGapWhere(input.personGap) } : {}),
+        ...(input.statuses !== undefined ? { status: { in: [...input.statuses] } } : {}),
+        ...(input.yardId !== undefined ? { yard_id: input.yardId } : {}),
+        ...(input.profileId !== undefined ? { profile_id: input.profileId } : {}),
+        ...(input.branchId !== undefined ? { branch_id: input.branchId } : {}),
+        ...(input.uopId !== undefined ? { uop_id: input.uopId } : {}),
+        ...(input.vehicleTypeId !== undefined ? { vehicle_type_id: input.vehicleTypeId } : {}),
+        ...(input.financialInstitutionId !== undefined ? { financial_institution_id: input.financialInstitutionId } : {}),
+        ...(input.financed === true ? { financial_institution_id: { not: null } } : {}),
+        ...(input.financed === false ? { financial_institution_id: null } : {}),
+        ...(input.plate !== undefined ? { vehicle_plate: input.plate } : {}),
+        ...(input.authority !== undefined ? { origin_authority: { contains: input.authority, mode: "insensitive" } } : {}),
+        ...(periodWhere ?? {}),
+      },
+      ...(scopeWhere ? [scopeWhere] : []),
+      ...(searchOr ? [{ OR: searchOr }] : []),
+    ],
   };
 }
 
