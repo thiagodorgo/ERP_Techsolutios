@@ -188,6 +188,7 @@ export type SpotAccessScope = {
 export interface ImpoundRepository {
   createProcess(input: CreateImpoundProcessInput): Promise<ImpoundProcess>;
   listProcesses(input: ListImpoundProcessInput): Promise<ListImpoundProcessResult>;
+  countAuctionEligibleWithoutLotByVehicleType(input: ListImpoundProcessInput): Promise<Array<{ vehicleTypeId: string | null; name: string | null; count: number }>>;
   // B-LEG-M08-03b — resumo escopado (tenant + filial/pátio/perfil) para o insights; scope undefined = org inteira.
   listScopedProcesses(tenantId: string, scope?: { allowedYardIds: readonly string[]; allowedProfileIds: readonly string[]; allowedBranchIds: readonly string[] }): Promise<readonly ImpoundProcessSummary[]>;
   findProcessById(tenantId: string, processId: string): Promise<ImpoundProcess | undefined>;
@@ -312,7 +313,21 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
 
   // yardRepository OPCIONAL: habilita a alocação atômica cross-módulo (I1). Em memória a "atomicidade" é
   // single-thread; a corrida/rollback REAL (1 tx Postgres) roda no teste DB-gated.
+  private auctionEventLookup?: (tenantId: string, processId: string) => { id: string; name: string } | null;
+  private vehicleTypeNameLookup?: (tenantId: string, vehicleTypeId: string) => string | null | Promise<string | null>;
   constructor(private readonly yardRepository?: YardRepository) {}
+
+  setAuctionEventLookup(lookup: (tenantId: string, processId: string) => { id: string; name: string } | null): void {
+    this.auctionEventLookup = lookup;
+  }
+
+  setVehicleTypeNameLookup(lookup: (tenantId: string, vehicleTypeId: string) => string | null | Promise<string | null>): void {
+    this.vehicleTypeNameLookup = lookup;
+  }
+
+  private hasActiveAuctionLot(tenantId: string, processId: string): boolean {
+    return this.auctionEventLookup ? this.auctionEventLookup(tenantId, processId) !== null : false;
+  }
 
   async createProcess(input: CreateImpoundProcessInput): Promise<ImpoundProcess> {
     // Idempotência OS→custódia (D-Ω5P-RECON-B) — espelha o índice PARCIAL único (tenant, service_order).
@@ -559,21 +574,47 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
           input.allowedYardIds === undefined ||
           input.allowedProfileIds === undefined ||
           (process.yardId !== undefined && input.allowedYardIds.includes(process.yardId)) ||
-          input.allowedProfileIds.includes(process.profileId),
+          input.allowedProfileIds.includes(process.profileId) ||
+          (input.allowedBranchIds !== undefined && process.branchId !== undefined && input.allowedBranchIds.includes(process.branchId)),
       )
       .filter((process) => input.plate === undefined || (process.vehiclePlate ?? "").toUpperCase() === input.plate.toUpperCase())
       .filter((process) => search === undefined || matchesSearch(process, search))
       .filter((process) => authority === undefined || (process.originAuthority ?? "").toLowerCase().includes(authority))
       .filter((process) => input.missingRequiredEntryPhotos !== true || this.hasMissingRequiredEntryPhotos(process))
-      .filter((process) => matchesPeriod(process, input, this.releaseDates.get(process.id)));
+      .filter((process) => matchesPeriod(process, input, this.releaseDates.get(process.id)))
+      .filter((process) => {
+        if (input.withoutActiveAuctionLot === true && this.hasActiveAuctionLot(input.tenantId, process.id)) return false;
+        return true;
+      });
     const sorted = sortProcesses(filtered, input);
     const page = sorted.slice(input.offset, input.offset + input.limit);
+    const items = input.includeListColumns ? await Promise.all(page.map((process) => this.withListColumns(process))) : page;
     return {
-      items: input.includeListColumns ? page.map((process) => this.withListColumns(process)) : page,
+      items,
       total: sorted.length,
       limit: input.limit,
       offset: input.offset,
     };
+  }
+
+  async countAuctionEligibleWithoutLotByVehicleType(input: ListImpoundProcessInput): Promise<Array<{ vehicleTypeId: string | null; name: string | null; count: number }>> {
+    const eligible = [...this.processes.values()].filter((process) => process.tenantId === input.tenantId
+      && process.status === "AUCTION_ELIGIBLE"
+      && (input.withoutActiveAuctionLot !== true || !this.hasActiveAuctionLot(input.tenantId, process.id))
+      && (input.allowedYardIds === undefined || input.allowedProfileIds === undefined
+        || (process.yardId !== undefined && input.allowedYardIds.includes(process.yardId))
+        || input.allowedProfileIds.includes(process.profileId)
+        || (input.allowedBranchIds !== undefined && process.branchId !== undefined && input.allowedBranchIds.includes(process.branchId))));
+    const counts = new Map<string | null, number>();
+    for (const process of eligible) {
+      const key = process.vehicleTypeId ?? null;
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    return Promise.all([...counts.entries()].map(async ([vehicleTypeId, count]) => ({
+      vehicleTypeId,
+      name: vehicleTypeId !== null && this.vehicleTypeNameLookup ? await this.vehicleTypeNameLookup(input.tenantId, vehicleTypeId) : null,
+      count,
+    })));
   }
 
   // B-LEG-M01-04a (A4/T-25) — processos da organização com restrição ATIVA (valid_from já vigente e sem
@@ -623,13 +664,17 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
 
   // B-LEG-M01-02 — "Saída" (data de saída consumada) e "Ent." (passagens da mesma identidade de veículo na
   // organização; sem identidade = 1). Espelha o repositório Prisma.
-  private withListColumns(process: ImpoundProcess): ImpoundProcessListRow {
+  private async withListColumns(process: ImpoundProcess): Promise<ImpoundProcessListRow> {
     const identityId = process.identityId;
     const entryCount = identityId === undefined
       ? 1
       : [...this.processes.values()].filter((other) => other.tenantId === process.tenantId && other.identityId === identityId).length;
     const releasedAt = this.releaseDates.get(process.id);
-    return { ...process, entryCount, ...(releasedAt !== undefined ? { releasedAt } : {}) };
+    const vehicleTypeName = process.vehicleTypeId !== undefined && this.vehicleTypeNameLookup
+      ? await this.vehicleTypeNameLookup(process.tenantId, process.vehicleTypeId)
+      : null;
+    const activeAuctionEvent = this.auctionEventLookup ? this.auctionEventLookup(process.tenantId, process.id) : null;
+    return { ...process, entryCount, vehicleTypeName, activeAuctionEvent, ...(releasedAt !== undefined ? { releasedAt } : {}) };
   }
 
   async findProcessById(tenantId: string, processId: string): Promise<ImpoundProcess | undefined> {
