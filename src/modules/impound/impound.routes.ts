@@ -390,6 +390,16 @@ export function createImpoundRouter(
       sendResult(response, await notificationController.list(request));
     }),
   );
+  // B-LEG-M05-06 F1 — registra uma OWNER_INITIAL EFETIVAMENTE REALIZADA antes do marco (ato probatório, impound:notify).
+  // Montada ANTES da rota parametrizada por :notificationId; o corpo não fornece organização nem kind.
+  const performedRoutePermission = requirePermission(IMPOUND_PERMISSIONS.notify);
+  router.post(
+    "/impound-processes/:processId/notifications/register-performed",
+    performedRoutePermission,
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await notificationController.registerPerformed(request));
+    }),
+  );
   router.post(
     "/impound-processes/:processId/notifications/:notificationId/issue",
     requirePermission(IMPOUND_PERMISSIONS.notify),
