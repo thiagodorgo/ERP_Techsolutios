@@ -22,6 +22,7 @@ import { assertM02SliceReconciled, reconcileM02MediaSlice, type M02Reconciliatio
 import {
   planLegacyM02Media,
   type LegacyM02MediaCounterInput,
+  type LegacyM02MediaCounterObservation,
   type LegacyM02MediaCounters,
   type LegacyM02MediaPieceInput,
   type LegacyM02MediaPrivateCopy,
@@ -55,6 +56,57 @@ export function isServableLegacyM02Media(input: {
   return Boolean(status === "stored" && integrityVerifiedAt && contentCheckApprovedAt);
 }
 
+export type LegacyM02MediaPlacement = {
+  readonly process_id: string | null;
+  readonly stage: string;
+  readonly position: string;
+};
+
+/** Etapa/posição da peça e o dono (processo só na custódia aberta). Pura. */
+export function legacyM02MediaPlacement(piece: PlannedLegacyM02MediaPiece, processId: string | null): LegacyM02MediaPlacement {
+  return { process_id: processId, stage: piece.stage, position: piece.position };
+}
+
+/** Diverge se a linha já tem colocação e etapa/posição mudam, ou se o dono gravado difere. Pura. */
+export function legacyM02PlacementDiverges(
+  row: { readonly process_id: string | null; readonly stage: string | null; readonly position: string | null } | null,
+  placement: LegacyM02MediaPlacement,
+): boolean {
+  if (row === null) return false;
+  const placementDiverges = row.stage !== null && (row.stage !== placement.stage || row.position !== placement.position);
+  const ownerDiverges = row.process_id !== null && row.process_id !== placement.process_id;
+  return placementDiverges || ownerDiverges;
+}
+
+/** Completa colocação nula, sem tocar campos de prova (status/storage/hash/tamanho). */
+async function fillLegacyM02MediaPlacement(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  rowId: string,
+  placement: LegacyM02MediaPlacement,
+  actorUserId: string | null,
+): Promise<void> {
+  await tx.historicalAttachment.updateMany({
+    where: { tenant_id: tenantId, id: rowId, stage: null },
+    data: {
+      process_id: placement.process_id,
+      stage: placement.stage,
+      position: placement.position,
+      updated_by: actorUserId,
+    },
+  });
+}
+
+function placementDivergenceIssue(sourceSystem: string, piece: PlannedLegacyM02MediaPiece): LegacyImportIssueDraft {
+  return {
+    sourceTable: piece.sourceTable,
+    sourceKeyRef: legacyIssueKeyRef(sourceSystem, piece.sourceTable, piece.sourceKey),
+    issueCode: "MISSING_MEDIA",
+    severity: "review",
+    reason: `${piece.sourceColumn}:placement_divergence`,
+  };
+}
+
 export type ApplyLegacyM02MediaInput = {
   readonly sourceSystem: string;
   readonly importBatchId: string;
@@ -64,6 +116,125 @@ export type ApplyLegacyM02MediaInput = {
   readonly copy: LegacyM02MediaPrivateCopy;
   readonly objects: LegacyMediaObjectStore;
 };
+
+async function upsertLegacyM02MediaCounters(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  input: ApplyLegacyM02MediaInput,
+  observations: readonly LegacyM02MediaCounterObservation[],
+): Promise<void> {
+  for (const observation of observations) {
+    const owner = await resolveCounterOwner(tx, tenantId, observation);
+    if (owner === null) {
+      await tx.legacyImportIssue.upsert({
+        where: {
+          tenant_id_import_batch_id_source_table_source_key_ref_issue_code: {
+            tenant_id: tenantId,
+            import_batch_id: input.importBatchId,
+            source_table: observation.sourceTable,
+            source_key_ref: legacyIssueKeyRef(input.sourceSystem, observation.sourceTable, observation.sourceKey),
+            issue_code: "ORPHAN_PARENT",
+          },
+        },
+        create: {
+          tenant_id: tenantId,
+          import_batch_id: input.importBatchId,
+          source_table: observation.sourceTable,
+          source_key_ref: legacyIssueKeyRef(input.sourceSystem, observation.sourceTable, observation.sourceKey),
+          issue_code: "ORPHAN_PARENT",
+          severity: "review",
+          reason: `${observation.column}:no_unique_destination`,
+          created_by: input.actorUserId ?? null,
+          updated_by: input.actorUserId ?? null,
+        },
+        update: {},
+      });
+      continue;
+    }
+
+    const existing = await tx.legacyM02MediaCounter.findFirst({
+      where: {
+        tenant_id: tenantId,
+        source_system: input.sourceSystem,
+        source_table: observation.sourceTable,
+        source_key: observation.sourceKey,
+        counter_column: observation.column,
+      },
+    });
+    if (existing !== null && (existing.process_id !== owner.process_id || existing.historical_record_id !== owner.historical_record_id)) {
+      await tx.legacyImportIssue.upsert({
+        where: {
+          tenant_id_import_batch_id_source_table_source_key_ref_issue_code: {
+            tenant_id: tenantId,
+            import_batch_id: input.importBatchId,
+            source_table: observation.sourceTable,
+            source_key_ref: legacyIssueKeyRef(input.sourceSystem, observation.sourceTable, observation.sourceKey),
+            issue_code: "MISSING_MEDIA",
+          },
+        },
+        create: {
+          tenant_id: tenantId,
+          import_batch_id: input.importBatchId,
+          source_table: observation.sourceTable,
+          source_key_ref: legacyIssueKeyRef(input.sourceSystem, observation.sourceTable, observation.sourceKey),
+          issue_code: "MISSING_MEDIA",
+          severity: "review",
+          reason: `${observation.column}:placement_divergence`,
+          created_by: input.actorUserId ?? null,
+          updated_by: input.actorUserId ?? null,
+        },
+        update: {},
+      });
+      continue;
+    }
+
+    if (existing !== null) {
+      await tx.legacyM02MediaCounter.update({
+        where: { tenant_id_id: { tenant_id: tenantId, id: existing.id } },
+        data: {
+          declared_count: observation.declared,
+          found_count: observation.found,
+          import_batch_id: input.importBatchId,
+          updated_by: input.actorUserId ?? null,
+        },
+      });
+      continue;
+    }
+
+    await tx.legacyM02MediaCounter.create({
+      data: {
+        tenant_id: tenantId,
+        source_system: input.sourceSystem,
+        source_table: observation.sourceTable,
+        source_key: observation.sourceKey,
+        counter_column: observation.column,
+        declared_count: observation.declared,
+        found_count: observation.found,
+        process_id: owner.process_id,
+        historical_record_id: owner.historical_record_id,
+        import_batch_id: input.importBatchId,
+        created_by: input.actorUserId ?? null,
+        updated_by: input.actorUserId ?? null,
+      },
+    });
+  }
+}
+
+async function resolveCounterOwner(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  observation: LegacyM02MediaCounterObservation,
+): Promise<{ readonly process_id: string | null; readonly historical_record_id: string | null } | null> {
+  if (observation.custody === null) {
+    return { process_id: null, historical_record_id: null };
+  }
+  if (observation.custody.kind === "open") {
+    const process = await tx.impoundProcess.findFirst({ where: { tenant_id: tenantId, id: observation.custody.processId }, select: { id: true } });
+    return process === null ? null : { process_id: process.id, historical_record_id: null };
+  }
+  const record = await tx.historicalRecord.findFirst({ where: { tenant_id: tenantId, id: observation.custody.historicalRecordId }, select: { id: true } });
+  return record === null ? null : { process_id: null, historical_record_id: record.id };
+}
 
 export async function applyLegacyM02Media(
   client: PrismaClient,
@@ -92,6 +263,7 @@ export async function applyLegacyM02Media(
     absent += counters.absent;
     held += counters.held;
   }
+  await withTenantRls(client, tenantId, (tx) => upsertLegacyM02MediaCounters(tx, tenantId, input, plan.counterObservations));
   return { total, stored, absent, held };
 }
 
@@ -131,6 +303,17 @@ async function applySlice(
       continue;
     }
 
+    const placement = legacyM02MediaPlacement(piece, target.processId);
+    const placementRow = await findLegacyM02MediaManifestRow(tx, tenantId, piece, target.historicalRecordId);
+    if (legacyM02PlacementDiverges(placementRow, placement)) {
+      issues.push(placementDivergenceIssue(input.sourceSystem, piece));
+      held += 1;
+      continue;
+    }
+    if (placementRow !== null) {
+      await fillLegacyM02MediaPlacement(tx, tenantId, placementRow.id, placement, input.actorUserId ?? null);
+    }
+
     const existing = existingByRef.get(piece.sourceRef) ?? null;
     if (piece.status === "stored" && piece.bytes !== null && piece.checksumSha256 !== null) {
       const hashCheck = verifyLegacyM02MediaPieceHash({
@@ -160,7 +343,7 @@ async function applySlice(
       });
       if (piece.kind === "signature" && target.historicalRecordId !== null) {
         // Plug do ingestor: atualiza a linha pendente da 15a no lugar (1 linha por coluna).
-        await persistPendingSignatureOnTx(tx, {
+        const persistedSignature = await persistPendingSignatureOnTx(tx, {
           tenantId,
           historicalRecordId: target.historicalRecordId,
           sourceTable: piece.sourceTable,
@@ -176,8 +359,9 @@ async function applySlice(
           contentCheckApprovedAt: verified.contentCheckApprovedAt,
           actorUserId: input.actorUserId ?? null,
         });
+        await fillLegacyM02MediaPlacement(tx, tenantId, persistedSignature.id, placement, input.actorUserId ?? null);
       } else {
-        await upsertManifestRow(tx, tenantId, piece, {
+        await upsertManifestRow(tx, tenantId, piece, placement, {
           historicalRecordId: target.historicalRecordId,
           status: "stored",
           storageProvider: storedObject.storageProvider,
@@ -207,7 +391,7 @@ async function applySlice(
 
     // Ausente / scan_failed / quarantine: registra o estado no manifesto, sem storage e sem bytes — mas
     // nunca sobre linha `stored` (R1/R2): a decisão é do `updateMany` condicional, não de uma leitura prévia.
-    const outcome = await recordLegacyM02MediaNonStoredState(tx, tenantId, piece, {
+    const outcome = await recordLegacyM02MediaNonStoredState(tx, tenantId, piece, placement, {
       historicalRecordId: target.historicalRecordId,
       status: piece.status,
       checksumSha256: piece.checksumSha256,
@@ -363,6 +547,7 @@ async function upsertManifestRow(
   tx: Prisma.TransactionClient,
   tenantId: string,
   piece: PlannedLegacyM02MediaPiece,
+  placement: LegacyM02MediaPlacement,
   data: {
     readonly historicalRecordId: string | null;
     readonly status: string;
@@ -397,6 +582,7 @@ async function upsertManifestRow(
   }
   await tx.historicalAttachment.create({
     data: {
+      ...placement,
       tenant_id: tenantId,
       historical_record_id: data.historicalRecordId,
       source_table: piece.sourceTable,
@@ -427,16 +613,16 @@ async function findLegacyM02MediaManifestRow(
   tenantId: string,
   piece: PlannedLegacyM02MediaPiece,
   historicalRecordId: string | null,
-): Promise<{ readonly id: string } | null> {
+): Promise<{ readonly id: string; readonly process_id: string | null; readonly stage: string | null; readonly position: string | null } | null> {
   if (piece.kind === "signature" && historicalRecordId !== null) {
     return tx.historicalAttachment.findFirst({
       where: { tenant_id: tenantId, historical_record_id: historicalRecordId, source_table: piece.sourceTable, source_column: piece.sourceColumn },
-      select: { id: true },
+      select: { id: true, process_id: true, stage: true, position: true },
     });
   }
   return tx.historicalAttachment.findFirst({
     where: { tenant_id: tenantId, manifest_ref: piece.sourceRef, source_column: piece.sourceColumn },
-    select: { id: true },
+    select: { id: true, process_id: true, stage: true, position: true },
   });
 }
 
@@ -450,6 +636,7 @@ async function recordLegacyM02MediaNonStoredState(
   tx: Prisma.TransactionClient,
   tenantId: string,
   piece: PlannedLegacyM02MediaPiece,
+  placement: LegacyM02MediaPlacement,
   data: {
     readonly historicalRecordId: string | null;
     readonly status: string;
@@ -463,6 +650,7 @@ async function recordLegacyM02MediaNonStoredState(
   if (existing === null) {
     await tx.historicalAttachment.create({
       data: {
+        ...placement,
         tenant_id: tenantId,
         historical_record_id: data.historicalRecordId,
         source_table: piece.sourceTable,

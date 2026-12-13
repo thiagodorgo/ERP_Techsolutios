@@ -135,7 +135,7 @@ async function applySlice(
     const existing = existingMaps.get(originKey(row.sourceTable, row.sourceKey)) ?? null;
 
     // D6 — veículo → EXATAMENTE um processo de custódia, pelo mapa declarado (a 15a não o cria).
-    let process: { readonly id: string; readonly branchId: string | null } | null = null;
+    let process: { readonly id: string; readonly branchId: string | null; readonly yardId: string | null } | null = null;
     const extraIssues: PlannedLegacyM02Issue[] = [];
     if (row.run !== null && row.vehicleSourceKey !== null) {
       const vehicleColumn = VEHICLE_COLUMN_BY_TABLE.get(row.sourceTable)!;
@@ -152,9 +152,9 @@ async function applySlice(
       if (targetIds.length === 1) {
         const resolved = await tx.impoundProcess.findFirst({
           where: { tenant_id: tenantId, id: targetIds[0] },
-          select: { id: true, branch_id: true },
+          select: { id: true, branch_id: true, yard_id: true },
         });
-        if (resolved) process = { id: resolved.id, branchId: resolved.branch_id };
+        if (resolved) process = { id: resolved.id, branchId: resolved.branch_id, yardId: resolved.yard_id };
       }
       if (process === null) {
         extraIssues.push({
@@ -169,6 +169,11 @@ async function applySlice(
     // E3.2-D3 — o original inteiro vai ao acervo SEMPRE (upsert pela origem), e a conferência de
     // identidade roda para toda linha, em toda execução, antes de o D8 decidir pular.
     const record = await archiveRow(tx, tenantId, input, row, process?.branchId ?? null);
+
+    // 15b-fix — liga o registro M02 de custódia aberta ao pátio do processo (base do escopo de pátio do acervo).
+    if (process !== null && process.yardId !== null) {
+      await upsertLegacyM02RecordYardLink(tx, tenantId, record.id, process.yardId, input.importBatchId);
+    }
 
     // E3.2-D3 — anexo pendente por coluna de assinatura preenchida: busca e só então cria (repetir
     // não duplica). Sem chave de armazenamento e sem hash; os bytes são da 15b.
@@ -409,6 +414,36 @@ async function readInspectionParity(
     observed.push({ sourceTable: row.sourceTable, sourceKeyRef, fields: actualFields });
   }
   return reconcileM02InspectionSlice(expected, observed);
+}
+
+async function upsertLegacyM02RecordYardLink(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  recordId: string,
+  yardId: string,
+  importBatchId: string,
+): Promise<void> {
+  await tx.historicalLink.upsert({
+    where: {
+      tenant_id_historical_record_id_target_entity_type_target_entity_id_relation: {
+        tenant_id: tenantId,
+        historical_record_id: recordId,
+        target_entity_type: "Yard",
+        target_entity_id: yardId,
+        relation: "record_yard",
+      },
+    },
+    create: {
+      tenant_id: tenantId,
+      historical_record_id: recordId,
+      target_entity_type: "Yard",
+      target_entity_id: yardId,
+      relation: "record_yard",
+      match_confidence: "exact",
+      import_batch_id: importBatchId,
+    },
+    update: { import_batch_id: importBatchId },
+  });
 }
 
 async function archiveRow(
