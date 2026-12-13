@@ -270,6 +270,25 @@ if (!url) {
 
 type Item = { yard: string; process: string; charge: string; document: string };
 
+async function provisionFiscalReaderRole(db: ReturnType<typeof createPrismaClient>): Promise<string> {
+  await db.$executeRawUnsafe(
+    "INSERT INTO permissions (key, description) VALUES ('fiscal_documents:read', 'Abrir e imprimir documento fiscal') ON CONFLICT (key) DO NOTHING",
+  );
+  await db.$executeRawUnsafe(
+    "INSERT INTO roles (key, name, scope, tenant_id) SELECT 'finance', 'Financeiro', 'system', NULL WHERE NOT EXISTS (SELECT 1 FROM roles WHERE key = 'finance' AND tenant_id IS NULL)",
+  );
+  const rows = await db.$queryRawUnsafe<Array<{ id: string }>>(
+    "SELECT id FROM roles WHERE key = 'finance' AND tenant_id IS NULL ORDER BY created_at ASC LIMIT 1",
+  );
+  const roleId = rows[0]?.id;
+  assert.ok(roleId, "papel global finance provisionado");
+  await db.$executeRawUnsafe(
+    "INSERT INTO role_permissions (role_id, permission_id) SELECT $1::uuid, id FROM permissions WHERE key = 'fiscal_documents:read' ON CONFLICT (role_id, permission_id) DO NOTHING",
+    roleId,
+  );
+  return roleId;
+}
+
 async function seed(db: ReturnType<typeof createPrismaClient>, tenant: string, user: string, a: Item, b: Item, mode: "none" | "active" | "revoked" | "future", createGroup = true): Promise<string | undefined> {
   const suffix = tenant.slice(0, 8);
   if (createGroup) await db.$executeRawUnsafe("INSERT INTO economic_groups (id, name) VALUES ($1::uuid, 'Grupo fiscal sintético')", GROUP);
@@ -282,13 +301,14 @@ async function seed(db: ReturnType<typeof createPrismaClient>, tenant: string, u
     "INSERT INTO users (id, tenant_id, name, email, status) VALUES ($1::uuid, $2::uuid, 'Controle de pátio sintético', $3, 'active')",
     CONTROL_USER, tenant, `m0706-${CONTROL_USER}@example.invalid`,
   );
+  const financeRoleId = await provisionFiscalReaderRole(db);
   await db.$executeRawUnsafe(
-    "INSERT INTO user_role_assignments (tenant_id, user_id, role_id) SELECT $1::uuid, $2::uuid, id FROM roles WHERE key = 'finance' AND tenant_id IS NULL",
-    tenant, user,
+    "INSERT INTO user_role_assignments (tenant_id, user_id, role_id) VALUES ($1::uuid, $2::uuid, $3::uuid)",
+    tenant, user, financeRoleId,
   );
   if (createGroup) await db.$executeRawUnsafe(
-    "INSERT INTO user_role_assignments (tenant_id, user_id, role_id) SELECT $1::uuid, $2::uuid, id FROM roles WHERE key = 'finance' AND tenant_id IS NULL",
-    tenant, CONTROL_USER,
+    "INSERT INTO user_role_assignments (tenant_id, user_id, role_id) VALUES ($1::uuid, $2::uuid, $3::uuid)",
+    tenant, CONTROL_USER, financeRoleId,
   );
   await db.$executeRawUnsafe(
     "INSERT INTO economic_group_members (tenant_id, group_id, valid_from, valid_to) VALUES ($1::uuid,$2::uuid,$3::date,'2030-01-01')",
