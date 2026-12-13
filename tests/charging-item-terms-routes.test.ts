@@ -210,9 +210,12 @@ test("T-19/A-32: sem a permissão da tela → 403; processo de outra organizaç�
 });
 
 // ── T-20 — reajuste e ajuste ───────────────────────────────────────────────────────────────────────────────────
-test("T-20/A-18: tarifa reajustada depois do lançamento não muda a linha; ajuste com sinal fecha o total", async () => {
+test("T-M02-14-02: lançamento com item e ADJUSTMENT sem vistoria de recepção", async () => {
   await withChargeApi(async (api) => {
     const processId = await api.openProcess(api.tenantA);
+    const { getMemoryImpoundRepositoryForTests } = await import("../src/modules/impound/impound.service.js");
+    const intake = await getMemoryImpoundRepositoryForTests().getIntakeState(api.tenantA.id, processId);
+    assert.equal(intake?.inspection, undefined, "a recepção começa sem vistoria");
     const km = await api.addItem(api.tenantA, { mode: "DISTANCE", unitPrice: 2 });
     const created = await api.post(api.tenantA, processId, { kind: "ADDITIONAL", serviceCatalogId: km, informedQuantity: "30.00" });
     assert.equal(created.status, 201, JSON.stringify(created.body));
@@ -236,6 +239,7 @@ test("T-20/A-18: tarifa reajustada depois do lançamento não muda a linha; ajus
     assert.equal(statement.status, 200, JSON.stringify(statement.body));
     assert.equal(statement.body.total, "55.00", "60 + 5 − 10");
     assert.equal(statement.body.balance, "55.00", "o saldo fecha no mesmo total");
+    assert.equal((await getMemoryImpoundRepositoryForTests().getIntakeState(api.tenantA.id, processId))?.inspection, undefined);
   });
 });
 

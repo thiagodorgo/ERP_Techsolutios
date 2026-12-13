@@ -969,6 +969,8 @@ Fonte: `src/modules/dashboard/dashboard.routes.ts`.
 |---|---|---|---|
 | GET | `/dashboard/summary` | `dashboard:read` | Agregados operacionais do painel (computados no backend). **B-WO-LEITURA (item 71):** escopo de leitura do técnico de campo (§3.5, "Escopo de leitura"): para o papel de campo, as contagens de OS, a lista crítica e os eventos recentes são só das OS dele (`D-WO-LEITURA-PAINEL-ESCOPADO`); o cadastro (clientes, viaturas, equipes, serviços) não muda; sem a dependência de escopo, 503 `DASHBOARD_SCOPE_UNAVAILABLE`. Para quem tem papel de campo: só as OS dele (contagens, lista crítica, eventos), também quando acumula suporte, estoque, financeiro, visualizador ou auditor; a organização inteira só com um papel que alarga a leitura (administrador, gestor, operador ou operação de campo). |
 
+| GET | `/api/v1/patios/dashboard/summary` | `impound:read` **e** `impound:read_dashboard` | Painel operacional dos pátios + estatísticas por período (`startDate`/`endDate`, opcional `indicator`, `type=situation`, `yardId` e `format=csv|xlsx`). Com período, os agregados respeitam o recorte canônico do ator (organização/filial/pátio/autoridade) e `yardId`: pátio inexistente, de outra organização ou fora do alcance responde 404 uniforme; UUID inválido, 400 `invalid_yard_id`; `yardId` sem as duas datas, 400 `period_required`; uma data só, 400 `period_incomplete`. `finance`/`inventory`/`support` não recebem e a tela exige as duas chaves. |
+
 ### 3.8 Cadastros & Comercial
 
 Fontes: `customers/`, `vehicles/`, `suppliers/`, `service-catalog/`, `price-tables/`,
