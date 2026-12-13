@@ -111,7 +111,7 @@ export const LEGACY_ARCHIVE_PAYLOAD_SCHEMAS = {
     structureOnly: false,
   },
   "veiculos": {
-    version: "veiculos@1",
+    version: "veiculos@2",
     payloadFields: [
       "ve_id", "ve_setor", "ve_patio", "ve_origem", "ve_tipo_veiculo",
       "ve_data_entrada", "ve_hora_entrada", "ve_usuario_entrada", "ve_status", "ve_drv",
@@ -140,13 +140,12 @@ export const LEGACY_ARCHIVE_PAYLOAD_SCHEMAS = {
       "ve_num_bem", "ve_pagador_nome", "ve_pagador_cpf", "ve_pagador_fone", "ve_data_lancto",
       "ve_leilao_entrada", "ve_leilao_num", "ve_leilao_data", "ve_leilao_lote", "ve_leilao_class",
       "ve_nf_para", "ve_uf_origem", "ve_uf_destino", "ve_cod_cid_origem", "ve_cod_cid_destino",
-      "ve_prop_rgie", "ve_cons_final"
-    ],
-    attachmentFields: [
+      "ve_prop_rgie", "ve_cons_final",
       "ve_nome_foto_adicional1", "ve_nome_foto_adicional2", "ve_nome_foto_adicional3", "ve_nome_foto_adicional4", "ve_nome_foto_adicional5",
       "ve_nome_foto_adicional6", "ve_nome_foto_adicional7", "ve_nome_foto_adicional8", "ve_nome_foto_adicional9", "ve_nome_foto_adicional10",
       "ve_nome_foto_adicional11", "ve_qnt_foto_reparo", "ve_qnt_foto_docto"
     ],
+    attachmentFields: [],
     redactedFields: [
     ],
     structureFields: [
@@ -741,8 +740,31 @@ export function assertLegacyArchiveProjection<T extends LegacyArchiveSourceTable
     if (!allowed.has(key)) {
       throw new LegacyArchiveProjectionError(`field_not_allowed:${table}.${key}`);
     }
+    if (table === "veiculos" && /^ve_nome_foto_adicional(?:[1-9]|10|11)$/.test(key)) {
+      if (value !== null && (typeof value !== "string" || !isSafeLegacyVehiclePhotoName(value))) {
+        throw new LegacyArchiveProjectionError("legacy_vehicle_photo_name_invalid");
+      }
+    }
+    if (table === "veiculos" && (key === "ve_qnt_foto_reparo" || key === "ve_qnt_foto_docto")) {
+      if (value !== null && value !== "" &&
+          !(typeof value === "number" && Number.isSafeInteger(value) && value >= 0) &&
+          !(typeof value === "string" && isSafeLegacyCounterText(value))) {
+        throw new LegacyArchiveProjectionError("legacy_vehicle_counter_invalid");
+      }
+    }
     assertSafeJson(value, key);
   }
+}
+
+function isSafeLegacyVehiclePhotoName(value: string): boolean {
+  return !/[\\/:\x00-\x1f]/.test(value) && !value.includes("..") &&
+    !/^(?:data:|https?:|s3:|gs:|[a-z]+:)/i.test(value) &&
+    !RAW_BASE64_VALUE.test(value.replace(/\s/g, ""));
+}
+
+function isSafeLegacyCounterText(value: string): boolean {
+  return !/[\\/:\x00-\x1f]/.test(value) && !value.includes("..") &&
+    !RAW_BASE64_VALUE.test(value.replace(/\s/g, ""));
 }
 
 function assertSafeJson(value: unknown, path: string): void {

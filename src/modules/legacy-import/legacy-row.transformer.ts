@@ -56,6 +56,10 @@ export function transformLegacyRow(plan: LegacyTableTransform, row: LegacySource
       case "credential_removed":
         break;
       case "historical_attachment":
+        if (plan.table === "veiculos" && LEGACY_VEHICLE_ATTACHMENT_METADATA.has(column.column)) {
+          payload[column.column] = preserveLegacyVehicleAttachmentValue(column.column, value);
+          break;
+        }
         if (value !== null && value !== "") {
           attachments.push({ sourceColumn: column.column, kind: "legacy_base64", status: "pending_ingestion" });
         }
@@ -123,6 +127,32 @@ export function transformLegacyRow(plan: LegacyTableTransform, row: LegacySource
     moneyTransfers,
     issues: classification.issues,
   };
+}
+
+const LEGACY_VEHICLE_ATTACHMENT_METADATA = new Set<string>([
+  ...Array.from({ length: 11 }, (_, index) => `ve_nome_foto_adicional${index + 1}`),
+  "ve_qnt_foto_reparo", "ve_qnt_foto_docto",
+]);
+
+export function preserveLegacyVehicleAttachmentValue(column: string, value: unknown): unknown {
+  if (value === null || value === "") return value;
+  if (column.startsWith("ve_nome_foto_adicional")) {
+    if (typeof value !== "string" || /[\\/:\x00-\x1f]/.test(value) || value.includes("..") ||
+        /^(?:data:|https?:|s3:|gs:|[a-z]+:)/i.test(value)) {
+      throw new Error("legacy_vehicle_photo_name_invalid");
+    }
+    return value;
+  }
+  if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0) return value;
+  if (typeof value === "string") {
+    if (/^(0|[1-9][0-9]*)$/.test(value)) {
+      const parsed = Number(value);
+      if (Number.isSafeInteger(parsed)) return parsed;
+    }
+    if (/[\\/:\x00-\x1f]/.test(value) || value.includes("..")) throw new Error("legacy_counter_dirty_unexplained");
+    return value;
+  }
+  throw new Error("legacy_counter_dirty_unexplained");
 }
 
 /** Teto de `legacy_record_maps.source_key` (CHECK 1..512). */
