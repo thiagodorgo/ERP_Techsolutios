@@ -79,6 +79,13 @@ export const LEITORES_VIVOS: readonly Leitor[] = [
     pendencia: null,
   },
   {
+    arquivo: "src/modules/impound/impound.checklist-link.service.ts",
+    regra: "R2",
+    texto: "const profile = await tx.jurisdictionProfile.findFirst({",
+    motivo: "B-LEG-M10-04b: readRequiredPhotoSets sob withTenantRls lê required_photo_sets do perfil vivo para a vistoria de entrada",
+    pendencia: null,
+  },
+  {
     arquivo: "src/modules/owner-portal/owner-portal.service.ts",
     regra: "R4",
     texto: "getPortalProfile(",
