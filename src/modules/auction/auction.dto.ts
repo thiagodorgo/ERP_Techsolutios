@@ -35,6 +35,10 @@ export function toAuctionLotDto(lot: AuctionLotRecord) {
   return { id: lot.id, event_id: lot.eventId, process_id: lot.processId, classification: lot.classification,
     legacy_classification_label: lot.legacyClassificationLabel,
     classification_pending: Boolean(lot.legacyClassificationLabel && !lot.classification), status: lot.status,
+    // B-LEG-M06-04: novos campos do lote (allowlist: sem tenant_id, sem PII)
+    lot_number: lot.lotNumber ?? null,
+    withdrawn_at: lot.withdrawnAt ? lot.withdrawnAt.toISOString() : null,
+    withdraw_reason: lot.withdrawReason ?? null,
     created_at: lot.createdAt.toISOString(), updated_at: lot.updatedAt.toISOString() };
 }
 
@@ -168,10 +172,19 @@ export function toRecordAttemptDto(result: RecordAttemptResult) {
 }
 
 // Ω5P PR-13b — registro do resultado (arremate SOLD / inadimplência NO_PAYMENT): a linha + created (idempotência).
+// B-LEG-M06-04: inclui debt_snapshot + frozen_at (allowlist: sem tenant_id, sem PII do arrematante)
 export function toRecordSaleDto(result: RecordSaleResult) {
+  const attempt = result.attempt as typeof result.attempt & { debtSnapshotAmount?: string | null; debtSnapshotAt?: Date | null; lotNumber?: string | null; externalRef?: string | null; origin?: string | null };
   return {
     data: {
-      attempt: toAuctionAttemptDto(result.attempt),
+      attempt: { ...toAuctionAttemptDto(result.attempt),
+        debt_snapshot_amount: attempt.debtSnapshotAmount ?? null,
+        debt_snapshot_at: attempt.debtSnapshotAt ? attempt.debtSnapshotAt.toISOString() : null,
+        lot_number: attempt.lotNumber ?? null,
+        external_ref: attempt.externalRef ?? null,
+        origin: attempt.origin ?? null,
+      },
+      frozen_at: (result as unknown as { frozenAt?: Date | null }).frozenAt ? (result as unknown as { frozenAt: Date }).frozenAt.toISOString() : null,
       created: result.created,
       status: result.status,
     },
@@ -181,4 +194,26 @@ export function toRecordSaleDto(result: RecordSaleResult) {
 // Ω5P PR-13b — registro da AVALIAÇÃO sigilosa (auction:appraise): o edital com os valores expostos (canAppraise=true).
 export function toSetAppraisalDto(edict: AuctionEdict) {
   return { data: { edict: toAuctionEdictDto(edict, true) } };
+}
+
+// B-LEG-M06-04 — resultado em lote (recordResults): 207 Multi-Status, lista de linhas por item
+// §2.8: sem tenant_id, sem PII de arrematante, sem path/base64, sold_amount/winner_ref só no attempt
+export function toRecordResultsDto(result: { readonly rows: unknown[]; readonly appliedCount: number; readonly failedCount: number }) {
+  return { data: { applied_count: result.appliedCount, failed_count: result.failedCount, rows: result.rows } };
+}
+
+// B-LEG-M06-04 — importação de arquivo (importResults): import_id, sha, contagens, linhas
+// §2.8: file_name sem path; sha+contagens; sem base64/bucket/key
+export function toImportResultsDto(result: { readonly importId?: string; readonly fileSha256?: string; readonly rowCount: number; readonly appliedCount: number; readonly status: string; readonly rows: unknown[]; readonly created: boolean }) {
+  return { data: { import_id: result.importId ?? null, file_sha256: result.fileSha256 ?? null,
+    row_count: result.rowCount, applied_count: result.appliedCount, status: result.status,
+    rows: result.rows, created: result.created } };
+}
+
+// B-LEG-M06-04 — retirada de lote (withdrawLot): lote atualizado
+// §2.8: sem tenant_id, sem PII, withdraw_reason (motivo público do ato)
+export function toWithdrawLotDto(result: unknown) {
+  if (!result || typeof result !== "object") return { data: null };
+  const lot = result as { lot?: unknown; processStatus?: string };
+  return { data: { lot: lot.lot ? toAuctionLotDto(lot.lot as AuctionLotRecord) : null, process_status: lot.processStatus ?? null } };
 }

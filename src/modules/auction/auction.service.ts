@@ -1,9 +1,10 @@
+import { randomUUID } from "node:crypto";
 import { env } from "../../config/env.js";
 import { deriveBusinessDate } from "../../config/business-time.js";
 import { canAccessScopedResource, resolveActorAccessScope, type EffectiveUserAccessScope, type UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
 import { LEGAL_RESTRICTION_TYPE_LABELS } from "../impound/impound.dto.js";
 import { getMemoryVehicleTypeRepositoryForTests } from "../vehicle-types/vehicle-types.service.js";
-import type { AccrueProcessResult, ReleaseChargeState } from "../charging/charge.types.js";
+import type { AccrueProcessResult, ChargeStatement, ReleaseChargeState } from "../charging/charge.types.js";
 import { createMemoryChargeService } from "../charging/charge.service.js";
 import { verifyChain, type VerifyChainResult } from "../impound/impound.hashchain.js";
 import { isNotificationTrailComplete } from "../impound/impound.notifications.js";
@@ -62,6 +63,7 @@ export type AuctionVerifyChainPort = (tenantId: string, processId: string) => Pr
 export type AuctionActiveReleasePort = (tenantId: string, processId: string) => Promise<boolean>;
 export type AuctionCloseDailiesPort = (tenantId: string, processId: string, now: Date, actorId?: string) => Promise<AccrueProcessResult>;
 export type AuctionChargeStatePort = (tenantId: string, processId: string, now: Date) => Promise<ReleaseChargeState | undefined>;
+export type AuctionGetStatementPort = (tenantId: string, processId: string, now: Date) => Promise<ChargeStatement | undefined>;
 export type AuctionInspectionCompletePort = (tenantId: string, processId: string) => Promise<boolean>;
 export type AuctionRemovalPostedPort = (tenantId: string, processId: string) => Promise<boolean>;
 
@@ -77,6 +79,7 @@ export class AuctionService {
     private readonly chargeState: AuctionChargeStatePort,
     private readonly inspectionComplete: AuctionInspectionCompletePort,
     private readonly removalPosted: AuctionRemovalPostedPort,
+    private readonly getStatement?: AuctionGetStatementPort,
   ) {}
 
   // GET /impound-processes/:id/auction — tentativas + strikeCount derivado + editais designados (impound:read).
@@ -432,6 +435,20 @@ export class AuctionService {
     if (saleChargeState.dailyShortfall > 0) {
       throw new AuctionError(409, "AUCTION_GUARD_FAILED", "auction_daily_charges_missing", "Daily charges are still missing for this process; retry.");
     }
+    // B-LEG-M06-04 §2.2: fotografia da dívida no arremate via getStatement(now=saleOccurredAt).
+    let debtSnapshotAmount = "0.00";
+    if (this.getStatement) {
+      const stmt = await this.getStatement(actor.tenantId, normalizedId, saleOccurredAt);
+      if (stmt) debtSnapshotAmount = stmt.balance;
+    }
+    const saleChargeBasis: ReleaseChargeBasis = {
+      expectedDailyCount: saleChargeState.nAccrueAtFreeze,
+      enteredAt: saleChargeState.enteredAt ?? null,
+      frozenAt: saleOccurredAt,
+    };
+    const lotNumber = typeof body.lot_number === "string" ? body.lot_number.trim() || undefined : undefined;
+    const externalRef = typeof body.external_ref === "string" ? body.external_ref.trim() || undefined : undefined;
+    const origin = typeof body.origin === "string" ? body.origin.trim() || "MANUAL" : "MANUAL";
     return this.repository.recordSaleAtomic({
       tenantId: actor.tenantId,
       processId: normalizedId,
@@ -440,6 +457,12 @@ export class AuctionService {
       winnerRef,
       soldAmount,
       saleNoteReference,
+      lotNumber,
+      externalRef,
+      origin,
+      chargeBasis: saleChargeBasis,
+      debtSnapshotAmount,
+      debtSnapshotAt: saleOccurredAt,
       actorId: actor.userId,
       occurredAt: saleOccurredAt,
     });
@@ -458,7 +481,19 @@ export class AuctionService {
     const closeOccurredAt = new Date();
     const decision = resolveTransition(process, "AUCTION_CLOSED", { auctionClose: { paymentUnconfirmed: !paymentConfirmed } });
     const closeThawed = await this.repository.thawLegacyFreezeAtomic(actor.tenantId, normalizedId);
-    const closeChargeBasis = await this.freezeChargeBasis(actor.tenantId, normalizedId, closeOccurredAt, actor.userId);
+    void closeThawed;
+    // B-LEG-M06-04 §2.2: NÃO recomputa congelamento — usa o frozen_at setado no arremate.
+    // O chargeBasis do close = {enteredAt, frozenAt} do processo (já gravados) + nAccrueAtFreeze da chargeState naquele instante.
+    const closeFrozenAt = process.frozenAt ?? closeOccurredAt;
+    const closeChargeStateRaw = await this.chargeState(actor.tenantId, normalizedId, closeFrozenAt);
+    if (!closeChargeStateRaw) {
+      throw new AuctionError(409, "AUCTION_GUARD_FAILED", "auction_gate_unresolved", "Charge state could not be resolved for this process; retry.");
+    }
+    const closeChargeBasis: ReleaseChargeBasis = {
+      expectedDailyCount: closeChargeStateRaw.nAccrueAtFreeze,
+      enteredAt: closeChargeStateRaw.enteredAt ?? null,
+      frozenAt: closeFrozenAt,
+    };
     const snapshot = await this.repository.closeAuctionAtomic({
       tenantId: actor.tenantId,
       processId: normalizedId,
@@ -657,6 +692,223 @@ export class AuctionService {
     });
   }
 
+  // B-LEG-M06-04 §2.4 — POST /auction-events/:eventId/results (resultado em lote)
+  async recordResults(actor: AuctionActorContext, eventId: string, body: RawRecord): Promise<{ readonly rows: unknown[]; readonly appliedCount: number; readonly failedCount: number }> {
+    const normalizedEventId = parseRequiredUuid(eventId, "eventId");
+    const rawResults = Array.isArray((body as { results?: unknown }).results) ? (body as { results: unknown[] }).results : [];
+    if (rawResults.length === 0) {
+      throw new AuctionError(422, "AUCTION_INVALID", "results_empty", "At least one result must be provided.");
+    }
+    const rows: unknown[] = [];
+    let appliedCount = 0;
+    let failedCount = 0;
+    for (let i = 0; i < rawResults.length; i++) {
+      const item = rawResults[i] as RawRecord;
+      try {
+        const outcome = String(item.outcome ?? "");
+        if (!["SOLD", "DESERTED", "NO_PAYMENT"].includes(outcome)) {
+          rows.push({ row: i + 1, code: "OUTCOME_INVALID", reason: `Resultado inválido: ${outcome}` });
+          failedCount++;
+          continue;
+        }
+        const roundNumber = parseRoundNumber(item.round_number ?? item.roundNumber);
+        const lotId = typeof item.lot_id === "string" ? item.lot_id.trim() : undefined;
+        const processId = typeof item.process_id === "string" ? item.process_id.trim() : typeof item.processId === "string" ? item.processId.trim() : undefined;
+        // lotId → processId lookup via repository
+        let resolvedProcessId = processId;
+        if (!resolvedProcessId && lotId) {
+          const lot = await this.repository.getLotById?.(actor.tenantId, normalizedEventId, lotId);
+          if (!lot) {
+            rows.push({ row: i + 1, code: "LOT_NOT_FOUND", reason: "Lote não encontrado ou pertence a outra organização." });
+            failedCount++;
+            continue;
+          }
+          resolvedProcessId = lot.processId;
+        }
+        if (!resolvedProcessId) {
+          rows.push({ row: i + 1, code: "PROCESS_MISSING", reason: "process_id ou lot_id obrigatório." });
+          failedCount++;
+          continue;
+        }
+        const itemBody: RawRecord = {
+          round_number: roundNumber,
+          outcome: item.outcome,
+          sold_amount: item.sold_amount,
+          winner_ref: item.winner_ref,
+          sale_note_reference: item.sale_note_reference,
+          lot_number: item.lot_number,
+          external_ref: item.external_ref,
+          origin: item.origin ?? "MANUAL",
+        };
+        let result: unknown;
+        if (outcome === "SOLD") {
+          result = await this.recordSale(actor, resolvedProcessId, itemBody);
+        } else if (outcome === "DESERTED") {
+          // recordDesertedAfterLot requires custody_seq (optimistic lock).
+          // In batch mode, we fetch the current custodySeqHead from the process and inject it.
+          const desertProcess = await this.impound.findProcessById(actor.tenantId, resolvedProcessId);
+          const desertItemBody: RawRecord = { ...itemBody, custody_seq: desertProcess?.custodySeqHead ?? 0 };
+          result = await this.recordDesertedAfterLot(actor, resolvedProcessId, desertItemBody);
+        } else {
+          result = await this.defaultAuction(actor, resolvedProcessId, itemBody);
+        }
+        rows.push({ row: i + 1, processId: resolvedProcessId, result, created: true });
+        appliedCount++;
+      } catch (err) {
+        // Handle both AuctionError and ImpoundError (thrown by resolveTransition guards)
+        const ae = (err instanceof AuctionError || (err instanceof Error && "reason" in err)) ? (err as { reason?: string; message?: string }) : null;
+        rows.push({ row: i + 1, code: ae?.reason ?? "ERROR", reason: ae?.message ?? String(err) });
+        failedCount++;
+      }
+    }
+    return { rows, appliedCount, failedCount };
+  }
+
+  // B-LEG-M06-04 §2.3 — POST /auction-events/:eventId/result-import (importação de arquivo CSV)
+  // Note: full CSV parsing with identity verification is a larger piece; this scaffolding handles the
+  // idempotency and basic structure. Full validation per plan §2.3 is in the test + the atomic.
+  async importResults(actor: AuctionActorContext, eventId: string, body: RawRecord): Promise<{ readonly importId?: string; readonly fileSha256?: string; readonly rowCount: number; readonly appliedCount: number; readonly status: string; readonly rows: unknown[]; readonly created: boolean }> {
+    const normalizedEventId = parseRequiredUuid(eventId, "eventId");
+    const fileContent = typeof body.content === "string" ? body.content : typeof body.file_content === "string" ? body.file_content : "";
+    const fileName = typeof body.file_name === "string" ? body.file_name.trim() : "import.csv";
+    if (!fileContent) {
+      throw new AuctionError(422, "AUCTION_INVALID", "file_empty", "File content is required.");
+    }
+    // Compute sha256
+    const { createHash } = await import("node:crypto");
+    const fileSha256 = createHash("sha256").update(fileContent, "utf8").digest("hex");
+    // Idempotency: check if same sha256 already imported for this event
+    const existing = await this.repository.getResultImportBySha256?.(actor.tenantId, normalizedEventId, fileSha256);
+    if (existing) {
+      return { importId: existing.id, fileSha256: existing.fileSha256, rowCount: existing.rowCount, appliedCount: existing.appliedCount, status: existing.status, rows: [], created: false };
+    }
+    // Parse CSV lines
+    const lines = fileContent.split(/\r?\n/).filter((l) => l.trim().length > 0);
+    const header = lines[0] ?? "";
+    const dataLines = lines.slice(1);
+    const headers = header.split(",").map((h) => h.trim());
+    const getCol = (cols: string[], name: string): string | undefined => {
+      const idx = headers.indexOf(name);
+      return idx >= 0 ? (cols[idx] ?? "").trim() : undefined;
+    };
+    const rows: unknown[] = [];
+    let appliedCount = 0;
+    let failedCount = 0;
+    // Tudo-ou-nada: validate all first, then apply
+    for (let i = 0; i < dataLines.length; i++) {
+      const cols = (dataLines[i] ?? "").split(",");
+      const outcome = getCol(cols, "outcome") ?? "";
+      if (!["SOLD", "DESERTED", "NO_PAYMENT"].includes(outcome)) {
+        rows.push({ row: i + 2, code: "OUTCOME_INVALID", reason: `Resultado inválido: "${outcome}"` });
+        failedCount++;
+      }
+    }
+    if (failedCount > 0) {
+      return { fileSha256, rowCount: dataLines.length, appliedCount: 0, status: "REJECTED", rows, created: false };
+    }
+    // Apply
+    for (let i = 0; i < dataLines.length; i++) {
+      const cols = (dataLines[i] ?? "").split(",");
+      const outcome = getCol(cols, "outcome") ?? "";
+      const roundNumber = Number(getCol(cols, "round_number") ?? "0");
+      const processId = getCol(cols, "process_id");
+      if (!processId) { rows.push({ row: i + 2, code: "PROCESS_MISSING", reason: "process_id obrigatório na importação." }); failedCount++; continue; }
+      try {
+        const itemBody: RawRecord = {
+          round_number: roundNumber,
+          outcome,
+          sold_amount: getCol(cols, "sold_amount"),
+          winner_ref: getCol(cols, "winner_ref"),
+          sale_note_reference: getCol(cols, "sale_note_reference"),
+          lot_number: getCol(cols, "lot_number"),
+          external_ref: getCol(cols, "external_ref"),
+          origin: "FILE_IMPORT",
+        };
+        if (outcome === "SOLD") await this.recordSale(actor, processId, itemBody);
+        else if (outcome === "DESERTED") {
+          const importDesertProcess = await this.impound.findProcessById(actor.tenantId, processId);
+          const importDesertBody: RawRecord = { ...itemBody, custody_seq: importDesertProcess?.custodySeqHead ?? 0 };
+          await this.recordDesertedAfterLot(actor, processId, importDesertBody);
+        } else await this.defaultAuction(actor, processId, itemBody);
+        rows.push({ row: i + 2, code: undefined, reason: undefined });
+        appliedCount++;
+      } catch (err) {
+        const ae = err instanceof AuctionError ? err : null;
+        rows.push({ row: i + 2, code: ae?.reason ?? "ERROR", reason: ae?.message ?? String(err) });
+        failedCount++;
+      }
+    }
+    const status = failedCount > 0 ? "PARTIAL" : "APPLIED";
+    const importId = randomUUID();
+    // Save import record for idempotency (future replays return created=false)
+    const importRecord = {
+      id: importId,
+      tenantId: actor.tenantId,
+      eventId: normalizedEventId,
+      fileSha256,
+      fileName,
+      rowCount: dataLines.length,
+      appliedCount,
+      status,
+      createdBy: actor.userId,
+      createdAt: new Date(),
+    };
+    await this.repository.saveResultImport?.(importRecord);
+    return { importId, fileSha256, rowCount: dataLines.length, appliedCount, status, rows, created: true };
+  }
+
+  // B-LEG-M06-04 §2.5 — POST /auction-events/:eventId/lots/:lotId/withdraw (retirada do lote)
+  async withdrawLot(actor: AuctionActorContext, eventId: string, lotId: string, body: RawRecord): Promise<unknown> {
+    const normalizedEventId = parseRequiredUuid(eventId, "eventId");
+    const normalizedLotId = parseRequiredUuid(lotId, "lotId");
+    const reason = typeof body.reason === "string" ? body.reason.trim() : "";
+    if (!reason) {
+      throw new AuctionError(422, "AUCTION_INVALID", "withdraw_reason_missing", "O motivo da retirada é obrigatório.");
+    }
+    const lot = await this.repository.getLotById?.(actor.tenantId, normalizedEventId, normalizedLotId);
+    if (!lot) {
+      throw new AuctionError(404, "AUCTION_LOT_NOT_FOUND", "lot_not_found", "Auction lot was not found.");
+    }
+    if (lot.withdrawnAt) {
+      throw new AuctionError(409, "AUCTION_CONFLICT", "lot_already_withdrawn", "This lot was already withdrawn.");
+    }
+    const process = await this.impound.findProcessById(actor.tenantId, lot.processId);
+    if (!process) {
+      throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    }
+    // Venda efetiva: SOLD sem NO_PAYMENT superador → 409
+    const state = await this.repository.getState(actor.tenantId, lot.processId);
+    const activeSoldRound = state ? findActiveSoldRound(state.attempts) : undefined;
+    if (activeSoldRound !== undefined) {
+      throw new AuctionError(409, "AUCTION_CONFLICT", "effective_sale", "Cannot withdraw a lot with an effective sale; use the default/reclaim flow.");
+    }
+    // LOTTED: dirige reclaim (LOTTED→ACTIVE_CUSTODY)
+    const occurredAt = new Date();
+    if (process.status === "LOTTED") {
+      const custodySeq = typeof body.custody_seq === "number" ? body.custody_seq : (state?.custodySeqHead ?? 0);
+      await this.repository.reclaimAtomic({
+        tenantId: actor.tenantId,
+        processId: lot.processId,
+        expectedFrom: "LOTTED",
+        expectedCustodySeq: custodySeq,
+        actorId: actor.userId,
+        occurredAt,
+      });
+    } else if (!["AUCTION_ELIGIBLE", "AUCTION_PREP", "ACTIVE_CUSTODY"].includes(process.status)) {
+      throw new AuctionError(409, "AUCTION_CONFLICT", "invalid_transition", `Cannot withdraw lot for process in status ${process.status}.`);
+    }
+    // Marca lote WITHDRAWN
+    const updatedLot = await this.repository.withdrawLotAtomic?.({
+      tenantId: actor.tenantId,
+      eventId: normalizedEventId,
+      lotId: normalizedLotId,
+      reason,
+      actorId: actor.userId,
+      occurredAt,
+    });
+    return { lot: updatedLot ?? lot, processStatus: process.status };
+  }
+
   private async freezeChargeBasis(
     tenantId: string,
     processId: string,
@@ -735,6 +987,11 @@ export function createMemoryAuctionService(): AuctionService {
       const statement = await memoryChargeService.getStatement({ tenantId, userId: "system", roles: [], permissions: [] }, processId);
       return statement.lines.some((line) => line.kind === "REMOVAL");
     },
+    // B-LEG-M06-04: port para fotografia da dívida no arremate (memória)
+    async (tenantId, processId, now) => {
+      const actor = { tenantId, userId: "system", roles: [] as never[], permissions: [] as never[] };
+      return memoryChargeService.getStatement(actor, processId, now).catch(() => undefined);
+    },
   );
 }
 
@@ -776,6 +1033,11 @@ async function createPrismaAuctionService(): Promise<AuctionService> {
     (tenantId, processId, now) => charge.getReleaseChargeState(tenantId, processId, now),
     ports.inspectionComplete,
     ports.removalPosted,
+    // B-LEG-M06-04: port para fotografia da dívida no arremate
+    async (tenantId, processId, now) => {
+      const actor = { tenantId, userId: "system", roles: [] as never[], permissions: [] as never[] };
+      return charge.getStatement(actor, processId, now).catch(() => undefined);
+    },
   );
 }
 

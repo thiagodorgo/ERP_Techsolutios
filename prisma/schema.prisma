@@ -102,6 +102,8 @@ model Tenant {
   auction_events                AuctionEvent[]
   auction_event_changes         AuctionEventChange[]
   auction_lots                  AuctionLot[]
+  auction_result_imports        AuctionResultImport[]
+  auction_result_import_rows    AuctionResultImportRow[]
   impound_daily_suspensions     ImpoundDailySuspension[]
   settlements                   Settlement[]
   settlement_allocations        SettlementAllocation[]
@@ -5894,6 +5896,12 @@ model AuctionAttempt {
   // Ω5P PR-13b (MÉDIO-3) — só na linha NO_PAYMENT: a rodada da SOLD superada pela inadimplência (art. 42). Determina
   // a SOLD efetiva p/ o I7 do PR-14 (migração 20260844000000). CHECK defaulted_sale_round IS NULL OR >= 1.
   defaulted_sale_round Int?
+  // B-LEG-M06-04 — resultado do certame e congelamento (fatia 04a)
+  lot_number           String? // número do lote no certame (vínculo lote↔processo↔rodada)
+  origin               String         @default("MANUAL") // MANUAL|FILE_IMPORT|LEGACY_IMPORT (app-validado; sem CHECK enum no banco)
+  external_ref         String? // ref. do leiloeiro / DRV (chave de idempotência externa)
+  debt_snapshot_amount Decimal?       @db.Decimal(12, 2) // fotografia da dívida no arremate (base cobrança §5); CHECK >= 0
+  debt_snapshot_at     DateTime?      @db.Timestamptz(6) // instante da fotografia (= saleOccurredAt)
   recorded_by          String?        @db.Uuid
   created_at           DateTime       @default(now()) @db.Timestamptz(6)
   updated_at           DateTime       @default(now()) @updatedAt @db.Timestamptz(6)
@@ -5977,6 +5985,7 @@ model AuctionEvent {
   changes                     AuctionEventChange[]
   lots                        AuctionLot[]
   edicts                      AuctionEdict[]
+  result_imports              AuctionResultImport[]
 
   @@unique([tenant_id, id])
   @@unique([tenant_id, created_by, client_action_id])
@@ -6012,6 +6021,11 @@ model AuctionLot {
   classification              String?
   legacy_classification_label String?
   status                      String         @default("PLANNED")
+  // B-LEG-M06-04 — retirada do lote antes do resultado (§2.5)
+  lot_number                  String? // número do lote no certame
+  withdrawn_at                DateTime?      @db.Timestamptz(6) // null = ativo; non-null = WITHDRAWN
+  withdraw_reason             String? // fundamento da retirada (obrigatório quando withdrawn_at != null)
+  withdrawn_by                String?        @db.Uuid // ator que retirou
   created_by                  String         @db.Uuid
   updated_by                  String         @db.Uuid
   created_at                  DateTime       @default(now()) @db.Timestamptz(6)
@@ -6019,11 +6033,54 @@ model AuctionLot {
   tenant                      Tenant         @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   event                       AuctionEvent   @relation(fields: [tenant_id, event_id], references: [tenant_id, id], onDelete: Restrict)
   process                     ImpoundProcess @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict)
+  result_import_rows           AuctionResultImportRow[]
 
   @@unique([tenant_id, id])
   @@unique([tenant_id, event_id, process_id])
   @@index([tenant_id, process_id])
   @@map("auction_lots")
+}
+
+// B-LEG-M06-04 — importação de arquivo de resultado (R2-1886; idempotência por sha256). RLS FORCE.
+model AuctionResultImport {
+  id            String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id     String         @db.Uuid
+  event_id      String         @db.Uuid
+  file_sha256   String // sha256 hex do arquivo importado (chave de idempotência)
+  file_name     String // nome do arquivo SEM path (§2.8: sem path/bucket/storage key)
+  row_count     Int // total de linhas do arquivo (>= 0)
+  applied_count Int // linhas aplicadas com sucesso (>= 0, <= row_count)
+  status        String         @default("PENDING") // PENDING|APPLIED|PARTIAL|REJECTED
+  created_by    String?        @db.Uuid
+  created_at    DateTime       @default(now()) @db.Timestamptz(6)
+  tenant        Tenant         @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  event         AuctionEvent   @relation(fields: [tenant_id, event_id], references: [tenant_id, id], onDelete: Restrict)
+  rows          AuctionResultImportRow[]
+
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, event_id, file_sha256], map: "auction_result_imports_file_idem_key")
+  @@index([tenant_id, event_id])
+  @@map("auction_result_imports")
+}
+
+// B-LEG-M06-04 — linha do arquivo de resultado (vínculo import↔lote↔tentativa). RLS FORCE.
+model AuctionResultImportRow {
+  id               String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id        String              @db.Uuid
+  import_id        String              @db.Uuid
+  lot_id           String?             @db.Uuid // null quando linha rejeitada (lot não identificado)
+  row_number       Int // 1-based, número da linha no arquivo
+  outcome          String? // SOLD|DESERTED|NO_PAYMENT|REJECTED
+  code             String? // código de erro (null = sucesso)
+  reason           String? // motivo PT-BR (null = sucesso); §2.8 sem PII
+  created_at       DateTime            @default(now()) @db.Timestamptz(6)
+  tenant           Tenant              @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  import           AuctionResultImport @relation(fields: [tenant_id, import_id], references: [tenant_id, id], onDelete: Restrict)
+  lot              AuctionLot?         @relation(fields: [tenant_id, lot_id], references: [tenant_id, id], onDelete: Restrict)
+
+  @@unique([tenant_id, id])
+  @@index([tenant_id, import_id])
+  @@map("auction_result_import_rows")
 }
 
 // E11.2 — PERÍODO SEM DIÁRIA. Registro aditivo, sem exclusão: AUCTION/LEGACY_FREEZE nasce aberto quando a
