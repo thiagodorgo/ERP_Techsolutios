@@ -13,6 +13,7 @@ import {
 } from "../checklists/yard-checklist-comparison.js";
 import type { YardChecklistRole, YardVehicleInspectionType } from "../checklists/yard-checklist.types.js";
 import type { ImpoundActorContext } from "./impound.types.js";
+import { buildYardPhotoRequirements, type YardPhotoRequirement } from "./impound.intake.js";
 import {
   InMemoryImpoundChecklistLinkRepository,
   yardProcessInScope,
@@ -48,6 +49,7 @@ export type YardChecklistAvailability = {
   readonly role: YardChecklistRole;
   readonly vehicleInspectionType: YardVehicleInspectionType;
   readonly template: ChecklistTemplate;
+  readonly photoRequirements: readonly YardPhotoRequirement[];
   readonly currentRun?: { readonly id: string; readonly status: string };
 };
 
@@ -98,6 +100,12 @@ export function yardSyncClientRunKey(userId: string, clientActionId: string): st
   return `yard-sync:${userId}:${clientActionId}`;
 }
 
+// Leitor do perfil de conjuntos fotográficos obrigatórios para o DTO de disponibilidade (B-LEG-M10-04b).
+// `null` = sem perfil/Json inválido → resolveRequiredPhotoSets cai no default federal completo.
+export type YardRequiredPhotoSetsReader = (tenantId: string, processId: string) => Promise<readonly string[] | null>;
+
+const DEFAULT_YARD_REQUIRED_PHOTO_SETS_READER: YardRequiredPhotoSetsReader = async () => null;
+
 // B-LEG-M02-03c-0 — valores aceitos no filtro de situação da vistoria de entrada: `none` (sem run de pátio)
 // e os 5 status de run da fonte única. Valor fora da lista, segmento vazio depois da vírgula ou valor
 // não-textual dão 400 `invalid_entry_inspection_status` — nunca filtro silenciosamente ignorado.
@@ -146,6 +154,7 @@ export class ImpoundChecklistLinkService {
     private readonly repository: ImpoundChecklistLinkRepository,
     private readonly resolveChecklistService: () => Promise<ChecklistService> = createDefaultChecklistService,
     private readonly accessScopes?: UserAccessScopeReader,
+    private readonly readRequiredPhotoSets: YardRequiredPhotoSetsReader = DEFAULT_YARD_REQUIRED_PHOTO_SETS_READER,
   ) {}
 
   async createYardChecklistRun(
@@ -285,12 +294,14 @@ export class ImpoundChecklistLinkService {
 
     const current = await this.findCurrentYardRun(actor, validProcessId, role, checklistId);
 
+    const profileRequiredSets = await this.readRequiredPhotoSets(actor.tenantId, validProcessId);
     return {
       processId: validProcessId,
       phase: requestedPhase,
       role,
       vehicleInspectionType,
       template,
+      photoRequirements: buildYardPhotoRequirements(profileRequiredSets),
       ...(current ? { currentRun: { id: current.id, status: current.status } } : {}),
     };
   }
@@ -639,10 +650,25 @@ async function createPrismaImpoundChecklistLinkService(): Promise<ImpoundCheckli
 
   // B-LEG-M02-03a — o MESMO leitor de escopo que o `ImpoundService` usa: a lista de pátio e a criação da
   // vistoria respeitam a filial/UOP/pátio/órgão concedidos ao ator, e a ausência de grant falha fechada.
+  const readRequiredPhotoSets: YardRequiredPhotoSetsReader = async (tenantId, processId) => {
+    const process = await prisma.impoundProcess.findFirst({
+      where: { tenant_id: tenantId, id: processId },
+      select: { profile_id: true },
+    });
+    if (!process) return null;
+    const profile = await prisma.jurisdictionProfile.findFirst({
+      where: { tenant_id: tenantId, id: process.profile_id },
+      select: { required_photo_sets: true },
+    });
+    if (!Array.isArray(profile?.required_photo_sets)) return null;
+    return profile.required_photo_sets.map((entry) => String(entry));
+  };
+
   return new ImpoundChecklistLinkService(
     await createPrismaImpoundChecklistLinkRepository(),
     createDefaultChecklistService,
     new RlsUserAccessScopeRepository(prisma),
+    readRequiredPhotoSets,
   );
 }
 

@@ -1,6 +1,14 @@
 import { createHash } from "node:crypto";
 
-import { PHOTO_SET_CODES, type IntakeInspection, type PhotoSetCode, type UpsertIntakeInspectionInput } from "./impound.intake.types.js";
+import {
+  PHOTO_POSITION_DESCRIPTORS,
+  PHOTO_SET_CODES,
+  type IntakeInspection,
+  type PhotoPosition,
+  type PhotoSetCode,
+  type PhotoStage,
+  type UpsertIntakeInspectionInput,
+} from "./impound.intake.types.js";
 import { ImpoundError } from "./impound.types.js";
 
 // ── I3 — CUSTODIA_ATIVA só com vistoria de recepção completa (art. 9º I) ─────────────────────────────────────
@@ -23,6 +31,34 @@ export function resolveRequiredPhotoSets(configured: readonly string[] | null | 
     .filter((code): code is PhotoSetCode => known.has(code));
   // Perfil sem NENHUM código válido cai no default (nunca deixa a vistoria "sem requisitos" por config quebrada).
   return resolved.length > 0 ? [...new Set(resolved)] : DEFAULT_REQUIRED_PHOTO_SETS;
+}
+
+// B-LEG-M10-04b — requisitos públicos de foto da RECEPÇÃO (ENTRY) para o DTO de disponibilidade do app:
+// posição/rótulo saem de PHOTO_POSITION_DESCRIPTORS (sem ids internos, tenant ou storage); `required` vem de
+// resolveRequiredPhotoSets(perfil), `recommended` do descritor. O app nunca crava posição obrigatória.
+export type YardPhotoRequirement = {
+  readonly position: PhotoPosition;
+  readonly stage: PhotoStage;
+  readonly label: string;
+  readonly howTo: string;
+  readonly required: boolean;
+  readonly recommended: boolean;
+};
+
+export function buildYardPhotoRequirements(
+  profileRequiredSets: readonly string[] | null | undefined,
+): readonly YardPhotoRequirement[] {
+  const required = new Set<string>(resolveRequiredPhotoSets(profileRequiredSets));
+  return PHOTO_POSITION_DESCRIPTORS
+    .filter((descriptor) => descriptor.stage === "ENTRY")
+    .map((descriptor) => ({
+      position: descriptor.code,
+      stage: descriptor.stage,
+      label: descriptor.label,
+      howTo: descriptor.howTo,
+      required: required.has(descriptor.code),
+      recommended: descriptor.recommended,
+    }));
 }
 
 // Dados mínimos da vistoria (art. 9º I + art. 14 §1º). "nenhum" em internal_objects/missing_equipment é um

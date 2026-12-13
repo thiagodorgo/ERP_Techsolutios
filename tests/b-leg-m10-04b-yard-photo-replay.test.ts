@@ -8,6 +8,7 @@ import {
 } from "../src/modules/core-saas/permissions/catalog.js";
 import { IMPOUND_PERMISSIONS } from "../src/modules/impound/impound.routes.js";
 import {
+  buildYardPhotoRequirements,
   entryDraftContentMatches,
   entryDraftRevision,
 } from "../src/modules/impound/impound.intake.js";
@@ -16,6 +17,8 @@ import type {
   UpsertIntakeInspectionInput,
 } from "../src/modules/impound/impound.intake.types.js";
 import { ImpoundError } from "../src/modules/impound/impound.types.js";
+import { toYardChecklistAvailabilityDto } from "../src/modules/impound/impound.checklist-link.controller.js";
+import type { ChecklistTemplate } from "../src/modules/checklists/checklist.types.js";
 
 const inspectionFixture: IntakeInspection = {
   id: "00000000-0000-4000-8000-000000000001",
@@ -141,5 +144,65 @@ describe("validador de dois passos do ramo estreito", () => {
       expected_draft_revision: "abc",
       stage: "ENTRY",
     }));
+  });
+});
+
+describe("T04B-01 — photo_requirements na disponibilidade", () => {
+  const allSetCodes = ["FRONT", "REAR", "LEFT", "RIGHT", "ROOF", "DASH_PANEL", "ENGINE", "CHASSIS_ID", "ODOMETER", "INNER_OBJECTS", "DAMAGES"];
+
+  it("perfil null cai no default federal (11 conjuntos exigidos, adicionais não-obrigatórios)", () => {
+    const requirements = buildYardPhotoRequirements(null);
+    assert.equal(requirements.length, allSetCodes.length + 7);
+    for (const code of allSetCodes) {
+      const item = requirements.find((requirement) => requirement.position === code);
+      assert.ok(item, `posição ${code} presente`);
+      assert.equal(item?.required, true, `${code} é exigida no default federal`);
+    }
+    const adicional = requirements.find((requirement) => requirement.position === "ADDITIONAL_01");
+    assert.ok(adicional);
+    assert.equal(adicional?.required, false);
+    assert.equal(adicional?.recommended, false);
+  });
+
+  it("perfil restrito reflete o subconjunto e não expõe id/tenant/storage", () => {
+    const requirements = buildYardPhotoRequirements(["front", "REAR"]);
+    assert.equal(requirements.find((requirement) => requirement.position === "FRONT")?.required, true);
+    assert.equal(requirements.find((requirement) => requirement.position === "REAR")?.required, true);
+    assert.equal(requirements.find((requirement) => requirement.position === "LEFT")?.required, false);
+    for (const item of requirements) {
+      assert.ok(!("id" in item), "requisito público não expõe id");
+      assert.ok(!("tenantId" in item), "requisito público não expõe tenantId");
+      assert.ok(!("storageKey" in item), "requisito público não expõe storageKey");
+    }
+  });
+
+  it("DTO de disponibilidade publica photo_requirements sem tenant_id", () => {
+    const template: ChecklistTemplate = {
+      id: "template-1",
+      tenantId: "tenant-secreto",
+      name: "Vistoria de pátio",
+      type: "custom",
+      status: "published",
+      version: 1,
+      schema: {},
+      createdAt: new Date("2026-12-13T12:00:00.000Z"),
+      updatedAt: new Date("2026-12-13T12:00:00.000Z"),
+      components: [],
+    };
+    const dto = toYardChecklistAvailabilityDto({
+      processId: "processo-1",
+      phase: "entry",
+      role: "custody_yard",
+      vehicleInspectionType: "CAR",
+      template,
+      photoRequirements: buildYardPhotoRequirements(["FRONT"]),
+    });
+    assert.ok(Array.isArray(dto.photo_requirements), "photo_requirements é array");
+    assert.equal(dto.photo_requirements[0].position, "FRONT");
+    assert.equal(dto.photo_requirements[0].required, true);
+    assert.equal(dto.photo_requirements.filter((item: { required: boolean }) => item.required).length, 1);
+    const serialized = JSON.stringify(dto);
+    assert.ok(!serialized.includes("tenant-secreto"), "não vaza tenant no DTO");
+    assert.ok(!serialized.includes("tenant_id"), "não vaza tenant_id no DTO");
   });
 });
