@@ -96,11 +96,11 @@ export function ArchiveStaleBanner({ model }: { readonly model: LegacyArchiveVie
 // =============================== Indicadores ===============================
 
 const KPI_LOOK: Readonly<Record<PeopleKpiKey, { readonly icon: LucideIcon; readonly color: string; readonly bg: string; readonly tagFg: string }>> = {
-  usuarios: { icon: Users, color: "#2563EB", bg: "#EFF6FF", tagFg: "#1D4ED8" },
-  ativos: { icon: UserCheck, color: "#059669", bg: "#ECFDF5", tagFg: "#047857" },
-  inativos: { icon: UserX, color: "#64748B", bg: "#F1F5F9", tagFg: "#475569" },
-  teste: { icon: FlaskConical, color: "#D97706", bg: "#FFFBEB", tagFg: "#B45309" },
-  perfis: { icon: IdCard, color: "#7C3AED", bg: "#F5F3FF", tagFg: "#6D28D9" },
+  usuarios: { icon: Users, color: "var(--color-status-info)", bg: "color-mix(in srgb, var(--color-status-info) 12%, var(--surface-panel))", tagFg: "var(--color-status-info)" },
+  ativos: { icon: UserCheck, color: "var(--color-status-success)", bg: "color-mix(in srgb, var(--color-status-success) 12%, var(--surface-panel))", tagFg: "var(--color-status-success)" },
+  inativos: { icon: UserX, color: "var(--color-status-draft)", bg: "color-mix(in srgb, var(--color-status-draft) 12%, var(--surface-panel))", tagFg: "var(--color-status-audit)" },
+  teste: { icon: FlaskConical, color: "var(--color-status-warning)", bg: "color-mix(in srgb, var(--color-status-warning) 12%, var(--surface-panel))", tagFg: "var(--color-status-warning)" },
+  perfis: { icon: IdCard, color: "var(--color-status-pending)", bg: "color-mix(in srgb, var(--color-status-pending) 12%, var(--surface-panel))", tagFg: "var(--color-status-pending)" },
 };
 
 function kpiSkeleton(index: number) {

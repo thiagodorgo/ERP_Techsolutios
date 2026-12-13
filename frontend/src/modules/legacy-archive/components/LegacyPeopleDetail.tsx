@@ -61,29 +61,29 @@ export function CredentialRemoved({ label }: { readonly label: string }) {
 }
 
 const SITUATION_TONE: Readonly<Record<string, { readonly label: string; readonly bg: string; readonly fg: string }>> = {
-  ativo: { label: "Ativo", bg: "#ECFDF5", fg: "#047857" },
-  inativo: { label: "Inativo", bg: "#F1F5F9", fg: "#475569" },
-  apagado: { label: "Apagado", bg: "#FEF2F2", fg: "#B91C1C" },
-  oculto: { label: "Oculto", bg: "#FFFBEB", fg: "#B45309" },
+  ativo: { label: "Ativo", bg: "color-mix(in srgb, var(--color-status-success) 12%, var(--surface-panel))", fg: "var(--color-status-success)" },
+  inativo: { label: "Inativo", bg: "color-mix(in srgb, var(--color-status-audit) 12%, var(--surface-panel))", fg: "var(--color-status-audit)" },
+  apagado: { label: "Apagado", bg: "color-mix(in srgb, var(--color-status-danger) 12%, var(--surface-panel))", fg: "var(--color-status-danger)" },
+  oculto: { label: "Oculto", bg: "color-mix(in srgb, var(--color-status-warning) 12%, var(--surface-panel))", fg: "var(--color-status-warning)" },
 };
 
 export function SituationPill({ situation }: { readonly situation: string | null | undefined }) {
-  const tone = (situation && SITUATION_TONE[situation]) || { label: "Não informada", bg: "#F1F5F9", fg: "#64748B" };
+  const tone = (situation && SITUATION_TONE[situation]) || { label: "Não informada", bg: "color-mix(in srgb, var(--color-status-draft) 12%, var(--surface-panel))", fg: "var(--color-status-draft)" };
   return <StatusPill label={tone.label} bg={tone.bg} fg={tone.fg} sm />;
 }
 
 const DESTINATION_TONE: Readonly<Record<string, { readonly bg: string; readonly fg: string }>> = {
-  awaiting_invitation: { bg: "#EFF6FF", fg: "#1D4ED8" },
-  identity_pending: { bg: "#FFFBEB", fg: "#B45309" },
-  permission_pending: { bg: "#FFFBEB", fg: "#B45309" },
-  scope_pending: { bg: "#FFFBEB", fg: "#B45309" },
-  authority_review: { bg: "#F5F3FF", fg: "#6D28D9" },
-  blocked_historical: { bg: "#F1F5F9", fg: "#475569" },
+  awaiting_invitation: { bg: "color-mix(in srgb, var(--color-status-info) 12%, var(--surface-panel))", fg: "var(--color-status-info)" },
+  identity_pending: { bg: "color-mix(in srgb, var(--color-status-warning) 12%, var(--surface-panel))", fg: "var(--color-status-warning)" },
+  permission_pending: { bg: "color-mix(in srgb, var(--color-status-warning) 12%, var(--surface-panel))", fg: "var(--color-status-warning)" },
+  scope_pending: { bg: "color-mix(in srgb, var(--color-status-warning) 12%, var(--surface-panel))", fg: "var(--color-status-warning)" },
+  authority_review: { bg: "color-mix(in srgb, var(--color-status-pending) 12%, var(--surface-panel))", fg: "var(--color-status-pending)" },
+  blocked_historical: { bg: "color-mix(in srgb, var(--color-status-audit) 12%, var(--surface-panel))", fg: "var(--color-status-audit)" },
 };
 
 /** Destino do usuário antigo no ERP (Q-08B-1 = A), no mesmo selo da situação. */
 export function DestinationPill({ status }: { readonly status: string | null | undefined }) {
-  const tone = (status && DESTINATION_TONE[status]) || { bg: "#F1F5F9", fg: "#64748B" };
+  const tone = (status && DESTINATION_TONE[status]) || { bg: "color-mix(in srgb, var(--color-status-draft) 12%, var(--surface-panel))", fg: "var(--color-status-draft)" };
   return <StatusPill label={legacyDestinationLabel(status ?? null)} bg={tone.bg} fg={tone.fg} sm />;
 }
 

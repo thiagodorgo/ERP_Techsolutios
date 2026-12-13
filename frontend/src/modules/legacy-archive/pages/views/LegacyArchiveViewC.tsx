@@ -20,10 +20,10 @@ import { profileDisplayName, profileKey, type DestinationGroupKey, type LegacyAr
 // "Perfis antigos" (contagens do resumo, clique filtra). VIEW PURA.
 
 const BLOCK_LOOK: Readonly<Record<DestinationGroupKey, { readonly icon: LucideIcon; readonly color: string; readonly bg: string }>> = {
-  convite: { icon: Send, color: "#2563EB", bg: "#EFF6FF" },
-  revisao: { icon: AlertTriangle, color: "#D97706", bg: "#FFFBEB" },
-  autoridade: { icon: Scale, color: "#7C3AED", bg: "#F5F3FF" },
-  acervo: { icon: Archive, color: "#64748B", bg: "#F1F5F9" },
+  convite: { icon: Send, color: "var(--color-status-info)", bg: "color-mix(in srgb, var(--color-status-info) 12%, var(--surface-panel))" },
+  revisao: { icon: AlertTriangle, color: "var(--color-status-warning)", bg: "color-mix(in srgb, var(--color-status-warning) 12%, var(--surface-panel))" },
+  autoridade: { icon: Scale, color: "var(--color-status-pending)", bg: "color-mix(in srgb, var(--color-status-pending) 12%, var(--surface-panel))" },
+  acervo: { icon: Archive, color: "var(--color-status-draft)", bg: "color-mix(in srgb, var(--color-status-draft) 12%, var(--surface-panel))" },
 };
 
 function DestinationBlocks({ model }: { readonly model: LegacyArchiveViewModel }) {

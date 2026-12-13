@@ -14,8 +14,13 @@ import type { LegacyArchiveViewModel } from "./legacy-archive.view-model";
 // número vem do resumo do servidor (D-007). VIEW PURA.
 
 const SITUATIONS: readonly LegacyUserSituation[] = ["ativo", "inativo", "apagado", "oculto"];
-const SITUATION_COLOR: Readonly<Record<LegacyUserSituation, string>> = { ativo: "#059669", inativo: "#94A3B8", apagado: "#DC2626", oculto: "#D97706" };
-const PROFILE_COLOR = "#7C3AED";
+const SITUATION_COLOR: Readonly<Record<LegacyUserSituation, string>> = {
+  ativo: "var(--color-status-success)",
+  inativo: "var(--color-chart-neutral)",
+  apagado: "var(--color-status-danger)",
+  oculto: "var(--color-status-warning)",
+};
+const PROFILE_COLOR = "var(--color-status-pending)";
 
 function AnalyticStrip({ model }: { readonly model: LegacyArchiveViewModel }) {
   const { people, filter } = model;
@@ -56,11 +61,11 @@ function AnalyticStrip({ model }: { readonly model: LegacyArchiveViewModel }) {
         {people.otherProfiles ? (
           <div className="aparos-barra acervo-barra-fixa">
             <span className="aparos-barra__rot">
-              <i style={{ background: "#CBD5E1" }} aria-hidden="true" />
+              <i style={{ background: "var(--color-chart-neutral)" }} aria-hidden="true" />
               {`Outros ${people.otherProfiles.profiles} perfis`}
             </span>
             <span className="aparos-barra__trilho" aria-hidden="true">
-              <b style={{ width: width(people.otherProfiles.users), background: "#CBD5E1" }} />
+              <b style={{ width: width(people.otherProfiles.users), background: "var(--color-chart-neutral)" }} />
             </span>
             <span className="aparos-barra__n">{people.otherProfiles.users}</span>
           </div>
