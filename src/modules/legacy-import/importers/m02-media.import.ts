@@ -474,8 +474,11 @@ async function readMediaParity(
     const manifest = await tx.historicalAttachment.findFirst({ where: {
       tenant_id: tenantId, manifest_ref: piece.sourceRef, source_column: piece.sourceColumn,
     } });
-    const attachment = target?.processId ? await tx.attachment.findFirst({ where: {
-      tenant_id: tenantId, entity_type: "impound_process", entity_id: target.processId, deleted_at: null,
+    const incomingPlacement = legacyM02MediaPlacement(piece, target?.processId ?? null);
+    const placementDiverges = manifest !== null && legacyM02PlacementDiverges(manifest, incomingPlacement);
+    const attachmentProcessId = placementDiverges ? manifest.process_id : target?.processId;
+    const attachment = attachmentProcessId ? await tx.attachment.findFirst({ where: {
+      tenant_id: tenantId, entity_type: "impound_process", entity_id: attachmentProcessId, deleted_at: null,
       metadata: { path: ["sourceRef"], equals: piece.sourceRef },
     } }) : null;
     const prior = existingByRef.get(piece.sourceRef);
@@ -493,7 +496,7 @@ async function readMediaParity(
       : undefined;
     const keepsPriorKind = target === null || conflict || (prior?.status === "stored") || piece.status !== "stored";
     const expectedKind = expectedStatus === null ? null : keepsPriorKind ? prior?.kind ?? initialHistoricalKind ?? piece.kind : piece.kind;
-    const shouldHaveOpenAttachment = target?.processId !== null && target?.processId !== undefined && expectedStatus === "stored";
+    const shouldHaveOpenAttachment = attachmentProcessId !== null && attachmentProcessId !== undefined && expectedStatus === "stored";
     const expectedFields: Record<string, unknown> = {
       "manifest.status": expectedStatus,
       "manifest.checksum_sha256": expectedChecksum,
@@ -518,8 +521,8 @@ async function readMediaParity(
     };
     if (shouldHaveOpenAttachment) {
       expectedFields["attachment.checksum_sha256"] = expectedChecksum;
-      expectedFields["attachment.stage"] = piece.stage;
-      expectedFields["attachment.position"] = piece.position;
+      expectedFields["attachment.stage"] = placementDiverges ? manifest?.stage ?? null : piece.stage;
+      expectedFields["attachment.position"] = placementDiverges ? manifest?.position ?? null : piece.position;
       actualFields["attachment.checksum_sha256"] = attachment?.checksum_sha256 ?? null;
       actualFields["attachment.stage"] = (attachment?.metadata as Record<string, unknown> | null)?.stage ?? null;
       actualFields["attachment.position"] = (attachment?.metadata as Record<string, unknown> | null)?.position ?? null;

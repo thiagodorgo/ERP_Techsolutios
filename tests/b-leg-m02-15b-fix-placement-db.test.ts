@@ -294,10 +294,10 @@ if (!connectionString) {
     files.set("s3:1:ve_doctoPDF1", PDF);
     const sigBytes = Buffer.concat([JPEG, Buffer.from("synthetic-signature")]);
     files.set("sig:7:ve_assinatura", sigBytes);
-    pieces.push({ sourceRef: "sig:7:ve_assinatura", sourceTable: "veiculos_assinatura", sourceKey: "7", sourceColumn: "ve_assinatura", kind: "signature", stage: "DOCUMENTS", position: "SIGNATURE", custody: { kind: "closed", historicalRecordId: recordId } });
+    pieces.push({ sourceRef: "sig:7:ve_assinatura", sourceTable: "veiculos_assinatura", sourceKey: "7", sourceColumn: "ve_assinatura", kind: "signature", stage: "DOCUMENTS", position: "PHOTO_03", custody: { kind: "closed", historicalRecordId: recordId } });
     pieces.push({ sourceRef: "folder:1:ENGINE", sourceTable: "veiculos_fotos", sourceKey: "1", sourceColumn: "vef_nome_foto_adicional7", kind: "photo", stage: "ENTRY", position: "ENGINE", custody: { kind: "open", processId } });
-    pieces.push({ sourceRef: "folder:1:HIDDEN_SCAN", sourceTable: "veiculos_fotos", sourceKey: "1", sourceColumn: "vef_nome_foto_adicional8", kind: "photo", stage: "ENTRY", position: "HIDDEN", custody: { kind: "open", processId }, legacyStatus: "scan_failed" });
-    pieces.push({ sourceRef: "folder:1:HIDDEN_REVIEW", sourceTable: "veiculos_fotos", sourceKey: "1", sourceColumn: "vef_nome_foto_adicional9", kind: "photo", stage: "ENTRY", position: "HIDDEN_REVIEW", custody: { kind: "open", processId }, legacyStatus: "pending_review" });
+    pieces.push({ sourceRef: "folder:1:ADDITIONAL_01", sourceTable: "veiculos_fotos", sourceKey: "1", sourceColumn: "vef_nome_foto_adicional8", kind: "photo", stage: "ENTRY", position: "ADDITIONAL_01", custody: { kind: "open", processId }, legacyStatus: "scan_failed" });
+    pieces.push({ sourceRef: "folder:1:ADDITIONAL_02", sourceTable: "veiculos_fotos", sourceKey: "1", sourceColumn: "vef_nome_foto_adicional9", kind: "photo", stage: "ENTRY", position: "ADDITIONAL_02", custody: { kind: "open", processId }, legacyStatus: "pending_review" });
 
     const input = { sourceSystem: SOURCE_SYSTEM, importBatchId: ctx.batchId, actorUserId: ctx.userId, pieces, copy: syntheticCopy(files), objects };
     assert.equal(LEGACY_M02_SLICE_SIZE, 50, "15a usa fatia de 50");
@@ -322,10 +322,10 @@ if (!connectionString) {
       assert.notEqual(row.position, null);
     }
     assert.equal(byRef.get("folder:1:ENGINE")!.process_id, processId);
-    assert.equal(byRef.get("folder:1:HIDDEN_SCAN")!.process_id, processId);
-    assert.equal(byRef.get("folder:1:HIDDEN_REVIEW")!.status, "quarantine");
-    assert.equal(byRef.get("folder:1:HIDDEN_REVIEW")!.process_id, processId);
-    assert.equal(byRef.get("folder:1:HIDDEN_REVIEW")!.historical_record_id, null);
+    assert.equal(byRef.get("folder:1:ADDITIONAL_01")!.process_id, processId);
+    assert.equal(byRef.get("folder:1:ADDITIONAL_02")!.status, "quarantine");
+    assert.equal(byRef.get("folder:1:ADDITIONAL_02")!.process_id, processId);
+    assert.equal(byRef.get("folder:1:ADDITIONAL_02")!.historical_record_id, null);
   });
 
   test("B-LEG-M02-15b-fix T-FIX-D2: replay keeps one row per origin with the same placement", async () => {
@@ -370,6 +370,23 @@ if (!connectionString) {
           content_check_approved_at: new Date("2026-12-01T12:00:00.000Z"),
           created_by: ctx.userId,
           updated_by: ctx.userId,
+        },
+      });
+      await tx.attachment.create({
+        data: {
+          tenant_id: ctx.tenantId,
+          entity_type: "impound_process",
+          entity_id: processId,
+          content_type: "image/jpeg",
+          size_bytes: bytes.length,
+          checksum_sha256: checksum,
+          storage_provider: "local",
+          storage_key: `${ctx.tenantId}/synthetic-d3`,
+          file_url: `legacy-media:${sourceRef}`,
+          status: "stored",
+          metadata: { stage: "ENTRY", position: "FRONT", sourceRef, sourceTable: "veiculos_fotos", sourceKey: "1", sourceColumn: "vef_nome_foto_adicional1" },
+          uploaded_by: ctx.userId,
+          created_by: ctx.userId,
         },
       });
       return created.id;
@@ -420,6 +437,23 @@ if (!connectionString) {
           content_check_approved_at: new Date("2026-12-01T12:00:00.000Z"),
           created_by: ctx.userId,
           updated_by: ctx.userId,
+        },
+      });
+      await tx.attachment.create({
+        data: {
+          tenant_id: ctx.tenantId,
+          entity_type: "impound_process",
+          entity_id: processId,
+          content_type: "image/jpeg",
+          size_bytes: bytes.length,
+          checksum_sha256: sha(bytes),
+          storage_provider: "local",
+          storage_key: `${ctx.tenantId}/synthetic-d4`,
+          file_url: `legacy-media:${sourceRef}`,
+          status: "stored",
+          metadata: { stage: "EXIT", position: "REAR", sourceRef, sourceTable: "veiculos_fotos", sourceKey: "1", sourceColumn: "vef_nome_foto_adicional1" },
+          uploaded_by: ctx.userId,
+          created_by: ctx.userId,
         },
       });
       return created.id;
@@ -547,28 +581,36 @@ if (!connectionString) {
   test("B-LEG-M02-15b-fix T-FIX-D8: migration guard rejects inconsistent placement", async () => {
     const rig = await harness();
     const ctx = await rig.prepare("d8");
-    await withTenantRls(ctx.admin, ctx.tenantId, async (tx) => {
-      let stageWithoutPosition: unknown;
+    const sqlState = (error: unknown): string | undefined => {
+      const shape = error as {
+        code?: string;
+        meta?: { code?: string; driverAdapterError?: { code?: string; cause?: { code?: string; originalCode?: string } } };
+        cause?: { code?: string; originalCode?: string };
+      };
+      const nested = shape.meta?.driverAdapterError?.cause?.originalCode
+        ?? shape.meta?.driverAdapterError?.cause?.code
+        ?? shape.meta?.driverAdapterError?.code
+        ?? shape.meta?.code
+        ?? shape.cause?.originalCode
+        ?? shape.cause?.code;
+      return nested ?? (shape.code !== "P2010" ? shape.code : undefined);
+    };
+    const assertCheckViolation = async (sourceColumn: string, stage: string, position: string | null): Promise<void> => {
+      let caught: unknown;
       try {
-        await tx.$executeRawUnsafe(
+        await withTenantRls(ctx.admin, ctx.tenantId, (tx) => tx.$executeRawUnsafe(
           `INSERT INTO historical_attachments (tenant_id, source_table, source_column, kind, status, stage, position)
-           VALUES ($1::uuid, 'veiculos_fotos', 'vef_x', 'photo', 'missing', 'ENTRY', NULL)`,
+           VALUES ($1::uuid, 'veiculos_fotos', $2, 'photo', 'missing', $3, $4)`,
           ctx.tenantId,
-        );
-      } catch (error) { stageWithoutPosition = error; }
-      assert.ok(stageWithoutPosition, "stage sem position devia violar o CHECK");
-      assert.match(String((stageWithoutPosition as { code?: string }).code ?? ""), /23514/);
-
-      let invalidStage: unknown;
-      try {
-        await tx.$executeRawUnsafe(
-          `INSERT INTO historical_attachments (tenant_id, source_table, source_column, kind, status, stage, position)
-           VALUES ($1::uuid, 'veiculos_fotos', 'vef_y', 'photo', 'missing', 'GARAGE', 'FRONT')`,
-          ctx.tenantId,
-        );
-      } catch (error) { invalidStage = error; }
-      assert.ok(invalidStage, "stage fora do vocabulário devia violar o CHECK");
-      assert.match(String((invalidStage as { code?: string }).code ?? ""), /23514/);
-    });
+          sourceColumn,
+          stage,
+          position,
+        ));
+      } catch (error) { caught = error; }
+      assert.ok(caught, `${sourceColumn}: o CHECK devia recusar a linha`);
+      assert.equal(sqlState(caught), "23514", `${sourceColumn}: SQLSTATE do CHECK`);
+    };
+    await assertCheckViolation("vef_x", "ENTRY", null);
+    await assertCheckViolation("vef_y", "GARAGE", "FRONT");
   });
 }
