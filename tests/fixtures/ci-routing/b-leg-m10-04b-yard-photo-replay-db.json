@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-leg-m10-04b-yard-photo-replay-db.test.ts",
+  "destination": "postgres",
+  "reason": "Replay-safe da foto de entrada e migração de permissão bloqueada por padrão sob PostgreSQL e RLS reais."
+}
