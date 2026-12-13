@@ -61,13 +61,32 @@ test("T-09 ações fiscais públicas permanecem fechadas para papéis e compleme
     import("../src/modules/core-saas/store/core-saas.store.js"),
     import("../src/modules/core-saas/services/memory-core-saas.adapter.js"),
   ]);
-  const core = new CoreSaasRegistry(new InMemoryCoreSaasStore());
+  const store = new InMemoryCoreSaasStore();
+  const core = new CoreSaasRegistry(store);
   const tenant = core.createTenant({ name: "Organização fiscal de teste", modules: ["patios"] });
-  const roles = ["tenant_admin", "manager", "finance", "auditor", "legacy_complement_manage_fiscal_documents"];
-  const actors = roles.map((role) => ({
-    role,
-    user: core.createUser({ tenantId: tenant.id, name: `Ator ${role}`, email: `${randomUUID()}@example.invalid`, roles: [role] }),
-  }));
+  const roleSets = [
+    ...Object.keys(ROLE_PERMISSIONS).map((role) => [role]),
+    ["manager", "legacy_complement_manage_fiscal_documents"],
+  ];
+  const actors = roleSets.map((roles) => {
+    const platformRole = roles.some((role) => role === "super_admin" || role === "platform_admin");
+    const created = core.createUser({
+      tenantId: tenant.id, name: `Ator ${roles.join("+")}`, email: `${randomUUID()}@example.invalid`,
+      roles: platformRole ? ["tenant_admin"] : roles,
+    });
+    // A API de cadastro impede atribuir perfil de plataforma; a fixture representa a sessão de organização já existente.
+    const user = platformRole ? store.saveUser({ ...created, roles }) : created;
+    return { role: roles.join("+"), user };
+  });
+  const administrator = actors.find(({ role }) => role === "tenant_admin")!.user;
+  const grantee = actors.find(({ role }) => role === "manager")!.user;
+  const grant = core.upsertUserPermissionGrant({
+    tenantId: tenant.id, userId: grantee.id, permission: "fiscal_documents:cancel",
+    effect: "allow", startsAt: new Date(Date.now() - 60_000), expiresAt: new Date(Date.now() + 3_600_000),
+    reason: "Controle de rota fiscal fechada",
+  }, { tenantId: tenant.id, userId: administrator.id, roles: ["tenant_admin"],
+    permissions: ROLE_PERMISSIONS.tenant_admin, explicitPermissions: false });
+  assert.equal(core.listUserPermissionGrants(grantee.id, tenant.id)[0]?.id, grant.id);
   const server: Server = createApp(new MemoryCoreSaasAdapter(core)).listen(0, "127.0.0.1");
   await new Promise<void>((resolve) => server.once("listening", resolve));
   const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -80,7 +99,7 @@ test("T-09 ações fiscais públicas permanecem fechadas para papéis e compleme
             "content-type": "application/json",
             "x-tenant-id": tenant.id,
             "x-user-id": user.id,
-            "x-role": role,
+            "x-role": user.roles[0]!,
           },
           body: JSON.stringify({ client_action_id: randomUUID(), reason: "Motivo de teste" }),
           signal: AbortSignal.timeout(15_000),
