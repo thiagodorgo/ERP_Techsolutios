@@ -195,6 +195,7 @@ test("T-F1b-08 — order fechado: ordena antes de paginar, desempata por process
   const ids = async (order: string, offset = 0, limit = 50) => (await service().listStock(actorA, { recorte: "estoque", order: order as never }, { limit, offset }, NOW)).items.map((item) => item.processId);
   assert.deepEqual(await ids("days_desc"), [velho, igualB, igualA, novo].map((p) => p.processId), "desempate por processId ASC");
   assert.deepEqual(await ids("days_desc", 1, 2), [igualB, igualA].map((p) => p.processId), "ordena ANTES de fatiar a página");
+  assert.deepEqual(await ids("days_asc", 0, 2), [novo, igualB].map((p) => p.processId), "primeira página da ordem days_asc (não da ordem de entrada)");
   assert.deepEqual(await ids("days_asc"), [novo, igualB, igualA, velho].map((p) => p.processId));
   assert.deepEqual(await ids("integral_due_desc"), [novo, velho, igualB, igualA].map((p) => p.processId));
   assert.deepEqual(await ids("plate_asc"), [...[igualA, igualB, velho, novo]].sort((a, b) => (a.plate! < b.plate! ? -1 : 1)).map((p) => p.processId));
