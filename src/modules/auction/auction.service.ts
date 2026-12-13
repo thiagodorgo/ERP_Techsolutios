@@ -16,11 +16,12 @@ import { resolveTransition } from "../impound/impound.transitions.js";
 import { AUCTION_MAX_ATTEMPTS } from "../jurisdiction/jurisdiction.defaults.js";
 import { getMemoryReleaseRepositoryForTests } from "../release/release.service.js";
 import { getMemoryBranchRepositoryForTests } from "../branches/branch.service.js";
+import { getMemoryYardRepositoryForTests } from "../yard/yard.service.js";
 import type { ReleaseChargeBasis } from "../release/release.types.js";
-import { isAuctionDeadlineReached, isOwnerInitialSatisfied } from "./auction.eligibility.js";
+import { auctionReferenceInstant, isAuctionDeadlineReached, isOwnerInitialSatisfied, matchesEventBranch } from "./auction.eligibility.js";
 import { auctionLotVehicleLabel, evaluateScrapEdictGate, findActiveSoldRound, isEdictComplete, isResalePending, isRoundNotNew, InMemoryAuctionRepository, type AuctionRepository } from "./auction.repository.js";
 import { InMemoryAuctionEventRepository, type AuctionEventRepository } from "./auction.repository.js";
-import { AUCTION_EVENT_SITUATIONS, AUCTION_EVENT_SORT_FIELDS, AUCTION_EVENT_WINDOWS, type AuctionActorContext, type AuctionEventFields, type AuctionEventListQuery, type AuctionEventRecord, type AuctionEventSituation, type AuctionEventSummary, type AuctionEventWindow, type AuctionLotProcessSnapshot } from "./auction.types.js";
+import { AUCTION_EVENT_SITUATIONS, AUCTION_EVENT_SORT_FIELDS, AUCTION_EVENT_WINDOWS, type AddLotsBody, type AddLotsResult, type AuctionActorContext, type AuctionEventFields, type AuctionEventListQuery, type AuctionEventRecord, type AuctionEventSituation, type AuctionEventSummary, type AuctionEventWindow, type AuctionLotProcessSnapshot, type EligibleListQuery, type EligibleProcessItem } from "./auction.types.js";
 import { custodyDocumentationGap as resolveCustodyDocumentationGap } from "./auction.custody-documentation.js";
 import {
   AuctionError,
@@ -897,8 +898,36 @@ function listQuery(query: RawRecord): AuctionEventListQuery {
   };
 }
 
+// B-LEG-M06-02 — Dados de um processo candidato à elegibilidade (pré-computados pelo port para evitar N+1 no service).
+export type AuctionEligibilityCandidateData = {
+  readonly processId: string;
+  readonly enteredAt: Date | null;
+  readonly branchId: string | null;
+  readonly auctionEligibleDay: number;      // do perfil (JurisdictionProfile)
+  readonly plate: string | null;
+  readonly vehicleLabel: string | null;
+  readonly timezone: string;                // do pátio (yard.timezone); default "America/Sao_Paulo"
+  readonly restrictionAlerts: readonly { type: string; label: string }[];
+  readonly notificationTrailComplete: boolean;
+  readonly chainOk: boolean;
+  readonly hasActiveRelease: boolean;
+};
+// Port que retorna TODOS os ACTIVE_CUSTODY do tenant com todos os dados de elegibilidade já resolvidos.
+export type AuctionEligibilityCandidatesPort = (tenantId: string) => Promise<readonly AuctionEligibilityCandidateData[]>;
+// Port de fotografia do saldo na data do leilão (projection.balance do M03 getStatement com asOfDate=auctionOn).
+export type AuctionEventBalanceSnapshotPort = (
+  tenantId: string,
+  processId: string,
+  asOfDate: string, // YYYY-MM-DD
+) => Promise<{ projectionBalance: string; asOf: string; asOfSource: string; blocked?: "no_current_tariff" } | null>;
+
 export class AuctionEventService {
-  constructor(private readonly repository: AuctionEventRepository, private readonly accessScopes?: UserAccessScopeReader) {}
+  constructor(
+    private readonly repository: AuctionEventRepository,
+    private readonly accessScopes?: UserAccessScopeReader,
+    private readonly eligibilityCandidates?: AuctionEligibilityCandidatesPort,
+    private readonly balanceSnapshot?: AuctionEventBalanceSnapshotPort,
+  ) {}
 
   private async resolveScope(actor: AuctionActorContext): Promise<EffectiveUserAccessScope> {
     if (!this.accessScopes) {
@@ -963,6 +992,116 @@ export class AuctionEventService {
       return visible ? item : { ...item, process: null, process_restricted: true };
     }) };
   }
+  // B-LEG-M06-02 — GET /auction-events/:eventId/eligible
+  // Lista processos ACTIVE_CUSTODY com cálculo de elegibilidade em relação ao evento.
+  // P-EM749 = A: balance fields só para quem tem permissão "charging:project".
+  async listEligible(
+    actor: AuctionActorContext & { permissions: readonly string[] },
+    eventId: string,
+    query: EligibleListQuery,
+  ): Promise<{ items: readonly EligibleProcessItem[]; total: number; offset: number; limit: number }> {
+    if (!this.eligibilityCandidates || !this.balanceSnapshot) {
+      throw new AuctionError(500, "PORT_NOT_CONFIGURED", "port_not_configured", "Eligibility ports not configured.");
+    }
+    const id = parseRequiredUuid(eventId, "eventId");
+    const event = await this.repository.getEventForEligible(actor.tenantId, id);
+    if (!event) throw new AuctionError(404, "AUCTION_EVENT_NOT_FOUND", "event_not_found", "Auction event was not found.");
+    if (event.status === "CANCELLED") {
+      throw new AuctionError(422, "AUCTION_EVENT_CANCELLED", "event_cancelled", "Cannot list eligible processes for a cancelled event.");
+    }
+
+    const now = new Date();
+    const auctionOnStr = event.auctionOn.toISOString().slice(0, 10);
+    const hasCharging = actor.permissions.includes("charging:project");
+    const candidates = await this.eligibilityCandidates(actor.tenantId);
+    const allItems: EligibleProcessItem[] = [];
+
+    for (const c of candidates) {
+      // filtros opcionais (plate / process_id single-mode)
+      if (query.plate !== undefined && c.plate?.toUpperCase() !== query.plate.toUpperCase()) continue;
+      if (query.process_id !== undefined && c.processId !== query.process_id) continue;
+
+      const referenceInstant = auctionReferenceInstant(auctionOnStr, now, c.timezone);
+      const reasons: string[] = [];
+      if (!matchesEventBranch(event.branchId, c.branchId)) reasons.push("branch_mismatch");
+      if (!isAuctionDeadlineReached(c.enteredAt ?? undefined, c.auctionEligibleDay, referenceInstant)) reasons.push("deadline_not_reached");
+      // FINANCING não bloqueia (T-03); RENAJUD, THEFT, BLOCK, JUDICIAL_CASE bloqueiam
+      if (c.restrictionAlerts.some((r) => r.type !== "FINANCING")) reasons.push("legal_restriction");
+      if (!c.notificationTrailComplete) reasons.push("notification_incomplete");
+      if (!c.chainOk) reasons.push("chain_broken");
+      if (c.hasActiveRelease) reasons.push("release_in_progress");
+
+      // single-process mode: inclui mesmo se inelegível
+      if (reasons.length > 0 && query.process_id === undefined) continue;
+
+      const daysInYard = c.enteredAt != null
+        ? Math.floor((now.getTime() - c.enteredAt.getTime()) / 86_400_000)
+        : 0;
+
+      let balanceFields: { balance?: string; balance_as_of?: string; balance_restricted?: true } = {};
+      if (hasCharging) {
+        const snap = await this.balanceSnapshot!(actor.tenantId, c.processId, auctionOnStr);
+        if (snap && !snap.blocked) {
+          balanceFields = { balance: snap.projectionBalance, balance_as_of: snap.asOf };
+        }
+      } else {
+        balanceFields = { balance_restricted: true };
+      }
+
+      allItems.push({
+        process_id: c.processId,
+        vehicle_label: c.vehicleLabel,
+        plate: c.plate,
+        brand_model: c.vehicleLabel, // reutiliza o label como brand_model
+        entered_at: c.enteredAt?.toISOString() ?? null,
+        days_in_yard: daysInYard,
+        restriction_alerts: c.restrictionAlerts,
+        eligible: reasons.length === 0,
+        reasons,
+        ...balanceFields,
+      });
+    }
+
+    const total = allItems.length;
+    const { offset, limit } = query;
+    return { items: allItems.slice(offset, offset + limit), total, offset, limit };
+  }
+
+  // B-LEG-M06-02 — POST /auction-events/:eventId/lots (batch)
+  // Inclui múltiplos processos em um único evento, com snapshot de saldo, tudo-ou-nada (addLots no repo).
+  async addLots(actor: AuctionActorContext, eventId: string, body: AddLotsBody): Promise<AddLotsResult> {
+    if (!this.balanceSnapshot) {
+      throw new AuctionError(500, "PORT_NOT_CONFIGURED", "port_not_configured", "Balance snapshot port not configured.");
+    }
+    const id = parseRequiredUuid(eventId, "eventId");
+    const event = await this.repository.getEventForEligible(actor.tenantId, id);
+    if (!event) throw new AuctionError(404, "AUCTION_EVENT_NOT_FOUND", "event_not_found", "Auction event was not found.");
+    if (event.status !== "DRAFT") {
+      throw new AuctionError(422, "AUCTION_EVENT_NOT_DRAFT", "event_not_draft", "Lots can only be added to a draft event.");
+    }
+    const auctionOnStr = event.auctionOn.toISOString().slice(0, 10);
+    if (!Array.isArray(body.process_ids) || body.process_ids.length === 0) {
+      throw new AuctionError(422, "PROCESS_IDS_REQUIRED", "process_ids_required", "process_ids must be a non-empty array.");
+    }
+    const processIds = body.process_ids.map((pid: unknown, i: number) =>
+      parseRequiredUuid(pid as string, `process_ids[${i}]`));
+
+    // Coleta snapshots de saldo para todos os processos (paralelo limitado ao batch)
+    const snapMap = new Map<string, { balanceSnapshot: string; balanceAsOf: string; balanceAsOfSource: string }>();
+    for (const pid of processIds) {
+      const snap = await this.balanceSnapshot!(actor.tenantId, pid, auctionOnStr);
+      if (snap && !snap.blocked) {
+        snapMap.set(pid, {
+          balanceSnapshot: snap.projectionBalance,
+          balanceAsOf: snap.asOf,
+          balanceAsOfSource: snap.asOfSource,
+        });
+      }
+    }
+
+    return this.repository.addLots(actor.tenantId, id, processIds, actor.userId, snapMap);
+  }
+
   async publish(actor: AuctionActorContext, eventId: string, body: RawRecord): Promise<AuctionEventRecord> {
     const id = parseRequiredUuid(eventId, "eventId");
     const event = await this.repository.get(actor.tenantId, id);
@@ -1016,9 +1155,67 @@ getMemoryImpoundRepositoryForTests().setVehicleTypeNameLookup(async (tenantId, v
 let prismaEventService: Promise<AuctionEventService> | undefined;
 
 export function getMemoryAuctionEventRepositoryForTests(): InMemoryAuctionEventRepository { return memoryEventRepository; }
+export function resetAuctionEventRuntimeForTests(): void { memoryEventRepository.reset(); prismaEventService = undefined; }
+
+// B-LEG-M06-02 — Memory ports para elegibilidade e snapshot de saldo (usados no service de testes)
+const memoryEligibilityCandidatesPort: AuctionEligibilityCandidatesPort = async (tenantId) => {
+  const impound = getMemoryImpoundRepositoryForTests();
+  const result = await impound.listProcesses({ tenantId, statuses: ["ACTIVE_CUSTODY"], limit: 10000, offset: 0 });
+  const processIds = result.items.map((item) => item.id);
+  const restrictions = await impound.listActiveLegalRestrictions(tenantId, processIds);
+  const restrictionMap = new Map<string, Array<{ type: string; label: string }>>();
+  for (const r of restrictions) {
+    const arr = restrictionMap.get(r.processId) ?? [];
+    arr.push({ type: r.type, label: LEGAL_RESTRICTION_TYPE_LABELS[r.type] });
+    restrictionMap.set(r.processId, arr);
+  }
+  const notifs = getMemoryNotificationRepositoryForTests();
+  const releases = getMemoryReleaseRepositoryForTests();
+  const yards = getMemoryYardRepositoryForTests();
+  const candidates: AuctionEligibilityCandidateData[] = [];
+  for (const item of result.items) {
+    const profile = await memoryAuctionRepository.getAuctionProfile(tenantId, item.id);
+    const notifications = await notifs.listNotifications({ tenantId, processId: item.id });
+    const chain = await memoryVerifyChain(tenantId, item.id);
+    const hasActiveRelease = await releases.hasActiveRelease(tenantId, item.id);
+    const yard = item.yardId ? await yards.findYardById(tenantId, item.yardId) : undefined;
+    const notificationTrailComplete = profile !== undefined && isNotificationTrailComplete(
+      { ownerNotifDays: profile.ownerNotifDays, noticeEdictDay: profile.noticeEdictDay },
+      notifications,
+    );
+    candidates.push({
+      processId: item.id,
+      enteredAt: item.enteredAt ?? null,
+      branchId: item.branchId ?? null,
+      auctionEligibleDay: profile?.auctionEligibleDay ?? 0,
+      plate: item.vehiclePlate ?? null,
+      vehicleLabel: auctionLotVehicleLabel(item.vehicleBrand, item.vehicleModel),
+      timezone: yard?.timezone ?? "America/Sao_Paulo",
+      restrictionAlerts: restrictionMap.get(item.id) ?? [],
+      notificationTrailComplete,
+      chainOk: chain?.valid === true,
+      hasActiveRelease,
+    });
+  }
+  return candidates;
+};
+
+const memoryBalanceSnapshotPort: AuctionEventBalanceSnapshotPort = async (tenantId, processId, asOfDate) => {
+  const actor = { tenantId, userId: "system", roles: [] as never[], permissions: [] as never[] };
+  try {
+    const stmt = await memoryChargeService.getStatement(actor, processId, new Date(), asOfDate);
+    if (!stmt.projection) return null;
+    const { balance, blocked } = stmt.projection;
+    return { projectionBalance: balance, asOf: stmt.asOf, asOfSource: stmt.asOfSource, blocked };
+  } catch {
+    return null;
+  }
+};
 
 export async function createDefaultAuctionEventService(): Promise<AuctionEventService> {
-  if (env.CORE_SAAS_PERSISTENCE !== "prisma") return new AuctionEventService(memoryEventRepository);
+  if (env.CORE_SAAS_PERSISTENCE !== "prisma") {
+    return new AuctionEventService(memoryEventRepository, undefined, memoryEligibilityCandidatesPort, memoryBalanceSnapshotPort);
+  }
   prismaEventService ??= (async () => {
     const [{ createPrismaAuctionEventRepository }, { prisma }, { RlsUserAccessScopeRepository }] = await Promise.all([
       import("./auction-prisma.repository.js"),
