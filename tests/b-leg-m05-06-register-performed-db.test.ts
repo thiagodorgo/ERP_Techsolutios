@@ -236,8 +236,8 @@ if (!connectionString) {
     assert.equal(result.createdBy, userId, "created_by = ator autenticado");
 
     // Persistido no banco (oráculo pelo superusuário; o RLS forçado zera leituras cruas do papel sem GUC de tenant).
-    const rows = await seedDb.$queryRawUnsafe<Array<{ status: string; issued_at: Date; due_at: Date; created_by: string; channel: string }>>(
-      `SELECT status, issued_at, due_at, created_by, channel FROM process_notifications WHERE tenant_id=$1::uuid AND process_id=$2::uuid`,
+    const rows = await seedDb.$queryRawUnsafe<Array<{ id: string; status: string; issued_at: Date; due_at: Date; created_by: string; channel: string }>>(
+      `SELECT id, status, issued_at, due_at, created_by, channel FROM process_notifications WHERE tenant_id=$1::uuid AND process_id=$2::uuid`,
       tenantId,
       processId,
     );
@@ -258,6 +258,17 @@ if (!connectionString) {
     assert.equal(payloadText.includes("recipientRef"), false);
     // E o outbox NOTIFICATION_ISSUED nasceu na mesma transação.
     assert.equal(await countOutbox(tenantId, processId), 1, "1 outbox NOTIFICATION_ISSUED");
+
+    // M-16: coerência do notificationId do servidor — o comprovante (e, por extensão, os efeitos) referenciam
+    // EXATAMENTE o id da linha persistida. Se a projeção nascer com outro id, entity_id (= notificationId real)
+    // diverge do id da linha e esta asserção fica vermelha.
+    assert.equal(result.id, rows[0]!.id, "o id retornado == id persistido");
+    const atts = await seedDb.$queryRawUnsafe<Array<{ entity_id: string }>>(
+      `SELECT entity_id FROM attachments WHERE tenant_id=$1::uuid AND entity_type='process_notification' AND entity_id=$2::uuid`,
+      tenantId,
+      rows[0]!.id,
+    );
+    assert.equal(atts.length, 1, "o comprovante referencia o MESMO id da notificação persistida (M-16)");
   });
 
   // ── T-02-db ──────────────────────────────────────────────────────────────────────────────────────────────────
@@ -321,6 +332,13 @@ if (!connectionString) {
     const person = await orgWideProcess();
     assert.equal((await svc.registerPerformed(person.actor, person.processId, { channel: "IN_PERSON", issued_at: fact, ...doc("IN_PERSON") })).status, "ISSUED");
     assert.equal(await countDispatches(person.tenantId, person.processId), 0, "IN_PERSON não fabrica envio");
+    // M-17: o TIPO da prova é persistido no metadata do comprovante (não só validado). metadata:{} deixa isto vermelho.
+    const personAtt = await seedDb.$queryRawUnsafe<Array<{ metadata: Record<string, unknown> }>>(
+      `SELECT metadata FROM attachments WHERE tenant_id=$1::uuid AND entity_type='process_notification'`,
+      person.tenantId,
+    );
+    assert.equal(personAtt.length, 1, "IN_PERSON grava 1 comprovante");
+    assert.equal(personAtt[0]!.metadata.proofType, "IN_PERSON", "metadata.proofType persistido no comprovante (M-17)");
 
     const personAr = await orgWideProcess();
     await expectReason(() => svc.registerPerformed(personAr.actor, personAr.processId, { channel: "IN_PERSON", issued_at: fact, ar_number: "AR9" }), 422, "proof_required");
