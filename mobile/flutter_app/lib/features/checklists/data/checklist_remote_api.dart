@@ -4,6 +4,7 @@ import '../../../core/network/api_contracts.dart';
 import '../../../core/network/api_error.dart';
 import '../../../core/network/http_client.dart';
 import '../domain/checklist_models.dart';
+import '../domain/yard_process_models.dart';
 
 class YardChecklistAvailability {
   const YardChecklistAvailability({
@@ -52,6 +53,15 @@ abstract class YardChecklistRemoteApi {
   Future<String> createYardRun({
     required String processId,
     required String clientActionId,
+  }) => Future.error(const ApiNetworkError());
+
+  /// B-LEG-M02-03c — a lista estreita de custódias do pátio (03c-0).
+  Future<YardProcessPage> fetchYardProcesses({
+    String? status,
+    List<String>? entryInspectionStatuses,
+    String? search,
+    int limit = 20,
+    int offset = 0,
   }) => Future.error(const ApiNetworkError());
 }
 
@@ -176,6 +186,14 @@ class PendingBackendChecklistRemoteApi implements ChecklistRemoteApi {
     required int sizeBytes,
     String? checksum,
   }) => Future.error(const ApiNetworkError());
+
+  Future<YardProcessPage> fetchYardProcesses({
+    String? status,
+    List<String>? entryInspectionStatuses,
+    String? search,
+    int limit = 20,
+    int offset = 0,
+  }) => Future.error(const ApiNetworkError());
 }
 
 // Real Dio implementation — requires an authenticated Dio client.
@@ -256,6 +274,45 @@ class DioChecklistRemoteApi
       final conflicts = data['conflicts'] as List<dynamic>? ?? const [];
       if (conflicts.isNotEmpty) throw const ApiConflictError();
       throw const ApiServerError(statusCode: 502);
+    } on DioException catch (e) {
+      throw mapDioError(e);
+    }
+  }
+
+  @override
+  Future<YardProcessPage> fetchYardProcesses({
+    String? status,
+    List<String>? entryInspectionStatuses,
+    String? search,
+    int limit = 20,
+    int offset = 0,
+  }) async {
+    try {
+      final params = <String, dynamic>{'limit': limit, 'offset': offset};
+      if (status != null) params['status'] = status;
+      if (entryInspectionStatuses != null &&
+          entryInspectionStatuses.isNotEmpty) {
+        params['entry_inspection_status'] = entryInspectionStatuses.join(',');
+      }
+      if (search != null && search.trim().isNotEmpty) {
+        params['search'] = search.trim();
+      }
+      final response = await _client.get(
+        '/api/v1/mobile/yard-processes',
+        queryParameters: params,
+      );
+      final body = response.data as Map<String, dynamic>;
+      final data = (body['data'] as Map<String, dynamic>?) ?? body;
+      final rawItems = (data['items'] as List<dynamic>? ?? const [])
+          .cast<Map<String, dynamic>>();
+      final pagination =
+          (data['pagination'] as Map<String, dynamic>?) ?? const {};
+      return YardProcessPage(
+        items: rawItems.map(YardProcessItem.fromJson).toList(growable: false),
+        total: (pagination['total'] as num?)?.toInt() ?? rawItems.length,
+        limit: (pagination['limit'] as num?)?.toInt() ?? limit,
+        offset: (pagination['offset'] as num?)?.toInt() ?? offset,
+      );
     } on DioException catch (e) {
       throw mapDioError(e);
     }
