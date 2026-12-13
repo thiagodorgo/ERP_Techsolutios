@@ -153,6 +153,11 @@ final _kNavigationModules = <String, _ModuleDef>{
     route: '/notifications',
     perms: ['notifications:read'],
   ),
+  'patios': (
+    title: 'Pátios',
+    route: '/yard-processes',
+    perms: ['impound:read'],
+  ),
 };
 
 // ── Top-level parser — handles both B-098 (minimal) and B-098A (expanded) ─────

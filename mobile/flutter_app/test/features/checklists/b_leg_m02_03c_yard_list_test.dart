@@ -9,6 +9,7 @@
 // criação sem duplicar (M-31). T-22 (atalho G6) vive em bmobile_gate_chave_test.
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
@@ -17,6 +18,7 @@ import 'package:erp_techsolutions_mobile/core/appearance/app_appearance_provider
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_repository.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_session.dart';
 import 'package:erp_techsolutions_mobile/core/evidence/evidence_blob_store.dart';
+import 'package:erp_techsolutions_mobile/core/modules/module_resolver.dart';
 import 'package:erp_techsolutions_mobile/core/network/api_error.dart';
 import 'package:erp_techsolutions_mobile/core/network/connectivity_repository.dart';
 import 'package:erp_techsolutions_mobile/core/network/api_contracts.dart';
@@ -246,6 +248,76 @@ Future<GoRouter> _pumpList(
 }
 
 void main() {
+  // E-03c-NAV (M-32/M-33) — a entrada Pátios do menu usa o MESMO predicado da
+  // rota GET /api/v1/mobile/yard-processes (impound:read). Sem a chave, a
+  // entrada fica OCULTA (D-DONO-1312-SEM-PERMISSAO-NAO-APARECE); o atalho do
+  // Início para os 9 papéis vive no T1 do bmobile_gate_chave_test.
+  group('E-03c-NAV · o menu Pátios usa o predicado da rota (M-32/M-33)', () {
+    Map<String, dynamic> bootstrapComPatios(List<String> permissions) => {
+      'data': {
+        'tenant': {'id': 't-nav', 'name': 'Organização Teste'},
+        'user': {'id': 'u-nav', 'email': 'field_technician@exemplo.test'},
+        'roles': ['field_technician'],
+        'permissions': permissions,
+        'modules': [
+          {'key': 'patios', 'enabled': true},
+        ],
+        'feature_flags': <String, dynamic>{},
+      },
+    };
+
+    test('o parser entrega patios com título, rota e impound:read', () {
+      final sessao = bootstrapSessionFromJson(
+        bootstrapComPatios(['impound:read']),
+      );
+      expect(
+        sessao.enabledModules,
+        contains(
+          const EnabledModule(
+            id: 'patios',
+            title: 'Pátios',
+            route: '/yard-processes',
+            requiredPermissions: ['impound:read'],
+          ),
+        ),
+      );
+    });
+
+    test('sem impound:read a entrada Pátios fica OCULTA no menu', () {
+      final sessao = bootstrapSessionFromJson(
+        bootstrapComPatios(['checklist_runs:read']),
+      );
+      final visiveis = const ModuleResolver(
+        PermissionResolver(),
+      ).visibleModules(sessao);
+      expect(visiveis.map((m) => m.id), isNot(contains('patios')));
+    });
+
+    test('para os 9 papéis da fixture, menu Pátios == veredito G6 da rota', () {
+      final fixture =
+          jsonDecode(
+                File(
+                  'test/fixtures/mobile_gate_matrix.json',
+                ).readAsStringSync(),
+              )
+              as Map<String, dynamic>;
+      final papeis = fixture['papeis'] as Map<String, dynamic>;
+      for (final papel in papeis.keys) {
+        final celula = papeis[papel] as Map<String, dynamic>;
+        final sessao = bootstrapSessionFromJson({'data': celula['bootstrap']});
+        final visiveis = const ModuleResolver(
+          PermissionResolver(),
+        ).visibleModules(sessao);
+        final libera = (celula['libera'] as Map<String, dynamic>)['G6'] as bool;
+        expect(
+          visiveis.map((m) => m.id).contains('patios'),
+          libera,
+          reason: 'papel $papel',
+        );
+      }
+    });
+  });
+
   group('T-18 · a lista de pátio entrega as 3 aparências e os estados', () {
     List<YardProcessItem> processes() => [
       _item(
