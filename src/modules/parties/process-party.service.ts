@@ -88,10 +88,8 @@ export class ProcessPartyService {
   }
 
   private async resolveScope(actor: PartyActor): Promise<EffectiveUserAccessScope> {
-    if (!this.accessScopes) {
-      if (env.CORE_SAAS_PERSISTENCE === "prisma") throw scopeReaderUnavailable();
-      return { organizationWide: true, branchIds: new Set(), yardIds: new Set(), teamIds: new Set(), authorityIds: new Set() };
-    }
+    // EMENDA-READER: sem reader não há fallback ORGANIZATION, nem em memória.
+    if (!this.accessScopes) throw scopeReaderUnavailable();
     return resolveActorAccessScope(this.accessScopes, actor);
   }
 
@@ -182,22 +180,17 @@ export class ProcessPartyService {
   }
 
   private async assertProcessInScope(actor: PartyActor, processId: string): Promise<void> {
-    if (env.CORE_SAAS_PERSISTENCE === "prisma" && !this.accessScopes) throw scopeReaderUnavailable();
-    const gate = this.processGate ?? (this.accessScopes ? new ImpoundService(this.impound as ImpoundRepository, undefined, this.accessScopes) : undefined);
-    if (gate) {
-      try {
-        await gate.get(actor, processId);
-      } catch (error) {
-        if (typeof error === "object" && error !== null && "statusCode" in error && error.statusCode === 404) {
-          throw new PartyError(404, "PARTY_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
-        }
-        throw error;
+    // EMENDA-READER: sem reader, 503 antes de qualquer consulta delegada, em memória e em Prisma.
+    if (!this.accessScopes) throw scopeReaderUnavailable();
+    const gate = this.processGate ?? new ImpoundService(this.impound as ImpoundRepository, undefined, this.accessScopes);
+    try {
+      await gate.get(actor, processId);
+    } catch (error) {
+      if (typeof error === "object" && error !== null && "statusCode" in error && error.statusCode === 404) {
+        throw new PartyError(404, "PARTY_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
       }
-      return;
+      throw error;
     }
-    if (env.CORE_SAAS_PERSISTENCE === "prisma") throw scopeReaderUnavailable();
-    const process = await this.impound.findProcessById(actor.tenantId, processId);
-    if (!process) throw new PartyError(404, "PARTY_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
   }
 }
 

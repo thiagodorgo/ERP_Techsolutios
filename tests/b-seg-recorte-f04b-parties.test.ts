@@ -102,3 +102,36 @@ test("T-F04b-COMPOSE: app/router/default/builder ligam reader e ImpoundService n
     assert.ok(service.some((item) => item === "new:ImpoundService(impound,undefined,scopeReader)"));
   }
 });
+
+// EMENDA-READER: sem reader, cada porta da fatia responde 503 scope_reader_unavailable antes de qualquer
+// consulta delegada, escrita ou trilha — em memória e para um ator que seria ORGANIZATION.
+test("T-F04b-NO-READER: sem reader, as portas de parties e documentos respondem 503 antes de qualquer consulta", async () => {
+  const calls: string[] = [];
+  const spy = (name: string, value: unknown = undefined) => async () => { calls.push(name); return value; };
+  const process = { id: processId, tenantId, yardId: yardA, profileId: randomUUID(), status: "ACTIVE_CUSTODY", createdAt: new Date() };
+  const impound = { findProcessById: spy("findProcessById", process), listScopedProcesses: spy("listScopedProcesses", [process]) };
+  const roles = { listByProcess: spy("roles.listByProcess", []), listByParty: spy("roles.listByParty", []), findById: spy("roles.findById"), create: spy("roles.create"), end: spy("roles.end") };
+  const prints = { listByProcess: spy("prints.listByProcess", { items: [], nextCursor: null }), create: spy("prints.create"), createWithAccessLog: spy("prints.createWithAccessLog") };
+  const parties = { findById: spy("parties.findById"), logAccess: spy("parties.logAccess") };
+  const partyService = { list: spy("partyService.list", []), create: spy("partyService.create") };
+  const releases = { getActiveReleaseView: spy("releases.getActiveReleaseView") };
+  const gate = { get: spy("gate.get", process) };
+  const orgActor: PartyActor = { ...actor, permissions: [...actor.permissions, "parties:read_personal"] };
+  const unavailable = (error: unknown) => (error as { statusCode?: number }).statusCode === 503 && (error as { code?: string }).code === "SCOPE_READER_UNAVAILABLE";
+  for (const withGate of [false, true]) {
+    const party = withGate
+      ? new ProcessPartyService(roles as never, partyService as never, parties as never, impound as never, undefined, gate)
+      : new ProcessPartyService(roles as never, partyService as never, parties as never, impound as never);
+    const document = withGate
+      ? new ProcessDocumentService(prints as never, roles as never, parties as never, impound as never, releases as never, undefined, gate as never)
+      : new ProcessDocumentService(prints as never, roles as never, parties as never, impound as never, releases as never);
+    await assert.rejects(party.list(orgActor, processId), unavailable);
+    await assert.rejects(party.insights(orgActor, processId), unavailable);
+    await assert.rejects(party.register(orgActor, processId, { role: "OWNER", party_id: randomUUID() }), unavailable);
+    await assert.rejects(party.end(orgActor, processId, randomUUID()), unavailable);
+    await assert.rejects(document.issue(orgActor, processId, "DRIVER_TERM", {}), unavailable);
+    await assert.rejects(document.registerPrint(orgActor, processId, "DRIVER_TERM", {}), unavailable);
+    await assert.rejects(document.listPrints(orgActor, processId, {}), unavailable);
+  }
+  assert.deepEqual(calls, []);
+});

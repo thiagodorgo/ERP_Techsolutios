@@ -164,23 +164,17 @@ export class ProcessDocumentService {
   // Processo inexistente OU de outra organização ⇒ 404 (nunca 403, para não revelar existência).
   private async requireProcess(actor: PartyActor, processId: string): Promise<ImpoundProcess> {
     const normalizedId = uuid(processId, "processId");
-    if (env.CORE_SAAS_PERSISTENCE === "prisma" && !this.accessScopes) {
+    // EMENDA-READER: sem reader, 503 antes de qualquer consulta delegada, em memória e em Prisma.
+    if (!this.accessScopes) {
       throw new PartyError(503, "SCOPE_READER_UNAVAILABLE", "scope_reader_unavailable", "Access scope reader is unavailable.");
     }
-    if (this.processGate) {
-      try {
-        return await this.processGate.get(actor, normalizedId); // segrecorte:F04b:document predicate
-      } catch (error) {
-        if (typeof error === "object" && error !== null && "statusCode" in error && error.statusCode === 404) throw notFound();
-        throw error;
-      }
+    const gate = this.processGate ?? new ImpoundService(this.impound as ImpoundRepository, undefined, this.accessScopes);
+    try {
+      return await gate.get(actor, normalizedId); // segrecorte:F04b:document predicate
+    } catch (error) {
+      if (typeof error === "object" && error !== null && "statusCode" in error && error.statusCode === 404) throw notFound();
+      throw error;
     }
-    if (env.CORE_SAAS_PERSISTENCE === "prisma") {
-      throw new PartyError(503, "SCOPE_READER_UNAVAILABLE", "scope_reader_unavailable", "Access scope reader is unavailable.");
-    }
-    const process = await this.impound.findProcessById(actor.tenantId, normalizedId);
-    if (!process) throw notFound();
-    return process;
   }
 
   // Havendo mais de um papel ativo do mesmo tipo, vale o registrado por último (o retrato anterior

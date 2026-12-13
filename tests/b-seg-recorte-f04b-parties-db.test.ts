@@ -149,6 +149,38 @@ if (!connectionString) {
     assert.equal(ownEnd.status, 200, JSON.stringify(ownEnd.body));
   });
 
+  test("T-F04b-NO-READER-DB: serviços Prisma sem reader respondem 503 sem consulta delegada nem escrita", async () => {
+    const [{ ProcessPartyService }, { ProcessDocumentService }, { PartyService }, { RlsPrismaProcessPartyRoleRepository }, { RlsPrismaPartyRepository }, { RlsPrismaImpoundRepository }, { RlsPrismaProcessDocumentPrintRepository }, { RlsPrismaReleaseRepository }] = await Promise.all([
+      import("../src/modules/parties/process-party.service.js"), import("../src/modules/parties/process-document.service.js"), import("../src/modules/parties/party.service.js"),
+      import("../src/modules/parties/process-party-prisma.repository.js"), import("../src/modules/parties/party-prisma.repository.js"), import("../src/modules/impound/impound-prisma.repository.js"),
+      import("../src/modules/parties/process-document-prisma.repository.js"), import("../src/modules/release/release-prisma.repository.js"),
+    ]);
+    const client = role!.client;
+    const parties = new RlsPrismaPartyRepository(client);
+    const roles = new RlsPrismaProcessPartyRoleRepository(client);
+    const impound = new RlsPrismaImpoundRepository(client);
+    const party = new ProcessPartyService(roles, new PartyService(parties), parties, impound);
+    const document = new ProcessDocumentService(new RlsPrismaProcessDocumentPrintRepository(client), roles, parties, impound, new RlsPrismaReleaseRepository(client));
+    const counts = async () => ({
+      roles: (await q<{ count: number }>("SELECT count(*)::int AS count FROM process_party_roles WHERE tenant_id=$1::uuid", fixture.tenant))[0]!.count,
+      ended: (await q<{ count: number }>("SELECT count(*)::int AS count FROM process_party_roles WHERE tenant_id=$1::uuid AND ended_at IS NOT NULL", fixture.tenant))[0]!.count,
+      prints: (await q<{ count: number }>("SELECT count(*)::int AS count FROM process_document_prints WHERE tenant_id=$1::uuid", fixture.tenant))[0]!.count,
+    });
+    const before = await counts();
+    const orgActor = { tenantId: fixture.tenant, userId: fixture.userOrg, roles: ["tenant_admin"], permissions: ["impound:read", "impound:update", "release:process", "parties:read_personal"] };
+    const unavailable = (error: unknown) => (error as { statusCode?: number }).statusCode === 503 && (error as { code?: string }).code === "SCOPE_READER_UNAVAILABLE";
+    for (const id of [fixture.a, fixture.b]) {
+      await assert.rejects(party.list(orgActor, id), unavailable);
+      await assert.rejects(party.insights(orgActor, id), unavailable);
+      await assert.rejects(party.register(orgActor, id, { role: "OWNER", party_id: fixture.party }), unavailable);
+      await assert.rejects(party.end(orgActor, id, id === fixture.a ? fixture.roleA : fixture.roleB), unavailable);
+      await assert.rejects(document.issue(orgActor, id, "DRIVER_TERM", {}), unavailable);
+      await assert.rejects(document.registerPrint(orgActor, id, "DRIVER_TERM", {}), unavailable);
+      await assert.rejects(document.listPrints(orgActor, id, {}), unavailable);
+    }
+    assert.deepEqual(await counts(), before);
+  });
+
   after(async () => {
     if (server) await new Promise<void>((resolve) => server!.close(() => resolve()));
     await role?.drop();
