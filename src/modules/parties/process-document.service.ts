@@ -1,7 +1,8 @@
 import { env } from "../../config/env.js";
 import type { ImpoundProcess } from "../impound/impound.types.js";
 import type { ImpoundRepository } from "../impound/impound.repository.js";
-import { getMemoryImpoundRepositoryForTests } from "../impound/impound.service.js";
+import { ImpoundService, getMemoryImpoundRepositoryForTests } from "../impound/impound.service.js";
+import type { UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
 import type { ReleaseRepository } from "../release/release.repository.js";
 import { getMemoryReleaseRepositoryForTests } from "../release/release.service.js";
 import type { PartyRepository } from "./party.repository.js";
@@ -43,6 +44,8 @@ export class ProcessDocumentService {
     private readonly parties: PartyRepository,
     private readonly impound: Pick<ImpoundRepository, "findProcessById">,
     private readonly releases: Pick<ReleaseRepository, "getActiveReleaseView">,
+    private readonly accessScopes?: UserAccessScopeReader,
+    private readonly processGate?: Pick<ImpoundService, "get">,
   ) {}
 
   // GET /impound-processes/:id/exit-documents/:documentType
@@ -100,7 +103,7 @@ export class ProcessDocumentService {
     processId: string,
     query: Raw,
   ): Promise<{ result: ListProcessDocumentPrintsResult; limit: number }> {
-    const process = await this.requireProcess(actor.tenantId, processId);
+    const process = await this.requireProcess(actor, processId); // segrecorte:F04b:document predicate
     const { limit, before } = parsePrintListQuery(query);
     const result = await this.prints.listByProcess({
       tenantId: actor.tenantId,
@@ -123,7 +126,7 @@ export class ProcessDocumentService {
     release: Awaited<ReturnType<ReleaseRepository["getActiveReleaseView"]>>;
     personal: boolean;
   }> {
-    const process = await this.requireProcess(actor.tenantId, processId);
+    const process = await this.requireProcess(actor, processId);
     assertDocumentAllowed(process, documentType);
     const requestedPartyId = readPartyId(source);
     const personal = actor.permissions.includes("parties:read_personal");
@@ -159,9 +162,23 @@ export class ProcessDocumentService {
   }
 
   // Processo inexistente OU de outra organização ⇒ 404 (nunca 403, para não revelar existência).
-  private async requireProcess(tenantId: string, processId: string): Promise<ImpoundProcess> {
+  private async requireProcess(actor: PartyActor, processId: string): Promise<ImpoundProcess> {
     const normalizedId = uuid(processId, "processId");
-    const process = await this.impound.findProcessById(tenantId, normalizedId);
+    if (env.CORE_SAAS_PERSISTENCE === "prisma" && !this.accessScopes) {
+      throw new PartyError(503, "SCOPE_READER_UNAVAILABLE", "scope_reader_unavailable", "Access scope reader is unavailable.");
+    }
+    if (this.processGate) {
+      try {
+        return await this.processGate.get(actor, normalizedId);
+      } catch (error) {
+        if (typeof error === "object" && error !== null && "statusCode" in error && error.statusCode === 404) throw notFound();
+        throw error;
+      }
+    }
+    if (env.CORE_SAAS_PERSISTENCE === "prisma") {
+      throw new PartyError(503, "SCOPE_READER_UNAVAILABLE", "scope_reader_unavailable", "Access scope reader is unavailable.");
+    }
+    const process = await this.impound.findProcessById(actor.tenantId, normalizedId);
     if (!process) throw notFound();
     return process;
   }
@@ -263,12 +280,16 @@ const memoryPrintRepository = new InMemoryProcessDocumentPrintRepository((access
 let defaultPromise: Promise<ProcessDocumentService> | undefined;
 
 export function createMemoryProcessDocumentService(): ProcessDocumentService {
+  const scopeReader: UserAccessScopeReader = { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }] };
+  const impound = getMemoryImpoundRepositoryForTests();
   return new ProcessDocumentService(
     memoryPrintRepository,
     getMemoryProcessPartyRoleRepositoryForTests(),
     getMemoryPartyRepositoryForTests(),
-    getMemoryImpoundRepositoryForTests(),
+    impound,
     getMemoryReleaseRepositoryForTests(),
+    scopeReader,
+    new ImpoundService(impound, undefined, scopeReader),
   );
 }
 
@@ -283,28 +304,27 @@ export function resetProcessDocumentRuntimeForTests(): void {
 
 export async function createDefaultProcessDocumentService(): Promise<ProcessDocumentService> {
   if (env.CORE_SAAS_PERSISTENCE !== "prisma") return createMemoryProcessDocumentService();
-  defaultPromise ??= (async () => {
+  defaultPromise ??= import("../../database/prisma.js").then(({ prisma }) => buildPrismaProcessDocumentService(prisma));
+  return defaultPromise;
+}
+
+export async function buildPrismaProcessDocumentService(client: import("@prisma/client").PrismaClient): Promise<ProcessDocumentService> {
     const [
-      { createPrismaProcessDocumentPrintRepository },
-      { createPrismaProcessPartyRoleRepository },
-      { createPrismaPartyRepository },
-      { createPrismaImpoundRepository },
-      { createPrismaReleaseRepository },
+      { RlsPrismaProcessDocumentPrintRepository },
+      { RlsPrismaProcessPartyRoleRepository },
+      { RlsPrismaPartyRepository },
+      { RlsPrismaImpoundRepository },
+      { RlsPrismaReleaseRepository },
+      { RlsUserAccessScopeRepository },
     ] = await Promise.all([
       import("./process-document-prisma.repository.js"),
       import("./process-party-prisma.repository.js"),
       import("./party-prisma.repository.js"),
       import("../impound/impound-prisma.repository.js"),
       import("../release/release-prisma.repository.js"),
+      import("../core-saas/repositories/user-access-scope.repository.js"),
     ]);
-    const [prints, roles, parties, impound, releases] = await Promise.all([
-      createPrismaProcessDocumentPrintRepository(),
-      createPrismaProcessPartyRoleRepository(),
-      createPrismaPartyRepository(),
-      createPrismaImpoundRepository(),
-      createPrismaReleaseRepository(),
-    ]);
-    return new ProcessDocumentService(prints, roles, parties, impound, releases);
-  })();
-  return defaultPromise;
+    const scopeReader: UserAccessScopeReader | undefined = new RlsUserAccessScopeRepository(client); // segrecorte:F04b wire
+    const impound = new RlsPrismaImpoundRepository(client);
+    return new ProcessDocumentService(new RlsPrismaProcessDocumentPrintRepository(client), new RlsPrismaProcessPartyRoleRepository(client), new RlsPrismaPartyRepository(client), impound, new RlsPrismaReleaseRepository(client), scopeReader, new ImpoundService(impound, undefined, scopeReader));
 }

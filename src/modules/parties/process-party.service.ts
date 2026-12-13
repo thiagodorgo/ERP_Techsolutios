@@ -1,6 +1,6 @@
 import { env } from "../../config/env.js";
 import type { ImpoundRepository } from "../impound/impound.repository.js";
-import { getMemoryImpoundRepositoryForTests } from "../impound/impound.service.js";
+import { ImpoundService, getMemoryImpoundRepositoryForTests } from "../impound/impound.service.js";
 import { createMemoryPartyService, getMemoryPartyRepositoryForTests, type PartyService } from "./party.service.js";
 import type { PartyRepository } from "./party.repository.js";
 import { arrays, contacts, document, optional, required, uuid } from "./party.validators.js";
@@ -20,12 +20,14 @@ export class ProcessPartyService {
     private readonly parties: PartyRepository,
     private readonly impound: Pick<ImpoundRepository, "findProcessById" | "listScopedProcesses">,
     private readonly accessScopes?: UserAccessScopeReader,
+    private readonly processGate?: Pick<ImpoundService, "get">,
   ) {}
 
   // GET /impound-processes/:id/parties — papéis + pessoa; máscara no servidor sem parties:read_personal (D5).
   async list(actor: PartyActor, processId: string): Promise<readonly ProcessPartyEntry[]> {
     const normalizedId = uuid(processId, "processId");
-    await this.requireProcess(actor.tenantId, normalizedId);
+    // segrecorte:F04b predicate
+    await this.assertProcessInScope(actor, normalizedId); // segrecorte:F04b:list predicate
     const rows = await this.roles.listByProcess(actor.tenantId, normalizedId);
     const personal = actor.permissions.includes("parties:read_personal");
     const entries: ProcessPartyEntry[] = [];
@@ -50,6 +52,7 @@ export class ProcessPartyService {
   // B-LEG-M08-03b — insights por pessoa (A-13/A-16): contagem ERP escopada, histórico null e média de atraso.
   async insights(actor: PartyActor, processId: string): Promise<readonly ProcessPartyInsight[]> {
     const normalizedId = uuid(processId, "processId");
+    await this.assertProcessInScope(actor, normalizedId); // segrecorte:F04b:parity predicate
     const scope = await this.resolveScope(actor);
     const summaries = await this.impound.listScopedProcesses(
       actor.tenantId,
@@ -87,6 +90,7 @@ export class ProcessPartyService {
 
   private async resolveScope(actor: PartyActor): Promise<EffectiveUserAccessScope> {
     if (!this.accessScopes) {
+      if (env.CORE_SAAS_PERSISTENCE === "prisma") throw scopeReaderUnavailable();
       return { organizationWide: true, branchIds: new Set(), yardIds: new Set(), teamIds: new Set(), authorityIds: new Set() };
     }
     return resolveActorAccessScope(this.accessScopes, actor);
@@ -97,7 +101,7 @@ export class ProcessPartyService {
   // altera o proprietário). ATTORNEY exige procuração. Papel ativo duplicado → 409 (correção = encerrar + registrar).
   async register(actor: PartyActor, processId: string, body: Raw): Promise<ProcessPartyEntry> {
     const normalizedId = uuid(processId, "processId");
-    await this.requireProcess(actor.tenantId, normalizedId);
+    await this.assertProcessInScope(actor, normalizedId); // segrecorte:F04b:register predicate
     const role = parseRole(body.role);
     const source = optional(body.source, "source") ?? "operator";
     const procuracaoReference = optional(body.procuracao_reference ?? body.procuracaoReference, "procuracao_reference");
@@ -150,6 +154,7 @@ export class ProcessPartyService {
   async end(actor: PartyActor, processId: string, roleId: string): Promise<ProcessPartyRole> {
     const normalizedProcessId = uuid(processId, "processId");
     const normalizedRoleId = uuid(roleId, "roleId");
+    await this.assertProcessInScope(actor, normalizedProcessId); // segrecorte:F04b:end predicate
     const current = await this.roles.findById(actor.tenantId, normalizedRoleId);
     if (!current || current.processId !== normalizedProcessId) {
       throw new PartyError(404, "PARTY_ROLE_NOT_FOUND", "role_not_found", "The process party role was not found.");
@@ -177,10 +182,28 @@ export class ProcessPartyService {
     return this.roles.create({ ...input, role: "RECIPIENT" });
   }
 
-  private async requireProcess(tenantId: string, processId: string): Promise<void> {
-    const process = await this.impound.findProcessById(tenantId, processId);
+  private async assertProcessInScope(actor: PartyActor, processId: string): Promise<void> {
+    if (env.CORE_SAAS_PERSISTENCE === "prisma" && !this.accessScopes) throw scopeReaderUnavailable();
+    const gate = this.processGate ?? (this.accessScopes ? new ImpoundService(this.impound as ImpoundRepository, undefined, this.accessScopes) : undefined);
+    if (gate) {
+      try {
+        await gate.get(actor, processId);
+      } catch (error) {
+        if (typeof error === "object" && error !== null && "statusCode" in error && error.statusCode === 404) {
+          throw new PartyError(404, "PARTY_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+        }
+        throw error;
+      }
+      return;
+    }
+    if (env.CORE_SAAS_PERSISTENCE === "prisma") throw scopeReaderUnavailable();
+    const process = await this.impound.findProcessById(actor.tenantId, processId);
     if (!process) throw new PartyError(404, "PARTY_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
   }
+}
+
+function scopeReaderUnavailable(): PartyError {
+  return new PartyError(503, "SCOPE_READER_UNAVAILABLE", "scope_reader_unavailable", "Access scope reader is unavailable.");
 }
 
 function parseRole(value: unknown): ProcessPartyRoleKind {
@@ -233,7 +256,9 @@ const memoryRoleRepository = new InMemoryProcessPartyRoleRepository();
 let defaultPromise: Promise<ProcessPartyService> | undefined;
 
 export function createMemoryProcessPartyService(): ProcessPartyService {
-  return new ProcessPartyService(memoryRoleRepository, createMemoryPartyService(), getMemoryPartyRepositoryForTests(), getMemoryImpoundRepositoryForTests());
+  const scopeReader: UserAccessScopeReader = { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }] };
+  const impound = getMemoryImpoundRepositoryForTests();
+  return new ProcessPartyService(memoryRoleRepository, createMemoryPartyService(), getMemoryPartyRepositoryForTests(), impound, scopeReader, new ImpoundService(impound, undefined, scopeReader));
 }
 
 export function getMemoryProcessPartyRoleRepositoryForTests(): InMemoryProcessPartyRoleRepository {
@@ -247,18 +272,17 @@ export function resetProcessPartyRuntimeForTests(): void {
 
 export async function createDefaultProcessPartyService(): Promise<ProcessPartyService> {
   if (env.CORE_SAAS_PERSISTENCE !== "prisma") return createMemoryProcessPartyService();
-  defaultPromise ??= (async () => {
-    const [{ createPrismaProcessPartyRoleRepository }, { createPrismaPartyRepository }, { createDefaultPartyService }, { createPrismaImpoundRepository }, { RlsUserAccessScopeRepository }] = await Promise.all([
-      import("./process-party-prisma.repository.js"),
-      import("./party-prisma.repository.js"),
-      import("./party.service.js"),
-      import("../impound/impound-prisma.repository.js"),
-      import("../core-saas/repositories/user-access-scope.repository.js"),
-    ]);
-    const [roles, parties, partyService, impound] = await Promise.all([createPrismaProcessPartyRoleRepository(), createPrismaPartyRepository(), createDefaultPartyService(), createPrismaImpoundRepository()]);
-    const { prisma } = await import("../../database/prisma.js");
-    const accessScopes = new RlsUserAccessScopeRepository(prisma);
-    return new ProcessPartyService(roles, partyService, parties, impound, accessScopes);
-  })();
+  defaultPromise ??= import("../../database/prisma.js").then(({ prisma }) => buildPrismaProcessPartyService(prisma));
   return defaultPromise;
+}
+
+export async function buildPrismaProcessPartyService(client: import("@prisma/client").PrismaClient): Promise<ProcessPartyService> {
+  const [{ RlsPrismaProcessPartyRoleRepository }, { RlsPrismaPartyRepository }, { PartyService }, { RlsPrismaImpoundRepository }, { RlsUserAccessScopeRepository }] = await Promise.all([
+    import("./process-party-prisma.repository.js"), import("./party-prisma.repository.js"), import("./party.service.js"),
+    import("../impound/impound-prisma.repository.js"), import("../core-saas/repositories/user-access-scope.repository.js"),
+  ]);
+  const scopeReader: UserAccessScopeReader | undefined = new RlsUserAccessScopeRepository(client); // segrecorte:F04b wire
+  const impound = new RlsPrismaImpoundRepository(client);
+  const parties = new RlsPrismaPartyRepository(client);
+  return new ProcessPartyService(new RlsPrismaProcessPartyRoleRepository(client), new PartyService(parties), parties, impound, scopeReader, new ImpoundService(impound, undefined, scopeReader));
 }
