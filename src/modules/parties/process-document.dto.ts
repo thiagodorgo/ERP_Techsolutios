@@ -68,29 +68,8 @@ export function toExitDocumentDto(payload: ExitDocumentPayload) {
       yardId: payload.process.yardId,
       enteredAt: payload.process.enteredAt,
     },
-    party: {
-      id: payload.party.id,
-      role: payload.party.role,
-      roleLabel: partyRoleLabel(payload.party.role),
-      partyRoleId: payload.party.partyRoleId,
-      displayName: payload.party.displayName,
-      tradeName: payload.party.tradeName,
-      documentType: payload.party.documentType,
-      document: payload.party.document,
-      documentCountry: payload.party.documentCountry,
-      contacts: payload.party.contacts.map((contact) => ({
-        kind: contact.kind,
-        street: contact.street,
-        number: contact.number,
-        complement: contact.complement,
-        neighborhood: contact.neighborhood,
-        city: contact.city,
-        state: contact.state,
-        postalCode: contact.postalCode,
-        phone: contact.phone,
-        email: contact.email,
-      })),
-    },
+    // B-LEG-M08-06b (decisoes-dono.md:1197) — sem pessoa nos três documentos.
+    party: null,
     release: payload.release
       ? {
           kind: payload.release.kind,
@@ -99,6 +78,29 @@ export function toExitDocumentDto(payload: ExitDocumentPayload) {
           repairDeadline: payload.release.repairDeadline,
         }
       : null,
+    // B-LEG-M08-06b (ERRATA-R2 2) — a ÚLTIMA chave da raiz, na ordem fechada do contrato.
+    print: {
+      issuer: { legalName: payload.print.issuer.legalName, document: payload.print.issuer.document },
+      letterhead: {
+        branchId: payload.print.letterhead.branchId,
+        hasLogo: payload.print.letterhead.hasLogo,
+        address: payload.print.letterhead.address,
+        phone: payload.print.letterhead.phone,
+        email: payload.print.letterhead.email,
+      },
+      yard: {
+        name: payload.print.yard.name,
+        street: payload.print.yard.street,
+        number: payload.print.yard.number,
+        neighborhood: payload.print.yard.neighborhood,
+        city: payload.print.yard.city,
+        state: payload.print.yard.state,
+        timezone: payload.print.yard.timezone,
+      },
+      vehicleTypeName: payload.print.vehicleTypeName,
+      issuedDateLong: payload.print.issuedDateLong,
+      ombudsman: { phone: payload.print.ombudsman.phone, email: payload.print.ombudsman.email },
+    },
   };
 }
 

@@ -1,0 +1,1029 @@
+{
+  "documento": "documentos de saída do sistema velho (autorização de transporte, termo do condutor e termo da oficina) — folha inteira, oráculo do T-F10-IMP",
+  "fonte": "pagInicial_Patio.php:12508-12597 (autorização de transporte), :17706-17757 (termo do condutor) e :17879-17945 (termo da oficina), acervo de leitura do sistema velho fora do repositório; transcrição de ordem, texto fixo e geometria; todos os dados são fictícios",
+  "mecanismo": "jsPDF('p', 'pt', 'a4'): unidade pt, origem no canto superior esquerdo, y do texto = linha de base; texto cinza 40",
+  "page": {
+    "widthPt": 595.28,
+    "heightPt": 841.89
+  },
+  "textFillGray": 40,
+  "decisao": "sem pessoa (decisões do dono de 12/12): as linhas de pessoa e da oficina ficam em branco, como no velho; a Ouvidoria sai vazia até o B-EMPRESA-OUVIDORIA",
+  "documentos": {
+    "autorizacao-transporte": {
+      "linhas": "12508-12597",
+      "sequencia": [
+        "logo",
+        "campo:razao_social",
+        "campo:endereco",
+        "campo:fone_ouvidoria",
+        "campo:email_ouvidoria",
+        "forma:titulo",
+        "campo:titulo",
+        "campo:veiculo_titulo",
+        "campo:rotulo_tipo",
+        "campo:rotulo_placa",
+        "campo:rotulo_marca",
+        "campo:rotulo_modelo",
+        "campo:rotulo_ano",
+        "campo:rotulo_cor",
+        "campo:rotulo_chassi",
+        "campo:rotulo_renavam",
+        "campo:rotulo_inquerito",
+        "campo:rotulo_processo",
+        "campo:rotulo_re",
+        "campo:valor_tipo",
+        "campo:valor_placa",
+        "campo:valor_marca",
+        "campo:valor_modelo",
+        "campo:valor_ano",
+        "campo:valor_cor",
+        "campo:valor_chassi",
+        "campo:valor_renavam",
+        "campo:valor_inquerito",
+        "campo:valor_processo",
+        "campo:valor_re",
+        "forma:regua",
+        "campo:entrega_titulo",
+        "campo:rotulo_entrega_endereco",
+        "campo:rotulo_entrega_bairro",
+        "campo:rotulo_entrega_cidade",
+        "campo:valor_entrega_endereco",
+        "campo:valor_entrega_bairro",
+        "campo:valor_entrega_cidade",
+        "campo:linha_retirado",
+        "campo:retirado_por",
+        "campo:linha_autorizado",
+        "campo:autorizado_por"
+      ],
+      "logo": {
+        "x": 20,
+        "y": 15,
+        "width": 70,
+        "height": 70
+      },
+      "elementos": [
+        {
+          "campo": "razao_social",
+          "x": 130,
+          "y": 42,
+          "size": 16,
+          "bold": true,
+          "legado": "nomeEmp"
+        },
+        {
+          "campo": "endereco",
+          "x": 130,
+          "y": 61,
+          "size": 8,
+          "bold": false,
+          "legado": "endEmp+' - '+bairroEmp+' - '+cidEmp"
+        },
+        {
+          "campo": "fone_ouvidoria",
+          "x": 130,
+          "y": 69,
+          "size": 8,
+          "bold": false,
+          "legado": "'Fone Ouvidoria: '+fone_ouvidoria"
+        },
+        {
+          "campo": "email_ouvidoria",
+          "x": 130,
+          "y": 77,
+          "size": 8,
+          "bold": false,
+          "legado": "'e-mail Ouvidoria: '+email_ouvidoria"
+        },
+        {
+          "campo": "titulo",
+          "x": 165,
+          "y": 110,
+          "size": 12,
+          "bold": true,
+          "text": "AUTORIZAÇÃO DE TRANSPORTE DE VEÍCULO"
+        },
+        {
+          "campo": "veiculo_titulo",
+          "x": 30,
+          "y": 180,
+          "size": 12,
+          "bold": true,
+          "text": "Dados do Veículo"
+        },
+        {
+          "campo": "rotulo_tipo",
+          "x": 30,
+          "y": 195,
+          "size": 8,
+          "bold": false,
+          "text": "Tipo:"
+        },
+        {
+          "campo": "rotulo_placa",
+          "x": 380,
+          "y": 195,
+          "size": 8,
+          "bold": false,
+          "text": "Placa:"
+        },
+        {
+          "campo": "rotulo_marca",
+          "x": 30,
+          "y": 205,
+          "size": 8,
+          "bold": false,
+          "text": "Marca:"
+        },
+        {
+          "campo": "rotulo_modelo",
+          "x": 200,
+          "y": 205,
+          "size": 8,
+          "bold": false,
+          "text": "Modelo:"
+        },
+        {
+          "campo": "rotulo_ano",
+          "x": 380,
+          "y": 205,
+          "size": 8,
+          "bold": false,
+          "text": "Ano:"
+        },
+        {
+          "campo": "rotulo_cor",
+          "x": 30,
+          "y": 215,
+          "size": 8,
+          "bold": false,
+          "text": "Cor:"
+        },
+        {
+          "campo": "rotulo_chassi",
+          "x": 200,
+          "y": 215,
+          "size": 8,
+          "bold": false,
+          "text": "Chassi:"
+        },
+        {
+          "campo": "rotulo_renavam",
+          "x": 380,
+          "y": 215,
+          "size": 8,
+          "bold": false,
+          "text": "Renavam:"
+        },
+        {
+          "campo": "rotulo_inquerito",
+          "x": 30,
+          "y": 235,
+          "size": 8,
+          "bold": false,
+          "text": "N.Inquerito:"
+        },
+        {
+          "campo": "rotulo_processo",
+          "x": 200,
+          "y": 235,
+          "size": 8,
+          "bold": false,
+          "text": "N.Processo:"
+        },
+        {
+          "campo": "rotulo_re",
+          "x": 380,
+          "y": 235,
+          "size": 8,
+          "bold": false,
+          "text": "N.RE:"
+        },
+        {
+          "campo": "valor_tipo",
+          "x": 75,
+          "y": 195,
+          "size": 8,
+          "bold": true,
+          "legado": "veicTipo"
+        },
+        {
+          "campo": "valor_placa",
+          "x": 422,
+          "y": 195,
+          "size": 8,
+          "bold": true,
+          "legado": "veicPlaca"
+        },
+        {
+          "campo": "valor_marca",
+          "x": 75,
+          "y": 205,
+          "size": 8,
+          "bold": true,
+          "legado": "veicMarca"
+        },
+        {
+          "campo": "valor_modelo",
+          "x": 247,
+          "y": 205,
+          "size": 8,
+          "bold": true,
+          "legado": "veicModelo"
+        },
+        {
+          "campo": "valor_ano",
+          "x": 422,
+          "y": 205,
+          "size": 8,
+          "bold": true,
+          "legado": "veicAno"
+        },
+        {
+          "campo": "valor_cor",
+          "x": 75,
+          "y": 215,
+          "size": 8,
+          "bold": true,
+          "legado": "veicCor"
+        },
+        {
+          "campo": "valor_chassi",
+          "x": 247,
+          "y": 215,
+          "size": 8,
+          "bold": true,
+          "legado": "veicChassi"
+        },
+        {
+          "campo": "valor_renavam",
+          "x": 422,
+          "y": 215,
+          "size": 8,
+          "bold": true,
+          "legado": "veicRenavam"
+        },
+        {
+          "campo": "valor_inquerito",
+          "x": 75,
+          "y": 235,
+          "size": 8,
+          "bold": true,
+          "legado": "numInquerito"
+        },
+        {
+          "campo": "valor_processo",
+          "x": 247,
+          "y": 235,
+          "size": 8,
+          "bold": true,
+          "legado": "numProcesso"
+        },
+        {
+          "campo": "valor_re",
+          "x": 422,
+          "y": 235,
+          "size": 8,
+          "bold": true,
+          "legado": "numRE"
+        },
+        {
+          "campo": "entrega_titulo",
+          "x": 30,
+          "y": 290,
+          "size": 12,
+          "bold": true,
+          "text": "Local de Entrega"
+        },
+        {
+          "campo": "rotulo_entrega_endereco",
+          "x": 30,
+          "y": 305,
+          "size": 8,
+          "bold": false,
+          "text": "Endereço:"
+        },
+        {
+          "campo": "rotulo_entrega_bairro",
+          "x": 310,
+          "y": 305,
+          "size": 8,
+          "bold": false,
+          "text": "Bairro:"
+        },
+        {
+          "campo": "rotulo_entrega_cidade",
+          "x": 440,
+          "y": 305,
+          "size": 8,
+          "bold": false,
+          "text": "Cidade:"
+        },
+        {
+          "campo": "valor_entrega_endereco",
+          "x": 75,
+          "y": 305,
+          "size": 8,
+          "bold": true,
+          "legado": "patioEndCompleto"
+        },
+        {
+          "campo": "valor_entrega_bairro",
+          "x": 340,
+          "y": 305,
+          "size": 8,
+          "bold": true,
+          "legado": "patioBairro"
+        },
+        {
+          "campo": "valor_entrega_cidade",
+          "x": 470,
+          "y": 305,
+          "size": 8,
+          "bold": true,
+          "legado": "patioC"
+        },
+        {
+          "campo": "linha_retirado",
+          "x": 50,
+          "y": 430,
+          "size": 8,
+          "bold": true,
+          "text": "________________________________________"
+        },
+        {
+          "campo": "retirado_por",
+          "x": 100,
+          "y": 445,
+          "size": 8,
+          "bold": true,
+          "text": "Retirado Por"
+        },
+        {
+          "campo": "linha_autorizado",
+          "x": 300,
+          "y": 430,
+          "size": 8,
+          "bold": true,
+          "text": "_________________________________________"
+        },
+        {
+          "campo": "autorizado_por",
+          "x": 350,
+          "y": 445,
+          "size": 8,
+          "bold": true,
+          "text": "Autorizado Por"
+        }
+      ],
+      "formas": [
+        {
+          "forma": "titulo",
+          "tipo": "rect",
+          "x": 30,
+          "y": 95,
+          "width": 540,
+          "height": 20,
+          "radius": 0
+        },
+        {
+          "forma": "regua",
+          "tipo": "line",
+          "x1": 20,
+          "y1": 270,
+          "x2": 580,
+          "y2": 270
+        }
+      ]
+    },
+    "termo-condutor": {
+      "linhas": "17706-17756",
+      "sequencia": [
+        "logo",
+        "campo:razao_social",
+        "campo:cnpj",
+        "campo:endereco",
+        "campo:telefone",
+        "campo:email",
+        "campo:titulo",
+        "campo:eu_condutor",
+        "campo:residente",
+        "campo:municipio",
+        "campo:veiculo",
+        "campo:compromisso",
+        "campo:patio",
+        "campo:patio_cidade",
+        "campo:outrossim",
+        "campo:administrativas",
+        "campo:local_data",
+        "campo:nome_pessoa_branco",
+        "campo:nome_proprietario",
+        "campo:rg",
+        "campo:observacao",
+        "campo:observacao_1",
+        "campo:observacao_1b",
+        "campo:observacao_2"
+      ],
+      "logo": {
+        "x": 20,
+        "y": 15,
+        "width": 70,
+        "height": 70
+      },
+      "elementos": [
+        {
+          "campo": "razao_social",
+          "x": 130,
+          "y": 42,
+          "size": 16,
+          "bold": true,
+          "legado": "nomeEmp"
+        },
+        {
+          "campo": "cnpj",
+          "x": 130,
+          "y": 53,
+          "size": 8,
+          "bold": false,
+          "legado": "cnpjEmp"
+        },
+        {
+          "campo": "endereco",
+          "x": 130,
+          "y": 61,
+          "size": 8,
+          "bold": false,
+          "legado": "endEmp+' - '+bairroEmp+' - '+cidEmp"
+        },
+        {
+          "campo": "telefone",
+          "x": 130,
+          "y": 69,
+          "size": 8,
+          "bold": false,
+          "legado": "'<?=$foneEmp?>'"
+        },
+        {
+          "campo": "email",
+          "x": 130,
+          "y": 77,
+          "size": 8,
+          "bold": false,
+          "legado": "'<?=$emailEmp?>'"
+        },
+        {
+          "campo": "titulo",
+          "x": 190,
+          "y": 110,
+          "size": 14,
+          "bold": true,
+          "text": "TERMO DE RESPONSABILIDADE"
+        },
+        {
+          "campo": "eu_condutor",
+          "x": 30,
+          "y": 150,
+          "size": 10,
+          "bold": false,
+          "text": "Eu, _______________________________________________, portador do CPF nº_____________________________"
+        },
+        {
+          "campo": "residente",
+          "x": 30,
+          "y": 170,
+          "size": 10,
+          "bold": false,
+          "text": "residente na rua ______________________________________, nº _______, Bairro ____________________________"
+        },
+        {
+          "campo": "municipio",
+          "x": 30,
+          "y": 190,
+          "size": 10,
+          "bold": false,
+          "text": "município de ___________________________/_____, fone nº ( _____ )__________________________, proprietário do "
+        },
+        {
+          "campo": "veiculo",
+          "x": 30,
+          "y": 210,
+          "size": 10,
+          "bold": false,
+          "legado": "\"veículo (marca/modelo) \"+veicMarca+\" \"+veicModelo+\" de cor \"+veicCor+\", placa \"+veicPlaca+\".\""
+        },
+        {
+          "campo": "compromisso",
+          "x": 30,
+          "y": 230,
+          "size": 10,
+          "bold": false,
+          "text": "Comprometo-me a apresentar o veículo regularizado PARA FINS ________________, retornando ao depósito da empresa"
+        },
+        {
+          "campo": "patio",
+          "x": 30,
+          "y": 250,
+          "size": 10,
+          "bold": false,
+          "legado": "\"\"+nomeEmp+\", \"+patioNome+\", \"+patioEnd+\", \"+patioEndNum+\", \"+patioBairro+\", \""
+        },
+        {
+          "campo": "patio_cidade",
+          "x": 30,
+          "y": 270,
+          "size": 10,
+          "bold": false,
+          "legado": "\"\"+patioCid+\", \"+patioUF+\" ___________________________.\""
+        },
+        {
+          "campo": "outrossim",
+          "x": 30,
+          "y": 310,
+          "size": 10,
+          "bold": false,
+          "text": "Outrossim, fico ciente de que o não cumprimento do estabelecido acima, sujeita-me a aplicação das medidas"
+        },
+        {
+          "campo": "administrativas",
+          "x": 30,
+          "y": 330,
+          "size": 10,
+          "bold": false,
+          "text": "administrativas, civis e penais previstas na legislação em vigor."
+        },
+        {
+          "campo": "local_data",
+          "x": 130,
+          "y": 420,
+          "size": 10,
+          "bold": false,
+          "legado": "\"\"+patioCid+\", em \"+dia+\" de \"+mesExtenso(mes)+\" de \"+ano+\".\""
+        },
+        {
+          "campo": "nome_pessoa_branco",
+          "x": 130,
+          "y": 520,
+          "size": 10,
+          "bold": false,
+          "text": "________________________________________"
+        },
+        {
+          "campo": "nome_proprietario",
+          "x": 130,
+          "y": 540,
+          "size": 10,
+          "bold": false,
+          "text": "Nome do Proprietário:"
+        },
+        {
+          "campo": "rg",
+          "x": 130,
+          "y": 560,
+          "size": 10,
+          "bold": false,
+          "text": "RG:"
+        },
+        {
+          "campo": "observacao",
+          "x": 30,
+          "y": 700,
+          "size": 10,
+          "bold": false,
+          "text": "Observação:"
+        },
+        {
+          "campo": "observacao_1",
+          "x": 30,
+          "y": 720,
+          "size": 10,
+          "bold": false,
+          "text": "1) Fica o condutor/proprietário ciente que o referido veículo está sendo liberado para o fim específico de regularização"
+        },
+        {
+          "campo": "observacao_1b",
+          "x": 30,
+          "y": 740,
+          "size": 10,
+          "bold": false,
+          "text": "das irregularidades, que deverão ser sanadas dentro do prazo determinado;"
+        },
+        {
+          "campo": "observacao_2",
+          "x": 30,
+          "y": 760,
+          "size": 10,
+          "bold": false,
+          "text": "2) Fica proibida a livre circulação do veículo."
+        }
+      ],
+      "formas": []
+    },
+    "termo-oficina": {
+      "linhas": "17879-17944",
+      "sequencia": [
+        "logo",
+        "campo:razao_social",
+        "campo:cnpj",
+        "campo:endereco",
+        "campo:telefone",
+        "campo:email",
+        "campo:titulo",
+        "campo:subtitulo",
+        "campo:eu_responsavel",
+        "campo:profissao",
+        "campo:rg_residencia",
+        "campo:numero_cargo",
+        "campo:empresa_oficina",
+        "campo:sede_oficina",
+        "campo:declaracao_1",
+        "campo:declaracao_2",
+        "campo:declaracao_3",
+        "campo:veiculo",
+        "campo:municipio_proprietario",
+        "campo:servico",
+        "campo:servico_linha",
+        "campo:responsabilidade_1",
+        "campo:responsabilidade_2",
+        "campo:responsabilidade_empresa",
+        "campo:responsabilidade_3",
+        "campo:ciencia_1",
+        "campo:ciencia_2",
+        "campo:local_data",
+        "campo:assinatura",
+        "campo:nome",
+        "campo:cargo_empresa",
+        "campo:telefone_responsavel",
+        "forma:carimbo",
+        "campo:carimbo"
+      ],
+      "logo": {
+        "x": 20,
+        "y": 15,
+        "width": 70,
+        "height": 70
+      },
+      "elementos": [
+        {
+          "campo": "razao_social",
+          "x": 130,
+          "y": 42,
+          "size": 16,
+          "bold": true,
+          "legado": "nomeEmp"
+        },
+        {
+          "campo": "cnpj",
+          "x": 130,
+          "y": 53,
+          "size": 8,
+          "bold": false,
+          "legado": "cnpjEmp"
+        },
+        {
+          "campo": "endereco",
+          "x": 130,
+          "y": 61,
+          "size": 8,
+          "bold": false,
+          "legado": "endEmp+' - '+bairroEmp+' - '+cidEmp"
+        },
+        {
+          "campo": "telefone",
+          "x": 130,
+          "y": 69,
+          "size": 8,
+          "bold": false,
+          "legado": "'<?=$foneEmp?>'"
+        },
+        {
+          "campo": "email",
+          "x": 130,
+          "y": 77,
+          "size": 8,
+          "bold": false,
+          "legado": "'<?=$emailEmp?>'"
+        },
+        {
+          "campo": "titulo",
+          "x": 180,
+          "y": 110,
+          "size": 14,
+          "bold": true,
+          "text": "TERMO DE RESPONSABILIDADE"
+        },
+        {
+          "campo": "subtitulo",
+          "x": 140,
+          "y": 130,
+          "size": 14,
+          "bold": true,
+          "text": "REGULARIZAÇÃO DE VEÍCULO APREENDIDO"
+        },
+        {
+          "campo": "eu_responsavel",
+          "x": 30,
+          "y": 170,
+          "size": 10,
+          "bold": false,
+          "text": "Eu, _________________________________________________, nacionalidade______________________________,"
+        },
+        {
+          "campo": "profissao",
+          "x": 30,
+          "y": 190,
+          "size": 10,
+          "bold": false,
+          "text": "profissão ______________________________________, portador do CPF __________________________________"
+        },
+        {
+          "campo": "rg_residencia",
+          "x": 30,
+          "y": 210,
+          "size": 10,
+          "bold": false,
+          "text": "e do RG ______________________, residente e domiciliado na ___________________________________________"
+        },
+        {
+          "campo": "numero_cargo",
+          "x": 30,
+          "y": 230,
+          "size": 10,
+          "bold": false,
+          "text": "nº _________, em ______________________________/_____, cargo ______________________________________"
+        },
+        {
+          "campo": "empresa_oficina",
+          "x": 30,
+          "y": 250,
+          "size": 10,
+          "bold": false,
+          "text": "da empresa ____________________________________________, inscrita no CNPJ _________________________,"
+        },
+        {
+          "campo": "sede_oficina",
+          "x": 30,
+          "y": 270,
+          "size": 10,
+          "bold": false,
+          "text": "com sede na _____________________________________________, na cidade de _____________________/_____,"
+        },
+        {
+          "campo": "declaracao_1",
+          "x": 30,
+          "y": 290,
+          "size": 10,
+          "bold": false,
+          "text": "vem por meio do presente termo, declarar que o veículo abaixo especificado, será conduzido à nossa empresa para"
+        },
+        {
+          "campo": "declaracao_2",
+          "x": 30,
+          "y": 310,
+          "size": 10,
+          "bold": false,
+          "text": "realização de serviços necessários para sua regularização junto aos órgão de trânsito, de acordo com as normas do"
+        },
+        {
+          "campo": "declaracao_3",
+          "x": 30,
+          "y": 330,
+          "size": 10,
+          "bold": false,
+          "text": "Código Brasileiro de Transito e conforme as exigências constantes na GRV nº _____________________."
+        },
+        {
+          "campo": "veiculo",
+          "x": 30,
+          "y": 370,
+          "size": 10,
+          "bold": false,
+          "legado": "\"Veículo/Marca/Modelo: \"+veicMarca+\", \"+veicModelo+\", placa \"+veicPlaca+\", renavam \"+veicRenavam+\",\""
+        },
+        {
+          "campo": "municipio_proprietario",
+          "x": 30,
+          "y": 390,
+          "size": 10,
+          "bold": false,
+          "text": "Município _______________________, proprietário ___________________________ CPF nº ___________________"
+        },
+        {
+          "campo": "servico",
+          "x": 30,
+          "y": 410,
+          "size": 10,
+          "bold": false,
+          "text": "Serviço a ser realizado: ___________________________________________________________________________"
+        },
+        {
+          "campo": "servico_linha",
+          "x": 30,
+          "y": 430,
+          "size": 10,
+          "bold": false,
+          "text": "_______________________________________________________________________________________________"
+        },
+        {
+          "campo": "responsabilidade_1",
+          "x": 30,
+          "y": 470,
+          "size": 10,
+          "bold": false,
+          "text": "Declaramos expressamente que nos responsabilizaremos pelo veículo apreendido, enquanto estiver sob nossa posse,"
+        },
+        {
+          "campo": "responsabilidade_2",
+          "x": 30,
+          "y": 490,
+          "size": 10,
+          "bold": false,
+          "text": "e que após os devidos reparos, realizaremos a devolução única e exclusivamente para o guincho designado pela"
+        },
+        {
+          "campo": "responsabilidade_empresa",
+          "x": 30,
+          "y": 510,
+          "size": 10,
+          "bold": false,
+          "legado": "\"empresa \"+nomeEmp+\" \"+cnpjEmp+\", para que retorne ao pátio de sua\""
+        },
+        {
+          "campo": "responsabilidade_3",
+          "x": 30,
+          "y": 530,
+          "size": 10,
+          "bold": false,
+          "text": "responsabilidade e de lá seja liberado a quem de direito."
+        },
+        {
+          "campo": "ciencia_1",
+          "x": 30,
+          "y": 570,
+          "size": 10,
+          "bold": false,
+          "text": "Declaramos expressamente estarmos cientes de que a entrega do veículo apreendido para terceiro ou diretamente"
+        },
+        {
+          "campo": "ciencia_2",
+          "x": 30,
+          "y": 590,
+          "size": 10,
+          "bold": false,
+          "text": "para o proprietário, caracterizará ato ilícito, passível das sanções criminais previstas no código penal brasileiro"
+        },
+        {
+          "campo": "local_data",
+          "x": 210,
+          "y": 650,
+          "size": 10,
+          "bold": false,
+          "legado": "\"\"+patioCid+\", em \"+dia+\" de \"+mesExtenso(mes)+\" de \"+ano+\".\""
+        },
+        {
+          "campo": "assinatura",
+          "x": 30,
+          "y": 720,
+          "size": 10,
+          "bold": false,
+          "text": "Assinatura: ________________________________"
+        },
+        {
+          "campo": "nome",
+          "x": 30,
+          "y": 740,
+          "size": 10,
+          "bold": false,
+          "text": "Nome: ____________________________________"
+        },
+        {
+          "campo": "cargo_empresa",
+          "x": 30,
+          "y": 760,
+          "size": 10,
+          "bold": false,
+          "text": "Cargo/Empresa: ____________________________"
+        },
+        {
+          "campo": "telefone_responsavel",
+          "x": 30,
+          "y": 780,
+          "size": 10,
+          "bold": false,
+          "text": "Telefone: __________________________________"
+        },
+        {
+          "campo": "carimbo",
+          "x": 360,
+          "y": 705,
+          "size": 8,
+          "bold": false,
+          "text": "Carimbo CNPJ:"
+        }
+      ],
+      "formas": [
+        {
+          "forma": "carimbo",
+          "tipo": "rect",
+          "x": 350,
+          "y": 690,
+          "width": 200,
+          "height": 120,
+          "radius": 7
+        }
+      ]
+    }
+  },
+  "casos": {
+    "exemplo": {
+      "payload": {
+        "documentType": "TRANSPORT_AUTHORIZATION",
+        "documentTypeLabel": "Autorização de transporte",
+        "issuedAt": "2026-12-12T15:00:00.000Z",
+        "personalData": false,
+        "process": {
+          "id": "550e8400-e29b-41d4-a716-446655440000",
+          "yardId": "660e8400-e29b-41d4-a716-446655440000",
+          "vehiclePlate": "ABC1D23",
+          "vehicleBrand": "Marca X",
+          "vehicleModel": "Modelo Y",
+          "vehicleColor": "Prata",
+          "vehicleYear": "2020",
+          "vehicleChassis": "9BWZZZ000XX000000",
+          "vehicleRenavam": "12345678900"
+        },
+        "party": null,
+        "release": null,
+        "print": {
+          "issuer": {
+            "legalName": "Empresa Exemplo Ltda",
+            "document": "11222333000181"
+          },
+          "letterhead": {
+            "branchId": "770e8400-e29b-41d4-a716-446655440000",
+            "hasLogo": true,
+            "address": "Rua da Matriz Exemplo, 10 - Centro Exemplo - Cidade Exemplo",
+            "phone": "(11) 3000-0000",
+            "email": "contato@example.invalid"
+          },
+          "yard": {
+            "name": "Pátio Exemplo",
+            "street": "Rua do Pátio Exemplo",
+            "number": "100",
+            "neighborhood": "Bairro Exemplo",
+            "city": "Cidade Exemplo",
+            "state": "SP",
+            "timezone": "America/Sao_Paulo"
+          },
+          "vehicleTypeName": "Automóvel",
+          "issuedDateLong": "12 de Dezembro de 2026",
+          "ombudsman": {
+            "phone": "",
+            "email": ""
+          }
+        }
+      },
+      "esperado": {
+        "autorizacao-transporte": {
+          "razao_social": "Empresa Exemplo Ltda",
+          "endereco": "Rua da Matriz Exemplo, 10 - Centro Exemplo - Cidade Exemplo",
+          "fone_ouvidoria": "Fone Ouvidoria: ",
+          "email_ouvidoria": "e-mail Ouvidoria: ",
+          "valor_tipo": "Automóvel",
+          "valor_placa": "ABC1D23",
+          "valor_marca": "Marca X",
+          "valor_modelo": "Modelo Y",
+          "valor_ano": "2020",
+          "valor_cor": "Prata",
+          "valor_chassi": "9BWZZZ000XX000000",
+          "valor_renavam": "12345678900",
+          "valor_inquerito": "",
+          "valor_processo": "",
+          "valor_re": "",
+          "valor_entrega_endereco": "Rua do Pátio Exemplo, 100",
+          "valor_entrega_bairro": "Bairro Exemplo",
+          "valor_entrega_cidade": "Cidade Exemplo - SP"
+        },
+        "termo-condutor": {
+          "razao_social": "Empresa Exemplo Ltda",
+          "cnpj": "CNPJ: 11.222.333/0001-81",
+          "endereco": "Rua da Matriz Exemplo, 10 - Centro Exemplo - Cidade Exemplo",
+          "telefone": "(11) 3000-0000",
+          "email": "contato@example.invalid",
+          "veiculo": "veículo (marca/modelo) Marca X Modelo Y de cor Prata, placa ABC1D23.",
+          "patio": "Empresa Exemplo Ltda, Pátio Exemplo, Rua do Pátio Exemplo, 100, Bairro Exemplo, ",
+          "patio_cidade": "Cidade Exemplo, SP ___________________________.",
+          "local_data": "Cidade Exemplo, em 12 de Dezembro de 2026."
+        },
+        "termo-oficina": {
+          "razao_social": "Empresa Exemplo Ltda",
+          "cnpj": "CNPJ: 11.222.333/0001-81",
+          "endereco": "Rua da Matriz Exemplo, 10 - Centro Exemplo - Cidade Exemplo",
+          "telefone": "(11) 3000-0000",
+          "email": "contato@example.invalid",
+          "veiculo": "Veículo/Marca/Modelo: Marca X, Modelo Y, placa ABC1D23, renavam 12345678900,",
+          "responsabilidade_empresa": "empresa Empresa Exemplo Ltda CNPJ: 11.222.333/0001-81, para que retorne ao pátio de sua",
+          "local_data": "Cidade Exemplo, em 12 de Dezembro de 2026."
+        }
+      }
+    }
+  }
+}
