@@ -22,12 +22,13 @@ import {
   type AccountReader,
   type FinancialAccountRef,
   type FinancialEntryAggregateReader,
+  type FinancialEntryReplayReader,
   type FinancialEntryRepository,
 } from "./financial-entry.repository.js";
 
 type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
 
-export class PrismaFinancialEntryRepository implements FinancialEntryRepository, FinancialEntryAggregateReader {
+export class PrismaFinancialEntryRepository implements FinancialEntryRepository, FinancialEntryAggregateReader, FinancialEntryReplayReader {
   constructor(private readonly client: PrismaExecutor) {}
 
   async create(input: CreateFinancialEntryInput): Promise<FinancialEntry> {
@@ -71,6 +72,19 @@ export class PrismaFinancialEntryRepository implements FinancialEntryRepository,
   async findById(tenantId: string, financialEntryId: string): Promise<FinancialEntry | undefined> {
     // Retorna mesmo deletado (GET e o pré-check das mutações decidem 404 no serviço).
     const record = await this.client.financialEntry.findFirst({ where: { tenant_id: tenantId, id: financialEntryId } });
+    return record ? mapRecord(record) : undefined;
+  }
+
+  // B-LEG-M04-03c (R6.2) — detentor ATIVO da chave de idempotência, por organização + título + chave.
+  // `deleted_at IS NULL` espelha o predicado do índice parcial; nunca atravessa organização.
+  async findActiveEntryByTitleAndClientActionId(
+    tenantId: string,
+    titleId: string,
+    clientActionId: string,
+  ): Promise<FinancialEntry | undefined> {
+    const record = await this.client.financialEntry.findFirst({
+      where: { tenant_id: tenantId, title_id: titleId, client_action_id: clientActionId, deleted_at: null },
+    });
     return record ? mapRecord(record) : undefined;
   }
 
@@ -195,7 +209,7 @@ export class PrismaAccountReader implements AccountReader {
   }
 }
 
-export class RlsPrismaFinancialEntryRepository implements FinancialEntryRepository, FinancialEntryAggregateReader {
+export class RlsPrismaFinancialEntryRepository implements FinancialEntryRepository, FinancialEntryAggregateReader, FinancialEntryReplayReader {
   constructor(private readonly prismaClient: PrismaClient) {}
 
   create(input: CreateFinancialEntryInput): Promise<FinancialEntry> {
@@ -212,6 +226,15 @@ export class RlsPrismaFinancialEntryRepository implements FinancialEntryReposito
   }
   findById(tenantId: string, financialEntryId: string): Promise<FinancialEntry | undefined> {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaFinancialEntryRepository(tx).findById(tenantId, financialEntryId));
+  }
+  findActiveEntryByTitleAndClientActionId(
+    tenantId: string,
+    titleId: string,
+    clientActionId: string,
+  ): Promise<FinancialEntry | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) =>
+      new PrismaFinancialEntryRepository(tx).findActiveEntryByTitleAndClientActionId(tenantId, titleId, clientActionId),
+    );
   }
   update(input: UpdateFinancialEntryInput): Promise<FinancialEntry | undefined> {
     return withTenantRls(this.prismaClient, input.tenantId, async (tx) => {
