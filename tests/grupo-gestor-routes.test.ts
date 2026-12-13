@@ -461,6 +461,11 @@ const SUMMARY_FINANCIAL_KEYS = [
   "receivable.openAmount", "receivable.openCount", "receivable.overdueAmount", "receivable.overdueCount", "receivable.inDisputeCount",
   "payable.openAmount", "payable.openCount", "payable.overdueAmount", "payable.overdueCount", "payable.inDisputeCount",
   "settledThisMonth.competencia", "settledThisMonth.inflow", "settledThisMonth.outflow",
+  // B-LEG-M13-08a: o painel de grupo reusa `toFinancialSummaryDto` ("MESMO formato do GET /financial-summary",
+  // group-panel.dto.ts:2), então o novo resumo por meio de pagamento entra no contrato consolidado. São agregados
+  // de dinheiro/contagem por meio (mesma classe de sensibilidade de settledThisMonth; sem tenant_id/token/caminho).
+  "settledByPaymentMethod[].paymentMethod", "settledByPaymentMethod[].inflow", "settledByPaymentMethod[].outflow",
+  "settledByPaymentMethod[].net", "settledByPaymentMethod[].entryCount",
   "cash.totalBalance", "cash.accountCount", "cash.currency",
   "cheques.pendingReceivedCount", "cheques.pendingReceivedAmount", "cheques.pendingIssuedCount", "cheques.pendingIssuedAmount",
   "cheques.linkedPendingCount", "cheques.linkedPendingAmount",
