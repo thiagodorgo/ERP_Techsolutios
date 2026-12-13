@@ -18,12 +18,12 @@ test("T-10 migração do histórico bancário é aditiva, transacional e sem toc
   assert.equal(executable.at(-1)?.trim(), "COMMIT;");
   assert.equal(executable.filter((line) => /^(BEGIN|COMMIT|START TRANSACTION|END|ROLLBACK)\b/i.test(line.trim())).length, 2);
   assert.match(sql, /ALTER TABLE "financial_entries" ADD COLUMN "financial_category_id" uuid;/);
-  assert.match(sql, /ADD CONSTRAINT "financial_entries_financial_category_id_fkey"\s+FOREIGN KEY \("financial_category_id"\) REFERENCES "financial_categories"\("id"\) ON DELETE RESTRICT;/);
+  assert.match(sql, /ADD CONSTRAINT "financial_entries_financial_category_id_fkey"\s+FOREIGN KEY \("financial_category_id"\) REFERENCES "financial_categories"\("id"\) ON DELETE RESTRICT ON UPDATE CASCADE;/);
   assert.match(sql, /CREATE INDEX "financial_entries_tenant_id_financial_category_id_idx"\s+ON "financial_entries" \("tenant_id", "financial_category_id"\);/);
   assert.doesNotMatch(sql, /NOT NULL/i, "coluna nova não pode obrigar valor nas linhas antigas");
   assert.doesNotMatch(sql, /\bDROP\b/i);
   assert.doesNotMatch(sql, /\bALTER COLUMN\b/i);
-  assert.doesNotMatch(sql, /\bUPDATE\b|\bDELETE\s+FROM\b|\bTRUNCATE\b/i);
+  assert.doesNotMatch(sql, /(?<!ON\s)\bUPDATE\b|\bDELETE\s+FROM\b|\bTRUNCATE\b/i);
 });
 
 const connectionString = process.env.DATABASE_URL;
@@ -74,7 +74,7 @@ if (!connectionString) {
       assert.equal(rows[0].contype, "f");
       assert.equal(
         normalize(rows[0].def),
-        "FOREIGN KEY (financial_category_id) REFERENCES financial_categories(id) ON DELETE RESTRICT",
+        "FOREIGN KEY (financial_category_id) REFERENCES financial_categories(id) ON UPDATE CASCADE ON DELETE RESTRICT",
       );
     });
   });

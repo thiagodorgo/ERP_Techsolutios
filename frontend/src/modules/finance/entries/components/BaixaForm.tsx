@@ -346,11 +346,11 @@ export function BaixaForm({
               </option>
             ))}
           </select>
-          {history.loading ? <small style={{ color: "#64748B" }}>Carregando históricos…</small> : null}
-          {history.forbidden ? <small style={{ color: "#B91C1C" }}>Seu perfil não pode consultar os históricos.</small> : null}
-          {history.error ? <small style={{ color: "#B91C1C" }}>{history.error}</small> : null}
+          {history.loading ? <small>Carregando históricos…</small> : null}
+          {history.forbidden ? <small>Seu perfil não pode consultar os históricos.</small> : null}
+          {history.error ? <small>{history.error}</small> : null}
           {!history.loading && !history.forbidden && !history.error && history.items.length === 0 ? (
-            <small style={{ color: "#B45309" }}>Nenhum histórico ativo disponível.</small>
+            <small>Nenhum histórico ativo disponível.</small>
           ) : null}
         </label>
         <label className="ui-field">
