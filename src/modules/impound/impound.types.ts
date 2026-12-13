@@ -85,6 +85,7 @@ export type ProcessRegime = {
   readonly dailyDateOvernightRule?: boolean;
   readonly dailyFreeAllowance?: string;
   readonly dailyQuantityCap?: string;
+  readonly entryCompositionRequired?: boolean;
 };
 
 export type ImpoundProcess = {
@@ -389,8 +390,27 @@ export type UpdateImpoundProcessInput = {
 // B-LEG-M01-02 — filas da tela principal do velho (mesma grade, conjuntos de estados distintos). A fila
 // "em pátio" = custódia ativa + recepção + bloqueio + leilão (equivalente ao modo A do velho); "liberados"
 // = liberado (modo B). As filas R/O (outro destino/oficial de justiça) nascem no B-LEG-M01-01.
-export const IMPOUND_QUEUES = ["in_yard", "released"] as const;
+export const IMPOUND_QUEUES = ["in_yard", "released", "auction"] as const;
 export type ImpoundQueue = (typeof IMPOUND_QUEUES)[number];
+
+// B-LEG-M06-01c0 — funil de leilão: os 6 estados na ordem do rito (mesma ordem do adapter da tela).
+export const AUCTION_FUNNEL_STATUSES = [
+  "AUCTION_ELIGIBLE",
+  "AUCTION_PREP",
+  "LOTTED",
+  "AUCTIONED",
+  "AUCTION_CLOSED",
+  "DIRECT_RECYCLING",
+] as const satisfies readonly ImpoundStatus[];
+
+export type AuctionFunnelResult = {
+  readonly stages: { readonly status: ImpoundStatus; readonly count: number }[];
+  readonly total: number;
+  readonly eligible_without_lot: {
+    readonly total: number;
+    readonly by_vehicle_type: { readonly vehicle_type_id: string | null; readonly name: string | null; readonly count: number }[];
+  };
+};
 
 // B-LEG-M01-02 — ordenação de servidor. Campos ordenáveis = colunas que mapeiam direto para impound_processes
 // (allowlist: nada fora desta lista chega ao ORDER BY). Desempate sempre por id, para a página não oscilar.
@@ -424,6 +444,9 @@ export type ListImpoundProcessInput = {
   readonly financialInstitutionId?: string;
   readonly financed?: boolean;
   readonly restrictionType?: LegalRestrictionType | "ANY";
+  readonly withoutActiveAuctionLot?: boolean;
+  // B-LEG-M08-03b — lacuna de pessoa (Sem proprietário / Proprietário sem endereço).
+  readonly personGap?: PersonGap;
   readonly allowedBranchIds?: readonly string[];
   readonly allowedYardIds?: readonly string[];
   readonly allowedProfileIds?: readonly string[];
@@ -457,6 +480,8 @@ export type ImpoundProcessListRow = ImpoundProcess & {
   // B-LEG-M01-04a (A4) — motivos EM TEXTO das restrições ATIVAS do processo. Vetor vazio = nenhuma restrição
   // registrada; nunca significa "consultado e sem restrição" (T-03). case_number NUNCA entra aqui (A9).
   readonly restrictionAlerts?: readonly LegalRestrictionAlert[];
+  readonly vehicleTypeName?: string | null;
+  readonly activeAuctionEvent?: { readonly id: string; readonly name: string } | null;
 };
 
 // Alerta textual da lista: tipo + motivo. Sem número de processo judicial, sem tenant, sem autor.
@@ -527,6 +552,18 @@ export type UpsertOperationalProfileInput = {
   readonly removalKm?: string;
   readonly removalPlatformType?: string;
   readonly updatedBy: string;
+};
+
+export const PERSON_GAPS = ["missing_owner", "owner_missing_address"] as const;
+export type PersonGap = (typeof PERSON_GAPS)[number];
+
+// Resumo de processo para contagens escopadas da fatia 03b-a (insights). Sem PII.
+export type ImpoundProcessSummary = {
+  readonly id: string;
+  readonly yardId?: string;
+  readonly profileId: string;
+  readonly branchId?: string;
+  readonly createdAt: Date;
 };
 
 export type ListImpoundProcessResult = {

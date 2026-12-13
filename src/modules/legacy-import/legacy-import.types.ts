@@ -228,6 +228,7 @@ export class LegacyImportError extends Error {
       | "invalid_legacy_import_input"
       | "legacy_import_batch_not_found"
       | "legacy_import_checkpoint_identity_mismatch"
+      | "legacy_m02_reconciliation_mismatch"
       | "legacy_import_decision_required",
     readonly reason: string,
   ) {

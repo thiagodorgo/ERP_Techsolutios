@@ -1,4 +1,8 @@
 import { env } from "../../config/env.js";
+import { deriveBusinessDate } from "../../config/business-time.js";
+import { canAccessScopedResource, resolveActorAccessScope, type EffectiveUserAccessScope, type UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
+import { LEGAL_RESTRICTION_TYPE_LABELS } from "../impound/impound.dto.js";
+import { getMemoryVehicleTypeRepositoryForTests } from "../vehicle-types/vehicle-types.service.js";
 import type { AccrueProcessResult, ReleaseChargeState } from "../charging/charge.types.js";
 import { createMemoryChargeService } from "../charging/charge.service.js";
 import { verifyChain, type VerifyChainResult } from "../impound/impound.hashchain.js";
@@ -14,9 +18,9 @@ import { getMemoryReleaseRepositoryForTests } from "../release/release.service.j
 import { getMemoryBranchRepositoryForTests } from "../branches/branch.service.js";
 import type { ReleaseChargeBasis } from "../release/release.types.js";
 import { isAuctionDeadlineReached, isOwnerInitialSatisfied } from "./auction.eligibility.js";
-import { evaluateScrapEdictGate, findActiveSoldRound, isEdictComplete, isResalePending, isRoundNotNew, InMemoryAuctionRepository, type AuctionRepository } from "./auction.repository.js";
+import { auctionLotVehicleLabel, evaluateScrapEdictGate, findActiveSoldRound, isEdictComplete, isResalePending, isRoundNotNew, InMemoryAuctionRepository, type AuctionRepository } from "./auction.repository.js";
 import { InMemoryAuctionEventRepository, type AuctionEventRepository } from "./auction.repository.js";
-import { AUCTION_EVENT_SORT_FIELDS, type AuctionActorContext, type AuctionEventFields, type AuctionEventListQuery } from "./auction.types.js";
+import { AUCTION_EVENT_SITUATIONS, AUCTION_EVENT_SORT_FIELDS, AUCTION_EVENT_WINDOWS, type AuctionActorContext, type AuctionEventFields, type AuctionEventListQuery, type AuctionEventRecord, type AuctionEventSituation, type AuctionEventSummary, type AuctionEventWindow, type AuctionLotProcessSnapshot } from "./auction.types.js";
 import { custodyDocumentationGap as resolveCustodyDocumentationGap } from "./auction.custody-documentation.js";
 import {
   AuctionError,
@@ -815,22 +819,93 @@ function page(query: RawRecord) {
   return { offset: (pageValue - 1) * limit, limit, page: pageValue };
 }
 
+function parseEventSituation(value: unknown): AuctionEventSituation | undefined {
+  if (value === undefined || value === null || value === "") return undefined;
+  const normalized = typeof value === "string" ? value.trim() : "";
+  if (!(AUCTION_EVENT_SITUATIONS as readonly string[]).includes(normalized)) {
+    throw new AuctionError(422, "AUCTION_INVALID", "situation_invalid", "situation must be one of draft, published, passed or cancelled.");
+  }
+  return normalized as AuctionEventSituation;
+}
+
+function parseEventWindow(value: unknown): AuctionEventWindow | undefined {
+  if (value === undefined || value === null || value === "") return undefined;
+  const normalized = typeof value === "string" ? value.trim() : "";
+  if (!(AUCTION_EVENT_WINDOWS as readonly string[]).includes(normalized)) {
+    throw new AuctionError(422, "AUCTION_INVALID", "window_invalid", "window must be next_30.");
+  }
+  return normalized as AuctionEventWindow;
+}
+
+function parseDateOnlyFilter(value: unknown, reason: "auction_on_from_invalid" | "auction_on_to_invalid" | "on_date_invalid"): string | undefined {
+  if (value === undefined || value === null || value === "") return undefined;
+  const normalized = typeof value === "string" ? value.trim() : "";
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(normalized) || Number.isNaN(new Date(normalized + "T00:00:00.000Z").getTime())) {
+    throw new AuctionError(422, "AUCTION_INVALID", reason, "Date must be in YYYY-MM-DD format.");
+  }
+  return normalized;
+}
+
+function parseEventClassificationFilter(value: unknown): AuctionEventListQuery["classification"] {
+  if (value === undefined || value === null || value === "") return undefined;
+  const normalized = typeof value === "string" ? value.trim() : "";
+  if (normalized === "none") return "none";
+  return parseClassification(normalized);
+}
+
+function parseSummaryMonth(value: unknown): string {
+  const fallback = deriveBusinessDate(new Date()).slice(0, 7);
+  if (value === undefined || value === null || value === "") return fallback;
+  const normalized = typeof value === "string" ? value.trim() : "";
+  if (!/^\d{4}-\d{2}$/.test(normalized) || Number.isNaN(new Date(normalized + "-01T00:00:00.000Z").getTime())) {
+    throw new AuctionError(422, "AUCTION_INVALID", "month_invalid", "month must be in YYYY-MM format.");
+  }
+  return normalized;
+}
+
+function parseRequiredEdictOn(body: RawRecord): Date {
+  const value = body.edict_on;
+  const normalized = typeof value === "string" ? value.trim() : "";
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(normalized) || Number.isNaN(new Date(normalized + "T00:00:00.000Z").getTime())) {
+    throw new AuctionError(422, "AUCTION_INVALID", "edict_on_invalid", "edict_on must be a valid date (YYYY-MM-DD).");
+  }
+  return new Date(normalized + "T00:00:00.000Z");
+}
+
 function listQuery(query: RawRecord): AuctionEventListQuery {
   const { offset, limit } = page(query);
   const sort = query.sort === undefined ? "auction_on" : query.sort;
   if (typeof sort !== "string" || !(AUCTION_EVENT_SORT_FIELDS as readonly string[]).includes(sort))
     throw new AuctionError(422, "AUCTION_INVALID", "sort_invalid", "Sort field is invalid.");
+  const branchId = query.branch_id === undefined && query.branchId === undefined
+    ? undefined
+    : parseRequiredUuid(query.branch_id ?? query.branchId, "branch_id");
   return {
     search: typeof query.search === "string" ? query.search.trim().slice(0, 100) : "",
     sort: sort as AuctionEventListQuery["sort"],
     order: query.order === "asc" ? "asc" : "desc",
     offset, limit,
     includeCancelled: query.includeCancelled === "true",
+    today: deriveBusinessDate(new Date()),
+    situation: parseEventSituation(query.situation),
+    window: parseEventWindow(query.window),
+    classification: parseEventClassificationFilter(query.classification),
+    branchId,
+    auctionOnFrom: parseDateOnlyFilter(query.auction_on_from ?? query.auctionOnFrom, "auction_on_from_invalid"),
+    auctionOnTo: parseDateOnlyFilter(query.auction_on_to ?? query.auctionOnTo, "auction_on_to_invalid"),
+    onDate: parseDateOnlyFilter(query.on_date ?? query.onDate, "on_date_invalid"),
   };
 }
 
 export class AuctionEventService {
-  constructor(private readonly repository: AuctionEventRepository) {}
+  constructor(private readonly repository: AuctionEventRepository, private readonly accessScopes?: UserAccessScopeReader) {}
+
+  private async resolveScope(actor: AuctionActorContext): Promise<EffectiveUserAccessScope> {
+    if (!this.accessScopes) {
+      return { organizationWide: true, branchIds: new Set(), yardIds: new Set(), teamIds: new Set(), authorityIds: new Set() };
+    }
+    return resolveActorAccessScope(this.accessScopes, actor);
+  }
 
   create(actor: AuctionActorContext, body: RawRecord) {
     return this.repository.create(actor.tenantId, actor.userId, parseRequiredUuid(body.client_action_id, "client_action_id"), readEventFields(body));
@@ -843,6 +918,14 @@ export class AuctionEventService {
     const event = await this.repository.get(actor.tenantId, id);
     if (!event) throw new AuctionError(404, "AUCTION_EVENT_NOT_FOUND", "event_not_found", "Auction event was not found.");
     return { event, changes: await this.repository.changes(actor.tenantId, id) };
+  }
+  async summary(actor: AuctionActorContext, query: RawRecord): Promise<AuctionEventSummary> {
+    const today = deriveBusinessDate(new Date());
+    const month = parseSummaryMonth(query.month);
+    const scope = await this.resolveScope(actor);
+    return this.repository.summary(actor.tenantId, { today, month },
+      (process) => scope.organizationWide || canAccessScopedResource(scope, { yardId: process.yardId ?? undefined, authorityId: process.profileId }),
+      scope);
   }
   async update(actor: AuctionActorContext, eventId: string, body: RawRecord) {
     const id = parseRequiredUuid(eventId, "eventId");
@@ -870,8 +953,25 @@ export class AuctionEventService {
   async listLots(actor: AuctionActorContext, eventId: string, query: RawRecord) {
     const id = parseRequiredUuid(eventId, "eventId");
     if (!await this.repository.get(actor.tenantId, id)) throw new AuctionError(404, "AUCTION_EVENT_NOT_FOUND", "event_not_found", "Auction event was not found.");
+    const scope = await this.resolveScope(actor);
     const { offset, limit } = page(query);
-    return this.repository.listLots(actor.tenantId, id, offset, limit);
+    const result = await this.repository.listLots(actor.tenantId, id, offset, limit);
+    return { ...result, items: result.items.map((item) => {
+      if (!item.process) return item;
+      const summary = item.process;
+      const visible = canAccessScopedResource(scope, { yardId: summary.yardId, authorityId: summary.profileId });
+      return visible ? item : { ...item, process: null, process_restricted: true };
+    }) };
+  }
+  async publish(actor: AuctionActorContext, eventId: string, body: RawRecord): Promise<AuctionEventRecord> {
+    const id = parseRequiredUuid(eventId, "eventId");
+    const event = await this.repository.get(actor.tenantId, id);
+    if (!event) throw new AuctionError(404, "AUCTION_EVENT_NOT_FOUND", "event_not_found", "Auction event was not found.");
+    const scope = await this.resolveScope(actor);
+    if (!scope.organizationWide && !canAccessScopedResource(scope, { branchId: event.branchId })) {
+      throw new AuctionError(404, "AUCTION_EVENT_NOT_FOUND", "event_not_found", "Auction event was not found.");
+    }
+    return this.repository.publishByEvent(actor.tenantId, id, actor.userId, expectedVersion(body), parseRequiredEdictOn(body));
   }
 }
 
@@ -879,15 +979,53 @@ const memoryEventRepository = new InMemoryAuctionEventRepository(
   async (tenantId, processId) => Boolean(await getMemoryImpoundRepositoryForTests().findProcessById(tenantId, processId)),
   async (tenantId, processId) => findActiveSoldRound((await memoryAuctionRepository.getState(tenantId, processId))?.attempts ?? []) !== undefined,
   async (tenantId, branchId) => Boolean(await getMemoryBranchRepositoryForTests().findById(tenantId, branchId)),
+  async (tenantId, processIds) => {
+    const impound = getMemoryImpoundRepositoryForTests();
+    const vehicleTypes = getMemoryVehicleTypeRepositoryForTests();
+    const restrictions = await impound.listActiveLegalRestrictions(tenantId, processIds);
+    const map = new Map<string, AuctionLotProcessSnapshot>();
+    for (const id of processIds) {
+      const process = await impound.findProcessById(tenantId, id);
+      if (!process) continue;
+      const type = process.vehicleTypeId ? await vehicleTypes.findById(tenantId, process.vehicleTypeId) : undefined;
+      map.set(id, {
+        yardId: process.yardId ?? null,
+        profileId: process.profileId,
+        plate: process.vehiclePlate ?? null,
+        vehicleLabel: auctionLotVehicleLabel(process.vehicleBrand, process.vehicleModel),
+        vehicleTypeName: type?.name ?? null,
+        enteredAt: process.enteredAt ?? null,
+        restrictionAlerts: restrictions.filter((restriction) => restriction.processId === id).map((restriction) => ({ type: restriction.type, label: LEGAL_RESTRICTION_TYPE_LABELS[restriction.type] })),
+      });
+    }
+    return map;
+  },
+  async (tenantId, branchIds) => {
+    const branches = getMemoryBranchRepositoryForTests();
+    const map = new Map<string, string>();
+    for (const id of branchIds) {
+      const branch = await branches.findById(tenantId, id);
+      if (branch) map.set(id, branch.name);
+    }
+    return map;
+  },
 );
 memoryAuctionRepository.setEventRepository(memoryEventRepository);
+getMemoryImpoundRepositoryForTests().setAuctionEventLookup((tenantId, processId) => memoryEventRepository.activeAuctionEventFor(tenantId, processId));
+getMemoryImpoundRepositoryForTests().setVehicleTypeNameLookup(async (tenantId, vehicleTypeId) => (await getMemoryVehicleTypeRepositoryForTests().findById(tenantId, vehicleTypeId))?.name ?? null);
 let prismaEventService: Promise<AuctionEventService> | undefined;
 
 export function getMemoryAuctionEventRepositoryForTests(): InMemoryAuctionEventRepository { return memoryEventRepository; }
 
 export async function createDefaultAuctionEventService(): Promise<AuctionEventService> {
   if (env.CORE_SAAS_PERSISTENCE !== "prisma") return new AuctionEventService(memoryEventRepository);
-  prismaEventService ??= import("./auction-prisma.repository.js")
-    .then(async ({ createPrismaAuctionEventRepository }) => new AuctionEventService(await createPrismaAuctionEventRepository()));
+  prismaEventService ??= (async () => {
+    const [{ createPrismaAuctionEventRepository }, { prisma }, { RlsUserAccessScopeRepository }] = await Promise.all([
+      import("./auction-prisma.repository.js"),
+      import("../../database/prisma.js"),
+      import("../core-saas/repositories/user-access-scope.repository.js"),
+    ]);
+    return new AuctionEventService(await createPrismaAuctionEventRepository(), new RlsUserAccessScopeRepository(prisma));
+  })();
   return prismaEventService;
 }

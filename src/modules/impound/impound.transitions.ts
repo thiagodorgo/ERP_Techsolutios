@@ -21,7 +21,7 @@ export const IMPOUND_TRANSITIONS: Readonly<Record<ImpoundStatus, readonly Impoun
     "DIRECT_RECYCLING",
     "JUDICIAL_HOLD",
   ],
-  RELEASE_IN_PROGRESS: ["RELEASED"],
+  RELEASE_IN_PROGRESS: ["RELEASED", "ACTIVE_CUSTODY"],
   RELEASED_FOR_REPAIR: ["ACTIVE_CUSTODY", "RELEASED"], // art. 23 §1º / CTB art. 271 §2
   RELEASED: [], // sink (retido — I9)
   AUCTION_ELIGIBLE: ["AUCTION_PREP", "DIRECT_RECYCLING"], // CTB §§16-18 (reciclagem direta)
@@ -41,6 +41,8 @@ export const IMPOUND_TRANSITIONS: Readonly<Record<ImpoundStatus, readonly Impoun
 export type TransitionInputs = {
   readonly reason?: string;
   readonly inspectionComplete?: boolean;
+  readonly entryCompositionRequired?: boolean;
+  readonly entryCompositionResolved?: boolean;
   // Ω5P PR-10a (I5) — insumos SINTÉTICOS das guardas de liberação (mesmo padrão do inspectionComplete/F2). O
   // release.service computa as precondições REAIS via repositório (charging + release) e injeta AQUI; as guardas
   // são PURAS e só leem estas flags. Ausência numa aresta de release ⇒ 409 defensivo release_gate_unresolved (a
@@ -51,6 +53,7 @@ export type TransitionInputs = {
   // (mesmo padrão dos de release). O release.service resolve as precondições REAIS (dossiê FOR_REPAIR) e injeta
   // AQUI; as guardas são PURAS e só leem estas flags.
   readonly releaseForRepair?: ReleaseForRepairStartGateInput;
+  readonly releaseRevert?: ReleaseRevertGateInput;
   readonly releaseForRepairReturn?: ReleaseForRepairReturnGateInput;
   // Ω5P PR-12 (CTB art. 328 / Lei 13.160/2015 / Res. 1025 art. 25-26 — I8) — insumo SINTÉTICO da guarda de
   // ELEGIBILIDADE ao leilão (mesmo padrão dos de release). O auction.service resolve as precondições REAIS (scope/
@@ -107,6 +110,11 @@ export type ReleaseForRepairStartGateInput = {
   readonly recipientMissing: boolean;
 };
 
+// B-LEG-M09-05 — REVOGAÇÃO PRÉ-SAÍDA (RELEASE_IN_PROGRESS→ACTIVE_CUSTODY). Só o release.service dirige esta
+// aresta (nunca o endpoint genérico): a guarda exige o gate resolvido; o efeito não descongela (setFrozenAt=false).
+export type ReleaseRevertGateInput = {
+  readonly active: boolean;
+};
 // Ω5P PR-10b — RETORNO do reparo (RELEASED_FOR_REPAIR→ACTIVE_CUSTODY). Guarda LEVE: só a legalidade (portão 1) + o
 // dossiê FOR_REPAIR ativo. Sem reconciliação/quitação. NÃO congela.
 export type ReleaseForRepairReturnGateInput = {
@@ -219,13 +227,21 @@ const edgeKey = (from: ImpoundStatus, to: ImpoundStatus): string => `${from}->${
 
 // I3 — CUSTODIA_ATIVA só com vistoria de recepção completa (art. 9º I). Em PR-05 o predicado exige o marcador
 // `inspectionComplete` (flag/guardInput sintético); PR-06 lê a vistoria real. Reason DISTINTO da legalidade.
-function guardReceptionInspection(_process: ImpoundProcess, inputs: TransitionInputs): void {
-  if (inputs.inspectionComplete !== true) {
+function guardReceptionInspection(_process: ImpoundProcess, input: TransitionInputs): void {
+  if (input.inspectionComplete !== true) {
     throw new ImpoundError(
       409,
       "IMPOUND_GUARD_FAILED",
       "reception_inspection_incomplete",
       "ACTIVE_CUSTODY requires a complete reception inspection (art. 9º I).",
+    );
+  }
+  if (input.entryCompositionRequired && !input.entryCompositionResolved) { // M03-03c entry gate
+    throw new ImpoundError(
+      409,
+      "IMPOUND_GUARD_FAILED",
+      "entry_composition_missing",
+      "Entry charges or a justified exemption must be registered before active custody.",
     );
   }
 }
@@ -325,6 +341,19 @@ function guardReleaseForRepairStart(_process: ImpoundProcess, inputs: Transition
   }
 }
 
+// B-LEG-M09-05 — REVOGAÇÃO pré-saída (RELEASE_IN_PROGRESS→ACTIVE_CUSTODY). PURA: só aceita o gate resolvido
+// pelo release.service; sem ele o endpoint genérico de transição não consegue dirigir a aresta.
+function guardReleaseRevert(_process: ImpoundProcess, inputs: TransitionInputs): void {
+  const gate = inputs.releaseRevert;
+  if (!gate || !gate.active) {
+    throw new ImpoundError(
+      409,
+      "IMPOUND_GUARD_FAILED",
+      "release_gate_unresolved",
+      "Release transitions must be driven by the release service (gate not resolved).",
+    );
+  }
+}
 // Ω5P PR-10b — RETORNO do reparo (RELEASED_FOR_REPAIR→ACTIVE_CUSTODY). PURA e LEVE: a legalidade é do portão 1; a
 // guarda só confirma que há um dossiê FOR_REPAIR ativo. NÃO congela nem descongela (applyTransition é set-only).
 function guardReleaseForRepairReturn(_process: ImpoundProcess, inputs: TransitionInputs): void {
@@ -533,6 +562,8 @@ const GUARDS: Readonly<Record<string, GuardSpec>> = {
   [edgeKey("ACTIVE_CUSTODY", "RELEASE_IN_PROGRESS")]: { kind: "enabled", setFrozenAt: true, guard: guardReleaseStart },
   // Salto B: consumação (I5). Sem setFrozenAt (já congelado em A). Efeito atômico (RELEASE + release + vacate) no repo.
   [edgeKey("RELEASE_IN_PROGRESS", "RELEASED")]: { kind: "enabled", guard: guardReleaseGate },
+  // B-LEG-M09-05 — revogação PRÉ-SAÍDA: volta à custódia sem descongelar (o período futuro é da fatia 05b).
+  [edgeKey("RELEASE_IN_PROGRESS", "ACTIVE_CUSTODY")]: { kind: "enabled", setFrozenAt: false, guard: guardReleaseRevert },
   // Ω5P PR-10b — SAÍDA p/ reparo (art. 271 §2º). setFrozenAt=false EXPLÍCITO (D-Ω5P-REL-07: NÃO congela; a diária
   // segue correndo — o veículo continua sob custódia jurídica, só fisicamente fora). Efeito: vacate + STATUS_CHANGE.
   [edgeKey("ACTIVE_CUSTODY", "RELEASED_FOR_REPAIR")]: { kind: "enabled", setFrozenAt: false, guard: guardReleaseForRepairStart },
@@ -617,6 +648,7 @@ export const ENABLED_EDGES: readonly (readonly [ImpoundStatus, ImpoundStatus])[]
   // Ω5P PR-10a — caminho padrão de liberação (I5) habilitado.
   ["ACTIVE_CUSTODY", "RELEASE_IN_PROGRESS"],
   ["RELEASE_IN_PROGRESS", "RELEASED"],
+  ["RELEASE_IN_PROGRESS", "ACTIVE_CUSTODY"],
   // Ω5P PR-10b — saída/retorno do reparo (art. 271 §2º) habilitados. RELEASED_FOR_REPAIR→RELEASED segue DEFERIDA.
   ["ACTIVE_CUSTODY", "RELEASED_FOR_REPAIR"],
   ["RELEASED_FOR_REPAIR", "ACTIVE_CUSTODY"],

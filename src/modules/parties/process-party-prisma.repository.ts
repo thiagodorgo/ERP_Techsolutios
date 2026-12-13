@@ -43,6 +43,18 @@ export class PrismaProcessPartyRoleRepository implements ProcessPartyRoleReposit
     return row ? map(row) : undefined;
   }
 
+  async recordedByNames(tenantId: string, userIds: readonly string[]): Promise<ReadonlyMap<string, string>> {
+    const ids = [...new Set(userIds)];
+    if (ids.length === 0) return new Map();
+    const rows = await this.client.user.findMany({ where: { tenant_id: tenantId, id: { in: ids } }, select: { id: true, name: true } });
+    return new Map(rows.map((row) => [row.id, row.name]));
+  }
+
+  async listByParty(tenantId: string, partyId: string): Promise<readonly ProcessPartyRole[]> {
+    const rows = await this.client.processPartyRole.findMany({ where: { tenant_id: tenantId, party_id: partyId }, orderBy: { created_at: "asc" } });
+    return rows.map(map);
+  }
+
   async end(tenantId: string, roleId: string, _actorId?: string): Promise<ProcessPartyRole | undefined> {
     // O trigger process_party_roles_snapshot_immutable barra qualquer escrita no retrato; aqui só ended_at muda.
     const updated = await this.client.processPartyRole.updateManyAndReturn({ where: { tenant_id: tenantId, id: roleId, ended_at: null }, data: { ended_at: new Date() } });
@@ -58,6 +70,8 @@ export class RlsPrismaProcessPartyRoleRepository implements ProcessPartyRoleRepo
   findActiveByParty(t: string, p: string, id: string) { return withTenantRls(this.client, t, (tx) => new PrismaProcessPartyRoleRepository(tx).findActiveByParty(t, p, id)); }
   findActiveByRole(t: string, p: string, role: string) { return withTenantRls(this.client, t, (tx) => new PrismaProcessPartyRoleRepository(tx).findActiveByRole(t, p, role)); }
   findById(t: string, id: string) { return withTenantRls(this.client, t, (tx) => new PrismaProcessPartyRoleRepository(tx).findById(t, id)); }
+  recordedByNames(t: string, ids: readonly string[]) { return withTenantRls(this.client, t, (tx) => new PrismaProcessPartyRoleRepository(tx).recordedByNames(t, ids)); }
+  listByParty(t: string, p: string) { return withTenantRls(this.client, t, (tx) => new PrismaProcessPartyRoleRepository(tx).listByParty(t, p)); }
   end(t: string, id: string, actorId?: string) { return withTenantRls(this.client, t, (tx) => new PrismaProcessPartyRoleRepository(tx).end(t, id, actorId)); }
 }
 
