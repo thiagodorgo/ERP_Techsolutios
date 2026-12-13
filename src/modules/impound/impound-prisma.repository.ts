@@ -24,6 +24,7 @@ import {
   type ChainSnapshot,
   type CompleteInspectionResult,
   type ImpoundRepository,
+  type InspectionPhotoReplayFacts,
   type SpotAccessScope,
   type InvalidateInspectionPhotoResult,
 } from "./impound.repository.js";
@@ -1090,6 +1091,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
         checksum_sha256: input.checksumSha256 ?? null,
         storage_provider: input.storageProvider ?? null,
         storage_key: input.storageKey ?? null,
+        client_action_id: input.clientActionId ?? null,
         file_url: input.fileUrl,
         size_bytes: input.sizeBytes ?? null,
         status: "stored",
@@ -1139,6 +1141,33 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       orderBy: [{ created_at: "asc" }],
     });
     return this.enrichInspectionPhotos(tenantId, rows);
+  }
+
+  async findInspectionPhotoByClientActionKey(
+    tenantId: string,
+    inspectionId: string,
+    clientActionKey: string,
+  ): Promise<InspectionPhotoReplayFacts | undefined> {
+    const row = await this.client.attachment.findFirst({
+      where: {
+        tenant_id: tenantId,
+        entity_type: "impound_intake_inspection",
+        entity_id: inspectionId,
+        client_action_id: clientActionKey,
+        deleted_at: null,
+      },
+      orderBy: [{ created_at: "desc" }],
+    });
+    if (!row) return undefined;
+    return {
+      id: row.id,
+      stage: (row.metadata as { stage?: PhotoStage } | undefined)?.stage ?? "ENTRY",
+      position: (row.metadata as { position?: PhotoPosition } | undefined)?.position ?? "ADDITIONAL_01",
+      status: row.status,
+      checksumSha256: row.checksum_sha256 ?? undefined,
+      sizeBytes: row.size_bytes ?? undefined,
+      createdAt: row.created_at,
+    };
   }
 
   async listRepairPhotos(tenantId: string, inspectionId: string, presentationId: string): Promise<readonly InspectionPhoto[]> {
@@ -1888,6 +1917,10 @@ export class RlsPrismaImpoundRepository implements ImpoundRepository {
 
   addInspectionPhoto(input: AddInspectionPhotoInput): Promise<AddInspectionPhotoResult> {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaImpoundRepository(tx).addInspectionPhoto(input));
+  }
+
+  findInspectionPhotoByClientActionKey(tenantId: string, inspectionId: string, clientActionKey: string): Promise<InspectionPhotoReplayFacts | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundRepository(tx).findInspectionPhotoByClientActionKey(tenantId, inspectionId, clientActionKey));
   }
 
   listInspectionPhotos(tenantId: string, inspectionId: string): Promise<readonly InspectionPhoto[]> {

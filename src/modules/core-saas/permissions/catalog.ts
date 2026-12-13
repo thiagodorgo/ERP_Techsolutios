@@ -186,6 +186,9 @@ export const PERMISSION_CATALOG = [
   // Ω5P PR-06 (D-Ω5P-REC-06) — impound:inspect (vistoria de recepção I3 — operador de recepção) + impound:allocate
   // (allocate/vacate/move de vaga I1 — operador de pátio). Distribuição espelha impound:transition (gestão+admins).
   "impound:inspect",
+  // B-LEG-M10-04b — canal estreito do guincho: registrar a vistoria de entrada e as fotos de chegada.
+  // NÃO nasce em nenhum papel (o administrador concede por indivíduo, com motivo e vigência).
+  "impound:record_entry_inspection",
   // B-LEG-M02-06b — capacidades estreitas por etapa. Não reutilizar a chave de tela como autorização de escrita.
   "impound:photos_upload_documents",
   "impound:photos_upload_repairs",
@@ -414,6 +417,18 @@ export const PERMISSION_CATALOG = [
 
 export type Permission = (typeof PERMISSION_CATALOG)[number];
 
+// Permissões que NUNCA entram por papel (nem super_admin/platform_admin): só o administrador da
+// organização concede a uma pessoa, dentro da própria organização, com motivo, vigência e expiração.
+export const DELEGATED_ONLY_PERMISSIONS = [
+  "impound:record_entry_inspection",
+] as const;
+
+// B-LEG-M10-04b (D-DONO 12/12) — a chave estreita do guincho não é herdada por nenhum papel.
+// super_admin e platform_admin passam a receber o catálogo MENOS a chave; tenant_admin deriva deste.
+export const DEFAULT_ADMIN_PERMISSIONS: Permission[] = PERMISSION_CATALOG.filter(
+  (key) => key !== "impound:record_entry_inspection",
+);
+
 export const STANDARD_ROLES = [
   "super_admin",
   "tenant_admin",
@@ -562,7 +577,7 @@ export type RoleDefinition = {
   readonly permissions: readonly Permission[];
 };
 
-const TENANT_ADMIN_PERMISSIONS = PERMISSION_CATALOG.filter(
+const TENANT_ADMIN_PERMISSIONS = DEFAULT_ADMIN_PERMISSIONS.filter(
   (permission) => !permission.startsWith("platform:"),
 ) as Permission[];
 
@@ -676,7 +691,7 @@ legacyAccessRolePermissions.legacy_complement_transport_authorizations = [
 ];
 
 export const ROLE_PERMISSIONS = {
-  super_admin: PERMISSION_CATALOG,
+  super_admin: DEFAULT_ADMIN_PERMISSIONS,
   tenant_admin: TENANT_ADMIN_PERMISSIONS,
   manager: [
     "faq:read",
@@ -1075,7 +1090,7 @@ export const ROLE_PERMISSIONS = {
     "tenant_checklists:read",
     "checklist_runs:read",
   ],
-  platform_admin: PERMISSION_CATALOG,
+  platform_admin: DEFAULT_ADMIN_PERMISSIONS,
   operator: [
     "faq:read",
     "screen:ajuda:duvidas",

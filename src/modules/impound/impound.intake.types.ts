@@ -243,6 +243,8 @@ export type UpsertIntakeInspectionInput = {
   // confirmou placa nesta gravação (sem reconciliação). É metadado do agregado — NUNCA entra na cadeia/hash.
   readonly confirmedPlateKey?: string;
   readonly actorId?: string;
+  // B-LEG-M10-04b — revisão opaca vista pelo app no momento da captura (trava otimista do ramo estreito).
+  readonly expectedDraftRevision?: string;
 };
 
 // Ω5P PR-17b — leitura ESTREITA do Attachment BRUTO (storage_key/provider) de UMA foto da vistoria — usada SÓ
@@ -276,6 +278,8 @@ export type AddInspectionPhotoInput = {
   readonly storageProvider?: string;
   readonly storageKey?: string;
   readonly actorId?: string;
+  // B-LEG-M10-04b — chave durável do reenvio (replay-safe da foto de inspeção).
+  readonly clientActionId?: string;
   readonly occurredAt: Date;
 };
 
