@@ -11,6 +11,7 @@ import '../../core/network/connectivity_repository.dart';
 import '../../core/permissions/mobile_gates.dart';
 import '../../core/permissions/permission_resolver.dart';
 import '../../core/sync/sync_models.dart';
+import '../../features/checklists/ui/checklist_navigation.dart';
 import '../../features/expenses/data/expense_repository.dart';
 import '../../features/expenses/domain/expense_models.dart';
 import '../../features/work_orders/data/work_order_repository.dart';
@@ -118,6 +119,7 @@ class _HomeContentState extends ConsumerState<_HomeContent> {
     final canCreatePc = resolver.has(perms, 'expense_report:create');
     // B-MOBILE-GATE-CHAVE — o banner usa o mesmo G4 da tela Aprovações (resposta 2.1 do dono).
     final canApprove = MobileGates.aprovacoes.permite(session);
+    final canVistoriarPatio = MobileGates.vistoriaPatio.permite(session);
     final modoDev = widget.modoDev;
     // B-SAN3-17 (P1): o aviso de localização, só para quem envia e ainda não
     // decidiu (ou precisa confirmar de novo).
@@ -256,6 +258,17 @@ class _HomeContentState extends ConsumerState<_HomeContent> {
                               onTap: () => context.go('/sync'),
                             ),
                           ),
+                          if (canVistoriarPatio) ...[
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: MobileActionTile(
+                                icon: Icons.fact_check_outlined,
+                                label: 'Vistoria de pátio',
+                                onTap: () =>
+                                    context.go(yardProcessesLocation()),
+                              ),
+                            ),
+                          ],
                           if (modoDev) ...[
                             const SizedBox(width: 10),
                             Expanded(
