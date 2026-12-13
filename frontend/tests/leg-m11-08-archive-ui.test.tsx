@@ -454,7 +454,7 @@ test("T-T9 mesa da C", () => {
   assert.doesNotMatch(without, /Aguardam convite no ERP/);
 });
 
-test("T-T10 Acervo no menu de administração", () => {
+test("T-T10 Acervo entra em ADMINISTRAÇÃO e o menu do servidor esconde quem não tem", () => {
   const admin = buildSidebarNav(["Administrador"]).find((group) => group.label === "ADMINISTRAÇÃO");
   assert.ok(admin, "grupo ADMINISTRAÇÃO");
   const paths = admin.items.map((item) => item.path);
@@ -462,11 +462,15 @@ test("T-T10 Acervo no menu de administração", () => {
   assert.ok(at > 0, `acervo no menu: ${JSON.stringify(paths)}`);
   assert.equal(paths[at - 1], "/audit", "logo depois de Auditoria");
   assert.equal(admin.items[at].label, "Acervo do sistema velho");
+
   const operator = buildSidebarNav(["Operador Logistico"]).flatMap((group) => group.items.map((item) => item.path));
-  assert.equal(operator.includes("/legacy-archive"), false);
+  assert.equal(operator.includes("/legacy-archive"), true, "Operador Logístico tem o item local e o esconde-fino governa");
+
   const hidden = computeHiddenNavPaths([{ path: "/audit" }], ["/audit", "/legacy-archive"]);
   const withServer = buildSidebarNav(["Administrador"], hidden).flatMap((group) => group.items.map((item) => item.path));
   assert.equal(withServer.includes("/legacy-archive"), false, "menu do servidor sem /legacy-archive esconde o item");
+  const operatorHidden = buildSidebarNav(["Operador Logistico"], hidden).flatMap((group) => group.items.map((item) => item.path));
+  assert.equal(operatorHidden.includes("/legacy-archive"), false, "menu do servidor sem /legacy-archive esconde o item do Operador Logístico");
 });
 
 test("T-T11 Usuários abre já buscando", () => {
