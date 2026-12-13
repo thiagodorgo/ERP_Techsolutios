@@ -14,7 +14,9 @@ import {
   type FiscalDocumentRepository,
 } from "./fiscal-document.repository.js";
 import { PrismaFiscalDocumentRepository } from "./fiscal-document-prisma.repository.js";
-import { buildRecipientFromRole, parseNfseIssueBody } from "./fiscal-document.validators.js";
+import { buildRecipientFromRole, parseFiscalArchiveBody, parseFiscalCancelBody, parseNfseIssueBody } from "./fiscal-document.validators.js";
+import { InMemoryFiscalDocumentActionRepository, type FiscalDocumentActionRepository } from "./fiscal-document-action.repository.js";
+import { PrismaFiscalDocumentActionRepository } from "./fiscal-document-action-prisma.repository.js";
 import {
   dispatchNextPendingNfse,
   resolveStalledNfseDispatch,
@@ -65,10 +67,58 @@ export class FiscalDocumentService {
     private readonly partyRoles: ProcessPartyRoleRepository,
     private readonly yardAuthorizer: FiscalYardAuthorizer,
     private readonly issuer: NfseIssuerPort = new ClosedNfseIssuer(),
+    private readonly actions: FiscalDocumentActionRepository = new InMemoryFiscalDocumentActionRepository(documents as InMemoryFiscalDocumentRepository),
   ) {}
 
   async read(actor: FiscalActor, documentId: string): Promise<FiscalDocument> {
     return this.loadDocumentInScope(actor, documentId, "read");
+  }
+
+  async cancel(actor: FiscalActor, documentId: string, body: unknown): Promise<{ document: FiscalDocument; replayed: boolean }> {
+    const document = await this.loadDocumentInScope(actor, documentId, "action");
+    const parsed = parseFiscalCancelBody(body);
+    if (!hasExternalDispatch(document)) {
+      throw new FiscalDocumentError(422, "FISCAL_DOCUMENT_NOT_EXTERNAL", "fiscal_document_not_external", "This fiscal document has no external dispatch.");
+    }
+    const intent = await this.actions.reserveAction({ tenantId: actor.tenantId, actorId: actor.userId,
+      documentId, clientActionId: parsed.clientActionId, action: "cancel", reason: parsed.reason,
+      now: new Date(), leaseMs: 30_000 });
+    if (intent.replayed) return { document: intent.document, replayed: true };
+    let externalContacted = false;
+    try {
+      const context = await this.fiscal.resolveDocumentIssuer(actor.tenantId, intent.document.issuerSettingId);
+      if (!this.issuer.cancel) throw new NfseDispatchClosedError();
+      externalContacted = true;
+      const outcome = await this.issuer.cancel({ issuer: context,
+        target: intent.document.externalId ? { externalId: intent.document.externalId } : { stableKey: stableNfseDispatchKey(documentId) },
+        stableKey: intent.action.stableKey!, reason: intent.action.reason! });
+      const updated = await this.actions.completeAction({ tenantId: actor.tenantId, actionId: intent.action.id,
+        generation: intent.action.generation, outcome: outcome.kind,
+        code: outcome.kind === "rejected" ? outcome.code : undefined, now: new Date() });
+      return { document: updated ?? (await this.documents.findById(actor.tenantId, documentId)) ?? intent.document, replayed: false };
+    } catch (error) {
+      if (error instanceof NfseDispatchClosedError) {
+        await this.actions.undoClosedIntent(actor.tenantId, intent.action.id, intent.action.generation);
+        throw new FiscalDocumentError(503, "FISCAL_ISSUER_CLOSED", "nfse_dispatch_closed", "The fiscal issuer is not available.");
+      }
+      if (!externalContacted) {
+        await this.actions.undoClosedIntent(actor.tenantId, intent.action.id, intent.action.generation);
+        throw error;
+      }
+      // A porta pode ter aceitado o pedido antes de falhar; conservar o intento para lookup pela chave estável.
+      await this.actions.completeAction({ tenantId: actor.tenantId, actionId: intent.action.id,
+        generation: intent.action.generation, outcome: "unknown", now: new Date() });
+      return { document: (await this.documents.findById(actor.tenantId, documentId)) ?? intent.document, replayed: false };
+    }
+  }
+
+  async archiveRejected(actor: FiscalActor, documentId: string, body: unknown): Promise<{ document: FiscalDocument; replayed: boolean }> {
+    await this.loadDocumentInScope(actor, documentId, "action");
+    const parsed = parseFiscalArchiveBody(body);
+    const result = await this.actions.reserveAction({ tenantId: actor.tenantId, actorId: actor.userId,
+      documentId, clientActionId: parsed.clientActionId, action: "archive", reason: null,
+      now: new Date(), leaseMs: 0 });
+    return { document: result.document, replayed: result.replayed };
   }
 
   async refresh(actor: FiscalActor, documentId: string): Promise<FiscalDocument> {
@@ -345,6 +395,7 @@ export async function createDefaultFiscalDocumentService(): Promise<FiscalDocume
       new RlsPrismaProcessPartyRoleRepository(prisma),
       new PrismaFiscalYardAuthorizer(prisma),
       new ClosedNfseIssuer(),
+      new PrismaFiscalDocumentActionRepository(prisma),
     ),
   );
   return prismaService;

@@ -253,6 +253,21 @@ export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepositor
     return this.rows.find((row) => row.tenantId === tenantId && row.id === documentId);
   }
 
+  applyActionAtomically(
+    tenantId: string,
+    documentId: string,
+    predicate: (current: FiscalDocument) => boolean,
+    update: (current: FiscalDocument) => FiscalDocument,
+    event?: FiscalDocumentTransitionEvent,
+  ): FiscalDocument | undefined {
+    const current = this.rows.find((row) => row.tenantId === tenantId && row.id === documentId);
+    if (!current || !predicate(current)) return undefined;
+    const next = update(current);
+    this.replace(current, next);
+    if (event) this.events.push({ ...event, tenantId, documentId });
+    return next;
+  }
+
   async claimRefresh(tenantId: string, documentId: string, now: Date, leaseMs: number): Promise<FiscalDocument | undefined> {
     const current = await this.findById(tenantId, documentId);
     if (!current || current.archivedAt || !["DRAFT", "PROCESSING", "UNKNOWN", "CONFIRMED", "CANCELLING"].includes(current.status)) return undefined;

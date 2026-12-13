@@ -108,3 +108,7 @@ export class FiscalDocumentError extends CoreSaasError {
 export function stableNfseDispatchKey(documentId: string): string {
   return `nfse-${documentId}`;
 }
+
+export function stableNfseCancelKey(documentId: string): string {
+  return `nfse-cancel-${documentId}`;
+}

@@ -72,7 +72,7 @@ type DocumentRow = {
   updated_at: Date;
 };
 
-function mapDocumentRow(row: DocumentRow): FiscalDocument {
+export function mapDocumentRow(row: DocumentRow): FiscalDocument {
   return {
     id: row.id,
     tenantId: row.tenant_id,
