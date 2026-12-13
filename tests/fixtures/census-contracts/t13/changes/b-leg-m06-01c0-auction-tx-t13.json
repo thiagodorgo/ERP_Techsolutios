@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m06-01c0-auction-tx-t13",
+  "reason": "Registra no ratchet T13 derivado os 7 acessos novos do servidor dos números de Leilões aprovados no B-LEG-M06-01 fatia 01c0, todos sob withTenantRls (motivo por chave em NOVAS do guarda).",
+  "decisionRef": "B-LEG-M06-01-01C0",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-prisma.repository.ts\t-.buildAuctionLotProcessSnapshots\ttx.impoundProcess\timpoundProcess.findMany\timpound_processes\tPARAMETRO(tx)\t×1",
+      "reason": "B-LEG-M06-01 01c0: buildAuctionLotProcessSnapshots só roda dentro do callback de withTenantRls de RlsPrismaAuctionEventRepository (listLots e restrictionAlertCountFor); tx.impoundProcess.findMany filtra tenant_id no where. PARAMETRO(tx) é a forma do gerador para o tx recebido pelo callback, que seta o GUC da organização antes."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-prisma.repository.ts\t-.buildAuctionLotProcessSnapshots\ttx.vehicleType\tvehicleType.findMany\tvehicle_types\tPARAMETRO(tx)\t×1",
+      "reason": "B-LEG-M06-01 01c0: buildAuctionLotProcessSnapshots só roda dentro do callback de withTenantRls de RlsPrismaAuctionEventRepository; tx.vehicleType.findMany filtra tenant_id no where. PARAMETRO(tx) é a forma do gerador para o tx do callback, que seta o GUC da organização antes."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auction/auction-prisma.repository.ts\t-.restrictionAlertCountFor\ttx.auctionLot\tauctionLot.findMany\tauction_lots\tPARAMETRO(tx)\t×1",
+      "reason": "B-LEG-M06-01 01c0: restrictionAlertCountFor roda dentro do callback de withTenantRls do resumo (RlsPrismaAuctionEventRepository.summary); tx.auctionLot.findMany filtra tenant_id e event_id no where. PARAMETRO(tx) é a forma do gerador para o tx do callback, que seta o GUC da organização antes."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/auction/auction-prisma.repository.ts\tnew PrismaImpoundRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "B-LEG-M06-01 01c0: buildAuctionLotProcessSnapshots instancia PrismaImpoundRepository com o MESMO tx do callback de withTenantRls e chama listActiveLegalRestrictions, cujo findMany filtra tenant_id. Não usa client raiz nem cria acesso sem contexto."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/impound/impound-prisma.repository.ts\tnew PrismaImpoundChecklistLinkRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/auction/auction-prisma.repository.ts:new PrismaImpoundRepository(tx) PARAMETRO(tx))\t×1",
+      "reason": "B-LEG-M06-01 01c0: construtor interno de PrismaImpoundRepository alcançado transitivamente pelo new PrismaImpoundRepository(tx) acima; this.client é o mesmo tx do withTenantRls de leilão (sem client raiz), e o repositório filho não faz acesso FORCE sem o contexto da organização."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/impound/impound-prisma.repository.ts\tnew PrismaVehicleIdentityRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/auction/auction-prisma.repository.ts:new PrismaImpoundRepository(tx) PARAMETRO(tx))\t×2",
+      "reason": "B-LEG-M06-01 01c0: construtor interno de PrismaImpoundRepository alcançado transitivamente pelo new PrismaImpoundRepository(tx) acima; this.client é o mesmo tx do withTenantRls de leilão (sem client raiz), e o repositório filho não faz acesso FORCE sem o contexto da organização."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/impound/impound-prisma.repository.ts\tnew PrismaYardRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/auction/auction-prisma.repository.ts:new PrismaImpoundRepository(tx) PARAMETRO(tx))\t×1",
+      "reason": "B-LEG-M06-01 01c0: construtor interno de PrismaImpoundRepository alcançado transitivamente pelo new PrismaImpoundRepository(tx) acima; this.client é o mesmo tx do withTenantRls de leilão (sem client raiz), e o repositório filho não faz acesso FORCE sem o contexto da organização."
+    }
+  ]
+}

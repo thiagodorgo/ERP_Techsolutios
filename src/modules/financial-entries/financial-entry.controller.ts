@@ -1,6 +1,7 @@
 import type { Request } from "express";
 
 import { recordRequestAuditBestEffort } from "../core-saas/audit/audit-request-context.js";
+import { readDeniedPermissions } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
 import { requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
 import { readRouteParam } from "../core-saas/routes/http.js";
 import { toFinancialAccountBalanceDto, toFinancialEntryDto, toFinancialEntryListDto } from "./financial-entry.dto.js";
@@ -48,7 +49,8 @@ export class FinancialEntryController {
   }
 
   async reverse(request: Request) {
-    const [service, actor] = await this.resolveServiceWithActor(request);
+    const [service, context] = await this.resolveServiceWithActor(request);
+    const actor = { ...context, deniedPermissions: readDeniedPermissions(context) };
     const item = await service.reverse(actor, readRouteParam(request.params.financialEntryId));
     await this.audit(request, "financial_entry.reversed", item);
     return { status: 201, data: toFinancialEntryDto(item) };
@@ -75,7 +77,8 @@ export class FinancialEntryController {
   }
 
   async payTitle(request: Request) {
-    const [service, actor] = await this.resolveServiceWithActor(request);
+    const [service, context] = await this.resolveServiceWithActor(request);
+    const actor = { ...context, deniedPermissions: readDeniedPermissions(context) };
     const body = (request.body ?? {}) as Record<string, unknown>;
     let item: FinancialEntry;
     try {

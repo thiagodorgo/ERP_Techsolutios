@@ -451,6 +451,10 @@ export class FinancialEntryService {
   // O contra-lançamento nasce SEM title_id (não duplica contagem da liquidação).
   async reverse(actor: FinancialEntryActorContext, financialEntryId: string): Promise<FinancialEntry> {
     const original = await this.getWritable(actor, financialEntryId);
+    if (original.titleId != null) {
+      const titleService = await this.resolveTitleService();
+      await titleService.get(this.toTitleActor(actor), original.titleId);
+    }
     // Ω4-5 (fecha P-Ω4-4-REVERSE-MUTABLE): estornar um lançamento CONCILIADO exige desconciliar antes → 422
     // entry_reconciled. Espelha a ordem de delete() (assertMutable ANTES do guard de par de estorno) → um
     // contra-lançamento conciliado dispara entry_reconciled com precedência sobre reversal_pair_immutable.
@@ -842,7 +846,13 @@ export class FinancialEntryService {
   }
 
   private toTitleActor(actor: FinancialEntryActorContext) {
-    return { tenantId: actor.tenantId, userId: actor.userId, roles: actor.roles, permissions: actor.permissions };
+    return {
+      tenantId: actor.tenantId,
+      userId: actor.userId,
+      roles: actor.roles,
+      permissions: actor.permissions,
+      deniedPermissions: actor.deniedPermissions,
+    };
   }
 }
 

@@ -7,16 +7,19 @@ import { arrays, contacts, document, optional, required, uuid } from "./party.va
 import { InMemoryProcessPartyRoleRepository, type ProcessPartyRoleRepository } from "./process-party.repository.js";
 import { REGISTERABLE_PROCESS_PARTY_ROLES, type PartyRoleSnapshot, type ProcessPartyRole, type ProcessPartyRoleKind, type SnapshotContact, type SnapshotDocument } from "./process-party.types.js";
 import { PartyError, type Party, type PartyActor } from "./party.types.js";
+import { resolveActorAccessScope, type EffectiveUserAccessScope, type UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
 
 type Raw = Record<string, unknown>;
 export type ProcessPartyEntry = { readonly role: ProcessPartyRole; readonly party: Party };
+export type ProcessPartyInsight = { readonly partyId: string; readonly erpCount: number; readonly historicalCount: number | null; readonly avgRoleDelayHours: number | null };
 
 export class ProcessPartyService {
   constructor(
     private readonly roles: ProcessPartyRoleRepository,
     private readonly partyService: PartyService,
     private readonly parties: PartyRepository,
-    private readonly impound: Pick<ImpoundRepository, "findProcessById">,
+    private readonly impound: Pick<ImpoundRepository, "findProcessById" | "listScopedProcesses">,
+    private readonly accessScopes?: UserAccessScopeReader,
   ) {}
 
   // GET /impound-processes/:id/parties — papéis + pessoa; máscara no servidor sem parties:read_personal (D5).
@@ -37,6 +40,56 @@ export class ProcessPartyService {
       entries.push({ role, party });
     }
     return entries;
+  }
+
+  // B-LEG-M08-03b — resolvedor de nomes de quem registrou (created_by). Só o controller chama quando autorizado.
+  async recordedByNames(tenantId: string, userIds: readonly string[]): Promise<ReadonlyMap<string, string>> {
+    return this.roles.recordedByNames(tenantId, userIds);
+  }
+
+  // B-LEG-M08-03b — insights por pessoa (A-13/A-16): contagem ERP escopada, histórico null e média de atraso.
+  async insights(actor: PartyActor, processId: string): Promise<readonly ProcessPartyInsight[]> {
+    const normalizedId = uuid(processId, "processId");
+    const scope = await this.resolveScope(actor);
+    const summaries = await this.impound.listScopedProcesses(
+      actor.tenantId,
+      scope.organizationWide
+        ? undefined
+        : { allowedYardIds: [...scope.yardIds], allowedProfileIds: [...scope.authorityIds], allowedBranchIds: [...scope.branchIds] },
+    );
+    // EMENDA 03ba-FX (G-1): o processo-alvo passa pelo MESMO recorte de pátio/perfil/filial da
+    // lista. Fora do escopo responde 404 indistinguível do inexistente, sem partyId nem contagem.
+    if (!summaries.some((summary) => summary.id === normalizedId)) {
+      throw new PartyError(404, "PARTY_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    }
+    const rows = await this.roles.listByProcess(actor.tenantId, normalizedId);
+    const partyIds = [...new Set(rows.map((entry) => entry.partyId))];
+    const summaryByProcess = new Map(summaries.map((summary) => [summary.id, summary]));
+    const insights: ProcessPartyInsight[] = [];
+    for (const partyId of partyIds) {
+      const roles = await this.roles.listByParty(actor.tenantId, partyId);
+      const scopedRoles = roles.filter((role) => summaryByProcess.has(role.processId));
+      const processIds = new Set(scopedRoles.map((role) => role.processId));
+      const delays = scopedRoles.flatMap((role) => {
+        const summary = summaryByProcess.get(role.processId);
+        return summary ? [(role.createdAt.getTime() - summary.createdAt.getTime()) / 3_600_000] : [];
+      });
+      const totalDelay = delays.length > 0 ? delays.reduce((sum, delay) => sum + delay, 0) : 0;
+      insights.push({
+        partyId,
+        erpCount: processIds.size,
+        historicalCount: null,
+        avgRoleDelayHours: delays.length > 0 ? totalDelay / delays.length : null,
+      });
+    }
+    return insights;
+  }
+
+  private async resolveScope(actor: PartyActor): Promise<EffectiveUserAccessScope> {
+    if (!this.accessScopes) {
+      return { organizationWide: true, branchIds: new Set(), yardIds: new Set(), teamIds: new Set(), authorityIds: new Set() };
+    }
+    return resolveActorAccessScope(this.accessScopes, actor);
   }
 
   // POST /impound-processes/:id/parties — registra o papel com retrato imutável. Pessoa existente (party_id) ou
@@ -195,14 +248,17 @@ export function resetProcessPartyRuntimeForTests(): void {
 export async function createDefaultProcessPartyService(): Promise<ProcessPartyService> {
   if (env.CORE_SAAS_PERSISTENCE !== "prisma") return createMemoryProcessPartyService();
   defaultPromise ??= (async () => {
-    const [{ createPrismaProcessPartyRoleRepository }, { createPrismaPartyRepository }, { createDefaultPartyService }, { createPrismaImpoundRepository }] = await Promise.all([
+    const [{ createPrismaProcessPartyRoleRepository }, { createPrismaPartyRepository }, { createDefaultPartyService }, { createPrismaImpoundRepository }, { RlsUserAccessScopeRepository }] = await Promise.all([
       import("./process-party-prisma.repository.js"),
       import("./party-prisma.repository.js"),
       import("./party.service.js"),
       import("../impound/impound-prisma.repository.js"),
+      import("../core-saas/repositories/user-access-scope.repository.js"),
     ]);
     const [roles, parties, partyService, impound] = await Promise.all([createPrismaProcessPartyRoleRepository(), createPrismaPartyRepository(), createDefaultPartyService(), createPrismaImpoundRepository()]);
-    return new ProcessPartyService(roles, partyService, parties, impound);
+    const { prisma } = await import("../../database/prisma.js");
+    const accessScopes = new RlsUserAccessScopeRepository(prisma);
+    return new ProcessPartyService(roles, partyService, parties, impound, accessScopes);
   })();
   return defaultPromise;
 }

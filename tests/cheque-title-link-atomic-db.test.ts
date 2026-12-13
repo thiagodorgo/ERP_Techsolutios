@@ -546,7 +546,13 @@ async function seed(h: Harness, tag: string, direction: "receivable" | "payable"
       tenantId: tenant.id,
       userId: user.id,
       roles: ["finance" as const],
-      permissions: ["cheques:read" as const, "cheques:create" as const, "cheques:update" as const, "financial_entries:create" as const],
+      permissions: [
+        "cheques:read" as const,
+        "cheques:create" as const,
+        "cheques:update" as const,
+        "financial_entries:create" as const,
+        direction === "receivable" ? ("financial_receivables:read" as const) : ("financial_payables:read" as const),
+      ],
     },
   };
 }

@@ -52,6 +52,8 @@ export function createAuctionRouter(
     sendResult(response, await eventController.create(request))));
   router.get("/auction-events", eventScreen, eventRead, handleAsyncRoute(async (request, response) =>
     sendResult(response, await eventController.list(request))));
+  router.get("/auction-events/summary", eventScreen, eventRead, handleAsyncRoute(async (request, response) =>
+    sendResult(response, await eventController.summary(request))));
   router.get("/auction-events/:eventId", eventScreen, eventRead, handleAsyncRoute(async (request, response) =>
     sendResult(response, await eventController.get(request))));
   router.patch("/auction-events/:eventId", eventScreen, eventManage, handleAsyncRoute(async (request, response) =>
@@ -63,6 +65,8 @@ export function createAuctionRouter(
     sendResult(response, await eventController.addLot(request))));
   router.get("/auction-events/:eventId/lots", eventScreen, eventRead, handleAsyncRoute(async (request, response) =>
     sendResult(response, await eventController.listLots(request))));
+  router.post("/auction-events/:eventId/publish", eventScreen, eventManage, handleAsyncRoute(async (request, response) =>
+    sendResult(response, await eventController.publish(request))));
 
   // Leitura das tentativas + strikeCount derivado (impound:read). Paths de 3/4 segmentos — sem colisão com o router de
   // impound (.../events, .../verify, .../inspection, .../spot, .../notifications), de charging (.../charges*) nem de

@@ -180,15 +180,21 @@ test("T-S7 filtros de pessoas validados", async () => withFixture(async (fixture
 }));
 
 test("T-S8 contagem por fonte respeita read_financial", async () => withFixture(async (fixture) => {
+  // Números derivados das listas reais do validators: a fonte financeira pode morar em outro recorte (ex.: `pessoas`),
+  // então o que some do pátio é a interseção financeira ∩ pátio, nunca o tamanho da lista financeira inteira.
   const yardSources = SCREEN_SOURCES.yard;
+  const financialInYard = yardSources.filter((source) => FINANCIAL_LEGACY_SOURCES.includes(source));
+  assert.ok(financialInYard.length > 0, "o recorte de pátio tem fonte financeira; sem ela o caso não prova o corte");
   const without = await fixture.get("summary?screen=yard", "legacy_archive:read,legacy_archive:read_yard");
   const keysWithout = (without.body.data.sources as Array<{ key: string }>).map((source) => source.key);
-  assert.equal(FINANCIAL_LEGACY_SOURCES.length, 7);
   for (const financial of FINANCIAL_LEGACY_SOURCES) assert.equal(keysWithout.includes(financial), false, financial);
-  assert.equal(keysWithout.length, yardSources.length - FINANCIAL_LEGACY_SOURCES.length);
+  assert.deepEqual([...keysWithout].sort(), yardSources.filter((source) => !financialInYard.includes(source)).sort(),
+    "sem read_financial: o pátio inteiro menos as fontes financeiras dele, nada de outro recorte");
   const withFinancial = await fixture.get("summary?screen=yard", "legacy_archive:read,legacy_archive:read_yard,legacy_archive:read_financial");
   const sources = withFinancial.body.data.sources as Array<{ key: string; total: number }>;
-  assert.equal(sources.length, 26);
+  assert.equal(sources.length, yardSources.length);
+  assert.deepEqual(sources.map((source) => source.key).sort(), [...yardSources].sort(),
+    "com read_financial: exatamente as fontes do pátio, sem fonte de outro recorte (ex.: pessoas)");
   assert.deepEqual(sources.slice(0, 2), [{ key: "config", total: 1 }, { key: "unid_fed", total: 1 }], "total desc, nome asc; só da organização");
   assert.equal(sources.find((source) => source.key === "bloqueios")?.total, 0, "fonte de total 0 aparece");
 }));

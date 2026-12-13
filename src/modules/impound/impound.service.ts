@@ -78,16 +78,18 @@ import type {
   ImpoundProcessDetail,
   ImpoundProcessExitResult,
   ImpoundProcessListRow,
+  AuctionFunnelResult,
   ImpoundQueue,
   ImpoundStatus,
   LegalRestrictionAlert,
   LegalRestrictionType,
   ListImpoundProcessResult,
+  PersonGap,
   LateEntryGrant,
   ProcessLegalRestriction,
   ProcessOperationalProfile,
 } from "./impound.types.js";
-import { ImpoundError, LEGAL_RESTRICTION_TYPES, assertOtherDestinationExitOrigin } from "./impound.types.js";
+import { AUCTION_FUNNEL_STATUSES, ImpoundError, LEGAL_RESTRICTION_TYPES, PERSON_GAPS, assertOtherDestinationExitOrigin } from "./impound.types.js";
 import {
   assertIdentity,
   assertManualEntryMinimum,
@@ -175,12 +177,22 @@ type FinancialInstitutionResolver = (tenantId: string, financialInstitutionId: s
 // leilão (espelha o modo A do velho). "liberados" = liberado (definitivo ou para reparo).
 // B-LEG-M01-04a (E7/A17) — filtro da lista por tipo de restrição ATIVA. Valor fora da allowlist é 400; vazio
 // é "sem filtro" (nunca "sem restrição": a ausência de consulta não vira sinal verde — T-03).
-function parseOptionalRestrictionType(value: unknown): LegalRestrictionType | undefined {
+function parseOptionalRestrictionType(value: unknown): LegalRestrictionType | "ANY" | undefined {
   if (value === undefined || value === null || value === "") return undefined;
+  if (value === "ANY") return "ANY";
   if (typeof value !== "string" || !(LEGAL_RESTRICTION_TYPES as readonly string[]).includes(value)) {
     throw new ImpoundError(400, "IMPOUND_INVALID", "invalid_restriction_type", "Tipo de restrição inválido.");
   }
   return value as LegalRestrictionType;
+}
+
+// B-LEG-M08-03b — person_gap na lista: allowlist; inválido é 422 com reason (C3 passo 6).
+function parseOptionalPersonGap(value: unknown): PersonGap | undefined {
+  if (value === undefined || value === null || value === "") return undefined;
+  if (typeof value !== "string" || !(PERSON_GAPS as readonly string[]).includes(value)) {
+    throw new ImpoundError(422, "IMPOUND_INVALID", "person_gap", "Filtro person_gap inválido.");
+  }
+  return value as PersonGap;
 }
 
 function statusesForQueue(queue: ImpoundQueue): readonly ImpoundStatus[] {
@@ -189,6 +201,8 @@ function statusesForQueue(queue: ImpoundQueue): readonly ImpoundStatus[] {
       return ["ACTIVE_CUSTODY", "RECEPTION", "JUDICIAL_HOLD", "AUCTION_ELIGIBLE", "AUCTION_PREP", "LOTTED", "AUCTIONED", "AUCTION_CLOSED"];
     case "released":
       return ["RELEASED", "RELEASED_FOR_REPAIR"];
+    case "auction":
+      return AUCTION_FUNNEL_STATUSES;
   }
 }
 
@@ -381,6 +395,9 @@ export class ImpoundService {
     private readonly vehicleTypes?: Pick<VehicleTypeRepository, "findById">,
     private readonly tariffResolver?: TariffResolver,
     private readonly tariffs?: Pick<TariffRepository, "findById">,
+    private readonly entryCompositionReader?: {
+      getEntryComposition(tenantId: string, processId: string): Promise<unknown | undefined>;
+    },
   ) {}
 
   // B-LEG-M12-07 — resolve a financeira (id → nome) dentro do tenant. A FK composta é o backstop DB; esta
@@ -436,6 +453,8 @@ export class ImpoundService {
     );
     const financed = readOptionalBoolean(query.financed);
     const restrictionType = parseOptionalRestrictionType(query.restriction_type ?? query.restrictionType);
+    const withoutActiveAuctionLot = readOptionalBoolean(query.without_auction_lot ?? query.withoutAuctionLot);
+    const personGap = parseOptionalPersonGap(query.person_gap ?? query.personGap);
     const result = await this.repository.listProcesses({
       tenantId: actor.tenantId,
       statuses,
@@ -447,6 +466,8 @@ export class ImpoundService {
       ...(financialInstitutionId === undefined ? {} : { financialInstitutionId }),
       ...(financed === undefined ? {} : { financed }),
       ...(restrictionType === undefined ? {} : { restrictionType }),
+      ...(withoutActiveAuctionLot === undefined ? {} : { withoutActiveAuctionLot }),
+      ...(personGap === undefined ? {} : { personGap }),
       ...(scope.organizationWide
         ? {}
         : {
@@ -1311,8 +1332,14 @@ export class ImpoundService {
     // cliente. `body.inspection_complete` foi REMOVIDO/ignorado: forjá-lo NÃO burla a guarda. Para as demais
     // arestas o valor é irrelevante (só a guarda I3 o consulta).
     const inspectionComplete = to === "ACTIVE_CUSTODY" ? await this.resolveInspectionComplete(process) : undefined;
+    const entryCompositionRequired = to === "ACTIVE_CUSTODY" && process.regime?.entryCompositionRequired === true;
+    let entryCompositionResolved = false;
+    if (entryCompositionRequired) {
+      const reader = this.entryCompositionReader ?? await this.defaultEntryCompositionReader();
+      entryCompositionResolved = (await reader.getEntryComposition(actor.tenantId, process.id)) !== undefined;
+    }
 
-    const decision = resolveTransition(process, to, { reason, inspectionComplete });
+    const decision = resolveTransition(process, to, { reason, inspectionComplete, entryCompositionRequired, entryCompositionResolved });
     const now = new Date();
     return this.repository.applyTransition({
       tenantId: actor.tenantId,
@@ -1329,6 +1356,20 @@ export class ImpoundService {
         actorId: actor.userId,
       },
     });
+  }
+
+  private async defaultEntryCompositionReader() {
+    const { createDefaultChargeService } = await import("../charging/charge.service.js");
+    const service = await createDefaultChargeService();
+    return {
+      getEntryComposition: async (tenantId: string, processId: string) => {
+        const receipt = await service.getEntryComposition(
+          { tenantId, userId: "00000000-0000-4000-8000-000000000000", roles: [], permissions: [] },
+          processId,
+        );
+        return receipt.registered ? receipt : undefined;
+      },
+    };
   }
 
   // B-LEG-M01-01a - saida para outro destino (ato imutavel ProcessExit). A FSM generica nao basta: este fluxo
@@ -1809,6 +1850,26 @@ export class ImpoundService {
       crossAnchors: snapshot.crossAnchors,
     });
   }
+
+  async auctionFunnel(actor: ImpoundActorContext): Promise<AuctionFunnelResult> {
+    const scope = await this.resolveScope(actor);
+    const restriction = this.scopeRestriction(scope);
+    const stages = [];
+    let total = 0;
+    for (const status of AUCTION_FUNNEL_STATUSES) {
+      const page = await this.repository.listProcesses({ tenantId: actor.tenantId, statuses: [status], ...restriction, includeListColumns: false, limit: 1, offset: 0 });
+      const count = page.total;
+      stages.push({ status, count });
+      total += count;
+    }
+    const eligible = await this.repository.listProcesses({ tenantId: actor.tenantId, statuses: ["AUCTION_ELIGIBLE"], withoutActiveAuctionLot: true, ...restriction, includeListColumns: false, limit: 1, offset: 0 });
+    const byVehicleType = await this.repository.countAuctionEligibleWithoutLotByVehicleType({ tenantId: actor.tenantId, statuses: ["AUCTION_ELIGIBLE"], withoutActiveAuctionLot: true, ...restriction, includeListColumns: false, limit: 1, offset: 0 });
+    return { stages, total, eligible_without_lot: { total: eligible.total, by_vehicle_type: byVehicleType.map(({ vehicleTypeId, name, count }) => ({ vehicle_type_id: vehicleTypeId, name, count })) } };
+  }
+
+  private scopeRestriction(scope: EffectiveUserAccessScope) {
+    return scope.organizationWide ? {} : { allowedBranchIds: [...scope.branchIds], allowedYardIds: [...scope.yardIds], allowedProfileIds: [...scope.authorityIds] };
+  }
 }
 
 // Type-only usage of a parser to satisfy lint on rare code paths (plate patch normalization).
@@ -1964,7 +2025,6 @@ function assertNoPlateConfirmationInCorrection(body: RawRecord): void {
     );
   }
 }
-
 // ── runtime (env-gate memory×prisma), espelha yard/jurisdiction ─────────────────────────────────────────────
 // O repo de memória recebe o repo de PÁTIO de memória (mesmo singleton do OccupancyService de memória) → a
 // alocação atômica (assignSpotAtomic) compõe yard+impound de forma consistente nos testes InMemory.

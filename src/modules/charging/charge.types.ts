@@ -2,6 +2,10 @@ import type { Permission, Role } from "../core-saas/permissions/catalog.js";
 import type { FinancialUowContext } from "../financial-uow/index.js";
 import type { DailyCap, DailyModel, ProfileScope } from "../jurisdiction/jurisdiction.types.js";
 import type { AccrualSuspension } from "./charge.accrual.js";
+import type { RemovalCatalogResolver } from "../authority/authority-removal.repository.js";
+import type { TariffRepository } from "../tariffs/tariff.repository.js";
+import type { ScopedPublishedResolver } from "../tariffs/tariff-resolution.js";
+import type { RemovalTariffTieBreakRecorder } from "./charge-removal-tariff.js";
 
 export type ChargeActorContext = {
   readonly tenantId: string;
@@ -41,6 +45,7 @@ export type ProcessCharge = {
   readonly informedQuantity?: string;
   readonly franchiseApplied?: string;
   readonly capApplied?: string;
+  readonly clientActionId?: string;
   readonly adjustmentOfChargeId?: string;
   readonly settledAt?: Date;
   readonly settlementNote?: string;
@@ -90,6 +95,44 @@ export type CreateManualChargeInput = {
   readonly actorId?: string;
   readonly occurredAt: Date;
 };
+
+export type CreateRemovalChargeInput = {
+  readonly tenantId: string;
+  readonly processId: string;
+  readonly clientActionId: string;
+  readonly serviceCatalogId: string;
+  readonly tariffId: string;
+  readonly unitAmount: string;
+  readonly currency: string;
+  readonly actorId: string;
+  readonly occurredAt: Date;
+};
+
+export interface RemovalChargePort {
+  loadAccrualContext(tenantId: string, processId: string): Promise<AccrualContext | undefined>;
+  findRemovalByClientAction(tenantId: string, clientActionId: string): Promise<ProcessCharge | undefined>;
+  createRemovalCharge(input: CreateRemovalChargeInput): Promise<ProcessCharge>;
+}
+
+export type RemovalUnitContext = {
+  readonly charges: RemovalChargePort;
+  readonly resolveCatalog: RemovalCatalogResolver;
+  readonly tariffRepo: Pick<TariffRepository, "findApplicable" | "list">;
+  readonly scopedResolver: ScopedPublishedResolver;
+  readonly recordTieBreak: RemovalTariffTieBreakRecorder;
+};
+
+export interface RemovalUnitRunner {
+  run<T>(tenantId: string, work: (context: RemovalUnitContext) => Promise<T>): Promise<T>;
+  peekRemoval(tenantId: string, clientActionId: string): Promise<ProcessCharge | undefined>;
+}
+
+export class RemovalDuplicateActionError extends Error {
+  constructor() {
+    super("Removal client action already exists.");
+    this.name = "RemovalDuplicateActionError";
+  }
+}
 
 type AccrueDailyChargeBase = {
   readonly tenantId: string;
@@ -293,14 +336,42 @@ export type CreateChargeWithItemInput = {
   readonly tariffId?: string;
   readonly billingMode: "DISTANCE" | "HOURLY" | "UNIT" | "AMOUNT";
   readonly informedQuantity: string; // "0.00" — a quantidade digitada (AMOUNT: "1.00")
-  readonly franchise: number | null; // service_catalog.free_allowance (NULL = não configurado)
-  readonly itemCap: number | null; // service_catalog.quantity_cap (NULL = não configurado)
+  readonly franchise: string | number | null; // service_catalog.free_allowance (NULL = não configurado)
+  readonly itemCap: string | number | null; // service_catalog.quantity_cap (NULL = não configurado)
   readonly unitAmount: string; // "0.00" — tarifa vigente na entrada (AMOUNT: o valor digitado)
   readonly currency: string;
   readonly description?: string;
   readonly refDate?: string;
   readonly actorId?: string;
   readonly occurredAt: Date;
+};
+
+export type EntryCompositionReceipt = {
+  readonly tenantId: string;
+  readonly actorUserId: string;
+  readonly clientActionId: string;
+  readonly processId: string;
+  readonly requestHash: string;
+  readonly exempt: boolean;
+  readonly exemptionReason?: string;
+  readonly chargeIds: readonly string[];
+  readonly createdAt: Date;
+};
+
+export type RegisterEntryCompositionInput = {
+  readonly tenantId: string;
+  readonly actorUserId: string;
+  readonly clientActionId: string;
+  readonly processId: string;
+  readonly requestHash: string;
+  readonly exemptionReason?: string;
+  readonly charges: readonly CreateChargeWithItemInput[];
+};
+
+export type RegisterEntryCompositionResult = {
+  readonly receipt: EntryCompositionReceipt;
+  readonly charges: readonly ProcessCharge[];
+  readonly idempotentReplay: boolean;
 };
 
 // ── B-LEG-M03-04a — ATO de quitação manual no balcão (fluxo 015; plano B-LEG-M03-04 §3) ─────────────────
@@ -443,6 +514,7 @@ export class ManualSettlementDuplicateActionError extends Error {
 export interface ManualSettlementStore {
   insert(input: InsertManualSettlementInput): Promise<StoredManualSettlement>;
   findByAction(tenantId: string, actorUserId: string, clientActionId: string): Promise<StoredManualSettlement | undefined>;
+  findById(tenantId: string, settlementId: string): Promise<StoredManualSettlement | undefined>;
 }
 
 /**
@@ -462,6 +534,8 @@ export interface SettlementUnitRunner {
   run<T>(tenantId: string, work: (ctx: SettlementUnitContext) => Promise<T>): Promise<T>;
   /** Leitura do vencedor FORA da tx abortada (replay × 409 depois do P2002). */
   peekSettlement(tenantId: string, actorUserId: string, clientActionId: string): Promise<StoredManualSettlement | undefined>;
+  /** Leitura tenant-scoped do snapshot imutável para reimpressão. */
+  findSettlementById(tenantId: string, settlementId: string): Promise<StoredManualSettlement | undefined>;
 }
 
 export type SettlementUnitResolver = () => Promise<SettlementUnitRunner>;

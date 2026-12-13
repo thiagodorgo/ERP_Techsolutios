@@ -17,8 +17,12 @@ import { createDefaultImpoundService } from "../impound/impound.service.js";
 import type { ServiceCatalogRepository } from "../service-catalog/service-catalog.repository.js";
 import { withChargeCatalogNames } from "./charge.names.js";
 import { getMemoryServiceCatalogRepositoryForTests } from "../service-catalog/service-catalog.service.js";
+import { getMemoryPriceTableRepositoryForTests } from "../price-tables/price-table.service.js";
+import { resolvePublishedPriceTableIdsScoped } from "../price-tables/price-table-resolution.js";
 import { createMemoryResolveTariff, type TariffResolver } from "../tariffs/tariff-resolution.js";
+import { getMemoryTariffRepositoryForTests } from "../tariffs/tariff.service.js";
 import type { EntryChargeOptionPorts } from "./charge.entry-options.js";
+import { canonicalEntryRequestHash, validateEntryComposition, type ResolvedEntryItem } from "./charge.entry.js";
 import { buildAccrualParams, computeDuePeriods, localWallClock, summarizeAccrual, type DuePeriod } from "./charge.accrual.js";
 import { assertSettlementBeforeAuctionList } from "./charge.settlement-cutoff.js";
 import {
@@ -27,11 +31,14 @@ import {
   dailyUncoveredPeriodSeqs,
   getMemoryManualSettlementStoreForTests,
   InMemoryChargeRepository,
+  InMemoryRemovalUnitRunner,
   type ChargeRepository,
 } from "./charge.repository.js";
+import { createRemovalTariffResolver } from "./charge-removal-tariff.js";
 import {
   ChargeError,
   ManualSettlementDuplicateActionError,
+  RemovalDuplicateActionError,
   type AccrualContext,
   type AccrueProcessResult,
   type ChargeActorContext,
@@ -42,6 +49,9 @@ import {
   type ManualSettlementReceipt,
   type ManualSettlementResult,
   type ProcessCharge,
+  type CreateChargeWithItemInput,
+  type RegisterEntryCompositionResult,
+  type RemovalUnitRunner,
   type ReleaseChargeState,
   type ServiceCatalogMetaResolver,
   type SettlementUnitContext,
@@ -55,6 +65,7 @@ import {
   parseCurrency,
   parseInformedQuantity,
   parseManualChargeKind,
+  parseManualValueChargeKind,
   parseMoney,
   parseOptionalDateOnly,
   parseOptionalUuid,
@@ -91,7 +102,80 @@ export class ChargeService {
     // Ficam DEPOIS de catalogForNames (posição vinda da main) para não deslocar nenhum chamador posicional.
     private readonly resolveSettlementUnit: () => Promise<SettlementUnitRunner> = createDefaultSettlementUnitRunner,
     private readonly resolveAccountReader: () => Promise<AccountReader> = createDefaultSettlementAccountReader,
+    private readonly resolveRemovalUnit: () => Promise<RemovalUnitRunner> = createDefaultRemovalUnitRunner,
   ) {}
+
+  async createRemoval(actor: ChargeActorContext, processId: string, body: RawRecord): Promise<ProcessCharge> {
+    const normalizedId = parseRequiredUuid(processId, "processId");
+    const allowed = new Set(["client_action_id"]);
+    const unexpected = Object.keys(body).find((key) => !allowed.has(key));
+    if (unexpected) {
+      throw new ChargeError(400, "CHARGE_INVALID", "unexpected_field", `O campo ${unexpected} não é aceito neste acionamento.`);
+    }
+    const clientActionId = parseRequiredUuid(body.client_action_id, "client_action_id");
+    const unit = await this.resolveRemovalUnit();
+    const execute = () =>
+      unit.run(actor.tenantId, async (context) => {
+        const byAction = await context.charges.findRemovalByClientAction(actor.tenantId, clientActionId);
+        if (byAction) {
+          if (byAction.processId === normalizedId) return byAction;
+          throw new ChargeError(409, "CHARGE_CONFLICT", "client_action_id_reused", "A chave de ação já foi usada em outro processo.");
+        }
+        const accrual = await context.charges.loadAccrualContext(actor.tenantId, normalizedId);
+        if (!accrual) {
+          throw new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+        }
+        const serviceCatalogId = await context.resolveCatalog(actor.tenantId);
+        if (!serviceCatalogId) {
+          throw new ChargeError(
+            422,
+            "CHARGE_INVALID",
+            "removal_service_catalog_unresolved",
+            "Não foi possível resolver um único serviço de remoção ativo.",
+          );
+        }
+        const resolveRemovalTariff = createRemovalTariffResolver(
+          context.tariffRepo,
+          context.scopedResolver,
+          (trace) => context.recordTieBreak(trace, actor.userId),
+        );
+        const tariff = await resolveRemovalTariff({
+          tenantId: actor.tenantId,
+          serviceCatalogId,
+          scope: accrual.scope,
+          branchId: accrual.branchId,
+          vehicleCategory: accrual.vehicleCategory,
+          date: accrual.enteredAt ?? new Date(),
+        });
+        if (!tariff) {
+          throw new ChargeError(
+            422,
+            "CHARGE_INVALID",
+            "tariff_not_found_for_service",
+            "Não há tarifa publicada e vigente para o serviço de remoção.",
+          );
+        }
+        return context.charges.createRemovalCharge({
+          tenantId: actor.tenantId,
+          processId: normalizedId,
+          clientActionId,
+          serviceCatalogId,
+          tariffId: tariff.id,
+          unitAmount: toMoneyString(tariff.unitPrice),
+          currency: tariff.currency,
+          actorId: actor.userId,
+          occurredAt: new Date(),
+        });
+      });
+    try {
+      return await execute();
+    } catch (error) {
+      if (!(error instanceof RemovalDuplicateActionError)) throw error;
+      const winner = await unit.peekRemoval(actor.tenantId, clientActionId);
+      if (winner?.processId === normalizedId) return winner;
+      throw new ChargeError(409, "CHARGE_CONFLICT", "client_action_id_reused", "A chave de ação já foi usada em outro processo.");
+    }
+  }
 
   async getEntryTariffWarning(
     tenantId: string,
@@ -126,7 +210,7 @@ export class ChargeService {
   // do motor. ADJUSTMENT (RN-DIA-05) exige o encargo corrigido + carrega delta COM SINAL (append-only, nunca UPDATE).
   async createManual(actor: ChargeActorContext, processId: string, body: RawRecord): Promise<ProcessCharge> {
     const normalizedId = parseRequiredUuid(processId, "processId");
-    const kind = parseManualChargeKind(body.kind);
+    const kind = parseManualValueChargeKind(body.kind);
     // Contrato do ledger (CHECK do banco): unit_amount/quantity SEMPRE >= 0 (magnitude); só total_amount carrega o
     // SINAL, e apenas para ADJUSTMENT (delta com sinal — D-Ω5P-CHG-04). Um ajuste de redução = total_amount negativo.
     const signed = kind === "ADJUSTMENT";
@@ -246,6 +330,100 @@ export class ChargeService {
       actorId: actor.userId,
       occurredAt: new Date(),
     });
+  }
+
+  async getEntryComposition(actor: ChargeActorContext, processId: string) {
+    const normalizedId = parseRequiredUuid(processId, "processId");
+    if (!await this.repository.loadAccrualContext(actor.tenantId, normalizedId)) {
+      throw new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    }
+    const receipt = await this.repository.getEntryComposition(actor.tenantId, normalizedId);
+    return receipt
+      ? { registered: true, exempt: receipt.exempt, exemptionReason: receipt.exemptionReason ?? null, itemCount: receipt.chargeIds.length, createdAt: receipt.createdAt }
+      : { registered: false, exempt: false, exemptionReason: null, itemCount: 0, createdAt: null };
+  }
+
+  async registerEntryComposition(actor: ChargeActorContext, processId: string, body: RawRecord): Promise<RegisterEntryCompositionResult> {
+    const normalizedId = parseRequiredUuid(processId, "processId");
+    const clientActionId = parseRequiredUuid(body.clientActionId ?? body.client_action_id, "clientActionId");
+    const exemptionReason = optionalString(body.exemptionReason ?? body.exemption_reason, 500);
+    const rawItems = body.items;
+    if (rawItems !== undefined && !Array.isArray(rawItems)) throw new ChargeError(400, "CHARGE_INVALID", "invalid_items", "items must be an array.");
+    const itemBodies: RawRecord[] = [];
+    const requested: Array<Record<string, unknown>> = [];
+    for (const raw of (rawItems ?? []) as unknown[]) {
+      if (typeof raw !== "object" || raw === null || Array.isArray(raw)) throw new ChargeError(400, "CHARGE_INVALID", "invalid_items", "Each item must be an object.");
+      const item = raw as RawRecord;
+      itemBodies.push(item);
+      const serviceCatalogId = parseRequiredUuid(item.serviceCatalogId ?? item.service_catalog_id, "serviceCatalogId");
+      const kind = item.kind === undefined ? "ADDITIONAL" : parseManualChargeKind(item.kind);
+      if (kind === "ADJUSTMENT") throw new ChargeError(400, "CHARGE_INVALID", "invalid_kind", "Entry items must be REMOVAL or ADDITIONAL.");
+      requested.push({
+        serviceCatalogId,
+        kind,
+        informedQuantity: canonicalClientValue(item.informedQuantity ?? item.informed_quantity),
+        unitAmount: canonicalClientValue(item.unitAmount ?? item.unit_amount),
+      });
+    }
+    validateRequestedEntryShape(requested.length, exemptionReason);
+    const requestHash = canonicalEntryRequestHash({ clientActionId, items: requested, exemptionReason: exemptionReason ?? null });
+    const existing = await this.repository.getEntryComposition(actor.tenantId, normalizedId);
+    if (existing) {
+      if (existing.actorUserId === actor.userId && existing.clientActionId === clientActionId) {
+        if (existing.requestHash !== requestHash) {
+          throw new ChargeError(409, "CHARGE_CONFLICT", "idempotency_key_reused", "The idempotency key was already used with another request.");
+        }
+        const charges = (await this.repository.listCharges({ tenantId: actor.tenantId, processId: normalizedId }))
+          .filter((charge) => existing.chargeIds.includes(charge.id));
+        return { receipt: existing, charges, idempotentReplay: true };
+      }
+      throw new ChargeError(409, "CHARGE_CONFLICT", "entry_composition_already_registered", "Entry composition was already registered.");
+    }
+
+    const drafts: CreateChargeWithItemInput[] = [];
+    const resolved: ResolvedEntryItem[] = [];
+    for (const item of itemBodies) {
+      const draft = await this.resolveEntryChargeDraft(actor, normalizedId, item);
+      drafts.push(draft);
+      resolved.push({
+        serviceCatalogId: draft.serviceCatalogId, kind: draft.kind, billingMode: draft.billingMode,
+        informedQuantity: draft.informedQuantity, unitAmount: draft.unitAmount,
+        freeAllowance: draft.franchise === null ? null : String(draft.franchise),
+        quantityCap: draft.itemCap === null ? null : String(draft.itemCap),
+      });
+    }
+    const validated = validateEntryComposition({ items: resolved, exemptionReason });
+    return this.repository.registerEntryComposition({
+      tenantId: actor.tenantId, actorUserId: actor.userId, clientActionId, processId: normalizedId,
+      requestHash, exemptionReason: validated.exemptionReason, charges: drafts,
+    });
+  }
+
+  private async resolveEntryChargeDraft(actor: ChargeActorContext, processId: string, body: RawRecord): Promise<CreateChargeWithItemInput> {
+    const serviceCatalogId = parseRequiredUuid(body.serviceCatalogId ?? body.service_catalog_id, "serviceCatalogId");
+    const parsedKind = body.kind === undefined ? "ADDITIONAL" : parseManualChargeKind(body.kind);
+    if (parsedKind === "ADJUSTMENT") throw new ChargeError(400, "CHARGE_INVALID", "invalid_kind", "Entry items must be REMOVAL or ADDITIONAL.");
+    const ctx = await this.repository.loadAccrualContext(actor.tenantId, processId);
+    if (!ctx) throw new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    const catalogTerms = await this.resolveCatalogMeta({ tenantId: actor.tenantId, serviceCatalogId });
+    if (!catalogTerms) throw new ChargeError(422, "CHARGE_INVALID", "no_current_tariff", "There is no current tariff for this service.");
+    const tariff = await this.resolveTariff({ tenantId: actor.tenantId, serviceCatalogId, scope: ctx.scope, branchId: ctx.branchId, vehicleCategory: ctx.vehicleCategory, date: ctx.enteredAt ?? new Date() });
+    if (!tariff) throw new ChargeError(422, "CHARGE_INVALID", "no_current_tariff", "There is no current tariff for this service.");
+    if (!tariff.billingMode) throw new ChargeError(422, "CHARGE_INVALID", "billing_mode_unset", "The tariff of this service has no billing mode.");
+    const billingMode = tariff.billingMode;
+    const rawQuantity = body.informedQuantity ?? body.informed_quantity;
+    const unitAmount = billingMode === "AMOUNT" ? parseMoney(body.unitAmount ?? body.unit_amount, "unitAmount") : toMoneyString(tariff.unitPrice);
+    const informedQuantity = billingMode === "AMOUNT" || billingMode === "DAILY"
+      ? "1.00"
+      : billingMode === "UNIT" && (rawQuantity === undefined || rawQuantity === "")
+        ? "1.00"
+        : parseInformedQuantity(rawQuantity, "informedQuantity");
+    return {
+      tenantId: actor.tenantId, processId, kind: parsedKind, serviceCatalogId, tariffId: tariff.id,
+      billingMode: billingMode as Exclude<typeof billingMode, "DAILY">, informedQuantity,
+      franchise: catalogTerms.freeAllowance, itemCap: catalogTerms.quantityCap, unitAmount,
+      currency: tariff.currency ?? "BRL", actorId: actor.userId, occurredAt: new Date(),
+    };
   }
 
   // GET /impound-processes/:id/charges/statement — a MEMÓRIA DE CÁLCULO (RN-DIA-06): linhas discriminadas +
@@ -450,6 +628,24 @@ export class ChargeService {
       }
       throw error;
     }
+  }
+
+  // GET /impound-processes/:processId/settlement-receipt/:id — leitura pura do snapshot imutável.
+  // O filtro explícito de tenant é repetido no repositório mesmo com RLS; processo divergente e outro tenant
+  // devolvem o mesmo 404 para não revelar a existência do ato.
+  async getSettlementReceipt(
+    actor: ChargeActorContext,
+    processId: string,
+    settlementId: string,
+  ): Promise<ManualSettlementReceipt> {
+    const normalizedProcessId = parseRequiredUuid(processId, "processId");
+    const normalizedSettlementId = parseRequiredUuid(settlementId, "settlementId");
+    const runner = await this.resolveSettlementUnit();
+    const stored = await runner.findSettlementById(actor.tenantId, normalizedSettlementId);
+    if (!stored || stored.processId !== normalizedProcessId) {
+      throw settlementNotFoundError();
+    }
+    return stored.receipt;
   }
 
   // Estado do ledger para o GATE DE LIBERAÇÃO (I5) — consumido pelo release.service. Computa débitos quitados,
@@ -913,6 +1109,10 @@ function processNotFoundError(): ChargeError {
   return new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
 }
 
+function settlementNotFoundError(): ChargeError {
+  return new ChargeError(404, "CHARGE_SETTLEMENT_NOT_FOUND", "settlement_not_found", "Settlement receipt was not found.");
+}
+
 function noPendingChargesError(): ChargeError {
   return new ChargeError(409, "CHARGE_CONFLICT", "no_pending_charges", "There are no pending charges to settle for this process.");
 }
@@ -1201,14 +1401,49 @@ export function createChargeServiceWithResolver(resolveTariff: TariffResolver): 
   return new ChargeService(memoryRepository, resolveTariff, catalogTermsResolver(catalog), catalog);
 }
 
+export function createChargeServiceWithRemovalRunner(
+  resolveTariff: TariffResolver,
+  removalUnit: RemovalUnitRunner,
+): ChargeService {
+  const catalog = getMemoryServiceCatalogRepositoryForTests();
+  return new ChargeService(
+    memoryRepository,
+    resolveTariff,
+    catalogTermsResolver(catalog),
+    catalog,
+    createDefaultSettlementUnitRunner,
+    createDefaultSettlementAccountReader,
+    async () => removalUnit,
+  );
+}
+
 // B-LEG-M03-03b — franquia e teto do item, lidos pela porta que JÁ EXISTE (ServiceCatalogRepository.findById,
 // escopada pela organização do ator). Serviço inexistente/de outra organização → undefined (o chamador falha fechado).
 function catalogTermsResolver(repository: Pick<ServiceCatalogRepository, "findById">): ServiceCatalogMetaResolver {
   return async ({ tenantId, serviceCatalogId }) => {
     const service = await repository.findById(tenantId, serviceCatalogId);
-    if (!service) return undefined;
+    if (!service || !service.isActive || service.status !== "active") return undefined;
     return { freeAllowance: service.freeAllowance ?? null, quantityCap: service.quantityCap ?? null };
   };
+}
+
+function canonicalClientValue(value: unknown): string | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value === "number" && Number.isFinite(value)) return String(value);
+  if (typeof value === "string") return value.trim();
+  return JSON.stringify(value) ?? String(value);
+}
+
+function validateRequestedEntryShape(itemCount: number, exemptionReason: string | undefined): void {
+  if (itemCount === 0 && !exemptionReason) {
+    throw new ChargeError(422, "CHARGE_INVALID", "no_charge_items", "Entry composition requires items or an exemption.");
+  }
+  if (itemCount > 0 && exemptionReason) {
+    throw new ChargeError(422, "CHARGE_INVALID", "exemption_with_items", "Entry composition cannot combine items and an exemption.");
+  }
+  if (exemptionReason && exemptionReason.length < 5) {
+    throw new ChargeError(422, "CHARGE_INVALID", "invalid_exemption_reason", "Exemption reason must contain 5 to 500 characters.");
+  }
 }
 
 const NO_CATALOG_TERMS: ServiceCatalogMetaResolver = async () => undefined;
@@ -1266,6 +1501,23 @@ async function createPrismaChargeService(): Promise<ChargeService> {
     catalogTermsResolver(catalog),
     catalog,
   );
+}
+
+async function createDefaultRemovalUnitRunner(): Promise<RemovalUnitRunner> {
+  if (env.CORE_SAAS_PERSISTENCE === "prisma") {
+    const { createPrismaRemovalUnitRunner } = await import("./charge-prisma.repository.js");
+    return createPrismaRemovalUnitRunner();
+  }
+  const tariffRepo = getMemoryTariffRepositoryForTests();
+  const priceRepo = getMemoryPriceTableRepositoryForTests();
+  return new InMemoryRemovalUnitRunner({
+    charges: memoryRepository,
+    // O runtime de memória não inventa a associação jurídica que não está no DTO do catálogo.
+    resolveCatalog: async () => null,
+    tariffRepo,
+    scopedResolver: (input) => resolvePublishedPriceTableIdsScoped(priceRepo, input),
+    recordTieBreak: async () => undefined,
+  });
 }
 
 // B-LEG-M03-04a — defaults do ato de quitação (env-gate memory×prisma, mesmo idioma dos resolvers acima).
