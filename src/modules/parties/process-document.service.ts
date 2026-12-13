@@ -103,7 +103,7 @@ export class ProcessDocumentService {
     processId: string,
     query: Raw,
   ): Promise<{ result: ListProcessDocumentPrintsResult; limit: number }> {
-    const process = await this.requireProcess(actor, processId); // segrecorte:F04b:document predicate
+    const process = await this.requireProcess(actor, processId);
     const { limit, before } = parsePrintListQuery(query);
     const result = await this.prints.listByProcess({
       tenantId: actor.tenantId,
@@ -169,7 +169,7 @@ export class ProcessDocumentService {
     }
     if (this.processGate) {
       try {
-        return await this.processGate.get(actor, normalizedId);
+        return await this.processGate.get(actor, normalizedId); // segrecorte:F04b:document predicate
       } catch (error) {
         if (typeof error === "object" && error !== null && "statusCode" in error && error.statusCode === 404) throw notFound();
         throw error;
