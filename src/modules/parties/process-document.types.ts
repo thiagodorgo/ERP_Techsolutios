@@ -90,13 +90,42 @@ export type ExitDocumentRelease = {
   readonly repairDeadline: string | null;
 };
 
+// B-LEG-M08-06b — envelope do IMPRESSO (ERRATA-R2 2): só o que o papel do sistema velho imprime, lido do
+// mesmo tenant depois do portão. Nenhuma URL, path, base64 ou binário: `branchId`/`hasLogo` só orientam a
+// busca do logo pela rota autenticada que já existe. Ouvidoria sai vazia até o B-EMPRESA-OUVIDORIA.
+export type ExitDocumentPrintEnvelope = {
+  readonly issuer: { readonly legalName: string; readonly document: string };
+  readonly letterhead: {
+    readonly branchId: string | null;
+    readonly hasLogo: boolean;
+    readonly address: string;
+    readonly phone: string;
+    readonly email: string;
+  };
+  readonly yard: {
+    readonly name: string;
+    readonly street: string;
+    readonly number: string;
+    readonly neighborhood: string;
+    readonly city: string;
+    readonly state: string;
+    readonly timezone: string;
+  };
+  readonly vehicleTypeName: string | null;
+  readonly issuedDateLong: string;
+  readonly ombudsman: { readonly phone: string; readonly email: string };
+};
+
+// B-LEG-M08-06b (decisoes-dono.md:1197) — os três documentos saem SEM pessoa: `party` é sempre null e
+// `personalData` sempre false; o papel deixa as linhas de pessoa/oficina/transportador em branco.
 export type ExitDocumentPayload = {
   readonly documentType: ExitDocumentType;
   readonly issuedAt: string;
-  readonly personalData: boolean;
+  readonly personalData: false;
   readonly process: ExitDocumentProcess;
-  readonly party: ExitDocumentParty;
+  readonly party: null;
   readonly release: ExitDocumentRelease | null;
+  readonly print: ExitDocumentPrintEnvelope;
 };
 
 // Registro de impressão — SEM dado pessoal (§2.8): só ids, o código do papel, quem imprimiu e quando.
@@ -105,7 +134,8 @@ export type ProcessDocumentPrint = {
   readonly tenantId: string;
   readonly processId: string;
   readonly documentType: ExitDocumentType;
-  readonly partyId: string;
+  // B-LEG-M08-06b — NULL quando o documento sai sem pessoa (CHECK process_document_prints_party_required_chk).
+  readonly partyId: string | null;
   readonly partyRole: DocumentPrintPartyRole | null;
   readonly partyRoleId: string | null;
   readonly withPersonalData: boolean;
@@ -117,7 +147,7 @@ export type RegisterProcessDocumentPrintInput = {
   readonly tenantId: string;
   readonly processId: string;
   readonly documentType: ExitDocumentType;
-  readonly partyId: string;
+  readonly partyId: string | null;
   readonly partyRole: DocumentPrintPartyRole | null;
   readonly partyRoleId: string | null;
   readonly withPersonalData: boolean;
