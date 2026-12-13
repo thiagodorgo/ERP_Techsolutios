@@ -17,7 +17,7 @@ if (!connectionString) {
   const { ClosedNfseIssuer } = await import("../src/modules/fiscal/nfse-issuer.port.js");
   const { createEphemeralRole } = await import("./helpers/auth-identity-fixture.js");
 
-  test("T-03 cancel -db: intento visível antes da porta e 503 não grava efeito", async () => {
+  test("T-03 cancel -db: intento visível antes da porta e 503 não grava efeito", async (t) => {
     const admin = createPrismaClient(connectionString);
     const suffix = randomUUID();
     const tenant = await admin.tenant.create({ data: { name: "Fiscal cancel DB", slug: `fiscal-cancel-${suffix}` } });
@@ -30,6 +30,9 @@ if (!connectionString) {
         const [user] = await tx.$queryRaw<Array<{ id: string }>>`
           INSERT INTO users (tenant_id, name, email, status)
           VALUES (${tenant.id}::uuid, 'Emissor', ${`cancel-${suffix}@example.invalid`}, 'active') RETURNING id`;
+        const [otherUser] = await tx.$queryRaw<Array<{ id: string }>>`
+          INSERT INTO users (tenant_id, name, email, status)
+          VALUES (${tenant.id}::uuid, 'Outro emissor', ${`cancel-other-${suffix}@example.invalid`}, 'active') RETURNING id`;
         const [yard] = await tx.$queryRaw<Array<{ id: string }>>`
           INSERT INTO yards (tenant_id, name, address, city_ibge_code)
           VALUES (${tenant.id}::uuid, 'Patio', 'Rua X, 1', '3550308') RETURNING id`;
@@ -54,12 +57,12 @@ if (!connectionString) {
           VALUES (${tenant.id}::uuid, 'TENANT', '12345678000190', '3550308',
             'secret://fiscal/test', 'ACTIVE', ${user!.id}::uuid, now(), ${user!.id}::uuid) RETURNING id`;
         const documentIds: string[] = [];
-        for (let index = 0; index < 2; index++) {
+        for (let index = 0; index < 3; index++) {
           const targetProcessId = index === 0 ? process!.id : (await tx.$queryRaw<Array<{ id: string }>>`
             INSERT INTO impound_processes (tenant_id, profile_id, origin_authority, vehicle_unidentified,
               unidentified_reason, status, entered_at, yard_id, removal_document_number, custody_seq_head)
             VALUES (${tenant.id}::uuid, ${profile!.id}::uuid, 'Autoridade', true, 'Placa adulterada',
-              'RELEASED', now(), ${yard!.id}::uuid, 'RM-TEST-2', 0) RETURNING id`)[0]!.id;
+              'RELEASED', now(), ${yard!.id}::uuid, ${`RM-TEST-${index}`}, 0) RETURNING id`)[0]!.id;
           const [charge] = await tx.$queryRaw<Array<{ id: string }>>`
             INSERT INTO process_charges (tenant_id, process_id, kind, description, quantity,
               unit_amount, total_amount, currency, settled_at)
@@ -77,7 +80,7 @@ if (!connectionString) {
               ${user!.id}::uuid, ${user!.id}::uuid)`;
           documentIds.push(documentId);
         }
-        return { userId: user!.id, settingId: setting!.id, documentIds };
+        return { userId: user!.id, otherUserId: otherUser!.id, settingId: setting!.id, documentIds };
       });
 
       role = await createEphemeralRole(admin, connectionString);
@@ -136,6 +139,71 @@ if (!connectionString) {
       assert.deepEqual(after.document, before);
       assert.equal(after.actions, 0);
       assert.equal(after.events, 0);
+
+      await t.test("T-23 cancelamentos distintos disputam a mesma nota", async () => {
+      let entered!: () => void;
+      let release!: () => void;
+      const atPort = new Promise<void>((resolve) => { entered = resolve; });
+      const allowPort = new Promise<void>((resolve) => { release = resolve; });
+      let raceCalls = 0;
+      const racingService = new FiscalDocumentService(repository,
+        { resolveDocumentIssuer: async (_tenant: string, settingId: string) => ({ issuerSettingId: settingId,
+          document: "12345678000190", municipalityCode: "3550308", credentialSecretRef: "secret://fiscal/test" }) } as never,
+        {} as never, { assertAccess: async () => {} },
+        { issue: async () => ({ kind: "unknown" }), lookup: async () => ({ found: false }),
+          cancel: async () => { raceCalls++; entered(); await allowPort; return { kind: "accepted" }; } } as never, actions);
+      const winner = racingService.cancel(actor, ids.documentIds[2]!, { client_action_id: randomUUID(), reason: "Vencedor" });
+      await atPort;
+      try {
+        await assert.rejects(racingService.cancel({ ...actor, userId: ids.otherUserId }, ids.documentIds[2]!, {
+          client_action_id: randomUUID(), reason: "Perdedor",
+        }), (error: unknown) => typeof error === "object" && error !== null && "statusCode" in error &&
+          error.statusCode === 409 && "reason" in error && error.reason === "cancel_in_progress");
+      } finally {
+        release();
+      }
+      assert.equal((await winner).document.status, "CANCELLING");
+      assert.equal(raceCalls, 1);
+      const raceRows = await withTenantRls(role.client, tenant.id, async (tx) => ({
+        actions: await tx.fiscalDocumentAction.findMany({ where: { tenant_id: tenant.id, document_id: ids.documentIds[2]! } }),
+        events: await tx.fiscalDocumentEvent.count({ where: { tenant_id: tenant.id, document_id: ids.documentIds[2]! } }),
+        document: await tx.fiscalDocument.findFirst({ where: { tenant_id: tenant.id, id: ids.documentIds[2]! } }),
+      }));
+      assert.equal(raceRows.actions.length, 1);
+      assert.equal(raceRows.events, 1);
+      assert.equal(raceRows.document?.cancel_reason, "Vencedor");
+      const replay = await actions.completeAction({ tenantId: tenant.id, actionId: raceRows.actions[0]!.id,
+        generation: raceRows.actions[0]!.generation - 1, outcome: "rejected", now: new Date() });
+      assert.equal(replay?.status, "CANCELLING");
+      assert.equal(await withTenantRls(role!.client, tenant.id, (tx) => tx.fiscalDocumentEvent.count({
+        where: { tenant_id: tenant.id, document_id: ids.documentIds[2]! },
+      })), 1);
+      });
+
+      await t.test("T-23 posse vencida não conclui ação da geração nova", async () => {
+        const intent = await actions.reserveAction({ tenantId: tenant.id, actorId: ids.userId,
+          documentId: ids.documentIds[1]!, clientActionId: randomUUID(), action: "cancel",
+          reason: "Motivo de posse", now: new Date(), leaseMs: 30_000 });
+        const nextGeneration = intent.action.generation + 1;
+        await withTenantRls(role!.client, tenant.id, async (tx) => {
+          await tx.fiscalDocument.updateMany({ where: { tenant_id: tenant.id, id: ids.documentIds[1]! },
+            data: { cancel_generation: nextGeneration } });
+          await tx.fiscalDocumentAction.update({ where: { id: intent.action.id }, data: { generation: nextGeneration } });
+        });
+        const stale = await actions.completeAction({ tenantId: tenant.id, actionId: intent.action.id,
+          generation: intent.action.generation, outcome: "accepted", now: new Date() });
+        assert.equal(stale, undefined);
+        const beforeValid = await withTenantRls(role!.client, tenant.id, async (tx) => ({
+          document: await tx.fiscalDocument.findFirst({ where: { tenant_id: tenant.id, id: ids.documentIds[1]! } }),
+          events: await tx.fiscalDocumentEvent.count({ where: { tenant_id: tenant.id, document_id: ids.documentIds[1]! } }),
+        }));
+        assert.equal(beforeValid.document?.status, "CONFIRMED");
+        assert.equal(beforeValid.document?.cancel_dispatch_state, "SENT");
+        assert.equal(beforeValid.events, 0);
+        const valid = await actions.completeAction({ tenantId: tenant.id, actionId: intent.action.id,
+          generation: nextGeneration, outcome: "accepted", now: new Date() });
+        assert.equal(valid?.status, "CANCELLING");
+      });
     } finally {
       await role?.drop();
       await admin.$transaction(async (tx) => {

@@ -27,7 +27,7 @@ import {
   type ReserveFiscalDocumentResult,
 } from "./fiscal-document.repository.js";
 
-type DocumentRow = {
+export type DocumentRow = {
   id: string;
   tenant_id: string;
   process_id: string;

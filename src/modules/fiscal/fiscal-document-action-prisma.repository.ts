@@ -1,7 +1,7 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
-import { mapDocumentRow } from "./fiscal-document-prisma.repository.js";
+import { mapDocumentRow, type DocumentRow } from "./fiscal-document-prisma.repository.js";
 import { FiscalDocumentError, stableNfseCancelKey, type FiscalDocument } from "./fiscal-document.types.js";
 import {
   fiscalActionDigest,
@@ -84,17 +84,25 @@ export class PrismaFiscalDocumentActionRepository implements FiscalDocumentActio
           created_at: input.now, updated_at: input.now,
         } });
         if (input.action === "cancel") {
-          const updated = await tx.fiscalDocument.updateMany({ where: {
-            tenant_id: input.tenantId, id: input.documentId, status: "CONFIRMED", archived_at: null,
-            cancel_dispatch_state: { in: ["NONE", "FAILED"] }, cancel_generation: document.cancel_generation,
-            refresh_lease_until: null, dispatch_state: { notIn: ["PENDING", "LEASED", "SENT"] },
-          }, data: {
-            cancel_dispatch_state: "SENT", cancel_reason: input.reason,
-            cancel_requested_at: input.now, cancel_lease_until: new Date(input.now.getTime() + input.leaseMs),
-            cancel_action_id: action.id, cancel_generation: generation,
-            updated_at: input.now, updated_by: input.actorId,
-          } });
-          if (updated.count !== 1) throw conflict("cancel_in_progress");
+          const intent = input;
+          const leaseUntil = new Date(input.now.getTime() + input.leaseMs);
+          const updated = await tx.$queryRaw<DocumentRow[]>`
+            UPDATE fiscal_documents
+               SET cancel_dispatch_state = 'SENT',
+                   cancel_reason = ${intent.reason},
+                   cancel_requested_at = ${intent.now},
+                   cancel_lease_until = ${leaseUntil},
+                   cancel_action_id = ${action.id}::uuid,
+                   cancel_generation = ${generation},
+                   updated_at = ${intent.now}, updated_by = ${intent.actorId}::uuid
+             WHERE tenant_id = ${intent.tenantId}::uuid AND id = ${intent.documentId}::uuid
+               AND status = 'CONFIRMED' AND archived_at IS NULL
+               AND cancel_dispatch_state IN ('NONE','FAILED')
+               AND cancel_generation = ${document.cancel_generation}
+               AND refresh_lease_until IS NULL
+               AND dispatch_state NOT IN ('PENDING','LEASED','SENT')
+            RETURNING *`;
+          if (updated.length !== 1) throw conflict("cancel_in_progress");
         } else {
           const updated = await tx.fiscalDocument.updateMany({ where: {
             tenant_id: input.tenantId, id: input.documentId, status: "REJECTED", archived_at: null,
@@ -133,24 +141,35 @@ export class PrismaFiscalDocumentActionRepository implements FiscalDocumentActio
   async completeAction(input: CompleteFiscalDocumentActionInput): Promise<FiscalDocument | undefined> {
     return withTenantRls(this.prisma, input.tenantId, async (tx) => {
       const action = await tx.fiscalDocumentAction.findFirst({ where: { tenant_id: input.tenantId, id: input.actionId } });
-      if (!action || action.generation !== input.generation) return undefined;
+      if (!action) return undefined;
       const current = await tx.fiscalDocument.findFirst({ where: { tenant_id: input.tenantId, id: action.document_id } });
       if (!current) return undefined;
       if (action.state === "COMPLETED") return mapDocumentRow(current);
-      const data = input.outcome === "accepted"
-        ? { status: "CANCELLING", cancel_dispatch_state: "DONE", cancel_lease_until: null, updated_at: input.now,
-          updated_by: action.actor_id }
-        : input.outcome === "rejected"
+      const resultGeneration = input.generation;
+      if (input.outcome === "accepted") {
+        const updated = await tx.$queryRaw<DocumentRow[]>`
+          UPDATE fiscal_documents
+             SET status = 'CANCELLING', cancel_dispatch_state = 'DONE', cancel_lease_until = NULL,
+                 updated_at = ${input.now}, updated_by = ${action.actor_id}::uuid
+           WHERE tenant_id = ${input.tenantId}::uuid AND id = ${action.document_id}::uuid
+             AND status = 'CONFIRMED' AND cancel_dispatch_state = 'SENT'
+             AND cancel_action_id = ${action.id}::uuid
+             AND cancel_generation = ${resultGeneration}
+          RETURNING *`;
+        if (updated.length !== 1) return undefined;
+      } else {
+        const data = input.outcome === "rejected"
           ? { cancel_dispatch_state: "FAILED", cancel_reason: null, cancel_requested_at: null,
             cancel_action_id: null, cancel_lease_until: null, cancel_failure_code: input.code ?? "cancel_refused",
             updated_at: input.now, updated_by: action.actor_id }
           : { cancel_dispatch_state: "UNKNOWN", cancel_lease_until: input.now, updated_at: input.now,
             updated_by: action.actor_id };
-      const changed = await tx.fiscalDocument.updateMany({ where: {
-        tenant_id: input.tenantId, id: action.document_id, status: "CONFIRMED",
-        cancel_dispatch_state: "SENT", cancel_action_id: action.id, cancel_generation: input.generation,
-      }, data });
-      if (changed.count !== 1) return undefined;
+        const changed = await tx.fiscalDocument.updateMany({ where: {
+          tenant_id: input.tenantId, id: action.document_id, status: "CONFIRMED",
+          cancel_dispatch_state: "SENT", cancel_action_id: action.id, cancel_generation: input.generation,
+        }, data });
+        if (changed.count !== 1) return undefined;
+      }
       if (input.outcome === "accepted") await tx.fiscalDocumentEvent.create({ data: {
         tenant_id: input.tenantId, document_id: action.document_id, action: "cancel",
         from_status: "CONFIRMED", to_status: "CANCELLING", actor_id: action.actor_id,
