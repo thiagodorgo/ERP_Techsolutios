@@ -2315,6 +2315,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/impound-processes/:processId/notifications/register-performed": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/impound-processes/:processId/online-payment": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1

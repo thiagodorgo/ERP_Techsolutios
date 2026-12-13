@@ -105,10 +105,8 @@ export function parseRegisterPerformedBody(body: Record<string, unknown>, _now: 
   const comprovante = parseOptionalAttachment(body);
   const proofType = body.proof_type ?? body.proofType ? parseNotificationChannel(body.proof_type ?? body.proofType) : undefined;
   // Prova adequada ao canal (R1 C3): POSTAL/SNE ⇒ AR/protocolo OU comprovante da MESMA categoria; IN_PERSON/EDICT
-  // ⇒ comprovante da categoria. `proof.type` é a categoria declarada pelo operador; tem de bater com o canal.
-  const proof = comprovante ? { type: proofType } : undefined;
-  const expectedProofType: NotificationChannel = channel;
-  const matchesPerformedChannel = proof ? proof.type === expectedProofType : false;
+  // ⇒ comprovante da categoria. `proofType` é a categoria declarada pelo operador; tem de bater com o canal.
+  const matchesPerformedChannel = comprovante !== undefined && proofType === channel;
   const acceptsArNumber = (channel === "POSTAL" || channel === "SNE") && arNumber !== undefined;
   const performedProofAccepted = acceptsArNumber || matchesPerformedChannel;
   if (!performedProofAccepted) throw performedProofRequired();
