@@ -52,11 +52,10 @@ export class ProcessPartyService {
   // B-LEG-M08-03b — insights por pessoa (A-13/A-16): contagem ERP escopada, histórico null e média de atraso.
   async insights(actor: PartyActor, processId: string): Promise<readonly ProcessPartyInsight[]> {
     const normalizedId = uuid(processId, "processId");
-    await this.assertProcessInScope(actor, normalizedId); // segrecorte:F04b:parity predicate
     const scope = await this.resolveScope(actor);
     const summaries = await this.impound.listScopedProcesses(
       actor.tenantId,
-      scope.organizationWide
+      scope.organizationWide // segrecorte:F04b:parity predicate
         ? undefined
         : { allowedYardIds: [...scope.yardIds], allowedProfileIds: [...scope.authorityIds], allowedBranchIds: [...scope.branchIds] },
     );
