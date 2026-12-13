@@ -207,6 +207,17 @@ export const APPEARANCE_SCREENS: readonly AppearanceScreen[] = [
       { value: "C", label: "Resumo em blocos e seções que abrem" },
     ],
   },
+  // B-LEG-M06-01 (01c) — Leilões (referência `screen-refs/leiloes-3opcoes.reference.html`). Padrão A, sem entrada em
+  // SCREEN_DEFAULT_APPEARANCE. Contêiner: `LeiloesPage.tsx`.
+  {
+    key: "leiloes",
+    label: "Leilões",
+    options: [
+      { value: "A", label: "Lista padrão com indicadores" },
+      { value: "B", label: "Lista com painel analítico" },
+      { value: "C", label: "Agenda do leilão" },
+    ],
+  },
 ];
 
 /** O escopo da tela; tela fora do registro conta como da organização (o comportamento de antes do escopo). */

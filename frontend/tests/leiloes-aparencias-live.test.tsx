@@ -1,0 +1,265 @@
+import assert from "node:assert/strict";
+import test, { after } from "node:test";
+
+import { elements, hasClass, installMiniDom, propsOf, serialize, text, type MiniDomElement, type MiniDomNode } from "./helpers/mini-dom";
+import { AUCTION_EVENTS, AUCTION_FUNNEL, AUCTION_FUNNEL_PROCESSES, AUCTION_SUMMARY, eventDetail, eventLots } from "./helpers/leiloes-aparencias.fixture";
+
+// B-LEG-M06-01 (01c) — Leilões REAL (`LeiloesPage`, o contêiner) montada com o menu de aparência REAL
+// (`AppearanceChoices`), os provedores reais e o hook real (`useAuctionEvents` → service → `fetch`), no DOM mínimo da
+// trilha (`tests/helpers/mini-dom.ts`). A rede é o único dublê: responde com os BYTES do backend 01c-0. Prende por
+// comportamento executado:
+//   (LL1) sem nada guardado abre na A (padrão); o menu oferece "Leilões" com os nomes da referência; os indicadores
+//         trazem os números do servidor (não "—") e a lista traz os leilões;
+//   (LL2) a escolha no menu troca A → B → C na página aberta, grava em `techsol.aparencia.<org>.<usuário>`, e a lista é
+//         pedida UMA vez em toda a troca (trocar de aparência não refaz requisição);
+//   (LL3) a linha abre o detalhe embaixo (um por vez) e só então pede `GET /auction-events/:id` + `/lots`;
+//   (LL4) clicar num indicador filtra a lista no servidor (`?situation=draft`); o chip aparece e limpa;
+//   (LL5) a aba "Veículos no funil" mostra as 6 etapas e os processos; clicar numa etapa recorta o funil; white-label;
+//   (LL6) "Publicar o edital" abre a janela e, ao confirmar, manda `POST /auction-events/:id/publish` e recarrega a lista.
+process.env.VITE_USE_MOCKS = "false";
+
+const dom = installMiniDom();
+
+const consoleErrors: string[] = [];
+const originalConsoleError = console.error;
+console.error = (...args: unknown[]) => {
+  consoleErrors.push(args.map((arg) => (arg instanceof Error ? arg.stack ?? arg.message : String(arg))).join(" "));
+};
+
+const React = await import("react");
+const { createRoot } = await import("react-dom/client");
+const { MemoryRouter, Routes, Route, useLocation } = await import("react-router-dom");
+const { LeiloesPage } = await import("../src/modules/patios/auction/pages/LeiloesPage");
+const { AppearanceChoices } = await import("../src/modules/appearance");
+const { AuthProvider } = await import("../src/providers/AuthProvider");
+const { TenantProvider } = await import("../src/providers/TenantProvider");
+const { PermissionProvider } = await import("../src/providers/PermissionProvider");
+const { setStoredAuthSession } = await import("../src/modules/auth/auth.storage");
+const { mockSession } = await import("../src/mocks/auth/context");
+
+const h = React.createElement;
+type ActFn = (callback: () => Promise<void> | void) => Promise<void>;
+const reactAct = (React as unknown as { act?: ActFn }).act;
+const act: ActFn = (callback) => {
+  if (typeof reactAct !== "function") throw new Error("React.act ausente");
+  return reactAct(callback);
+};
+const settle = async () => {
+  for (let i = 0; i < 6; i++) {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  }
+};
+
+after(() => {
+  console.error = originalConsoleError;
+  assert.deepEqual(consoleErrors, [], "nenhum console.error em todo o arquivo");
+});
+
+const TENANT_ID = "org-aparencia-leiloes";
+const BRANCH_ID = "fil-matriz-01";
+const PERMISSIONS = ["impound:read", "auction:manage"];
+
+const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+const calls: string[] = [];
+
+function installFetch(summaryStatus = 200) {
+  calls.length = 0;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input).replace(/^.*\/api\/v1/, "");
+    const method = init?.method ?? "GET";
+    calls.push(`${method} ${url}`);
+    const id = /^\/auction-events\/([^/?]+)/.exec(url)?.[1];
+    if (/^\/auction-events\/summary$/.test(url)) return summaryStatus === 200 ? json(200, AUCTION_SUMMARY) : json(summaryStatus, { error: { code: "FORBIDDEN", reason: "forbidden", message: "sem permissão" } });
+    if (id && /\/lots(\?|$)/.test(url)) return json(200, eventLots(id));
+    if (id && /\/publish$/.test(url) && method === "POST") return json(200, { ...eventDetail(id), status: "PUBLISHED", version: 4 });
+    if (id && /\/cancel$/.test(url) && method === "POST") return json(200, { ...eventDetail(id), status: "CANCELLED", version: 4 });
+    if (/^\/auction-events(\?|$)/.test(url) && method === "POST") return json(201, eventDetail("evt-draft"));
+    if (id && /^\/auction-events\/[^/?]+(\?|$)/.test(url)) return json(200, eventDetail(id));
+    if (/^\/auction-events(\?|$)/.test(url)) return json(200, { items: AUCTION_EVENTS, total: AUCTION_EVENTS.length });
+    if (/^\/impound-processes\/auction-funnel(\?|$)/.test(url)) return json(200, AUCTION_FUNNEL);
+    if (/^\/impound-processes(\?|$)/.test(url)) return json(200, AUCTION_FUNNEL_PROCESSES);
+    return json(404, { error: { code: "NOT_FOUND", reason: "not_found", message: "não previsto no teste" } });
+  }) as typeof fetch;
+}
+
+function seedSessionAndContext() {
+  dom.storage.clear();
+  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, permissions: [...PERMISSIONS] } });
+  dom.storage.set(
+    "erp-techsolutions.active-context",
+    JSON.stringify({ tenantId: TENANT_ID, tenantName: "Organização de Teste", tenantStatus: "active", branchId: BRANCH_ID, branchName: "Matriz", role: "Gestor Operacional", permissions: PERMISSIONS, enabledModules: ["patios"], scope: "tenant" }),
+  );
+}
+
+const appearanceKey = () => `techsol.aparencia.${TENANT_ID}.${mockSession.user.id}`;
+let currentLocation = "";
+
+function LocationProbe() {
+  currentLocation = `${useLocation().pathname}${useLocation().search}`;
+  return null;
+}
+
+async function press(el: MiniDomElement | undefined) {
+  assert.ok(el, "elemento a acionar não encontrado");
+  const onClick = propsOf(el).onClick as ((ev: unknown) => void) | undefined;
+  assert.equal(typeof onClick, "function", `onClick ausente em <${el.localName}> "${text(el)}"`);
+  await act(async () => {
+    onClick!({ preventDefault() {}, stopPropagation() {}, target: el, currentTarget: el });
+  });
+  await settle();
+}
+
+async function submitForm(form: MiniDomElement | undefined) {
+  assert.ok(form, "formulário não encontrado");
+  await act(async () => {
+    (propsOf(form).onSubmit as (ev: unknown) => void)({ preventDefault() {}, target: form, currentTarget: form });
+  });
+  await settle();
+}
+
+const pageRoot = (container: MiniDomNode) => elements(container, (el) => el.hasAttribute("data-aparencia"))[0];
+const rows = (container: MiniDomNode) => elements(container, (el) => el.localName === "tr" && hasClass(el, "pat-ab-row") && el.hasAttribute("data-row-key"));
+const row = (container: MiniDomNode, id: string) => elements(container, (el) => el.localName === "tr" && el.getAttribute("data-row-key") === id)[0];
+const detailRows = (container: MiniDomNode) => elements(container, (el) => el.localName === "tr" && hasClass(el, "pat-ab-detail-row"));
+const dialogs = (container: MiniDomNode) => elements(container, (el) => el.getAttribute("role") === "dialog");
+const buttonText = (container: MiniDomNode, label: string) => elements(container, (el) => el.localName === "button" && text(el).trim() === label)[0];
+const ariaButton = (container: MiniDomNode, prefix: string) => elements(container, (el) => el.localName === "button" && (el.getAttribute("aria-label") ?? "").startsWith(prefix))[0];
+const menuItem = (container: MiniDomNode, label: string) =>
+  elements(container, (el) => el.getAttribute("role") === "group" && el.getAttribute("aria-labelledby") === "aparencia-leiloes")
+    .flatMap((group) => elements(group, (el) => el.getAttribute("role") === "menuitemradio" && text(el).includes(label)))[0];
+const countCalls = (pattern: RegExp) => calls.filter((call) => pattern.test(call)).length;
+
+async function mount(entry = "/patios/leiloes", summaryStatus = 200) {
+  seedSessionAndContext();
+  installFetch(summaryStatus);
+  const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
+  const root = createRoot(container as unknown as Element);
+  await act(async () => {
+    root.render(
+      h(MemoryRouter, { initialEntries: [entry] },
+        h(AuthProvider, null,
+          h(TenantProvider, null,
+            h(PermissionProvider, null,
+              h("div", { "data-menu": "" }, h(AppearanceChoices, { onChosen: () => undefined })),
+              h(LocationProbe),
+              h(Routes, null, h(Route, { path: "/patios/leiloes", element: h(LeiloesPage) })))))),
+    );
+  });
+  await settle();
+  return {
+    container,
+    unmount: async () => {
+      await act(async () => root.unmount());
+      dom.doc.body.removeChild(container);
+    },
+  };
+}
+
+test("[LL1] sem nada guardado abre na A; o menu oferece Leilões com os nomes da referência; os indicadores e a lista vêm do servidor", async () => {
+  const { container, unmount } = await mount();
+  try {
+    assert.equal(pageRoot(container)?.getAttribute("data-aparencia"), "A", serialize(container).slice(0, 300));
+    assert.equal(menuItem(container, "A · Lista padrão com indicadores")?.getAttribute("aria-checked"), "true");
+    assert.ok(menuItem(container, "B · Lista com painel analítico"), "B no menu");
+    assert.ok(menuItem(container, "C · Agenda do leilão"), "C no menu");
+    assert.match(text(ariaButton(container, "Leilões ativos:")!), /3/, "o indicador de leilões ativos traz o número do servidor");
+    assert.equal(rows(container).length, 3, "as 3 linhas de leilão da lista");
+    assert.equal(dom.storage.has(appearanceKey()), false, "abrir não grava nada");
+  } finally {
+    await unmount();
+  }
+});
+
+test("[LL2] a escolha no menu troca A → B → C, grava na chave da organização e do usuário, e a lista é pedida UMA vez", async () => {
+  const { container, unmount } = await mount();
+  try {
+    assert.equal(countCalls(/^GET \/auction-events(\?|$)/), 1, `chamadas: ${JSON.stringify(calls)}`);
+    await press(menuItem(container, "B · Lista com painel analítico"));
+    assert.equal(pageRoot(container)?.getAttribute("data-aparencia"), "B");
+    assert.deepEqual(JSON.parse(dom.storage.get(appearanceKey()) ?? "{}"), { leiloes: "B" });
+    await press(menuItem(container, "C · Agenda do leilão"));
+    assert.equal(pageRoot(container)?.getAttribute("data-aparencia"), "C");
+    await press(menuItem(container, "A · Lista padrão com indicadores"));
+    assert.equal(pageRoot(container)?.getAttribute("data-aparencia"), "A");
+    assert.equal(countCalls(/^GET \/auction-events(\?|$)/), 1, "trocar de aparência não refaz a requisição da lista");
+  } finally {
+    await unmount();
+  }
+});
+
+test("[LL3] a linha abre o detalhe embaixo (um por vez) e só então pede a trilha e o lote do leilão", async () => {
+  const { container, unmount } = await mount();
+  try {
+    assert.equal(countCalls(/^GET \/auction-events\/evt-/), 0, "nenhuma chamada de detalhe antes de abrir a linha");
+    await press(row(container, "evt-draft"));
+    assert.equal(detailRows(container).length, 1);
+    assert.equal(countCalls(/^GET \/auction-events\/evt-draft(\?|$)/), 1, "a trilha do leilão é pedida ao abrir");
+    assert.equal(countCalls(/^GET \/auction-events\/evt-draft\/lots/), 1, "o lote é pedido ao abrir");
+    await press(row(container, "evt-pub"));
+    assert.equal(detailRows(container).length, 1, "um detalhe por vez");
+    await press(row(container, "evt-pub"));
+    assert.equal(detailRows(container).length, 0, "re-clique fecha o detalhe");
+  } finally {
+    await unmount();
+  }
+});
+
+test("[LL4] clicar no indicador 'Em preparação' filtra a lista no servidor (situation=draft); o chip aparece e limpa", async () => {
+  const { container, unmount } = await mount();
+  try {
+    await press(ariaButton(container, "Em preparação:"));
+    assert.ok(countCalls(/^GET \/auction-events\?[^ ]*situation=draft/) >= 1, `o filtro foi ao servidor: ${JSON.stringify(calls)}`);
+    assert.match(serialize(container), /Filtro: Em preparação/);
+    await press(ariaButton(container, "Limpar filtro"));
+    assert.doesNotMatch(serialize(container), /Filtro: Em preparação/, "o filtro saiu com um clique");
+  } finally {
+    await unmount();
+  }
+});
+
+test("[LL5] a aba 'Veículos no funil' mostra as 6 etapas e os processos; clicar numa etapa recorta o funil; white-label", async () => {
+  const { container, unmount } = await mount();
+  try {
+    const funnelTab = elements(container, (el) => el.localName === "button" && text(el).startsWith("Veículos no funil"))[0];
+    await press(funnelTab);
+    for (const label of ["Elegíveis", "Em preparação", "Loteados", "Arrematados", "Encerrados", "Reciclagem"]) assert.match(serialize(container), new RegExp(label), `etapa ${label}`);
+    assert.deepEqual(rows(container).map((el) => el.getAttribute("data-row-key")).sort(), ["proc-10", "proc-11"]);
+    await press(elements(container, (el) => el.getAttribute("data-alvo") === "AUCTION_PREP")[0]);
+    assert.ok(countCalls(/^GET \/impound-processes\?[^ ]*status=AUCTION_PREP/) >= 1, `a etapa recortou o funil: ${JSON.stringify(calls)}`);
+    const html = serialize(container);
+    assert.doesNotMatch(html, /\btenant\b/i);
+    assert.doesNotMatch(html, /pol[íi]cia/i);
+    assert.doesNotMatch(html, new RegExp(TENANT_ID));
+    assert.doesNotMatch(html, new RegExp(BRANCH_ID));
+  } finally {
+    await unmount();
+  }
+});
+
+test("[LL6] 'Publicar o edital' abre a janela e, ao confirmar, manda POST publish e recarrega a lista", async () => {
+  const { container, unmount } = await mount();
+  try {
+    await press(row(container, "evt-draft"));
+    await press(buttonText(container, "Publicar o edital"));
+    assert.equal(dialogs(container).length, 1, "a janela de publicação abriu");
+    const before = countCalls(/^GET \/auction-events(\?|$)/);
+    await submitForm(elements(dialogs(container)[0], (el) => el.localName === "form")[0]);
+    assert.equal(countCalls(/^POST \/auction-events\/evt-draft\/publish$/), 1, "a publicação foi enviada");
+    assert.ok(countCalls(/^GET \/auction-events(\?|$)/) > before, "a lista foi recarregada depois de publicar");
+    assert.equal(dialogs(container).length, 0, "a janela fechou no sucesso");
+  } finally {
+    await unmount();
+  }
+});
+
+test("[LL7] 403 no resumo vira 'acesso não permitido' (sem derrubar a tela)", async () => {
+  const { container, unmount } = await mount("/patios/leiloes", 403);
+  try {
+    assert.match(serialize(container), /Acesso não permitido/);
+    assert.equal(rows(container).length, 0, "nenhuma linha quando o acesso é negado");
+  } finally {
+    await unmount();
+  }
+});
