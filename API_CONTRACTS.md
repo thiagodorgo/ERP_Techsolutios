@@ -1679,6 +1679,18 @@ Fonte: `src/modules/fiscal/{fiscal.routes.ts,fiscal-document.controller.ts,fisca
 
 **Auditoria.** `fiscal.document.issue_requested` e `fiscal.document.read`, `resourceType: fiscal_document`, `resourceId` opaco e metadados allowlisted (`status`, `replayed`). Nome, documento e endereço do tomador nunca entram em log, trilha de auditoria ou resposta.
 
+### 3.17.1 Fiscal — abertura e impressão da NFS-e (B-LEG-M07-06a)
+
+As três leituras abaixo exigem `fiscal_documents:read`, organização do ator autenticado e escopo do **pátio atual** do processo. Fora do pátio, sem pátio, de outra organização, processo desconhecido ou ID de caminho malformado recebem o mesmo `404 process_not_found` nas leituras por processo. O gestor de grupo com marca ativa e vínculo vigente pode alcançar os pátios da organização pelo autorizador fiscal existente; a permissão de leitura continua obrigatória.
+
+| Método | Caminho | Resposta |
+|---|---|---|
+| GET | `/impound-processes/:processId/charges/:chargeId/nfse/pdf` | PDF oficial do emissor, bytes idênticos, `Content-Type: application/pdf`, `Content-Disposition: attachment` com nome opaco, `Cache-Control: private, no-store`, `X-Content-Type-Options: nosniff` e CSP. Em produção a porta permanece fechada até a integração aprovada. |
+| GET | `/impound-processes/:processId/fiscal-documents` | `200 {data:[{id,chargeId,documentType,status,canOpen,issuedAt}]}`; `[]` para processo autorizado sem nota. `canOpen` só para `CONFIRMED`/`CANCELLED` com referência externa não vazia. |
+| GET | `/fiscal/process-summaries?processIds=<UUID,...>` | `200 {data:[{processId,documentTypes,canOpen}]}`; omite processos de outro pátio, sem pátio, de outra organização, desconhecidos e sem nota. Aceita 1 a 100 entradas UUID, deduplica antes da consulta e recusa 101 mesmo repetidas. |
+
+**Erros.** `403 permission_required`; `404 process_not_found` ou `document_not_found` em leitura por processo; `409 document_not_printable` para estado diferente de `CONFIRMED`/`CANCELLED`; `409 document_not_available` sem referência do emissor; `503 issuer_closed` quando a porta de produção está fechada; `503 issuer_unavailable` para falha do emissor, PDF inválido ou maior que 10 MiB; `400 process_ids_invalid` para resumo vazio, ID inválido ou mais de 100 entradas. Erro do PDF é JSON, sem cabeçalho nem byte de arquivo. A resposta pública e a auditoria não expõem emissor, credencial, snapshot privado, endereço, documento pessoal, URL ou chave de storage. `fiscal.document.print_requested` registra pedido atendido pelo serviço após validar os bytes; não atesta impressão física.
+
 ---
 
 ### 3.N — Verificação de conteúdo de upload e egresso de arquivo (B-O6R-07b · Ω6R-SEC-004)
