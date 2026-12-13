@@ -21,12 +21,12 @@ const withoutModule = (moduleKey: string): string[] => DEMO_MODULES.filter((m) =
 
 const TENANT = "11111111-1111-1111-1111-111111111111";
 
-function menuPathsForRole(role: Role, modules: string[] = DEMO_MODULES): string[] {
+function menuPathsForRole(role: Role, modules: string[] = DEMO_MODULES, extraPermissions: string[] = []): string[] {
   const menu = getMenuForCurrentUser({
     userId: "22222222-2222-2222-2222-222222222222",
     tenantId: TENANT,
     roles: [role],
-    permissions: [...ROLE_PERMISSIONS[role]],
+    permissions: [...ROLE_PERMISSIONS[role], ...extraPermissions],
     enabledModules: modules,
   });
   return menu.map((item) => item.path);
@@ -254,34 +254,39 @@ test("Ω5P PR-11: finance e inventory NÃO veem as Liberações (sem impound:rea
   assert.equal(menuPathsForRole("inventory").includes(PATIOS_RELEASES_PATH), false);
 });
 
-// Ω5P PR-15a (Leilões — funil do leilão administrativo): o item /patios/leiloes é GOVERNADO pelo registry com gate
-// ÚNICO impound:read (esconde-fino, ESPELHA patios.processes/patios.releases — SEM requiredModules). A matriz por
-// papel é DERIVADA de ROLE_PERMISSIONS: quem tem impound:read VÊ; finance/inventory (e support) NÃO. As AÇÕES do
+// Ω5P PR-15a + B-LEG-M06-01 01c (Leilões): o item /patios/leiloes repete o predicado cumulativo do servidor,
+// impound:read + screen:patios.auctions. A matriz por papel deriva a leitura de ROLE_PERMISSIONS e injeta a
+// permissão de tela que vem da sessão; sem qualquer uma delas o item some. As AÇÕES do
 // leilão (transition/appraise) são gated NA TELA + 403 do backend — o item do funil só exige a leitura. A avaliação
 // SIGILOSA (art. 28) usa auction:appraise, mais estreita — mas o funil NÃO a exige (só molda os valores no dossiê).
 const PATIOS_AUCTIONS_PATH = "/patios/leiloes";
 const PATIOS_AUCTIONS_PERMISSION = "impound:read";
+const PATIOS_AUCTIONS_SCREEN_PERMISSION = "screen:patios.auctions";
 
-test("Ω5P PR-15a: getGovernedNavigationPaths governa /patios/leiloes (impound:read)", () => {
+test("Ω5P PR-15a: getGovernedNavigationPaths governa /patios/leiloes (tela + leitura)", () => {
   const governed = getGovernedNavigationPaths();
   assert.equal(governed.includes(PATIOS_AUCTIONS_PATH), true);
 });
 
 for (const role of Object.keys(MAP_VISIBLE_BY_ROLE) as Role[]) {
   const hasPermission = ROLE_PERMISSIONS[role].includes(PATIOS_AUCTIONS_PERMISSION);
-  test(`Ω5P PR-15a: papel ${role} ${hasPermission ? "VÊ" : "NÃO vê"} os Leilões (gate ${PATIOS_AUCTIONS_PERMISSION})`, () => {
+  test(`Ω5P PR-15a: papel ${role} ${hasPermission ? "VÊ" : "NÃO vê"} os Leilões (tela + leitura)`, () => {
     assert.equal(
-      menuPathsForRole(role).includes(PATIOS_AUCTIONS_PATH),
+      menuPathsForRole(role, DEMO_MODULES, [PATIOS_AUCTIONS_SCREEN_PERMISSION]).includes(PATIOS_AUCTIONS_PATH),
       hasPermission,
       `${role} → ${PATIOS_AUCTIONS_PATH} deveria ${hasPermission ? "aparecer" : "sumir"} no menu`,
     );
     assert.equal(
-      menuPathsForRole(role, withoutModule("patios")).includes(PATIOS_AUCTIONS_PATH),
+      menuPathsForRole(role, withoutModule("patios"), [PATIOS_AUCTIONS_SCREEN_PERMISSION]).includes(PATIOS_AUCTIONS_PATH),
       false,
       `${role} → ${PATIOS_AUCTIONS_PATH} sem o módulo patios deveria sumir`,
     );
   });
 }
+
+test("B-LEG-M06-01 01c: impound:read sem screen:patios.auctions NÃO mostra Leilões", () => {
+  assert.equal(menuPathsForRole("manager").includes(PATIOS_AUCTIONS_PATH), false);
+});
 
 test("Ω5P PR-15a: finance e inventory NÃO veem os Leilões (sem impound:read)", () => {
   assert.equal(ROLE_PERMISSIONS.finance.includes(PATIOS_AUCTIONS_PERMISSION), false);
