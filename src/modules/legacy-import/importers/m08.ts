@@ -5,6 +5,10 @@ import {
   LEGACY_ARCHIVE_PAYLOAD_SCHEMAS,
   LEGACY_M08_VEICULOS_ATTACHMENT_COLUMNS,
 } from "../../legacy-archive/legacy-archive.types.js";
+import type { PartyRoleSnapshot, SnapshotContact, SnapshotDocument, ProcessPartyRoleKind } from "../../parties/process-party.types.js";
+import type { Party, PartyContact } from "../../parties/party.types.js";
+import { isValidCpf, isValidCnpj } from "../../parties/party.validators.js";
+import { addressKey, emailKey, nameKey, phoneKey, suggestDuplicatePairs } from "../../parties/merge/party-dedup.js";
 
 export const LEGACY_M08_TABLES = [
   "atendimento", "atendimento_seguradora", "autoridades", "conta_corrente",
@@ -215,4 +219,555 @@ export function compileLegacyM08ArchivePlan(table: (typeof LEGACY_M08_ARCHIVED_T
     return Object.freeze({ itemId: `${table}.${column}`, description: "acervo", usage: "ativo", table, column, destination });
   });
   return Object.freeze(plan);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+// B-LEG-M08-08 F2 — planner PURO das pessoas (§3.3, §3.6–§3.15). Nenhuma leitura de banco, rota,
+// permissão nova ou efeito externo: só conversão de linha → pessoa/papel/retrato/espera. O executor
+// (m08.import.ts) e o alvo Prisma (m08-prisma.target.ts) consomem este plano sob RLS.
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+
+// §3.12 — a cidade do procurador medida pelo leitor deslocado NÃO é carregada enquanto a constante
+// estiver false. M12 vira true → T-P13/T-R5 ficam vermelhos. ~8,9k linhas (9%) afetadas.
+export const LEGACY_VE_PROC_CIDADE_REMEDIADA = false;
+
+// §3.6 — documento estrangeiro nunca passa por isValidCpf (RN-PP-039). País fica "a confirmar" (null).
+export type PlannedDocument = {
+  readonly documentType: "CPF" | "CNPJ" | "FOREIGN" | "NONE";
+  readonly documentKey: string | null;
+  readonly documentCountry: string | null;
+  readonly confidence: "CONFIRMED" | "PROVISIONAL";
+  readonly rawValue: string | null;
+  readonly hold: "DOCUMENTO_INVALIDO" | "DOCUMENTO_COM_FORMATO_DE_OUTRO_CAMPO" | null;
+};
+
+export type PlannedContact = {
+  readonly kind: "ADDRESS" | "PHONE" | "EMAIL";
+  readonly source: string;
+  readonly street?: string | null;
+  readonly number?: string | null;
+  readonly complement?: string | null;
+  readonly neighborhood?: string | null;
+  readonly city?: string | null;
+  readonly state?: string | null;
+  readonly postalCode?: string | null;
+  readonly phone?: string | null;
+  readonly email?: string | null;
+  readonly validFrom: Date | null;
+  readonly normalizedKey: string | null;
+};
+
+export type PlannedHold = {
+  readonly code: string;
+  readonly severity: "blocking" | "review" | "info";
+  readonly reason: string;
+  readonly column?: string;
+  readonly sourceTable: string;
+  readonly sourceKey: string;
+};
+
+// §3.11 — conta bancária do legado: TODA vira espera blocking; a leitura proposta diz QUAL campo é
+// agência/conta, sem ecoar o valor. Nenhum PartyBankAccount nasce na F2.
+export type PlannedBankAccountHold = {
+  readonly code: "CONTA_BANCARIA_A_CONFIRMAR";
+  readonly severity: "blocking";
+  readonly reason: string;
+  readonly proposedReading: Readonly<Record<string, string>>;
+  readonly sourceTable: string;
+  readonly sourceKey: string;
+};
+
+export type PlannedRole = {
+  readonly role: ProcessPartyRoleKind;
+  readonly label?: string;
+  readonly snapshot: PartyRoleSnapshot;
+};
+
+export type PlannedParty = {
+  readonly sourceTable: string;
+  readonly sourceKey: string;
+  readonly organizationCode: string;
+  readonly kind: "PERSON" | "COMPANY";
+  readonly displayName: string;
+  readonly document: PlannedDocument;
+  readonly contacts: readonly PlannedContact[];
+  readonly kinds: readonly string[];
+  readonly roles: readonly PlannedRole[];
+  readonly holds: readonly PlannedHold[];
+  readonly periodState: "historical" | "open" | "closed" | "undetermined";
+  readonly nameKey: string;
+  readonly snapshots: readonly PartyRoleSnapshot[];
+};
+
+export type LegacySplitText = {
+  readonly sourceTable: string;
+  readonly sourceKey: string;
+  readonly column: string;
+  readonly value: string;
+};
+
+export type LegacyPeoplePlan = {
+  readonly parties: readonly PlannedParty[];
+  readonly holds: readonly PlannedHold[];
+  readonly bankAccountHolds: readonly PlannedBankAccountHold[];
+  readonly splitTexts: readonly LegacySplitText[];
+};
+export type LegacyEntryPartiesPlan = LegacyPeoplePlan;
+export type LegacyDocumentPartiesPlan = LegacyPeoplePlan;
+export type LegacyRegistryPeoplePlan = LegacyPeoplePlan;
+export type LegacyYardPartiesPlan = LegacyPeoplePlan;
+export type LegacySplitPersonTypesPlan = LegacyPeoplePlan;
+
+// §3.15 — métricas de deduplicação: contagens por código de espera, NENHUM dado pessoal.
+export type LegacyDeduplicationMetrics = {
+  readonly entries: number;
+  readonly parties: number;
+  readonly partiesCreated: number;
+  readonly partiesReused: number;
+  readonly autoMerges: number;
+  readonly suggestions: number;
+  readonly held: number;
+  readonly byReason: Readonly<Record<string, number>>;
+};
+
+function text(value: unknown): string {
+  if (typeof value === "string") return value;
+  if (value === null || value === undefined) return "";
+  return String(value);
+}
+function hasText(value: unknown): boolean {
+  return text(value).trim().length > 0;
+}
+
+// Data de entrada no conventions do issues.service: meio-dia UTC para não derivar fuso (T12:00:00.000Z).
+function parseLegacyEntryDate(value: unknown): Date | null {
+  const raw = text(value);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(raw)) return null;
+  const date = new Date(`${raw}T12:00:00.000Z`);
+  if (Number.isNaN(date.getTime())) return null;
+  if (date.toISOString().slice(0, 10) !== raw) return null;
+  return date;
+}
+
+// §3.6 regra 1b/1c — CPF/CNPJ só dígitos + dígito verificador; inválido fica PROVISIONAL sem chave e em
+// espera; formato de outro campo (CEP 8, fone 10–11 começando por 0, 14 onde se esperava CPF) é espera
+// própria. Estrangeiro (=S) nunca vira CPF.
+export function legacyDocument(value: unknown, foreign: unknown, foreignCode: unknown): PlannedDocument {
+  const raw = text(value);
+  if (foreign === "S") {
+    const code = text(foreignCode);
+    return { documentType: "FOREIGN", documentKey: code.length > 0 ? code : null, documentCountry: null, confidence: "PROVISIONAL", rawValue: raw.length > 0 ? raw : null, hold: null };
+  }
+  const digits = raw.replace(/\D/g, "");
+  if (digits.length === 11 && isValidCpf(digits)) {
+    return { documentType: "CPF", documentKey: digits, documentCountry: null, confidence: "CONFIRMED", rawValue: raw.length > 0 ? raw : null, hold: null };
+  }
+  if (digits.length === 14 && isValidCnpj(digits)) {
+    return { documentType: "CNPJ", documentKey: digits, documentCountry: null, confidence: "CONFIRMED", rawValue: raw.length > 0 ? raw : null, hold: null };
+  }
+  const allEqual = digits.length > 0 && digits.split("").every((char) => char === digits[0]);
+  const looksLikeOtherField = !allEqual && (digits.length === 8 || (digits.length >= 10 && digits.length <= 11 && digits.startsWith("0")) || digits.length === 14);
+  const hold = looksLikeOtherField ? "DOCUMENTO_COM_FORMATO_DE_OUTRO_CAMPO" : "DOCUMENTO_INVALIDO";
+  return { documentType: "NONE", documentKey: null, documentCountry: null, confidence: "PROVISIONAL", rawValue: raw.length > 0 ? raw : null, hold };
+}
+
+// §3.6 — o nome do retrato preserva a grafia EXATA (sem trim/maiúscula). Vazio → null (PESSOA_SEM_NOME).
+export function legacyPersonName(value: unknown): string | null {
+  const raw = text(value);
+  return raw.length > 0 ? raw : null;
+}
+
+// §3.6 — endereço por entrada: validFrom = data da entrada; chave normalizada CEP+número (addressKey).
+// §3.12 — cidade do procurador com ve_obs_entrada e constante false → null (original fica no acervo/retrato).
+export function legacyAddress(row: LegacyM08Row, prefix: string, dateColumn = "ve_data_entrada"): PlannedContact | null {
+  const street = text(row[`${prefix}_end`]) || text(row[`${prefix}_endereco`]);
+  const number = text(row[`${prefix}_end_num`]);
+  const complement = text(row[`${prefix}_end_compl`]) || text(row[`${prefix}_end_comp`]);
+  const neighborhood = text(row[`${prefix}_bairro`]);
+  let city: string | null = text(row[`${prefix}_cidade`]) || null;
+  const state = text(row[`${prefix}_uf`]) || null;
+  const postalCode = text(row[`${prefix}_cep`]).replace(/\D/g, "") || null;
+  if (!street && !number && !neighborhood && !city && !postalCode) return null;
+  if (prefix === "ve_proc" && !LEGACY_VE_PROC_CIDADE_REMEDIADA && hasText(row.ve_obs_entrada)) city = null;
+  const validFrom = parseLegacyEntryDate(row[dateColumn]);
+  const normalizedKey = addressKey(postalCode ?? undefined, number.length > 0 ? number : undefined) ?? null;
+  return { kind: "ADDRESS", source: "legacy_import", street: street || null, number: number || null, complement: complement || null, neighborhood: neighborhood || null, city, state, postalCode, validFrom, normalizedKey };
+}
+
+// §3.6 — fone com letra vai a espera review (FONE_COM_TEXTO); o original permanece no retrato/acervo.
+export function legacyPhone(value: unknown): { readonly contact: PlannedContact | null; readonly hold: "FONE_COM_TEXTO" | null } {
+  const raw = text(value);
+  if (raw.trim().length === 0) return { contact: null, hold: null };
+  if (/[a-zA-Z]/.test(raw)) return { contact: null, hold: "FONE_COM_TEXTO" };
+  return { contact: { kind: "PHONE", source: "legacy_import", phone: raw, validFrom: null, normalizedKey: phoneKey(raw) ?? null }, hold: null };
+}
+
+// §3.6 — e-mail sem @/domínio vai a espera review (EMAIL_INVALIDO); original permanece no retrato/acervo.
+export function legacyEmail(value: unknown): { readonly contact: PlannedContact | null; readonly hold: "EMAIL_INVALIDO" | null } {
+  const raw = text(value);
+  if (raw.trim().length === 0) return { contact: null, hold: null };
+  if (!/^\S+@\S+\.\S+$/.test(raw)) return { contact: null, hold: "EMAIL_INVALIDO" };
+  return { contact: { kind: "EMAIL", source: "legacy_import", email: raw, validFrom: null, normalizedKey: emailKey(raw) ?? null }, hold: null };
+}
+
+// §3.6 — espécies S geram PartyKind (string livre, CHECK só não-vazio); N não gera. M13 aqui.
+export function legacyPartyKinds(row: LegacyM08Row): readonly string[] {
+  const kinds: string[] = [];
+  if (row.pe_cliente === "S") kinds.push("CLIENTE");
+  if (row.pe_fornecedor === "S") kinds.push("FORNECEDOR");
+  if (row.pe_auto_socorro === "S") kinds.push("AUTO_SOCORRO");
+  if (row.pe_patio === "S") kinds.push("PATIO");
+  if (row.pe_financeira === "S") kinds.push("FINANCEIRA");
+  return kinds;
+}
+
+const LEGACY_BANK_FIELD_READING: Readonly<Record<string, string>> = {
+  pa_conta_num: "numero_conta",
+  pa_conta_num_dig: "digito_conta",
+  pa_conta_agencia: "agencia",
+  pa_conta_agengia_dig: "digito_agencia",
+  pa_conta_cod_banco: "codigo_banco",
+  pa_conta_tipo: "tipo_conta",
+};
+
+// §3.11 — qualquer campo de conta preenchido → espera blocking CONTA_BANCARIA_A_CONFIRMAR. A leitura
+// proposta é só o rótulo do campo (qual é agência/conta), NUNCA o valor. M14 suprime a espera.
+export function legacyBankAccountRead(row: LegacyM08Row): PlannedBankAccountHold | null {
+  const fields = ["pa_conta_num", "pa_conta_num_dig", "pa_conta_agencia", "pa_conta_agengia_dig", "pa_conta_cod_banco", "pa_conta_tipo"];
+  const filled = fields.filter((field) => hasText(row[field]));
+  if (filled.length === 0) return null;
+  const proposedReading: Record<string, string> = {};
+  for (const field of filled) proposedReading[field] = LEGACY_BANK_FIELD_READING[field] ?? "campo_bancario";
+  return { code: "CONTA_BANCARIA_A_CONFIRMAR", severity: "blocking", reason: "conta_bancaria_legado_a_confirmar", proposedReading, sourceTable: "patios", sourceKey: text(row.pa_id) };
+}
+
+type RoleCandidate = {
+  readonly role: ProcessPartyRoleKind | null;
+  readonly label?: string;
+  readonly organizationCode: string;
+  readonly sourceTable: string;
+  readonly sourceKey: string;
+  readonly name: string | null;
+  readonly document: PlannedDocument;
+  readonly documents: readonly SnapshotDocument[];
+  readonly contacts: readonly PlannedContact[];
+  readonly kinds: readonly string[];
+  readonly recordedAt: Date | null;
+  readonly periodState: "historical" | "open" | "closed" | "undetermined";
+};
+
+function toSnapshotContact(contact: PlannedContact): SnapshotContact {
+  return {
+    kind: contact.kind, source: contact.source,
+    street: contact.street ?? undefined, number: contact.number ?? undefined, complement: contact.complement ?? undefined,
+    neighborhood: contact.neighborhood ?? undefined, city: contact.city ?? undefined, state: contact.state ?? undefined,
+    postalCode: contact.postalCode ?? undefined, phone: contact.phone ?? undefined, email: contact.email ?? undefined,
+  };
+}
+
+function snapshotOf(candidate: RoleCandidate): PartyRoleSnapshot {
+  return {
+    displayName: candidate.name ?? "",
+    documentType: candidate.document.documentType,
+    documentKey: candidate.document.documentKey ?? undefined,
+    documentCountry: candidate.document.documentCountry ?? undefined,
+    documents: candidate.documents,
+    contacts: candidate.contacts.map(toSnapshotContact),
+    recordedAt: (candidate.recordedAt ?? new Date(0)).toISOString(),
+  };
+}
+
+// Constrói um candidato de papel a partir de um prefixo de colunas (ve_prop, ve_condutor, ve_proc, vd_lib…).
+function personFromPrefix(
+  row: LegacyM08Row, prefix: string, docColumn: string, organizationCode: string,
+  sourceTable: string, sourceKey: string, recordedAt: Date | null,
+  role: ProcessPartyRoleKind | null, label?: string, dateColumn = "ve_data_entrada",
+): { readonly candidate: RoleCandidate; readonly holds: readonly PlannedHold[] } {
+  const name = legacyPersonName(row[`${prefix}_nome`]);
+  const document = legacyDocument(row[docColumn], row[`${prefix}_estrangeiro`], row[`${prefix}_cod_estrangeiro`]);
+  const contacts: PlannedContact[] = [];
+  const holds: PlannedHold[] = [];
+  const address = legacyAddress(row, prefix, dateColumn);
+  if (address) contacts.push(address);
+  const phone = legacyPhone(row[`${prefix}_fone`]);
+  if (phone.contact) contacts.push(phone.contact);
+  else if (phone.hold) holds.push({ code: phone.hold, severity: "review", reason: "fone_com_texto_no_legado", column: `${prefix}_fone`, sourceTable, sourceKey });
+  const email = legacyEmail(row[`${prefix}_email`]);
+  if (email.contact) contacts.push(email.contact);
+  else if (email.hold) holds.push({ code: email.hold, severity: "review", reason: "email_invalido_no_legado", column: `${prefix}_email`, sourceTable, sourceKey });
+  if (document.hold) holds.push({ code: document.hold, severity: "blocking", reason: document.hold === "DOCUMENTO_INVALIDO" ? "documento_invalido_no_legado" : "documento_com_formato_de_outro_campo", column: docColumn, sourceTable, sourceKey });
+  const documents: SnapshotDocument[] = [];
+  if (document.documentKey) documents.push({ type: document.documentType, value: document.documentKey, source: "legacy_import" });
+  const cnh = text(row[`${prefix}_cnh`]);
+  if (cnh.trim().length > 0) documents.push({ type: "CNH", value: cnh, source: "legacy_import" });
+  const candidate: RoleCandidate = { role, label, organizationCode, sourceTable, sourceKey, name, document, documents, contacts, kinds: [], recordedAt, periodState: "historical" };
+  return { candidate, holds };
+}
+
+function contactDedupKey(contact: PlannedContact): string {
+  return `${contact.kind}|${contact.normalizedKey ?? ""}|${contact.phone ?? ""}|${contact.email ?? ""}|${contact.street ?? ""}|${contact.number ?? ""}|${contact.postalCode ?? ""}`;
+}
+
+// §3.7 — funde SOZINHO só mesmo tipo + mesma chave de documento VÁLIDO na mesma organização. Sem
+// documento (ou inválido) cada entrada é pessoa distinta; homônimo nunca funde; organizações não cruzam.
+function deduplicateCandidates(candidates: readonly RoleCandidate[]): readonly PlannedParty[] {
+  const groups = new Map<string, RoleCandidate[]>();
+  let unique = 0;
+  for (const candidate of candidates) {
+    const key = candidate.document.documentKey !== null
+      ? `${candidate.organizationCode}|${candidate.document.documentType}|${candidate.document.documentKey}`
+      : `__sem_documento__${unique++}`;
+    const group = groups.get(key);
+    if (group) group.push(candidate);
+    else groups.set(key, [candidate]);
+  }
+  const parties: PlannedParty[] = [];
+  for (const group of groups.values()) {
+    const withDocument = group.filter((candidate) => candidate.document.documentKey !== null);
+    const pool = withDocument.length > 0 ? withDocument : group;
+    const ordered = [...pool].sort((a, b) => {
+      const ta = a.recordedAt?.getTime() ?? 0;
+      const tb = b.recordedAt?.getTime() ?? 0;
+      if (tb !== ta) return tb - ta; // entrada mais recente primeiro
+      return a.sourceKey.localeCompare(b.sourceKey); // desempate estável pela chave de origem
+    });
+    const primary = ordered[0]!;
+    const contactMap = new Map<string, PlannedContact>();
+    for (const contact of group.flatMap((candidate) => candidate.contacts)) {
+      const key = contactDedupKey(contact);
+      if (!contactMap.has(key)) contactMap.set(key, contact);
+    }
+    const roleMap = new Map<ProcessPartyRoleKind, PlannedRole>();
+    for (const candidate of group) {
+      if (candidate.role === null) continue;
+      if (!roleMap.has(candidate.role)) roleMap.set(candidate.role, { role: candidate.role, label: candidate.label, snapshot: snapshotOf(candidate) });
+    }
+    const kinds = [...new Set(group.flatMap((candidate) => candidate.kinds))];
+    parties.push({
+      sourceTable: primary.sourceTable,
+      sourceKey: primary.sourceKey,
+      organizationCode: primary.organizationCode,
+      kind: primary.document.documentType === "CNPJ" ? "COMPANY" : "PERSON",
+      displayName: primary.name ?? "",
+      document: primary.document,
+      contacts: [...contactMap.values()],
+      kinds,
+      roles: [...roleMap.values()],
+      holds: [],
+      periodState: primary.periodState,
+      nameKey: nameKey(primary.name ?? ""),
+      snapshots: group.map(snapshotOf),
+    });
+  }
+  return parties;
+}
+
+function emptyPlan(): { parties: PlannedParty[]; holds: PlannedHold[]; bankAccountHolds: PlannedBankAccountHold[]; splitTexts: LegacySplitText[] } {
+  return { parties: [], holds: [], bankAccountHolds: [], splitTexts: [] };
+}
+
+// §3.6 — veiculos: OWNER (ve_prop), DRIVER (ve_condutor, rótulo D4), ATTORNEY (ve_tem_procurador S + nome).
+// Procurador sem nome → PROCURADOR_SEM_DADOS; ve_obs_entrada com constante false → MEDICAO_MISTURADA.
+export function planLegacyEntryParties(rows: readonly LegacyM08Row[]): LegacyEntryPartiesPlan {
+  const plan = emptyPlan();
+  const candidates: RoleCandidate[] = [];
+  for (const row of rows) {
+    const organizationCode = text(row.ve_empresa);
+    const sourceKey = text(row.ve_id);
+    const recordedAt = parseLegacyEntryDate(row.ve_data_entrada);
+    const owner = personFromPrefix(row, "ve_prop", "ve_prop_cpfcnpj", organizationCode, "veiculos", sourceKey, recordedAt, "OWNER");
+    candidates.push(owner.candidate);
+    plan.holds.push(...owner.holds);
+    if (hasText(row.ve_condutor_nome)) {
+      const driver = personFromPrefix(row, "ve_condutor", "ve_condutor_cpf", organizationCode, "veiculos", sourceKey, recordedAt, "DRIVER", "condutor (registro do sistema antigo)");
+      candidates.push(driver.candidate);
+      plan.holds.push(...driver.holds);
+    }
+    if (row.ve_tem_procurador === "S" && row.ve_proc_nome) {
+      const attorney = personFromPrefix(row, "ve_proc", "ve_proc_cpfcnpj", organizationCode, "veiculos", sourceKey, recordedAt, "ATTORNEY");
+      candidates.push(attorney.candidate);
+      plan.holds.push(...attorney.holds);
+    } else if (row.ve_tem_procurador === "S") {
+      plan.holds.push({ code: "PROCURADOR_SEM_DADOS", severity: "blocking", reason: "procurador_sem_dados_no_legado", column: "ve_proc_nome", sourceTable: "veiculos", sourceKey });
+    }
+    if (!LEGACY_VE_PROC_CIDADE_REMEDIADA && hasText(row.ve_obs_entrada)) {
+      plan.holds.push({ code: "MEDICAO_MISTURADA", severity: "blocking", reason: "medicao_misturada_leitor_deslocado", column: "ve_obs_entrada", sourceTable: "veiculos", sourceKey });
+    }
+    if (!hasText(row.ve_prop_nome)) {
+      plan.holds.push({ code: "PESSOA_SEM_NOME", severity: "blocking", reason: "pessoa_sem_nome_no_legado", column: "ve_prop_nome", sourceTable: "veiculos", sourceKey });
+    }
+  }
+  plan.parties.push(...deduplicateCandidates(candidates));
+  return plan;
+}
+
+// §3.6 — veiculos_documentos: AUCTION_WINNER no leiloado (vd_prop, nunca sobrescreve OWNER, RN-PP-031);
+// RECIPIENT só com vd_lib_* preenchido; divergência condutor × liberação → CONDUTOR_PAPEL_AMBIGUO (só DRIVER).
+export function planLegacyDocumentParties(rows: readonly LegacyM08Row[]): LegacyDocumentPartiesPlan {
+  const plan = emptyPlan();
+  const candidates: RoleCandidate[] = [];
+  for (const row of rows) {
+    const organizationCode = text(row.vd_empresa);
+    const sourceKey = text(row.vd_id);
+    const recordedAt = parseLegacyEntryDate(row.vd_data);
+    const tipo = text(row.vd_tipo_documento);
+    if (tipo === "Liberação de Veículo Leiloado" && (hasText(row.vd_prop_nome) || hasText(row.vd_prop_cpfcnpj))) {
+      const winner = personFromPrefix(row, "vd_prop", "vd_prop_cpfcnpj", organizationCode, "veiculos_documentos", sourceKey, recordedAt, "AUCTION_WINNER", undefined, "vd_data");
+      candidates.push(winner.candidate);
+      plan.holds.push(...winner.holds);
+    }
+    const libPresent = hasText(row.vd_lib_nome);
+    const condutorPresent = hasText(row.ve_condutor_nome);
+    const divergent = libPresent && condutorPresent && (
+      text(row.vd_lib_nome) !== text(row.ve_condutor_nome) ||
+      text(row.vd_lib_cpfcnpj).replace(/\D/g, "") !== text(row.ve_condutor_cpf).replace(/\D/g, "")
+    );
+    if (divergent) {
+      plan.holds.push({ code: "CONDUTOR_PAPEL_AMBIGUO", severity: "review", reason: "condutor_papel_ambiguo_no_legado", column: "vd_lib_nome", sourceTable: "veiculos_documentos", sourceKey });
+      const driver = personFromPrefix(row, "ve_condutor", "ve_condutor_cpf", organizationCode, "veiculos_documentos", sourceKey, recordedAt, "DRIVER", "condutor (registro do sistema antigo)", "vd_data");
+      candidates.push(driver.candidate);
+      plan.holds.push(...driver.holds);
+    } else if (libPresent) {
+      const roles = new Set<ProcessPartyRoleKind>();
+      roles.add("RECIPIENT");
+      for (const role of roles) {
+        const recipient = personFromPrefix(row, "vd_lib", "vd_lib_cpfcnpj", organizationCode, "veiculos_documentos", sourceKey, recordedAt, role, undefined, "vd_data");
+        candidates.push(recipient.candidate);
+        plan.holds.push(...recipient.holds);
+      }
+    }
+  }
+  plan.parties.push(...deduplicateCandidates(candidates));
+  return plan;
+}
+
+// §3.6 — pessoas: cadastro → PartyKind por espécie S; sem papel de processo (registro civil).
+export function planLegacyRegistryPeople(rows: readonly LegacyM08Row[]): LegacyRegistryPeoplePlan {
+  const plan = emptyPlan();
+  const candidates: RoleCandidate[] = [];
+  for (const row of rows) {
+    const organizationCode = text(row.pe_empresa);
+    const sourceKey = text(row.pe_id);
+    const recordedAt = parseLegacyEntryDate(row.pe_cadastro);
+    const name = legacyPersonName(row.pe_razao);
+    const document = legacyDocument(row.pe_cpfcnpj, "N", "");
+    const contacts: PlannedContact[] = [];
+    const address = legacyAddress(row, "pe", "pe_cadastro");
+    if (address) contacts.push(address);
+    const phone = legacyPhone(row.pe_fone);
+    if (phone.contact) contacts.push(phone.contact);
+    else if (phone.hold) plan.holds.push({ code: phone.hold, severity: "review", reason: "fone_com_texto_no_legado", column: "pe_fone", sourceTable: "pessoas", sourceKey });
+    const email = legacyEmail(row.pe_email);
+    if (email.contact) contacts.push(email.contact);
+    else if (email.hold) plan.holds.push({ code: email.hold, severity: "review", reason: "email_invalido_no_legado", column: "pe_email", sourceTable: "pessoas", sourceKey });
+    if (document.hold) plan.holds.push({ code: document.hold, severity: "blocking", reason: document.hold === "DOCUMENTO_INVALIDO" ? "documento_invalido_no_legado" : "documento_com_formato_de_outro_campo", column: "pe_cpfcnpj", sourceTable: "pessoas", sourceKey });
+    const documents: SnapshotDocument[] = document.documentKey ? [{ type: document.documentType, value: document.documentKey, source: "legacy_import" }] : [];
+    const kinds = legacyPartyKinds(row);
+    candidates.push({ role: null, organizationCode, sourceTable: "pessoas", sourceKey, name, document, documents, contacts, kinds, recordedAt, periodState: "historical" });
+    if (!name) plan.holds.push({ code: "PESSOA_SEM_NOME", severity: "blocking", reason: "pessoa_sem_nome_no_legado", column: "pe_razao", sourceTable: "pessoas", sourceKey });
+  }
+  plan.parties.push(...deduplicateCandidates(candidates));
+  return plan;
+}
+
+// §3.6/§3.11 — patios: organização COMPANY (CNPJ); conta bancária preenchida só vira espera blocking.
+export function planLegacyYardParties(rows: readonly LegacyM08Row[]): LegacyYardPartiesPlan {
+  const plan = emptyPlan();
+  const candidates: RoleCandidate[] = [];
+  for (const row of rows) {
+    const organizationCode = text(row.pa_empresa);
+    const sourceKey = text(row.pa_id);
+    const name = legacyPersonName(row.pa_razao);
+    const document = legacyDocument(row.pa_cpfcnpj, "N", "");
+    const contacts: PlannedContact[] = [];
+    const address = legacyAddress(row, "pa", "");
+    if (address) contacts.push(address);
+    const phone = legacyPhone(row.pa_fone);
+    if (phone.contact) contacts.push(phone.contact);
+    const email = legacyEmail(row.pa_email);
+    if (email.contact) contacts.push(email.contact);
+    const documents: SnapshotDocument[] = document.documentKey ? [{ type: document.documentType, value: document.documentKey, source: "legacy_import" }] : [];
+    candidates.push({ role: null, organizationCode, sourceTable: "patios", sourceKey, name, document, documents, contacts, kinds: [], recordedAt: null, periodState: "historical" });
+    const bank = legacyBankAccountRead(row);
+    if (bank) plan.bankAccountHolds.push(bank);
+    if (document.hold) plan.holds.push({ code: document.hold, severity: "blocking", reason: document.hold === "DOCUMENTO_INVALIDO" ? "documento_invalido_no_legado" : "documento_com_formato_de_outro_campo", column: "pa_cpfcnpj", sourceTable: "patios", sourceKey });
+  }
+  plan.parties.push(...deduplicateCandidates(candidates));
+  return plan;
+}
+
+// §3.6 — texto de split (cc/ps/ips/pp_tipo_pessoa) fica ÍNTEGRA para M05 + LegacyRecordMap; nenhum papel/espécie.
+export function planLegacySplitPersonTypes(rows: readonly LegacyM08Row[]): LegacySplitPersonTypesPlan {
+  const plan = emptyPlan();
+  const splits: readonly { readonly table: string; readonly key: string; readonly column: string }[] = [
+    { table: "conta_corrente", key: "cc_id", column: "cc_tipo_pessoa" },
+    { table: "patio_split", key: "ps_id", column: "ps_tipo_pessoa" },
+    { table: "itens_planilha_setor_split", key: "ips_id", column: "ips_tipo_pessoa" },
+    { table: "plataforma_pessoa", key: "pp_id", column: "pp_tipo_pessoa" },
+  ];
+  for (const row of rows) {
+    for (const split of splits) {
+      if (row[split.key] === undefined || row[split.key] === null) continue;
+      const value = text(row[split.column]);
+      if (value.trim().length === 0) continue;
+      plan.splitTexts.push({ sourceTable: split.table, sourceKey: text(row[split.key]), column: split.column, value });
+    }
+  }
+  return plan;
+}
+
+// Sintetiza um Party mínimo para reusar suggestDuplicatePairs SEM editar o módulo de fusão (§3.7/E9).
+function toSyntheticParty(party: PlannedParty, index: number): Party {
+  const contacts: PartyContact[] = party.contacts.map((contact, contactIndex) => ({
+    id: `${party.sourceTable}:${party.sourceKey}:c${contactIndex}`,
+    kind: contact.kind, source: contact.source,
+    street: contact.street ?? undefined, number: contact.number ?? undefined, complement: contact.complement ?? undefined,
+    neighborhood: contact.neighborhood ?? undefined, city: contact.city ?? undefined, state: contact.state ?? undefined,
+    postalCode: contact.postalCode ?? undefined, phone: contact.phone ?? undefined, email: contact.email ?? undefined,
+    validFrom: contact.validFrom ?? new Date(0), isCurrent: true,
+  }));
+  return {
+    id: `${party.sourceTable}:${party.sourceKey}:${index}`,
+    tenantId: party.organizationCode,
+    kind: party.kind,
+    displayName: party.displayName,
+    documentType: party.document.documentType,
+    documentKey: party.document.documentKey ?? undefined,
+    documentCountry: party.document.documentCountry ?? undefined,
+    identityConfidence: party.document.confidence === "CONFIRMED" ? "CONFIRMED" : "PROVISIONAL",
+    isActive: true,
+    documents: [],
+    contacts,
+    kinds: [...party.kinds],
+    createdAt: new Date(0),
+    updatedAt: new Date(0),
+  };
+}
+
+// §3.15 — métricas puras: autoMerges = reaproveitamentos por documento válido; suggestions via
+// suggestDuplicatePairs (contadas, não persistidas, sem PartyMergeEvent); byReason = contagem por espera.
+export function summarizePartyDeduplication(parties: readonly PlannedParty[]): LegacyDeduplicationMetrics {
+  const entries = parties.reduce((total, party) => total + party.snapshots.length, 0);
+  let autoMerges = 0;
+  for (const party of parties) {
+    if (party.document.documentKey !== null && party.snapshots.length > 1) autoMerges += party.snapshots.length - 1;
+  }
+  const byOrganization = new Map<string, Party[]>();
+  parties.forEach((party, index) => {
+    const synthetic = toSyntheticParty(party, index);
+    const group = byOrganization.get(party.organizationCode);
+    if (group) group.push(synthetic);
+    else byOrganization.set(party.organizationCode, [synthetic]);
+  });
+  let suggestions = 0;
+  for (const group of byOrganization.values()) suggestions += suggestDuplicatePairs(group).length;
+  const byReason: Record<string, number> = {};
+  let held = 0;
+  for (const party of parties) {
+    for (const hold of party.holds) {
+      byReason[hold.code] = (byReason[hold.code] ?? 0) + 1;
+      held += 1;
+    }
+  }
+  return { entries, parties: parties.length, partiesCreated: parties.length, partiesReused: autoMerges, autoMerges, suggestions, held, byReason };
 }
