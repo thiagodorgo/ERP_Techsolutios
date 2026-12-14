@@ -105,6 +105,10 @@ export function assertCorrectedInspectionHasMinimumData(inspection: IntakeInspec
 export function applyInspectionCorrection(base: IntakeInspection, patch: InspectionCorrectionPatch): IntakeInspection {
   const apply = (field: string | undefined, value: string | null | undefined): string | undefined =>
     value === undefined ? field : value ?? undefined;
+  const applyNumber = (field: number | undefined, value: number | null | undefined): number | undefined =>
+    value === undefined ? field : value ?? undefined;
+  const applyBoolean = (field: boolean | undefined, value: boolean | null | undefined): boolean | undefined =>
+    value === undefined ? field : value ?? undefined;
   const applyDate = (field: Date | undefined, value: Date | null | undefined): Date | undefined =>
     value === undefined ? field : value ?? undefined;
   return {
@@ -117,6 +121,13 @@ export function applyInspectionCorrection(base: IntakeInspection, patch: Inspect
     internalObjects: apply(base.internalObjects, patch.internalObjects),
     missingEquipment: apply(base.missingEquipment, patch.missingEquipment),
     odometerKm: apply(base.odometerKm, patch.odometerKm),
+    // B-LEG-M02-13a — Ficha de Avaliação segue a MESMA semântica (undefined mantém; null limpa).
+    doorCount: applyNumber(base.doorCount, patch.doorCount),
+    manufactureYear: applyNumber(base.manufactureYear, patch.manufactureYear),
+    plateCondition: apply(base.plateCondition, patch.plateCondition),
+    fuelType: apply(base.fuelType, patch.fuelType),
+    fuelQuantity: apply(base.fuelQuantity, patch.fuelQuantity),
+    hasKey: applyBoolean(base.hasKey, patch.hasKey),
     observations: apply(base.observations, patch.observations),
     signerName: apply(base.signerName, patch.signerName),
     signatureStatus: patch.signatureStatus ?? base.signatureStatus,
@@ -138,6 +149,13 @@ export function buildInspectionVersionSnapshot(
     internalObjects: inspection.internalObjects ?? null,
     missingEquipment: inspection.missingEquipment ?? null,
     odometerKm: inspection.odometerKm ?? null,
+    // B-LEG-M02-13a — Ficha de Avaliação congelada na versão (allowlist campo a campo).
+    doorCount: inspection.doorCount ?? null,
+    manufactureYear: inspection.manufactureYear ?? null,
+    plateCondition: inspection.plateCondition ?? null,
+    fuelType: inspection.fuelType ?? null,
+    fuelQuantity: inspection.fuelQuantity ?? null,
+    hasKey: inspection.hasKey ?? null,
     observations: inspection.observations ?? null,
     signerName: inspection.signerName ?? null,
     signatureStatus: inspection.signatureStatus,
@@ -1047,6 +1065,10 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     const current = await this.findInspectionByProcess(input.tenantId, input.processId);
     const apply = (field: string | undefined, patch: string | null | undefined): string | undefined =>
       patch === undefined ? field : patch ?? undefined;
+    const applyNumber = (field: number | undefined, patch: number | null | undefined): number | undefined =>
+      patch === undefined ? field : patch ?? undefined;
+    const applyBoolean = (field: boolean | undefined, patch: boolean | null | undefined): boolean | undefined =>
+      patch === undefined ? field : patch ?? undefined;
     const applyDate = (field: Date | undefined, patch: Date | null | undefined): Date | undefined =>
       patch === undefined ? field : patch ?? undefined;
     const base: IntakeInspection = current ?? {
@@ -1071,6 +1093,13 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       internalObjects: apply(base.internalObjects, input.internalObjects),
       missingEquipment: apply(base.missingEquipment, input.missingEquipment),
       odometerKm: apply(base.odometerKm, input.odometerKm),
+      // B-LEG-M02-13a — Ficha de Avaliação (6 campos opcionais; mesma semântica PATCH).
+      doorCount: applyNumber(base.doorCount, input.doorCount),
+      manufactureYear: applyNumber(base.manufactureYear, input.manufactureYear),
+      plateCondition: apply(base.plateCondition, input.plateCondition),
+      fuelType: apply(base.fuelType, input.fuelType),
+      fuelQuantity: apply(base.fuelQuantity, input.fuelQuantity),
+      hasKey: applyBoolean(base.hasKey, input.hasKey),
       observations: apply(base.observations, input.observations),
       signerName: apply(base.signerName, input.signerName),
       signatureStatus: input.signatureStatus ?? base.signatureStatus,

@@ -191,6 +191,13 @@ export type IntakeInspection = {
   readonly internalObjects?: string;
   readonly missingEquipment?: string;
   readonly odometerKm?: string; // Decimal(10,1) como STRING (invariante; nunca number)
+  // B-LEG-M02-13a — Ficha de Avaliação (6 campos opcionais; não bloqueiam a conclusão).
+  readonly doorCount?: number;
+  readonly manufactureYear?: number;
+  readonly plateCondition?: string;
+  readonly fuelType?: string;
+  readonly fuelQuantity?: string; // Decimal(10,1) como STRING (invariante; nunca number)
+  readonly hasKey?: boolean;
   readonly observations?: string;
   readonly signerName?: string;
   readonly signatureStatus: SignatureStatus;
@@ -232,6 +239,13 @@ export type UpsertIntakeInspectionInput = {
   readonly internalObjects?: string | null;
   readonly missingEquipment?: string | null;
   readonly odometerKm?: string | null;
+  // B-LEG-M02-13a — Ficha de Avaliação (opcionais; undefined = não mexe, null = limpa).
+  readonly doorCount?: number | null;
+  readonly manufactureYear?: number | null;
+  readonly plateCondition?: string | null;
+  readonly fuelType?: string | null;
+  readonly fuelQuantity?: string | null;
+  readonly hasKey?: boolean | null;
   readonly observations?: string | null;
   readonly signerName?: string | null;
   readonly signatureStatus?: SignatureStatus;
@@ -327,6 +341,13 @@ export type InspectionVersionSnapshot = {
   readonly internalObjects: string | null;
   readonly missingEquipment: string | null;
   readonly odometerKm: string | null;
+  // B-LEG-M02-13a — Ficha de Avaliação congelada na versão (allowlist campo a campo).
+  readonly doorCount: number | null;
+  readonly manufactureYear: number | null;
+  readonly plateCondition: string | null;
+  readonly fuelType: string | null;
+  readonly fuelQuantity: string | null;
+  readonly hasKey: boolean | null;
   readonly observations: string | null;
   readonly signerName: string | null;
   readonly signatureStatus: SignatureStatus;
@@ -361,6 +382,13 @@ export type InspectionCorrectionPatch = {
   readonly internalObjects?: string | null;
   readonly missingEquipment?: string | null;
   readonly odometerKm?: string | null;
+  // B-LEG-M02-13a — Ficha de Avaliação corrigível por versão nova (mesma semântica PATCH).
+  readonly doorCount?: number | null;
+  readonly manufactureYear?: number | null;
+  readonly plateCondition?: string | null;
+  readonly fuelType?: string | null;
+  readonly fuelQuantity?: string | null;
+  readonly hasKey?: boolean | null;
   readonly observations?: string | null;
   readonly signerName?: string | null;
   readonly signatureStatus?: SignatureStatus;

@@ -5332,6 +5332,16 @@ model IntakeInspection {
   internal_objects  String?
   missing_equipment String?
   odometer_km       Decimal?       @db.Decimal(10, 1)
+  // B-LEG-M02-13a — Ficha de Avaliação (seção do dossiê, preenchida a partir da recepção). Seis campos
+  // OPCIONAIS do veículo, aditivos e NULOS por padrão; não bloqueiam a conclusão. fuel_quantity é Decimal como
+  // STRING (mesmo invariante do odometer_km). plate_condition/fuel_type são texto livre capado na APP (≤120),
+  // sem lista fechada no banco (E-3 da crítica; a lista fechada é decisão futura P-2).
+  door_count        Int?
+  manufacture_year  Int?
+  plate_condition   String?
+  fuel_type         String?
+  fuel_quantity     Decimal?       @db.Decimal(10, 1)
+  has_key           Boolean?
   observations      String?
   signer_name       String?
   signature_status  String         @default("ABSENT")
