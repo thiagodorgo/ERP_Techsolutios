@@ -65,6 +65,7 @@ function adaptEntry(input: unknown): FinancialEntry | null {
     currency: str(item, ["currency"]) ?? "BRL",
     paymentMethod: str(item, ["paymentMethod", "payment_method"]) ?? "",
     category: str(item, ["category"]) ?? null,
+    financialCategoryId: str(item, ["financialCategoryId", "financial_category_id"]) ?? null,
     occurredAt: str(item, ["occurredAt", "occurred_at"]) ?? "",
     competencia: str(item, ["competencia"]) ?? "",
     description: str(item, ["description"]) ?? null,
