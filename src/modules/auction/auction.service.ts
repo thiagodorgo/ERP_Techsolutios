@@ -484,6 +484,10 @@ export class AuctionService {
     // B-LEG-M06-04 §2.2: NÃO descongela e NÃO recomputa congelamento — reusa o frozen_at setado no arremate.
     // O chargeBasis do close = {enteredAt, frozenAt} do processo (já gravados) + nAccrueAtFreeze da chargeState naquele instante.
     const closeFrozenAt = process.frozenAt ?? closeOccurredAt;
+    const closeClosing = await this.closeDailies(actor.tenantId, normalizedId, closeFrozenAt, actor.userId);
+    if (closeClosing.errors > 0) {
+      throw new AuctionError(409, "AUCTION_GUARD_FAILED", "auction_daily_charges_unpostable", "Daily charges could not be posted for this process.");
+    }
     const closeChargeStateRaw = await this.chargeState(actor.tenantId, normalizedId, closeFrozenAt);
     if (!closeChargeStateRaw) {
       throw new AuctionError(409, "AUCTION_GUARD_FAILED", "auction_gate_unresolved", "Charge state could not be resolved for this process; retry.");
