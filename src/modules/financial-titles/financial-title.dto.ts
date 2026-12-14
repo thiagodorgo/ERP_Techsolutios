@@ -37,6 +37,7 @@ export function toFinancialTitleDto(title: FinancialTitle) {
     issueDate: title.issueDate.toISOString(),
     dueDate: title.dueDate.toISOString(),
     paidAmount: title.paidAmount,
+    abatementAmount: title.abatementAmount,
     status: title.status,
     competencia: title.competencia,
     accountId: title.accountId ?? null,
@@ -77,6 +78,7 @@ export function toFinancialTitleListDto(result: ListFinancialTitleResult) {
       currency: title.currency,
       dueDate: title.dueDate.toISOString(),
       paidAmount: title.paidAmount,
+      abatementAmount: title.abatementAmount,
       status: title.status,
       competencia: title.competencia,
       accountId: title.accountId ?? null,
@@ -104,6 +106,7 @@ export function toFinancialTitleListDto(result: ListFinancialTitleResult) {
             count: result.aggregate.count,
             amountCents: result.aggregate.amountCents,
             paidCents: result.aggregate.paidCents,
+            ...(result.aggregate.abatementCents !== 0 ? { abatementCents: result.aggregate.abatementCents } : {}),
             balanceCents: result.aggregate.balanceCents,
           },
         }
