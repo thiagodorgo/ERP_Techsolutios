@@ -1070,7 +1070,7 @@ Fontes: `financial-accounts/`, `financial-titles/` (+ `payable-source.routes.ts`
 
 **Extrato da conta (`GET /financial-accounts/:financialAccountId/statement`, B-LEG-M04-04 F1 — `financial_entries:read`).**
 
-Endpoint read-only, aditivo (mesmos papéis de leitura do `balance`; NÃO cria permissão, NÃO tem migração). Conta inexistente ou de outro tenant → 404; conta INATIVA permanece legível (leitura, não mutação). Query: `from`/`to` — data civil `YYYY-MM-DD` (BUSINESS_TIMEZONE), inclusivos; `direction` (`in`/`out`); `reconciled` (bool); `divergence_type` (`value`/`date`); `payment_method`; `category`; `limit` (default `50`, teto `200`); `offset` (≥ 0); `ordering` (`asc` default | `desc`, só exibição — o saldo por linha é sempre calculado na ordem cronológica `occurred_at ASC, id ASC`).
+Endpoint read-only, aditivo (mesmos papéis de leitura do `balance`; NÃO cria permissão, NÃO tem migração). Conta inexistente ou de outro tenant → 404; conta INATIVA permanece legível (leitura, não mutação). Query: `from`/`to` — data civil `YYYY-MM-DD` (BUSINESS_TIMEZONE), inclusivos; `direction` (`in`/`out`); `reconciled` (bool); `divergence_type` (`value`/`date`); `payment_method`; `category`; `limit` (default `50`, teto `200`); `offset` (≥ 0); `ordering` (`asc` default | `desc`, só exibição — o saldo por linha é sempre calculado na ordem cronológica `occurred_at ASC, id ASC`); `ordering` fora de `asc`/`desc` → `400 invalid_ordering`.
 
 Corpo `200`:
 ```json
