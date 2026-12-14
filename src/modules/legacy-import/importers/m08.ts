@@ -317,6 +317,15 @@ export type LegacyDocumentPartiesPlan = LegacyPeoplePlan;
 export type LegacyRegistryPeoplePlan = LegacyPeoplePlan;
 export type LegacyYardPartiesPlan = LegacyPeoplePlan;
 export type LegacySplitPersonTypesPlan = LegacyPeoplePlan;
+// §3.3 — nomes canônicos das famílias restantes (compatíveis com os nomes antigos acima).
+export type LegacyBuyersPlan = LegacyPeoplePlan;
+export type LegacyPresentationPlan = LegacyPeoplePlan;
+export type LegacyTransportersPlan = LegacyPeoplePlan;
+export type LegacyRegistryPlan = LegacyPeoplePlan;
+export type LegacyYardPlan = LegacyPeoplePlan;
+export type LegacyAuthorityPlan = LegacyPeoplePlan;
+export type LegacyDriverNamePlan = LegacyPeoplePlan;
+export type LegacySplitTextPlan = LegacyPeoplePlan;
 
 // §3.15 — métricas de deduplicação: contagens por código de espera, NENHUM dado pessoal.
 export type LegacyDeduplicationMetrics = {
@@ -448,10 +457,13 @@ type RoleCandidate = {
   readonly sourceTable: string;
   readonly sourceKey: string;
   readonly name: string | null;
+  /** Força a espécie quando não há CNPJ: autoridades geram COMPANY sem documento (§3.6/Q22). */
+  readonly kind?: "PERSON" | "COMPANY";
   readonly document: PlannedDocument;
   readonly documents: readonly SnapshotDocument[];
   readonly contacts: readonly PlannedContact[];
   readonly kinds: readonly string[];
+  readonly holds: readonly PlannedHold[];
   readonly recordedAt: Date | null;
   readonly periodState: "historical" | "open" | "closed" | "undetermined";
 };
@@ -482,6 +494,7 @@ function personFromPrefix(
   row: LegacyM08Row, prefix: string, docColumn: string, organizationCode: string,
   sourceTable: string, sourceKey: string, recordedAt: Date | null,
   role: ProcessPartyRoleKind | null, label?: string, dateColumn = "ve_data_entrada",
+  options: { readonly readEmail?: boolean } = {},
 ): { readonly candidate: RoleCandidate; readonly holds: readonly PlannedHold[] } {
   const name = legacyPersonName(row[`${prefix}_nome`]);
   const document = legacyDocument(row[docColumn], row[`${prefix}_estrangeiro`], row[`${prefix}_cod_estrangeiro`]);
@@ -492,15 +505,18 @@ function personFromPrefix(
   const phone = legacyPhone(row[`${prefix}_fone`]);
   if (phone.contact) contacts.push(phone.contact);
   else if (phone.hold) holds.push({ code: phone.hold, severity: "review", reason: "fone_com_texto_no_legado", column: `${prefix}_fone`, sourceTable, sourceKey });
-  const email = legacyEmail(row[`${prefix}_email`]);
-  if (email.contact) contacts.push(email.contact);
-  else if (email.hold) holds.push({ code: email.hold, severity: "review", reason: "email_invalido_no_legado", column: `${prefix}_email`, sourceTable, sourceKey });
+  // vea_comprador_email é de outro módulo (M01) — a §3.6 regra 5 não dá o e-mail do comprador ao M08.
+  if (options.readEmail !== false) {
+    const email = legacyEmail(row[`${prefix}_email`]);
+    if (email.contact) contacts.push(email.contact);
+    else if (email.hold) holds.push({ code: email.hold, severity: "review", reason: "email_invalido_no_legado", column: `${prefix}_email`, sourceTable, sourceKey });
+  }
   if (document.hold) holds.push({ code: document.hold, severity: "blocking", reason: document.hold === "DOCUMENTO_INVALIDO" ? "documento_invalido_no_legado" : "documento_com_formato_de_outro_campo", column: docColumn, sourceTable, sourceKey });
   const documents: SnapshotDocument[] = [];
   if (document.documentKey) documents.push({ type: document.documentType, value: document.documentKey, source: "legacy_import" });
   const cnh = text(row[`${prefix}_cnh`]);
   if (cnh.trim().length > 0) documents.push({ type: "CNH", value: cnh, source: "legacy_import" });
-  const candidate: RoleCandidate = { role, label, organizationCode, sourceTable, sourceKey, name, document, documents, contacts, kinds: [], recordedAt, periodState: "historical" };
+  const candidate: RoleCandidate = { role, label, organizationCode, sourceTable, sourceKey, name, document, documents, contacts, kinds: [], holds, recordedAt, periodState: "historical" };
   return { candidate, holds };
 }
 
@@ -547,13 +563,13 @@ function deduplicateCandidates(candidates: readonly RoleCandidate[]): readonly P
       sourceTable: primary.sourceTable,
       sourceKey: primary.sourceKey,
       organizationCode: primary.organizationCode,
-      kind: primary.document.documentType === "CNPJ" ? "COMPANY" : "PERSON",
+      kind: primary.kind ?? (primary.document.documentType === "CNPJ" ? "COMPANY" : "PERSON"),
       displayName: primary.name ?? "",
       document: primary.document,
       contacts: [...contactMap.values()],
       kinds,
       roles: [...roleMap.values()],
-      holds: [],
+      holds: group.flatMap((candidate) => candidate.holds),
       periodState: primary.periodState,
       nameKey: nameKey(primary.name ?? ""),
       snapshots: group.map(snapshotOf),
@@ -576,8 +592,13 @@ export function planLegacyEntryParties(rows: readonly LegacyM08Row[]): LegacyEnt
     const sourceKey = text(row.ve_id);
     const recordedAt = parseLegacyEntryDate(row.ve_data_entrada);
     const owner = personFromPrefix(row, "ve_prop", "ve_prop_cpfcnpj", organizationCode, "veiculos", sourceKey, recordedAt, "OWNER");
-    candidates.push(owner.candidate);
+    if (hasText(row.ve_prop_nome)) candidates.push(owner.candidate);
     plan.holds.push(...owner.holds);
+    if (hasText(row.ve_pagador_nome)) {
+      const payer = personFromPrefix(row, "ve_pagador", "ve_pagador_cpf", organizationCode, "veiculos", sourceKey, recordedAt, "PAYER");
+      candidates.push(payer.candidate);
+      plan.holds.push(...payer.holds);
+    }
     if (hasText(row.ve_condutor_nome)) {
       const driver = personFromPrefix(row, "ve_condutor", "ve_condutor_cpf", organizationCode, "veiculos", sourceKey, recordedAt, "DRIVER", "condutor (registro do sistema antigo)");
       candidates.push(driver.candidate);
@@ -596,6 +617,124 @@ export function planLegacyEntryParties(rows: readonly LegacyM08Row[]): LegacyEnt
     if (!hasText(row.ve_prop_nome)) {
       plan.holds.push({ code: "PESSOA_SEM_NOME", severity: "blocking", reason: "pessoa_sem_nome_no_legado", column: "ve_prop_nome", sourceTable: "veiculos", sourceKey });
     }
+  }
+  plan.parties.push(...deduplicateCandidates(candidates));
+  return plan;
+}
+
+// §3.6 — veiculos_adicional: BUYER (vea_comprador_*). O e-mail do comprador é de outro módulo (M01,
+// fora da §3.6 regra 5) e este planner não o projeta como contato.
+export function planLegacyBuyers(rows: readonly LegacyM08Row[]): LegacyBuyersPlan {
+  const plan = emptyPlan();
+  const candidates: RoleCandidate[] = [];
+  for (const row of rows) {
+    const organizationCode = text(row.vea_empresa);
+    const sourceKey = text(row.vea_id);
+    const buyer = personFromPrefix(row, "vea_comprador", "vea_comprador_cpfcnpj", organizationCode, "veiculos_adicional", sourceKey, null, "BUYER", undefined, "ve_data_entrada", { readEmail: false });
+    if (hasText(row.vea_comprador_nome)) candidates.push(buyer.candidate);
+    plan.holds.push(...buyer.holds);
+    if (!hasText(row.vea_comprador_nome)) {
+      plan.holds.push({ code: "PESSOA_SEM_NOME", severity: "blocking", reason: "pessoa_sem_nome_no_legado", column: "vea_comprador_nome", sourceTable: "veiculos_adicional", sourceKey });
+    }
+  }
+  plan.parties.push(...deduplicateCandidates(candidates));
+  return plan;
+}
+
+// §3.6 — veiculos_apresentar: o OWNER registrado na apresentação (ve_prop_*), vigência pela data de apresentação.
+export function planLegacyPresentationOwners(rows: readonly LegacyM08Row[]): LegacyPresentationPlan {
+  const plan = emptyPlan();
+  const candidates: RoleCandidate[] = [];
+  for (const row of rows) {
+    const organizationCode = text(row.ve_empresa);
+    const sourceKey = text(row.ve_id);
+    const recordedAt = parseLegacyEntryDate(row.ve_data_apresentacao);
+    const owner = personFromPrefix(row, "ve_prop", "ve_prop_cpfcnpj", organizationCode, "veiculos_apresentar", sourceKey, recordedAt, "OWNER", undefined, "ve_data_apresentacao");
+    if (hasText(row.ve_prop_nome)) candidates.push(owner.candidate);
+    plan.holds.push(...owner.holds);
+    if (!hasText(row.ve_prop_nome)) {
+      plan.holds.push({ code: "PESSOA_SEM_NOME", severity: "blocking", reason: "pessoa_sem_nome_no_legado", column: "ve_prop_nome", sourceTable: "veiculos_apresentar", sourceKey });
+    }
+  }
+  plan.parties.push(...deduplicateCandidates(candidates));
+  return plan;
+}
+
+// §3.6/Q21 — veiculos_autorizados: TRANSPORTER. A tabela NÃO tem coluna de e-mail: entra ATIVO e a
+// espera review sinaliza a pendência do gestor completar (transportador_sem_email_no_legado). Nada é descartado.
+export function planLegacyTransporters(rows: readonly LegacyM08Row[]): LegacyTransportersPlan {
+  const plan = emptyPlan();
+  const candidates: RoleCandidate[] = [];
+  for (const row of rows) {
+    const organizationCode = text(row.va_empresa);
+    const sourceKey = text(row.va_id);
+    const recordedAt = parseLegacyEntryDate(row.va_data);
+    const transporter = personFromPrefix(row, "va_prop", "va_prop_cpfcnpj", organizationCode, "veiculos_autorizados", sourceKey, recordedAt, "TRANSPORTER", undefined, "va_data");
+    if (hasText(row.va_prop_nome)) candidates.push(transporter.candidate);
+    plan.holds.push(...transporter.holds);
+    if (!hasText(row.va_prop_nome)) {
+      plan.holds.push({ code: "PESSOA_SEM_NOME", severity: "blocking", reason: "pessoa_sem_nome_no_legado", column: "va_prop_nome", sourceTable: "veiculos_autorizados", sourceKey });
+    }
+    // Não há coluna de e-mail: a pendência é sempre emitida para quem tem nome (quem entra ativo).
+    if (hasText(row.va_prop_nome)) {
+      plan.holds.push({ code: "EMAIL_INVALIDO", severity: "review", reason: "transportador_sem_email_no_legado", column: "va_prop_nome", sourceTable: "veiculos_autorizados", sourceKey });
+    }
+  }
+  plan.parties.push(...deduplicateCandidates(candidates));
+  return plan;
+}
+
+// §3.6/Q22 — autoridades: uma pessoa JURÍDICA (COMPANY) por unidade da autoridade. Sem documento (nada de
+// CNPJ na tabela); a resolução de unidade é do executor (resolveAuthorityUnitId), nunca por nome.
+export function planLegacyAuthorityContacts(rows: readonly LegacyM08Row[]): LegacyAuthorityPlan {
+  const plan = emptyPlan();
+  const candidates: RoleCandidate[] = [];
+  for (const row of rows) {
+    const organizationCode = text(row.au_empresa);
+    const sourceKey = text(row.au_id);
+    const name = legacyPersonName(row.au_descricao);
+    const document = legacyDocument(null, "N", "");
+    const contacts: PlannedContact[] = [];
+    const holds: PlannedHold[] = [];
+    const phone = legacyPhone(row.au_fone);
+    if (phone.contact) contacts.push(phone.contact);
+    else if (phone.hold) holds.push({ code: phone.hold, severity: "review", reason: "fone_com_texto_no_legado", column: "au_fone", sourceTable: "autoridades", sourceKey });
+    const email = legacyEmail(row.au_email);
+    if (email.contact) contacts.push(email.contact);
+    else if (email.hold) holds.push({ code: email.hold, severity: "review", reason: "email_invalido_no_legado", column: "au_email", sourceTable: "autoridades", sourceKey });
+    const candidate: RoleCandidate = {
+      role: null, kind: "COMPANY", organizationCode, sourceTable: "autoridades", sourceKey, name, document,
+      documents: [], contacts, kinds: [], holds, recordedAt: null, periodState: "historical",
+    };
+    plan.holds.push(...holds);
+    if (name) candidates.push(candidate);
+    else plan.holds.push({ code: "PESSOA_SEM_NOME", severity: "blocking", reason: "pessoa_sem_nome_no_legado", column: "au_descricao", sourceTable: "autoridades", sourceKey });
+  }
+  plan.parties.push(...deduplicateCandidates(candidates));
+  return plan;
+}
+
+// §3.6 — motoristas + atendimento: nomes registrados de motorista (guincho), sem papel de processo e sem
+// documento; viram Party PROVISIONAL de cadastro, nunca um papel DRIVER do processo (regra 7 é ve_condutor).
+export function planLegacyDriverNames(rows: readonly LegacyM08Row[]): LegacyDriverNamePlan {
+  const plan = emptyPlan();
+  const candidates: RoleCandidate[] = [];
+  const pushDriver = (row: LegacyM08Row, table: "motoristas" | "atendimento", keyColumn: "mt_id" | "at_id", nameColumn: "mt_descricao" | "at_motorista_nome") => {
+    const sourceKey = text(row[keyColumn]);
+    if (sourceKey.length === 0) return;
+    const name = legacyPersonName(row[nameColumn]);
+    const candidate: RoleCandidate = {
+      role: null, organizationCode: text(row[table === "motoristas" ? "mt_empresa" : "at_empresa"]),
+      sourceTable: table, sourceKey, name,
+      document: legacyDocument(null, "N", ""), documents: [], contacts: [], kinds: [], holds: [],
+      recordedAt: null, periodState: "historical",
+    };
+    if (name) candidates.push(candidate);
+    else plan.holds.push({ code: "PESSOA_SEM_NOME", severity: "blocking", reason: "pessoa_sem_nome_no_legado", column: nameColumn, sourceTable: table, sourceKey });
+  };
+  for (const row of rows) {
+    pushDriver(row, "motoristas", "mt_id", "mt_descricao");
+    pushDriver(row, "atendimento", "at_id", "at_motorista_nome");
   }
   plan.parties.push(...deduplicateCandidates(candidates));
   return plan;
@@ -636,6 +775,20 @@ export function planLegacyDocumentParties(rows: readonly LegacyM08Row[]): Legacy
         plan.holds.push(...recipient.holds);
       }
     }
+    // §3.6 regra 6 — procurador do documento (vd_tem_procurador S): ATTORNEY com nome; S sem nome → espera.
+    if (row.vd_tem_procurador === "S" && hasText(row.vd_proc_nome)) {
+      const attorney = personFromPrefix(row, "vd_proc", "vd_proc_cpfcnpj", organizationCode, "veiculos_documentos", sourceKey, recordedAt, "ATTORNEY", undefined, "vd_data");
+      candidates.push(attorney.candidate);
+      plan.holds.push(...attorney.holds);
+    } else if (row.vd_tem_procurador === "S") {
+      plan.holds.push({ code: "PROCURADOR_SEM_DADOS", severity: "blocking", reason: "procurador_sem_dados_no_legado", column: "vd_proc_nome", sourceTable: "veiculos_documentos", sourceKey });
+    }
+    // §3.6 — oficina responsável SÓ na Autorização de Reparo (vd_resp_*).
+    if (tipo === "Autorização de Reparo" && hasText(row.vd_resp_nome)) {
+      const repair = personFromPrefix(row, "vd_resp", "vd_resp_cpf", organizationCode, "veiculos_documentos", sourceKey, recordedAt, "REPAIR_SHOP_CONTACT", undefined, "vd_data");
+      candidates.push(repair.candidate);
+      plan.holds.push(...repair.holds);
+    }
   }
   plan.parties.push(...deduplicateCandidates(candidates));
   return plan;
@@ -652,19 +805,21 @@ export function planLegacyRegistryPeople(rows: readonly LegacyM08Row[]): LegacyR
     const name = legacyPersonName(row.pe_razao);
     const document = legacyDocument(row.pe_cpfcnpj, "N", "");
     const contacts: PlannedContact[] = [];
+    const holds: PlannedHold[] = [];
     const address = legacyAddress(row, "pe", "pe_cadastro");
     if (address) contacts.push(address);
     const phone = legacyPhone(row.pe_fone);
     if (phone.contact) contacts.push(phone.contact);
-    else if (phone.hold) plan.holds.push({ code: phone.hold, severity: "review", reason: "fone_com_texto_no_legado", column: "pe_fone", sourceTable: "pessoas", sourceKey });
+    else if (phone.hold) holds.push({ code: phone.hold, severity: "review", reason: "fone_com_texto_no_legado", column: "pe_fone", sourceTable: "pessoas", sourceKey });
     const email = legacyEmail(row.pe_email);
     if (email.contact) contacts.push(email.contact);
-    else if (email.hold) plan.holds.push({ code: email.hold, severity: "review", reason: "email_invalido_no_legado", column: "pe_email", sourceTable: "pessoas", sourceKey });
-    if (document.hold) plan.holds.push({ code: document.hold, severity: "blocking", reason: document.hold === "DOCUMENTO_INVALIDO" ? "documento_invalido_no_legado" : "documento_com_formato_de_outro_campo", column: "pe_cpfcnpj", sourceTable: "pessoas", sourceKey });
+    else if (email.hold) holds.push({ code: email.hold, severity: "review", reason: "email_invalido_no_legado", column: "pe_email", sourceTable: "pessoas", sourceKey });
+    if (document.hold) holds.push({ code: document.hold, severity: "blocking", reason: document.hold === "DOCUMENTO_INVALIDO" ? "documento_invalido_no_legado" : "documento_com_formato_de_outro_campo", column: "pe_cpfcnpj", sourceTable: "pessoas", sourceKey });
     const documents: SnapshotDocument[] = document.documentKey ? [{ type: document.documentType, value: document.documentKey, source: "legacy_import" }] : [];
     const kinds = legacyPartyKinds(row);
-    candidates.push({ role: null, organizationCode, sourceTable: "pessoas", sourceKey, name, document, documents, contacts, kinds, recordedAt, periodState: "historical" });
-    if (!name) plan.holds.push({ code: "PESSOA_SEM_NOME", severity: "blocking", reason: "pessoa_sem_nome_no_legado", column: "pe_razao", sourceTable: "pessoas", sourceKey });
+    plan.holds.push(...holds);
+    if (name) candidates.push({ role: null, organizationCode, sourceTable: "pessoas", sourceKey, name, document, documents, contacts, kinds, holds, recordedAt, periodState: "historical" });
+    else plan.holds.push({ code: "PESSOA_SEM_NOME", severity: "blocking", reason: "pessoa_sem_nome_no_legado", column: "pe_razao", sourceTable: "pessoas", sourceKey });
   }
   plan.parties.push(...deduplicateCandidates(candidates));
   return plan;
@@ -680,17 +835,23 @@ export function planLegacyYardParties(rows: readonly LegacyM08Row[]): LegacyYard
     const name = legacyPersonName(row.pa_razao);
     const document = legacyDocument(row.pa_cpfcnpj, "N", "");
     const contacts: PlannedContact[] = [];
+    const holds: PlannedHold[] = [];
     const address = legacyAddress(row, "pa", "");
     if (address) contacts.push(address);
     const phone = legacyPhone(row.pa_fone);
     if (phone.contact) contacts.push(phone.contact);
+    else if (phone.hold) holds.push({ code: phone.hold, severity: "review", reason: "fone_com_texto_no_legado", column: "pa_fone", sourceTable: "patios", sourceKey });
     const email = legacyEmail(row.pa_email);
     if (email.contact) contacts.push(email.contact);
+    else if (email.hold) holds.push({ code: email.hold, severity: "review", reason: "email_invalido_no_legado", column: "pa_email", sourceTable: "patios", sourceKey });
+    if (document.hold) holds.push({ code: document.hold, severity: "blocking", reason: document.hold === "DOCUMENTO_INVALIDO" ? "documento_invalido_no_legado" : "documento_com_formato_de_outro_campo", column: "pa_cpfcnpj", sourceTable: "patios", sourceKey });
     const documents: SnapshotDocument[] = document.documentKey ? [{ type: document.documentType, value: document.documentKey, source: "legacy_import" }] : [];
-    candidates.push({ role: null, organizationCode, sourceTable: "patios", sourceKey, name, document, documents, contacts, kinds: [], recordedAt: null, periodState: "historical" });
+    const candidate: RoleCandidate = { role: null, organizationCode, sourceTable: "patios", sourceKey, name, document, documents, contacts, kinds: [], holds, recordedAt: null, periodState: "historical" };
     const bank = legacyBankAccountRead(row);
     if (bank) plan.bankAccountHolds.push(bank);
-    if (document.hold) plan.holds.push({ code: document.hold, severity: "blocking", reason: document.hold === "DOCUMENTO_INVALIDO" ? "documento_invalido_no_legado" : "documento_com_formato_de_outro_campo", column: "pa_cpfcnpj", sourceTable: "patios", sourceKey });
+    plan.holds.push(...holds);
+    if (name) candidates.push(candidate);
+    else plan.holds.push({ code: "PESSOA_SEM_NOME", severity: "blocking", reason: "pessoa_sem_nome_no_legado", column: "pa_razao", sourceTable: "patios", sourceKey });
   }
   plan.parties.push(...deduplicateCandidates(candidates));
   return plan;
