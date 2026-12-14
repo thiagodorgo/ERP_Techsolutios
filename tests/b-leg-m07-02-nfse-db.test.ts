@@ -450,7 +450,15 @@ if (!connectionString) {
     }
   });
 
-  test("T-09-P2-Y grant válido no pátio A não alcança pátio B do mesmo tenant; outro tenant também 404; zero reserva/despacho", async () => {
+  // A asserção de conjunto exato dos grants de `fiscal_documents:issue` lê a TABELA de papéis canônicos
+  // (finance/manager/tenant_admin/super_admin), que só existe em banco PROVISIONADO (migrate + seed). O job
+  // `backend` roda só migrado, em paralelo e sem seed — ali só há papéis `legacy_*` e o conjunto é
+  // não-determinístico. Este caso corre no job `backend-postgres` (RBAC_DB_PARITY=1), como `permission-catalog-db-parity`.
+  const PULA_SEM_PARIDADE =
+    process.env.RBAC_DB_PARITY !== "1"
+      ? 'RBAC_DB_PARITY não é "1": o conjunto de grants de papel canônico exige banco PROVISIONADO (migrate + seed); roda no job backend-postgres.'
+      : false;
+  test("T-09-P2-Y grant válido no pátio A não alcança pátio B do mesmo tenant; outro tenant também 404; zero reserva/despacho", { skip: PULA_SEM_PARIDADE }, async () => {
     const ctx = await seed("t09");
     const foreign = await seed("t09-foreign");
     const permissionRows = (await client.$queryRawUnsafe(
@@ -464,28 +472,19 @@ if (!connectionString) {
          JOIN permissions p ON p.id = rp.permission_id
         WHERE p.key = 'fiscal_documents:issue' ORDER BY r.key`,
     )) as Array<{ key: string }>;
-    // A migração 02a-2 reconcilia os três papéis aprovados; o seed acrescenta somente as heranças globais.
-    const provisionado = process.env.RBAC_DB_PARITY === "1";
+    // Só corre sob RBAC_DB_PARITY=1 (banco semeado): a migração 02a-2 reconcilia tenant_admin/manager/finance,
+    // o seed acrescenta a herança global de `super_admin`, e os três `legacy_*` vêm da concessão legada anterior.
     assert.deepEqual(
       granted.map((row) => row.key),
-      provisionado
-        ? [
-            "finance",
-            "legacy_complement_issue_fiscal_document",
-            "legacy_unit_authority_manager",
-            "legacy_unit_manager",
-            "manager",
-            "super_admin",
-            "tenant_admin",
-          ]
-        : [
-            "finance",
-            "legacy_complement_issue_fiscal_document",
-            "legacy_unit_authority_manager",
-            "legacy_unit_manager",
-            "manager",
-            "tenant_admin",
-          ],
+      [
+        "finance",
+        "legacy_complement_issue_fiscal_document",
+        "legacy_unit_authority_manager",
+        "legacy_unit_manager",
+        "manager",
+        "super_admin",
+        "tenant_admin",
+      ],
     );
     const CANONICAL = ["operator", "inventory", "field_technician", "auditor", "support"];
     for (const role of CANONICAL) {

@@ -21,6 +21,16 @@ if (!connectionString) {
   const client = createPrismaClient(connectionString);
   const createdTenants: string[] = [];
 
+  // Os papéis canônicos (tenant_admin/manager/finance/operator) e os grants que a migração 02a-2 reconcilia
+  // vivem na TABELA e só existem num banco PROVISIONADO (migrate + seed). O job `backend` roda com o banco
+  // apenas migrado (sem seed) e em paralelo — ali só existem os papéis `legacy_*`, então estas asserções de
+  // conjunto exato são não-determinísticas. A paridade catálogo × banco corre no job `backend-postgres`
+  // (RBAC_DB_PARITY=1, seed), como `permission-catalog-db-parity.test.ts`.
+  const PULA_SEM_PARIDADE =
+    process.env.RBAC_DB_PARITY !== "1"
+      ? 'RBAC_DB_PARITY não é "1": grants de papel canônico exigem banco PROVISIONADO (migrate + seed); rodam no job backend-postgres.'
+      : false;
+
   after(async () => {
     for (const tenantId of createdTenants) {
       // Ordem importa: grants/atribuições referenciam o usuário com RESTRICT; o usuário
@@ -33,7 +43,7 @@ if (!connectionString) {
     await client.$disconnect();
   });
 
-  test("T-09-P2-DB migração concede conjunto exato das duas chaves aos três papéis, rerun não duplica e não cria grant individual", async () => {
+  test("T-09-P2-DB migração concede conjunto exato das duas chaves aos três papéis, rerun não duplica e não cria grant individual", { skip: PULA_SEM_PARIDADE }, async () => {
     const migrationSql = await readFile(
       new URL("../prisma/migrations/20261211150000_grant_nfse_issue_screen/migration.sql", import.meta.url),
       "utf8",
@@ -56,16 +66,16 @@ if (!connectionString) {
     )) as Array<{ permission: string; role: string }>;
     const byPermission = (permission: string) => grants.filter((row) => row.permission === permission).map((row) => row.role);
 
-    const provisioned = process.env.RBAC_DB_PARITY === "1";
+    // Só corre sob RBAC_DB_PARITY=1 (banco semeado): o conjunto é o provisionado. `super_admin` recebe
+    // `fiscal_documents:issue` e a chave de tela pela herança global do catálogo semeado; a migração 02a-2
+    // reconcilia tenant_admin/manager/finance; os três `legacy_*` vêm da concessão legada anterior.
     assert.deepEqual(
       byPermission("fiscal_documents:issue"),
-      provisioned
-        ? ["finance", "legacy_complement_issue_fiscal_document", "legacy_unit_authority_manager", "legacy_unit_manager", "manager", "super_admin", "tenant_admin"]
-        : ["finance", "legacy_complement_issue_fiscal_document", "legacy_unit_authority_manager", "legacy_unit_manager", "manager", "tenant_admin"],
+      ["finance", "legacy_complement_issue_fiscal_document", "legacy_unit_authority_manager", "legacy_unit_manager", "manager", "super_admin", "tenant_admin"],
     );
     assert.deepEqual(
       byPermission("screen:patios:processo:nfse"),
-      provisioned ? ["finance", "manager", "super_admin", "tenant_admin"] : ["finance", "manager", "tenant_admin"],
+      ["finance", "manager", "super_admin", "tenant_admin"],
     );
 
     const duplicates = (await client.$queryRawUnsafe(
@@ -80,7 +90,7 @@ if (!connectionString) {
     assert.equal(individualAfter, individualBefore, "a migração não cria concessão individual");
   });
 
-  test("T-09-P2-I grant individual vigente das duas chaves emite só no próprio pátio; expirado, revogado ou deny recusa", async () => {
+  test("T-09-P2-I grant individual vigente das duas chaves emite só no próprio pátio; expirado, revogado ou deny recusa", { skip: PULA_SEM_PARIDADE }, async () => {
     const suffix = `${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
     const tenant = await client.tenant.create({ data: { name: `Grant NFS-e ${suffix}`, slug: `grant-nfse-${suffix}` } });
     createdTenants.push(tenant.id);
