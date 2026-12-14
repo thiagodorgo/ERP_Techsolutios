@@ -17,6 +17,7 @@ if (!connectionString) {
   const { createPersistentAuthorizationResolver } = await import("../src/modules/core-saas/middleware/persistent-rbac-context.middleware.js");
   const { UserPermissionGrantRepository, UserRoleRepository } = await import("../src/modules/core-saas/repositories/index.js");
   const { withRoleCatalogLock } = await import("./helpers/auth-identity-fixture.js");
+  const { ensureSharedGlobalRole } = await import("./helpers/shared-global-roles.js");
 
   const client = createPrismaClient(connectionString);
   const createdTenants: string[] = [];
@@ -25,11 +26,11 @@ if (!connectionString) {
   // vivem na TABELA e só existem num banco PROVISIONADO (migrate + seed). O job `backend` roda com o banco
   // apenas migrado (sem seed) e em paralelo — ali só existem os papéis `legacy_*`, então estas asserções de
   // conjunto exato são não-determinísticas. A paridade catálogo × banco corre no job `backend-postgres`
-  // (RBAC_DB_PARITY=1, seed), como `permission-catalog-db-parity.test.ts`.
-  const PULA_SEM_PARIDADE =
-    process.env.RBAC_DB_PARITY !== "1"
-      ? 'RBAC_DB_PARITY não é "1": grants de papel canônico exigem banco PROVISIONADO (migrate + seed); rodam no job backend-postgres.'
-      : false;
+  // (RBAC_DB_PARITY=1, seed), como `permission-catalog-db-parity.test.ts`. Por isso o T-09-P2-DB tem registro
+  // CONDICIONAL (forma das irmãs, `b-leg-m07-07-screen-migration-drill-db`), não `skip`: o job `backend` tem orçamento
+  // de 2 pulos (scripts/run-backend-tests.mjs). O T-09-P2-I não depende do seed: obtém o papel global `operator` pelo
+  // helper compartilhado (`ensureSharedGlobalRole`) e roda nos dois jobs.
+  const PROVISIONADO = process.env.RBAC_DB_PARITY === "1";
 
   after(async () => {
     for (const tenantId of createdTenants) {
@@ -43,7 +44,7 @@ if (!connectionString) {
     await client.$disconnect();
   });
 
-  test("T-09-P2-DB migração concede conjunto exato das duas chaves aos três papéis, rerun não duplica e não cria grant individual", { skip: PULA_SEM_PARIDADE }, async () => {
+  if (PROVISIONADO) test("T-09-P2-DB migração concede conjunto exato das duas chaves aos três papéis, rerun não duplica e não cria grant individual", async () => {
     const migrationSql = await readFile(
       new URL("../prisma/migrations/20261211150000_grant_nfse_issue_screen/migration.sql", import.meta.url),
       "utf8",
@@ -90,7 +91,7 @@ if (!connectionString) {
     assert.equal(individualAfter, individualBefore, "a migração não cria concessão individual");
   });
 
-  test("T-09-P2-I grant individual vigente das duas chaves emite só no próprio pátio; expirado, revogado ou deny recusa", { skip: PULA_SEM_PARIDADE }, async () => {
+  test("T-09-P2-I grant individual vigente das duas chaves emite só no próprio pátio; expirado, revogado ou deny recusa", async () => {
     const suffix = `${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
     const tenant = await client.tenant.create({ data: { name: `Grant NFS-e ${suffix}`, slug: `grant-nfse-${suffix}` } });
     createdTenants.push(tenant.id);
@@ -103,12 +104,14 @@ if (!connectionString) {
     const expiredStart = new Date(Date.now() - 2 * DAY);
     const expiredEnd = new Date(Date.now() - DAY);
 
+    // Papel global de catálogo: no job `backend` (migrado, sem seed) pode faltar; nasce pelo helper compartilhado,
+    // sob a trava do provisionamento, e nunca é apagado (tests/helpers/shared-global-roles.ts).
+    const operator = await ensureSharedGlobalRole(client, { key: "operator" });
     const seeded = await withRoleCatalogLock(client, async (tx) => {
       await setTenantRlsContext(tx, tenant.id);
       const user = await tx.user.create({
         data: { tenant_id: tenant.id, name: "Operador com liberação", email: `grant-nfse-${suffix}@example.invalid`, status: "active" },
       });
-      const operator = await tx.role.findFirstOrThrow({ where: { key: "operator", tenant_id: null } });
       await new UserRoleRepository(tx).assignRole({ tenant_id: tenant.id, user_id: user.id, role_id: operator.id });
       const permissions = await tx.permission.findMany({
         where: { key: { in: ["fiscal_documents:issue", "screen:patios:processo:nfse"] } },
