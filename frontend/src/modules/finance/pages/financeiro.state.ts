@@ -1,5 +1,6 @@
 import { useRef } from "react";
 
+import { paymentMethodLabel } from "../entries/useFinanceActions";
 import type { FinancialEntriesFilters } from "../entries/financial-entries.types";
 import type { FinancialTitle } from "../titles/financial-titles.types";
 
@@ -19,7 +20,9 @@ export type FinanceState = {
 };
 
 const TABS: readonly FinanceTab[] = ["rec", "pag", "ext", "conc"];
-const TARGET = /^(venc|hoje|sem7|parcial|dir:(in|out)|mes:\d{4}-(0[1-9]|1[0-2])(:(in|out))?|dia:\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])|idade:(0-2|3-7|8-15|16\+)|conc:(pendente|conciliado|valor|data))$/;
+// B-LEG-M13-08 (08a, R-1850.1) — `meio:<token>` filtra o extrato por MEIO DE PAGAMENTO; só os SEIS do allowlist são alvo
+// (o "Outro" não é clicável — P-R1850-1 parada).
+const TARGET = /^(venc|hoje|sem7|parcial|dir:(in|out)|mes:\d{4}-(0[1-9]|1[0-2])(:(in|out))?|dia:\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])|idade:(0-2|3-7|8-15|16\+)|conc:(pendente|conciliado|valor|data)|meio:(cash|pix|boleto|card|transfer|check))$/;
 const MONTHS = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
 
 export function isFinanceTarget(value: string | null | undefined): value is string {
@@ -55,6 +58,7 @@ export function targetLabel(target: string): string {
   if (target === "parcial") return "Recebidos ou pagos em parte";
   if (target === "dir:in") return "Entradas";
   if (target === "dir:out") return "Saídas";
+  if (target.startsWith("meio:")) return paymentMethodLabel(target.slice(5));
   if (target.startsWith("dia:")) return `Lançamentos de ${target.slice(4).split("-").reverse().join("/")}`;
   if (target.startsWith("idade:")) {
     const age = target.slice(6);
@@ -133,6 +137,8 @@ export function entriesFiltersFor(state: FinanceState): FinancialEntriesFilters 
     filters.from = range.from;
     filters.to = range.to;
     filters.reconciled = false;
+  } else if (target?.startsWith("meio:")) {
+    filters.paymentMethod = target.slice(5);
   } else if (target === "dir:in" || target === "dir:out") {
     filters.direction = target === "dir:in" ? "in" : "out";
   } else if (target === "conc:pendente") {

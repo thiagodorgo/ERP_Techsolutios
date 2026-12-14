@@ -2,7 +2,7 @@ import type { Request } from "express";
 
 import { recordRequestAuditBestEffort } from "../core-saas/audit/audit-request-context.js";
 import { requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
-import { toFiscalDocumentDto } from "./fiscal.dto.js";
+import { toFiscalDocumentDto, toFiscalDocumentListDto } from "./fiscal.dto.js";
 import type { FiscalDocumentService } from "./fiscal-document.service.js";
 
 export type FiscalDocumentServiceResolver = () => Promise<FiscalDocumentService>;
@@ -27,6 +27,25 @@ export class FiscalDocumentController {
     const document = await service.status(actor, this.target(request));
     await this.audit(request, "fiscal.document.read", document.id, { status: document.status });
     return { status: 200, data: toFiscalDocumentDto(document) };
+  }
+
+  async fetchPdf(request: Request) {
+    const [service, actor] = await this.context(request);
+    const result = await service.fetchPdf(actor, this.target(request));
+    await this.audit(request, "fiscal.document.print_requested", result.document.id, { status: result.document.status });
+    return result;
+  }
+
+  async listForProcess(request: Request) {
+    const [service, actor] = await this.context(request);
+    const rows = await service.listForProcess(actor, String(request.params.processId));
+    return { status: 200, data: rows.map(toFiscalDocumentListDto) };
+  }
+
+  async summarizeForProcesses(request: Request) {
+    const [service, actor] = await this.context(request);
+    const raw = typeof request.query.processIds === "string" ? request.query.processIds.split(",") : [];
+    return { status: 200, data: await service.summarizeForProcesses(actor, raw) };
   }
 
   private target(request: Request) {

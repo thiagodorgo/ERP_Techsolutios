@@ -5,6 +5,10 @@ import {
   type LegacyAccessRole,
 } from "./legacy-access.catalog.js";
 
+// B-LEG-M13-02 — telas de Relatorios de movimento e de remocoes (DONO Q1..Q5=A).
+const SCREEN_REPORTS_PROCESS_MOVEMENTS = "screen:reports.processMovements" as const;
+const SCREEN_REPORTS_REMOVALS = "screen:reports.removals" as const;
+
 export const PERMISSION_CATALOG = [
   // SUPERADA por D-COBRANCA-ASSINATURA-FRANQUIA; órfãs até limpeza, sem apagar a tabela permissions.
   "platform:cloud-charge-rules:read",
@@ -131,6 +135,7 @@ export const PERMISSION_CATALOG = [
   // create/update/transition = gestão+admins. impound:transition é EIXO PRÓPRIO (dirigir a FSM = ato jurídico/
   // probatório, ≠ corrigir metadado). impound:manage NÃO existe (sem rota/guard = permissão morta).
   "impound:read",
+  "impound:read_dashboard",
   // Ω5P PR-07 (D-Ω5P-CHG) — Encargos/motor de diárias (ledger amount-imutável). charging:read = MESMA distribuição
   // ampla de impound:read (ver ledger + memória de cálculo). charging:update/:delete/:manage NÃO existem (ledger
   // append-only; DIÁRIA é acumulada pelo SISTEMA/job; correção = ADJUSTMENT via charging:create).
@@ -292,6 +297,8 @@ export const PERMISSION_CATALOG = [
   "invoices:read",
   "payments:read",
   "reports:read",
+  SCREEN_REPORTS_PROCESS_MOVEMENTS,
+  SCREEN_REPORTS_REMOVALS,
   "reports:money:read",
   "reports:export",
   "commissions:read",
@@ -675,6 +682,26 @@ legacyAccessRolePermissions.legacy_complement_transport_authorizations = [
   ...PARTY_PERMISSIONS_BY_LEGACY_ROLE.legacy_complement_transport_authorizations,
 ];
 
+// B-LEG-M13-02 — telas de relatório de pátio para os papéis do sistema antigo do §4.2. O legado não tem
+// "reports:read"; as telas entram logo após o último relatório de pátio do perfil (reports:yard_removals).
+const LEGACY_REPORT_SCREEN_ROLES = [
+  "legacy_consultation",
+  "legacy_management_consultation",
+  "legacy_yard_operator",
+  "legacy_release_operator",
+  "legacy_yard_supervisor",
+  "legacy_unit_manager",
+  "legacy_unit_authority_manager",
+] as const satisfies readonly LegacyAccessRole[];
+
+for (const role of LEGACY_REPORT_SCREEN_ROLES) {
+  const permissions = [...legacyAccessRolePermissions[role]];
+  const reportsAnchor = permissions.indexOf("reports:yard_removals");
+  if (reportsAnchor < 0) throw new Error(`Perfil sem relatórios de pátio para ancorar as telas: ${role}`);
+  permissions.splice(reportsAnchor + 1, 0, SCREEN_REPORTS_PROCESS_MOVEMENTS, SCREEN_REPORTS_REMOVALS);
+  legacyAccessRolePermissions[role] = permissions;
+}
+
 export const ROLE_PERMISSIONS = {
   super_admin: PERMISSION_CATALOG,
   tenant_admin: TENANT_ADMIN_PERMISSIONS,
@@ -746,6 +773,7 @@ export const ROLE_PERMISSIONS = {
     "jurisdiction:read",
     "impound:read",
     "screen:patios:processo:fotos",
+    "impound:read_dashboard",
     "charging:read",
     "charging:project",
     "charging:reverse_settlement",
@@ -853,6 +881,8 @@ export const ROLE_PERMISSIONS = {
     "purchase_orders:read",
     "purchase_orders:create",
     "reports:read",
+    SCREEN_REPORTS_PROCESS_MOVEMENTS,
+    "screen:reports.removals",
     "reports:money:read",
     "reports:export",
     "field_location:read",
@@ -927,6 +957,7 @@ export const ROLE_PERMISSIONS = {
     "yard:read",
     "jurisdiction:read",
     "impound:read",
+    "impound:read_dashboard",
     "charging:read",
     "service_quotes:read",
     "work_order_financials:read",
@@ -986,6 +1017,7 @@ export const ROLE_PERMISSIONS = {
     "yard:read",
     "jurisdiction:read",
     "impound:read",
+    "impound:read_dashboard",
     "charging:read",
     "service_quotes:read",
     "work_order_financials:read",
@@ -1043,6 +1075,7 @@ export const ROLE_PERMISSIONS = {
     "yard:read",
     "jurisdiction:read",
     "impound:read",
+    "impound:read_dashboard",
     "charging:read",
     "service_quotes:read",
     "work_order_financials:read",
@@ -1113,6 +1146,7 @@ export const ROLE_PERMISSIONS = {
     "parties:external_lookup",
     "screen:patios:processo:fotos",
     "impound:photos_upload_repairs",
+    "impound:read_dashboard",
     "charging:read",
     "service_quotes:read",
     "work_order_financials:read",
@@ -1146,6 +1180,8 @@ export const ROLE_PERMISSIONS = {
     "purchase_orders:read",
     "purchase_orders:create",
     "reports:read",
+    SCREEN_REPORTS_PROCESS_MOVEMENTS,
+    SCREEN_REPORTS_REMOVALS,
     "work_orders:read",
     // B-SAN3-04a (A6) — RBAC_MATRIX.md:45 "create/edit": o Operador CRIA a OS (docs/03-atores-papeis.md:268, V/C/E;
     // o front já lhe oferecia "Nova OS" pelo alias os.manage — o backend passa a dizer o mesmo).
@@ -1344,6 +1380,7 @@ export const ROLE_PERMISSIONS = {
     "yard:read",
     "jurisdiction:read",
     "impound:read",
+    "impound:read_dashboard",
     "charging:read",
     "service_quotes:read",
     "work_order_financials:read",
@@ -1430,6 +1467,7 @@ export const ROLE_PERMISSIONS = {
     "yard:read",
     "jurisdiction:read",
     "impound:read",
+    "impound:read_dashboard",
     "charging:read",
     "service_quotes:read",
     "work_order_financials:read",
@@ -1455,6 +1493,8 @@ export const ROLE_PERMISSIONS = {
     // Reports (audit-full-read).
     "purchase_orders:read",
     "reports:read",
+    SCREEN_REPORTS_PROCESS_MOVEMENTS,
+    SCREEN_REPORTS_REMOVALS,
     "reports:money:read",
     "work_orders:read",
     "field_location:read",

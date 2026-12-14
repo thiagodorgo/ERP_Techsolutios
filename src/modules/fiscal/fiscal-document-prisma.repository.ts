@@ -11,6 +11,7 @@ import {
   type FiscalDocument,
   type FiscalDocumentDispatchState,
   type FiscalDocumentProcessContext,
+  type FiscalDocumentProjection,
   type FiscalDocumentRecipient,
   type FiscalDocumentServiceSnapshot,
   type FiscalDocumentStatus,
@@ -102,6 +103,28 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
         yardId: process.yard_id,
         removalDocumentNumber: process.removal_document_number,
       };
+    });
+  }
+
+  async listByProcessIds(tenantId: string, processIds: readonly string[]): Promise<readonly FiscalDocumentProjection[]> {
+    if (processIds.length === 0) return [];
+    return withTenantRls(this.prisma, tenantId, async (tx) => {
+      const rows = await tx.$queryRaw<Array<{
+        process_id: string; current_yard_id: string | null; id: string; charge_id: string;
+        document_type: string; status: string; external_id: string | null; issued_at: Date | null;
+      }>>`
+        SELECT d.process_id, p.yard_id AS current_yard_id, d.id, d.charge_id,
+          d.document_type, d.status, d.external_id, d.issued_at
+        FROM fiscal_documents d
+        JOIN impound_processes p ON p.tenant_id = d.tenant_id AND p.id = d.process_id
+        WHERE d.tenant_id = ${tenantId}::uuid AND d.process_id IN (${Prisma.join(processIds.map((id) => Prisma.sql`${id}::uuid`))})
+        ORDER BY d.process_id, d.issued_at NULLS FIRST, d.id
+      `;
+      return rows.map((row) => ({
+        processId: row.process_id, currentYardId: row.current_yard_id, id: row.id,
+        chargeId: row.charge_id, documentType: row.document_type as FiscalDocument["documentType"],
+        status: row.status as FiscalDocumentStatus, externalId: row.external_id, issuedAt: row.issued_at,
+      }));
     });
   }
 

@@ -25,9 +25,19 @@ export type NfseLookupResult =
   | { readonly found: true; readonly externalId?: string; readonly rejected?: boolean; readonly code?: string }
   | { readonly found: false };
 
+export type NfsePdfRequest = {
+  readonly tenantId: string;
+  readonly externalId: string;
+  readonly issuerSettingId: string;
+  readonly yardId: string;
+};
+
+export type NfsePdfResult = { readonly bytes: Uint8Array };
+
 export interface NfseIssuerPort {
   issue(request: NfseIssueRequest): Promise<NfseIssueOutcome>;
   lookup(stableKey: string): Promise<NfseLookupResult>;
+  fetchPdf(request: NfsePdfRequest): Promise<NfsePdfResult>;
 }
 
 export class NfseDispatchClosedError extends Error {
@@ -43,6 +53,9 @@ export class ClosedNfseIssuer implements NfseIssuerPort {
     throw new NfseDispatchClosedError();
   }
   async lookup(): Promise<NfseLookupResult> {
+    throw new NfseDispatchClosedError();
+  }
+  async fetchPdf(): Promise<NfsePdfResult> {
     throw new NfseDispatchClosedError();
   }
 }
