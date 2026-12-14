@@ -86,6 +86,7 @@ const ESCRITAS_CONGELADAS: ReadonlyMap<string, { readonly count: number; readonl
   ["b-leg-m10-01a-mobile-access-migration-drill-db.test.ts", { count: 1, reason: DRILL_INSERE_SE_FALTAR }],
   ["leg-m04-02a-permission-keys-migration-drill-db.test.ts", { count: 1, reason: DRILL_INSERE_SE_FALTAR }],
   ["b-leg-m03-01-migration-drill-db.test.ts", { count: 1, reason: "drill em esquema descartável próprio (id fixo), fora do banco compartilhado" }],
+  ["b-leg-m05-08a-migration-drill-db.test.ts", { count: 2, reason: DRILL_EM_BASE_PROPRIA }],
   ["ass-02-plans-migration-drill-db.test.ts", { count: 1, reason: DRILL_EM_BASE_PROPRIA }],
   ["ass-04-billing-permissions-migration-drill-db.test.ts", { count: 1, reason: DRILL_EM_BASE_PROPRIA }],
   ["ass-05-providers-permission-migration-drill-db.test.ts", { count: 1, reason: DRILL_EM_BASE_PROPRIA }],

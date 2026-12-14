@@ -1,4 +1,5 @@
 import {
+  applyPresentationBornBlock,
   isValidPermission,
   isValidRole,
   uniquePermissions,
@@ -128,12 +129,12 @@ export class PersistentAuthorizationService {
     );
     const effective = new Set<Permission>(basePermissions);
     const vigenteDenials = new Set<Permission>();
+    const denied = new Set<Permission>();
 
     if (this.grants) {
       const now = this.now();
       const grants = await this.grants.listByUserForTenant(input.userId, input.tenantId);
       const allowed = new Set<Permission>();
-      const denied = new Set<Permission>();
 
       for (const grant of grants) {
         if (
@@ -151,11 +152,18 @@ export class PersistentAuthorizationService {
       }
 
       for (const permission of allowed) effective.add(permission);
-      // Negação individual sempre vence categoria, complemento e concessão individual.
-      for (const permission of denied) {
-        effective.delete(permission);
-        vigenteDenials.add(permission);
-      }
+    }
+
+    // B-LEG-M05-08a (EMENDA 2): born-block ABSOLUTO sobre o efetivo FINAL (papéis + união + grants allow), uma
+    // única aplicação, antes do laço de deny. Papel misto não contorna; o deny individual continua vencendo.
+    const unblocked = new Set<string>(applyPresentationBornBlock([...effective], validRoles));
+    for (const permission of [...effective]) {
+      if (!unblocked.has(permission)) effective.delete(permission);
+    }
+    // Negação individual sempre vence categoria, complemento e concessão individual.
+    for (const permission of denied) {
+      effective.delete(permission);
+      vigenteDenials.add(permission);
     }
 
     return {

@@ -1856,6 +1856,17 @@ base64 nem id de organização.
 
 A chave de tela `screen:finance.fiscalDocuments` identifica `/finance/documentos-fiscais` e depende de `fiscal_documents:read`. Esta fatia provisiona a chave e suas concessões, sem publicar rota fiscal. A fatia 07a deverá vincular, ao montar as rotas, `GET /api/v1/fiscal/documents`, `GET /api/v1/fiscal/documents/:id/print` e `GET /api/v1/fiscal/documents/report` à chave de tela. A organização será resolvida pelo ator autenticado.
 
+### 4.0 Veículos a apresentar — portões das rotas (B-LEG-M05-08a)
+
+Os portões abaixo substituem `impound:read` e o par `impound:transition` + `release:process` nas rotas de apresentação. As chaves nascem bloqueadas para `super_admin`, `platform_admin` e `tenant_admin` (403, ver `RBAC_MATRIX.md`). A rota `POST /api/v1/users/:userId/permission-grants` permanece intocada: um grant `allow` dessas chaves para quem tem papel bloqueado é gravado e fica inerte no resolvedor.
+
+| Método | Caminho | Permissões | Observação |
+|---|---|---|---|
+| GET | `/api/v1/impound-presentations` | `presentation:read` | Lista paginada (formato inalterado). |
+| POST | `/api/v1/impound-processes/:processId/presentations` | `impound:transition` + `release:process` + `presentation:read` | Cria a obrigação a partir da liberação para reparo; o terceiro portão preserva exatamente quem cria hoje. |
+| POST | `/api/v1/impound-processes/:processId/presentations/:presentationId/complete` | `presentation:manage` | Baixa como apresentado; não reabre custódia nem cria diária. |
+| POST | `/api/v1/impound-processes/:processId/presentations/:presentationId/void` | `presentation:void` | Anulação lógica com motivo. |
+
 ### 4.1 Relatórios — base comum (B-LEG-M13-01)
 
 Rotas tenant-scoped; a organização e o usuário vêm somente do ator autenticado.
