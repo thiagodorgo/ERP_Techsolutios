@@ -1541,7 +1541,7 @@ async function createDefaultSettlementAccountReader(): Promise<AccountReader> {
       async findAccount(tenantId, accountId) {
         const account = await repository.findById(tenantId, accountId);
         if (!account) return undefined;
-        return { id: account.id, currency: account.currency, isActive: account.isActive, openingBalance: account.openingBalance };
+        return { id: account.id, name: account.name, currency: account.currency, isActive: account.isActive, openingBalance: account.openingBalance };
       },
     };
   }

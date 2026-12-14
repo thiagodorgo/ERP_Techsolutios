@@ -60,6 +60,7 @@ import {
   type FinancialEntryAggregateReader,
   type FinancialEntryReplayReader,
   type FinancialEntryRepository,
+  type FinancialStatementReader,
 } from "./financial-entry.repository.js";
 import { isSameActorSameAction, type ReplayAttempt, type ReplayStored } from "./financial-entry-replay.js";
 import { toFinancialEntryDto } from "./financial-entry.dto.js";
@@ -72,6 +73,8 @@ import type {
   FinancialEntryAggregate,
   FinancialEntryAggregateGroup,
   FinancialEntryReplayDetails,
+  FinancialStatementInput,
+  FinancialStatementResult,
   ListFinancialEntryInput,
   ListFinancialEntryResult,
   ReconciliationPolicy,
@@ -96,6 +99,8 @@ import {
   parsePaymentMethod,
   parseReconciledFlag,
   parseRequiredUuid,
+  parseStatementLimit,
+  parseStatementOrdering,
   readOptionalBoolean,
   resolveCurrency,
   roundMoney,
@@ -169,6 +174,8 @@ export type FinancialEntryServiceExtras = {
   readonly replayReader?: FinancialEntryReplayReader;
   /** B-LEG-M12-08H — portal da lista fechada do histórico. Default: as fábricas de memória/Prisma injetam. */
   readonly financialCategoryResolver?: FinancialEntryClassificationResolver;
+  /** B-LEG-M04-04 F1 — fonte do extrato com saldo corrente. Default: o próprio repositório, quando ele o implementa. */
+  readonly statementReader?: FinancialStatementReader;
 };
 
 function titleHasPendingChequeError(cheques: readonly { readonly id: string; readonly amount: number }[]): FinancialEntryError {
@@ -829,6 +836,61 @@ export class FinancialEntryService {
     };
   }
 
+  // B-LEG-M04-04 F1 (A2) — extrato com saldo corrente por linha + totais do recorte. NÃO usa
+  // `resolveActiveAccount` de propósito: conta INATIVA continua legível aqui (E-atividade — é o extrato,
+  // não uma mutação). Conta inexistente/cross-tenant → 404 account_not_found. O saldo de abertura vira
+  // centavos com a MESMA máquina de `balance()` (roundMoney ANTES de ×100); `closing` é derivado da ÚLTIMA
+  // linha EXIBIDA (asc ou desc) e cai no saldo de fronteira quando a página vem vazia (E-3). `accountBalance`
+  // é o saldo COMPLETO da conta (campo separado, E-4).
+  async statement(actor: FinancialEntryActorContext, financialAccountId: string, query: RawRecord): Promise<FinancialStatementResult> {
+    const account = await this.accountReader.findAccount(actor.tenantId, parseRequiredUuid(financialAccountId, "financialAccountId"));
+    if (!account) {
+      throw accountNotFoundError();
+    }
+
+    const input: FinancialStatementInput = {
+      tenantId: actor.tenantId,
+      accountId: account.id,
+      // Datas CIVIS do negócio (YYYY-MM-DD), inclusivas; inválida → 400 invalid_from/invalid_to (mesmo
+      // parser ESTRITO do agregado — não o leniente do filtro de listagem).
+      from: parseAggregateDate(query.from, "from"),
+      to: parseAggregateDate(query.to, "to"),
+      direction: parseFilterToken(query.direction),
+      reconciled: parseOptionalFilterBoolean(query.reconciled),
+      divergenceType: parseFilterToken(query.divergence_type ?? query.divergenceType),
+      paymentMethod: parseFilterToken(query.payment_method ?? query.paymentMethod),
+      category: parseFilterToken(query.category),
+      limit: parseStatementLimit(query.limit),
+      offset: parseOffset(query.offset),
+      ordering: parseStatementOrdering(query.ordering),
+    };
+
+    const reader = this.extras.statementReader ?? (this.repository as unknown as FinancialStatementReader);
+    const openingBalanceCents = Math.round(roundMoney(account.openingBalance) * 100);
+    const page = await reader.listStatement(input, openingBalanceCents);
+
+    const closingBalanceCents =
+      page.items.length > 0 ? page.items[page.items.length - 1]!.saldoCorrenteCents : page.boundaryBalanceCents;
+
+    return {
+      account: {
+        id: account.id,
+        name: account.name,
+        currency: account.currency,
+        isActive: account.isActive,
+        openingBalance: account.openingBalance,
+      },
+      openingBalanceCents,
+      items: page.items,
+      totals: page.totals,
+      closingBalanceCents,
+      accountBalanceCents: page.accountBalanceCents,
+      limit: input.limit,
+      offset: input.offset,
+      total: page.total,
+    };
+  }
+
   // Conta OBRIGATÓRIA e ATIVA (P-Ω4-ACCOUNT-ACTIVE): inexistente → 400 invalid_account_reference;
   // existente mas inativa → 422 account_inactive. Retorna a conta (moeda usada na resolução da moeda).
   private async resolveActiveAccount(tenantId: string, accountId: string): Promise<FinancialAccountRef> {
@@ -1091,7 +1153,7 @@ const memoryAccountReader: AccountReader = {
   async findAccount(tenantId, accountId): Promise<FinancialAccountRef | undefined> {
     const account = await getMemoryFinancialAccountRepositoryForTests().findById(tenantId, accountId);
     if (!account) return undefined;
-    return { id: account.id, currency: account.currency, isActive: account.isActive, openingBalance: account.openingBalance };
+    return { id: account.id, name: account.name, currency: account.currency, isActive: account.isActive, openingBalance: account.openingBalance };
   },
 };
 
@@ -1109,6 +1171,7 @@ export function createMemoryFinancialEntryService(): FinancialEntryService {
       aggregateReader: memoryEntryRepository,
       replayReader: memoryEntryRepository,
       financialCategoryResolver: memoryClassificationResolver,
+      statementReader: memoryEntryRepository,
     },
   );
 }
@@ -1131,18 +1194,23 @@ export function resetFinancialEntryRuntimeForTests(): void {
 }
 
 async function createPrismaFinancialEntryService(): Promise<FinancialEntryService> {
-  const [{ createPrismaFinancialEntryRepository, createPrismaAccountReader }, { createPrismaFinancialPeriodCloseRepository }, { createDefaultFinancialTitleService }, { createPrismaFinancialCategoryRepository }] =
-    await Promise.all([
-      import("./financial-entry-prisma.repository.js"),
-      import("../financial-titles/financial-title-prisma.repository.js"),
-      import("../financial-titles/financial-title.service.js"),
-      import("../registry/financial-classifications/financial-classifications-prisma.repository.js"),
-    ]);
-  const [repository, accountReader, periodCloseRepository, categories] = await Promise.all([
+  const [
+  { createPrismaFinancialEntryRepository, createPrismaAccountReader, createPrismaFinancialStatementReader },
+  { createPrismaFinancialPeriodCloseRepository },
+  { createDefaultFinancialTitleService },
+  { createPrismaFinancialCategoryRepository },
+] = await Promise.all([
+  import("./financial-entry-prisma.repository.js"),
+  import("../financial-titles/financial-title-prisma.repository.js"),
+  import("../financial-titles/financial-title.service.js"),
+  import("../registry/financial-classifications/financial-classifications-prisma.repository.js"),
+]);
+  const [repository, accountReader, periodCloseRepository, categories, statementReader] = await Promise.all([
     createPrismaFinancialEntryRepository(),
     createPrismaAccountReader(),
     createPrismaFinancialPeriodCloseRepository(),
     createPrismaFinancialCategoryRepository(),
+    createPrismaFinancialStatementReader(),
   ]);
   const financialCategoryResolver: FinancialEntryClassificationResolver = {
     financialCategory: (tenantId, financialCategoryId) => categories.findVisibleById(tenantId, financialCategoryId),
@@ -1152,5 +1220,6 @@ async function createPrismaFinancialEntryService(): Promise<FinancialEntryServic
     aggregateReader: repository,
     replayReader: repository,
     financialCategoryResolver,
+    statementReader,
   });
 }

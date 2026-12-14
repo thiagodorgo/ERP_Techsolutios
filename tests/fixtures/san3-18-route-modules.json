@@ -92,6 +92,7 @@
  "GET /api/v1/financial-accounts": "{finance}",
  "GET /api/v1/financial-accounts/:financialAccountId": "{finance}",
  "GET /api/v1/financial-accounts/:financialAccountId/balance": "{finance}",
+ "GET /api/v1/financial-accounts/:financialAccountId/statement": "{finance}",
  "GET /api/v1/financial-categories": "{finance}",
  "GET /api/v1/financial-categories/:financialCategoryId": "{finance}",
  "GET /api/v1/financial-categories/origin-usage": "{finance}",

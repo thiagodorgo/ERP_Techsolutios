@@ -198,6 +198,9 @@
   "GET /api/v1/financial-accounts/:financialAccountId/balance": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/financial-accounts/:financialAccountId/statement": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/financial-categories": {
     "classe": "NAO-ALCANCADA"
   },
