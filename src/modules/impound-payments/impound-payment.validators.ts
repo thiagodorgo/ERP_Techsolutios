@@ -9,7 +9,7 @@ import {
   type IntentStatus,
   type PaymentMethod,
 } from "./impound-payment.types.js";
-import { detectM03PaymentBoundaryViolation } from "../charging/m03-payment-boundaries.js";
+import { detectM03PaymentBoundaryViolation, maskRawPanInFreeText } from "../charging/m03-payment-boundaries.js";
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -68,7 +68,9 @@ export function parseCreateIntentBody(body: unknown): CreateIntentBody {
 }
 
 export function parsePayerName(value: unknown): string {
-  const normalized = typeof value === "string" ? value.trim().replace(/\s+/g, " ") : "";
+  // EM-R3 Camada B — PAN escrito como nome do pagador é MASCARADO (nunca recusado): só os 4 últimos ficam.
+  const masked = typeof value === "string" ? maskRawPanInFreeText(value) : value; // M03-09 mask payerName
+  const normalized = typeof masked === "string" ? masked.trim().replace(/\s+/g, " ") : "";
   if (normalized.length < 3 || normalized.length > 120) {
     throw new ImpoundPaymentError(422, "ONLINE_PAYMENT_INVALID", "payer_name_invalid", "payerName must have between 3 and 120 characters.");
   }

@@ -1822,6 +1822,22 @@ contratado, a permissão do ato e a permissão `screen:*`; ausência de qualquer
     snake/camel, ou o contêiner `card`, qualquer que seja o valor → 422 `hosted_checkout_required` (precede o agrupado).
   A recusa é por **presença** da propriedade (mesmo com valor vazio/`null`/`false`/`0`), e a resposta e a auditoria
   **nunca ecoam** o nome nem o valor do campo — só `code`, `reason` e mensagem neutra.
+  - **Recusa por nome/estrutura em qualquer profundidade (EM-PR893-J893CX01-R3).** A varredura de cartão e de baixa
+    agrupada é **recursiva** (objetos e arrays, teto de profundidade 6, sem ciclo) e **caixa-insensível**: nome de
+    cartão aninhado (`creditCard:{number,cvv}`, `metadata:{cardNumber}`, `cards:[{pan}]`), em caixa/idioma diferente
+    (`CVV`, `CardNumber`, `cartao`) ou por segmento também recusa com 422 `hosted_checkout_required`. O agrupado casa
+    por **nome inteiro** normalizado, e por isso `methods` **não** é agrupado, mas `paymentMethods` é.
+  - **Allowlist da quitação manual (EM-R3).** Depois da fronteira, chave de **topo** fora de
+    `{client_action_id, amount, account_id, payment_method, occurred_at, note, settlement_note, charge_ids}` (snake e
+    camel) → 400 `unknown_field`, sem escrita; a reconciliação `amount:"0.00"` (sem conta/meio) segue aceita.
+  - **PAN em texto livre é MASCARADO, não recusado (EM-R3; Q-893-PAN-TEXTO).** Número de cartão (13–19 dígitos
+    Luhn-válidos, com separadores comuns — espaço, ponto, hífen, barra, dois-pontos, quebra de linha — e com texto ao
+    redor, inclusive PAN seguido de validade) escrito em campo de observação livre (`note`/`settlement_note`/
+    `settlementNote` no manual; `payerName` no on-line) tem seus dígitos trocados por `*`, **exceto os 4 últimos**, e o
+    **pagamento é ACEITO**. O PAN completo nunca é persistido (nem no fingerprint, que usa o texto já mascarado) nem
+    ecoado em resposta/log/auditoria. Um falso positivo (CNPJ/telefone Luhn-válido citado na observação) só mascara
+    parte do texto — **nunca recusa**. Residual e a decisão pendente entre *mascarar e aceitar* (recomendação) ou
+    *recusar o pagamento* estão registrados em `Q-893-PAN-TEXTO`.
   - `methods` na cobrança on-line **é a lista de meios que o checkout hospedado pode oferecer** (Pix, crédito, débito),
     nunca parcelas nem alocações de uma baixa agrupada; segue válido e cria **uma única intenção bruta**.
   - `cadastros-1-005` não vira tela nova: taxa e prazo de pagamento pertencem ao M04. O vínculo fiscal pertence ao M07.

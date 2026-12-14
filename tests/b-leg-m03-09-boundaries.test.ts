@@ -47,7 +47,8 @@ import {
   ORGANIZATION_SCOPE_READER,
   type ImpoundProcessScopePort,
 } from "../src/modules/impound-payments/impound-payment.service.js";
-import { parseCreateIntentBody } from "../src/modules/impound-payments/impound-payment.validators.js";
+import { parseCreateIntentBody, parsePayerName } from "../src/modules/impound-payments/impound-payment.validators.js";
+import { parseSettlementBody } from "../src/modules/charging/charge.validators.js";
 import { PAYMENT_METHODS, type ImpoundPaymentActorContext, type PaymentConnectionPort } from "../src/modules/impound-payments/impound-payment.types.js";
 
 // ── listas-espelho só para iterar nos testes (o src é a autoridade) ──────────────────────────────────────────
@@ -382,4 +383,186 @@ test("T-F1-03/HTTP · a porta de quitação responde 422 hosted e não ecoa o ca
   } finally {
     await closeServer(server);
   }
+});
+
+// ══ EMENDA EM-PR893-J893CX01-R3 — T-F1-30..39 ═══════════════════════════════════════════════════════════════
+// Camada A: RECUSA por NOME/ESTRUTURA (recursiva, caixa-insensível, array, idioma) + allowlist manual.
+// Camada B: MÁSCARA de PAN por FORMA em texto livre (note/payerName) — NÃO recusa; só os 4 últimos ficam.
+const PAN16 = "4111111111111111"; // Luhn-válido (Visa de teste)
+const PAN16_B = "4539578763621486"; // Luhn-válido
+const CNPJ_LUHN = "10000000002350"; // 14 díg., Luhn-válido e CNPJ legítimo citável no note
+const PHONE_LUHN = "+55 11 99876-5003"; // 13 díg. após separadores, Luhn-válido
+const PROCESSO_CNJ = "0001234-55.2020.8.26.0100"; // número CNJ (20 díg.)
+function digitsOf(value: string): string {
+  return value.replace(/\D/g, "");
+}
+function reconBody(note: string): Record<string, unknown> {
+  return { amount: "0.00", note, client_action_id: randomUUID() };
+}
+
+// ── T-F1-30 — detector recusa cartão por nome em qualquer profundidade, caixa, idioma e array ────────────────
+test("T-F1-30 · detector recusa cartao por nome em qualquer profundidade caixa idioma e array", () => {
+  const cases: Record<string, unknown>[] = [
+    { creditCard: { number: CARD_SENTINEL, cvv: CVV_SENTINEL } },
+    { CVV: CVV_SENTINEL },
+    { CardNumber: CARD_SENTINEL },
+    { cartao: { numero: CARD_SENTINEL } },
+    { cards: [{ number: CARD_SENTINEL, cvv: CVV_SENTINEL }] },
+    { tokens: [{ pan: CARD_SENTINEL }] },
+    { metadata: { cardNumber: CARD_SENTINEL } },
+    { note: { pan: CARD_SENTINEL } },
+    { securityCode: CVV_SENTINEL },
+  ];
+  for (const body of cases) {
+    assert.equal(detectM03PaymentBoundaryViolation(body), "hosted_checkout_required", JSON.stringify(Object.keys(body)));
+  }
+});
+
+// ── T-F1-31 — detector recusa agrupado por nome inteiro e mantém methods fora ─────────────────────────────────
+test("T-F1-31 · detector recusa agrupado por nome inteiro e mantem methods fora", () => {
+  for (const field of GROUPED_FIELDS) {
+    assert.equal(detectM03PaymentBoundaryViolation({ [field]: [{ m: "x" }] }), "grouped_multimeans_historical_only", `topo ${field}`);
+  }
+  // agrupado aninhado (head só enxerga o topo → vermelho de produto)
+  assert.equal(detectM03PaymentBoundaryViolation({ outer: { split: [] } }), "grouped_multimeans_historical_only", "split aninhado");
+  assert.equal(detectM03PaymentBoundaryViolation({ wrap: [{ installments: 3 }] }), "grouped_multimeans_historical_only", "installments em array");
+  // methods e payment_method NÃO são agrupado
+  assert.equal(detectM03PaymentBoundaryViolation({ methods: ["pix", "credit_card"] }), undefined, "methods fora");
+  assert.equal(detectM03PaymentBoundaryViolation({ payment_method: "cash" }), undefined, "payment_method singular");
+});
+
+// ── T-F1-32 — máscara aplica a PAN em texto livre com separadores comuns e PAN + validade ─────────────────────
+test("T-F1-32 · mascara aplica a PAN em texto livre com separadores comuns e PAN mais validade", async () => {
+  const variantes = [
+    "4111 1111 1111 1111",
+    "4111.1111.1111.1111",
+    "4111-1111-1111-1111",
+    "4111/1111/1111/1111",
+    "4111:1111:1111:1111",
+    "Cartao 4111 1111 1111 1111 do cliente",
+    "4111 1111 1111 1111 12/29",
+    "pague no\n4111111111111111\nobrigado",
+  ];
+  for (const note of variantes) {
+    const r = await caught(async () => parseSettlementBody(reconBody(note)));
+    assert.equal(r.serialized, "<resolved>", `não recusa: ${note}`);
+    const parsed = parseSettlementBody(reconBody(note));
+    assert.equal(parsed.kind, "reconciliation", note);
+    const stored = parsed.note ?? "";
+    assert.ok(stored.includes("*"), `tem máscara: ${note} -> ${stored}`);
+    assert.equal(digitsOf(stored).includes("411111111111"), false, `sem o prefixo do PAN: ${note} -> ${stored}`);
+    assert.ok(stored.includes("1111"), `mantém os 4 últimos: ${note} -> ${stored}`);
+    assert.equal(stored.includes(PAN16), false, `sem o PAN contíguo: ${note} -> ${stored}`);
+  }
+});
+
+// ── T-F1-33 — máscara não recusa CNPJ nem telefone e preserva legítimos curtos ────────────────────────────────
+test("T-F1-33 · mascara nao recusa CNPJ nem telefone e preserva legitimos curtos", () => {
+  for (const note of [CNPJ_LUHN, PHONE_LUHN]) {
+    const parsed = parseSettlementBody(reconBody(note));
+    assert.equal(parsed.kind, "reconciliation", `aceita ${note}`);
+    assert.ok((parsed.note ?? "").includes("*"), `mascara o trecho ${note} -> ${parsed.note}`);
+  }
+  for (const note of ["150.00", "2026-12-14", "R$ 1.234.567,89", "14/12/2026 23:59:59", "550e8400-e29b-41d4-a716-446655440000"]) {
+    const parsed = parseSettlementBody(reconBody(note));
+    assert.equal(parsed.note, note, `inalterado: ${note} -> ${parsed.note}`);
+  }
+});
+
+// ── T-F1-34 — quitação manual com cartão aninhado recusa 422 antes de qualquer escrita ────────────────────────
+test("T-F1-34 · quitacao manual com cartao aninhado recusa 422 antes de qualquer escrita", async () => {
+  resetAll();
+  const tenantId = randomUUID();
+  const processId = await openProcess(tenantId);
+  const who = chargeActor(tenantId);
+  await seedRemoval(who, processId, "150.00");
+  const accountId = await seedAccount(tenantId);
+  const service = createMemoryChargeService();
+  const r = await caught(() => service.settle(who, processId, settleBody(accountId, "150.00", { creditCard: { number: CARD_SENTINEL, cvv: CVV_SENTINEL } })));
+  assert.equal(r.statusCode, 422);
+  assert.equal(r.reason, "hosted_checkout_required");
+  assert.equal(await entriesCount(tenantId), 0, "sem recebimento");
+  assert.equal(await titlesCount(tenantId), 0, "sem título");
+  assert.equal(r.serialized.includes(CARD_SENTINEL), false, "não ecoa o PAN");
+  assert.equal(r.serialized.includes(CVV_SENTINEL), false, "não ecoa o CVV");
+});
+
+// ── T-F1-35 — quitação manual recusa chave de topo desconhecida e aceita as 7 legítimas ───────────────────────
+test("T-F1-35 · quitacao manual recusa chave de topo desconhecida e aceita as 7 legitimas", async () => {
+  // chave estranha → 400 unknown_field, zero escrita
+  resetAll();
+  const tenantId = randomUUID();
+  const processId = await openProcess(tenantId);
+  const who = chargeActor(tenantId);
+  await seedRemoval(who, processId, "150.00");
+  const accountId = await seedAccount(tenantId);
+  const service = createMemoryChargeService();
+  const r = await caught(() => service.settle(who, processId, settleBody(accountId, "150.00", { foo: 1 })));
+  assert.equal(r.statusCode, 400);
+  assert.equal(r.reason, "unknown_field");
+  assert.equal(await entriesCount(tenantId), 0, "chave estranha não grava recebimento");
+  assert.equal(await titlesCount(tenantId), 0, "chave estranha não grava título");
+  // 7 chaves legítimas em snake e em camel → parse sem unknown_field
+  const snake = parseSettlementBody({
+    client_action_id: randomUUID(), amount: "150.00", account_id: randomUUID(),
+    payment_method: "cash", occurred_at: "2026-12-14", note: "balcão", charge_ids: [randomUUID()],
+  });
+  assert.equal(snake.kind, "settlement");
+  const camel = parseSettlementBody({
+    clientActionId: randomUUID(), amount: "150.00", accountId: randomUUID(),
+    paymentMethod: "cash", occurredAt: "2026-12-14", settlementNote: "balcão", chargeIds: [randomUUID()],
+  });
+  assert.equal(camel.kind, "settlement");
+  // reconciliação 0,00 segue aceita
+  assert.equal(parseSettlementBody({ amount: "0.00", client_action_id: randomUUID() }).kind, "reconciliation");
+});
+
+// ── T-F1-36 — quitação manual com PAN em note aceita e grava mascarado ────────────────────────────────────────
+test("T-F1-36 · quitacao manual com PAN em note aceita e grava mascarado", () => {
+  for (const note of [PAN16, "4111 1111 1111 1111", "4111.1111.1111.1111", "4111 1111 1111 1111 12/29"]) {
+    const parsed = parseSettlementBody(reconBody(note));
+    assert.equal(parsed.kind, "reconciliation", `aceita: ${note}`);
+    assert.ok((parsed.note ?? "").includes("*"), `mascarado: ${note} -> ${parsed.note}`);
+    assert.equal((parsed.note ?? "").includes(PAN16), false, `sem PAN contíguo: ${note} -> ${parsed.note}`);
+    assert.equal(digitsOf(parsed.note ?? "").includes("411111111111"), false, `sem prefixo: ${note}`);
+  }
+});
+
+// ── T-F1-37 — quitação manual aceita CNPJ e telefone legítimos em note sem recusar ────────────────────────────
+test("T-F1-37 · quitacao manual aceita CNPJ e telefone legitimos em note sem recusar", async () => {
+  for (const note of [CNPJ_LUHN, PHONE_LUHN, PROCESSO_CNJ]) {
+    const r = await caught(async () => parseSettlementBody(reconBody(note)));
+    assert.equal(r.serialized, "<resolved>", `nunca 422: ${note}`);
+    const parsed = parseSettlementBody(reconBody(note));
+    assert.equal(parsed.kind, "reconciliation", note);
+    assert.equal((parsed.note ?? "").includes(PAN16), false, `PAN ausente: ${note}`);
+  }
+});
+
+// ── T-F1-38 — cobrança on-line mascara PAN em payerName sem recusar e aceita documento ────────────────────────
+test("T-F1-38 · cobranca on-line mascara PAN em payerName sem recusar e aceita documento", () => {
+  for (const name of [PAN16, PAN16_B, "4111 1111 1111 1111"]) {
+    const masked = parsePayerName(name);
+    assert.ok(masked.includes("*"), `payerName mascarado: ${name} -> ${masked}`);
+    assert.equal(masked.includes(PAN16), false, `sem PAN contíguo: ${name} -> ${masked}`);
+    assert.equal(digitsOf(masked).includes("411111111111"), false, `sem prefixo: ${name}`);
+  }
+  // nome legítimo intacto; documento CPF/CNPJ legítimo passa
+  assert.equal(parsePayerName("Maria da Silva"), "Maria da Silva");
+  const intent = parseCreateIntentBody({ payerName: PAN16, payerDocument: CPF, methods: ["pix"] });
+  assert.ok(intent.payerName.includes("*"), "intenção criada com payerName mascarado");
+  assert.equal(intent.payerDocument, digitsOf(CPF));
+});
+
+// ── T-F1-39 — cobrança on-line recusa cartão por nome e split como agrupado ───────────────────────────────────
+test("T-F1-39 · cobranca on-line recusa cartao por nome e split como agrupado", async () => {
+  const hosted = await caught(async () => parseCreateIntentBody({ payerName: "Maria", payerDocument: CPF, metadata: { cvv: CVV_SENTINEL } }));
+  assert.equal(hosted.statusCode, 422);
+  assert.equal(hosted.reason, "hosted_checkout_required");
+  const grouped = await caught(async () => parseCreateIntentBody({ payerName: "Maria", payerDocument: CPF, split: [] }));
+  assert.equal(grouped.statusCode, 422);
+  assert.equal(grouped.reason, "grouped_multimeans_historical_only");
+  // legítimo passa
+  const ok = parseCreateIntentBody({ payerName: "Maria da Silva", payerDocument: CPF, methods: ["pix", "credit_card"] });
+  assert.deepEqual([...ok.methods], ["pix", "credit_card"]);
 });
