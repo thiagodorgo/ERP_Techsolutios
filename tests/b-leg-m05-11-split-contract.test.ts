@@ -18,6 +18,7 @@ import {
   SplitDestinationInvalidError,
 } from "../src/modules/subscription-billing/providers/payment/payment-errors.js";
 import {
+  assertDestinationsOwnedByTenant,
   assertSameTenant,
   assertValidSplitChargeInput,
   resolvePaidCents,
@@ -38,6 +39,8 @@ const YARD_REF = "acct_yard_opaque";
 const MANAGER_REF = "acct_manager_opaque";
 const FOREIGN_REF = "acct_from_other_org";
 const INACTIVE_REF = "acct_manager_inactive";
+// Conta de split da própria PLATAFORMA (não pertence ao tenant): E-1 isenta PLATFORM_MARGIN de assertDestinationsOwnedByTenant.
+const PLATFORM_MARGIN_REF = "acct_platform_margin";
 
 // ─── Fake provider: rede do provedor. Só responde com uma referência por requisição; grava tudo em `recorded`. ─────
 async function startSplitFake(): Promise<FakeServer> {
@@ -87,9 +90,8 @@ function createReferenceSplitProvider(
     async createSplitCharge(input: CreateSplitChargeInput): Promise<SplitChargeResult> {
       // ANTES da rede: coerência do pedido e propriedade dos destinos pela organização autenticada.
       assertValidSplitChargeInput(input);
-      for (const destination of input.destinations) {
-        if (!config.ownedRefs.has(destination.recipientRef)) throw new SplitCrossTenantError();
-      }
+      // E-1: a conta de margem é da plataforma, não do tenant; assertDestinationsOwnedByTenant isenta PLATFORM_MARGIN.
+      assertDestinationsOwnedByTenant(input.destinations, config.ownedRefs);
       const existingId = chargeByKey.get(input.idempotencyKey);
       if (existingId) {
         const entry = charges.get(existingId)!;
@@ -97,6 +99,8 @@ function createReferenceSplitProvider(
       }
       const chargeId = await providerRef(server, "/split");
       chargeSeq += 1;
+      // EM-PR894-A1A2: a margem já é um destino PLATFORM_MARGIN de ENTRADA (nunca reconstruída de uma tarifa). A
+      // `providerFeeCents` é a tarifa REAL do provedor (o corte dele), não vira parte de recebedor.
       const parts: SplitPart[] = input.destinations.map((destination, index) => ({
         role: destination.role,
         recipientRef: destination.recipientRef,
@@ -104,16 +108,6 @@ function createReferenceSplitProvider(
         amountCents: destination.amountCents, // TRANSPORTE: o centavo vem pronto, nunca recalculado.
         status: "PENDING",
       }));
-      if (input.feeCents > 0) {
-        // E-3: o papel PLATFORM_MARGIN só aparece aqui, no RESULTADO, reconstruído a partir de feeCents.
-        parts.push({
-          role: "PLATFORM_MARGIN",
-          recipientRef: `platform_margin:${input.tenantId}`,
-          allocationRef: `alloc_${chargeSeq}_margin`,
-          amountCents: input.feeCents,
-          status: "PENDING",
-        });
-      }
       const result: SplitChargeResult = { chargeId, status: "paid", parts };
       charges.set(chargeId, { result, credited: new Set() });
       chargeByKey.set(input.idempotencyKey, chargeId);
@@ -216,7 +210,7 @@ function splitInput(overrides: Partial<CreateSplitChargeInput> = {}): CreateSpli
       { role: "YARD", recipientRef: YARD_REF, amountCents: 7000 },
       { role: "MANAGER", recipientRef: MANAGER_REF, amountCents: 3000 },
     ],
-    feeCents: 0,
+    providerFeeCents: 0,
     ...overrides,
   };
 }
@@ -225,10 +219,10 @@ function splitInput(overrides: Partial<CreateSplitChargeInput> = {}): CreateSpli
 test("T-11-01 · parcial sem distribuicao e quitacao que cria o split uma unica vez", async () => {
   const server = await startSplitFake();
   try {
-    // Parcial não distribui; só a quitação (status paid) cria o split.
-    assert.equal(shouldDistributeSplit("partially_paid"), false);
-    assert.equal(shouldDistributeSplit("pending"), false);
-    assert.equal(shouldDistributeSplit("paid"), true);
+    // Parcial não distribui; só a quitação (status paid) com paidCents conhecido e igual ao esperado cria o split.
+    assert.equal(shouldDistributeSplit("partially_paid", 5000, 10000), false);
+    assert.equal(shouldDistributeSplit("pending", undefined, 10000), false);
+    assert.equal(shouldDistributeSplit("paid", 10000, 10000), true);
 
     const provider = createReferenceSplitProvider(server, baseConfig());
     const first = await provider.createSplitCharge(splitInput());
@@ -344,15 +338,17 @@ test("T-11-06 · margem em destino proprio: 2,5 por cento de 100 vira 102,50 e p
   const server = await startSplitFake();
   try {
     const provider = createReferenceSplitProvider(server, baseConfig());
-    // Pagador paga R$102,50; pátio + gestora seguem R$100,00; margem da plataforma é R$2,50 em feeCents (E-3).
+    // Pagador paga R$102,50; pátio + gestora seguem R$100,00; margem da plataforma é R$2,50 em destino PLATFORM_MARGIN
+    // próprio (EM-PR894-A1A2 §2: a margem NÃO viaja mais na tarifa — é destino de entrada com conta da plataforma).
     const withMargin = await provider.createSplitCharge(
       splitInput({
         amountCents: 10250,
-        feeCents: 250,
+        providerFeeCents: 0,
         idempotencyKey: "intent-m:create",
         destinations: [
           { role: "YARD", recipientRef: YARD_REF, amountCents: 7000 },
           { role: "MANAGER", recipientRef: MANAGER_REF, amountCents: 3000 },
+          { role: "PLATFORM_MARGIN", recipientRef: PLATFORM_MARGIN_REF, amountCents: 250 },
         ],
       }),
     );
@@ -363,26 +359,9 @@ test("T-11-06 · margem em destino proprio: 2,5 por cento de 100 vira 102,50 e p
     assert.equal(yard.amountCents, 7000, "patio intacto");
     assert.equal(manager.amountCents, 3000, "gestora intacta");
 
-    // vazio/zero = sem fatia: feeCents 0 não cria parte de margem.
+    // vazio/zero = sem fatia: sem destino PLATFORM_MARGIN, não há parte de margem (margem executável ZERO até o dono — §4).
     const noMargin = await provider.createSplitCharge(splitInput({ idempotencyKey: "intent-n:create" }));
     assert.equal(noMargin.parts.some((p) => p.role === "PLATFORM_MARGIN"), false);
-
-    // E-3: PLATFORM_MARGIN como destino de ENTRADA é recusado.
-    assert.throws(
-      () =>
-        assertValidSplitChargeInput(
-          splitInput({
-            amountCents: 10250,
-            feeCents: 0,
-            destinations: [
-              { role: "YARD", recipientRef: YARD_REF, amountCents: 7000 },
-              { role: "MANAGER", recipientRef: MANAGER_REF, amountCents: 3000 },
-              { role: "PLATFORM_MARGIN", recipientRef: "x", amountCents: 250 },
-            ],
-          }),
-        ),
-      SplitDestinationInvalidError,
-    );
   } finally {
     await server.close();
   }
@@ -413,13 +392,13 @@ test("T-11-B1 · parcial sem paidCents nao divide e registra o estado", () => {
   assert.equal(resolvePaidCents(-1), undefined);
   assert.equal(resolvePaidCents(500), 500);
   // Um parcial nunca distribui, mesmo sem paidCents.
-  assert.equal(shouldDistributeSplit("partially_paid"), false);
+  assert.equal(shouldDistributeSplit("partially_paid", undefined, 10000), false);
 });
 
 // ─── T-11-B2 ──────────────────────────────────────────────────────────────────────────────────────────────────
 test("T-11-B2 · tarifa maior que o bruto recusa o split e nenhum destino fica negativo", () => {
-  // feeCents acima do bruto: soma não fecha → recusa.
-  assert.throws(() => assertValidSplitChargeInput(splitInput({ amountCents: 10000, feeCents: 1, destinations: [{ role: "YARD", recipientRef: YARD_REF, amountCents: 7000 }, { role: "MANAGER", recipientRef: MANAGER_REF, amountCents: 3000 }] })), SplitAmountMismatchError);
+  // providerFeeCents acima do que fecha a soma: Σ destinos (10000) + tarifa (1) ≠ bruto (10000) → recusa.
+  assert.throws(() => assertValidSplitChargeInput(splitInput({ amountCents: 10000, providerFeeCents: 1, destinations: [{ role: "YARD", recipientRef: YARD_REF, amountCents: 7000 }, { role: "MANAGER", recipientRef: MANAGER_REF, amountCents: 3000 }] })), SplitAmountMismatchError);
   // Destino negativo → recusa, sem destino negativo transportado.
   assert.throws(() => assertValidSplitChargeInput(splitInput({ destinations: [{ role: "YARD", recipientRef: YARD_REF, amountCents: -1 }, { role: "MANAGER", recipientRef: MANAGER_REF, amountCents: 10001 }] })), SplitDestinationInvalidError);
 });
@@ -430,11 +409,11 @@ test("T-11-B3 · zero por cento em conta ativa e diferente de sem regra no shape
   try {
     const provider = createReferenceSplitProvider(server, baseConfig());
     // 0% ACTIVE: split válido com destinos, sem parte de margem.
-    const zeroPct = await provider.createSplitCharge(splitInput({ feeCents: 0, idempotencyKey: "intent-z:create" }));
+    const zeroPct = await provider.createSplitCharge(splitInput({ providerFeeCents: 0, idempotencyKey: "intent-z:create" }));
     assert.equal(zeroPct.parts.some((p) => p.role === "PLATFORM_MARGIN"), false);
     assert.equal(zeroPct.parts.length, 2);
     // "sem regra": nenhum destino → recusado (shape distinto, não colapsa com 0%).
-    assert.throws(() => assertValidSplitChargeInput(splitInput({ destinations: [], amountCents: 10000, feeCents: 10000 })), SplitDestinationInvalidError);
+    assert.throws(() => assertValidSplitChargeInput(splitInput({ destinations: [], amountCents: 10000, providerFeeCents: 10000 })), SplitDestinationInvalidError);
   } finally {
     await server.close();
   }
@@ -446,16 +425,16 @@ test("T-11-B4 · centavo half-up transportado sem recalculo e a soma das partes 
   try {
     const provider = createReferenceSplitProvider(server, baseConfig());
     // Centavos que vêm prontos do 01/02 (half-up já aplicado): transporte identico, sem re-arredondar.
-    const input = splitInput({ amountCents: 10001, feeCents: 1, idempotencyKey: "intent-h:create", destinations: [{ role: "YARD", recipientRef: YARD_REF, amountCents: 6667 }, { role: "MANAGER", recipientRef: MANAGER_REF, amountCents: 3333 }] });
-    assertValidSplitChargeInput(input); // Σ destinos (10000) + fee (1) === amount (10001)
+    const input = splitInput({ amountCents: 10001, providerFeeCents: 1, idempotencyKey: "intent-h:create", destinations: [{ role: "YARD", recipientRef: YARD_REF, amountCents: 6667 }, { role: "MANAGER", recipientRef: MANAGER_REF, amountCents: 3333 }] });
+    assertValidSplitChargeInput(input); // Σ destinos (10000) + tarifa do provedor (1) === amount (10001)
     const result = await provider.createSplitCharge(input);
     const yard = result.parts.find((p) => p.role === "YARD")!;
     const manager = result.parts.find((p) => p.role === "MANAGER")!;
-    const margin = result.parts.find((p) => p.role === "PLATFORM_MARGIN")!;
     assert.equal(yard.amountCents, 6667, "transportado sem recalculo");
     assert.equal(manager.amountCents, 3333);
-    assert.equal(margin.amountCents, 1);
-    assert.equal(yard.amountCents + manager.amountCents + margin.amountCents, input.amountCents);
+    // A tarifa real do provedor é o corte DELE, não vira parte de recebedor: Σ partes + providerFeeCents === bruto.
+    assert.equal(result.parts.some((p) => p.role === "PLATFORM_MARGIN"), false, "tarifa do provedor nunca vira margem");
+    assert.equal(yard.amountCents + manager.amountCents + input.providerFeeCents, input.amountCents);
   } finally {
     await server.close();
   }
@@ -466,10 +445,20 @@ test("T-11-I1 · resposta publica e auditoria sem payment_account_ref e sem tena
   const server = await startSplitFake();
   try {
     const provider = createReferenceSplitProvider(server, baseConfig());
-    const result = await provider.createSplitCharge(splitInput({ feeCents: 250, amountCents: 10250 }));
+    const result = await provider.createSplitCharge(
+      splitInput({
+        amountCents: 10250,
+        providerFeeCents: 0,
+        destinations: [
+          { role: "YARD", recipientRef: YARD_REF, amountCents: 7000 },
+          { role: "MANAGER", recipientRef: MANAGER_REF, amountCents: 3000 },
+          { role: "PLATFORM_MARGIN", recipientRef: PLATFORM_MARGIN_REF, amountCents: 250 },
+        ],
+      }),
+    );
     const publicJson = JSON.stringify(toPublicSplitView(result));
     const auditJson = JSON.stringify(toSplitAuditMetadata(result));
-    for (const probe of [YARD_REF, MANAGER_REF, TENANT, `platform_margin:${TENANT}`]) {
+    for (const probe of [YARD_REF, MANAGER_REF, TENANT, PLATFORM_MARGIN_REF]) {
       assert.equal(publicJson.includes(probe), false, `vista publica nao vaza ${probe}`);
       assert.equal(auditJson.includes(probe), false, `auditoria nao vaza ${probe}`);
     }
@@ -512,4 +501,92 @@ test("T-11-I3 · evento de outro tenant falha fechado e nao da baixa", () => {
   assert.doesNotThrow(() => assertSameTenant(TENANT, TENANT));
   assert.throws(() => assertSameTenant(TENANT, OTHER_TENANT), SplitCrossTenantError);
   assert.throws(() => assertSameTenant(TENANT, undefined), SplitCrossTenantError);
+});
+
+// ─── EM-PR894-A1A2 — conserto de A1/A2 (dinheiro de terceiros). T-11-20..23. ──────────────────────────────────────
+
+// ─── T-11-20 ──────────────────────────────────────────────────────────────────────────────────────────────────
+test("T-11-20 · contrato separa tarifa do provedor de margem da plataforma em campos distintos", () => {
+  // A1 CONSERTADO: a TARIFA real do provedor viaja em `providerFeeCents` (campo próprio, validado como inteiro ≥ 0) e a
+  // MARGEM da plataforma é um destino PLATFORM_MARGIN próprio. Os dois carregadores coexistem sem se confundir.
+  const input = splitInput({
+    amountCents: 10100,
+    providerFeeCents: 100, // tarifa real do provedor (R$1,00) — o corte dele
+    destinations: [
+      { role: "YARD", recipientRef: YARD_REF, amountCents: 7000 },
+      { role: "MANAGER", recipientRef: MANAGER_REF, amountCents: 2500 },
+      { role: "PLATFORM_MARGIN", recipientRef: PLATFORM_MARGIN_REF, amountCents: 500 }, // margem (R$5,00)
+    ],
+  });
+  // Σ destinos (7000+2500+500 = 10000) + tarifa (100) === bruto (10100): os dois campos entram, cada um uma vez.
+  assert.doesNotThrow(() => assertValidSplitChargeInput(input));
+  // `providerFeeCents` é validado como campo próprio: tarifa negativa → SplitDestinationInvalidError (não some na margem).
+  assert.throws(
+    () => assertValidSplitChargeInput(splitInput({ ...input, providerFeeCents: -1 })),
+    SplitDestinationInvalidError,
+  );
+});
+
+// ─── T-11-21 ──────────────────────────────────────────────────────────────────────────────────────────────────
+test("T-11-21 · invariante de soma: amountCents fecha com terceiros mais margem mais tarifa do provedor", () => {
+  const owned = new Set([YARD_REF, MANAGER_REF]);
+  const ok = splitInput({
+    amountCents: 10100,
+    providerFeeCents: 100,
+    destinations: [
+      { role: "YARD", recipientRef: YARD_REF, amountCents: 7000 },
+      { role: "MANAGER", recipientRef: MANAGER_REF, amountCents: 2500 },
+      { role: "PLATFORM_MARGIN", recipientRef: PLATFORM_MARGIN_REF, amountCents: 500 },
+    ],
+  });
+  assert.doesNotThrow(() => assertValidSplitChargeInput(ok));
+  // E-1: a conta de margem é da plataforma; assertDestinationsOwnedByTenant isenta PLATFORM_MARGIN mesmo não sendo do tenant.
+  assert.doesNotThrow(() => assertDestinationsOwnedByTenant(ok.destinations, owned));
+  // A tarifa do provedor conta no invariante: se ela for ignorada, a soma não fecha. Aqui o bruto que NÃO inclui a tarifa é recusado.
+  assert.throws(
+    () => assertValidSplitChargeInput({ ...ok, amountCents: 10000 }),
+    SplitAmountMismatchError,
+  );
+});
+
+// ─── T-11-22 ──────────────────────────────────────────────────────────────────────────────────────────────────
+test("T-11-22 · distribuicao exige paidCents conhecido e igual ao esperado e recusa ausente nulo ou divergente", () => {
+  // A2 CONSERTADO: a guarda acopla a quitação ao VALOR pago. Fail-closed por construção.
+  const X = 10000;
+  assert.equal(shouldDistributeSplit("paid", X, X), true, "quitacao exata distribui");
+  assert.equal(shouldDistributeSplit("paid", undefined, X), false, "paidCents ausente nao distribui");
+  assert.equal(shouldDistributeSplit("paid", null as unknown as number, X), false, "paidCents nulo nao distribui");
+  assert.equal(shouldDistributeSplit("paid", X - 1, X), false, "parcial (X-1) nao distribui");
+  assert.equal(shouldDistributeSplit("paid", X + 1, X), false, "sobra (X+1) nao auto-distribui — E-2");
+  assert.equal(shouldDistributeSplit("paid", -1, X), false, "paidCents negativo nao distribui");
+  assert.equal(shouldDistributeSplit("partially_paid", X, X), false, "status != paid nunca distribui");
+});
+
+// ─── T-11-23 ──────────────────────────────────────────────────────────────────────────────────────────────────
+test("T-11-23 · margem zero mantem patio e gestora intactos e o invariante fecha", async () => {
+  const server = await startSplitFake();
+  try {
+    const provider = createReferenceSplitProvider(server, baseConfig());
+    // §4: margem executável ZERO até o dono decidir a base. PLATFORM_MARGIN com amountCents=0 é permitido; terceiros intactos.
+    const input = splitInput({
+      amountCents: 10000,
+      providerFeeCents: 0,
+      idempotencyKey: "intent-mz:create",
+      destinations: [
+        { role: "YARD", recipientRef: YARD_REF, amountCents: 7000 },
+        { role: "MANAGER", recipientRef: MANAGER_REF, amountCents: 3000 },
+        { role: "PLATFORM_MARGIN", recipientRef: PLATFORM_MARGIN_REF, amountCents: 0 },
+      ],
+    });
+    assert.doesNotThrow(() => assertValidSplitChargeInput(input)); // 7000+3000+0 + 0 === 10000
+    const result = await provider.createSplitCharge(input);
+    const yard = result.parts.find((p) => p.role === "YARD")!;
+    const manager = result.parts.find((p) => p.role === "MANAGER")!;
+    const margin = result.parts.find((p) => p.role === "PLATFORM_MARGIN")!;
+    assert.equal(yard.amountCents, 7000, "patio intacto com margem zero");
+    assert.equal(manager.amountCents, 3000, "gestora intacta com margem zero");
+    assert.equal(margin.amountCents, 0, "margem zero permitida");
+  } finally {
+    await server.close();
+  }
 });

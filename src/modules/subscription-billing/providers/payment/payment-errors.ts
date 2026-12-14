@@ -61,8 +61,9 @@ export class RecoveryIncompleteError extends Error {
 }
 
 /**
- * A soma das partes + a tarifa/margem (`feeCents`) não fecha o valor cobrado, ou há inteiro inseguro. Validação ANTES
- * da rede: o transporte nunca recalcula nem arredonda (o centavo half-up vem pronto do 01/02).
+ * A soma de TODOS os destinos (margem inclusa) + a tarifa real do provedor (`providerFeeCents`) não fecha o valor
+ * cobrado, ou há inteiro inseguro. Validação ANTES da rede: o transporte nunca recalcula nem arredonda (o centavo
+ * half-up vem pronto do 01/02).
  */
 export class SplitAmountMismatchError extends Error {
   readonly code = "split_amount_mismatch" as const;
@@ -74,8 +75,9 @@ export class SplitAmountMismatchError extends Error {
 }
 
 /**
- * Destino de split inválido: valor negativo, inteiro inseguro, `recipientRef` vazia, ou papel `PLATFORM_MARGIN` numa
- * entrada de `destinations` (leitura única E-3: a margem viaja em `feeCents`, nunca como destino de entrada).
+ * Destino de split inválido: valor negativo, inteiro inseguro, `recipientRef` vazia, papel fora de
+ * YARD/MANAGER/PLATFORM_MARGIN, ou `providerFeeCents` inválido (EM-PR894-A1A2: a margem é destino PLATFORM_MARGIN
+ * próprio e a tarifa real do provedor viaja em `providerFeeCents` — campos distintos, nunca confundidos).
  */
 export class SplitDestinationInvalidError extends Error {
   readonly code = "split_destination_invalid" as const;

@@ -43,7 +43,7 @@ contra um fake — a camada que **não depende** da homologação para ser defin
 | C3 | **Transferência entre recebedores** (acerto D3 gestora→pátio, `transferBetweenRecipients`) | A CONFIRMAR | NÃO PROVADO | pendente |
 | C4 | **Estorno/reversão proporcional por recebedor** com referência da conta do destino (`refundSplit`) | A CONFIRMAR | NÃO PROVADO | pendente |
 | C5 | **Webhook assinado** com evento **por recebedor** (crédito/estorno/transferência) + reconsulta (`verifyWebhook` + `getSplitStatus`) | A CONFIRMAR | NÃO PROVADO | pendente |
-| C6 | **Tarifa real** por transação devolvida pelo provedor (transportada em `feeCents`, nunca recalculada) | A CONFIRMAR | NÃO PROVADO | pendente |
+| C6 | **Tarifa real** por transação devolvida pelo provedor (transportada em `providerFeeCents`, campo próprio, nunca recalculada; distinta da margem da plataforma, que é destino `PLATFORM_MARGIN`) | A CONFIRMAR | NÃO PROVADO | pendente |
 
 Nenhuma linha por hipótese: toda célula "A CONFIRMAR"/"NÃO PROVADO" é um item que F2/F5 têm de fechar com evidência
 (doc datada + corpo de sandbox), ou o bloco PARA (§4.3).
@@ -65,11 +65,16 @@ Todos **NÃO PROVADOS** nesta fatia (sem credencial de sandbox). Cada um exige l
 9. Reenvio **idempotente** (mesmo estorno/release 2× → um único evento, um único valor, referência estável). — NÃO
    PROVADO
 
-> Observação sobre o cenário 8 e a leitura única da margem (errata E-3 da crítica): na **entrada** do contrato, a margem
-> da plataforma viaja em `feeCents`; o `destinations` de entrada carrega só recebedores de terceiros (YARD, MANAGER). O
-> papel `PLATFORM_MARGIN` aparece só nas partes de **resultado** e em transferências. A pré-condição
-> `Σ destinos + feeCents === valor` conta a margem uma única vez. O sandbox tem de comprovar que o provedor sustenta
-> esse desenho (margem em destino próprio da plataforma) sem embutir a margem em parte alheia.
+> Observação sobre o cenário 8 — DOIS carregadores distintos (EM-PR894-A1A2, conserto de A1; revoga a leitura única
+> E-3): a **tarifa real do provedor** e a **margem da plataforma** nunca compartilham campo. A tarifa viaja em
+> `providerFeeCents` (campo próprio, inteiro ≥ 0, o corte do provedor — não é recebedor). A margem é destino
+> **`PLATFORM_MARGIN`** em `destinations`, com `recipientRef` da conta de split **própria da plataforma** (não do
+> tenant). O invariante de entrada é `Σ(destinos, inclusive PLATFORM_MARGIN) + providerFeeCents === valor`, contando
+> tarifa e margem **uma única vez cada** e sem os confundir. O destino PLATFORM_MARGIN é **isento** da checagem de
+> propriedade do tenant (a conta é da plataforma); a titularidade é garantida pelo servidor (F3). A **base** da margem
+> segue **ADIADA pelo dono** (P-894-MARGEM-BASE): valor executável **ZERO** até a resposta — o contrato só fica capaz.
+> O sandbox tem de comprovar que o provedor sustenta esse desenho (margem em destino próprio da plataforma, tarifa real
+> devolvida à parte) sem embutir a margem em parte alheia.
 
 ## 4. Pré-requisitos operacionais (do dono/orquestrador, não deste dev)
 
@@ -86,3 +91,29 @@ Todos **NÃO PROVADOS** nesta fatia (sem credencial de sandbox). Cada um exige l
 - F5: executa os 9 cenários §3 em sandbox, com leitura antes/depois por destino, e versiona o dossiê final.
 - Qualquer capacidade da matriz que **não** feche com prova → **PARE** e pergunta ao dono (A/B acima); a pergunta fica
   **parada**, o trecho que depende dela **espera**.
+
+## 6. Comparativo documental do catálogo fechado (A3 / plano §4.1/4.3)
+
+> Fontes **públicas (não autenticadas)** da documentação de desenvolvedor de cada provedor do catálogo fechado,
+> consultadas em **2026-12-14** (UTC). Isto **completa a coluna "documentação" da matriz §2 no nível do que a doc
+> pública afirma**; **não substitui** a prova de sandbox (credencial + corpo de resposta), que segue **NÃO PROVADA**
+> (§0/§2) até F2/F5. Nenhum valor/tarifa real, segredo ou dado pessoal aqui — só o que a doc pública descreve.
+
+| Capacidade | Asaas (doc pública) | iugu (doc pública) | Mercado Pago (doc pública) |
+|---|---|---|---|
+| Split por recebedor | Sim — por `walletId`, `fixedValue` ou `percentualValue`, combináveis numa cobrança | Sim — array `splits` com `recipient_account_id`, `cents` ou `percent` (por meio: boleto/cartão/Pix) | Sim — divisão do valor da transação entre as partes (mecânica não detalhada na landing) |
+| Transferência entre recebedores | **Não documentado** na página de split (resíduo fica com o criador) | Não documentado nesta página (guia de split à parte) | Não detalhado na landing |
+| Estorno proporcional por recebedor | Estorno da cobrança **estorna as transferências vinculadas**; proporcional/parcial não descrito | Não descrito nesta página | **Não coberto** no conteúdo da landing |
+| Webhook por recebedor | Sim — evento `PAYMENT_SPLIT_DONE` por split liquidado, com `additionalInfo.splitId` | Não descrito nesta página (há seção de webhooks à parte) | Webhooks/IPN listados na navegação; conteúdo não detalhado |
+| Tarifa real do provedor (campo próprio) | Split calculado sobre `netValue` (líquido após tarifas); alocação da tarifa entre destinos não explicada | `commission_cents`/`commission` e `permit_aggregated` (percentual+fixo) citados sem detalhar quem arca | Plataforma trata "taxas, impostos e divisão de comissões"; configuração não detalhada |
+
+**Fontes (URLs públicas):**
+- Asaas — Split de pagamentos: `https://docs.asaas.com/docs/split-de-pagamentos` (consultado 2026-12-14).
+- iugu — referência da API, criação de fatura com `splits`: `https://dev.iugu.com/reference/criar-fatura` (consultado 2026-12-14).
+- Mercado Pago — Split de pagamentos (landing): `https://www.mercadopago.com.br/developers/pt/docs/split-payments/landing` (consultado 2026-12-14).
+
+**Leitura para a decisão do dono (A/B do §0), declarada como tal:** as três docs públicas afirmam **split por
+recebedor**, mas **nenhuma comprova na página pública** o conjunto completo que o bloco exige — em especial
+**estorno proporcional por recebedor** e **transferência entre recebedores** (C3/C4) e a **tarifa real devolvida à
+parte** (C6). Isso **não decide** provedor: a prova vinculante continua sendo doc oficial datada **+ sandbox** por
+capacidade (§2/§3), que exige a credencial ausente. O comparativo apenas registra o ponto de partida documental.

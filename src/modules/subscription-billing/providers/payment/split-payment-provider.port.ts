@@ -6,10 +6,19 @@
 // NUNCA recalcula/arredonda. Referências de conta do provedor (`recipientRef`) são OPACAS e nunca saem em resposta
 // pública ou auditoria (§10). `tenantId` é interno (claims/contexto de job), nunca vindo do corpo do cliente.
 //
-// LEITURA ÚNICA DA MARGEM (errata E-3 da crítica, registrada no diário do dev): na ENTRADA, a margem da plataforma
-// viaja em `feeCents`; `destinations` de entrada carrega SÓ recebedores de terceiros (YARD, MANAGER), nunca uma
-// entrada `PLATFORM_MARGIN`. O papel `PLATFORM_MARGIN` aparece só nas partes de RESULTADO e em transferências. Assim
-// a pré-condição `sum(destinations.amountCents) + feeCents === amountCents` conta a margem uma única vez.
+// DOIS CARREGADORES DISTINTOS (EM-PR894-A1A2, conserto de A1 — revoga a leitura única E-3): a TARIFA real do provedor e
+// a MARGEM da plataforma nunca compartilham campo.
+//   - TARIFA do provedor → `providerFeeCents` (inteiro ≥ 0): o corte efetivo por transação devolvido/cobrado pelo
+//     provedor (plano §2); transportado, nunca recalculado. NÃO é recebedor — não vira parte de split.
+//   - MARGEM da plataforma → destino `PLATFORM_MARGIN` em `destinations`, com `recipientRef` da conta de split PRÓPRIA
+//     da plataforma (não do tenant). Valor executável ZERO até o dono decidir a base (P-894-MARGEM-BASE); o contrato
+//     só fica capaz.
+// Invariante de soma (DECLARADO, cenário do dono Sr. João — pátio 73,60 + gestora 25,40 + tarifa 1,00 + plataforma 0,00
+// = 100,00): `Σ(destinos, inclusive PLATFORM_MARGIN).amountCents + providerFeeCents === amountCents`.
+// ROTEAMENTO/TITULARIDADE (E-1): a conta de margem é da PLATAFORMA, logo `assertDestinationsOwnedByTenant` ISENTA o
+// destino PLATFORM_MARGIN da checagem de propriedade do tenant (senão a margem legítima cairia em cross-tenant). A
+// titularidade da conta de margem e a resolução/dedup de `recipientRef` são do servidor (F3); no transporte (F1) os
+// `recipientRef` chegam opacos e NÃO são deduplicados aqui.
 
 import type {
   ChargeStatus,
@@ -26,8 +35,8 @@ import {
 
 export type SplitRole = "YARD" | "MANAGER" | "PLATFORM_MARGIN";
 
-/** Papéis aceitos numa ENTRADA de `destinations` (E-3: `PLATFORM_MARGIN` nunca é destino de entrada). */
-export const SPLIT_INPUT_ROLES = ["YARD", "MANAGER"] as const;
+/** Papéis aceitos numa ENTRADA de `destinations` (EM-PR894-A1A2: a margem é destino PLATFORM_MARGIN próprio, não tarifa). */
+export const SPLIT_INPUT_ROLES = ["YARD", "MANAGER", "PLATFORM_MARGIN"] as const;
 export type SplitInputRole = (typeof SPLIT_INPUT_ROLES)[number];
 
 export type SplitDestination = Readonly<{
@@ -44,10 +53,10 @@ export type CreateSplitChargeInput = Omit<CreateChargeInput, "idempotencyKey"> &
     /** Interno, das claims/contexto de job; nunca do corpo do cliente. */
     tenantId: string;
     intentId: string;
-    /** Só recebedores de terceiros (YARD, MANAGER); a margem viaja em `feeCents` (E-3). */
+    /** Recebedores de terceiros (YARD, MANAGER) E o destino PLATFORM_MARGIN da plataforma (EM-PR894-A1A2). */
     destinations: readonly SplitDestination[];
-    /** Inteiro ≥ 0; margem/tarifa já calculada no 01/02 — não recalcular nem arredondar aqui. */
-    feeCents: number;
+    /** TARIFA real do provedor (o corte dele). Inteiro ≥ 0; vem pronta do provedor — não recalcular nem arredondar. */
+    providerFeeCents: number;
   }>;
 
 export type SplitPartStatus = "PENDING" | "CREDITED" | "FAILED";
@@ -142,16 +151,18 @@ function isValidInputRole(role: SplitRole): role is SplitInputRole {
 }
 
 /**
- * Valida o pedido de split ANTES da rede: inteiros seguros não-negativos; nenhuma entrada `PLATFORM_MARGIN` (E-3);
- * `recipientRef` não vazia; e `Σ destinos + feeCents === amountCents` ao centavo, sem recálculo. Fail-closed por erro
- * tipado. Não decide dinheiro: só recusa um pedido que já nasce incoerente.
+ * Valida o pedido de split ANTES da rede: inteiros seguros não-negativos; papel de entrada válido (YARD/MANAGER/
+ * PLATFORM_MARGIN); `recipientRef` não vazia; e `Σ(destinos, inclusive PLATFORM_MARGIN) + providerFeeCents ===
+ * amountCents` ao centavo, sem recálculo. Fail-closed por erro tipado. Não decide dinheiro: só recusa um pedido que já
+ * nasce incoerente. A margem (destino PLATFORM_MARGIN) e a tarifa do provedor (`providerFeeCents`) são campos
+ * distintos — nunca se confundem (EM-PR894-A1A2, conserto de A1).
  */
 export function assertValidSplitChargeInput(input: CreateSplitChargeInput): void {
   if (!Number.isSafeInteger(input.amountCents) || input.amountCents <= 0) {
     throw new SplitAmountMismatchError();
   }
-  if (!isNonNegativeSafeInt(input.feeCents)) {
-    throw new SplitDestinationInvalidError("feeCents must be a non-negative safe integer");
+  if (!isNonNegativeSafeInt(input.providerFeeCents)) {
+    throw new SplitDestinationInvalidError("providerFeeCents must be a non-negative safe integer");
   }
   if (input.destinations.length === 0) {
     throw new SplitDestinationInvalidError("at least one recipient destination is required");
@@ -159,8 +170,7 @@ export function assertValidSplitChargeInput(input: CreateSplitChargeInput): void
   let sum = 0;
   for (const destination of input.destinations) {
     if (!isValidInputRole(destination.role)) {
-      // E-3: PLATFORM_MARGIN (ou qualquer papel não-terceiro) nunca é destino de entrada.
-      throw new SplitDestinationInvalidError(`role ${destination.role} is not valid on input (margin travels in feeCents)`);
+      throw new SplitDestinationInvalidError(`role ${destination.role} is not a valid split input role`);
     }
     if (typeof destination.recipientRef !== "string" || destination.recipientRef.length === 0) {
       throw new SplitDestinationInvalidError("recipientRef must be a non-empty opaque reference");
@@ -170,21 +180,26 @@ export function assertValidSplitChargeInput(input: CreateSplitChargeInput): void
     }
     sum += destination.amountCents;
   }
-  // Transporte sem recálculo: a soma transportada tem de fechar exatamente o valor cobrado (margem dentro de feeCents).
-  if (sum + input.feeCents !== input.amountCents) {
+  // Transporte sem recálculo: Σ de TODOS os destinos (margem inclusa) + a tarifa real do provedor fecha o bruto cobrado.
+  if (sum + input.providerFeeCents !== input.amountCents) {
     throw new SplitAmountMismatchError();
   }
 }
 
 /**
- * Checa, ANTES da rede, que todas as `recipientRef` dos destinos pertencem à organização autenticada. Fail-closed:
- * referência de outra organização → `SplitCrossTenantError`, sem nenhuma chamada ao provedor (CT-11-I2).
+ * Checa, ANTES da rede, que todas as `recipientRef` dos destinos de TERCEIROS pertencem à organização autenticada.
+ * Fail-closed: referência de outra organização → `SplitCrossTenantError`, sem nenhuma chamada ao provedor (CT-11-I2).
+ *
+ * E-1 (EM-PR894-A1A2): o destino PLATFORM_MARGIN é da PLATAFORMA, não do tenant — por isso é ISENTO desta checagem
+ * (senão uma margem legítima cairia em falso cross-tenant). A titularidade da conta de margem é garantida pelo
+ * servidor (F3), que resolve/valida o `recipientRef` da plataforma fora do conjunto do tenant.
  */
 export function assertDestinationsOwnedByTenant(
   destinations: readonly SplitDestination[],
   ownedRecipientRefs: ReadonlySet<string>,
 ): void {
   for (const destination of destinations) {
+    if (destination.role === "PLATFORM_MARGIN") continue; // conta da plataforma, não do tenant (E-1)
     if (!ownedRecipientRefs.has(destination.recipientRef)) {
       throw new SplitCrossTenantError();
     }
@@ -212,11 +227,24 @@ export function assertSameTenant(expectedTenantId: string, resourceTenantId: str
 }
 
 /**
- * `paid` GLOBAL nunca distribui sozinho: o split só é criado/confirmado na QUITAÇÃO (status `paid`). Parcial não
- * distribui (D12). Não converte ausência de `paidCents` em 0 (ver `resolvePaidCents`).
+ * Guarda de distribuição fail-closed (EM-PR894-A1A2, conserto de A2): o split só distribui na QUITAÇÃO (`paid`) E com
+ * `paidCents` CONHECIDO e EXATAMENTE igual ao esperado. `paid` global sozinho nunca basta. Fail-closed por construção:
+ *   - status ≠ `paid` → false (parcial/pendente não distribui — D12);
+ *   - `expectedAmountCents` não-inteiro/≤ 0 → false;
+ *   - `paidCents` ausente/nulo/não-inteiro/negativo → false (`resolvePaidCents` devolve `undefined`);
+ *   - pago divergente do esperado (parcial X-1 OU sobra X+1) → false; só a quitação exata distribui.
+ * Sobra de pagamento nunca é auto-distribuída: a divergência fica para conferência do 03, nunca absorvida.
  */
-export function shouldDistributeSplit(status: ChargeStatus): boolean {
-  return status === "paid";
+export function shouldDistributeSplit(
+  status: ChargeStatus,
+  paidCents: number | undefined,
+  expectedAmountCents: number,
+): boolean {
+  if (status !== "paid") return false;
+  if (!Number.isSafeInteger(expectedAmountCents) || expectedAmountCents <= 0) return false;
+  const resolved = resolvePaidCents(paidCents);
+  if (resolved === undefined) return false;
+  return resolved === expectedAmountCents;
 }
 
 /**
