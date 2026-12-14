@@ -21,6 +21,7 @@ import {
   assertDestinationsOwnedByTenant,
   assertSameTenant,
   assertValidSplitChargeInput,
+  calculatePlatformMarginCents,
   resolvePaidCents,
   shouldDistributeSplit,
   toPublicSplitView,
@@ -211,6 +212,8 @@ function splitInput(overrides: Partial<CreateSplitChargeInput> = {}): CreateSpli
       { role: "MANAGER", recipientRef: MANAGER_REF, amountCents: 3000 },
     ],
     providerFeeCents: 0,
+    serviceDueCents: 10000,
+    platformMarginPercentage: null,
     ...overrides,
   };
 }
@@ -339,16 +342,20 @@ test("T-11-06 · margem em destino proprio: 2,5 por cento de 100 vira 102,50 e p
   try {
     const provider = createReferenceSplitProvider(server, baseConfig());
     // Pagador paga R$102,50; pátio + gestora seguem R$100,00; margem da plataforma é R$2,50 em destino PLATFORM_MARGIN
-    // próprio (EM-PR894-A1A2 §2: a margem NÃO viaja mais na tarifa — é destino de entrada com conta da plataforma).
+    // próprio (EM-PR894-A1A2 §2 + EM-M0511-MARGEM-BASE §1: base = valor devido YARD+MANAGER; 2,5% → 250, não cravado).
+    const marginCents = calculatePlatformMarginCents(10000, "2.500000");
+    assert.equal(marginCents, 250, "2,5% de 10.000 = 250 (função real)");
     const withMargin = await provider.createSplitCharge(
       splitInput({
         amountCents: 10250,
         providerFeeCents: 0,
+        serviceDueCents: 10000,
+        platformMarginPercentage: "2.500000",
         idempotencyKey: "intent-m:create",
         destinations: [
           { role: "YARD", recipientRef: YARD_REF, amountCents: 7000 },
           { role: "MANAGER", recipientRef: MANAGER_REF, amountCents: 3000 },
-          { role: "PLATFORM_MARGIN", recipientRef: PLATFORM_MARGIN_REF, amountCents: 250 },
+          { role: "PLATFORM_MARGIN", recipientRef: PLATFORM_MARGIN_REF, amountCents: marginCents },
         ],
       }),
     );
@@ -359,7 +366,7 @@ test("T-11-06 · margem em destino proprio: 2,5 por cento de 100 vira 102,50 e p
     assert.equal(yard.amountCents, 7000, "patio intacto");
     assert.equal(manager.amountCents, 3000, "gestora intacta");
 
-    // vazio/zero = sem fatia: sem destino PLATFORM_MARGIN, não há parte de margem (margem executável ZERO até o dono — §4).
+    // vazio/zero = sem fatia: sem destino PLATFORM_MARGIN, não há parte de margem.
     const noMargin = await provider.createSplitCharge(splitInput({ idempotencyKey: "intent-n:create" }));
     assert.equal(noMargin.parts.some((p) => p.role === "PLATFORM_MARGIN"), false);
   } finally {
@@ -449,6 +456,8 @@ test("T-11-I1 · resposta publica e auditoria sem payment_account_ref e sem tena
       splitInput({
         amountCents: 10250,
         providerFeeCents: 0,
+        serviceDueCents: 10000,
+        platformMarginPercentage: "2.500000",
         destinations: [
           { role: "YARD", recipientRef: YARD_REF, amountCents: 7000 },
           { role: "MANAGER", recipientRef: MANAGER_REF, amountCents: 3000 },
@@ -512,6 +521,8 @@ test("T-11-20 · contrato separa tarifa do provedor de margem da plataforma em c
   const input = splitInput({
     amountCents: 10100,
     providerFeeCents: 100, // tarifa real do provedor (R$1,00) — o corte dele
+    serviceDueCents: 9500, // = YARD (7000) + MANAGER (2500), base da margem
+    platformMarginPercentage: "5.263158", // 9500 × 5,263158% = 500 (arredondado ao centavo)
     destinations: [
       { role: "YARD", recipientRef: YARD_REF, amountCents: 7000 },
       { role: "MANAGER", recipientRef: MANAGER_REF, amountCents: 2500 },
@@ -533,6 +544,8 @@ test("T-11-21 · invariante de soma: amountCents fecha com terceiros mais margem
   const ok = splitInput({
     amountCents: 10100,
     providerFeeCents: 100,
+    serviceDueCents: 9500, // = YARD (7000) + MANAGER (2500)
+    platformMarginPercentage: "5.263158", // → margem 500 (arredondada)
     destinations: [
       { role: "YARD", recipientRef: YARD_REF, amountCents: 7000 },
       { role: "MANAGER", recipientRef: MANAGER_REF, amountCents: 2500 },
@@ -563,14 +576,16 @@ test("T-11-22 · distribuicao exige paidCents conhecido e igual ao esperado e re
 });
 
 // ─── T-11-23 ──────────────────────────────────────────────────────────────────────────────────────────────────
-test("T-11-23 · margem zero mantem patio e gestora intactos e o invariante fecha", async () => {
+test("T-11-23 · margem zero somente quando percentual vigente e vazio ou zero", async () => {
   const server = await startSplitFake();
   try {
     const provider = createReferenceSplitProvider(server, baseConfig());
-    // §4: margem executável ZERO até o dono decidir a base. PLATFORM_MARGIN com amountCents=0 é permitido; terceiros intactos.
+    // Regra vigente (EM-M0511-MARGEM-BASE §1): percentual vazio/nulo/0 → margem 0. PLATFORM_MARGIN 0 é permitido; terceiros intactos.
     const input = splitInput({
       amountCents: 10000,
       providerFeeCents: 0,
+      serviceDueCents: 10000,
+      platformMarginPercentage: "0",
       idempotencyKey: "intent-mz:create",
       destinations: [
         { role: "YARD", recipientRef: YARD_REF, amountCents: 7000 },
@@ -585,8 +600,117 @@ test("T-11-23 · margem zero mantem patio e gestora intactos e o invariante fech
     const margin = result.parts.find((p) => p.role === "PLATFORM_MARGIN")!;
     assert.equal(yard.amountCents, 7000, "patio intacto com margem zero");
     assert.equal(manager.amountCents, 3000, "gestora intacta com margem zero");
-    assert.equal(margin.amountCents, 0, "margem zero permitida");
+    assert.equal(margin.amountCents, 0, "margem zero permitida quando percentual vigente");
+
+    // Margem zero SOMENTE quando vazio/zero: destino PLATFORM_MARGIN positivo com percentual zero é recusado.
+    assert.throws(
+      () =>
+        assertValidSplitChargeInput({
+          ...input,
+          platformMarginPercentage: "0",
+          destinations: [
+            { role: "YARD", recipientRef: YARD_REF, amountCents: 7000 },
+            { role: "MANAGER", recipientRef: MANAGER_REF, amountCents: 3000 },
+            { role: "PLATFORM_MARGIN", recipientRef: PLATFORM_MARGIN_REF, amountCents: 250 },
+          ],
+        }),
+      SplitAmountMismatchError,
+    );
   } finally {
     await server.close();
   }
+});
+
+// ─── EM-M0511-MARGEM-BASE — regra executável da margem (base = valor devido). T-11-24..29. ────────────────────────
+
+// ─── T-11-24 ──────────────────────────────────────────────────────────────────────────────────────────────────
+test("T-11-24 · margem calcula sobre valor devido de patio mais gestora e nao sobre valor pago ou tarifa", () => {
+  // Base = valor devido (YARD+MANAGER) 10.000; 2,5% → 250, INDEPENDENTE da tarifa do provedor (100).
+  assert.equal(calculatePlatformMarginCents(10000, "2.500000"), 250);
+  const input = splitInput({
+    amountCents: 10350,
+    providerFeeCents: 100, // tarifa real do provedor (R$1,00) — não entra na base da margem
+    serviceDueCents: 10000,
+    platformMarginPercentage: "2.500000",
+    destinations: [
+      { role: "YARD", recipientRef: YARD_REF, amountCents: 7000 },
+      { role: "MANAGER", recipientRef: MANAGER_REF, amountCents: 3000 },
+      { role: "PLATFORM_MARGIN", recipientRef: PLATFORM_MARGIN_REF, amountCents: 250 },
+    ],
+  });
+  assert.doesNotThrow(() => assertValidSplitChargeInput(input)); // 7000+3000+250+100 = 10350
+  // Sobre o valor pago (10.350) a margem seria ≈258,75 — a base correta é o devido, não o pago.
+  assert.notEqual(calculatePlatformMarginCents(10350, "2.500000"), 250);
+});
+
+// ─── T-11-25 ──────────────────────────────────────────────────────────────────────────────────────────────────
+test("T-11-25 · half-up em centavos usa decimal exato sem float", () => {
+  assert.equal(calculatePlatformMarginCents(1, "50.000000"), 1, "0,5 centavo sobe");
+  assert.equal(calculatePlatformMarginCents(1, "49.999999"), 0, "abaixo de 0,5 centavo desce");
+  assert.equal(calculatePlatformMarginCents(335, "10"), 34, "33,5 sobe para 34");
+  assert.equal(calculatePlatformMarginCents(333, "10"), 33, "33,3 desce para 33");
+});
+
+// ─── T-11-26 ──────────────────────────────────────────────────────────────────────────────────────────────────
+test("T-11-26 · percentual vazio ou zero desliga e percentual invalido falha fechado", () => {
+  assert.equal(calculatePlatformMarginCents(10000, null), 0, "nulo desliga");
+  assert.equal(calculatePlatformMarginCents(10000, undefined), 0, "ausente desliga");
+  assert.equal(calculatePlatformMarginCents(10000, ""), 0, "vazio desliga");
+  assert.equal(calculatePlatformMarginCents(10000, "0"), 0, "zero desliga");
+  assert.throws(() => calculatePlatformMarginCents(10000, "-1"), SplitDestinationInvalidError, "negativo recusado");
+  assert.throws(() => calculatePlatformMarginCents(10000, "101"), SplitDestinationInvalidError, ">100 recusado");
+  assert.throws(() => calculatePlatformMarginCents(10000, "100.000001"), SplitDestinationInvalidError, ">100 com casas recusado");
+  assert.throws(() => calculatePlatformMarginCents(10000, "2.1234567"), SplitDestinationInvalidError, ">6 casas recusado");
+  assert.throws(() => calculatePlatformMarginCents(10000, "abc"), SplitDestinationInvalidError, "nao numerico recusado");
+});
+
+// ─── T-11-27 ──────────────────────────────────────────────────────────────────────────────────────────────────
+test("T-11-27 · patio e gestora ficam intactos e somente o pagador soma a margem", () => {
+  const input = splitInput({
+    amountCents: 10350,
+    providerFeeCents: 100,
+    serviceDueCents: 10000,
+    platformMarginPercentage: "2.500000",
+    destinations: [
+      { role: "YARD", recipientRef: YARD_REF, amountCents: 7000 },
+      { role: "MANAGER", recipientRef: MANAGER_REF, amountCents: 3000 },
+      { role: "PLATFORM_MARGIN", recipientRef: PLATFORM_MARGIN_REF, amountCents: 250 },
+    ],
+  });
+  assert.doesNotThrow(() => assertValidSplitChargeInput(input));
+  // YARD + MANAGER permanecem exatamente o valor devido; a margem é o destino PLATFORM_MARGIN somado apenas pelo pagador.
+  assert.equal(input.destinations[0].amountCents, 7000, "patio intacto");
+  assert.equal(input.destinations[1].amountCents, 3000, "gestora intacta");
+  // Descontar margem de terceiros (serviceDueCents fora do YARD+MANAGER) falha fechado.
+  assert.throws(() => assertValidSplitChargeInput({ ...input, serviceDueCents: 9750 }), SplitAmountMismatchError);
+});
+
+// ─── T-11-28 ──────────────────────────────────────────────────────────────────────────────────────────────────
+test("T-11-28 · invariante fecha destinos mais tarifa igual ao valor pago", () => {
+  const ok = splitInput({
+    amountCents: 10350,
+    providerFeeCents: 100,
+    serviceDueCents: 10000,
+    platformMarginPercentage: "2.500000",
+    destinations: [
+      { role: "YARD", recipientRef: YARD_REF, amountCents: 7000 },
+      { role: "MANAGER", recipientRef: MANAGER_REF, amountCents: 3000 },
+      { role: "PLATFORM_MARGIN", recipientRef: PLATFORM_MARGIN_REF, amountCents: 250 },
+    ],
+  });
+  assert.doesNotThrow(() => assertValidSplitChargeInput(ok)); // 7000+3000+250+100 = 10350
+  // Qualquer diferença entre Σ destinos + tarifa e o valor pago recusa.
+  assert.throws(() => assertValidSplitChargeInput({ ...ok, amountCents: 10349 }), SplitAmountMismatchError);
+  assert.throws(() => assertValidSplitChargeInput({ ...ok, amountCents: 10351 }), SplitAmountMismatchError);
+});
+
+// ─── T-11-29 ──────────────────────────────────────────────────────────────────────────────────────────────────
+test("T-11-29 · calculo grande usa BigInt e recusa overflow de inteiro seguro", () => {
+  // Dentro do safe integer: 100% do limite seguro não perde centavo (BigInt exato).
+  assert.equal(calculatePlatformMarginCents(Number.MAX_SAFE_INTEGER, "100"), Number.MAX_SAFE_INTEGER);
+  // Fora do safe integer: resultado acima de Number.MAX_SAFE_INTEGER recusa (não deixa passar centavo arredondado).
+  assert.throws(
+    () => calculatePlatformMarginCents(Number.MAX_SAFE_INTEGER + 1, "100"),
+    SplitDestinationInvalidError,
+  );
 });
