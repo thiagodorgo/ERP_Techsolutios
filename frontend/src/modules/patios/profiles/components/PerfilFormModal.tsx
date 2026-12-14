@@ -66,6 +66,7 @@ export function PerfilFormModal({
     profile?.dailyDateMidnightRule ? "midnight" : profile?.dailyDateOvernightRule ? "overnight" : "none",
   );
   const [dailyCap, setDailyCap] = useState<DailyCap>(profile?.dailyCap ?? initialDefaults.dailyCap);
+  const [entryCompositionRequired, setEntryCompositionRequired] = useState(profile?.entryCompositionRequired === true); // M03-03e-b P6
   const [requirements, setRequirements] = useState<ReleaseRequirement[]>(profile?.releaseRequirements ?? []);
   const [notes, setNotes] = useState(profile?.notes ?? "");
   const [active, setActive] = useState(profile?.active ?? true);
@@ -125,6 +126,7 @@ export function PerfilFormModal({
         dailyDateMidnightRule: dailyModel === "DATE_BASED" && dailyDateRule === "midnight",
         dailyDateOvernightRule: dailyModel === "DATE_BASED" && dailyDateRule === "overnight",
         dailyCap,
+        entryCompositionRequired,
         releaseRequirements: cleanRequirements(),
         notes: notes.trim() || undefined,
       };
@@ -214,6 +216,13 @@ export function PerfilFormModal({
         </div>
 
         <p style={sectionTitleStyle}>Exigências de liberação</p>
+        <div style={{ marginBottom: "var(--space-12)" }}>
+          <Checkbox
+            label="Exigir os itens da entrada antes de ativar a custódia"
+            checked={entryCompositionRequired}
+            onChange={(event) => setEntryCompositionRequired(event.target.checked)}
+          />
+        </div>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 10 }}>
           <Button type="button" size="sm" variant="secondary" onClick={() => setRequirements([...FEDERAL_RELEASE_REQUIREMENTS])}>
             Usar baseline federal

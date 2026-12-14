@@ -132,6 +132,8 @@ test("modal de novo perfil: labels PT-BR de escopo/diária/teto + pré-preenchim
   assert.match(html, /value="15"/);
   assert.doesNotMatch(html, /\btenant\b/i);
   assert.doesNotMatch(html, /pol[íi]cia/i);
+  assert.match(html, /Exigir os itens da entrada antes de ativar a custódia/);
+  assert.doesNotMatch(html, /entryCompositionRequired[^>]*checked/);
 });
 
 test("modal de novo perfil: editor de exigências de liberação (baseline federal + adicionar), coluna nasce vazia", async () => {

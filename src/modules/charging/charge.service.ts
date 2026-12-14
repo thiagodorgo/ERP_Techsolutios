@@ -21,7 +21,7 @@ import { resolvePublishedPriceTableIdsScoped } from "../price-tables/price-table
 import { createMemoryResolveTariff, type TariffResolver } from "../tariffs/tariff-resolution.js";
 import { getMemoryTariffRepositoryForTests } from "../tariffs/tariff.service.js";
 import type { EntryChargeOptionPorts } from "./charge.entry-options.js";
-import { canonicalEntryRequestHash, validateEntryComposition, type ResolvedEntryItem } from "./charge.entry.js";
+import { ChargeEntryItemError, canonicalEntryRequestHash, validateEntryComposition, type ResolvedEntryItem } from "./charge.entry.js";
 import { buildAccrualParams, computeDuePeriods, localWallClock, summarizeAccrual, type DuePeriod } from "./charge.accrual.js";
 import { assertSettlementBeforeAuctionList } from "./charge.settlement-cutoff.js";
 import {
@@ -431,8 +431,23 @@ export class ChargeService {
 
     const drafts: CreateChargeWithItemInput[] = [];
     const resolved: ResolvedEntryItem[] = [];
-    for (const item of itemBodies) {
-      const draft = await this.resolveEntryChargeDraft(actor, normalizedId, item);
+    for (const [itemIndex, item] of itemBodies.entries()) {
+      let draft: CreateChargeWithItemInput;
+      try {
+        draft = await this.resolveEntryChargeDraft(actor, normalizedId, item);
+      } catch (error) {
+        if (error instanceof ChargeError && !(error instanceof ChargeEntryItemError) && error.statusCode === 422) {
+          const serviceCatalogId = requested[itemIndex]?.serviceCatalogId;
+          throw new ChargeEntryItemError(
+            error.statusCode,
+            error.reason,
+            error.message,
+            itemIndex,
+            typeof serviceCatalogId === "string" ? serviceCatalogId : undefined,
+          ); // M03-03e-b resolve item
+        }
+        throw error;
+      }
       drafts.push(draft);
       resolved.push({
         serviceCatalogId: draft.serviceCatalogId, kind: draft.kind, billingMode: draft.billingMode,

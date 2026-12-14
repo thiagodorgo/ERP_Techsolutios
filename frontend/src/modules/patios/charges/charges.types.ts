@@ -128,3 +128,36 @@ export type ChargeCommentView = {
   readonly alert: boolean;
   readonly createdAt: string;
 };
+
+export type EntryChargeOption = {
+  readonly serviceCatalogId: string;
+  readonly serviceCatalogName: string;
+  readonly billingMode: "UNIT" | "DISTANCE" | "HOURLY" | "AMOUNT";
+  readonly freeAllowance: string | null;
+  readonly quantityCap: string | null;
+};
+
+export type EntryCompositionItemInput = {
+  readonly serviceCatalogId: string;
+  readonly kind: "REMOVAL" | "ADDITIONAL";
+  readonly informedQuantity?: string;
+  readonly unitAmount?: string;
+};
+
+export type EntryCompositionBody = {
+  readonly clientActionId: string;
+  readonly items?: readonly EntryCompositionItemInput[];
+  readonly exemptionReason?: string;
+};
+
+export type EntryCompositionReceiptView = {
+  readonly registered: boolean;
+  readonly exempt: boolean;
+  readonly exemptionReason: string | null;
+};
+
+export type EntryCompositionResult = {
+  readonly charges: readonly ChargeLine[];
+  readonly exempt: boolean;
+  readonly idempotentReplay: boolean;
+};

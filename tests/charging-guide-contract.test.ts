@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
+import { readFileSync } from "node:fs";
 
 import { toProcessChargeListDto, toChargeStatementDto } from "../src/modules/charging/charge.dto.js";
 import { withChargeCatalogNames } from "../src/modules/charging/charge.names.js";
@@ -110,3 +111,70 @@ test("T-E06 pela rota: GET charges e statement trazem o nome da própria organiz
 
 type RouteLine = { serviceCatalogName: string | null; description?: string | null; totalAmount: string; quantity: string; unitAmount: string };
 type RouteBody = { items?: RouteLine[]; lines?: RouteLine[]; total?: string; balance?: string };
+
+const ENTRY_PROCESS = "550e8400-e29b-41d4-a716-446655440000";
+const ENTRY_TENANT = "6ba7b810-9dad-41d1-80b4-00c04fd430c8";
+const ENTRY_USER = "123e4567-e89b-42d3-a456-426614174000";
+const ENTRY_ITEMS = ["aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "cccccccc-cccc-4ccc-8ccc-cccccccccccc"];
+
+async function entryService(tariffMissingAt = -1) {
+  const { ChargeService } = await import("../src/modules/charging/charge.service.js");
+  let call = 0;
+  const repository = {
+    loadAccrualContext: async () => ({ scope: "PUBLIC_AGREEMENT", branchId: null, vehicleCategory: null, enteredAt: new Date("2026-12-01T00:00:00Z") }),
+    registerEntryComposition: async () => { throw new Error("não deveria gravar"); },
+  };
+  return new ChargeService(
+    repository as never,
+    async () => (++call === tariffMissingAt ? undefined : { id: randomUUID(), unitPrice: 10, currency: "BRL", billingMode: "UNIT" }) as never,
+    async () => ({ freeAllowance: null, quantityCap: null }),
+    undefined, undefined, undefined, undefined,
+    async () => ({}),
+  );
+}
+
+const entryActor = { tenantId: ENTRY_TENANT, userId: ENTRY_USER, roles: ["tenant_admin"], permissions: ["charging:create", "screen:impound_charges"] } as never;
+const entryBody = (items: unknown[]) => ({ clientActionId: randomUUID(), items });
+
+test("T-E07 422 de R-4 no 2º item aponta itemIndex 1", async () => {
+  const service = await entryService();
+  await assert.rejects(
+    service.registerEntryComposition(entryActor, ENTRY_PROCESS, entryBody([
+      { serviceCatalogId: ENTRY_ITEMS[0] },
+      { serviceCatalogId: ENTRY_ITEMS[1], informedQuantity: "1.5" },
+    ])),
+    (error: any) => error.statusCode === 422 && error.itemIndex === 1 && error.serviceCatalogId === ENTRY_ITEMS[1],
+  );
+});
+
+test("T-E07 no_current_tariff no 2º item aponta itemIndex 1", async () => {
+  const service = await entryService(2);
+  await assert.rejects(
+    service.registerEntryComposition(entryActor, ENTRY_PROCESS, entryBody([{ serviceCatalogId: ENTRY_ITEMS[0] }, { serviceCatalogId: ENTRY_ITEMS[1] }])),
+    (error: any) => error.statusCode === 422 && error.reason === "no_current_tariff" && error.itemIndex === 1 && error.serviceCatalogId === ENTRY_ITEMS[1],
+  );
+});
+
+test("T-E07 erro no último item e erro global sem details", async () => {
+  const last = await entryService(3);
+  await assert.rejects(
+    last.registerEntryComposition(entryActor, ENTRY_PROCESS, entryBody(ENTRY_ITEMS.map((serviceCatalogId) => ({ serviceCatalogId })))),
+    (error: any) => error.itemIndex === 2 && error.serviceCatalogId === ENTRY_ITEMS[2],
+  );
+  const global = await entryService();
+  await assert.rejects(
+    global.registerEntryComposition(entryActor, ENTRY_PROCESS, entryBody([])),
+    (error: any) => error.reason === "no_charge_items" && !("itemIndex" in error),
+  );
+  await assert.rejects(
+    global.registerEntryComposition(entryActor, ENTRY_PROCESS, entryBody([{ serviceCatalogId: "não-é-uuid" }])),
+    (error: any) => error.statusCode === 400 && !("serviceCatalogId" in error),
+  );
+});
+
+test("T-EB-DOC contrato da entrada documenta details.itemIndex", () => {
+  const contract = readFileSync(new URL("../API_CONTRACTS.md", import.meta.url), "utf8");
+  const line = contract.split(/\r?\n/).find((candidate) => candidate.includes("`/impound-processes/:id/entry-charges`"));
+  assert.ok(line?.includes("details.itemIndex"));
+  assert.ok(line?.includes("details.serviceCatalogId"));
+});
