@@ -1,0 +1,148 @@
+{
+  "schemaVersion": 1,
+  "id": "B-LEG-M02-15b-zfix-t13",
+  "reason": "EM-M0215-T13-R2: preserva os eventos históricos e registra, num evento posterior, as 18 chaves que saíram do inventário e as 10 chaves da identidade por origem do head corrigido.",
+  "decisionRef": "EM-M0215-T13-R2",
+  "operations": [
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/legacy-import/importers/m02.import.ts\t-.applySlice\ttx.historicalAttachment\thistoricalAttachment.create\thistorical_attachments\tPARAMETRO(tx)\t×1",
+      "reason": "A criação direta saiu do head; a reserva e a escrita da peça histórica passaram ao helper escritor único historical-attachment-origin, por tenant e origem."
+    },
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/legacy-import/importers/m02.import.ts\t-.applySlice\ttx.historicalAttachment\thistoricalAttachment.findFirst\thistorical_attachments\tPARAMETRO(tx)\t×1",
+      "reason": "A resolução direta saiu do head; a identidade da peça passou a ser resolvida no helper historical-attachment-origin, por tenant e origem."
+    },
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/legacy-import/importers/m02-media.import.ts\t-.applySlice\ttx.historicalAttachment\thistoricalAttachment.findMany\thistorical_attachments\tPARAMETRO(tx)\t×1",
+      "reason": "A leitura em lote saiu do inventário do head; a paridade de mídia remanescente usa readOriginSnapshot/readMediaParity sobre a origem já resolvida."
+    },
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/legacy-import/importers/m02-media.import.ts\t-.applySlice\ttx.legacyImportIssue\tlegacyImportIssue.upsert\tlegacy_import_issues\tPARAMETRO(tx)\t×1",
+      "reason": "O upsert saiu do inventário do head; applySlice executa dentro de withTenantRls, o gerador classifica o tx como SOB-CONTEXTO e absolve a escrita em m02-media.import.ts. O acesso deixou de ser suspeito; não deixou de existir."
+    },
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/legacy-import/importers/m02-media.import.ts\t-.findLegacyM02MediaManifestRow\ttx.historicalAttachment\thistoricalAttachment.findFirst\thistorical_attachments\tPARAMETRO(tx)\t×2",
+      "reason": "findLegacyM02MediaManifestRow saiu do head; a resolução da linha por origem passou ao helper historical-attachment-origin."
+    },
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/legacy-import/importers/m02-media.import.ts\t-.readInitialHistoricalKinds\ttx.historicalAttachment\thistoricalAttachment.findMany\thistorical_attachments\tPARAMETRO(tx)\t×1",
+      "reason": "readInitialHistoricalKinds saiu do head; o snapshot necessário ao replay passou a ser lido por origem resolvida."
+    },
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/legacy-import/importers/m02-media.import.ts\t-.readMediaParity\ttx.attachment\tattachment.findFirst\tattachments\tPARAMETRO(tx)\t×1",
+      "reason": "readMediaParity não consulta mais attachment diretamente; a conferência usa o snapshot da origem resolvida pelo fluxo novo."
+    },
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/legacy-import/importers/m02-media.import.ts\t-.readMediaParity\ttx.historicalAttachment\thistoricalAttachment.findFirst\thistorical_attachments\tPARAMETRO(tx)\t×1",
+      "reason": "readMediaParity não consulta mais historicalAttachment diretamente; usa readOriginSnapshot sobre tenant e os componentes completos da origem."
+    },
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/legacy-import/importers/m02-media.import.ts\t-.recordLegacyM02MediaNonStoredState\ttx.historicalAttachment\thistoricalAttachment.create\thistorical_attachments\tPARAMETRO(tx)\t×1",
+      "reason": "recordLegacyM02MediaNonStoredState saiu do head; a criação/reserva da peça por origem passou ao helper escritor único."
+    },
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/legacy-import/importers/m02-media.import.ts\t-.recordLegacyM02MediaNonStoredState\ttx.historicalAttachment\thistoricalAttachment.updateMany\thistorical_attachments\tPARAMETRO(tx)\t×1",
+      "reason": "recordLegacyM02MediaNonStoredState saiu do head; a transição não armazenada passou ao helper escritor único sem rebaixar stored."
+    },
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/legacy-import/importers/m02-media.import.ts\t-.storeOpenAttachment\ttx.attachment\tattachment.create\tattachments\tPARAMETRO(tx)\t×1",
+      "reason": "storeOpenAttachment saiu do head; a peça é reservada e concluída pela identidade tenant+origem no fluxo do helper."
+    },
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/legacy-import/importers/m02-media.import.ts\t-.storeOpenAttachment\ttx.attachment\tattachment.findFirst\tattachments\tPARAMETRO(tx)\t×1",
+      "reason": "storeOpenAttachment saiu do head; a busca direta foi substituída pela resolução tenant+origem do fluxo novo."
+    },
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/legacy-import/importers/m02-media.import.ts\t-.upsertManifestRow\ttx.historicalAttachment\thistoricalAttachment.create\thistorical_attachments\tPARAMETRO(tx)\t×1",
+      "reason": "upsertManifestRow saiu do head; a criação da linha por origem passou ao helper escritor único."
+    },
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/legacy-import/importers/m02-media.import.ts\t-.upsertManifestRow\ttx.historicalAttachment\thistoricalAttachment.findFirst\thistorical_attachments\tPARAMETRO(tx)\t×1",
+      "reason": "upsertManifestRow saiu do head; a leitura da linha por origem passou ao helper historical-attachment-origin."
+    },
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/legacy-import/importers/m02-media.import.ts\t-.upsertManifestRow\ttx.historicalAttachment\thistoricalAttachment.update\thistorical_attachments\tPARAMETRO(tx)\t×1",
+      "reason": "upsertManifestRow saiu do head; as transições da linha por origem passaram ao helper escritor único."
+    },
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\t-.persistPendingSignatureOnTx\ttx.historicalAttachment\thistoricalAttachment.create\thistorical_attachments\tPARAMETRO(tx)\t×1",
+      "reason": "persistPendingSignatureOnTx não cria mais historicalAttachment diretamente; a reserva pendente passou ao helper de origem única."
+    },
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\t-.persistPendingSignatureOnTx\ttx.historicalAttachment\thistoricalAttachment.findFirst\thistorical_attachments\tPARAMETRO(tx)\t×1",
+      "reason": "persistPendingSignatureOnTx não lê mais historicalAttachment diretamente; a resolução passou ao helper por tenant e origem."
+    },
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-prisma.repository.ts\t-.persistPendingSignatureOnTx\ttx.historicalAttachment\thistoricalAttachment.update\thistorical_attachments\tPARAMETRO(tx)\t×1",
+      "reason": "persistPendingSignatureOnTx não atualiza mais historicalAttachment diretamente; a reserva e a transição passaram ao helper escritor único."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-archive/historical-attachment-origin.ts\t-.resolveHistoricalAttachmentOrigin\ttx.historicalRecord\thistoricalRecord.findFirst\thistorical_records\tPARAMETRO(tx)\t×2",
+      "reason": "Obtém a origem do registro ou verifica o sistema de origem da custódia aberta no tx de withTenantRls, com tenant_id."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-archive/historical-attachment-origin.ts\t-.resolveHistoricalAttachmentOrigin\ttx.historicalAttachment\thistoricalAttachment.findFirst\thistorical_attachments\tPARAMETRO(tx)\t×1",
+      "reason": "Recusa sistema divergente para a mesma origem e papel no tx de withTenantRls, com tenant_id."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-archive/historical-attachment-origin.ts\t-.lockHistoricalAttachmentByOrigin\ttx\tRAW-SQL($executeRaw)\thistorical_attachments\tPARAMETRO(tx)\t×1",
+      "reason": "Reserva uma linha por chave tenant+origem via INSERT ... ON CONFLICT DO NOTHING no tx de withTenantRls."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-archive/historical-attachment-origin.ts\t-.lockHistoricalAttachmentByOrigin\ttx\tRAW-SQL($queryRaw)\thistorical_attachments\tPARAMETRO(tx)\t×2",
+      "reason": "Trava a linha por origem e só completa campos nulos de colocação/dono sob o mesmo tenant."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-archive/historical-attachment-origin.ts\t-.markHistoricalAttachmentStored\ttx.historicalAttachment\thistoricalAttachment.findFirst\thistorical_attachments\tPARAMETRO(tx)\t×1",
+      "reason": "Lê manifest_ref da linha tenant+id antes da marcação stored, no tx de withTenantRls."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-archive/historical-attachment-origin.ts\t-.markHistoricalAttachmentStored\ttx.historicalAttachment\thistoricalAttachment.updateMany\thistorical_attachments\tPARAMETRO(tx)\t×1",
+      "reason": "Marca stored condicionalmente por tenant+id; status diferente de stored impede reescrita."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-archive/historical-attachment-origin.ts\t-.recordHistoricalAttachmentNonStored\ttx.historicalAttachment\thistoricalAttachment.updateMany\thistorical_attachments\tPARAMETRO(tx)\t×1",
+      "reason": "Registra estado não armazenado por tenant+id sem rebaixar peça já stored."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-archive/historical-attachment-origin.ts\t-.reservePendingPieceOnTx\ttx.historicalAttachment\thistoricalAttachment.updateMany\thistorical_attachments\tPARAMETRO(tx)\t×1",
+      "reason": "Grava reserva pendente de chave/hash no registro tenant+id antes do I/O externo."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-archive/historical-attachment-origin.ts\t-.markPieceStoredOnTx\ttx\tRAW-SQL($queryRaw)\thistorical_attachments\tPARAMETRO(tx)\t×1",
+      "reason": "Trava a mesma origem tenant-primeiro para conferir chave/hash antes de marcar stored."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/importers/m02-media.import.ts\t-.readOriginSnapshot\ttx.historicalAttachment\thistoricalAttachment.findFirst\thistorical_attachments\tPARAMETRO(tx)\t×1",
+      "reason": "Leitura somente do estado da origem para replay e paridade; filtra tenant+sistema+tabela+chave+coluna+papel no tx de withTenantRls."
+    }
+  ]
+}

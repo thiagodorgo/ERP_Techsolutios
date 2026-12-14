@@ -43,7 +43,18 @@ if (!connectionString) {
       updatedAt: new Date(),
     });
     const stubResolver: TariffResolver = async () => makeTariff(10);
-    const service = new ChargeService(new RlsPrismaChargeRepository(client), stubResolver);
+    // B-LEG-M03-03r — o portão de pátio usa o MESMO serviço de impound dedicado (mesmo client RLS), não o default
+    // env-gate; assim createManual abaixo lê o processo criado nesta conexão com o predicado canônico.
+    const service = new ChargeService(
+      new RlsPrismaChargeRepository(client),
+      stubResolver,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      (actor, id) => impound.get(actor, id),
+    );
 
     const suffix = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
     let tenantId: string | undefined;
@@ -52,6 +63,11 @@ if (!connectionString) {
       const tenant = await client.tenant.create({ data: { name: `CHG Tenant ${suffix}`, slug: `chg-${suffix}` } });
       tenantId = tenant.id;
       const user = await client.user.create({ data: { tenant_id: tenant.id, name: "CHG User", email: `chg-${suffix}@example.com` } });
+      // B-LEG-M03-03r — recorte-patio-03r "falha fechado": sem concessão, service.list/createManual caem no
+      // assertChargeProcessInScopeInTx (leitura canônica user_access_scopes). Grant ORGANIZATION = organização inteira.
+      await client.userAccessScope.create({
+        data: { tenant_id: tenant.id, user_id: user.id, scope_type: "ORGANIZATION", created_by: user.id, updated_by: user.id },
+      });
       const profile = await client.jurisdictionProfile.create({
         data: { tenant_id: tenant.id, name: `CHG Perfil ${suffix}`, scope: "PUBLIC_AGREEMENT", daily_model: "ROLLING_24H", daily_cap: "SIX_MONTHS" },
       });
@@ -170,6 +186,8 @@ if (!connectionString) {
           await tx.$executeRawUnsafe(`DELETE FROM audit_logs WHERE tenant_id = '${tenantId}'::uuid`);
           await tx.$executeRawUnsafe(`DELETE FROM jurisdiction_profiles WHERE tenant_id = '${tenantId}'::uuid`);
           await tx.$executeRawUnsafe(`DELETE FROM service_catalog WHERE tenant_id = '${tenantId}'::uuid`);
+          await tx.$executeRawUnsafe(`DELETE FROM user_access_scopes WHERE tenant_id = '${tenantId}'::uuid`);
+          await tx.$executeRawUnsafe(`DELETE FROM yards WHERE tenant_id = '${tenantId}'::uuid`);
           await tx.$executeRawUnsafe(`DELETE FROM users WHERE tenant_id = '${tenantId}'::uuid`);
           await tx.$executeRawUnsafe(`DELETE FROM tenants WHERE id = '${tenantId}'::uuid`);
         });

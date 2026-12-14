@@ -29,6 +29,7 @@ type SettlementRow = {
   readonly title_id: string;
   readonly occurred_at: Date;
   readonly amount_cents: string;
+  readonly abatement_cents: string;
   readonly payment_method: string;
   readonly account_id: string;
   readonly party_name: string;
@@ -48,12 +49,16 @@ export class PrismaFinancialSettlementRepository implements FinancialSettlementR
              e.title_id,
              e.occurred_at,
              (e.amount * 100)::bigint::text AS amount_cents,
+             COALESCE((a.amount * 100)::bigint, 0)::text AS abatement_cents,
              e.payment_method,
              e.account_id,
              t.party_name,
              t.document
         FROM financial_entries e
         JOIN financial_titles t ON t.id = e.title_id AND t.tenant_id = e.tenant_id
+        LEFT JOIN financial_title_abatements a
+          ON a.tenant_id = e.tenant_id AND a.settlement_entry_id = e.id AND a.reverses_abatement_id IS NULL
+         AND NOT EXISTS (SELECT 1 FROM financial_title_abatements ar WHERE ar.tenant_id = a.tenant_id AND ar.reverses_abatement_id = a.id)
        WHERE ${Prisma.join(filters, " AND ")}
        ORDER BY e.occurred_at DESC, e.id DESC
        LIMIT ${input.limit} OFFSET ${input.offset}
@@ -145,6 +150,7 @@ function mapSettlementRow(row: SettlementRow): FinancialSettlementItem {
     titleId: row.title_id,
     occurredAt: row.occurred_at,
     amountCents: Number(row.amount_cents),
+    abatementCents: Number(row.abatement_cents),
     paymentMethod: row.payment_method,
     accountId: row.account_id,
     partyName: row.party_name,

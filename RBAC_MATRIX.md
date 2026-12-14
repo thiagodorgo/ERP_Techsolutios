@@ -111,6 +111,16 @@ Baseline authorization matrix for the ERP Techsolutions multi-tenant SaaS ERP. T
 - `parties:external_lookup` — papéis: `super_admin`, `tenant_admin`, `platform_admin`, `operator`, `legacy_yard_operator`, `legacy_yard_supervisor`. A regra operacional anterior permanece na seção de consulta externa.
 - `parties:update_address` — papéis: `super_admin`, `tenant_admin`, `platform_admin`, `legacy_yard_supervisor`, `legacy_unit_manager`, `legacy_unit_authority_manager`, `legacy_complement_notify_presentations`.
 
+### Veículos a apresentar (B-LEG-M05-08a)
+
+As quatro chaves abaixo **nascem bloqueadas** para `super_admin`, `platform_admin` e `tenant_admin` (regra do dono "permissão nova nasce bloqueada para os administradores"): nenhum desses papéis as recebe, nem do catálogo, nem do banco, nem de papel misto, nem de concessão individual `allow` (o resolvedor aplica o bloqueio ao efetivo final; a negação individual continua vencendo). A liberação de `tenant_admin` é pergunta ao dono, ainda sem resposta. Distribuição aprovada para os demais papéis (28 pares):
+
+- `presentation:read` (e a chave de tela `screen:patios.presentations`) — `manager`, `operator`, `legacy_consultation`, `legacy_management_consultation`, `legacy_yard_operator`, `legacy_release_operator`, `legacy_yard_supervisor`, `legacy_unit_manager`, `legacy_unit_authority_manager`, `legacy_complement_notify_presentations`.
+- `presentation:manage` (baixar como apresentado, notificar, corrigir) — `manager`, `legacy_yard_supervisor`, `legacy_unit_manager`, `legacy_unit_authority_manager`, `legacy_complement_notify_presentations`.
+- `presentation:void` (anular com motivo) — `manager`, `legacy_unit_manager`, `legacy_unit_authority_manager`.
+
+Consequência declarada: `legacy_yard_operator` e `legacy_release_operator` deixam de baixar e de anular (a lei `PLANO/M05.md:345-346` não lhes dá `manage`/`void`); a criação da obrigação pela liberação continua com `impound:transition` + `release:process` e agora exige também `presentation:read`.
+
 O Gestor vê dado pessoal completo por `D-DONO-0412-GESTOR-CARTA-ENDERECO`; `parties:read_personal` isolada não abre a tela Pessoas. O complemento só corrige endereço. A máscara é aplicada pelo servidor, e as aberturas completas por lista, detalhe, pessoas do processo, cadastro no processo e carta são registradas antes da resposta.
 - `fiscal_config:manage`: tenant_admin e manager cadastram somente novas versões em rascunho; registros não são apagados nem alterados em lugar.
 - Configuração no escopo do grupo exige, além da permissão, a marca ativa de gestor do grupo para a identidade autenticada. Impostos estaduais e federais só aceitam esse escopo. Imposto municipal aceita grupo ou pátio.
@@ -118,8 +128,8 @@ O Gestor vê dado pessoal completo por `D-DONO-0412-GESTOR-CARTA-ENDERECO`; `par
 
 ### Emissão de NFS-e por encargo do pátio (B-LEG-M07-02a)
 
-- `fiscal_documents:issue`: emitir a NFS-e de um encargo do pátio (`POST /api/v1/impound-processes/:processId/charges/:chargeId/nfse`). Este bloco **não cria concessão nova** — a pergunta P2 do plano B-LEG-M07-02 (quem recebe a chave) segue sem resposta do dono, então nada foi acrescentado a papel canônico, ao catálogo ou ao seed.
-- Medido na `main`: `tenant_admin` **já** carrega `fiscal_documents:issue` no catálogo de papéis, e o complemento legado individual `legacy_complement_issue_fiscal_document` ("Emitir nota do veículo") também. `manager`, `finance`, `auditor`, `operator`, `viewer`, `support` e `inventory` **não** carregam: para esses a rota é fail-closed e responde `403 permission_required`. A matriz não expressava essa distribuição; a divergência medida entre matriz e catálogo fica registrada para a resposta de P2, e até lá vale o catálogo existente, sem ampliação.
+- `fiscal_documents:issue` + `screen:patios:processo:nfse`: tenant_admin, manager e finance, ou usuário com liberação individual explícita para ambas; sempre dentro dos pátios de `UserAccessScope`, com `deny` prevalecendo. Auditor e perfis somente leitura não emitem. A rota `POST /api/v1/impound-processes/:processId/charges/:chargeId/nfse` exige as duas chaves em sequência.
+- O complemento legado `legacy_complement_issue_fiscal_document` preserva a ação, mas não substitui a liberação individual da tela. Grant individual não amplia o alcance geográfico: pátio ou organização alheios continuam `404` uniforme.
 - Emitir e ler são chaves distintas: a leitura do documento (`GET` no mesmo caminho) usa `fiscal_documents:read`, já distribuída na seção anterior. O complemento que emite não lê.
 - Além da permissão, emitir exige o escopo de pátio do ator (`UserAccessScope`). Processo de outra organização, ou de pátio fora do escopo, responde **404 uniforme** — sem confirmar existência.
 - Resposta pública em allowlist estrita: `id`, `status`, `totalAmount`, `currency`, `recipientRole`. Nunca CPF/CNPJ, endereço do tomador, referência da credencial, digest do payload, identificador externo bruto ou `tenant_id`.

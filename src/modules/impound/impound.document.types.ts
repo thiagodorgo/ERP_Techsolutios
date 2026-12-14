@@ -3,7 +3,9 @@
 // IMUTÁVEL: correção = nova versão com reason obrigatório; reimprimir lê a versão congelada. document_type é
 // validado na APP (enum pequeno e aditivo-friendly — M03/M06 acrescentam tipos sem mexer na tabela).
 
-export const DOCUMENT_TYPES = ["RELEASE_RECEIPT", "AUCTION_COMMITMENT_TERM", "REPAIR_PRESENTATION_TERM"] as const;
+// B-LEG-M01-01b — JUDICIAL_RELEASE_TERM: termo de liberação judicial (status 18 do velho), emitido na saída
+// judicial dedicada. Aditivo ao enum validado na APP (M01-07): não mexe na tabela nem nos tipos existentes.
+export const DOCUMENT_TYPES = ["RELEASE_RECEIPT", "AUCTION_COMMITMENT_TERM", "REPAIR_PRESENTATION_TERM", "JUDICIAL_RELEASE_TERM"] as const;
 export type ImpoundDocumentType = (typeof DOCUMENT_TYPES)[number];
 
 // §2.8/allowlist — o payload congelado é um JSONB-objeto e NUNCA carrega chave de segredo/infraestrutura
@@ -48,6 +50,24 @@ export type AuctionDocumentSubject = {
 export type RepairPresentationDocumentSubject = {
   readonly dueAt: Date;
   readonly presentedAt?: Date;
+};
+
+// B-LEG-M01-01b — retrato autoritativo do ato judicial para o termo. Derivado do ProcessExit(kind=JUDICIAL) +
+// processo + pátio (findJudicialReleaseSubject), nunca do corpo do cliente. O payload congelado reproduz a
+// variante judicial do termo velho (A-imp): títulos/textos fixos + dados do ato na ordem do molde.
+export type JudicialReleaseDocumentSubject = {
+  readonly yardName?: string;
+  readonly vehiclePlate?: string;
+  readonly vehicleBrand?: string;
+  readonly vehicleModel?: string;
+  readonly enteredAt?: Date;
+  readonly exitAt: Date;
+  readonly courtCaseNumber: string;
+  readonly courtName: string;
+  readonly officerName: string;
+  readonly officerFunctionalId?: string;
+  readonly orderReference: string;
+  readonly debtOpenAmount: string;
 };
 
 export type CreateImpoundDocumentInput = {

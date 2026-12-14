@@ -1,3 +1,8 @@
+import {
+  canAccessScopedResource,
+  type EffectiveUserAccessScope,
+  type ScopedResource,
+} from "../core-saas/access-scope/user-access-scope.js";
 import type { Permission, Role } from "../core-saas/permissions/catalog.js";
 import type { ProfileScope } from "../jurisdiction/jurisdiction.types.js";
 import type { DeliverySummary } from "./impound.notification-dispatch.types.js";
@@ -107,6 +112,49 @@ export type NotificationAttachmentInput = {
   readonly checksumSha256?: string;
   readonly storageProvider?: string;
   readonly storageKey?: string;
+};
+
+// B-LEG-M05-06 F1 — REGISTRO ANTECIPADO de uma OWNER_INITIAL EFETIVAMENTE REALIZADA (E-M05-06, decisão do dono).
+// Cria ISSUED direto (não há linha DUE ainda), com as DUAS datas: `issuedAt` (FATO informado) e o `occurredAt`
+// (REGISTRO, relógio do servidor). `kind` é FIXADO no servidor (OWNER_INITIAL) — a guarda do repositório é
+// defesa em profundidade (o corpo HTTP nunca fornece kind). `dueAt` = marco do perfil (computeNotificationSchedule),
+// NUNCA fabricado. `tenantId` sempre das claims do ator.
+export type RegisterPerformedNotificationInput = {
+  readonly tenantId: string;
+  readonly processId: string;
+  readonly notificationId: string; // UUID do servidor, gerado uma vez ao aceitar o ato (R1 C3), antes do dispatch.
+  readonly kind: NotificationKind;
+  readonly dueAt: Date;
+  readonly issuedAt: Date;
+  readonly channel: NotificationChannel;
+  readonly recipientRef?: string;
+  readonly issueNote?: string;
+  readonly comprovante?: NotificationAttachmentInput;
+  readonly proofType: NotificationChannel; // categoria da peça de prova (== canal; usado no metadata do Attachment)
+  readonly actorId: string;
+  readonly occurredAt: Date;
+  readonly firstDispatch?: FirstDispatchInput;
+};
+
+// Resultado do ato sob o lock: distingue o registro novo (created) do já existente (already_registered → 409).
+export type RegisterPerformedOutcome =
+  | { readonly outcome: "created"; readonly notification: ProcessNotification }
+  | { readonly outcome: "already_registered" };
+
+// Predicado ÚNICO de acesso do ato novo (pátio/autoridade do processo), consumido pelo serviço (pré-lock) e pelo
+// executor Prisma/memória (sob o lock). Recusa = 404 uniforme (indistinguível de processo inexistente). Fail-closed:
+// sem grant aplicável, nega (canAccessScopedResource já falha fechado).
+export function canRegisterPerformedResource(
+  performedScope: EffectiveUserAccessScope,
+  performedResource: ScopedResource,
+): boolean {
+  return canAccessScopedResource(performedScope, performedResource);
+}
+
+// Localização mínima do processo para autorizar o ato ANTES de ler regime/datas/prova (R1 C2). authorityId = profileId.
+export type ProcessLocation = {
+  readonly yardId?: string;
+  readonly authorityId?: string;
 };
 
 // DUE→WAIVED (dispensa fundamentada; reason obrigatório).

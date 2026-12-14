@@ -90,6 +90,30 @@ export function parseAmount(value: unknown): number {
   return assertMoneyInRange(rounded, "amount");
 }
 
+export function parseOptionalAbatementAmount(value: unknown): number {
+  if (value === undefined || value === null || value === "") return 0;
+  const text = typeof value === "number" ? String(value) : typeof value === "string" ? value.trim() : "";
+  if (!/^\d+(?:\.\d{1,2})?$/.test(text)) {
+    throw new FinancialEntryError(400, "FINANCIAL_ENTRY_INVALID", "invalid_amount_precision", "abatementAmount must have at most two decimal places.");
+  }
+  const amount = Number(text);
+  if (!Number.isFinite(amount) || amount <= 0) {
+    throw new FinancialEntryError(400, "FINANCIAL_ENTRY_INVALID", "invalid_amount", "abatementAmount must be greater than zero.");
+  }
+  return assertMoneyInRange(amount, "abatementAmount");
+}
+
+export function parseAbatementReason(value: unknown, required: boolean): string | undefined {
+  const reason = optionalString(value);
+  if (required && reason === undefined) {
+    throw new FinancialEntryError(400, "FINANCIAL_ENTRY_INVALID", "abatement_reason_required", "abatementReason is required with an abatement.");
+  }
+  if (reason !== undefined && reason.length > 500) {
+    throw new FinancialEntryError(400, "FINANCIAL_ENTRY_INVALID", "invalid_abatement_reason", "abatementReason must be at most 500 characters.");
+  }
+  return reason;
+}
+
 // currency = moeda da CONTA. Body opcional: ausente → herda a moeda da conta; presente → precisa BATER com
 // a conta (senão 422 currency_mismatch). Formato inválido (não 3 letras) → 400 invalid_currency.
 export function resolveCurrency(value: unknown, accountCurrency: string): string {

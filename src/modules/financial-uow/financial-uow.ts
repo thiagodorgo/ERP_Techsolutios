@@ -10,6 +10,11 @@ import type {
 } from "../financial-entries/financial-entry.repository.js";
 import type { FinancialEntry } from "../financial-entries/financial-entry.types.js";
 import type {
+  FinancialAbatementRepository,
+  InMemoryFinancialAbatementRepository,
+} from "../financial-entries/financial-abatement.repository.js";
+import type { FinancialAbatement } from "../financial-entries/financial-abatement.types.js";
+import type {
   FinancialPeriodCloseRepository,
   FinancialTitleRepository,
   InMemoryFinancialTitleRepository,
@@ -85,6 +90,7 @@ export interface FinancialUowContext {
   // histórico falha, a alteração não acontece (A20); se a alteração falha, o histórico some junto.
   readonly titleChanges: FinancialTitleChangeRepository;
   readonly entries: FinancialEntryRepository;
+  readonly abatements: FinancialAbatementRepository;
   // B-O6R-02 F5 (Ω6R-DIN-003) — cheques na MESMA unidade: clear/bounce fazem transição (CAS) +
   // lançamento + vínculo juntos; falha → o cheque volta ao estado anterior PELO BANCO (rollback).
   readonly cheques: ChequeRepository;
@@ -118,6 +124,7 @@ export type MemoryFinancialUowDeps = {
   // do dublê; ausente, o contexto expõe um fail-closed (qualquer uso lança).
   readonly titleChanges?: InMemoryFinancialTitleChangeRepository;
   readonly entries: InMemoryFinancialEntryRepository;
+  readonly abatements?: InMemoryFinancialAbatementRepository;
   readonly cheques: InMemoryChequeRepository;
   readonly workOrderItems: InMemoryWorkOrderFinancialItemRepository;
   readonly customers: InMemoryCustomerRepository;
@@ -137,6 +144,7 @@ export class MemoryFinancialUnitOfWork implements FinancialUnitOfWork {
       const launchJournal = this.deps.launches ? new TenantRowJournal(this.deps.launches, tenantId) : undefined;
       const titleChangeJournal = this.deps.titleChanges ? new TenantRowJournal(this.deps.titleChanges, tenantId) : undefined;
       const entryJournal = new TenantRowJournal(this.deps.entries, tenantId);
+      const abatementJournal = this.deps.abatements ? new TenantRowJournal(this.deps.abatements, tenantId) : undefined;
       const chequeJournal = new TenantRowJournal(this.deps.cheques, tenantId);
       const workOrderItemJournal = new TenantRowJournal(this.deps.workOrderItems, tenantId);
       const customerJournal = new TenantRowJournal(this.deps.customers, tenantId);
@@ -150,6 +158,10 @@ export class MemoryFinancialUnitOfWork implements FinancialUnitOfWork {
             ? journaledTitleChanges(this.deps.titleChanges, titleChangeJournal)
             : missingTitleChangeRepository(),
         entries: journaledEntries(this.deps.entries, entryJournal),
+        abatements:
+          this.deps.abatements && abatementJournal
+            ? journaledAbatements(this.deps.abatements, abatementJournal)
+            : missingAbatementsRepository(),
         cheques: journaledCheques(this.deps.cheques, chequeJournal),
         workOrderItems: journaledWorkOrderItems(this.deps.workOrderItems, workOrderItemJournal, tenantId),
         customers: journaledCustomers(this.deps.customers, customerJournal),
@@ -171,6 +183,7 @@ export class MemoryFinancialUnitOfWork implements FinancialUnitOfWork {
         titleChangeJournal?.rollback();
         workOrderItemJournal.rollback();
         chequeJournal.rollback();
+        abatementJournal?.rollback();
         entryJournal.rollback();
         titleJournal.rollback();
         supplierJournal.rollback();
@@ -290,6 +303,13 @@ export const ENTRY_REPO_KIND = {
   sumByAccount: "read",
   reset: "test_reset",
 } as const satisfies Record<keyof FinancialEntryRepository, UowMemberKind>;
+
+export const ABATEMENT_REPO_KIND = {
+  create: "write",
+  findActiveBySettlementEntry: "read",
+  findActiveByTitle: "read",
+  reset: "test_reset",
+} as const satisfies Record<keyof FinancialAbatementRepository, UowMemberKind>;
 
 export const CHEQUE_REPO_KIND = {
   create: "write",
@@ -521,6 +541,28 @@ function journaledEntries(base: InMemoryFinancialEntryRepository, journal: Tenan
   };
 }
 
+function journaledAbatements(
+  base: InMemoryFinancialAbatementRepository,
+  journal: TenantRowJournal<FinancialAbatement>,
+): FinancialAbatementRepository {
+  return {
+    create: async (input) => {
+      const created = await base.create(input);
+      journal.remember(created.id, undefined);
+      return created;
+    },
+    findActiveBySettlementEntry: (tenantId, entryId) => base.findActiveBySettlementEntry(tenantId, entryId),
+    findActiveByTitle: (tenantId, titleId) => base.findActiveByTitle(tenantId, titleId),
+  };
+}
+
+function missingAbatementsRepository(): FinancialAbatementRepository {
+  const fail = async (): Promise<never> => {
+    throw new Error("financial uow: the abatements repository was not provided by the caller");
+  };
+  return { create: fail, findActiveBySettlementEntry: fail, findActiveByTitle: fail };
+}
+
 function journaledCheques(base: InMemoryChequeRepository, journal: TenantRowJournal<Cheque>): ChequeRepository {
   return {
     create: async (input) => {
@@ -638,6 +680,7 @@ async function createFinancialUnitOfWork(): Promise<FinancialUnitOfWork> {
       launches: titleModule.getMemoryFinancialTitleLaunchRepositoryForTests(),
       titleChanges: titleModule.getMemoryFinancialTitleChangeRepositoryForTests(),
       entries: entryModule.getMemoryFinancialEntryRepositoryForTests(),
+      abatements: entryModule.getMemoryFinancialAbatementRepositoryForTests(),
       cheques: chequeModule.getMemoryChequeRepositoryForTests(),
       workOrderItems: workOrderItemModule.getMemoryWorkOrderFinancialRepositoryForTests(),
       customers: customerModule.getMemoryCustomerRepositoryForTests(),

@@ -45,6 +45,9 @@ if (!connectionString) {
         const tenant = await admin.tenant.create({ data: { name: slug, slug } });
         tenantIds.push(tenant.id);
         const user = await admin.user.create({ data: { tenant_id: tenant.id, name: label, email: `${slug}@example.com` } });
+        // recorte-patio-03r semente: concessão ORGANIZATION ao ator (só semente; nenhuma asserção muda).
+        await admin.$executeRaw`INSERT INTO user_access_scopes (tenant_id, user_id, scope_type, created_by, updated_by)
+          VALUES (${tenant.id}::uuid, ${user.id}::uuid, 'ORGANIZATION', ${user.id}::uuid, ${user.id}::uuid)`;
         const profile = await admin.jurisdictionProfile.create({ data: {
           tenant_id: tenant.id, name: slug, scope: "PUBLIC_AGREEMENT", owner_notif_days: 5,
           notice_edict_day: 10, auction_eligible_day: 60, auction_edict_business_days: 15,
@@ -85,7 +88,7 @@ if (!connectionString) {
       for (const tenantId of tenantIds) {
         await admin.$transaction(async (tx) => {
           await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
-          for (const table of ["process_charge_comments", "impound_processes", "jurisdiction_profiles", "users"]) {
+          for (const table of ["process_charge_comments", "impound_processes", "jurisdiction_profiles", "user_access_scopes", "users"]) {
             await tx.$executeRawUnsafe(`DELETE FROM ${table} WHERE tenant_id = $1::uuid`, tenantId);
           }
           await tx.$executeRaw`DELETE FROM tenants WHERE id = ${tenantId}::uuid`;

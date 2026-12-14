@@ -1,0 +1,59 @@
+import type { Prisma, PrismaClient } from "@prisma/client";
+
+import { withTenantRls } from "../../database/rls.js";
+import type { FinancialAbatementRepository } from "./financial-abatement.repository.js";
+import type { CreateFinancialAbatementInput, FinancialAbatement } from "./financial-abatement.types.js";
+
+type Db = Prisma.TransactionClient | PrismaClient;
+
+function mapRow(row: {
+  id: string; tenant_id: string; title_id: string; settlement_entry_id: string; amount: Prisma.Decimal;
+  reason: string; reverses_abatement_id: string | null; created_by: string; created_at: Date;
+}): FinancialAbatement {
+  return {
+    id: row.id, tenantId: row.tenant_id, titleId: row.title_id, settlementEntryId: row.settlement_entry_id,
+    amount: Number(row.amount), reason: row.reason,
+    reversesAbatementId: row.reverses_abatement_id ?? undefined, createdBy: row.created_by, createdAt: row.created_at,
+  };
+}
+
+export class PrismaFinancialAbatementRepository implements FinancialAbatementRepository {
+  constructor(private readonly db: Db) {}
+
+  async create(input: CreateFinancialAbatementInput): Promise<FinancialAbatement> {
+    return mapRow(await this.db.financialTitleAbatement.create({ data: {
+      tenant_id: input.tenantId, title_id: input.titleId, settlement_entry_id: input.settlementEntryId,
+      amount: input.amount, reason: input.reason, reverses_abatement_id: input.reversesAbatementId,
+      created_by: input.createdBy,
+    } }));
+  }
+
+  async findActiveBySettlementEntry(tenantId: string, settlementEntryId: string): Promise<FinancialAbatement | undefined> {
+    return this.findActive(tenantId, { settlement_entry_id: settlementEntryId });
+  }
+
+  async findActiveByTitle(tenantId: string, titleId: string): Promise<FinancialAbatement | undefined> {
+    return this.findActive(tenantId, { title_id: titleId });
+  }
+
+  private async findActive(tenantId: string, where: { settlement_entry_id?: string; title_id?: string }): Promise<FinancialAbatement | undefined> {
+    const row = await this.db.financialTitleAbatement.findFirst({
+      where: { tenant_id: tenantId, ...where, reverses_abatement_id: null, reversals: { none: {} } },
+      orderBy: { created_at: "desc" },
+    });
+    return row ? mapRow(row) : undefined;
+  }
+}
+
+export class RlsPrismaFinancialAbatementRepository implements FinancialAbatementRepository {
+  constructor(private readonly prisma: PrismaClient) {}
+  create(input: CreateFinancialAbatementInput): Promise<FinancialAbatement> {
+    return withTenantRls(this.prisma, input.tenantId, (tx) => new PrismaFinancialAbatementRepository(tx).create(input));
+  }
+  findActiveBySettlementEntry(tenantId: string, settlementEntryId: string): Promise<FinancialAbatement | undefined> {
+    return withTenantRls(this.prisma, tenantId, (tx) => new PrismaFinancialAbatementRepository(tx).findActiveBySettlementEntry(tenantId, settlementEntryId));
+  }
+  findActiveByTitle(tenantId: string, titleId: string): Promise<FinancialAbatement | undefined> {
+    return withTenantRls(this.prisma, tenantId, (tx) => new PrismaFinancialAbatementRepository(tx).findActiveByTitle(tenantId, titleId));
+  }
+}

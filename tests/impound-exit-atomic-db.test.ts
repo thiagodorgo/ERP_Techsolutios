@@ -35,6 +35,18 @@ test("T-08/M6: o wrapper RLS delega toda a saida a uma unica transacao", () => {
     source.indexOf("private async createLinkedProcess(input: OtherDestinationExitInput)"),
   );
   assert.match(transactionBody, /await yard\.vacate\(/, "a liberacao da vaga precisa permanecer dentro do corpo transacional");
+
+  // B-LEG-M01-01b (T-08/M6) — a saída judicial também delega a uma ÚNICA tx RLS e libera a vaga DENTRO dela.
+  assert.match(
+    source,
+    /performJudicialExit\(input: JudicialExitInput\): Promise<ImpoundProcessExitResult> \{\s+return withTenantRls\(this\.prismaClient, input\.tenantId, \(tx\) => new PrismaImpoundRepository\(tx\)\.performJudicialExit\(input\)\);\s+\}/,
+    "o wrapper judicial nao pode abrir uma segunda transacao para liberar a vaga",
+  );
+  const judicialBody = source.slice(
+    source.indexOf("async performJudicialExit(input: JudicialExitInput)"),
+    source.indexOf("private async createLinkedProcess(input: OtherDestinationExitInput)"),
+  );
+  assert.match(judicialBody, /await yard\.vacate\(/, "a liberacao da vaga judicial precisa permanecer dentro do corpo transacional");
 });
 
 test("T-08: falhas depois do ato e da vaga revertem tudo; replay concorrente grava um unico ato", async () => {
@@ -214,6 +226,50 @@ test("T-08: falhas depois do ato e da vaga revertem tudo; replay concorrente gra
     assert.equal([raceA.status, raceB.status].filter((status) => status === 201).length, 1, `statuses=${raceA.status},${raceB.status}`);
     assert.equal(await admin.processExit.count({ where: { tenant_id: tenant.id, process_id: concurrent.process.id } }), 1);
     assert.equal(await admin.custodyEvent.count({ where: { tenant_id: tenant.id, process_id: concurrent.process.id } }), 1);
+
+    // B-LEG-M01-01b (T-08) — a saída judicial é uma ÚNICA tx: falha depois do ato (no termo) reverte
+    // processo/vaga/ato/evento/termo; replay concorrente grava um único ato judicial.
+    const judicialAct = await seedProcess("JACT");
+    const judicialRace = await seedProcess("JRACE");
+    for (const seeded of [judicialAct, judicialRace]) {
+      await admin.processCharge.create({
+        data: { tenant_id: tenant.id, process_id: seeded.process.id, kind: "REMOVAL", quantity: "1.00", unit_amount: "150.00", total_amount: "150.00" },
+      });
+    }
+    const judicialHeaders = { ...headers, "x-permissions": "impound:read,impound:transition,release:process" };
+    const judicialBody = () => ({
+      court_case_number: "0001234-56.2026.8.26.0100",
+      court_name: "1a Vara Civel",
+      officer_name: "Oficial de Justica",
+      officer_functional_id: "FUNC-123",
+      order_reference: "Oficio 123/2026",
+      exit_at: new Date().toISOString(),
+    });
+    const postJudicial = (processId: string) => fetch(`${baseUrl}/api/v1/impound-processes/${processId}/judicial-exit`, {
+      method: "POST", headers: judicialHeaders, body: JSON.stringify(judicialBody()),
+    });
+    const docCount = (processId: string) => admin.impoundProcessDocument.count({ where: { tenant_id: tenant.id, process_id: processId } });
+
+    const judicialBefore = await snapshot(judicialAct.process.id, judicialAct.spot.id);
+    const judicialDocBefore = await docCount(judicialAct.process.id);
+    const judicialSuffix = randomUUID().replaceAll("-", "");
+    const judicialFunction = `t08_fail_term_${judicialSuffix}`;
+    const judicialTrigger = `t08_fail_term_trg_${judicialSuffix}`;
+    await admin.$executeRawUnsafe(`CREATE FUNCTION ${judicialFunction}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.process_id = '${judicialAct.process.id}'::uuid THEN RAISE EXCEPTION 't08_judicial_term'; END IF; RETURN NEW; END $$`);
+    await admin.$executeRawUnsafe(`CREATE TRIGGER ${judicialTrigger} BEFORE INSERT ON impound_process_documents FOR EACH ROW EXECUTE FUNCTION ${judicialFunction}()`);
+    const judicialResponse = await postJudicial(judicialAct.process.id);
+    const judicialError = await judicialResponse.text();
+    assert.equal(judicialResponse.status, 400, judicialError);
+    await admin.$executeRawUnsafe(`DROP TRIGGER ${judicialTrigger} ON impound_process_documents`);
+    await admin.$executeRawUnsafe(`DROP FUNCTION ${judicialFunction}()`);
+    assert.deepEqual(await snapshot(judicialAct.process.id, judicialAct.spot.id), judicialBefore, "erro no termo judicial reverte processo/vaga/ato/evento");
+    assert.equal(await docCount(judicialAct.process.id), judicialDocBefore, "erro no termo judicial nao deixa termo parcial");
+
+    const [judicialRaceA, judicialRaceB] = await Promise.all([postJudicial(judicialRace.process.id), postJudicial(judicialRace.process.id)]);
+    assert.equal([judicialRaceA.status, judicialRaceB.status].filter((status) => status === 201).length, 1, `statuses=${judicialRaceA.status},${judicialRaceB.status}`);
+    assert.equal(await admin.processExit.count({ where: { tenant_id: tenant.id, process_id: judicialRace.process.id } }), 1);
+    assert.equal(await admin.custodyEvent.count({ where: { tenant_id: tenant.id, process_id: judicialRace.process.id } }), 1);
+    assert.equal(await docCount(judicialRace.process.id), 1);
   } finally {
     if (server) await new Promise<void>((resolve) => server!.close(() => resolve()));
     await role.drop();

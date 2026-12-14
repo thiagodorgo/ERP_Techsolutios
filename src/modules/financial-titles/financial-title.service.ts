@@ -11,6 +11,7 @@ import {
   InMemoryFinancialPeriodCloseRepository,
   InMemoryFinancialTitleRepository,
   amountBelowPaidError,
+  titleHasActiveAbatementError,
   isFinancialTitleListAggregator,
   invalidAccountReferenceError,
   invalidCostCenterReferenceError,
@@ -946,6 +947,7 @@ export class FinancialTitleService {
       });
       if (result.outcome === "not_found") throw titleNotFoundError();
       if (result.outcome === "amount_below_paid") throw amountBelowPaidError();
+      if (result.outcome === "title_has_active_abatement") throw titleHasActiveAbatementError();
       // B-LEG-M04-02c (§3.8, A19) — o histórico na MESMA transação da correção: o "antes" vem da linha
       // TRAVADA (findByIdForUpdate), nunca da leitura anterior à unidade; PATCH que não mudou nada não
       // grava linha. Recusa (404/422) sai acima, antes de qualquer gravação.
@@ -1076,7 +1078,7 @@ export class FinancialTitleService {
     if (title.status === "paid") {
       throw titleAlreadyPaidError();
     }
-    if (roundMoney(title.paidAmount + amount) > title.amount) {
+    if (roundMoney(title.paidAmount + title.abatementAmount + amount) > title.amount) {
       throw overpaymentError();
     }
   }

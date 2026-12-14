@@ -13,7 +13,6 @@ import {
 } from "../financial-entries/financial-entry.repository.js";
 import { applyTitlePaymentInUnit, assertTitlePaymentPeriodInUnit } from "../financial-entries/financial-entry.service.js";
 import { getMemoryImpoundRepositoryForTests } from "../impound/impound.service.js";
-import { createDefaultImpoundService } from "../impound/impound.service.js";
 import type { ServiceCatalogRepository } from "../service-catalog/service-catalog.repository.js";
 import { withChargeCatalogNames } from "./charge.names.js";
 import { getMemoryServiceCatalogRepositoryForTests } from "../service-catalog/service-catalog.service.js";
@@ -36,12 +35,19 @@ import {
 } from "./charge.repository.js";
 import { createRemovalTariffResolver } from "./charge-removal-tariff.js";
 import {
+  assertChargeProcessInScope,
+  chargeScopeTestHooks,
+  defaultChargeProcessReader,
+  type ChargeProcessReader,
+} from "./charge.process-access.js";
+import {
   ChargeError,
   ManualSettlementDuplicateActionError,
   RemovalDuplicateActionError,
   type AccrualContext,
   type AccrueProcessResult,
   type ChargeActorContext,
+  type ChargeActorReadScope,
   type ChargeKind,
   type ChargeStatement,
   type ChargeStatementCap,
@@ -50,6 +56,7 @@ import {
   type ManualSettlementResult,
   type ProcessCharge,
   type CreateChargeWithItemInput,
+  type EntryCompositionReceipt,
   type RegisterEntryCompositionResult,
   type RemovalUnitRunner,
   type ReleaseChargeState,
@@ -103,10 +110,34 @@ export class ChargeService {
     private readonly resolveSettlementUnit: () => Promise<SettlementUnitRunner> = createDefaultSettlementUnitRunner,
     private readonly resolveAccountReader: () => Promise<AccountReader> = createDefaultSettlementAccountReader,
     private readonly resolveRemovalUnit: () => Promise<RemovalUnitRunner> = createDefaultRemovalUnitRunner,
+    // B-LEG-M03-03r — o leitor do portão de pátio (o `ImpoundService.get`, que aplica o predicado canônico). Fica no
+    // FIM para não deslocar nenhum chamador posicional; injetável para teste.
+    private readonly getProcess: ChargeProcessReader = defaultChargeProcessReader,
   ) {}
+
+  // B-LEG-M03-03r — portão de pátio de TODO método de ator da cobrança (rejeição antecipada, antes de replay, trava,
+  // unidade ou leitura de dinheiro): fora do recorte = processo de id desconhecido (404 uniforme).
+  private async assertProcessInScope(actor: ChargeActorContext, processId: string, notFound: () => ChargeError = processNotFoundError): Promise<void> {
+    await assertChargeProcessInScope(actor, processId, this.getProcess, notFound);
+  }
+
+  // B-LEG-M03-03r — unidade de leitura de dinheiro de um ator. No Postgres, uma transação RLS com o processo FOR
+  // SHARE e a guarda de pátio disponível ao trabalho; sem unidade (memória), o próprio repositório e guarda vazia
+  // (a memória é da organização inteira e não tem concorrência).
+  private withActorReadUnit<T>(
+    actor: ChargeActorContext,
+    processId: string,
+    notFound: () => ChargeError,
+    work: (scope: ChargeActorReadScope) => Promise<T>,
+  ): Promise<T> {
+    const unit = this.repository.actorReadUnit;
+    if (unit) return unit.run(actor, processId, notFound, work);
+    return work({ charges: this.repository, assertActorInScope: async () => undefined });
+  }
 
   async createRemoval(actor: ChargeActorContext, processId: string, body: RawRecord): Promise<ProcessCharge> {
     const normalizedId = parseRequiredUuid(processId, "processId");
+    await this.assertProcessInScope(actor, normalizedId); // recorte-patio-03r removal
     const allowed = new Set(["client_action_id"]);
     const unexpected = Object.keys(body).find((key) => !allowed.has(key));
     if (unexpected) {
@@ -116,6 +147,9 @@ export class ChargeService {
     const unit = await this.resolveRemovalUnit();
     const execute = () =>
       unit.run(actor.tenantId, async (context) => {
+        // B-LEG-M03-03r — processo FOR UPDATE → pátio e ator FOR SHARE → concessões relidas NESTA tx, ANTES do
+        // replay por chave e de qualquer escrita: revogado ou movido depois do portão = 404, nada gravado.
+        await context.lockProcessAndAssertScope?.(actor, normalizedId); // recorte-patio-03r tx-removal
         const byAction = await context.charges.findRemovalByClientAction(actor.tenantId, clientActionId);
         if (byAction) {
           if (byAction.processId === normalizedId) return byAction;
@@ -171,6 +205,9 @@ export class ChargeService {
       return await execute();
     } catch (error) {
       if (!(error instanceof RemovalDuplicateActionError)) throw error;
+      // B-LEG-M03-03r — o perdedor do P2002 só devolve o recibo do vencedor se o ator AINDA alcança o processo.
+      await chargeScopeTestHooks().beforeDuplicateReplay?.("removal", actor, normalizedId);
+      await assertChargeProcessInScope(actor, normalizedId, this.getProcess); // recorte-patio-03r replay-removal
       const winner = await unit.peekRemoval(actor.tenantId, clientActionId);
       if (winner?.processId === normalizedId) return winner;
       throw new ChargeError(409, "CHARGE_CONFLICT", "client_action_id_reused", "A chave de ação já foi usada em outro processo.");
@@ -202,7 +239,11 @@ export class ChargeService {
   // GET /impound-processes/:id/charges — o ledger (charging:read).
   async list(actor: ChargeActorContext, processId: string): Promise<readonly ProcessCharge[]> {
     const normalizedId = parseRequiredUuid(processId, "processId");
-    const charges = await this.repository.listCharges({ tenantId: actor.tenantId, processId: normalizedId });
+    await this.assertProcessInScope(actor, normalizedId); // recorte-patio-03r list
+    const charges = await this.withActorReadUnit(actor, normalizedId, processNotFoundError, async (scope) => {
+      await scope.assertActorInScope(); // recorte-patio-03r read-ledger
+      return scope.charges.listCharges({ tenantId: actor.tenantId, processId: normalizedId });
+    });
     return this.catalogForNames ? withChargeCatalogNames(actor.tenantId, charges, this.catalogForNames) : charges;
   }
 
@@ -210,6 +251,7 @@ export class ChargeService {
   // do motor. ADJUSTMENT (RN-DIA-05) exige o encargo corrigido + carrega delta COM SINAL (append-only, nunca UPDATE).
   async createManual(actor: ChargeActorContext, processId: string, body: RawRecord): Promise<ProcessCharge> {
     const normalizedId = parseRequiredUuid(processId, "processId");
+    await this.assertProcessInScope(actor, normalizedId); // recorte-patio-03r manual
     const kind = parseManualValueChargeKind(body.kind);
     // Contrato do ledger (CHECK do banco): unit_amount/quantity SEMPRE >= 0 (magnitude); só total_amount carrega o
     // SINAL, e apenas para ADJUSTMENT (delta com sinal — D-Ω5P-CHG-04). Um ajuste de redução = total_amount negativo.
@@ -251,6 +293,7 @@ export class ChargeService {
       adjustmentOfChargeId,
       actorId: actor.userId,
       occurredAt: new Date(),
+      scopeActor: actor,
     });
   }
 
@@ -261,6 +304,7 @@ export class ChargeService {
   // do corpo na modalidade AMOUNT (Por Valor, quantidade 1); fora dela → 422 unit_amount_not_allowed.
   async createWithItem(actor: ChargeActorContext, processId: string, body: RawRecord): Promise<ProcessCharge> {
     const normalizedId = parseRequiredUuid(processId, "processId");
+    await this.assertProcessInScope(actor, normalizedId); // recorte-patio-03r item
     const serviceCatalogId = parseRequiredUuid(body.serviceCatalogId ?? body.service_catalog_id, "serviceCatalogId");
     const kind = parseManualChargeKind(body.kind);
     if (kind === "ADJUSTMENT") {
@@ -329,22 +373,37 @@ export class ChargeService {
       refDate: parseOptionalDateOnly(body.ref_date ?? body.refDate, "refDate"),
       actorId: actor.userId,
       occurredAt: new Date(),
+      scopeActor: actor,
     });
   }
 
   async getEntryComposition(actor: ChargeActorContext, processId: string) {
     const normalizedId = parseRequiredUuid(processId, "processId");
-    if (!await this.repository.loadAccrualContext(actor.tenantId, normalizedId)) {
-      throw new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
-    }
-    const receipt = await this.repository.getEntryComposition(actor.tenantId, normalizedId);
+    await this.assertProcessInScope(actor, normalizedId); // recorte-patio-03r entry-get
+    // B-LEG-M03-03r — o recibo da entrada é lido na unidade de leitura, com o recorte decidido nela.
+    const receipt = await this.withActorReadUnit(actor, normalizedId, processNotFoundError, async (scope) => {
+      await scope.assertActorInScope();
+      if (!await scope.charges.loadAccrualContext(actor.tenantId, normalizedId)) {
+        throw new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+      }
+      return scope.charges.getEntryComposition(actor.tenantId, normalizedId);
+    });
     return receipt
       ? { registered: true, exempt: receipt.exempt, exemptionReason: receipt.exemptionReason ?? null, itemCount: receipt.chargeIds.length, createdAt: receipt.createdAt }
       : { registered: false, exempt: false, exemptionReason: null, itemCount: 0, createdAt: null };
   }
 
+  // B-LEG-M03-03r (EMENDA-C9-03R, Opção A) — leitura de SISTEMA do recibo da entrada, para a guarda da transição
+  // RECEPTION→ACTIVE_CUSTODY (R-7). Quem chama é o leitor padrão do impound, que só chega aqui DEPOIS do portão
+  // humano da transição (`transition` → `this.get(actor, …)`). Sem ator e sem autorização própria; nenhuma rota a
+  // chama: valida o id e lê só o repositório (sem `loadAccrualContext`). Recibo ou undefined.
+  async getEntryCompositionReceipt(tenantId: string, processId: string): Promise<EntryCompositionReceipt | undefined> {
+    return this.repository.getEntryComposition(tenantId, parseRequiredUuid(processId, "processId"));
+  }
+
   async registerEntryComposition(actor: ChargeActorContext, processId: string, body: RawRecord): Promise<RegisterEntryCompositionResult> {
     const normalizedId = parseRequiredUuid(processId, "processId");
+    await this.assertProcessInScope(actor, normalizedId); // recorte-patio-03r entry-post
     const clientActionId = parseRequiredUuid(body.clientActionId ?? body.client_action_id, "clientActionId");
     const exemptionReason = optionalString(body.exemptionReason ?? body.exemption_reason, 500);
     const rawItems = body.items;
@@ -367,18 +426,8 @@ export class ChargeService {
     }
     validateRequestedEntryShape(requested.length, exemptionReason);
     const requestHash = canonicalEntryRequestHash({ clientActionId, items: requested, exemptionReason: exemptionReason ?? null });
-    const existing = await this.repository.getEntryComposition(actor.tenantId, normalizedId);
-    if (existing) {
-      if (existing.actorUserId === actor.userId && existing.clientActionId === clientActionId) {
-        if (existing.requestHash !== requestHash) {
-          throw new ChargeError(409, "CHARGE_CONFLICT", "idempotency_key_reused", "The idempotency key was already used with another request.");
-        }
-        const charges = (await this.repository.listCharges({ tenantId: actor.tenantId, processId: normalizedId }))
-          .filter((charge) => existing.chargeIds.includes(charge.id));
-        return { receipt: existing, charges, idempotentReplay: true };
-      }
-      throw new ChargeError(409, "CHARGE_CONFLICT", "entry_composition_already_registered", "Entry composition was already registered.");
-    }
+    // B-LEG-M03-03r (E-5) — sem replay fora da unidade: o recibo só é lido DENTRO de registerEntryComposition do
+    // repositório, depois da trava do processo e da guarda de pátio (tx-entry).
 
     const drafts: CreateChargeWithItemInput[] = [];
     const resolved: ResolvedEntryItem[] = [];
@@ -395,7 +444,7 @@ export class ChargeService {
     const validated = validateEntryComposition({ items: resolved, exemptionReason });
     return this.repository.registerEntryComposition({
       tenantId: actor.tenantId, actorUserId: actor.userId, clientActionId, processId: normalizedId,
-      requestHash, exemptionReason: validated.exemptionReason, charges: drafts,
+      requestHash, exemptionReason: validated.exemptionReason, charges: drafts, scopeActor: actor,
     });
   }
 
@@ -433,10 +482,17 @@ export class ChargeService {
   // a data pedida na HORA LOCAL atual; processo congelado usa min(pedido, frozen_at). A simulação não grava nada.
   async getStatement(actor: ChargeActorContext, processId: string, now: Date = new Date(), asOfDate?: string): Promise<ChargeStatement> {
     const normalizedId = parseRequiredUuid(processId, "processId");
-    const ctx = await this.repository.loadAccrualContext(actor.tenantId, normalizedId);
-    if (!ctx) {
-      throw new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
-    }
+    await this.assertProcessInScope(actor, normalizedId); // recorte-patio-03r statement
+    // B-LEG-M03-03r — contexto e ledger lidos numa unidade com processo, pátio e ator travados e o recorte decidido
+    // nela: revogado ou movido entre o portão e a consulta = 404, sem dinheiro na resposta.
+    const { ctx, lines } = await this.withActorReadUnit(actor, normalizedId, processNotFoundError, async (scope) => {
+      await scope.assertActorInScope(); // recorte-patio-03r read-statement
+      const accrual = await scope.charges.loadAccrualContext(actor.tenantId, normalizedId);
+      if (!accrual) {
+        throw new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+      }
+      return { ctx: accrual, lines: await scope.charges.listCharges({ tenantId: actor.tenantId, processId: normalizedId }) };
+    });
     // R-9 — instante simulado: a data pedida na hora local atual do pátio. Data anterior a hoje (local) → 422.
     let requested: Date | undefined;
     if (asOfDate !== undefined) {
@@ -450,7 +506,6 @@ export class ChargeService {
       }
       requested = asOfDate === today ? now : zonedDateAtWallTime(asOfDate, wall, ctx.timezone);
     }
-    const lines = await this.repository.listCharges({ tenantId: actor.tenantId, processId: normalizedId });
     const currency = lines[0]?.currency ?? "BRL";
 
     // R-8 — pago e saldo no servidor. O ADJUSTMENT dobra no líquido da linha que aponta (dailyNetCents); a linha
@@ -569,6 +624,7 @@ export class ChargeService {
   // DAILY sobre-acumulada (paridade `D-MIG-PARIDADE-MINIMA`: mesmo gatilho, mesmo resultado).
   async settle(actor: ChargeActorContext, processId: string, body: RawRecord): Promise<ManualSettlementResult> {
     const normalizedId = parseRequiredUuid(processId, "processId");
+    await this.assertProcessInScope(actor, normalizedId); // recorte-patio-03r settle
     const parsed = parseSettlementBody(body);
     // Só o ATO DE DINHEIRO tem conta/meio/seleção de linhas; o de reconciliação não move dinheiro.
     const money = parsed.kind === "settlement" ? parsed : undefined;
@@ -607,6 +663,7 @@ export class ChargeService {
     try {
       return await runner.run(actor.tenantId, (unit) =>
         runManualSettlementInUnit(unit, {
+          actor,
           tenantId: actor.tenantId,
           actorUserId: actor.userId,
           processId: normalizedId,
@@ -620,6 +677,9 @@ export class ChargeService {
       if (error instanceof ManualSettlementDuplicateActionError) {
         // P2002 abortou a transação (NADA foi gravado): relê o vencedor FORA da tx — mesmo fingerprint ⇒
         // replay do recibo original (200); sem vencedor ou corpo diverso ⇒ 409 duplicate_action.
+        // B-LEG-M03-03r — o recibo do vencedor só volta se o ator AINDA alcança o processo.
+        await chargeScopeTestHooks().beforeDuplicateReplay?.("settle", actor, normalizedId);
+        await assertChargeProcessInScope(actor, normalizedId, this.getProcess); // recorte-patio-03r replay-settle
         const winner = await runner.peekSettlement(actor.tenantId, actor.userId, parsed.clientActionId);
         if (winner && winner.requestFingerprint === fingerprint) {
           return { kind: "settlement", replayed: true, receipt: winner.receipt };
@@ -640,8 +700,13 @@ export class ChargeService {
   ): Promise<ManualSettlementReceipt> {
     const normalizedProcessId = parseRequiredUuid(processId, "processId");
     const normalizedSettlementId = parseRequiredUuid(settlementId, "settlementId");
+    await this.assertProcessInScope(actor, normalizedProcessId, settlementNotFoundError); // recorte-patio-03r receipt
     const runner = await this.resolveSettlementUnit();
-    const stored = await runner.findSettlementById(actor.tenantId, normalizedSettlementId);
+    // B-LEG-M03-03r — o recibo é lido enquanto a unidade segura processo, pátio e ator com o recorte decidido.
+    const stored = await this.withActorReadUnit(actor, normalizedProcessId, settlementNotFoundError, async (scope) => {
+      await scope.assertActorInScope();
+      return runner.findSettlementById(actor.tenantId, normalizedSettlementId);
+    });
     if (!stored || stored.processId !== normalizedProcessId) {
       throw settlementNotFoundError();
     }
@@ -1074,6 +1139,8 @@ const IMPOUND_SETTLEMENT_SOURCE_TYPE = "impound_process";
 const UNIDENTIFIED_PAYER = "Responsável não identificado";
 
 type ManualSettlementUnitInput = {
+  // B-LEG-M03-03r — o ator do ato: o recorte de pátio é decidido sob a trava do processo, nesta unidade.
+  readonly actor: ChargeActorContext;
   readonly tenantId: string;
   readonly actorUserId: string;
   readonly processId: string;
@@ -1226,6 +1293,8 @@ async function runManualSettlementInUnit(unit: SettlementUnitContext, input: Man
   if (!process) {
     throw processNotFoundError();
   }
+  // (2b) B-LEG-M03-03r — pátio e ator FOR SHARE e concessões relidas nesta tx, ANTES do replay e da escrita.
+  await unit.assertActorScopeAfterProcessLock(input.actor, process); // recorte-patio-03r tx-settle
   // (3) Idempotência SOB o lock: ato commitado com o mesmo triplo — fingerprint igual ⇒ replay do recibo
   // original (nada é escrito de novo); corpo diverso ⇒ 409 (a chave do cliente não pode ser reaproveitada).
   const existing = await unit.settlements.findByAction(tenantId, actorUserId, parsed.clientActionId);
@@ -1467,10 +1536,9 @@ export function resetChargeRuntimeForTests(): void {
 }
 
 export async function createDefaultEntryChargeOptionPorts(): Promise<EntryChargeOptionPorts> {
-  const impound = await createDefaultImpoundService();
   if (env.CORE_SAAS_PERSISTENCE !== "prisma") {
     return {
-      getProcess: (actor, id) => impound.get(actor, id),
+      getProcess: defaultChargeProcessReader,
       repository: memoryRepository,
       catalog: getMemoryServiceCatalogRepositoryForTests(),
       resolveCatalogMeta: catalogTermsResolver(getMemoryServiceCatalogRepositoryForTests()),
@@ -1482,7 +1550,7 @@ export async function createDefaultEntryChargeOptionPorts(): Promise<EntryCharge
   const { createResolveTariff } = await import("../tariffs/tariff-resolution.js");
   const catalog = await createPrismaServiceCatalogRepository();
   return {
-    getProcess: (actor, id) => impound.get(actor, id),
+    getProcess: defaultChargeProcessReader,
     repository: await createPrismaChargeRepository(),
     catalog,
     resolveCatalogMeta: catalogTermsResolver(catalog),

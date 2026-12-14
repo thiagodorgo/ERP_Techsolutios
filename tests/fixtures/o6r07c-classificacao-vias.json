@@ -563,6 +563,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/fiscal/documents/:documentId": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/fiscal/process-summaries": {
   "classe": "LEITURA",
   "n": 1
@@ -832,6 +836,10 @@
   "n": 1
  },
  "ROTA GET /api/v1/inventory-items/:itemId/custody-summary": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/inventory-items/consumption-ranking": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -2151,6 +2159,18 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/fiscal/documents/:documentId/archive": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/fiscal/documents/:documentId/cancel": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/fiscal/documents/:documentId/refresh": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/fiscal/issuer-settings": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -2272,7 +2292,7 @@
   "n": 1
  },
  "ROTA POST /api/v1/impound-processes/:processId/charges/removal": {
-  "classe": "LOTE",
+  "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
  "ROTA POST /api/v1/impound-processes/:processId/charges/settle": {
@@ -2327,6 +2347,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/impound-processes/:processId/judicial-exit": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/impound-processes/:processId/legal-restrictions": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -2356,6 +2380,10 @@
   "n": 1
  },
  "ROTA POST /api/v1/impound-processes/:processId/notifications/:notificationId/waive": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/impound-processes/:processId/notifications/register-performed": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },

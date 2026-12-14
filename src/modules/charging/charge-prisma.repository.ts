@@ -13,6 +13,7 @@ import { assertSettlementBeforeAuctionList } from "./charge.settlement-cutoff.js
 import { buildAccrualParams, computeDuePeriods, summarizeAccrual, type AccrualSuspension } from "./charge.accrual.js";
 import { centsToMoney, moneyToCents, toMoneyString } from "./charge.validators.js";
 import { applyItemTerms, capBaseFor } from "./charge.item-terms.js";
+import { assertChargeProcessInScopeInTx } from "./charge.process-access.js";
 import { validateEntryComposition } from "./charge.entry.js";
 import {
   buildChargeEventPayload,
@@ -30,6 +31,9 @@ import {
   type AccrualContext,
   type AccrueDailyChargeInput,
   type AccrueDailyChargeResult,
+  type ChargeActorContext,
+  type ChargeActorReadScope,
+  type ChargeActorReadUnitRunner,
   type CreateChargeWithItemInput,
   type CreateManualChargeInput,
   type CreateRemovalChargeInput,
@@ -61,6 +65,9 @@ type LockedProcessRow = {
   readonly custody_seq_head: number;
   readonly custody_hash_head: string | null;
   readonly entered_at: Date | null;
+  // B-LEG-M03-03r — o pátio e a autoridade lidos SOB a trava: o recorte de pátio do ator decide sobre eles.
+  readonly yard_id: string | null;
+  readonly profile_id: string;
 };
 
 function toAccrualSuspension(row: { started_at: Date; ended_at: Date | null }): AccrualSuspension {
@@ -107,6 +114,9 @@ export class PrismaChargeRepository implements ChargeRepository {
   async registerEntryComposition(input: RegisterEntryCompositionInput): Promise<RegisterEntryCompositionResult> {
     const locked = await this.lockProcess(input.tenantId, input.processId);
     if (!locked) throw new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    // B-LEG-M03-03r — o ÚNICO ponto que decide o recorte do ato de entrada: depois da trava, antes do replay e dos
+    // itens (que entram por insertEntryChargeItemLocked, sem guarda própria).
+    if (input.scopeActor) await assertChargeProcessInScopeInTx(this.client as Prisma.TransactionClient, input.scopeActor, locked); // recorte-patio-03r tx-entry
     const actorUserId = input.actorUserId;
     const clientActionId = input.clientActionId;
     const requestHash = input.requestHash;
@@ -124,7 +134,10 @@ export class PrismaChargeRepository implements ChargeRepository {
       if (existing.requestHash !== requestHash || existing.processId !== input.processId) {
         throw new ChargeError(409, "CHARGE_CONFLICT", "idempotency_key_reused", "The idempotency key was already used with another request.");
       }
-      const charges = await this.client.processCharge.findMany({ where: { tenant_id: input.tenantId, id: { in: [...existing.chargeIds] } } });
+      const charges = await this.client.processCharge.findMany({
+        where: { tenant_id: input.tenantId, id: { in: [...existing.chargeIds] } },
+        orderBy: [{ kind: "asc" }, { period_seq: "asc" }, { created_at: "asc" }],
+      });
       return { receipt: existing, charges: charges.map(mapCharge), idempotentReplay: true };
     }
     if (await this.getEntryComposition(input.tenantId, input.processId)) {
@@ -179,7 +192,7 @@ export class PrismaChargeRepository implements ChargeRepository {
       exemptionReason: input.exemptionReason,
     });
     const charges: ProcessCharge[] = [];
-    for (const draft of revalidated) charges.push(await this.createChargeWithItem(draft));
+    for (const draft of revalidated) charges.push(await this.insertEntryChargeItemLocked(draft));
     // M03-03c receipt last in same transaction
     const receipt = await this.client.chargeEntryReceipt.create({ data: {
       tenant_id: input.tenantId, actor_user_id: input.actorUserId, client_action_id: input.clientActionId,
@@ -201,6 +214,7 @@ export class PrismaChargeRepository implements ChargeRepository {
     if (!locked) {
       throw new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
+    if (input.scopeActor) await assertChargeProcessInScopeInTx(this.client as Prisma.TransactionClient, input.scopeActor, locked); // recorte-patio-03r tx-manual
     // REMOVAL: pré-checa sob o lock (evita o 23505 do partial-unique poluir a tx do append).
     if (input.kind === "REMOVAL") {
       const clash = await this.client.$queryRaw<Array<{ one: number }>>`
@@ -322,6 +336,29 @@ export class PrismaChargeRepository implements ChargeRepository {
     if (!locked) {
       throw new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
+    if (input.scopeActor) await assertChargeProcessInScopeInTx(this.client as Prisma.TransactionClient, input.scopeActor, locked); // recorte-patio-03r tx-item
+    return this.insertChargeWithItemUnderLock(input, locked);
+  }
+
+  // B-LEG-M03-03r (E-3) — item da ENTRADA: a trava do processo e a guarda de pátio já foram tomadas UMA vez por
+  // registerEntryComposition (tx-entry). Aqui só relê o head (o append anterior o moveu) e insere; nenhuma trava ou
+  // guarda própria, para a guarda da entrada ser o único ponto autoritativo do ato.
+  private async insertEntryChargeItemLocked(input: CreateChargeWithItemInput): Promise<ProcessCharge> {
+    const rows = await this.client.$queryRaw<LockedProcessRow[]>`
+      SELECT status, custody_seq_head, custody_hash_head, entered_at, yard_id, profile_id
+      FROM impound_processes
+      WHERE tenant_id = ${input.tenantId}::uuid AND id = ${input.processId}::uuid
+    `;
+    const head = rows[0];
+    if (!head) {
+      throw new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    }
+    return this.insertChargeWithItemUnderLock(input, head);
+  }
+
+  // O núcleo do lançamento com item, sob a trava já tomada pelo chamador (lê a base do teto, aplica R-1 a R-3,
+  // grava a linha e o CustodyEvent). Corpo idêntico ao de antes da fatia 03r.
+  private async insertChargeWithItemUnderLock(input: CreateChargeWithItemInput, locked: LockedProcessRow): Promise<ProcessCharge> {
     const processLines = await this.listCharges({ tenantId: input.tenantId, processId: input.processId });
     if (input.kind === "REMOVAL" && processLines.some((line) => line.kind === "REMOVAL")) {
       throw new ChargeError(409, "CHARGE_CONFLICT", "removal_already_charged", "A removal charge already exists for this process.");
@@ -669,9 +706,16 @@ export class PrismaChargeRepository implements ChargeRepository {
   // advisory de período → processo (aqui) → título (na unidade financeira).
   async findProcessForUpdate(tenantId: string, processId: string): Promise<SettlementProcessRef | undefined> {
     const rows = await this.client.$queryRaw<
-      Array<{ status: string; owner_name: string | null; driver_name: string | null; vehicle_plate: string | null }>
+      Array<{
+        status: string;
+        owner_name: string | null;
+        driver_name: string | null;
+        vehicle_plate: string | null;
+        yard_id: string | null;
+        profile_id: string;
+      }>
     >`
-      SELECT status, owner_name, driver_name, vehicle_plate
+      SELECT status, owner_name, driver_name, vehicle_plate, yard_id, profile_id
       FROM impound_processes
       WHERE tenant_id = ${tenantId}::uuid AND id = ${processId}::uuid
       FOR UPDATE
@@ -683,12 +727,44 @@ export class PrismaChargeRepository implements ChargeRepository {
       ownerName: row.owner_name ?? undefined,
       driverName: row.driver_name ?? undefined,
       vehiclePlate: row.vehicle_plate ?? undefined,
+      yardId: row.yard_id,
+      profileId: row.profile_id,
     };
+  }
+
+  // B-LEG-M03-03r — recorte de pátio do ator decidido NESTA transação sobre o processo já travado pelo chamador.
+  async assertActorScopeOnLockedProcess(actor: ChargeActorContext, process: SettlementProcessRef): Promise<void> {
+    await assertChargeProcessInScopeInTx(this.client as Prisma.TransactionClient, actor, {
+      yard_id: process.yardId ?? null,
+      profile_id: process.profileId ?? "",
+    });
+  }
+
+  // B-LEG-M03-03r — a unidade de remoção trava o processo e decide o recorte do ator ANTES do replay e de qualquer
+  // escrita; as travas seguem até o fim da unidade (createRemovalCharge retoma a mesma trava, reentrante).
+  async lockProcessAndAssertScope(actor: ChargeActorContext, processId: string): Promise<void> {
+    const locked = await this.lockProcess(actor.tenantId, processId);
+    if (!locked) {
+      throw new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    }
+    await assertChargeProcessInScopeInTx(this.client as Prisma.TransactionClient, actor, locked);
+  }
+
+  // B-LEG-M03-03r — unidade de leitura de dinheiro: processo FOR SHARE (estável contra a troca de pátio, que trava o
+  // processo FOR UPDATE) → a guarda trava pátio e ator FOR SHARE e relê as concessões. Processo ausente = 404.
+  async lockProcessForActorRead(tenantId: string, processId: string): Promise<{ yard_id: string | null; profile_id: string } | undefined> {
+    const rows = await this.client.$queryRaw<Array<{ yard_id: string | null; profile_id: string }>>`
+      SELECT yard_id, profile_id
+      FROM impound_processes
+      WHERE tenant_id = ${tenantId}::uuid AND id = ${processId}::uuid
+      FOR SHARE
+    `;
+    return rows[0];
   }
 
   private async lockProcess(tenantId: string, processId: string): Promise<LockedProcessRow | undefined> {
     const rows = await this.client.$queryRaw<LockedProcessRow[]>`
-      SELECT status, custody_seq_head, custody_hash_head, entered_at
+      SELECT status, custody_seq_head, custody_hash_head, entered_at, yard_id, profile_id
       FROM impound_processes
       WHERE tenant_id = ${tenantId}::uuid AND id = ${processId}::uuid
       FOR UPDATE
@@ -749,6 +825,18 @@ export class PrismaChargeRepository implements ChargeRepository {
 // insert + head + cross-anchor) numa só tx.
 export class RlsPrismaChargeRepository implements ChargeRepository {
   constructor(private readonly prismaClient: PrismaClient) {}
+
+  // B-LEG-M03-03r — unidade de leitura de dinheiro de um ator: UMA transação RLS, processo/pátio/ator travados até a
+  // última leitura; a guarda de pátio é chamada pelo serviço (assertActorInScope) antes da consulta ao ledger.
+  readonly actorReadUnit: ChargeActorReadUnitRunner = {
+    run: <T>(actor: ChargeActorContext, processId: string, notFound: () => ChargeError, work: (scope: ChargeActorReadScope) => Promise<T>) =>
+      withTenantRls(this.prismaClient, actor.tenantId, async (tx) => {
+        const charges = new PrismaChargeRepository(tx);
+        const locked = await charges.lockProcessForActorRead(actor.tenantId, processId);
+        if (!locked) throw notFound();
+        return work({ charges, assertActorInScope: () => assertChargeProcessInScopeInTx(tx, actor, locked, notFound) });
+      }),
+  };
 
   listCharges(input: ListChargesInput): Promise<readonly ProcessCharge[]> {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaChargeRepository(tx).listCharges(input));
@@ -828,8 +916,10 @@ export class PrismaRemovalUnitRunner implements RemovalUnitRunner {
       const txFacade = {
         $transaction: async <R>(callback: (inner: Prisma.TransactionClient) => Promise<R>) => callback(tx),
       } as unknown as PrismaClient;
+      const charges = new PrismaChargeRepository(tx);
       return work({
-        charges: new PrismaChargeRepository(tx),
+        charges,
+        lockProcessAndAssertScope: (actor, processId) => charges.lockProcessAndAssertScope(actor, processId),
         resolveCatalog: createPrismaRemovalCatalogResolver(txFacade),
         tariffRepo,
         scopedResolver: (input) => resolvePublishedPriceTableIdsScoped(priceRepo, input),
@@ -1096,6 +1186,7 @@ export class PrismaSettlementUnitRunner implements SettlementUnitRunner {
         charges,
         settlements: new PrismaManualSettlementStore(tx),
         findProcessForUpdate: (tenant, processId) => charges.findProcessForUpdate(tenant, processId),
+        assertActorScopeAfterProcessLock: (actor, process) => charges.assertActorScopeOnLockedProcess(actor, process),
       });
     });
   }
