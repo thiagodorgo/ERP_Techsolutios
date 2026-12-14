@@ -1243,7 +1243,7 @@ function lotFromDb(row: NonNullable<LotDbRow>): AuctionLotRecord {
 }
 
 // B-LEG-M06-04 — mapLot from Prisma model (includes new fields)
-function mapLot(row: { id: string; tenant_id: string; event_id: string; process_id: string; classification: string | null; legacy_classification_label: string | null; status: string; lot_number?: string | null; withdrawn_at?: Date | null; withdraw_reason?: string | null; withdrawn_by?: string | null; created_by: string; updated_by: string; created_at: Date; updated_at: Date }): AuctionLotRecord {
+function mapLot(row: { id: string; tenant_id: string; event_id: string; process_id: string; classification: string | null; legacy_classification_label: string | null; status: string; lot_number?: string | null; withdrawn_at?: Date | null; withdraw_reason?: string | null; withdrawn_by?: string | null; balance_snapshot?: unknown | null; balance_as_of?: Date | null; balance_as_of_source?: string | null; created_by: string; updated_by: string; created_at: Date; updated_at: Date }): AuctionLotRecord {
   return {
     id: row.id, tenantId: row.tenant_id, eventId: row.event_id, processId: row.process_id,
     classification: row.classification as AuctionLotRecord["classification"],
@@ -1253,6 +1253,9 @@ function mapLot(row: { id: string; tenant_id: string; event_id: string; process_
     withdrawnAt: row.withdrawn_at ?? undefined,
     withdrawReason: row.withdraw_reason ?? undefined,
     withdrawnBy: row.withdrawn_by ?? undefined,
+    balanceSnapshot: row.balance_snapshot != null ? String(row.balance_snapshot) : null,
+    balanceAsOf: row.balance_as_of != null ? (row.balance_as_of instanceof Date ? row.balance_as_of.toISOString().slice(0, 10) : String(row.balance_as_of)) : null,
+    balanceAsOfSource: row.balance_as_of_source ?? null,
     createdBy: row.created_by, updatedBy: row.updated_by,
     createdAt: row.created_at, updatedAt: row.updated_at,
   };
