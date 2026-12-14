@@ -745,6 +745,9 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
   // rede de segurança. As AÇÕES do leilão exigem permissões próprias e não ampliam a visibilidade da tela;
   // a avaliação sigilosa exige auction:appraise (art. 28) — a UI molda por can(...), o backend é a autoridade. O funil
   // reusa GET /impound-processes (sem N+1); o dossiê /patios/processos/:id hospeda o painel de leilão.
+  // actionPermissions fixa o ALVO da suíte backend da tela classificada (B-LEG-M06-03) com as MESMAS chaves que
+  // as rotas de leilão exigem (impound:read p/ leitura; impound:transition + auction:* p/ escrita) — a visibilidade
+  // do menu continua em requiredPermissions + requiredScreenPermissions, sem usar as ações como esconde-fino.
   {
     id: "patios.auctions",
     label: "Leilões",
@@ -756,6 +759,14 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     status: "implemented",
     requiredPermissions: ["impound:read"],
     requiredScreenPermissions: ["screen:patios.auctions"],
+    actionPermissions: [
+      "impound:read",
+      "impound:transition",
+      "auction:manage",
+      "auction:record_result",
+      "auction:appraise",
+      "auction:reclaim",
+    ],
     requiredModules: ["patios"],
     tenantOnly: true,
     relatedEndpoints: [
