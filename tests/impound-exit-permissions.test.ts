@@ -66,6 +66,83 @@ test("T-09: perfis auditor/support e deny individual nao executam a saida; manag
   });
 });
 
+// B-LEG-M01-01b (T-09) — a rota judicial dedicada exige impound:transition + release:process. auditor/support e
+// deny individual recusam (403); manager passa do portão de permissão e chega ao serviço (sem débito apurado →
+// 409 charges_missing, NÃO 403). A fonte da autoridade segue sendo o serviço/repositório (T-10 no banco).
+test("T-09: perfis auditor/support e deny individual nao executam a saida judicial; manager passa do portão", async () => {
+  await withImpoundExitApi(async ({ baseUrl, seed }) => {
+    const processA = randomUUID();
+    const processB = randomUUID();
+    const processC = randomUUID();
+    const processD = randomUUID();
+    const repo = getMemoryImpoundRepositoryForTests();
+    for (const processId of [processA, processB, processC, processD]) {
+      repo.seedProcessForTests(buildProcess(seed.tenantA.id, processId));
+    }
+
+    const route = (processId: string, headers: Record<string, string>) =>
+      requestJson(baseUrl, `/api/v1/impound-processes/${processId}/judicial-exit`, { method: "POST", headers, body: judicialBody() });
+
+    const auditor = await route(processA, authHeaders(seed.tenantA, seed.auditorA, "auditor"));
+    assert.equal(auditor.status, 403, JSON.stringify(auditor.body));
+    assert.equal(auditor.body.error.reason, "permission_required");
+
+    const support = await route(processB, authHeaders(seed.tenantA, seed.supportA, "support"));
+    assert.equal(support.status, 403, JSON.stringify(support.body));
+    assert.equal(support.body.error.reason, "permission_required");
+
+    const deny = await route(processC, {
+      "x-tenant-id": seed.tenantA.id,
+      "x-user-id": seed.operatorA.id,
+      "x-role": "operator",
+      "x-permissions": "",
+    });
+    assert.equal(deny.status, 403, JSON.stringify(deny.body));
+    assert.equal(deny.body.error.reason, "permission_required");
+
+    const manager = await route(processD, authHeaders(seed.tenantA, seed.managerA, "manager"));
+    assert.notEqual(manager.status, 403, "manager tem impound:transition + release:process; nao pode ser 403");
+    assert.equal(manager.status, 409, JSON.stringify(manager.body));
+    assert.equal(manager.body.error.reason, "no_charges_posted");
+  });
+});
+
+// B-LEG-M01-01b (T-25 / EM-3c) — a chave de TELA (screen:patios.judicialRemovals) NÃO basta para ler a fila O.
+// legacy_consultation herda a chave de tela (injeção dos principais) mas NÃO a de operação
+// (impound:read_judicial_removals): GET ?queue=judicial → 403. O operador de pátio (YARD_WORK) tem a de operação
+// → 200. O backend é a autoridade; a tela só habilita menu/rota.
+test("T-25: legacy_consultation tem a chave de tela mas nao a de operacao -> GET fila O = 403; operador de patio = 200", async () => {
+  await withImpoundExitApi(async ({ baseUrl, seed }) => {
+    const consultJudicial = await requestJson(baseUrl, "/api/v1/impound-processes?queue=judicial", {
+      headers: { ...authHeaders(seed.tenantA, seed.consultationA, "legacy_consultation"), "x-screen-path": "/patios/ordens-judiciais" },
+    });
+    assert.equal(consultJudicial.status, 403, JSON.stringify(consultJudicial.body));
+    assert.equal(consultJudicial.body.error.reason, "permission_required");
+
+    const consultOther = await requestJson(baseUrl, "/api/v1/impound-processes?queue=other_destinations", {
+      headers: { ...authHeaders(seed.tenantA, seed.consultationA, "legacy_consultation"), "x-screen-path": "/patios/outros-destinos" },
+    });
+    assert.equal(consultOther.status, 403, JSON.stringify(consultOther.body));
+    assert.equal(consultOther.body.error.reason, "permission_required");
+
+    const yardJudicial = await requestJson(baseUrl, "/api/v1/impound-processes?queue=judicial", {
+      headers: { ...authHeaders(seed.tenantA, seed.yardOperatorA, "legacy_yard_operator"), "x-screen-path": "/patios/ordens-judiciais" },
+    });
+    assert.equal(yardJudicial.status, 200, JSON.stringify(yardJudicial.body));
+  });
+});
+
+function judicialBody(): Record<string, unknown> {
+  return {
+    court_case_number: "0001234-56.2026.8.26.0100",
+    court_name: "1a Vara Civel",
+    officer_name: "Oficial de Justica",
+    officer_functional_id: "FUNC-123",
+    order_reference: "Oficio 123/2026",
+    exit_at: new Date().toISOString(),
+  };
+}
+
 function exitBody(): Record<string, unknown> {
   return { destination_type: "OTHER", exit_at: new Date().toISOString(), reason: "Motivo de teste de permissao" };
 }
@@ -76,6 +153,8 @@ type SeedData = {
   readonly supportA: User;
   readonly operatorA: User;
   readonly managerA: User;
+  readonly consultationA: User;
+  readonly yardOperatorA: User;
 };
 
 type ExitApiContext = { readonly baseUrl: string; readonly seed: SeedData };
@@ -122,7 +201,9 @@ function seedCoreSaas(service: {
   const supportA = service.createUser({ tenantId: tenantA.id, name: "Support A", email: "impound-exit-support-a@example.com", roles: ["support"] });
   const operatorA = service.createUser({ tenantId: tenantA.id, name: "Operator A", email: "impound-exit-operator-a@example.com", roles: ["operator"] });
   const managerA = service.createUser({ tenantId: tenantA.id, name: "Manager A", email: "impound-exit-manager-a@example.com", roles: ["manager"] });
-  return { tenantA, auditorA, supportA, operatorA, managerA };
+  const consultationA = service.createUser({ tenantId: tenantA.id, name: "Consultation A", email: "impound-exit-consultation-a@example.com", roles: ["legacy_consultation"] });
+  const yardOperatorA = service.createUser({ tenantId: tenantA.id, name: "Yard Operator A", email: "impound-exit-yard-operator-a@example.com", roles: ["legacy_yard_operator"] });
+  return { tenantA, auditorA, supportA, operatorA, managerA, consultationA, yardOperatorA };
 }
 
 function authHeaders(tenant: Tenant, user: User, role = "manager", permissions?: readonly string[]): Record<string, string> {

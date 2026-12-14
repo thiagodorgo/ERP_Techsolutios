@@ -22,6 +22,28 @@ export function parseNfseIssueBody(body: unknown): { recipientRole: FiscalRecipi
   return { recipientRole: roleValue as FiscalRecipientRole, clientActionId: clientActionId.trim() };
 }
 
+export function parseFiscalCancelBody(body: unknown): { clientActionId: string; reason: string } {
+  const raw = body && typeof body === "object" && !Array.isArray(body) ? body as Raw : {};
+  const clientActionId = raw.client_action_id ?? raw.clientActionId;
+  if (typeof clientActionId !== "string" || clientActionId.trim().length < 8 || clientActionId.trim().length > 128) {
+    throw new FiscalDocumentError(400, "INVALID_FISCAL_ACTION", "client_action_id_required", "client_action_id is required (8..128 chars).");
+  }
+  const reason = raw.reason;
+  if (typeof reason !== "string" || !reason.trim() || reason.trim().length > 500) {
+    throw new FiscalDocumentError(422, "INVALID_FISCAL_ACTION", "cancel_reason_required", "A cancellation reason is required.");
+  }
+  return { clientActionId: clientActionId.trim(), reason: reason.trim() };
+}
+
+export function parseFiscalArchiveBody(body: unknown): { clientActionId: string } {
+  const raw = body && typeof body === "object" && !Array.isArray(body) ? body as Raw : {};
+  const clientActionId = raw.client_action_id ?? raw.clientActionId;
+  if (typeof clientActionId !== "string" || clientActionId.trim().length < 8 || clientActionId.trim().length > 128) {
+    throw new FiscalDocumentError(400, "INVALID_FISCAL_ACTION", "client_action_id_required", "client_action_id is required (8..128 chars).");
+  }
+  return { clientActionId: clientActionId.trim() };
+}
+
 export function buildRecipientFromRole(role: ProcessPartyRole): FiscalDocumentRecipient {
   const snapshot = role.snapshot;
   const missing: string[] = [];

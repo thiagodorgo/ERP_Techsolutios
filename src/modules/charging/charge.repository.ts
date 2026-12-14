@@ -12,6 +12,7 @@ import {
   type AccrueDailyChargeInput,
   type AccrueDailyChargeResult,
   type AccrualRunStatus,
+  type ChargeActorReadUnitRunner,
   type CreateChargeWithItemInput,
   type CreateManualChargeInput,
   type CreateRemovalChargeInput,
@@ -53,6 +54,9 @@ export type FinishRunInput = {
 };
 
 export interface ChargeRepository {
+  // B-LEG-M03-03r — unidade de leitura de dinheiro de um ator (Prisma: travas e recorte na transação). Ausente na
+  // memória (single-thread, sem recorte de pátio): o serviço lê o próprio repositório.
+  readonly actorReadUnit?: ChargeActorReadUnitRunner;
   listCharges(input: ListChargesInput): Promise<readonly ProcessCharge[]>;
   // Maior period_seq de DAILY já acumulado (0 se nenhum) — as diárias são contíguas 1..k (catch-up a partir de k+1).
   maxDailyPeriodSeq(tenantId: string, processId: string): Promise<number>;
@@ -707,7 +711,9 @@ export class InMemoryRemovalUnitRunner implements RemovalUnitRunner {
   constructor(private readonly context: RemovalUnitContext) {}
 
   run<T>(_tenantId: string, work: (context: RemovalUnitContext) => Promise<T>): Promise<T> {
-    return work(this.context);
+    // B-LEG-M03-03r — memória é single-thread e sem recorte de pátio (o impound de memória é organização inteira):
+    // a trava/guarda do ato é nula aqui, salvo se o contexto injetado trouxer a sua.
+    return work({ lockProcessAndAssertScope: async () => undefined, ...this.context });
   }
 
   peekRemoval(tenantId: string, clientActionId: string): Promise<ProcessCharge | undefined> {
@@ -813,7 +819,13 @@ export function createMemorySettlementUnitRunner(
               ownerName: process.ownerName,
               driverName: process.driverName,
               vehiclePlate: process.vehiclePlate,
+              yardId: process.yardId ?? null,
+              profileId: process.profileId,
             };
+          },
+          // B-LEG-M03-03r — memória: sem recorte de pátio (o impound de memória é organização inteira).
+          async assertActorScopeAfterProcessLock(): Promise<void> {
+            return undefined;
           },
         }),
       );

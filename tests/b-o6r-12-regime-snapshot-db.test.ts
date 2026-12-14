@@ -67,6 +67,9 @@ if (!connectionString) {
     const tenant = await admin.tenant.create({ data: { name: `B12 ${marca}`, slug: `b12-${marca}`, modules: [...modules] } });
     tenantsCriados.push(tenant.id);
     const user = await admin.user.create({ data: { tenant_id: tenant.id, name: "B12", email: `b12-${marca}@example.com` } });
+    // recorte-patio-03r semente: concessão ORGANIZATION ao ator (só semente; nenhuma asserção muda).
+    await admin.$executeRaw`INSERT INTO user_access_scopes (tenant_id, user_id, scope_type, created_by, updated_by)
+      VALUES (${tenant.id}::uuid, ${user.id}::uuid, 'ORGANIZATION', ${user.id}::uuid, ${user.id}::uuid)`;
     const profile = await admin.jurisdictionProfile.create({
       data: {
         tenant_id: tenant.id,
@@ -165,6 +168,7 @@ if (!connectionString) {
           "impound_processes",
           "audit_logs",
           "user_role_assignments",
+          "user_access_scopes",
           "jurisdiction_profiles",
           "service_catalog",
         ]) {

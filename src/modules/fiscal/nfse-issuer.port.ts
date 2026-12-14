@@ -16,6 +16,34 @@ export type NfseIssueRequest = {
   readonly service: FiscalDocumentServiceSnapshot;
 };
 
+export type NfseIssuerContext = NfseIssueRequest["issuer"] & { readonly issuerSettingId: string };
+
+export type NfseStatusTarget = { readonly externalId: string } | { readonly stableKey: string };
+
+export type NfseStatusResult =
+  | { readonly kind: "processing" }
+  | { readonly kind: "confirmed"; readonly number: string; readonly accessKey?: string }
+  | { readonly kind: "rejected"; readonly message: string; readonly code?: string }
+  | { readonly kind: "cancelled" }
+  | { readonly kind: "cancel_refused"; readonly code: string }
+  | { readonly kind: "other"; readonly text: string };
+
+export type NfseCancelRequest = {
+  readonly issuer: NfseIssuerContext;
+  readonly target: NfseStatusTarget;
+  readonly stableKey: string;
+  readonly reason: string;
+};
+
+export type NfseCancelOutcome =
+  | { readonly kind: "accepted" }
+  | { readonly kind: "rejected"; readonly code: string }
+  | { readonly kind: "unknown" };
+
+export type NfseCancelLookupResult =
+  | { readonly found: true; readonly outcome: "accepted" | "rejected"; readonly code?: string }
+  | { readonly found: false };
+
 export type NfseIssueOutcome =
   | { readonly kind: "accepted"; readonly externalId: string }
   | { readonly kind: "rejected"; readonly code: string }
@@ -35,8 +63,12 @@ export type NfsePdfRequest = {
 export type NfsePdfResult = { readonly bytes: Uint8Array };
 
 export interface NfseIssuerPort {
+  readonly cancelIdempotent?: boolean;
   issue(request: NfseIssueRequest): Promise<NfseIssueOutcome>;
   lookup(stableKey: string): Promise<NfseLookupResult>;
+  queryStatus?(context: NfseIssuerContext, target: NfseStatusTarget): Promise<NfseStatusResult>;
+  cancel?(request: NfseCancelRequest): Promise<NfseCancelOutcome>;
+  lookupCancel?(context: NfseIssuerContext, stableKey: string): Promise<NfseCancelLookupResult>;
   fetchPdf(request: NfsePdfRequest): Promise<NfsePdfResult>;
 }
 
@@ -53,6 +85,15 @@ export class ClosedNfseIssuer implements NfseIssuerPort {
     throw new NfseDispatchClosedError();
   }
   async lookup(): Promise<NfseLookupResult> {
+    throw new NfseDispatchClosedError();
+  }
+  async queryStatus(): Promise<NfseStatusResult> {
+    throw new NfseDispatchClosedError();
+  }
+  async cancel(): Promise<NfseCancelOutcome> {
+    throw new NfseDispatchClosedError();
+  }
+  async lookupCancel(): Promise<NfseCancelLookupResult> {
     throw new NfseDispatchClosedError();
   }
   async fetchPdf(): Promise<NfsePdfResult> {
