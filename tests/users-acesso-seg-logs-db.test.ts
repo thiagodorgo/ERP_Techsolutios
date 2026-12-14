@@ -6,6 +6,7 @@ import test from "node:test";
 
 import { cleanupIdentityFixture, createOrgWithUser } from "./helpers/auth-identity-fixture.js";
 import { startChildServer } from "./helpers/child-server.js";
+import { dropDisposableGlobalRoles, ensureSharedGlobalRole } from "./helpers/shared-global-roles.js";
 
 // -----------------------------------------------------------------------------------------------
 // B-USERS-ACESSO-SEG · S8 (resto) + UEM-01 + UEM-03 — os LOGS. O app real (src/app.ts com o core-saas de
@@ -102,13 +103,10 @@ if (!connectionString) {
       });
 
       // O papel do usuário criado é de catálogo (`operator`, linha GLOBAL).
-      if (!(await admin.role.findFirst({ where: { key: "operator", tenant_id: null }, select: { id: true } }))) {
-        const created = await admin.role.create({
-          data: { key: "operator", name: "Global operator (users-seg S8)", scope: "system" },
-          select: { id: true },
-        });
+      const operatorGlobal = await ensureSharedGlobalRole(admin, { key: "operator", name: "Global operator (users-seg S8)", scope: "system" });
 
-        createdGlobalRoleIds.push(created.id);
+      if (operatorGlobal.created) {
+        createdGlobalRoleIds.push(operatorGlobal.id);
       }
 
       // O administrador com papel PERSISTIDO (o app real lê o RBAC do banco).
@@ -289,13 +287,8 @@ if (!connectionString) {
       await server?.stop();
       await cleanupIdentityFixture(admin, tenantIds);
 
-      if (createdGlobalRoleIds.length > 0) {
-        await admin.$executeRaw`
-          DELETE FROM roles r
-          WHERE r.id = ANY(${createdGlobalRoleIds}::uuid[])
-            AND NOT EXISTS (SELECT 1 FROM user_role_assignments ura WHERE ura.role_id = r.id)
-        `;
-      }
+      // Papel de chave provisionada é catálogo compartilhado entre as suítes: fica (helpers/shared-global-roles.ts).
+      await dropDisposableGlobalRoles(admin, createdGlobalRoleIds);
 
       await admin.$disconnect();
     }
