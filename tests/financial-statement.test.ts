@@ -1,0 +1,261 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import test from "node:test";
+
+import {
+  createMemoryFinancialAccountService,
+  resetFinancialAccountRuntimeForTests,
+} from "../src/modules/financial-accounts/financial-account.service.js";
+import {
+  FinancialEntryError,
+  createMemoryFinancialEntryService,
+  resetFinancialEntryRuntimeForTests,
+  type FinancialEntryActorContext,
+} from "../src/modules/financial-entries/index.js";
+
+// B-LEG-M04-04 F1 — extrato com saldo corrente por linha e totais do recorte, no servidor, no fuso do
+// negócio. Provas de MEMÓRIA (o braço SQL/RLS mora em tests/financial-statement-db.test.ts): a
+// acumulação canônica A2 (opening + Σin − Σout sobre TODOS os ativos até a linha, ANTES de filtro e
+// paginação), o fechamento derivado da última linha EXIBIDA (E-3), o saldo completo SEPARADO
+// account_balance_cents (E-4/G-2), os totais do recorte (T5/T5b) e o 404 cross-tenant.
+//
+// VERMELHO-CONTROLE: estas provas chamam `entries.statement(...)` que AINDA NÃO EXISTE — o vermelho
+// pré-implementação é o TypeError no método (o método é o código sob teste).
+
+function actor(tenantId = randomUUID()): FinancialEntryActorContext {
+  return {
+    tenantId,
+    userId: randomUUID(),
+    roles: ["finance"],
+    permissions: [
+      "financial_entries:read",
+      "financial_entries:create",
+      "financial_entries:update",
+      "financial_entries:reverse",
+      "financial_entries:unreconcile",
+    ],
+  };
+}
+
+function setup() {
+  resetFinancialEntryRuntimeForTests();
+  resetFinancialAccountRuntimeForTests();
+  return {
+    entries: createMemoryFinancialEntryService(),
+    accounts: createMemoryFinancialAccountService(),
+  };
+}
+
+async function activeAccount(
+  accounts: ReturnType<typeof createMemoryFinancialAccountService>,
+  ctx: FinancialEntryActorContext,
+  overrides: Record<string, unknown> = {},
+) {
+  return accounts.create(ctx, { name: `Caixa ${randomUUID()}`, ...overrides });
+}
+
+// ---------------------------------------------------------------- T1 — saldo fecha com balance
+
+test("T1 — saldo_corrente por linha fecha com o balance (opening + in − out, ativos)", async () => {
+  const { entries, accounts } = setup();
+  const ctx = actor();
+  // Centavos ADVERSARIAIS (E-1): 1000.10 + 0.20 − 0.30 + 0.40 não fecha em float cru — a prova do vermelho
+  // da mutação M1 mora aqui (roundMoney/centavos inteiros na acumulação, nunca soma float).
+  const account = await activeAccount(accounts, ctx, { opening_balance: 1000.1 });
+  await entries.create(ctx, { account_id: account.id, direction: "in", amount: 0.2, payment_method: "pix", occurred_at: "2026-05-01" });
+  await entries.create(ctx, { account_id: account.id, direction: "out", amount: 0.3, payment_method: "cash", occurred_at: "2026-05-02" });
+  await entries.create(ctx, { account_id: account.id, direction: "in", amount: 0.4, payment_method: "pix", occurred_at: "2026-05-03" });
+
+  const result = await entries.statement(ctx, account.id, {});
+  assert.equal(result.items.length, 3);
+  assert.equal(result.items[0]!.saldoCorrenteCents, 100030); // 1000.10 + 0.20
+  assert.equal(result.items[1]!.saldoCorrenteCents, 100000); // − 0.30
+  assert.equal(result.items[2]!.saldoCorrenteCents, 100040); // + 0.40
+  assert.equal(result.openingBalanceCents, 100010);
+  assert.equal(result.closingBalanceCents, 100040);
+  assert.equal(result.accountBalanceCents, 100040); // last line == full account (full set)
+  assert.equal(result.total, 3);
+  assert.equal(result.totals.inflowCents, 60); // 0.20 + 0.40
+  assert.equal(result.totals.outflowCents, 30); // 0.30
+  assert.equal(result.totals.netCents, 30);
+  assert.equal(result.totals.count, 3);
+});
+
+// ---------------------------------------------------------------- T1b — filtro não reseta acumulado
+
+test("T1b — direction=in não reinicia o acumulado (filtro não zera saldo)", async () => {
+  const { entries, accounts } = setup();
+  const ctx = actor();
+  const account = await activeAccount(accounts, ctx);
+  await entries.create(ctx, { account_id: account.id, direction: "in", amount: 100, payment_method: "pix", occurred_at: "2026-05-01" });
+  await entries.create(ctx, { account_id: account.id, direction: "out", amount: 30, payment_method: "cash", occurred_at: "2026-05-02" });
+  await entries.create(ctx, { account_id: account.id, direction: "in", amount: 50, payment_method: "pix", occurred_at: "2026-05-03" });
+
+  const result = await entries.statement(ctx, account.id, { direction: "in" });
+  assert.equal(result.items.length, 2); // e1 e e3
+  assert.equal(result.items[0]!.saldoCorrenteCents, 10000);
+  assert.equal(result.items[1]!.saldoCorrenteCents, 12000); // inclui o out 30 que o filtro escondeu
+  assert.equal(result.closingBalanceCents, 12000);
+  assert.notEqual(result.closingBalanceCents, 15000, "não é o líquido só dos filtrados (100+50)");
+  assert.equal(result.accountBalanceCents, 12000); // saldo completo (aqui == closing: e3 é a última)
+  assert.equal(result.total, 2);
+});
+
+// ---------------------------------------------------------------- T2 — par de estorno líquido zero
+
+test("T2 — par de estorno entra como duas linhas; líquido zero; saldo final == abertura", async () => {
+  const { entries, accounts } = setup();
+  const ctx = actor();
+  const account = await activeAccount(accounts, ctx);
+  const original = await entries.create(ctx, { account_id: account.id, direction: "in", amount: 200, payment_method: "pix", occurred_at: "2026-05-01" });
+  const contra = await entries.reverse(ctx, original.id);
+  assert.equal(contra.direction, "out");
+  assert.equal(contra.reversalOf, original.id);
+
+  const result = await entries.statement(ctx, account.id, {});
+  assert.equal(result.items.length, 2);
+  assert.equal(result.items[0]!.entry.direction, "in");
+  assert.equal(result.items[1]!.entry.direction, "out");
+  assert.equal(result.totals.inflowCents, 20000);
+  assert.equal(result.totals.outflowCents, 20000);
+  assert.equal(result.totals.netCents, 0);
+  assert.equal(result.totals.count, 2);
+  assert.equal(result.closingBalanceCents, 0);
+  assert.equal(result.accountBalanceCents, 0);
+  assert.equal(result.openingBalanceCents, 0);
+  assert.equal(result.items[1]!.saldoCorrenteCents, 0);
+});
+
+// ---------------------------------------------------------------- T3 — soft-deleted excluído
+
+test("T3 — lançamento soft-deleted não entra no extrato nem nos totais", async () => {
+  const { entries, accounts } = setup();
+  const ctx = actor();
+  const account = await activeAccount(accounts, ctx);
+  await entries.create(ctx, { account_id: account.id, direction: "in", amount: 10, payment_method: "pix", occurred_at: "2026-05-01" });
+  const removed = await entries.create(ctx, { account_id: account.id, direction: "in", amount: 20, payment_method: "pix", occurred_at: "2026-05-02" });
+  await entries.delete(ctx, removed.id);
+
+  const result = await entries.statement(ctx, account.id, {});
+  assert.equal(result.items.length, 1);
+  assert.ok(result.items.every((item) => item.entry.id !== removed.id));
+  assert.equal(result.items[0]!.saldoCorrenteCents, 1000);
+  assert.equal(result.totals.inflowCents, 1000);
+  assert.equal(result.totals.count, 1);
+  assert.equal(result.total, 1);
+  assert.equal(result.closingBalanceCents, 1000);
+  assert.equal(result.accountBalanceCents, 1000);
+});
+
+// ---------------------------------------------------------------- T4 — data civil no fuso do negócio
+
+test("T4 — data civil no fuso do negócio; from/to inclusivos", async () => {
+  const { entries, accounts } = setup();
+  const ctx = actor();
+  const account = await activeAccount(accounts, ctx);
+  // 02:30Z = 23:30 BRT do dia ANTERIOR (America/Sao_Paulo, UTC-3).
+  await entries.create(ctx, { account_id: account.id, direction: "in", amount: 10, payment_method: "pix", occurred_at: "2026-05-11T02:30:00.000Z" });
+  await entries.create(ctx, { account_id: account.id, direction: "in", amount: 20, payment_method: "pix", occurred_at: "2026-05-11T12:00:00.000Z" });
+
+  const dayBefore = await entries.statement(ctx, account.id, { from: "2026-05-10", to: "2026-05-10" });
+  assert.equal(dayBefore.total, 1);
+  assert.equal(dayBefore.items[0]!.entry.amount, 10);
+
+  const dayOf = await entries.statement(ctx, account.id, { from: "2026-05-11", to: "2026-05-11" });
+  assert.equal(dayOf.total, 1);
+  assert.equal(dayOf.items[0]!.entry.amount, 20);
+
+  const both = await entries.statement(ctx, account.id, { from: "2026-05-10", to: "2026-05-11" });
+  assert.equal(both.total, 2);
+});
+
+// ---------------------------------------------------------------- T5 — totais == aggregate
+
+test("T5 — totais do recorte == aggregate(group_by=none) para from/to e direction", async () => {
+  const { entries, accounts } = setup();
+  const ctx = actor();
+  const account = await activeAccount(accounts, ctx);
+  await entries.create(ctx, { account_id: account.id, direction: "in", amount: 100, payment_method: "pix", occurred_at: "2026-06-01" });
+  await entries.create(ctx, { account_id: account.id, direction: "out", amount: 30, payment_method: "cash", occurred_at: "2026-06-02" });
+  await entries.create(ctx, { account_id: account.id, direction: "in", amount: 50.2, payment_method: "pix", occurred_at: "2026-06-03" });
+  await entries.create(ctx, { account_id: account.id, direction: "out", amount: 1.25, payment_method: "cash", occurred_at: "2026-07-01" });
+
+  for (const direction of [undefined, "in"]) {
+    const query = direction === undefined ? { from: "2026-06-01", to: "2026-06-30" } : { from: "2026-06-01", to: "2026-06-30", direction };
+    const [statement, agg] = await Promise.all([
+      entries.statement(ctx, account.id, query),
+      entries.aggregate(ctx, { group_by: "none", ...query }),
+    ]);
+    const none = agg.items[0]!;
+    assert.equal(statement.totals.inflowCents, Math.round(none.inflow * 100));
+    assert.equal(statement.totals.outflowCents, Math.round(none.outflow * 100));
+    assert.equal(statement.totals.netCents, Math.round(none.net * 100));
+    assert.equal(statement.totals.count, none.count);
+    assert.equal(statement.total, none.count);
+  }
+
+  // sem direction: 100 + 50.20 in (centavo adversarial, E-1), 30 out
+  const all = await entries.statement(ctx, account.id, { from: "2026-06-01", to: "2026-06-30" });
+  assert.equal(all.totals.inflowCents, 15020);
+  assert.equal(all.totals.outflowCents, 3000);
+  assert.equal(all.total, 3);
+});
+
+// ---------------------------------------------------------------- T5b — payment_method/category
+
+test("T5b — recorte por payment_method e categoria confere com a soma direta (sem float)", async () => {
+  const { entries, accounts } = setup();
+  const ctx = actor();
+  const account = await activeAccount(accounts, ctx);
+  await entries.create(ctx, { account_id: account.id, direction: "in", amount: 10, payment_method: "pix", category: "servico", occurred_at: "2026-05-01" });
+  await entries.create(ctx, { account_id: account.id, direction: "in", amount: 20, payment_method: "pix", category: "servico", occurred_at: "2026-05-02" });
+  await entries.create(ctx, { account_id: account.id, direction: "in", amount: 5, payment_method: "cash", category: "manutencao", occurred_at: "2026-05-03" });
+  await entries.create(ctx, { account_id: account.id, direction: "out", amount: 7, payment_method: "pix", category: "servico", occurred_at: "2026-05-04" });
+
+  const byMethod = await entries.statement(ctx, account.id, { payment_method: "pix" });
+  assert.equal(byMethod.total, 3);
+  assert.equal(byMethod.totals.inflowCents, 3000); // 10 + 20
+  assert.equal(byMethod.totals.outflowCents, 700); // 7
+  assert.equal(byMethod.totals.netCents, 2300);
+
+  const byCategory = await entries.statement(ctx, account.id, { category: "servico" });
+  assert.equal(byCategory.total, 3);
+  assert.equal(byCategory.totals.inflowCents, 3000);
+  assert.equal(byCategory.totals.outflowCents, 700);
+  assert.equal(byCategory.totals.netCents, 2300);
+});
+
+// ---------------------------------------------------------------- T6 — cross-tenant 404
+
+test("T6 — conta de outra organização → 404, nunca vazamento", async () => {
+  const { entries, accounts } = setup();
+  const a = actor();
+  const b = actor();
+  const accountA = await activeAccount(accounts, a);
+  await entries.create(a, { account_id: accountA.id, direction: "in", amount: 10, payment_method: "pix" });
+
+  await assert.rejects(
+    () => entries.statement(b, accountA.id, {}),
+    (e: unknown) => e instanceof FinancialEntryError && e.statusCode === 404 && e.reason === "account_not_found",
+  );
+});
+
+// ---------------------------------------------------------------- T7d — página vazia devolve total
+
+test("T7d — offset além do conjunto: items vazio, total == N, closing == abertura", async () => {
+  const { entries, accounts } = setup();
+  const ctx = actor();
+  const account = await activeAccount(accounts, ctx);
+  await entries.create(ctx, { account_id: account.id, direction: "in", amount: 100, payment_method: "pix", occurred_at: "2026-05-01" });
+  await entries.create(ctx, { account_id: account.id, direction: "out", amount: 30, payment_method: "cash", occurred_at: "2026-05-02" });
+  await entries.create(ctx, { account_id: account.id, direction: "in", amount: 50, payment_method: "pix", occurred_at: "2026-05-03" });
+
+  const result = await entries.statement(ctx, account.id, { offset: 10 });
+  assert.equal(result.items.length, 0);
+  assert.equal(result.total, 3); // COUNT separado devolve linha mesmo em página vazia (E-1)
+  assert.equal(result.closingBalanceCents, 0); // sem `from`, limite inferior da janela == abertura
+  assert.equal(result.openingBalanceCents, 0);
+  assert.equal(result.totals.count, 3); // totais do recorte NÃO são zoados pela paginação
+  assert.equal(result.totals.inflowCents, 15000);
+  assert.equal(result.totals.outflowCents, 3000);
+});
