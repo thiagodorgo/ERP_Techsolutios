@@ -67,6 +67,7 @@ export const FINANCIAL_ENTRY_FIELD_CLASS = {
   currency: "plain",
   paymentMethod: "plain",
   category: "plain",
+  financialCategoryId: "plain",
   occurredAt: "plain",
   competencia: "plain",
   description: "plain",

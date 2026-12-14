@@ -6,6 +6,7 @@ import { readRouteParam } from "../core-saas/routes/http.js";
 import {
   toProcessNotificationDto,
   toProcessNotificationListDto,
+  toRegisterPerformedDto,
   toToNotifyResultDto,
   toTrailResultDto,
 } from "./impound.notifications.dto.js";
@@ -81,6 +82,30 @@ export class NotificationController {
         }
       : notification;
     return { data: toProcessNotificationDto(withDelivery) };
+  }
+
+  // B-LEG-M05-06 F1 — POST .../notifications/register-performed. O corpo NUNCA fornece kind nem organização.
+  async registerPerformed(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const notification = await service.registerPerformed(
+      actor,
+      readRouteParam(request.params.processId),
+      request.body ?? {},
+    );
+    // Auditoria best-effort SÓ após sucesso, allowlist §2.8: id/kind/channel/status — NUNCA recipient_ref/AR/prova/pessoa.
+    await recordRequestAuditBestEffort(request, {
+      action: "impound.notification.registered_performed",
+      resourceType: "process_notification",
+      resourceId: notification.id,
+      outcome: "success",
+      severity: "info",
+      metadata: {
+        kind: notification.kind,
+        channel: notification.channel ?? null,
+        status: notification.status,
+      },
+    });
+    return { status: 201, data: toRegisterPerformedDto(notification) };
   }
 
   async waive(request: Request) {

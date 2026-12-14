@@ -30,7 +30,8 @@ export type NfseDispatchOutcome =
   | "unknown"
   | "closed"
   | "resolved-by-lookup"
-  | "rejected-by-lookup";
+  | "rejected-by-lookup"
+  | "already_resolved";
 
 export type NfseDispatchRunResult = {
   readonly documentId?: string;
@@ -61,29 +62,30 @@ export async function resolveStalledNfseDispatch(
   const leaseMs = options.leaseMs ?? NFSE_DISPATCH_LEASE_MS;
   const leased = await dependencies.repository.leaseForResolution(tenantId, now, leaseMs);
   if (!leased) return { outcome: "idle" };
+  const generation = leased.dispatchGeneration!;
   const stableKey = stableNfseDispatchKey(leased.id);
   let lookup;
   try {
     lookup = await dependencies.issuer.lookup(stableKey);
   } catch (error) {
     if (error instanceof NfseDispatchClosedError) {
-      await dependencies.repository.releaseLease(tenantId, leased.id);
+      await dependencies.repository.releaseLease(tenantId, leased.id, generation);
       return { documentId: leased.id, outcome: "closed" };
     }
-    await dependencies.repository.markUnknown(tenantId, leased.id, new Date());
-    return { documentId: leased.id, outcome: "unknown" };
+    const changed = await dependencies.repository.markUnknown(tenantId, leased.id, new Date(), generation);
+    return { documentId: leased.id, outcome: changed ? "unknown" : "already_resolved" };
   }
   if (lookup.found) {
     if (lookup.rejected) {
-      await dependencies.repository.markRejected(tenantId, leased.id, lookup.code ?? "provider_rejected", new Date());
-      return { documentId: leased.id, outcome: "rejected-by-lookup" };
+      const changed = await dependencies.repository.markRejected(tenantId, leased.id, lookup.code ?? "provider_rejected", new Date(), generation);
+      return { documentId: leased.id, outcome: changed ? "rejected-by-lookup" : "already_resolved" };
     }
     if (lookup.externalId) {
-      await dependencies.repository.markProcessing(tenantId, leased.id, lookup.externalId, new Date());
-      return { documentId: leased.id, outcome: "resolved-by-lookup" };
+      const changed = await dependencies.repository.markProcessing(tenantId, leased.id, lookup.externalId, new Date(), generation);
+      return { documentId: leased.id, outcome: changed ? "resolved-by-lookup" : "already_resolved" };
     }
-    await dependencies.repository.markUnknown(tenantId, leased.id, new Date());
-    return { documentId: leased.id, outcome: "unknown" };
+    const changed = await dependencies.repository.markUnknown(tenantId, leased.id, new Date(), generation);
+    return { documentId: leased.id, outcome: changed ? "unknown" : "already_resolved" };
   }
   const outcome = await runDispatch(leased, tenantId, dependencies, now, leaseMs);
   return { documentId: leased.id, outcome };
@@ -96,27 +98,35 @@ async function runDispatch(
   now: Date,
   leaseMs: number,
 ): Promise<NfseDispatchOutcome> {
-  const request = await dependencies.buildRequest(document);
+  const generation = document.dispatchGeneration!;
+  let request: NfseIssueRequest;
+  try {
+    request = await dependencies.buildRequest(document);
+  } catch (error) {
+    await dependencies.repository.releaseLease(tenantId, document.id, generation, true);
+    throw error;
+  }
   // Intento durável ANTES da chamada: crash aqui deixa SENT, resolvido por lookup — nunca reenvio cego.
-  await dependencies.repository.markSent(tenantId, document.id, now, leaseMs);
+  const sent = await dependencies.repository.markSent(tenantId, document.id, now, leaseMs, generation);
+  if (!sent) return "already_resolved";
   try {
     const result = await dependencies.issuer.issue(request);
     if (result.kind === "accepted") {
-      await dependencies.repository.markProcessing(tenantId, document.id, result.externalId, new Date());
-      return "accepted";
+      const changed = await dependencies.repository.markProcessing(tenantId, document.id, result.externalId, new Date(), generation);
+      return changed ? "accepted" : "already_resolved";
     }
     if (result.kind === "rejected") {
-      await dependencies.repository.markRejected(tenantId, document.id, result.code, new Date());
-      return "rejected";
+      const changed = await dependencies.repository.markRejected(tenantId, document.id, result.code, new Date(), generation);
+      return changed ? "rejected" : "already_resolved";
     }
-    await dependencies.repository.markUnknown(tenantId, document.id, new Date());
-    return "unknown";
+    const changed = await dependencies.repository.markUnknown(tenantId, document.id, new Date(), generation);
+    return changed ? "unknown" : "already_resolved";
   } catch (error) {
     if (error instanceof NfseDispatchClosedError) {
-      await dependencies.repository.releaseLease(tenantId, document.id);
+      await dependencies.repository.releaseLease(tenantId, document.id, generation, true);
       return "closed";
     }
-    await dependencies.repository.markUnknown(tenantId, document.id, new Date());
-    return "unknown";
+    const changed = await dependencies.repository.markUnknown(tenantId, document.id, new Date(), generation);
+    return changed ? "unknown" : "already_resolved";
   }
 }
