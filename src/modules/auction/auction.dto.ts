@@ -12,10 +12,12 @@ import type {
   RecordSaleResult,
   RegisterEdictResult,
 } from "./auction.types.js";
-import type { AuctionEventChangeRecord, AuctionEventRecord, AuctionLotRecord } from "./auction.types.js";
+import type { AuctionEventChangeRecord, AuctionEventRecord, AuctionLotProcessSnapshot, AuctionLotRecord } from "./auction.types.js";
 
 export function toAuctionEventDto(event: AuctionEventRecord) {
-  return { id: event.id, branch_id: event.branchId, name: event.name,
+  return { id: event.id, branch_id: event.branchId,
+    ...(event.branchName === null ? {} : { branch_name: event.branchName }),
+    name: event.name,
     auction_on: event.auctionOn.toISOString().slice(0, 10), edict_on: event.edictOn?.toISOString().slice(0, 10) ?? null,
     classification: event.classification, legacy_classification_label: event.legacyClassificationLabel,
     classification_pending: Boolean(event.legacyClassificationLabel && !event.classification),
@@ -34,6 +36,31 @@ export function toAuctionLotDto(lot: AuctionLotRecord) {
     legacy_classification_label: lot.legacyClassificationLabel,
     classification_pending: Boolean(lot.legacyClassificationLabel && !lot.classification), status: lot.status,
     created_at: lot.createdAt.toISOString(), updated_at: lot.updatedAt.toISOString() };
+}
+
+// G-02 (§2.8, P-EM749 = A): DTO público do lote em massa — allowlist; sem tenantId; saldo só com charging:project.
+export function toAuctionLotMassItemDto(lot: AuctionLotRecord, created: boolean, canProject: boolean) {
+  const base = toAuctionLotDto(lot);
+  const balance = canProject
+    ? { balance_snapshot: lot.balanceSnapshot, balance_as_of: lot.balanceAsOf, balance_as_of_source: lot.balanceAsOfSource }
+    : { balance_restricted: true as const };
+  return { lot: { ...base, ...balance }, created };
+}
+
+export function toAuctionLotWithProcessDto(
+  lot: AuctionLotRecord,
+  process: AuctionLotProcessSnapshot | null,
+  processRestricted: boolean,
+) {
+  return { ...toAuctionLotDto(lot),
+    process: process ? {
+      plate: process.plate,
+      vehicle_label: process.vehicleLabel,
+      vehicle_type_name: process.vehicleTypeName,
+      entered_at: process.enteredAt ? process.enteredAt.toISOString() : null,
+      restriction_alerts: process.restrictionAlerts,
+    } : null,
+    process_restricted: processRestricted };
 }
 
 // Labels PT-BR (neutralidade white-label: "leilão/arrematação/reciclagem/sucata/autoridade", NUNCA "polícia").

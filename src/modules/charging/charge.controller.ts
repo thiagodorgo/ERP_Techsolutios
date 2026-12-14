@@ -6,7 +6,15 @@ import { readRouteParam } from "../core-saas/routes/http.js";
 import { createDefaultChargeCommentsService } from "./charge.comments.js";
 import { listEntryChargeOptions } from "./charge.entry-options.js";
 import { createDefaultEntryChargeOptionPorts } from "./charge.service.js";
-import { toChargeStatementDto, toManualSettlementDto, toProcessChargeDto, toProcessChargeListDto } from "./charge.dto.js";
+import {
+  toChargeStatementDto,
+  toEntryCompositionDto,
+  toManualSettlementDto,
+  toManualSettlementReceiptDto,
+  toProcessChargeDto,
+  toProcessChargeListDto,
+} from "./charge.dto.js";
+import { ChargeEntryItemError } from "./charge.entry.js";
 import type { ChargeService } from "./charge.service.js";
 
 export type ChargeServiceResolver = () => Promise<ChargeService>;
@@ -46,6 +54,39 @@ export class ChargeController {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const charges = await service.list(actor, readRouteParam(request.params.processId));
     return { body: toProcessChargeListDto(charges) };
+  }
+
+  async getEntryComposition(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    return { data: await service.getEntryComposition(actor, readRouteParam(request.params.processId)) };
+  }
+
+  async registerEntryComposition(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    let result;
+    try {
+      result = await service.registerEntryComposition(actor, readRouteParam(request.params.processId), request.body ?? {});
+    } catch (error) {
+      if (!(error instanceof ChargeEntryItemError)) throw error;
+      return {
+        status: error.statusCode,
+        body: { error: { code: error.code, reason: error.reason, message: "O item da composição de entrada é inválido.", details: {
+          itemIndex: error.itemIndex, ...(error.serviceCatalogId ? { serviceCatalogId: error.serviceCatalogId } : {}),
+        } } },
+      };
+    }
+    const itemCount = result.charges.length;
+    const kinds = [...new Set(result.charges.map((charge) => charge.kind))].sort();
+    const idempotentReplay = result.idempotentReplay;
+    await recordRequestAuditBestEffort(request, result.receipt.exempt ? {
+      action: "charging.entry_exemption.registered", resourceType: "charge_entry_receipt", resourceId: result.receipt.processId,
+      outcome: "success", severity: "info", metadata: { hasExemption: true },
+    } : {
+      action: "charging.entry_composition.registered", resourceType: "charge_entry_receipt", resourceId: result.receipt.processId,
+      outcome: "success", severity: "info",
+      metadata: { itemCount, kinds, idempotentReplay }, // M03-03c audit allowlist
+    });
+    return { status: result.idempotentReplay ? 200 : 201, data: toEntryCompositionDto(result) };
   }
 
   async statement(request: Request) {
@@ -91,6 +132,12 @@ export class ChargeController {
     return { status: 201, data: toProcessChargeDto(charge) };
   }
 
+  async createRemoval(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const charge = await service.createRemoval(actor, readRouteParam(request.params.processId), request.body ?? {});
+    return { status: 201, data: toProcessChargeDto(charge) };
+  }
+
   // POST /impound-processes/:id/charges/settle — QUITAÇÃO manual (charging:settle; B-LEG-M03-04a). Auditoria
   // §2.8: só contagens/flag de replay (nunca valor, placa/origem/PII, tenant_id de body).
   async settle(request: Request) {
@@ -119,6 +166,22 @@ export class ChargeController {
             },
     });
     return { body: { data: toManualSettlementDto(result) } };
+  }
+
+  async getSettlementReceipt(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const processId = readRouteParam(request.params.processId);
+    const settlementId = readRouteParam(request.params.id);
+    const receipt = await service.getSettlementReceipt(actor, processId, settlementId);
+    await recordRequestAuditBestEffort(request, {
+      action: "charging.settlement_receipt.read",
+      resourceType: "process_charge_settlement",
+      resourceId: settlementId,
+      outcome: "success",
+      severity: "info",
+      metadata: { version: receipt.version, lineCount: receipt.lines.length },
+    });
+    return { body: { data: toManualSettlementReceiptDto(receipt) } };
   }
 
   private async resolveServiceWithActor(request: Request) {

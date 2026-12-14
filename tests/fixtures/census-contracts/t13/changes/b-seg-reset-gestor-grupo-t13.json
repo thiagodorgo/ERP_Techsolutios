@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "B-SEG-RESET-GESTOR-GRUPO",
+  "reason": "B-SEG-RESET-GESTOR-GRUPO (P-8 do dono, 12/12): a catraca do gestor do grupo nos dois resets por administrador lê o grupo vigente, o grupo vivo e a marca da identidade do alvo, sob o contexto temporário e restaurado de `withTargetIdentityRlsContext`.",
+  "decisionRef": "tests/b-seg-reset-gestor-grupo-db.test.ts",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/database/rls.ts\t-.restoreIdentityRlsContext\ttx\tRAW-SQL($executeRaw) OPACO\t?\tPARAMETRO(tx)\t×1",
+      "reason": "B-SEG-RESET-GESTOR-GRUPO (§3.1, E3): `restoreIdentityRlsContext` executa somente `SELECT set_config('app.current_identity_id', <valor anterior>, true)` no tx recebido; devolve o GUC de identidade que `withTargetIdentityRlsContext` encontrou; não lê nem grava tabela."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/database/rls.ts\t-.restoreTenantRlsContext\ttx\tRAW-SQL($executeRaw) OPACO\t?\tPARAMETRO(tx)\t×1",
+      "reason": "B-SEG-RESET-GESTOR-GRUPO (§3.1, E8): `restoreTenantRlsContext` executa somente `SELECT set_config('app.current_tenant_id', <valor anterior>, true)` no tx recebido; devolve o GUC de organização que `withTargetIdentityRlsContext` encontrou; não lê nem grava tabela."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/database/rls.ts\t-.withTargetIdentityRlsContext\ttx\tRAW-SQL($executeRaw) OPACO\t?\tPARAMETRO(tx)\t×1",
+      "reason": "B-SEG-RESET-GESTOR-GRUPO (§3.1): o `$executeRaw` de `withTargetIdentityRlsContext` é o `set_config` do GUC de identidade com a identidade que o próprio helper acabou de resolver; não lê nem grava tabela."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/database/rls.ts\t-.withTargetIdentityRlsContext\ttx\tRAW-SQL($queryRaw)\tauth_identity_links\tPARAMETRO(tx)\t×1",
+      "reason": "B-SEG-RESET-GESTOR-GRUPO (§3.1): `withTargetIdentityRlsContext` resolve a identidade do par (organização do ator, alvo) em `auth_identity_links` depois de `setTenantRlsContext(tx, actor.tenantId)` no mesmo tx, com `tenant_id` do ator repetido no WHERE (a mesma leitura de `setIdentityRlsContext`); o único chamador é a catraca do reset, dentro de `withTenantRlsBudget`."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/database/rls.ts\t-.withTargetIdentityRlsContext\ttx\tRAW-SQL($queryRaw) OPACO\t?\tPARAMETRO(tx)\t×1",
+      "reason": "B-SEG-RESET-GESTOR-GRUPO (§3.1): o `$queryRaw` opaco de `withTargetIdentityRlsContext` lê só `current_setting('app.current_tenant_id')` e `current_setting('app.current_identity_id')` para restaurá-los no `finally`; não acessa tabela."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auth/services/identity-link.service.ts\tIdentityLinkService.assertTargetIsNotGroupManager\ttx\tRAW-SQL($queryRaw)\teconomic_group_managers\tPARAMETRO(tx)\t×1",
+      "reason": "B-SEG-RESET-GESTOR-GRUPO (§3.2): a catraca lê a marca de gestor no tx do reset (callback de `withTenantRlsBudget`, GUC da organização do ator como 1ª instrução, reposto na catraca) DENTRO de `withTargetIdentityRlsContext`, pelo braço de identidade da política, filtrando identidade do alvo, grupo vigente e `revoked_at IS NULL`, com o canário `assertRowsBelongToIdentity`; nunca troca para a organização da plataforma."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/auth/services/identity-link.service.ts\tIdentityLinkService.assertTargetIsNotGroupManager\ttx\tRAW-SQL($queryRaw) OPACO\t?\tPARAMETRO(tx)\t×1",
+      "reason": "B-SEG-RESET-GESTOR-GRUPO (§3.2): o `$queryRaw` opaco da catraca lê `economic_groups` (tabela GLOBAL sem RLS, migração 20260903000000) só para conferir `deleted_at IS NULL` do grupo vigente, no tx do reset (callback de `withTenantRlsBudget`)."
+    }
+  ]
+}

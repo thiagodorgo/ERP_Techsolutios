@@ -1,0 +1,148 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m05-08a-presentations-rbac",
+  "reason": "Veiculos a apresentar (B-LEG-M05-08a): as 4 chaves nascem BLOQUEADAS para super_admin, platform_admin e tenant_admin (nenhum grant a eles, nem por heranca do catalogo) e entram ao fim da lista dos 10 papeis nao administradores da lei (PLANO/M05.md:330-352; R-1866), 28 pares.",
+  "decisionRef": "B-LEG-M05-08a (R-1866; decisoes-dono ideia 5 permissao nova nasce bloqueada)",
+  "operations": [
+    {
+      "kind": "grant",
+      "role": "manager",
+      "permission": "presentation:read"
+    },
+    {
+      "kind": "grant",
+      "role": "manager",
+      "permission": "presentation:manage"
+    },
+    {
+      "kind": "grant",
+      "role": "manager",
+      "permission": "presentation:void"
+    },
+    {
+      "kind": "grant",
+      "role": "manager",
+      "permission": "screen:patios.presentations"
+    },
+    {
+      "kind": "grant",
+      "role": "operator",
+      "permission": "presentation:read"
+    },
+    {
+      "kind": "grant",
+      "role": "operator",
+      "permission": "screen:patios.presentations"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_consultation",
+      "permission": "presentation:read"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_consultation",
+      "permission": "screen:patios.presentations"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_management_consultation",
+      "permission": "presentation:read"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_management_consultation",
+      "permission": "screen:patios.presentations"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_yard_operator",
+      "permission": "presentation:read"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_yard_operator",
+      "permission": "screen:patios.presentations"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_release_operator",
+      "permission": "presentation:read"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_release_operator",
+      "permission": "screen:patios.presentations"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_yard_supervisor",
+      "permission": "presentation:read"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_yard_supervisor",
+      "permission": "screen:patios.presentations"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_yard_supervisor",
+      "permission": "presentation:manage"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_unit_manager",
+      "permission": "presentation:read"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_unit_manager",
+      "permission": "screen:patios.presentations"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_unit_manager",
+      "permission": "presentation:manage"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_unit_manager",
+      "permission": "presentation:void"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_unit_authority_manager",
+      "permission": "presentation:read"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_unit_authority_manager",
+      "permission": "screen:patios.presentations"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_unit_authority_manager",
+      "permission": "presentation:manage"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_unit_authority_manager",
+      "permission": "presentation:void"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_complement_notify_presentations",
+      "permission": "presentation:read"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_complement_notify_presentations",
+      "permission": "screen:patios.presentations"
+    },
+    {
+      "kind": "grant",
+      "role": "legacy_complement_notify_presentations",
+      "permission": "presentation:manage"
+    }
+  ]
+}

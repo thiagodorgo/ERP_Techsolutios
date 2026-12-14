@@ -584,6 +584,9 @@ Norma permanente (não só de uma rodada). Substitui, onde aplicável, a aprova�
    mesma classe de defeito e **as quatro nasceram em correções, nenhuma no código original** — quem conserta
    acabou de convencer a si mesmo de qual é o problema e escreve o conserto com a mesma confiança que produziu
    o erro. Releitura não pega; só execução por um agente que não escreveu a correção pega.
+   **Atualização (2026-12-13, `D-QUEM-ACHA-CONSERTA`, item 19):** quem acha **PODE** consertar na hora, sob as 4
+   condições do **item 19** (teste que fica vermelho sem o conserto, conferência de **outra casa**, escopo só nos
+   arquivos do achado, mutação extra no grave). Fora dessas condições, este 4-bis segue inteiro.
 
 5. **Paradas imediatas irredutíveis (lista encolhida):** { migration destrutiva; exposição de segredo; ação
    irreversível em produção sem junta unânime prévia }. (A antiga parada por "integração externa" saiu — vira
@@ -1264,6 +1267,18 @@ Norma permanente (não só de uma rodada). Substitui, onde aplicável, a aprova�
    - **Por quê:** em 20/10 a máquina ficou sem memória virtual com 6 agentes em paralelo e o VS Code travou (o caso do P8). Força total sem guarda repete esse risco, e máquina travada perde o trabalho em voo.
    - **Risco assumido, declarado:** a guarda pode deixar vaga ociosa enquanto a máquina não tem folga. É o preço de não travar; o orquestrador relata a espera em vez de furar o limite.
    - **O que continua inteiro:** P1 a P8; a limpeza da §C5; as paradas irredutíveis (§C7.5).
+
+19. **QUEM ACHA PODE CONSERTAR NA HORA E SEGUIR O FLUXO (decisão do dono, 2026-12-13 ~04:50 SP — `D-QUEM-ACHA-CONSERTA`).** Nas palavras do dono, primeiro sobre o conceito: *"Vamos fazer assim, não tem como, quando deve achar algum defeito, ele mesmo corrigir, perguntar a um ou outro agente como é que faz uma função, qual é a recomendação e tal. É possível ou não é? Só a resposta, não mexe nada."*; depois, confirmando o ganho: *"Tipo assim, no fluxo de uma fatia, a gente, em vez de passar uma hora que achou um defeito, volta para corrigir, não sei o que, o cara já corrige, faz os testes, e em vez de passar uma hora para fazer isso, ele faz isso em 5 minutos e segue o fluxo, correto?"*; e, quando o orquestrador descreveu o ganho: *"o cara já corrige, faz os testes, e em vez de passar uma hora para fazer isso, ele faz isso em 5 minutos e segue o fluxo, correto?"*; e, ao aprovar a regra, *"Tá, salve isso na memória"*. Às 13:50 do mesmo dia o dono aprovou o esquema do dia que a incluía. As horas são de São Paulo.
+   **Onde este item divergir do item 4-bis (`D-JUNTA-SEPARACAO-DE-PAPEIS`, "quem acha NÃO conserta"), vale este item** — só dentro das 4 condições abaixo; fora delas, o 4-bis segue inteiro.
+   Quem acha um defeito — **revisor, crítico, julgador ou verificador** — **pode consertá-lo na hora e seguir o fluxo**, com 4 condições:
+   - **(1)** entrega um **teste que fica vermelho sem o conserto e verde com ele**;
+   - **(2)** um agente de **OUTRA casa** confere **só o conserto**, rodando esse teste e o CI; **ninguém aprova o próprio conserto**;
+   - **(3)** o conserto mexe **só nos arquivos do achado**; o que for maior **volta pelo caminho normal** (4-bis);
+   - **(4)** em **defeito grave** (dinheiro, permissão, vazamento entre organizações, perda de dado), o conferente roda **também as mutações** do achado.
+   **Medição de 48 h:** quantos consertos, o tempo de cada um e quantos criaram defeito novo; **se surgir defeito novo nos temas graves, esses temas voltam ao fluxo antigo** (4-bis).
+   **Por quê:** as voltas são o maior ralo de tempo (36 voltas em 12/12; cada volta custa de uma hora a algumas, e o conserto na hora de 15 a 50 min — estimativa). O risco medido que gerou o 4-bis (17/08: os defeitos nasciam nas correções) fica coberto pela **conferência de outra casa** — releitura não pega; execução por quem não escreveu o conserto pega (item 11, "um faz, o outro verifica").
+   **Risco assumido, declarado:** quem acha conhece o defeito e pode escrever o conserto com a mesma confiança que produziu o erro (a patologia do 4-bis). A mitigação é o teste vermelho-sem-conserto, a conferência de outra casa, o escopo travado nos arquivos do achado, a mutação extra no grave e a medição de 48 h, que devolve o tema ao fluxo antigo se reaparecer defeito novo.
+   **O que continua inteiro:** o item 4-bis fora das 4 condições; "um faz, o outro verifica" (item 11); a trava automática do nível e a triagem (item 10); **P1 a P8**; as paradas irredutíveis (§C7.5); e o **KPI congelado** (item 8(5)). O Gemini segue só como segundo revisor, e o design segue só no Claude.
 
 ## 8. GitHub Flow & governança de commits
 

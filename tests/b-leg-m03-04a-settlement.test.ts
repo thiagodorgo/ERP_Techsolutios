@@ -108,13 +108,29 @@ async function listEntries(tenantId: string) {
   return result.items;
 }
 
-test("T-01: quitação total grava UM título, UM recebimento, saldo zero e carimba todas as linhas", async () => {
+async function seedRemoval(who: ChargeActorContext, processId: string, amount: string) {
+  return getMemoryChargeRepositoryForTests().createManualCharge({
+    tenantId: who.tenantId,
+    processId,
+    kind: "REMOVAL",
+    quantity: "1.00",
+    unitAmount: amount,
+    totalAmount: amount,
+    currency: "BRL",
+    actorId: who.userId,
+    occurredAt: new Date(),
+  });
+}
+
+test("T-M02-14-03: quitação total sem vistoria de recepção", async () => {
   resetAll();
   const tenantId = randomUUID();
   const processId = await openProcess(tenantId);
+  const intake = await getMemoryImpoundRepositoryForTests().getIntakeState(tenantId, processId);
+  assert.equal(intake?.inspection, undefined, "a recepção começa sem vistoria");
   const service = createMemoryChargeService();
   const who = actor(tenantId);
-  await service.createManual(who, processId, { kind: "REMOVAL", quantity: "1", unit_amount: "150.00" });
+  await seedRemoval(who, processId, "150.00");
   await service.createManual(who, processId, { kind: "ADDITIONAL", quantity: "1", unit_amount: "40.00" });
   const accountId = await seedAccount(tenantId);
   const body = settleBody(accountId, "190.00");
@@ -160,6 +176,7 @@ test("T-01: quitação total grava UM título, UM recebimento, saldo zero e cari
     assert.ok(line.settledAt, `a linha ${line.kind} foi carimbada`);
   }
   assert.equal((await service.getReleaseChargeState(tenantId, processId))?.debtsSettled, true);
+  assert.equal((await getMemoryImpoundRepositoryForTests().getIntakeState(tenantId, processId))?.inspection, undefined);
 });
 
 test("T-02: replay devolve o recibo original; mesma chave com corpo diverso dá 409; outro ator não colide", async () => {
@@ -170,8 +187,8 @@ test("T-02: replay devolve o recibo original; mesma chave com corpo diverso dá 
   const service = createMemoryChargeService();
   const actorOne = actor(tenantId);
   const actorTwo = actor(tenantId);
-  await service.createManual(actorOne, processId, { kind: "REMOVAL", quantity: "1", unit_amount: "150.00" });
-  await service.createManual(actorTwo, otherProcessId, { kind: "REMOVAL", quantity: "1", unit_amount: "80.00" });
+  await seedRemoval(actorOne, processId, "150.00");
+  await seedRemoval(actorTwo, otherProcessId, "80.00");
   const accountId = await seedAccount(tenantId);
   const clientActionId = randomUUID();
   const body = settleBody(accountId, "150.00", { client_action_id: clientActionId });
@@ -205,7 +222,7 @@ test("T-03: parcial explícito quita só as linhas selecionadas e cada ato tem o
   const processId = await openProcess(tenantId);
   const service = createMemoryChargeService();
   const who = actor(tenantId);
-  const removal = await service.createManual(who, processId, { kind: "REMOVAL", quantity: "1", unit_amount: "150.00" });
+  const removal = await seedRemoval(who, processId, "150.00");
   const additional = await service.createManual(who, processId, { kind: "ADDITIONAL", quantity: "1", unit_amount: "40.00" });
   const accountId = await seedAccount(tenantId);
 
@@ -241,7 +258,7 @@ test("T-03/A-05: valor forjado não altera total — 409 sem NENHUMA escrita", a
   const processId = await openProcess(tenantId);
   const service = createMemoryChargeService();
   const who = actor(tenantId);
-  await service.createManual(who, processId, { kind: "REMOVAL", quantity: "1", unit_amount: "150.00" });
+  await seedRemoval(who, processId, "150.00");
   const accountId = await seedAccount(tenantId);
 
   assert.equal(await reasonOf(() => service.settle(who, processId, settleBody(accountId, "10.00"))), "amount_mismatch");
@@ -260,7 +277,7 @@ test("fast-fails do ato: corpo obrigatório, meio cheque, conta inválida/inativ
   const processId = await openProcess(tenantId);
   const service = createMemoryChargeService();
   const who = actor(tenantId);
-  const removal = await service.createManual(who, processId, { kind: "REMOVAL", quantity: "1", unit_amount: "150.00" });
+  const removal = await seedRemoval(who, processId, "150.00");
   const accountId = await seedAccount(tenantId);
 
   // Corpo vazio (o formato ANTIGO do frontend) → 400 required_field: o ato exige meio/conta/valor/chave.
@@ -324,7 +341,7 @@ test("T-04/A-06: a rota exige poder+tela, cross-tenant é 404 e a resposta não 
   const userId = randomUUID();
   const processId = await openProcess(tenantId);
   const service = createMemoryChargeService();
-  await service.createManual(actor(tenantId, userId), processId, { kind: "REMOVAL", quantity: "1", unit_amount: "150.00" });
+  await seedRemoval(actor(tenantId, userId), processId, "150.00");
   const accountId = await seedAccount(tenantId);
   const body = JSON.stringify(settleBody(accountId, "150.00"));
 

@@ -54,7 +54,7 @@ export class InMemoryFinancialSummaryRepository implements FinancialSummaryRepos
         partyName: t.partyName,
         createdAt: t.createdAt,
       })),
-      entries: entriesResult.items.map((e) => ({ direction: e.direction, amount: e.amount, competencia: e.competencia })),
+      entries: entriesResult.items.map((e) => ({ direction: e.direction, amount: e.amount, competencia: e.competencia, paymentMethod: e.paymentMethod })),
       // B-SAN3-12a (Emenda E1.F4) — o título vinculado entra na projeção (cheques.linkedPending* do resumo, paridade com o Prisma).
       cheques: chequesResult.items.map((c) => ({ direction: c.direction, status: c.status, amount: c.amount, titleId: c.titleId ?? null })),
       accounts,

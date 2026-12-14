@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-leg-m10-04a-reconciliation-db.test.ts",
+  "destination": "postgres",
+  "reason": "Reconciliação M02 prova releitura e rollback sob PostgreSQL e RLS reais."
+}

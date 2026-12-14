@@ -247,7 +247,15 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/auction-events/:eventId/eligible": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/auction-events/:eventId/lots": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/auction-events/summary": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -551,6 +559,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/fiscal/process-summaries": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/fuel-logs": {
   "classe": "LEITURA",
   "n": 1
@@ -647,6 +659,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/impound-processes/:processId/charges/:chargeId/nfse/pdf": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/impound-processes/:processId/charges/statement": {
   "classe": "LEITURA",
   "n": 1
@@ -675,6 +691,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/impound-processes/:processId/entry-charges": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/impound-processes/:processId/events": {
   "classe": "LEITURA",
   "n": 1
@@ -692,6 +712,10 @@
   "n": 1
  },
  "ROTA GET /api/v1/impound-processes/:processId/external-vehicle-lookups": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/impound-processes/:processId/fiscal-documents": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -735,6 +759,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/impound-processes/:processId/parties/insights": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/impound-processes/:processId/qr-label": {
   "classe": "LEITURA",
   "n": 1
@@ -751,11 +779,19 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/impound-processes/:processId/settlement-receipt/:id": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/impound-processes/:processId/verify": {
   "classe": "LEITURA",
   "n": 1
  },
  "ROTA GET /api/v1/impound-processes/:processId/yard-checklist-comparison": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/impound-processes/auction-funnel": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -1027,6 +1063,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/parties/process-filters/preferences": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/parties/registry": {
   "classe": "LEITURA",
   "n": 1
@@ -1252,6 +1292,30 @@
   "n": 1
  },
  "ROTA GET /api/v1/reports/financial-titles/export": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/reports/process-movements": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/reports/process-movements/export": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/reports/process-movements/exports/:exportJobId": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/reports/removals": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/reports/removals/export": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/reports/removals/exports/:exportJobId": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -1835,6 +1899,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/auction-events/:eventId/publish": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/auth/active-tenant": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -2199,6 +2267,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/impound-processes/:processId/charges/removal": {
+  "classe": "LOTE",
+  "n": 1
+ },
  "ROTA POST /api/v1/impound-processes/:processId/charges/settle": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -2212,6 +2284,10 @@
   "n": 1
  },
  "ROTA POST /api/v1/impound-processes/:processId/documents/:documentId/versions": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/impound-processes/:processId/entry-charges": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
@@ -2283,6 +2359,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/impound-processes/:processId/notifications/register-performed": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/impound-processes/:processId/online-payment": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -2336,6 +2416,10 @@
   "n": 1
  },
  "ROTA POST /api/v1/impound-processes/:processId/release/recipient": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/impound-processes/:processId/release/revert": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
@@ -2849,6 +2933,10 @@
  },
  "ROTA PUT /api/v1/parties/legal-entities/yards/:targetId/:partyId": {
   "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA PUT /api/v1/parties/process-filters/preferences": {
+  "classe": "N",
   "n": 1
  },
  "ROTA PUT /api/v1/parties/registry/preferences": {

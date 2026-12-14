@@ -165,6 +165,7 @@ export function toImpoundProcessListDto(result: ListImpoundProcessResult, option
       vehicleModel: process.vehicleModel ?? null,
       vehicleColor: process.vehicleColor ?? null,
       vehicleTypeId: process.vehicleTypeId ?? null,
+      vehicleTypeName: process.vehicleTypeName ?? null,
       removalDocumentNumber: process.removalDocumentNumber ?? null,
       sealNumber: process.sealNumber ?? null,
       // B-LEG-M01-04a (A4) — motivos EM TEXTO das restrições ativas. Vetor vazio = nenhuma restrição
@@ -183,6 +184,7 @@ export function toImpoundProcessListDto(result: ListImpoundProcessResult, option
       uopName: process.uopName ?? null,
       status: process.status,
       statusLabel: STATUS_LABELS[process.status],
+      activeAuctionEvent: process.activeAuctionEvent ?? null,
       enteredAt: process.enteredAt ? process.enteredAt.toISOString() : null,
       declaredEnteredAt: process.declaredEnteredAt ? process.declaredEnteredAt.toISOString() : null,
       releasedAt: process.releasedAt ? process.releasedAt.toISOString() : null,
@@ -286,7 +288,7 @@ export function toEntryChargePreviewDto(preview: EntryChargePreview) {
   };
 }
 // B-LEG-M01-04a — rótulos PT-BR das restrições legais: a tela mostra TEXTO, nunca só cor ou sigla (A4/A11).
-const LEGAL_RESTRICTION_TYPE_LABELS: Record<LegalRestrictionType, string> = {
+export const LEGAL_RESTRICTION_TYPE_LABELS: Record<LegalRestrictionType, string> = {
   RENAJUD: "Renajud",
   FINANCING: "Financiamento",
   THEFT: "Furto/Roubo",

@@ -1,4 +1,4 @@
-import { AlertTriangle, Banknote, CheckCircle2, Play, Receipt, SkipForward } from "lucide-react";
+import { AlertTriangle, Banknote, CheckCircle2, Play, Plus, Receipt, SkipForward } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { ColumnBars, DayBars, type ColumnBarTone, type DayBar } from "../../../../components/charts";
@@ -11,7 +11,7 @@ import { formatBRL, formatCompactBRL, formatDueDate } from "../../titles/financi
 import type { FinancialTitle } from "../../titles/financial-titles.types";
 import { daysUntil, fourteenDayDates, isOpenTitle, localIsoDate, targetLabel, titleMatchesTarget, type PendingAgeKey } from "../financeiro.state";
 import { AGGREGATE_KEYS, EntriesTable, FilterChips, TitlesTable, entryMatchesSearch, titleMatchesSearch, type FilterChipItem, type FinanceiroViewModel } from "./FinanceiroViewA";
-import { AnalyticCard, EntryPanel, FilterBlock, FinanceToolbar, PagedRows } from "./financeiro.shared";
+import { AnalyticCard, EntryPanel, FilterBlock, FinanceToolbar, PagedRows, PaymentMethodSettlementBlocks } from "./financeiro.shared";
 
 // B-SAN3-12c — APARÊNCIA C "Conferência do caixa" (referência aprovada: `financeiro-baixa-conta-conciliacao-3opcoes.reference.html`,
 // `renderC`; tela-modelo imediata: FinanceiroViewA). Cabeçalho com "Começar a conferência" · 4 indicadores (3 passos + cheques) ·
@@ -186,12 +186,20 @@ export function FinanceiroViewC(model: FinanceiroViewModel) {
       title="Conferência do caixa"
       subtitle={`${longToday()} · baixe o que venceu, confira o que entrou e saiu e concilie com o banco.`}
       actions={
-        canStart && !model.failed && model.access.readEntries && model.access.readTitles ? (
-          <button type="button" className="pat-btn pat-btn--primary" onClick={startConference}>
-            <Play size={14} aria-hidden="true" />
-            Começar a conferência
-          </button>
-        ) : undefined
+        <>
+          {canStart && !model.failed && model.access.readEntries && model.access.readTitles ? (
+            <button type="button" className="pat-btn pat-btn--primary" onClick={startConference}>
+              <Play size={14} aria-hidden="true" />
+              Começar a conferência
+            </button>
+          ) : null}
+          {model.access.createEntry && !model.failed ? (
+            <button type="button" className="pat-btn" onClick={model.onNewEntry}>
+              <Plus size={15} aria-hidden="true" />
+              Lançamento avulso
+            </button>
+          ) : null}
+        </>
       }
     />
   );
@@ -515,6 +523,13 @@ export function FinanceiroViewC(model: FinanceiroViewModel) {
           </div>
         </AnalyticCard>
       </div>
+      <AnalyticCard title="Liquidado por meio de pagamento" hint="clique num meio para filtrar o extrato">
+        <PaymentMethodSettlementBlocks
+          settled={model.summary.settledByPaymentMethod}
+          activeMethod={state.target?.startsWith("meio:") ? state.target.slice(5) : null}
+          onPick={(method) => go({ tab: "ext", target: state.target === `meio:${method}` ? null : `meio:${method}` })}
+        />
+      </AnalyticCard>
       <div className="financeiro-bc__panel" aria-label="Conferência individual">
         <FinanceToolbar
           label="Passos da conferência"

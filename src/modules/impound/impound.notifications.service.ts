@@ -1,6 +1,13 @@
+import { randomUUID } from "node:crypto";
+
 import { createLogger } from "../../infra/logging/logger.js";
 
 import { env } from "../../config/env.js";
+import {
+  resolveActorAccessScope,
+  type EffectiveUserAccessScope,
+  type UserAccessScopeReader,
+} from "../core-saas/access-scope/user-access-scope.js";
 import { getMemoryImpoundRepositoryForTests } from "./impound.service.js";
 import { computeNotificationSchedule } from "./impound.notifications.js";
 import {
@@ -31,10 +38,13 @@ import { NotificationRecipientAdapter } from "../parties/notification-recipient.
 import { getMemoryPartyRepositoryForTests } from "../parties/party.service.js";
 import { getMemoryProcessPartyRoleRepositoryForTests } from "../parties/process-party.service.js";
 import {
+  canRegisterPerformedResource,
+  NotificationError,
   type IssueNotificationInput,
   type MarkDueProcessResult,
   type NotificationActorContext,
   type ProcessNotification,
+  type RegisterPerformedNotificationInput,
   type TenantNotifyScanResult,
   type WaiveNotificationInput,
 } from "./impound.notifications.types.js";
@@ -43,10 +53,24 @@ import {
   parseOptionalAttachment,
   parseOptionalDateTime,
   parseOptionalRecipientRef,
+  parseRegisterPerformedBody,
   parseRequiredReason,
   parseRequiredUuid,
   optionalString,
 } from "./impound.notifications.validators.js";
+
+// B-LEG-M05-06 F1 — 409 do registro repetido (o fluxo DUE→ISSUED é o caminho normal sobre o ID já existente).
+function performedAlreadyRegistered(): NotificationError {
+  return new NotificationError(409, "NOTIFICATION_CONFLICT", "already_registered", "An OWNER_INITIAL notification already exists for this process.");
+}
+
+const EMPTY_PERFORMED_SCOPE: EffectiveUserAccessScope = {
+  organizationWide: false,
+  branchIds: new Set(),
+  yardIds: new Set(),
+  teamIds: new Set(),
+  authorityIds: new Set(),
+};
 
 type RawRecord = Record<string, unknown>;
 
@@ -59,6 +83,9 @@ export class NotificationService {
   constructor(
     private readonly repository: NotificationRepository,
     readonly dispatchService?: NotificationDispatchService,
+    // B-LEG-M05-06 F1 (R-1874 NG-05) — leitor de escopo do ATO novo. Default fail-closed (sem grant ⇒ 404); NUNCA
+    // escopo universal. O GET da trilha NÃO usa este leitor (permanece organizacional — R2-1882).
+    private readonly scopeReader?: UserAccessScopeReader,
   ) {}
 
   // GET /impound-processes/:id/notifications — a trilha (impound:read).
@@ -199,6 +226,105 @@ export class NotificationService {
       input.issuedAt,
     );
     return this.repository.issue({ ...input, firstDispatch });
+  }
+
+  // POST .../notifications/register-performed — B-LEG-M05-06 F1 (E-M05-06, decisão do dono). Registra uma
+  // OWNER_INITIAL EFETIVAMENTE REALIZADA antes/no/depois do marco (enquanto não houver linha), sem fabricar marco
+  // manual nem mexer no relógio do leilão. PÁTIO-escopado: fora do alcance/outra organização/inexistente ⇒ 404
+  // uniforme ANTES de qualquer leitura de negócio. impound:notify é o gate de rota.
+  async registerPerformed(
+    actor: NotificationActorContext,
+    processId: string,
+    body: RawRecord,
+  ): Promise<ProcessNotification> {
+    const normalizedProcessId = parseRequiredUuid(processId, "processId");
+    const req = parseRegisterPerformedBody(body);
+    // Autorização pré-lock (R1 C2): pátio/autoridade do processo. Recusa ⇒ 404 uniforme, sem revelar o negócio.
+    const performedScope = await this.resolvePerformedScope(actor);
+    const location = await this.repository.loadProcessLocation(actor.tenantId, normalizedProcessId);
+    if (!location || !canRegisterPerformedResource(performedScope, location)) {
+      throw new NotificationError(404, "NOTIFICATION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    }
+    // Autorizado: lê o contexto de agendamento (enteredAt/regime/prazos) para validar o fato.
+    const context = await this.repository.loadScheduleContext(actor.tenantId, normalizedProcessId);
+    if (!context) {
+      throw new NotificationError(404, "NOTIFICATION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    }
+    if (!context.enteredAt) {
+      throw new NotificationError(422, "NOTIFICATION_INVALID", "entered_at_required", "The custody process has no entry date yet.");
+    }
+    const isPublicPerformedProcess = context.scope === "PUBLIC_AGREEMENT";
+    if (!isPublicPerformedProcess) {
+      throw new NotificationError(422, "NOTIFICATION_INVALID", "private_scope_not_eligible", "Private-scope processes do not run the owner-notification rite.");
+    }
+    // Prazo do perfil fail-closed: OWNER_INITIAL ausente/<=0 ⇒ 422, JAMAIS fabrica data. dueAt = marco do perfil.
+    const performedOwnerDays = context.ownerNotifDays;
+    const schedule = computeNotificationSchedule(context.enteredAt, { ownerNotifDays: performedOwnerDays, noticeEdictDay: context.noticeEdictDay });
+    const ownerMark = schedule.find((mark) => mark.kind === "OWNER_INITIAL");
+    if (!ownerMark) {
+      throw new NotificationError(422, "NOTIFICATION_INVALID", "missing_owner_deadline", "The jurisdiction profile has no valid OWNER_INITIAL deadline.");
+    }
+    const dueAt = ownerMark.dueAt;
+    // Coerência temporal: recolhimento <= FATO <= agora(servidor). Violação ⇒ 422 e NADA gravado.
+    const now = new Date();
+    const issuedAt = req.issuedAt;
+    const enteredAt = context.enteredAt;
+    const factAfterEntry = issuedAt.getTime() >= enteredAt.getTime();
+    const factByRegistration = issuedAt.getTime() <= now.getTime();
+    if (!factAfterEntry || !factByRegistration) {
+      throw new NotificationError(422, "NOTIFICATION_INVALID", "invalid_fact_date", "The performed date must be between the entry date and the server clock.");
+    }
+    // Linha OWNER_INITIAL já existente (qualquer status) ⇒ 409; o caminho normal segue sendo DUE→ISSUED sobre o ID.
+    const existingRows = await this.repository.listNotifications({ tenantId: actor.tenantId, processId: normalizedProcessId });
+    const existingOwner = existingRows.find((row) => row.kind === "OWNER_INITIAL");
+    const canRecordWithoutDue = existingOwner === undefined;
+    if (!canRecordWithoutDue) throw performedAlreadyRegistered();
+    // ID do servidor gerado UMA vez, antes do envio (R1 C3). Destinatário resolvido ANTES de gravar: recusa = nada gravado.
+    const notificationId = randomUUID();
+    let firstDispatch;
+    if ((req.channel === "POSTAL" || req.channel === "SNE") && this.dispatchService) {
+      firstDispatch = await this.dispatchService.prepareFirstDispatch(
+        actor,
+        normalizedProcessId,
+        notificationId,
+        {
+          recipient_role_id: req.recipientRoleId,
+          recipient_contact_id: req.recipientContactId,
+          recipient_label: req.recipientLabel,
+          recipient_ref_override: req.recipientRef,
+          ar_number: req.arNumber,
+          client_action_id: req.clientActionId,
+        },
+        req.channel,
+        issuedAt,
+      );
+    }
+    const performedTenantId = actor.tenantId;
+    const input: RegisterPerformedNotificationInput = {
+      tenantId: performedTenantId,
+      processId: normalizedProcessId,
+      notificationId,
+      kind: "OWNER_INITIAL",
+      dueAt,
+      issuedAt,
+      channel: req.channel,
+      recipientRef: req.recipientRef,
+      issueNote: req.issueNote,
+      comprovante: req.comprovante,
+      proofType: req.channel,
+      actorId: actor.userId,
+      occurredAt: now,
+      firstDispatch,
+    };
+    const result = await this.repository.registerPerformed(input);
+    const performedAlreadyExists = result.outcome === "already_registered";
+    if (performedAlreadyExists) throw performedAlreadyRegistered();
+    return result.notification;
+  }
+
+  private async resolvePerformedScope(actor: NotificationActorContext): Promise<EffectiveUserAccessScope> {
+    if (!this.scopeReader) return EMPTY_PERFORMED_SCOPE;
+    return resolveActorAccessScope(this.scopeReader, { userId: actor.userId, tenantId: actor.tenantId });
   }
 
   // POST .../notifications/:id/waive — DUE→WAIVED com fundamento (impound:notify).
@@ -359,7 +485,7 @@ export function createLetterIssuerPort(
   };
 }
 
-export function createMemoryNotificationService(): NotificationService {
+export function createMemoryNotificationService(scopeReader?: UserAccessScopeReader): NotificationService {
   const recipients = new NotificationRecipientAdapter(
     getMemoryProcessPartyRoleRepositoryForTests(),
     getMemoryPartyRepositoryForTests(),
@@ -373,6 +499,9 @@ export function createMemoryNotificationService(): NotificationService {
       createLetterIssuerPort(getMemoryImpoundRepositoryForTests(), getMemoryBranchRepositoryForTests()),
       getMemoryPartyRepositoryForTests(),
     ),
+    // R-1874 NG-05 — o leitor de escopo do ATO é OPCIONAL e, por padrão, RECUSA (fail-closed). Os testes do ato novo
+    // fornecem os próprios grants; o GET da trilha segue válido sem leitor (R2-1882 AC-R2-03).
+    scopeReader,
   );
 }
 
@@ -403,6 +532,8 @@ async function createPrismaNotificationService(): Promise<NotificationService> {
     { createPrismaProcessPartyRoleRepository },
     { createPrismaImpoundRepository },
     { createPrismaBranchRepository },
+    { RlsUserAccessScopeRepository },
+    { prisma },
   ] = await Promise.all([
     import("./impound.notifications-prisma.repository.js"),
     import("./impound.notification-dispatch-prisma.repository.js"),
@@ -410,6 +541,8 @@ async function createPrismaNotificationService(): Promise<NotificationService> {
     import("../parties/process-party-prisma.repository.js"),
     import("./impound-prisma.repository.js"),
     import("../branches/branch-prisma.repository.js"),
+    import("../core-saas/repositories/user-access-scope.repository.js"),
+    import("../../database/prisma.js"),
   ]);
   const [notifications, dispatches, parties, roles, processes, branches] = await Promise.all([
     createPrismaNotificationRepository(),
@@ -428,5 +561,8 @@ async function createPrismaNotificationService(): Promise<NotificationService> {
       createLetterIssuerPort(processes, branches),
       parties,
     ),
+    // B-LEG-M05-06 F1 — leitor canônico de escopo (RLS) do ato novo. O recorte de pátio/autoridade re-verifica sob o
+    // lock no repositório (M-14); este leitor é a autorização pré-lock do serviço.
+    new RlsUserAccessScopeRepository(prisma),
   );
 }

@@ -76,7 +76,17 @@ async function scenario() {
   const processId = await openProcess(tenantId);
   const service = createMemoryChargeService();
   const who = actor(tenantId);
-  const removal = await service.createManual(who, processId, { kind: "REMOVAL", quantity: "1", unit_amount: "150.00" });
+  const removal = await getMemoryChargeRepositoryForTests().createManualCharge({
+    tenantId: who.tenantId,
+    processId,
+    kind: "REMOVAL",
+    quantity: "1.00",
+    unitAmount: "150.00",
+    totalAmount: "150.00",
+    currency: "BRL",
+    actorId: who.userId,
+    occurredAt: new Date(),
+  });
   await service.createManual(who, processId, { kind: "ADDITIONAL", quantity: "2", unit_amount: "10.50" });
   const settled = await quitFull(service, tenantId, processId);
   assert.equal(settled.receipt.settledCount, 2);
@@ -92,6 +102,29 @@ test("T-16/A-16 (R-8): pago, saldo e total com linhas pagas, abertas e ajustadas
   assert.equal(statement.total, "181.00");
   assert.equal(statement.paidTotal, "151.00", "o ajuste da linha quitada entra no pago dela");
   assert.equal(statement.balance, "30.00", "o ajuste da linha aberta entra no saldo");
+});
+
+test("T-M02-14-01: lançamento manual e memória sem vistoria de recepção", async () => {
+  const tenantId = randomUUID();
+  const processId = await openProcess(tenantId);
+  const intake = await getMemoryImpoundRepositoryForTests().getIntakeState(tenantId, processId);
+  assert.equal(intake?.inspection, undefined, "a recepção começa sem vistoria");
+
+  const service = createMemoryChargeService();
+  const who = actor(tenantId);
+  const created = await service.createManual(who, processId, {
+    kind: "ADDITIONAL",
+    quantity: "1",
+    unit_amount: "150.00",
+  });
+  assert.deepEqual([created.kind, created.quantity, created.unitAmount, created.totalAmount], ["ADDITIONAL", "1.00", "150.00", "150.00"]);
+
+  const statement = await service.getStatement(who, processId);
+  assert.equal(statement.total, "150.00");
+  assert.equal(statement.balance, "150.00");
+  assert.equal(statement.lines.length, 1);
+  assert.equal(statement.lines[0]?.id, created.id);
+  assert.equal((await getMemoryImpoundRepositoryForTests().getIntakeState(tenantId, processId))?.inspection, undefined);
 });
 
 test("T-16/A-16 (R-8): o saldo da memória é o MESMO número do resumo público, ao centavo", async () => {

@@ -52,6 +52,8 @@ export function createAuctionRouter(
     sendResult(response, await eventController.create(request))));
   router.get("/auction-events", eventScreen, eventRead, handleAsyncRoute(async (request, response) =>
     sendResult(response, await eventController.list(request))));
+  router.get("/auction-events/summary", eventScreen, eventRead, handleAsyncRoute(async (request, response) =>
+    sendResult(response, await eventController.summary(request))));
   router.get("/auction-events/:eventId", eventScreen, eventRead, handleAsyncRoute(async (request, response) =>
     sendResult(response, await eventController.get(request))));
   router.patch("/auction-events/:eventId", eventScreen, eventManage, handleAsyncRoute(async (request, response) =>
@@ -59,10 +61,22 @@ export function createAuctionRouter(
   router.post("/auction-events/:eventId/cancel", eventScreen, eventManage, handleAsyncRoute(async (request, response) =>
     sendResult(response, await eventController.cancel(request))));
   // Plano §8: vínculo de lote exige tela + manage; impound:transition só no que move a FSM (o lote PLANNED não move).
-  router.post("/auction-events/:eventId/lots", eventScreen, eventManage, handleAsyncRoute(async (request, response) =>
-    sendResult(response, await eventController.addLot(request))));
+  // B-LEG-M06-02: o mesmo POST /lots aceita tanto body {process_id} (legado/single) quanto {process_ids:[]} (batch).
+  router.post("/auction-events/:eventId/lots", eventScreen, eventManage, handleAsyncRoute(async (request, response) => {
+    const body = request.body ?? {};
+    if (Array.isArray(body.process_ids)) {
+      sendResult(response, await eventController.addLots(request));
+    } else {
+      sendResult(response, await eventController.addLot(request));
+    }
+  }));
   router.get("/auction-events/:eventId/lots", eventScreen, eventRead, handleAsyncRoute(async (request, response) =>
     sendResult(response, await eventController.listLots(request))));
+  // B-LEG-M06-02: elegibilidade ao evento — GET /auction-events/:eventId/eligible (impound:read)
+  router.get("/auction-events/:eventId/eligible", eventScreen, eventRead, handleAsyncRoute(async (request, response) =>
+    sendResult(response, await eventController.listEligible(request))));
+  router.post("/auction-events/:eventId/publish", eventScreen, eventManage, handleAsyncRoute(async (request, response) =>
+    sendResult(response, await eventController.publish(request))));
 
   // Leitura das tentativas + strikeCount derivado (impound:read). Paths de 3/4 segmentos — sem colisão com o router de
   // impound (.../events, .../verify, .../inspection, .../spot, .../notifications), de charging (.../charges*) nem de

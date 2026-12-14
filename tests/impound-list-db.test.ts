@@ -84,7 +84,7 @@ if (!connectionString) {
   // ── VOLTA cl-14 (P5/P6/P7) e triagem do orquestrador: fila+situação, período de saída, fim do dia de negócio,
   // ordenação, "Saída" e "Ent." na consulta PRISMA de produção (o serviço real sobre o repositório Prisma).
   test("listProcesses (prisma): fila + situação filtra pelo conjunto de estados (P6)", async () => {
-    const { client, service } = await bootstrap(connectionString);
+    const { client, service, repo } = await bootstrap(connectionString);
     const a = await seedTenant(client, uniq());
     try {
       await seedProcess(client, a, { plate: "STC0001", authority: "A", status: "ACTIVE_CUSTODY" });
@@ -195,6 +195,100 @@ if (!connectionString) {
       await client.$disconnect();
     }
   });
+
+  test("listProcesses (prisma): person_gap filtra antes do total e não vaza outro tenant (T-12)", async () => {
+    const { client, service, repo } = await bootstrap(connectionString);
+    const a = await seedTenant(client, uniq());
+    const b = await seedTenant(client, uniq());
+    const c = await seedTenant(client, uniq());
+    try {
+      const missingOwner = await seedProcess(client, a, { plate: "GAP0001", authority: "A" });
+      const ownerWithAddress = await seedProcess(client, a, { plate: "GAP0002", authority: "A" });
+      const ownerMissingAddress = await seedProcess(client, a, { plate: "GAP0003", authority: "A" });
+      const partyAddress = await seedParty(client, a, "Pessoa Com Endereço");
+      const partyNoAddress = await seedParty(client, a, "Pessoa Sem Endereço");
+      await seedProcessPartyRole(client, a, ownerWithAddress, partyAddress, "OWNER");
+      await seedPartyContactAddress(client, a, partyAddress);
+      await seedProcessPartyRole(client, a, ownerMissingAddress, partyNoAddress, "OWNER");
+      // Outros tenants: mesmos padrões, para provar o isolamento por tenant na MESMA consulta.
+      await seedProcess(client, b, { plate: "GAP0004", authority: "B" });
+      const bOwner = await seedProcess(client, b, { plate: "GAP0005", authority: "B" });
+      const bParty = await seedParty(client, b, "Pessoa B");
+      await seedProcessPartyRole(client, b, bOwner, bParty, "OWNER");
+      await seedPartyContactAddress(client, b, bParty);
+      await seedProcess(client, c, { plate: "GAP0006", authority: "C" });
+      const { withTenantRls } = await import("../src/database/rls.js");
+      const [profileTwo] = await withTenantRls(client, a.tenantId, (tx) => tx.$queryRaw<Array<{ id: string }>>`
+        INSERT INTO jurisdiction_profiles (tenant_id, name, scope) VALUES (${a.tenantId}::uuid, 'Perfil Dois', 'PUBLIC_AGREEMENT') RETURNING id
+      `);
+      await seedProcess(client, a, { plate: "GAP0007", authority: "A", profileId: profileTwo.id });
+
+      const missing = await service.list(actorOf(a), { person_gap: "missing_owner" });
+      assert.equal(missing.total, 2, "só os processos sem OWNER ativo do tenant A (B e C não vazam)");
+      assert.deepEqual(missing.items.map((p) => p.vehiclePlate).sort(), ["GAP0001", "GAP0007"]);
+
+      const addressGap = await service.list(actorOf(a), { person_gap: "owner_missing_address" });
+      assert.equal(addressGap.total, 1, "só o OWNER sem endereço do tenant A");
+      assert.deepEqual(addressGap.items.map((p) => p.vehiclePlate), ["GAP0003"]);
+
+      // Escopo do ator: o filtro de lacuna entra no MESMO recorte de filial/pátio/perfil.
+      const scoped = await repo.listProcesses({ tenantId: a.tenantId, personGap: "missing_owner", allowedYardIds: [], allowedProfileIds: [a.profileId], allowedBranchIds: [], limit: 20, offset: 0 });
+      assert.equal(scoped.total, 1, "person_gap respeita o escopo de perfil do ator");
+      assert.deepEqual(scoped.items.map((p) => p.vehiclePlate), ["GAP0001"]);
+
+      // Paginação coerente: o total é de servidor; a página respeita o filtro.
+      const paged = await service.list(actorOf(a), { person_gap: "missing_owner", limit: 10, offset: 0 });
+      assert.equal(paged.total, 2);
+      assert.deepEqual(paged.items.map((p) => p.vehiclePlate).sort(), ["GAP0001", "GAP0007"]);
+    } finally {
+      await teardown(client, a.tenantId);
+      await teardown(client, b.tenantId);
+      await teardown(client, c.tenantId);
+      await client.$disconnect();
+    }
+  });
+
+  // B-LEG-M01-11 R3-01 (VOLTA-848) — a busca textual NÃO pode soltar o recorte do ator. No head defeituoso o
+  // `OR` da busca sobrescrevia o `OR` do recorte no nível de cima do `where`, e YARD/AUTHORITY passavam a ver a
+  // organização inteira ao digitar uma busca. Leitura sob papel NOSUPERUSER NOBYPASSRLS (ERRATA C4).
+  test("T-V848-14 · volta848_text_search_preserves_yard_and_authority_scope_db", async () => {
+    const { client } = await bootstrap(connectionString);
+    const { createEphemeralRole } = await import("./helpers/auth-identity-fixture.js");
+    const { RlsPrismaImpoundRepository } = await import("../src/modules/impound/impound-prisma.repository.js");
+    const a = await seedScopedTenant(client, uniq());
+    const role = await createEphemeralRole(client, connectionString);
+    const scopedRepo = new RlsPrismaImpoundRepository(role.client);
+    try {
+      const [roleAttrs] = await client.$queryRawUnsafe<Array<{ rolsuper: boolean; rolbypassrls: boolean }>>(
+        "SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = $1",
+        role.roleName,
+      );
+      assert.equal(roleAttrs.rolsuper, false, "o papel de leitura não é superusuário");
+      assert.equal(roleAttrs.rolbypassrls, false, "o papel de leitura não faz bypass de RLS");
+
+      await seedProcess(client, a, { plate: "QQA1A11", authority: "Autoridade A", yardId: a.yardIds[0], branchId: a.branchIds[0], profileId: a.profileIds[0] });
+      await seedProcess(client, a, { plate: "QQA2A22", authority: "Autoridade A", yardId: a.yardIds[1], branchId: a.branchIds[1], profileId: a.profileIds[1] });
+
+      // Controle: o recorte YARD Y1 sem busca já estreita para o pátio Y1.
+      const yardPlain = await scopedRepo.listProcesses({ tenantId: a.tenantId, allowedYardIds: [a.yardIds[0]], allowedBranchIds: [], allowedProfileIds: [], limit: 20, offset: 0 });
+      assert.equal(yardPlain.total, 1, "YARD Y1 sem busca vê só o processo de Y1");
+      assert.deepEqual(yardPlain.items.map((p) => p.vehiclePlate), ["QQA1A11"]);
+
+      // R3-01: a busca "QQA" casa as duas placas, mas o recorte YARD Y1 tem de permanecer.
+      const yardSearch = await scopedRepo.listProcesses({ tenantId: a.tenantId, allowedYardIds: [a.yardIds[0]], allowedBranchIds: [], allowedProfileIds: [], search: "QQA", limit: 20, offset: 0 });
+      assert.equal(yardSearch.total, 1, "YARD Y1 com busca QQA continua só em Y1 (não vaza o pátio Y2)");
+      assert.deepEqual(yardSearch.items.map((p) => p.vehiclePlate), ["QQA1A11"]);
+
+      // AUTHORITY P1 com a mesma busca: idem, só o processo do perfil P1.
+      const authoritySearch = await scopedRepo.listProcesses({ tenantId: a.tenantId, allowedYardIds: [], allowedBranchIds: [], allowedProfileIds: [a.profileIds[0]], search: "QQA", limit: 20, offset: 0 });
+      assert.equal(authoritySearch.total, 1, "AUTHORITY P1 com busca QQA continua só no perfil P1");
+      assert.deepEqual(authoritySearch.items.map((p) => p.vehiclePlate), ["QQA1A11"]);
+    } finally {
+      await role.drop();
+      await teardownScoped(client, a.tenantId);
+      await client.$disconnect();
+    }
+  });
 }
 
 // ── infra (mesmo padrão de tests/impound-custody-history-db.test.ts) ─────────────────────────────────────────────
@@ -235,18 +329,55 @@ async function seedTenant(client: BootstrapClient, suffix: string): Promise<Tena
 async function seedProcess(
   client: BootstrapClient,
   ctx: TenantCtx,
-  input: { plate?: string; chassis?: string; renavam?: string; brand?: string; authority: string; status?: string; enteredAt?: Date; identityId?: string },
+  input: { plate?: string; chassis?: string; renavam?: string; brand?: string; authority: string; status?: string; enteredAt?: Date; identityId?: string; profileId?: string; yardId?: string; branchId?: string },
 ): Promise<string> {
   const { withTenantRls } = await import("../src/database/rls.js");
   return withTenantRls(client, ctx.tenantId, async (tx) => {
     const rows = await tx.$queryRaw<Array<{ id: string }>>`
       INSERT INTO impound_processes
-        (tenant_id, profile_id, origin_authority, vehicle_plate, vehicle_chassis, vehicle_renavam, vehicle_brand, vehicle_unidentified, status, entered_at, identity_id)
+        (tenant_id, profile_id, origin_authority, vehicle_plate, vehicle_chassis, vehicle_renavam, vehicle_brand, vehicle_unidentified, status, entered_at, identity_id, yard_id, branch_id)
       VALUES
-        (${ctx.tenantId}::uuid, ${ctx.profileId}::uuid, ${input.authority}, ${input.plate ?? null}, ${input.chassis ?? null}, ${input.renavam ?? null}, ${input.brand ?? null}, false, ${input.status ?? "ACTIVE_CUSTODY"}, ${input.enteredAt ?? null}, ${input.identityId ?? null}::uuid)
+        (${ctx.tenantId}::uuid, ${input.profileId ?? ctx.profileId}::uuid, ${input.authority}, ${input.plate ?? null}, ${input.chassis ?? null}, ${input.renavam ?? null}, ${input.brand ?? null}, false, ${input.status ?? "ACTIVE_CUSTODY"}, ${input.enteredAt ?? null}, ${input.identityId ?? null}::uuid, ${input.yardId ?? null}::uuid, ${input.branchId ?? null}::uuid)
       RETURNING id
     `;
     return rows[0].id;
+  });
+}
+
+// B-LEG-M01-11 R3 (T-V848-14) — tenant com 2 perfis, 2 filiais e 2 pátios (Y1 em B1, Y2 em B2), para o recorte
+// YARD/AUTHORITY da lista. Dado sintético; teardown escopado em teardownScoped.
+type ScopedTenantCtx = TenantCtx & { profileIds: string[]; branchIds: string[]; yardIds: string[] };
+
+async function seedScopedTenant(client: BootstrapClient, suffix: string): Promise<ScopedTenantCtx> {
+  const { withTenantRls } = await import("../src/database/rls.js");
+  const tenant = await client.tenant.create({ data: { name: `Impound Scope ${suffix}`, slug: `impound-scope-${suffix}` } });
+  const ids = await withTenantRls(client, tenant.id, async (tx) => {
+    const [p1] = await tx.$queryRaw<Array<{ id: string }>>`
+      INSERT INTO jurisdiction_profiles (tenant_id, name, scope) VALUES (${tenant.id}::uuid, ${`Perfil 1 ${suffix}`}, 'PUBLIC_AGREEMENT') RETURNING id`;
+    const [p2] = await tx.$queryRaw<Array<{ id: string }>>`
+      INSERT INTO jurisdiction_profiles (tenant_id, name, scope) VALUES (${tenant.id}::uuid, ${`Perfil 2 ${suffix}`}, 'PUBLIC_AGREEMENT') RETURNING id`;
+    const [b1] = await tx.$queryRaw<Array<{ id: string }>>`
+      INSERT INTO branches (tenant_id, name, code) VALUES (${tenant.id}::uuid, ${`Filial 1 ${suffix}`}, ${`F1-${suffix}`}) RETURNING id`;
+    const [b2] = await tx.$queryRaw<Array<{ id: string }>>`
+      INSERT INTO branches (tenant_id, name, code) VALUES (${tenant.id}::uuid, ${`Filial 2 ${suffix}`}, ${`F2-${suffix}`}) RETURNING id`;
+    const [y1] = await tx.$queryRaw<Array<{ id: string }>>`
+      INSERT INTO yards (tenant_id, branch_id, name, address) VALUES (${tenant.id}::uuid, ${b1.id}::uuid, ${`Pátio 1 ${suffix}`}, 'Rua A, 1') RETURNING id`;
+    const [y2] = await tx.$queryRaw<Array<{ id: string }>>`
+      INSERT INTO yards (tenant_id, branch_id, name, address) VALUES (${tenant.id}::uuid, ${b2.id}::uuid, ${`Pátio 2 ${suffix}`}, 'Rua B, 2') RETURNING id`;
+    return { profileIds: [p1.id, p2.id] as string[], branchIds: [b1.id, b2.id] as string[], yardIds: [y1.id, y2.id] as string[] };
+  });
+  return { tenantId: tenant.id, profileId: ids.profileIds[0], ...ids };
+}
+
+async function teardownScoped(client: BootstrapClient, tenantId: string): Promise<void> {
+  await client.$transaction(async (tx) => {
+    await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
+    await tx.$executeRawUnsafe(`DELETE FROM impound_releases WHERE tenant_id = '${tenantId}'::uuid`);
+    await tx.$executeRawUnsafe(`DELETE FROM impound_processes WHERE tenant_id = '${tenantId}'::uuid`);
+    await tx.$executeRawUnsafe(`DELETE FROM yards WHERE tenant_id = '${tenantId}'::uuid`);
+    await tx.$executeRawUnsafe(`DELETE FROM branches WHERE tenant_id = '${tenantId}'::uuid`);
+    await tx.$executeRawUnsafe(`DELETE FROM jurisdiction_profiles WHERE tenant_id = '${tenantId}'::uuid`);
+    await tx.$executeRawUnsafe(`DELETE FROM tenants WHERE id = '${tenantId}'::uuid`);
   });
 }
 
@@ -272,11 +403,46 @@ async function seedRelease(client: BootstrapClient, ctx: TenantCtx, processId: s
   });
 }
 
+async function seedParty(client: BootstrapClient, ctx: TenantCtx, displayName: string): Promise<string> {
+  const { withTenantRls } = await import("../src/database/rls.js");
+  return withTenantRls(client, ctx.tenantId, async (tx) => {
+    const rows = await tx.$queryRaw<Array<{ id: string }>>`
+      INSERT INTO parties (tenant_id, kind, display_name, document_type, identity_confidence)
+      VALUES (${ctx.tenantId}::uuid, 'PERSON', ${displayName}, 'NONE', 'PROVISIONAL')
+      RETURNING id
+    `;
+    return rows[0].id;
+  });
+}
+
+async function seedProcessPartyRole(client: BootstrapClient, ctx: TenantCtx, processId: string, partyId: string, role: string): Promise<void> {
+  const { withTenantRls } = await import("../src/database/rls.js");
+  await withTenantRls(client, ctx.tenantId, async (tx) => {
+    await tx.$executeRaw`
+      INSERT INTO process_party_roles (tenant_id, process_id, party_id, role, snapshot, source)
+      VALUES (${ctx.tenantId}::uuid, ${processId}::uuid, ${partyId}::uuid, ${role}, '{}'::json, 'test')
+    `;
+  });
+}
+
+async function seedPartyContactAddress(client: BootstrapClient, ctx: TenantCtx, partyId: string): Promise<void> {
+  const { withTenantRls } = await import("../src/database/rls.js");
+  await withTenantRls(client, ctx.tenantId, async (tx) => {
+    await tx.$executeRaw`
+      INSERT INTO party_contacts (tenant_id, party_id, kind, source, street, city, state, is_current)
+      VALUES (${ctx.tenantId}::uuid, ${partyId}::uuid, 'ADDRESS', 'test', 'Rua Sintética', 'Cidade Sintética', 'SP', true)
+    `;
+  });
+}
+
 // Teardown escopado por tenant que ESTE teste criou (FK-safe, triggers desligados via session_replication_role).
 // NUNCA mass-delete por wildcard — só as linhas do tenant semeado.
 async function teardown(client: BootstrapClient, tenantId: string): Promise<void> {
   await client.$transaction(async (tx) => {
     await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
+    await tx.$executeRawUnsafe(`DELETE FROM process_party_roles WHERE tenant_id = '${tenantId}'::uuid`);
+    await tx.$executeRawUnsafe(`DELETE FROM party_contacts WHERE tenant_id = '${tenantId}'::uuid`);
+    await tx.$executeRawUnsafe(`DELETE FROM parties WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM impound_releases WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM impound_processes WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM third_party_vehicle_identities WHERE tenant_id = '${tenantId}'::uuid`);

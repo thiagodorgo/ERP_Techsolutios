@@ -28,10 +28,11 @@ export class PatiosDashboardController {
         period: query.period,
         indicator: query.indicator,
         format: query.format,
+        yardId: query.yardId,
       });
       return { status: 200, file };
     }
-    const summary = await service.getSummary(actor, { period: query.period, indicator: query.indicator });
+    const summary = await service.getSummary(actor, { period: query.period, indicator: query.indicator, type: query.type, yardId: query.yardId });
 
     return {
       data: toPatiosDashboardSummaryEnvelope(summary),
@@ -47,11 +48,17 @@ export class PatiosDashboardController {
 export type PatiosStatisticsQuery = {
   readonly period?: PatiosDashboardPeriodInput;
   readonly indicator?: StatisticIndicatorKey;
+  readonly type?: "situation";
   readonly format?: ReportExportFormat;
+  readonly yardId?: string;
 };
 
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
+const UUID_ONLY = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const EXPORT_FORMATS: readonly ReportExportFormat[] = ["csv", "xlsx"];
+
+/** Janela máxima do relatório 047 (período + tipo). */
+const MAX_ANALYTICS_WINDOW_DAYS = 366;
 
 /**
  * `startDate`/`endDate` (YYYY-MM-DD) + `indicator` + `format`, todos opcionais. Sem as duas datas o painel devolve o
@@ -61,7 +68,9 @@ const EXPORT_FORMATS: readonly ReportExportFormat[] = ["csv", "xlsx"];
 export function parsePatiosStatisticsQuery(query: Record<string, unknown>, now: Date = new Date()): PatiosStatisticsQuery {
   const startDate = readText(query.startDate);
   const endDate = readText(query.endDate);
+  const yardId = readText(query.yardId);
   const indicator = readText(query.indicator);
+  const analyticsType = readText(query.type);
   const format = readText(query.format);
 
   let period: PatiosDashboardPeriodInput | undefined;
@@ -84,6 +93,27 @@ export function parsePatiosStatisticsQuery(query: Record<string, unknown>, now: 
     period = { startDate, endDate };
   }
 
+  if (period === undefined && yardId !== undefined) {
+    throw invalidPeriod("period_required", "yardId requires startDate and endDate.");
+  }
+  const requestedYardId = parseOptionalUuid(yardId, "yardId");
+
+  let parsedType: "situation" | undefined;
+  if (analyticsType !== undefined) {
+    if (analyticsType !== "situation") {
+      throw invalidPeriod("invalid_report_type", `Unknown report type: ${analyticsType}.`);
+    }
+    if (period === undefined) {
+      throw invalidPeriod("period_required", "Report type requires startDate and endDate.");
+    }
+    const startMs = Date.parse(`${period.startDate}T00:00:00.000Z`);
+    const endMs = Date.parse(`${period.endDate}T00:00:00.000Z`);
+    if ((endMs - startMs) / 86_400_000 > MAX_ANALYTICS_WINDOW_DAYS) {
+      throw invalidPeriod("period_window_exceeded", `Analytics window must not exceed ${MAX_ANALYTICS_WINDOW_DAYS} days.`);
+    }
+    parsedType = analyticsType;
+  }
+
   let parsedIndicator: StatisticIndicatorKey | undefined;
   if (indicator !== undefined) {
     if (!STATISTIC_INDICATOR_KEYS.includes(indicator as StatisticIndicatorKey)) {
@@ -100,7 +130,13 @@ export function parsePatiosStatisticsQuery(query: Record<string, unknown>, now: 
     parsedFormat = format as ReportExportFormat;
   }
 
-  return { period, indicator: parsedIndicator, format: parsedFormat };
+  return {
+    period,
+    indicator: parsedIndicator,
+    format: parsedFormat,
+    ...(requestedYardId === undefined ? {} : { yardId: requestedYardId }),
+    ...(parsedType === undefined ? {} : { type: parsedType }),
+  };
 }
 
 /** Envelope público: o resumo de sempre + `statistics` (allowlist §2.8) somente quando o período foi pedido. */
@@ -141,11 +177,49 @@ export function toPatiosStatisticsDto(statistics: PatiosStatistics) {
       entries: point.entries,
       releases: point.releases,
     })),
+    ...(statistics.groups
+      ? {
+          groups: statistics.groups.map((group) => ({
+            key: group.key,
+            label: group.label,
+            count: group.count,
+            percent: group.percent,
+            total: group.total,
+            filter: { type: group.filter.type, group: group.filter.group },
+          })),
+        }
+      : {}),
+    ...(statistics.legacyCards
+      ? {
+          legacyCards: {
+            totalEntries12m: statistics.legacyCards.totalEntries12m,
+            currentMonthEntries: statistics.legacyCards.currentMonthEntries,
+            inYard: statistics.legacyCards.inYard,
+            retired: statistics.legacyCards.retired,
+          },
+        }
+      : {}),
+    ...(statistics.twelveMonthEntries
+      ? {
+          twelveMonthEntries: statistics.twelveMonthEntries.map((point) => ({
+            month: point.month,
+            entries: point.entries,
+          })),
+        }
+      : {}),
   };
 }
 
 function readText(value: unknown): string | undefined {
   return typeof value === "string" && value !== "" ? value : undefined;
+}
+
+function parseOptionalUuid(value: string | undefined, field: string): string | undefined {
+  if (value === undefined) return undefined;
+  if (!UUID_ONLY.test(value)) {
+    throw invalidPeriod("invalid_yard_id", `Invalid UUID for ${field}.`);
+  }
+  return value;
 }
 
 function parseDateOnly(value: string): Date | undefined {

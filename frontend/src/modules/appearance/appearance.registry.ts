@@ -186,6 +186,38 @@ export const APPEARANCE_SCREENS: readonly AppearanceScreen[] = [
       { value: "C", label: "Blocos clicáveis e linhas que abrem" },
     ],
   },
+  // B-LEG-M01-04 (fatia 04b) — Processos (lista) e Ficha do processo (referências `screen-refs/processos-3opcoes.reference.html`
+  // e `screen-refs/processo-dossie-3opcoes.reference.html`). Padrão A. Contêineres: `ProcessosPage.tsx` e
+  // `ProcessoDossiePage.tsx`.
+  {
+    key: "processos",
+    label: "Processos",
+    options: [
+      { value: "A", label: "Lista padrão com indicadores" },
+      { value: "B", label: "Lista com painel analítico" },
+      { value: "C", label: "Fila de trabalho por etapa" },
+    ],
+  },
+  {
+    key: "processo-dossie",
+    label: "Ficha do processo",
+    options: [
+      { value: "A", label: "Página padrão, seções empilhadas" },
+      { value: "B", label: "Indicadores no topo e abas" },
+      { value: "C", label: "Resumo em blocos e seções que abrem" },
+    ],
+  },
+  // B-LEG-M11-08 (fatia 08b) — Acervo do sistema velho (referência `screen-refs/acervo-legado-3opcoes.reference.html`).
+  // Padrão A. Contêiner: `modules/legacy-archive/pages/LegacyArchivePage.tsx`.
+  {
+    key: "acervo-legado",
+    label: "Acervo do sistema velho",
+    options: [
+      { value: "A", label: "Lista padrão com indicadores" },
+      { value: "B", label: "Lista com painel analítico" },
+      { value: "C", label: "Conferência da migração" },
+    ],
+  },
 ];
 
 /** O escopo da tela; tela fora do registro conta como da organização (o comportamento de antes do escopo). */

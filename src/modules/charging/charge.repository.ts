@@ -14,11 +14,17 @@ import {
   type AccrualRunStatus,
   type CreateChargeWithItemInput,
   type CreateManualChargeInput,
+  type CreateRemovalChargeInput,
   type DailyAccrualRun,
+  type EntryCompositionReceipt,
   type InsertManualSettlementInput,
   type ListChargesInput,
   type ManualSettlementStore,
   type ProcessCharge,
+  type RegisterEntryCompositionInput,
+  type RegisterEntryCompositionResult,
+  type RemovalUnitContext,
+  type RemovalUnitRunner,
   type ReverseDailyChargesInput,
   type SettlementChargePort,
   type SettlementProcessRef,
@@ -52,9 +58,13 @@ export interface ChargeRepository {
   maxDailyPeriodSeq(tenantId: string, processId: string): Promise<number>;
   // Manual (charging:create): REMOVAL/ADDITIONAL/ADJUSTMENT sem item do catálogo (comportamento de hoje).
   createManualCharge(input: CreateManualChargeInput): Promise<ProcessCharge>;
+  findRemovalByClientAction(tenantId: string, clientActionId: string): Promise<ProcessCharge | undefined>;
+  createRemovalCharge(input: CreateRemovalChargeInput): Promise<ProcessCharge>;
   // B-LEG-M03-03b: lançamento COM item do catálogo — sob a trava do processo, lê a base do teto e aplica R-1 a R-3
   // (applyItemTerms) na MESMA transação em que grava a linha e o CustodyEvent.
   createChargeWithItem(input: CreateChargeWithItemInput): Promise<ProcessCharge>;
+  registerEntryComposition(input: RegisterEntryCompositionInput): Promise<RegisterEntryCompositionResult>;
+  getEntryComposition(tenantId: string, processId: string): Promise<EntryCompositionReceipt | undefined>;
   // Ω5P PR-10a (charging:settle) — QUITAÇÃO + reconciliação por ESTORNO numa ÚNICA operação (FOR UPDATE no repo):
   // estorna as DAILYs sobre-acumuladas (ADJUSTMENT negativo append-only) + carimba settled_* nas exigíveis
   // (NUNCA amount) + emite 1 CustodyEvent SETTLEMENT. Idempotente (não estorna 2×; re-run sem exigível pendente
@@ -194,6 +204,7 @@ export class InMemoryChargeRepository implements ChargeRepository {
   private readonly profiles = new Map<string, StoredProfile>();
   private readonly regimeByProcess = new Map<string, StoredProfile>();
   private readonly timezones = new Map<string, string>();
+  private readonly entryReceipts = new Map<string, EntryCompositionReceipt>();
 
   constructor(
     private readonly impound: Pick<ImpoundRepository, "appendEvent" | "findProcessById"> & Pick<MemoryImpoundAuctionDep, "listDailySuspensions">,
@@ -209,6 +220,50 @@ export class InMemoryChargeRepository implements ChargeRepository {
     return this.charges
       .filter((c) => c.tenantId === tenantId && c.processId === processId && c.kind === "DAILY")
       .reduce((max, c) => Math.max(max, c.periodSeq ?? 0), 0);
+  }
+
+  async getEntryComposition(tenantId: string, processId: string): Promise<EntryCompositionReceipt | undefined> {
+    const scope = { where: { tenantId_processId: { tenantId, processId } }, // M03-03c receipt tenant filter
+    };
+    return this.entryReceipts.get(`${scope.where.tenantId_processId.tenantId}:${scope.where.tenantId_processId.processId}`);
+  }
+
+  async registerEntryComposition(input: RegisterEntryCompositionInput): Promise<RegisterEntryCompositionResult> {
+    const process = await this.impound.findProcessById(input.tenantId, input.processId);
+    if (!process) {
+      throw new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    }
+    const existing = [...this.entryReceipts.values()].find((receipt) =>
+      receipt.tenantId === input.tenantId
+      && receipt.actorUserId === input.actorUserId
+      && receipt.clientActionId === input.clientActionId);
+    if (existing) {
+      if (existing.requestHash !== input.requestHash || existing.processId !== input.processId) {
+        throw new ChargeError(409, "CHARGE_CONFLICT", "idempotency_key_reused", "The idempotency key was already used with another request.");
+      }
+      return { receipt: existing, charges: this.charges.filter((charge) => existing.chargeIds.includes(charge.id)), idempotentReplay: true };
+    }
+    if (await this.getEntryComposition(input.tenantId, input.processId)) {
+      throw new ChargeError(409, "CHARGE_CONFLICT", "entry_composition_already_registered", "Entry composition was already registered.");
+    }
+    if (input.charges.filter((charge) => charge.kind === "REMOVAL").length > 1) {
+      throw new ChargeError(409, "CHARGE_CONFLICT", "removal_already_charged", "Only one removal charge is allowed in an entry composition.");
+    }
+    const before = this.charges.length;
+    try {
+      const charges: ProcessCharge[] = [];
+      for (const draft of input.charges) charges.push(await this.createChargeWithItem(draft));
+      const receipt: EntryCompositionReceipt = {
+        tenantId: input.tenantId, actorUserId: input.actorUserId, clientActionId: input.clientActionId,
+        processId: input.processId, requestHash: input.requestHash, exempt: input.exemptionReason !== undefined,
+        exemptionReason: input.exemptionReason, chargeIds: charges.map((charge) => charge.id), createdAt: new Date(),
+      };
+      this.entryReceipts.set(`${input.tenantId}:${input.processId}`, receipt);
+      return { receipt, charges, idempotentReplay: false };
+    } catch (error) {
+      this.charges.splice(before);
+      throw error;
+    }
   }
 
   async createManualCharge(input: CreateManualChargeInput): Promise<ProcessCharge> {
@@ -250,6 +305,57 @@ export class InMemoryChargeRepository implements ChargeRepository {
     return charge;
   }
 
+  async findRemovalByClientAction(tenantId: string, clientActionId: string): Promise<ProcessCharge | undefined> {
+    return this.charges.find(
+      (charge) => charge.tenantId === tenantId && charge.kind === "REMOVAL" && charge.clientActionId === clientActionId,
+    );
+  }
+
+  async createRemovalCharge(input: CreateRemovalChargeInput): Promise<ProcessCharge> {
+    const existingAction = await this.findRemovalByClientAction(input.tenantId, input.clientActionId);
+    if (existingAction) {
+      if (existingAction.processId === input.processId) return existingAction;
+      throw new ChargeError(409, "CHARGE_CONFLICT", "client_action_id_reused", "A chave de ação já foi usada em outro processo.");
+    }
+    const process = await this.impound.findProcessById(input.tenantId, input.processId);
+    if (!process) {
+      throw new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    }
+    if (this.charges.some((charge) => charge.tenantId === input.tenantId && charge.processId === input.processId && charge.kind === "REMOVAL")) {
+      throw new ChargeError(409, "CHARGE_CONFLICT", "removal_already_charged", "A removal charge already exists for this process.");
+    }
+    const now = new Date();
+    const charge: ProcessCharge = {
+      id: randomUUID(),
+      tenantId: input.tenantId,
+      processId: input.processId,
+      kind: "REMOVAL",
+      quantity: "1.00",
+      unitAmount: input.unitAmount,
+      totalAmount: input.unitAmount,
+      currency: input.currency,
+      tariffId: input.tariffId,
+      serviceCatalogId: input.serviceCatalogId,
+      clientActionId: input.clientActionId,
+      createdBy: input.actorId,
+      updatedBy: input.actorId,
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.charges.push(charge);
+    await this.impound.appendEvent({
+      tenantId: input.tenantId,
+      processId: input.processId,
+      event: {
+        type: chargeEventType(charge.kind),
+        payload: buildChargeEventPayload(charge),
+        occurredAt: input.occurredAt,
+        actorId: input.actorId,
+      },
+    });
+    return charge;
+  }
+
 
   // B-LEG-M03-03b — createChargeWithItem (InMemory): espelha o Prisma — confere o processo, a remoção única, LÊ a
   // base do teto (R-2) e aplica R-1 a R-3 por applyItemTerms, tudo no mesmo passo síncrono (o laço de eventos não
@@ -271,6 +377,7 @@ export class InMemoryChargeRepository implements ChargeRepository {
       unitAmount: input.unitAmount,
       capBase: capBaseFor(processLines, input.serviceCatalogId),
     });
+    // M03-03c exact decimal total
     const now = new Date();
     const charge: ProcessCharge = {
       id: randomUUID(),
@@ -592,6 +699,19 @@ export class InMemoryChargeRepository implements ChargeRepository {
     this.profiles.clear();
     this.regimeByProcess.clear();
     this.timezones.clear();
+    this.entryReceipts.clear();
+  }
+}
+
+export class InMemoryRemovalUnitRunner implements RemovalUnitRunner {
+  constructor(private readonly context: RemovalUnitContext) {}
+
+  run<T>(_tenantId: string, work: (context: RemovalUnitContext) => Promise<T>): Promise<T> {
+    return work(this.context);
+  }
+
+  peekRemoval(tenantId: string, clientActionId: string): Promise<ProcessCharge | undefined> {
+    return this.context.charges.findRemovalByClientAction(tenantId, clientActionId);
   }
 }
 
@@ -654,6 +774,10 @@ export class InMemoryManualSettlementStore implements ManualSettlementStore {
     );
   }
 
+  async findById(tenantId: string, settlementId: string): Promise<StoredManualSettlement | undefined> {
+    return this.rows.find((row) => row.tenantId === tenantId && row.id === settlementId);
+  }
+
   reset(): void {
     this.rows.length = 0;
   }
@@ -695,5 +819,6 @@ export function createMemorySettlementUnitRunner(
       );
     },
     peekSettlement: (tenantId, actorUserId, clientActionId) => settlements.findByAction(tenantId, actorUserId, clientActionId),
+    findSettlementById: (tenantId, settlementId) => settlements.findById(tenantId, settlementId),
   };
 }

@@ -279,7 +279,17 @@ test("T-cruzado — integralDue == balance do getStatement no mesmo instante", a
   const chargeService = createMemoryChargeService();
   const who: ChargeActorContext = { tenantId, userId: USER_A, roles: ["manager"], permissions: ["charging:read", "charging:create", "charging:settle"] };
   // Cenário do charging-statement-balance: pago 151,00; saldo 30,00 (40,00 em aberto − 10,00 de ajuste).
-  const removal = await chargeService.createManual(who, process.id, { kind: "REMOVAL", quantity: "1", unit_amount: "150.00" });
+  const removal = await getMemoryChargeRepositoryForTests().createManualCharge({
+    tenantId: who.tenantId,
+    processId: process.id,
+    kind: "REMOVAL",
+    quantity: "1.00",
+    unitAmount: "150.00",
+    totalAmount: "150.00",
+    currency: "BRL",
+    actorId: who.userId,
+    occurredAt: new Date(),
+  });
   await chargeService.createManual(who, process.id, { kind: "ADDITIONAL", quantity: "2", unit_amount: "10.50" });
   await quitFull(chargeService, tenantId, process.id, who);
   await chargeService.createManual(who, process.id, { kind: "ADJUSTMENT", quantity: "1", unit_amount: "20.00", total_amount: "-20.00", adjustment_of_charge_id: removal.id });
@@ -494,7 +504,7 @@ test("T-allowlist — DTO só com os campos do contrato", async () => {
     for (const proibido of ["tenant_id", "tenantId", TENANT_A, "unit_amount", "unitAmount", "777.55", "tariff", "tariffId", "storage", "SECRET-STORAGE-DO-NOT-LEAK", "token", "case_number", "caseNumber", "periodSeq", "period_seq", "settled"]) {
       assert.ok(!bruto.includes(proibido), `allowlist: ${proibido} não pode aparecer`);
     }
-    assert.deepEqual(Object.keys(body.data).sort(), ["currency", "items", "limit", "offset", "total", "totalCapped", "totalIntegral"]);
+    assert.deepEqual(Object.keys(body.data).sort(), ["aging", "capDays", "currency", "items", "limit", "offset", "over30", "over90", "total", "totalCapped", "totalIntegral"]);
     assert.deepEqual(Object.keys(body.data.items[0]!).sort(), [
       "branchId", "branchName", "brand", "cappedDue", "days", "enteredAt", "hasActiveExclusion",
       "integralDue", "model", "plate", "processId", "vehicleTypeId", "vehicleTypeName", "yardId", "yardName",

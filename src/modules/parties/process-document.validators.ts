@@ -29,15 +29,6 @@ export function parsePartyId(raw: unknown): string | undefined {
   return value;
 }
 
-// party_id é OBRIGATÓRIO só na Autorização de Transporte (a pessoa vem do cadastro de transportadores
-// autorizados, não de um papel do processo) — §3.4 do plano.
-export function requirePartyId(documentType: ExitDocumentType, partyId: string | undefined): string {
-  if (documentType === "TRANSPORT_AUTHORIZATION" && !partyId) {
-    invalid("party_id", "party_id is required for the transport authorization.");
-  }
-  return partyId ?? "";
-}
-
 export const PRINT_LIST_DEFAULT_LIMIT = 20;
 export const PRINT_LIST_MAX_LIMIT = 100;
 

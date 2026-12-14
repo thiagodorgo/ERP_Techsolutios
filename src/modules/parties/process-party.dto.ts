@@ -15,7 +15,7 @@ const ROLE_LABELS: Record<string, string> = {
 };
 
 // §2.8 + D5: sem parties:read_personal o retrato também sai mascarado — a máscara é do servidor, nunca só da tela.
-export function toProcessPartyDto(entry: { role: ProcessPartyRole; party: Party }, personal: boolean) {
+export function toProcessPartyDto(entry: { role: ProcessPartyRole; party: Party }, personal: boolean, recordedByName?: string | null) {
   return {
     id: entry.role.id,
     processId: entry.role.processId,
@@ -27,6 +27,7 @@ export function toProcessPartyDto(entry: { role: ProcessPartyRole; party: Party 
     endedAt: entry.role.endedAt ? entry.role.endedAt.toISOString() : null,
     snapshot: toSnapshotDto(entry.role.snapshot, personal),
     party: toPartyDto(entry.party, personal),
+    recordedByName: recordedByName ?? null,
   };
 }
 

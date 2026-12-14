@@ -1,19 +1,16 @@
 import type { ImpoundProcess, ImpoundStatus } from "../impound/impound.types.js";
 import { IMPOUND_STATUSES } from "../impound/impound.types.js";
 import type { ReleaseView } from "../release/release.types.js";
-import { maskDocument, maskEmail, maskName, maskText } from "./party.dto.js";
-import type { Party } from "./party.types.js";
 import { PartyError } from "./party.types.js";
 import type {
   DocumentPrintPartyRole,
-  ExitDocumentContact,
-  ExitDocumentParty,
   ExitDocumentPayload,
+  ExitDocumentPrintEnvelope,
   ExitDocumentType,
   RegisterProcessDocumentPrintInput,
 } from "./process-document.types.js";
 import { DOCUMENT_PRINT_PARTY_ROLES } from "./process-document.types.js";
-import type { ProcessPartyRole, SnapshotContact } from "./process-party.types.js";
+import type { ProcessPartyRole } from "./process-party.types.js";
 
 // B-LEG-M08-06 — FUNÇÕES PURAS dos documentos de saída (sem I/O; o serviço faz a leitura).
 // De-para ve_status → ImpoundStatus por complemento; divergências declaradas no plano (§3.3 e §9.1).
@@ -24,6 +21,7 @@ export const ALWAYS_DENIED_EXIT_STATUSES: readonly ImpoundStatus[] = [
   "DIRECT_RECYCLING",
   "TRANSFERRED_OUT",
   "CLOSED",
+  "RELEASED_BY_COURT",
 ];
 
 const DENIED_ONLY_FOR: Record<ExitDocumentType, readonly ImpoundStatus[]> = {
@@ -63,66 +61,47 @@ export function assertDocumentAllowed(
   }
 }
 
-function toContact(
-  source: SnapshotContact | Party["contacts"][number],
-  personal: boolean,
-): ExitDocumentContact {
-  return {
-    kind: source.kind,
-    street: personal ? source.street ?? null : maskText(source.street),
-    number: personal ? source.number ?? null : null,
-    complement: personal ? source.complement ?? null : null,
-    neighborhood: personal ? source.neighborhood ?? null : null,
-    city: personal ? source.city ?? null : maskText(source.city),
-    state: personal ? source.state ?? null : null,
-    postalCode: personal ? source.postalCode ?? null : maskDocument(source.postalCode),
-    phone: personal ? source.phone ?? null : maskDocument(source.phone),
-    email: personal ? source.email ?? null : maskEmail(source.email),
-  };
+const MONTHS_PT_BR = [
+  "Janeiro",
+  "Fevereiro",
+  "Março",
+  "Abril",
+  "Maio",
+  "Junho",
+  "Julho",
+  "Agosto",
+  "Setembro",
+  "Outubro",
+  "Novembro",
+  "Dezembro",
+] as const;
+
+// B-LEG-M08-06b — a data por extenso do papel velho ("12 de Dezembro de 2026": dia sem zero à esquerda, mês com
+// inicial maiúscula), calculada UMA vez por emissão, no fuso do pátio do processo.
+export function formatIssuedDateLong(issuedAt: Date, timeZone: string): string {
+  const parts = new Intl.DateTimeFormat("en-US", { timeZone, day: "numeric", month: "numeric", year: "numeric" }).formatToParts(issuedAt);
+  const day = Number(parts.find((entry) => entry.type === "day")?.value);
+  const month = Number(parts.find((entry) => entry.type === "month")?.value);
+  const year = Number(parts.find((entry) => entry.type === "year")?.value);
+  return `${day} de ${MONTHS_PT_BR[month - 1]} de ${year}`;
 }
 
-// A máscara é decidida NO SERVIDOR (§2.8 / D5) e usa as MESMAS funções de party.dto.ts que
-// toProcessPartyDto — o documento mascarado é idêntico ao que o cartão de pessoas mostrará.
+// B-LEG-M08-06b (decisoes-dono.md:1197) — o documento sai SEM pessoa nos três tipos: nada de pessoa, contato,
+// retrato ou máscara entra na carga; `party` é null e `personalData` é false. O envelope `print` é a única
+// fonte do cabeçalho, do pátio e da data impressos.
 export function buildExitDocumentPayload(input: {
   readonly process: ImpoundProcess;
   readonly documentType: ExitDocumentType;
-  readonly party: Party;
-  readonly role: ProcessPartyRole | null;
   readonly release: ReleaseView | undefined;
-  readonly personal: boolean;
   readonly issuedAt: Date;
+  readonly print: ExitDocumentPrintEnvelope;
 }): ExitDocumentPayload {
-  const { process, documentType, party, role, release, personal } = input;
-  // Os dois termos saem do RETRATO do papel (prova imutável do que foi informado naquela entrada);
-  // a Autorização de Transporte sai do cadastro (contatos VIGENTES do transportador autorizado).
-  const fromSnapshot = documentType !== "TRANSPORT_AUTHORIZATION" && role !== null;
-  const snapshot = role?.snapshot;
-  const displayName = fromSnapshot ? snapshot!.displayName : party.displayName;
-  const tradeName = fromSnapshot ? snapshot!.tradeName : party.tradeName;
-  const documentTypeOfParty = fromSnapshot ? snapshot!.documentType : party.documentType;
-  const documentKey = fromSnapshot ? snapshot!.documentKey : party.documentKey;
-  const documentCountry = fromSnapshot ? snapshot!.documentCountry : party.documentCountry;
-  const contacts: readonly ExitDocumentContact[] = fromSnapshot
-    ? snapshot!.contacts.map((contact) => toContact(contact, personal))
-    : party.contacts.filter((contact) => contact.isCurrent).map((contact) => toContact(contact, personal));
-
-  const partyPayload: ExitDocumentParty = {
-    id: party.id,
-    role: printPartyRoleOf(documentType, role),
-    partyRoleId: role?.id ?? null,
-    displayName: personal ? displayName : maskName(displayName),
-    tradeName: personal ? tradeName ?? null : maskName(tradeName),
-    documentType: documentTypeOfParty,
-    document: personal ? documentKey ?? null : maskDocument(documentKey),
-    documentCountry: documentCountry ?? null,
-    contacts,
-  };
-
+  const { process, documentType, release } = input;
   const forRepair = release?.release.kind === "FOR_REPAIR" ? release.release : undefined;
   return {
     documentType,
     issuedAt: input.issuedAt.toISOString(),
-    personalData: personal,
+    personalData: false,
     process: {
       id: process.id,
       status: process.status,
@@ -143,7 +122,7 @@ export function buildExitDocumentPayload(input: {
       yardId: process.yardId ?? null,
       enteredAt: process.enteredAt ? process.enteredAt.toISOString() : null,
     },
-    party: partyPayload,
+    party: null,
     // Sem liberação FOR_REPAIR em curso os dois campos saem null (nada se inventa, D-007).
     release:
       documentType === "REPAIR_SHOP_TERM" && forRepair
@@ -153,6 +132,7 @@ export function buildExitDocumentPayload(input: {
             repairDeadline: forRepair.repairDeadline ? forRepair.repairDeadline.toISOString() : null,
           }
         : null,
+    print: input.print,
   };
 }
 
@@ -178,12 +158,14 @@ export function toPrintRecord(input: {
   readonly tenantId: string;
   readonly processId: string;
   readonly documentType: ExitDocumentType;
-  readonly partyId: string;
+  readonly partyId: string | null;
   readonly role: ProcessPartyRole | null;
   readonly withPersonalData: boolean;
   readonly printedBy: string;
 }): RegisterProcessDocumentPrintInput {
-  const partyRole = printPartyRoleOf(input.documentType, input.role);
+  // B-LEG-M08-06b — sem pessoa, nada de papel nem de dado pessoal (CHECK process_document_prints_party_required_chk).
+  const withoutParty = input.partyId === null;
+  const partyRole = withoutParty ? null : printPartyRoleOf(input.documentType, input.role);
   return {
     tenantId: input.tenantId,
     processId: input.processId,
@@ -192,7 +174,7 @@ export function toPrintRecord(input: {
     partyRole,
     // CHECK process_document_prints_role_pair_chk: papel e id do papel nascem e morrem juntos.
     partyRoleId: partyRole ? input.role?.id ?? null : null,
-    withPersonalData: input.withPersonalData,
+    withPersonalData: withoutParty ? false : input.withPersonalData,
     printedBy: input.printedBy,
   };
 }

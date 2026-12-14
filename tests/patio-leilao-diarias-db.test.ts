@@ -34,8 +34,7 @@ if (!connectionString) {
   const { createPrismaChargeRepository } = await import("../src/modules/charging/charge-prisma.repository.js");
   const { summarizeAccrual } = await import("../src/modules/charging/charge.accrual.js");
   const { createDefaultReleaseService } = await import("../src/modules/release/release.service.js");
-  const { ImpoundPaymentService } = await import("../src/modules/impound-payments/impound-payment.service.js");
-  const { createPrismaImpoundPaymentRepository } = await import("../src/modules/impound-payments/impound-payment-prisma.repository.js");
+  const { buildPrismaImpoundPaymentService } = await import("../src/modules/impound-payments/impound-payment.service.js");
   const { PAYMENT_METHODS } = await import("../src/modules/impound-payments/impound-payment.types.js");
 
   const client = createPrismaClient(connectionString);
@@ -1357,11 +1356,12 @@ ${thaw.out}`;
     const observed: Record<string, unknown> = {};
     for (const status of ["LOTTED", "AUCTIONED", "AUCTION_CLOSED"] as const) {
       const ctx = await seed(`Q2c-${status}`, { status, frozenAt: status === "AUCTION_CLOSED" ? new Date() : null });
-      const service = new ImpoundPaymentService(
-        await createPrismaImpoundPaymentRepository(),
-        { resolve: async (tenantId: string) => ({ ok: true, account: { scope: "organization", connectionId: randomUUID(), ownerTenantId: tenantId }, provider: "asaas", methods: PAYMENT_METHODS }) } as never,
-        { isEnabled: async () => true },
-      );
+      // B-SEG-RECORTE-PATIO F01 (EMENDA-READER): a composição Prisma da fatia (leitor canônico no mesmo client); o ator do
+      // seed já tem a concessão ORGANIZATION.
+      const service = await buildPrismaImpoundPaymentService(client, {
+        connections: { resolve: async (tenantId: string) => ({ ok: true, account: { scope: "organization", connectionId: randomUUID(), ownerTenantId: tenantId }, provider: "asaas", methods: PAYMENT_METHODS }) } as never,
+        gate: { isEnabled: async () => true },
+      });
       const result = await outcome(() => service.create({ tenantId: ctx.tenantId, userId: ctx.userId, roles: ["manager"], permissions: [] } as never, ctx.processId, { payerName: "Maria da Silva", payerDocument: "529.982.247-25" }));
       const intents = await withTenantRls(client, ctx.tenantId, (tx) => tx.$queryRaw<Array<{ n: number }>>`SELECT count(*)::int AS n FROM impound_payment_intents WHERE tenant_id = ${ctx.tenantId}::uuid`);
       observed[status] = { resultado: result, cobrancas: intents[0]?.n ?? 0 };

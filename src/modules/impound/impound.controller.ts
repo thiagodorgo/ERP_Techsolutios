@@ -44,6 +44,12 @@ export class ImpoundController {
     return { body: toImpoundProcessListDto(result, { canReadJudicial: actor.permissions.includes("impound:read_judicial_removals") }) };
   }
 
+  async auctionFunnel(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const result = await service.auctionFunnel(actor);
+    return { body: result };
+  }
+
   // B-LEG-M02-09 — fila de conferência de vistorias e fotos (leitura; impound:read + recorte do ator).
   async listInspectionReview(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);

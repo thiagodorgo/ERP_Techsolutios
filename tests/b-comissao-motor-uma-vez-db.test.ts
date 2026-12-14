@@ -29,6 +29,7 @@ if (!rawConnection) {
 
   let admin: any;
   let control: any;
+  let sweeper: any;
   const tenantsToCleanup: string[] = [];
 
   after(async () => {
@@ -38,6 +39,7 @@ if (!rawConnection) {
       }
     } finally {
       await control?.$disconnect();
+      await sweeper?.$disconnect();
       await admin?.$disconnect();
       const { prisma } = await import("../src/database/prisma.js");
       await prisma.$disconnect();
@@ -46,9 +48,18 @@ if (!rawConnection) {
 
   async function ensureClients() {
     if (!admin) {
-      const { createPrismaClient } = await import("../src/database/pg-connection.js");
+      const { createPgAdapter, createPrismaClient } = await import("../src/database/pg-connection.js");
+      const { PrismaClient } = await import("@prisma/client");
       admin = createPrismaClient(scopedConnection);
       control = createPrismaClient(withApplicationName(rawConnection!, `${applicationName}-ctrl`));
+      // Cliente só das varreduras do R3. O `withTenantRls` abre uma transação interativa do Prisma, cujo prazo padrão é
+      // 5 s: quem espera na trava da OS e passa disso tem a transação fechada pelo cliente (o erro vira `skipped`, e a
+      // contagem `created` das duas varreduras dá 0). A barreira abaixo pode levar até 15 s numa CI lenta; o prazo da
+      // transação tem de cobrir a barreira inteira, senão o teste mede a velocidade da máquina e não a trava da OS.
+      sweeper = new PrismaClient({
+        adapter: createPgAdapter(scopedConnection),
+        transactionOptions: { maxWait: 60_000, timeout: 60_000 },
+      });
       const { prisma } = await import("../src/database/prisma.js");
       await assertApplicationNamePropagated(prisma as never, applicationName);
     }
@@ -284,8 +295,8 @@ if (!rawConnection) {
       let r1!: Promise<PromiseSettledResult<{ created: number }>>;
       let r2!: Promise<PromiseSettledResult<{ created: number }>>;
       try {
-        r1 = captureSettled(reconcileTenantCommissions(admin, tenantId));
-        r2 = captureSettled(reconcileTenantCommissions(admin, tenantId));
+        r1 = captureSettled(reconcileTenantCommissions(sweeper, tenantId));
+        r2 = captureSettled(reconcileTenantCommissions(sweeper, tenantId));
 
         const deadline = Date.now() + 15_000;
         for (;;) {

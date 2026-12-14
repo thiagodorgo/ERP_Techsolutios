@@ -19,7 +19,7 @@ type Row = {
   tenant_id: string;
   process_id: string;
   document_type: string;
-  party_id: string;
+  party_id: string | null;
   party_role: string | null;
   party_role_id: string | null;
   with_personal_data: boolean;

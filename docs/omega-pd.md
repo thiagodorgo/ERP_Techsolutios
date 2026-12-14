@@ -2558,3 +2558,63 @@ F15 https://docs.aws.amazon.com/location/latest/developerguide/auth-best-practic
 F16 https://docs.aws.amazon.com/location/latest/APIReference/API_geoapikeys_ApiKeyRestrictions.html ·
 F17 https://docs.aws.amazon.com/location/latest/APIReference/API_geoapikeys_DeleteKey.html ·
 F18 https://registry.npmjs.org/ (versões de pacotes — nenhum adotado; o caminho é sem pacote novo).
+
+---
+
+## PD-PROV-STRIPE-PREFIXO — prefixo da credencial do Stripe conferido contra o ambiente da conexão (2026-12-12)
+
+**Contexto:** o bloco `B-PROVEDORES-POR-PATIO` (emenda E1.4, item 3, "Credencial conferida contra o ambiente") separa conexão de teste e
+de produção e confere a credencial gravada contra o ambiente da conexão. A convenção de prefixo das chaves do Stripe é fato externo, e o
+plano exige este PD com 3 fontes antes do dev da F1. Pesquisa do redator `reg-prov-cl-1406` (Claude Opus 5.5, nível menor, declarado),
+somente documental: nenhuma conta criada, nenhuma chamada à API do Stripe, nenhuma chave real lida ou escrita.
+
+**Decisão que o plano já toma (este PD não a muda):** o catálogo de provedores ganha `apiTokenPattern: { sandbox, production } | null`.
+Para `stripe`: teste `^(sk|rk)_test_[A-Za-z0-9]{16,}$`; produção `^(sk|rk)_live_[A-Za-z0-9]{16,}$`. Gravar `api_token` fora do padrão do
+ambiente responde 422 `credential_environment_mismatch`, sem eco do valor. A chave publicável (`pk_test_…`, `pk_live_…`) não é credencial
+secreta e não casa nenhum dos dois padrões, então é recusada como `api_token`.
+
+**Fontes (acessadas em 2026-12-12, ~14:00 UTC):**
+- **F1 — documentação oficial do Stripe, "Chaves de API":** https://docs.stripe.com/keys. Tabela de tipos: chave publicável, prefixo
+  `pk_`, *"segura para expor publicamente"*; chave secreta, prefixo `sk_` ou `rk_`, *"deve ser mantida em sigilo"*. *"As chaves com
+  acesso total começam com `sk_`, enquanto as chaves com permissões limitadas começam com `rk_`."* Área restrita (teste): *"As chaves de
+  área restrita começam com `pk_test_` e `sk_test_`."* Produção: `pk_live_` no cliente e chave secreta *"(`rk_live_` ou `sk_live_`)"*.
+  Também documenta chaves de ORGANIZAÇÃO: `sk_org_live_…` e `sk_org_test_…`. Não diz nada sobre comprimento nem conjunto de caracteres.
+- **F2 — documentação oficial do Stripe, "Best practices for managing secret API keys":** https://docs.stripe.com/keys-best-practices.
+  *"Secret API keys are a form of account credentials, like a username and password. Unlike publishable keys, which are safe to include
+  in webpages and apps, secret keys must stay in your server environment."* Recomenda varredor de segredos com os padrões do Stripe
+  mantidos pelo GitHub (F3). O exemplo usa `sk_test_...` com reticências.
+- **F3 — GitHub, padrões de varredura de segredos suportados:** https://docs.github.com/en/code-security/reference/secret-security/supported-secret-scanning-patterns.
+  Tipos do Stripe: `stripe_api_key`, `stripe_legacy_api_key`, `stripe_live_restricted_key`, `stripe_test_restricted_key`,
+  `stripe_test_secret_key` e `stripe_webhook_signing_secret`. Nenhum tipo para a chave publicável: o GitHub não a trata como segredo,
+  o que confirma F1. A existência de `stripe_legacy_api_key` confirma que há chave antiga fora da convenção de prefixo.
+- **F4 — gitleaks, regra `stripe-access-token`:** https://raw.githubusercontent.com/gitleaks/gitleaks/master/config/gitleaks.toml.
+  Expressão `\b((?:sk|rk)_(?:test|live|prod)_[a-zA-Z0-9]{10,99})…`: corpo só alfanumérico, de 10 a 99 caracteres.
+- **F5 — TruffleHog, detector do Stripe:** https://raw.githubusercontent.com/trufflesecurity/trufflehog/main/pkg/detectors/stripe/stripe.go.
+  Expressão `[rs]k_live_[a-zA-Z0-9]{20,247}`: corpo só alfanumérico, de 20 a 247 caracteres (só produção).
+- **F6 — biblioteca oficial `stripe-node`, issue 894:** https://github.com/stripe/stripe-node/issues/894. Comentário de colaborador
+  (rótulo "Contributor"; a página não diz se é funcionário do Stripe): *"we have API keys of different lengths and we will keep increasing
+  the length over time"*; *"legacy ones don't have `test` or `live` or not even `pk_` or `sk_`"*; *"I would discourage anyone from using a
+  regex for anything that isn't just logging."*
+
+**O que as fontes confirmam:**
+- Os quatro prefixos de chave secreta do padrão (`sk_test_`, `rk_test_`, `sk_live_`, `rk_live_`) e a separação teste × produção pelo
+  prefixo: F1 (oficial), F3, F4 e F5.
+- `pk_` é a chave publicável, segura para expor, e não é credencial secreta: F1, F2 e F3.
+- Corpo alfanumérico `[A-Za-z0-9]`: F4 e F5 (ferramentas de varredura). A fonte oficial (F1, F2) não define o conjunto de caracteres.
+- Sem teto de comprimento: o padrão do plano tem só mínimo (16), o que acompanha F6 ("o comprimento vai crescer") e não conflita com F4
+  (mínimo 10) nem F5 (mínimo 20).
+
+**Pontos abertos (divergências registradas; o plano NÃO muda por este PD — §A2):**
+1. **Chave de organização** (`sk_org_test_…`, `sk_org_live_…`, F1) não casa nenhum dos dois padrões e será recusada com 422
+   `credential_environment_mismatch`. É falha fechada (recusa, nunca aceite no ambiente errado). Se o produto precisar aceitar chave de
+   organização, o padrão ganha a forma em bloco próprio.
+2. **Formato não garantido pela fonte oficial.** O Stripe não publica conjunto de caracteres nem comprimento, e F6 desaconselha validar
+   chave por expressão regular. Se um dia o corpo trouxer caractere fora de `[A-Za-z0-9]`, a chave legítima será recusada (falha fechada,
+   sem risco de aceitar chave de produção em teste); o sinal é o 422 na gravação, e o conserto é ampliar a classe de caracteres.
+3. **Chave antiga sem prefixo** (F3 `stripe_legacy_api_key`, F6) é recusada. É o efeito desejado: sem prefixo não há como provar o
+   ambiente.
+4. F4 aceita também `sk_prod_`/`rk_prod_`, que a fonte oficial não documenta; o padrão do plano não os aceita, e fica assim.
+
+**Decisão:** mantém-se o padrão do plano (E1.4, item 3). O prefixo é usado para conferir o AMBIENTE da credencial antes de gravá-la,
+não para provar que ela é válida: a validade só se prova na chamada ao Stripe, que este bloco não faz. Reabrir se o Stripe publicar
+formato oficial ou se uma chave legítima for recusada.

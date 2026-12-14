@@ -38,6 +38,13 @@ if (!connectionString) {
   const INSTANCE = `trc-ing-${randomUUID().slice(0, 8)}`;
   const SECRET = `ingestion-db-forward-secret-${randomUUID()}`;
   const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  const deferred = () => {
+    let resolve!: () => void;
+    const promise = new Promise<void>((done) => {
+      resolve = done;
+    });
+    return { promise, resolve };
+  };
   const STEP_MS = 60;
   // Orçamento de tempo RELAXADO só para a suíte paralela (dezenas de arquivos no mesmo cluster, no Windows): com o
   // `maxWait` de 250 ms do plano, a transação às vezes nem começa (P2028) e o caso vira 503, que não é o que ele mede.
@@ -233,8 +240,8 @@ if (!connectionString) {
     Object.assign(body.position, extra);
     return body;
   }
-  function command(h: Harness, device: string, fixAt: Date, latitude = -23.55, longitude = -46.63) {
-    return h.adapter.buildTraccarPositionCommand(h.schema.parseTraccarPositionEnvelope(envelope(device, fixAt, latitude, longitude)), {
+  function command(h: Harness, device: string, fixAt: Date, latitude = -23.55, longitude = -46.63, extra: Record<string, unknown> = {}) {
+    return h.adapter.buildTraccarPositionCommand(h.schema.parseTraccarPositionEnvelope(envelope(device, fixAt, latitude, longitude, extra)), {
       instanceKey: INSTANCE,
       receivedAt: new Date(),
     });
@@ -680,14 +687,16 @@ if (!connectionString) {
     assert.equal(mine().length, 1, "rollback não publica");
   });
 
-  // Conserto do 503 (pré-revisão do #426, Achado 1). O trabalho chega ao ponto de commit DEPOIS de o listener desistir
-  // (gancho `beforeCommit` lento). Sem o prazo propagado, o listener responde 503 e o trabalho grava mesmo assim: a
-  // posição, o recibo e o evento saem depois do 503. A propriedade: 503 = nada gravado, nem agora nem depois.
+  // Conserto do 503 (pré-revisão do #426, Achado 1). O arnês espera o trabalho chegar ao ponto de commit, fecha a
+  // mesma porta que o listener fecha ao responder 503 e só então libera o trabalho. Não há corrida com o relógio do
+  // runner: a propriedade continua sendo 503 = nada gravado, nem agora nem depois.
   test("ingestão: tempo esgotado → 503 e, depois do fim do trabalho, 0 posição, 0 recibo e 0 evento", { timeout: 120_000 }, async () => {
     const h = await harness();
     const w = await world(h, "tmo");
     const published: string[] = [];
     let reachedCommitPoint = false;
+    const reachedCommit = deferred();
+    const releaseCommit = deferred();
     const slowService = (await import("../src/integrations/traccar/traccar-ingestion.service.js")).createTraccarIngestionService({
       client: h.role.client as PrismaClient,
       timeoutMs: 3_000,
@@ -696,7 +705,8 @@ if (!connectionString) {
       hooks: {
         beforeCommit: async () => {
           reachedCommitPoint = true;
-          await pause(1_500); // o listener desiste aos 400 ms; o trabalho só chega à porta do commit depois
+          reachedCommit.resolve();
+          await releaseCommit.promise;
         },
       },
       publish: (async (name: string) => {
@@ -704,38 +714,16 @@ if (!connectionString) {
         return { event: {} as never, published: true };
       }) as never,
     });
-    let work: Promise<unknown> | undefined;
-    const app = h.app.createTraccarIngestApp({
-      authenticator: h.auth.createTraccarForwardAuthenticator({ current: SECRET }),
-      limiter: h.limit.createTraccarIngestLimiter({ ratePerSecond: 20, burst: 100, maxConcurrency: 10 }),
-      ingest: (cmd, deadline) => {
-        const running = slowService.ingest(cmd, deadline);
-        work = running;
-        return running;
-      },
-      instanceKey: INSTANCE,
-      timeoutMs: 400,
-      logger: (await import("pino")).default({ level: "silent" }),
-    });
     const fix = await fixNow();
-    const server: Server = createServer(app);
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
-    try {
-      const { port } = server.address() as AddressInfo;
-      const response = await fetch(`http://127.0.0.1:${port}/ingest/traccar/v1/positions`, {
-        method: "POST",
-        headers: { "content-type": "application/json", "x-traccar-forward-token": SECRET },
-        body: JSON.stringify(envelope(w.device, fix, -23.51, -46.61)),
-      });
-      assert.equal(response.status, 503);
-      assert.deepEqual(await response.json(), { error: { code: "unavailable" } });
-    } finally {
-      await new Promise<void>((resolve) => server.close(() => resolve()));
-    }
-
-    assert.ok(work, "o serviço foi chamado");
-    await work!.catch(() => undefined); // espera o FIM do trabalho, não só a resposta
+    const gate = h.app.createTraccarCommitGate(Date.now() + 120_000);
+    const work = slowService.ingest(command(h, w.device, fix, -23.51, -46.61), gate.deadline);
+    await reachedCommit.promise;
     assert.equal(reachedCommitPoint, true, "controle: o trabalho chegou à porta do commit depois do 503");
+    assert.equal(gate.expire(), true, "controle: o listener ganhou a porta e respondeu 503");
+    releaseCommit.resolve();
+    const outcome = await work;
+    assert.deepEqual(outcome, { kind: "unavailable", reason: "timeout" });
+    assert.deepEqual(h.app.traccarIngestResponse(outcome), { status: 503, code: "unavailable" });
     assert.equal(await locationsOf(h, w.tenantId), 0, "nenhuma posição gravada depois do 503");
     assert.equal(await count(h, "traccar_ingress_receipts", "tenant_id = $1::uuid", w.tenantId), 0, "nenhum recibo gravado depois do 503");
     assert.deepEqual(published, [], "nenhum `field_location.updated` depois do 503");
@@ -747,14 +735,15 @@ if (!connectionString) {
   });
 
   // Conserto do 503 (Retomada 7, Achado pré-revisão): cobre quarentena DENTRO da organização (ex.: fix inválido) e
-  // conflito (markConflict) com prazo esgotado (503). A mutação "claim só vale para value.kind === 'stored'"
-  // (service.ts:188) deve quebrar (ficar VERMELHA) em ambos: se o claim for omitido em quarentena ou conflito, o
-  // trabalho persiste o registro após o 503 ser enviado. A propriedade: 503 = nada gravado, nem agora nem depois.
+  // conflito (markConflict) com a porta expirada. A mutação "claim só vale para value.kind === 'stored'" deve quebrar
+  // em ambos: se o claim for omitido em quarentena ou conflito, o trabalho persiste o registro depois do 503.
   test("ingestão: tempo esgotado → 503 e, depois do fim do trabalho, quarentena interna e conflito não gravam nada", { timeout: 120_000 }, async () => {
     const h = await harness();
     const w = await world(h, "tmoqc");
     let delayWork = false;
     let hookExecuted = false;
+    let reachedHook = deferred();
+    let releaseHook = deferred();
     const slowService = (await import("../src/integrations/traccar/traccar-ingestion.service.js")).createTraccarIngestionService({
       client: h.role.client as PrismaClient,
       timeoutMs: 3_000,
@@ -764,85 +753,54 @@ if (!connectionString) {
         afterBindingLocked: async () => {
           if (delayWork) {
             hookExecuted = true;
-            await pause(1_500); // listener desiste aos 400 ms; o trabalho chega ao commit depois
+            reachedHook.resolve();
+            await releaseHook.promise;
           }
         },
       },
     });
-    let work: Promise<unknown> | undefined;
-    const app = h.app.createTraccarIngestApp({
-      authenticator: h.auth.createTraccarForwardAuthenticator({ current: SECRET }),
-      limiter: h.limit.createTraccarIngestLimiter({ ratePerSecond: 20, burst: 100, maxConcurrency: 10 }),
-      ingest: (cmd, deadline) => {
-        const running = slowService.ingest(cmd, deadline);
-        work = running;
-        return running;
-      },
-      instanceKey: INSTANCE,
-      timeoutMs: 400,
-      logger: (await import("pino")).default({ level: "silent" }),
-    });
-    const server: Server = createServer(app);
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
-    const { port } = server.address() as AddressInfo;
-    const postPosition = async (body: Record<string, unknown>) => {
-      const response = await fetch(`http://127.0.0.1:${port}/ingest/traccar/v1/positions`, {
-        method: "POST",
-        headers: { "content-type": "application/json", "x-traccar-forward-token": SECRET },
-        body: JSON.stringify(body),
-      });
-      const data = (await response.json()) as { error?: { code?: string } };
-      return { status: response.status, data };
+    const expireAtHook = async (cmd: ReturnType<typeof command>) => {
+      reachedHook = deferred();
+      releaseHook = deferred();
+      hookExecuted = false;
+      const gate = h.app.createTraccarCommitGate(Date.now() + 120_000);
+      const work = slowService.ingest(cmd, gate.deadline);
+      await reachedHook.promise;
+      assert.equal(hookExecuted, true, "controle: o trabalho passou pelo lockActiveBinding antes do 503");
+      assert.equal(gate.expire(), true, "controle: o listener ganhou a porta e respondeu 503");
+      releaseHook.resolve();
+      const outcome = await work;
+      assert.deepEqual(outcome, { kind: "unavailable", reason: "timeout" });
+      assert.deepEqual(h.app.traccarIngestResponse(outcome), { status: 503, code: "unavailable" });
     };
 
-    try {
-      // 1. Quarentena interna: fix inválido (valid: false) com vínculo ativo na organização.
-      delayWork = true;
-      hookExecuted = false;
-      const fixInvalid = await fixNow();
-      const resQuarantine = await postPosition(envelope(w.device, fixInvalid, -23.51, -46.61, { valid: false }));
-      assert.equal(resQuarantine.status, 503, "tempo esgotado no listener");
-      assert.deepEqual(resQuarantine.data, { error: { code: "unavailable" } });
-      assert.ok(work, "o trabalho foi disparado");
-      await work!.catch(() => undefined);
-      assert.equal(hookExecuted, true, "controle: o trabalho passou pelo lockActiveBinding após o 503");
-      assert.equal(await quarantineOf(h, w.device, "invalid_fix"), 0, "nenhuma quarentena gravada depois do 503");
+    // 1. Quarentena interna: fix inválido (valid: false) com vínculo ativo na organização.
+    delayWork = true;
+    const fixInvalid = await fixNow();
+    await expireAtHook(command(h, w.device, fixInvalid, -23.51, -46.61, { valid: false }));
+    assert.equal(await quarantineOf(h, w.device, "invalid_fix"), 0, "nenhuma quarentena gravada depois do 503");
 
-      // 2. Prepara o recibo no banco com digest original (sem atraso).
-      delayWork = false;
-      const fixConflict = await fixNow();
-      const resOriginal = await fetch(`http://127.0.0.1:${port}/ingest/traccar/v1/positions`, {
-        method: "POST",
-        headers: { "content-type": "application/json", "x-traccar-forward-token": SECRET },
-        body: JSON.stringify(envelope(w.device, fixConflict, -23.52, -46.62, { course: 90 })),
-      });
-      assert.equal(resOriginal.status, 204, "primeira entrega gravada com sucesso");
-      await work!.catch(() => undefined);
-      assert.equal(await count(h, "traccar_ingress_receipts", "tenant_id = $1::uuid", w.tenantId), 1);
+    // 2. Prepara o recibo no banco com digest original (sem atraso).
+    delayWork = false;
+    const fixConflict = await fixNow();
+    const original = await slowService.ingest(command(h, w.device, fixConflict, -23.52, -46.62, { course: 90 }));
+    assert.equal(original.kind, "stored", "primeira entrega gravada com sucesso");
+    assert.equal(await count(h, "traccar_ingress_receipts", "tenant_id = $1::uuid", w.tenantId), 1);
 
-      const getConflictCount = async () => {
-        const rows = await h.admin.$queryRawUnsafe<Array<{ conflict_count: number }>>(
-          `SELECT conflict_count FROM traccar_ingress_receipts WHERE tenant_id = $1::uuid AND instance_key = $2`,
-          w.tenantId,
-          INSTANCE,
-        );
-        return rows[0]?.conflict_count ?? 0;
-      };
-      assert.equal(await getConflictCount(), 0, "controle: antes da reentrega conflitante, 0 conflitos");
+    const getConflictCount = async () => {
+      const rows = await h.admin.$queryRawUnsafe<Array<{ conflict_count: number }>>(
+        `SELECT conflict_count FROM traccar_ingress_receipts WHERE tenant_id = $1::uuid AND instance_key = $2`,
+        w.tenantId,
+        INSTANCE,
+      );
+      return rows[0]?.conflict_count ?? 0;
+    };
+    assert.equal(await getConflictCount(), 0, "controle: antes da reentrega conflitante, 0 conflitos");
 
-      // 3. markConflict: mesma chave de evento, digest diferente (course: 180), tempo esgotado.
-      delayWork = true;
-      hookExecuted = false;
-      const resConflict = await postPosition(envelope(w.device, fixConflict, -23.52, -46.62, { course: 180 }));
-      assert.equal(resConflict.status, 503, "tempo esgotado no listener na reentrega conflitante");
-      assert.deepEqual(resConflict.data, { error: { code: "unavailable" } });
-      assert.ok(work, "o trabalho de conflito foi disparado");
-      await work!.catch(() => undefined);
-      assert.equal(hookExecuted, true, "controle: o trabalho passou pelo lockActiveBinding após o 503");
-      assert.equal(await getConflictCount(), 0, "nenhum conflito gravado depois do 503");
-    } finally {
-      await new Promise<void>((resolve) => server.close(() => resolve()));
-    }
+    // 3. markConflict: mesma chave de evento, digest diferente (course: 180), porta expirada.
+    delayWork = true;
+    await expireAtHook(command(h, w.device, fixConflict, -23.52, -46.62, { course: 180 }));
+    assert.equal(await getConflictCount(), 0, "nenhum conflito gravado depois do 503");
   });
 
   test("ingestão: a organização B não lê localização, recibo nem vínculo de A", { timeout: 120_000 }, async () => {

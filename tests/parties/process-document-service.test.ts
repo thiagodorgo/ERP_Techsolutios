@@ -25,6 +25,7 @@ const ESTADOS = [
   "DIRECT_RECYCLING",
   "JUDICIAL_HOLD",
   "TRANSFERRED_OUT",
+  "RELEASED_BY_COURT",
   "CLOSED",
 ] as const;
 
@@ -50,7 +51,7 @@ const PERMITIDOS: Record<string, readonly string[]> = {
   ],
 };
 
-const SEMPRE_RECUSADOS = ["IN_REMOVAL", "RECEPTION", "JUDICIAL_HOLD", "DIRECT_RECYCLING", "TRANSFERRED_OUT", "CLOSED"];
+const SEMPRE_RECUSADOS = ["IN_REMOVAL", "RECEPTION", "JUDICIAL_HOLD", "DIRECT_RECYCLING", "TRANSFERRED_OUT", "CLOSED", "RELEASED_BY_COURT"];
 
 function processo(status: string, enteredAt: Date | undefined) {
   return { status, enteredAt } as never;
@@ -119,6 +120,15 @@ function papel(role: string, partyId: string) {
   } as never;
 }
 
+const IMPRESSO = {
+  issuer: { legalName: "Empresa Sintética Ltda", document: "11222333000181" },
+  letterhead: { branchId: null, hasLogo: false, address: "Rua do Pátio, 1", phone: "1130000000", email: "patio@example.invalid" },
+  yard: { name: "Pátio Sintético", street: "Rua do Pátio", number: "1", neighborhood: "Centro", city: "Cidade Sintética", state: "SP", timezone: "America/Sao_Paulo" },
+  vehicleTypeName: "Automóvel",
+  issuedDateLong: "5 de Dezembro de 2026",
+  ombudsman: { phone: "", email: "" },
+} as const;
+
 async function carregar() {
   const [doc, dto, types, partyDto, partyTypes] = await Promise.all([
     import("../../src/modules/parties/process-document.js"),
@@ -183,8 +193,8 @@ test("T-U6 (função pura) — processo sem enteredAt é recusado nos três docu
   m.assertDocumentAllowed(processo("RELEASED", new Date()), "TRANSPORT_AUTHORIZATION");
 });
 
-// T-U2 (parte pura) + M5 — a máscara é a MESMA função de party.dto.ts, não uma string cravada.
-test("T-U2 (função pura) — sem dado pessoal a carga sai com as máscaras de party.dto.ts aplicadas ao mesmo valor", async () => {
+// T-U2 (parte pura) — B-LEG-M08-06b (decisoes-dono.md:1197): com ou sem permissão pessoal, a carga sai sem pessoa.
+test("T-U2 (função pura) — com ou sem dado pessoal a carga dos termos sai com party:null e sem máscara de nome ou contato", async () => {
   const m = await carregar();
   const party = pessoa();
   const role = papel("REPAIR_SHOP_CONTACT", (party as { id: string }).id);
@@ -203,49 +213,37 @@ test("T-U2 (função pura) — sem dado pessoal a carga sai com as máscaras de 
     updatedAt: new Date(),
   } as never;
 
-  const mascarado = m.buildExitDocumentPayload({
-    process: processo,
-    documentType: "REPAIR_SHOP_TERM",
-    party,
-    role,
-    release: undefined,
-    personal: false,
-    issuedAt: new Date("2026-12-05T14:30:00.000Z"),
-  });
-  const completo = m.buildExitDocumentPayload({
-    process: processo,
-    documentType: "REPAIR_SHOP_TERM",
-    party,
-    role,
-    release: undefined,
-    personal: true,
-    issuedAt: new Date("2026-12-05T14:30:00.000Z"),
-  });
+  // Os campos antigos (pessoa, papel, permissão pessoal) são passados de propósito: a função os ignora.
+  const comCamposAntigos = (personal: boolean) =>
+    ({ process: processo, party, role, release: undefined, personal, issuedAt: new Date("2026-12-05T14:30:00.000Z"), print: IMPRESSO }) as never;
+  const sem = m.buildExitDocumentPayload({ ...(comCamposAntigos(false) as object), documentType: "REPAIR_SHOP_TERM" } as never);
+  const com = m.buildExitDocumentPayload({ ...(comCamposAntigos(true) as object), documentType: "REPAIR_SHOP_TERM" } as never);
 
   const retrato = (role as { snapshot: { displayName: string; tradeName?: string; documentKey: string; contacts: readonly { kind: string; phone?: string; street?: string; city?: string; postalCode?: string }[] } }).snapshot;
-  assert.equal(mascarado.personalData, false);
-  assert.equal(completo.personalData, true);
-  assert.equal(mascarado.party.displayName, m.maskName(retrato.displayName));
-  assert.equal(mascarado.party.tradeName, m.maskName(retrato.tradeName));
-  assert.equal(mascarado.party.document, m.maskDocument(retrato.documentKey));
-  assert.equal(completo.party.displayName, retrato.displayName);
-  assert.equal(completo.party.document, retrato.documentKey);
-
-  const telefoneMascarado = mascarado.party.contacts.find((c) => c.kind === "PHONE");
-  const telefoneReal = completo.party.contacts.find((c) => c.kind === "PHONE");
-  assert.equal(telefoneMascarado?.phone, m.maskDocument(retrato.contacts[0]!.phone));
-  assert.equal(telefoneReal?.phone, retrato.contacts[0]!.phone);
-  const enderecoMascarado = mascarado.party.contacts.find((c) => c.kind === "ADDRESS");
-  assert.equal(enderecoMascarado?.street, m.maskText(retrato.contacts[1]!.street));
-  assert.equal(enderecoMascarado?.city, m.maskText(retrato.contacts[1]!.city));
-  assert.equal(enderecoMascarado?.postalCode, m.maskDocument(retrato.contacts[1]!.postalCode));
-  assert.equal(enderecoMascarado?.number, null, "número e complemento nunca saem mascarados: saem ausentes");
+  for (const carga of [sem, com]) {
+    assert.equal(carga.personalData, false);
+    assert.equal(carga.party, null);
+    const bruto = JSON.stringify(m.toExitDocumentDto(carga));
+    for (const sentinela of [
+      retrato.displayName,
+      m.maskName(retrato.displayName),
+      retrato.documentKey,
+      m.maskDocument(retrato.documentKey),
+      retrato.contacts[0]!.phone,
+      m.maskDocument(retrato.contacts[0]!.phone),
+      m.maskText(retrato.contacts[1]!.street),
+      "Pessoa Sintética Alfa",
+      "11987654321",
+    ].filter((value): value is string => typeof value === "string" && value.length > 0)) {
+      assert.ok(!bruto.includes(sentinela), `a carga não traz ${sentinela}`);
+    }
+  }
   // Sem liberação FOR_REPAIR, nada se inventa (D-007).
-  assert.equal(mascarado.release, null);
+  assert.equal(sem.release, null);
 });
 
-// T-U3 (parte pura) — os dois termos saem do RETRATO; a Autorização de Transporte sai do cadastro.
-test("T-U3 (função pura) — o termo traz o contato do retrato e o transporte traz o contato vigente do cadastro", async () => {
+// T-U3 (parte pura) — B-LEG-M08-06b: nem o retrato (termo) nem o cadastro (transporte) entram na carga.
+test("T-U3 (função pura) — o termo e o transporte saem com party:null, sem o contato do retrato nem o do cadastro", async () => {
   const m = await carregar();
   const party = pessoa();
   const role = papel("DRIVER", (party as { id: string }).id);
@@ -267,21 +265,18 @@ test("T-U3 (função pura) — o termo traz o contato do retrato e o transporte 
     release: undefined,
     personal: true,
     issuedAt: new Date("2026-12-05T14:30:00.000Z"),
+    print: IMPRESSO,
   };
-  const termo = m.buildExitDocumentPayload({ ...base, documentType: "DRIVER_TERM" });
-  const transporte = m.buildExitDocumentPayload({ ...base, documentType: "TRANSPORT_AUTHORIZATION" });
-  assert.deepEqual(
-    termo.party.contacts.map((c) => c.phone).filter(Boolean),
-    ["1133221100"],
-    "o Termo do Condutor traz o telefone do RETRATO",
-  );
-  assert.deepEqual(
-    transporte.party.contacts.map((c) => c.phone).filter(Boolean),
-    ["11987654321"],
-    "a Autorização de Transporte traz o telefone VIGENTE do cadastro",
-  );
-  assert.equal(termo.party.displayName, "Retrato Sintético");
-  assert.equal(transporte.party.displayName, "Pessoa Sintética Alfa");
+  const termo = m.buildExitDocumentPayload({ ...base, documentType: "DRIVER_TERM" } as never);
+  const transporte = m.buildExitDocumentPayload({ ...base, documentType: "TRANSPORT_AUTHORIZATION" } as never);
+  for (const [carga, nome] of [[termo, "Termo do Condutor"], [transporte, "Autorização de Transporte"]] as const) {
+    assert.equal(carga.party, null, `${nome}: party nula`);
+    const bruto = JSON.stringify(m.toExitDocumentDto(carga));
+    for (const sentinela of ["1133221100", "11987654321", "Retrato Sintético", "Pessoa Sintética Alfa"]) {
+      assert.ok(!bruto.includes(sentinela), `${nome} não traz ${sentinela}`);
+    }
+    assert.deepEqual(carga.print, IMPRESSO, `${nome}: o envelope do impresso passa intacto`);
+  }
 });
 
 // T-U4 (parte pura) — a liberação FOR_REPAIR entra só no Termo da Oficina, com os campos reais.
@@ -315,21 +310,25 @@ test("T-U4 (função pura) — release FOR_REPAIR aparece no Termo da Oficina e 
     role,
     personal: true,
     issuedAt: new Date("2026-12-05T14:30:00.000Z"),
+    print: IMPRESSO,
   };
-  const oficina = m.buildExitDocumentPayload({ ...base, documentType: "REPAIR_SHOP_TERM", release });
+  const oficina = m.buildExitDocumentPayload({ ...base, documentType: "REPAIR_SHOP_TERM", release } as never);
+  assert.equal(oficina.party, null, "B-LEG-M08-06b: a oficina fica em branco");
   assert.equal(oficina.release?.kind, "FOR_REPAIR");
   assert.equal(oficina.release?.releasedAt, "2026-12-05T08:00:00.000Z");
   assert.equal(oficina.release?.repairDeadline, "2026-12-20T08:00:00.000Z");
-  const condutor = m.buildExitDocumentPayload({ ...base, documentType: "DRIVER_TERM", release });
+  const condutor = m.buildExitDocumentPayload({ ...base, documentType: "DRIVER_TERM", release } as never);
   assert.equal(condutor.release, null);
+  assert.equal(condutor.party, null);
   // Dossiê STANDARD não é saída para reparo: nada se inventa.
   const standard = { release: { kind: "STANDARD", status: "IN_PROGRESS" }, checks: [] } as never;
-  const semReparo = m.buildExitDocumentPayload({ ...base, documentType: "REPAIR_SHOP_TERM", release: standard });
+  const semReparo = m.buildExitDocumentPayload({ ...base, documentType: "REPAIR_SHOP_TERM", release: standard } as never);
   assert.equal(semReparo.release, null);
+  assert.equal(semReparo.party, null);
 });
 
 // T-U9 (parte pura) — o papel e o id do papel nascem e morrem juntos (CHECK do par).
-test("toPrintRecord — party_role e party_role_id vêm juntos, e o transportador só do cadastro sai sem papel", async () => {
+test("toPrintRecord — party_role e party_role_id vêm juntos; sem pessoa (os três documentos da 06b) não há papel nem dado pessoal", async () => {
   const m = await carregar();
   const party = pessoa();
   const comPapel = m.toPrintRecord({
@@ -367,6 +366,24 @@ test("toPrintRecord — party_role e party_role_id vêm juntos, e o transportado
   });
   assert.equal(outroPapel.partyRole, null);
   assert.equal(outroPapel.partyRoleId, null);
+  // B-LEG-M08-06b (decisoes-dono.md:1197): os três documentos registram SEM pessoa — mesmo que o chamador
+  // passe papel e dado pessoal, o registro sai sem papel, sem id do papel e com with_personal_data=false
+  // (CHECK process_document_prints_party_required_chk).
+  for (const documentType of ["TRANSPORT_AUTHORIZATION", "DRIVER_TERM", "REPAIR_SHOP_TERM"] as const) {
+    const semPessoa = m.toPrintRecord({
+      tenantId: "t",
+      processId: "p",
+      documentType,
+      partyId: null,
+      role: papel(documentType === "DRIVER_TERM" ? "DRIVER" : documentType === "REPAIR_SHOP_TERM" ? "REPAIR_SHOP_CONTACT" : "TRANSPORTER", randomUUID()),
+      withPersonalData: true,
+      printedBy: "u",
+    });
+    assert.equal(semPessoa.partyId, null, documentType);
+    assert.equal(semPessoa.partyRole, null, documentType);
+    assert.equal(semPessoa.partyRoleId, null, documentType);
+    assert.equal(semPessoa.withPersonalData, false, documentType);
+  }
 });
 
 // T-U17 + M21 — UMA fonte só para o vocabulário de papéis, por IDENTIDADE de referência.
