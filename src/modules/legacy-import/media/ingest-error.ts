@@ -6,3 +6,6 @@ export class LegacyMediaIngestError extends Error {
     this.name = "LegacyMediaIngestError";
   }
 }
+
+/** R6: o objeto da chave de identidade existe e os bytes divergem (ou não se prova o existente). Nunca sobrescreve. */
+export const HISTORICAL_ATTACHMENT_OBJECT_CONFLICT = "historical_attachment_object_conflict";

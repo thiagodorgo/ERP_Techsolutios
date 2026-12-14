@@ -21,6 +21,14 @@ import type { LegacyDepartmentRow, LegacyDepartmentUserRow } from "./importers/d
 import { planLegacyBranches, type LegacySectorRow, type LegacyUopRow } from "./importers/branches.js";
 import { applyLegacyM09Foundation, type M09ProjectionTarget } from "./importers/m09.import.js";
 import { applyLegacyM02Inspections } from "./importers/m02.import.js";
+import {
+  decideStoredOutcome,
+  lockHistoricalAttachmentByOrigin,
+  markHistoricalAttachmentStored,
+  markPieceStoredOnTx,
+  reservePendingPieceOnTx,
+  resolveHistoricalAttachmentOrigin,
+} from "../legacy-archive/historical-attachment-origin.js";
 import type { LegacyMediaPersistence } from "./media/ingest.js";
 import { LegacyMediaIngestError } from "./media/ingest-error.js";
 import { archiveLegacyM05, type M05ArchiveInput, type M05ArchiveCounters, type M05ArchiveTarget } from "./importers/m05.import.js";
@@ -325,29 +333,26 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
           });
         }
         for (const attachment of record.attachments) {
-          const existing = await tx.historicalAttachment.findFirst({
-            where: {
-              tenant_id: tenantId,
-              historical_record_id: saved.id,
-              source_column: attachment.sourceColumn,
-              kind: attachment.kind,
-            },
+          // R5: UMA linha por origem (sistema, tabela, chave, coluna, papel), pela porta única; repetir não duplica.
+          const attachmentOrigin = await resolveHistoricalAttachmentOrigin(tx, tenantId, {
+            historicalRecordId: saved.id,
+            sourceSystem: record.sourceSystem,
+            sourceTable: record.sourceTable,
+            sourceKey: record.sourceKey,
+            sourceColumn: attachment.sourceColumn,
+            kind: attachment.kind,
           });
-          if (!existing) {
-            await tx.historicalAttachment.create({
-              data: {
-                tenant_id: tenantId,
-                historical_record_id: saved.id,
-                source_table: record.sourceTable,
-                source_column: attachment.sourceColumn,
-                kind: attachment.kind,
-                status: attachment.status,
-                import_batch_id: input.batchId,
-                created_by: input.actorUserId ?? null,
-                updated_by: input.actorUserId ?? null,
-              },
-            });
-          }
+          await lockHistoricalAttachmentByOrigin(tx, attachmentOrigin, {
+            historicalRecordId: saved.id,
+            stage: null,
+            position: null,
+            status: attachment.status,
+            kind: attachment.kind,
+            manifestRef: null,
+            importBatchId: input.batchId,
+            actorUserId: input.actorUserId ?? null,
+            contentType: null,
+          });
         }
       }
 
@@ -1011,33 +1016,17 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
 }
 
 /** Adaptador tenant-scoped da persistência de mídia do M14 (B-LEG-M02-15b, C3.5). Mesmo padrão
- * `withTenantRls` do repositório: `storeAttachment` grava a linha `stored` do arquivo encerrado;
- * `storePendingSignature` atualiza no lugar a linha pendente da 15a (1 linha por coluna). */
+ * `withTenantRls` do repositório. Toda escrita entra pela porta única de `historical_attachments`
+ * (`historical-attachment-origin.ts`): UMA linha por origem. `storeAttachment` grava a linha `stored` do
+ * arquivo encerrado; `storePendingSignature` completa no lugar a linha pendente da 15a;
+ * `reservePendingPiece`/`markPieceStored` (R6/E7) separam a reserva confirmada do armazenamento. */
 export class PrismaLegacyMediaPersistence implements LegacyMediaPersistence {
   constructor(private readonly client: PrismaClient) {}
 
   storeAttachment(input: Parameters<LegacyMediaPersistence["storeAttachment"]>[0]): Promise<{ readonly id: string }> {
     return withTenantRls(this.client, input.tenantId, async (tx) => {
-      const created = await tx.historicalAttachment.create({
-        data: {
-          tenant_id: input.tenantId,
-          historical_record_id: input.historicalRecordId,
-          source_table: input.sourceTable,
-          source_column: input.sourceColumn,
-          kind: input.kind,
-          status: input.status,
-          storage_provider: input.storageProvider,
-          storage_key: input.storageKey,
-          checksum_sha256: input.checksumSha256,
-          size_bytes: input.sizeBytes,
-          manifest_ref: input.manifestRef,
-          import_batch_id: input.importBatchId,
-          integrity_verified_at: input.integrityVerifiedAt,
-          content_check_approved_at: input.contentCheckApprovedAt,
-        },
-        select: { id: true },
-      });
-      return { id: created.id };
+      const persisted = await persistStoredPieceOnTx(tx, input);
+      return { id: persisted.id };
     });
   }
 
@@ -1046,6 +1035,86 @@ export class PrismaLegacyMediaPersistence implements LegacyMediaPersistence {
   ): Promise<{ readonly id: string; readonly replayed: boolean }> {
     return withTenantRls(this.client, input.tenantId, (tx) => persistPendingSignatureOnTx(tx, input));
   }
+
+  reservePendingPiece(
+    input: Parameters<NonNullable<LegacyMediaPersistence["reservePendingPiece"]>>[0],
+  ): ReturnType<NonNullable<LegacyMediaPersistence["reservePendingPiece"]>> {
+    return withTenantRls(this.client, input.tenantId, async (tx) => {
+      const reserved = await reservePendingPieceOnTx(tx, { ...input, importBatchId: input.importBatchId });
+      if (reserved.outcome === "hash_divergence" || reserved.outcome === "key_divergence" || reserved.outcome === "placement_divergence") {
+        throw new LegacyMediaIngestError(reserved.outcome === "hash_divergence" ? "source_record_changed" : reserved.outcome);
+      }
+      return {
+        id: reserved.id,
+        status: reserved.status === "stored" ? ("stored" as const) : ("pending_ingestion" as const),
+        storageKey: reserved.storageKey ?? input.objectKey,
+        checksumSha256: reserved.checksumSha256 ?? input.checksumSha256,
+      };
+    });
+  }
+
+  markPieceStored(
+    input: Parameters<NonNullable<LegacyMediaPersistence["markPieceStored"]>>[0],
+  ): ReturnType<NonNullable<LegacyMediaPersistence["markPieceStored"]>> {
+    return withTenantRls(this.client, input.tenantId, (tx) => markPieceStoredOnTx(tx, input));
+  }
+}
+
+type PersistStoredPieceInput = {
+  readonly tenantId: string;
+  readonly historicalRecordId: string;
+  readonly sourceTable: string;
+  readonly sourceColumn: string;
+  readonly kind: string;
+  readonly storageProvider: "local" | "s3";
+  readonly storageKey: string;
+  readonly checksumSha256: string;
+  readonly sizeBytes: bigint;
+  readonly manifestRef: string;
+  readonly importBatchId: string;
+  readonly integrityVerifiedAt: Date;
+  readonly contentCheckApprovedAt: Date;
+  readonly actorUserId?: string | null;
+};
+
+/** Portas #6 e #7: a linha da origem é travada pela porta única; `stored` com o mesmo hash é replay. */
+async function persistStoredPieceOnTx(
+  tx: Prisma.TransactionClient,
+  input: PersistStoredPieceInput,
+): Promise<{ readonly id: string; readonly replayed: boolean }> {
+  const origin = await resolveHistoricalAttachmentOrigin(tx, input.tenantId, {
+    historicalRecordId: input.historicalRecordId,
+    sourceTable: input.sourceTable,
+    sourceColumn: input.sourceColumn,
+    kind: input.kind,
+  });
+  const locked = await lockHistoricalAttachmentByOrigin(tx, origin, {
+    historicalRecordId: input.historicalRecordId,
+    stage: null,
+    position: null,
+    status: "pending_ingestion",
+    kind: input.kind,
+    manifestRef: input.manifestRef,
+    importBatchId: input.importBatchId,
+    actorUserId: input.actorUserId ?? null,
+    contentType: null,
+  });
+  if (decideStoredOutcome(locked, input.checksumSha256) === "replayed") return { id: locked.id, replayed: true };
+  if (locked.status === "stored") throw new LegacyMediaIngestError("source_record_changed");
+  await markHistoricalAttachmentStored(tx, input.tenantId, locked.id, {
+    kind: input.kind,
+    storageProvider: input.storageProvider,
+    storageKey: input.storageKey,
+    checksumSha256: input.checksumSha256,
+    sizeBytes: input.sizeBytes,
+    contentType: null,
+    integrityVerifiedAt: input.integrityVerifiedAt,
+    contentCheckApprovedAt: input.contentCheckApprovedAt,
+    manifestRef: input.manifestRef,
+    importBatchId: input.importBatchId,
+    actorUserId: input.actorUserId ?? null,
+  });
+  return { id: locked.id, replayed: false };
 }
 
 export async function persistPendingSignatureOnTx(
@@ -1067,58 +1136,8 @@ export async function persistPendingSignatureOnTx(
     readonly actorUserId?: string | null;
   },
 ): Promise<{ readonly id: string; readonly replayed: boolean }> {
-  const existing = await tx.historicalAttachment.findFirst({
-    where: {
-      tenant_id: input.tenantId,
-      historical_record_id: input.historicalRecordId,
-      source_table: input.sourceTable,
-      source_column: input.sourceColumn,
-    },
-  });
-  if (existing !== null) {
-    if (existing.status === "stored") {
-      if (existing.checksum_sha256 === input.checksumSha256) return { id: existing.id, replayed: true };
-      throw new LegacyMediaIngestError("source_record_changed");
-    }
-    const updated = await tx.historicalAttachment.update({
-      where: { tenant_id_id: { tenant_id: input.tenantId, id: existing.id } },
-      data: {
-        kind: input.kind,
-        status: "stored",
-        storage_provider: input.storageProvider,
-        storage_key: input.storageKey,
-        checksum_sha256: input.checksumSha256,
-        size_bytes: input.sizeBytes,
-        manifest_ref: input.manifestRef,
-        import_batch_id: input.importBatchId,
-        integrity_verified_at: input.integrityVerifiedAt,
-        content_check_approved_at: input.contentCheckApprovedAt,
-        updated_by: input.actorUserId ?? null,
-      },
-    });
-    return { id: updated.id, replayed: false };
-  }
-  const created = await tx.historicalAttachment.create({
-    data: {
-      tenant_id: input.tenantId,
-      historical_record_id: input.historicalRecordId,
-      source_table: input.sourceTable,
-      source_column: input.sourceColumn,
-      kind: input.kind,
-      status: "stored",
-      storage_provider: input.storageProvider,
-      storage_key: input.storageKey,
-      checksum_sha256: input.checksumSha256,
-      size_bytes: input.sizeBytes,
-      manifest_ref: input.manifestRef,
-      import_batch_id: input.importBatchId,
-      integrity_verified_at: input.integrityVerifiedAt,
-      content_check_approved_at: input.contentCheckApprovedAt,
-      created_by: input.actorUserId ?? null,
-      updated_by: input.actorUserId ?? null,
-    },
-  });
-  return { id: created.id, replayed: false };
+  // Finaliza `signature` ou `photo` na MESMA linha da origem (papel `signature`), sem segunda linha da coluna.
+  return persistStoredPieceOnTx(tx, input);
 }
 
 function dispatchStatusForCall(status: string): string {

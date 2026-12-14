@@ -5010,6 +5010,7 @@ model ImpoundProcess {
   external_lookup_calls  ExternalLookupCall[]
   external_lookup_reservations ExternalLookupReservation[]
   document_prints          ProcessDocumentPrint[]
+  historical_attachments   HistoricalAttachment[]
 
   @@unique([tenant_id, id])
   @@index([tenant_id, yard_id, status])
@@ -6877,8 +6878,17 @@ model HistoricalAttachment {
   id                        String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id                 String    @db.Uuid
   historical_record_id      String?   @db.Uuid
+  // B-LEG-M02-15b-fix (R5): identidade da peça = (organização, sistema, tabela, chave da linha, coluna, papel).
+  source_system             String
   source_table              String
+  source_key                String
   source_column             String
+  piece_role                String
+  // Colocação da peça no processo de custódia aberta (nula na custódia encerrada).
+  process_id                String?   @db.Uuid
+  stage                     String?
+  position                  String?
+  content_type              String?
   kind                      String
   storage_provider          String?
   storage_key               String?
@@ -6901,10 +6911,13 @@ model HistoricalAttachment {
 
   tenant            Tenant             @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   historical_record HistoricalRecord?  @relation(fields: [tenant_id, historical_record_id], references: [tenant_id, id], onDelete: Restrict)
+  process           ImpoundProcess?    @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict)
   import_batch      LegacyImportBatch? @relation(fields: [tenant_id, import_batch_id], references: [tenant_id, id], onDelete: Restrict)
 
   @@unique([tenant_id, id])
+  @@unique([tenant_id, source_system, source_table, source_key, source_column, piece_role], map: "historical_attachments_origin_piece_key")
   @@index([tenant_id, historical_record_id])
+  @@index([tenant_id, process_id])
   @@index([tenant_id, status])
   @@index([tenant_id, kind])
   @@index([tenant_id, import_batch_id])

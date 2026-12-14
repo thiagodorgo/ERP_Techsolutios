@@ -1317,6 +1317,50 @@ const NOVAS: ReadonlyMap<string, string> = new Map([
   [k("L2", "src/modules/impound/impound.notifications-prisma.repository.ts", "new PrismaNotificationDispatchRepository(tx)", "PARAMETRO(tx)", "×1"), "B-LEG-M05-06 (F1): instancia o repositório de envios com o MESMO executor da operação (tx) para inserir o 1º envio POSTAL/SNE (sequence=1, sent_at=fato) dentro da transação única; reusa o repositório de dispatch existente sem abrir segunda transação, mantendo o isolamento por organização do withTenantRls. Provada em tests/b-leg-m05-06-register-performed-db.test.ts. Chave registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m05-06-register-performed-t13.json."],
 ]);
 
+const REMOVIDAS_POSTERIORES: ReadonlyMap<string, string> = new Map([
+  [k("L1", "src/modules/legacy-import/importers/m02.import.ts", "-.applySlice", "tx.historicalAttachment", "historicalAttachment.create", "historical_attachments", "PARAMETRO(tx)", "×1"), "A criação direta passou ao helper escritor único por tenant e origem."],
+  [k("L1", "src/modules/legacy-import/importers/m02.import.ts", "-.applySlice", "tx.historicalAttachment", "historicalAttachment.findFirst", "historical_attachments", "PARAMETRO(tx)", "×1"), "A resolução direta passou ao helper por tenant e origem."],
+  [k("L1", "src/modules/legacy-import/importers/m02-media.import.ts", "-.applySlice", "tx.historicalAttachment", "historicalAttachment.findMany", "historical_attachments", "PARAMETRO(tx)", "×1"), "A paridade remanescente usa readOriginSnapshot/readMediaParity."],
+  [k("L1", "src/modules/legacy-import/importers/m02-media.import.ts", "-.applySlice", "tx.legacyImportIssue", "legacyImportIssue.upsert", "legacy_import_issues", "PARAMETRO(tx)", "×1"), "O acesso continua sob withTenantRls, mas o gerador passou a classificá-lo como SOB-CONTEXTO."],
+  [k("L1", "src/modules/legacy-import/importers/m02-media.import.ts", "-.findLegacyM02MediaManifestRow", "tx.historicalAttachment", "historicalAttachment.findFirst", "historical_attachments", "PARAMETRO(tx)", "×2"), "A função saiu e a resolução passou ao helper por origem."],
+  [k("L1", "src/modules/legacy-import/importers/m02-media.import.ts", "-.readInitialHistoricalKinds", "tx.historicalAttachment", "historicalAttachment.findMany", "historical_attachments", "PARAMETRO(tx)", "×1"), "A função saiu e o replay passou a ler o snapshot da origem."],
+  [k("L1", "src/modules/legacy-import/importers/m02-media.import.ts", "-.readMediaParity", "tx.attachment", "attachment.findFirst", "attachments", "PARAMETRO(tx)", "×1"), "A paridade deixou de consultar attachment diretamente."],
+  [k("L1", "src/modules/legacy-import/importers/m02-media.import.ts", "-.readMediaParity", "tx.historicalAttachment", "historicalAttachment.findFirst", "historical_attachments", "PARAMETRO(tx)", "×1"), "A paridade usa readOriginSnapshot sobre a identidade completa."],
+  [k("L1", "src/modules/legacy-import/importers/m02-media.import.ts", "-.recordLegacyM02MediaNonStoredState", "tx.historicalAttachment", "historicalAttachment.create", "historical_attachments", "PARAMETRO(tx)", "×1"), "A criação/reserva passou ao helper escritor único."],
+  [k("L1", "src/modules/legacy-import/importers/m02-media.import.ts", "-.recordLegacyM02MediaNonStoredState", "tx.historicalAttachment", "historicalAttachment.updateMany", "historical_attachments", "PARAMETRO(tx)", "×1"), "A transição não armazenada passou ao helper escritor único."],
+  [k("L1", "src/modules/legacy-import/importers/m02-media.import.ts", "-.storeOpenAttachment", "tx.attachment", "attachment.create", "attachments", "PARAMETRO(tx)", "×1"), "storeOpenAttachment saiu e a peça passou ao fluxo por origem."],
+  [k("L1", "src/modules/legacy-import/importers/m02-media.import.ts", "-.storeOpenAttachment", "tx.attachment", "attachment.findFirst", "attachments", "PARAMETRO(tx)", "×1"), "storeOpenAttachment saiu e a busca passou ao fluxo por origem."],
+  [k("L1", "src/modules/legacy-import/importers/m02-media.import.ts", "-.upsertManifestRow", "tx.historicalAttachment", "historicalAttachment.create", "historical_attachments", "PARAMETRO(tx)", "×1"), "A criação passou ao helper escritor único."],
+  [k("L1", "src/modules/legacy-import/importers/m02-media.import.ts", "-.upsertManifestRow", "tx.historicalAttachment", "historicalAttachment.findFirst", "historical_attachments", "PARAMETRO(tx)", "×1"), "A leitura passou ao helper por origem."],
+  [k("L1", "src/modules/legacy-import/importers/m02-media.import.ts", "-.upsertManifestRow", "tx.historicalAttachment", "historicalAttachment.update", "historical_attachments", "PARAMETRO(tx)", "×1"), "A transição passou ao helper escritor único."],
+  [k("L1", "src/modules/legacy-import/legacy-import-prisma.repository.ts", "-.persistPendingSignatureOnTx", "tx.historicalAttachment", "historicalAttachment.create", "historical_attachments", "PARAMETRO(tx)", "×1"), "A reserva pendente passou ao helper de origem única."],
+  [k("L1", "src/modules/legacy-import/legacy-import-prisma.repository.ts", "-.persistPendingSignatureOnTx", "tx.historicalAttachment", "historicalAttachment.findFirst", "historical_attachments", "PARAMETRO(tx)", "×1"), "A resolução passou ao helper por tenant e origem."],
+  [k("L1", "src/modules/legacy-import/legacy-import-prisma.repository.ts", "-.persistPendingSignatureOnTx", "tx.historicalAttachment", "historicalAttachment.update", "historical_attachments", "PARAMETRO(tx)", "×1"), "A reserva e a transição passaram ao helper escritor único."],
+]);
+
+const NOVAS_R2: ReadonlyMap<string, string> = new Map([
+  [k("L1", "src/modules/legacy-archive/historical-attachment-origin.ts", "-.resolveHistoricalAttachmentOrigin", "tx.historicalRecord", "historicalRecord.findFirst", "historical_records", "PARAMETRO(tx)", "×2"), "Obtém a origem do registro ou confere a custódia aberta, com tenant_id."],
+  [k("L1", "src/modules/legacy-archive/historical-attachment-origin.ts", "-.resolveHistoricalAttachmentOrigin", "tx.historicalAttachment", "historicalAttachment.findFirst", "historical_attachments", "PARAMETRO(tx)", "×1"), "Recusa sistema divergente para a mesma origem e papel, com tenant_id."],
+  [k("L1", "src/modules/legacy-archive/historical-attachment-origin.ts", "-.lockHistoricalAttachmentByOrigin", "tx", "RAW-SQL($executeRaw)", "historical_attachments", "PARAMETRO(tx)", "×1"), "Reserva uma linha por tenant+origem com conflito nominal."],
+  [k("L1", "src/modules/legacy-archive/historical-attachment-origin.ts", "-.lockHistoricalAttachmentByOrigin", "tx", "RAW-SQL($queryRaw)", "historical_attachments", "PARAMETRO(tx)", "×2"), "Trava a origem e só completa campos nulos sob o mesmo tenant."],
+  [k("L1", "src/modules/legacy-archive/historical-attachment-origin.ts", "-.markHistoricalAttachmentStored", "tx.historicalAttachment", "historicalAttachment.findFirst", "historical_attachments", "PARAMETRO(tx)", "×1"), "Lê manifest_ref da linha tenant+id antes de marcar stored."],
+  [k("L1", "src/modules/legacy-archive/historical-attachment-origin.ts", "-.markHistoricalAttachmentStored", "tx.historicalAttachment", "historicalAttachment.updateMany", "historical_attachments", "PARAMETRO(tx)", "×1"), "Marca stored condicionalmente sem reescrever stored."],
+  [k("L1", "src/modules/legacy-archive/historical-attachment-origin.ts", "-.recordHistoricalAttachmentNonStored", "tx.historicalAttachment", "historicalAttachment.updateMany", "historical_attachments", "PARAMETRO(tx)", "×1"), "Registra estado não armazenado sem rebaixar stored."],
+  [k("L1", "src/modules/legacy-archive/historical-attachment-origin.ts", "-.reservePendingPieceOnTx", "tx.historicalAttachment", "historicalAttachment.updateMany", "historical_attachments", "PARAMETRO(tx)", "×1"), "Reserva chave/hash no registro tenant+id antes do I/O."],
+  [k("L1", "src/modules/legacy-archive/historical-attachment-origin.ts", "-.markPieceStoredOnTx", "tx", "RAW-SQL($queryRaw)", "historical_attachments", "PARAMETRO(tx)", "×1"), "Trava a origem tenant-primeiro para conferir chave/hash."],
+  [k("L1", "src/modules/legacy-import/importers/m02-media.import.ts", "-.readOriginSnapshot", "tx.historicalAttachment", "historicalAttachment.findFirst", "historical_attachments", "PARAMETRO(tx)", "×1"), "Leitura somente para replay/paridade com tenant e os cinco componentes da origem mais papel."],
+]);
+
+const T13_R2_EVENT_FILE = path.join(
+  contractPaths.t13Changes,
+  "b-leg-m10-04a-zfix-t13.json",
+);
+const T13_ORIGINAL_EVENT_FILES = [
+  "b-leg-m02-15a-t13.json",
+  "b-leg-m02-15b-t13.json",
+  "b-leg-m10-04a-reconciliation-t13.json",
+] as const;
+
 type GeneratorRun = { readonly status: number | null; readonly stdout: string; readonly stderr: string; readonly keys: string[] };
 
 function runGenerator(extraArgs: readonly string[]): GeneratorRun {
@@ -1398,7 +1442,7 @@ test("T13 · ratchet semântico: congelado com motivo por chave, 31 formas verme
   const headKeys = withMutants.keys.filter((key) => !key.includes("\tsrc/modules/zz-mut/")).sort();
 
   await t.test("o inventário do head == congelado (origin/main − sumidas + novas), motivo por chave", () => {
-    for (const [key, motivo] of [...SUMIDAS, ...NOVAS]) {
+    for (const [key, motivo] of [...SUMIDAS, ...NOVAS, ...REMOVIDAS_POSTERIORES, ...NOVAS_R2]) {
       assert.ok(motivo.trim().length > 0, `chave sem motivo: ${key}`);
     }
     for (const key of SUMIDAS.keys()) {
@@ -1407,8 +1451,48 @@ test("T13 · ratchet semântico: congelado com motivo por chave, 31 formas verme
     for (const key of NOVAS.keys()) {
       assert.ok(!ORIGIN_MAIN.includes(key), `"nova" que já existia no origin/main: ${key}`);
     }
+    for (const key of REMOVIDAS_POSTERIORES.keys()) {
+      assert.ok(NOVAS.has(key), `remoção posterior sem add histórico em NOVAS: ${key}`);
+    }
+    for (const key of NOVAS_R2.keys()) {
+      assert.ok(!ORIGIN_MAIN.includes(key), `"nova R2" que já existia no origin/main: ${key}`);
+      assert.ok(!NOVAS.has(key), `"nova R2" já registrada no congelado anterior: ${key}`);
+    }
 
-    const congelado = [...ORIGIN_MAIN.filter((key) => !SUMIDAS.has(key)), ...NOVAS.keys()].sort();
+    const r2Event = readJson(T13_R2_EVENT_FILE) as {
+      id: string;
+      decisionRef: string;
+      operations: Array<{ kind: string; key: string; reason: string }>;
+    };
+    assert.equal(r2Event.id, "B-LEG-M02-15b-zfix-t13");
+    assert.equal(r2Event.decisionRef, "EM-M0215-T13-R2");
+    assert.equal(r2Event.operations.length, 28, "o evento R2 precisa ter exatamente 18 remove + 10 add");
+    assert.ok(r2Event.operations.every((operation) => operation.reason.trim().length > 0));
+    assert.deepEqual(
+      r2Event.operations.filter(({ kind }) => kind === "remove").map(({ key }) => key).sort(),
+      [...REMOVIDAS_POSTERIORES.keys()].sort(),
+    );
+    assert.deepEqual(
+      r2Event.operations.filter(({ kind }) => kind === "add").map(({ key }) => key).sort(),
+      [...NOVAS_R2.keys()].sort(),
+    );
+
+    const originalEvents = T13_ORIGINAL_EVENT_FILES.map((file) => readJson(path.join(contractPaths.t13Changes, file))) as Array<{
+      id: string;
+      operations: Array<{ key: string }>;
+    }>;
+    assert.deepEqual(originalEvents.map(({ id }) => id), ["B-LEG-M02-15a-t13", "B-LEG-M02-15b-t13", "B-LEG-M10-04a-t13"]);
+    const originalKeys = new Set(originalEvents.flatMap(({ operations }) => operations.map(({ key }) => key)));
+    for (const key of REMOVIDAS_POSTERIORES.keys()) {
+      assert.ok(originalKeys.has(key), `o evento R2 não pode apagar o add histórico: ${key}`);
+    }
+
+    const congelado = [
+      ...ORIGIN_MAIN.filter((key) => !SUMIDAS.has(key)),
+      ...NOVAS.keys(),
+    ].filter((key) => !REMOVIDAS_POSTERIORES.has(key));
+    congelado.push(...NOVAS_R2.keys());
+    congelado.sort();
     assert.deepEqual(T13_APROVADO, congelado, "a conversão inicial preserva integralmente o ratchet legado");
     const semMotivoNovas = setDiff(headKeys, congelado);
     const semMotivoSumidas = setDiff(congelado, headKeys);
