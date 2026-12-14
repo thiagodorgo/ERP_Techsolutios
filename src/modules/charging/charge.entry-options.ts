@@ -1,6 +1,7 @@
 import type { ServiceCatalogRepository } from "../service-catalog/service-catalog.repository.js";
 import type { TariffResolver } from "../tariffs/tariff-resolution.js";
-import { ImpoundError, type ImpoundActorContext } from "../impound/impound.types.js";
+import type { ImpoundActorContext } from "../impound/impound.types.js";
+import { assertChargeProcessInScope } from "./charge.process-access.js";
 import type { ChargeRepository } from "./charge.repository.js";
 import { ChargeError, type ChargeActorContext, type ServiceCatalogMetaResolver } from "./charge.types.js";
 import { parseRequiredUuid } from "./charge.validators.js";
@@ -32,14 +33,8 @@ export async function listEntryChargeOptions(
   ports: EntryChargeOptionPorts,
 ): Promise<{ readonly items: readonly EntryChargeOption[] }> {
   const id = parseRequiredUuid(processId, "processId");
-  try {
-    await ports.getProcess(actor, id);
-  } catch (error) {
-    if (error instanceof ImpoundError && error.statusCode === 404 && error.code === "IMPOUND_NOT_FOUND") {
-      throw new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
-    }
-    throw error;
-  }
+  // B-LEG-M03-03r — o mesmo portão de pátio das demais rotas da cobrança (um só helper, o mesmo 404 uniforme).
+  await assertChargeProcessInScope(actor, id, ports.getProcess); // recorte-patio-03r options
   const ctx = await ports.repository.loadAccrualContext(actor.tenantId, id);
   if (!ctx) {
     throw new ChargeError(
