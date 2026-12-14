@@ -5,7 +5,10 @@ import type { AddressInfo } from "node:net";
 import test from "node:test";
 
 import type { Tenant, User } from "../src/modules/core-saas/types/core-saas.types.js";
+import { getMemoryChargeRepositoryForTests, resetChargeRuntimeForTests } from "../src/modules/charging/charge.service.js";
 import { getMemoryImpoundRepositoryForTests, resetImpoundRuntimeForTests } from "../src/modules/impound/impound.service.js";
+import { getMemoryPriceTableRepositoryForTests, resetPriceTableRuntimeForTests } from "../src/modules/price-tables/price-table.service.js";
+import { getMemoryTariffRepositoryForTests, resetTariffRuntimeForTests } from "../src/modules/tariffs/tariff.service.js";
 import type { ImpoundProcess } from "../src/modules/impound/impound.types.js";
 
 // B-LEG-M01-01a (T-03) - a rota HTTP REAL da saida para outro destino: 401/403/404/201 e o DTO do ato
@@ -92,6 +95,100 @@ test("T-03: a rota valida o corpo e recusa destino SAME_TENANT_YARD sem vaga", a
   });
 });
 
+// B-LEG-M01-01b (T-03) — processo ACTIVE_CUSTODY com débito apurado (encargo manual exigível, sem diária em
+// aberto): a rota judicial chega ao 201 e o detalhe autorizado preserva a referência da ordem.
+async function seedJudicialReadyProcess(tenantId: string, id: string): Promise<void> {
+  getMemoryImpoundRepositoryForTests().seedProcessForTests(seededProcess(tenantId, id));
+  await getMemoryChargeRepositoryForTests().createManualCharge({
+    tenantId,
+    processId: id,
+    kind: "REMOVAL",
+    quantity: "1.00",
+    unitAmount: "150.00",
+    totalAmount: "150.00",
+    currency: "BRL",
+    occurredAt: new Date(),
+  });
+}
+
+function judicialBody(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    court_case_number: "0001234-56.2026.8.26.0100",
+    court_name: "1a Vara Civel",
+    officer_name: "Oficial de Justica",
+    officer_functional_id: "FUNC-123",
+    order_reference: "Oficio 123/2026",
+    exit_at: new Date().toISOString(),
+    ...overrides,
+  };
+}
+
+test("T-03: a rota judicial exige permissao, valida o corpo, isola tenant e devolve o detalhe com a referencia judicial", async () => {
+  await withImpoundExitApi(async ({ baseUrl, seed }) => {
+    const processId = randomUUID();
+    await seedJudicialReadyProcess(seed.tenantA.id, processId);
+    const writeHeaders = authHeaders(seed.tenantA, seed.adminA, "tenant_admin", ["impound:read", "impound:transition", "release:process"]);
+
+    const semPermissao = await requestJson(baseUrl, `/api/v1/impound-processes/${processId}/judicial-exit`, {
+      method: "POST",
+      headers: authHeaders(seed.tenantA, seed.adminA, "tenant_admin", ["impound:read"]),
+      body: judicialBody(),
+    });
+    assert.equal(semPermissao.status, 403, JSON.stringify(semPermissao.body));
+    assert.equal(semPermissao.body.error.reason, "permission_required");
+
+    const semOrdem = await requestJson(baseUrl, `/api/v1/impound-processes/${processId}/judicial-exit`, {
+      method: "POST",
+      headers: writeHeaders,
+      body: judicialBody({ court_case_number: undefined }),
+    });
+    assert.equal(semOrdem.status, 400, JSON.stringify(semOrdem.body));
+    assert.equal(semOrdem.body.error.reason, "required_field");
+
+    const cross = await requestJson(baseUrl, `/api/v1/impound-processes/${processId}/judicial-exit`, {
+      method: "POST",
+      headers: authHeaders(seed.tenantB, seed.adminB, "tenant_admin", ["impound:read", "impound:transition", "release:process"]),
+      body: judicialBody(),
+    });
+    assert.equal(cross.status, 404, JSON.stringify(cross.body));
+    assert.equal(cross.body.error.reason, "not_found");
+
+    const criada = await requestJson(baseUrl, `/api/v1/impound-processes/${processId}/judicial-exit`, {
+      method: "POST",
+      headers: writeHeaders,
+      body: judicialBody(),
+    });
+    assert.equal(criada.status, 201, JSON.stringify(criada.body));
+    assert.equal(criada.body.data.kind, "JUDICIAL");
+    assert.equal(criada.body.data.processId, processId);
+    assert.equal(criada.body.data.courtCaseNumber, "0001234-56.2026.8.26.0100");
+    assert.equal(criada.body.data.courtName, "1a Vara Civel");
+    assert.equal(criada.body.data.orderReference, "Oficio 123/2026");
+    assert.equal(criada.body.data.debtOpenAmount, "150.00");
+    assert.equal(typeof criada.body.data.exitAt, "string");
+  });
+});
+
+test("T-03: GET da fila O exige a chave de operacao impound:read_judicial_removals (M7 morre aqui)", async () => {
+  await withImpoundExitApi(async ({ baseUrl, seed }) => {
+    const semChave = await requestJson(baseUrl, "/api/v1/impound-processes?queue=judicial", {
+      headers: authHeaders(seed.tenantA, seed.adminA, "tenant_admin", ["impound:read", "impound:transition", "release:process"]),
+    });
+    assert.equal(semChave.status, 403, JSON.stringify(semChave.body));
+    assert.equal(semChave.body.error.reason, "permission_required");
+
+    const comChave = await requestJson(baseUrl, "/api/v1/impound-processes?queue=judicial", {
+      headers: authHeaders(seed.tenantA, seed.adminA, "tenant_admin", ["impound:read", "impound:read_judicial_removals"]),
+    });
+    assert.equal(comChave.status, 200, JSON.stringify(comChave.body));
+
+    const filaR = await requestJson(baseUrl, "/api/v1/impound-processes?queue=other_destinations", {
+      headers: authHeaders(seed.tenantA, seed.adminA, "tenant_admin", ["impound:read", "impound:read_other_destinations"]),
+    });
+    assert.equal(filaR.status, 200, JSON.stringify(filaR.body));
+  });
+});
+
 function exitBody(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     destination_type: "OTHER",
@@ -132,6 +229,7 @@ async function withImpoundExitApi(callback: (context: ExitApiContext) => Promise
   ]);
 
   resetImpoundRuntimeForTests();
+  resetChargeRuntimeForTests();
   const core = new CoreSaasRegistry(new InMemoryCoreSaasStore());
   const seed = seedCoreSaas(core);
   const app = createApp(new MemoryCoreSaasAdapter(core));
@@ -143,6 +241,7 @@ async function withImpoundExitApi(callback: (context: ExitApiContext) => Promise
   } finally {
     await closeServer(server);
     resetImpoundRuntimeForTests();
+    resetChargeRuntimeForTests();
   }
 }
 

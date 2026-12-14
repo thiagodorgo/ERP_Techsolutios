@@ -13,11 +13,8 @@ import { createDefaultFiscalDocumentService } from "./fiscal-document.service.js
 
 export const FISCAL_PERMISSIONS = { read: "fiscal_documents:read", manage: "fiscal_config:manage" } as const;
 
-// B-LEG-M07-02a — emitir NFS-e. P2 SEM resposta do dono: nenhum papel canônico recebe issue (matriz não
-// distribui); a rota é fail-closed e só o complemento legado EXISTENTE (legacy_complement_issue_fiscal_document)
-// carrega a chave. A exigência de chave de tela entra com o registro da tela do modal (M11/02c): o middleware
-// RBAC já aplica screensForOperation automaticamente quando a operação estiver classificada.
 export const FISCAL_DOCUMENT_ISSUE_PERMISSION = "fiscal_documents:issue" as const;
+export const FISCAL_DOCUMENT_SCREEN_PERMISSION = "screen:patios:processo:nfse" as const;
 
 export function createFiscalRouter(
   resolveService: FiscalServiceResolver = createDefaultFiscalService,
@@ -39,6 +36,7 @@ export function createFiscalRouter(
   router.post(
     "/impound-processes/:processId/charges/:chargeId/nfse",
     requirePermission(FISCAL_DOCUMENT_ISSUE_PERMISSION),
+    requirePermission(FISCAL_DOCUMENT_SCREEN_PERMISSION),
     handleAsyncRoute(async (request, response) => send(response, await documentController.issue(request))),
   );
   router.get(
@@ -46,6 +44,14 @@ export function createFiscalRouter(
     requirePermission(FISCAL_PERMISSIONS.read),
     handleAsyncRoute(async (request, response) => send(response, await documentController.status(request))),
   );
+  router.get(
+    "/fiscal/documents/:documentId",
+    requirePermission(FISCAL_PERMISSIONS.read),
+    handleAsyncRoute(async (request, response) => send(response, await documentController.read(request))),
+  );
+  router.post("/fiscal/documents/:documentId/refresh", (_request, response) => denyPendingFiscalAction(response, "refresh"));
+  router.post("/fiscal/documents/:documentId/cancel", (_request, response) => denyPendingFiscalAction(response, "cancel"));
+  router.post("/fiscal/documents/:documentId/archive", (_request, response) => denyPendingFiscalAction(response, "archive"));
   router.get(
     "/impound-processes/:processId/charges/:chargeId/nfse/pdf",
     requirePermission(FISCAL_PERMISSIONS.read),
@@ -68,3 +74,11 @@ export function createFiscalRouter(
 }
 
 function send(response: Response, result: { status?: number; data: unknown }): void { response.status(result.status ?? 200).json({ data: result.data }); }
+
+function denyPendingFiscalAction(response: Response, action: "refresh" | "cancel" | "archive"): void {
+  response.status(403).json({ error: {
+    code: "FISCAL_ACTION_PENDING_APPROVAL",
+    reason: "fiscal_action_pending_approval",
+    message: `Fiscal ${action} action is pending approval.`,
+  } });
+}

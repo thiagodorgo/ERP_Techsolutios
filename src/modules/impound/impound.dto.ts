@@ -5,6 +5,7 @@ import type {
   CustodyEventType,
   ImpoundProcess,
   ImpoundProcessDetail,
+  ImpoundProcessExitSummary,
   ImpoundStatus,
   LegalRestrictionOrigin,
   LegalRestrictionType,
@@ -30,6 +31,7 @@ const STATUS_LABELS: Record<ImpoundStatus, string> = {
   DIRECT_RECYCLING: "Reciclagem direta",
   JUDICIAL_HOLD: "Bloqueio judicial",
   TRANSFERRED_OUT: "Transferido",
+  RELEASED_BY_COURT: "Ordem judicial",
   CLOSED: "Encerrado",
 };
 
@@ -51,6 +53,7 @@ const EVENT_TYPE_LABELS: Record<CustodyEventType, string> = {
   AUCTION_PREP: "Preparação de leilão",
   AUCTION_LOTTED: "Loteamento",
   AUCTION_SOLD: "Arrematação",
+  LEGACY_IMPORT: "Importação do legado",
   AUCTION_CLOSED: "Leilão encerrado",
   AUCTION_SETTLEMENT: "Liquidação do leilão",
   ADJUSTMENT: "Ajuste (correção retroativa)",
@@ -125,7 +128,32 @@ export function toImpoundProcessDto(process: ImpoundProcess) {
   };
 }
 
-export function toImpoundProcessListDto(result: ListImpoundProcessResult) {
+// B-LEG-M01-01b — resumo do ato de saída na linha das filas R/O. Furto é protegido (EM-2a/A-11): o tipo e o
+// motivo somem e o rótulo vira "Destino restrito" (a ficha autorizada preserva o dado). O número da ordem só
+// desce para quem tem impound:read_judicial_removals E em item judicial (A-10/A-11).
+function toExitSummaryDto(exit: ImpoundProcessExitSummary, canReadJudicial: boolean) {
+  if (exit.destinationType === "THEFT_REPORT") {
+    return {
+      kind: exit.kind,
+      destinationType: null,
+      destinationLabel: "Destino restrito",
+      exitAt: exit.exitAt.toISOString(),
+      reason: null,
+      courtCaseNumber: null,
+    };
+  }
+  return {
+    kind: exit.kind,
+    destinationType: exit.destinationType,
+    destinationLabel: exit.destinationLabel,
+    exitAt: exit.exitAt.toISOString(),
+    reason: exit.reason ?? null,
+    courtCaseNumber: canReadJudicial && exit.kind === "JUDICIAL" ? exit.courtCaseNumber ?? null : null,
+  };
+}
+
+export function toImpoundProcessListDto(result: ListImpoundProcessResult, options: { canReadJudicial?: boolean } = {}) {
+  const canReadJudicial = options.canReadJudicial === true;
   return {
     items: result.items.map((process) => ({
       id: process.id,
@@ -168,6 +196,7 @@ export function toImpoundProcessListDto(result: ListImpoundProcessResult) {
       financialInstitutionName: process.financialInstitutionName ?? null,
       custodySeqHead: process.custodySeqHead,
       createdAt: process.createdAt.toISOString(),
+      exit: process.exit ? toExitSummaryDto(process.exit, canReadJudicial) : null,
     })),
     pagination: {
       limit: result.limit,
@@ -346,6 +375,20 @@ export function toProcessExitDto(exit: ProcessExit) {
     exitAt: exit.exitAt.toISOString(),
     recordedAt: exit.recordedAt.toISOString(),
     reason: exit.reason ?? null,
+    // B-LEG-M01-01b — detalhe AUTORIZADO do ato JUDICIAL preserva a referência da ordem, vara, oficial e o
+    // retrato do débito (T-03/T-13). Só o ato JUDICIAL carrega estes campos; os demais destinos não os têm
+    // (o DTO da 01a segue sem campo judicial). Nunca em lista pública/log/audit — só aqui, na resposta a quem
+    // tem release:process + impound:transition.
+    ...(exit.kind === "JUDICIAL"
+      ? {
+          courtCaseNumber: exit.courtCaseNumber ?? null,
+          courtName: exit.courtName ?? null,
+          officerName: exit.officerName ?? null,
+          orderReference: exit.orderReference ?? null,
+          debtOpenAmount: exit.debtOpenAmount ?? null,
+          debtSnapshot: exit.debtSnapshot ?? null,
+        }
+      : {}),
     createdBy: exit.createdBy ?? null,
     createdAt: exit.createdAt.toISOString(),
   };

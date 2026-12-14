@@ -21,7 +21,8 @@ export type ImpoundStatus =
   | "DIRECT_RECYCLING"
   | "JUDICIAL_HOLD"
   | "CLOSED"
-  | "TRANSFERRED_OUT";
+  | "TRANSFERRED_OUT"
+  | "RELEASED_BY_COURT";
 
 export type CustodyEventType =
   | "RECEPTION"

@@ -797,6 +797,8 @@ export const ROLE_PERMISSIONS = {
     "inventory.read",
     "finance.read",
     "fiscal_documents:read",
+    "fiscal_documents:issue",
+    "screen:patios:processo:nfse",
     "fiscal_config:manage",
     "notifications:read",
     "notifications:update",
@@ -841,6 +843,10 @@ export const ROLE_PERMISSIONS = {
     "jurisdiction:read",
     "impound:read",
     "screen:patios:processo:fotos",
+    // B-LEG-M01-01b — gestão lê as filas de saída R/O (EM-3c). tenant_admin/super_admin/platform_admin herdam
+    // pelo catálogo integral; os perfis de pátio do legado recebem via YARD_WORK.
+    "impound:read_other_destinations",
+    "impound:read_judicial_removals",
     "impound:read_dashboard",
     "charging:read",
     "charging:project",
@@ -1296,6 +1302,8 @@ export const ROLE_PERMISSIONS = {
     "finance.manage",
     "finance.read",
     "fiscal_documents:read",
+    "fiscal_documents:issue",
+    "screen:patios:processo:nfse",
     // B-LEG-M03-01 — preserva a tela de Serviços já concedida ao Financeiro; o novo gate exige poder + tela.
     "screen:billing_catalog",
     "screen:financial_receipt_detail",

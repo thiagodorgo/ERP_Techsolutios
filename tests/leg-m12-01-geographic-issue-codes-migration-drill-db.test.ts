@@ -16,6 +16,8 @@ import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const MIGRATION = "20261213130000_add_m12_geographic_issue_codes";
 const geographicCodes = ["GEOGRAPHIC_EMPTY_CODE", "GEOGRAPHIC_EXTRA_UF", "GEOGRAPHIC_NAME_MISMATCH"];
+const auctionCodes = ["AUC_EVENT_SEM_ORGANIZACAO", "AUC_EVENT_SEM_DATA", "AUC_CLASSIFICACAO_SEM_MAPA", "AUC_LOTE_SEM_EVENTO", "AUC_LOTE_SEM_PROCESSO", "AUC_DATA_DIVERGENTE", "AUC_IDENTIDADE_LEILOEIRO_DIVERGE", "AUC_BLOQUEIO_SEM_FUNDAMENTO", "AUC_LEILAO_DE_OUTRA_ORGANIZACAO"];
+const preAuctionCodes = LEGACY_IMPORT_ISSUE_CODES.filter((code) => !auctionCodes.includes(code));
 
 function migrationSource(): string {
   const file = path.join(ROOT, "prisma/migrations", MIGRATION, "migration.sql");
@@ -40,9 +42,9 @@ test("T-R1854-G1-01 migração transacional recria o CHECK com nome exato e os 3
   assert.ok(statements.some((statement) => statement.includes('DROP CONSTRAINT "legacy_import_issues_issue_code_check"')), "a migração remove a trava atual");
   assert.ok(statements.some((statement) => statement.includes('ADD CONSTRAINT "legacy_import_issues_issue_code_check"')), "a migração recria a trava");
   const migrationCodes = [...executable.matchAll(/'([A-Z0-9_]+)'/g)].map((match) => match[1]!);
-  assert.deepEqual(migrationCodes, [...LEGACY_IMPORT_ISSUE_CODES]);
+  assert.deepEqual(migrationCodes, [...preAuctionCodes]);
   assert.equal(new Set(migrationCodes).size, 31);
-  assert.equal(LEGACY_IMPORT_ISSUE_CODES.length, 31);
+  assert.equal(LEGACY_IMPORT_ISSUE_CODES.length, 40);
 
   const oldDefinition = await definition();
   for (const prefix of [1, 2]) {
@@ -53,7 +55,7 @@ test("T-R1854-G1-01 migração transacional recria o CHECK com nome exato e os 3
     assert.equal(await definition(), oldDefinition, `o prefixo ${prefix} não pode deixar a trava semirrepostas`);
   }
   await db.$transaction(statements.map((statement) => db.$executeRawUnsafe(statement)));
-  assert.equal(await definition(), await expectedDefinition([...LEGACY_IMPORT_ISSUE_CODES]));
+  assert.equal(await definition(), await expectedDefinition([...preAuctionCodes]));
 });
 
 test("T-R1854-G1-02 os três códigos geográficos inserem sob papel efêmero e código fora da lista recebe 23514", async () => {

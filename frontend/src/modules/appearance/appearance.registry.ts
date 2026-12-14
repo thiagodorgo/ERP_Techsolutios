@@ -218,6 +218,17 @@ export const APPEARANCE_SCREENS: readonly AppearanceScreen[] = [
       { value: "C", label: "Conferência da migração" },
     ],
   },
+  // B-LEG-M13-08 (fatia 08b) — Estoque (referência `screen-refs/estoque-3opcoes.reference.html`).
+  // Padrão A. Contêiner: `modules/inventory/pages/EstoquePage.tsx`.
+  {
+    key: "estoque",
+    label: "Estoque",
+    options: [
+      { value: "A", label: "Padrão fiel com BI" },
+      { value: "B", label: "Analítica" },
+      { value: "C", label: "Mapa de custódia" },
+    ],
+  },
 ];
 
 /** O escopo da tela; tela fora do registro conta como da organização (o comportamento de antes do escopo). */

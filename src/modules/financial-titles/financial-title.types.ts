@@ -41,6 +41,7 @@ export type FinancialTitleListAggregate = {
   readonly count: number;
   readonly amountCents: number;
   readonly paidCents: number;
+  readonly abatementCents?: number;
   readonly balanceCents: number;
 };
 
@@ -76,6 +77,7 @@ export type FinancialTitle = {
   readonly issueDate: Date;
   readonly dueDate: Date;
   readonly paidAmount: number;
+  readonly abatementAmount: number;
   readonly status: string;
   readonly competencia: string;
   readonly accountId?: string;
@@ -201,7 +203,8 @@ export type UpdateFinancialTitleInput = {
 export type UpdateFinancialTitleResult =
   | { readonly outcome: "updated"; readonly title: FinancialTitle }
   | { readonly outcome: "not_found" }
-  | { readonly outcome: "amount_below_paid" };
+  | { readonly outcome: "amount_below_paid" }
+  | { readonly outcome: "title_has_active_abatement" };
 
 export type DeleteFinancialTitleResult =
   | { readonly outcome: "deleted"; readonly title: FinancialTitle }
@@ -226,6 +229,7 @@ export type GuardedTitlePaymentInput = {
   readonly tenantId: string;
   readonly financialTitleId: string;
   readonly amount: number;
+  readonly abatementAmount?: number;
   readonly updatedBy?: string;
 };
 

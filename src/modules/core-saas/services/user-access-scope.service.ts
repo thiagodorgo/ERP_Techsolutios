@@ -182,6 +182,12 @@ export class PrismaUserAccessScopeStore implements UserAccessScopeStore {
     readonly scopes: readonly UserAccessScopeEntry[];
   }): Promise<readonly PersistedUserAccessScope[]> {
     return withTenantRls(this.prismaClient, input.tenantId, async (tx) => {
+      // B-LEG-M03-03r — serializa a troca com os atos de cobrança, que leem as concessões com o usuário FOR SHARE:
+      // ou a troca confirma antes e o ato já a vê, ou ela espera o ato terminar. FOR NO KEY UPDATE não conflita com
+      // o FOR KEY SHARE das FKs (created_by/updated_by), então duas trocas cruzadas não se travam.
+      await tx.$queryRaw`
+        SELECT id FROM users WHERE tenant_id = ${input.tenantId}::uuid AND id = ${input.userId}::uuid FOR NO KEY UPDATE /* recorte-patio-03r scope-replace */
+      `;
       await tx.userAccessScope.deleteMany({ where: { tenant_id: input.tenantId, user_id: input.userId } });
       if (input.scopes.length > 0) {
         await tx.userAccessScope.createMany({

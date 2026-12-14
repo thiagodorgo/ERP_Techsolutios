@@ -28,6 +28,7 @@ import {
   LegacyMediaIngestor,
   type LegacyMediaObjectStore,
 } from "../src/modules/legacy-import/media/ingest.js";
+import { isLegacyAttachmentObjectKey } from "../src/modules/legacy-import/media/legacy-media-object-key.js";
 import { PrismaLegacyMediaPersistence } from "../src/modules/legacy-import/legacy-import-prisma.repository.js";
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 
@@ -56,7 +57,7 @@ function fakeObjectStore(): LegacyMediaObjectStore & { readonly keys: string[] }
   return {
     keys,
     async storeVerified(input) {
-      const storageKey = `${input.tenantId}/${input.importBatchId}/${input.checksumSha256}`;
+      const storageKey = input.objectKey ?? `${input.tenantId}/${input.importBatchId}/${input.checksumSha256}`;
       keys.push(storageKey);
       return { storageProvider: "local", storageKey };
     },
@@ -208,7 +209,7 @@ if (!connectionString) {
     const manifestRows = await rig.admin.historicalAttachment.findMany({ where: { tenant_id: ctx.tenantId, manifest_ref: "folder:1:FRONT" } });
     assert.equal(manifestRows.length, 1, "repetir não duplica o manifesto");
     const attachments = await rig.admin.attachment.findMany({ where: { tenant_id: ctx.tenantId, entity_type: "impound_process", entity_id: processId } });
-    assert.equal(attachments.length, 1, "repetir não duplica o Attachment aberto");
+    assert.equal(attachments.length, 0, "a peça do legado não entra no dossiê (Attachment): só em historical_attachments");
     const row = manifestRows[0]!;
     assert.equal(row.status, "stored");
     assert.equal(row.checksum_sha256, sha(bytes));
@@ -248,7 +249,7 @@ if (!connectionString) {
     const recordId = await seedHistoricalRecord(ctx, "veiculos_assinatura", "9");
     await withTenantRls(rig.admin, ctx.tenantId, (tx) =>
       tx.historicalAttachment.create({
-        data: { tenant_id: ctx.tenantId, historical_record_id: recordId, source_table: "veiculos_assinatura", source_column: "ve_assinatura", kind: "legacy_base64", status: "pending_ingestion" },
+        data: { tenant_id: ctx.tenantId, historical_record_id: recordId, source_system: SOURCE_SYSTEM, source_table: "veiculos_assinatura", source_key: "9", source_column: "ve_assinatura", piece_role: "signature", kind: "legacy_base64", status: "pending_ingestion" },
       }),
     );
     const objects = fakeObjectStore();
@@ -301,13 +302,15 @@ if (!connectionString) {
     const applied = await applyLegacyM02Media(rig.role.client as PrismaClient, tenantA.tenantId, { sourceSystem: SOURCE_SYSTEM, importBatchId: tenantA.batchId, actorUserId: tenantA.userId, pieces, copy: syntheticCopy(files), objects });
     assert.equal(applied.stored, 2);
     assert.equal(await rig.admin.historicalAttachment.count({ where: { tenant_id: tenantA.tenantId } }), 2);
-    assert.equal(await rig.admin.attachment.count({ where: { tenant_id: tenantA.tenantId } }), 1);
+    assert.equal(await rig.admin.attachment.count({ where: { tenant_id: tenantA.tenantId } }), 0, "nenhum Attachment do dossiê");
     for (const other of [tenantB, tenantC]) {
       assert.equal(await rig.admin.historicalAttachment.count({ where: { tenant_id: other.tenantId } }), 0);
       assert.equal(await rig.admin.attachment.count({ where: { tenant_id: other.tenantId } }), 0);
     }
     assert.ok(objects.keys.length >= 2);
     assert.ok(objects.keys.every((key) => key.startsWith(`${tenantA.tenantId}/`)), "storage é tenant-scoped");
+    assert.ok(objects.keys.every((key) => isLegacyAttachmentObjectKey(key)), "toda chave é a chave de identidade da peça (R6)");
+    assert.equal(new Set(objects.keys).size, 2, "uma chave por peça");
     const refs = ["folder:1:FRONT", "s3:1:ve_doctoPDF1"];
     const crossing = await withTenantRls(rig.role.client as PrismaClient, tenantB.tenantId, (tx) => tx.historicalAttachment.findMany({ where: { manifest_ref: { in: refs } } }));
     assert.equal(crossing.length, 0, "RLS não deixa B ler o manifesto de A");
@@ -348,7 +351,7 @@ if (!connectionString) {
   const seedPendingSignature = (rig: Harness, ctx: Ctx, recordId: string) =>
     withTenantRls(rig.admin, ctx.tenantId, (tx) =>
       tx.historicalAttachment.create({
-        data: { tenant_id: ctx.tenantId, historical_record_id: recordId, source_table: "veiculos_assinatura", source_column: "ve_assinatura", kind: "legacy_base64", status: "pending_ingestion" },
+        data: { tenant_id: ctx.tenantId, historical_record_id: recordId, source_system: SOURCE_SYSTEM, source_table: "veiculos_assinatura", source_key: "9", source_column: "ve_assinatura", piece_role: "signature", kind: "legacy_base64", status: "pending_ingestion" },
       }),
     );
   const signatureRows = (rig: Harness, ctx: Ctx, recordId: string) =>
@@ -367,7 +370,7 @@ if (!connectionString) {
     assert.ok(before !== null);
     assert.equal(before.status, "stored");
     const attBefore = await rig.admin.attachment.findMany({ where: { tenant_id: ctx.tenantId, entity_type: "impound_process", entity_id: processId } });
-    assert.equal(attBefore.length, 1);
+    assert.equal(attBefore.length, 0, "a peça aberta não grava no dossiê");
 
     const second = await applyLegacyM02Media(rig.role.client as PrismaClient, ctx.tenantId, { ...base, copy: syntheticCopy(new Map()) });
 
@@ -379,9 +382,8 @@ if (!connectionString) {
     assert.deepEqual(eightFields(afterRow), eightFields(before), "a linha stored fica igual campo a campo (updated_at incluído)");
     assert.equal(isServableLegacyM02Media({ status: afterRow.status, integrityVerifiedAt: afterRow.integrity_verified_at, contentCheckApprovedAt: afterRow.content_check_approved_at }), true);
     const attAfter = await rig.admin.attachment.findMany({ where: { tenant_id: ctx.tenantId, entity_type: "impound_process", entity_id: processId } });
-    assert.equal(attAfter.length, 1);
-    assert.equal(attAfter[0]!.status, "stored");
-    assert.equal(attAfter[0]!.storage_key, attBefore[0]!.storage_key);
+    assert.equal(attAfter.length, 0, "continua sem Attachment depois do replay");
+    assert.equal(afterRow.process_id, processId, "o dono da custódia aberta fica na própria linha");
     const issues = await rig.admin.legacyImportIssue.findMany({ where: { tenant_id: ctx.tenantId, import_batch_id: ctx.batchId, issue_code: "MISSING_MEDIA" } });
     assert.equal(issues.length, 1, "uma pendência por origem (R4)");
     const reasons = issues[0]!.reason.split(";");

@@ -168,6 +168,7 @@ export const INVOICE_REASONS_OUT_OF_SCOPE: Readonly<Record<string, string>> = Ob
   "422 overpayment": "Baixa acima do saldo do título.",
   "422 title_already_paid": "Baixa ou edição de título já pago.",
   "422 title_cancelled": "Baixa ou edição de título cancelado.",
+  "422 title_has_active_abatement": "Editar ou estornar um título com abatimento ativo; o faturamento da OS não altera nem estorna título existente.",
   "422 title_has_payments": "Apagar ou cancelar título com pagamento.",
   "422 title_has_pending_cheque": "Mexer em título com cheque pendente vinculado.",
   "409 client_action_conflict": "Mesmo id de ação com pedido diferente no lançamento de título à mão (simples com o id ou em parcelas); o faturamento não usa lançamento nem esse id.",

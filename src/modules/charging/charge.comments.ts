@@ -1,10 +1,16 @@
 import { randomUUID } from "node:crypto";
 
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { env } from "../../config/env.js";
 import { withTenantRls } from "../../database/rls.js";
 import { getMemoryImpoundRepositoryForTests } from "../impound/impound.service.js";
+import {
+  assertChargeProcessInScope,
+  assertChargeProcessInScopeInTx,
+  defaultChargeProcessReader,
+  type ChargeProcessReader,
+} from "./charge.process-access.js";
 import { getMemoryChargeRepositoryForTests } from "./charge.service.js";
 import { ChargeError, type ChargeActorContext } from "./charge.types.js";
 import { parseOptionalUuid, parseRequiredUuid } from "./charge.validators.js";
@@ -27,7 +33,8 @@ interface CommentRepository {
   processExists(tenantId: string, processId: string): Promise<boolean>;
   chargeBelongsToProcess(tenantId: string, processId: string, chargeId: string): Promise<boolean>;
   list(tenantId: string, processId: string, chargeId?: string): Promise<readonly ChargeComment[]>;
-  create(input: CreateComment): Promise<ChargeComment>;
+  // B-LEG-M03-03r — `scopeActor`: o recorte de pátio do autor é decidido sob a trava do processo, antes do insert.
+  create(input: CreateComment, scopeActor?: ChargeActorContext): Promise<ChargeComment>;
 }
 
 export function toChargeCommentDto(comment: ChargeComment) {
@@ -43,10 +50,20 @@ export function toChargeCommentDto(comment: ChargeComment) {
 }
 
 export class ChargeCommentsService {
-  constructor(private readonly repository: CommentRepository) {}
+  constructor(
+    private readonly repository: CommentRepository,
+    // B-LEG-M03-03r — o leitor do portão de pátio (o mesmo das demais rotas da cobrança); injetável para teste.
+    private readonly getProcess: ChargeProcessReader = defaultChargeProcessReader,
+  ) {}
+
+  // B-LEG-M03-03r — portão de pátio dos métodos de ator: fora do recorte = processo de id desconhecido (404).
+  private async assertProcessInScope(actor: ChargeActorContext, processId: string): Promise<void> {
+    await assertChargeProcessInScope(actor, processId, this.getProcess, processNotFound);
+  }
 
   async list(actor: ChargeActorContext, processIdValue: unknown, chargeIdValue?: unknown) {
     const processId = parseRequiredUuid(processIdValue, "processId");
+    await this.assertProcessInScope(actor, processId); // recorte-patio-03r comments-list
     const chargeId = parseOptionalUuid(chargeIdValue, "chargeId");
     if (!(await this.repository.processExists(actor.tenantId, processId))) throw processNotFound();
     return (await this.repository.list(actor.tenantId, processId, chargeId)).map(toChargeCommentDto);
@@ -54,6 +71,7 @@ export class ChargeCommentsService {
 
   async create(actor: ChargeActorContext, processIdValue: unknown, bodyValue: unknown) {
     const processId = parseRequiredUuid(processIdValue, "processId");
+    await this.assertProcessInScope(actor, processId); // recorte-patio-03r comments-create
     const body = typeof bodyValue === "object" && bodyValue !== null && !Array.isArray(bodyValue)
       ? bodyValue as Record<string, unknown> : {};
     const text = typeof body.body === "string" ? body.body.trim() : "";
@@ -74,7 +92,7 @@ export class ChargeCommentsService {
       authorUserId: actor.userId,
       body: text,
       alert: body.alert === true,
-    }));
+    }, actor));
   }
 }
 
@@ -124,11 +142,19 @@ export class PrismaCommentRepository implements CommentRepository {
         body: row.body, alert: row.alert, createdAt: row.created_at }));
     });
   }
-  async create(input: CreateComment) {
+  async create(input: CreateComment, scopeActor?: ChargeActorContext) {
     return withTenantRls(this.client, input.tenantId, async (tx) => {
       // Recheck under the write transaction: a charge cannot be attached to a different process.
-      const process = await tx.impoundProcess.findUnique({ where: { tenant_id_id: { tenant_id: input.tenantId, id: input.processId } }, select: { id: true } });
+      // B-LEG-M03-03r — o processo é travado (FOR UPDATE, a mesma ordem dos atos de dinheiro) e o recorte de pátio
+      // do autor é decidido nesta tx, antes do insert: movido ou revogado depois do portão = 404, nada gravado.
+      const rows = await tx.$queryRaw<Array<{ yard_id: string | null; profile_id: string }>>`
+        SELECT yard_id, profile_id FROM impound_processes
+        WHERE tenant_id = ${input.tenantId}::uuid AND id = ${input.processId}::uuid
+        FOR UPDATE
+      `;
+      const process = rows[0];
       if (!process) throw processNotFound();
+      if (scopeActor) await assertChargeProcessInScopeInTx(tx as Prisma.TransactionClient, scopeActor, process, processNotFound); // recorte-patio-03r tx-comment
       if (input.chargeId) {
         const charge = await tx.processCharge.findFirst({ where: { tenant_id: input.tenantId, process_id: input.processId, id: input.chargeId }, select: { id: true } });
         if (!charge) throw new ChargeError(422, "CHARGE_INVALID", "comment_charge_mismatch", "Charge does not belong to this process.");

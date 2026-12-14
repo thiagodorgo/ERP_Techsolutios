@@ -7,6 +7,7 @@ const DOCUMENT_TYPE_LABELS: Record<ImpoundDocumentType, string> = {
   RELEASE_RECEIPT: "Termo de liberação",
   AUCTION_COMMITMENT_TERM: "Termo de compromisso do arrematante",
   REPAIR_PRESENTATION_TERM: "Termo de reapresentação após reparo",
+  JUDICIAL_RELEASE_TERM: "Termo de liberação judicial",
 };
 
 export function toImpoundDocumentDto(document: ImpoundProcessDocument) {

@@ -118,9 +118,13 @@ async function tenantCount(db: any): Promise<number> {
 
 async function dropLaterGroupManagerTables(db: any): Promise<void> {
   // O drill mede a M6 no seu limite histórico. Migrações posteriores do B-GRUPO-GESTOR,
-  // B-LEG-M07-01 e B-LEG-M07-02 acrescentam FKs para economic_groups (diretas ou via
-  // tenant_fiscal_settings/fiscal_tax_rules) e precisam sair antes do runbook down da M6.
+  // B-LEG-M07-01, 02 e 04 acrescentam FKs para economic_groups (diretas ou via
+  // tenant_fiscal_settings/fiscal_tax_rules) e para fiscal_documents; as filhas
+  // precisam sair antes do runbook down da M6.
   await db.$transaction([
+    db.$executeRawUnsafe(`ALTER TABLE fiscal_documents DROP CONSTRAINT IF EXISTS fiscal_documents_cancel_action_fkey`),
+    db.$executeRawUnsafe(`DROP TABLE IF EXISTS fiscal_document_events`),
+    db.$executeRawUnsafe(`DROP TABLE IF EXISTS fiscal_document_actions`),
     db.$executeRawUnsafe(`DROP TABLE IF EXISTS fiscal_documents`),
     db.$executeRawUnsafe(`DROP TABLE IF EXISTS economic_group_fiscal_sources`),
     db.$executeRawUnsafe(`DROP TABLE IF EXISTS user_deactivation_requests`),

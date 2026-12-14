@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m07-04-fiscal-lifecycle",
+  "reason": "B-LEG-M07-04a cria o histórico de ações e eventos fiscais com FORCE RLS.",
+  "decisionRef": "prisma/migrations/20261212175500_fiscal_document_lifecycle/migration.sql",
+  "operations": [
+    { "kind": "include", "table": "fiscal_document_actions" },
+    { "kind": "include", "table": "fiscal_document_events" }
+  ]
+}

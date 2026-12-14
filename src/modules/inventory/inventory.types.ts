@@ -162,6 +162,30 @@ export type AbcClassAssignment = {
   readonly abcClass: InventoryAbcClass;
 };
 
+/**
+ * B-LEG-M13-08 (08b) — one ranked row: an ACTIVE item and its consumption totals over the ABC window
+ * (Σ |quantidade_sinalizada| and Σ |qty| × (movement.unit_cost ?? item.avg_cost) of saida/consumo).
+ */
+export type ConsumptionRankingEntry = {
+  readonly id: string;
+  readonly sku: string;
+  readonly name: string;
+  readonly consumedQuantity: number;
+  readonly consumedValue: number;
+};
+
+/** B-LEG-M13-08 (08b) — a ranking row with its LIVE Pareto class and 1-based position. */
+export type ItemConsumptionRank = ConsumptionRankingEntry & {
+  readonly abcClass: InventoryAbcClass;
+  readonly position: number;
+};
+
+/** B-LEG-M13-08 (08b) — the ranking result: same window/source as the ABC recalc (R7.4). */
+export type ListConsumptionRankingResult = {
+  readonly items: readonly ItemConsumptionRank[];
+  readonly limit: number;
+};
+
 export type CreateInventoryItemInput = Omit<
   InventoryItem,
   "id" | "abcClass" | "avgCost" | "isActive" | "isFuel" | "itemType" | "createdAt" | "updatedAt"
