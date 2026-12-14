@@ -43,6 +43,15 @@ export function toAuctionLotDto(lot: AuctionLotRecord) {
     created_at: lot.createdAt.toISOString(), updated_at: lot.updatedAt.toISOString() };
 }
 
+// G-02 (§2.8, P-EM749 = A): DTO público do lote em massa — allowlist; sem tenantId; saldo só com charging:project.
+export function toAuctionLotMassItemDto(lot: AuctionLotRecord, created: boolean, canProject: boolean) {
+  const base = toAuctionLotDto(lot);
+  const balance = canProject
+    ? { balance_snapshot: lot.balanceSnapshot, balance_as_of: lot.balanceAsOf, balance_as_of_source: lot.balanceAsOfSource }
+    : { balance_restricted: true as const };
+  return { lot: { ...base, ...balance }, created };
+}
+
 export function toAuctionLotWithProcessDto(
   lot: AuctionLotRecord,
   process: AuctionLotProcessSnapshot | null,

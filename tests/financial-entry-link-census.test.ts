@@ -49,6 +49,10 @@ const STRUCTURAL_BACK_RELATIONS = new Set([
   // schema só a reflete, para o diff do Prisma não ganhar sentença nova (drill K12). O ato é
   // append-only (recibo imutável, sem desfazer do lançamento) — não é dono-de-desfazer.
   "ImpoundManualSettlement.entry",
+  // B-LEG-M12-08H — reverso estrutural da FK `FinancialEntry.financial_category_id` (histórico
+  // bancário realizado). A relação espelha o backstop RESTRICT; o lançamento é dono da FK e a
+  // categoria não é dona-de-desfazer (estorno copia o id, nunca apaga a categoria).
+  "FinancialCategory.entries",
 ]);
 
 type ParsedModel = { readonly name: string; readonly fields: readonly ParsedField[] };

@@ -62,10 +62,20 @@ export function createAuctionRouter(
   router.post("/auction-events/:eventId/cancel", eventScreen, eventManage, handleAsyncRoute(async (request, response) =>
     sendResult(response, await eventController.cancel(request))));
   // Plano §8: vínculo de lote exige tela + manage; impound:transition só no que move a FSM (o lote PLANNED não move).
-  router.post("/auction-events/:eventId/lots", eventScreen, eventManage, handleAsyncRoute(async (request, response) =>
-    sendResult(response, await eventController.addLot(request))));
+  // B-LEG-M06-02: o mesmo POST /lots aceita tanto body {process_id} (legado/single) quanto {process_ids:[]} (batch).
+  router.post("/auction-events/:eventId/lots", eventScreen, eventManage, handleAsyncRoute(async (request, response) => {
+    const body = request.body ?? {};
+    if (Array.isArray(body.process_ids)) {
+      sendResult(response, await eventController.addLots(request));
+    } else {
+      sendResult(response, await eventController.addLot(request));
+    }
+  }));
   router.get("/auction-events/:eventId/lots", eventScreen, eventRead, handleAsyncRoute(async (request, response) =>
     sendResult(response, await eventController.listLots(request))));
+  // B-LEG-M06-02: elegibilidade ao evento — GET /auction-events/:eventId/eligible (impound:read)
+  router.get("/auction-events/:eventId/eligible", eventScreen, eventRead, handleAsyncRoute(async (request, response) =>
+    sendResult(response, await eventController.listEligible(request))));
   router.post("/auction-events/:eventId/publish", eventScreen, eventManage, handleAsyncRoute(async (request, response) =>
     sendResult(response, await eventController.publish(request))));
   // B-LEG-M06-04 — resultado em lote (tela + record_result + transition)

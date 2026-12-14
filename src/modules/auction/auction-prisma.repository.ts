@@ -1236,6 +1236,9 @@ function lotFromDb(row: NonNullable<LotDbRow>): AuctionLotRecord {
   return { id: row.id, tenantId: row.tenant_id, eventId: row.event_id, processId: row.process_id,
     classification: row.classification as AuctionLotRecord["classification"], legacyClassificationLabel: row.legacy_classification_label,
     status: row.status as AuctionLotRecord["status"], createdBy: row.created_by, updatedBy: row.updated_by,
+    balanceSnapshot: row.balance_snapshot != null ? String(row.balance_snapshot) : null,
+    balanceAsOf: row.balance_as_of != null ? (row.balance_as_of instanceof Date ? row.balance_as_of.toISOString().slice(0, 10) : String(row.balance_as_of)) : null,
+    balanceAsOfSource: row.balance_as_of_source ?? null,
     createdAt: row.created_at, updatedAt: row.updated_at };
 }
 
@@ -1493,6 +1496,66 @@ export class RlsPrismaAuctionEventRepository implements AuctionEventRepository {
       const snapshots = await buildAuctionLotProcessSnapshots(tx, tenantId, rows.map((row) => row.process_id));
       const items = rows.map((row) => ({ lot: lotFromDb(row), process: snapshots.get(row.process_id) ?? null, process_restricted: false }));
       return { items, total };
+    });
+  }
+
+  // B-LEG-M06-02: leitura do evento para elegibilidade
+  getEventForEligible(tenantId: string, eventId: string) {
+    return withTenantRls(this.prismaClient, tenantId, async (tx) => {
+      const row = await tx.auctionEvent.findFirst({ where: { tenant_id: tenantId, id: eventId } });
+      return row ? eventFromDb(row) : undefined;
+    });
+  }
+
+  hasActiveLot(tenantId: string, processId: string): Promise<boolean> {
+    return withTenantRls(this.prismaClient, tenantId, async (tx) => {
+      const count = await tx.auctionLot.count({ where: { tenant_id: tenantId, process_id: processId, status: "PLANNED" } });
+      return count > 0;
+    });
+  }
+
+  findActiveLotForProcess(tenantId: string, processId: string): Promise<{ eventId: string; lotId: string } | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, async (tx) => {
+      const row = await tx.auctionLot.findFirst({ where: { tenant_id: tenantId, process_id: processId, status: "PLANNED" }, select: { event_id: true, id: true } });
+      return row ? { eventId: row.event_id, lotId: row.id } : undefined;
+    });
+  }
+
+  // B-LEG-M06-02: inclusão em massa — tudo-ou-nada, FOR UPDATE em ordem de uuid (evita deadlock)
+  addLots(tenantId: string, eventId: string, processIds: string[], actorId: string,
+    snapshots: Map<string, { balanceSnapshot: string; balanceAsOf: string; balanceAsOfSource: string }>) {
+    return withTenantRls(this.prismaClient, tenantId, async (tx) => {
+      // 1. Lock do evento
+      const lockedEvent = await tx.$queryRaw<Array<{ status: string; auction_on: Date }>>`
+        SELECT status, auction_on FROM auction_events WHERE tenant_id = ${tenantId}::uuid AND id = ${eventId}::uuid FOR UPDATE`;
+      if (!lockedEvent.length) throw new AuctionError(404, "AUCTION_EVENT_NOT_FOUND", "event_not_found", "Auction event was not found.");
+      if (lockedEvent[0].status === "CANCELLED") throw new AuctionError(409, "AUCTION_CONFLICT", "event_cancelled", "Cancelled event cannot receive lots.");
+      // 2. Lock dos processos em ordem crescente de uuid (evita deadlock: lockProcessesForMassInclusion)
+      const sortedIds = [...processIds].sort();
+      const lockedProcesses = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT id FROM impound_processes WHERE tenant_id = ${tenantId}::uuid AND id = ANY(${sortedIds}::uuid[]) FOR UPDATE`;
+      if (lockedProcesses.length !== processIds.length) throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", "One or more custody processes were not found.");
+      // 3. Determine created vs skipped
+      const items: Array<{ lot: AuctionLotRecord; created: boolean }> = [];
+      const toCreate: string[] = [];
+      for (const pid of processIds) {
+        const existing = await tx.auctionLot.findFirst({ where: { tenant_id: tenantId, event_id: eventId, process_id: pid, status: "PLANNED" } });
+        if (existing) { items.push({ lot: lotFromDb(existing), created: false }); continue; }
+        const other = await tx.auctionLot.findFirst({ where: { tenant_id: tenantId, process_id: pid, status: "PLANNED" } });
+        if (other) throw new AuctionError(422, "AUCTION_INVALID", "process_not_eligible", `Process ${pid} already has an active lot.`);
+        toCreate.push(pid);
+      }
+      // 4. Insert all with snapshot
+      for (const pid of toCreate) {
+        const snap = snapshots.get(pid);
+        const row = await tx.auctionLot.create({ data: { tenant_id: tenantId, event_id: eventId, process_id: pid,
+          classification: null, legacy_classification_label: null, created_by: actorId, updated_by: actorId,
+          balance_snapshot: snap?.balanceSnapshot != null ? new Prisma.Decimal(snap.balanceSnapshot) : null,
+          balance_as_of: snap?.balanceAsOf ? new Date(snap.balanceAsOf + "T00:00:00.000Z") : null,
+          balance_as_of_source: snap?.balanceAsOfSource ?? null } });
+        items.push({ lot: lotFromDb(row), created: true });
+      }
+      return { items, created_count: toCreate.length, skipped_count: items.length - toCreate.length };
     });
   }
 

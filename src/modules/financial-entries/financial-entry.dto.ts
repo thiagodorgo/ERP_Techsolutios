@@ -15,6 +15,7 @@ export function toFinancialEntryDto(entry: FinancialEntry) {
     currency: entry.currency,
     paymentMethod: entry.paymentMethod,
     category: entry.category ?? null,
+    financialCategoryId: entry.financialCategoryId ?? null,
     occurredAt: entry.occurredAt.toISOString(),
     competencia: entry.competencia,
     description: entry.description ?? null,
@@ -43,6 +44,7 @@ export function toFinancialEntryListDto(result: ListFinancialEntryResult) {
       currency: entry.currency,
       paymentMethod: entry.paymentMethod,
       category: entry.category ?? null,
+      financialCategoryId: entry.financialCategoryId ?? null,
       occurredAt: entry.occurredAt.toISOString(),
       competencia: entry.competencia,
       // B-SAN3-12a (§4.7) — a lista passa a trazer a descrição e os metadados de conciliação: `reconciled` +

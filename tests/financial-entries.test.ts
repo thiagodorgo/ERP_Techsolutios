@@ -1330,15 +1330,16 @@ test("[rota] idempotência da liquidação via API: replay mesmo client_action_i
     const account = await createAccount(baseUrl, seed.tenantA);
     const title = await createTitle(baseUrl, seed.tenantA, { amount: 500 });
     const cid = randomUUID();
+    const headers = authHeaders(seed.tenantA, "finance");
     const first = await requestJson(baseUrl, `/api/v1/financial-titles/${title.id}/pay`, {
       method: "POST",
-      headers: authHeaders(seed.tenantA, "finance"),
+      headers,
       body: { amount: 200, account_id: account.id, payment_method: "pix", client_action_id: cid },
     });
     assert.equal(first.status, 201);
     const replay = await requestJson(baseUrl, `/api/v1/financial-titles/${title.id}/pay`, {
       method: "POST",
-      headers: authHeaders(seed.tenantA, "finance"),
+      headers,
       body: { amount: 200, account_id: account.id, payment_method: "pix", client_action_id: cid },
     });
     assert.equal(replay.status, 409);
