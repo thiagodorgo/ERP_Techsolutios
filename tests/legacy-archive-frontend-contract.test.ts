@@ -21,7 +21,7 @@ test("frontend do arquivo legado expoe telas, guardas e servicos com contrato de
   assert.match(app, /<LegacyHoldsPage/);
 
   // A página do arquivo carrega o detalhe sem fabricar registro e mantém o rótulo permanente de arquivo antigo.
-  assert.match(page, /Arquivo do sistema velho/);
+  assert.match(page, /Acervo do sistema velho/);
   assert.match(page, /Acesso não permitido/);
   assert.match(page, /LegacyArchiveDetail/);
   assert.match(page, /Nenhum registro neste recorte/);
