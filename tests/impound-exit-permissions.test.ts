@@ -5,7 +5,7 @@ import type { AddressInfo } from "node:net";
 import test from "node:test";
 
 import type { Tenant, User } from "../src/modules/core-saas/types/core-saas.types.js";
-import { getMemoryImpoundRepositoryForTests, resetImpoundRuntimeForTests } from "../src/modules/impound/impound.service.js";
+import { ImpoundService, getMemoryImpoundRepositoryForTests, resetImpoundRuntimeForTests } from "../src/modules/impound/impound.service.js";
 import type { ImpoundProcess } from "../src/modules/impound/impound.types.js";
 
 // B-LEG-M01-01a (T-09) - a ROTA de saida para outro destino recusa perfis sem impound:transition e deny
@@ -182,6 +182,16 @@ test("T-B2-03b: agregado mantém a permissão da fila e isola os números por or
       "screen:patios.judicialRemovals",
     ];
     const tenantAHeaders = authHeaders(seed.tenantA, seed.yardOperatorA, "legacy_yard_operator", otherOnlyPermissions);
+    const service = new ImpoundService(repo);
+    await assert.rejects(
+      () => service.exitAggregates({
+        tenantId: seed.tenantA.id,
+        userId: seed.yardOperatorA.id,
+        roles: ["legacy_yard_operator"],
+        permissions: otherOnlyPermissions,
+      }, { queue: "judicial" }),
+      (error: any) => error.reason === "judicial_queue_forbidden",
+    );
     const deniedJudicial = await requestJson(baseUrl, "/api/v1/impound-processes/exit-aggregates?queue=judicial", {
       headers: { ...tenantAHeaders, "x-screen-path": "/patios/ordens-judiciais" },
     });
