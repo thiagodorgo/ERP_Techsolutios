@@ -249,8 +249,10 @@ if (!connectionString) {
     // ranking da própria org (M04 read→write mata aqui: 403); o token da org B vê só Z; limit inválido → 400.
     const userA = await newUser(h, tenantA, "leitor-a");
     const userB = await newUser(h, tenantB, "leitor-b");
-    await grantRole(h, tenantA, userA, "leitor_estoque", ["inventory_items:read"]);
-    await grantRole(h, tenantB, userB, "leitor_estoque", ["inventory_items:read"]);
+    // Papel do CATÁLOGO (DEFAULT_ROLES): `resolveForActor` filtra chaves inválidas (isValidRole) e um papel
+    // inventado devolveria roles: [] → 403 role_required. As permissões efetivas vêm do role_permissions semeado.
+    await grantRole(h, tenantA, userA, "viewer", ["inventory_items:read"]);
+    await grantRole(h, tenantB, userB, "viewer", ["inventory_items:read"]);
 
     const { signAccessToken } = await import("../src/modules/auth/index.js");
     const server: Server = await appReal(h);
@@ -260,7 +262,7 @@ if (!connectionString) {
         user_id: userA,
         tenant_id: tenantA,
         email: "b08b-leitor-a@example.com",
-        roles: ["leitor_estoque"],
+        roles: ["viewer"],
       });
       const rota = "/api/v1/inventory-items/consumption-ranking";
 
@@ -282,7 +284,7 @@ if (!connectionString) {
         user_id: userB,
         tenant_id: tenantB,
         email: "b08b-leitor-b@example.com",
-        roles: ["leitor_estoque"],
+        roles: ["viewer"],
       });
       const respostaB = await requestJson(baseUrl, rota, { headers: { authorization: `Bearer ${tokenB}` } });
       assert.equal(respostaB.status, 200, JSON.stringify(respostaB.body));

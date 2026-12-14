@@ -181,6 +181,7 @@
  "GET /api/v1/inventory-items": "{inventory}",
  "GET /api/v1/inventory-items/:itemId": "{inventory}",
  "GET /api/v1/inventory-items/:itemId/custody-summary": "{inventory}",
+ "GET /api/v1/inventory-items/consumption-ranking": "{inventory}",
  "GET /api/v1/jurisdiction-defaults": "{patios}",
  "GET /api/v1/jurisdiction-profiles": "{patios}",
  "GET /api/v1/jurisdiction-profiles/:profileId": "{patios}",
