@@ -15,6 +15,7 @@ import {
   type EphemeralRole,
   type OrgFixture,
 } from "./auth-identity-fixture.js";
+import { dropDisposableGlobalRoles, ensureSharedGlobalRole } from "./shared-global-roles.js";
 
 // -----------------------------------------------------------------------------------------------
 // B-USERS-SEG-DESATIVADO — arnês das suítes `-db` do bloco (sessão REAL: login pelo app, refresh e troca de
@@ -26,8 +27,9 @@ import {
 // qualquer import de `src/` (Emenda 1, E1.5 item 1), e o assert do modo e o do cliente (E1.5 item 2, A9) também
 // ficam no arquivo, para o drill D-A4/D-A9 de cada suíte apagar a linha dela. Este arnês não força nada.
 //
-// Nada depende do seed (o job `backend` roda com o banco migrado e vazio): papel global que faltar nasce aqui
-// e sai no teardown, se ninguém mais o usar.
+// Nada depende do seed (o job `backend` roda com o banco migrado e vazio): papel global que faltar nasce aqui.
+// No teardown só sai o papel DESCARTÁVEL (chave fora do provisionamento, sem ninguém atribuído); papel de chave
+// provisionada é catálogo compartilhado e fica (helpers/shared-global-roles.ts).
 // -----------------------------------------------------------------------------------------------
 
 export type SessaoRealHarness = {
@@ -166,13 +168,8 @@ export async function desmontarSessaoReal(h: SessaoRealHarness): Promise<void> {
 
     await cleanupIdentityFixture(h.admin, h.tenantIds);
 
-    if (h.createdGlobalRoleIds.length > 0) {
-      await h.admin.$executeRaw`
-        DELETE FROM roles r
-        WHERE r.id = ANY(${h.createdGlobalRoleIds}::uuid[])
-          AND NOT EXISTS (SELECT 1 FROM user_role_assignments ura WHERE ura.role_id = r.id)
-      `;
-    }
+    // Papel de chave PROVISIONADA fica: é catálogo compartilhado entre as suítes (helpers/shared-global-roles.ts).
+    await dropDisposableGlobalRoles(h.admin, h.createdGlobalRoleIds);
   } finally {
     await h.role.drop();
     await h.admin.$disconnect();
@@ -375,20 +372,14 @@ export function sidDo(accessToken: string): unknown {
   return decodeJwt(accessToken).sid;
 }
 
-// Papel GLOBAL (tenant_id NULL) pela chave, criado se faltar (o job `backend` não tem seed).
+// Papel GLOBAL (tenant_id NULL) pela chave, criado se faltar (o job `backend` não tem seed). Nasce sob a trava
+// do provisionamento de RBAC e, se a chave é de catálogo, NÃO sai no teardown (helpers/shared-global-roles.ts).
 export async function papelGlobal(h: SessaoRealHarness, key: string, scope = "platform"): Promise<{ readonly id: string }> {
-  const existing = await h.admin.role.findFirst({ where: { tenant_id: null, key }, select: { id: true } });
+  const role = await ensureSharedGlobalRole(h.admin, { key, name: `Papel ${key} (users-seg-desativado)`, scope });
 
-  if (existing) {
-    return existing;
+  if (role.created) {
+    h.createdGlobalRoleIds.push(role.id);
   }
 
-  const created = await h.admin.role.create({
-    data: { tenant_id: null, key, name: `Papel ${key} (users-seg-desativado)`, scope },
-    select: { id: true },
-  });
-
-  h.createdGlobalRoleIds.push(created.id);
-
-  return created;
+  return { id: role.id };
 }

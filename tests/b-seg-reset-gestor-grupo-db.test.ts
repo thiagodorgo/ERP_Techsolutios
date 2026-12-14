@@ -24,6 +24,7 @@ import {
   getBaseUrl,
   type EphemeralRole,
 } from "./helpers/auth-identity-fixture.js";
+import { ensureSharedGlobalRole } from "./helpers/shared-global-roles.js";
 
 const connectionString = process.env.DATABASE_URL;
 
@@ -509,10 +510,7 @@ if (!connectionString) {
     const { signAccessToken } = await import("../src/modules/auth/index.js");
     const { PLATFORM_ROLES } = await import("../src/modules/core-saas/permissions/catalog.js");
     const platformKey = PLATFORM_ROLES[0]!;
-    const existing = await h.admin.role.findFirst({ where: { tenant_id: null, key: platformKey } });
-    const platform =
-      existing ??
-      (await h.admin.role.create({ data: { tenant_id: null, key: platformKey, name: `Papel ${platformKey}`, scope: "platform" } }));
+    const platform = await ensureSharedGlobalRole(h.admin, { key: platformKey, name: `Papel ${platformKey}`, scope: "platform" });
     const user = await h.admin.user.create({
       data: { tenant_id: tenantId, name: `Ator ${platformKey}`, email: `ator-plat-gg-${unique()}@example.test`, status: "active" },
     });
