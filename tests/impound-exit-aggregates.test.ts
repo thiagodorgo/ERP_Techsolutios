@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 
+import { PrismaImpoundRepository } from "../src/modules/impound/impound-prisma.repository.js";
 import { ImpoundService, getMemoryImpoundRepositoryForTests, resetImpoundRuntimeForTests } from "../src/modules/impound/impound.service.js";
 import type { ImpoundActorContext, ImpoundProcess, ProcessExit } from "../src/modules/impound/impound.types.js";
 
@@ -53,4 +54,24 @@ test("T-B2-03/T-B2-04..10: agregado usa um port, reconcilia total/baldes e exige
     (error: any) => error.reason === "judicial_queue_forbidden",
   );
   resetImpoundRuntimeForTests();
+});
+
+test("T-B2-10: repositório Prisma deriva todos os agregados em uma única query raw", async () => {
+  let queryCalls = 0;
+  const client = {
+    $queryRaw: async () => {
+      queryCalls += 1;
+      return [{
+        total: 0n, monthly_series: [], by_destination: [], by_yard_days: [], by_court: [], by_yard: [],
+        trend_current: 0n, trend_previous: 0n,
+      }];
+    },
+  };
+  const repository = new PrismaImpoundRepository(client as never);
+  await repository.aggregateExits({
+    tenantId: randomUUID(), exitKinds: ["OTHER_DESTINATION", "JUDICIAL"],
+    periodStart: new Date("2026-07-01T00:00:00Z"), periodEnd: new Date("2026-12-31T00:00:00Z"),
+    asOf: new Date("2026-12-11T23:59:59Z"),
+  });
+  assert.equal(queryCalls, 1);
 });
