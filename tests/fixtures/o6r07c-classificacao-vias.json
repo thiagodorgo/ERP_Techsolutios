@@ -247,6 +247,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/auction-events/:eventId/eligible": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/auction-events/:eventId/lots": {
   "classe": "LEITURA",
   "n": 1
@@ -552,6 +556,10 @@
   "n": 1
  },
  "ROTA GET /api/v1/fiscal/configuration": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/fiscal/documents/:documentId": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -2143,6 +2151,18 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/fiscal/documents/:documentId/archive": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/fiscal/documents/:documentId/cancel": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/fiscal/documents/:documentId/refresh": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/fiscal/issuer-settings": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -2348,6 +2368,10 @@
   "n": 1
  },
  "ROTA POST /api/v1/impound-processes/:processId/notifications/:notificationId/waive": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/impound-processes/:processId/notifications/register-performed": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },

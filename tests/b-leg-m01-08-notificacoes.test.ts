@@ -378,7 +378,7 @@ test("A6 · rotas das filas: 403 sem impound:read; 200 com; a organização vem 
       const removed = await requestJson(baseUrl, earlyPath, { method: "POST", headers, body: { kind: "OWNER_INITIAL", channel: "POSTAL" } });
       assert.equal(removed.status, 404, "a operação antecipada retirada não é publicada para nenhum ator");
     }
-    assert.equal((await createMemoryNotificationService().list(seed.tenantA.id, futureProcess)).length, 0, "a rota retirada não altera a trilha");
+    assert.equal((await createMemoryNotificationService().list(actor(seed.tenantA.id), futureProcess)).length, 0, "a rota retirada não altera a trilha");
 
     const trail = await requestJson(baseUrl, "/api/v1/impound-notifications?status=DUE", { headers: authHeaders(seed.tenantA, seed.adminA) });
     assert.equal(trail.status, 200);

@@ -21,6 +21,9 @@
   "GET /api/v1/auction-events/:eventId": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/auction-events/:eventId/eligible": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/auction-events/:eventId/lots": {
     "classe": "NAO-ALCANCADA"
   },
@@ -259,6 +262,9 @@
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/fiscal/configuration": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/fiscal/documents/:documentId": {
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/fiscal/process-summaries": {

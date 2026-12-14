@@ -47,6 +47,14 @@ export function createFiscalRouter(
     handleAsyncRoute(async (request, response) => send(response, await documentController.status(request))),
   );
   router.get(
+    "/fiscal/documents/:documentId",
+    requirePermission(FISCAL_PERMISSIONS.read),
+    handleAsyncRoute(async (request, response) => send(response, await documentController.read(request))),
+  );
+  router.post("/fiscal/documents/:documentId/refresh", (_request, response) => denyPendingFiscalAction(response, "refresh"));
+  router.post("/fiscal/documents/:documentId/cancel", (_request, response) => denyPendingFiscalAction(response, "cancel"));
+  router.post("/fiscal/documents/:documentId/archive", (_request, response) => denyPendingFiscalAction(response, "archive"));
+  router.get(
     "/impound-processes/:processId/charges/:chargeId/nfse/pdf",
     requirePermission(FISCAL_PERMISSIONS.read),
     handleAsyncRoute(async (request, response) => {
@@ -68,3 +76,11 @@ export function createFiscalRouter(
 }
 
 function send(response: Response, result: { status?: number; data: unknown }): void { response.status(result.status ?? 200).json({ data: result.data }); }
+
+function denyPendingFiscalAction(response: Response, action: "refresh" | "cancel" | "archive"): void {
+  response.status(403).json({ error: {
+    code: "FISCAL_ACTION_PENDING_APPROVAL",
+    reason: "fiscal_action_pending_approval",
+    message: `Fiscal ${action} action is pending approval.`,
+  } });
+}

@@ -840,8 +840,8 @@ test("T-R5 nenhuma resposta das 8 rotas de notificação, nem de GET /impound-pr
     if (typeof value === "string") for (const forbidden of forbiddenValues) assert.equal(value.includes(forbidden), false, `${where}: valor proibido em ${trail}`);
   };
   const seen: string[] = [];
-  const check = async (name: string, method: string, path: string, body: unknown, expected: number) => {
-    const reply = await call(method, path, headers, body);
+  const check = async (name: string, method: string, path: string, body: unknown, expected: number, as: Headers = headers) => {
+    const reply = await call(method, path, as, body);
     assert.equal(reply.status, expected, `${name}: ${reply.text}`);
     assert.ok(reply.json && typeof reply.json === "object", `${name}: corpo JSON`);
     scan(reply.json, name);
@@ -858,7 +858,8 @@ test("T-R5 nenhuma resposta das 8 rotas de notificação, nem de GET /impound-pr
   await check("POST void", "POST", `${scene.root}/dispatches/${createdId}/void`, { reason: "Registro lancado na notificacao errada" }, 200);
   await check("POST letter (completa)", "POST", `${scene.root}/letter`, { dispatch_id: scene.dispatchId }, 200);
   await check("POST letter (prévia)", "POST", `${scene.root}/letter`, { recipient_role_id: scene.person.roleId }, 200);
-  await check("GET /impound-presentations", "GET", "/impound-presentations", undefined, 200);
+  // B-LEG-M05-08a: a leitura passou a exigir presentation:read, que nasce bloqueada para tenant_admin (gerente lê).
+  await check("GET /impound-presentations", "GET", "/impound-presentations", undefined, 200, headersFor(tenantId, userId, { role: "manager" }));
   await check("GET /impound-notifications/to-notify", "GET", "/impound-notifications/to-notify", undefined, 200);
   assert.equal(seen.length, 11);
   // Os erros também não vazam.
