@@ -4,7 +4,7 @@ import { recordRequestAuditBestEffort } from "../core-saas/audit/audit-request-c
 import { requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
 import { readRouteParam } from "../core-saas/routes/http.js";
 import { toAuctionViewDto, toRecordAttemptDto, toRecordSaleDto, toRegisterEdictDto, toSetAppraisalDto } from "./auction.dto.js";
-import { toAuctionEventChangeDto, toAuctionEventDto, toAuctionLotDto, toAuctionLotWithProcessDto } from "./auction.dto.js";
+import { toAuctionEventChangeDto, toAuctionEventDto, toAuctionLotDto, toAuctionLotMassItemDto, toAuctionLotWithProcessDto } from "./auction.dto.js";
 import { createDefaultAuctionEventService, type AuctionEventService } from "./auction.service.js";
 import type { AuctionService } from "./auction.service.js";
 
@@ -82,7 +82,15 @@ export class AuctionEventController {
         });
       }
     }
-    return { status: result.created_count > 0 ? 201 : 200, body: result };
+    const canProject = actor.permissions.includes("charging:project");
+    return {
+      status: result.created_count > 0 ? 201 : 200,
+      body: {
+        items: result.items.map((item) => toAuctionLotMassItemDto(item.lot, item.created, canProject)),
+        created_count: result.created_count,
+        skipped_count: result.skipped_count,
+      },
+    };
   }
   async summary(request: Request) {
     const body = await (await this.resolveService()).summary(requireTenantContext(request), request.query);

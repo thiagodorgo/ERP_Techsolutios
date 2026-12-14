@@ -1023,7 +1023,7 @@ export class AuctionEventService {
 
       const referenceInstant = auctionReferenceInstant(auctionOnStr, now, c.timezone);
       const reasons: string[] = [];
-      if (!matchesEventBranch(event.branchId, c.branchId)) reasons.push("branch_mismatch");
+      if (!matchesEventBranch(event.branchId, c.branchId)) reasons.push("event_branch_mismatch");
       if (!isAuctionDeadlineReached(c.enteredAt ?? undefined, c.auctionEligibleDay, referenceInstant)) reasons.push("deadline_not_reached");
       // FINANCING não bloqueia (T-03); RENAJUD, THEFT, BLOCK, JUDICIAL_CASE bloqueiam
       if (c.restrictionAlerts.some((r) => r.type !== "FINANCING")) reasons.push("legal_restriction");
@@ -1090,13 +1090,18 @@ export class AuctionEventService {
     const snapMap = new Map<string, { balanceSnapshot: string; balanceAsOf: string; balanceAsOfSource: string }>();
     for (const pid of processIds) {
       const snap = await this.balanceSnapshot!(actor.tenantId, pid, auctionOnStr);
-      if (snap && !snap.blocked) {
-        snapMap.set(pid, {
-          balanceSnapshot: snap.projectionBalance,
-          balanceAsOf: snap.asOf,
-          balanceAsOfSource: snap.asOfSource,
-        });
+      // G-01 (fail-closed): sem fotografia financeira o lote NÃO nasce — tudo-ou-nada, zero escrita.
+      if (snap?.blocked === "no_current_tariff") {
+        throw new AuctionError(422, "AUCTION_INVALID", "no_current_tariff", `Process ${pid} has no current tariff; balance cannot be photographed.`);
       }
+      if (!snap) {
+        throw new AuctionError(422, "AUCTION_INVALID", "balance_projection_unavailable", `Balance projection for process ${pid} is unavailable.`);
+      }
+      snapMap.set(pid, {
+        balanceSnapshot: snap.projectionBalance,
+        balanceAsOf: snap.asOf,
+        balanceAsOfSource: snap.asOfSource,
+      });
     }
 
     return this.repository.addLots(actor.tenantId, id, processIds, actor.userId, snapMap);
