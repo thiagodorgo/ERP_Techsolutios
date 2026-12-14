@@ -87,8 +87,8 @@ function mediaInput(ctx: Ctx, pieces: readonly LegacyM02MediaPieceInput[], files
     copy: { async readPiece({ sourceRef }: { sourceRef: string }) { return files.get(sourceRef) ?? null; } },
     objects: {
       stored,
-      async storeVerified(input: { tenantId: string; importBatchId: string; checksumSha256: string }) {
-        const storageKey = `${input.tenantId}/${input.importBatchId}/${input.checksumSha256}`;
+      async storeVerified(input: { tenantId: string; importBatchId: string; checksumSha256: string; objectKey: string }) {
+        const storageKey = input.objectKey;
         stored.push(storageKey);
         return { storageProvider: "local" as const, storageKey };
       },
@@ -203,8 +203,8 @@ if (!DATABASE_URL) throw new Error("B-LEG-M10-04a exige DATABASE_URL no job back
     const media = mediaInput(ctx, [piece(ctx, "t05-photo")], new Map([["t05-photo", bytes]]));
     const receipt = await applyLegacyM02Media(ctx.role.client as PrismaClient, ctx.tenantId, media);
     assert.deepEqual(receipt, { total: 1, stored: 1, absent: 0, held: 0 });
-    const attachment = await admin.attachment.findFirstOrThrow({ where: { tenant_id: ctx.tenantId, entity_id: ctx.processId } });
-    assert.equal(attachment.checksum_sha256, sha(bytes));
+    const manifestRow = await admin.historicalAttachment.findFirstOrThrow({ where: { tenant_id: ctx.tenantId, manifest_ref: "t05-photo" } });
+    assert.equal(manifestRow.checksum_sha256, sha(bytes));
     assert.equal((batch.checkpoint as Record<string, unknown>).m02 !== undefined, true);
 
     const divergent = await prepare("t05-divergent");
@@ -266,7 +266,7 @@ if (!DATABASE_URL) throw new Error("B-LEG-M10-04a exige DATABASE_URL no job back
     const counts = async () => ({
       runs: await admin.checklistRun.count({ where: { tenant_id: ctx.tenantId } }),
       maps: await admin.legacyInspectionMap.count({ where: { tenant_id: ctx.tenantId } }),
-      attachments: await admin.attachment.count({ where: { tenant_id: ctx.tenantId } }),
+      attachments: await admin.historicalAttachment.count({ where: { tenant_id: ctx.tenantId } }),
     });
     const before = await counts();
     const second = await ctx.runner.run(runnerInput(ctx, [validRow("1")], first.id));
@@ -293,16 +293,14 @@ if (!DATABASE_URL) throw new Error("B-LEG-M10-04a exige DATABASE_URL no job back
     const ctx = await prepare("t10");
     const good = Buffer.concat([JPEG, Buffer.from("good")]);
     const all = [
-      piece(ctx, "stored"), piece(ctx, "missing"), piece(ctx, "corrupt", { legacyStatus: "corrupt" }),
-      piece(ctx, "hash-mismatch", { declaredSha256: "0".repeat(64) }),
-      piece(ctx, "quarantine", { legacyStatus: "pending_review" }),
-      piece(ctx, "scan-failed", { legacyStatus: "scan_failed" }),
+      piece(ctx, "stored", { sourceColumn: "vef_nome_foto_docto1" }), piece(ctx, "missing", { sourceColumn: "vef_nome_foto_docto2" }), piece(ctx, "corrupt", { legacyStatus: "corrupt", sourceColumn: "vef_nome_foto_docto3" }),
+      piece(ctx, "hash-mismatch", { declaredSha256: "0".repeat(64), sourceColumn: "vef_nome_foto_docto4" }),
+      piece(ctx, "quarantine", { legacyStatus: "pending_review", sourceColumn: "vef_nome_foto_docto5" }),
+      piece(ctx, "scan-failed", { legacyStatus: "scan_failed", sourceColumn: "vef_nome_foto_docto6" }),
     ];
     const media = mediaInput(ctx, all, new Map(all.filter((item) => item.sourceRef !== "missing").map((item) => [item.sourceRef, item.sourceRef === "stored" ? good : Buffer.concat([JPEG, Buffer.from(item.sourceRef)])])));
     const receipt = await applyLegacyM02Media(ctx.role.client as PrismaClient, ctx.tenantId, media);
     assert.deepEqual(receipt, { total: 6, stored: 1, absent: 1, held: 4 });
-    const attachments = await admin.attachment.findMany({ where: { tenant_id: ctx.tenantId, entity_id: ctx.processId } });
-    assert.deepEqual(attachments.map((item) => (item.metadata as Record<string, unknown>).sourceRef), ["stored"]);
     const manifest = await admin.historicalAttachment.findMany({ where: { tenant_id: ctx.tenantId } });
     assert.equal(manifest.length, 6);
     assert.equal(manifest.filter((item) => item.status === "stored").length, 1);
@@ -311,6 +309,10 @@ if (!DATABASE_URL) throw new Error("B-LEG-M10-04a exige DATABASE_URL no job back
       stored: "stored", missing: "missing", corrupt: "scan_failed", "hash-mismatch": "scan_failed",
       quarantine: "quarantine", "scan-failed": "scan_failed",
     });
-    assert.ok(manifest.every((item) => item.source_table === "veiculos_fotos" && item.source_column === "vef_nome_foto_adicional1"));
+    assert.ok(manifest.every((item) => item.source_table === "veiculos_fotos"));
+    assert.deepEqual(manifest.map((item) => item.source_column).sort(), [
+      "vef_nome_foto_docto1", "vef_nome_foto_docto2", "vef_nome_foto_docto3",
+      "vef_nome_foto_docto4", "vef_nome_foto_docto5", "vef_nome_foto_docto6",
+    ]);
   });
 }
