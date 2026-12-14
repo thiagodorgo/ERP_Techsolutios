@@ -6,6 +6,7 @@ import {
   novaOrganizacao,
   type SessaoRealHarness,
 } from "./users-seg-desativado-sessao.js";
+import { ensureSharedGlobalRole } from "./shared-global-roles.js";
 
 export type PlatOrgRealHarness = SessaoRealHarness & {
   readonly actor: OrgFixture;
@@ -34,16 +35,9 @@ export async function assegurarPapeisGlobais(
   keys: readonly string[],
 ): Promise<void> {
   for (const key of keys) {
-    const existing = await harness.admin.role.findFirst({
-      where: { key, tenant_id: null },
-      select: { id: true },
-    });
-    if (!existing) {
-      const created = await harness.admin.role.create({
-        data: { key, name: `Global ${key} (plat-org)`, scope: "system" },
-        select: { id: true },
-      });
-      harness.createdGlobalRoleIds.push(created.id);
+    const role = await ensureSharedGlobalRole(harness.admin, { key, name: `Global ${key} (plat-org)`, scope: "system" });
+    if (role.created) {
+      harness.createdGlobalRoleIds.push(role.id);
     }
   }
 }
