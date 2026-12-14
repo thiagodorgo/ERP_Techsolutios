@@ -8,6 +8,7 @@ import { randomUUID } from "node:crypto";
 import test from "node:test";
 
 import { cleanupIdentityFixture, createEphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { ensureSharedGlobalRole } from "./helpers/shared-global-roles.js";
 
 // -----------------------------------------------------------------------------------------------
 // B-APP-ORG-2S (S1) — HK1 PELAS ROTAS (1.8.3 §6; arquivo nasce no bloco, 1.8.3.1 §6).
@@ -60,10 +61,7 @@ if (!connectionString) {
     };
 
     const ensureGlobalRole = async (): Promise<void> => {
-      const existing = await admin.role.findFirst({ where: { key: ROLE_KEY, tenant_id: null }, select: { id: true } });
-      if (!existing) {
-        await admin.role.create({ data: { key: ROLE_KEY, name: ROLE_KEY, scope: "system" } });
-      }
+      await ensureSharedGlobalRole(admin, { key: ROLE_KEY, name: ROLE_KEY, scope: "system" });
     };
 
     const createGroup = async (label: string): Promise<string> => {

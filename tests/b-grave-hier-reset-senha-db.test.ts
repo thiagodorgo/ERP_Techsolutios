@@ -19,6 +19,7 @@ import {
   getBaseUrl,
   type EphemeralRole,
 } from "./helpers/auth-identity-fixture.js";
+import { dropDisposableGlobalRoles, ensureSharedGlobalRole } from "./helpers/shared-global-roles.js";
 
 const connectionString = process.env.DATABASE_URL;
 
@@ -176,10 +177,8 @@ if (!connectionString) {
         await h.admin.economicGroup.deleteMany({ where: { id: { in: [...h.groupIds] } } });
       }
       await cleanupIdentityFixture(h.admin, h.tenantIds);
-      if (h.createdGlobalRoleIds.length > 0) {
-        await h.admin.$executeRaw`DELETE FROM roles r WHERE r.id = ANY(${h.createdGlobalRoleIds}::uuid[])
-          AND NOT EXISTS (SELECT 1 FROM user_role_assignments ura WHERE ura.role_id = r.id)`;
-      }
+      // Papel de chave provisionada é catálogo compartilhado entre as suítes: fica (helpers/shared-global-roles.ts).
+      await dropDisposableGlobalRoles(h.admin, h.createdGlobalRoleIds);
     } finally {
       await h.role.drop();
       await h.admin.$disconnect();
@@ -281,12 +280,7 @@ if (!connectionString) {
     const { signAccessToken } = await import("../src/modules/auth/index.js");
     const { PLATFORM_ROLES } = await import("../src/modules/core-saas/permissions/catalog.js");
     const platformKey = PLATFORM_ROLES[0]!;
-    const existing = await h.admin.role.findFirst({ where: { tenant_id: null, key: platformKey } });
-    const platform =
-      existing ??
-      (await h.admin.role.create({
-        data: { tenant_id: null, key: platformKey, name: `Papel ${platformKey}`, scope: "platform" },
-      }));
+    const platform = await ensureSharedGlobalRole(h.admin, { key: platformKey, name: `Papel ${platformKey}`, scope: "platform" });
     const user = await h.admin.user.create({
       data: {
         tenant_id: org.tenantId,
@@ -762,12 +756,7 @@ if (!connectionString) {
   async function acrescimoDePapelDePlataforma(h: Harness, tenantId: string, userId: string): Promise<string> {
     const { PLATFORM_ROLES } = await import("../src/modules/core-saas/permissions/catalog.js");
     const platformKey = PLATFORM_ROLES[0]!;
-    const existing = await h.admin.role.findFirst({ where: { tenant_id: null, key: platformKey } });
-    const platform =
-      existing ??
-      (await h.admin.role.create({
-        data: { tenant_id: null, key: platformKey, name: `Papel ${platformKey}`, scope: "platform" },
-      }));
+    const platform = await ensureSharedGlobalRole(h.admin, { key: platformKey, name: `Papel ${platformKey}`, scope: "platform" });
 
     await h.admin.userRoleAssignment.create({
       data: { tenant_id: tenantId, user_id: userId, role_id: platform.id },
@@ -992,12 +981,9 @@ if (!connectionString) {
     const y = await newOrg(h, "ta06y", emailVitima, "SenhaVitimaTA06!", { roleKey: "tenant_admin" });
     // X: o pátio do atacante (o par dele nasce do "dar acesso", com papel fixo `field_technician`).
     const x = await newOrg(h, "ta06x", `atacante-${suffix}@example.test`, "SenhaAtacanteTA06!", { roleKey: "viewer" });
-    const fieldTechnician = await h.admin.role.findFirst({ where: { tenant_id: null, key: "field_technician" } });
-    if (!fieldTechnician) {
-      const created = await h.admin.role.create({
-        data: { tenant_id: null, key: "field_technician", name: "Papel field_technician", scope: "tenant" },
-      });
-      h.createdGlobalRoleIds.push(created.id);
+    const fieldTechnician = await ensureSharedGlobalRole(h.admin, { key: "field_technician", name: "Papel field_technician", scope: "tenant" });
+    if (fieldTechnician.created) {
+      h.createdGlobalRoleIds.push(fieldTechnician.id);
     }
 
     const identity = await h.admin.$queryRaw<Array<{ id: string }>>`
