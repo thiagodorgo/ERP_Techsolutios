@@ -5,6 +5,7 @@ import test from "node:test";
 import { getMemoryChequeRepositoryForTests, resetChequeRuntimeForTests } from "../src/modules/cheques/index.js";
 import {
   getMemoryFinancialEntryRepositoryForTests,
+  getMemoryFinancialAbatementRepositoryForTests,
   resetFinancialEntryRuntimeForTests,
 } from "../src/modules/financial-entries/index.js";
 import {
@@ -20,6 +21,7 @@ import {
 } from "../src/modules/work-order-financials/work-order-financial.service.js";
 import {
   CHEQUE_REPO_KIND,
+  ABATEMENT_REPO_KIND,
   ENTRY_REPO_KIND,
   LAUNCH_REPO_KIND,
   TITLE_CHANGE_REPO_KIND,
@@ -89,6 +91,7 @@ function repos() {
   return {
     titles: getMemoryFinancialTitleRepositoryForTests(),
     entries: getMemoryFinancialEntryRepositoryForTests(),
+    abatements: getMemoryFinancialAbatementRepositoryForTests(),
     cheques: getMemoryChequeRepositoryForTests(),
     workOrderItems: getMemoryWorkOrderFinancialRepositoryForTests(),
     periodCloses: getMemoryFinancialPeriodCloseRepositoryForTests(),
@@ -107,12 +110,13 @@ function resetAll(): void {
 
 /** O estado observável do tenant nos repositórios da unidade — a grandeza que o aborto tem de preservar. */
 function snapshotAll(tenantId: string): string {
-  const { titles, entries, cheques, workOrderItems, launches, titleChanges } = repos();
+  const { titles, entries, abatements, cheques, workOrderItems, launches, titleChanges } = repos();
   const stable = (rows: readonly { id: string }[]) =>
     [...rows].sort((a, b) => a.id.localeCompare(b.id)).map((row) => JSON.parse(JSON.stringify(row)));
   return JSON.stringify({
     titles: stable(titles.snapshotTenantForUow(tenantId)),
     entries: stable(entries.snapshotTenantForUow(tenantId)),
+    abatements: stable(abatements.snapshotTenantForUow(tenantId)),
     cheques: stable(cheques.snapshotTenantForUow(tenantId)),
     workOrderItems: stable(workOrderItems.snapshotTenantForUow(tenantId)),
     launches: stable(launches.snapshotTenantForUow(tenantId)),
@@ -241,6 +245,12 @@ type Invoke = (ctx: FinancialUowContext, s: Seed) => Promise<unknown>;
  * membro é o ÚNICO a tocar a linha dele.
  */
 const PREPARES: Record<string, (s: Seed) => Promise<void>> = {
+  "abatements.findActiveBySettlementEntry": async (s) => {
+    await repos().abatements.create({ tenantId: TENANT, titleId: s.titleId, settlementEntryId: s.entryId, amount: 1, reason: "P7", createdBy: ATOR });
+  },
+  "abatements.findActiveByTitle": async (s) => {
+    await repos().abatements.create({ tenantId: TENANT, titleId: s.titleId, settlementEntryId: s.entryId, amount: 1, reason: "P7", createdBy: ATOR });
+  },
   "titles.restorePaymentGuarded": async (s) => {
     await repos().titles.applyPaymentGuarded({ tenantId: TENANT, financialTitleId: s.titleId, amount: 100 });
   },
@@ -458,6 +468,12 @@ const ENTRY_CALLS: Record<string, Invoke> = {
   sumByAccount: (ctx, s) => ctx.entries.sumByAccount(TENANT, s.accountId),
 };
 
+const ABATEMENT_CALLS: Record<string, Invoke> = {
+  create: (ctx, s) => ctx.abatements.create({ tenantId: TENANT, titleId: s.titleId, settlementEntryId: s.entryId, amount: 1, reason: "P7", createdBy: ATOR }),
+  findActiveBySettlementEntry: (ctx, s) => ctx.abatements.findActiveBySettlementEntry(TENANT, s.entryId),
+  findActiveByTitle: (ctx, s) => ctx.abatements.findActiveByTitle(TENANT, s.titleId),
+};
+
 const CHEQUE_CALLS: Record<string, Invoke> = {
   create: (ctx, s) =>
     ctx.cheques.create({
@@ -545,6 +561,8 @@ const READ_RETURN_NONEMPTY: Record<string, (result: unknown) => boolean> = {
   "entries.findActiveReversalOf": isFound,
   "entries.findByIdForUpdate": isFound,
   "entries.sumByAccount": hasMovement,
+  "abatements.findActiveBySettlementEntry": isFound,
+  "abatements.findActiveByTitle": isFound,
   "cheques.list": hasItems,
   "cheques.findById": isFound,
   "cheques.findActiveByLinkedEntry": isFound,
@@ -561,6 +579,7 @@ const READ_RETURN_NONEMPTY: Record<string, (result: unknown) => boolean> = {
 const REPOSITORIES = [
   { nome: "titles", kinds: TITLE_REPO_KIND as Record<string, UowMemberKind>, calls: TITLE_CALLS },
   { nome: "entries", kinds: ENTRY_REPO_KIND as Record<string, UowMemberKind>, calls: ENTRY_CALLS },
+  { nome: "abatements", kinds: ABATEMENT_REPO_KIND as Record<string, UowMemberKind>, calls: ABATEMENT_CALLS },
   { nome: "cheques", kinds: CHEQUE_REPO_KIND as Record<string, UowMemberKind>, calls: CHEQUE_CALLS },
   { nome: "workOrderItems", kinds: WORK_ORDER_ITEM_REPO_KIND as Record<string, UowMemberKind>, calls: WORK_ORDER_ITEM_CALLS },
   { nome: "launches", kinds: LAUNCH_REPO_KIND as Record<string, UowMemberKind>, calls: LAUNCH_CALLS },
@@ -662,15 +681,16 @@ for (const repositorio of REPOSITORIES) {
   }
 }
 
-test("[P7] a cobertura do harness é a contagem MEDIDA dos contratos: 48 fixtures com PROVA DE VIDA (write: estado mudou durante a unidade; read: retorno asserido) + 6 test_reset", () => {
+test("[P7] a cobertura do harness é a contagem MEDIDA dos contratos: 51 fixtures com PROVA DE VIDA (write: estado mudou durante a unidade; read: retorno asserido) + 7 test_reset", () => {
   // B-SAN3-02 (D4) — o 4º repositório (itens de OS) somou 10 membros write/read + 1 test_reset.
   // B-SAN3-12a (E1.F2) — o `findPendingByTitle` (read) somou 1 ao contrato dos cheques: 11+9+10+10 = 40.
   // B-LEG-M04-02b — as 3 leituras novas de título somam 3 (14) e o 5º repositório (lançamentos: 1 write
   // `claim` + 2 reads) soma 3: 14+9+10+10+3 = 46, e o `reset` dos lançamentos é o 5º test_reset.
   // B-LEG-M04-02c — o 6º repositório (histórico do título: 1 write `record` + 1 read `listByTitle`)
   // soma 2: 14+9+10+10+3+2 = 48, e o `reset` do histórico é o 6º test_reset.
-  assert.equal(exercidos, 48, `o harness exerceu ${exercidos} membros write/read (medido nos contratos: 14+9+10+10+3+2 = 48)`);
-  assert.equal(testReset, 6, `o harness asseverou ${testReset} membros test_reset ausentes do contexto (esperado 6)`);
+  // B-LEG-M04-03d — abatimentos acrescentam 1 escrita, 2 leituras e 1 test_reset.
+  assert.equal(exercidos, 51, `o harness exerceu ${exercidos} membros write/read (48 existentes + 3 de abatimentos)`);
+  assert.equal(testReset, 7, `o harness asseverou ${testReset} membros test_reset ausentes do contexto (esperado 7)`);
 });
 
 test("[P7] o rollback é ESCOPADO: escrita de OUTRO tenant durante a unidade sobrevive ao aborto", () => {

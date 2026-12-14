@@ -178,6 +178,15 @@ export function amountBelowPaidError(): FinancialTitleError {
   );
 }
 
+export function titleHasActiveAbatementError(): FinancialTitleError {
+  return new FinancialTitleError(
+    422,
+    "FINANCIAL_TITLE_UNPROCESSABLE",
+    "title_has_active_abatement",
+    "The title amount cannot change while an abatement is active.",
+  );
+}
+
 export function titleHasPaymentsError(): FinancialTitleError {
   return new FinancialTitleError(
     422,
@@ -281,6 +290,7 @@ export class InMemoryFinancialTitleRepository implements FinancialTitleRepositor
       // (Ω4-3, createForWorkOrder); service_quote_id ainda NÃO tem caminho de escrita (sempre undefined).
       // source_type/source_id vêm do lançamento por origem (Ω4C PR-02, createForSource).
       paidAmount: 0,
+      abatementAmount: 0,
       workOrderId: input.workOrderId,
       serviceQuoteId: undefined,
       sourceType: input.sourceType,
@@ -435,13 +445,21 @@ export class InMemoryFinancialTitleRepository implements FinancialTitleRepositor
     let count = 0;
     let amountCents = 0;
     let paidCents = 0;
+    let abatementCents = 0;
     for (const title of this.titles.values()) {
       if (!this.matches(title, input, now)) continue;
       count += 1;
       amountCents += Math.round(title.amount * 100);
       paidCents += Math.round(title.paidAmount * 100);
+      abatementCents += Math.round(title.abatementAmount * 100);
     }
-    return { count, amountCents, paidCents, balanceCents: amountCents - paidCents };
+    return {
+      count,
+      amountCents,
+      paidCents,
+      ...(abatementCents !== 0 ? { abatementCents } : {}),
+      balanceCents: amountCents - paidCents - abatementCents,
+    };
   }
 
   async findById(tenantId: string, financialTitleId: string): Promise<FinancialTitle | undefined> {
@@ -453,6 +471,9 @@ export class InMemoryFinancialTitleRepository implements FinancialTitleRepositor
     const current = await this.findById(input.tenantId, input.financialTitleId);
     // PATCH em título deletado → trata como inexistente (→404), simétrico ao re-delete (lição M1 do Ω4-1).
     if (!current || current.deletedAt != null) return { outcome: "not_found" };
+    if (input.amount !== undefined && current.abatementAmount > 0) {
+      return { outcome: "title_has_active_abatement" };
+    }
     if (input.amount !== undefined && current.paidAmount > input.amount) {
       return { outcome: "amount_below_paid" };
     }
@@ -513,12 +534,15 @@ export class InMemoryFinancialTitleRepository implements FinancialTitleRepositor
     if (!current || current.tenantId !== input.tenantId || current.deletedAt != null) return undefined;
     if (current.status === "paid" || current.status === "cancelled") return undefined;
     const newPaid = roundMoney(current.paidAmount + input.amount);
-    if (newPaid > current.amount) return undefined;
+    const newAbatement = roundMoney(current.abatementAmount + (input.abatementAmount ?? 0));
+    if (newPaid + newAbatement > current.amount) return undefined;
+    if ((input.abatementAmount ?? 0) > 0 && newPaid + newAbatement !== current.amount) return undefined;
 
     const updated: FinancialTitle = {
       ...current,
       paidAmount: newPaid,
-      status: newPaid >= current.amount ? "paid" : "partially_paid",
+      abatementAmount: newAbatement,
+      status: newPaid + newAbatement >= current.amount ? "paid" : "partially_paid",
       ...(input.updatedBy !== undefined ? { updatedBy: input.updatedBy } : {}),
       updatedAt: new Date(),
     };
@@ -534,12 +558,16 @@ export class InMemoryFinancialTitleRepository implements FinancialTitleRepositor
     if (!current || current.tenantId !== input.tenantId || current.deletedAt != null) return undefined;
     if (current.status !== "paid" && current.status !== "partially_paid") return undefined;
     const newPaid = roundMoney(current.paidAmount - input.amount);
-    if (newPaid < 0) return undefined;
+    const abatementAmount = input.abatementAmount ?? 0;
+    if (abatementAmount === 0 && current.abatementAmount !== 0) return undefined;
+    const newAbatement = roundMoney(current.abatementAmount - abatementAmount);
+    if (newPaid < 0 || newAbatement < 0) return undefined;
 
     const updated: FinancialTitle = {
       ...current,
       paidAmount: newPaid,
-      status: newPaid <= 0 ? "open" : "partially_paid",
+      abatementAmount: newAbatement,
+      status: newPaid + newAbatement <= 0 ? "open" : "partially_paid",
       ...(input.updatedBy !== undefined ? { updatedBy: input.updatedBy } : {}),
       updatedAt: new Date(),
     };

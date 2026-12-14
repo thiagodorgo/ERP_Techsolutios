@@ -11,6 +11,7 @@ export function toFinancialSettlementListDto(result: ListFinancialSettlementResu
       titleId: item.titleId,
       occurredAt: item.occurredAt.toISOString(),
       amountCents: item.amountCents,
+      ...(item.abatementCents !== 0 ? { abatementCents: item.abatementCents } : {}),
       paymentMethod: item.paymentMethod,
       accountId: item.accountId,
       partyName: item.partyName,

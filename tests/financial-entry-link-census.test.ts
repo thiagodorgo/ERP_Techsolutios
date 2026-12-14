@@ -43,6 +43,9 @@ const STRUCTURAL_BACK_RELATIONS = new Set([
   "Tenant.financial_entries",
   "FinancialAccount.financial_entries",
   "FinancialTitle.financial_entries",
+  // B-LEG-M04-03d — reverso estrutural da FK append-only que registra qual lançamento liquidou
+  // o abatimento. A política de desfazer continua no título; esta relação não cria novo dono.
+  "FinancialTitleAbatement.settlement_entry",
   // B-LEG-M03-04a — vínculo estrutural do ato de quitação manual: o plano exige guardar o
   // vínculo processo–título–lançamento–recibo com FK composta tenant-first RESTRICT. A FK já
   // nasce no banco pela migration 20261207120000_m03_04_manual_settlement; a relação no
@@ -120,6 +123,9 @@ test("[P5][censo] toda coluna `*_entry_id` FORA de FinancialEntry está registra
   const registered = new Set(
     Object.values(CHEQUE_ENTRY_LINK_COLUMNS).map((column) => `Cheque.${column}`),
   );
+  // B-LEG-M04-03d — ponte estrutural e imutável da liquidação do abatimento; não é vínculo
+  // dono-de-desfazer, por isso não pertence à fonte de pontas de cheque.
+  registered.add("FinancialTitleAbatement.settlement_entry_id");
 
   const found: string[] = [];
   for (const model of models) {
@@ -129,8 +135,8 @@ test("[P5][censo] toda coluna `*_entry_id` FORA de FinancialEntry está registra
     }
   }
 
-  // As duas pontas do cheque continuam sendo as ÚNICAS colunas `*_entry_id` do schema inteiro — se
-  // isso mudar sem passar pela fonte única, o censo nomeia a coluna nova.
+  // As pontas conhecidas continuam fechadas; se isso mudar sem classificação explícita, o censo
+  // nomeia a coluna nova.
   assert.deepEqual(
     [...found].sort(),
     [...registered].sort(),
