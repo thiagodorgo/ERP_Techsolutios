@@ -13,9 +13,20 @@ if (!connectionString) {
   test("falha pela rota não grava dinheiro título ou abatimento", async () => {
     process.env.CORE_SAAS_PERSISTENCE = "prisma";
     process.env.LOG_LEVEL = "silent";
-    const [{ prisma }, { createDefaultFinancialEntryService }] = await Promise.all([
+    const [
+      { prisma },
+      entryModule,
+      { createPrismaFinancialEntryRepository, createPrismaAccountReader },
+      { createPrismaFinancialPeriodCloseRepository },
+      titleModule,
+      { createPrismaFinancialUnitOfWork },
+    ] = await Promise.all([
       import("../src/database/prisma.js"),
       import("../src/modules/financial-entries/financial-entry.service.js"),
+      import("../src/modules/financial-entries/financial-entry-prisma.repository.js"),
+      import("../src/modules/financial-titles/financial-title-prisma.repository.js"),
+      import("../src/modules/financial-titles/financial-title.service.js"),
+      import("../src/modules/financial-uow/financial-uow-prisma.js"),
     ]);
     const tenantId = randomUUID();
     const actorId = randomUUID();
@@ -28,7 +39,7 @@ if (!connectionString) {
       amount: 100, currency: "BRL", issue_date: new Date("2026-12-01T12:00:00Z"), due_date: new Date("2026-12-20T12:00:00Z"),
       status: "open", competencia: "2026-12", paid_amount: 0, abatement_amount: 0,
     } });
-    const service = await createDefaultFinancialEntryService();
+    const service = await entryModule.createDefaultFinancialEntryService();
     const actor = { tenantId, userId: actorId, roles: ["finance"] as const, permissions: ["financial_entries:create", "financial_entries:update", "financial_titles:read"] as const };
     const entry = await service.payTitle(actor, titleId, { amount: 60, abatement_amount: 40, abatement_reason: "Acordo T15", account_id: accountId, payment_method: "pix", client_action_id: randomUUID() });
     const [storedTitle, abatements] = await Promise.all([
@@ -52,6 +63,62 @@ if (!connectionString) {
     );
     assert.equal(await prisma.financialEntry.count({ where: { tenant_id: tenantId, title_id: title2.id } }), 0);
     assert.equal(await prisma.financialTitleAbatement.count({ where: { tenant_id: tenantId, title_id: title2.id } }), 0);
+
+    const [entryRepository, accountReader, periodRepository, realUow] = await Promise.all([
+      createPrismaFinancialEntryRepository(),
+      createPrismaAccountReader(),
+      createPrismaFinancialPeriodCloseRepository(),
+      createPrismaFinancialUnitOfWork(),
+    ]);
+    const serviceWithUow = (resolveUow: ConstructorParameters<typeof entryModule.FinancialEntryService>[4]) =>
+      new entryModule.FinancialEntryService(
+        entryRepository,
+        periodRepository,
+        accountReader,
+        titleModule.createDefaultFinancialTitleService,
+        resolveUow,
+      );
+    const title3 = await prisma.financialTitle.create({ data: {
+      tenant_id: tenantId, direction: "receivable", party_type: "customer", party_name: "Cliente T15 rollback",
+      amount: 100, currency: "BRL", issue_date: new Date("2026-12-01T12:00:00Z"), due_date: new Date("2026-12-20T12:00:00Z"),
+      status: "open", competencia: "2026-12", paid_amount: 0, abatement_amount: 0,
+    } });
+    const failingAbatement = serviceWithUow(async () => ({
+      run: (scopedTenantId, work) => realUow.run(scopedTenantId, (ctx) => work({
+        ...ctx,
+        abatements: {
+          ...ctx.abatements,
+          create: async () => { throw new Error("falha-abatimento-t15"); },
+        },
+      })),
+    }));
+    await assert.rejects(
+      () => failingAbatement.payTitle(actor, title3.id, { amount: 60, abatement_amount: 40, abatement_reason: "Falha T15", account_id: accountId, payment_method: "pix", client_action_id: randomUUID() }),
+      /falha-abatimento-t15/,
+    );
+    const title3After = await prisma.financialTitle.findUniqueOrThrow({ where: { id: title3.id } });
+    assert.equal(Number(title3After.paid_amount), 0);
+    assert.equal(Number(title3After.abatement_amount), 0);
+    assert.equal(await prisma.financialEntry.count({ where: { tenant_id: tenantId, title_id: title3.id } }), 0);
+    assert.equal(await prisma.financialTitleAbatement.count({ where: { tenant_id: tenantId, title_id: title3.id } }), 0);
+
+    const title4 = await prisma.financialTitle.create({ data: {
+      tenant_id: tenantId, direction: "receivable", party_type: "customer", party_name: "Cliente T15 período",
+      amount: 100, currency: "BRL", issue_date: new Date("2026-12-01T12:00:00Z"), due_date: new Date("2026-12-20T12:00:00Z"),
+      status: "open", competencia: "2026-12", paid_amount: 0, abatement_amount: 0,
+    } });
+    const closedInsideUow = serviceWithUow(async () => ({
+      run: (scopedTenantId, work) => realUow.run(scopedTenantId, (ctx) => work({
+        ...ctx,
+        assertPeriodOpenShared: async (_competencia, onClosed) => { throw onClosed("2026-12"); },
+      })),
+    }));
+    await assert.rejects(
+      () => closedInsideUow.payTitle(actor, title4.id, { amount: 60, abatement_amount: 40, abatement_reason: "Período T15", account_id: accountId, payment_method: "pix", client_action_id: randomUUID() }),
+      (error: unknown) => (error as { reason?: string }).reason === "period_closed",
+    );
+    assert.equal(await prisma.financialEntry.count({ where: { tenant_id: tenantId, title_id: title4.id } }), 0);
+    assert.equal(await prisma.financialTitleAbatement.count({ where: { tenant_id: tenantId, title_id: title4.id } }), 0);
 
     const client = new Client({ connectionString });
     await client.connect();

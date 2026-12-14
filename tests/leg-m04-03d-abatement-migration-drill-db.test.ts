@@ -16,6 +16,7 @@ if (!connectionString) {
     assert.match(sql, /^BEGIN;/m);
     assert.match(sql, /^COMMIT;/m);
     assert.doesNotMatch(sql, /\bDROP\b|CONCURRENTLY/);
+    assert.equal((sql.match(/status = 'paid' AND/g) ?? []).length, 1);
     assert.equal((sql.match(/paid_amount \+ abatement_amount = amount/g) ?? []).length, 1);
     assert.equal((sql.match(/WHERE reverses_abatement_id IS NOT NULL/g) ?? []).length, 1);
     assert.equal((sql.match(/ALTER TABLE "financial_title_abatements" FORCE ROW LEVEL SECURITY;/g) ?? []).length, 1);
