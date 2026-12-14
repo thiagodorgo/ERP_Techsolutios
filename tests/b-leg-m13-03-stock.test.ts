@@ -504,7 +504,7 @@ test("T-allowlist — DTO só com os campos do contrato", async () => {
     for (const proibido of ["tenant_id", "tenantId", TENANT_A, "unit_amount", "unitAmount", "777.55", "tariff", "tariffId", "storage", "SECRET-STORAGE-DO-NOT-LEAK", "token", "case_number", "caseNumber", "periodSeq", "period_seq", "settled"]) {
       assert.ok(!bruto.includes(proibido), `allowlist: ${proibido} não pode aparecer`);
     }
-    assert.deepEqual(Object.keys(body.data).sort(), ["currency", "items", "limit", "offset", "total", "totalCapped", "totalIntegral"]);
+    assert.deepEqual(Object.keys(body.data).sort(), ["aging", "capDays", "currency", "items", "limit", "offset", "over30", "over90", "total", "totalCapped", "totalIntegral"]);
     assert.deepEqual(Object.keys(body.data.items[0]!).sort(), [
       "branchId", "branchName", "brand", "cappedDue", "days", "enteredAt", "hasActiveExclusion",
       "integralDue", "model", "plate", "processId", "vehicleTypeId", "vehicleTypeName", "yardId", "yardName",

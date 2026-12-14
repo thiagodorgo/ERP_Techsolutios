@@ -17,19 +17,22 @@ import type { AddressInfo } from "node:net";
 import test from "node:test";
 
 import { createApp } from "../src/app.js";
+import { deriveBusinessDate, parseBusinessDate } from "../src/config/business-time.js";
 import { createMemoryChargeService, getMemoryChargeRepositoryForTests } from "../src/modules/charging/charge.service.js";
 import type { Permission, Role } from "../src/modules/core-saas/permissions/catalog.js";
 import { CoreSaasRegistry } from "../src/modules/core-saas/services/core-saas.service.js";
 import { MemoryCoreSaasAdapter } from "../src/modules/core-saas/services/memory-core-saas.adapter.js";
 import { InMemoryCoreSaasStore } from "../src/modules/core-saas/store/core-saas.store.js";
 import { getMemoryImpoundRepositoryForTests } from "../src/modules/impound/impound.service.js";
-import type { LegalRestrictionType } from "../src/modules/impound/impound.types.js";
+import type { ImpoundProcess, LegalRestrictionType } from "../src/modules/impound/impound.types.js";
 import { parsePatiosStatisticsQuery } from "../src/modules/patios-dashboard/patios-dashboard.controller.js";
 import { buildPatiosStatisticsExport } from "../src/modules/patios-dashboard/patios-dashboard.export.js";
 import {
   createMemoryPatiosDashboardService,
   getMemoryPatiosDashboardRepositoryForTests,
+  PatiosDashboardService,
 } from "../src/modules/patios-dashboard/patios-dashboard.service.js";
+import { getMemoryYardRepositoryForTests } from "../src/modules/yard/yard.service.js";
 import {
   PatiosDashboardError,
   type PatiosDashboardActorContext,
@@ -51,8 +54,12 @@ function nowPlus(seconds = 5): Date {
   return new Date(Date.now() + seconds * 1000);
 }
 
-function todayPeriod(): PatiosDashboardPeriodInput {
-  const today = new Date().toISOString().slice(0, 10);
+function todayPeriod(now: Date = new Date()): PatiosDashboardPeriodInput {
+  // "Hoje" é o dia de NEGÓCIO (fuso do produto), o mesmo que o serviço usa para abrir a janela do período.
+  // O dia em UTC adianta-se ao de negócio entre 00:00 e 03:00 UTC: o período virava "amanhã" e o que o teste
+  // semeia com o relógio real ficava fora da janela (T-04 e T-27 vermelhos só nessa faixa de horário).
+  // O `now` é injetável para os casos determinísticos dos dois lados da fronteira 03:00 UTC (EM-PR885-C9-R2 G-2).
+  const today = deriveBusinessDate(now);
   return { startDate: today, endDate: today };
 }
 
@@ -306,20 +313,24 @@ test("T-04 · 10 colunas mapeadas dos campos do processo/eventos + ordem determi
   assert.deepEqual(idsOf(ordered), [early.id, late.id, ...[tieA.id, tieB.id].sort()]);
 
   // (b) Colunas da linha: período = hoje para o débito existir no corte (created_at da memória = now real).
-  const period = todayPeriod();
+  // Um único `now` comanda o período; a entrada é ancorada no MEIO-DIA CIVIL do dia de negócio (parseBusinessDate)
+  // para nunca cruzar a fronteira 03:00 UTC entre todayPeriod e seedProcess (EM-PR885-C9-R2 G-2).
+  const now = new Date();
+  const period = todayPeriod(now);
   const tenantColumns = randomUUID();
-  const process = await seedProcess(tenantColumns, new Date(), {
+  const enteredAt = parseBusinessDate(`${period.startDate}T12:00:00`);
+  const process = await seedProcess(tenantColumns, enteredAt, {
     plate: "ABC1D23",
     category: "CARRO",
     legalBasis: "Art. 271 CTB",
   });
-  await seedReleaseEvent(tenantColumns, process.id, new Date());
-  await seedRestriction(tenantColumns, process.id, "RENAJUD", new Date(Date.now() - 3_600_000), { legacyBlockCode: "VEA77" });
-  await seedRestriction(tenantColumns, process.id, "THEFT", new Date(Date.now() - 3_600_000));
+  await seedReleaseEvent(tenantColumns, process.id, enteredAt);
+  await seedRestriction(tenantColumns, process.id, "RENAJUD", new Date(now.getTime() - 3_600_000), { legacyBlockCode: "VEA77" });
+  await seedRestriction(tenantColumns, process.id, "THEFT", new Date(now.getTime() - 3_600_000));
   const removal = await seedCharge(tenantColumns, process.id, "REMOVAL", "45.50");
   await seedCharge(tenantColumns, process.id, "ADJUSTMENT", "-5.50", removal.id);
 
-  const statistics = await statisticsFor(tenantColumns, period, { now: nowPlus() });
+  const statistics = await statisticsFor(tenantColumns, period, { now: new Date(now.getTime() + 5_000) });
   assert.equal(statistics.analyticalList.length, 1);
   const row = statistics.analyticalList[0]!;
   assert.equal(row.processId, process.id);
@@ -442,23 +453,23 @@ test("T-08 · validação do período: 400 (incompleto, inválido, futuro, inver
   await withMemoryRoute(async (base) => {
     const tenantId = randomUUID();
     const inverted = await fetch(`${base}${ROUTE}?startDate=2026-11-10&endDate=2026-11-01`, {
-      headers: routeHeaders(tenantId, "impound:read"),
+      headers: routeHeaders(tenantId, "impound:read,impound:read_dashboard"),
     });
     assert.equal(inverted.status, 400);
     const invertedBody = (await inverted.json()) as { error: { code: string; reason: string } };
     assert.equal(invertedBody.error.code, "PATIOS_DASHBOARD_INVALID_PERIOD");
     assert.equal(invertedBody.error.reason, "invalid_period_range");
-    const incomplete = await fetch(`${base}${ROUTE}?startDate=2026-11-01`, { headers: routeHeaders(tenantId, "impound:read") });
+    const incomplete = await fetch(`${base}${ROUTE}?startDate=2026-11-01`, { headers: routeHeaders(tenantId, "impound:read,impound:read_dashboard") });
     assert.equal(incomplete.status, 400);
     const future = await fetch(`${base}${ROUTE}?startDate=2099-01-01&endDate=2099-01-02`, {
-      headers: routeHeaders(tenantId, "impound:read"),
+      headers: routeHeaders(tenantId, "impound:read,impound:read_dashboard"),
     });
     assert.equal(future.status, 400);
     const badIndicator = await fetch(`${base}${ROUTE}?startDate=2026-11-01&endDate=2026-11-30&indicator=nope`, {
-      headers: routeHeaders(tenantId, "impound:read"),
+      headers: routeHeaders(tenantId, "impound:read,impound:read_dashboard"),
     });
     assert.equal(badIndicator.status, 400);
-    const withoutDates = await fetch(`${base}${ROUTE}`, { headers: routeHeaders(tenantId, "impound:read") });
+    const withoutDates = await fetch(`${base}${ROUTE}`, { headers: routeHeaders(tenantId, "impound:read,impound:read_dashboard") });
     assert.equal(withoutDates.status, 200, "sem datas = painel de hoje (comportamento anterior)");
   });
 });
@@ -472,7 +483,7 @@ test("T-10 · exportação auditada: metadado mínimo (formato, linhas, período
 
   await withMemoryRoute(async (base) => {
     const forbidden = await fetch(`${base}${ROUTE}?startDate=2026-11-01&endDate=2026-11-30&format=csv`, {
-      headers: routeHeaders(tenantId, "impound:read"),
+      headers: routeHeaders(tenantId, "impound:read,impound:read_dashboard"),
     });
     assert.equal(forbidden.status, 403, "exportar exige reports:export (§4)");
     assert.equal(
@@ -482,7 +493,7 @@ test("T-10 · exportação auditada: metadado mínimo (formato, linhas, período
     );
 
     const allowed = await fetch(`${base}${ROUTE}?startDate=2026-11-01&endDate=2026-11-30&format=csv`, {
-      headers: routeHeaders(tenantId, "impound:read,reports:export"),
+      headers: routeHeaders(tenantId, "impound:read,impound:read_dashboard,reports:export"),
     });
     assert.equal(allowed.status, 200);
     assert.equal(allowed.headers.get("content-type"), "text/csv; charset=utf-8");
@@ -494,7 +505,7 @@ test("T-10 · exportação auditada: metadado mínimo (formato, linhas, período
     assert.ok(!body.includes(p1.id), "o UUID interno NÃO está no CSV (allowlist §2.8)");
 
     const filtered = await fetch(`${base}${ROUTE}?startDate=2026-11-01&endDate=2026-11-30&format=xlsx&indicator=released`, {
-      headers: routeHeaders(tenantId, "impound:read,reports:export"),
+      headers: routeHeaders(tenantId, "impound:read,impound:read_dashboard,reports:export"),
     });
     assert.equal(filtered.status, 200);
     assert.match(filtered.headers.get("content-disposition") ?? "", /estatisticas-patios\.xlsx/);
@@ -531,7 +542,7 @@ test("T-11 · regressão: GET /summary sem período devolve exatamente as 8 chav
   const tenantId = randomUUID();
   await seedProcess(tenantId, new Date("2026-11-05T10:00:00.000Z"));
   await withMemoryRoute(async (base) => {
-    const response = await fetch(`${base}${ROUTE}`, { headers: routeHeaders(tenantId, "impound:read") });
+    const response = await fetch(`${base}${ROUTE}`, { headers: routeHeaders(tenantId, "impound:read,impound:read_dashboard") });
     assert.equal(response.status, 200);
     const payload = (await response.json()) as { data: Record<string, unknown> };
     assert.deepEqual(Object.keys(payload.data).sort(), [
@@ -547,7 +558,7 @@ test("T-11 · regressão: GET /summary sem período devolve exatamente as 8 chav
     assert.ok(!("statistics" in payload.data), "sem período, a chave statistics NÃO existe (JSON idêntico ao de hoje)");
 
     const withPeriod = await fetch(`${base}${ROUTE}?startDate=2026-11-01&endDate=2026-11-30`, {
-      headers: routeHeaders(tenantId, "impound:read"),
+      headers: routeHeaders(tenantId, "impound:read,impound:read_dashboard"),
     });
     assert.equal(withPeriod.status, 200);
     const periodPayload = (await withPeriod.json()) as { data: { statistics?: Record<string, unknown> } };
@@ -595,8 +606,9 @@ test("T-22 · coorte: restrição ativa + débito em aberto com entered_at FORA 
 
 test("T-27 · coerência com o charging (endDate=hoje, corte=now): pendência ⇔ débito em aberto no gate; Débitos == totalDueCents", async () => {
   const tenantId = randomUUID();
-  const period = todayPeriod();
-  const enteredAt = new Date();
+  const now = new Date();
+  const period = todayPeriod(now);
+  const enteredAt = parseBusinessDate(`${period.startDate}T12:00:00`);
   const open = await seedProcess(tenantId, enteredAt);
   const settled = await seedProcess(tenantId, enteredAt);
   const adjusted = await seedProcess(tenantId, enteredAt);
@@ -606,19 +618,19 @@ test("T-27 · coerência com o charging (endDate=hoje, corte=now): pendência �
   await seedCharge(tenantId, settled.id, "REMOVAL", "30.00");
   const adjustedBase = await seedCharge(tenantId, adjusted.id, "REMOVAL", "100.00");
   await seedCharge(tenantId, adjusted.id, "ADJUSTMENT", "-30.00", adjustedBase.id);
-  await seedRestriction(tenantId, financed.id, "FINANCING", new Date(Date.now() - 3_600_000));
+  await seedRestriction(tenantId, financed.id, "FINANCING", new Date(now.getTime() - 3_600_000));
   await getMemoryChargeRepositoryForTests().settleProcess({
     tenantId,
     processId: settled.id,
     estornos: [],
     note: "Baixa de teste",
     actorId: USER_A,
-    occurredAt: new Date(Date.now() - 60_000),
+    occurredAt: new Date(now.getTime() - 60_000),
   });
 
   const chargeService = createMemoryChargeService();
-  const statistics = await statisticsFor(tenantId, period, { now: nowPlus() });
-  const pending = await statisticsFor(tenantId, period, { indicator: "financial_pending", now: nowPlus() });
+  const statistics = await statisticsFor(tenantId, period, { now: new Date(now.getTime() + 5_000) });
+  const pending = await statisticsFor(tenantId, period, { indicator: "financial_pending", now: new Date(now.getTime() + 5_000) });
   const pendingIds = new Set(idsOf(pending));
   assert.equal(pendingIds.size, 3, "aberto + ajustado + financiado");
   assert.ok(pendingIds.has(open.id) && pendingIds.has(adjusted.id) && pendingIds.has(financed.id));
@@ -662,4 +674,97 @@ test("T-30 · corte min(endExclusive, now) com relógio injetado: vigência que 
   const row = statistics.analyticalList[0]!;
   assert.equal(row.renajudFlag, false);
   assert.equal(row.theftFlag, true);
+});
+
+test("T-BIZ-01 · todayPeriod respeita a fronteira do fuso de negócio e a semente do meio-dia civil cai na coorte", async () => {
+  const beforeMidnight = new Date("2026-12-14T02:59:59.999Z");
+  const atMidnight = new Date("2026-12-14T03:00:00.000Z");
+  assert.deepEqual(todayPeriod(beforeMidnight), { startDate: "2026-12-13", endDate: "2026-12-13" });
+  assert.deepEqual(todayPeriod(atMidnight), { startDate: "2026-12-14", endDate: "2026-12-14" });
+
+  for (const now of [beforeMidnight, atMidnight]) {
+    const tenantId = randomUUID();
+    const period = todayPeriod(now);
+    const enteredAt = parseBusinessDate(`${period.startDate}T12:00:00`);
+    assert.equal(deriveBusinessDate(enteredAt), period.startDate, "semente ancorada no meio-dia civil ≡ período");
+    const process = await seedProcess(tenantId, enteredAt);
+    const statistics = await statisticsFor(tenantId, period, { now });
+    assert.equal(indicatorOf(statistics, "apprehended").count, 1, "entrada no meio-dia civil cai na janela do período");
+    assert.deepEqual(idsOf(statistics), [process.id]);
+  }
+});
+
+test("T-V848-04 · volta848_route_yard_id_narrows_or_returns_uniform_404", async () => {
+  const tenantId = randomUUID();
+  const yardRepository = getMemoryYardRepositoryForTests();
+  const yard1 = await yardRepository.createYard({ tenantId, name: "Pátio 1", address: "Rua A, 1", timezone: "America/Sao_Paulo" });
+  const yard2 = await yardRepository.createYard({ tenantId, name: "Pátio 2", address: "Rua B, 2", timezone: "America/Sao_Paulo" });
+  const seededAt = new Date();
+  const seedScopedProcess = (yardId: string, enteredAt: Date, profileId: string = randomUUID()): void => {
+    const process: ImpoundProcess = {
+      id: randomUUID(),
+      tenantId,
+      vehicleUnidentified: false,
+      profileId,
+      status: "ACTIVE_CUSTODY",
+      originAuthority: "Autoridade de teste",
+      custodySeqHead: 0,
+      createdAt: seededAt,
+      updatedAt: seededAt,
+      yardId,
+      enteredAt,
+    };
+    getMemoryImpoundRepositoryForTests().seedProcessForTests(process);
+  };
+  seedScopedProcess(yard1.id, new Date("2026-11-05T12:00:00.000Z"));
+  seedScopedProcess(yard2.id, new Date("2026-11-06T12:00:00.000Z"));
+
+  const parseNow = new Date("2026-12-01T00:00:00.000Z");
+  const yardError = (reason: string) => (error: unknown) =>
+    error instanceof PatiosDashboardError && error.statusCode === 400 && error.reason === reason;
+  assert.throws(() => parsePatiosStatisticsQuery({ yardId: yard1.id }, parseNow), yardError("period_required"));
+  assert.throws(() => parsePatiosStatisticsQuery({ yardId: yard1.id, startDate: "2026-11-01" }, parseNow), yardError("period_incomplete"));
+  assert.throws(
+    () => parsePatiosStatisticsQuery({ startDate: "2026-11-01", endDate: "2026-11-30", yardId: "nao-e-uuid" }, parseNow),
+    yardError("invalid_yard_id"),
+  );
+
+  await withMemoryRoute(async (base) => {
+    const headers = routeHeaders(tenantId, "impound:read,impound:read_dashboard");
+    const noDates = await fetch(`${base}${ROUTE}?yardId=${yard1.id}`, { headers });
+    assert.equal(noDates.status, 400);
+    assert.equal(((await noDates.json()) as { error: { reason: string } }).error.reason, "period_required");
+    const oneDate = await fetch(`${base}${ROUTE}?yardId=${yard1.id}&startDate=2026-11-01`, { headers });
+    assert.equal(oneDate.status, 400);
+    assert.equal(((await oneDate.json()) as { error: { reason: string } }).error.reason, "period_incomplete");
+    const badUuid = await fetch(`${base}${ROUTE}?startDate=2026-11-01&endDate=2026-11-30&yardId=nao-e-uuid`, { headers });
+    assert.equal(badUuid.status, 400);
+    assert.equal(((await badUuid.json()) as { error: { reason: string } }).error.reason, "invalid_yard_id");
+  });
+
+  const yardScopedService = new PatiosDashboardService(
+    getMemoryPatiosDashboardRepositoryForTests(),
+    { async listByUserForTenant() { return [{ scope_type: "YARD", yard_id: yard1.id }]; } },
+    yardRepository,
+  );
+  const actor = actorFor(tenantId, ["impound:read", "impound:read_dashboard"]);
+  const narrowed = await yardScopedService.getSummary(actor, { period: NOV, type: "situation", yardId: yard1.id });
+  assert.equal(narrowed.statistics!.indicators.find((indicator) => indicator.key === "apprehended")?.count, 1, "ator YARD vê só o pátio autorizado");
+  const notAuthorized = () => yardScopedService.getSummary(actor, { period: NOV, type: "situation", yardId: yard2.id });
+  await assert.rejects(notAuthorized, (error: unknown) => error instanceof PatiosDashboardError && error.statusCode === 404 && error.code === "PATIOS_DASHBOARD_YARD_NOT_FOUND");
+  const nonexistent = () => yardScopedService.getSummary(actor, { period: NOV, type: "situation", yardId: randomUUID() });
+  await assert.rejects(nonexistent, (error: unknown) => error instanceof PatiosDashboardError && error.statusCode === 404 && error.code === "PATIOS_DASHBOARD_YARD_NOT_FOUND");
+  const authorityId = randomUUID();
+  seedScopedProcess(yard1.id, new Date("2026-11-07T12:00:00.000Z"), authorityId);
+  const authorityScopedService = new PatiosDashboardService(
+    getMemoryPatiosDashboardRepositoryForTests(),
+    { async listByUserForTenant() { return [{ scope_type: "AUTHORITY", jurisdiction_profile_id: authorityId }]; } },
+    yardRepository,
+  );
+  const authorityNarrowed = await authorityScopedService.getSummary(actor, { period: NOV, type: "situation" });
+  assert.equal(
+    authorityNarrowed.statistics!.indicators.find((indicator) => indicator.key === "apprehended")?.count,
+    1,
+    "ator AUTHORITY vê só os processos do perfil jurisdicionado",
+  );
 });

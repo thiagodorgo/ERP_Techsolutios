@@ -6,8 +6,10 @@ import { CoreSaasError } from "../core-saas/types/core-saas.types.js";
 export const FISCAL_DOCUMENT_TYPE = "NFSE" as const;
 export type FiscalDocumentType = typeof FISCAL_DOCUMENT_TYPE;
 
-export const FISCAL_DOCUMENT_STATUSES = ["DRAFT", "PROCESSING", "UNKNOWN", "CONFIRMED", "REJECTED", "CANCELLED"] as const;
+export const FISCAL_DOCUMENT_STATUSES = ["DRAFT", "PROCESSING", "UNKNOWN", "CONFIRMED", "REJECTED", "CANCELLING", "CANCELLED"] as const;
 export type FiscalDocumentStatus = (typeof FISCAL_DOCUMENT_STATUSES)[number];
+
+export const FISCAL_DOCUMENT_LIVE_STATUSES = ["DRAFT", "PROCESSING", "UNKNOWN", "CONFIRMED", "CANCELLING"] as const;
 
 export const FISCAL_DOCUMENT_DISPATCH_STATES = ["PENDING", "LEASED", "SENT", "UNKNOWN", "DONE", "REJECTED"] as const;
 export type FiscalDocumentDispatchState = (typeof FISCAL_DOCUMENT_DISPATCH_STATES)[number];
@@ -54,6 +56,13 @@ export type FiscalDocument = {
   readonly yardId: string;
   readonly documentType: FiscalDocumentType;
   readonly status: FiscalDocumentStatus;
+  readonly number?: string | null;
+  readonly accessKey?: string | null;
+  readonly confirmedAt?: Date | null;
+  readonly cancelledAt?: Date | null;
+  readonly rejectionMessage?: string | null;
+  readonly archivedAt?: Date | null;
+  readonly cancelReason?: string | null;
   readonly totalAmount: string;
   readonly currency: string;
   readonly recipientRole: FiscalRecipientRole;
@@ -67,11 +76,34 @@ export type FiscalDocument = {
   readonly payloadDigest: string;
   readonly dispatchState: FiscalDocumentDispatchState;
   readonly dispatchLeaseUntil?: Date | null;
+  readonly dispatchGeneration?: number;
+  readonly refreshLeaseUntil?: Date | null;
+  readonly refreshGeneration?: number;
+  readonly nextRefreshAt?: Date | null;
+  readonly cancelDispatchState?: string;
+  readonly cancelLeaseUntil?: Date | null;
+  readonly cancelGeneration?: number;
+  readonly cancelActionId?: string | null;
+  readonly cancelRequestedAt?: Date | null;
+  readonly cancelFailureCode?: string | null;
   readonly externalId?: string | null;
   readonly issuedAt?: Date | null;
   readonly failureCode?: string | null;
   readonly createdAt: Date;
   readonly updatedAt: Date;
+};
+
+export const PRINTABLE_FISCAL_DOCUMENT_STATUSES = ["CONFIRMED", "CANCELLED"] as const;
+
+export type FiscalDocumentProjection = {
+  readonly processId: string;
+  readonly currentYardId: string | null;
+  readonly id: string;
+  readonly chargeId: string;
+  readonly documentType: FiscalDocumentType;
+  readonly status: FiscalDocumentStatus;
+  readonly externalId: string | null;
+  readonly issuedAt: Date | null;
 };
 
 export type FiscalDocumentProcessContext = {
@@ -88,4 +120,8 @@ export class FiscalDocumentError extends CoreSaasError {
 
 export function stableNfseDispatchKey(documentId: string): string {
   return `nfse-${documentId}`;
+}
+
+export function stableNfseCancelKey(documentId: string): string {
+  return `nfse-cancel-${documentId}`;
 }

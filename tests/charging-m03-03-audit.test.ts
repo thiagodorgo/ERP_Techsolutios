@@ -61,6 +61,19 @@ before(async () => {
     import("../src/modules/tariffs/tariff.service.js"),
     import("../src/modules/price-tables/price-table.service.js"),
   ]);
+  // B-LEG-M03-03r — portão de pátio da cobrança lê a MESMA semente de impound em memória que este arnês já usa,
+  // em vez do `createDefaultImpoundService()` env-gated (que no job `backend` chega a um armazém vazio/porta errada).
+  const [{ setChargeScopeHooksForTests }, { ImpoundError }] = await Promise.all([
+    import("../src/modules/charging/charge.process-access.js"),
+    import("../src/modules/impound/impound.types.js"),
+  ]);
+  setChargeScopeHooksForTests({
+    processReader: async (actor, processId) => {
+      const process = await impound.getMemoryImpoundRepositoryForTests().findProcessById(actor.tenantId, processId);
+      if (!process) throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
+      return process;
+    },
+  });
   const service = charge.createMemoryChargeService();
   const app = express();
   app.use(express.json());
@@ -108,6 +121,8 @@ before(async () => {
 
 after(async () => {
   if (server) await new Promise<void>((resolve) => server!.close(() => resolve()));
+  // B-LEG-M03-03r — o gancho é estado de módulo e não é limpo por resetChargeRuntimeForTests: reset obrigatório.
+  (await import("../src/modules/charging/charge.process-access.js")).setChargeScopeHooksForTests({});
 });
 
 async function call(method: string, route: string, body?: unknown): Promise<{ status: number; body: any }> {

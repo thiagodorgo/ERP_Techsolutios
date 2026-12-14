@@ -264,6 +264,22 @@ export function parsePeriodField(value: unknown): ImpoundPeriodField {
 // Aceita "YYYY-MM-DD" ou ISO completo. Data-only = meia-noite BR-LOCAL (fuso de negócio, parseBusinessDate),
 // NUNCA meia-noite UTC: o período é um intervalo de DIAS DE NEGÓCIO (aceite 009, "fim do dia 15 incluso").
 // O repositório fecha o fim do dia no periodEnd com endOfBusinessDay (fim do dia em São Paulo, inclusive).
+// B-LEG-M01-11 (11a) — deep link do painel: `?group=situation:<status-fsm>` abre na lista a MESMA população do
+// grupo 047. Devolve o status FSM; o serviço combina com queue/status (interseção). M-08 muta esta função para
+// ignorar o filtro.
+export function parseOptionalAnalyticsGroup(value: unknown): ImpoundStatus | undefined {
+  const raw = optionalString(value, 80);
+  if (raw === undefined) return undefined;
+  if (!raw.startsWith("situation:")) {
+    throw new ImpoundError(400, "IMPOUND_FILTER_INVALID", "invalid_group", "group must be a situation:<status> key from the dashboard.");
+  }
+  const status = raw.slice("situation:".length);
+  const normalized = status.toUpperCase();
+  if (!(IMPOUND_STATUSES as readonly string[]).includes(normalized)) {
+    throw new ImpoundError(400, "IMPOUND_FILTER_INVALID", "invalid_group", `Unknown dashboard group: ${raw}.`);
+  }
+  return normalized as ImpoundStatus;
+}
 export function parseOptionalDate(value: unknown, field: string): Date | undefined {
   const normalized = optionalString(value);
   if (normalized === undefined) return undefined;
@@ -360,6 +376,29 @@ export function parseOtherDestinationExitBody(body: Record<string, unknown>): Ot
   const exitAt = parseExitAt(body.exit_at ?? body.exitAt);
   const reason = assertNonEmptyString(body.reason, "reason", 500);
   return { destinationType, destinationRef, destinationYardId, destinationSpotId, exitAt, reason };
+}
+
+// B-LEG-M01-01b — payload da saída judicial. A ordem judicial É a autoridade: número do processo/mandado, vara,
+// identificação funcional do oficial e documento/referência da ordem são TODOS obrigatórios (authorityMissing/
+// recipientMissing do EM-3b nascem aqui, 400). O débito é apurado pelo SERVIDOR (chargeState/getPublicSummary),
+// nunca vem do corpo. exit_at é o instante efetivo informado pelo operador (mesma validação da saída comum).
+export type JudicialExitDraft = {
+  readonly courtCaseNumber: string;
+  readonly courtName: string;
+  readonly officerName: string;
+  readonly officerFunctionalId: string;
+  readonly orderReference: string;
+  readonly exitAt: Date;
+};
+
+export function parseJudicialExitBody(body: Record<string, unknown>): JudicialExitDraft {
+  const courtCaseNumber = assertNonEmptyString(body.court_case_number ?? body.courtCaseNumber, "court_case_number", 160);
+  const courtName = assertNonEmptyString(body.court_name ?? body.courtName, "court_name", 160);
+  const officerName = assertNonEmptyString(body.officer_name ?? body.officerName, "officer_name", 160);
+  const officerFunctionalId = assertNonEmptyString(body.officer_functional_id ?? body.officerFunctionalId, "officer_functional_id", 80);
+  const orderReference = assertNonEmptyString(body.order_reference ?? body.orderReference, "order_reference", 240);
+  const exitAt = parseExitAt(body.exit_at ?? body.exitAt);
+  return { courtCaseNumber, courtName, officerName, officerFunctionalId, orderReference, exitAt };
 }
 
 // B-LEG-M02-10b — motivo da correção da vistoria concluída: obrigatório, 5 a 500 caracteres depois do trim

@@ -1,8 +1,9 @@
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, type ReactNode } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
 
 import { PermissionGuard } from "./guards/PermissionGuard";
 import { AppProviders } from "./providers/AppProviders";
+import { usePermissions } from "./providers/PermissionProvider";
 import { AppShell } from "./layouts/AppShell";
 import { PlatformLayout } from "./layouts/PlatformLayout";
 import { ChecklistEditorPage } from "./modules/checklists/pages/ChecklistEditorPage";
@@ -188,6 +189,16 @@ const PlatformTenantsPage = lazy(() =>
     default: m.PlatformTenantsPage,
   })),
 );
+
+// B-LEG-M11-08b (G1) — a entrada do acervo: `legacy_archive:read_yard` OU a concessão individual das TRÊS chaves de
+// pessoas (`legacy_archive:read` E `legacy_archive:read_people` E `users.read`), a mesma interseção que o servidor já
+// aceita para o recorte de pessoas. É conjunção, nunca "qualquer uma". O `PermissionGuard` real segue cuidando de
+// carregamento, login e do estado "Acesso não autorizado"; o servidor continua sendo a autoridade.
+export function LegacyArchiveRouteGuard({ children }: { readonly children: ReactNode }) {
+  const { can } = usePermissions();
+  const byGrant = can("legacy_archive:read") && can("legacy_archive:read_people") && can("users.read");
+  return <PermissionGuard permissions={byGrant ? ["legacy_archive:read"] : ["legacy_archive:read_yard"]}>{children}</PermissionGuard>;
+}
 
 function PageLoader() {
   return <div style={{ padding: "2rem", textAlign: "center" }}>Carregando...</div>;
@@ -879,9 +890,9 @@ export function App() {
             <Route
               path="/legacy-archive"
               element={
-                <PermissionGuard permissions={["legacy_archive:read_yard"]}>
+                <LegacyArchiveRouteGuard>
                   <LegacyArchivePage />
-                </PermissionGuard>
+                </LegacyArchiveRouteGuard>
               }
             />
             <Route

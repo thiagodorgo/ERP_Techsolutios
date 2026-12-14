@@ -2,7 +2,7 @@ import type { Request } from "express";
 
 import { recordRequestAuditBestEffort } from "../core-saas/audit/audit-request-context.js";
 import { requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
-import { toFiscalDocumentDto } from "./fiscal.dto.js";
+import { toFiscalDocumentDto, toFiscalDocumentReadDto, toFiscalDocumentListDto } from "./fiscal.dto.js";
 import type { FiscalDocumentService } from "./fiscal-document.service.js";
 
 export type FiscalDocumentServiceResolver = () => Promise<FiscalDocumentService>;
@@ -27,6 +27,63 @@ export class FiscalDocumentController {
     const document = await service.status(actor, this.target(request));
     await this.audit(request, "fiscal.document.read", document.id, { status: document.status });
     return { status: 200, data: toFiscalDocumentDto(document) };
+  }
+
+  async read(request: Request) {
+    const [service, actor] = await this.context(request);
+    const document = await service.read(actor, String(request.params.documentId));
+    await this.audit(request, "fiscal.document.read", document.id, { status: document.status });
+    return { status: 200, data: toFiscalDocumentReadDto(document) };
+  }
+
+  async refresh(request: Request) {
+    const [service, actor] = await this.context(request);
+    const document = await service.refresh(actor, String(request.params.documentId));
+    await this.audit(request, "fiscal.document.refresh", document.id, { status: document.status });
+    return { status: 200, data: this.actionData(actor.permissions, document) };
+  }
+
+  async cancel(request: Request) {
+    const [service, actor] = await this.context(request);
+    const result = await service.cancel(actor, String(request.params.documentId), request.body ?? {});
+    await this.audit(request, "fiscal.document.cancel_requested", result.document.id, {
+      status: result.document.status, replayed: result.replayed,
+    });
+    return { status: 202, data: this.actionData(actor.permissions, result.document) };
+  }
+
+  async archive(request: Request) {
+    const [service, actor] = await this.context(request);
+    const result = await service.archiveRejected(actor, String(request.params.documentId), request.body ?? {});
+    await this.audit(request, "fiscal.document.archived", result.document.id, {
+      status: result.document.status, replayed: result.replayed,
+    });
+    return { status: 200, data: this.actionData(actor.permissions, result.document) };
+  }
+
+  async fetchPdf(request: Request) {
+    const [service, actor] = await this.context(request);
+    const result = await service.fetchPdf(actor, this.target(request));
+    await this.audit(request, "fiscal.document.print_requested", result.document.id, { status: result.document.status });
+    return result;
+  }
+
+  async listForProcess(request: Request) {
+    const [service, actor] = await this.context(request);
+    const rows = await service.listForProcess(actor, String(request.params.processId));
+    return { status: 200, data: rows.map(toFiscalDocumentListDto) };
+  }
+
+  async summarizeForProcesses(request: Request) {
+    const [service, actor] = await this.context(request);
+    const raw = typeof request.query.processIds === "string" ? request.query.processIds.split(",") : [];
+    return { status: 200, data: await service.summarizeForProcesses(actor, raw) };
+  }
+
+  private actionData(permissions: readonly string[], document: import("./fiscal-document.types.js").FiscalDocument) {
+    return permissions.includes("fiscal_documents:read")
+      ? toFiscalDocumentReadDto(document)
+      : { id: document.id, status: document.status };
   }
 
   private target(request: Request) {

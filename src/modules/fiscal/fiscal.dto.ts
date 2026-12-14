@@ -32,3 +32,30 @@ export function toFiscalDocumentDto(document: import("./fiscal-document.types.js
     recipientRole: document.recipientRole,
   };
 }
+
+export function toFiscalDocumentReadDto(document: import("./fiscal-document.types.js").FiscalDocument) {
+  return {
+    ...toFiscalDocumentDto(document),
+    documentType: document.documentType,
+    number: document.number ?? null,
+    issuedAt: document.issuedAt?.toISOString() ?? null,
+    confirmedAt: document.confirmedAt?.toISOString() ?? null,
+    cancelledAt: document.cancelledAt?.toISOString() ?? null,
+    rejectionMessage: document.rejectionMessage ?? null,
+    cancelReason: document.cancelReason ?? null,
+    failureCode: document.failureCode ?? null,
+    archivedAt: document.archivedAt?.toISOString() ?? null,
+    capabilities: { canRefresh: false, canCancel: false, canArchive: false },
+  };
+}
+
+export function toFiscalDocumentListDto(document: import("./fiscal-document.service.js").FiscalDocumentListItem) {
+  return {
+    id: document.id,
+    chargeId: document.chargeId,
+    documentType: document.documentType,
+    status: document.status,
+    canOpen: document.canOpen,
+    issuedAt: document.issuedAt?.toISOString() ?? null,
+  };
+}

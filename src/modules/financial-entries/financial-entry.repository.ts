@@ -43,6 +43,18 @@ export interface FinancialEntryAggregateReader {
   aggregate(input: AggregateFinancialEntryInput): Promise<readonly FinancialEntryAggregateItem[]>;
 }
 
+// B-LEG-M04-03c (R6.2) — leitor do detentor da chave de idempotência da baixa. FORA do contrato
+// `FinancialEntryRepository` de propósito, no molde do `FinancialEntryAggregateReader` (Ω4-4): a
+// releitura roda DEPOIS do rollback da unidade, pelo repositório base (estado commitado), nunca pelo
+// `ctx.entries` journalado. Implementado pelo InMemory e pelos dois Prisma.
+export interface FinancialEntryReplayReader {
+  findActiveEntryByTitleAndClientActionId(
+    tenantId: string,
+    titleId: string,
+    clientActionId: string,
+  ): Promise<FinancialEntry | undefined>;
+}
+
 // Leitor da Conta financeira (surrogate da FK composta): resolve moeda/atividade/saldo de abertura da
 // conta que recebe/paga. InMemory lê o repositório de Contas (mesmo singleton do Ω4-1); Prisma consulta
 // financial_accounts dentro da RLS. undefined ⇒ conta inexistente para o tenant.
@@ -74,6 +86,15 @@ export function invalidAccountReferenceError(): FinancialEntryError {
   );
 }
 
+export function invalidFinancialCategoryReferenceError(): FinancialEntryError {
+  return new FinancialEntryError(
+    400,
+    "FINANCIAL_ENTRY_INVALID",
+    "invalid_financial_category_reference",
+    "The referenced financial category is not an active, visible HISTORICO category for this tenant.",
+  );
+}
+
 export function accountInactiveError(): FinancialEntryError {
   return new FinancialEntryError(422, "FINANCIAL_ENTRY_UNPROCESSABLE", "account_inactive", "The referenced financial account is inactive.");
 }
@@ -94,6 +115,13 @@ export function periodClosedError(competencia: string): FinancialEntryError {
 // Replay do MESMO pagamento (mesmo client_action_id do título) → 409 (rede do índice parcial de idempotência).
 export function duplicatePaymentError(): FinancialEntryError {
   return new FinancialEntryError(409, "FINANCIAL_ENTRY_CONFLICT", "duplicate_payment", "A payment with this client action id already exists for this title.");
+}
+
+// B-LEG-M04-03c (R6.4/R6.5) — colisão que NÃO é a repetição do mesmo ator/ação (outro ator, outro
+// valor/conta/meio/data, lançamento antigo sem created_by, ou leitura de classificação falha/ausente).
+// O conflito é OPACO: nunca `details` (não revela lançamento, ator nem organização do detentor).
+export function clientActionConflictError(): FinancialEntryError {
+  return new FinancialEntryError(409, "FINANCIAL_ENTRY_CONFLICT", "client_action_conflict", "A payment with this client action id conflicts with another payment for this title.");
 }
 
 // Estornar o MESMO lançamento 2× → 409 (idempotência por reversal_of).
@@ -176,7 +204,7 @@ export function reconciliationStaleError(): FinancialEntryError {
   );
 }
 
-export class InMemoryFinancialEntryRepository implements FinancialEntryRepository, FinancialEntryAggregateReader {
+export class InMemoryFinancialEntryRepository implements FinancialEntryRepository, FinancialEntryAggregateReader, FinancialEntryReplayReader {
   private readonly entries = new Map<string, FinancialEntry>();
 
   async create(input: CreateFinancialEntryInput): Promise<FinancialEntry> {
@@ -360,6 +388,22 @@ export class InMemoryFinancialEntryRepository implements FinancialEntryRepositor
       if (entry.tenantId === tenantId) this.entries.delete(id);
     }
     for (const row of rows) this.entries.set(row.id, { ...row });
+  }
+
+  // B-LEG-M04-03c (R6.2) — o leitor devolve o LANÇAMENTO (o privado abaixo devolve booleano), com o
+  // MESMO filtro: organização + título + chave + lançamento ativo. Nunca atravessa organização.
+  async findActiveEntryByTitleAndClientActionId(
+    tenantId: string,
+    titleId: string,
+    clientActionId: string,
+  ): Promise<FinancialEntry | undefined> {
+    return [...this.entries.values()].find(
+      (entry) =>
+        entry.tenantId === tenantId &&
+        entry.titleId === titleId &&
+        entry.clientActionId === clientActionId &&
+        entry.deletedAt == null,
+    );
   }
 
   private findActiveByClientAction(tenantId: string, titleId: string, clientActionId: string): boolean {

@@ -39,6 +39,7 @@ export type FinancialEntry = {
   readonly currency: string;
   readonly paymentMethod: string;
   readonly category?: string;
+  readonly financialCategoryId?: string;
   readonly occurredAt: Date;
   readonly competencia: string;
   readonly description?: string;
@@ -56,6 +57,16 @@ export type FinancialEntry = {
   readonly deletedAt?: Date;
 };
 
+// B-LEG-M04-03c (R6.3) — `details` ALLOWLISTADO da repetição VERDADEIRA (mesmo ator, mesma ação). Só
+// a repetição verdadeira leva `details`; a colisão opaca de R6.4/R6.5 vai SEM `details`. `entry` é o
+// MESMO corpo que o 201 devolveu (serializado por toFinancialEntryDto, §2.8: sem tenant_id, sem
+// client_action_id, sem deleted_at). `reversed` = há estorno ativo desse lançamento (R6.7).
+export type FinancialEntryReplayDetails = {
+  readonly replayed: true;
+  readonly reversed: boolean;
+  readonly entry: Readonly<Record<string, unknown>>;
+};
+
 // title_id/reversal_of NÃO entram pelo create público (avulso). title_id vem só da liquidação
 // (payTitle); reversal_of vem só do estorno (reverse). reconciled nasce false (Ω4-5).
 export type CreateFinancialEntryInput = {
@@ -67,6 +78,7 @@ export type CreateFinancialEntryInput = {
   readonly currency: string;
   readonly paymentMethod: string;
   readonly category?: string;
+  readonly financialCategoryId?: string;
   readonly occurredAt: Date;
   readonly competencia: string;
   readonly description?: string;
@@ -109,6 +121,9 @@ export type ListFinancialEntryInput = {
   readonly accountId?: string;
   readonly direction?: string;
   readonly category?: string;
+  // B-LEG-M13-08 (08a, R-1850.1) — filtro por MEIO DE PAGAMENTO do extrato, por igualdade, aplicado no servidor (o
+  // bloco de meio clicável). Só leitura: não toca create/update/reconcile nem o agregado dos cards.
+  readonly paymentMethod?: string;
   readonly reconciled?: boolean;
   readonly divergenceType?: string;
   readonly occurredFrom?: Date;

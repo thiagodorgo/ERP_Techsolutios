@@ -1,5 +1,5 @@
-import type { FinancialReportFilters, FinancialReportView, ReportDateType, ReportExportFormat, StockRecorte, StockReportFilters } from "./report.types.js";
-import { ReportError } from "./report.types.js";
+import type { FinancialReportFilters, FinancialReportView, ReportDateType, ReportExportFormat, StockOrder, StockRecorte, StockReportFilters } from "./report.types.js";
+import { ReportError, STOCK_ORDERS } from "./report.types.js";
 
 const VIEWS = new Set<FinancialReportView>(["receivable_open", "receivable_paid", "payable_open", "payable_paid"]);
 const DATE_TYPES = new Set<ReportDateType>(["issue", "due", "payment"]);
@@ -36,7 +36,38 @@ export function parseStockReportFilters(query: Record<string, unknown>): StockRe
   const recorte = query.recorte ?? "estoque";
   if (typeof recorte !== "string" || !RECORTES.has(recorte as StockRecorte)) invalid("recorte_invalid");
   const vehicleType = optionalUuid(query.vehicle_type_id ?? query.vehicleTypeId, "vehicle_type_id_invalid", "vehicleTypeId");
-  return { recorte: recorte as StockRecorte, ...vehicleType };
+  // B-LEG-M13-03 F1b: filtros opcionais (dias, pátio, placa) e ordenação fechada (desconhecido ⇒ 400).
+  const daysMin = optionalDays(query.days_min ?? query.daysMin, "days_min_invalid");
+  const daysMax = optionalDays(query.days_max ?? query.daysMax, "days_max_invalid");
+  if (daysMin !== undefined && daysMax !== undefined && daysMin > daysMax) invalid("days_range_invalid");
+  const yard = optionalUuid(query.yard_id ?? query.yardId, "yard_id_invalid", "yardId");
+  const plate = optionalPlate(query.plate);
+  const order = query.order;
+  if (order !== undefined && (typeof order !== "string" || !(STOCK_ORDERS as readonly string[]).includes(order))) invalid("order_invalid");
+  return {
+    recorte: recorte as StockRecorte,
+    ...vehicleType,
+    ...(daysMin !== undefined ? { daysMin } : {}),
+    ...(daysMax !== undefined ? { daysMax } : {}),
+    ...yard,
+    ...(plate !== undefined ? { plate } : {}),
+    ...(order !== undefined ? { order: order as StockOrder } : {}),
+  };
+}
+
+function optionalDays(value: unknown, reason: string): number | undefined {
+  if (value === undefined) return undefined;
+  const parsed = typeof value === "string" && /^\d{1,6}$/.test(value) ? Number(value) : NaN;
+  if (!Number.isInteger(parsed)) invalid(reason);
+  return parsed;
+}
+
+function optionalPlate(value: unknown): string | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== "string") invalid("plate_invalid");
+  const normalized = (value as string).toUpperCase().replace(/[^A-Z0-9]/g, "");
+  if (normalized.length === 0 || normalized.length > 10) invalid("plate_invalid");
+  return normalized;
 }
 
 export function parsePagination(query: Record<string, unknown>): { limit: number; offset: number } {

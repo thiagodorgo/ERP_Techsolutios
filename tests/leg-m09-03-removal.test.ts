@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import test from "node:test";
+import test, { after, before } from "node:test";
 import { readFile } from "node:fs/promises";
 
 import { classifyApiRoute } from "../src/modules/navigation/route-modules.js";
 import { M03_FLOW_CONTRACTS, M03_SCREEN_PERMISSIONS } from "../src/modules/charging/m03-access.contract.js";
 import { createChargeServiceWithRemovalRunner, getMemoryChargeRepositoryForTests, resetChargeRuntimeForTests } from "../src/modules/charging/charge.service.js";
+import { setChargeScopeHooksForTests, type ChargeProcessReader } from "../src/modules/charging/charge.process-access.js";
 import { getMemoryImpoundRepositoryForTests, resetImpoundRuntimeForTests } from "../src/modules/impound/impound.service.js";
+import { ImpoundError, type ImpoundProcess } from "../src/modules/impound/impound.types.js";
 import { getMemoryServiceCatalogRepositoryForTests, resetServiceCatalogRuntimeForTests } from "../src/modules/service-catalog/service-catalog.service.js";
 import { ChargeError, type AccrualContext, type CreateRemovalChargeInput, type ProcessCharge,
   type RemovalChargePort, type RemovalTariffTieBreakRecorder, type RemovalUnitContext,
@@ -23,10 +25,12 @@ const ACTION_B = "55555555-5555-4555-8555-555555555555";
 const CATALOG = "66666666-6666-4666-8666-666666666666";
 const TABLE = "77777777-7777-4777-8777-777777777777";
 const ACTOR = { tenantId: TENANT, userId: "88888888-8888-4888-8888-888888888888", roles: [], permissions: [] };
+const OTHER_PROCESS = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const OTHER_TENANT = "99999999-9999-4999-8999-999999999999";
 
 class RemovalMemoryPort implements RemovalChargePort {
   readonly rows: ProcessCharge[] = [];
-  readonly contexts = new Map<string, AccrualContext>([[PROCESS_A, context(PROCESS_A)], [PROCESS_B, context(PROCESS_B)]]);
+  readonly contexts = new Map<string, AccrualContext>([[PROCESS_A, context(PROCESS_A)], [PROCESS_B, context(PROCESS_B)], [OTHER_PROCESS, context(OTHER_PROCESS, OTHER_TENANT)]]);
   async loadAccrualContext(tenantId: string, processId: string) { return tenantId === TENANT ? this.contexts.get(processId) : undefined; }
   async findRemovalByClientAction(tenantId: string, clientActionId: string) {
     return this.rows.find((row) => row.tenantId === tenantId && row.clientActionId === clientActionId);
@@ -45,12 +49,33 @@ class RemovalMemoryPort implements RemovalChargePort {
   }
 }
 
-function context(processId: string): AccrualContext {
-  return { tenantId: TENANT, processId, enteredAt: new Date("2026-12-10T10:00:00.000Z"), timezone: "UTC",
+function context(processId: string, tenantId: string = TENANT): AccrualContext {
+  return { tenantId, processId, enteredAt: new Date("2026-12-10T10:00:00.000Z"), timezone: "UTC",
     scope: "PUBLIC_AGREEMENT", model: "CALENDAR_DAY", cap: "UNLIMITED", suspensions: [] };
 }
 
+const PROCESS_SEED_NOW = new Date("2026-12-10T10:00:00.000Z");
+
+function seededProcess(processId: string, tenantId: string): ImpoundProcess {
+  return { id: processId, tenantId, vehicleUnidentified: true, profileId: randomUUID(), status: "ACTIVE_CUSTODY",
+    originAuthority: "Autoridade", custodySeqHead: 0, createdAt: PROCESS_SEED_NOW, updatedAt: PROCESS_SEED_NOW };
+}
+
+/** Portão de cobrança em memória: resolve pelo repositório de impound semeado; 404 `IMPOUND_NOT_FOUND` fora do recorte. */
+const seededChargeProcessReader: ChargeProcessReader = async (actor, processId) => {
+  const process = await getMemoryImpoundRepositoryForTests().findProcessById(actor.tenantId, processId);
+  if (!process) throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
+  return process;
+};
+
+before(() => setChargeScopeHooksForTests({ processReader: seededChargeProcessReader }));
+after(() => setChargeScopeHooksForTests({}));
+
 async function fixture(options: { tariffs?: number; catalog?: string; record?: RemovalTariffTieBreakRecorder } = {}) {
+  const impound = getMemoryImpoundRepositoryForTests();
+  impound.seedProcessForTests(seededProcess(PROCESS_A, TENANT));
+  impound.seedProcessForTests(seededProcess(PROCESS_B, TENANT));
+  impound.seedProcessForTests(seededProcess(OTHER_PROCESS, OTHER_TENANT));
   const port = new RemovalMemoryPort(); const tariffRepo = new InMemoryTariffRepository();
   const tariffs: Tariff[] = [];
   for (let index = 0; index < (options.tariffs ?? 1); index += 1) {
@@ -164,4 +189,10 @@ test("T-15: contrato M03 conserva 012 e acrescenta 007", () => {
 
 test("T-16: rota removal classifica patios e nunca route_module_unclassified", () => {
   assert.deepEqual(classifyApiRoute("POST", "/api/v1/impound-processes/:processId/charges/removal"), { kind: "MODULO", modules: ["patios"] });
+});
+
+test("M-EM-C9-STUB-3: processo de outra organização falha no portão", async () => {
+  const { service } = await fixture();
+  await assert.rejects(() => service.createRemoval(ACTOR, OTHER_PROCESS, { client_action_id: ACTION_A }),
+    (error: unknown) => error instanceof ChargeError && error.statusCode === 404 && error.code === "CHARGE_PROCESS_NOT_FOUND");
 });

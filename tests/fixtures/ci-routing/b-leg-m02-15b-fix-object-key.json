@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-leg-m02-15b-fix-object-key.test.ts",
+  "destination": "backend",
+  "reason": "Teste sem banco da identidade e do armazenamento da peca por origem (B-LEG-M02-15b-fix PR-1)."
+}

@@ -90,6 +90,10 @@ Escalate when any of the following are true:
 - Exception handling should preserve traceability across product, operations, security, and audit
 - No exception path should become a hidden permanent policy
 
+## Revogação de liberação por autoridade (B-LEG-M09-05)
+- A revogação não tem teto financeiro próprio. Exige permissão efetiva `release:revert`, autor diferente de quem aprovou, motivo obrigatório e registro de auditoria com organização, autor, decisão revertida e horário.
+- No console, exige também `impound:transition`; no portal, a credencial deve estar ativa e no escopo autorizado do órgão e das unidades vinculadas. A autorização, o documento e a quitação originais permanecem íntegros; revogar não produz estorno automático.
+
 ## Operational guidance
 - Approval patterns should remain understandable to end users and operators
 - Approval burden should scale with impact, not with unnecessary bureaucracy

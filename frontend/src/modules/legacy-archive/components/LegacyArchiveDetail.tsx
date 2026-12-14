@@ -1,10 +1,15 @@
 import type { ReactNode } from "react";
 
-import { formatErpInstant, formatLegacyBusinessDate, legacyPeriodStateLabel, legacyRecordClassLabel } from "../legacy-archive.labels";
+import { formatErpInstant, formatLegacyBusinessDate, legacyPeriodStateLabel, legacyRecordClassLabel, legacySourceLabel } from "../legacy-archive.labels";
 import type { LegacyArchiveRecord } from "../legacy-archive.types";
+import { LegacyPeopleDetail } from "./LegacyPeopleDetail";
+
+/** O valor que o servidor põe no lugar de toda credencial (`LEGACY_CREDENTIAL_REMOVED`); a tela nunca o mostra cru. */
+const CREDENTIAL_REMOVED = "credencial removida";
 
 function formatPayloadValue(value: unknown): string {
   if (value === null || value === undefined || value === "") return "—";
+  if (value === CREDENTIAL_REMOVED) return "Removida na migração";
   if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") return String(value);
   try {
     return JSON.stringify(value);
@@ -24,19 +29,22 @@ function Field({ label, children }: { readonly label: string; readonly children:
 
 // B-LEG-M14-08 — detalhe da linha no padrão D-PADRAO-BLOCOS-CLICAVEIS. Mostra SOMENTE o payload já
 // sanitizado pelo backend (`toLegacyArchiveRecordDto`); nunca chave externa, base64, storage key ou payload cru.
+// B-LEG-M11-08b: a origem sai pelo rótulo da fonte ("Origem: <fonte> do sistema velho"), sem o nome cru da tabela nem a
+// versão do formato; usuário e perfil antigos abrem o detalhe próprio (`LegacyPeopleDetail`), sem nome cru de campo. Os
+// rótulos dos campos dos outros recortes ficam para `P-08B-ROTULOS-CAMPOS-OUTROS-RECORTES`.
 export function LegacyArchiveDetail({ record }: { readonly record: LegacyArchiveRecord }) {
+  if (record.sourceTable === "usuarios" || record.sourceTable === "perfil") return <LegacyPeopleDetail record={record} />;
   const entries = Object.entries(record.payload);
   return (
     <div className="pat-ab-detail-content">
       <div className="pat-ab-detail-grid">
         <div className="pat-ab-detail-col">
-          <Field label="Origem">Tabela antiga {record.sourceTable}</Field>
+          <Field label="Origem">{`${legacySourceLabel(record.sourceTable)} do sistema velho`}</Field>
           <Field label="Situação do registro">{legacyRecordClassLabel(record.recordClass)}</Field>
           <Field label="Período">{legacyPeriodStateLabel(record.periodState)}</Field>
           <Field label="Data do fato">{formatLegacyBusinessDate(record.businessDate)}</Field>
         </div>
         <div className="pat-ab-detail-col">
-          <Field label="Versão do formato">{record.payloadSchemaVersion}</Field>
           <Field label="Importado em">{formatErpInstant(record.importedAt)}</Field>
         </div>
       </div>

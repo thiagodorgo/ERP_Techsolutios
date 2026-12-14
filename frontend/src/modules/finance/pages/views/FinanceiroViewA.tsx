@@ -17,6 +17,7 @@ import { paymentMethodLabel, titleOpenBalance } from "../../entries/useFinanceAc
 import { formatBRL, formatCompactBRL, formatDueDate, getTitleStatusLabel, getTitleStatusTone } from "../../titles/financial-titles.adapter";
 import type { FinancialTitle } from "../../titles/financial-titles.types";
 import { daysUntil, isOpenTitle, monthName, targetLabel, titleMatchesTarget, type FinanceState, type FinanceTab } from "../financeiro.state";
+import { PaymentMethodSettlementBlocks } from "./financeiro.shared";
 
 // B-SAN3-12b — APARÊNCIA A "Abas do Financeiro" (referência aprovada pelo dono, "Aprovo as 3":
 // `docs/claude-code-handoff/screen-refs/financeiro-baixa-conta-conciliacao-3opcoes.reference.html`, opção A; padrão
@@ -58,6 +59,7 @@ export type FinanceiroViewModel = {
     readonly readTitles: boolean;
     readonly readAccounts: boolean;
     readonly pay: boolean;
+    readonly createEntry: boolean;
     readonly reconcile: boolean;
     readonly createAccount: boolean;
   };
@@ -69,6 +71,7 @@ export type FinanceiroViewModel = {
   readonly entryMessage: { readonly entryId: string; readonly text: string } | null;
   readonly onRetry: () => void;
   readonly onNewAccount: () => void;
+  readonly onNewEntry: () => void;
   readonly onPay: (title: FinancialTitle, initialAccountId?: string) => void;
   /** Formulário de baixa inline da aparência B; a A ignora e conserva seu modal. */
   readonly payPanel?: { readonly titleId: string; readonly node: ReactNode } | null;
@@ -204,12 +207,20 @@ export function FinanceiroViewA(model: FinanceiroViewModel) {
       title="Baixas, contas e conciliação"
       subtitle="Registre recebimentos e pagamentos, acompanhe o saldo de cada conta e concilie com o extrato do banco."
       actions={
-        access.createAccount ? (
-          <button type="button" className="pat-btn pat-btn--primary" onClick={model.onNewAccount}>
-            <Plus size={15} aria-hidden="true" />
-            Nova conta
-          </button>
-        ) : undefined
+        <>
+          {access.createEntry ? (
+            <button type="button" className="pat-btn pat-btn--primary" onClick={model.onNewEntry}>
+              <Plus size={15} aria-hidden="true" />
+              Lançamento avulso
+            </button>
+          ) : null}
+          {access.createAccount ? (
+            <button type="button" className="pat-btn" onClick={model.onNewAccount}>
+              <Plus size={15} aria-hidden="true" />
+              Nova conta
+            </button>
+          ) : null}
+        </>
       }
     />
   );
@@ -394,6 +405,20 @@ export function FinanceiroViewA(model: FinanceiroViewModel) {
           </div>
         )}
       </div>
+    </div>
+  );
+
+  // B-LEG-M13-08 (08a) — liquidado por meio na competência corrente; clicar filtra o extrato por aquele meio (R-1850.1).
+  const meioAtivo = state.target?.startsWith("meio:") ? state.target.slice(5) : null;
+  const meios = model.summaryLoading ? null : (
+    <div style={{ ...card, marginBottom: 16 }}>
+      <div style={cardTitle}>{`Liquidado por meio de pagamento${competencia ? ` · ${monthName(competencia)}` : ""}`}</div>
+      <div style={cardSub}>Resumo do servidor. Clique num meio para ver o extrato filtrado por ele.</div>
+      <PaymentMethodSettlementBlocks
+        settled={summary.settledByPaymentMethod}
+        activeMethod={meioAtivo}
+        onPick={(method) => go({ tab: "ext", target: state.target === `meio:${method}` ? null : `meio:${method}`, accountId: null })}
+      />
     </div>
   );
 
@@ -733,6 +758,7 @@ export function FinanceiroViewA(model: FinanceiroViewModel) {
       ) : null}
       {kpis}
       {faixa}
+      {meios}
       <div className="pat-table">
         <div className="pat-table__topbar">
           <div className="pat-os-tabs" role="tablist" aria-label="Seções do Financeiro">

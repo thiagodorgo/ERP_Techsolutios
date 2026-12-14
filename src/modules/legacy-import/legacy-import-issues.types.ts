@@ -29,6 +29,20 @@ export const LEGACY_IMPORT_ISSUE_CODES = [
   "M05_E04",
   "M05_E05",
   "M05_E06",
+  // B-LEG-M12-01 (fatia 01a0) — códigos geográficos entram na mesma trava.
+  "GEOGRAPHIC_EMPTY_CODE",
+  "GEOGRAPHIC_EXTRA_UF",
+  "GEOGRAPHIC_NAME_MISMATCH",
+  // B-LEG-M06-08a — espera da importação histórica de leilões.
+  "AUC_EVENT_SEM_ORGANIZACAO",
+  "AUC_EVENT_SEM_DATA",
+  "AUC_CLASSIFICACAO_SEM_MAPA",
+  "AUC_LOTE_SEM_EVENTO",
+  "AUC_LOTE_SEM_PROCESSO",
+  "AUC_DATA_DIVERGENTE",
+  "AUC_IDENTIDADE_LEILOEIRO_DIVERGE",
+  "AUC_BLOQUEIO_SEM_FUNDAMENTO",
+  "AUC_LEILAO_DE_OUTRA_ORGANIZACAO",
 ] as const;
 export type LegacyImportIssueCode = (typeof LEGACY_IMPORT_ISSUE_CODES)[number];
 

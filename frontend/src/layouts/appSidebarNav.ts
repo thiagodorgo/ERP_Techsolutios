@@ -1,6 +1,7 @@
 import {
   KeyRound,
   AlertTriangle,
+  Archive,
   Ban,
   Banknote,
   Bell,
@@ -121,6 +122,9 @@ const NOTIFICACOES: NavItem = { label: "Notificações", path: "/notifications",
 const CENTRAL_NOTIFICACOES: NavItem = { label: "Central de Notificações", path: "/controle/notificacoes", icon: BellRing };
 const CONFIGURACOES: NavItem = { label: "Configurações", path: "/administrator/settings", icon: Settings };
 const AUDITORIA: NavItem = { label: "Auditoria", path: "/audit", icon: ScrollText };
+// B-LEG-M11-08 (fatia 08b) — o acervo do sistema velho, logo depois de Auditoria. A rota decide quem entra (`read_yard` ou
+// as três chaves de pessoas); o esconde-fino do menu do servidor (`computeHiddenNavPaths`) tira o item de quem não o tem.
+const ACERVO: NavItem = { label: "Acervo do sistema velho", path: "/legacy-archive", icon: Archive };
 // B-ASS-11 — Minha assinatura (item 62): a organização vê o plano, o uso da franquia e a situação. Gate billing:read na rota
 // e no registro de navegação do servidor (`tenant.billing`); fica no FIM de ADMINISTRAÇÃO dos perfis que cobrem os papéis
 // com a permissão (admin, gestor — e o auditor, que usa o menu do gestor —, financeiro e suporte).
@@ -183,7 +187,7 @@ const G_GESTAO_FULL: NavGroup = {
 };
 const G_ADMIN_FULL: NavGroup = {
   label: "ADMINISTRAÇÃO",
-  items: [USUARIOS, PERFIS_ACESSO, ACESSOS, SESSOES, NOTIFICACOES, CENTRAL_NOTIFICACOES, MODELOS_CHECKLIST, CONFIGURACOES, AUDITORIA, MINHA_ASSINATURA],
+  items: [USUARIOS, PERFIS_ACESSO, ACESSOS, SESSOES, NOTIFICACOES, CENTRAL_NOTIFICACOES, MODELOS_CHECKLIST, CONFIGURACOES, AUDITORIA, ACERVO, MINHA_ASSINATURA],
 };
 // Ω4C PR-14 — grupo TELEMETRIA (papéis com telemetry:read: tenant_admin/manager/field_dispatcher/auditor).
 // Visível para os roleKind admin/gestor/dispatcher; o backend é a autoridade final (rota PermissionGuard
@@ -226,7 +230,7 @@ export const NAV_BY_ROLE: Record<RoleKind, readonly NavGroup[]> = {
   admin: [G_VISAO_GERAL_GRUPO, G_OPERACAO_FULL, G_FROTA_FULL, G_GESTAO_FULL, G_PATIOS, G_TELEMETRIA, G_ADMIN_FULL],
   // manager (+ fallback: platform_admin/auditor operam com leitura ampla).
   gestor: [G_VISAO_GERAL_GRUPO, G_OPERACAO_FULL, G_FROTA_FULL, G_GESTAO_FULL, G_PATIOS, G_TELEMETRIA, G_ADMIN_FULL],
-  // operator / field_technician / field_dispatcher — operação + frota + cadastros (sem administração).
+  // operator / field_technician / field_dispatcher — operação + frota + cadastros (administração limitada).
   // TELEMETRIA para o field_dispatcher (tem telemetry:read); field_technician cai no 403 do backend.
   // PÁTIOS: papéis de campo têm yard/jurisdiction/price_tables:read → veem a leitura; ações gated na tela.
   dispatcher: [
@@ -236,7 +240,9 @@ export const NAV_BY_ROLE: Record<RoleKind, readonly NavGroup[]> = {
     { label: "GESTÃO", items: [PESSOAS, CLIENTES, EQUIPES, SERVICOS, TABELAS_VALORES, TARIFAS, ESTOQUE] },
     G_PATIOS,
     G_TELEMETRIA,
-    { label: "ADMINISTRAÇÃO", items: [NOTIFICACOES, CENTRAL_NOTIFICACOES] },
+    // G-01 (B-LEG-M11-08b) — o servidor só devolve o Acervo sob o mesmo predicado da rota; o esconde-fino o
+    // remove dos demais operadores. Assim a concessão individual fica descobrível sem ampliar autorização local.
+    { label: "ADMINISTRAÇÃO", items: [NOTIFICACOES, CENTRAL_NOTIFICACOES, ACERVO] },
   ],
   // finance — recupera o grupo (multas/seguros/remunerações/financeiro/relatórios/aprovações).
   finance: [
@@ -339,6 +345,7 @@ export const MVP_NAV_PATHS = new Set<string>([
   "/administrator/checklists",
   "/administrator/settings",
   "/administrator/subscription",
+  "/legacy-archive",
 ]);
 
 // Resolve o RoleKind a partir dos rótulos de papel (UserRole) da sessão. Coarse por

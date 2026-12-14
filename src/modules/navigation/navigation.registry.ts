@@ -700,6 +700,46 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
       "POST /api/v1/impound-processes/:processId/charges/settle",
     ],
   },
+// B-LEG-M01-01b — fila R (Outros Destinos): saídas para outro destino e por ordem judicial. status "planned"
+  // (a tela web é da 01c); o backend já serve GET /impound-processes?queue=other_destinations. O path é GOVERNADO
+  // pela chave de operação impound:read_other_destinations (EM-3c): a chave de tela só habilita o menu/rota, o
+  // backend é a autoridade. ESPELHA patios.releases (requiredModules patios, tenantOnly).
+  {
+    id: "patios.otherDestinations",
+    label: "Outros Destinos",
+    description: "Saídas de custódia para outro destino e por ordem judicial: destino, data de saída e motivo.",
+    path: "/patios/outros-destinos",
+    icon: "Truck",
+    group: "tenant",
+    order: 271,
+    status: "planned",
+    requiredPermissions: ["impound:read", "impound:read_other_destinations"],
+    requiredModules: ["patios"],
+    tenantOnly: true,
+    relatedEndpoints: [
+      "GET /api/v1/impound-processes",
+    ],
+  },
+  // B-LEG-M01-01b — fila O (Ordens Judiciais): subconjunto de R só com saídas por ordem judicial. status "planned"
+  // (tela da 01c); o backend serve GET /impound-processes?queue=judicial e POST .../judicial-exit. O path é GOVERNADO
+  // pela chave de operação impound:read_judicial_removals (EM-3c, T-25): a chave de tela não basta.
+  {
+    id: "patios.judicialRemovals",
+    label: "Ordens Judiciais",
+    description: "Saídas por ordem judicial: referência da ordem, vara, oficial de justiça e data de saída.",
+    path: "/patios/ordens-judiciais",
+    icon: "Landmark",
+    group: "tenant",
+    order: 272,
+    status: "planned",
+    requiredPermissions: ["impound:read", "impound:read_judicial_removals"],
+    requiredModules: ["patios"],
+    tenantOnly: true,
+    relatedEndpoints: [
+      "GET /api/v1/impound-processes",
+      "POST /api/v1/impound-processes/:processId/judicial-exit",
+    ],
+  },
   // Ω5P PR-15a + B-LEG-M06-01 01c — Leilões: o item repete o predicado de leitura dos endpoints da tela,
   // screen:patios.auctions + impound:read. Quem não tem qualquer uma delas NÃO vê o item; o 403 fica apenas como
   // rede de segurança. As AÇÕES do leilão exigem permissões próprias e não ampliam a visibilidade da tela;
@@ -1149,7 +1189,7 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     group: "tenant",
     order: 255,
     status: "implemented",
-    requiredPermissions: [],
+    requiredPermissions: ["impound:read", "impound:read_dashboard"],
     requiredModules: ["patios"],
     tenantOnly: true,
     relatedEndpoints: [

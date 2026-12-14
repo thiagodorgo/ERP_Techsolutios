@@ -18,6 +18,8 @@ export type FinancialEntry = {
   readonly currency: string;
   readonly paymentMethod: string;
   readonly category: string | null;
+  /** B-LEG-M12-08H — histórico bancário realizado (id separado do memo livre). */
+  readonly financialCategoryId: string | null;
   readonly occurredAt: string;
   readonly competencia: string;
   readonly description: string | null;
@@ -35,6 +37,18 @@ export type FinancialEntry = {
 
 export type FinancialEntriesSource = "api" | "mock" | "fallback";
 
+export type CreateFinancialEntryPayload = {
+  readonly account_id: string;
+  readonly direction: FinancialEntryDirection;
+  readonly amount: number;
+  readonly payment_method: string;
+  readonly occurred_at: string;
+  readonly description?: string;
+  /** B-LEG-M12-08H — histórico bancário escolhido; obrigatório neste formulário. */
+  readonly financial_category_id?: string;
+  readonly client_action_id?: string;
+};
+
 export type FinancialEntriesData = {
   readonly items: readonly FinancialEntry[];
   readonly pagination: { readonly limit: number; readonly offset: number; readonly total: number };
@@ -46,6 +60,8 @@ export type FinancialEntriesData = {
 export type FinancialEntriesFilters = {
   readonly accountId?: string | null;
   readonly direction?: FinancialEntryDirection | null;
+  // B-LEG-M13-08 (08a, R-1850.1) — filtro por MEIO DE PAGAMENTO do extrato, aplicado no servidor (bloco de meio clicável).
+  readonly paymentMethod?: string | null;
   readonly reconciled?: boolean | null;
   readonly divergenceType?: DivergenceType | null;
   /** Datas civis do negócio, `YYYY-MM-DD`, inclusivas. */

@@ -26,6 +26,8 @@ import {
   type ChequePendingReaderResolver,
 } from "../financial-titles/cheque-pending-reader.js";
 import { BUSINESS_TIMEZONE, deriveBusinessDate, parseBusinessDate } from "../../config/business-time.js";
+import { getMemoryFinancialCategoryRepositoryForTests } from "../registry/financial-classifications/financial-classifications.service.js";
+import type { FinancialCategory } from "../registry/financial-classifications/financial-classifications.types.js";
 import {
   assertUndoOrdersCoverEveryRefusal,
   buildUndoOwnerPolicies,
@@ -42,10 +44,13 @@ import {
   accountNotFoundError,
   alreadyReversedError,
   chequeEntryImmutableError,
+  clientActionConflictError,
   reversalPairImmutableError,
   currencyMismatchError,
+  duplicatePaymentError,
   entryNotFoundError,
   invalidAccountReferenceError,
+  invalidFinancialCategoryReferenceError,
   periodClosedError,
   reconciliationStaleError,
   settlementEntryImmutableError,
@@ -53,8 +58,16 @@ import {
   type AccountReader,
   type FinancialAccountRef,
   type FinancialEntryAggregateReader,
+  type FinancialEntryReplayReader,
   type FinancialEntryRepository,
 } from "./financial-entry.repository.js";
+import { isSameActorSameAction, type ReplayAttempt, type ReplayStored } from "./financial-entry-replay.js";
+import {
+  InMemoryFinancialAbatementRepository,
+  type FinancialAbatementRepository,
+} from "./financial-abatement.repository.js";
+import type { CreateFinancialAbatementInput } from "./financial-abatement.types.js";
+import { toFinancialEntryDto } from "./financial-entry.dto.js";
 import type {
   AggregateFinancialEntryInput,
   CreateFinancialEntryInput,
@@ -63,6 +76,7 @@ import type {
   FinancialEntryActorContext,
   FinancialEntryAggregate,
   FinancialEntryAggregateGroup,
+  FinancialEntryReplayDetails,
   ListFinancialEntryInput,
   ListFinancialEntryResult,
   ReconciliationPolicy,
@@ -70,6 +84,8 @@ import type {
 import { FINANCIAL_ENTRY_AGGREGATE_GROUPS, FinancialEntryError } from "./financial-entry.types.js";
 import {
   parseAmount,
+  parseAbatementReason,
+  parseOptionalAbatementAmount,
   parseDirection,
   parseFilterToken,
   parseLimit,
@@ -83,6 +99,7 @@ import {
   parseOptionalFilterDate,
   parseOptionalFilterUuid,
   parseOptionalReconciliationRef,
+  parseOptionalUuid,
   parsePaymentMethod,
   parseReconciledFlag,
   parseRequiredUuid,
@@ -138,6 +155,11 @@ const AGGREGATE_MAX_DAYS = 92;
 const AGGREGATE_MAX_MONTHS = 24;
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
 
+export type FinancialEntryClassificationResolver = {
+  /** B-LEG-M12-08H — devolve a categoria visível (global ou do tenant). O PREDICADO de tipo/atividade vive em `resolveActiveHistoryCategory`, num lugar só. */
+  financialCategory: (tenantId: string, financialCategoryId: string) => Promise<FinancialCategory | undefined>;
+};
+
 /** As portas novas do B-SAN3-12a, num objeto (o 7º parâmetro), para não reordenar os seis de antes. */
 export type FinancialEntryServiceExtras = {
   /** §4.2 — conjunto "cheque pendente do título" pelo POOL (fast-fail). Default: a porta estreita do título. */
@@ -146,7 +168,28 @@ export type FinancialEntryServiceExtras = {
   readonly readUnreconcileDelegation?: ReconciliationDelegationReader;
   /** §4.5 — fonte do agregado. Default: o próprio repositório, quando ele o implementa. */
   readonly aggregateReader?: FinancialEntryAggregateReader;
+  /**
+   * B-LEG-M04-03c (R6.2) — leitor do detentor ATIVO da chave de idempotência da baixa, lido DEPOIS do
+   * rollback da unidade, pelo repositório BASE (estado commitado), nunca por ctx.entries journalado.
+   * Default: o próprio repositório, quando ele o implementa.
+   */
+  readonly replayReader?: FinancialEntryReplayReader;
+  readonly abatementReader?: FinancialAbatementRepository;
+  /** B-LEG-M12-08H — portal da lista fechada do histórico. Default: as fábricas de memória/Prisma injetam. */
+  readonly financialCategoryResolver?: FinancialEntryClassificationResolver;
 };
+
+function abatementMustSettleError(): FinancialEntryError {
+  return new FinancialEntryError(422, "FINANCIAL_ENTRY_UNPROCESSABLE", "abatement_must_settle", "An abatement must settle the title balance exactly.");
+}
+
+function abatementClientActionRequiredError(): FinancialEntryError {
+  return new FinancialEntryError(400, "FINANCIAL_ENTRY_INVALID", "client_action_id_required", "clientActionId is required with an abatement.");
+}
+
+function titleHasActiveAbatementError(): FinancialEntryError {
+  return new FinancialEntryError(422, "FINANCIAL_ENTRY_UNPROCESSABLE", "title_has_active_abatement", "Reverse the settlement that owns the active abatement first.");
+}
 
 function titleHasPendingChequeError(cheques: readonly { readonly id: string; readonly amount: number }[]): FinancialEntryError {
   return new FinancialEntryError(
@@ -320,6 +363,8 @@ export class FinancialEntryService {
       accountId: parseOptionalFilterUuid(query.account_id ?? query.accountId),
       direction: parseFilterToken(query.direction),
       category: parseFilterToken(query.category),
+      // B-LEG-M13-08 (08a, R-1850.1) — mesmo parseFilterToken de direction/category; o clique do bloco de meio vem como `payment_method`.
+      paymentMethod: parseFilterToken(query.payment_method ?? query.paymentMethod),
       reconciled: parseOptionalFilterBoolean(query.reconciled),
       divergenceType: parseFilterToken(query.divergence_type ?? query.divergenceType),
       occurredFrom: parseOptionalFilterDate(query.from ?? query.occurredFrom),
@@ -341,11 +386,16 @@ export class FinancialEntryService {
     const amount = parseAmount(body.amount);
     const paymentMethod = parsePaymentMethod(body.payment_method ?? body.paymentMethod);
     const category = parseOptionalCategory(body.category);
+    const financialCategoryId = parseOptionalUuid(body.financial_category_id ?? body.financialCategoryId, "financialCategoryId");
     const description = parseOptionalDescription(body.description);
     const clientActionId = parseOptionalClientActionId(body.client_action_id ?? body.clientActionId);
     // B-SAN3-20 (D4, decisão do dono = A) — dinheiro de cheque só entra pela compensação do cheque registrado.
     // Precedência pública: 400 de corpo → 400/422 de conta → 422 cheque_required → 422 period_closed.
     if (paymentMethod === "check") throw chequeRequiredError();
+
+    if (financialCategoryId !== undefined) {
+      await this.resolveActiveHistoryCategory(actor.tenantId, financialCategoryId);
+    }
 
     // CHOKEPOINT (D-Ω4-A3) — toda escrita de lançamento atravessa ANTES de gravar (competência fechada
     // → 422 period_closed). Mesma tabela financial_period_closes do título (chokepoint reusado).
@@ -359,6 +409,7 @@ export class FinancialEntryService {
       currency,
       paymentMethod,
       category,
+      financialCategoryId,
       occurredAt,
       competencia,
       description,
@@ -503,6 +554,7 @@ export class FinancialEntryService {
         currency: locked.currency,
         paymentMethod: locked.paymentMethod,
         category: locked.category,
+        financialCategoryId: locked.financialCategoryId,
         occurredAt,
         competencia,
         description: `Estorno de ${locked.id}`,
@@ -514,14 +566,36 @@ export class FinancialEntryService {
       // DIN-002 — a devolução do pagamento vive NA MESMA unidade da contrapartida: ou commitam juntas
       // ou morrem juntas. Restore falhou (título deletado/estado legado) → fail-closed: aborta tudo.
       if (locked.titleId != null) {
+        const lockedTitle = await ctx.titles.findByIdForUpdate(actor.tenantId, locked.titleId);
+        const settlementAbatement = lockedTitle?.abatementAmount
+          ? await ctx.abatements.findActiveBySettlementEntry(actor.tenantId, locked.id)
+          : undefined;
+        const titleAbatement = lockedTitle?.abatementAmount
+          ? await ctx.abatements.findActiveByTitle(actor.tenantId, locked.titleId)
+          : undefined;
+        if (titleAbatement !== undefined && settlementAbatement === undefined) {
+          throw titleHasActiveAbatementError();
+        }
         const restored = await ctx.titles.restorePaymentGuarded({
           tenantId: actor.tenantId,
           financialTitleId: locked.titleId,
           amount: locked.amount,
+          abatementAmount: settlementAbatement?.amount,
           updatedBy: actor.userId,
         });
         if (!restored) {
           throw titleRestoreConflictError();
+        }
+        if (settlementAbatement !== undefined) {
+          await createAbatementInUnit(ctx, {
+            tenantId: actor.tenantId,
+            titleId: locked.titleId,
+            settlementEntryId: counter.id,
+            amount: settlementAbatement.amount,
+            reason: "Estorno do abatimento",
+            reversesAbatementId: settlementAbatement.id,
+            createdBy: actor.userId,
+          });
         }
       }
       return counter;
@@ -656,17 +730,29 @@ export class FinancialEntryService {
   // (precedência de erros preservada); o FOR UPDATE entra SÓ na classificação do CAS que casou 0 linhas.
   async payTitle(actor: FinancialEntryActorContext, financialTitleId: string, body: RawRecord): Promise<FinancialEntry> {
     const amount = parseAmount(body.amount);
+    const abatementAmount = parseOptionalAbatementAmount(body.abatement_amount ?? body.abatementAmount);
+    const abatementReason = parseAbatementReason(body.abatement_reason ?? body.abatementReason, abatementAmount > 0);
     const account = await this.resolveActiveAccount(actor.tenantId, parseRequiredUuid(body.account_id ?? body.accountId, "accountId"));
     const paymentMethod = parsePaymentMethod(body.payment_method ?? body.paymentMethod);
     const occurredAt = parseOccurredAt(body.occurred_at ?? body.occurredAt);
     const competencia = deriveCompetencia(occurredAt);
     const description = parseOptionalDescription(body.description);
     const clientActionId = parseOptionalClientActionId(body.client_action_id ?? body.clientActionId);
+    if (abatementAmount > 0 && clientActionId === undefined) throw abatementClientActionRequiredError();
+    // B-LEG-M04-03c (R6.2) — a data da TENTATIVA só entra na comparação do replay quando o corpo a
+    // informou (occurredAtMs === undefined pula essa comparação). O lançamento usa occurredAt (default =
+    // agora) como sempre; esta flag serve SÓ à classificação pós-rollback.
+    const rawOccurredAt = body.occurred_at ?? body.occurredAt;
+    const occurredAtProvided = rawOccurredAt !== undefined && rawOccurredAt !== null;
+    const financialCategoryId = parseOptionalUuid(body.financial_category_id ?? body.financialCategoryId, "financialCategoryId");
 
     const titleService = await this.resolveTitleService();
     const titleActor = this.toTitleActor(actor);
     // FAST-FAIL: 404 (inexistente/deletado/cross-tenant); cancelado → 422; já pago → 422; overpayment → 422.
     const title = await titleService.assertPayable(titleActor, parseRequiredUuid(financialTitleId, "financialTitleId"), amount);
+    if (abatementAmount > 0 && roundMoney(title.paidAmount + title.abatementAmount + amount + abatementAmount) !== title.amount) {
+      throw abatementMustSettleError();
+    }
 
     // moeda do lançamento = moeda da conta = moeda do título (single-currency por conta/título no v1).
     if (account.currency !== title.currency) {
@@ -684,29 +770,98 @@ export class FinancialEntryService {
     // receivable → dinheiro ENTRA (in); payable → dinheiro SAI (out).
     const direction = title.direction === "receivable" ? "in" : "out";
 
+    if (financialCategoryId !== undefined) {
+      await this.resolveActiveHistoryCategory(actor.tenantId, financialCategoryId);
+    }
+
     await this.assertPeriodOpen(actor.tenantId, competencia);
 
     const uow = await this.resolveUow();
-    return uow.run(actor.tenantId, async (ctx) => {
-      // B-LEG-M03-04a — a sequência in-tx foi EXTRAÍDA sem mudança de comportamento para
-      // assertTitlePaymentPeriodInUnit + applyTitlePaymentInUnit (reuso pela quitação manual do
-      // charging, que roda na MESMA transação RLS do ato). Ordem preservada: período → título →
-      // lançamento → CAS (+ classificação/retry).
-      await assertTitlePaymentPeriodInUnit(ctx, competencia);
-      return applyTitlePaymentInUnit(ctx, {
-        tenantId: actor.tenantId,
-        userId: actor.userId,
-        title,
-        account,
-        amount,
-        direction,
-        paymentMethod,
-        occurredAt,
-        competencia,
-        description,
-        clientActionId,
+    try {
+      return await uow.run(actor.tenantId, async (ctx) => {
+        // B-LEG-M03-04a — a sequência in-tx foi EXTRAÍDA sem mudança de comportamento para
+        // assertTitlePaymentPeriodInUnit + applyTitlePaymentInUnit (reuso pela quitação manual do
+        // charging, que roda na MESMA transação RLS do ato). Ordem preservada: período → título →
+        // lançamento → CAS (+ classificação/retry).
+        await assertTitlePaymentPeriodInUnit(ctx, competencia);
+        return applyTitlePaymentInUnit(ctx, {
+          tenantId: actor.tenantId,
+          userId: actor.userId,
+          title,
+          account,
+          amount,
+          abatementAmount,
+          abatementReason,
+          direction,
+          paymentMethod,
+          occurredAt,
+          competencia,
+          description,
+          clientActionId,
+          financialCategoryId,
+        });
       });
-    });
+    } catch (error) {
+      // B-LEG-M04-03c (R6.2) — SÓ a colisão da chave de idempotência da baixa vira classificação, e
+      // SÓ depois que a unidade já desfez (o detentor vencedor está commitado). Qualquer outro erro
+      // sobe intacto. Sem chave não há colisão de chave: nada a reclassificar.
+      if (clientActionId !== undefined && error instanceof FinancialEntryError && error.reason === "duplicate_payment") {
+        return await this.classifyPaymentReplay(actor, {
+          actorUserId: actor.userId,
+          titleId: title.id,
+          clientActionId,
+          amountCents: amount,
+          abatementCents: abatementAmount,
+          accountId: account.id,
+          paymentMethod,
+          occurredAtMs: occurredAtProvided ? occurredAt.getTime() : undefined,
+        });
+      }
+      throw error;
+    }
+  }
+
+  // B-LEG-M04-03c (R6.2–R6.5) — classificação da repetição DEPOIS do rollback da unidade. Lê o
+  // detentor ATIVO da chave pelo repositório BASE (replayReader, estado commitado — nunca ctx.entries
+  // journalado) e aplica a função pura. Mesmo ator/mesma ação → R6.3 (o MESMO 409 duplicate_payment de
+  // R6.9, agora com o `details` allowlistado). Qualquer outra colisão, não achado ou falha de leitura →
+  // R6.4/R6.5 (409 client_action_conflict, OPACO). NUNCA grava e NUNCA repete o create sem a chave.
+  private async classifyPaymentReplay(actor: FinancialEntryActorContext, attempt: ReplayAttempt): Promise<never> {
+    const reader = this.extras.replayReader ?? (this.repository as unknown as FinancialEntryReplayReader);
+    let holder: FinancialEntry | undefined;
+    try {
+      holder = await reader.findActiveEntryByTitleAndClientActionId(actor.tenantId, attempt.titleId, attempt.clientActionId);
+    } catch {
+      // R6.5 — a leitura da classificação falhou → conflito OPACO (fail-closed).
+      throw clientActionConflictError();
+    }
+    const stored: ReplayStored | undefined =
+      holder === undefined
+        ? undefined
+        : {
+            createdBy: holder.createdBy ?? null,
+            titleId: holder.titleId ?? "",
+            clientActionId: holder.clientActionId ?? "",
+            amountCents: holder.amount,
+            abatementCents:
+              (await (this.extras.abatementReader ?? memoryAbatementRepository)
+                .findActiveBySettlementEntry(actor.tenantId, holder.id))?.amount ?? 0,
+            accountId: holder.accountId,
+            paymentMethod: holder.paymentMethod,
+            occurredAtMs: holder.occurredAt.getTime(),
+          };
+    if (holder === undefined || !isSameActorSameAction(stored, attempt)) {
+      // R6.4/R6.5 — outra colisão (outro ator/valor/conta/meio/data, legado sem created_by, não achado).
+      throw clientActionConflictError();
+    }
+    // R6.3/R6.7 — mesmo ator, mesma ação: MESMO resultado do 201, com `details` allowlistado. reversed =
+    // existe estorno ATIVO desse lançamento (o original segue ativo e dono da chave depois do estorno).
+    const reversal = await this.repository.findActiveReversalOf(actor.tenantId, holder.id);
+    const replay: { details: FinancialEntryReplayDetails } = {
+      details: { replayed: true, reversed: reversal !== undefined, entry: toFinancialEntryDto(holder) },
+    };
+    const conflict = duplicatePaymentError();
+    throw new FinancialEntryError(conflict.statusCode, conflict.code, conflict.reason, conflict.message, replay.details);
   }
 
   // Saldo/Extrato: opening_balance + Σ(in ativos) − Σ(out ativos), SOMADO no backend (front nunca soma).
@@ -753,6 +908,18 @@ export class FinancialEntryService {
 
   private async assertNoPendingCheque(pending: readonly { readonly id: string; readonly amount: number }[]): Promise<void> {
     if (pending.length > 0) throw titleHasPendingChequeError(pending);
+  }
+
+  // B-LEG-M12-08H — a lista fechada do histórico: categoria visível (global ou do tenant), ativa e kind=HISTORICO.
+  private async resolveActiveHistoryCategory(tenantId: string, financialCategoryId: string): Promise<void> {
+    const resolver = this.extras.financialCategoryResolver;
+    if (!resolver) {
+      throw invalidFinancialCategoryReferenceError();
+    }
+    const item = await resolver.financialCategory(tenantId, financialCategoryId);
+    if (!(item !== undefined && item.isActive && item.kind === "HISTORICO")) {
+      throw invalidFinancialCategoryReferenceError();
+    }
   }
 
   private assertMutable(entry: FinancialEntry): void {
@@ -879,12 +1046,15 @@ export type TitlePaymentInUnitInput = {
   readonly title: FinancialTitle;
   readonly account: FinancialAccountRef;
   readonly amount: number;
+  readonly abatementAmount?: number;
+  readonly abatementReason?: string;
   readonly direction: string; // in|out (derivado da direção do título pelo chamador)
   readonly paymentMethod: string;
   readonly occurredAt: Date;
   readonly competencia: string;
   readonly description?: string;
   readonly clientActionId?: string;
+  readonly financialCategoryId?: string;
 };
 
 /**
@@ -918,6 +1088,7 @@ export async function applyTitlePaymentInUnit(ctx: FinancialUowContext, input: T
     competencia: input.competencia,
     description: input.description,
     clientActionId: input.clientActionId,
+    financialCategoryId: input.financialCategoryId,
     createdBy: input.userId,
     updatedBy: input.userId,
   });
@@ -928,9 +1099,20 @@ export async function applyTitlePaymentInUnit(ctx: FinancialUowContext, input: T
     tenantId: input.tenantId,
     financialTitleId: input.title.id,
     amount: input.amount,
+    abatementAmount: input.abatementAmount,
     updatedBy: input.userId,
   });
   if (paid) {
+    if ((input.abatementAmount ?? 0) > 0) {
+      await createAbatementInUnit(ctx, {
+        tenantId: input.tenantId,
+        titleId: input.title.id,
+        settlementEntryId: entry.id,
+        amount: input.abatementAmount ?? 0,
+        reason: input.abatementReason ?? "",
+        createdBy: input.userId,
+      });
+    }
     return entry;
   }
 
@@ -944,7 +1126,7 @@ export async function applyTitlePaymentInUnit(ctx: FinancialUowContext, input: T
   if (locked.status === "paid") {
     throw titleAlreadyPaidError();
   }
-  if (roundMoney(locked.paidAmount + input.amount) > locked.amount) {
+  if (roundMoney(locked.paidAmount + locked.abatementAmount + input.amount + (input.abatementAmount ?? 0)) > locked.amount) {
     throw overpaymentError();
   }
   // Janela raríssima: entre o CAS 0-linhas e o FOR UPDATE alguém abriu espaço (ex.: estorno
@@ -954,16 +1136,37 @@ export async function applyTitlePaymentInUnit(ctx: FinancialUowContext, input: T
     tenantId: input.tenantId,
     financialTitleId: input.title.id,
     amount: input.amount,
+    abatementAmount: input.abatementAmount,
     updatedBy: input.userId,
   });
   if (!retried) {
     throw overpaymentError();
   }
+  if ((input.abatementAmount ?? 0) > 0) {
+    await createAbatementInUnit(ctx, {
+      tenantId: input.tenantId,
+      titleId: input.title.id,
+      settlementEntryId: entry.id,
+      amount: input.abatementAmount ?? 0,
+      reason: input.abatementReason ?? "",
+      createdBy: input.userId,
+    });
+  }
   return entry;
 }
 
+async function createAbatementInUnit(ctx: FinancialUowContext, input: CreateFinancialAbatementInput): Promise<void> {
+  await ctx.abatements.create(input);
+}
+
 const memoryEntryRepository = new InMemoryFinancialEntryRepository();
+const memoryAbatementRepository = new InMemoryFinancialAbatementRepository();
 let defaultServicePromise: Promise<FinancialEntryService> | undefined;
+
+const memoryClassificationResolver: FinancialEntryClassificationResolver = {
+  financialCategory: (tenantId, financialCategoryId) =>
+    getMemoryFinancialCategoryRepositoryForTests().findVisibleById(tenantId, financialCategoryId),
+};
 
 // AccountReader InMemory: lê o repositório InMemory de Contas (mesmo singleton do Ω4-1) para moeda/
 // atividade/saldo de abertura.
@@ -985,12 +1188,21 @@ export function createMemoryFinancialEntryService(): FinancialEntryService {
     () => Promise.resolve(createMemoryFinancialTitleService()),
     undefined,
     undefined,
-    { aggregateReader: memoryEntryRepository },
+    {
+      aggregateReader: memoryEntryRepository,
+      replayReader: memoryEntryRepository,
+      abatementReader: memoryAbatementRepository,
+      financialCategoryResolver: memoryClassificationResolver,
+    },
   );
 }
 
 export function getMemoryFinancialEntryRepositoryForTests(): InMemoryFinancialEntryRepository {
   return memoryEntryRepository;
+}
+
+export function getMemoryFinancialAbatementRepositoryForTests(): InMemoryFinancialAbatementRepository {
+  return memoryAbatementRepository;
 }
 
 export async function createDefaultFinancialEntryService(): Promise<FinancialEntryService> {
@@ -1003,23 +1215,35 @@ export async function createDefaultFinancialEntryService(): Promise<FinancialEnt
 
 export function resetFinancialEntryRuntimeForTests(): void {
   memoryEntryRepository.reset();
+  memoryAbatementRepository.reset();
   defaultServicePromise = undefined;
 }
 
 async function createPrismaFinancialEntryService(): Promise<FinancialEntryService> {
-  const [{ createPrismaFinancialEntryRepository, createPrismaAccountReader }, { createPrismaFinancialPeriodCloseRepository }, { createDefaultFinancialTitleService }] =
+  const [{ createPrismaFinancialEntryRepository, createPrismaAccountReader }, { createPrismaFinancialPeriodCloseRepository }, { createDefaultFinancialTitleService }, { createPrismaFinancialCategoryRepository }, { RlsPrismaFinancialAbatementRepository }] =
     await Promise.all([
       import("./financial-entry-prisma.repository.js"),
       import("../financial-titles/financial-title-prisma.repository.js"),
       import("../financial-titles/financial-title.service.js"),
+      import("../registry/financial-classifications/financial-classifications-prisma.repository.js"),
+      import("./financial-abatement-prisma.repository.js"),
     ]);
-  const [repository, accountReader, periodCloseRepository] = await Promise.all([
+  const [repository, accountReader, periodCloseRepository, categories] = await Promise.all([
     createPrismaFinancialEntryRepository(),
     createPrismaAccountReader(),
     createPrismaFinancialPeriodCloseRepository(),
+    createPrismaFinancialCategoryRepository(),
   ]);
+  const financialCategoryResolver: FinancialEntryClassificationResolver = {
+    financialCategory: (tenantId, financialCategoryId) => categories.findVisibleById(tenantId, financialCategoryId),
+  };
+  const { prisma } = await import("../../database/prisma.js");
+  const abatementReader = new RlsPrismaFinancialAbatementRepository(prisma);
   // Chokepoint REUSADO: mesma tabela financial_period_closes (repo de fechamento do título).
   return new FinancialEntryService(repository, periodCloseRepository, accountReader, createDefaultFinancialTitleService, undefined, undefined, {
     aggregateReader: repository,
+    replayReader: repository,
+    abatementReader,
+    financialCategoryResolver,
   });
 }

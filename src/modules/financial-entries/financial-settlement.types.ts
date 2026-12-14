@@ -34,6 +34,7 @@ export type FinancialSettlementItem = {
   readonly titleId: string;
   readonly occurredAt: Date;
   readonly amountCents: number;
+  readonly abatementCents: number;
   readonly paymentMethod: string;
   readonly accountId: string;
   readonly partyName: string;

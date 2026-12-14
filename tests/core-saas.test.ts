@@ -57,8 +57,13 @@ test("valida papeis oficiais e rejeita papel inexistente", () => {
   assert.throws(() => core.validateRole("owner"), /Invalid role: owner/);
 });
 
+// B-LEG-M05-08a: as 4 chaves de apresentacao nascem bloqueadas para o administrador (NG-6); o catalogo as tem, o super_admin nao.
+const CHAVES_DE_APRESENTACAO = ["presentation:read", "presentation:manage", "presentation:void", "screen:patios.presentations"];
+const CATALOGO_SEM_APRESENTACAO = PERMISSION_CATALOG.filter((p) => !CHAVES_DE_APRESENTACAO.includes(p));
+
 test("mantem catalogo de permissoes integro", () => {
-  assert.deepEqual(PERMISSION_CATALOG, RBAC_APROVADO.ROLE_PERMISSIONS.super_admin);
+  assert.deepEqual(CATALOGO_SEM_APRESENTACAO, RBAC_APROVADO.ROLE_PERMISSIONS.super_admin);
+  assert.equal(PERMISSION_CATALOG.length - CATALOGO_SEM_APRESENTACAO.length, CHAVES_DE_APRESENTACAO.length);
   assert.equal(new Set(PERMISSION_CATALOG).size, PERMISSION_CATALOG.length);
 });
 
@@ -82,7 +87,7 @@ test("mantem roles padrao coerentes com o catalogo RBAC", () => {
     }
   }
 
-  assert.deepEqual(ROLE_PERMISSIONS.super_admin, PERMISSION_CATALOG);
+  assert.deepEqual(ROLE_PERMISSIONS.super_admin, CATALOGO_SEM_APRESENTACAO);
   assert.equal(ROLE_PERMISSIONS.tenant_admin.includes("platform:cloud-charge-rules:read"), false);
   assert.equal(ROLE_PERMISSIONS.tenant_admin.includes("platform:cloud-charge-rules:write"), false);
   assert.equal(ROLE_PERMISSIONS.tenant_admin.includes("platform:cloud-charges:read"), false);

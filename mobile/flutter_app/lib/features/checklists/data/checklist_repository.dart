@@ -10,18 +10,23 @@ import '../../../core/bootstrap/bootstrap_session_match.dart';
 import '../../../core/evidence/evidence_blob_store.dart';
 import '../../../core/local_db/database_provider.dart';
 import '../../../core/local_db/drift_checklist_local_store.dart';
+import '../../../core/location/location_gate.dart';
 import '../../../core/network/api_contracts.dart';
 import '../../../core/network/api_error.dart';
 import '../../../core/sync/sync_action_factory.dart';
 import '../../../core/sync/sync_models.dart';
 import '../../../core/sync/sync_providers.dart';
 import '../../../core/sync/sync_queue_repository.dart';
+import '../../../core/sync/sync_replay_service.dart'
+    show checklistProofAllowsBlobRemoval;
 import '../../work_orders/data/work_order_local_store.dart';
 import '../../work_orders/data/work_order_repository.dart'
     show workOrderLocalStoreProvider;
 import '../../work_orders/domain/work_order_models.dart';
 import '../domain/checklist_comparison.dart';
 import '../domain/checklist_models.dart';
+import '../domain/checklist_signature_answer.dart';
+import '../domain/yard_process_models.dart';
 import 'checklist_local_store.dart';
 import 'checklist_remote_api.dart';
 import '../../../core/auth/session_http_client.dart';
@@ -107,6 +112,29 @@ class ChecklistRunKindLookup {
   final bool hasUnknownKindRun;
 }
 
+/// B-LEG-M02-10c — o portão de localização fechado bloqueia o ENVIO da
+/// correção (adoção da sucessora). O trabalho local permanece intacto: nada é
+/// apagado, nada é enviado (A-08 "mantém localização obrigatória").
+final class YardCorrectionLocationBlocked implements Exception {
+  const YardCorrectionLocationBlocked();
+
+  @override
+  String toString() => 'YardCorrectionLocationBlocked';
+}
+
+/// B-LEG-M02-10c — o que a tela mostra da correção em PT-BR: o motivo
+/// declarado pela gestão (chega pelo recibo do replay) e a existência da
+/// versão anterior (A-09: sem termo técnico nem UUID visível).
+class YardCorrectionInfo {
+  const YardCorrectionInfo({
+    this.reopenReason,
+    this.hasPreviousVersion = false,
+  });
+
+  final String? reopenReason;
+  final bool hasPreviousVersion;
+}
+
 class ChecklistRepository extends ChangeNotifier {
   ChecklistRepository({
     required BootstrapSession session,
@@ -116,13 +144,15 @@ class ChecklistRepository extends ChangeNotifier {
     required ChecklistRemoteApi remoteApi,
     EvidenceBlobStore? blobStore,
     WorkOrderLocalStore? workOrderStore,
+    bool Function()? locationSendAllowed,
   }) : _session = session,
        _syncQueue = syncQueue,
        _actionFactory = actionFactory,
        _localStore = localStore,
        _remoteApi = remoteApi,
        _blobStore = blobStore,
-       _workOrderStore = workOrderStore;
+       _workOrderStore = workOrderStore,
+       _locationSendAllowed = locationSendAllowed;
 
   final BootstrapSession _session;
   final SyncQueueRepository _syncQueue;
@@ -136,7 +166,12 @@ class ChecklistRepository extends ChangeNotifier {
   // Opcional: sem ela, [prefetchRunsForOpenTowWorkOrders] não faz nada (o
   // provedor de produção sempre a monta; um teste prova isso).
   final WorkOrderLocalStore? _workOrderStore;
+  // B-LEG-M02-10c — gate de localização do envio da correção (T-09b). Nulo =
+  // sem gate (testes antigos); o provedor de produção liga ao portão do app.
+  final bool Function()? _locationSendAllowed;
   final Uuid _uuid = const Uuid();
+
+  bool get _locationBlocksSending => _locationSendAllowed?.call() == false;
 
   static const Set<String> _checklistActionTypes = {
     'checklist.yard_run_create',
@@ -285,14 +320,19 @@ class ChecklistRepository extends ChangeNotifier {
       ),
     );
     await _localStore.saveSchema(availability.schema);
-    final existing = (await _localStore.loadRunsForWorkOrder(processId))
-        .where(
-          (r) =>
-              r.kind == MobileChecklistRunKind.yardEntry &&
-              r.tenantId == tenantId &&
-              r.executedByUserId == userId,
-        )
-        .firstOrNull;
+    // B-LEG-M02-10c — com a correção adotada existem DUAS runs locais do
+    // mesmo ator/processo (a original concluída e a sucessora em andamento):
+    // a corrente é a em andamento mais recente, nunca a encerrada.
+    final existing = _pickCurrentYardRun(
+      (await _localStore.loadRunsForWorkOrder(processId))
+          .where(
+            (r) =>
+                r.kind == MobileChecklistRunKind.yardEntry &&
+                r.tenantId == tenantId &&
+                r.executedByUserId == userId,
+          )
+          .toList(),
+    );
     if (existing != null) return existing;
     final run = _buildLocalRun(
       checklistId: availability.template.id,
@@ -311,15 +351,17 @@ class ChecklistRepository extends ChangeNotifier {
   Future<MobileChecklistRun> startYardRun(String processId) async {
     final tenantId = _session.activeTenant.tenantId;
     final userId = _session.user.userId;
-    final run = (await _localStore.loadRunsForWorkOrder(processId))
-        .where(
-          (r) =>
-              r.kind == MobileChecklistRunKind.yardEntry &&
-              r.tenantId == tenantId &&
-              r.executedByUserId == userId &&
-              r.status == MobileChecklistRunStatus.inProgress,
-        )
-        .firstOrNull;
+    final run = _pickCurrentYardRun(
+      (await _localStore.loadRunsForWorkOrder(processId))
+          .where(
+            (r) =>
+                r.kind == MobileChecklistRunKind.yardEntry &&
+                r.tenantId == tenantId &&
+                r.executedByUserId == userId &&
+                r.status == MobileChecklistRunStatus.inProgress,
+          )
+          .toList(),
+    );
     if (run == null) throw const ApiNetworkError();
     final alreadyQueued = (await _syncQueue.actionsForTenant(tenantId)).any(
       (a) =>
@@ -343,6 +385,430 @@ class ChecklistRepository extends ChangeNotifier {
     }
     notifyListeners();
     return run;
+  }
+
+  /// B-LEG-M02-03c (R-03c-ENFILEIRA) — prepara a vistoria de ENTRADA do pátio
+  /// ANTES de navegar: pré-carga do modelo publicado (com rede), retomada da
+  /// run local `yardEntry` e criação `checklist.yard_run_create` persistida na
+  /// fila quando a run ainda não tem `serverId`. Offline no clique, usa só a
+  /// run e o schema já gravados; sem cache válido, lança e NÃO cria run vazia.
+  /// Run concluída com `serverId` vazio (órfã da sonda da crítica): recupera a
+  /// criação com o MESMO `local_run_id`, sem reabrir nem duplicar nada.
+  Future<MobileChecklistRun> prepareYardEntryRun(String processId) async {
+    await load();
+    final tenantId = _session.activeTenant.tenantId;
+    final userId = _session.user.userId;
+    // B-LEG-M02-10c — a run corrente do ator: com correção adotada, a
+    // sucessora em andamento vence a original concluída (inclusive offline).
+    final existing = _pickCurrentYardRun(
+      (await _localStore.loadRunsForWorkOrder(processId))
+          .where(
+            (r) =>
+                r.kind == MobileChecklistRunKind.yardEntry &&
+                r.tenantId == tenantId &&
+                r.executedByUserId == userId,
+          )
+          .toList(),
+    );
+    if (existing != null &&
+        existing.status == MobileChecklistRunStatus.completed) {
+      // B-LEG-M02-10c (Q6=A) — a gestão pode ter reaberto esta vistoria:
+      // procura a sucessora e a ADOTA sem apagar a original. Sem rede, não dá
+      // para saber agora: segue na versão encerrada (estado honesto) e o
+      // trabalho local fica intacto. Portão de localização fechado: não envia.
+      if (!_locationBlocksSending) {
+        try {
+          final adotada = await adoptYardCorrectionRun(processId);
+          if (adotada != null) return adotada;
+        } on ApiError {
+          // offline/erro de leitura: mantém o comportamento da 03c abaixo.
+        }
+      }
+      if (!_hasServerRunId(existing)) {
+        await _ensureYardCreateAction(existing, processId);
+        notifyListeners();
+      }
+      return existing;
+    }
+    MobileChecklistRun run;
+    try {
+      run = await cacheYardAvailability(processId);
+    } on ApiError {
+      if (existing == null) rethrow;
+      final schema = await _localStore.loadSchema(existing.checklistId);
+      if (schema == null) rethrow;
+      run = existing;
+    }
+    await _ensureYardCreateAction(run, processId);
+    notifyListeners();
+    return run;
+  }
+
+  /// Garante UMA ação de criação persistida para a run local (idempotente por
+  /// organização/usuário/run, inclusive em retry/conflito: ação já existente
+  /// em qualquer status não se duplica).
+  Future<void> _ensureYardCreateAction(
+    MobileChecklistRun run,
+    String processId,
+  ) async {
+    if (_hasServerRunId(run)) return;
+    final tenantId = _session.activeTenant.tenantId;
+    final userId = _session.user.userId;
+    final alreadyQueued = (await _syncQueue.actionsForTenant(tenantId)).any(
+      (a) =>
+          a.type == 'checklist.yard_run_create' &&
+          a.payload['local_run_id'] == run.localId &&
+          a.userId == userId,
+    );
+    if (alreadyQueued) return;
+    await _syncQueue.enqueue(
+      _actionFactory.create(
+        tenantId: tenantId,
+        userId: userId,
+        type: 'checklist.yard_run_create',
+        payload: {
+          'process_id': processId,
+          'phase': 'entry',
+          'local_run_id': run.localId,
+        },
+      ),
+    );
+  }
+
+  // ── B-LEG-M02-10c — correção da vistoria de pátio (Q6=A) ─────────────────
+  //
+  // A gestão reabre a vistoria concluída (10a/10d); o campo NUNCA reabre. O
+  // app ADOTA a sucessora pela leitura já contratada (`state` da
+  // disponibilidade 03a) e preserva o trabalho offline: o pedido fica na fila
+  // como `checklist.yard_run_create` chaveado por tenant+usuário+
+  // client_action_id (o replay idêntico retorna a MESMA run — `already_applied`
+  // ou `adopt_existing_run_and_continue` — e nenhum reenvio duplicado cria
+  // segunda versão), e o que estava preso na run travada reenvia sem perda.
+
+  /// A run corrente do ator para o processo: em andamento primeiro, depois a
+  /// mais recente. Com uma run só (fluxo 03b/03c) o resultado não muda.
+  MobileChecklistRun? _pickCurrentYardRun(List<MobileChecklistRun> mine) {
+    if (mine.isEmpty) return null;
+    final ordenadas = [...mine]
+      ..sort((a, b) {
+        final aAtiva = a.status == MobileChecklistRunStatus.inProgress ? 0 : 1;
+        final bAtiva = b.status == MobileChecklistRunStatus.inProgress ? 0 : 1;
+        if (aAtiva != bAtiva) return aAtiva.compareTo(bAtiva);
+        return b.startedAt.compareTo(a.startedAt);
+      });
+    return ordenadas.first;
+  }
+
+  /// Adota a sucessora criada pela gestão, preservando a original (prova
+  /// concluída: nada é apagado nem editado). Devolve `null` quando o servidor
+  /// não tem run corrente ativa para adotar. Portão de localização fechado →
+  /// [YardCorrectionLocationBlocked] ANTES de qualquer chamada de rede
+  /// (T-09b): o trabalho local permanece como está.
+  Future<MobileChecklistRun?> adoptYardCorrectionRun(String processId) async {
+    if (_locationBlocksSending) throw const YardCorrectionLocationBlocked();
+    final api = _remoteApi;
+    if (api is! YardChecklistRemoteApi) throw const ApiNetworkError();
+    final availability = await (api as YardChecklistRemoteApi)
+        .fetchYardAvailability(processId);
+    if (availability.processId != processId ||
+        availability.template.status != 'active') {
+      throw const ApiConflictError();
+    }
+    final stateRunId = availability.stateRunId?.trim() ?? '';
+    final stateStatus = availability.stateStatus?.trim() ?? '';
+    if (stateRunId.isEmpty ||
+        stateStatus.isEmpty ||
+        stateStatus == 'not_started' ||
+        _isTerminalRunStatus(stateStatus)) {
+      return null;
+    }
+    final tenantId = _session.activeTenant.tenantId;
+    final userId = _session.user.userId;
+    final mine = (await _localStore.loadRunsForWorkOrder(processId))
+        .where(
+          (r) =>
+              r.kind == MobileChecklistRunKind.yardEntry &&
+              r.tenantId == tenantId &&
+              r.executedByUserId == userId,
+        )
+        .toList();
+    // Replay idêntico / nova sessão: a sucessora já adotada é a MESMA run
+    // (nenhuma segunda versão local nasce do reenvio).
+    final jaAdotada = mine
+        .where((r) => (r.serverId?.trim() ?? '') == stateRunId)
+        .firstOrNull;
+    final original = _pickOriginalForCorrection(mine, stateRunId);
+    if (jaAdotada != null) {
+      // Crash entre gravar a run e enfileirar o pedido: recupera sem duplicar.
+      await _enqueueCorrectionAction(jaAdotada, original, processId);
+      return jaAdotada;
+    }
+    await _localStore.saveTemplate(
+      MobileChecklistTemplate(
+        id: availability.template.id,
+        tenantId: tenantId,
+        title: availability.template.title,
+        description: availability.template.description,
+        isRequired: availability.template.isRequired,
+        schemaVersion: availability.template.schemaVersion,
+        status: availability.template.status,
+      ),
+    );
+    await _localStore.saveSchema(availability.schema);
+    var sucessora = _buildLocalRun(
+      checklistId: availability.template.id,
+      workOrderId: processId,
+      schemaVersion: availability.schema.version,
+      kind: MobileChecklistRunKind.yardEntry,
+      serverId: stateRunId,
+    );
+    // A-05: a versão reaberta copia as respostas permitidas; a assinatura da
+    // correção NÃO se forja — o campo assina de novo.
+    final semeadas = _seedCorrectionAnswers(original);
+    if (semeadas.isNotEmpty) {
+      sucessora = sucessora.copyWith(answers: semeadas);
+    }
+    await _localStore.saveRun(sucessora);
+    await _enqueueCorrectionAction(sucessora, original, processId);
+    notifyListeners();
+    return sucessora;
+  }
+
+  MobileChecklistRun? _pickOriginalForCorrection(
+    List<MobileChecklistRun> mine,
+    String stateRunId,
+  ) {
+    final candidatas =
+        mine.where((r) => (r.serverId?.trim() ?? '') != stateRunId).toList()
+          ..sort((a, b) => b.startedAt.compareTo(a.startedAt));
+    return candidatas.firstOrNull;
+  }
+
+  Map<String, MobileChecklistAnswer> _seedCorrectionAnswers(
+    MobileChecklistRun? original,
+  ) {
+    if (original == null) return const {};
+    final semeadas = <String, MobileChecklistAnswer>{};
+    for (final entrada in original.answers.entries) {
+      if (MobileChecklistSignatureAnswer.tryDecode(entrada.value.textValue) !=
+          null) {
+        continue;
+      }
+      semeadas[entrada.key] = entrada.value;
+    }
+    return semeadas;
+  }
+
+  /// O pedido da correção na fila local: UMA ação por run adotada, chaveada
+  /// por tenant+usuário+client_action_id (idempotência durável do contrato
+  /// 03a). O vínculo da original viaja no payload (persistido; sem schema
+  /// novo) para a tela mostrar a cadeia de versões.
+  Future<void> _enqueueCorrectionAction(
+    MobileChecklistRun run,
+    MobileChecklistRun? original,
+    String processId,
+  ) async {
+    final tenantId = _session.activeTenant.tenantId;
+    final userId = _session.user.userId;
+    final jaEnfileirada = (await _syncQueue.actionsForTenant(tenantId)).any(
+      (a) =>
+          a.type == 'checklist.yard_run_create' &&
+          a.payload['local_run_id'] == run.localId &&
+          a.userId == userId,
+    );
+    if (jaEnfileirada) return;
+    await _syncQueue.enqueue(
+      _actionFactory.create(
+        tenantId: tenantId,
+        userId: userId,
+        type: 'checklist.yard_run_create',
+        payload: {
+          'process_id': processId,
+          'phase': 'entry',
+          'local_run_id': run.localId,
+          'correction': true,
+          if (original != null) 'original_local_run_id': original.localId,
+        },
+      ),
+    );
+  }
+
+  /// O que a tela mostra da correção (A-09, PT-BR, sem UUID): o motivo
+  /// declarado pela gestão — quando o recibo do replay já o trouxe — e a
+  /// existência da versão anterior. `null` quando a run não é uma correção.
+  Future<YardCorrectionInfo?> yardCorrectionInfo(String localRunId) async {
+    final run = await _localStore.loadRun(localRunId);
+    if (run == null) return null;
+    final serverId = run.serverId?.trim() ?? '';
+    String? motivo;
+    var temAnterior = false;
+    for (final a in await _syncQueue.actionsForTenant(run.tenantId)) {
+      if (!_checklistActionTypes.contains(a.type)) continue;
+      final mesmaRun =
+          a.payload['local_run_id'] == localRunId ||
+          (serverId.isNotEmpty && a.payload['server_run_id'] == serverId);
+      if (!mesmaRun) continue;
+      motivo ??= a.payload['reopen_reason'] as String?;
+      if (a.payload['reopened_from_run_id'] != null ||
+          a.payload['original_local_run_id'] != null) {
+        temAnterior = true;
+      }
+    }
+    if (motivo == null && !temAnterior) return null;
+    return YardCorrectionInfo(
+      reopenReason: motivo,
+      hasPreviousVersion: temAnterior,
+    );
+  }
+
+  /// Orientação honesta quando uma ação da run está presa em conflito: o
+  /// trabalho está guardado no aparelho e a saída é manual. Nunca anuncia
+  /// conclusão (T-08c). `null` quando não há bloqueio visível.
+  Future<String?> yardRunBlockedNotice(String localRunId) async {
+    final tenantId = _session.activeTenant.tenantId;
+    for (final a in await _syncQueue.actionsForTenant(tenantId)) {
+      if (a.status != SyncStatus.conflict) continue;
+      if (a.payload['local_run_id'] != localRunId) continue;
+      final orientacao =
+          a.payload['conflict_next_action'] as String? ?? a.lastErrorCode;
+      switch (orientacao) {
+        case 'stop_retrying_and_request_run_reopen':
+          return 'A vistoria foi concluída no servidor e não aceita mais '
+              'mudanças. Seu trabalho está guardado no aparelho. A gestão '
+              'precisa reabrir a vistoria para você continuar.';
+        case 'adopt_existing_run_and_continue':
+          return null; // a adoção resolve sozinha no próximo passe
+        case 'drop_duplicate_or_create_new_client_action_id':
+          return 'Há um registro duplicado na fila. Abra "Sincronização" '
+              'para resolver.';
+        default:
+          return 'Há um registro desta vistoria em conflito, aguardando sua '
+              'decisão. Abra "Sincronização" para resolver.';
+      }
+    }
+    return null;
+  }
+
+  /// Resolver o conflito e REENVIAR SEM PERDA (§1 da fatia): com a sucessora
+  /// adotada, o trabalho que ficou preso na run travada (conflito, falha ou
+  /// ainda pendente contra a run concluída) volta para a fila endereçado a
+  /// ela, e a foto que o servidor não confirmou `stored` segue para upload
+  /// pela sucessora — o blob só sai pelo critério do predicado central
+  /// `checklist_reopen_blob_retention`. Devolve o número de itens reenviados;
+  /// `0` quando ainda não há sucessora adotada (nada a fazer, nada some).
+  Future<int> reattachConflictedWorkToCorrection(String processId) async {
+    final tenantId = _session.activeTenant.tenantId;
+    final userId = _session.user.userId;
+    final mine = (await _localStore.loadRunsForWorkOrder(processId))
+        .where(
+          (r) =>
+              r.kind == MobileChecklistRunKind.yardEntry &&
+              r.tenantId == tenantId &&
+              r.executedByUserId == userId,
+        )
+        .toList();
+    final sucessora = _pickCurrentYardRun(mine);
+    if (sucessora == null ||
+        sucessora.status != MobileChecklistRunStatus.inProgress ||
+        !_hasServerRunId(sucessora)) {
+      return 0;
+    }
+    final originals =
+        mine
+            .where(
+              (r) =>
+                  r.localId != sucessora.localId &&
+                  r.status == MobileChecklistRunStatus.completed,
+            )
+            .toList()
+          ..sort((a, b) => b.startedAt.compareTo(a.startedAt));
+    final origem = originals.firstOrNull;
+    if (origem == null) return 0;
+
+    var reenviados = 0;
+    final reenviaveis = {..._checklistActionTypes}
+      ..remove('checklist.yard_run_create');
+    DateTime? conclusaoReaplicada;
+    for (final a in await _syncQueue.actionsForTenant(tenantId)) {
+      if (!reenviaveis.contains(a.type)) continue;
+      if (a.payload['local_run_id'] != origem.localId) continue;
+      if (a.status != SyncStatus.conflict &&
+          a.status != SyncStatus.failed &&
+          a.status != SyncStatus.pending) {
+        continue;
+      }
+      await _syncQueue.update(
+        a.copyWith(
+          status: SyncStatus.pending,
+          retryCount: 0,
+          clearLastErrorCode: true,
+          clearLastSafeError: true,
+          payload: {
+            ...a.payload,
+            'local_run_id': sucessora.localId,
+            'server_run_id': sucessora.serverId,
+            'reattached_from_run_id': origem.localId,
+          },
+        ),
+      );
+      if (a.type == ChecklistSyncActionTypes.runComplete) {
+        final concluidoEm = a.payload['completed_at'];
+        conclusaoReaplicada = concluidoEm is String
+            ? DateTime.tryParse(concluidoEm)
+            : null;
+      }
+      reenviados++;
+    }
+    // A intenção de conclusão reaplicada na sucessora (espelha completeRun:
+    // marca local e o servidor confirma no replay). Sem isso o app reabriria
+    // a tarefa já concluída pelo campo e duplicaria a conclusão.
+    if (conclusaoReaplicada != null) {
+      await _localStore.saveRun(
+        sucessora.copyWith(
+          status: MobileChecklistRunStatus.completed,
+          completedAt: conclusaoReaplicada,
+        ),
+      );
+    }
+    // Fotos presas na original: a retenção é a central — só o que o servidor
+    // já confirmou `stored` não reenvia (e o blob residual só sai por esse
+    // critério); todo o resto PRESERVA ação e blob (T-09a, M-12).
+    for (final att in await _localStore.loadAttachmentsPendingUpload()) {
+      if (att.runId != origem.localId) continue;
+      if (checklistProofAllowsBlobRemoval(_serverUploadStatusOf(att))) {
+        final ref = att.localBlobRef;
+        if (ref != null) await _blobStore?.delete(ref);
+        continue;
+      }
+      await _localStore.saveAttachment(
+        MobileChecklistAttachmentMetadata(
+          localId: att.localId,
+          runId: sucessora.localId,
+          fieldId: att.fieldId,
+          fileName: att.fileName,
+          mimeType: att.mimeType,
+          sizeBytes: att.sizeBytes,
+          checksum: att.checksum,
+          captureSource: att.captureSource,
+          syncStatus: att.syncStatus,
+          localBlobRef: att.localBlobRef,
+          uploadStatus: SyncStatus.pending,
+        ),
+      );
+      reenviados++;
+    }
+    notifyListeners();
+    return reenviados;
+  }
+
+  String? _serverUploadStatusOf(MobileChecklistAttachmentMetadata att) {
+    if (att.uploadStatus == SyncStatus.synced) return 'stored';
+    return switch (att.uploadErrorCode) {
+      'PENDING_REVIEW' => 'pending_review',
+      'SCAN_FAILED' => 'scan_failed',
+      'UPLOAD_REJECTED' => 'rejected',
+      _ => null,
+    };
   }
 
   /// B-SAN3-14 (J-546, C3-F1) — o modelo em cache no aparelho, sem rede. A
@@ -375,6 +841,74 @@ class ChecklistRepository extends ChangeNotifier {
     return pending;
   }
 
+  /// B-LEG-M02-03c — a lista estreita de custódias do pátio, com a marca LOCAL
+  /// "Aguardando envio" por processo (ação/foto na fila deste ator/organização).
+  /// A marca vale acima da situação do servidor. Atualizar a lista NUNCA apaga
+  /// run, resposta, anexo nem item da fila (E3c-M.4, T-20).
+  Future<YardProcessPage> listYardProcesses({
+    String? status,
+    List<String>? entryInspectionStatuses,
+    String? search,
+    int limit = 20,
+    int offset = 0,
+  }) async {
+    final api = _remoteApi;
+    if (api is! YardChecklistRemoteApi) throw const ApiNetworkError();
+    final page = await (api as YardChecklistRemoteApi).fetchYardProcesses(
+      status: status,
+      entryInspectionStatuses: entryInspectionStatuses,
+      search: search,
+      limit: limit,
+      offset: offset,
+    );
+    final tenantId = _session.activeTenant.tenantId;
+    final userId = _session.user.userId;
+    final items = <YardProcessItem>[];
+    for (final item in page.items) {
+      final pending = await localRunIdsWithPendingActions(item.processId);
+      var mine = false;
+      if (pending.isNotEmpty) {
+        final runs = await _localStore.loadRunsForWorkOrder(item.processId);
+        mine = runs.any(
+          (r) =>
+              r.tenantId == tenantId &&
+              r.executedByUserId == userId &&
+              pending.contains(r.localId),
+        );
+      }
+      items.add(item.copyWith(awaitingSend: mine));
+    }
+    final localPending = <String>{};
+    for (final action in await _syncQueue.pendingForTenant(tenantId)) {
+      if (!_checklistActionTypes.contains(action.type)) continue;
+      final localRunId = action.payload['local_run_id'];
+      if (localRunId is! String) continue;
+      final run = await _localStore.loadRun(localRunId);
+      if (run != null &&
+          run.tenantId == tenantId &&
+          run.executedByUserId == userId &&
+          run.kind == MobileChecklistRunKind.yardEntry) {
+        localPending.add(run.workOrderId);
+      }
+    }
+    for (final att in await _localStore.loadAttachmentsPendingUpload()) {
+      final run = await _localStore.loadRun(att.runId);
+      if (run != null &&
+          run.tenantId == tenantId &&
+          run.executedByUserId == userId &&
+          run.kind == MobileChecklistRunKind.yardEntry) {
+        localPending.add(run.workOrderId);
+      }
+    }
+    return YardProcessPage(
+      items: items,
+      total: page.total,
+      limit: page.limit,
+      offset: page.offset,
+      localPendingProcessCount: localPending.length,
+    );
+  }
+
   /// D-CHK-DISPATCH-CREATE — o guincheiro NÃO cria a run: o despacho a cria e o
   /// app a BAIXA. Este método resolve a run que o guincheiro deve responder:
   ///
@@ -391,9 +925,15 @@ class ChecklistRepository extends ChangeNotifier {
     required String schemaVersion,
     MobileChecklistRunKind kind = MobileChecklistRunKind.collection,
   }) async {
-    final existingLocal = (await _localStore.loadRunsForWorkOrder(
+    final locaisDoModelo = (await _localStore.loadRunsForWorkOrder(
       workOrderId,
-    )).where((r) => r.checklistId == checklistId && r.kind == kind).firstOrNull;
+    )).where((r) => r.checklistId == checklistId && r.kind == kind).toList();
+    // B-LEG-M02-10c — na vistoria de pátio podem coexistir a original
+    // concluída e a sucessora da correção: a tela abre a corrente (em
+    // andamento, mais recente). Nas fases de OS o comportamento não muda.
+    final existingLocal = kind == MobileChecklistRunKind.yardEntry
+        ? _pickCurrentYardRun(locaisDoModelo)
+        : locaisDoModelo.firstOrNull;
 
     List<RemoteChecklistRun>? remote;
     try {
@@ -468,7 +1008,78 @@ class ChecklistRepository extends ChangeNotifier {
     // Creation is a separate first step: dependent answers and attachment
     // metadata are not eligible for replay until the server ID is durable.
     final api = _remoteApi;
-    if (api is YardChecklistRemoteApi) {
+    if (api is YardCorrectionRemoteApi) {
+      // B-LEG-M02-10c — caminho rico: o recibo distingue criar, repetir
+      // (already_applied) e ADOTAR a sucessora da gestão
+      // (adopt_existing_run_and_continue), e o conflito terminal fica na fila
+      // com a orientação do contrato para a resolução manual.
+      for (final action in await _syncQueue.pendingForTenant(tenantId)) {
+        if (action.type != 'checklist.yard_run_create' ||
+            action.status == SyncStatus.conflict ||
+            action.userId != _session.user.userId) {
+          continue;
+        }
+        // T-09b: com o portão de localização fechado o pedido de correção NÃO
+        // viaja — ação e trabalho seguem guardados no aparelho.
+        if (action.payload['correction'] == true && _locationBlocksSending) {
+          continue;
+        }
+        final localRunId = action.payload['local_run_id'];
+        final processId = action.payload['process_id'];
+        if (localRunId is! String || processId is! String) continue;
+        final run = await _localStore.loadRun(localRunId);
+        if (run == null ||
+            run.tenantId != tenantId ||
+            run.executedByUserId != action.userId ||
+            run.kind != MobileChecklistRunKind.yardEntry ||
+            run.workOrderId != processId) {
+          continue;
+        }
+        try {
+          final outcome = await (api as YardCorrectionRemoteApi)
+              .createOrAdoptYardRun(
+                processId: processId,
+                clientActionId: action.clientActionId,
+              );
+          await _localStore.saveRun(
+            run.copyWith(serverId: outcome.serverRunId),
+          );
+          await _stampServerRunIdOnQueue(localRunId, outcome.serverRunId);
+          await _syncQueue.update(
+            action.copyWith(
+              status: SyncStatus.synced,
+              processedAt: DateTime.now().toUtc(),
+              payload: {
+                ...action.payload,
+                'server_run_id': outcome.serverRunId,
+                if (outcome.reopenReason != null)
+                  'reopen_reason': outcome.reopenReason!,
+                if (outcome.reopenedFromRunId != null)
+                  'reopened_from_run_id': outcome.reopenedFromRunId!,
+              },
+            ),
+          );
+        } on YardRunConflict catch (conflito) {
+          // Conflito fica na fila (resolução manual); nada é apagado.
+          await _syncQueue.update(
+            action.copyWith(
+              status: SyncStatus.conflict,
+              payload: {
+                ...action.payload,
+                'conflict_type': conflito.conflictType,
+                'conflict_next_action': conflito.nextAction,
+                if (conflito.serverRunId != null)
+                  'conflict_server_id': conflito.serverRunId!,
+              },
+            ),
+          );
+        } on ApiConflictError {
+          await _syncQueue.update(action.copyWith(status: SyncStatus.conflict));
+        } on ApiError {
+          // Timeout and rejection leave the action and every local blob intact.
+        }
+      }
+    } else if (api is YardChecklistRemoteApi) {
       for (final action in await _syncQueue.pendingForTenant(tenantId)) {
         if (action.type != 'checklist.yard_run_create' ||
             action.status == SyncStatus.conflict ||
@@ -1187,6 +1798,16 @@ final checklistRepositoryProvider = Provider<ChecklistRepository>((ref) {
             : const PendingBackendChecklistRemoteApi(),
         blobStore: ref.watch(evidenceBlobStoreProvider),
         workOrderStore: workOrderStore,
+        // B-LEG-M02-10c (T-09b): o envio da correção exige o portão de
+        // localização ABERTO — o mesmo predicado do roteador, lido no momento
+        // do envio. Sem leitura do portão, falha fechado (não envia).
+        locationSendAllowed: () {
+          try {
+            return ref.read(locationGateProvider).isOpen;
+          } catch (_) {
+            return false;
+          }
+        },
       );
 
   // B-SAN3-14 (R-A5) — a fonte das OS de guincho para a pré-carga do passe de

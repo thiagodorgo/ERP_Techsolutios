@@ -87,7 +87,7 @@ export async function loginWithJwt(credentials: LoginCredentials): Promise<AuthS
 
     const challenge = readSecondFactorChallenge(errorBody);
     if (response.status === 401 && challenge) throw new SecondFactorChallengeError(challenge);
-    throw new Error(readLoginErrorMessage(response.status, errorCode));
+    throw new Error(readLoginErrorMessage(response.status, errorCode, errorBody?.reason));
   }
 
   const payload = (await response.json()) as LoginApiResponse;
@@ -433,7 +433,9 @@ function mapTokenUpdate(payload: LoginApiResponse | RefreshApiResponse): AuthTok
   };
 }
 
-export function readLoginErrorMessage(status: number, errorCode?: string): string {
+export function readLoginErrorMessage(status: number, errorCode?: string, errorReason?: string): string {
+  if (status === 403 && errorReason === "user_inactive") return PASSWORD_CHANGE_MESSAGES.user_inactive;
+
   // B-O6R-01 — códigos do login sem organização (§6.2): a UI fala "organização", nunca termo
   // técnico (§3 do CLAUDE.md). B-AUTH-LOGIN-PLATAFORMA (§4 do plano) estende a regra aos dois
   // mapeamentos antigos que ainda diziam "tenant" na tela: o 400 genérico e o 401 — este mantém a

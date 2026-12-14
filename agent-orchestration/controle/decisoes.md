@@ -8069,3 +8069,24 @@ Registro diário `B-REG-1112` (redator `reg-1112-cl`, Claude Opus 5.5, nível me
 - **Alcance da exceção:** vale SÓ para o módulo de provedores. No resto do produto (Painel do grupo e os demais módulos), a seção "Gestor do grupo" da matriz continua valendo como está.
 - **O que muda e quando:** a matriz ganha, na F1 do bloco, a frase da exceção na seção "Gestor do grupo". Este registro não muda a matriz; só antecede a mudança, como o §A2 exige.
 - **Guarda da F1:** `git grep -c "REGISTRO-CONF-4-PROVEDORES" origin/main -- agent-orchestration/controle/decisoes.md` ≥ 1.
+
+## D-QUEM-ACHA-CONSERTA (2026-12-13 ~04:50 SP) — quem acha pode consertar na hora e seguir o fluxo
+
+- **Origem:** o orquestrador recomendou que quem acha um defeito pudesse consertá-lo na hora, em vez de abrir uma volta inteira. O dono primeiro perguntou sobre o conceito: *"Vamos fazer assim, não tem como, quando deve achar algum defeito, ele mesmo corrigir, perguntar a um ou outro agente como é que faz uma função, qual é a recomendação e tal. É possível ou não é? Só a resposta, não mexe nada."*; depois, confirmando o ganho: *"Tipo assim, no fluxo de uma fatia, a gente, em vez de passar uma hora que achou um defeito, volta para corrigir, não sei o que, o cara já corrige, faz os testes, e em vez de passar uma hora para fazer isso, ele faz isso em 5 minutos e segue o fluxo, correto?"*; e, quando o orquestrador descreveu o ganho: *"o cara já corrige, faz os testes, e em vez de passar uma hora para fazer isso, ele faz isso em 5 minutos e segue o fluxo, correto?"*; e aprovou: *"Tá, salve isso na memória"*. Às 13:50 do mesmo dia o dono aprovou o esquema do dia que a incluía. As horas são de São Paulo.
+- **Regra:** quem acha um defeito — revisor, crítico, julgador ou verificador — pode consertá-lo na hora e seguir o fluxo, com 4 condições:
+  1. entrega um teste que fica vermelho sem o conserto e verde com ele;
+  2. um agente de OUTRA casa confere só o conserto, rodando esse teste e o CI; ninguém aprova o próprio conserto;
+  3. o conserto mexe só nos arquivos do achado; o que for maior volta pelo caminho normal (§C7.4-bis);
+  4. em defeito grave (dinheiro, permissão, vazamento entre organizações, perda de dado), o conferente roda também as mutações do achado.
+- **Medição de 48 h:** quantos consertos, o tempo de cada um e quantos criaram defeito novo; se surgir defeito novo nos temas graves, esses temas voltam ao fluxo antigo (§C7.4-bis).
+- **Por quê:** as voltas são o maior ralo de tempo (36 voltas em 12/12; cada volta custa de uma hora a algumas, e o conserto na hora de 15 a 50 min — estimativa). O risco medido que gerou a `D-JUNTA-SEPARACAO-DE-PAPEIS` (17/08: os defeitos nasciam nas correções) fica coberto pela conferência de outra casa, como em `D-UM-FAZ-OUTRO-VERIFICA` (item 11): releitura não pega; execução por quem não escreveu o conserto pega.
+- **Relação com o 4-bis:** onde esta regra divergir do §C7.4-bis (`D-JUNTA-SEPARACAO-DE-PAPEIS`, "quem acha NÃO conserta"), vale esta regra, só dentro das 4 condições acima; fora delas, o 4-bis segue inteiro. O Gemini segue só como segundo revisor, e o design segue só no Claude.
+- **Onde ficou:** `CLAUDE.md` e `AGENTS.md`, Parte C §C7 item 19 (lista numerada) e uma linha de ponteiro no §C7.4-bis.
+
+## D-LEG-M10-01M-P01-A (2026-12-13) — login direcionado distingue usuário desativado só depois da senha correta
+
+- **Fonte:** resposta P-01 = A consolidada na Emenda P-01-P-02-A do plano `B-LEG-M10-01`; fatia `01m`.
+- **Contrato:** no login direcionado, senha correta, organização ativa e usuário inativo respondem `403 FORBIDDEN`, `reason: user_inactive`, mensagem fixa e sem `data`. Senha errada e login sem organização continuam no `401 INVALID_CREDENTIALS` uniforme. Organização suspensa (`403 tenant_suspended`) e credencial bloqueada (`423 ACCOUNT_LOCKED`) mantêm precedência.
+- **Web:** o adapter lê `error.reason` e reutiliza por referência `PASSWORD_CHANGE_MESSAGES.user_inactive`; nenhum texto visual novo é criado.
+- **Divergência D-6 registrada (§A2):** o servidor já distinguia organização suspensa, mas a tela web ainda usa a mensagem genérica. A resposta P-01 trata somente do usuário desativado; a mensagem visual da organização suspensa fica em `P-M10-01-TELA-ORG-SUSPENSA`.
+- **Limites:** o fluxo anônimo não revela inatividade; o mobile continua com o dono `B-LEG-M10-07`; não há alteração de serviço, contador, auditoria, 2FA, layout ou CSS.

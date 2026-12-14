@@ -36,8 +36,9 @@ Dentro da fatia, lê o manifesto existente antes de escrever:
 - repetição da mesma origem+hash converge (não duplica manifesto nem `Attachment`);
 - hash diferente para a mesma origem falha fechado: a origem gravada fica intacta e a divergência vira
   pendência explícita (`verifyLegacyM02MediaPieceHash`);
-- custódia aberta verificada → `Attachment` com `metadata` (etapa/posição/origem/disponibilidade) e
-  marcador opaco `legacy-media:<sourceRef>`; custódia encerrada → `HistoricalAttachment` + manifesto privado;
+- toda peça, em custódia aberta ou encerrada, fica SOMENTE em `historical_attachments`, com a colocação (processo, etapa,
+  posição) na própria linha e um único objeto físico; o dossiê (`Attachment`) não recebe a peça do legado. Uma linha por
+  origem (sistema, tabela, chave da linha, coluna, papel); a repetição converge nessa linha;
 - a seleção de mídia a servir (`isServableLegacyM02Media`) exige `stored` + integridade + conteúdo conferidos.
 
 O sumário `summarizeLegacyMediaManifest` (`scripts/legacy-import/media-manifest.mjs`) reconcilia

@@ -50,6 +50,24 @@ function rbacEvent(id: string, operations: unknown[]) {
   return { schemaVersion: 1, id, reason: "controle supersedes", decisionRef: "B-LEG-M08-05P", operations };
 }
 
+function createT13LifecycleFixture(events: unknown[]) {
+  const root = mkdtempSync(path.join(tmpdir(), "census-t13-lifecycle-"));
+  const baseFile = path.join(root, "base.json");
+  const historyFile = path.join(root, "history.json");
+  const changesDirectory = path.join(root, "changes");
+  mkdirSync(changesDirectory);
+  writeFileSync(baseFile, JSON.stringify({ entries: [] }), "utf8");
+  writeFileSync(historyFile, JSON.stringify({ events: [] }), "utf8");
+  events.forEach((event, index) => {
+    writeFileSync(path.join(changesDirectory, `${index}.json`), JSON.stringify(event), "utf8");
+  });
+  return { baseFile, historyFile, changesDirectory };
+}
+
+function t13Event(id: string, operations: unknown[]) {
+  return { schemaVersion: 1, id, reason: "controle do ciclo de vida T13", decisionRef: "EM-M0215-T13-R2", operations };
+}
+
 test("RBAC: catálogo igual ao contrato aprovado, por identidade, ordem e grants", () => {
   const expected = buildRbacContract(contractPaths.rbacBase, contractPaths.rbacChanges);
   assert.deepEqual(
@@ -134,6 +152,50 @@ test("T13: histórico produz conjunto nominal não vazio e determinístico", () 
   assert.ok(first.length > 0);
   assert.deepEqual(first, second);
   assert.equal(new Set(first).size, first.length);
+});
+
+test("T13: add e remove em eventos distintos formam transição cronológica fechada", () => {
+  const key = "L1\tsrc/modules/example.ts\t-.example\ttx.example\texample.findFirst\texamples\tPARAMETRO(tx)\t×1";
+  const add = { kind: "add", key, reason: "a chave entrou no inventário" };
+  const remove = { kind: "remove", key, reason: "a chave saiu do inventário" };
+
+  const valid = createT13LifecycleFixture([
+    t13Event("evento-add", [add]),
+    t13Event("evento-remove", [remove]),
+  ]);
+  assert.deepEqual(buildT13Contract(valid.baseFile, valid.historyFile, valid.changesDirectory), []);
+
+  const orphan = createT13LifecycleFixture([t13Event("evento-remove", [remove])]);
+  assert.throws(
+    () => buildT13Contract(orphan.baseFile, orphan.historyFile, orphan.changesDirectory),
+    /remove inexistente/,
+  );
+
+  const repeated = createT13LifecycleFixture([
+    t13Event("evento-add", [add]),
+    t13Event("evento-remove", [remove]),
+    t13Event("evento-remove-repetido", [remove]),
+  ]);
+  assert.throws(
+    () => buildT13Contract(repeated.baseFile, repeated.historyFile, repeated.changesDirectory),
+    /alterações incompatíveis/,
+  );
+
+  const sameEvent = createT13LifecycleFixture([t13Event("evento-duplo", [add, remove])]);
+  assert.throws(
+    () => buildT13Contract(sameEvent.baseFile, sameEvent.historyFile, sameEvent.changesDirectory),
+    /alterações incompatíveis/,
+  );
+
+  const reintroduced = createT13LifecycleFixture([
+    t13Event("evento-add", [add]),
+    t13Event("evento-remove", [remove]),
+    t13Event("evento-reintroduz", [add]),
+  ]);
+  assert.throws(
+    () => buildT13Contract(reintroduced.baseFile, reintroduced.historyFile, reintroduced.changesDirectory),
+    /alterações incompatíveis/,
+  );
 });
 
 test("censo RLS: tabela protegida sem FORCE é nominalmente identificada", () => {

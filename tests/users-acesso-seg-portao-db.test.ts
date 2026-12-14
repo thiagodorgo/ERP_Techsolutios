@@ -14,6 +14,7 @@ import {
   requestJson,
   type EphemeralRole,
 } from "./helpers/auth-identity-fixture.js";
+import { dropDisposableGlobalRoles, ensureSharedGlobalRole } from "./helpers/shared-global-roles.js";
 
 // -----------------------------------------------------------------------------------------------
 // B-USERS-ACESSO-SEG — conserto do PR #527 (P-SESSAO-RESTRITA), ponta a ponta no app REAL (`createApp`)
@@ -70,15 +71,10 @@ if (!connectionString) {
       const createdGlobalRoleIds: string[] = [];
 
       for (const key of ["operator"]) {
-        const existing = await admin.role.findFirst({ where: { key, tenant_id: null }, select: { id: true } });
+        const shared = await ensureSharedGlobalRole(admin, { key, name: `Global ${key} (users-seg portão)`, scope: "system" });
 
-        if (!existing) {
-          const created = await admin.role.create({
-            data: { key, name: `Global ${key} (users-seg portão)`, scope: "system" },
-            select: { id: true },
-          });
-
-          createdGlobalRoleIds.push(created.id);
+        if (shared.created) {
+          createdGlobalRoleIds.push(shared.id);
         }
       }
 
@@ -140,13 +136,8 @@ if (!connectionString) {
 
       await cleanupIdentityFixture(h.admin, h.tenantIds);
 
-      if (h.createdGlobalRoleIds.length > 0) {
-        await h.admin.$executeRaw`
-          DELETE FROM roles r
-          WHERE r.id = ANY(${h.createdGlobalRoleIds}::uuid[])
-            AND NOT EXISTS (SELECT 1 FROM user_role_assignments ura WHERE ura.role_id = r.id)
-        `;
-      }
+      // Papel de chave provisionada é catálogo compartilhado entre as suítes: fica (helpers/shared-global-roles.ts).
+      await dropDisposableGlobalRoles(h.admin, h.createdGlobalRoleIds);
     } finally {
       await h.role.drop();
       await h.admin.$disconnect();
@@ -301,12 +292,9 @@ if (!connectionString) {
     for (const platformRole of PLATFORM_ROLES) {
       const email = `a7-${platformRole}-${Date.now()}-${Math.random().toString(16).slice(2)}@example.com`;
       const org = await newOrg(h, `a7-${platformRole}`, email, "SenhaProvisoriaA7!");
-      let platform = await h.admin.role.findFirst({ where: { tenant_id: null, key: platformRole } });
+      const platform = await ensureSharedGlobalRole(h.admin, { key: platformRole, name: `Papel ${platformRole}`, scope: "platform" });
 
-      if (!platform) {
-        platform = await h.admin.role.create({
-          data: { tenant_id: null, key: platformRole, name: `Papel ${platformRole}`, scope: "platform" },
-        });
+      if (platform.created) {
         h.createdGlobalRoleIds.push(platform.id);
       }
 
@@ -341,12 +329,9 @@ if (!connectionString) {
     const email = `a8b-${Date.now()}-${Math.random().toString(16).slice(2)}@example.com`;
     const org = await newOrg(h, "a8b", email, "SenhaAntigaA8b!1");
     const admin = await adminOf(h, org);
-    let platform = await h.admin.role.findFirst({ where: { tenant_id: null, key: "super_admin" } });
+    const platform = await ensureSharedGlobalRole(h.admin, { key: "super_admin", name: "Papel super_admin", scope: "platform" });
 
-    if (!platform) {
-      platform = await h.admin.role.create({
-        data: { tenant_id: null, key: "super_admin", name: "Papel super_admin", scope: "platform" },
-      });
+    if (platform.created) {
       h.createdGlobalRoleIds.push(platform.id);
     }
 

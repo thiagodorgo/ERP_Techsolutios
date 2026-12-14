@@ -207,7 +207,7 @@ export const APPEARANCE_SCREENS: readonly AppearanceScreen[] = [
       { value: "C", label: "Resumo em blocos e seções que abrem" },
     ],
   },
-  // B-LEG-M06-01 (01c) — Leilões (referência `screen-refs/leiloes-3opcoes.reference.html`). Padrão A, sem entrada em
+// B-LEG-M06-01 (01c) — Leilões (referência `screen-refs/leiloes-3opcoes.reference.html`). Padrão A, sem entrada em
   // SCREEN_DEFAULT_APPEARANCE. Contêiner: `LeiloesPage.tsx`.
   {
     key: "leiloes",
@@ -216,6 +216,30 @@ export const APPEARANCE_SCREENS: readonly AppearanceScreen[] = [
       { value: "A", label: "Lista padrão com indicadores" },
       { value: "B", label: "Lista com painel analítico" },
       { value: "C", label: "Agenda do leilão" },
+    ],
+  },
+  // B-LEG-M11-08 (fatia 08b) — Acervo do sistema velho (referência `screen-refs/acervo-legado-3opcoes.reference.html`).
+  // Padrão A. Contêiner: `modules/legacy-archive/pages/LegacyArchivePage.tsx`.
+  {
+    key: "acervo-legado",
+    label: "Acervo do sistema velho",
+    options: [
+      { value: "A", label: "Lista padrão com indicadores" },
+      { value: "B", label: "Lista com painel analítico" },
+      { value: "C", label: "Conferência da migração" },
+    ],
+  },
+  // B-LEG-M13-08 (fatia 08b) — Estoque (referência `screen-refs/estoque-3opcoes.reference.html`).
+  // Padrão A. Contêiner: `modules/inventory/pages/EstoquePage.tsx`.
+  {
+    key: "estoque",
+    label: "Estoque",
+    options: [
+      { value: "A", label: "Padrão fiel com BI" },
+      { value: "B", label: "Analítica" },
+      { value: "C", label: "Mapa de custódia" },
+    ],
+  },
     ],
   },
 ];
