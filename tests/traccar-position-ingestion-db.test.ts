@@ -757,14 +757,14 @@ if (!connectionString) {
     let hookExecuted = false;
     const slowService = (await import("../src/integrations/traccar/traccar-ingestion.service.js")).createTraccarIngestionService({
       client: h.role.client as PrismaClient,
-      timeoutMs: 3_000,
+      timeoutMs: 10_000,
       resolver: { maxTenants: 500, hintTtlMs: 600_000, negativeTtlMs: 60_000, cacheMax: 10_000 },
       budgets: RELAXED_BUDGETS,
       hooks: {
         afterBindingLocked: async () => {
           if (delayWork) {
             hookExecuted = true;
-            await pause(1_500); // listener desiste aos 400 ms; o trabalho chega ao commit depois
+            await pause(4_000); // listener desiste aos 2,5 s; o trabalho chega ao commit depois
           }
         },
       },
@@ -779,7 +779,7 @@ if (!connectionString) {
         return running;
       },
       instanceKey: INSTANCE,
-      timeoutMs: 400,
+      timeoutMs: 2_500, // 14/12: 400 ms estourava sob carga do CI na entrega SEM atraso (passo 2) e dava 503 em vez de 204
       logger: (await import("pino")).default({ level: "silent" }),
     });
     const server: Server = createServer(app);
