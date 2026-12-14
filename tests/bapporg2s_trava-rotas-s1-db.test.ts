@@ -8,6 +8,7 @@ import { randomUUID } from "node:crypto";
 import test from "node:test";
 
 import { cleanupIdentityFixture, createEphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { ensureSharedGlobalRole } from "./helpers/shared-global-roles.js";
 
 // -----------------------------------------------------------------------------------------------
 // B-APP-ORG-2S (S1) — HK1 PELAS ROTAS (1.8.3 §6; arquivo nasce no bloco, 1.8.3.1 §6).
@@ -46,7 +47,6 @@ if (!connectionString) {
     const suffix = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
     const tenantIds: string[] = [];
     const createdGroups: string[] = [];
-    let createdGlobalRole = false;
     let server: Server | undefined;
     let baseUrl = "";
 
@@ -61,11 +61,7 @@ if (!connectionString) {
     };
 
     const ensureGlobalRole = async (): Promise<void> => {
-      const existing = await admin.role.findFirst({ where: { key: ROLE_KEY, tenant_id: null }, select: { id: true } });
-      if (!existing) {
-        await admin.role.create({ data: { key: ROLE_KEY, name: ROLE_KEY, scope: "system" } });
-        createdGlobalRole = true;
-      }
+      await ensureSharedGlobalRole(admin, { key: ROLE_KEY, name: ROLE_KEY, scope: "system" });
     };
 
     const createGroup = async (label: string): Promise<string> => {
@@ -218,9 +214,9 @@ if (!connectionString) {
       await admin.$executeRawUnsafe(`DELETE FROM economic_groups WHERE id = ANY($1::uuid[])`, createdGroups);
       await cleanupIdentityFixture(admin, tenantIds);
 
-      if (createdGlobalRole) {
-        await admin.role.deleteMany({ where: { key: ROLE_KEY, tenant_id: null } });
-      }
+      // O papel de sistema NÃO é apagado aqui: ele é estado compartilhado do catálogo (o seed e o provision-rbac o
+      // criam em produção) e outras suítes `-db` o leem em paralelo no job `backend`, que não roda seed.
+      // Apagá-lo no fim fazia a S2a de B-APP-ORG-2S achar o papel nulo (main vermelha, run 49168367902).
 
       await role.drop();
       await admin.$disconnect();
