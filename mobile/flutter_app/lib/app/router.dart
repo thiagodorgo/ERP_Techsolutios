@@ -27,6 +27,7 @@ import '../features/checklists/ui/checklist_available_screen.dart';
 import '../features/checklists/ui/checklist_comparison_screen.dart';
 import '../features/checklists/ui/checklist_damage_map_screen.dart';
 import '../features/checklists/ui/checklist_run_screen.dart';
+import '../features/checklists/ui/yard_processes_screen.dart';
 import '../features/location/ui/location_consent_screen.dart';
 import '../features/location/ui/location_gate_screen.dart';
 import '../features/prestador/ui/prestador_service_screen.dart';
@@ -455,6 +456,10 @@ final appRouter = GoRouter(
         checklistId: state.pathParameters['checklistId']!,
         runId: state.uri.queryParameters['runId'] ?? '',
       ),
+    ),
+    GoRoute(
+      path: '/yard-processes',
+      builder: (context, state) => const YardProcessesScreen(),
     ),
     GoRoute(
       path: '/field-map',

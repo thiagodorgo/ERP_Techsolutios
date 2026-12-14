@@ -45,6 +45,10 @@ const TENANT_SCREEN_PERMISSION_KEYS: readonly `screen:${string}`[] = [
   "screen:patios.notifications",
   "screen:patios.profiles",
   "screen:patios.tariffs",
+  // B-LEG-M01-01b — filas de saída: Outros Destinos (R) e Ordens Judiciais (O). A chave de tela só habilita
+  // menu/rota; o controle real é a chave de operação (impound:read_other_destinations/judicial_removals).
+  "screen:patios.otherDestinations",
+  "screen:patios.judicialRemovals",
   "screen:operations.approvals",
   "screen:registry.parties",
   "screen:registry.customers",
@@ -140,8 +144,13 @@ export const LEGACY_ACCESS_PERMISSION_KEYS = [
   "screen:owner_portal_payment",
   // Chave de tela nominalmente aprovada pela emenda E-M11-03.
   "impound:read_notifications",
+  // B-LEG-M01-01b — leitura das filas de saída R/O (EM-3c). Distribuída aos perfis de pátio/gestão (YARD_WORK),
+  // NÃO a consulta/consulta-gerencial/financeiro: a chave de tela não basta para ler a fila (T-25).
+  "impound:read_other_destinations",
+  "impound:read_judicial_removals",
   "screen:patios:processo:fotos",
   "screen:patios:processo:fotos:invalidar",
+  "screen:patios:processo:nfse",
   ...TENANT_SCREEN_PERMISSION_KEYS,
 ] as const;
 
@@ -198,6 +207,7 @@ const COMMON_READ = [
   "help_articles:read",
   "impound:read",
   "screen:patios:processo:fotos",
+  "impound:read_dashboard",
   "legacy_archive:read",
   "notifications:read",
   "notifications:update",
@@ -222,6 +232,9 @@ const YARD_WORK = [
   "impound:yard_checklist_create",
   "impound:transition",
   "impound:update",
+  // B-LEG-M01-01b — OPER/LIB/SUP/GEST/GESTA leem as filas de saída R/O (YARD_WORK).
+  "impound:read_other_destinations",
+  "impound:read_judicial_removals",
   "release:process",
 ] as const;
 

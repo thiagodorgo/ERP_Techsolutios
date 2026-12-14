@@ -1,6 +1,6 @@
 import type { Readable } from "node:stream";
 
-import { Router, type Response } from "express";
+import { Router, type NextFunction, type Request, type Response } from "express";
 
 import { createPersistentRbacContextMiddleware } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
 import { requireAnyPermission, requirePermission } from "../core-saas/middleware/rbac.middleware.js";
@@ -83,6 +83,31 @@ export const IMPOUND_PERMISSIONS = {
   recordEntryInspection: "impound:record_entry_inspection",
 } as const;
 
+// B-LEG-M01-01b (EM-3c) — a fila O (judicial) exige impound:read_judicial_removals e a fila R (outros destinos)
+// exige impound:read_other_destinations. A chave de TELA (screen:patios.*) só habilita menu/rota; o backend é a
+// autoridade: sem a chave de operação, 403 mesmo com a tela (T-25). As demais filas seguem só com impound:read.
+function requireExitQueuePermission(request: Request, response: Response, next: NextFunction): void {
+  const queue = request.query.queue;
+  if (queue === "judicial") {
+    requirePermission("impound:read_judicial_removals")(request, response, next);
+    return;
+  }
+  if (queue === "other_destinations") {
+    requirePermission("impound:read_other_destinations")(request, response, next);
+    return;
+  }
+  next();
+}
+
+// B-LEG-M05-08a — Veículos a apresentar: três permissões PRÓPRIAS (lei PLANO/M05.md:330-352). As chaves nascem
+// BLOQUEADAS para super_admin/platform_admin/tenant_admin (catalog.ts: PRESENTATION_ADMIN_BORN_BLOCKED). Este mapa
+// também é o literal das chaves em src fora do catálogo, que o guard de órfãs (san3-04a) exige.
+export const PRESENTATION_PERMISSIONS = {
+  read: "presentation:read",
+  manage: "presentation:manage",
+  void: "presentation:void",
+} as const;
+
 export function createImpoundRouter(
   resolveService: ImpoundServiceResolver = createDefaultImpoundService,
   resolveNotificationService: NotificationServiceResolver = createDefaultNotificationService,
@@ -120,6 +145,7 @@ export function createImpoundRouter(
   router.get(
     "/impound-processes",
     requirePermission(IMPOUND_PERMISSIONS.read),
+    requireExitQueuePermission,
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.list(request));
     }),
@@ -139,7 +165,7 @@ export function createImpoundRouter(
   // M11-03 ainda não integra a main: a leitura permanece temporariamente no portão amplo impound:read.
   router.get(
     "/impound-presentations",
-    requirePermission(IMPOUND_PERMISSIONS.read),
+    requirePermission(PRESENTATION_PERMISSIONS.read),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await presentationController.list(request));
     }),
@@ -148,22 +174,21 @@ export function createImpoundRouter(
     "/impound-processes/:processId/presentations",
     requirePermission(IMPOUND_PERMISSIONS.transition),
     requirePermission("release:process"),
+    requirePermission(PRESENTATION_PERMISSIONS.read),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await presentationController.create(request));
     }),
   );
   router.post(
     "/impound-processes/:processId/presentations/:presentationId/complete",
-    requirePermission(IMPOUND_PERMISSIONS.transition),
-    requirePermission("release:process"),
+    requirePermission(PRESENTATION_PERMISSIONS.manage),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await presentationController.complete(request));
     }),
   );
   router.post(
     "/impound-processes/:processId/presentations/:presentationId/void",
-    requirePermission(IMPOUND_PERMISSIONS.transition),
-    requirePermission("release:process"),
+    requirePermission(PRESENTATION_PERMISSIONS.void),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await presentationController.void(request));
     }),
@@ -281,6 +306,17 @@ export function createImpoundRouter(
     }),
   );
 
+  // B-LEG-M01-01b — saída judicial dedicada. release:process (autoridade da ordem) + impound:transition (dirigir a
+  // FSM). Não é o consume padrão de release: rota irmã, com guardas de débito apurado e origem só ACTIVE_CUSTODY.
+  router.post(
+    "/impound-processes/:processId/judicial-exit",
+    requirePermission(IMPOUND_PERMISSIONS.transition),
+    requirePermission("release:process"),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.exitByCourtOrder(request));
+    }),
+  );
+
   // ── Vistoria de recepção (I3) — impound:inspect ─────────────────────────────────────────────────────────
   // ── B-LEG-M01-04a: restrições legais (leitura ampla; escrita/encerramento sob impound:update) e perfil
   // operacional do processo. Caminhos de 3-4 segmentos — sem colisão com "/impound-processes/:processId".
@@ -389,6 +425,16 @@ export function createImpoundRouter(
     requirePermission(IMPOUND_PERMISSIONS.read),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await notificationController.list(request));
+    }),
+  );
+  // B-LEG-M05-06 F1 — registra uma OWNER_INITIAL EFETIVAMENTE REALIZADA antes do marco (ato probatório, impound:notify).
+  // Montada ANTES da rota parametrizada por :notificationId; o corpo não fornece organização nem kind.
+  const performedRoutePermission = requirePermission(IMPOUND_PERMISSIONS.notify);
+  router.post(
+    "/impound-processes/:processId/notifications/register-performed",
+    performedRoutePermission,
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await notificationController.registerPerformed(request));
     }),
   );
   router.post(

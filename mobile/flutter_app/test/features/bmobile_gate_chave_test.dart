@@ -44,7 +44,7 @@ const _papeis = [
   'auditor',
   'support',
 ];
-const _gates = ['G1', 'G1b', 'G4'];
+const _gates = ['G1', 'G1b', 'G4', 'G6', 'G7'];
 
 final Map<String, dynamic> _fixture =
     jsonDecode(File('test/fixtures/mobile_gate_matrix.json').readAsStringSync())
@@ -149,6 +149,10 @@ Widget _inicio(BootstrapSession sessao, {required Widget tela}) {
         path: '/diagnostics',
         builder: (_, _) => const Scaffold(body: Text('rota de diagnóstico')),
       ),
+      GoRoute(
+        path: '/yard-processes',
+        builder: (_, _) => const Scaffold(body: Text('rota da lista de pátio')),
+      ),
     ],
   );
   return ProviderScope(
@@ -177,7 +181,7 @@ Finder get _botaoDoCard =>
     find.descendant(of: find.byType(Card), matching: find.byType(FilledButton));
 
 void main() {
-  test('a fixture tem os 9 papéis, os 3 gates e os 5 casos de módulo', () {
+  test('a fixture tem os 9 papéis, os 5 gates e os 7 casos de módulo', () {
     expect((_fixture['papeis'] as Map).keys.toSet(), _papeis.toSet());
     for (final papel in _papeis) {
       expect(
@@ -186,7 +190,7 @@ void main() {
         reason: papel,
       );
     }
-    expect((_fixture['modulos'] as Map).length, 5);
+    expect((_fixture['modulos'] as Map).length, 7);
   });
 
   group('T1 — G1, tela Checklists da OS', () {
@@ -300,10 +304,42 @@ void main() {
 
   // ── T3: a régua do app é a da rota, célula a célula ───────────────────────
 
+  // B-LEG-M02-03c (T-22) — o atalho "Vistoria de pátio" do Início segue o G6.
+  group('T1 — G6, atalho Vistoria de pátio da tela inicial (T-22)', () {
+    Finder atalho() =>
+        find.widgetWithText(MobileActionTile, 'Vistoria de pátio');
+    for (final papel in _papeis) {
+      testWidgets('G6 · $papel', (tester) async {
+        final sessao = _sessaoDoPapel(papel);
+        await _montar(
+          tester,
+          _inicio(sessao, tela: HomeScreen(session: sessao)),
+        );
+        expect(atalho(), _libera(papel, 'G6') ? findsOneWidget : findsNothing);
+      });
+    }
+    testWidgets('o atalho abre a lista de pátio', (tester) async {
+      final sessao = _sessaoDoPapel('field_technician');
+      await _montar(tester, _inicio(sessao, tela: HomeScreen(session: sessao)));
+      expect(_libera('field_technician', 'G6'), isTrue);
+      await tester.tap(atalho());
+      await tester.pumpAndSettle();
+      expect(find.text('rota da lista de pátio'), findsOneWidget);
+    });
+    testWidgets('G6_sem_modulo → sem o atalho', (tester) async {
+      final sessao = _sessaoDoCaso('G6_sem_modulo');
+      await _montar(tester, _inicio(sessao, tela: HomeScreen(session: sessao)));
+      expect(_caso('G6_sem_modulo')['libera'], isFalse);
+      expect(atalho(), findsNothing);
+    });
+  });
+
   const regraDoGate = <String, MobileGate>{
     'G1': MobileGates.checklistsDaOs,
     'G1b': MobileGates.responderChecklist,
     'G4': MobileGates.aprovacoes,
+    'G6': MobileGates.vistoriaPatio,
+    'G7': MobileGates.criarVistoriaPatio,
   };
 
   group('T3 — MobileGates.<g>.permite(sessão) == veredito do servidor', () {
@@ -323,6 +359,8 @@ void main() {
       'G4_so_approvals',
       'G4_so_work_orders',
       'G4_nenhum',
+      'G6_sem_modulo',
+      'G7_sem_modulo',
     ]) {
       test('módulo · $nome', () {
         final caso = _caso(nome);

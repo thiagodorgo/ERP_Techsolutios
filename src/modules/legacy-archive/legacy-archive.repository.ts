@@ -2,6 +2,11 @@ import type { HistoricalAttachment, HistoricalLink, HistoricalRecord, Prisma, Pr
 
 import { withTenantRls } from "../../database/rls.js";
 import {
+  lockHistoricalAttachmentByOrigin,
+  markHistoricalAttachmentStored,
+  resolveHistoricalAttachmentOrigin,
+} from "./historical-attachment-origin.js";
+import {
   assertLegacyArchiveProjection,
   type HistoricalAttachmentKind,
   type HistoricalAttachmentStatus,
@@ -121,26 +126,45 @@ export class PrismaLegacyArchiveRepository implements LegacyArchiveRepository {
       }
     }
 
-    return withTenantRls(this.client, tenantId, (tx) =>
-      tx.historicalAttachment.create({
-        data: {
-          tenant_id: tenantId,
-          historical_record_id: input.historicalRecordId ?? null,
-          source_table: input.sourceTable,
-          source_column: input.sourceColumn,
+    if (!input.historicalRecordId) throw new LegacyArchiveWriteError("historical_record_required");
+    const historicalRecordId = input.historicalRecordId;
+
+    // Porta única (R5): uma linha por origem; a peça nunca nasce duplicada nem fora do registro.
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      const origin = await resolveHistoricalAttachmentOrigin(tx, tenantId, {
+        historicalRecordId,
+        sourceTable: input.sourceTable,
+        sourceColumn: input.sourceColumn,
+        kind: input.kind,
+      });
+      const locked = await lockHistoricalAttachmentByOrigin(tx, origin, {
+        historicalRecordId,
+        stage: null,
+        position: null,
+        status: input.status === "stored" ? "pending_ingestion" : input.status,
+        kind: input.kind,
+        manifestRef: input.manifestRef ?? null,
+        importBatchId: input.importBatchId ?? null,
+        actorUserId: input.actorUserId ?? null,
+        contentType: null,
+      });
+      if (input.status === "stored" && locked.status !== "stored") {
+        await markHistoricalAttachmentStored(tx, tenantId, locked.id, {
           kind: input.kind,
-          storage_provider: input.storageProvider ?? null,
-          storage_key: input.storageKey ?? null,
-          checksum_sha256: input.checksumSha256 ?? null,
-          size_bytes: input.sizeBytes ?? null,
-          status: input.status,
-          manifest_ref: input.manifestRef ?? null,
-          import_batch_id: input.importBatchId ?? null,
-          created_by: input.actorUserId ?? null,
-          updated_by: input.actorUserId ?? null,
-        },
-      }),
-    );
+          storageProvider: input.storageProvider as "local" | "s3",
+          storageKey: input.storageKey as string,
+          checksumSha256: input.checksumSha256 as string,
+          sizeBytes: input.sizeBytes as bigint,
+          contentType: null,
+          integrityVerifiedAt: new Date(),
+          contentCheckApprovedAt: new Date(),
+          manifestRef: input.manifestRef ?? null,
+          importBatchId: input.importBatchId ?? null,
+          actorUserId: input.actorUserId ?? null,
+        });
+      }
+      return tx.historicalAttachment.findFirstOrThrow({ where: { tenant_id: tenantId, id: locked.id } });
+    });
   }
 
   async createLink(tenantId: string, input: CreateHistoricalLinkInput): Promise<HistoricalLink> {

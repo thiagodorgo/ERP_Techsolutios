@@ -158,6 +158,15 @@ export function parseFilterToken(value: unknown): string | undefined {
   return optionalString(value)?.toLowerCase();
 }
 
+export function parseOptionalUuid(value: unknown, field: string): string | undefined {
+  const normalized = optionalString(value);
+  if (normalized === undefined) return undefined;
+  if (!uuidPattern.test(normalized)) {
+    throw new FinancialEntryError(400, "FINANCIAL_ENTRY_INVALID", "invalid_uuid", `${field} must be a valid UUID.`);
+  }
+  return normalized;
+}
+
 export function parseOptionalFilterUuid(value: unknown): string | undefined {
   const normalized = optionalString(value);
   if (normalized === undefined || !uuidPattern.test(normalized)) return undefined;

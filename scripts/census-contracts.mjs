@@ -151,23 +151,28 @@ export function buildT13Contract(baseFile, historyFile, changesDirectory) {
   const base = readJson(baseFile);
   const entries = new Map((base.entries ?? []).map((entry) => [entry.key, entry]));
   const seen = new Set();
-  const touched = new Set();
+  const touched = new Map();
   const events = [...(readJson(historyFile).events ?? []), ...readChanges(changesDirectory).map(({ value }) => value)];
   for (const event of events) {
     assertEvent(event, event.id ?? "history", seen);
+    const touchedHere = new Set();
     for (const operation of event.operations ?? []) {
       assertText(operation.key, `${event.id}: key`);
       assertText(operation.reason, `${event.id}: operation.reason`);
-      if (touched.has(operation.key)) throw new Error(`${event.id}: alterações incompatíveis da chave ${operation.key}`);
-      touched.add(operation.key);
+      if (touchedHere.has(operation.key)) throw new Error(`${event.id}: alterações incompatíveis da chave ${operation.key}`);
+      touchedHere.add(operation.key);
+      const previous = touched.get(operation.key);
       if (operation.kind === "add") {
+        if (previous) throw new Error(`${event.id}: alterações incompatíveis da chave ${operation.key}`);
         if (entries.has(operation.key)) throw new Error(`${event.id}: add existente ${operation.key}`);
         entries.set(operation.key, { key: operation.key, reason: operation.reason, decisionRef: event.decisionRef });
       } else if (operation.kind === "remove") {
+        if (previous && previous.kind !== "add") throw new Error(`${event.id}: alterações incompatíveis da chave ${operation.key}`);
         if (!entries.delete(operation.key)) throw new Error(`${event.id}: remove inexistente ${operation.key}`);
       } else {
         throw new Error(`${event.id}: operação T13 desconhecida ${operation.kind}`);
       }
+      touched.set(operation.key, { eventId: event.id, kind: operation.kind });
     }
   }
   return [...entries.keys()].sort();

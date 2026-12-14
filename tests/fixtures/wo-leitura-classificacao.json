@@ -21,6 +21,9 @@
   "GET /api/v1/auction-events/:eventId": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/auction-events/:eventId/eligible": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/auction-events/:eventId/lots": {
     "classe": "NAO-ALCANCADA"
   },
@@ -261,6 +264,12 @@
   "GET /api/v1/fiscal/configuration": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/fiscal/documents/:documentId": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/fiscal/process-summaries": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/fuel-logs": {
     "classe": "SEM-DADO-DE-OS",
     "pendencia": "P-WO-LEITURA-ID-EM-FROTA"
@@ -336,6 +345,9 @@
   "GET /api/v1/impound-processes/:processId/charges/:chargeId/nfse": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/impound-processes/:processId/charges/:chargeId/nfse/pdf": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/impound-processes/:processId/charges/statement": {
     "classe": "NAO-ALCANCADA"
   },
@@ -373,6 +385,9 @@
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/impound-processes/:processId/external-vehicle-lookups": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/impound-processes/:processId/fiscal-documents": {
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/impound-processes/:processId/inspection": {
@@ -457,6 +472,9 @@
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/inventory-items/:itemId/custody-summary": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/inventory-items/consumption-ranking": {
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/jurisdiction-defaults": {
@@ -812,6 +830,24 @@
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/reports/financial-titles/export": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/reports/process-movements": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/reports/process-movements/export": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/reports/process-movements/exports/:exportJobId": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/reports/removals": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/reports/removals/export": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/reports/removals/exports/:exportJobId": {
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/reports/scopes": {

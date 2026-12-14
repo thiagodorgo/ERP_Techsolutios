@@ -26,6 +26,7 @@ import {
   type InventoryActorContext,
   type InventoryItem,
   type InventoryItemView,
+  type ListConsumptionRankingResult,
   type ListInventoryItemsInput,
   type ListInventoryItemsResult,
   type ListStockMovementsInput,
@@ -172,6 +173,34 @@ export class InventoryService {
     await this.repository.applyAbcClasses(actor.tenantId, assignments, actor.userId);
 
     return { summary: summarizeAbc(classes), recalculatedAt: now };
+  }
+
+  /**
+   * B-LEG-M13-08 (08b) — consumption ranking over the SAME 12-month ABC window. The repository
+   * aggregates/orders/caps (value DESC, sku ASC, id ASC); the ABC class here is the LIVE Pareto
+   * cut (not the stored column), so the ranking always shows the classes `recalculateAbc` would
+   * write today. `now` is injectable for window probes (same precedent as `recalculateAbc`).
+   */
+  async listConsumptionRanking(
+    actor: InventoryActorContext,
+    query: RawRecord,
+    now: Date = new Date(),
+  ): Promise<ListConsumptionRankingResult> {
+    const limit = parseLimit(query.limit);
+    const since = new Date(now.getTime() - ABC_WINDOW_DAYS * MILLIS_PER_DAY);
+    const [ranking, consumption] = await Promise.all([
+      this.repository.getConsumptionRanking(actor.tenantId, since, limit),
+      this.repository.getConsumptionValues(actor.tenantId, since),
+    ]);
+    const classes = classifyAbc(consumption);
+
+    const items = ranking.map((entry, index) => ({
+      ...entry,
+      abcClass: classes.get(entry.id) ?? "C",
+      position: index + 1,
+    }));
+
+    return { items, limit };
   }
 
   async getItem(actor: InventoryActorContext, itemId: string): Promise<InventoryItemView> {

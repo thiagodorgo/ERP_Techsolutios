@@ -72,10 +72,19 @@ export interface AuctionEventRepository {
   update(tenantId: string, eventId: string, actorId: string, expectedVersion: number, fields: AuctionEventFields, reason: string | null): Promise<AuctionEventRecord>;
   cancel(tenantId: string, eventId: string, actorId: string, expectedVersion: number, reason: string): Promise<AuctionEventRecord>;
   addLot(tenantId: string, eventId: string, processId: string, actorId: string, classification: AuctionLotRecord["classification"], legacyLabel: string | null): Promise<{ lot: AuctionLotRecord; created: boolean }>;
+  // B-LEG-M06-02: inclusão em massa com snapshot de saldo — transacional, idempotente, lock em ordem
+  addLots(tenantId: string, eventId: string, processIds: string[], actorId: string,
+    snapshots: Map<string, { balanceSnapshot: string; balanceAsOf: string; balanceAsOfSource: string }>): Promise<{ items: Array<{ lot: AuctionLotRecord; created: boolean }>; created_count: number; skipped_count: number }>;
+  // B-LEG-M06-02: retorna evento + processos ACTIVE_CUSTODY para elegibilidade (leitura paginada, opcionalmente filtrada)
+  getEventForEligible(tenantId: string, eventId: string): Promise<AuctionEventRecord | undefined>;
   listLots(tenantId: string, eventId: string, offset: number, limit: number): Promise<AuctionLotListResult>;
+  // B-LEG-M06-02: processos com lote PLANNED em qualquer evento (para check de already_lotted)
+  hasActiveLot(tenantId: string, processId: string): Promise<boolean>;
   summary(tenantId: string, query: { today: string; month: string }, isVisible: (process: { yardId?: string | null; profileId?: string }) => boolean, scope: EffectiveUserAccessScope): Promise<AuctionEventSummary>;
   publishByEvent(tenantId: string, eventId: string, actorId: string, expectedVersion: number, edictOn: Date): Promise<AuctionEventRecord>;
   publish(tenantId: string, eventId: string, actorId: string, publishedAt: Date): Promise<void>;
+  // B-LEG-M06-02: active lot count for a given process and event (for single-mode check)
+  findActiveLotForProcess(tenantId: string, processId: string): Promise<{ eventId: string; lotId: string } | undefined>;
 }
 
 export class InMemoryAuctionEventRepository implements AuctionEventRepository {
@@ -167,9 +176,56 @@ export class InMemoryAuctionEventRepository implements AuctionEventRepository {
     if (this.lots.some((row) => row.tenantId === tenantId && row.processId === processId && row.status === "PLANNED")) throw new AuctionError(409, "AUCTION_CONFLICT", "process_already_lotted", "Process already has an active lot.");
     const now = new Date();
     const lot: AuctionLotRecord = { id: randomUUID(), tenantId, eventId, processId, classification, legacyClassificationLabel: legacyLabel,
-      status: "PLANNED", createdBy: actorId, updatedBy: actorId, createdAt: now, updatedAt: now };
+      status: "PLANNED", createdBy: actorId, updatedBy: actorId,
+      balanceSnapshot: null, balanceAsOf: null, balanceAsOfSource: null,
+      createdAt: now, updatedAt: now };
     this.lots.push(lot);
     return { lot, created: true };
+  }
+
+  async getEventForEligible(tenantId: string, eventId: string) { return this.get(tenantId, eventId); }
+
+  async hasActiveLot(tenantId: string, processId: string): Promise<boolean> {
+    return this.lots.some((row) => row.tenantId === tenantId && row.processId === processId && row.status === "PLANNED");
+  }
+
+  async findActiveLotForProcess(tenantId: string, processId: string): Promise<{ eventId: string; lotId: string } | undefined> {
+    const lot = this.lots.find((row) => row.tenantId === tenantId && row.processId === processId && row.status === "PLANNED");
+    return lot ? { eventId: lot.eventId, lotId: lot.id } : undefined;
+  }
+
+  // B-LEG-M06-02: inclusão em massa — tudo-ou-nada (transacional em memória: validação antes do insert)
+  async addLots(tenantId: string, eventId: string, processIds: string[], actorId: string,
+    snapshots: Map<string, { balanceSnapshot: string; balanceAsOf: string; balanceAsOfSource: string }>): Promise<{ items: Array<{ lot: AuctionLotRecord; created: boolean }>; created_count: number; skipped_count: number }> {
+    const event = await this.get(tenantId, eventId);
+    if (!event) throw new AuctionError(404, "AUCTION_EVENT_NOT_FOUND", "event_not_found", "Auction event was not found.");
+    if (event.status === "CANCELLED") throw new AuctionError(409, "AUCTION_CONFLICT", "event_cancelled", "Cancelled event cannot receive lots.");
+    // Pre-flight: check all exist
+    for (const pid of processIds) {
+      if (!await this.processExists(tenantId, pid)) throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", `Custody process ${pid} was not found.`);
+    }
+    // Determine created vs skipped (all-or-nothing: reject if any has lot in another event)
+    const items: Array<{ lot: AuctionLotRecord; created: boolean }> = [];
+    const toCreate: string[] = [];
+    for (const pid of processIds) {
+      const same = this.lots.find((r) => r.tenantId === tenantId && r.eventId === eventId && r.processId === pid && r.status === "PLANNED");
+      if (same) { items.push({ lot: same, created: false }); continue; }
+      const other = this.lots.find((r) => r.tenantId === tenantId && r.processId === pid && r.status === "PLANNED");
+      if (other) throw new AuctionError(422, "AUCTION_INVALID", "process_not_eligible", `Process ${pid} already has an active lot.`);
+      toCreate.push(pid);
+    }
+    // Atomic: create all in one go
+    const now = new Date();
+    for (const pid of toCreate) {
+      const snap = snapshots.get(pid);
+      const lot: AuctionLotRecord = { id: randomUUID(), tenantId, eventId, processId: pid, classification: null, legacyClassificationLabel: null,
+        status: "PLANNED", createdBy: actorId, updatedBy: actorId,
+        balanceSnapshot: snap?.balanceSnapshot ?? null, balanceAsOf: snap?.balanceAsOf ?? null, balanceAsOfSource: snap?.balanceAsOfSource ?? null,
+        createdAt: now, updatedAt: now };
+      this.lots.push(lot);
+      items.push({ lot, created: true });
+    }
+    return { items, created_count: toCreate.length, skipped_count: items.length - toCreate.length };
   }
 
   async listLots(tenantId: string, eventId: string, offset: number, limit: number) {
@@ -288,6 +344,12 @@ export class InMemoryAuctionEventRepository implements AuctionEventRepository {
         restriction_alert_count: restrictionAlertCount,
       } : null,
     };
+  }
+
+  reset(): void {
+    this.events.length = 0;
+    this.changesRows.length = 0;
+    this.lots.length = 0;
   }
 
   activeAuctionEventFor(tenantId: string, processId: string): { id: string; name: string } | null {

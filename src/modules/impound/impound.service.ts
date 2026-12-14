@@ -71,6 +71,7 @@ import {
 } from "./impound.legal-restrictions.validators.js";
 import { parseOperationalProfileBody } from "./impound.operational-profile.validators.js";
 import { InMemoryImpoundRepository, type ImpoundRepository } from "./impound.repository.js";
+import type { ImpoundExitService } from "./impound.exit.service.js";
 import { resolveTransition } from "./impound.transitions.js";
 import type {
   CustodyEvent,
@@ -110,6 +111,7 @@ import {
   parseOptionalClock,
   parseOptionalDistance,
   parseOptionalQueue,
+  parseOptionalAnalyticsGroup,
   parseOptionalReason,
   parseOtherDestinationExitBody,
   parseOptionalStatus,
@@ -252,6 +254,12 @@ function statusesForQueue(queue: ImpoundQueue): readonly ImpoundStatus[] {
       return ["ACTIVE_CUSTODY", "RECEPTION", "JUDICIAL_HOLD", "AUCTION_ELIGIBLE", "AUCTION_PREP", "LOTTED", "AUCTIONED", "AUCTION_CLOSED"];
     case "released":
       return ["RELEASED", "RELEASED_FOR_REPAIR"];
+    // B-LEG-M01-01b — fila R (outros destinos) agrega as duas saídas físicas; fila O (oficial de justiça) só a
+    // judicial. O ⊂ R. A fila "released" (liberação padrão) NÃO se mistura com estas (conjuntos distintos).
+    case "other_destinations":
+      return ["TRANSFERRED_OUT", "RELEASED_BY_COURT"];
+    case "judicial":
+      return ["RELEASED_BY_COURT"];
     case "auction":
       return AUCTION_FUNNEL_STATUSES;
   }
@@ -476,14 +484,29 @@ export class ImpoundService {
     const status = parseOptionalStatus(query.status);
     // B-LEG-M01-02 (conserto do achado 2): fila + situação combinam por E. Quando os dois vêm, a situação
     // restringe o conjunto da fila; situação fora do conjunto da fila não casa nada.
-    const statuses = queue ? statusesForQueue(queue).filter((candidate) => status === undefined || candidate === status) : status ? [status] : undefined;
+    // B-LEG-M01-11 (11a) — deep link do painel: `group=situation:<status>` abre a MESMA população do grupo;
+    // combinado com queue/status vira interseção (situação fora da fila não casa nada, como no status).
+    const groupStatus = parseOptionalAnalyticsGroup(query.group);
+    const baseStatuses = queue
+      ? statusesForQueue(queue).filter((candidate) => status === undefined || candidate === status)
+      : status
+        ? [status]
+        : undefined;
+    const statuses =
+      groupStatus === undefined
+        ? baseStatuses
+        : baseStatuses === undefined
+          ? [groupStatus]
+          : baseStatuses.includes(groupStatus)
+            ? [groupStatus]
+            : [];
 
     // B-LEG-M01-02 (conserto do achado 1): a fila de liberados filtra pela DATA DE SAÍDA (janela padrão de 3 meses);
     // as demais filas filtram pela entrada. O campo explícito do cliente, quando enviado, prevalece.
     const periodFieldRaw = query.period_field ?? query.periodField;
     const periodField = periodFieldRaw !== undefined && String(periodFieldRaw).trim() !== ""
       ? parsePeriodField(periodFieldRaw)
-      : queue === "released" ? "exit" : "entry";
+      : queue === "released" || queue === "other_destinations" || queue === "judicial" ? "exit" : "entry";
 
     let periodStart = parseOptionalDate(query.period_start ?? query.periodStart, "periodStart");
     const periodEnd = parseOptionalDate(query.period_end ?? query.periodEnd, "periodEnd");
@@ -1413,13 +1436,7 @@ export class ImpoundService {
     const { createDefaultChargeService } = await import("../charging/charge.service.js");
     const service = await createDefaultChargeService();
     return {
-      getEntryComposition: async (tenantId: string, processId: string) => {
-        const receipt = await service.getEntryComposition(
-          { tenantId, userId: "00000000-0000-4000-8000-000000000000", roles: [], permissions: [] },
-          processId,
-        );
-        return receipt.registered ? receipt : undefined;
-      },
+      getEntryComposition: (tenantId: string, processId: string) => service.getEntryCompositionReceipt(tenantId, processId),
     };
   }
 
@@ -1457,6 +1474,27 @@ export class ImpoundService {
       recordedAt: now,
     });
   }
+
+  // B-LEG-M01-01b — saída judicial dedicada (irmã de exitToOtherDestination). A permissão é conferida AQUI
+  // (autoridade final) além do middleware: release:process + impound:transition. O processo vem sob o escopo do
+  // ator (404 cross-tenant/fora do recorte). As guardas de débito/origem e o snapshot vivem no ImpoundExitService;
+  // a transação única (ato+status+evento+vaga+freeze+termo) no repositório. NÃO usa o consume padrão de release.
+  async exitByCourtOrder(actor: ImpoundActorContext, processId: string, body: RawRecord): Promise<ImpoundProcessExitResult> {
+    this.assertPermission(actor, "impound:transition", "exit_forbidden", "A saída judicial exige permissão de transição.");
+    this.assertPermission(actor, "release:process", "judicial_exit_forbidden", "A saída judicial exige permissão de liberação.");
+    const { process } = await this.getWithScope(actor, processId);
+    const exitService = await this.judicialExitService();
+    return exitService.exitByCourtOrder(actor, process, body);
+  }
+
+  private judicialExit?: ImpoundExitService;
+  private async judicialExitService(): Promise<ImpoundExitService> {
+    if (this.judicialExit) return this.judicialExit;
+    const { createDefaultImpoundExitService } = await import("./impound.exit.service.js");
+    this.judicialExit = await createDefaultImpoundExitService(this.repository);
+    return this.judicialExit;
+  }
+
   // ── B-LEG-M01-04a: restrições legais e perfil operacional ─────────────────────────────────────────────────
   // A7/§1.7 — a permissão é conferida AQUI (autoridade final), não só no middleware: chamada de serviço sem
   // HTTP passa pelo mesmo portão. O recorte (pátio/autoridade) e o tenant vêm das claims em getWithScope;

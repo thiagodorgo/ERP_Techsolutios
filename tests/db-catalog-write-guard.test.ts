@@ -165,6 +165,14 @@ const FROZEN_ALLOWLIST: ReadonlyMap<string, { readonly count: number; readonly r
       },
     ],
     [
+      "leg-m01-01b-grants-migration-drill-db.test.ts",
+      {
+        count: 1,
+        reason:
+          "B-LEG-M01-01b (B.2): a unica ocorrencia e a palavra GRANT no titulo do teste textual G1, que afirma que a migracao de grants nao concede privilegio de cluster; o drill so faz INSERT em permissions/role_permissions e cria o papel efemero pelo arnes compartilhado, sem escrita de catalogo direta",
+      },
+    ],
+    [
       "leg-m08-08-issue-codes-migration-drill-db.test.ts",
       {
         count: 4,
@@ -235,11 +243,27 @@ const FROZEN_ALLOWLIST: ReadonlyMap<string, { readonly count: number; readonly r
       },
     ],
     [
+      "patios-dashboard-analytics-db.test.ts",
+      {
+        count: 2,
+        reason:
+          "B-LEG-M01-11 fatia 11a (#848): as 2 ocorrências são o rótulo literal 'SEM GRANT' (linhas 900 e 923) que casa com o padrão GRANT da varredura léxica — não é SQL de catálogo. O papel efêmero NOSUPERUSER NOBYPASSRLS é criado por createEphemeralRole do arnês (tests/helpers/auth-identity-fixture.ts) dentro de withRoleCatalogLock; nenhuma escrita de catálogo crua neste arquivo",
+      },
+    ],
+    [
       "b-leg-m08-06-print-atomicity-db.test.ts",
       {
         count: 12,
         reason:
           "B-LEG-M08-06b T-D11-reg: 8 -> 12; as quatro menções novas são GRANT 2 e REVOKE 2 (prosa e SQL da impressão), com as escritas executáveis dentro de withRoleCatalogLock. O papel da aplicação é NOSUPERUSER NOBYPASSRLS; o DROP OWNED do teardown não conta",
+      },
+    ],
+    [
+      "b-leg-m05-06-register-performed-db.test.ts",
+      {
+        count: 6,
+        reason:
+          "B-LEG-M05-06 F1 (-db): papel de runtime NOSUPERUSER NOBYPASSRLS criado e descartado na base compartilhada — CREATE ROLE 1 e DROP ROLE 1 (SQL), os únicos de cluster, dentro de withRoleCatalogLock tomado no cliente admin; a 2ª menção de DROP ROLE é a prosa do teardown que explica a ordem (o DROP DATABASE remove os objetos antes do papel global). GRANT 3 são ACL da base descartável, aplicados pelo seedDb fora da trava — a varredura é lexical e os conta do mesmo jeito",
       },
     ],
   ]);

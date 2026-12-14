@@ -247,6 +247,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/auction-events/:eventId/eligible": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/auction-events/:eventId/lots": {
   "classe": "LEITURA",
   "n": 1
@@ -555,6 +559,14 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/fiscal/documents/:documentId": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/fiscal/process-summaries": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/fuel-logs": {
   "classe": "LEITURA",
   "n": 1
@@ -651,6 +663,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/impound-processes/:processId/charges/:chargeId/nfse/pdf": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/impound-processes/:processId/charges/statement": {
   "classe": "LEITURA",
   "n": 1
@@ -700,6 +716,10 @@
   "n": 1
  },
  "ROTA GET /api/v1/impound-processes/:processId/external-vehicle-lookups": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/impound-processes/:processId/fiscal-documents": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -812,6 +832,10 @@
   "n": 1
  },
  "ROTA GET /api/v1/inventory-items/:itemId/custody-summary": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/inventory-items/consumption-ranking": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -1276,6 +1300,30 @@
   "n": 1
  },
  "ROTA GET /api/v1/reports/financial-titles/export": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/reports/process-movements": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/reports/process-movements/export": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/reports/process-movements/exports/:exportJobId": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/reports/removals": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/reports/removals/export": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/reports/removals/exports/:exportJobId": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -2107,6 +2155,18 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/fiscal/documents/:documentId/archive": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/fiscal/documents/:documentId/cancel": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/fiscal/documents/:documentId/refresh": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/fiscal/issuer-settings": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -2228,7 +2288,7 @@
   "n": 1
  },
  "ROTA POST /api/v1/impound-processes/:processId/charges/removal": {
-  "classe": "LOTE",
+  "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
  "ROTA POST /api/v1/impound-processes/:processId/charges/settle": {
@@ -2283,6 +2343,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/impound-processes/:processId/judicial-exit": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/impound-processes/:processId/legal-restrictions": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -2312,6 +2376,10 @@
   "n": 1
  },
  "ROTA POST /api/v1/impound-processes/:processId/notifications/:notificationId/waive": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/impound-processes/:processId/notifications/register-performed": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },

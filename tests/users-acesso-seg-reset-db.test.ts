@@ -13,6 +13,7 @@ import {
   getBaseUrl,
   type EphemeralRole,
 } from "./helpers/auth-identity-fixture.js";
+import { ensureSharedGlobalRole } from "./helpers/shared-global-roles.js";
 
 // -----------------------------------------------------------------------------------------------
 // B-USERS-ACESSO-SEG · S1 / P-SEG-1 (Emenda 1 + UEM-02/UEM-03/UEM-R2-01) — o reset de senha por
@@ -851,11 +852,7 @@ if (!connectionString) {
       const email = `a8-${platformRole}-${Date.now()}-${Math.random().toString(16).slice(2)}@example.com`;
       const org = await newOrg(h, `a8-${platformRole}`, email, "SenhaAntigaA8!");
       const admin = await adminOf(h, org);
-      const platform =
-        (await h.admin.role.findFirst({ where: { tenant_id: null, key: platformRole } })) ??
-        (await h.admin.role.create({
-          data: { tenant_id: null, key: platformRole, name: `Papel ${platformRole}`, scope: "platform" },
-        }));
+      const platform = await ensureSharedGlobalRole(h.admin, { key: platformRole, name: `Papel ${platformRole}`, scope: "platform" });
 
       await h.admin.userRoleAssignment.create({
         data: { tenant_id: org.tenantId, user_id: org.userId, role_id: platform.id },

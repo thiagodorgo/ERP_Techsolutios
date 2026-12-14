@@ -10,6 +10,10 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../../database/rls.js";
+import {
+  lockHistoricalAttachmentByOrigin,
+  resolveHistoricalAttachmentOrigin,
+} from "../../legacy-archive/historical-attachment-origin.js";
 import type { YardVehicleInspectionType } from "../../checklists/yard-checklist.types.js";
 import { assertM02SliceReconciled, reconcileM02InspectionSlice, type M02ReconciliationRow } from "./m02.reconciliation.js";
 import { legacyIssueKeyRef } from "../legacy-import-issues.service.js";
@@ -170,32 +174,31 @@ async function applySlice(
     // identidade roda para toda linha, em toda execução, antes de o D8 decidir pular.
     const record = await archiveRow(tx, tenantId, input, row, process?.branchId ?? null);
 
-    // E3.2-D3 — anexo pendente por coluna de assinatura preenchida: busca e só então cria (repetir
-    // não duplica). Sem chave de armazenamento e sem hash; os bytes são da 15b.
+    // E3.2-D3 — anexo pendente por coluna de assinatura preenchida: UMA linha por origem (R5), pela porta única
+    // de `historical_attachments`. Repetir ou voltar a passar pela 15b não duplica (o índice único é o árbitro).
+    // Sem chave de armazenamento e sem hash; os bytes são da 15b, que completa a MESMA linha.
     for (const column of row.signatureColumns) {
-      const attachment = await tx.historicalAttachment.findFirst({
-        where: {
-          tenant_id: tenantId,
-          historical_record_id: record.id,
-          source_column: column,
-          kind: "legacy_base64",
-        },
+      const signatureOrigin = await resolveHistoricalAttachmentOrigin(tx, tenantId, {
+        historicalRecordId: record.id,
+        sourceSystem: input.sourceSystem,
+        sourceTable: row.sourceTable,
+        sourceKey: row.sourceKey,
+        sourceColumn: column,
+        kind: "legacy_base64",
       });
-      if (!attachment) {
-        await tx.historicalAttachment.create({
-          data: {
-            tenant_id: tenantId,
-            historical_record_id: record.id,
-            source_table: row.sourceTable,
-            source_column: column,
-            kind: "legacy_base64",
-            status: "pending_ingestion",
-            import_batch_id: input.importBatchId,
-            created_by: input.actorUserId ?? null,
-            updated_by: input.actorUserId ?? null,
-          },
-        });
-      }
+      const signatureSeed = {
+        historicalRecordId: record.id,
+        processId: process?.id,
+        stage: null,
+        position: null,
+        status: "pending_ingestion",
+        kind: "legacy_base64",
+        manifestRef: null,
+        importBatchId: input.importBatchId,
+        actorUserId: input.actorUserId ?? null,
+        contentType: null,
+      };
+      await lockHistoricalAttachmentByOrigin(tx, signatureOrigin, signatureSeed);
     }
 
     if (existing?.runId) {
