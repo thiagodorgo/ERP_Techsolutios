@@ -22,6 +22,7 @@ import '../../work_orders/data/work_order_repository.dart'
 import '../../work_orders/domain/work_order_models.dart';
 import '../domain/checklist_comparison.dart';
 import '../domain/checklist_models.dart';
+import '../domain/yard_process_models.dart';
 import 'checklist_local_store.dart';
 import 'checklist_remote_api.dart';
 import '../../../core/auth/session_http_client.dart';
@@ -345,6 +346,78 @@ class ChecklistRepository extends ChangeNotifier {
     return run;
   }
 
+  /// B-LEG-M02-03c (R-03c-ENFILEIRA) — prepara a vistoria de ENTRADA do pátio
+  /// ANTES de navegar: pré-carga do modelo publicado (com rede), retomada da
+  /// run local `yardEntry` e criação `checklist.yard_run_create` persistida na
+  /// fila quando a run ainda não tem `serverId`. Offline no clique, usa só a
+  /// run e o schema já gravados; sem cache válido, lança e NÃO cria run vazia.
+  /// Run concluída com `serverId` vazio (órfã da sonda da crítica): recupera a
+  /// criação com o MESMO `local_run_id`, sem reabrir nem duplicar nada.
+  Future<MobileChecklistRun> prepareYardEntryRun(String processId) async {
+    await load();
+    final tenantId = _session.activeTenant.tenantId;
+    final userId = _session.user.userId;
+    final existing = (await _localStore.loadRunsForWorkOrder(processId))
+        .where(
+          (r) =>
+              r.kind == MobileChecklistRunKind.yardEntry &&
+              r.tenantId == tenantId &&
+              r.executedByUserId == userId,
+        )
+        .firstOrNull;
+    if (existing != null &&
+        existing.status == MobileChecklistRunStatus.completed) {
+      if (!_hasServerRunId(existing)) {
+        await _ensureYardCreateAction(existing, processId);
+        notifyListeners();
+      }
+      return existing;
+    }
+    MobileChecklistRun run;
+    try {
+      run = await cacheYardAvailability(processId);
+    } on ApiError {
+      if (existing == null) rethrow;
+      final schema = await _localStore.loadSchema(existing.checklistId);
+      if (schema == null) rethrow;
+      run = existing;
+    }
+    await _ensureYardCreateAction(run, processId);
+    notifyListeners();
+    return run;
+  }
+
+  /// Garante UMA ação de criação persistida para a run local (idempotente por
+  /// organização/usuário/run, inclusive em retry/conflito: ação já existente
+  /// em qualquer status não se duplica).
+  Future<void> _ensureYardCreateAction(
+    MobileChecklistRun run,
+    String processId,
+  ) async {
+    if (_hasServerRunId(run)) return;
+    final tenantId = _session.activeTenant.tenantId;
+    final userId = _session.user.userId;
+    final alreadyQueued = (await _syncQueue.actionsForTenant(tenantId)).any(
+      (a) =>
+          a.type == 'checklist.yard_run_create' &&
+          a.payload['local_run_id'] == run.localId &&
+          a.userId == userId,
+    );
+    if (alreadyQueued) return;
+    await _syncQueue.enqueue(
+      _actionFactory.create(
+        tenantId: tenantId,
+        userId: userId,
+        type: 'checklist.yard_run_create',
+        payload: {
+          'process_id': processId,
+          'phase': 'entry',
+          'local_run_id': run.localId,
+        },
+      ),
+    );
+  }
+
   /// B-SAN3-14 (J-546, C3-F1) — o modelo em cache no aparelho, sem rede. A
   /// tela de execução abre com ele (nome e campos obrigatórios); a pré-carga
   /// é quem atualiza o cache.
@@ -373,6 +446,74 @@ class ChecklistRepository extends ChangeNotifier {
       if (runIds.contains(att.runId)) pending.add(att.runId);
     }
     return pending;
+  }
+
+  /// B-LEG-M02-03c — a lista estreita de custódias do pátio, com a marca LOCAL
+  /// "Aguardando envio" por processo (ação/foto na fila deste ator/organização).
+  /// A marca vale acima da situação do servidor. Atualizar a lista NUNCA apaga
+  /// run, resposta, anexo nem item da fila (E3c-M.4, T-20).
+  Future<YardProcessPage> listYardProcesses({
+    String? status,
+    List<String>? entryInspectionStatuses,
+    String? search,
+    int limit = 20,
+    int offset = 0,
+  }) async {
+    final api = _remoteApi;
+    if (api is! YardChecklistRemoteApi) throw const ApiNetworkError();
+    final page = await (api as YardChecklistRemoteApi).fetchYardProcesses(
+      status: status,
+      entryInspectionStatuses: entryInspectionStatuses,
+      search: search,
+      limit: limit,
+      offset: offset,
+    );
+    final tenantId = _session.activeTenant.tenantId;
+    final userId = _session.user.userId;
+    final items = <YardProcessItem>[];
+    for (final item in page.items) {
+      final pending = await localRunIdsWithPendingActions(item.processId);
+      var mine = false;
+      if (pending.isNotEmpty) {
+        final runs = await _localStore.loadRunsForWorkOrder(item.processId);
+        mine = runs.any(
+          (r) =>
+              r.tenantId == tenantId &&
+              r.executedByUserId == userId &&
+              pending.contains(r.localId),
+        );
+      }
+      items.add(item.copyWith(awaitingSend: mine));
+    }
+    final localPending = <String>{};
+    for (final action in await _syncQueue.pendingForTenant(tenantId)) {
+      if (!_checklistActionTypes.contains(action.type)) continue;
+      final localRunId = action.payload['local_run_id'];
+      if (localRunId is! String) continue;
+      final run = await _localStore.loadRun(localRunId);
+      if (run != null &&
+          run.tenantId == tenantId &&
+          run.executedByUserId == userId &&
+          run.kind == MobileChecklistRunKind.yardEntry) {
+        localPending.add(run.workOrderId);
+      }
+    }
+    for (final att in await _localStore.loadAttachmentsPendingUpload()) {
+      final run = await _localStore.loadRun(att.runId);
+      if (run != null &&
+          run.tenantId == tenantId &&
+          run.executedByUserId == userId &&
+          run.kind == MobileChecklistRunKind.yardEntry) {
+        localPending.add(run.workOrderId);
+      }
+    }
+    return YardProcessPage(
+      items: items,
+      total: page.total,
+      limit: page.limit,
+      offset: page.offset,
+      localPendingProcessCount: localPending.length,
+    );
   }
 
   /// D-CHK-DISPATCH-CREATE — o guincheiro NÃO cria a run: o despacho a cria e o

@@ -500,6 +500,7 @@ test("T4.1 — cada regra do app é a régua exportada pela rota do servidor (ch
     import("../src/modules/work-orders/work-order.routes.js"),
     import("../src/modules/mobile/mobile-checklist-sync.js"),
   ]);
+  const impound = await import("../src/modules/impound/impound.routes.js");
   const mod = (metodo: string, caminho: string): string[] => {
     const c = classifyRoute(metodo, caminho);
     assert.equal(c.kind, "MODULO", `${metodo} ${caminho} não é rota de módulo`);
@@ -519,11 +520,13 @@ test("T4.1 — cada regra do app é a régua exportada pela rota do servidor (ch
     G1: { modulos: mod("GET", "/mobile/checklists/available"), modoModulo: "any", chaves: [C.readRuns, C.createRuns], modo: "any" },
     G1b: { modulos: mod("POST", "/mobile/sync/checklist-actions"), modoModulo: "any", chaves: [acoesDeChecklist["checklist.item_answer"]], modo: "all" },
     G4: { modulos: mod("POST", "/approvals/x/approve"), modoModulo: "any", chaves: [workOrders.WORK_ORDER_PERMISSIONS.approve], modo: "all" },
+    G6: { modulos: mod("GET", "/mobile/yard-processes"), modoModulo: "any", chaves: [impound.IMPOUND_PERMISSIONS.read], modo: "all" },
+    G7: { modulos: mod("POST", "/mobile/sync/checklist-actions"), modoModulo: "any", chaves: [acoesDeChecklist["checklist.yard_run_create"]], modo: "all" },
   };
   assert.deepEqual(mod("POST", "/approvals/x/approve").sort(), ["approvals", "work_orders"], "G4: a rota de aprovar mudou de módulos");
 
   const regras = lerRegras();
-  assert.deepEqual([...regras.keys()].sort(), Object.keys(esperado).sort(), "o conjunto de regras do app é fechado: G1, G1b, G4 (G2 e G3 saíram no B-O6R-04b)");
+  assert.deepEqual([...regras.keys()].sort(), Object.keys(esperado).sort(), "o conjunto de regras do app é fechado: G1, G1b, G4, G6, G7 (G2 e G3 saíram no B-O6R-04b; G5 reservado ao Diagnóstico)");
   assert.deepEqual([...lerRegrasDaLinha().keys()].sort(), [...regras.keys()].sort(), "regra de mobile_gates.dart fora do formato de uma linha");
   for (const [nome, e] of Object.entries(esperado)) {
     const r = regras.get(nome)!;
