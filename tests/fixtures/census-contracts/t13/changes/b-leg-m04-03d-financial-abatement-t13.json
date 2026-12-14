@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m04-03d-financial-abatement-t13",
+  "reason": "Registra no ratchet T13 derivado a chave L2 do repositório de abatimentos acrescentado ao contexto transacional da unidade financeira pelo B-LEG-M04-03d.",
+  "decisionRef": "B-LEG-M04-03d",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/financial-uow/financial-uow-prisma.ts\tnew PrismaFinancialAbatementRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "B-LEG-M04-03d: o repositório de abatimentos entra na mesma fábrica de contexto da unidade financeira e recebe o `tx` do callback de `withTenantRls`; o setter do GUC da organização é a primeira instrução da transação, e todas as consultas do repositório repetem `tenant_id`. A nova ponta não cria acesso por client raiz."
+    }
+  ]
+}

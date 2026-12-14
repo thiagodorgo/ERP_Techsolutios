@@ -264,6 +264,9 @@
   "GET /api/v1/fiscal/configuration": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/fiscal/documents/:documentId": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/fiscal/process-summaries": {
     "classe": "NAO-ALCANCADA"
   },
@@ -469,6 +472,9 @@
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/inventory-items/:itemId/custody-summary": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/inventory-items/consumption-ranking": {
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/jurisdiction-defaults": {

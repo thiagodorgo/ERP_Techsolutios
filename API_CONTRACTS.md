@@ -1411,6 +1411,8 @@ o acervo e para portas internas fora das duas telas.
 - **Outra chave, outro título ou outra organização nunca são afetados** (R6.6); uma tentativa que FALHA não queima a chave — a mesma chave grava em seguida pelo fluxo normal.
 - **Depois do estorno** (R6.7), o lançamento original continua ativo e dono da chave: o replay ainda devolve `duplicate_payment` com `reversed: true` e NÃO paga de novo.
 
+**Abatimento de título (`financial_title_abatement@2026-12-14.b-leg-m04-03d`):** `POST /financial-titles/:id/pay` aceita, de forma aditiva, `abatement_amount` e `abatement_reason`. Havendo abatimento, o motivo aparado (1–500) e `client_action_id` são obrigatórios, o valor tem no máximo duas casas e dinheiro + abatimento deve quitar exatamente o saldo. As recusas são `400 abatement_reason_required`, `400 invalid_abatement_reason`, `400 client_action_id_required`, `400 invalid_amount_precision` e `422 abatement_must_settle`. O lançamento e os totais de caixa registram somente dinheiro; o título expõe `abatementAmount`, os totais de títulos expõem `abatementCents` separado e cada liquidação expõe `abatementCents`, mantendo `aggregate.amountCents` somente em dinheiro. O estorno devolve dinheiro e abatimento na mesma unidade e registra uma reversão append-only; outro lançamento do título não pode ser estornado enquanto houver abatimento ativo (`422 title_has_active_abatement`). Alterar o valor do título com abatimento ativo recebe o mesmo reason. Replay compara também o valor do abatimento, nunca o motivo. O motivo não integra metadados de auditoria nem respostas públicas. Nenhuma resposta expõe `tenant_id` ou dados de armazenamento.
+
 A regra única das duas rotas: **lançamento vinculado a um agregado só se desfaz PELO FLUXO DO
 AGREGADO.** `DELETE /financial-entries/:id` e `POST /financial-entries/:id/reverse` recusam com
 `422 FINANCIAL_ENTRY_UNPROCESSABLE` e um `reason` que nomeia o dono do vínculo:
@@ -1687,7 +1689,7 @@ Fonte: `src/modules/fiscal/{fiscal.routes.ts,fiscal-document.controller.ts,fisca
 
 | Método | Caminho | Permissão RBAC | Descrição |
 |---|---|---|---|
-| POST | `/impound-processes/:processId/charges/:chargeId/nfse` | `fiscal_documents:issue` + escopo de pátio | Reserva a NFS-e do encargo. Body `{ recipientRole: OWNER\|ATTORNEY\|DRIVER, client_action_id }`; **qualquer outro campo é ignorado** — o valor vem somente de `process_charges.total_amount` persistido. Responde `202` com a nota em `DRAFT` (a emissão real está fechada nesta entrega). |
+| POST | `/impound-processes/:processId/charges/:chargeId/nfse` | `fiscal_documents:issue` + `screen:patios:processo:nfse` + escopo de pátio | Reserva a NFS-e do encargo. Body `{ recipientRole: OWNER\|ATTORNEY\|DRIVER, client_action_id }`; **qualquer outro campo é ignorado** — o valor vem somente de `process_charges.total_amount` persistido. Responde `202` com a nota em `DRAFT` (a emissão real está fechada nesta entrega). Falta de uma das chaves no próprio escopo → `403`; processo/encargo de outra organização ou fora dos pátios autorizados → `404` uniforme. Não há teto fiscal de valor nesta fatia. |
 | GET | `/impound-processes/:processId/charges/:chargeId/nfse` | `fiscal_documents:read` + escopo de pátio | Estado da nota do encargo. `200` com a allowlist `{ id, status, totalAmount, currency, recipientRole }`. |
 
 **Status e reasons.** `400 invalid_enum` (papel de tomador fora de OWNER/ATTORNEY/DRIVER) · `400 client_action_id_required` (ausente ou fora de 8..128) · `403 permission_required` · `403 screen_permission_required` (quando a operação tiver chave de tela classificada; a tela do modal entra com M11/02c) · `404 process_not_found` / `charge_not_found` / `document_not_found` — **404 uniforme**: outra organização, pátio fora do escopo e objeto inexistente respondem igual, sem confirmar existência · `409 idempotency_conflict` (mesmo `tenant + ator + client_action_id` com payload diferente) · `409 document_exists` (já existe NFSE para o encargo) · `409 ambiguous_service_classification` / `ambiguous_tax_rule` · `422 process_not_released` · `422 charge_not_settled` · `422 non_positive_amount` · `422 yard_required` / `yard_municipality_required` · `422 recipient_missing` / `recipient_fields_missing` (nomeia os campos, **sem eco de PII**) · `422 foreign_recipient_fiscal_review` (P1 sem resposta: tomador estrangeiro para em revisão fiscal e não emite) · `422 service_classification_pending` / `approved_rule_required` / `issuer_setting_not_active` (configuração DRAFT, não aprovada ou não vigente — nada é gravado) · `422 cte_document_not_supported` · `422 ledger_amount_invalid`.
@@ -1843,6 +1845,9 @@ contratado, a permissão do ato e a permissão `screen:*`; ausência de qualquer
   - `cadastros-1-005` não vira tela nova: taxa e prazo de pagamento pertencem ao M04. O vínculo fiscal pertence ao M07.
   - Ato singular com valor **acima ou abaixo** do devido continua `409 amount_mismatch`, sem escrita e **sem troco
     automático** (o troco da baixa agrupada pertence só ao acervo).
+- Processo fora do recorte de pátio do usuário responde como processo de id desconhecido (404), em todas as rotas de
+  cobrança. O recorte é decidido de novo dentro da transação de cada ato e de cada leitura de dinheiro: processo
+  movido de pátio ou pátio revogado depois da primeira checagem dá o mesmo 404, sem nada gravado (B-LEG-M03-03r).
 
 ## 5-bis. Acervo do sistema velho — resumo e filtros de pessoas (B-LEG-M11-08b-0)
 

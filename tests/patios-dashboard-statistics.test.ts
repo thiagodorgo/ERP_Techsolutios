@@ -17,7 +17,7 @@ import type { AddressInfo } from "node:net";
 import test from "node:test";
 
 import { createApp } from "../src/app.js";
-import { deriveBusinessDate } from "../src/config/business-time.js";
+import { deriveBusinessDate, parseBusinessDate } from "../src/config/business-time.js";
 import { createMemoryChargeService, getMemoryChargeRepositoryForTests } from "../src/modules/charging/charge.service.js";
 import type { Permission, Role } from "../src/modules/core-saas/permissions/catalog.js";
 import { CoreSaasRegistry } from "../src/modules/core-saas/services/core-saas.service.js";
@@ -54,11 +54,12 @@ function nowPlus(seconds = 5): Date {
   return new Date(Date.now() + seconds * 1000);
 }
 
-function todayPeriod(): PatiosDashboardPeriodInput {
+function todayPeriod(now: Date = new Date()): PatiosDashboardPeriodInput {
   // "Hoje" é o dia de NEGÓCIO (fuso do produto), o mesmo que o serviço usa para abrir a janela do período.
   // O dia em UTC adianta-se ao de negócio entre 00:00 e 03:00 UTC: o período virava "amanhã" e o que o teste
   // semeia com o relógio real ficava fora da janela (T-04 e T-27 vermelhos só nessa faixa de horário).
-  const today = deriveBusinessDate(new Date());
+  // O `now` é injetável para os casos determinísticos dos dois lados da fronteira 03:00 UTC (EM-PR885-C9-R2 G-2).
+  const today = deriveBusinessDate(now);
   return { startDate: today, endDate: today };
 }
 
@@ -312,20 +313,24 @@ test("T-04 · 10 colunas mapeadas dos campos do processo/eventos + ordem determi
   assert.deepEqual(idsOf(ordered), [early.id, late.id, ...[tieA.id, tieB.id].sort()]);
 
   // (b) Colunas da linha: período = hoje para o débito existir no corte (created_at da memória = now real).
-  const period = todayPeriod();
+  // Um único `now` comanda o período; a entrada é ancorada no MEIO-DIA CIVIL do dia de negócio (parseBusinessDate)
+  // para nunca cruzar a fronteira 03:00 UTC entre todayPeriod e seedProcess (EM-PR885-C9-R2 G-2).
+  const now = new Date();
+  const period = todayPeriod(now);
   const tenantColumns = randomUUID();
-  const process = await seedProcess(tenantColumns, new Date(), {
+  const enteredAt = parseBusinessDate(`${period.startDate}T12:00:00`);
+  const process = await seedProcess(tenantColumns, enteredAt, {
     plate: "ABC1D23",
     category: "CARRO",
     legalBasis: "Art. 271 CTB",
   });
-  await seedReleaseEvent(tenantColumns, process.id, new Date());
-  await seedRestriction(tenantColumns, process.id, "RENAJUD", new Date(Date.now() - 3_600_000), { legacyBlockCode: "VEA77" });
-  await seedRestriction(tenantColumns, process.id, "THEFT", new Date(Date.now() - 3_600_000));
+  await seedReleaseEvent(tenantColumns, process.id, enteredAt);
+  await seedRestriction(tenantColumns, process.id, "RENAJUD", new Date(now.getTime() - 3_600_000), { legacyBlockCode: "VEA77" });
+  await seedRestriction(tenantColumns, process.id, "THEFT", new Date(now.getTime() - 3_600_000));
   const removal = await seedCharge(tenantColumns, process.id, "REMOVAL", "45.50");
   await seedCharge(tenantColumns, process.id, "ADJUSTMENT", "-5.50", removal.id);
 
-  const statistics = await statisticsFor(tenantColumns, period, { now: nowPlus() });
+  const statistics = await statisticsFor(tenantColumns, period, { now: new Date(now.getTime() + 5_000) });
   assert.equal(statistics.analyticalList.length, 1);
   const row = statistics.analyticalList[0]!;
   assert.equal(row.processId, process.id);
@@ -601,8 +606,9 @@ test("T-22 · coorte: restrição ativa + débito em aberto com entered_at FORA 
 
 test("T-27 · coerência com o charging (endDate=hoje, corte=now): pendência ⇔ débito em aberto no gate; Débitos == totalDueCents", async () => {
   const tenantId = randomUUID();
-  const period = todayPeriod();
-  const enteredAt = new Date();
+  const now = new Date();
+  const period = todayPeriod(now);
+  const enteredAt = parseBusinessDate(`${period.startDate}T12:00:00`);
   const open = await seedProcess(tenantId, enteredAt);
   const settled = await seedProcess(tenantId, enteredAt);
   const adjusted = await seedProcess(tenantId, enteredAt);
@@ -612,19 +618,19 @@ test("T-27 · coerência com o charging (endDate=hoje, corte=now): pendência �
   await seedCharge(tenantId, settled.id, "REMOVAL", "30.00");
   const adjustedBase = await seedCharge(tenantId, adjusted.id, "REMOVAL", "100.00");
   await seedCharge(tenantId, adjusted.id, "ADJUSTMENT", "-30.00", adjustedBase.id);
-  await seedRestriction(tenantId, financed.id, "FINANCING", new Date(Date.now() - 3_600_000));
+  await seedRestriction(tenantId, financed.id, "FINANCING", new Date(now.getTime() - 3_600_000));
   await getMemoryChargeRepositoryForTests().settleProcess({
     tenantId,
     processId: settled.id,
     estornos: [],
     note: "Baixa de teste",
     actorId: USER_A,
-    occurredAt: new Date(Date.now() - 60_000),
+    occurredAt: new Date(now.getTime() - 60_000),
   });
 
   const chargeService = createMemoryChargeService();
-  const statistics = await statisticsFor(tenantId, period, { now: nowPlus() });
-  const pending = await statisticsFor(tenantId, period, { indicator: "financial_pending", now: nowPlus() });
+  const statistics = await statisticsFor(tenantId, period, { now: new Date(now.getTime() + 5_000) });
+  const pending = await statisticsFor(tenantId, period, { indicator: "financial_pending", now: new Date(now.getTime() + 5_000) });
   const pendingIds = new Set(idsOf(pending));
   assert.equal(pendingIds.size, 3, "aberto + ajustado + financiado");
   assert.ok(pendingIds.has(open.id) && pendingIds.has(adjusted.id) && pendingIds.has(financed.id));
@@ -668,6 +674,24 @@ test("T-30 · corte min(endExclusive, now) com relógio injetado: vigência que 
   const row = statistics.analyticalList[0]!;
   assert.equal(row.renajudFlag, false);
   assert.equal(row.theftFlag, true);
+});
+
+test("T-BIZ-01 · todayPeriod respeita a fronteira do fuso de negócio e a semente do meio-dia civil cai na coorte", async () => {
+  const beforeMidnight = new Date("2026-12-14T02:59:59.999Z");
+  const atMidnight = new Date("2026-12-14T03:00:00.000Z");
+  assert.deepEqual(todayPeriod(beforeMidnight), { startDate: "2026-12-13", endDate: "2026-12-13" });
+  assert.deepEqual(todayPeriod(atMidnight), { startDate: "2026-12-14", endDate: "2026-12-14" });
+
+  for (const now of [beforeMidnight, atMidnight]) {
+    const tenantId = randomUUID();
+    const period = todayPeriod(now);
+    const enteredAt = parseBusinessDate(`${period.startDate}T12:00:00`);
+    assert.equal(deriveBusinessDate(enteredAt), period.startDate, "semente ancorada no meio-dia civil ≡ período");
+    const process = await seedProcess(tenantId, enteredAt);
+    const statistics = await statisticsFor(tenantId, period, { now });
+    assert.equal(indicatorOf(statistics, "apprehended").count, 1, "entrada no meio-dia civil cai na janela do período");
+    assert.deepEqual(idsOf(statistics), [process.id]);
+  }
 });
 
 test("T-V848-04 · volta848_route_yard_id_narrows_or_returns_uniform_404", async () => {

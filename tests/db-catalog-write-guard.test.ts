@@ -165,6 +165,14 @@ const FROZEN_ALLOWLIST: ReadonlyMap<string, { readonly count: number; readonly r
       },
     ],
     [
+      "leg-m01-01b-grants-migration-drill-db.test.ts",
+      {
+        count: 1,
+        reason:
+          "B-LEG-M01-01b (B.2): a unica ocorrencia e a palavra GRANT no titulo do teste textual G1, que afirma que a migracao de grants nao concede privilegio de cluster; o drill so faz INSERT em permissions/role_permissions e cria o papel efemero pelo arnes compartilhado, sem escrita de catalogo direta",
+      },
+    ],
+    [
       "leg-m08-08-issue-codes-migration-drill-db.test.ts",
       {
         count: 4,

@@ -8,9 +8,11 @@ import {
   adaptStockMovementResponse,
   adaptStockMovementsListResponse,
   adaptStockMovementsResponse,
+  isAbcClass,
 } from "./inventory.adapter";
 import type {
   AbcRecalculateSummary,
+  ConsumptionRankingItem,
   CustodySummary,
   InventoryApiContext,
   InventoryItem,
@@ -84,6 +86,47 @@ export async function recalculateAbc(context: InventoryApiContext): Promise<AbcR
     body: {},
   });
   return adaptAbcRecalculateResponse(response);
+}
+
+// B-LEG-M13-08 (fatia 08b) — ranking de consumo (GET /inventory-items/consumption-ranking): os itens que mais
+// saíram/consumiram nos últimos 12 meses com quantidade, valor e classe ABC calculados NO SERVIDOR (o frontend
+// só formata — dinheiro nunca é recalculado aqui). Indisponível (rota fora do ar/resposta inválida) → null: a
+// tela degrada honestamente; modo mock → lista vazia (D-007: nunca fabricar linhas).
+export async function listConsumptionRankingFromApi(context: InventoryApiContext): Promise<ConsumptionRankingItem[] | null> {
+  if (isMockMode()) return [];
+  try {
+    const response = await apiRequest<unknown>("/inventory-items/consumption-ranking", context);
+    return adaptConsumptionRankingResponse(response);
+  } catch {
+    return null;
+  }
+}
+
+// Parsing local da resposta do ranking (o adaptador do módulo é compartilhado com telas prontas — a leitura
+// nova mora aqui). Linha inválida cai; resposta sem lista → erro → indisponível (null) no chamador.
+function adaptConsumptionRankingResponse(response: unknown): ConsumptionRankingItem[] {
+  const items = (response as { items?: unknown } | null)?.items;
+  if (!Array.isArray(items)) throw new Error("resposta do ranking sem lista de itens");
+  return items.flatMap((entry) => {
+    const row = entry as Record<string, unknown> | null;
+    if (!row) return [];
+    const consumedQuantity = typeof row.consumedQuantity === "number" && Number.isFinite(row.consumedQuantity) ? row.consumedQuantity : null;
+    const consumedValue = typeof row.consumedValue === "number" && Number.isFinite(row.consumedValue) ? row.consumedValue : null;
+    const position = typeof row.position === "number" && Number.isFinite(row.position) ? row.position : null;
+    const abcClass = typeof row.abcClass === "string" && isAbcClass(row.abcClass) ? row.abcClass : null;
+    if (
+      typeof row.id !== "string" ||
+      typeof row.sku !== "string" ||
+      typeof row.name !== "string" ||
+      abcClass == null ||
+      consumedQuantity == null ||
+      consumedValue == null ||
+      position == null
+    ) {
+      return [];
+    }
+    return [{ id: row.id, sku: row.sku, name: row.name, abcClass, consumedQuantity, consumedValue, position }];
+  });
 }
 
 export async function listStockMovementsFromApi(context: InventoryApiContext, params: Partial<StockMovementsFilters> = {}): Promise<StockMovementsData> {

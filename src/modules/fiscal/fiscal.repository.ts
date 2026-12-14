@@ -14,6 +14,7 @@ export type CreateIssuerSettingInput = Omit<TenantFiscalSetting, "id" | "status"
 
 export interface FiscalRepository {
   list(tenantId: string): Promise<FiscalConfiguration>;
+  findIssuerSettingById(tenantId: string, issuerSettingId: string): Promise<TenantFiscalSetting | undefined>;
   createServiceClassification(input: CreateServiceClassificationInput): Promise<FiscalServiceClassification>;
   createTaxRule(input: CreateTaxRuleInput): Promise<FiscalTaxRule>;
   createIssuerSetting(input: CreateIssuerSettingInput): Promise<TenantFiscalSetting>;
@@ -47,6 +48,10 @@ export class InMemoryFiscalRepository implements FiscalRepository {
         (sourceTenantId !== undefined && item.tenantId === sourceTenantId && item.scopeType === "GROUP" && item.economicGroupId === groupId),
       )),
     };
+  }
+
+  async findIssuerSettingById(tenantId: string, issuerSettingId: string): Promise<TenantFiscalSetting | undefined> {
+    return this.issuerSettings.find((setting) => setting.tenantId === tenantId && setting.id === issuerSettingId);
   }
 
   async createServiceClassification(input: CreateServiceClassificationInput): Promise<FiscalServiceClassification> {

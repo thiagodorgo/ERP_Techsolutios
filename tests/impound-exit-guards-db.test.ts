@@ -12,7 +12,7 @@ import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
 const connectionString = process.env.DATABASE_URL;
 assert.ok(connectionString, "T-19/T-20 exigem DATABASE_URL apontando para o PostgreSQL proprio da tarefa.");
 
-test("T-19/T-20: rota real recusa leilao ativo e liberacao em curso com 409 exato e zero mutacao", async () => {
+test("T-19/T-20/T-21/T-22: rota real (outro destino e judicial) recusa leilao ativo e liberacao em curso com 409 exato e zero mutacao", async () => {
   const admin = createPrismaClient(connectionString);
   const role = await createEphemeralRole(admin, connectionString);
   let server: Server | undefined;
@@ -109,6 +109,21 @@ test("T-19/T-20: rota real recusa leilao ativo e liberacao em curso com 409 exat
         reason: "Guarda de exclusao mutua",
       }),
     });
+    // B-LEG-M01-01b (T-21/T-22) — a rota judicial dedicada recusa as mesmas situações com os MESMOS reasons
+    // (assertJudicialExitOrigin), 409 exato e zero mutação. release:process soma-se a impound:transition.
+    const judicialHeaders = { ...headers, "x-permissions": "impound:read,impound:transition,release:process" };
+    const postJudicial = (processId: string) => fetch(`${baseUrl}/api/v1/impound-processes/${processId}/judicial-exit`, {
+      method: "POST",
+      headers: judicialHeaders,
+      body: JSON.stringify({
+        court_case_number: "0001234-56.2026.8.26.0100",
+        court_name: "1a Vara Civel",
+        officer_name: "Oficial de Justica",
+        officer_functional_id: "FUNC-123",
+        order_reference: "Oficio 123/2026",
+        exit_at: new Date().toISOString(),
+      }),
+    });
 
     for (const [process, expectedReason] of [
       [auction, "exit_blocked_by_active_auction"],
@@ -120,6 +135,13 @@ test("T-19/T-20: rota real recusa leilao ativo e liberacao em curso com 409 exat
       assert.equal(response.status, 409, JSON.stringify(body));
       assert.equal(body.error?.reason, expectedReason);
       assert.deepEqual(await state(process.id), before, `${expectedReason}: resposta de erro implica banco identico`);
+
+      const judicialBefore = await state(process.id);
+      const judicialResponse = await postJudicial(process.id);
+      const judicialBody = await judicialResponse.json() as { error?: { reason?: string } };
+      assert.equal(judicialResponse.status, 409, JSON.stringify(judicialBody));
+      assert.equal(judicialBody.error?.reason, expectedReason);
+      assert.deepEqual(await state(process.id), judicialBefore, `${expectedReason} (judicial): resposta de erro implica banco identico`);
     }
   } finally {
     if (server) await new Promise<void>((resolve) => server!.close(() => resolve()));

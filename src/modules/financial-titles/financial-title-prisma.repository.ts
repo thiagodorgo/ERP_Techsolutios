@@ -133,13 +133,15 @@ export class PrismaFinancialTitleRepository implements FinancialTitleRepository,
   // (qualificada) para isolar a organização da soma — M6.
   async aggregate(input: ListFinancialTitleInput): Promise<FinancialTitleListAggregate> {
     const filters = [Prisma.sql`financial_titles.tenant_id = ${input.tenantId}::uuid`, ...buildViewFilters(input)];
-    const rows = await this.client.$queryRaw<Array<{ row_count: number; amount_cents: string; paid_cents: string }>>`
+    const rows = await this.client.$queryRaw<Array<{ row_count: number; amount_cents: string; paid_cents: string; abatement_cents: string }>>`
       SELECT COUNT(*)::int AS row_count,
              COALESCE(SUM(scope.amount_cents), 0)::bigint::text AS amount_cents,
-             COALESCE(SUM(scope.paid_cents), 0)::bigint::text AS paid_cents
+             COALESCE(SUM(scope.paid_cents), 0)::bigint::text AS paid_cents,
+             COALESCE(SUM(scope.abatement_cents), 0)::bigint::text AS abatement_cents
         FROM (
           SELECT (amount * 100)::bigint AS amount_cents,
-                 (paid_amount * 100)::bigint AS paid_cents
+                 (paid_amount * 100)::bigint AS paid_cents,
+                 (abatement_amount * 100)::bigint AS abatement_cents
             FROM financial_titles
            WHERE ${Prisma.join(filters, " AND ")}
         ) AS scope
@@ -147,7 +149,14 @@ export class PrismaFinancialTitleRepository implements FinancialTitleRepository,
     const row = rows[0];
     const amountCents = Number(row?.amount_cents ?? "0");
     const paidCents = Number(row?.paid_cents ?? "0");
-    return { count: Number(row?.row_count ?? 0), amountCents, paidCents, balanceCents: amountCents - paidCents };
+    const abatementCents = Number(row?.abatement_cents ?? "0");
+    return {
+      count: Number(row?.row_count ?? 0),
+      amountCents,
+      paidCents,
+      ...(abatementCents !== 0 ? { abatementCents } : {}),
+      balanceCents: amountCents - paidCents - abatementCents,
+    };
   }
 
   async findById(tenantId: string, financialTitleId: string): Promise<FinancialTitle | undefined> {
@@ -242,6 +251,7 @@ export class PrismaFinancialTitleRepository implements FinancialTitleRepository,
            AND id = ${input.financialTitleId}::uuid
            AND deleted_at IS NULL
            AND (${input.amount === undefined} OR paid_amount <= ${input.amount ?? null}::numeric(12,2))
+           AND (${input.amount === undefined} OR abatement_amount <= 0)
       `;
       if (updatedCount > 0) {
         const title = await this.findById(input.tenantId, input.financialTitleId);
@@ -251,6 +261,7 @@ export class PrismaFinancialTitleRepository implements FinancialTitleRepository,
 
       const current = await this.findByIdForUpdate(input.tenantId, input.financialTitleId);
       if (!current || current.deletedAt != null) return { outcome: "not_found" };
+      if (input.amount !== undefined && current.abatementAmount > 0) return { outcome: "title_has_active_abatement" };
       if (input.amount !== undefined && current.paidAmount > input.amount) return { outcome: "amount_below_paid" };
       throw new Error("financial title PATCH CAS matched zero rows without a classified cause");
     } catch (error) {
@@ -314,17 +325,20 @@ export class PrismaFinancialTitleRepository implements FinancialTitleRepository,
   // do status deriva do mesmo paid_amount pré-update do predicado. updated_at manual (SQL cru não
   // passa pelo @updatedAt do Prisma).
   async applyPaymentGuarded(input: GuardedTitlePaymentInput): Promise<FinancialTitle | undefined> {
+    const abatementAmount = input.abatementAmount ?? 0;
     const updatedCount = await this.client.$executeRaw`
       UPDATE financial_titles
          SET paid_amount = paid_amount + (${input.amount})::numeric(12,2),
-             status = CASE WHEN paid_amount + (${input.amount})::numeric(12,2) >= amount THEN 'paid' ELSE 'partially_paid' END,
+             abatement_amount = abatement_amount + (${abatementAmount})::numeric(12,2),
+             status = CASE WHEN paid_amount + abatement_amount + (${input.amount + abatementAmount})::numeric(12,2) >= amount THEN 'paid' ELSE 'partially_paid' END,
              updated_by = COALESCE(${input.updatedBy ?? null}::uuid, updated_by),
              updated_at = now()
        WHERE tenant_id = ${input.tenantId}::uuid
          AND id = ${input.financialTitleId}::uuid
          AND deleted_at IS NULL
          AND status NOT IN ('paid', 'cancelled')
-         AND paid_amount + (${input.amount})::numeric(12,2) <= amount
+         AND paid_amount + abatement_amount + (${input.amount + abatementAmount})::numeric(12,2) <= amount
+         AND (${abatementAmount === 0} OR paid_amount + abatement_amount + (${input.amount + abatementAmount})::numeric(12,2) = amount)
     `;
     if (updatedCount === 0) return undefined;
     return this.findById(input.tenantId, input.financialTitleId);
@@ -337,10 +351,12 @@ export class PrismaFinancialTitleRepository implements FinancialTitleRepository,
   // espelha o CHECK do banco (backstop da migração 20260869000000). 0 linhas → undefined → o chamador
   // aborta a unidade inteira (a contrapartida NUNCA commita sem o título restaurado).
   async restorePaymentGuarded(input: GuardedTitlePaymentInput): Promise<FinancialTitle | undefined> {
+    const abatementAmount = input.abatementAmount ?? 0;
     const updatedCount = await this.client.$executeRaw`
       UPDATE financial_titles
          SET paid_amount = paid_amount - (${input.amount})::numeric(12,2),
-             status = CASE WHEN paid_amount - (${input.amount})::numeric(12,2) <= 0 THEN 'open' ELSE 'partially_paid' END,
+             abatement_amount = abatement_amount - (${abatementAmount})::numeric(12,2),
+             status = CASE WHEN paid_amount + abatement_amount - (${input.amount + abatementAmount})::numeric(12,2) <= 0 THEN 'open' ELSE 'partially_paid' END,
              updated_by = COALESCE(${input.updatedBy ?? null}::uuid, updated_by),
              updated_at = now()
        WHERE tenant_id = ${input.tenantId}::uuid
@@ -348,6 +364,8 @@ export class PrismaFinancialTitleRepository implements FinancialTitleRepository,
          AND deleted_at IS NULL
          AND status IN ('paid', 'partially_paid')
          AND paid_amount - (${input.amount})::numeric(12,2) >= 0
+         AND abatement_amount - (${abatementAmount})::numeric(12,2) >= 0
+         AND (${abatementAmount > 0} OR abatement_amount = 0)
     `;
     if (updatedCount === 0) return undefined;
     return this.findById(input.tenantId, input.financialTitleId);
@@ -611,6 +629,7 @@ function mapRecord(record: {
   readonly issue_date: Date;
   readonly due_date: Date;
   readonly paid_amount: Prisma.Decimal;
+  readonly abatement_amount: Prisma.Decimal;
   readonly status: string;
   readonly competencia: string;
   readonly account_id: string | null;
@@ -649,6 +668,7 @@ function mapRecord(record: {
     issueDate: record.issue_date,
     dueDate: record.due_date,
     paidAmount: Number(record.paid_amount),
+    abatementAmount: Number(record.abatement_amount),
     status: record.status,
     competencia: record.competencia,
     accountId: record.account_id ?? undefined,

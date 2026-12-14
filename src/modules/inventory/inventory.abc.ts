@@ -80,6 +80,26 @@ export function classifyAbc(items: readonly AbcConsumption[]): Map<string, Inven
   return result;
 }
 
+/**
+ * B-LEG-M13-08 (08b) — the deterministic order of the consumption ranking: consumed value DESC, ties broken by
+ * SKU ASC and then id ASC (the same "value DESC, id ASC" spirit of the Pareto cut, extended with the SKU so the
+ * operator reads the ranking in a stable, recognizable order).
+ */
+export function compareConsumptionRanking(
+  left: { readonly id: string; readonly sku: string; readonly consumedValue: number },
+  right: { readonly id: string; readonly sku: string; readonly consumedValue: number },
+): number {
+  if (right.consumedValue !== left.consumedValue) {
+    return right.consumedValue - left.consumedValue;
+  }
+
+  if (left.sku !== right.sku) {
+    return left.sku < right.sku ? -1 : 1;
+  }
+
+  return left.id < right.id ? -1 : left.id > right.id ? 1 : 0;
+}
+
 /** Counts each class in a classification map (feeds the recalc summary). */
 export function summarizeAbc(classes: ReadonlyMap<string, InventoryAbcClass>): AbcSummary {
   let A = 0;

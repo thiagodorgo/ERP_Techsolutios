@@ -8,6 +8,7 @@ export type ReplayStored = {
   readonly titleId: string;
   readonly clientActionId: string;
   readonly amountCents: number;
+  readonly abatementCents: number;
   readonly accountId: string;
   readonly paymentMethod: string;
   readonly occurredAtMs: number;
@@ -18,6 +19,7 @@ export type ReplayAttempt = {
   readonly titleId: string;
   readonly clientActionId: string;
   readonly amountCents: number;
+  readonly abatementCents: number;
   readonly accountId: string;
   readonly paymentMethod: string;
   readonly occurredAtMs?: number;
@@ -31,6 +33,7 @@ export function isSameActorSameAction(existing: ReplayStored | undefined, attemp
     existing.titleId === attempt.titleId &&
     existing.clientActionId === attempt.clientActionId &&
     existing.amountCents === attempt.amountCents &&
+    existing.abatementCents === attempt.abatementCents &&
     existing.accountId === attempt.accountId &&
     existing.paymentMethod === attempt.paymentMethod &&
     (attempt.occurredAtMs === undefined || existing.occurredAtMs === attempt.occurredAtMs)

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 
+import { compareConsumptionRanking } from "./inventory.abc.js";
 import {
   computeMovingAverage,
   deriveReorder,
@@ -18,6 +19,7 @@ import {
   type CreateStockExitForSourceInput,
   type CreateStockMovementInput,
   type CreateTransferInput,
+  type ConsumptionRankingEntry,
   type CustodyItemBalance,
   type CustodySummaryRaw,
   type InventoryItem,
@@ -132,6 +134,13 @@ export interface InventoryRepository {
   findMovementById(tenantId: string, movementId: string): Promise<StockMovement | undefined>;
   /** R7.4 — consumption value (Σ |qty| × cost) over the ABC window, per ACTIVE item. */
   getConsumptionValues(tenantId: string, since: Date): Promise<readonly ItemConsumptionValue[]>;
+  /**
+   * B-LEG-M13-08 (08b) — consumption ranking over the SAME ABC window: per ACTIVE item with OUTFLOW
+   * (saida/consumo) movement inside it, Σ |qty| and Σ |qty| × (unit_cost ?? avg_cost), ordered by
+   * `compareConsumptionRanking` (value DESC, sku ASC, id ASC), capped at `limit`. Zero-consumption
+   * items are excluded.
+   */
+  getConsumptionRanking(tenantId: string, since: Date, limit: number): Promise<readonly ConsumptionRankingEntry[]>;
   /** R7.4 — atomically write the ABC class for the classified items. */
   applyAbcClasses(tenantId: string, assignments: readonly AbcClassAssignment[], updatedBy?: string): Promise<void>;
   reset?(): void;
@@ -584,6 +593,42 @@ export class InMemoryInventoryRepository implements InventoryRepository {
 
       return { id: item.id, consumptionValue: roundToDecimalPrecision(consumptionValue) };
     });
+  }
+
+  async getConsumptionRanking(
+    tenantId: string,
+    since: Date,
+    limit: number,
+  ): Promise<readonly ConsumptionRankingEntry[]> {
+    const activeItems = [...this.items.values()].filter((item) => item.tenantId === tenantId && item.isActive);
+
+    const ranking = activeItems
+      .map((item) => {
+        const outflows = [...this.movements.values()].filter(
+          (movement) =>
+            movement.tenantId === tenantId &&
+            movement.itemId === item.id &&
+            OUTFLOW_TYPES.has(movement.type) &&
+            movement.createdAt.getTime() >= since.getTime(),
+        );
+        const consumedQuantity = outflows.reduce((sum, movement) => sum + Math.abs(movement.quantidadeSinalizada), 0);
+        const consumedValue = outflows.reduce(
+          (sum, movement) => sum + Math.abs(movement.quantidadeSinalizada) * (movement.unitCost ?? item.avgCost),
+          0,
+        );
+
+        return {
+          id: item.id,
+          sku: item.sku,
+          name: item.name,
+          consumedQuantity: roundToDecimalPrecision(consumedQuantity),
+          consumedValue: roundToDecimalPrecision(consumedValue),
+        };
+      })
+      .filter((entry) => entry.consumedQuantity > 0)
+      .sort(compareConsumptionRanking);
+
+    return ranking.slice(0, limit);
   }
 
   async applyAbcClasses(tenantId: string, assignments: readonly AbcClassAssignment[], updatedBy?: string): Promise<void> {

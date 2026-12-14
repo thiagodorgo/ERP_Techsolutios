@@ -79,6 +79,16 @@ export function createInventoryItemRouter(
     }),
   );
 
+  // B-LEG-M13-08 (08b) — consumption ranking over the ABC window (read-only, same gate as the list).
+  // Registered before the `:itemId` routes so "consumption-ranking" is never read as an id (literal-first).
+  router.get(
+    "/inventory-items/consumption-ranking",
+    requirePermission(INVENTORY_ITEM_PERMISSIONS.read),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.consumptionRanking(request));
+    }),
+  );
+
   // Ω4C PR-08 (D-Ω4C-INV-CUSTODY-SUMMARY) — per-custody quantities + labelled professionals/vehicles.
   // Registered before the bare `:itemId` GET so the extra segment is never read as an id (literal-first).
   router.get(
