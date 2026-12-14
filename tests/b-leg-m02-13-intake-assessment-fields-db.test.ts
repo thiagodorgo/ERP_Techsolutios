@@ -215,7 +215,7 @@ if (!connectionString) {
     assert.deepEqual(bruto, { door_count: null, manufacture_year: null, plate_condition: null, fuel_type: null, fuel_quantity: null, has_key: null });
   });
 
-  test("E-3: plate_condition/fuel_type são texto livre (sem lista fechada); acima de 120 é 400, faixas de int/bool validadas", async () => {
+  test("E-3: plate_condition/fuel_type preservam texto livre; acima de 120 é 400, faixas de int/bool validadas", async () => {
     const processId = await processoAberto(seed.tenantA, seed.perfilA);
     // Texto livre arbitrário (não há lista fechada no servidor) é aceito.
     const livre = await requestJson(baseUrl, VISTORIA(processId), {
@@ -224,6 +224,7 @@ if (!connectionString) {
     });
     assert.equal(livre.status, 200, JSON.stringify(livre.body));
     assert.equal((livre.body.data as Json).plateCondition, "QUALQUER-TEXTO-FORA-DE-LISTA");
+    assert.equal((livre.body.data as Json).fuelType, "Etanol+GNV improvisado");
 
     const longo = "x".repeat(121);
     const r1 = await requestJson(baseUrl, VISTORIA(processId), { method: "PUT", headers: gestorA(), body: { plate_condition: longo } });
