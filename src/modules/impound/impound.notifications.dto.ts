@@ -60,6 +60,23 @@ export function toProcessNotificationListDto(notifications: readonly ProcessNoti
   return { items: notifications.map(toProcessNotificationDto) };
 }
 
+// B-LEG-M05-06 F1 (R1 C3 / R-1874 NG-02) — resposta 201 do registro antecipado: conjunto EXATO de 9 chaves.
+// recipientRef e issueNote ficam DE FORA (§2.8); storage/AR/PII nunca entram. A trilha de leitura (GET) mantém o
+// DTO completo de console.
+export function toRegisterPerformedDto(notification: ProcessNotification) {
+  return {
+    id: notification.id,
+    processId: notification.processId,
+    kind: notification.kind,
+    status: notification.status,
+    dueAt: notification.dueAt.toISOString(),
+    issuedAt: notification.issuedAt ? notification.issuedAt.toISOString() : null,
+    channel: notification.channel ?? null,
+    createdAt: notification.createdAt.toISOString(),
+    createdBy: notification.createdBy ?? null,
+  };
+}
+
 // B-LEG-M01-08 — resumo do veículo nas filas. §allowlist: processo e veículo, nunca tenant_id nem dado de pessoa.
 function toVehicleDto(vehicle: QueueVehicleSummary) {
   return {

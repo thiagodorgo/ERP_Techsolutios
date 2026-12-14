@@ -393,6 +393,17 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
           return;
         }
 
+        if (loginResult.reason === "inactive") {
+          response.status(403).json({
+            error: {
+              code: "FORBIDDEN",
+              reason: "user_inactive",
+              message: "User is inactive.",
+            },
+          });
+          return;
+        }
+
         response.status(401).json({
           error: {
             code: "INVALID_CREDENTIALS",

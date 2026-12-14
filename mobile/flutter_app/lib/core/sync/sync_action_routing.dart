@@ -100,8 +100,19 @@ const _fieldRequestTypes = <String>{
   WorkOrderSyncActionTypes.unableToStart,
 };
 
+/// B-LEG-M02-10c — a criação/adoção da vistoria de pátio (contrato
+/// `checklist_yard_run_create@2026-12-05.b-leg-m02-03a`) é enviada pelo
+/// `ChecklistRepository.downloadPendingRuns`, não pelos replays de conjunto:
+/// por isso não está na tabela de constantes (o R1 exige que ela só contenha
+/// `*SyncActionTypes` do `api_contracts.dart`). Sem esta rota, a varredura
+/// marcava a criação guardada offline como UNROUTABLE ("atualize o aplicativo
+/// ou descarte") — alarme falso sobre prova que o app sabe enviar, e convite
+/// a descartar trabalho do campo.
+const yardRunCreateActionType = 'checklist.yard_run_create';
+
 /// A rota desta ação: a do tipo, salvo quando a forma dela o servidor recusaria sempre.
 SyncActionRoute routeOf(SyncAction action) {
+  if (action.type == yardRunCreateActionType) return SyncActionRoute.replay;
   final route = syncActionRoutes[action.type] ?? SyncActionRoute.unroutable;
   if (route != SyncActionRoute.replay) return route;
   if (_fieldRequestTypes.contains(action.type)) {

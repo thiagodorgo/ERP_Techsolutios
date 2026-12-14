@@ -384,6 +384,11 @@ const BALANCES: Record<string, unknown> = {
   "acc-banco": { accountId: "acc-banco", currency: "BRL", openingBalance: 1000, in: 11000, out: 300, balance: 11700 },
   "acc-caixa": { accountId: "acc-caixa", currency: "BRL", openingBalance: 0, in: 1500.75, out: 350, balance: 1150.75 },
 };
+// B-LEG-M12-08H — bytes do GET /financial-categories?kind=HISTORICO&is_active=true (lista fechada usada pelo BaixaForm).
+const HISTORY_CATEGORIES = [
+  { id: "cat-recebimento", kind: "HISTORICO", name: "Recebimento de cliente", isActive: true, isGlobal: false },
+  { id: "cat-pix", kind: "HISTORICO", name: "Pix recebido", isActive: true, isGlobal: false },
+];
 
 const title = (over: Record<string, unknown>) => ({
   id: "t-x",
@@ -505,6 +510,9 @@ function installFetch(override?: Override) {
     }
     const entryId = /^\/financial-entries\/([^/]+)$/.exec(path);
     if (call.method === "GET" && entryId) return json(200, { data: ENTRIES.find((e) => e.id === entryId[1]) });
+    if (call.method === "GET" && path === "/financial-categories") {
+      return json(200, { data: { items: HISTORY_CATEGORIES, pagination: { limit: 100, offset: 0, total: HISTORY_CATEGORIES.length } } });
+    }
     return json(404, { error: { code: "NOT_FOUND", reason: "not_found", message: "não previsto no teste" } });
   }) as typeof fetch;
 }
@@ -1374,6 +1382,10 @@ async function openBaixa(container: MiniNode, party: string) {
   return modal;
 }
 
+async function escolherHistorico(modal: MiniNode, id = "cat-recebimento") {
+  await type(byName(modal, "historico"), id);
+}
+
 test("F1/F2/F3: rede caiu → relê o título antes de falar e trava o reenvio até a releitura voltar; o reenvio usa o MESMO id; formulário novo → id novo", async () => {
   let payAttempts = 0;
   let releaseReread!: () => void;
@@ -1394,6 +1406,7 @@ test("F1/F2/F3: rede caiu → relê o título antes de falar e trava o reenvio a
   try {
     const modal = await openBaixa(container, "Transportes Alfa");
     await type(byName(modal, "conta"), "acc-banco");
+    await escolherHistorico(modal);
     await submit(formsIn(modal)[0]);
     assert.equal(countCalls("GET", /^\/financial-titles\/t-vencido$/), 1, "relê o título depois da falha");
     assert.ok(submitButtons(dialog(container)!)[0]!.hasAttribute("disabled"), "reenvio travado enquanto a releitura não volta");
@@ -1408,7 +1421,7 @@ test("F1/F2/F3: rede caiu → relê o título antes de falar e trava o reenvio a
     const pays = calls.filter((c) => c.method === "POST" && c.url === "/financial-titles/t-vencido/pay");
     assert.equal(pays.length, 2);
     for (const body of pays.map((c) => c.body!)) {
-      assert.deepEqual(Object.keys(body).sort(), ["account_id", "amount", "client_action_id", "occurred_at", "payment_method"]);
+      assert.deepEqual(Object.keys(body).sort(), ["account_id", "amount", "client_action_id", "financial_category_id", "occurred_at", "payment_method"]);
       assert.equal(body.account_id, "acc-banco");
       assert.equal(body.amount, 1000);
       assert.equal(body.payment_method, "pix");
@@ -1422,6 +1435,7 @@ test("F1/F2/F3: rede caiu → relê o título antes de falar e trava o reenvio a
     assert.equal(dialog(container), undefined);
     const second = await openBaixa(container, "Oficina Beta");
     await type(byName(second, "conta"), "acc-banco");
+    await escolherHistorico(second);
     await submit(formsIn(second)[0]);
     const parcial = calls.filter((c) => c.method === "POST" && c.url === "/financial-titles/t-parcial/pay");
     assert.equal(parcial.length, 1);
@@ -1443,6 +1457,7 @@ test("F3: 409 duplicate_payment também relê antes de falar; se a releitura mos
   try {
     const modal = await openBaixa(container, "Transportes Alfa");
     await type(byName(modal, "conta"), "acc-banco");
+    await escolherHistorico(modal);
     await submit(formsIn(modal)[0]);
     assert.equal(countCalls("GET", /^\/financial-titles\/t-vencido$/), 1);
     assert.match(text(dialog(container)!), /já está registrada/);
@@ -1465,6 +1480,7 @@ test("R6: 422 overpayment com o título já pago em parte → razão da recusa +
   try {
     const modal = await openBaixa(container, "Transportes Alfa");
     await type(byName(modal, "conta"), "acc-banco");
+    await escolherHistorico(modal);
     await submit(formsIn(modal)[0]);
     const baixa = dialog(container)!;
     const body = text(baixa);
@@ -1492,6 +1508,7 @@ test("R6: rede caiu e a releitura mostra o pagamento → 'já está registrada';
     try {
       const modal = await openBaixa(container, "Transportes Alfa");
       await type(byName(modal, "conta"), "acc-banco");
+    await escolherHistorico(modal);
       await submit(formsIn(modal)[0]);
       assert.match(text(dialog(container)!), /Esta baixa já está registrada no servidor/, scenario);
       assert.equal(countCalls("GET", /^\/financial-titles\/t-vencido$/), 1, `${scenario}: relê antes de falar`);
@@ -1579,6 +1596,7 @@ test("F6/F21: 422 title_has_pending_cheque → bloco do cheque (valor e nº), se
   try {
     const modal = await openBaixa(container, "Transportes Alfa");
     await type(byName(modal, "conta"), "acc-banco");
+    await escolherHistorico(modal);
     await submit(formsIn(modal)[0]);
     assert.ok(calls.some((c) => c.method === "GET" && c.url === "/cheques?title_id=t-vencido"), "busca os cheques do título");
     const body = text(dialog(container)!);
@@ -1605,6 +1623,7 @@ test("F6: com cheques:unlink_title → 'Desvincular o cheque' abre a justificati
   try {
     const modal = await openBaixa(container, "Transportes Alfa");
     await type(byName(modal, "conta"), "acc-banco");
+    await escolherHistorico(modal);
     await submit(formsIn(modal)[0]);
     await press(buttonByText(dialog(container)!, "Desvincular o cheque"));
     await type(byName(container, "justificativa"), "O cliente pagou por Pix; o cheque será devolvido.");
@@ -1616,6 +1635,7 @@ test("F6: com cheques:unlink_title → 'Desvincular o cheque' abre a justificati
     assert.ok(byName(baixa, "valor"), "a baixa reabre com o formulário");
     assert.match(text(baixa), /Cheque nº 000123 desvinculado/);
     await type(byName(baixa, "conta"), "acc-banco");
+    await escolherHistorico(baixa);
     await submit(formsIn(baixa).find((f) => f.getAttribute("aria-label") !== "Desvincular o cheque"));
     assert.match(text(dialog(container)!), /Recebimento registrado/);
   } finally {
@@ -1645,6 +1665,7 @@ function unlinkThenCancelOverride(options: { status: "registered" | "deposited";
 async function unlinkFromBaixa(container: MiniNode) {
   const modal = await openBaixa(container, "Transportes Alfa");
   await type(byName(modal, "conta"), "acc-banco");
+    await escolherHistorico(modal);
   await submit(formsIn(modal)[0]);
   await press(buttonByText(dialog(container)!, "Desvincular o cheque"));
   await type(byName(container, "justificativa"), "O cliente pagou por Pix; o cheque será devolvido.");

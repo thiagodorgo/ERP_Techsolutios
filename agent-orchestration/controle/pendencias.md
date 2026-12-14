@@ -19123,6 +19123,23 @@ Registro diário `B-REG-1112` (redator `reg-1112-cl`, Claude Opus 5.5, nível me
 - **fato:** `docs/padrao-de-telas.md:28` diz "Toda tela sai com UMA aparência aprovada (P2)"; `D-TELAS-SAEM-COM-TRES` e o `CLAUDE.md` (§4 item 7) dizem três. Conflito registrado em `D-CLAUDE-APROVA-MAQUETES-M0104B-M0203C` (§A2).
 - **critério de encerramento:** o documento alinhado ao contrato, ou decisão do dono que mude o contrato.
 
+## P-M10-01M-APP-INATIVO (2026-12-13) — o app ainda não traduz o 403 `user_inactive`
+
+- **status:** ABERTA · **gravidade:** MÉDIA (experiência; sem vazamento adicional) · **dono:** `B-LEG-M10-07` · **bloqueia:** não a 01m.
+- **fato:** depois da 01m, o login direcionado de usuário desativado responde `403 user_inactive`; o app ainda mapeia esse 403 para a mensagem genérica de permissão.
+- **critério de encerramento:** `mapLoginError` mostra "Seu acesso está desativado. Fale com o administrador da sua organização." e um teste Flutter fica vermelho sem esse mapeamento e verde com ele.
+
+## P-M10-01-TELA-ORG-SUSPENSA (2026-12-13) — login não mostra mensagem própria de organização suspensa
+
+- **status:** ABERTA · **gravidade:** BAIXA (experiência) · **dono:** `B-LEG-M10-01b` na web e `B-LEG-M10-07` no app · **bloqueia:** não a 01m.
+- **fato:** o servidor responde `403 tenant_suspended`, mas a web mostra "Não foi possível autenticar agora." e o app usa a mensagem genérica de permissão. A P-01 = A decidiu somente a mensagem de usuário desativado.
+- **critério de encerramento:** as telas aprovadas exibem a mensagem própria de organização suspensa, com teste de cada cliente e sem expor termo técnico.
+
+## P-M10-01P-TELA-FOTO (2026-12-13) — falta o interruptor de permissão de foto da credencial
+
+- **status:** ABERTA · **gravidade:** MÉDIA (permissão) · **dono:** `B-LEG-M10-01b` · **bloqueia:** somente a superfície visual correspondente.
+- **fato:** a Emenda P-01-P-02-A define a permissão `can_upload_photos` da credencial, mas o interruptor da tela pertence ao lote visual do módulo.
+- **critério de encerramento:** a tela de credenciais aprovada permite ao administrador ligar e desligar a permissão, oculta a ação sem a permissão de gestão e prova por teste o mesmo predicado da rota do servidor.
 ## P-08B-ROTULOS-CAMPOS-OUTROS-RECORTES (2026-12-12) — o detalhe dos outros recortes do acervo mostra a chave crua de cada coluna
 
 - **status:** ABERTA · **gravidade:** BAIXA (texto de tela) · **dono:** o bloco de tela de cada recorte (Pátio e veículos, Acessos antigos, Acervo de mídia) · **bloqueia:** não.

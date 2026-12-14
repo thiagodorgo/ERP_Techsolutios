@@ -30,7 +30,44 @@ export type AuctionLotRecord = {
   id: string; tenantId: string; eventId: string; processId: string;
   classification: AuctionClassification | null; legacyClassificationLabel: string | null;
   status: "PLANNED" | "CANCELLED"; createdBy: string; updatedBy: string;
+  // B-LEG-M06-02 — fotografia do saldo na data do leilão (projection.balance do M03)
+  balanceSnapshot: string | null; balanceAsOf: string | null; balanceAsOfSource: string | null;
   createdAt: Date; updatedAt: Date;
+};
+
+// B-LEG-M06-02 — item de processo apto para o leilão (GET /auction-events/:eventId/eligible)
+export type EligibleProcessItem = {
+  readonly process_id: string;
+  readonly vehicle_label: string | null;
+  readonly plate: string | null;
+  readonly brand_model: string | null;
+  readonly entered_at: string | null; // ISO
+  readonly days_in_yard: number;
+  // balance fields: só presentes para quem tem charging:project (P-EM749 = A)
+  readonly balance?: string;
+  readonly balance_as_of?: string;
+  readonly balance_restricted?: true;
+  readonly restriction_alerts: readonly { type: string; label: string }[];
+  readonly eligible: boolean;
+  readonly reasons: readonly string[];
+};
+
+export type EligibleListQuery = {
+  readonly plate?: string;
+  readonly vehicle_type_id?: string;
+  readonly process_id?: string; // single-process mode (shows eligible=false)
+  readonly offset: number;
+  readonly limit: number;
+};
+
+export type AddLotsBody = {
+  readonly process_ids: string[];
+};
+
+export type AddLotsResult = {
+  readonly items: Array<{ lot: AuctionLotRecord; created: boolean }>;
+  readonly created_count: number;
+  readonly skipped_count: number;
 };
 
 export type AuctionEventFields = Pick<AuctionEventRecord, "branchId" | "name" | "auctionOn" | "edictOn" | "classification" | "legacyClassificationLabel">;

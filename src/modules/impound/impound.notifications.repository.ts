@@ -31,7 +31,10 @@ import {
   type MarkDueInput,
   type MarkDueResult,
   type NotificationScheduleContext,
+  type ProcessLocation,
   type ProcessNotification,
+  type RegisterPerformedNotificationInput,
+  type RegisterPerformedOutcome,
   type WaiveNotificationInput,
 } from "./impound.notifications.types.js";
 
@@ -66,6 +69,11 @@ export interface NotificationRepository {
   markDue(input: MarkDueInput): Promise<MarkDueResult>;
   // DUE→ISSUED (carimba issued_at/channel/recipient_ref) + append NOTIFICATION na MESMA tx.
   issue(input: IssueNotificationInput): Promise<ProcessNotification>;
+  // B-LEG-M05-06 F1 — registra uma OWNER_INITIAL EFETIVAMENTE REALIZADA antes do marco: cria ISSUED direto +
+  // Attachment + evento issued + outbox + 1º envio (POSTAL/SNE), tudo na MESMA tx. Linha existente ⇒ already_registered.
+  registerPerformed(input: RegisterPerformedNotificationInput): Promise<RegisterPerformedOutcome>;
+  // Localização mínima do processo (pátio/autoridade) para autorizar o ato ANTES de ler regime/datas (R1 C2).
+  loadProcessLocation(tenantId: string, processId: string): Promise<ProcessLocation | undefined>;
   // DUE→WAIVED (fundamento) + append NOTIFICATION na MESMA tx.
   waive(input: WaiveNotificationInput): Promise<ProcessNotification>;
   // Contexto de agendamento (impound_processes + jurisdiction_profiles). undefined = processo inexistente.
@@ -108,11 +116,84 @@ export class InMemoryNotificationRepository implements NotificationRepository {
 
   async listNotifications(input: ListNotificationsInput): Promise<readonly ProcessNotification[]> {
     const process = await this.impound.findProcessById(input.tenantId, input.processId);
-    const financialInstitutionName = process?.financialInstitutionName;
+    // B-LEG-M05-06 F1 (R2-1882) — guarda organizacional de EXISTÊNCIA: processo ausente no tenant das claims (ID
+    // inexistente ou de outra organização) ⇒ 404 uniforme, mesmo com lista vazia. Não há recorte de pátio aqui.
+    if (!process) {
+      throw new NotificationError(404, "NOTIFICATION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    }
+    const financialInstitutionName = process.financialInstitutionName;
     return this.notifications
       .filter((notification) => notification.tenantId === input.tenantId && notification.processId === input.processId)
       .sort((left, right) => left.dueAt.getTime() - right.dueAt.getTime())
       .map((notification) => ({ ...notification, financialInstitutionName }));
+  }
+
+  async loadProcessLocation(tenantId: string, processId: string): Promise<ProcessLocation | undefined> {
+    const process = await this.impound.findProcessById(tenantId, processId);
+    if (!process) return undefined;
+    return { yardId: process.yardId, authorityId: process.profileId };
+  }
+
+  async registerPerformed(input: RegisterPerformedNotificationInput): Promise<RegisterPerformedOutcome> {
+    // Defesa em profundidade: o ato só registra OWNER_INITIAL (o serviço fixa o kind; o corpo nunca o fornece).
+    if (input.kind !== "OWNER_INITIAL") {
+      throw new NotificationError(400, "NOTIFICATION_INVALID", "kind_not_allowed", "Only OWNER_INITIAL can be registered as performed.");
+    }
+    const process = await this.impound.findProcessById(input.tenantId, input.processId);
+    if (!process) {
+      throw new NotificationError(404, "NOTIFICATION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    }
+    const existingPerformedRow = this.notifications.find(
+      (notification) => notification.tenantId === input.tenantId && notification.processId === input.processId && notification.kind === input.kind,
+    );
+    if (existingPerformedRow) return { outcome: "already_registered" } as const;
+    const now = new Date();
+    const performedStatus = "ISSUED" as const;
+    const notification: ProcessNotification = {
+      id: input.notificationId,
+      tenantId: input.tenantId,
+      processId: input.processId,
+      kind: input.kind,
+      status: performedStatus,
+      dueAt: input.dueAt,
+      issuedAt: input.issuedAt,
+      channel: input.channel,
+      recipientRef: input.recipientRef,
+      issueNote: input.issueNote,
+      createdBy: input.actorId,
+      updatedBy: input.actorId,
+      createdAt: now,
+      updatedAt: now,
+    };
+    let firstDispatch: NotificationDispatch | undefined;
+    if (input.firstDispatch) {
+      if (!this.dispatches) {
+        throw new NotificationError(503, "NOTIFICATION_UNAVAILABLE", "dispatch_repository_unavailable", "Dispatch repository is unavailable.");
+      }
+      firstDispatch = await this.dispatches.insertFirst({
+        ...input.firstDispatch,
+        tenantId: input.tenantId,
+        processId: input.processId,
+        notificationId: input.notificationId,
+        notificationKind: input.kind,
+        channel: input.channel,
+        sentAt: input.issuedAt,
+      });
+    }
+    this.notifications.push(notification);
+    await this.impound.appendEvent({
+      tenantId: input.tenantId,
+      processId: input.processId,
+      event: { type: "NOTIFICATION", payload: buildNotificationEventPayload(notification, "issued"), occurredAt: input.occurredAt, actorId: input.actorId },
+    });
+    if (firstDispatch) {
+      await this.impound.appendEvent({
+        tenantId: input.tenantId,
+        processId: input.processId,
+        event: { type: "NOTIFICATION", payload: buildDispatchEventPayload(input.kind, firstDispatch, "dispatched"), occurredAt: input.occurredAt, actorId: input.actorId },
+      });
+    }
+    return { outcome: "created", notification };
   }
 
   async findNotificationById(tenantId: string, notificationId: string): Promise<ProcessNotification | undefined> {
