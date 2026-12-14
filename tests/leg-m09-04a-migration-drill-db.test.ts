@@ -1,7 +1,10 @@
 import "dotenv/config";
 
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -137,6 +140,41 @@ const FULL_AUTHORITY_UNIT_FK = [{
 
 class DrillRollback extends Error {}
 
+async function withOwnDatabase<T>(run: (client: Awaited<ReturnType<typeof bootstrap>>) => Promise<T>): Promise<T> {
+  assert.ok(connectionString);
+  const source = new URL(connectionString);
+  const sourceName = decodeURIComponent(source.pathname.replace(/^\//, "")) || "postgres";
+  const safeSourceName = sourceName.toLowerCase().replace(/[^a-z0-9_]/g, "_");
+  const databaseName = `${safeSourceName}_m0904a_${randomUUID().replaceAll("-", "").slice(0, 10)}`.slice(0, 63);
+  assert.match(databaseName, /^[a-z0-9_]+$/, "o nome da base própria é seguro para o identificador SQL");
+
+  const admin = await bootstrap(connectionString);
+  const target = new URL(connectionString);
+  target.pathname = `/${databaseName}`;
+  let client: Awaited<ReturnType<typeof bootstrap>> | undefined;
+  let created = false;
+  try {
+    await admin.$executeRawUnsafe(`CREATE DATABASE "${databaseName}" TEMPLATE template0`);
+    created = true;
+    const prismaCli = createRequire(path.join(ROOT, "package.json")).resolve("prisma/build/index.js");
+    execFileSync(process.execPath, [prismaCli, "migrate", "deploy"], {
+      cwd: ROOT,
+      env: { ...process.env, DATABASE_URL: target.toString() },
+      stdio: "pipe",
+      timeout: 600_000,
+    });
+    client = await bootstrap(target.toString());
+    const [database] = await client.$queryRaw<Array<{ name: string }>>`SELECT current_database() AS name`;
+    assert.equal(database?.name, databaseName, "o drill conecta na base própria criada para esta execução");
+    assert.notEqual(database?.name, sourceName, "o drill nunca executa DDL na base compartilhada de DATABASE_URL");
+    return await run(client);
+  } finally {
+    await client?.$disconnect();
+    if (created) await admin.$executeRawUnsafe(`DROP DATABASE IF EXISTS "${databaseName}" WITH (FORCE)`);
+    await admin.$disconnect();
+  }
+}
+
 if (!connectionString) {
   test("leg-m09-04a drill de migração exige DATABASE_URL e banco migrado", {
     skip: "Defina DATABASE_URL, aplique as migrations e rode contra o PostgreSQL.",
@@ -212,9 +250,8 @@ if (!connectionString) {
     }
   });
 
-  test("T-08b drills das duas migrações revertem sem alterar a base de DATABASE_URL", { timeout: 900_000 }, async () => {
-    const client = await bootstrap(connectionString);
-    try {
+  test("T-08b drills das duas migrações revertem em base própria sem alterar DATABASE_URL", { timeout: 900_000 }, async () => {
+    await withOwnDatabase(async (client) => {
       const beforeCatalog = await readCatalog(client);
       const beforeFk = await readAuthorityUnitFk(client);
       const beforeData = await readDataSnapshot(client);
@@ -286,9 +323,7 @@ if (!connectionString) {
       assert.deepEqual(await readCatalog(client), beforeCatalog, "as 11 colunas permanecem após o drill");
       assert.deepEqual(await readAuthorityUnitFk(client), beforeFk, "a FK permanece após o drill");
       assert.deepEqual(await readDataSnapshot(client), beforeData, "os dados das 11 colunas permanecem após o drill");
-    } finally {
-      await client.$disconnect();
-    }
+    });
   });
 }
 
