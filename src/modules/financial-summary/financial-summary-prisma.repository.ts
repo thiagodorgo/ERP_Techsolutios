@@ -24,7 +24,7 @@ export class PrismaFinancialSummaryRepository implements FinancialSummaryReposit
       }),
       this.client.financialEntry.findMany({
         where: { tenant_id: tenantId, deleted_at: null },
-        select: { direction: true, amount: true, competencia: true },
+        select: { direction: true, amount: true, competencia: true, payment_method: true },
       }),
       this.client.cheque.findMany({
         where: { tenant_id: tenantId, deleted_at: null },
@@ -71,7 +71,7 @@ export class PrismaFinancialSummaryRepository implements FinancialSummaryReposit
 
     return computeFinancialSummary({
       titles: titleRows,
-      entries: entries.map((entry) => ({ direction: entry.direction, amount: Number(entry.amount), competencia: entry.competencia })),
+      entries: entries.map((entry) => ({ direction: entry.direction, amount: Number(entry.amount), competencia: entry.competencia, paymentMethod: entry.payment_method })),
       cheques: cheques.map((cheque) => ({
         direction: cheque.direction,
         status: cheque.status,

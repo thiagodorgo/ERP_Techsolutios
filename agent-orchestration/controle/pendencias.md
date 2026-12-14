@@ -19122,3 +19122,50 @@ Registro diário `B-REG-1112` (redator `reg-1112-cl`, Claude Opus 5.5, nível me
 - **status:** ABERTA · **gravidade:** BAIXA (documento em conflito com o contrato canônico) · **dono:** o próximo PR de governança ou de registro · **bloqueia:** não; vale o `CLAUDE.md`.
 - **fato:** `docs/padrao-de-telas.md:28` diz "Toda tela sai com UMA aparência aprovada (P2)"; `D-TELAS-SAEM-COM-TRES` e o `CLAUDE.md` (§4 item 7) dizem três. Conflito registrado em `D-CLAUDE-APROVA-MAQUETES-M0104B-M0203C` (§A2).
 - **critério de encerramento:** o documento alinhado ao contrato, ou decisão do dono que mude o contrato.
+
+## P-M10-01M-APP-INATIVO (2026-12-13) — o app ainda não traduz o 403 `user_inactive`
+
+- **status:** ABERTA · **gravidade:** MÉDIA (experiência; sem vazamento adicional) · **dono:** `B-LEG-M10-07` · **bloqueia:** não a 01m.
+- **fato:** depois da 01m, o login direcionado de usuário desativado responde `403 user_inactive`; o app ainda mapeia esse 403 para a mensagem genérica de permissão.
+- **critério de encerramento:** `mapLoginError` mostra "Seu acesso está desativado. Fale com o administrador da sua organização." e um teste Flutter fica vermelho sem esse mapeamento e verde com ele.
+
+## P-M10-01-TELA-ORG-SUSPENSA (2026-12-13) — login não mostra mensagem própria de organização suspensa
+
+- **status:** ABERTA · **gravidade:** BAIXA (experiência) · **dono:** `B-LEG-M10-01b` na web e `B-LEG-M10-07` no app · **bloqueia:** não a 01m.
+- **fato:** o servidor responde `403 tenant_suspended`, mas a web mostra "Não foi possível autenticar agora." e o app usa a mensagem genérica de permissão. A P-01 = A decidiu somente a mensagem de usuário desativado.
+- **critério de encerramento:** as telas aprovadas exibem a mensagem própria de organização suspensa, com teste de cada cliente e sem expor termo técnico.
+
+## P-M10-01P-TELA-FOTO (2026-12-13) — falta o interruptor de permissão de foto da credencial
+
+- **status:** ABERTA · **gravidade:** MÉDIA (permissão) · **dono:** `B-LEG-M10-01b` · **bloqueia:** somente a superfície visual correspondente.
+- **fato:** a Emenda P-01-P-02-A define a permissão `can_upload_photos` da credencial, mas o interruptor da tela pertence ao lote visual do módulo.
+- **critério de encerramento:** a tela de credenciais aprovada permite ao administrador ligar e desligar a permissão, oculta a ação sem a permissão de gestão e prova por teste o mesmo predicado da rota do servidor.
+## P-08B-ROTULOS-CAMPOS-OUTROS-RECORTES (2026-12-12) — o detalhe dos outros recortes do acervo mostra a chave crua de cada coluna
+
+- **status:** ABERTA · **gravidade:** BAIXA (texto de tela) · **dono:** o bloco de tela de cada recorte (Pátio e veículos, Acessos antigos, Acervo de mídia) · **bloqueia:** não.
+- **fato:** o detalhe genérico dos recortes Pátio e veículos, Acessos antigos e Acervo de mídia ainda mostra a chave crua de cada coluna; precisa de rótulos por coluna (dicionário do legado) e da maquete desses recortes. A `B-LEG-M11-08` (fatia 08b) só rotula usuários e perfis.
+- **critério de encerramento:** cada recorte com rótulo PT-BR por coluna e maquete aprovada.
+
+## P-08B-AUTO-SOCORRO-NOME (2026-12-12) — o auto socorro do usuário antigo aparece como código antigo
+
+- **status:** ABERTA · **gravidade:** BAIXA · **dono:** o bloco de importação de prestadores · **bloqueia:** não.
+- **fato:** no detalhe do usuário antigo (`B-LEG-M11-08`, fatia 08b), o auto socorro aparece como código antigo, porque o elo da tabela `auto_socorro` com um modelo do ERP não foi medido.
+- **critério de encerramento:** o elo medido e o nome do prestador servido pelo servidor.
+
+## P-08B-ROTA-SO-READ-YARD (2026-12-12) — a rota do acervo só abria com a leitura do pátio
+
+- **status:** FECHADA (2026-12-12, no PR da fatia 08b do `B-LEG-M11-08`) · **gravidade:** BAIXA · **dono:** `B-LEG-M11-08` (fatia 08b) · **bloqueia:** não.
+- **fato:** a rota `/legacy-archive` exigia `legacy_archive:read_yard`; quem recebia só as chaves de pessoas por concessão individual não abria a tela.
+- **conserto:** a guarda da rota abre com `read_yard` OU com as 3 chaves (`legacy_archive:read`, `legacy_archive:read_people`, `users.read`). Prova: T-T17 (`frontend/tests/leg-m11-08-archive-ui.test.tsx`), vermelho na `main` e verde no PR; a mutação M31 o mata.
+
+## P-08B-FINANCEIRO-APOS-F08 (2026-12-12) — as fontes financeiras do acervo ficam fora da tela até o recorte por pátio
+
+- **status:** ABERTA · **gravidade:** MEDIA (dado financeiro sem recorte por pátio) · **dono:** a F08b do programa de recorte por pátio + o bloco de liberação da tela · **bloqueia:** só a exibição das fontes financeiras na tela do acervo.
+- **fato:** a tela do acervo (`B-LEG-M11-08`, fatia 08b) filtra TODAS as fontes financeiras no modelo, inclusive `pessoas`, mesmo para quem tem `legacy_archive:read_financial`, porque a F08a e a F08b do programa não estão na `main`.
+- **critério de encerramento:** os SHAs da F08a e da F08b ancestrais da `origin/main` (`git merge-base --is-ancestor`), o teste `-db` de pátio A × pátio B na rota real verde, e o predicado e o teste da tela reabertos só para as fontes autorizadas.
+
+## P-08B-MENU-CONCESSAO-INDIVIDUAL (2026-12-12) — o item do menu do acervo some para quem só tem a concessão individual
+
+- **status:** ABERTA · **gravidade:** BAIXA (o menu só esconde; a rota abre pelo endereço) · **dono:** o bloco que puder tocar `src/modules/core-saas/navigation/navigation.registry.ts` · **bloqueia:** não.
+- **fato:** na fatia 08b do `B-LEG-M11-08`, a rota abre com `read_yard` OU com as 3 chaves de pessoas, mas o menu do servidor (`navigation.registry.ts`, item `tenant.legacyArchive`) ainda exige `legacy_archive:read_yard`, e o front esconde o item que o servidor não traz. `src/**` era PROIBIDO na fatia.
+- **critério de encerramento:** o item do menu do servidor com o mesmo predicado da rota, com teste.

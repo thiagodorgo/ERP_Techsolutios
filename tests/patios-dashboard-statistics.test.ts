@@ -17,19 +17,22 @@ import type { AddressInfo } from "node:net";
 import test from "node:test";
 
 import { createApp } from "../src/app.js";
+import { deriveBusinessDate } from "../src/config/business-time.js";
 import { createMemoryChargeService, getMemoryChargeRepositoryForTests } from "../src/modules/charging/charge.service.js";
 import type { Permission, Role } from "../src/modules/core-saas/permissions/catalog.js";
 import { CoreSaasRegistry } from "../src/modules/core-saas/services/core-saas.service.js";
 import { MemoryCoreSaasAdapter } from "../src/modules/core-saas/services/memory-core-saas.adapter.js";
 import { InMemoryCoreSaasStore } from "../src/modules/core-saas/store/core-saas.store.js";
 import { getMemoryImpoundRepositoryForTests } from "../src/modules/impound/impound.service.js";
-import type { LegalRestrictionType } from "../src/modules/impound/impound.types.js";
+import type { ImpoundProcess, LegalRestrictionType } from "../src/modules/impound/impound.types.js";
 import { parsePatiosStatisticsQuery } from "../src/modules/patios-dashboard/patios-dashboard.controller.js";
 import { buildPatiosStatisticsExport } from "../src/modules/patios-dashboard/patios-dashboard.export.js";
 import {
   createMemoryPatiosDashboardService,
   getMemoryPatiosDashboardRepositoryForTests,
+  PatiosDashboardService,
 } from "../src/modules/patios-dashboard/patios-dashboard.service.js";
+import { getMemoryYardRepositoryForTests } from "../src/modules/yard/yard.service.js";
 import {
   PatiosDashboardError,
   type PatiosDashboardActorContext,
@@ -52,7 +55,10 @@ function nowPlus(seconds = 5): Date {
 }
 
 function todayPeriod(): PatiosDashboardPeriodInput {
-  const today = new Date().toISOString().slice(0, 10);
+  // "Hoje" é o dia de NEGÓCIO (fuso do produto), o mesmo que o serviço usa para abrir a janela do período.
+  // O dia em UTC adianta-se ao de negócio entre 00:00 e 03:00 UTC: o período virava "amanhã" e o que o teste
+  // semeia com o relógio real ficava fora da janela (T-04 e T-27 vermelhos só nessa faixa de horário).
+  const today = deriveBusinessDate(new Date());
   return { startDate: today, endDate: today };
 }
 
@@ -442,23 +448,23 @@ test("T-08 · validação do período: 400 (incompleto, inválido, futuro, inver
   await withMemoryRoute(async (base) => {
     const tenantId = randomUUID();
     const inverted = await fetch(`${base}${ROUTE}?startDate=2026-11-10&endDate=2026-11-01`, {
-      headers: routeHeaders(tenantId, "impound:read"),
+      headers: routeHeaders(tenantId, "impound:read,impound:read_dashboard"),
     });
     assert.equal(inverted.status, 400);
     const invertedBody = (await inverted.json()) as { error: { code: string; reason: string } };
     assert.equal(invertedBody.error.code, "PATIOS_DASHBOARD_INVALID_PERIOD");
     assert.equal(invertedBody.error.reason, "invalid_period_range");
-    const incomplete = await fetch(`${base}${ROUTE}?startDate=2026-11-01`, { headers: routeHeaders(tenantId, "impound:read") });
+    const incomplete = await fetch(`${base}${ROUTE}?startDate=2026-11-01`, { headers: routeHeaders(tenantId, "impound:read,impound:read_dashboard") });
     assert.equal(incomplete.status, 400);
     const future = await fetch(`${base}${ROUTE}?startDate=2099-01-01&endDate=2099-01-02`, {
-      headers: routeHeaders(tenantId, "impound:read"),
+      headers: routeHeaders(tenantId, "impound:read,impound:read_dashboard"),
     });
     assert.equal(future.status, 400);
     const badIndicator = await fetch(`${base}${ROUTE}?startDate=2026-11-01&endDate=2026-11-30&indicator=nope`, {
-      headers: routeHeaders(tenantId, "impound:read"),
+      headers: routeHeaders(tenantId, "impound:read,impound:read_dashboard"),
     });
     assert.equal(badIndicator.status, 400);
-    const withoutDates = await fetch(`${base}${ROUTE}`, { headers: routeHeaders(tenantId, "impound:read") });
+    const withoutDates = await fetch(`${base}${ROUTE}`, { headers: routeHeaders(tenantId, "impound:read,impound:read_dashboard") });
     assert.equal(withoutDates.status, 200, "sem datas = painel de hoje (comportamento anterior)");
   });
 });
@@ -472,7 +478,7 @@ test("T-10 · exportação auditada: metadado mínimo (formato, linhas, período
 
   await withMemoryRoute(async (base) => {
     const forbidden = await fetch(`${base}${ROUTE}?startDate=2026-11-01&endDate=2026-11-30&format=csv`, {
-      headers: routeHeaders(tenantId, "impound:read"),
+      headers: routeHeaders(tenantId, "impound:read,impound:read_dashboard"),
     });
     assert.equal(forbidden.status, 403, "exportar exige reports:export (§4)");
     assert.equal(
@@ -482,7 +488,7 @@ test("T-10 · exportação auditada: metadado mínimo (formato, linhas, período
     );
 
     const allowed = await fetch(`${base}${ROUTE}?startDate=2026-11-01&endDate=2026-11-30&format=csv`, {
-      headers: routeHeaders(tenantId, "impound:read,reports:export"),
+      headers: routeHeaders(tenantId, "impound:read,impound:read_dashboard,reports:export"),
     });
     assert.equal(allowed.status, 200);
     assert.equal(allowed.headers.get("content-type"), "text/csv; charset=utf-8");
@@ -494,7 +500,7 @@ test("T-10 · exportação auditada: metadado mínimo (formato, linhas, período
     assert.ok(!body.includes(p1.id), "o UUID interno NÃO está no CSV (allowlist §2.8)");
 
     const filtered = await fetch(`${base}${ROUTE}?startDate=2026-11-01&endDate=2026-11-30&format=xlsx&indicator=released`, {
-      headers: routeHeaders(tenantId, "impound:read,reports:export"),
+      headers: routeHeaders(tenantId, "impound:read,impound:read_dashboard,reports:export"),
     });
     assert.equal(filtered.status, 200);
     assert.match(filtered.headers.get("content-disposition") ?? "", /estatisticas-patios\.xlsx/);
@@ -531,7 +537,7 @@ test("T-11 · regressão: GET /summary sem período devolve exatamente as 8 chav
   const tenantId = randomUUID();
   await seedProcess(tenantId, new Date("2026-11-05T10:00:00.000Z"));
   await withMemoryRoute(async (base) => {
-    const response = await fetch(`${base}${ROUTE}`, { headers: routeHeaders(tenantId, "impound:read") });
+    const response = await fetch(`${base}${ROUTE}`, { headers: routeHeaders(tenantId, "impound:read,impound:read_dashboard") });
     assert.equal(response.status, 200);
     const payload = (await response.json()) as { data: Record<string, unknown> };
     assert.deepEqual(Object.keys(payload.data).sort(), [
@@ -547,7 +553,7 @@ test("T-11 · regressão: GET /summary sem período devolve exatamente as 8 chav
     assert.ok(!("statistics" in payload.data), "sem período, a chave statistics NÃO existe (JSON idêntico ao de hoje)");
 
     const withPeriod = await fetch(`${base}${ROUTE}?startDate=2026-11-01&endDate=2026-11-30`, {
-      headers: routeHeaders(tenantId, "impound:read"),
+      headers: routeHeaders(tenantId, "impound:read,impound:read_dashboard"),
     });
     assert.equal(withPeriod.status, 200);
     const periodPayload = (await withPeriod.json()) as { data: { statistics?: Record<string, unknown> } };
@@ -662,4 +668,79 @@ test("T-30 · corte min(endExclusive, now) com relógio injetado: vigência que 
   const row = statistics.analyticalList[0]!;
   assert.equal(row.renajudFlag, false);
   assert.equal(row.theftFlag, true);
+});
+
+test("T-V848-04 · volta848_route_yard_id_narrows_or_returns_uniform_404", async () => {
+  const tenantId = randomUUID();
+  const yardRepository = getMemoryYardRepositoryForTests();
+  const yard1 = await yardRepository.createYard({ tenantId, name: "Pátio 1", address: "Rua A, 1", timezone: "America/Sao_Paulo" });
+  const yard2 = await yardRepository.createYard({ tenantId, name: "Pátio 2", address: "Rua B, 2", timezone: "America/Sao_Paulo" });
+  const seededAt = new Date();
+  const seedScopedProcess = (yardId: string, enteredAt: Date, profileId: string = randomUUID()): void => {
+    const process: ImpoundProcess = {
+      id: randomUUID(),
+      tenantId,
+      vehicleUnidentified: false,
+      profileId,
+      status: "ACTIVE_CUSTODY",
+      originAuthority: "Autoridade de teste",
+      custodySeqHead: 0,
+      createdAt: seededAt,
+      updatedAt: seededAt,
+      yardId,
+      enteredAt,
+    };
+    getMemoryImpoundRepositoryForTests().seedProcessForTests(process);
+  };
+  seedScopedProcess(yard1.id, new Date("2026-11-05T12:00:00.000Z"));
+  seedScopedProcess(yard2.id, new Date("2026-11-06T12:00:00.000Z"));
+
+  const parseNow = new Date("2026-12-01T00:00:00.000Z");
+  const yardError = (reason: string) => (error: unknown) =>
+    error instanceof PatiosDashboardError && error.statusCode === 400 && error.reason === reason;
+  assert.throws(() => parsePatiosStatisticsQuery({ yardId: yard1.id }, parseNow), yardError("period_required"));
+  assert.throws(() => parsePatiosStatisticsQuery({ yardId: yard1.id, startDate: "2026-11-01" }, parseNow), yardError("period_incomplete"));
+  assert.throws(
+    () => parsePatiosStatisticsQuery({ startDate: "2026-11-01", endDate: "2026-11-30", yardId: "nao-e-uuid" }, parseNow),
+    yardError("invalid_yard_id"),
+  );
+
+  await withMemoryRoute(async (base) => {
+    const headers = routeHeaders(tenantId, "impound:read,impound:read_dashboard");
+    const noDates = await fetch(`${base}${ROUTE}?yardId=${yard1.id}`, { headers });
+    assert.equal(noDates.status, 400);
+    assert.equal(((await noDates.json()) as { error: { reason: string } }).error.reason, "period_required");
+    const oneDate = await fetch(`${base}${ROUTE}?yardId=${yard1.id}&startDate=2026-11-01`, { headers });
+    assert.equal(oneDate.status, 400);
+    assert.equal(((await oneDate.json()) as { error: { reason: string } }).error.reason, "period_incomplete");
+    const badUuid = await fetch(`${base}${ROUTE}?startDate=2026-11-01&endDate=2026-11-30&yardId=nao-e-uuid`, { headers });
+    assert.equal(badUuid.status, 400);
+    assert.equal(((await badUuid.json()) as { error: { reason: string } }).error.reason, "invalid_yard_id");
+  });
+
+  const yardScopedService = new PatiosDashboardService(
+    getMemoryPatiosDashboardRepositoryForTests(),
+    { async listByUserForTenant() { return [{ scope_type: "YARD", yard_id: yard1.id }]; } },
+    yardRepository,
+  );
+  const actor = actorFor(tenantId, ["impound:read", "impound:read_dashboard"]);
+  const narrowed = await yardScopedService.getSummary(actor, { period: NOV, type: "situation", yardId: yard1.id });
+  assert.equal(narrowed.statistics!.indicators.find((indicator) => indicator.key === "apprehended")?.count, 1, "ator YARD vê só o pátio autorizado");
+  const notAuthorized = () => yardScopedService.getSummary(actor, { period: NOV, type: "situation", yardId: yard2.id });
+  await assert.rejects(notAuthorized, (error: unknown) => error instanceof PatiosDashboardError && error.statusCode === 404 && error.code === "PATIOS_DASHBOARD_YARD_NOT_FOUND");
+  const nonexistent = () => yardScopedService.getSummary(actor, { period: NOV, type: "situation", yardId: randomUUID() });
+  await assert.rejects(nonexistent, (error: unknown) => error instanceof PatiosDashboardError && error.statusCode === 404 && error.code === "PATIOS_DASHBOARD_YARD_NOT_FOUND");
+  const authorityId = randomUUID();
+  seedScopedProcess(yard1.id, new Date("2026-11-07T12:00:00.000Z"), authorityId);
+  const authorityScopedService = new PatiosDashboardService(
+    getMemoryPatiosDashboardRepositoryForTests(),
+    { async listByUserForTenant() { return [{ scope_type: "AUTHORITY", jurisdiction_profile_id: authorityId }]; } },
+    yardRepository,
+  );
+  const authorityNarrowed = await authorityScopedService.getSummary(actor, { period: NOV, type: "situation" });
+  assert.equal(
+    authorityNarrowed.statistics!.indicators.find((indicator) => indicator.key === "apprehended")?.count,
+    1,
+    "ator AUTHORITY vê só os processos do perfil jurisdicionado",
+  );
 });

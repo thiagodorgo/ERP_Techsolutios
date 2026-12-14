@@ -15,49 +15,70 @@ if (!connectionString) {
     skip: "Set DATABASE_URL, start PostgreSQL and run migrations to execute this test.",
   });
 } else {
-  test("D-08 ponta-a-ponta + APPROVE numa tx: carimba authority_approved_at/authority_credential_id + grava decisão", async () => {
+  test("T-02 escopo C: credenciais raiz e filha do mesmo órgão enxergam o processo; fora do órgão e fora do tenant 404 uniforme", async () => {
     const { client, buildService } = await bootstrap(connectionString);
-    const suffix = uniq();
-    const ctx = await seedTenant(client, suffix);
-    const credId = await insertCredential(client, ctx.tenantId, `orgao-${suffix}`);
-    const workOrderId = await insertWorkOrder(client, ctx.tenantId, ctx.catalogId, `WO-${suffix}`);
-    await insertRemovalRequest(client, ctx.tenantId, credId, workOrderId, "ABC1D23");
-    const processId = await insertProcess(client, ctx.tenantId, ctx.profileId, workOrderId);
-    const releaseId = await insertRelease(client, ctx.tenantId, processId);
+    const sa = uniq();
+    const sb = uniq();
+    const ctxA = await seedTenant(client, sa);
+    const ctxB = await seedTenant(client, sb);
+    const unitRoot = await insertAuthorityUnit(client, ctxA.tenantId, `Orgao ${sa}`, null);
+    const unitChild = await insertAuthorityUnit(client, ctxA.tenantId, `Delegacia ${sa}`, unitRoot);
+    const unitOut = await insertAuthorityUnit(client, ctxA.tenantId, `Outro orgao ${sa}`, null);
+    const unitB = await insertAuthorityUnit(client, ctxB.tenantId, `Orgao B ${sb}`, null);
+    const credRoot = await insertCredential(client, ctxA.tenantId, `root-${sa}`, unitRoot);
+    const credChild = await insertCredential(client, ctxA.tenantId, `child-${sa}`, unitChild);
+    const credOut = await insertCredential(client, ctxA.tenantId, `out-${sa}`, unitOut);
+    const credB = await insertCredential(client, ctxB.tenantId, `b-${sb}`, unitB);
+    const workOrderId = await insertWorkOrder(client, ctxA.tenantId, ctxA.catalogId, `WO-${sa}`, unitChild);
+    const processId = await insertProcess(client, ctxA.tenantId, ctxA.profileId, workOrderId);
+    const releaseId = await insertRelease(client, ctxA.tenantId, processId);
     try {
-      const { service, sessionFor } = buildService(ctx.tenantId);
-      const token = await sessionFor(credId);
+      const a = buildService(ctxA.tenantId);
+      const tokenRoot = await a.sessionFor(credRoot);
+      const listRoot = await a.service.listApprovals({ authorization: `Bearer ${tokenRoot}`, ip: "203.0.113.10" });
+      assert.equal(listRoot.kind, "ok");
+      const rootItems = (listRoot as { items: readonly { processId: string }[] }).items;
+      assert.equal(rootItems.length, 1);
+      assert.equal(rootItems[0].processId, processId);
 
-      const list = await service.listApprovals({ authorization: `Bearer ${token}`, ip: "203.0.113.10" });
-      assert.equal(list.kind, "ok");
-      const items = (list as { items: readonly { processId: string }[] }).items;
-      assert.equal(items.length, 1);
-      assert.equal(items[0].processId, processId);
+      const tokenChild = await a.sessionFor(credChild);
+      const listChild = await a.service.listApprovals({ authorization: `Bearer ${tokenChild}`, ip: "203.0.113.10" });
+      assert.equal(listChild.kind, "ok");
+      assert.equal((listChild as { items: readonly { processId: string }[] }).items.length, 1, "a credencial da filha vê o processo da própria unidade");
 
-      const decide = await service.decide({
-        authorization: `Bearer ${token}`,
+      const tokenOut = await a.sessionFor(credOut);
+      const decideOut = await a.service.decide({ authorization: `Bearer ${tokenOut}`, processId, body: { decision: "APPROVE" }, ip: "203.0.113.10" });
+      assert.equal(decideOut.kind, "not_found", "fora do órgão recebe 404 uniforme");
+
+      const b = buildService(ctxB.tenantId);
+      const tokenB = await b.sessionFor(credB);
+      const decideCross = await b.service.decide({ authorization: `Bearer ${tokenB}`, processId, body: { decision: "APPROVE" }, ip: "203.0.113.12" });
+      assert.equal(decideCross.kind, "not_found", "fora do tenant recebe 404 uniforme");
+
+      const decide = await a.service.decide({
+        authorization: `Bearer ${tokenRoot}`,
         processId,
         body: { decision: "APPROVE", reference: "OF-42", note: "conferido" },
         ip: "203.0.113.10",
       });
       assert.equal(decide.kind, "approved");
 
-      const release = await selectRelease(client, ctx.tenantId, releaseId);
+      const release = await selectRelease(client, ctxA.tenantId, releaseId);
       assert.equal(release.status, "AUTHORIZED");
       assert.ok(release.authority_approved_at);
       assert.equal(release.authority_approved_by, null, "via portal: authority_approved_by fica NULL de propósito (D-09)");
-      assert.equal(release.authority_credential_id, credId, "proveniência = a credencial da sessão");
+      assert.equal(release.authority_credential_id, credRoot, "proveniência = a credencial da sessão");
 
-      const decisions = await selectDecisions(client, ctx.tenantId, releaseId);
+      const decisions = await selectDecisions(client, ctxA.tenantId, releaseId);
       assert.equal(decisions.length, 1);
       assert.equal(decisions[0].decision, "APPROVED");
-      assert.equal(decisions[0].credential_id, credId);
+      assert.equal(decisions[0].credential_id, credRoot);
 
-      // Após aprovada, a fila PENDENTE não a lista mais.
-      const listAfter = await service.listApprovals({ authorization: `Bearer ${token}`, ip: "203.0.113.10" });
+      const listAfter = await a.service.listApprovals({ authorization: `Bearer ${tokenRoot}`, ip: "203.0.113.10" });
       assert.equal((listAfter as { items: readonly unknown[] }).items.length, 0, "aprovada não aparece mais na fila pendente");
     } finally {
-      await teardown(client, ctx.tenantId);
+      await teardown(client, ctxA.tenantId);
+      await teardown(client, ctxB.tenantId);
       await client.$disconnect();
     }
   });
@@ -66,9 +87,9 @@ if (!connectionString) {
     const { client, buildService } = await bootstrap(connectionString);
     const suffix = uniq();
     const ctx = await seedTenant(client, suffix);
-    const credId = await insertCredential(client, ctx.tenantId, `orgao-${suffix}`);
-    const workOrderId = await insertWorkOrder(client, ctx.tenantId, ctx.catalogId, `WO-${suffix}`);
-    await insertRemovalRequest(client, ctx.tenantId, credId, workOrderId, "XYZ9K88");
+    const unitId = await insertAuthorityUnit(client, ctx.tenantId, `Orgao ${suffix}`, null);
+    const credId = await insertCredential(client, ctx.tenantId, `orgao-${suffix}`, unitId);
+    const workOrderId = await insertWorkOrder(client, ctx.tenantId, ctx.catalogId, `WO-${suffix}`, unitId);
     const processId = await insertProcess(client, ctx.tenantId, ctx.profileId, workOrderId);
     const releaseId = await insertRelease(client, ctx.tenantId, processId);
     try {
@@ -104,10 +125,11 @@ if (!connectionString) {
     const sb = uniq();
     const ctxA = await seedTenant(client, sa);
     const ctxB = await seedTenant(client, sb);
-    const credA = await insertCredential(client, ctxA.tenantId, `orgao-${sa}`);
-    const credB = await insertCredential(client, ctxB.tenantId, `orgao-${sb}`);
-    const workOrderB = await insertWorkOrder(client, ctxB.tenantId, ctxB.catalogId, `WO-${sb}`);
-    await insertRemovalRequest(client, ctxB.tenantId, credB, workOrderB, "CCC3C33");
+    const unitA = await insertAuthorityUnit(client, ctxA.tenantId, `Orgao A ${sa}`, null);
+    const unitB = await insertAuthorityUnit(client, ctxB.tenantId, `Orgao B ${sb}`, null);
+    const credA = await insertCredential(client, ctxA.tenantId, `orgao-${sa}`, unitA);
+    const credB = await insertCredential(client, ctxB.tenantId, `orgao-${sb}`, unitB);
+    const workOrderB = await insertWorkOrder(client, ctxB.tenantId, ctxB.catalogId, `WO-${sb}`, unitB);
     const processB = await insertProcess(client, ctxB.tenantId, ctxB.profileId, workOrderB);
     const releaseB = await insertRelease(client, ctxB.tenantId, processB);
     try {
@@ -132,9 +154,9 @@ if (!connectionString) {
     const { client, buildService } = await bootstrap(connectionString);
     const suffix = uniq();
     const ctx = await seedTenant(client, suffix);
-    const credId = await insertCredential(client, ctx.tenantId, `orgao-${suffix}`);
-    const workOrderId = await insertWorkOrder(client, ctx.tenantId, ctx.catalogId, `WO-${suffix}`);
-    await insertRemovalRequest(client, ctx.tenantId, credId, workOrderId, "DDD4D44");
+    const unitId = await insertAuthorityUnit(client, ctx.tenantId, `Orgao ${suffix}`, null);
+    const credId = await insertCredential(client, ctx.tenantId, `orgao-${suffix}`, unitId);
+    const workOrderId = await insertWorkOrder(client, ctx.tenantId, ctx.catalogId, `WO-${suffix}`, unitId);
     const processId = await insertProcess(client, ctx.tenantId, ctx.profileId, workOrderId);
     const releaseId = await insertRelease(client, ctx.tenantId, processId);
     try {
@@ -170,8 +192,9 @@ if (!connectionString) {
     const { client } = await bootstrap(connectionString);
     const suffix = uniq();
     const ctx = await seedTenant(client, suffix);
-    const credId = await insertCredential(client, ctx.tenantId, `orgao-${suffix}`);
-    const workOrderId = await insertWorkOrder(client, ctx.tenantId, ctx.catalogId, `WO-${suffix}`);
+    const unitId = await insertAuthorityUnit(client, ctx.tenantId, `Orgao ${suffix}`, null);
+    const credId = await insertCredential(client, ctx.tenantId, `orgao-${suffix}`, unitId);
+    const workOrderId = await insertWorkOrder(client, ctx.tenantId, ctx.catalogId, `WO-${suffix}`, unitId);
     const processId = await insertProcess(client, ctx.tenantId, ctx.profileId, workOrderId);
     const releaseId = await insertRelease(client, ctx.tenantId, processId);
     try {
@@ -224,6 +247,7 @@ async function bootstrap(connection: string) {
   const { PrismaAuthorityCredentialRepository } = await import("../src/modules/authority/authority-credential.repository.js");
   const { AuthorityReleaseApprovalService } = await import("../src/modules/authority/authority-release-approval.service.js");
   const { PrismaPortalAccessLogRepository, AntiAbuse, signAuthoritySession } = await import("../src/modules/portal-shared/index.js");
+  const { PrismaAuthorityUnitRepository } = await import("../src/modules/authority/authority-unit.repository.js");
   const client = new PrismaClient({ adapter: new PrismaPg({ connectionString: connection }) });
 
   const SESSION_SECRET = "rls-authority-release-approval-session-secret";
@@ -231,6 +255,7 @@ async function bootstrap(connection: string) {
     const service = new AuthorityReleaseApprovalService({
       tenantId,
       credentials: new PrismaAuthorityCredentialRepository(client),
+      units: new PrismaAuthorityUnitRepository(client),
       approvals: new PrismaAuthorityReleaseApprovalRepository(client),
       accessLog: new PrismaPortalAccessLogRepository(client),
       antiAbuse: new AntiAbuse({
@@ -271,39 +296,40 @@ async function seedTenant(client: BootstrapClient, suffix: string): Promise<Tena
   });
 }
 
-async function insertCredential(client: BootstrapClient, tenantId: string, username: string): Promise<string> {
+async function insertCredential(client: BootstrapClient, tenantId: string, username: string, authorityUnitId: string): Promise<string> {
   const { withTenantRls } = await import("../src/database/rls.js");
   return withTenantRls(client, tenantId, async (tx) => {
     const rows = await tx.$queryRaw<Array<{ id: string }>>`
-      INSERT INTO authority_credentials (tenant_id, authority_name, username, password_hash)
-      VALUES (${tenantId}::uuid, ${"Órgão de Teste"}, ${username}, ${"scrypt$1024$8$1$c2FsdA$aGFzaA"})
+      INSERT INTO authority_credentials (tenant_id, authority_name, username, password_hash, authority_unit_id)
+      VALUES (${tenantId}::uuid, ${"Órgão de Teste"}, ${username}, ${"scrypt$1024$8$1$c2FsdA$aGFzaA"}, ${authorityUnitId}::uuid)
       RETURNING id
     `;
     return rows[0].id;
   });
 }
 
-async function insertWorkOrder(client: BootstrapClient, tenantId: string, catalogId: string, code: string): Promise<string> {
+async function insertWorkOrder(client: BootstrapClient, tenantId: string, catalogId: string, code: string, authorityUnitId: string | null = null): Promise<string> {
   const { withTenantRls } = await import("../src/database/rls.js");
   return withTenantRls(client, tenantId, async (tx) => {
     const rows = await tx.$queryRaw<Array<{ id: string }>>`
-      INSERT INTO work_orders (tenant_id, code, title, status, completed_at, service_catalog_id)
-      VALUES (${tenantId}::uuid, ${code}, 'Remoção', 'completed', now(), ${catalogId}::uuid)
+      INSERT INTO work_orders (tenant_id, code, title, status, completed_at, service_catalog_id, authority_unit_id)
+      VALUES (${tenantId}::uuid, ${code}, 'Remoção', 'completed', now(), ${catalogId}::uuid, ${authorityUnitId}::uuid)
       RETURNING id
     `;
     return rows[0].id;
   });
 }
 
-// D-08: a AuthorityRemovalRequest é a PROVENIÊNCIA (credential_id → work_order_id). status DISPATCHED (já atendida).
-async function insertRemovalRequest(client: BootstrapClient, tenantId: string, credentialId: string, workOrderId: string, plate: string): Promise<void> {
+async function insertAuthorityUnit(client: BootstrapClient, tenantId: string, name: string, parentUnitId: string | null): Promise<string> {
   const { withTenantRls } = await import("../src/database/rls.js");
-  await withTenantRls(client, tenantId, (tx) =>
-    tx.$executeRaw`
-      INSERT INTO authority_removal_requests (tenant_id, credential_id, work_order_id, plate, status)
-      VALUES (${tenantId}::uuid, ${credentialId}::uuid, ${workOrderId}::uuid, ${plate}, 'DISPATCHED')
-    `,
-  );
+  return withTenantRls(client, tenantId, async (tx) => {
+    const rows = await tx.$queryRaw<Array<{ id: string }>>`
+      INSERT INTO authority_units (tenant_id, kind, name, parent_unit_id, is_active)
+      VALUES (${tenantId}::uuid, 'ORGAO', ${name}, ${parentUnitId}::uuid, true)
+      RETURNING id
+    `;
+    return rows[0].id;
+  });
 }
 
 async function insertProcess(client: BootstrapClient, tenantId: string, profileId: string, serviceOrderId: string): Promise<string> {
@@ -362,6 +388,7 @@ async function teardown(client: BootstrapClient, tenantId: string): Promise<void
   await client.$transaction(async (tx) => {
     await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
     await tx.$executeRawUnsafe(`DELETE FROM release_authority_decisions WHERE tenant_id = '${tenantId}'::uuid`);
+    await tx.$executeRawUnsafe(`DELETE FROM release_authority_reversals WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM release_requirement_checks WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM impound_releases WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM authority_removal_requests WHERE tenant_id = '${tenantId}'::uuid`);
@@ -371,6 +398,7 @@ async function teardown(client: BootstrapClient, tenantId: string): Promise<void
     await tx.$executeRawUnsafe(`DELETE FROM service_catalog WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM jurisdiction_profiles WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM authority_credentials WHERE tenant_id = '${tenantId}'::uuid`);
+    await tx.$executeRawUnsafe(`DELETE FROM authority_units WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM portal_access_logs WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM audit_logs WHERE tenant_id = '${tenantId}'::uuid`);
   });

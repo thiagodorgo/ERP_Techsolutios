@@ -53,6 +53,15 @@ export type NfseLookupResult =
   | { readonly found: true; readonly externalId?: string; readonly rejected?: boolean; readonly code?: string }
   | { readonly found: false };
 
+export type NfsePdfRequest = {
+  readonly tenantId: string;
+  readonly externalId: string;
+  readonly issuerSettingId: string;
+  readonly yardId: string;
+};
+
+export type NfsePdfResult = { readonly bytes: Uint8Array };
+
 export interface NfseIssuerPort {
   readonly cancelIdempotent?: boolean;
   issue(request: NfseIssueRequest): Promise<NfseIssueOutcome>;
@@ -60,6 +69,7 @@ export interface NfseIssuerPort {
   queryStatus?(context: NfseIssuerContext, target: NfseStatusTarget): Promise<NfseStatusResult>;
   cancel?(request: NfseCancelRequest): Promise<NfseCancelOutcome>;
   lookupCancel?(context: NfseIssuerContext, stableKey: string): Promise<NfseCancelLookupResult>;
+  fetchPdf(request: NfsePdfRequest): Promise<NfsePdfResult>;
 }
 
 export class NfseDispatchClosedError extends Error {
@@ -84,6 +94,9 @@ export class ClosedNfseIssuer implements NfseIssuerPort {
     throw new NfseDispatchClosedError();
   }
   async lookupCancel(): Promise<NfseCancelLookupResult> {
+    throw new NfseDispatchClosedError();
+  }
+  async fetchPdf(): Promise<NfsePdfResult> {
     throw new NfseDispatchClosedError();
   }
 }

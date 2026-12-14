@@ -17,6 +17,11 @@ class SyncActionResult {
     required this.status,
     this.resultRef,
     this.errorCode,
+    this.conflictServerId,
+    this.conflictNextAction,
+    this.conflictRetriable,
+    this.reopenedFromRunId,
+    this.reopenReason,
   });
 
   final String clientActionId;
@@ -28,6 +33,19 @@ class SyncActionResult {
   final String? resultRef;
 
   final String? errorCode;
+
+  // B-LEG-M02-10c — orientação do conflito (`conflict.server_id`/`next_action`/
+  // `retriable` do contrato mobile_checklist_actions_sync): a resolução manual
+  // lê daqui em vez de decorar strings.
+  final String? conflictServerId;
+  final String? conflictNextAction;
+  final bool? conflictRetriable;
+
+  // B-LEG-M02-10c — cadeia da correção vinda do recibo (`server_state.run` do
+  // toChecklistRunDto): motivo declarado pela gestão ao reabrir (Q6=A) e a run
+  // anterior. Chegam SEM rota nova, no replay comum.
+  final String? reopenedFromRunId;
+  final String? reopenReason;
 }
 
 class SyncReplayResult {
@@ -1455,6 +1473,8 @@ class ChecklistSyncCodec {
             clientActionId: _clientActionId(item)!,
             status: 'processed',
             resultRef: _resultRef(item),
+            reopenedFromRunId: _reopenedFromRunId(item),
+            reopenReason: _reopenReason(item),
           ),
       for (final item in _listOfMaps(
         data['already_applied'] ?? data['alreadyApplied'],
@@ -1464,6 +1484,8 @@ class ChecklistSyncCodec {
             clientActionId: _clientActionId(item)!,
             status: 'ignored',
             resultRef: _resultRef(item),
+            reopenedFromRunId: _reopenedFromRunId(item),
+            reopenReason: _reopenReason(item),
           ),
       for (final item in _listOfMaps(data['rejected']))
         if (_clientActionId(item) != null)
@@ -1478,6 +1500,9 @@ class ChecklistSyncCodec {
             clientActionId: _clientActionId(item)!,
             status: 'conflict',
             errorCode: _conflictCode(item) ?? 'CHECKLIST_CONFLICT',
+            conflictServerId: _conflictServerId(item),
+            conflictNextAction: _conflictNextAction(item),
+            conflictRetriable: _conflictRetriable(item),
           ),
     ];
 
@@ -1812,6 +1837,38 @@ class ChecklistSyncCodec {
         _readNonEmptyString(conflict['conflictType']) ??
         _errorCode(item);
   }
+
+  // B-LEG-M02-10c — orientação do conflito (a resolução manual lê o
+  // `next_action` do contrato em vez de decorar strings) e cadeia da correção:
+  // o recibo `server_state.run` (toChecklistRunDto) já devolve o motivo e a
+  // run anterior da reabertura feita pela gestão (Q6=A), sem rota nova.
+  String? _conflictServerId(Map<String, dynamic> item) =>
+      _readNonEmptyString(_asStringMap(item['conflict'])['server_id']);
+
+  String? _conflictNextAction(Map<String, dynamic> item) =>
+      _readNonEmptyString(_asStringMap(item['conflict'])['next_action']) ??
+      _readNonEmptyString(_asStringMap(item['conflict'])['nextAction']);
+
+  bool? _conflictRetriable(Map<String, dynamic> item) {
+    final value = _asStringMap(item['conflict'])['retriable'];
+    return value is bool ? value : null;
+  }
+
+  Map<String, dynamic> _runStateOf(Map<String, dynamic> item) => _asStringMap(
+    _asStringMap(item['server_state'] ?? item['serverState'])['run'],
+  );
+
+  String? _reopenedFromRunId(Map<String, dynamic> item) {
+    final run = _runStateOf(item);
+    return _readNonEmptyString(run['reopenedFromRunId']) ??
+        _readNonEmptyString(run['reopened_from_run_id']);
+  }
+
+  String? _reopenReason(Map<String, dynamic> item) {
+    final run = _runStateOf(item);
+    return _readNonEmptyString(run['reopenReason']) ??
+        _readNonEmptyString(run['reopen_reason']);
+  }
 }
 
 class DioChecklistSyncBatchApi implements ChecklistSyncBatchApi {
@@ -1903,6 +1960,37 @@ const _retryableChecklistConflictCodes = {'acknowledgement_not_required'};
 bool _isRetryableChecklistConflict(String? errorCode) {
   if (errorCode == null) return false;
   return _retryableChecklistConflictCodes.contains(errorCode.toLowerCase());
+}
+
+/// B-LEG-M02-10c — RETENÇÃO CENTRAL DA PROVA da vistoria de pátio na correção
+/// (reabertura pela gestão, Q6=A): erro, timeout, conflito, `rejected`,
+/// `pending_review` e `scan_failed` PRESERVAM a ação na fila e o blob local;
+/// SOMENTE o status de servidor `stored` permite remover o blob. É o mesmo
+/// critério do upload multipart (§B-108), nomeado aqui como regra única do
+/// fluxo de correção — nenhum reenvio "resolve" apagando prova.
+const checklistReopenBlobRetention = 'checklist_reopen_blob_retention';
+
+bool checklistProofAllowsBlobRemoval(String? serverStatus) =>
+    serverStatus == 'stored';
+
+/// B-LEG-M02-10c — carimba no payload da ação o que o recibo do servidor
+/// trouxe e o aparelho precisa lembrar: o id da entidade criada, a cadeia da
+/// correção (motivo + versão anterior, do `server_state.run`) e a orientação
+/// do conflito (`next_action`/`server_id`) para a resolução manual. Sem novo
+/// schema: o payload da fila já é persistido.
+Map<String, Object?> _stampReceipt(SyncAction action, SyncActionResult result) {
+  final stamp = <String, Object?>{
+    if (result.resultRef != null) 'result_ref': result.resultRef!,
+    if (result.reopenReason != null) 'reopen_reason': result.reopenReason!,
+    if (result.reopenedFromRunId != null)
+      'reopened_from_run_id': result.reopenedFromRunId!,
+    if (result.conflictNextAction != null)
+      'conflict_next_action': result.conflictNextAction!,
+    if (result.conflictServerId != null)
+      'conflict_server_id': result.conflictServerId!,
+  };
+  if (stamp.isEmpty) return action.payload;
+  return {...action.payload, ...stamp};
 }
 
 class ChecklistSyncReplayService {
@@ -2015,9 +2103,7 @@ class ChecklistSyncReplayService {
             processedAt: DateTime.now().toUtc(),
             lastErrorCode: null,
             lastSafeError: null,
-            payload: result.resultRef != null
-                ? {...a.payload, 'result_ref': result.resultRef}
-                : a.payload,
+            payload: _stampReceipt(a, result),
           ),
           // NÃO-TERMINAL (junta PR-B): 409 ACKNOWLEDGEMENT_NOT_REQUIRED é uma
           // corrida de ordem (o ack chegou antes de a run virar
@@ -2038,6 +2124,9 @@ class ChecklistSyncReplayService {
             status: SyncStatus.conflict,
             lastErrorCode: result.errorCode ?? 'CONFLICT',
             lastSafeError: 'Conflito remoto exige decisão manual.',
+            // B-LEG-M02-10c — a orientação do contrato fica na ação para a
+            // resolução manual ler (ex.: stop_retrying_and_request_run_reopen).
+            payload: _stampReceipt(a, result),
           ),
           'failed' => a.copyWith(
             status: SyncStatus.failed,
@@ -2048,6 +2137,7 @@ class ChecklistSyncReplayService {
           'ignored' => a.copyWith(
             status: SyncStatus.synced,
             processedAt: DateTime.now().toUtc(),
+            payload: _stampReceipt(a, result),
           ),
           _ => a.copyWith(
             status: SyncStatus.failed,

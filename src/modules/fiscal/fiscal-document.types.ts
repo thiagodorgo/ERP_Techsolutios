@@ -93,6 +93,19 @@ export type FiscalDocument = {
   readonly updatedAt: Date;
 };
 
+export const PRINTABLE_FISCAL_DOCUMENT_STATUSES = ["CONFIRMED", "CANCELLED"] as const;
+
+export type FiscalDocumentProjection = {
+  readonly processId: string;
+  readonly currentYardId: string | null;
+  readonly id: string;
+  readonly chargeId: string;
+  readonly documentType: FiscalDocumentType;
+  readonly status: FiscalDocumentStatus;
+  readonly externalId: string | null;
+  readonly issuedAt: Date | null;
+};
+
 export type FiscalDocumentProcessContext = {
   readonly status: string;
   readonly yardId: string | null;

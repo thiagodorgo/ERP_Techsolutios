@@ -86,6 +86,20 @@ export class ReleaseController {
     return { body: { data: toImpoundReleaseDto(release, this.actorHasPersonalDataRead(actor)) } };
   }
 
+  async revert(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const view = await service.revert(actor, readRouteParam(request.params.processId), request.body ?? {});
+    // §2.8: só id/status no audit — revogação é ATO JURÍDICO, motivo/referência nunca vazam para log.
+    await recordRequestAuditBestEffort(request, {
+      action: "release.authority_revoked",
+      resourceType: "impound_release",
+      resourceId: view.release.id,
+      outcome: "success",
+      severity: "info",
+      metadata: { status: view.release.status },
+    });
+    return { body: toReleaseViewDto(view, this.actorHasPersonalDataRead(actor)) };
+  }
   async consume(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const view = await service.consume(actor, readRouteParam(request.params.processId));

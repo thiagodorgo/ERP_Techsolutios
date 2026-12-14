@@ -11,7 +11,7 @@ import type { FinancialAccount } from "../../accounts/financial-accounts.types";
 import { formatBRL, formatCompactBRL } from "../../titles/financial-titles.adapter";
 import { isOpenTitle, monthName, sixMonthCompetencias, targetLabel, titleMatchesTarget } from "../financeiro.state";
 import { AGGREGATE_KEYS, EntriesTable, FilterChips, TitlesTable, entryMatchesSearch, titleMatchesSearch, type FilterChipItem, type FinanceiroViewModel } from "./FinanceiroViewA";
-import { AnalyticCard, EntryPanel, FilterBlock, FinanceToolbar, PagedRows } from "./financeiro.shared";
+import { AnalyticCard, EntryPanel, FilterBlock, FinanceToolbar, PagedRows, PaymentMethodSettlementBlocks } from "./financeiro.shared";
 
 // B-SAN3-12c — APARÊNCIA B "Conta em foco" (referência aprovada: `financeiro-baixa-conta-conciliacao-3opcoes.reference.html`,
 // `renderB`; tela-modelo imediata: FinanceiroViewA). Cabeçalho · trilho vertical de contas (total + cartões + Nova conta) ·
@@ -59,7 +59,7 @@ export function FinanceiroViewB(model: FinanceiroViewModel) {
     model.onCloseReconcile?.();
     model.onState({ ...model.state, ...next });
   };
-  const header = <PageHeader kicker="FINANCEIRO · CONTAS" title="Contas e caixa" subtitle="Uma conta por vez: saldo, extrato, baixas e conciliação no mesmo lugar." />;
+  const header = <PageHeader kicker="FINANCEIRO · CONTAS" title="Contas e caixa" subtitle="Uma conta por vez: saldo, extrato, baixas e conciliação no mesmo lugar." actions={model.access.createEntry ? (<button type="button" className="pat-btn pat-btn--primary" onClick={model.onNewEntry}><Plus size={15} aria-hidden="true" />Lançamento avulso</button>) : undefined} />;
 
   if (model.failed) {
     return (
@@ -392,6 +392,13 @@ export function FinanceiroViewB(model: FinanceiroViewModel) {
                 </div>
               </>
             )}
+          </AnalyticCard>
+          <AnalyticCard className="financeiro-b__months" title="Liquidado por meio de pagamento" hint="clique num meio para filtrar o extrato">
+            <PaymentMethodSettlementBlocks
+              settled={model.summary.settledByPaymentMethod}
+              activeMethod={model.state.target?.startsWith("meio:") ? model.state.target.slice(5) : null}
+              onPick={(method) => go({ tab: "ext", accountId: selected.id, target: model.state.target === `meio:${method}` ? null : `meio:${method}` })}
+            />
           </AnalyticCard>
           <div className="financeiro-bc__panel" aria-label={titlesMode ? "Títulos a baixar da organização" : "Extrato da conta"}>
             <FinanceToolbar

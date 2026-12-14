@@ -48,3 +48,14 @@ export function toFiscalDocumentReadDto(document: import("./fiscal-document.type
     capabilities: { canRefresh: false, canCancel: false, canArchive: false },
   };
 }
+
+export function toFiscalDocumentListDto(document: import("./fiscal-document.service.js").FiscalDocumentListItem) {
+  return {
+    id: document.id,
+    chargeId: document.chargeId,
+    documentType: document.documentType,
+    status: document.status,
+    canOpen: document.canOpen,
+    issuedAt: document.issuedAt?.toISOString() ?? null,
+  };
+}

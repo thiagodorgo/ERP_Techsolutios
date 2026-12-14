@@ -4,7 +4,7 @@ import { recordRequestAuditBestEffort } from "../core-saas/audit/audit-request-c
 import { requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
 import { readRouteParam } from "../core-saas/routes/http.js";
 import { toAuctionViewDto, toRecordAttemptDto, toRecordSaleDto, toRegisterEdictDto, toSetAppraisalDto } from "./auction.dto.js";
-import { toAuctionEventChangeDto, toAuctionEventDto, toAuctionLotDto, toAuctionLotWithProcessDto } from "./auction.dto.js";
+import { toAuctionEventChangeDto, toAuctionEventDto, toAuctionLotDto, toAuctionLotMassItemDto, toAuctionLotWithProcessDto } from "./auction.dto.js";
 import { createDefaultAuctionEventService, type AuctionEventService } from "./auction.service.js";
 import type { AuctionService } from "./auction.service.js";
 
@@ -48,6 +48,49 @@ export class AuctionEventController {
   async listLots(request: Request) {
     const result = await (await this.resolveService()).listLots(requireTenantContext(request), readRouteParam(request.params.eventId), request.query);
     return { body: { items: result.items.map(({ lot, process, process_restricted }) => toAuctionLotWithProcessDto(lot, process, process_restricted)), total: result.total } };
+  }
+  // B-LEG-M06-02 — GET /auction-events/:eventId/eligible
+  async listEligible(request: Request) {
+    const actor = requireTenantContext(request);
+    const q = request.query as Record<string, unknown>;
+    const offset = typeof q.offset === "string" ? Math.max(0, parseInt(q.offset, 10) || 0) : 0;
+    const limit = typeof q.limit === "string" ? Math.min(200, Math.max(1, parseInt(q.limit, 10) || 50)) : 50;
+    const query = {
+      plate: typeof q.plate === "string" ? q.plate : undefined,
+      vehicle_type_id: typeof q.vehicle_type_id === "string" ? q.vehicle_type_id : undefined,
+      process_id: typeof q.process_id === "string" ? q.process_id : undefined,
+      offset,
+      limit,
+    };
+    const result = await (await this.resolveService()).listEligible(actor, readRouteParam(request.params.eventId), query);
+    return { body: result };
+  }
+  // B-LEG-M06-02 — POST /auction-events/:eventId/lots (batch)
+  async addLots(request: Request) {
+    const actor = requireTenantContext(request);
+    const body = request.body ?? {};
+    const result = await (await this.resolveService()).addLots(actor, readRouteParam(request.params.eventId), body);
+    for (const item of result.items) {
+      if (item.created) {
+        await recordRequestAuditBestEffort(request, {
+          action: "auction.event.lot_added",
+          resourceType: "auction_lot",
+          resourceId: item.lot.id,
+          outcome: "success",
+          severity: "info",
+          metadata: { eventId: item.lot.eventId, batch: true },
+        });
+      }
+    }
+    const canProject = actor.permissions.includes("charging:project");
+    return {
+      status: result.created_count > 0 ? 201 : 200,
+      body: {
+        items: result.items.map((item) => toAuctionLotMassItemDto(item.lot, item.created, canProject)),
+        created_count: result.created_count,
+        skipped_count: result.skipped_count,
+      },
+    };
   }
   async summary(request: Request) {
     const body = await (await this.resolveService()).summary(requireTenantContext(request), request.query);

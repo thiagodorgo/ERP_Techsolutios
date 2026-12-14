@@ -7,6 +7,7 @@ import test from "node:test";
 
 import { cleanupIdentityFixture, createEphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { groupProbeClock } from "../src/modules/core-saas/services/group-peer-probe.js";
+import { ensureSharedGlobalRole } from "./helpers/shared-global-roles.js";
 
 // -----------------------------------------------------------------------------------------------
 // B-APP-ORG-2S (S1) — testes K da trava de e-mail único no grupo NA CRIAÇÃO (sem concessão, que é S2a).
@@ -36,7 +37,6 @@ if (!connectionString) {
     const admin = createPrismaClient(connectionString!);
     const suffix = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
     const tenantIds: string[] = [];
-    const createdGlobalRoles: string[] = [];
     const createdGroups: string[] = [];
 
     const [roleA, roleB] = await Promise.all([
@@ -54,11 +54,7 @@ if (!connectionString) {
     };
 
     const ensureGlobalRole = async (): Promise<void> => {
-      const existing = await admin.role.findFirst({ where: { key: ROLE_KEY, tenant_id: null }, select: { id: true } });
-      if (!existing) {
-        await admin.role.create({ data: { key: ROLE_KEY, name: ROLE_KEY, scope: "system" } });
-        createdGlobalRoles.push(ROLE_KEY);
-      }
+      await ensureSharedGlobalRole(admin, { key: ROLE_KEY, name: ROLE_KEY, scope: "system" });
     };
 
     const createGroup = async (label: string): Promise<string> => {
@@ -311,9 +307,7 @@ if (!connectionString) {
 
       await cleanupIdentityFixture(admin, tenantIds);
 
-      for (const key of createdGlobalRoles) {
-        await admin.role.deleteMany({ where: { key, tenant_id: null } });
-      }
+      // O papel de sistema NÃO é apagado aqui (estado compartilhado do catálogo; ver bapporg2s_trava-rotas-s1-db).
 
       await roleA.drop();
       await roleB.drop();

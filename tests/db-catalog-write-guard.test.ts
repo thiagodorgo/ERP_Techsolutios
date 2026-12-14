@@ -235,11 +235,19 @@ const FROZEN_ALLOWLIST: ReadonlyMap<string, { readonly count: number; readonly r
       },
     ],
     [
+      "patios-dashboard-analytics-db.test.ts",
+      {
+        count: 2,
+        reason:
+          "B-LEG-M01-11 fatia 11a (#848): as 2 ocorrências são o rótulo literal 'SEM GRANT' (linhas 900 e 923) que casa com o padrão GRANT da varredura léxica — não é SQL de catálogo. O papel efêmero NOSUPERUSER NOBYPASSRLS é criado por createEphemeralRole do arnês (tests/helpers/auth-identity-fixture.ts) dentro de withRoleCatalogLock; nenhuma escrita de catálogo crua neste arquivo",
+      },
+    ],
+    [
       "b-leg-m08-06-print-atomicity-db.test.ts",
       {
-        count: 8,
+        count: 12,
         reason:
-          "B-LEG-M08-06 fatia fix828-qt4-1295 (NG-1, T-D11): escritor DENTRO de withRoleCatalogLock importado do arnês — CREATE ROLE 1 · DROP ROLE 1 · GRANT 4 (USAGE do esquema, DML, sequências e devolução do INSERT na trilha) · REVOKE 2 (1 SQL do roteiro S8 + 1 na prosa); o papel da aplicação é NOSUPERUSER NOBYPASSRLS e o REVOKE INSERT em party_data_access_logs é o objeto da prova; o DROP OWNED do teardown não conta",
+          "B-LEG-M08-06b T-D11-reg: 8 -> 12; as quatro menções novas são GRANT 2 e REVOKE 2 (prosa e SQL da impressão), com as escritas executáveis dentro de withRoleCatalogLock. O papel da aplicação é NOSUPERUSER NOBYPASSRLS; o DROP OWNED do teardown não conta",
       },
     ],
   ]);

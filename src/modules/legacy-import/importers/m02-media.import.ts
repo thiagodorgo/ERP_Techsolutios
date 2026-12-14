@@ -18,6 +18,7 @@ import type { LegacyImportIssueDraft } from "../legacy-import-issues.types.js";
 import { persistPendingSignatureOnTx } from "../legacy-import-prisma.repository.js";
 import type { LegacyMediaObjectStore } from "../media/ingest.js";
 import { verifyLegacyMediaBuffer } from "../media/verify.js";
+import { assertM02SliceReconciled, reconcileM02MediaSlice, type M02ReconciliationRow } from "./m02.reconciliation.js";
 import {
   planLegacyM02Media,
   type LegacyM02MediaCounterInput,
@@ -103,14 +104,15 @@ async function applySlice(
   slice: readonly PlannedLegacyM02MediaPiece[],
 ): Promise<LegacyM02MediaCounters> {
   // Lê o manifesto existente das origens da fatia ANTES de escrever (repetição converge).
-  const existingByRef = new Map<string, { readonly id: string; readonly checksumSha256: string | null; readonly status: string }>();
+  const existingByRef = new Map<string, { readonly id: string; readonly checksumSha256: string | null; readonly status: string; readonly kind: string }>();
+  const existingKindByHistoricalOrigin = await readInitialHistoricalKinds(tx, tenantId, slice);
   if (slice.length > 0) {
     const found = await tx.historicalAttachment.findMany({
       where: { tenant_id: tenantId, manifest_ref: { in: slice.map((piece) => piece.sourceRef) } },
     });
     for (const row of found) {
       if (row.manifest_ref !== null) {
-        existingByRef.set(row.manifest_ref, { id: row.id, checksumSha256: row.checksum_sha256, status: row.status });
+        existingByRef.set(row.manifest_ref, { id: row.id, checksumSha256: row.checksum_sha256, status: row.status, kind: row.kind });
       }
     }
   }
@@ -249,7 +251,99 @@ async function applySlice(
     });
   }
 
+  const mediaReport = await readMediaParity(tx, tenantId, input.sourceSystem, slice, existingByRef, existingKindByHistoricalOrigin, declaredByRef);
+  assertM02SliceReconciled(mediaReport);
   return { total: slice.length, stored, absent, held };
+}
+
+async function readInitialHistoricalKinds(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  slice: readonly PlannedLegacyM02MediaPiece[],
+): Promise<ReadonlyMap<string, string>> {
+  const origins = slice.flatMap((piece) => piece.kind === "signature" && piece.custody.kind === "closed"
+    ? [{ historical_record_id: piece.custody.historicalRecordId, source_table: piece.sourceTable, source_column: piece.sourceColumn }]
+    : []);
+  const kinds = new Map<string, string>();
+  if (origins.length === 0) return kinds;
+  const rows = await tx.historicalAttachment.findMany({ where: { tenant_id: tenantId, OR: origins } });
+  for (const row of rows) {
+    kinds.set(JSON.stringify([row.historical_record_id, row.source_table, row.source_column]), row.kind);
+  }
+  return kinds;
+}
+
+async function readMediaParity(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  sourceSystem: string,
+  slice: readonly PlannedLegacyM02MediaPiece[],
+  existingByRef: ReadonlyMap<string, { readonly status: string; readonly checksumSha256: string | null; readonly kind: string }>,
+  existingKindByHistoricalOrigin: ReadonlyMap<string, string>,
+  declaredByRef: ReadonlyMap<string, string | null>,
+) {
+  const expected: M02ReconciliationRow[] = [];
+  const observed: M02ReconciliationRow[] = [];
+  for (const piece of slice) {
+    const sourceKeyRef = legacyIssueKeyRef(sourceSystem, piece.sourceTable, piece.sourceKey);
+    const target = await resolveCustody(tx, tenantId, piece);
+    const manifest = await tx.historicalAttachment.findFirst({ where: {
+      tenant_id: tenantId, manifest_ref: piece.sourceRef, source_column: piece.sourceColumn,
+    } });
+    const attachment = target?.processId ? await tx.attachment.findFirst({ where: {
+      tenant_id: tenantId, entity_type: "impound_process", entity_id: target.processId, deleted_at: null,
+      metadata: { path: ["sourceRef"], equals: piece.sourceRef },
+    } }) : null;
+    const prior = existingByRef.get(piece.sourceRef);
+    const conflict = piece.status === "stored" && piece.checksumSha256 !== null && verifyLegacyM02MediaPieceHash({
+      declaredSha256: declaredByRef.get(piece.sourceRef) ?? null,
+      savedSha256: prior?.checksumSha256 ?? null,
+      computedSha256: piece.checksumSha256,
+    }).conflict;
+    const expectedStatus = target === null ? prior?.status ?? null : conflict ? prior?.status ?? null :
+      piece.status !== "stored" && prior?.status === "stored" ? "stored" : piece.status;
+    const expectedChecksum = target === null ? prior?.checksumSha256 ?? null : conflict || (piece.status !== "stored" && prior?.status === "stored")
+      ? prior?.checksumSha256 ?? null : piece.checksumSha256;
+    const initialHistoricalKind = piece.custody.kind === "closed"
+      ? existingKindByHistoricalOrigin.get(JSON.stringify([piece.custody.historicalRecordId, piece.sourceTable, piece.sourceColumn]))
+      : undefined;
+    const keepsPriorKind = target === null || conflict || (prior?.status === "stored") || piece.status !== "stored";
+    const expectedKind = expectedStatus === null ? null : keepsPriorKind ? prior?.kind ?? initialHistoricalKind ?? piece.kind : piece.kind;
+    const shouldHaveOpenAttachment = target?.processId !== null && target?.processId !== undefined && expectedStatus === "stored";
+    const expectedFields: Record<string, unknown> = {
+      "manifest.status": expectedStatus,
+      "manifest.checksum_sha256": expectedChecksum,
+      "manifest.source_table": expectedStatus === null ? null : piece.sourceTable,
+      "manifest.source_column": expectedStatus === null ? null : piece.sourceColumn,
+      "manifest.kind": expectedKind,
+      "manifest.has_storage": expectedStatus === "stored",
+      "manifest.integrity_verified": expectedStatus === "stored",
+      "manifest.content_approved": expectedStatus === "stored",
+      "attachment.present": shouldHaveOpenAttachment,
+    };
+    const actualFields: Record<string, unknown> = {
+      "manifest.status": manifest?.status ?? null,
+      "manifest.checksum_sha256": manifest?.checksum_sha256 ?? null,
+      "manifest.source_table": manifest?.source_table ?? null,
+      "manifest.source_column": manifest?.source_column ?? null,
+      "manifest.kind": manifest?.kind ?? null,
+      "manifest.has_storage": manifest?.storage_key !== null && manifest?.storage_key !== undefined,
+      "manifest.integrity_verified": manifest?.integrity_verified_at !== null && manifest?.integrity_verified_at !== undefined,
+      "manifest.content_approved": manifest?.content_check_approved_at !== null && manifest?.content_check_approved_at !== undefined,
+      "attachment.present": attachment !== null,
+    };
+    if (shouldHaveOpenAttachment) {
+      expectedFields["attachment.checksum_sha256"] = expectedChecksum;
+      expectedFields["attachment.stage"] = piece.stage;
+      expectedFields["attachment.position"] = piece.position;
+      actualFields["attachment.checksum_sha256"] = attachment?.checksum_sha256 ?? null;
+      actualFields["attachment.stage"] = (attachment?.metadata as Record<string, unknown> | null)?.stage ?? null;
+      actualFields["attachment.position"] = (attachment?.metadata as Record<string, unknown> | null)?.position ?? null;
+    }
+    expected.push({ sourceTable: piece.sourceTable, sourceKeyRef, originRef: piece.sourceRef, fields: expectedFields });
+    observed.push({ sourceTable: piece.sourceTable, sourceKeyRef, originRef: piece.sourceRef, fields: actualFields });
+  }
+  return reconcileM02MediaSlice(expected, observed);
 }
 
 async function resolveCustody(

@@ -1,11 +1,19 @@
 import { env } from "../../config/env.js";
+import { endOfBusinessDay, parseBusinessDate } from "../../config/business-time.js";
 import { getMemoryChargeRepositoryForTests } from "../charging/charge.service.js";
 import { getMemoryImpoundRepositoryForTests } from "../impound/impound.service.js";
 import { getMemoryNotificationRepositoryForTests } from "../impound/impound.notifications.service.js";
 import { getMemoryYardRepositoryForTests } from "../yard/yard.service.js";
+import type { YardRepository } from "../yard/yard.repository.js";
 import { getMemoryReleaseRepositoryForTests } from "../release/release.service.js";
 import { getMemoryAuctionSettlementRepositoryForTests } from "../auction/auction.settlement.service.js";
 import type { Permission } from "../core-saas/permissions/catalog.js";
+import {
+  canAccessScopedResource,
+  resolveActorAccessScope,
+  type EffectiveUserAccessScope,
+  type UserAccessScopeReader,
+} from "../core-saas/access-scope/user-access-scope.js";
 import type { ReportExportFile, ReportExportFormat } from "../reports/report.types.js";
 import { buildPatiosStatisticsExport } from "./patios-dashboard.export.js";
 import { InMemoryPatiosDashboardRepository, type PatiosDashboardRepository } from "./patios-dashboard.repository.js";
@@ -27,6 +35,10 @@ export type PatiosDashboardQuery = {
   readonly period?: PatiosDashboardPeriodInput;
   /** Card clicado: filtra a lista analítica (§A3). */
   readonly indicator?: StatisticIndicatorKey;
+  /** B-LEG-M01-11 (11a) — grupos 047 + quatro indicadores legados. */
+  readonly type?: "situation";
+  /** Pátio solicitado (`yardId`): estreitamento adicional das estatísticas dentro do escopo do ator. */
+  readonly yardId?: string;
   /** Relógio injetável (padrão da casa: `now: Date = new Date()`), usado por T-30. */
   readonly now?: Date;
 };
@@ -36,14 +48,35 @@ export type PatiosStatisticsExportQuery = PatiosDashboardQuery & {
 };
 
 export class PatiosDashboardService {
-  constructor(private readonly repository: PatiosDashboardRepository) {}
+  constructor(
+    private readonly repository: PatiosDashboardRepository,
+    private readonly accessScopes?: UserAccessScopeReader,
+    private readonly yards?: Pick<YardRepository, "findYardById">,
+  ) {}
 
   /** "now" fixado UMA VEZ aqui para que overdue/mês-corrente/deadlineAlerts sejam consistentes num único snapshot. */
   async getSummary(actor: PatiosDashboardActorContext, query: PatiosDashboardQuery = {}): Promise<PatiosDashboardSummary> {
     const now = query.now ?? new Date();
     const summary = await this.repository.getSummary({ tenantId: actor.tenantId, now });
     if (!query.period) return summary;
-    return { ...summary, statistics: await this.buildStatistics(actor.tenantId, query.period, query.indicator, now) };
+    const scope = await this.resolveScope(actor);
+    return {
+      ...summary,
+      statistics: await this.buildStatistics(actor, query.period, query.indicator, query.type, now, scope, query.yardId),
+    };
+  }
+
+  private async resolveScope(actor: PatiosDashboardActorContext): Promise<EffectiveUserAccessScope> {
+    if (!this.accessScopes) {
+      return {
+        organizationWide: true,
+        branchIds: new Set<string>(),
+        yardIds: new Set<string>(),
+        teamIds: new Set<string>(),
+        authorityIds: new Set<string>(),
+      };
+    }
+    return resolveActorAccessScope(this.accessScopes, actor);
   }
 
   /**
@@ -67,7 +100,8 @@ export class PatiosDashboardService {
         "Exporting yard statistics requires startDate and endDate.",
       );
     }
-    const statistics = await this.buildStatistics(actor.tenantId, query.period, query.indicator, query.now ?? new Date());
+    const scope = await this.resolveScope(actor);
+    const statistics = await this.buildStatistics(actor, query.period, query.indicator, undefined, query.now ?? new Date(), scope, query.yardId);
     const file = buildPatiosStatisticsExport(query.format, statistics.analyticalList);
     await this.repository.recordStatisticsExport({
       tenantId: actor.tenantId,
@@ -90,30 +124,63 @@ export class PatiosDashboardService {
    * M21 é a mutação que prova esta linha).
    */
   private async buildStatistics(
-    tenantId: string,
+    actor: PatiosDashboardActorContext,
     period: PatiosDashboardPeriodInput,
     indicator: StatisticIndicatorKey | undefined,
+    type: "situation" | undefined,
     now: Date,
+    scope: EffectiveUserAccessScope,
+    yardId?: string,
   ): Promise<PatiosStatistics> {
     const { start, endExclusive } = resolveStatisticsWindow(period);
     const cutoff = new Date(Math.min(endExclusive.getTime(), now.getTime()));
+    const effectiveScope = yardId ? await this.narrowScopeToYard(actor, scope, yardId) : scope;
     return this.repository.getStatistics({
-      tenantId,
+      tenantId: actor.tenantId,
       startDate: period.startDate,
       endDate: period.endDate,
       start,
       endExclusive,
       cutoff,
       indicator,
+      ...((type === undefined ? {} : { analyticsType: type, analyticsNow: now }) as object),
+      ...(effectiveScope.organizationWide
+        ? {}
+        : {
+            allowedYardIds: [...effectiveScope.yardIds],
+            allowedBranchIds: [...effectiveScope.branchIds],
+            allowedProfileIds: [...effectiveScope.authorityIds],
+          }),
+      ...(yardId ? { requestedYardId: yardId } : {}),
     });
+  }
+
+  private async narrowScopeToYard(
+    actor: PatiosDashboardActorContext,
+    scope: EffectiveUserAccessScope,
+    yardId: string,
+  ): Promise<EffectiveUserAccessScope> {
+    if (!this.yards) {
+      throw new PatiosDashboardError(404, "PATIOS_DASHBOARD_YARD_NOT_FOUND", "yard_not_found", "Yard was not found.");
+    }
+    const yard = await this.yards.findYardById(actor.tenantId, yardId);
+    if (!yard || !canAccessScopedResource(scope, { yardId: yard.id, branchId: yard.branchId })) {
+      throw new PatiosDashboardError(404, "PATIOS_DASHBOARD_YARD_NOT_FOUND", "yard_not_found", "Yard was not found.");
+    }
+    return {
+      organizationWide: false,
+      branchIds: new Set<string>(),
+      yardIds: new Set<string>([yard.id]),
+      teamIds: new Set<string>(),
+      authorityIds: new Set<string>(),
+    };
   }
 }
 
-/** `start` = startDate 00:00 UTC; `endExclusive` = (endDate + 1 dia) 00:00 UTC (janela meio-aberta do período). */
+/** `start` = startDate 00:00 no fuso de negócio; `endExclusive` = fim do dia de negócio de endDate + 1 ms (janela meio-aberta). */
 export function resolveStatisticsWindow(period: PatiosDashboardPeriodInput): { start: Date; endExclusive: Date } {
-  const start = new Date(`${period.startDate}T00:00:00.000Z`);
-  const endExclusive = new Date(`${period.endDate}T00:00:00.000Z`);
-  endExclusive.setUTCDate(endExclusive.getUTCDate() + 1);
+  const start = parseBusinessDate(period.startDate);
+  const endExclusive = new Date(endOfBusinessDay(parseBusinessDate(period.endDate)).getTime() + 1);
   return { start, endExclusive };
 }
 
@@ -134,7 +201,7 @@ function getMemoryRepository(): InMemoryPatiosDashboardRepository {
 }
 
 export function createMemoryPatiosDashboardService(): PatiosDashboardService {
-  return new PatiosDashboardService(getMemoryRepository());
+  return new PatiosDashboardService(getMemoryRepository(), undefined, getMemoryYardRepositoryForTests());
 }
 
 export function getMemoryPatiosDashboardRepositoryForTests(): InMemoryPatiosDashboardRepository {
@@ -154,7 +221,18 @@ export function resetPatiosDashboardRuntimeForTests(): void {
 }
 
 async function createPrismaPatiosDashboardService(): Promise<PatiosDashboardService> {
-  const { createPrismaPatiosDashboardRepository } = await import("./patios-dashboard-prisma.repository.js");
+  const [
+    { createPrismaPatiosDashboardRepository },
+    { prisma },
+    { RlsUserAccessScopeRepository },
+    { createPrismaYardRepository },
+  ] = await Promise.all([
+    import("./patios-dashboard-prisma.repository.js"),
+    import("../../database/prisma.js"),
+    import("../core-saas/repositories/user-access-scope.repository.js"),
+    import("../yard/yard-prisma.repository.js"),
+  ]);
   const repository = await createPrismaPatiosDashboardRepository();
-  return new PatiosDashboardService(repository);
+  const yards = await createPrismaYardRepository();
+  return new PatiosDashboardService(repository, new RlsUserAccessScopeRepository(prisma), yards);
 }

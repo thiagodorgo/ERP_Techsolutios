@@ -5,7 +5,10 @@ import {
   type PortalAccessLogRepository,
   type PortalOutcome,
 } from "../portal-shared/index.js";
-import type { AuthorityCredentialConsumptionReader } from "./authority-removal.repository.js";
+// B-LEG-M09-05 — o escopo C exige o vínculo da credencial com a unidade (authorityUnitId), além do status.
+export type AuthorityReleaseApprovalCredentialReader = {
+  findById(tenantId: string, id: string): Promise<{ readonly status: string; readonly authorityUnitId: string | null } | undefined>;
+};
 import { resolveAuthoritySession } from "./authority-portal.session.js";
 import type { AuthorityReleaseApprovalRepository, PendingApproval } from "./authority-release-approval.types.js";
 import type { DecideRequestBody } from "./authority-release-approval.validators.js";
@@ -17,7 +20,8 @@ import type { DecideRequestBody } from "./authority-release-approval.validators.
 
 export type AuthorityReleaseApprovalDeps = {
   readonly tenantId: string; // BINDING de deploy (PORTAL_TENANT_ID), mesmo padrão do 18b
-  readonly credentials: AuthorityCredentialConsumptionReader; // subset ESTREITO (status/nome) — reusado do 18b
+  readonly credentials: AuthorityReleaseApprovalCredentialReader; // status + authorityUnitId (escopo C)
+  readonly units: { descendantUnitIds(tenantId: string, rootId: string): Promise<readonly string[]> };
   readonly approvals: AuthorityReleaseApprovalRepository;
   readonly accessLog: PortalAccessLogRepository;
   readonly antiAbuse: AntiAbuse;
@@ -81,7 +85,8 @@ export class AuthorityReleaseApprovalService {
       return this.settle(startMs, { kind: "session_invalid" });
     }
 
-    const items = await this.deps.approvals.listPendingApprovals(this.deps.tenantId, session.credentialId);
+    const unitIds = credential.authorityUnitId ? await this.deps.units.descendantUnitIds(this.deps.tenantId, credential.authorityUnitId) : [];
+    const items = unitIds.length === 0 ? [] : await this.deps.approvals.listPendingApprovalsForUnitScope(this.deps.tenantId, unitIds);
     return this.settle(startMs, { kind: "ok", items });
   }
 
@@ -124,7 +129,8 @@ export class AuthorityReleaseApprovalService {
     // processId NUNCA logado aqui (undefined): o valor vem CRU da URL — logá-lo quebraria a FK composta
     // tenant-first RESTRICT de portal_access_logs (23503) para um id inexistente/de outro tenant (espelha o
     // owner-portal: process_id só entra no log quando o desfecho CONFIRMA o vínculo — nunca em NOT_FOUND).
-    const linked = await this.deps.approvals.findLinkedRelease(this.deps.tenantId, session.credentialId, ctx.processId);
+    const unitIds = credential.authorityUnitId ? await this.deps.units.descendantUnitIds(this.deps.tenantId, credential.authorityUnitId) : [];
+    const linked = unitIds.length === 0 ? undefined : await this.deps.approvals.findLinkedReleaseForUnitScope(this.deps.tenantId, unitIds, ctx.processId);
     if (!linked) {
       await this.log("NOT_FOUND", undefined, { ip, ua, credKey });
       return this.settle(startMs, { kind: "not_found" });

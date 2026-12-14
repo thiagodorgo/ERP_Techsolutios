@@ -69,11 +69,13 @@ async function uploadSets(service: ReturnType<typeof setup>, a: ImpoundActorCont
 const isIncomplete = (e: unknown): boolean =>
   e instanceof ImpoundError && e.statusCode === 409 && e.reason === "reception_inspection_incomplete";
 
-test("sem vistoria registrada → guarda I3 bloqueia RECEPTION→ACTIVE_CUSTODY (409)", async () => {
+test("T-M02-14-05: ativação sem vistoria permanece recusada", async () => {
   const service = setup();
   const a = actor();
   const process = await openReception(service, a, ["FRONT"]);
   await assert.rejects(() => service.transition(a, process.id, { to: "ACTIVE_CUSTODY" }), isIncomplete);
+  const unchanged = await getMemoryImpoundRepositoryForTests().findProcessById(a.tenantId, process.id);
+  assert.equal(unchanged?.status, "RECEPTION");
 });
 
 test("vistoria com dados + fotos mas NÃO marcada completa → guarda bloqueia (completed_at ausente)", async () => {
@@ -119,7 +121,7 @@ test("body.inspection_complete=true FORJADO com vistoria REAL incompleta → AIN
   );
 });
 
-test("vistoria completa → transição OK + INSPECTION CustodyEvent na cadeia", async () => {
+test("T-M02-14-06: ativação com vistoria completa permanece aceita", async () => {
   const service = setup();
   const a = actor();
   const process = await openReception(service, a, ["FRONT"]);

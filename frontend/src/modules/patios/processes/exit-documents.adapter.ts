@@ -1,0 +1,142 @@
+import type {
+  ExitDocumentPayload,
+  ExitDocumentPrintList,
+  ExitDocumentPrintRecord,
+  ExitDocumentSlug,
+  ExitDocumentType,
+} from "./exit-documents.types";
+
+// B-LEG-M08-06b — leitura do contrato dos documentos de saída. Lê SÓ as chaves do contrato (allowlist): o que não está
+// nele não entra na tela. `party` e `personalData` são fixados em null/false aqui: mesmo que um servidor antigo mande
+// pessoa, nada dela chega à folha (decisão do dono de 12/12). Carga sem os blocos obrigatórios → null (a tela mostra o
+// erro; nunca fabrica um documento).
+
+export const EXIT_DOCUMENT_TYPES: readonly ExitDocumentType[] = ["TRANSPORT_AUTHORIZATION", "DRIVER_TERM", "REPAIR_SHOP_TERM"];
+
+export const EXIT_DOCUMENT_LABELS: Record<ExitDocumentType, string> = {
+  TRANSPORT_AUTHORIZATION: "Autorização de transporte",
+  DRIVER_TERM: "Termo do condutor",
+  REPAIR_SHOP_TERM: "Termo da oficina",
+};
+
+const SLUGS: Record<ExitDocumentType, ExitDocumentSlug> = {
+  TRANSPORT_AUTHORIZATION: "transport-authorization",
+  DRIVER_TERM: "driver-term",
+  REPAIR_SHOP_TERM: "repair-shop-term",
+};
+
+export function exitDocumentSlug(type: ExitDocumentType): ExitDocumentSlug {
+  return SLUGS[type];
+}
+
+function readRecord(value: unknown): Record<string, unknown> | undefined {
+  return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
+}
+
+function text(input: Record<string, unknown>, key: string): string {
+  const value = input[key];
+  if (typeof value === "string") return value;
+  if (typeof value === "number" && Number.isFinite(value)) return String(value);
+  return "";
+}
+
+function readType(value: unknown): ExitDocumentType | null {
+  return value === "TRANSPORT_AUTHORIZATION" || value === "DRIVER_TERM" || value === "REPAIR_SHOP_TERM" ? value : null;
+}
+
+export function adaptExitDocument(response: unknown): ExitDocumentPayload | null {
+  const data = readRecord(readRecord(response)?.data);
+  const process = readRecord(data?.process);
+  const print = readRecord(data?.print);
+  const issuer = readRecord(print?.issuer);
+  const letterhead = readRecord(print?.letterhead);
+  const yard = readRecord(print?.yard);
+  const ombudsman = readRecord(print?.ombudsman);
+  const documentType = readType(data?.documentType);
+  if (!data || !process || !print || !issuer || !letterhead || !yard || !ombudsman || !documentType) return null;
+  return {
+    documentType,
+    documentTypeLabel: text(data, "documentTypeLabel"),
+    issuedAt: text(data, "issuedAt"),
+    personalData: false,
+    process: {
+      id: text(process, "id"),
+      status: text(process, "status"),
+      statusLabel: text(process, "statusLabel"),
+      vehiclePlate: text(process, "vehiclePlate"),
+      vehicleChassis: text(process, "vehicleChassis"),
+      vehicleRenavam: text(process, "vehicleRenavam"),
+      vehicleBrand: text(process, "vehicleBrand"),
+      vehicleModel: text(process, "vehicleModel"),
+      vehicleColor: text(process, "vehicleColor"),
+      vehicleYear: text(process, "vehicleYear"),
+      yardId: typeof process.yardId === "string" && process.yardId ? process.yardId : null,
+    },
+    party: null,
+    print: {
+      issuer: { legalName: text(issuer, "legalName"), document: text(issuer, "document") },
+      letterhead: {
+        branchId: typeof letterhead.branchId === "string" && letterhead.branchId ? letterhead.branchId : null,
+        hasLogo: letterhead.hasLogo === true,
+        address: text(letterhead, "address"),
+        phone: text(letterhead, "phone"),
+        email: text(letterhead, "email"),
+      },
+      yard: {
+        name: text(yard, "name"),
+        street: text(yard, "street"),
+        number: text(yard, "number"),
+        neighborhood: text(yard, "neighborhood"),
+        city: text(yard, "city"),
+        state: text(yard, "state"),
+        timezone: text(yard, "timezone"),
+      },
+      vehicleTypeName: text(print, "vehicleTypeName"),
+      issuedDateLong: text(print, "issuedDateLong"),
+      ombudsman: { phone: text(ombudsman, "phone"), email: text(ombudsman, "email") },
+    },
+  };
+}
+
+function adaptRecord(value: unknown): ExitDocumentPrintRecord | null {
+  const row = readRecord(value);
+  const documentType = readType(row?.documentType);
+  if (!row || !documentType || typeof row.id !== "string" || !row.id) return null;
+  return {
+    id: row.id,
+    processId: text(row, "processId"),
+    documentType,
+    documentTypeLabel: text(row, "documentTypeLabel") || EXIT_DOCUMENT_LABELS[documentType],
+    withPersonalData: row.withPersonalData === true,
+    printedBy: text(row, "printedBy"),
+    printedAt: text(row, "printedAt"),
+  };
+}
+
+/** Resposta do POST …/prints (201). Sem o registro no contrato → null (a tela trata como falha e NÃO imprime). */
+export function adaptPrintRecord(response: unknown): ExitDocumentPrintRecord | null {
+  return adaptRecord(readRecord(response)?.data);
+}
+
+export function adaptPrintList(response: unknown): ExitDocumentPrintList | null {
+  const root = readRecord(response);
+  if (!root || !Array.isArray(root.data)) return null;
+  const items = root.data.map(adaptRecord).filter((item): item is ExitDocumentPrintRecord => item !== null);
+  const meta = readRecord(root.meta);
+  const nextBefore = typeof meta?.nextBefore === "string" && meta.nextBefore ? meta.nextBefore : null;
+  return { items, nextBefore };
+}
+
+const SERVER_ERROR_MESSAGES: Record<string, string> = {
+  entry_not_confirmed: "A entrada do veículo ainda não foi confirmada; o documento não pode ser emitido.",
+  process_not_found: "O processo não foi encontrado.",
+};
+
+/** Mensagem PT-BR para a falha de leitura ou de registro (nunca o corpo cru do servidor). */
+export function exitDocumentErrorMessage(reason: string | null, status: number): string {
+  if (reason && SERVER_ERROR_MESSAGES[reason]) return SERVER_ERROR_MESSAGES[reason];
+  if (reason?.startsWith("status_")) return "A situação atual do processo não permite emitir este documento.";
+  if (status === 403) return "O seu perfil não pode emitir este documento.";
+  if (status === 0) return "Sem conexão com o servidor. Tente de novo.";
+  return "Não foi possível registrar a impressão. Tente de novo.";
+}

@@ -13,6 +13,7 @@ import {
   FiscalDocumentError,
   type FiscalDocument,
   type FiscalDocumentProcessContext,
+  type FiscalDocumentProjection,
   type FiscalDocumentRecipient,
   type FiscalDocumentServiceSnapshot,
 } from "./fiscal-document.types.js";
@@ -43,6 +44,7 @@ export interface FiscalDocumentRepository {
   claimNextDueRefresh(tenantId: string, now: Date, leaseMs: number): Promise<FiscalDocument | undefined>;
   finishRefresh(tenantId: string, documentId: string, generation: number, next: FiscalDocument, event: FiscalDocumentTransitionEvent | null): Promise<FiscalDocument | undefined>;
   releaseRefresh(tenantId: string, documentId: string, generation: number): Promise<void>;
+  listByProcessIds(tenantId: string, processIds: readonly string[]): Promise<readonly FiscalDocumentProjection[]>;
   reserve(input: ReserveFiscalDocumentInput): Promise<ReserveFiscalDocumentResult>;
   findByCharge(tenantId: string, processId: string, chargeId: string): Promise<FiscalDocument | undefined>;
   leaseNextPending(tenantId: string, now: Date, leaseMs: number): Promise<FiscalDocument | undefined>;
@@ -324,6 +326,26 @@ export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepositor
   async releaseRefresh(tenantId: string, documentId: string, generation: number): Promise<void> {
     const current = await this.findById(tenantId, documentId);
     if (current?.refreshGeneration === generation) this.replace(current, { ...current, refreshLeaseUntil: null });
+  }
+
+  async listByProcessIds(tenantId: string, processIds: readonly string[]): Promise<readonly FiscalDocumentProjection[]> {
+    const yards = new Map<string, string | null>();
+    for (const processId of new Set(processIds)) {
+      yards.set(processId, (await this.ledger.loadProcess(tenantId, processId))?.yardId ?? null);
+    }
+    return this.rows
+      .filter((row) => row.tenantId === tenantId && yards.has(row.processId))
+      .map((row) => ({
+        processId: row.processId, currentYardId: yards.get(row.processId) ?? null,
+        id: row.id, chargeId: row.chargeId, documentType: row.documentType,
+        status: row.status, externalId: row.externalId ?? null, issuedAt: row.issuedAt ?? null,
+      }))
+      .sort((left, right) => left.processId.localeCompare(right.processId) ||
+        (left.issuedAt?.getTime() ?? 0) - (right.issuedAt?.getTime() ?? 0) || left.id.localeCompare(right.id));
+  }
+
+  seedDocumentForTests(document: FiscalDocument): void {
+    this.rows.push({ ...document });
   }
 
   async reserve(input: ReserveFiscalDocumentInput): Promise<ReserveFiscalDocumentResult> {
