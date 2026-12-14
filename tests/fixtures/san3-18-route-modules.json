@@ -563,6 +563,7 @@
  "POST /api/v1/impound-processes/:processId/notifications/:notificationId/issue": "{patios}",
  "POST /api/v1/impound-processes/:processId/notifications/:notificationId/letter": "{patios}",
  "POST /api/v1/impound-processes/:processId/notifications/:notificationId/waive": "{patios}",
+ "POST /api/v1/impound-processes/:processId/notifications/register-performed": "{patios}",
  "POST /api/v1/impound-processes/:processId/online-payment": "{patios}",
  "POST /api/v1/impound-processes/:processId/parties": "{patios}",
  "POST /api/v1/impound-processes/:processId/parties/:roleId/end": "{patios}",
