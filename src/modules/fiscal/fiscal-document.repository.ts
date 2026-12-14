@@ -47,6 +47,7 @@ export interface FiscalDocumentRepository {
   listByProcessIds(tenantId: string, processIds: readonly string[]): Promise<readonly FiscalDocumentProjection[]>;
   reserve(input: ReserveFiscalDocumentInput): Promise<ReserveFiscalDocumentResult>;
   findByCharge(tenantId: string, processId: string, chargeId: string): Promise<FiscalDocument | undefined>;
+  findLatestTerminalByCharge(tenantId: string, processId: string, chargeId: string): Promise<FiscalDocument | undefined>;
   leaseNextPending(tenantId: string, now: Date, leaseMs: number): Promise<FiscalDocument | undefined>;
   leaseForResolution(tenantId: string, now: Date, leaseMs: number): Promise<FiscalDocument | undefined>;
   markSent(tenantId: string, documentId: string, now: Date, leaseMs: number, expectedGeneration: number): Promise<boolean>;
@@ -379,6 +380,13 @@ export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepositor
     return this.rows.find(
       (row) => row.tenantId === tenantId && row.processId === processId && row.chargeId === chargeId && row.documentType === FISCAL_DOCUMENT_TYPE && (FISCAL_DOCUMENT_LIVE_STATUSES as readonly string[]).includes(row.status),
     );
+  }
+
+  async findLatestTerminalByCharge(tenantId: string, processId: string, chargeId: string): Promise<FiscalDocument | undefined> {
+    const stamp = (row: FiscalDocument) => (row.cancelledAt ?? row.confirmedAt ?? row.issuedAt ?? row.updatedAt ?? null)?.getTime() ?? 0;
+    return this.rows
+      .filter((row) => row.tenantId === tenantId && row.processId === processId && row.chargeId === chargeId && row.documentType === FISCAL_DOCUMENT_TYPE && !(FISCAL_DOCUMENT_LIVE_STATUSES as readonly string[]).includes(row.status))
+      .sort((left, right) => stamp(right) - stamp(left) || right.id.localeCompare(left.id))[0];
   }
 
   async leaseNextPending(tenantId: string, now: Date, leaseMs: number): Promise<FiscalDocument | undefined> {

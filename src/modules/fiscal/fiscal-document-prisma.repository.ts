@@ -387,6 +387,16 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
     });
   }
 
+  async findLatestTerminalByCharge(tenantId: string, processId: string, chargeId: string): Promise<FiscalDocument | undefined> {
+    return withTenantRls(this.prisma, tenantId, async (tx) => {
+      const row = await tx.fiscalDocument.findFirst({
+        where: { tenant_id: tenantId, process_id: processId, charge_id: chargeId, document_type: FISCAL_DOCUMENT_TYPE, status: { notIn: [...FISCAL_DOCUMENT_LIVE_STATUSES] } },
+        orderBy: [{ cancelled_at: { sort: "desc", nulls: "last" } }, { confirmed_at: { sort: "desc", nulls: "last" } }, { issued_at: { sort: "desc", nulls: "last" } }, { updated_at: "desc" }, { id: "desc" }],
+      });
+      return row ? mapDocumentRow(row) : undefined;
+    });
+  }
+
   async leaseNextPending(tenantId: string, now: Date, leaseMs: number): Promise<FiscalDocument | undefined> {
     return this.lease(tenantId, now, leaseMs, "PENDING");
   }

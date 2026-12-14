@@ -274,9 +274,28 @@ export class FiscalDocumentService {
     return document;
   }
 
+  // Impressão (M07-06) resolve o documento do encargo para impressão: a nota viva (findByCharge) quando
+  // existe, senão a terminal mais recente (REJECTED/CANCELLED) do histórico — a viva deixou de cobrir os
+  // estados terminais desde a 04a (§2.4). A checagem de imprimível fica no fetchPdf: existente mas não
+  // imprimível (DRAFT/PROCESSING/UNKNOWN/REJECTED) ⇒ 409; inexistente ⇒ 404.
+  private async loadDocumentForPrint(actor: FiscalActor, target: NfseIssueTarget): Promise<FiscalDocument> {
+    const context = await this.documents.loadProcessContext(actor.tenantId, target.processId);
+    if (!context) {
+      throw new FiscalDocumentError(404, "NOT_FOUND", "process_not_found", "Impound process was not found.");
+    }
+    await this.assertYardScope(actor, context.yardId);
+    const live = await this.documents.findByCharge(actor.tenantId, target.processId, target.chargeId);
+    if (live) return live;
+    const terminal = await this.documents.findLatestTerminalByCharge(actor.tenantId, target.processId, target.chargeId);
+    if (!terminal) {
+      throw new FiscalDocumentError(404, "NOT_FOUND", "document_not_found", "No NFS-e document exists for this charge.");
+    }
+    return terminal;
+  }
+
   async fetchPdf(actor: FiscalActor, target: NfseIssueTarget): Promise<{ document: FiscalDocument; file: VerifiedFileToSend }> {
     if (!UUID.test(target.processId) || !UUID.test(target.chargeId)) throw processNotFound();
-    const document = await this.status(actor, target).catch(uniformReadNotFound);
+    const document = await this.loadDocumentForPrint(actor, target).catch(uniformReadNotFound);
     if (!(PRINTABLE_FISCAL_DOCUMENT_STATUSES as readonly string[]).includes(document.status)) {
       throw new FiscalDocumentError(409, "FISCAL_DOCUMENT_CONFLICT", "document_not_printable", "The fiscal document is not printable.");
     }
