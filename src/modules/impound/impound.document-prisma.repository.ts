@@ -12,6 +12,7 @@ import type {
   CreateImpoundDocumentVersionInput,
   ImpoundDocumentType,
   ImpoundProcessDocument,
+  JudicialReleaseDocumentSubject,
   ReleaseDocumentSubject,
   RepairPresentationDocumentSubject,
 } from "./impound.document.types.js";
@@ -86,6 +87,42 @@ export class PrismaImpoundDocumentRepository implements ImpoundDocumentRepositor
       select: { due_at: true, presented_at: true },
     });
     return row ? { dueAt: row.due_at, presentedAt: row.presented_at ?? undefined } : undefined;
+  }
+
+  // B-LEG-M01-01b — subject judicial derivado do ato persistido (ProcessExit kind=JUDICIAL, 1 por processo) +
+  // processo (veículo/entrada/pátio). A identificação funcional do oficial vive em destination_ref (opaca).
+  async findJudicialReleaseSubject(tenantId: string, processId: string): Promise<JudicialReleaseDocumentSubject | undefined> {
+    const exit = await this.client.processExit.findFirst({
+      where: { tenant_id: tenantId, process_id: processId, kind: "JUDICIAL" },
+      select: {
+        exit_at: true, court_case_number: true, court_name: true, officer_name: true,
+        order_reference: true, destination_ref: true, debt_open_amount: true,
+      },
+    });
+    if (!exit || exit.court_case_number === null || exit.court_name === null || exit.officer_name === null || exit.order_reference === null || exit.debt_open_amount === null) {
+      return undefined;
+    }
+    const process = await this.client.impoundProcess.findFirst({
+      where: { tenant_id: tenantId, id: processId },
+      select: { vehicle_plate: true, vehicle_brand: true, vehicle_model: true, entered_at: true, yard_id: true },
+    });
+    const yard = process?.yard_id
+      ? await this.client.yard.findFirst({ where: { tenant_id: tenantId, id: process.yard_id }, select: { name: true } })
+      : null;
+    return {
+      yardName: yard?.name ?? undefined,
+      vehiclePlate: process?.vehicle_plate ?? undefined,
+      vehicleBrand: process?.vehicle_brand ?? undefined,
+      vehicleModel: process?.vehicle_model ?? undefined,
+      enteredAt: process?.entered_at ?? undefined,
+      exitAt: exit.exit_at,
+      courtCaseNumber: exit.court_case_number,
+      courtName: exit.court_name,
+      officerName: exit.officer_name,
+      officerFunctionalId: exit.destination_ref ?? undefined,
+      orderReference: exit.order_reference,
+      debtOpenAmount: exit.debt_open_amount.toFixed(2),
+    };
   }
 
   async listDocumentsForProcess(tenantId: string, processId: string): Promise<readonly ImpoundProcessDocument[]> {
@@ -186,6 +223,10 @@ export class RlsPrismaImpoundDocumentRepository implements ImpoundDocumentReposi
 
   findRepairPresentationSubject(tenantId: string, processId: string): Promise<RepairPresentationDocumentSubject | undefined> {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundDocumentRepository(tx).findRepairPresentationSubject(tenantId, processId));
+  }
+
+  findJudicialReleaseSubject(tenantId: string, processId: string): Promise<JudicialReleaseDocumentSubject | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundDocumentRepository(tx).findJudicialReleaseSubject(tenantId, processId));
   }
 }
 

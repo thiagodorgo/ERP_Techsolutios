@@ -30,6 +30,7 @@ export const SITUATION_GROUP_LABELS: Readonly<Record<ImpoundStatus, string>> = {
   DIRECT_RECYCLING: "Reciclagem direta",
   JUDICIAL_HOLD: "Bloqueio judicial",
   TRANSFERRED_OUT: "Transferido",
+  RELEASED_BY_COURT: "Ordem judicial",
   CLOSED: "Encerrado",
 };
 
