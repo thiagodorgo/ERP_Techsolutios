@@ -21,6 +21,7 @@ import { fileURLToPath } from "node:url";
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { isOwnerInitialSatisfied } from "../src/modules/auction/auction.eligibility.js";
 import type { NotificationActorContext, ProcessNotification } from "../src/modules/impound/impound.notifications.types.js";
+import { withRoleCatalogLock } from "./helpers/auth-identity-fixture.js";
 
 const connectionString = process.env.DATABASE_URL;
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -60,7 +61,11 @@ if (!connectionString) {
     // Papel de runtime NOSUPERUSER NOBYPASSRLS, com senha conhecida (base descartável; o papel é removido no after).
     roleName = `m0506f1_rt_${Date.now()}_${randomUUID().replaceAll("-", "").slice(0, 8)}`;
     const rolePw = `pw_${randomUUID().replaceAll("-", "")}`;
-    await seedDb.$executeRawUnsafe(`CREATE ROLE "${roleName}" LOGIN PASSWORD '${rolePw}' NOSUPERUSER NOCREATEDB NOCREATEROLE`);
+    // Papel de cluster (pg_authid): a criação/destruição dele serializa com as demais suítes -db no advisory lock
+    // da base compartilhada (a trava é por base). As concessões abaixo são ACL da base descartável, fora da trava.
+    await withRoleCatalogLock(admin, async (tx) => {
+      await tx.$executeRawUnsafe(`CREATE ROLE "${roleName}" LOGIN PASSWORD '${rolePw}' NOSUPERUSER NOCREATEDB NOCREATEROLE`);
+    });
     await seedDb.$executeRawUnsafe(`GRANT USAGE ON SCHEMA public TO "${roleName}"`);
     await seedDb.$executeRawUnsafe(`GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO "${roleName}"`);
     await seedDb.$executeRawUnsafe(`GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO "${roleName}"`);
@@ -98,7 +103,11 @@ if (!connectionString) {
       }
     }
     if (targetUrl && admin) await admin.$executeRawUnsafe(`DROP DATABASE IF EXISTS "${dbName}" WITH (FORCE)`);
-    if (roleName && admin) await admin.$executeRawUnsafe(`DROP ROLE IF EXISTS "${roleName}"`);
+    if (roleName && admin) {
+      await withRoleCatalogLock(admin, async (tx) => {
+        await tx.$executeRawUnsafe(`DROP ROLE IF EXISTS "${roleName}"`);
+      });
+    }
     await admin?.$disconnect();
   });
 
