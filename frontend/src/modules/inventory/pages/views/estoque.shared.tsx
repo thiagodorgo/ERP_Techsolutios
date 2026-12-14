@@ -121,8 +121,8 @@ export type EstoqueViewModel = {
 
 // Tokens visuais herdados da tela aprovada (casca sc_estoque) — os mesmos nas 3 aparências.
 const mono = "'JetBrains Mono', monospace";
-const POSITIVE_QTY_COLOR = "#059669";
-const NEGATIVE_QTY_COLOR = "#DC2626";
+const POSITIVE_QTY_COLOR = "var(--color-status-success)";
+const NEGATIVE_QTY_COLOR = "var(--color-status-danger)";
 
 const headerStyle: CSSProperties = {
   display: "flex",
@@ -130,18 +130,18 @@ const headerStyle: CSSProperties = {
   justifyContent: "space-between",
   marginBottom: 16,
   paddingBottom: 16,
-  borderBottom: "1px solid #F1F5F9",
+  borderBottom: "1px solid var(--surface-panel-muted)",
   flexWrap: "wrap",
   gap: 12,
 };
 const titleStyle: CSSProperties = { fontSize: 20, fontWeight: 800, letterSpacing: "-.3px" };
-const subtitleStyle: CSSProperties = { fontSize: 13, color: "#64748B", marginTop: 3, fontWeight: 500 };
+const subtitleStyle: CSSProperties = { fontSize: 13, color: "var(--color-status-draft)", marginTop: 3, fontWeight: 500 };
 const headerActionsStyle: CSSProperties = { display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" };
-const tabBarStyle: CSSProperties = { display: "flex", gap: 2, background: "#F1F5F9", borderRadius: 10, padding: 4, marginBottom: 18, overflowX: "auto", flexWrap: "nowrap", width: "fit-content" };
+const tabBarStyle: CSSProperties = { display: "flex", gap: 2, background: "var(--surface-panel-muted)", borderRadius: 10, padding: 4, marginBottom: 18, overflowX: "auto", flexWrap: "nowrap", width: "fit-content" };
 const statGridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 12, marginBottom: 16 };
-const statCardStyle: CSSProperties = { background: "#fff", border: "1px solid #E2E8F0", borderRadius: 13, padding: 16 };
-const statValueStyle: CSSProperties = { fontSize: 22, fontWeight: 800, color: "#0F172A", letterSpacing: "-.4px", marginBottom: 2, fontVariantNumeric: "tabular-nums" };
-const statLabelStyle: CSSProperties = { fontSize: 12, fontWeight: 600, color: "#475569" };
+const statCardStyle: CSSProperties = { background: "var(--surface-panel)", border: "1px solid var(--border-subtle)", borderRadius: 13, padding: 16 };
+const statValueStyle: CSSProperties = { fontSize: 22, fontWeight: 800, color: "var(--text-strong)", letterSpacing: "-.4px", marginBottom: 2, fontVariantNumeric: "tabular-nums" };
+const statLabelStyle: CSSProperties = { fontSize: 12, fontWeight: 600, color: "var(--color-status-audit)" };
 const chipRowStyle: CSSProperties = { display: "flex", alignItems: "center", gap: "var(--space-8)", flexWrap: "wrap", justifyContent: "space-between", marginBottom: 14 };
 const statusRowStyle: CSSProperties = { display: "flex", alignItems: "center", gap: "var(--space-8)", flexWrap: "wrap" };
 const filterGroupStyle: CSSProperties = { display: "flex", alignItems: "flex-end", gap: "var(--space-8)", flexWrap: "wrap" };
@@ -157,20 +157,20 @@ const successBannerStyle: CSSProperties = {
   marginBottom: 14,
   padding: "11px 14px",
   borderRadius: 12,
-  background: "#F0FDF4",
-  border: "1px solid #BBF7D0",
-  color: "#166534",
+  background: "var(--ps-ok-fundo)",
+  border: "1px solid var(--ps-ok-borda)",
+  color: "var(--ps-ok)",
   fontSize: 13,
   fontWeight: 600,
 };
 const rankingListStyle: CSSProperties = { listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 6 };
-const rankingPosStyle: CSSProperties = { fontSize: 12, fontWeight: 800, color: "#64748B", width: 30, flexShrink: 0, fontVariantNumeric: "tabular-nums" };
+const rankingPosStyle: CSSProperties = { fontSize: 12, fontWeight: 800, color: "var(--color-status-draft)", width: 30, flexShrink: 0, fontVariantNumeric: "tabular-nums" };
 const rankingMainStyle: CSSProperties = { flex: 1, minWidth: 0, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontSize: 13 };
-const rankingNumStyle: CSSProperties = { fontSize: 12.5, fontWeight: 700, color: "#0F172A", fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" };
-const minibarTrackStyle: CSSProperties = { flexBasis: "100%", height: 4, borderRadius: 99, background: "#E2E8F0", overflow: "hidden" };
-const minibarFillStyle: CSSProperties = { display: "block", height: "100%", borderRadius: 99, background: "#2563EB" };
+const rankingNumStyle: CSSProperties = { fontSize: 12.5, fontWeight: 700, color: "var(--text-strong)", fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" };
+const minibarTrackStyle: CSSProperties = { flexBasis: "100%", height: 4, borderRadius: 99, background: "var(--border-subtle)", overflow: "hidden" };
+const minibarFillStyle: CSSProperties = { display: "block", height: "100%", borderRadius: 99, background: "var(--color-status-info)" };
 const itemCardGridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(240px, 1fr))", gap: 12 };
-const itemCardStyle: CSSProperties = { background: "#fff", border: "1px solid #E2E8F0", borderRadius: 13, padding: 14, display: "flex", flexDirection: "column", gap: 8 };
+const itemCardStyle: CSSProperties = { background: "var(--surface-panel)", border: "1px solid var(--border-subtle)", borderRadius: 13, padding: 14, display: "flex", flexDirection: "column", gap: 8 };
 const clearButtonStyle: CSSProperties = { border: "none", background: "transparent", cursor: "pointer", color: "inherit", display: "inline-flex", padding: 2 };
 
 function tabButtonStyle(active: boolean): CSSProperties {
@@ -183,8 +183,8 @@ function tabButtonStyle(active: boolean): CSSProperties {
     cursor: "pointer",
     fontFamily: "inherit",
     whiteSpace: "nowrap",
-    background: active ? "#2563EB" : "transparent",
-    color: active ? "#fff" : "#64748B",
+    background: active ? "var(--color-status-info)" : "transparent",
+    color: active ? "var(--text-inverse)" : "var(--color-status-draft)",
   };
 }
 
@@ -200,9 +200,9 @@ function rankingButtonStyle(active: boolean): CSSProperties {
     fontFamily: "inherit",
     fontSize: 13,
     textAlign: "left",
-    border: active ? "1px solid #2563EB" : "1px solid #E2E8F0",
-    background: active ? "#EFF6FF" : "#fff",
-    color: "#0F172A",
+    border: active ? "1px solid var(--color-status-info)" : "1px solid var(--border-subtle)",
+    background: active ? "color-mix(in srgb, var(--color-status-info) 10%, var(--surface-panel))" : "var(--surface-panel)",
+    color: "var(--text-strong)",
   };
 }
 
@@ -458,13 +458,13 @@ export function EstoqueKpis({ model }: { readonly model: EstoqueViewModel }) {
       node: (
         <StatCard
           icon={<Package size={16} aria-hidden />}
-          iconBg="#EFF6FF"
-          iconColor="#2563EB"
+          iconBg="color-mix(in srgb, var(--color-status-info) 10%, var(--surface-panel))"
+          iconColor="var(--color-status-info)"
           value={kpis.ativos.toLocaleString("pt-BR")}
           label="Itens ativos"
           tag={`${model.itens.length.toLocaleString("pt-BR")} na janela`}
-          tagBg="#EFF6FF"
-          tagColor="#2563EB"
+          tagBg="color-mix(in srgb, var(--color-status-info) 10%, var(--surface-panel))"
+          tagColor="var(--color-status-info)"
         />
       ),
     },
@@ -473,13 +473,13 @@ export function EstoqueKpis({ model }: { readonly model: EstoqueViewModel }) {
       node: (
         <StatCard
           icon={<AlertTriangle size={16} aria-hidden />}
-          iconBg="#FFFBEB"
-          iconColor="#D97706"
+          iconBg="var(--ps-aviso-fundo)"
+          iconColor="var(--color-status-warning)"
           value={kpis.abaixoMin.toLocaleString("pt-BR")}
           label="Abaixo do mínimo"
           tag={kpis.abaixoMin > 0 ? "Atenção" : "OK"}
-          tagBg={kpis.abaixoMin > 0 ? "#FFFBEB" : "#ECFDF5"}
-          tagColor={kpis.abaixoMin > 0 ? "#D97706" : "#059669"}
+          tagBg={kpis.abaixoMin > 0 ? "var(--ps-aviso-fundo)" : "var(--ps-ok-fundo)"}
+          tagColor={kpis.abaixoMin > 0 ? "var(--color-status-warning)" : "var(--color-status-success)"}
         />
       ),
     },
@@ -488,13 +488,13 @@ export function EstoqueKpis({ model }: { readonly model: EstoqueViewModel }) {
       node: (
         <StatCard
           icon={<ShoppingCart size={16} aria-hidden />}
-          iconBg="#FEF2F2"
-          iconColor="#DC2626"
+          iconBg="var(--ps-perigo-fundo)"
+          iconColor="var(--color-status-danger)"
           value={kpis.repor.toLocaleString("pt-BR")}
           label="Precisam repor"
           tag={kpis.repor > 0 ? "Repor" : "OK"}
-          tagBg={kpis.repor > 0 ? "#FEF2F2" : "#ECFDF5"}
-          tagColor={kpis.repor > 0 ? "#DC2626" : "#059669"}
+          tagBg={kpis.repor > 0 ? "var(--ps-perigo-fundo)" : "var(--ps-ok-fundo)"}
+          tagColor={kpis.repor > 0 ? "var(--color-status-danger)" : "var(--color-status-success)"}
         />
       ),
     },
@@ -503,13 +503,13 @@ export function EstoqueKpis({ model }: { readonly model: EstoqueViewModel }) {
       node: (
         <StatCard
           icon={<ArrowLeftRight size={16} aria-hidden />}
-          iconBg="#F5F3FF"
-          iconColor="#7C3AED"
+          iconBg="color-mix(in srgb, var(--color-status-pending) 10%, var(--surface-panel))"
+          iconColor="var(--color-status-pending)"
           value={kpis.movimentosPeriodo.toLocaleString("pt-BR")}
           label="Movimentações no período"
           tag={movimentosTag}
-          tagBg="#F5F3FF"
-          tagColor="#7C3AED"
+          tagBg="color-mix(in srgb, var(--color-status-pending) 10%, var(--surface-panel))"
+          tagColor="var(--color-status-pending)"
         />
       ),
     },

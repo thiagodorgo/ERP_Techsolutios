@@ -16,7 +16,7 @@ import {
 // pura — sem fetch, sem estado de negócio, sem cálculo monetário (dinheiro = `formatValor` do servidor).
 export function EstoqueViewC(model: EstoqueViewModel) {
   return (
-    <div data-aparencia="C" style={{ color: "#0F172A" }}>
+    <div data-aparencia="C" style={{ color: "var(--text-strong)" }}>
       <EstoqueCabecalho model={model} />
       <EstoqueAbas model={model} />
       <EstoqueEstados model={model} />

@@ -23,7 +23,7 @@ const analyticGridStyle: CSSProperties = {
 
 export function EstoqueViewB(model: EstoqueViewModel) {
   return (
-    <div data-aparencia="B" style={{ color: "#0F172A" }}>
+    <div data-aparencia="B" style={{ color: "var(--text-strong)" }}>
       <EstoqueCabecalho model={model} />
       <EstoqueAbas model={model} />
       <EstoqueEstados model={model} />

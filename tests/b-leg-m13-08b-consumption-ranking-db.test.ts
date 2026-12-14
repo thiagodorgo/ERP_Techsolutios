@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
 import test, { after } from "node:test";
 
+import { createPrismaClient } from "../src/database/pg-connection.js";
 import { closeServer, createEphemeralRole, getBaseUrl, requestJson, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -37,8 +38,7 @@ if (!connectionString) {
   const harness = (): Promise<Harness> => (harnessPromise ??= bootstrap());
 
   async function bootstrap() {
-    const [{ PrismaPg }, { PrismaClient }] = await Promise.all([import("@prisma/adapter-pg"), import("@prisma/client")]);
-    const admin = new PrismaClient({ adapter: new PrismaPg({ connectionString: connectionString! }) });
+    const admin = createPrismaClient(connectionString!);
     const role: EphemeralRole = await createEphemeralRole(admin, connectionString!);
 
     // O cliente GLOBAL do app passa a ser o do papel efêmero: a rota real roda SEM bypass de RLS (padrão bsan315).
