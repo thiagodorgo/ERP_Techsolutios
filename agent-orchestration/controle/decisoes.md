@@ -8082,3 +8082,11 @@ Registro diário `B-REG-1112` (redator `reg-1112-cl`, Claude Opus 5.5, nível me
 - **Por quê:** as voltas são o maior ralo de tempo (36 voltas em 12/12; cada volta custa de uma hora a algumas, e o conserto na hora de 15 a 50 min — estimativa). O risco medido que gerou a `D-JUNTA-SEPARACAO-DE-PAPEIS` (17/08: os defeitos nasciam nas correções) fica coberto pela conferência de outra casa, como em `D-UM-FAZ-OUTRO-VERIFICA` (item 11): releitura não pega; execução por quem não escreveu o conserto pega.
 - **Relação com o 4-bis:** onde esta regra divergir do §C7.4-bis (`D-JUNTA-SEPARACAO-DE-PAPEIS`, "quem acha NÃO conserta"), vale esta regra, só dentro das 4 condições acima; fora delas, o 4-bis segue inteiro. O Gemini segue só como segundo revisor, e o design segue só no Claude.
 - **Onde ficou:** `CLAUDE.md` e `AGENTS.md`, Parte C §C7 item 19 (lista numerada) e uma linha de ponteiro no §C7.4-bis.
+
+## D-LEG-M10-01M-P01-A (2026-12-13) — login direcionado distingue usuário desativado só depois da senha correta
+
+- **Fonte:** resposta P-01 = A consolidada na Emenda P-01-P-02-A do plano `B-LEG-M10-01`; fatia `01m`.
+- **Contrato:** no login direcionado, senha correta, organização ativa e usuário inativo respondem `403 FORBIDDEN`, `reason: user_inactive`, mensagem fixa e sem `data`. Senha errada e login sem organização continuam no `401 INVALID_CREDENTIALS` uniforme. Organização suspensa (`403 tenant_suspended`) e credencial bloqueada (`423 ACCOUNT_LOCKED`) mantêm precedência.
+- **Web:** o adapter lê `error.reason` e reutiliza por referência `PASSWORD_CHANGE_MESSAGES.user_inactive`; nenhum texto visual novo é criado.
+- **Divergência D-6 registrada (§A2):** o servidor já distinguia organização suspensa, mas a tela web ainda usa a mensagem genérica. A resposta P-01 trata somente do usuário desativado; a mensagem visual da organização suspensa fica em `P-M10-01-TELA-ORG-SUSPENSA`.
+- **Limites:** o fluxo anônimo não revela inatividade; o mobile continua com o dono `B-LEG-M10-07`; não há alteração de serviço, contador, auditoria, 2FA, layout ou CSS.

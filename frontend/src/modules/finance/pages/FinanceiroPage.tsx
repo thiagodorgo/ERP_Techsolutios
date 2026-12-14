@@ -10,8 +10,10 @@ import { getFinancialAccountBalance } from "../accounts/financial-accounts.servi
 import type { FinancialAccountBalance } from "../accounts/financial-accounts.types";
 import { useFinancialAccounts } from "../accounts/useFinancialAccounts";
 import { useFinancialSummary } from "../dashboard/useFinancialSummary";
+import { useFinancialCategories } from "../classifications/useFinancialCategories";
 import { BaixaForm } from "../entries/components/BaixaForm";
 import { ConciliarForm } from "../entries/components/ConciliarForm";
+import { LancamentoAvulsoForm } from "../entries/components/LancamentoAvulsoForm";
 import { financeErrorMessage, financeErrorReason } from "../entries/finance-errors";
 import type { EntriesAggregateQuery, FinancialEntry } from "../entries/financial-entries.types";
 import { useEntriesAggregate } from "../entries/useEntriesAggregate";
@@ -54,6 +56,7 @@ export function FinanceiroPage() {
     readTitles: can("financial_titles:read"),
     readAccounts: can("financial_accounts:read"),
     pay: can("financial_entries:create"),
+    createEntry: can("financial_entries:create"),
     reconcile: can("financial_entries:update"),
     createAccount: can("financial_accounts:create"),
     unlinkCheque: can("cheques:unlink_title"),
@@ -65,6 +68,7 @@ export function FinanceiroPage() {
   const accounts = useFinancialAccounts({ enabled: access.readAccounts });
   const receivables = useFinancialTitles("receivable");
   const payables = useFinancialTitles("payable");
+  const historyCategories = useFinancialCategories({ enabled: can("financial_entries:create") });
   const effectiveAccountId = useMemo(() => {
     if (appearance !== "B") return state.accountId;
     const requested = accounts.items.find((account) => account.id === state.accountId);
@@ -147,6 +151,7 @@ export function FinanceiroPage() {
   const [payInitialAccountId, setPayInitialAccountId] = useState<string | null>(null);
   const [reconcileOp, setReconcileOp] = useState<{ readonly entry: FinancialEntry; readonly done: (() => void) | null; readonly inline: boolean } | null>(null);
   const [newAccountOpen, setNewAccountOpen] = useState(false);
+  const [newEntryOpen, setNewEntryOpen] = useState(false);
   const [entryBusyId, setEntryBusyId] = useState<string | null>(null);
   const [entryMessage, setEntryMessage] = useState<{ entryId: string; text: string } | null>(null);
 
@@ -220,6 +225,7 @@ export function FinanceiroPage() {
       canUnlinkCheque={access.unlinkCheque}
       canCancelCheque={access.cancelCheque}
       actions={actions}
+      history={historyCategories}
       onDone={() => void refreshAll(true)}
       onClose={closePay}
     />
@@ -281,6 +287,7 @@ export function FinanceiroPage() {
     entryMessage,
     onRetry: () => void refreshAll(false),
     onNewAccount: () => setNewAccountOpen(true),
+    onNewEntry: () => setNewEntryOpen(true),
     onPay: (title, initialAccountId) => {
       setPayTitle(title);
       setPayInitialAccountId(initialAccountId ?? null);
@@ -307,6 +314,19 @@ export function FinanceiroPage() {
         <Modal title="Conciliar com o extrato do banco" open onClose={() => setReconcileOp(null)}>
           {reconcileForm}
         </Modal>
+      ) : null}
+
+      {newEntryOpen ? (
+        <LancamentoAvulsoForm
+          accounts={accounts.items}
+          history={historyCategories}
+          onCreate={actions.createEntry}
+          onCreated={() => {
+            setNewEntryOpen(false);
+            void Promise.all([refreshEntries(true), refreshAggregates(true), refreshAccounts(true), refreshSummary(true)]);
+          }}
+          onClose={() => setNewEntryOpen(false)}
+        />
       ) : null}
 
       {newAccountOpen ? (

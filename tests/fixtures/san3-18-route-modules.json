@@ -36,6 +36,7 @@
  "GET /api/v1/attachments/:attachmentId/download": "NUCLEO",
  "GET /api/v1/auction-events": "{patios}",
  "GET /api/v1/auction-events/:eventId": "{patios}",
+ "GET /api/v1/auction-events/:eventId/eligible": "{patios}",
  "GET /api/v1/auction-events/:eventId/lots": "{patios}",
  "GET /api/v1/auction-events/summary": "{patios}",
  "GET /api/v1/audit-events": "{audit}",

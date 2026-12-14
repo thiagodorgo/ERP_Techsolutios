@@ -59,6 +59,7 @@ export type FinanceiroViewModel = {
     readonly readTitles: boolean;
     readonly readAccounts: boolean;
     readonly pay: boolean;
+    readonly createEntry: boolean;
     readonly reconcile: boolean;
     readonly createAccount: boolean;
   };
@@ -70,6 +71,7 @@ export type FinanceiroViewModel = {
   readonly entryMessage: { readonly entryId: string; readonly text: string } | null;
   readonly onRetry: () => void;
   readonly onNewAccount: () => void;
+  readonly onNewEntry: () => void;
   readonly onPay: (title: FinancialTitle, initialAccountId?: string) => void;
   /** Formulário de baixa inline da aparência B; a A ignora e conserva seu modal. */
   readonly payPanel?: { readonly titleId: string; readonly node: ReactNode } | null;
@@ -205,12 +207,20 @@ export function FinanceiroViewA(model: FinanceiroViewModel) {
       title="Baixas, contas e conciliação"
       subtitle="Registre recebimentos e pagamentos, acompanhe o saldo de cada conta e concilie com o extrato do banco."
       actions={
-        access.createAccount ? (
-          <button type="button" className="pat-btn pat-btn--primary" onClick={model.onNewAccount}>
-            <Plus size={15} aria-hidden="true" />
-            Nova conta
-          </button>
-        ) : undefined
+        <>
+          {access.createEntry ? (
+            <button type="button" className="pat-btn pat-btn--primary" onClick={model.onNewEntry}>
+              <Plus size={15} aria-hidden="true" />
+              Lançamento avulso
+            </button>
+          ) : null}
+          {access.createAccount ? (
+            <button type="button" className="pat-btn" onClick={model.onNewAccount}>
+              <Plus size={15} aria-hidden="true" />
+              Nova conta
+            </button>
+          ) : null}
+        </>
       }
     />
   );
