@@ -2847,14 +2847,14 @@ model FinancialTitleAbatement {
   created_by             String   @db.Uuid
   created_at             DateTime @default(now()) @db.Timestamptz(6)
   tenant                 Tenant   @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
-  title                  FinancialTitle @relation(fields: [tenant_id, title_id], references: [tenant_id, id], onDelete: Restrict)
-  settlement_entry       FinancialEntry @relation(fields: [tenant_id, settlement_entry_id], references: [tenant_id, id], onDelete: Restrict)
-  reverses               FinancialTitleAbatement? @relation("AbatementReversal", fields: [tenant_id, reverses_abatement_id], references: [tenant_id, id], onDelete: Restrict)
+  title                  FinancialTitle @relation(fields: [tenant_id, title_id], references: [tenant_id, id], onDelete: Restrict, map: "financial_title_abatements_tenant_title_fkey")
+  settlement_entry       FinancialEntry @relation(fields: [tenant_id, settlement_entry_id], references: [tenant_id, id], onDelete: Restrict, map: "financial_title_abatements_tenant_entry_fkey")
+  reverses               FinancialTitleAbatement? @relation("AbatementReversal", fields: [tenant_id, reverses_abatement_id], references: [tenant_id, id], onDelete: Restrict, map: "financial_title_abatements_tenant_reverse_fkey")
   reversals              FinancialTitleAbatement[] @relation("AbatementReversal")
 
   @@unique([tenant_id, id])
-  @@unique([tenant_id, settlement_entry_id])
-  @@index([tenant_id, title_id])
+  @@unique([tenant_id, settlement_entry_id], map: "financial_title_abatements_tenant_settlement_key")
+  @@index([tenant_id, title_id], map: "financial_title_abatements_tenant_title_idx")
   @@map("financial_title_abatements")
 }
 
