@@ -1788,7 +1788,7 @@ usuário-alvo na mesma transação da concessão; o usuário precisa entrar nova
 
 ## 5. Permissões e contratos de cobrança/pagamento (B-LEG-M03-01)
 
-Versão canônica: `m03_access@2026-12-12.b-leg-m03-03c`, em
+Versão canônica: `m03_access@2026-12-12.b-leg-m03-09a`, em
 `src/modules/charging/m03-access.contract.ts`. Rotas internas aplicáveis exigem cumulativamente o módulo
 contratado, a permissão do ato e a permissão `screen:*`; ausência de qualquer uma responde 403
 `FORBIDDEN/permission_required`. A organização vem somente do ator autenticado.
@@ -1803,6 +1803,22 @@ contratado, a permissão do ato e a permissão `screen:*`; ausência de qualquer
 - Os fluxos legados `013`, `015`, `017`–`023`, `025` e `034` têm família de erro e escopo de idempotência
   congelados no contrato. `implementation: planned` não publica rota nem antecipa os blocos financeiros seguintes.
 - O portal público não recebe papel ou token do ERP; permanece em BFF/sessão opaca e allowlist próprios.
+- **Fronteiras de pagamento (B-LEG-M03-09a).** A quitação manual (`charges/settle`, fluxo `015`) e a cobrança
+  on-line (`online-payment`, fluxo `017`) recusam, ANTES de qualquer normalização, leitura de valor ou escrita,
+  dois corpos:
+  - **baixa agrupada multimeio** — o formulário morto `financeiro-031` fica **só no histórico** (decisão Q11=B,
+    `D-MIG-LOTE-DECISOES-NA-RECOMENDACAO`): propriedade `payments`, `parts`, `payment_methods`, `paymentMethods`,
+    `allocations`, `tenders`, `split` ou `installments` → 422 `grouped_multimeans_historical_only`;
+  - **dado bruto de cartão** — o ERP nunca recebe PAN/CVV/validade; o checkout é hospedado (a cobrança `cobranca-2-015`
+    é substituída por checkout hospedado): propriedade `card_number`/`cardNumber`/`pan`/`cvv`/`cvc`/validade em
+    snake/camel, ou o contêiner `card`, qualquer que seja o valor → 422 `hosted_checkout_required` (precede o agrupado).
+  A recusa é por **presença** da propriedade (mesmo com valor vazio/`null`/`false`/`0`), e a resposta e a auditoria
+  **nunca ecoam** o nome nem o valor do campo — só `code`, `reason` e mensagem neutra.
+  - `methods` na cobrança on-line **é a lista de meios que o checkout hospedado pode oferecer** (Pix, crédito, débito),
+    nunca parcelas nem alocações de uma baixa agrupada; segue válido e cria **uma única intenção bruta**.
+  - `cadastros-1-005` não vira tela nova: taxa e prazo de pagamento pertencem ao M04. O vínculo fiscal pertence ao M07.
+  - Ato singular com valor **acima ou abaixo** do devido continua `409 amount_mismatch`, sem escrita e **sem troco
+    automático** (o troco da baixa agrupada pertence só ao acervo).
 
 ## 5-bis. Acervo do sistema velho — resumo e filtros de pessoas (B-LEG-M11-08b-0)
 

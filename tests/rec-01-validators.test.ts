@@ -52,13 +52,21 @@ test("T-DOM-3 · P-REC-1: sem meios, os três; subconjunto válido; boleto e des
   for (const methods of [["boleto"], [], ["pix", "cash"], "pix"]) {
     assert.throws(() => parseCreateIntentBody({ payerName: "Maria", payerDocument: VALID_CPF, methods }), reason("methods_invalid"));
   }
-  for (const extra of ["tenantId", "amountCents", "split", "connectionId"]) {
+  for (const extra of ["tenantId", "amountCents", "connectionId"]) {
     assert.throws(
       () => parseCreateIntentBody({ payerName: "Maria", payerDocument: VALID_CPF, [extra]: "x" }),
       (error: unknown) => (error as { statusCode?: number; reason?: string }).statusCode === 400 && (error as { reason?: string }).reason === "unknown_field",
       `aceitou o campo ${extra}`,
     );
   }
+  // B-LEG-M03-09a (E7) — `split` é forma de baixa agrupada multimeio (Q11=B): a fronteira de pagamento recusa ANTES
+  // do `unknown_field`, com 422 `grouped_multimeans_historical_only`. O valor escalar confirma que a recusa é por
+  // PRESENÇA da propriedade, não por conteúdo.
+  assert.throws(
+    () => parseCreateIntentBody({ payerName: "Maria", payerDocument: VALID_CPF, split: "x" }),
+    (error: unknown) => (error as { statusCode?: number }).statusCode === 422 && (error as { reason?: string }).reason === "grouped_multimeans_historical_only",
+    "split devia ser recusado como baixa agrupada histórica",
+  );
 });
 
 test("T-DOM-4 · §4.1: o espelho dos CHECKs na app (identidade, motivo do retido, dinheiro por estado)", () => {
