@@ -37,6 +37,8 @@ import type {
   EntryPricingContext,
   ImpoundProcess,
   ImpoundProcessExitResult,
+  ImpoundExitAggregateQuery,
+  ImpoundExitAggregates,
   ImpoundProcessListRow,
   JudicialExitInput,
   ProcessExit,
@@ -207,6 +209,7 @@ export type SpotAccessScope = {
 export interface ImpoundRepository {
   createProcess(input: CreateImpoundProcessInput): Promise<ImpoundProcess>;
   listProcesses(input: ListImpoundProcessInput): Promise<ListImpoundProcessResult>;
+  aggregateExits(input: ImpoundExitAggregateQuery): Promise<ImpoundExitAggregates>;
   countAuctionEligibleWithoutLotByVehicleType(input: ListImpoundProcessInput): Promise<Array<{ vehicleTypeId: string | null; name: string | null; count: number }>>;
   // B-LEG-M08-03b — resumo escopado (tenant + filial/pátio/perfil) para o insights; scope undefined = org inteira.
   listScopedProcesses(tenantId: string, scope?: { allowedYardIds: readonly string[]; allowedProfileIds: readonly string[]; allowedBranchIds: readonly string[] }): Promise<readonly ImpoundProcessSummary[]>;
@@ -603,7 +606,18 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       .filter((process) => search === undefined || matchesSearch(process, search))
       .filter((process) => authority === undefined || (process.originAuthority ?? "").toLowerCase().includes(authority))
       .filter((process) => input.missingRequiredEntryPhotos !== true || this.hasMissingRequiredEntryPhotos(process))
-      .filter((process) => matchesPeriod(process, input, this.releaseDates.get(process.id)))
+      .filter((process) => matchesPeriod(
+        process,
+        input,
+        input.exitKinds === undefined
+          ? this.releaseDates.get(process.id)
+          : [...this.processExits.values()].find((candidate) => candidate.tenantId === input.tenantId && candidate.processId === process.id)?.exitAt,
+      ))
+      .filter((process) => {
+        if (input.exitKinds === undefined && input.destinationType === undefined && input.yardDaysMin === undefined && input.yardDaysMax === undefined) return true;
+        const exit = [...this.processExits.values()].find((candidate) => candidate.tenantId === input.tenantId && candidate.processId === process.id);
+        return exit !== undefined && exitMatches(exit, process, input);
+      })
       .filter((process) => {
         if (input.withoutActiveAuctionLot === true && this.hasActiveAuctionLot(input.tenantId, process.id)) return false;
         return true;
@@ -617,6 +631,21 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       limit: input.limit,
       offset: input.offset,
     };
+  }
+
+  async aggregateExits(input: ImpoundExitAggregateQuery): Promise<ImpoundExitAggregates> {
+    const rows = [...this.processExits.values()].flatMap((exit) => {
+      const process = this.processes.get(exit.processId);
+      if (!process || process.tenantId !== input.tenantId || !input.exitKinds.includes(exit.kind)) return [];
+      if (!exitMatches(exit, process, input)) return [];
+      if (exit.exitAt < input.periodStart || exit.exitAt > endOfBusinessDay(input.periodEnd)) return [];
+      if (input.allowedYardIds !== undefined && input.allowedProfileIds !== undefined
+        && !(process.yardId !== undefined && input.allowedYardIds.includes(process.yardId))
+        && !input.allowedProfileIds.includes(process.profileId)
+        && !(input.allowedBranchIds !== undefined && process.branchId !== undefined && input.allowedBranchIds.includes(process.branchId))) return [];
+      return [{ exit, process, yardDays: completedYardDays(process.enteredAt, exit.exitAt) }];
+    });
+    return buildMemoryExitAggregates(rows, input);
   }
 
   async countAuctionEligibleWithoutLotByVehicleType(input: ListImpoundProcessInput): Promise<Array<{ vehicleTypeId: string | null; name: string | null; count: number }>> {
@@ -695,13 +724,13 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     // B-LEG-M01-01b — resumo do ato de saída (filas R/O). O DTO aplica a máscara de furto/judicial (A-10/A-11).
     const exit = [...this.processExits.values()].find((candidate) => candidate.tenantId === process.tenantId && candidate.processId === process.id);
     const exitSummary = exit
-      ? { kind: exit.kind, destinationType: exit.destinationType, destinationLabel: exit.destinationLabel, exitAt: exit.exitAt, reason: exit.reason, courtCaseNumber: exit.courtCaseNumber }
+      ? { kind: exit.kind, destinationType: exit.destinationType, destinationLabel: exit.destinationLabel, exitAt: exit.exitAt, reason: exit.reason, courtCaseNumber: exit.courtCaseNumber, termIssued: exit.kind === "JUDICIAL" }
       : undefined;
     const vehicleTypeName = process.vehicleTypeId !== undefined && this.vehicleTypeNameLookup
       ? await this.vehicleTypeNameLookup(process.tenantId, process.vehicleTypeId)
       : null;
     const activeAuctionEvent = this.auctionEventLookup ? this.auctionEventLookup(process.tenantId, process.id) : null;
-    return { ...process, entryCount, vehicleTypeName, activeAuctionEvent, ...(releasedAt !== undefined ? { releasedAt } : {}), ...(exitSummary ? { exit: exitSummary } : {}) };
+    return { ...process, entryCount, vehicleTypeName, activeAuctionEvent, ...(releasedAt !== undefined ? { releasedAt } : {}), ...(exitSummary ? { exit: exitSummary, termIssued: exitSummary.termIssued } : {}) };
   }
 
   async findProcessById(tenantId: string, processId: string): Promise<ImpoundProcess | undefined> {
@@ -1617,6 +1646,10 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     this.processes.set(process.id, process);
   }
 
+  seedProcessExitForTests(exit: ProcessExit): void {
+    this.processExits.set(`${exit.tenantId}:${exit.processId}`, exit);
+  }
+
   // B-LEG-M01-02 (conserto do achado 1) — test-only: data de saída do processo (espelha impound_releases.released_at).
   seedReleaseForTests(processId: string, releasedAt: Date): void {
     this.releaseDates.set(processId, releasedAt);
@@ -1843,6 +1876,84 @@ function matchesPeriod(process: ImpoundProcess, input: ListImpoundProcessInput, 
   if (input.periodStart !== undefined && value.getTime() < input.periodStart.getTime()) return false;
   if (input.periodEnd !== undefined && value.getTime() > endOfBusinessDay(input.periodEnd).getTime()) return false;
   return true;
+}
+
+function completedYardDays(enteredAt: Date | undefined, exitAt: Date): number | undefined {
+  if (!enteredAt) return undefined;
+  return Math.floor((exitAt.getTime() - enteredAt.getTime()) / 86_400_000);
+}
+
+function exitMatches(
+  exit: ProcessExit,
+  process: ImpoundProcess,
+  input: Pick<ListImpoundProcessInput, "exitKinds" | "destinationType" | "yardDaysMin" | "yardDaysMax">,
+): boolean {
+  if (input.exitKinds !== undefined && !input.exitKinds.includes(exit.kind)) return false;
+  if (input.destinationType !== undefined && exit.destinationType !== input.destinationType) return false;
+  const days = completedYardDays(process.enteredAt, exit.exitAt);
+  if ((input.yardDaysMin !== undefined || input.yardDaysMax !== undefined) && days === undefined) return false;
+  if (input.yardDaysMin !== undefined && days! < input.yardDaysMin) return false;
+  if (input.yardDaysMax !== undefined && days! > input.yardDaysMax) return false;
+  return true;
+}
+
+function buildMemoryExitAggregates(
+  rows: readonly { exit: ProcessExit; process: ImpoundProcess; yardDays: number | undefined }[],
+  input: ImpoundExitAggregateQuery,
+): ImpoundExitAggregates {
+  const bucket = (key: string, label: string, map: Map<string, { label: string; count: number }>) => {
+    const current = map.get(key);
+    map.set(key, { label, count: (current?.count ?? 0) + 1 });
+  };
+  const destinations = new Map<string, { label: string; count: number }>();
+  const courts = new Map<string, { label: string; count: number }>();
+  const yards = new Map<string, { label: string; count: number }>();
+  const yardDays = new Map<string, { label: string; count: number }>([
+    ["0_7", { label: "0 a 7 dias", count: 0 }],
+    ["8_30", { label: "8 a 30 dias", count: 0 }],
+    ["31_60", { label: "31 a 60 dias", count: 0 }],
+    ["61_90", { label: "61 a 90 dias", count: 0 }],
+    ["over_90", { label: "Mais de 90 dias", count: 0 }],
+  ]);
+  for (const row of rows) {
+    bucket(row.exit.destinationType, row.exit.destinationLabel, destinations);
+    if (row.exit.kind === "JUDICIAL" && row.exit.courtName) bucket(row.exit.courtName, row.exit.courtName, courts);
+    if (row.process.yardId) bucket(row.process.yardId, row.process.yardId, yards);
+    if (row.yardDays !== undefined) {
+      const key = row.yardDays <= 7 ? "0_7" : row.yardDays <= 30 ? "8_30" : row.yardDays <= 60 ? "31_60" : row.yardDays <= 90 ? "61_90" : "over_90";
+      const current = yardDays.get(key)!;
+      yardDays.set(key, { ...current, count: current.count + 1 });
+    }
+  }
+  const monthStart = new Date(Date.UTC(input.asOf.getUTCFullYear(), input.asOf.getUTCMonth() - 5, 1));
+  const monthlySeries = Array.from({ length: 6 }, (_, index) => {
+    const start = new Date(Date.UTC(monthStart.getUTCFullYear(), monthStart.getUTCMonth() + index, 1));
+    const end = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 1, 1));
+    const monthRows = rows.filter(({ exit }) => exit.exitAt >= start && exit.exitAt < end);
+    return {
+      month: start.toISOString().slice(0, 7),
+      otherDestinations: monthRows.filter(({ exit }) => exit.kind === "OTHER_DESTINATION").length,
+      judicial: monthRows.filter(({ exit }) => exit.kind === "JUDICIAL").length,
+    };
+  });
+  const currentMonth = Date.UTC(input.asOf.getUTCFullYear(), input.asOf.getUTCMonth(), 1);
+  const previousMonth = Date.UTC(input.asOf.getUTCFullYear(), input.asOf.getUTCMonth() - 1, 1);
+  const ordinal = input.asOf.getUTCDate();
+  const current = rows.filter(({ exit }) => exit.exitAt.getTime() >= currentMonth && exit.exitAt <= input.asOf).length;
+  const previous = rows.filter(({ exit }) => exit.exitAt.getTime() >= previousMonth && exit.exitAt.getTime() < currentMonth && exit.exitAt.getUTCDate() <= ordinal).length;
+  const delta = current - previous;
+  const toBuckets = (map: Map<string, { label: string; count: number }>) => [...map].map(([key, value]) => ({ key, ...value }));
+  return {
+    total: rows.length,
+    monthlySeries,
+    byDestination: toBuckets(destinations),
+    byYardDays: toBuckets(yardDays),
+    byCourt: toBuckets(courts),
+    byYard: toBuckets(yards),
+    trend: { current, previous, delta, direction: delta > 0 ? "up" : delta < 0 ? "down" : "stable" },
+    periodStart: input.periodStart,
+    periodEnd: input.periodEnd,
+  };
 }
 
 // Ordenação de servidor (B-LEG-M01-02): campo da allowlist mapeado para o processo; valores vazios ao fim,

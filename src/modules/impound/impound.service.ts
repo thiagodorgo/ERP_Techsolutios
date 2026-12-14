@@ -84,6 +84,8 @@ import type {
   ImpoundProcess,
   ImpoundProcessDetail,
   ImpoundProcessExitResult,
+  ImpoundExitAggregates,
+  ImpoundExitKind,
   ImpoundProcessListRow,
   AuctionFunnelResult,
   ImpoundQueue,
@@ -113,6 +115,10 @@ import {
   parseOptionalClock,
   parseOptionalDistance,
   parseOptionalQueue,
+  parseOptionalExitDestinationType,
+  parseOptionalExitKind,
+  parseOptionalYardDays,
+  assertYardDaysRange,
   parseOptionalAnalyticsGroup,
   parseOptionalReason,
   parseOtherDestinationExitBody,
@@ -218,6 +224,12 @@ function statusesForQueue(queue: ImpoundQueue): readonly ImpoundStatus[] {
     case "auction":
       return AUCTION_FUNNEL_STATUSES;
   }
+}
+
+function exitKindsForQueue(queue: ImpoundQueue | undefined): readonly ImpoundExitKind[] | undefined {
+  if (queue === "other_destinations") return ["OTHER_DESTINATION", "JUDICIAL"];
+  if (queue === "judicial") return ["JUDICIAL"];
+  return undefined;
 }
 
 // B-LEG-M01-02 — janela padrão da fila de liberados: as saídas desde o MESMO dia de negócio de 3 meses atrás, em São
@@ -436,6 +448,7 @@ export class ImpoundService {
 
   async list(actor: ImpoundActorContext, query: RawRecord): Promise<ListImpoundProcessResult> {
     const queue = parseOptionalQueue(query.queue);
+    this.assertExitQueueReadPermission(actor, queue);
     const status = parseOptionalStatus(query.status);
     // B-LEG-M01-02 (conserto do achado 2): fila + situação combinam por E. Quando os dois vêm, a situação
     // restringe o conjunto da fila; situação fora do conjunto da fila não casa nada.
@@ -484,6 +497,18 @@ export class ImpoundService {
     const restrictionType = parseOptionalRestrictionType(query.restriction_type ?? query.restrictionType);
     const withoutActiveAuctionLot = readOptionalBoolean(query.without_auction_lot ?? query.withoutAuctionLot);
     const personGap = parseOptionalPersonGap(query.person_gap ?? query.personGap);
+    const destinationType = parseOptionalExitDestinationType(query.destination_type ?? query.destinationType);
+    const requestedKind = parseOptionalExitKind(query.kind ?? query.exit_kind ?? query.exitKind);
+    const yardDaysMin = parseOptionalYardDays(query.yard_days_min ?? query.yardDaysMin, "yard_days_min");
+    const yardDaysMax = parseOptionalYardDays(query.yard_days_max ?? query.yardDaysMax, "yard_days_max");
+    assertYardDaysRange(yardDaysMin, yardDaysMax);
+    const queueKinds = exitKindsForQueue(queue);
+    if ((destinationType !== undefined || requestedKind !== undefined || yardDaysMin !== undefined || yardDaysMax !== undefined) && queueKinds === undefined) {
+      throw new ImpoundError(400, "IMPOUND_FILTER_INVALID", "exit_queue_required", "Exit filters require queue=other_destinations or queue=judicial.");
+    }
+    const hasExitFilter = destinationType !== undefined || requestedKind !== undefined || yardDaysMin !== undefined || yardDaysMax !== undefined
+      || (periodField === "exit" && (periodStart !== undefined || periodEnd !== undefined));
+    const exitKinds = !hasExitFilter ? undefined : requestedKind === undefined ? queueKinds : queueKinds?.filter((kind) => kind === requestedKind);
     const result = await this.repository.listProcesses({
       tenantId: actor.tenantId,
       statuses,
@@ -510,6 +535,10 @@ export class ImpoundService {
       periodStart,
       periodEnd,
       periodField,
+      ...(exitKinds === undefined ? {} : { exitKinds }),
+      ...(destinationType === undefined ? {} : { destinationType }),
+      ...(yardDaysMin === undefined ? {} : { yardDaysMin }),
+      ...(yardDaysMax === undefined ? {} : { yardDaysMax }),
       sortBy: parseSortBy(query.sort_by ?? query.sortBy),
       sortDir: parseSortDir(query.sort_dir ?? query.sortDir),
       ...(readOptionalBoolean(query.missing_required_entry_photos ?? query.missingRequiredEntryPhotos) === true
@@ -521,6 +550,52 @@ export class ImpoundService {
     });
     const named = await this.withEntryBranchNamesMany(actor.tenantId, result.items);
     return { ...result, items: await this.withRestrictionAlerts(actor.tenantId, named) };
+  }
+
+  async exitAggregates(actor: ImpoundActorContext, query: RawRecord): Promise<ImpoundExitAggregates> {
+    const queue = parseOptionalQueue(query.queue);
+    if (queue !== "other_destinations" && queue !== "judicial") {
+      throw new ImpoundError(400, "IMPOUND_FILTER_INVALID", "invalid_exit_queue", "queue must be other_destinations or judicial.");
+    }
+    this.assertExitQueueReadPermission(actor, queue);
+    const requestedKind = parseOptionalExitKind(query.kind ?? query.exit_kind ?? query.exitKind);
+    const destinationType = parseOptionalExitDestinationType(query.destination_type ?? query.destinationType);
+    const yardDaysMin = parseOptionalYardDays(query.yard_days_min ?? query.yardDaysMin, "yard_days_min");
+    const yardDaysMax = parseOptionalYardDays(query.yard_days_max ?? query.yardDaysMax, "yard_days_max");
+    assertYardDaysRange(yardDaysMin, yardDaysMax);
+    const asOf = parseOptionalDate(query.as_of ?? query.asOf, "asOf") ?? new Date();
+    const defaultStart = new Date(Date.UTC(asOf.getUTCFullYear(), asOf.getUTCMonth() - 5, 1));
+    const periodStart = parseOptionalDate(query.period_start ?? query.periodStart, "periodStart") ?? defaultStart;
+    const periodEnd = parseOptionalDate(query.period_end ?? query.periodEnd, "periodEnd") ?? asOf;
+    if (periodStart > periodEnd) {
+      throw new ImpoundError(400, "IMPOUND_FILTER_INVALID", "invalid_period_range", "period_start must be less than or equal to period_end.");
+    }
+    const queueKinds = exitKindsForQueue(queue)!;
+    const exitKinds = requestedKind === undefined ? queueKinds : queueKinds.filter((kind) => kind === requestedKind);
+    const scope = await this.resolveScope(actor);
+    return this.repository.aggregateExits({
+      tenantId: actor.tenantId,
+      exitKinds,
+      ...(destinationType === undefined ? {} : { destinationType }),
+      ...(yardDaysMin === undefined ? {} : { yardDaysMin }),
+      ...(yardDaysMax === undefined ? {} : { yardDaysMax }),
+      periodStart,
+      periodEnd,
+      asOf,
+      ...(scope.organizationWide ? {} : {
+        allowedBranchIds: [...scope.branchIds],
+        allowedYardIds: [...scope.yardIds],
+        allowedProfileIds: [...scope.authorityIds],
+      }),
+    });
+  }
+
+  private assertExitQueueReadPermission(actor: ImpoundActorContext, queue: ImpoundQueue | undefined): void {
+    if (queue === "other_destinations") {
+      this.assertPermission(actor, "impound:read_other_destinations", "exit_queue_forbidden", "A fila de outros destinos exige permissão própria.");
+    } else if (queue === "judicial") {
+      this.assertPermission(actor, "impound:read_judicial_removals", "judicial_queue_forbidden", "A fila de ordens judiciais exige permissão própria.");
+    }
   }
 
   // A4 — motivos EM TEXTO das restrições ATIVAS de cada linha da página. Duas restrições simultâneas não se

@@ -65,6 +65,8 @@ import type {
   EntryPricingContext,
   ImpoundProcess,
   ImpoundProcessExitResult,
+  ImpoundExitAggregateQuery,
+  ImpoundExitAggregates,
   ImpoundProcessListRow,
   ImpoundProcessExitSummary,
   ImpoundProcessSummary,
@@ -426,10 +428,12 @@ export class PrismaImpoundRepository implements ImpoundRepository {
 
   async listProcesses(input: ListImpoundProcessInput): Promise<ListImpoundProcessResult> {
     const baseWhere = buildWhere(input);
+    const exitProcessIds = needsExitPredicate(input) ? await this.findMatchingExitProcessIds(input) : undefined;
     const missingIds = input.missingRequiredEntryPhotos === true
       ? await this.findProcessesMissingRequiredEntryPhotos(input.tenantId, baseWhere)
       : undefined;
     const conditions: Prisma.ImpoundProcessWhereInput[] = [baseWhere];
+    if (exitProcessIds !== undefined) conditions.push({ id: { in: exitProcessIds } });
     if (missingIds !== undefined) conditions.push({ id: { in: [...missingIds] } });
     if (input.withoutActiveAuctionLot === true) conditions.push({ auction_lots: { none: { tenant_id: input.tenantId, status: "PLANNED" } } });
     if (input.restrictionType === "ANY") {
@@ -467,10 +471,93 @@ export class PrismaImpoundRepository implements ImpoundRepository {
         vehicleTypeName: process.vehicleTypeId ? typeNamesById.get(process.vehicleTypeId) ?? null : null,
         activeAuctionEvent: activeAuctionById.get(process.id) ?? null,
         ...(releasedAt !== undefined ? { releasedAt } : {}),
-        ...(exit !== undefined ? { exit } : {}),
+        ...(exit !== undefined ? { exit, termIssued: exit.termIssued } : {}),
       };
     });
     return { items: rows, total, limit: input.limit, offset: input.offset };
+  }
+
+  private async findMatchingExitProcessIds(input: ListImpoundProcessInput): Promise<string[]> {
+    const rows = await this.client.$queryRaw<Array<{ process_id: string }>>(Prisma.sql`
+      SELECT e.process_id
+      FROM process_exits e
+      JOIN impound_processes p ON p.tenant_id = e.tenant_id AND p.id = e.process_id
+      WHERE e.tenant_id = ${input.tenantId}::uuid
+        ${exitPredicatesSql(input)}
+    `);
+    return rows.map((row) => row.process_id);
+  }
+
+  async aggregateExits(input: ImpoundExitAggregateQuery): Promise<ImpoundExitAggregates> {
+    type AggregateRow = {
+      total: bigint;
+      monthly_series: unknown;
+      by_destination: unknown;
+      by_yard_days: unknown;
+      by_court: unknown;
+      by_yard: unknown;
+      trend_current: bigint;
+      trend_previous: bigint;
+    };
+    const scope = exitScopeSql(input);
+    const rows = await this.client.$queryRaw<AggregateRow[]>(Prisma.sql`
+      WITH base AS (
+        SELECT e.kind, e.destination_type, e.destination_label, e.court_name, e.exit_at,
+               p.yard_id, COALESCE(y.name, p.yard_id::text) AS yard_label,
+               FLOOR(EXTRACT(EPOCH FROM (e.exit_at - p.entered_at)) / 86400)::int AS yard_days
+        FROM process_exits e
+        JOIN impound_processes p ON p.tenant_id = e.tenant_id AND p.id = e.process_id
+        LEFT JOIN yards y ON y.tenant_id = p.tenant_id AND y.id = p.yard_id
+        WHERE e.tenant_id = ${input.tenantId}::uuid
+          AND e.kind IN (${Prisma.join(input.exitKinds)})
+          AND e.exit_at >= ${input.periodStart}
+          AND e.exit_at <= ${endOfBusinessDay(input.periodEnd)}
+          ${input.destinationType === undefined ? Prisma.empty : Prisma.sql`AND e.destination_type = ${input.destinationType}`}
+          ${input.yardDaysMin === undefined ? Prisma.empty : Prisma.sql`AND FLOOR(EXTRACT(EPOCH FROM (e.exit_at - p.entered_at)) / 86400)::int >= ${input.yardDaysMin}`}
+          ${input.yardDaysMax === undefined ? Prisma.empty : Prisma.sql`AND FLOOR(EXTRACT(EPOCH FROM (e.exit_at - p.entered_at)) / 86400)::int <= ${input.yardDaysMax}`}
+          ${scope}
+      ), months AS (
+        SELECT generate_series(date_trunc('month', ${input.asOf}::timestamptz) - interval '5 months', date_trunc('month', ${input.asOf}::timestamptz), interval '1 month') AS month
+      )
+      SELECT
+        (SELECT COUNT(*) FROM base) AS total,
+        (SELECT COALESCE(jsonb_agg(jsonb_build_object(
+          'month', to_char(m.month, 'YYYY-MM'),
+          'otherDestinations', (SELECT COUNT(*) FROM base b WHERE b.kind = 'OTHER_DESTINATION' AND b.exit_at >= m.month AND b.exit_at < m.month + interval '1 month'),
+          'judicial', (SELECT COUNT(*) FROM base b WHERE b.kind = 'JUDICIAL' AND b.exit_at >= m.month AND b.exit_at < m.month + interval '1 month')
+        ) ORDER BY m.month), '[]'::jsonb) FROM months m) AS monthly_series,
+        (SELECT COALESCE(jsonb_agg(jsonb_build_object('key', destination_type, 'label', destination_label, 'count', count) ORDER BY destination_type), '[]'::jsonb)
+           FROM (SELECT destination_type, MIN(destination_label) AS destination_label, COUNT(*)::int AS count FROM base GROUP BY destination_type) d) AS by_destination,
+        (SELECT COALESCE(jsonb_agg(jsonb_build_object('key', bucket, 'label', label, 'count', count) ORDER BY ordinal), '[]'::jsonb)
+           FROM (SELECT v.bucket, v.label, v.ordinal, COUNT(b.*)::int AS count FROM (VALUES
+             ('0_7','0 a 7 dias',1,0,7), ('8_30','8 a 30 dias',2,8,30), ('31_60','31 a 60 dias',3,31,60),
+             ('61_90','61 a 90 dias',4,61,90), ('over_90','Mais de 90 dias',5,91,2147483647)
+           ) v(bucket,label,ordinal,min_days,max_days) LEFT JOIN base b ON b.yard_days BETWEEN v.min_days AND v.max_days GROUP BY v.bucket,v.label,v.ordinal) yd) AS by_yard_days,
+        (SELECT COALESCE(jsonb_agg(jsonb_build_object('key', court_name, 'label', court_name, 'count', count) ORDER BY court_name), '[]'::jsonb)
+           FROM (SELECT court_name, COUNT(*)::int AS count FROM base WHERE kind='JUDICIAL' AND court_name IS NOT NULL GROUP BY court_name) c) AS by_court,
+        (SELECT COALESCE(jsonb_agg(jsonb_build_object('key', yard_id::text, 'label', yard_label, 'count', count) ORDER BY yard_id::text), '[]'::jsonb)
+           FROM (SELECT yard_id, MIN(yard_label) AS yard_label, COUNT(*)::int AS count FROM base WHERE yard_id IS NOT NULL GROUP BY yard_id) yb) AS by_yard,
+        (SELECT COUNT(*) FROM base WHERE exit_at >= date_trunc('month', ${input.asOf}::timestamptz) AND exit_at <= ${input.asOf}) AS trend_current,
+        (SELECT COUNT(*) FROM base WHERE exit_at >= date_trunc('month', ${input.asOf}::timestamptz) - interval '1 month'
+          AND exit_at < date_trunc('month', ${input.asOf}::timestamptz)
+          AND EXTRACT(day FROM exit_at) <= EXTRACT(day FROM ${input.asOf}::timestamptz)) AS trend_previous
+    `);
+    const row = rows[0];
+    if (!row) throw new Error("Exit aggregate query returned no row.");
+    const current = Number(row.trend_current);
+    const previous = Number(row.trend_previous);
+    const delta = current - previous;
+    return {
+      total: Number(row.total),
+      monthlySeries: row.monthly_series as ImpoundExitAggregates["monthlySeries"],
+      byDestination: row.by_destination as ImpoundExitAggregates["byDestination"],
+      byYardDays: row.by_yard_days as ImpoundExitAggregates["byYardDays"],
+      byCourt: row.by_court as ImpoundExitAggregates["byCourt"],
+      byYard: row.by_yard as ImpoundExitAggregates["byYard"],
+      trend: { current, previous, delta, direction: delta > 0 ? "up" : delta < 0 ? "down" : "stable" },
+      periodStart: input.periodStart,
+      periodEnd: input.periodEnd,
+    };
   }
 
   async countAuctionEligibleWithoutLotByVehicleType(input: ListImpoundProcessInput): Promise<Array<{ vehicleTypeId: string | null; name: string | null; count: number }>> {
@@ -509,10 +596,28 @@ export class PrismaImpoundRepository implements ImpoundRepository {
   private async exitSummariesByProcess(tenantId: string, processIds: readonly string[]): Promise<Map<string, ImpoundProcessExitSummary>> {
     const result = new Map<string, ImpoundProcessExitSummary>();
     if (processIds.length === 0) return result;
-    const rows = await this.client.processExit.findMany({
-      where: { tenant_id: tenantId, process_id: { in: [...processIds] } },
-      select: { process_id: true, kind: true, destination_type: true, destination_label: true, exit_at: true, reason: true, court_case_number: true },
-    });
+    const rows = await this.client.$queryRaw<Array<{
+      process_id: string;
+      kind: string;
+      destination_type: string;
+      destination_label: string;
+      exit_at: Date;
+      reason: string | null;
+      court_case_number: string | null;
+      term_issued: boolean;
+    }>>(Prisma.sql`
+      SELECT e.process_id, e.kind, e.destination_type, e.destination_label, e.exit_at, e.reason, e.court_case_number,
+             EXISTS (
+               SELECT 1 FROM impound_process_documents d
+               WHERE d.tenant_id = ${tenantId}::uuid
+                 AND d.process_id = e.process_id
+                 AND d.document_type = 'JUDICIAL_RELEASE_TERM'
+                 AND d.issued_at IS NOT NULL
+             ) AS term_issued
+      FROM process_exits e
+      WHERE e.tenant_id = ${tenantId}::uuid
+        AND e.process_id IN (${Prisma.join(processIds)})
+    `);
     for (const row of rows) {
       result.set(row.process_id, {
         kind: row.kind as ImpoundProcessExitSummary["kind"],
@@ -521,6 +626,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
         exitAt: row.exit_at,
         reason: row.reason ?? undefined,
         courtCaseNumber: row.court_case_number ?? undefined,
+        termIssued: row.term_issued,
       });
     }
     return result;
@@ -1970,6 +2076,10 @@ export class RlsPrismaImpoundRepository implements ImpoundRepository {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaImpoundRepository(tx).listProcesses(input));
   }
 
+  aggregateExits(input: ImpoundExitAggregateQuery): Promise<ImpoundExitAggregates> {
+    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaImpoundRepository(tx).aggregateExits(input));
+  }
+
   countAuctionEligibleWithoutLotByVehicleType(input: ListImpoundProcessInput): Promise<Array<{ vehicleTypeId: string | null; name: string | null; count: number }>> {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaImpoundRepository(tx).countAuctionEligibleWithoutLotByVehicleType(input));
   }
@@ -2325,6 +2435,31 @@ function buildWhere(input: ListImpoundProcessInput): Prisma.ImpoundProcessWhereI
   };
 }
 
+function needsExitPredicate(input: ListImpoundProcessInput): boolean {
+  return input.exitKinds !== undefined || input.destinationType !== undefined || input.yardDaysMin !== undefined || input.yardDaysMax !== undefined;
+}
+
+function exitPredicatesSql(input: ListImpoundProcessInput): Prisma.Sql {
+  return Prisma.sql`
+    ${input.exitKinds === undefined ? Prisma.empty : Prisma.sql`AND e.kind IN (${Prisma.join(input.exitKinds)})`}
+    ${input.destinationType === undefined ? Prisma.empty : Prisma.sql`AND e.destination_type = ${input.destinationType}`}
+    ${input.periodField !== "exit" || input.periodStart === undefined ? Prisma.empty : Prisma.sql`AND e.exit_at >= ${input.periodStart}`}
+    ${input.periodField !== "exit" || input.periodEnd === undefined ? Prisma.empty : Prisma.sql`AND e.exit_at <= ${endOfBusinessDay(input.periodEnd)}`}
+    ${input.yardDaysMin === undefined ? Prisma.empty : Prisma.sql`AND FLOOR(EXTRACT(EPOCH FROM (e.exit_at - p.entered_at)) / 86400)::int >= ${input.yardDaysMin}`}
+    ${input.yardDaysMax === undefined ? Prisma.empty : Prisma.sql`AND FLOOR(EXTRACT(EPOCH FROM (e.exit_at - p.entered_at)) / 86400)::int <= ${input.yardDaysMax}`}
+  `;
+}
+
+function exitScopeSql(input: ImpoundExitAggregateQuery): Prisma.Sql {
+  if (input.allowedYardIds === undefined || input.allowedProfileIds === undefined) return Prisma.empty;
+  const dimensions: Prisma.Sql[] = [];
+  if (input.allowedYardIds.length > 0) dimensions.push(Prisma.sql`p.yard_id IN (${Prisma.join(input.allowedYardIds)})`);
+  if (input.allowedProfileIds.length > 0) dimensions.push(Prisma.sql`p.profile_id IN (${Prisma.join(input.allowedProfileIds)})`);
+  if (input.allowedBranchIds && input.allowedBranchIds.length > 0) dimensions.push(Prisma.sql`p.branch_id IN (${Prisma.join(input.allowedBranchIds)})`);
+  if (dimensions.length === 0) return Prisma.sql`AND FALSE`;
+  return Prisma.sql`AND (${Prisma.join(dimensions, " OR ")})`;
+}
+
 // B-LEG-M01-02 — ordenação de servidor. Sem sort_by, mantém created_at desc (default atual). Com sort_by, ordena
 // pela coluna permitida (allowlist validada no serviço), vazios sempre no fim e desempate por id (página estável).
 function buildOrderBy(input: ListImpoundProcessInput): Prisma.ImpoundProcessOrderByWithRelationInput[] {
@@ -2356,6 +2491,7 @@ function buildOrderBy(input: ListImpoundProcessInput): Prisma.ImpoundProcessOrde
 // 009). Sem intervalo pedido, não filtra (a janela padrão de 3 meses da fila de liberados é aplicada no serviço).
 function buildPeriodWhere(input: ListImpoundProcessInput): Prisma.ImpoundProcessWhereInput | undefined {
   if (input.periodStart === undefined && input.periodEnd === undefined) return undefined;
+  if (input.periodField === "exit" && input.exitKinds !== undefined) return undefined;
   const range = {
     ...(input.periodStart !== undefined ? { gte: input.periodStart } : {}),
     ...(input.periodEnd !== undefined ? { lte: endOfBusinessDay(input.periodEnd) } : {}),

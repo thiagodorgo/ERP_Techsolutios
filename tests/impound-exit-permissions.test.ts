@@ -132,6 +132,29 @@ test("T-25: legacy_consultation tem a chave de tela mas nao a de operacao -> GET
   });
 });
 
+test("T-B2-03: rota real de agregados exige a permissão exata da fila", async () => {
+  await withImpoundExitApi(async ({ baseUrl, seed }) => {
+    const processId = randomUUID();
+    const now = new Date();
+    const repo = getMemoryImpoundRepositoryForTests();
+    repo.seedProcessForTests(buildProcess(seed.tenantA.id, processId, { status: "RELEASED_BY_COURT", enteredAt: new Date(now.getTime() - 12 * 86_400_000) }));
+    repo.seedProcessExitForTests({
+      id: randomUUID(), tenantId: seed.tenantA.id, processId, kind: "JUDICIAL", destinationType: "AUTHORITY",
+      destinationLabel: "Órgão público", exitAt: now, recordedAt: now, courtCaseNumber: "0001", courtName: "1ª Vara", createdAt: now,
+    });
+    const denied = await requestJson(baseUrl, "/api/v1/impound-processes/exit-aggregates?queue=judicial", {
+      headers: { ...authHeaders(seed.tenantA, seed.consultationA, "legacy_consultation"), "x-screen-path": "/patios/ordens-judiciais" },
+    });
+    assert.equal(denied.status, 403, JSON.stringify(denied.body));
+
+    const allowed = await requestJson(baseUrl, "/api/v1/impound-processes/exit-aggregates?queue=judicial", {
+      headers: { ...authHeaders(seed.tenantA, seed.yardOperatorA, "legacy_yard_operator"), "x-screen-path": "/patios/ordens-judiciais" },
+    });
+    assert.equal(allowed.status, 200, JSON.stringify(allowed.body));
+    assert.equal(allowed.body.total, 1);
+  });
+});
+
 function judicialBody(): Record<string, unknown> {
   return {
     court_case_number: "0001234-56.2026.8.26.0100",
