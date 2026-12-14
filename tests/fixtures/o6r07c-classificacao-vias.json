@@ -471,6 +471,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/financial-accounts/:financialAccountId/statement": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/financial-categories": {
   "classe": "LEITURA",
   "n": 1
@@ -832,6 +836,10 @@
   "n": 1
  },
  "ROTA GET /api/v1/inventory-items/:itemId/custody-summary": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/inventory-items/consumption-ranking": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -2284,7 +2292,7 @@
   "n": 1
  },
  "ROTA POST /api/v1/impound-processes/:processId/charges/removal": {
-  "classe": "LOTE",
+  "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
  "ROTA POST /api/v1/impound-processes/:processId/charges/settle": {
@@ -2336,6 +2344,10 @@
   "n": 1
  },
  "ROTA POST /api/v1/impound-processes/:processId/inspection/versions": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/impound-processes/:processId/judicial-exit": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },

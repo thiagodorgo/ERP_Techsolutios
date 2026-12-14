@@ -21,6 +21,7 @@ export const ALWAYS_DENIED_EXIT_STATUSES: readonly ImpoundStatus[] = [
   "DIRECT_RECYCLING",
   "TRANSFERRED_OUT",
   "CLOSED",
+  "RELEASED_BY_COURT",
 ];
 
 const DENIED_ONLY_FOR: Record<ExitDocumentType, readonly ImpoundStatus[]> = {

@@ -34,10 +34,19 @@ if (!adminUrl) {
     admin = new PrismaClient({ adapter: createPgAdapter(adminUrl) });
     role = await createEphemeralRole(admin, adminUrl);
     repository = new RlsPrismaChargeRepository(role.client);
+    // recorte-patio-03r: o caso "falha injetada no recibo reverte pela rota real" chega ao serviço pela ROTA, então
+    // o portão de pátio (defaultChargeProcessReader) lê o processo pelo ImpoundService padrão. Sem ligar o leitor
+    // global ao papel efêmero e CORE_SAAS_PERSISTENCE=prisma, o default cairia no impound de memória (processo não
+    // encontrado → 404 no lugar do 400 injetado). Só semente de leitor; nenhuma asserção muda.
+    (globalThis as { prisma?: unknown }).prisma = role.client;
+    process.env.CORE_SAAS_PERSISTENCE = "prisma";
+    const { env } = await import("../src/config/env.js");
+    (env as unknown as { CORE_SAAS_PERSISTENCE: string }).CORE_SAAS_PERSISTENCE = "prisma";
   });
   after(async () => {
     await role.drop();
     await admin.$disconnect();
+    delete (globalThis as { prisma?: unknown }).prisma;
   });
 
   test("charging-entry-idempotency-db — replay idêntico", async () => {
@@ -359,7 +368,7 @@ if (!adminUrl) {
   }
 
   async function insertUser(tenantId: string): Promise<string> {
-    return (
+    const id = (
       await admin.user.create({
         data: {
           tenant_id: tenantId,
@@ -368,6 +377,10 @@ if (!adminUrl) {
         },
       })
     ).id;
+    // recorte-patio-03r semente: concessão ORGANIZATION ao ator (só semente; nenhuma asserção muda).
+    await admin.$executeRaw`INSERT INTO user_access_scopes (tenant_id, user_id, scope_type, created_by, updated_by)
+      VALUES (${tenantId}::uuid, ${id}::uuid, 'ORGANIZATION', ${id}::uuid, ${id}::uuid)`;
+    return id;
   }
 
   function draft(fixture: {

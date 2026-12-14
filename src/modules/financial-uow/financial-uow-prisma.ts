@@ -4,6 +4,7 @@ import { withTenantRls } from "../../database/rls.js";
 import { PrismaChequeRepository } from "../cheques/cheque-prisma.repository.js";
 import { PrismaCustomerRepository } from "../customers/customer-prisma.repository.js";
 import { PrismaFinancialEntryRepository } from "../financial-entries/financial-entry-prisma.repository.js";
+import { PrismaFinancialAbatementRepository } from "../financial-entries/financial-abatement-prisma.repository.js";
 import {
   PrismaFinancialTitleRepository,
   assertPeriodOpenSharedInTx,
@@ -39,6 +40,7 @@ export function createFinancialUowContextForTx(
     // junto com a alteração e o rollback desfaz as duas (A20).
     titleChanges: new PrismaFinancialTitleChangeRepository(tx),
     entries: new PrismaFinancialEntryRepository(tx),
+    abatements: new PrismaFinancialAbatementRepository(tx),
     cheques: new PrismaChequeRepository(tx),
     // B-SAN3-02 (D4) — itens de OS no MESMO tx: FOR UPDATE + carimbo commitam ou morrem com o título.
     workOrderItems: new PrismaWorkOrderFinancialItemRepository(tx),

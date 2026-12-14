@@ -49,7 +49,13 @@ import type {
 import {
   parseInspectedAt,
   parseNullableDate,
+  parseNullableDoorCount,
+  parseNullableFuelQuantity,
+  parseNullableFuelType,
+  parseNullableHasKey,
+  parseNullableManufactureYear,
   parseNullableOdometer,
+  parseNullablePlateCondition,
   parsePhotoPosition,
   parsePhotoStage,
   parseSignatureStatus,
@@ -67,6 +73,7 @@ import {
 } from "./impound.legal-restrictions.validators.js";
 import { parseOperationalProfileBody } from "./impound.operational-profile.validators.js";
 import { InMemoryImpoundRepository, type ImpoundRepository } from "./impound.repository.js";
+import type { ImpoundExitService } from "./impound.exit.service.js";
 import { resolveTransition } from "./impound.transitions.js";
 import type {
   CustodyEvent,
@@ -202,6 +209,12 @@ function statusesForQueue(queue: ImpoundQueue): readonly ImpoundStatus[] {
       return ["ACTIVE_CUSTODY", "RECEPTION", "JUDICIAL_HOLD", "AUCTION_ELIGIBLE", "AUCTION_PREP", "LOTTED", "AUCTIONED", "AUCTION_CLOSED"];
     case "released":
       return ["RELEASED", "RELEASED_FOR_REPAIR"];
+    // B-LEG-M01-01b — fila R (outros destinos) agrega as duas saídas físicas; fila O (oficial de justiça) só a
+    // judicial. O ⊂ R. A fila "released" (liberação padrão) NÃO se mistura com estas (conjuntos distintos).
+    case "other_destinations":
+      return ["TRANSFERRED_OUT", "RELEASED_BY_COURT"];
+    case "judicial":
+      return ["RELEASED_BY_COURT"];
     case "auction":
       return AUCTION_FUNNEL_STATUSES;
   }
@@ -448,7 +461,7 @@ export class ImpoundService {
     const periodFieldRaw = query.period_field ?? query.periodField;
     const periodField = periodFieldRaw !== undefined && String(periodFieldRaw).trim() !== ""
       ? parsePeriodField(periodFieldRaw)
-      : queue === "released" ? "exit" : "entry";
+      : queue === "released" || queue === "other_destinations" || queue === "judicial" ? "exit" : "entry";
 
     let periodStart = parseOptionalDate(query.period_start ?? query.periodStart, "periodStart");
     const periodEnd = parseOptionalDate(query.period_end ?? query.periodEnd, "periodEnd");
@@ -1378,13 +1391,7 @@ export class ImpoundService {
     const { createDefaultChargeService } = await import("../charging/charge.service.js");
     const service = await createDefaultChargeService();
     return {
-      getEntryComposition: async (tenantId: string, processId: string) => {
-        const receipt = await service.getEntryComposition(
-          { tenantId, userId: "00000000-0000-4000-8000-000000000000", roles: [], permissions: [] },
-          processId,
-        );
-        return receipt.registered ? receipt : undefined;
-      },
+      getEntryComposition: (tenantId: string, processId: string) => service.getEntryCompositionReceipt(tenantId, processId),
     };
   }
 
@@ -1422,6 +1429,27 @@ export class ImpoundService {
       recordedAt: now,
     });
   }
+
+  // B-LEG-M01-01b — saída judicial dedicada (irmã de exitToOtherDestination). A permissão é conferida AQUI
+  // (autoridade final) além do middleware: release:process + impound:transition. O processo vem sob o escopo do
+  // ator (404 cross-tenant/fora do recorte). As guardas de débito/origem e o snapshot vivem no ImpoundExitService;
+  // a transação única (ato+status+evento+vaga+freeze+termo) no repositório. NÃO usa o consume padrão de release.
+  async exitByCourtOrder(actor: ImpoundActorContext, processId: string, body: RawRecord): Promise<ImpoundProcessExitResult> {
+    this.assertPermission(actor, "impound:transition", "exit_forbidden", "A saída judicial exige permissão de transição.");
+    this.assertPermission(actor, "release:process", "judicial_exit_forbidden", "A saída judicial exige permissão de liberação.");
+    const { process } = await this.getWithScope(actor, processId);
+    const exitService = await this.judicialExitService();
+    return exitService.exitByCourtOrder(actor, process, body);
+  }
+
+  private judicialExit?: ImpoundExitService;
+  private async judicialExitService(): Promise<ImpoundExitService> {
+    if (this.judicialExit) return this.judicialExit;
+    const { createDefaultImpoundExitService } = await import("./impound.exit.service.js");
+    this.judicialExit = await createDefaultImpoundExitService(this.repository);
+    return this.judicialExit;
+  }
+
   // ── B-LEG-M01-04a: restrições legais e perfil operacional ─────────────────────────────────────────────────
   // A7/§1.7 — a permissão é conferida AQUI (autoridade final), não só no middleware: chamada de serviço sem
   // HTTP passa pelo mesmo portão. O recorte (pátio/autoridade) e o tenant vêm das claims em getWithScope;
@@ -1565,6 +1593,13 @@ export class ImpoundService {
       internalObjects: nullableString(body.internal_objects ?? body.internalObjects, 2000),
       missingEquipment: nullableString(body.missing_equipment ?? body.missingEquipment, 2000),
       odometerKm: parseNullableOdometer(body.odometer_km ?? body.odometerKm),
+      // B-LEG-M02-13a — Ficha de Avaliação (6 campos opcionais; snake_case com fallback camelCase).
+      doorCount: parseNullableDoorCount(body.door_count ?? body.doorCount),
+      manufactureYear: parseNullableManufactureYear(body.manufacture_year ?? body.manufactureYear),
+      plateCondition: parseNullablePlateCondition(body.plate_condition ?? body.plateCondition),
+      fuelType: parseNullableFuelType(body.fuel_type ?? body.fuelType),
+      fuelQuantity: parseNullableFuelQuantity(body.fuel_quantity ?? body.fuelQuantity),
+      hasKey: parseNullableHasKey(body.has_key ?? body.hasKey),
       observations: nullableString(body.observations, 2000),
       signerName: nullableString(body.signer_name ?? body.signerName, 160),
       signatureStatus: parseSignatureStatus(body.signature_status ?? body.signatureStatus),
@@ -2003,6 +2038,13 @@ function parseInspectionCorrectionPatch(body: RawRecord): InspectionCorrectionPa
     internalObjects: nullableString(field("internal_objects", "internalObjects"), 2000),
     missingEquipment: nullableString(field("missing_equipment", "missingEquipment"), 2000),
     odometerKm: parseNullableOdometer(field("odometer_km", "odometerKm")),
+    // B-LEG-M02-13a — Ficha de Avaliação, corrigível por versão nova (mesma semântica PATCH).
+    doorCount: parseNullableDoorCount(field("door_count", "doorCount")),
+    manufactureYear: parseNullableManufactureYear(field("manufacture_year", "manufactureYear")),
+    plateCondition: parseNullablePlateCondition(field("plate_condition", "plateCondition")),
+    fuelType: parseNullableFuelType(field("fuel_type", "fuelType")),
+    fuelQuantity: parseNullableFuelQuantity(field("fuel_quantity", "fuelQuantity")),
+    hasKey: parseNullableHasKey(field("has_key", "hasKey")),
     observations: nullableString(body.observations, 2000),
     signerName: nullableString(field("signer_name", "signerName"), 160),
     signatureStatus: parseSignatureStatus(field("signature_status", "signatureStatus")),

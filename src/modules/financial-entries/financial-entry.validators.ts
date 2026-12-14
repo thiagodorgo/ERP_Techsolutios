@@ -4,7 +4,9 @@ import {
   FINANCIAL_ENTRY_DIRECTIONS,
   FINANCIAL_ENTRY_DIVERGENCE_TYPES,
   FINANCIAL_ENTRY_PAYMENT_METHODS,
+  FINANCIAL_STATEMENT_ORDERINGS,
   FinancialEntryError,
+  type FinancialStatementOrdering,
 } from "./financial-entry.types.js";
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -88,6 +90,30 @@ export function parseAmount(value: unknown): number {
   return assertMoneyInRange(rounded, "amount");
 }
 
+export function parseOptionalAbatementAmount(value: unknown): number {
+  if (value === undefined || value === null || value === "") return 0;
+  const text = typeof value === "number" ? String(value) : typeof value === "string" ? value.trim() : "";
+  if (!/^\d+(?:\.\d{1,2})?$/.test(text)) {
+    throw new FinancialEntryError(400, "FINANCIAL_ENTRY_INVALID", "invalid_amount_precision", "abatementAmount must have at most two decimal places.");
+  }
+  const amount = Number(text);
+  if (!Number.isFinite(amount) || amount <= 0) {
+    throw new FinancialEntryError(400, "FINANCIAL_ENTRY_INVALID", "invalid_amount", "abatementAmount must be greater than zero.");
+  }
+  return assertMoneyInRange(amount, "abatementAmount");
+}
+
+export function parseAbatementReason(value: unknown, required: boolean): string | undefined {
+  const reason = optionalString(value);
+  if (required && reason === undefined) {
+    throw new FinancialEntryError(400, "FINANCIAL_ENTRY_INVALID", "abatement_reason_required", "abatementReason is required with an abatement.");
+  }
+  if (reason !== undefined && reason.length > 500) {
+    throw new FinancialEntryError(400, "FINANCIAL_ENTRY_INVALID", "invalid_abatement_reason", "abatementReason must be at most 500 characters.");
+  }
+  return reason;
+}
+
 // currency = moeda da CONTA. Body opcional: ausente → herda a moeda da conta; presente → precisa BATER com
 // a conta (senão 422 currency_mismatch). Formato inválido (não 3 letras) → 400 invalid_currency.
 export function resolveCurrency(value: unknown, accountCurrency: string): string {
@@ -156,6 +182,28 @@ export function parseOffset(value: unknown): number {
 // Filtros são LENIENTES (não são entrada de escrita): valor desconhecido simplesmente não casa.
 export function parseFilterToken(value: unknown): string | undefined {
   return optionalString(value)?.toLowerCase();
+}
+
+// B-LEG-M04-04 F1 — `limit` do EXTRATO: default 50, teto 200 (o `parseLimit` de listagem é 20/100 — teto
+// DIFERENTE de propósito, o extrato pagina uma série longa de saldos).
+export function parseStatementLimit(value: unknown): number {
+  if (value === undefined || value === null || value === "") return 50;
+  const parsed = Number.parseInt(String(value), 10);
+  if (!Number.isInteger(parsed) || parsed < 1 || parsed > 200) {
+    throw new FinancialEntryError(400, "FINANCIAL_ENTRY_FILTER_INVALID", "invalid_limit", "limit must be between 1 and 200.");
+  }
+  return parsed;
+}
+
+// B-LEG-M04-04 F1 — `ordering` é SÓ de exibição (asc default | desc); o saldo corrente de cada linha
+// continua o acumulado cronológico. Fora da allowlist → 400.
+export function parseStatementOrdering(value: unknown): FinancialStatementOrdering {
+  if (value === undefined || value === null || value === "") return "asc";
+  const normalized = optionalString(value)?.toLowerCase();
+  if (normalized !== undefined && (FINANCIAL_STATEMENT_ORDERINGS as readonly string[]).includes(normalized)) {
+    return normalized as FinancialStatementOrdering;
+  }
+  throw new FinancialEntryError(400, "FINANCIAL_ENTRY_INVALID", "invalid_ordering", "ordering must be one of asc, desc.");
 }
 
 export function parseOptionalUuid(value: unknown, field: string): string | undefined {

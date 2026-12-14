@@ -38,6 +38,7 @@ import type {
   ImpoundProcess,
   ImpoundProcessExitResult,
   ImpoundProcessListRow,
+  JudicialExitInput,
   ProcessExit,
   ListImpoundProcessInput,
   ListImpoundProcessResult,
@@ -55,7 +56,7 @@ import type {
   UpsertOperationalProfileInput,
   VacateSpotAtomicInput,
 } from "./impound.types.js";
-import { assertOtherDestinationExitOrigin, IMPOUND_EXIT_DESTINATION_LABELS, ImpoundError } from "./impound.types.js";
+import { assertJudicialExitOrigin, assertOtherDestinationExitOrigin, IMPOUND_EXIT_DESTINATION_LABELS, ImpoundError } from "./impound.types.js";
 
 // ── B-LEG-M02-10b — regras puras da correção da vistoria (compartilhadas pelos dois repositórios) ──────────
 export function inspectionAlreadyCompletedError(): ImpoundError {
@@ -105,6 +106,10 @@ export function assertCorrectedInspectionHasMinimumData(inspection: IntakeInspec
 export function applyInspectionCorrection(base: IntakeInspection, patch: InspectionCorrectionPatch): IntakeInspection {
   const apply = (field: string | undefined, value: string | null | undefined): string | undefined =>
     value === undefined ? field : value ?? undefined;
+  const applyNumber = (field: number | undefined, value: number | null | undefined): number | undefined =>
+    value === undefined ? field : value ?? undefined;
+  const applyBoolean = (field: boolean | undefined, value: boolean | null | undefined): boolean | undefined =>
+    value === undefined ? field : value ?? undefined;
   const applyDate = (field: Date | undefined, value: Date | null | undefined): Date | undefined =>
     value === undefined ? field : value ?? undefined;
   return {
@@ -117,6 +122,13 @@ export function applyInspectionCorrection(base: IntakeInspection, patch: Inspect
     internalObjects: apply(base.internalObjects, patch.internalObjects),
     missingEquipment: apply(base.missingEquipment, patch.missingEquipment),
     odometerKm: apply(base.odometerKm, patch.odometerKm),
+    // B-LEG-M02-13a — Ficha de Avaliação segue a MESMA semântica (undefined mantém; null limpa).
+    doorCount: applyNumber(base.doorCount, patch.doorCount),
+    manufactureYear: applyNumber(base.manufactureYear, patch.manufactureYear),
+    plateCondition: apply(base.plateCondition, patch.plateCondition),
+    fuelType: apply(base.fuelType, patch.fuelType),
+    fuelQuantity: apply(base.fuelQuantity, patch.fuelQuantity),
+    hasKey: applyBoolean(base.hasKey, patch.hasKey),
     observations: apply(base.observations, patch.observations),
     signerName: apply(base.signerName, patch.signerName),
     signatureStatus: patch.signatureStatus ?? base.signatureStatus,
@@ -138,6 +150,13 @@ export function buildInspectionVersionSnapshot(
     internalObjects: inspection.internalObjects ?? null,
     missingEquipment: inspection.missingEquipment ?? null,
     odometerKm: inspection.odometerKm ?? null,
+    // B-LEG-M02-13a — Ficha de Avaliação congelada na versão (allowlist campo a campo).
+    doorCount: inspection.doorCount ?? null,
+    manufactureYear: inspection.manufactureYear ?? null,
+    plateCondition: inspection.plateCondition ?? null,
+    fuelType: inspection.fuelType ?? null,
+    fuelQuantity: inspection.fuelQuantity ?? null,
+    hasKey: inspection.hasKey ?? null,
     observations: inspection.observations ?? null,
     signerName: inspection.signerName ?? null,
     signatureStatus: inspection.signatureStatus,
@@ -216,6 +235,9 @@ export interface ImpoundRepository {
   appendEvent(input: AppendEventInput): Promise<AppendEventResult>;
   // B-LEG-M01-01a — saída para outro destino: ProcessExit + status + evento + vaga + freeze numa única tx.
   performOtherDestinationExit(input: OtherDestinationExitInput): Promise<ImpoundProcessExitResult>;
+  // B-LEG-M01-01b — saída judicial: ato JUDICIAL + status RELEASED_BY_COURT + evento + vaga + freeze condicional
+  // + termo versionado, tudo na MESMA tx. O débito (snapshot/saldo) já vem apurado pelo serviço.
+  performJudicialExit(input: JudicialExitInput): Promise<ImpoundProcessExitResult>;
   // PR-06 (F-1) — abertura do SWEEP em UMA tx: create + abertura + RECEPTION (entered_at=completedAt). Sem half-open.
   openFromRemovalAtomic(input: OpenFromRemovalInput): Promise<ImpoundProcess>;
 
@@ -670,11 +692,16 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       ? 1
       : [...this.processes.values()].filter((other) => other.tenantId === process.tenantId && other.identityId === identityId).length;
     const releasedAt = this.releaseDates.get(process.id);
+    // B-LEG-M01-01b — resumo do ato de saída (filas R/O). O DTO aplica a máscara de furto/judicial (A-10/A-11).
+    const exit = [...this.processExits.values()].find((candidate) => candidate.tenantId === process.tenantId && candidate.processId === process.id);
+    const exitSummary = exit
+      ? { kind: exit.kind, destinationType: exit.destinationType, destinationLabel: exit.destinationLabel, exitAt: exit.exitAt, reason: exit.reason, courtCaseNumber: exit.courtCaseNumber }
+      : undefined;
     const vehicleTypeName = process.vehicleTypeId !== undefined && this.vehicleTypeNameLookup
       ? await this.vehicleTypeNameLookup(process.tenantId, process.vehicleTypeId)
       : null;
     const activeAuctionEvent = this.auctionEventLookup ? this.auctionEventLookup(process.tenantId, process.id) : null;
-    return { ...process, entryCount, vehicleTypeName, activeAuctionEvent, ...(releasedAt !== undefined ? { releasedAt } : {}) };
+    return { ...process, entryCount, vehicleTypeName, activeAuctionEvent, ...(releasedAt !== undefined ? { releasedAt } : {}), ...(exitSummary ? { exit: exitSummary } : {}) };
   }
 
   async findProcessById(tenantId: string, processId: string): Promise<ImpoundProcess | undefined> {
@@ -970,6 +997,86 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     });
     return opened.process;
   }
+
+  // B-LEG-M01-01b — dublê em memória da saída judicial (espelha o Prisma): ato JUDICIAL append-only,
+  // STATUS_CHANGE, status RELEASED_BY_COURT, freeze condicional (frozenAt anterior sagrado), liberação da vaga e
+  // termo versionado no MESMO singleton de documentos. A atomicidade REAL é a do PostgreSQL (T-08 -db).
+  async performJudicialExit(input: JudicialExitInput): Promise<ImpoundProcessExitResult> {
+    const process = await this.findProcessById(input.tenantId, input.processId);
+    if (!process) {
+      throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
+    }
+    assertJudicialExitOrigin(process.status);
+    const exit: ProcessExit = {
+      id: randomUUID(),
+      tenantId: input.tenantId,
+      processId: input.processId,
+      kind: "JUDICIAL",
+      destinationType: "AUTHORITY",
+      destinationRef: input.officerFunctionalId,
+      destinationLabel: IMPOUND_EXIT_DESTINATION_LABELS.AUTHORITY,
+      exitAt: input.exitAt,
+      recordedAt: input.recordedAt,
+      courtCaseNumber: input.courtCaseNumber,
+      courtName: input.courtName,
+      officerName: input.officerName,
+      orderReference: input.orderReference,
+      debtOpenAmount: input.debtOpenAmount,
+      debtSnapshot: input.debtSnapshot,
+      createdBy: input.actorId,
+      createdAt: input.recordedAt,
+    };
+    this.processExits.set(exit.id, exit);
+
+    if (this.yardRepository && process.yardId) {
+      const occupiedSpot = (await this.yardRepository.listSpotsByYard({ tenantId: input.tenantId, yardId: process.yardId })).find(
+        (spot) => spot.currentProcessId === process.id,
+      );
+      if (occupiedSpot) {
+        await this.yardRepository.vacate({ tenantId: input.tenantId, spotId: occupiedSpot.id, actorId: input.actorId });
+      }
+    }
+
+    const patched: ImpoundProcess = { ...process, status: "RELEASED_BY_COURT", frozenAt: process.frozenAt ?? input.exitAt };
+    const appended = this.appendInternal(patched, {
+      type: "STATUS_CHANGE",
+      payload: { from: process.status, to: "RELEASED_BY_COURT", reason: null },
+      occurredAt: input.recordedAt,
+      actorId: input.actorId,
+    });
+
+    const { buildJudicialReleaseTermPayload, getMemoryImpoundDocumentRepositoryForTests } = await import("./impound.document.service.js");
+    const yardName = process.yardId && this.yardRepository
+      ? (await this.yardRepository.findYardById(input.tenantId, process.yardId))?.name
+      : undefined;
+    const subject = {
+      yardName,
+      vehiclePlate: process.vehiclePlate,
+      vehicleBrand: process.vehicleBrand,
+      vehicleModel: process.vehicleModel,
+      enteredAt: process.enteredAt,
+      exitAt: input.exitAt,
+      courtCaseNumber: input.courtCaseNumber,
+      courtName: input.courtName,
+      officerName: input.officerName,
+      officerFunctionalId: input.officerFunctionalId,
+      orderReference: input.orderReference,
+      debtOpenAmount: input.debtOpenAmount,
+    };
+    const documentRepository = getMemoryImpoundDocumentRepositoryForTests();
+    const term = await documentRepository.createDocument({
+      tenantId: input.tenantId,
+      processId: input.processId,
+      documentType: "JUDICIAL_RELEASE_TERM",
+      title: "TERMO DE LIBERAÇÃO DE VEÍCULO REMOVIDO AO PÁTIO",
+      payload: buildJudicialReleaseTermPayload(subject),
+      issuedBy: input.actorId,
+    });
+    documentRepository.registerProcessForTests(input.tenantId, input.processId);
+    documentRepository.registerJudicialReleaseForTests(input.tenantId, input.processId, subject);
+    return { process: appended.process, exit, termDocumentId: term.documentId };
+  }
+
   async appendEvent(input: AppendEventInput): Promise<AppendEventResult> {
     const process = await this.findProcessById(input.tenantId, input.processId);
     if (!process) {
@@ -1047,6 +1154,10 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     const current = await this.findInspectionByProcess(input.tenantId, input.processId);
     const apply = (field: string | undefined, patch: string | null | undefined): string | undefined =>
       patch === undefined ? field : patch ?? undefined;
+    const applyNumber = (field: number | undefined, patch: number | null | undefined): number | undefined =>
+      patch === undefined ? field : patch ?? undefined;
+    const applyBoolean = (field: boolean | undefined, patch: boolean | null | undefined): boolean | undefined =>
+      patch === undefined ? field : patch ?? undefined;
     const applyDate = (field: Date | undefined, patch: Date | null | undefined): Date | undefined =>
       patch === undefined ? field : patch ?? undefined;
     const base: IntakeInspection = current ?? {
@@ -1071,6 +1182,13 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       internalObjects: apply(base.internalObjects, input.internalObjects),
       missingEquipment: apply(base.missingEquipment, input.missingEquipment),
       odometerKm: apply(base.odometerKm, input.odometerKm),
+      // B-LEG-M02-13a — Ficha de Avaliação (6 campos opcionais; mesma semântica PATCH).
+      doorCount: applyNumber(base.doorCount, input.doorCount),
+      manufactureYear: applyNumber(base.manufactureYear, input.manufactureYear),
+      plateCondition: apply(base.plateCondition, input.plateCondition),
+      fuelType: apply(base.fuelType, input.fuelType),
+      fuelQuantity: apply(base.fuelQuantity, input.fuelQuantity),
+      hasKey: applyBoolean(base.hasKey, input.hasKey),
       observations: apply(base.observations, input.observations),
       signerName: apply(base.signerName, input.signerName),
       signatureStatus: input.signatureStatus ?? base.signatureStatus,

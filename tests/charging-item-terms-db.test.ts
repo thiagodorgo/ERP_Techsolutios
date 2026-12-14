@@ -81,6 +81,8 @@ if (!connectionString) {
     const one = async (sql: string, ...params: unknown[]): Promise<string> => ((await db.$queryRawUnsafe(sql, ...params)) as Array<{ id: string }>)[0]!.id;
     const tenantId = await one(`INSERT INTO tenants (name, slug) VALUES ($1, $1) RETURNING id`, slug);
     const userId = await one(`INSERT INTO users (tenant_id, name, email) VALUES ($1::uuid, 'Operador', $2) RETURNING id`, tenantId, `${slug}@example.com`);
+    // recorte-patio-03r semente: concessão ORGANIZATION ao ator (só semente; nenhuma asserção muda).
+    await db.$executeRawUnsafe(`INSERT INTO user_access_scopes (tenant_id, user_id, scope_type, created_by, updated_by) VALUES ($1::uuid, $2::uuid, 'ORGANIZATION', $2::uuid, $2::uuid)`, tenantId, userId);
     const service = (name: string, free: string | null, cap: string | null) =>
       one(`INSERT INTO service_catalog (tenant_id, name, free_allowance, quantity_cap) VALUES ($1::uuid, $2, $3::numeric, $4::numeric) RETURNING id`, tenantId, name, free, cap);
     const km = await service("Km rodado", "10", null);

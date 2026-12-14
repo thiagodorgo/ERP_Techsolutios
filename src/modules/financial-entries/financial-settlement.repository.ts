@@ -6,6 +6,8 @@ import { normalizeSearchText } from "../financial-titles/financial-title.validat
 import type { FinancialEntryRepository } from "./financial-entry.repository.js";
 import { getMemoryFinancialEntryRepositoryForTests } from "./financial-entry.service.js";
 import type { FinancialEntry } from "./financial-entry.types.js";
+import type { FinancialAbatementRepository } from "./financial-abatement.repository.js";
+import { getMemoryFinancialAbatementRepositoryForTests } from "./financial-entry.service.js";
 import type {
   FinancialSettlementAggregate,
   FinancialSettlementItem,
@@ -29,6 +31,7 @@ export class InMemoryFinancialSettlementRepository implements FinancialSettlemen
   constructor(
     private readonly entries: FinancialEntryRepository = getMemoryFinancialEntryRepositoryForTests(),
     private readonly titles: FinancialTitleRepository = getMemoryFinancialTitleRepositoryForTests(),
+    private readonly abatements: FinancialAbatementRepository = getMemoryFinancialAbatementRepositoryForTests(),
   ) {}
 
   async list(input: ListFinancialSettlementInput): Promise<ListFinancialSettlementPage> {
@@ -73,6 +76,7 @@ export class InMemoryFinancialSettlementRepository implements FinancialSettlemen
         titleId: entry.titleId,
         occurredAt: entry.occurredAt,
         amountCents: Math.round(entry.amount * 100),
+        abatementCents: Math.round(((await this.abatements.findActiveBySettlementEntry(input.tenantId, entry.id))?.amount ?? 0) * 100),
         paymentMethod: entry.paymentMethod,
         accountId: entry.accountId,
         partyName: title.partyName,

@@ -1050,6 +1050,7 @@ Fontes: `financial-accounts/`, `financial-titles/` (+ `payable-source.routes.ts`
 | GET | `/financial-entries/aggregate` | `financial_entries:read` | B-SAN3-12a: contagem e somas do extrato no servidor, buckets no fuso do negócio. |
 | GET | `/financial-settlements` | `financial_entries:read` + lado do título (`canActOnTitle`) | B-LEG-M04-03a (`financial_lists@2026-12-09.b-leg-m04-03a`, abaixo): listas de liquidações `?view=received\|paid` (Recebidos/Pagos), uma linha por lançamento de título, `aggregate: { count, amountCents }` do recorte inteiro, período pela data do pagamento (R9). Só leitura; classe de módulo `{finance}`. |
 | GET | `/financial-accounts/:id/balance` | `financial_entries:read` | Saldo/extrato da conta. |
+| GET | `/financial-accounts/:id/statement` | `financial_entries:read` | B-LEG-M04-04 (F1): extrato da conta com saldo corrente por linha e totais do período (contrato abaixo). |
 | GET | `/financial-periods` (+ `/:period`) | `financial_period:read` | Competências / fechamento de período. |
 | POST | `/financial-periods/:period/close` · `/reopen` | `financial_period:close` / `:reopen` | Fecha/reabre competência (trava retroativa + snapshot). |
 | GET/POST/GET:id/PATCH:id/DELETE:id | `/cheques` | `cheques:read`/`create`/`update` | Cheques. B-SAN3-20: `title_id` opcional no POST e no PATCH (só enquanto `registered`; `null` desvincula), `titleId` no DTO e filtro `?title_id=`. Recusas do vínculo: `400 invalid_title_reference` (inexistente, apagado ou de outra organização — um só corpo), `422 title_direction_mismatch` (`received`↔`receivable`, `issued`↔`payable`), `422 currency_mismatch`, `422 title_cancelled`/`title_already_paid`/`overpayment`. PATCH e DELETE são CAS de estado no banco (`… AND status = 'registered'`): quem perde a corrida com `/deposit` ou `/clear` recebe `422 cheque_not_editable` (o mesmo erro do caso sequencial); apagado no meio → `404 cheque_not_found`. |
@@ -1066,6 +1067,31 @@ Fontes: `financial-accounts/`, `financial-titles/` (+ `payable-source.routes.ts`
 | GET/POST/PATCH | `/expense-reports` (+ `/:id`, `/:id/items`, `/:id/submit`) · `/expense-policies` · `/expense-categories` | `expense_report:read`/`create`/`update`/`submit`, `expense_policy:read` | Relatórios de despesa (RDV). |
 | POST | `/mobile/sync/expense-actions` | `expense_sync:write` | Replay offline de ações de despesa (mobile) — atômico por ação, conflito por ação (contrato abaixo). |
 | GET/POST/GET:id/PATCH:id/DELETE:id | `/professional-statements` | `professional_statements:read`/`create`/`update` | Remunerações/demonstrativos profissionais (liquidação em lote → crédito no extrato). |
+
+**Extrato da conta (`GET /financial-accounts/:financialAccountId/statement`, B-LEG-M04-04 F1 — `financial_entries:read`).**
+
+Endpoint read-only, aditivo (mesmos papéis de leitura do `balance`; NÃO cria permissão, NÃO tem migração). Conta inexistente ou de outro tenant → 404; conta INATIVA permanece legível (leitura, não mutação). Query: `from`/`to` — data civil `YYYY-MM-DD` (BUSINESS_TIMEZONE), inclusivos; `direction` (`in`/`out`); `reconciled` (bool); `divergence_type` (`value`/`date`); `payment_method`; `category`; `limit` (default `50`, teto `200`); `offset` (≥ 0); `ordering` (`asc` default | `desc`, só exibição — o saldo por linha é sempre calculado na ordem cronológica `occurred_at ASC, id ASC`); `ordering` fora de `asc`/`desc` → `400 invalid_ordering`.
+
+Corpo `200`:
+```json
+{
+  "data": {
+    "account": { "id": "...", "name": "...", "currency": "BRL", "isActive": true, "openingBalance": 0 },
+    "openingBalanceCents": 0,
+    "items": [
+      { "entry": { "...": "FinancialEntryDto" }, "saldoCorrenteCents": 123456 }
+    ],
+    "totals": { "inflowCents": 0, "outflowCents": 0, "netCents": 0, "count": 0 },
+    "closingBalanceCents": 123456,
+    "accountBalanceCents": 123456,
+    "limit": 50,
+    "offset": 0,
+    "total": 0
+  }
+}
+```
+
+Regras (servidor, nunca float — centavos por `(amount*100)::bigint` / `roundMoney`): `opening_balance_cents` = saldo de abertura da conta convertido; `saldo_corrente_cents` de cada linha = `opening_balance_cents + Σ entradas de entrada − Σ saídas` sobre **todas** as entradas ativas (`deleted_at IS NULL`, mesmo tenant/conta) com `(occurred_at, id) <=` a linha, na ordem `occurred_at ASC, id ASC`, calculado **antes** de qualquer filtro/paginação (A2) — `limit`/`offset` só decidem quais linhas voltam e o `offset` NÃO zera o saldo; `totals` (soma no período filtrado) com componentes arredondados antes de derivar `net_cents = inflow_cents − outflow_cents` (R2); `total` = nº de linhas do período filtrado (independe de `limit`/`offset`); `closing_balance_cents` = `saldo_corrente_cents` da **última linha exibida** (asc ou desc) ou, em página vazia, o saldo-limite (= abertura quando não há `from`); `account_balance_cents` = saldo **completo** da conta (≡ `balance`), campo separado calculado sobre todas as ativas (sem filtros) no mesmo snapshot RepeatableRead. Auditoria omite `tenant_id`/`deleted_at`/`client_action_id`. Cross-tenant → 404.
 
 **Painel do grupo — `group_panel@2026-11.b-grupo-gestor-1a`.** As duas rotas são somente leitura e só abrem para a
 identidade com marca ativa no grupo vigente da organização ativa. A marca não concede acesso aos dados: em cada
@@ -1411,6 +1437,8 @@ o acervo e para portas internas fora das duas telas.
 - **Outra chave, outro título ou outra organização nunca são afetados** (R6.6); uma tentativa que FALHA não queima a chave — a mesma chave grava em seguida pelo fluxo normal.
 - **Depois do estorno** (R6.7), o lançamento original continua ativo e dono da chave: o replay ainda devolve `duplicate_payment` com `reversed: true` e NÃO paga de novo.
 
+**Abatimento de título (`financial_title_abatement@2026-12-14.b-leg-m04-03d`):** `POST /financial-titles/:id/pay` aceita, de forma aditiva, `abatement_amount` e `abatement_reason`. Havendo abatimento, o motivo aparado (1–500) e `client_action_id` são obrigatórios, o valor tem no máximo duas casas e dinheiro + abatimento deve quitar exatamente o saldo. As recusas são `400 abatement_reason_required`, `400 invalid_abatement_reason`, `400 client_action_id_required`, `400 invalid_amount_precision` e `422 abatement_must_settle`. O lançamento e os totais de caixa registram somente dinheiro; o título expõe `abatementAmount`, os totais de títulos expõem `abatementCents` separado e cada liquidação expõe `abatementCents`, mantendo `aggregate.amountCents` somente em dinheiro. O estorno devolve dinheiro e abatimento na mesma unidade e registra uma reversão append-only; outro lançamento do título não pode ser estornado enquanto houver abatimento ativo (`422 title_has_active_abatement`). Alterar o valor do título com abatimento ativo recebe o mesmo reason. Replay compara também o valor do abatimento, nunca o motivo. O motivo não integra metadados de auditoria nem respostas públicas. Nenhuma resposta expõe `tenant_id` ou dados de armazenamento.
+
 A regra única das duas rotas: **lançamento vinculado a um agregado só se desfaz PELO FLUXO DO
 AGREGADO.** `DELETE /financial-entries/:id` e `POST /financial-entries/:id/reverse` recusam com
 `422 FINANCIAL_ENTRY_UNPROCESSABLE` e um `reason` que nomeia o dono do vínculo:
@@ -1687,7 +1715,7 @@ Fonte: `src/modules/fiscal/{fiscal.routes.ts,fiscal-document.controller.ts,fisca
 
 | Método | Caminho | Permissão RBAC | Descrição |
 |---|---|---|---|
-| POST | `/impound-processes/:processId/charges/:chargeId/nfse` | `fiscal_documents:issue` + escopo de pátio | Reserva a NFS-e do encargo. Body `{ recipientRole: OWNER\|ATTORNEY\|DRIVER, client_action_id }`; **qualquer outro campo é ignorado** — o valor vem somente de `process_charges.total_amount` persistido. Responde `202` com a nota em `DRAFT` (a emissão real está fechada nesta entrega). |
+| POST | `/impound-processes/:processId/charges/:chargeId/nfse` | `fiscal_documents:issue` + `screen:patios:processo:nfse` + escopo de pátio | Reserva a NFS-e do encargo. Body `{ recipientRole: OWNER\|ATTORNEY\|DRIVER, client_action_id }`; **qualquer outro campo é ignorado** — o valor vem somente de `process_charges.total_amount` persistido. Responde `202` com a nota em `DRAFT` (a emissão real está fechada nesta entrega). Falta de uma das chaves no próprio escopo → `403`; processo/encargo de outra organização ou fora dos pátios autorizados → `404` uniforme. Não há teto fiscal de valor nesta fatia. |
 | GET | `/impound-processes/:processId/charges/:chargeId/nfse` | `fiscal_documents:read` + escopo de pátio | Estado da nota do encargo. `200` com a allowlist `{ id, status, totalAmount, currency, recipientRole }`. |
 
 **Status e reasons.** `400 invalid_enum` (papel de tomador fora de OWNER/ATTORNEY/DRIVER) · `400 client_action_id_required` (ausente ou fora de 8..128) · `403 permission_required` · `403 screen_permission_required` (quando a operação tiver chave de tela classificada; a tela do modal entra com M11/02c) · `404 process_not_found` / `charge_not_found` / `document_not_found` — **404 uniforme**: outra organização, pátio fora do escopo e objeto inexistente respondem igual, sem confirmar existência · `409 idempotency_conflict` (mesmo `tenant + ator + client_action_id` com payload diferente) · `409 document_exists` (já existe NFSE para o encargo) · `409 ambiguous_service_classification` / `ambiguous_tax_rule` · `422 process_not_released` · `422 charge_not_settled` · `422 non_positive_amount` · `422 yard_required` / `yard_municipality_required` · `422 recipient_missing` / `recipient_fields_missing` (nomeia os campos, **sem eco de PII**) · `422 foreign_recipient_fiscal_review` (P1 sem resposta: tomador estrangeiro para em revisão fiscal e não emite) · `422 service_classification_pending` / `approved_rule_required` / `issuer_setting_not_active` (configuração DRAFT, não aprovada ou não vigente — nada é gravado) · `422 cte_document_not_supported` · `422 ledger_amount_invalid`.
@@ -1811,6 +1839,9 @@ contratado, a permissão do ato e a permissão `screen:*`; ausência de qualquer
 - Os fluxos legados `013`, `015`, `017`–`023`, `025` e `034` têm família de erro e escopo de idempotência
   congelados no contrato. `implementation: planned` não publica rota nem antecipa os blocos financeiros seguintes.
 - O portal público não recebe papel ou token do ERP; permanece em BFF/sessão opaca e allowlist próprios.
+- Processo fora do recorte de pátio do usuário responde como processo de id desconhecido (404), em todas as rotas de
+  cobrança. O recorte é decidido de novo dentro da transação de cada ato e de cada leitura de dinheiro: processo
+  movido de pátio ou pátio revogado depois da primeira checagem dá o mesmo 404, sem nada gravado (B-LEG-M03-03r).
 
 ## 5-bis. Acervo do sistema velho — resumo e filtros de pessoas (B-LEG-M11-08b-0)
 

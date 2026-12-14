@@ -38,12 +38,15 @@ const PARSER_ALLOWLIST = [
   "modules/work-orders/work-order-attachment.storage.ts",
 ] as const;
 
-/** Os 2 (e únicos) escritores de blob: os 2 provedores da D-014.
+/** Os 3 escritores de blob: os 2 provedores da D-014 e o object-store da peça legada (escritor verificado).
  * B-EVIDENCIA-DURAVEL: `modules/evidence/evidence-storage.ts` saiu da lista — a foto do app passou a gravar pelo
  * provedor da D-014, e o provedor local protegido (que gravava no diretório temporário do sistema) saiu do código. */
 const WRITER_ALLOWLIST = [
   "modules/checklists/storage/local-checklist-storage.provider.ts",
   "modules/checklists/storage/s3-checklist-storage.provider.ts",
+  // 3º escritor: o object-store da peça legada (B-LEG-M02-15) — escritor verificado legítimo,
+  // `assertUploadVerification` em :93 antes de writeFile :100 (Local) e em :247 antes de PutObjectCommand :261 (S3).
+  "modules/legacy-import/media/legacy-media-object-store.ts",
 ] as const;
 
 const WRITE_PATTERNS = [
@@ -167,9 +170,9 @@ test("C4 censo: identificadores *ForTests do gate/factory não são referenciado
   }
 });
 
-// ── C5: só os 2 providers escrevem bytes ──────────────────────────────────────────────────────────
+// ── C5: só os 3 escritores escrevem bytes ──────────────────────────────────────────────────────────
 
-test("C5 censo: padrões de ESCRITA em src/** só nos 2 providers (tripwire de texto, alcance declarado)", async () => {
+test("C5 censo: padrões de ESCRITA em src/** só nos 3 escritores (tripwire de texto, alcance declarado)", async () => {
   const files = await sourceFiles();
   const offenders: string[] = [];
   for (const pattern of WRITE_PATTERNS) {
@@ -181,14 +184,14 @@ test("C5 censo: padrões de ESCRITA em src/** só nos 2 providers (tripwire de t
   assert.deepEqual(
     offenders.sort(),
     [],
-    "Escrita de bytes fora dos 2 providers. Quem escreve por fora não passa pela marca de verificação — ver B-O6R-07b §3.6 (C5) e a fronteira do E1·7. Pontos cegos DECLARADOS (não pegos por este guard): acesso dinâmico `fs[nome]`, alias de import, e `scripts/`.",
+    "Escrita de bytes fora dos 3 escritores. Quem escreve por fora não passa pela marca de verificação — ver B-O6R-07b §3.6 (C5) e a fronteira do E1·7. Pontos cegos DECLARADOS (não pegos por este guard): acesso dinâmico `fs[nome]`, alias de import, e `scripts/`.",
   );
 });
 
-test("C5b censo: a allowlist de escritores tem exatamente 2 arquivos, e todos existem", async () => {
+test("C5b censo: a allowlist de escritores tem exatamente 3 arquivos, e todos existem", async () => {
   const files = await sourceFiles();
   const known = new Set(files.map((file) => file.relativePath));
-  assert.equal(WRITER_ALLOWLIST.length, 2);
+  assert.equal(WRITER_ALLOWLIST.length, 3);
   for (const writer of WRITER_ALLOWLIST) {
     assert.ok(known.has(writer), `escritor da allowlist não existe mais: ${writer}`);
   }
