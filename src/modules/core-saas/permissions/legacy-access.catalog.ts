@@ -198,6 +198,7 @@ const COMMON_READ = [
   "help_articles:read",
   "impound:read",
   "screen:patios:processo:fotos",
+  "impound:read_dashboard",
   "legacy_archive:read",
   "notifications:read",
   "notifications:update",

@@ -29,6 +29,10 @@ export const LEGACY_IMPORT_ISSUE_CODES = [
   "M05_E04",
   "M05_E05",
   "M05_E06",
+  // B-LEG-M12-01 (fatia 01a0) — códigos geográficos entram na mesma trava.
+  "GEOGRAPHIC_EMPTY_CODE",
+  "GEOGRAPHIC_EXTRA_UF",
+  "GEOGRAPHIC_NAME_MISMATCH",
 ] as const;
 export type LegacyImportIssueCode = (typeof LEGACY_IMPORT_ISSUE_CODES)[number];
 
