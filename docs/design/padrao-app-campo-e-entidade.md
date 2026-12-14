@@ -231,11 +231,11 @@ de envio, e dado desatualizado. Cada um com ícone da §4.3, texto e, quando hou
   da sessão do usuário, nunca do que o app manda (CLAUDE.md §2.8).
 - **Texto neutro:** a tela fala "autoridade" ou o nome do órgão cadastrado, nunca um nome fixo de corporação.
 
-## 10. Perguntas abertas ao dono
+## 10. Respostas do dono (14/12)
 
-1. O app da entidade segue a mesma regra do app de campo (um layout e os três temas)? A recomendação é **sim**, e é a
-   leitura deste documento.
-2. A entidade pode pôr o brasão dela no app? A recomendação é **sim**, só no cabeçalho do Início e no perfil, sem trocar
-   as cores da marca.
-3. Os campos e as permissões definitivos dos dois apps vêm da análise dos vídeos do sistema legado que o dono vai
-   enviar. As §8 e §9 serão completadas por emenda depois dessa análise.
+1. O app da entidade segue a mesma regra do app de campo: um layout e os três temas pessoais. **Respondida: sim**
+   (o dono foi na recomendação).
+2. A entidade pode pôr o brasão dela no app, só no cabeçalho do Início e no perfil, sem trocar as cores da marca.
+   **Respondida: sim** (o dono foi na recomendação).
+3. Os campos e as permissões definitivos dos dois apps vêm da análise de um vídeo do sistema legado que o dono vai
+   gravar. **Em aberto até o vídeo**: as §8 e §9 serão completadas por emenda depois dessa análise.
