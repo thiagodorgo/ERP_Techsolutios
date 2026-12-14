@@ -80,6 +80,9 @@ test("T-07 migration drill: every failed DDL prefix rolls back and deploy conver
       DROP TABLE auction_lots;
       DROP TABLE auction_event_changes;
       DROP FUNCTION auction_event_changes_block_mutation();
+      -- B-LEG-M06-04a (20261213000000): auction_result_imports aponta para auction_events; derrubar ANTES do evento.
+      DROP TABLE auction_result_import_rows;
+      DROP TABLE auction_result_imports;
       DROP TABLE auction_events;
       DELETE FROM _prisma_migrations WHERE migration_name = '${migration}';
       COMMIT;

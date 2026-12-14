@@ -46,14 +46,14 @@ CREATE TABLE "auction_result_imports" (
   "replayed_count" INTEGER NOT NULL DEFAULT 0,
   "rejected_count" INTEGER NOT NULL DEFAULT 0,
   "status"        TEXT     NOT NULL DEFAULT 'PROCESSING',
-  "created_by"    UUID     NOT NULL,
+  "created_by"    UUID,
   "created_at"    TIMESTAMPTZ(6) NOT NULL DEFAULT now(),
   "updated_at"    TIMESTAMPTZ(6) NOT NULL DEFAULT now(),
   CONSTRAINT "auction_result_imports_pkey" PRIMARY KEY ("id"),
-  CONSTRAINT "auction_result_imports_tenant_fk"
-    FOREIGN KEY ("tenant_id") REFERENCES "tenants"("id") ON DELETE RESTRICT,
-  CONSTRAINT "auction_result_imports_event_fk"
-    FOREIGN KEY ("tenant_id","event_id") REFERENCES "auction_events"("tenant_id","id") ON DELETE RESTRICT,
+  CONSTRAINT "auction_result_imports_tenant_id_fkey"
+    FOREIGN KEY ("tenant_id") REFERENCES "tenants"("id") ON DELETE RESTRICT ON UPDATE CASCADE,
+  CONSTRAINT "auction_result_imports_tenant_id_event_id_fkey"
+    FOREIGN KEY ("tenant_id","event_id") REFERENCES "auction_events"("tenant_id","id") ON DELETE RESTRICT ON UPDATE CASCADE,
   CONSTRAINT "auction_result_imports_row_count_ck" CHECK ("row_count" >= 0),
   CONSTRAINT "auction_result_imports_applied_count_ck" CHECK ("applied_count" >= 0),
   CONSTRAINT "auction_result_imports_replayed_count_ck" CHECK ("replayed_count" >= 0),
@@ -62,12 +62,16 @@ CREATE TABLE "auction_result_imports" (
     CHECK ("applied_count" + "replayed_count" + "rejected_count" <= "row_count")
 );
 
-CREATE UNIQUE INDEX "auction_result_imports_tenant_id_key"
+CREATE UNIQUE INDEX "auction_result_imports_tenant_id_id_key"
   ON "auction_result_imports"("tenant_id","id");
 
 -- Idempotência de arquivo: um batch por (tenant, evento, sha256)
 CREATE UNIQUE INDEX "auction_result_imports_file_idem_key"
   ON "auction_result_imports"("tenant_id","event_id","file_sha256");
+
+-- @@index([tenant_id, event_id])
+CREATE INDEX "auction_result_imports_tenant_id_event_id_idx"
+  ON "auction_result_imports"("tenant_id","event_id");
 
 -- RLS forçado (padrão da casa)
 ALTER TABLE "auction_result_imports" ENABLE ROW LEVEL SECURITY;
@@ -91,15 +95,21 @@ CREATE TABLE "auction_result_import_rows" (
   "created_at"    TIMESTAMPTZ(6) NOT NULL DEFAULT now(),
   "completed_at"  TIMESTAMPTZ(6),
   CONSTRAINT "auction_result_import_rows_pkey" PRIMARY KEY ("id"),
-  CONSTRAINT "auction_result_import_rows_import_fk"
-    FOREIGN KEY ("tenant_id","import_id") REFERENCES "auction_result_imports"("tenant_id","id") ON DELETE RESTRICT
+  CONSTRAINT "auction_result_import_rows_tenant_id_fkey"
+    FOREIGN KEY ("tenant_id") REFERENCES "tenants"("id") ON DELETE RESTRICT ON UPDATE CASCADE,
+  CONSTRAINT "auction_result_import_rows_tenant_id_import_id_fkey"
+    FOREIGN KEY ("tenant_id","import_id") REFERENCES "auction_result_imports"("tenant_id","id") ON DELETE RESTRICT ON UPDATE CASCADE
 );
 
-CREATE UNIQUE INDEX "auction_result_import_rows_tenant_id_key"
+CREATE UNIQUE INDEX "auction_result_import_rows_tenant_id_id_key"
   ON "auction_result_import_rows"("tenant_id","id");
 
 CREATE UNIQUE INDEX "auction_result_import_rows_row_key"
   ON "auction_result_import_rows"("tenant_id","import_id","row_number");
+
+-- @@index([tenant_id, import_id])
+CREATE INDEX "auction_result_import_rows_tenant_id_import_id_idx"
+  ON "auction_result_import_rows"("tenant_id","import_id");
 
 -- RLS forçado
 ALTER TABLE "auction_result_import_rows" ENABLE ROW LEVEL SECURITY;

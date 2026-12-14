@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m06-04a-auction-result-imports",
+  "reason": "B-LEG-M06-04a cria rastreio de importação de arquivo de resultado do certame e os recibos por linha, ambos com RLS forçado e tenant_id NOT NULL.",
+  "decisionRef": "prisma/migrations/20261213000000_add_auction_result_and_freeze",
+  "operations": [
+    { "kind": "include", "table": "auction_result_imports" },
+    { "kind": "include", "table": "auction_result_import_rows" }
+  ]
+}
