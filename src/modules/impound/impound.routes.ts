@@ -82,6 +82,15 @@ export const IMPOUND_PERMISSIONS = {
   invalidatePhoto: "screen:patios:processo:fotos:invalidar",
 } as const;
 
+// B-LEG-M05-08a — Veículos a apresentar: três permissões PRÓPRIAS (lei PLANO/M05.md:330-352). As chaves nascem
+// BLOQUEADAS para super_admin/platform_admin/tenant_admin (catalog.ts: PRESENTATION_ADMIN_BORN_BLOCKED). Este mapa
+// também é o literal das chaves em src fora do catálogo, que o guard de órfãs (san3-04a) exige.
+export const PRESENTATION_PERMISSIONS = {
+  read: "presentation:read",
+  manage: "presentation:manage",
+  void: "presentation:void",
+} as const;
+
 export function createImpoundRouter(
   resolveService: ImpoundServiceResolver = createDefaultImpoundService,
   resolveNotificationService: NotificationServiceResolver = createDefaultNotificationService,
@@ -138,7 +147,7 @@ export function createImpoundRouter(
   // M11-03 ainda não integra a main: a leitura permanece temporariamente no portão amplo impound:read.
   router.get(
     "/impound-presentations",
-    requirePermission(IMPOUND_PERMISSIONS.read),
+    requirePermission(PRESENTATION_PERMISSIONS.read),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await presentationController.list(request));
     }),
@@ -147,22 +156,21 @@ export function createImpoundRouter(
     "/impound-processes/:processId/presentations",
     requirePermission(IMPOUND_PERMISSIONS.transition),
     requirePermission("release:process"),
+    requirePermission(PRESENTATION_PERMISSIONS.read),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await presentationController.create(request));
     }),
   );
   router.post(
     "/impound-processes/:processId/presentations/:presentationId/complete",
-    requirePermission(IMPOUND_PERMISSIONS.transition),
-    requirePermission("release:process"),
+    requirePermission(PRESENTATION_PERMISSIONS.manage),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await presentationController.complete(request));
     }),
   );
   router.post(
     "/impound-processes/:processId/presentations/:presentationId/void",
-    requirePermission(IMPOUND_PERMISSIONS.transition),
-    requirePermission("release:process"),
+    requirePermission(PRESENTATION_PERMISSIONS.void),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await presentationController.void(request));
     }),
@@ -388,6 +396,16 @@ export function createImpoundRouter(
     requirePermission(IMPOUND_PERMISSIONS.read),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await notificationController.list(request));
+    }),
+  );
+  // B-LEG-M05-06 F1 — registra uma OWNER_INITIAL EFETIVAMENTE REALIZADA antes do marco (ato probatório, impound:notify).
+  // Montada ANTES da rota parametrizada por :notificationId; o corpo não fornece organização nem kind.
+  const performedRoutePermission = requirePermission(IMPOUND_PERMISSIONS.notify);
+  router.post(
+    "/impound-processes/:processId/notifications/register-performed",
+    performedRoutePermission,
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await notificationController.registerPerformed(request));
     }),
   );
   router.post(

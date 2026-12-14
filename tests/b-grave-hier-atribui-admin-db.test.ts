@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
+import { dropDisposableGlobalRoles, ensureSharedGlobalRole } from "./helpers/shared-global-roles.js";
 
 // -----------------------------------------------------------------------------------------------
 // B-GRAVE-HIERARQUIA-ACESSO, Fatia B1 — caminho de produção (Prisma). Espelha a disciplina de
@@ -59,17 +60,9 @@ if (!connectionString) {
     };
 
     const globalRole = async (key: string): Promise<string> => {
-      const existing = await client.role.findFirst({
-        where: { key, tenant_id: null },
-        select: { id: true },
-      });
-      if (existing) return existing.id;
-      const created = await client.role.create({
-        data: { key, name: key, scope: "system" },
-        select: { id: true },
-      });
-      createdGlobalRoleIds.push(created.id);
-      return created.id;
+      const role = await ensureSharedGlobalRole(client, { key, name: key, scope: "system" });
+      if (role.created) createdGlobalRoleIds.push(role.id);
+      return role.id;
     };
 
     const ensurePermission = async (key: string): Promise<string> => {
@@ -342,9 +335,8 @@ if (!connectionString) {
         assert.equal(await client.tenant.count({ where: { id: tenantId } }), 0, "teardown deixou organização para trás");
       }
 
-      for (const roleId of createdGlobalRoleIds) {
-        await client.role.deleteMany({ where: { id: roleId, tenant_id: null } });
-      }
+      // Papel de chave provisionada é catálogo compartilhado entre as suítes: fica (helpers/shared-global-roles.ts).
+      await dropDisposableGlobalRoles(client, createdGlobalRoleIds);
 
       await client.$disconnect();
     }
