@@ -346,7 +346,7 @@ export class PrismaFinancialStatementReader implements FinancialStatementReader 
     }
 
     return {
-      items: rows.map((row) => ({ entry: mapRecord(row), saldoCorrenteCents: Number(row.saldo_corrente_cents) })),
+      items: rows.map((row) => ({ entry: mapRecord(row), saldoCorrenteCents: openingBalanceCents + Number(row.saldo_corrente_cents) })),
       totals: { inflowCents, outflowCents, netCents: inflowCents - outflowCents, count: total },
       total,
       accountBalanceCents,

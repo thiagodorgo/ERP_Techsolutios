@@ -230,6 +230,42 @@ if (!connectionString) {
     }
   });
 
+  test("T7e-db: saldo de abertura entra no saldo por linha e no fechamento (G-1)", async () => {
+    const [conexao, rls, tempo, fin] = await importacoes();
+    const client = conexao.createPrismaClient(connectionString!);
+    const { tenantId } = await criarOrganizacao(client, "t7e");
+    try {
+      // Abertura R$ 1.000,05 (100005 centavos) + cinco lançamentos +100,−30,+50,+20,−10 → líquido 13000.
+      const conta = await criarConta(client, rls, tenantId, "t7e", 1000.05);
+      await semearCinco(client, rls, tempo, tenantId, conta);
+
+      // Página asc sem recorte que alcança o fim: closing == account_balance == opening + Σin − Σout.
+      const resultado = await (await fin.createDefaultFinancialEntryService()).statement(atorDe(tenantId), conta, {});
+      assert.equal(resultado.openingBalanceCents, 100005, "abertura em centavos");
+      assert.deepEqual(
+        resultado.items.map((item: any) => item.saldoCorrenteCents),
+        [110005, 107005, 112005, 114005, 113005],
+        "saldo por linha = abertura + acumulado cronológico (G-1)",
+      );
+      assert.equal(resultado.closingBalanceCents, 113005, "closing = abertura + entradas − saídas");
+      assert.equal(resultado.accountBalanceCents, 113005, "account_balance == saldo completo da conta");
+      assert.equal(resultado.closingBalanceCents, resultado.accountBalanceCents, "última página asc alcança o fim (T1)");
+
+      // Paginação intermediária: a abertura entra em TODA linha devolvida, inclusive a primeira da página.
+      const pagina = await (await fin.createDefaultFinancialEntryService()).statement(atorDe(tenantId), conta, { limit: 2, offset: 2 });
+      assert.deepEqual(
+        pagina.items.map((item: any) => item.saldoCorrenteCents),
+        [112005, 114005],
+        "offset não zera a abertura nem o acumulado (T7b)",
+      );
+      assert.equal(pagina.closingBalanceCents, 114005, "closing da página == último saldo exibido");
+      assert.equal(pagina.accountBalanceCents, 113005, "saldo completo separado (≠ closing da página)");
+    } finally {
+      await limparOrganizacao(client, tenantId);
+      await client.$disconnect();
+    }
+  });
+
   test("T8-db: leitura de extrato não escreve (estado idêntico antes/depois)", async () => {
     const [conexao, rls, tempo, fin] = await importacoes();
     const client = conexao.createPrismaClient(connectionString!);
