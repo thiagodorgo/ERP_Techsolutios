@@ -500,6 +500,16 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       trend_previous: bigint;
     };
     const scope = exitScopeSql(input);
+    const judicialOnly = input.exitKinds.length === 1 && input.exitKinds[0] === "JUDICIAL";
+    const yardDayBuckets = judicialOnly
+      ? Prisma.sql`(VALUES
+          ('0_30','0 a 30 dias',1,0,30), ('31_60','31 a 60 dias',2,31,60),
+          ('61_90','61 a 90 dias',3,61,90), ('over_90','Mais de 90 dias',4,91,2147483647)
+        )`
+      : Prisma.sql`(VALUES
+          ('0_7','0 a 7 dias',1,0,7), ('8_30','8 a 30 dias',2,8,30), ('31_60','31 a 60 dias',3,31,60),
+          ('61_90','61 a 90 dias',4,61,90), ('over_90','Mais de 90 dias',5,91,2147483647)
+        )`;
     const rows = await this.client.$queryRaw<AggregateRow[]>(Prisma.sql`
       WITH base AS (
         SELECT e.kind, e.destination_type, e.destination_label, e.court_name, e.exit_at,
@@ -526,15 +536,16 @@ export class PrismaImpoundRepository implements ImpoundRepository {
           'otherDestinations', (SELECT COUNT(*) FROM base b WHERE b.kind = 'OTHER_DESTINATION' AND b.exit_at >= m.month AND b.exit_at < m.month + interval '1 month'),
           'judicial', (SELECT COUNT(*) FROM base b WHERE b.kind = 'JUDICIAL' AND b.exit_at >= m.month AND b.exit_at < m.month + interval '1 month')
         ) ORDER BY m.month), '[]'::jsonb) FROM months m) AS monthly_series,
-        (SELECT COALESCE(jsonb_agg(jsonb_build_object('key', destination_type, 'label', destination_label, 'count', count) ORDER BY destination_type), '[]'::jsonb)
-           FROM (SELECT destination_type, MIN(destination_label) AS destination_label, COUNT(*)::int AS count FROM base GROUP BY destination_type) d) AS by_destination,
+        (SELECT COALESCE(jsonb_agg(jsonb_build_object('key', destination_key, 'label', destination_label, 'count', count) ORDER BY destination_key), '[]'::jsonb)
+           FROM (SELECT CASE WHEN kind='JUDICIAL' THEN 'JUDICIAL' ELSE destination_type END AS destination_key,
+                        MIN(CASE WHEN kind='JUDICIAL' THEN 'Ordem judicial' ELSE destination_label END) AS destination_label,
+                        COUNT(*)::int AS count
+                 FROM base GROUP BY CASE WHEN kind='JUDICIAL' THEN 'JUDICIAL' ELSE destination_type END) d) AS by_destination,
         (SELECT COALESCE(jsonb_agg(jsonb_build_object('key', bucket, 'label', label, 'count', count) ORDER BY ordinal), '[]'::jsonb)
-           FROM (SELECT v.bucket, v.label, v.ordinal, COUNT(b.*)::int AS count FROM (VALUES
-             ('0_7','0 a 7 dias',1,0,7), ('8_30','8 a 30 dias',2,8,30), ('31_60','31 a 60 dias',3,31,60),
-             ('61_90','61 a 90 dias',4,61,90), ('over_90','Mais de 90 dias',5,91,2147483647)
-           ) v(bucket,label,ordinal,min_days,max_days) LEFT JOIN base b ON b.yard_days BETWEEN v.min_days AND v.max_days GROUP BY v.bucket,v.label,v.ordinal) yd) AS by_yard_days,
+           FROM (SELECT v.bucket, v.label, v.ordinal, COUNT(b.*)::int AS count FROM ${yardDayBuckets}
+             v(bucket,label,ordinal,min_days,max_days) LEFT JOIN base b ON b.yard_days BETWEEN v.min_days AND v.max_days GROUP BY v.bucket,v.label,v.ordinal) yd) AS by_yard_days,
         (SELECT COALESCE(jsonb_agg(jsonb_build_object('key', court_name, 'label', court_name, 'count', count) ORDER BY court_name), '[]'::jsonb)
-           FROM (SELECT court_name, COUNT(*)::int AS count FROM base WHERE kind='JUDICIAL' AND court_name IS NOT NULL GROUP BY court_name) c) AS by_court,
+           FROM (SELECT court_name, COUNT(*)::int AS count FROM base WHERE ${judicialOnly} AND kind='JUDICIAL' AND court_name IS NOT NULL GROUP BY court_name) c) AS by_court,
         (SELECT COALESCE(jsonb_agg(jsonb_build_object('key', yard_id::text, 'label', yard_label, 'count', count) ORDER BY yard_id::text), '[]'::jsonb)
            FROM (SELECT yard_id, MIN(yard_label) AS yard_label, COUNT(*)::int AS count FROM base WHERE yard_id IS NOT NULL GROUP BY yard_id) yb) AS by_yard,
         (SELECT COUNT(*) FROM base WHERE exit_at >= date_trunc('month', ${input.asOf}::timestamptz) AND exit_at <= ${input.asOf}) AS trend_current,
