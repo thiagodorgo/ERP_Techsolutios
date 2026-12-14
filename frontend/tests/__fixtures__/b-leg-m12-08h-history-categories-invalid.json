@@ -1,0 +1,9 @@
+{
+  "data": {
+    "items": [
+      { "id": "cat-bad", "name": "", "kind": "HISTORICO", "is_active": true, "is_global": false },
+      { "id": "cat-missing", "name": "Sem situação", "kind": "HISTORICO", "is_global": false }
+    ],
+    "pagination": { "limit": 100, "offset": 0, "total": 2 }
+  }
+}

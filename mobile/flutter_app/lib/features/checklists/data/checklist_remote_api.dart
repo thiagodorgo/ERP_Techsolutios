@@ -11,11 +11,79 @@ class YardChecklistAvailability {
     required this.processId,
     required this.template,
     required this.schema,
+    this.stateRunId,
+    this.stateStatus,
   });
 
   final String processId;
   final MobileChecklistTemplate template;
   final MobileChecklistSchema schema;
+
+  /// B-LEG-M02-10c — `state.run_id` do contrato 03a
+  /// (`mobile_yard_checklist_availability`): a run CORRENTE da fase, ou null
+  /// quando o processo ainda não tem vistoria (`not_started`). Depois que a
+  /// gestão reabre (Q6=A), é o id da sucessora que o campo deve adotar.
+  final String? stateRunId;
+
+  /// B-LEG-M02-10c — `state.status` do contrato 03a: `not_started` ou o status
+  /// da run corrente (`in_progress`, `completed`, ...).
+  final String? stateStatus;
+}
+
+/// B-LEG-M02-10c — recibo de criar/ADOTAR a run de pátio pelo replay durável
+/// do contrato `checklist_yard_run_create@2026-12-05.b-leg-m02-03a`. O campo
+/// nunca reabre vistoria (Q6=A): quando a gestão já reabriu, o servidor manda
+/// `yard_checklist_already_active` + `adopt_existing_run_and_continue` com o
+/// `server_id` da sucessora, e o recibo sai com [adopted] = true.
+class YardRunCreateOutcome {
+  const YardRunCreateOutcome({
+    required this.serverRunId,
+    this.adopted = false,
+    this.reopenedFromRunId,
+    this.reopenReason,
+  });
+
+  /// server_run_id da run criada, repetida (replay) ou adotada.
+  final String serverRunId;
+
+  /// true quando a run já existia no servidor (adoção da sucessora da gestão).
+  final bool adopted;
+
+  /// `reopenedFromRunId` do DTO da run (`server_state.run`), quando presente:
+  /// a cadeia de versões da correção, sem rota nova.
+  final String? reopenedFromRunId;
+
+  /// `reopenReason` do DTO da run: o motivo declarado pela gestão ao reabrir.
+  final String? reopenReason;
+}
+
+/// B-LEG-M02-10c — conflito TERMINAL ou reenviável do replay de criação, com a
+/// orientação literal do contrato (`next_action`) para a resolução manual.
+final class YardRunConflict implements Exception {
+  const YardRunConflict({
+    required this.conflictType,
+    required this.nextAction,
+    required this.retriable,
+    this.serverRunId,
+  });
+
+  final String conflictType;
+  final String nextAction;
+  final bool retriable;
+  final String? serverRunId;
+
+  @override
+  String toString() => 'YardRunConflict($conflictType)';
+}
+
+/// B-LEG-M02-10c — leitura/adoção da sucessora que os contratos 03a/10a já
+/// devolvem. Interface SEPARADA de [YardChecklistRemoteApi] de propósito: os
+/// fakes mergeados da 03b/03c implementam aquela e não podem quebrar.
+abstract class YardCorrectionRemoteApi {
+  Future<YardRunCreateOutcome> createOrAdoptYardRun({
+    required String processId,
+    required String clientActionId,
+  }) => Future.error(const ApiNetworkError());
 }
 
 /// Run pré-criada pelo despacho (D-CHK-DISPATCH-CREATE) baixada pelo guincheiro.
@@ -198,7 +266,10 @@ class PendingBackendChecklistRemoteApi implements ChecklistRemoteApi {
 
 // Real Dio implementation — requires an authenticated Dio client.
 class DioChecklistRemoteApi
-    implements ChecklistRemoteApi, YardChecklistRemoteApi {
+    implements
+        ChecklistRemoteApi,
+        YardChecklistRemoteApi,
+        YardCorrectionRemoteApi {
   DioChecklistRemoteApi(this._client);
 
   final Dio _client;
@@ -219,6 +290,10 @@ class DioChecklistRemoteApi
       final version = '${template['version']}';
       final items = (template['items'] as List<dynamic>? ?? const [])
           .cast<Map<String, dynamic>>();
+      // B-LEG-M02-10c — o `state` do contrato 03a: a run corrente da fase
+      // (depois da reabertura pela gestão, é a sucessora a adotar).
+      final state = _asSafeMap(data['state']);
+      final stateRunId = (state['run_id'] as String?)?.trim();
       return YardChecklistAvailability(
         processId: data['process_id'] as String,
         template: MobileChecklistTemplate(
@@ -236,14 +311,42 @@ class DioChecklistRemoteApi
           title: template['name'] as String? ?? '',
           fields: items.map(_fieldFromJson).toList(growable: false),
         ),
+        stateRunId: stateRunId == null || stateRunId.isEmpty
+            ? null
+            : stateRunId,
+        stateStatus: state['status'] as String?,
       );
     } on DioException catch (e) {
       throw mapDioError(e);
     }
   }
 
+  Map<String, dynamic> _asSafeMap(Object? value) {
+    if (value is Map<String, dynamic>) return value;
+    if (value is Map) return Map<String, dynamic>.from(value);
+    return const {};
+  }
+
   @override
   Future<String> createYardRun({
+    required String processId,
+    required String clientActionId,
+  }) async {
+    // B-LEG-M02-10c — mesma chamada do rico `createOrAdoptYardRun`; o
+    // conflito que não é adoção preserva o contrato antigo (ApiConflictError).
+    try {
+      final outcome = await createOrAdoptYardRun(
+        processId: processId,
+        clientActionId: clientActionId,
+      );
+      return outcome.serverRunId;
+    } on YardRunConflict {
+      throw const ApiConflictError();
+    }
+  }
+
+  @override
+  Future<YardRunCreateOutcome> createOrAdoptYardRun({
     required String processId,
     required String clientActionId,
   }) async {
@@ -269,10 +372,48 @@ class DioChecklistRemoteApi
         if (entries.isEmpty) continue;
         final receipt = entries.first as Map<String, dynamic>;
         final id = receipt['server_run_id'];
-        if (id is String && id.isNotEmpty) return id;
+        if (id is String && id.isNotEmpty) {
+          // O recibo traz `server_state.run` (toChecklistRunDto): a cadeia da
+          // correção e o motivo da gestão chegam aqui, sem rota nova.
+          final runState = _asSafeMap(
+            _asSafeMap(receipt['server_state'])['run'],
+          );
+          final reopenedFrom =
+              (runState['reopenedFromRunId'] ??
+                      runState['reopened_from_run_id'])
+                  as String?;
+          final reason =
+              (runState['reopenReason'] ?? runState['reopen_reason'])
+                  as String?;
+          return YardRunCreateOutcome(
+            serverRunId: id,
+            reopenedFromRunId: reopenedFrom,
+            reopenReason: reason,
+          );
+        }
       }
-      final conflicts = data['conflicts'] as List<dynamic>? ?? const [];
-      if (conflicts.isNotEmpty) throw const ApiConflictError();
+      final conflicts = (data['conflicts'] as List<dynamic>? ?? const [])
+          .cast<Map<String, dynamic>>();
+      if (conflicts.isNotEmpty) {
+        final conflict = _asSafeMap(conflicts.first['conflict']);
+        final conflictType = conflict['conflict_type'] as String? ?? '';
+        final nextAction = conflict['next_action'] as String? ?? '';
+        final serverId = (conflict['server_id'] as String?)?.trim();
+        // Contrato 03a: `yard_checklist_already_active` +
+        // `adopt_existing_run_and_continue` = o app ADOTA a run que existe.
+        if (conflictType == 'yard_checklist_already_active' &&
+            nextAction == 'adopt_existing_run_and_continue' &&
+            serverId != null &&
+            serverId.isNotEmpty) {
+          return YardRunCreateOutcome(serverRunId: serverId, adopted: true);
+        }
+        throw YardRunConflict(
+          conflictType: conflictType,
+          nextAction: nextAction,
+          retriable: conflict['retriable'] != false,
+          serverRunId: serverId == null || serverId.isEmpty ? null : serverId,
+        );
+      }
       throw const ApiServerError(statusCode: 502);
     } on DioException catch (e) {
       throw mapDioError(e);
