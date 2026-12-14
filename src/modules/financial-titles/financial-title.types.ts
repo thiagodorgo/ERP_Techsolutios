@@ -41,7 +41,7 @@ export type FinancialTitleListAggregate = {
   readonly count: number;
   readonly amountCents: number;
   readonly paidCents: number;
-  readonly abatementCents: number;
+  readonly abatementCents?: number;
   readonly balanceCents: number;
 };
 

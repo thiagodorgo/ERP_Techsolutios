@@ -150,7 +150,13 @@ export class PrismaFinancialTitleRepository implements FinancialTitleRepository,
     const amountCents = Number(row?.amount_cents ?? "0");
     const paidCents = Number(row?.paid_cents ?? "0");
     const abatementCents = Number(row?.abatement_cents ?? "0");
-    return { count: Number(row?.row_count ?? 0), amountCents, paidCents, abatementCents, balanceCents: amountCents - paidCents - abatementCents };
+    return {
+      count: Number(row?.row_count ?? 0),
+      amountCents,
+      paidCents,
+      ...(abatementCents !== 0 ? { abatementCents } : {}),
+      balanceCents: amountCents - paidCents - abatementCents,
+    };
   }
 
   async findById(tenantId: string, financialTitleId: string): Promise<FinancialTitle | undefined> {

@@ -106,7 +106,7 @@ export function toFinancialTitleListDto(result: ListFinancialTitleResult) {
             count: result.aggregate.count,
             amountCents: result.aggregate.amountCents,
             paidCents: result.aggregate.paidCents,
-            ...(result.aggregate.abatementCents !== 0 ? { abatementCents: result.aggregate.abatementCents } : {}),
+            ...((result.aggregate.abatementCents ?? 0) !== 0 ? { abatementCents: result.aggregate.abatementCents } : {}),
             balanceCents: result.aggregate.balanceCents,
           },
         }

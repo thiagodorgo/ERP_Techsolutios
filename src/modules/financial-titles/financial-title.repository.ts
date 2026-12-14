@@ -453,7 +453,13 @@ export class InMemoryFinancialTitleRepository implements FinancialTitleRepositor
       paidCents += Math.round(title.paidAmount * 100);
       abatementCents += Math.round(title.abatementAmount * 100);
     }
-    return { count, amountCents, paidCents, abatementCents, balanceCents: amountCents - paidCents - abatementCents };
+    return {
+      count,
+      amountCents,
+      paidCents,
+      ...(abatementCents !== 0 ? { abatementCents } : {}),
+      balanceCents: amountCents - paidCents - abatementCents,
+    };
   }
 
   async findById(tenantId: string, financialTitleId: string): Promise<FinancialTitle | undefined> {
