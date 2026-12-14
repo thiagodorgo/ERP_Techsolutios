@@ -559,6 +559,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/fiscal/documents/:documentId": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/fiscal/process-summaries": {
   "classe": "LEITURA",
   "n": 1
@@ -2144,6 +2148,18 @@
   "n": 1
  },
  "ROTA POST /api/v1/fines/:id/payable": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/fiscal/documents/:documentId/archive": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/fiscal/documents/:documentId/cancel": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/fiscal/documents/:documentId/refresh": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
