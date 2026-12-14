@@ -10,6 +10,10 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../../database/rls.js";
+import {
+  lockHistoricalAttachmentByOrigin,
+  resolveHistoricalAttachmentOrigin,
+} from "../../legacy-archive/historical-attachment-origin.js";
 import type { YardVehicleInspectionType } from "../../checklists/yard-checklist.types.js";
 import { assertM02SliceReconciled, reconcileM02InspectionSlice, type M02ReconciliationRow } from "./m02.reconciliation.js";
 import { legacyIssueKeyRef } from "../legacy-import-issues.service.js";
@@ -135,7 +139,7 @@ async function applySlice(
     const existing = existingMaps.get(originKey(row.sourceTable, row.sourceKey)) ?? null;
 
     // D6 — veículo → EXATAMENTE um processo de custódia, pelo mapa declarado (a 15a não o cria).
-    let process: { readonly id: string; readonly branchId: string | null; readonly yardId: string | null } | null = null;
+    let process: { readonly id: string; readonly branchId: string | null } | null = null;
     const extraIssues: PlannedLegacyM02Issue[] = [];
     if (row.run !== null && row.vehicleSourceKey !== null) {
       const vehicleColumn = VEHICLE_COLUMN_BY_TABLE.get(row.sourceTable)!;
@@ -152,9 +156,9 @@ async function applySlice(
       if (targetIds.length === 1) {
         const resolved = await tx.impoundProcess.findFirst({
           where: { tenant_id: tenantId, id: targetIds[0] },
-          select: { id: true, branch_id: true, yard_id: true },
+          select: { id: true, branch_id: true },
         });
-        if (resolved) process = { id: resolved.id, branchId: resolved.branch_id, yardId: resolved.yard_id };
+        if (resolved) process = { id: resolved.id, branchId: resolved.branch_id };
       }
       if (process === null) {
         extraIssues.push({
@@ -170,37 +174,31 @@ async function applySlice(
     // identidade roda para toda linha, em toda execução, antes de o D8 decidir pular.
     const record = await archiveRow(tx, tenantId, input, row, process?.branchId ?? null);
 
-    // 15b-fix — liga o registro M02 de custódia aberta ao pátio do processo (base do escopo de pátio do acervo).
-    if (process !== null && process.yardId !== null) {
-      await upsertLegacyM02RecordYardLink(tx, tenantId, record.id, process.yardId, input.importBatchId);
-    }
-
-    // E3.2-D3 — anexo pendente por coluna de assinatura preenchida: busca e só então cria (repetir
-    // não duplica). Sem chave de armazenamento e sem hash; os bytes são da 15b.
+    // E3.2-D3 — anexo pendente por coluna de assinatura preenchida: UMA linha por origem (R5), pela porta única
+    // de `historical_attachments`. Repetir ou voltar a passar pela 15b não duplica (o índice único é o árbitro).
+    // Sem chave de armazenamento e sem hash; os bytes são da 15b, que completa a MESMA linha.
     for (const column of row.signatureColumns) {
-      const attachment = await tx.historicalAttachment.findFirst({
-        where: {
-          tenant_id: tenantId,
-          historical_record_id: record.id,
-          source_column: column,
-          kind: "legacy_base64",
-        },
+      const signatureOrigin = await resolveHistoricalAttachmentOrigin(tx, tenantId, {
+        historicalRecordId: record.id,
+        sourceSystem: input.sourceSystem,
+        sourceTable: row.sourceTable,
+        sourceKey: row.sourceKey,
+        sourceColumn: column,
+        kind: "legacy_base64",
       });
-      if (!attachment) {
-        await tx.historicalAttachment.create({
-          data: {
-            tenant_id: tenantId,
-            historical_record_id: record.id,
-            source_table: row.sourceTable,
-            source_column: column,
-            kind: "legacy_base64",
-            status: "pending_ingestion",
-            import_batch_id: input.importBatchId,
-            created_by: input.actorUserId ?? null,
-            updated_by: input.actorUserId ?? null,
-          },
-        });
-      }
+      const signatureSeed = {
+        historicalRecordId: record.id,
+        processId: process?.id,
+        stage: null,
+        position: null,
+        status: "pending_ingestion",
+        kind: "legacy_base64",
+        manifestRef: null,
+        importBatchId: input.importBatchId,
+        actorUserId: input.actorUserId ?? null,
+        contentType: null,
+      };
+      await lockHistoricalAttachmentByOrigin(tx, signatureOrigin, signatureSeed);
     }
 
     if (existing?.runId) {
@@ -414,36 +412,6 @@ async function readInspectionParity(
     observed.push({ sourceTable: row.sourceTable, sourceKeyRef, fields: actualFields });
   }
   return reconcileM02InspectionSlice(expected, observed);
-}
-
-async function upsertLegacyM02RecordYardLink(
-  tx: Prisma.TransactionClient,
-  tenantId: string,
-  recordId: string,
-  yardId: string,
-  importBatchId: string,
-): Promise<void> {
-  await tx.historicalLink.upsert({
-    where: {
-      tenant_id_historical_record_id_target_entity_type_target_entity_id_relation: {
-        tenant_id: tenantId,
-        historical_record_id: recordId,
-        target_entity_type: "Yard",
-        target_entity_id: yardId,
-        relation: "record_yard",
-      },
-    },
-    create: {
-      tenant_id: tenantId,
-      historical_record_id: recordId,
-      target_entity_type: "Yard",
-      target_entity_id: yardId,
-      relation: "record_yard",
-      match_confidence: "exact",
-      import_batch_id: importBatchId,
-    },
-    update: { import_batch_id: importBatchId },
-  });
 }
 
 async function archiveRow(
