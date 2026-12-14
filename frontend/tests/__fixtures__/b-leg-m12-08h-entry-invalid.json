@@ -1,0 +1,15 @@
+{
+  "data": {
+    "id": "entry-bad",
+    "account_id": "acc-1",
+    "direction": "sideways",
+    "amount": "muito",
+    "currency": "BRL",
+    "payment_method": "pix",
+    "category": "memo",
+    "occurred_at": "2026-12-13T12:00:00.000Z",
+    "competencia": "2026-12",
+    "description": null,
+    "reconciled": false
+  }
+}

@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/evidence/evidence_picker.dart';
+import '../../../core/network/api_error.dart';
 import '../../../shared/ui/erp_scaffold.dart';
 import '../../../shared/ui/mobile_kit.dart';
 import '../data/checklist_repository.dart';
@@ -92,7 +93,50 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
         _controllers[e.key] = ctrl;
       }
     }
-    return _RunData(schema: schema, runId: run.localId);
+    // B-LEG-M02-10c — estados da correção na vistoria de pátio (Q6=A): o
+    // motivo/versão anterior quando a gestão reabriu, o aviso honesto de
+    // conflito e a marca de trabalho guardado no aparelho.
+    YardCorrectionInfo? correction;
+    String? blockedNotice;
+    var awaitingSend = false;
+    if (widget.kind == MobileChecklistRunKind.yardEntry) {
+      correction = await repo.yardCorrectionInfo(run.localId);
+      blockedNotice = await repo.yardRunBlockedNotice(run.localId);
+      awaitingSend = (await repo.localRunIdsWithPendingActions(
+        widget.workOrderId,
+      )).contains(run.localId);
+    }
+    return _RunData(
+      schema: schema,
+      runId: run.localId,
+      offline: resolution.offline,
+      correction: correction,
+      blockedNotice: blockedNotice,
+      awaitingSend: awaitingSend,
+    );
+  }
+
+  /// B-LEG-M02-10c — resolver o conflito e reenviar sem perda: o trabalho que
+  /// ficou preso na vistoria anterior volta para a fila endereçado à sucessora.
+  Future<void> _reattachCorrectionWork(ChecklistRepository repo) async {
+    final reenviados = await repo.reattachConflictedWorkToCorrection(
+      widget.workOrderId,
+    );
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          reenviados > 0
+              ? '$reenviados registro(s) da vistoria anterior voltaram para a '
+                    'fila de envio.'
+              : 'Nada pendente da vistoria anterior.',
+        ),
+      ),
+    );
+    setState(() {
+      _lastRepo = null;
+      _runFuture = null;
+    });
   }
 
   void _onAnswer(
@@ -194,6 +238,14 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
       future: _ensureFuture(repo),
       builder: (context, snapshot) {
         if (snapshot.hasError) {
+          // A-09: sem termo técnico nem UUID visível — mensagem segura em
+          // PT-BR por tipo de erro (acesso negado tem a frase do campo).
+          final mensagem = switch (snapshot.error) {
+            ApiUnauthorizedError() =>
+              'Acesso não permitido. Fale com o responsável pelo pátio.',
+            ApiError(:final safeMessage) => safeMessage,
+            _ => 'Não foi possível abrir a vistoria agora. Tente novamente.',
+          };
           return ErpScaffold(
             showAppBar: false,
             body: Column(
@@ -202,9 +254,7 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
                   title: 'Checklist',
                   onBack: () => Navigator.of(context).maybePop(),
                 ),
-                Expanded(
-                  child: Center(child: Text(snapshot.error!.toString())),
-                ),
+                Expanded(child: Center(child: Text(mensagem))),
               ],
             ),
           );
@@ -265,6 +315,88 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
                   value: answeredRequired / totalRequired,
                   semanticsLabel: 'Progresso dos campos obrigatorios',
                 ),
+              // B-LEG-M02-10c — estados da correção e do offline (pátio):
+              // motivo/versões em PT-BR, aviso honesto de conflito e a marca
+              // de trabalho guardado no aparelho. Sem termo técnico nem UUID.
+              // Só na vistoria de pátio: o layout das fases de OS não muda.
+              if (widget.kind == MobileChecklistRunKind.yardEntry &&
+                  (data.correction != null ||
+                      data.blockedNotice != null ||
+                      data.awaitingSend ||
+                      data.offline))
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (data.correction != null)
+                        _CorrectionBanner(
+                          info: data.correction!,
+                          onReattach: () => _reattachCorrectionWork(repo),
+                        ),
+                      if (data.blockedNotice != null)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 8),
+                          child: Container(
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              color: Theme.of(
+                                context,
+                              ).colorScheme.errorContainer,
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Icon(
+                                  Icons.error_outline,
+                                  size: 20,
+                                  color: Theme.of(
+                                    context,
+                                  ).colorScheme.onErrorContainer,
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    data.blockedNotice!,
+                                    style: TextStyle(
+                                      color: Theme.of(
+                                        context,
+                                      ).colorScheme.onErrorContainer,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      if (data.awaitingSend || data.offline)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 8),
+                          child: Row(
+                            children: [
+                              Icon(
+                                Icons.cloud_off,
+                                size: 16,
+                                color: Theme.of(
+                                  context,
+                                ).colorScheme.onSurfaceVariant,
+                              ),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  data.offline
+                                      ? 'Sem conexão agora. O trabalho fica salvo no aparelho e é enviado quando a conexão voltar.'
+                                      : 'Trabalho salvo no aparelho — aguardando envio.',
+                                  style: Theme.of(context).textTheme.bodySmall,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
               Expanded(
                 child: ListView.separated(
                   padding: const EdgeInsets.all(16),
@@ -321,6 +453,10 @@ class _RunData {
     required this.schema,
     required this.runId,
     this.deliveryUnverified = false,
+    this.offline = false,
+    this.correction,
+    this.blockedNotice,
+    this.awaitingSend = false,
   });
 
   final MobileChecklistSchema schema;
@@ -330,6 +466,81 @@ class _RunData {
 
   /// B-SAN3-14 — sem sinal, a entrega que o servidor nunca confirmou.
   final bool deliveryUnverified;
+
+  /// B-LEG-M02-10c — dados desatualizados/offline e estados da correção.
+  final bool offline;
+  final YardCorrectionInfo? correction;
+  final String? blockedNotice;
+  final bool awaitingSend;
+}
+
+/// B-LEG-M02-10c — a vistoria corrigida (Q6=A: a gestão reabre, o campo
+/// recebe a tarefa). Mostra o motivo declarado pela gestão quando o recibo do
+/// replay já o trouxe, e deixa claro que a versão anterior permanece guardada.
+/// Nunca promete "correção concluída": a tarefa está em andamento, e o que
+/// estava preso na vistoria anterior só reenvia por escolha do campo.
+class _CorrectionBanner extends StatelessWidget {
+  const _CorrectionBanner({required this.info, required this.onReattach});
+
+  final YardCorrectionInfo info;
+  final VoidCallback onReattach;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: colors.secondaryContainer,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                Icons.fact_check_outlined,
+                size: 20,
+                color: colors.onSecondaryContainer,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Vistoria em correção',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w600,
+                    color: colors.onSecondaryContainer,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            info.reopenReason != null
+                ? 'Motivo informado pela gestão: ${info.reopenReason}'
+                : 'A gestão reabriu esta vistoria. O motivo aparece após a '
+                      'sincronização.',
+            style: TextStyle(color: colors.onSecondaryContainer),
+          ),
+          if (info.hasPreviousVersion) ...[
+            const SizedBox(height: 4),
+            Text(
+              'A versão anterior permanece guardada para consulta.',
+              style: TextStyle(color: colors.onSecondaryContainer),
+            ),
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              onPressed: onReattach,
+              icon: const Icon(Icons.replay, size: 18),
+              label: const Text('Reenviar trabalho da vistoria anterior'),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
 }
 
 // ---------------------------------------------------------------------------
