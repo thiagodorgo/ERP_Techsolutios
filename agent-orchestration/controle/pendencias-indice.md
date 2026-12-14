@@ -27,15 +27,15 @@
 
 | | qtde |
 |---|---:|
-| Cabecalhos `## P-` | **1574** |
-| IDs distintos | 1558 |
-| **ABERTAS** | **1220** |
+| Cabecalhos `## P-` | **1579** |
+| IDs distintos | 1563 |
+| **ABERTAS** | **1224** |
 | — das quais **diferidas** (balde C) | 61 |
-| — das quais **ativas nesta rodada** | **1159** |
+| — das quais **ativas nesta rodada** | **1163** |
 | **CONTRADITORIAS** (exigem decisao) | **0** |
-| FECHADAS | 350 |
+| FECHADAS | 351 |
 
-> O placar conta **cabecalhos**, nao pendencias distintas: **1574 cabecalhos para 1558 IDs**, porque
+> O placar conta **cabecalhos**, nao pendencias distintas: **1579 cabecalhos para 1563 IDs**, porque
 > **11 IDs aparecem mais de uma vez** (emendas apensadas, §A2). Quem citar "N pendencias abertas"
 > deve dizer qual das duas reguas esta usando.
 
@@ -70,7 +70,7 @@
 | ID | linha | severidade | dono | titulo |
 |---|--:|---|---|---|
 
-## ABERTAS · balde A — material — 472
+## ABERTAS · balde A — material — 473
 
 | ID | linha | severidade | dono | titulo |
 |---|--:|---|---|---|
@@ -546,8 +546,9 @@
 | `P-FIN-TITULOS-TOTAL-NUMBER` | 19079 | CRÍTICA | sim | P-FIN-TITULOS-TOTAL-NUMBER (2026-12-11) — o total da lista de títulos convertido com `Nu |
 | `P-M10-01M-APP-INATIVO` | 19126 | MÉDIA | sim | P-M10-01M-APP-INATIVO (2026-12-13) — o app ainda não traduz o 403 `user_inactive` |
 | `P-M10-01P-TELA-FOTO` | 19138 | MÉDIA | sim | P-M10-01P-TELA-FOTO (2026-12-13) — falta o interruptor de permissão de foto da credencia |
+| `P-08B-FINANCEIRO-APOS-F08` | 19161 | MÉDIA | sim | P-08B-FINANCEIRO-APOS-F08 (2026-12-12) — as fontes financeiras do acervo ficam fora da t |
 
-## ABERTAS · balde B — processo/registro — 687
+## ABERTAS · balde B — processo/registro — 690
 
 | ID | linha | severidade | dono | titulo |
 |---|--:|---|---|---|
@@ -1238,6 +1239,9 @@
 | `P-VISTORIA-CORRECOES-POR-SEMANA` | 19109 | BAIXA | sim | P-VISTORIA-CORRECOES-POR-SEMANA (2026-12-11) — a contagem de correções de vistoria por s |
 | `P-DOC-PADRAO-TELAS-P2-UMA-APARENCIA` | 19120 | BAIXA | sim | P-DOC-PADRAO-TELAS-P2-UMA-APARENCIA (2026-12-11) — `docs/padrao-de-telas.md` (P2) diz qu |
 | `P-M10-01-TELA-ORG-SUSPENSA` | 19132 | BAIXA | sim | P-M10-01-TELA-ORG-SUSPENSA (2026-12-13) — login não mostra mensagem própria de organizaç |
+| `P-08B-ROTULOS-CAMPOS-OUTROS-RECORTES` | 19143 | BAIXA | sim | P-08B-ROTULOS-CAMPOS-OUTROS-RECORTES (2026-12-12) — o detalhe dos outros recortes do ace |
+| `P-08B-AUTO-SOCORRO-NOME` | 19149 | BAIXA | sim | P-08B-AUTO-SOCORRO-NOME (2026-12-12) — o auto socorro do usuário antigo aparece como cód |
+| `P-08B-MENU-CONCESSAO-INDIVIDUAL` | 19167 | BAIXA | sim | P-08B-MENU-CONCESSAO-INDIVIDUAL (2026-12-12) — o item do menu do acervo some para quem s |
 
 ## ABERTAS · balde C — DIFERIDO-LEVE (lista nominal, vetavel) — 61
 
@@ -1305,7 +1309,7 @@
 | `P-O6R-B05-REDIS-HOST-DNS-DIFERIDO` | 3754 | — | **a atribuir** | P-O6R-B05-REDIS-HOST-DNS-DIFERIDO (2026-08-15 — bloco B-O6R-05) |
 | `P-REDIS-DEV-LIXO-DE-FILA` | 3798 | — | **a atribuir** | P-REDIS-DEV-LIXO-DE-FILA (2026-08-15 — achado lateral da junta do PR #353) |
 
-## FECHADAS — 350
+## FECHADAS — 351
 
 | ID | linha | severidade | dono | titulo |
 |---|--:|---|---|---|
@@ -1659,3 +1663,4 @@
 | `P-M0210B-TEXTO-PERMISSAO` | 19085 | BAIXA | sim | P-M0210B-TEXTO-PERMISSAO (2026-12-11) — o contrato da correção da vistoria dizia "só ges |
 | `P-REG-VOTOS-824` | 19098 | BAIXA | sim | P-REG-VOTOS-824 (2026-12-11) — a pré-revisão e os 2 votos do #824 no registro |
 | `P-M01-01-BC-1` | 19115 | — | sim | P-M01-01-BC-1 (2026-12-11) — lacunas de servidor da maquete de Outros destinos e Ordens  |
+| `P-08B-ROTA-SO-READ-YARD` | 19155 | BAIXA | sim | P-08B-ROTA-SO-READ-YARD (2026-12-12) — a rota do acervo só abria com a leitura do pátio |

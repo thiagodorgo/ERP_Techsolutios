@@ -25,26 +25,27 @@ const oldCodes = [
   "CONTA_BANCARIA_A_CONFIRMAR", "PESSOA_SEM_NOME", "TABELA_SEM_USO_NO_CODIGO", "MEDICAO_MISTURADA",
 ];
 const newCodes = ["M05_E01", "M05_E02", "M05_E03", "M05_E04", "M05_E05", "M05_E06"];
+const geographicIssueCodes = ["GEOGRAPHIC_EMPTY_CODE", "GEOGRAPHIC_EXTRA_UF", "GEOGRAPHIC_NAME_MISMATCH"];
 const executable = sql.split("\n").filter((line) => !line.trimStart().startsWith("--")).join("\n");
 const statements = executable.split(/;\s*\n/).map((part) => part.replace(/;\s*$/, "").trim())
   .filter((part) => part && !/^(BEGIN|COMMIT)$/i.test(part));
 const checkSql = (codes: readonly string[]) => `CHECK ("issue_code" IN (${codes.map((code) => `'${code}'`).join(", ")}))`;
 
-test("T-17a migração e catálogo preservam os 28 códigos na última recriação do CHECK", () => {
+test("T-17a migração e catálogo preservam a cadeia até a última recriação do CHECK (31 códigos)", () => {
   const lines = executable.trim().split("\n").map((line) => line.trim()).filter(Boolean);
   assert.equal(lines[0], "BEGIN;");
   assert.equal(lines.at(-1), "COMMIT;");
   assert.equal(statements.length, 2);
   assert.match(sql, /-- Rollback,/);
   assert.equal(/\b(?:DROP\s+TABLE|TRUNCATE|RENAME|DELETE)\b/i.test(executable), false);
-  assert.deepEqual([...LEGACY_IMPORT_ISSUE_CODES], [...oldCodes, ...newCodes]);
+  assert.deepEqual([...LEGACY_IMPORT_ISSUE_CODES], [...oldCodes, ...newCodes, ...geographicIssueCodes]);
   const migrations = readdirSync(path.join(ROOT, "prisma/migrations")).sort();
   const recreations = migrations.filter((name) => {
     const source = readFileSync(path.join(ROOT, "prisma/migrations", name, "migration.sql"), "utf8");
     return source.split(/\r?\n/).filter((line) => !line.trimStart().startsWith("--"))
       .join("\n").includes('ADD CONSTRAINT "legacy_import_issues_issue_code_check"');
   });
-  assert.equal(recreations.at(-1), MIGRATION);
+  assert.equal(recreations.at(-1), "20261213130000_add_m12_geographic_issue_codes");
   const codes = [...executable.matchAll(/'([A-Z0-9_]+)'/g)].map((match) => match[1]!);
   assert.deepEqual(codes, [...oldCodes, ...newCodes]);
   assert.equal(new Set(codes).size, 28);
@@ -131,8 +132,8 @@ async function expectedDefinition(codes: readonly string[]): Promise<string> {
   });
 }
 
-test("T-17b cadeia de migrações deixa CHECK de 28 códigos antes de reposição", async () => {
-  assert.equal(await definition(), await expectedDefinition([...oldCodes, ...newCodes]));
+test("T-17b cadeia de migrações deixa CHECK de 31 códigos antes de reposição", async () => {
+  assert.equal(await definition(), await expectedDefinition([...oldCodes, ...newCodes, ...geographicIssueCodes]));
 });
 
 test("T-17c prefixos falham atomicamente e 28 códigos entram por INSERT real", async () => {
@@ -161,7 +162,7 @@ test("T-17c prefixos falham atomicamente e 28 códigos entram por INSERT real", 
 });
 
 test("T-17d pg_get_constraintdef coincide com o texto inteiro de 28 códigos", async () => {
-  assert.deepEqual([...LEGACY_IMPORT_ISSUE_CODES], [...oldCodes, ...newCodes]);
+  assert.deepEqual([...LEGACY_IMPORT_ISSUE_CODES], [...oldCodes, ...newCodes, ...geographicIssueCodes]);
   const actual = await definition();
   const expected = await expectedDefinition([...oldCodes, ...newCodes]);
   assert.equal(actual, expected);

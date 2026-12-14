@@ -264,6 +264,22 @@ export function parsePeriodField(value: unknown): ImpoundPeriodField {
 // Aceita "YYYY-MM-DD" ou ISO completo. Data-only = meia-noite BR-LOCAL (fuso de negócio, parseBusinessDate),
 // NUNCA meia-noite UTC: o período é um intervalo de DIAS DE NEGÓCIO (aceite 009, "fim do dia 15 incluso").
 // O repositório fecha o fim do dia no periodEnd com endOfBusinessDay (fim do dia em São Paulo, inclusive).
+// B-LEG-M01-11 (11a) — deep link do painel: `?group=situation:<status-fsm>` abre na lista a MESMA população do
+// grupo 047. Devolve o status FSM; o serviço combina com queue/status (interseção). M-08 muta esta função para
+// ignorar o filtro.
+export function parseOptionalAnalyticsGroup(value: unknown): ImpoundStatus | undefined {
+  const raw = optionalString(value, 80);
+  if (raw === undefined) return undefined;
+  if (!raw.startsWith("situation:")) {
+    throw new ImpoundError(400, "IMPOUND_FILTER_INVALID", "invalid_group", "group must be a situation:<status> key from the dashboard.");
+  }
+  const status = raw.slice("situation:".length);
+  const normalized = status.toUpperCase();
+  if (!(IMPOUND_STATUSES as readonly string[]).includes(normalized)) {
+    throw new ImpoundError(400, "IMPOUND_FILTER_INVALID", "invalid_group", `Unknown dashboard group: ${raw}.`);
+  }
+  return normalized as ImpoundStatus;
+}
 export function parseOptionalDate(value: unknown, field: string): Date | undefined {
   const normalized = optionalString(value);
   if (normalized === undefined) return undefined;

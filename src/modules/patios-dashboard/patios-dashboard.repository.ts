@@ -1,6 +1,6 @@
 import type { ImpoundRepository } from "../impound/impound.repository.js";
 import type { NotificationRepository } from "../impound/impound.notifications.repository.js";
-import type { ImpoundStatus } from "../impound/impound.types.js";
+import type { ImpoundProcess, ImpoundStatus } from "../impound/impound.types.js";
 import type { AuctionSettlementRepository } from "../auction/auction.settlement.repository.js";
 import type { ChargeRepository } from "../charging/charge.repository.js";
 import { dailyNetCents } from "../charging/charge.repository.js";
@@ -9,7 +9,15 @@ import { dailyNetCents } from "../charging/charge.repository.js";
 import { centsToMoney as centsToCanonicalMoney } from "../charging/charge.validators.js";
 import type { ReleaseRepository } from "../release/release.repository.js";
 import type { YardRepository } from "../yard/yard.repository.js";
+import { canAccessScopedResource, type EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import { computeDeadlineAlerts, type DeadlineAlertSource } from "./patios-dashboard.notifications.js";
+import {
+  buildSituationGroups,
+  buildTwelveMonthEntries,
+  buildTwelveMonthKeys,
+  EM_PATIO_DASHBOARD_STATUSES,
+  sumTwelveMonthEntries,
+} from "./patios-dashboard.analytics.js";
 import {
   buildStatisticIndicators,
   emptyProcessesByPhase,
@@ -19,6 +27,9 @@ import {
   toStatisticDate,
   type PatiosDashboardSummary,
   type PatiosDashboardSummaryInput,
+  type PatiosDashboardAnalyticsGroup,
+  type PatiosDashboardEntriesMonth,
+  type PatiosDashboardLegacyCards,
   type PatiosStatistics,
   type PatiosStatisticsInput,
   type StatisticIndicatorKey,
@@ -159,8 +170,30 @@ export class InMemoryPatiosDashboardRepository implements PatiosDashboardReposit
    *   · Pendências Financeiras = FINANCIAMENTO ativo no corte ∪ débito em aberto no corte, o processo contado UMA vez.
    */
   async getStatistics(input: PatiosStatisticsInput): Promise<PatiosStatistics> {
-    const { tenantId, startDate, endDate, start, endExclusive, cutoff, indicator } = input;
-    const { items: processes } = await this.impound.listProcesses({ tenantId, limit: SCAN_LIMIT, offset: 0 });
+    const {
+      tenantId,
+      startDate,
+      endDate,
+      start,
+      endExclusive,
+      cutoff,
+      indicator,
+      analyticsType,
+      analyticsNow,
+      allowedYardIds,
+      allowedBranchIds,
+      allowedProfileIds,
+      requestedYardId,
+    } = input;
+    const { items: allProcesses } = await this.impound.listProcesses({ tenantId, limit: SCAN_LIMIT, offset: 0 });
+    const effectiveScope = this.buildEffectiveScope(allowedYardIds, allowedBranchIds, allowedProfileIds);
+    const processes: readonly ImpoundProcess[] = (
+      await Promise.all(
+        allProcesses.map(async (process) =>
+          (await this.processIsInScope(tenantId, effectiveScope, process, requestedYardId)) ? process : undefined,
+        ),
+      )
+    ).filter((process): process is ImpoundProcess => process !== undefined);
 
     const cohort = processes
       .filter((process) => process.enteredAt !== undefined && inWindow(process.enteredAt, start, endExclusive))
@@ -182,6 +215,16 @@ export class InMemoryPatiosDashboardRepository implements PatiosDashboardReposit
         if (!previousRelease || event.occurredAt.getTime() > previousRelease.getTime()) {
           releasedInPeriod.set(process.id, event.occurredAt);
         }
+      }
+      if (process.status === "TRANSFERRED_OUT" && process.frozenAt) {
+        if (inWindow(process.frozenAt, start, endExclusive)) {
+          const previousRelease = releasedInPeriod.get(process.id);
+          if (!previousRelease || process.frozenAt.getTime() > previousRelease.getTime()) {
+            releasedInPeriod.set(process.id, process.frozenAt);
+          }
+        }
+        const previousExit = exitByProcess.get(process.id);
+        if (!previousExit || process.frozenAt.getTime() > previousExit.getTime()) exitByProcess.set(process.id, process.frozenAt);
       }
     }
 
@@ -251,6 +294,11 @@ export class InMemoryPatiosDashboardRepository implements PatiosDashboardReposit
         };
       });
 
+    const analytics =
+      analyticsType === "situation"
+        ? this.buildSituationAnalytics(processes, cohort, analyticsNow ?? cutoff, new Set(exitByProcess.keys()))
+        : {};
+
     return {
       periodStart: startDate,
       periodEnd: endDate,
@@ -263,7 +311,82 @@ export class InMemoryPatiosDashboardRepository implements PatiosDashboardReposit
       }),
       analyticalList,
       monthlySeries: monthlySeries(startDate, endDate, cohort.map((process) => process.enteredAt), [...releasedInPeriod.values()]),
+      ...analytics,
     };
+  }
+
+  private buildEffectiveScope(
+    allowedYardIds?: readonly string[],
+    allowedBranchIds?: readonly string[],
+    allowedProfileIds?: readonly string[],
+  ): EffectiveUserAccessScope {
+    if (allowedYardIds === undefined && allowedBranchIds === undefined && allowedProfileIds === undefined) {
+      return {
+        organizationWide: true,
+        branchIds: new Set<string>(),
+        yardIds: new Set<string>(),
+        teamIds: new Set<string>(),
+        authorityIds: new Set<string>(),
+      };
+    }
+    return {
+      organizationWide: false,
+      branchIds: new Set(allowedBranchIds ?? []),
+      yardIds: new Set(allowedYardIds ?? []),
+      teamIds: new Set<string>(),
+      authorityIds: new Set(allowedProfileIds ?? []),
+    };
+  }
+
+  private async processIsInScope(
+    tenantId: string,
+    effectiveScope: EffectiveUserAccessScope,
+    process: ImpoundProcess,
+    requestedYardId?: string,
+  ): Promise<boolean> {
+    if (requestedYardId !== undefined && process.yardId !== requestedYardId) return false;
+    const yard = process.yardId ? await this.yard.findYardById(tenantId, process.yardId) : undefined;
+    const resourceScope = {
+      yardId: process.yardId ?? null,
+      branchId: yard?.branchId ?? null,
+      authorityId: process.profileId,
+    };
+    return canAccessScopedResource(effectiveScope, resourceScope);
+  }
+
+  private buildSituationAnalytics(
+    processes: readonly AnalyticsProcessRow[],
+    cohort: readonly AnalyticsProcessRow[],
+    now: Date,
+    exitedProcessIds: ReadonlySet<string>,
+  ): { readonly groups: readonly PatiosDashboardAnalyticsGroup[]; readonly legacyCards: PatiosDashboardLegacyCards; readonly twelveMonthEntries: readonly PatiosDashboardEntriesMonth[] } {
+    const countsByStatus = new Map<ImpoundStatus, number>();
+    for (const process of cohort) {
+      countsByStatus.set(process.status, (countsByStatus.get(process.status) ?? 0) + 1);
+    }
+    const groups = buildSituationGroups(countsByStatus, cohort.length);
+
+    const currentMonthKey = monthKeyOf(now);
+    const countsByMonth = new Map<string, number>();
+    for (const month of buildTwelveMonthKeys(now)) countsByMonth.set(month, 0);
+    let inYard = 0;
+    for (const process of processes) {
+      if (EM_PATIO_DASHBOARD_STATUSES.includes(process.status)) inYard += 1;
+      if (process.enteredAt) {
+        const month = monthKeyOf(process.enteredAt);
+        if (countsByMonth.has(month)) countsByMonth.set(month, (countsByMonth.get(month) ?? 0) + 1);
+      }
+    }
+    const retired = processes.filter((process) => exitedProcessIds.has(process.id)).length;
+    const twelveMonthEntries = buildTwelveMonthEntries(countsByMonth, now);
+    const legacyCards: PatiosDashboardLegacyCards = {
+      totalEntries12m: sumTwelveMonthEntries(countsByMonth, now),
+      currentMonthEntries: countsByMonth.get(currentMonthKey) ?? 0,
+      inYard,
+      retired,
+    };
+
+    return { groups, legacyCards, twelveMonthEntries };
   }
 
   async recordStatisticsExport(record: StatisticsExportRecord): Promise<void> {
@@ -274,6 +397,12 @@ export class InMemoryPatiosDashboardRepository implements PatiosDashboardReposit
 function centsToMoney(cents: number): string {
   return (cents / 100).toFixed(2);
 }
+
+type AnalyticsProcessRow = {
+  readonly id: string;
+  readonly enteredAt?: Date;
+  readonly status: ImpoundStatus;
+};
 
 type StatisticFacts = {
   readonly renajud: boolean;
