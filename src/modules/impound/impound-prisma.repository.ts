@@ -1006,6 +1006,13 @@ export class PrismaImpoundRepository implements ImpoundRepository {
             internal_objects: input.internalObjects ?? null,
             missing_equipment: input.missingEquipment ?? null,
             odometer_km: input.odometerKm ?? null,
+            // B-LEG-M02-13a — Ficha de Avaliação (aditiva, NULA por padrão).
+            door_count: input.doorCount ?? null,
+            manufacture_year: input.manufactureYear ?? null,
+            plate_condition: input.plateCondition ?? null,
+            fuel_type: input.fuelType ?? null,
+            fuel_quantity: input.fuelQuantity ?? null,
+            has_key: input.hasKey ?? null,
             observations: input.observations ?? null,
             signer_name: input.signerName ?? null,
             signature_status: input.signatureStatus ?? "ABSENT",
@@ -1031,6 +1038,13 @@ export class PrismaImpoundRepository implements ImpoundRepository {
             internal_objects: input.internalObjects,
             missing_equipment: input.missingEquipment,
             odometer_km: input.odometerKm,
+            // B-LEG-M02-13a — Ficha de Avaliação (compact: undefined não entra no UPDATE).
+            door_count: input.doorCount,
+            manufacture_year: input.manufactureYear,
+            plate_condition: input.plateCondition,
+            fuel_type: input.fuelType,
+            fuel_quantity: input.fuelQuantity,
+            has_key: input.hasKey,
             observations: input.observations,
             signer_name: input.signerName,
             signature_status: input.signatureStatus,
@@ -1390,6 +1404,13 @@ export class PrismaImpoundRepository implements ImpoundRepository {
         internal_objects: p.internalObjects,
         missing_equipment: p.missingEquipment,
         odometer_km: p.odometerKm,
+        // B-LEG-M02-13a — Ficha de Avaliação na projeção da correção (compact: undefined não entra).
+        door_count: p.doorCount,
+        manufacture_year: p.manufactureYear,
+        plate_condition: p.plateCondition,
+        fuel_type: p.fuelType,
+        fuel_quantity: p.fuelQuantity,
+        has_key: p.hasKey,
         observations: p.observations,
         signer_name: p.signerName,
         signature_status: p.signatureStatus,
@@ -2565,6 +2586,13 @@ type InspectionRecord = {
   readonly internal_objects: string | null;
   readonly missing_equipment: string | null;
   readonly odometer_km: Prisma.Decimal | null;
+  // B-LEG-M02-13a — Ficha de Avaliação.
+  readonly door_count: number | null;
+  readonly manufacture_year: number | null;
+  readonly plate_condition: string | null;
+  readonly fuel_type: string | null;
+  readonly fuel_quantity: Prisma.Decimal | null;
+  readonly has_key: boolean | null;
   readonly observations: string | null;
   readonly signer_name: string | null;
   readonly signature_status: string;
@@ -2591,6 +2619,13 @@ function mapInspection(record: InspectionRecord): IntakeInspection {
     missingEquipment: record.missing_equipment ?? undefined,
     // Decimal(10,1) → STRING (invariante; nunca number no domínio/payload).
     odometerKm: record.odometer_km !== null ? record.odometer_km.toFixed(1) : undefined,
+    // B-LEG-M02-13a — Ficha de Avaliação; fuel_quantity Decimal(10,1) → STRING (mesmo invariante).
+    doorCount: record.door_count ?? undefined,
+    manufactureYear: record.manufacture_year ?? undefined,
+    plateCondition: record.plate_condition ?? undefined,
+    fuelType: record.fuel_type ?? undefined,
+    fuelQuantity: record.fuel_quantity !== null ? record.fuel_quantity.toFixed(1) : undefined,
+    hasKey: record.has_key ?? undefined,
     observations: record.observations ?? undefined,
     signerName: record.signer_name ?? undefined,
     signatureStatus: record.signature_status as SignatureStatus,
