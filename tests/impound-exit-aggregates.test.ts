@@ -58,9 +58,11 @@ test("T-B2-03/T-B2-04..10: agregado usa um port, reconcilia total/baldes e exige
 
 test("T-B2-10: repositório Prisma deriva todos os agregados em uma única query raw", async () => {
   let queryCalls = 0;
+  let aggregateSql = "";
   const client = {
-    $queryRaw: async () => {
+    $queryRaw: async (query: { strings?: readonly string[] }) => {
       queryCalls += 1;
+      aggregateSql += query.strings?.join("?") ?? "";
       return [{
         total: 0n, monthly_series: [], by_destination: [], by_yard_days: [], by_court: [], by_yard: [],
         trend_current: 0n, trend_previous: 0n,
@@ -74,4 +76,7 @@ test("T-B2-10: repositório Prisma deriva todos os agregados em uma única query
     asOf: new Date("2026-12-11T23:59:59Z"),
   });
   assert.equal(queryCalls, 1);
+  assert.match(aggregateSql, /WHERE e\.tenant_id =/);
+  assert.match(aggregateSql, /AND e\.exit_at >=/);
+  assert.match(aggregateSql, /AND e\.exit_at <=/);
 });

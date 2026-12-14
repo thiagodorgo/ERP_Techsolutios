@@ -89,6 +89,19 @@ test("T-B2-04..13 DB: consulta única fecha a referência 106/12, reconcilia lis
       ...(record.courtName ? { court_name: record.courtName, court_case_number: `000${index}`, officer_name: "Oficial", order_reference: `Ofício ${index}` } : {}),
     })) });
 
+    const outsidePeriod = await admin.impoundProcess.create({ data: {
+      tenant_id: tenantA.id, yard_id: yardCentral.id, profile_id: profileA.id,
+      regime_scope: profileA.scope, regime_owner_notif_days: profileA.owner_notif_days, regime_notice_edict_day: profileA.notice_edict_day,
+      regime_auction_eligible_day: profileA.auction_eligible_day, regime_auction_edict_business_days: profileA.auction_edict_business_days,
+      regime_daily_model: profileA.daily_model, regime_daily_cap: profileA.daily_cap, regime_release_requirements: profileA.release_requirements,
+      status: "TRANSFERRED_OUT", entered_at: new Date("2026-05-01T12:00:00Z"), origin_authority: "Autoridade",
+      vehicle_unidentified: true, unidentified_reason: "Veículo de teste sem identificação",
+    } });
+    await admin.processExit.create({ data: {
+      tenant_id: tenantA.id, process_id: outsidePeriod.id, kind: "OTHER_DESTINATION", destination_type: "OTHER",
+      destination_label: "OTHER", exit_at: new Date("2026-06-15T12:00:00Z"), recorded_at: new Date("2026-06-15T12:00:00Z"),
+    } });
+
     const foreignProcess = await admin.impoundProcess.create({ data: {
       tenant_id: tenantB.id, yard_id: yardB.id, profile_id: profileB.id,
       regime_scope: profileB.scope, regime_owner_notif_days: profileB.owner_notif_days, regime_notice_edict_day: profileB.notice_edict_day,

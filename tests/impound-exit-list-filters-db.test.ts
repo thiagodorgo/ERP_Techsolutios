@@ -45,6 +45,11 @@ test("T-B2-01/T-B2-02 DB: filtros, total/página, origem e termo emitido sob rol
       tenant_id: tenantA.id, document_id: randomUUID(), process_id: judicial.id, document_type: "JUDICIAL_RELEASE_TERM",
       title: "Termo", version: 1, payload: {}, issued_at: new Date("2026-12-01T12:01:00Z"),
     } });
+    const otherDocumentOnly = await createProcess(tenantA.id, profileA, yardA.id, 91, "OTHER_DESTINATION", "OTHER");
+    await admin.impoundProcessDocument.create({ data: {
+      tenant_id: tenantA.id, document_id: randomUUID(), process_id: otherDocumentOnly.id, document_type: "OTHER_DESTINATION_TERM",
+      title: "Outro documento", version: 1, payload: {}, issued_at: new Date("2026-12-01T12:01:00Z"),
+    } });
     await createProcess(tenantB.id, profileB, yardB.id, 91, "JUDICIAL", "AUTHORITY");
 
     const repository = new RlsPrismaImpoundRepository(role.client);
@@ -57,6 +62,12 @@ test("T-B2-01/T-B2-02 DB: filtros, total/página, origem e termo emitido sob rol
     assert.equal(result.items[0]?.id, judicial.id);
     assert.equal(result.items[0]?.originProcessId, origin.id);
     assert.equal(result.items[0]?.termIssued, true);
+    const withoutJudicialTerm = await repository.listProcesses({
+      tenantId: tenantA.id, statuses: ["TRANSFERRED_OUT"], exitKinds: ["OTHER_DESTINATION"],
+      yardDaysMin: 91, destinationType: "OTHER", includeListColumns: true, limit: 10, offset: 0,
+    });
+    assert.equal(withoutJudicialTerm.total, 1);
+    assert.equal(withoutJudicialTerm.items[0]?.termIssued, false);
   } finally {
     await role.drop();
     await admin.$disconnect();
