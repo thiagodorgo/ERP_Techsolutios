@@ -17,6 +17,7 @@ import type { AddressInfo } from "node:net";
 import test from "node:test";
 
 import { createApp } from "../src/app.js";
+import { deriveBusinessDate } from "../src/config/business-time.js";
 import { createMemoryChargeService, getMemoryChargeRepositoryForTests } from "../src/modules/charging/charge.service.js";
 import type { Permission, Role } from "../src/modules/core-saas/permissions/catalog.js";
 import { CoreSaasRegistry } from "../src/modules/core-saas/services/core-saas.service.js";
@@ -54,7 +55,10 @@ function nowPlus(seconds = 5): Date {
 }
 
 function todayPeriod(): PatiosDashboardPeriodInput {
-  const today = new Date().toISOString().slice(0, 10);
+  // "Hoje" é o dia de NEGÓCIO (fuso do produto), o mesmo que o serviço usa para abrir a janela do período.
+  // O dia em UTC adianta-se ao de negócio entre 00:00 e 03:00 UTC: o período virava "amanhã" e o que o teste
+  // semeia com o relógio real ficava fora da janela (T-04 e T-27 vermelhos só nessa faixa de horário).
+  const today = deriveBusinessDate(new Date());
   return { startDate: today, endDate: today };
 }
 
