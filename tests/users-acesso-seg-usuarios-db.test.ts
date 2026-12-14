@@ -20,6 +20,7 @@ import {
   withApplicationName,
   type SettledOutcome,
 } from "./helpers/pg-barrier.js";
+import { dropDisposableGlobalRoles, ensureSharedGlobalRole } from "./helpers/shared-global-roles.js";
 
 // -----------------------------------------------------------------------------------------------
 // B-USERS-ACESSO-SEG — as fatias de USUÁRIO no caminho PRISMA (o de produção), com o código sob teste
@@ -93,24 +94,13 @@ if (!connectionString) {
       };
 
       for (const key of ["tenant_admin", "operator", "auditor"]) {
-        const existing = await admin.role.findFirst({
-          where: { key, tenant_id: null },
-          orderBy: { created_at: "asc" },
-          select: { id: true },
-        });
+        const shared = await ensureSharedGlobalRole(admin, { key, name: `Global ${key} (users-seg)`, scope: "system" });
 
-        if (existing) {
-          h.globalRoleIds.set(key, existing.id);
-          continue;
+        if (shared.created) {
+          h.createdGlobalRoleIds.push(shared.id);
         }
 
-        const created = await admin.role.create({
-          data: { key, name: `Global ${key} (users-seg)`, scope: "system" },
-          select: { id: true },
-        });
-
-        h.createdGlobalRoleIds.push(created.id);
-        h.globalRoleIds.set(key, created.id);
+        h.globalRoleIds.set(key, shared.id);
       }
 
       return h;
@@ -126,13 +116,8 @@ if (!connectionString) {
     try {
       await cleanupIdentityFixture(h.admin, h.tenantIds);
 
-      if (h.createdGlobalRoleIds.length > 0) {
-        await h.admin.$executeRaw`
-          DELETE FROM roles r
-          WHERE r.id = ANY(${h.createdGlobalRoleIds}::uuid[])
-            AND NOT EXISTS (SELECT 1 FROM user_role_assignments ura WHERE ura.role_id = r.id)
-        `;
-      }
+      // Papel de chave provisionada é catálogo compartilhado entre as suítes: fica (helpers/shared-global-roles.ts).
+      await dropDisposableGlobalRoles(h.admin, h.createdGlobalRoleIds);
     } finally {
       await h.role.drop();
       await h.admin.$disconnect();

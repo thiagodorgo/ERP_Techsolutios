@@ -12,6 +12,7 @@ import {
   getBaseUrl,
   type EphemeralRole,
 } from "./helpers/auth-identity-fixture.js";
+import { dropDisposableGlobalRoles, ensureSharedGlobalRole } from "./helpers/shared-global-roles.js";
 
 // -----------------------------------------------------------------------------------------------
 // B-USERS-ACESSO-SEG · S2 (Achado 1 — credencial no create) + UEM-01 (entrega única da provisória).
@@ -82,15 +83,10 @@ if (!connectionString) {
 
       // O papel do usuário criado é de catálogo (`operator`): a linha é GLOBAL (tenant_id nulo).
       for (const key of ["operator"]) {
-        const existing = await admin.role.findFirst({ where: { key, tenant_id: null }, select: { id: true } });
+        const shared = await ensureSharedGlobalRole(admin, { key, name: `Global ${key} (users-seg S2)`, scope: "system" });
 
-        if (!existing) {
-          const created = await admin.role.create({
-            data: { key, name: `Global ${key} (users-seg S2)`, scope: "system" },
-            select: { id: true },
-          });
-
-          createdGlobalRoleIds.push(created.id);
+        if (shared.created) {
+          createdGlobalRoleIds.push(shared.id);
         }
       }
 
@@ -142,13 +138,8 @@ if (!connectionString) {
       await closeServer(h.server);
       await cleanupIdentityFixture(h.admin, h.tenantIds);
 
-      if (h.createdGlobalRoleIds.length > 0) {
-        await h.admin.$executeRaw`
-          DELETE FROM roles r
-          WHERE r.id = ANY(${h.createdGlobalRoleIds}::uuid[])
-            AND NOT EXISTS (SELECT 1 FROM user_role_assignments ura WHERE ura.role_id = r.id)
-        `;
-      }
+      // Papel de chave provisionada é catálogo compartilhado entre as suítes: fica (helpers/shared-global-roles.ts).
+      await dropDisposableGlobalRoles(h.admin, h.createdGlobalRoleIds);
     } finally {
       await h.role.drop();
       await h.admin.$disconnect();

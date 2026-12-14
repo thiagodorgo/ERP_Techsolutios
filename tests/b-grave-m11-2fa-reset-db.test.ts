@@ -40,6 +40,7 @@ import {
   getBaseUrl,
   type EphemeralRole,
 } from "./helpers/auth-identity-fixture.js";
+import { dropDisposableGlobalRoles, ensureSharedGlobalRole } from "./helpers/shared-global-roles.js";
 
 const connectionString = process.env.DATABASE_URL;
 
@@ -980,12 +981,7 @@ if (!connectionString) {
 
       for (const platformRole of PLATFORM_ROLES) {
         const target = await targetOf(h, org, "field_technician");
-        const existingPlatformRole = await h.admin.role.findFirst({ where: { tenant_id: null, key: platformRole } });
-        const platform =
-          existingPlatformRole ??
-          (await h.admin.role.create({
-            data: { tenant_id: null, key: platformRole, name: `Papel ${platformRole}`, scope: "platform" },
-          }));
+        const platform = await ensureSharedGlobalRole(h.admin, { key: platformRole, name: `Papel ${platformRole}`, scope: "platform" });
 
         try {
           await h.admin.userRoleAssignment.create({
@@ -1019,8 +1015,9 @@ if (!connectionString) {
           await h.admin.userRoleAssignment.deleteMany({
             where: { tenant_id: org.tenantId, user_id: target.userId, role_id: platform.id },
           });
-          if (existingPlatformRole === null) {
-            await h.admin.role.delete({ where: { id: platform.id } });
+          if (platform.created) {
+            // Só o papel descartável sai (`platform_admin`); o de chave provisionada é catálogo compartilhado.
+            await dropDisposableGlobalRoles(h.admin, [platform.id]);
           }
         }
       }
@@ -1669,12 +1666,7 @@ if (!connectionString) {
 
     const { PLATFORM_ROLES } = await import("../src/modules/core-saas/permissions/catalog.js");
     const platformKey = PLATFORM_ROLES[0]!;
-    const existingPlatformRole = await h.admin.role.findFirst({ where: { tenant_id: null, key: platformKey } });
-    const platform =
-      existingPlatformRole ??
-      (await h.admin.role.create({
-        data: { tenant_id: null, key: platformKey, name: `Papel ${platformKey}`, scope: "platform" },
-      }));
+    const platform = await ensureSharedGlobalRole(h.admin, { key: platformKey, name: `Papel ${platformKey}`, scope: "platform" });
 
     try {
       // O par de Y acumula `support` (do próprio pátio) e o papel de PLATAFORMA: a recusa vem do papel
@@ -1703,8 +1695,9 @@ if (!connectionString) {
       await h.admin.userRoleAssignment.deleteMany({
         where: { tenant_id: peer.tenantId, user_id: peer.userId, role_id: platform.id },
       });
-      if (existingPlatformRole === null) {
-        await h.admin.role.delete({ where: { id: platform.id } });
+      if (platform.created) {
+        // Só o papel descartável sai; o de chave provisionada é catálogo compartilhado (helpers/shared-global-roles.ts).
+        await dropDisposableGlobalRoles(h.admin, [platform.id]);
       }
     }
   });
