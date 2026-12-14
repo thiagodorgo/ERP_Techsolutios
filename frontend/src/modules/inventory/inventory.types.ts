@@ -6,6 +6,19 @@
 
 export type InventoryAbcClass = "A" | "B" | "C";
 
+// B-LEG-M13-08 (fatia 08b) — linha do ranking de consumo (GET /inventory-items/consumption-ranking):
+// itens que mais saíram/consumiram nos últimos 12 meses, com valor consumido e classe ABC calculados
+// NO SERVIDOR (o frontend só formata — nunca recalcula dinheiro). `position` = posição na janela (1-based).
+export type ConsumptionRankingItem = {
+  readonly id: string;
+  readonly sku: string;
+  readonly name: string;
+  readonly abcClass: InventoryAbcClass;
+  readonly consumedQuantity: number;
+  readonly consumedValue: number;
+  readonly position: number;
+};
+
 // Ω4C PR-08 — o razão ganha os movimentos de custódia LINK/UNLINK (par irmão de transferência
 // BASE↔custódia). Continua imutável: só POST (sem edição/exclusão); correção = estorno compensatório.
 export type StockMovementType = "entrada" | "saida" | "consumo" | "ajuste" | "link" | "unlink";

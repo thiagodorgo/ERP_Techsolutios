@@ -1,0 +1,28 @@
+import type { EstoqueViewModel } from "./estoque.shared";
+import {
+  EstoqueAbas,
+  EstoqueCabecalho,
+  EstoqueConteudo,
+  EstoqueEstados,
+  EstoqueKpis,
+  RankingConsumo,
+  estoqueSectionStyle,
+} from "./estoque.shared";
+
+// B-LEG-M13-08 (fatia 08b) — Aparência A "Padrão fiel com BI": o miolo fiel da tela atual (cabeçalho + busca,
+// abas, KPIs clicáveis, tabela densa), com o novo bloco "Ranking de consumo" acima do conteúdo. Composição pura
+// — o modelo vem pronto do contêiner; nada de fetch, estado de negócio ou cálculo monetário aqui.
+export function EstoqueViewA(model: EstoqueViewModel) {
+  return (
+    <div data-aparencia="A" style={{ color: "#0F172A" }}>
+      <EstoqueCabecalho model={model} />
+      <EstoqueAbas model={model} />
+      <EstoqueEstados model={model} />
+      <EstoqueKpis model={model} />
+      <div style={estoqueSectionStyle}>
+        <RankingConsumo model={model} />
+      </div>
+      <EstoqueConteudo model={model} />
+    </div>
+  );
+}
