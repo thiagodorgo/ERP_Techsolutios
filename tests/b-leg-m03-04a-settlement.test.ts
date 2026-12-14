@@ -122,10 +122,12 @@ async function seedRemoval(who: ChargeActorContext, processId: string, amount: s
   });
 }
 
-test("T-01: quitação total grava UM título, UM recebimento, saldo zero e carimba todas as linhas", async () => {
+test("T-M02-14-03: quitação total sem vistoria de recepção", async () => {
   resetAll();
   const tenantId = randomUUID();
   const processId = await openProcess(tenantId);
+  const intake = await getMemoryImpoundRepositoryForTests().getIntakeState(tenantId, processId);
+  assert.equal(intake?.inspection, undefined, "a recepção começa sem vistoria");
   const service = createMemoryChargeService();
   const who = actor(tenantId);
   await seedRemoval(who, processId, "150.00");
@@ -174,6 +176,7 @@ test("T-01: quitação total grava UM título, UM recebimento, saldo zero e cari
     assert.ok(line.settledAt, `a linha ${line.kind} foi carimbada`);
   }
   assert.equal((await service.getReleaseChargeState(tenantId, processId))?.debtsSettled, true);
+  assert.equal((await getMemoryImpoundRepositoryForTests().getIntakeState(tenantId, processId))?.inspection, undefined);
 });
 
 test("T-02: replay devolve o recibo original; mesma chave com corpo diverso dá 409; outro ator não colide", async () => {

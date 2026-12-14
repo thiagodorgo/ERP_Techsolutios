@@ -4,6 +4,7 @@ import type {
   FinancialSummary,
   FinancialSummarySource,
   FinancialSummaryData,
+  PaymentMethodSettlement,
   RecentTitle,
 } from "./financial-summary.types";
 import { emptyFinancialSummary } from "./financial-summary.types";
@@ -36,6 +37,9 @@ export function adaptFinancialSummaryResponse(payload: unknown, source: Financia
       cheques: readCheques(readRecord(data.cheques)),
       cashFlow: readCashFlow(data.cashFlow ?? data.cash_flow),
       recentTitles: readRecentTitles(data.recentTitles ?? data.recent_titles),
+      // B-LEG-M13-08 (08a, E4-A): OPCIONAL e fail-closed — ausente/inválido vira undefined (bloco de meio degrada), nunca
+      // invalida o resumo inteiro.
+      settledByPaymentMethod: readSettledByPaymentMethod(data.settledByPaymentMethod ?? data.settled_by_payment_method),
       source,
     };
   } catch (error) {
@@ -121,6 +125,33 @@ function readRecentTitles(value: unknown): RecentTitle[] {
       overdue: bool(record, ["overdue"]),
     };
   });
+}
+
+// B-LEG-M13-08 (08a, E4-A) — leitura OPCIONAL e fail-closed: array inválido ou item com número/rótulo faltando degrada o
+// bloco (undefined), NUNCA lança (não derruba o resumo). O backend sempre manda os seis meios + "Outro" quando houver.
+function readSettledByPaymentMethod(value: unknown): readonly PaymentMethodSettlement[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const out: PaymentMethodSettlement[] = [];
+  for (const raw of value) {
+    const record = readRecord(raw);
+    const paymentMethod = str(record, ["paymentMethod", "payment_method"]);
+    const inflow = optionalNum(record, ["inflow"]);
+    const outflow = optionalNum(record, ["outflow"]);
+    const net = optionalNum(record, ["net"]);
+    const entryCount = optionalNum(record, ["entryCount", "entry_count"]);
+    if (paymentMethod === undefined || inflow === undefined || outflow === undefined || net === undefined || entryCount === undefined) return undefined;
+    out.push({ paymentMethod, inflow, outflow, net, entryCount });
+  }
+  return out;
+}
+
+function optionalNum(record: Record<string, unknown> | undefined, keys: readonly string[]): number | undefined {
+  if (!record) return undefined;
+  for (const key of keys) {
+    const value = record[key];
+    if (typeof value === "number" && Number.isFinite(value)) return value;
+  }
+  return undefined;
 }
 
 function readRecord(value: unknown): Record<string, unknown> | undefined {

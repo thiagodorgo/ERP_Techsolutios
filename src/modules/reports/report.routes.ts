@@ -5,20 +5,31 @@ import { requirePermission } from "../core-saas/middleware/rbac.middleware.js";
 import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
 import type { Permission } from "../core-saas/permissions/catalog.js";
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
+import { ProcessReportController, type ProcessReportServiceResolver } from "./report.process.controller.js";
 import { ReportController, type ReportServiceResolver } from "./report.controller.js";
 import type { ReportExportFile } from "./report.types.js";
 
 export const REPORT_PERMISSIONS = { read: "reports:read", money: "reports:money:read", export: "reports:export" } as const satisfies Record<string, Permission>;
 
-export function createReportRouter(resolveService?: ReportServiceResolver): Router {
-  const router = Router(); const controller = new ReportController(resolveService);
-  router.use(tenantContextMiddleware); router.use(createPersistentRbacContextMiddleware());
-  router.get("/reports/scopes", requirePermission(REPORT_PERMISSIONS.read), handleAsyncRoute(async (request, response) => sendJson(response, await controller.listScopes(request))));
-  router.get("/reports/financial-titles", requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.money), handleAsyncRoute(async (request, response) => sendJson(response, await controller.listFinancialTitles(request))));
+export function createReportRouter(resolveService?: ReportServiceResolver, resolveProcessService?: ProcessReportServiceResolver): Router {
+  const router = Router();
+  const controller = new ProcessReportController(resolveProcessService);
+  const reportController = new ReportController(resolveService);
+  router.use(tenantContextMiddleware);
+  router.use(createPersistentRbacContextMiddleware());
+  router.get("/reports/scopes", requirePermission(REPORT_PERMISSIONS.read), handleAsyncRoute(async (request, response) => sendJson(response, await reportController.listScopes(request))));
+  router.get("/reports/financial-titles", requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.money), handleAsyncRoute(async (request, response) => sendJson(response, await reportController.listFinancialTitles(request))));
   // B-LEG-M13-03 F1 — estoque em custódia com dias e saldo devedor (dinheiro: read + money).
-  router.get("/reports/stock", requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.money), handleAsyncRoute(async (request, response) => sendJson(response, await controller.listStock(request))));
-  router.get("/reports/financial-titles/export", requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.money), requirePermission(REPORT_PERMISSIONS.export), handleAsyncRoute(async (request, response) => sendExport(response, await controller.export(request))));
-  router.get("/reports/exports/:exportJobId", requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.money), requirePermission(REPORT_PERMISSIONS.export), handleAsyncRoute(async (request, response) => sendExport(response, await controller.getExport(request))));
+  router.get("/reports/stock", requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.money), handleAsyncRoute(async (request, response) => sendJson(response, await reportController.listStock(request))));
+  router.get("/reports/financial-titles/export", requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.money), requirePermission(REPORT_PERMISSIONS.export), handleAsyncRoute(async (request, response) => sendExport(response, await reportController.export(request))));
+  router.get("/reports/exports/:exportJobId", requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.money), requirePermission(REPORT_PERMISSIONS.export), handleAsyncRoute(async (request, response) => sendExport(response, await reportController.getExport(request))));
+  // B-LEG-M13-02 — entrada e saída de veículos e remoções/guarda (read; export nas rotas de arquivo; NUNCA money).
+  router.get("/reports/process-movements", requirePermission(REPORT_PERMISSIONS.read), handleAsyncRoute(async (request, response) => sendJson(response, await controller.processMovements(request))));
+  router.get("/reports/process-movements/export", requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.export), handleAsyncRoute(async (request, response) => sendExport(response, await controller.exportProcessMovements(request))));
+  router.get("/reports/process-movements/exports/:exportJobId", requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.export), handleAsyncRoute(async (request, response) => sendExport(response, await controller.getProcessMovementsExport(request))));
+  router.get("/reports/removals", requirePermission(REPORT_PERMISSIONS.read), handleAsyncRoute(async (request, response) => sendJson(response, await controller.removals(request))));
+  router.get("/reports/removals/export", requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.export), handleAsyncRoute(async (request, response) => sendExport(response, await controller.exportRemovals(request))));
+  router.get("/reports/removals/exports/:exportJobId", requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.export), handleAsyncRoute(async (request, response) => sendExport(response, await controller.getRemovalsExport(request))));
   return router;
 }
 

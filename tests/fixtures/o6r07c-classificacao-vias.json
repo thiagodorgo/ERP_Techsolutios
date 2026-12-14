@@ -555,6 +555,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/fiscal/process-summaries": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/fuel-logs": {
   "classe": "LEITURA",
   "n": 1
@@ -651,6 +655,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/impound-processes/:processId/charges/:chargeId/nfse/pdf": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/impound-processes/:processId/charges/statement": {
   "classe": "LEITURA",
   "n": 1
@@ -700,6 +708,10 @@
   "n": 1
  },
  "ROTA GET /api/v1/impound-processes/:processId/external-vehicle-lookups": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/impound-processes/:processId/fiscal-documents": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -1276,6 +1288,30 @@
   "n": 1
  },
  "ROTA GET /api/v1/reports/financial-titles/export": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/reports/process-movements": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/reports/process-movements/export": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/reports/process-movements/exports/:exportJobId": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/reports/removals": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/reports/removals/export": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/reports/removals/exports/:exportJobId": {
   "classe": "LEITURA",
   "n": 1
  },

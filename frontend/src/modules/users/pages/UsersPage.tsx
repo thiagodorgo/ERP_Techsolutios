@@ -209,6 +209,11 @@ function PermitsColumn({
   );
 }
 
+/** B-LEG-M11-08b — "Procurar em Usuários do ERP" (acervo do sistema velho) abre a tela já buscando pelo `?q=` da URL. */
+export function initialUsersSearch(search: string): string {
+  return new URLSearchParams(search).get("q")?.trim() ?? "";
+}
+
 export function UsersPage() {
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
@@ -226,7 +231,7 @@ export function UsersPage() {
   const sessionsQuery = useSessions({ enabled: canSeeSessions });
   const rolesQuery = useRoleDefinitions(canSeeRoles);
 
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useState(() => initialUsersSearch(typeof window === "undefined" ? "" : window.location?.search ?? ""));
   const [roleFilter, setRoleFilter] = useState("all");
   const [alvo, setAlvo] = useState<string | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);

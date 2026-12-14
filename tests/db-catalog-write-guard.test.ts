@@ -235,6 +235,14 @@ const FROZEN_ALLOWLIST: ReadonlyMap<string, { readonly count: number; readonly r
       },
     ],
     [
+      "patios-dashboard-analytics-db.test.ts",
+      {
+        count: 2,
+        reason:
+          "B-LEG-M01-11 fatia 11a (#848): as 2 ocorrências são o rótulo literal 'SEM GRANT' (linhas 900 e 923) que casa com o padrão GRANT da varredura léxica — não é SQL de catálogo. O papel efêmero NOSUPERUSER NOBYPASSRLS é criado por createEphemeralRole do arnês (tests/helpers/auth-identity-fixture.ts) dentro de withRoleCatalogLock; nenhuma escrita de catálogo crua neste arquivo",
+      },
+    ],
+    [
       "b-leg-m08-06-print-atomicity-db.test.ts",
       {
         count: 12,

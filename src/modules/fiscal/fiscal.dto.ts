@@ -32,3 +32,14 @@ export function toFiscalDocumentDto(document: import("./fiscal-document.types.js
     recipientRole: document.recipientRole,
   };
 }
+
+export function toFiscalDocumentListDto(document: import("./fiscal-document.service.js").FiscalDocumentListItem) {
+  return {
+    id: document.id,
+    chargeId: document.chargeId,
+    documentType: document.documentType,
+    status: document.status,
+    canOpen: document.canOpen,
+    issuedAt: document.issuedAt?.toISOString() ?? null,
+  };
+}

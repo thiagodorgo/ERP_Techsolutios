@@ -1,15 +1,11 @@
 import { env } from "../../config/env.js";
 import type { BranchRepository } from "../branches/branch.repository.js";
 import { getMemoryBranchRepositoryForTests } from "../branches/branch.service.js";
-import {
-  canAccessScopedResource,
-  resolveActorAccessScope,
-  type UserAccessScopeReader,
-} from "../core-saas/access-scope/user-access-scope.js";
+import type { UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
 import { getMemoryUserAccessScopeStoreForTests } from "../core-saas/services/user-access-scope.service.js";
 import type { ImpoundProcess } from "../impound/impound.types.js";
 import type { ImpoundRepository } from "../impound/impound.repository.js";
-import { getMemoryImpoundRepositoryForTests } from "../impound/impound.service.js";
+import { ImpoundService, getMemoryImpoundRepositoryForTests } from "../impound/impound.service.js";
 import type { ReleaseRepository } from "../release/release.repository.js";
 import { getMemoryReleaseRepositoryForTests } from "../release/release.service.js";
 import type { VehicleTypeRepository } from "../vehicle-types/vehicle-types.repository.js";
@@ -60,12 +56,50 @@ type Resolution = {
 // lê pessoa, papel, contato nem retrato, não grava trilha de dado pessoal e devolve `party: null`. Um
 // `party_id` antigo só é validado como UUID e é IGNORADO.
 export class ProcessDocumentService {
+  private readonly impound: Pick<ImpoundRepository, "findProcessById">;
+  private readonly releases: Pick<ReleaseRepository, "getActiveReleaseView">;
+  private readonly readers?: ExitDocumentReaders;
+  private readonly accessScopes?: UserAccessScopeReader;
+  private readonly processGate?: Pick<ImpoundService, "get">;
+
+  constructor(
+    prints: ProcessDocumentPrintRepository,
+    impound: Pick<ImpoundRepository, "findProcessById">,
+    releases: Pick<ReleaseRepository, "getActiveReleaseView">,
+    readers: ExitDocumentReaders,
+    processGate?: Pick<ImpoundService, "get">,
+  );
+  constructor(
+    prints: ProcessDocumentPrintRepository,
+    legacyRoles: unknown,
+    legacyParties: unknown,
+    impound: Pick<ImpoundRepository, "findProcessById">,
+    releases: Pick<ReleaseRepository, "getActiveReleaseView">,
+    accessScopes?: UserAccessScopeReader,
+    processGate?: Pick<ImpoundService, "get">,
+  );
   constructor(
     private readonly prints: ProcessDocumentPrintRepository,
-    private readonly impound: Pick<ImpoundRepository, "findProcessById">,
-    private readonly releases: Pick<ReleaseRepository, "getActiveReleaseView">,
-    private readonly readers: ExitDocumentReaders,
-  ) {}
+    second: unknown,
+    third: unknown,
+    fourth: unknown,
+    fifth?: unknown,
+    sixth?: UserAccessScopeReader,
+    seventh?: Pick<ImpoundService, "get">,
+  ) {
+    if (isExitDocumentReaders(fourth)) {
+      this.impound = second as Pick<ImpoundRepository, "findProcessById">;
+      this.releases = third as Pick<ReleaseRepository, "getActiveReleaseView">;
+      this.readers = fourth;
+      this.accessScopes = fourth.accessScopes;
+      this.processGate = fifth as Pick<ImpoundService, "get"> | undefined;
+      return;
+    }
+    this.impound = fourth as Pick<ImpoundRepository, "findProcessById">;
+    this.releases = fifth as Pick<ReleaseRepository, "getActiveReleaseView">;
+    this.accessScopes = sixth;
+    this.processGate = seventh;
+  }
 
   // GET /impound-processes/:id/exit-documents/:documentType
   async issue(
@@ -151,21 +185,30 @@ export class ProcessDocumentService {
     return { process, party: null, role: null, release, personal: false };
   }
 
-  // O PORTÃO comum das três rotas, com o MESMO ator: processo inexistente, de outra organização ou fora do
-  // pátio/autoridade concedidos ⇒ o mesmo 404 (nunca 403, para não revelar existência). Falha fechada.
+  // O portão comum preserva o recorte novo da F04b e devolve o mesmo 404 para processo inexistente,
+  // de outra organização ou fora do pátio/autoridade concedidos.
   private async requireProcess(actor: PartyActor, processId: string): Promise<ImpoundProcess> {
     const normalizedId = uuid(processId, "processId");
-    const process = await this.impound.findProcessById(actor.tenantId, normalizedId);
-    if (!process) throw notFound();
-    const scope = await resolveActorAccessScope(this.readers.accessScopes, { tenantId: actor.tenantId, userId: actor.userId });
-    if (!canAccessScopedResource(scope, { yardId: process.yardId, authorityId: process.profileId })) throw notFound();
-    return process;
+    // EMENDA-READER: sem reader, 503 antes de qualquer consulta delegada, em memória e em Prisma.
+    if (!this.accessScopes) {
+      throw new PartyError(503, "SCOPE_READER_UNAVAILABLE", "scope_reader_unavailable", "Access scope reader is unavailable.");
+    }
+    const gate = this.processGate ?? new ImpoundService(this.impound as ImpoundRepository, undefined, this.accessScopes);
+    try {
+      return await gate.get(actor, normalizedId); // segrecorte:F04b:document predicate
+    } catch (error) {
+      if (typeof error === "object" && error !== null && "statusCode" in error && error.statusCode === 404) throw notFound();
+      throw error;
+    }
   }
 
   // O envelope do impresso (ERRATA-R2 2), lido do MESMO tenant depois do portão, com as fontes do termo de
   // liberação (release.service.ts getTerm) e sem exigir liberação ativa. Pátio ou filial não resolvidos ⇒ 404
   // antes de registrar ou imprimir; valor opcional ausente ⇒ "" (o papel deixa a célula vazia).
   private async readPrintEnvelope(tenantId: string, process: ImpoundProcess, issuedAt: Date): Promise<ExitDocumentPrintEnvelope> {
+    if (!this.readers) {
+      throw new PartyError(503, "SCOPE_READER_UNAVAILABLE", "scope_reader_unavailable", "Access scope reader is unavailable.");
+    }
     const yard = process.yardId ? await this.readers.yards.findYardById(tenantId, process.yardId) : undefined;
     if (!yard) throw notFound();
     const branch = yard.branchId ? await this.readers.branches.findById(tenantId, yard.branchId) : undefined;
@@ -205,6 +248,9 @@ export class ProcessDocumentService {
 
   // Um acesso por pessoa, ANTES de responder (§3.4). Só existe quando houver pessoa no documento.
   private async logPersonalAccess(actor: PartyActor, partyId: string): Promise<void> {
+    if (!this.readers) {
+      throw new PartyError(503, "SCOPE_READER_UNAVAILABLE", "scope_reader_unavailable", "Access scope reader is unavailable.");
+    }
     await this.readers.parties.logAccess(this.personalAccessInput(actor, partyId));
   }
 
@@ -217,6 +263,10 @@ export class ProcessDocumentService {
       purpose: EXIT_DOCUMENT_ACCESS_PURPOSE,
     };
   }
+}
+
+function isExitDocumentReaders(value: unknown): value is ExitDocumentReaders {
+  return typeof value === "object" && value !== null && "accessScopes" in value && "yards" in value && "parties" in value;
 }
 
 function notFound(): PartyError {
@@ -262,11 +312,14 @@ function memoryExitDocumentReaders(): ExitDocumentReaders {
 }
 
 export function createMemoryProcessDocumentService(): ProcessDocumentService {
+  const impound = getMemoryImpoundRepositoryForTests();
+  const readers = memoryExitDocumentReaders();
   return new ProcessDocumentService(
     memoryPrintRepository,
-    getMemoryImpoundRepositoryForTests(),
+    impound,
     getMemoryReleaseRepositoryForTests(),
-    memoryExitDocumentReaders(),
+    readers,
+    new ImpoundService(impound, undefined, readers.accessScopes),
   );
 }
 
@@ -281,34 +334,38 @@ export function resetProcessDocumentRuntimeForTests(): void {
 
 export async function createDefaultProcessDocumentService(): Promise<ProcessDocumentService> {
   if (env.CORE_SAAS_PERSISTENCE !== "prisma") return createMemoryProcessDocumentService();
-  defaultPromise ??= (async () => {
-    const [
-      { prisma },
-      { createPrismaProcessDocumentPrintRepository },
-      { createPrismaImpoundRepository },
-      { createPrismaReleaseRepository },
+  defaultPromise ??= import("../../database/prisma.js").then(({ prisma }) => buildPrismaProcessDocumentService(prisma));
+  return defaultPromise;
+}
+
+export async function buildPrismaProcessDocumentService(client: import("@prisma/client").PrismaClient): Promise<ProcessDocumentService> {
+  const [
+      { RlsPrismaProcessDocumentPrintRepository },
+      { RlsPrismaImpoundRepository },
+      { RlsPrismaReleaseRepository },
+      { RlsUserAccessScopeRepository },
       { buildPrismaReleaseTermReaders },
-    ] = await Promise.all([
-      import("../../database/prisma.js"),
-      import("./process-document-prisma.repository.js"),
-      import("../impound/impound-prisma.repository.js"),
-      import("../release/release-prisma.repository.js"),
-      import("../release/release.service.js"),
-    ]);
-    const [prints, impound, releases] = await Promise.all([
-      createPrismaProcessDocumentPrintRepository(),
-      createPrismaImpoundRepository(),
-      createPrismaReleaseRepository(),
-    ]);
-    // Um leitor só de produção para o escopo: RlsUserAccessScopeRepository(prisma), o mesmo do termo de liberação.
-    const termReaders = buildPrismaReleaseTermReaders(prisma);
-    return new ProcessDocumentService(prints, impound, releases, {
-      accessScopes: termReaders.accessScopes,
+  ] = await Promise.all([
+    import("./process-document-prisma.repository.js"),
+    import("../impound/impound-prisma.repository.js"),
+    import("../release/release-prisma.repository.js"),
+    import("../core-saas/repositories/user-access-scope.repository.js"),
+    import("../release/release.service.js"),
+  ]);
+  const scopeReader: UserAccessScopeReader = new RlsUserAccessScopeRepository(client); // segrecorte:F04b wire
+  const impound = new RlsPrismaImpoundRepository(client);
+  const termReaders = buildPrismaReleaseTermReaders(client);
+  return new ProcessDocumentService(
+    new RlsPrismaProcessDocumentPrintRepository(client),
+    impound,
+    new RlsPrismaReleaseRepository(client),
+    {
+      accessScopes: scopeReader,
       yards: termReaders.yards,
       branches: termReaders.branches,
       vehicleTypes: termReaders.vehicleTypes,
       parties: termReaders.parties,
-    });
-  })();
-  return defaultPromise;
+    },
+    new ImpoundService(impound, undefined, scopeReader),
+  );
 }

@@ -147,6 +147,7 @@ void main() {
         _key,
         kExecucaoGuinchoAppearanceKey,
         kDetalheOsAppearanceKey,
+        kVistoriaPatioAppearanceKey,
       ]);
       final screen = appAppearanceScreens.firstWhere((s) => s.key == _key);
       expect(screen.label, 'Localização e aviso de uso');

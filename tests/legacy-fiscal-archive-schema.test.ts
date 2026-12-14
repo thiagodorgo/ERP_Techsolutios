@@ -26,6 +26,7 @@ const MIGRATION = "20261204140000_add_fiscal_archive_issue_codes";
 const migrationSql = readFileSync(path.join(ROOT, "prisma", "migrations", MIGRATION, "migration.sql"), "utf8").replaceAll("\r\n", "\n");
 const partyMigrationSql = readFileSync(path.join(ROOT, "prisma", "migrations", "20261205152000_add_party_import_issue_codes", "migration.sql"), "utf8").replaceAll("\r\n", "\n");
 const m05MigrationSql = readFileSync(path.join(ROOT, "prisma", "migrations", "20261211090000_add_m05_legacy_issue_codes", "migration.sql"), "utf8").replaceAll("\r\n", "\n");
+const geoMigrationSql = readFileSync(path.join(ROOT, "prisma", "migrations", "20261213130000_add_m12_geographic_issue_codes", "migration.sql"), "utf8").replaceAll("\r\n", "\n");
 const expectedSchema = readFileSync(path.join(ROOT, "docs", "migracao-legado", "esquema-esperado.csv"), "utf8").replaceAll("\r\n", "\n").trim().split("\n").slice(1);
 
 test("B-LEG-M07-08 E1: as três tabelas fiscais têm versão própria e cobrem exatamente as colunas do esquema esperado", () => {
@@ -153,7 +154,21 @@ test("B-LEG-M07-08 E5: espera fiscal FIS_* entra no catálogo e na trava do banc
     "M05_E01", "M05_E02", "M05_E03", "M05_E04", "M05_E05", "M05_E06",
   ]);
   assert.deepEqual(allCodes.filter((code) => !m05Codes.includes(code)), []);
-  assert.deepEqual([...LEGACY_IMPORT_ISSUE_CODES].sort(), m05Codes, "o catálogo equivale à união cumulativa das migrações");
+  const geoExecutable = geoMigrationSql.split("\n").filter((line) => !line.trimStart().startsWith("--")).join("\n");
+  const geoLines = geoExecutable.split("\n").map((line) => line.trim()).filter(Boolean);
+  assert.equal(geoLines[0], "BEGIN;");
+  assert.equal(geoLines.at(-1), "COMMIT;");
+  assert.equal(/\b(?:DROP\s+TABLE|TRUNCATE|RENAME)\b/i.test(geoExecutable), false);
+  const geoList = /ADD CONSTRAINT "legacy_import_issues_issue_code_check" CHECK \("issue_code" IN \(([^)]*)\)\)/.exec(geoExecutable);
+  assert.ok(geoList, "a migração M12-01a0 recria o CHECK com lista completa");
+  const geoCodes = [...geoList![1]!.matchAll(/'([A-Z0-9_]+)'/g)].map((match) => match[1]!).sort();
+  assert.equal(geoCodes.length, 31);
+  assert.equal(new Set(geoCodes).size, 31);
+  assert.deepEqual(geoCodes.filter((code) => !m05Codes.includes(code)), [
+    "GEOGRAPHIC_EMPTY_CODE", "GEOGRAPHIC_EXTRA_UF", "GEOGRAPHIC_NAME_MISMATCH",
+  ]);
+  assert.deepEqual(m05Codes.filter((code) => !geoCodes.includes(code)), []);
+  assert.deepEqual([...LEGACY_IMPORT_ISSUE_CODES].sort(), geoCodes, "o catálogo equivale à união cumulativa das migrações");
   assert.equal(/\b(?:DROP\s+TABLE|TRUNCATE|RENAME)\b/i.test(migrationSql), false);
   assert.match(migrationSql, /ADD CONSTRAINT "legacy_import_issues_issue_code_check"/);
 });
