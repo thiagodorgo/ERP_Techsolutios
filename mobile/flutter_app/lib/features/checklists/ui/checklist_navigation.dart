@@ -20,3 +20,7 @@ String checklistComparisonLocation({
   required String checklistId,
   required String workOrderId,
 }) => '/checklists/$checklistId/comparison?workOrderId=$workOrderId';
+
+/// B-LEG-M02-03c — a lista de custódias do pátio (entrada da vistoria sem OS).
+/// A vistoria em si abre por [checklistRunLocation], com `kind: yardEntry`.
+String yardProcessesLocation() => '/yard-processes';

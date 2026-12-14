@@ -76,6 +76,10 @@ const kExecucaoGuinchoAppearanceKey = 'execucao-guincho';
 /// execução do guincho ([kExecucaoGuinchoAppearanceKey]).
 const kDetalheOsAppearanceKey = 'detalhe-os';
 
+/// A chave da lista de custódias do pátio, entrada da vistoria sem OS
+/// (`vistoria-patio-sem-os-3opcoes.reference.html`; B-LEG-M02-03c).
+const kVistoriaPatioAppearanceKey = 'vistoria-patio-sem-os';
+
 /// As telas do app que já entregam as 3 aparências. Cada fatia registra só as
 /// telas que ela entrega (plano §1.5).
 const List<AppAppearanceScreen> appAppearanceScreens = [
@@ -104,6 +108,21 @@ const List<AppAppearanceScreen> appAppearanceScreens = [
       AppAppearanceOption(AppAppearance.a, 'Fiel ao desenho aprovado'),
       AppAppearanceOption(AppAppearance.b, 'Prazo e etapas à vista'),
       AppAppearanceOption(AppAppearance.c, 'Resumo em blocos e linhas'),
+    ],
+  ),
+  AppAppearanceScreen(
+    key: kVistoriaPatioAppearanceKey,
+    label: 'Vistoria de pátio sem OS',
+    options: [
+      AppAppearanceOption(AppAppearance.a, 'Lista de cartões das custódias'),
+      AppAppearanceOption(
+        AppAppearance.b,
+        'Busca pela placa em destaque, com etapas',
+      ),
+      AppAppearanceOption(
+        AppAppearance.c,
+        'Blocos que filtram e linhas que abrem',
+      ),
     ],
   ),
 ];

@@ -15,6 +15,20 @@ export type CashFlowPoint = {
   readonly outflow: number;
 };
 
+// B-LEG-M13-08 (08a) — liquidado por MEIO DE PAGAMENTO (competência corrente), já somado no servidor. `paymentMethod` é um
+// dos seis meios do allowlist ou SETTLED_PAYMENT_METHOD_OTHER ("Outro", dado legado). `net` = inflow − outflow.
+export type PaymentMethodSettlement = {
+  readonly paymentMethod: string;
+  readonly inflow: number;
+  readonly outflow: number;
+  readonly net: number;
+  readonly entryCount: number;
+};
+
+// Espelha o rótulo técnico do backend para o bucket de meios fora do allowlist. A UI o mostra como "Outro" e NÃO o torna
+// clicável (P-R1850-1 parada). Mantido igual ao backend (`src/modules/financial-summary`).
+export const SETTLED_PAYMENT_METHOD_OTHER = "other";
+
 export type RecentTitle = {
   readonly id: string;
   readonly direction: string;
@@ -42,6 +56,9 @@ export type FinancialSummary = {
   };
   readonly cashFlow: readonly CashFlowPoint[];
   readonly recentTitles: readonly RecentTitle[];
+  // B-LEG-M13-08 (08a) — OPCIONAL (E4-A fail-closed): backend antigo/fallback que não traz o campo degrada SÓ o bloco de
+  // meio ("indisponível"), sem derrubar o resumo. Presente, traz os seis meios + "Outro" quando houver.
+  readonly settledByPaymentMethod?: readonly PaymentMethodSettlement[];
 };
 
 export type FinancialSummarySource = "api" | "mock" | "fallback";
