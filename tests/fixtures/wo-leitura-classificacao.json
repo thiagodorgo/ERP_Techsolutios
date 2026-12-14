@@ -468,6 +468,9 @@
   "GET /api/v1/inventory-items/:itemId/custody-summary": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/inventory-items/consumption-ranking": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/jurisdiction-defaults": {
     "classe": "SEM-DADO-DE-OS"
   },
