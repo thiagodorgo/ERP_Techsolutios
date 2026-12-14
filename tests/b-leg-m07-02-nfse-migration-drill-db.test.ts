@@ -1,9 +1,11 @@
-// B-LEG-M07-02a · T-08 e guarda G6 — drill PostgreSQL 16 da migração nova de `fiscal_documents`.
-// Prova, no banco real: (1) `migrate deploy` aplica a migração; (2) o catálogo (índices, constraints e
-// políticas) é conferido por NOME e pelo TEXTO INTEIRO normalizado, nunca por `some(regex)`; (3) RLS fica
-// ENABLE **e** FORCE; (4) o runbook `-- down` derruba só a tabela nova em transação única e o re-up converge;
-// (5) TODO prefixo do corpo, quebrado por uma sentença inválida dentro de `$transaction`, não deixa resíduo.
-// O nome real da migração aparece UMA única vez neste arquivo (const MIGRATION) — é a âncora de G6/M15.
+// B-LEG-M07-02a · T-08 e guarda G6 — drill PostgreSQL 16 das migrações novas (a tabela `fiscal_documents`
+// e a concessão de telas da NFS-e). Prova, no banco real: (1) `migrate deploy` aplica as migrações; (2) o
+// catálogo da tabela (índices, constraints e políticas) é conferido por NOME e pelo TEXTO INTEIRO normalizado,
+// nunca por `some(regex)`; (3) RLS fica ENABLE **e** FORCE; (4) o runbook `-- down` derruba só a tabela nova em
+// transação única e o re-up converge; (5) TODO prefixo de cada corpo, quebrado por uma sentença inválida dentro
+// de `$transaction`, não deixa resíduo; (6) o catálogo de concessões é conferido por NOME (par papel×chave),
+// nunca por `some(regex)`.
+// Cada nome real de migração aparece UMA única vez neste arquivo (const MIGRATION / const GRANT_MIGRATION) — âncora de G6/M15.
 import "dotenv/config";
 
 import assert from "node:assert/strict";
@@ -19,6 +21,22 @@ const connectionString = process.env.DATABASE_URL;
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const MIGRATION = "20261205173000_fiscal_documents_nfse";
 const TABLE = "fiscal_documents";
+
+const GRANT_MIGRATION = "20261211150000_grant_nfse_issue_screen";
+const GRANT_SCREEN_KEY = "screen:patios:processo:nfse";
+const GRANT_FISCAL_ISSUE_KEY = "fiscal_documents:issue";
+const GRANT_ROLE_KEYS = ["tenant_admin", "manager", "finance"] as const;
+
+// Catálogo concedido pela migração de telas, conferido por NOME (par papel×chave) e pela definição
+// inteira normalizada — nunca por `some(regex)`. Os três papéis-padrão recebem a AÇÃO e a TELA.
+const EXPECTED_GRANT_CATALOG = [
+  `${GRANT_FISCAL_ISSUE_KEY} -> finance`,
+  `${GRANT_FISCAL_ISSUE_KEY} -> manager`,
+  `${GRANT_FISCAL_ISSUE_KEY} -> tenant_admin`,
+  `${GRANT_SCREEN_KEY} -> finance`,
+  `${GRANT_SCREEN_KEY} -> manager`,
+  `${GRANT_SCREEN_KEY} -> tenant_admin`,
+];
 
 const migrationPath = (name: string): string => path.join(ROOT, "prisma", "migrations", name, "migration.sql");
 const migrationSql = (name: string): string => readFileSync(migrationPath(name), "utf8").replace(/\r\n/g, "\n");
@@ -142,6 +160,18 @@ const FULL_CATALOG: Catalog = {
   tableCount: 1,
 };
 
+test("T-08: grant — a migração de concessão de telas NFS-e é transacional, aditiva e idempotente", () => {
+  const sql = migrationSql(GRANT_MIGRATION);
+  assert.match(sql, /^BEGIN;\n/);
+  assert.match(sql, /\nCOMMIT;\s*$/);
+  assert.match(sql, /ON CONFLICT \(key\) DO NOTHING/);
+  assert.match(sql, /ON CONFLICT \(role_id, permission_id\) DO NOTHING/);
+  assert.doesNotMatch(sql, /\b(?:DROP|TRUNCATE|DELETE)\b/i);
+  assert.ok(sql.includes(`'${GRANT_FISCAL_ISSUE_KEY}', '${GRANT_SCREEN_KEY}'`), "a sentença de concessão menciona as duas chaves por nome");
+  assert.ok(sql.includes("r.key IN ('tenant_admin', 'manager', 'finance')"), "a sentença de concessão menciona os três papéis por nome");
+  assert.equal(bodyStatements(GRANT_MIGRATION).length, 2, "a concessão tem exatamente 2 sentenças");
+});
+
 if (!connectionString) {
   test("B-LEG-M07-02a · drill da migração fiscal exige DATABASE_URL", { skip: "Roda no job backend-postgres." });
 } else {
@@ -215,5 +245,69 @@ if (!connectionString) {
       );
       assert.deepEqual(await readCatalog(db), EMPTY_CATALOG, `prefixo k=${k} não deixa resíduo`);
     }
+  });
+
+  test("T-08: grant — cada prefixo quebrado da concessão não deixa resíduo e o re-up converge pela tag exata", async () => {
+    assert.ok(db, "depende do deploy");
+    // A sentença de concessão faz CROSS JOIN com papéis; o banco migrado sozinho não semeia os
+    // papéis-padrão (tenant_admin/manager/finance), então o SELECT não teria o que conceder. Cria
+    // os três papéis persistidos no banco efêmero (varrido pelo DROP DATABASE do after) para
+    // exercitar a migração de verdade.
+    await db.$executeRawUnsafe(`
+      INSERT INTO roles (key, name, scope)
+      SELECT k.key, k.name, 'tenant'
+      FROM (VALUES ('tenant_admin','Administrador do tenant'), ('manager','Gestor'), ('finance','Financeiro')) AS k(key, name)
+      WHERE NOT EXISTS (SELECT 1 FROM roles r WHERE r.key = k.key AND r.tenant_id IS NULL)
+    `);
+
+    const statements = bodyStatements(GRANT_MIGRATION);
+    assert.equal(statements.length, 2, "a concessão tem exatamente 2 sentenças");
+
+    const grantCatalog = async (): Promise<string[]> => {
+      const rows = (await db.$queryRawUnsafe(
+        `SELECT p.key AS permission, r.key AS role
+           FROM role_permissions rp
+           JOIN permissions p ON p.id = rp.permission_id
+           JOIN roles r ON r.id = rp.role_id
+          WHERE p.key IN ('${GRANT_SCREEN_KEY}', '${GRANT_FISCAL_ISSUE_KEY}')
+            AND r.key IN (${GRANT_ROLE_KEYS.map((key) => `'${key}'`).join(", ")})
+          ORDER BY p.key, r.key`,
+      )) as Array<{ permission: string; role: string }>;
+      return rows.map((row) => `${row.permission} -> ${row.role}`);
+    };
+
+    const screenPermissionCount = async (): Promise<number> => {
+      const rows = (await db.$queryRawUnsafe(
+        `SELECT count(*)::int AS n FROM permissions WHERE key = '${GRANT_SCREEN_KEY}'`,
+      )) as Array<{ n: number }>;
+      return rows[0]!.n;
+    };
+
+    // Baixa a contribuição exclusiva da migração (a chave de tela e os grants dela); a parcela de
+    // `fiscal_documents:issue` dos três papéis-padrão já nasce vazia neste banco, pois o deploy
+    // rodou antes dos papéis existirem.
+    await db.$executeRawUnsafe(
+      `DELETE FROM role_permissions rp USING roles r, permissions p
+        WHERE rp.role_id = r.id AND rp.permission_id = p.id
+          AND p.key = '${GRANT_SCREEN_KEY}'
+          AND r.key IN (${GRANT_ROLE_KEYS.map((key) => `'${key}'`).join(", ")})`,
+    );
+    await db.$executeRawUnsafe(`DELETE FROM permissions WHERE key = '${GRANT_SCREEN_KEY}'`);
+    assert.deepEqual(await grantCatalog(), [], "base limpa antes de quebrar prefixos");
+    assert.equal(await screenPermissionCount(), 0, "a chave de tela parte ausente");
+
+    for (let k = 1; k <= statements.length; k += 1) {
+      const broken = [...statements.slice(0, k), `SELECT * FROM drill_nfse_grant_prefixo_inexistente_${k}`];
+      await assert.rejects(
+        db.$transaction(broken.map((sql) => db.$executeRawUnsafe(sql))),
+        `prefixo grant k=${k} deve falhar`,
+      );
+      assert.deepEqual(await grantCatalog(), [], `prefixo grant k=${k} não deixa resíduo`);
+      assert.equal(await screenPermissionCount(), 0, `prefixo grant k=${k} não deixa a chave de tela`);
+    }
+
+    await db.$transaction(statements.map((sql) => db.$executeRawUnsafe(sql)));
+    assert.deepEqual(await grantCatalog(), EXPECTED_GRANT_CATALOG, "re-up converge para a concessão exata (par papel×chave)");
+    assert.equal(await screenPermissionCount(), 1, "a chave de tela existe exatamente uma vez");
   });
 }

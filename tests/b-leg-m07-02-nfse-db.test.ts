@@ -189,9 +189,9 @@ if (!connectionString) {
 
   async function teardown(tenantId: string): Promise<void> {
     const tables = [
-      "fiscal_documents", "process_charges", "impound_processes", "custody_events", "audit_logs",
+      "fiscal_documents", "process_charges", "process_party_roles", "impound_processes", "custody_events", "audit_logs",
       "fiscal_service_classifications", "fiscal_tax_rules", "tenant_fiscal_settings",
-      "user_access_scopes", "yards", "jurisdiction_profiles", "users",
+      "user_access_scopes", "yards", "jurisdiction_profiles", "parties", "users",
     ];
     await client.$transaction(async (tx: any) => {
       await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
@@ -538,11 +538,21 @@ if (!connectionString) {
           created_by: ctx.userId,
         },
       });
+      const party = await tx.party.create({
+        data: {
+          tenant_id: ctx.tenantId,
+          kind: "PERSON",
+          display_name: "Tomador Sintetico",
+          document_type: "CPF",
+          document_key: "39053344705",
+          created_by: ctx.userId,
+        },
+      });
       await tx.processPartyRole.create({
         data: {
           tenant_id: ctx.tenantId,
           process_id: ctx.secondProcessId,
-          party_id: randomUUID(),
+          party_id: party.id,
           role: "OWNER",
           source: "test",
           snapshot: recipient(),

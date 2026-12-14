@@ -23,6 +23,11 @@ if (!connectionString) {
 
   after(async () => {
     for (const tenantId of createdTenants) {
+      // Ordem importa: grants/atribuições referenciam o usuário com RESTRICT; o usuário
+      // referencia o tenant com RESTRICT. Apagar filhos antes do tenant evita violação de FK.
+      await client.userPermissionGrant.deleteMany({ where: { tenant_id: tenantId } });
+      await client.userRoleAssignment.deleteMany({ where: { tenant_id: tenantId } });
+      await client.user.deleteMany({ where: { tenant_id: tenantId } });
       await client.tenant.deleteMany({ where: { id: tenantId } });
     }
     await client.$disconnect();
@@ -80,6 +85,14 @@ if (!connectionString) {
     const tenant = await client.tenant.create({ data: { name: `Grant NFS-e ${suffix}`, slug: `grant-nfse-${suffix}` } });
     createdTenants.push(tenant.id);
 
+    // Datas relativas ao "agora" — grants fixos no passado (2026-12-10..12) virariam "expirados"
+    // quando o relógio da máquina avançasse, transformando o cenário "vigente" em falso negativo.
+    const DAY = 86_400_000;
+    const activeStart = new Date(Date.now() - DAY);
+    const activeEnd = new Date(Date.now() + DAY);
+    const expiredStart = new Date(Date.now() - 2 * DAY);
+    const expiredEnd = new Date(Date.now() - DAY);
+
     const seeded = await withRoleCatalogLock(client, async (tx) => {
       await setTenantRlsContext(tx, tenant.id);
       const user = await tx.user.create({
@@ -100,8 +113,8 @@ if (!connectionString) {
           user_id: user.id,
           permission_id: permission.id,
           effect: "allow",
-          starts_at: new Date("2026-12-10T00:00:00.000Z"),
-          expires_at: new Date("2026-12-12T00:00:00.000Z"),
+          starts_at: activeStart,
+          expires_at: activeEnd,
           reason: "Liberação fiscal nominal",
           actor_user_id: user.id,
         }));
@@ -122,8 +135,8 @@ if (!connectionString) {
         user_id: seeded.userId,
         permission_id: action.id,
         effect: "allow",
-        starts_at: new Date("2026-12-01T00:00:00.000Z"),
-        expires_at: new Date("2026-12-10T00:00:00.000Z"),
+        starts_at: expiredStart,
+        expires_at: expiredEnd,
         reason: "Liberação fiscal expirada",
         actor_user_id: seeded.userId,
       });
@@ -140,8 +153,8 @@ if (!connectionString) {
         user_id: seeded.userId,
         permission_id: action.id,
         effect: "allow",
-        starts_at: new Date("2026-12-10T00:00:00.000Z"),
-        expires_at: new Date("2026-12-12T00:00:00.000Z"),
+        starts_at: activeStart,
+        expires_at: activeEnd,
         reason: "Liberação fiscal nominal",
         actor_user_id: seeded.userId,
       });
@@ -162,8 +175,8 @@ if (!connectionString) {
         user_id: seeded.userId,
         permission_id: screen.id,
         effect: "allow",
-        starts_at: new Date("2026-12-10T00:00:00.000Z"),
-        expires_at: new Date("2026-12-12T00:00:00.000Z"),
+        starts_at: activeStart,
+        expires_at: activeEnd,
         reason: "Liberação fiscal nominal",
         actor_user_id: seeded.userId,
       });
@@ -172,7 +185,7 @@ if (!connectionString) {
         user_id: seeded.userId,
         permission_id: screen.id,
         effect: "deny",
-        starts_at: new Date("2026-12-10T00:00:00.000Z"),
+        starts_at: activeStart,
         expires_at: null,
         reason: "Negação fiscal nominal",
         actor_user_id: seeded.userId,

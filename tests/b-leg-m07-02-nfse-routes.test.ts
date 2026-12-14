@@ -85,7 +85,7 @@ type HttpResponse = { status: number; body: any };
 
 const nfsePath = (processId: string, chargeId: string) => `/api/v1/impound-processes/${processId}/charges/${chargeId}/nfse`;
 
-test("T-09-P2-R tenant_admin, manager e finance com ação+tela e pátio autorizado emitem; plataforma só no contexto tenant válido", async () => {
+test("T-09-P2-R tenant_admin, manager e finance com ação+tela e pátio autorizado emitem; superadmin e plataforma só no contexto tenant válido", async () => {
   await withApi(async ({ baseUrl, tenantA, processA }) => {
     for (const [index, role] of ["tenant_admin", "manager", "finance"].entries()) {
       const issued = await call(
@@ -119,6 +119,27 @@ test("T-09-P2-R tenant_admin, manager e finance com ação+tela e pátio autoriz
       { recipientRole: "OWNER", client_action_id: `ca-${randomUUID()}` },
     );
     assert.equal(withTenantContext.status, 202, "plataforma em contexto tenant válido mantém a dupla catraca");
+
+    const superHeaders = headers(tenantA, userFor("super_admin"), "super_admin");
+    delete superHeaders["x-tenant-id"];
+    const superWithoutTenantContext = await call(
+      baseUrl,
+      nfsePath(processA.processId, processA.chargeIds[4]!),
+      "POST",
+      superHeaders,
+      { recipientRole: "OWNER", client_action_id: `ca-${randomUUID()}` },
+    );
+    assert.equal(superWithoutTenantContext.status, 403, "super_admin sem organização ativa falha fechada");
+    assert.equal(superWithoutTenantContext.body.error.reason, "tenant_required");
+
+    const superWithTenantContext = await call(
+      baseUrl,
+      nfsePath(processA.processId, processA.chargeIds[4]!),
+      "POST",
+      headers(tenantA, userFor("super_admin"), "super_admin"),
+      { recipientRole: "OWNER", client_action_id: `ca-${randomUUID()}` },
+    );
+    assert.equal(superWithTenantContext.status, 202, "super_admin em contexto tenant válido mantém a dupla catraca");
   });
 });
 
@@ -343,7 +364,7 @@ async function withApi(callback: (context: Context) => Promise<void>): Promise<v
   const auditor = make(tenantA, "AUDIT-A", "auditor");
   const viewer = make(tenantA, "VIEW-A", "viewer");
 
-  const processA = await seedReleasedProcess(deps, tenantA.id, ["150.00", "50.00", "25.00", "30.00"]);
+  const processA = await seedReleasedProcess(deps, tenantA.id, ["150.00", "50.00", "25.00", "30.00", "40.00"]);
   const processB = await seedReleasedProcess(deps, tenantB.id, ["150.00"]);
   await seedActiveFiscalConfiguration(deps, tenantA.id, processA.yardId);
   await seedActiveFiscalConfiguration(deps, tenantB.id, processB.yardId);
