@@ -714,3 +714,25 @@ test("T-11-29 · calculo grande usa BigInt e recusa overflow de inteiro seguro",
     SplitDestinationInvalidError,
   );
 });
+
+// ─── T-11-30 ──────────────────────────────────────────────────────────────────────────────────────────────────
+test("T-11-30 · base da margem fora do inteiro seguro recusa mesmo quando a margem caberia", () => {
+  // GRAVE do PR #902: `Number.isInteger` aceitava base fora do safe integer. MAX_SAFE_INTEGER + 1 (= 2^53) e + 2
+  // COLAPSAM no MESMO double inteiro; por isso a base inválida tem de recusar fail-closed antes do cálculo, mesmo com
+  // percentual baixo (onde a margem caberia num inteiro seguro) — não depender do teto do RESULTADO.
+  assert.throws(
+    () => calculatePlatformMarginCents(Number.MAX_SAFE_INTEGER + 1, "1"),
+    SplitDestinationInvalidError,
+    "base fora do safe integer (+1) recusada",
+  );
+  assert.throws(
+    () => calculatePlatformMarginCents(Number.MAX_SAFE_INTEGER + 2, "1"),
+    SplitDestinationInvalidError,
+    "base fora do safe integer (+2 colapsada em 2^53) recusada",
+  );
+  // Não inteiro e negativo recusam (regra existente preservada).
+  assert.throws(() => calculatePlatformMarginCents(10000.5, "1"), SplitDestinationInvalidError, "decimal recusado");
+  assert.throws(() => calculatePlatformMarginCents(-1, "1"), SplitDestinationInvalidError, "negativo recusado");
+  // Number.MAX_SAFE_INTEGER exato continua aceito e calcula a margem (1% → 90071992547410, exato em BigInt).
+  assert.equal(calculatePlatformMarginCents(Number.MAX_SAFE_INTEGER, "1"), 90071992547410);
+});

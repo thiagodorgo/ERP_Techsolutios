@@ -178,8 +178,8 @@ export function calculatePlatformMarginCents(
   serviceDueCents: number,
   platformMarginPercentage: string | null | undefined,
 ): number {
-  if (!Number.isInteger(serviceDueCents) || serviceDueCents < 0) {
-    throw new SplitDestinationInvalidError("serviceDueCents must be a non-negative integer");
+  if (!Number.isSafeInteger(serviceDueCents) || serviceDueCents < 0) {
+    throw new SplitDestinationInvalidError("serviceDueCents must be a non-negative safe integer");
   }
   if (platformMarginPercentage === null || platformMarginPercentage === undefined || platformMarginPercentage === "") {
     return 0;
