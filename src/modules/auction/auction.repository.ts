@@ -1124,6 +1124,9 @@ export class InMemoryAuctionRepository implements AuctionRepository {
       updatedAt: now,
     };
     this.attempts.push(attempt);
+    // B-LEG-M06-04 §2.2: fecha a suspensão AUCTION no arremate (espelha o repo Prisma recordSaleAtomic) — a diária
+    // deixa de ser suspensa no mesmo instante em que a dívida congela (não no fechamento).
+    await this.impound.closeDailySuspension(input.tenantId, input.processId, input.occurredAt);
     await this.impound.applyTransition({
       tenantId: input.tenantId,
       processId: input.processId,
@@ -1146,16 +1149,19 @@ export class InMemoryAuctionRepository implements AuctionRepository {
     if (process.status !== input.expectedFrom) {
       throw new AuctionError(409, "AUCTION_CONFLICT", "concurrent_custody_append", "The custody process changed concurrently; retry.");
     }
+    // B-LEG-M06-04 §2.2: o frozen_at já foi setado no arremate — o close NÃO recongela nem descongela; exige o do arremate.
+    if (!process.frozenAt) {
+      throw new AuctionError(409, "AUCTION_CONFLICT", "auction_not_frozen_at_sale", "Process was not frozen at sale time; ensure recordSale was called first.");
+    }
     // O certame consuma: a rodada LOTADA passa a CLOSED (status honesto — AUCTION_CLOSED é terminal).
     this.closeLottedEdicts(input.tenantId, input.processId);
-    await this.impound.closeDailySuspension(input.tenantId, input.processId, input.occurredAt);
     await this.impound.applyTransition({
       tenantId: input.tenantId,
       processId: input.processId,
       expectedFrom: input.expectedFrom,
       to: "AUCTION_CLOSED",
       setEnteredAt: false,
-      setFrozenAt: true,
+      setFrozenAt: false,
       event: { type: "AUCTION_CLOSED", payload: buildAuctionSaleClosedEventPayload(input.roundNumber), occurredAt: input.occurredAt, actorId: input.actorId },
     });
     return { status: "AUCTION_CLOSED", attempts: this.attemptsFor(input.tenantId, input.processId), edicts: this.edictsFor(input.tenantId, input.processId) };

@@ -1212,6 +1212,40 @@ export class RlsPrismaAuctionRepository implements AuctionRepository {
   thawLegacyFreezeAtomic(tenantId: string, processId: string): Promise<boolean> {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaAuctionRepository(tx).thawLegacyFreezeAtomic(tenantId, processId));
   }
+
+  // B-LEG-M06-04 — retirada de lote e importação idempotente (recibos): cada método numa tx RLS-scoped.
+  // Sem estas delegações, o `importResults`/`withdrawLot` do serviço Prisma não persiste nada (guardas `?.`).
+  getLotById(tenantId: string, eventId: string, lotId: string): Promise<import("./auction.types.js").AuctionLotRecord | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaAuctionRepository(tx).getLotById(tenantId, eventId, lotId));
+  }
+
+  withdrawLotAtomic(input: { tenantId: string; eventId: string; lotId: string; reason: string; actorId?: string; occurredAt: Date }): Promise<import("./auction.types.js").AuctionLotRecord> {
+    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaAuctionRepository(tx).withdrawLotAtomic(input));
+  }
+
+  getResultImportBySha256(tenantId: string, eventId: string, fileSha256: string): Promise<import("./auction.types.js").AuctionResultImportRecord | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaAuctionRepository(tx).getResultImportBySha256(tenantId, eventId, fileSha256));
+  }
+
+  createResultImport(record: import("./auction.types.js").AuctionResultImportRecord): Promise<void> {
+    return withTenantRls(this.prismaClient, record.tenantId, (tx) => new PrismaAuctionRepository(tx).createResultImport(record));
+  }
+
+  listResultImportRows(tenantId: string, importId: string): Promise<readonly import("./auction.types.js").AuctionResultImportRowRecord[]> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaAuctionRepository(tx).listResultImportRows(tenantId, importId));
+  }
+
+  saveResultImportRow(record: import("./auction.types.js").AuctionResultImportRowRecord): Promise<void> {
+    return withTenantRls(this.prismaClient, record.tenantId, (tx) => new PrismaAuctionRepository(tx).saveResultImportRow(record));
+  }
+
+  finalizeResultImport(input: { tenantId: string; importId: string; status: import("./auction.types.js").AuctionResultImportStatus; appliedCount: number; replayedCount: number; rejectedCount: number }): Promise<void> {
+    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaAuctionRepository(tx).finalizeResultImport(input));
+  }
+
+  saveResultImport(record: import("./auction.types.js").AuctionResultImportRecord): Promise<void> {
+    return withTenantRls(this.prismaClient, record.tenantId, (tx) => new PrismaAuctionRepository(tx).saveResultImport(record));
+  }
 }
 
 export async function createPrismaAuctionRepository(): Promise<RlsPrismaAuctionRepository> {

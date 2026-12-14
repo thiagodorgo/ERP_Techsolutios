@@ -481,14 +481,15 @@ export class AuctionService {
     const paymentConfirmed = body.payment_confirmed === true || body.paymentConfirmed === true;
     const closeOccurredAt = new Date();
     const decision = resolveTransition(process, "AUCTION_CLOSED", { auctionClose: { paymentUnconfirmed: !paymentConfirmed } });
-    const closeThawed = await this.repository.thawLegacyFreezeAtomic(actor.tenantId, normalizedId);
-    void closeThawed;
-    // B-LEG-M06-04 §2.2: NÃO recomputa congelamento — usa o frozen_at setado no arremate.
+    // B-LEG-M06-04 §2.2: NÃO descongela e NÃO recomputa congelamento — reusa o frozen_at setado no arremate.
     // O chargeBasis do close = {enteredAt, frozenAt} do processo (já gravados) + nAccrueAtFreeze da chargeState naquele instante.
     const closeFrozenAt = process.frozenAt ?? closeOccurredAt;
     const closeChargeStateRaw = await this.chargeState(actor.tenantId, normalizedId, closeFrozenAt);
     if (!closeChargeStateRaw) {
       throw new AuctionError(409, "AUCTION_GUARD_FAILED", "auction_gate_unresolved", "Charge state could not be resolved for this process; retry.");
+    }
+    if (closeChargeStateRaw.dailyShortfall > 0) {
+      throw new AuctionError(409, "AUCTION_GUARD_FAILED", "auction_daily_charges_missing", "Daily charges are still missing for this process; retry.");
     }
     const closeChargeBasis: ReleaseChargeBasis = {
       expectedDailyCount: closeChargeStateRaw.nAccrueAtFreeze,
@@ -785,19 +786,6 @@ export class AuctionService {
     const { createHash } = await import("node:crypto");
     const fileSha256 = createHash("sha256").update(fileContent, "utf8").digest("hex");
 
-    // Idempotência de arquivo (a): replay do MESMO sha → MESMO batch + recibos já persistidos, sem novo efeito.
-    const existing = await this.repository.getResultImportBySha256?.(actor.tenantId, normalizedEventId, fileSha256);
-    if (existing) {
-      const receipts = (await this.repository.listResultImportRows?.(actor.tenantId, existing.id)) ?? [];
-      return {
-        importId: existing.id, fileSha256: existing.fileSha256, rowCount: existing.rowCount,
-        appliedCount: existing.appliedCount, replayedCount: existing.replayedCount, rejectedCount: existing.rejectedCount,
-        status: existing.status,
-        rows: receipts.map((r) => ({ row: r.rowNumber, status: r.status, code: r.errorCode, reason: r.errorReason, attempt_id: r.attemptId })),
-        created: false,
-      };
-    }
-
     // Parse estrutural (422 antes de QUALQUER linha de negócio): cabeçalho e enumeração de linhas.
     const lines = fileContent.split(/\r?\n/).filter((l) => l.trim().length > 0);
     const header = lines[0] ?? "";
@@ -814,35 +802,63 @@ export class AuctionService {
       return idx >= 0 ? (cols[idx] ?? "").trim() : undefined;
     };
 
-    // Cria o batch PROCESSING
-    const importId = randomUUID();
-    if (this.repository.createResultImport) {
-      await this.repository.createResultImport({
-        id: importId, tenantId: actor.tenantId, eventId: normalizedEventId, fileSha256, fileName,
-        rowCount: dataLines.length, appliedCount: 0, replayedCount: 0, rejectedCount: 0,
-        status: "PROCESSING", createdBy: actor.userId, createdAt: new Date(),
-      });
+    // Idempotência de arquivo (a): replay do MESMO sha em batch TERMINAL (COMPLETE/PARTIAL) → MESMO batch + recibos já
+    // persistidos, sem novo efeito. Batch PROCESSING/INTERRUPTED (janela de crash entre o commit do ato e a gravação do
+    // recibo) cai na RECONCILIAÇÃO: as linhas pendentes são reprocessadas de forma idempotente (R2-1886 §2.5 / M-R6).
+    const existing = await this.repository.getResultImportBySha256?.(actor.tenantId, normalizedEventId, fileSha256);
+    const reconcile = existing !== undefined && (existing.status === "PROCESSING" || existing.status === "INTERRUPTED");
+    if (existing && !reconcile) {
+      const receipts = (await this.repository.listResultImportRows?.(actor.tenantId, existing.id)) ?? [];
+      return {
+        importId: existing.id, fileSha256: existing.fileSha256, rowCount: existing.rowCount,
+        appliedCount: existing.appliedCount, replayedCount: existing.replayedCount, rejectedCount: existing.rejectedCount,
+        status: existing.status,
+        rows: receipts.map((r) => ({ row: r.rowNumber, status: r.status, code: r.errorCode, reason: r.errorReason, attempt_id: r.attemptId })),
+        created: false,
+      };
     }
 
-    // Materializa recibos PENDING por row_number (R2 §2.3.3; sem PII)
+    // Cria (ou REIVINDICA, se um import concorrente venceu a janela) o batch PROCESSING.
+    const importId = existing ? existing.id : await this.claimImportBatch(actor, normalizedEventId, fileSha256, fileName, dataLines.length);
+
+    // Recibos já persistidos (mapa por row_number) — usado para PRESERVAR vereditos terminais na reconciliação.
+    const persistedReceipts = existing ? ((await this.repository.listResultImportRows?.(actor.tenantId, importId)) ?? []) : [];
+    const receiptByRow = new Map(persistedReceipts.map((r) => [r.rowNumber, r as unknown as { status: string; code?: string; reason?: string; attempt_id?: string }]));
+
+    // Materializa recibos PENDING por row_number (R2 §2.3.3; sem PII) — só para linhas SEM recibo persistido.
     for (let i = 0; i < dataLines.length; i++) {
+      const lineNo = i + 2;
+      if (receiptByRow.has(lineNo)) continue;
       const cols = (dataLines[i] ?? "").split(",");
       const outcome = getCol(cols, "outcome") ?? "";
-      await this.saveImportReceipt(actor.tenantId, importId, i + 2, {
+      await this.saveImportReceipt(actor.tenantId, importId, lineNo, {
         outcome: outcome || undefined, externalRef: getCol(cols, "external_ref"),
         processId: getCol(cols, "process_id"),
         status: "PENDING",
       });
     }
 
-    // Processa em ordem determinística (nunca paralelo)
+    // Contadores partem dos vereditos terminais JÁ persistidos (reconciliação não pode recontar um APPLIED como novo).
     let appliedCount = 0;
     let replayedCount = 0;
     let rejectedCount = 0;
     const rows: unknown[] = [];
+    for (const persisted of persistedReceipts) {
+      if (persisted.status === "APPLIED") appliedCount++;
+      else if (persisted.status === "REPLAYED") replayedCount++;
+      else if (persisted.status === "REJECTED") rejectedCount++;
+    }
+
+    // Processa em ordem determinística (nunca paralelo)
     for (let i = 0; i < dataLines.length; i++) {
       const cols = (dataLines[i] ?? "").split(",");
       const lineNo = i + 2;
+      // Veredito terminal já persistido → preserva intocado (recibo + contador já contados acima).
+      const persisted = receiptByRow.get(lineNo);
+      if (persisted && (persisted.status === "APPLIED" || persisted.status === "REPLAYED" || persisted.status === "REJECTED")) {
+        rows.push({ row: lineNo, status: persisted.status, code: persisted.code, reason: persisted.reason, attempt_id: persisted.attempt_id });
+        continue;
+      }
       const outcome = getCol(cols, "outcome") ?? "";
       const externalRef = getCol(cols, "external_ref");
       try {
@@ -926,11 +942,43 @@ export class AuctionService {
       }
     }
 
-    const status = rejectedCount > 0 ? "PARTIAL" : "COMPLETE";
+    const finalStatus = rejectedCount > 0 ? "PARTIAL" : "COMPLETE";
     if (this.repository.finalizeResultImport) {
-      await this.repository.finalizeResultImport({ tenantId: actor.tenantId, importId, status, appliedCount, replayedCount, rejectedCount });
+      await this.repository.finalizeResultImport({ tenantId: actor.tenantId, importId, status: finalStatus, appliedCount, replayedCount, rejectedCount });
     }
-    return { importId, fileSha256, rowCount: dataLines.length, appliedCount, replayedCount, rejectedCount, status, rows, created: true };
+    return { importId, fileSha256, rowCount: dataLines.length, appliedCount, replayedCount, rejectedCount, status: finalStatus, rows, created: !existing };
+  }
+
+  // Cria o batch PROCESSING; se outro import concorrente do MESMO sha venceu a corrida (unique event_id+file_sha256),
+  // devolve o batch vencedor em vez de explodir — o chamador vira replay/reconciliação (R2-1886 T-12 "sem duplicata").
+  private async claimImportBatch(
+    actor: AuctionActorContext,
+    eventId: string,
+    fileSha256: string,
+    fileName: string,
+    rowCount: number,
+  ): Promise<string> {
+    const importId = randomUUID();
+    if (!this.repository.createResultImport) return importId;
+    try {
+      await this.repository.createResultImport({
+        id: importId, tenantId: actor.tenantId, eventId, fileSha256, fileName,
+        rowCount, appliedCount: 0, replayedCount: 0, rejectedCount: 0,
+        status: "PROCESSING", createdBy: actor.userId, createdAt: new Date(),
+      });
+      return importId;
+    } catch (err) {
+      if ((err as { code?: string })?.code === "P2002") {
+        const raced = await this.getResultImportBatch(actor.tenantId, eventId, fileSha256);
+        if (raced) return raced.id;
+      }
+      throw err;
+    }
+  }
+
+  private async getResultImportBatch(tenantId: string, eventId: string, fileSha256: string): Promise<{ id: string } | undefined> {
+    if (!this.repository.getResultImportBySha256) return undefined;
+    return this.repository.getResultImportBySha256(tenantId, eventId, fileSha256);
   }
 
   // Grava/atualiza um recibo de linha (upsert por (tenant,import,row_number)). Sem PII na reason/code.
