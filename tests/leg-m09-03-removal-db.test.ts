@@ -252,6 +252,9 @@ async function bootstrap(url: string, processCount = 2) {
       (tenant_id,name,scope,daily_model,daily_cap) VALUES (${tenant.id}::uuid,'Perfil','PUBLIC_AGREEMENT','ROLLING_24H','SIX_MONTHS') RETURNING id`;
     const [user] = await tx.$queryRaw<Array<{ id: string }>>`INSERT INTO users (tenant_id,name,email,status)
       VALUES (${tenant.id}::uuid,'Operador',${`removal-${randomUUID()}@example.com`},'active') RETURNING id`;
+    // recorte-patio-03r semente: concessão ORGANIZATION ao ator (só semente; nenhuma asserção muda).
+    await tx.$executeRaw`INSERT INTO user_access_scopes (tenant_id,user_id,scope_type,created_by,updated_by)
+      VALUES (${tenant.id}::uuid,${user!.id}::uuid,'ORGANIZATION',${user!.id}::uuid,${user!.id}::uuid)`;
     const catalog = await tx.serviceCatalog.create({ data: { tenant_id: tenant.id, name: `Guincho ${randomUUID()}`,
       custody_profile_id: profile!.id, is_active: true } });
     const table = await tx.priceTable.create({ data: { tenant_id: tenant.id, name: `Tabela ${randomUUID()}`,
@@ -295,7 +298,7 @@ async function teardown(h: Awaited<ReturnType<typeof bootstrap>>) {
   await h.role.drop();
   await h.admin.$transaction(async (tx) => {
     await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
-    for (const table of ["process_charges","custody_events","impound_processes","tariffs","price_tables","service_catalog","users","audit_logs","jurisdiction_profiles"]) {
+    for (const table of ["process_charges","custody_events","impound_processes","tariffs","price_tables","service_catalog","user_access_scopes","users","audit_logs","jurisdiction_profiles"]) {
       await tx.$executeRawUnsafe(`DELETE FROM ${table} WHERE tenant_id = $1::uuid`, h.tenantId);
     }
   });

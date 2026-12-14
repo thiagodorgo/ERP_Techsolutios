@@ -50,6 +50,13 @@ if (!connectionString) {
     admin = createPrismaClient(adminConnectionString!);
     role = await createEphemeralRole(admin, connectionString!, createPrismaClient);
     runtime = role.client;
+    // recorte-patio-03r: T-G01 chama ChargeService.getStatement direto; o portão de pátio (defaultChargeProcessReader)
+    // leria o processo pelo ImpoundService padrão. Sem o leitor global no papel efêmero e CORE_SAAS_PERSISTENCE=prisma,
+    // o default cairia no impound de memória (processo não encontrado → 404). Só semente de leitor; nenhuma asserção muda.
+    (globalThis as { prisma?: unknown }).prisma = runtime;
+    process.env.CORE_SAAS_PERSISTENCE = "prisma";
+    const { env } = await import("../src/config/env.js");
+    (env as unknown as { CORE_SAAS_PERSISTENCE: string }).CORE_SAAS_PERSISTENCE = "prisma";
     await assertApplicationNamePropagated(runtime, APP_NAME);
     repo = new RlsPrismaReleaseRepository(runtime);
     const [posture] = await runtime.$queryRaw`SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user`;
@@ -60,6 +67,7 @@ if (!connectionString) {
     await role?.drop();
     await runtime?.$disconnect();
     await admin?.$disconnect();
+    delete (globalThis as { prisma?: unknown }).prisma;
   });
   test("T-16 objetos do §1.1 conferidos pelo nome e pelo texto inteiro (3 CHECK, 3 índices e 2 únicos, FKs, trigger, RLS FORCE)", async () => {
     const normalizeSql = (value: string): string => value.replace(/\s+/g, " ").trim();
@@ -447,6 +455,12 @@ async function seedRelease(admin: any, opts: { approved: boolean; corruptHash?: 
   const tenantId = tenant[0].id;
   const [approver] = await admin.$queryRaw`INSERT INTO users (tenant_id, name, email) VALUES (${tenantId}::uuid, 'Aprovador', ${`aprovador-${suffix}@example.test`}) RETURNING id`;
   const [revoker] = await admin.$queryRaw`INSERT INTO users (tenant_id, name, email) VALUES (${tenantId}::uuid, 'Revogador', ${`revogador-${suffix}@example.test`}) RETURNING id`;
+  // recorte-patio-03r semente: concessão ORGANIZATION aos usuários que agem (só semente; nenhuma asserção muda).
+  await admin.$executeRaw`
+    INSERT INTO user_access_scopes (tenant_id, user_id, scope_type, created_by, updated_by)
+    VALUES (${tenantId}::uuid, ${approver.id}::uuid, 'ORGANIZATION', ${approver.id}::uuid, ${approver.id}::uuid),
+           (${tenantId}::uuid, ${revoker.id}::uuid, 'ORGANIZATION', ${revoker.id}::uuid, ${revoker.id}::uuid)
+  `;
   const [credential] = await admin.$queryRaw`INSERT INTO authority_credentials (tenant_id, authority_name, username, password_hash) VALUES (${tenantId}::uuid, 'Orgao de Teste', ${`cred-${suffix}`}, 'scrypt$1024$8$1$c2FsdA$aGFzaA') RETURNING id`;
   const [profile] = await admin.$queryRaw`INSERT INTO jurisdiction_profiles (tenant_id, name, scope) VALUES (${tenantId}::uuid, ${`Perfil ${suffix}`}, 'PUBLIC_AGREEMENT') RETURNING id`;
   const [catalog] = await admin.$queryRaw`INSERT INTO service_catalog (tenant_id, name, service_type, custody_profile_id) VALUES (${tenantId}::uuid, ${`Remoção ${suffix}`}, 'reboque', ${profile.id}::uuid) RETURNING id`;
@@ -650,6 +664,7 @@ async function teardownTenant(admin: any, tenantId: string): Promise<void> {
     await tx.$executeRawUnsafe(`DELETE FROM authority_units WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM portal_access_logs WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM audit_logs WHERE tenant_id = '${tenantId}'::uuid`);
+    await tx.$executeRawUnsafe(`DELETE FROM user_access_scopes WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM users WHERE tenant_id = '${tenantId}'::uuid`);
   });
   await admin.$executeRaw`DELETE FROM tenants WHERE id = ${tenantId}::uuid`;

@@ -1811,6 +1811,9 @@ contratado, a permissão do ato e a permissão `screen:*`; ausência de qualquer
 - Os fluxos legados `013`, `015`, `017`–`023`, `025` e `034` têm família de erro e escopo de idempotência
   congelados no contrato. `implementation: planned` não publica rota nem antecipa os blocos financeiros seguintes.
 - O portal público não recebe papel ou token do ERP; permanece em BFF/sessão opaca e allowlist próprios.
+- Processo fora do recorte de pátio do usuário responde como processo de id desconhecido (404), em todas as rotas de
+  cobrança. O recorte é decidido de novo dentro da transação de cada ato e de cada leitura de dinheiro: processo
+  movido de pátio ou pátio revogado depois da primeira checagem dá o mesmo 404, sem nada gravado (B-LEG-M03-03r).
 
 ## 5-bis. Acervo do sistema velho — resumo e filtros de pessoas (B-LEG-M11-08b-0)
 

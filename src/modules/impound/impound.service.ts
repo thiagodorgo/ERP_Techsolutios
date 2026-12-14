@@ -1378,13 +1378,7 @@ export class ImpoundService {
     const { createDefaultChargeService } = await import("../charging/charge.service.js");
     const service = await createDefaultChargeService();
     return {
-      getEntryComposition: async (tenantId: string, processId: string) => {
-        const receipt = await service.getEntryComposition(
-          { tenantId, userId: "00000000-0000-4000-8000-000000000000", roles: [], permissions: [] },
-          processId,
-        );
-        return receipt.registered ? receipt : undefined;
-      },
+      getEntryComposition: (tenantId: string, processId: string) => service.getEntryCompositionReceipt(tenantId, processId),
     };
   }
 
