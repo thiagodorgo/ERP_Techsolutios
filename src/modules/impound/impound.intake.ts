@@ -135,6 +135,12 @@ export function entryDraftRevision(inspection: IntakeInspection): string {
     inspection.internalObjects ?? null,
     inspection.missingEquipment ?? null,
     inspection.odometerKm ?? null,
+    inspection.doorCount ?? null,
+    inspection.manufactureYear ?? null,
+    inspection.plateCondition ?? null,
+    inspection.fuelType ?? null,
+    inspection.fuelQuantity ?? null,
+    inspection.hasKey ?? null,
     inspection.observations ?? null,
     inspection.signerName ?? null,
     inspection.signatureStatus,
@@ -159,6 +165,12 @@ export function entryDraftContentMatches(current: IntakeInspection, input: Upser
     (input.internalObjects === undefined || (current.internalObjects ?? null) === (input.internalObjects ?? null)) &&
     (input.missingEquipment === undefined || (current.missingEquipment ?? null) === (input.missingEquipment ?? null)) &&
     (input.odometerKm === undefined || (current.odometerKm ?? null) === (input.odometerKm ?? null)) &&
+    (input.doorCount === undefined || (current.doorCount ?? null) === (input.doorCount ?? null)) &&
+    (input.manufactureYear === undefined || (current.manufactureYear ?? null) === (input.manufactureYear ?? null)) &&
+    (input.plateCondition === undefined || (current.plateCondition ?? null) === (input.plateCondition ?? null)) &&
+    (input.fuelType === undefined || (current.fuelType ?? null) === (input.fuelType ?? null)) &&
+    (input.fuelQuantity === undefined || (current.fuelQuantity ?? null) === (input.fuelQuantity ?? null)) &&
+    (input.hasKey === undefined || (current.hasKey ?? null) === (input.hasKey ?? null)) &&
     (input.observations === undefined || (current.observations ?? null) === (input.observations ?? null)) &&
     (input.signerName === undefined || (current.signerName ?? null) === (input.signerName ?? null)) &&
     (input.signatureStatus === undefined || (current.signatureStatus ?? null) === (input.signatureStatus ?? null)) &&
@@ -178,6 +190,12 @@ export const ENTRY_DRAFT_ALLOWED_FIELDS: ReadonlySet<string> = new Set([
   "internal_objects", "internalObjects",
   "missing_equipment", "missingEquipment",
   "odometer_km", "odometerKm",
+  "door_count", "doorCount",
+  "manufacture_year", "manufactureYear",
+  "plate_condition", "plateCondition",
+  "fuel_type", "fuelType",
+  "fuel_quantity", "fuelQuantity",
+  "has_key", "hasKey",
   "observations",
   "signer_name", "signerName",
   "signature_status", "signatureStatus",

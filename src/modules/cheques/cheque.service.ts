@@ -616,7 +616,7 @@ const memoryAccountReader: AccountReader = {
   async findAccount(tenantId, accountId): Promise<FinancialAccountRef | undefined> {
     const account = await getMemoryFinancialAccountRepositoryForTests().findById(tenantId, accountId);
     if (!account) return undefined;
-    return { id: account.id, currency: account.currency, isActive: account.isActive, openingBalance: account.openingBalance };
+    return { id: account.id, name: account.name, currency: account.currency, isActive: account.isActive, openingBalance: account.openingBalance };
   },
 };
 

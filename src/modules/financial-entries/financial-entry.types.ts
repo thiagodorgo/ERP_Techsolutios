@@ -187,6 +187,73 @@ export type FinancialAccountBalance = {
   readonly balance: number;
 };
 
+// B-LEG-M04-04 F1 — extrato com SALDO CORRENTE por linha e totais do recorte (A2). `saldo_corrente_cents`
+// de cada linha = opening_balance_cents + Σ(in) − Σ(out) sobre TODOS os lançamentos ATIVOS até a linha, na
+// ordem occurred_at ASC, id ASC, ANTES de filtro/paginação. `ordering` (`asc` default | `desc`) inverte SÓ a
+// exibição — o saldo de cada linha continua o acumulado cronológico.
+export const FINANCIAL_STATEMENT_ORDERINGS = ["asc", "desc"] as const;
+export type FinancialStatementOrdering = (typeof FINANCIAL_STATEMENT_ORDERINGS)[number];
+
+export type FinancialStatementInput = {
+  readonly tenantId: string;
+  readonly accountId: string;
+  // Datas CIVIS do negócio (YYYY-MM-DD, BUSINESS_TIMEZONE), inclusivas.
+  readonly from?: string;
+  readonly to?: string;
+  readonly direction?: string;
+  readonly reconciled?: boolean;
+  readonly divergenceType?: string;
+  readonly paymentMethod?: string;
+  readonly category?: string;
+  readonly limit: number;
+  readonly offset: number;
+  readonly ordering: FinancialStatementOrdering;
+};
+
+export type FinancialStatementAccount = {
+  readonly id: string;
+  readonly name: string;
+  readonly currency: string;
+  readonly isActive: boolean;
+  readonly openingBalance: number;
+};
+
+export type FinancialStatementItem = {
+  readonly entry: FinancialEntry;
+  readonly saldoCorrenteCents: number;
+};
+
+export type FinancialStatementTotals = {
+  readonly inflowCents: number;
+  readonly outflowCents: number;
+  readonly netCents: number;
+  readonly count: number;
+};
+
+// Página bruta devolvida pelo reader (sem a resolução da conta nem o `closing` derivado da última linha
+// exibida — ambos ficam no serviço). `accountBalanceCents` é o saldo COMPLETO da conta (E-4/G-2, campo
+// SEPARADO); `boundaryBalanceCents` é o saldo imediatamente antes do limite inferior da janela (o `opening`
+// inteiro no opening, sem `from`), usado pelo `closing` quando a página vem vazia.
+export type FinancialStatementPage = {
+  readonly items: readonly FinancialStatementItem[];
+  readonly totals: FinancialStatementTotals;
+  readonly total: number;
+  readonly accountBalanceCents: number;
+  readonly boundaryBalanceCents: number;
+};
+
+export type FinancialStatementResult = {
+  readonly account: FinancialStatementAccount;
+  readonly openingBalanceCents: number;
+  readonly items: readonly FinancialStatementItem[];
+  readonly totals: FinancialStatementTotals;
+  readonly closingBalanceCents: number;
+  readonly accountBalanceCents: number;
+  readonly limit: number;
+  readonly offset: number;
+  readonly total: number;
+};
+
 export class FinancialEntryError extends Error {
   constructor(
     readonly statusCode: number,

@@ -30,6 +30,13 @@ export function toIntakeInspectionDto(inspection: IntakeInspection) {
     internalObjects: inspection.internalObjects ?? null,
     missingEquipment: inspection.missingEquipment ?? null,
     odometerKm: inspection.odometerKm ?? null,
+    // B-LEG-M02-13a — Ficha de Avaliação (allowlist campo a campo; fuelQuantity é STRING).
+    doorCount: inspection.doorCount ?? null,
+    manufactureYear: inspection.manufactureYear ?? null,
+    plateCondition: inspection.plateCondition ?? null,
+    fuelType: inspection.fuelType ?? null,
+    fuelQuantity: inspection.fuelQuantity ?? null,
+    hasKey: inspection.hasKey ?? null,
     observations: inspection.observations ?? null,
     signerName: inspection.signerName ?? null,
     signatureStatus: inspection.signatureStatus,

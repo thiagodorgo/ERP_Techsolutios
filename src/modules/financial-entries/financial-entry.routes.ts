@@ -129,6 +129,16 @@ export function createFinancialEntryRouter(
     }),
   );
 
+  // B-LEG-M04-04 (F1) — extrato da conta com saldo_corrente_cents por linha + abertura/fechamento/saldo da
+  // conta + totais (SOMADO no backend). Mesmo padrão do balance: 3 segmentos, permissão de leitura.
+  router.get(
+    "/financial-accounts/:financialAccountId/statement",
+    requirePermission(FINANCIAL_ENTRY_PERMISSIONS.read),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.statement(request));
+    }),
+  );
+
   return router;
 }
 

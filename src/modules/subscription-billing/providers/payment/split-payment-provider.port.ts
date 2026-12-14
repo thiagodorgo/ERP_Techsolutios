@@ -2,17 +2,20 @@
 // estende: a porta existente é implementada por `asaas.adapter.ts` e por 5 testes `ass-08*` que quebrariam com
 // qualquer membro obrigatório novo. O adaptador homologado (F2) passa a implementar as DUAS. Nada aqui toca a rede.
 //
-// Dinheiro só em centavos inteiros (`payment-money.ts`); o contrato TRANSPORTA destinos já calculados pelo 01/02 e
-// NUNCA recalcula/arredonda. Referências de conta do provedor (`recipientRef`) são OPACAS e nunca saem em resposta
-// pública ou auditoria (§10). `tenantId` é interno (claims/contexto de job), nunca vindo do corpo do cliente.
+// Dinheiro só em centavos inteiros (`payment-money.ts`); o contrato TRANSPORTA os destinos de TERCEIROS (YARD/MANAGER)
+// já calculados pelo 01/02, sem re-arredondar. A MARGEM (destino PLATFORM_MARGIN) é RECALCULADA pela regra executável
+// (§1 da EMENDA EM-M0511-MARGEM-BASE) para VALIDAR fail-closed antes da rede. Referências de conta do provedor
+// (`recipientRef`) são OPACAS e nunca saem em resposta pública ou auditoria (§10). `tenantId` é interno
+// (claims/contexto de job), nunca vindo do corpo do cliente.
 //
 // DOIS CARREGADORES DISTINTOS (EM-PR894-A1A2, conserto de A1 — revoga a leitura única E-3): a TARIFA real do provedor e
 // a MARGEM da plataforma nunca compartilham campo.
 //   - TARIFA do provedor → `providerFeeCents` (inteiro ≥ 0): o corte efetivo por transação devolvido/cobrado pelo
 //     provedor (plano §2); transportado, nunca recalculado. NÃO é recebedor — não vira parte de split.
 //   - MARGEM da plataforma → destino `PLATFORM_MARGIN` em `destinations`, com `recipientRef` da conta de split PRÓPRIA
-//     da plataforma (não do tenant). Valor executável ZERO até o dono decidir a base (P-894-MARGEM-BASE); o contrato
-//     só fica capaz.
+//     da plataforma (não do tenant). Base = VALOR DEVIDO (YARD + MANAGER); `roundHalfUp(devido × percentual/100)`, com
+//     percentual em string decimal 0–100 (≤ 6 casas). Vazio/nulo/0 → margem 0. Só o pagador soma a margem; terceiros
+//     ficam intactos (EM-M0511-MARGEM-BASE §1).
 // Invariante de soma (DECLARADO, cenário do dono Sr. João — pátio 73,60 + gestora 25,40 + tarifa 1,00 + plataforma 0,00
 // = 100,00): `Σ(destinos, inclusive PLATFORM_MARGIN).amountCents + providerFeeCents === amountCents`.
 // ROTEAMENTO/TITULARIDADE (E-1): a conta de margem é da PLATAFORMA, logo `assertDestinationsOwnedByTenant` ISENTA o
@@ -57,6 +60,13 @@ export type CreateSplitChargeInput = Omit<CreateChargeInput, "idempotencyKey"> &
     destinations: readonly SplitDestination[];
     /** TARIFA real do provedor (o corte dele). Inteiro ≥ 0; vem pronta do provedor — não recalcular nem arredondar. */
     providerFeeCents: number;
+    /** VALOR DEVIDO (YARD + MANAGER) em centavos inteiros ≥ 0. BASE da margem — nunca o valor pago nem a tarifa. */
+    serviceDueCents: number;
+    /**
+     * Percentual da margem da plataforma como string decimal canônica de 0 a 100, no máximo 6 casas
+     * (compatível com Decimal(9,6)). Vazio/nulo → sem margem. NUNCA `number` fracionário.
+     */
+    platformMarginPercentage: string | null;
   }>;
 
 export type SplitPartStatus = "PENDING" | "CREDITED" | "FAILED";
@@ -150,12 +160,59 @@ function isValidInputRole(role: SplitRole): role is SplitInputRole {
   return (SPLIT_INPUT_ROLES as readonly string[]).includes(role);
 }
 
+/** Denominador da taxa em milionésimos de ponto percentual (10^8): percentual com até 6 casas → ×10^6; metade = 0,5 centavo. */
+const RATE_DENOMINATOR = 100_000_000n;
+/** Metade do denominador: o half-up acrescenta 0,5 centavo antes da divisão inteira (exatamente 0,5 sobe; abaixo desce). */
+const HALF_UP = 50_000_000n;
+/** Forma canônica do percentual: 1–3 dígitos inteiros e, opcionalmente, 1–6 casas decimais. */
+const PLATFORM_MARGIN_PERCENTAGE_PATTERN = /^(\d{1,3})(?:\.(\d{1,6}))?$/;
+
+/**
+ * Margem da plataforma pela regra executável EM-M0511-MARGEM-BASE §1, EXATA e sem float: converte o percentual
+ * (string decimal canônica) para milionésimos de ponto percentual (`rateMicros`) e aplica half-up em BigInt sobre o
+ * VALOR DEVIDO (`serviceDueCents`). Nunca sobre o valor pago nem sobre a tarifa. Vazio/nulo → 0 (sem percentual
+ * padrão). Percentual > 100, precisão > 6 ou base inválida → fail-closed (`SplitDestinationInvalidError`). O resultado
+ * tem de caber em `Number.isSafeInteger`; margem acima disso recusa.
+ */
+export function calculatePlatformMarginCents(
+  serviceDueCents: number,
+  platformMarginPercentage: string | null | undefined,
+): number {
+  if (!Number.isSafeInteger(serviceDueCents) || serviceDueCents < 0) {
+    throw new SplitDestinationInvalidError("serviceDueCents must be a non-negative safe integer");
+  }
+  if (platformMarginPercentage === null || platformMarginPercentage === undefined || platformMarginPercentage === "") {
+    return 0;
+  }
+  if (typeof platformMarginPercentage !== "string") {
+    throw new SplitDestinationInvalidError("platformMarginPercentage must be a canonical decimal string");
+  }
+  const match = PLATFORM_MARGIN_PERCENTAGE_PATTERN.exec(platformMarginPercentage);
+  if (match === null) {
+    throw new SplitDestinationInvalidError(
+      "platformMarginPercentage must be a decimal between 0 and 100 with at most 6 decimal places",
+    );
+  }
+  const whole = match[1];
+  const fractional = match[2] ?? "";
+  const rateMicros = BigInt(whole) * 1_000_000n + BigInt(fractional.padEnd(6, "0"));
+  if (rateMicros > 100_000_000n) {
+    throw new SplitDestinationInvalidError("platformMarginPercentage must not exceed 100");
+  }
+  const margin = (BigInt(serviceDueCents) * rateMicros + HALF_UP) / RATE_DENOMINATOR;
+  if (margin > BigInt(Number.MAX_SAFE_INTEGER)) {
+    throw new SplitDestinationInvalidError("platform margin exceeds Number.MAX_SAFE_INTEGER");
+  }
+  return Number(margin);
+}
+
 /**
  * Valida o pedido de split ANTES da rede: inteiros seguros não-negativos; papel de entrada válido (YARD/MANAGER/
- * PLATFORM_MARGIN); `recipientRef` não vazia; e `Σ(destinos, inclusive PLATFORM_MARGIN) + providerFeeCents ===
- * amountCents` ao centavo, sem recálculo. Fail-closed por erro tipado. Não decide dinheiro: só recusa um pedido que já
- * nasce incoerente. A margem (destino PLATFORM_MARGIN) e a tarifa do provedor (`providerFeeCents`) são campos
- * distintos — nunca se confundem (EM-PR894-A1A2, conserto de A1).
+ * PLATFORM_MARGIN); `recipientRef` não vazia; e as duas igualdades monetárias da regra executável (EM-M0511-MARGEM-
+ * BASE §1): `YARD+MANAGER === serviceDueCents` (a margem nunca sai de terceiros) e `PLATFORM_MARGIN === margem
+ * calculada` (ausente/zero somente quando a margem calculada for zero). Fecha com `Σ(destinos, inclusive
+ * PLATFORM_MARGIN) + providerFeeCents === amountCents`. Fail-closed por erro tipado. A margem (destino PLATFORM_MARGIN)
+ * e a tarifa do provedor (`providerFeeCents`) são campos distintos — nunca se confundem (EM-PR894-A1A2, conserto de A1).
  */
 export function assertValidSplitChargeInput(input: CreateSplitChargeInput): void {
   if (!Number.isSafeInteger(input.amountCents) || input.amountCents <= 0) {
@@ -167,7 +224,14 @@ export function assertValidSplitChargeInput(input: CreateSplitChargeInput): void
   if (input.destinations.length === 0) {
     throw new SplitDestinationInvalidError("at least one recipient destination is required");
   }
+
+  // MARGEM esperada pela regra §1 (recalculada para VALIDAR); também valida `serviceDueCents` e o percentual.
+  const expectedMarginCents = calculatePlatformMarginCents(input.serviceDueCents, input.platformMarginPercentage);
+
+  let thirdPartyCents = 0;
   let sum = 0;
+  let marginCents = 0;
+  let hasMarginDestination = false;
   for (const destination of input.destinations) {
     if (!isValidInputRole(destination.role)) {
       throw new SplitDestinationInvalidError(`role ${destination.role} is not a valid split input role`);
@@ -179,8 +243,26 @@ export function assertValidSplitChargeInput(input: CreateSplitChargeInput): void
       throw new SplitDestinationInvalidError("destination amountCents must be a non-negative safe integer");
     }
     sum += destination.amountCents;
+    if (destination.role === "YARD" || destination.role === "MANAGER") {
+      thirdPartyCents += destination.amountCents;
+    } else if (destination.role === "PLATFORM_MARGIN") {
+      if (hasMarginDestination) {
+        throw new SplitDestinationInvalidError("PLATFORM_MARGIN may only appear once");
+      }
+      hasMarginDestination = true;
+      marginCents = destination.amountCents;
+    }
   }
-  // Transporte sem recálculo: Σ de TODOS os destinos (margem inclusa) + a tarifa real do provedor fecha o bruto cobrado.
+
+  // YARD + MANAGER = serviceDueCents: a margem nunca reduz nem aumenta as partes de pátio/gestora.
+  if (thirdPartyCents !== input.serviceDueCents) {
+    throw new SplitAmountMismatchError();
+  }
+  // PLATFORM_MARGIN = margem calculada; ausente/zero somente quando a margem calculada for zero.
+  if (marginCents !== expectedMarginCents) {
+    throw new SplitAmountMismatchError();
+  }
+  // Transporte: Σ de TODOS os destinos (margem inclusa) + a tarifa real do provedor fecha o bruto cobrado.
   if (sum + input.providerFeeCents !== input.amountCents) {
     throw new SplitAmountMismatchError();
   }

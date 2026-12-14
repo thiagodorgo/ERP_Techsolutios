@@ -1000,13 +1000,17 @@ export class PrismaImpoundRepository implements ImpoundRepository {
         const inserted = await this.client.$queryRaw<Array<{ id: string }>>`
           INSERT INTO impound_intake_inspections (
             tenant_id, process_id, inspected_at, agent_name, bodywork_state, paint_state, tires_state,
-            internal_objects, missing_equipment, odometer_km, observations, signer_name, signature_status,
+            internal_objects, missing_equipment, odometer_km, door_count, manufacture_year, plate_condition,
+            fuel_type, fuel_quantity, has_key, observations, signer_name, signature_status,
             signed_at, created_by, updated_by
           ) VALUES (
             ${input.tenantId}::uuid, ${input.processId}::uuid, ${entryInsertInspectedAt}::timestamptz,
             ${input.agentName ?? null}, ${input.bodyworkState ?? null}, ${input.paintState ?? null},
             ${input.tiresState ?? null}, ${input.internalObjects ?? null}, ${input.missingEquipment ?? null},
-            ${input.odometerKm ?? null}::numeric, ${input.observations ?? null}, ${input.signerName ?? null},
+            ${input.odometerKm ?? null}::numeric, ${input.doorCount ?? null}::int, ${input.manufactureYear ?? null}::int,
+            ${input.plateCondition ?? null}, ${input.fuelType ?? null},
+            ${input.fuelQuantity ?? null}::numeric, ${input.hasKey ?? null}::boolean,
+            ${input.observations ?? null}, ${input.signerName ?? null},
             ${signatureStatus}, ${input.signedAt ?? null}::timestamptz, ${input.actorId ?? null}::uuid,
             ${input.actorId ?? null}::uuid
           )
@@ -1048,6 +1052,13 @@ export class PrismaImpoundRepository implements ImpoundRepository {
           internal_objects: input.internalObjects,
           missing_equipment: input.missingEquipment,
           odometer_km: input.odometerKm,
+          // B-LEG-M02-13a — Ficha de Avaliação (compact: undefined não entra no UPDATE).
+          door_count: input.doorCount,
+          manufacture_year: input.manufactureYear,
+          plate_condition: input.plateCondition,
+          fuel_type: input.fuelType,
+          fuel_quantity: input.fuelQuantity,
+          has_key: input.hasKey,
           observations: input.observations,
           signer_name: input.signerName,
           signature_status: input.signatureStatus,
@@ -1443,6 +1454,13 @@ export class PrismaImpoundRepository implements ImpoundRepository {
         internal_objects: p.internalObjects,
         missing_equipment: p.missingEquipment,
         odometer_km: p.odometerKm,
+        // B-LEG-M02-13a — Ficha de Avaliação na projeção da correção (compact: undefined não entra).
+        door_count: p.doorCount,
+        manufacture_year: p.manufactureYear,
+        plate_condition: p.plateCondition,
+        fuel_type: p.fuelType,
+        fuel_quantity: p.fuelQuantity,
+        has_key: p.hasKey,
         observations: p.observations,
         signer_name: p.signerName,
         signature_status: p.signatureStatus,
@@ -2622,6 +2640,13 @@ type InspectionRecord = {
   readonly internal_objects: string | null;
   readonly missing_equipment: string | null;
   readonly odometer_km: Prisma.Decimal | null;
+  // B-LEG-M02-13a — Ficha de Avaliação.
+  readonly door_count: number | null;
+  readonly manufacture_year: number | null;
+  readonly plate_condition: string | null;
+  readonly fuel_type: string | null;
+  readonly fuel_quantity: Prisma.Decimal | null;
+  readonly has_key: boolean | null;
   readonly observations: string | null;
   readonly signer_name: string | null;
   readonly signature_status: string;
@@ -2648,6 +2673,13 @@ function mapInspection(record: InspectionRecord): IntakeInspection {
     missingEquipment: record.missing_equipment ?? undefined,
     // Decimal(10,1) → STRING (invariante; nunca number no domínio/payload).
     odometerKm: record.odometer_km !== null ? record.odometer_km.toFixed(1) : undefined,
+    // B-LEG-M02-13a — Ficha de Avaliação; fuel_quantity Decimal(10,1) → STRING (mesmo invariante).
+    doorCount: record.door_count ?? undefined,
+    manufactureYear: record.manufacture_year ?? undefined,
+    plateCondition: record.plate_condition ?? undefined,
+    fuelType: record.fuel_type ?? undefined,
+    fuelQuantity: record.fuel_quantity !== null ? record.fuel_quantity.toFixed(1) : undefined,
+    hasKey: record.has_key ?? undefined,
     observations: record.observations ?? undefined,
     signerName: record.signer_name ?? undefined,
     signatureStatus: record.signature_status as SignatureStatus,
