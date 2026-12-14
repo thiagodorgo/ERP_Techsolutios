@@ -9,6 +9,7 @@ import { getMemoryImpoundRepositoryForTests } from "../impound/impound.service.j
 import { getMemoryYardRepositoryForTests } from "../yard/yard.service.js";
 import {
   FISCAL_DOCUMENT_TYPE,
+  FISCAL_DOCUMENT_LIVE_STATUSES,
   FiscalDocumentError,
   type FiscalDocument,
   type FiscalDocumentProcessContext,
@@ -38,18 +39,34 @@ export type ReserveFiscalDocumentResult = {
 
 export interface FiscalDocumentRepository {
   loadProcessContext(tenantId: string, processId: string): Promise<FiscalDocumentProcessContext | undefined>;
+  findById(tenantId: string, documentId: string): Promise<FiscalDocument | undefined>;
+  claimRefresh(tenantId: string, documentId: string, now: Date, leaseMs: number): Promise<FiscalDocument | undefined>;
+  claimNextDueRefresh(tenantId: string, now: Date, leaseMs: number): Promise<FiscalDocument | undefined>;
+  finishRefresh(tenantId: string, documentId: string, generation: number, next: FiscalDocument, event: FiscalDocumentTransitionEvent | null): Promise<FiscalDocument | undefined>;
+  releaseRefresh(tenantId: string, documentId: string, generation: number): Promise<void>;
   listByProcessIds(tenantId: string, processIds: readonly string[]): Promise<readonly FiscalDocumentProjection[]>;
   reserve(input: ReserveFiscalDocumentInput): Promise<ReserveFiscalDocumentResult>;
   findByCharge(tenantId: string, processId: string, chargeId: string): Promise<FiscalDocument | undefined>;
+  findLatestTerminalByCharge(tenantId: string, processId: string, chargeId: string): Promise<FiscalDocument | undefined>;
   leaseNextPending(tenantId: string, now: Date, leaseMs: number): Promise<FiscalDocument | undefined>;
   leaseForResolution(tenantId: string, now: Date, leaseMs: number): Promise<FiscalDocument | undefined>;
-  markSent(tenantId: string, documentId: string, now: Date, leaseMs: number): Promise<void>;
-  markProcessing(tenantId: string, documentId: string, externalId: string, at: Date): Promise<FiscalDocument | undefined>;
-  markRejected(tenantId: string, documentId: string, code: string, at: Date): Promise<FiscalDocument | undefined>;
-  markUnknown(tenantId: string, documentId: string, at: Date): Promise<FiscalDocument | undefined>;
-  releaseLease(tenantId: string, documentId: string): Promise<void>;
+  markSent(tenantId: string, documentId: string, now: Date, leaseMs: number, expectedGeneration: number): Promise<boolean>;
+  markProcessing(tenantId: string, documentId: string, externalId: string, at: Date, expectedGeneration: number): Promise<FiscalDocument | undefined>;
+  markRejected(tenantId: string, documentId: string, code: string, at: Date, expectedGeneration: number): Promise<FiscalDocument | undefined>;
+  markUnknown(tenantId: string, documentId: string, at: Date, expectedGeneration: number): Promise<FiscalDocument | undefined>;
+  releaseLease(tenantId: string, documentId: string, expectedGeneration: number, knownNoSend?: boolean): Promise<void>;
   reset?(): void;
 }
+
+export type FiscalDocumentTransitionEvent = {
+  readonly action: string;
+  readonly actorId: string | null;
+  readonly fromStatus: FiscalDocument["status"];
+  readonly toStatus: FiscalDocument["status"];
+  readonly reasonCode?: string | null;
+  readonly providerReference?: string | null;
+  readonly occurredAt: Date;
+};
 
 export type FiscalLedgerProcess = {
   readonly status: string;
@@ -227,11 +244,89 @@ export function buildFiscalDocumentRecord(
 
 export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepository {
   private readonly rows: FiscalDocument[] = [];
+  private readonly events: Array<FiscalDocumentTransitionEvent & { tenantId: string; documentId: string }> = [];
 
   constructor(private readonly ledger: FiscalDocumentLedger = new MemoryFiscalDocumentLedger()) {}
 
   async loadProcessContext(tenantId: string, processId: string): Promise<FiscalDocumentProcessContext | undefined> {
     return this.ledger.loadProcess(tenantId, processId);
+  }
+
+  async findById(tenantId: string, documentId: string): Promise<FiscalDocument | undefined> {
+    return this.rows.find((row) => row.tenantId === tenantId && row.id === documentId);
+  }
+
+  applyActionAtomically(
+    tenantId: string,
+    documentId: string,
+    predicate: (current: FiscalDocument) => boolean,
+    update: (current: FiscalDocument) => FiscalDocument,
+    event?: FiscalDocumentTransitionEvent,
+  ): FiscalDocument | undefined {
+    const current = this.rows.find((row) => row.tenantId === tenantId && row.id === documentId);
+    if (!current || !predicate(current)) return undefined;
+    const next = update(current);
+    this.replace(current, next);
+    if (event) this.events.push({ ...event, tenantId, documentId });
+    return next;
+  }
+
+  claimStalledCancelAtomically(tenantId: string, now: Date, leaseMs: number): FiscalDocument | undefined {
+    const current = this.rows.find((row) => row.tenantId === tenantId && row.status === "CONFIRMED" &&
+      ["SENT", "UNKNOWN"].includes(row.cancelDispatchState ?? "NONE") && row.cancelActionId &&
+      row.cancelLeaseUntil && row.cancelLeaseUntil <= now && !row.refreshLeaseUntil);
+    if (!current) return undefined;
+    const next = { ...current, cancelDispatchState: "SENT",
+      cancelGeneration: (current.cancelGeneration ?? 0) + 1,
+      cancelLeaseUntil: new Date(now.getTime() + leaseMs) };
+    this.replace(current, next);
+    return next;
+  }
+
+  async claimRefresh(tenantId: string, documentId: string, now: Date, leaseMs: number): Promise<FiscalDocument | undefined> {
+    const current = await this.findById(tenantId, documentId);
+    if (!current || current.archivedAt || !["DRAFT", "PROCESSING", "UNKNOWN", "CONFIRMED", "CANCELLING"].includes(current.status)) return undefined;
+    if (current.refreshLeaseUntil && current.refreshLeaseUntil > now) return undefined;
+    if (current.cancelDispatchState === "SENT" || current.cancelDispatchState === "UNKNOWN") return undefined;
+    if (current.dispatchState === "PENDING" || current.dispatchState === "LEASED" || current.dispatchState === "SENT") return undefined;
+    if (current.dispatchState === "UNKNOWN" && current.dispatchLeaseUntil && current.dispatchLeaseUntil > now) return undefined;
+    const claimed: FiscalDocument = {
+      ...current,
+      refreshGeneration: (current.refreshGeneration ?? 0) + 1,
+      refreshLeaseUntil: new Date(now.getTime() + leaseMs),
+      dispatchState: current.dispatchState === "UNKNOWN" ? "DONE" : current.dispatchState,
+      dispatchLeaseUntil: null,
+      dispatchGeneration: (current.dispatchGeneration ?? 0) + 1,
+    };
+    this.replace(current, claimed);
+    return claimed;
+  }
+
+  async claimNextDueRefresh(tenantId: string, now: Date, leaseMs: number): Promise<FiscalDocument | undefined> {
+    const candidate = this.rows.find((row) => row.tenantId === tenantId && !row.archivedAt &&
+      ["PROCESSING", "UNKNOWN", "CANCELLING"].includes(row.status) &&
+      (!row.nextRefreshAt || row.nextRefreshAt <= now) &&
+      (!row.refreshLeaseUntil || row.refreshLeaseUntil <= now) &&
+      !["PENDING", "LEASED", "SENT"].includes(row.dispatchState) &&
+      !["SENT", "UNKNOWN"].includes(row.cancelDispatchState ?? "NONE") &&
+      (!row.dispatchLeaseUntil || row.dispatchLeaseUntil <= now));
+    return candidate ? this.claimRefresh(tenantId, candidate.id, now, leaseMs) : undefined;
+  }
+
+  async finishRefresh(tenantId: string, documentId: string, generation: number, next: FiscalDocument, event: FiscalDocumentTransitionEvent | null): Promise<FiscalDocument | undefined> {
+    const current = await this.findById(tenantId, documentId);
+    if (!current || current.refreshGeneration !== generation || current.status !== event?.fromStatus && event !== null) return undefined;
+    const dueAgain = ["PROCESSING", "UNKNOWN", "CANCELLING"].includes(next.status);
+    const finished: FiscalDocument = { ...next, refreshLeaseUntil: null, dispatchState: next.status === "REJECTED" ? "REJECTED" : "DONE", dispatchLeaseUntil: null, dispatchGeneration: (current.dispatchGeneration ?? 0) + 1,
+      nextRefreshAt: dueAgain ? new Date((event?.occurredAt ?? new Date()).getTime() + 60_000) : null };
+    this.replace(current, finished);
+    if (event) this.events.push({ ...event, tenantId, documentId });
+    return finished;
+  }
+
+  async releaseRefresh(tenantId: string, documentId: string, generation: number): Promise<void> {
+    const current = await this.findById(tenantId, documentId);
+    if (current?.refreshGeneration === generation) this.replace(current, { ...current, refreshLeaseUntil: null });
   }
 
   async listByProcessIds(tenantId: string, processIds: readonly string[]): Promise<readonly FiscalDocumentProjection[]> {
@@ -273,7 +368,7 @@ export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepositor
     }
     const yard = process.yardId ? await this.ledger.loadYard(input.tenantId, process.yardId) : undefined;
     assertLedgerEligibility({ process, yardCityIbgeCode: yard?.cityIbgeCode ?? null, charge });
-    if (this.rows.some((row) => row.tenantId === input.tenantId && row.chargeId === input.chargeId && row.documentType === FISCAL_DOCUMENT_TYPE)) {
+    if (this.rows.some((row) => row.tenantId === input.tenantId && row.chargeId === input.chargeId && row.documentType === FISCAL_DOCUMENT_TYPE && (FISCAL_DOCUMENT_LIVE_STATUSES as readonly string[]).includes(row.status))) {
       throw new FiscalDocumentError(409, "FISCAL_DOCUMENT_CONFLICT", "document_exists", "An NFS-e document already exists for this charge.");
     }
     const document = buildFiscalDocumentRecord(input, { process, yardCityIbgeCode: yard!.cityIbgeCode, charge });
@@ -283,15 +378,23 @@ export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepositor
 
   async findByCharge(tenantId: string, processId: string, chargeId: string): Promise<FiscalDocument | undefined> {
     return this.rows.find(
-      (row) => row.tenantId === tenantId && row.processId === processId && row.chargeId === chargeId && row.documentType === FISCAL_DOCUMENT_TYPE,
+      (row) => row.tenantId === tenantId && row.processId === processId && row.chargeId === chargeId && row.documentType === FISCAL_DOCUMENT_TYPE && (FISCAL_DOCUMENT_LIVE_STATUSES as readonly string[]).includes(row.status),
     );
+  }
+
+  async findLatestTerminalByCharge(tenantId: string, processId: string, chargeId: string): Promise<FiscalDocument | undefined> {
+    const stamp = (row: FiscalDocument) => (row.cancelledAt ?? row.confirmedAt ?? row.issuedAt ?? row.updatedAt ?? null)?.getTime() ?? 0;
+    return this.rows
+      .filter((row) => row.tenantId === tenantId && row.processId === processId && row.chargeId === chargeId && row.documentType === FISCAL_DOCUMENT_TYPE && !(FISCAL_DOCUMENT_LIVE_STATUSES as readonly string[]).includes(row.status))
+      .sort((left, right) => stamp(right) - stamp(left) || right.id.localeCompare(left.id))[0];
   }
 
   async leaseNextPending(tenantId: string, now: Date, leaseMs: number): Promise<FiscalDocument | undefined> {
     const candidate = this.rows.find(
       (row) =>
         row.tenantId === tenantId &&
-        row.dispatchState === "PENDING" &&
+        row.dispatchState === "PENDING" && ["DRAFT", "PROCESSING", "UNKNOWN"].includes(row.status) &&
+        (!row.refreshLeaseUntil || row.refreshLeaseUntil <= now) &&
         (!row.dispatchLeaseUntil || row.dispatchLeaseUntil.getTime() <= now.getTime()),
     );
     return candidate ? this.lease(candidate, now, leaseMs) : undefined;
@@ -301,22 +404,29 @@ export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepositor
     const candidate = this.rows.find(
       (row) =>
         row.tenantId === tenantId &&
-        (row.dispatchState === "SENT" || row.dispatchState === "UNKNOWN") &&
+        (row.dispatchState === "SENT" || row.dispatchState === "UNKNOWN") && ["DRAFT", "PROCESSING", "UNKNOWN"].includes(row.status) &&
+        (!row.refreshLeaseUntil || row.refreshLeaseUntil <= now) &&
         (!row.dispatchLeaseUntil || row.dispatchLeaseUntil.getTime() <= now.getTime()),
     );
     return candidate ? this.lease(candidate, now, leaseMs) : undefined;
   }
 
-  async markSent(tenantId: string, documentId: string, now: Date, leaseMs: number): Promise<void> {
-    this.mutate(tenantId, documentId, (row) => ({ ...row, dispatchState: "SENT", dispatchLeaseUntil: new Date(now.getTime() + leaseMs), updatedAt: now }));
+  async markSent(tenantId: string, documentId: string, now: Date, leaseMs: number, expectedGeneration: number): Promise<boolean> {
+    const row = await this.findById(tenantId, documentId);
+    if (!row || !this.canFinishDispatch(row, expectedGeneration, ["LEASED"])) return false;
+    this.replace(row, { ...row, dispatchState: "SENT", dispatchLeaseUntil: new Date(now.getTime() + leaseMs), updatedAt: now });
+    return true;
   }
 
-  async markProcessing(tenantId: string, documentId: string, externalId: string, at: Date): Promise<FiscalDocument | undefined> {
+  async markProcessing(tenantId: string, documentId: string, externalId: string, at: Date, expectedGeneration: number): Promise<FiscalDocument | undefined> {
+    const current = await this.findById(tenantId, documentId);
+    if (!current || !this.canFinishDispatch(current, expectedGeneration, ["LEASED", "SENT", "UNKNOWN"])) return undefined;
     return this.mutate(tenantId, documentId, (row) => ({
       ...row,
       status: "PROCESSING",
       dispatchState: "DONE",
       dispatchLeaseUntil: null,
+      dispatchGeneration: (row.dispatchGeneration ?? 0) + 1,
       externalId,
       issuedAt: at,
       failureCode: null,
@@ -324,39 +434,53 @@ export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepositor
     }));
   }
 
-  async markRejected(tenantId: string, documentId: string, code: string, at: Date): Promise<FiscalDocument | undefined> {
+  async markRejected(tenantId: string, documentId: string, code: string, at: Date, expectedGeneration: number): Promise<FiscalDocument | undefined> {
+    const current = await this.findById(tenantId, documentId);
+    if (!current || !this.canFinishDispatch(current, expectedGeneration, ["LEASED", "SENT", "UNKNOWN"])) return undefined;
     return this.mutate(tenantId, documentId, (row) => ({
       ...row,
       status: "REJECTED",
       dispatchState: "REJECTED",
       dispatchLeaseUntil: null,
+      dispatchGeneration: (row.dispatchGeneration ?? 0) + 1,
       failureCode: code,
       updatedAt: at,
     }));
   }
 
-  async markUnknown(tenantId: string, documentId: string, at: Date): Promise<FiscalDocument | undefined> {
+  async markUnknown(tenantId: string, documentId: string, at: Date, expectedGeneration: number): Promise<FiscalDocument | undefined> {
+    const current = await this.findById(tenantId, documentId);
+    if (!current || !this.canFinishDispatch(current, expectedGeneration, ["LEASED", "SENT", "UNKNOWN"])) return undefined;
     return this.mutate(tenantId, documentId, (row) => ({
       ...row,
       status: "UNKNOWN",
       dispatchState: "UNKNOWN",
       dispatchLeaseUntil: null,
+      dispatchGeneration: (row.dispatchGeneration ?? 0) + 1,
       updatedAt: at,
     }));
   }
 
-  async releaseLease(tenantId: string, documentId: string): Promise<void> {
-    this.mutate(tenantId, documentId, (row) => (row.dispatchState === "LEASED" || row.dispatchState === "SENT" ? { ...row, dispatchState: "PENDING", dispatchLeaseUntil: null, updatedAt: new Date() } : row));
+  async releaseLease(tenantId: string, documentId: string, expectedGeneration: number, knownNoSend = false): Promise<void> {
+    const current = await this.findById(tenantId, documentId);
+    if (!current || !this.canFinishDispatch(current, expectedGeneration, ["LEASED", "SENT"])) return;
+    this.replace(current, { ...current, dispatchState: knownNoSend || current.dispatchState === "LEASED" ? "PENDING" : "UNKNOWN", dispatchLeaseUntil: null, dispatchGeneration: (current.dispatchGeneration ?? 0) + 1, updatedAt: new Date() });
   }
 
   reset(): void {
     this.rows.length = 0;
+    this.events.length = 0;
   }
 
   private lease(row: FiscalDocument, now: Date, leaseMs: number): FiscalDocument {
-    const leased: FiscalDocument = { ...row, dispatchState: "LEASED", dispatchLeaseUntil: new Date(now.getTime() + leaseMs), updatedAt: now };
+    const leased: FiscalDocument = { ...row, dispatchState: "LEASED", dispatchLeaseUntil: new Date(now.getTime() + leaseMs), dispatchGeneration: (row.dispatchGeneration ?? 0) + 1, updatedAt: now };
     this.replace(row, leased);
     return leased;
+  }
+
+  private canFinishDispatch(row: FiscalDocument, generation: number, states: readonly FiscalDocument["dispatchState"][]): boolean {
+    return row.dispatchGeneration === generation && states.includes(row.dispatchState) &&
+      ["DRAFT", "PROCESSING", "UNKNOWN"].includes(row.status) && !row.refreshLeaseUntil;
   }
 
   private mutate(tenantId: string, documentId: string, update: (row: FiscalDocument) => FiscalDocument): FiscalDocument | undefined {

@@ -299,12 +299,12 @@ if (!connectionString) {
     // O índice único que garante a exclusividade existe, pelo nome.
     const uniqueIndex = await client.$queryRawUnsafe(
       `SELECT indexdef FROM pg_indexes WHERE schemaname = 'public' AND tablename = 'fiscal_documents' AND indexname = $1`,
-      "fiscal_documents_tenant_charge_type_key",
+      "fiscal_documents_live_charge_type_key",
     ) as Array<{ indexdef: string }>;
     assert.equal(uniqueIndex.length, 1);
     assert.equal(
       uniqueIndex[0]!.indexdef.trim(),
-      "CREATE UNIQUE INDEX fiscal_documents_tenant_charge_type_key ON public.fiscal_documents USING btree (tenant_id, charge_id, document_type)",
+      "CREATE UNIQUE INDEX fiscal_documents_live_charge_type_key ON public.fiscal_documents USING btree (tenant_id, charge_id, document_type) WHERE (status = ANY (ARRAY['DRAFT'::text, 'PROCESSING'::text, 'UNKNOWN'::text, 'CONFIRMED'::text, 'CANCELLING'::text]))",
     );
   });
 
@@ -329,11 +329,11 @@ if (!connectionString) {
     assert.equal((await readState()).dispatch_state, "LEASED");
     assert.equal(await repository.leaseNextPending(ctx.tenantId, new Date(), 30_000), undefined, "lease tomado não é entregue de novo");
 
-    await repository.markSent(ctx.tenantId, id, new Date(), 30_000);
+    assert.equal(await repository.markSent(ctx.tenantId, id, new Date(), 30_000, leased!.dispatchGeneration!), true);
     assert.equal((await readState()).dispatch_state, "SENT");
 
     // Timeout depois do envio: UNKNOWN, sem apagar a nota e sem virar erro definitivo.
-    const unknown = await repository.markUnknown(ctx.tenantId, id, new Date());
+    const unknown = await repository.markUnknown(ctx.tenantId, id, new Date(), leased!.dispatchGeneration!);
     assert.equal(unknown?.status, "UNKNOWN");
     const unknownRow = await readState();
     assert.equal(unknownRow.status, "UNKNOWN");
@@ -343,7 +343,7 @@ if (!connectionString) {
     const forResolution = await repository.leaseForResolution(ctx.tenantId, new Date(), 30_000);
     assert.equal(forResolution?.id, id);
 
-    const processing = await repository.markProcessing(ctx.tenantId, id, "ext-do-provedor", new Date());
+    const processing = await repository.markProcessing(ctx.tenantId, id, "ext-do-provedor", new Date(), forResolution!.dispatchGeneration!);
     assert.equal(processing?.status, "PROCESSING");
     const processingRow = await readState();
     assert.equal(processingRow.status, "PROCESSING");
@@ -353,8 +353,8 @@ if (!connectionString) {
 
     // Segunda nota: rejeição inequívoca guarda o código do provedor.
     const second = await repository.reserve(reserveInput(ctx, { chargeId: ctx.chargeIds[1] }));
-    await repository.leaseNextPending(ctx.tenantId, new Date(), 30_000);
-    const rejected = await repository.markRejected(ctx.tenantId, second.document.id, "provider_schema_invalid", new Date());
+    const secondLease = await repository.leaseNextPending(ctx.tenantId, new Date(), 30_000);
+    const rejected = await repository.markRejected(ctx.tenantId, second.document.id, "provider_schema_invalid", new Date(), secondLease!.dispatchGeneration!);
     assert.equal(rejected?.status, "REJECTED");
     assert.equal(rejected?.failureCode, "provider_schema_invalid");
     assert.equal(await countDocuments(ctx.tenantId), 2, "a nota rejeitada permanece — exclusividade preservada");

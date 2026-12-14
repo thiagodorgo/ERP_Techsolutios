@@ -172,6 +172,37 @@ test("T-08: grant — a migração de concessão de telas NFS-e é transacional,
   assert.equal(bodyStatements(GRANT_MIGRATION).length, 2, "a concessão tem exatamente 2 sentenças");
 });
 
+// O deploy completo inclui o lifecycle da 04a. O re-up isolado da migração 02a
+// continua comparado com FULL_CATALOG, sem projetar os objetos da migração posterior.
+const LIFECYCLE_CATALOG: Catalog = {
+  ...FULL_CATALOG,
+  indexes: [
+    { name: "fiscal_documents_live_charge_type_key", definition: "CREATE UNIQUE INDEX fiscal_documents_live_charge_type_key ON public.fiscal_documents USING btree (tenant_id, charge_id, document_type) WHERE (status = ANY (ARRAY['DRAFT'::text, 'PROCESSING'::text, 'UNKNOWN'::text, 'CONFIRMED'::text, 'CANCELLING'::text]))" },
+    ...EXPECTED_INDEXES.filter((index) => index.name !== "fiscal_documents_tenant_charge_type_key"),
+    { name: "fiscal_documents_tenant_cancel_lease_idx", definition: "CREATE INDEX fiscal_documents_tenant_cancel_lease_idx ON public.fiscal_documents USING btree (tenant_id, cancel_dispatch_state, cancel_lease_until)" },
+    { name: "fiscal_documents_tenant_refresh_due_idx", definition: "CREATE INDEX fiscal_documents_tenant_refresh_due_idx ON public.fiscal_documents USING btree (tenant_id, refresh_lease_until, next_refresh_at)" },
+  ].sort((a, b) => a.name.localeCompare(b.name)),
+  constraints: [
+    ...EXPECTED_CONSTRAINTS.filter((constraint) => constraint.name !== "fiscal_documents_status_chk"),
+    { name: "fiscal_documents_archive_chk", definition: "CHECK (((archived_at IS NULL) OR (status = 'REJECTED'::text)))" },
+    { name: "fiscal_documents_cancel_action_fkey", definition: "FOREIGN KEY (tenant_id, cancel_action_id) REFERENCES fiscal_document_actions(tenant_id, id) ON UPDATE CASCADE ON DELETE RESTRICT" },
+    { name: "fiscal_documents_cancel_intent_reason_chk", definition: "CHECK (((cancel_dispatch_state <> ALL (ARRAY['PENDING'::text, 'SENT'::text, 'UNKNOWN'::text])) OR ((NULLIF(btrim(cancel_reason), ''::text) IS NOT NULL) AND (cancel_requested_at IS NOT NULL))))" },
+    { name: "fiscal_documents_cancel_dispatch_chk", definition: "CHECK ((cancel_dispatch_state = ANY (ARRAY['NONE'::text, 'PENDING'::text, 'SENT'::text, 'UNKNOWN'::text, 'DONE'::text, 'FAILED'::text])))" },
+    { name: "fiscal_documents_cancel_reason_chk", definition: "CHECK (((cancel_requested_at IS NULL) OR (cancel_reason IS NOT NULL)))" },
+    { name: "fiscal_documents_cancelling_reason_chk", definition: "CHECK (((status <> 'CANCELLING'::text) OR (NULLIF(btrim(cancel_reason), ''::text) IS NOT NULL)))" },
+    { name: "fiscal_documents_cancelling_requested_at_chk", definition: "CHECK (((status <> 'CANCELLING'::text) OR (cancel_requested_at IS NOT NULL)))" },
+    { name: "fiscal_documents_status_chk", definition: "CHECK ((status = ANY (ARRAY['DRAFT'::text, 'PROCESSING'::text, 'UNKNOWN'::text, 'CONFIRMED'::text, 'REJECTED'::text, 'CANCELLING'::text, 'CANCELLED'::text])))" },
+  ].sort((a, b) => a.name.localeCompare(b.name)),
+};
+
+async function removeLifecycleChildren(db: any): Promise<void> {
+  await db.$transaction([
+    db.$executeRawUnsafe('ALTER TABLE "fiscal_documents" DROP CONSTRAINT IF EXISTS "fiscal_documents_cancel_action_fkey"'),
+    db.$executeRawUnsafe('DROP TABLE IF EXISTS "fiscal_document_events"'),
+    db.$executeRawUnsafe('DROP TABLE IF EXISTS "fiscal_document_actions"'),
+  ]);
+}
+
 if (!connectionString) {
   test("B-LEG-M07-02a · drill da migração fiscal exige DATABASE_URL", { skip: "Roda no job backend-postgres." });
 } else {
@@ -210,11 +241,12 @@ if (!connectionString) {
       MIGRATION,
     )) as Array<{ n: number }>;
     assert.equal(applied[0]!.n, 1, "a migração do bloco está aplicada");
-    assert.deepEqual(await readCatalog(db), FULL_CATALOG);
+    assert.deepEqual(await readCatalog(db), LIFECYCLE_CATALOG);
   });
 
   test("T-08: down em transação única derruba só a tabela nova e o re-up converge para o mesmo catálogo", async () => {
     assert.ok(db, "depende do deploy");
+    await removeLifecycleChildren(db);
     const down = downStatements();
     assert.equal(down.length, 2, "o runbook down tem um DROP e um DELETE escopado pelo nome da migração");
     await db.$transaction(down.map((sql) => db.$executeRawUnsafe(sql)));

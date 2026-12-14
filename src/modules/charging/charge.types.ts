@@ -94,6 +94,9 @@ export type CreateManualChargeInput = {
   readonly capApplied?: string;
   readonly actorId?: string;
   readonly occurredAt: Date;
+  // B-LEG-M03-03r — o ator autenticado da rota: com ele, o repositório decide o recorte de pátio SOB a trava do
+  // processo (guarda na transação). Ausente só nos ramos de SISTEMA (motor, jobs), que seguem a via de hoje.
+  readonly scopeActor?: ChargeActorContext;
 };
 
 export type CreateRemovalChargeInput = {
@@ -120,6 +123,12 @@ export type RemovalUnitContext = {
   readonly tariffRepo: Pick<TariffRepository, "findApplicable" | "list">;
   readonly scopedResolver: ScopedPublishedResolver;
   readonly recordTieBreak: RemovalTariffTieBreakRecorder;
+  /**
+   * B-LEG-M03-03r — trava o processo (FOR UPDATE) e decide o recorte de pátio do ator NA transação da unidade,
+   * antes do replay e de qualquer escrita; as travas ficam até o fim da unidade. Os runners do produto (Prisma e
+   * memória) fornecem; opcional só para dublês de teste antigos que montam o contexto à mão.
+   */
+  readonly lockProcessAndAssertScope?: (actor: ChargeActorContext, processId: string) => Promise<void>;
 };
 
 export interface RemovalUnitRunner {
@@ -344,6 +353,8 @@ export type CreateChargeWithItemInput = {
   readonly refDate?: string;
   readonly actorId?: string;
   readonly occurredAt: Date;
+  // B-LEG-M03-03r — o ator autenticado da rota (guarda de pátio na transação); ausente nos ramos de SISTEMA.
+  readonly scopeActor?: ChargeActorContext;
 };
 
 export type EntryCompositionReceipt = {
@@ -366,6 +377,8 @@ export type RegisterEntryCompositionInput = {
   readonly requestHash: string;
   readonly exemptionReason?: string;
   readonly charges: readonly CreateChargeWithItemInput[];
+  // B-LEG-M03-03r — o ator autenticado da rota (guarda de pátio na transação, antes do replay).
+  readonly scopeActor?: ChargeActorContext;
 };
 
 export type RegisterEntryCompositionResult = {
@@ -392,6 +405,9 @@ export type SettlementProcessRef = {
   readonly ownerName?: string;
   readonly driverName?: string;
   readonly vehiclePlate?: string;
+  // B-LEG-M03-03r — o pátio e a autoridade lidos SOB a trava (o recorte decide sobre eles, nunca sobre o portão).
+  readonly yardId?: string | null;
+  readonly profileId?: string;
 };
 
 /** Linha do recibo: o que foi pago por linha do ledger neste ato (allowlist — sem PII além do que o impresso exige). */
@@ -527,6 +543,8 @@ export type SettlementUnitContext = {
   readonly charges: SettlementChargePort;
   readonly settlements: ManualSettlementStore;
   findProcessForUpdate(tenantId: string, processId: string): Promise<SettlementProcessRef | undefined>;
+  /** B-LEG-M03-03r — recorte de pátio do ator decidido NA transação, depois da trava do processo e antes do replay. */
+  assertActorScopeAfterProcessLock(actor: ChargeActorContext, process: SettlementProcessRef): Promise<void>;
 };
 
 /** Porta da unidade atômica (Prisma: withTenantRls; memória: dublê honesto com journal/undo). */
@@ -539,3 +557,27 @@ export interface SettlementUnitRunner {
 }
 
 export type SettlementUnitResolver = () => Promise<SettlementUnitRunner>;
+
+// ── B-LEG-M03-03r — unidade de LEITURA de dinheiro de um ator (ledger e memória de cálculo) ─────────────────────
+// Processo FOR SHARE → pátio FOR SHARE → ator FOR SHARE → recorte decidido NA transação; a consulta ao ledger
+// acontece DENTRO dela, com as travas seguras até a última leitura (nenhuma referência ao ledger sai da unidade).
+export interface ChargeLedgerReadPort {
+  loadAccrualContext(tenantId: string, processId: string): Promise<AccrualContext | undefined>;
+  listCharges(input: ListChargesInput): Promise<readonly ProcessCharge[]>;
+  getEntryComposition(tenantId: string, processId: string): Promise<EntryCompositionReceipt | undefined>;
+}
+
+export type ChargeActorReadScope = {
+  readonly charges: ChargeLedgerReadPort;
+  /** Decide o recorte de pátio do ator sobre o processo travado (404 uniforme fora dele). */
+  assertActorInScope(): Promise<void>;
+};
+
+export interface ChargeActorReadUnitRunner {
+  run<T>(
+    actor: ChargeActorContext,
+    processId: string,
+    notFound: () => ChargeError,
+    work: (scope: ChargeActorReadScope) => Promise<T>,
+  ): Promise<T>;
+}

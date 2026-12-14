@@ -16,14 +16,18 @@ import {
   type FiscalDocumentRepository,
 } from "./fiscal-document.repository.js";
 import { PrismaFiscalDocumentRepository } from "./fiscal-document-prisma.repository.js";
-import { buildRecipientFromRole, parseNfseIssueBody } from "./fiscal-document.validators.js";
+import { buildRecipientFromRole, parseFiscalArchiveBody, parseFiscalCancelBody, parseNfseIssueBody } from "./fiscal-document.validators.js";
+import { InMemoryFiscalDocumentActionRepository, type FiscalDocumentActionRepository } from "./fiscal-document-action.repository.js";
+import { PrismaFiscalDocumentActionRepository } from "./fiscal-document-action-prisma.repository.js";
 import {
   dispatchNextPendingNfse,
   resolveStalledNfseDispatch,
   type NfseDispatchOptions,
   type NfseDispatchRunResult,
 } from "./nfse-dispatch.jobs.js";
-import { ClosedNfseIssuer, NfseDispatchClosedError, type NfseIssueRequest, type NfseIssuerPort } from "./nfse-issuer.port.js";
+import { refreshNextFiscalDocument, type FiscalStatusJobResult } from "./fiscal-status.jobs.js";
+import { resolveStalledNfseCancel, type FiscalCancelJobResult } from "./fiscal-cancel.jobs.js";
+import { ClosedNfseIssuer, NfseDispatchClosedError, type NfseIssueRequest, type NfseIssuerPort, type NfseStatusResult, type NfseStatusTarget } from "./nfse-issuer.port.js";
 import {
   FiscalDocumentError,
   PRINTABLE_FISCAL_DOCUMENT_STATUSES,
@@ -73,6 +77,10 @@ export type IssueNfseResult = {
   readonly replayed: boolean;
 };
 
+function fiscalDocumentNotFound(): FiscalDocumentError {
+  return new FiscalDocumentError(404, "NOT_FOUND", "not_found", "Impound process was not found.");
+}
+
 // Memória = dev/teste: o escopo persistido (user_access_scopes) não existe; quem decide é o modo Prisma com o
 // autorizador real (PrismaFiscalYardAuthorizer, fail-closed).
 export class AllowMemoryFiscalYardAuthorizer implements FiscalYardAuthorizer {
@@ -86,7 +94,142 @@ export class FiscalDocumentService {
     private readonly partyRoles: ProcessPartyRoleRepository,
     private readonly yardAuthorizer: FiscalYardAuthorizer,
     private readonly issuer: NfseIssuerPort = new ClosedNfseIssuer(),
+    private readonly actions: FiscalDocumentActionRepository = new InMemoryFiscalDocumentActionRepository(documents as InMemoryFiscalDocumentRepository),
   ) {}
+
+  async read(actor: FiscalActor, documentId: string): Promise<FiscalDocument> {
+    return this.loadDocumentInScope(actor, documentId, "read");
+  }
+
+  async cancel(actor: FiscalActor, documentId: string, body: unknown): Promise<{ document: FiscalDocument; replayed: boolean }> {
+    const document = await this.loadDocumentInScope(actor, documentId, "action");
+    const parsed = parseFiscalCancelBody(body);
+    if (!hasExternalDispatch(document)) {
+      throw new FiscalDocumentError(422, "FISCAL_DOCUMENT_NOT_EXTERNAL", "fiscal_document_not_external", "This fiscal document has no external dispatch.");
+    }
+    const intent = await this.actions.reserveAction({ tenantId: actor.tenantId, actorId: actor.userId,
+      documentId, clientActionId: parsed.clientActionId, action: "cancel", reason: parsed.reason,
+      now: new Date(), leaseMs: 30_000 });
+    if (intent.replayed) return { document: intent.document, replayed: true };
+    let externalContacted = false;
+    try {
+      const context = await this.fiscal.resolveDocumentIssuer(actor.tenantId, intent.document.issuerSettingId);
+      if (!this.issuer.cancel) throw new NfseDispatchClosedError();
+      externalContacted = true;
+      const outcome = await this.issuer.cancel({ issuer: context,
+        target: intent.document.externalId ? { externalId: intent.document.externalId } : { stableKey: stableNfseDispatchKey(documentId) },
+        stableKey: intent.action.stableKey!, reason: intent.action.reason! });
+      const updated = await this.actions.completeAction({ tenantId: actor.tenantId, actionId: intent.action.id,
+        generation: intent.action.generation, outcome: outcome.kind,
+        code: outcome.kind === "rejected" ? outcome.code : undefined, now: new Date() });
+      return { document: updated ?? (await this.documents.findById(actor.tenantId, documentId)) ?? intent.document, replayed: false };
+    } catch (error) {
+      if (error instanceof NfseDispatchClosedError) {
+        await this.actions.undoClosedIntent(actor.tenantId, intent.action.id, intent.action.generation);
+        throw new FiscalDocumentError(503, "FISCAL_ISSUER_CLOSED", "nfse_dispatch_closed", "The fiscal issuer is not available.");
+      }
+      if (!externalContacted) {
+        await this.actions.undoClosedIntent(actor.tenantId, intent.action.id, intent.action.generation);
+        throw error;
+      }
+      // A porta pode ter aceitado o pedido antes de falhar; conservar o intento para lookup pela chave estável.
+      await this.actions.completeAction({ tenantId: actor.tenantId, actionId: intent.action.id,
+        generation: intent.action.generation, outcome: "unknown", now: new Date() });
+      return { document: (await this.documents.findById(actor.tenantId, documentId)) ?? intent.document, replayed: false };
+    }
+  }
+
+  async archiveRejected(actor: FiscalActor, documentId: string, body: unknown): Promise<{ document: FiscalDocument; replayed: boolean }> {
+    await this.loadDocumentInScope(actor, documentId, "action");
+    const parsed = parseFiscalArchiveBody(body);
+    const result = await this.actions.reserveAction({ tenantId: actor.tenantId, actorId: actor.userId,
+      documentId, clientActionId: parsed.clientActionId, action: "archive", reason: null,
+      now: new Date(), leaseMs: 0 });
+    return { document: result.document, replayed: result.replayed };
+  }
+
+  resolveStalledCancel(tenantId: string, options: { now?: Date; leaseMs?: number } = {}): Promise<FiscalCancelJobResult> {
+    return resolveStalledNfseCancel(tenantId, { actions: this.actions, fiscal: this.fiscal, issuer: this.issuer }, options);
+  }
+
+  async refresh(actor: FiscalActor, documentId: string): Promise<FiscalDocument> {
+    const document = await this.loadDocumentInScope(actor, documentId, "action");
+    if (document.archivedAt || document.status === "REJECTED" || document.status === "CANCELLED") {
+      throw new FiscalDocumentError(422, "FISCAL_DOCUMENT_INVALID_STATE", "refresh_invalid_state", "This fiscal document cannot be refreshed.");
+    }
+    if (!hasExternalDispatch(document)) {
+      throw new FiscalDocumentError(422, "FISCAL_DOCUMENT_NOT_EXTERNAL", "fiscal_document_not_external", "This fiscal document has no external dispatch.");
+    }
+    if (dispatchInFlight(document.dispatchState)) {
+      throw new FiscalDocumentError(409, "FISCAL_DOCUMENT_CONFLICT", "dispatch_in_flight", "Fiscal document dispatch is in progress.");
+    }
+    const claimed = await this.documents.claimRefresh(actor.tenantId, document.id, new Date(), 30_000);
+    if (!claimed) throw new FiscalDocumentError(409, "FISCAL_DOCUMENT_CONFLICT", "refresh_in_progress", "Fiscal document refresh is in progress.");
+    return this.refreshClaimed(actor.tenantId, claimed, actor.userId);
+  }
+
+  refreshNextDue(tenantId: string, options: { now?: Date; leaseMs?: number } = {}): Promise<FiscalStatusJobResult> {
+    return refreshNextFiscalDocument(tenantId, {
+      repository: this.documents,
+      refreshClaimed: (claimed) => this.refreshClaimed(tenantId, claimed, null),
+    }, options);
+  }
+
+  async refreshClaimed(tenantId: string, claimed: FiscalDocument, actorId: string | null): Promise<FiscalDocument> {
+    const generation = claimed.refreshGeneration!;
+    try {
+      const context = await this.fiscal.resolveDocumentIssuer(tenantId, claimed.issuerSettingId);
+      const target: NfseStatusTarget = claimed.externalId ? { externalId: claimed.externalId } : { stableKey: stableNfseDispatchKey(claimed.id) };
+      if (!this.issuer.queryStatus) throw new NfseDispatchClosedError();
+      const providerStatus = await this.issuer.queryStatus(context, target);
+      const now = new Date();
+      const next = this.applyIssuerStatus(claimed, providerStatus, now);
+      const changed = next.status !== claimed.status || next.failureCode !== claimed.failureCode || next.cancelFailureCode !== claimed.cancelFailureCode;
+      const stored = await this.documents.finishRefresh(tenantId, claimed.id, generation, next, changed ? {
+        action: "refresh", actorId, fromStatus: claimed.status, toStatus: next.status,
+        reasonCode: providerStatus.kind, providerReference: claimed.externalId ?? null, occurredAt: now,
+      } : null);
+      if (!stored) throw new FiscalDocumentError(409, "FISCAL_DOCUMENT_CONFLICT", "refresh_superseded", "Fiscal document refresh was superseded.");
+      return stored;
+    } catch (error) {
+      await this.documents.releaseRefresh(tenantId, claimed.id, generation);
+      if (error instanceof NfseDispatchClosedError) {
+        throw new FiscalDocumentError(503, "FISCAL_ISSUER_CLOSED", "nfse_dispatch_closed", "The fiscal issuer is not available.");
+      }
+      throw error;
+    }
+  }
+
+  private applyIssuerStatus(document: FiscalDocument, providerStatus: NfseStatusResult, now: Date): FiscalDocument {
+    if (document.status === "CONFIRMED" && providerStatus.kind !== "cancelled") {
+      throw new FiscalDocumentError(422, "FISCAL_DOCUMENT_INVALID_STATE", "refresh_invalid_state", "A confirmed fiscal document can only be refreshed to cancelled.");
+    }
+    if (document.status === "CANCELLING") {
+      switch (providerStatus.kind) {
+        case "processing": return keepCurrentFiscalStatus(document);
+        case "confirmed":
+        case "cancelled": return { ...document, status: "CANCELLED", cancelledAt: now, updatedAt: now };
+        case "cancel_refused": return { ...document, status: "CONFIRMED", cancelFailureCode: providerStatus.code, updatedAt: now };
+        case "rejected": return { ...document, status: "CONFIRMED", cancelFailureCode: providerStatus.code ?? "cancel_refused", updatedAt: now };
+        case "other": return { ...document, failureCode: providerStatus.text, updatedAt: now };
+      }
+    }
+    switch (providerStatus.kind) {
+      case "processing": return keepCurrentFiscalStatus(document);
+      case "confirmed": return confirmFiscalStatus(document, providerStatus, now);
+      case "rejected": return { ...document, status: "REJECTED", rejectionMessage: providerStatus.message, failureCode: providerStatus.code ?? "provider_rejected", updatedAt: now };
+      case "cancelled": return { ...document, status: "CANCELLED", cancelledAt: now, updatedAt: now };
+      case "cancel_refused": return { ...document, status: "UNKNOWN", failureCode: providerStatus.code, updatedAt: now };
+      case "other": return { ...document, status: "UNKNOWN", failureCode: providerStatus.text, updatedAt: now };
+    }
+  }
+
+  private async loadDocumentInScope(actor: FiscalActor, documentId: string, scope: "read" | "action"): Promise<FiscalDocument> {
+    const document = await this.documents.findById(actor.tenantId, documentId);
+    if (!document) throw fiscalDocumentNotFound();
+    if (scope === "read" || scope === "action") await this.assertYardScope(actor, document.yardId);
+    return document;
+  }
 
   async issue(actor: FiscalActor, target: NfseIssueTarget, body: unknown): Promise<IssueNfseResult> {
     const parsed = parseNfseIssueBody(body);
@@ -131,9 +274,28 @@ export class FiscalDocumentService {
     return document;
   }
 
+  // Impressão (M07-06) resolve o documento do encargo para impressão: a nota viva (findByCharge) quando
+  // existe, senão a terminal mais recente (REJECTED/CANCELLED) do histórico — a viva deixou de cobrir os
+  // estados terminais desde a 04a (§2.4). A checagem de imprimível fica no fetchPdf: existente mas não
+  // imprimível (DRAFT/PROCESSING/UNKNOWN/REJECTED) ⇒ 409; inexistente ⇒ 404.
+  private async loadDocumentForPrint(actor: FiscalActor, target: NfseIssueTarget): Promise<FiscalDocument> {
+    const context = await this.documents.loadProcessContext(actor.tenantId, target.processId);
+    if (!context) {
+      throw new FiscalDocumentError(404, "NOT_FOUND", "process_not_found", "Impound process was not found.");
+    }
+    await this.assertYardScope(actor, context.yardId);
+    const live = await this.documents.findByCharge(actor.tenantId, target.processId, target.chargeId);
+    if (live) return live;
+    const terminal = await this.documents.findLatestTerminalByCharge(actor.tenantId, target.processId, target.chargeId);
+    if (!terminal) {
+      throw new FiscalDocumentError(404, "NOT_FOUND", "document_not_found", "No NFS-e document exists for this charge.");
+    }
+    return terminal;
+  }
+
   async fetchPdf(actor: FiscalActor, target: NfseIssueTarget): Promise<{ document: FiscalDocument; file: VerifiedFileToSend }> {
     if (!UUID.test(target.processId) || !UUID.test(target.chargeId)) throw processNotFound();
-    const document = await this.status(actor, target).catch(uniformReadNotFound);
+    const document = await this.loadDocumentForPrint(actor, target).catch(uniformReadNotFound);
     if (!(PRINTABLE_FISCAL_DOCUMENT_STATUSES as readonly string[]).includes(document.status)) {
       throw new FiscalDocumentError(409, "FISCAL_DOCUMENT_CONFLICT", "document_not_printable", "The fiscal document is not printable.");
     }
@@ -213,13 +375,12 @@ export class FiscalDocumentService {
   async buildIssueRequest(tenantId: string, document: FiscalDocument): Promise<NfseIssueRequest> {
     // Despacho e reserva exigem o mesmo predicado: ACTIVE + vigente + referência de credencial,
     // antes de markSent e de qualquer chamada externa (422 issuer_setting_not_active).
-    const businessDate = isoBusinessDateUtc(new Date());
-    const setting = await this.resolveIssuerSetting({ tenantId, userId: document.actorId, roles: [], permissions: [] }, businessDate);
+    const setting = await this.fiscal.resolveDocumentIssuer(tenantId, document.issuerSettingId, true);
     return {
       stableKey: stableNfseDispatchKey(document.id),
       issuer: {
-        document: setting.issuerDocument,
-        municipalityCode: setting.issuerMunicipalityCode,
+        document: setting.document,
+        municipalityCode: setting.municipalityCode,
         credentialSecretRef: setting.credentialSecretRef,
       },
       recipient: document.recipientSnapshot,
@@ -243,7 +404,7 @@ export class FiscalDocumentService {
     try {
       await this.yardAuthorizer.assertAccess(actor, yardId);
     } catch {
-      throw new FiscalDocumentError(404, "NOT_FOUND", "not_found", "Impound process was not found.");
+      throw fiscalDocumentNotFound();
     }
   }
 
@@ -264,6 +425,21 @@ export class FiscalDocumentService {
     }
     return setting;
   }
+}
+
+function hasExternalDispatch(document: FiscalDocument): boolean {
+  return Boolean(document.externalId) || ["SENT", "UNKNOWN", "DONE"].includes(document.dispatchState);
+}
+
+function dispatchInFlight(dispatchState: FiscalDocument["dispatchState"]): boolean {
+  return dispatchState === "PENDING" || dispatchState === "LEASED" || dispatchState === "SENT";
+}
+
+function keepCurrentFiscalStatus(document: FiscalDocument): FiscalDocument { return document; }
+
+function confirmFiscalStatus(document: FiscalDocument, result: Extract<NfseStatusResult, { kind: "confirmed" }>, now: Date): FiscalDocument {
+  if (!result.number?.trim()) throw new FiscalDocumentError(422, "FISCAL_PROVIDER_INVALID", "provider_number_required", "The provider confirmation has no fiscal number.");
+  return { ...document, status: "CONFIRMED", number: result.number, accessKey: result.accessKey ?? null, confirmedAt: now, updatedAt: now };
 }
 
 function pdfIssuerClosed(): FiscalDocumentError {
@@ -348,6 +524,7 @@ export async function createDefaultFiscalDocumentService(): Promise<FiscalDocume
       new RlsPrismaProcessPartyRoleRepository(prisma),
       new PrismaFiscalYardAuthorizer(prisma),
       new ClosedNfseIssuer(),
+      new PrismaFiscalDocumentActionRepository(prisma),
     ),
   );
   return prismaService;

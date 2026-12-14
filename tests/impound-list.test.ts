@@ -208,7 +208,7 @@ test("validadores: fila e período inválidos rejeitam; período default é entr
   const a = actor();
 
   await assert.rejects(
-    () => service.list(a, { queue: "other_destinations" }),
+    () => service.list(a, { queue: "fila_inexistente" }),
     (e: unknown) => e instanceof ImpoundError && e.statusCode === 400 && e.reason === "invalid_queue",
   );
   await assert.rejects(

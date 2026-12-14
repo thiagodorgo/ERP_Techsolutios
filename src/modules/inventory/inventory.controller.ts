@@ -107,6 +107,31 @@ export class InventoryController {
     };
   }
 
+  /**
+   * B-LEG-M13-08 (08b) — consumption ranking (read-only). The DTO is assembled here because
+   * `inventory.dto.ts` is out of this slice's scope; the shape follows the module list
+   * convention (`{ items, limit }` at the top level, camelCase).
+   */
+  async consumptionRanking(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const result = await service.listConsumptionRanking(actor, request.query as Record<string, unknown>);
+
+    return {
+      body: {
+        items: result.items.map((item) => ({
+          id: item.id,
+          sku: item.sku,
+          name: item.name,
+          abcClass: item.abcClass,
+          consumedQuantity: item.consumedQuantity,
+          consumedValue: item.consumedValue,
+          position: item.position,
+        })),
+        limit: result.limit,
+      },
+    };
+  }
+
   async listMovements(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const result = await service.listMovements(actor, request.query as Record<string, unknown>);
