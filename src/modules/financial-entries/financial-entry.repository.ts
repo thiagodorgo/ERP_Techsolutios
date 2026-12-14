@@ -74,6 +74,15 @@ export function invalidAccountReferenceError(): FinancialEntryError {
   );
 }
 
+export function invalidFinancialCategoryReferenceError(): FinancialEntryError {
+  return new FinancialEntryError(
+    400,
+    "FINANCIAL_ENTRY_INVALID",
+    "invalid_financial_category_reference",
+    "The referenced financial category is not an active, visible HISTORICO category for this tenant.",
+  );
+}
+
 export function accountInactiveError(): FinancialEntryError {
   return new FinancialEntryError(422, "FINANCIAL_ENTRY_UNPROCESSABLE", "account_inactive", "The referenced financial account is inactive.");
 }

@@ -1175,6 +1175,15 @@ Erros saem no envelope de sempre `{ error: { code, reason, message } }`; os que 
   `invalid_email`, `invalid_address`, `invalid_city`, `invalid_state`, `invalid_zip_code`, `invalid_notes`,
   `invalid_category`. A validação roda ANTES do reuso por documento — documento já cadastrado não a dispensa.
 
+**Histórico bancário na baixa e no lançamento avulso (inancial_entry_history@2026-12-13.b-leg-m12-08h):**
+POST /financial-titles/:id/pay e POST /financial-entries aceitam inancial_category_id (UUID) opcional na API.
+Quando presente, o servidor só grava categoria visível à organização (ou global), ativa e com kind=HISTORICO; qualquer
+outro caso — inexistente, inativa, ORIGEM ou privada de outra organização — responde 400 FINANCIAL_ENTRY_INVALID
+invalid_financial_category_reference, com o mesmo corpo para não revelar existência em outra organização. O
+lançamento devolve inancialCategoryId em create/get/list e omite 	enant_id, client_action_id e deleted_at. A
+baixa grava o lançamento e o abatimento/status do título na MESMA transação; falha em qualquer passo desfaz os dois. O
+estorno copia o inancialCategoryId do original. A UI das duas telas exige a escolha; a coluna continua anulável para
+o acervo e para portas internas fora das duas telas.
 **Permissões de título (`financial_title_permissions@2026-12-04.b-leg-m04-02a`):**
 
 - Nove chaves novas: `financial_titles:delete` e `financial_receivables:read|create|update|delete` /
