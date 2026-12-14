@@ -37,6 +37,7 @@ export type ProfileDetail = ProfileItem & {
   readonly dailyModelLabel: string;
   readonly dailyDateMidnightRule: boolean;
   readonly dailyDateOvernightRule: boolean;
+  readonly entryCompositionRequired: boolean;
   readonly releaseRequirements: ReleaseRequirement[];
   readonly notes: string | null;
 };
@@ -102,6 +103,7 @@ export type ProfileCreatePayload = {
   readonly dailyDateMidnightRule?: boolean;
   readonly dailyDateOvernightRule?: boolean;
   readonly dailyCap?: DailyCap;
+  readonly entryCompositionRequired?: boolean;
   readonly releaseRequirements?: ReleaseRequirement[];
   readonly notes?: string;
 };
@@ -117,6 +119,7 @@ export type ProfileUpdatePayload = {
   readonly dailyDateMidnightRule?: boolean;
   readonly dailyDateOvernightRule?: boolean;
   readonly dailyCap?: DailyCap;
+  readonly entryCompositionRequired?: boolean;
   readonly releaseRequirements?: ReleaseRequirement[];
   readonly notes?: string;
   readonly active?: boolean;

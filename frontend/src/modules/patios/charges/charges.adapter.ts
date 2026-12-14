@@ -6,12 +6,69 @@ import type {
   ChargeSubtotal,
   DailyCap,
   DailyModel,
+  EntryChargeOption,
+  EntryCompositionReceiptView,
+  EntryCompositionResult,
   ProjectedDailyLine,
 } from "./charges.types";
 
 const CHARGE_KINDS: readonly ChargeKind[] = ["REMOVAL", "DAILY", "ADDITIONAL", "ADJUSTMENT"];
 const DAILY_MODELS: readonly DailyModel[] = ["ROLLING_24H", "CALENDAR", "DATE_BASED"];
 const DAILY_CAPS: readonly DailyCap[] = ["SIX_MONTHS", "THIRTY_DAYS_LEGACY", "UNLIMITED"];
+const ENTRY_DECIMAL = /^(\d{1,10})(?:[.,](\d{1,2}))?$/; // M03-03e-b entry decimal
+
+export function parseEntryDecimalInput(raw: string): { ok: true; value: string } | { ok: false } {
+  const match = ENTRY_DECIMAL.exec(raw.trim());
+  if (!match?.[1]) return { ok: false };
+  return { ok: true, value: `${match[1]}.${(match[2] ?? "").padEnd(2, "0")}` };
+}
+
+export function adaptEntryChargeOptions(response: unknown): readonly EntryChargeOption[] {
+  const payload = readRecord(response);
+  const data = readRecord(payload?.data) ?? payload;
+  const items = readArray(data?.items) ?? [];
+  return items.map((value) => {
+    const item = readRecord(value);
+    const serviceCatalogId = readString(item, ["serviceCatalogId"]);
+    const serviceCatalogName = readString(item, ["serviceCatalogName"]);
+    const billingMode = readString(item, ["billingMode"]);
+    if (!serviceCatalogId || !serviceCatalogName || !billingMode || !["UNIT", "DISTANCE", "HOURLY", "AMOUNT"].includes(billingMode)) {
+      throw new Error("Contrato das opções da entrada indisponível");
+    }
+    return {
+      serviceCatalogId,
+      serviceCatalogName,
+      billingMode: billingMode as EntryChargeOption["billingMode"],
+      freeAllowance: readString(item, ["freeAllowance"]) ?? null,
+      quantityCap: readString(item, ["quantityCap"]) ?? null,
+    };
+  });
+}
+
+export function adaptEntryCompositionReceipt(response: unknown): EntryCompositionReceiptView {
+  const payload = readRecord(response);
+  const data = readRecord(payload?.data);
+  if (!data) return { registered: false, exempt: false, exemptionReason: null };
+  return {
+    registered: true,
+    exempt: readBoolean(data, ["exempt"]) === true,
+    exemptionReason: readString(data, ["exemptionReason"]) ?? null,
+  };
+}
+
+export function adaptEntryCompositionResult(response: unknown): EntryCompositionResult {
+  const payload = readRecord(response);
+  const data = readRecord(payload?.data) ?? payload;
+  const rawCharges = readArray(data?.charges);
+  if (!data || !rawCharges) throw new Error("Contrato da composição da entrada indisponível");
+  const charges = rawCharges.map((value) => adaptLine(value, "BRL"));
+  if (charges.some((value) => value === null)) throw new Error("Contrato da composição da entrada indisponível");
+  return {
+    charges: charges as ChargeLine[],
+    exempt: readBoolean(data, ["exempt"]) === true,
+    idempotentReplay: readBoolean(data, ["idempotentReplay"]) === true,
+  };
+}
 
 // Rótulos PT-BR de FALLBACK (o backend já devolve kindLabel; a UI reusa e só cai aqui se ausente). White-label.
 const KIND_LABELS: Record<ChargeKind, string> = {

@@ -1,7 +1,46 @@
 import { isMockMode } from "../../../config/env";
 import { apiRequest } from "../../../services/api/client";
-import { adaptStatement } from "./charges.adapter";
-import type { ChargeCommentView, ChargeCreateInput, ChargeStatementView, ChargesApiContext } from "./charges.types";
+import {
+  adaptEntryChargeOptions,
+  adaptEntryCompositionReceipt,
+  adaptEntryCompositionResult,
+  adaptStatement,
+} from "./charges.adapter";
+import type {
+  ChargeCommentView,
+  ChargeCreateInput,
+  ChargeStatementView,
+  ChargesApiContext,
+  EntryChargeOption,
+  EntryCompositionBody,
+  EntryCompositionReceiptView,
+  EntryCompositionResult,
+} from "./charges.types";
+
+export async function getEntryChargeOptions(context: ChargesApiContext, processId: string): Promise<readonly EntryChargeOption[]> {
+  if (isMockMode() || !processId) return [];
+  const response = await apiRequest<unknown>(`/impound-processes/${encodeURIComponent(processId)}/entry-charge-options`, context);
+  return adaptEntryChargeOptions(response);
+}
+
+export async function getEntryComposition(context: ChargesApiContext, processId: string): Promise<EntryCompositionReceiptView> {
+  if (isMockMode() || !processId) return { registered: false, exempt: false, exemptionReason: null };
+  const response = await apiRequest<unknown>(`/impound-processes/${encodeURIComponent(processId)}/entry-charges`, context);
+  return adaptEntryCompositionReceipt(response);
+}
+
+export async function registerEntryComposition(
+  context: ChargesApiContext,
+  processId: string,
+  body: EntryCompositionBody,
+): Promise<EntryCompositionResult> {
+  const response = await apiRequest<unknown>(`/impound-processes/${encodeURIComponent(processId)}/entry-charges`, {
+    ...context,
+    method: "POST",
+    body,
+  });
+  return adaptEntryCompositionResult(response);
+}
 
 // Guia de débitos (memória de cálculo, RN-DIA-06). Caminho REAL = /charges/statement (4 segmentos; SEM query —
 // asOf é "agora" server-side). D-007: modo mock → null (guia vazia honesta, NUNCA fabricar linhas de dinheiro).

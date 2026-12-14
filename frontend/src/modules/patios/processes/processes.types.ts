@@ -115,6 +115,7 @@ export type ProcessDetail = ProcessListItem & {
   // B-LEG-M01-04 (04b) — restrições legais (ativas e encerradas) e perfil operacional do dossiê (A5 da 04a, aditivo).
   readonly legalRestrictions?: readonly LegalRestriction[];
   readonly operationalProfile?: OperationalProfile | null;
+  readonly regimeEntryCompositionRequired: boolean;
 };
 
 // B-LEG-M01-04 — tipos de restrição legal (espelham LEGAL_RESTRICTION_TYPES do backend, impound.types.ts).

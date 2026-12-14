@@ -357,6 +357,7 @@ export function toImpoundProcessDetailDto(detail: ImpoundProcessDetail) {
     ...toImpoundProcessDto(detail.process),
     legalRestrictions: detail.legalRestrictions.map(toLegalRestrictionDto),
     operationalProfile: toOperationalProfileDto(detail.operationalProfile),
+    regimeEntryCompositionRequired: detail.process.regime?.entryCompositionRequired === true, // M03-03e-b F-4
   };
 }
 
