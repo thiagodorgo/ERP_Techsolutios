@@ -20,7 +20,10 @@ if (!connectionString) {
   const { createPrismaClient } = await import("../src/database/pg-connection.js");
   const { withTenantRls } = await import("../src/database/rls.js");
   const { PrismaFiscalDocumentRepository } = await import("../src/modules/fiscal/fiscal-document-prisma.repository.js");
-  const { PrismaFiscalYardAuthorizer } = await import("../src/modules/fiscal/fiscal.service.js");
+  const { FiscalDocumentService } = await import("../src/modules/fiscal/fiscal-document.service.js");
+  const { FiscalService, PrismaFiscalYardAuthorizer } = await import("../src/modules/fiscal/fiscal.service.js");
+  const { RlsPrismaFiscalRepository } = await import("../src/modules/fiscal/fiscal-prisma.repository.js");
+  const { RlsPrismaProcessPartyRoleRepository } = await import("../src/modules/parties/process-party-prisma.repository.js");
   const { createEphemeralRole } = await import("./helpers/auth-identity-fixture.js");
 
   const client = createPrismaClient(connectionString);
@@ -186,9 +189,9 @@ if (!connectionString) {
 
   async function teardown(tenantId: string): Promise<void> {
     const tables = [
-      "fiscal_documents", "process_charges", "impound_processes", "custody_events", "audit_logs",
+      "fiscal_documents", "process_charges", "process_party_roles", "impound_processes", "custody_events", "audit_logs",
       "fiscal_service_classifications", "fiscal_tax_rules", "tenant_fiscal_settings",
-      "user_access_scopes", "yards", "jurisdiction_profiles", "users",
+      "user_access_scopes", "yards", "jurisdiction_profiles", "parties", "users",
     ];
     await client.$transaction(async (tx: any) => {
       await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
@@ -447,8 +450,15 @@ if (!connectionString) {
     }
   });
 
-  test("T-09 db: seed real — a chave de emitir existe, a distribuição prende o seed provisionado (nenhuma concessão nova do bloco) e o escopo de pátio é exigido", async () => {
+  // A asserção de conjunto exato dos grants de `fiscal_documents:issue` lê a TABELA de papéis canônicos
+  // (finance/manager/tenant_admin/super_admin), que só existe em banco PROVISIONADO (migrate + seed). O job
+  // `backend` roda só migrado, em paralelo e sem seed — ali só há papéis `legacy_*` e o conjunto é
+  // não-determinístico. Este caso corre no job `backend-postgres` (RBAC_DB_PARITY=1, que roda todo `*-db` e falha
+  // em qualquer pulo). Forma das irmãs (`b-leg-m07-07-screen-migration-drill-db`): registro CONDICIONAL, não `skip`,
+  // porque o job `backend` tem orçamento de 2 pulos (scripts/run-backend-tests.mjs) e o arquivo segue registrando T-02..T-07.
+  if (process.env.RBAC_DB_PARITY === "1") test("T-09-P2-Y grant válido no pátio A não alcança pátio B do mesmo tenant; outro tenant também 404; zero reserva/despacho", async () => {
     const ctx = await seed("t09");
+    const foreign = await seed("t09-foreign");
     const permissionRows = (await client.$queryRawUnsafe(
       `SELECT key FROM permissions WHERE key = 'fiscal_documents:issue'`,
     )) as Array<{ key: string }>;
@@ -460,33 +470,21 @@ if (!connectionString) {
          JOIN permissions p ON p.id = rp.permission_id
         WHERE p.key = 'fiscal_documents:issue' ORDER BY r.key`,
     )) as Array<{ key: string }>;
-    // O job backend do CI roda esta suíte no banco SÓ MIGRADO (role_permissions vem apenas das migrações:
-    // as 3 chaves legadas individuais); o job backend-postgres PROVISIONA (migrate + db:seed) e declara isso
-    // com RBAC_DB_PARITY=1 — o mesmo idioma de permission-catalog-db-parity.test.ts e b-leg-m02-01. No banco
-    // provisionado, o catálogo de papéis da main JÁ distribui fiscal_documents:issue a tenant_admin (e
-    // super_admin por herança de plataforma) ANTES deste bloco — divergência pré-existente registrada em
-    // RBAC_MATRIX.md (seção B-LEG-M07-02a). Este bloco NÃO acrescenta concessão nenhuma (E3: grants formais e
-    // chave de tela só na 02a-2); as duas listas abaixo PRENDEM os dois estados e avisam se alguém ampliar.
-    const provisionado = process.env.RBAC_DB_PARITY === "1";
+    // Só corre sob RBAC_DB_PARITY=1 (banco semeado): a migração 02a-2 reconcilia tenant_admin/manager/finance,
+    // o seed acrescenta a herança global de `super_admin`, e os três `legacy_*` vêm da concessão legada anterior.
     assert.deepEqual(
       granted.map((row) => row.key),
-      provisionado
-        ? [
-            "legacy_complement_issue_fiscal_document",
-            "legacy_unit_authority_manager",
-            "legacy_unit_manager",
-            "super_admin",
-            "tenant_admin",
-          ]
-        : [
-            "legacy_complement_issue_fiscal_document",
-            "legacy_unit_authority_manager",
-            "legacy_unit_manager",
-          ],
+      [
+        "finance",
+        "legacy_complement_issue_fiscal_document",
+        "legacy_unit_authority_manager",
+        "legacy_unit_manager",
+        "manager",
+        "super_admin",
+        "tenant_admin",
+      ],
     );
-    const CANONICAL = provisionado
-      ? ["manager", "operator", "finance", "inventory", "field_technician", "auditor", "support"]
-      : ["tenant_admin", "manager", "operator", "finance", "inventory", "field_technician", "auditor", "support"];
+    const CANONICAL = ["operator", "inventory", "field_technician", "auditor", "support"];
     for (const role of CANONICAL) {
       const rows = (await client.$queryRawUnsafe(
         `SELECT count(*)::int AS n FROM role_permissions rp
@@ -518,5 +516,74 @@ if (!connectionString) {
       (error: unknown) => error as { reason?: string },
     );
     assert.equal(otherYard?.reason, "yard_scope_forbidden", "o escopo é por pátio: o segundo pátio continua negado");
+
+    // O segundo pátio recebe configuração e tomador válidos para que M16 chegue até a reserva:
+    // se somente a guarda geográfica for retirada, nenhuma validação posterior mascara a propriedade.
+    await withTenantRls(client, ctx.tenantId, async (tx: any) => {
+      await tx.fiscalTaxRule.create({
+        data: {
+          tenant_id: ctx.tenantId,
+          yard_id: ctx.secondYardId,
+          scope_type: "YARD",
+          tax_level: "MUNICIPAL",
+          tax_code: "ISS",
+          rate_percent: "5",
+          regime: "1",
+          status: "ACTIVE",
+          approved_by: ctx.userId,
+          approved_at: new Date(),
+          created_by: ctx.userId,
+        },
+      });
+      const party = await tx.party.create({
+        data: {
+          tenant_id: ctx.tenantId,
+          kind: "PERSON",
+          display_name: "Tomador Sintetico",
+          document_type: "CPF",
+          document_key: "39053344705",
+          created_by: ctx.userId,
+        },
+      });
+      await tx.processPartyRole.create({
+        data: {
+          tenant_id: ctx.tenantId,
+          process_id: ctx.secondProcessId,
+          party_id: party.id,
+          role: "OWNER",
+          source: "test",
+          snapshot: recipient(),
+          created_by: ctx.userId,
+        },
+      });
+    });
+    const service = new FiscalDocumentService(
+      repository,
+      new FiscalService(new RlsPrismaFiscalRepository(client)),
+      new RlsPrismaProcessPartyRoleRepository(client),
+      authorizer,
+    );
+    const before = await countDocuments(ctx.tenantId);
+    const deniedByService = await service.issue(
+      actor,
+      { processId: ctx.secondProcessId, chargeId: ctx.chargeIds[2]! },
+      { recipientRole: "OWNER", client_action_id: `ca-${randomUUID()}` },
+    ).then(
+      () => undefined,
+      (error: unknown) => error as { statusCode?: number; reason?: string },
+    );
+    assert.equal(deniedByService?.statusCode, 404, "o serviço converte o pátio fora do escopo em 404 uniforme");
+    assert.equal(await countDocuments(ctx.tenantId), before, "pátio alheio não reserva nem agenda documento");
+
+    const foreignDenied = await service.issue(
+      actor,
+      { processId: foreign.processId, chargeId: foreign.chargeIds[0]! },
+      { recipientRole: "OWNER", client_action_id: `ca-${randomUUID()}` },
+    ).then(
+      () => undefined,
+      (error: unknown) => error as { statusCode?: number; reason?: string },
+    );
+    assert.equal(foreignDenied?.statusCode, 404, "outro tenant recebe o mesmo 404 uniforme");
+    assert.equal(await countDocuments(foreign.tenantId), 0, "outro tenant permanece sem reserva ou despacho");
   });
 }
