@@ -120,6 +120,7 @@ model Tenant {
   financial_titles                          FinancialTitle[]
   financial_title_launches                  FinancialTitleLaunch[]
   financial_title_changes                   FinancialTitleChange[]
+  financial_title_abatements                FinancialTitleAbatement[]
   financial_period_closes                   FinancialPeriodClose[]
   financial_entries                         FinancialEntry[]
   cheques                                   Cheque[]
@@ -2678,6 +2679,7 @@ model FinancialTitle {
   issue_date        DateTime                 @default(now()) @db.Timestamptz(6)
   due_date          DateTime                 @db.Timestamptz(6) // obrigatório
   paid_amount       Decimal                  @default(0) @db.Decimal(12, 2) // <= amount; dirigido por pagamentos (Ω4-4)
+  abatement_amount  Decimal                  @default(0) @db.Decimal(12, 2) // B-LEG-M04-03d: abatimento ativo, separado do caixa
   status            String                   @default("open") // open|scheduled|partially_paid|paid|in_dispute|cancelled
   competencia       String // 'YYYY-MM' derivado do issue_date (server-side)
   account_id        String?                  @db.Uuid // conta de liquidação prevista (FK composta)
@@ -2720,6 +2722,7 @@ model FinancialTitle {
   manual_settlements ImpoundManualSettlement[] // B-LEG-M03-04a — quitação manual no balcão
   // B-LEG-M04-02c (§3.8) — histórico de negócio do título: só-inserção, FK composta RESTRICT.
   changes           FinancialTitleChange[]
+  abatements        FinancialTitleAbatement[]
   cost_center         CostCenter?            @relation(fields: [tenant_id, cost_center_id], references: [tenant_id, id], onDelete: Restrict)
   financial_category  FinancialCategory?     @relation("FinancialTitleHistoryCategory", fields: [financial_category_id], references: [id], onDelete: Restrict)
   // B-LEG-M04-02b — ato de lançar (1..N parcelas), origem e forma. A FK composta do lançamento e o CHECK de
@@ -2832,6 +2835,29 @@ model FinancialPeriodClose {
 // captura em qual conta o dinheiro do título entrou. reversal_of aponta o lançamento original de um
 // ESTORNO (contra-lançamento, direção invertida) — SEM FK nativa (app-level, como party_id do título).
 // reconciled nasce false (conciliação é Ω4-5). Delete LÓGICO via deleted_at.
+// B-LEG-M04-03d — abatimento append-only. CHECKs, gatilho, RLS e único parcial vivem na migration.
+model FinancialTitleAbatement {
+  id                     String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id              String   @db.Uuid
+  title_id               String   @db.Uuid
+  settlement_entry_id    String   @db.Uuid
+  amount                 Decimal  @db.Decimal(12, 2)
+  reason                 String
+  reverses_abatement_id  String?  @db.Uuid
+  created_by             String   @db.Uuid
+  created_at             DateTime @default(now()) @db.Timestamptz(6)
+  tenant                 Tenant   @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  title                  FinancialTitle @relation(fields: [tenant_id, title_id], references: [tenant_id, id], onDelete: Restrict, map: "financial_title_abatements_tenant_title_fkey")
+  settlement_entry       FinancialEntry @relation(fields: [tenant_id, settlement_entry_id], references: [tenant_id, id], onDelete: Restrict, map: "financial_title_abatements_tenant_entry_fkey")
+  reverses               FinancialTitleAbatement? @relation("AbatementReversal", fields: [tenant_id, reverses_abatement_id], references: [tenant_id, id], onDelete: Restrict, map: "financial_title_abatements_tenant_reverse_fkey")
+  reversals              FinancialTitleAbatement[] @relation("AbatementReversal")
+
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, settlement_entry_id], map: "financial_title_abatements_tenant_settlement_key")
+  @@index([tenant_id, title_id], map: "financial_title_abatements_tenant_title_idx")
+  @@map("financial_title_abatements")
+}
+
 model FinancialEntry {
   id                 String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id          String           @db.Uuid
@@ -2863,6 +2889,7 @@ model FinancialEntry {
   title              FinancialTitle?  @relation(fields: [tenant_id, title_id], references: [tenant_id, id], onDelete: Restrict)
   financial_category  FinancialCategory? @relation("FinancialEntryHistoryCategory", fields: [financial_category_id], references: [id], onDelete: Restrict)
   manual_settlements   ImpoundManualSettlement[] // B-LEG-M03-04a — quitação manual no balcão
+  title_abatements     FinancialTitleAbatement[]
 
   // Idempotência da liquidação (unique PARCIAL (tenant_id, title_id, client_action_id) WHERE
   // client_action_id IS NOT NULL AND deleted_at IS NULL) vive SÓ na migration 20260812000000 — o
