@@ -240,8 +240,6 @@ export const APPEARANCE_SCREENS: readonly AppearanceScreen[] = [
       { value: "C", label: "Mapa de custódia" },
     ],
   },
-    ],
-  },
 ];
 
 /** O escopo da tela; tela fora do registro conta como da organização (o comportamento de antes do escopo). */
