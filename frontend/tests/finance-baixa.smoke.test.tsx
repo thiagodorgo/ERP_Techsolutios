@@ -56,8 +56,10 @@ const NOOP_ACTIONS = {
   },
 };
 
+const HISTORY = { items: [] as readonly { id: string; kind: "HISTORICO"; name: string; isActive: boolean; isGlobal: boolean }[], loading: false, error: null, forbidden: false };
+
 const form = (initialAccountId?: string) =>
-  renderToStaticMarkup(<BaixaForm title={TITLE} accounts={ACCOUNTS} initialAccountId={initialAccountId} canUnlinkCheque={false} canCancelCheque={false} actions={NOOP_ACTIONS} onDone={() => undefined} onClose={() => undefined} />);
+  renderToStaticMarkup(<BaixaForm title={TITLE} accounts={ACCOUNTS} initialAccountId={initialAccountId} canUnlinkCheque={false} canCancelCheque={false} actions={NOOP_ACTIONS} history={HISTORY} onDone={() => undefined} onClose={() => undefined} />);
 
 test("F5: os meios oferecidos são Pix, Transferência, Boleto, Dinheiro e Cartão — nunca cheque", () => {
   const html = form();
@@ -107,10 +109,11 @@ test("R-T5/B: conta inicial ativa vem selecionada, continua trocável; inativa n
 });
 
 test("F1: o corpo da baixa leva account_id, amount, payment_method, occurred_at e client_action_id", () => {
-  const body = payPayloadFor({ accountId: "acc-1", amountText: "1.000,00", date: "2026-10-26", method: "pix" }, "cid-1");
-  assert.deepEqual(body, { account_id: "acc-1", amount: 1000, payment_method: "pix", occurred_at: "2026-10-26", client_action_id: "cid-1" });
-  assert.equal(payPayloadFor({ accountId: "acc-1", amountText: "0,00", date: "2026-10-26", method: "pix" }, "cid"), null, "valor zero não envia");
-  assert.equal(payPayloadFor({ accountId: "", amountText: "10", date: "2026-10-26", method: "pix" }, "cid"), null, "sem conta não envia");
+  const body = payPayloadFor({ accountId: "acc-1", amountText: "1.000,00", date: "2026-10-26", method: "pix", financialCategoryId: "cat-1" }, "cid-1");
+  assert.deepEqual(body, { account_id: "acc-1", amount: 1000, payment_method: "pix", occurred_at: "2026-10-26", client_action_id: "cid-1", financial_category_id: "cat-1" });
+  assert.equal(payPayloadFor({ accountId: "acc-1", amountText: "0,00", date: "2026-10-26", method: "pix", financialCategoryId: "cat-1" }, "cid"), null, "valor zero não envia");
+  assert.equal(payPayloadFor({ accountId: "", amountText: "10", date: "2026-10-26", method: "pix", financialCategoryId: "cat-1" }, "cid"), null, "sem conta não envia");
+  assert.equal(payPayloadFor({ accountId: "acc-1", amountText: "10", date: "2026-10-26", method: "pix", financialCategoryId: "" }, "cid"), null, "sem histórico não envia");
 });
 
 test("F2: cada formulário novo nasce com um client_action_id próprio", () => {

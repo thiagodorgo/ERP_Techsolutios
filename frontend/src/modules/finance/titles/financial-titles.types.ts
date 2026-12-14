@@ -84,4 +84,6 @@ export type PayFinancialTitlePayload = {
   readonly payment_method: BaixaPaymentMethod;
   readonly occurred_at: string;
   readonly client_action_id: string;
+  // B-LEG-M12-08H — histórico bancário escolhido na baixa (obrigatório nas telas; opcional na API geral).
+  readonly financial_category_id?: string;
 };

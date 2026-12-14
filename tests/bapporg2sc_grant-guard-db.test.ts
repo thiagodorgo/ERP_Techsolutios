@@ -691,7 +691,7 @@ if (!connectionString) {
     });
   }
 
-  test("X2-dir — login direcionado a Y depois da saída: o token sai (a lei aceita), a 1ª requisição com ele dá 401, o refresh dá 401 e o 2º login dá 401", async () => {
+  test("X2-dir — login direcionado a Y depois da saída: o token sai (a lei aceita), a 1ª requisição com ele dá 401, o refresh dá 401 e o 2º login dá 403 user_inactive", async () => {
     const h = await harness();
     const fx = await seedConcessaoPair(h, "x2d");
     const service = await coreSaasService(h);
@@ -734,7 +734,9 @@ if (!connectionString) {
         method: "POST",
         body: { email: fx.email, password, tenantId: fx.destTenantId },
       });
-      assert.equal(secondLogin.status, 401, "X2-dir: o 2º login direcionado a Y dá 401");
+      // B-LEG-M10-01m, P-01 = A: senha certa distingue o usuário desativado.
+      assert.equal(secondLogin.status, 403, "X2-dir: o 2º login direcionado a Y dá 403");
+      assert.equal(secondLogin.body.error?.reason, "user_inactive");
 
       const destUser = await h.admin.user.findFirst({
         where: { id: fx.destUserId, tenant_id: fx.destTenantId },
