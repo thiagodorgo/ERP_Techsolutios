@@ -50,7 +50,7 @@ export function adaptEntryCompositionReceipt(response: unknown): EntryCompositio
   const data = readRecord(payload?.data);
   if (!data) return { registered: false, exempt: false, exemptionReason: null };
   return {
-    registered: true,
+    registered: readBoolean(data, ["registered"]) === true, // fix-pr903 A1: o GET responde registered:false sem composição
     exempt: readBoolean(data, ["exempt"]) === true,
     exemptionReason: readString(data, ["exemptionReason"]) ?? null,
   };
