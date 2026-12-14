@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
+import { compareConsumptionRanking } from "./inventory.abc.js";
 import {
   computeMovingAverage,
   deriveReorder,
@@ -22,6 +23,7 @@ import {
   type CreateStockExitForSourceInput,
   type CreateStockMovementInput,
   type CreateTransferInput,
+  type ConsumptionRankingEntry,
   type CustodyItemBalance,
   type CustodySummaryRaw,
   type InventoryAbcClass,
@@ -736,6 +738,56 @@ export class PrismaInventoryRepository implements InventoryRepository {
     }));
   }
 
+  /**
+   * B-LEG-M13-08 (08b) — consumption ranking over the SAME ABC window (Σ |qty| + Σ |qty| × cost,
+   * OUTFLOW only, ACTIVE items). Reduces in JS for the same reason as `getConsumptionValues`:
+   * unit_cost only rides on entrada, so saida/consumo fall back to the item avg_cost per movement.
+   */
+  async getConsumptionRanking(
+    tenantId: string,
+    since: Date,
+    limit: number,
+  ): Promise<readonly ConsumptionRankingEntry[]> {
+    const items = await this.client.inventoryItem.findMany({
+      where: { tenant_id: tenantId, is_active: true },
+      select: { id: true, sku: true, name: true, avg_cost: true },
+    });
+    const avgCostById = new Map(items.map((item) => [item.id, decimalToNumber(item.avg_cost)]));
+
+    const movements = await this.client.stockMovement.findMany({
+      where: {
+        tenant_id: tenantId,
+        type: { in: [...OUTFLOW_TYPES] },
+        created_at: { gte: since },
+        item_id: { in: items.map((item) => item.id) },
+      },
+      select: { item_id: true, quantidade_sinalizada: true, unit_cost: true },
+    });
+
+    const quantityByItem = new Map<string, number>();
+    const valueByItem = new Map<string, number>();
+    for (const movement of movements) {
+      const quantity = Math.abs(decimalToNumber(movement.quantidade_sinalizada));
+      const cost =
+        movement.unit_cost !== null ? decimalToNumber(movement.unit_cost) : avgCostById.get(movement.item_id) ?? 0;
+      quantityByItem.set(movement.item_id, (quantityByItem.get(movement.item_id) ?? 0) + quantity);
+      valueByItem.set(movement.item_id, (valueByItem.get(movement.item_id) ?? 0) + quantity * cost);
+    }
+
+    const ranking = items
+      .map((item) => ({
+        id: item.id,
+        sku: item.sku,
+        name: item.name,
+        consumedQuantity: roundToDecimalPrecision(quantityByItem.get(item.id) ?? 0),
+        consumedValue: roundToDecimalPrecision(valueByItem.get(item.id) ?? 0),
+      }))
+      .filter((entry) => entry.consumedQuantity > 0)
+      .sort(compareConsumptionRanking);
+
+    return ranking.slice(0, limit);
+  }
+
   /** R7.4 — write the ABC class for each classified item (one updateMany per item, in-tenant). */
   async applyAbcClasses(tenantId: string, assignments: readonly AbcClassAssignment[], updatedBy?: string): Promise<void> {
     for (const assignment of assignments) {
@@ -955,6 +1007,10 @@ export class RlsPrismaInventoryRepository implements InventoryRepository {
 
   getConsumptionValues(tenantId: string, since: Date): Promise<readonly ItemConsumptionValue[]> {
     return this.tx(tenantId, (repo) => repo.getConsumptionValues(tenantId, since));
+  }
+
+  getConsumptionRanking(tenantId: string, since: Date, limit: number): Promise<readonly ConsumptionRankingEntry[]> {
+    return this.tx(tenantId, (repo) => repo.getConsumptionRanking(tenantId, since, limit));
   }
 
   applyAbcClasses(tenantId: string, assignments: readonly AbcClassAssignment[], updatedBy?: string): Promise<void> {
