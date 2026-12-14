@@ -416,6 +416,13 @@ export const PERMISSION_CATALOG = [
   "screen:mobile.towExecution",
   "screen:mobile.towInspection",
   "parties:update_address",
+  // B-LEG-M05-08a — Veículos a apresentar (repasse-leilao-023/024/025). Chaves NOVAS que nascem BLOQUEADAS para
+  // super_admin, platform_admin e tenant_admin (decisoes-dono.md ideia 5): ver PRESENTATION_ADMIN_BORN_BLOCKED.
+  // A distribuição é por concessão explícita aos demais papéis (manager, operator e perfis legados).
+  "presentation:read",
+  "presentation:manage",
+  "presentation:void",
+  "screen:patios.presentations",
   ...LEGACY_ACCESS_PERMISSION_KEYS,
 ] as const;
 
@@ -569,9 +576,64 @@ export type RoleDefinition = {
   readonly permissions: readonly Permission[];
 };
 
-const TENANT_ADMIN_PERMISSIONS = PERMISSION_CATALOG.filter(
-  (permission) => !permission.startsWith("platform:"),
-) as Permission[];
+// B-LEG-M05-08a (R-1866, em-1915, EMENDA 2) — "permissão nova nasce BLOQUEADA para os administradores".
+// DUAS fontes de decisão, e só estas: as chaves bloqueadas e os papéis bloqueados. O catálogo de papel (filtro
+// abaixo), o resolvedor persistente e o modo memória consomem o MESMO predicado; nada de segunda lista.
+export const PRESENTATION_ADMIN_BORN_BLOCKED: ReadonlySet<Permission> = new Set<Permission>([
+  "presentation:read",
+  "presentation:manage",
+  "presentation:void",
+  "screen:patios.presentations",
+]);
+
+// tenant_admin permanece fail-closed até o dono responder a pergunta registrada no plano (liberação explícita).
+export const PRESENTATION_BORN_BLOCKED_ROLES: ReadonlySet<Role> = new Set<Role>([
+  "super_admin",
+  "platform_admin",
+  "tenant_admin",
+]);
+
+// Predicado absoluto: qualquer papel bloqueado entre os papéis do ator bloqueia as 4 chaves no efetivo FINAL,
+// venha a chave do papel, da união com outro papel ou de grant `allow` (permanente ou temporário).
+export function isPresentationBornBlockedActor(roles: readonly string[]): boolean {
+  return roles.some((role) => PRESENTATION_BORN_BLOCKED_ROLES.has(role as Role));
+}
+
+// Função única que aplica o born-block a uma lista de permissões. Sem papel bloqueado devolve a lista intacta.
+export function applyPresentationBornBlock<T extends string>(
+  permissions: readonly T[],
+  roles: readonly string[],
+): T[] {
+  if (!isPresentationBornBlockedActor(roles)) return [...permissions];
+  return permissions.filter(
+    (permission) => !PRESENTATION_ADMIN_BORN_BLOCKED.has(permission as unknown as Permission),
+  );
+}
+
+const withoutPresentationAdminKeys = (permissions: readonly Permission[]): Permission[] =>
+  permissions.filter((permission) => !PRESENTATION_ADMIN_BORN_BLOCKED.has(permission));
+
+const TENANT_ADMIN_PERMISSIONS = withoutPresentationAdminKeys(
+  PERMISSION_CATALOG.filter((permission) => !permission.startsWith("platform:")),
+);
+
+// Distribuição aprovada das 4 chaves (PLANO/M05.md:330-352, R-1866): SÓ papéis não administradores, 28 pares.
+// A ordem de cada lista é a de apensar ao FIM da lista do papel (o evento RBAC `grant` sem `after`).
+const PRESENTATION_READ_KEYS = ["presentation:read", "screen:patios.presentations"] as const;
+const PRESENTATION_MANAGE_KEYS = [...PRESENTATION_READ_KEYS, "presentation:manage"] as const;
+const PRESENTATION_VOID_KEYS = [...PRESENTATION_MANAGE_KEYS, "presentation:void"] as const;
+export const PRESENTATION_PERMISSIONS_BY_ROLE = {
+  manager: ["presentation:read", "presentation:manage", "presentation:void", "screen:patios.presentations"],
+  operator: [...PRESENTATION_READ_KEYS],
+  legacy_consultation: [...PRESENTATION_READ_KEYS],
+  legacy_management_consultation: [...PRESENTATION_READ_KEYS],
+  legacy_yard_operator: [...PRESENTATION_READ_KEYS],
+  legacy_release_operator: [...PRESENTATION_READ_KEYS],
+  legacy_yard_supervisor: [...PRESENTATION_MANAGE_KEYS],
+  legacy_unit_manager: [...PRESENTATION_VOID_KEYS],
+  legacy_unit_authority_manager: [...PRESENTATION_VOID_KEYS],
+  legacy_complement_notify_presentations: [...PRESENTATION_MANAGE_KEYS],
+} as const satisfies Partial<Record<Role, readonly Permission[]>>;
 
 const PARTY_PERMISSIONS_BY_LEGACY_ROLE = {
   legacy_consultation: ["parties:read"],
@@ -702,8 +764,14 @@ for (const role of LEGACY_REPORT_SCREEN_ROLES) {
   legacyAccessRolePermissions[role] = permissions;
 }
 
+// B-LEG-M05-08a — as 4 chaves de apresentação entram ao FIM da lista de cada perfil legado aprovado.
+for (const role of LEGACY_ACCESS_ROLE_KEYS) {
+  const grants = (PRESENTATION_PERMISSIONS_BY_ROLE as Partial<Record<Role, readonly Permission[]>>)[role];
+  if (grants) legacyAccessRolePermissions[role] = [...legacyAccessRolePermissions[role], ...grants];
+}
+
 export const ROLE_PERMISSIONS = {
-  super_admin: PERMISSION_CATALOG,
+  super_admin: withoutPresentationAdminKeys(PERMISSION_CATALOG),
   tenant_admin: TENANT_ADMIN_PERMISSIONS,
   manager: [
     "faq:read",
@@ -927,6 +995,7 @@ export const ROLE_PERMISSIONS = {
     "financial_categories:read",
     "financial_categories:create",
     "financial_categories:update",
+    ...PRESENTATION_PERMISSIONS_BY_ROLE.manager,
   ],
   technician: [
     "faq:read",
@@ -1108,7 +1177,7 @@ export const ROLE_PERMISSIONS = {
     "tenant_checklists:read",
     "checklist_runs:read",
   ],
-  platform_admin: PERMISSION_CATALOG,
+  platform_admin: withoutPresentationAdminKeys(PERMISSION_CATALOG),
   operator: [
     "faq:read",
     "screen:ajuda:duvidas",
@@ -1207,6 +1276,7 @@ export const ROLE_PERMISSIONS = {
     "checklist_runs:create",
     "checklist_runs:update",
     "checklist_runs:complete",
+    ...PRESENTATION_PERMISSIONS_BY_ROLE.operator,
   ],
   finance: [
     "faq:read",
@@ -1628,8 +1698,10 @@ export function getRolePermissions(role: Role): readonly Permission[] {
 export function resolvePermissionsForRoles(
   roles: readonly Role[],
 ): Permission[] {
-  return uniquePermissions(
-    roles.flatMap((role) => [...ROLE_PERMISSIONS[role]]),
+  // EMENDA 2 (B-LEG-M05-08a): o born-block é aplicado à UNIÃO, não por papel — papel misto não o contorna.
+  return applyPresentationBornBlock(
+    uniquePermissions(roles.flatMap((role) => [...ROLE_PERMISSIONS[role]])),
+    roles,
   );
 }
 

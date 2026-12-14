@@ -82,9 +82,20 @@ export class ReportError extends Error {
 // furto/roubo/Renajud); `fora_do_estoque` lista os excluídos pelo recorte, sem saldo.
 export type StockRecorte = "estoque" | "fora_do_estoque";
 
+// B-LEG-M13-03 F1b (P-EM1249-01 A) — ordenação fechada do estoque; padrão `entered_asc` = ordem da F1.
+// Desempate SEMPRE por processId ascendente.
+export const STOCK_ORDERS = ["entered_asc", "entered_desc", "days_asc", "days_desc", "plate_asc", "plate_desc", "integral_due_asc", "integral_due_desc"] as const;
+export type StockOrder = (typeof STOCK_ORDERS)[number];
+
 export type StockReportFilters = {
   readonly recorte: StockRecorte;
   readonly vehicleTypeId?: string;
+  // F1b: filtros opcionais, aplicados ao conjunto JÁ autorizado pelo repositório, antes da página.
+  readonly daysMin?: number;
+  readonly daysMax?: number;
+  readonly yardId?: string;
+  readonly plate?: string; // placa normalizada (A–Z0–9, maiúscula); busca por trecho
+  readonly order?: StockOrder;
 };
 
 export type StockReportQuery = {
@@ -168,4 +179,19 @@ export type StockReportResult = {
   readonly limit: number;
   readonly offset: number;
   readonly currency: string;
+  // F1b: teto de diárias da organização (inteiro de parseStockCapDays) e agregados do conjunto FILTRADO inteiro.
+  readonly capDays: number;
+  readonly aging: readonly StockAgingBin[]; // 6 faixas fixas da maquete aprovada
+  readonly over30: StockAgingTotal; // dias >= 30
+  readonly over90: StockAgingTotal; // dias >= 90 (subconjunto de over30; não é partição)
 };
+
+export type StockAgingBin = {
+  readonly key: string;
+  readonly minDays: number;
+  readonly maxDays: number | null; // null = sem teto (última faixa)
+  readonly count: number;
+  readonly integralDue: string;
+};
+
+export type StockAgingTotal = { readonly count: number; readonly integralDue: string };

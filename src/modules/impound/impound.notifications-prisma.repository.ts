@@ -1,6 +1,8 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
+import { resolveActorAccessScope } from "../core-saas/access-scope/user-access-scope.js";
+import { resolveCanonicalUserAccessScopes } from "../core-saas/repositories/user-access-scope.repository.js";
 import type { ProfileScope } from "../jurisdiction/jurisdiction.types.js";
 import { appendNotificationEventTx, isUniqueViolation, lockProcessTx, type LockedProcessRow } from "./impound.notification-chain-tx.js";
 import { buildDispatchEventPayload, type DeliveryCounts } from "./impound.notification-dispatch.js";
@@ -21,6 +23,7 @@ import {
   type NotificationRepository,
 } from "./impound.notifications.repository.js";
 import {
+  canRegisterPerformedResource,
   NotificationError,
   type IssueNotificationInput,
   type ListNotificationsInput,
@@ -30,7 +33,10 @@ import {
   type NotificationKind,
   type NotificationScheduleContext,
   type NotificationStatus,
+  type ProcessLocation,
   type ProcessNotification,
+  type RegisterPerformedNotificationInput,
+  type RegisterPerformedOutcome,
   type WaiveNotificationInput,
 } from "./impound.notifications.types.js";
 
@@ -72,7 +78,12 @@ export class PrismaNotificationRepository implements NotificationRepository {
         include: { financial_institution: { select: { name: true } } },
       }),
     ]);
-    const financialInstitutionName = process?.financial_institution?.name;
+    // B-LEG-M05-06 F1 (R2-1882) — guarda organizacional de EXISTÊNCIA: processo ausente no tenant das claims ⇒ 404
+    // uniforme (indistinguível de ID inexistente), mesmo com lista vazia. Sem recorte de pátio: a trilha é organizacional.
+    if (!process) {
+      throw new NotificationError(404, "NOTIFICATION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    }
+    const financialInstitutionName = process.financial_institution?.name;
     return rows.map((row) => ({ ...mapNotification(row), financialInstitutionName }));
   }
 
@@ -198,6 +209,23 @@ export class PrismaNotificationRepository implements NotificationRepository {
       );
     }
     return notification;
+  }
+
+  async loadProcessLocation(tenantId: string, processId: string): Promise<ProcessLocation | undefined> {
+    const rows = await this.client.$queryRaw<Array<{ yard_id: string | null; profile_id: string | null }>>`
+      SELECT yard_id, profile_id FROM impound_processes
+      WHERE tenant_id = ${tenantId}::uuid AND id = ${processId}::uuid
+    `;
+    const row = rows[0];
+    if (!row) return undefined;
+    return { yardId: row.yard_id ?? undefined, authorityId: row.profile_id ?? undefined };
+  }
+
+  // B-LEG-M05-06 F1 — registro antecipado, na MESMA tx do executor (this.client). A autorização de pátio/autoridade
+  // é re-verificada SOB O LOCK (R1 C2), com o leitor canônico ligado ao próprio executor (M-14) e o predicado único
+  // (M-13); recusa ⇒ 404 uniforme. Linha existente ⇒ already_registered (M-23).
+  registerPerformed(input: RegisterPerformedNotificationInput): Promise<RegisterPerformedOutcome> {
+    return createAndFinishPerformed(this.client, input);
   }
 
   async waive(input: WaiveNotificationInput): Promise<ProcessNotification> {
@@ -429,6 +457,16 @@ export class RlsPrismaNotificationRepository implements NotificationRepository {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaNotificationRepository(tx).issue(input));
   }
 
+  loadProcessLocation(tenantId: string, processId: string): Promise<ProcessLocation | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaNotificationRepository(tx).loadProcessLocation(tenantId, processId));
+  }
+
+  // B-LEG-M05-06 F1 — TODO o ato (lock + autorização + projeção + attachment + eventos + outbox + 1º envio) numa só
+  // transação RLS. Qualquer falha ⇒ rollback total (T-08). M-09 (duas transações) deixa a projeção persistida.
+  registerPerformed(input: RegisterPerformedNotificationInput): Promise<RegisterPerformedOutcome> {
+    return withTenantRls(this.prismaClient, input.tenantId, (tx) => createAndFinishPerformed(tx, input));
+  }
+
   waive(input: WaiveNotificationInput): Promise<ProcessNotification> {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaNotificationRepository(tx).waive(input));
   }
@@ -465,6 +503,131 @@ export class RlsPrismaNotificationRepository implements NotificationRepository {
 export async function createPrismaNotificationRepository(): Promise<RlsPrismaNotificationRepository> {
   const { prisma } = await import("../../database/prisma.js");
   return new RlsPrismaNotificationRepository(prisma);
+}
+
+// ── B-LEG-M05-06 F1: registro antecipado (projeção + fecho, numa transação) ──────────────────────────────────
+type PerformedPrepared =
+  | { readonly outcome: "already_registered" }
+  | { readonly outcome: "created"; readonly notification: ProcessNotification; readonly head: LockedProcessRow };
+
+// Etapa 1 (sob o lock): autoriza pátio/autoridade, re-checa existência e cria a projeção ISSUED. NÃO encadeia
+// eventos/outbox/envio (fica no fecho). Devolve a cabeça da cadeia lida sob o lock, para o fecho encadear a partir dela.
+async function createPerformedProjection(tx: PrismaExecutor, input: RegisterPerformedNotificationInput): Promise<PerformedPrepared> {
+  if (input.kind !== "OWNER_INITIAL") {
+    throw new NotificationError(400, "NOTIFICATION_INVALID", "kind_not_allowed", "Only OWNER_INITIAL can be registered as performed.");
+  }
+  const lockedRows = await tx.$queryRaw<Array<{ custody_seq_head: number; custody_hash_head: string | null; yard_id: string | null; profile_id: string | null }>>`
+    SELECT custody_seq_head, custody_hash_head, yard_id, profile_id
+    FROM impound_processes
+    WHERE tenant_id = ${input.tenantId}::uuid AND id = ${input.processId}::uuid
+    FOR UPDATE
+  `;
+  const located = lockedRows[0];
+  if (!located) {
+    throw new NotificationError(404, "NOTIFICATION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+  }
+  const performedReader = { listByUserForTenant: (u: string, t: string) => resolveCanonicalUserAccessScopes(tx as Prisma.TransactionClient, u, t) };
+  const performedScope = await resolveActorAccessScope(performedReader, { userId: input.actorId, tenantId: input.tenantId });
+  const performedResource = { yardId: located.yard_id ?? undefined, authorityId: located.profile_id ?? undefined };
+  if (!canRegisterPerformedResource(performedScope, performedResource)) {
+    throw new NotificationError(404, "NOTIFICATION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+  }
+  const existingRows = await tx.$queryRaw<Array<{ one: number }>>`
+    SELECT 1 AS one FROM process_notifications
+    WHERE tenant_id = ${input.tenantId}::uuid AND process_id = ${input.processId}::uuid AND kind = ${input.kind}
+    LIMIT 1
+  `;
+  const existingPerformedRow = existingRows.length > 0;
+  if (existingPerformedRow) return { outcome: "already_registered" } as const;
+  const performedStatus = "ISSUED" as const;
+  let row;
+  try {
+    row = await tx.processNotification.create({
+      data: {
+        id: input.notificationId, // performed projection
+        tenant_id: input.tenantId,
+        process_id: input.processId,
+        kind: input.kind,
+        status: performedStatus,
+        due_at: input.dueAt,
+        issued_at: input.issuedAt,
+        channel: input.channel,
+        recipient_ref: input.recipientRef ?? null,
+        issue_note: input.issueNote ?? null,
+        created_by: input.actorId,
+        updated_by: input.actorId,
+      },
+    });
+  } catch (error) {
+    if (isUniqueViolation(error)) return { outcome: "already_registered" } as const;
+    throw error;
+  }
+  return {
+    outcome: "created",
+    notification: mapNotification(row),
+    head: { custody_seq_head: located.custody_seq_head, custody_hash_head: located.custody_hash_head },
+  };
+}
+
+// Etapa 2 (MESMA tx, após a projeção): comprovante + evento issued + outbox NOTIFICATION_ISSUED + 1º envio
+// POSTAL/SNE + evento dispatched. Qualquer erro aqui desfaz tudo (rollback) na transação única — T-08.
+async function finishPerformed(tx: PrismaExecutor, input: RegisterPerformedNotificationInput, prepared: PerformedPrepared): Promise<RegisterPerformedOutcome> {
+  if (prepared.outcome === "already_registered") return prepared;
+  const { notification, head } = prepared;
+  if (input.comprovante) {
+    const proof = { type: input.proofType };
+    await tx.attachment.create({
+      data: {
+        tenant_id: input.tenantId,
+        entity_type: "process_notification",
+        entity_id: input.notificationId,
+        file_name: input.comprovante.fileName ?? null,
+        content_type: input.comprovante.contentType ?? null,
+        checksum_sha256: input.comprovante.checksumSha256 ?? null,
+        storage_provider: input.comprovante.storageProvider ?? null,
+        storage_key: input.comprovante.storageKey ?? null,
+        file_url: input.comprovante.fileUrl,
+        status: "stored",
+        metadata: { kind: input.kind, channel: input.channel, proofType: proof.type },
+        uploaded_by: input.actorId,
+        created_by: input.actorId,
+      },
+    });
+  }
+  const appended = await appendNotificationEventTx(tx, input.tenantId, input.processId, head, buildNotificationEventPayload(notification, "issued"), input.occurredAt, input.actorId);
+  await appendOutboxEventTx(tx, {
+    tenantId: input.tenantId,
+    processId: input.processId,
+    eventType: "NOTIFICATION_ISSUED",
+    payload: buildOutboxPayloadFromCustodyEvent(appended),
+    occurredAt: input.occurredAt,
+  });
+  if (input.firstDispatch) {
+    const first = await new PrismaNotificationDispatchRepository(tx).insertFirst({
+      ...input.firstDispatch,
+      tenantId: input.tenantId,
+      processId: input.processId,
+      notificationId: input.notificationId,
+      notificationKind: input.kind,
+      channel: input.channel,
+      sentAt: input.issuedAt,
+    });
+    await appendNotificationEventTx(
+      tx,
+      input.tenantId,
+      input.processId,
+      { custody_seq_head: appended.seq, custody_hash_head: appended.hash },
+      buildDispatchEventPayload(input.kind, first, "dispatched"),
+      input.occurredAt,
+      input.actorId,
+    );
+  }
+  return { outcome: "created", notification };
+}
+
+async function createAndFinishPerformed(tx: PrismaExecutor, input: RegisterPerformedNotificationInput): Promise<RegisterPerformedOutcome> {
+  const prepared = await createPerformedProjection(tx, input);
+  return finishPerformed(tx, input, prepared);
 }
 
 // ── mapper ──────────────────────────────────────────────────────────────────────────────────────────────────

@@ -44,8 +44,10 @@ import {
   accountNotFoundError,
   alreadyReversedError,
   chequeEntryImmutableError,
+  clientActionConflictError,
   reversalPairImmutableError,
   currencyMismatchError,
+  duplicatePaymentError,
   entryNotFoundError,
   invalidAccountReferenceError,
   invalidFinancialCategoryReferenceError,
@@ -56,8 +58,11 @@ import {
   type AccountReader,
   type FinancialAccountRef,
   type FinancialEntryAggregateReader,
+  type FinancialEntryReplayReader,
   type FinancialEntryRepository,
 } from "./financial-entry.repository.js";
+import { isSameActorSameAction, type ReplayAttempt, type ReplayStored } from "./financial-entry-replay.js";
+import { toFinancialEntryDto } from "./financial-entry.dto.js";
 import type {
   AggregateFinancialEntryInput,
   CreateFinancialEntryInput,
@@ -66,6 +71,7 @@ import type {
   FinancialEntryActorContext,
   FinancialEntryAggregate,
   FinancialEntryAggregateGroup,
+  FinancialEntryReplayDetails,
   ListFinancialEntryInput,
   ListFinancialEntryResult,
   ReconciliationPolicy,
@@ -155,6 +161,12 @@ export type FinancialEntryServiceExtras = {
   readonly readUnreconcileDelegation?: ReconciliationDelegationReader;
   /** §4.5 — fonte do agregado. Default: o próprio repositório, quando ele o implementa. */
   readonly aggregateReader?: FinancialEntryAggregateReader;
+  /**
+   * B-LEG-M04-03c (R6.2) — leitor do detentor ATIVO da chave de idempotência da baixa, lido DEPOIS do
+   * rollback da unidade, pelo repositório BASE (estado commitado), nunca por ctx.entries journalado.
+   * Default: o próprio repositório, quando ele o implementa.
+   */
+  readonly replayReader?: FinancialEntryReplayReader;
   /** B-LEG-M12-08H — portal da lista fechada do histórico. Default: as fábricas de memória/Prisma injetam. */
   readonly financialCategoryResolver?: FinancialEntryClassificationResolver;
 };
@@ -682,6 +694,11 @@ export class FinancialEntryService {
     const competencia = deriveCompetencia(occurredAt);
     const description = parseOptionalDescription(body.description);
     const clientActionId = parseOptionalClientActionId(body.client_action_id ?? body.clientActionId);
+    // B-LEG-M04-03c (R6.2) — a data da TENTATIVA só entra na comparação do replay quando o corpo a
+    // informou (occurredAtMs === undefined pula essa comparação). O lançamento usa occurredAt (default =
+    // agora) como sempre; esta flag serve SÓ à classificação pós-rollback.
+    const rawOccurredAt = body.occurred_at ?? body.occurredAt;
+    const occurredAtProvided = rawOccurredAt !== undefined && rawOccurredAt !== null;
     const financialCategoryId = parseOptionalUuid(body.financial_category_id ?? body.financialCategoryId, "financialCategoryId");
 
     const titleService = await this.resolveTitleService();
@@ -712,27 +729,85 @@ export class FinancialEntryService {
     await this.assertPeriodOpen(actor.tenantId, competencia);
 
     const uow = await this.resolveUow();
-    return uow.run(actor.tenantId, async (ctx) => {
-      // B-LEG-M03-04a — a sequência in-tx foi EXTRAÍDA sem mudança de comportamento para
-      // assertTitlePaymentPeriodInUnit + applyTitlePaymentInUnit (reuso pela quitação manual do
-      // charging, que roda na MESMA transação RLS do ato). Ordem preservada: período → título →
-      // lançamento → CAS (+ classificação/retry).
-      await assertTitlePaymentPeriodInUnit(ctx, competencia);
-      return applyTitlePaymentInUnit(ctx, {
-        tenantId: actor.tenantId,
-        userId: actor.userId,
-        title,
-        account,
-        amount,
-        direction,
-        paymentMethod,
-        occurredAt,
-        competencia,
-        description,
-        clientActionId,
-        financialCategoryId,
+    try {
+      return await uow.run(actor.tenantId, async (ctx) => {
+        // B-LEG-M03-04a — a sequência in-tx foi EXTRAÍDA sem mudança de comportamento para
+        // assertTitlePaymentPeriodInUnit + applyTitlePaymentInUnit (reuso pela quitação manual do
+        // charging, que roda na MESMA transação RLS do ato). Ordem preservada: período → título →
+        // lançamento → CAS (+ classificação/retry).
+        await assertTitlePaymentPeriodInUnit(ctx, competencia);
+        return applyTitlePaymentInUnit(ctx, {
+          tenantId: actor.tenantId,
+          userId: actor.userId,
+          title,
+          account,
+          amount,
+          direction,
+          paymentMethod,
+          occurredAt,
+          competencia,
+          description,
+          clientActionId,
+          financialCategoryId,
+        });
       });
-    });
+    } catch (error) {
+      // B-LEG-M04-03c (R6.2) — SÓ a colisão da chave de idempotência da baixa vira classificação, e
+      // SÓ depois que a unidade já desfez (o detentor vencedor está commitado). Qualquer outro erro
+      // sobe intacto. Sem chave não há colisão de chave: nada a reclassificar.
+      if (clientActionId !== undefined && error instanceof FinancialEntryError && error.reason === "duplicate_payment") {
+        return await this.classifyPaymentReplay(actor, {
+          actorUserId: actor.userId,
+          titleId: title.id,
+          clientActionId,
+          amountCents: amount,
+          accountId: account.id,
+          paymentMethod,
+          occurredAtMs: occurredAtProvided ? occurredAt.getTime() : undefined,
+        });
+      }
+      throw error;
+    }
+  }
+
+  // B-LEG-M04-03c (R6.2–R6.5) — classificação da repetição DEPOIS do rollback da unidade. Lê o
+  // detentor ATIVO da chave pelo repositório BASE (replayReader, estado commitado — nunca ctx.entries
+  // journalado) e aplica a função pura. Mesmo ator/mesma ação → R6.3 (o MESMO 409 duplicate_payment de
+  // R6.9, agora com o `details` allowlistado). Qualquer outra colisão, não achado ou falha de leitura →
+  // R6.4/R6.5 (409 client_action_conflict, OPACO). NUNCA grava e NUNCA repete o create sem a chave.
+  private async classifyPaymentReplay(actor: FinancialEntryActorContext, attempt: ReplayAttempt): Promise<never> {
+    const reader = this.extras.replayReader ?? (this.repository as unknown as FinancialEntryReplayReader);
+    let holder: FinancialEntry | undefined;
+    try {
+      holder = await reader.findActiveEntryByTitleAndClientActionId(actor.tenantId, attempt.titleId, attempt.clientActionId);
+    } catch {
+      // R6.5 — a leitura da classificação falhou → conflito OPACO (fail-closed).
+      throw clientActionConflictError();
+    }
+    const stored: ReplayStored | undefined =
+      holder === undefined
+        ? undefined
+        : {
+            createdBy: holder.createdBy ?? null,
+            titleId: holder.titleId ?? "",
+            clientActionId: holder.clientActionId ?? "",
+            amountCents: holder.amount,
+            accountId: holder.accountId,
+            paymentMethod: holder.paymentMethod,
+            occurredAtMs: holder.occurredAt.getTime(),
+          };
+    if (holder === undefined || !isSameActorSameAction(stored, attempt)) {
+      // R6.4/R6.5 — outra colisão (outro ator/valor/conta/meio/data, legado sem created_by, não achado).
+      throw clientActionConflictError();
+    }
+    // R6.3/R6.7 — mesmo ator, mesma ação: MESMO resultado do 201, com `details` allowlistado. reversed =
+    // existe estorno ATIVO desse lançamento (o original segue ativo e dono da chave depois do estorno).
+    const reversal = await this.repository.findActiveReversalOf(actor.tenantId, holder.id);
+    const replay: { details: FinancialEntryReplayDetails } = {
+      details: { replayed: true, reversed: reversal !== undefined, entry: toFinancialEntryDto(holder) },
+    };
+    const conflict = duplicatePaymentError();
+    throw new FinancialEntryError(conflict.statusCode, conflict.code, conflict.reason, conflict.message, replay.details);
   }
 
   // Saldo/Extrato: opening_balance + Σ(in ativos) − Σ(out ativos), SOMADO no backend (front nunca soma).
@@ -1030,7 +1105,11 @@ export function createMemoryFinancialEntryService(): FinancialEntryService {
     () => Promise.resolve(createMemoryFinancialTitleService()),
     undefined,
     undefined,
-    { aggregateReader: memoryEntryRepository, financialCategoryResolver: memoryClassificationResolver },
+    {
+      aggregateReader: memoryEntryRepository,
+      replayReader: memoryEntryRepository,
+      financialCategoryResolver: memoryClassificationResolver,
+    },
   );
 }
 
@@ -1071,6 +1150,7 @@ async function createPrismaFinancialEntryService(): Promise<FinancialEntryServic
   // Chokepoint REUSADO: mesma tabela financial_period_closes (repo de fechamento do título).
   return new FinancialEntryService(repository, periodCloseRepository, accountReader, createDefaultFinancialTitleService, undefined, undefined, {
     aggregateReader: repository,
+    replayReader: repository,
     financialCategoryResolver,
   });
 }
