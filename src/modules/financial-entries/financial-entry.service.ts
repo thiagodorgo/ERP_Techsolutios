@@ -60,8 +60,14 @@ import {
   type FinancialEntryAggregateReader,
   type FinancialEntryReplayReader,
   type FinancialEntryRepository,
+  type FinancialStatementReader,
 } from "./financial-entry.repository.js";
 import { isSameActorSameAction, type ReplayAttempt, type ReplayStored } from "./financial-entry-replay.js";
+import {
+  InMemoryFinancialAbatementRepository,
+  type FinancialAbatementRepository,
+} from "./financial-abatement.repository.js";
+import type { CreateFinancialAbatementInput } from "./financial-abatement.types.js";
 import { toFinancialEntryDto } from "./financial-entry.dto.js";
 import type {
   AggregateFinancialEntryInput,
@@ -72,6 +78,8 @@ import type {
   FinancialEntryAggregate,
   FinancialEntryAggregateGroup,
   FinancialEntryReplayDetails,
+  FinancialStatementInput,
+  FinancialStatementResult,
   ListFinancialEntryInput,
   ListFinancialEntryResult,
   ReconciliationPolicy,
@@ -79,6 +87,8 @@ import type {
 import { FINANCIAL_ENTRY_AGGREGATE_GROUPS, FinancialEntryError } from "./financial-entry.types.js";
 import {
   parseAmount,
+  parseAbatementReason,
+  parseOptionalAbatementAmount,
   parseDirection,
   parseFilterToken,
   parseLimit,
@@ -96,6 +106,8 @@ import {
   parsePaymentMethod,
   parseReconciledFlag,
   parseRequiredUuid,
+  parseStatementLimit,
+  parseStatementOrdering,
   readOptionalBoolean,
   resolveCurrency,
   roundMoney,
@@ -167,9 +179,24 @@ export type FinancialEntryServiceExtras = {
    * Default: o próprio repositório, quando ele o implementa.
    */
   readonly replayReader?: FinancialEntryReplayReader;
+  readonly abatementReader?: FinancialAbatementRepository;
   /** B-LEG-M12-08H — portal da lista fechada do histórico. Default: as fábricas de memória/Prisma injetam. */
   readonly financialCategoryResolver?: FinancialEntryClassificationResolver;
+  /** B-LEG-M04-04 F1 — fonte do extrato com saldo corrente. Default: o próprio repositório, quando ele o implementa. */
+  readonly statementReader?: FinancialStatementReader;
 };
+
+function abatementMustSettleError(): FinancialEntryError {
+  return new FinancialEntryError(422, "FINANCIAL_ENTRY_UNPROCESSABLE", "abatement_must_settle", "An abatement must settle the title balance exactly.");
+}
+
+function abatementClientActionRequiredError(): FinancialEntryError {
+  return new FinancialEntryError(400, "FINANCIAL_ENTRY_INVALID", "client_action_id_required", "clientActionId is required with an abatement.");
+}
+
+function titleHasActiveAbatementError(): FinancialEntryError {
+  return new FinancialEntryError(422, "FINANCIAL_ENTRY_UNPROCESSABLE", "title_has_active_abatement", "Reverse the settlement that owns the active abatement first.");
+}
 
 function titleHasPendingChequeError(cheques: readonly { readonly id: string; readonly amount: number }[]): FinancialEntryError {
   return new FinancialEntryError(
@@ -546,14 +573,36 @@ export class FinancialEntryService {
       // DIN-002 — a devolução do pagamento vive NA MESMA unidade da contrapartida: ou commitam juntas
       // ou morrem juntas. Restore falhou (título deletado/estado legado) → fail-closed: aborta tudo.
       if (locked.titleId != null) {
+        const lockedTitle = await ctx.titles.findByIdForUpdate(actor.tenantId, locked.titleId);
+        const settlementAbatement = lockedTitle?.abatementAmount
+          ? await ctx.abatements.findActiveBySettlementEntry(actor.tenantId, locked.id)
+          : undefined;
+        const titleAbatement = lockedTitle?.abatementAmount
+          ? await ctx.abatements.findActiveByTitle(actor.tenantId, locked.titleId)
+          : undefined;
+        if (titleAbatement !== undefined && settlementAbatement === undefined) {
+          throw titleHasActiveAbatementError();
+        }
         const restored = await ctx.titles.restorePaymentGuarded({
           tenantId: actor.tenantId,
           financialTitleId: locked.titleId,
           amount: locked.amount,
+          abatementAmount: settlementAbatement?.amount,
           updatedBy: actor.userId,
         });
         if (!restored) {
           throw titleRestoreConflictError();
+        }
+        if (settlementAbatement !== undefined) {
+          await createAbatementInUnit(ctx, {
+            tenantId: actor.tenantId,
+            titleId: locked.titleId,
+            settlementEntryId: counter.id,
+            amount: settlementAbatement.amount,
+            reason: "Estorno do abatimento",
+            reversesAbatementId: settlementAbatement.id,
+            createdBy: actor.userId,
+          });
         }
       }
       return counter;
@@ -688,12 +737,15 @@ export class FinancialEntryService {
   // (precedência de erros preservada); o FOR UPDATE entra SÓ na classificação do CAS que casou 0 linhas.
   async payTitle(actor: FinancialEntryActorContext, financialTitleId: string, body: RawRecord): Promise<FinancialEntry> {
     const amount = parseAmount(body.amount);
+    const abatementAmount = parseOptionalAbatementAmount(body.abatement_amount ?? body.abatementAmount);
+    const abatementReason = parseAbatementReason(body.abatement_reason ?? body.abatementReason, abatementAmount > 0);
     const account = await this.resolveActiveAccount(actor.tenantId, parseRequiredUuid(body.account_id ?? body.accountId, "accountId"));
     const paymentMethod = parsePaymentMethod(body.payment_method ?? body.paymentMethod);
     const occurredAt = parseOccurredAt(body.occurred_at ?? body.occurredAt);
     const competencia = deriveCompetencia(occurredAt);
     const description = parseOptionalDescription(body.description);
     const clientActionId = parseOptionalClientActionId(body.client_action_id ?? body.clientActionId);
+    if (abatementAmount > 0 && clientActionId === undefined) throw abatementClientActionRequiredError();
     // B-LEG-M04-03c (R6.2) — a data da TENTATIVA só entra na comparação do replay quando o corpo a
     // informou (occurredAtMs === undefined pula essa comparação). O lançamento usa occurredAt (default =
     // agora) como sempre; esta flag serve SÓ à classificação pós-rollback.
@@ -705,6 +757,9 @@ export class FinancialEntryService {
     const titleActor = this.toTitleActor(actor);
     // FAST-FAIL: 404 (inexistente/deletado/cross-tenant); cancelado → 422; já pago → 422; overpayment → 422.
     const title = await titleService.assertPayable(titleActor, parseRequiredUuid(financialTitleId, "financialTitleId"), amount);
+    if (abatementAmount > 0 && roundMoney(title.paidAmount + title.abatementAmount + amount + abatementAmount) !== title.amount) {
+      throw abatementMustSettleError();
+    }
 
     // moeda do lançamento = moeda da conta = moeda do título (single-currency por conta/título no v1).
     if (account.currency !== title.currency) {
@@ -742,6 +797,8 @@ export class FinancialEntryService {
           title,
           account,
           amount,
+          abatementAmount,
+          abatementReason,
           direction,
           paymentMethod,
           occurredAt,
@@ -761,6 +818,7 @@ export class FinancialEntryService {
           titleId: title.id,
           clientActionId,
           amountCents: amount,
+          abatementCents: abatementAmount,
           accountId: account.id,
           paymentMethod,
           occurredAtMs: occurredAtProvided ? occurredAt.getTime() : undefined,
@@ -792,6 +850,9 @@ export class FinancialEntryService {
             titleId: holder.titleId ?? "",
             clientActionId: holder.clientActionId ?? "",
             amountCents: holder.amount,
+            abatementCents:
+              (await (this.extras.abatementReader ?? memoryAbatementRepository)
+                .findActiveBySettlementEntry(actor.tenantId, holder.id))?.amount ?? 0,
             accountId: holder.accountId,
             paymentMethod: holder.paymentMethod,
             occurredAtMs: holder.occurredAt.getTime(),
@@ -826,6 +887,61 @@ export class FinancialEntryService {
       in: roundMoney(inflow),
       out: roundMoney(outflow),
       balance: roundMoney(roundMoney(account.openingBalance) + roundMoney(inflow) - roundMoney(outflow)),
+    };
+  }
+
+  // B-LEG-M04-04 F1 (A2) — extrato com saldo corrente por linha + totais do recorte. NÃO usa
+  // `resolveActiveAccount` de propósito: conta INATIVA continua legível aqui (E-atividade — é o extrato,
+  // não uma mutação). Conta inexistente/cross-tenant → 404 account_not_found. O saldo de abertura vira
+  // centavos com a MESMA máquina de `balance()` (roundMoney ANTES de ×100); `closing` é derivado da ÚLTIMA
+  // linha EXIBIDA (asc ou desc) e cai no saldo de fronteira quando a página vem vazia (E-3). `accountBalance`
+  // é o saldo COMPLETO da conta (campo separado, E-4).
+  async statement(actor: FinancialEntryActorContext, financialAccountId: string, query: RawRecord): Promise<FinancialStatementResult> {
+    const account = await this.accountReader.findAccount(actor.tenantId, parseRequiredUuid(financialAccountId, "financialAccountId"));
+    if (!account) {
+      throw accountNotFoundError();
+    }
+
+    const input: FinancialStatementInput = {
+      tenantId: actor.tenantId,
+      accountId: account.id,
+      // Datas CIVIS do negócio (YYYY-MM-DD), inclusivas; inválida → 400 invalid_from/invalid_to (mesmo
+      // parser ESTRITO do agregado — não o leniente do filtro de listagem).
+      from: parseAggregateDate(query.from, "from"),
+      to: parseAggregateDate(query.to, "to"),
+      direction: parseFilterToken(query.direction),
+      reconciled: parseOptionalFilterBoolean(query.reconciled),
+      divergenceType: parseFilterToken(query.divergence_type ?? query.divergenceType),
+      paymentMethod: parseFilterToken(query.payment_method ?? query.paymentMethod),
+      category: parseFilterToken(query.category),
+      limit: parseStatementLimit(query.limit),
+      offset: parseOffset(query.offset),
+      ordering: parseStatementOrdering(query.ordering),
+    };
+
+    const reader = this.extras.statementReader ?? (this.repository as unknown as FinancialStatementReader);
+    const openingBalanceCents = Math.round(roundMoney(account.openingBalance) * 100);
+    const page = await reader.listStatement(input, openingBalanceCents);
+
+    const closingBalanceCents =
+      page.items.length > 0 ? page.items[page.items.length - 1]!.saldoCorrenteCents : page.boundaryBalanceCents;
+
+    return {
+      account: {
+        id: account.id,
+        name: account.name,
+        currency: account.currency,
+        isActive: account.isActive,
+        openingBalance: account.openingBalance,
+      },
+      openingBalanceCents,
+      items: page.items,
+      totals: page.totals,
+      closingBalanceCents,
+      accountBalanceCents: page.accountBalanceCents,
+      limit: input.limit,
+      offset: input.offset,
+      total: page.total,
     };
   }
 
@@ -992,6 +1108,8 @@ export type TitlePaymentInUnitInput = {
   readonly title: FinancialTitle;
   readonly account: FinancialAccountRef;
   readonly amount: number;
+  readonly abatementAmount?: number;
+  readonly abatementReason?: string;
   readonly direction: string; // in|out (derivado da direção do título pelo chamador)
   readonly paymentMethod: string;
   readonly occurredAt: Date;
@@ -1043,9 +1161,20 @@ export async function applyTitlePaymentInUnit(ctx: FinancialUowContext, input: T
     tenantId: input.tenantId,
     financialTitleId: input.title.id,
     amount: input.amount,
+    abatementAmount: input.abatementAmount,
     updatedBy: input.userId,
   });
   if (paid) {
+    if ((input.abatementAmount ?? 0) > 0) {
+      await createAbatementInUnit(ctx, {
+        tenantId: input.tenantId,
+        titleId: input.title.id,
+        settlementEntryId: entry.id,
+        amount: input.abatementAmount ?? 0,
+        reason: input.abatementReason ?? "",
+        createdBy: input.userId,
+      });
+    }
     return entry;
   }
 
@@ -1059,7 +1188,7 @@ export async function applyTitlePaymentInUnit(ctx: FinancialUowContext, input: T
   if (locked.status === "paid") {
     throw titleAlreadyPaidError();
   }
-  if (roundMoney(locked.paidAmount + input.amount) > locked.amount) {
+  if (roundMoney(locked.paidAmount + locked.abatementAmount + input.amount + (input.abatementAmount ?? 0)) > locked.amount) {
     throw overpaymentError();
   }
   // Janela raríssima: entre o CAS 0-linhas e o FOR UPDATE alguém abriu espaço (ex.: estorno
@@ -1069,15 +1198,31 @@ export async function applyTitlePaymentInUnit(ctx: FinancialUowContext, input: T
     tenantId: input.tenantId,
     financialTitleId: input.title.id,
     amount: input.amount,
+    abatementAmount: input.abatementAmount,
     updatedBy: input.userId,
   });
   if (!retried) {
     throw overpaymentError();
   }
+  if ((input.abatementAmount ?? 0) > 0) {
+    await createAbatementInUnit(ctx, {
+      tenantId: input.tenantId,
+      titleId: input.title.id,
+      settlementEntryId: entry.id,
+      amount: input.abatementAmount ?? 0,
+      reason: input.abatementReason ?? "",
+      createdBy: input.userId,
+    });
+  }
   return entry;
 }
 
+async function createAbatementInUnit(ctx: FinancialUowContext, input: CreateFinancialAbatementInput): Promise<void> {
+  await ctx.abatements.create(input);
+}
+
 const memoryEntryRepository = new InMemoryFinancialEntryRepository();
+const memoryAbatementRepository = new InMemoryFinancialAbatementRepository();
 let defaultServicePromise: Promise<FinancialEntryService> | undefined;
 
 const memoryClassificationResolver: FinancialEntryClassificationResolver = {
@@ -1091,7 +1236,7 @@ const memoryAccountReader: AccountReader = {
   async findAccount(tenantId, accountId): Promise<FinancialAccountRef | undefined> {
     const account = await getMemoryFinancialAccountRepositoryForTests().findById(tenantId, accountId);
     if (!account) return undefined;
-    return { id: account.id, currency: account.currency, isActive: account.isActive, openingBalance: account.openingBalance };
+    return { id: account.id, name: account.name, currency: account.currency, isActive: account.isActive, openingBalance: account.openingBalance };
   },
 };
 
@@ -1108,13 +1253,19 @@ export function createMemoryFinancialEntryService(): FinancialEntryService {
     {
       aggregateReader: memoryEntryRepository,
       replayReader: memoryEntryRepository,
+      abatementReader: memoryAbatementRepository,
       financialCategoryResolver: memoryClassificationResolver,
+      statementReader: memoryEntryRepository,
     },
   );
 }
 
 export function getMemoryFinancialEntryRepositoryForTests(): InMemoryFinancialEntryRepository {
   return memoryEntryRepository;
+}
+
+export function getMemoryFinancialAbatementRepositoryForTests(): InMemoryFinancialAbatementRepository {
+  return memoryAbatementRepository;
 }
 
 export async function createDefaultFinancialEntryService(): Promise<FinancialEntryService> {
@@ -1127,30 +1278,42 @@ export async function createDefaultFinancialEntryService(): Promise<FinancialEnt
 
 export function resetFinancialEntryRuntimeForTests(): void {
   memoryEntryRepository.reset();
+  memoryAbatementRepository.reset();
   defaultServicePromise = undefined;
 }
 
 async function createPrismaFinancialEntryService(): Promise<FinancialEntryService> {
-  const [{ createPrismaFinancialEntryRepository, createPrismaAccountReader }, { createPrismaFinancialPeriodCloseRepository }, { createDefaultFinancialTitleService }, { createPrismaFinancialCategoryRepository }] =
-    await Promise.all([
-      import("./financial-entry-prisma.repository.js"),
-      import("../financial-titles/financial-title-prisma.repository.js"),
-      import("../financial-titles/financial-title.service.js"),
-      import("../registry/financial-classifications/financial-classifications-prisma.repository.js"),
-    ]);
-  const [repository, accountReader, periodCloseRepository, categories] = await Promise.all([
+  const [
+  { createPrismaFinancialEntryRepository, createPrismaAccountReader, createPrismaFinancialStatementReader },
+  { createPrismaFinancialPeriodCloseRepository },
+  { createDefaultFinancialTitleService },
+  { createPrismaFinancialCategoryRepository },
+  { RlsPrismaFinancialAbatementRepository },
+] = await Promise.all([
+  import("./financial-entry-prisma.repository.js"),
+  import("../financial-titles/financial-title-prisma.repository.js"),
+  import("../financial-titles/financial-title.service.js"),
+  import("../registry/financial-classifications/financial-classifications-prisma.repository.js"),
+  import("./financial-abatement-prisma.repository.js"),
+]);
+  const [repository, accountReader, periodCloseRepository, categories, statementReader] = await Promise.all([
     createPrismaFinancialEntryRepository(),
     createPrismaAccountReader(),
     createPrismaFinancialPeriodCloseRepository(),
     createPrismaFinancialCategoryRepository(),
+    createPrismaFinancialStatementReader(),
   ]);
   const financialCategoryResolver: FinancialEntryClassificationResolver = {
     financialCategory: (tenantId, financialCategoryId) => categories.findVisibleById(tenantId, financialCategoryId),
   };
+  const { prisma } = await import("../../database/prisma.js");
+  const abatementReader = new RlsPrismaFinancialAbatementRepository(prisma);
   // Chokepoint REUSADO: mesma tabela financial_period_closes (repo de fechamento do título).
   return new FinancialEntryService(repository, periodCloseRepository, accountReader, createDefaultFinancialTitleService, undefined, undefined, {
     aggregateReader: repository,
     replayReader: repository,
+    abatementReader,
     financialCategoryResolver,
+    statementReader,
   });
 }

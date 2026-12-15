@@ -1,6 +1,10 @@
 import type { UploadVerification } from "../../evidence/upload-gate.js";
 import { verifyLegacyMediaBuffer, type LegacyMediaVerification } from "./verify.js";
 import { LegacyMediaIngestError } from "./ingest-error.js";
+import type {
+  HistoricalAttachmentOrigin,
+  HistoricalAttachmentPlacementSeed,
+} from "../../legacy-archive/historical-attachment-origin.js";
 
 export { LegacyMediaIngestError } from "./ingest-error.js";
 
@@ -20,6 +24,11 @@ export interface LegacyMediaObjectStore {
     readonly sizeBytes: number;
     readonly mimeType: string;
     readonly verification: UploadVerification;
+    /**
+     * R6: chave de IDENTIDADE da peça (`legacyAttachmentObjectKey`). Obrigatória nos caminhos de peça M02 (o
+     * guard G3 impede chamar sem ela); o adaptador devolve a MESMA chave e cria só se ausente.
+     */
+    readonly objectKey?: string;
   }): Promise<StoredLegacyMedia>;
   storeEncrypted(input: {
     readonly tenantId: string;
@@ -29,6 +38,38 @@ export interface LegacyMediaObjectStore {
 }
 
 export interface LegacyMediaPersistence {
+  /**
+   * R6/E7: confirma em transação curta a linha única da peça (chave, hash esperado, tamanho, tipo, colocação)
+   * ANTES de qualquer E/S de armazenamento. Não segura transação SQL aberta sobre I/O externo.
+   */
+  reservePendingPiece?(input: {
+    readonly tenantId: string;
+    readonly origin: HistoricalAttachmentOrigin;
+    readonly objectKey: string;
+    readonly checksumSha256: string;
+    readonly sizeBytes: number;
+    readonly contentType: string;
+    readonly placement: HistoricalAttachmentPlacementSeed;
+    readonly importBatchId: string;
+    readonly manifestRef?: string | null;
+    readonly actorUserId?: string | null;
+  }): Promise<{ readonly id: string; readonly status: "pending_ingestion" | "stored"; readonly storageKey: string; readonly checksumSha256: string }>;
+  /** R6/E7: reabre transação curta, trava a mesma linha por origem, confere chave/hash e marca `stored` ou devolve `replayed`. */
+  markPieceStored?(input: {
+    readonly tenantId: string;
+    readonly origin: HistoricalAttachmentOrigin;
+    readonly objectKey: string;
+    readonly checksumSha256: string;
+    readonly sizeBytes: number;
+    readonly contentType: string;
+    readonly storageProvider: "local" | "s3";
+    readonly kind: string;
+    readonly integrityVerifiedAt: Date;
+    readonly contentCheckApprovedAt: Date;
+    readonly manifestRef?: string | null;
+    readonly importBatchId?: string | null;
+    readonly actorUserId?: string | null;
+  }): Promise<"stored" | "replayed">;
   storeAttachment(input: {
     readonly tenantId: string;
     readonly historicalRecordId: string;

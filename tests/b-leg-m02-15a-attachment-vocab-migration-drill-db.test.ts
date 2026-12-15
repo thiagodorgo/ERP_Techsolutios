@@ -340,9 +340,13 @@ if (!connectionString) {
   ): Promise<number> {
     return db.$executeRawUnsafe(
       `INSERT INTO historical_attachments
-         (tenant_id, historical_record_id, source_table, source_column, kind, status,
+         (tenant_id, historical_record_id, source_system, source_key, piece_role, source_table, source_column, kind, status,
           storage_provider, storage_key, checksum_sha256, size_bytes)
-       VALUES ($1::uuid, $2::uuid, 'vistoriacarro', $3, $4, $5, $6, $7, $8, $9)`,
+       VALUES ($1::uuid, $2::uuid, 'drill-synthetic', 'k-' || gen_random_uuid()::text,
+               CASE WHEN $4 = 'legacy_base64' THEN 'signature'
+                    WHEN $4 IN ('photo', 'signature', 'pdf', 'dfe_link', 'message_body', 'webhook_body') THEN $4
+                    ELSE 'photo' END,
+               'vistoriacarro', $3, $4, $5, $6, $7, $8, $9)`,
       input.tenantId,
       input.recordId,
       input.column,

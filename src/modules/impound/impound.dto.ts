@@ -6,6 +6,7 @@ import type {
   ImpoundProcess,
   ImpoundProcessDetail,
   ImpoundProcessExitSummary,
+  ImpoundExitAggregates,
   ImpoundStatus,
   LegalRestrictionOrigin,
   LegalRestrictionType,
@@ -196,6 +197,8 @@ export function toImpoundProcessListDto(result: ListImpoundProcessResult, option
       financialInstitutionName: process.financialInstitutionName ?? null,
       custodySeqHead: process.custodySeqHead,
       createdAt: process.createdAt.toISOString(),
+      originProcessId: process.originProcessId ?? null,
+      termIssued: process.termIssued === true,
       exit: process.exit ? toExitSummaryDto(process.exit, canReadJudicial) : null,
     })),
     pagination: {
@@ -203,6 +206,20 @@ export function toImpoundProcessListDto(result: ListImpoundProcessResult, option
       offset: result.offset,
       total: result.total,
     },
+  };
+}
+
+export function toImpoundExitAggregatesDto(result: ImpoundExitAggregates) {
+  return {
+    total: result.total,
+    monthlySeries: result.monthlySeries,
+    byDestination: result.byDestination,
+    byYardDays: result.byYardDays,
+    byCourt: result.byCourt,
+    byYard: result.byYard,
+    trend: result.trend,
+    periodStart: result.periodStart.toISOString(),
+    periodEnd: result.periodEnd.toISOString(),
   };
 }
 
@@ -357,6 +374,7 @@ export function toImpoundProcessDetailDto(detail: ImpoundProcessDetail) {
     ...toImpoundProcessDto(detail.process),
     legalRestrictions: detail.legalRestrictions.map(toLegalRestrictionDto),
     operationalProfile: toOperationalProfileDto(detail.operationalProfile),
+    regimeEntryCompositionRequired: detail.process.regime?.entryCompositionRequired === true, // M03-03e-b F-4
   };
 }
 

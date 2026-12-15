@@ -191,6 +191,13 @@ export type IntakeInspection = {
   readonly internalObjects?: string;
   readonly missingEquipment?: string;
   readonly odometerKm?: string; // Decimal(10,1) como STRING (invariante; nunca number)
+  // B-LEG-M02-13a — Ficha de Avaliação (6 campos opcionais; não bloqueiam a conclusão).
+  readonly doorCount?: number;
+  readonly manufactureYear?: number;
+  readonly plateCondition?: string;
+  readonly fuelType?: string;
+  readonly fuelQuantity?: string; // Decimal(10,1) como STRING (invariante; nunca number)
+  readonly hasKey?: boolean;
   readonly observations?: string;
   readonly signerName?: string;
   readonly signatureStatus: SignatureStatus;
@@ -232,6 +239,13 @@ export type UpsertIntakeInspectionInput = {
   readonly internalObjects?: string | null;
   readonly missingEquipment?: string | null;
   readonly odometerKm?: string | null;
+  // B-LEG-M02-13a — Ficha de Avaliação (opcionais; undefined = não mexe, null = limpa).
+  readonly doorCount?: number | null;
+  readonly manufactureYear?: number | null;
+  readonly plateCondition?: string | null;
+  readonly fuelType?: string | null;
+  readonly fuelQuantity?: string | null;
+  readonly hasKey?: boolean | null;
   readonly observations?: string | null;
   readonly signerName?: string | null;
   readonly signatureStatus?: SignatureStatus;
@@ -243,6 +257,8 @@ export type UpsertIntakeInspectionInput = {
   // confirmou placa nesta gravação (sem reconciliação). É metadado do agregado — NUNCA entra na cadeia/hash.
   readonly confirmedPlateKey?: string;
   readonly actorId?: string;
+  // B-LEG-M10-04b — revisão opaca vista pelo app no momento da captura (trava otimista do ramo estreito).
+  readonly expectedDraftRevision?: string;
 };
 
 // Ω5P PR-17b — leitura ESTREITA do Attachment BRUTO (storage_key/provider) de UMA foto da vistoria — usada SÓ
@@ -276,6 +292,8 @@ export type AddInspectionPhotoInput = {
   readonly storageProvider?: string;
   readonly storageKey?: string;
   readonly actorId?: string;
+  // B-LEG-M10-04b — chave durável do reenvio (replay-safe da foto de inspeção).
+  readonly clientActionId?: string;
   readonly occurredAt: Date;
 };
 
@@ -327,6 +345,13 @@ export type InspectionVersionSnapshot = {
   readonly internalObjects: string | null;
   readonly missingEquipment: string | null;
   readonly odometerKm: string | null;
+  // B-LEG-M02-13a — Ficha de Avaliação congelada na versão (allowlist campo a campo).
+  readonly doorCount: number | null;
+  readonly manufactureYear: number | null;
+  readonly plateCondition: string | null;
+  readonly fuelType: string | null;
+  readonly fuelQuantity: string | null;
+  readonly hasKey: boolean | null;
   readonly observations: string | null;
   readonly signerName: string | null;
   readonly signatureStatus: SignatureStatus;
@@ -361,6 +386,13 @@ export type InspectionCorrectionPatch = {
   readonly internalObjects?: string | null;
   readonly missingEquipment?: string | null;
   readonly odometerKm?: string | null;
+  // B-LEG-M02-13a — Ficha de Avaliação corrigível por versão nova (mesma semântica PATCH).
+  readonly doorCount?: number | null;
+  readonly manufactureYear?: number | null;
+  readonly plateCondition?: string | null;
+  readonly fuelType?: string | null;
+  readonly fuelQuantity?: string | null;
+  readonly hasKey?: boolean | null;
   readonly observations?: string | null;
   readonly signerName?: string | null;
   readonly signatureStatus?: SignatureStatus;

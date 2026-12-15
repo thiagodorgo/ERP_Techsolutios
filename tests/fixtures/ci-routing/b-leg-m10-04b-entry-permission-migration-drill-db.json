@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-leg-m10-04b-entry-permission-migration-drill-db.test.ts",
+  "destination": "postgres",
+  "reason": "Drill da migracao de identidade da permissao da 04b: transacional, uma identidade, zero vinculos de papel/grant e reaplicacao idempotente."
+}

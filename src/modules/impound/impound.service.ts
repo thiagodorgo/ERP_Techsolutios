@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 import { deriveBusinessDate, parseBusinessDate } from "../../config/business-time.js";
 import { env } from "../../config/env.js";
 import {
@@ -32,6 +34,7 @@ import type { Tariff } from "../tariffs/tariff.types.js";
 import type { VehicleTypeRepository } from "../vehicle-types/vehicle-types.repository.js";
 import type { OccupancyService } from "../yard/yard.service.js";
 import { getMemoryYardRepositoryForTests } from "../yard/yard.service.js";
+import { yardSyncClientRunKey } from "./impound.checklist-link.service.js";
 import { verifyChain, type VerifyChainResult } from "./impound.hashchain.js";
 import {
   intakeCompletenessGaps,
@@ -45,11 +48,18 @@ import type {
   InspectionPhotoAttachment,
   IntakeInspection,
   IntakeInspectionVersion,
+  PhotoStage,
 } from "./impound.intake.types.js";
 import {
   parseInspectedAt,
   parseNullableDate,
+  parseNullableDoorCount,
+  parseNullableFuelQuantity,
+  parseNullableFuelType,
+  parseNullableHasKey,
+  parseNullableManufactureYear,
   parseNullableOdometer,
+  parseNullablePlateCondition,
   parsePhotoPosition,
   parsePhotoStage,
   parseSignatureStatus,
@@ -78,6 +88,8 @@ import type {
   ImpoundProcess,
   ImpoundProcessDetail,
   ImpoundProcessExitResult,
+  ImpoundExitAggregates,
+  ImpoundExitKind,
   ImpoundProcessListRow,
   AuctionFunnelResult,
   ImpoundQueue,
@@ -107,6 +119,10 @@ import {
   parseOptionalClock,
   parseOptionalDistance,
   parseOptionalQueue,
+  parseOptionalExitDestinationType,
+  parseOptionalExitKind,
+  parseOptionalYardDays,
+  assertYardDaysRange,
   parseOptionalAnalyticsGroup,
   parseOptionalReason,
   parseOtherDestinationExitBody,
@@ -132,6 +148,59 @@ export type InspectionView = {
 };
 
 type RawRecord = Record<string, unknown>;
+
+// B-LEG-M10-04b — ramo estreito do guincho (PUT da vistoria de entrada). Lista FECHADA dos campos de
+// recepção aceitos (pares de grafia já lidos por saveInspection). expected_draft_revision, stage e
+// phase são os únicos metadados permitidos.
+const entryDraftAllowedFields: ReadonlySet<string> = new Set([
+  "inspected_at", "inspectedAt",
+  "agent_name", "agentName",
+  "bodywork_state", "bodyworkState",
+  "paint_state", "paintState",
+  "tires_state", "tiresState",
+  "internal_objects", "internalObjects",
+  "missing_equipment", "missingEquipment",
+  "odometer_km", "odometerKm",
+  "door_count", "doorCount",
+  "manufacture_year", "manufactureYear",
+  "plate_condition", "plateCondition",
+  "fuel_type", "fuelType",
+  "fuel_quantity", "fuelQuantity",
+  "has_key", "hasKey",
+  "observations",
+  "signer_name", "signerName",
+  "signature_status", "signatureStatus",
+  "signed_at", "signedAt",
+  "expected_draft_revision", "expectedDraftRevision",
+  "stage", "phase",
+]);
+
+// Os cinco nomes de PLACA são recusados pela PRESENÇA (mesmo vazio/null): o ramo estreito do guincho
+// nunca confirma nem altera a identidade do veículo (A-06/R2).
+const entryPlateAliases = [
+  "confirmed_plate", "confirmedPlate",
+  "vehicle_plate", "vehiclePlate",
+  "plate",
+] as const;
+
+// Valida o corpo do PUT estreito em DOIS passos com motivos distintos (E-M4): (1) presença de qualquer
+// alias de placa → 400 entry_plate_not_allowed; (2) campo fora da lista fechada → 400 entry_field_not_allowed.
+function assertNarrowEntryDraftBody(body: RawRecord): void {
+  if (entryPlateAliases.some((alias) => Object.hasOwn(body, alias))) {
+    throw new ImpoundError(400, "IMPOUND_INVALID", "entry_plate_not_allowed", "A confirmação/edição de placa não é permitida no canal estreito de entrada.");
+  }
+  for (const key of Object.keys(body)) {
+    if (!entryDraftAllowedFields.has(key)) {
+      throw new ImpoundError(400, "IMPOUND_INVALID", "entry_field_not_allowed", `Campo não permitido no canal estreito de entrada: "${key}".`);
+    }
+  }
+}
+
+// B-LEG-M10-04b — predicado ESTREITO da foto ENTRY: quem tem só a chave do guincho jamais empresta a
+// autorização de DOCUMENTS/REPAIRS/EXIT; o pátio (impound:inspect) continua pelo predicado legado.
+function canRecordEntryPhoto(permissions: readonly string[], stage: PhotoStage): boolean {
+  return stage === "ENTRY" && permissions.includes("impound:record_entry_inspection");
+}
 
 // B-LEG-M12-12b — opções do modal de entrada manual (setor/filial e UOP).
 export type EntryBranchOption = { readonly id: string; readonly name: string; readonly kind: Branch["kind"] };
@@ -212,6 +281,12 @@ function statusesForQueue(queue: ImpoundQueue): readonly ImpoundStatus[] {
     case "auction":
       return AUCTION_FUNNEL_STATUSES;
   }
+}
+
+function exitKindsForQueue(queue: ImpoundQueue | undefined): readonly ImpoundExitKind[] | undefined {
+  if (queue === "other_destinations") return ["OTHER_DESTINATION", "JUDICIAL"];
+  if (queue === "judicial") return ["JUDICIAL"];
+  return undefined;
 }
 
 // B-LEG-M01-02 — janela padrão da fila de liberados: as saídas desde o MESMO dia de negócio de 3 meses atrás, em São
@@ -430,6 +505,7 @@ export class ImpoundService {
 
   async list(actor: ImpoundActorContext, query: RawRecord): Promise<ListImpoundProcessResult> {
     const queue = parseOptionalQueue(query.queue);
+    this.assertExitQueueReadPermission(actor, queue);
     const status = parseOptionalStatus(query.status);
     // B-LEG-M01-02 (conserto do achado 2): fila + situação combinam por E. Quando os dois vêm, a situação
     // restringe o conjunto da fila; situação fora do conjunto da fila não casa nada.
@@ -478,6 +554,18 @@ export class ImpoundService {
     const restrictionType = parseOptionalRestrictionType(query.restriction_type ?? query.restrictionType);
     const withoutActiveAuctionLot = readOptionalBoolean(query.without_auction_lot ?? query.withoutAuctionLot);
     const personGap = parseOptionalPersonGap(query.person_gap ?? query.personGap);
+    const destinationType = parseOptionalExitDestinationType(query.destination_type ?? query.destinationType);
+    const requestedKind = parseOptionalExitKind(query.kind ?? query.exit_kind ?? query.exitKind);
+    const yardDaysMin = parseOptionalYardDays(query.yard_days_min ?? query.yardDaysMin, "yard_days_min");
+    const yardDaysMax = parseOptionalYardDays(query.yard_days_max ?? query.yardDaysMax, "yard_days_max");
+    assertYardDaysRange(yardDaysMin, yardDaysMax);
+    const queueKinds = exitKindsForQueue(queue);
+    if ((destinationType !== undefined || requestedKind !== undefined || yardDaysMin !== undefined || yardDaysMax !== undefined) && queueKinds === undefined) {
+      throw new ImpoundError(400, "IMPOUND_FILTER_INVALID", "exit_queue_required", "Exit filters require queue=other_destinations or queue=judicial.");
+    }
+    const hasExitFilter = destinationType !== undefined || requestedKind !== undefined || yardDaysMin !== undefined || yardDaysMax !== undefined
+      || (periodField === "exit" && (periodStart !== undefined || periodEnd !== undefined));
+    const exitKinds = !hasExitFilter ? undefined : requestedKind === undefined ? queueKinds : queueKinds?.filter((kind) => kind === requestedKind);
     const result = await this.repository.listProcesses({
       tenantId: actor.tenantId,
       statuses,
@@ -504,6 +592,10 @@ export class ImpoundService {
       periodStart,
       periodEnd,
       periodField,
+      ...(exitKinds === undefined ? {} : { exitKinds }),
+      ...(destinationType === undefined ? {} : { destinationType }),
+      ...(yardDaysMin === undefined ? {} : { yardDaysMin }),
+      ...(yardDaysMax === undefined ? {} : { yardDaysMax }),
       sortBy: parseSortBy(query.sort_by ?? query.sortBy),
       sortDir: parseSortDir(query.sort_dir ?? query.sortDir),
       ...(readOptionalBoolean(query.missing_required_entry_photos ?? query.missingRequiredEntryPhotos) === true
@@ -515,6 +607,52 @@ export class ImpoundService {
     });
     const named = await this.withEntryBranchNamesMany(actor.tenantId, result.items);
     return { ...result, items: await this.withRestrictionAlerts(actor.tenantId, named) };
+  }
+
+  async exitAggregates(actor: ImpoundActorContext, query: RawRecord): Promise<ImpoundExitAggregates> {
+    const queue = parseOptionalQueue(query.queue);
+    if (queue !== "other_destinations" && queue !== "judicial") {
+      throw new ImpoundError(400, "IMPOUND_FILTER_INVALID", "invalid_exit_queue", "queue must be other_destinations or judicial.");
+    }
+    this.assertExitQueueReadPermission(actor, queue);
+    const requestedKind = parseOptionalExitKind(query.kind ?? query.exit_kind ?? query.exitKind);
+    const destinationType = parseOptionalExitDestinationType(query.destination_type ?? query.destinationType);
+    const yardDaysMin = parseOptionalYardDays(query.yard_days_min ?? query.yardDaysMin, "yard_days_min");
+    const yardDaysMax = parseOptionalYardDays(query.yard_days_max ?? query.yardDaysMax, "yard_days_max");
+    assertYardDaysRange(yardDaysMin, yardDaysMax);
+    const asOf = parseOptionalDate(query.as_of ?? query.asOf, "asOf") ?? new Date();
+    const defaultStart = new Date(Date.UTC(asOf.getUTCFullYear(), asOf.getUTCMonth() - 5, 1));
+    const periodStart = parseOptionalDate(query.period_start ?? query.periodStart, "periodStart") ?? defaultStart;
+    const periodEnd = parseOptionalDate(query.period_end ?? query.periodEnd, "periodEnd") ?? asOf;
+    if (periodStart > periodEnd) {
+      throw new ImpoundError(400, "IMPOUND_FILTER_INVALID", "invalid_period_range", "period_start must be less than or equal to period_end.");
+    }
+    const queueKinds = exitKindsForQueue(queue)!;
+    const exitKinds = requestedKind === undefined ? queueKinds : queueKinds.filter((kind) => kind === requestedKind);
+    const scope = await this.resolveScope(actor);
+    return this.repository.aggregateExits({
+      tenantId: actor.tenantId,
+      exitKinds,
+      ...(destinationType === undefined ? {} : { destinationType }),
+      ...(yardDaysMin === undefined ? {} : { yardDaysMin }),
+      ...(yardDaysMax === undefined ? {} : { yardDaysMax }),
+      periodStart,
+      periodEnd,
+      asOf,
+      ...(scope.organizationWide ? {} : {
+        allowedBranchIds: [...scope.branchIds],
+        allowedYardIds: [...scope.yardIds],
+        allowedProfileIds: [...scope.authorityIds],
+      }),
+    });
+  }
+
+  private assertExitQueueReadPermission(actor: ImpoundActorContext, queue: ImpoundQueue | undefined): void {
+    if (queue === "other_destinations") {
+      this.assertPermission(actor, "impound:read_other_destinations", "exit_queue_forbidden", "A fila de outros destinos exige permissão própria.");
+    } else if (queue === "judicial") {
+      this.assertPermission(actor, "impound:read_judicial_removals", "judicial_queue_forbidden", "A fila de ordens judiciais exige permissão própria.");
+    }
   }
 
   // A4 — motivos EM TEXTO das restrições ATIVAS de cada linha da página. Duas restrições simultâneas não se
@@ -1562,6 +1700,21 @@ export class ImpoundService {
   async saveInspection(actor: ImpoundActorContext, processId: string, body: RawRecord): Promise<IntakeInspection> {
     const process = await this.get(actor, processId);
     assertNoSealWrite(body);
+    // B-LEG-M10-04b — ramo estreito do guincho: valida as chaves nominais ANTES dos parsers e da
+    // reconciliação de placa. O ramo com impound:inspect preserva os parsers e a reconciliação atuais.
+    const narrowEntryBranch = actor.permissions.includes("impound:record_entry_inspection");
+    if (narrowEntryBranch) {
+      assertNarrowEntryDraftBody(body);
+      const requestedStageRaw = body.stage ?? body.phase;
+      const requestedStage = typeof requestedStageRaw === "string" ? requestedStageRaw.trim().toUpperCase() : undefined;
+      const acceptsEntryStage = requestedStage === undefined || requestedStage === "ENTRY";
+      if (!acceptsEntryStage) {
+        throw new ImpoundError(400, "IMPOUND_INVALID", "entry_stage_not_allowed", "O canal estreito de entrada só aceita a fase ENTRY.");
+      }
+    }
+    const expectedDraftRevisionRaw = body.expected_draft_revision ?? body.expectedDraftRevision;
+    const expectedDraftRevision = typeof expectedDraftRevisionRaw === "string" ? expectedDraftRevisionRaw : undefined;
+    const enforceDraftRevision = narrowEntryBranch || expectedDraftRevision !== undefined;
     // B-LEG-M02-10b (A-06) — a vistoria CONCLUÍDA é prova: o PUT não a sobrescreve. A correção é por versão
     // nova, com motivo (POST .../inspection/versions). Recusa ANTES de qualquer gravação.
     const existing = await this.repository.findInspectionByProcess(actor.tenantId, process.id);
@@ -1587,11 +1740,19 @@ export class ImpoundService {
       internalObjects: nullableString(body.internal_objects ?? body.internalObjects, 2000),
       missingEquipment: nullableString(body.missing_equipment ?? body.missingEquipment, 2000),
       odometerKm: parseNullableOdometer(body.odometer_km ?? body.odometerKm),
+      // B-LEG-M02-13a — Ficha de Avaliação (6 campos opcionais; snake_case com fallback camelCase).
+      doorCount: parseNullableDoorCount(body.door_count ?? body.doorCount),
+      manufactureYear: parseNullableManufactureYear(body.manufacture_year ?? body.manufactureYear),
+      plateCondition: parseNullablePlateCondition(body.plate_condition ?? body.plateCondition),
+      fuelType: parseNullableFuelType(body.fuel_type ?? body.fuelType),
+      fuelQuantity: parseNullableFuelQuantity(body.fuel_quantity ?? body.fuelQuantity),
+      hasKey: parseNullableHasKey(body.has_key ?? body.hasKey),
       observations: nullableString(body.observations, 2000),
       signerName: nullableString(body.signer_name ?? body.signerName, 160),
       signatureStatus: parseSignatureStatus(body.signature_status ?? body.signatureStatus),
       signedAt: parseNullableDate(body.signed_at ?? body.signedAt, "signed_at"),
       confirmedPlateKey: parseConfirmedPlateKey(body),
+      expectedDraftRevision: enforceDraftRevision ? expectedDraftRevision : undefined,
       actorId: actor.userId,
     });
   }
@@ -1646,11 +1807,42 @@ export class ImpoundService {
     const stage = parsePhotoStage(upload.stage);
     const mayUploadStage = actor.permissions.includes("impound:inspect")
       || (stage === "DOCUMENTS" && actor.permissions.includes("impound:photos_upload_documents"))
-      || (stage === "REPAIRS" && actor.permissions.includes("impound:photos_upload_repairs"));
+      || (stage === "REPAIRS" && actor.permissions.includes("impound:photos_upload_repairs"))
+      || canRecordEntryPhoto(actor.permissions, stage);
     if (!mayUploadStage) {
       throw new ImpoundError(403, "IMPOUND_PHOTO_FORBIDDEN", "forbidden", "Você não tem permissão para enviar fotos.");
     }
     const position = parsePhotoPosition(stage, upload.position);
+    // B-LEG-M10-04b — replay-safe: chave durável do usuário + ação; vazio ou acima do limite falha ANTES do
+    // storage. Replay igual devolve o mesmo DTO sem nova escrita; mesmo chave/conteúdo distinto = 409.
+    const normalizedClientActionId = upload.clientActionId === undefined ? undefined : upload.clientActionId.trim();
+    if (normalizedClientActionId !== undefined && (normalizedClientActionId.length === 0 || normalizedClientActionId.length > 128)) {
+      throw new ImpoundError(400, "IMPOUND_INVALID", "invalid_client_action_id", "client_action_id deve ter entre 1 e 128 caracteres.");
+    }
+    const clientActionKey = normalizedClientActionId === undefined
+      ? undefined
+      : yardSyncClientRunKey(actor.userId, normalizedClientActionId);
+    const uploadFingerprint = createHash("sha256").update(upload.file.buffer).digest("hex");
+    if (clientActionKey) {
+      const existing = await this.repository.findInspectionPhotoByClientActionKey(actor.tenantId, inspection.id, clientActionKey);
+      if (existing) {
+        const sameFingerprint = existing.stage === stage
+          && existing.position === position
+          && existing.checksumSha256 === uploadFingerprint
+          && existing.sizeBytes === upload.file.sizeBytes;
+        if (sameFingerprint) {
+          return {
+            id: existing.id,
+            stage: existing.stage,
+            position: existing.position,
+            status: existing.status,
+            createdAt: existing.createdAt,
+            duplicate: true,
+          };
+        }
+        throw new ImpoundError(409, "IMPOUND_PHOTO_CONFLICT", "photo_replay_conflict", "Mesma ação com conteúdo diferente; repita a captura com uma nova chave.");
+      }
+    }
     let repairPresentation: { readonly id: string; readonly releaseId: string } | undefined;
     if (stage === "REPAIRS") {
       const presentationId = upload.presentationId
@@ -1711,6 +1903,7 @@ export class ImpoundService {
         checksumSha256: stored.checksum,
         storageProvider: stored.storageProvider,
         storageKey: stored.storageKey,
+        clientActionId: clientActionKey,
         actorId: actor.userId,
         occurredAt: new Date(),
       });
@@ -2025,6 +2218,13 @@ function parseInspectionCorrectionPatch(body: RawRecord): InspectionCorrectionPa
     internalObjects: nullableString(field("internal_objects", "internalObjects"), 2000),
     missingEquipment: nullableString(field("missing_equipment", "missingEquipment"), 2000),
     odometerKm: parseNullableOdometer(field("odometer_km", "odometerKm")),
+    // B-LEG-M02-13a — Ficha de Avaliação, corrigível por versão nova (mesma semântica PATCH).
+    doorCount: parseNullableDoorCount(field("door_count", "doorCount")),
+    manufactureYear: parseNullableManufactureYear(field("manufacture_year", "manufactureYear")),
+    plateCondition: parseNullablePlateCondition(field("plate_condition", "plateCondition")),
+    fuelType: parseNullableFuelType(field("fuel_type", "fuelType")),
+    fuelQuantity: parseNullableFuelQuantity(field("fuel_quantity", "fuelQuantity")),
+    hasKey: parseNullableHasKey(field("has_key", "hasKey")),
     observations: nullableString(body.observations, 2000),
     signerName: nullableString(field("signer_name", "signerName"), 160),
     signatureStatus: parseSignatureStatus(field("signature_status", "signatureStatus")),

@@ -12,7 +12,7 @@ import {
 import { PERMISSION_CATALOG } from "../src/modules/core-saas/permissions/catalog.js";
 
 test("T-42/A-34: versão do contrato é a posterior às fatias 03c e 09-03b", () => {
-  assert.equal(M03_CONTRACT_VERSION, "m03_access@2026-12-12.b-leg-m03-03c");
+  assert.equal(M03_CONTRACT_VERSION, "m03_access@2026-12-12.b-leg-m03-09a");
 });
 
 test("contrato M03 — chave 006 aditiva", () => {

@@ -7,6 +7,9 @@ import type {
   CreateFinancialEntryInput,
   FinancialEntry,
   FinancialEntryAggregateItem,
+  FinancialStatementInput,
+  FinancialStatementItem,
+  FinancialStatementPage,
   ListFinancialEntryInput,
   ListFinancialEntryResult,
   ReconcileFinancialEntryInput,
@@ -55,11 +58,23 @@ export interface FinancialEntryReplayReader {
   ): Promise<FinancialEntry | undefined>;
 }
 
-// Leitor da Conta financeira (surrogate da FK composta): resolve moeda/atividade/saldo de abertura da
+// B-LEG-M04-04 F1 — leitor do extrato com saldo corrente por linha (A2). FORA do contrato
+// `FinancialEntryRepository` de propósito (leitura de relatório, não membro da unidade de trabalho), no
+// molde do `FinancialEntryAggregateReader`. Devolve a página bruta: itens cronológicos com
+// `saldoCorrenteCents` (acumulado ANTES de filtro/paginação), totais do recorte, `total` (COUNT separado,
+// devolve linha mesmo em página vazia), `accountBalanceCents` (saldo COMPLETO da conta, E-4) e
+// `boundaryBalanceCents` (saldo antes do limite inferior da janela — o serviço deriva `closing` com ele
+// quando a página vem vazia). Implementado pelo InMemory e pelo Rls Prisma.
+export interface FinancialStatementReader {
+  listStatement(input: FinancialStatementInput, openingBalanceCents: number): Promise<FinancialStatementPage>;
+}
+
+// Leitor da Conta financeira (surrogate da FK composta): resolve nome/moeda/atividade/saldo de abertura da
 // conta que recebe/paga. InMemory lê o repositório de Contas (mesmo singleton do Ω4-1); Prisma consulta
 // financial_accounts dentro da RLS. undefined ⇒ conta inexistente para o tenant.
 export type FinancialAccountRef = {
   readonly id: string;
+  readonly name: string;
   readonly currency: string;
   readonly isActive: boolean;
   readonly openingBalance: number;
@@ -204,7 +219,7 @@ export function reconciliationStaleError(): FinancialEntryError {
   );
 }
 
-export class InMemoryFinancialEntryRepository implements FinancialEntryRepository, FinancialEntryAggregateReader, FinancialEntryReplayReader {
+export class InMemoryFinancialEntryRepository implements FinancialEntryRepository, FinancialEntryAggregateReader, FinancialEntryReplayReader, FinancialStatementReader {
   private readonly entries = new Map<string, FinancialEntry>();
 
   async create(input: CreateFinancialEntryInput): Promise<FinancialEntry> {
@@ -369,6 +384,71 @@ export class InMemoryFinancialEntryRepository implements FinancialEntryRepositor
     return [...buckets.entries()]
       .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
       .map(([key, bucket]) => toAggregateItem(input.groupBy === "none" ? null : key, bucket.count, bucket.inflow, bucket.outflow));
+  }
+
+  // B-LEG-M04-04 F1 (A2) — extrato com saldo corrente por linha. UMA passada cronológica (occurred_at ASC,
+  // id ASC) calcula o acumulado sobre TODOS os ativos; os filtros decidem SÓ quais linhas voltam e os
+  // totais, e a paginação é aplicada no fim. Centavos por entrada: Math.round(roundMoney(amount) * 100) —
+  // componentes arredondados ANTES de somar (R1/R2, paridade com balance()).
+  async listStatement(input: FinancialStatementInput, openingBalanceCents: number): Promise<FinancialStatementPage> {
+    const centsOf = (amount: number): number => Math.round(roundMoney(amount) * 100);
+    const signedOf = (entry: FinancialEntry): number => (entry.direction === "in" ? centsOf(entry.amount) : -centsOf(entry.amount));
+
+    const chronological = [...this.entries.values()]
+      .filter(
+        (entry) => entry.tenantId === input.tenantId && entry.accountId === input.accountId && entry.deletedAt == null,
+      )
+      .sort(
+        (left, right) =>
+          left.occurredAt.getTime() - right.occurredAt.getTime() || (left.id < right.id ? -1 : left.id > right.id ? 1 : 0),
+      );
+
+    let running = openingBalanceCents;
+    const withSaldo: FinancialStatementItem[] = chronological.map((entry) => {
+      running += signedOf(entry);
+      return { entry, saldoCorrenteCents: running };
+    });
+    const accountBalanceCents = running;
+
+    // Saldo imediatamente antes do limite inferior da janela: opening + Σsigned dos ativos com data civil
+    // < from (monotônico na ordem cronológica → break no primeiro ≥ from é seguro). Sem `from` = opening.
+    let boundaryBalanceCents = openingBalanceCents;
+    if (input.from !== undefined) {
+      for (const item of withSaldo) {
+        if (deriveBusinessDate(item.entry.occurredAt) >= input.from) break;
+        boundaryBalanceCents = item.saldoCorrenteCents;
+      }
+    }
+
+    const filtered = withSaldo.filter((item) => {
+      const entry = item.entry;
+      if (input.direction !== undefined && entry.direction !== input.direction) return false;
+      if (input.reconciled !== undefined && entry.reconciled !== input.reconciled) return false;
+      if (input.divergenceType !== undefined && entry.divergenceType !== input.divergenceType) return false;
+      if (input.paymentMethod !== undefined && entry.paymentMethod !== input.paymentMethod) return false;
+      if (input.category !== undefined && entry.category !== input.category) return false;
+      const day = deriveBusinessDate(entry.occurredAt);
+      if (input.from !== undefined && day < input.from) return false;
+      if (input.to !== undefined && day > input.to) return false;
+      return true;
+    });
+
+    const total = filtered.length;
+    let inflowCents = 0;
+    let outflowCents = 0;
+    for (const item of filtered) {
+      if (item.entry.direction === "in") inflowCents += centsOf(item.entry.amount);
+      else outflowCents += centsOf(item.entry.amount);
+    }
+
+    const ordered = input.ordering === "desc" ? [...filtered].reverse() : filtered;
+    return {
+      items: ordered.slice(input.offset, input.offset + input.limit),
+      totals: { inflowCents, outflowCents, netCents: inflowCents - outflowCents, count: total },
+      total,
+      accountBalanceCents,
+      boundaryBalanceCents,
+    };
   }
 
   reset(): void {

@@ -2,13 +2,15 @@ import { Prisma } from "@prisma/client";
 import type { PrismaClient } from "@prisma/client";
 
 import { BUSINESS_TIMEZONE } from "../../config/business-time.js";
-import { withTenantRls } from "../../database/rls.js";
+import { setTenantRlsContext, withTenantRls } from "../../database/rls.js";
 import { assertPeriodOpenSharedInTx } from "../financial-titles/financial-title-prisma.repository.js";
 import type {
   AggregateFinancialEntryInput,
   CreateFinancialEntryInput,
   FinancialEntry,
   FinancialEntryAggregateItem,
+  FinancialStatementInput,
+  FinancialStatementPage,
   ListFinancialEntryInput,
   ListFinancialEntryResult,
   ReconcileFinancialEntryInput,
@@ -24,6 +26,7 @@ import {
   type FinancialEntryAggregateReader,
   type FinancialEntryReplayReader,
   type FinancialEntryRepository,
+  type FinancialStatementReader,
 } from "./financial-entry.repository.js";
 
 type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
@@ -203,10 +206,168 @@ export class PrismaAccountReader implements AccountReader {
   async findAccount(tenantId: string, accountId: string): Promise<FinancialAccountRef | undefined> {
     const record = await this.client.financialAccount.findFirst({
       where: { tenant_id: tenantId, id: accountId },
-      select: { id: true, currency: true, is_active: true, opening_balance: true },
+      select: { id: true, name: true, currency: true, is_active: true, opening_balance: true },
     });
     if (!record) return undefined;
-    return { id: record.id, currency: record.currency, isActive: record.is_active, openingBalance: Number(record.opening_balance) };
+    return {
+      id: record.id,
+      name: record.name,
+      currency: record.currency,
+      isActive: record.is_active,
+      openingBalance: Number(record.opening_balance),
+    };
+  }
+}
+
+// B-LEG-M04-04 F1 (A2) — extrato com saldo corrente por linha em SQL de janela sobre bigint. A janela
+// acumula sobre TODOS os ativos em ordem cronológica (occurred_at ASC, id ASC) ANTES de qualquer recorte;
+// os filtros decidem SÓ quais linhas voltam e os totais (precedidos de `TRUE AND …`, E-1 — recorte vazio
+// continua SQL válido); limit/offset são aplicados no fim. Centavos no banco: (amount*100)::bigint — nunca
+// float (R1/R2). `Number` só na borda, de string (cast ::text), sempre inteiro. Roda na transação recebida
+// (o Rls abaixo abre RepeatableRead — snapshot único p/ itens+totais+saldo completo e boundary, E-4).
+export class PrismaFinancialStatementReader implements FinancialStatementReader {
+  constructor(private readonly client: PrismaExecutor) {}
+
+  async listStatement(input: FinancialStatementInput, openingBalanceCents: number): Promise<FinancialStatementPage> {
+    const businessDay = Prisma.sql`(occurred_at AT TIME ZONE ${BUSINESS_TIMEZONE})::date`;
+    const signedCents = Prisma.sql`((amount * 100)::bigint * CASE WHEN direction = 'in' THEN 1 ELSE -1 END)`;
+    // Totais por direção usam a MAGNITUDE (sempre >= 0), como o repositório em memória; o sinal fica só no saldo.
+    const magnitudeCents = Prisma.sql`(amount * 100)::bigint`;
+
+    const baseWhere = Prisma.join(
+      [
+        Prisma.sql`tenant_id = ${input.tenantId}::uuid`,
+        Prisma.sql`account_id = ${input.accountId}::uuid`,
+        Prisma.sql`deleted_at IS NULL`,
+      ],
+      " AND ",
+    );
+
+    // E-1 — recorte sempre-verdadeiro preserva a cláusula vazia; cada filtro é uma parcela AND opcional.
+    const recorte: Prisma.Sql[] = [Prisma.sql`TRUE`];
+    if (input.direction !== undefined) recorte.push(Prisma.sql`direction = ${input.direction}`);
+    if (input.reconciled !== undefined) recorte.push(Prisma.sql`reconciled = ${input.reconciled}`);
+    if (input.divergenceType !== undefined) recorte.push(Prisma.sql`divergence_type = ${input.divergenceType}`);
+    if (input.paymentMethod !== undefined) recorte.push(Prisma.sql`payment_method = ${input.paymentMethod}`);
+    if (input.category !== undefined) recorte.push(Prisma.sql`category = ${input.category}`);
+    if (input.from !== undefined) recorte.push(Prisma.sql`${businessDay} >= ${input.from}::date`);
+    if (input.to !== undefined) recorte.push(Prisma.sql`${businessDay} <= ${input.to}::date`);
+    const whereRecorte = Prisma.join(recorte, " AND ");
+
+    const orderBy =
+      input.ordering === "desc"
+        ? Prisma.sql`w.occurred_at DESC, w.id DESC`
+        : Prisma.sql`w.occurred_at ASC, w.id ASC`;
+
+    type StatementRow = {
+      readonly id: string;
+      readonly tenant_id: string;
+      readonly account_id: string;
+      readonly title_id: string | null;
+      readonly direction: string;
+      readonly amount: string;
+      readonly currency: string;
+      readonly payment_method: string;
+      readonly category: string | null;
+      readonly financial_category_id: string | null;
+      readonly occurred_at: Date;
+      readonly competencia: string;
+      readonly description: string | null;
+      readonly reversal_of: string | null;
+      readonly reconciled: boolean;
+      readonly divergence_type: string | null;
+      readonly reconciliation_ref: string | null;
+      readonly reconciled_at: Date | null;
+      readonly reconciled_by: string | null;
+      readonly client_action_id: string | null;
+      readonly created_by: string | null;
+      readonly updated_by: string | null;
+      readonly created_at: Date;
+      readonly updated_at: Date;
+      readonly deleted_at: Date | null;
+      readonly saldo_corrente_cents: string;
+    };
+
+    type TotalsRow = { readonly count: number; readonly inflow: string; readonly outflow: string };
+    type CentsRow = { readonly saldo_cents: string };
+
+    const [rows, totalsRows, accountRows] = await Promise.all([
+      this.client.$queryRaw<StatementRow[]>`
+        SELECT w.id, w.tenant_id, w.account_id, w.title_id, w.direction, w.amount::text AS amount,
+               w.currency, w.payment_method, w.category, w.financial_category_id, w.occurred_at,
+               w.competencia, w.description, w.reversal_of, w.reconciled, w.divergence_type,
+               w.reconciliation_ref, w.reconciled_at, w.reconciled_by, w.client_action_id, w.created_by,
+               w.updated_by, w.created_at, w.updated_at, w.deleted_at,
+               w.saldo_corrente_cents::text AS saldo_corrente_cents
+          FROM (
+            SELECT f.*,
+                   SUM(${signedCents}) OVER (
+                     ORDER BY f.occurred_at ASC, f.id ASC
+                     ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
+                   ) AS saldo_corrente_cents
+              FROM financial_entries f
+             WHERE ${baseWhere}
+          ) w
+         WHERE ${whereRecorte}
+         ORDER BY ${orderBy}
+         OFFSET ${input.offset} LIMIT ${input.limit}
+      `,
+      // E-1 — COUNT agregado SEM GROUP BY devolve UMA linha mesmo com recorte/página vazios.
+      this.client.$queryRaw<TotalsRow[]>`
+        SELECT COUNT(*)::int AS count,
+               COALESCE(SUM(${magnitudeCents}) FILTER (WHERE direction = 'in'), 0)::text AS inflow,
+               COALESCE(SUM(${magnitudeCents}) FILTER (WHERE direction = 'out'), 0)::text AS outflow
+          FROM financial_entries
+         WHERE ${baseWhere} AND ${whereRecorte}
+      `,
+      // E-4 — saldo COMPLETO da conta sobre TODOS os ativos (sem recorte), mesmo snapshot da transação.
+      this.client.$queryRaw<CentsRow[]>`
+        SELECT COALESCE(SUM(${signedCents}), 0)::text AS saldo_cents
+          FROM financial_entries
+         WHERE ${baseWhere}
+      `,
+    ]);
+
+    const inflowCents = Number(totalsRows[0]!.inflow);
+    const outflowCents = Number(totalsRows[0]!.outflow);
+    const total = Number(totalsRows[0]!.count);
+    const accountBalanceCents = openingBalanceCents + Number(accountRows[0]!.saldo_cents);
+
+    // Saldo imediatamente antes do limite inferior da janela (opening + Σ com data civil < from); sem `from`
+    // o serviço usa o próprio opening. Mesmo snapshot (tx correntes de RepeatableRead).
+    let boundaryBalanceCents = openingBalanceCents;
+    if (input.from !== undefined) {
+      const [boundaryRow] = await this.client.$queryRaw<CentsRow[]>`
+        SELECT COALESCE(SUM(${signedCents}), 0)::text AS saldo_cents
+          FROM financial_entries
+         WHERE ${baseWhere} AND ${businessDay} < ${input.from}::date
+      `;
+      boundaryBalanceCents = openingBalanceCents + Number(boundaryRow!.saldo_cents);
+    }
+
+    return {
+      items: rows.map((row) => ({ entry: mapRecord(row), saldoCorrenteCents: openingBalanceCents + Number(row.saldo_corrente_cents) })),
+      totals: { inflowCents, outflowCents, netCents: inflowCents - outflowCents, count: total },
+      total,
+      accountBalanceCents,
+      boundaryBalanceCents,
+    };
+  }
+}
+
+// RLS wrapper do extrato. E-4 — `withTenantRls` NÃO aceita isolationLevel (rls.ts), então abre a transação
+// RepeatableRead aqui, fixa a RLS e delega ao leitor base (mesmo padrão de impound-prisma.repository.ts).
+export class RlsPrismaFinancialStatementReader implements FinancialStatementReader {
+  constructor(private readonly prismaClient: PrismaClient) {}
+
+  listStatement(input: FinancialStatementInput, openingBalanceCents: number): Promise<FinancialStatementPage> {
+    return this.prismaClient.$transaction(
+      async (tx) => {
+        await setTenantRlsContext(tx, input.tenantId);
+        return new PrismaFinancialStatementReader(tx).listStatement(input, openingBalanceCents);
+      },
+      { isolationLevel: "RepeatableRead" },
+    );
   }
 }
 
@@ -298,6 +459,11 @@ export async function createPrismaAccountReader(): Promise<RlsPrismaAccountReade
   return new RlsPrismaAccountReader(prisma);
 }
 
+export async function createPrismaFinancialStatementReader(): Promise<RlsPrismaFinancialStatementReader> {
+  const { prisma } = await import("../../database/prisma.js");
+  return new RlsPrismaFinancialStatementReader(prisma);
+}
+
 function buildWhere(input: ListFinancialEntryInput): Prisma.FinancialEntryWhereInput {
   const and: Prisma.FinancialEntryWhereInput[] = [];
   if (input.accountId !== undefined) and.push({ account_id: input.accountId });
@@ -322,7 +488,7 @@ function mapRecord(record: {
   readonly account_id: string;
   readonly title_id: string | null;
   readonly direction: string;
-  readonly amount: Prisma.Decimal;
+  readonly amount: Prisma.Decimal | string;
   readonly currency: string;
   readonly payment_method: string;
   readonly category: string | null;

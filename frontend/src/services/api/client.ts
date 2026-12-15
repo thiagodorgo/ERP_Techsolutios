@@ -15,6 +15,7 @@ export class ApiError extends Error {
     readonly reason?: string,
     // B-LEG-M12-12b — campo que o servidor apontou na recusa (ex.: "vehicleModel"); só identificador, nunca texto livre.
     readonly field?: string,
+    readonly details?: { readonly itemIndex: number; readonly serviceCatalogId?: string },
   ) {
     super(safeMessage);
     this.name = "ApiError";
@@ -35,13 +36,31 @@ function safeMessageFor(status: number): string {
  * code/reason (comportamento idêntico ao anterior). Consome o body só no caminho de erro (já vamos lançar).
  */
 async function buildApiError(response: Response): Promise<ApiError> {
-  const { code, reason, field } = await readErrorEnvelope(response);
-  return new ApiError(response.status, safeMessageFor(response.status), code, reason, field);
+  const { code, reason, field, details } = await readErrorEnvelope(response);
+  return new ApiError(response.status, safeMessageFor(response.status), code, reason, field, details);
 }
 
 const FIELD_NAME = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
-async function readErrorEnvelope(response: Response): Promise<{ code?: string; reason?: string; field?: string }> {
+function readEntryItemDetails(value: unknown): { itemIndex: number; serviceCatalogId?: string } | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const record = value as Record<string, unknown>;
+  const keys = Object.keys(record);
+  if (keys.some((key) => key !== "itemIndex" && key !== "serviceCatalogId")) return undefined;
+  if (typeof record.itemIndex !== "number" || !Number.isInteger(record.itemIndex) || record.itemIndex < 0) return undefined;
+  if (record.serviceCatalogId !== undefined && (typeof record.serviceCatalogId !== "string" || !UUID.test(record.serviceCatalogId))) return undefined;
+  return record.serviceCatalogId === undefined
+    ? { itemIndex: record.itemIndex }
+    : { itemIndex: record.itemIndex, serviceCatalogId: record.serviceCatalogId as string };
+}
+
+async function readErrorEnvelope(response: Response): Promise<{
+  code?: string;
+  reason?: string;
+  field?: string;
+  details?: { readonly itemIndex: number; readonly serviceCatalogId?: string };
+}> {
   try {
     const body: unknown = await response.json();
     if (body && typeof body === "object" && "error" in body) {
@@ -50,10 +69,14 @@ async function readErrorEnvelope(response: Response): Promise<{ code?: string; r
         const code = (error as { code?: unknown }).code;
         const reason = (error as { reason?: unknown }).reason;
         const field = (error as { field?: unknown }).field;
+        const details = (error as { details?: unknown }).details;
+        const safeCode = typeof code === "string" ? code : undefined;
+        const envelope = { details: response.status === 422 && safeCode === "CHARGE_INVALID" ? details : undefined };
         return {
-          code: typeof code === "string" ? code : undefined,
+          code: safeCode,
           reason: typeof reason === "string" ? reason : undefined,
           field: typeof field === "string" && FIELD_NAME.test(field) ? field : undefined,
+          details: readEntryItemDetails(envelope.details),
         };
       }
     }

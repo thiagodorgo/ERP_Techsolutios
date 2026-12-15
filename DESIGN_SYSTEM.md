@@ -20,6 +20,9 @@ Shared design system baseline for React, Flutter, and Figma. It should support t
 - reinforce auditability, approval visibility, and exception awareness through interface semantics
 
 ## Color system
+
+> **Apps móveis (app de campo e app da entidade):** cores, temas (claro, escuro e alto contraste), ícones e elementos do celular seguem `docs/design/padrao-app-campo-e-entidade.md`.
+
 ### Core
 - Primary: a marca Pátio Sul ERP (`D-DONO-2511-MARCA-PATIOSUL`): grafite nos fundos e painéis e o amarelo da marca (`--ps-amarelo`) na ação principal; os tokens estão na seção "Marca Pátio Sul ERP", abaixo. O azul antigo (`--color-core-primary` e família) segue nas telas de dentro até o bloco das telas azuis pelos tokens (`D-DONO-2511-MARCA-TELAS-AZUIS-PELOS-TOKENS`).
 - Secondary: slate / steel neutrals for structure and dense interfaces

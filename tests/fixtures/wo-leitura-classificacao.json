@@ -198,6 +198,9 @@
   "GET /api/v1/financial-accounts/:financialAccountId/balance": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/financial-accounts/:financialAccountId/statement": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/financial-categories": {
     "classe": "NAO-ALCANCADA"
   },
@@ -322,7 +325,7 @@
     "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/impound-presentations": {
-    "classe": "SEM-DADO-DE-OS"
+    "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/impound-processes": {
     "classe": "SEM-DADO-DE-OS"
@@ -451,6 +454,9 @@
     "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/impound-processes/entry-charge-preview": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/impound-processes/exit-aggregates": {
     "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/impound-qr/:code": {

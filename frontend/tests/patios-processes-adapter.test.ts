@@ -54,3 +54,9 @@ test("processes adapter: contrato antigo (set/fileUrl) continua aceito", async (
   assert.equal(view!.photos[0].set, "FRONT");
   assert.equal(view!.photos[0].fileUrl, "https://media.example/ph-1.jpg");
 });
+
+test("adaptador do detalhe lê regimeEntryCompositionRequired", async () => {
+  const { adaptProcessDetailResponse } = await import("../src/modules/patios/processes/processes.adapter");
+  const view = adaptProcessDetailResponse({ data: { id: "p-1", status: "RECEPTION", regimeEntryCompositionRequired: true } });
+  assert.equal(view?.regimeEntryCompositionRequired, true);
+});

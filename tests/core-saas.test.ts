@@ -59,12 +59,24 @@ test("valida papeis oficiais e rejeita papel inexistente", () => {
 
 // B-LEG-M05-08a: as 4 chaves de apresentacao nascem bloqueadas para o administrador (NG-6); o catalogo as tem, o super_admin nao.
 const CHAVES_DE_APRESENTACAO = ["presentation:read", "presentation:manage", "presentation:void", "screen:patios.presentations"];
-const CATALOGO_SEM_APRESENTACAO = PERMISSION_CATALOG.filter((p) => !CHAVES_DE_APRESENTACAO.includes(p));
+const CHAVES_ADMIN_BLOQUEADAS = [...CHAVES_DE_APRESENTACAO, "impound:record_entry_inspection"];
+const CATALOGO_SEM_CHAVES_ADMIN_BLOQUEADAS = PERMISSION_CATALOG.filter(
+  (permission) => !CHAVES_ADMIN_BLOQUEADAS.includes(permission),
+);
 
 test("mantem catalogo de permissoes integro", () => {
-  assert.deepEqual(CATALOGO_SEM_APRESENTACAO, RBAC_APROVADO.ROLE_PERMISSIONS.super_admin);
-  assert.equal(PERMISSION_CATALOG.length - CATALOGO_SEM_APRESENTACAO.length, CHAVES_DE_APRESENTACAO.length);
+  assert.deepEqual(
+    PERMISSION_CATALOG.filter((permission) => !CHAVES_DE_APRESENTACAO.includes(permission)),
+    RBAC_APROVADO.CATALOG_ORDER,
+  );
+  assert.deepEqual(RBAC_APROVADO.CATALOG_ONLY_PERMISSIONS, ["impound:record_entry_inspection"]);
+  assert.deepEqual(CATALOGO_SEM_CHAVES_ADMIN_BLOQUEADAS, RBAC_APROVADO.ROLE_PERMISSIONS.super_admin);
+  assert.equal(
+    PERMISSION_CATALOG.length - CATALOGO_SEM_CHAVES_ADMIN_BLOQUEADAS.length,
+    CHAVES_ADMIN_BLOQUEADAS.length,
+  );
   assert.equal(new Set(PERMISSION_CATALOG).size, PERMISSION_CATALOG.length);
+  assert.equal(PERMISSION_CATALOG.includes("impound:record_entry_inspection"), true);
 });
 
 test("mantem roles padrao coerentes com o catalogo RBAC", () => {
@@ -87,7 +99,12 @@ test("mantem roles padrao coerentes com o catalogo RBAC", () => {
     }
   }
 
-  assert.deepEqual(ROLE_PERMISSIONS.super_admin, CATALOGO_SEM_APRESENTACAO);
+  for (const role of Object.keys(ROLE_PERMISSIONS)) {
+    assert.deepEqual(ROLE_PERMISSIONS[role], RBAC_APROVADO.ROLE_PERMISSIONS[role]);
+  }
+  assert.equal(ROLE_PERMISSIONS.super_admin.includes("impound:record_entry_inspection"), false);
+  assert.equal(PERMISSION_CATALOG.includes("impound:record_entry_inspection"), true);
+  assert.deepEqual(ROLE_PERMISSIONS.super_admin, CATALOGO_SEM_CHAVES_ADMIN_BLOQUEADAS);
   assert.equal(ROLE_PERMISSIONS.tenant_admin.includes("platform:cloud-charge-rules:read"), false);
   assert.equal(ROLE_PERMISSIONS.tenant_admin.includes("platform:cloud-charge-rules:write"), false);
   assert.equal(ROLE_PERMISSIONS.tenant_admin.includes("platform:cloud-charges:read"), false);
