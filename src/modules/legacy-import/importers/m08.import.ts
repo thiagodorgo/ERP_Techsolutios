@@ -166,9 +166,6 @@ export async function applyLegacyM08People(input: ApplyLegacyM08PeopleInput): Pr
       }
       for (const hold of plan.holds) { await writeHold(target, input.sourceSystem, hold); result.held += 1; held += 1; }
       for (const hold of plan.bankAccountHolds) { await writeHold(target, input.sourceSystem, hold); result.held += 1; result.bankAccountHolds += 1; held += 1; }
-      for (const split of plan.splitTexts) {
-        await target.putMap({ sourceTable: `${split.sourceTable}.${split.column}`, sourceKey: split.value, targetModel: "LegacySplitText", targetId: split.sourceKey, relationType: "1:1" }); written += 1;
-      }
       await target.checkpoint({ table, rowsRead: rows.length, rowsWritten: written, rowsHeld: held, rowsSkippedStructureOnly: 0 });
     });
     const metrics = summarizePartyDeduplication(plan.parties);
