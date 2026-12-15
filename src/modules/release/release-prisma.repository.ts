@@ -8,6 +8,7 @@ import { appendOutboxEventTx, buildOutboxPayloadFromCustodyEvent } from "../impo
 import type { CanonicalValue, CustodyEventType } from "../impound/impound.types.js";
 import { syncCustodyDocumentReleaseRequirements } from "./release-document-requirements.prisma.js";
 import type { ReleaseRepository } from "./release.repository.js";
+import { FiscalReversalGuard } from "../fiscal/fiscal-reversal.guard.js";
 import {
   ReleaseError,
   type ApproveReleaseInput,
@@ -72,7 +73,10 @@ function assertYardExitObservationAndAcknowledgement(exitRun: {
 // processo + INSERT/UPDATE da liberação + append do CustodyEvent (RÉPLICA FIEL de charge-prisma:appendChargeEventTx
 // reusando só as PURAS computeEventHash/genesisHash — NÃO edita o código probatório do impound) — tudo na MESMA tx.
 export class PrismaReleaseRepository implements ReleaseRepository {
-  constructor(private readonly client: PrismaExecutor) {}
+  private readonly fiscalRito: FiscalReversalGuard;
+  constructor(private readonly client: PrismaExecutor) {
+    this.fiscalRito = new FiscalReversalGuard(client);
+  }
 
   async loadReleaseRequirements(tenantId: string, processId: string): Promise<readonly RequirementSnapshot[] | undefined> {
     const rows = await this.client.$queryRaw<Array<{ release_requirements: unknown }>>`
@@ -267,6 +271,7 @@ export class PrismaReleaseRepository implements ReleaseRepository {
     if (locked.status !== input.expectedFrom) {
       throw new ReleaseError(409, "RELEASE_CONFLICT", "concurrent_custody_append", "The custody process changed concurrently; retry.");
     }
+    await this.fiscalRito.assertFiscalRitoBeforeReversal(input.tenantId, input.processId); // D7_RELEASE_REVERT
     const releaseRows = await this.client.$queryRaw<Array<{ status: string; authority_approved_at: Date | null; authority_approved_by: string | null; authority_credential_id: string | null }>>`
       SELECT status, authority_approved_at, authority_approved_by, authority_credential_id FROM impound_releases
       WHERE tenant_id = ${input.tenantId}::uuid AND id = ${input.releaseId}::uuid

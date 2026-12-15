@@ -8,6 +8,7 @@ import {
 import type { CustodyDocumentMutation } from "../attachments/attachment.repository.js";
 import type { Attachment } from "../attachments/attachment.types.js";
 import { custodyDocumentRequirementRule } from "./release-document-requirements.js";
+import { assertMemoryFiscalRito } from "../fiscal/fiscal-reversal.guard.js";
 import {
   ReleaseError,
   type ApproveReleaseInput,
@@ -423,6 +424,7 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
     if (this.reversals.some((rev) => rev.tenantId === input.tenantId && rev.reversesDecisionId === decisionId)) {
       throw new ReleaseError(409, "RELEASE_CONFLICT", "release_already_revoked", "This authority decision has already been revoked.");
     }
+    await assertMemoryFiscalRito(input.tenantId, input.processId); // D7_RELEASE_REVERT
     const now = new Date();
     this.reversals.push({
       id: randomUUID(),

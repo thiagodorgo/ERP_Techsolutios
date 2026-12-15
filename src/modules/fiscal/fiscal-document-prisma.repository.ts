@@ -278,10 +278,13 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
           if (existingByKey.payload_digest === digest) return { document: mapDocumentRow(existingByKey), replayed: true };
           throw new FiscalDocumentError(409, "FISCAL_DOCUMENT_CONFLICT", "idempotency_conflict", "The client action id was already used with a different payload.");
         }
-        const process = await tx.impoundProcess.findFirst({
-          where: { tenant_id: input.tenantId, id: input.processId },
-          select: { status: true, yard_id: true, removal_document_number: true },
-        });
+        const processRows = await tx.$queryRaw<Array<{ status: string; yard_id: string | null; removal_document_number: string | null }>>`
+          SELECT status, yard_id, removal_document_number
+          FROM impound_processes
+          WHERE tenant_id = ${input.tenantId}::uuid AND id = ${input.processId}::uuid
+          FOR UPDATE /* D7_PROCESS_LOCK */
+        `;
+        const process = processRows[0];
         if (!process) {
           throw new FiscalDocumentError(404, "NOT_FOUND", "process_not_found", "Impound process was not found.");
         }
