@@ -151,6 +151,15 @@ export function createImpoundRouter(
     }),
   );
 
+  router.get(
+    "/impound-processes/exit-aggregates",
+    requirePermission(IMPOUND_PERMISSIONS.read),
+    requireExitQueuePermission,
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.exitAggregates(request));
+    }),
+  );
+
   // B-LEG-M02-09 — fila de conferência de vistorias e fotos (modo F do velho). Caminho próprio, fora de
   // /impound-processes/:processId. Leitura: impound:read; a tela tem a sua permissão de tela (screen-access).
   router.get(

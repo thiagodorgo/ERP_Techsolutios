@@ -1979,3 +1979,22 @@ mapear)** e itens que seguem o padrão da subseção, **(+ CRUD padrão)**.
 Exige `parties:update_address`. Aceita somente `street`, `number`, `complement`, `neighborhood`, `city`, `state`, `postal_code`, `ibge_code` e `source`; organização vem do ator autenticado. Responde apenas `partyId`, `contactId`, `unchanged`, `address` e `validFrom`. Pessoa ausente ou de outra organização retorna 404 `PARTY_NOT_FOUND`.
 
 Leituras sem máscara de pessoas exigem `parties:read_personal` e registram a abertura antes de expor o dado. A listagem de registro permanece mascarada.
+# Filas de saída de custódia — B-LEG-M01-01b2
+
+- `GET /api/v1/impound-processes?queue=other_destinations|judicial` aceita `destination_type`, `kind`,
+  `yard_days_min` e `yard_days_max` (snake_case ou camelCase). `destination_type` e `kind` usam as allowlists
+  do domínio; dias são inteiros `>= 0`, inclusivos, e `min <= max`. Os filtros de saída sem uma dessas duas
+  filas retornam `400 exit_queue_required`.
+- Cada linha inclui `originProcessId: string|null` e `termIssued: boolean`. `termIssued` só é verdadeiro quando
+  existe `JUDICIAL_RELEASE_TERM` emitido para o mesmo processo e organização. Nenhum payload do termo, tenant ou
+  referência interna de armazenamento é exposto.
+- `GET /api/v1/impound-processes/exit-aggregates?queue=other_destinations|judicial` aceita os mesmos filtros,
+  `period_start`, `period_end` e `as_of`. Exige `impound:read` e a permissão exata da fila
+  (`impound:read_other_destinations` ou `impound:read_judicial_removals`); a permissão da outra fila e a chave de
+  tela não bastam.
+- Resposta `200`: `{ total, monthlySeries, byDestination, byYardDays, byCourt, byYard, trend,
+  periodStart, periodEnd }`. Os agregados usam o mesmo período, organização e escopo de pátio da lista; a série
+  contém seis meses, as cinco faixas de permanência aparecem mesmo com zero, e `trend` compara o mês corrente até
+  `as_of` com o mês anterior até o mesmo dia ordinal. O servidor calcula toda a resposta numa única consulta.
+- Erros de validação: `400 invalid_exit_queue|invalid_destination_type|invalid_exit_kind|invalid_yard_days_min|
+  invalid_yard_days_max|invalid_yard_days_range|invalid_period_range`; falta de permissão: `403`.
