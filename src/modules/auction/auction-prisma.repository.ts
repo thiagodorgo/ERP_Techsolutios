@@ -571,6 +571,12 @@ export class PrismaAuctionRepository implements AuctionRepository {
           winner_ref: input.winnerRef,
           sold_amount: soldAmount,
           sale_note_reference: input.saleNoteReference,
+          // B-LEG-M06-04 — resultado e fotografia da dívida no arremate
+          lot_number: input.lotNumber ?? null,
+          origin: input.origin ?? "MANUAL",
+          external_ref: input.externalRef ?? null,
+          debt_snapshot_amount: input.debtSnapshotAmount,
+          debt_snapshot_at: input.debtSnapshotAt,
           recorded_by: input.actorId ?? null,
         },
       });
@@ -581,9 +587,12 @@ export class PrismaAuctionRepository implements AuctionRepository {
       throw error;
     }
     const attempt = mapAttempt(attemptRow);
+    // B-LEG-M06-04 §2.2: fecha suspensão AUCTION e seta frozen_at no arremate (não no fechamento)
+    const saleSuspensionClosed = await this.closeDailySuspensionTx(input.tenantId, input.processId, input.occurredAt);
+    void saleSuspensionClosed;
     await this.client.impoundProcess.update({
       where: { id: input.processId },
-      data: { status: "AUCTIONED" },
+      data: { status: "AUCTIONED", frozen_at: input.occurredAt },
     });
     const appended = await this.appendEventTx(input.tenantId, input.processId, locked, {
       type: "AUCTION_SOLD",
@@ -612,12 +621,14 @@ export class PrismaAuctionRepository implements AuctionRepository {
     if (locked.status !== input.expectedFrom) {
       throw new AuctionError(409, "AUCTION_CONFLICT", "concurrent_custody_append", "The custody process changed concurrently; retry.");
     }
-    const closeFrozenAt = input.occurredAt;
+    // B-LEG-M06-04 §2.2: frozen_at já foi setado no arremate; o close NÃO recomputa — usa o do arremate.
+    if (locked.frozen_at === null) {
+      throw new AuctionError(409, "AUCTION_CONFLICT", "auction_not_frozen_at_sale", "Process was not frozen at sale time; ensure recordSale was called first.");
+    }
+    const closeFrozenAt = locked.frozen_at;
     await this.assertDailiesClosedTx(input.tenantId, input.processId, locked, closeFrozenAt, input.chargeBasis);
-    const closeSuspensionClosed = await this.closeDailySuspensionTx(input.tenantId, input.processId, closeFrozenAt);
-    void closeSuspensionClosed;
     await this.closeLottedEdicts(input.tenantId, input.processId);
-    await this.client.impoundProcess.update({ where: { id: input.processId }, data: { status: "AUCTION_CLOSED", frozen_at: closeFrozenAt } });
+    await this.client.impoundProcess.update({ where: { id: input.processId }, data: { status: "AUCTION_CLOSED" } });
     await this.appendEventTx(input.tenantId, input.processId, locked, {
       type: "AUCTION_CLOSED",
       payload: buildAuctionSaleClosedEventPayload(input.roundNumber),
@@ -792,6 +803,125 @@ export class PrismaAuctionRepository implements AuctionRepository {
     return true;
   }
 
+  // B-LEG-M06-04 — getLotById: leitura de um lote pelo id, com isolamento tenant.
+  async getLotById(tenantId: string, eventId: string, lotId: string): Promise<import("./auction.types.js").AuctionLotRecord | undefined> {
+    const row = await this.client.auctionLot.findFirst({
+      where: { tenant_id: tenantId, event_id: eventId, id: lotId },
+    });
+    if (!row) return undefined;
+    return mapLot(row);
+  }
+
+  // B-LEG-M06-04 §2.5 — withdrawLotAtomic: marca o lote WITHDRAWN (withdrawn_at+reason+by). Append-only.
+  async withdrawLotAtomic(input: { tenantId: string; eventId: string; lotId: string; reason: string; actorId?: string; occurredAt: Date }): Promise<import("./auction.types.js").AuctionLotRecord> {
+    const updated = await this.client.auctionLot.update({
+      where: { id: input.lotId },
+      data: {
+        withdrawn_at: input.occurredAt,
+        withdraw_reason: input.reason,
+        withdrawn_by: input.actorId ?? null,
+        updated_by: input.actorId ?? "system",
+      },
+    });
+    return mapLot(updated);
+  }
+
+  // B-LEG-M06-04 §2.3 — getResultImportBySha256: idempotência de arquivo.
+  async getResultImportBySha256(tenantId: string, eventId: string, fileSha256: string): Promise<import("./auction.types.js").AuctionResultImportRecord | undefined> {
+    const row = await this.client.auctionResultImport.findFirst({
+      where: { tenant_id: tenantId, event_id: eventId, file_sha256: fileSha256 },
+    });
+    if (!row) return undefined;
+    return {
+      id: row.id, tenantId: row.tenant_id, eventId: row.event_id, fileSha256: row.file_sha256, fileName: row.file_name,
+      rowCount: row.row_count, appliedCount: row.applied_count, replayedCount: row.replayed_count, rejectedCount: row.rejected_count,
+      status: row.status as import("./auction.types.js").AuctionResultImportStatus,
+      createdBy: row.created_by ?? undefined, createdAt: row.created_at, updatedAt: row.updated_at,
+    };
+  }
+
+  // B-LEG-M06-04 §2.3 (R2-1886 G2) — criação do batch de import.
+  async createResultImport(record: import("./auction.types.js").AuctionResultImportRecord): Promise<void> {
+    await this.client.auctionResultImport.create({
+      data: {
+        id: record.id,
+        tenant_id: record.tenantId,
+        event_id: record.eventId,
+        file_sha256: record.fileSha256,
+        file_name: record.fileName,
+        row_count: record.rowCount,
+        applied_count: record.appliedCount,
+        replayed_count: record.replayedCount,
+        rejected_count: record.rejectedCount,
+        status: record.status,
+        created_by: record.createdBy ?? null,
+      },
+    });
+  }
+
+  // B-LEG-M06-04 §2.3 — recibos por linha do batch.
+  async listResultImportRows(tenantId: string, importId: string): Promise<readonly import("./auction.types.js").AuctionResultImportRowRecord[]> {
+    const rows = await this.client.auctionResultImportRow.findMany({
+      where: { tenant_id: tenantId, import_id: importId },
+      orderBy: { row_number: "asc" },
+    });
+    return rows.map((row) => ({
+      id: row.id, tenantId: row.tenant_id, importId: row.import_id, rowNumber: row.row_number,
+      outcome: row.outcome ?? undefined, externalRef: row.external_ref ?? undefined,
+      processId: row.process_id ?? undefined, attemptId: row.attempt_id ?? undefined,
+      status: row.status as import("./auction.types.js").AuctionResultImportRowStatus,
+      errorCode: row.error_code ?? undefined, errorReason: row.error_reason ?? undefined,
+      createdAt: row.created_at, completedAt: row.completed_at ?? undefined,
+    }));
+  }
+
+  // B-LEG-M06-04 §2.3 — grava/atualiza o recibo de uma linha (upsert por (tenant,import,row_number)).
+  async saveResultImportRow(record: import("./auction.types.js").AuctionResultImportRowRecord): Promise<void> {
+    await this.client.auctionResultImportRow.upsert({
+      where: { tenant_id_import_id_row_number: { tenant_id: record.tenantId, import_id: record.importId, row_number: record.rowNumber } },
+      create: {
+        id: record.id,
+        tenant_id: record.tenantId,
+        import_id: record.importId,
+        row_number: record.rowNumber,
+        outcome: record.outcome ?? null,
+        external_ref: record.externalRef ?? null,
+        process_id: record.processId ?? null,
+        attempt_id: record.attemptId ?? null,
+        status: record.status,
+        error_code: record.errorCode ?? null,
+        error_reason: record.errorReason ?? null,
+        completed_at: record.completedAt ?? null,
+      },
+      update: {
+        status: record.status,
+        attempt_id: record.attemptId ?? null,
+        process_id: record.processId ?? null,
+        error_code: record.errorCode ?? null,
+        error_reason: record.errorReason ?? null,
+        completed_at: record.completedAt ?? null,
+      },
+    });
+  }
+
+  // B-LEG-M06-04 §2.3 — fecha o batch com contagens derivadas dos recibos.
+  async finalizeResultImport(input: { tenantId: string; importId: string; status: import("./auction.types.js").AuctionResultImportStatus; appliedCount: number; replayedCount: number; rejectedCount: number }): Promise<void> {
+    await this.client.auctionResultImport.update({
+      where: { id: input.importId },
+      data: {
+        status: input.status,
+        applied_count: input.appliedCount,
+        replayed_count: input.replayedCount,
+        rejected_count: input.rejectedCount,
+      },
+    });
+  }
+
+  // B-LEG-M06-04 §2.3 — compat retroativa com saveResultImport (mesmo efeito de createResultImport).
+  async saveResultImport(record: import("./auction.types.js").AuctionResultImportRecord): Promise<void> {
+    await this.createResultImport(record);
+  }
+
   // Abre um período sem diária sob o FOR UPDATE do processo (não abre um segundo se já há um aberto).
   private async openDailySuspensionTx(tenantId: string, processId: string, startedAt: Date, reason: string): Promise<boolean> {
     const rows = await this.client.$queryRaw<Array<{ one: number }>>`
@@ -880,9 +1010,8 @@ export class PrismaAuctionRepository implements AuctionRepository {
     if (!lockedState) {
       throw new AuctionError(409, "AUCTION_CONFLICT", "auction_gate_unresolved", "Charge state could not be resolved for this process; retry.");
     }
-    if (locked.frozen_at !== null) {
-      throw new AuctionError(409, "AUCTION_CONFLICT", "concurrent_custody_append", "The custody process changed concurrently; retry.");
-    }
+    // B-LEG-M06-04 §2.2: frozen_at é setado no arremate; o close re-verifica que o frozen_at armazenado casa com o basis.
+    // A verificação anterior ("frozen_at !== null → erro") foi alterada: agora é obrigatório estar frozen (setado no arremate).
     if (!auctionChargeBasisMatches(locked, effectiveFrozenAt, basis)) {
       throw new AuctionError(409, "AUCTION_CONFLICT", "concurrent_custody_append", "The charge basis changed concurrently; retry.");
     }
@@ -915,7 +1044,9 @@ export class PrismaAuctionRepository implements AuctionRepository {
   // A linha da rodada (com os 3 campos do RESULTADO) — leitura pontual da idempotência (venda/inadimplência).
   private async readAttemptForRound(tenantId: string, processId: string, roundNumber: number): Promise<AttemptRecord[]> {
     return this.client.$queryRaw<AttemptRecord[]>`
-      SELECT id, tenant_id, process_id, round_number, outcome, notes, winner_ref, sold_amount, sale_note_reference, defaulted_sale_round, recorded_by, created_at, updated_at
+      SELECT id, tenant_id, process_id, round_number, outcome, notes, winner_ref, sold_amount, sale_note_reference,
+             defaulted_sale_round, lot_number, origin, external_ref, debt_snapshot_amount, debt_snapshot_at,
+             recorded_by, created_at, updated_at
       FROM auction_attempts
       WHERE tenant_id = ${tenantId}::uuid AND process_id = ${processId}::uuid AND round_number = ${roundNumber}
       LIMIT 1
@@ -1081,6 +1212,40 @@ export class RlsPrismaAuctionRepository implements AuctionRepository {
   thawLegacyFreezeAtomic(tenantId: string, processId: string): Promise<boolean> {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaAuctionRepository(tx).thawLegacyFreezeAtomic(tenantId, processId));
   }
+
+  // B-LEG-M06-04 — retirada de lote e importação idempotente (recibos): cada método numa tx RLS-scoped.
+  // Sem estas delegações, o `importResults`/`withdrawLot` do serviço Prisma não persiste nada (guardas `?.`).
+  getLotById(tenantId: string, eventId: string, lotId: string): Promise<import("./auction.types.js").AuctionLotRecord | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaAuctionRepository(tx).getLotById(tenantId, eventId, lotId));
+  }
+
+  withdrawLotAtomic(input: { tenantId: string; eventId: string; lotId: string; reason: string; actorId?: string; occurredAt: Date }): Promise<import("./auction.types.js").AuctionLotRecord> {
+    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaAuctionRepository(tx).withdrawLotAtomic(input));
+  }
+
+  getResultImportBySha256(tenantId: string, eventId: string, fileSha256: string): Promise<import("./auction.types.js").AuctionResultImportRecord | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaAuctionRepository(tx).getResultImportBySha256(tenantId, eventId, fileSha256));
+  }
+
+  createResultImport(record: import("./auction.types.js").AuctionResultImportRecord): Promise<void> {
+    return withTenantRls(this.prismaClient, record.tenantId, (tx) => new PrismaAuctionRepository(tx).createResultImport(record));
+  }
+
+  listResultImportRows(tenantId: string, importId: string): Promise<readonly import("./auction.types.js").AuctionResultImportRowRecord[]> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaAuctionRepository(tx).listResultImportRows(tenantId, importId));
+  }
+
+  saveResultImportRow(record: import("./auction.types.js").AuctionResultImportRowRecord): Promise<void> {
+    return withTenantRls(this.prismaClient, record.tenantId, (tx) => new PrismaAuctionRepository(tx).saveResultImportRow(record));
+  }
+
+  finalizeResultImport(input: { tenantId: string; importId: string; status: import("./auction.types.js").AuctionResultImportStatus; appliedCount: number; replayedCount: number; rejectedCount: number }): Promise<void> {
+    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaAuctionRepository(tx).finalizeResultImport(input));
+  }
+
+  saveResultImport(record: import("./auction.types.js").AuctionResultImportRecord): Promise<void> {
+    return withTenantRls(this.prismaClient, record.tenantId, (tx) => new PrismaAuctionRepository(tx).saveResultImport(record));
+  }
 }
 
 export async function createPrismaAuctionRepository(): Promise<RlsPrismaAuctionRepository> {
@@ -1109,6 +1274,25 @@ function lotFromDb(row: NonNullable<LotDbRow>): AuctionLotRecord {
     balanceAsOf: row.balance_as_of != null ? (row.balance_as_of instanceof Date ? row.balance_as_of.toISOString().slice(0, 10) : String(row.balance_as_of)) : null,
     balanceAsOfSource: row.balance_as_of_source ?? null,
     createdAt: row.created_at, updatedAt: row.updated_at };
+}
+
+// B-LEG-M06-04 — mapLot from Prisma model (includes new fields)
+function mapLot(row: { id: string; tenant_id: string; event_id: string; process_id: string; classification: string | null; legacy_classification_label: string | null; status: string; lot_number?: string | null; withdrawn_at?: Date | null; withdraw_reason?: string | null; withdrawn_by?: string | null; balance_snapshot?: unknown | null; balance_as_of?: Date | null; balance_as_of_source?: string | null; created_by: string; updated_by: string; created_at: Date; updated_at: Date }): AuctionLotRecord {
+  return {
+    id: row.id, tenantId: row.tenant_id, eventId: row.event_id, processId: row.process_id,
+    classification: row.classification as AuctionLotRecord["classification"],
+    legacyClassificationLabel: row.legacy_classification_label,
+    status: row.status as AuctionLotRecord["status"],
+    lotNumber: row.lot_number ?? undefined,
+    withdrawnAt: row.withdrawn_at ?? undefined,
+    withdrawReason: row.withdraw_reason ?? undefined,
+    withdrawnBy: row.withdrawn_by ?? undefined,
+    balanceSnapshot: row.balance_snapshot != null ? String(row.balance_snapshot) : null,
+    balanceAsOf: row.balance_as_of != null ? (row.balance_as_of instanceof Date ? row.balance_as_of.toISOString().slice(0, 10) : String(row.balance_as_of)) : null,
+    balanceAsOfSource: row.balance_as_of_source ?? null,
+    createdBy: row.created_by, updatedBy: row.updated_by,
+    createdAt: row.created_at, updatedAt: row.updated_at,
+  };
 }
 
 // Filial de outra organização (ou inexistente) responde 404 indistinguível, antes da FK composta virar erro 500.
@@ -1636,6 +1820,12 @@ type AttemptRecord = {
   readonly sold_amount?: Prisma.Decimal | string | null;
   readonly sale_note_reference?: string | null;
   readonly defaulted_sale_round?: number | null;
+  // B-LEG-M06-04
+  readonly lot_number?: string | null;
+  readonly origin?: string | null;
+  readonly external_ref?: string | null;
+  readonly debt_snapshot_amount?: Prisma.Decimal | string | null;
+  readonly debt_snapshot_at?: Date | null;
   readonly recorded_by: string | null;
   readonly created_at: Date;
   readonly updated_at: Date;
@@ -1654,6 +1844,12 @@ function mapAttempt(record: AttemptRecord): AuctionAttempt {
     soldAmount: record.sold_amount === null || record.sold_amount === undefined ? undefined : Number(record.sold_amount).toFixed(2),
     saleNoteReference: record.sale_note_reference ?? undefined,
     defaultedSaleRound: record.defaulted_sale_round === null || record.defaulted_sale_round === undefined ? undefined : Number(record.defaulted_sale_round),
+    // B-LEG-M06-04
+    lotNumber: record.lot_number ?? undefined,
+    origin: record.origin ?? undefined,
+    externalRef: record.external_ref ?? undefined,
+    debtSnapshotAmount: record.debt_snapshot_amount === null || record.debt_snapshot_amount === undefined ? undefined : Number(record.debt_snapshot_amount).toFixed(2),
+    debtSnapshotAt: record.debt_snapshot_at ?? undefined,
     recordedBy: record.recorded_by ?? undefined,
     createdAt: record.created_at,
     updatedAt: record.updated_at,

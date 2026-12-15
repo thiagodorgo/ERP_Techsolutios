@@ -392,7 +392,7 @@ test("T-11 evento: DTO de evento, lista, trilha, lote e erro só expõem campos 
         assert.deepEqual(Object.keys(side as object).sort(), ["auctionOn", "classification", "edictOn", "name", "status"]);
     }
     assert.deepEqual(Object.keys(lot.body).sort(), ["classification", "classification_pending", "created_at", "event_id", "id",
-      "legacy_classification_label", "process_id", "status", "updated_at"]);
+      "legacy_classification_label", "lot_number", "process_id", "status", "updated_at", "withdraw_reason", "withdrawn_at"]);
   });
 });
 

@@ -386,6 +386,19 @@ if (!connectionString) {
     return hit ? new Date(hit.occurred_at).getTime() : undefined;
   }
 
+  // O instante do arremate de uma rodada (ocorred_at do AUCTION_SOLD) — no plano B-LEG-M06-04 (KPI_PR-13b.json L3)
+  // o arremate CONGELA a diária (frozen_at no arremate), então cada venda vira a BORDA de um período de suspensão.
+  async function soldAt(ctx: Ctx, round: number): Promise<number> {
+    const rows = await withTenantRls(client, ctx.tenantId, (tx) =>
+      tx.$queryRaw<Array<{ occurred_at: Date }>>`
+        SELECT occurred_at FROM custody_events
+        WHERE tenant_id = ${ctx.tenantId}::uuid AND process_id = ${ctx.processId}::uuid AND type = 'AUCTION_SOLD' AND (payload->>'round')::int = ${round}
+        ORDER BY seq LIMIT 1`,
+    );
+    assert.ok(rows[0], `AUCTION_SOLD da rodada ${round} existe`);
+    return new Date(rows[0].occurred_at).getTime();
+  }
+
   async function chainValid(ctx: Ctx): Promise<boolean> {
     const impound = await createPrismaImpoundRepository();
     const snapshot = await impound.readChainSnapshot(ctx.tenantId, ctx.processId);
@@ -561,7 +574,7 @@ if (!connectionString) {
 
   // ═════════════════════════ E2.3.3 — dinheiro e diária ═════════════════════════
 
-  test("RV1 · revenda inteira pela rota: edital e avaliação da rodada 3, relote, arremate por 7000.00, encerramento e distribuição; 90 diárias; crédito 3750.00; saldo 3250.00; um período só", async () => {
+  test("RV1 · revenda inteira pela rota: edital e avaliação da rodada 3, relote, arremate por 7000.00, encerramento e distribuição; 90 diárias; crédito 3750.00; saldo 3250.00; dois períodos", async () => {
     const ctx = await resaleScenario("RV1");
     const prepAt = await lastEventAt(ctx, "AUCTION_PREP");
     const edital3 = res(await http(ctx, "POST", "/edicts", edictBody(3)));
@@ -569,7 +582,8 @@ if (!connectionString) {
     const relote = res(await relot(ctx, 3, await readSeq(ctx)));
     const depoisDoRelote = { editais: await edicts(ctx), congelado: (await row(ctx)).frozen_at !== null };
     const fim = await sellCloseDistribute(ctx, "7000.00", 3);
-    const frozen = (await row(ctx)).frozen_at;
+    const sold1 = await soldAt(ctx, 1);
+    const sold3 = await soldAt(ctx, 3);
     check(
       { edital3, avaliacao3, relote, depoisDoRelote, ...fim, diarias: await dailyCount(ctx), tentativas: await attempts(ctx), periodos: await suspensions(ctx), liquidacoes: await settlementCount(ctx), cadeiaValida: await chainValid(ctx) },
       {
@@ -578,12 +592,12 @@ if (!connectionString) {
         relote: "200",
         depoisDoRelote: { editais: { 1: "CLOSED", 3: "LOTTED" }, congelado: false },
         venda: "aceito",
-        congeladoAntesDoEncerramento: false,
+        congeladoAntesDoEncerramento: true,
         encerramento: "aceito",
         dist: { lance: "7000.00", creditoDoPatio: "3750.00", saldoDoExDono: "3250.00", somaDoRateioIgualAoLance: true },
         diarias: 90,
         tentativas: ["1:SOLD:8000.00", "2:NO_PAYMENT", "3:SOLD:7000.00"],
-        periodos: [{ from: prepAt, to: frozen ? new Date(frozen).getTime() : undefined }],
+        periodos: [{ from: prepAt, to: sold1 }, { from: sold1, to: sold3 }],
         liquidacoes: 1,
         cadeiaValida: true,
       },
@@ -606,18 +620,19 @@ if (!connectionString) {
     await newRound(ctx, 3);
     const relote = res(await relot(ctx, 3, await readSeq(ctx)));
     const fim = await sellCloseDistribute(ctx, "7000.00", 3);
-    const frozen = (await row(ctx)).frozen_at;
+    const sold1 = await soldAt(ctx, 1);
+    const sold3 = await soldAt(ctx, 3);
     check(
       { lancadasNaEspera: sweep.accrued, relote, ...fim, diarias: await dailyCount(ctx), periodos: await suspensions(ctx) },
       {
         lancadasNaEspera: 0,
         relote: "200",
         venda: "aceito",
-        congeladoAntesDoEncerramento: false,
+        congeladoAntesDoEncerramento: true,
         encerramento: "aceito",
         dist: { lance: "7000.00", creditoDoPatio: "3750.00", saldoDoExDono: "3250.00", somaDoRateioIgualAoLance: true },
         diarias: 90,
-        periodos: [{ from: prepAt.getTime(), to: frozen ? new Date(frozen).getTime() : undefined }],
+        periodos: [{ from: prepAt.getTime(), to: sold1 }, { from: sold1, to: sold3 }],
       },
     );
   });
@@ -675,7 +690,9 @@ if (!connectionString) {
     await newRound(ctx, 5);
     const relote5 = res(await relot(ctx, 5, await readSeq(ctx)));
     const fim = await sellCloseDistribute(ctx, "6000.00", 5);
-    const frozen = (await row(ctx)).frozen_at;
+    const sold1 = await soldAt(ctx, 1);
+    const sold3 = await soldAt(ctx, 3);
+    const sold5 = await soldAt(ctx, 5);
     check(
       { relote3, venda3, inadimplencia4, relote5, ...fim, tentativas: await attempts(ctx), liquidacoes: await settlementCount(ctx), periodos: await suspensions(ctx), diarias: await dailyCount(ctx), cadeiaValida: await chainValid(ctx) },
       {
@@ -684,19 +701,19 @@ if (!connectionString) {
         inadimplencia4: "aceito",
         relote5: "200",
         venda: "aceito",
-        congeladoAntesDoEncerramento: false,
+        congeladoAntesDoEncerramento: true,
         encerramento: "aceito",
         dist: { lance: "6000.00", creditoDoPatio: "3750.00", saldoDoExDono: "2250.00", somaDoRateioIgualAoLance: true },
         tentativas: ["1:SOLD:8000.00", "2:NO_PAYMENT", "3:SOLD:7000.00", "4:NO_PAYMENT", "5:SOLD:6000.00"],
         liquidacoes: 1,
-        periodos: [{ from: prepAt, to: frozen ? new Date(frozen).getTime() : undefined }],
+        periodos: [{ from: prepAt, to: sold1 }, { from: sold1, to: sold3 }, { from: sold3, to: sold5 }],
         diarias: 90,
         cadeiaValida: true,
       },
     );
   });
 
-  test("RV11 · o período no relote: logo depois, frozen_at nulo, LOTTED, a mesma linha de período aberta desde a 1ª preparação e nenhuma outra; a varredura lança 0", async () => {
+  test("RV11 · o período no relote: logo depois, frozen_at nulo, LOTTED, as mesmas duas linhas de período (arremate fechada e LEGACY_FREEZE aberta) e nenhuma outra; a varredura lança 0", async () => {
     const ctx = await resaleScenario("RV11");
     await newRound(ctx, 3);
     const antes = await suspensions(ctx);
@@ -705,11 +722,11 @@ if (!connectionString) {
     const sweep = await (await createDefaultChargeService()).accrueProcess(ctx.tenantId, ctx.processId, new Date(), ctx.userId);
     check(
       { relote, congelado: process.frozen_at !== null, estado: process.status, periodos: await suspensions(ctx), lancadas: sweep.accrued, candidato: await isSweepCandidate(ctx), eventosPrep: (await events(ctx)).filter((event) => event.type === "AUCTION_PREP").length },
-      { relote: "200", congelado: false, estado: "LOTTED", periodos: [{ from: antes[0]?.from, to: undefined }], lancadas: 0, candidato: true, eventosPrep: 1 },
+      { relote: "200", congelado: false, estado: "LOTTED", periodos: antes, lancadas: 0, candidato: true, eventosPrep: 1 },
     );
   });
 
-  test("RV23 · a fala do dono inteira: 170 diárias antes do leilão; revenda; resgate; 20 dias depois, 180 (teto), com 10 lançadas; mais 20 dias, 180 e 0 lançadas; um período só; nenhuma diária dentro dele", async () => {
+  test("RV23 · a fala do dono inteira: 170 diárias antes do leilão; revenda; resgate; 20 dias depois, 180 (teto), com 10 lançadas; mais 20 dias, 180 e 0 lançadas; dois períodos; nenhuma diária dentro deles", async () => {
     const ctx = await seed("RV23", { status: "AUCTION_ELIGIBLE", enteredAt: ago(230) });
     const charge = await createDefaultChargeService();
     const auction = await createDefaultAuctionService();
@@ -743,7 +760,7 @@ if (!connectionString) {
     const periodos = await suspensions(ctx);
     check(
       { relote, resgate, antesDoRecuo, primeira, segunda: { lancadas: second.accrued, diarias: await dailyCount(ctx) }, periodos: periodos.length, periodoFechado: periodos[0]?.to !== undefined, estado: (await row(ctx)).status },
-      { relote: "200", resgate: "200", antesDoRecuo: { diarias: 170, dentroDoPeriodo: 0 }, primeira: { lancadas: 10, diarias: 180, seqs: Array.from({ length: 180 }, (_, index) => index + 1), novasDentroDoPeriodo: 0 }, segunda: { lancadas: 0, diarias: 180 }, periodos: 1, periodoFechado: true, estado: "ACTIVE_CUSTODY" },
+      { relote: "200", resgate: "200", antesDoRecuo: { diarias: 170, dentroDoPeriodo: 0 }, primeira: { lancadas: 10, diarias: 180, seqs: Array.from({ length: 180 }, (_, index) => index + 1), novasDentroDoPeriodo: 0 }, segunda: { lancadas: 0, diarias: 180 }, periodos: 2, periodoFechado: true, estado: "ACTIVE_CUSTODY" },
     );
   });
 
@@ -1163,13 +1180,14 @@ if (!connectionString) {
     );
   });
 
-  test("RV15b · P11 e #631: depois do relote, o gestor resgata com a leitura atual (200, ACTIVE_CUSTODY, edital 3 encerrado, um período só, da 1ª preparação ao resgate); 2 dias depois a varredura lança 2 e ficam 92; num gêmeo, o administrador também resgata", async () => {
+  test("RV15b · P11 e #631: depois do relote, o gestor resgata com a leitura atual (200, ACTIVE_CUSTODY, edital 3 encerrado, dois períodos, da 1ª preparação ao arremate e do arremate ao resgate); 2 dias depois a varredura lança 2 e ficam 92; num gêmeo, o administrador também resgata", async () => {
     const ctx = await resaleScenario("RV15b");
     const prepAt = await lastEventAt(ctx, "AUCTION_PREP");
     await newRound(ctx, 3);
     await relot(ctx, 3, await readSeq(ctx));
     const gestor = res(await reclaim(ctx, await readSeq(ctx), "manager"));
     const reclaimAt = await lastEventAt(ctx, "STATUS_CHANGE", "reclaimed_before_sale");
+    const sold1 = await soldAt(ctx, 1);
     const periodos = await suspensions(ctx);
     await shiftDays(ctx, 2);
     const sweep = await (await createDefaultChargeService()).accrueProcess(ctx.tenantId, ctx.processId, new Date(), ctx.userId);
@@ -1179,7 +1197,7 @@ if (!connectionString) {
     const administrador = res(await reclaim(twin, await readSeq(twin), "tenant_admin"));
     check(
       { gestor, estado: (await row(ctx)).status, edital3: (await edicts(ctx))[3], periodos, lancadas: sweep.accrued, diarias: await dailyCount(ctx), administrador, estadoGemeo: (await row(twin)).status },
-      { gestor: "200", estado: "ACTIVE_CUSTODY", edital3: "CLOSED", periodos: [{ from: prepAt, to: reclaimAt }], lancadas: 2, diarias: 92, administrador: "200", estadoGemeo: "ACTIVE_CUSTODY" },
+      { gestor: "200", estado: "ACTIVE_CUSTODY", edital3: "CLOSED", periodos: [{ from: prepAt, to: sold1 }, { from: sold1, to: reclaimAt }], lancadas: 2, diarias: 92, administrador: "200", estadoGemeo: "ACTIVE_CUSTODY" },
     );
   });
 

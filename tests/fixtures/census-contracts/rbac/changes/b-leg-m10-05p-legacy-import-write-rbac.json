@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m10-05p-legacy-import-write-rbac",
+  "reason": "Registra a identidade legacy_import:write no contrato RBAC aprovado (catalog-only, imediatamente após legacy_import:read_reconciliation) e concede a chave nominalmente SOMENTE a tenant_admin e platform_admin (após legacy_import:read_holds), conforme decisão do dono (decisoes-dono.md:1607-1610). super_admin e todos os demais papéis ficam excluídos; a chave nasce bloqueada na herança dos três administradores (DEFAULT_ADMIN_PERMISSIONS exclui a chave).",
+  "decisionRef": "B-LEG-M10-05p-DONO-1607-1610",
+  "operations": [
+    { "kind": "grant", "role": "tenant_admin", "permission": "legacy_import:write", "after": "legacy_import:read_holds" },
+    { "kind": "grant", "role": "platform_admin", "permission": "legacy_import:write", "after": "legacy_import:read_holds" },
+    { "kind": "catalog-only", "key": "legacy_import:write", "after": "legacy_import:read_reconciliation" }
+  ]
+}
