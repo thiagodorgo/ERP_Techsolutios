@@ -499,7 +499,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       trend_current: bigint;
       trend_previous: bigint;
     };
-    const scope = exitScopeSql(input);
+    const scope = buildImpoundAccessScopeSql(input);
     const judicialOnly = input.exitKinds.length === 1 && input.exitKinds[0] === "JUDICIAL";
     const yardDayBuckets = judicialOnly
       ? Prisma.sql`(VALUES
@@ -513,18 +513,18 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     const rows = await this.client.$queryRaw<AggregateRow[]>(Prisma.sql`
       WITH base AS (
         SELECT e.kind, e.destination_type, e.destination_label, e.court_name, e.exit_at,
-               p.yard_id, COALESCE(y.name, p.yard_id::text) AS yard_label,
-               FLOOR(EXTRACT(EPOCH FROM (e.exit_at - p.entered_at)) / 86400)::int AS yard_days
+               ip.yard_id, COALESCE(y.name, ip.yard_id::text) AS yard_label,
+               FLOOR(EXTRACT(EPOCH FROM (e.exit_at - ip.entered_at)) / 86400)::int AS yard_days
         FROM process_exits e
-        JOIN impound_processes p ON p.tenant_id = e.tenant_id AND p.id = e.process_id
-        LEFT JOIN yards y ON y.tenant_id = p.tenant_id AND y.id = p.yard_id
+        JOIN impound_processes ip ON ip.tenant_id = e.tenant_id AND ip.id = e.process_id
+        LEFT JOIN yards y ON y.tenant_id = ip.tenant_id AND y.id = ip.yard_id
         WHERE e.tenant_id = ${input.tenantId}::uuid
           AND e.kind IN (${Prisma.join(input.exitKinds)})
           AND e.exit_at >= ${input.periodStart}
           AND e.exit_at <= ${endOfBusinessDay(input.periodEnd)}
           ${input.destinationType === undefined ? Prisma.empty : Prisma.sql`AND e.destination_type = ${input.destinationType}`}
-          ${input.yardDaysMin === undefined ? Prisma.empty : Prisma.sql`AND FLOOR(EXTRACT(EPOCH FROM (e.exit_at - p.entered_at)) / 86400)::int >= ${input.yardDaysMin}`}
-          ${input.yardDaysMax === undefined ? Prisma.empty : Prisma.sql`AND FLOOR(EXTRACT(EPOCH FROM (e.exit_at - p.entered_at)) / 86400)::int <= ${input.yardDaysMax}`}
+          ${input.yardDaysMin === undefined ? Prisma.empty : Prisma.sql`AND FLOOR(EXTRACT(EPOCH FROM (e.exit_at - ip.entered_at)) / 86400)::int >= ${input.yardDaysMin}`}
+          ${input.yardDaysMax === undefined ? Prisma.empty : Prisma.sql`AND FLOOR(EXTRACT(EPOCH FROM (e.exit_at - ip.entered_at)) / 86400)::int <= ${input.yardDaysMax}`}
           ${scope}
       ), months AS (
         SELECT generate_series(date_trunc('month', ${input.asOf}::timestamptz) - interval '5 months', date_trunc('month', ${input.asOf}::timestamptz), interval '1 month') AS month
@@ -2459,16 +2459,6 @@ function exitPredicatesSql(input: ListImpoundProcessInput): Prisma.Sql {
     ${input.yardDaysMin === undefined ? Prisma.empty : Prisma.sql`AND FLOOR(EXTRACT(EPOCH FROM (e.exit_at - p.entered_at)) / 86400)::int >= ${input.yardDaysMin}`}
     ${input.yardDaysMax === undefined ? Prisma.empty : Prisma.sql`AND FLOOR(EXTRACT(EPOCH FROM (e.exit_at - p.entered_at)) / 86400)::int <= ${input.yardDaysMax}`}
   `;
-}
-
-function exitScopeSql(input: ImpoundExitAggregateQuery): Prisma.Sql {
-  if (input.allowedYardIds === undefined || input.allowedProfileIds === undefined) return Prisma.empty;
-  const dimensions: Prisma.Sql[] = [];
-  if (input.allowedYardIds.length > 0) dimensions.push(Prisma.sql`p.yard_id IN (${Prisma.join(input.allowedYardIds)})`);
-  if (input.allowedProfileIds.length > 0) dimensions.push(Prisma.sql`p.profile_id IN (${Prisma.join(input.allowedProfileIds)})`);
-  if (input.allowedBranchIds && input.allowedBranchIds.length > 0) dimensions.push(Prisma.sql`p.branch_id IN (${Prisma.join(input.allowedBranchIds)})`);
-  if (dimensions.length === 0) return Prisma.sql`AND FALSE`;
-  return Prisma.sql`AND (${Prisma.join(dimensions, " OR ")})`;
 }
 
 // B-LEG-M01-02 — ordenação de servidor. Sem sort_by, mantém created_at desc (default atual). Com sort_by, ordena
