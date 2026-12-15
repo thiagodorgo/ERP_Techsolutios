@@ -261,4 +261,72 @@ if (!connectionString) {
     );
     assert.equal(binds[0].count, 0, "zero vínculos role_permissions (bloqueada por padrão)");
   });
+
+  // merge main → B-LEG-M10-04b: a revisão opaca do rascunho precisa incluir os 6 campos da ficha (B-LEG-M02-13a).
+  // Sem isso, uma mudança SÓ em um deles (ex.: fuel_type) não muda o digest e o rascunho offline sobrescreve
+  // silenciosamente a escrita concorrente. Fica VERMELHO se entryDraftRevision/entryDraftContentMatches não
+  // carregarem os 6 campos.
+  test("T04B-draft-db — INSERT cria com os 6 campos e revisão sem os 6 conflita em 409 entry_draft_conflict", async () => {
+    const { client, service } = await bootstrap(connectionString);
+    const ctx = await seedTenant(client, `e${Date.now()}-${randomUUID().slice(0, 8)}`);
+    try {
+      const process = await service.create(ctx.actor, {
+        profile_id: ctx.profileId,
+        origin_authority: "Autoridade de teste",
+        vehicle_plate: "TST6C78",
+        vehicle_brand: "Fiat",
+        vehicle_model: "Uno",
+        vehicle_color: "Prata",
+        removal_document_number: "REM-2026-0006",
+        yard_id: ctx.yardId,
+      });
+      await service.transition(ctx.actor, process.id, { to: "RECEPTION" });
+
+      // Primeira escrita: cria o laudo pelo raw SQL INSERT do ramo 04b, já com os 6 campos.
+      await service.saveInspection(ctx.actor, process.id, {
+        signature_status: "ABSENT",
+        door_count: 4,
+        manufacture_year: 2018,
+        plate_condition: "Placa legível",
+        fuel_type: "Gasolina comum",
+        fuel_quantity: "12.5",
+        has_key: true,
+      });
+
+      // Prova de que o INSERT persistiu os 6 campos na projeção.
+      const cols = await client.$queryRawUnsafe<
+        Array<{ door_count: number | null; manufacture_year: number | null; plate_condition: string | null; fuel_type: string | null; fuel_quantity: string | null; has_key: boolean | null }>
+      >(
+        `SELECT door_count, manufacture_year, plate_condition, fuel_type, fuel_quantity::text AS fuel_quantity, has_key
+           FROM impound_intake_inspections WHERE tenant_id = $1::uuid AND process_id = $2::uuid`,
+        ctx.tenantId,
+        process.id,
+      );
+      assert.deepEqual(cols[0], {
+        door_count: 4,
+        manufacture_year: 2018,
+        plate_condition: "Placa legível",
+        fuel_type: "Gasolina comum",
+        fuel_quantity: "12.5",
+        has_key: true,
+      });
+
+      // Captura da revisão que o app veria neste estado.
+      const { entryDraftRevision } = await import("../src/modules/impound/impound.intake.js");
+      const captured = await service.getInspection(ctx.actor, process.id);
+      const revision = entryDraftRevision(captured.inspection);
+
+      // Outra escrita muda SÓ fuel_type (sem revisão): grava normalmente.
+      await service.saveInspection(ctx.actor, process.id, { fuel_type: "Diesel" });
+
+      // Escrita com a revisão ANTIGA e mudança só em fuel_type → 409 entry_draft_conflict.
+      await assert.rejects(
+        () => service.saveInspection(ctx.actor, process.id, { expected_draft_revision: revision, fuel_type: "Etanol" }),
+        (error: unknown) => error instanceof ImpoundError && error.statusCode === 409 && error.reason === "entry_draft_conflict",
+        "mudança só em fuel_type deve conflitar com a revisão antiga",
+      );
+    } finally {
+      await teardown(client, ctx.tenantId);
+    }
+  });
 }
