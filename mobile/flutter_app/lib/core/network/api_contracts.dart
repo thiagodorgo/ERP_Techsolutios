@@ -62,6 +62,14 @@ class WorkOrderSyncActionTypes {
   // D1 (seleção viatura/equipe): carrega vehicle_id/team_id opcionais + o
   // operator_id atual da OS (obrigatório no backend).
   static const assign = 'work_order.assign';
+
+  // B-LEG-M10-03b (R4): pré-entrada do guincheiro (conclusão de OS de guincho
+  // coleta os dados do veículo/motorista/dono e envia junto com a conclusão).
+  static const towIntake = 'work_order.tow_complete_with_intake';
+
+  // B-LEG-M10-03b (R4, §4.1) — versão do payload da pré-entrada; o servidor só
+  // aceita `tow_intake_v1` (parseTowIntakeV1).
+  static const towIntakeVersion = 'tow_intake_v1';
 }
 
 class ExpenseSyncActionTypes {

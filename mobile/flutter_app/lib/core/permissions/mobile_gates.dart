@@ -59,5 +59,6 @@ abstract final class MobileGates {
   static const aprovacoes = MobileGate(nome: 'G4', modulos: ['approvals', 'work_orders'], modoModulo: Modo.any, chaves: ['work_orders:approve'], modo: Modo.all);
   static const vistoriaPatio = MobileGate(nome: 'G6', modulos: ['patios'], modoModulo: Modo.any, chaves: ['impound:read'], modo: Modo.all);
   static const criarVistoriaPatio = MobileGate(nome: 'G7', modulos: ['tenant_checklist'], modoModulo: Modo.any, chaves: ['impound:yard_checklist_create'], modo: Modo.all);
+  static const towIntake = MobileGate(nome: 'G8', modulos: ['work_orders'], modoModulo: Modo.any, chaves: ['mobile:tow:access', 'mobile:tow:intake'], modo: Modo.all); // EM-M1003-B-R3:app-gate
   // dart format on
 }

@@ -2,7 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../core/appearance/app_appearance.dart';
+import '../../../core/appearance/app_appearance_providers.dart';
+import '../../../core/bootstrap/bootstrap_repository.dart';
 import '../../../core/network/connectivity_repository.dart';
+import '../../../core/permissions/mobile_gates.dart';
 import '../../../core/sync/sync_models.dart';
 import '../../../shared/ui/erp_components.dart';
 import '../../../shared/ui/erp_scaffold.dart';
@@ -14,8 +18,13 @@ import '../../prestador/data/prestador_repository.dart';
 import '../../prestador/data/service_notes_store.dart';
 import '../../prestador/domain/prestador_models.dart';
 import '../data/work_order_repository.dart';
+import '../domain/tow_intake_draft.dart';
 import '../domain/work_order_conclusion.dart';
 import '../domain/work_order_models.dart';
+import 'aparencias/tow_intake_shared.dart';
+import 'aparencias/tow_intake_view_a.dart';
+import 'aparencias/tow_intake_view_b.dart';
+import 'aparencias/tow_intake_view_c.dart';
 
 // B-SAN3-15b (P10, Pergunta 3 (a)) — textos da opção A aprovada
 // (docs/claude-code-handoff/screen-refs/prestador-atendimento-3opcoes.reference.html).
@@ -26,6 +35,7 @@ const _kChecklistTitulo = 'Checklist obrigatório pendente';
 const _kChecklistTexto =
     'Conclua o checklist obrigatório antes de finalizar a OS.';
 const _kFalha = 'Não foi possível concluir. Tente novamente.';
+const _kTowFalha = 'Não foi possível enviar a pré-entrada. Tente novamente.';
 const _kRetome = 'Retome o atendimento para concluir.';
 const _kSemConexao =
     'Sem conexão. O que você fizer fica salvo no aparelho e é enviado quando '
@@ -70,6 +80,12 @@ class _WorkOrderConclusionScreenState
   bool _partsOpen = false;
   String? _error;
 
+  // B-LEG-M10-03b (R4) — a pré-entrada do guincheiro, na conclusão da OS.
+  TowIntakeDraft? _towDraft;
+  bool _towCompleting = false;
+  bool _towEnqueued = false;
+  String? _towError;
+
   Future<_ConclusionData> _ensure(
     WorkOrderRepository woRepo,
     PrestadorRepository prestRepo,
@@ -89,6 +105,21 @@ class _WorkOrderConclusionScreenState
     await woRepo.load();
     final wo = woRepo.findById(widget.workOrderId);
     if (wo == null) throw StateError('Ordem de serviço não encontrada.');
+    // B-LEG-M10-03b (R4) — só guincho com o gate liberado abre a pré-entrada;
+    // o rascunho salvo vira o ponto de partida das três aparências.
+    final tow = wo.serviceType == WorkOrderServiceType.tow &&
+        MobileGates.towIntake.permite(
+          ref
+              .read(bootstrapSessionProvider)
+              .maybeWhen(data: (v) => v, orElse: () => null),
+        );
+    if (tow) {
+      _towDraft =
+          await woRepo.loadTowIntakeDraft(widget.workOrderId) ??
+          const TowIntakeDraft.empty();
+    } else {
+      _towDraft = null;
+    }
     final materials = await prestRepo.loadMaterials(widget.workOrderId);
     final runs = await _checklistRuns(wo);
     // Decisão 1.C — a vistoria medida pelas execuções do aparelho, pela regra da tela Atendimento.
@@ -168,11 +199,42 @@ class _WorkOrderConclusionScreenState
     }
   }
 
+  /// B-LEG-M10-03b (R4) — concluir a pré-entrada: enfileira
+  /// `work_order.tow_complete_with_intake` e fica "na fila". O rascunho é
+  /// preservado (o replay só limpa quando o servidor aceita).
+  Future<void> _concludeTow(_ConclusionData data) async {
+    final draft = _towDraft;
+    if (draft == null) return;
+    setState(() {
+      _towCompleting = true;
+      _towError = null;
+    });
+    try {
+      await _repo!.completeTowWorkOrderWithIntake(widget.workOrderId, draft);
+      if (mounted) setState(() => _towEnqueued = true);
+    } on StateError catch (e) {
+      if (mounted) setState(() => _towError = e.message);
+    } catch (_) {
+      if (mounted) setState(() => _towError = _kTowFalha);
+    } finally {
+      if (mounted) setState(() => _towCompleting = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final woRepo = ref.watch(workOrderRepositoryProvider);
     final prestRepo = ref.watch(prestadorRepositoryProvider);
     final offline = ref.watch(networkStatusProvider) == NetworkStatus.offline;
+    final session = ref
+        .watch(bootstrapSessionProvider)
+        .maybeWhen(data: (v) => v, orElse: () => null);
+    // B-APP-APARENCIA (F2) — a aparência escolhida no Perfil para a execução
+    // do guincho; sem escolha, a A.
+    final appearanceAsync = ref.watch(
+      screenAppearanceProvider(kExecucaoGuinchoAppearanceKey),
+    );
+    final appearance = appearanceAsync.asData?.value ?? AppAppearance.a;
     return FutureBuilder<_ConclusionData>(
       future: _ensure(woRepo, prestRepo),
       builder: (context, snapshot) {
@@ -191,12 +253,60 @@ class _WorkOrderConclusionScreenState
             body: Center(child: CircularProgressIndicator.adaptive()),
           );
         }
+        final data = snapshot.data!;
+        // B-LEG-M10-03b (R4) — guincho + gate `mobile:tow:intake` aberto: a
+        // conclusão vira a pré-entrada; senão, o fluxo do prestador de sempre.
+        final tow =
+            data.wo.serviceType == WorkOrderServiceType.tow &&
+            MobileGates.towIntake.permite(session);
+        if (tow) {
+          return _towBody(
+            context,
+            data,
+            offline: offline,
+            appearance: appearance,
+          );
+        }
         return ErpScaffold(
           title: 'Conclusão',
-          body: _body(context, snapshot.data!, offline: offline),
+          body: _body(context, data, offline: offline),
         );
       },
     );
+  }
+
+  /// B-LEG-M10-03b (R4) — o corpo da pré-entrada nas três aparências.
+  Widget _towBody(
+    BuildContext context,
+    _ConclusionData data, {
+    required bool offline,
+    required AppAppearance appearance,
+  }) {
+    final draft = _towDraft ?? const TowIntakeDraft.empty();
+    final props = TowIntakeViewProps(
+      wo: data.wo,
+      draft: draft,
+      onChanged: (d) {
+        setState(() => _towDraft = d);
+        _repo?.saveTowIntakeDraft(widget.workOrderId, d);
+      },
+      onBack: () => context.go('/work-orders/${widget.workOrderId}'),
+      onConclude: () => _concludeTow(data),
+      offline: offline,
+      pendingSync: _towEnqueued,
+      busy: _towCompleting,
+      safeError: _towError,
+      onClear: () {
+        const empty = TowIntakeDraft.empty();
+        setState(() => _towDraft = empty);
+        _repo?.saveTowIntakeDraft(widget.workOrderId, empty);
+      },
+    );
+    return switch (appearance) {
+      AppAppearance.a => TowIntakeViewA(props: props),
+      AppAppearance.b => TowIntakeViewB(props: props),
+      AppAppearance.c => TowIntakeViewC(props: props),
+    };
   }
 
   Widget _body(
