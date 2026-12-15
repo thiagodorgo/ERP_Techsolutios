@@ -742,14 +742,16 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
       "POST /api/v1/impound-processes/:processId/judicial-exit",
     ],
   },
-  // Ω5P PR-15a + B-LEG-M06-01 01c — Leilões: o item repete o predicado de leitura dos endpoints da tela,
-  // screen:patios.auctions + impound:read. Quem não tem qualquer uma delas NÃO vê o item; o 403 fica apenas como
-  // rede de segurança. As AÇÕES do leilão exigem permissões próprias e não ampliam a visibilidade da tela;
-  // a avaliação sigilosa exige auction:appraise (art. 28) — a UI molda por can(...), o backend é a autoridade. O funil
-  // reusa GET /impound-processes (sem N+1); o dossiê /patios/processos/:id hospeda o painel de leilão.
+  // Ω5P PR-15a + B-LEG-M06-01 01c-R — Leilões: a VISIBILIDADE do menu volta a impound:read puro (paridade byte a byte
+  // com a main — D-DONO-1512-GESTOR-VE-LEILOES: nenhum dos 17 papéis perde a tela). Papéis ERP entram por
+  // impound:read; a chave screen:patios.auctions só é exigida dos perfis legacy_* e essa distinção mora no predicado
+  // ÚNICO da UI (rota/sidebar/fallback), não no registry; o 403 fica apenas como rede de segurança. As AÇÕES do leilão
+  // exigem permissões próprias e não ampliam a visibilidade da tela; a avaliação sigilosa exige auction:appraise
+  // (art. 28) — a UI molda por can(...), o backend é a autoridade. O funil reusa GET /impound-processes (sem N+1);
+  // o dossiê /patios/processos/:id hospeda o painel de leilão.
   // actionPermissions fixa o ALVO da suíte backend da tela classificada (B-LEG-M06-03) com as MESMAS chaves que
   // as rotas de leilão exigem (impound:read p/ leitura; impound:transition + auction:* p/ escrita) — a visibilidade
-  // do menu continua em requiredPermissions + requiredScreenPermissions, sem usar as ações como esconde-fino.
+  // do menu continua em requiredPermissions, sem usar as ações como esconde-fino.
   {
     id: "patios.auctions",
     label: "Leilões",
@@ -760,7 +762,6 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     order: 268,
     status: "implemented",
     requiredPermissions: ["impound:read"],
-    requiredScreenPermissions: ["screen:patios.auctions"],
     actionPermissions: [
       "impound:read",
       "impound:transition",

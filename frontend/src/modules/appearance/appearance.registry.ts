@@ -207,7 +207,7 @@ export const APPEARANCE_SCREENS: readonly AppearanceScreen[] = [
       { value: "C", label: "Resumo em blocos e seções que abrem" },
     ],
   },
-// B-LEG-M06-01 (01c) — Leilões (referência `screen-refs/leiloes-3opcoes.reference.html`). Padrão A, sem entrada em
+  // B-LEG-M06-01 (01c) — Leilões (referência `screen-refs/leiloes-3opcoes.reference.html`). Padrão A, sem entrada em
   // SCREEN_DEFAULT_APPEARANCE. Contêiner: `LeiloesPage.tsx`.
   {
     key: "leiloes",

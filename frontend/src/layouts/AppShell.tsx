@@ -50,7 +50,8 @@ export function AppShell() {
   const groupPanelOrganizations = useGroupPanelMenuScope(groupPanelContext);
   const nav = useMemo(() => {
     // Ω-ACESSO — esconde "planned" + gating dinâmico por provisionamento (governedPaths não visíveis).
-    const hidden = computeHiddenNavPaths(menu.items, menu.governedPaths, permissions);
+    // B-LEG-M06-01 01c-R — Leilões usa o predicado único alimentado pelos papéis técnicos da sessão.
+    const hidden = computeHiddenNavPaths(menu.items, menu.governedPaths, permissions, session?.user?.backendRoles);
     return buildSidebarNav(session?.user?.roles ?? [], hidden, groupPanelOrganizations);
   }, [session?.user?.roles, menu.items, menu.governedPaths, permissions, groupPanelOrganizations]);
 
