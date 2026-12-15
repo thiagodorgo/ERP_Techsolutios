@@ -31,6 +31,7 @@ import {
   type CheckinVerdict,
 } from "./work-order.checkin.js";
 import { fieldServiceKindOf, type FieldServiceKind } from "./work-order.field-kind.js";
+import type { TowIntakePayload } from "./work-order.tow-intake.js";
 import type {
   ActiveDispatchAtSiteResolver,
   AssignWorkOrderFromDispatchInput,
@@ -1866,6 +1867,54 @@ export class WorkOrderService {
     );
 
     return updated;
+  }
+
+  /**
+   * B-LEG-M10-03b — conclusão da OS com a pré-entrada do guincho (ação `work_order.tow_complete_with_intake`,
+   * §4.1). O objeto `tow_intake_v1` já chega VALIDADO e normalizado (`parseTowIntakeV1` no sync), então a primeira
+   * escrita só acontece depois de: 404 cross-tenant/escopo (`getForMutation`), 422 se a OS já é terminal, e a
+   * conclusão pela MESMA porta de `changeStatus` (transição + pedido de aprovação + evento + completed_at). A
+   * pré-entrada fica DURÁVEL em `serviceDetails.tow_intake_v1` (coluna JSON existente, sem migration) — é o que a
+   * reconciliação do bloco 03a/03d lê. Nenhuma tabela, cobrança ou processo é criado nesta fatia.
+   */
+  async completeTowWithIntake(
+    actor: WorkOrderActorContext,
+    clientActionId: string,
+    intake: TowIntakePayload,
+  ): Promise<WorkOrder> {
+    const current = await this.getForMutation(actor, intake.work_order_id);
+    if (WORK_ORDER_TERMINAL_STATUSES.includes(current.status)) {
+      throw new WorkOrderError(
+        422,
+        "WORK_ORDER_UNPROCESSABLE",
+        "tow_intake_terminal_work_order",
+        "A OS já foi encerrada e não aceita pré-entrada.",
+      );
+    }
+
+    const completed = await this.changeStatus(
+      actor,
+      intake.work_order_id,
+      { status: "completed" },
+      { entry: "mobile_sync" },
+    );
+
+    const serviceDetails = {
+      ...(current.serviceDetails ?? {}),
+      tow_intake_v1: {
+        ...intake,
+        source: "mobile_sync",
+        client_action_id: clientActionId,
+      },
+    };
+
+    const persisted = await this.repository.update({
+      tenantId: actor.tenantId,
+      workOrderId: completed.id,
+      serviceDetails,
+    });
+
+    return persisted ?? completed;
   }
 
   /**

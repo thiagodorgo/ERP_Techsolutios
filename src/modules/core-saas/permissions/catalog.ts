@@ -416,6 +416,7 @@ export const PERMISSION_CATALOG = [
   // explicitamente. NENHUM perfil legacy_* recebe: o app é só do guincheiro, vistoriador e pátio usam a
   // web responsiva. Nesta fatia o canal é informativo (a recusa dura é do B-LEG-M10-07).
   "mobile:tow:access",
+  "mobile:tow:intake",
   "screen:mobile.workOrders",
   "screen:mobile.towExecution",
   "screen:mobile.towInspection",
@@ -603,6 +604,7 @@ export const PRESENTATION_ADMIN_BORN_BLOCKED: ReadonlySet<Permission> = new Set<
   "presentation:manage",
   "presentation:void",
   "screen:patios.presentations",
+  "mobile:tow:intake", // EM-M1003-B-R3:born-blocked
 ]);
 
 // tenant_admin foi LIBERADO (decisoes-dono.md:1393, M05-08 = A): super_admin e platform_admin seguem fail-closed.
