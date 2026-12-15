@@ -1,0 +1,181 @@
+// B-LEG-M08-08 F2 — executor determinístico das pessoas do M08.
+// O executor não conhece Prisma: o alvo concreto prende todas as operações de uma tabela ao mesmo tx/RLS.
+
+import type { LegacyColumnInventoryRow } from "../legacy-column-plan.js";
+import type { LegacyHistoricalRecordInput } from "../legacy-import.types.js";
+import type { LegacyImportIssueDraft } from "../legacy-import-issues.types.js";
+import { legacyIssueKeyRef } from "../legacy-import-issues.service.js";
+import { transformLegacyRow, type LegacySourceRow } from "../legacy-row.transformer.js";
+import {
+  LEGACY_M08_ARCHIVED_TABLES, LEGACY_M08_KEY_COLUMNS, LEGACY_M08_TABLES,
+  compileLegacyM08ArchivePlan, compileLegacyM08ColumnPlan, planLegacyAuthorityContacts, planLegacyBuyers,
+  planLegacyDocumentParties, planLegacyDriverNames, planLegacyEntryParties,
+  planLegacyPresentationOwners, planLegacyRegistryPeople, planLegacySplitPersonTypes,
+  planLegacyTransporters, planLegacyYardParties, summarizePartyDeduplication,
+  type LegacyDeduplicationMetrics, type LegacyM08Row, type LegacyM08Table,
+  type LegacyPeoplePlan, type PlannedContact, type PlannedParty,
+} from "./m08.js";
+
+export type M08ProjectionTargetTx = {
+  resolveMap(sourceTable: string, sourceKey: string, targetModel: string): Promise<string | null>;
+  putMap(input: { readonly sourceTable: string; readonly sourceKey: string; readonly targetModel: string; readonly targetId: string; readonly relationType: "1:1" | "1:N" }): Promise<void>;
+  archive(record: LegacyHistoricalRecordInput): Promise<void>;
+  hold(issue: LegacyImportIssueDraft): Promise<void>;
+  resolveProcessId(veiculoSourceKey: string): Promise<string | null>;
+  ensureParty(input: PlannedParty): Promise<{ readonly id: string; readonly created: boolean }>;
+  ensurePartyDocument(input: { readonly partyId: string; readonly type: string; readonly value: string; readonly source: "legacy_import" }): Promise<{ readonly id: string; readonly created: boolean }>;
+  ensurePartyContact(input: PlannedContact & { readonly partyId: string }): Promise<{ readonly id: string; readonly created: boolean }>;
+  ensurePartyKind(input: { readonly partyId: string; readonly kind: string; readonly since: Date }): Promise<{ readonly id: string; readonly created: boolean }>;
+  ensureProcessPartyRole(input: { readonly processId: string; readonly partyId: string; readonly role: PlannedParty["roles"][number]["role"]; readonly snapshot: PlannedParty["roles"][number]["snapshot"]; readonly effectiveAt: Date }): Promise<{ readonly id: string; readonly created: boolean }>;
+  checkpoint(input: { readonly table: LegacyM08Table; readonly rowsRead: number; readonly rowsWritten: number; readonly rowsHeld: number; readonly rowsSkippedStructureOnly: number }): Promise<void>;
+};
+
+export type M08ProjectionTarget = {
+  resolveBranchId(branchId: string): Promise<string | null>;
+  resolveYardId(sourceKey: string): Promise<string | null>;
+  resolveAuthorityUnitId(sourceKey: string): Promise<string | null>;
+  runTable<T>(table: LegacyM08Table, context: { readonly branchId?: string | null; readonly yardId?: string | null; readonly authorityId?: string | null }, work: (target: M08ProjectionTargetTx) => Promise<T>): Promise<T>;
+};
+
+export type ApplyLegacyM08PeopleInput = {
+  readonly sourceSystem: string;
+  readonly importBatchId: string;
+  readonly actorUserId?: string | null;
+  readonly inventory: readonly LegacyColumnInventoryRow[];
+  readonly sourceOrganizationMap?: Readonly<Record<string, string>>;
+  readonly rows: Partial<Record<LegacyM08Table, readonly LegacyM08Row[]>>;
+  readonly target: M08ProjectionTarget;
+};
+
+export type ApplyLegacyM08PeopleResult = {
+  readonly rowsRead: number; readonly archived: number; readonly held: number; readonly structureOnly: number;
+  readonly partiesCreated: number; readonly partiesReused: number; readonly documents: number; readonly contacts: number;
+  readonly kinds: number; readonly roles: number; readonly bankAccountHolds: number; readonly autoMerges: number;
+  readonly suggestions: number; readonly byOrganization: Readonly<Record<string, LegacyDeduplicationMetrics>>;
+  readonly reconciliation: { readonly rowsRead: number; readonly accounted: number; readonly closed: boolean };
+};
+
+type MutableResult = {
+  rowsRead: number; archived: number; held: number; structureOnly: number;
+  partiesCreated: number; partiesReused: number; documents: number; contacts: number;
+  kinds: number; roles: number; bankAccountHolds: number; autoMerges: number; suggestions: number;
+};
+const ARCHIVED = new Set<LegacyM08Table>(LEGACY_M08_ARCHIVED_TABLES);
+
+function text(value: unknown): string {
+  if (typeof value === "string") return value;
+  if (value === null || value === undefined) return "";
+  return String(value);
+}
+
+function organizationCode(table: LegacyM08Table, row: LegacyM08Row): string {
+  const prefixes: Partial<Record<LegacyM08Table, string>> = {
+    atendimento: "at", autoridades: "au", motoristas: "mt", patios: "pa", pessoas: "pe", veiculos: "ve",
+    veiculos_adicional: "vea", veiculos_apresentar: "ve", veiculos_autorizados: "va", veiculos_documentos: "vd",
+  };
+  const prefix = prefixes[table];
+  return prefix ? text(row[`${prefix}_empresa`]) : "";
+}
+
+function planFor(table: LegacyM08Table, rows: readonly LegacyM08Row[]): LegacyPeoplePlan {
+  switch (table) {
+    case "veiculos": return planLegacyEntryParties(rows);
+    case "veiculos_adicional": return planLegacyBuyers(rows);
+    case "veiculos_apresentar": return planLegacyPresentationOwners(rows);
+    case "veiculos_autorizados": return planLegacyTransporters(rows);
+    case "veiculos_documentos": return planLegacyDocumentParties(rows);
+    case "pessoas": return planLegacyRegistryPeople(rows);
+    case "patios": return planLegacyYardParties(rows);
+    case "autoridades": return planLegacyAuthorityContacts(rows);
+    case "motoristas": case "atendimento": return planLegacyDriverNames(rows);
+    case "conta_corrente": case "itens_planilha_setor_split": case "patio_split": case "plataforma_pessoa": return planLegacySplitPersonTypes(rows);
+    default: return { parties: [], holds: [], bankAccountHolds: [], splitTexts: [] };
+  }
+}
+
+function sourceKey(table: LegacyM08Table, row: LegacyM08Row): string {
+  return text(row[LEGACY_M08_KEY_COLUMNS[table]]);
+}
+
+async function writeHold(target: M08ProjectionTargetTx, sourceSystem: string, hold: { readonly sourceTable: string; readonly sourceKey: string; readonly code: string; readonly severity: "blocking" | "review" | "info"; readonly reason: string }): Promise<void> {
+  await target.hold({ sourceTable: hold.sourceTable, sourceKeyRef: legacyIssueKeyRef(sourceSystem, hold.sourceTable, hold.sourceKey), issueCode: hold.code as LegacyImportIssueDraft["issueCode"], severity: hold.severity, reason: hold.reason });
+}
+
+async function projectParty(target: M08ProjectionTargetTx, party: PlannedParty, result: MutableResult): Promise<void> {
+  const persisted = await target.ensureParty(party);
+  if (persisted.created) result.partiesCreated += 1; else result.partiesReused += 1;
+  await target.putMap({ sourceTable: party.sourceTable, sourceKey: party.sourceKey, targetModel: "Party", targetId: persisted.id, relationType: "1:N" });
+  if (party.document.documentKey !== null) {
+    const document = await target.ensurePartyDocument({ partyId: persisted.id, type: party.document.documentType, value: party.document.documentKey, source: "legacy_import" });
+    if (document.created) result.documents += 1;
+    await target.putMap({ sourceTable: `${party.sourceTable}.${party.document.documentType}`, sourceKey: party.document.documentKey, targetModel: "Party", targetId: persisted.id, relationType: "1:N" });
+  }
+  for (const contact of party.contacts) {
+    const persistedContact = await target.ensurePartyContact({ ...contact, partyId: persisted.id });
+    if (persistedContact.created) result.contacts += 1;
+  }
+  const since = party.roles[0]?.snapshot.recordedAt ? new Date(party.roles[0].snapshot.recordedAt) : new Date(0);
+  for (const kind of party.kinds) {
+    const persistedKind = await target.ensurePartyKind({ partyId: persisted.id, kind, since });
+    if (persistedKind.created) result.kinds += 1;
+  }
+  if (party.roles.length > 0) {
+    const processId = await target.resolveProcessId(party.sourceKey);
+    if (processId !== null) {
+      for (const role of party.roles) {
+        const persistedRole = await target.ensureProcessPartyRole({ processId, partyId: persisted.id, role: role.role, snapshot: role.snapshot, effectiveAt: new Date(role.snapshot.recordedAt) });
+        if (persistedRole.created) result.roles += 1;
+      }
+    }
+  }
+}
+
+export async function applyLegacyM08People(input: ApplyLegacyM08PeopleInput): Promise<ApplyLegacyM08PeopleResult> {
+  compileLegacyM08ColumnPlan(input.inventory);
+  const organizationMap = input.sourceOrganizationMap ?? {};
+  const result: MutableResult = { rowsRead: 0, archived: 0, held: 0, structureOnly: 0, partiesCreated: 0, partiesReused: 0, documents: 0, contacts: 0, kinds: 0, roles: 0, bankAccountHolds: 0, autoMerges: 0, suggestions: 0 };
+  const metricsByOrganization: Record<string, LegacyDeduplicationMetrics> = {};
+
+  for (const table of LEGACY_M08_TABLES) {
+    const rows = input.rows[table] ?? [];
+    result.rowsRead += rows.length;
+    if (rows.length === 0) { result.structureOnly += 1; continue; }
+    const plan = planFor(table, rows);
+    const branchCode = organizationCode(table, rows[0]!);
+    const mappedBranchId = branchCode ? organizationMap[branchCode] ?? null : null;
+    const branchId = mappedBranchId ? await input.target.resolveBranchId(mappedBranchId) : null;
+    const yardId = table === "patios" ? await input.target.resolveYardId(sourceKey(table, rows[0]!)) : null;
+    const authorityId = table === "autoridades" ? await input.target.resolveAuthorityUnitId(sourceKey(table, rows[0]!)) : null;
+
+    await input.target.runTable(table, { branchId, yardId, authorityId }, async (target) => {
+      let written = 0; let held = 0;
+      if (ARCHIVED.has(table)) {
+        const tableColumns = compileLegacyM08ArchivePlan(table as (typeof LEGACY_M08_ARCHIVED_TABLES)[number]);
+        for (const row of rows) {
+          const transformed = transformLegacyRow({ sourceSystem: input.sourceSystem, table, keyColumns: [LEGACY_M08_KEY_COLUMNS[table]], columns: tableColumns }, row as LegacySourceRow);
+          await target.archive({ ...transformed.record, branchId });
+          result.archived += 1; written += 1;
+          for (const issue of transformed.issues) { await target.hold(issue); result.held += 1; held += 1; }
+        }
+      }
+      if (branchCode && branchId === null) {
+        await writeHold(target, input.sourceSystem, { sourceTable: table, sourceKey: sourceKey(table, rows[0]!), code: "ORPHAN_PARENT", severity: "blocking", reason: "organizacao_sem_depara_aprovado" });
+        result.held += 1; held += 1;
+      } else {
+        for (const party of plan.parties) { await projectParty(target, party, result); written += 1; }
+      }
+      for (const hold of plan.holds) { await writeHold(target, input.sourceSystem, hold); result.held += 1; held += 1; }
+      for (const hold of plan.bankAccountHolds) { await writeHold(target, input.sourceSystem, hold); result.held += 1; result.bankAccountHolds += 1; held += 1; }
+      for (const split of plan.splitTexts) {
+        await target.putMap({ sourceTable: `${split.sourceTable}.${split.column}`, sourceKey: split.value, targetModel: "LegacySplitText", targetId: split.sourceKey, relationType: "1:1" }); written += 1;
+      }
+      await target.checkpoint({ table, rowsRead: rows.length, rowsWritten: written, rowsHeld: held, rowsSkippedStructureOnly: 0 });
+    });
+    const metrics = summarizePartyDeduplication(plan.parties);
+    for (const party of plan.parties) metricsByOrganization[party.organizationCode] = metrics;
+    result.autoMerges += metrics.autoMerges; result.suggestions += metrics.suggestions;
+  }
+
+  const accounted = result.archived + result.structureOnly;
+  return { ...result, byOrganization: metricsByOrganization, reconciliation: { rowsRead: result.rowsRead, accounted, closed: accounted === result.rowsRead } };
+}

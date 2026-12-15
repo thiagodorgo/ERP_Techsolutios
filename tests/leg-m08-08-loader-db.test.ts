@@ -78,7 +78,12 @@ if (!connectionString) {
               documentKey: existing.document_key,
               identityConfidence: "CONFIRMED",
             });
-            const party = await writer.ensureParty(provisional(source));
+            const party = await writer.ensureParty({
+              ...provisional(source),
+              documentType: "FOREIGN",
+              documentKey: source,
+              identityConfidence: "CONFIRMED",
+            });
             fail();
             await writer.createContact({
               tenant_id: world.tenantId,

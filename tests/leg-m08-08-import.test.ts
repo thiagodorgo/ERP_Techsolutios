@@ -13,6 +13,11 @@ import {
   LEGACY_M08_KEY_COLUMNS,
   type LegacyM08Table,
 } from "../src/modules/legacy-import/importers/m08.js";
+import {
+  applyLegacyM08People,
+  type M08ProjectionTarget,
+  type M08ProjectionTargetTx,
+} from "../src/modules/legacy-import/importers/m08.import.js";
 
 const SOURCE_SYSTEM = "patio_legacy";
 
@@ -38,6 +43,37 @@ function syntheticRow(table: LegacyM08Table, columns: readonly string[]): Record
     else row[column] = `sintetico-${column}`;
   }
   return row;
+}
+
+function inventoryRows() {
+  return readFileSync(new URL("../docs/migracao-legado/inventario-esquema-m08.csv", import.meta.url), "utf8")
+    .trimEnd().split(/\r?\n/).slice(1).map((line) => {
+      const fields = line.split(";");
+      return { itemId: fields[0]!, description: fields[3]!, usage: fields[5]! };
+    });
+}
+
+function recordingTarget(actions: string[]): M08ProjectionTarget {
+  let sequence = 0;
+  const tx: M08ProjectionTargetTx = {
+    async resolveMap() { return null; },
+    async putMap(input) { actions.push(`map:${input.targetModel}`); },
+    async archive() { actions.push("archive"); },
+    async hold() { actions.push("hold"); },
+    async resolveProcessId() { return null; },
+    async ensureParty() { sequence += 1; actions.push("party"); return { id: `party-${sequence}`, created: true }; },
+    async ensurePartyDocument() { actions.push("document"); return { id: "document", created: true }; },
+    async ensurePartyContact() { actions.push("contact"); return { id: "contact", created: true }; },
+    async ensurePartyKind() { actions.push("kind"); return { id: "kind", created: true }; },
+    async ensureProcessPartyRole() { actions.push("role"); return { id: "role", created: true }; },
+    async checkpoint() { actions.push("checkpoint"); },
+  };
+  return {
+    async resolveBranchId(id) { return id; },
+    async resolveYardId() { return "yard"; },
+    async resolveAuthorityUnitId() { return "authority"; },
+    async runTable(table, _context, work) { actions.push(`begin:${table}`); const value = await work(tx); actions.push(`commit:${table}`); return value; },
+  };
 }
 
 test("T-F2-ARQ-COMPLETO acervo inteiro das 14 tabelas na ordem do CSV com payload completo", () => {
@@ -101,4 +137,38 @@ test("T-F2-ANEXO treze valores originais ficam no acervo sem vazamento (puro)", 
     () => assertLegacyArchiveProjection("veiculos", { ve_nome_foto_adicional1: "../segredo.jpg" }),
     /invalid_legacy_archive_projection/,
   );
+});
+
+test("T-I3 acervo vem antes da espera", async () => {
+  const actions: string[] = [];
+  const columns = csvColumns("veiculos");
+  const row = syntheticRow("veiculos", columns);
+  Object.assign(row, {
+    ve_id: "1", ve_empresa: "EMP1", ve_data_entrada: "2024-03-10",
+    ve_prop_nome: "Pessoa Sintética", ve_prop_cpfcnpj: "00000000000",
+  });
+  await applyLegacyM08People({
+    sourceSystem: SOURCE_SYSTEM, importBatchId: "batch", inventory: inventoryRows(),
+    sourceOrganizationMap: { EMP1: "branch-1" }, rows: { veiculos: [row] }, target: recordingTarget(actions),
+  });
+  assert.ok(actions.indexOf("archive") >= 0);
+  assert.ok(actions.indexOf("hold") > actions.indexOf("archive"), actions.join(","));
+  assert.ok(actions.indexOf("checkpoint") > actions.indexOf("hold"), actions.join(","));
+});
+
+test("T-I5 homonimos sem documento seguem separados", async () => {
+  const actions: string[] = [];
+  const columns = csvColumns("veiculos");
+  const first = syntheticRow("veiculos", columns);
+  const second = syntheticRow("veiculos", columns);
+  const onlyOwner = { ve_pagador_nome: "", ve_condutor_nome: "", ve_tem_procurador: "N", ve_proc_nome: "" };
+  Object.assign(first, onlyOwner, { ve_id: "1", ve_empresa: "EMP1", ve_data_entrada: "2024-03-10", ve_prop_nome: "Mesmo Nome", ve_prop_cpfcnpj: "" });
+  Object.assign(second, onlyOwner, { ve_id: "2", ve_empresa: "EMP1", ve_data_entrada: "2024-03-11", ve_prop_nome: "Mesmo Nome", ve_prop_cpfcnpj: "" });
+  const result = await applyLegacyM08People({
+    sourceSystem: SOURCE_SYSTEM, importBatchId: "batch", inventory: inventoryRows(),
+    sourceOrganizationMap: { EMP1: "branch-1" }, rows: { veiculos: [first, second] }, target: recordingTarget(actions),
+  });
+  assert.equal(actions.filter((action) => action === "party").length, 2);
+  assert.equal(result.partiesCreated, 2);
+  assert.equal(result.partiesReused, 0);
 });
