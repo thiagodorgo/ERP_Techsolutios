@@ -110,6 +110,17 @@ export class ImpoundPaymentService {
     const input = parseCreateIntentBody(body);
     const now = this.clock();
     const created = await this.repository.withProcessLock(tenantId, normalizedId, async (scope) => {
+      // (c0) idempotência (tenant, ator, client_action_id) — fluxo 017. A MESMA chave no MESMO processo devolve a
+      // intenção original (replay, sem nova fila/referência); a mesma chave em OUTRO processo é recusada (409). A
+      // UNIQUE parcial `impound_payment_intents_actor_action_client_key` é o backstop sob corrida cross-process.
+      if (input.clientActionId) {
+        const existing = await scope.findByClientAction(tenantId, actor.userId, input.clientActionId);
+        if (existing) {
+          if (existing.processId === normalizedId) return existing;
+          throw new ImpoundPaymentError(409, "ONLINE_PAYMENT_CONFLICT", "client_action_id_reused", "This client_action_id was already used for another process.");
+        }
+      }
+
       // (c) processo em liberação, com dossiê STANDARD ativo (L1/Q1: a cobrança on-line só nasce depois do Salto A).
       const state = await scope.loadReleaseState();
       if (!state || state.processStatus !== "RELEASE_IN_PROGRESS" || state.activeReleaseKind !== "STANDARD") {
@@ -159,6 +170,7 @@ export class ImpoundPaymentService {
         account: intentAccount,
         expiresAt: new Date(now.getTime() + ONLINE_PAYMENT_TTL_MS),
         actorId: actor.userId,
+        clientActionId: input.clientActionId,
         occurredAt: now,
       });
       await scope.insertRef({

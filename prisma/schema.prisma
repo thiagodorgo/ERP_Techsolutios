@@ -92,6 +92,9 @@ model Tenant {
   impound_manual_settlement_lines ImpoundManualSettlementLine[] // B-LEG-M03-04a — linhas quitadas por ato
   impound_payment_intents       ImpoundPaymentIntent[] // B-PATIO-REC-01 — cobranças on-line da taxa de pátio
   impound_payment_refs          ImpoundPaymentRef[]    // B-PATIO-REC-01 — referência GLOBAL (só ids e datas)
+  payment_connections           PaymentConnection[] // B-LEG-M03-05a — conexão de pagamento da organização/grupo
+  payment_connection_parties    PaymentConnectionParty[] // B-LEG-M03-05a — membros do grupo cobertos pela conexão
+  payment_service_prices        PaymentServicePrice[] // B-LEG-M03-05a — preços de serviço autorizados
   daily_accrual_runs            DailyAccrualRun[]
   process_notifications         ProcessNotification[]
   process_notification_dispatches ProcessNotificationDispatch[]
@@ -5683,6 +5686,7 @@ model ImpoundPaymentIntent {
   reversed_at                 DateTime?      @db.Timestamptz(6)
   created_by                  String?        @db.Uuid
   updated_by                  String?        @db.Uuid
+  client_action_id            String? // B-LEG-M03-05a — idempotência (tenant, ator, chave do cliente); UNIQUE parcial raw-only em SQL
   created_at                  DateTime       @default(now()) @db.Timestamptz(6)
   updated_at                  DateTime       @default(now()) @updatedAt @db.Timestamptz(6)
   tenant                      Tenant         @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
@@ -5692,6 +5696,58 @@ model ImpoundPaymentIntent {
   @@index([tenant_id, process_id])
   @@index([tenant_id, status])
   @@map("impound_payment_intents")
+}
+
+// B-LEG-M03-05a (plano §3, C3) — as tabelas de CONEXÃO de pagamento, que antes faltavam na main (C1 confirmou ausência).
+// tenant_id 1º, FK tenant-first RESTRICT, RLS ENABLE + FORCE, policy USING/WITH CHECK do contexto autenticado; CHECKs por
+// nome e texto integral. A conta da plataforma NÃO é representável (pátio nunca cobra nela). A conexão da organização/grupo
+// nunca aceita ID do body. `PaymentServicePrice` só versiona preço AUTORIZADO; o valor da cobrança deriva do ledger M03-03 e
+// margem M05 — sem valor do cliente. As FKs a partir de impound_payment_intents continuam fora (nascem com o resolvedor real).
+model PaymentConnection {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id  String   @db.Uuid
+  provider   String // nome do provedor (allowlist da aplicação; a porta real valida)
+  scope      String // organization | group (CHECK no SQL)
+  active     Boolean  @default(true)
+  methods    String[] // subconjunto de pix/credit_card/debit_card (CHECK no SQL)
+  created_at DateTime @default(now()) @db.Timestamptz(6)
+  updated_at DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+  tenant     Tenant   @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+
+  @@unique([tenant_id, id])
+  @@index([tenant_id, provider])
+  @@map("payment_connections")
+}
+
+model PaymentConnectionParty {
+  id               String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id        String   @db.Uuid
+  connection_id    String   @db.Uuid
+  member_tenant_id String   @db.Uuid
+  created_at       DateTime @default(now()) @db.Timestamptz(6)
+  tenant           Tenant   @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, connection_id, member_tenant_id], map: "payment_connection_parties_member_key")
+  @@index([tenant_id, connection_id])
+  @@map("payment_connection_parties")
+}
+
+model PaymentServicePrice {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id      String   @db.Uuid
+  connection_id  String?  @db.Uuid
+  service_code   String
+  currency       String   @default("BRL")
+  unit_amount    Decimal  @db.Decimal(12, 2)
+  effective_from DateTime @db.Timestamptz(6)
+  authorized_by  String?  @db.Uuid
+  created_at     DateTime @default(now()) @db.Timestamptz(6)
+  tenant         Tenant   @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+
+  @@unique([tenant_id, id])
+  @@index([tenant_id, connection_id, service_code, effective_from])
+  @@map("payment_service_prices")
 }
 
 // B-PATIO-REC-01 (plano v3 §5.5 L12, §7 M-REC-2; emenda §2.1, §3.1, X-45) — referência GLOBAL de cada cobrança on-line (exceção
