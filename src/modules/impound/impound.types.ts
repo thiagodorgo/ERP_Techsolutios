@@ -313,6 +313,7 @@ export type ImpoundProcessExitSummary = {
   readonly exitAt: Date;
   readonly reason?: string;
   readonly courtCaseNumber?: string;
+  readonly termIssued: boolean;
 };
 export type CreateImpoundProcessInput = {
   readonly tenantId: string;
@@ -510,6 +511,11 @@ export type ListImpoundProcessInput = {
   readonly periodStart?: Date;
   readonly periodEnd?: Date;
   readonly periodField?: ImpoundPeriodField;
+  // B-LEG-M01-01b2 — filtros autoritativos do ato de saída. Dias são completos entre entrada e saída.
+  readonly exitKinds?: readonly ImpoundExitKind[];
+  readonly destinationType?: ImpoundExitDestinationType;
+  readonly yardDaysMin?: number;
+  readonly yardDaysMax?: number;
   // Filtro por autoridade solicitante.
   readonly authority?: string;
   // Dossiê fotográfico: somente processos cuja ENTRADA ainda não cobre todos os conjuntos obrigatórios válidos.
@@ -536,6 +542,7 @@ export type ImpoundProcessListRow = ImpoundProcess & {
   // B-LEG-M01-01b — resumo do ato de saída (filas R/O). O DTO mascara furto ("Destino restrito") e o número da
   // ordem só desce para quem tem impound:read_judicial_removals em item judicial (A-10/A-11).
   readonly exit?: ImpoundProcessExitSummary;
+  readonly termIssued?: boolean;
   readonly vehicleTypeName?: string | null;
   readonly activeAuctionEvent?: { readonly id: string; readonly name: string } | null;
 };
@@ -627,6 +634,49 @@ export type ListImpoundProcessResult = {
   readonly total: number;
   readonly limit: number;
   readonly offset: number;
+};
+
+export type ImpoundExitAggregateBucket = {
+  readonly key: string;
+  readonly label: string;
+  readonly count: number;
+};
+
+export type ImpoundExitMonthlyPoint = {
+  readonly month: string;
+  readonly otherDestinations: number;
+  readonly judicial: number;
+};
+
+export type ImpoundExitAggregates = {
+  readonly total: number;
+  readonly monthlySeries: readonly ImpoundExitMonthlyPoint[];
+  readonly byDestination: readonly ImpoundExitAggregateBucket[];
+  readonly byYardDays: readonly ImpoundExitAggregateBucket[];
+  readonly byCourt: readonly ImpoundExitAggregateBucket[];
+  readonly byYard: readonly ImpoundExitAggregateBucket[];
+  readonly trend: {
+    readonly current: number;
+    readonly previous: number;
+    readonly delta: number;
+    readonly direction: "up" | "down" | "stable";
+  };
+  readonly periodStart: Date;
+  readonly periodEnd: Date;
+};
+
+export type ImpoundExitAggregateQuery = {
+  readonly tenantId: string;
+  readonly exitKinds: readonly ImpoundExitKind[];
+  readonly destinationType?: ImpoundExitDestinationType;
+  readonly yardDaysMin?: number;
+  readonly yardDaysMax?: number;
+  readonly periodStart: Date;
+  readonly periodEnd: Date;
+  readonly asOf: Date;
+  readonly allowedBranchIds?: readonly string[];
+  readonly allowedYardIds?: readonly string[];
+  readonly allowedProfileIds?: readonly string[];
 };
 
 // Transição atômica: o serviço decide legalidade+guarda (impound.transitions.ts) e passa o expectedFrom +

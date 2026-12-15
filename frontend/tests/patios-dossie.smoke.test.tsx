@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFileSync } from "node:fs";
 
 import React from "react";
 import { renderToString } from "react-dom/server";
@@ -178,4 +179,10 @@ test("vistoria: galeria agrupada por conjunto + selo de completude; fileUrl é o
 test("vistoria ausente → EmptyState honesto 'Vistoria de recepção ainda não registrada'", () => {
   const html = renderToString(<InspectionSection view={null} />);
   assert.match(html, /Vistoria de recepção ainda não registrada/);
+});
+
+test("dossiê monta a composição somente durante a recepção", () => {
+  const source = readFileSync(new URL("../src/modules/patios/processes/pages/ProcessoDossiePage.tsx", import.meta.url), "utf8");
+  assert.match(source, /process\.status === "RECEPTION"[\s\S]*EntryCompositionPanel/);
+  assert.match(source, /required=\{process\.regimeEntryCompositionRequired\}/);
 });

@@ -13,6 +13,8 @@ import {
   type ImpoundSortField,
   type ImpoundStatus,
   type ImpoundExitDestinationType,
+  type ImpoundExitKind,
+  IMPOUND_EXIT_KINDS,
 } from "./impound.types.js";
 import { parseBusinessDate } from "../../config/business-time.js";
 import { normalizeChassisKey, normalizePlateKey, normalizeRenavamKey } from "../portal-shared/portal-crypto.js";
@@ -249,6 +251,41 @@ export function parseOptionalQueue(value: unknown): ImpoundQueue | undefined {
     throw new ImpoundError(400, "IMPOUND_FILTER_INVALID", "invalid_queue", `queue must be one of: ${IMPOUND_QUEUES.join(", ")}.`);
   }
   return queue as ImpoundQueue;
+}
+
+export function parseOptionalExitDestinationType(value: unknown): ImpoundExitDestinationType | undefined {
+  const normalized = optionalString(value);
+  if (normalized === undefined) return undefined;
+  const destinationType = normalized.toUpperCase();
+  if (!(IMPOUND_EXIT_DESTINATION_TYPES as readonly string[]).includes(destinationType)) {
+    throw new ImpoundError(400, "IMPOUND_FILTER_INVALID", "invalid_destination_type", `destination_type must be one of: ${IMPOUND_EXIT_DESTINATION_TYPES.join(", ")}.`);
+  }
+  return destinationType as ImpoundExitDestinationType;
+}
+
+export function parseOptionalExitKind(value: unknown): ImpoundExitKind | undefined {
+  const normalized = optionalString(value);
+  if (normalized === undefined) return undefined;
+  const kind = normalized.toUpperCase();
+  if (!(IMPOUND_EXIT_KINDS as readonly string[]).includes(kind)) {
+    throw new ImpoundError(400, "IMPOUND_FILTER_INVALID", "invalid_exit_kind", `kind must be one of: ${IMPOUND_EXIT_KINDS.join(", ")}.`);
+  }
+  return kind as ImpoundExitKind;
+}
+
+export function parseOptionalYardDays(value: unknown, field: "yard_days_min" | "yard_days_max"): number | undefined {
+  if (value === undefined || value === null || value === "") return undefined;
+  const parsed = Number(value);
+  if (!Number.isInteger(parsed) || parsed < 0) {
+    throw new ImpoundError(400, "IMPOUND_FILTER_INVALID", `invalid_${field}`, `${field} must be an integer greater than or equal to zero.`);
+  }
+  return parsed;
+}
+
+export function assertYardDaysRange(minimum?: number, maximum?: number): void {
+  if (minimum !== undefined && maximum !== undefined && minimum > maximum) {
+    throw new ImpoundError(400, "IMPOUND_FILTER_INVALID", "invalid_yard_days_range", "yard_days_min must be less than or equal to yard_days_max.");
+  }
 }
 
 export function parsePeriodField(value: unknown): ImpoundPeriodField {

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  DELEGATED_ONLY_PERMISSIONS,
   PERMISSION_CATALOG,
   PRESENTATION_ADMIN_BORN_BLOCKED,
   ROLE_PERMISSIONS,
@@ -17,12 +18,16 @@ import { LEGACY_ACCESS_PERMISSION_KEYS } from "../src/modules/core-saas/permissi
 
 type KeySet = ReadonlySet<string>;
 const catalog = (): KeySet => new Set(PERMISSION_CATALOG as readonly string[]);
-const blocked = (): KeySet => PRESENTATION_ADMIN_BORN_BLOCKED as ReadonlySet<string>;
+const blocked = (): KeySet =>
+  new Set([
+    ...PRESENTATION_ADMIN_BORN_BLOCKED,
+    ...DELEGATED_ONLY_PERMISSIONS,
+  ]);
 
 const withoutBlocked = (keys: readonly string[]): string[] =>
   keys.filter((key) => !blocked().has(key));
 
-const expectedSuperAdmin = withoutBlocked([...catalog()]); // catálogo inteiro menos as 4 bloqueadas
+const expectedSuperAdmin = withoutBlocked([...catalog()]); // catálogo menos born-block e permissões só delegáveis
 const expectedPlatformAdmin = expectedSuperAdmin; // mesmo predicado (:1180)
 const expectedTenantAdmin = withoutBlocked([...catalog()].filter((key) => !key.startsWith("platform:")));
 

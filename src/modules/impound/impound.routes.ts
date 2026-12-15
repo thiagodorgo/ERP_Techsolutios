@@ -3,7 +3,7 @@ import type { Readable } from "node:stream";
 import { Router, type NextFunction, type Request, type Response } from "express";
 
 import { createPersistentRbacContextMiddleware } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
-import { requirePermission } from "../core-saas/middleware/rbac.middleware.js";
+import { requireAnyPermission, requirePermission } from "../core-saas/middleware/rbac.middleware.js";
 import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
 import { sendVerifiedFile } from "../evidence/serve-verified-file.js";
@@ -80,6 +80,7 @@ export const IMPOUND_PERMISSIONS = {
   grantLateEntry: "late_entry:grant",
   photosScreen: "screen:patios:processo:fotos",
   invalidatePhoto: "screen:patios:processo:fotos:invalidar",
+  recordEntryInspection: "impound:record_entry_inspection",
 } as const;
 
 // B-LEG-M01-01b (EM-3c) — a fila O (judicial) exige impound:read_judicial_removals e a fila R (outros destinos)
@@ -147,6 +148,15 @@ export function createImpoundRouter(
     requireExitQueuePermission,
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.list(request));
+    }),
+  );
+
+  router.get(
+    "/impound-processes/exit-aggregates",
+    requirePermission(IMPOUND_PERMISSIONS.read),
+    requireExitQueuePermission,
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.exitAggregates(request));
     }),
   );
 
@@ -357,7 +367,7 @@ export function createImpoundRouter(
   );
   router.put(
     "/impound-processes/:processId/inspection",
-    requirePermission(IMPOUND_PERMISSIONS.inspect),
+    requireAnyPermission([IMPOUND_PERMISSIONS.inspect, IMPOUND_PERMISSIONS.recordEntryInspection]),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.saveInspection(request));
     }),
@@ -379,7 +389,7 @@ export function createImpoundRouter(
   );
   router.post(
     "/impound-processes/:processId/inspection/photos",
-    requirePermission(IMPOUND_PERMISSIONS.photosScreen),
+    requireAnyPermission([IMPOUND_PERMISSIONS.photosScreen, IMPOUND_PERMISSIONS.recordEntryInspection]),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.addInspectionPhoto(request));
     }),
