@@ -1,15 +1,22 @@
 // Ω5P PR-18a — DTO da resposta PÚBLICA do login do authority-portal. §2.8 INQUEBRÁVEL: a resposta traz SÓ
-// `{ session, authorityName }` — a sessão JWE (opaca) + o nome do ÓRGÃO (não pessoal). NUNCA credentialId,
-// tenant_id, hash, locked_until, failed_login_count nem qualquer contador. O desfecho interno
-// (CREDENTIAL_INVALID/LOCKED/…) fica SÓ no PortalAccessLog — a resposta ao cliente é uniforme.
+// `{ session, authorityName, locationNoticeRequired }` — a sessão JWE (opaca) + o nome do ÓRGÃO (não pessoal) + a
+// flag do censo. NUNCA credentialId, tenant_id, hash, locked_until, failed_login_count nem qualquer contador. O
+// desfecho interno (CREDENTIAL_INVALID/LOCKED/…) fica SÓ no PortalAccessLog — a resposta ao cliente é uniforme.
 
 export type AuthorityLoginResponse = {
   readonly session: string;
   readonly authorityName: string;
+  // B-GRAVE-LOC-GATE-AUTORIDADE — true quando as 2 colunas de aceite faltam OU a versão aceita ≠ vigente (o app
+  // mostra o aviso; o BACKEND ainda censura as rotas de negócio com 403 até o aceite vigente).
+  readonly locationNoticeRequired: boolean;
 };
 
-export function toAuthorityLoginResponse(session: string, authorityName: string): AuthorityLoginResponse {
-  return { session, authorityName };
+export function toAuthorityLoginResponse(
+  session: string,
+  authorityName: string,
+  locationNoticeRequired: boolean,
+): AuthorityLoginResponse {
+  return { session, authorityName, locationNoticeRequired };
 }
 
 // ── B-LEG-M09-02 (aditivo) — DTOs das FILAS do portal (A-6..A-9, E1) ───────────────────────────────────────────
