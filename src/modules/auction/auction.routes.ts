@@ -1,4 +1,4 @@
-import { Router, type Response } from "express";
+import { Router, type NextFunction, type Request, type Response } from "express";
 
 import { createPersistentRbacContextMiddleware } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
 import { requirePermission } from "../core-saas/middleware/rbac.middleware.js";
@@ -46,7 +46,11 @@ export function createAuctionRouter(
   router.use(tenantContextMiddleware);
   router.use(createPersistentRbacContextMiddleware());
 
-  const eventScreen = requirePermission("screen:patios.auctions");
+  const legacyEventScreen = requirePermission("screen:patios.auctions");
+  const eventScreen = (request: Request, response: Response, next: NextFunction) =>
+    (request.tenantContext?.roles ?? []).some((role) => role.startsWith("legacy_"))
+      ? legacyEventScreen(request, response, next)
+      : next();
   const eventRead = requirePermission(AUCTION_PERMISSIONS.read);
   const eventManage = requirePermission(AUCTION_PERMISSIONS.manage);
   router.post("/auction-events", eventScreen, eventManage, handleAsyncRoute(async (request, response) =>

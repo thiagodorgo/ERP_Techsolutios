@@ -254,8 +254,9 @@ test("T-08 lote: vínculo idempotente e concorrente vira uma linha; processo ati
   });
 });
 
-// Papéis reais do catálogo (sem x-permissions): RBAC_MATRIX.md:187 e plano §8 — tela + manage para escrever,
-// tela + impound:read para ler. Fixos manager/operator/auditor não têm a tela por si: 403 em tudo.
+// Papéis reais do catálogo (sem x-permissions): RBAC_MATRIX.md:187 e plano §8 — tela (só perfil legado) + manage
+// para escrever, tela + impound:read para ler. Perfis NÃO-legados (manager/operator/auditor) passam direto pela
+// tela: manager ganha manage+leitura, operator/auditor leem por impound:read.
 test("T-10 evento: papel a papel, tela e ação separadas e 403 na rota direta sem escrita", async () => {
   await withApp(async (base) => {
     const tenantId = randomUUID();
@@ -267,9 +268,9 @@ test("T-10 evento: papel a papel, tela e ação separadas e 403 na rota direta s
       ["legacy_consultation", 200, false],
       ["legacy_management_consultation", 200, false],
       ["legacy_finance", 403, false],
-      ["manager", 403, false],
-      ["operator", 403, false],
-      ["auditor", 403, false],
+      ["manager", 200, true],
+      ["operator", 200, false],
+      ["auditor", 200, false],
     ];
     for (const [role, readStatus, canWrite] of expectations) {
       const actorId = randomUUID();
@@ -293,11 +294,13 @@ test("T-10 evento: papel a papel, tela e ação separadas e 403 na rota direta s
         assert.equal((await request(base, "GET", `/${eventId}/lots`, tenantId, adminId)).body.total, 0);
       }
     }
+    // Tela é SÓ para perfil legado: paper legado sem a chave no conjunto explícito fica 403 mesmo com a ação
+    // (manage/read); papel legado com a tela mas sem a ação também fica 403.
     const payload = { name: "Restrito", auction_on: "2026-06-30", client_action_id: randomUUID() };
-    assert.equal((await request(base, "POST", "", tenantId, adminId, payload, "screen:patios.auctions,impound:read")).status, 403);
-    assert.equal((await request(base, "POST", "", tenantId, adminId, payload, "auction:manage,impound:read")).status, 403);
-    assert.equal((await request(base, "GET", "", tenantId, adminId, undefined, "auction:manage,impound:read")).status, 403);
-    assert.equal((await request(base, "GET", "", tenantId, adminId, undefined, "screen:patios.auctions,auction:manage")).status, 403);
+    assert.equal((await request(base, "POST", "", tenantId, adminId, payload, "screen:patios.auctions,impound:read", "legacy_yard_operator")).status, 403);
+    assert.equal((await request(base, "POST", "", tenantId, adminId, payload, "auction:manage,impound:read", "legacy_yard_operator")).status, 403);
+    assert.equal((await request(base, "GET", "", tenantId, adminId, undefined, "auction:manage,impound:read", "legacy_yard_operator")).status, 403);
+    assert.equal((await request(base, "GET", "", tenantId, adminId, undefined, "screen:patios.auctions,auction:manage", "legacy_yard_operator")).status, 403);
   });
 });
 
@@ -333,7 +336,8 @@ test("T-10 evento (JWT real): gate de módulo classifica as rotas; 403 por permi
       await consulta("POST", `/${eventId}/cancel`, { expectedVersion: 2, reason: "Negado" }),
     ];
     const gerente = await ator(comPatios.id, ["manager"]);
-    negadas.push(await gerente("GET", ""), await gerente("GET", `/${eventId}`));
+    assert.equal((await gerente("GET", "")).status, 200, "manager sem a tela do pátio lê a lista");
+    assert.equal((await gerente("GET", `/${eventId}`)).status, 200, "manager sem a tela do pátio lê o detalhe");
     for (const row of negadas) {
       assert.equal(row.status, 403, JSON.stringify(row.body));
       assert.notEqual(row.reason, "route_module_unclassified");
