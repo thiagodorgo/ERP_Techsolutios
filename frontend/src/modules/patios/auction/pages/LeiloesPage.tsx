@@ -310,10 +310,10 @@ export function LeiloesPage() {
 // CSV dos leilões da lista (o botão "Exportar" do cabeçalho). Só o que está à vista; sem id de filial nem token (§2.8).
 function exportAuctionsCsv(events: readonly AuctionEventListItem[], today: string): void {
   if (typeof document === "undefined" || events.length === 0) return;
-  const header = ["Nome", "Data do leilão", "Data do edital", "Classificação", "Situação", "Filial", "Veículos"];
+  const header = ["Nome", "Data do leilão", "Classificação", "Situação", "Filial", "Veículos"];
   const rows = events.map((event) => {
     const situation = event.status === "CANCELLED" ? "Cancelado" : event.status === "PUBLISHED" ? (event.auctionOn < today ? "Data já passou" : "Lote preparado") : "Lote em preparação";
-    return [event.name, formatDateBr(event.auctionOn), formatDateBr(event.edictOn), event.classificationLabel ?? "", situation, event.branchName ?? "", event.lotCount == null ? "" : String(event.lotCount)];
+    return [event.name, formatDateBr(event.auctionOn), event.classificationLabel ?? "", situation, event.branchName ?? "", event.lotCount == null ? "" : String(event.lotCount)];
   });
   const csv = [header, ...rows].map((cells) => cells.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(";")).join("\r\n");
   const blob = new Blob([`﻿${csv}`], { type: "text/csv;charset=utf-8;" });

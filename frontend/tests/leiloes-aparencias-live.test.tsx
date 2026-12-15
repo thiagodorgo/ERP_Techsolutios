@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test, { after } from "node:test";
 
-import { elements, hasClass, installMiniDom, propsOf, serialize, text, type MiniDomElement, type MiniDomNode } from "./helpers/mini-dom";
+import { elements, hasClass, installMiniDom, MiniDomElement, propsOf, serialize, text, type MiniDomNode } from "./helpers/mini-dom";
 import { AUCTION_EVENTS, AUCTION_FUNNEL, AUCTION_FUNNEL_PROCESSES, AUCTION_SUMMARY, eventDetail, eventLots } from "./helpers/leiloes-aparencias.fixture";
 
 // B-LEG-M06-01 (01c) — Leilões REAL (`LeiloesPage`, o contêiner) montada com o menu de aparência REAL
@@ -132,6 +132,29 @@ const menuItem = (container: MiniDomNode, label: string) =>
     .flatMap((group) => elements(group, (el) => el.getAttribute("role") === "menuitemradio" && text(el).includes(label)))[0];
 const countCalls = (pattern: RegExp) => calls.filter((call) => pattern.test(call)).length;
 
+// Aciona o export e devolve o texto dos CSVs gerados. O mini-dom não registra props de React em âncoras criadas por
+// `document.createElement`, então o clique da âncora do exportador é neutralizado; o Blob é capturado no createObjectURL.
+async function captureCsv(run: () => Promise<void>): Promise<readonly string[]> {
+  const blobs: Blob[] = [];
+  const originalCreate = URL.createObjectURL;
+  const originalRevoke = URL.revokeObjectURL;
+  const originalClick = MiniDomElement.prototype.click;
+  URL.createObjectURL = (blob: Blob) => {
+    blobs.push(blob);
+    return "blob:leiloes-csv";
+  };
+  URL.revokeObjectURL = () => undefined;
+  MiniDomElement.prototype.click = () => undefined;
+  try {
+    await run();
+  } finally {
+    URL.createObjectURL = originalCreate;
+    URL.revokeObjectURL = originalRevoke;
+    MiniDomElement.prototype.click = originalClick;
+  }
+  return Promise.all(blobs.map((blob) => blob.text()));
+}
+
 async function mount(entry = "/patios/leiloes", summaryStatus = 200) {
   seedSessionAndContext();
   installFetch(summaryStatus);
@@ -239,7 +262,7 @@ test("[LL5] a aba 'Veículos no funil' mostra as 6 etapas e os processos; clicar
   }
 });
 
-test("[T-01c-L-01] as três aparências mostram Lote preparado e Lote em preparação sem a linguagem operacional antiga", async () => {
+test("[T-01c-L-01] três aparências usam aviso de lote sem ação de envio", async () => {
   const { container, unmount } = await mount();
   try {
     for (const option of ["A · Lista padrão com indicadores", "B · Lista com painel analítico", "C · Agenda do leilão"]) {
@@ -247,6 +270,7 @@ test("[T-01c-L-01] as três aparências mostram Lote preparado e Lote em prepara
       const html = serialize(container);
       assert.match(html, /Lote preparado/, `${option}: estado preparado`);
       assert.match(html, /Lote em preparação/, `${option}: estado em preparação`);
+      assert.match(html, /Lote ainda não enviado ao leiloeiro/, `${option}: aviso aprovado sem ação de envio`);
       assert.doesNotMatch(html, /publicar o edital|edital (?:ainda )?(?:não )?publicado/i, `${option}: linguagem operacional antiga ausente`);
     }
   } finally {
@@ -268,9 +292,32 @@ test("[T-01c-L-02] rascunho e preparado não oferecem envio fingido nem chamam a
   }
 });
 
-test("[T-01c-L-03] Data do edital permanece no cadastro, na correção e no detalhe", async () => {
+test("[T-01c-L-03] lista usa Data do leilão e auction_on; edital regulatório permanece fora da lista", async () => {
   const { container, unmount } = await mount();
   try {
+    // Antes de abrir o detalhe: as três aparências têm uma única coluna DATA DO LEILÃO ligada a auction_on.
+    for (const option of ["A · Lista padrão com indicadores", "B · Lista com painel analítico", "C · Agenda do leilão"]) {
+      await press(menuItem(container, option));
+      assert.match(serialize(container), /DATA DO LEILÃO/, `${option}: cabeçalho único da data do leilão`);
+      assert.doesNotMatch(serialize(container), /DATA DO EDITAL/, `${option}: sem coluna Data do edital na lista`);
+      const pubRow = row(container, "evt-pub");
+      assert.ok(pubRow, `${option}: linha do leilão de abril presente`);
+      assert.match(text(pubRow), /10\/04\/2026/, `${option}: célula ligada a auction_on (10/04/2026)`);
+      assert.doesNotMatch(text(pubRow), /25\/03\/2026/, `${option}: célula não mostra edict_on (25/03/2026)`);
+    }
+
+    await press(menuItem(container, "A · Lista padrão com indicadores"));
+
+    // O CSV do botão Exportar usa uma única coluna Data do leilão, ligada a auction_on.
+    const csvs = await captureCsv(() => press(buttonText(container, "Exportar")));
+    assert.equal(csvs.length, 1, "um único CSV exportado");
+    const csv = csvs[0];
+    assert.match(csv, /"Data do leilão"/, "CSV com a coluna Data do leilão");
+    assert.doesNotMatch(csv, /"Data do edital"/, "CSV sem a coluna Data do edital");
+    assert.match(csv, /10\/04\/2026/, "CSV ligado a auction_on (evt-pub)");
+    assert.doesNotMatch(csv, /25\/03\/2026/, "CSV não traz edict_on (evt-pub)");
+
+    // A informação regulatória "Data do edital" permanece no cadastro, na correção e no detalhe.
     await press(buttonText(container, "Novo leilão"));
     assert.match(text(dialogs(container)[0]), /Data do edital/, "campo no cadastro");
     assert.doesNotMatch(text(dialogs(container)[0]), /publicar o edital/i, "cadastro sem ação de publicação fingida");

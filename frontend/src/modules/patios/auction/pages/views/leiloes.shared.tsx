@@ -105,7 +105,7 @@ export function eventAlerts(item: AuctionEventListItem, today: string): string[]
   if (item.classificationPending) alerts.push("Classe do sistema antigo sem correspondência aprovada");
   else if (!item.classification) alerts.push("Sem classificação: defina antes de preparar o lote");
   const d = daysUntil(item.auctionOn, today);
-  if (item.status === "DRAFT" && d !== null && d >= 0 && d <= 45) alerts.push(`Lote ainda em preparação e o leilão está a ${d} dia${d === 1 ? "" : "s"}`);
+  if (item.status === "DRAFT" && d !== null && d >= 0 && d <= 45) alerts.push(`Lote ainda não enviado ao leiloeiro e o leilão está a ${d} dia${d === 1 ? "" : "s"}`);
   if (item.status === "DRAFT" && (item.lotCount ?? 0) === 0) alerts.push("Nenhum veículo incluído");
   return alerts;
 }
@@ -275,7 +275,6 @@ export function eventColumns(model: LeiloesViewModel): DenseColumn<AuctionEventL
         );
       },
     },
-    { key: "edictOn", header: "DATA DO EDITAL", width: 116, tabular: true, render: (item) => (item.edictOn ? <span className="pat-mono">{formatDateBr(item.edictOn)}</span> : <span style={{ color: NEUTRAL_FG }}>Sem edital</span>) },
     { key: "classificacao", header: "CLASSIFICAÇÃO", width: 160, render: (item) => <ClassificationChip item={item} /> },
     { key: "situacao", header: "SITUAÇÃO", width: 148, render: (item) => <SituationChip item={item} today={today} /> },
     { key: "filial", header: "FILIAL", width: 108, render: (item) => item.branchName ?? <span style={{ color: NEUTRAL_FG }}>—</span> },
