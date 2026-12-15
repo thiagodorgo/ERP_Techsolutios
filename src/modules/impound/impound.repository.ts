@@ -20,8 +20,11 @@ import type {
   IntakeInspectionVersion,
   IntakeState,
   InvalidateInspectionPhotoInput,
+  PhotoPosition,
+  PhotoStage,
   UpsertIntakeInspectionInput,
 } from "./impound.intake.types.js";
+import { entryDraftContentMatches, entryDraftRevision } from "./impound.intake.js";
 import type {
   AppendEventInput,
   AppendEventResult,
@@ -190,6 +193,17 @@ export type InvalidateInspectionPhotoResult = {
   readonly process: ImpoundProcess;
 };
 
+// B-LEG-M10-04b — fatos mínimos para classificar replay/conflito de foto antes do storage.
+export type InspectionPhotoReplayFacts = {
+  readonly id: string;
+  readonly stage: PhotoStage;
+  readonly position: PhotoPosition;
+  readonly status: string;
+  readonly checksumSha256?: string;
+  readonly sizeBytes?: number;
+  readonly createdAt: Date;
+};
+
 // Cross-anchor (I2): registro em store INDEPENDENTE na MESMA operação do append (no Prisma = audit_logs). No
 // InMemory é uma lista própria — exposta p/ teste, sem PII (só tenantId/processId/seq/hash).
 export type CustodyAuditAnchor = {
@@ -245,6 +259,7 @@ export interface ImpoundRepository {
   findInspectionByProcess(tenantId: string, processId: string): Promise<IntakeInspection | undefined>;
   upsertInspection(input: UpsertIntakeInspectionInput): Promise<IntakeInspection>;
   addInspectionPhoto(input: AddInspectionPhotoInput): Promise<AddInspectionPhotoResult>;
+  findInspectionPhotoByClientActionKey(tenantId: string, inspectionId: string, clientActionKey: string): Promise<InspectionPhotoReplayFacts | undefined>;
   listInspectionPhotos(tenantId: string, inspectionId: string): Promise<readonly InspectionPhoto[]>;
   // Ω5P PR-17b — leitura ESTREITA de TODAS as fotos de vistoria do PROCESSO (não de 1 inspectionId isolada) —
   // usada para RECOMPUTAR o opaqueRef contra o CONJUNTO COMPLETO (requisito C4: sem early-return). Nenhum
@@ -305,6 +320,7 @@ type StoredInspectionPhoto = InspectionPhoto & {
   readonly storageKey?: string;
   readonly checksumSha256?: string;
   readonly uploadedBy?: string;
+  readonly clientActionId?: string;
 };
 
 export class InMemoryImpoundRepository implements ImpoundRepository {
@@ -1172,6 +1188,17 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       createdAt: now,
       updatedAt: now,
     };
+    if (current) {
+      const enforceDraftRevision = input.expectedDraftRevision !== undefined;
+      if (enforceDraftRevision) {
+        if (entryDraftContentMatches(current, input)) {
+          return current;
+        }
+        if (input.expectedDraftRevision !== entryDraftRevision(current)) {
+          throw new ImpoundError(409, "IMPOUND_CONFLICT", "entry_draft_conflict", "O rascunho mudou desde a captura; recarregue antes de salvar.");
+        }
+      }
+    }
     const updated: IntakeInspection = {
       ...base,
       inspectedAt: input.inspectedAt ?? base.inspectedAt,
@@ -1226,6 +1253,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       storageKey: input.storageKey,
       checksumSha256: input.checksumSha256,
       uploadedBy: input.actorId,
+      clientActionId: input.clientActionId,
       presentationId: input.presentationId,
       releaseId: input.releaseId,
     };
@@ -1252,6 +1280,28 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       releaseId: photo.releaseId,
     };
     return { photo: publicPhoto, process: withEvent };
+  }
+
+  async findInspectionPhotoByClientActionKey(
+    tenantId: string,
+    inspectionId: string,
+    clientActionKey: string,
+  ): Promise<InspectionPhotoReplayFacts | undefined> {
+    const photo = this.photos.find(
+      (entry) => entry.tenantId === tenantId
+        && entry.inspectionId === inspectionId
+        && entry.clientActionId === clientActionKey,
+    );
+    if (!photo) return undefined;
+    return {
+      id: photo.id,
+      stage: photo.stage,
+      position: photo.position,
+      status: photo.status,
+      checksumSha256: photo.checksumSha256,
+      sizeBytes: photo.sizeBytes,
+      createdAt: photo.createdAt,
+    };
   }
 
   async listInspectionPhotos(tenantId: string, inspectionId: string): Promise<readonly InspectionPhoto[]> {

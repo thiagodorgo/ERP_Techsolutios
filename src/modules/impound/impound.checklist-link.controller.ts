@@ -115,6 +115,14 @@ export function toYardChecklistAvailabilityDto(availability: YardChecklistAvaila
     process_id: availability.processId,
     phase: availability.phase,
     vehicle_inspection_type: availability.vehicleInspectionType,
+    photo_requirements: availability.photoRequirements.map((requirement) => ({
+      position: requirement.position,
+      label: requirement.label,
+      stage: requirement.stage,
+      how_to: requirement.howTo,
+      required: requirement.required,
+      recommended: requirement.recommended,
+    })),
     template: {
       id: template.id,
       name: template.name,

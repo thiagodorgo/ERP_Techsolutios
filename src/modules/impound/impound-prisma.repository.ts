@@ -11,7 +11,7 @@ import { PrismaVehicleIdentityRepository } from "../vehicle-identities/vehicle-i
 import { PrismaImpoundChecklistLinkRepository } from "./impound.checklist-link-prisma.repository.js";
 import type { EntryCorrectionScope } from "./impound-entry-correction.js";
 import { computeEventHash, genesisHash, type CrossAnchor } from "./impound.hashchain.js";
-import { resolveRequiredPhotoSets } from "./impound.intake.js";
+import { entryDraftContentMatches, entryDraftRevision, resolveRequiredPhotoSets } from "./impound.intake.js";
 import type { InspectionReviewFacts } from "./impound.inspection-review.js";
 import { appendOutboxEventTx, buildOutboxPayloadFromCustodyEvent } from "./impound.outbox.repository.js";
 import {
@@ -26,6 +26,7 @@ import {
   type ChainSnapshot,
   type CompleteInspectionResult,
   type ImpoundRepository,
+  type InspectionPhotoReplayFacts,
   type SpotAccessScope,
   type InvalidateInspectionPhotoResult,
 } from "./impound.repository.js";
@@ -990,82 +991,103 @@ export class PrismaImpoundRepository implements ImpoundRepository {
   }
 
   async upsertInspection(input: UpsertIntakeInspectionInput): Promise<IntakeInspection> {
-    const current = await this.client.intakeInspection.findFirst({ where: { tenant_id: input.tenantId, process_id: input.processId } });
+    const entryInsertInspectedAt = input.inspectedAt ?? new Date();
+    const signatureStatus = input.signatureStatus ?? "ABSENT";
+    let inspectionId = await this.lockIntakeInspectionId(input.tenantId, input.processId);
     let inspection: IntakeInspection;
     try {
-      if (!current) {
-        const created = await this.client.intakeInspection.create({
-          data: {
-            tenant_id: input.tenantId,
-            process_id: input.processId,
-            inspected_at: input.inspectedAt ?? new Date(),
-            agent_name: input.agentName ?? null,
-            bodywork_state: input.bodyworkState ?? null,
-            paint_state: input.paintState ?? null,
-            tires_state: input.tiresState ?? null,
-            internal_objects: input.internalObjects ?? null,
-            missing_equipment: input.missingEquipment ?? null,
-            odometer_km: input.odometerKm ?? null,
-            // B-LEG-M02-13a — Ficha de Avaliação (aditiva, NULA por padrão).
-            door_count: input.doorCount ?? null,
-            manufacture_year: input.manufactureYear ?? null,
-            plate_condition: input.plateCondition ?? null,
-            fuel_type: input.fuelType ?? null,
-            fuel_quantity: input.fuelQuantity ?? null,
-            has_key: input.hasKey ?? null,
-            observations: input.observations ?? null,
-            signer_name: input.signerName ?? null,
-            signature_status: input.signatureStatus ?? "ABSENT",
-            signed_at: input.signedAt ?? null,
-            created_by: input.actorId ?? null,
-            updated_by: input.actorId ?? null,
-          },
-        });
-        inspection = mapInspection(created);
-      } else {
-        // B-LEG-M02-10b — a vistoria CONCLUÍDA não se sobrescreve pelo PUT: a correção é por versão nova. O
-        // serviço já recusa antes; aqui a gravação é condicional a `completed_at IS NULL`, o que fecha a corrida
-        // com uma conclusão concorrente (o UPDATE reavalia o WHERE depois de esperar a linha).
-        if (current.completed_at) throw inspectionAlreadyCompletedError();
-        const guarded = await this.client.intakeInspection.updateMany({
-          where: { id: current.id, completed_at: null },
-          data: compact({
-            inspected_at: input.inspectedAt,
-            agent_name: input.agentName,
-            bodywork_state: input.bodyworkState,
-            paint_state: input.paintState,
-            tires_state: input.tiresState,
-            internal_objects: input.internalObjects,
-            missing_equipment: input.missingEquipment,
-            odometer_km: input.odometerKm,
-            // B-LEG-M02-13a — Ficha de Avaliação (compact: undefined não entra no UPDATE).
-            door_count: input.doorCount,
-            manufacture_year: input.manufactureYear,
-            plate_condition: input.plateCondition,
-            fuel_type: input.fuelType,
-            fuel_quantity: input.fuelQuantity,
-            has_key: input.hasKey,
-            observations: input.observations,
-            signer_name: input.signerName,
-            signature_status: input.signatureStatus,
-            signed_at: input.signedAt,
-            updated_by: input.actorId,
-          }),
-        });
-        if (guarded.count !== 1) throw inspectionAlreadyCompletedError();
-        const updated = await this.client.intakeInspection.findFirstOrThrow({ where: { id: current.id } });
-        inspection = mapInspection(updated);
+      if (!inspectionId) {
+        const inserted = await this.client.$queryRaw<Array<{ id: string }>>`
+          INSERT INTO impound_intake_inspections (
+            tenant_id, process_id, inspected_at, agent_name, bodywork_state, paint_state, tires_state,
+            internal_objects, missing_equipment, odometer_km, door_count, manufacture_year, plate_condition,
+            fuel_type, fuel_quantity, has_key, observations, signer_name, signature_status,
+            signed_at, created_by, updated_by
+          ) VALUES (
+            ${input.tenantId}::uuid, ${input.processId}::uuid, ${entryInsertInspectedAt}::timestamptz,
+            ${input.agentName ?? null}, ${input.bodyworkState ?? null}, ${input.paintState ?? null},
+            ${input.tiresState ?? null}, ${input.internalObjects ?? null}, ${input.missingEquipment ?? null},
+            ${input.odometerKm ?? null}::numeric, ${input.doorCount ?? null}::int, ${input.manufactureYear ?? null}::int,
+            ${input.plateCondition ?? null}, ${input.fuelType ?? null},
+            ${input.fuelQuantity ?? null}::numeric, ${input.hasKey ?? null}::boolean,
+            ${input.observations ?? null}, ${input.signerName ?? null},
+            ${signatureStatus}, ${input.signedAt ?? null}::timestamptz, ${input.actorId ?? null}::uuid,
+            ${input.actorId ?? null}::uuid
+          )
+          ON CONFLICT (tenant_id, process_id) DO NOTHING
+          RETURNING id
+        `;
+        inspectionId = inserted[0]?.id;
+        if (!inspectionId) {
+          inspectionId = await this.lockIntakeInspectionId(input.tenantId, input.processId);
+        }
       }
+
+      const currentRow = await this.client.intakeInspection.findUniqueOrThrow({ where: { id: inspectionId! } });
+      // B-LEG-M02-10b — a vistoria CONCLUÍDA não se sobrescreve pelo PUT: a correção é por versão nova.
+      if (currentRow.completed_at) throw inspectionAlreadyCompletedError();
+
+      // B-LEG-M10-04b — o curto-circuito de A-11 roda ANTES da comparação de revisão e SÓ para linha aberta.
+      const current = mapInspection(currentRow);
+      const enforceDraftRevision = input.expectedDraftRevision !== undefined;
+      const expectedDraftRevision = input.expectedDraftRevision;
+      if (enforceDraftRevision) {
+        if (entryDraftContentMatches(current, input)) {
+          return current;
+        }
+      }
+      if (expectedDraftRevision !== undefined) {
+        if (expectedDraftRevision !== entryDraftRevision(current)) {
+          throw new ImpoundError(409, "IMPOUND_CONFLICT", "entry_draft_conflict", "O rascunho mudou desde a captura; recarregue antes de salvar.");
+        }
+      }
+      const guarded = await this.client.intakeInspection.updateMany({
+        where: { id: current.id, completed_at: null },
+        data: compact({
+          inspected_at: input.inspectedAt,
+          agent_name: input.agentName,
+          bodywork_state: input.bodyworkState,
+          paint_state: input.paintState,
+          tires_state: input.tiresState,
+          internal_objects: input.internalObjects,
+          missing_equipment: input.missingEquipment,
+          odometer_km: input.odometerKm,
+          // B-LEG-M02-13a — Ficha de Avaliação (compact: undefined não entra no UPDATE).
+          door_count: input.doorCount,
+          manufacture_year: input.manufactureYear,
+          plate_condition: input.plateCondition,
+          fuel_type: input.fuelType,
+          fuel_quantity: input.fuelQuantity,
+          has_key: input.hasKey,
+          observations: input.observations,
+          signer_name: input.signerName,
+          signature_status: input.signatureStatus,
+          signed_at: input.signedAt,
+          updated_by: input.actorId,
+        }),
+      });
+      if (guarded.count !== 1) throw inspectionAlreadyCompletedError();
+      const updated = await this.client.intakeInspection.findUniqueOrThrow({ where: { id: current.id } });
+      inspection = mapInspection(updated);
     } catch (error) {
       throw translateImpoundError(error);
     }
     // Ω-VID PR-05 FIX-JUNTA (D-Ω-VID-05-SEED) — se a vistoria trouxe uma placa CONFIRMADA, reconcilia
-    // ImpoundProcess.identity_id NA MESMA tx RLS (this.client já é a tx do RlsPrismaImpoundRepository). É o
-    // caminho de correção da colisão-POR-REUSO: a vistoria é a fonte de verdade da identidade (D-Ω5P-REC-10).
+    // ImpoundProcess.identity_id NA MESMA tx RLS (this.client já é a tx do RlsPrismaImpoundRepository).
     if (input.confirmedPlateKey) {
       await this.reconcileIdentityFromConfirmedPlate(input.tenantId, input.processId, input.confirmedPlateKey, input.actorId);
     }
     return inspection;
+  }
+
+  private async lockIntakeInspectionId(tenantId: string, processId: string): Promise<string | undefined> {
+    const rows = await this.client.$queryRaw<Array<{ id: string }>>`
+      SELECT id
+      FROM impound_intake_inspections
+      WHERE tenant_id = ${tenantId}::uuid AND process_id = ${processId}::uuid
+      FOR UPDATE
+    `;
+    return rows[0]?.id;
   }
 
   // Ω-VID PR-05 FIX-JUNTA (D-Ω-VID-05-SEED) — RE-RESOLVE e RE-APONTA ImpoundProcess.identity_id para a identidade
@@ -1134,6 +1156,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
         checksum_sha256: input.checksumSha256 ?? null,
         storage_provider: input.storageProvider ?? null,
         storage_key: input.storageKey ?? null,
+        client_action_id: input.clientActionId ?? null,
         file_url: input.fileUrl,
         size_bytes: input.sizeBytes ?? null,
         status: "stored",
@@ -1183,6 +1206,33 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       orderBy: [{ created_at: "asc" }],
     });
     return this.enrichInspectionPhotos(tenantId, rows);
+  }
+
+  async findInspectionPhotoByClientActionKey(
+    tenantId: string,
+    inspectionId: string,
+    clientActionKey: string,
+  ): Promise<InspectionPhotoReplayFacts | undefined> {
+    const row = await this.client.attachment.findFirst({
+      where: {
+        tenant_id: tenantId,
+        entity_type: "impound_intake_inspection",
+        entity_id: inspectionId,
+        client_action_id: clientActionKey,
+        deleted_at: null,
+      },
+      orderBy: [{ created_at: "desc" }],
+    });
+    if (!row) return undefined;
+    return {
+      id: row.id,
+      stage: (row.metadata as { stage?: PhotoStage } | undefined)?.stage ?? "ENTRY",
+      position: (row.metadata as { position?: PhotoPosition } | undefined)?.position ?? "ADDITIONAL_01",
+      status: row.status,
+      checksumSha256: row.checksum_sha256 ?? undefined,
+      sizeBytes: row.size_bytes ?? undefined,
+      createdAt: row.created_at,
+    };
   }
 
   async listRepairPhotos(tenantId: string, inspectionId: string, presentationId: string): Promise<readonly InspectionPhoto[]> {
@@ -2053,6 +2103,10 @@ export class RlsPrismaImpoundRepository implements ImpoundRepository {
 
   addInspectionPhoto(input: AddInspectionPhotoInput): Promise<AddInspectionPhotoResult> {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaImpoundRepository(tx).addInspectionPhoto(input));
+  }
+
+  findInspectionPhotoByClientActionKey(tenantId: string, inspectionId: string, clientActionKey: string): Promise<InspectionPhotoReplayFacts | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundRepository(tx).findInspectionPhotoByClientActionKey(tenantId, inspectionId, clientActionKey));
   }
 
   listInspectionPhotos(tenantId: string, inspectionId: string): Promise<readonly InspectionPhoto[]> {

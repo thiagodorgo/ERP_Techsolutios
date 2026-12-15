@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 import { deriveBusinessDate, parseBusinessDate } from "../../config/business-time.js";
 import { env } from "../../config/env.js";
 import {
@@ -32,6 +34,7 @@ import type { Tariff } from "../tariffs/tariff.types.js";
 import type { VehicleTypeRepository } from "../vehicle-types/vehicle-types.repository.js";
 import type { OccupancyService } from "../yard/yard.service.js";
 import { getMemoryYardRepositoryForTests } from "../yard/yard.service.js";
+import { yardSyncClientRunKey } from "./impound.checklist-link.service.js";
 import { verifyChain, type VerifyChainResult } from "./impound.hashchain.js";
 import {
   intakeCompletenessGaps,
@@ -45,6 +48,7 @@ import type {
   InspectionPhotoAttachment,
   IntakeInspection,
   IntakeInspectionVersion,
+  PhotoStage,
 } from "./impound.intake.types.js";
 import {
   parseInspectedAt,
@@ -138,6 +142,59 @@ export type InspectionView = {
 };
 
 type RawRecord = Record<string, unknown>;
+
+// B-LEG-M10-04b — ramo estreito do guincho (PUT da vistoria de entrada). Lista FECHADA dos campos de
+// recepção aceitos (pares de grafia já lidos por saveInspection). expected_draft_revision, stage e
+// phase são os únicos metadados permitidos.
+const entryDraftAllowedFields: ReadonlySet<string> = new Set([
+  "inspected_at", "inspectedAt",
+  "agent_name", "agentName",
+  "bodywork_state", "bodyworkState",
+  "paint_state", "paintState",
+  "tires_state", "tiresState",
+  "internal_objects", "internalObjects",
+  "missing_equipment", "missingEquipment",
+  "odometer_km", "odometerKm",
+  "door_count", "doorCount",
+  "manufacture_year", "manufactureYear",
+  "plate_condition", "plateCondition",
+  "fuel_type", "fuelType",
+  "fuel_quantity", "fuelQuantity",
+  "has_key", "hasKey",
+  "observations",
+  "signer_name", "signerName",
+  "signature_status", "signatureStatus",
+  "signed_at", "signedAt",
+  "expected_draft_revision", "expectedDraftRevision",
+  "stage", "phase",
+]);
+
+// Os cinco nomes de PLACA são recusados pela PRESENÇA (mesmo vazio/null): o ramo estreito do guincho
+// nunca confirma nem altera a identidade do veículo (A-06/R2).
+const entryPlateAliases = [
+  "confirmed_plate", "confirmedPlate",
+  "vehicle_plate", "vehiclePlate",
+  "plate",
+] as const;
+
+// Valida o corpo do PUT estreito em DOIS passos com motivos distintos (E-M4): (1) presença de qualquer
+// alias de placa → 400 entry_plate_not_allowed; (2) campo fora da lista fechada → 400 entry_field_not_allowed.
+function assertNarrowEntryDraftBody(body: RawRecord): void {
+  if (entryPlateAliases.some((alias) => Object.hasOwn(body, alias))) {
+    throw new ImpoundError(400, "IMPOUND_INVALID", "entry_plate_not_allowed", "A confirmação/edição de placa não é permitida no canal estreito de entrada.");
+  }
+  for (const key of Object.keys(body)) {
+    if (!entryDraftAllowedFields.has(key)) {
+      throw new ImpoundError(400, "IMPOUND_INVALID", "entry_field_not_allowed", `Campo não permitido no canal estreito de entrada: "${key}".`);
+    }
+  }
+}
+
+// B-LEG-M10-04b — predicado ESTREITO da foto ENTRY: quem tem só a chave do guincho jamais empresta a
+// autorização de DOCUMENTS/REPAIRS/EXIT; o pátio (impound:inspect) continua pelo predicado legado.
+function canRecordEntryPhoto(permissions: readonly string[], stage: PhotoStage): boolean {
+  return stage === "ENTRY" && permissions.includes("impound:record_entry_inspection");
+}
 
 // B-LEG-M12-12b — opções do modal de entrada manual (setor/filial e UOP).
 export type EntryBranchOption = { readonly id: string; readonly name: string; readonly kind: Branch["kind"] };
@@ -1568,6 +1625,21 @@ export class ImpoundService {
   async saveInspection(actor: ImpoundActorContext, processId: string, body: RawRecord): Promise<IntakeInspection> {
     const process = await this.get(actor, processId);
     assertNoSealWrite(body);
+    // B-LEG-M10-04b — ramo estreito do guincho: valida as chaves nominais ANTES dos parsers e da
+    // reconciliação de placa. O ramo com impound:inspect preserva os parsers e a reconciliação atuais.
+    const narrowEntryBranch = actor.permissions.includes("impound:record_entry_inspection");
+    if (narrowEntryBranch) {
+      assertNarrowEntryDraftBody(body);
+      const requestedStageRaw = body.stage ?? body.phase;
+      const requestedStage = typeof requestedStageRaw === "string" ? requestedStageRaw.trim().toUpperCase() : undefined;
+      const acceptsEntryStage = requestedStage === undefined || requestedStage === "ENTRY";
+      if (!acceptsEntryStage) {
+        throw new ImpoundError(400, "IMPOUND_INVALID", "entry_stage_not_allowed", "O canal estreito de entrada só aceita a fase ENTRY.");
+      }
+    }
+    const expectedDraftRevisionRaw = body.expected_draft_revision ?? body.expectedDraftRevision;
+    const expectedDraftRevision = typeof expectedDraftRevisionRaw === "string" ? expectedDraftRevisionRaw : undefined;
+    const enforceDraftRevision = narrowEntryBranch || expectedDraftRevision !== undefined;
     // B-LEG-M02-10b (A-06) — a vistoria CONCLUÍDA é prova: o PUT não a sobrescreve. A correção é por versão
     // nova, com motivo (POST .../inspection/versions). Recusa ANTES de qualquer gravação.
     const existing = await this.repository.findInspectionByProcess(actor.tenantId, process.id);
@@ -1605,6 +1677,7 @@ export class ImpoundService {
       signatureStatus: parseSignatureStatus(body.signature_status ?? body.signatureStatus),
       signedAt: parseNullableDate(body.signed_at ?? body.signedAt, "signed_at"),
       confirmedPlateKey: parseConfirmedPlateKey(body),
+      expectedDraftRevision: enforceDraftRevision ? expectedDraftRevision : undefined,
       actorId: actor.userId,
     });
   }
@@ -1659,11 +1732,42 @@ export class ImpoundService {
     const stage = parsePhotoStage(upload.stage);
     const mayUploadStage = actor.permissions.includes("impound:inspect")
       || (stage === "DOCUMENTS" && actor.permissions.includes("impound:photos_upload_documents"))
-      || (stage === "REPAIRS" && actor.permissions.includes("impound:photos_upload_repairs"));
+      || (stage === "REPAIRS" && actor.permissions.includes("impound:photos_upload_repairs"))
+      || canRecordEntryPhoto(actor.permissions, stage);
     if (!mayUploadStage) {
       throw new ImpoundError(403, "IMPOUND_PHOTO_FORBIDDEN", "forbidden", "Você não tem permissão para enviar fotos.");
     }
     const position = parsePhotoPosition(stage, upload.position);
+    // B-LEG-M10-04b — replay-safe: chave durável do usuário + ação; vazio ou acima do limite falha ANTES do
+    // storage. Replay igual devolve o mesmo DTO sem nova escrita; mesmo chave/conteúdo distinto = 409.
+    const normalizedClientActionId = upload.clientActionId === undefined ? undefined : upload.clientActionId.trim();
+    if (normalizedClientActionId !== undefined && (normalizedClientActionId.length === 0 || normalizedClientActionId.length > 128)) {
+      throw new ImpoundError(400, "IMPOUND_INVALID", "invalid_client_action_id", "client_action_id deve ter entre 1 e 128 caracteres.");
+    }
+    const clientActionKey = normalizedClientActionId === undefined
+      ? undefined
+      : yardSyncClientRunKey(actor.userId, normalizedClientActionId);
+    const uploadFingerprint = createHash("sha256").update(upload.file.buffer).digest("hex");
+    if (clientActionKey) {
+      const existing = await this.repository.findInspectionPhotoByClientActionKey(actor.tenantId, inspection.id, clientActionKey);
+      if (existing) {
+        const sameFingerprint = existing.stage === stage
+          && existing.position === position
+          && existing.checksumSha256 === uploadFingerprint
+          && existing.sizeBytes === upload.file.sizeBytes;
+        if (sameFingerprint) {
+          return {
+            id: existing.id,
+            stage: existing.stage,
+            position: existing.position,
+            status: existing.status,
+            createdAt: existing.createdAt,
+            duplicate: true,
+          };
+        }
+        throw new ImpoundError(409, "IMPOUND_PHOTO_CONFLICT", "photo_replay_conflict", "Mesma ação com conteúdo diferente; repita a captura com uma nova chave.");
+      }
+    }
     let repairPresentation: { readonly id: string; readonly releaseId: string } | undefined;
     if (stage === "REPAIRS") {
       const presentationId = upload.presentationId
@@ -1724,6 +1828,7 @@ export class ImpoundService {
         checksumSha256: stored.checksum,
         storageProvider: stored.storageProvider,
         storageKey: stored.storageKey,
+        clientActionId: clientActionKey,
         actorId: actor.userId,
         occurredAt: new Date(),
       });
