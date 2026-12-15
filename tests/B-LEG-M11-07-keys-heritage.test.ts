@@ -11,9 +11,11 @@ import { LEGACY_ACCESS_PERMISSION_KEYS } from "../src/modules/core-saas/permissi
 
 // B-LEG-M11-07 — M5 herancaAdmM1107: a herança de permissões dos administradores é provada por CATÁLOGO
 // (fonte única, sem banco e sem ator onipotente). Fatos medidos em catalog.ts:
-//   • super_admin (:774) = platform_admin (:1180) = semPresentationKeys(PERMISSION_CATALOG);
-//   • tenant_admin (:775) = TENANT_ADMIN_PERMISSIONS (:616-617) = catálogo SEM `platform:` e SEM as 4
-//     chaves born-blocked (presentation:read/manage/void + screen:patios.presentations, :582-587).
+//   • super_admin (:791) = semPresentationKeys(DEFAULT_ADMIN_PERMISSIONS); platform_admin (:1203)
+//     recebe ainda a exceção nominal legacy_import:write do B-LEG-M10-05p;
+//   • tenant_admin (:792) = TENANT_ADMIN_PERMISSIONS (:631-632) + as 4 chaves de apresentação (R4,
+//     decisoes-dono.md:1393) = DEFAULT_ADMIN_PERMISSIONS SEM `platform:` e `impound:record_entry_inspection`,
+//     COM as 4 chaves born-blocked (lista explícita). super_admin/platform_admin permanecem SEM as 4.
 // Asserções por igualdade de conjunto derivada dos exportados — nunca chaves hardcoded além do necessário.
 
 type KeySet = ReadonlySet<string>;
@@ -34,7 +36,11 @@ const LEGACY_IMPORT_WRITE_EXCEPTION: readonly string[] = ["legacy_import:write"]
 
 const expectedSuperAdmin = withoutBlocked([...catalog()]).filter((key) => !LEGACY_IMPORT_WRITE_EXCEPTION.includes(key));
 const expectedPlatformAdmin = [...expectedSuperAdmin, ...LEGACY_IMPORT_WRITE_EXCEPTION];
-const expectedTenantAdmin = withoutBlocked([...catalog()].filter((key) => !key.startsWith("platform:")));
+const delegatedOnly = (): KeySet => new Set(DELEGATED_ONLY_PERMISSIONS as readonly string[]);
+// R4 (decisoes-dono.md:1393): tenant_admin = catálogo sem `platform:` e sem as só-delegáveis, COM as 4 born-blocked.
+const expectedTenantAdmin = [...catalog()].filter(
+  (key) => !key.startsWith("platform:") && !delegatedOnly().has(key),
+);
 
 const sorted = (set: KeySet): string[] => [...set].sort();
 const sameSet = (actual: readonly string[] | undefined, expected: readonly string[]): void => {
@@ -94,7 +100,7 @@ test("B-LEG-M11-07 herancaAdmM1107: super_admin e platform_admin diferem exatame
   assert.equal(superSet.has("legacy_import:write"), false, "legacy_import:write nasce negado a super_admin");
 });
 
-test("B-LEG-M11-07 herancaAdmM1107: tenant_admin = catálogo sem platform: e sem born-block", () => {
+test("B-LEG-M11-07 herancaAdmM1107: tenant_admin = catálogo sem platform: (com as 4 chaves born-blocked)", () => {
   sameSet(ROLE_PERMISSIONS.tenant_admin, expectedTenantAdmin);
 
   // Sem nenhuma chave platform:* (território só dos super-papéis).
@@ -104,17 +110,32 @@ test("B-LEG-M11-07 herancaAdmM1107: tenant_admin = catálogo sem platform: e sem
       assert.equal(tenant.has(key), false, `tenant_admin não herda ${key}`);
     }
   }
-  // Sem nenhuma chave born-blocked (fail-closed explícito, catalog.ts:589-594).
-  for (const key of blocked()) {
-    assert.equal(tenant.has(key), false, `tenant_admin nasce sem ${key}`);
+  // R4 (decisoes-dono.md:1393): as 4 chaves born-blocked ESTÃO; a única só-delegável
+  // (impound:record_entry_inspection) continua FORA do tenant_admin (nasce só por concessão individual).
+  for (const key of PRESENTATION_ADMIN_BORN_BLOCKED) {
+    assert.equal(tenant.has(key), true, `tenant_admin recebe ${key} (R4)`);
+  }
+  for (const key of DELEGATED_ONLY_PERMISSIONS) {
+    assert.equal(tenant.has(key as string), false, `tenant_admin não herda ${key} (delegada-only)`);
   }
 });
 
-test("B-LEG-M11-07 herancaAdmM1107: tenant_admin ∪ platform:* === platform_admin", () => {
+test("B-LEG-M11-07 herancaAdmM1107: tenant_admin ∪ platform:* === platform_admin ∪ born-block", () => {
   const tenant = new Set(ROLE_PERMISSIONS.tenant_admin);
   const platformKeys = [...catalog()].filter((key) => key.startsWith("platform:"));
   const union = new Set([...tenant, ...platformKeys]);
-  assert.deepEqual(sorted(union), sorted(new Set(ROLE_PERMISSIONS.platform_admin)));
+  const platformPlusBlocked = new Set([
+    ...ROLE_PERMISSIONS.platform_admin,
+    ...PRESENTATION_ADMIN_BORN_BLOCKED,
+  ]);
+  assert.deepEqual(sorted(union), sorted(platformPlusBlocked));
+
+  const superPlusBlocked = new Set([
+    ...ROLE_PERMISSIONS.super_admin,
+    ...PRESENTATION_ADMIN_BORN_BLOCKED,
+    ...LEGACY_IMPORT_WRITE_EXCEPTION,
+  ]);
+  assert.deepEqual(sorted(union), sorted(superPlusBlocked));
 });
 
 test("B-LEG-M11-07 herancaAdmM1107: as 22 chaves chegam por herança aos 3 administradores", () => {

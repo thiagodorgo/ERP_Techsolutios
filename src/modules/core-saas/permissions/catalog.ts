@@ -421,8 +421,9 @@ export const PERMISSION_CATALOG = [
   "screen:mobile.towInspection",
   "parties:update_address",
   // B-LEG-M05-08a — Veículos a apresentar (repasse-leilao-023/024/025). Chaves NOVAS que nascem BLOQUEADAS para
-  // super_admin, platform_admin e tenant_admin (decisoes-dono.md ideia 5): ver PRESENTATION_ADMIN_BORN_BLOCKED.
-  // A distribuição é por concessão explícita aos demais papéis (manager, operator e perfis legados).
+  // super_admin e platform_admin (decisoes-dono.md ideia 5): ver PRESENTATION_ADMIN_BORN_BLOCKED.
+  // tenant_admin foi LIBERADO por decisão explícita do dono (decisoes-dono.md:1393, M05-08 = A) via a lista
+  // PRESENTATION_PERMISSIONS_BY_ROLE.tenant_admin — os demais papéis recebem por concessão explícita.
   "presentation:read",
   "presentation:manage",
   "presentation:void",
@@ -604,11 +605,10 @@ export const PRESENTATION_ADMIN_BORN_BLOCKED: ReadonlySet<Permission> = new Set<
   "screen:patios.presentations",
 ]);
 
-// tenant_admin permanece fail-closed até o dono responder a pergunta registrada no plano (liberação explícita).
+// tenant_admin foi LIBERADO (decisoes-dono.md:1393, M05-08 = A): super_admin e platform_admin seguem fail-closed.
 export const PRESENTATION_BORN_BLOCKED_ROLES: ReadonlySet<Role> = new Set<Role>([
   "super_admin",
   "platform_admin",
-  "tenant_admin",
 ]);
 
 // Predicado absoluto: qualquer papel bloqueado entre os papéis do ator bloqueia as 4 chaves no efetivo FINAL,
@@ -652,12 +652,14 @@ const TENANT_ADMIN_PERMISSIONS = insertAfter(
   "legacy_import:read_reconciliation",
 );
 
-// Distribuição aprovada das 4 chaves (PLANO/M05.md:330-352, R-1866): SÓ papéis não administradores, 28 pares.
+// Distribuição aprovada das 4 chaves (PLANO/M05.md:330-352, R-1866): 28 pares não-administradores + tenant_admin
+// (decisao do dono M05-08 = A, decisoes-dono.md:1393) — 32 pares ao todo. super_admin/platform_admin seguem bloqueados.
 // A ordem de cada lista é a de apensar ao FIM da lista do papel (o evento RBAC `grant` sem `after`).
 const PRESENTATION_READ_KEYS = ["presentation:read", "screen:patios.presentations"] as const;
 const PRESENTATION_MANAGE_KEYS = [...PRESENTATION_READ_KEYS, "presentation:manage"] as const;
 const PRESENTATION_VOID_KEYS = [...PRESENTATION_MANAGE_KEYS, "presentation:void"] as const;
 export const PRESENTATION_PERMISSIONS_BY_ROLE = {
+  tenant_admin: [...PRESENTATION_VOID_KEYS],
   manager: ["presentation:read", "presentation:manage", "presentation:void", "screen:patios.presentations"],
   operator: [...PRESENTATION_READ_KEYS],
   legacy_consultation: [...PRESENTATION_READ_KEYS],
@@ -807,7 +809,7 @@ for (const role of LEGACY_ACCESS_ROLE_KEYS) {
 
 export const ROLE_PERMISSIONS = {
   super_admin: withoutPresentationAdminKeys(DEFAULT_ADMIN_PERMISSIONS),
-  tenant_admin: TENANT_ADMIN_PERMISSIONS,
+  tenant_admin: [...TENANT_ADMIN_PERMISSIONS, ...PRESENTATION_PERMISSIONS_BY_ROLE.tenant_admin],
   manager: [
     "faq:read",
     "faq:manage",

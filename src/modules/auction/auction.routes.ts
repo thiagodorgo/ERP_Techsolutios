@@ -39,7 +39,8 @@ export function createAuctionRouter(
 ): Router {
   const router = Router();
   const controller = new AuctionController(resolveService);
-  const eventController = new AuctionEventController(resolveEventService);
+  // B-LEG-M06-04: passa resolveService para o eventController para os novos endpoints de resultado/retirada
+  const eventController = new AuctionEventController(resolveEventService, resolveService);
   const settlementController = new AuctionSettlementController(resolveSettlementService);
 
   router.use(tenantContextMiddleware);
@@ -77,6 +78,18 @@ export function createAuctionRouter(
     sendResult(response, await eventController.listEligible(request))));
   router.post("/auction-events/:eventId/publish", eventScreen, eventManage, handleAsyncRoute(async (request, response) =>
     sendResult(response, await eventController.publish(request))));
+  // B-LEG-M06-04 — resultado em lote (tela + record_result + transition)
+  router.post("/auction-events/:eventId/results",
+    eventScreen, requirePermission(AUCTION_PERMISSIONS.recordResult), requirePermission(AUCTION_PERMISSIONS.transition),
+    handleAsyncRoute(async (request, response) => sendResult(response, await eventController.recordResults(request))));
+  // B-LEG-M06-04 — importação de arquivo (tela + record_result + transition)
+  router.post("/auction-events/:eventId/result-import",
+    eventScreen, requirePermission(AUCTION_PERMISSIONS.recordResult), requirePermission(AUCTION_PERMISSIONS.transition),
+    handleAsyncRoute(async (request, response) => sendResult(response, await eventController.importResults(request))));
+  // B-LEG-M06-04 — retirada de lote (tela + manage + transition)
+  router.post("/auction-events/:eventId/lots/:lotId/withdraw",
+    eventScreen, requirePermission(AUCTION_PERMISSIONS.manage), requirePermission(AUCTION_PERMISSIONS.transition),
+    handleAsyncRoute(async (request, response) => sendResult(response, await eventController.withdrawLot(request))));
 
   // Leitura das tentativas + strikeCount derivado (impound:read). Paths de 3/4 segmentos — sem colisão com o router de
   // impound (.../events, .../verify, .../inspection, .../spot, .../notifications), de charging (.../charges*) nem de
