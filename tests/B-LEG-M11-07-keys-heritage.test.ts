@@ -27,8 +27,13 @@ const blocked = (): KeySet =>
 const withoutBlocked = (keys: readonly string[]): string[] =>
   keys.filter((key) => !blocked().has(key));
 
-const expectedSuperAdmin = withoutBlocked([...catalog()]); // catálogo menos born-block e permissões só delegáveis
-const expectedPlatformAdmin = expectedSuperAdmin; // mesmo predicado (:1180)
+// B-LEG-M10-05p — exceção nominal e FECHADA: `legacy_import:write` NÃO é herança de super_admin
+// (fica fora de DEFAULT_ADMIN_PERMISSIONS), mas entra nominalmente em tenant_admin e platform_admin.
+// Não pertence a DELEGATED_ONLY_PERMISSIONS nem a PRESENTATION_ADMIN_BORN_BLOCKED (05p-2.2.1).
+const LEGACY_IMPORT_WRITE_EXCEPTION: readonly string[] = ["legacy_import:write"];
+
+const expectedSuperAdmin = withoutBlocked([...catalog()]).filter((key) => !LEGACY_IMPORT_WRITE_EXCEPTION.includes(key));
+const expectedPlatformAdmin = [...expectedSuperAdmin, ...LEGACY_IMPORT_WRITE_EXCEPTION];
 const expectedTenantAdmin = withoutBlocked([...catalog()].filter((key) => !key.startsWith("platform:")));
 
 const sorted = (set: KeySet): string[] => [...set].sort();
@@ -64,18 +69,29 @@ const MANDATE_KEYS: readonly string[] = [
   "screen:impound_settlement",
 ];
 
-test("B-LEG-M11-07 herancaAdmM1107: super_admin === platform_admin === catálogo sem born-block", () => {
+test("B-LEG-M11-07 herancaAdmM1107: super_admin e platform_admin diferem exatamente por legacy_import:write", () => {
   sameSet(ROLE_PERMISSIONS.super_admin, expectedSuperAdmin);
   sameSet(ROLE_PERMISSIONS.platform_admin, expectedPlatformAdmin);
-  // Igualdade literal de listas entre os dois super-papéis (não só de conjuntos).
+
+  // Duas diferenças exatas (não igualdade literal de listas): a 05p dá a chave nominal SÓ a platform_admin.
+  const superSet = new Set(ROLE_PERMISSIONS.super_admin);
+  const platformSet = new Set(ROLE_PERMISSIONS.platform_admin);
   assert.deepEqual(
-    sorted(new Set(ROLE_PERMISSIONS.super_admin)),
-    sorted(new Set(ROLE_PERMISSIONS.platform_admin)),
+    sorted(new Set([...platformSet].filter((key) => !superSet.has(key)))),
+    [...LEGACY_IMPORT_WRITE_EXCEPTION],
+    "platform_admin − super_admin === ['legacy_import:write']",
   );
-  // Nenhuma das 4 chaves born-blocked sobrevive no super-papel.
+  assert.deepEqual(
+    sorted(new Set([...superSet].filter((key) => !platformSet.has(key)))),
+    [],
+    "super_admin − platform_admin === []",
+  );
+
+  // Nenhuma chave born-blocked/delegada sobrevive no super-papel; e a 05p nasce negada a super_admin.
   for (const key of blocked()) {
-    assert.equal(new Set(ROLE_PERMISSIONS.super_admin).has(key), false, `${key} nasce bloqueada`);
+    assert.equal(superSet.has(key), false, `${key} nasce bloqueada`);
   }
+  assert.equal(superSet.has("legacy_import:write"), false, "legacy_import:write nasce negado a super_admin");
 });
 
 test("B-LEG-M11-07 herancaAdmM1107: tenant_admin = catálogo sem platform: e sem born-block", () => {
@@ -94,11 +110,11 @@ test("B-LEG-M11-07 herancaAdmM1107: tenant_admin = catálogo sem platform: e sem
   }
 });
 
-test("B-LEG-M11-07 herancaAdmM1107: tenant_admin ∪ platform:* === super_admin", () => {
+test("B-LEG-M11-07 herancaAdmM1107: tenant_admin ∪ platform:* === platform_admin", () => {
   const tenant = new Set(ROLE_PERMISSIONS.tenant_admin);
   const platformKeys = [...catalog()].filter((key) => key.startsWith("platform:"));
   const union = new Set([...tenant, ...platformKeys]);
-  assert.deepEqual(sorted(union), sorted(new Set(ROLE_PERMISSIONS.super_admin)));
+  assert.deepEqual(sorted(union), sorted(new Set(ROLE_PERMISSIONS.platform_admin)));
 });
 
 test("B-LEG-M11-07 herancaAdmM1107: as 22 chaves chegam por herança aos 3 administradores", () => {
