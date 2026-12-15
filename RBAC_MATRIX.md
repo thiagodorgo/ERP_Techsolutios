@@ -113,11 +113,11 @@ Baseline authorization matrix for the ERP Techsolutions multi-tenant SaaS ERP. T
 
 ### Veículos a apresentar (B-LEG-M05-08a)
 
-As quatro chaves abaixo **nascem bloqueadas** para `super_admin`, `platform_admin` e `tenant_admin` (regra do dono "permissão nova nasce bloqueada para os administradores"): nenhum desses papéis as recebe, nem do catálogo, nem do banco, nem de papel misto, nem de concessão individual `allow` (o resolvedor aplica o bloqueio ao efetivo final; a negação individual continua vencendo). A liberação de `tenant_admin` é pergunta ao dono, ainda sem resposta. Distribuição aprovada para os demais papéis (28 pares):
+As quatro chaves abaixo **nascem bloqueadas** para `super_admin` e `platform_admin` (regra do dono "permissão nova nasce bloqueada para os administradores"): nenhum desses papéis as recebe, nem do catálogo, nem do banco, nem de papel misto, nem de concessão individual `allow` (o resolvedor aplica o bloqueio ao efetivo final; a negação individual continua vencendo). `tenant_admin` foi **liberado** por decisão explícita do dono (M05-08 = A, `decisoes-dono.md:1393`): recebe as quatro por lista explícita; `super_admin` e `platform_admin` seguem bloqueados (403). Distribuição aprovada (32 pares):
 
-- `presentation:read` (e a chave de tela `screen:patios.presentations`) — `manager`, `operator`, `legacy_consultation`, `legacy_management_consultation`, `legacy_yard_operator`, `legacy_release_operator`, `legacy_yard_supervisor`, `legacy_unit_manager`, `legacy_unit_authority_manager`, `legacy_complement_notify_presentations`.
-- `presentation:manage` (baixar como apresentado, notificar, corrigir) — `manager`, `legacy_yard_supervisor`, `legacy_unit_manager`, `legacy_unit_authority_manager`, `legacy_complement_notify_presentations`.
-- `presentation:void` (anular com motivo) — `manager`, `legacy_unit_manager`, `legacy_unit_authority_manager`.
+- `presentation:read` (e a chave de tela `screen:patios.presentations`) — `tenant_admin`, `manager`, `operator`, `legacy_consultation`, `legacy_management_consultation`, `legacy_yard_operator`, `legacy_release_operator`, `legacy_yard_supervisor`, `legacy_unit_manager`, `legacy_unit_authority_manager`, `legacy_complement_notify_presentations`.
+- `presentation:manage` (baixar como apresentado, notificar, corrigir) — `tenant_admin`, `manager`, `legacy_yard_supervisor`, `legacy_unit_manager`, `legacy_unit_authority_manager`, `legacy_complement_notify_presentations`.
+- `presentation:void` (anular com motivo) — `tenant_admin`, `manager`, `legacy_unit_manager`, `legacy_unit_authority_manager`.
 
 Consequência declarada: `legacy_yard_operator` e `legacy_release_operator` deixam de baixar e de anular (a lei `PLANO/M05.md:345-346` não lhes dá `manage`/`void`); a criação da obrigação pela liberação continua com `impound:transition` + `release:process` e agora exige também `presentation:read`.
 

@@ -1,6 +1,7 @@
-// B-LEG-M05-08a — permissões de Veículos a apresentar (R-1866, em-1915, EMENDA 2): as 4 chaves nascem BLOQUEADAS para
-// super_admin, platform_admin e tenant_admin; papel misto não contorna; grant individual não recompõe; deny vence.
-// Memória + resolvedor persistente com repositórios stub. A camada -db vive em b-leg-m05-08a-born-block-grants-db.test.ts.
+// B-LEG-M05-08a — permissões de Veículos a apresentar (R-1866, em-1915, EMENDA 2 + R4/AMENDMENT): as 4 chaves nascem
+// BLOQUEADAS para super_admin e platform_admin; tenant_admin foi LIBERADO por decisão do dono (decisoes-dono.md:1393,
+// M05-08 = A) e recebe as 4 por lista explícita. Papel misto super/platform não contorna; grant individual não recompõe;
+// deny vence. Memória + resolvedor persistente com repositórios stub. A camada -db vive em b-leg-m05-08a-born-block-grants-db.test.ts.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { AddressInfo } from "node:net";
@@ -29,14 +30,14 @@ import { resetNotificationRuntimeForTests } from "../src/modules/impound/impound
 import type { ImpoundProcess } from "../src/modules/impound/impound.types.js";
 
 const KEYS = ["presentation:read", "presentation:manage", "presentation:void", "screen:patios.presentations"] as const satisfies readonly Permission[];
-const ADMINS = ["super_admin", "platform_admin", "tenant_admin"] as const satisfies readonly Role[];
+const ADMINS = ["super_admin", "platform_admin"] as const satisfies readonly Role[];
 
-// Matriz INDEPENDENTE do catálogo (PLANO/M05.md:330-352 sem os administradores), escrita à mão: 10/5/3/10 = 28 pares.
+// Matriz INDEPENDENTE do catálogo (PLANO/M05.md:330-352 + decisoes-dono.md:1393), escrita à mão: 11/6/4/11 = 32 pares.
 const MATRIZ: Record<(typeof KEYS)[number], readonly Role[]> = {
-  "presentation:read": ["manager", "operator", "legacy_consultation", "legacy_management_consultation", "legacy_yard_operator", "legacy_release_operator", "legacy_yard_supervisor", "legacy_unit_manager", "legacy_unit_authority_manager", "legacy_complement_notify_presentations"],
-  "presentation:manage": ["manager", "legacy_yard_supervisor", "legacy_unit_manager", "legacy_unit_authority_manager", "legacy_complement_notify_presentations"],
-  "presentation:void": ["manager", "legacy_unit_manager", "legacy_unit_authority_manager"],
-  "screen:patios.presentations": ["manager", "operator", "legacy_consultation", "legacy_management_consultation", "legacy_yard_operator", "legacy_release_operator", "legacy_yard_supervisor", "legacy_unit_manager", "legacy_unit_authority_manager", "legacy_complement_notify_presentations"],
+  "presentation:read": ["tenant_admin", "manager", "operator", "legacy_consultation", "legacy_management_consultation", "legacy_yard_operator", "legacy_release_operator", "legacy_yard_supervisor", "legacy_unit_manager", "legacy_unit_authority_manager", "legacy_complement_notify_presentations"],
+  "presentation:manage": ["tenant_admin", "manager", "legacy_yard_supervisor", "legacy_unit_manager", "legacy_unit_authority_manager", "legacy_complement_notify_presentations"],
+  "presentation:void": ["tenant_admin", "manager", "legacy_unit_manager", "legacy_unit_authority_manager"],
+  "screen:patios.presentations": ["tenant_admin", "manager", "operator", "legacy_consultation", "legacy_management_consultation", "legacy_yard_operator", "legacy_release_operator", "legacy_yard_supervisor", "legacy_unit_manager", "legacy_unit_authority_manager", "legacy_complement_notify_presentations"],
 };
 
 const app = express();
@@ -93,23 +94,25 @@ function persistent(roleKeys: readonly string[], grants: readonly Grant[] = [], 
 }
 const resolve = (service: PersistentAuthorizationService) => service.resolveForActor({ tenantId: randomUUID(), userId: randomUUID() });
 
-test("M05-08a T-A12: catálogo e grants são exatamente os do plano (28 pares, admins fora, tela == leitura)", () => {
+test("M05-08a T-A12: catálogo e grants são exatamente os do plano (32 pares, tenant_admin liberado, super/platform fora, tela == leitura)", () => {
   for (const key of KEYS) {
     const holders = (Object.entries(ROLE_PERMISSIONS) as Array<[Role, readonly Permission[]]>).filter(([, permissions]) => permissions.includes(key)).map(([role]) => role).sort();
     assert.deepEqual(holders, [...MATRIZ[key]].sort(), `${key}: papéis com a chave`);
   }
-  assert.equal(KEYS.reduce((sum, key) => sum + MATRIZ[key].length, 0), 28);
+  assert.equal(KEYS.reduce((sum, key) => sum + MATRIZ[key].length, 0), 32);
   assert.deepEqual([...MATRIZ["screen:patios.presentations"]].sort(), [...MATRIZ["presentation:read"]].sort(), "tela == read");
   for (const role of ["legacy_finance", "finance", "auditor", "inventory", "field_technician", "support"] as Role[]) {
     for (const key of KEYS) assert.equal(ROLE_PERMISSIONS[role].includes(key as never), false, `${role} sem ${key}`);
   }
   for (const admin of ADMINS) for (const key of KEYS) assert.equal((ROLE_PERMISSIONS[admin] as readonly string[]).includes(key), false, `${admin} nasce bloqueado em ${key}`);
+  // tenant_admin foi liberado pelo dono (decisoes-dono.md:1393): as 4 chaves entram por lista explícita.
+  for (const key of KEYS) assert.equal((ROLE_PERMISSIONS.tenant_admin as readonly string[]).includes(key), true, `tenant_admin com ${key}`);
   assert.deepEqual([...PRESENTATION_ADMIN_BORN_BLOCKED].sort(), [...KEYS].sort());
   assert.deepEqual([...PRESENTATION_BORN_BLOCKED_ROLES].sort(), [...ADMINS].sort());
   assert.equal(ROLE_PERMISSIONS.super_admin.length > 400, true, "o born-block não esvaziou o resto do catálogo");
 });
 
-test("M05-08a T-A15: super_admin, platform_admin e tenant_admin recebem 403 e nenhuma escrita em cada rota de apresentação", async () => {
+test("M05-08a T-A15: super_admin e platform_admin recebem 403 e zero escrita; tenant_admin cruza os portões", async () => {
   for (const admin of ADMINS) {
     const { tenantId, processId } = scene();
     const headers = headersFor(tenantId, admin);
@@ -125,6 +128,12 @@ test("M05-08a T-A15: super_admin, platform_admin e tenant_admin recebem 403 e ne
     const rows = await getMemoryPresentationRepositoryForTests().list({ tenantId, limit: 10, offset: 0, now: new Date() });
     assert.equal(rows.total, 0, `${admin}: zero escrita`);
   }
+  // tenant_admin foi liberado (decisoes-dono.md:1393): lê a fila e cria a apresentação com sucesso.
+  const ta = scene();
+  assert.equal((await call("GET", "/impound-presentations", headersFor(ta.tenantId, "tenant_admin"))).status, 200, "tenant_admin: GET lista");
+  const taCreate = await call("POST", base(ta.processId), headersFor(ta.tenantId, "tenant_admin"), {});
+  assert.equal(taCreate.status, 201, `tenant_admin: POST criação -> ${JSON.stringify(taCreate.json)}`);
+  assert.equal((await getMemoryPresentationRepositoryForTests().list({ tenantId: ta.tenantId, limit: 10, offset: 0, now: new Date() })).total, 1, "tenant_admin: escrita persiste");
 });
 
 test("M05-08a T-A10: criação mantém os dois portões antigos E exige presentation:read; baixas e anulação usam a matriz", async () => {
@@ -168,7 +177,7 @@ test("M05-08a T-A10: criação mantém os dois portões antigos E exige presenta
   assert.equal((await call("GET", "/impound-presentations", headersFor(r.tenantId, "finance"))).status, 403);
 });
 
-test("M05-08a T-A16: grant individual não recompõe chave born-blocked (unitário, persistente, 3 papéis × 4 chaves)", async () => {
+test("M05-08a T-A16: grant individual não recompõe chave born-blocked (unitário, persistente, 2 papéis × 4 chaves)", async () => {
   const futuro = new Date("2027-01-01T00:00:00.000Z");
   for (const role of ADMINS) {
     for (const key of KEYS) {
@@ -179,6 +188,13 @@ test("M05-08a T-A16: grant individual não recompõe chave born-blocked (unitár
       }
     }
   }
+  // tenant_admin deixou de ser born-blocked (decisoes-dono.md:1393): as 4 chaves vêm da lista do papel; deny ainda remove.
+  const tenant = await resolve(persistent(["tenant_admin"]));
+  for (const key of KEYS) assert.equal(tenant.permissions.includes(key), true, `tenant_admin conserva ${key}`);
+  const tenantDenied = await resolve(persistent(["tenant_admin"], [{ effect: "deny", key: "presentation:manage" }]));
+  assert.equal(tenantDenied.permissions.includes("presentation:manage"), false);
+  assert.deepEqual(tenantDenied.deniedPermissions, ["presentation:manage"]);
+  assert.equal(tenantDenied.permissions.includes("presentation:read"), true);
   // Controle (i): papel não administrador fora da matriz com grant allow RECEBE a chave (o mecanismo de grant segue vivo).
   const auditor = await resolve(persistent(["auditor"], [{ effect: "allow", key: "presentation:read" }]));
   assert.equal(auditor.permissions.includes("presentation:read"), true, "auditor + grant allow -> chave entra");
@@ -204,21 +220,25 @@ test("M05-08a T-A17: papel misto respeita o born-block absoluto (memória e pers
       assert.equal(withGrant.permissions.includes(key), false, `${blocked}+manager + grant ${key}`);
     }
   }
+  // tenant_admin deixou de ser born-blocked: a união tenant_admin+manager agora conserva as 4 chaves.
+  const tenantMixed = await resolve(persistent(["tenant_admin", "manager"]));
+  for (const key of KEYS) assert.equal(tenantMixed.permissions.includes(key), true, `tenant_admin+manager conserva ${key}`);
   // Controles: manager sozinho conserva as 4; ator não bloqueado com grant recebe-o; deny remove.
   const manager = await resolve(persistent(["manager"]));
   for (const key of KEYS) assert.equal(manager.permissions.includes(key), true, `manager sozinho com ${key}`);
   assert.equal(resolvePermissionsForRoles(["manager"]).includes("presentation:void"), true);
   assert.equal(isPresentationBornBlockedActor(["manager", "operator"]), false);
-  assert.equal(isPresentationBornBlockedActor(["manager", "tenant_admin"]), true);
+  assert.equal(isPresentationBornBlockedActor(["manager", "tenant_admin"]), false);
   assert.deepEqual(applyPresentationBornBlock(["presentation:read", "impound:read"], ["manager"]), ["presentation:read", "impound:read"]);
   assert.deepEqual(applyPresentationBornBlock(["presentation:read", "impound:read"], ["manager", "super_admin"]), ["impound:read"]);
-  // Rota: tenant_admin + manager -> 403 e zero escrita (memória: a união é bloqueada na origem).
+  // Rota: tenant_admin + manager agora CRIA (a união não é mais bloqueada na origem).
   const s = scene();
   // Controle de arnês: a lista de papéis por vírgula é UNIÃO real (operator sozinho não cria; operator+manager cria).
   assert.equal((await call("POST", base(s.processId), headersFor(s.tenantId, "operator"), {})).status, 403);
   const union = scene();
   assert.equal((await call("POST", base(union.processId), headersFor(union.tenantId, "operator,manager"), {})).status, 201, "operator+manager cria: o cabeçalho com dois papéis é união");
-  const mixed = await call("POST", base(s.processId), headersFor(s.tenantId, "tenant_admin,manager"), {});
-  assert.equal(mixed.status, 403);
-  assert.equal((await getMemoryPresentationRepositoryForTests().list({ tenantId: s.tenantId, limit: 10, offset: 0, now: new Date() })).total, 0);
+  const mixedScene = scene();
+  const mixed = await call("POST", base(mixedScene.processId), headersFor(mixedScene.tenantId, "tenant_admin,manager"), {});
+  assert.equal(mixed.status, 201, JSON.stringify(mixed.json));
+  assert.equal((await getMemoryPresentationRepositoryForTests().list({ tenantId: mixedScene.tenantId, limit: 10, offset: 0, now: new Date() })).total, 1);
 });
