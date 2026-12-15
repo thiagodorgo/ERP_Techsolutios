@@ -700,7 +700,7 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
       "POST /api/v1/impound-processes/:processId/charges/settle",
     ],
   },
-// B-LEG-M01-01b — fila R (Outros Destinos): saídas para outro destino e por ordem judicial. status "planned"
+  // B-LEG-M01-01b — fila R (Outros Destinos): saídas para outro destino e por ordem judicial. status "planned"
   // (a tela web é da 01c); o backend já serve GET /impound-processes?queue=other_destinations. O path é GOVERNADO
   // pela chave de operação impound:read_other_destinations (EM-3c): a chave de tela só habilita o menu/rota, o
   // backend é a autoridade. ESPELHA patios.releases (requiredModules patios, tenantOnly).
