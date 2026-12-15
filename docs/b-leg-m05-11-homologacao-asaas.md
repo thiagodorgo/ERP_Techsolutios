@@ -72,9 +72,10 @@ Todos **NÃO PROVADOS** nesta fatia (sem credencial de sandbox). Cada um exige l
 > tenant). O invariante de entrada é `Σ(destinos, inclusive PLATFORM_MARGIN) + providerFeeCents === valor`, contando
 > tarifa e margem **uma única vez cada** e sem os confundir. O destino PLATFORM_MARGIN é **isento** da checagem de
 > propriedade do tenant (a conta é da plataforma); a titularidade é garantida pelo servidor (F3). A **base** da margem
-> segue **ADIADA pelo dono** (P-894-MARGEM-BASE): valor executável **ZERO** até a resposta — o contrato só fica capaz.
-> O sandbox tem de comprovar que o provedor sustenta esse desenho (margem em destino próprio da plataforma, tarifa real
-> devolvida à parte) sem embutir a margem em parte alheia.
+> é o **valor devido** (YARD + MANAGER), decidida pelo dono (P-894): `roundHalfUp(valor devido × percentual/100)`, com
+> percentual em string decimal de 0 a 100 (≤ 6 casas, sem float); vazio/nulo/0 → margem 0 e o pagador é o único a somar
+> a fatia. O sandbox tem de comprovar que o provedor sustenta esse desenho (margem em destino próprio da plataforma,
+> tarifa real devolvida à parte) sem embutir a margem em parte alheia.
 
 ## 4. Pré-requisitos operacionais (do dono/orquestrador, não deste dev)
 
