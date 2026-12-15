@@ -3,11 +3,15 @@ import { Router, type Request, type Response } from "express";
 import {
   AuthorityPortalController,
   AuthorityPortalQueueController,
+  AuthorityReportController,
+  type AuthorityEdictPrintResult,
   type AuthorityPortalQueueServiceResolver,
   type AuthorityPortalServiceResolver,
+  type AuthorityReportServiceResolver,
   type AuthorityRemovalServiceResolver,
 } from "./authority-portal.controller.js";
 import { createDefaultAuthorityPortalQueueService } from "./authority-portal-queue.service.js";
+import { createDefaultAuthorityReportService } from "./authority-report.runtime.js";
 import { createDefaultAuthorityPortalService } from "./authority-portal.runtime.js";
 import { createDefaultAuthorityRemovalService } from "./authority-removal.runtime.js";
 import {
@@ -40,6 +44,8 @@ export function createAuthorityPortalRouter(
   resolveRepairPhotoService: AuthorityRepairPhotoServiceResolver = createDefaultAuthorityRepairPhotoService,
   // B-LEG-M09-02 — 6º resolvedor no FIM da assinatura (as chamadas posicionais existentes seguem válidas).
   resolveQueueService: AuthorityPortalQueueServiceResolver = createDefaultAuthorityPortalQueueService,
+  // B-LEG-M13-05a — 7º resolvedor, também no FIM (chamadas posicionais existentes seguem válidas).
+  resolveReportService: AuthorityReportServiceResolver = createDefaultAuthorityReportService,
 ): Router {
   const router = Router();
   const controller = new AuthorityPortalController(resolveService, resolveRemovalService);
@@ -47,6 +53,7 @@ export function createAuthorityPortalRouter(
   const custodyDocumentController = new AuthorityCustodyDocumentController(resolveCustodyDocumentService);
   const repairPhotoController = new AuthorityRepairPhotoController(resolveRepairPhotoService);
   const queueController = new AuthorityPortalQueueController(resolveQueueService);
+  const reportController = new AuthorityReportController(resolveReportService);
 
   // B-LEG-M14-03 — recusa uniforme ANTES de qualquer consulta ao arquivo. O portal nunca compartilha
   // o leitor tenant do ERP; este caminho existe apenas para tornar a negativa contratual explícita.
@@ -133,6 +140,18 @@ export function createAuthorityPortalRouter(
     handle((request) => queueController.dashboard(request)),
   );
 
+  // B-LEG-M13-05a — edital mensal da autoridade (reports:org:read CONTRATUAL): lista JSON + documento de
+  // impressão HTML inerte. Mesmo gate das filas (JWE+ACTIVE+unidade, sem claim ERP); o /print usa handler
+  // DEDICADO (CSP `sandbox`), NUNCA o sendVerifiedFile (que emitiria `default-src 'none'; sandbox allow-downloads`).
+  router.get(
+    "/reports/notification-edicts",
+    handle((request) => reportController.listEdicts(request)),
+  );
+  router.get(
+    "/reports/notification-edicts/print",
+    handleEdictPrint((request) => reportController.printEdicts(request)),
+  );
+
   return router;
 }
 
@@ -164,6 +183,34 @@ function handle(
         if (result.file) {
           response.status(result.status);
           void sendVerifiedFile(response, result.file);
+          return;
+        }
+        response.status(result.status).json(result.body);
+      })
+      .catch(() => {
+        response.status(500).json({ error: { code: "PORTAL_ERROR", message: "Não foi possível processar a solicitação." } });
+      });
+  };
+}
+
+// Documento de impressão do edital (portal): corpo HTML INERTE servido como anexo. NÃO passa pelo
+// sendVerifiedFile — o egresso do download de anexos usa `default-src 'none'; sandbox allow-downloads`, que
+// habilitaria o download de um documento que deve ser SÓ impressão. Aqui o CSP é `sandbox` PELADO (sem script,
+// sem form, sem link) + private,no-store + nosniff, o exato contrato do edital.
+function handleEdictPrint(
+  fn: (request: Request) => Promise<AuthorityEdictPrintResult>,
+): (request: Request, response: Response) => void {
+  return (request, response) => {
+    fn(request)
+      .then((result) => {
+        if (result.file) {
+          response.status(result.status)
+            .setHeader("Content-Type", result.file.contentType)
+            .setHeader("Content-Disposition", `attachment; filename="${result.file.fileName}"`)
+            .setHeader("Cache-Control", "private, no-store")
+            .setHeader("X-Content-Type-Options", "nosniff")
+            .setHeader("Content-Security-Policy", "sandbox")
+            .send(result.file.body);
           return;
         }
         response.status(result.status).json(result.body);

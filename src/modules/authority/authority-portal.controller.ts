@@ -207,3 +207,88 @@ export class AuthorityPortalQueueController {
       : { status: 401, body: SESSION_INVALID_BODY };
   }
 }
+
+// ── B-LEG-M13-05a — controller do EDITAL mensal da autoridade (reports:org:read CONTRATUAL) ─────────────────
+import {
+  AuthorityReportService,
+  type PortalReportRequestContext,
+} from "./authority-report.service.js";
+import {
+  NOTIFICATION_EDICT_STATUSES,
+  type NotificationEdictStatus,
+} from "../reports/notification-edict.types.js";
+import type { ReportExportFile } from "../reports/report.types.js";
+
+export type AuthorityReportServiceResolver = () => Promise<AuthorityReportService>;
+
+// Resultado do /print: 200 carrega o documento (ReportExportFile, servido pelo handler DEDICADO da rota com CSP
+// `sandbox`); 400/401/429 carregam corpo JSON uniforme (mesmos corpos das demais rotas do portal).
+export type AuthorityEdictPrintResult = {
+  readonly status: number;
+  readonly body?: unknown;
+  readonly file?: ReportExportFile;
+};
+
+const EDICT_MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
+
+export class AuthorityReportController {
+  constructor(private readonly resolveReportService: AuthorityReportServiceResolver) {}
+
+  async listEdicts(request: Request): Promise<ControllerResult> {
+    const ctx = this.context(request);
+    if ("body" in ctx) return ctx;
+    const service = await this.resolveReportService();
+    const result = await service.listEdicts(ctx);
+    if (result.kind !== "ok") return this.deny(result.kind);
+    return { status: 200, body: { data: result.value } };
+  }
+
+  async printEdicts(request: Request): Promise<AuthorityEdictPrintResult> {
+    const ctx = this.context(request);
+    if ("body" in ctx) return { status: ctx.status, body: ctx.body };
+    const service = await this.resolveReportService();
+    const result = await service.printEdicts(ctx);
+    if (result.kind !== "ok") return this.deny(result.kind);
+    return { status: 200, file: result.value };
+  }
+
+  // Filtro de FORMATO ⇒ 400 GENÉRICO (independe da sessão → não é oráculo). Só mês + status + paginação são
+  // lidos; `month` é obrigatório (competência civil); branch/yard do cliente são IGNORADOS (não ampliam o escopo).
+  private context(request: Request): PortalReportRequestContext | ControllerResult {
+    try {
+      const query = (request.query ?? {}) as Record<string, unknown>;
+      const month = query.month;
+      if (typeof month !== "string" || !EDICT_MONTH.test(month.trim())) {
+        throw new AuthorityPortalBadRequestError();
+      }
+      let status: NotificationEdictStatus | undefined;
+      if (query.status !== undefined) {
+        if (typeof query.status !== "string" || !(NOTIFICATION_EDICT_STATUSES as readonly string[]).includes(query.status)) {
+          throw new AuthorityPortalBadRequestError();
+        }
+        status = query.status as NotificationEdictStatus;
+      }
+      const pagination = parseQueuePagination(query);
+      return {
+        authorization: authorization(request),
+        ip: clientIp(request),
+        userAgent: userAgent(request),
+        month: month.trim(),
+        ...(status !== undefined ? { status } : {}),
+        limit: pagination.limit,
+        offset: pagination.offset,
+      };
+    } catch (error) {
+      if (error instanceof AuthorityPortalBadRequestError) {
+        return { status: 400, body: { error: { code: "BAD_REQUEST", message: "Requisição inválida." } } };
+      }
+      throw error;
+    }
+  }
+
+  private deny(kind: "session_invalid" | "rate_limited"): ControllerResult {
+    return kind === "rate_limited"
+      ? { status: 429, body: RATE_LIMITED_BODY }
+      : { status: 401, body: SESSION_INVALID_BODY };
+  }
+}

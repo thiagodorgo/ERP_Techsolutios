@@ -838,6 +838,12 @@
   "GET /api/v1/reports/financial-titles/export": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/reports/notification-edicts": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/reports/notification-edicts/print": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/reports/process-movements": {
     "classe": "SEM-DADO-DE-OS"
   },
