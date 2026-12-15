@@ -87,6 +87,7 @@ export function adaptProfileDetailResponse(response: unknown): ProfileDetail | n
     dailyModelLabel: readString(item, ["dailyModelLabel"]) ?? getDailyModelLabel(dailyModel),
     dailyDateMidnightRule: readBoolean(item, ["dailyDateMidnightRule", "daily_date_midnight_rule"]) ?? false,
     dailyDateOvernightRule: readBoolean(item, ["dailyDateOvernightRule", "daily_date_overnight_rule"]) ?? false,
+    entryCompositionRequired: readBoolean(item, ["entryCompositionRequired", "entry_composition_required"]) ?? false,
     releaseRequirements: adaptReleaseRequirements(item.releaseRequirements ?? item.release_requirements),
     notes: readString(item, ["notes"]) ?? null,
   };

@@ -718,6 +718,7 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     tenantOnly: true,
     relatedEndpoints: [
       "GET /api/v1/impound-processes",
+      "GET /api/v1/impound-processes/exit-aggregates",
     ],
   },
   // B-LEG-M01-01b — fila O (Ordens Judiciais): subconjunto de R só com saídas por ordem judicial. status "planned"
@@ -737,6 +738,7 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     tenantOnly: true,
     relatedEndpoints: [
       "GET /api/v1/impound-processes",
+      "GET /api/v1/impound-processes/exit-aggregates",
       "POST /api/v1/impound-processes/:processId/judicial-exit",
     ],
   },

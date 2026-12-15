@@ -581,7 +581,7 @@ function sourceViolations(relative: string, content: string, found: Map<string, 
 test("T-45 guarda: a pasta charges não calcula dinheiro", () => {
   const files = chargeFiles(chargeRoot);
   const relative = (file: string) => path.relative(chargeRoot, file).replaceAll("\\", "/");
-  for (const file of ["charges.adapter.ts", "charges.service.ts", "charges.types.ts", "components/GuiaDebitos.tsx", "components/LancamentoChargeModal.tsx", "components/ChargeCommentsPanel.tsx", "useStatement.ts", "useChargeComments.ts"]) {
+  for (const file of ["charges.adapter.ts", "charges.service.ts", "charges.types.ts", "components/GuiaDebitos.tsx", "components/LancamentoChargeModal.tsx", "components/ChargeCommentsPanel.tsx", "components/EntryCompositionPanel.tsx", "useStatement.ts", "useChargeComments.ts", "useEntryComposition.ts"]) {
     assert.ok(files.some((candidate) => relative(candidate) === file), `${file} ausente da varredura`);
   }
   const found = new Map<string, Set<number>>();

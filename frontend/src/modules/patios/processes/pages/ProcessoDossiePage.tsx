@@ -9,10 +9,12 @@ import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useScreenAppearance } from "../../../appearance";
 import { AuctionPanel } from "../../auction/components/AuctionPanel";
 import { GuiaDebitos } from "../../charges/components/GuiaDebitos";
+import { EntryCompositionPanel } from "../../charges/components/EntryCompositionPanel";
 import { ChargeCommentsPanel } from "../../charges/components/ChargeCommentsPanel";
 import { LancamentoChargeModal } from "../../charges/components/LancamentoChargeModal";
 import { useStatement } from "../../charges/useStatement";
 import { useChargeComments } from "../../charges/useChargeComments";
+import { useEntryComposition } from "../../charges/useEntryComposition";
 import { LiberacaoPanel } from "../../release/components/LiberacaoPanel";
 import { ExitDocumentsPanel } from "../components/ExitDocumentsPanel";
 import { LiquidacaoPanel } from "../../settlement/components/LiquidacaoPanel";
@@ -114,6 +116,7 @@ export function ProcessoDossiePage() {
     lastUpdatedAt: statementLastUpdatedAt,
   } = useStatement(processId);
   const chargeComments = useChargeComments(processId);
+  const entryComposition = useEntryComposition(context, processId, reloadStatement);
 
   // P-DOSSIE-PAGE-TABS — a página fallback passa a refletir as mesmas seções do modal (PR-08/09): Checklist do Guincho
   // (gate duplo impound:read + checklist_runs:read) e Histórico de Custódias. Reusa os MESMOS painéis puros e hooks.
@@ -251,6 +254,9 @@ export function ProcessoDossiePage() {
       ),
       debts: (
         <>
+          {process.status === "RECEPTION" ? (
+            <EntryCompositionPanel entry={entryComposition} required={process.regimeEntryCompositionRequired} />
+          ) : null}
           <GuiaDebitos
             statement={statement}
             loading={statementLoading}

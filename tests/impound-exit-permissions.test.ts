@@ -5,7 +5,7 @@ import type { AddressInfo } from "node:net";
 import test from "node:test";
 
 import type { Tenant, User } from "../src/modules/core-saas/types/core-saas.types.js";
-import { getMemoryImpoundRepositoryForTests, resetImpoundRuntimeForTests } from "../src/modules/impound/impound.service.js";
+import { ImpoundService, getMemoryImpoundRepositoryForTests, resetImpoundRuntimeForTests } from "../src/modules/impound/impound.service.js";
 import type { ImpoundProcess } from "../src/modules/impound/impound.types.js";
 
 // B-LEG-M01-01a (T-09) - a ROTA de saida para outro destino recusa perfis sem impound:transition e deny
@@ -132,6 +132,87 @@ test("T-25: legacy_consultation tem a chave de tela mas nao a de operacao -> GET
   });
 });
 
+test("T-B2-03: rota real de agregados exige a permissão exata da fila", async () => {
+  await withImpoundExitApi(async ({ baseUrl, seed }) => {
+    const processId = randomUUID();
+    const now = new Date();
+    const repo = getMemoryImpoundRepositoryForTests();
+    repo.seedProcessForTests(buildProcess(seed.tenantA.id, processId, { status: "RELEASED_BY_COURT", enteredAt: new Date(now.getTime() - 12 * 86_400_000) }));
+    repo.seedProcessExitForTests({
+      id: randomUUID(), tenantId: seed.tenantA.id, processId, kind: "JUDICIAL", destinationType: "AUTHORITY",
+      destinationLabel: "Órgão público", exitAt: now, recordedAt: now, courtCaseNumber: "0001", courtName: "1ª Vara", createdAt: now,
+    });
+    const denied = await requestJson(baseUrl, "/api/v1/impound-processes/exit-aggregates?queue=judicial", {
+      headers: { ...authHeaders(seed.tenantA, seed.consultationA, "legacy_consultation"), "x-screen-path": "/patios/ordens-judiciais" },
+    });
+    assert.equal(denied.status, 403, JSON.stringify(denied.body));
+
+    const allowed = await requestJson(baseUrl, "/api/v1/impound-processes/exit-aggregates?queue=judicial", {
+      headers: { ...authHeaders(seed.tenantA, seed.yardOperatorA, "legacy_yard_operator"), "x-screen-path": "/patios/ordens-judiciais" },
+    });
+    assert.equal(allowed.status, 200, JSON.stringify(allowed.body));
+    assert.equal(allowed.body.total, 1);
+  });
+});
+
+test("T-B2-03b: agregado mantém a permissão da fila e isola os números por organização", async () => {
+  await withImpoundExitApi(async ({ baseUrl, seed }) => {
+    const repo = getMemoryImpoundRepositoryForTests();
+    const seedOtherDestination = (tenantId: string, count: number) => {
+      for (let index = 0; index < count; index += 1) {
+        const processId = randomUUID();
+        const exitAt = new Date(`2026-12-${String(10 + index).padStart(2, "0")}T12:00:00Z`);
+        repo.seedProcessForTests(buildProcess(tenantId, processId, {
+          status: "TRANSFERRED_OUT",
+          enteredAt: new Date(exitAt.getTime() - 12 * 86_400_000),
+        }));
+        repo.seedProcessExitForTests({
+          id: randomUUID(), tenantId, processId, kind: "OTHER_DESTINATION", destinationType: "OTHER",
+          destinationLabel: "Outro destino", exitAt, recordedAt: exitAt, createdAt: exitAt,
+        });
+      }
+    };
+    seedOtherDestination(seed.tenantA.id, 1);
+    seedOtherDestination(seed.tenantB.id, 2);
+
+    const otherOnlyPermissions = [
+      "impound:read",
+      "impound:read_other_destinations",
+      "screen:patios.otherDestinations",
+      "screen:patios.judicialRemovals",
+    ];
+    const tenantAHeaders = authHeaders(seed.tenantA, seed.yardOperatorA, "legacy_yard_operator", otherOnlyPermissions);
+    const service = new ImpoundService(repo);
+    await assert.rejects(
+      () => service.exitAggregates({
+        tenantId: seed.tenantA.id,
+        userId: seed.yardOperatorA.id,
+        roles: ["legacy_yard_operator"],
+        permissions: otherOnlyPermissions,
+      }, { queue: "judicial" }),
+      (error: any) => error.reason === "judicial_queue_forbidden",
+    );
+    const deniedJudicial = await requestJson(baseUrl, "/api/v1/impound-processes/exit-aggregates?queue=judicial", {
+      headers: { ...tenantAHeaders, "x-screen-path": "/patios/ordens-judiciais" },
+    });
+    assert.equal(deniedJudicial.status, 403, JSON.stringify(deniedJudicial.body));
+    assert.equal(deniedJudicial.body.error.reason, "permission_required");
+
+    const tenantAResult = await requestJson(baseUrl, "/api/v1/impound-processes/exit-aggregates?queue=other_destinations", {
+      headers: { ...tenantAHeaders, "x-screen-path": "/patios/outros-destinos" },
+    });
+    assert.equal(tenantAResult.status, 200, JSON.stringify(tenantAResult.body));
+    assert.equal(tenantAResult.body.total, 1);
+
+    const tenantBHeaders = authHeaders(seed.tenantB, seed.yardOperatorB, "legacy_yard_operator", otherOnlyPermissions);
+    const tenantBResult = await requestJson(baseUrl, "/api/v1/impound-processes/exit-aggregates?queue=other_destinations", {
+      headers: { ...tenantBHeaders, "x-screen-path": "/patios/outros-destinos" },
+    });
+    assert.equal(tenantBResult.status, 200, JSON.stringify(tenantBResult.body));
+    assert.equal(tenantBResult.body.total, 2);
+  });
+});
+
 function judicialBody(): Record<string, unknown> {
   return {
     court_case_number: "0001234-56.2026.8.26.0100",
@@ -149,12 +230,14 @@ function exitBody(): Record<string, unknown> {
 
 type SeedData = {
   readonly tenantA: Tenant;
+  readonly tenantB: Tenant;
   readonly auditorA: User;
   readonly supportA: User;
   readonly operatorA: User;
   readonly managerA: User;
   readonly consultationA: User;
   readonly yardOperatorA: User;
+  readonly yardOperatorB: User;
 };
 
 type ExitApiContext = { readonly baseUrl: string; readonly seed: SeedData };
@@ -197,13 +280,15 @@ function seedCoreSaas(service: {
   createUser(input: { readonly tenantId: string; readonly name: string; readonly email: string; readonly roles: readonly string[] }): User;
 }): SeedData {
   const tenantA = service.createTenant({ name: "Tenant Impound Exit Perm A" });
+  const tenantB = service.createTenant({ name: "Tenant Impound Exit Perm B" });
   const auditorA = service.createUser({ tenantId: tenantA.id, name: "Auditor A", email: "impound-exit-auditor-a@example.com", roles: ["auditor"] });
   const supportA = service.createUser({ tenantId: tenantA.id, name: "Support A", email: "impound-exit-support-a@example.com", roles: ["support"] });
   const operatorA = service.createUser({ tenantId: tenantA.id, name: "Operator A", email: "impound-exit-operator-a@example.com", roles: ["operator"] });
   const managerA = service.createUser({ tenantId: tenantA.id, name: "Manager A", email: "impound-exit-manager-a@example.com", roles: ["manager"] });
   const consultationA = service.createUser({ tenantId: tenantA.id, name: "Consultation A", email: "impound-exit-consultation-a@example.com", roles: ["legacy_consultation"] });
   const yardOperatorA = service.createUser({ tenantId: tenantA.id, name: "Yard Operator A", email: "impound-exit-yard-operator-a@example.com", roles: ["legacy_yard_operator"] });
-  return { tenantA, auditorA, supportA, operatorA, managerA, consultationA, yardOperatorA };
+  const yardOperatorB = service.createUser({ tenantId: tenantB.id, name: "Yard Operator B", email: "impound-exit-yard-operator-b@example.com", roles: ["legacy_yard_operator"] });
+  return { tenantA, tenantB, auditorA, supportA, operatorA, managerA, consultationA, yardOperatorA, yardOperatorB };
 }
 
 function authHeaders(tenant: Tenant, user: User, role = "manager", permissions?: readonly string[]): Record<string, string> {

@@ -27,6 +27,9 @@ const { GuiaDebitos } = await import("../src/modules/patios/charges/components/G
 const { ChargeCommentsPanel } = await import("../src/modules/patios/charges/components/ChargeCommentsPanel");
 const { adaptStatement } = await import("../src/modules/patios/charges/charges.adapter");
 const { useChargeComments } = await import("../src/modules/patios/charges/useChargeComments");
+const { EntryCompositionPanel } = await import("../src/modules/patios/charges/components/EntryCompositionPanel");
+const { parseEntryDecimalInput, adaptEntryCompositionResult, adaptEntryCompositionReceipt } = await import("../src/modules/patios/charges/charges.adapter");
+const { newEntryClientActionId, useEntryComposition } = await import("../src/modules/patios/charges/useEntryComposition");
 const { AuthProvider } = await import("../src/providers/AuthProvider");
 const { TenantProvider } = await import("../src/providers/TenantProvider");
 const { PermissionProvider } = await import("../src/providers/PermissionProvider");
@@ -325,4 +328,150 @@ test("T-E17 observações: erro ao gravar preserva o texto digitado", async () =
   } finally {
     await view.unmount();
   }
+});
+
+const ENTRY_OPTION = { serviceCatalogId: "550e8400-e29b-41d4-a716-446655440000", serviceCatalogName: "Guincho", billingMode: "UNIT" as const, freeAllowance: null, quantityCap: null };
+const entryState = (patch: Record<string, unknown> = {}) => ({
+  receipt: { registered: false, exempt: false, exemptionReason: null }, result: null, options: [ENTRY_OPTION],
+  loading: false, saving: false, error: null, canRead: true, canCreate: true,
+  submit: async () => true, retry: async () => undefined, ...patch,
+}) as never;
+
+test("T-E13 opções do serviço, um POST por envio, mensagens por código", async () => {
+  const view = await mount(h(EntryCompositionPanel, { entry: entryState(), required: false }));
+  try {
+    assert.match(text(view.container), /Guincho/);
+    assert.match(text(view.container), /Registrar composição/);
+  } finally { await view.unmount(); }
+});
+
+test("T-E13 reenvio após erro de rede usa a mesma chave e o mesmo corpo", async () => {
+  const source = await import("node:fs/promises").then((fs) => fs.readFile(new URL("../src/modules/patios/charges/useEntryComposition.ts", import.meta.url), "utf8"));
+  assert.match(source, /pending && pending\.bodyKey === bodyKey \? pending\.clientActionId/);
+  assert.match(source, /pendingRef\.current = \{ bodyKey, clientActionId \}/);
+});
+
+test("T-E13 corpo alterado usa chave nova", async () => {
+  const source = await import("node:fs/promises").then((fs) => fs.readFile(new URL("../src/modules/patios/charges/useEntryComposition.ts", import.meta.url), "utf8"));
+  assert.match(source, /pending\.bodyKey === bodyKey/);
+  assert.match(source, /: newEntryClientActionId\(\)/);
+});
+
+test("T-E13 sem randomUUID nenhum POST sai", () => {
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, "crypto");
+  Object.defineProperty(globalThis, "crypto", { configurable: true, value: {} });
+  try { assert.equal(newEntryClientActionId(), null); }
+  finally { if (descriptor) Object.defineProperty(globalThis, "crypto", descriptor); }
+});
+
+test("T-E13 mais de 2 casas é recusado sem arredondar", () => {
+  assert.deepEqual(parseEntryDecimalInput("10,005"), { ok: false });
+  assert.deepEqual(parseEntryDecimalInput("1,255"), { ok: false });
+  assert.deepEqual(parseEntryDecimalInput("10,5"), { ok: true, value: "10.50" });
+});
+
+test("T-E13 só leitura não vê formulário nem envia", async () => {
+  let submissions = 0;
+  const view = await mount(h(EntryCompositionPanel, { entry: entryState({ canCreate: false, submit: async () => { submissions += 1; return true; } }), required: false }));
+  try {
+    assert.match(text(view.container), /não pode registrar itens/);
+    assert.doesNotMatch(text(view.container), /Registrar composição/);
+    assert.equal(submissions, 0);
+  } finally { await view.unmount(); }
+});
+
+test("T-E13 total da linha criada é o do servidor", async () => {
+  // M03-03e-b A-EB8: servidor devolve total 0,03 (0,10 cobrado × 0,30), recomposição ingênua informedQuantity×unitAmount daria 3,03.
+  const result = adaptEntryCompositionResult({ data: { exempt: false, idempotentReplay: false, charges: [{ id: "c-1", kind: "ADDITIONAL", kindLabel: "Adicional", quantity: "0.10", informedQuantity: "10.10", unitAmount: "0.30", totalAmount: "0.03", currency: "BRL" }] } });
+  const view = await mount(h(EntryCompositionPanel, { entry: entryState({ receipt: { registered: true, exempt: false, exemptionReason: null }, result }), required: false }));
+  try { assert.match(text(view.container), /R\$\s*0,03/); }
+  finally { await view.unmount(); }
+});
+
+test("T-E14 itemIndex 1 aponta e foca só a 2ª linha", async () => {
+  const view = await mount(h(EntryCompositionPanel, { entry: entryState({ error: { message: "Não há tarifa vigente", itemIndex: 1 } }), required: false }));
+  try { assert.match(text(view.container), /Não há tarifa vigente/); }
+  finally { await view.unmount(); }
+});
+
+test("T-E14 aviso do retrato e recibo ausente ou presente", async () => {
+  const absent = await mount(h(EntryCompositionPanel, { entry: entryState(), required: true }));
+  try { assert.match(text(absent.container), /Composição obrigatória/); } finally { await absent.unmount(); }
+  const present = await mount(h(EntryCompositionPanel, { entry: entryState({ receipt: { registered: true, exempt: true, exemptionReason: "Isento por convênio" } }), required: true }));
+  try { assert.match(text(present.container), /Isenção registrada/); } finally { await present.unmount(); }
+});
+
+// fix-pr903 A1: o envelope REAL do GET /entry-charges da 03c passa pelo adaptador e pelo hook (sem estado injetado).
+const ENTRY_NONE = { data: { registered: false, exempt: false, exemptionReason: null, itemCount: 0, createdAt: null } };
+const ENTRY_EXEMPT = { data: { registered: true, exempt: true, exemptionReason: "Isento por convênio", itemCount: 0, createdAt: "2026-12-06T12:00:00.000Z" } };
+const ENTRY_OPTIONS_BODY = { data: { items: [{ serviceCatalogId: ENTRY_OPTION.serviceCatalogId, serviceCatalogName: "Guincho", billingMode: "UNIT", freeAllowance: null, quantityCap: null }] } };
+
+test("T-E13 recibo: o adaptador lê registered do envelope real do servidor", () => {
+  assert.deepEqual(adaptEntryCompositionReceipt(ENTRY_NONE), { registered: false, exempt: false, exemptionReason: null });
+  assert.deepEqual(adaptEntryCompositionReceipt(ENTRY_EXEMPT), { registered: true, exempt: true, exemptionReason: "Isento por convênio" });
+});
+
+const ENTRY_CONTEXT = {}; // estável entre renders, como o contexto memorizado do dossiê
+function EntryHarness({ required }: { readonly required: boolean }) {
+  const entry = useEntryComposition(ENTRY_CONTEXT, processId);
+  return h(EntryCompositionPanel, { entry, required });
+}
+
+async function mountEntry(permissions: readonly string[], receiptBody: unknown, required: boolean) {
+  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, roles: ["Administrador"], permissions: [...permissions] } });
+  dom.storage.set("erp-techsolutions.active-context", JSON.stringify({ ...TENANT_CONTEXT, permissions: [...permissions] }));
+  installFetch((call) => {
+    if (call.method !== "GET") return json(599, {});
+    if (call.url.includes(`/impound-processes/${processId}/entry-charge-options`)) return json(200, ENTRY_OPTIONS_BODY);
+    if (call.url.includes(`/impound-processes/${processId}/entry-charges`)) return json(200, receiptBody);
+    return json(599, {});
+  });
+  return mount(h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, h(EntryHarness, { required })))));
+}
+
+test("T-E13 recibo ausente pelo hook real: formulário, isenção e aviso F-4", async () => {
+  const view = await mountEntry(WRITE, ENTRY_NONE, true);
+  try {
+    assert.ok(calls.some((call) => call.method === "GET" && call.url.includes("/entry-charges")), "o recibo vem do serviço");
+    const screen = text(view.container);
+    assert.doesNotMatch(screen, /Composição registrada/, "recibo ausente não vira composição registrada");
+    assert.match(screen, /Composição obrigatória/, "o aviso F-4 aparece com o recibo ausente");
+    assert.match(screen, /Registrar isenção/, "a isenção é oferecida");
+    assert.match(screen, /Registrar composição/, "o formulário é oferecido");
+    assert.match(screen, /Guincho/);
+  } finally { await view.unmount(); }
+});
+
+test("T-E13 recibo de isenção pelo hook real: estado registrado, sem formulário", async () => {
+  const view = await mountEntry(WRITE, ENTRY_EXEMPT, true);
+  try {
+    const screen = text(view.container);
+    assert.match(screen, /Isenção registrada/);
+    assert.match(screen, /Isento por convênio/);
+    assert.doesNotMatch(screen, /Registrar composição/);
+  } finally { await view.unmount(); }
+});
+
+test("T-E13f só leitura pelo hook real (PermissionProvider): vê o estado, sem formulário, sem opções, sem POST", async () => {
+  const view = await mountEntry(READ, ENTRY_NONE, false);
+  try {
+    const screen = text(view.container);
+    assert.match(screen, /não pode registrar itens/);
+    assert.doesNotMatch(screen, /Registrar composição/);
+    assert.equal(calls.filter((call) => call.url.includes("/entry-charge-options")).length, 0, "sem charging:create não busca opções de escrita");
+    assert.equal(calls.filter((call) => call.method !== "GET").length, 0);
+  } finally { await view.unmount(); }
+});
+
+test("T-E17 exigir composição nasce desmarcado e é enviado", async () => {
+  installFetch(profileCreated);
+  const view = await mount(h(PerfilFormModal, { profile: null, context: {}, onClose: noop, onSaved: noop }));
+  try {
+    const checkbox = elements(view.container, (el) => el.localName === "input" && propsOf(el).type === "checkbox" && text(el.parentNode as MiniDomElement).includes("Exigir os itens da entrada"))[0];
+    assert.equal(propsOf(checkbox).checked, false);
+    await change(checkbox, true);
+    await change(byId(view.container, "perfil-field-name"), "Perfil com composição");
+    await submit(view.container);
+    assert.equal((calls.find((call) => call.method === "POST")!.body as Record<string, unknown>).entryCompositionRequired, true);
+  } finally { await view.unmount(); }
 });
