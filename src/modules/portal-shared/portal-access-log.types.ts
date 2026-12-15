@@ -72,6 +72,9 @@ export const PORTAL_OUTCOMES = [
   // B-LEG-M02-08 (aditivo, só app): CONFLICT = envio de foto de reparo para reapresentação já encerrada (409). Sem
   // CHECK de banco para outcome; sempre com process_id NULL (o CHECK process_found não o aceita).
   "CONFLICT",
+  // B-LEG-M10-01p (aditivo, só app): FORBIDDEN = envio de foto negado pela flag can_upload_photos=false (403, antes
+  // do multipart). Sem CHECK de banco para outcome; sempre com process_id NULL (precedente CONFLICT).
+  "FORBIDDEN",
 ] as const;
 export type PortalOutcome = (typeof PORTAL_OUTCOMES)[number];
 

@@ -21,6 +21,8 @@ export type AuthorityCredentialDto = {
   readonly agentName: string | null;
   readonly authorityUnitId: string | null;
   readonly authorityUnitName: string | null;
+  // B-LEG-M10-01p — superfície do CONSOLE (gestão): o admin vê/liga/desliga a flag. NUNCA no login do portal.
+  readonly canUploadPhotos: boolean;
   readonly createdAt: string;
   readonly updatedAt: string;
 };
@@ -39,6 +41,7 @@ export function toAuthorityCredentialDto(credential: AuthorityCredential, unitNa
     agentName: credential.agentName,
     authorityUnitId: credential.authorityUnitId,
     authorityUnitName: credential.authorityUnitId ? unitName ?? null : null,
+    canUploadPhotos: credential.canUploadPhotos,
     createdAt: credential.createdAt.toISOString(),
     updatedAt: credential.updatedAt.toISOString(),
   };

@@ -5322,6 +5322,9 @@ model AuthorityCredential {
   functional_card     String?
   agent_name          String?
   authority_unit_id   String?                   @db.Uuid
+  // B-LEG-M10-01p — "pode lançar foto" por credencial (P-02=A): existentes ficam true (migração); novas nascem
+  // false (DEFAULT final). É o default do banco; sem drift. §2.8: entra no DTO de gestão, NUNCA no login.
+  can_upload_photos   Boolean                   @default(false)
   created_at         DateTime                   @default(now()) @db.Timestamptz(6)
   updated_at         DateTime                   @default(now()) @updatedAt @db.Timestamptz(6)
   tenant             Tenant                     @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
