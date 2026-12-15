@@ -529,7 +529,7 @@ class WorkOrderRepository extends ChangeNotifier {
   Future<TowIntakeDraft?> loadTowIntakeDraft(String workOrderLocalId) =>
       _intakeDraftStore.load(_intakeScope(workOrderLocalId));
 
-  /// Grava o rascunho (autosave das três aparências). Sobrescreve, não apaga.
+  /// Grava o rascunho (autosave do formulário único). Sobrescreve, não apaga.
   Future<void> saveTowIntakeDraft(
     String workOrderLocalId,
     TowIntakeDraft draft,
@@ -544,9 +544,7 @@ class WorkOrderRepository extends ChangeNotifier {
   Future<WorkOrderMutationResult> completeTowWorkOrderWithIntake(
     String workOrderLocalId,
     TowIntakeDraft draft,
-  ) => _serial(
-    () => _completeTowIntakeLocked(workOrderLocalId, draft),
-  );
+  ) => _serial(() => _completeTowIntakeLocked(workOrderLocalId, draft));
 
   Future<WorkOrderMutationResult> createWorkOrder({
     required String title,
@@ -831,8 +829,7 @@ class WorkOrderRepository extends ChangeNotifier {
       throw StateError('Preencha todos os campos obrigatórios da pré-entrada.');
     }
 
-    final serverId =
-        wo.serverId != null && wo.serverId!.trim().isNotEmpty
+    final serverId = wo.serverId != null && wo.serverId!.trim().isNotEmpty
         ? wo.serverId!.trim()
         : null;
     // `work_order_id` = serverId real quando já existe; senão o `local_id` (a

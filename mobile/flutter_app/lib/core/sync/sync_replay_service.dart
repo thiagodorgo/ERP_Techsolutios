@@ -1447,14 +1447,10 @@ class WorkOrderSyncReplayService {
         await _entityUpdater?.call(a, result, next.status);
       }
 
-      // EM-M1003-B-R4:draft-clear — só limpa o rascunho da pré-entrada quando a
-      // ação foi ACEITA (`processed`) ou já aplicada por replay compatível
-      // (`ignored`). Em erro/conflito/timeout o rascunho é PRESERVADO.
-      if (a.type == WorkOrderSyncActionTypes.towIntake &&
-          result != null &&
-          (result.status == 'processed' || result.status == 'ignored')) {
-        await _clearTowIntakeDraft(a);
-      }
+      // EM-M1003-B-R5 — política única de retenção/limpeza da pré-entrada: só o
+      // aceite compatível (`processed`/`ignored` → synced) limpa o rascunho do
+      // escopo confirmado; falha/conflito/timeout/5xx PRESERVA fila e draft.
+      await _applyTowIntakeDraftPolicy(a, result, next);
 
       switch (next.status) {
         case SyncStatus.synced:
@@ -1492,7 +1488,33 @@ class WorkOrderSyncReplayService {
     }
   }
 
-  Future<void> _clearTowIntakeDraft(SyncAction action) async {
+  /// EM-M1003-B-R5 — decide, com o resultado TIPADO do replay (nunca "HTTP 2xx
+  /// ou ausência de erro"), se o rascunho da pré-entrada é limpo ou preservado.
+  Future<void> _applyTowIntakeDraftPolicy(
+    SyncAction action,
+    SyncActionResult? result,
+    SyncAction next,
+  ) async {
+    if (action.type != WorkOrderSyncActionTypes.towIntake) return;
+
+    final accepted =
+        result != null &&
+        (result.status == 'processed' || result.status == 'ignored') &&
+        next.status == SyncStatus.synced;
+    if (accepted) {
+      await clearAcceptedTowIntakeDraft(
+        action,
+      ); // EM-M1003-B-R5:clear-accepted-only
+      return;
+    }
+
+    return preserveTowIntakeFailure(action); // EM-M1003-B-R5:preserve-failure
+  }
+
+  /// Limpa SOMENTE o rascunho do `(tenantId, userId, workOrderLocalId)` que o
+  /// próprio `action` carrega — o `resultMap` já casou esta resposta com o
+  /// `client_action_id` da ação, portanto nenhum escopo alheio é limpo.
+  Future<void> clearAcceptedTowIntakeDraft(SyncAction action) async {
     final localId = _readBackendWorkOrderId(action.payload['local_id']);
     final userId = _normalizeUserIdForDraft(action.userId);
     final tenantId = action.tenantId.trim();
@@ -1505,6 +1527,14 @@ class WorkOrderSyncReplayService {
         workOrderLocalId: localId,
       ),
     );
+  }
+
+  /// Falha no replay NÃO é sucesso implícito: a fila já registrou o status de
+  /// falha e o rascunho do escopo fica intacto para nova tentativa. Nenhum
+  /// `clear` vive neste caminho — é a fronteira que T-R5-06 aponta.
+  Future<void> preserveTowIntakeFailure(SyncAction action) async {
+    // Nada a fazer por design: a pré-entrada já está preservada na fila e no
+    // store (CA-R5-06). O aceite compatível é o único caminho que limpa.
   }
 }
 

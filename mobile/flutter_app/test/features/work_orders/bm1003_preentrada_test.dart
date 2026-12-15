@@ -1,0 +1,596 @@
+// B-LEG-M10-03b (R5) — bateria Flutter da pré-entrada do guincheiro.
+//
+// T-R5-01, T-R5-04..T-R5-10 (T-R5-02/03 são testes de servidor em tests/*.ts).
+// Cada teste carrega o nome EXATO do plano (T-R5-nn). As mutações de controle
+// M-R5-01..10 (backend) e as de Flutter apontam para as âncoras que estes
+// testes protegem: gate `MobileGates.towIntake`, payload allowlist do
+// `WorkOrderSyncCodec`, escopo do rascunho, política de retenção/limpeza do
+// replay e o layout único sem `AppAppearance`.
+import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_repository.dart';
+import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_session.dart';
+import 'package:erp_techsolutions_mobile/core/network/api_contracts.dart';
+import 'package:erp_techsolutions_mobile/core/permissions/mobile_gates.dart';
+import 'package:erp_techsolutions_mobile/core/permissions/permission_resolver.dart';
+import 'package:erp_techsolutions_mobile/core/sync/sync_action_factory.dart';
+import 'package:erp_techsolutions_mobile/core/sync/sync_models.dart';
+import 'package:erp_techsolutions_mobile/core/sync/sync_queue_repository.dart';
+import 'package:erp_techsolutions_mobile/core/sync/sync_replay_service.dart';
+import 'package:erp_techsolutions_mobile/features/prestador/data/prestador_local_store.dart';
+import 'package:erp_techsolutions_mobile/features/prestador/data/prestador_repository.dart';
+import 'package:erp_techsolutions_mobile/features/work_orders/data/work_order_local_store.dart';
+import 'package:erp_techsolutions_mobile/features/work_orders/data/work_order_repository.dart';
+import 'package:erp_techsolutions_mobile/features/work_orders/domain/tow_intake_draft.dart';
+import 'package:erp_techsolutions_mobile/features/work_orders/domain/work_order_models.dart';
+import 'package:erp_techsolutions_mobile/features/work_orders/ui/tow_intake_form.dart';
+import 'package:erp_techsolutions_mobile/features/work_orders/ui/work_order_conclusion_screen.dart';
+import 'package:erp_techsolutions_mobile/shared/theme/erp_mobile_theme.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
+
+const _tenant = 'tenant-m1003';
+const _localId = 'wo-tow';
+const _serverId = 'server-wo-tow';
+
+const _baseKeys = <String>{
+  'work_orders:read',
+  'work_orders:status',
+  'work_orders:update',
+};
+const _towAccessKey = 'mobile:tow:access';
+const _towIntakeKey = 'mobile:tow:intake';
+
+Set<String> _fullPerms() => {..._baseKeys, _towAccessKey, _towIntakeKey};
+Set<String> _noIntakePerms() => {..._baseKeys, _towAccessKey};
+Set<String> _noAccessPerms() => {..._baseKeys, _towIntakeKey};
+
+BootstrapSession _session({
+  String tenantId = _tenant,
+  String userId = 'employee-1',
+  required Set<String> permissions,
+}) => BootstrapSession(
+  activeTenant: TenantContext(
+    tenantId: tenantId,
+    displayName: 'Tenant $tenantId',
+  ),
+  enabledModules: const [
+    EnabledModule(
+      id: 'work_orders',
+      title: 'Ordens de Serviço',
+      route: '/work-orders',
+    ),
+  ],
+  permissions: PermissionSet(permissions),
+  user: AuthenticatedUser(
+    userId: userId,
+    email: 'tecnico@tenant.demo',
+    tenantRole: 'tow_operator',
+    tenantRoles: const ['tow_operator'],
+    scope: 'tenant',
+  ),
+);
+
+WorkOrder _wo({
+  String tenantId = _tenant,
+  String localId = _localId,
+  String? serverId = _serverId,
+}) => WorkOrder(
+  localId: localId,
+  tenantId: tenantId,
+  code: 'OS-$localId',
+  title: 'Guincho ordem',
+  customerName: 'Cliente Guincho',
+  serviceAddress: 'Rua A',
+  status: WorkOrderStatus.inService,
+  priority: WorkOrderPriority.normal,
+  syncStatus: SyncStatus.synced,
+  createdAt: DateTime.utc(2026, 12, 1),
+  serverId: serverId,
+  serviceType: WorkOrderServiceType.tow,
+);
+
+TowIntakeDraft _validDraft() => const TowIntakeDraft(
+  drvNumber: 'DRV-0001',
+  vehicle: TowIntakeVehicle(
+    plate: 'ABC1D23',
+    brand: 'VW',
+    model: 'Gol',
+    color: 'Prata',
+  ),
+  driver: TowIntakePerson(name: 'Ana Motorista'),
+  owner: TowIntakePerson(name: 'Bruno Dono'),
+);
+
+TowIntakeScope _scope({
+  String tenantId = _tenant,
+  String userId = 'employee-1',
+  String workOrderLocalId = _localId,
+}) => TowIntakeScope(
+  tenantId: tenantId,
+  userId: userId,
+  workOrderLocalId: workOrderLocalId,
+);
+
+WorkOrderRepository _repo({
+  required BootstrapSession session,
+  SyncQueueRepository? queue,
+  TowIntakeDraftStore? draftStore,
+  List<WorkOrder>? seed,
+}) => WorkOrderRepository(
+  session: session,
+  syncQueue: queue ?? InMemorySyncQueueRepository(),
+  actionFactory: SyncActionFactory(),
+  localStore: InMemoryWorkOrderLocalStore(),
+  seedWorkOrders: seed ?? [_wo()],
+  towIntakeDraftStore: draftStore,
+);
+
+Widget _wrap(WorkOrderRepository repo, BootstrapSession session) {
+  final prestRepo = PrestadorRepository(
+    session: session,
+    syncQueue: InMemorySyncQueueRepository(),
+    actionFactory: SyncActionFactory(),
+    localStore: InMemoryPrestadorLocalStore(),
+  );
+  final router = GoRouter(
+    initialLocation: '/work-orders/$_localId/conclusion',
+    routes: [
+      GoRoute(
+        path: '/work-orders/:id/conclusion',
+        builder: (_, s) =>
+            WorkOrderConclusionScreen(workOrderId: s.pathParameters['id']!),
+      ),
+    ],
+  );
+  return ProviderScope(
+    overrides: [
+      bootstrapSessionProvider.overrideWith((_) async => session),
+      workOrderRepositoryProvider.overrideWithValue(repo),
+      prestadorRepositoryProvider.overrideWithValue(prestRepo),
+    ],
+    child: MaterialApp.router(routerConfig: router),
+  );
+}
+
+Widget _wrapForm({
+  required ThemeData theme,
+  TowIntakeDraft draft = const TowIntakeDraft.empty(),
+}) => MaterialApp(
+  theme: theme,
+  home: Scaffold(
+    body: TowIntakeForm(
+      workOrderCode: 'OS-M1003',
+      draft: draft,
+      onChanged: (_) {},
+      onSubmit: () {},
+      offline: false,
+      pendingSync: false,
+      busy: false,
+    ),
+  ),
+);
+
+void main() {
+  testWidgets('gesto de preentrada fica oculto sem as duas permissoes', (
+    t,
+  ) async {
+    // Sem as DUAS chaves, o gate nega (uma chave só não abre).
+    final noIntake = _session(permissions: _noIntakePerms());
+    final noAccess = _session(permissions: _noAccessPerms());
+    final full = _session(permissions: _fullPerms());
+    expect(MobileGates.towIntake.permite(noIntake), isFalse);
+    expect(MobileGates.towIntake.permite(noAccess), isFalse);
+    expect(MobileGates.towIntake.permite(full), isTrue);
+
+    // GUI: só a chave de acesso (sem `mobile:tow:intake`) mantém a pré-entrada
+    // oculta — a OS de guincho segue a conclusão comum, sem o formulário único.
+    final repo = _repo(
+      session: noIntake,
+      draftStore: InMemoryTowIntakeDraftStore(),
+    );
+    await t.pumpWidget(_wrap(repo, noIntake));
+    await t.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('tow-intake-single-layout')),
+      findsNothing,
+    );
+  });
+
+  test(
+    'offline enfileira tow intake v1 allowlisted sem tenant dinheiro ou storage',
+    () async {
+      final store = InMemoryTowIntakeDraftStore();
+      final queue = InMemorySyncQueueRepository();
+      final repo = _repo(
+        session: _session(permissions: _fullPerms()),
+        queue: queue,
+        draftStore: store,
+      );
+
+      await repo.completeTowWorkOrderWithIntake(_localId, _validDraft());
+
+      final actions = await queue.actionsForTenant(_tenant);
+      expect(actions, hasLength(1));
+      final action = actions.single;
+      expect(action.type, WorkOrderSyncActionTypes.towIntake);
+      expect(
+        action.payload['version'],
+        WorkOrderSyncActionTypes.towIntakeVersion,
+      );
+      expect(action.payload['local_id'], _localId);
+
+      final encoded = const WorkOrderSyncCodec().encodeRequest([action]);
+      final wireAction =
+          (encoded['actions'] as List).single as Map<String, Object?>;
+      expect(wireAction['type'], 'work_order.tow_complete_with_intake');
+
+      final payload = wireAction['payload'] as Map<String, Object?>;
+      expect(payload.keys.toSet(), {
+        'version',
+        'work_order_id',
+        'drv_number',
+        'vehicle',
+        'driver',
+        'owner',
+      });
+      expect(payload['version'], WorkOrderSyncActionTypes.towIntakeVersion);
+      expect(payload['work_order_id'], _serverId);
+      for (final banned in const [
+        'tenant_id',
+        'local_id',
+        'metadata',
+        'money',
+        'storage',
+      ]) {
+        expect(
+          payload.containsKey(banned),
+          isFalse,
+          reason: 'chave $banned não pode viajar',
+        );
+      }
+
+      final vehicle = payload['vehicle'] as Map<String, Object?>;
+      expect(vehicle.keys.toSet(), {'plate', 'brand', 'model', 'color'});
+      expect(vehicle['plate'], 'ABC1D23');
+    },
+  );
+
+  test(
+    'troca de organizacao usuario ou OS nao mistura draft nem reenvia fila',
+    () async {
+      final sharedStore = InMemoryTowIntakeDraftStore();
+
+      final sessionA = _session(
+        tenantId: 'tenant-alpha',
+        permissions: _fullPerms(),
+      );
+      final repoA = _repo(
+        session: sessionA,
+        draftStore: sharedStore,
+        seed: [_wo(tenantId: 'tenant-alpha')],
+      );
+      await repoA.saveTowIntakeDraft(_localId, _validDraft());
+
+      // Outra organização (mesmo usuário e mesma OS local) não vê o rascunho.
+      final sessionB = _session(
+        tenantId: 'tenant-beta',
+        permissions: _fullPerms(),
+      );
+      final repoB = _repo(
+        session: sessionB,
+        draftStore: sharedStore,
+        seed: [_wo(tenantId: 'tenant-beta')],
+      );
+      expect(await repoB.loadTowIntakeDraft(_localId), isNull);
+
+      // Mesma organização, outro usuário: não vê.
+      final sessionC = _session(
+        tenantId: 'tenant-alpha',
+        userId: 'operator-2',
+        permissions: _fullPerms(),
+      );
+      final repoC = _repo(
+        session: sessionC,
+        draftStore: sharedStore,
+        seed: [_wo(tenantId: 'tenant-alpha')],
+      );
+      expect(await repoC.loadTowIntakeDraft(_localId), isNull);
+
+      // Mesma organização + usuário, OUTRA OS: não vê.
+      expect(await repoA.loadTowIntakeDraft('wo-outra'), isNull);
+
+      // A OS certa no escopo certo vê.
+      final saved = await repoA.loadTowIntakeDraft(_localId);
+      expect(saved, isNotNull);
+      expect(saved!.drvNumber, 'DRV-0001');
+
+      // Filas isoladas: enfileirar em A não reenvia em B.
+      final queueA = InMemorySyncQueueRepository();
+      final queueB = InMemorySyncQueueRepository();
+      final repoQA = _repo(
+        session: sessionA,
+        queue: queueA,
+        draftStore: sharedStore,
+        seed: [_wo(tenantId: 'tenant-alpha')],
+      );
+      await repoQA.completeTowWorkOrderWithIntake(_localId, _validDraft());
+      expect(await queueA.pendingForTenant('tenant-alpha'), hasLength(1));
+      expect(await queueB.pendingForTenant('tenant-beta'), isEmpty);
+    },
+  );
+
+  test(
+    'offline 403 conflito timeout e 5xx preservam fila e rascunho',
+    () async {
+      Future<({InMemoryTowIntakeDraftStore store, List<SyncAction> actions})>
+      run({String? status, String? errorCode, bool shouldThrow = false}) async {
+        final store = InMemoryTowIntakeDraftStore();
+        final queue = InMemorySyncQueueRepository();
+        final repo = _repo(
+          session: _session(permissions: _fullPerms()),
+          queue: queue,
+          draftStore: store,
+        );
+        await repo.completeTowWorkOrderWithIntake(_localId, _validDraft());
+        final action = (await queue.actionsForTenant(_tenant)).single;
+        final api = MockWorkOrderSyncBatchApi(
+          results: [
+            SyncActionResult(
+              clientActionId: action.clientActionId,
+              status: status ?? 'failed',
+              errorCode: errorCode,
+            ),
+          ],
+          shouldThrow: shouldThrow,
+        );
+        final service = WorkOrderSyncReplayService(
+          queue: queue,
+          api: api,
+          towIntakeDraftStore: store,
+        );
+        await service.replayTenant(_tenant);
+        return (store: store, actions: await queue.actionsForTenant(_tenant));
+      }
+
+      // Timeout/offline (exceção genérica): fila falha, rascunho intacto.
+      final offline = await run(shouldThrow: true);
+      expect(offline.actions.single.status, SyncStatus.failed);
+      expect(offline.actions.single.lastErrorCode, 'NETWORK_ERROR');
+      expect(await offline.store.load(_scope()), isNotNull);
+
+      // 403: recusa do servidor.
+      final forbidden = await run(errorCode: '403');
+      expect(forbidden.actions.single.status, SyncStatus.failed);
+      expect(forbidden.actions.single.lastErrorCode, '403');
+      expect(await forbidden.store.load(_scope()), isNotNull);
+
+      // Conflito: decisão manual.
+      final conflict = await run(status: 'conflict', errorCode: 'CONFLICT');
+      expect(conflict.actions.single.status, SyncStatus.conflict);
+      expect(await conflict.store.load(_scope()), isNotNull);
+
+      // 5xx.
+      final serverError = await run(errorCode: 'HTTP_503');
+      expect(serverError.actions.single.status, SyncStatus.failed);
+      expect(await serverError.store.load(_scope()), isNotNull);
+    },
+  );
+
+  test(
+    'accepted ou already applied compativel limpa somente o draft correto',
+    () async {
+      // processed para uma ação e MISSING_RESULT para a outra: só a primeira é
+      // limpa; a segunda (sem resposta compatível) preserva o rascunho.
+      final store = InMemoryTowIntakeDraftStore();
+      final queue = InMemorySyncQueueRepository();
+      final repo = _repo(
+        session: _session(permissions: _fullPerms()),
+        queue: queue,
+        draftStore: store,
+        seed: [
+          _wo(),
+          _wo(localId: 'wo-tow-2', serverId: 'server-wo-tow-2'),
+        ],
+      );
+      await repo.completeTowWorkOrderWithIntake(_localId, _validDraft());
+      await repo.completeTowWorkOrderWithIntake(
+        'wo-tow-2',
+        _validDraft().copyWith(drvNumber: 'DRV-0002'),
+      );
+
+      final actions = await queue.actionsForTenant(_tenant);
+      final first = actions.firstWhere(
+        (a) => a.payload['local_id'] == _localId,
+      );
+      final api = MockWorkOrderSyncBatchApi(
+        results: [
+          SyncActionResult(
+            clientActionId: first.clientActionId,
+            status: 'processed',
+            resultRef: 'server-ref-1',
+          ),
+        ],
+      );
+      final service = WorkOrderSyncReplayService(
+        queue: queue,
+        api: api,
+        towIntakeDraftStore: store,
+      );
+      await service.replayTenant(_tenant);
+
+      expect(
+        await store.load(_scope(workOrderLocalId: _localId)),
+        isNull,
+        reason: 'accepted limpa SOMENTE o escopo da ação aceita',
+      );
+      expect(
+        await store.load(_scope(workOrderLocalId: 'wo-tow-2')),
+        isNotNull,
+        reason: 'sem resposta compatível, o rascunho alheio não é tocado',
+      );
+
+      // already applied (ignored) compatível também limpa.
+      final store2 = InMemoryTowIntakeDraftStore();
+      final queue2 = InMemorySyncQueueRepository();
+      final repo2 = _repo(
+        session: _session(permissions: _fullPerms()),
+        queue: queue2,
+        draftStore: store2,
+      );
+      await repo2.completeTowWorkOrderWithIntake(_localId, _validDraft());
+      final action2 = (await queue2.actionsForTenant(_tenant)).single;
+      final service2 = WorkOrderSyncReplayService(
+        queue: queue2,
+        api: MockWorkOrderSyncBatchApi(
+          results: [
+            SyncActionResult(
+              clientActionId: action2.clientActionId,
+              status: 'ignored',
+            ),
+          ],
+        ),
+        towIntakeDraftStore: store2,
+      );
+      await service2.replayTenant(_tenant);
+      expect(await store2.load(_scope()), isNull);
+    },
+  );
+
+  testWidgets('preentrada usa um unico layout independente de AppAppearance', (
+    t,
+  ) async {
+    for (final theme in [
+      ErpMobileTheme.light(),
+      ErpMobileTheme.dark(),
+      ErpMobileTheme.highContrast(),
+    ]) {
+      await t.pumpWidget(_wrapForm(theme: theme, draft: _validDraft()));
+      await t.pumpAndSettle();
+
+      expect(
+        find.byKey(const ValueKey('tow-intake-single-layout')),
+        findsOneWidget,
+      );
+      expect(find.byKey(const ValueKey('tow-intake-layout-a')), findsNothing);
+      expect(find.byKey(const ValueKey('tow-intake-layout-b')), findsNothing);
+      expect(find.byKey(const ValueKey('tow-intake-layout-c')), findsNothing);
+    }
+  });
+
+  testWidgets(
+    'layout usa tokens nos temas claro escuro e alto contraste em 390x812',
+    (t) async {
+      t.view.physicalSize = const Size(390, 812);
+      t.view.devicePixelRatio = 1.0;
+      addTearDown(t.view.resetPhysicalSize);
+      addTearDown(t.view.resetDevicePixelRatio);
+
+      final scrollable = find
+          .descendant(
+            of: find.byKey(const ValueKey('tow-intake-single-layout')),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+
+      for (final theme in [
+        ErpMobileTheme.light(),
+        ErpMobileTheme.dark(),
+        ErpMobileTheme.highContrast(),
+      ]) {
+        await t.pumpWidget(_wrapForm(theme: theme, draft: _validDraft()));
+        await t.pumpAndSettle();
+        await t.scrollUntilVisible(
+          find.byKey(const Key('tow-intake-submit')),
+          300,
+          scrollable: scrollable,
+        );
+        await t.pumpAndSettle();
+
+        expect(t.takeException(), isNull);
+
+        final scheme = theme.colorScheme;
+        final button = t.widget<FilledButton>(
+          find.byKey(const Key('tow-intake-submit')),
+        );
+        expect(button.onPressed, isNotNull);
+        final bg = button.style?.backgroundColor?.resolve(const {});
+        expect(
+          bg,
+          scheme.primary,
+          reason: 'a cor de fundo segue o theme ativo',
+        );
+
+        final size = t.getSize(find.byKey(const Key('tow-intake-submit')));
+        expect(size.width, greaterThanOrEqualTo(44));
+        expect(size.height, greaterThanOrEqualTo(44));
+      }
+    },
+  );
+
+  test(
+    'campos obrigatorios bloqueiam enqueue e conclusao nao confirma recepcao',
+    () async {
+      expect(const TowIntakeDraft.empty().missingFields, hasLength(7));
+      expect(const TowIntakeDraft.empty().isValid, isFalse);
+      expect(_validDraft().isValid, isTrue);
+
+      final queue = InMemorySyncQueueRepository();
+      final repo = _repo(
+        session: _session(permissions: _fullPerms()),
+        queue: queue,
+        draftStore: InMemoryTowIntakeDraftStore(),
+      );
+
+      // Rascunho vazio e cada campo obrigatório em falta: enqueue bloqueado.
+      final invalidDrafts = <String, TowIntakeDraft>{
+        'vazio': const TowIntakeDraft.empty(),
+        'drvNumber': _validDraft().copyWith(drvNumber: ''),
+        'vehicle.plate': _validDraft().copyWith(
+          vehicle: _validDraft().vehicle.copyWith(plate: ''),
+        ),
+        'vehicle.brand': _validDraft().copyWith(
+          vehicle: _validDraft().vehicle.copyWith(brand: ''),
+        ),
+        'vehicle.model': _validDraft().copyWith(
+          vehicle: _validDraft().vehicle.copyWith(model: ''),
+        ),
+        'vehicle.color': _validDraft().copyWith(
+          vehicle: _validDraft().vehicle.copyWith(color: ''),
+        ),
+        'driver.name': _validDraft().copyWith(
+          driver: _validDraft().driver.copyWith(name: ''),
+        ),
+        'owner.name': _validDraft().copyWith(
+          owner: _validDraft().owner.copyWith(name: ''),
+        ),
+      };
+      for (final entry in invalidDrafts.entries) {
+        await expectLater(
+          repo.completeTowWorkOrderWithIntake(_localId, entry.value),
+          throwsA(isA<StateError>()),
+          reason: 'campo obrigatório em falta (${entry.key}) deve bloquear',
+        );
+        expect(await queue.pendingForTenant(_tenant), isEmpty);
+      }
+
+      // Válida: enfileira SÓ a pré-entrada; a conclusão NÃO confirma recepção.
+      final result = await repo.completeTowWorkOrderWithIntake(
+        _localId,
+        _validDraft(),
+      );
+      expect(result.workOrder.status, WorkOrderStatus.inService);
+      expect(repo.findById(_localId)!.status, WorkOrderStatus.inService);
+
+      final actions = await queue.actionsForTenant(_tenant);
+      expect(actions, hasLength(1));
+      expect(actions.single.type, WorkOrderSyncActionTypes.towIntake);
+      expect(
+        actions.where((a) => a.type == WorkOrderSyncActionTypes.statusUpdate),
+        isEmpty,
+        reason:
+            'a pré-entrada não gera status_update (quem conclui é o servidor)',
+      );
+    },
+  );
+}

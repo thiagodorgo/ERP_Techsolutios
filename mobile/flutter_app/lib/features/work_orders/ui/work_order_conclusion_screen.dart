@@ -2,8 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../../core/appearance/app_appearance.dart';
-import '../../../core/appearance/app_appearance_providers.dart';
 import '../../../core/bootstrap/bootstrap_repository.dart';
 import '../../../core/network/connectivity_repository.dart';
 import '../../../core/permissions/mobile_gates.dart';
@@ -21,10 +19,7 @@ import '../data/work_order_repository.dart';
 import '../domain/tow_intake_draft.dart';
 import '../domain/work_order_conclusion.dart';
 import '../domain/work_order_models.dart';
-import 'aparencias/tow_intake_shared.dart';
-import 'aparencias/tow_intake_view_a.dart';
-import 'aparencias/tow_intake_view_b.dart';
-import 'aparencias/tow_intake_view_c.dart';
+import 'tow_intake_form.dart';
 
 // B-SAN3-15b (P10, Pergunta 3 (a)) — textos da opção A aprovada
 // (docs/claude-code-handoff/screen-refs/prestador-atendimento-3opcoes.reference.html).
@@ -105,9 +100,10 @@ class _WorkOrderConclusionScreenState
     await woRepo.load();
     final wo = woRepo.findById(widget.workOrderId);
     if (wo == null) throw StateError('Ordem de serviço não encontrada.');
-    // B-LEG-M10-03b (R4) — só guincho com o gate liberado abre a pré-entrada;
-    // o rascunho salvo vira o ponto de partida das três aparências.
-    final tow = wo.serviceType == WorkOrderServiceType.tow &&
+    // B-LEG-M10-03b (R5) — só guincho com o gate liberado abre a pré-entrada;
+    // o rascunho salvo vira o ponto de partida do formulário único.
+    final tow =
+        wo.serviceType == WorkOrderServiceType.tow &&
         MobileGates.towIntake.permite(
           ref
               .read(bootstrapSessionProvider)
@@ -229,12 +225,6 @@ class _WorkOrderConclusionScreenState
     final session = ref
         .watch(bootstrapSessionProvider)
         .maybeWhen(data: (v) => v, orElse: () => null);
-    // B-APP-APARENCIA (F2) — a aparência escolhida no Perfil para a execução
-    // do guincho; sem escolha, a A.
-    final appearanceAsync = ref.watch(
-      screenAppearanceProvider(kExecucaoGuinchoAppearanceKey),
-    );
-    final appearance = appearanceAsync.asData?.value ?? AppAppearance.a;
     return FutureBuilder<_ConclusionData>(
       future: _ensure(woRepo, prestRepo),
       builder: (context, snapshot) {
@@ -260,12 +250,7 @@ class _WorkOrderConclusionScreenState
             data.wo.serviceType == WorkOrderServiceType.tow &&
             MobileGates.towIntake.permite(session);
         if (tow) {
-          return _towBody(
-            context,
-            data,
-            offline: offline,
-            appearance: appearance,
-          );
+          return _towBody(context, data, offline: offline);
         }
         return ErpScaffold(
           title: 'Conclusão',
@@ -275,38 +260,32 @@ class _WorkOrderConclusionScreenState
     );
   }
 
-  /// B-LEG-M10-03b (R4) — o corpo da pré-entrada nas três aparências.
+  /// B-LEG-M10-03b (R5) — o corpo da pré-entrada no formulário único.
+  ///
+  /// Sem aparências A/B/C e sem `AppAppearance`: o `TowIntakeForm` é a única
+  /// composição visual (CA-R5-08) e usa os tokens do tema ativo (CA-R5-09).
   Widget _towBody(
     BuildContext context,
     _ConclusionData data, {
     required bool offline,
-    required AppAppearance appearance,
   }) {
     final draft = _towDraft ?? const TowIntakeDraft.empty();
-    final props = TowIntakeViewProps(
-      wo: data.wo,
-      draft: draft,
-      onChanged: (d) {
-        setState(() => _towDraft = d);
-        _repo?.saveTowIntakeDraft(widget.workOrderId, d);
-      },
-      onBack: () => context.go('/work-orders/${widget.workOrderId}'),
-      onConclude: () => _concludeTow(data),
-      offline: offline,
-      pendingSync: _towEnqueued,
-      busy: _towCompleting,
-      safeError: _towError,
-      onClear: () {
-        const empty = TowIntakeDraft.empty();
-        setState(() => _towDraft = empty);
-        _repo?.saveTowIntakeDraft(widget.workOrderId, empty);
-      },
+    return ErpScaffold(
+      title: 'Pré-entrada',
+      body: TowIntakeForm(
+        workOrderCode: data.wo.code,
+        draft: draft,
+        onChanged: (d) {
+          setState(() => _towDraft = d);
+          _repo?.saveTowIntakeDraft(widget.workOrderId, d);
+        },
+        onSubmit: () => _concludeTow(data),
+        offline: offline,
+        pendingSync: _towEnqueued,
+        busy: _towCompleting,
+        safeError: _towError,
+      ),
     );
-    return switch (appearance) {
-      AppAppearance.a => TowIntakeViewA(props: props),
-      AppAppearance.b => TowIntakeViewB(props: props),
-      AppAppearance.c => TowIntakeViewC(props: props),
-    };
   }
 
   Widget _body(

@@ -1,7 +1,7 @@
 /// Rascunho local da pré-entrada do guincho (fatia 03b — B-LEG-M10-03).
 ///
-/// As três aparências (A/B/C) coletam o MESMO intake; o rascunho é gravado
-/// particionado por `(tenantId, userId, workOrderLocalId)` para que ele
+/// O formulário único coleta o intake; o rascunho é gravado particionado por
+/// `(tenantId, userId, workOrderLocalId)` para que ele
 /// sobreviva a falhas offline e conflitos, e só seja limpo quando a ação
 /// `work_order.tow_complete_with_intake` for ACEITA pelo backend (ou por um
 /// replay compatível).
@@ -57,15 +57,14 @@ class TowIntakeVehicle {
     String? color,
     String? chassis,
     String? renavam,
-  }) =>
-      TowIntakeVehicle(
-        plate: plate ?? this.plate,
-        brand: brand ?? this.brand,
-        model: model ?? this.model,
-        color: color ?? this.color,
-        chassis: chassis ?? this.chassis,
-        renavam: renavam ?? this.renavam,
-      );
+  }) => TowIntakeVehicle(
+    plate: plate ?? this.plate,
+    brand: brand ?? this.brand,
+    model: model ?? this.model,
+    color: color ?? this.color,
+    chassis: chassis ?? this.chassis,
+    renavam: renavam ?? this.renavam,
+  );
 
   Map<String, Object?> toPayload() => {
     'plate': plate,
@@ -79,11 +78,7 @@ class TowIntakeVehicle {
 
 /// Dados de uma pessoa (motorista ou proprietário).
 class TowIntakePerson {
-  const TowIntakePerson({
-    required this.name,
-    this.document,
-    this.phone,
-  });
+  const TowIntakePerson({required this.name, this.document, this.phone});
 
   final String name;
   final String? document;
@@ -99,11 +94,9 @@ class TowIntakePerson {
   /// [String?] no campo `name` conta como ausência (obrigatório).
   bool get hasName => name.trim().isNotEmpty;
 
-  Map<String, Object?> toPayload() => {
-    'name': name,
-    'document': document,
-    'phone': phone,
-  }..removeWhere((_, v) => v == null);
+  Map<String, Object?> toPayload() =>
+      {'name': name, 'document': document, 'phone': phone}
+        ..removeWhere((_, v) => v == null);
 }
 
 /// Dados opcionais do chamado.
@@ -134,16 +127,15 @@ class TowIntakeCall {
     String? notes,
     double? latitude,
     double? longitude,
-  }) =>
-      TowIntakeCall(
-        calledAt: calledAt ?? this.calledAt,
-        arrivalAt: arrivalAt ?? this.arrivalAt,
-        origin: origin ?? this.origin,
-        destination: destination ?? this.destination,
-        notes: notes ?? this.notes,
-        latitude: latitude ?? this.latitude,
-        longitude: longitude ?? this.longitude,
-      );
+  }) => TowIntakeCall(
+    calledAt: calledAt ?? this.calledAt,
+    arrivalAt: arrivalAt ?? this.arrivalAt,
+    origin: origin ?? this.origin,
+    destination: destination ?? this.destination,
+    notes: notes ?? this.notes,
+    latitude: latitude ?? this.latitude,
+    longitude: longitude ?? this.longitude,
+  );
 
   Map<String, Object?> toPayload() => {
     'called_at': calledAt,
@@ -167,7 +159,7 @@ class TowIntakeDraft {
     this.call,
   });
 
-  /// Rascunho vazio: as três aparências partem dele quando não há nada salvo.
+  /// Rascunho vazio: o formulário parte dele quando não há nada salvo.
   const TowIntakeDraft.empty()
     : drvNumber = '',
       vehicle = const TowIntakeVehicle(
@@ -192,14 +184,13 @@ class TowIntakeDraft {
     TowIntakePerson? driver,
     TowIntakePerson? owner,
     TowIntakeCall? call,
-  }) =>
-      TowIntakeDraft(
-        drvNumber: drvNumber ?? this.drvNumber,
-        vehicle: vehicle ?? this.vehicle,
-        driver: driver ?? this.driver,
-        owner: owner ?? this.owner,
-        call: call ?? this.call,
-      );
+  }) => TowIntakeDraft(
+    drvNumber: drvNumber ?? this.drvNumber,
+    vehicle: vehicle ?? this.vehicle,
+    driver: driver ?? this.driver,
+    owner: owner ?? this.owner,
+    call: call ?? this.call,
+  );
 
   /// Campos obrigatórios (contrato R4): OS + placa + marca + modelo + cor +
   /// número da DRV + nome do motorista + nome do proprietário.
