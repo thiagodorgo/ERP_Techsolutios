@@ -1,7 +1,8 @@
-// B-LEG-M05-08a (em-1915 G-1B + EMENDA 2) — camada -db do born-block: resolvedor REAL de produção
+// B-LEG-M05-08a (em-1915 G-1B + EMENDA 2 + R4) — camada -db do born-block: resolvedor REAL de produção
 // (createPersistentAuthorizationResolver) + rota, sob papel efêmero NOSUPERUSER NOBYPASSRLS. O banco é envenenado DE
 // PROPÓSITO (papéis de administrador COM as 4 chaves em role_permissions e grants allow gravados): o born-block precisa
-// vencer mesmo assim. platform_admin NUNCA é semeado como papel global (R-1866).
+// vencer mesmo assim para super_admin/platform_admin. tenant_admin foi LIBERADO (decisoes-dono.md:1393) e conserva as 4.
+// platform_admin NUNCA é semeado como papel global (R-1866).
 import "dotenv/config";
 
 import assert from "node:assert/strict";
@@ -21,7 +22,7 @@ const GATES = ["impound:transition", "release:process", "impound:read"] as const
 if (!connectionString) {
   test("B-LEG-M05-08a born-block -db exige DATABASE_URL", { skip: "Defina DATABASE_URL (PostgreSQL migrado)." });
 } else {
-  test("M05-08a T-A16/T-A17 -db: admin, papel misto e grant allow NÃO recebem as chaves; criação 403 + zero escrita; manager sozinho cria", async () => {
+  test("M05-08a T-A16/T-A17 -db: super_admin, papel misto e grant allow NÃO recebem as chaves; criação 403 + zero escrita; manager cria e tenant_admin não leva 403 no complete", async () => {
     process.env.CORE_SAAS_PERSISTENCE = "prisma";
     process.env.LOG_LEVEL = "silent";
     const admin = createPrismaClient(connectionString!);
@@ -42,9 +43,10 @@ if (!connectionString) {
       const profileId = randomUUID();
       await admin.$executeRawUnsafe("INSERT INTO jurisdiction_profiles (id, tenant_id, name, scope) VALUES ($1::uuid, $2::uuid, 'Perfil born-block', 'PUBLIC_AGREEMENT')", profileId, tenantId);
 
-      // Papéis da organização envenenados: tenant_admin e manager com TUDO (4 chaves + portões antigos) em role_permissions.
+      // Papéis da organização envenenados: super_admin (blocked), tenant_admin (liberado) e manager com TUDO
+      // (4 chaves + portões antigos) em role_permissions.
       const roleIds: Record<string, string> = {};
-      for (const key of ["tenant_admin", "manager"]) {
+      for (const key of ["super_admin", "tenant_admin", "manager"]) {
         roleIds[key] = randomUUID();
         await admin.$executeRawUnsafe("INSERT INTO roles (id, tenant_id, key, name, scope) VALUES ($1::uuid, $2::uuid, $3, $3, 'tenant')", roleIds[key], tenantId, key);
         for (const permissionKey of [...KEYS, ...GATES]) {
@@ -63,22 +65,28 @@ if (!connectionString) {
         }
         return userId;
       };
-      const mixed = await makeUser("mixed", ["tenant_admin", "manager"]);
-      const adminWithGrants = await makeUser("admin-grants", ["tenant_admin"], KEYS);
-      const mixedWithGrants = await makeUser("mixed-grants", ["tenant_admin", "manager"], KEYS);
+      const mixed = await makeUser("mixed", ["super_admin", "manager"]);
+      const adminWithGrants = await makeUser("admin-grants", ["super_admin"], KEYS);
+      const mixedWithGrants = await makeUser("mixed-grants", ["super_admin", "manager"], KEYS);
       const managerOnly = await makeUser("manager", ["manager"]);
-      const adminOnly = await makeUser("admin", ["tenant_admin"]);
+      const adminOnly = await makeUser("admin", ["super_admin"]);
+      const tenantAdminOnly = await makeUser("tenant-admin", ["tenant_admin"]);
 
       // Resolvedor REAL (a fiação de produção), com o cliente do papel restrito.
       const { createPersistentAuthorizationResolver } = await import("../src/modules/core-saas/middleware/persistent-rbac-context.middleware.js");
       const resolver = createPersistentAuthorizationResolver(role.client);
-      for (const [label, userId] of [["tenant_admin+manager", mixed], ["tenant_admin + grants", adminWithGrants], ["tenant_admin+manager + grants", mixedWithGrants], ["tenant_admin", adminOnly]] as const) {
+      for (const [label, userId] of [["super_admin+manager", mixed], ["super_admin + grants", adminWithGrants], ["super_admin+manager + grants", mixedWithGrants], ["super_admin", adminOnly]] as const) {
         const effective = await resolver({ tenantId, userId });
         for (const key of KEYS) assert.equal(effective.permissions.includes(key), false, `${label}: sem ${key} no efetivo`);
         assert.equal(effective.permissions.includes("impound:transition"), true, `${label}: o resto do efetivo segue (portões antigos)`);
       }
       const managerEffective = await resolver({ tenantId, userId: managerOnly });
       for (const key of KEYS) assert.equal(managerEffective.permissions.includes(key), true, `manager sozinho conserva ${key}`);
+      // tenant_admin foi liberado (decisoes-dono.md:1393): conserva as 4 chaves mesmo envenenado e com grants allow.
+      for (const [label, userId] of [["tenant_admin", tenantAdminOnly]] as const) {
+        const effective = await resolver({ tenantId, userId });
+        for (const key of KEYS) assert.equal(effective.permissions.includes(key), true, `${label}: conserva ${key}`);
+      }
 
       // Rota: app com o resolvedor de produção (singleton injetado) e o ator JWT simulado.
       const [{ default: express }, { createImpoundRouter }] = await Promise.all([import("express"), import("../src/modules/impound/impound.routes.js")]);
@@ -108,7 +116,7 @@ if (!connectionString) {
       await admin.$executeRawUnsafe("INSERT INTO impound_releases (tenant_id, process_id, kind, status, repair_deadline) VALUES ($1::uuid,$2::uuid,'FOR_REPAIR','AUTHORIZED', now() + interval '10 days')", tenantId, processId);
 
       const before = await snapshot();
-      for (const [label, userId] of [["tenant_admin+manager sem grant", mixed], ["tenant_admin + grants", adminWithGrants], ["tenant_admin+manager + grants", mixedWithGrants], ["tenant_admin", adminOnly]] as const) {
+      for (const [label, userId] of [["super_admin+manager sem grant", mixed], ["super_admin + grants", adminWithGrants], ["super_admin+manager + grants", mixedWithGrants], ["super_admin", adminOnly]] as const) {
         const denied = await post(userId, `/impound-processes/${processId}/presentations`);
         assert.equal(denied.status, 403, `${label}: criação -> ${JSON.stringify(denied.json)}`);
         const complete = await post(userId, `/impound-processes/${processId}/presentations/${randomUUID()}/complete`);
@@ -119,6 +127,11 @@ if (!connectionString) {
       // Controle positivo: manager sozinho cria (o resolvedor persistente NÃO desligou o mecanismo).
       const created = await post(managerOnly, `/impound-processes/${processId}/presentations`);
       assert.equal(created.status, 201, JSON.stringify(created.json));
+      // tenant_admin foi liberado (decisoes-dono.md:1393): conserva as 4 chaves e NÃO leva 403 no complete
+      // (o gate `presentation:manage` do complete roda antes do controller; 404 de presentationId sintético prova
+      // que o ator ATRAVESSOU o gate — sem a chave, o middleware responderia 403 antes).
+      const tenantComplete = await post(tenantAdminOnly, `/impound-processes/${processId}/presentations/${randomUUID()}/complete`);
+      assert.notEqual(tenantComplete.status, 403, `tenant_admin complete -> ${JSON.stringify(tenantComplete.json)}`);
       assert.equal(Number(await snapshot()), Number(before) + 1);
     } finally {
       if (server) await new Promise<void>((resolve, reject) => server!.close((error) => (error ? reject(error) : resolve())));
