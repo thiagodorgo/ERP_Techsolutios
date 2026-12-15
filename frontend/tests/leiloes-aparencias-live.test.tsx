@@ -247,7 +247,7 @@ test("[T-01c-L-01] as três aparências mostram Lote preparado e Lote em prepara
       const html = serialize(container);
       assert.match(html, /Lote preparado/, `${option}: estado preparado`);
       assert.match(html, /Lote em preparação/, `${option}: estado em preparação`);
-      assert.doesNotMatch(html, /Edital publicado|edital a publicar|Publicar o edital/, `${option}: linguagem operacional antiga ausente`);
+      assert.doesNotMatch(html, /publicar o edital|edital (?:ainda )?(?:não )?publicado/i, `${option}: linguagem operacional antiga ausente`);
     }
   } finally {
     await unmount();
@@ -273,12 +273,14 @@ test("[T-01c-L-03] Data do edital permanece no cadastro, na correção e no deta
   try {
     await press(buttonText(container, "Novo leilão"));
     assert.match(text(dialogs(container)[0]), /Data do edital/, "campo no cadastro");
+    assert.doesNotMatch(text(dialogs(container)[0]), /publicar o edital/i, "cadastro sem ação de publicação fingida");
     await press(buttonText(dialogs(container)[0], "Fechar"));
 
     await press(row(container, "evt-pub"));
     assert.match(serialize(container), /Data do edital/, "valor informativo no detalhe");
     await press(buttonText(container, "Corrigir dados \(pede motivo\)"));
     assert.match(text(dialogs(container)[0]), /Data do edital/, "campo na correção");
+    assert.doesNotMatch(text(dialogs(container)[0]), /edital (?:já )?está publicado/i, "correção usa a linguagem do lote preparado");
   } finally {
     await unmount();
   }

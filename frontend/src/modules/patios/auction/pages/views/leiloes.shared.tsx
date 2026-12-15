@@ -103,9 +103,9 @@ export function eventAlerts(item: AuctionEventListItem, today: string): string[]
   if (item.status === "CANCELLED") return [];
   const alerts: string[] = [];
   if (item.classificationPending) alerts.push("Classe do sistema antigo sem correspondência aprovada");
-  else if (!item.classification) alerts.push("Sem classificação: defina antes de publicar o edital");
+  else if (!item.classification) alerts.push("Sem classificação: defina antes de preparar o lote");
   const d = daysUntil(item.auctionOn, today);
-  if (item.status === "DRAFT" && d !== null && d >= 0 && d <= 45) alerts.push(`Edital ainda não publicado e o leilão está a ${d} dia${d === 1 ? "" : "s"}`);
+  if (item.status === "DRAFT" && d !== null && d >= 0 && d <= 45) alerts.push(`Lote ainda em preparação e o leilão está a ${d} dia${d === 1 ? "" : "s"}`);
   if (item.status === "DRAFT" && (item.lotCount ?? 0) === 0) alerts.push("Nenhum veículo incluído");
   return alerts;
 }
@@ -654,7 +654,7 @@ export function LeiloesListBody({ model }: { readonly model: LeiloesViewModel })
       <LeiloesFilterChip model={model} />
       <EventsTable model={model} rows={rows} />
       <p className="leiloes-legenda">
-        <AlertTriangle size={12} aria-hidden="true" /> falta algo antes do edital (classe, veículos ou publicação); o motivo aparece ao abrir o leilão
+        <AlertTriangle size={12} aria-hidden="true" /> falta algo para preparar o lote (classe ou veículos); o motivo aparece ao abrir o leilão
       </p>
     </>
   );

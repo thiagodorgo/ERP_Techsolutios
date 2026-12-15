@@ -115,7 +115,7 @@ export function LeilaoCadastroModal({ open, branches, busy, error, onClose, onSu
           </Field>
         </div>
         <div className="leiloes-form__cols">
-          <Field label="Classificação" htmlFor="leilao-classe" hint="defina antes de publicar o edital">
+      <Field label="Classificação" htmlFor="leilao-classe" hint="defina antes de preparar o lote">
             <ClassSelect id="leilao-classe" value={classification} onChange={setClassification} />
           </Field>
           {branches.length > 0 ? (
@@ -174,7 +174,7 @@ export function LeilaoCorrigirModal({ open, event, branches, busy, error, onClos
           ) : null}
         </div>
         {published ? (
-          <Field label="Motivo da correção" htmlFor="corrigir-motivo" hint="o edital já está publicado; o motivo fica no histórico">
+      <Field label="Motivo da correção" htmlFor="corrigir-motivo" hint="o lote já está preparado; o motivo fica no histórico">
             <textarea id="corrigir-motivo" value={reason} onChange={(formEvent) => setReason(formEvent.target.value)} rows={2} maxLength={240} required />
           </Field>
         ) : null}
