@@ -17,19 +17,22 @@ import {
 } from "../src/modules/core-saas/permissions/catalog.js";
 
 // B-LEG-M05-08a — drill de migração por prefixo da 20261213120000_complete_impound_presentations (permissões novas).
-// T-M03: cada chave nova recebe exatamente os papéis NÃO administradores do catálogo runtime (28 pares globais), os três
-// administradores NUNCA aparecem em role_permissions (born-block, R-1866 / decisoes-dono ideia 5) e a segunda aplicação não
-// muda nada. PROIBIDO semear a linha de platform_admin em roles (escalada documentada em scripts/provision-rbac.ts).
+// T-M03: a MIGRAÇÃO concede as 4 chaves aos papéis não administradores do catálogo runtime (28 pares globais);
+// super_admin e platform_admin NUNCA aparecem em role_permissions (born-block, R-1866 / decisoes-dono ideia 5).
+// tenant_admin recebe as 4 chaves pelo PROVISIONADOR (decisao do dono M05-08 = A, decisoes-dono.md:1393), não pela
+// migração, e a segunda aplicação não muda nada. PROIBIDO semear a linha de platform_admin em roles (escalada
+// documentada em scripts/provision-rbac.ts).
 
 const connectionString = process.env.DATABASE_URL;
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const MIGRATION_NAME = "20261213120000_complete_impound_presentations";
 const MIGRATION = path.join(ROOT, "prisma", "migrations", MIGRATION_NAME, "migration.sql");
 const KEYS = ["presentation:read", "presentation:manage", "presentation:void", "screen:patios.presentations"] as const satisfies readonly Permission[];
-const ADMINS = ["super_admin", "platform_admin", "tenant_admin"] as const;
+const ADMINS = ["super_admin", "platform_admin"] as const;
 const EXPECTED_COUNTS = { "presentation:read": 10, "presentation:manage": 5, "presentation:void": 3, "screen:patios.presentations": 10 } as const;
 
-// Fonte INDEPENDENTE do catálogo: a matriz da lei (PLANO/M05.md:330-352) menos os três administradores, escrita à mão.
+// Fonte INDEPENDENTE do catálogo: a matriz da lei (PLANO/M05.md:330-352) menos super_admin e platform_admin, escrita à
+// mão (tenant_admin é provisionado, não migrado, então não entra nesta matriz da migração).
 const MATRIZ: Record<(typeof KEYS)[number], readonly string[]> = {
   "presentation:read": ["manager", "operator", "legacy_consultation", "legacy_management_consultation", "legacy_yard_operator", "legacy_release_operator", "legacy_yard_supervisor", "legacy_unit_manager", "legacy_unit_authority_manager", "legacy_complement_notify_presentations"],
   "presentation:manage": ["manager", "legacy_yard_supervisor", "legacy_unit_manager", "legacy_unit_authority_manager", "legacy_complement_notify_presentations"],
@@ -110,12 +113,12 @@ if (!connectionString) {
       assert.deepEqual(roleSetFromDb(pairs, key), [...MATRIZ[key]].sort(), `${key}: conjunto do banco == matriz da lei sem admins`);
       assert.equal(roleSetFromDb(pairs, key).length, EXPECTED_COUNTS[key]);
       const runtime = Object.entries(ROLE_PERMISSIONS)
-        .filter(([role, permissions]) => !ADMINS.includes(role as (typeof ADMINS)[number]) && (permissions as readonly string[]).includes(key))
+        .filter(([role, permissions]) => !ADMINS.includes(role as (typeof ADMINS)[number]) && role !== "tenant_admin" && (permissions as readonly string[]).includes(key))
         .map(([role]) => role).sort();
       assert.deepEqual(roleSetFromDb(pairs, key), runtime, `${key}: banco == ROLE_PERMISSIONS dos papéis não administradores`);
     }
     assert.equal(pairs.length, 28, "28 pares globais distintos");
-    // Fail-closed: nenhum administrador tem nenhuma das 4 chaves no banco nem no catálogo de papel.
+    // Fail-closed: super_admin e platform_admin não têm nenhuma das 4 chaves no banco nem no catálogo de papel.
     for (const adminRole of ADMINS) {
       assert.equal(pairs.filter(([role]) => role === adminRole).length, 0, `${adminRole} sem par no banco`);
       for (const key of KEYS) assert.equal((ROLE_PERMISSIONS[adminRole as Role] as readonly string[]).includes(key), false, `${adminRole} sem ${key} no catálogo`);
@@ -130,13 +133,13 @@ if (!connectionString) {
     assert.equal(local[0].n, 0, "0 alteração de papel local");
   });
 
-  test("M05-08a T-M03b: o provisionador oficial concede os mesmos 28 pares em instalação nova (sem mascarar a migração)", async () => {
+  test("M05-08a T-M03b: o provisionador oficial concede os 28 pares mais o tenant_admin em instalação nova (sem mascarar a migração)", async () => {
     const { NODE_TEST_CONTEXT: _ignored, ...inherited } = process.env;
     execFileSync(process.execPath, ["--import", "tsx", path.join(ROOT, "scripts", "provision-rbac.ts")], {
       cwd: ROOT, env: { ...inherited, DATABASE_URL: url, CORE_SAAS_PERSISTENCE: "prisma", LOG_LEVEL: "silent" }, stdio: "pipe",
     });
     const pairs = await dbPairs();
-    for (const key of KEYS) assert.deepEqual(roleSetFromDb(pairs, key), [...MATRIZ[key]].sort(), `${key} após db:provision-rbac`);
+    for (const key of KEYS) assert.deepEqual(roleSetFromDb(pairs, key), [...MATRIZ[key], "tenant_admin"].sort(), `${key} após db:provision-rbac`);
     for (const adminRole of ADMINS) assert.equal(pairs.filter(([role]) => role === adminRole).length, 0, `${adminRole} segue sem par após o provisionamento`);
   });
 }
