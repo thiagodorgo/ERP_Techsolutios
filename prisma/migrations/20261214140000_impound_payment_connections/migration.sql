@@ -75,7 +75,7 @@ CREATE UNIQUE INDEX "payment_connection_parties_member_key" ON "payment_connecti
 CREATE INDEX "payment_connection_parties_tenant_id_connection_id_idx" ON "payment_connection_parties"("tenant_id", "connection_id");
 
 CREATE UNIQUE INDEX "payment_service_prices_tenant_id_id_key" ON "payment_service_prices"("tenant_id", "id");
-CREATE INDEX "payment_service_prices_tenant_id_connection_id_service_code_effective_from_idx" ON "payment_service_prices"("tenant_id", "connection_id", "service_code", "effective_from");
+CREATE INDEX "payment_service_prices_tenant_id_connection_id_service_code_idx" ON "payment_service_prices"("tenant_id", "connection_id", "service_code", "effective_from");
 
 -- FKs tenant-first RESTRICT: a conexão, suas partes e seus preços nascem e morrem com a MESMA
 -- organização (nunca referência cruzada entre tenants).
