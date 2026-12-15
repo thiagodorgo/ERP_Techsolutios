@@ -270,10 +270,10 @@ test("arremate OK: LOTTED→AUCTIONED grava SOLD (winner/sold/nota) + AUCTION_SO
   assert.equal(result.attempt.winnerRef, "Arrematante 001");
   assert.equal(result.attempt.saleNoteReference, "NOTA-2026/77");
 
-  // Congelou (T_stop §5 — arrematação encerra a diária).
+  // Congelou (T_stop §5 — arrematação encerra a diária). B-LEG-M06-04 §2.2: frozen_at é setado no arremate.
   const process = await getMemoryImpoundRepositoryForTests().findProcessById(tenantId, ctx.processId);
   assert.equal(process?.status, "AUCTIONED");
-  assert.equal(process?.frozenAt, undefined, "o arremate NÃO congela (frozen_at só no encerramento/reciclagens)");
+  assert.ok(process?.frozenAt, "o arremate congela (B-LEG-M06-04 §2.2: frozen_at no instante do arremate, não só no encerramento)");
 
   // AUCTION_SOLD na cadeia: soldAmount como STRING (canonicalJson exige money string); §2.8: sem winner/nota bruta.
   const events = await getMemoryImpoundRepositoryForTests().listEvents(tenantId, ctx.processId);
@@ -328,7 +328,7 @@ test("inadimplência (art. 42): AUCTIONED→LOTTED registra NO_PAYMENT sem criar
   await makeLotted(ctx, auction, who);
   await auction.recordSale(who, ctx.processId, { round_number: 1, winner_ref: "Arrematante 001", sold_amount: "9500.00", sale_note_reference: "NOTA-2026/77" });
   const frozenAfterSale = (await getMemoryImpoundRepositoryForTests().findProcessById(tenantId, ctx.processId))?.frozenAt;
-  assert.equal(frozenAfterSale, undefined, "o arremate não preenche frozen_at (decisão do dono E4.1/Emenda 4.1)");
+  assert.ok(frozenAfterSale, "o arremate preenche frozen_at (B-LEG-M06-04 §2.2: congelamento no instante do arremate)");
 
   const result = await auction.defaultAuction(who, ctx.processId, { round_number: 2 });
   assert.equal(result.status, "LOTTED");
@@ -338,7 +338,7 @@ test("inadimplência (art. 42): AUCTIONED→LOTTED registra NO_PAYMENT sem criar
 
   const process = await getMemoryImpoundRepositoryForTests().findProcessById(tenantId, ctx.processId);
   assert.equal(process?.status, "LOTTED", "reintegra o lote");
-  assert.equal(process?.frozenAt, undefined, "inadimplência também não cria frozen_at quando o arremate não congelou");
+  assert.equal(process?.frozenAt, undefined, "inadimplência descongela (clearLegacyFreeze): frozen_at volta a undefined após NO_PAYMENT");
   // A linha SOLD original permanece imutável (append-only I2): coexiste com a NO_PAYMENT.
   const view = await auction.get(who, ctx.processId);
   assert.equal(view.attempts.filter((a) => a.outcome === "SOLD").length, 1);

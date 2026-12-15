@@ -1915,7 +1915,19 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/auction-events/:eventId/lots/:lotId/withdraw": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/auction-events/:eventId/publish": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/auction-events/:eventId/result-import": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/auction-events/:eventId/results": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },

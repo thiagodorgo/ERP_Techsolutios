@@ -3,7 +3,7 @@ import type { Request } from "express";
 import { recordRequestAuditBestEffort } from "../core-saas/audit/audit-request-context.js";
 import { requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
 import { readRouteParam } from "../core-saas/routes/http.js";
-import { toAuctionViewDto, toRecordAttemptDto, toRecordSaleDto, toRegisterEdictDto, toSetAppraisalDto } from "./auction.dto.js";
+import { toAuctionViewDto, toRecordAttemptDto, toRecordSaleDto, toRegisterEdictDto, toSetAppraisalDto, toRecordResultsDto, toImportResultsDto, toWithdrawLotDto } from "./auction.dto.js";
 import { toAuctionEventChangeDto, toAuctionEventDto, toAuctionLotDto, toAuctionLotMassItemDto, toAuctionLotWithProcessDto } from "./auction.dto.js";
 import { createDefaultAuctionEventService, type AuctionEventService } from "./auction.service.js";
 import type { AuctionService } from "./auction.service.js";
@@ -11,7 +11,10 @@ import type { AuctionService } from "./auction.service.js";
 export type AuctionServiceResolver = () => Promise<AuctionService>;
 
 export class AuctionEventController {
-  constructor(private readonly resolveService: () => Promise<AuctionEventService> = createDefaultAuctionEventService) {}
+  constructor(
+    private readonly resolveService: () => Promise<AuctionEventService> = createDefaultAuctionEventService,
+    private readonly resolveAuctionService?: AuctionServiceResolver,
+  ) {}
 
   async create(request: Request) {
     const result = await (await this.resolveService()).create(requireTenantContext(request), request.body ?? {});
@@ -101,6 +104,43 @@ export class AuctionEventController {
     await recordRequestAuditBestEffort(request, { action: "auction.event.published", resourceType: "auction_event",
       resourceId: event.id, outcome: "success", severity: "info", metadata: { version: event.version } });
     return { body: toAuctionEventDto(event) };
+  }
+
+  // B-LEG-M06-04 — resultado em lote (tela + record_result + transition). §2.8: só eventId/count/rounds no audit.
+  async recordResults(request: Request) {
+    const actor = requireTenantContext(request);
+    if (!this.resolveAuctionService) throw new Error("AuctionService resolver not configured");
+    const result = await (await this.resolveAuctionService()).recordResults(actor, readRouteParam(request.params.eventId), request.body ?? {});
+    await recordRequestAuditBestEffort(request, { action: "auction.result.recorded", resourceType: "auction_event",
+      resourceId: readRouteParam(request.params.eventId), outcome: "success", severity: "info",
+      metadata: { eventId: readRouteParam(request.params.eventId), count: result.appliedCount + result.failedCount, appliedCount: result.appliedCount } });
+    return { status: 207, body: toRecordResultsDto(result) };
+  }
+
+  // B-LEG-M06-04 — importação de arquivo (tela + record_result + transition). §2.8: só import_id/contagens.
+  async importResults(request: Request) {
+    const actor = requireTenantContext(request);
+    if (!this.resolveAuctionService) throw new Error("AuctionService resolver not configured");
+    const result = await (await this.resolveAuctionService()).importResults(actor, readRouteParam(request.params.eventId), request.body ?? {});
+    await recordRequestAuditBestEffort(request, { action: "auction.result.imported", resourceType: "auction_event",
+      resourceId: readRouteParam(request.params.eventId),
+      outcome: result.status === "INTERRUPTED" ? "failure" : "success",
+      severity: result.status === "INTERRUPTED" ? "warning" : "info",
+      metadata: { import_id: result.importId ?? null, row_count: result.rowCount, applied_count: result.appliedCount, rejected_count: result.rejectedCount } });
+    // R2-1886: 201 primeira execução totalmente aplicada; 200 replay; 207 PARTIAL (mistura); 500 INTERRUPTED.
+    const status = !result.created ? 200 : result.status === "COMPLETE" ? 201 : result.status === "PARTIAL" ? 207 : 500;
+    return { status, body: toImportResultsDto(result) };
+  }
+
+  // B-LEG-M06-04 — retirada de lote (tela + manage + transition). §2.8: só lotId no audit.
+  async withdrawLot(request: Request) {
+    const actor = requireTenantContext(request);
+    if (!this.resolveAuctionService) throw new Error("AuctionService resolver not configured");
+    const result = await (await this.resolveAuctionService()).withdrawLot(actor, readRouteParam(request.params.eventId), readRouteParam(request.params.lotId), request.body ?? {});
+    await recordRequestAuditBestEffort(request, { action: "auction.lot.withdrawn", resourceType: "auction_lot",
+      resourceId: readRouteParam(request.params.lotId), outcome: "success", severity: "warning",
+      metadata: { lotId: readRouteParam(request.params.lotId) } });
+    return { body: toWithdrawLotDto(result) };
   }
 }
 
