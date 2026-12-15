@@ -96,6 +96,13 @@ test("409/403 defensivo → mensagem PT-BR white-label (nunca corpo cru do backe
   assert.equal(transitionErrorMessage(null, 403), "Sessão expirada ou sem permissão para alterar o estado.");
 });
 
+test("T-E16 transição recusada mostra a frase de negócio", () => {
+  assert.equal(
+    transitionErrorMessage("entry_composition_missing", 409),
+    "Registre os itens da entrada ou a isenção antes de ativar a custódia.",
+  );
+});
+
 test("acesso-negado: sem impound:transition o painel fica somente-leitura (sem botões de escrita)", () => {
   const readonly = renderPanel({ status: "ACTIVE_CUSTODY", inspectionComplete: true, canTransition: false });
   assert.match(readonly, /Somente leitura/);

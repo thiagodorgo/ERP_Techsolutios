@@ -1,0 +1,111 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+
+import { usePermissions } from "../../../providers/PermissionProvider";
+import { ApiError } from "../../../services/api/client";
+import { getEntryChargeOptions, getEntryComposition, registerEntryComposition } from "./charges.service";
+import type {
+  ChargesApiContext,
+  EntryChargeOption,
+  EntryCompositionBody,
+  EntryCompositionReceiptView,
+  EntryCompositionResult,
+} from "./charges.types";
+
+export type EntryCompositionError = { readonly message: string; readonly itemIndex?: number };
+
+function entryErrorMessage(reason: string | undefined): string {
+  switch (reason) {
+    case "no_current_tariff": return "Não há tarifa vigente para este serviço.";
+    case "billing_mode_unset": return "O serviço não tem modalidade de cobrança configurada.";
+    case "quantity_below_allowance": return "A quantidade informada está abaixo da franquia configurada.";
+    case "quantity_above_cap": return "A quantidade informada ultrapassa o limite configurado.";
+    case "zero_quantity": return "Informe uma quantidade maior que zero.";
+    case "invalid_exemption_reason": return "Informe um motivo de isenção entre 5 e 500 caracteres.";
+    case "exemption_with_items": return "Escolha itens ou isenção, não os dois.";
+    case "no_charge_items": return "Inclua pelo menos um item ou registre uma isenção.";
+    case "entry_composition_already_registered": return "A composição da entrada já foi registrada.";
+    default: return "Não foi possível registrar a composição da entrada.";
+  }
+}
+
+export function newEntryClientActionId(): string | null {
+  return globalThis.crypto?.randomUUID?.() ?? null; // M03-03e-b uuid
+}
+
+export function useEntryComposition(
+  context: ChargesApiContext,
+  processId: string | undefined,
+  onSubmitted?: () => Promise<void> | void,
+) {
+  const { can } = usePermissions();
+  const canRead = can("charging:read") && can("screen:impound_charges");
+  const canCreate = can("charging:create") && can("screen:impound_charges"); // M03-03e-b entry create
+  const stableContext = useMemo(() => context, [context]);
+  const [options, setOptions] = useState<readonly EntryChargeOption[]>([]);
+  const [receipt, setReceipt] = useState<EntryCompositionReceiptView | null>(null);
+  const [result, setResult] = useState<EntryCompositionResult | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<EntryCompositionError | null>(null);
+  const requestSequence = useRef(0);
+  const pendingRef = useRef<{ readonly bodyKey: string; readonly clientActionId: string } | null>(null);
+  const inFlightRef = useRef(false);
+
+  const reload = useCallback(async () => {
+    if (!processId || !canRead) return;
+    const sequence = ++requestSequence.current;
+    setLoading(true);
+    setError(null);
+    try {
+      const [nextReceipt, nextOptions] = await Promise.all([
+        getEntryComposition(stableContext, processId),
+        canCreate ? getEntryChargeOptions(stableContext, processId) : Promise.resolve([]),
+      ]);
+      if (sequence !== requestSequence.current) return;
+      setReceipt(nextReceipt);
+      setOptions(nextOptions);
+    } catch {
+      if (sequence === requestSequence.current) setError({ message: "Não foi possível carregar a composição da entrada." });
+    } finally {
+      if (sequence === requestSequence.current) setLoading(false);
+    }
+  }, [canCreate, canRead, processId, stableContext]);
+
+  useEffect(() => { void reload(); }, [reload]);
+
+  const submit = useCallback(async (input: Omit<EntryCompositionBody, "clientActionId">): Promise<boolean> => {
+    if (!processId || !canCreate || inFlightRef.current) return false;
+    const bodyKey = JSON.stringify(input);
+    const pending = pendingRef.current;
+    const clientActionId = pending && pending.bodyKey === bodyKey ? pending.clientActionId : newEntryClientActionId(); // M03-03e-b origin key
+    if (!clientActionId) {
+      setError({ message: "Este navegador não conseguiu criar uma chave segura. Atualize a página e tente novamente." });
+      return false;
+    }
+    pendingRef.current = { bodyKey, clientActionId };
+    inFlightRef.current = true;
+    setSaving(true);
+    setError(null);
+    try {
+      const nextResult = await registerEntryComposition(stableContext, processId, { ...input, clientActionId });
+      setResult(nextResult);
+      pendingRef.current = null;
+      await reload();
+      await onSubmitted?.();
+      return true;
+    } catch (caught) {
+      if (caught instanceof ApiError) {
+        pendingRef.current = null;
+        setError({ message: entryErrorMessage(caught.reason), itemIndex: caught.details?.itemIndex });
+      } else {
+        setError({ message: "A conexão falhou. Tente novamente; o mesmo envio será retomado com segurança." });
+      }
+      return false;
+    } finally {
+      inFlightRef.current = false;
+      setSaving(false);
+    }
+  }, [canCreate, onSubmitted, processId, reload, stableContext]);
+
+  return { receipt, result, options, loading, saving, error, canRead, canCreate, submit, retry: reload };
+}

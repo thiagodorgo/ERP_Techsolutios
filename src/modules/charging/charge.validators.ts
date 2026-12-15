@@ -4,6 +4,7 @@ import { parseBusinessDate } from "../../config/business-time.js";
 import { canonicalJson } from "../impound/impound.hashchain.js";
 import { CHARGE_KINDS, ChargeError, type ChargeKind } from "./charge.types.js";
 import { formatHundredths, multiplyQuantityMoney, toHundredths } from "./charge.item-terms.js";
+import { detectM03PaymentBoundaryViolation, maskRawPanInFreeText } from "./m03-payment-boundaries.js";
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 // Dinheiro com sinal (o ADJUSTMENT carrega delta negativo). Até 10 inteiros + 2 decimais (Decimal(12,2)).
@@ -210,7 +211,55 @@ function parseOptionalChargeIds(value: unknown): readonly string[] | undefined {
   return ids;
 }
 
+// EM-R3 Camada A — allowlist de chave de topo do ato de quitação manual (paridade com a allowlist estrita do
+// on-line). Chave de topo fora desta lista → 400 `unknown_field`, ANTES de qualquer escrita. Aceita as duas
+// grafias (snake e camel) de cada chave legítima e o ato de reconciliação (`amount:"0.00"`, sem conta/meio).
+const SETTLEMENT_BODY_FIELDS = new Set([
+  "client_action_id",
+  "clientActionId",
+  "amount",
+  "account_id",
+  "accountId",
+  "payment_method",
+  "paymentMethod",
+  "occurred_at",
+  "occurredAt",
+  "note",
+  "settlement_note",
+  "settlementNote",
+  "charge_ids",
+  "chargeIds",
+]);
+
+function assertKnownSettlementKeys(body: Record<string, unknown>): void {
+  for (const key of Object.keys(body)) {
+    if (!SETTLEMENT_BODY_FIELDS.has(key)) {
+      throw new ChargeError(400, "CHARGE_INVALID", "unknown_field", "The request body has a field that is not accepted.");
+    }
+  }
+}
+
 export function parseSettlementBody(body: Record<string, unknown>): SettlementBody {
+  // B-LEG-M03-09a — a fronteira de pagamento barra ANTES de qualquer normalização, leitura de valor/conta/meio ou
+  // escrita: dado bruto de cartão e baixa agrupada multimeio nunca entram no ato singular. Cartão vence agrupado.
+  const violation = detectM03PaymentBoundaryViolation(body); // M03-09 manual boundary
+  if (violation === "hosted_checkout_required") {
+    throw new ChargeError(
+      422,
+      "CHARGE_INVALID",
+      "hosted_checkout_required",
+      "Use o checkout hospedado; dados de cartão não são aceitos.", // M03-09 neutral manual
+    );
+  }
+  if (violation === "grouped_multimeans_historical_only") {
+    throw new ChargeError(
+      422,
+      "CHARGE_INVALID",
+      "grouped_multimeans_historical_only",
+      "Baixa agrupada multimeio é histórica; registre um ato de pagamento por vez.",
+    );
+  }
+  assertKnownSettlementKeys(body); // M03-09 manual allowlist
   // Ordem de precedência dos 400 de corpo (mantida a do ato de dinheiro): a chave de ação vem primeiro, para
   // o corpo vazio/antigo responder `required_field` — não o código do campo monetário.
   const clientActionId = parseClientActionId(body.client_action_id ?? body.clientActionId);
@@ -226,7 +275,7 @@ export function parseSettlementBody(body: Record<string, unknown>): SettlementBo
   }
   const occurredAtRaw =
     typeof rawOccurredAt === "string" && rawOccurredAt.trim() !== "" ? rawOccurredAt.trim() : undefined;
-  const note = optionalString(body.note ?? body.settlement_note ?? body.settlementNote);
+  const note = maskRawPanInFreeText(optionalString(body.note ?? body.settlement_note ?? body.settlementNote)); // M03-09 mask note
   // B-LEG-M03-04a — RECONCILIAÇÃO de devido zero: `amount: "0.00"` não move dinheiro (nenhum título,
   // recebimento, conta ou recibo), então conta/meio ficam dispensados e o corpo não seleciona linhas. O
   // servidor segue autoridade: havendo valor pagável, "0.00" diverge do devido → 409 amount_mismatch.
