@@ -126,7 +126,7 @@ export function ClassificationChip({ item }: { readonly item: AuctionEventListIt
       </Chip>
     );
   }
-  return <span style={{ color: NEUTRAL_FG }} title="Defina a classificação antes de publicar o edital">Definir</span>;
+  return <span style={{ color: NEUTRAL_FG }} title="Defina a classificação para preparar o lote">Definir</span>;
 }
 
 // =============================== Indicadores (5) ===============================
@@ -136,9 +136,9 @@ type KpiSpec = { readonly key: string; readonly label: string; readonly hint: st
 const KPIS: readonly KpiSpec[] = [
   { key: "ativos", label: "Leilões ativos", hint: "mostrar todos os leilões ativos", icon: Gavel, tone: "info", value: (s) => s?.active ?? null },
   { key: "prep", label: "Em preparação", hint: "ainda podem ser corrigidos", icon: PencilLine, tone: "warning", value: (s) => s?.draft ?? null, filters: { situation: "draft" } },
-  { key: "pub", label: "Edital publicado", hint: "data do leilão ainda por vir", icon: FileText, tone: "info", value: (s) => s?.published ?? null, filters: { situation: "published" } },
+  { key: "pub", label: "Lote preparado", hint: "data do leilão ainda por vir", icon: FileText, tone: "info", value: (s) => s?.published ?? null, filters: { situation: "published" } },
   { key: "prox", label: "Nos próximos 30 dias", hint: "contados de hoje", icon: Clock, tone: "pending", value: (s) => s?.next30 ?? null, filters: { window: "next_30" } },
-  { key: "semClasse", label: "Sem classificação", hint: "definir antes do edital", icon: AlertTriangle, tone: "escalated", value: (s) => s?.noClassification ?? null, filters: { classification: "none" } },
+  { key: "semClasse", label: "Sem classificação", hint: "definir antes de preparar o lote", icon: AlertTriangle, tone: "escalated", value: (s) => s?.noClassification ?? null, filters: { classification: "none" } },
 ];
 
 export function LeiloesKpiGrid({ model, withTrend = false }: { readonly model: LeiloesViewModel; readonly withTrend?: boolean }) {
@@ -174,7 +174,7 @@ export function LeiloesKpiGrid({ model, withTrend = false }: { readonly model: L
 }
 
 function kpiTagFor(spec: KpiSpec, summary: LeiloesViewModel["summary"], withTrend: boolean): KpiStatTag | undefined {
-  if (spec.key === "prep") return tag("edital a publicar", "warning");
+  if (spec.key === "prep") return tag("lote em preparação", "warning");
   if (spec.key === "prox") return tag(`${formatCountDash(summary?.next7 ?? null)} em 7 dias`, "pending");
   if (spec.key === "semClasse") return tag("conferir", "escalated");
   if (withTrend && spec.key === "ativos") return tag(`+${formatCountDash(summary?.createdLast30 ?? null)} em 30 dias`, "info");
@@ -444,14 +444,8 @@ function EventActions({ model, item, situation }: { readonly model: LeiloesViewM
       </div>
     );
   }
-  const canPublish = item.status === "DRAFT" && Boolean(item.classification) && (item.lotCount ?? 0) > 0;
   return (
     <div className="pat-ab-detail-actions">
-      {canPublish ? (
-        <button type="button" className="pat-btn pat-btn--primary" onClick={() => model.onPublicar(item)}>
-          <FileText size={14} aria-hidden="true" /> Publicar o edital
-        </button>
-      ) : null}
       <button type="button" className="pat-btn" onClick={() => model.onCorrigir(item)}>
         <PencilLine size={14} aria-hidden="true" /> {item.status === "PUBLISHED" ? "Corrigir dados (pede motivo)" : "Corrigir dados"}
       </button>

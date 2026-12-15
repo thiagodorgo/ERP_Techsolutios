@@ -5,7 +5,7 @@ import { useSearchParams } from "react-router-dom";
 import { SearchBar } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { useScreenAppearance } from "../../../appearance";
-import { cancelAuctionEvent, createAuctionEvent, getAuctionEvent, listAuctionLots, publishAuctionEvent, updateAuctionEvent } from "../auction.service";
+import { cancelAuctionEvent, createAuctionEvent, getAuctionEvent, listAuctionLots, updateAuctionEvent } from "../auction.service";
 import type { FunnelQuery } from "../useAuctionEvents";
 import { useAuctionEvents } from "../useAuctionEvents";
 import type {
@@ -13,10 +13,9 @@ import type {
   AuctionEventListItem,
   CancelAuctionEventInput,
   CreateAuctionEventInput,
-  PublishAuctionEventInput,
   UpdateAuctionEventInput,
 } from "../auction.types";
-import { LeilaoCadastroModal, LeilaoCancelarModal, LeilaoCorrigirModal, LeilaoPublicarModal } from "./LeilaoModais";
+import { LeilaoCadastroModal, LeilaoCancelarModal, LeilaoCorrigirModal } from "./LeilaoModais";
 import { formatDateBr, todayInSaoPaulo } from "./views/leiloes.shared";
 import type { ActiveFilter, LeiloesTab, LeiloesViewModel, OpenEventDetail } from "./views/leiloes.view-model";
 import { LeiloesViewA } from "./views/LeiloesViewA";
@@ -35,7 +34,7 @@ const LEILOES_APPEARANCE_KEY = "leiloes";
 
 type ModalState =
   | { readonly kind: "novo"; readonly seq: number }
-  | { readonly kind: "corrigir" | "cancelar" | "publicar"; readonly event: AuctionEventListItem; readonly seq: number }
+  | { readonly kind: "corrigir" | "cancelar"; readonly event: AuctionEventListItem; readonly seq: number }
   | null;
 
 function readTab(raw: string | null): LeiloesTab {
@@ -258,7 +257,7 @@ export function LeiloesPage() {
     onNovo: () => setModal({ kind: "novo", seq: Date.now() }),
     onCorrigir: (event) => setModal({ kind: "corrigir", event, seq: Date.now() }),
     onCancelar: (event) => setModal({ kind: "cancelar", event, seq: Date.now() }),
-    onPublicar: (event) => setModal({ kind: "publicar", event, seq: Date.now() }),
+    onPublicar: () => undefined,
     onRetry: () => void refresh(),
   };
 
@@ -305,18 +304,6 @@ export function LeiloesPage() {
         />
       ) : null}
 
-      {modal?.kind === "publicar" ? (
-        <LeilaoPublicarModal
-          key={modal.seq}
-          open
-          event={modal.event}
-          today={today}
-          busy={modalBusy}
-          error={modalError}
-          onClose={closeModal}
-          onSubmit={(input: PublishAuctionEventInput) => void runAction(() => publishAuctionEvent(context, modal.event.id, input))}
-        />
-      ) : null}
     </>
   );
 }
@@ -326,7 +313,7 @@ function exportAuctionsCsv(events: readonly AuctionEventListItem[], today: strin
   if (typeof document === "undefined" || events.length === 0) return;
   const header = ["Nome", "Data do leilão", "Data do edital", "Classificação", "Situação", "Filial", "Veículos"];
   const rows = events.map((event) => {
-    const situation = event.status === "CANCELLED" ? "Cancelado" : event.status === "PUBLISHED" ? (event.auctionOn < today ? "Data já passou" : "Edital publicado") : "Em preparação";
+    const situation = event.status === "CANCELLED" ? "Cancelado" : event.status === "PUBLISHED" ? (event.auctionOn < today ? "Data do leilão passou" : "Lote preparado") : "Lote em preparação";
     return [event.name, formatDateBr(event.auctionOn), formatDateBr(event.edictOn), event.classificationLabel ?? "", situation, event.branchName ?? "", event.lotCount == null ? "" : String(event.lotCount)];
   });
   const csv = [header, ...rows].map((cells) => cells.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(";")).join("\r\n");

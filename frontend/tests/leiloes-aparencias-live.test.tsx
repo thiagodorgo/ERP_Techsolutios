@@ -15,7 +15,9 @@ import { AUCTION_EVENTS, AUCTION_FUNNEL, AUCTION_FUNNEL_PROCESSES, AUCTION_SUMMA
 //   (LL3) a linha abre o detalhe embaixo (um por vez) e só então pede `GET /auction-events/:id` + `/lots`;
 //   (LL4) clicar num indicador filtra a lista no servidor (`?situation=draft`); o chip aparece e limpa;
 //   (LL5) a aba "Veículos no funil" mostra as 6 etapas e os processos; clicar numa etapa recorta o funil; white-label;
-//   (LL6) "Publicar o edital" abre a janela e, ao confirmar, manda `POST /auction-events/:id/publish` e recarrega a lista.
+//   (T-01c-L-01) as três aparências usam a linguagem operacional honesta para lote preparado/em preparação;
+//   (T-01c-L-02) a tela não oferece envio/publicação inexistente nem chama a rota residual;
+//   (T-01c-L-03) a informação regulatória "Data do edital" permanece no cadastro, na correção e no detalhe.
 process.env.VITE_USE_MOCKS = "false";
 
 const dom = installMiniDom();
@@ -73,7 +75,6 @@ function installFetch(summaryStatus = 200) {
     const id = /^\/auction-events\/([^/?]+)/.exec(url)?.[1];
     if (/^\/auction-events\/summary$/.test(url)) return summaryStatus === 200 ? json(200, AUCTION_SUMMARY) : json(summaryStatus, { error: { code: "FORBIDDEN", reason: "forbidden", message: "sem permissão" } });
     if (id && /\/lots(\?|$)/.test(url)) return json(200, eventLots(id));
-    if (id && /\/publish$/.test(url) && method === "POST") return json(200, { ...eventDetail(id), status: "PUBLISHED", version: 4 });
     if (id && /\/cancel$/.test(url) && method === "POST") return json(200, { ...eventDetail(id), status: "CANCELLED", version: 4 });
     if (/^\/auction-events(\?|$)/.test(url) && method === "POST") return json(201, eventDetail("evt-draft"));
     if (id && /^\/auction-events\/[^/?]+(\?|$)/.test(url)) return json(200, eventDetail(id));
@@ -238,17 +239,46 @@ test("[LL5] a aba 'Veículos no funil' mostra as 6 etapas e os processos; clicar
   }
 });
 
-test("[LL6] 'Publicar o edital' abre a janela e, ao confirmar, manda POST publish e recarrega a lista", async () => {
+test("[T-01c-L-01] as três aparências mostram Lote preparado e Lote em preparação sem a linguagem operacional antiga", async () => {
+  const { container, unmount } = await mount();
+  try {
+    for (const option of ["A · Lista padrão com indicadores", "B · Lista com painel analítico", "C · Agenda do leilão"]) {
+      await press(menuItem(container, option));
+      const html = serialize(container);
+      assert.match(html, /Lote preparado/, `${option}: estado preparado`);
+      assert.match(html, /Lote em preparação/, `${option}: estado em preparação`);
+      assert.doesNotMatch(html, /Edital publicado|edital a publicar|Publicar o edital/, `${option}: linguagem operacional antiga ausente`);
+    }
+  } finally {
+    await unmount();
+  }
+});
+
+test("[T-01c-L-02] rascunho e preparado não oferecem envio fingido nem chamam a rota residual", async () => {
   const { container, unmount } = await mount();
   try {
     await press(row(container, "evt-draft"));
-    await press(buttonText(container, "Publicar o edital"));
-    assert.equal(dialogs(container).length, 1, "a janela de publicação abriu");
-    const before = countCalls(/^GET \/auction-events(\?|$)/);
-    await submitForm(elements(dialogs(container)[0], (el) => el.localName === "form")[0]);
-    assert.equal(countCalls(/^POST \/auction-events\/evt-draft\/publish$/), 1, "a publicação foi enviada");
-    assert.ok(countCalls(/^GET \/auction-events(\?|$)/) > before, "a lista foi recarregada depois de publicar");
-    assert.equal(dialogs(container).length, 0, "a janela fechou no sucesso");
+    assert.equal(buttonText(container, "Enviar lote"), undefined, "rascunho sem CTA de envio");
+    assert.doesNotMatch(serialize(container), /Publicar o edital/);
+    await press(row(container, "evt-pub"));
+    assert.equal(buttonText(container, "Enviar lote"), undefined, "preparado sem CTA de envio");
+    assert.equal(countCalls(/^POST \/auction-events\/[^/]+\/publish$/), 0, `nenhum envio residual: ${JSON.stringify(calls)}`);
+  } finally {
+    await unmount();
+  }
+});
+
+test("[T-01c-L-03] Data do edital permanece no cadastro, na correção e no detalhe", async () => {
+  const { container, unmount } = await mount();
+  try {
+    await press(buttonText(container, "Novo leilão"));
+    assert.match(text(dialogs(container)[0]), /Data do edital/, "campo no cadastro");
+    await press(buttonText(dialogs(container)[0], "Fechar"));
+
+    await press(row(container, "evt-pub"));
+    assert.match(serialize(container), /Data do edital/, "valor informativo no detalhe");
+    await press(buttonText(container, "Corrigir dados \(pede motivo\)"));
+    assert.match(text(dialogs(container)[0]), /Data do edital/, "campo na correção");
   } finally {
     await unmount();
   }

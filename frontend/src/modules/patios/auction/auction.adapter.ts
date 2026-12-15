@@ -478,9 +478,9 @@ export function readCount(raw: unknown, key: string): number | null {
 
 // Rótulos PT-BR da situação do leilão NA TELA (white-label; nunca o código DRAFT/PUBLISHED na UI).
 const EVENT_SITUATION_LABELS: Record<AuctionEventSituationLike, string> = {
-  draft: "Em preparação",
-  published: "Edital publicado",
-  passed: "Data já passou",
+  draft: "Lote em preparação",
+  published: "Lote preparado",
+  passed: "Data do leilão passou",
   cancelled: "Cancelado",
 };
 type AuctionEventSituationLike = "draft" | "published" | "passed" | "cancelled";
@@ -489,7 +489,7 @@ export function auctionEventSituationLabel(situation: AuctionEventSituationLike)
   return EVENT_SITUATION_LABELS[situation];
 }
 
-// Tom semântico (Chip/StatusPill) da situação: preparação=âmbar, edital publicado=azul, passou=cinza, cancelado=vermelho.
+// Tom semântico (Chip/StatusPill) da situação: preparação=âmbar, lote preparado=azul, passou=cinza, cancelado=vermelho.
 export function auctionEventSituationTone(situation: AuctionEventSituationLike): ChipTone {
   if (situation === "published") return "info";
   if (situation === "cancelled") return "danger";

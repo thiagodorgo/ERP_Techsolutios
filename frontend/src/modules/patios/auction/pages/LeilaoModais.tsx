@@ -8,13 +8,11 @@ import type {
   AuctionEventSummary,
   CancelAuctionEventInput,
   CreateAuctionEventInput,
-  PublishAuctionEventInput,
   UpdateAuctionEventInput,
 } from "../auction.types";
 
-// B-LEG-M06-01 (01c) — as quatro janelas de ação do leilão (sobre o componente `Modal`): Novo leilão, Corrigir
-// dados (pede motivo quando o edital já está publicado), Cancelar (perigo, exige motivo) e Publicar o edital
-// (confere a classe e os veículos e pede a data do edital). A UI NÃO decide a regra: manda o `expectedVersion` e
+// B-LEG-M06-01 (01c) — as três janelas de ação do leilão (sobre o componente `Modal`): Novo leilão, Corrigir
+// dados (pede motivo quando o lote já está preparado) e Cancelar (perigo, exige motivo). A UI NÃO decide a regra: manda o `expectedVersion` e
 // delega o 409/403 ao backend (o contêiner traduz o erro). Sem hex — os campos usam tokens no `app.css`.
 // Cada janela é REMONTADA pelo contêiner (prop `key`), então o estado inicial nasce dos dados do leilão, sem efeito.
 // "Incluir veículos" e o "Saldo na data" ficam para o próximo bloco deste módulo (02b).
@@ -112,7 +110,7 @@ export function LeilaoCadastroModal({ open, branches, busy, error, onClose, onSu
           <Field label="Data do leilão" htmlFor="leilao-data">
             <input id="leilao-data" type="date" value={auctionOn} onChange={(event) => setAuctionOn(event.target.value)} required />
           </Field>
-          <Field label="Data do edital" htmlFor="leilao-edital" hint="opcional; pode publicar depois">
+          <Field label="Data do edital" htmlFor="leilao-edital" hint="opcional; informação do rito regulatório">
             <input id="leilao-edital" type="date" value={edictOn} onChange={(event) => setEdictOn(event.target.value)} />
           </Field>
         </div>
@@ -210,37 +208,6 @@ export function LeilaoCancelarModal({ open, event, busy, error, onClose, onSubmi
         </Field>
         <FormError error={error} />
         <Footer onClose={onClose} busy={busy} submitLabel="Cancelar o leilão" danger disabled={!canSubmit} />
-      </form>
-    </Modal>
-  );
-}
-
-// ─────────────────────────────── Publicar o edital ───────────────────────────────
-
-export function LeilaoPublicarModal({ open, event, today, busy, error, onClose, onSubmit }: { readonly open: boolean; readonly event: AuctionEventListItem; readonly today: string; readonly busy: boolean; readonly error: string | null; readonly onClose: () => void; readonly onSubmit: (input: PublishAuctionEventInput) => void }) {
-  const [edictOn, setEdictOn] = useState(event.edictOn ?? today);
-  const hasClass = Boolean(event.classification);
-  const hasLots = (event.lotCount ?? 0) > 0;
-  const canSubmit = hasClass && hasLots && edictOn.length > 0;
-  return (
-    <Modal title="Publicar o edital" open={open} onClose={onClose} size="md">
-      <form
-        className="leiloes-form"
-        onSubmit={(formEvent) => {
-          formEvent.preventDefault();
-          if (!canSubmit) return;
-          onSubmit({ expectedVersion: event.version, edictOn });
-        }}
-      >
-        <ul className="leiloes-checklist">
-          <li className={hasClass ? "ok" : "falta"}>{hasClass ? "Classificação definida" : "Defina a classificação antes de publicar"}</li>
-          <li className={hasLots ? "ok" : "falta"}>{hasLots ? "Veículos incluídos no leilão" : "Inclua ao menos um veículo antes de publicar"}</li>
-        </ul>
-        <Field label="Data do edital" htmlFor="publicar-edital" hint="a partir desta data o edital está publicado">
-          <input id="publicar-edital" type="date" value={edictOn} onChange={(formEvent) => setEdictOn(formEvent.target.value)} required />
-        </Field>
-        <FormError error={error} />
-        <Footer onClose={onClose} busy={busy} submitLabel="Publicar o edital" disabled={!canSubmit} />
       </form>
     </Modal>
   );
