@@ -4779,16 +4779,21 @@ model ProcessDocumentPrint {
   with_personal_data Boolean  @default(false)
   printed_by         String   @db.Uuid
   printed_at         DateTime @default(now()) @db.Timestamptz(6)
+  // B-LEG-M02-12 — vínculo com a versão imutável (ImpoundProcessDocument) que prova o CONTEÚDO impresso.
+  // NULL só para impressões históricas anteriores ao bloco; toda nova emissão preenche obrigatoriamente.
+  versioned_document_id String? @db.Uuid
 
   tenant         Tenant            @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   process        ImpoundProcess    @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict)
   party          Party?            @relation(fields: [tenant_id, party_id], references: [tenant_id, id], onDelete: Restrict)
   party_role_row ProcessPartyRole? @relation(fields: [tenant_id, party_role_id], references: [tenant_id, id], onDelete: Restrict)
+  versioned_document ImpoundProcessDocument? @relation("PrintVersionedDocument", fields: [tenant_id, versioned_document_id], references: [tenant_id, id], onDelete: Restrict)
 
   @@unique([tenant_id, id])
   @@index([tenant_id, process_id, printed_at])
   @@index([tenant_id, party_id])
   @@index([tenant_id, printed_by, printed_at])
+  @@index([tenant_id, versioned_document_id], map: "process_document_prints_tenant_versioned_document_idx")
   @@map("process_document_prints")
 }
 
@@ -5205,6 +5210,7 @@ model ImpoundProcessDocument {
   tenant        Tenant         @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   process       ImpoundProcess @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict)
   issuer_user   User?          @relation("ImpoundProcessDocumentIssuer", fields: [tenant_id, issued_by], references: [tenant_id, id], onDelete: Restrict)
+  document_prints ProcessDocumentPrint[] @relation("PrintVersionedDocument")
 
   @@unique([tenant_id, id])
   @@unique([tenant_id, document_id, version])
