@@ -480,7 +480,7 @@ export function readCount(raw: unknown, key: string): number | null {
 const EVENT_SITUATION_LABELS: Record<AuctionEventSituationLike, string> = {
   draft: "Lote em preparação",
   published: "Lote preparado",
-  passed: "Data do leilão passou",
+  passed: "Data já passou",
   cancelled: "Cancelado",
 };
 type AuctionEventSituationLike = "draft" | "published" | "passed" | "cancelled";

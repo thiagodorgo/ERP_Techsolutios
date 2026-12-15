@@ -69,6 +69,5 @@ export type LeiloesViewModel = {
   readonly onNovo: () => void;
   readonly onCorrigir: (event: AuctionEventListItem) => void;
   readonly onCancelar: (event: AuctionEventListItem) => void;
-  readonly onPublicar: (event: AuctionEventListItem) => void;
   readonly onRetry: () => void;
 };

@@ -284,6 +284,16 @@ test("[T-01c-L-03] Data do edital permanece no cadastro, na correção e no deta
   }
 });
 
+test("[T-01c-L-04] com acesso à tela, a página abre sem ação de envio inexistente", async () => {
+  const { container, unmount } = await mount();
+  try {
+    assert.match(serialize(container), /Leilões/, "a página autorizada abriu");
+    assert.doesNotMatch(serialize(container), /Publicar o edital|Enviar lote/, "nenhuma ação de envio aparece");
+  } finally {
+    await unmount();
+  }
+});
+
 test("[LL7] 403 no resumo vira 'acesso não permitido' (sem derrubar a tela)", async () => {
   const { container, unmount } = await mount("/patios/leiloes", 403);
   try {

@@ -257,7 +257,6 @@ export function LeiloesPage() {
     onNovo: () => setModal({ kind: "novo", seq: Date.now() }),
     onCorrigir: (event) => setModal({ kind: "corrigir", event, seq: Date.now() }),
     onCancelar: (event) => setModal({ kind: "cancelar", event, seq: Date.now() }),
-    onPublicar: () => undefined,
     onRetry: () => void refresh(),
   };
 
@@ -313,7 +312,7 @@ function exportAuctionsCsv(events: readonly AuctionEventListItem[], today: strin
   if (typeof document === "undefined" || events.length === 0) return;
   const header = ["Nome", "Data do leilão", "Data do edital", "Classificação", "Situação", "Filial", "Veículos"];
   const rows = events.map((event) => {
-    const situation = event.status === "CANCELLED" ? "Cancelado" : event.status === "PUBLISHED" ? (event.auctionOn < today ? "Data do leilão passou" : "Lote preparado") : "Lote em preparação";
+    const situation = event.status === "CANCELLED" ? "Cancelado" : event.status === "PUBLISHED" ? (event.auctionOn < today ? "Data já passou" : "Lote preparado") : "Lote em preparação";
     return [event.name, formatDateBr(event.auctionOn), formatDateBr(event.edictOn), event.classificationLabel ?? "", situation, event.branchName ?? "", event.lotCount == null ? "" : String(event.lotCount)];
   });
   const csv = [header, ...rows].map((cells) => cells.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(";")).join("\r\n");
