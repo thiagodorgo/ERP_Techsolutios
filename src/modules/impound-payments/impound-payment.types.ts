@@ -203,6 +203,37 @@ export type ProcessReleaseState = {
   readonly activeReleaseKind?: "STANDARD" | "FOR_REPAIR";
 };
 
+// B-LEG-M03-06a — fatia 06a: o envelope CONFIÁVEL que o ingresso global de taxa de pátio entrega ao consumidor, DEPOIS da
+// reconsulta server-side (R-WH-4) e da resolução do vínculo interno. Não carrega segredo, header, corpo bruto nem tenant
+// vindo de payload: vem do nosso índice (`resolveImpoundPaymentReference`) + do resultado da reconsulta do provedor.
+export type TrustedImpoundPayment = {
+  readonly tenantId: string;
+  readonly intentId: string;
+  readonly provider: string;
+  readonly externalEventId: string;
+  readonly externalResourceId: string;
+  /** `undefined` = a reconsulta não confirmou pagamento (nunca vira zero, R4/E1). */
+  readonly paidCents?: number;
+  /** `undefined` = a tarifa do provedor ainda não veio (nunca vira zero, R4/E1). */
+  readonly providerFeeCents?: number;
+};
+
+// O resultado do consumidor de pátio. `pending_reconciliation` mantém o recibo global `received` retomável, sem efeito
+// financeiro; `applied`/`ignored`/`rejected` encerram o evento no orquestrador global.
+export type ImpoundReconcileOutcome = "pending_reconciliation" | "applied" | "ignored" | "rejected";
+
+// O vínculo interno único (organização + intenção) resolvido pela referência `patio:<intentId>`.
+export type ResolvedImpoundPayment = {
+  readonly intentId: string;
+  readonly tenantId: string;
+};
+
+// R3.4 — a porta canônica do consumidor, declarada do lado consumidor pela 06a e provada com dublê. A implementação
+// concreta (ledger/aplicador) é da 05b-1/05b-3. Nada aqui recebe segredo, header, raw body ou tenant externo.
+export interface ImpoundSettlementPort {
+  reconcileTrustedImpoundPayment(input: TrustedImpoundPayment): Promise<ImpoundReconcileOutcome>;
+}
+
 export class ImpoundPaymentError extends Error {
   constructor(
     readonly statusCode: number,
