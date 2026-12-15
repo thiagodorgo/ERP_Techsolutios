@@ -19,6 +19,9 @@ export interface TowDriverRepository {
   // B-LEG-M09-03a-v: detalhe por ator, com a visibilidade do prestador pai (462 §3).
   findVisibleById(actor: ChildActor, driverId: string): Promise<TowDriver | undefined>;
   findByUserId(tenantId: string, userId: string): Promise<TowDriver | undefined>;
+  // B-LEG-M10-01p: TODOS os vínculos ativos do usuário (bootstrap `access.tow` precisa da contagem
+  // para decidir entre linked/ambiguous). Diferente de findByUserId, que devolve um só (uniquish).
+  findActiveByUserId(tenantId: string, userId: string): Promise<TowDriver[]>;
   linkUserToDriver(input: LinkUserToTowDriverInput): Promise<TowDriver>;
   update(input: UpdateTowDriverInput): Promise<TowDriver | undefined>;
   reset?(): void;
@@ -86,6 +89,12 @@ export class InMemoryTowDriverRepository implements TowDriverRepository {
       }
     }
     return undefined;
+  }
+
+  async findActiveByUserId(tenantId: string, userId: string): Promise<TowDriver[]> {
+    return [...this.drivers.values()].filter(
+      (driver) => driver.tenantId === tenantId && driver.userId === userId && driver.isActive,
+    );
   }
 
   async linkUserToDriver(input: LinkUserToTowDriverInput): Promise<TowDriver> {
