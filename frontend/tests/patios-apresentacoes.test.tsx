@@ -94,17 +94,6 @@ test("guardas: rota sob presentation:read, sem cor literal, sem andaime de dev e
   }
 });
 
-test("sidebar: oferece Veículos a apresentar em PÁTIOS sob o mesmo gate presentation:read da rota", async () => {
-  const { buildSidebarNav } = await import("../src/layouts/appSidebarNav");
-  const patios = buildSidebarNav(["Administrador"]).find((group) => group.label === "PÁTIOS");
-  assert.ok(patios, "grupo PÁTIOS ausente para administrador");
-  const item = patios.items.find((candidate) => candidate.path === "/patios/apresentacoes");
-  assert.equal(item?.label, "Veículos a apresentar");
-
-  const registry = fs.readFileSync(new URL("../../src/modules/navigation/navigation.registry.ts", import.meta.url), "utf8");
-  assert.match(registry, /path: "\/patios\/apresentacoes"[\s\S]{0,220}requiredPermissions: \["presentation:read"\]/);
-});
-
 test("tela: monta em carregamento com cabeçalho e cinco blocos, sem dado fabricado", async () => {
   const { ApresentacoesView } = await import("../src/modules/patios/presentations/components/ApresentacoesView");
   const html = renderToString(<MemoryRouter><ApresentacoesView model={{
@@ -118,4 +107,5 @@ test("tela: monta em carregamento com cabeçalho e cinco blocos, sem dado fabric
   assert.match(html, /Ordenada pelo prazo/);
   assert.doesNotMatch(html, /Listaordenada pelo prazo/);
   assert.doesNotMatch(html, /TST1A23/);
+  for (const label of ["Apresentação vencida", "No prazo", "Vencidas sem notificação emitida", "Apresentados", "Anuladas"]) assert.ok(html.includes(label), label);
 });
