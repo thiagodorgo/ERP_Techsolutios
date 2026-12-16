@@ -8,6 +8,7 @@ import {
   type NewIntentInput,
   type PatioOutboxLine,
   type ProcessReleaseState,
+  type ResolvedImpoundPayment,
   type SettleableDue,
 } from "./impound-payment.types.js";
 
@@ -33,6 +34,9 @@ export interface ImpoundPaymentRepository {
   findById(tenantId: string, intentId: string): Promise<ImpoundPaymentIntent | undefined>;
   listByProcess(tenantId: string, processId: string): Promise<readonly ImpoundPaymentIntent[]>;
   findLiveByProcess(tenantId: string, processId: string): Promise<ImpoundPaymentIntent | undefined>;
+  // B-LEG-M03-06a — resolve a referência GLOBAL `patio:<intentId>` para a organização dona e a intenção, SEM `tenantId` de
+  // entrada: o vínculo é o índice do evento `impound_payment_refs` (espelho de `billing_statement_refs`, sem RLS por desenho).
+  resolveImpoundPaymentReference(ref: string): Promise<ResolvedImpoundPayment | null>;
   // B-LEG-M03-05a (fluxo 017) — a chave idempotente única por (organização, ator). Usada pela porta de memória.
   findByClientAction(tenantId: string, actorId: string, clientActionId: string): Promise<ImpoundPaymentIntent | undefined>;
   // `undefined` = o processo não existe para a organização (→ 404). A trava vem ANTES de qualquer leitura de decisão.
@@ -72,6 +76,12 @@ export class InMemoryImpoundPaymentRepository implements ImpoundPaymentRepositor
 
   async findLiveByProcess(tenantId: string, processId: string): Promise<ImpoundPaymentIntent | undefined> {
     return (await this.listByProcess(tenantId, processId)).find((intent) => LIVE_LINK.has(intent.status));
+  }
+
+  async resolveImpoundPaymentReference(ref: string): Promise<ResolvedImpoundPayment | null> {
+    const intentId = ref.startsWith("patio:") ? ref.slice("patio:".length) : ref;
+    const stored = this.refs.get(intentId);
+    return stored ? { intentId: stored.intentId, tenantId: stored.tenantId } : null;
   }
 
   async findByClientAction(tenantId: string, actorId: string, clientActionId: string): Promise<ImpoundPaymentIntent | undefined> {
