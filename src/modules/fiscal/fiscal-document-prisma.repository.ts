@@ -19,9 +19,12 @@ import {
 } from "./fiscal-document.types.js";
 import {
   assertLedgerEligibility,
+  buildFiscalDocumentListPage,
   buildFiscalDocumentRecord,
   canonicalLedgerAmount,
   computePayloadDigest,
+  type FiscalDocumentListPage,
+  type FiscalDocumentListQuery,
   type FiscalDocumentRepository,
   type FiscalDocumentTransitionEvent,
   type ReserveFiscalDocumentInput,
@@ -242,6 +245,22 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
         yardId: process.yard_id,
         removalDocumentNumber: process.removal_document_number,
       };
+    });
+  }
+
+  async listPaginated(tenantId: string, query: FiscalDocumentListQuery): Promise<FiscalDocumentListPage> {
+    if (query.scopeYardIds !== null && query.scopeYardIds.length === 0) {
+      return buildFiscalDocumentListPage([], query);
+    }
+    return withTenantRls(this.prisma, tenantId, async (tx) => {
+      const yardFilter = query.scopeYardIds === null
+        ? Prisma.empty
+        : Prisma.sql`AND yard_id IN (${Prisma.join(query.scopeYardIds.map((id) => Prisma.sql`${id}::uuid`))})`;
+      const rows = await tx.$queryRaw<DocumentRow[]>`
+        SELECT * FROM fiscal_documents
+        WHERE tenant_id = ${tenantId}::uuid ${yardFilter}
+      `;
+      return buildFiscalDocumentListPage(rows.map(mapDocumentRow), query);
     });
   }
 
