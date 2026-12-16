@@ -91,6 +91,26 @@ const ERROR_CODES = Object.freeze({
   ARGUMENTO_OBRIGATORIO: true,
   RECIBO_ILEGIVEL: true,
   RECIBO_JSON_INVALIDO: true,
+  MEDIA_LISTA_ESPERADA: true,
+  MEDIA_REFERENCIA_INVALIDA: true,
+  MEDIA_TIPO_INVALIDO: true,
+  MEDIA_SHA256_INVALIDO: true,
+  MEDIA_TRANSFORM_INVALIDO: true,
+  MEDIA_DUPLICADA: true,
+  MEDIA_LEITURA_INVALIDA: true,
+  MEDIA_BYTES_DIVERGENTES: true,
+  MEDIA_SHA256_DIVERGENTE: true,
+  MEDIA_PARIDADE_FALHOU: true,
+  MEDIA_LEITOR_OBRIGATORIO: true,
+  DATABASE_LISTA_ESPERADA: true,
+  DATABASE_REFERENCIA_INVALIDA: true,
+  DATABASE_TIPO_INVALIDO: true,
+  DATABASE_SHA256_INVALIDO: true,
+  DATABASE_DUPLICADA: true,
+  DATABASE_LEITURA_INVALIDA: true,
+  DATABASE_BYTES_DIVERGENTES: true,
+  DATABASE_SHA256_DIVERGENTE: true,
+  DATABASE_PARIDADE_FALHOU: true,
 });
 
 export const MANIFEST_ERROR_CODES = Object.freeze(Object.keys(ERROR_CODES));
@@ -502,6 +522,112 @@ export function createSafeTableReader(filesRoot) {
   };
 }
 
+// Leitor seguro de peças opacas (database/media): devolve os bytes físicos e o SHA-256 dos bytes reais, sem
+// publicar nenhum valor. As mesmas travas de caminho absoluto, travessia e symlink do leitor de tabelas.
+export function createSafeMediaReader(filesRoot) {
+  const root = realpathSync(filesRoot);
+  const rootPrefix = `${root}${path.sep}`;
+
+  return async (relativeFile) => {
+    const candidate = resolveWithinRoot(root, relativeFile);
+    if (lstatSync(candidate).isSymbolicLink()) fail("SYMLINK_NAO_PERMITIDO");
+    const real = realpathSync(candidate);
+    if (!real.startsWith(rootPrefix)) fail("CAMINHO_ESCAPA_AREA_PRIVADA");
+    return { bytes: lstatSync(real).size, sha256: await sha256File(real) };
+  };
+}
+
+// CA-10: campos que uma representação PÚBLICA/auditoria de peça pode carregar. `storageKey` (chave física do
+// objeto no armazenamento privado) só existe no canal privado autenticado da F4 e NUNCA entra aqui.
+export const PUBLIC_RECEIPT_ALLOWED_FIELDS = Object.freeze([
+  "reference",
+  "type",
+  "bytes",
+  "sha256",
+  "transform",
+]);
+
+// Projeta uma peça do canal privado para a superfície pública/auditoria usando a allowlist positiva: tudo fora
+// (storageKey, token, bucket, path físico, base64, PII, tenant_id) é descartado, nunca vazado.
+export function toPublicReceiptPiece(piece) {
+  return Object.fromEntries(
+    PUBLIC_RECEIPT_ALLOWED_FIELDS.filter((field) => Object.hasOwn(piece, field)).map((field) => [field, piece[field]]),
+  );
+}
+
+const MEDIA_TRANSFORMS = new Set(["none", "jpeg"]);
+
+// Valida a forma de uma peça (database ou media): campos exatos, referência opaca não vazia, tipo não vazio,
+// bytes inteiro não negativo e SHA-256 hexadecimal. Nenhum valor sai na mensagem. O prefixo `MEDIA`/`DATABASE`
+// escolhe o código de recusa da peça correspondente (CA-02: erro citado nunca vaza valor). Cada código é lançado
+// como literal para a varredura de fonte do E-M14-01 item 4.
+function assertPieceFields(piece, label, { transformRequired, prefix }) {
+  assertExactKeys(piece, ["reference", "type", "bytes", "sha256", ...(transformRequired ? ["transform"] : [])], label);
+  if (typeof piece.reference !== "string" || piece.reference.trim() === "") {
+    if (prefix === "MEDIA") fail("MEDIA_REFERENCIA_INVALIDA", { field: `${label}.reference` });
+    fail("DATABASE_REFERENCIA_INVALIDA", { field: `${label}.reference` });
+  }
+  if (typeof piece.type !== "string" || piece.type.trim() === "") {
+    if (prefix === "MEDIA") fail("MEDIA_TIPO_INVALIDO", { field: `${label}.type` });
+    fail("DATABASE_TIPO_INVALIDO", { field: `${label}.type` });
+  }
+  parseNonNegativeInteger(piece.bytes, `${label}.bytes`);
+  if (!SHA256.test(piece.sha256)) {
+    if (prefix === "MEDIA") fail("MEDIA_SHA256_INVALIDO", { field: `${label}.sha256` });
+    fail("DATABASE_SHA256_INVALIDO", { field: `${label}.sha256` });
+  }
+  if (transformRequired && !MEDIA_TRANSFORMS.has(piece.transform)) {
+    fail("MEDIA_TRANSFORM_INVALIDO", { field: `${label}.transform` });
+  }
+}
+
+// CA-02: paridade entre o que o recibo declara e o que foi efetivamente lido da área privada. Peça ausente, extra,
+// duplicada ou com bytes/sha divergente recusa o lote antes de persistir READY. Falha sem a regra: manifesto fecha
+// lote inválido. Mensagens citam código, linha e campo; nunca referência, hash, tamanho ou conteúdo.
+function assertPieceParity(prefix, declared, received) {
+  if (!Array.isArray(declared)) {
+    if (prefix === "MEDIA") fail("MEDIA_LISTA_ESPERADA");
+    fail("DATABASE_LISTA_ESPERADA");
+  }
+  const receivedByReference = new Map((received ?? []).map((entry) => [entry.reference, entry]));
+  const seen = new Set();
+  for (const [index, piece] of declared.entries()) {
+    const label = `${prefix.toLowerCase()}[${index}]`;
+    if (seen.has(piece.reference)) {
+      if (prefix === "MEDIA") fail("MEDIA_DUPLICADA", { field: `${label}.reference` });
+      fail("DATABASE_DUPLICADA", { field: `${label}.reference` });
+    }
+    seen.add(piece.reference);
+    const read = receivedByReference.get(piece.reference);
+    if (!read) {
+      if (prefix === "MEDIA") fail("MEDIA_PARIDADE_FALHOU");
+      fail("DATABASE_PARIDADE_FALHOU");
+    }
+    if (Number(read.bytes) !== Number(piece.bytes)) {
+      if (prefix === "MEDIA") fail("MEDIA_BYTES_DIVERGENTES", { field: `${label}.bytes` });
+      fail("DATABASE_BYTES_DIVERGENTES", { field: `${label}.bytes` });
+    }
+    if (read.sha256 !== piece.sha256) {
+      if (prefix === "MEDIA") fail("MEDIA_SHA256_DIVERGENTE", { field: `${label}.sha256` });
+      fail("DATABASE_SHA256_DIVERGENTE", { field: `${label}.sha256` });
+    }
+  }
+  const extra = [...receivedByReference.keys()].filter((reference) => !seen.has(reference));
+  if (extra.length > 0) {
+    if (prefix === "MEDIA") fail("MEDIA_PARIDADE_FALHOU");
+    fail("DATABASE_PARIDADE_FALHOU");
+  }
+  return declared;
+}
+
+export function assertMediaParity(declaredMedia, receivedMedia) {
+  return assertPieceParity("MEDIA", declaredMedia, receivedMedia);
+}
+
+export function assertDatabaseParity(declaredDatabase, receivedDatabase) {
+  return assertPieceParity("DATABASE", declaredDatabase, receivedDatabase);
+}
+
 export async function buildManifest({
   receipt,
   tableInventoryText,
@@ -511,8 +637,9 @@ export async function buildManifest({
   expectedTotalRows = 1_127_662,
   hashFile,
   tableReader,
+  mediaReader,
 }) {
-  assertExactKeys(receipt, ["snapshot", "tables"], "recebimento");
+  assertExactKeys(receipt, ["snapshot", "tables", "database", "media"], "recebimento");
   assertExactKeys(
     receipt.snapshot,
     ["id", "captured_at", "encoding", "timezone", "schema_sha256"],
@@ -672,7 +799,41 @@ export async function buildManifest({
     )
     .digest("hex");
 
+  // F1: seções database e media do recibo unificado. Recibo antigo (PR #672) não as traz e vale vazio (CA-01),
+  // então nenhuma asserção anterior é afrouxada. Cada peça tem referência opaca, tipo, bytes e SHA-256; os bytes e o
+  // hash são medidos dos arquivos da área privada — nunca confiados do recibo.
+  if (receipt.database !== undefined && !Array.isArray(receipt.database)) fail("DATABASE_LISTA_ESPERADA");
+  if (receipt.media !== undefined && !Array.isArray(receipt.media)) fail("MEDIA_LISTA_ESPERADA");
+  const database = receipt.database ?? [];
+  const media = receipt.media ?? [];
+  if ((database.length > 0 || media.length > 0) && typeof mediaReader !== "function") {
+    fail("MEDIA_LEITOR_OBRIGATORIO");
+  }
+
+  const receivedDatabase = [];
+  for (const [index, piece] of database.entries()) {
+    assertPieceFields(piece, `database[${index}]`, { transformRequired: false, prefix: "DATABASE" });
+    const read = await mediaReader(piece.reference);
+    if (!read || typeof read.bytes !== "number" || typeof read.sha256 !== "string") {
+      fail("DATABASE_LEITURA_INVALIDA", { field: `database[${index}].reference` });
+    }
+    receivedDatabase.push({ reference: piece.reference, bytes: read.bytes, sha256: read.sha256 });
+  }
+  assertDatabaseParity(database, receivedDatabase);
+
+  const receivedMedia = [];
+  for (const [index, piece] of media.entries()) {
+    assertPieceFields(piece, `media[${index}]`, { transformRequired: true, prefix: "MEDIA" });
+    const read = await mediaReader(piece.reference);
+    if (!read || typeof read.bytes !== "number" || typeof read.sha256 !== "string") {
+      fail("MEDIA_LEITURA_INVALIDA", { field: `media[${index}].reference` });
+    }
+    receivedMedia.push({ reference: piece.reference, bytes: read.bytes, sha256: read.sha256 });
+  }
+  assertMediaParity(media, receivedMedia);
+
   const manifest = {
+    contract_version: "legacy-receipt-v2",
     manifest_version: "legacy-receipt@2026-11-30.b-leg-m14-01",
     snapshot: { ...snapshot },
     summary: {
@@ -688,6 +849,20 @@ export async function buildManifest({
     tables,
     schema,
     received_schema: receivedItems,
+    database: database.map((piece) => ({
+      reference: piece.reference,
+      type: piece.type,
+      bytes: piece.bytes,
+      sha256: piece.sha256,
+      transform: "none",
+    })),
+    media: media.map((piece) => ({
+      reference: piece.reference,
+      type: piece.type,
+      bytes: piece.bytes,
+      sha256: piece.sha256,
+      transform: piece.transform,
+    })),
   };
   assertNoSecretMaterial(JSON.stringify(manifest));
   return manifest;
@@ -762,6 +937,7 @@ async function main(argv) {
     expectedTotalRows,
     hashFile: createSafeFileHasher(args.get("--files-root")),
     tableReader: createSafeTableReader(args.get("--files-root")),
+    mediaReader: createSafeMediaReader(args.get("--files-root")),
   });
   writeFileSync(args.get("--output"), `${JSON.stringify(manifest, null, 2)}\n`, { encoding: "utf8", flag: "wx" });
   process.stdout.write(

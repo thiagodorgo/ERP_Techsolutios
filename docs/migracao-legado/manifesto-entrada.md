@@ -38,11 +38,17 @@ O recibo é JSON e fica fora do repositório:
   },
   "tables": [
     { "name": "nome_tecnico", "rows": 0, "file": "tables/nome_tecnico.ndjson" }
+  ],
+  "database": [
+    { "reference": "referencia-opaca", "type": "application/octet-stream", "bytes": 0, "sha256": "64-caracteres-hexadecimais" }
+  ],
+  "media": [
+    { "reference": "referencia-opaca", "type": "image/jpeg", "bytes": 0, "sha256": "64-caracteres-hexadecimais", "transform": "none" }
   ]
 }
 ```
 
-Somente essas chaves são aceitas. `file` é relativo à área privada e não pode escapar dela.
+Somente essas chaves são aceitas: `snapshot` e `tables` são obrigatórias; `database` e `media` são opcionais e valem lista vazia quando ausentes. `file` é relativo à área privada e não pode escapar dela.
 
 Os metadados de proveniência são validados antes de ler os arquivos de tabela:
 

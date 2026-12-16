@@ -8,6 +8,8 @@ import test, { after, before } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import {
+  assertDatabaseParity,
+  assertMediaParity,
   buildManifest,
   checkSchemaSha256,
   createSafeFileHasher,
@@ -227,6 +229,28 @@ test("B-LEG-M14-01: manifesto sintético fecha 88 tabelas, 1.127.662 linhas e ha
   assert.match(manifest.summary.batch_sha256, /^[a-f0-9]{64}$/);
   assert.equal(manifest.tables.length, 88);
   assert.ok(manifest.tables.every((table) => /^[a-f0-9]{64}$/.test(table.sha256)));
+});
+
+test("B-LEG-M14-01 (T-01): contrato v2 declara legacy-receipt-v2 e preserva o manifesto do PR 672", async () => {
+  const receipt = validReceipt();
+  const manifest = await buildManifest({
+    receipt,
+    tableInventoryText,
+    schemaInventoryText,
+    expectedSchemaText,
+    hashFile: syntheticHash,
+    tableReader: syntheticTableReader(receipt),
+  });
+  // Novidade F1 sem tocar no contrato antigo: recibo antigo sem database/media vale vazio.
+  assert.equal(manifest.contract_version, "legacy-receipt-v2");
+  assert.deepEqual(manifest.database, []);
+  assert.deepEqual(manifest.media, []);
+  // Números do PR 672 preservados integralmente.
+  assert.equal(manifest.summary.table_count, 88);
+  assert.equal(manifest.summary.row_count, 1_127_662);
+  assert.equal(manifest.summary.expected_schema_column_count, 1674);
+  assert.match(manifest.summary.batch_sha256, /^[a-f0-9]{64}$/);
+  assert.equal(manifest.tables.length, 88);
 });
 
 test("B-LEG-M14-01: paridade recusa tabela ausente e soma divergente", async () => {
@@ -1110,6 +1134,10 @@ function assertCliError(code: string, argv: string[]) {
   assert.match(result.stderr, new RegExp(`ERRO-M14:${code}`));
 }
 
+const PIECE_SHA = "0".repeat(64);
+// mediaReader sintético citado pelos cenários de peça: só é chamado quando a peça já passou na validação de forma.
+const pieceMediaReader = async (_reference: string) => ({ bytes: 0, sha256: PIECE_SHA });
+
 const errorPathScenarios: Record<string, () => void | Promise<void>> = {
   // Estrutura do recibo / argumentos de buildManifest
   OBJETO_ESPERADO: () => assertRejectedCode("OBJETO_ESPERADO", () => buildManifest({ ...buildArgs(validReceipt()), receipt: 42 })),
@@ -1384,6 +1412,102 @@ const errorPathScenarios: Record<string, () => void | Promise<void>> = {
       "--receipt", receiptPath,
       "--table-inventory", "x", "--schema-inventory", "x", "--expected-schema", "x", "--files-root", "x", "--output", "x",
     ]);
+  },
+  // F1 — peças database/media do recibo unificado (CA-02). Cada código é exercitado por um caminho real.
+  MEDIA_LISTA_ESPERADA: () =>
+    assertRejectedCode("MEDIA_LISTA_ESPERADA", () =>
+      buildManifest({ ...buildArgs(validReceipt()), receipt: { ...validReceipt(), media: TRAVERSAL_SENTINEL } }),
+    ),
+  DATABASE_LISTA_ESPERADA: () =>
+    assertRejectedCode("DATABASE_LISTA_ESPERADA", () =>
+      buildManifest({ ...buildArgs(validReceipt()), receipt: { ...validReceipt(), database: TRAVERSAL_SENTINEL } }),
+    ),
+  MEDIA_DUPLICADA: () => {
+    const piece = { reference: "dup", type: "image/jpeg", bytes: 0, sha256: PIECE_SHA, transform: "none" };
+    return assertRejectedCode("MEDIA_DUPLICADA", () => assertMediaParity([piece, { ...piece }], [piece]));
+  },
+  DATABASE_DUPLICADA: () => {
+    const piece = { reference: "dup", type: "application/octet-stream", bytes: 0, sha256: PIECE_SHA };
+    return assertRejectedCode("DATABASE_DUPLICADA", () => assertDatabaseParity([piece, { ...piece }], [piece]));
+  },
+  MEDIA_PARIDADE_FALHOU: () =>
+    assertRejectedCode("MEDIA_PARIDADE_FALHOU", () =>
+      assertMediaParity([{ reference: "x", type: "image/jpeg", bytes: 0, sha256: PIECE_SHA, transform: "none" }], []),
+    ),
+  DATABASE_PARIDADE_FALHOU: () =>
+    assertRejectedCode("DATABASE_PARIDADE_FALHOU", () =>
+      assertDatabaseParity([{ reference: "x", type: "application/octet-stream", bytes: 0, sha256: PIECE_SHA }], []),
+    ),
+  MEDIA_BYTES_DIVERGENTES: () =>
+    assertRejectedCode("MEDIA_BYTES_DIVERGENTES", () =>
+      assertMediaParity(
+        [{ reference: "x", type: "image/jpeg", bytes: 0, sha256: PIECE_SHA, transform: "none" }],
+        [{ reference: "x", bytes: 1, sha256: PIECE_SHA }],
+      ),
+    ),
+  DATABASE_BYTES_DIVERGENTES: () =>
+    assertRejectedCode("DATABASE_BYTES_DIVERGENTES", () =>
+      assertDatabaseParity(
+        [{ reference: "x", type: "application/octet-stream", bytes: 0, sha256: PIECE_SHA }],
+        [{ reference: "x", bytes: 1, sha256: PIECE_SHA }],
+      ),
+    ),
+  MEDIA_SHA256_DIVERGENTE: () =>
+    assertRejectedCode("MEDIA_SHA256_DIVERGENTE", () =>
+      assertMediaParity(
+        [{ reference: "x", type: "image/jpeg", bytes: 0, sha256: PIECE_SHA, transform: "none" }],
+        [{ reference: "x", bytes: 0, sha256: "1".repeat(64) }],
+      ),
+    ),
+  DATABASE_SHA256_DIVERGENTE: () =>
+    assertRejectedCode("DATABASE_SHA256_DIVERGENTE", () =>
+      assertDatabaseParity(
+        [{ reference: "x", type: "application/octet-stream", bytes: 0, sha256: PIECE_SHA }],
+        [{ reference: "x", bytes: 0, sha256: "1".repeat(64) }],
+      ),
+    ),
+  MEDIA_LEITOR_OBRIGATORIO: () => {
+    const receipt = { ...validReceipt(), media: [{ reference: "x", type: "image/jpeg", bytes: 0, sha256: PIECE_SHA, transform: "none" }] };
+    return assertRejectedCode("MEDIA_LEITOR_OBRIGATORIO", () => buildManifest(buildArgs(receipt)));
+  },
+  MEDIA_REFERENCIA_INVALIDA: () => {
+    const receipt = { ...validReceipt(), media: [{ reference: "", type: "image/jpeg", bytes: 0, sha256: PIECE_SHA, transform: "none" }] };
+    return assertRejectedCode("MEDIA_REFERENCIA_INVALIDA", () => buildManifest({ ...buildArgs(receipt), mediaReader: pieceMediaReader }));
+  },
+  MEDIA_TIPO_INVALIDO: () => {
+    const receipt = { ...validReceipt(), media: [{ reference: "x", type: "", bytes: 0, sha256: PIECE_SHA, transform: "none" }] };
+    return assertRejectedCode("MEDIA_TIPO_INVALIDO", () => buildManifest({ ...buildArgs(receipt), mediaReader: pieceMediaReader }));
+  },
+  MEDIA_SHA256_INVALIDO: () => {
+    const receipt = { ...validReceipt(), media: [{ reference: "x", type: "image/jpeg", bytes: 0, sha256: TRAVERSAL_SENTINEL, transform: "none" }] };
+    return assertRejectedCode("MEDIA_SHA256_INVALIDO", () => buildManifest({ ...buildArgs(receipt), mediaReader: pieceMediaReader }));
+  },
+  MEDIA_TRANSFORM_INVALIDO: () => {
+    const receipt = {
+      ...validReceipt(),
+      media: [{ reference: "x", type: "image/jpeg", bytes: 0, sha256: PIECE_SHA, transform: TRAVERSAL_SENTINEL }],
+    };
+    return assertRejectedCode("MEDIA_TRANSFORM_INVALIDO", () => buildManifest({ ...buildArgs(receipt), mediaReader: pieceMediaReader }));
+  },
+  MEDIA_LEITURA_INVALIDA: () => {
+    const receipt = { ...validReceipt(), media: [{ reference: "x", type: "image/jpeg", bytes: 0, sha256: PIECE_SHA, transform: "none" }] };
+    return assertRejectedCode("MEDIA_LEITURA_INVALIDA", () => buildManifest({ ...buildArgs(receipt), mediaReader: async () => null }));
+  },
+  DATABASE_REFERENCIA_INVALIDA: () => {
+    const receipt = { ...validReceipt(), database: [{ reference: "", type: "application/octet-stream", bytes: 0, sha256: PIECE_SHA }] };
+    return assertRejectedCode("DATABASE_REFERENCIA_INVALIDA", () => buildManifest({ ...buildArgs(receipt), mediaReader: pieceMediaReader }));
+  },
+  DATABASE_TIPO_INVALIDO: () => {
+    const receipt = { ...validReceipt(), database: [{ reference: "x", type: "", bytes: 0, sha256: PIECE_SHA }] };
+    return assertRejectedCode("DATABASE_TIPO_INVALIDO", () => buildManifest({ ...buildArgs(receipt), mediaReader: pieceMediaReader }));
+  },
+  DATABASE_SHA256_INVALIDO: () => {
+    const receipt = { ...validReceipt(), database: [{ reference: "x", type: "application/octet-stream", bytes: 0, sha256: TRAVERSAL_SENTINEL }] };
+    return assertRejectedCode("DATABASE_SHA256_INVALIDO", () => buildManifest({ ...buildArgs(receipt), mediaReader: pieceMediaReader }));
+  },
+  DATABASE_LEITURA_INVALIDA: () => {
+    const receipt = { ...validReceipt(), database: [{ reference: "x", type: "application/octet-stream", bytes: 0, sha256: PIECE_SHA }] };
+    return assertRejectedCode("DATABASE_LEITURA_INVALIDA", () => buildManifest({ ...buildArgs(receipt), mediaReader: async () => null }));
   },
 };
 
