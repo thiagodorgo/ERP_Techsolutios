@@ -1,0 +1,156 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import test from "node:test";
+
+process.env.CORE_SAAS_PERSISTENCE = "memory";
+process.env.LOG_LEVEL = "silent";
+
+import { InMemoryImpoundPaymentRepository } from "../src/modules/impound-payments/impound-payment.repository.js";
+import {
+  ImpoundPaymentService,
+  ORGANIZATION_SCOPE_READER,
+  type ImpoundProcessScopePort,
+  resetImpoundPaymentRuntimeForTests,
+} from "../src/modules/impound-payments/impound-payment.service.js";
+import {
+  PAYMENT_METHODS,
+  type ImpoundPaymentActorContext,
+  type PaymentConnectionPort,
+} from "../src/modules/impound-payments/impound-payment.types.js";
+
+// B-LEG-M03-05a — fatia 05a (domínio + banco da cobrança on-line da taxa de pátio). Ambiente [SB]: tudo em memória.
+// Alvos do plano §Tabela de entrega: T-01 (M-01), T-02 (M-06), T-05 (M-03), T-08 parcial (sem leitor → 503),
+// T-16 (devido zero) e T-17 (M-04). Idempotência: (tenant, ator, client_action_id) espelha o fluxo 017.
+
+const CPF = "529.982.247-25";
+const BODY = { payerName: "Maria da Silva", payerDocument: CPF };
+const OPEN = { isEnabled: async () => true };
+const ORG_PROCESS: ImpoundProcessScopePort = { get: async () => ({}) };
+
+function actor(tenantId: string): ImpoundPaymentActorContext {
+  return { tenantId, userId: randomUUID(), roles: ["manager"], permissions: [] };
+}
+
+function orgPort(methods = PAYMENT_METHODS): PaymentConnectionPort {
+  const connectionId = randomUUID();
+  return { resolve: async (tenantId) => ({ ok: true, account: { scope: "organization", connectionId, ownerTenantId: tenantId }, provider: "asaas", methods }) };
+}
+
+async function reasonOf(promise: Promise<unknown>): Promise<string> {
+  try {
+    await promise;
+    return "resolved";
+  } catch (error) {
+    return (error as { reason?: string }).reason ?? String(error);
+  }
+}
+
+function resetAll(): void {
+  resetImpoundPaymentRuntimeForTests();
+}
+
+const IN_RELEASE = { processStatus: "RELEASE_IN_PROGRESS", activeReleaseKind: "STANDARD" as const };
+
+function fakeRepository(state: { processStatus: string; activeReleaseKind?: "STANDARD" | "FOR_REPAIR" } | undefined, dueCents = 35_000) {
+  return new InMemoryImpoundPaymentRepository({
+    processState: async () => state,
+    settleableDue: async () => ({ dueCents, overAccruedUnreconciled: false, currency: "BRL" }),
+  });
+}
+
+function ownedService(
+  repository: InMemoryImpoundPaymentRepository,
+  port: PaymentConnectionPort = orgPort(),
+): ImpoundPaymentService {
+  return new ImpoundPaymentService(repository, port, OPEN, undefined, ORGANIZATION_SCOPE_READER, ORG_PROCESS);
+}
+
+test("T-01 · total BRL ignora body: campos forjados (valor, moeda, organização) → 400 unknown_field; o valor nasce SÓ do ledger", async () => {
+  resetAll();
+  const tenantId = randomUUID();
+  const repository = fakeRepository(IN_RELEASE, 35_000);
+  const service = ownedService(repository);
+
+  for (const forged of [
+    { ...BODY, amountCents: 1 },
+    { ...BODY, currency: "USD" },
+    { ...BODY, tenant_id: randomUUID() },
+  ]) {
+    assert.equal(await reasonOf(service.create(actor(tenantId), randomUUID(), forged)), "unknown_field", JSON.stringify(forged));
+  }
+  assert.equal(repository.allIntentsForTests().length, 0, "corpo forjado gravou intenção");
+  assert.equal(repository.outboxForTests().length, 0, "corpo forjado entrou na fila");
+
+  const intent = await service.create(actor(tenantId), randomUUID(), BODY);
+  assert.equal(intent.amountCents, 35_000, "o valor deriva do ledger (dueCents), nunca do corpo");
+  assert.equal(intent.currency, "BRL");
+  assert.equal(intent.status, "pending");
+});
+
+test("T-02 · replay idempotente: mesma chave no mesmo processo devolve a intenção original com 1 linha de fila; outro ator gera nova; outra chave em outro processo → 409", async () => {
+  resetAll();
+  const tenantId = randomUUID();
+  const processId = randomUUID();
+  const repository = fakeRepository(IN_RELEASE);
+  const service = ownedService(repository);
+  const theActor = actor(tenantId);
+
+  const first = await service.create(theActor, processId, { ...BODY, clientActionId: "op-0001" });
+  assert.equal(first.status, "pending");
+  const replay = await service.create(theActor, processId, { ...BODY, clientActionId: "op-0001" });
+  assert.equal(replay.id, first.id, "replay não devolveu a intenção original");
+  assert.equal(repository.outboxForTests().length, 1, "replay não pode enfileirar de novo");
+  assert.equal(repository.allRefsForTests().length, 1);
+
+  // Mesma chave, outro processo → recusa ANTES de qualquer escrita (idempotência cross-process).
+  const otherProcess = randomUUID();
+  assert.equal(await reasonOf(service.create(theActor, otherProcess, { ...BODY, clientActionId: "op-0001" })), "client_action_id_reused");
+  assert.equal(repository.outboxForTests().length, 1);
+
+  // Outro ator (mesma organização) + mesma chave + outro processo → chave composta distinta, nasce novo intent.
+  const otherActor = actor(tenantId);
+  const second = await service.create(otherActor, otherProcess, { ...BODY, clientActionId: "op-0001" });
+  assert.notEqual(second.id, first.id, "outro ator não pode reaproveitar a chave do primeiro");
+  assert.equal(repository.outboxForTests().length, 2);
+});
+
+test("T-05 · isolamento multi-tenant: conexão de OUTRA organização → 422 payment_connection_not_owned e nada gravado", async () => {
+  resetAll();
+  const tenantId = randomUUID();
+  const foreign = randomUUID();
+  const repository = fakeRepository(IN_RELEASE);
+  const port: PaymentConnectionPort = {
+    resolve: async () => ({ ok: true, account: { scope: "organization", connectionId: randomUUID(), ownerTenantId: foreign }, provider: "asaas", methods: PAYMENT_METHODS }),
+  };
+  const service = ownedService(repository, port);
+  assert.equal(await reasonOf(service.create(actor(tenantId), randomUUID(), BODY)), "payment_connection_not_owned");
+  assert.equal(repository.allIntentsForTests().length, 0, "a intenção nasceu na conta de outra organização");
+  assert.equal(repository.outboxForTests().length, 0);
+});
+
+test("T-08 · permissões (parcial): sem o leitor de recorte montado no serviço → 503 scope_reader_unavailable, falha fechada", async () => {
+  resetAll();
+  const repository = fakeRepository(IN_RELEASE);
+  const service = new ImpoundPaymentService(repository, orgPort(), OPEN, undefined);
+  assert.equal(await reasonOf(service.create(actor(randomUUID()), randomUUID(), BODY)), "scope_reader_unavailable");
+  assert.equal(repository.allIntentsForTests().length, 0);
+  assert.equal(repository.outboxForTests().length, 0);
+});
+
+test("T-16 · devido zero: sem débito → 422 nothing_due, nada gravado", async () => {
+  resetAll();
+  const repository = fakeRepository(IN_RELEASE, 0);
+  const service = ownedService(repository);
+  assert.equal(await reasonOf(service.create(actor(randomUUID()), randomUUID(), BODY)), "nothing_due");
+  assert.equal(repository.allIntentsForTests().length, 0);
+  assert.equal(repository.outboxForTests().length, 0);
+});
+
+test("T-17 · métodos obrigatórios: conta sem os três meios → 422 payment_methods_insufficient, nada gravado", async () => {
+  resetAll();
+  const repository = fakeRepository(IN_RELEASE);
+  const service = ownedService(repository, orgPort(["pix", "credit_card"]));
+  assert.equal(await reasonOf(service.create(actor(randomUUID()), randomUUID(), BODY)), "payment_methods_insufficient");
+  assert.equal(repository.allIntentsForTests().length, 0);
+  assert.equal(repository.outboxForTests().length, 0);
+});
