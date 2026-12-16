@@ -106,6 +106,14 @@ function isClosedEntry(table: LegacyM08Table, row: LegacyM08Row): boolean {
   return table === "veiculos" && text(row.ve_data_saida).trim().length > 0;
 }
 
+function closedEntryDocumentMaps(table: LegacyM08Table, row: LegacyM08Row) {
+  if (!isClosedEntry(table, row)) return [];
+  const sourceKey = text(row.ve_prop_cpfcnpj);
+  return sourceKey.trim().length === 0
+    ? []
+    : [{ sourceTable: "veiculos.ve_prop_cpfcnpj", sourceKey, relationType: "1:N" as const }];
+}
+
 async function writeHold(target: M08ProjectionTargetTx, sourceSystem: string, hold: { readonly sourceTable: string; readonly sourceKey: string; readonly code: string; readonly severity: "blocking" | "review" | "info"; readonly reason: string }): Promise<void> {
   await target.hold({ sourceTable: hold.sourceTable, sourceKeyRef: legacyIssueKeyRef(sourceSystem, hold.sourceTable, hold.sourceKey), issueCode: hold.code as LegacyImportIssueDraft["issueCode"], severity: hold.severity, reason: hold.reason });
 }
@@ -179,7 +187,12 @@ export async function applyLegacyM08People(input: ApplyLegacyM08PeopleInput): Pr
         for (const row of rows) {
           const transformed = transformLegacyRow({ sourceSystem: input.sourceSystem, table, keyColumns: [LEGACY_M08_KEY_COLUMNS[table]], columns: tableColumns }, row as LegacySourceRow);
           const archiveRecord = isClosedEntry(table, row)
-            ? { ...transformed.record, branchId, periodState: "closed" as const }
+            ? {
+                ...transformed.record,
+                branchId,
+                periodState: "closed" as const,
+                recordMaps: [...transformed.record.recordMaps, ...closedEntryDocumentMaps(table, row)],
+              }
             : { ...transformed.record, branchId };
           await target.archive(archiveRecord);
           result.archived += 1; written += 1;

@@ -324,3 +324,32 @@ test("T-I10 entrada encerrada nao cria Party viva", async () => {
   assert.equal(archivedRecords[0]!.periodState, "closed");
   assert.equal(actions.filter((action) => action === "party").length, 0);
 });
+
+test("T-I9 documento aponta mapa para acervo", async () => {
+  const actions: string[] = [];
+  const archivedRecords: Array<Parameters<M08ProjectionTargetTx["archive"]>[0]> = [];
+  const row = syntheticRow("veiculos", csvColumns("veiculos"));
+  Object.assign(row, {
+    ve_id: "encerrada-mapa-1",
+    ve_empresa: "EMP1",
+    ve_data_entrada: "2024-03-10",
+    ve_data_saida: "2024-03-11",
+    ve_prop_nome: "Pessoa Mapeada Sintetica",
+    ve_prop_cpfcnpj: "529.982.247-25",
+  });
+
+  await applyLegacyM08People({
+    sourceSystem: SOURCE_SYSTEM,
+    importBatchId: "batch-t-i9",
+    inventory: inventoryRows(),
+    sourceOrganizationMap: { EMP1: "branch-1" },
+    rows: { veiculos: [row] },
+    target: recordingTarget(actions, archivedRecords),
+  });
+
+  assert.deepEqual(archivedRecords[0]!.recordMaps, [{
+    sourceTable: "veiculos.ve_prop_cpfcnpj",
+    sourceKey: "529.982.247-25",
+    relationType: "1:N",
+  }]);
+});
