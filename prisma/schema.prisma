@@ -7057,6 +7057,8 @@ model HistoricalAttachment {
   source_key                String
   source_column             String
   piece_role                String
+  // B-LEG-M14-01C F3 (Emenda B): variante (foto original × derivada) do mesmo papel de origem. NULL = linha legada.
+  variant                   String?
   // Colocação da peça no processo de custódia aberta (nula na custódia encerrada).
   process_id                String?   @db.Uuid
   stage                     String?
@@ -7088,7 +7090,9 @@ model HistoricalAttachment {
   import_batch      LegacyImportBatch? @relation(fields: [tenant_id, import_batch_id], references: [tenant_id, id], onDelete: Restrict)
 
   @@unique([tenant_id, id])
-  @@unique([tenant_id, source_system, source_table, source_key, source_column, piece_role], map: "historical_attachments_origin_piece_key")
+  @@unique([tenant_id, source_system, source_table, source_key, source_column, piece_role, variant], map: "historical_attachments_origin_piece_key")
+  // Índice parcial `WHERE "variant" IS NULL` (unicidade das linhas legadas NULL) vive só na migration.sql:
+  // Prisma não declara índices parciais; precedente tenant_subscriptions_tenant_id_active_key.
   @@index([tenant_id, historical_record_id])
   @@index([tenant_id, process_id])
   @@index([tenant_id, status])
