@@ -14,6 +14,7 @@ import type { ProviderSource, StatementSettlementService } from "../statements/s
 import type { WebhookEventRepository } from "./webhook-events.repository.js";
 import type { BillingWebhookEvent } from "./webhook-events.types.js";
 import type { StatementRefRepository } from "./statement-refs.repository.js";
+import type { ImpoundSettlementPort, ResolvedImpoundPayment, TrustedImpoundPayment } from "../../impound-payments/impound-payment.types.js";
 
 export type ReconcileDeps = {
   readonly events: WebhookEventRepository;
@@ -28,6 +29,10 @@ export type ReconcileDeps = {
   resolveExpectedCustomerId?: (tenantId: string, provider: string) => Promise<string | null>;
   /** A organização marcou "manter a nota" na reversão (N4, R-D) — default false. */
   resolveKeepInvoice?: (tenantId: string, statementId: string) => Promise<boolean>;
+  /** A perna do PÁTIO (06a): o consumidor fail-closed que recebe o envelope CONFIÁVEL. Ausente → `pending_reconciliation`. */
+  readonly impoundPayments?: ImpoundSettlementPort;
+  /** Resolve `patio:<intentId>` → vínculo interno (dono → intenção) no índice GLOBAL do pátio (sem RLS, por desenho). */
+  readonly resolveImpoundPaymentReference?: (ref: string) => Promise<ResolvedImpoundPayment | null>;
   readonly now?: () => Date;
 };
 
@@ -40,11 +45,19 @@ export type ReconcileOutcome =
   | "no_op"
   | "invoice_authorized"
   | "invoice_rejected"
-  | "invoice_cancelled";
+  | "invoice_cancelled"
+  | "pending_reconciliation";
 
 function rawCustomerId(raw: Readonly<Record<string, unknown>>): string | null {
   const value = raw.customer ?? raw.customerId ?? raw.payer;
   return typeof value === "string" && value ? value : null;
+}
+
+/** R4/E1 — a tarifa do PROVEDOR (distinta da margem da plataforma) vem da reconsulta, por `raw.providerFeeCents`. Só é aceita
+ * quando inteiro seguro não-negativo; ausência NUNCA vira zero. */
+function providerFeeCentsOf(raw: Readonly<Record<string, unknown>>): number | undefined {
+  const value = raw.providerFeeCents;
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
 }
 
 export async function reconcileWebhookEvent(deps: ReconcileDeps, input: { provider: string; externalEventId: string }): Promise<ReconcileOutcome> {
@@ -61,6 +74,10 @@ export async function reconcileWebhookEvent(deps: ReconcileDeps, input: { provid
     await deps.events.markStatus(event.id, { error: "provider_not_enabled", incrementAttempts: true });
     return "no_op";
   }
+
+  // B-LEG-M03-06a — a referência `patio:<intentId>` é a perna do PÁTIO (ingresso online da taxa de pátio). O MESMO orquestrador
+  // global, mas a resolução é do índice do pátio e o efeito é o consumidor do pátio (ZERO efeito financeiro aqui).
+  if (event.externalReference?.startsWith("patio:")) return reconcileImpoundEvent(deps, event);
 
   const statementId = event.externalReference;
   if (!statementId) {
@@ -93,6 +110,58 @@ export async function reconcileWebhookEvent(deps: ReconcileDeps, input: { provid
     await deps.events.markStatus(event.id, { status: "processed", ...resolved });
   }
   return applied.outcome;
+}
+
+/** A perna do PÁTIO (06a): `patio:<intentId>` → vínculo interno → reconsulta server-side → consumidor do pátio (R3.6/R4.5).
+ * O corpo NUNCA decide (R-WH-4): o valor e a tarifa vêm da reconsulta; a organização vem do NOSSO índice (R-WH-5). Sem o
+ * consumidor do pátio, o recibo fica `received` retomável (fail-closed), SEM efeito financeiro. */
+async function reconcileImpoundEvent(deps: ReconcileDeps, event: BillingWebhookEvent): Promise<ReconcileOutcome> {
+  // Sem o consumidor do pátio (05b ainda ausente), nada a aplicar: fica `received` retomável (zero efeito financeiro).
+  if (!deps.impoundPayments) return "pending_reconciliation";
+  const reference = event.externalReference;
+  if (!reference) {
+    await deps.events.markStatus(event.id, { status: "ignored", error: "no_reference", incrementAttempts: true });
+    return "ignored";
+  }
+  const resolved = deps.resolveImpoundPaymentReference ? await deps.resolveImpoundPaymentReference(reference) : null;
+  if (!resolved) {
+    await deps.events.markStatus(event.id, { status: "rejected", error: "unresolved_reference", incrementAttempts: true });
+    return "rejected";
+  }
+  if (!event.externalResourceId) {
+    await deps.events.markStatus(event.id, { status: "ignored", error: "no_resource", incrementAttempts: true });
+    return "ignored";
+  }
+  const port = deps.ports[event.provider];
+  if (!port) {
+    await deps.events.markStatus(event.id, { error: "provider_not_enabled", incrementAttempts: true });
+    return "no_op";
+  }
+  // R-WH-4: RECONSULTA — o corpo nunca decide (o provedor responde o estado e o valor que guardou).
+  const lookup = await port.getCharge(event.externalResourceId);
+  const trusted: TrustedImpoundPayment = {
+    tenantId: resolved.tenantId,
+    intentId: resolved.intentId,
+    provider: event.provider,
+    externalEventId: event.externalEventId,
+    externalResourceId: event.externalResourceId,
+    ...(typeof lookup.paidCents === "number" ? { paidCents: lookup.paidCents } : {}),
+    ...(providerFeeCentsOf(lookup.raw) !== undefined ? { providerFeeCents: providerFeeCentsOf(lookup.raw) } : {}),
+  };
+  const impoundOutcome = await deps.impoundPayments.reconcileTrustedImpoundPayment(trusted);
+  if (impoundOutcome === "pending_reconciliation") return "pending_reconciliation";
+  const resolvedMeta = { resolvedTenantId: resolved.tenantId, incrementAttempts: true } as const;
+  if (impoundOutcome === "rejected") {
+    await deps.events.markStatus(event.id, { status: "rejected", error: "rejected", ...resolvedMeta });
+    return "rejected";
+  }
+  if (impoundOutcome === "ignored") {
+    await deps.events.markStatus(event.id, { status: "ignored", error: "ignored", ...resolvedMeta });
+    return "ignored";
+  }
+  // `applied` → `processed` (o recibo global só tem o léxico de demonstrativo; a aplicação financeira é da 05b).
+  await deps.events.markStatus(event.id, { status: "processed", ...resolvedMeta });
+  return "settled";
 }
 
 /** O webhook da NOTA: `ref = <statement_id>:<seq>` → o NOSSO demonstrativo pelo índice (R-WH-5) → reconsulta (R-WH-4). */
