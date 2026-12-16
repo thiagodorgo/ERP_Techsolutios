@@ -978,8 +978,9 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     group: "tenant",
     order: 515,
     status: "implemented",
-    requiredPermissions: [],
-    requiredModules: ["master_data"],
+    requiredPermissions: ["vehicles:read"],
+    requiredScreenPermissions: ["screen:registry.vehicles"],
+    requiredModules: ["vehicles"],
     tenantOnly: true,
     relatedEndpoints: [
       "GET /api/v1/vehicles",
@@ -1215,7 +1216,8 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     group: "operations",
     order: 600,
     status: "implemented",
-    requiredPermissions: [],
+    requiredPermissions: ["fuel_logs:read"],
+    requiredScreenPermissions: ["screen:fleet.fuel"],
     requiredModules: ["vehicles"],
     tenantOnly: true,
     relatedEndpoints: [
@@ -1234,7 +1236,8 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     group: "operations",
     order: 605,
     status: "implemented",
-    requiredPermissions: [],
+    requiredPermissions: ["maintenance_orders:read"],
+    requiredScreenPermissions: ["screen:fleet.maintenance"],
     requiredModules: ["vehicles"],
     tenantOnly: true,
     relatedEndpoints: [
@@ -1257,7 +1260,8 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     group: "operations",
     order: 610,
     status: "implemented",
-    requiredPermissions: [],
+    requiredPermissions: ["fines:read"],
+    requiredScreenPermissions: ["screen:fleet.fines"],
     requiredModules: ["vehicles"],
     tenantOnly: true,
     relatedEndpoints: [
@@ -1276,7 +1280,8 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     group: "operations",
     order: 615,
     status: "implemented",
-    requiredPermissions: [],
+    requiredPermissions: ["insurance_policies:read"],
+    requiredScreenPermissions: ["screen:fleet.insurance"],
     requiredModules: ["vehicles"],
     tenantOnly: true,
     relatedEndpoints: [
@@ -1295,7 +1300,8 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     group: "operations",
     order: 620,
     status: "implemented",
-    requiredPermissions: [],
+    requiredPermissions: ["damages:read"],
+    requiredScreenPermissions: ["screen:fleet.damages"],
     requiredModules: ["vehicles"],
     tenantOnly: true,
     relatedEndpoints: [
@@ -1319,7 +1325,8 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     group: "operations",
     order: 625,
     status: "implemented",
-    requiredPermissions: [],
+    requiredPermissions: ["professional_statements:read"],
+    requiredScreenPermissions: ["screen:fleet.statement"],
     requiredModules: ["finance"],
     tenantOnly: true,
     relatedEndpoints: [

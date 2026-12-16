@@ -4,6 +4,9 @@ import type { AddressInfo } from "node:net";
 import test from "node:test";
 
 import type { Tenant, User } from "../src/modules/core-saas/types/core-saas.types.js";
+import { grantFleetScreensForRouteTests } from "./helpers/fleet-screen-test-grants.js";
+
+grantFleetScreensForRouteTests();
 
 const MILLIS_PER_DAY = 24 * 60 * 60 * 1000;
 const VIGENCIA_INICIO = "2026-01-01T00:00:00.000Z";
