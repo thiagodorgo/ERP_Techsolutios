@@ -272,6 +272,10 @@ test("T-P15 especies S geram PartyKind e N nao", () => {
   ]);
   assert.equal(plan.parties.length, 1);
   assert.equal(plan.parties[0]!.kinds.length, 2);
+  const noClient = planLegacyRegistryPeople([
+    { pe_id: "2", pe_empresa: "EMP1", pe_razao: "Pessoa Dois", pe_cpfcnpj: CPF_VALID_2, pe_cadastro: "2024-01-01", pe_cliente: "N", pe_fornecedor: "N", pe_auto_socorro: "N", pe_patio: "N", pe_financeira: "N" },
+  ]);
+  assert.deepEqual(noClient.parties[0]!.kinds, []);
 });
 
 test("T-P16 conta preenchida so vira espera", () => {
