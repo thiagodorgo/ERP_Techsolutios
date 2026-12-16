@@ -89,6 +89,19 @@ function assertScopedResource(
   }
 }
 
+// CA-31 / E7: antes de gravar veiculos@2, o acervo imutável do tenant não pode já conter veiculos@1.
+// O gate age sobre `source_table = "veiculos"` e fecha a ingestão/mudança; a escrita fica na F2.
+async function assertNoExistingLegacyVehicleArchiveVersion(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+): Promise<void> {
+  const existing = await tx.historicalRecord.findFirst({
+    where: { tenant_id: tenantId, source_table: "veiculos", payload_schema_version: "veiculos@1" },
+    select: { id: true },
+  });
+  if (existing) throw new Error("legacy_vehicle_archive_version_exists");
+}
+
 export async function createPrismaM08ProjectionTarget(
   client: PrismaClient,
   { actor, importBatchId, accessScopeReader }: FactoryContext,
@@ -241,6 +254,7 @@ export async function createPrismaM08PeopleTarget(
     async runTable(_table, context, work) {
       assertScopedResource(accessScope, context);
       return withTenantRls(client, actor.tenantId, async (tx) => {
+        const tenantId = actor.tenantId;
         const resolveMap = async (sourceTable: string, sourceKey: string, targetModel: string): Promise<string | null> => {
           const row = await tx.legacyRecordMap.findFirst({
             where: { tenant_id: actor.tenantId, source_system: "patio_legacy", source_table: sourceTable, source_key: sourceKey, target_model: targetModel },
@@ -283,6 +297,7 @@ export async function createPrismaM08PeopleTarget(
           resolveMap,
           putMap,
           async archive(record) {
+            await assertNoExistingLegacyVehicleArchiveVersion(tx, tenantId);
             const existingId = await resolveMap(record.sourceTable, record.sourceKey, "HistoricalRecord");
             if (existingId) return;
             const historical = await tx.historicalRecord.create({ data: {

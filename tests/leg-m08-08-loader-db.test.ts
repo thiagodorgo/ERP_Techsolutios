@@ -7,9 +7,10 @@ import test from "node:test";
 
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import type { AuthenticatedActor } from "../src/modules/auth/types/auth.types.js";
+import { withTenantRls } from "../src/database/rls.js";
 import { applyLegacyM08People } from "../src/modules/legacy-import/importers/m08.import.js";
 import { createPrismaM08PeopleTarget, createPrismaM08ProjectionTarget } from "../src/modules/legacy-import/importers/m08-prisma.target.js";
-import { compileLegacyM08ArchivePlan, LEGACY_M08_ARCHIVED_TABLES, LEGACY_M08_KEY_COLUMNS, type LegacyM08Table } from "../src/modules/legacy-import/importers/m08.js";
+import { compileLegacyM08ArchivePlan, LEGACY_M08_ARCHIVED_TABLES, LEGACY_M08_KEY_COLUMNS, type LegacyM08Table, type PlannedParty } from "../src/modules/legacy-import/importers/m08.js";
 import { transformLegacyRow } from "../src/modules/legacy-import/legacy-row.transformer.js";
 import { cleanupIdentityFixture, createEphemeralRole, createOrgWithUser } from "./helpers/auth-identity-fixture.js";
 
@@ -210,6 +211,123 @@ if (!connectionString) {
       assert.equal(batch.rows_read, 0n);
     } finally { await world.close(); }
   });
+
+  test("T-F2-VERSAO-GATE veiculos@2 recusado com veiculos@1 presente e autorizado sem", async () => {
+    const worldA = await createWorld("versao-a");
+    const worldB = await createWorld("versao-b");
+    try {
+      await worldA.admin.historicalRecord.create({ data: {
+        tenant_id: worldA.tenantId,
+        source_system: "patio_legacy",
+        source_table: "veiculos",
+        source_key: "seed-v1",
+        record_class: "historical",
+        period_state: "open",
+        payload: { seed: true },
+        payload_schema_version: "veiculos@1",
+      } });
+
+      const targetA = await worldA.peopleTarget();
+      await assert.rejects(
+        targetA.runTable("veiculos", {}, async (writer) => { await writer.archive(vehicleArchiveRecord()); }),
+        /legacy_vehicle_archive_version_exists/,
+      );
+      assert.equal(await worldA.admin.historicalRecord.count({ where: { tenant_id: worldA.tenantId, source_table: "veiculos", payload_schema_version: "veiculos@2" } }), 0);
+      assert.equal(await worldA.admin.historicalRecord.count({ where: { tenant_id: worldA.tenantId, source_table: "veiculos", payload_schema_version: "veiculos@1" } }), 1);
+
+      const targetB = await worldB.peopleTarget();
+      await targetB.runTable("veiculos", {}, async (writer) => { await writer.archive(vehicleArchiveRecord()); });
+      const stored = await worldB.admin.historicalRecord.findFirstOrThrow({ where: { tenant_id: worldB.tenantId, source_table: "veiculos", source_key: "1" } });
+      assert.equal(stored.payload_schema_version, "veiculos@2");
+    } finally { await worldA.close(); await worldB.close(); }
+  });
+
+  test("T-D6 documento valido de outra organizacao nao e reaproveitado", async () => {
+    const worldA = await createWorld("d6-a");
+    const worldB = await createWorld("d6-b");
+    try {
+      const doc = "12345678909";
+      const partyB = await worldB.admin.party.create({ data: {
+        tenant_id: worldB.tenantId, kind: "PERSON", display_name: "Pessoa B",
+        document_type: "CPF", document_key: doc, identity_confidence: "CONFIRMED",
+        created_by: worldB.userId, updated_by: worldB.userId,
+      } });
+      const targetA = await worldA.peopleTarget();
+      const persisted = await targetA.runTable("motoristas", { branchId: null }, (writer) =>
+        writer.ensureParty(plannedPartyWithDocument(doc)),
+      );
+      assert.equal(persisted.created, true);
+      assert.notEqual(persisted.id, partyB.id);
+      assert.equal(await worldA.admin.party.count({ where: { tenant_id: worldA.tenantId, document_type: "CPF", document_key: doc } }), 1);
+      assert.equal(await worldB.admin.party.count({ where: { tenant_id: worldB.tenantId, document_key: doc } }), 1);
+    } finally { await worldA.close(); await worldB.close(); }
+  });
+
+  test("T-D7 RLS oculta cinco tabelas de outra organizacao mesmo por id exato", async () => {
+    const worldA = await createWorld("d7-a");
+    const worldB = await createWorld("d7-b");
+    try {
+      const partyB = await worldB.admin.party.create({ data: { tenant_id: worldB.tenantId, kind: "PERSON", display_name: "Pessoa B", document_type: "NONE", identity_confidence: "PROVISIONAL", created_by: worldB.userId, updated_by: worldB.userId } });
+      const contactB = await worldB.admin.partyContact.create({ data: { tenant_id: worldB.tenantId, party_id: partyB.id, kind: "PHONE", source: "legacy_import", phone: "1133334444", valid_from: new Date("2020-01-01T00:00:00Z"), is_current: true, created_by: worldB.userId } });
+      const roleB = await worldB.admin.processPartyRole.create({ data: { tenant_id: worldB.tenantId, process_id: worldB.processId, party_id: partyB.id, role: "OWNER", snapshot: { displayName: "Pessoa B" }, source: "legacy_import", effective_at: new Date("2020-01-01T00:00:00Z"), created_by: worldB.userId } });
+      const mapB = await worldB.admin.legacyRecordMap.create({ data: { tenant_id: worldB.tenantId, source_system: "patio_legacy", source_table: "veiculos", source_key: "1", source_key_normalized: "1", target_model: "HistoricalRecord", target_id: randomUUID(), relation_type: "1:1", import_batch_id: worldB.batchId, created_by: worldB.userId, updated_by: worldB.userId } });
+      const issueB = await worldB.admin.legacyImportIssue.create({ data: { tenant_id: worldB.tenantId, import_batch_id: worldB.batchId, source_table: "veiculos", source_key_ref: "x", issue_code: "ORPHAN_PARENT", severity: "blocking", reason: "orphan_parent", created_by: worldB.userId, updated_by: worldB.userId } });
+
+      const readA = await withTenantRls(worldA.roleClient, worldA.tenantId, async (tx) => ({
+        party: await tx.party.findMany({ where: { id: partyB.id } }),
+        contact: await tx.partyContact.findMany({ where: { id: contactB.id } }),
+        role: await tx.processPartyRole.findMany({ where: { id: roleB.id } }),
+        map: await tx.legacyRecordMap.findMany({ where: { id: mapB.id } }),
+        issue: await tx.legacyImportIssue.findMany({ where: { id: issueB.id } }),
+      }));
+      assert.equal(readA.party.length, 0);
+      assert.equal(readA.contact.length, 0);
+      assert.equal(readA.role.length, 0);
+      assert.equal(readA.map.length, 0);
+      assert.equal(readA.issue.length, 0);
+    } finally { await worldA.close(); await worldB.close(); }
+  });
+
+  test("T-D10 tenant vem do ator e filial do de-para pertence a mesma organizacao", async () => {
+    const world = await createWorld("d10");
+    const suffix = `d10-${Date.now()}-${randomUUID().slice(0, 8)}`;
+    let orgBId: string | null = null;
+    try {
+      const branchA = await world.admin.branch.create({ data: { tenant_id: world.tenantId, name: "Filial A", code: `br-a-${suffix}` } });
+      const orgB = await createOrgWithUser(world.admin, { name: `D10 B ${suffix}`, slug: `d10-b-${suffix}`, email: `d10-b-${suffix}@example.invalid`, password: "Senha-M08-08-123!" });
+      orgBId = orgB.tenantId;
+      const branchB = await world.admin.branch.create({ data: { tenant_id: orgB.tenantId, name: "Filial B", code: `br-b-${suffix}` } });
+
+      const target = await world.peopleTarget();
+      const base = syntheticArchiveRow("veiculos");
+      const inventory = inventoryRows();
+
+      const own = await applyLegacyM08People({ sourceSystem: "patio_legacy", importBatchId: world.batchId, inventory, sourceOrganizationMap: { AA: branchA.id }, rows: { veiculos: [{ ...base, ve_empresa: "AA", ve_id: "1" }] }, target });
+      const foreign = await applyLegacyM08People({ sourceSystem: "patio_legacy", importBatchId: world.batchId, inventory, sourceOrganizationMap: { BB: branchB.id }, rows: { veiculos: [{ ...base, ve_empresa: "BB", ve_id: "2" }] }, target });
+      assert.equal(own.reconciliation.closed, true);
+      assert.equal(foreign.reconciliation.closed, true);
+
+      const ownRecord = await world.admin.historicalRecord.findFirstOrThrow({ where: { tenant_id: world.tenantId, source_table: "veiculos", source_key: "1" } });
+      assert.equal(ownRecord.tenant_id, world.tenantId);
+      assert.equal(ownRecord.branch_id, branchA.id);
+
+      const foreignRecord = await world.admin.historicalRecord.findFirstOrThrow({ where: { tenant_id: world.tenantId, source_table: "veiculos", source_key: "2" } });
+      assert.equal(foreignRecord.tenant_id, world.tenantId);
+      assert.equal(foreignRecord.branch_id, null);
+
+      assert.equal(await world.admin.historicalRecord.count({ where: { tenant_id: orgB.tenantId } }), 0);
+      const orphan = await world.admin.legacyImportIssue.findFirst({ where: { tenant_id: world.tenantId, source_table: "veiculos", issue_code: "ORPHAN_PARENT" } });
+      assert.ok(orphan);
+      assert.equal(orphan!.reason, "organizacao_sem_depara_aprovado");
+      const batch = await world.admin.legacyImportBatch.findUniqueOrThrow({ where: { id: world.batchId } });
+      assert.equal(batch.scope, "people");
+    } finally {
+      await world.admin.historicalRecord.deleteMany({ where: { tenant_id: world.tenantId } });
+      await world.admin.branch.deleteMany({ where: { tenant_id: { in: [world.tenantId, ...(orgBId ? [orgBId] : [])] } } });
+      if (orgBId) await cleanupIdentityFixture(world.admin, [orgBId]);
+      await world.close();
+    }
+  });
 }
 
 function csvColumns(table: string): string[] {
@@ -240,6 +358,31 @@ function provisional(displayName: string) {
   return { kind: "PERSON", displayName, documentType: "NONE", documentKey: null, identityConfidence: "PROVISIONAL" } as const;
 }
 
+function vehicleArchiveRecord() {
+  return transformLegacyRow(
+    { sourceSystem: "patio_legacy", table: "veiculos", keyColumns: [LEGACY_M08_KEY_COLUMNS.veiculos], columns: compileLegacyM08ArchivePlan("veiculos") },
+    syntheticArchiveRow("veiculos"),
+  ).record;
+}
+
+function plannedPartyWithDocument(documentKey: string): PlannedParty {
+  return {
+    sourceTable: "veiculos",
+    sourceKey: "1",
+    organizationCode: "",
+    kind: "PERSON",
+    displayName: "Pessoa D6",
+    document: { documentType: "CPF", documentKey, documentCountry: null, confidence: "CONFIRMED", rawValue: documentKey, hold: null },
+    contacts: [],
+    kinds: ["PERSON"],
+    roles: [],
+    holds: [],
+    periodState: "open",
+    nameKey: "pessoa-d6",
+    snapshots: [],
+  };
+}
+
 async function createWorld(label: string) {
   const admin = createPrismaClient(connectionString!);
   const suffix = `${label}-${Date.now()}-${randomUUID().slice(0, 8)}`;
@@ -267,6 +410,7 @@ async function createWorld(label: string) {
     userId: org.userId,
     processId: process.id,
     batchId: batch.id,
+    roleClient: role.client,
     target: () => createPrismaM08ProjectionTarget(role.client, { actor, importBatchId: batch.id, accessScopeReader: reader }),
     peopleTarget: () => createPrismaM08PeopleTarget(role.client, { actor, importBatchId: batch.id, accessScopeReader: reader }),
     async close() {
