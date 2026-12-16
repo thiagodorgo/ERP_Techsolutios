@@ -658,6 +658,9 @@ const ORFAS_ESPERADAS = [
   "platform:cloud-charge-rules:write",
   // B-LEG-M14-04: chave provisionada com o mapa/lote; a rota do console pertence ao bloco de tela/API posterior.
   "platform:legacy-import:read",
+  // B-LEG-M10-05p: identidade provisionada pela 05p antes da rota; a 05a remove a chave desta lista no mesmo
+  // PR em que a rota passa a compará-la.
+  "legacy_import:write",
   "users:read",
   "audit:read",
   "purchase_orders:read",
@@ -699,7 +702,7 @@ function walkTs(dir: string, acc: string[] = []): string[] {
   return acc;
 }
 
-test("[órfãs] as 27 chaves que nenhuma rota compara são exatamente as nomeadas — órfã nova ou órfã que ganhou rota move o número COM nome", () => {
+test("[órfãs] as 28 chaves que nenhuma rota compara são exatamente as nomeadas — órfã nova ou órfã que ganhou rota move o número COM nome", () => {
   const files = walkTs(SRC_DIR)
     .map((f) => f.split("\\").join("/"))
     .filter((f) =>
