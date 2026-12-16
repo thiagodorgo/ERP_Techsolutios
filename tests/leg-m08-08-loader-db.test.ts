@@ -6,7 +6,7 @@ import test from "node:test";
 
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import type { AuthenticatedActor } from "../src/modules/auth/types/auth.types.js";
-import { createPrismaM08ProjectionTarget } from "../src/modules/legacy-import/importers/m08-prisma.target.js";
+import { createPrismaM08PeopleTarget, createPrismaM08ProjectionTarget } from "../src/modules/legacy-import/importers/m08-prisma.target.js";
 import { cleanupIdentityFixture, createEphemeralRole, createOrgWithUser } from "./helpers/auth-identity-fixture.js";
 
 const connectionString = process.env.DATABASE_URL;
@@ -29,6 +29,38 @@ if (!connectionString) {
         select: { id: true },
       });
       assert.equal(rows.length, 2);
+    } finally {
+      await world.close();
+    }
+  });
+
+  test("T-D2 contato preserva vigencia da entrada", async () => {
+    const world = await createWorld("d2");
+    try {
+      const target = await world.peopleTarget();
+      const validFrom = new Date("2024-03-10T12:00:00.000Z");
+      const party = await world.admin.party.create({ data: {
+        tenant_id: world.tenantId,
+        kind: "PERSON",
+        display_name: "Pessoa Vigencia",
+        document_type: "NONE",
+        identity_confidence: "PROVISIONAL",
+        created_by: world.userId,
+        updated_by: world.userId,
+      } });
+      const contactId = await target.runTable("motoristas", { branchId: null }, async (writer) => {
+        const contact = await writer.ensurePartyContact({
+          partyId: party.id,
+          kind: "PHONE",
+          source: "legacy_import",
+          phone: "1133334444",
+          validFrom,
+          normalizedKey: "1133334444",
+        });
+        return contact.id;
+      });
+      const stored = await world.admin.partyContact.findUniqueOrThrow({ where: { id: contactId } });
+      assert.equal(stored.valid_from.toISOString(), validFrom.toISOString());
     } finally {
       await world.close();
     }
@@ -157,6 +189,7 @@ async function createWorld(label: string) {
     processId: process.id,
     batchId: batch.id,
     target: () => createPrismaM08ProjectionTarget(role.client, { actor, importBatchId: batch.id, accessScopeReader: reader }),
+    peopleTarget: () => createPrismaM08PeopleTarget(role.client, { actor, importBatchId: batch.id, accessScopeReader: reader }),
     async close() {
       await role.drop();
       const where = { tenant_id: org.tenantId };
