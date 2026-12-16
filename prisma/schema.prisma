@@ -5334,6 +5334,11 @@ model AuthorityCredential {
   functional_card     String?
   agent_name          String?
   authority_unit_id   String?                   @db.Uuid
+  // B-GRAVE-LOC-GATE-AUTORIDADE — aceite do "aviso de localização" (nullable: ausência ⇒ locationNoticeRequired=true).
+  // Versão vigente comparada no BFF; timestamp do aceite carimbado na MESMA transação do PortalAccessLog. A migração
+  // 20261214211500_authority_location_notice cria as 2 colunas e alarga o CHECK de action (+LOCATION_NOTICE_ACCEPTED).
+  location_notice_version      String?
+  location_notice_accepted_at  DateTime?                  @db.Timestamptz(6)
   created_at         DateTime                   @default(now()) @db.Timestamptz(6)
   updated_at         DateTime                   @default(now()) @updatedAt @db.Timestamptz(6)
   tenant             Tenant                     @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
