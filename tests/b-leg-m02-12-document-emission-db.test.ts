@@ -5,6 +5,14 @@
 // falha reverte snapshot E impressão; versões e impressões são append-only (UPDATE/DELETE rejeitados); e o
 // tenant B não lê nem imprime documento/processo do tenant A (404 + zero escrita). A leitura é pelo SERVICE
 // real em prisma — o filtro `tenant_id` do repositório é o que M12A-06 removeria para vazar.
+//
+// As provas de atomicidade (T-12A-08/09) passam PELA ROTA HTTP real com o Postgres próprio (§4.2:
+// "erro HTTP → nada mudou"): o roteador é montado com o repositório falho injetado no 5º parâmetro do
+// `createImpoundRouter`, e o ator atravessa os DOIS portões RBAC da rota do jeito de produção — a chave de
+// tela é delegated-only (nenhum papel a herda do catálogo), então o before() vincula `release:process` ao
+// papel e concede `screen:patios:termos:imprimir` por grant individual explícito. Cada teste falho traz um
+// controle positivo 201 na MESMA rota antes do 4xx, para que contadores intactos não possam ser confundidos
+// com um 403 de portão que nunca chegou ao serviço.
 import "dotenv/config";
 
 import assert from "node:assert/strict";
@@ -23,13 +31,16 @@ if (!connectionString) {
   process.env.JWT_SECRET ??= "dev-only-change-me";
   process.env.JWT_EXPIRES_IN ??= "15m";
 
-  const [{ prisma }, { ImpoundDocumentService }, { createPrismaImpoundDocumentRepository, RlsPrismaImpoundDocumentRepository }, { ImpoundDocumentError }, pg] =
+  const [{ prisma }, { ImpoundDocumentService }, { createPrismaImpoundDocumentRepository, RlsPrismaImpoundDocumentRepository }, { ImpoundDocumentError }, pg, { default: express }, { createImpoundRouter }, { ensurePermission }] =
     await Promise.all([
       import("../src/database/prisma.js"),
       import("../src/modules/impound/impound.document.service.js"),
       import("../src/modules/impound/impound.document-prisma.repository.js"),
       import("../src/modules/impound/impound.document.types.js"),
       import("pg"),
+      import("express"),
+      import("../src/modules/impound/impound.routes.js"),
+      import("./helpers/db-permissions.js"),
     ]);
 
   const fx = {
@@ -128,6 +139,30 @@ if (!connectionString) {
     fx.partyA = await makeParty(tenantA.id, "Maria Souza", "52998224725");
     fx.processA = await makeProcess(tenantA.id, profileA.id);
     await makeCompletedRelease(tenantA.id, fx.processA, "MARIA SOUZA", "120.50", fx.partyA);
+
+    // RBAC de produção para as provas pela rota (T-12A-08/09): o papel do operador carrega a chave de
+    // domínio `release:process`; a chave de tela é delegated-only (excluída de DEFAULT_ADMIN_PERMISSIONS),
+    // então NENHUM papel a herda do catálogo — só o grant individual explícito abaixo destrava o portão da
+    // tela. É exatamente a semântica que o plano pede para `screen:patios:termos:imprimir`.
+    const permDomain = await ensurePermission(prisma as never, "release:process");
+    const permScreen = await ensurePermission(prisma as never, "screen:patios:termos:imprimir");
+    const roleRows = await query<{ id: string }>(
+      `INSERT INTO roles (id, tenant_id, key, name, scope)
+       VALUES (gen_random_uuid(), $1::uuid, 'tenant_admin', 'tenant_admin', 'tenant') RETURNING id`,
+      [tenantA.id],
+    );
+    const roleId = roleRows[0]!.id;
+    await query(`INSERT INTO role_permissions (role_id, permission_id) VALUES ($1::uuid, $2::uuid)`, [roleId, permDomain.id]);
+    await query(`INSERT INTO user_role_assignments (tenant_id, user_id, role_id) VALUES ($1::uuid, $2::uuid, $3::uuid)`, [
+      tenantA.id,
+      userA.id,
+      roleId,
+    ]);
+    await query(
+      `INSERT INTO user_permission_grants (tenant_id, user_id, permission_id, effect, expires_at, reason, created_by, updated_by)
+       VALUES ($1::uuid, $2::uuid, $3::uuid, 'allow', now() + interval '30 days', 'Concessão sintética de teste', $2::uuid, $2::uuid)`,
+      [tenantA.id, userA.id, permScreen.id],
+    );
   });
 
   after(async () => {
@@ -139,6 +174,11 @@ if (!connectionString) {
           await tx.$executeRawUnsafe("DELETE FROM process_document_prints WHERE tenant_id = $1::uuid", tenantId);
           await tx.$executeRawUnsafe("DELETE FROM impound_process_documents WHERE tenant_id = $1::uuid", tenantId);
           await tx.$executeRawUnsafe("DELETE FROM party_data_access_logs WHERE tenant_id = $1::uuid", tenantId);
+          await tx.$executeRawUnsafe("DELETE FROM audit_logs WHERE tenant_id = $1::uuid", tenantId);
+          await tx.$executeRawUnsafe("DELETE FROM user_permission_grants WHERE tenant_id = $1::uuid", tenantId);
+          await tx.$executeRawUnsafe("DELETE FROM user_role_assignments WHERE tenant_id = $1::uuid", tenantId);
+          await tx.$executeRawUnsafe("DELETE FROM role_permissions WHERE role_id IN (SELECT id FROM roles WHERE tenant_id = $1::uuid)", tenantId);
+          await tx.$executeRawUnsafe("DELETE FROM roles WHERE tenant_id = $1::uuid", tenantId);
         });
         await prisma.impoundRelease.deleteMany({ where: { tenant_id: tenantId } });
         await prisma.impoundProcess.deleteMany({ where: { tenant_id: tenantId } });
@@ -208,11 +248,47 @@ if (!connectionString) {
     assert.equal(stored[0]!.versioned_document_id, issued.document.id, "a linha gravada guarda o vínculo com a versão");
   });
 
-  // ── T-12A-08 · falha da impressão reverte o snapshot ──────────────────────────────────────────────────
+  // ── Rota HTTP real com serviço injetado (T-12A-08/09) ─────────────────────────────────────────────────
+  // Monta o `createImpoundRouter` de produção (tenantContext + RBAC persistente + handleAsyncRoute) com o
+  // serviço do teste injetado no 5º parâmetro (resolveDocumentService). O ator entra como JWT autenticado;
+  // o middleware RBAC persistente resolve papéis/permissões DO BANCO — o grant individual delegated-only do
+  // before() é o que atravessa o portão da tela, e o binding do papel é o que atravessa o de domínio.
+  async function issueViaRoute(service: ImpoundDocumentService): Promise<{ status: number; body: any }> {
+    const app = express();
+    app.use(express.json());
+    app.use((request, _response, next) => {
+      (request as any).actor = {
+        tenantId: fx.tenantA,
+        userId: fx.userA,
+        email: "m0212a-rota@example.invalid",
+        authType: "jwt",
+        roles: [],
+        permissions: [],
+      };
+      next();
+    });
+    app.use("/api/v1", createImpoundRouter(undefined, undefined, undefined, undefined, async () => service));
+    const server = app.listen(0);
+    await new Promise<void>((resolve) => server.once("listening", resolve));
+    try {
+      const port = (server.address() as any).port;
+      const response = await fetch(
+        `http://127.0.0.1:${port}/api/v1/impound-processes/${fx.processA}/documents/RELEASE_RECEIPT/issue-and-print`,
+        { method: "POST", headers: { "content-type": "application/json" }, body: "{}" },
+      );
+      const body = (await response.json().catch(() => ({}))) as any;
+      return { status: response.status, body };
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  }
+
+  // ── T-12A-08 · falha da impressão reverte o snapshot — PELA ROTA HTTP ─────────────────────────────────
   // A falha é injetada SÓ na escrita da impressão (mesma assinatura do real): o serviço roda o caminho
   // completo registerPrint, e a transação real do banco tem que desfazer o snapshot recém-gravado. Se a
-  // impressão fosse movida para fora da transação (M12A-04), o snapshot sobreviveria órfão e aqui ficaria vermelho.
-  test("T-12A-08: impressão que falha reverte o snapshot (zero versões e zero impressões)", async () => {
+  // impressão fosse movida para fora da transação (M12A-04), o snapshot sobreviveria órfão e aqui ficaria
+  // vermelho. §4.2 do plano: "erro HTTP → nada mudou" — o 4xx chega pela rota, não por chamada de serviço.
+  test("T-12A-08: impressão que falha reverte o snapshot — erro HTTP na rota, zero versões e zero impressões", async () => {
     class FailingPrintRepository extends RlsPrismaImpoundDocumentRepository {
       runInTransaction<T>(tenantId: string, work: (tx: any) => Promise<T>): Promise<T> {
         return super.runInTransaction(tenantId, (tx) =>
@@ -225,20 +301,25 @@ if (!connectionString) {
         );
       }
     }
-    const service = new ImpoundDocumentService(new FailingPrintRepository(prisma as any));
+
+    // Controle positivo: a MESMA rota com o serviço real responde 201 — prova que os dois portões RBAC
+    // foram atravessados e que o 4xx abaixo vem da falha injetada, não de um 403 que deixaria os
+    // contadores intactos por outro motivo.
+    const issued = await issueViaRoute(await makeService());
+    assert.equal(issued.status, 201, `controle positivo pela rota: ${JSON.stringify(issued.body)}`);
+
     const before = { v: await countVersions(fx.tenantA, fx.processA), p: await countPrints(fx.tenantA, fx.processA) };
 
-    await assert.rejects(
-      service.issueAndRegisterDocumentPrint(actorA() as any, fx.processA, "RELEASE_RECEIPT", {}),
-      /simulated print failure/,
-    );
+    const failed = await issueViaRoute(new ImpoundDocumentService(new FailingPrintRepository(prisma as any)));
+    assert.ok(failed.status >= 400, `falha da impressão vira erro HTTP (veio ${failed.status})`);
+    assert.notEqual(failed.status, 403, "a falha injetada não pode ser confundida com bloqueio de portão");
 
     assert.equal(await countVersions(fx.tenantA, fx.processA), before.v, "snapshot revertido");
     assert.equal(await countPrints(fx.tenantA, fx.processA), before.p, "impressão revertida");
   });
 
-  // ── T-12A-09 · falha do log de PII reverte snapshot e impressão ───────────────────────────────────────
-  test("T-12A-09: log de PII que falha reverte snapshot, impressão e log (zero nas três)", async () => {
+  // ── T-12A-09 · falha do log de PII reverte snapshot e impressão — PELA ROTA HTTP ──────────────────────
+  test("T-12A-09: log de PII que falha reverte snapshot, impressão e log — erro HTTP na rota, zero nas três", async () => {
     class FailingPiiLogRepository extends RlsPrismaImpoundDocumentRepository {
       runInTransaction<T>(tenantId: string, work: (tx: any) => Promise<T>): Promise<T> {
         return super.runInTransaction(tenantId, (tx) =>
@@ -251,17 +332,19 @@ if (!connectionString) {
         );
       }
     }
-    const service = new ImpoundDocumentService(new FailingPiiLogRepository(prisma as any));
+
+    const issued = await issueViaRoute(await makeService());
+    assert.equal(issued.status, 201, `controle positivo pela rota: ${JSON.stringify(issued.body)}`);
+
     const before = {
       v: await countVersions(fx.tenantA, fx.processA),
       p: await countPrints(fx.tenantA, fx.processA),
       l: await countLogs(fx.tenantA),
     };
 
-    await assert.rejects(
-      service.issueAndRegisterDocumentPrint(actorA() as any, fx.processA, "RELEASE_RECEIPT", {}),
-      /simulated PII log failure/,
-    );
+    const failed = await issueViaRoute(new ImpoundDocumentService(new FailingPiiLogRepository(prisma as any)));
+    assert.ok(failed.status >= 400, `falha do log de PII vira erro HTTP (veio ${failed.status})`);
+    assert.notEqual(failed.status, 403, "a falha injetada não pode ser confundida com bloqueio de portão");
 
     assert.equal(await countVersions(fx.tenantA, fx.processA), before.v, "snapshot revertido");
     assert.equal(await countPrints(fx.tenantA, fx.processA), before.p, "impressão revertida");
