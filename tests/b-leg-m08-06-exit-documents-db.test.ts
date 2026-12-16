@@ -40,7 +40,7 @@ const EXPECTED_CONSTRAINTS: Record<string, string> = {
     "FOREIGN KEY (tenant_id, party_id) REFERENCES parties(tenant_id, id) ON UPDATE CASCADE ON DELETE RESTRICT",
   process_document_prints_tenant_id_party_role_id_fkey:
     "FOREIGN KEY (tenant_id, party_role_id) REFERENCES process_party_roles(tenant_id, id) ON UPDATE CASCADE ON DELETE RESTRICT",
-  process_document_prints_tenant_versioned_document_fkey:
+  process_document_prints_tenant_id_versioned_document_id_fkey:
     "FOREIGN KEY (tenant_id, versioned_document_id) REFERENCES impound_process_documents(tenant_id, id) ON UPDATE CASCADE ON DELETE RESTRICT",
 };
 const EXPECTED_INDEXES: Record<string, string> = {

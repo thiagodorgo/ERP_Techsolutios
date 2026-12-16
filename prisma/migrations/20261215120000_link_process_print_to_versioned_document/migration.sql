@@ -11,7 +11,7 @@ CREATE INDEX "process_document_prints_tenant_versioned_document_idx"
   ON "process_document_prints"("tenant_id", "versioned_document_id");
 
 ALTER TABLE "process_document_prints"
-  ADD CONSTRAINT "process_document_prints_tenant_versioned_document_fkey"
+  ADD CONSTRAINT "process_document_prints_tenant_id_versioned_document_id_fkey"
   FOREIGN KEY ("tenant_id", "versioned_document_id")
   REFERENCES "impound_process_documents"("tenant_id", "id")
   ON DELETE RESTRICT ON UPDATE CASCADE;

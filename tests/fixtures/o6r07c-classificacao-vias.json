@@ -2327,6 +2327,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/impound-processes/:processId/documents/:documentType/issue-and-print": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/impound-processes/:processId/entry-charges": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1

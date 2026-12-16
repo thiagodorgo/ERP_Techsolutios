@@ -26,13 +26,13 @@ if (!connectionString) {
 
   const normalize = (text: string) => text.replace(/\s+/g, " ").trim();
 
-  test("T-12A-12: FK process_document_prints_tenant_versioned_document_fkey tem a definição inteira", async () => {
+  test("T-12A-12: FK process_document_prints_tenant_id_versioned_document_id_fkey tem a definição inteira", async () => {
     const rows = await prisma.$queryRawUnsafe<{ def: string }[]>(
       `SELECT pg_get_constraintdef(oid) AS def
          FROM pg_constraint
-        WHERE conname = 'process_document_prints_tenant_versioned_document_fkey'`,
+        WHERE conname = 'process_document_prints_tenant_id_versioned_document_id_fkey'`,
     );
-    assert.ok(rows.length > 0, "FK process_document_prints_tenant_versioned_document_fkey não existe");
+    assert.ok(rows.length > 0, "FK process_document_prints_tenant_id_versioned_document_id_fkey não existe");
 
     const expected = normalize(
       "FOREIGN KEY (tenant_id, versioned_document_id) REFERENCES impound_process_documents(tenant_id, id) ON UPDATE CASCADE ON DELETE RESTRICT",

@@ -198,7 +198,7 @@ if (!connectionString) {
     const statements = bodyStatements();
     assert.equal(statements.length, SENTENCAS_DO_CORPO);
 
-    await db.$executeRawUnsafe(`DROP TABLE IF EXISTS "${TABLE}"`);
+    await db.$executeRawUnsafe(`DROP TABLE IF EXISTS "${TABLE}" CASCADE`);
     assert.deepEqual(await catalog(db), VAZIO, "ponto de partida do M3: a tabela não existe");
 
     const ultimaAdulterada = [...statements.slice(0, -1), `SELECT * FROM leg_doc_falha_por_prefixo`];
