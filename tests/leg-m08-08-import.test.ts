@@ -405,3 +405,33 @@ test("T-I15 catorze contas ficam em espera sem banco", async () => {
   assert.ok(actions.filter((action) => action === "hold").length >= 14);
   assert.equal(actions.some((action) => action.includes("bank")), false);
 });
+
+test("T-I4 documento valido reaproveita Party", async () => {
+  const actions: string[] = [];
+  const first = syntheticRow("veiculos", csvColumns("veiculos"));
+  const second = syntheticRow("veiculos", csvColumns("veiculos"));
+  const common = {
+    ve_empresa: "EMP1",
+    ve_data_saida: "",
+    ve_prop_cpfcnpj: "52998224725",
+    ve_pagador_nome: "",
+    ve_condutor_nome: "",
+    ve_tem_procurador: "N",
+    ve_proc_nome: "",
+  };
+  Object.assign(first, common, { ve_id: "1", ve_data_entrada: "2024-03-10", ve_prop_nome: "Nome Um" });
+  Object.assign(second, common, { ve_id: "2", ve_data_entrada: "2024-03-11", ve_prop_nome: "Nome Dois" });
+
+  const result = await applyLegacyM08People({
+    sourceSystem: SOURCE_SYSTEM,
+    importBatchId: "batch-t-i4",
+    inventory: inventoryRows(),
+    sourceOrganizationMap: { EMP1: "branch-1" },
+    rows: { veiculos: [first, second] },
+    target: recordingTarget(actions),
+  });
+
+  assert.equal(result.partiesCreated, 1);
+  assert.equal(actions.filter((action) => action === "party").length, 1);
+  assert.equal(result.archived, 2);
+});
