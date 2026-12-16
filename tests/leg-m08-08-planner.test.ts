@@ -182,6 +182,8 @@ test("T-P10 proximidade sem documento gera sugestao sem fusao", () => {
   assert.equal(metrics.autoMerges, 0);
   assert.equal(nameKey("Mesmo Nome"), nameKey("mesmo nome"));
   assert.equal(phoneKey("1133334444"), phoneKey("1133334444"));
+  const executor = readFileSync(path.join(ROOT, "src/modules/legacy-import/importers/m08.import.ts"), "utf8");
+  assert.match(executor, /result\.autoMerges \+= metrics\.autoMerges;/);
 });
 
 test("T-P11 procurador sem nome fica em espera", () => {
