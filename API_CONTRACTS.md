@@ -1844,6 +1844,12 @@ contratado, a permissão do ato e a permissão `screen:*`; ausência de qualquer
   cancelar ou gerar cobrança on-line.
 - Os fluxos legados `013`, `015`, `017`–`023`, `025` e `034` têm família de erro e escopo de idempotência
   congelados no contrato. `implementation: planned` não publica rota nem antecipa os blocos financeiros seguintes.
+- **Ingresso de evento do provedor (fluxo `018`, B-LEG-M03-06a).** O fluxo `018` está `active` SOMENTE para o
+  ingresso durável do evento do provedor da taxa de pátio: recebimento, recibo global idempotente
+  `(provider, external_event_id)` e entrega na fila durável de reconciliação, com reconsulta server-side e
+  consumidor fail-closed (zero efeito financeiro). A quitação financeira do pátio é da 05b e não faz parte deste
+  fluxo; a ausência de tarifa ou valor na reconsulta mantém o evento retomável (`pending_reconciliation`), nunca
+  baixa um valor zerado.
 - O portal público não recebe papel ou token do ERP; permanece em BFF/sessão opaca e allowlist próprios.
 - **Fronteiras de pagamento (B-LEG-M03-09a).** A quitação manual (`charges/settle`, fluxo `015`) e a cobrança
   on-line (`online-payment`, fluxo `017`) recusam, ANTES de qualquer normalização, leitura de valor ou escrita,
