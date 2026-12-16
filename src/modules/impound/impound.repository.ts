@@ -917,7 +917,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       ...process,
       status: input.to,
       enteredAt: input.setEnteredAt ? process.enteredAt ?? process.declaredEnteredAt ?? input.event.occurredAt : process.enteredAt,
-      frozenAt: input.setFrozenAt ? process.frozenAt ?? input.event.occurredAt : process.frozenAt,
+      frozenAt: input.setFrozenAt ? input.event.occurredAt : process.frozenAt,
       sealNumber: input.sealNumber ?? process.sealNumber,
     };
     const eventCount = this.events.length;
