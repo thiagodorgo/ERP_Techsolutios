@@ -435,7 +435,7 @@ test("§2.8: resposta OK = allowlist {session, authorityName}; SEM credentialId/
     const res = await loginFlow(baseUrl, { username: "orgao.publico", password: "uma-senha-boa-01" });
     assert.equal(res.status, 200);
     const parsed = JSON.parse(res.text) as { data: Record<string, unknown> };
-    assert.deepEqual(Object.keys(parsed.data).sort(), ["authorityName", "session"].sort());
+    assert.deepEqual(Object.keys(parsed.data).sort(), ["authorityName", "locationNoticeRequired", "session"].sort());
     assert.equal(parsed.data.authorityName, "Departamento de Trânsito XYZ");
     const { session, ...publicData } = parsed.data;
     assertOpaqueSession(session);
