@@ -214,10 +214,7 @@ void main() {
       expect(actions, hasLength(1));
       final action = actions.single;
       expect(action.type, WorkOrderSyncActionTypes.towIntake);
-      expect(
-        action.payload['version'],
-        TowIntakeContract.version,
-      );
+      expect(action.payload['version'], TowIntakeContract.version);
       expect(action.payload['local_id'], _localId);
 
       final encoded = const WorkOrderSyncCodec().encodeRequest([action]);
