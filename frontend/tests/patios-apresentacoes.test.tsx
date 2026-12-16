@@ -5,6 +5,8 @@ import React from "react";
 import { renderToString } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 
+(globalThis as { React?: typeof React }).React = React;
+
 const ITEM = {
   id: "11111111-1111-4111-8111-111111111111",
   processId: "22222222-2222-4222-8222-222222222222",
@@ -20,7 +22,16 @@ const ITEM = {
 
 test("adapter: lê items e total da raiz, descarta linha inválida e nunca inventa número", async () => {
   const { adaptPresentationsResponse } = await import("../src/modules/patios/presentations/presentations.adapter");
-  const direct = adaptPresentationsResponse({ items: [ITEM, { ...ITEM, id: "" }], total: 9 });
+  const direct = adaptPresentationsResponse({
+    items: [
+      ITEM,
+      { ...ITEM, id: "" },
+      { ...ITEM, processId: "" },
+      { ...ITEM, dueAt: "" },
+      { ...ITEM, state: "" },
+    ],
+    total: 9,
+  });
   assert.equal(direct.items.length, 1);
   assert.equal(direct.total, 9);
   assert.deepEqual(direct.items[0]?.vehicle, ITEM.vehicle);

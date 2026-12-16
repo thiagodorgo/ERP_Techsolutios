@@ -6,7 +6,12 @@ const NOTIFICATION_STATES: readonly PresentationNotificationStatus[] = ["DUE", "
 const CHANNELS: readonly PresentationChannel[] = ["POSTAL", "SNE", "EDICT", "IN_PERSON"];
 const TARGETS: readonly PresentationTarget[] = ["vencidas", "no-prazo", "sem-notificacao", "apresentados", "anuladas"];
 
-export const STATE_LABELS: Record<PresentationState, string> = { OPEN: "No prazo", OVERDUE: "Vencida", PRESENTED: "Apresentado", VOIDED: "Anulada" };
+export const STATE_LABELS: Record<PresentationState, string> = {
+  OPEN: "No prazo",
+  OVERDUE: "Vencida",
+  PRESENTED: "Apresentado",
+  VOIDED: "Anulada",
+};
 export const TARGET_LABELS: Record<PresentationTarget, string> = { vencidas: "Apresentação vencida", "no-prazo": "No prazo", "sem-notificacao": "Vencidas sem notificação emitida", apresentados: "Apresentados", anuladas: "Anuladas" };
 export const STATE_TONES: Record<PresentationState, { readonly bg: string; readonly fg: string }> = {
   OPEN: { bg: "var(--surface-panel-muted)", fg: "var(--color-status-info)" },
