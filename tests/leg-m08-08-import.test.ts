@@ -372,3 +372,36 @@ test("T-I16 tabela sem linhas conta so estrutura", async () => {
   const source = readFileSync(new URL("../src/modules/legacy-import/importers/m08.import.ts", import.meta.url), "utf8");
   assert.equal(source.match(/const archivePlan = compileLegacyM08ArchivePlan\(/g)?.length, 1, "M31: plano do acervo completo obrigatorio");
 });
+
+test("T-I15 catorze contas ficam em espera sem banco", async () => {
+  const actions: string[] = [];
+  const rows = Array.from({ length: 14 }, (_, index) => {
+    const row = syntheticRow("patios", csvColumns("patios"));
+    Object.assign(row, {
+      pa_id: String(index + 1),
+      pa_empresa: "EMP1",
+      pa_razao: `Patio Sintetico ${index + 1}`,
+      pa_cpfcnpj: "11222333000181",
+      pa_conta_num: `100${index}`,
+      pa_conta_num_dig: "1",
+      pa_conta_agencia: `200${index}`,
+      pa_conta_agengia_dig: "2",
+      pa_conta_cod_banco: "001",
+      pa_conta_tipo: "CC",
+    });
+    return row;
+  });
+
+  const result = await applyLegacyM08People({
+    sourceSystem: SOURCE_SYSTEM,
+    importBatchId: "batch-t-i15",
+    inventory: inventoryRows(),
+    sourceOrganizationMap: { EMP1: "branch-1" },
+    rows: { patios: rows },
+    target: recordingTarget(actions),
+  });
+
+  assert.equal(result.bankAccountHolds, 14);
+  assert.ok(actions.filter((action) => action === "hold").length >= 14);
+  assert.equal(actions.some((action) => action.includes("bank")), false);
+});
