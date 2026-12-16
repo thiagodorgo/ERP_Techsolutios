@@ -1,7 +1,7 @@
 import { env } from "../../config/env.js";
 import { withTenantRls } from "../../database/rls.js";
 import type { PrismaClient } from "@prisma/client";
-import { canAccessScopedResource, resolveActorAccessScope } from "../core-saas/access-scope/user-access-scope.js";
+import { canAccessScopedResource, resolveActorAccessScope, type EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import { RlsUserAccessScopeRepository } from "../core-saas/repositories/user-access-scope.repository.js";
 import { PrismaGroupManagerMarksReader } from "../group-panel/group-panel.prisma.js";
 import { FiscalError, type FiscalActor, type FiscalTaxRule, type TenantFiscalSetting } from "./fiscal.types.js";
@@ -24,11 +24,18 @@ export class DenyFiscalGroupAuthorizer implements FiscalGroupAuthorizer {
 
 export interface FiscalYardAuthorizer {
   assertAccess(actor: FiscalActor, yardId: string): Promise<void>;
+  // Escopo para a listagem global: sem o fallback grosseiro de gerente de grupo — a tela lista somente o
+  // que o escopo persistido (user_access_scopes) concede, direto de resolveActorAccessScope.
+  resolveAccessScope(actor: FiscalActor): Promise<EffectiveUserAccessScope>;
 }
 
 export class DenyFiscalYardAuthorizer implements FiscalYardAuthorizer {
   async assertAccess(): Promise<void> {
     throw new FiscalError(403, "FORBIDDEN", "yard_scope_forbidden", "The actor cannot change fiscal configuration for this yard.");
+  }
+
+  async resolveAccessScope(): Promise<EffectiveUserAccessScope> {
+    return { organizationWide: false, branchIds: new Set(), yardIds: new Set(), teamIds: new Set(), authorityIds: new Set() };
   }
 }
 
@@ -39,6 +46,10 @@ export class PrismaFiscalYardAuthorizer implements FiscalYardAuthorizer {
     private readonly marks = new PrismaGroupManagerMarksReader(prisma),
     private readonly clock: FiscalClock = systemFiscalClock,
   ) {}
+
+  async resolveAccessScope(actor: FiscalActor): Promise<EffectiveUserAccessScope> {
+    return resolveActorAccessScope(this.scopes, actor);
+  }
 
   async assertAccess(actor: FiscalActor, yardId: string): Promise<void> {
     const scope = await resolveActorAccessScope(this.scopes, actor);
