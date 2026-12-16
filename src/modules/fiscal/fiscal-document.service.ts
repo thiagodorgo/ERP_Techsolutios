@@ -10,9 +10,11 @@ import type { VerifiedFileToSend } from "../evidence/serve-verified-file.js";
 import type { ProcessPartyRoleRepository } from "../parties/process-party.repository.js";
 import { RlsPrismaProcessPartyRoleRepository } from "../parties/process-party-prisma.repository.js";
 import { getMemoryProcessPartyRoleRepositoryForTests } from "../parties/process-party.service.js";
+import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import {
   InMemoryFiscalDocumentRepository,
   isoBusinessDateUtc,
+  type FiscalDocumentListPage,
   type FiscalDocumentRepository,
 } from "./fiscal-document.repository.js";
 import { PrismaFiscalDocumentRepository } from "./fiscal-document-prisma.repository.js";
@@ -29,12 +31,14 @@ import { refreshNextFiscalDocument, type FiscalStatusJobResult } from "./fiscal-
 import { resolveStalledNfseCancel, type FiscalCancelJobResult } from "./fiscal-cancel.jobs.js";
 import { ClosedNfseIssuer, NfseDispatchClosedError, type NfseIssueRequest, type NfseIssuerPort, type NfseStatusResult, type NfseStatusTarget } from "./nfse-issuer.port.js";
 import {
+  FISCAL_DOCUMENT_STATUSES,
   FiscalDocumentError,
   PRINTABLE_FISCAL_DOCUMENT_STATUSES,
   stableNfseDispatchKey,
   type FiscalDocument,
   type FiscalDocumentProjection,
   type FiscalDocumentRecipient,
+  type FiscalDocumentStatus,
 } from "./fiscal-document.types.js";
 import {
   createDefaultFiscalService,
@@ -67,6 +71,50 @@ function printable(row: Pick<FiscalDocumentProjection, "status" | "externalId">)
 
 export type FiscalDocumentListItem = FiscalDocumentProjection & { readonly canOpen: boolean };
 
+// A query da tela é um objeto de strings (query params do Express). Tudo inválido converge em 422
+// `list_query_invalid` — a mutação M-04 tenta injetar um campo proibido e é rejeitada aqui/na allowlist,
+// nunca transportada ao banco.
+type ParsedFiscalDocumentListQuery = { page: number; pageSize: number; status?: FiscalDocumentStatus; yardId?: string };
+
+function invalidListQuery(): FiscalDocumentError {
+  return new FiscalDocumentError(422, "INVALID_QUERY", "list_query_invalid", "Invalid list query.");
+}
+
+function parseListIntegerParam(value: unknown, fallback: number, min: number, max: number): number {
+  if (value === undefined || value === null || value === "") return fallback;
+  const text = Array.isArray(value) ? String(value[0] ?? "") : String(value);
+  if (!/^\d+$/.test(text)) throw invalidListQuery();
+  const parsed = Number(text);
+  if (!Number.isSafeInteger(parsed) || parsed < min || parsed > max) throw invalidListQuery();
+  return parsed;
+}
+
+function parseOptionalListStatus(value: unknown): FiscalDocumentStatus | undefined {
+  if (value === undefined || value === null || value === "") return undefined;
+  const text = Array.isArray(value) ? String(value[0] ?? "") : String(value);
+  if (!(FISCAL_DOCUMENT_STATUSES as readonly string[]).includes(text)) throw invalidListQuery();
+  return text as FiscalDocumentStatus;
+}
+
+function parseOptionalListUuid(value: unknown): string | undefined {
+  if (value === undefined || value === null || value === "") return undefined;
+  const text = Array.isArray(value) ? String(value[0] ?? "") : String(value);
+  if (!UUID.test(text)) throw invalidListQuery();
+  return text;
+}
+
+function parseFiscalDocumentListQuery(rawQuery: unknown): ParsedFiscalDocumentListQuery {
+  const raw = (rawQuery ?? {}) as Record<string, unknown>;
+  const status = parseOptionalListStatus(raw.status);
+  const yardId = parseOptionalListUuid(raw.yardId);
+  return {
+    page: parseListIntegerParam(raw.page, 1, 1, Number.MAX_SAFE_INTEGER),
+    pageSize: parseListIntegerParam(raw.pageSize, 50, 1, 100),
+    ...(status ? { status } : {}),
+    ...(yardId ? { yardId } : {}),
+  };
+}
+
 export type NfseIssueTarget = {
   readonly processId: string;
   readonly chargeId: string;
@@ -85,6 +133,10 @@ function fiscalDocumentNotFound(): FiscalDocumentError {
 // autorizador real (PrismaFiscalYardAuthorizer, fail-closed).
 export class AllowMemoryFiscalYardAuthorizer implements FiscalYardAuthorizer {
   async assertAccess(): Promise<void> {}
+
+  async resolveAccessScope(): Promise<EffectiveUserAccessScope> {
+    return { organizationWide: true, branchIds: new Set(), yardIds: new Set(), teamIds: new Set(), authorityIds: new Set() };
+  }
 }
 
 export class FiscalDocumentService {
@@ -99,6 +151,13 @@ export class FiscalDocumentService {
 
   async read(actor: FiscalActor, documentId: string): Promise<FiscalDocument> {
     return this.loadDocumentInScope(actor, documentId, "read");
+  }
+
+  async listFiscalDocuments(actor: FiscalActor, rawQuery: unknown): Promise<FiscalDocumentListPage> {
+    const query = parseFiscalDocumentListQuery(rawQuery);
+    const scope = await this.yardAuthorizer.resolveAccessScope(actor);
+    const scopeYardIds = scope.organizationWide ? null : [...scope.yardIds];
+    return this.documents.listPaginated(actor.tenantId, { ...query, scopeYardIds, now: new Date() });
   }
 
   async cancel(actor: FiscalActor, documentId: string, body: unknown): Promise<{ document: FiscalDocument; replayed: boolean }> {
