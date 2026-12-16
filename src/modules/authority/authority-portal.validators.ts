@@ -53,3 +53,21 @@ export function parseQueuePagination(query: Record<string, unknown>): QueuePagin
   const offset = parseNonNegativeInt(query.offset, undefined, 0);
   return { limit, offset };
 }
+
+// ── B-GRAVE-LOC-GATE-AUTORIDADE (aditivo) — corpo DO ACEITE do aviso de localização. Corpo EXATO {version: string}
+// (chave única, não-vazia após trim). Extra/malformado ⇒ 400 — independe da sessão (não é oráculo).
+export type LocationNoticeAcceptRequest = {
+  readonly version: string;
+};
+
+export function parseLocationNoticeAcceptRequest(body: Record<string, unknown>): LocationNoticeAcceptRequest {
+  if (body === null || typeof body !== "object" || Array.isArray(body)) {
+    throw new AuthorityPortalBadRequestError();
+  }
+  const keys = Object.keys(body);
+  if (keys.length !== 1 || keys[0] !== "version") {
+    throw new AuthorityPortalBadRequestError();
+  }
+  const version = readString(body, "version", 128);
+  return { version };
+}
