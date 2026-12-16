@@ -61,6 +61,11 @@ type MutableResult = {
   kinds: number; roles: number; bankAccountHolds: number; autoMerges: number; suggestions: number;
 };
 const ARCHIVED = new Set<LegacyM08Table>(LEGACY_M08_ARCHIVED_TABLES);
+const STRUCTURE_ONLY = new Set<LegacyM08Table>(
+  LEGACY_M08_ARCHIVED_TABLES.filter((table) =>
+    compileLegacyM08ArchivePlan(table).every((column) => column.destination === "structure_only"),
+  ),
+);
 
 function text(value: unknown): string {
   if (typeof value === "string") return value;
@@ -149,6 +154,11 @@ export async function applyLegacyM08People(input: ApplyLegacyM08PeopleInput): Pr
 
     await input.target.runTable(table, { branchId, yardId, authorityId }, async (target) => {
       let written = 0; let held = 0;
+      if (STRUCTURE_ONLY.has(table)) {
+        result.structureOnly += rows.length;
+        await target.checkpoint({ table, rowsRead: rows.length, rowsWritten: 0, rowsHeld: 0, rowsSkippedStructureOnly: rows.length });
+        return;
+      }
       if (ARCHIVED.has(table)) {
         const tableColumns = compileLegacyM08ArchivePlan(table as (typeof LEGACY_M08_ARCHIVED_TABLES)[number]);
         for (const row of rows) {

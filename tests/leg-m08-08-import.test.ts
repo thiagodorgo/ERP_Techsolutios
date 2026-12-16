@@ -11,6 +11,7 @@ import {
   compileLegacyM08ArchivePlan,
   LEGACY_M08_ARCHIVED_TABLES,
   LEGACY_M08_KEY_COLUMNS,
+  LEGACY_M08_TABLES,
   type LegacyM08Table,
 } from "../src/modules/legacy-import/importers/m08.js";
 import {
@@ -60,7 +61,7 @@ function recordingTarget(actions: string[]): M08ProjectionTarget {
     async putMap(input) { actions.push(`map:${input.targetModel}`); },
     async archive() { actions.push("archive"); },
     async hold() { actions.push("hold"); },
-    async resolveProcessId() { return null; },
+    async resolveProcessId() { return "process"; },
     async ensureParty() { sequence += 1; actions.push("party"); return { id: `party-${sequence}`, created: true }; },
     async ensurePartyDocument() { actions.push("document"); return { id: "document", created: true }; },
     async ensurePartyContact() { actions.push("contact"); return { id: "contact", created: true }; },
@@ -75,6 +76,67 @@ function recordingTarget(actions: string[]): M08ProjectionTarget {
     async runTable(table, _context, work) { actions.push(`begin:${table}`); const value = await work(tx); actions.push(`commit:${table}`); return value; },
   };
 }
+
+test("T-I1 dezenove tabelas geram contagens fixas", async () => {
+  const actions: string[] = [];
+  const rows = Object.fromEntries(
+    LEGACY_M08_TABLES.map((table) => {
+      const row = syntheticRow(table, csvColumns(table));
+      for (const organizationColumn of ["at_empresa", "au_empresa", "mt_empresa", "pa_empresa", "pe_empresa", "ve_empresa", "vea_empresa", "va_empresa", "vd_empresa"]) {
+        if (organizationColumn in row) row[organizationColumn] = "EMP1";
+      }
+      return [table, [row]];
+    }),
+  ) as Partial<Record<LegacyM08Table, readonly Record<string, unknown>[]>>;
+  Object.assign(rows.veiculos_documentos![0], {
+    vd_id: "15",
+    vd_empresa: "EMP1",
+    vd_data: "2024-03-10",
+    vd_tipo_documento: "Liberacao",
+    vd_lib_nome: "Pessoa Destinataria Sintetica",
+    vd_lib_cpfcnpj: "52998224725",
+  });
+
+  const result = await applyLegacyM08People({
+    sourceSystem: SOURCE_SYSTEM,
+    importBatchId: "batch-t-i1",
+    inventory: inventoryRows(),
+    sourceOrganizationMap: { EMP1: "branch-1" },
+    rows,
+    target: recordingTarget(actions),
+  });
+
+  assert.deepEqual(
+    {
+      rowsRead: result.rowsRead,
+      archived: result.archived,
+      structureOnly: result.structureOnly,
+      partiesCreated: result.partiesCreated,
+      partiesReused: result.partiesReused,
+      documents: result.documents,
+      contacts: result.contacts,
+      kinds: result.kinds,
+      roles: result.roles,
+      bankAccountHolds: result.bankAccountHolds,
+      autoMerges: result.autoMerges,
+    },
+    {
+      rowsRead: 19,
+      archived: 10,
+      structureOnly: 4,
+      partiesCreated: 12,
+      partiesReused: 0,
+      documents: 1,
+      contacts: 8,
+      kinds: 0,
+      roles: 7,
+      bankAccountHolds: 1,
+      autoMerges: 0,
+    },
+  );
+  assert.equal(actions.filter((action) => action === "checkpoint").length, 19);
+  assert.ok(actions.includes("role"), "RECIPIENT deve ser projetado no processo");
+});
 
 test("T-F2-ARQ-COMPLETO acervo inteiro das 14 tabelas na ordem do CSV com payload completo", () => {
   for (const table of LEGACY_M08_ARCHIVED_TABLES) {
