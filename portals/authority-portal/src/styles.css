@@ -1,17 +1,67 @@
-/* Ω5P PR-18a — authority-portal, mobile-first white-label PT-BR. Alvos de toque ≥44px, foco visível, tema navy.
-   Tokens alinhados ao owner-portal (mesma família visual do módulo Pátios), superfície enxuta (só a tela de login). */
+/* Ω5P PR-18a — authority-portal, mobile-first white-label PT-BR. Alvos de toque ≥44px, foco visível.
+   Tokens do padrão do app de campo e da entidade (docs/design/padrao-app-campo-e-entidade.md, §3/§9 — Pátio Sul):
+   três temas pessoais via data-theme — claro (padrão), escuro e alto contraste. Grafite no cabeçalho, amarelo na
+   ação (sobre ação escuro), nenhuma cor nova fora do roteiro. */
 :root {
-  --navy: #0f2740;
-  --ink: #10233a;
-  --muted: #5b6b7d;
-  --line: #dce3ec;
-  --bg: #eef2f7;
-  --card: #ffffff;
-  --brand: #2f6bff;
-  --ok: #1f9d57;
-  --ok-bg: #e6f6ec;
-  --danger: #c0392b;
+  --navy: #3a3e3e;                 /* cabeçalho (grafite) */
+  --ink: #232626;                  /* texto principal */
+  --muted: #585c5c;                /* texto-mudo */
+  --line: #e4e4e0;                 /* borda */
+  --bg: #f7f7f5;                   /* fundo */
+  --card: #ffffff;                 /* superfície */
+  --brand: #fdc300;                /* ação (amarelo da marca) */
+  --sobre-acao: #1a1a1a;           /* texto/ícone sobre o amarelo */
+  --sobre-cabecalho: #ffffff;      /* texto/ícone no cabeçalho */
+  --foco: rgba(253, 195, 0, 0.5);  /* anel de foco (amarelo) */
+  --ok: #166534;                   /* sucesso */
+  --ok-bg: #f0fdf4;                /* sucesso (fundo) */
+  --danger: #b42318;               /* erro */
+  --aviso-fg: #6b4e00;             /* atenção (aviso em destaque) */
+  --aviso-bg: #fff7e0;             /* atenção (fundo) */
+  --borda-width: 1px;
+  --sombra: 0 1px 2px rgba(16, 35, 58, 0.05);
   --radius: 14px;
+}
+
+/* Tema escuro (noite). */
+:root[data-theme="dark"] {
+  --navy: #2b2e2e;
+  --ink: #ecece8;
+  --muted: #b4b8b6;
+  --line: #4c5050;
+  --bg: #1f2222;
+  --card: #2b2e2e;
+  --brand: #fdc300;
+  --sobre-acao: #1a1a1a;
+  --sobre-cabecalho: #ecece8;
+  --foco: rgba(253, 195, 0, 0.6);
+  --ok: #5bd66b;
+  --ok-bg: #2b2e2e;
+  --danger: #ff8a7a;
+  --aviso-fg: #f5b83d;
+  --aviso-bg: #34383a;
+  --sombra: 0 2px 6px rgba(0, 0, 0, 0.35);
+}
+
+/* Tema alto contraste: fundo e superfície pretos, borda branca 2dp, sem sombra, foco amarelo sólido. */
+:root[data-theme="contrast"] {
+  --navy: #000000;
+  --ink: #ffffff;
+  --muted: #ffffff;
+  --line: #ffffff;
+  --bg: #000000;
+  --card: #000000;
+  --brand: #ffd500;
+  --sobre-acao: #000000;
+  --sobre-cabecalho: #ffffff;
+  --foco: #ffd500;
+  --ok: #5cff6e;
+  --ok-bg: #000000;
+  --danger: #ff6b5b;
+  --aviso-fg: #ffb000;
+  --aviso-bg: #1a1a1a;
+  --borda-width: 2px;
+  --sombra: none;
 }
 
 * {
@@ -32,6 +82,10 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+:root[data-theme="contrast"] body {
+  font-weight: 500;
+}
+
 #app {
   max-width: 480px;
   margin: 0 auto;
@@ -42,7 +96,7 @@ body {
 
 .topbar {
   background: var(--navy);
-  color: #fff;
+  color: var(--sobre-cabecalho);
   padding: 16px 20px;
   padding-top: max(16px, env(safe-area-inset-top));
 }
@@ -81,10 +135,10 @@ body {
 
 .card {
   background: var(--card);
-  border: 1px solid var(--line);
+  border: var(--borda-width) solid var(--line);
   border-radius: var(--radius);
   padding: 18px 16px;
-  box-shadow: 0 1px 2px rgba(16, 35, 58, 0.05);
+  box-shadow: var(--sombra);
 }
 
 .form {
@@ -105,14 +159,14 @@ body {
   min-height: 48px;
   padding: 12px 14px;
   font-size: 16px;
-  border: 1px solid var(--line);
+  border: var(--borda-width) solid var(--line);
   border-radius: 10px;
-  background: #fbfcfe;
+  background: var(--card);
   color: var(--ink);
 }
 
 .field-input:focus {
-  outline: 3px solid rgba(47, 107, 255, 0.35);
+  outline: 3px solid var(--foco);
   border-color: var(--brand);
 }
 
@@ -138,21 +192,21 @@ body {
   font-size: 16px;
   font-weight: 600;
   cursor: pointer;
-  border: 1px solid transparent;
+  border: var(--borda-width) solid transparent;
 }
 
 .btn-primary {
   background: var(--brand);
-  color: #fff;
+  color: var(--sobre-acao);
   margin-top: 6px;
 }
 
 .btn-primary:active {
-  background: #2559d8;
+  filter: brightness(0.94);
 }
 
 .btn-secondary {
-  background: #fff;
+  background: var(--card);
   color: var(--brand);
   border-color: var(--brand);
   margin-top: 6px;
@@ -223,7 +277,7 @@ body {
   display: flex;
   gap: 0;
   background: var(--card);
-  border-bottom: 1px solid var(--line);
+  border-bottom: var(--borda-width) solid var(--line);
   overflow-x: auto;
   scrollbar-width: thin;
 }
@@ -293,7 +347,7 @@ body {
 .row:focus-visible,
 .dash-card:focus-visible,
 .chip-remove:focus-visible {
-  outline: 3px solid rgba(47, 107, 255, 0.35);
+  outline: 3px solid var(--foco);
   outline-offset: 2px;
 }
 
@@ -318,9 +372,9 @@ body {
   font: inherit;
   color: var(--ink);
   background: var(--card);
-  border: 1px solid var(--line);
+  border: var(--borda-width) solid var(--line);
   border-radius: var(--radius);
-  box-shadow: 0 1px 2px rgba(16, 35, 58, 0.05);
+  box-shadow: var(--sombra);
   cursor: pointer;
 }
 
@@ -337,7 +391,7 @@ body {
 .dash-card-count {
   font-size: 28px;
   font-weight: 700;
-  color: var(--navy);
+  color: var(--ink);
   font-variant-numeric: tabular-nums;
   line-height: 1.1;
 }
@@ -379,7 +433,7 @@ body {
   font-size: 12px;
   font-weight: 600;
   color: var(--muted);
-  border-bottom: 1px solid var(--line);
+  border-bottom: var(--borda-width) solid var(--line);
   background: var(--bg);
 }
 
@@ -392,7 +446,7 @@ body {
   text-align: left;
   background: var(--card);
   border: none;
-  border-bottom: 1px solid var(--line);
+  border-bottom: var(--borda-width) solid var(--line);
   cursor: pointer;
 }
 
@@ -414,7 +468,7 @@ body {
 
 .row-detail {
   padding: 12px 14px 14px;
-  border-bottom: 1px solid var(--line);
+  border-bottom: var(--borda-width) solid var(--line);
   background: var(--bg);
 }
 
@@ -444,7 +498,7 @@ body {
   white-space: nowrap;
   padding: 3px 7px;
   border-radius: 999px;
-  border: 1px solid var(--line);
+  border: var(--borda-width) solid var(--line);
   font-size: 11.5px;
   font-weight: 600;
   color: var(--ink);
@@ -468,7 +522,7 @@ body {
   align-items: center;
   gap: 4px;
   padding-left: 12px;
-  border: 1px solid var(--brand);
+  border: var(--borda-width) solid var(--brand);
   border-radius: 999px;
   color: var(--brand);
   background: var(--card);
@@ -517,6 +571,109 @@ body {
   color: var(--muted);
   border-color: var(--line);
   cursor: not-allowed;
+}
+
+/* B-GRAVE-LOC-GATE-AUTORIDADE — tela de bloqueio (aviso + permissão). Mobile-first 390×812: conteúdo curto, ação
+   principal visível sem rolar, alvos ≥44px e seletor dos três temas pessoais (§9). */
+.gate {
+  gap: 14px;
+}
+
+.gate-notice {
+  background: var(--aviso-bg);
+  color: var(--aviso-fg);
+  border: var(--borda-width) solid var(--line);
+  border-left: 4px solid var(--brand);
+  border-radius: 12px;
+  padding: 14px 16px;
+}
+
+.gate-notice-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  margin: 0 0 6px;
+}
+
+.gate-notice-body {
+  font-size: 14.5px;
+  line-height: 1.55;
+  margin: 0;
+}
+
+.gate-status {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  background: var(--card);
+  border: var(--borda-width) solid var(--line);
+  border-left: 4px solid var(--brand);
+  border-radius: var(--radius);
+  padding: 14px 16px;
+}
+
+.gate-status-line {
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.gate-status-support {
+  font-size: 13px;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.gate-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.gate-help {
+  font-size: 13px;
+  color: var(--muted);
+  line-height: 1.5;
+  margin: 0;
+}
+
+.theme-switch {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: auto;
+  padding-top: 6px;
+}
+
+.theme-switch-label {
+  font-size: 12px;
+  color: var(--muted);
+  margin-right: 2px;
+}
+
+.theme-btn {
+  flex: 1;
+  min-height: 44px;
+  padding: 0 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+  border: var(--borda-width) solid var(--line);
+  border-radius: 10px;
+  background: var(--card);
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.theme-btn-active {
+  color: var(--sobre-acao);
+  background: var(--brand);
+  border-color: var(--brand);
+}
+
+.theme-btn:focus-visible {
+  outline: 3px solid var(--foco);
+  outline-offset: 2px;
 }
 
 @media (prefers-reduced-motion: reduce) {

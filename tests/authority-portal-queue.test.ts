@@ -522,7 +522,7 @@ test("T-012 login de suspensa/revogada → desfecho uniforme (sem oráculo); ati
     const ok = await attempt(ativa.username, senha);
     assert.equal(ok.kind, "authenticated");
     if (ok.kind !== "authenticated") throw new Error("unreachable");
-    assert.deepEqual(Object.keys(ok.response).sort(), ["authorityName", "session"], "allowlist da resposta pública");
+    assert.deepEqual(Object.keys(ok.response).sort(), ["authorityName", "locationNoticeRequired", "session"], "allowlist da resposta pública");
     assert.equal(ok.response.authorityName, "Órgão de Teste");
 
     // A trilha interna distingue (CREDENTIAL_INVALID × LOCKED × ...), mas SÓ no log — nunca na resposta.

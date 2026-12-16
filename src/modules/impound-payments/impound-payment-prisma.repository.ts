@@ -18,6 +18,7 @@ import {
   type IntentStatus,
   type NewIntentInput,
   type PaymentMethod,
+  type ResolvedImpoundPayment,
 } from "./impound-payment.types.js";
 
 type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
@@ -163,6 +164,21 @@ export class RlsPrismaImpoundPaymentRepository implements ImpoundPaymentReposito
 
   findLiveByProcess(tenantId: string, processId: string): Promise<ImpoundPaymentIntent | undefined> {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundPaymentRepository(tx).findLiveByProcess(tenantId, processId));
+  }
+
+  // B-LEG-M03-06a — resolve a referência GLOBAL `patio:<intentId>`, deliberadamente SEM `withTenantRls`: `impound_payment_refs`
+  // é a EXCEÇÃO DECLARADA (espelho de `billing_statement_refs`, sem RLS por desenho — ver migration
+  // 20260891000000_impound_payment_refs). O filtro acontece aqui por `intent_id = $1::uuid` e o canário `assertRowsBelongToTenant`
+  // não se aplica (não há tenantId de entrada para comparar); o retorno é o vínculo dono → intenção, nunca payload externo.
+  async resolveImpoundPaymentReference(ref: string): Promise<ResolvedImpoundPayment | null> {
+    if (!ref.startsWith("patio:")) return null;
+    const intentId = ref.slice("patio:".length);
+    const rows = await this.prismaClient.$queryRawUnsafe<Array<{ intent_id: string; tenant_id: string }>>(
+      `SELECT intent_id, tenant_id FROM impound_payment_refs WHERE intent_id = $1::uuid`,
+      intentId,
+    );
+    const row = rows[0];
+    return row ? { intentId: row.intent_id, tenantId: row.tenant_id } : null;
   }
 
   findByClientAction(tenantId: string, actorId: string, clientActionId: string): Promise<ImpoundPaymentIntent | undefined> {
