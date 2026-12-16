@@ -258,9 +258,13 @@ try {
     return String(environment.JWT_SECRET);
   });
 
-  await step(`sobe ${PROJECT} (postgres redis migrate api traccar; --build --wait)`, async () => {
+  await step(`sobe ${PROJECT} (postgres redis migrate api traccar; --wait)`, async () => {
     broughtUp = true;
-    docker(compose("up", "-d", "--build", "--wait", "--wait-timeout", "600", "postgres", "redis", "migrate", "api", "traccar"), { timeout: 1_500_000 });
+    // Na CI o job `docker` já buildou a api (TRC_DEMO_API_IMAGE) e pré-carrega o builder do `migrate`;
+    // nestes casos não rebuildar nada — o demo roda CONTRA o artefato deste commit. Local, sem imagem
+    // pré-buildada, continua buildando. TRC_DEMO_NO_BUILD força a escolha (mesmo contrato do smoke).
+    const shouldBuild = (process.env.TRC_DEMO_NO_BUILD ?? (process.env.TRC_DEMO_API_IMAGE ? "0" : "1")) === "1";
+    docker(compose("up", "-d", ...(shouldBuild ? ["--build"] : []), "--wait", "--wait-timeout", "600", "postgres", "redis", "migrate", "api", "traccar"), { timeout: 1_500_000 });
   });
 
   await step("API pública pronta em 127.0.0.1", async () =>
@@ -299,7 +303,7 @@ try {
       "    const { prisma } = await import(pathToFileURL(process.cwd() + '/dist/database/prisma.js').href);",
       "    const { withTenantRls } = await import(pathToFileURL(process.cwd() + '/dist/database/rls.js').href);",
       "    const hashed = await hashPassword(pw);",
-      "    await withTenantRls(prisma, tenant.id, (tx) => tx.localAuthCredential.create({ data: { tenant_id: tenant.id, user_id: dispatcher.id, email: dispatcher.email, ...hashed } }));",
+      "    await withTenantRls(prisma, tenant.id, (tx) => tx.localAuthCredential.update({ where: { tenant_id_user_id: { tenant_id: tenant.id, user_id: dispatcher.id } }, data: { password_hash: hashed.password_hash, password_algorithm: hashed.password_algorithm, must_change_password: false, failed_attempts: 0, locked_until: null } }));",
       "  }",
       "  const out = ['DEMO_TENANT=' + tenant.id, 'DEMO_TECH=' + tech.id, 'DEMO_DISPATCHER=' + dispatcher.id, 'DEMO_DISPATCHER_EMAIL=' + dispatcher.email].join('\\n') + '\\n';",
       "  await new Promise((resolve) => process.stdout.write(out, resolve));",

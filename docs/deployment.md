@@ -523,7 +523,9 @@ docker compose -p erp-trc01-demo -f docker-compose.prod.yml -f docker-compose.tr
 ```
 
 Produção e staging do Traccar NÃO estão ligados aqui: dependem do Ato 2, dos gates de produção e dos blocos
-B-TRC-06/07 (plano `docs/revisoes/TRACCAR/PLANO_TRACCAR.md`). Nunca usar os servidores públicos de demonstração do
+B-TRC-06/07 (plano `docs/revisoes/TRACCAR/PLANO_TRACCAR.md`). Exigem OK do dono: recurso AWS pago; compra, pareamento
+ou ligação do rastreador físico; e abertura de porta de protocolo — a porta também exige threat model e junta completa.
+Nunca usar os servidores públicos de demonstração do
 Traccar, em ambiente nenhum.
 
 #### Antivírus de evidência — ClamAV em container: DEV, local-prod e desenho AWS (B-AV-REAL)
