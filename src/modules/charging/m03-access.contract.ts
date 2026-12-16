@@ -90,7 +90,9 @@ export const M03_FLOW_CONTRACTS = {
     idempotency: "tenant_actor_client_action",
   },
   "018": {
-    implementation: "planned",
+    // B-LEG-M03-06a — ingresso durável do evento do provedor (taxa de pátio): ativo para o recebimento e a entrega na fila
+    // durável; a quitação financeira ainda é da 05b (não é parte deste fluxo).
+    implementation: "active",
     errorCodes: ["invalid_provider_signature", "provider_event_out_of_order"],
     idempotency: "provider_event",
   },
