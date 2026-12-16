@@ -34,9 +34,14 @@ const INSERT_PATTERNS: readonly RegExp[] = [
 test("T-R5-G1: only the origin helper inserts historical attachments", () => {
   const writers = sources.filter((file) => INSERT_PATTERNS.some((pattern) => pattern.test(strip(read(file))))).sort();
   assert.deepEqual(writers, [HELPER], `escritores de historical_attachments: ${writers.join(", ")}`);
-  // O INSERT do helper é o condicional por origem (nunca um INSERT cego).
+  // O INSERT do helper é o condicional por origem (nunca um INSERT cego). Emenda B (F3): o alvo do conflito é
+  // bifurcado — 7 colunas (com `variant`) para variante não-nula e 6 colunas `WHERE "variant" IS NULL` para a linha
+  // legada, que conserva a chave de 6 colunas. Metade de M-19 morre aqui (o outro alvo além da chave legada).
   const helper = strip(read(HELPER));
-  assert.match(helper, /ON CONFLICT \("tenant_id", "source_system", "source_table", "source_key", "source_column", "piece_role"\) DO NOTHING/);
+  assert.match(helper, /ON CONFLICT \("tenant_id", "source_system", "source_table", "source_key", "source_column", "piece_role", "variant"\)\s*DO NOTHING/);
+  assert.match(helper, /ON CONFLICT \("tenant_id", "source_system", "source_table", "source_key", "source_column", "piece_role"\)\s*WHERE "variant" IS NULL\s*DO NOTHING/);
+  const notDistinct = (helper.match(/"variant"\s+IS NOT DISTINCT FROM/g) ?? []).length;
+  assert.equal(notDistinct, 2, 'os dois SELECT ... FOR UPDATE usam `"variant" IS NOT DISTINCT FROM` (nunca `=`)');
   assert.doesNotMatch(helper, /ON CONFLICT[^;]*DO UPDATE/i, "o helper nunca reescreve a linha existente");
 });
 
