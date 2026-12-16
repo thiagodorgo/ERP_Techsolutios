@@ -22,6 +22,8 @@ export interface IntentWriteScope {
   loadReleaseState(): Promise<ProcessReleaseState | undefined>;
   settleableDue(): Promise<SettleableDue | undefined>;
   listByProcess(): Promise<readonly ImpoundPaymentIntent[]>;
+  // B-LEG-M03-05a (fluxo 017) — replay por (organização, ator, chave do cliente). `undefined` = chave ainda não usada.
+  findByClientAction(tenantId: string, actorId: string, clientActionId: string): Promise<ImpoundPaymentIntent | undefined>;
   insertIntent(input: NewIntentInput): Promise<ImpoundPaymentIntent>;
   insertRef(ref: ImpoundPaymentRef): Promise<void>;
   enqueue(line: PatioOutboxLine): Promise<void>;
@@ -35,6 +37,8 @@ export interface ImpoundPaymentRepository {
   // B-LEG-M03-06a — resolve a referência GLOBAL `patio:<intentId>` para a organização dona e a intenção, SEM `tenantId` de
   // entrada: o vínculo é o índice do evento `impound_payment_refs` (espelho de `billing_statement_refs`, sem RLS por desenho).
   resolveImpoundPaymentReference(ref: string): Promise<ResolvedImpoundPayment | null>;
+  // B-LEG-M03-05a (fluxo 017) — a chave idempotente única por (organização, ator). Usada pela porta de memória.
+  findByClientAction(tenantId: string, actorId: string, clientActionId: string): Promise<ImpoundPaymentIntent | undefined>;
   // `undefined` = o processo não existe para a organização (→ 404). A trava vem ANTES de qualquer leitura de decisão.
   withProcessLock<T>(tenantId: string, processId: string, work: (scope: IntentWriteScope) => Promise<T>): Promise<T | undefined>;
 }
@@ -78,6 +82,12 @@ export class InMemoryImpoundPaymentRepository implements ImpoundPaymentRepositor
     const intentId = ref.startsWith("patio:") ? ref.slice("patio:".length) : ref;
     const stored = this.refs.get(intentId);
     return stored ? { intentId: stored.intentId, tenantId: stored.tenantId } : null;
+  }
+
+  async findByClientAction(tenantId: string, actorId: string, clientActionId: string): Promise<ImpoundPaymentIntent | undefined> {
+    return [...this.intents.values()].find(
+      (intent) => intent.tenantId === tenantId && intent.createdBy === actorId && intent.clientActionId === clientActionId,
+    );
   }
 
   async withProcessLock<T>(tenantId: string, processId: string, work: (scope: IntentWriteScope) => Promise<T>): Promise<T | undefined> {
@@ -125,6 +135,7 @@ export class InMemoryImpoundPaymentRepository implements ImpoundPaymentRepositor
       loadReleaseState: () => this.sources.processState(tenantId, processId),
       settleableDue: () => this.sources.settleableDue(tenantId, processId),
       listByProcess: () => this.listByProcess(tenantId, processId),
+      findByClientAction: (finderTenantId, actorId, clientActionId) => this.findByClientAction(finderTenantId, actorId, clientActionId),
       insertIntent: async (input) => {
         // Imita a UNIQUE parcial do banco (`impound_payment_intents_live_link_key`): um link aberto por processo.
         const clash = [...this.intents.values()].some(
@@ -132,6 +143,16 @@ export class InMemoryImpoundPaymentRepository implements ImpoundPaymentRepositor
         );
         if (clash) {
           throw new ImpoundPaymentError(409, "ONLINE_PAYMENT_CONFLICT", "payment_already_pending", "There is already an open payment link for this process.");
+        }
+        // Imita a UNIQUE parcial `impound_payment_intents_actor_action_client_key` (organização + ator + chave do cliente),
+        // que só amarra linhas em que ator E chave existem. Sob corrida cross-process é o backstop do replay do serviço.
+        if (input.clientActionId && input.actorId) {
+          const reused = [...this.intents.values()].some(
+            (intent) => intent.tenantId === input.tenantId && intent.createdBy === input.actorId && intent.clientActionId === input.clientActionId,
+          );
+          if (reused) {
+            throw new ImpoundPaymentError(409, "ONLINE_PAYMENT_CONFLICT", "client_action_id_reused", "This client_action_id was already used for another process.");
+          }
         }
         const intent: ImpoundPaymentIntent = {
           id: randomUUID(),
@@ -153,6 +174,7 @@ export class InMemoryImpoundPaymentRepository implements ImpoundPaymentRepositor
           settledChargeIds: [],
           createdBy: input.actorId,
           updatedBy: input.actorId,
+          clientActionId: input.clientActionId,
           createdAt: input.occurredAt,
           updatedAt: input.occurredAt,
         };

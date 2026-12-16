@@ -17,7 +17,7 @@ import ts from "typescript";
 //    não, e `set_config('TimeZone'`), sem diferença de caixa; e (J-554, C3-A1) nenhum import ou require do módulo
 //    `pg` (o driver cru, `pg.Pool`/`pg.Client`) em src/ fora da lista fechada PG_MODULE_ALLOWED, que hoje é vazia.
 // G2 cada ponto P1–P9 constrói pela fábrica (sem `new PrismaPg`).
-// G3 catraca dos testes: ocorrências de `new PrismaPg(` fora de tests/helpers/ e fora dos testes deste bloco ≤ 224.
+// G3 catraca dos testes: ocorrências de `new PrismaPg(` fora de tests/helpers/ e fora dos testes deste bloco ≤ 227.
 // G4 o arnês (P12) constrói pela fábrica (verde a partir da F5).
 // -----------------------------------------------------------------------------------------------
 
@@ -276,7 +276,7 @@ test("G2 · P1–P9 constroem pela fábrica", () => {
   }
 });
 
-test("G3 · catraca: ocorrências de `new PrismaPg(` fora de tests/helpers/ e fora dos testes deste bloco ≤ 224", () => {
+test("G3 · catraca: ocorrências de `new PrismaPg(` fora de tests/helpers/ e fora dos testes deste bloco ≤ 227", () => {
   const testsDir = path.join(REPO_ROOT, "tests");
   let occurrences = 0;
 
@@ -293,7 +293,10 @@ test("G3 · catraca: ocorrências de `new PrismaPg(` fora de tests/helpers/ e fo
   // B-LEG-M13-08a (#870): 222 -> 224. Os 2 testes -db novos do resumo/filtro por meio de pagamento
   // (b-leg-m13-08a-payment-method-summary-db.test.ts e b-leg-m13-08a-entries-payment-method-filter-db.test.ts)
   // constroem o cliente-base com `new PrismaPg(` (1 cada), o mesmo padrão dos demais testes -db.
-  assert.ok(occurrences <= 224, `catraca cresceu: ${occurrences} ocorrências (máximo 224)`);
+  // B-LEG-M03-05a (#908): 224 -> 227. Os 2 testes -db novos do domínio de meios de pagamento do pátio
+  // (b-leg-m03-05a-domain-db.test.ts, 1; b-leg-m03-05a-migration-drill-db.test.ts, 2) constroem o
+  // cliente-base com `new PrismaPg(` no mesmo padrão dos demais testes -db.
+  assert.ok(occurrences <= 227, `catraca cresceu: ${occurrences} ocorrências (máximo 227)`);
 });
 
 test("G4 · o arnês (P12) constrói pela fábrica", () => {

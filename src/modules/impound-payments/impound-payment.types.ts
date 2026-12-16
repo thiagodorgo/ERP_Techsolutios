@@ -146,6 +146,7 @@ export type ImpoundPaymentIntent = {
   readonly reversedAt?: Date;
   readonly createdBy?: string;
   readonly updatedBy?: string;
+  readonly clientActionId?: string;
   readonly createdAt: Date;
   readonly updatedAt: Date;
 };
@@ -187,6 +188,7 @@ export type NewIntentInput = {
   readonly account: IntentAccount;
   readonly expiresAt: Date;
   readonly actorId?: string;
+  readonly clientActionId?: string;
   readonly occurredAt: Date;
 };
 

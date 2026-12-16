@@ -76,6 +76,17 @@ export class PrismaImpoundPaymentRepository {
     return live;
   }
 
+  // B-LEG-M03-05a (fluxo 017) — replay por (organização, ator, chave do cliente). A UNIQUE parcial do banco
+  // (`impound_payment_intents_actor_action_client_key`) só amarra linhas com `created_by` e `client_action_id` presentes.
+  async findByClientAction(tenantId: string, actorId: string, clientActionId: string): Promise<ImpoundPaymentIntent | undefined> {
+    const row = await this.client.impoundPaymentIntent.findFirst({
+      where: { tenant_id: tenantId, created_by: actorId, client_action_id: clientActionId },
+    });
+    const intent = row ? mapIntent(row) : undefined;
+    assertRowsBelongToTenant(intent ? [intent] : [], tenantId, INTENTS_TABLE);
+    return intent;
+  }
+
   async insertIntent(input: NewIntentInput): Promise<ImpoundPaymentIntent> {
     try {
       const row = await this.client.impoundPaymentIntent.create({
@@ -94,14 +105,20 @@ export class PrismaImpoundPaymentRepository {
           settled_charge_ids: [],
           created_by: input.actorId ?? null,
           updated_by: input.actorId ?? null,
+          client_action_id: input.clientActionId ?? null,
           created_at: input.occurredAt,
           updated_at: input.occurredAt,
         },
       });
       return mapIntent(row);
     } catch (error) {
-      // A UNIQUE parcial do link aberto (`impound_payment_intents_live_link_key`) é o backstop da regra (e) sob corrida.
+      // As UNIQUEs parciais são o backstop sob corrida: a do link aberto (`impound_payment_intents_live_link_key`)
+      // para a regra (e), e a idempotente (`impound_payment_intents_actor_action_client_key`) para a mesma chave
+      // usada em outro processo (a mesma chave no MESMO processo é replay do serviço, sob a trava FOR UPDATE).
       if (isUniqueViolation(error)) {
+        if (isClientActionIdUniqueViolation(error)) {
+          throw new ImpoundPaymentError(409, "ONLINE_PAYMENT_CONFLICT", "client_action_id_reused", "This client_action_id was already used for another process.");
+        }
         throw new ImpoundPaymentError(409, "ONLINE_PAYMENT_CONFLICT", "payment_already_pending", "There is already an open payment link for this process.");
       }
       throw error;
@@ -164,6 +181,10 @@ export class RlsPrismaImpoundPaymentRepository implements ImpoundPaymentReposito
     return row ? { intentId: row.intent_id, tenantId: row.tenant_id } : null;
   }
 
+  findByClientAction(tenantId: string, actorId: string, clientActionId: string): Promise<ImpoundPaymentIntent | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundPaymentRepository(tx).findByClientAction(tenantId, actorId, clientActionId));
+  }
+
   withProcessLock<T>(tenantId: string, processId: string, work: (scope: IntentWriteScope) => Promise<T>): Promise<T | undefined> {
     return withTenantRls(this.prismaClient, tenantId, async (tx) => {
       const repository = new PrismaImpoundPaymentRepository(tx);
@@ -178,6 +199,7 @@ export class RlsPrismaImpoundPaymentRepository implements ImpoundPaymentReposito
         },
         settleableDue: () => charges.getSettleableDueCents(tenantId, processId),
         listByProcess: () => repository.listByProcess(tenantId, processId),
+        findByClientAction: (_scopeTenantId, actorId, clientActionId) => repository.findByClientAction(tenantId, actorId, clientActionId),
         insertIntent: (input) => repository.insertIntent(input),
         insertRef: (ref) => repository.insertRef(ref),
         // A fila do pátio nasce no REC-02a (E-REC-1). Até lá não há onde gravar a linha: falha FECHADA, e o `tx` desfaz a
@@ -235,6 +257,7 @@ type IntentRecord = {
   readonly reversed_at: Date | null;
   readonly created_by: string | null;
   readonly updated_by: string | null;
+  readonly client_action_id: string | null;
   readonly created_at: Date;
   readonly updated_at: Date;
 };
@@ -267,6 +290,7 @@ function mapIntent(row: IntentRecord): ImpoundPaymentIntent {
     reversedAt: row.reversed_at ?? undefined,
     createdBy: row.created_by ?? undefined,
     updatedBy: row.updated_by ?? undefined,
+    clientActionId: row.client_action_id ?? undefined,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -286,4 +310,14 @@ function mapAccount(row: Pick<IntentRecord, "payment_connection_id" | "payment_g
 
 function isUniqueViolation(error: unknown): boolean {
   return typeof error === "object" && error !== null && (error as { code?: unknown }).code === "P2002";
+}
+
+// Distingue qual UNIQUE disparou o P2002 pelas colunas do alvo: a idempotente carrega `client_action_id`.
+// É lida do campo ESTRUTURADO do driver (nunca da mensagem).
+function isClientActionIdUniqueViolation(error: unknown): boolean {
+  const target = (error as { meta?: { target?: unknown } }).meta?.target;
+  if (Array.isArray(target)) {
+    return target.some((column) => column === "client_action_id");
+  }
+  return typeof target === "string" && target.includes("client_action_id");
 }
