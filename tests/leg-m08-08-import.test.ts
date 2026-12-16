@@ -54,12 +54,15 @@ function inventoryRows() {
     });
 }
 
-function recordingTarget(actions: string[]): M08ProjectionTarget {
+function recordingTarget(
+  actions: string[],
+  archivedRecords: Array<Parameters<M08ProjectionTargetTx["archive"]>[0]> = [],
+): M08ProjectionTarget {
   let sequence = 0;
   const tx: M08ProjectionTargetTx = {
     async resolveMap() { return null; },
     async putMap(input) { actions.push(`map:${input.targetModel}`); },
-    async archive() { actions.push("archive"); },
+    async archive(record) { archivedRecords.push(record); actions.push("archive"); },
     async hold() { actions.push("hold"); },
     async resolveProcessId() { return "process"; },
     async ensureParty() { sequence += 1; actions.push("party"); return { id: `party-${sequence}`, created: true }; },
@@ -96,6 +99,7 @@ test("T-I1 dezenove tabelas geram contagens fixas", async () => {
     vd_lib_nome: "Pessoa Destinataria Sintetica",
     vd_lib_cpfcnpj: "52998224725",
   });
+  Object.assign(rows.veiculos![0], { ve_data_saida: "" });
 
   const result = await applyLegacyM08People({
     sourceSystem: SOURCE_SYSTEM,
@@ -206,7 +210,7 @@ test("T-I3 acervo vem antes da espera", async () => {
   const columns = csvColumns("veiculos");
   const row = syntheticRow("veiculos", columns);
   Object.assign(row, {
-    ve_id: "1", ve_empresa: "EMP1", ve_data_entrada: "2024-03-10",
+    ve_id: "1", ve_empresa: "EMP1", ve_data_entrada: "2024-03-10", ve_data_saida: "",
     ve_prop_nome: "Pessoa Sintética", ve_prop_cpfcnpj: "00000000000",
   });
   await applyLegacyM08People({
@@ -224,8 +228,8 @@ test("T-I5 homonimos sem documento seguem separados", async () => {
   const first = syntheticRow("veiculos", columns);
   const second = syntheticRow("veiculos", columns);
   const onlyOwner = { ve_pagador_nome: "", ve_condutor_nome: "", ve_tem_procurador: "N", ve_proc_nome: "" };
-  Object.assign(first, onlyOwner, { ve_id: "1", ve_empresa: "EMP1", ve_data_entrada: "2024-03-10", ve_prop_nome: "Mesmo Nome", ve_prop_cpfcnpj: "" });
-  Object.assign(second, onlyOwner, { ve_id: "2", ve_empresa: "EMP1", ve_data_entrada: "2024-03-11", ve_prop_nome: "Mesmo Nome", ve_prop_cpfcnpj: "" });
+  Object.assign(first, onlyOwner, { ve_id: "1", ve_empresa: "EMP1", ve_data_entrada: "2024-03-10", ve_data_saida: "", ve_prop_nome: "Mesmo Nome", ve_prop_cpfcnpj: "" });
+  Object.assign(second, onlyOwner, { ve_id: "2", ve_empresa: "EMP1", ve_data_entrada: "2024-03-11", ve_data_saida: "", ve_prop_nome: "Mesmo Nome", ve_prop_cpfcnpj: "" });
   const result = await applyLegacyM08People({
     sourceSystem: SOURCE_SYSTEM, importBatchId: "batch", inventory: inventoryRows(),
     sourceOrganizationMap: { EMP1: "branch-1" }, rows: { veiculos: [first, second] }, target: recordingTarget(actions),
@@ -267,7 +271,7 @@ test("T-I7 segunda carga nao duplica nenhum destino", async () => {
   };
   const vehicle = syntheticRow("veiculos", csvColumns("veiculos"));
   Object.assign(vehicle, {
-    ve_id: "1", ve_empresa: "EMP1", ve_data_entrada: "2024-03-10",
+    ve_id: "1", ve_empresa: "EMP1", ve_data_entrada: "2024-03-10", ve_data_saida: "",
     ve_prop_nome: "Pessoa Proprietaria Sintetica", ve_prop_cpfcnpj: "52998224725",
     ve_pagador_nome: "", ve_condutor_nome: "", ve_tem_procurador: "N", ve_proc_nome: "",
   });
@@ -292,4 +296,31 @@ test("T-I7 segunda carga nao duplica nenhum destino", async () => {
 
   assert.deepEqual(second, first);
   assert.equal(parties.size, 2, "mesmo sourceKey em tabelas diferentes nao pode colidir");
+});
+
+test("T-I10 entrada encerrada nao cria Party viva", async () => {
+  const actions: string[] = [];
+  const archivedRecords: Array<Parameters<M08ProjectionTargetTx["archive"]>[0]> = [];
+  const row = syntheticRow("veiculos", csvColumns("veiculos"));
+  Object.assign(row, {
+    ve_id: "encerrada-1",
+    ve_empresa: "EMP1",
+    ve_data_entrada: "2024-03-10",
+    ve_data_saida: "2024-03-11",
+    ve_prop_nome: "Pessoa Encerrada Sintetica",
+    ve_prop_cpfcnpj: "52998224725",
+  });
+
+  await applyLegacyM08People({
+    sourceSystem: SOURCE_SYSTEM,
+    importBatchId: "batch-t-i10",
+    inventory: inventoryRows(),
+    sourceOrganizationMap: { EMP1: "branch-1" },
+    rows: { veiculos: [row] },
+    target: recordingTarget(actions, archivedRecords),
+  });
+
+  assert.equal(archivedRecords.length, 1);
+  assert.equal(archivedRecords[0]!.periodState, "closed");
+  assert.equal(actions.filter((action) => action === "party").length, 0);
 });

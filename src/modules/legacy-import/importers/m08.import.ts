@@ -102,6 +102,10 @@ function sourceKey(table: LegacyM08Table, row: LegacyM08Row): string {
   return text(row[LEGACY_M08_KEY_COLUMNS[table]]);
 }
 
+function isClosedEntry(table: LegacyM08Table, row: LegacyM08Row): boolean {
+  return table === "veiculos" && text(row.ve_data_saida).trim().length > 0;
+}
+
 async function writeHold(target: M08ProjectionTargetTx, sourceSystem: string, hold: { readonly sourceTable: string; readonly sourceKey: string; readonly code: string; readonly severity: "blocking" | "review" | "info"; readonly reason: string }): Promise<void> {
   await target.hold({ sourceTable: hold.sourceTable, sourceKeyRef: legacyIssueKeyRef(sourceSystem, hold.sourceTable, hold.sourceKey), issueCode: hold.code as LegacyImportIssueDraft["issueCode"], severity: hold.severity, reason: hold.reason });
 }
@@ -155,7 +159,7 @@ export async function applyLegacyM08People(input: ApplyLegacyM08PeopleInput): Pr
       if (STRUCTURE_ONLY.has(table)) result.structureOnly += 1;
       continue;
     }
-    const plan = planFor(table, rows);
+    const plan = planFor(table, rows.filter((row) => !isClosedEntry(table, row)));
     const branchCode = organizationCode(table, rows[0]!);
     const mappedBranchId = branchCode ? organizationMap[branchCode] ?? null : null;
     const branchId = mappedBranchId ? await input.target.resolveBranchId(mappedBranchId) : null;
@@ -174,7 +178,10 @@ export async function applyLegacyM08People(input: ApplyLegacyM08PeopleInput): Pr
         const tableColumns = compileLegacyM08ArchivePlan(table as (typeof LEGACY_M08_ARCHIVED_TABLES)[number]);
         for (const row of rows) {
           const transformed = transformLegacyRow({ sourceSystem: input.sourceSystem, table, keyColumns: [LEGACY_M08_KEY_COLUMNS[table]], columns: tableColumns }, row as LegacySourceRow);
-          await target.archive({ ...transformed.record, branchId });
+          const archiveRecord = isClosedEntry(table, row)
+            ? { ...transformed.record, branchId, periodState: "closed" as const }
+            : { ...transformed.record, branchId };
+          await target.archive(archiveRecord);
           result.archived += 1; written += 1;
           for (const issue of transformed.issues) { await target.hold(issue); result.held += 1; held += 1; }
         }
