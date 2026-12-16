@@ -1,3 +1,4 @@
+import { normalizeModuleKeys } from "../platform/platform-modules.service.js";
 import { NAVIGATION_REGISTRY } from "./navigation.registry.js";
 import type { NavigationItem } from "./navigation.types.js";
 
@@ -8,6 +9,12 @@ export type ScreenAccessEntry = {
   readonly path: string;
   readonly permission: `screen:${string}`;
   readonly actionPermissions: readonly string[];
+  // Errata-1 (crit-telas-app-qc3-1250, linha 51): toda tela nomeia a fonte do "módulo ativo"
+  // usado na derivação do padrão. Vem de `item.requiredModules` de `navigation.registry.ts`.
+  readonly modules: readonly string[];
+  // Chave(s) que abrem esta tela: por padrão a própria `screen:${id}`; as entradas com
+  // `requiredScreenPermissions` explícito usam a chave declarada no registro (ex.: billing_catalog).
+  readonly gatePermissions: readonly string[];
   readonly relatedEndpoints: readonly string[];
 };
 
@@ -16,6 +23,10 @@ const NAVIGATION_SCREENS = flattenNavigation(NAVIGATION_REGISTRY).map((item) => 
   path: item.path,
   permission: `screen:${item.id}` as const,
   actionPermissions: [...item.requiredPermissions],
+  modules: [...(item.requiredModules ?? [])],
+  gatePermissions: item.requiredScreenPermissions?.length
+    ? [...item.requiredScreenPermissions]
+    : [`screen:${item.id}` as const],
   relatedEndpoints: [...(item.relatedEndpoints ?? [])],
 }));
 
@@ -34,35 +45,35 @@ const ROUTE_ONLY_SCREENS: readonly ScreenAccessEntry[] = [
     "GET /api/v1/approvals/:approvalId",
     "POST /api/v1/approvals/:approvalId/approve",
     "POST /api/v1/approvals/:approvalId/reject",
-  ]),
+  ], ["approvals"]),
   screen("patios.yardDetail", "/patios/patios/:yardId", ["yard:read"], [
     "GET /api/v1/yards/:yardId",
     "PATCH /api/v1/yards/:yardId",
     "GET /api/v1/yards/:yardId/occupancy",
-  ]),
+  ], ["patios"]),
   screen("patios.processDetail", "/patios/processos/:processId", ["impound:read"], [
     "GET /api/v1/impound-processes/:processId",
     "GET /api/v1/impound-processes/:processId/events",
     "GET /api/v1/impound-processes/:processId/verify",
-  ]),
-  screen("fleet.statementDetail", "/fleet/statement/:operatorProfileId", ["professional_statements:read"]),
+  ], ["patios"]),
+  screen("fleet.statementDetail", "/fleet/statement/:operatorProfileId", ["professional_statements:read"], [], ["finance"]),
   screen("inventory.itemDetail", "/inventory/:id", ["inventory_items:read"], [
     "GET /api/v1/inventory-items/:itemId",
     "PATCH /api/v1/inventory-items/:itemId",
-  ]),
-  screen("tenant.userLogs", "/controle/usuarios/logs", ["audit:read", "audit.read"]),
-  screen("operations.fieldOperatorsWeb", "/field-operators", ["field_dispatch:read"]),
-  screen("operations.dispatchConsole", "/dispatch/console", ["field_dispatch:read"]),
-  screen("tenant.checklistEditor", "/administrator/checklists/:checklistId", ["tenant_checklists:read"]),
+  ], ["inventory"]),
+  screen("tenant.userLogs", "/controle/usuarios/logs", ["audit:read", "audit.read"], [], ["audit"]),
+  screen("operations.fieldOperatorsWeb", "/field-operators", ["field_dispatch:read"], [], ["field_operations"]),
+  screen("operations.dispatchConsole", "/dispatch/console", ["field_dispatch:read"], [], ["field_operations"]),
+  screen("tenant.checklistEditor", "/administrator/checklists/:checklistId", ["tenant_checklists:read"], [], ["tenant_checklist"]),
   screen("operations.workOrderCreate", "/work-orders/new", ["work_orders:create"], [
     "POST /api/v1/work-orders",
-  ]),
+  ], ["work_orders"]),
   screen("operations.workOrderDetail", "/work-orders/:workOrderId", ["work_orders:read"], [
     "GET /api/v1/work-orders/:workOrderId",
     "PATCH /api/v1/work-orders/:workOrderId",
     "PATCH /api/v1/work-orders/:workOrderId/status",
     "POST /api/v1/work-orders/:workOrderId/assign",
-  ]),
+  ], ["work_orders"]),
   screen("tenant.legacyArchiveAccessLog", "/legacy-archive/access-log", ["legacy_archive:read_access_log"], [
     "GET /api/v1/legacy-archive/records",
   ]),
@@ -80,6 +91,36 @@ export const SCREEN_PERMISSION_KEYS = SCREEN_ACCESS_CATALOG.map((screen) => scre
 export const TENANT_SCREEN_PERMISSION_KEYS = SCREEN_ACCESS_CATALOG
   .filter((screen) => !screen.id.startsWith("platform."))
   .map((screen) => screen.permission);
+
+// M-01 (B-TELAS-PERMISSAO-POR-USUARIO-a) — padrão derivado de tela para papéis modernos, que hoje
+// não recebem `screen:*` por SQL. A derivação é a interseção módulo ativo + ação da tela, conforme
+// CA-01 e a Errata-1 (crit-telas-app-qc3-1250, linha 51): tela só-de-módulo (`actionPermissions`
+// vazio) deriva pelo módulo sozinho; caso contrário exige módulo ativo E ao menos uma ação presente
+// no conjunto efetivo. Grants individuais vigentes são aplicados DEPOIS (o chamador descarta a chave
+// derivada que estiver em deny), então `deny` continua vencendo. `allow` de tela jamais aparece aqui:
+// só o padrão é derivado — ação e módulo não são concedidos por este caminho.
+export function deriveScreenPermissions(
+  permissions: readonly string[],
+  activeModules: readonly string[] | undefined | null,
+): readonly string[] {
+  const permissionSet = new Set<string>(permissions);
+  const moduleSet = new Set<string>(normalizeModuleKeys(activeModules));
+  const derived = new Set<string>();
+
+  for (const entry of SCREEN_ACCESS_CATALOG) {
+    if (entry.id.startsWith("platform.")) continue;
+    if (entry.modules.length === 0) continue;
+    if (!entry.modules.every((moduleKey) => moduleSet.has(moduleKey))) continue;
+
+    const actionGranted = entry.actionPermissions.length === 0
+      || entry.actionPermissions.some((permission) => permissionSet.has(permission));
+    if (!actionGranted) continue;
+
+    for (const gateKey of entry.gatePermissions) derived.add(gateKey);
+  }
+
+  return [...derived];
+}
 
 export function screensForOperation(method: string, fullPath: string): readonly ScreenAccessEntry[] {
   const operation = `${method.trim().toUpperCase()} ${normalizePath(fullPath)}`;
@@ -105,12 +146,15 @@ function screen(
   path: string,
   actionPermissions: readonly string[],
   relatedEndpoints: readonly string[] = [],
+  modules: readonly string[] = [],
 ): ScreenAccessEntry {
   return {
     id,
     path,
     permission: `screen:${id}`,
     actionPermissions,
+    modules,
+    gatePermissions: [`screen:${id}`],
     relatedEndpoints,
   };
 }
