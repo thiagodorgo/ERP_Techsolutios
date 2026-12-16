@@ -311,7 +311,7 @@ export class AuthorityReportController {
 
   // Filtro de FORMATO ⇒ 400 GENÉRICO (independe da sessão → não é oráculo). Só mês + status + paginação são
   // lidos; `month` é obrigatório (competência civil); branch/yard do cliente são IGNORADOS (não ampliam o escopo).
-  private context(request: Request): PortalReportRequestContext | ControllerResult {
+  private context(request: Request): PortalReportRequestContext | (ControllerResult & { readonly body: unknown }) {
     try {
       const query = (request.query ?? {}) as Record<string, unknown>;
       const month = query.month;
