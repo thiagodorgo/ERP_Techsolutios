@@ -110,7 +110,7 @@ Navegação no protótipo: estado `screen` (+ `role`, que define a sidebar). Agr
 | `dashboard-operacional.png` *(substituído pelo design padronizado)* | Dashboard Operacional | `dashboard` |
 | `ordens-servico.png` *(substituído pelo design padronizado)* | Ordens de Serviço (lista) | `workOrders` |
 | `os-detalhe.png` | Ordem de Serviço · detalhe | `workOrderDetail` |
-| `mapa-operacional.png` | Mapa Operacional | `opsMap` |
+| `mapa-operacional.png` *(captura atual, 1440×900, renderizada de `/operations/map` no frontend real com dados de demonstração do seed injetados pela camada de API: a geração antiga desta imagem está superada — `D-MAPA-PIXEL` e `D-DONO-2811-MAPA-SEM-TITULO`)* | Mapa Operacional | `opsMap` |
 | `despachos.png` | Despachos | `dispatches` |
 | `aprovacoes-fila.png` | Fila de Aprovações | `approvals` |
 | `aprovacao-detalhe.png` | Aprovação · detalhe | `approvalDetail` |
