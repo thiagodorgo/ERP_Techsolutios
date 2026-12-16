@@ -15,6 +15,7 @@ import type { StatementRepository } from "../statements/statement.repository.js"
 import type { StatementSettlementService } from "../statements/statement-settlement.service.js";
 import type { WebhookEventRepository } from "../webhooks/webhook-events.repository.js";
 import type { StatementRefRepository } from "../webhooks/statement-refs.repository.js";
+import type { ImpoundSettlementPort, ResolvedImpoundPayment } from "../../impound-payments/impound-payment.types.js";
 import {
   applyReconsultedChargeState,
   applyReconsultedInvoiceState,
@@ -53,6 +54,10 @@ export type ChannelDeps = {
   readonly resolveIssueContext?: InvoiceIssueContextResolver;
   readonly resolveExpectedCustomerId?: ReconcileDeps["resolveExpectedCustomerId"];
   readonly resolveKeepInvoice?: ReconcileDeps["resolveKeepInvoice"];
+  /** B-LEG-M03-06a — a perna do PÁTIO: o consumidor fail-closed e o resolvedor do índice GLOBAL do pátio. Ausentes = sem
+   * perna de pátio (os eventos `patio:` ficam `received` retomáveis, `pending_reconciliation`). */
+  readonly impoundPayments?: ImpoundSettlementPort;
+  readonly resolveImpoundPaymentReference?: (ref: string) => Promise<ResolvedImpoundPayment | null>;
   /** B-ASS-08c2 (plano §4.5, §4.6): as organizações da plataforma (sem a de sistema), para a varredura da nota e o poll da
    * nota por organização. OBRIGATÓRIO: no caminho de produção a varredura sempre roda quando há perna de nota. */
   readonly listTenantIds: () => Promise<readonly string[]>;
@@ -74,6 +79,8 @@ function reconcileDepsOf(deps: ChannelDeps): ReconcileDeps {
     ...(deps.invoices ? { invoices: deps.invoices } : {}),
     ...(deps.resolveExpectedCustomerId ? { resolveExpectedCustomerId: deps.resolveExpectedCustomerId } : {}),
     ...(deps.resolveKeepInvoice ? { resolveKeepInvoice: deps.resolveKeepInvoice } : {}),
+    ...(deps.impoundPayments ? { impoundPayments: deps.impoundPayments } : {}),
+    ...(deps.resolveImpoundPaymentReference ? { resolveImpoundPaymentReference: deps.resolveImpoundPaymentReference } : {}),
     ...(deps.now ? { now: deps.now } : {}),
   };
 }
