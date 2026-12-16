@@ -45,6 +45,11 @@ export function createFiscalRouter(
     handleAsyncRoute(async (request, response) => send(response, await documentController.status(request))),
   );
   router.get(
+    "/fiscal/documents",
+    requirePermission(FISCAL_PERMISSIONS.read),
+    handleAsyncRoute(async (request, response) => send(response, await documentController.list(request))),
+  );
+  router.get(
     "/fiscal/documents/:documentId",
     requirePermission(FISCAL_PERMISSIONS.read),
     handleAsyncRoute(async (request, response) => send(response, await documentController.read(request))),
