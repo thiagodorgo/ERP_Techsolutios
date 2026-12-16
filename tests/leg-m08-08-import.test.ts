@@ -12,6 +12,8 @@ import {
   LEGACY_M08_ARCHIVED_TABLES,
   LEGACY_M08_KEY_COLUMNS,
   LEGACY_M08_TABLES,
+  planLegacyAuthorityContacts,
+  planLegacyTransporters,
   type LegacyM08Table,
 } from "../src/modules/legacy-import/importers/m08.js";
 import {
@@ -434,4 +436,30 @@ test("T-I4 documento valido reaproveita Party", async () => {
   assert.equal(result.partiesCreated, 1);
   assert.equal(actions.filter((action) => action === "party").length, 1);
   assert.equal(result.archived, 2);
+});
+
+test("T-I12 metadados nao vazam dado sensivel", () => {
+  const source = readFileSync(new URL("../src/modules/legacy-import/importers/m08-prisma.target.ts", import.meta.url), "utf8");
+  assert.match(source, /reason: issue\.reason, created_by:/);
+  const reasonWrite = source.match(/reason: issue\.reason[^\n]*/)?.[0] ?? "";
+  assert.doesNotMatch(reasonWrite, /conta|agencia|banco|token|path|bucket|base64/i);
+});
+
+test("T-F2-Q21 transportador sem email entra ativo com espera", () => {
+  const plan = planLegacyTransporters([{
+    va_id: "21", va_empresa: "EMP1", va_prop_nome: "Transportadora Exemplo",
+    va_prop_cpfcnpj: "11222333000181", va_data: "2024-03-10",
+  }]);
+  assert.equal(plan.parties.length, 1);
+  assert.equal(plan.parties[0]!.roles[0]!.role, "TRANSPORTER");
+  assert.ok(plan.holds.some((hold) => hold.reason === "transportador_sem_email_no_legado"));
+});
+
+test("T-F2-Q22 autoridade permanece separada por unidade", () => {
+  const plan = planLegacyAuthorityContacts([
+    { au_id: "31", au_empresa: "EMP1", au_descricao: "Autoridade Comum" },
+    { au_id: "32", au_empresa: "EMP1", au_descricao: "Autoridade Comum" },
+  ]);
+  assert.equal(plan.parties.length, 2);
+  assert.deepEqual(plan.parties.map((party) => party.sourceKey), ["31", "32"]);
 });

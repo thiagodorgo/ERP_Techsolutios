@@ -1611,3 +1611,8 @@ test("T13 · ratchet semântico: congelado com motivo por chave, 31 formas verme
     }
   });
 });
+
+test("T-A25 nenhuma permissao nova para o carregador M08", () => {
+  const catalog = readFileSync(path.join(REPO_ROOT, "src/modules/core-saas/permissions/catalog.ts"), "utf8");
+  assert.doesNotMatch(catalog, /["'`]legacy:m08:[^"'`]+["'`]/);
+});
