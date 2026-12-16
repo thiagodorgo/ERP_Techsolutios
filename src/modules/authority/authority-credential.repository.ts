@@ -269,11 +269,13 @@ export class InMemoryAuthorityCredentialRepository implements AuthorityCredentia
   async acceptLocationNotice(input: AcceptLocationNoticeInput): Promise<AuthorityCredential | undefined> {
     const row = this.rows.find((r) => r.tenantId === input.tenantId && r.id === input.id && r.status === "ACTIVE");
     if (!row) return undefined;
+    const updatedAt = new Date();
+    // Só publica a nova versão depois que o append termina: se o sink falhar, a linha em memória continua intacta,
+    // espelhando o rollback do UPDATE+INSERT executados pelo Prisma no mesmo withTenantRls.
+    if (this.accessLogSink) await this.accessLogSink.append(input.logEntry);
     row.locationNoticeVersion = input.version;
     row.locationNoticeAcceptedAt = input.acceptedAt;
-    row.updatedAt = new Date();
-    // Append do log SÓ após o update bem-sucedido (a linha foi achada e gravada) — espelha a atomicidade do Prisma.
-    if (this.accessLogSink) await this.accessLogSink.append(input.logEntry);
+    row.updatedAt = updatedAt;
     return toEntity(row);
   }
 

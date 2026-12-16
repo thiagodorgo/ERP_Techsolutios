@@ -393,6 +393,33 @@ function makeAcceptedLogEntry(): AppendPortalAccessLogInput {
   };
 }
 
+test("G8-MEM-ATOMICIDADE: falha do append preserva credencial sem aceite e log vazio", async () => {
+  const { repo } = buildHarness();
+  const id = await seedCredential(repo, { username: "atomicidade.notice", password: "senha-ok-1234" });
+  const failingAccessLog = new (class extends InMemoryPortalAccessLogRepository {
+    override async append(_input: AppendPortalAccessLogInput): Promise<void> {
+      throw new Error("log_fail");
+    }
+  })();
+  repo.bindAccessLog(failingAccessLog);
+
+  await assert.rejects(
+    repo.acceptLocationNotice({
+      tenantId: TENANT,
+      id,
+      version: AUTHORITY_LOCATION_NOTICE_VERSION,
+      acceptedAt: new Date(Date.UTC(2026, 11, 16, 0, 0, 0)),
+      logEntry: makeAcceptedLogEntry(),
+    }),
+    /log_fail/,
+  );
+
+  const credential = await repo.findById(TENANT, id);
+  assert.equal(credential?.locationNoticeVersion, null);
+  assert.equal(credential?.locationNoticeAcceptedAt, null);
+  assert.equal(failingAccessLog.readForTests().length, 0);
+});
+
 // ── T-LG-07 ──────────────────────────────────────────────────────────────────────────────────────────────────
 test("T-LG-07: versão nova reabre o aviso — aceite ANTIGO não conta como vigente", async () => {
   const { repo, service } = buildHarness();
