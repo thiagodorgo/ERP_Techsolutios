@@ -6,14 +6,18 @@ import {
   signAuthoritySession,
   verifySolution,
   type AntiAbuse,
+  type AppendPortalAccessLogInput,
   type ChallengeStore,
   type PortalAccessLogRepository,
   type PortalOutcome,
   type PowChallenge,
 } from "../portal-shared/index.js";
 import { AUTHORITY_SCRYPT_PARAMS, verifyPassword, verifyPasswordDummy, type ScryptParams } from "./authority-password.js";
+import { AUTHORITY_LOCATION_NOTICE_TEXT, AUTHORITY_LOCATION_NOTICE_VERSION } from "./authority-location-notice.js";
 import type { AuthorityCredentialLoginPort } from "./authority-credential.repository.js";
+import type { AuthorityCredential } from "./authority-credential.types.js";
 import { toAuthorityLoginResponse, type AuthorityLoginResponse } from "./authority-portal.dto.js";
+import { resolveAuthoritySession } from "./authority-portal.session.js";
 import type { LoginRequest } from "./authority-portal.validators.js";
 
 // Ω5P PR-18a — BFF do authority-portal (login anti-brute-force). MESMO rigor do lookup do owner: rate-limit(IP E
@@ -52,6 +56,30 @@ export type AuthorityLoginResult =
   | { readonly kind: "rate_limited" }
   | { readonly kind: "challenge_failed" };
 
+// B-GRAVE-LOC-GATE-AUTORIDADE — estado do aviso de localização. `accepted` é TRUE SÓ quando a credencial ATIVA da
+// sessão tem version === vigente E timestamp != null (aceite antigo/versão divergente ⇒ false).
+export type AuthorityLocationNoticeState = {
+  readonly version: string;
+  readonly notice: string;
+  readonly accepted: boolean;
+  readonly locationNoticeRequired: boolean;
+};
+
+export type AuthorityLocationNoticeResult =
+  | { readonly kind: "ok"; readonly value: AuthorityLocationNoticeState }
+  | { readonly kind: "session_invalid" };
+
+// 204 na rota vira `accepted`; `version_mismatch` ⇒ 409 (sem escrever); `session_invalid` ⇒ 401 uniforme.
+export type AuthorityAcceptLocationNoticeResult =
+  | { readonly kind: "accepted" }
+  | { readonly kind: "version_mismatch" }
+  | { readonly kind: "session_invalid" };
+
+// Veredito do censo 403. "pass" = siga para a rota (a própria rota decide 401/200); "notice_required" = 403 uniforme.
+// Sessão ausente/inválida OU credencial ausente/não-ACTIVE ⇒ "pass" (a rota responde o próprio 401 uniforme — o gate
+// NUNCA vira oráculo de enumerate de credencial).
+export type AuthorityLocationNoticeGateVerdict = "pass" | "notice_required";
+
 function truncateUa(userAgent: string | undefined): string | undefined {
   if (!userAgent) return undefined;
   return userAgent.slice(0, 200);
@@ -68,6 +96,8 @@ export class AuthorityPortalService {
   constructor(private readonly deps: AuthorityPortalDeps) {
     this.clock = deps.now ?? (() => Date.now());
     this.dummyParams = deps.scryptParams ?? AUTHORITY_SCRYPT_PARAMS;
+    // Liga o SINK do PortalAccessLog ao repositório memory (o singleton é compartilhado; rebind a cada construção).
+    this.deps.credentials.bindAccessLog?.(this.deps.accessLog);
   }
 
   // POST /portal/v1/authority/challenge — emite o desafio PoW (dificuldade progressiva pelas falhas do IP) e loga
@@ -163,8 +193,85 @@ export class AuthorityPortalService {
     await this.log("LOGIN", "AUTHENTICATED", { ip, ua, credKey });
     return this.settle(startMs, {
       kind: "authenticated",
-      response: toAuthorityLoginResponse(session, credential.authorityName),
+      response: toAuthorityLoginResponse(session, credential.authorityName, this.isLocationNoticeRequired(credential)),
     });
+  }
+
+  // GET /location-notice — estado do aviso. credentialId vem da SESSÃO (JWE), nunca de query/body. `accepted` só na
+  // credencial ATIVA da sessão com versão vigente + timestamp não-nulo (aceite antigo reabre o aviso).
+  async getLocationNoticeState(authorization: string | undefined): Promise<AuthorityLocationNoticeResult> {
+    const credential = await this.activeCredentialFor(authorization);
+    if (!credential) return { kind: "session_invalid" };
+    const accepted = !this.isLocationNoticeRequired(credential);
+    return {
+      kind: "ok",
+      value: {
+        version: AUTHORITY_LOCATION_NOTICE_VERSION,
+        notice: AUTHORITY_LOCATION_NOTICE_TEXT,
+        accepted,
+        locationNoticeRequired: !accepted,
+      },
+    };
+  }
+
+  // POST /location-notice/accept — aceita a versão vigente (idempotente). Versão divergente ⇒ version_mismatch SEM
+  // escrita. O logEntry é pré-computado aqui (hashes HMAC + outcome AUTHORIZED allowlisted) e o repo grava credencial
+  // + log atomicamente.
+  async acceptLocationNotice(input: {
+    readonly authorization: string | undefined;
+    readonly version: string;
+    readonly ip: string;
+    readonly userAgent?: string;
+  }): Promise<AuthorityAcceptLocationNoticeResult> {
+    const credential = await this.activeCredentialFor(input.authorization);
+    if (!credential) return { kind: "session_invalid" };
+    if (input.version !== AUTHORITY_LOCATION_NOTICE_VERSION) return { kind: "version_mismatch" };
+    const acceptedAt = new Date(this.clock());
+    const logEntry: AppendPortalAccessLogInput = {
+      tenantId: this.deps.tenantId,
+      portal: "AUTHORITY",
+      action: "LOCATION_NOTICE_ACCEPTED",
+      outcome: "AUTHORIZED",
+      queryFingerprint: credentialRateKey(this.deps.logSecret, credential.username),
+      ipHash: ipHash(this.deps.logSecret, input.ip),
+      userAgent: truncateUa(input.userAgent),
+      occurredAt: acceptedAt,
+    };
+    await this.deps.credentials.acceptLocationNotice({
+      tenantId: this.deps.tenantId,
+      id: credential.id,
+      version: input.version,
+      acceptedAt,
+      logEntry,
+    });
+    return { kind: "accepted" };
+  }
+
+  // Censo 403 do gate — NUNCA levanta (a rota chama num wrapper com catch⇒500 fail-closed). "pass" quando a sessão é
+  // ausente/inválida OU a credencial não existe/não é ACTIVE (a rota responde o próprio 401 uniforme) OU o aceite é
+  // vigente; "notice_required" só quando JWE válida + credencial ACTIVE + aceite NÃO vigente (único caso de 403 do gate).
+  async evaluateLocationNoticeGate(authorization: string | undefined): Promise<AuthorityLocationNoticeGateVerdict> {
+    const credential = await this.activeCredentialFor(authorization);
+    if (!credential) return "pass";
+    return this.isLocationNoticeRequired(credential) ? "notice_required" : "pass";
+  }
+
+  // B-GRAVE-LOC-GATE-AUTORIDADE — aceite vigente ⇔ versão igual à vigente E timestamp presente.
+  private isLocationNoticeRequired(credential: AuthorityCredential): boolean {
+    return (
+      credential.locationNoticeVersion !== AUTHORITY_LOCATION_NOTICE_VERSION ||
+      credential.locationNoticeAcceptedAt === null
+    );
+  }
+
+  // Resolve a sessão JWE e devolve a credencial correspondente APENAS se ACTIVE (undefined nos demais casos). A falha
+  // de sessão é UNIFORME (resolveAuthoritySession já uniformiza); credencial não-ACTIVE/ausente ⇒ undefined.
+  private async activeCredentialFor(authorization: string | undefined): Promise<AuthorityCredential | undefined> {
+    const claims = await resolveAuthoritySession(authorization, this.deps.sessionSecret);
+    if (!claims) return undefined;
+    const credential = await this.deps.credentials.findById(this.deps.tenantId, claims.credentialId);
+    if (!credential || credential.status !== "ACTIVE") return undefined;
+    return credential;
   }
 
   // 1 linha no PortalAccessLog por tentativa (I10). §2.8: só ip_hash + ua truncada + fingerprint HMAC do username

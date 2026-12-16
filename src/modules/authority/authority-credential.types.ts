@@ -31,6 +31,11 @@ export type AuthorityCredential = {
   // do portal). Existentes=true (migração DEFAULT true); novas=false (DEFAULT final + serviço grava false explícito).
   readonly canUploadPhotos: boolean;
   readonly createdBy: string | null; // userId do admin do ERP que provisionou (metadata; sem FK dura)
+  // B-GRAVE-LOC-GATE-AUTORIDADE — aceite do aviso de localização. Ambos nullable (ausência ⇒ locationNoticeRequired).
+  // version = versão aceita (comparada contra AUTHORITY_LOCATION_NOTICE_VERSION no BFF); acceptedAt = carimbo do
+  // aceite (gravado na MESMA transação do PortalAccessLog LOCATION_NOTICE_ACCEPTED).
+  readonly locationNoticeVersion: string | null;
+  readonly locationNoticeAcceptedAt: Date | null;
   readonly createdAt: Date;
   readonly updatedAt: Date;
 };

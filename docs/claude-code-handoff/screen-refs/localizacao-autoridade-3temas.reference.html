@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Localização do portal da autoridade — referência 3 temas (B-GRAVE-LOC-GATE-AUTORIDADE)</title>
+<style>
+  /* Referência estática (maquete). Tokens do padrão do app de campo e da entidade §3/§9 — Pátio Sul. */
+  :root {
+    --navy: #3a3e3e; --ink: #232626; --muted: #585c5c; --line: #e4e4e0; --bg: #f7f7f5; --card: #ffffff;
+    --brand: #fdc300; --sobre-acao: #1a1a1a; --sobre-cab: #ffffff; --ok: #166534; --ok-bg: #f0fdf4;
+    --danger: #b42318; --aviso-fg: #6b4e00; --aviso-bg: #fff7e0; --bw: 1px; --sombra: 0 1px 2px rgba(16,35,58,.05);
+  }
+  .t-dark  { --navy:#2b2e2e; --ink:#ecece8; --muted:#b4b8b6; --line:#4c5050; --bg:#1f2222; --card:#2b2e2e;
+             --brand:#fdc300; --sobre-acao:#1a1a1a; --sobre-cab:#ecece8; --ok:#5bd66b; --ok-bg:#2b2e2e;
+             --danger:#ff8a7a; --aviso-fg:#f5b83d; --aviso-bg:#34383a; --sombra:0 2px 6px rgba(0,0,0,.35); }
+  .t-contrast { --navy:#000000; --ink:#ffffff; --muted:#ffffff; --line:#ffffff; --bg:#000000; --card:#000000;
+                --brand:#ffd500; --sobre-acao:#000000; --sobre-cab:#ffffff; --ok:#5cff6e; --ok-bg:#000000;
+                --danger:#ff6b5b; --aviso-fg:#ffb000; --aviso-bg:#1a1a1a; --bw:2px; --sombra:none; }
+
+  * { box-sizing: border-box; }
+  body { margin:0; padding:28px 12px; background:#e9e9e5; color:#232626;
+         font-family:system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif; }
+  h1.page { font-size:20px; margin:0 0 8px; }
+  p.sub { margin:0 0 20px; color:#585c5c; font-size:13.5px; max-width:980px; line-height:1.5; }
+  .row { display:flex; flex-wrap:wrap; gap:24px; align-items:flex-start; }
+  .phone { width:390px; height:812px; background:var(--bg); color:var(--ink); border-radius:24px; overflow:hidden;
+           display:flex; flex-direction:column; box-shadow:var(--sombra); border:1px solid #d8d8d2; }
+  .caption { font-size:12.5px; color:#585c5c; margin:8px 2px 0; font-weight:600; }
+  .caption span { color:#8a8f8c; font-weight:400; }
+
+  .topbar { background:var(--navy); color:var(--sobre-cab); padding:16px 20px; padding-top:max(16px, env(safe-area-inset-top));
+            font-weight:600; font-size:15px; display:flex; align-items:center; gap:8px; }
+  .topbar .mark { color:var(--brand); font-size:18px; }
+  .screen { padding:20px 16px 32px; display:flex; flex-direction:column; gap:14px; flex:1; }
+  h2 { font-size:21px; margin:4px 0 0; }
+  .lead { color:var(--muted); font-size:14px; line-height:1.45; margin:0; }
+
+  .notice { background:var(--aviso-bg); color:var(--aviso-fg); border:var(--bw) solid var(--line);
+            border-left:4px solid var(--brand); border-radius:12px; padding:14px 16px; }
+  .notice b { display:block; font-size:11.5px; letter-spacing:.02em; text-transform:uppercase; margin-bottom:6px; }
+  .notice p { margin:0; font-size:13.5px; line-height:1.55; }
+
+  .status { background:var(--card); border:var(--bw) solid var(--line); border-left:4px solid var(--brand);
+            border-radius:14px; padding:14px 16px; }
+  .status b { display:block; font-size:14.5px; line-height:1.4; }
+  .status span { display:block; font-size:12.5px; color:var(--muted); line-height:1.45; margin-top:2px; }
+
+  .actions { display:flex; flex-direction:column; gap:8px; }
+  .btn { width:100%; min-height:48px; border-radius:10px; font-size:15px; font-weight:600; cursor:pointer; }
+  .btn-p { background:var(--brand); color:var(--sobre-acao); border:var(--bw) solid transparent; }
+  .btn-s { background:var(--card); color:var(--brand); border:var(--bw) solid var(--brand); }
+  .help { font-size:12.5px; color:var(--muted); line-height:1.5; margin:0; }
+
+  .theme { display:flex; align-items:center; gap:6px; margin-top:auto; padding-top:6px; }
+  .theme .l { font-size:11.5px; color:var(--muted); }
+  .theme button { flex:1; min-height:44px; padding:0 6px; font-size:11.5px; font-weight:600; border-radius:10px;
+                  border:var(--bw) solid var(--line); background:var(--card); color:var(--muted); cursor:pointer; }
+  .theme button.on { background:var(--brand); color:var(--sobre-acao); border-color:var(--brand); }
+</style>
+</head>
+<body>
+  <h1 class="page">Localização do portal da autoridade — referência (3 temas)</h1>
+  <p class="sub">
+    B-GRAVE-LOC-GATE-AUTORIDADE • Tela de bloqueio do <b>authority-portal</b> (mobile-first 390×812). Depois do login, o
+    portal só abre depois de (1) aceitar o <b>aviso de localização vigente</b> (servidor confirma por JWE/credencial) e
+    (2) o aparelho <b>conceder a permissão de localização</b>. A coordenada é descartada: o servidor <b>nunca</b> recebe
+    latitude/longitude. Alvos de toque ≥44px, ação principal visível sem rolar, seletor dos três temas pessoais (§3/§9).
+  </p>
+
+  <div class="row">
+    <div>
+      <div class="phone">
+        <div class="topbar"><span class="mark">▤</span> Portal da autoridade solicitante</div>
+        <main class="screen">
+          <h2>Aviso de localização</h2>
+          <p class="lead">Para usar o portal da autoridade, leia e aceite o aviso de localização vigente.</p>
+          <div class="notice">
+            <b>Aviso de localização em vigor</b>
+            <p>As operações realizadas neste portal são registradas e auditadas em nome da autoridade de trânsito credenciada. Ao acessar, você confirma que está atuando na unidade e na jurisdição vinculadas à credencial em uso e que as informações consultadas e as decisões tomadas refletem as condições verificadas no local da operação.</p>
+          </div>
+          <div class="status">
+            <b>Falta aceitar o aviso de localização.</b>
+            <span>O aceite fica registrado em nome da autoridade credenciada, com a versão e a hora.</span>
+          </div>
+          <div class="actions">
+            <button class="btn btn-p">Li e aceito</button>
+            <button class="btn btn-s">Sair</button>
+          </div>
+          <p class="help">Este portal não envia a sua posição ao servidor. A permissão do aparelho é conferida na sequência, sem transmitir coordenadas.</p>
+          <div class="theme"><span class="l">Aparência:</span><button class="on">Claro</button><button>Escuro</button><button>Alto contraste</button></div>
+        </main>
+      </div>
+      <p class="caption">Claro <span>— aviso pendente (li e aceito)</span></p>
+    </div>
+
+    <div>
+      <div class="phone t-dark">
+        <div class="topbar"><span class="mark">▤</span> Portal da autoridade solicitante</div>
+        <main class="screen">
+          <h2>Localização do aparelho</h2>
+          <p class="lead">Para entrar, o portal confere a permissão de localização deste dispositivo — sem enviar a sua posição.</p>
+          <div class="status">
+            <b>Falta permitir a localização neste aparelho.</b>
+            <span>Na pergunta do navegador, toque em «Permitir». Nenhuma posição é enviada nem guardada pelo servidor.</span>
+          </div>
+          <div class="actions">
+            <button class="btn btn-p">Permitir a localização</button>
+            <button class="btn btn-s">Sair</button>
+          </div>
+          <p class="help">A localização é condição para entrar no portal: ela confirma que a autoridade está atuando no local da operação.</p>
+          <div class="theme"><span class="l">Aparência:</span><button>Claro</button><button class="on">Escuro</button><button>Alto contraste</button></div>
+        </main>
+      </div>
+      <p class="caption">Escuro <span>— permissão a conceder (pedido ao aparelho)</span></p>
+    </div>
+
+    <div>
+      <div class="phone t-contrast">
+        <div class="topbar"><span class="mark">▤</span> Portal da autoridade solicitante</div>
+        <main class="screen">
+          <h2>Localização do aparelho</h2>
+          <p class="lead">Para entrar, o portal confere a permissão de localização deste dispositivo — sem enviar a sua posição.</p>
+          <div class="status">
+            <b>A localização está bloqueada para este portal.</b>
+            <span>Libere a localização para este site nas configurações do navegador e toque em «Verificar de novo».</span>
+          </div>
+          <div class="actions">
+            <button class="btn btn-p">Verificar de novo</button>
+            <button class="btn btn-s">Sair</button>
+          </div>
+          <p class="help">A localização é condição para entrar no portal: ela confirma que a autoridade está atuando no local da operação.</p>
+          <div class="theme"><span class="l">Aparência:</span><button>Claro</button><button>Escuro</button><button class="on">Alto contraste</button></div>
+        </main>
+      </div>
+      <p class="caption">Alto contraste <span>— permissão negada (abrir configurações)</span></p>
+    </div>
+  </div>
+</body>
+</html>

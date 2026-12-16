@@ -58,6 +58,29 @@ export function createAuthorityPortalRouter(
     "/challenge",
     handle((request) => controller.challenge(request)),
   );
+  router.post(
+    "/login",
+    handle((request) => controller.login(request)),
+  );
+
+  // B-GRAVE-LOC-GATE-AUTORIDADE — o aviso de localização vem DEPOIS do login e ANTES de qualquer rota de negócio.
+  // Consulta (versão+texto+aceite) e aceite versionado (204/409/400) SEMPRE via Bearer JWE — o credentialId vem da
+  // SESSÃO, nunca do corpo/query.
+  router.get(
+    "/location-notice",
+    handle((request) => controller.locationNotice(request)),
+  );
+  router.post(
+    "/location-notice/accept",
+    handle((request) => controller.acceptLocationNotice(request)),
+  );
+
+  // B-GRAVE-LOC-GATE-AUTORIDADE — CENSO 403: depois do login + das 2 rotas do aviso, TODAS as 16 rotas de negócio
+  // passam pelo gate. JWE válida + credencial ACTIVE + aceite NÃO vigente ⇒ 403 LOCATION_NOTICE_REQUIRED. Sessão
+  // ausente/inválida ou credencial ausente/não-ACTIVE ⇒ next() (a rota responde o próprio 401 uniforme). Ordem
+  // proposital: as 6 rotas pré-login (3 custody-documents + 3 repair-photos) migraram PARA DEPOIS do gate.
+  router.use(locationNoticeGate(resolveService));
+
   router.get(
     "/custodies/:processId/documents",
     handleAuthorityDocument((request) => custodyDocumentController.list(request)),
@@ -81,10 +104,6 @@ export function createAuthorityPortalRouter(
   router.get(
     "/presentations/:processId/:presentationId/repair-photos/:opaqueRef",
     handle((request) => repairPhotoController.download(request)),
-  );
-  router.post(
-    "/login",
-    handle((request) => controller.login(request)),
   );
   // Ω5P PR-18b — solicitar remoção → origina WorkOrder(open) → (na conclusão) custódia. Bearer JWE obrigatório.
   router.post(
@@ -166,10 +185,41 @@ function handle(
           void sendVerifiedFile(response, result.file);
           return;
         }
+        // B-GRAVE-LOC-GATE-AUTORIDADE — corpo AUSENTE ⇒ status puro .end() (ex.: 204 do aceite). Sem corpo não há
+        // JSON para vazar nada.
+        if (result.body === undefined) {
+          response.status(result.status).end();
+          return;
+        }
         response.status(result.status).json(result.body);
       })
       .catch(() => {
         response.status(500).json({ error: { code: "PORTAL_ERROR", message: "Não foi possível processar a solicitação." } });
       });
+  };
+}
+
+// Censo 403 do aviso de localização — resolve a JWE via o SERVIÇO (o secret fica dentro dele, nunca aqui). Erro de
+// leitura ⇒ 500 genérico fail-closed (NUNCA next() — um gate que falha não libera a rota por engano).
+function locationNoticeGate(
+  resolveService: AuthorityPortalServiceResolver,
+): (request: Request, response: Response, next: () => void) => void {
+  return (request, response, next) => {
+    const authorization = request.headers["authorization"];
+    void resolveService()
+      .then((service) => service.evaluateLocationNoticeGate(typeof authorization === "string" ? authorization : undefined))
+      .then(
+        (verdict) => {
+          if (verdict === "pass") {
+            next();
+            return;
+          }
+          response.status(403).json({ error: { code: "LOCATION_NOTICE_REQUIRED", message: "Aceite o aviso de localização para continuar." } });
+        },
+        () => {
+          // fail-closed: nunca next() num erro de leitura.
+          response.status(500).json({ error: { code: "PORTAL_ERROR", message: "Não foi possível processar a solicitação." } });
+        },
+      );
   };
 }
