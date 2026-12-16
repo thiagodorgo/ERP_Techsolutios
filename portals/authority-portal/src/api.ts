@@ -1,11 +1,12 @@
 // Ω5P PR-18a — cliente do BFF público (authority-portal). Fluxo do LOGIN: /challenge → resolve o PoW no Web Worker
 // → /login. A resposta de FALHA é UNIFORME (invalid) — não revela se o usuário existe, se a senha errou ou se está
-// bloqueado. Só o sucesso traz { session, authorityName } (a sessão JWE vive só em memória durante a navegação).
+// bloqueado. Só o sucesso traz { session, authorityName, locationNoticeRequired } (a sessão JWE vive só em memória
+// durante a navegação). locationNoticeRequired sinaliza o portão de aviso de localização (B-GRAVE-LOC-GATE-AUTORIDADE).
 
 type Challenge = { readonly challengeId: string; readonly salt: string; readonly difficulty: number; readonly expiresAt: string };
 
 export type LoginOutcome =
-  | { readonly kind: "authenticated"; readonly session: string; readonly authorityName: string }
+  | { readonly kind: "authenticated"; readonly session: string; readonly authorityName: string; readonly locationNoticeRequired: boolean }
   | { readonly kind: "invalid" }
   | { readonly kind: "rate_limited" }
   | { readonly kind: "error" };
@@ -144,10 +145,82 @@ export async function login(username: string, password: string): Promise<LoginOu
     if (response.status === 401) return { kind: "invalid" };
     if (response.status === 400) return { kind: "invalid" }; // formato/PoW — mensagem genérica ao usuário
     if (!response.ok) return { kind: "error" };
-    const data = (await response.json()).data as { session: string; authorityName: string };
+    const data = (await response.json()).data as { session: string; authorityName: string; locationNoticeRequired: boolean };
     if (data.session && data.authorityName) {
-      return { kind: "authenticated", session: data.session, authorityName: data.authorityName };
+      return {
+        kind: "authenticated",
+        session: data.session,
+        authorityName: data.authorityName,
+        locationNoticeRequired: data.locationNoticeRequired === true,
+      };
     }
+    return { kind: "error" };
+  } catch {
+    return { kind: "error" };
+  }
+}
+
+// B-GRAVE-LOC-GATE-AUTORIDADE — aviso de localização. GET /location-notice traz versão + texto + se já aceito +
+// se ainda é exigido; POST /location-notice/accept grava o aceite da versão vigente (204, idempotente). A sessão JWE
+// autoriza (Bearer). O portal NUNCA envia nem recebe coordenada: a permissão de geolocalização é conferida SÓ no
+// aparelho (nunca transmitida) — inspeção de rede não encontra latitude/longitude nesses endpoints (§E6).
+export type LocationNoticeState = {
+  readonly version: string;
+  readonly notice: string;
+  readonly accepted: boolean;
+  readonly locationNoticeRequired: boolean;
+};
+
+export type LocationNoticeOutcome =
+  | { readonly kind: "ok"; readonly value: LocationNoticeState }
+  | { readonly kind: "session_expired" }
+  | { readonly kind: "error" };
+
+export async function getLocationNotice(session: string): Promise<LocationNoticeOutcome> {
+  try {
+    const response = await fetch("/portal/v1/authority/location-notice", {
+      headers: { authorization: `Bearer ${session}` },
+    });
+    if (response.status === 200) {
+      const data = (await response.json()).data as Record<string, unknown>;
+      const version = typeof data.version === "string" ? data.version : "";
+      const notice = typeof data.notice === "string" ? data.notice : "";
+      if (!version || !notice) return { kind: "error" };
+      return {
+        kind: "ok",
+        value: {
+          version,
+          notice,
+          accepted: data.accepted === true,
+          locationNoticeRequired: data.locationNoticeRequired === true,
+        },
+      };
+    }
+    if (response.status === 401) return { kind: "session_expired" };
+    return { kind: "error" };
+  } catch {
+    return { kind: "error" };
+  }
+}
+
+export type AcceptLocationNoticeOutcome =
+  | { readonly kind: "accepted" }
+  | { readonly kind: "version_mismatch" }
+  | { readonly kind: "session_expired" }
+  | { readonly kind: "invalid" }
+  | { readonly kind: "error" };
+
+export async function acceptLocationNotice(session: string, version: string): Promise<AcceptLocationNoticeOutcome> {
+  try {
+    const response = await fetch("/portal/v1/authority/location-notice/accept", {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${session}` },
+      body: JSON.stringify({ version }),
+    });
+    if (response.status === 204) return { kind: "accepted" };
+    if (response.status === 409) return { kind: "version_mismatch" };
+    if (response.status === 401) return { kind: "session_expired" };
+    if (response.status === 400) return { kind: "invalid" };
     return { kind: "error" };
   } catch {
     return { kind: "error" };

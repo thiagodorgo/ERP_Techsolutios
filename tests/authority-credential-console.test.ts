@@ -123,9 +123,10 @@ test("T-016 DTO do console: campos do agente + unidade com rótulo; NUNCA passwo
     const inexistente = await fetch(`${credUrl}/${randomUUID()}/reactivate`, { method: "POST", headers: admin });
     assert.equal(inexistente.status, 404);
 
-    // A resposta pública do LOGIN segue a allowlist {session, authorityName} — nenhum campo do console vaza.
-    const loginDto = toAuthorityLoginResponse("jwe-opaco", "Órgão Central");
-    assert.deepEqual(Object.keys(loginDto).sort(), ["authorityName", "session"]);
+    // A resposta pública do LOGIN segue a allowlist {session, authorityName, locationNoticeRequired} — nenhum campo
+    // do console vaza.
+    const loginDto = toAuthorityLoginResponse("jwe-opaco", "Órgão Central", true);
+    assert.deepEqual(Object.keys(loginDto).sort(), ["authorityName", "locationNoticeRequired", "session"]);
   });
 });
 
