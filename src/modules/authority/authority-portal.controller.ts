@@ -1,7 +1,11 @@
 import type { Request } from "express";
 
 import type { AuthorityPortalService } from "./authority-portal.service.js";
-import { AuthorityPortalBadRequestError, parseLoginRequest } from "./authority-portal.validators.js";
+import {
+  AuthorityPortalBadRequestError,
+  parseLocationNoticeAcceptRequest,
+  parseLoginRequest,
+} from "./authority-portal.validators.js";
 import type { AuthorityRemovalService } from "./authority-removal.service.js";
 import { parseRemovalRequest } from "./authority-removal.validators.js";
 
@@ -10,7 +14,8 @@ export type AuthorityRemovalServiceResolver = () => Promise<AuthorityRemovalServ
 
 export type ControllerResult = {
   readonly status: number;
-  readonly body: unknown;
+  // OPCIONAL: ausente ⇒ a rota responde status .end() SEM corpo (ex.: 204 do aceite do aviso de localização).
+  readonly body?: unknown;
 };
 
 // trust proxy fica DESLIGADO no portal-app (default do Express) → req.ip = socket, NÃO um X-Forwarded-For spoofável.
@@ -36,6 +41,17 @@ const CHALLENGE_FAILED_BODY = {
 // 401 UNIFORME para sessão ausente/expirada/forjada/audience-errada ≡ credencial não-ACTIVE (sem oráculo de revogação).
 const SESSION_INVALID_BODY = {
   error: { code: "SESSION_INVALID", message: "Sua sessão expirou por segurança. Entre novamente." },
+};
+// B-GRAVE-LOC-GATE-AUTORIDADE — 409 EXATO (2 chaves no error) quando o aceite traz versão ≠ vigente. Nada é gravado.
+const LOCATION_NOTICE_VERSION_MISMATCH_BODY = {
+  error: {
+    code: "LOCATION_NOTICE_VERSION_MISMATCH",
+    message: "A versão do aviso de localização não corresponde à vigente. Atualize e aceite novamente.",
+  },
+};
+// 400 genérico de CORPO malformado (independe da sessão → não é oráculo).
+const BAD_REQUEST_BODY = {
+  error: { code: "BAD_REQUEST", message: "Requisição inválida." },
 };
 
 // Transporte da sessão = SÓ o header Authorization (Bearer <jwe>). NUNCA lemos credentialId do corpo/query (anti-spoof
@@ -84,6 +100,43 @@ export class AuthorityPortalController {
         return { status: 429, body: RATE_LIMITED_BODY };
       case "challenge_failed":
         return { status: 400, body: CHALLENGE_FAILED_BODY };
+    }
+  }
+
+  // GET /portal/v1/authority/location-notice — estado do aviso (versão + texto + aceite + required). A credencial vem
+  // SEMPRE da sessão JWE (nunca query/body); resposta 200 {data:{version,notice,accepted,locationNoticeRequired}}.
+  async locationNotice(request: Request): Promise<ControllerResult> {
+    const service = await this.resolveService();
+    const result = await service.getLocationNoticeState(authorization(request));
+    if (result.kind === "ok") return { status: 200, body: { data: result.value } };
+    return { status: 401, body: SESSION_INVALID_BODY };
+  }
+
+  // POST /portal/v1/authority/location-notice/accept — corpo EXATO {version:string}. 204 (vigente, idempotente) /
+  // 409 LOCATION_NOTICE_VERSION_MISMATCH (divergente, sem escrita) / 400 (extra/malformado) / 401 (sessão inválida).
+  async acceptLocationNotice(request: Request): Promise<ControllerResult> {
+    const service = await this.resolveService();
+    let parsed;
+    try {
+      parsed = parseLocationNoticeAcceptRequest((request.body ?? {}) as Record<string, unknown>);
+    } catch (error) {
+      if (error instanceof AuthorityPortalBadRequestError) return { status: 400, body: BAD_REQUEST_BODY };
+      throw error;
+    }
+    const result = await service.acceptLocationNotice({
+      authorization: authorization(request),
+      version: parsed.version,
+      ip: clientIp(request),
+      userAgent: userAgent(request),
+    });
+    switch (result.kind) {
+      case "accepted":
+        // 204 SEM corpo (o DTO não vaza nada — o log é append-only interno).
+        return { status: 204, body: undefined };
+      case "version_mismatch":
+        return { status: 409, body: LOCATION_NOTICE_VERSION_MISMATCH_BODY };
+      case "session_invalid":
+        return { status: 401, body: SESSION_INVALID_BODY };
     }
   }
 
