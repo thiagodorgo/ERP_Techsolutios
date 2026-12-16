@@ -284,12 +284,16 @@ export type AuthorityEdictPrintResult = {
 
 const EDICT_MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
 
+function isControllerResult(value: PortalReportRequestContext | ControllerResult): value is ControllerResult {
+  return typeof value.status === "number";
+}
+
 export class AuthorityReportController {
   constructor(private readonly resolveReportService: AuthorityReportServiceResolver) {}
 
   async listEdicts(request: Request): Promise<ControllerResult> {
     const ctx = this.context(request);
-    if ("body" in ctx) return ctx;
+    if (isControllerResult(ctx)) return ctx;
     const service = await this.resolveReportService();
     const result = await service.listEdicts(ctx);
     if (result.kind !== "ok") return this.deny(result.kind);
@@ -298,7 +302,7 @@ export class AuthorityReportController {
 
   async printEdicts(request: Request): Promise<AuthorityEdictPrintResult> {
     const ctx = this.context(request);
-    if ("body" in ctx) return { status: ctx.status, body: ctx.body };
+    if (isControllerResult(ctx)) return { status: ctx.status, body: ctx.body };
     const service = await this.resolveReportService();
     const result = await service.printEdicts(ctx);
     if (result.kind !== "ok") return this.deny(result.kind);
