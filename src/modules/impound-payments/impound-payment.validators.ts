@@ -15,7 +15,7 @@ const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}
 
 // Campos aceitos no corpo do POST da cobrança on-line (v3 §6.1). Campo desconhecido → 400 `unknown_field`: o corpo não
 // carrega organização, valor, conta, `split` nem nada que o servidor decide sozinho.
-const CREATE_BODY_FIELDS = new Set(["payerName", "payerDocument", "methods"]);
+const CREATE_BODY_FIELDS = new Set(["payerName", "payerDocument", "methods", "clientActionId"]);
 
 export function parseRequiredUuid(value: unknown, field: string): string {
   const normalized = typeof value === "string" ? value.trim() : "";
@@ -32,6 +32,7 @@ export type CreateIntentBody = {
   readonly payerName: string;
   readonly payerDocument: string;
   readonly methods: readonly PaymentMethod[];
+  readonly clientActionId?: string;
 };
 
 export function parseCreateIntentBody(body: unknown): CreateIntentBody {
@@ -64,7 +65,21 @@ export function parseCreateIntentBody(body: unknown): CreateIntentBody {
     payerName: parsePayerName(record.payerName),
     payerDocument: parsePayerDocument(record.payerDocument),
     methods: parseMethods(record.methods),
+    clientActionId: parseClientActionId(record.clientActionId),
   };
+}
+
+// B-LEG-M03-05a (plano §6 T-16, fluxo 017) — chave de idempotência do cliente: 1..120 caracteres,
+// espelha o CHECK `impound_payment_intents_client_action_chk`. `undefined`/`null` = sem idempotência.
+export function parseClientActionId(value: unknown): string | undefined {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+  const normalized = typeof value === "string" ? value.trim() : "";
+  if (normalized.length < 1 || normalized.length > 120) {
+    throw new ImpoundPaymentError(422, "ONLINE_PAYMENT_INVALID", "client_action_id_invalid", "clientActionId must have between 1 and 120 characters.");
+  }
+  return normalized;
 }
 
 export function parsePayerName(value: unknown): string {
