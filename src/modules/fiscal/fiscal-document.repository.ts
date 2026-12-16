@@ -10,12 +10,14 @@ import { getMemoryYardRepositoryForTests } from "../yard/yard.service.js";
 import {
   FISCAL_DOCUMENT_TYPE,
   FISCAL_DOCUMENT_LIVE_STATUSES,
+  FISCAL_DOCUMENT_STATUSES,
   FiscalDocumentError,
   type FiscalDocument,
   type FiscalDocumentProcessContext,
   type FiscalDocumentProjection,
   type FiscalDocumentRecipient,
   type FiscalDocumentServiceSnapshot,
+  type FiscalDocumentStatus,
 } from "./fiscal-document.types.js";
 import type { FiscalServiceClassification, FiscalTaxRule, TenantFiscalSetting } from "./fiscal.types.js";
 
@@ -45,6 +47,7 @@ export interface FiscalDocumentRepository {
   finishRefresh(tenantId: string, documentId: string, generation: number, next: FiscalDocument, event: FiscalDocumentTransitionEvent | null): Promise<FiscalDocument | undefined>;
   releaseRefresh(tenantId: string, documentId: string, generation: number): Promise<void>;
   listByProcessIds(tenantId: string, processIds: readonly string[]): Promise<readonly FiscalDocumentProjection[]>;
+  listPaginated(tenantId: string, query: FiscalDocumentListQuery): Promise<FiscalDocumentListPage>;
   reserve(input: ReserveFiscalDocumentInput): Promise<ReserveFiscalDocumentResult>;
   findByCharge(tenantId: string, processId: string, chargeId: string): Promise<FiscalDocument | undefined>;
   findLatestTerminalByCharge(tenantId: string, processId: string, chargeId: string): Promise<FiscalDocument | undefined>;
@@ -149,6 +152,110 @@ export function parseCanonicalAmountCents(value: string): bigint {
 
 export function isoBusinessDateUtc(now: Date): string {
   return now.toISOString().slice(0, 10);
+}
+
+// STUCK (tela de documentos fiscais, referência NFSe §n): uma nota presa é PROCESSING com ISSUED há
+// 2+ dias. O threshold vive NO SERVIDOR e não no relógio do navegador — a mutação M-06 derruba esta
+// constante e o ensaio da bateria a ataca diretamente.
+export const STUCK_AFTER_MS = 2 * 24 * 60 * 60 * 1000;
+
+export type FiscalDocumentListQuery = {
+  readonly page: number;
+  readonly pageSize: number;
+  readonly status?: FiscalDocumentStatus;
+  readonly yardId?: string;
+  // null = organização inteira; array (mesmo vazio) = somente estes pátios. Falha fechada: array vazio
+  // sem grant ORGANIZATION não enxerga nada.
+  readonly scopeYardIds: readonly string[] | null;
+  readonly now: Date;
+};
+
+export type FiscalDocumentListRow = {
+  readonly id: string;
+  readonly processId: string;
+  readonly chargeId: string;
+  readonly yardId: string;
+  readonly documentType: FiscalDocument["documentType"];
+  readonly status: FiscalDocumentStatus;
+  readonly isStuck: boolean;
+  readonly totalAmount: string;
+  readonly currency: string;
+  readonly recipientRole: FiscalDocument["recipientRole"];
+  readonly number: string | null;
+  readonly issuedAt: Date | null;
+};
+
+export type FiscalDocumentListSummary = {
+  readonly total: number;
+  readonly byStatus: Readonly<Record<FiscalDocumentStatus, number>>;
+  readonly stuck: number;
+  readonly totalAmount: string;
+};
+
+export type FiscalDocumentListPage = {
+  readonly items: readonly FiscalDocumentListRow[];
+  readonly summary: FiscalDocumentListSummary;
+  readonly pagination: { readonly page: number; readonly pageSize: number; readonly totalItems: number; readonly totalPages: number };
+};
+
+export function isStuckFiscalDocument(status: FiscalDocumentStatus, issuedAt: Date | null | undefined, now: Date): boolean {
+  return status === "PROCESSING" && issuedAt != null && now.getTime() - issuedAt.getTime() >= STUCK_AFTER_MS;
+}
+
+export function emptyFiscalDocumentListSummary(): FiscalDocumentListSummary {
+  const byStatus = { DRAFT: 0, PROCESSING: 0, UNKNOWN: 0, CONFIRMED: 0, REJECTED: 0, CANCELLING: 0, CANCELLED: 0 } as Record<FiscalDocumentStatus, number>;
+  return { total: 0, byStatus, stuck: 0, totalAmount: "0.00" };
+}
+
+// Soma centavos no domínio inteiro e devolve o total canônico com 2 casas — nenhum float participa.
+function sumCanonicalAmounts(amounts: readonly string[]): string {
+  const totalCents = amounts.reduce((sum, amount) => sum + parseCanonicalAmountCents(amount), 0n);
+  const sign = totalCents < 0n ? "-" : "";
+  const absolute = totalCents < 0n ? -totalCents : totalCents;
+  return `${sign}${(absolute / 100n).toString()}.${(absolute % 100n).toString().padStart(2, "0")}`;
+}
+
+function toFiscalDocumentListRow(row: FiscalDocument, now: Date): FiscalDocumentListRow {
+  return {
+    id: row.id,
+    processId: row.processId,
+    chargeId: row.chargeId,
+    yardId: row.yardId,
+    documentType: row.documentType,
+    status: row.status,
+    isStuck: isStuckFiscalDocument(row.status, row.issuedAt, now),
+    totalAmount: row.totalAmount,
+    currency: row.currency,
+    recipientRole: row.recipientRole,
+    number: row.number ?? null,
+    issuedAt: row.issuedAt ?? null,
+  };
+}
+
+// `universe` já vem filtrado por tenant + escopo. O resumo conta ESSE UNIVERSO (as "contagens do universo
+// da organização" da referência), enquanto itens e paginação aplicam ainda status/pátio. O ordenador é
+// created_at DESC, id DESC — um determinismo estável para paginação; o totalAmount do resumo soma o
+// universo inteiro, nunca a página.
+export function buildFiscalDocumentListPage(universe: readonly FiscalDocument[], query: FiscalDocumentListQuery): FiscalDocumentListPage {
+  const byStatus = { DRAFT: 0, PROCESSING: 0, UNKNOWN: 0, CONFIRMED: 0, REJECTED: 0, CANCELLING: 0, CANCELLED: 0 } as Record<FiscalDocumentStatus, number>;
+  let stuck = 0;
+  const amounts: string[] = [];
+  for (const row of universe) {
+    byStatus[row.status] += 1;
+    if (isStuckFiscalDocument(row.status, row.issuedAt, query.now)) stuck += 1;
+    amounts.push(row.totalAmount);
+  }
+  const filtered = universe.filter((row) => (!query.status || row.status === query.status) && (!query.yardId || row.yardId === query.yardId));
+  const ordered = [...filtered].sort((left, right) => right.createdAt.getTime() - left.createdAt.getTime() || right.id.localeCompare(left.id));
+  const totalItems = ordered.length;
+  const totalPages = Math.max(1, Math.ceil(totalItems / query.pageSize));
+  const start = (query.page - 1) * query.pageSize;
+  const items = ordered.slice(start, start + query.pageSize).map((row) => toFiscalDocumentListRow(row, query.now));
+  return {
+    items,
+    summary: { total: universe.length, byStatus, stuck, totalAmount: sumCanonicalAmounts(amounts) },
+    pagination: { page: query.page, pageSize: query.pageSize, totalItems, totalPages },
+  };
 }
 
 export function computePayloadDigest(input: ReserveFiscalDocumentInput): string {
@@ -327,6 +434,15 @@ export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepositor
   async releaseRefresh(tenantId: string, documentId: string, generation: number): Promise<void> {
     const current = await this.findById(tenantId, documentId);
     if (current?.refreshGeneration === generation) this.replace(current, { ...current, refreshLeaseUntil: null });
+  }
+
+  async listPaginated(tenantId: string, query: FiscalDocumentListQuery): Promise<FiscalDocumentListPage> {
+    const universe = this.rows.filter((row) => {
+      if (row.tenantId !== tenantId) return false;
+      if (query.scopeYardIds !== null && !query.scopeYardIds.includes(row.yardId)) return false;
+      return true;
+    });
+    return buildFiscalDocumentListPage(universe, query);
   }
 
   async listByProcessIds(tenantId: string, processIds: readonly string[]): Promise<readonly FiscalDocumentProjection[]> {
