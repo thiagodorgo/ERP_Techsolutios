@@ -49,7 +49,7 @@ async function close(server: Server): Promise<void> {
 }
 
 test("B-LEG-M03-01 registra poderes e telas no catálogo fechado", () => {
-  assert.equal(M03_CONTRACT_VERSION, "m03_access@2026-12-12.b-leg-m03-09a");
+  assert.equal(M03_CONTRACT_VERSION, "m03_access@2026-12-16.b-leg-m03-06a");
   for (const permission of [...Object.values(M03_POWER_PERMISSIONS), ...Object.values(M03_SCREEN_PERMISSIONS)]) {
     assert.ok(PERMISSION_CATALOG.includes(permission), permission);
   }
