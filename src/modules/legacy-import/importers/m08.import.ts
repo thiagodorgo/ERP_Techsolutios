@@ -183,9 +183,9 @@ export async function applyLegacyM08People(input: ApplyLegacyM08PeopleInput): Pr
         return;
       }
       if (ARCHIVED.has(table)) {
-        const tableColumns = compileLegacyM08ArchivePlan(table as (typeof LEGACY_M08_ARCHIVED_TABLES)[number]);
+        const archivePlan = compileLegacyM08ArchivePlan(table as (typeof LEGACY_M08_ARCHIVED_TABLES)[number]);
         for (const row of rows) {
-          const transformed = transformLegacyRow({ sourceSystem: input.sourceSystem, table, keyColumns: [LEGACY_M08_KEY_COLUMNS[table]], columns: tableColumns }, row as LegacySourceRow);
+          const transformed = transformLegacyRow({ sourceSystem: input.sourceSystem, table, keyColumns: [LEGACY_M08_KEY_COLUMNS[table]], columns: archivePlan }, row as LegacySourceRow);
           const archiveRecord = isClosedEntry(table, row)
             ? {
                 ...transformed.record,

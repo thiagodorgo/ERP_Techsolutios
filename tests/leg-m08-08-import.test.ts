@@ -353,3 +353,22 @@ test("T-I9 documento aponta mapa para acervo", async () => {
     relationType: "1:N",
   }]);
 });
+
+test("T-I16 tabela sem linhas conta so estrutura", async () => {
+  const actions: string[] = [];
+  const result = await applyLegacyM08People({
+    sourceSystem: SOURCE_SYSTEM,
+    importBatchId: "batch-t-i16",
+    inventory: inventoryRows(),
+    rows: {},
+    target: recordingTarget(actions),
+  });
+
+  assert.equal(result.rowsRead, 0);
+  assert.equal(result.structureOnly, 4);
+  assert.equal(result.archived, 0);
+  assert.equal(result.held, 0);
+  assert.deepEqual(actions, []);
+  const source = readFileSync(new URL("../src/modules/legacy-import/importers/m08.import.ts", import.meta.url), "utf8");
+  assert.equal(source.match(/const archivePlan = compileLegacyM08ArchivePlan\(/g)?.length, 1, "M31: plano do acervo completo obrigatorio");
+});
