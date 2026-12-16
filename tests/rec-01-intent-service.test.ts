@@ -379,11 +379,13 @@ test("T-ISO-1 · R-ISO: o serviço lança TenantRowsLeakError quando o repositó
     findById: async () => undefined,
     listByProcess: async () => [rowOfB],
     findLiveByProcess: async () => undefined,
+    findByClientAction: async () => undefined,
     withProcessLock: async (_tenantId, _processId, work) =>
       work({
         loadReleaseState: async () => IN_RELEASE,
         settleableDue: async () => ({ dueCents: 35_000, overAccruedUnreconciled: false, currency: "BRL" }),
         listByProcess: async () => [rowOfB],
+        findByClientAction: async () => undefined,
         insertIntent: async () => {
           throw new Error("não deveria gravar");
         },

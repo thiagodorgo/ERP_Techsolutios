@@ -76,9 +76,17 @@ export const M03_FLOW_CONTRACTS = {
     idempotency: "tenant_actor_client_action",
   },
   "017": {
-    implementation: "planned",
-    // B-LEG-M03-09a — a mesma fronteira na cobrança on-line (checkout hospedado; sem baixa agrupada multimeio).
-    errorCodes: ["channel_disabled", "payment_mode_unset", "grouped_multimeans_historical_only", "hosted_checkout_required"],
+    implementation: "active",
+    // B-LEG-M03-05a — a criação da intenção de cobrança on-line está ATIVA: a mesma chave devolve a intenção
+    // original (replay) e a reutilização em outro processo é recusada (client_action_id_reused).
+    // B-LEG-M03-09a — a mesma fronteira (checkout hospedado; sem baixa agrupada multimeio).
+    errorCodes: [
+      "channel_disabled",
+      "payment_mode_unset",
+      "grouped_multimeans_historical_only",
+      "hosted_checkout_required",
+      "client_action_id_reused",
+    ],
     idempotency: "tenant_actor_client_action",
   },
   "018": {
