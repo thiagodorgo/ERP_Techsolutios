@@ -2686,8 +2686,8 @@ async function closeServer(server: Server): Promise<void> {
 
 // ── B-LEG-M10-03b · pré-entrada pelo app do guincho (T-03A-10 e T-03A-12) ─────────────────────────────
 // Rota e produto REAIS (`createMobileRouter` + `WorkOrderService` em memória) com o resolvedor persistente
-// INJETADO (mesmo padrão de `navigation-menu-jwt-boundaries.test.ts`). `mobile:tow:intake` é born-blocked
-// no catálogo, então a única maneira dele alcançar o ator é por este resolver — mede o gate POR AÇÃO (G-1),
+// INJETADO (mesmo padrão de `navigation-menu-jwt-boundaries.test.ts`). `mobile:tow:intake` é catalog-only
+// (nenhum papel deriva a chave), então a única maneira dele alcançar o ator é por este resolver — mede o gate POR AÇÃO (G-1),
 // nunca o header `x-permissions` (que o tenant-context intersecta com os papéis e apaga a chave).
 
 type TowIntakeApiContext = {

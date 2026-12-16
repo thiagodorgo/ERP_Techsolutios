@@ -123,7 +123,7 @@ if (!connectionString) {
       assert.equal(pairs.filter(([role]) => role === adminRole).length, 0, `${adminRole} sem par no banco`);
       for (const key of KEYS) assert.equal((ROLE_PERMISSIONS[adminRole as Role] as readonly string[]).includes(key), false, `${adminRole} sem ${key} no catálogo`);
     }
-    assert.deepEqual([...PRESENTATION_ADMIN_BORN_BLOCKED].sort(), [...KEYS, "mobile:tow:intake"].sort());
+    assert.deepEqual([...PRESENTATION_ADMIN_BORN_BLOCKED].sort(), [...KEYS].sort());
 
     // Replay sem delta e sem alteração de papel local.
     const before = JSON.stringify(pairs);
