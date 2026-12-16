@@ -66,10 +66,17 @@ class WorkOrderSyncActionTypes {
   // B-LEG-M10-03b (R4): pré-entrada do guincheiro (conclusão de OS de guincho
   // coleta os dados do veículo/motorista/dono e envia junto com a conclusão).
   static const towIntake = 'work_order.tow_complete_with_intake';
+}
 
-  // B-LEG-M10-03b (R4, §4.1) — versão do payload da pré-entrada; o servidor só
-  // aceita `tow_intake_v1` (parseTowIntakeV1).
-  static const towIntakeVersion = 'tow_intake_v1';
+// B-LEG-M10-03b (R4, §4.1) — versão do payload da pré-entrada; o servidor só
+// aceita `tow_intake_v1` (parseTowIntakeV1). Vive FORA de `*SyncActionTypes`
+// de propósito: as guardas F24 (B-SAN3-13) e R1 (B-SAN3-16) leem toda
+// `static const … = '…'` de classe `*SyncActionTypes` como TIPO DE AÇÃO, e a
+// versão do payload não é um tipo de ação.
+class TowIntakeContract {
+  const TowIntakeContract._();
+
+  static const version = 'tow_intake_v1';
 }
 
 class ExpenseSyncActionTypes {

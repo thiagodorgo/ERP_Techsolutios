@@ -34,12 +34,23 @@ const withoutBlocked = (keys: readonly string[]): string[] =>
 // Não pertence a DELEGATED_ONLY_PERMISSIONS nem a PRESENTATION_ADMIN_BORN_BLOCKED (05p-2.2.1).
 const LEGACY_IMPORT_WRITE_EXCEPTION: readonly string[] = ["legacy_import:write"];
 
-const expectedSuperAdmin = withoutBlocked([...catalog()]).filter((key) => !LEGACY_IMPORT_WRITE_EXCEPTION.includes(key));
+// B-LEG-M10-03b (R3/R4) — `mobile:tow:intake` é catalog-only: nenhum papel a recebe por DERIVAÇÃO
+// (DEFAULT_ADMIN_PERMISSIONS a exclui, como impound:record_entry_inspection e legacy_import:write); só a
+// concessão nominal individual a entrega ao guincheiro. Fica FORA dos três administradores.
+const CATALOG_ONLY_NO_ROLE: readonly string[] = ["mobile:tow:intake"];
+
+const expectedSuperAdmin = withoutBlocked([...catalog()]).filter(
+  (key) => ![...LEGACY_IMPORT_WRITE_EXCEPTION, ...CATALOG_ONLY_NO_ROLE].includes(key),
+);
 const expectedPlatformAdmin = [...expectedSuperAdmin, ...LEGACY_IMPORT_WRITE_EXCEPTION];
 const delegatedOnly = (): KeySet => new Set(DELEGATED_ONLY_PERMISSIONS as readonly string[]);
-// R4 (decisoes-dono.md:1393): tenant_admin = catálogo sem `platform:` e sem as só-delegáveis, COM as 4 born-blocked.
+// R4 (decisoes-dono.md:1393): tenant_admin = catálogo sem `platform:`, sem as só-delegáveis e sem as
+// catalog-only (mobile:tow:intake), COM as 4 born-blocked.
 const expectedTenantAdmin = [...catalog()].filter(
-  (key) => !key.startsWith("platform:") && !delegatedOnly().has(key),
+  (key) =>
+    !key.startsWith("platform:") &&
+    !delegatedOnly().has(key) &&
+    !CATALOG_ONLY_NO_ROLE.includes(key),
 );
 
 const sorted = (set: KeySet): string[] => [...set].sort();

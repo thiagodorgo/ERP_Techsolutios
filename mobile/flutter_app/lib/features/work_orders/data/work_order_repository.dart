@@ -843,7 +843,7 @@ class WorkOrderRepository extends ChangeNotifier {
       payload: {
         ...draft.toEnqueuePayload(workOrderId),
         'local_id': workOrderLocalId,
-        'version': WorkOrderSyncActionTypes.towIntakeVersion,
+        'version': TowIntakeContract.version,
       },
     );
 

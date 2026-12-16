@@ -216,7 +216,7 @@ void main() {
       expect(action.type, WorkOrderSyncActionTypes.towIntake);
       expect(
         action.payload['version'],
-        WorkOrderSyncActionTypes.towIntakeVersion,
+        TowIntakeContract.version,
       );
       expect(action.payload['local_id'], _localId);
 
@@ -234,7 +234,7 @@ void main() {
         'driver',
         'owner',
       });
-      expect(payload['version'], WorkOrderSyncActionTypes.towIntakeVersion);
+      expect(payload['version'], TowIntakeContract.version);
       expect(payload['work_order_id'], _serverId);
       for (final banned in const [
         'tenant_id',

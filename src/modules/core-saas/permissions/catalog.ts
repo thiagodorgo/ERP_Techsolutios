@@ -444,8 +444,13 @@ export const DELEGATED_ONLY_PERMISSIONS = [
 // super_admin e platform_admin passam a receber o catálogo MENOS a chave; tenant_admin deriva deste.
 // B-LEG-M10-05p (D-DONO) — `legacy_import:write` também NÃO é herdada por super_admin: só tenant_admin
 // e platform_admin a recebem nominalmente (ver TENANT_ADMIN_PERMISSIONS e ROLE_PERMISSIONS.platform_admin).
+// B-LEG-M10-03b (R4 ramo A / R3) — `mobile:tow:intake` é catalog-only: nenhum papel a recebe por derivação
+// (nem super_admin, platform_admin ou tenant_admin); só a concessão nominal individual a entrega ao guincheiro.
 export const DEFAULT_ADMIN_PERMISSIONS: Permission[] = PERMISSION_CATALOG.filter(
-  (key) => key !== "impound:record_entry_inspection" && key !== "legacy_import:write",
+  (key) =>
+    key !== "impound:record_entry_inspection" &&
+    key !== "legacy_import:write" &&
+    key !== "mobile:tow:intake",
 );
 
 export const STANDARD_ROLES = [
@@ -604,7 +609,6 @@ export const PRESENTATION_ADMIN_BORN_BLOCKED: ReadonlySet<Permission> = new Set<
   "presentation:manage",
   "presentation:void",
   "screen:patios.presentations",
-  "mobile:tow:intake", // EM-M1003-B-R3:born-blocked
 ]);
 
 // tenant_admin foi LIBERADO (decisoes-dono.md:1393, M05-08 = A): super_admin e platform_admin seguem fail-closed.

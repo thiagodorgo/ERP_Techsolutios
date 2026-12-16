@@ -12,10 +12,8 @@ import {
 } from "../work-orders/work-order.service.js";
 import { isCheckinRefusal } from "../work-orders/work-order.checkin.js";
 import {
-  parseTowIntakeV1,
   TOW_INTAKE_ACTION_TYPE,
   TOW_INTAKE_PERMISSIONS,
-  type TowIntakePayload,
 } from "../work-orders/work-order.tow-intake.js";
 import {
   ASSIGNMENT_CHANGED_CONFLICT_TYPE,
@@ -344,11 +342,11 @@ async function processAction(
 
     // B-LEG-M10-03b (R4.2 / G-1) — pré-entrada do guincheiro pelo app: SOMENTE este ramo exige, em modo `all`,
     // o canal `mobile:tow:access` E a liberação nominal `mobile:tow:intake`. A recusa sai POR ITEM (deste `try`),
-    // nunca como middleware da rota; a checagem do canal vem PRIMEIRO (razão estável distinta).
+    // nunca como middleware da rota. A checagem das DUAS chaves acontece DENTRO de `completeTowWithIntake`,
+    // DEPOIS do escopo (`getForMutation`): um técnico de campo NÃO atribuído recebe `not_assigned_to_actor`
+    // antes de qualquer `mobile_tow_*` (G-NEG do o6r07c), nunca um `mobile_tow_*` primeiro.
     if (action.type === TOW_INTAKE_ACTION_TYPE) {
-      requireTowIntakePermission(actor, action);
-      const intake = parseTowIntake(action.payload);
-      const workOrder = await service.completeTowWithIntake(actor, action.client_action_id, intake);
+      const workOrder = await service.completeTowWithIntake(actor, action.client_action_id, action.payload);
       return acceptedResult(action, workOrder);
     }
 
@@ -486,27 +484,6 @@ function requireActionPermission(
   }
 
   throw routeError(403, "FORBIDDEN", "permission_required", `One of these permissions is required: ${permission}.`);
-}
-
-// B-LEG-M10-03b (R4.2 / G-1) — as DUAS chaves do gesto de pré-entrada em modo `all`, POR ITEM: primeiro o canal
-// (`mobile:tow:access`) e, depois, a liberação nominal (`mobile:tow:intake`). Razões estáveis e distintas; nunca
-// middleware de rota — a autorização do tipo de ação é resolvida dentro de `processAction`.
-function requireTowIntakePermission(actor: AuthenticatedActor, action: MobileWorkOrderAction): void {
-  if (!actor.permissions.includes("mobile:tow:access")) {
-    throw routeError(403, "FORBIDDEN", "mobile_tow_access_required", "O canal do app de guincho não está liberado para este usuário."); // EM-M1003-B-R4:channel-action-gate
-  }
-  if (!actor.permissions.includes("mobile:tow:intake")) {
-    throw routeError(403, "FORBIDDEN", "mobile_tow_intake_required", "A pré-entrada exige a liberação nominal do administrador."); // EM-M1003-B-R4:intake-action-gate
-  }
-}
-
-function parseTowIntake(payload: unknown): TowIntakePayload {
-  try {
-    return parseTowIntakeV1(payload);
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "invalid intake payload";
-    throw routeError(400, "BAD_REQUEST", "invalid_tow_intake", message);
-  }
 }
 
 // B-LEG-M10-03b (R4.2 / R4.5) — a "régua" do servidor para o gesto de pré-entrada, consumida pelos testes de

@@ -1019,7 +1019,7 @@ class WorkOrderSyncCodec {
             : null);
 
     final payload = <String, Object?>{
-      'version': WorkOrderSyncActionTypes.towIntakeVersion,
+      'version': TowIntakeContract.version,
       'work_order_id': workOrderId,
       'drv_number': _readNonEmptyString(source['drv_number']),
       'vehicle': _towIntakeVehicle(source['vehicle']),

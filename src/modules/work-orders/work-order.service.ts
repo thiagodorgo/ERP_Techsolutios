@@ -31,7 +31,7 @@ import {
   type CheckinVerdict,
 } from "./work-order.checkin.js";
 import { fieldServiceKindOf, type FieldServiceKind } from "./work-order.field-kind.js";
-import type { TowIntakePayload } from "./work-order.tow-intake.js";
+import { parseTowIntakeV1, type TowIntakePayload } from "./work-order.tow-intake.js";
 import type {
   ActiveDispatchAtSiteResolver,
   AssignWorkOrderFromDispatchInput,
@@ -1871,18 +1871,35 @@ export class WorkOrderService {
 
   /**
    * B-LEG-M10-03b — conclusão da OS com a pré-entrada do guincho (ação `work_order.tow_complete_with_intake`,
-   * §4.1). O objeto `tow_intake_v1` já chega VALIDADO e normalizado (`parseTowIntakeV1` no sync), então a primeira
-   * escrita só acontece depois de: 404 cross-tenant/escopo (`getForMutation`), 422 se a OS já é terminal, e a
+   * §4.1). A primeira escrita só acontece depois de: 404 cross-tenant/escopo (`getForMutation`), as DUAS chaves
+   * do guincho (R4.2/G-1), a validação COMPLETA do corpo (`parseTowIntakeV1`), 422 se a OS já é terminal, e a
    * conclusão pela MESMA porta de `changeStatus` (transição + pedido de aprovação + evento + completed_at). A
    * pré-entrada fica DURÁVEL em `serviceDetails.tow_intake_v1` (coluna JSON existente, sem migration) — é o que a
    * reconciliação do bloco 03a/03d lê. Nenhuma tabela, cobrança ou processo é criado nesta fatia.
+   *
+   * A ordem escopo → chaves → corpo é proposital (o6r07c): um técnico de campo NÃO atribuído recebe
+   * `not_assigned_to_actor` (do `getForMutation`), nunca `mobile_tow_*` nem `invalid_tow_intake` — o escopo é a
+   * trava mais antiga.
    */
   async completeTowWithIntake(
     actor: WorkOrderActorContext,
     clientActionId: string,
-    intake: TowIntakePayload,
+    rawPayload: unknown,
   ): Promise<WorkOrder> {
-    const current = await this.getForMutation(actor, intake.work_order_id);
+    // Escopo ANTES do corpo: extrai só o `work_order_id` para o `getForMutation`; sem um id string não-vazio, a
+    // recusa é a MESMA do parse (`invalid_tow_intake`) — o corpo completo ainda não é lido aqui.
+    const workOrderId = readIntakeWorkOrderIdForScope(rawPayload);
+    const current = await this.getForMutation(actor, workOrderId);
+
+    // B-LEG-M10-03b (R4.2 / G-1) — as DUAS chaves do gesto de pré-entrada em modo `all`, POR ITEM: primeiro o
+    // canal (`mobile:tow:access`) e, depois, a liberação nominal (`mobile:tow:intake`). Razões estáveis e distintas.
+    if (!actor.permissions.includes("mobile:tow:access")) {
+      throw new WorkOrderError(403, "FORBIDDEN", "mobile_tow_access_required", "O canal do app de guincho não está liberado para este usuário."); // EM-M1003-B-R4:channel-action-gate
+    }
+    if (!actor.permissions.includes("mobile:tow:intake")) {
+      throw new WorkOrderError(403, "FORBIDDEN", "mobile_tow_intake_required", "A pré-entrada exige a liberação nominal do administrador."); // EM-M1003-B-R4:intake-action-gate
+    }
+
     if (WORK_ORDER_TERMINAL_STATUSES.includes(current.status)) {
       throw new WorkOrderError(
         422,
@@ -1890,6 +1907,15 @@ export class WorkOrderService {
         "tow_intake_terminal_work_order",
         "A OS já foi encerrada e não aceita pré-entrada.",
       );
+    }
+
+    // Validação COMPLETA do corpo (allowlist estrita do §4.1), só depois do escopo e das duas chaves.
+    let intake: TowIntakePayload;
+    try {
+      intake = parseTowIntakeV1(rawPayload);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "invalid_tow_intake";
+      throw new WorkOrderError(400, "BAD_REQUEST", "invalid_tow_intake", message);
     }
 
     const completed = await this.changeStatus(
@@ -3032,6 +3058,18 @@ function hasValidCoordinate(latitude: number | undefined, longitude: number | un
     Math.abs(longitude) <= 180 &&
     !(latitude === 0 && longitude === 0)
   );
+}
+
+// B-LEG-M10-03b (o6r07c) — extrai SÓ o `work_order_id` para o escopo (`getForMutation`) rodar antes da validação
+// completa do corpo. Sem um id string não-vazio, a recusa é a MESMA do parse (`invalid_tow_intake`).
+function readIntakeWorkOrderIdForScope(payload: unknown): string {
+  const record =
+    typeof payload === "object" && payload !== null && !Array.isArray(payload)
+      ? (payload as Record<string, unknown>)
+      : {};
+  const id = record.work_order_id;
+  if (typeof id === "string" && id.trim() !== "") return id.trim();
+  throw new WorkOrderError(400, "BAD_REQUEST", "invalid_tow_intake", "required_intake_field:work_order_id");
 }
 
 // Ω3F-6 — transição inválida no `cancel`: 422 (D-Ω3F-6-CANCEL), preservando código e reason do módulo.
