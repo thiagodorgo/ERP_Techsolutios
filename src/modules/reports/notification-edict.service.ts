@@ -44,7 +44,7 @@ export class NotificationEdictService {
   async print(actor: ReportActor, filters: NotificationEdictFilters): Promise<Awaited<ReturnType<typeof buildNotificationEdictDocument>>> {
     const status: NotificationEdictStatus = filters.status ?? "DUE";
     const query = await this.query(actor, { ...filters, status }, { limit: 0, offset: 0 });
-    return this.documentFromQuery(query, status);
+    return this.documentFromQuery(query);
   }
 
   // Portal reusa: query JÁ resolvida (unitIds + janela no fuso) → a MESMA paginação/allowlist.
@@ -52,7 +52,7 @@ export class NotificationEdictService {
     return paginateNotificationEdict(query, await this.repository.list(query));
   }
 
-  async documentFromQuery(query: NotificationEdictQuery, status: NotificationEdictStatus): Promise<Awaited<ReturnType<typeof buildNotificationEdictDocument>>> {
+  async documentFromQuery(query: NotificationEdictQuery): Promise<Awaited<ReturnType<typeof buildNotificationEdictDocument>>> {
     const dataset = await this.repository.list(query);
     return buildNotificationEdictDocument({ items: dataset.rows.map(toNotificationEdictItem), total: dataset.total, month: query.month });
   }

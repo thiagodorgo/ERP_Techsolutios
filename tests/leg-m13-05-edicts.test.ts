@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
@@ -181,6 +182,31 @@ async function portalGet(ctx: PortalCtx, path: string, session?: string): Promis
 type EdictListPayload = { data: { items: Array<{ plate: string | null; creditorName: string | null; status: string; statusLabel: string; [key: string]: unknown }>; total: number } };
 
 const ALLOWLIST_KEYS = ["drv", "ownerName", "creditorName", "plate", "chassis", "brand", "model", "color", "dueAt", "status", "statusLabel", "channel", "channelLabel"];
+
+test("T-ED-HY-01 documentFromQuery não conserva parâmetro status sem uso", () => {
+  const source = readFileSync(new URL("../src/modules/reports/notification-edict.service.ts", import.meta.url), "utf8");
+  assert.doesNotMatch(source, /documentFromQuery\(query:\s*NotificationEdictQuery,\s*status:/);
+  assert.doesNotMatch(source, /documentFromQuery\(query,\s*status\)/);
+});
+
+test("T-ED-HY-02 runtime descreve dependências equivalentes, não singletons compartilhados", () => {
+  const source = readFileSync(new URL("../src/modules/authority/authority-report.runtime.ts", import.meta.url), "utf8");
+  assert.doesNotMatch(source, /MESMOS\s+singletons/);
+  assert.match(source, /dependências de runtime equivalentes às filas/);
+});
+
+test("T-ED-HY-03 documento reusa o escaping comum de relatórios", () => {
+  const source = readFileSync(new URL("../src/modules/reports/notification-edict.document.ts", import.meta.url), "utf8");
+  assert.match(source, /import \{ escapeReportMarkup \} from "\.\/report\.export\.js"/);
+  assert.doesNotMatch(source, /function html\(/);
+});
+
+test("T-ED-DOC-01 contrato explicita histórico vazio fail-closed no portal por unitIds", () => {
+  const source = readFileSync(new URL("../API_CONTRACTS.md", import.meta.url), "utf8");
+  const line = source.split(/\r?\n/).find((candidate) => candidate.includes("/portal/v1/authority/reports/notification-edicts`"));
+  assert.ok(line, "rota do edital da autoridade deve estar documentada");
+  assert.match(line, /braço histórico é vazio \(fail-closed\) quando o escopo vem por `unitIds`/);
+});
 
 test("T-ED-01 console exige reports:read para lista e reports:export para documento", async (t) => {
   const { base, headers } = await erpApp(t);

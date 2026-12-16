@@ -11,8 +11,8 @@ import { createDefaultNotificationEdictService } from "../reports/notification-e
 import { AuthorityReportService } from "./authority-report.service.js";
 
 // B-LEG-M13-05a — wiring DEFAULT do edital mensal no portal da autoridade (memory×prisma pelo mesmo env-gate das
-// demais fatias). O tenant vem do BINDING de deploy (env.PORTAL_TENANT_ID); anti-abuso + access log são os MESMOS
-// singletons in-process das filas (rate-limit persistente). Secret da SESSÃO = o PRÓPRIO do authority. O serviço
+// demais fatias). O tenant vem do BINDING de deploy (env.PORTAL_TENANT_ID); anti-abuso + access log usam
+// dependências de runtime equivalentes às filas (persistentes em Prisma, isoladas em memória). Secret da SESSÃO = o PRÓPRIO do authority. O serviço
 // do relatório (NotificationEdictService) é o singleton compartilhado com o console ERP — a MESMA allowlist e o
 // MESMO documento, sem reimplementar nem fatia do braço de leitura.
 

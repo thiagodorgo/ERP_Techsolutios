@@ -351,9 +351,11 @@ if (!connectionString) {
     // Dois processos vivos sob a MESMA unidade X com o MESMO due_at: (tenant_id, service_order_id) é
     // único (um serviço → um processo), então cada um usa a SUA ordem de serviço; o `pn.id ASC` desempata.
     const vivas: Array<{ plate: string; notificationId: string }> = [];
+    // Insere o empate FORA da ordem do id esperado: sem `pn.id ASC`, a ordem física a2→a1 faria
+    // M-ED-04 sobreviver. A consulta precisa devolver a1→a2 independentemente da inserção.
     const plan: Array<{ plate: string; serviceOrderId: string; dueAt: Date; notificationId?: string }> = [
-      { plate: "XA", serviceOrderId: woX1, dueAt: sameDueAt, notificationId: "00000000-0000-4000-8000-0000000000a1" },
       { plate: "XB", serviceOrderId: woX2, dueAt: sameDueAt, notificationId: "00000000-0000-4000-8000-0000000000a2" },
+      { plate: "XA", serviceOrderId: woX1, dueAt: sameDueAt, notificationId: "00000000-0000-4000-8000-0000000000a1" },
       { plate: "YA", serviceOrderId: woY, dueAt: new Date("2026-11-25T12:00:00.000Z") },
     ];
     for (const v of plan) {

@@ -1,4 +1,5 @@
 import type { NotificationEdictItem } from "./notification-edict.types.js";
+import { escapeReportMarkup } from "./report.export.js";
 import type { ReportExportFile } from "./report.types.js";
 
 // B-LEG-M13-05a — documento de impressão do edital mensal: HTML INERTE A4-paisagem (sem script, sem
@@ -14,7 +15,7 @@ export function buildNotificationEdictDocument(input: {
   readonly total: number;
   readonly month: string;
 }): ReportExportFile {
-  const head = `<tr>${COLUMNS.map((column) => `<th>${html(column)}</th>`).join("")}</tr>`;
+  const head = `<tr>${COLUMNS.map((column) => `<th>${escapeReportMarkup(column)}</th>`).join("")}</tr>`;
   const body = input.items.map((item) => {
     const cells = [
       item.drv,
@@ -29,19 +30,19 @@ export function buildNotificationEdictDocument(input: {
       item.statusLabel,
       item.channelLabel ?? "",
     ];
-    return `<tr>${cells.map((cell) => `<td>${html(cell ?? "")}</td>`).join("")}</tr>`;
+    return `<tr>${cells.map((cell) => `<td>${escapeReportMarkup(cell ?? "")}</td>`).join("")}</tr>`;
   }).join("");
 
   const htmlDocument = `<!doctype html>
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8">
-<title>Edital mensal ${html(input.month)}</title>
+<title>Edital mensal ${escapeReportMarkup(input.month)}</title>
 <style>@page { size: A4 landscape; margin: 12mm; }</style>
 </head>
 <body>
 <table class="edital">
-<caption>Edital mensal — ${html(input.month)} (${input.total} registro${input.total === 1 ? "" : "s"})</caption>
+<caption>Edital mensal — ${escapeReportMarkup(input.month)} (${input.total} registro${input.total === 1 ? "" : "s"})</caption>
 <thead>${head}</thead>
 <tbody>${body}</tbody>
 </table>
@@ -60,11 +61,6 @@ table.edital th { background: #ececec; font-weight: 600; }
     fileName: `edital-mensal-${input.month}.html`,
     rowCount: input.items.length,
   };
-}
-
-// Mesma semântica de escaping dos XML/CSV de report.export.ts: & < > " — inerte contra injeção de markup.
-function html(value: string): string {
-  return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
 
 function isoDate(value: Date): string {

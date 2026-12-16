@@ -1,5 +1,6 @@
 import type { Request } from "express";
 
+import { recordRequestAuditBestEffort } from "../core-saas/audit/audit-request-context.js";
 import { requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
 import { createDefaultNotificationEdictService, type NotificationEdictService } from "./notification-edict.service.js";
 import type { ReportExportFile } from "./report.types.js";
@@ -24,6 +25,17 @@ export class NotificationEdictController {
     const service = await this.resolveService();
     const actor = requireTenantContext(request);
     const query = request.query as Record<string, unknown>;
-    return { status: 200, file: await service.print(actor, parseNotificationEdictFilters(query)) };
+    const filters = parseNotificationEdictFilters(query);
+    const file = await service.print(actor, filters);
+    await recordRequestAuditBestEffort(request, {
+      action: "reports.notification_edict.exported",
+      resourceType: "notification_edict_report",
+      outcome: "success",
+      severity: "info",
+      // Allowlist do RBAC_MATRIX §reports:export: usuário fica no envelope autenticado; metadata só traz
+      // os filtros validados, o formato fixo desta rota e a quantidade efetivamente exportada.
+      metadata: { filters, format: "html", quantity: file.rowCount },
+    });
+    return { status: 200, file };
   }
 }

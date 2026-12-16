@@ -97,7 +97,7 @@ export class AuthorityReportService {
     const authorized = await this.readContext.resolve(ctx, "QUEUE_LISTED");
     if ("kind" in authorized) return this.settle(startMs, authorized);
     const query = await this.buildQuery(authorized, { ...ctx, status });
-    const file = await this.deps.edicts.documentFromQuery(query, status);
+    const file = await this.deps.edicts.documentFromQuery(query);
     await this.readContext.log("QUEUE_LISTED", "AUTHORIZED", authorized);
     return this.settle(startMs, { kind: "ok", value: file });
   }
