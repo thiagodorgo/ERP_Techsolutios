@@ -234,3 +234,62 @@ test("T-I5 homonimos sem documento seguem separados", async () => {
   assert.equal(result.partiesCreated, 2);
   assert.equal(result.partiesReused, 0);
 });
+
+test("T-I7 segunda carga nao duplica nenhum destino", async () => {
+  const maps = new Map<string, string>();
+  const archives = new Set<string>();
+  const holds = new Set<string>();
+  const parties = new Set<string>();
+  const documents = new Set<string>();
+  const contacts = new Set<string>();
+  const kinds = new Set<string>();
+  const roles = new Set<string>();
+  let sequence = 0;
+  const composite = (sourceTable: string, sourceKey: string, targetModel: string) => `${sourceTable}\u0000${sourceKey}\u0000${targetModel}`;
+  const tx: M08ProjectionTargetTx = {
+    async resolveMap(sourceTable, sourceKey, targetModel) { return maps.get(composite(sourceTable, sourceKey, targetModel)) ?? null; },
+    async putMap(input) { maps.set(composite(input.sourceTable, input.sourceKey, input.targetModel), input.targetId); },
+    async archive(record) { archives.add(`${record.sourceTable}\u0000${record.sourceKey}`); },
+    async hold(issue) { holds.add(`${issue.sourceTable}\u0000${issue.sourceKeyRef}\u0000${issue.issueCode}`); },
+    async resolveProcessId() { return "process"; },
+    async ensureParty() { sequence += 1; const id = `party-${sequence}`; parties.add(id); return { id, created: true }; },
+    async ensurePartyDocument(input) { const id = `${input.partyId}:${input.type}:${input.value}`; const created = !documents.has(id); documents.add(id); return { id, created }; },
+    async ensurePartyContact(input) { const id = `${input.partyId}:${input.kind}:${input.normalizedKey}`; const created = !contacts.has(id); contacts.add(id); return { id, created }; },
+    async ensurePartyKind(input) { const id = `${input.partyId}:${input.kind}`; const created = !kinds.has(id); kinds.add(id); return { id, created }; },
+    async ensureProcessPartyRole(input) { const id = `${input.processId}:${input.partyId}:${input.role}`; const created = !roles.has(id); roles.add(id); return { id, created }; },
+    async checkpoint() {},
+  };
+  const target: M08ProjectionTarget = {
+    async resolveBranchId(id) { return id; },
+    async resolveYardId() { return null; },
+    async resolveAuthorityUnitId() { return null; },
+    async runTable(_table, _context, work) { return work(tx); },
+  };
+  const vehicle = syntheticRow("veiculos", csvColumns("veiculos"));
+  Object.assign(vehicle, {
+    ve_id: "1", ve_empresa: "EMP1", ve_data_entrada: "2024-03-10",
+    ve_prop_nome: "Pessoa Proprietaria Sintetica", ve_prop_cpfcnpj: "52998224725",
+    ve_pagador_nome: "", ve_condutor_nome: "", ve_tem_procurador: "N", ve_proc_nome: "",
+  });
+  const document = syntheticRow("veiculos_documentos", csvColumns("veiculos_documentos"));
+  Object.assign(document, {
+    vd_id: "1", vd_empresa: "EMP1", vd_data: "2024-03-10", vd_tipo_documento: "Liberacao",
+    vd_lib_nome: "Pessoa Destinataria Sintetica", vd_lib_cpfcnpj: "11144477735",
+  });
+  const input = {
+    sourceSystem: SOURCE_SYSTEM,
+    importBatchId: "batch-t-i7",
+    inventory: inventoryRows(),
+    sourceOrganizationMap: { EMP1: "branch-1" },
+    rows: { veiculos: [vehicle], veiculos_documentos: [document] },
+    target,
+  } as const;
+
+  await applyLegacyM08People(input);
+  const first = [maps.size, archives.size, holds.size, parties.size, documents.size, contacts.size, kinds.size, roles.size];
+  await applyLegacyM08People(input);
+  const second = [maps.size, archives.size, holds.size, parties.size, documents.size, contacts.size, kinds.size, roles.size];
+
+  assert.deepEqual(second, first);
+  assert.equal(parties.size, 2, "mesmo sourceKey em tabelas diferentes nao pode colidir");
+});

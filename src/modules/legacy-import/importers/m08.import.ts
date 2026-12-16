@@ -107,9 +107,13 @@ async function writeHold(target: M08ProjectionTargetTx, sourceSystem: string, ho
 }
 
 async function projectParty(target: M08ProjectionTargetTx, party: PlannedParty, result: MutableResult): Promise<void> {
-  const persisted = await target.ensureParty(party);
+  const mapIdentity = { sourceTable: party.sourceTable, sourceKey: party.sourceKey, targetModel: "Party" } as const;
+  const mappedPartyId = await target.resolveMap(mapIdentity.sourceTable, mapIdentity.sourceKey, mapIdentity.targetModel);
+  const persisted = mappedPartyId === null
+    ? await target.ensureParty(party)
+    : { id: mappedPartyId, created: false };
   if (persisted.created) result.partiesCreated += 1; else result.partiesReused += 1;
-  await target.putMap({ sourceTable: party.sourceTable, sourceKey: party.sourceKey, targetModel: "Party", targetId: persisted.id, relationType: "1:N" });
+  await target.putMap({ ...mapIdentity, targetId: persisted.id, relationType: "1:N" });
   if (party.document.documentKey !== null) {
     const document = await target.ensurePartyDocument({ partyId: persisted.id, type: party.document.documentType, value: party.document.documentKey, source: "legacy_import" });
     if (document.created) result.documents += 1;
