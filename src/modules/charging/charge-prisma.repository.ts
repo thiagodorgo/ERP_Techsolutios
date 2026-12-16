@@ -671,12 +671,13 @@ export class PrismaChargeRepository implements ChargeRepository {
   }
 
   async listAccrualCandidates(tenantId: string, limit: number): Promise<readonly string[]> {
-    // Processos com t0 (entered_at) e AINDA acumulando (frozen_at NULL). Status-agnóstico: uma vez congelado
-    // (liberação/arrematação/reciclagem), frozen_at é setado ⇒ sai do sweep (o fechamento do período final é
-    // feito pela transição que congela — PR-10/14). O(processos ativos) por tenant.
+    // Processos com t0 (entered_at) que ainda podem acumular diária: frozen_at NULL (ativa) OU congelado no ARREMATE
+    // (AUCTIONED) — o freeze no arremate (B-LEG-M06-04 §2.2) é um T_stop REVERSÍVEL (a inadimplência descongela e volta
+    // ao lote), então o processo permanece candidato; o frozen_at limita a varredura ao T_stop (RN-DIA-04). Congelamentos
+    // terminais (liberação/reciclagem/encerramento) saem do sweep. O(processos ativos) por tenant.
     const rows = await this.client.$queryRaw<Array<{ id: string }>>`
       SELECT id FROM impound_processes
-      WHERE tenant_id = ${tenantId}::uuid AND entered_at IS NOT NULL AND frozen_at IS NULL
+      WHERE tenant_id = ${tenantId}::uuid AND entered_at IS NOT NULL AND (frozen_at IS NULL OR status = 'AUCTIONED')
       ORDER BY entered_at ASC
       LIMIT ${limit}
     `;

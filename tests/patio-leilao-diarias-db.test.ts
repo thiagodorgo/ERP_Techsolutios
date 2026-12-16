@@ -541,18 +541,18 @@ if (!connectionString) {
 
   // ────────────────────────────── §5.1 a cadeia real ──────────────────────────────
 
-  test("L1 · arremate sem diária lançada: o recordSale lança as 90 sem congelar; o encerramento congela; liquidação 3750.00 / 4250.00", async () => {
+  test("L1 · arremate sem diária lançada: o recordSale lança as 90 e congela no arremate; o encerramento reusa o congelamento; liquidação 3750.00 / 4250.00", async () => {
     const ctx = await seed("L1", { status: "AUCTION_ELIGIBLE" });
     const auction = await createDefaultAuctionService();
     await lotViaService(ctx);
     await auction.recordSale(actor(ctx), ctx.processId, saleBody());
     assert.deepEqual(
       { linhas: await count(ctx, "LINES"), diarias: await count(ctx, "DAILY"), congelado: (await row(ctx)).frozen_at !== null },
-      { linhas: 91, diarias: 90, congelado: false },
-      "L1: logo depois do recordSale, antes do closeAuction",
+      { linhas: 91, diarias: 90, congelado: true },
+      "L1: o recordSale congela a dívida no instante do arremate",
     );
     await auction.closeAuction(actor(ctx), ctx.processId, { round_number: 1, payment_confirmed: true });
-    assert.notEqual((await row(ctx)).frozen_at, null, "o encerramento congela");
+    assert.notEqual((await row(ctx)).frozen_at, null, "L1: o encerramento mantém o congelamento");
     const dist = await (await createDefaultAuctionSettlementService()).distribute(actor(ctx), ctx.processId, {});
     assert.deepEqual(cascadeOf(dist), { creditoDoPatio: "3750.00", saldoDoExDono: "4250.00", somaDoRateioIgualAoLance: true });
     await assertChainValid(ctx);
@@ -640,7 +640,7 @@ if (!connectionString) {
     const result = await outcome(() => auction.closeAuction(actor(ctx), ctx.processId, { round_number: 1, payment_confirmed: true }));
     assert.deepEqual(
       { resultado: result, estado: (await row(ctx)).status, congeladoAntesDoEncerramento: frozenBefore !== null },
-      { resultado: "409 auction_daily_charges_unpostable", estado: "AUCTIONED", congeladoAntesDoEncerramento: false },
+      { resultado: "409 auction_daily_charges_unpostable", estado: "AUCTIONED", congeladoAntesDoEncerramento: true },
     );
   });
 
@@ -687,7 +687,7 @@ if (!connectionString) {
   });
 
   // E10.2: o L8 se divide. O L8a prova a inadimplência; o L8b percorre a revenda pela API pública do serviço.
-  test("L8a · arremate e inadimplência pelo serviço: depois de cada um, frozen_at nulo e candidato da varredura; a varredura em seguida lança as diárias até agora (90)", async () => {
+  test("L8a · arremate e inadimplência pelo serviço: o arremate congela e segue candidato; a inadimplência descongela e volta ao lote; a varredura em seguida lança as diárias até agora (90)", async () => {
     const ctx = await seed("L8a", { status: "AUCTION_ELIGIBLE" });
     const auction = await createDefaultAuctionService();
     await lotViaService(ctx);
@@ -698,11 +698,11 @@ if (!connectionString) {
     await (await createDefaultChargeService()).accrueTenantScan(ctx.tenantId, new Date());
     assert.deepEqual(
       { afterSale, afterDefault, diariasDepoisDaVarredura: await count(ctx, "DAILY") },
-      { afterSale: { congelado: false, candidato: true }, afterDefault: { congelado: false, candidato: true, estado: "LOTTED" }, diariasDepoisDaVarredura: 90 },
+      { afterSale: { congelado: true, candidato: true }, afterDefault: { congelado: false, candidato: true, estado: "LOTTED" }, diariasDepoisDaVarredura: 90 },
     );
   });
 
-  test("L8b · revenda pelo serviço: edital, avaliação e relote da rodada 3; o 2º arremate passa; frozen_at nulo até o encerramento; 90 diárias, nenhuma faltando", async () => {
+  test("L8b · revenda pelo serviço: edital, avaliação e relote da rodada 3; o 2º arremate congela no ato e o encerramento reusa; 90 diárias, nenhuma faltando", async () => {
     const ctx = await seed("L8b", { status: "AUCTION_ELIGIBLE" });
     const auction = await createDefaultAuctionService();
     await lotViaService(ctx);
@@ -724,7 +724,7 @@ if (!connectionString) {
     const state = await (await createDefaultChargeService()).getReleaseChargeState(ctx.tenantId, ctx.processId);
     assert.deepEqual(
       { afterResale, congeladoNoEncerramento: (await row(ctx)).frozen_at !== null, diarias: await count(ctx, "DAILY"), devidas: state?.nAccrueAtFreeze, faltando: state?.dailyShortfall },
-      { afterResale: { criado: true, congelado: false }, congeladoNoEncerramento: true, diarias: 90, devidas: 90, faltando: 0 },
+      { afterResale: { criado: true, congelado: true }, congeladoNoEncerramento: true, diarias: 90, devidas: 90, faltando: 0 },
     );
   });
 
@@ -786,7 +786,7 @@ if (!connectionString) {
 
   async function directCase(label: string, kind: "close" | "scrap" | "unrecoverable", dailies: number, basisFor: (ctx: Ctx, occurredAt: Date) => unknown) {
     const occurredAt = new Date();
-    const ctx = await seedThreeOwed(label, ACT_STATUS[kind], occurredAt, null, dailies);
+    const ctx = await seedThreeOwed(label, ACT_STATUS[kind], occurredAt, kind === "close" ? occurredAt : null, dailies);
     if (kind === "scrap") await twoDesertedRounds(ctx);
     const result = await outcome(() => atomicFor(kind, ctx, basisFor(ctx, occurredAt), occurredAt));
     const process = await row(ctx);
@@ -794,23 +794,23 @@ if (!connectionString) {
   }
 
   for (const [id, kind] of [["DB-1", "close"], ["DB-2", "scrap"], ["DB-3", "unrecoverable"]] as const) {
-    test(`${id} · ${kind}: base com expectedDailyCount = 3 e livro sem diária: 409 auction_daily_charges_missing; nada congela`, async () => {
+    test(`${id} · ${kind}: base com expectedDailyCount = 3 e livro sem diária: 409 auction_daily_charges_missing; congelamento intocado`, async () => {
       const observed = await directCase(id, kind, 0, (ctx, occurredAt) => ({ expectedDailyCount: 3, enteredAt: ctx.enteredAt, frozenAt: occurredAt }));
-      assert.deepEqual(observed, { resultado: "409 auction_daily_charges_missing", estado: ACT_STATUS[kind], congelado: false });
+      assert.deepEqual(observed, { resultado: "409 auction_daily_charges_missing", estado: ACT_STATUS[kind], congelado: kind === "close" });
     });
   }
 
   for (const [id, kind] of [["DB-4a", "close"], ["DB-4b", "scrap"], ["DB-4c", "unrecoverable"]] as const) {
     test(`${id} · ${kind}: livro completo (3) e SÓ o frozenAt da base errado: 409 concurrent_custody_append; nada gravado`, async () => {
       const observed = await directCase(id, kind, 3, (ctx, occurredAt) => ({ expectedDailyCount: 3, enteredAt: ctx.enteredAt, frozenAt: new Date(occurredAt.getTime() - HOUR) }));
-      assert.deepEqual(observed, { resultado: "409 concurrent_custody_append", estado: ACT_STATUS[kind], congelado: false });
+      assert.deepEqual(observed, { resultado: "409 concurrent_custody_append", estado: ACT_STATUS[kind], congelado: kind === "close" });
     });
   }
 
   for (const [id, kind] of [["DB-7a", "close"], ["DB-7b", "scrap"], ["DB-7c", "unrecoverable"]] as const) {
-    test(`${id} · ${kind}: livro completo (3) e base com expectedDailyCount uma abaixo (2): 409 concurrent_custody_append; nada congela`, async () => {
+    test(`${id} · ${kind}: livro completo (3) e base com expectedDailyCount uma abaixo (2): 409 concurrent_custody_append; congelamento intocado`, async () => {
       const observed = await directCase(id, kind, 3, (ctx, occurredAt) => ({ expectedDailyCount: 2, enteredAt: ctx.enteredAt, frozenAt: occurredAt }));
-      assert.deepEqual(observed, { resultado: "409 concurrent_custody_append", estado: ACT_STATUS[kind], congelado: false });
+      assert.deepEqual(observed, { resultado: "409 concurrent_custody_append", estado: ACT_STATUS[kind], congelado: kind === "close" });
     });
   }
 
@@ -901,7 +901,7 @@ if (!connectionString) {
       : { fusoA: "America/Sao_Paulo", fusoB: "UTC", t0: new Date(base + 4 * HOUR) };
   }
 
-  test("K3 · o fuso do pátio muda logo depois do fechamento (o devido sobe uma diária): o encerramento recusa com 409 e não congela; a nova chamada lança e passa; o crédito é o devido no fuso novo", async () => {
+  test("K3 · o fuso do pátio muda logo depois do arremate (o devido sobe uma diária): o encerramento recusa com 409 e mantém o congelamento do arremate; a nova chamada lança e passa; o crédito é o devido no fuso novo", async () => {
     const { fusoA, fusoB, t0 } = calendarScenario();
     const ctx = await seed("K3", { status: "AUCTION_ELIGIBLE", model: "CALENDAR", enteredAt: t0, yardTimezone: fusoA });
     const auction = await createDefaultAuctionService();
@@ -923,7 +923,7 @@ if (!connectionString) {
     const first = await outcome(() => racing.closeAuction(actor(ctx), ctx.processId, { round_number: 1, payment_confirmed: true }));
     const afterFirst = await row(ctx);
     const firstObserved = { primeira: first.slice(0, 3), estado: afterFirst.status, congelado: afterFirst.frozen_at !== null, portaChamada: switched };
-    assert.deepEqual(firstObserved, { primeira: "409", estado: "AUCTIONED", congelado: false, portaChamada: true });
+    assert.deepEqual(firstObserved, { primeira: "409", estado: "AUCTIONED", congelado: true, portaChamada: true });
     await auction.closeAuction(actor(ctx), ctx.processId, { round_number: 1, payment_confirmed: true });
     const owedInB = (await charge.getReleaseChargeState(ctx.tenantId, ctx.processId))?.nAccrueAtFreeze ?? -1;
     const dist = await (await createDefaultAuctionSettlementService()).distribute(actor(ctx), ctx.processId, {});
@@ -1004,12 +1004,12 @@ if (!connectionString) {
     assert.deepEqual({ resultado: await outcome(run), liquidacoes: await count(ctx, "SETTLEMENTS") }, { resultado: "aceito", liquidacoes: 1 });
   });
 
-  test("K7 · o fuso do pátio muda numa transação aberta enquanto o encerramento congela: o encerramento espera a trava do pátio e recusa 409 concurrent_custody_append; segue AUCTIONED sem congelar", async () => {
+  test("K7 · o fuso do pátio muda numa transação aberta enquanto o encerramento confere o congelamento: o encerramento espera a trava do pátio e recusa 409 concurrent_custody_append; segue AUCTIONED congelado do arremate", async () => {
     const today = new Date();
     const occurredAt = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate()) - MS_PER_DAY + HOUR);
     const t0 = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate()) - 11 * MS_PER_DAY + 12 * HOUR);
     const owedInA = summarizeAccrual({ t0, asOf: occurredAt, timezone: "America/Sao_Paulo", model: "CALENDAR", cap: "SIX_MONTHS", suspensions: [] }).nAccrue;
-    const ctx = await seed("K7", { status: "AUCTIONED", model: "CALENDAR", enteredAt: t0, yardTimezone: "America/Sao_Paulo" });
+    const ctx = await seed("K7", { status: "AUCTIONED", model: "CALENDAR", enteredAt: t0, yardTimezone: "America/Sao_Paulo", frozenAt: occurredAt });
     await seedDailies(ctx, owedInA);
     const holder = holdYardTimezone(ctx.yardId as string, "UTC");
     await holder.updated;
@@ -1026,7 +1026,7 @@ if (!connectionString) {
     const process = await row(ctx);
     assert.deepEqual(
       { pendenteComATravaDoPatio: pendingWhileHeld, resultado: result, estado: process.status, congelado: process.frozen_at !== null },
-      { pendenteComATravaDoPatio: true, resultado: "409 concurrent_custody_append", estado: "AUCTIONED", congelado: false },
+      { pendenteComATravaDoPatio: true, resultado: "409 concurrent_custody_append", estado: "AUCTIONED", congelado: true },
     );
   });
 
@@ -1493,21 +1493,21 @@ ${thaw.out}`;
 
   // ────────────────────────────── F1b: E9.4 os congelamentos legados convergem para a P7 ──────────────────────────────
 
-  test("W1 · legado AUCTIONED congelado há 5 dias (venda de 8000.00, 5 diárias), pagamento confirmado agora: frozen_at = instante do encerramento; 5 diárias, period_seq 1 a 5; crédito 350.00, saldo 7650.00", async () => {
+  test("W1 · legado AUCTIONED congelado há 5 dias (venda de 8000.00, 5 diárias), pagamento confirmado agora: frozen_at do legado é REUSADO; 5 diárias, period_seq 1 a 5; crédito 350.00, saldo 7650.00", async () => {
     const ctx = await seedLegacyFrozen("W1", "AUCTIONED");
     await seedSoldAttempt(ctx);
     assert.equal(await count(ctx, "DAILY"), 5, "pré-condição: 5 diárias no livro");
     await (await createDefaultAuctionService()).closeAuction(actor(ctx), ctx.processId, { round_number: 1, payment_confirmed: true });
-    const frozenAtClose = (await frozenMs(ctx)) === (await lastEventAt(ctx, "AUCTION_CLOSED"));
+    const congelamentoReusadoDoLegado = (await frozenMs(ctx)) === (ctx.frozenAt?.getTime() ?? -1);
     const seqs = await dailySeqs(ctx);
     const dist = await (await createDefaultAuctionSettlementService()).distribute(actor(ctx), ctx.processId, {});
     assert.deepEqual(
-      { congelamentoNoEncerramento: frozenAtClose, seqs, ...cascadeOf(dist) },
-      { congelamentoNoEncerramento: true, seqs: [1, 2, 3, 4, 5], creditoDoPatio: "350.00", saldoDoExDono: "7650.00", somaDoRateioIgualAoLance: true },
+      { congelamentoReusadoDoLegado, periodos: await suspensionsOfDb(ctx), seqs, ...cascadeOf(dist) },
+      { congelamentoReusadoDoLegado: true, periodos: [], seqs: [1, 2, 3, 4, 5], creditoDoPatio: "350.00", saldoDoExDono: "7650.00", somaDoRateioIgualAoLance: true },
     );
   });
 
-  test("W2 · ESTADO SEMEADO (P-LEILAO-REVENDA-SEM-CAMINHO): legado LOTTED congelado há 5 dias com a venda antiga e a inadimplência gravadas e a rodada 3 em lote: o recordSale descongela e mantém 5; o encerramento congela no instante dele; 5 sem repetição; crédito 350.00, saldo 7650.00", async () => {
+  test("W2 · ESTADO SEMEADO (P-LEILAO-REVENDA-SEM-CAMINHO): legado LOTTED congelado há 5 dias com a venda antiga e a inadimplência gravadas e a rodada 3 em lote: o recordSale descongela o legado e congela no arremate mantendo 5; o encerramento reusa; 5 sem repetição; crédito 350.00, saldo 7650.00", async () => {
     const ctx = await seedLegacyFrozen("W2", "LOTTED");
     await seedSoldAttempt(ctx);
     await seedNoPaymentAttempt(ctx, 2, 1);
@@ -1523,7 +1523,7 @@ ${thaw.out}`;
     const dist = await (await createDefaultAuctionSettlementService()).distribute(actor(ctx), ctx.processId, {});
     assert.deepEqual(
       { afterSale, congelamentoNoEncerramento: frozenAtClose, seqs, ...cascadeOf(dist) },
-      { afterSale: { arremate: "aceito", congelado: false, diarias: 5 }, congelamentoNoEncerramento: true, seqs: [1, 2, 3, 4, 5], creditoDoPatio: "350.00", saldoDoExDono: "7650.00", somaDoRateioIgualAoLance: true },
+      { afterSale: { arremate: "aceito", congelado: true, diarias: 5 }, congelamentoNoEncerramento: false, seqs: [1, 2, 3, 4, 5], creditoDoPatio: "350.00", saldoDoExDono: "7650.00", somaDoRateioIgualAoLance: true },
     );
   });
 
@@ -1647,11 +1647,11 @@ ${thaw.out}`;
     const dist = await (await createDefaultAuctionSettlementService()).distribute(actor(ctx), ctx.processId, {});
     assert.deepEqual(
       { afterSweep, afterSale, periodos: await suspensionsOfDb(ctx), ...cascadeOf(dist) },
-      { afterSweep: { lancadas: 0, diarias: 90 }, afterSale: { diarias: 90, congelado: false }, periodos: [{ from: prepAt.getTime(), to: frozenAtMs }], creditoDoPatio: "3750.00", saldoDoExDono: "4250.00", somaDoRateioIgualAoLance: true },
+      { afterSweep: { lancadas: 0, diarias: 90 }, afterSale: { diarias: 90, congelado: true }, periodos: [{ from: prepAt.getTime(), to: frozenAtMs }], creditoDoPatio: "3750.00", saldoDoExDono: "4250.00", somaDoRateioIgualAoLance: true },
     );
   });
 
-  test("S5 · (E11.1-E) arremate e inadimplência mantêm o período aberto da preparação; varredura lança 0; 90 diárias; frozen_at nulo", async () => {
+  test("S5 · (E11.1-E) o arremate fecha o período da preparação; a inadimplência descongela; varredura lança 0; 90 diárias; frozen_at nulo", async () => {
     const ctx = await seed("S5", { status: "AUCTION_ELIGIBLE", enteredAt: ago(95) });
     const charge = await createDefaultChargeService();
     const t0 = ctx.enteredAt.getTime();
@@ -1660,11 +1660,12 @@ ${thaw.out}`;
     await prepBackdated(ctx, prepAt, new Date(t0 + 92 * MS_PER_DAY));
     const auction = await createDefaultAuctionService();
     await auction.recordSale(actor(ctx), ctx.processId, saleBody());
+    const frozenAtSale = await frozenMs(ctx);
     await auction.defaultAuction(actor(ctx), ctx.processId, { round_number: 2 });
     const sweep = await charge.accrueProcess(ctx.tenantId, ctx.processId, new Date(), ctx.userId);
     assert.deepEqual(
-      { lancadas: sweep.accrued, diarias: await count(ctx, "DAILY"), congelado: (await row(ctx)).frozen_at !== null, periodos: await suspensionsOfDb(ctx) },
-      { lancadas: 0, diarias: 90, congelado: false, periodos: [{ from: prepAt.getTime(), to: undefined }] },
+      { lancadas: sweep.accrued, diarias: await count(ctx, "DAILY"), congelado: (await row(ctx)).frozen_at !== null, periodos: (await suspensionsOfDb(ctx)).map((s) => ({ from: s.from, aberto: s.to === undefined })) },
+      { lancadas: 0, diarias: 90, congelado: false, periodos: [{ from: prepAt.getTime(), aberto: false }, { from: frozenAtSale, aberto: true }] },
     );
   });
 

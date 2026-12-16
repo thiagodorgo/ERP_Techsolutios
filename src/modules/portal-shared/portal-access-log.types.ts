@@ -43,6 +43,10 @@ export const PORTAL_ACTIONS = [
   // carrega placa, unitId, PII, tenant_id externo, storage key ou opaque ref — só credKey (HMAC)/ipHash/outcome.
   "QUEUE_LISTED",
   "DASHBOARD_VIEWED",
+  // B-GRAVE-LOC-GATE-AUTORIDADE (aditivo): LOCATION_NOTICE_ACCEPTED = aceite versionado do aviso de localização
+  // (I10: quem/o quê/quando — o QUÊ é a versão aceita, não PII). A migração 20261214211500_authority_location_notice
+  // reescreve o CHECK de action com a lista COMPLETA (16 vigentes + 1). MESMA allowlist §2.8; process_id NULL.
+  "LOCATION_NOTICE_ACCEPTED",
 ] as const;
 export type PortalAction = (typeof PORTAL_ACTIONS)[number];
 
