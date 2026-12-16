@@ -136,6 +136,7 @@
  "GET /api/v1/impound-presentations": "{patios}",
  "GET /api/v1/impound-processes": "{patios}",
  "GET /api/v1/impound-processes/:processId": "{patios}",
+ "GET /api/v1/impound-processes/:processId/issuing-letterhead": "{patios}",
  "GET /api/v1/impound-processes/:processId/auction": "{patios}",
  "GET /api/v1/impound-processes/:processId/auction/settlement": "{patios}",
  "GET /api/v1/impound-processes/:processId/charge-comments": "{patios}",
