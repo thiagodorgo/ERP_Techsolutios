@@ -56,9 +56,11 @@ export type MaintenanceOrderDetail = {
 };
 
 // Sugestão de hodômetro (GET /odometer-suggestion) — null honesto sem histórico (D-007, nunca inventa).
+// source "traccar" = MAIOR amostra válida de telemetria (quando vehicles+telemetry ON); recordedAt é o carimbo dela.
 export type OdometerSuggestion = {
   readonly suggestedOdometer: number;
-  readonly source: "fuel_log" | "maintenance_order";
+  readonly source: "fuel_log" | "maintenance_order" | "traccar";
+  readonly recordedAt: string | null;
 };
 
 export type MaintenanceOrdersPagination = {

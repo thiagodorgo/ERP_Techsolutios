@@ -23,6 +23,10 @@ export type RunMaintenanceDueNotificationsContext = {
   readonly recipientUserIds: readonly string[];
   readonly now?: Date;
   readonly windowDays?: number;
+  /** B-FROTA-TRACCAR-KM — odômetro EFETIVO por viatura (leitura sem escrita; alimenta só metadados). */
+  readonly resolveEffectiveOdometerByVehicle?: (
+    vehicleIds: readonly string[],
+  ) => Promise<ReadonlyMap<string, number>>;
 };
 
 export async function runMaintenanceDueNotifications(
@@ -33,9 +37,14 @@ export async function runMaintenanceDueNotifications(
   const until = new Date(now.getTime() + windowDays * MILLIS_PER_DAY);
 
   const dueOrders = await context.repository.listDuePreventive(context.tenantId, now, until);
+  const effectiveByVehicle = context.resolveEffectiveOdometerByVehicle
+    ? await context.resolveEffectiveOdometerByVehicle(dueOrders.map((order) => order.vehicleId))
+    : undefined;
   const created: Notification[] = [];
 
   for (const order of dueOrders) {
+    const effectiveOdometer = effectiveByVehicle?.get(order.vehicleId);
+
     for (const recipientUserId of context.recipientUserIds) {
       const notification = await context.notificationService.createNotification({
         tenantId: context.tenantId,
@@ -54,6 +63,7 @@ export async function runMaintenanceDueNotifications(
           maintenanceOrderId: order.id,
           vehicleId: order.vehicleId,
           scheduledFor: order.scheduledFor,
+          ...(effectiveOdometer !== undefined ? { effectiveOdometer } : {}),
         },
       });
 

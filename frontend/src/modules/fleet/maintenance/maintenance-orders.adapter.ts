@@ -450,8 +450,10 @@ export function adaptOdometerSuggestion(response: unknown): OdometerSuggestion |
   const suggestedOdometer = readNumber(data, ["suggestedOdometer", "suggested_odometer"]);
   if (suggestedOdometer === undefined || !Number.isFinite(suggestedOdometer)) return null;
   const rawSource = readString(data, ["source"]);
-  const source: OdometerSuggestion["source"] = rawSource === "maintenance_order" ? "maintenance_order" : "fuel_log";
-  return { suggestedOdometer, source };
+  const source: OdometerSuggestion["source"] =
+    rawSource === "maintenance_order" || rawSource === "traccar" ? rawSource : "fuel_log";
+  const recordedAt = readString(data, ["recordedAt", "recorded_at"]) ?? null;
+  return { suggestedOdometer, source, recordedAt };
 }
 
 function coerceItemType(value: string | undefined): MaintenanceItemType {

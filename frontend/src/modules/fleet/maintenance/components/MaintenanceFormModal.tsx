@@ -101,7 +101,9 @@ function formatOdometer(value: number): string {
 }
 
 function suggestionSourceLabel(source: OdometerSuggestion["source"]): string {
-  return source === "fuel_log" ? "em um abastecimento" : "em uma manutenção anterior";
+  if (source === "fuel_log") return "em um abastecimento";
+  if (source === "traccar") return "pela telemetria da viatura";
+  return "em uma manutenção anterior";
 }
 
 export function MaintenanceFormModal({

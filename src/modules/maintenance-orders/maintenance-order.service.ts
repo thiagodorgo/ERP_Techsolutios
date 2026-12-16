@@ -31,6 +31,10 @@ import {
   type MaintenanceOrderRepository,
 } from "./maintenance-order.repository.js";
 import type {
+  FleetOdometerSuggestion,
+  TraccarOdometerSample,
+} from "./maintenance-order.fleet-odometer.js";
+import type {
   ListMaintenanceOrdersInput,
   ListMaintenanceOrdersResult,
   MaintenanceOrder,
@@ -118,6 +122,13 @@ export type MaintenanceOrderReferenceResolvers = {
   readonly reverseStockExit?: (actor: MaintenanceOrderActorContext, itemId: string) => Promise<void>;
   /** Ω4C PR-08b — existe baixa ATIVA (não estornada) deste item? (trava de edição RN-BAIXA-07 + badge). */
   readonly hasActiveStockExit?: (actor: MaintenanceOrderActorContext, itemId: string) => Promise<boolean>;
+  /** B-FROTA-TRACCAR-KM — módulos provisionados da organização (formas canônicas; escopo CA-03). */
+  readonly enabledModulesForTenant?: (actor: MaintenanceOrderActorContext) => Promise<readonly string[]>;
+  /** B-FROTA-TRACCAR-KM — amostras de telemetria POR VIATURA (maior odômetro Traccar). */
+  readonly listTraccarOdometerSamples?: (
+    actor: MaintenanceOrderActorContext,
+    vehicleId: string,
+  ) => Promise<readonly TraccarOdometerSample[]>;
 };
 
 export type MaintenanceOrderDetailResult = {
@@ -126,10 +137,7 @@ export type MaintenanceOrderDetailResult = {
   readonly totals: MaintenanceOrderTotals;
 };
 
-export type MaintenanceOdometerSuggestion = {
-  readonly suggestedOdometer: number;
-  readonly source: "fuel_log" | "maintenance_order";
-} | null;
+export type MaintenanceOdometerSuggestion = FleetOdometerSuggestion | null;
 
 const EMPTY_TOTALS: MaintenanceOrderTotals = { totalServices: 0, totalProducts: 0, total: 0, itemCount: 0 };
 
@@ -423,8 +431,9 @@ export class MaintenanceOrderService {
     return resolver ? resolver(actor, itemId) : false;
   }
 
-  // GET /maintenance-orders/odometer-suggestion — maior odômetro conhecido da viatura (max fuel/maintenance),
-  // reusando os resolvers existentes. Sem histórico → null (não inventa). O guard monotônico (422) permanece.
+  // GET /maintenance-orders/odometer-suggestion — maior odômetro conhecido da viatura (max fuel/maintenance/traccar).
+  // Sem histórico → null (não inventa). A telemetria só participa com `vehicles` E `telemetry` ligados (CA-03);
+  // o odômetro nunca regride (CA-05); km manual segue soberano (CA-06). O guard monotônico (422) permanece.
   async odometerSuggestion(
     actor: MaintenanceOrderActorContext,
     vehicleId: string,
@@ -439,17 +448,33 @@ export class MaintenanceOrderService {
         : Promise.resolve(undefined),
     ]);
 
-    if (maxMaintenance === undefined && maxFuel === undefined) {
-      return null;
-    }
+    const manualCandidates = [maxMaintenance, maxFuel].filter(
+      (value): value is number => value !== undefined,
+    );
+    const manualOdometer = manualCandidates.length > 0 ? Math.max(...manualCandidates) : undefined;
 
-    const maintenanceValue = maxMaintenance ?? -Infinity;
-    const fuelValue = maxFuel ?? -Infinity;
-    // Empate ou fuel maior → fonte fuel_log (o toast do AutEM cita o abastecimento).
-    if (fuelValue >= maintenanceValue) {
-      return { suggestedOdometer: fuelValue, source: "fuel_log" };
-    }
-    return { suggestedOdometer: maintenanceValue, source: "maintenance_order" };
+    const { resolveFleetOdometerSuggestion } = await import("./maintenance-order.fleet-odometer.js");
+
+    return resolveFleetOdometerSuggestion(normalizedVehicleId, {
+      enabledModulesForTenant: () => this.enabledModulesForTenant(actor),
+      listTraccarOdometerSamples: (id) => this.listTraccarOdometerSamples(actor, id),
+      manualOdometer,
+    });
+  }
+
+  private async enabledModulesForTenant(actor: MaintenanceOrderActorContext): Promise<readonly string[]> {
+    const resolver = this.references.enabledModulesForTenant;
+
+    return resolver ? await resolver(actor) : [];
+  }
+
+  private async listTraccarOdometerSamples(
+    actor: MaintenanceOrderActorContext,
+    vehicleId: string,
+  ): Promise<readonly TraccarOdometerSample[]> {
+    const resolver = this.references.listTraccarOdometerSamples;
+
+    return resolver ? await resolver(actor, vehicleId) : [];
   }
 
   /**
@@ -680,6 +705,33 @@ function createDefaultReferenceResolvers(): MaintenanceOrderReferenceResolvers {
         return await service.getMaxOdometerForVehicle(actor, vehicleId);
       } catch {
         return undefined;
+      }
+    },
+    // B-FROTA-TRACCAR-KM — módulos provisionados da organização (formas canônicas). Emula o MEU gate de módulos
+    // (module-gate.middleware.ts): a telemetria só participa da sugestão quando `vehicles` E `telemetry` estão ON.
+    enabledModulesForTenant: async (actor) => {
+      const { createCoreSaasService } = await import("../core-saas/core-saas-runtime.js");
+      const { normalizeModuleKeys } = await import("../platform/platform-modules.service.js");
+      const core = await createCoreSaasService();
+      const tenant = await core.getTenantForActor(actor.tenantId, actor.tenantId);
+
+      return normalizeModuleKeys(tenant.modules);
+    },
+    // B-FROTA-TRACCAR-KM — amostras de telemetria POR VIATURA (maior odômetro Traccar válido). Só existe em
+    // modo Prisma (a telemetria é fato do banco); em memória devolve vazio → a sugestão fica no manual.
+    listTraccarOdometerSamples: async (actor, vehicleId) => {
+      try {
+        const { listVehicleTraccarOdometerSamplesPrisma } = await import(
+          "./maintenance-order.fleet-odometer.js"
+        );
+        const { withTenantRls } = await import("../../database/rls.js");
+        const { prisma } = await import("../../database/prisma.js");
+
+        return await withTenantRls(prisma, actor.tenantId, (tx) =>
+          listVehicleTraccarOdometerSamplesPrisma(tx, actor.tenantId, vehicleId),
+        );
+      } catch {
+        return [];
       }
     },
     // Efeito de domínio (service→service): cria a ScheduledNotification via o motor PR-04. O ator de manutenção
