@@ -4,7 +4,7 @@
 import type { LegacyColumnInventoryRow } from "../legacy-column-plan.js";
 import type { LegacyHistoricalRecordInput } from "../legacy-import.types.js";
 import type { LegacyImportIssueDraft } from "../legacy-import-issues.types.js";
-import { legacyIssueKeyRef } from "../legacy-import-issues.service.js";
+import { legacyIssueKeyRef, reconcileLegacyImportCounters } from "../legacy-import-issues.service.js";
 import { transformLegacyRow, type LegacySourceRow } from "../legacy-row.transformer.js";
 import {
   LEGACY_M08_ARCHIVED_TABLES, LEGACY_M08_KEY_COLUMNS, LEGACY_M08_TABLES,
@@ -140,11 +140,17 @@ export async function applyLegacyM08People(input: ApplyLegacyM08PeopleInput): Pr
   const organizationMap = input.sourceOrganizationMap ?? {};
   const result: MutableResult = { rowsRead: 0, archived: 0, held: 0, structureOnly: 0, partiesCreated: 0, partiesReused: 0, documents: 0, contacts: 0, kinds: 0, roles: 0, bankAccountHolds: 0, autoMerges: 0, suggestions: 0 };
   const metricsByOrganization: Record<string, LegacyDeduplicationMetrics> = {};
+  let reconciliationWritten = 0;
+  let reconciliationHeld = 0;
+  let reconciliationSkippedStructureOnly = 0;
 
   for (const table of LEGACY_M08_TABLES) {
     const rows = input.rows[table] ?? [];
     result.rowsRead += rows.length;
-    if (rows.length === 0) { result.structureOnly += 1; continue; }
+    if (rows.length === 0) {
+      if (STRUCTURE_ONLY.has(table)) result.structureOnly += 1;
+      continue;
+    }
     const plan = planFor(table, rows);
     const branchCode = organizationCode(table, rows[0]!);
     const mappedBranchId = branchCode ? organizationMap[branchCode] ?? null : null;
@@ -155,7 +161,8 @@ export async function applyLegacyM08People(input: ApplyLegacyM08PeopleInput): Pr
     await input.target.runTable(table, { branchId, yardId, authorityId }, async (target) => {
       let written = 0; let held = 0;
       if (STRUCTURE_ONLY.has(table)) {
-        result.structureOnly += rows.length;
+        result.structureOnly += 1;
+        reconciliationSkippedStructureOnly += rows.length;
         await target.checkpoint({ table, rowsRead: rows.length, rowsWritten: 0, rowsHeld: 0, rowsSkippedStructureOnly: rows.length });
         return;
       }
@@ -176,13 +183,27 @@ export async function applyLegacyM08People(input: ApplyLegacyM08PeopleInput): Pr
       }
       for (const hold of plan.holds) { await writeHold(target, input.sourceSystem, hold); result.held += 1; held += 1; }
       for (const hold of plan.bankAccountHolds) { await writeHold(target, input.sourceSystem, hold); result.held += 1; result.bankAccountHolds += 1; held += 1; }
-      await target.checkpoint({ table, rowsRead: rows.length, rowsWritten: written, rowsHeld: held, rowsSkippedStructureOnly: 0 });
+      const projectedSourceKeys = new Set(plan.parties.map((party) => party.sourceKey));
+      const primaryWritten = ARCHIVED.has(table)
+        ? rows.length
+        : rows.filter((row) => projectedSourceKeys.has(sourceKey(table, row))).length;
+      const primaryHeld = rows.length - primaryWritten;
+      reconciliationWritten += primaryWritten;
+      reconciliationHeld += primaryHeld;
+      await target.checkpoint({ table, rowsRead: rows.length, rowsWritten: primaryWritten, rowsHeld: primaryHeld, rowsSkippedStructureOnly: 0 });
     });
     const metrics = summarizePartyDeduplication(plan.parties);
     for (const party of plan.parties) metricsByOrganization[party.organizationCode] = metrics;
     result.autoMerges += metrics.autoMerges; result.suggestions += metrics.suggestions;
   }
 
-  const accounted = result.archived + result.structureOnly;
-  return { ...result, byOrganization: metricsByOrganization, reconciliation: { rowsRead: result.rowsRead, accounted, closed: accounted === result.rowsRead } };
+  const reconciliationCounters = {
+    rowsRead: BigInt(result.rowsRead),
+    rowsWritten: BigInt(reconciliationWritten),
+    rowsHeld: BigInt(reconciliationHeld),
+    rowsSkippedStructureOnly: BigInt(reconciliationSkippedStructureOnly),
+  };
+  reconcileLegacyImportCounters(reconciliationCounters);
+  const accounted = reconciliationCounters.rowsWritten + reconciliationCounters.rowsHeld + reconciliationCounters.rowsSkippedStructureOnly;
+  return { ...result, byOrganization: metricsByOrganization, reconciliation: { rowsRead: result.rowsRead, accounted: Number(accounted), closed: true } };
 }
