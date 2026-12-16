@@ -1,0 +1,11 @@
+export type PresentationState = "OPEN" | "OVERDUE" | "PRESENTED" | "VOIDED";
+export type PresentationNotificationStatus = "DUE" | "ISSUED" | "WAIVED" | "FAILED";
+export type PresentationChannel = "POSTAL" | "SNE" | "EDICT" | "IN_PERSON";
+export type PresentationVehicle = { readonly plate: string | null; readonly brand: string | null; readonly model: string | null; readonly color: string | null };
+export type PresentationNotification = { readonly id: string; readonly status: PresentationNotificationStatus; readonly issuedAt: string | null; readonly channel: PresentationChannel | null; readonly note: string | null };
+export type PresentationItem = { readonly id: string; readonly processId: string; readonly releaseId: string | null; readonly dueAt: string; readonly presentedAt: string | null; readonly voidedAt: string | null; readonly voidReason: string | null; readonly state: PresentationState; readonly vehicle: PresentationVehicle; readonly notification: PresentationNotification | null };
+export type PresentationList = { readonly items: readonly PresentationItem[]; readonly total: number };
+export type PresentationTarget = "vencidas" | "no-prazo" | "sem-notificacao" | "apresentados" | "anuladas";
+export type PresentationCounts = Readonly<Record<PresentationTarget, number>>;
+export type LoadStatus = "loading" | "ready" | "error" | "forbidden";
+export type PresentationsApiContext = { readonly token?: string; readonly tenantId?: string; readonly branchId?: string; readonly role?: string; readonly permissions?: string[] };
