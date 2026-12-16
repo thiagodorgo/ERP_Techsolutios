@@ -267,6 +267,9 @@
   "GET /api/v1/fiscal/configuration": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/fiscal/documents": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/fiscal/documents/:documentId": {
     "classe": "NAO-ALCANCADA"
   },

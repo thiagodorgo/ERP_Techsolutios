@@ -115,6 +115,7 @@
  "GET /api/v1/fines/:fineId": "{vehicles}",
  "GET /api/v1/fines/:id/payable": "{finance}",
  "GET /api/v1/fiscal/configuration": "NUCLEO",
+ "GET /api/v1/fiscal/documents": "NUCLEO",
  "GET /api/v1/fiscal/documents/:documentId": "NUCLEO",
  "GET /api/v1/fiscal/process-summaries": "NUCLEO",
  "GET /api/v1/fuel-logs": "{vehicles}",

@@ -8,6 +8,14 @@ import type {
   LegacyImportRepository,
   LegacyM02InspectionCounters,
 } from "./legacy-import.types.js";
+import {
+  LEGACY_M10_RECONCILIATION_TABLE,
+  toLegacyM10ReconciliationSnapshot,
+  transformLegacyM10PaymentsFiscal,
+  type LegacyM10ProjectionCounters,
+  type LegacyM10Source,
+} from "./importers/m10.import.js";
+import { reconcileLegacySnapshot } from "./reconciliation.engine.js";
 import { transformLegacyRow, type LegacySourceRow } from "./legacy-row.transformer.js";
 
 export type LegacyImportTableInput = {
@@ -67,6 +75,8 @@ export type RunLegacyImportInput = LegacyImportBatchIdentity & {
       readonly rows: readonly LegacySourceRow[];
     }[];
   };
+  /** B-LEG-M10-06a — acervo de pagamentos + fiscais M10; fica fora do manifesto fechado do M14. */
+  readonly m10Projection?: LegacyM10Source;
 };
 
 export class LegacyImportBatchRunner {
@@ -141,19 +151,33 @@ export class LegacyImportBatchRunner {
       };
     }
 
+    // B-LEG-M10-06a — DELTA contra o checkpoint anterior (mesmo padrão D9 do M02): retomar o lote
+    // não conta o acervo M10 duas vezes. A reconciliação roda em memória ANTES do `commitTable`.
+    const previousM10 = m10CheckpointOf(batch.checkpoint);
+    const m10Result = await this.projectM10PaymentsFiscal(input, batch.id, counters, previousM10);
+    if (m10Result) {
+      counters = m10Result.counters;
+    }
+
     reconcileLegacyImportCounters(counters);
     if (await this.repository.countOpenBlockingIssues(input.tenantId, batch.id)) {
       throw new Error("legacy_import_blocking_issues_open");
     }
+    const nextCheckpoint: {
+      nextTableIndex: number;
+      complete: boolean;
+      m02?: Record<string, number>;
+      m10?: LegacyM10ProjectionCounters;
+    } = { nextTableIndex: input.tables.length, complete: true };
+    if (m02Result) {
+      nextCheckpoint.m02 = { total: m02Result.total, projected: m02Result.projected, held: m02Result.held };
+    }
+    if (m10Result) {
+      nextCheckpoint.m10 = m10Result.checkpoint;
+    }
     return this.repository.resumeBatch(input.tenantId, batch.id, {
       ...input,
-      checkpoint: m02Result
-        ? {
-            nextTableIndex: input.tables.length,
-            complete: true,
-            m02: { total: m02Result.total, projected: m02Result.projected, held: m02Result.held },
-          }
-        : { nextTableIndex: input.tables.length, complete: true },
+      checkpoint: nextCheckpoint,
       counters,
       state: "done",
       finishedAt: new Date(),
@@ -224,6 +248,40 @@ export class LegacyImportBatchRunner {
     });
   }
 
+  private async projectM10PaymentsFiscal(
+    input: RunLegacyImportInput,
+    importBatchId: string,
+    counters: LegacyImportCounters,
+    previous: LegacyM10ProjectionCounters | null,
+  ): Promise<{ readonly counters: LegacyImportCounters; readonly checkpoint: LegacyM10ProjectionCounters } | null> {
+    if (!input.m10Projection) return null;
+    const result = transformLegacyM10PaymentsFiscal(input.m10Projection);
+    const report = reconcileLegacySnapshot(toLegacyM10ReconciliationSnapshot(importBatchId, result));
+    if (report.status !== "ready") {
+      throw new Error(
+        `legacy_m10_reconciliation_blocked:${report.blockers.map((blocker) => blocker.code).sort().join(",")}`,
+      );
+    }
+    const full = result.counters;
+    const nextCounters: LegacyImportCounters = {
+      rowsRead: counters.rowsRead + BigInt(full.total - (previous?.total ?? 0)),
+      rowsWritten: counters.rowsWritten + BigInt(full.written - (previous?.written ?? 0)),
+      rowsHeld: counters.rowsHeld + BigInt(full.held - (previous?.held ?? 0)),
+      rowsSkippedStructureOnly: counters.rowsSkippedStructureOnly,
+    };
+    await this.repository.commitTable(input.tenantId, {
+      ...input,
+      batchId: importBatchId,
+      table: LEGACY_M10_RECONCILIATION_TABLE,
+      nextTableIndex: input.tables.length,
+      records: result.records,
+      issues: result.issues,
+      counters: nextCounters,
+      actorUserId: input.actorUserId,
+    });
+    return { counters: nextCounters, checkpoint: full };
+  }
+
   /**
    * D-M02-7 + isolamento: todo destino do de-para empresa antiga → filial tem de ser uma filial da PRÓPRIA
    * organização do lote. Conferido antes de criar o lote, para nada ser escrito com filial alheia; a FK
@@ -266,6 +324,15 @@ function m02CheckpointOf(value: unknown): LegacyM02InspectionCounters | null {
   if (typeof m02 !== "object" || m02 === null) return null;
   const state = m02 as Record<string, unknown>;
   return { total: Number(state.total ?? 0), projected: Number(state.projected ?? 0), held: Number(state.held ?? 0) };
+}
+
+/** Estado anterior dos contadores do M10 no checkpoint do lote; null quando nunca rodou. */
+function m10CheckpointOf(value: unknown): LegacyM10ProjectionCounters | null {
+  if (typeof value !== "object" || value === null || !("m10" in value)) return null;
+  const m10 = (value as { m10?: unknown }).m10;
+  if (typeof m10 !== "object" || m10 === null) return null;
+  const state = m10 as Record<string, unknown>;
+  return { total: Number(state.total ?? 0), written: Number(state.written ?? 0), held: Number(state.held ?? 0) };
 }
 
 function countersFromBatch(batch: LegacyImportBatch): LegacyImportCounters {

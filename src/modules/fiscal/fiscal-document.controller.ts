@@ -2,7 +2,7 @@ import type { Request } from "express";
 
 import { recordRequestAuditBestEffort } from "../core-saas/audit/audit-request-context.js";
 import { requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
-import { toFiscalDocumentDto, toFiscalDocumentReadDto, toFiscalDocumentListDto } from "./fiscal.dto.js";
+import { toFiscalDocumentDto, toFiscalDocumentReadDto, toFiscalDocumentListDto, toFiscalDocumentPageItemDto } from "./fiscal.dto.js";
 import type { FiscalDocumentService } from "./fiscal-document.service.js";
 
 export type FiscalDocumentServiceResolver = () => Promise<FiscalDocumentService>;
@@ -72,6 +72,15 @@ export class FiscalDocumentController {
     const [service, actor] = await this.context(request);
     const rows = await service.listForProcess(actor, String(request.params.processId));
     return { status: 200, data: rows.map(toFiscalDocumentListDto) };
+  }
+
+  async list(request: Request) {
+    const [service, actor] = await this.context(request);
+    const page = await service.listFiscalDocuments(actor, request.query ?? {});
+    return {
+      status: 200,
+      data: { items: page.items.map(toFiscalDocumentPageItemDto), summary: page.summary, pagination: page.pagination },
+    };
   }
 
   async summarizeForProcesses(request: Request) {

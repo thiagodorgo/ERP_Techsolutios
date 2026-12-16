@@ -27,6 +27,8 @@ import { invoiceIntentsNow, invoiceProvidersOn, paymentProviderOn } from "./chan
 import { taxProfileFromSettings, type InvoiceIssueContextResolver } from "./invoice.dispatch.js";
 import { InMemoryOutboxRepository, type OutboxRepository } from "./outbox.repository.js";
 import { createPersistedDispatchAuditSink } from "./dispatch-audit.js";
+import { createImpoundSettlementAdapter } from "../../impound-payments/impound-payment.provider-event.js";
+import { createPrismaImpoundPaymentRepository } from "../../impound-payments/impound-payment-prisma.repository.js";
 
 /** As portas dos provedores de PAGAMENTO ligados. Canal desligado ou cofre indisponível → nenhuma. B-ASS-08c1b (P4): o
  * predicado "ligado" é o de `paymentProviderOn` (`channel-state.ts`), o MESMO que a rota `/charge` usa. */
@@ -197,6 +199,14 @@ export async function createChannelRuntime(): Promise<ChannelDeps> {
   const [vault, statements] = await Promise.all([createDefaultVaultRuntime(), createDefaultStatementRuntime()]);
   const repos = await repositories(statements.repository);
   const [ports, invoicePorts, invoiceIntents] = await Promise.all([enabledPaymentPorts(vault), enabledInvoicePorts(vault), invoiceIntentsNow(vault)]);
+  // B-LEG-M03-06a — a perna do PÁTIO, só no modo `prisma` (na memória, ausente → `pending_reconciliation`). Fail-closed: o
+  // adaptador resolve o vínculo interno, mas NÃO aplica enquanto a 05b não entregar `apply` — todo evento `patio:` validado
+  // fica `pending_reconciliation` (recibo `received` retomável), zero efeito financeiro.
+  const impoundRepository = env.CORE_SAAS_PERSISTENCE === "prisma" ? await createPrismaImpoundPaymentRepository() : undefined;
+  const resolveImpoundPaymentReference = impoundRepository ? (ref: string) => impoundRepository.resolveImpoundPaymentReference(ref) : undefined;
+  const impoundPayments = impoundRepository
+    ? createImpoundSettlementAdapter({ resolveReference: (ref) => impoundRepository.resolveImpoundPaymentReference(ref) })
+    : undefined;
   // (D)/(B): a intenção de nota nasce na transação do settlement — SEMPRE configurada na composição de produção. B-ASS-08c2
   // (§4.1 item 1): o `issueTarget` (o ligado; senão o configurado mais recente; senão o Focus NFe) e os ligados, pelo MESMO
   // predicado das portas (`invoiceIntentsNow`, `channel-state.ts`).
@@ -219,5 +229,7 @@ export async function createChannelRuntime(): Promise<ChannelDeps> {
     onAudit: env.CORE_SAAS_PERSISTENCE === "prisma"
       ? createPersistedDispatchAuditSink((await import("../../../database/prisma.js")).prisma)
       : async () => {},
+    // B-LEG-M03-06a — perna do pátio (fail-closed, só no modo prisma).
+    ...(impoundRepository ? { impoundPayments, resolveImpoundPaymentReference } : {}),
   };
 }

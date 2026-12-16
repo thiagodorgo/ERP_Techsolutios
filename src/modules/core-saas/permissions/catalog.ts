@@ -65,6 +65,7 @@ export const PERMISSION_CATALOG = [
   "legacy_import:hold_resolve",
   "legacy_import:read_holds",
   "legacy_import:read_reconciliation",
+  "legacy_import:write",
   "tenant.manage",
   "users.manage",
   "users.read",
@@ -440,8 +441,10 @@ export const DELEGATED_ONLY_PERMISSIONS = [
 
 // B-LEG-M10-04b (D-DONO 12/12) — a chave estreita do guincho não é herdada por nenhum papel.
 // super_admin e platform_admin passam a receber o catálogo MENOS a chave; tenant_admin deriva deste.
+// B-LEG-M10-05p (D-DONO) — `legacy_import:write` também NÃO é herdada por super_admin: só tenant_admin
+// e platform_admin a recebem nominalmente (ver TENANT_ADMIN_PERMISSIONS e ROLE_PERMISSIONS.platform_admin).
 export const DEFAULT_ADMIN_PERMISSIONS: Permission[] = PERMISSION_CATALOG.filter(
-  (key) => key !== "impound:record_entry_inspection",
+  (key) => key !== "impound:record_entry_inspection" && key !== "legacy_import:write",
 );
 
 export const STANDARD_ROLES = [
@@ -628,8 +631,25 @@ export function applyPresentationBornBlock<T extends string>(
 const withoutPresentationAdminKeys = (permissions: readonly Permission[]): Permission[] =>
   permissions.filter((permission) => !PRESENTATION_ADMIN_BORN_BLOCKED.has(permission));
 
-const TENANT_ADMIN_PERMISSIONS = withoutPresentationAdminKeys(
-  DEFAULT_ADMIN_PERMISSIONS.filter((permission) => !permission.startsWith("platform:")),
+// B-LEG-M10-05p — inserção nominal ancorada (nunca append). Localiza a âncora exata, lança se ela
+// estiver ausente ou se a chave já existir, e constrói a lista por slice antes/depois da âncora.
+function insertAfter(
+  permissions: readonly Permission[],
+  key: Permission,
+  after: Permission,
+): Permission[] {
+  const anchor = permissions.indexOf(after);
+  if (anchor === -1) throw new Error(`insertAfter: âncora ausente "${after}"`);
+  if (permissions.includes(key)) throw new Error(`insertAfter: chave duplicada "${key}"`);
+  return [...permissions.slice(0, anchor + 1), key, ...permissions.slice(anchor + 1)];
+}
+
+const TENANT_ADMIN_PERMISSIONS = insertAfter(
+  withoutPresentationAdminKeys(
+    DEFAULT_ADMIN_PERMISSIONS.filter((permission) => !permission.startsWith("platform:")),
+  ),
+  "legacy_import:write",
+  "legacy_import:read_reconciliation",
 );
 
 // Distribuição aprovada das 4 chaves (PLANO/M05.md:330-352, R-1866): 28 pares não-administradores + tenant_admin
@@ -1200,7 +1220,11 @@ export const ROLE_PERMISSIONS = {
     "tenant_checklists:read",
     "checklist_runs:read",
   ],
-  platform_admin: withoutPresentationAdminKeys(DEFAULT_ADMIN_PERMISSIONS),
+  platform_admin: insertAfter(
+    withoutPresentationAdminKeys(DEFAULT_ADMIN_PERMISSIONS),
+    "legacy_import:write",
+    "legacy_import:read_reconciliation",
+  ),
   operator: [
     "faq:read",
     "screen:ajuda:duvidas",

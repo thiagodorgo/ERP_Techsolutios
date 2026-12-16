@@ -1,7 +1,9 @@
 import "./styles.css";
 import {
+  acceptLocationNotice,
   decideApproval,
   getDashboard,
+  getLocationNotice,
   listApprovals,
   listPresentations,
   listQueue,
@@ -153,7 +155,9 @@ function onLogin(outcome: LoginOutcome, username: string): void {
   if (outcome.kind === "authenticated") {
     authoritySession = outcome.session;
     authorityName = outcome.authorityName;
-    renderAuthenticated();
+    portalQueues = null;
+    noticeRequired = outcome.locationNoticeRequired;
+    evaluateLocationGate();
     return;
   }
   if (outcome.kind === "rate_limited") {
@@ -167,6 +171,322 @@ function onLogin(outcome: LoginOutcome, username: string): void {
   }
   // invalid — mensagem UNIFORME (não revela se o usuário existe, se a senha errou ou se a conta está bloqueada).
   renderLoginError(username, "Usuário ou senha inválidos.");
+}
+
+// ── PORTÃO DE LOCALIZAÇÃO (B-GRAVE-LOC-GATE-AUTORIDADE) ─────────────────────────────────────────────────────────
+// Depois do login, o portal só abre depois de (1) o SERVIDOR confirmar o aceite do aviso vigente (JWE/credencial) e
+// (2) o APARELHO conceder a permissão de localização. A permissão é conferida SÓ no cliente e a coordenada é
+// DESCARTADA no callback — o servidor nunca a recebe (§E6). permissionStatus.onchange ≠ granted volta ao bloqueio.
+
+type GeoState = "granted" | "prompt" | "denied" | "unknown";
+type ThemeKey = "light" | "dark" | "contrast";
+
+let noticeVersion = "";
+let noticeText = "";
+let noticeRequired = false;
+let locationState: GeoState = "unknown";
+let gateActive = false;
+
+const THEME_STORAGE_KEY = "authority-portal-theme";
+
+function currentTheme(): ThemeKey {
+  try {
+    const saved = localStorage.getItem(THEME_STORAGE_KEY);
+    if (saved === "light" || saved === "dark" || saved === "contrast") return saved;
+  } catch {
+    // armazenamento indisponível (navegação privada) — segue o padrão de fábrica
+  }
+  return "light";
+}
+
+function applyTheme(theme: ThemeKey): void {
+  document.documentElement.setAttribute("data-theme", theme);
+  try {
+    localStorage.setItem(THEME_STORAGE_KEY, theme);
+  } catch {
+    // sem armazenamento: o tema vale só nesta navegação
+  }
+}
+
+async function geoPermission(): Promise<GeoState> {
+  if (typeof navigator === "undefined" || !("permissions" in navigator)) return "unknown";
+  try {
+    const status = await navigator.permissions.query({ name: "geolocation" });
+    if (status.state === "granted" || status.state === "denied" || status.state === "prompt") return status.state;
+  } catch {
+    // alguns navegadores não expõem o estado — tratado como "perguntar"
+  }
+  return "unknown";
+}
+
+function watchLocationPermission(): void {
+  if (typeof navigator === "undefined" || !("permissions" in navigator)) return;
+  void navigator.permissions.query({ name: "geolocation" }).then((status) => {
+    status.onchange = () => {
+      const next = status.state;
+      if (next !== "granted" && next !== "denied" && next !== "prompt") return;
+      locationState = next;
+      if (!authoritySession) return;
+      if (next === "granted") {
+        if (gateActive && !noticeRequired) renderGateStep();
+        return;
+      }
+      // prompt ou denied ⇒ bloqueio (ou atualiza o estado do portão aberto)
+      if (gateActive) renderGateStep();
+      else void evaluateLocationGate();
+    };
+  }).catch(() => undefined);
+}
+
+function evaluateLocationGate(): void {
+  if (!authoritySession) {
+    renderLogin();
+    return;
+  }
+  gateActive = true;
+  const seq = ++viewSeq;
+  renderGateLoading();
+  void Promise.all([getLocationNotice(authoritySession), geoPermission()]).then(([notice, permission]) => {
+    if (seq !== viewSeq) return;
+    if (notice.kind === "session_expired") {
+      expireSession();
+      return;
+    }
+    if (notice.kind !== "ok") {
+      if (isOffline()) renderGateOffline();
+      else renderGateError();
+      return;
+    }
+    noticeVersion = notice.value.version;
+    noticeText = notice.value.notice;
+    noticeRequired = notice.value.locationNoticeRequired;
+    locationState = permission;
+    renderGateStep();
+  });
+}
+
+function renderGateStep(): void {
+  if (!authoritySession) {
+    renderLogin();
+    return;
+  }
+  gateActive = true;
+  if (noticeRequired) {
+    renderNoticeGate();
+    return;
+  }
+  if (locationState === "granted") {
+    gateActive = false;
+    renderAuthenticated();
+    return;
+  }
+  if (locationState === "denied") {
+    renderPermissionGate(true);
+    return;
+  }
+  renderPermissionGate(false);
+}
+
+function gateNotice(): HTMLElement {
+  const text = noticeText || "As operações realizadas neste portal são registradas e auditadas em nome da autoridade de trânsito credenciada.";
+  return el("div", { class: "gate-notice", role: "note" }, [
+    el("p", { class: "gate-notice-title" }, ["Aviso de localização em vigor"]),
+    el("p", { class: "gate-notice-body" }, [text]),
+  ]);
+}
+
+function gateStatus(line: string, support = ""): HTMLElement {
+  const children: (Node | string)[] = [el("span", { class: "gate-status-line" }, [line])];
+  if (support) children.push(el("span", { class: "gate-status-support" }, [support]));
+  return el("div", { class: "gate-status", role: "status" }, children);
+}
+
+function gateActions(primaryLabel: string, primaryAction: () => void): HTMLElement {
+  return el("div", { class: "gate-actions" }, [
+    el("button", { class: "btn-primary", type: "button", onclick: primaryAction }, [primaryLabel]),
+    el("button", { class: "btn-secondary", type: "button", onclick: () => signOut() }, ["Sair"]),
+  ]);
+}
+
+function themeSwitcher(): HTMLElement {
+  const active = currentTheme();
+  const group = el("div", { class: "theme-switch", role: "group", ariaLabel: "Aparência" }, [
+    themeButton("Claro", "light", active),
+    themeButton("Escuro", "dark", active),
+    themeButton("Alto contraste", "contrast", active),
+  ]);
+  group.prepend(el("span", { class: "theme-switch-label", ariaHidden: "true" }, ["Aparência:"]));
+  return group;
+}
+
+function themeButton(label: string, key: ThemeKey, active: ThemeKey): HTMLButtonElement {
+  const button = el("button", {
+    class: active === key ? "theme-btn theme-btn-active" : "theme-btn",
+    type: "button",
+    onclick: () => {
+      applyTheme(key);
+      renderGateStep();
+    },
+  }, [label]);
+  button.setAttribute("aria-pressed", active === key ? "true" : "false");
+  return button;
+}
+
+function gateShell(title: string, lead: string, body: Node[]): void {
+  if (!root) return;
+  root.replaceChildren(
+    header(),
+    el("main", { class: "screen gate" }, [
+      el("h1", { class: "screen-title" }, [title]),
+      el("p", { class: "screen-lead" }, [lead]),
+      ...body,
+      themeSwitcher(),
+    ]),
+  );
+}
+
+function renderNoticeGate(): void {
+  gateActive = true;
+  gateShell(
+    "Aviso de localização",
+    "Para usar o portal da autoridade, leia e aceite o aviso de localização vigente.",
+    [
+      gateNotice(),
+      gateStatus("Falta aceitar o aviso de localização.", "O aceite fica registrado em nome da autoridade credenciada, com a versão e a hora."),
+      gateActions("Li e aceito", () => runAcceptNotice()),
+      el("p", { class: "gate-help" }, ["Este portal não envia a sua posição ao servidor. A permissão do aparelho é conferida na sequência, sem transmitir coordenadas."]),
+    ],
+  );
+}
+
+function renderPermissionGate(denied: boolean): void {
+  gateActive = true;
+  gateShell(
+    "Localização do aparelho",
+    "Para entrar, o portal confere a permissão de localização deste dispositivo — sem enviar a sua posição.",
+    [
+      gateStatus(
+        denied ? "A localização está bloqueada para este portal." : "Falta permitir a localização neste aparelho.",
+        denied
+          ? "Libere a localização para este site nas configurações do navegador e toque em «Verificar de novo»."
+          : "Na pergunta do navegador, toque em «Permitir». Nenhuma posição é enviada nem guardada pelo servidor.",
+      ),
+      gateActions(denied ? "Verificar de novo" : "Permitir a localização", () => (denied ? refreshPermission() : runRequestLocation())),
+      el("p", { class: "gate-help" }, ["A localização é condição para entrar no portal: ela confirma que a autoridade está atuando no local da operação."]),
+    ],
+  );
+}
+
+function runAcceptNotice(): void {
+  if (!authoritySession) {
+    renderLogin();
+    return;
+  }
+  const seq = ++viewSeq;
+  renderGateLoading();
+  void acceptLocationNotice(authoritySession, noticeVersion).then((outcome) => {
+    if (seq !== viewSeq) return;
+    if (outcome.kind === "accepted") {
+      noticeRequired = false;
+      locationState = "unknown";
+      evaluateLocationGate();
+      return;
+    }
+    if (outcome.kind === "session_expired") {
+      expireSession();
+      return;
+    }
+    if (outcome.kind === "version_mismatch") {
+      // o texto/versão mudou: recarrega e o portão reavalia
+      noticeVersion = "";
+      noticeText = "";
+      evaluateLocationGate();
+      return;
+    }
+    renderGateError();
+  });
+}
+
+function runRequestLocation(): void {
+  if (!authoritySession) {
+    renderLogin();
+    return;
+  }
+  if (typeof navigator === "undefined" || !navigator.geolocation) {
+    locationState = "denied";
+    renderGateStep();
+    return;
+  }
+  const seq = ++viewSeq;
+  renderGateLoading();
+  // A coordenada é DESCARTADA: o callback de sucesso IGNORA a posição — nenhuma latitude/longitude é lida ou enviada.
+  navigator.geolocation.getCurrentPosition(
+    () => {
+      void geoPermission().then((permission) => {
+        if (seq !== viewSeq) return;
+        locationState = permission === "unknown" ? "granted" : permission;
+        renderGateStep();
+      });
+    },
+    () => {
+      void geoPermission().then((permission) => {
+        if (seq !== viewSeq) return;
+        locationState = permission === "unknown" ? "denied" : permission;
+        renderGateStep();
+      });
+    },
+    { enableHighAccuracy: false, timeout: 10_000, maximumAge: 0 },
+  );
+}
+
+function refreshPermission(): void {
+  if (!authoritySession) {
+    renderLogin();
+    return;
+  }
+  const seq = ++viewSeq;
+  renderGateLoading();
+  void geoPermission().then((permission) => {
+    if (seq !== viewSeq) return;
+    locationState = permission;
+    renderGateStep();
+  });
+}
+
+function renderGateLoading(): void {
+  if (!root) return;
+  root.replaceChildren(
+    header(),
+    el("main", { class: "screen gate" }, [
+      el("div", { class: "card loading", role: "status", ariaLive: "polite" }, [
+        el("div", { class: "spinner", ariaHidden: "true" }),
+        el("p", { class: "loading-text" }, ["Conferindo as condições de acesso…"]),
+      ]),
+    ]),
+  );
+}
+
+function renderGateMessage(title: string, body: string, retry: (() => void) | null): void {
+  if (!root) return;
+  root.replaceChildren(
+    header(),
+    el("main", { class: "screen gate" }, [
+      el("div", { class: "card message", role: "alert" }, [
+        el("h2", { class: "message-title" }, [title]),
+        el("p", { class: "message-body" }, [body]),
+      ]),
+      ...(retry ? [el("button", { class: "btn-primary", type: "button", onclick: retry }, ["Tentar novamente"])] : []),
+      el("button", { class: "btn-secondary", type: "button", onclick: () => signOut() }, ["Sair"]),
+    ]),
+  );
+}
+
+function renderGateOffline(): void {
+  renderGateMessage("Você está offline", "Conecte-se à internet para conferir o aviso de localização e entrar.", () => evaluateLocationGate());
+}
+
+function renderGateError(): void {
+  renderGateMessage("Não foi possível conferir", "Não foi possível confirmar o aviso de localização. Verifique sua conexão e tente novamente.", () => evaluateLocationGate());
 }
 
 // Sucesso do login → tela de SOLICITAR REMOÇÃO (18b). Guarda de sessão: sem a JWE em memória, volta ao login.
@@ -600,6 +920,11 @@ function expireSession(): void {
   authoritySession = null;
   authorityName = null;
   portalQueues = null;
+  noticeRequired = false;
+  noticeVersion = "";
+  noticeText = "";
+  locationState = "unknown";
+  gateActive = false;
   renderLogin();
   const err = root?.querySelector<HTMLParagraphElement>(".form-error");
   if (err) err.textContent = "Sua sessão expirou. Entre novamente para continuar.";
@@ -955,6 +1280,11 @@ function signOut(): void {
   authoritySession = null;
   authorityName = null;
   portalQueues = null;
+  noticeRequired = false;
+  noticeVersion = "";
+  noticeText = "";
+  locationState = "unknown";
+  gateActive = false;
   renderLogin();
 }
 
@@ -995,6 +1325,8 @@ function renderMessage(title: string, body: string, username: string): void {
   );
 }
 
+applyTheme(currentTheme());
+watchLocationPermission();
 renderLogin();
 
 // Registro do service worker (PWA installable / offline-tolerante). Falha silenciosa não quebra o acesso.
