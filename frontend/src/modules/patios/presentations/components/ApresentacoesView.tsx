@@ -49,7 +49,12 @@ export function ApresentacoesView({ model }: { readonly model: ApresentacoesView
       {BLOCKS.slice(3).map((block) => <KpiStatCard key={block.target} icon={block.icon} iconColor={block.color} iconBg="var(--surface-panel-muted)" value={model.counts[block.target]} label={block.label} hint={block.hint} onClick={() => model.onTarget(model.target === block.target ? null : block.target)} pressed={model.target === block.target} ariaLabel={`${block.label}: ${model.counts[block.target]}. Filtrar a lista`} />)}
     </div>}
     <div className="pat-table">
-      <div className="pat-table__topbar"><div><strong>Lista</strong><span>ordenada pelo prazo</span></div></div>
+      <div className="pat-table__topbar">
+        <div>
+          <div className="pat-table__title">Lista</div>
+          <div className="pat-table__subtitle">Ordenada pelo prazo</div>
+        </div>
+      </div>
       {model.target ? <div className="pat-filtro-chip-bar"><span className="pat-filtro-chip">{`Filtro: ${TARGET_LABELS[model.target]}`}<button type="button" aria-label={`Remover o filtro ${TARGET_LABELS[model.target]}`} onClick={() => model.onTarget(null)}>✕</button></span></div> : null}
       {body(model)}
       {model.status === "ready" && model.list.total > 0 ? <TablePager pageSize={model.pageSize} pageSizeOptions={[25, 50, 100]} rangeLabel={`${first}–${last} de ${model.list.total}`} onPrev={() => model.onPage(model.page - 1)} onNext={() => model.onPage(model.page + 1)} canPrev={model.page > 1} canNext={last < model.list.total} onPageSize={model.onPageSize} /> : null}
