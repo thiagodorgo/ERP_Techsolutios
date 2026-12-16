@@ -38,6 +38,9 @@ export type ReleaseDocumentSubject = {
   readonly recipientName: string;
   readonly releasedAt: Date;
   readonly settledTotal: string;
+  // B-LEG-M02-12 — vínculo opcional com a pessoa (Party) destinatária do termo. Só quando presente a impressão
+  // do RELEASE_RECEIPT carrega dado pessoal (with_personal_data=true) e registra o acesso de PII.
+  readonly recipientPartyId?: string;
 };
 
 export type AuctionDocumentSubject = {
@@ -89,6 +92,62 @@ export type CreateImpoundDocumentVersionInput = {
   readonly reason: string;
   readonly issuedBy?: string;
 };
+
+// B-LEG-M02-12 (12a) — seleção de fonte da emissão. `documentId` ausente = emissão NOVA (nova versão v1 com
+// payload derivado); presente = reimpressão da versão congelada daquele documento (nenhum recálculo). A allowlist
+// é exata: qualquer outra chave do corpo é ignorada.
+export type DocumentSourceSelectors = {
+  readonly documentId?: string;
+};
+
+// Registro de impressão do termo, vinculado à versão imutável que prova o conteúdo (§2). Sem tenant_id no DTO;
+// o versioned_document_id é interno (prova), nunca exposto.
+export type ProcessDocumentPrintRecord = {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly processId: string;
+  readonly documentType: ImpoundDocumentType;
+  readonly partyId: string | null;
+  readonly partyRole: string | null;
+  readonly partyRoleId: string | null;
+  readonly withPersonalData: boolean;
+  readonly printedBy: string;
+  readonly printedAt: Date;
+  readonly versionedDocumentId: string;
+};
+
+export type CreateDocumentPrintInput = {
+  readonly tenantId: string;
+  readonly processId: string;
+  readonly documentType: ImpoundDocumentType;
+  readonly partyId: string | null;
+  readonly partyRole: string | null;
+  readonly partyRoleId: string | null;
+  readonly withPersonalData: boolean;
+  readonly printedBy: string;
+  readonly versionedDocumentId: string;
+};
+
+export type CreatePersonalDataAccessLogInput = {
+  readonly tenantId: string;
+  readonly partyId: string;
+  readonly actorId: string;
+  readonly fieldClass: string;
+  readonly purpose: string;
+};
+
+export type IssuedDocumentPrint = {
+  readonly document: ImpoundProcessDocument;
+  readonly print: ProcessDocumentPrintRecord;
+};
+
+// Transação opaca da emissão: snapshot (versão), impressão e log de PII sob o MESMO cliente transacional.
+// O serviço só fala com esta interface; os repositórios (memória e Prisma) são quem abrem/envolvem a transação.
+export interface ImpoundDocumentTransaction {
+  createVersionedDocument(input: CreateImpoundDocumentInput): Promise<ImpoundProcessDocument>;
+  createPrint(input: CreateDocumentPrintInput): Promise<ProcessDocumentPrintRecord>;
+  createPersonalDataAccessLog(input: CreatePersonalDataAccessLogInput): Promise<void>;
+}
 
 export class ImpoundDocumentError extends Error {
   constructor(

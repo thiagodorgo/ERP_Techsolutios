@@ -419,6 +419,10 @@ export const PERMISSION_CATALOG = [
   "screen:mobile.towExecution",
   "screen:mobile.towInspection",
   "parties:update_address",
+  // B-LEG-M02-12 (12a) — tela de emissão/impressão dos termos do ato (PLANO/B-LEG-M02-12 §4.4). Nasce
+  // BLOQUEADA PARA TODOS os papéis, inclusive super_admin/platform_admin/tenant_admin: entra no catálogo
+  // como DELEGATED_ONLY (concessão individual, com motivo e vigência), ZERO linhas em role_permissions.
+  "screen:patios:termos:imprimir",
   // B-LEG-M05-08a — Veículos a apresentar (repasse-leilao-023/024/025). Chaves NOVAS que nascem BLOQUEADAS para
   // super_admin, platform_admin e tenant_admin (decisoes-dono.md ideia 5): ver PRESENTATION_ADMIN_BORN_BLOCKED.
   // A distribuição é por concessão explícita aos demais papéis (manager, operator e perfis legados).
@@ -435,12 +439,13 @@ export type Permission = (typeof PERMISSION_CATALOG)[number];
 // organização concede a uma pessoa, dentro da própria organização, com motivo, vigência e expiração.
 export const DELEGATED_ONLY_PERMISSIONS = [
   "impound:record_entry_inspection",
+  "screen:patios:termos:imprimir",
 ] as const;
 
-// B-LEG-M10-04b (D-DONO 12/12) — a chave estreita do guincho não é herdada por nenhum papel.
-// super_admin e platform_admin passam a receber o catálogo MENOS a chave; tenant_admin deriva deste.
+// B-LEG-M10-04b (D-DONO 12/12) e B-LEG-M02-12 (12a) — chaves DELEGATED_ONLY não são herdadas por
+// nenhum papel. super_admin e platform_admin recebem o catálogo MENOS essas chaves; tenant_admin deriva.
 export const DEFAULT_ADMIN_PERMISSIONS: Permission[] = PERMISSION_CATALOG.filter(
-  (key) => key !== "impound:record_entry_inspection",
+  (key) => !(DELEGATED_ONLY_PERMISSIONS as readonly string[]).includes(key),
 );
 
 export const STANDARD_ROLES = [

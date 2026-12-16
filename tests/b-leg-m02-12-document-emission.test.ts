@@ -9,9 +9,10 @@ import { PERMISSION_CATALOG, ROLE_PERMISSIONS } from "../src/modules/core-saas/p
 import type { Tenant, User } from "../src/modules/core-saas/types/core-saas.types.js";
 
 // B-LEG-M02-12a — fundação versionada e autorização (T-12A-01..06). Contrato em memória da nova rota de
-// emissão/reimpressão de termos (`POST .../documents/:documentType/issue-and-print`): catálogo e grants
-// exatos por papel, os dois gates HTTP (chave de tela + porta de domínio), payload server-derived (nunca do
-// corpo) e reimpressão pelo id do documento lendo a versão congelada (nunca o estado vivo).
+// emissão/reimpressão de termos (`POST .../documents/:documentType/issue-and-print`): a chave de tela é
+// DELEGATED_ONLY (zero grants por papel, nem admins), os gates HTTP (chave de tela + porta de domínio) dão
+// 403 para qualquer papel sem concessão individual, o payload é server-derived (nunca do corpo — allowlist de
+// seletores no controller) e a reimpressão lê a versão congelada pelo id (nunca o estado vivo).
 
 const SCREEN_KEY = "screen:patios:termos:imprimir";
 const DEFAULT_PARTY_ID = "00000000-0000-4000-8000-0000000000f1";
@@ -23,55 +24,24 @@ const DOCUMENT_TYPE_LABELS: Record<string, string> = {
   JUDICIAL_RELEASE_TERM: "Termo de liberação judicial",
 };
 
-test("T-12A-01: catálogo inclui a chave de impressão de termos com grants e âncoras exatos", () => {
-  const grantedRoles = [
-    "super_admin",
-    "platform_admin",
-    "tenant_admin",
-    "manager",
-    "legacy_yard_operator",
-    "legacy_release_operator",
-    "legacy_yard_supervisor",
-    "legacy_unit_manager",
-    "legacy_unit_authority_manager",
-  ] as const;
-
+test("T-12A-01: catálogo inclui a chave de impressão de termos, sem grant por papel (catalog-only)", () => {
   assert.ok(PERMISSION_CATALOG.includes(SCREEN_KEY), "chave ausente do catálogo");
 
-  for (const role of grantedRoles) {
-    assert.ok(ROLE_PERMISSIONS[role as keyof typeof ROLE_PERMISSIONS].includes(SCREEN_KEY), role);
-  }
-  for (const role of ["finance", "legacy_finance", "inventory", "field_technician", "support", "operator", "auditor"] as const) {
-    assert.ok(!ROLE_PERMISSIONS[role as keyof typeof ROLE_PERMISSIONS].includes(SCREEN_KEY), role);
+  // ZERO papéis herdam a chave: delegated-only — nem super_admin/platform_admin/tenant_admin.
+  for (const role of Object.keys(ROLE_PERMISSIONS)) {
+    assert.ok(
+      !(ROLE_PERMISSIONS[role as keyof typeof ROLE_PERMISSIONS] as readonly string[]).includes(SCREEN_KEY),
+      `${role} não deve herdar ${SCREEN_KEY}`,
+    );
   }
 
   const fixturePath = "tests/fixtures/census-contracts/rbac/changes/b-leg-m14-09z-m02-12-terms-print-rbac.json";
   const fixture = JSON.parse(readFileSync(fixturePath, "utf8")) as {
-    operations: { kind: string; role: string; permission: string; after?: string }[];
+    operations: { kind: string; key?: string; role?: string; permission?: string; after?: string }[];
   };
 
-  const expectedAfter: Record<string, string> = {
-    super_admin: "parties:update_address",
-    platform_admin: "parties:update_address",
-    tenant_admin: "parties:update_address",
-    manager: "screen:patios.presentations",
-    legacy_yard_operator: "screen:patios.presentations",
-    legacy_release_operator: "screen:patios.presentations",
-    legacy_yard_supervisor: "presentation:manage",
-    legacy_unit_manager: "presentation:void",
-    legacy_unit_authority_manager: "presentation:void",
-  };
-
-  for (const role of grantedRoles) {
-    const grants = fixture.operations.filter((operation) => operation.kind === "grant" && operation.role === role && operation.permission === SCREEN_KEY);
-    assert.equal(grants.length, 1, role);
-    assert.equal(grants[0]?.after, expectedAfter[role], role);
-  }
-
-  const fixtureGrantedRoles = new Set(
-    fixture.operations.filter((operation) => operation.kind === "grant" && operation.permission === SCREEN_KEY).map((operation) => operation.role),
-  );
-  assert.deepEqual([...fixtureGrantedRoles].sort(), [...grantedRoles].sort());
+  assert.equal(fixture.operations.length, 1);
+  assert.deepEqual(fixture.operations[0], { kind: "catalog-only", key: SCREEN_KEY, after: "parties:update_address" });
 });
 
 test("T-12A-02: rota de emissão exige chave de tela e porta de domínio (cada falta dá 403)", async () => {
@@ -143,22 +113,22 @@ test("T-12A-04: papel com a chave de tela mas sem domínio não emite", async ()
 });
 
 test("T-12A-05: emissão deriva payload no servidor e ignora conteúdo do cliente (4 tipos)", async () => {
-  await withEmissionApi(async ({ baseUrl, seed, registerProcess, registerRelease, registerSale, registerPresentation, registerJudicial }) => {
+  await withEmissionController(async (ctx) => {
     const processId = randomUUID();
     const releasePartyId = randomUUID();
-    registerProcess(seed.tenantA.id, processId);
-    registerRelease(seed.tenantA.id, processId, {
+    ctx.registerProcess(processId);
+    ctx.registerRelease(processId, {
       recipientName: "MARIA SOUZA",
       releasedAt: new Date("2026-11-29T10:00:00.000Z"),
       settledTotal: "120.50",
       recipientPartyId: releasePartyId,
     });
-    registerSale(seed.tenantA.id, processId, { winnerRef: "ARREMATANTE-001", soldAmount: "5000.00", roundNumber: 3, saleNoteReference: "NF-2026-0123" });
-    registerPresentation(seed.tenantA.id, processId, {
+    ctx.registerSale(processId, { winnerRef: "ARREMATANTE-001", soldAmount: "5000.00", roundNumber: 3, saleNoteReference: "NF-2026-0123" });
+    ctx.registerPresentation(processId, {
       dueAt: new Date("2026-12-10T10:00:00.000Z"),
       presentedAt: new Date("2026-12-12T14:30:00.000Z"),
     });
-    registerJudicial(seed.tenantA.id, processId, {
+    ctx.registerJudicial(processId, {
       yardName: "Pátio Central",
       courtCaseNumber: "0001111-22.2026.8.26.0000",
       courtName: "3ª Vara Cível",
@@ -168,9 +138,8 @@ test("T-12A-05: emissão deriva payload no servidor e ignora conteúdo do client
       debtOpenAmount: "120.50",
     });
 
-    const headers = authHeaders(seed.tenantA, seed.adminA, "tenant_admin", ["release:process", SCREEN_KEY]);
-    // Corpo hostil: conteúdo/title/tenant_id do cliente devem ser IGNORADOS — a autoridade é o servidor.
-    const hostileBody = { title: "TITULO INJETADO", payload: { recipientName: "INJETADO", tenant_id: "vazou" }, tenant_id: "vazou" };
+    // Corpo hostil: documentId vazio + conteúdo/title/tenant_id do cliente devem ser IGNORADOS — a autoridade é o servidor.
+    const hostileBody = { documentId: "", title: "TITULO INJETADO", payload: { recipientName: "INJETADO", tenant_id: "vazou" }, tenant_id: "vazou" };
 
     const cases = [
       { type: "RELEASE_RECEIPT", asserts(d: Record<string, any>, p: Record<string, any>) {
@@ -199,16 +168,17 @@ test("T-12A-05: emissão deriva payload no servidor e ignora conteúdo do client
     ];
 
     for (const { type, asserts } of cases) {
-      const url = `/api/v1/impound-processes/${processId}/documents/${type}/issue-and-print`;
-      const resposta = await requestJson(baseUrl, url, { method: "POST", headers, body: hostileBody });
-      assert.equal(resposta.status, 201, type);
-      const document = resposta.body.data.document as Record<string, any>;
-      const print = resposta.body.data.print as Record<string, any>;
+      const result = await ctx.issueAndPrint(processId, type, hostileBody);
+      assert.equal(result.status, 201, type);
+      const document = result.data.document;
+      const print = result.data.print;
       assert.equal(document.documentType, type);
       assert.equal(document.version, 1);
       assert.equal(document.title, DOCUMENT_TYPE_LABELS[type]);
       assert.notEqual(document.title, "TITULO INJETADO");
-      assert.equal(document.payload.recipientName, undefined, "payload do cliente deve ser ignorado");
+      // payload do cliente foi IGNORADO: o marcador injetado nunca vira chave do retrato derivado no servidor.
+      assert.notEqual(document.payload.recipientName, "INJETADO", "payload do cliente deve ser ignorado");
+      assert.equal(document.payload.tenant_id, undefined, "payload do cliente deve ser ignorado");
       assert.equal(print.documentType, type);
       assert.equal(print.documentTypeLabel, DOCUMENT_TYPE_LABELS[type]);
       asserts(document, print);
@@ -217,43 +187,40 @@ test("T-12A-05: emissão deriva payload no servidor e ignora conteúdo do client
 });
 
 test("T-12A-06: reimpressão lê a versão congelada e não deriva do estado vivo", async () => {
-  await withEmissionApi(async ({ baseUrl, seed, registerProcess, registerRelease, counts }) => {
+  await withEmissionController(async (ctx) => {
     const processId = randomUUID();
-    registerProcess(seed.tenantA.id, processId);
-    registerRelease(seed.tenantA.id, processId, {
+    ctx.registerProcess(processId);
+    ctx.registerRelease(processId, {
       recipientName: "MARIA SOUZA",
       releasedAt: new Date("2026-11-29T10:00:00.000Z"),
       settledTotal: "120.50",
       recipientPartyId: randomUUID(),
     });
 
-    const url = `/api/v1/impound-processes/${processId}/documents/RELEASE_RECEIPT/issue-and-print`;
-    const headers = authHeaders(seed.tenantA, seed.adminA, "tenant_admin", ["release:process", SCREEN_KEY]);
-
-    const primeira = await requestJson(baseUrl, url, { method: "POST", headers, body: {} });
+    const primeira = await ctx.issueAndPrint(processId, "RELEASE_RECEIPT", {});
     assert.equal(primeira.status, 201);
-    const documentId = primeira.body.data.document.documentId as string;
-    assert.equal(primeira.body.data.document.version, 1);
-    assert.equal(primeira.body.data.document.payload.recipientName, "MARIA SOUZA");
-    assert.equal(counts.versions(), 1);
-    assert.equal(counts.prints(), 1);
+    const documentId = primeira.data.document.documentId as string;
+    assert.equal(primeira.data.document.version, 1);
+    assert.equal(primeira.data.document.payload.recipientName, "MARIA SOUZA");
+    assert.equal(ctx.counts.versions(), 1);
+    assert.equal(ctx.counts.prints(), 1);
 
     // O estado vivo muda; a reimpressão NÃO pode recomputar — lê a versão congelada.
-    registerRelease(seed.tenantA.id, processId, {
+    ctx.registerRelease(processId, {
       recipientName: "OUTRA PESSOA",
       releasedAt: new Date("2026-12-01T09:00:00.000Z"),
       settledTotal: "999.99",
       recipientPartyId: DEFAULT_PARTY_ID,
     });
 
-    const reimpressao = await requestJson(baseUrl, url, { method: "POST", headers, body: { documentId } });
+    const reimpressao = await ctx.issueAndPrint(processId, "RELEASE_RECEIPT", { documentId });
     assert.equal(reimpressao.status, 201);
-    assert.equal(reimpressao.body.data.document.documentId, documentId);
-    assert.equal(reimpressao.body.data.document.version, 1);
-    assert.equal(reimpressao.body.data.document.payload.recipientName, "MARIA SOUZA");
-    assert.equal(reimpressao.body.data.document.payload.settledTotal, "120.50");
-    assert.equal(counts.versions(), 1);
-    assert.equal(counts.prints(), 2);
+    assert.equal(reimpressao.data.document.documentId, documentId);
+    assert.equal(reimpressao.data.document.version, 1);
+    assert.equal(reimpressao.data.document.payload.recipientName, "MARIA SOUZA");
+    assert.equal(reimpressao.data.document.payload.settledTotal, "120.50");
+    assert.equal(ctx.counts.versions(), 1);
+    assert.equal(ctx.counts.prints(), 2);
   });
 });
 
@@ -342,6 +309,77 @@ async function withEmissionApi(callback: (context: EmissionApiContext) => Promis
     });
   } finally {
     await closeServer(server);
+    resetImpoundDocumentRuntimeForTests();
+  }
+}
+
+type EmissionControllerContext = {
+  readonly issueAndPrint: (processId: string, documentType: string, body: Record<string, unknown>) => Promise<{
+    status: number;
+    data: { document: Record<string, any>; print: Record<string, any> };
+  }>;
+  readonly registerProcess: (processId: string) => void;
+  readonly registerRelease: (processId: string, subject?: ReleaseSubject) => void;
+  readonly registerSale: (processId: string, subject: SaleSubject) => void;
+  readonly registerPresentation: (processId: string, subject: PresentationSubject) => void;
+  readonly registerJudicial: (processId: string, subject: JudicialSubject) => void;
+  readonly counts: { versions: () => number; prints: () => number; logs: () => number };
+};
+
+// Harness no nível do CONTROLLER (sem os middlewares RBAC da rota): a chave de tela é delegated-only, então
+// nenhum papel passa pelos gates HTTP em memória. Aqui o ator já é quem chegou ao serviço com release:process;
+// o que se prova é a allowlist de seletores do controller (ignora título/payload/tenant_id do corpo) e o
+// payload server-derived + reimpressão congelada do SERVICE.
+async function withEmissionController(callback: (context: EmissionControllerContext) => Promise<void>): Promise<void> {
+  process.env.LOG_LEVEL = "silent";
+  process.env.CORE_SAAS_PERSISTENCE = "memory";
+  delete process.env.DATABASE_URL;
+  delete process.env.REDIS_URL;
+
+  const [
+    { ImpoundDocumentController },
+    { createMemoryImpoundDocumentService, getMemoryImpoundDocumentRepositoryForTests, resetImpoundDocumentRuntimeForTests },
+  ] = await Promise.all([
+    import("../src/modules/impound/impound.document.controller.js"),
+    import("../src/modules/impound/impound.document.service.js"),
+  ]);
+
+  resetImpoundDocumentRuntimeForTests();
+  const repository = getMemoryImpoundDocumentRepositoryForTests();
+  const service = createMemoryImpoundDocumentService();
+  const controller = new ImpoundDocumentController(async () => service);
+  const tenantId = randomUUID();
+  const userId = randomUUID();
+
+  try {
+    await callback({
+      issueAndPrint: async (processId, documentType, body) => {
+        const request = {
+          params: { processId, documentType },
+          body,
+          tenantContext: { tenantId, userId, roles: [], permissions: ["release:process"] },
+        } as unknown as import("express").Request;
+        const result = await controller.issueAndPrintDocument(request);
+        return result as { status: number; data: { document: Record<string, any>; print: Record<string, any> } };
+      },
+      registerProcess: (processId) => repository.registerProcessForTests(tenantId, processId),
+      registerRelease: (processId, subject) =>
+        repository.registerCompletedReleaseForTests(tenantId, processId, subject ?? {
+          recipientName: "MARIA SOUZA",
+          releasedAt: new Date("2026-11-29T10:00:00.000Z"),
+          settledTotal: "120.50",
+          recipientPartyId: DEFAULT_PARTY_ID,
+        }),
+      registerSale: (processId, subject) => repository.registerEffectiveSaleForTests(tenantId, processId, subject),
+      registerPresentation: (processId, subject) => repository.registerRepairPresentationForTests(tenantId, processId, subject),
+      registerJudicial: (processId, subject) => repository.registerJudicialReleaseForTests(tenantId, processId, subject),
+      counts: {
+        versions: () => repository.countDocumentVersionsForTests(),
+        prints: () => repository.countPrintsForTests(),
+        logs: () => repository.countDataAccessLogsForTests(),
+      },
+    });
+  } finally {
     resetImpoundDocumentRuntimeForTests();
   }
 }

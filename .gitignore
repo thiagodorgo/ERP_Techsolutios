@@ -202,3 +202,6 @@ postgres-subset.tap
 .agents/skills/**/secrets.json
 # Reafirmado DEPOIS das reinclusoes acima (dentro do mesmo arquivo, o ultimo padrao que casa vence):
 .claude/worktrees/
+
+# B-LEG-M02-12 (16/12): cluster Postgres descartável + artefatos TAP do braço (nunca versionar)
+tmp/
