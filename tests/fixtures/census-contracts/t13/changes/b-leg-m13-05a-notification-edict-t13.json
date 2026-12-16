@@ -7,7 +7,7 @@
     {
       "kind": "add",
       "key": "L1\tsrc/modules/reports/notification-edict.repository.ts\tPrismaNotificationEdictRepository.listHistorico\ttx\tRAW-SQL($queryRaw)\thistorical_records\tPARAMETRO(tx)\t×1",
-      "reason": "B-LEG-M13-05a: listHistorico recebe exclusivamente o tx do callback de withTenantRls aberto por list; a consulta filtra historical_records pelo tenant_id das claims e pela janela do edital, e o braço histórico permanece fail-closed para escopos que não podem ser expressos por branch_id."
+      "reason": "B-LEG-M13-05a: listHistorico recebe exclusivamente o tx do callback de withTenantRls aberto por list. As rotas ERP exigem reports:read e o print também reports:export; o portal exige JWE, credencial ACTIVE e unidade/descendentes. A consulta filtra historical_records pelo tenant_id do contexto autenticado e pela janela do edital, e o braço histórico permanece fail-closed para unitIds ou escopos que não podem ser expressos por branch_id."
     }
   ]
 }
