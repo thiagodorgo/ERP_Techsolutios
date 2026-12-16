@@ -24,6 +24,7 @@ test("T-R3 reconciliacao fecha", async () => {
     async putMap() {},
     async archive() {},
     async hold() {},
+    async recordCounterHold() {},
     async resolveProcessId() { return null; },
     async ensureParty() { return { id: "party", created: true }; },
     async ensurePartyDocument() { return { id: "document", created: true }; },

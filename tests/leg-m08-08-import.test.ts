@@ -66,6 +66,7 @@ function recordingTarget(
     async putMap(input) { actions.push(`map:${input.targetModel}`); },
     async archive(record) { archivedRecords.push(record); actions.push("archive"); },
     async hold() { actions.push("hold"); },
+    async recordCounterHold() { actions.push("counter-hold"); },
     async resolveProcessId() { return "process"; },
     async ensureParty() { sequence += 1; actions.push("party"); return { id: `party-${sequence}`, created: true }; },
     async ensurePartyDocument() { actions.push("document"); return { id: "document", created: true }; },
@@ -185,6 +186,8 @@ test("T-F2-ARQ-COMPLETO acervo inteiro das 14 tabelas na ordem do CSV com payloa
       assert.equal(typeof record.payload.ve_qnt_foto_docto, "number");
     }
   }
+  const executor = readFileSync(new URL("../src/modules/legacy-import/importers/m08.import.ts", import.meta.url), "utf8");
+  assert.match(executor, /const archivePlan = compileLegacyM08ArchivePlan\(table as/);
 });
 
 test("T-F2-ANEXO treze valores originais ficam no acervo sem vazamento (puro)", () => {
@@ -257,6 +260,7 @@ test("T-I7 segunda carga nao duplica nenhum destino", async () => {
     async putMap(input) { maps.set(composite(input.sourceTable, input.sourceKey, input.targetModel), input.targetId); },
     async archive(record) { archives.add(`${record.sourceTable}\u0000${record.sourceKey}`); },
     async hold(issue) { holds.add(`${issue.sourceTable}\u0000${issue.sourceKeyRef}\u0000${issue.issueCode}`); },
+    async recordCounterHold(issue) { holds.add(`${issue.sourceTable}\u0000${issue.sourceKeyRef}\u0000${issue.issueCode}`); },
     async resolveProcessId() { return "process"; },
     async ensureParty() { sequence += 1; const id = `party-${sequence}`; parties.add(id); return { id, created: true }; },
     async ensurePartyDocument(input) { const id = `${input.partyId}:${input.type}:${input.value}`; const created = !documents.has(id); documents.add(id); return { id, created }; },
@@ -462,4 +466,32 @@ test("T-F2-Q22 autoridade permanece separada por unidade", () => {
   ]);
   assert.equal(plan.parties.length, 2);
   assert.deepEqual(plan.parties.map((party) => party.sourceKey), ["31", "32"]);
+});
+
+test("T-F2-CONTADOR-SUJO contador sem explicacao para a tabela", async () => {
+  const columns = csvColumns("veiculos");
+  const rows = ["41", "42", "43"].map((id) => {
+    const row = syntheticRow("veiculos", columns);
+    Object.assign(row, { ve_id: id, ve_empresa: "", ve_data_saida: "", ve_prop_nome: `Pessoa ${id}` });
+    return row;
+  });
+  rows[1]!.ve_qnt_foto_reparo = "7,5";
+  const actions: string[] = [];
+  await assert.rejects(
+    applyLegacyM08People({ sourceSystem: SOURCE_SYSTEM, importBatchId: "batch-dirty", inventory: inventoryRows(), rows: { veiculos: rows }, target: recordingTarget(actions) }),
+    /legacy_counter_dirty_unexplained/,
+  );
+  assert.equal(actions.includes("checkpoint"), false);
+
+  const explainedActions: string[] = [];
+  const result = await applyLegacyM08People({
+    sourceSystem: SOURCE_SYSTEM,
+    importBatchId: "batch-dirty-explained",
+    inventory: inventoryRows(),
+    rows: { veiculos: rows },
+    target: recordingTarget(explainedActions),
+    counterDirtyExplained: [{ sourceKey: "42", reason: "contador_sujo_aprovado" }],
+  });
+  assert.equal(result.archived, 3);
+  assert.equal(explainedActions.filter((action) => action === "counter-hold").length, 1);
 });

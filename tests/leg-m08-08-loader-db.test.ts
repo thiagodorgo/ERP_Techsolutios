@@ -2,11 +2,15 @@ import "dotenv/config";
 
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import type { AuthenticatedActor } from "../src/modules/auth/types/auth.types.js";
+import { applyLegacyM08People } from "../src/modules/legacy-import/importers/m08.import.js";
 import { createPrismaM08PeopleTarget, createPrismaM08ProjectionTarget } from "../src/modules/legacy-import/importers/m08-prisma.target.js";
+import { compileLegacyM08ArchivePlan, LEGACY_M08_ARCHIVED_TABLES, LEGACY_M08_KEY_COLUMNS, type LegacyM08Table } from "../src/modules/legacy-import/importers/m08.js";
+import { transformLegacyRow } from "../src/modules/legacy-import/legacy-row.transformer.js";
 import { cleanupIdentityFixture, createEphemeralRole, createOrgWithUser } from "./helpers/auth-identity-fixture.js";
 
 const connectionString = process.env.DATABASE_URL;
@@ -155,6 +159,81 @@ if (!connectionString) {
       }
     }
   });
+
+  test("T-F2-ANEXO treze valores originais ficam persistidos no acervo", async () => {
+    const world = await createWorld("f2-anexo");
+    try {
+      const row = syntheticArchiveRow("veiculos");
+      await applyLegacyM08People({ sourceSystem: "patio_legacy", importBatchId: world.batchId, inventory: inventoryRows(), rows: { veiculos: [row] }, target: await world.peopleTarget() });
+      const stored = await world.admin.historicalRecord.findFirstOrThrow({ where: { tenant_id: world.tenantId, source_table: "veiculos", source_key: "1" } });
+      const payload = stored.payload as Record<string, unknown>;
+      for (let index = 1; index <= 11; index += 1) assert.equal(payload[`ve_nome_foto_adicional${index}`], "");
+      assert.equal(payload.ve_qnt_foto_reparo, 7);
+      assert.equal(payload.ve_qnt_foto_docto, 3);
+      assert.equal(stored.payload_schema_version, "veiculos@2");
+    } finally { await world.close(); }
+  });
+
+  test("T-F2-ARQ-COMPLETO persiste as dez tabelas e censita quatro estruturais", async () => {
+    const world = await createWorld("f2-arq");
+    try {
+      const target = await world.peopleTarget();
+      for (const table of LEGACY_M08_ARCHIVED_TABLES) {
+        const columns = compileLegacyM08ArchivePlan(table);
+        const structureOnly = columns.every((column) => column.destination === "structure_only");
+        await target.runTable(table, {}, async (writer) => {
+          if (!structureOnly) {
+            const { record } = transformLegacyRow({ sourceSystem: "patio_legacy", table, keyColumns: [LEGACY_M08_KEY_COLUMNS[table]], columns }, syntheticArchiveRow(table));
+            await writer.archive(record);
+          }
+          await writer.checkpoint({ table, rowsRead: 1, rowsWritten: structureOnly ? 0 : 1, rowsHeld: 0, rowsSkippedStructureOnly: structureOnly ? 1 : 0 });
+        });
+      }
+      assert.equal(await world.admin.historicalRecord.count({ where: { tenant_id: world.tenantId } }), 10);
+      const batch = await world.admin.legacyImportBatch.findUniqueOrThrow({ where: { id: world.batchId } });
+      assert.equal(batch.rows_skipped_structure_only, 4n);
+    } finally { await world.close(); }
+  });
+
+  test("T-F2-CONTADOR-SUJO reverte tabela e checkpoint sem explicacao", async () => {
+    const world = await createWorld("f2-dirty");
+    try {
+      const rows = ["1", "2", "3"].map((id) => ({ ...syntheticArchiveRow("veiculos"), ve_id: id }));
+      rows[1]!.ve_qnt_foto_reparo = "7,5";
+      await assert.rejects(
+        applyLegacyM08People({ sourceSystem: "patio_legacy", importBatchId: world.batchId, inventory: inventoryRows(), rows: { veiculos: rows }, target: await world.peopleTarget() }),
+        /legacy_counter_dirty_unexplained/,
+      );
+      assert.equal(await world.admin.historicalRecord.count({ where: { tenant_id: world.tenantId } }), 0);
+      const batch = await world.admin.legacyImportBatch.findUniqueOrThrow({ where: { id: world.batchId } });
+      assert.equal(batch.checkpoint, null);
+      assert.equal(batch.rows_read, 0n);
+    } finally { await world.close(); }
+  });
+}
+
+function csvColumns(table: string): string[] {
+  return readFileSync(new URL("../docs/migracao-legado/esquema-esperado.csv", import.meta.url), "utf8")
+    .trimEnd().split(/\r?\n/).slice(1).map((line) => line.split(";")).filter(([name]) => name === table).map(([, column]) => column!);
+}
+
+function inventoryRows() {
+  return readFileSync(new URL("../docs/migracao-legado/inventario-esquema-m08.csv", import.meta.url), "utf8")
+    .trimEnd().split(/\r?\n/).slice(1).map((line) => { const fields = line.split(";"); return { itemId: fields[0]!, description: fields[3]!, usage: fields[5]! }; });
+}
+
+function syntheticArchiveRow(table: LegacyM08Table): Record<string, unknown> {
+  const key = LEGACY_M08_KEY_COLUMNS[table];
+  const structureOnly = new Set(["veiculos_emails", "veiculos_enderecos", "veiculos_fones", "veiculos_pessoas"]).has(table);
+  return Object.fromEntries(csvColumns(table).map((column) => {
+    if (structureOnly) return [column, ""];
+    if (column === key) return [column, "1"];
+    if (/^(?:at|au|mt|pa|pe|ve|vea|va|vd)_empresa$/.test(column)) return [column, ""];
+    if (/^ve_nome_foto_adicional\d+$/.test(column)) return [column, ""];
+    if (column === "ve_qnt_foto_reparo") return [column, "7"];
+    if (column === "ve_qnt_foto_docto") return [column, "3"];
+    return [column, `sintetico-${column}`];
+  }));
 }
 
 function provisional(displayName: string) {

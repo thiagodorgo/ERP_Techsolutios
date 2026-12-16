@@ -309,6 +309,17 @@ export async function createPrismaM08PeopleTarget(
                 reason: issue.reason, created_by: actor.userId, updated_by: actor.userId }, update: {},
             });
           },
+          async recordCounterHold(issue) {
+            await tx.legacyImportIssue.upsert({
+              where: { tenant_id_import_batch_id_source_table_source_key_ref_issue_code: {
+                tenant_id: actor.tenantId, import_batch_id: importBatchId, source_table: issue.sourceTable,
+                source_key_ref: issue.sourceKeyRef, issue_code: issue.issueCode,
+              } },
+              create: { tenant_id: actor.tenantId, import_batch_id: importBatchId, source_table: issue.sourceTable,
+                source_key_ref: issue.sourceKeyRef, issue_code: issue.issueCode, severity: issue.severity,
+                reason: issue.reason, created_by: actor.userId, updated_by: actor.userId }, update: {},
+            });
+          },
           resolveProcessId: (sourceKey) => resolveMap("veiculos", sourceKey, "ImpoundProcess"),
           ensureParty,
           async ensurePartyDocument(input) {
