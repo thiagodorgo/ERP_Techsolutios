@@ -44,7 +44,7 @@ const _papeis = [
   'auditor',
   'support',
 ];
-const _gates = ['G1', 'G1b', 'G4', 'G6', 'G7'];
+const _gates = ['G1', 'G1b', 'G6', 'G7'];
 
 final Map<String, dynamic> _fixture =
     jsonDecode(File('test/fixtures/mobile_gate_matrix.json').readAsStringSync())
@@ -108,7 +108,7 @@ Widget _telaChecklists(BootstrapSession sessao) {
   );
 }
 
-/// O roteador de teste do app (`appRouter`, o mesmo das rotas `/approvals` e `/diagnostics` de produção; o T1b do
+/// O roteador de teste do app (`appRouter`, o mesmo da rota `/diagnostics` de produção; o T1b do
 /// `bsan319b` confere que os dois roteadores são iguais por rota).
 class _RotaDoApp extends StatelessWidget {
   const _RotaDoApp(this.local, this.sessao);
@@ -141,10 +141,6 @@ Widget _inicio(BootstrapSession sessao, {required Widget tela}) {
     initialLocation: '/',
     routes: [
       GoRoute(path: '/', builder: (_, _) => tela),
-      GoRoute(
-        path: '/approvals',
-        builder: (_, _) => const Scaffold(body: Text('rota de aprovações')),
-      ),
       GoRoute(
         path: '/diagnostics',
         builder: (_, _) => const Scaffold(body: Text('rota de diagnóstico')),
@@ -181,16 +177,45 @@ Finder get _botaoDoCard =>
     find.descendant(of: find.byType(Card), matching: find.byType(FilledButton));
 
 void main() {
-  test('a fixture tem os 9 papéis, os 5 gates e os 7 casos de módulo', () {
+  test('a fixture tem os 9 papéis e preserva G4 somente no servidor', () {
     expect((_fixture['papeis'] as Map).keys.toSet(), _papeis.toSet());
     for (final papel in _papeis) {
-      expect(
-        (_celula(papel)['libera'] as Map).keys.toSet(),
-        _gates.toSet(),
-        reason: papel,
-      );
+      final gatesDoServidor = (_celula(papel)['libera'] as Map).keys.toSet();
+      expect(gatesDoServidor, contains('G4'), reason: papel);
+      expect(gatesDoServidor.difference({'G4'}), _gates.toSet(), reason: papel);
     }
     expect((_fixture['modulos'] as Map).length, 7);
+  });
+
+  test('APP-GRV-01 nenhum bootstrap ou papel publica approvals', () {
+    final fontes = {
+      for (final caminho in const [
+        'lib/app/router.dart',
+        'lib/core/bootstrap/bootstrap_repository.dart',
+        'lib/core/bootstrap/bootstrap_session.dart',
+        'lib/core/permissions/mobile_gates.dart',
+        'lib/shared/ui/home_screen.dart',
+      ])
+        caminho: File(caminho).readAsStringSync(),
+    };
+
+    expect(fontes['lib/app/router.dart'], isNot(contains("'/approvals'")));
+    expect(
+      fontes['lib/core/bootstrap/bootstrap_repository.dart'],
+      isNot(contains("'approvals':")),
+    );
+    expect(
+      fontes['lib/core/bootstrap/bootstrap_session.dart'],
+      isNot(contains("id: 'approvals'")),
+    );
+    expect(
+      fontes['lib/core/permissions/mobile_gates.dart'],
+      isNot(contains('static const aprovacoes')),
+    );
+    expect(
+      fontes['lib/shared/ui/home_screen.dart'],
+      isNot(contains('_ApprovalsBanner')),
+    );
   });
 
   group('T1 — G1, tela Checklists da OS', () {
@@ -219,20 +244,6 @@ void main() {
     }
   });
 
-  group('T1 — G4, tela Aprovações', () {
-    for (final papel in _papeis) {
-      testWidgets('G4 · $papel', (tester) async {
-        await _montar(tester, _RotaDoApp('/approvals', _sessaoDoPapel(papel)));
-        final libera = _libera(papel, 'G4');
-        expect(_bloqueado, libera ? findsNothing : findsOneWidget);
-        expect(
-          find.byType(ApprovalDecisionCard),
-          libera ? findsOneWidget : findsNothing,
-        );
-      });
-    }
-  });
-
   group('T1 — os 5 casos de módulo (R2.1/R2.2)', () {
     testWidgets('G1_sem_modulo', (tester) async {
       await _montar(tester, _telaChecklists(_sessaoDoCaso('G1_sem_modulo')));
@@ -244,21 +255,6 @@ void main() {
       expect(_caso('G1b_sem_modulo')['libera'], isFalse);
       expect(_botaoDoCard, findsNothing);
     });
-    for (final nome in const [
-      'G4_so_approvals',
-      'G4_so_work_orders',
-      'G4_nenhum',
-    ]) {
-      testWidgets(nome, (tester) async {
-        await _montar(tester, _RotaDoApp('/approvals', _sessaoDoCaso(nome)));
-        final libera = _caso(nome)['libera'] as bool;
-        expect(_bloqueado, libera ? findsNothing : findsOneWidget);
-        expect(
-          find.byType(ApprovalDecisionCard),
-          libera ? findsOneWidget : findsNothing,
-        );
-      });
-    }
   });
 
   group('T1 — G5, Diagnóstico fora do modo de desenvolvimento', () {
@@ -275,31 +271,6 @@ void main() {
         findsOneWidget,
       );
     });
-  });
-
-  group('T1 — banner de Aprovações da tela inicial (E2.1)', () {
-    final casos = <String, (BootstrapSession, bool)>{
-      'só approvals ligado': (_sessaoDoCaso('G4_so_approvals'), true),
-      'só work_orders ligado': (_sessaoDoCaso('G4_so_work_orders'), true),
-      'nenhum dos dois': (_sessaoDoCaso('G4_nenhum'), false),
-      'papel sem work_orders:approve (operator)': (
-        _sessaoDoPapel('operator'),
-        false,
-      ),
-    };
-    for (final e in casos.entries) {
-      testWidgets(e.key, (tester) async {
-        final (sessao, aparece) = e.value;
-        await _montar(
-          tester,
-          _inicio(sessao, tela: HomeScreen(session: sessao)),
-        );
-        expect(
-          find.text('Aprovações'),
-          aparece ? findsOneWidget : findsNothing,
-        );
-      });
-    }
   });
 
   // ── T3: a régua do app é a da rota, célula a célula ───────────────────────
@@ -337,7 +308,6 @@ void main() {
   const regraDoGate = <String, MobileGate>{
     'G1': MobileGates.checklistsDaOs,
     'G1b': MobileGates.responderChecklist,
-    'G4': MobileGates.aprovacoes,
     'G6': MobileGates.vistoriaPatio,
     'G7': MobileGates.criarVistoriaPatio,
   };
@@ -356,9 +326,6 @@ void main() {
     for (final nome in const [
       'G1_sem_modulo',
       'G1b_sem_modulo',
-      'G4_so_approvals',
-      'G4_so_work_orders',
-      'G4_nenhum',
       'G6_sem_modulo',
       'G7_sem_modulo',
     ]) {
