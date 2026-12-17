@@ -1,6 +1,6 @@
 services:
   erp-postgres:
-    image: postgres:16
+    image: public.ecr.aws/docker/library/postgres:16
     container_name: erp-postgres
     environment:
       POSTGRES_DB: erp_techsolutions
@@ -19,7 +19,7 @@ services:
       - erp_techsolutions_local
 
   erp-redis:
-    image: redis:7
+    image: public.ecr.aws/docker/library/redis:7
     container_name: erp-redis
     ports:
       - "6379:6379"

@@ -6,6 +6,15 @@
 
 import { createHash } from "node:crypto";
 
+// B-LEG-M14-01C (F3, Emenda B `D-DONO-1612-M14-01C-VARIANTE` opção B): valores fechados em código.
+// Sem CHECK de banco para `variant` (limite da decisão); o validador abaixo + mutação literal prendem a allowlist.
+export const LEGACY_MEDIA_VARIANTS = ["original", "derivative"] as const;
+export type LegacyMediaVariant = (typeof LEGACY_MEDIA_VARIANTS)[number];
+
+export function isLegacyMediaVariant(value: unknown): value is LegacyMediaVariant {
+  return typeof value === "string" && (LEGACY_MEDIA_VARIANTS as readonly string[]).includes(value);
+}
+
 export type LegacyAttachmentObjectOrigin = {
   readonly tenantId: string;
   readonly sourceSystem: string;
@@ -13,6 +22,7 @@ export type LegacyAttachmentObjectOrigin = {
   readonly sourceKey: string;
   readonly sourceColumn: string;
   readonly pieceRole: string;
+  readonly variant?: LegacyMediaVariant | null;
 };
 
 export const LEGACY_ATTACHMENT_OBJECT_KEY_VERSION = "v1";
@@ -40,6 +50,10 @@ export function serializeLegacyAttachmentOrigin(origin: LegacyAttachmentObjectOr
   for (const [name, value] of fields) {
     if (typeof value !== "string" || value.trim() === "") throw new LegacyAttachmentObjectKeyError(`${name}_required`);
     parts.push(`${Buffer.byteLength(value, "utf8")}:${value}`);
+  }
+  if (origin.variant) {
+    if (!isLegacyMediaVariant(origin.variant)) throw new LegacyAttachmentObjectKeyError("variant_invalid");
+    parts.push(`${Buffer.byteLength(origin.variant, "utf8")}:${origin.variant}`);
   }
   return parts.join("\n");
 }
