@@ -27,15 +27,15 @@
 
 | | qtde |
 |---|---:|
-| Cabecalhos `## P-` | **1579** |
-| IDs distintos | 1563 |
-| **ABERTAS** | **1224** |
+| Cabecalhos `## P-` | **1589** |
+| IDs distintos | 1573 |
+| **ABERTAS** | **1227** |
 | — das quais **diferidas** (balde C) | 61 |
-| — das quais **ativas nesta rodada** | **1163** |
+| — das quais **ativas nesta rodada** | **1166** |
 | **CONTRADITORIAS** (exigem decisao) | **0** |
-| FECHADAS | 351 |
+| FECHADAS | 358 |
 
-> O placar conta **cabecalhos**, nao pendencias distintas: **1579 cabecalhos para 1563 IDs**, porque
+> O placar conta **cabecalhos**, nao pendencias distintas: **1589 cabecalhos para 1573 IDs**, porque
 > **11 IDs aparecem mais de uma vez** (emendas apensadas, §A2). Quem citar "N pendencias abertas"
 > deve dizer qual das duas reguas esta usando.
 
@@ -548,7 +548,7 @@
 | `P-M10-01P-TELA-FOTO` | 19138 | MÉDIA | sim | P-M10-01P-TELA-FOTO (2026-12-13) — falta o interruptor de permissão de foto da credencia |
 | `P-08B-FINANCEIRO-APOS-F08` | 19161 | MÉDIA | sim | P-08B-FINANCEIRO-APOS-F08 (2026-12-12) — as fontes financeiras do acervo ficam fora da t |
 
-## ABERTAS · balde B — processo/registro — 690
+## ABERTAS · balde B — processo/registro — 693
 
 | ID | linha | severidade | dono | titulo |
 |---|--:|---|---|---|
@@ -1242,6 +1242,9 @@
 | `P-08B-ROTULOS-CAMPOS-OUTROS-RECORTES` | 19143 | BAIXA | sim | P-08B-ROTULOS-CAMPOS-OUTROS-RECORTES (2026-12-12) — o detalhe dos outros recortes do ace |
 | `P-08B-AUTO-SOCORRO-NOME` | 19149 | BAIXA | sim | P-08B-AUTO-SOCORRO-NOME (2026-12-12) — o auto socorro do usuário antigo aparece como cód |
 | `P-08B-MENU-CONCESSAO-INDIVIDUAL` | 19167 | BAIXA | sim | P-08B-MENU-CONCESSAO-INDIVIDUAL (2026-12-12) — o item do menu do acervo some para quem s |
+| `P-917-GATES-WEB` | 19215 | BAIXA | sim | P-917-GATES-WEB (2026-12-16) — gates de menu/rota web do #917 ficam fora desta fatia — B |
+| `P-917-TELA-ESTADOS` | 19221 | BAIXA | sim | P-917-TELA-ESTADOS (2026-12-16) — tela-modelo, shell e estados do #917 ficam para F2/F4  |
+| `P-CONF3-912-CAPTURA-390X812` | 19227 | BAIXA | sim | P-CONF3-912-CAPTURA-390X812 (2026-12-16) — captura visual 390×812 do #912 não medida na  |
 
 ## ABERTAS · balde C — DIFERIDO-LEVE (lista nominal, vetavel) — 61
 
@@ -1309,7 +1312,7 @@
 | `P-O6R-B05-REDIS-HOST-DNS-DIFERIDO` | 3754 | — | **a atribuir** | P-O6R-B05-REDIS-HOST-DNS-DIFERIDO (2026-08-15 — bloco B-O6R-05) |
 | `P-REDIS-DEV-LIXO-DE-FILA` | 3798 | — | **a atribuir** | P-REDIS-DEV-LIXO-DE-FILA (2026-08-15 — achado lateral da junta do PR #353) |
 
-## FECHADAS — 351
+## FECHADAS — 358
 
 | ID | linha | severidade | dono | titulo |
 |---|--:|---|---|---|
@@ -1664,3 +1667,10 @@
 | `P-REG-VOTOS-824` | 19098 | BAIXA | sim | P-REG-VOTOS-824 (2026-12-11) — a pré-revisão e os 2 votos do #824 no registro |
 | `P-M01-01-BC-1` | 19115 | — | sim | P-M01-01-BC-1 (2026-12-11) — lacunas de servidor da maquete de Outros destinos e Ordens  |
 | `P-08B-ROTA-SO-READ-YARD` | 19155 | BAIXA | sim | P-08B-ROTA-SO-READ-YARD (2026-12-12) — a rota do acervo só abria com a leitura do pátio |
+| `P-913-M03-CONTRACT-VERSION` | 19173 | BAIXA | **a atribuir** | P-913-M03-CONTRACT-VERSION (2026-12-16) — a ativação da 06a não incrementou o literal `M |
+| `P-917-M02-DTO` | 19179 | BAIXA | **a atribuir** | P-917-M02-DTO (2026-12-16) — a mutação M-02 (`Number.parseFloat` na fronteira DTO) sobre |
+| `P-917-PAGINACAO-SQL` | 19185 | BAIXA | **a atribuir** | P-917-PAGINACAO-SQL (2026-12-16) — a listagem fiscal fazia `SELECT *` do universo e pagi |
+| `P-CONF3-912-RIPPLE-FORA-PERMITIDO` | 19191 | BAIXA | **a atribuir** | P-CONF3-912-RIPPLE-FORA-PERMITIDO (2026-12-16) — o #912 alterou `tests/authority-credent |
+| `P-CONF3-908-ESCOPO-TESTE-FUSO` | 19197 | BAIXA | **a atribuir** | P-CONF3-908-ESCOPO-TESTE-FUSO (2026-12-16) — o #908 alterou `tests/db-fuso-utc-pontos-de |
+| `P-CONF3-912-RAMO-DESATUALIZADO` | 19203 | BAIXA | **a atribuir** | P-CONF3-912-RAMO-DESATUALIZADO (2026-12-16) — o ramo do #912 ficou desatualizado da main |
+| `P-917-INTEGRAR-MAIN` | 19209 | BAIXA | **a atribuir** | P-917-INTEGRAR-MAIN (2026-12-16) — o #917 precisava integrar a main e revalidar o CI ant |
