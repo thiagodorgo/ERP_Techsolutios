@@ -1742,6 +1742,21 @@ As três leituras abaixo exigem `fiscal_documents:read`, organização do ator a
 
 **Erros.** `403 permission_required`; `404 process_not_found` ou `document_not_found` em leitura por processo; `409 document_not_printable` para estado diferente de `CONFIRMED`/`CANCELLED`; `409 document_not_available` sem referência do emissor; `503 issuer_closed` quando a porta de produção está fechada; `503 issuer_unavailable` para falha do emissor, PDF inválido ou maior que 10 MiB; `400 process_ids_invalid` para resumo vazio, ID inválido ou mais de 100 entradas. Erro do PDF é JSON, sem cabeçalho nem byte de arquivo. A resposta pública e a auditoria não expõem emissor, credencial, snapshot privado, endereço, documento pessoal, URL ou chave de storage. `fiscal.document.print_requested` registra pedido atendido pelo serviço após validar os bytes; não atesta impressão física.
 
+### 3.17.2 Fiscal — rito antes de estorno, reabertura e ajuste manual (B-LEG-M07-04c)
+
+Fonte: `src/modules/fiscal/fiscal-reversal.guard.ts`. Um documento fiscal **vivo** — `DRAFT`, `PROCESSING`, `UNKNOWN`, `CONFIRMED` ou `CANCELLING` — exige o rito fiscal concluído antes de estornar, reabrir ou ajustar o ledger do processo (D7, opção A do dono). A tentativa **falha fechada** com `422` (`code: FISCAL_RITO_REQUIRED`, `reason: fiscal_rito_required`) e **não grava nada** — zero estorno, zero ADJUSTMENT, zero evento, zero carimbo. `REJECTED` e `CANCELLED` são terminais e **não** bloqueiam. A consulta usa somente `tenant_id` do ator autenticado + `process_id` sob RLS/FORCE (papel `NOSUPERUSER NOBYPASSRLS`); nunca lê `tenant_id`/`yard_id` de body, header ou parâmetro.
+
+**Onde a trava se aplica** (os quatro escritores de estorno/reabertura):
+
+| Operação | Condição da D7 |
+|---|---|
+| `POST /impound-processes/:processId/charges/settle` (quitação/reconciliação) | somente quando há estorno de **líquido ≠ 0** (`estornosLiquidos.length > 0`); quitação comum e reconciliação sem estorno não consultam a D7 |
+| `POST /impound-processes/:processId/release/revert` | antes da primeira escrita de revogação |
+| `POST /impound-processes/:processId/charges` com `kind: ADJUSTMENT` | `total_amount` **diferente de zero** (positivo ou negativo); zero, `REMOVAL` e `ADDITIONAL` não consultam |
+| `PATCH /impound-processes/:processId` (correção da data de entrada) | somente quando o recálculo gera estorno de líquido ≠ 0 |
+
+**Ordem e preservação.** Sem a(s) permissão(ões) da rota, `403` antes de qualquer consulta fiscal; processo fora do pátio, de outra organização ou ausente, `404` uniforme (sem oráculo); a validação do alvo do ADJUSTMENT (`422`) precede a D7; `409` de idempotência/estado da rota permanece. O corpo do `422` não revela id, status, tipo, pátio ou organização da nota — mensagem estável, sem eco de dado interno.
+
 ---
 
 ### 3.N — Verificação de conteúdo de upload e egresso de arquivo (B-O6R-07b · Ω6R-SEC-004)
@@ -1828,7 +1843,7 @@ usuário-alvo na mesma transação da concessão; o usuário precisa entrar nova
 
 ## 5. Permissões e contratos de cobrança/pagamento (B-LEG-M03-01)
 
-Versão canônica: `m03_access@2026-12-12.b-leg-m03-09a`, em
+Versão canônica: `m03_access@2026-12-16.b-leg-m03-06a`, em
 `src/modules/charging/m03-access.contract.ts`. Rotas internas aplicáveis exigem cumulativamente o módulo
 contratado, a permissão do ato e a permissão `screen:*`; ausência de qualquer uma responde 403
 `FORBIDDEN/permission_required`. A organização vem somente do ator autenticado.
