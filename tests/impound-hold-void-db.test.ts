@@ -2,13 +2,17 @@ import "dotenv/config";
 
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
 
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { resolvePermissionsForRoles, type Role } from "../src/modules/core-saas/permissions/catalog.js";
-import { setImpoundVoidFailpointForTests } from "../src/modules/impound/impound-prisma.repository.js";
+import { RlsPrismaImpoundRepository, setImpoundVoidFailpointForTests } from "../src/modules/impound/impound-prisma.repository.js";
+import { InMemoryImpoundRepository } from "../src/modules/impound/impound.repository.js";
+import { ImpoundService } from "../src/modules/impound/impound.service.js";
+import type { ImpoundProcess } from "../src/modules/impound/impound.types.js";
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
 
 const connectionString = process.env.DATABASE_URL;
@@ -16,7 +20,33 @@ assert.ok(connectionString, "B-LEG-M01-05a exige DATABASE_URL apontando para o P
 
 type ResponseBody = { readonly data?: Record<string, unknown>; readonly error?: { readonly reason?: string } };
 
-test("T-01 hold retorna à origem persistida; T-02 hold bloqueia saída; void pela rota faz rollback integral após a primeira escrita; T-04 charge ou ISSUED impede void; T-07V1..V5 idempotência por tenant ator corrida; T-08 três tenants dois pátios 404; T-11DB catálogo banco revoga chaves; T-RBAC-HOLD autentica a distribuição nominal", async () => {
+test("T-04 charge ou ISSUED bloqueia antes de chamar a escrita atômica", async () => {
+  for (const facts of [{ hasIssuedCharge: true }, { hasSentNotification: true }]) {
+    const repository = new InMemoryImpoundRepository();
+    const service = new ImpoundService(repository);
+    const tenantId = randomUUID();
+    const process: ImpoundProcess = {
+      id: randomUUID(), tenantId, yardId: randomUUID(), profileId: randomUUID(),
+      vehicleUnidentified: false, originAuthority: "Autoridade de teste", status: "ACTIVE_CUSTODY",
+      custodySeqHead: 0, createdAt: new Date(), updatedAt: new Date(),
+    };
+    repository.seedProcessForTests(process);
+    repository.seedVoidFinancialFactsForTests(tenantId, process.id, facts);
+    repository.voidProcessAtomic = async () => { throw new Error("escrita_atomica_nao_deveria_ser_chamada"); };
+    await assert.rejects(
+      service.voidProcess({
+        tenantId, userId: randomUUID(), roles: ["legacy_unit_manager"],
+        permissions: resolvePermissionsForRoles(["legacy_unit_manager"]),
+      }, process.id, { reason: "Efeito isolado", client_action_id: randomUUID() }),
+      (error: unknown) => (error as { statusCode?: number; reason?: string }).statusCode === 409
+        && (error as { reason?: string }).reason === "void_effect_exists",
+    );
+  }
+});
+
+test("T-01 hold retorna à origem persistida; T-02 hold bloqueia saída; void pela rota faz rollback integral após a primeira escrita; T-04 charge ou ISSUED impede void; T-07V1 T-07V2 T-07V3 T-07V4 T-07V5 idempotência por tenant ator corrida; T-08 três tenants dois pátios 404; T-11DB catálogo banco revoga chaves; T-RBAC-HOLD autentica a distribuição nominal", async () => {
+  const migrationSql = readFileSync("prisma/migrations/20261217020000_impound_hold_void_and_revoke_admin_grants/migration.sql", "utf8");
+  assert.match(migrationSql, /CREATE UNIQUE INDEX "impound_void_actions_tenant_actor_action_key" ON "impound_void_actions"\("tenant_id", "actor_id", "client_action_id"\);/);
   const admin = createPrismaClient(connectionString);
   const runtimeRole = await createEphemeralRole(admin, connectionString);
   let server: Server | undefined;
@@ -139,6 +169,15 @@ test("T-01 hold retorna à origem persistida; T-02 hold bloqueia saída; void pe
     const sold = await seedProcess(tenantA.id, yardA.id, profileA.id, "AUCTION_CLOSED", "SOLD", true);
     const held = await post(manager, `/api/v1/impound-processes/${sold.id}/hold`, { foundation: "Ordem documentada" });
     assert.equal(held.response.status, 201, JSON.stringify(held.body));
+    await assert.rejects(
+      new RlsPrismaImpoundRepository(runtimeRole.client).performOtherDestinationExit({
+        tenantId: tenantA.id, processId: sold.id, destinationType: "OTHER",
+        exitAt: new Date(), reason: "Prova do portão transacional", actorId: manager.id,
+        recordedAt: new Date(),
+      }),
+      (error: unknown) => (error as { statusCode?: number; reason?: string }).statusCode === 409
+        && (error as { reason?: string }).reason === "impound_exit_held",
+    );
     const exitBlocked = await post(manager, `/api/v1/impound-processes/${sold.id}/exits`, {
       destination_type: "OTHER", exit_at: new Date().toISOString(), reason: "Retirada",
     });
