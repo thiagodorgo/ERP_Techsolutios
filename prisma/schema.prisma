@@ -4984,6 +4984,7 @@ model ImpoundProcess {
   // notificações (esses leem entered_at); vira entered_at na recepção. NULL = ninguém declarou (comportamento anterior).
   declared_entered_at                DateTime?                     @db.Timestamptz(6)
   frozen_at                          DateTime?                     @db.Timestamptz(6)
+  voided_at                          DateTime?                     @db.Timestamptz(6)
   origin_authority                   String
   origin_agent_name                  String?
   authority_case_number              String?

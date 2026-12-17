@@ -45,6 +45,7 @@ export const IMPOUND_TRANSITIONS: Readonly<Record<ImpoundStatus, readonly Impoun
   // transição (que devolve transition_not_enabled_yet). JUDICIAL_HOLD é retenção, não entrega (P1=A).
   RELEASED_BY_COURT: [],
   CLOSED: [], // sink
+  CANCELLED: [], // anulação lógica: ato próprio, fora da FSM genérica
 };
 
 // Entradas da transição vindas do serviço (reason opcional + inputs sintéticos de guarda). Em PR-05 o marcador

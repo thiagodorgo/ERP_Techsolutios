@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { applyM01AdminBornBlock } from "../core-saas/permissions/catalog.js";
 
 import { deriveBusinessDate, parseBusinessDate } from "../../config/business-time.js";
 import { env } from "../../config/env.js";
@@ -90,6 +91,7 @@ import type {
   ImpoundProcessDetail,
   ImpoundProcessExitResult,
   ImpoundHoldResult,
+  ImpoundVoidResult,
   ImpoundExitAggregates,
   ImpoundExitKind,
   ImpoundProcessListRow,
@@ -1534,6 +1536,9 @@ export class ImpoundService {
 
   // B-LEG-M01-01a - saida para outro destino (ato imutavel ProcessExit). A FSM generica nao basta: este fluxo
   async holdProcess(actor: ImpoundActorContext, processId: string, body: RawRecord): Promise<ImpoundHoldResult> {
+    if (applyM01AdminBornBlock(["impound:hold"], actor.roles).length === 0) {
+      throw new ImpoundError(403, "IMPOUND_FORBIDDEN", "hold_forbidden", "O bloqueio exige permissão própria.");
+    }
     this.assertPermission(actor, "impound:hold", "hold_forbidden", "O bloqueio exige permissão própria.");
     const { process, scope } = await this.getWithScope(actor, processId);
     if (!process.yardId || !canAccessRequiredYard(scope, process.yardId)) {
@@ -1547,6 +1552,9 @@ export class ImpoundService {
   }
 
   async releaseHold(actor: ImpoundActorContext, processId: string, body: RawRecord): Promise<ImpoundHoldResult> {
+    if (applyM01AdminBornBlock(["impound:hold"], actor.roles).length === 0) {
+      throw new ImpoundError(403, "IMPOUND_FORBIDDEN", "hold_forbidden", "O levantamento exige permissão própria.");
+    }
     this.assertPermission(actor, "impound:hold", "hold_forbidden", "O levantamento exige permissão própria.");
     const { process, scope } = await this.getWithScope(actor, processId);
     if (!process.yardId || !canAccessRequiredYard(scope, process.yardId)) {
@@ -1556,6 +1564,30 @@ export class ImpoundService {
       tenantId: actor.tenantId, processId: process.id, yardId: process.yardId!, actorId: actor.userId,
       reason: assertNonEmptyString(body.reason, "reason", 2000),
       documentReference: assertNonEmptyString(body.document_reference ?? body.documentReference, "documentReference", 280),
+      occurredAt: new Date(),
+    });
+  }
+
+  async voidProcess(actor: ImpoundActorContext, processId: string, body: RawRecord): Promise<ImpoundVoidResult> {
+    if (applyM01AdminBornBlock(["impound:void"], actor.roles).length === 0) {
+      throw new ImpoundError(403, "IMPOUND_FORBIDDEN", "void_forbidden", "A anulação exige permissão própria.");
+    }
+    this.assertPermission(actor, "impound:void", "void_forbidden", "A anulação exige permissão própria.");
+    const { process, scope } = await this.getWithScope(actor, processId);
+    if (!process.yardId || !canAccessRequiredYard(scope, process.yardId)) {
+      throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
+    }
+    const reason = assertNonEmptyString(body.reason, "reason", 2000);
+    const clientActionId = parseRequiredUuid(body.client_action_id ?? body.clientActionId, "clientActionId");
+    const { hasIssuedCharge, hasSentNotification, hasExit } = await this.repository.getVoidFinancialFacts(actor.tenantId, process.id);
+    const blocksVoid = hasIssuedCharge || hasSentNotification;
+    if (blocksVoid || hasExit) {
+      throw new ImpoundError(409, "IMPOUND_CONFLICT", "void_effect_exists", "O processo já tem efeitos que impedem a anulação.");
+    }
+    return this.repository.voidProcessAtomic({
+      tenantId: actor.tenantId, processId: process.id, yardId: process.yardId,
+      actorId: actor.userId, clientActionId, reason,
+      requestHash: createHash("sha256").update(JSON.stringify({ processId: process.id, reason })).digest("hex"),
       occurredAt: new Date(),
     });
   }

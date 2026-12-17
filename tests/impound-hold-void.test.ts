@@ -110,3 +110,24 @@ test("T-02 hold apos venda bloqueia saida sem desfazer a venda e levantamento li
   const exit = await service.exitToOtherDestination(actor, process.id, body);
   assert.equal(exit.process.status, "TRANSFERRED_OUT");
 });
+
+test("T-03 void logico preserva processo e trilha", async () => {
+  const repo = new InMemoryImpoundRepository();
+  const service = new ImpoundService(repo);
+  const tenantId = randomUUID();
+  const actor = { tenantId, userId: randomUUID(), roles: ["legacy_unit_manager"] as const,
+    permissions: ROLE_PERMISSIONS.legacy_unit_manager };
+  const process: ImpoundProcess = {
+    id: randomUUID(), tenantId, yardId: randomUUID(), profileId: randomUUID(),
+    vehicleUnidentified: false, originAuthority: "Autoridade de teste", status: "ACTIVE_CUSTODY",
+    custodySeqHead: 0, createdAt: new Date(), updatedAt: new Date(),
+  };
+  repo.seedProcessForTests(process);
+  const action = await service.voidProcess(actor, process.id, {
+    reason: "Cadastro duplicado documentado", client_action_id: randomUUID(),
+  });
+  assert.equal(action.process.status, "CANCELLED");
+  assert.equal((await repo.findProcessById(tenantId, process.id))?.status, "CANCELLED");
+  assert.equal((await repo.listEvents(tenantId, process.id)).at(-1)?.type, "STATUS_CHANGE");
+  assert.equal(action.voidAction.processId, process.id);
+});

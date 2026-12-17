@@ -43,6 +43,9 @@ import type {
   HoldProcessInput,
   ReleaseHoldInput,
   ImpoundHoldResult,
+  ImpoundVoidAction,
+  ImpoundVoidResult,
+  VoidProcessInput,
   ImpoundProcessExitResult,
   ImpoundExitAggregateQuery,
   ImpoundExitAggregates,
@@ -260,6 +263,8 @@ export interface ImpoundRepository {
   holdProcessAtomic(input: HoldProcessInput): Promise<ImpoundHoldResult>;
   releaseHoldAtomic(input: ReleaseHoldInput): Promise<ImpoundHoldResult>;
   assertNoActiveExitHold(tenantId: string, processId: string): Promise<void>;
+  getVoidFinancialFacts(tenantId: string, processId: string): Promise<{ hasIssuedCharge: boolean; hasSentNotification: boolean; hasExit: boolean }>;
+  voidProcessAtomic(input: VoidProcessInput): Promise<ImpoundVoidResult>;
   // B-LEG-M01-01b — saída judicial: ato JUDICIAL + status RELEASED_BY_COURT + evento + vaga + freeze condicional
   // + termo versionado, tudo na MESMA tx. O débito (snapshot/saldo) já vem apurado pelo serviço.
   performJudicialExit(input: JudicialExitInput): Promise<ImpoundProcessExitResult>;
@@ -354,6 +359,8 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
   private readonly lateEntryGrants: LateEntryGrant[] = [];
   private readonly processExits = new Map<string, ProcessExit>();
   private readonly holds = new Map<string, ImpoundHold>();
+  private readonly voidActions = new Map<string, ImpoundVoidAction>();
+  private readonly voidFinancialFacts = new Map<string, { hasIssuedCharge: boolean; hasSentNotification: boolean; hasExit: boolean }>();
   private readonly entryCorrectionQueue = new Map<string, Promise<void>>();
   // B-LEG-M12-12C — test-only: o retrato de cobrança do perfil (escopo + catálogo da diária) e o vínculo
   // catálogo→perfil (custody_profile_id). Em produção os dois vivem só no PostgreSQL (jurisdiction_profiles e
@@ -1003,6 +1010,55 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     if (this.holds.has(`${tenantId}:${processId}`)) {
       throw new ImpoundError(409, "IMPOUND_CONFLICT", "impound_exit_held", "A saída está bloqueada por ordem ativa.");
     }
+  }
+
+  seedVoidFinancialFactsForTests(tenantId: string, processId: string, facts: { hasIssuedCharge?: boolean; hasSentNotification?: boolean; hasExit?: boolean }): void {
+    this.voidFinancialFacts.set(`${tenantId}:${processId}`, {
+      hasIssuedCharge: facts.hasIssuedCharge === true,
+      hasSentNotification: facts.hasSentNotification === true,
+      hasExit: facts.hasExit === true,
+    });
+  }
+
+  async getVoidFinancialFacts(tenantId: string, processId: string): Promise<{ hasIssuedCharge: boolean; hasSentNotification: boolean; hasExit: boolean }> {
+    const facts = this.voidFinancialFacts.get(`${tenantId}:${processId}`);
+    return {
+      hasIssuedCharge: facts?.hasIssuedCharge === true,
+      hasSentNotification: facts?.hasSentNotification === true,
+      hasExit: facts?.hasExit === true || [...this.processExits.values()].some((row) => row.tenantId === tenantId && row.processId === processId),
+    };
+  }
+
+  async voidProcessAtomic(input: VoidProcessInput): Promise<ImpoundVoidResult> {
+    const key = `${input.tenantId}:${input.actorId}:${input.clientActionId}`;
+    const existingVoid = this.voidActions.get(key);
+    if (existingVoid) {
+      if (existingVoid.requestHash === input.requestHash) {
+        const process = await this.findProcessById(input.tenantId, existingVoid.processId);
+        if (!process) throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
+        return { process, voidAction: existingVoid };
+      }
+      throw new ImpoundError(409, "VOID_IDEMPOTENCY_CONFLICT", "void_client_action_payload_mismatch", "The client action was already used with different data.");
+    }
+    const process = await this.findProcessById(input.tenantId, input.processId);
+    if (!process || process.yardId !== input.yardId) {
+      throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
+    }
+    const facts = await this.getVoidFinancialFacts(input.tenantId, input.processId);
+    if (facts.hasIssuedCharge || facts.hasSentNotification || facts.hasExit || ["RELEASED", "AUCTION_CLOSED", "TRANSFERRED_OUT", "RELEASED_BY_COURT", "CLOSED", "CANCELLED"].includes(process.status)) {
+      throw new ImpoundError(409, "IMPOUND_CONFLICT", "void_effect_exists", "O processo já tem efeitos que impedem a anulação.");
+    }
+    const action: ImpoundVoidAction = {
+      id: randomUUID(), tenantId: input.tenantId, processId: input.processId,
+      actorId: input.actorId, clientActionId: input.clientActionId, requestHash: input.requestHash,
+      reason: input.reason, occurredAt: input.occurredAt,
+    };
+    const appended = this.appendInternal({ ...process, status: "CANCELLED", voidedAt: input.occurredAt }, {
+      type: "STATUS_CHANGE", payload: { from: process.status, to: "CANCELLED", voidActionId: action.id },
+      occurredAt: input.occurredAt, actorId: input.actorId,
+    });
+    this.voidActions.set(key, action);
+    return { process: appended.process, voidAction: action };
   }
 
   // B-LEG-M01-01a ? dubl? em mem?ria do ato de sa?da para outro destino: ato append-only, STATUS_CHANGE,

@@ -3,6 +3,8 @@
 -- role_permissions a partir do backup anterior à migração. Nunca apagar ato de negócio.
 BEGIN;
 
+ALTER TABLE "impound_processes" ADD COLUMN "voided_at" TIMESTAMPTZ(6);
+
 CREATE TABLE "impound_holds" (
   "id" UUID NOT NULL DEFAULT gen_random_uuid(),
   "tenant_id" UUID NOT NULL,

@@ -69,6 +69,9 @@ import type {
   HoldProcessInput,
   ReleaseHoldInput,
   ImpoundHoldResult,
+  ImpoundVoidAction,
+  ImpoundVoidResult,
+  VoidProcessInput,
   ImpoundProcessExitResult,
   ImpoundExitAggregateQuery,
   ImpoundExitAggregates,
@@ -101,11 +104,17 @@ type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
 // AT-01 — prazo da transação da correção da entrada (reconciliação de muitas diárias numa só tx).
 const ENTRY_CORRECTION_TX_TIMEOUT_MS = 60_000;
 
+let voidFailpointForTests: ((phase: "after_first_write") => void | Promise<void>) | undefined;
+export function setImpoundVoidFailpointForTests(failpoint?: (phase: "after_first_write") => void | Promise<void>): void {
+  voidFailpointForTests = failpoint;
+}
+
 type LockedProcessRow = {
   readonly status: string;
   readonly yard_id: string | null;
   readonly entered_at: Date | null;
   readonly frozen_at: Date | null;
+  readonly voided_at?: Date | null;
   // B-LEG-M12-12C — a data declarada na criação vira entered_at na recepção (lida sob a MESMA trava).
   readonly declared_entered_at: Date | null;
   readonly custody_seq_head: number;
@@ -1873,6 +1882,63 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     if (active) throw new ImpoundError(409, "IMPOUND_CONFLICT", "impound_exit_held", "A saída está bloqueada por ordem ativa.");
   }
 
+  async getVoidFinancialFacts(tenantId: string, processId: string): Promise<{ hasIssuedCharge: boolean; hasSentNotification: boolean; hasExit: boolean }> {
+    const where = { tenant_id: tenantId, process_id: processId };
+    const charges = await this.client.processCharge.count({ where });
+    const issued = await this.client.processNotification.count({ where: { ...where, status: "ISSUED" } });
+    const exits = await this.client.processExit.count({ where });
+    return { hasIssuedCharge: charges > 0, hasSentNotification: issued > 0, hasExit: exits > 0 };
+  }
+
+  async validateVoidProcess(input: VoidProcessInput): Promise<{ locked: LockedProcessRow; existing?: ImpoundVoidAction }> {
+    const locked = await this.lockProcess(input.tenantId, input.processId);
+    if (!locked || locked.yard_id !== input.yardId) {
+      throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
+    }
+    const existingVoid = await this.client.impoundVoidAction.findFirst({
+      where: { tenant_id: input.tenantId, actor_id: input.actorId, client_action_id: input.clientActionId },
+    });
+    if (existingVoid) {
+      if (existingVoid.request_hash === input.requestHash) return { locked, existing: mapVoidAction(existingVoid) };
+      throw new ImpoundError(409, "VOID_IDEMPOTENCY_CONFLICT", "void_client_action_payload_mismatch", "The client action was already used with different data.");
+    }
+    const facts = await this.getVoidFinancialFacts(input.tenantId, input.processId);
+    const activeHold = await this.client.impoundHold.count({ where: {
+      tenant_id: input.tenantId, process_id: input.processId, released_at: null,
+    } });
+    if (facts.hasIssuedCharge || facts.hasSentNotification || facts.hasExit || activeHold > 0
+      || ["RELEASED", "AUCTION_CLOSED", "TRANSFERRED_OUT", "RELEASED_BY_COURT", "CLOSED", "CANCELLED"].includes(locked.status)) {
+      throw new ImpoundError(409, "IMPOUND_CONFLICT", "void_effect_exists", "O processo já tem efeitos que impedem a anulação.");
+    }
+    return { locked };
+  }
+
+  async finishVoidProcess(input: VoidProcessInput, locked: LockedProcessRow, voidAction: ImpoundVoidAction): Promise<ImpoundVoidResult> {
+    await this.client.impoundProcess.update({ where: { id: input.processId }, data: {
+      status: "CANCELLED", voided_at: input.occurredAt,
+    } });
+    const appended = await this.insertEventTx(input.tenantId, input.processId, locked.custody_seq_head, locked.custody_hash_head, {
+      type: "STATUS_CHANGE", payload: { from: locked.status, to: "CANCELLED", voidActionId: voidAction.id },
+      occurredAt: input.occurredAt, actorId: input.actorId,
+    });
+    return { process: appended.process, voidAction };
+  }
+
+  async voidProcessAtomic(input: VoidProcessInput): Promise<ImpoundVoidResult> {
+    const validation = await this.validateVoidProcess(input);
+    if (validation.existing) {
+      const process = await this.findProcessById(input.tenantId, input.processId);
+      if (!process) throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
+      return { process, voidAction: validation.existing };
+    }
+    const row = await this.client.impoundVoidAction.create({ data: {
+      tenant_id: input.tenantId, process_id: input.processId, actor_id: input.actorId,
+      client_action_id: input.clientActionId, request_hash: input.requestHash,
+      reason: input.reason, occurred_at: input.occurredAt,
+    } });
+    return this.finishVoidProcess(input, validation.locked, mapVoidAction(row));
+  }
+
   // B-LEG-M01-01a ? sa?da para outro destino numa ?NICA tx (garantida pelo wrapper RLS): lock no processo,
   // revalida a origem, grava o ProcessExit (append-only), encadeia STATUS_CHANGE, muda o status, congela as
   // di?rias e libera a vaga ocupada. P?tio da MESMA organiza??o tamb?m cria a passagem ligada
@@ -2209,6 +2275,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
 // rodam TODO o fluxo (FOR UPDATE + insert + head + cross-anchor) numa só tx.
 export class RlsPrismaImpoundRepository implements ImpoundRepository {
   constructor(private readonly prismaClient: PrismaClient) {}
+  private get client(): PrismaClient { return this.prismaClient; }
 
   createProcess(input: CreateImpoundProcessInput): Promise<ImpoundProcess> {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaImpoundRepository(tx).createProcess(input));
@@ -2384,6 +2451,47 @@ export class RlsPrismaImpoundRepository implements ImpoundRepository {
 
   assertNoActiveExitHold(tenantId: string, processId: string): Promise<void> {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundRepository(tx).assertNoActiveExitHold(tenantId, processId));
+  }
+
+  getVoidFinancialFacts(tenantId: string, processId: string): Promise<{ hasIssuedCharge: boolean; hasSentNotification: boolean; hasExit: boolean }> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundRepository(tx).getVoidFinancialFacts(tenantId, processId));
+  }
+
+  private async createVoidAction(client: PrismaExecutor, input: VoidProcessInput): Promise<{
+    readonly locked: LockedProcessRow; readonly voidAction: ImpoundVoidAction; readonly existing: boolean;
+  }> {
+    const work = async (tx: Prisma.TransactionClient) => {
+      await setTenantRlsContext(tx, input.tenantId);
+      const repository = new PrismaImpoundRepository(tx);
+      const validation = await repository.validateVoidProcess(input);
+      if (validation.existing) return { locked: validation.locked, voidAction: validation.existing, existing: true };
+      const row = await tx.impoundVoidAction.create({ data: {
+        tenant_id: input.tenantId, process_id: input.processId, actor_id: input.actorId,
+        client_action_id: input.clientActionId, request_hash: input.requestHash,
+        reason: input.reason, occurred_at: input.occurredAt,
+      } });
+      return { locked: validation.locked, voidAction: mapVoidAction(row), existing: false };
+    };
+    if ("$transaction" in client) return withTenantRls(client, input.tenantId, work);
+    return work(client);
+  }
+
+  private async runVoidFailpointForTests(phase: "after_first_write"): Promise<void> {
+    await voidFailpointForTests?.(phase);
+  }
+
+  voidProcessAtomic(input: VoidProcessInput): Promise<ImpoundVoidResult> {
+    return this.client.$transaction(async (tx) => {
+      const voidAction = await this.createVoidAction(tx, input);
+      await this.runVoidFailpointForTests("after_first_write");
+      const repository = new PrismaImpoundRepository(tx);
+      if (voidAction.existing) {
+        const process = await repository.findProcessById(input.tenantId, input.processId);
+        if (!process) throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
+        return { process, voidAction: voidAction.voidAction };
+      }
+      return repository.finishVoidProcess(input, voidAction.locked, voidAction.voidAction);
+    });
   }
 
   performJudicialExit(input: JudicialExitInput): Promise<ImpoundProcessExitResult> {
@@ -2730,6 +2838,17 @@ type ProcessRecord = {
   readonly updated_at: Date;
 };
 
+function mapVoidAction(row: {
+  id: string; tenant_id: string; process_id: string; actor_id: string;
+  client_action_id: string; request_hash: string; reason: string; occurred_at: Date;
+}): ImpoundVoidAction {
+  return {
+    id: row.id, tenantId: row.tenant_id, processId: row.process_id, actorId: row.actor_id,
+    clientActionId: row.client_action_id, requestHash: row.request_hash,
+    reason: row.reason, occurredAt: row.occurred_at,
+  };
+}
+
 function mapLegalRestriction(row: DbLegalRestriction): ProcessLegalRestriction {
   return {
     id: row.id, tenantId: row.tenant_id, processId: row.process_id,
@@ -2809,6 +2928,7 @@ function mapProcess(record: ProcessRecord): ImpoundProcess {
     enteredAt: record.entered_at ?? undefined,
     declaredEnteredAt: record.declared_entered_at ?? undefined,
     frozenAt: record.frozen_at ?? undefined,
+    voidedAt: record.voided_at ?? undefined,
     originAuthority: record.origin_authority,
     originAgentName: record.origin_agent_name ?? undefined,
     authorityCaseNumber: record.authority_case_number ?? undefined,
