@@ -62,6 +62,8 @@ model Tenant {
   jurisdiction_profiles         JurisdictionProfile[]
   impound_processes             ImpoundProcess[]
   process_exits                 ProcessExit[]
+  impound_holds                ImpoundHold[]
+  impound_void_actions         ImpoundVoidAction[]
   process_operational_profiles   ProcessOperationalProfile[]
   process_legal_restrictions     ProcessLegalRestriction[]
   parties                       Party[]
@@ -5039,6 +5041,8 @@ model ImpoundProcess {
   documents              ImpoundProcessDocument[] // B-LEG-M01-07 — atos versionados (termo de liberação/termo do arrematante) com versão imutável
   presentations          ImpoundPresentation[] // B-LEG-M01-09 — baixa não reabre custódia
   process_exits          ProcessExit[] // B-LEG-M01-01a - saida fisica imutavel (um ato final por processo)
+  holds                  ImpoundHold[]
+  void_actions           ImpoundVoidAction[]
   party_roles            ProcessPartyRole[]
   external_lookup_calls  ExternalLookupCall[]
   external_lookup_reservations ExternalLookupReservation[]
@@ -5056,6 +5060,50 @@ model ImpoundProcess {
   @@index([tenant_id, origin_process_id])
     fiscal_documents       FiscalDocument[]
 @@map("impound_processes")
+}
+
+// B-LEG-M01-05a — fundamento de bloqueio, inclusive portão de saída após venda.
+// Só uma linha ativa por processo (índice parcial na migração); levantamento preserva o ato.
+model ImpoundHold {
+  id                         String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String         @db.Uuid
+  process_id                 String         @db.Uuid
+  origin_status              String
+  foundation                 String
+  activated_at               DateTime       @default(now()) @db.Timestamptz(6)
+  released_at                DateTime?      @db.Timestamptz(6)
+  release_document_reference String?
+  release_reason             String?
+  created_by                 String         @db.Uuid
+  released_by                String?        @db.Uuid
+  created_at                 DateTime       @default(now()) @db.Timestamptz(6)
+  updated_at                 DateTime       @default(now()) @updatedAt @db.Timestamptz(6)
+  tenant                     Tenant         @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  process                    ImpoundProcess @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict)
+
+  @@unique([tenant_id, id])
+  @@index([tenant_id, process_id, released_at])
+  @@map("impound_holds")
+}
+
+// B-LEG-M01-05a — anulação lógica. A linha e a cadeia de custódia são preservadas.
+model ImpoundVoidAction {
+  id               String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id        String         @db.Uuid
+  process_id       String         @db.Uuid
+  actor_id         String         @db.Uuid
+  client_action_id String         @db.Uuid
+  request_hash     String
+  reason           String
+  occurred_at      DateTime       @db.Timestamptz(6)
+  created_at       DateTime       @default(now()) @db.Timestamptz(6)
+  tenant           Tenant         @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  process          ImpoundProcess @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict)
+
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, process_id])
+  @@index([tenant_id, actor_id, client_action_id])
+  @@map("impound_void_actions")
 }
 
 // B-LEG-M01-01a - ProcessExit: ato imutavel de saida fisica (outro destino; a saida judicial entra na 01b).
