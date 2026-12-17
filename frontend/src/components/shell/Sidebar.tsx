@@ -20,7 +20,6 @@ export type SidebarProps = {
   /** O nome do único `nav` da página ("Menu principal"). */
   readonly navLabel: string;
   readonly brand: string;
-  readonly organizationName?: string | null;
   readonly groups: readonly SidebarGroup[];
   /** O caminho do item ativo (ver `activeSidebarPath`); nenhum ou um só item recebe `aria-current="page"`. */
   readonly activePath: string | null;
@@ -77,7 +76,6 @@ export function Sidebar({
   id = "ps-sb",
   navLabel,
   brand,
-  organizationName,
   groups,
   activePath,
   counts = {},
@@ -111,11 +109,6 @@ export function Sidebar({
         </span>
         <div className="ps-sb__nome">
           <b>{brand}</b>
-          {organizationName ? (
-            <small className="ps-sb__org" title={organizationName}>
-              {organizationName}
-            </small>
-          ) : null}
         </div>
         {bell ? (
           <Link
