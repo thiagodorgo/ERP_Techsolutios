@@ -38,6 +38,7 @@ import { assertSettlementBeforeAuctionList } from "./charge.settlement-cutoff.js
 import { buildAccrualParams, computeDuePeriods, summarizeAccrual, type DuePeriod } from "./charge.accrual.js";
 import { applyItemTerms, capBaseFor } from "./charge.item-terms.js";
 import { centsToMoney, moneyToCents, toMoneyString } from "./charge.validators.js";
+import { assertMemoryFiscalRito } from "../fiscal/fiscal-reversal.guard.js";
 
 export type StartRunInput = {
   readonly tenantId: string;
@@ -275,6 +276,7 @@ export class InMemoryChargeRepository implements ChargeRepository {
     if (!process) {
       throw new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
+    if (input.kind === "ADJUSTMENT" && moneyToCents(input.totalAmount) !== 0) await assertMemoryFiscalRito(input.tenantId, input.processId); // D7_MEMORY_NEGATIVE_ADJUSTMENT
     const now = new Date();
     const charge: ProcessCharge = {
       id: randomUUID(),
@@ -827,6 +829,7 @@ export function createMemorySettlementUnitRunner(
           async assertActorScopeAfterProcessLock(): Promise<void> {
             return undefined;
           },
+          assertFiscalRitoBeforeReversal: (tenant, process) => assertMemoryFiscalRito(tenant, process),
         }),
       );
     },

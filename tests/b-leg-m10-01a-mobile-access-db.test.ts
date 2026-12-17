@@ -58,17 +58,20 @@ const CHAVE_TELEMETRIA = "field_location:send";
 const MOTIVO_SEM_CANAL = "profile_without_tow_app";
 
 // Forma EXATA do §4.1(3) do plano — literais independentes do produto (não são lidas do módulo novo).
+// B-LEG-M10-01p (parte A): o canal liberado sem vínculo ativo publica reason `tow_driver_not_linked` e `tow: null`.
 const ACESSO_LIBERADO = {
   version: VERSAO_ACCESS,
-  channel: { tow_app: { allowed: true, reason: null } },
+  channel: { tow_app: { allowed: true, reason: "tow_driver_not_linked" } },
   home: "mobile.workOrders",
   screens: ["mobile.workOrders", "mobile.towExecution", "mobile.towInspection"],
+  tow: null,
 };
 const ACESSO_NEGADO = {
   version: VERSAO_ACCESS,
   channel: { tow_app: { allowed: false, reason: MOTIVO_SEM_CANAL } },
   home: null,
   screens: [],
+  tow: null,
 };
 
 type AcessoDto = {
@@ -76,6 +79,7 @@ type AcessoDto = {
   readonly channel: { readonly tow_app: { readonly allowed: boolean; readonly reason: string | null } };
   readonly home: string | null;
   readonly screens: readonly string[];
+  readonly tow: null;
 };
 
 type BootstrapLido = {

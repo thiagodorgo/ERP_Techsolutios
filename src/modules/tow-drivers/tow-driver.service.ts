@@ -1,4 +1,7 @@
 import { env } from "../../config/env.js";
+import type { MobileTowDeps } from "../mobile/mobile-tow-access.js";
+import { InMemoryProviderVehicleRepository } from "../provider-vehicles/provider-vehicle.repository.js";
+import { getMemorySupplierRepositoryForTests } from "../suppliers/supplier.service.js";
 import {
   InMemoryTowDriverRepository,
   type TowDriverRepository,
@@ -170,6 +173,67 @@ export function createDefaultTowDriverService(): Promise<TowDriverService> {
 
 export function resetDefaultTowDriverService(): void {
   defaultServicePromise = undefined;
+}
+
+// B-LEG-M10-01p: repositórios de memória COMPARTILHADOS para os leitores do `access.tow`.
+// A rota de bootstrap lê daqui via createTowAccessReaderDeps; os testes semeiam via getters.
+// Isso os mantém separados do singleton `createDefaultTowDriverService` (cuja memória é própria),
+// então semear o bootstrap não contamina o `/me`.
+let sharedMemoryTowDriverRepository: InMemoryTowDriverRepository | undefined;
+let sharedMemoryProviderVehicleRepository: InMemoryProviderVehicleRepository | undefined;
+
+export function getMemoryTowDriverRepositoryForTests(): InMemoryTowDriverRepository {
+  return (sharedMemoryTowDriverRepository ??= new InMemoryTowDriverRepository());
+}
+
+export function getMemoryProviderVehicleRepositoryForTests(): InMemoryProviderVehicleRepository {
+  return (sharedMemoryProviderVehicleRepository ??= new InMemoryProviderVehicleRepository());
+}
+
+export function resetTowRuntimeForTests(): void {
+  sharedMemoryTowDriverRepository?.reset();
+  sharedMemoryProviderVehicleRepository?.reset();
+}
+
+// Fábrica de leitores do resolvedor puro `access.tow`: memória (compartilhada) ou Prisma+RLS,
+// seguindo o mesmo seletor de persistência já usado pelos serviços.
+export async function createTowAccessReaderDeps(): Promise<MobileTowDeps> {
+  if (env.CORE_SAAS_PERSISTENCE === "prisma") {
+    const { createPrismaTowDriverRepository } = await import("./tow-driver-prisma.repository.js");
+    const { createPrismaSupplierRepository } = await import("../suppliers/supplier-prisma.repository.js");
+    const { createPrismaProviderVehicleRepository } = await import("../provider-vehicles/provider-vehicle-prisma.repository.js");
+    const [drivers, suppliers, vehicles] = await Promise.all([
+      createPrismaTowDriverRepository(),
+      createPrismaSupplierRepository(),
+      createPrismaProviderVehicleRepository(),
+    ]);
+    return {
+      findActiveDrivers: (tenantId, userId) => drivers.findActiveByUserId(tenantId, userId),
+      findSupplier: async (tenantId, supplierId) => {
+        const row = await suppliers.findById(tenantId, supplierId);
+        return row ? { id: row.id, tenantId: row.tenantId, name: row.name } : undefined;
+      },
+      findVehicle: async (tenantId, vehicleId) => {
+        const row = await vehicles.findById(tenantId, vehicleId);
+        return row ? { id: row.id, tenantId: row.tenantId, plate: row.plate, kind: row.kind } : undefined;
+      },
+    };
+  }
+
+  const drivers = getMemoryTowDriverRepositoryForTests();
+  const suppliers = getMemorySupplierRepositoryForTests();
+  const vehicles = getMemoryProviderVehicleRepositoryForTests();
+  return {
+    findActiveDrivers: (tenantId, userId) => drivers.findActiveByUserId(tenantId, userId),
+    findSupplier: async (tenantId, supplierId) => {
+      const row = await suppliers.findById(tenantId, supplierId);
+      return row ? { id: row.id, tenantId: row.tenantId, name: row.name } : undefined;
+    },
+    findVehicle: async (tenantId, vehicleId) => {
+      const row = await vehicles.findById(tenantId, vehicleId);
+      return row ? { id: row.id, tenantId: row.tenantId, plate: row.plate, kind: row.kind } : undefined;
+    },
+  };
 }
 
 async function createPrismaUserResolver(): Promise<UserResolver> {

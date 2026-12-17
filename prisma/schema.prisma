@@ -5328,6 +5328,9 @@ model AuthorityCredential {
   functional_card     String?
   agent_name          String?
   authority_unit_id   String?                   @db.Uuid
+  // B-LEG-M10-01p — "pode lançar foto" por credencial (P-02=A): existentes ficam true (migração); novas nascem
+  // false (DEFAULT final). É o default do banco; sem drift. §2.8: entra no DTO de gestão, NUNCA no login.
+  can_upload_photos   Boolean                   @default(false)
   // B-GRAVE-LOC-GATE-AUTORIDADE — aceite do "aviso de localização" (nullable: ausência ⇒ locationNoticeRequired=true).
   // Versão vigente comparada no BFF; timestamp do aceite carimbado na MESMA transação do PortalAccessLog. A migração
   // 20261214211500_authority_location_notice cria as 2 colunas e alarga o CHECK de action (+LOCATION_NOTICE_ACCEPTED).
@@ -7051,6 +7054,8 @@ model HistoricalAttachment {
   source_key                String
   source_column             String
   piece_role                String
+  // B-LEG-M14-01C F3 (Emenda B): variante (foto original × derivada) do mesmo papel de origem. NULL = linha legada.
+  variant                   String?
   // Colocação da peça no processo de custódia aberta (nula na custódia encerrada).
   process_id                String?   @db.Uuid
   stage                     String?
@@ -7082,7 +7087,9 @@ model HistoricalAttachment {
   import_batch      LegacyImportBatch? @relation(fields: [tenant_id, import_batch_id], references: [tenant_id, id], onDelete: Restrict)
 
   @@unique([tenant_id, id])
-  @@unique([tenant_id, source_system, source_table, source_key, source_column, piece_role], map: "historical_attachments_origin_piece_key")
+  @@unique([tenant_id, source_system, source_table, source_key, source_column, piece_role, variant], map: "historical_attachments_origin_piece_key")
+  // Índice parcial `WHERE "variant" IS NULL` (unicidade das linhas legadas NULL) vive só na migration.sql:
+  // Prisma não declara índices parciais; precedente tenant_subscriptions_tenant_id_active_key.
   @@index([tenant_id, historical_record_id])
   @@index([tenant_id, process_id])
   @@index([tenant_id, status])
