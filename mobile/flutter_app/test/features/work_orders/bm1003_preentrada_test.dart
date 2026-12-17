@@ -217,7 +217,13 @@ void main() {
       expect(action.payload['version'], TowIntakeContract.version);
       expect(action.payload['local_id'], _localId);
 
-      final encoded = const WorkOrderSyncCodec().encodeRequest([action]);
+      final hostileSource = action.copyWith(
+        payload: Map<String, Object?>.unmodifiable({
+          ...action.payload,
+          'tenant_id': 'tenant-hostile',
+        }),
+      );
+      final encoded = const WorkOrderSyncCodec().encodeRequest([hostileSource]);
       final wireAction =
           (encoded['actions'] as List).single as Map<String, Object?>;
       expect(wireAction['type'], 'work_order.tow_complete_with_intake');
