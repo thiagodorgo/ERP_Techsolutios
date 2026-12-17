@@ -32,10 +32,15 @@ test("T-14: o bloco da lista aplica person_gap no servidor e o filtro sai em um 
   setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, permissions } });
   dom.storage.set("erp-techsolutions.active-context", JSON.stringify({ tenantId: "org-filter", tenantName: "Organização", tenantStatus: "active", branchId: "fil-1", branchName: "Matriz", role: "Operação", permissions, enabledModules: ["patios"], scope: "tenant" }));
   const queries: URLSearchParams[] = [];
-  globalThis.fetch = (async (input: RequestInfo | URL) => {
+  let savedGap: string | null = null;
+  let savedBody: Record<string, unknown> | null = null;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input).replace(/^.*\/api\/v1/, "");
     const url = new URL(`http://x${path}`);
-    if (url.pathname === "/parties/process-filters/preferences") return new Response(JSON.stringify({ data: {} }), { status: 200 });
+    if (url.pathname === "/parties/process-filters/preferences") {
+      if (init?.method === "PUT") savedBody = JSON.parse(String(init.body)) as Record<string, unknown>;
+      return new Response(JSON.stringify({ data: { personGap: savedGap } }), { status: 200 });
+    }
     if (url.pathname === "/impound-processes") {
       if (url.searchParams.get("limit") !== "1") queries.push(url.searchParams);
       const missing = url.searchParams.get("person_gap") === "missing_owner";
@@ -63,4 +68,20 @@ test("T-14: o bloco da lista aplica person_gap no servidor e o filtro sai em um 
   await settle();
   assert.equal(queries.at(-1)?.get("person_gap"), null);
   await React.act(async () => root.unmount());
+
+  savedGap = "owner_missing_address";
+  queries.length = 0;
+  const secondHost = dom.doc.createElement("div");
+  dom.doc.body.appendChild(secondHost);
+  const secondRoot = createRoot(secondHost as unknown as Element);
+  await React.act(async () => secondRoot.render(h(MemoryRouter, { initialEntries: ["/patios/processos"] }, h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, h(ProcessosPage)))))));
+  await settle();
+  assert.equal(queries.at(-1)?.get("person_gap"), "owner_missing_address", "a preferência do ator volta do servidor");
+  const reset = elements(secondHost, (element) => element.localName === "button" && text(element).includes("Começar do zero"))[0];
+  assert.ok(reset);
+  await React.act(async () => { (propsOf(reset).onClick as () => void)(); });
+  await settle();
+  assert.equal(savedBody?.person_gap, null);
+  assert.equal(queries.at(-1)?.get("person_gap"), null);
+  await React.act(async () => secondRoot.unmount());
 });

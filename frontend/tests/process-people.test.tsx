@@ -4,7 +4,8 @@ import test from "node:test";
 import { elements, installMiniDom, propsOf, text } from "./helpers/mini-dom";
 
 process.env.VITE_USE_MOCKS = "false";
-const { doc } = installMiniDom();
+const dom = installMiniDom();
+const { doc } = dom;
 const React = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { ProcessPeopleCard } = await import("../src/modules/patios/processes/components/ProcessPeopleCard");
@@ -82,5 +83,99 @@ test("T-06: registrar pessoa usa a rota real e o papel novo só aparece após a 
   assert.equal(registered?.display_name, "Pessoa Nova");
   assert.equal(calls.some((url) => url.endsWith("/impound-processes/process-1/parties")), true);
   assert.match(text(host), /Pessoa Nova/);
+  await React.act(async () => root.unmount());
+});
+
+test("T-06: no dossiê real, perfil sem impound:update não recebe a ação de pessoas", async () => {
+  const { MemoryRouter, Route, Routes } = await import("react-router-dom");
+  const { AuthProvider } = await import("../src/providers/AuthProvider");
+  const { TenantProvider } = await import("../src/providers/TenantProvider");
+  const { PermissionProvider } = await import("../src/providers/PermissionProvider");
+  const { ProcessoDossiePage } = await import("../src/modules/patios/processes/pages/ProcessoDossiePage");
+  const { setStoredAuthSession } = await import("../src/modules/auth/auth.storage");
+  const { mockSession } = await import("../src/mocks/auth/context");
+  const permissions = ["impound:read"];
+  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, roles: ["Operador Logistico"], permissions } });
+  dom.storage.set("erp-techsolutions.active-context", JSON.stringify({ tenantId: "org-1", tenantName: "Organização", tenantStatus: "active", branchId: "branch-1", branchName: "Matriz", role: "Operação", permissions, enabledModules: ["patios"], scope: "tenant" }));
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const path = String(input);
+    const data = path.endsWith("/impound-processes/process-1")
+      ? { id: "process-1", vehiclePlate: "ABC1D23", status: "ACTIVE_CUSTODY", statusLabel: "Custódia ativa", enteredAt: "2026-12-01T12:00:00.000Z", originAuthority: "Autoridade", createdAt: "2026-12-01T12:00:00.000Z" }
+      : [];
+    return new Response(JSON.stringify({ data }), { status: 200, headers: { "Content-Type": "application/json" } });
+  }) as typeof fetch;
+  const host = doc.createElement("div");
+  doc.body.appendChild(host);
+  const root = createRoot(host as unknown as Element);
+  const h = React.createElement;
+  await React.act(async () => root.render(h(MemoryRouter, { initialEntries: ["/patios/processos/process-1"] }, h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, h(Routes, null, h(Route, { path: "/patios/processos/:processId", element: h(ProcessoDossiePage) }))))))));
+  await settle();
+  assert.match(text(host), /Pessoas do processo/);
+  assert.equal(elements(host, (element) => element.localName === "button").some((element) => text(element).includes("Registrar pessoa")), false, elements(host, (element) => element.localName === "button").map(text).filter((label) => label.includes("Registrar pessoa")).join("|"));
+  await React.act(async () => root.unmount());
+});
+
+test("T-06: erro inicial oferece retry e falha posterior preserva dado com aviso", async () => {
+  let fail = true;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    if (fail) return new Response(JSON.stringify({ error: { code: "TEMPORARY" } }), { status: 500, headers: { "Content-Type": "application/json" } });
+    const data = String(input).endsWith("/insights") ? [] : [{ id: "role-1", partyId: "party-1", role: "OWNER", roleLabel: "Proprietário", source: "operator", effectiveAt: "2026-12-01T12:00:00.000Z", endedAt: null, snapshot: { displayName: "T. S.", document: "***123" }, party: { displayName: "T. S." } }];
+    return new Response(JSON.stringify({ data }), { status: 200, headers: { "Content-Type": "application/json" } });
+  }) as typeof fetch;
+  const host = doc.createElement("div");
+  doc.body.appendChild(host);
+  const root = createRoot(host as unknown as Element);
+  const props = { processId: "process-1", context: { tenantId: "org-1" }, canUpdate: false, onChanged: () => undefined };
+  await React.act(async () => root.render(React.createElement(ProcessPeopleCard, props)));
+  await settle();
+  assert.match(text(host), /Não foi possível carregar/);
+  const retry = elements(host, (element) => element.localName === "button").find((element) => text(element).includes("Tentar novamente"));
+  assert.ok(retry);
+  fail = false;
+  await React.act(async () => retry.click());
+  await settle();
+  assert.match(text(host), /T\. S\./);
+  fail = true;
+  await React.act(async () => root.render(React.createElement(ProcessPeopleCard, { ...props, context: { tenantId: "org-1", token: "renewed" } })));
+  await settle();
+  assert.match(text(host), /Dados desatualizados/);
+  assert.match(text(host), /T\. S\./);
+  await React.act(async () => root.unmount());
+});
+
+test("T-06: corrigir endereço cria contato novo sem mudar o retrato do papel", async () => {
+  let patchBody: Record<string, unknown> | null = null;
+  let currentStreet = "Rua Atual";
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method === "PATCH") {
+      patchBody = JSON.parse(String(init.body)) as Record<string, unknown>;
+      currentStreet = "Rua Corrigida";
+      return new Response(JSON.stringify({ data: { id: "party-1" } }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    const data = String(input).endsWith("/insights") ? [] : [{ id: "role-1", partyId: "party-1", role: "OWNER", roleLabel: "Proprietário", source: "operator", effectiveAt: "2026-12-01T12:00:00.000Z", endedAt: null, snapshot: { displayName: "T. S.", document: "***123", contacts: [{ kind: "ADDRESS", street: "Rua do Retrato", city: "Cidade", state: "SP" }] }, party: { displayName: "T. S.", contacts: [{ kind: "ADDRESS", street: currentStreet, city: "Cidade", state: "SP", isCurrent: true }] } }];
+    return new Response(JSON.stringify({ data }), { status: 200, headers: { "Content-Type": "application/json" } });
+  }) as typeof fetch;
+  const host = doc.createElement("div");
+  doc.body.appendChild(host);
+  const root = createRoot(host as unknown as Element);
+  await React.act(async () => root.render(React.createElement(ProcessPeopleCard, { processId: "process-1", context: { tenantId: "org-1", permissions: ["parties:read", "parties:update", "impound:update"] }, canUpdate: true, onChanged: () => undefined })));
+  await settle();
+  const row = elements(host, (element) => element.localName === "button").find((element) => text(element).includes("Proprietário · T. S."));
+  assert.ok(row);
+  await React.act(async () => row.click());
+  const correct = elements(host, (element) => element.localName === "button").find((element) => text(element).includes("Corrigir endereço"));
+  assert.ok(correct, "ação deve abrir a correção sem tocar no retrato");
+  await React.act(async () => correct.click());
+  const street = elements(host, (element) => element.localName === "input").find((element) => element.parentNode?.textContent.includes("Logradouro"));
+  assert.ok(street);
+  await React.act(async () => { (propsOf(street).onChange as (event: unknown) => void)({ target: { value: "Rua Corrigida" } }); });
+  const save = elements(host, (element) => element.localName === "button").find((element) => text(element).includes("Salvar endereço"));
+  assert.ok(save);
+  await React.act(async () => save.click());
+  await settle();
+  assert.ok(patchBody);
+  assert.deepEqual(patchBody.contacts, [{ kind: "ADDRESS", source: "operator", street: "Rua Corrigida", city: "Cidade", state: "SP" }]);
+  assert.match(text(host), /Rua do Retrato/);
+  assert.match(text(host), /Rua Corrigida/);
   await React.act(async () => root.unmount());
 });
