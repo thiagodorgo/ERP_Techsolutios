@@ -14,6 +14,7 @@ import { buildAccrualParams, computeDuePeriods, summarizeAccrual, type AccrualSu
 import { centsToMoney, moneyToCents, toMoneyString } from "./charge.validators.js";
 import { applyItemTerms, capBaseFor } from "./charge.item-terms.js";
 import { assertChargeProcessInScopeInTx } from "./charge.process-access.js";
+import { assertFiscalRitoInTx } from "../fiscal/fiscal-reversal.guard.js";
 import { validateEntryComposition } from "./charge.entry.js";
 import {
   buildChargeEventPayload,
@@ -215,6 +216,7 @@ export class PrismaChargeRepository implements ChargeRepository {
       throw new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
     if (input.scopeActor) await assertChargeProcessInScopeInTx(this.client as Prisma.TransactionClient, input.scopeActor, locked); // recorte-patio-03r tx-manual
+    if (input.kind === "ADJUSTMENT" && moneyToCents(input.totalAmount) !== 0) await assertFiscalRitoInTx(this.client, input.tenantId, input.processId); // D7_MANUAL_NEGATIVE_ADJUSTMENT
     // REMOVAL: pré-checa sob o lock (evita o 23505 do partial-unique poluir a tx do append).
     if (input.kind === "REMOVAL") {
       const clash = await this.client.$queryRaw<Array<{ one: number }>>`
@@ -496,6 +498,7 @@ export class PrismaChargeRepository implements ChargeRepository {
           AND (id = ${estorno.dailyChargeId}::uuid OR (kind = 'ADJUSTMENT' AND adjustment_of_charge_id = ${estorno.dailyChargeId}::uuid))
       `;
       const residualCents = -moneyToCents(netRows[0]?.net ?? "0");
+      if (residualCents !== 0 && reversed === 0) await assertFiscalRitoInTx(this.client, input.tenantId, input.processId); // D7_ENTRY_CORRECTION
       if (residualCents === 0) continue;
       const chargeRow = await this.client.processCharge.create({
         data: {
@@ -1188,6 +1191,7 @@ export class PrismaSettlementUnitRunner implements SettlementUnitRunner {
         settlements: new PrismaManualSettlementStore(tx),
         findProcessForUpdate: (tenant, processId) => charges.findProcessForUpdate(tenant, processId),
         assertActorScopeAfterProcessLock: (actor, process) => charges.assertActorScopeOnLockedProcess(actor, process),
+        assertFiscalRitoBeforeReversal: (tenant, process) => assertFiscalRitoInTx(tx, tenant, process),
       });
     });
   }
