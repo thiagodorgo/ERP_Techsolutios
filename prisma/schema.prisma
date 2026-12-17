@@ -5103,6 +5103,7 @@ model ImpoundVoidAction {
 
   @@unique([tenant_id, id])
   @@unique([tenant_id, process_id])
+  @@unique([tenant_id, actor_id, client_action_id], map: "impound_void_actions_tenant_actor_action_key")
   @@index([tenant_id, actor_id, client_action_id])
   @@map("impound_void_actions")
 }

@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m01-05a-impound-hold-void",
+  "reason": "B-LEG-M01-05a cria duas tabelas tenant-scoped com RLS forcado para bloqueio e anulacao de processo.",
+  "decisionRef": "plano-B-LEG-M01-05-E1",
+  "operations": [
+    { "kind": "include", "table": "impound_holds" },
+    { "kind": "include", "table": "impound_void_actions" }
+  ]
+}
