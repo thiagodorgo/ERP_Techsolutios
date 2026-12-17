@@ -126,6 +126,14 @@ const SUMIDAS: ReadonlyMap<string, string> = new Map([
 
 // O que este bloco ACRESCENTOU ao inventário, com o motivo (nenhuma é acesso a tabela FORCE sem contexto).
 const NOVAS: ReadonlyMap<string, string> = new Map([
+  // B-LEG-M10-03: unidade da pré-entrada executa no tx de withTenantRls; todas as leituras e escritas filtram tenant_id.
+  [k("L1", "src/modules/work-orders/work-order-prisma.repository.ts", "PrismaWorkOrderRepository.runTowIntakeCompletionUnit", "tx", "RAW-SQL($queryRaw)", "work_orders", "$TRANSACTION-SEM-SETTER-PROVADO", "×1"), "Trava a OS por tenant_id e id antes da conclusão, no contexto de withTenantRls."],
+  [k("L1", "src/modules/work-orders/work-order-prisma.repository.ts", "PrismaWorkOrderRepository.runTowIntakeCompletionUnit", "tx.towIntakeActionReceipt", "towIntakeActionReceipt.create", "tow_intake_action_receipts", "$TRANSACTION-SEM-SETTER-PROVADO", "×1"), "Grava recibo de ação com tenant_id na unidade da conclusão sob withTenantRls."],
+  [k("L1", "src/modules/work-orders/work-order-prisma.repository.ts", "PrismaWorkOrderRepository.runTowIntakeCompletionUnit", "tx.towIntakeActionReceipt", "towIntakeActionReceipt.findUnique", "tow_intake_action_receipts", "$TRANSACTION-SEM-SETTER-PROVADO", "×1"), "Relê recibo pela PK tenant_id, actor_user_id e client_action_id sob withTenantRls."],
+  [k("L1", "src/modules/work-orders/work-order-prisma.repository.ts", "PrismaWorkOrderRepository.runTowIntakeCompletionUnit", "tx.workOrder", "workOrder.findFirst", "work_orders", "$TRANSACTION-SEM-SETTER-PROVADO", "×2"), "Relê a OS sob trava pelo tenant_id e id; replay relê a mesma OS."],
+  [k("L1", "src/modules/work-orders/work-order-prisma.repository.ts", "PrismaWorkOrderRepository.runTowIntakeCompletionUnit", "tx.workOrder", "workOrder.updateManyAndReturn", "work_orders", "$TRANSACTION-SEM-SETTER-PROVADO", "×1"), "Conclui somente a OS do tenant_id e id na mesma unidade do recibo."],
+  [k("L1", "src/modules/work-orders/work-order-prisma.repository.ts", "PrismaWorkOrderRepository.runTowIntakeCompletionUnit", "tx.workOrderEvent", "workOrderEvent.create", "work_order_events", "$TRANSACTION-SEM-SETTER-PROVADO", "×1"), "Cria evento com tenant_id e work_order_id na mesma unidade da conclusão."],
+  [k("L2", "src/modules/work-orders/work-order-prisma.repository.ts", "new PrismaApprovalRepository(tx)", "$TRANSACTION-SEM-SETTER-PROVADO", "×1"), "Aprovação usa o tx da unidade da OS no invólucro withTenantRls."],
   // B-LEG-M03-04a — as 7 pontas do construtor do contexto da unidade financeira extraído do
   // `run` (código movido 1:1) para o ato de quitação manual rodar na MESMA transação. Coladas
   // da saída do gerador no head do bloco; gerador e WRAPPERS intocados.
