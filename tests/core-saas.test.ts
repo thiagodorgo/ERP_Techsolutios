@@ -1244,6 +1244,7 @@ test("permission grants: só tenant_admin concede, allow expira, usa tenant do a
     const revoked = await requestJson(baseUrl, `${path}/${created.body.data.id}`, {
       method: "DELETE",
       headers: authHeaders(seed.tenantA, seed.adminA, "tenant_admin"),
+      body: { reason: "restaurar padrão do perfil" },
     });
     assert.equal(revoked.status, 204);
     const actions = service.getAuditEventsForTenant(seed.tenantA.id).map((event) => event.action);
