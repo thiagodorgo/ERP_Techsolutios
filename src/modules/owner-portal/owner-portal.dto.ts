@@ -23,6 +23,7 @@ const STATUS_LABELS: Record<ImpoundStatus, string> = {
   // B-LEG-M01-01b — saída por ordem judicial (rótulo white-label, sem termo técnico).
   RELEASED_BY_COURT: "Ordem judicial",
   CLOSED: "Encerrado",
+  CANCELLED: "Anulado",
 };
 
 // DD/MM/AAAA (pt-BR, UTC) — sem Intl (determinismo/leveza, mesmo espírito de formatMoneyLabel). Ω5P PR-17b:
