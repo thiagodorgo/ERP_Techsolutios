@@ -240,12 +240,6 @@ const devBootstrapSession = BootstrapSession(
       route: '/inventory',
       requiredPermissions: ['inventory.read'],
     ),
-    EnabledModule(
-      id: 'approvals',
-      title: 'Aprovações',
-      route: '/approvals',
-      requiredPermissions: ['work_orders:approve'],
-    ),
   ],
   // B-MOBILE-GATE-CHAVE — subconjunto do que o catálogo do servidor dá ao técnico de campo (T4.3), igual à lista do
   // `LocalDevAuthRepository`. Sem chave inventada.
