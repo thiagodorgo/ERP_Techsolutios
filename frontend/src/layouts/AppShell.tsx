@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Menu, X } from "lucide-react";
 import { Navigate, Outlet, useLocation, useNavigate } from "react-router-dom";
 
 import { PATIOSUL_MARCA_CURTA } from "../brand/patiosul";
@@ -26,6 +27,12 @@ export function AppShell() {
   const navigate = useNavigate();
   const location = useLocation();
   const [collapsed, setCollapsed] = useState(false);
+  const [mobile, setMobile] = useState(() => window.matchMedia?.("(max-width: 600px)").matches ?? false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const drawerRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const lastLocation = useRef(`${location.pathname}${location.search}`);
   const [unread, setUnread] = useState(0);
   const [pendingApprovals, setPendingApprovals] = useState(0);
   // Paleta de comandos (Ctrl+K / ⌘K) — destinos filtrados pela permissão do papel.
@@ -116,6 +123,57 @@ export function AppShell() {
     return () => window.removeEventListener("approvals:changed", refreshPendingApprovals);
   }, [refreshPendingApprovals]);
 
+  useEffect(() => {
+    const query = window.matchMedia?.("(max-width: 600px)");
+    if (!query) return;
+    const update = () => {
+      setMobile(query.matches);
+      setDrawerOpen((open) => {
+        if (open) requestAnimationFrame(() => contentRef.current?.focus());
+        return false;
+      });
+    };
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, []);
+
+  useEffect(() => {
+    const next = `${location.pathname}${location.search}`;
+    if (next !== lastLocation.current) {
+      lastLocation.current = next;
+      if (drawerOpen) {
+        setDrawerOpen(false);
+        requestAnimationFrame(() => contentRef.current?.focus());
+      }
+    }
+  }, [location.pathname, location.search, drawerOpen]);
+
+  useEffect(() => {
+    if (!mobile || !drawerOpen) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    drawerRef.current?.querySelector<HTMLElement>("button, a")?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setDrawerOpen(false);
+        requestAnimationFrame(() => triggerRef.current?.focus());
+      }
+      if (event.key !== "Tab") return;
+      const controls = Array.from(drawerRef.current?.querySelectorAll<HTMLElement>('a[href], button:not([disabled]), [tabindex="0"]') ?? []).filter((node) => node.getClientRects().length > 0);
+      const first = controls[0];
+      const last = controls.at(-1);
+      if (!first || !last) return;
+      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [mobile, drawerOpen]);
+
   if (isLoading) return null;
   if (!isAuthenticated) return <Navigate to="/login" replace />;
   if (!activeContext) return <Navigate to="/select-context" replace />;
@@ -128,8 +186,11 @@ export function AppShell() {
   };
 
   return (
-    <div className="ps-palco">
+    <div className="ps-palco" data-mobile={mobile ? "sim" : "nao"} data-drawer={drawerOpen ? "aberta" : "fechada"}>
       <div className="ps-shell">
+        {mobile && drawerOpen ? <button type="button" className="ps-drawer-backdrop" aria-label="Fechar menu" onClick={() => { setDrawerOpen(false); requestAnimationFrame(() => triggerRef.current?.focus()); }} /> : null}
+        <div className="ps-drawer" ref={drawerRef} inert={mobile && !drawerOpen} role={mobile && drawerOpen ? "dialog" : undefined} aria-modal={mobile && drawerOpen ? true : undefined} aria-label={mobile && drawerOpen ? "Menu principal" : undefined}>
+        {mobile ? <button type="button" className="ps-drawer-close" aria-label="Fechar menu" onClick={() => { setDrawerOpen(false); requestAnimationFrame(() => triggerRef.current?.focus()); }}><X size={20} aria-hidden="true" /></button> : null}
         <Sidebar
           navLabel="Menu principal"
           brand={PATIOSUL_MARCA_CURTA}
@@ -139,19 +200,22 @@ export function AppShell() {
           counts={counts}
           userName={session?.user?.name}
           roleLabel={ROLE_SUBTITLE[roleKind]}
-          collapsed={collapsed}
+          collapsed={mobile ? false : collapsed}
           onToggleCollapsed={() => setCollapsed((value) => !value)}
           onSignOut={() => {
             clearContext();
             signOut();
             navigate("/login", { replace: true });
           }}
-          onOpenSearch={openPalette}
+          onOpenSearch={() => { setDrawerOpen(false); openPalette(); }}
           bell={notificationContext ? { href: "/notifications", unread } : null}
           appearance={<AppearanceMenu />}
+          onNavigate={() => { if (mobile) { setDrawerOpen(false); requestAnimationFrame(() => contentRef.current?.focus()); } }}
         />
-        <div className="ps-conteudo">
-          <div className="scrl ps-conteudo__rolagem">
+        </div>
+        <div className="ps-conteudo" inert={mobile && drawerOpen}>
+          <div className="ps-mobile-topbar"><button ref={triggerRef} type="button" className="ps-mobile-menu-button" aria-label="Abrir menu" aria-controls="ps-sb" aria-expanded={drawerOpen} onClick={() => setDrawerOpen(true)}><Menu size={22} aria-hidden="true" /></button><span>{orgName}</span></div>
+          <div className="scrl ps-conteudo__rolagem" ref={contentRef} tabIndex={-1}>
             <Outlet />
           </div>
         </div>

@@ -31,6 +31,7 @@ export type SidebarProps = {
   readonly collapsed: boolean;
   readonly onToggleCollapsed: () => void;
   readonly onSignOut: () => void;
+  readonly onNavigate?: () => void;
   /** Encaixe da busca (abre a paleta de comandos). Sem ele, a busca não é desenhada. */
   readonly onOpenSearch?: () => void;
   /** Encaixe do sino. `null`/ausente: sem sino (quem não lê notificações). */
@@ -86,6 +87,7 @@ export function Sidebar({
   collapsed,
   onToggleCollapsed,
   onSignOut,
+  onNavigate,
   onOpenSearch,
   bell,
   appearance,
@@ -121,6 +123,7 @@ export function Sidebar({
           <Link
             className="ps-sb__btn ps-sb__sino ps-alvo"
             to={bell.href}
+            onClick={onNavigate}
             title="Notificações"
             aria-label={bellCount ? `Abrir notificações, ${Math.floor(bell.unread)} ${Math.floor(bell.unread) === 1 ? "não lida" : "não lidas"}` : "Abrir notificações"}
           >
@@ -173,6 +176,7 @@ export function Sidebar({
                       <Link
                         className="ps-sb__item"
                         to={item.path}
+                        onClick={onNavigate}
                         aria-current={item.path === activePath ? "page" : undefined}
                         aria-label={shown && count ? `${item.label}, ${Math.floor(count.value)} ${Math.floor(count.value) === 1 && count.unitOne ? count.unitOne : count.unit}` : undefined}
                         title={collapsed ? item.label : undefined}

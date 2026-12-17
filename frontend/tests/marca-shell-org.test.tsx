@@ -333,3 +333,71 @@ test("T-S12 o sino só aparece com notifications:read e leva a /notifications", 
     await view.unmount();
   }
 });
+
+test("T-1/T-2 celular inicia com gaveta inerte e gatilho abre um único menu", async () => {
+  const originalMatchMedia = dom.win.matchMedia;
+  dom.win.matchMedia = () => ({ matches: true, addEventListener: () => undefined, removeEventListener: () => undefined }) as MediaQueryList;
+  seed({ roles: ["Administrador"] });
+  const view = await mount("/dashboard");
+  try {
+    const drawer = elements(view.container, (el) => (el.getAttribute("class") ?? "").split(/\s+/).includes("ps-drawer"))[0];
+    const trigger = elements(view.container, (el) => el.getAttribute("aria-label") === "Abrir menu")[0];
+    assert.equal(drawer.getAttribute("inert"), "", "a gaveta fechada não aceita foco");
+    assert.equal(trigger.getAttribute("aria-expanded"), "false");
+    assert.equal(trigger.getAttribute("aria-controls"), "ps-sb");
+    assert.equal(byTag(view.container, "nav").length, 1);
+    await act(async () => trigger.click());
+    assert.equal(trigger.getAttribute("aria-expanded"), "true");
+    assert.equal(drawer.getAttribute("inert"), null);
+    assert.equal(drawer.getAttribute("role"), "dialog");
+    assert.equal(byTag(view.container, "nav").length, 1);
+  } finally {
+    await view.unmount();
+    dom.win.matchMedia = originalMatchMedia;
+  }
+});
+
+test("T-4/T-5 menu móvel preserva permissão e fecha ao navegar", async () => {
+  const originalMatchMedia = dom.win.matchMedia;
+  dom.win.matchMedia = () => ({ matches: true, addEventListener: () => undefined, removeEventListener: () => undefined }) as MediaQueryList;
+  seed({ roles: ["Administrador"], permissions: ["dashboard:view"] });
+  const view = await mount("/dashboard");
+  try {
+    const trigger = elements(view.container, (el) => el.getAttribute("aria-label") === "Abrir menu")[0];
+    assert.equal(elements(view.container, (el) => el.getAttribute("aria-label")?.startsWith("Abrir notificações") ?? false).length, 0);
+    await act(async () => trigger.click());
+    const dashboard = elements(navOf(view.container), (el) => el.localName === "a" && text(el).includes("Dashboard"))[0];
+    await act(async () => dashboard.click());
+    assert.equal(trigger.getAttribute("aria-expanded"), "false");
+    assert.equal(elements(view.container, (el) => el.getAttribute("aria-current") === "page").length, 1);
+  } finally {
+    await view.unmount();
+    dom.win.matchMedia = originalMatchMedia;
+  }
+});
+
+test("T-3 Escape e fundo fecham a gaveta e liberam rolagem", async () => {
+  const originalMatchMedia = dom.win.matchMedia;
+  const originalOverflow = dom.doc.body.style.overflow;
+  dom.win.matchMedia = () => ({ matches: true, addEventListener: () => undefined, removeEventListener: () => undefined }) as MediaQueryList;
+  seed({ roles: ["Administrador"] });
+  const view = await mount("/dashboard");
+  try {
+    const trigger = elements(view.container, (el) => el.getAttribute("aria-label") === "Abrir menu")[0];
+    await act(async () => trigger.click());
+    assert.equal(dom.doc.body.style.overflow, "hidden");
+    await act(async () => {
+      for (const listener of dom.doc.listeners.get("keydown") ?? []) listener({ key: "Escape", preventDefault: () => undefined });
+    });
+    assert.equal(trigger.getAttribute("aria-expanded"), "false");
+    assert.equal(dom.doc.body.style.overflow, originalOverflow);
+    await act(async () => trigger.click());
+    const backdrop = elements(view.container, (el) => (el.getAttribute("class") ?? "").includes("ps-drawer-backdrop"))[0];
+    assert.ok(backdrop);
+    await act(async () => backdrop.click());
+    assert.equal(trigger.getAttribute("aria-expanded"), "false");
+  } finally {
+    await view.unmount();
+    dom.win.matchMedia = originalMatchMedia;
+  }
+});
