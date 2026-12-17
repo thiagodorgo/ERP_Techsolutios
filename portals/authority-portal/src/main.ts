@@ -354,7 +354,7 @@ function renderNoticeGate(): void {
       gateNotice(),
       gateStatus("Falta aceitar o aviso de localização.", "O aceite fica registrado em nome da autoridade credenciada, com a versão e a hora."),
       gateActions("Li e aceito", () => runAcceptNotice()),
-      el("p", { class: "gate-help" }, ["Este portal não envia a sua posição ao servidor. A permissão do aparelho é conferida na sequência, sem transmitir coordenadas."]),
+      el("p", { class: "gate-help" }, ["Este portal não envia a sua posição ao sistema. A permissão do aparelho é conferida na sequência, sem transmitir coordenadas."]),
     ],
   );
 }
@@ -369,7 +369,7 @@ function renderPermissionGate(denied: boolean): void {
         denied ? "A localização está bloqueada para este portal." : "Falta permitir a localização neste aparelho.",
         denied
           ? "Libere a localização para este site nas configurações do navegador e toque em «Verificar de novo»."
-          : "Na pergunta do navegador, toque em «Permitir». Nenhuma posição é enviada nem guardada pelo servidor.",
+          : "Na pergunta do navegador, toque em «Permitir». Nenhuma posição é enviada nem guardada.",
       ),
       gateActions(denied ? "Verificar de novo" : "Permitir a localização", () => (denied ? refreshPermission() : runRequestLocation())),
       el("p", { class: "gate-help" }, ["A localização é condição para entrar no portal: ela confirma que a autoridade está atuando no local da operação."]),

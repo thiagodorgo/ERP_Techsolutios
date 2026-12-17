@@ -111,7 +111,7 @@ export const LEGACY_ARCHIVE_PAYLOAD_SCHEMAS = {
     structureOnly: false,
   },
   "veiculos": {
-    version: "veiculos@1",
+    version: "veiculos@2",
     payloadFields: [
       "ve_id", "ve_setor", "ve_patio", "ve_origem", "ve_tipo_veiculo",
       "ve_data_entrada", "ve_hora_entrada", "ve_usuario_entrada", "ve_status", "ve_drv",
@@ -126,7 +126,11 @@ export const LEGACY_ARCHIVE_PAYLOAD_SCHEMAS = {
       "ve_condutor_cpf", "ve_condutor_cnh", "ve_condutor_fone", "ve_condutor_end", "ve_condutor_end_num",
       "ve_condutor_end_compl", "ve_condutor_bairro", "ve_condutor_cidade", "ve_condutor_uf", "ve_condutor_cep",
       "ve_condutor_estrangeiro", "ve_condutor_cod_estrangeiro", "ve_condutor_cod_pais", "ve_condutor_cod_cid", "ve_obs_entrada",
-      "ve_obs_saida", "ve_obs_agente", "ve_confirmado", "ve_tipo_dfe", "ve_chave_dfe",
+      "ve_obs_saida", "ve_obs_agente", "ve_confirmado",
+      "ve_nome_foto_adicional1", "ve_nome_foto_adicional2", "ve_nome_foto_adicional3", "ve_nome_foto_adicional4", "ve_nome_foto_adicional5",
+      "ve_nome_foto_adicional6", "ve_nome_foto_adicional7", "ve_nome_foto_adicional8", "ve_nome_foto_adicional9", "ve_nome_foto_adicional10",
+      "ve_nome_foto_adicional11",
+      "ve_tipo_dfe", "ve_chave_dfe",
       "ve_num_dfe", "ve_data_dfe", "ve_obs_dfe", "ve_trans_conv_ant", "ve_hora_chamado",
       "ve_hora_chegada", "ve_km_percorrido", "ve_link_dfe", "ve_link2_dfe", "ve_link3_dfe",
       "ve_link4_dfe", "ve_destino", "ve_autoridade", "ve_motorista", "ve_id_chamado",
@@ -134,7 +138,9 @@ export const LEGACY_ARCHIVE_PAYLOAD_SCHEMAS = {
       "ve_cid_origem", "ve_cid_destino", "ve_proc_nome", "ve_proc_cpfcnpj", "ve_proc_cnh",
       "ve_proc_cep", "ve_proc_end", "ve_proc_end_num", "ve_proc_end_compl", "ve_proc_bairro",
       "ve_proc_cidade", "ve_proc_uf", "ve_proc_fone", "ve_proc_estrangeiro", "ve_proc_cod_estrangeiro",
-      "ve_proc_cod_pais", "ve_proc_cod_cid", "ve_tem_procurador", "ve_tem_reparo", "ve_doctoPDF1",
+      "ve_proc_cod_pais", "ve_proc_cod_cid", "ve_tem_procurador",
+      "ve_qnt_foto_reparo", "ve_qnt_foto_docto",
+      "ve_tem_reparo", "ve_doctoPDF1",
       "ve_doctoPDF2", "ve_doctoPDF3", "ve_doctoPDF4", "ve_doctoPDF5", "ve_doctoPDF6",
       "ve_doctoPDF7", "ve_doctoPDF8", "ve_num_inquerito", "ve_num_processo", "ve_num_re",
       "ve_num_bem", "ve_pagador_nome", "ve_pagador_cpf", "ve_pagador_fone", "ve_data_lancto",
@@ -143,9 +149,6 @@ export const LEGACY_ARCHIVE_PAYLOAD_SCHEMAS = {
       "ve_prop_rgie", "ve_cons_final"
     ],
     attachmentFields: [
-      "ve_nome_foto_adicional1", "ve_nome_foto_adicional2", "ve_nome_foto_adicional3", "ve_nome_foto_adicional4", "ve_nome_foto_adicional5",
-      "ve_nome_foto_adicional6", "ve_nome_foto_adicional7", "ve_nome_foto_adicional8", "ve_nome_foto_adicional9", "ve_nome_foto_adicional10",
-      "ve_nome_foto_adicional11", "ve_qnt_foto_reparo", "ve_qnt_foto_docto"
     ],
     redactedFields: [
     ],
@@ -705,6 +708,75 @@ export type HistoricalAttachmentStatus = (typeof HISTORICAL_ATTACHMENT_STATUSES)
 export const HISTORICAL_LINK_CONFIDENCES = ["exact", "by_rule", "pending"] as const;
 export type HistoricalLinkConfidence = (typeof HISTORICAL_LINK_CONFIDENCES)[number];
 
+// B-LEG-M08-08 F2 (EMENDA-ANEXO G1 / ERRATAS-ANEXO-R2 A2 / ERRATAS-CONF-ANEXO D1):
+// as 13 colunas de anexo de veiculos ficam no payload privado veiculos@2 exatamente como vieram.
+// 11 nomes (string, inclusive "", ou null) e 2 contadores (inteiro seguro >= 0, null, "" ou raw sujo explicado).
+export const LEGACY_M08_VEICULOS_ATTACHMENT_COLUMNS = [
+  "ve_nome_foto_adicional1", "ve_nome_foto_adicional2", "ve_nome_foto_adicional3",
+  "ve_nome_foto_adicional4", "ve_nome_foto_adicional5", "ve_nome_foto_adicional6",
+  "ve_nome_foto_adicional7", "ve_nome_foto_adicional8", "ve_nome_foto_adicional9",
+  "ve_nome_foto_adicional10", "ve_nome_foto_adicional11",
+  "ve_qnt_foto_reparo", "ve_qnt_foto_docto",
+] as const;
+export type LegacyM08VeiculosAttachmentColumn = (typeof LEGACY_M08_VEICULOS_ATTACHMENT_COLUMNS)[number];
+
+const LEGACY_M08_VEICULOS_ATTACHMENT_NAME_COLUMNS: ReadonlySet<string> = new Set(
+  LEGACY_M08_VEICULOS_ATTACHMENT_COLUMNS.filter((column) => column.startsWith("ve_nome_foto_adicional")),
+);
+const LEGACY_M08_VEICULOS_ATTACHMENT_COUNTER_COLUMNS: ReadonlySet<string> = new Set([
+  "ve_qnt_foto_reparo", "ve_qnt_foto_docto",
+]);
+
+// Preserva o valor original da coluna de anexo de veiculos no payload privado (sem eco, sem conversao destrutiva).
+export function preserveLegacyVehicleAttachmentValue(column: string, value: unknown): LegacyArchiveJsonValue {
+  if (LEGACY_M08_VEICULOS_ATTACHMENT_NAME_COLUMNS.has(column)) {
+    if (value === null || value === undefined) return null;
+    if (typeof value === "string") return value;
+    return value as LegacyArchiveJsonValue;
+  }
+  if (value === null || value === undefined) return null;
+  if (value === "") return "";
+  if (typeof value === "number") return value;
+  if (typeof value === "string") {
+    if (/^(0|[1-9][0-9]*)$/.test(value)) {
+      const parsed = Number(value);
+      if (Number.isSafeInteger(parsed)) return parsed;
+    }
+    return value;
+  }
+  return value as LegacyArchiveJsonValue;
+}
+
+function hasControlCharacter(value: string): boolean {
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    if (code < 32 || code === 127) return true;
+  }
+  return false;
+}
+
+function assertLegacyVehicleAttachmentName(value: unknown, path: string): void {
+  if (value === null) return;
+  if (typeof value !== "string") {
+    throw new LegacyArchiveProjectionError(`attachment_name_not_string:${path}`);
+  }
+  if (value === "") return;
+  const backslash = String.fromCharCode(92);
+  if (value.includes("/") || value.includes(backslash) || value.includes(":") || value.includes("..") || hasControlCharacter(value)) {
+    throw new LegacyArchiveProjectionError(`attachment_name_unsafe:${path}`);
+  }
+}
+
+function assertLegacyVehicleAttachmentCounter(value: unknown, path: string): void {
+  if (value === null || value === "") return;
+  if (typeof value === "number") {
+    if (Number.isSafeInteger(value) && value >= 0) return;
+    throw new LegacyArchiveProjectionError(`attachment_counter_not_safe_integer:${path}`);
+  }
+  if (typeof value === "string") return;
+  throw new LegacyArchiveProjectionError(`attachment_counter_invalid_type:${path}`);
+}
+
 const PROHIBITED_PROJECTION_KEY =
   /^(?:token|access[_-]?token|refresh[_-]?token|authorization|bearer|password|secret|bucket|storage[_-]?key|file[_-]?url|absolute[_-]?path|local[_-]?path|path|base64|file[_-]?data|binary|tenant[_-]?id)$/i;
 const BASE64_DATA_URI = /^data:[^;,]+;base64,/i;
@@ -740,6 +812,13 @@ export function assertLegacyArchiveProjection<T extends LegacyArchiveSourceTable
   for (const [key, value] of Object.entries(payload)) {
     if (!allowed.has(key)) {
       throw new LegacyArchiveProjectionError(`field_not_allowed:${table}.${key}`);
+    }
+    if (table === "veiculos") {
+      if (LEGACY_M08_VEICULOS_ATTACHMENT_NAME_COLUMNS.has(key)) {
+        assertLegacyVehicleAttachmentName(value, key);
+      } else if (LEGACY_M08_VEICULOS_ATTACHMENT_COUNTER_COLUMNS.has(key)) {
+        assertLegacyVehicleAttachmentCounter(value, key);
+      }
     }
     assertSafeJson(value, key);
   }
