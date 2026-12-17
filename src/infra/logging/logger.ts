@@ -85,6 +85,42 @@ export function createLogger(options: CreateLoggerOptions = {}): Logger {
 
 export type CreateHttpLoggerOptions = Omit<HttpLoggerOptions, "logger" | "level">;
 
+type HttpRequestLike = {
+  readonly method?: string;
+  readonly originalUrl?: string;
+  readonly url?: string;
+};
+
+type HttpResponseLike = {
+  readonly statusCode?: number;
+};
+
+export function requestPathWithoutQueryOrFragment(request: {
+  readonly originalUrl?: string;
+  readonly url?: string;
+}): string {
+  const url = request.originalUrl ?? request.url ?? "";
+  const queryAt = url.indexOf("?");
+  const fragmentAt = url.indexOf("#");
+  const firstDelimiter = [queryAt, fragmentAt]
+    .filter((index) => index >= 0)
+    .reduce((first, index) => Math.min(first, index), url.length);
+  if (firstDelimiter === url.length) return url;
+  return url.slice(0, firstDelimiter);
+}
+
+function serializeHttpRequest(request: HttpRequestLike): { method?: string; path: string } {
+  return { method: request.method, path: requestPathWithoutQueryOrFragment(request) };
+}
+
+function serializeHttpResponse(response: HttpResponseLike): { statusCode?: number } {
+  return { statusCode: response.statusCode };
+}
+
+function serializeHttpError(error: unknown): unknown {
+  return sanitizeForLog(error);
+}
+
 /**
  * O `pino-http` com o logger da fábrica. O `logger` vem DEPOIS do spread: as opções não o trocam. O 2º argumento só
  * existe para o teste mandar a saída para um `Writable`.
@@ -93,5 +129,15 @@ export function createHttpLogger(
   options: CreateHttpLoggerOptions = {},
   loggerOptions: CreateLoggerOptions = {},
 ): HttpLogger {
-  return pinoHttp({ ...options, logger: createLogger(loggerOptions) });
+  return pinoHttp({
+    ...options,
+    logger: createLogger(loggerOptions),
+    wrapSerializers: false,
+    serializers: {
+      ...options.serializers,
+      req: serializeHttpRequest,
+      res: serializeHttpResponse,
+      err: serializeHttpError,
+    },
+  });
 }
