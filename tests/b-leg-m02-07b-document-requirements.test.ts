@@ -273,6 +273,8 @@ test("cliente não pode declarar requisito derivado de documento como satisfeito
     { findProcessById: async () => undefined } as never,
     async () => undefined,
     async () => ({ errors: 0 }) as never,
+    undefined,
+    { accessScopes: { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }] } } as never,
   );
   for (const satisfied of [true, false]) {
     await assert.rejects(

@@ -374,6 +374,8 @@ if (!connectionString) {
       new RlsPrismaImpoundRepository(admin),
       (t, p, now) => cobranca.getReleaseChargeState(t, p, now),
       (t, p, now, actorId) => cobranca.accrueProcess(t, p, now, actorId),
+      undefined,
+      { accessScopes: { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }] } } as never,
     );
     const view = await liberacao.start({ tenantId: c.tenantId, userId: c.userId }, processId, {});
     assert.deepEqual(
