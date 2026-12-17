@@ -3,6 +3,7 @@ import test from "node:test";
 
 import {
   DELEGATED_ONLY_PERMISSIONS,
+  M01_ADMIN_BORN_BLOCKED,
   PERMISSION_CATALOG,
   PRESENTATION_ADMIN_BORN_BLOCKED,
   ROLE_PERMISSIONS,
@@ -24,6 +25,7 @@ const blocked = (): KeySet =>
   new Set([
     ...PRESENTATION_ADMIN_BORN_BLOCKED,
     ...DELEGATED_ONLY_PERMISSIONS,
+    ...M01_ADMIN_BORN_BLOCKED,
   ]);
 
 const withoutBlocked = (keys: readonly string[]): string[] =>
@@ -39,7 +41,7 @@ const expectedPlatformAdmin = [...expectedSuperAdmin, ...LEGACY_IMPORT_WRITE_EXC
 const delegatedOnly = (): KeySet => new Set(DELEGATED_ONLY_PERMISSIONS as readonly string[]);
 // R4 (decisoes-dono.md:1393): tenant_admin = catálogo sem `platform:` e sem as só-delegáveis, COM as 4 born-blocked.
 const expectedTenantAdmin = [...catalog()].filter(
-  (key) => !key.startsWith("platform:") && !delegatedOnly().has(key),
+  (key) => !key.startsWith("platform:") && !delegatedOnly().has(key) && !M01_ADMIN_BORN_BLOCKED.has(key as never),
 );
 
 const sorted = (set: KeySet): string[] => [...set].sort();

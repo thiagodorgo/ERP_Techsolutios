@@ -189,6 +189,7 @@ export const PERMISSION_CATALOG = [
   "impound:update",
   // impound:transition logo após update (eixo próprio da FSM — D-Ω5P-IMP-05).
   "impound:transition",
+  "impound:hold",
   // Ω5P PR-06 (D-Ω5P-REC-06) — impound:inspect (vistoria de recepção I3 — operador de recepção) + impound:allocate
   // (allocate/vacate/move de vaga I1 — operador de pátio). Distribuição espelha impound:transition (gestão+admins).
   "impound:inspect",
@@ -433,6 +434,17 @@ export const PERMISSION_CATALOG = [
 
 export type Permission = (typeof PERMISSION_CATALOG)[number];
 
+export const M01_ADMIN_BORN_BLOCKED: ReadonlySet<Permission> = new Set<Permission>([
+  "impound:hold",
+  "impound:void",
+  "release:revert",
+]);
+const M01_ADMIN_ROLES = new Set<Role>(["super_admin", "platform_admin", "tenant_admin"]);
+export function applyM01AdminBornBlock<T extends string>(permissions: readonly T[], roles: readonly string[]): T[] {
+  if (!roles.some((role) => M01_ADMIN_ROLES.has(role as Role))) return [...permissions];
+  return permissions.filter((permission) => !M01_ADMIN_BORN_BLOCKED.has(permission as Permission));
+}
+
 // Permissões que NUNCA entram por papel (nem super_admin/platform_admin): só o administrador da
 // organização concede a uma pessoa, dentro da própria organização, com motivo, vigência e expiração.
 export const DELEGATED_ONLY_PERMISSIONS = [
@@ -444,7 +456,7 @@ export const DELEGATED_ONLY_PERMISSIONS = [
 // B-LEG-M10-05p (D-DONO) — `legacy_import:write` também NÃO é herdada por super_admin: só tenant_admin
 // e platform_admin a recebem nominalmente (ver TENANT_ADMIN_PERMISSIONS e ROLE_PERMISSIONS.platform_admin).
 export const DEFAULT_ADMIN_PERMISSIONS: Permission[] = PERMISSION_CATALOG.filter(
-  (key) => key !== "impound:record_entry_inspection" && key !== "legacy_import:write",
+  (key) => key !== "impound:record_entry_inspection" && key !== "legacy_import:write" && !M01_ADMIN_BORN_BLOCKED.has(key),
 );
 
 export const STANDARD_ROLES = [
@@ -807,6 +819,10 @@ for (const role of LEGACY_ACCESS_ROLE_KEYS) {
   if (grants) legacyAccessRolePermissions[role] = [...legacyAccessRolePermissions[role], ...grants];
 }
 
+for (const role of ["legacy_yard_supervisor", "legacy_unit_manager", "legacy_unit_authority_manager"] as const) {
+  legacyAccessRolePermissions[role] = [...legacyAccessRolePermissions[role], "impound:hold"];
+}
+
 export const ROLE_PERMISSIONS = {
   super_admin: withoutPresentationAdminKeys(DEFAULT_ADMIN_PERMISSIONS),
   tenant_admin: [...TENANT_ADMIN_PERMISSIONS, ...PRESENTATION_PERMISSIONS_BY_ROLE.tenant_admin],
@@ -1039,6 +1055,7 @@ export const ROLE_PERMISSIONS = {
     "financial_categories:create",
     "financial_categories:update",
     ...PRESENTATION_PERMISSIONS_BY_ROLE.manager,
+    "impound:hold",
   ],
   technician: [
     "faq:read",
@@ -1748,8 +1765,8 @@ export function resolvePermissionsForRoles(
   roles: readonly Role[],
 ): Permission[] {
   // EMENDA 2 (B-LEG-M05-08a): o born-block é aplicado à UNIÃO, não por papel — papel misto não o contorna.
-  return applyPresentationBornBlock(
-    uniquePermissions(roles.flatMap((role) => [...ROLE_PERMISSIONS[role]])),
+  return applyM01AdminBornBlock(
+    applyPresentationBornBlock(uniquePermissions(roles.flatMap((role) => [...ROLE_PERMISSIONS[role]])), roles),
     roles,
   );
 }
