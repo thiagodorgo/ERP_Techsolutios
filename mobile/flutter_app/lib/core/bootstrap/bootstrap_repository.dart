@@ -143,11 +143,6 @@ final _kNavigationModules = <String, _ModuleDef>{
     route: '/inventory',
     perms: ['inventory.read'],
   ),
-  'approvals': (
-    title: 'Aprovações',
-    route: '/approvals',
-    perms: ['work_orders:approve'],
-  ),
   'notifications': (
     title: 'Notificações',
     route: '/notifications',
