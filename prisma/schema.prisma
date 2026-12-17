@@ -106,6 +106,11 @@ model Tenant {
   auction_events                AuctionEvent[]
   auction_event_changes         AuctionEventChange[]
   auction_lots                  AuctionLot[]
+  auction_lot_dispatches        AuctionLotDispatch[]
+  auction_lot_dispatch_items    AuctionLotDispatchItem[]
+  auction_lot_dispatch_attempts AuctionLotDispatchAttempt[]
+  auction_lot_dispatch_tokens   AuctionLotDispatchToken[]
+  auction_lot_dispatch_outboxes AuctionLotDispatchOutbox[]
   auction_result_imports        AuctionResultImport[]
   auction_result_import_rows    AuctionResultImportRow[]
   impound_daily_suspensions     ImpoundDailySuspension[]
@@ -320,6 +325,7 @@ model OfficialAuctioneer {
   branch_id           String?  @db.Uuid
   name                String
   registration_number String?
+  email               String?
   status              String   @default("ACTIVE")
   created_by          String   @db.Uuid
   updated_by          String   @db.Uuid
@@ -328,6 +334,7 @@ model OfficialAuctioneer {
   tenant              Tenant   @relation(fields: [tenant_id], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "official_auctioneers_tenant_fk")
   branch              Branch?  @relation(fields: [tenant_id, branch_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "official_auctioneers_branch_fk")
   edict_assignments   AuctionEdictOfficialAuctioneer[]
+  lot_dispatches      AuctionLotDispatch[]
 
   @@unique([tenant_id, id])
   @@index([tenant_id, name], map: "official_auctioneers_tenant_name_idx")
@@ -6170,6 +6177,7 @@ model AuctionEvent {
   lots                        AuctionLot[]
   edicts                      AuctionEdict[]
   result_imports              AuctionResultImport[]
+  lot_dispatches              AuctionLotDispatch[]
 
   @@unique([tenant_id, id])
   @@unique([tenant_id, created_by, client_action_id])
@@ -6220,6 +6228,7 @@ model AuctionLot {
   tenant                      Tenant         @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   event                       AuctionEvent   @relation(fields: [tenant_id, event_id], references: [tenant_id, id], onDelete: Restrict)
   process                     ImpoundProcess @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict)
+  dispatch_items              AuctionLotDispatchItem[]
 
   @@unique([tenant_id, id])
   @@unique([tenant_id, event_id, process_id])
@@ -6274,6 +6283,109 @@ model AuctionResultImportRow {
   @@unique([tenant_id, import_id, row_number], map: "auction_result_import_rows_row_key")
   @@index([tenant_id, import_id])
   @@map("auction_result_import_rows")
+}
+
+// B-LEG-M06-09 (F1) — envio do lote ao leiloeiro. RLS FORCE, tenant-first.
+// As relações compostas espelham as FKs da migração para manter o schema Prisma sem drift.
+model AuctionLotDispatch {
+  id              String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id       String    @db.Uuid
+  branch_id       String?   @db.Uuid
+  event_id        String    @db.Uuid
+  auctioneer_id   String    @db.Uuid
+  recipient_email String
+  sender_email    String?
+  status          String    @default("PREPARING") // PREPARING|...
+  version         Int       @default(1)
+  created_by      String    @db.Uuid
+  updated_by      String    @db.Uuid
+  created_at      DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at      DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
+  tenant          Tenant    @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  event           AuctionEvent @relation(fields: [tenant_id, event_id], references: [tenant_id, id], onDelete: Restrict)
+  auctioneer      OfficialAuctioneer @relation(fields: [tenant_id, auctioneer_id], references: [tenant_id, id], onDelete: Restrict)
+  items           AuctionLotDispatchItem[]
+  attempts        AuctionLotDispatchAttempt[]
+  tokens          AuctionLotDispatchToken[]
+  outboxes        AuctionLotDispatchOutbox[]
+
+  @@unique([tenant_id, id])
+  @@index([tenant_id, event_id])
+  @@map("auction_lot_dispatches")
+}
+
+// B-LEG-M06-09 (F1) — snapshot congelado de um lote ativo dentro de um dispatch (uma linha por lote).
+model AuctionLotDispatchItem {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id   String   @db.Uuid
+  dispatch_id String   @db.Uuid
+  lot_id      String   @db.Uuid
+  created_at  DateTime @default(now()) @db.Timestamptz(6)
+  tenant      Tenant   @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  dispatch    AuctionLotDispatch @relation(fields: [tenant_id, dispatch_id], references: [tenant_id, id], onDelete: Restrict)
+  lot         AuctionLot @relation(fields: [tenant_id, lot_id], references: [tenant_id, id], onDelete: Restrict)
+
+  @@unique([tenant_id, id])
+  @@index([tenant_id, dispatch_id])
+  @@map("auction_lot_dispatch_items")
+}
+
+// B-LEG-M06-09 (F1) — tentativa de envio (histórico; F2+ preenche). Sem PII.
+model AuctionLotDispatchAttempt {
+  id           String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id    String    @db.Uuid
+  dispatch_id  String    @db.Uuid
+  attempt_no   Int       @default(1)
+  status       String    @default("PENDING")
+  message_id   String?
+  error_code   String?
+  error_reason String?
+  started_at   DateTime? @db.Timestamptz(6)
+  completed_at DateTime? @db.Timestamptz(6)
+  created_at   DateTime  @default(now()) @db.Timestamptz(6)
+  tenant       Tenant    @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  dispatch     AuctionLotDispatch @relation(fields: [tenant_id, dispatch_id], references: [tenant_id, id], onDelete: Restrict)
+
+  @@unique([tenant_id, id])
+  @@index([tenant_id, dispatch_id])
+  @@map("auction_lot_dispatch_attempts")
+}
+
+// B-LEG-M06-09 (F1) — link temporário (download/confirmação); guarda apenas hash, nunca o token cru.
+model AuctionLotDispatchToken {
+  id          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id   String    @db.Uuid
+  dispatch_id String    @db.Uuid
+  kind        String
+  token_hash  String
+  expires_at  DateTime? @db.Timestamptz(6)
+  used_at     DateTime? @db.Timestamptz(6)
+  revoked_at  DateTime? @db.Timestamptz(6)
+  created_at  DateTime  @default(now()) @db.Timestamptz(6)
+  tenant      Tenant    @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  dispatch    AuctionLotDispatch @relation(fields: [tenant_id, dispatch_id], references: [tenant_id, id], onDelete: Restrict)
+
+  @@unique([tenant_id, id])
+  @@index([tenant_id, dispatch_id])
+  @@map("auction_lot_dispatch_tokens")
+}
+
+// B-LEG-M06-09 (F1) — outbox da criação (atomicidade com o cabeçalho).
+model AuctionLotDispatchOutbox {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id       String   @db.Uuid
+  dispatch_id     String   @db.Uuid
+  idempotency_key String   @unique(map: "auction_lot_dispatch_outboxes_idempotency_key_key")
+  event_type      String
+  payload         Json?
+  status          String   @default("PENDING")
+  created_at      DateTime @default(now()) @db.Timestamptz(6)
+  tenant          Tenant   @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  dispatch        AuctionLotDispatch @relation(fields: [tenant_id, dispatch_id], references: [tenant_id, id], onDelete: Restrict)
+
+  @@unique([tenant_id, id])
+  @@index([tenant_id, dispatch_id])
+  @@map("auction_lot_dispatch_outboxes")
 }
 
 // E11.2 — PERÍODO SEM DIÁRIA. Registro aditivo, sem exclusão: AUCTION/LEGACY_FREEZE nasce aberto quando a

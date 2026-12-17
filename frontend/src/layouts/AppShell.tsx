@@ -121,7 +121,6 @@ export function AppShell() {
   if (!isAuthenticated) return <Navigate to="/login" replace />;
   if (!activeContext) return <Navigate to="/select-context" replace />;
 
-  const orgName = activeContext.tenantName ?? activeContext.tenantId ?? "Organização";
   // Contadores REAIS por rota: Notificações = não lidas (F10); Aprovações = pendências da organização (F11). Zero não aparece.
   const counts: Record<string, SidebarCount> = {
     "/notifications": { value: unread, unit: "não lidas", unitOne: "não lida" },
@@ -134,7 +133,6 @@ export function AppShell() {
         <Sidebar
           navLabel="Menu principal"
           brand={PATIOSUL_MARCA_CURTA}
-          organizationName={orgName}
           groups={nav}
           activePath={activeSidebarPath(nav, location.pathname, location.search)}
           counts={counts}

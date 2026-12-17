@@ -24,6 +24,9 @@
   "GET /api/v1/auction-events/:eventId/eligible": {
     "classe": "SEM-DADO-DE-OS"
   },
+  "GET /api/v1/auction-events/:eventId/lot-dispatches": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/auction-events/:eventId/lots": {
     "classe": "SEM-DADO-DE-OS"
   },
