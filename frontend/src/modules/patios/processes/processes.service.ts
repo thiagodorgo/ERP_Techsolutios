@@ -86,9 +86,9 @@ export async function endProcessPartyRole(context: ProcessesApiContext, processI
   await apiRequest<unknown>(`/impound-processes/${encodeURIComponent(processId)}/parties/${encodeURIComponent(roleId)}/end`, { ...context, method: "POST" });
 }
 
-export async function correctProcessPartyAddress(context: ProcessesApiContext, partyId: string, address: { street: string; city: string; state: string }): Promise<void> {
-  await apiRequest<unknown>(`/parties/${encodeURIComponent(partyId)}`, {
-    ...context, method: "PATCH", body: { contacts: [{ kind: "ADDRESS", source: "operator", street: address.street, city: address.city, state: address.state }] },
+export async function correctProcessPartyAddress(context: ProcessesApiContext, partyId: string, address: { street: string; number: string; complement: string; neighborhood: string; city: string; state: string; postalCode: string; ibgeCode: string }): Promise<void> {
+  await apiRequest<unknown>(`/parties/${encodeURIComponent(partyId)}/address`, {
+    ...context, method: "PATCH", body: { street: address.street, number: address.number, complement: address.complement, neighborhood: address.neighborhood, city: address.city, state: address.state, postal_code: address.postalCode, ibge_code: address.ibgeCode, source: "operator" },
   });
 }
 

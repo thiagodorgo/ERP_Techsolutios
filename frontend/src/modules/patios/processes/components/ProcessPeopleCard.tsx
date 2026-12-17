@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Alert, Button, Card, Modal } from "../../../../components/ui";
+import { CepAddressFields, type AddressFormValue } from "../../../../components/patterns";
 import type { ProcessPartyContact, ProcessPartyDto, ProcessPartyRole, ProcessesApiContext, RegisterProcessPartyBody } from "../processes.types";
 import { useProcessPeople } from "../useProcessPeople";
 import { correctProcessPartyAddress } from "../processes.service";
@@ -36,9 +37,7 @@ export function ProcessPeopleCard({ processId, context, canUpdate, onChanged, fi
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [endingId, setEndingId] = useState<string | null>(null);
   const [correctingId, setCorrectingId] = useState<string | null>(null);
-  const [street, setStreet] = useState("");
-  const [city, setCity] = useState("");
-  const [state, setState] = useState("");
+  const [addressValue, setAddressValue] = useState<AddressFormValue>({ cep: "", logradouro: "", numero: "", complemento: "", bairro: "", cidade: "", uf: "", ibge: "" });
   const [correcting, setCorrecting] = useState(false);
   const active = people.items.filter((item) => !item.endedAt);
   const ended = people.items.filter((item) => item.endedAt);
@@ -60,9 +59,9 @@ export function ProcessPeopleCard({ processId, context, canUpdate, onChanged, fi
       </div>
       {insight ? <p>Veículos no ERP: {insight.erpCount} · {insight.historicalCount === null ? "histórico ainda não disponível" : `Histórico: ${insight.historicalCount}`} · {insight.avgRoleDelayHours === null ? "Tempo médio ainda não disponível" : `Tempo médio até o registro: ${insight.avgRoleDelayHours.toFixed(1)} h`}{elapsedHours !== null && insight.avgRoleDelayHours !== null && elapsedHours > insight.avgRoleDelayHours ? " · Registro acima da média" : ""}</p> : null}
       {item.role === "ATTORNEY" ? <p>Procuração: {item.snapshot.procuracaoReference ?? "referência não informada"}.</p> : null}
-      {context.permissions?.includes("parties:update") ? <Button type="button" variant="secondary" onClick={() => {
+      {context.permissions?.includes("parties:update_address") ? <Button type="button" variant="secondary" onClick={() => {
         const current = currentContact(item.party.contacts, "ADDRESS");
-        setStreet(current?.street ?? ""); setCity(current?.city ?? ""); setState(current?.state ?? "");
+        setAddressValue({ cep: current?.postalCode ?? "", logradouro: current?.street ?? "", numero: current?.number ?? "", complemento: current?.complement ?? "", bairro: current?.neighborhood ?? "", cidade: current?.city ?? "", uf: current?.state ?? "", ibge: current?.ibgeCode ?? "" });
         setCorrectingId(item.partyId); setActionError(null);
       }}>Corrigir endereço</Button> : null}
       {context.permissions?.includes("parties:read") ? <a className="ui-button ui-button--secondary ui-button--md" href="/cadastros/pessoas">Abrir em Pessoas</a> : null}
@@ -88,7 +87,7 @@ export function ProcessPeopleCard({ processId, context, canUpdate, onChanged, fi
     if (!correctingId || correcting) return;
     setCorrecting(true); setActionError(null);
     try {
-      await correctProcessPartyAddress(context, correctingId, { street: street.trim(), city: city.trim(), state: state.trim().toUpperCase() });
+      await correctProcessPartyAddress(context, correctingId, { street: addressValue.logradouro.trim(), number: addressValue.numero.trim(), complement: addressValue.complemento.trim(), neighborhood: addressValue.bairro.trim(), city: addressValue.cidade.trim(), state: addressValue.uf.trim().toUpperCase(), postalCode: addressValue.cep.replace(/\D/g, ""), ibgeCode: addressValue.ibge.replace(/\D/g, "") });
       await people.reload();
       setCorrectingId(null);
       onChanged();
@@ -123,16 +122,12 @@ export function ProcessPeopleCard({ processId, context, canUpdate, onChanged, fi
     </> : null}
     {actionError ? <div role="alert">{actionError}</div> : null}
     {endingId && canUpdate ? <Modal title="Encerrar papel" open={Boolean(endingId)} onClose={() => setEndingId(null)}><p>O retrato deste papel ficará no histórico.</p><Button type="button" variant="secondary" onClick={() => setEndingId(null)}>Cancelar</Button><Button type="button" disabled={people.saving} onClick={() => void people.end(endingId).then(() => { setEndingId(null); onChanged(); }).catch(() => setActionError("Não foi possível encerrar o papel."))}>Confirmar encerramento</Button></Modal> : null}
-    {correctingId && context.permissions?.includes("parties:update") ? <Modal title="Corrigir endereço" open={Boolean(correctingId)} size="lg" onClose={() => setCorrectingId(null)}>
+    {correctingId && context.permissions?.includes("parties:update_address") ? <Modal title="Corrigir endereço" open={Boolean(correctingId)} size="lg" onClose={() => setCorrectingId(null)}>
       <p>Esta correção atualiza o cadastro vigente. O retrato registrado neste processo permanece.</p>
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: "var(--space-16)" }}>
-        <label className="ui-field">Logradouro<input className="ui-input" value={street} onChange={(event) => setStreet(event.target.value)} /></label>
-        <label className="ui-field">Cidade<input className="ui-input" value={city} onChange={(event) => setCity(event.target.value)} /></label>
-        <label className="ui-field">UF<input className="ui-input" value={state} maxLength={2} onChange={(event) => setState(event.target.value)} /></label>
-      </div>
+      <CepAddressFields key={correctingId} context={context} value={addressValue} onChange={setAddressValue} disabled={correcting} />
       <div style={{ display: "flex", gap: "var(--space-8)", justifyContent: "flex-end" }}>
         <Button type="button" variant="secondary" onClick={() => setCorrectingId(null)}>Cancelar</Button>
-        <Button type="button" disabled={correcting || !street.trim() || !city.trim() || !/^[A-Za-z]{2}$/.test(state.trim())} onClick={() => void submitCorrection()}>{correcting ? "Salvando…" : "Salvar endereço"}</Button>
+        <Button type="button" disabled={correcting || !addressValue.logradouro.trim() || !addressValue.cidade.trim() || !/^[A-Za-z]{2}$/.test(addressValue.uf.trim()) || (addressValue.cep.trim() !== "" && addressValue.cep.replace(/\D/g, "").length !== 8)} onClick={() => void submitCorrection()}>{correcting ? "Salvando…" : "Salvar endereço"}</Button>
       </div>
     </Modal> : null}
     {formOpen && canUpdate ? <Modal title="Registrar pessoa" open={formOpen} size="lg" onClose={() => setFormOpen(false)}>
