@@ -5,7 +5,7 @@ import { useState } from "react";
 import { Alert, Badge, Button, Card, Checkbox } from "../../../../components/ui";
 import { useProcessPeople } from "../../processes/useProcessPeople";
 import type { ProcessesApiContext } from "../../processes/processes.types";
-import { isAutomaticallyManagedReleaseCheck, RECIPIENT_RELATIONSHIP_OPTIONS } from "../release.adapter";
+import { isAutomaticallyManagedReleaseCheck } from "../release.adapter";
 import type { InvoiceRecipientRole, RecipientInput, RecipientRelationship, ReleaseCheckDto, ReleaseDto } from "../release.types";
 
 // Dossiê da liberação (release:process) — QUEM RETIRA (nome + documento + relação) + CHECKLIST de requisitos (I9,
@@ -41,11 +41,8 @@ export function DossieLiberacao({
   readonly onRecipient: (input: RecipientInput) => void;
   readonly onCheck: (code: string, satisfied: boolean) => void;
 }) {
-  const [name, setName] = useState("");
-  const [document, setDocument] = useState("");
-  const [relationship, setRelationship] = useState<RecipientRelationship | "">("");
-  const [selectedPartyId, setSelectedPartyId] = useState("");
-  const [invoiceRecipient, setInvoiceRecipient] = useState<InvoiceRecipientRole | "">("");
+  const [selectedPartyId, setSelectedPartyId] = useState(release.recipientPartyId ?? "");
+  const [invoiceRecipient, setInvoiceRecipient] = useState<InvoiceRecipientRole | "">(release.invoiceRecipientRole ?? "");
   const [authorization, setAuthorization] = useState("");
   const people = useProcessPeople(context, processId);
   const eligible = people.items.filter((person) => !person.endedAt);
@@ -53,7 +50,7 @@ export function DossieLiberacao({
   const invoiceRoles = (["OWNER", "ATTORNEY", "DRIVER"] as const).filter((role) => eligible.some((person) => person.role === role));
 
   const thirdParty = !selected || !invoiceRoles.includes(selected.role as InvoiceRecipientRole);
-  const canSubmitRecipient = !busy && (selected ? (!thirdParty || authorization.trim().length > 0) : name.trim().length > 0 && authorization.trim().length > 0);
+  const canSubmitRecipient = !busy && Boolean(selected && invoiceRecipient && (!thirdParty || authorization.trim().length > 0));
 
   return (
     <Card title="Quem retira e quem recebe a nota">
@@ -82,52 +79,23 @@ export function DossieLiberacao({
             {people.loading ? <p>Carregando pessoas…</p> : null}
             {people.denied ? <p>Acesso não permitido às pessoas deste processo.</p> : null}
             {people.error ? <p role="alert">{people.error} <Button type="button" variant="secondary" onClick={() => void people.reload()}>Tentar novamente</Button></p> : null}
-            {eligible.map((person) => <label key={person.id} className="ui-field"><input type="radio" name="recipient-party" checked={selectedPartyId === person.partyId} onChange={() => { setSelectedPartyId(person.partyId); setRelationship(invoiceRoles.includes(person.role as InvoiceRecipientRole) ? person.role as RecipientRelationship : "THIRD_PARTY"); }} /> {person.roleLabel} · {person.snapshot.displayName}</label>)}
-            <label className="ui-field"><input type="radio" name="recipient-party" checked={!selectedPartyId} onChange={() => { setSelectedPartyId(""); setRelationship("THIRD_PARTY"); }} /> Terceiro autorizado</label>
+            {eligible.map((person) => <label key={person.id} className="ui-field"><input type="radio" name="recipient-party" checked={selectedPartyId === person.partyId} onChange={() => setSelectedPartyId(person.partyId)} /> {person.roleLabel} · {person.snapshot.displayName}</label>)}
+            {eligible.length === 0 ? <p>Registre a pessoa no cartão Pessoas do processo antes de indicar quem retira.</p> : null}
           </fieldset>
           <fieldset>
             <legend>Quem recebe a nota</legend>
             {invoiceRoles.map((role) => <label key={role} className="ui-field"><input type="radio" name="invoice-recipient" checked={invoiceRecipient === role} onChange={() => setInvoiceRecipient(role)} /> {role === "OWNER" ? "Proprietário" : role === "ATTORNEY" ? "Procurador" : "Condutor"}</label>)}
             {invoiceRoles.length === 0 ? <p>Nenhuma pessoa ativa apta a receber a nota.</p> : null}
           </fieldset>
-          {thirdParty ? <label className="ui-field" htmlFor="release-recipient-authorization"><span>Autorização do terceiro *</span><input id="release-recipient-authorization" className="ui-input" value={authorization} onChange={(event) => setAuthorization(event.target.value)} /></label> : null}
+          {selected && thirdParty ? <label className="ui-field" htmlFor="release-recipient-authorization"><span>Autorização do terceiro *</span><input id="release-recipient-authorization" className="ui-input" value={authorization} onChange={(event) => setAuthorization(event.target.value)} /></label> : null}
           {selected?.role === "ATTORNEY" ? <p>Procurador: confira a referência da procuração no cadastro da pessoa antes de salvar.</p> : null}
-          <label className="ui-field" htmlFor="release-recipient-name">
-            <span>Nome de quem retira *</span>
-            <input id="release-recipient-name" className="ui-input" value={selected ? selected.snapshot.displayName : name} disabled={Boolean(selected)} onChange={(event) => setName(event.target.value)} maxLength={200} placeholder="Nome completo" />
-          </label>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 10 }}>
-            <label className="ui-field" htmlFor="release-recipient-document">
-              <span>Documento</span>
-              <input id="release-recipient-document" className="ui-input" value={selected ? selected.snapshot.document ?? "" : document} disabled={Boolean(selected)} onChange={(event) => setDocument(event.target.value)} maxLength={40} placeholder="CPF/CNPJ ou identidade" />
-            </label>
-            <label className="ui-field" htmlFor="release-recipient-relationship">
-              <span>Relação com o veículo</span>
-              <span className="ui-select">
-                <select
-                  id="release-recipient-relationship"
-                  value={selected ? selected.role : relationship}
-                  disabled={Boolean(selected)}
-                  onChange={(event) => setRelationship(event.target.value as RecipientRelationship | "")}
-                >
-                  <option value="">Selecione…</option>
-                  {RECIPIENT_RELATIONSHIP_OPTIONS.map((option) => (
-                    <option key={option.value} value={option.value}>
-                      {option.label}
-                    </option>
-                  ))}
-                </select>
-              </span>
-            </label>
-          </div>
+          {selected ? <p>Quem retira: {selected.snapshot.displayName} · {selected.snapshot.document ?? "documento não informado"}</p> : null}
           <div style={{ display: "flex", justifyContent: "flex-end" }}>
             <Button
               type="button"
               onClick={() =>
                 onRecipient({
-                  recipientName: selected ? undefined : name,
-                  recipientDocument: selected ? undefined : document,
-                  recipientRelationship: selected ? (thirdParty ? "THIRD_PARTY" : selected.role as RecipientRelationship) : relationship || "THIRD_PARTY",
+                  recipientRelationship: selected ? (thirdParty ? "THIRD_PARTY" : selected.role as RecipientRelationship) : undefined,
                   recipientPartyId: selected?.partyId,
                   invoiceRecipient: invoiceRecipient || undefined,
                   recipientAuthorization: thirdParty ? authorization : undefined,
