@@ -105,6 +105,7 @@ Baseline authorization matrix for the ERP Techsolutions multi-tenant SaaS ERP. T
 ### Pessoas e dado pessoal (B-LEG-M08-05P)
 
 - `parties:read` — papéis: `super_admin`, `tenant_admin`, `manager`, `platform_admin`, `legacy_consultation`, `legacy_management_consultation`, `legacy_yard_operator`, `legacy_release_operator`, `legacy_yard_supervisor`, `legacy_unit_manager`, `legacy_unit_authority_manager`, `legacy_finance`, `legacy_complement_notify_presentations`.
+- `POST /api/v1/parties/registry/search` reutiliza exatamente `parties:read`: é busca mascarada, limitada à organização dos claims e não cria grant novo.
 - `parties:read_personal` — papéis: `super_admin`, `tenant_admin`, `manager`, `platform_admin`, `legacy_yard_operator`, `legacy_release_operator`, `legacy_yard_supervisor`, `legacy_unit_manager`, `legacy_unit_authority_manager`, `legacy_finance`, `legacy_complement_notify_presentations`.
 - `parties:create` — papéis: `super_admin`, `tenant_admin`, `platform_admin`, `legacy_yard_operator`, `legacy_release_operator`, `legacy_yard_supervisor`, `legacy_unit_manager`, `legacy_unit_authority_manager`, `legacy_finance`.
 - `parties:update` — papéis: `super_admin`, `tenant_admin`, `platform_admin`, `legacy_yard_supervisor`, `legacy_unit_manager`, `legacy_unit_authority_manager`.

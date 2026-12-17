@@ -2663,6 +2663,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/parties/registry/search": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/parties/similar": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
