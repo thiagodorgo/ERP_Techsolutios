@@ -2038,3 +2038,10 @@ Leituras sem máscara de pessoas exigem `parties:read_personal` e registram a ab
   `as_of` com o mês anterior até o mesmo dia ordinal. O servidor calcula toda a resposta numa única consulta.
 - Erros de validação: `400 invalid_exit_queue|invalid_destination_type|invalid_exit_kind|invalid_yard_days_min|
   invalid_yard_days_max|invalid_yard_days_range|invalid_period_range`; falta de permissão: `403`.
+
+# Bloqueio e anulação lógica da custódia — B-LEG-M01-05a
+
+- `POST /api/v1/impound-processes/:processId/hold` exige `impound:hold` e escopo YARD. Body `{ foundation }`; responde `201` com `{ id, status, originStatus, activatedAt }`. Em `AUCTION_CLOSED`, mantém venda e status e cria somente o bloqueio de saída.
+- `POST /api/v1/impound-processes/:processId/hold/release` exige a mesma permissão e escopo. Body `{ reason, document_reference }`; responde `200` com `{ id, status, originStatus, releasedAt }`. O levantamento preserva o ato e retorna ao estado de origem quando aplicável.
+- `POST /api/v1/impound-processes/:processId/void` exige `impound:void` e escopo YARD. Body `{ reason, client_action_id }`; responde `201` com `{ id, status: "CANCELLED", occurredAt }`. Replay semanticamente idêntico devolve o mesmo ato; reuso divergente da ação responde `409 void_client_action_payload_mismatch`.
+- Tenant e pátio vêm do ator/processo, nunca do body. Fora da organização ou do pátio autorizado retorna `404` uniforme. Hold ativo bloqueia a saída com `409 impound_exit_held`; charge, notificação `ISSUED`, saída ou efeito final bloqueiam void com `409 void_effect_exists`. Respostas e auditoria não expõem `tenant_id`, motivo, documento, token, caminho, bucket ou binário.

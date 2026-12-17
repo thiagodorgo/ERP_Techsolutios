@@ -2367,6 +2367,14 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/impound-processes/:processId/hold": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/impound-processes/:processId/hold/release": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/impound-processes/:processId/external-owner-lookup": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -2504,6 +2512,10 @@
   "n": 1
  },
  "ROTA POST /api/v1/impound-processes/:processId/transitions": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/impound-processes/:processId/void": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
