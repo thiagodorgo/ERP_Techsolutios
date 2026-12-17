@@ -251,6 +251,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/auction-events/:eventId/lot-dispatches": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/auction-events/:eventId/lots": {
   "classe": "LEITURA",
   "n": 1
@@ -1924,6 +1928,10 @@
   "n": 1
  },
  "ROTA POST /api/v1/auction-events/:eventId/cancel": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/auction-events/:eventId/lot-dispatches": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },

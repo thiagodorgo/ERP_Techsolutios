@@ -1,0 +1,27 @@
+// B-LEG-M06-09 (F1) — contratos do envio de lote ao leiloeiro.
+// O ATOR mínimo é { tenantId, userId } (o resolveScope só precisa desses dois campos). A rota
+// injeta o ator canônico (AuctionActorContext, que é superset) e os testes DB injetam o par nu.
+
+export type AuctionLotDispatchCreateInput = {
+  readonly tenantId: string;
+  readonly branchId: string | null; // snapshot congelado do pátio do evento (pode ser null)
+  readonly eventId: string;
+  readonly auctioneerId: string;
+  readonly recipientEmail: string; // email congelado do leiloeiro no momento da criação
+  readonly actorId: string; // userId que preparou/envia o dispatch (created_by/updated_by)
+};
+
+export type AuctionLotDispatchCreateResult = {
+  readonly id: string;
+};
+
+export type AuctionLotDispatchListItem = {
+  readonly id: string;
+  readonly eventId: string;
+  readonly auctioneerId: string;
+  readonly recipientEmail: string;
+  readonly status: string;
+  readonly itemCount: number;
+  readonly createdAt: Date;
+  readonly updatedAt: Date;
+};

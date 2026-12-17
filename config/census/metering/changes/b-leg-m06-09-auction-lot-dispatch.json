@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m06-09-auction-lot-dispatch",
+  "reason": "B-LEG-M06-09 cria o despacho de lotes e quatro tabelas filhas tenant-scoped com RLS forcado.",
+  "decisionRef": "prisma/migrations/20261216000000_add_auction_lot_dispatch",
+  "operations": [
+    { "kind": "include", "table": "auction_lot_dispatches" },
+    { "kind": "include", "table": "auction_lot_dispatch_items" },
+    { "kind": "include", "table": "auction_lot_dispatch_attempts" },
+    { "kind": "include", "table": "auction_lot_dispatch_tokens" },
+    { "kind": "include", "table": "auction_lot_dispatch_outboxes" }
+  ]
+}
