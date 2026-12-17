@@ -275,7 +275,7 @@ export function LiberacaoPanel({
 
       {stage === "standard" && release ? (
         <>
-          <DossieLiberacao release={release} checks={checks} canProcess={canProcess} busy={busy} savingCodes={savingCodes} automaticCodes={automaticCodes} error={null} onRecipient={handleRecipient} onCheck={handleCheck} />
+          <DossieLiberacao processId={process.id} context={context} release={release} checks={checks} canProcess={canProcess} busy={busy} savingCodes={savingCodes} automaticCodes={automaticCodes} error={null} onRecipient={handleRecipient} onCheck={handleCheck} />
           <QuitacaoPanel statement={statement} settleResult={settleResult} canSettle={canSettle} busy={busy} error={null} onSettle={handleSettle} />
           <AprovacaoAutoridade release={release} canApprove={canApprove} busy={busy} error={null} onApprove={handleApprove} />
           {canRevert && release.authorityApprovedAt ? <EstornarAutoridade busy={busy} error={revertError} onRevert={handleRevert} /> : null}
@@ -285,7 +285,7 @@ export function LiberacaoPanel({
 
       {stage === "for_repair_prep" && release ? (
         <>
-          <DossieLiberacao release={release} checks={checks} canProcess={canProcess} busy={busy} savingCodes={savingCodes} automaticCodes={automaticCodes} error={null} onRecipient={handleRecipient} onCheck={handleCheck} />
+          <DossieLiberacao processId={process.id} context={context} release={release} checks={checks} canProcess={canProcess} busy={busy} savingCodes={savingCodes} automaticCodes={automaticCodes} error={null} onRecipient={handleRecipient} onCheck={handleCheck} />
           <AprovacaoAutoridade release={release} canApprove={canApprove} busy={busy} error={null} onApprove={handleApprove} />
           <ReparoPanel mode="effect" release={release} canTransition={canTransition} busy={busy || checksSaving} error={null} onPrepare={handlePrepareRepair} onEffect={handleEffectRepair} onReturn={handleReturnRepair} />
         </>
