@@ -22,6 +22,8 @@ import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
 const connectionString = process.env.DATABASE_URL;
 assert.ok(connectionString, "B-LEG-M01-05a exige DATABASE_URL apontando para o PostgreSQL próprio da tarefa.");
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const DATABASE_SUITE_NAME = "T-01 hold retorna à origem persistida; T-02 hold bloqueia saída; void pela rota faz rollback integral após a primeira escrita; T-04 charge ou ISSUED impede void; T-07V1 T-07V2 T-07V3 T-07V4 T-07V5 idempotência por tenant ator corrida; T-08 três tenants dois pátios 404; T-11DB catálogo banco revoga chaves; T-RBAC-HOLD autentica a distribuição nominal";
+const isIsolatedDatabaseChild = process.env.M0105A_ISOLATED_DATABASE_CHILD === "1";
 
 type ResponseBody = { readonly data?: Record<string, unknown>; readonly error?: { readonly reason?: string } };
 
@@ -49,7 +51,35 @@ test("T-04 charge ou ISSUED bloqueia antes de chamar a escrita atômica", async 
   }
 });
 
-test("T-01 hold retorna à origem persistida; T-02 hold bloqueia saída; void pela rota faz rollback integral após a primeira escrita; T-04 charge ou ISSUED impede void; T-07V1 T-07V2 T-07V3 T-07V4 T-07V5 idempotência por tenant ator corrida; T-08 três tenants dois pátios 404; T-11DB catálogo banco revoga chaves; T-RBAC-HOLD autentica a distribuição nominal", async () => {
+if (!isIsolatedDatabaseChild) {
+  test(DATABASE_SUITE_NAME, () => {
+    const childEnv = Object.fromEntries(
+      Object.entries(process.env).filter(([key]) => key !== "NODE_TEST_CONTEXT"),
+    );
+    const output = execFileSync(
+      process.execPath,
+      ["--test", "--import", "tsx", "--test-reporter=tap", fileURLToPath(import.meta.url)],
+      {
+        cwd: ROOT,
+        encoding: "utf8",
+        env: {
+          ...childEnv,
+          CORE_SAAS_PERSISTENCE: "prisma",
+          DATABASE_URL: connectionString,
+          LOG_LEVEL: "silent",
+          M0105A_ISOLATED_DATABASE_CHILD: "1",
+        },
+        maxBuffer: 10 * 1024 * 1024,
+        timeout: 900_000,
+      },
+    );
+    assert.match(output, /# tests 2(?:\r?\n|$)/);
+    assert.match(output, /# pass 2(?:\r?\n|$)/);
+    assert.match(output, /# fail 0(?:\r?\n|$)/);
+  });
+}
+
+async function runIsolatedDatabaseSuite(): Promise<void> {
   const migrationSql = readFileSync("prisma/migrations/20261217020000_impound_hold_void_and_revoke_admin_grants/migration.sql", "utf8");
   assert.match(migrationSql, /CREATE UNIQUE INDEX "impound_void_actions_tenant_actor_action_key" ON "impound_void_actions"\("tenant_id", "actor_id", "client_action_id"\);/);
   const clusterAdmin = createPrismaClient(connectionString);
@@ -365,4 +395,8 @@ test("T-01 hold retorna à origem persistida; T-02 hold bloqueia saída; void pe
     if (databaseCreated) await clusterAdmin.$executeRawUnsafe(`DROP DATABASE IF EXISTS "${databaseName}" WITH (FORCE)`);
     await clusterAdmin.$disconnect();
   }
-});
+}
+
+if (isIsolatedDatabaseChild) {
+  test(DATABASE_SUITE_NAME, runIsolatedDatabaseSuite);
+}
