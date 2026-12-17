@@ -16,6 +16,7 @@ import { resetNotificationRuntimeForTests } from "../src/modules/impound/impound
 import { resetReleaseRuntimeForTests } from "../src/modules/release/release.service.js";
 import {
   createMemoryAuctionService,
+  getMemoryAuctionEventRepositoryForTests,
   getMemoryAuctionRepositoryForTests,
   resetAuctionRuntimeForTests,
 } from "../src/modules/auction/auction.service.js";
@@ -36,6 +37,7 @@ import {
   resetYardRuntimeForTests,
 } from "../src/modules/yard/yard.service.js";
 import type { AuctionActorContext } from "../src/modules/auction/auction.types.js";
+import { getMemoryUserAccessScopeStoreForTests } from "../src/modules/core-saas/services/user-access-scope.service.js";
 
 const MS_PER_DAY = 86_400_000;
 const HOUR = 3_600_000;
@@ -109,6 +111,26 @@ async function makeLotted(ctx: Ctx, auction = createMemoryAuctionService(), who 
   await auction.lotForAuction(who, ctx.processId, { round_number: 1 });
 }
 
+// B-LEG-M06-01c-P2 (CENSO) — os atos importResults/withdrawLot agora exigem um evento real no escopo do ator.
+// Evento com branchId null exige concessão ORGANIZATION (fail-closed).
+async function seedEvent(tenantId: string, actorId: string): Promise<string> {
+  const created = await getMemoryAuctionEventRepositoryForTests().create(tenantId, actorId, randomUUID(), {
+    branchId: null,
+    name: "Certame de teste",
+    auctionOn: new Date("2026-12-20T03:00:00.000Z"),
+    edictOn: null,
+    classification: "CONSERVED",
+    legacyClassificationLabel: null,
+  });
+  return created.event.id;
+}
+
+async function grantOrg(tenantId: string, userId: string): Promise<void> {
+  await getMemoryUserAccessScopeStoreForTests().replace({
+    tenantId, userId, actorUserId: userId, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }],
+  });
+}
+
 // ── T-08 (reescrito por R2-1886): parse estrutural 422 antes de linhas; linha inválida → PARTIAL ──────────────
 test("T-08: parse estrutural 422; linha inválida → PARTIAL com relatório; arquivo válido → COMPLETE", async () => {
   const tenantId = await reset();
@@ -116,7 +138,8 @@ test("T-08: parse estrutural 422; linha inválida → PARTIAL com relatório; ar
   const auction = createMemoryAuctionService();
   const who = actor(tenantId);
   await makeLotted(ctx, auction, who);
-  const eventId = randomUUID();
+  await grantOrg(tenantId, who.userId);
+  const eventId = await seedEvent(tenantId, who.userId);
 
   // Parse estrutural: cabeçalho sem outcome → 422 (nenhuma linha de negócio executada)
   const csvNoHeader = "lot_number,round_number\nL001,1\n";
@@ -217,7 +240,9 @@ test("T-10: defaultAuction preserva SOLD imutável + defaulted_sale_round; relot
     "lot_number,plate,external_ref,renavam,chassis,outcome,round_number,sold_amount,winner_ref,sale_note_reference,process_id",
     `L001,,,,,DESERTED,2,,,,${ctx.processId}`,
   ].join("\n");
-  const importConflict = await auction.importResults(who, randomUUID(), { content: csvConflict, file_name: "conflict.csv" });
+  await grantOrg(tenantId, who.userId);
+  const eventT10 = await seedEvent(tenantId, who.userId);
+  const importConflict = await auction.importResults(who, eventT10, { content: csvConflict, file_name: "conflict.csv" });
   // A rodada 2 já tem NO_PAYMENT → o import falha (sem reclaim: AUC_PERMISSAO_INSUFICIENTE; com reclaim: round conflict)
   assert.ok(importConflict.appliedCount === 0 || importConflict.rows.some((r) => (r as { code?: string }).code !== undefined),
     "import na rodada com resultado existente deve falhar (round_conflict ou erro)");
@@ -230,7 +255,8 @@ test("T-R5: PARTIAL com recibos persistidos = resposta; replay devolve o mesmo b
   const auction = createMemoryAuctionService();
   const who = actor(tenantId);
   await makeLotted(ctx, auction, who);
-  const eventId = randomUUID();
+  await grantOrg(tenantId, who.userId);
+  const eventId = await seedEvent(tenantId, who.userId);
 
   // linha 1 (row 2): SOLD válida; linha 2 (row 3): outcome inválido
   const csvMixed = [

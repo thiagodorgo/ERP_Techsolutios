@@ -548,6 +548,8 @@ export type AuctionActiveReleaseCheck = (tenantId: string, processId: string) =>
 export interface AuctionRepository {
   // Estado consultável (GET): status do processo + tentativas + editais ordenados por round_number.
   getState(tenantId: string, processId: string): Promise<AuctionStateSnapshot | undefined>;
+  // B-LEG-M06-01c-P2 (P2-1.3) — leitura isolada do evento para a guarda de filial/organização antes de escrever.
+  getEvent(tenantId: string, eventId: string): Promise<AuctionEventRecord | undefined>;
   // Elegibilidade ATÔMICA: lock (expectedFrom ACTIVE_CUSTODY) + re-verifica (expectedFrom + sem liberação em curso) +
   // transição→AUCTION_ELIGIBLE (setFrozenAt=false) + STATUS_CHANGE na cadeia — tudo numa operação.
   markEligibleAtomic(input: MarkEligibleInput): Promise<AuctionStateSnapshot>;
@@ -666,6 +668,11 @@ export function buildAuctionSaleClosedEventPayload(roundNumber: number): { reado
 export class InMemoryAuctionRepository implements AuctionRepository {
   private eventRepository?: AuctionEventRepository;
   setEventRepository(repository: AuctionEventRepository): void { this.eventRepository = repository; }
+
+  // B-LEG-M06-01c-P2 (P2-1.3) — leitura do evento delegada ao eventRepository ligado por composição, sem duplicar o store.
+  getEvent(tenantId: string, eventId: string): Promise<AuctionEventRecord | undefined> {
+    return this.eventRepository?.get(tenantId, eventId) ?? Promise.resolve(undefined);
+  }
   private readonly attempts: AuctionAttempt[] = [];
   private readonly edicts: AuctionEdict[] = [];
   // B-LEG-M06-04 — in-memory lots store (for getLotById/withdrawLotAtomic tests)

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
@@ -10,9 +10,14 @@ process.env.LOG_LEVEL = "silent";
 // B-LEG-M06-01 fatia 01c-S (servidor) — tela `screen:patios.auctions` só para perfis `legacy_*`.
 // O manager (perfil não-legado) NÃO carrega a chave de tela do pátio: lê por impound:read e escreve por
 // auction:manage sem depender da tela. A tela continua obrigatória para qualquer papel `legacy_*` (S2).
-import { AuctionEventService, getMemoryAuctionEventRepositoryForTests } from "../src/modules/auction/auction.service.js";
+import { AuctionEventService, createMemoryAuctionService, getMemoryAuctionEventRepositoryForTests, getMemoryAuctionRepositoryForTests } from "../src/modules/auction/auction.service.js";
 import { getMemoryBranchRepositoryForTests } from "../src/modules/branches/branch.service.js";
 import { getMemoryImpoundRepositoryForTests } from "../src/modules/impound/impound.service.js";
+import { getMemoryChargeRepositoryForTests } from "../src/modules/charging/charge.service.js";
+import { getMemoryPriceTableRepositoryForTests } from "../src/modules/price-tables/price-table.service.js";
+import { getMemoryTariffRepositoryForTests } from "../src/modules/tariffs/tariff.service.js";
+import { getMemoryYardRepositoryForTests } from "../src/modules/yard/yard.service.js";
+import { getMemoryUserAccessScopeStoreForTests } from "../src/modules/core-saas/services/user-access-scope.service.js";
 import { ROLE_PERMISSIONS } from "../src/modules/core-saas/permissions/catalog.js";
 import type { UserAccessScopeReader } from "../src/modules/core-saas/access-scope/user-access-scope.js";
 import type { AuctionActorContext } from "../src/modules/auction/auction.types.js";
@@ -85,6 +90,75 @@ async function seedDraft(tenantId: string, actorId: string, withLot = false): Pr
   return created.event.id;
 }
 
+// B-LEG-M06-01c-P2 (CENSO) — rotas results/result-import/withdraw agora exigem evento no escopo do ator.
+// Eventos com branchId null só passam com concessão ORGANIZATION (fail-closed).
+async function grantOrg(tenantId: string, userId: string): Promise<void> {
+  await getMemoryUserAccessScopeStoreForTests().replace({
+    tenantId, userId, actorUserId: userId, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }],
+  });
+}
+
+// ── Seed nominal (P2-4): processo realmente LOTTED para SOLD escrever de fato se a guarda for retirada ──────────
+const MS_PER_DAY = 86_400_000;
+const HOUR = 3_600_000;
+const TARIFF = 40;
+type LottedCtx = { tenantId: string; processId: string; profileId: string };
+
+function managerActor(tenantId: string, userId = randomUUID()): AuctionActorContext {
+  return { tenantId, userId, roles: ["manager"],
+    permissions: ["impound:read", "impound:transition", "auction:manage", "auction:record_result", "auction:appraise", "screen:patios.auctions"] };
+}
+
+async function seedTariffMemory(tenantId: string, serviceCatalogId: string): Promise<void> {
+  const priceTable = await getMemoryPriceTableRepositoryForTests().create({ tenantId, name: `Tabela ${randomUUID().slice(0, 6)}`, currency: "BRL", version: 1, status: "published" });
+  await getMemoryTariffRepositoryForTests().create({ tenantId, priceTableId: priceTable.id, serviceCatalogId, name: "Diária", unitPrice: TARIFF, currency: "BRL", origin: "test", status: "active" });
+}
+
+async function assignYardMemory(tenantId: string, processId: string): Promise<void> {
+  const yard = getMemoryYardRepositoryForTests();
+  const created = await yard.createYard({ tenantId, name: "Pátio Central", address: "Rua X, 1", timezone: "America/Sao_Paulo" });
+  const area = await yard.createArea({ tenantId, yardId: created.id, kind: "BLOCK", name: "Q1" });
+  const spot = await yard.createSpot({ tenantId, areaId: area.id, code: `S-${randomUUID().slice(0, 4)}` });
+  await getMemoryImpoundRepositoryForTests().assignSpotAtomic({ tenantId, processId, spotId: spot.id, occurredAt: new Date() });
+}
+
+async function completeInspectionMemory(tenantId: string, processId: string, inspectedAt: Date): Promise<void> {
+  const impound = getMemoryImpoundRepositoryForTests();
+  const inspection = await impound.upsertInspection({ tenantId, processId, inspectedAt, bodyworkState: "Sem avarias", paintState: "Original", tiresState: "Bom", internalObjects: "nenhum", missingEquipment: "nenhum", signatureStatus: "ABSENT" } as never);
+  await impound.addInspectionPhoto({ tenantId, processId, inspectionId: inspection.id, stage: "ENTRY", position: "FRONT", fileUrl: "https://arquivos.invalid/frente.jpg", occurredAt: new Date() });
+  await impound.completeInspection({ tenantId, processId, occurredAt: new Date() });
+}
+
+async function addRemovalMemory(tenantId: string, processId: string): Promise<void> {
+  await getMemoryChargeRepositoryForTests().createManualCharge({ tenantId, processId, kind: "REMOVAL", quantity: "1.00", unitAmount: "150.00", totalAmount: "150.00", currency: "BRL", occurredAt: new Date() });
+}
+
+async function makeLottedProcess(tenantId: string): Promise<LottedCtx> {
+  const impound = getMemoryImpoundRepositoryForTests();
+  const profileId = randomUUID();
+  const dailyServiceCatalogId = randomUUID();
+  const enteredAt = new Date(Date.now() - 120 * MS_PER_DAY);
+  const process = await impound.openFromRemovalAtomic({ tenantId, serviceOrderId: randomUUID(), profileId, originAuthority: "Autoridade solicitante", unidentifiedReason: "Aguardando vistoria", completedAt: enteredAt, actorId: undefined });
+  await impound.applyTransition({ tenantId, processId: process.id, expectedFrom: "IN_REMOVAL", to: "RECEPTION", setEnteredAt: true, setFrozenAt: false, event: { type: "STATUS_CHANGE", payload: { from: "IN_REMOVAL", to: "RECEPTION", reason: null }, occurredAt: enteredAt, actorId: undefined } });
+  await impound.applyTransition({ tenantId, processId: process.id, expectedFrom: "RECEPTION", to: "ACTIVE_CUSTODY", setEnteredAt: false, setFrozenAt: false, event: { type: "STATUS_CHANGE", payload: { from: "RECEPTION", to: "ACTIVE_CUSTODY", reason: null }, occurredAt: new Date(), actorId: undefined } });
+  await impound.applyTransition({ tenantId, processId: process.id, expectedFrom: "ACTIVE_CUSTODY", to: "AUCTION_ELIGIBLE", setEnteredAt: false, setFrozenAt: false, event: { type: "STATUS_CHANGE", payload: { from: "ACTIVE_CUSTODY", to: "AUCTION_ELIGIBLE", reason: "auction_eligible" }, occurredAt: new Date(), actorId: undefined } });
+  getMemoryAuctionRepositoryForTests().setAuctionProfileForTests(tenantId, profileId, { scope: "PUBLIC_AGREEMENT", ownerNotifDays: 10, noticeEdictDay: 30, auctionEligibleDay: 60 });
+  getMemoryChargeRepositoryForTests().setProfileForTests(tenantId, profileId, { scope: "PUBLIC_AGREEMENT", model: "ROLLING_24H", cap: "SIX_MONTHS", dailyServiceCatalogId });
+  impound.setProfileRequiredSetsForTests(tenantId, profileId, ["FRONT"]);
+  await seedTariffMemory(tenantId, dailyServiceCatalogId);
+  await assignYardMemory(tenantId, process.id);
+  await completeInspectionMemory(tenantId, process.id, new Date(enteredAt.getTime() + HOUR));
+  await addRemovalMemory(tenantId, process.id);
+  return { tenantId, processId: process.id, profileId };
+}
+
+async function lotted(ctx: LottedCtx, auction = createMemoryAuctionService(), who = managerActor(ctx.tenantId)): Promise<void> {
+  await auction.registerEdict(who, ctx.processId, { round_number: 1, classification: "CONSERVED", edict_reference: "EDITAL-2026/010", edict_platform: "Leiloeiro Oficial", published_at: new Date().toISOString(), business_days: 15 });
+  await auction.setAppraisal(who, ctx.processId, { round_number: 1, appraisal_amount: "10000.00", min_bid_amount: "8000.00" });
+  await auction.prepareForAuction(who, ctx.processId, { round_number: 1 });
+  await auction.lotForAuction(who, ctx.processId, { round_number: 1 });
+}
+
 const READ_ROLES = new Set([
   "super_admin", "tenant_admin", "manager", "technician", "field_dispatcher", "viewer",
   "platform_admin", "operator", "field_technician", "auditor",
@@ -103,6 +177,7 @@ const WRITE_ROLES = new Set([
 test("T-01c-S-01 manager sem tela: 13 rotas de /auction-events operam pelo catálogo real (tela só legado)", async () => {
   const tenantId = randomUUID();
   const managerId = randomUUID();
+  await grantOrg(tenantId, managerId);
 
   const publishEvent = await seedDraft(tenantId, managerId, true);
   const patchEvent = await seedDraft(tenantId, managerId);
@@ -235,6 +310,7 @@ test("T-01c-S-04 matriz 31x13: leituras 17, escritas 9, nenhuma regressão (PERD
     for (const role of allRoles) {
       const tenantId = randomUUID();
       const actorId = randomUUID();
+      await grantOrg(tenantId, actorId);
       const eventId = await seedDraft(tenantId, actorId, true);
       const as = (method: string, path: string, body?: unknown) => request(base, method, path, tenantId, actorId, body, null, role);
 
@@ -311,6 +387,152 @@ test("T-01c-S-05 publish por ator de fora do escopo devolve 404 e não escreve",
     assert.equal(after?.status, "DRAFT");
     assert.equal(after?.version, 1);
   });
+});
+
+// ── T-01c-P-01..03 — isolamento em results/result-import/withdraw (CA-06..08): GUARDA ANTES de qualquer escrita.
+// Cada teste tem duas subprovas: (a) mesma organização, filial B fora do escopo do ator; (b) organização diferente.
+// Os payloads são NOMINAIS (P2-4): SOLD sobre processo LOTTED real (P-01), CSV completo SOLD (P-02) e lote retirável
+// com motivo (P-03) — sem a guarda, produziriam a escrita; com a guarda, 404 event_not_found e zero alteração.
+async function restrictToBranchA(tenantId: string, actorId: string, branchA: string): Promise<void> {
+  await getMemoryUserAccessScopeStoreForTests().replace({
+    tenantId, userId: actorId, actorUserId: actorId, scopes: [{ scopeType: "BRANCH", resourceId: branchA }],
+  });
+}
+
+test("[T-01c-P-01][memory] results fora da filial ou organização devolve 404 e mantém contagens", async () => {
+  const tenantId = randomUUID();
+  const actorId = randomUUID();
+
+  // Processo realmente LOTTED: sem a guarda, o SOLD gravaria um attempt (prova nominal, não "outro erro 4xx").
+  const ctx = await makeLottedProcess(tenantId);
+  await lotted(ctx, createMemoryAuctionService(), managerActor(tenantId, actorId));
+
+  const branches = getMemoryBranchRepositoryForTests();
+  const branchA = (await branches.create({ tenantId, name: "Filial A", code: `A-${randomUUID().slice(0, 8)}`, kind: "FILIAL", status: "active" })).id;
+  const branchB = (await branches.create({ tenantId, name: "Filial B", code: `B-${randomUUID().slice(0, 8)}`, kind: "FILIAL", status: "active" })).id;
+  const repo = getMemoryAuctionEventRepositoryForTests();
+  const { event } = await repo.create(tenantId, actorId, randomUUID(), {
+    branchId: branchB,
+    name: "Evento restrito à filial B",
+    auctionOn: new Date("2027-01-20T03:00:00.000Z"),
+    edictOn: null,
+    classification: "CONSERVED",
+    legacyClassificationLabel: null,
+  });
+
+  const payload = { results: [{ process_id: ctx.processId, round_number: 1, outcome: "SOLD", sold_amount: "9000.00", winner_ref: "ARREMATANTE-001", sale_note_reference: "NF-2026/001" }] };
+
+  await withApp(async (base) => {
+    // (a) mesma organização, evento na filial B com ator restrito à filial A.
+    await restrictToBranchA(tenantId, actorId, branchA);
+    const branch = await request(base, "POST", `/${event.id}/results`, tenantId, actorId, payload, null, "manager");
+    assert.equal(branch.status, 404, JSON.stringify(branch));
+    assert.equal(reason(branch), "event_not_found");
+
+    // (b) organização diferente: x-tenant-id estrangeiro contra o mesmo evento.
+    const otherOrg = await request(base, "POST", `/${event.id}/results`, randomUUID(), randomUUID(), payload, null, "manager");
+    assert.equal(otherOrg.status, 404, JSON.stringify(otherOrg));
+    assert.equal(reason(otherOrg), "event_not_found");
+  });
+
+  // Contagens mantidas: nenhum SOLD (a guarda bloqueia ANTES de recordSale), evento DRAFT/v1 intacto.
+  const state = await getMemoryAuctionRepositoryForTests().getState(tenantId, ctx.processId);
+  assert.equal(state?.attempts.filter((a) => a.outcome === "SOLD").length ?? 0, 0, "SOLD fora do escopo não pode gravar attempt");
+  const after = await repo.get(tenantId, event.id);
+  assert.equal(after?.status, "DRAFT");
+  assert.equal(after?.version, 1);
+  assert.equal((await repo.changes(tenantId, event.id)).length, 1);
+});
+
+test("[T-01c-P-02][memory] result-import fora da filial ou organização devolve 404 sem batch ou recibo", async () => {
+  const tenantId = randomUUID();
+  const actorId = randomUUID();
+
+  const ctx = await makeLottedProcess(tenantId);
+  await lotted(ctx, createMemoryAuctionService(), managerActor(tenantId, actorId));
+
+  const branches = getMemoryBranchRepositoryForTests();
+  const branchA = (await branches.create({ tenantId, name: "Filial A", code: `A-${randomUUID().slice(0, 8)}`, kind: "FILIAL", status: "active" })).id;
+  const branchB = (await branches.create({ tenantId, name: "Filial B", code: `B-${randomUUID().slice(0, 8)}`, kind: "FILIAL", status: "active" })).id;
+  const repo = getMemoryAuctionEventRepositoryForTests();
+  const { event } = await repo.create(tenantId, actorId, randomUUID(), {
+    branchId: branchB,
+    name: "Evento restrito à filial B",
+    auctionOn: new Date("2027-01-20T03:00:00.000Z"),
+    edictOn: null,
+    classification: "CONSERVED",
+    legacyClassificationLabel: null,
+  });
+
+  const content = `lot_number,plate,external_ref,renavam,chassis,outcome,round_number,sold_amount,winner_ref,sale_note_reference,process_id\nL001,,,,,SOLD,1,9000.00,ARREMATANTE-001,NF-2026/001,${ctx.processId}\n`;
+  const payload = { content, file_name: "scope.csv" };
+
+  await withApp(async (base) => {
+    await restrictToBranchA(tenantId, actorId, branchA);
+    const branch = await request(base, "POST", `/${event.id}/result-import`, tenantId, actorId, payload, null, "manager");
+    assert.equal(branch.status, 404, JSON.stringify(branch));
+    assert.equal(reason(branch), "event_not_found");
+
+    const otherOrg = await request(base, "POST", `/${event.id}/result-import`, randomUUID(), randomUUID(), payload, null, "manager");
+    assert.equal(otherOrg.status, 404, JSON.stringify(otherOrg));
+    assert.equal(reason(otherOrg), "event_not_found");
+  });
+
+  // Sem batch e sem recibo: o sha do arquivo nominal não existe como batch, e nenhum attempt SOLD foi gravado.
+  const fileSha256 = createHash("sha256").update(content, "utf8").digest("hex");
+  const batch = await getMemoryAuctionRepositoryForTests().getResultImportBySha256(tenantId, event.id, fileSha256);
+  assert.equal(batch ?? null, null, "import fora do escopo não pode criar batch");
+  const state = await getMemoryAuctionRepositoryForTests().getState(tenantId, ctx.processId);
+  assert.equal(state?.attempts.filter((a) => a.outcome === "SOLD").length ?? 0, 0, "SOLD fora do escopo não pode gravar attempt");
+  const after = await repo.get(tenantId, event.id);
+  assert.equal(after?.status, "DRAFT");
+  assert.equal(after?.version, 1);
+  assert.equal((await repo.changes(tenantId, event.id)).length, 1);
+});
+
+test("[T-01c-P-03][memory] withdraw fora da filial ou organização devolve 404 sem alterar lote ou custódia", async () => {
+  const tenantId = randomUUID();
+  const actorId = randomUUID();
+  const processId = await seedProcess(tenantId);
+
+  const branches = getMemoryBranchRepositoryForTests();
+  const branchA = (await branches.create({ tenantId, name: "Filial A", code: `A-${randomUUID().slice(0, 8)}`, kind: "FILIAL", status: "active" })).id;
+  const branchB = (await branches.create({ tenantId, name: "Filial B", code: `B-${randomUUID().slice(0, 8)}`, kind: "FILIAL", status: "active" })).id;
+  const repo = getMemoryAuctionEventRepositoryForTests();
+  const { event } = await repo.create(tenantId, actorId, randomUUID(), {
+    branchId: branchB,
+    name: "Evento restrito à filial B",
+    auctionOn: new Date("2027-01-20T03:00:00.000Z"),
+    edictOn: null,
+    classification: "CONSERVED",
+    legacyClassificationLabel: null,
+  });
+  // Lote retirável (não-LOTTED, sob processo ACTIVE_CUSTODY real): sem a guarda, withdrawLot marcaria withdrawnAt.
+  const { lot } = await repo.addLot(tenantId, event.id, processId, actorId, "CONSERVED", null);
+  getMemoryAuctionRepositoryForTests().addLotForTests(lot);
+
+  const payload = { expectedVersion: 1, reason: "Retirada fora do escopo" };
+
+  await withApp(async (base) => {
+    await restrictToBranchA(tenantId, actorId, branchA);
+    const branch = await request(base, "POST", `/${event.id}/lots/${lot.id}/withdraw`, tenantId, actorId, payload, null, "manager");
+    assert.equal(branch.status, 404, JSON.stringify(branch));
+    assert.equal(reason(branch), "event_not_found");
+
+    const otherOrg = await request(base, "POST", `/${event.id}/lots/${lot.id}/withdraw`, randomUUID(), randomUUID(), payload, null, "manager");
+    assert.equal(otherOrg.status, 404, JSON.stringify(otherOrg));
+    assert.equal(reason(otherOrg), "event_not_found");
+  });
+
+  // Lote intacto e custódia sem nova transição.
+  const lotAfter = await getMemoryAuctionRepositoryForTests().getLotById(tenantId, event.id, lot.id);
+  assert.equal(lotAfter?.withdrawnAt ?? null, null, "withdraw fora do escopo não pode marcar withdrawn_at");
+  const processAfter = await getMemoryImpoundRepositoryForTests().findProcessById(tenantId, processId);
+  assert.equal(processAfter?.status, "ACTIVE_CUSTODY", "custódia não pode ser alterada fora do escopo");
+  const after = await repo.get(tenantId, event.id);
+  assert.equal(after?.status, "DRAFT");
+  assert.equal(after?.version, 1);
+  assert.equal((await repo.changes(tenantId, event.id)).length, 1);
 });
 
 function actor(tenantId: string): AuctionActorContext {
