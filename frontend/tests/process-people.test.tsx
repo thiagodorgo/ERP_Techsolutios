@@ -186,3 +186,18 @@ test("T-06: corrigir endereço cria contato novo sem mudar o retrato do papel", 
   assert.match(text(host), /Rua Corrigida/);
   await React.act(async () => root.unmount());
 });
+
+test("T-10: as três aparências organizam os mesmos papéis sem trocar o shell", async () => {
+  globalThis.fetch = (async (input: RequestInfo | URL) => new Response(JSON.stringify({ data: String(input).endsWith("/insights") ? [] : [{ id: "role-1", partyId: "party-1", role: "OWNER", roleLabel: "Proprietário", endedAt: null, effectiveAt: "2026-12-01T12:00:00.000Z", snapshot: { displayName: "T. S.", document: "***123" }, party: { displayName: "T. S." } }] }), { status: 200, headers: { "Content-Type": "application/json" } })) as typeof fetch;
+  const host = doc.createElement("div");
+  doc.body.appendChild(host);
+  const root = createRoot(host as unknown as Element);
+  const base = { processId: "process-1", context: { tenantId: "org-1" }, canUpdate: false, onChanged: () => undefined };
+  for (const appearance of ["A", "B", "C"] as const) {
+    await React.act(async () => root.render(React.createElement(ProcessPeopleCard, { ...base, appearance })));
+    await settle();
+    assert.ok(elements(host, (element) => element.getAttribute("data-people-appearance") === appearance).length > 0, appearance);
+    assert.match(text(host), /Proprietário|T\. S\./);
+  }
+  await React.act(async () => root.unmount());
+});

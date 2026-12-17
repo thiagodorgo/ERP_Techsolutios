@@ -5,7 +5,7 @@ import type { ProcessPartyContact, ProcessPartyDto, ProcessPartyRole, ProcessesA
 import { useProcessPeople } from "../useProcessPeople";
 import { correctProcessPartyAddress } from "../processes.service";
 
-type Props = { readonly processId: string; readonly context: ProcessesApiContext; readonly canUpdate: boolean; readonly onChanged: () => void; readonly financialInstitutionName?: string | null; readonly enteredAt?: string | null };
+type Props = { readonly processId: string; readonly context: ProcessesApiContext; readonly canUpdate: boolean; readonly onChanged: () => void; readonly appearance?: "A" | "B" | "C"; readonly financialInstitutionName?: string | null; readonly enteredAt?: string | null };
 const roles: readonly { value: ProcessPartyRole; label: string }[] = [
   { value: "OWNER", label: "Proprietário" }, { value: "BUYER", label: "Comprador" },
   { value: "DRIVER", label: "Condutor" }, { value: "ATTORNEY", label: "Procurador" },
@@ -25,7 +25,7 @@ function sourceLabel(source: string) {
   return "Origem não informada";
 }
 
-export function ProcessPeopleCard({ processId, context, canUpdate, onChanged, financialInstitutionName, enteredAt }: Props) {
+export function ProcessPeopleCard({ processId, context, canUpdate, onChanged, appearance = "A", financialInstitutionName, enteredAt }: Props) {
   const people = useProcessPeople(context, processId);
   const [formOpen, setFormOpen] = useState(false);
   const [role, setRole] = useState<ProcessPartyRole>("OWNER");
@@ -98,22 +98,24 @@ export function ProcessPeopleCard({ processId, context, canUpdate, onChanged, fi
     }
   }
 
-  return <Card title="Pessoas do processo">
+  const readiness = hasOwner ? (ownerHasAddress ? "Para notificar: endereço do proprietário informado" : "Para notificar: falta o endereço do proprietário") : "Próximo requisito: identificar o proprietário";
+  const roleRows = active.map((item) => <div key={item.id} role="listitem" style={appearance === "A" ? { minWidth: 0, border: "1px solid var(--color-border)", borderRadius: "var(--radius-md)", padding: "var(--space-8)" } : undefined}>
+    <button type="button" className="pat-os-tab" style={{ maxHeight: 44, width: "100%", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", textAlign: "left" }} title={`${item.roleLabel} · ${item.snapshot.displayName} · ${item.snapshot.document ?? "sem documento"}`} aria-expanded={expandedId === item.id} onClick={() => setExpandedId((current) => current === item.id ? null : item.id)}>{item.roleLabel} · {item.snapshot.displayName} · {item.snapshot.document ?? "sem documento"} · {currentContact(item.snapshot.contacts, "ADDRESS")?.street ? "com endereço" : "sem endereço"}</button>
+    {expandedId === item.id ? detail(item) : null}
+  </div>);
+
+  return <Card title="Pessoas do processo"><div data-people-appearance={appearance}>
     {people.loading ? <p role="status">Carregando pessoas…</p> : null}
     {people.denied ? <Alert title="Acesso não permitido" tone="warning">Seu perfil não pode consultar as pessoas deste processo.</Alert> : null}
     {people.error ? <Alert title="Não foi possível carregar" tone="warning">{people.error} <Button type="button" variant="secondary" onClick={() => void people.reload()}>Tentar novamente</Button></Alert> : null}
     {people.stale ? <Alert title="Dados desatualizados" tone="warning">A última atualização falhou. <Button type="button" variant="secondary" onClick={() => void people.reload()}>Tentar novamente</Button></Alert> : null}
     {!people.loading && !people.denied && !people.error ? <>
-      <p>{hasOwner ? (ownerHasAddress ? "Para notificar: endereço do proprietário informado" : "Para notificar: falta o endereço do proprietário") : "Próximo requisito: identificar o proprietário"} · Para liberar: escolha quem retira.</p>
+      {appearance === "B" ? <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: "var(--space-8)" }}>
+        <Card title="Papéis ativos">{active.length}</Card><Card title="Pendências">{!hasOwner || !ownerHasAddress ? 1 : 0}</Card><Card title="Fora do normal">{people.insights.filter((entry) => entry.avgRoleDelayHours !== null && active.some((item) => item.partyId === entry.partyId && enteredAt && (new Date(item.effectiveAt).getTime() - new Date(enteredAt).getTime()) / 3_600_000 > entry.avgRoleDelayHours!)).length}</Card><Card title="Encerrados">{ended.length}</Card>
+      </div> : null}
+      {appearance !== "C" ? <p>{readiness} · Para liberar: escolha quem retira.</p> : null}
       {!hasOwner && canUpdate ? <Button type="button" variant="secondary" onClick={() => { setRole("OWNER"); setFormOpen(true); }}>Registrar proprietário</Button> : null}
-      {people.items.length === 0 ? <p>Nenhuma pessoa registrada neste processo.</p> : <div role="list">
-        {active.map((item) => {
-          return <div key={item.id} role="listitem">
-            <button type="button" className="pat-os-tab" style={{ maxHeight: 44, width: "100%", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", textAlign: "left" }} title={`${item.roleLabel} · ${item.snapshot.displayName} · ${item.snapshot.document ?? "sem documento"}`} aria-expanded={expandedId === item.id} onClick={() => setExpandedId((current) => current === item.id ? null : item.id)}>{item.roleLabel} · {item.snapshot.displayName} · {item.snapshot.document ?? "sem documento"} · {currentContact(item.snapshot.contacts, "ADDRESS")?.street ? "com endereço" : "sem endereço"}</button>
-            {expandedId === item.id ? detail(item) : null}
-          </div>;
-        })}
-      </div>}
+      {people.items.length === 0 ? <p>Nenhuma pessoa registrada neste processo.</p> : appearance === "C" ? <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 2fr) minmax(220px, 1fr)", gap: "var(--space-16)" }}><div role="list">{roleRows}</div><Card title="Prontidão"><p>{readiness}</p><p>Para liberar: escolha quem retira.</p></Card></div> : <div role="list" style={appearance === "A" ? { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: "var(--space-8)" } : undefined}>{appearance === "B" ? <p>Papel · Pessoa · Documento · Situação</p> : null}{roleRows}</div>}
       {ended.length > 0 ? <details><summary>Histórico de papéis · {ended.length} encerrado(s)</summary>{ended.map((item) => <div key={item.id}>{item.roleLabel} · {item.snapshot.displayName} · até {item.endedAt ? new Date(item.endedAt).toLocaleDateString("pt-BR") : "—"}{expandedId === item.id ? detail(item) : <Button type="button" variant="ghost" onClick={() => setExpandedId(item.id)}>Ver retrato</Button>}</div>)}</details> : null}
       {financialInstitutionName ? <p>Financiamento: {financialInstitutionName}</p> : null}
       <p>Para trocar uma pessoa, encerre o papel e registre outro. Documento estrangeiro é aceito. Procurador precisa de referência da procuração.</p>
@@ -144,5 +146,5 @@ export function ProcessPeopleCard({ processId, context, canUpdate, onChanged, fi
           <Button type="button" disabled={people.saving || !name.trim() || !document.trim() || (role === "ATTORNEY" && !procuracao.trim())} onClick={() => void submit()}>{people.saving ? "Salvando…" : "Salvar pessoa"}</Button>
         </div>
     </Modal> : null}
-  </Card>;
+  </div></Card>;
 }
