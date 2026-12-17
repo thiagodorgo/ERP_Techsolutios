@@ -19,6 +19,30 @@ import {
 const RBAC_APROVADO = buildRbacContract(contractPaths.rbacBase, contractPaths.rbacChanges);
 const ROLE_PERMISSIONS: Record<string, readonly string[]> = ROLE_PERMISSIONS_TYPED;
 
+test("censo RBAC M01-05a registra hold e revoga void revert dos tres admins", () => {
+  const blocked = ["impound:hold", "impound:void", "release:revert"];
+  for (const role of ["super_admin", "platform_admin", "tenant_admin"]) {
+    for (const key of blocked) {
+      assert.equal(ROLE_PERMISSIONS[role].includes(key), false, `${role} conserva ${key}`);
+      assert.equal(RBAC_APROVADO.ROLE_PERMISSIONS[role].includes(key), false, `censo ${role} conserva ${key}`);
+    }
+  }
+  for (const role of ["manager", "legacy_yard_supervisor", "legacy_unit_manager", "legacy_unit_authority_manager"]) {
+    assert.equal(ROLE_PERMISSIONS[role].at(-1), "impound:hold", `${role} deve terminar com hold`);
+    assert.equal(RBAC_APROVADO.ROLE_PERMISSIONS[role].at(-1), "impound:hold", `censo ${role} deve terminar com hold`);
+  }
+});
+
+test("censo RBAC M01-05a preserva predecessor historico e aplica revokes ao final", () => {
+  for (const role of ["super_admin", "platform_admin", "tenant_admin"]) {
+    const approved = RBAC_APROVADO.ROLE_PERMISSIONS[role];
+    assert.equal(approved.includes("impound_payments:cancel"), true, `${role} perdeu a concessao historica M03`);
+    assert.equal(approved.includes("impound:void"), false, `${role} conserva impound:void`);
+    assert.equal(approved.includes("release:revert"), false, `${role} conserva release:revert`);
+    assert.deepEqual(ROLE_PERMISSIONS[role], approved, `${role} diverge do censo RBAC`);
+  }
+});
+
 test("cria usuario vinculado a tenant ativo com papel validado", () => {
   const core = new CoreSaasRegistry();
   const tenant = core.createTenant({
@@ -59,20 +83,23 @@ test("valida papeis oficiais e rejeita papel inexistente", () => {
 
 // B-LEG-M05-08a: as 4 chaves de apresentacao nascem bloqueadas para o administrador (NG-6); o catalogo as tem, o super_admin nao.
 const CHAVES_DE_APRESENTACAO = ["presentation:read", "presentation:manage", "presentation:void", "screen:patios.presentations"];
+const CHAVES_M01 = ["impound:hold", "impound:void", "release:revert"];
 const CHAVES_ADMIN_BLOQUEADAS = [
   ...CHAVES_DE_APRESENTACAO,
   "impound:record_entry_inspection",
   "legacy_import:write",
+  ...CHAVES_M01,
   "mobile:tow:intake",
   "auction:send_lot",
 ];
+const CHAVES_FORA_DA_ORDEM_CATALOGO = [...CHAVES_DE_APRESENTACAO, ...CHAVES_M01];
 const CATALOGO_SEM_CHAVES_ADMIN_BLOQUEADAS = PERMISSION_CATALOG.filter(
   (permission) => !CHAVES_ADMIN_BLOQUEADAS.includes(permission),
 );
 
 test("mantem catalogo de permissoes integro", () => {
   assert.deepEqual(
-    PERMISSION_CATALOG.filter((permission) => !CHAVES_DE_APRESENTACAO.includes(permission)),
+    PERMISSION_CATALOG.filter((permission) => !CHAVES_FORA_DA_ORDEM_CATALOGO.includes(permission)),
     RBAC_APROVADO.CATALOG_ORDER,
   );
   assert.deepEqual(RBAC_APROVADO.CATALOG_ONLY_PERMISSIONS, [

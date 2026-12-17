@@ -265,6 +265,40 @@ export class ImpoundController {
     return { status: 201, data: toProcessExitDto(result.exit) };
   }
 
+  async holdProcess(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const result = await service.holdProcess(actor, readRouteParam(request.params.processId), request.body ?? {});
+    await recordRequestAuditBestEffort(request, {
+      action: "impound.hold.created", resourceType: "impound_hold", resourceId: result.hold.id,
+      outcome: "success", severity: "warning", metadata: { processId: result.process.id, holdId: result.hold.id },
+    });
+    return { status: 201, data: { id: result.hold.id, status: result.process.status,
+      originStatus: result.hold.originStatus, activatedAt: result.hold.activatedAt.toISOString() } };
+  }
+
+  async releaseHold(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const result = await service.releaseHold(actor, readRouteParam(request.params.processId), request.body ?? {});
+    await recordRequestAuditBestEffort(request, {
+      action: "impound.hold.released", resourceType: "impound_hold", resourceId: result.hold.id,
+      outcome: "success", severity: "warning", metadata: { processId: result.process.id, holdId: result.hold.id },
+    });
+    return { data: { id: result.hold.id, status: result.process.status,
+      originStatus: result.hold.originStatus, releasedAt: result.hold.releasedAt?.toISOString() } };
+  }
+
+  async voidProcess(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const result = await service.voidProcess(actor, readRouteParam(request.params.processId), request.body ?? {});
+    await recordRequestAuditBestEffort(request, {
+      action: "impound.void.created", resourceType: "impound_void_action", resourceId: result.voidAction.id,
+      outcome: "success", severity: "warning",
+      metadata: { processId: result.process.id, voidActionId: result.voidAction.id },
+    });
+    return { status: 201, data: { id: result.voidAction.id, status: result.process.status,
+      occurredAt: result.voidAction.occurredAt.toISOString() } };
+  }
+
   // B-LEG-M01-01b — saída judicial. Auditoria allowlist {processId,exitId,kind,destinationType,actorId,occurredAt}:
   // NUNCA número da ordem, vara, oficial, motivo ou saldo no AuditLog/log/erro (M11). O detalhe autorizado
   // (resposta) preserva a referência; o termo emitido vai como termDocumentId (mecanismo versionado M01-07).

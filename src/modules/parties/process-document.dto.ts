@@ -31,6 +31,7 @@ const STATUS_LABELS: Record<ImpoundStatus, string> = {
   TRANSFERRED_OUT: "Transferido",
   CLOSED: "Encerrado",
   RELEASED_BY_COURT: "Ordem judicial",
+  CANCELLED: "Anulado",
 };
 
 const RELEASE_KIND_LABELS: Record<ReleaseKind, string> = {

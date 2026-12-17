@@ -3,6 +3,7 @@ import test from "node:test";
 
 import {
   DELEGATED_ONLY_PERMISSIONS,
+  M01_ADMIN_BORN_BLOCKED,
   PERMISSION_CATALOG,
   PRESENTATION_ADMIN_BORN_BLOCKED,
   ROLE_PERMISSIONS,
@@ -24,6 +25,7 @@ const blocked = (): KeySet =>
   new Set([
     ...PRESENTATION_ADMIN_BORN_BLOCKED,
     ...DELEGATED_ONLY_PERMISSIONS,
+    ...M01_ADMIN_BORN_BLOCKED,
     ...AUCTION_SEND_LOT_BORN_BLOCKED,
   ]);
 
@@ -60,6 +62,7 @@ const expectedTenantAdmin = [...catalog()].filter(
   (key) =>
     !key.startsWith("platform:") &&
     !delegatedOnly().has(key) &&
+    !M01_ADMIN_BORN_BLOCKED.has(key as never) &&
     !CATALOG_ONLY_NO_ROLE.includes(key) &&
     !AUCTION_SEND_LOT_BORN_BLOCKED.includes(key),
 );

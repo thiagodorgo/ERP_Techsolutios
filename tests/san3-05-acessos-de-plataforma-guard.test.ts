@@ -1287,18 +1287,6 @@ const NOVAS: ReadonlyMap<string, string> = new Map([
     k("L2", "src/modules/auction/auction-prisma.repository.ts", "new PrismaImpoundRepository(tx)", "PARAMETRO(tx)", "×1"),
     "B-LEG-M06-01 01c0: buildAuctionLotProcessSnapshots instancia PrismaImpoundRepository com o MESMO tx do callback de withTenantRls e chama listActiveLegalRestrictions, cujo findMany filtra tenant_id. Não usa client raiz nem cria acesso sem contexto."
   ],
-  [
-    k("L2", "src/modules/impound/impound-prisma.repository.ts", "new PrismaImpoundChecklistLinkRepository(this.client)", "INJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/auction/auction-prisma.repository.ts:new PrismaImpoundRepository(tx) PARAMETRO(tx))", "×1"),
-    "B-LEG-M06-01 01c0: construtor interno de PrismaImpoundRepository alcançado transitivamente pelo new PrismaImpoundRepository(tx) acima; this.client é o mesmo tx do withTenantRls de leilão (sem client raiz), e o repositório filho não faz acesso FORCE sem o contexto da organização."
-  ],
-  [
-    k("L2", "src/modules/impound/impound-prisma.repository.ts", "new PrismaVehicleIdentityRepository(this.client)", "INJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/auction/auction-prisma.repository.ts:new PrismaImpoundRepository(tx) PARAMETRO(tx))", "×2"),
-    "B-LEG-M06-01 01c0: construtor interno de PrismaImpoundRepository alcançado transitivamente pelo new PrismaImpoundRepository(tx) acima; this.client é o mesmo tx do withTenantRls de leilão (sem client raiz), e o repositório filho não faz acesso FORCE sem o contexto da organização."
-  ],
-  [
-    k("L2", "src/modules/impound/impound-prisma.repository.ts", "new PrismaYardRepository(this.client)", "INJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/auction/auction-prisma.repository.ts:new PrismaImpoundRepository(tx) PARAMETRO(tx))", "×1"),
-    "B-LEG-M06-01 01c0: construtor interno de PrismaImpoundRepository alcançado transitivamente pelo new PrismaImpoundRepository(tx) acima; this.client é o mesmo tx do withTenantRls de leilão (sem client raiz), e o repositório filho não faz acesso FORCE sem o contexto da organização."
-  ],
   [k("L1", "src/database/rls.ts", "-.restoreIdentityRlsContext", "tx", "RAW-SQL($executeRaw) OPACO", "?", "PARAMETRO(tx)", "×1"), "B-SEG-RESET-GESTOR-GRUPO: `restoreIdentityRlsContext` executa somente `SELECT set_config('app.current_identity_id', <valor anterior>, true)` no tx recebido; devolve o GUC de identidade que `withTargetIdentityRlsContext` encontrou; não lê nem grava tabela."],
   [k("L1", "src/database/rls.ts", "-.restoreTenantRlsContext", "tx", "RAW-SQL($executeRaw) OPACO", "?", "PARAMETRO(tx)", "×1"), "B-SEG-RESET-GESTOR-GRUPO: `restoreTenantRlsContext` executa somente `SELECT set_config('app.current_tenant_id', <valor anterior>, true)` no tx recebido; devolve o GUC de organização que `withTargetIdentityRlsContext` encontrou; não lê nem grava tabela."],
   [k("L1", "src/database/rls.ts", "-.withTargetIdentityRlsContext", "tx", "RAW-SQL($executeRaw) OPACO", "?", "PARAMETRO(tx)", "×1"), "B-SEG-RESET-GESTOR-GRUPO: o `$executeRaw` de `withTargetIdentityRlsContext` é o `set_config` do GUC de identidade com a identidade que o próprio helper acabou de resolver; não lê nem grava tabela."],
@@ -1334,6 +1322,30 @@ const NOVAS: ReadonlyMap<string, string> = new Map([
   [k("L2", "src/modules/impound-payments/impound-payment.service.ts", "new RlsPrismaImpoundPaymentRepository(client)", "PARAMETRO(client)", "×1"), "B-LEG-M03-06a: o serviço constrói o mesmo envoltório RLS sobre o client injetado; recebimento, recibo idempotente e entrega à fila usam transações tenant-scoped, sem efeito financeiro. Chave colada da saída do gerador oficial e registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m03-06a-provider-event-t13.json."],
   // B-LEG-M08-08-F2 (CA-31 / E7, fixvolta-pr910): a chave nova do gate de versão do acervo de veículos.
   [k("L1", "src/modules/legacy-import/importers/m08-prisma.target.ts", "-.assertNoExistingLegacyVehicleArchiveVersion", "tx.historicalRecord", "historicalRecord.findFirst", "historical_records", "PARAMETRO(tx)", "×1"), "B-LEG-M08-08-F2 (CA-31/E7): assertNoExistingLegacyVehicleArchiveVersion é o gate de versão do acervo imutável de veículos, chamado como 1ª instrução de archive com o tx do callback de withTenantRls(client, actor.tenantId, ...) de createPrismaM08PeopleTarget.runTable (GUC da organização já setado); historicalRecord.findFirst repete tenant_id ao filtrar source_table='veiculos' e payload_schema_version='veiculos@1' e, se achar @1, lança legacy_vehicle_archive_version_exists fechando a escrita de @2. Provada por T-F2-VERSAO-GATE sob papel NOSUPERUSER NOBYPASSRLS (CA-31, M35). Chave registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m08-08f2-version-gate-t13.json."],
+  [
+    k("L1", "src/modules/impound/impound-prisma.repository.ts", "RlsPrismaImpoundRepository.work", "executor.impoundVoidAction", "impoundVoidAction.create", "impound_void_actions", "PARAMETRO(executor)", "×1"),
+    "B-LEG-M01-05a: createVoidAction grava o ato append-only no executor cuja primeira instrução é setTenantRlsContext; quando recebe o client raiz, withTenantRls abre a transação antes do helper.",
+  ],
+  [
+    k("L2", "src/modules/impound/impound-prisma.repository.ts", "new PrismaImpoundChecklistLinkRepository(this.client)", "INJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound-prisma.repository.ts:new PrismaImpoundRepository(executor) PARAMETRO(executor))", "×1"),
+    "B-LEG-M01-05a: mesma instância já inventariada, agora alcançada pelo PrismaImpoundRepository(executor) criado depois de setTenantRlsContext dentro da unidade atômica de void.",
+  ],
+  [
+    k("L2", "src/modules/impound/impound-prisma.repository.ts", "new PrismaImpoundRepository(executor)", "PARAMETRO(executor)", "×1"),
+    "B-LEG-M01-05a: executor é o tx com GUC definido na instrução anterior do helper createVoidAction; o repositório revalida lock, efeitos e idempotência no mesmo contexto.",
+  ],
+  [
+    k("L2", "src/modules/impound/impound-prisma.repository.ts", "new PrismaImpoundRepository(tx)", "$TRANSACTION-SEM-SETTER-PROVADO", "×1"),
+    "B-LEG-M01-05a: o callback externo entrega tx a createVoidAction, que executa setTenantRlsContext antes da primeira consulta; o mesmo tx conclui status, evento e auditoria atomicamente.",
+  ],
+  [
+    k("L2", "src/modules/impound/impound-prisma.repository.ts", "new PrismaVehicleIdentityRepository(this.client)", "INJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound-prisma.repository.ts:new PrismaImpoundRepository(executor) PARAMETRO(executor))", "×2"),
+    "B-LEG-M01-05a: mesmas duas instâncias já inventariadas, com origem transitiva atualizada para o executor sob GUC do helper atômico.",
+  ],
+  [
+    k("L2", "src/modules/impound/impound-prisma.repository.ts", "new PrismaYardRepository(this.client)", "INJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound-prisma.repository.ts:new PrismaImpoundRepository(executor) PARAMETRO(executor))", "×1"),
+    "B-LEG-M01-05a: mesma instância já inventariada, com origem transitiva atualizada para o executor sob GUC do helper atômico.",
+  ],
 ]);
 
 const REMOVIDAS_POSTERIORES: ReadonlyMap<string, string> = new Map([
