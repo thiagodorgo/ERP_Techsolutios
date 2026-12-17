@@ -19,6 +19,14 @@
 // §2.8 (allowlist): o bloco `access` só traz versão, um booleano, um código de motivo e ids de tela.
 // Nenhum token, segredo, e-mail, permissão negada ou `tenant_id` de outra organização.
 
+import {
+  MOBILE_TOW_RESULT_REASONS,
+  MOBILE_TOW_DRIVER_AMBIGUOUS_REASON,
+  MOBILE_TOW_DRIVER_NOT_LINKED_REASON,
+  type MobileTowAccess,
+  type MobileTowResult,
+} from "./mobile-tow-access.js";
+
 export const MOBILE_ACCESS_VERSION = "2026-12-05.m10-01";
 
 export const MOBILE_TOW_APP_PERMISSION = "mobile:tow:access";
@@ -35,9 +43,15 @@ export const MOBILE_HOME_SCREEN = "mobile.workOrders";
 
 export type MobileScreenId = (typeof MOBILE_SCREEN_ACCESS)[number]["id"];
 
+export type MobileAccessChannelReason =
+  | typeof MOBILE_TOW_APP_DENIED_REASON
+  | typeof MOBILE_TOW_DRIVER_AMBIGUOUS_REASON
+  | typeof MOBILE_TOW_DRIVER_NOT_LINKED_REASON
+  | null;
+
 export type MobileAccessChannelState = {
   readonly allowed: boolean;
-  readonly reason: typeof MOBILE_TOW_APP_DENIED_REASON | null;
+  readonly reason: MobileAccessChannelReason;
 };
 
 export type MobileAccess = {
@@ -45,9 +59,18 @@ export type MobileAccess = {
   readonly channel: { readonly tow_app: MobileAccessChannelState };
   readonly home: MobileScreenId | null;
   readonly screens: readonly MobileScreenId[];
+  // B-LEG-M10-01p: dados do guincho do ator (allowlist id/name, id/name, id/plate/kind).
+  // `null` sempre que o canal está fora (`profile_without_tow_app`) ou não há vínculo único.
+  readonly tow: MobileTowAccess | null;
 };
 
-export function buildMobileAccess(permissions: readonly string[]): MobileAccess {
+// B-LEG-M10-01p: segundo argumento opcional — o resultado do resolvedor `access.tow` (MobileTowResult).
+// Quando omitido (uso puramente sintético), comporta-se como `not_linked`: `tow` nulo e a razão
+// correspondente. A rota sempre informa a resolução real; o default só mantém a função total e fail-closed.
+export function buildMobileAccess(
+  permissions: readonly string[],
+  resolution: MobileTowResult | null = null,
+): MobileAccess {
   const allowed = permissions.includes(MOBILE_TOW_APP_PERMISSION);
   const screens = allowed
     ? MOBILE_SCREEN_ACCESS.filter((screen) => permissions.includes(screen.permission)).map(
@@ -56,12 +79,22 @@ export function buildMobileAccess(permissions: readonly string[]): MobileAccess 
     : [];
   const home = screens.includes(MOBILE_HOME_SCREEN as MobileScreenId) ? MOBILE_HOME_SCREEN : null;
 
+  const reason: MobileAccessChannelReason = allowed
+    ? MOBILE_TOW_RESULT_REASONS[resolution?.kind ?? "not_linked"]
+    : MOBILE_TOW_APP_DENIED_REASON;
+
+  const tow: MobileTowAccess | null =
+    allowed && resolution?.kind === "linked"
+      ? { driver: resolution.driver, provider: resolution.provider, vehicle: resolution.vehicle }
+      : null;
+
   return {
     version: MOBILE_ACCESS_VERSION,
     channel: {
-      tow_app: { allowed, reason: allowed ? null : MOBILE_TOW_APP_DENIED_REASON },
+      tow_app: { allowed, reason },
     },
     home: home as MobileScreenId | null,
     screens,
+    tow,
   };
 }

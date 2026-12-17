@@ -16,7 +16,14 @@ import {
 import { resolveAuthoritySession } from "./authority-portal.session.js";
 
 type CredentialReader = {
-  findById(tenantId: string, credentialId: string): Promise<{ readonly status: string } | undefined>;
+  // B-LEG-M10-01p — a flag de foto é OPCIONAL no leitor para não quebrar dublês existentes (EMX-3): ausente ou
+  // null → false (fail-closed). O repositório real (Prisma/memória) SEMPRE devolve o boolean já carregado.
+  // O campo é o DA ENTIDADE (camelCase `canUploadPhotos`, como em fromPrisma/toEntity) — o runtime passa o
+  // repositório direto; ler `can_upload_photos` aqui falharia fechado em produção mesmo com a coluna.
+  findById(
+    tenantId: string,
+    credentialId: string,
+  ): Promise<{ readonly status: string; readonly canUploadPhotos?: boolean | null } | undefined>;
 };
 
 export type AuthorityRepairPhotoUpload = {
@@ -48,7 +55,15 @@ type RequestContext = {
   readonly userAgent?: string;
 };
 
-type AuthorizedContext = { readonly credentialId: string; readonly ip: string; readonly ua?: string; readonly credKey: string };
+type AuthorizedContext = {
+  readonly credentialId: string;
+  readonly ip: string;
+  readonly ua?: string;
+  readonly credKey: string;
+  // B-LEG-M10-01p — a sessão já validada carrega a permissão de foto da credencial (decidida SEMPRE antes do
+  // multipart, no upload). true = pode lançar; false = FORBIDDEN.
+  readonly canUploadPhotos: boolean;
+};
 
 export type AuthorityRepairPhotoItem = {
   readonly opaqueRef: string;
@@ -63,7 +78,8 @@ export type AuthorityRepairPhotoResult =
   | { readonly kind: "session_invalid" }
   | { readonly kind: "rate_limited" }
   | { readonly kind: "not_found" }
-  | { readonly kind: "conflict" };
+  | { readonly kind: "conflict" }
+  | { readonly kind: "forbidden" };
 
 export class AuthorityRepairPhotoService {
   private readonly clock: () => number;
@@ -92,6 +108,13 @@ export class AuthorityRepairPhotoService {
     const startMs = this.clock();
     const access = await this.authorize(ctx, "REPAIR_PHOTO_UPLOADED");
     if ("kind" in access) return this.settle(startMs, access);
+    // B-LEG-M10-01p (D-DONO-1512-Q01-FOTO) — a negativa vem ANTES do multipart (loadUpload) e da resolução da
+    // reapresentação: credencial sem a flag não consegue nem bufferizar um arquivo. process_id NULO no FORBIDDEN
+    // (portal_access_logs_process_found_chk só admite processo não nulo em FOUND).
+    if (!access.canUploadPhotos) {
+      await this.log("REPAIR_PHOTO_UPLOADED", "FORBIDDEN", undefined, access);
+      return this.settle(startMs, { kind: "forbidden" });
+    }
     const linked = await this.linkedPresentation(access.credentialId, ctx.processId, ctx.presentationId);
     if (!linked) {
       await this.log("REPAIR_PHOTO_UPLOADED", "NOT_FOUND", undefined, access);
@@ -170,7 +193,7 @@ export class AuthorityRepairPhotoService {
       return limited ? { kind: "rate_limited" } : { kind: "session_invalid" };
     }
     const credKey = sessionRateKey(this.deps.logSecret, session.credentialId);
-    const authorized: AuthorizedContext = { credentialId: session.credentialId, ip: hashedIp, ua, credKey };
+    const authorized = { credentialId: session.credentialId, ip: hashedIp, ua, credKey };
     if (this.deps.antiAbuse.checkReadRate(credKey, hashedIp, nowMs).limited) {
       await this.log(action, "RATE_LIMITED", undefined, authorized);
       return { kind: "rate_limited" };
@@ -180,10 +203,17 @@ export class AuthorityRepairPhotoService {
       await this.log(action, "SESSION_INVALID", undefined, authorized);
       return { kind: "session_invalid" };
     }
-    return authorized;
+    // B-LEG-M10-01p — flag decidida DEPOIS do status (SUSPENDED/REVOKED segue SESSION_INVALID; precedência do T-P9).
+    // canUploadPhotos ausente/nulo → false (fail-closed, EMX-3). Âncora MP-2: `=== true` vira `true`.
+    return { ...authorized, canUploadPhotos: credential.canUploadPhotos === true };
   }
 
-  private async log(action: PortalAction, outcome: PortalOutcome, processId: string | undefined, ctx: AuthorizedContext): Promise<void> {
+  private async log(
+    action: PortalAction,
+    outcome: PortalOutcome,
+    processId: string | undefined,
+    ctx: Pick<AuthorizedContext, "credKey" | "ip" | "ua">,
+  ): Promise<void> {
     await this.deps.accessLog.append({
       tenantId: this.deps.tenantId,
       portal: "AUTHORITY",

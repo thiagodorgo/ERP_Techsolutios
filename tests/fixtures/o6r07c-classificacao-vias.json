@@ -251,6 +251,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/auction-events/:eventId/lot-dispatches": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/auction-events/:eventId/lots": {
   "classe": "LEITURA",
   "n": 1
@@ -744,6 +748,10 @@
   "n": 1
  },
  "ROTA GET /api/v1/impound-processes/:processId/inspection/versions": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/impound-processes/:processId/issuing-letterhead": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -1915,6 +1923,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/auction-events/:eventId/lot-dispatches": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/auction-events/:eventId/lots": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -2004,6 +2016,10 @@
   "n": 1
  },
  "ROTA POST /api/v1/authority-credentials": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/authority-credentials/:credentialId/photo-upload": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },

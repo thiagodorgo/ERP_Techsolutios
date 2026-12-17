@@ -1,0 +1,189 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+
+// B-LEG-M07-04 (04c-D7) — T04C-15: censo de "todo escritor de estorno do ledger passa pela guarda D7".
+//
+// Lê o TEXTO de `git ls-files src scripts` no HEAD e confere C-1..C-6 (plano, Emenda 3/R3 + Emenda 4 V2/V3).
+// Sem a R3/Emenda 4, C-4 fica vermelho (marcadores ausentes) — a guarda D7 existe mas nenhum escritor a chama.
+// Um escritor novo de `process_charges` deixa C-1 vermelho (a M47 prova: 7 → 8 no charge-prisma repository).
+// O guard Prisma único (C-6) só pode morar em `fiscal-reversal.guard.ts`; `fiscalRito?` em `src/modules/charging`
+// tem de ser zero (a guarda é obrigatória — chamador algum pode passá-la ou opcionalizá-la).
+//
+// FAIL-CLOSED: o conjunto de arquivos lido tem um piso (abaixo); zero arquivo achado é vermelho, não verde vazio.
+//
+// Sem banco: roda no job `backend` junto da suíte de memória.
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+
+type Files = ReadonlyMap<string, string>;
+
+/** Arquivos RASTREADOS em `src` e `scripts`, como `{ caminho -> texto }`, em caminho relativo com "/". */
+function loadFiles(): Files {
+  const names = execFileSync("git", ["-C", ROOT, "ls-files", "-z", "src", "scripts"], { maxBuffer: 1 << 28 })
+    .toString("utf8")
+    .split("\0")
+    .filter(Boolean);
+  assert.ok(names.length >= 200, `censo D7: só ${names.length} arquivos rastreados em src/scripts — leitura não confiável`);
+  const map = new Map<string, string>();
+  for (const name of names) {
+    let bytes: Buffer;
+    try {
+      bytes = readFileSync(path.join(ROOT, name));
+    } catch {
+      continue; // rastreado mas ausente do disco
+    }
+    if (bytes.subarray(0, 8000).includes(0)) continue; // binário
+    map.set(name.replaceAll("\\", "/"), bytes.toString("utf8"));
+  }
+  return map;
+}
+
+const FILES: Files = loadFiles();
+
+/** Contagem de ocorrências de `re` (precisa ser global) no texto de um arquivo. */
+function count(text: string, re: RegExp): number {
+  return (text.match(re) ?? []).length;
+}
+
+/** `{ arquivo: n }` para todos os arquivos com n > 0 de `re`. */
+function tally(re: RegExp): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const [file, text] of FILES) {
+    const n = count(text, re);
+    if (n > 0) out[file] = n;
+  }
+  return out;
+}
+
+/** Como `tally`, mas ignorando os arquivos listados (wrappers passthrough `new PrismaChargeRepository(tx).m(...)`). */
+function tallyOutside(re: RegExp, excluded: readonly string[]): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const [file, text] of FILES) {
+    if (excluded.includes(file)) continue;
+    const n = count(text, re);
+    if (n > 0) out[file] = n;
+  }
+  return out;
+}
+
+const CH_PRISMA = "src/modules/charging/charge-prisma.repository.ts";
+const CH_MEMORY = "src/modules/charging/charge.repository.ts";
+const CH_SERVICE = "src/modules/charging/charge.service.ts";
+const IMP_PRISMA = "src/modules/impound/impound-prisma.repository.ts";
+const IMP_SERVICE = "src/modules/impound/impound.service.ts";
+const GUARD = "src/modules/fiscal/fiscal-reversal.guard.ts";
+
+// ------------------------------------------------------------------------------------------------- C-1
+
+test("T04C-15 C-1 — todo sítio que escreve process_charges está nos dois repositórios, contagem exata", () => {
+  const writes = /\.processCharge\.(create|createMany|upsert|update|updateMany|delete|deleteMany)\(/g;
+  const sql = /(?:INSERT INTO|UPDATE|DELETE FROM)\s+"?process_charges/g;
+  const out: Record<string, number> = {};
+  for (const [file, text] of FILES) {
+    const n = count(text, writes) + count(text, sql);
+    if (n > 0) out[file] = n;
+  }
+  assert.deepEqual(out, { [CH_PRISMA]: 7, [IMP_PRISMA]: 1 });
+});
+
+// ------------------------------------------------------------------------------------------------- C-2
+
+test("T04C-15 C-2 — kind ADJUSTMENT nasce exatamente nos dois repositórios de cobrança (2 e 2)", () => {
+  assert.deepEqual(tally(/kind: "ADJUSTMENT"/g), { [CH_PRISMA]: 2, [CH_MEMORY]: 2 });
+});
+
+// ------------------------------------------------------------------------------------------------- C-3
+
+test("T04C-15 C-3 — forma de chamada fecha os três pontos (Emenda 4 V2)", () => {
+  // createManualCharge({ : 2 na memória + 1 no serviço + 1 no impound-memória.
+  assert.deepEqual(tally(/createManualCharge\(\{/g), {
+    [CH_MEMORY]: 2,
+    [CH_SERVICE]: 1,
+    "src/modules/impound/impound.repository.ts": 1,
+  });
+  // .settleProcess( fora de charge*.repository.ts: só os 2 do runManualSettlementInUnit.
+  assert.deepEqual(tallyOutside(/\.settleProcess\(/g, [CH_PRISMA, CH_MEMORY]), { [CH_SERVICE]: 2 });
+  // .reverseDailyCharges( fora de charge*.repository.ts: só o chamador reconcileDailyAccrual.
+  assert.deepEqual(tallyOutside(/\.reverseDailyCharges\(/g, [CH_PRISMA, CH_MEMORY]), { [CH_SERVICE]: 1 });
+});
+
+// ------------------------------------------------------------------------------------------------- C-4
+
+// No corpo de cada método, o marcador D7 aparece ANTES da 1ª escrita. A âncora de escrita de cada método é
+// específica: remove o marcador (M41/M44/M46) e a contagem cai a zero; movê-lo para depois da escrita inverte
+// a ordem e deixa o censo vermelho.
+const ORDER = [
+  { file: CH_PRISMA, method: "async createManualCharge(", marker: "D7_MANUAL_NEGATIVE_ADJUSTMENT", write: ".processCharge.create({" },
+  { file: CH_PRISMA, method: "async reverseDailyCharges(", marker: "D7_ENTRY_CORRECTION", write: ".processCharge.create({" },
+  { file: CH_MEMORY, method: "async createManualCharge(", marker: "D7_MEMORY_NEGATIVE_ADJUSTMENT", write: "this.charges.push(charge)" },
+  { file: CH_SERVICE, method: "async function runManualSettlementInUnit(", marker: "D7_SETTLE_REVERSAL", write: "settleProcess({" },
+  { file: "src/modules/release/release-prisma.repository.ts", method: "async revertReleaseAtomic(", marker: "D7_RELEASE_REVERT", write: "INSERT INTO release_authority_reversals" },
+  { file: "src/modules/release/release.repository.ts", method: "async revertReleaseAtomic(", marker: "D7_RELEASE_REVERT", write: "this.reversals.push({" },
+] as const;
+
+test("T04C-15 C-4 — cada marcador D7 aparece exatamente uma vez no seu arquivo", () => {
+  for (const item of ORDER) {
+    const text = FILES.get(item.file);
+    assert.ok(text, `censo D7: ${item.file} não rastreado em src/scripts`);
+    assert.equal(
+      count(text, new RegExp(item.marker, "g")),
+      1,
+      `O marcador ${item.marker} tem de aparecer exatamente 1 vez em ${item.file}; ` +
+        "escritor de estorno sem guarda (guard removido/inócua) deixa o censo vermelho.",
+    );
+  }
+});
+
+test("T04C-15 C-4 — o marcador fica antes da 1ª escrita do método (guarda efetiva, não depois)", () => {
+  for (const item of ORDER) {
+    const text = FILES.get(item.file)!;
+    const start = text.indexOf(item.method);
+    assert.notEqual(start, -1, `método ${item.method} não achado em ${item.file}`);
+    const body = text.slice(start);
+    const markerAt = body.indexOf(item.marker);
+    assert.notEqual(markerAt, -1, `marcador ${item.marker} fora do ser do método ${item.method} em ${item.file}`);
+    const writeAt = body.indexOf(item.write);
+    assert.notEqual(writeAt, -1, `âncora de escrita ${item.write} não achada após ${item.method} em ${item.file}`);
+    assert.ok(
+      markerAt < writeAt,
+      `A guarda ${item.marker} tem de vir ANTES de ${item.write} em ${item.file} (hoje: ${markerAt} vs ${writeAt}).`,
+    );
+  }
+});
+
+test("T04C-15 — os três marcadores de cobrança aparecem uma única vez em todo o src (A04C-16)", () => {
+  for (const marker of ["D7_MANUAL_NEGATIVE_ADJUSTMENT", "D7_ENTRY_CORRECTION", "D7_MEMORY_NEGATIVE_ADJUSTMENT"]) {
+    const total = [...FILES.values()].reduce((sum, text) => sum + count(text, new RegExp(marker, "g")), 0);
+    assert.equal(total, 1, `o marcador ${marker} tem de aparecer exatamente 1 vez em src; achou ${total}`);
+  }
+});
+
+// ------------------------------------------------------------------------------------------------- C-5
+
+test("T04C-15 C-5 — as recusas de ADJUSTMENT que sustentam 'não grava negativo' seguem presentes", () => {
+  assert.deepEqual(tally(/adjustment_not_allowed_on_create/g), { [IMP_SERVICE]: 1 });
+  const entry = tally(/Entry items must be REMOVAL or ADDITIONAL\./g);
+  assert.deepEqual(entry, { [CH_SERVICE]: 2 });
+  const catalog = tally(/A charge with a catalog item must be REMOVAL or ADDITIONAL\./g);
+  assert.deepEqual(catalog, { [CH_SERVICE]: 1 });
+});
+
+// ------------------------------------------------------------------------------------------------- C-6
+
+test("T04C-15 C-6 — um só texto de consulta D7 em src (o guard) e guarda obrigatória na cobrança", () => {
+  const liveOnly: string[] = [];
+  for (const [file, text] of FILES) {
+    if (file.startsWith("src/") && text.includes("// D7_LIVE_ONLY")) liveOnly.push(file);
+  }
+  assert.deepEqual(liveOnly, [GUARD]);
+  // `fiscalRito?` (chamada opcional de guarda) tem de ser zero em charging: a guarda é obrigatória.
+  const optional: string[] = [];
+  for (const [file, text] of FILES) {
+    if (file.startsWith("src/modules/charging/") && text.includes("fiscalRito?")) optional.push(file);
+  }
+  assert.deepEqual(optional, [], "censo D7: chamador opcionaliza a guarda fiscal (`fiscalRito?`) em src/modules/charging");
+});
