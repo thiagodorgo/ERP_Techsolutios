@@ -600,6 +600,19 @@ jobs:
           tags: erp-o6r-smoke-migrate:latest
           cache-from: type=gha
 
+      # B-TRC-LIGA-TESTE — o demo vertical do Traccar reusa a imagem recém-buildada (`TRC_DEMO_API_IMAGE`)
+      # e este builder com o nome default do projeto dele (`erp-trc01-demo`), então sobe sem rebuildar nada:
+      # o T-08 roda contra o ARTEFATO deste commit, nunca contra um rebuild diferente.
+      - name: Load builder image for the Traccar demo migrate service
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: builder
+          push: false
+          load: true
+          tags: erp-trc01-demo-migrate:latest
+          cache-from: type=gha
+
       # A PROVA DE CAMPO (§9): sobe o compose de produção, exige readiness COM o bloco do worker,
       # exige `/health/worker` dizendo "up" NO CORPO, grava uma organização, reinicia a api, prova que
       # o processo é outro, relê a organização e exige que ela tenha sobrevivido — e derruba tudo com
@@ -614,3 +627,13 @@ jobs:
           SMOKE_COMPOSE_BUILD: "0"
           # O compose de produção permanece igual; este overlay troca só as imagens-base no CI.
           SMOKE_COMPOSE_EXTRA_FILE: docker-compose.ci.yml
+
+      # B-TRC-LIGA-TESTE — prova de campo do Traccar: o demo vertical finito semeia uma viatura sintética
+      # `trcdemo01`, a ingestão PRÓPRIA persiste uma posição OsmAnd, o login REAL abre o SSE e o
+      # `field-locations/latest` devolve o técnico na coordenada; termina em `VERDE` e derruba o projeto.
+      # Roda contra a imagem recém-buildada (`TRC_DEMO_API_IMAGE`); não faz rebuild (etapas de `load` acima)
+      # e não usa secrets do GitHub — o segredo de forward é sorteado a cada rodada.
+      - name: Traccar demo vertical — viatura sintética → mapa, login real/SSE, teardown
+        run: timeout 900 node scripts/traccar-dev-demo.mjs
+        env:
+          TRC_DEMO_API_IMAGE: erp-techsolutions-api:ci-smoke
