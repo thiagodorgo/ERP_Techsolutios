@@ -188,7 +188,7 @@ export function AppShell() {
   return (
     <div className="ps-palco" data-mobile={mobile ? "sim" : "nao"} data-drawer={drawerOpen ? "aberta" : "fechada"}>
       <div className="ps-shell">
-        {mobile && drawerOpen ? <button type="button" className="ps-drawer-backdrop" aria-label="Fechar menu" onClick={() => { setDrawerOpen(false); requestAnimationFrame(() => triggerRef.current?.focus()); }} /> : null}
+        {mobile && drawerOpen ? <button type="button" className="ps-drawer-backdrop" tabIndex={-1} aria-hidden="true" onClick={() => { setDrawerOpen(false); requestAnimationFrame(() => triggerRef.current?.focus()); }} /> : null}
         <div className="ps-drawer" ref={drawerRef} inert={mobile && !drawerOpen} role={mobile && drawerOpen ? "dialog" : undefined} aria-modal={mobile && drawerOpen ? true : undefined} aria-label={mobile && drawerOpen ? "Menu principal" : undefined}>
         {mobile ? <button type="button" className="ps-drawer-close" aria-label="Fechar menu" onClick={() => { setDrawerOpen(false); requestAnimationFrame(() => triggerRef.current?.focus()); }}><X size={20} aria-hidden="true" /></button> : null}
         <Sidebar

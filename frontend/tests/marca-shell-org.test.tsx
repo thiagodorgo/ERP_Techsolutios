@@ -401,3 +401,31 @@ test("T-3 Escape e fundo fecham a gaveta e liberam rolagem", async () => {
     dom.win.matchMedia = originalMatchMedia;
   }
 });
+
+test("T-4 breakpoint fecha gaveta e preserva recolhimento desktop", async () => {
+  const originalMatchMedia = dom.win.matchMedia;
+  let onChange: (() => void) | undefined;
+  const query = { matches: false, addEventListener: (_: string, listener: () => void) => { onChange = listener; }, removeEventListener: () => undefined };
+  dom.win.matchMedia = () => query as MediaQueryList;
+  seed({ roles: ["Administrador"] });
+  const view = await mount("/dashboard");
+  try {
+    const aside = byTag(view.container, "aside")[0];
+    const collapse = elements(view.container, (el) => el.getAttribute("aria-label") === "Recolher menu")[0];
+    await act(async () => collapse.click());
+    assert.equal(aside.getAttribute("data-estado"), "recolhida");
+    query.matches = true;
+    await act(async () => onChange?.());
+    assert.equal(aside.getAttribute("data-estado"), "aberta", "na gaveta os rótulos aparecem");
+    const trigger = elements(view.container, (el) => el.getAttribute("aria-label") === "Abrir menu")[0];
+    await act(async () => trigger.click());
+    assert.equal(trigger.getAttribute("aria-expanded"), "true");
+    query.matches = false;
+    await act(async () => onChange?.());
+    assert.equal(trigger.getAttribute("aria-expanded"), "false");
+    assert.equal(aside.getAttribute("data-estado"), "recolhida", "estado desktop preservado");
+  } finally {
+    await view.unmount();
+    dom.win.matchMedia = originalMatchMedia;
+  }
+});
