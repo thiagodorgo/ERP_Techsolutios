@@ -1828,7 +1828,7 @@ usuário-alvo na mesma transação da concessão; o usuário precisa entrar nova
 
 ## 5. Permissões e contratos de cobrança/pagamento (B-LEG-M03-01)
 
-Versão canônica: `m03_access@2026-12-12.b-leg-m03-09a`, em
+Versão canônica: `m03_access@2026-12-16.b-leg-m03-06a`, em
 `src/modules/charging/m03-access.contract.ts`. Rotas internas aplicáveis exigem cumulativamente o módulo
 contratado, a permissão do ato e a permissão `screen:*`; ausência de qualquer uma responde 403
 `FORBIDDEN/permission_required`. A organização vem somente do ator autenticado.
