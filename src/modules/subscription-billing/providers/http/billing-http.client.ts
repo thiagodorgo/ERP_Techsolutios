@@ -47,10 +47,14 @@ export type BillingHttpRequest = {
   readonly method: "GET" | "POST" | "DELETE" | "PUT" | "PATCH";
   readonly path: string;
   readonly headers?: Readonly<Record<string, string>>;
-  readonly body?: unknown;
   /** 60 s (cartão) em vez de 15 s (resto) — pesquisa P1. */
   readonly cardTimeout?: boolean;
-};
+} & (
+  // EM-1456-A A.2: corpo JSON (`body`), OU form-encoded (`formBody`, serializado com URLSearchParams).
+  // XOR — nunca os dois no mesmo pedido. Sem `formBody`, o JSON dos provedores atuais é preservado byte a byte.
+  | { readonly body?: unknown; readonly formBody?: undefined }
+  | { readonly body?: undefined; readonly formBody?: Readonly<Record<string, string>> }
+);
 
 export type BillingHttpResponse = {
   readonly status: number;
@@ -110,6 +114,9 @@ export class BillingHttpClient {
   }
 
   async request(input: BillingHttpRequest): Promise<BillingHttpResponse> {
+    if (input.formBody !== undefined && input.body !== undefined) {
+      throw new TypeError("body and formBody are mutually exclusive");
+    }
     // Canal desligado: recusa ANTES de qualquer fetch (R-PAY-4) — o falso registra 0 requisições.
     if (!this.#config.channelEnabled) {
       throw new BillingChannelDisabledError();
@@ -123,8 +130,16 @@ export class BillingHttpClient {
 
     const timeoutMs = input.cardTimeout ? (this.#config.cardTimeoutMs ?? 60_000) : (this.#config.timeoutMs ?? 15_000);
     const headers = new Headers(input.headers ?? {});
-    if (input.body !== undefined && !headers.has("content-type")) {
-      headers.set("content-type", "application/json");
+    let requestBody: string | undefined;
+    if (input.formBody !== undefined) {
+      // O tipo de corpo form é fixo; um header fornecido pelo chamador não pode divergir do corpo enviado.
+      headers.set("content-type", "application/x-www-form-urlencoded");
+      requestBody = new URLSearchParams(input.formBody).toString();
+    } else if (input.body !== undefined) {
+      if (!headers.has("content-type")) {
+        headers.set("content-type", "application/json");
+      }
+      requestBody = JSON.stringify(input.body);
     }
 
     const started = Date.now();
@@ -133,7 +148,7 @@ export class BillingHttpClient {
       response = await fetch(url, {
         method: input.method,
         headers,
-        body: input.body === undefined ? undefined : JSON.stringify(input.body),
+        body: requestBody,
         redirect: "manual",
         signal: AbortSignal.timeout(timeoutMs),
       });

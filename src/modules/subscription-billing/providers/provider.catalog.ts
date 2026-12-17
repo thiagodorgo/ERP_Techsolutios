@@ -6,7 +6,7 @@
 
 import type { CredentialKind } from "../vault/vault.repository.js";
 
-export const PROVIDER_IDS = ["asaas", "iugu", "mercadopago", "focusnfe", "nfeio", "plugnotas"] as const;
+export const PROVIDER_IDS = ["asaas", "iugu", "mercadopago", "focusnfe", "nfeio", "plugnotas", "stripe"] as const;
 export type ProviderId = (typeof PROVIDER_IDS)[number];
 export type ProviderKind = "payment" | "invoice";
 
@@ -104,6 +104,18 @@ export const PROVIDER_CATALOG: Readonly<Record<ProviderId, ProviderCatalogEntry>
     requiredFiscalFields: [...BASE_FISCAL_FIELDS, "issAliquota", "issTipoTributacao", "issExigibilidade"],
     pendingHomologation: ["municipality_rejection", "webhook_real_body", "situacao_enum", "company_without_other_blocks", "global_rate_limit", "nt009_cutover"],
     webhookRegistrationMode: "api",
+  },
+  stripe: {
+    id: "stripe",
+    label: "Stripe",
+    kind: "payment",
+    // S1 (F2): sem URL de sandbox separada; o ambiente é decidido pelo token (chave `sk_live_*` × `sk_test_*`), como a
+    // pesquisa de pagamento registra para iugu/mercadopago. Form-encoded (`application/x-www-form-urlencoded`).
+    hosts: { sandbox: "https://api.stripe.com/v1", production: "https://api.stripe.com/v1" },
+    credentialKinds: PAYMENT_CREDENTIALS,
+    requiredFiscalFields: [],
+    pendingHomologation: ["form_encoded_body", "idempotency_key_header", "balance_transaction_refetch_for_fee", "portal_pix_vs_checkout", "confirmation_event_delay"],
+    webhookRegistrationMode: "manual",
   },
 };
 

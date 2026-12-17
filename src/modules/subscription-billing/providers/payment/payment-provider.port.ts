@@ -56,6 +56,11 @@ export type ChargeLookup = {
   readonly dueDate?: string;
   readonly paidAt?: string;
   readonly paidCents?: number;
+  /**
+   * F2: tarifa REAL retida pelo provedor na carga, em centavos inteiros. Ausente = ainda não conhecida (a baixa do
+   * ledger fica `pending` até a reconsulta via balance-transaction a preencher) — nunca é um zero presumido.
+   */
+  readonly providerFeeCents?: number;
   /** D3/§12.2: `PAYMENT_AWAITING_CHARGEBACK_REVERSAL` → chargeback_disputed com disputa vencida pendente. */
   readonly disputeWonPending?: boolean;
   /** A resposta crua do provedor, para a máquina de estados do B-ASS-08. */
