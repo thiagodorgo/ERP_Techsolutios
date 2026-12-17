@@ -221,7 +221,7 @@ export function ProcessoDossiePage() {
           ) : null}
           <ProcessIdentityCard process={process} yardName={yardName} currentSpot={currentSpot} vehicleTypeName={vehicleTypeName} />
           <ProcessFinancialInstitutionCard process={process} context={context} onChanged={() => void reload()} />
-          <ProcessPeopleCard processId={process.id} context={context} canUpdate={canUpdate} onChanged={() => void reload()} />
+          <ProcessPeopleCard processId={process.id} context={context} canUpdate={canUpdate} onChanged={() => void reload()} financialInstitutionName={process.financialInstitutionName} enteredAt={process.enteredAt} />
         </>
       ),
       integrity: (

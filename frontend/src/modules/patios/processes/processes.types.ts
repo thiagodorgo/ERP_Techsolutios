@@ -429,10 +429,11 @@ export type ProcessPartyDto = {
   readonly source: string;
   readonly effectiveAt: string;
   readonly endedAt: string | null;
-  readonly snapshot: { readonly displayName: string; readonly document: string | null; readonly contacts?: readonly { readonly street?: string | null }[] };
-  readonly party: { readonly displayName?: string; readonly name?: string; readonly document?: string | null };
+  readonly snapshot: { readonly displayName: string; readonly document: string | null; readonly contacts?: readonly ProcessPartyContact[]; readonly procuracaoReference?: string | null };
+  readonly party: { readonly displayName?: string; readonly name?: string; readonly document?: string | null; readonly contacts?: readonly ProcessPartyContact[] };
   readonly recordedByName: string | null;
 };
+export type ProcessPartyContact = { readonly kind?: "ADDRESS" | "PHONE" | "EMAIL"; readonly street?: string | null; readonly number?: string | null; readonly city?: string | null; readonly state?: string | null; readonly phone?: string | null; readonly email?: string | null; readonly isCurrent?: boolean };
 export type ProcessPartyInsight = { readonly partyId: string; readonly erpCount: number; readonly historicalCount: number | null; readonly avgRoleDelayHours: number | null };
 export type PersonGap = "missing_owner" | "owner_missing_address";
 export type ProcessFiltersPreference = { readonly personGap?: PersonGap | "" | null };

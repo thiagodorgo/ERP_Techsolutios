@@ -1,16 +1,23 @@
 import { useState } from "react";
-import { Alert, Button, Card } from "../../../../components/ui";
-import type { ProcessPartyRole, ProcessesApiContext, RegisterProcessPartyBody } from "../processes.types";
+import { Alert, Button, Card, Modal } from "../../../../components/ui";
+import type { ProcessPartyContact, ProcessPartyDto, ProcessPartyRole, ProcessesApiContext, RegisterProcessPartyBody } from "../processes.types";
 import { useProcessPeople } from "../useProcessPeople";
 
-type Props = { readonly processId: string; readonly context: ProcessesApiContext; readonly canUpdate: boolean; readonly onChanged: () => void };
+type Props = { readonly processId: string; readonly context: ProcessesApiContext; readonly canUpdate: boolean; readonly onChanged: () => void; readonly financialInstitutionName?: string | null; readonly enteredAt?: string | null };
 const roles: readonly { value: ProcessPartyRole; label: string }[] = [
   { value: "OWNER", label: "Proprietário" }, { value: "BUYER", label: "Comprador" },
   { value: "DRIVER", label: "Condutor" }, { value: "ATTORNEY", label: "Procurador" },
   { value: "PAYER", label: "Pagador" },
 ];
 
-export function ProcessPeopleCard({ processId, context, canUpdate, onChanged }: Props) {
+function currentContact(contacts: readonly ProcessPartyContact[] | undefined, kind: ProcessPartyContact["kind"]) {
+  return contacts?.find((contact) => contact.kind === kind && contact.isCurrent !== false);
+}
+function address(contact: ProcessPartyContact | undefined) {
+  return contact?.street ? [contact.street, contact.number, contact.city, contact.state].filter(Boolean).join(" · ") : "sem endereço";
+}
+
+export function ProcessPeopleCard({ processId, context, canUpdate, onChanged, financialInstitutionName, enteredAt }: Props) {
   const people = useProcessPeople(context, processId);
   const [formOpen, setFormOpen] = useState(false);
   const [role, setRole] = useState<ProcessPartyRole>("OWNER");
@@ -19,14 +26,34 @@ export function ProcessPeopleCard({ processId, context, canUpdate, onChanged }: 
   const [document, setDocument] = useState("");
   const [procuracao, setProcuracao] = useState("");
   const [actionError, setActionError] = useState<string | null>(null);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [endingId, setEndingId] = useState<string | null>(null);
   const active = people.items.filter((item) => !item.endedAt);
+  const ended = people.items.filter((item) => item.endedAt);
   const hasOwner = active.some((item) => item.role === "OWNER");
+  const owner = active.find((item) => item.role === "OWNER");
+  const ownerHasAddress = Boolean(currentContact(owner?.snapshot.contacts, "ADDRESS")?.street);
+
+
+  function detail(item: ProcessPartyDto) {
+    const snapshotAddress = address(currentContact(item.snapshot.contacts, "ADDRESS"));
+    const currentAddress = address(currentContact(item.party.contacts, "ADDRESS"));
+    const changed = snapshotAddress !== currentAddress && snapshotAddress !== "sem endereço" && currentAddress !== "sem endereço";
+    const insight = people.insights.find((entry) => entry.partyId === item.partyId);
+    const elapsedHours = enteredAt ? (new Date(item.effectiveAt).getTime() - new Date(enteredAt).getTime()) / 3_600_000 : null;
+    return <div className="page-stack">
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "var(--space-16)" }}>
+        <div><strong>Retrato desta entrada</strong><p>Nome: {item.snapshot.displayName}</p><p>Documento: {item.snapshot.document ?? "—"}</p><p>Endereço: {snapshotAddress}</p><p>Registrado em: {new Date(item.effectiveAt).toLocaleDateString("pt-BR")} {item.recordedByName ? `· ${item.recordedByName}` : ""}</p><small>Este retrato não muda quando o cadastro é corrigido.</small></div>
+        <div><strong>Cadastro atual da pessoa</strong><p>Endereço vigente: {currentAddress}</p>{changed ? <Alert title="O endereço mudou depois desta entrada" tone="warning">Confira qual endereço usar antes de notificar.</Alert> : null}</div>
+      </div>
+      {insight ? <p>Veículos no ERP: {insight.erpCount} · {insight.historicalCount === null ? "histórico ainda não disponível" : `Histórico: ${insight.historicalCount}`} · {insight.avgRoleDelayHours === null ? "Tempo médio ainda não disponível" : `Tempo médio até o registro: ${insight.avgRoleDelayHours.toFixed(1)} h`}{elapsedHours !== null && insight.avgRoleDelayHours !== null && elapsedHours > insight.avgRoleDelayHours ? " · Registro acima da média" : ""}</p> : null}
+      {item.role === "ATTORNEY" ? <p>Procuração: {item.snapshot.procuracaoReference ?? "referência não informada"}.</p> : null}
+      {canUpdate && !item.endedAt ? <Button type="button" variant="secondary" disabled={people.saving} onClick={() => setEndingId(item.id)}>Encerrar papel…</Button> : null}
+    </div>;
+  }
 
   async function submit() {
-    const body: RegisterProcessPartyBody = {
-      role, display_name: name.trim(), document_type: documentType, document: document.trim(),
-      ...(role === "ATTORNEY" ? { procuracao_reference: procuracao.trim() } : {}),
-    };
+    const body: RegisterProcessPartyBody = { role, display_name: name.trim(), document_type: documentType, document: document.trim(), ...(role === "ATTORNEY" ? { procuracao_reference: procuracao.trim() } : {}) };
     setActionError(null);
     try {
       await people.register(body);
@@ -45,26 +72,24 @@ export function ProcessPeopleCard({ processId, context, canUpdate, onChanged }: 
     {people.error ? <Alert title="Não foi possível carregar" tone="warning">{people.error} <Button type="button" variant="secondary" onClick={() => void people.reload()}>Tentar novamente</Button></Alert> : null}
     {people.stale ? <Alert title="Dados desatualizados" tone="warning">A última atualização falhou. <Button type="button" variant="secondary" onClick={() => void people.reload()}>Tentar novamente</Button></Alert> : null}
     {!people.loading && !people.denied && !people.error ? <>
-      <p>{hasOwner ? "Proprietário identificado" : "Próximo requisito: identificar o proprietário"}</p>
+      <p>{hasOwner ? (ownerHasAddress ? "Para notificar: endereço do proprietário informado" : "Para notificar: falta o endereço do proprietário") : "Próximo requisito: identificar o proprietário"} · Para liberar: escolha quem retira.</p>
       {!hasOwner && canUpdate ? <Button type="button" variant="secondary" onClick={() => { setRole("OWNER"); setFormOpen(true); }}>Registrar proprietário</Button> : null}
       {people.items.length === 0 ? <p>Nenhuma pessoa registrada neste processo.</p> : <div role="list">
-        {people.items.map((item) => {
-          const insight = people.insights.find((entry) => entry.partyId === item.partyId);
+        {active.map((item) => {
           return <div key={item.id} role="listitem">
-            <strong>{item.roleLabel}</strong> · {item.snapshot.displayName} {item.endedAt ? "· Encerrado" : "· Ativo"}
-            {item.snapshot.document ? <> · {item.snapshot.document}</> : null}
-            {item.recordedByName ? <> · Registrado por {item.recordedByName}</> : null}
-            {insight ? <p>Veículos no ERP: {insight.erpCount} · {insight.historicalCount === null ? "histórico ainda não disponível" : `Histórico: ${insight.historicalCount}`} · {insight.avgRoleDelayHours === null ? "Tempo médio ainda não disponível" : `Tempo médio até o registro: ${insight.avgRoleDelayHours.toFixed(1)} h`}</p> : null}
-            {canUpdate && !item.endedAt ? <Button type="button" variant="secondary" disabled={people.saving} onClick={() => void people.end(item.id).then(onChanged).catch(() => setActionError("Não foi possível encerrar o papel."))}>Encerrar papel</Button> : null}
+            <button type="button" className="pat-os-tab" aria-expanded={expandedId === item.id} onClick={() => setExpandedId((current) => current === item.id ? null : item.id)}>{item.roleLabel} · {item.snapshot.displayName} · {item.snapshot.document ?? "sem documento"} · {currentContact(item.snapshot.contacts, "ADDRESS")?.street ? "com endereço" : "sem endereço"}</button>
+            {expandedId === item.id ? detail(item) : null}
           </div>;
         })}
       </div>}
+      {ended.length > 0 ? <details><summary>Histórico de papéis · {ended.length} encerrado(s)</summary>{ended.map((item) => <div key={item.id}>{item.roleLabel} · {item.snapshot.displayName} · até {item.endedAt ? new Date(item.endedAt).toLocaleDateString("pt-BR") : "—"}{expandedId === item.id ? detail(item) : <Button type="button" variant="ghost" onClick={() => setExpandedId(item.id)}>Ver retrato</Button>}</div>)}</details> : null}
+      {financialInstitutionName ? <p>Financiamento: {financialInstitutionName}</p> : null}
+      <p>Para trocar uma pessoa, encerre o papel e registre outro. Documento estrangeiro é aceito. Procurador precisa de referência da procuração.</p>
       {canUpdate ? <Button type="button" onClick={() => setFormOpen(true)}>Registrar pessoa</Button> : null}
     </> : null}
     {actionError ? <div role="alert">{actionError}</div> : null}
-    {formOpen && canUpdate ? <div role="dialog" aria-modal="true" aria-label="Registrar pessoa" className="pat-modal">
-      <div className="pat-modal__content">
-        <h2>Registrar pessoa</h2>
+    {endingId && canUpdate ? <Modal title="Encerrar papel" open={Boolean(endingId)} onClose={() => setEndingId(null)}><p>O retrato deste papel ficará no histórico.</p><Button type="button" variant="secondary" onClick={() => setEndingId(null)}>Cancelar</Button><Button type="button" disabled={people.saving} onClick={() => void people.end(endingId).then(() => { setEndingId(null); onChanged(); }).catch(() => setActionError("Não foi possível encerrar o papel."))}>Confirmar encerramento</Button></Modal> : null}
+    {formOpen && canUpdate ? <Modal title="Registrar pessoa" open={formOpen} size="lg" onClose={() => setFormOpen(false)}>
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: "var(--space-16)" }}>
           <label className="ui-field">Papel<select className="ui-input" value={role} onChange={(event) => setRole(event.target.value as ProcessPartyRole)}>{roles.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
           <label className="ui-field">Nome<input className="ui-input" value={name} onChange={(event) => setName(event.target.value)} /></label>
@@ -77,7 +102,6 @@ export function ProcessPeopleCard({ processId, context, canUpdate, onChanged }: 
           <Button type="button" variant="secondary" onClick={() => setFormOpen(false)}>Cancelar</Button>
           <Button type="button" disabled={people.saving || !name.trim() || !document.trim() || (role === "ATTORNEY" && !procuracao.trim())} onClick={() => void submit()}>{people.saving ? "Salvando…" : "Salvar pessoa"}</Button>
         </div>
-      </div>
-    </div> : null}
+    </Modal> : null}
   </Card>;
 }
