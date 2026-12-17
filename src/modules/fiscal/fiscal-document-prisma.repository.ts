@@ -19,9 +19,14 @@ import {
 } from "./fiscal-document.types.js";
 import {
   assertLedgerEligibility,
+  buildFiscalDocumentListPage,
   buildFiscalDocumentRecord,
   canonicalLedgerAmount,
   computePayloadDigest,
+  STUCK_AFTER_MS,
+  toFiscalDocumentListRow,
+  type FiscalDocumentListPage,
+  type FiscalDocumentListQuery,
   type FiscalDocumentRepository,
   type FiscalDocumentTransitionEvent,
   type ReserveFiscalDocumentInput,
@@ -71,6 +76,23 @@ export type DocumentRow = {
   failure_code: string | null;
   created_at: Date;
   updated_at: Date;
+};
+
+type FiscalDocumentListSummarySql = {
+  total: number;
+  draft: number;
+  processing: number;
+  unknown: number;
+  confirmed: number;
+  rejected: number;
+  cancelling: number;
+  cancelled: number;
+  stuck: number;
+  total_amount: { toFixed(scale: number): string };
+};
+
+type FiscalDocumentCountSql = {
+  total: number;
 };
 
 export function mapDocumentRow(row: DocumentRow): FiscalDocument {
@@ -241,6 +263,71 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
         status: process.status,
         yardId: process.yard_id,
         removalDocumentNumber: process.removal_document_number,
+      };
+    });
+  }
+
+  async listPaginated(tenantId: string, query: FiscalDocumentListQuery): Promise<FiscalDocumentListPage> {
+    if (query.scopeYardIds !== null && query.scopeYardIds.length === 0) {
+      return buildFiscalDocumentListPage([], query);
+    }
+    return withTenantRls(this.prisma, tenantId, async (tx) => {
+      const yardFilter = query.scopeYardIds === null
+        ? Prisma.empty
+        : Prisma.sql`AND yard_id IN (${Prisma.join(query.scopeYardIds.map((id) => Prisma.sql`${id}::uuid`))})`;
+      const statusFilter = query.status ? Prisma.sql`AND status = ${query.status}` : Prisma.empty;
+      const yardIdFilter = query.yardId ? Prisma.sql`AND yard_id = ${query.yardId}::uuid` : Prisma.empty;
+      const stuckCutoff = new Date(query.now.getTime() - STUCK_AFTER_MS);
+
+      const [summaryRow, totalItemRow, rows] = await Promise.all([
+        tx.$queryRaw<[FiscalDocumentListSummarySql]>`
+          SELECT
+            (COUNT(*))::int AS total,
+            (COUNT(*) FILTER (WHERE status = 'DRAFT'))::int AS draft,
+            (COUNT(*) FILTER (WHERE status = 'PROCESSING'))::int AS processing,
+            (COUNT(*) FILTER (WHERE status = 'UNKNOWN'))::int AS unknown,
+            (COUNT(*) FILTER (WHERE status = 'CONFIRMED'))::int AS confirmed,
+            (COUNT(*) FILTER (WHERE status = 'REJECTED'))::int AS rejected,
+            (COUNT(*) FILTER (WHERE status = 'CANCELLING'))::int AS cancelling,
+            (COUNT(*) FILTER (WHERE status = 'CANCELLED'))::int AS cancelled,
+            (COUNT(*) FILTER (WHERE status = 'PROCESSING' AND issued_at IS NOT NULL AND issued_at <= ${stuckCutoff}))::int AS stuck,
+            COALESCE(SUM(total_amount), 0::numeric) AS total_amount
+          FROM fiscal_documents
+          WHERE tenant_id = ${tenantId}::uuid ${yardFilter}
+        `,
+        tx.$queryRaw<[FiscalDocumentCountSql]>`
+          SELECT (COUNT(*))::int AS total FROM fiscal_documents
+          WHERE tenant_id = ${tenantId}::uuid ${yardFilter} ${statusFilter} ${yardIdFilter}
+        `,
+        tx.$queryRaw<DocumentRow[]>`
+          SELECT * FROM fiscal_documents
+          WHERE tenant_id = ${tenantId}::uuid ${yardFilter} ${statusFilter} ${yardIdFilter}
+          ORDER BY created_at DESC, id DESC
+          LIMIT ${query.pageSize} OFFSET ${(query.page - 1) * query.pageSize}
+        `,
+      ]);
+
+      const summary = summaryRow[0];
+      const totalItems = totalItemRow[0]?.total ?? 0;
+      const totalPages = Math.max(1, Math.ceil(totalItems / query.pageSize));
+
+      return {
+        items: rows.map((row) => toFiscalDocumentListRow(mapDocumentRow(row), query.now)),
+        summary: {
+          total: summary?.total ?? 0,
+          byStatus: {
+            DRAFT: summary?.draft ?? 0,
+            PROCESSING: summary?.processing ?? 0,
+            UNKNOWN: summary?.unknown ?? 0,
+            CONFIRMED: summary?.confirmed ?? 0,
+            REJECTED: summary?.rejected ?? 0,
+            CANCELLING: summary?.cancelling ?? 0,
+            CANCELLED: summary?.cancelled ?? 0,
+          },
+          stuck: summary?.stuck ?? 0,
+          totalAmount: summary ? canonicalLedgerAmount(summary.total_amount) : "0.00",
+        },
+        pagination: { page: query.page, pageSize: query.pageSize, totalItems, totalPages },
       };
     });
   }
