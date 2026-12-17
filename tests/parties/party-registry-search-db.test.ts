@@ -5,8 +5,15 @@ import { randomUUID } from "node:crypto";
 import test, { after, before } from "node:test";
 import type { PrismaClient } from "@prisma/client";
 import { createPrismaClient } from "../../src/database/pg-connection.js";
-import { PrismaPartyRepository } from "../../src/modules/parties/party-prisma.repository.js";
+import { PrismaPartyRepository, RlsPrismaPartyRepository } from "../../src/modules/parties/party-prisma.repository.js";
 import { createEphemeralRole, type EphemeralRole } from "../helpers/auth-identity-fixture.js";
+
+const connectionString = process.env.DATABASE_URL;
+if (connectionString) {
+  process.env.CORE_SAAS_PERSISTENCE = "prisma";
+  process.env.LOG_LEVEL = "silent";
+}
+const prisma = connectionString ? (await import("../../src/database/prisma.js")).prisma : undefined;
 
 test("party-registry-search-db: sends the complete tenant predicate and stable pagination to Prisma", async () => {
   const calls: Array<{ kind: string; args: unknown }> = [];
@@ -54,17 +61,12 @@ test("party-registry-search-db: sends the complete tenant predicate and stable p
   ]);
 });
 
-const connectionString = process.env.DATABASE_URL;
-
 if (!connectionString) {
   test("party-registry-search-db: isolates explicit predicate and RLS with NOBYPASSRLS", {
     skip: "Set DATABASE_URL and migrate PostgreSQL to execute this test.",
   });
 } else {
-  process.env.CORE_SAAS_PERSISTENCE = "prisma";
-  process.env.LOG_LEVEL = "silent";
-  const { prisma } = await import("../../src/database/prisma.js");
-  const { RlsPrismaPartyRepository } = await import("../../src/modules/parties/party-prisma.repository.js");
+  assert.ok(prisma);
   let role: EphemeralRole | undefined;
   const fixture = { tenantA: "", tenantB: "" };
 
