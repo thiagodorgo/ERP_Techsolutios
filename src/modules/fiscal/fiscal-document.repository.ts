@@ -215,7 +215,7 @@ function sumCanonicalAmounts(amounts: readonly string[]): string {
   return `${sign}${(absolute / 100n).toString()}.${(absolute % 100n).toString().padStart(2, "0")}`;
 }
 
-function toFiscalDocumentListRow(row: FiscalDocument, now: Date): FiscalDocumentListRow {
+export function toFiscalDocumentListRow(row: FiscalDocument, now: Date): FiscalDocumentListRow {
   return {
     id: row.id,
     processId: row.processId,

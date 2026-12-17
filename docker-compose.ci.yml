@@ -1,0 +1,7 @@
+# Overlay exclusivo do smoke da CI. O manifesto local-prod permanece sem alteração.
+services:
+  postgres:
+    image: public.ecr.aws/docker/library/postgres:16
+
+  redis:
+    image: public.ecr.aws/docker/library/redis:7

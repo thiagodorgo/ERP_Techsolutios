@@ -2,7 +2,7 @@
 # Ω-INFRA-1 — imagem do backend (Node 20 + TS + Prisma). Multi-stage, runtime slim, usuário não-root.
 
 # ---- builder: compila TS e gera o Prisma Client ----
-FROM node:20-bookworm-slim AS builder
+FROM public.ecr.aws/docker/library/node:20-bookworm-slim AS builder
 WORKDIR /app
 ENV NODE_ENV=development
 # Prisma 7 detecta a versão do OpenSSL pelo binário (para o engine de migrate).
@@ -24,7 +24,7 @@ ENV NODE_OPTIONS=--max-old-space-size=4096
 RUN npm run build
 
 # ---- runtime: só deps de produção + client Prisma gerado + dist ----
-FROM node:20-bookworm-slim AS runtime
+FROM public.ecr.aws/docker/library/node:20-bookworm-slim AS runtime
 WORKDIR /app
 ENV NODE_ENV=production
 # Metadados de build (SEM segredo) expostos pelo /health. Injetados pelo CI (--build-arg).
