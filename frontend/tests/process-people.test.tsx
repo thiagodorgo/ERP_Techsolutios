@@ -161,11 +161,14 @@ test("T-06: corrigir endereço cria contato novo sem mudar o retrato do papel", 
   const host = doc.createElement("div");
   doc.body.appendChild(host);
   const root = createRoot(host as unknown as Element);
-  await React.act(async () => root.render(React.createElement(ProcessPeopleCard, { processId: "process-1", context: { tenantId: "org-1", permissions: ["parties:read", "parties:update_address", "impound:update"] }, canUpdate: true, onChanged: () => undefined })));
+  await React.act(async () => root.render(React.createElement(ProcessPeopleCard, { processId: "process-1", context: { tenantId: "org-1", permissions: ["parties:read", "parties:update", "impound:update"] }, canUpdate: true, onChanged: () => undefined })));
   await settle();
   const row = elements(host, (element) => element.localName === "button").find((element) => element.getAttribute("title")?.includes("Proprietário · T. S."));
   assert.ok(row);
   await React.act(async () => row.click());
+  assert.equal(elements(host, (element) => element.localName === "button").some((element) => text(element).includes("Corrigir endereço")), false, "parties:update não substitui parties:update_address");
+  await React.act(async () => root.render(React.createElement(ProcessPeopleCard, { processId: "process-1", context: { tenantId: "org-1", permissions: ["parties:read", "parties:update_address", "impound:update"] }, canUpdate: true, onChanged: () => undefined })));
+  await settle();
   const correct = elements(host, (element) => element.localName === "button").find((element) => text(element).includes("Corrigir endereço"));
   assert.ok(correct, "ação deve abrir a correção sem tocar no retrato");
   await React.act(async () => correct.click());
