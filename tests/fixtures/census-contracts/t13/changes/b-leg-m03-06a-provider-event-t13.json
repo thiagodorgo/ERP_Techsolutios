@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "id": "B-LEG-M03-06a-provider-event-t13",
+  "reason": "B-LEG-M03-06a: registra as duas instanciações do repositório RLS usadas pelo ingresso durável do evento do provedor.",
+  "decisionRef": "tests/b-leg-m03-06a-provider-event-db.test.ts",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/impound-payments/impound-payment-prisma.repository.ts\tnew RlsPrismaImpoundPaymentRepository(prisma)\tCRU\t×1",
+      "reason": "B-LEG-M03-06a: a fábrica recebe o client raiz, mas devolve somente o envoltório RLS; cada operação do ingresso executa no callback de withTenantRls e repete tenant_id nos predicados e dados."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/impound-payments/impound-payment.service.ts\tnew RlsPrismaImpoundPaymentRepository(client)\tPARAMETRO(client)\t×1",
+      "reason": "B-LEG-M03-06a: o serviço constrói o mesmo envoltório RLS sobre o client injetado; recebimento, recibo idempotente e entrega à fila usam transações tenant-scoped, sem efeito financeiro."
+    }
+  ]
+}

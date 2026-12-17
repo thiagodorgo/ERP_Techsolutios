@@ -1579,6 +1579,10 @@ o estado atual não permite o salto.
 | GET/POST | `/impound-processes/:id/inspection/versions` | `impound:read` / `impound:inspect` | B-LEG-M02-10b — histórico e correção da vistoria de recepção CONCLUÍDA, contrato **`impound_intake_inspection_correction@2026-12-11.b-leg-m02-10b`** (§3.6.4). O `PUT …/inspection` em vistoria concluída passa a responder `409 inspection_already_completed` sem gravar nada; a correção é `POST …/inspection/versions` com `reason` (5–500) e `expected_version`, gravando versão nova sem sobrescrever a anterior. Corrige quem tem `impound:inspect` (os perfis que vistoriam, igual ao sistema velho); o campo nunca (Q6=A). |
 | GET/POST | `/portal/v1/authority/presentations/:processId/:presentationId/repair-photos` | sessão JWE da autoridade | B-LEG-M02-08: lista ou envia foto de reparo somente quando a credencial da sessão originou o processo e a reapresentação pertence à mesma liberação. Upload multipart usa `position` + `file`; lista devolve apenas `{opaqueRef,position,capturedAt}`. Sem vínculo → 404 uniforme; obrigação encerrada → 409. |
 | GET | `/portal/v1/authority/presentations/:processId/:presentationId/repair-photos/:opaqueRef` | sessão JWE da autoridade | Baixa a foto vinculada. O cliente nunca recebe `attachmentId`, URL, caminho ou chave de storage; a referência HMAC é recomposta contra o conjunto completo da reapresentação. |
+| POST | `/portal/v1/authority/login` | PoW (`/challenge`) + rate-limit | **B-GRAVE-LOC-GATE-AUTORIDADE (aditivo ao Ω5P PR-18a).** Em `authenticated`, a resposta passa a ser EXATAMENTE `{session, authorityName, locationNoticeRequired}`: a JWE opaca, o nome do ÓRGÃO (não pessoal) e o booleano do aviso de localização (`true` enquanto a credencial não tiver o aceite vigente `authority_location_notice@2026-12-14.b-grave-loc-gate-autoridade.v1`). NUNCA `credentialId`, `tenant_id`, hash, contador, coordenada, token, path, bucket, storage key, base64 ou binário. |
+| GET | `/portal/v1/authority/location-notice` | sessão JWE da autoridade | **B-GRAVE-LOC-GATE-AUTORIDADE.** `200 {data:{version,notice,accepted,locationNoticeRequired}}` — versão (`2026-12-14.v1`), texto e aceite vigente da credencial ATIVA da sessão. `accepted` só com versão igual à vigente E timestamp não-nulo; aceite antigo reabre o aviso. Credencial vem SEMPRE da JWE (nunca query/body). Sessão ausente/inválida ou credencial não-ACTIVE → `401` uniforme. |
+| POST | `/portal/v1/authority/location-notice/accept` | sessão JWE da autoridade | **B-GRAVE-LOC-GATE-AUTORIDADE.** Corpo EXATO `{version}` (chave única, não-vazia após trim). `204` SEM corpo quando a versão é a vigente (idempotente; credencial + log append-only na mesma transação); `409 LOCATION_NOTICE_VERSION_MISMATCH` (versão divergente, sem escrita); `400` (corpo extra/malformado — independe da sessão, não é oráculo); `401` (sessão inválida/credencial não-ACTIVE). NUNCA coordenada, `tenant_id`, `credentialId`, token, path, bucket, storage key, base64 ou binário em resposta/log. |
+| (portão) | `/portal/v1/authority/*` (16 rotas de negócio após o login) | sessão JWE da autoridade | **B-GRAVE-LOC-GATE-AUTORIDADE — CENSO 403.** `router.use` DEPOIS do login + das 2 rotas do aviso e ANTES de TODAS as 16 rotas de negócio (as 6 pré-login de custody-documents e repair-photos migraram PARA DEPOIS do gate; `/legacy-archive` segue 403 incondicional). `403 LOCATION_NOTICE_REQUIRED` SÓ quando JWE válida + credencial `ACTIVE` + aceite NÃO vigente; sessão ausente/inválida ou credencial ausente/não-ACTIVE ⇒ `next()` (a rota responde o próprio `401` uniforme); erro de leitura ⇒ `500` genérico fail-closed (nunca `next()`). |
 | POST/DELETE | `/impound-processes/:id/spot` (+ `/spot/move`) | `impound:allocate` | Aloca/desaloca/move vaga. |
 | GET/POST | `/impound-processes/:id/notifications` (+ `/:notificationId/issue`, `/waive`) | `impound:read` / `impound:notify` | Notificações legais do processo. |
 | GET | `/impound-processes/:id/charges` (+ `/charges/statement`) | `charging:read` | Ledger de encargos / memória de cálculo (diária I4). **B-LEG-M03-03b (contrato `m03_access@2026-12-05.b-leg-m03-03b`, fluxo 012 ativo):** a memória (`/charges/statement`) traz `paidTotal` e `balance` prontos do servidor (R-8: pago = líquido das linhas exigíveis quitadas, com os ajustes que as apontam; `balance` é o MESMO número do resumo público) e, em cada `subtotals[]`, `paid` e `balance` (o subtotal de `ADJUSTMENT` traz 0/0: o ajuste já entrou no líquido da linha que aponta). Sempre `asOf` e `asOfSource` (`now`, `frozen` ou `requested`). Com `?asOf=YYYY-MM-DD` simula a retirada naquela data (R-9) e exige TAMBÉM `charging:project` (e `screen:impound_charges`); sem ela → 403 `permission_required`, inclusive com `asOf` vazio. A data é comparada com hoje NA DATA LOCAL DO PÁTIO: anterior → 422 `as_of_in_past`; formato inválido, vazio ou repetido → 400 `invalid_date`; processo congelado usa min(pedido, congelamento) com `asOfSource: "frozen"`. A resposta ganha `projection: { lines, total, balance, blocked? }`: as diárias ainda não lançadas até a data, sem id e com `projected: true`, ao valor da tarifa vigente na entrada; sem serviço de diária ou sem tarifa → `blocked: "no_current_tariff"` e nenhuma linha. A simulação não grava nada (nem encargo nem evento de custódia). Auditoria `charging.statement.projected` só com `{asOfDate}`. |
@@ -1738,6 +1742,21 @@ As três leituras abaixo exigem `fiscal_documents:read`, organização do ator a
 
 **Erros.** `403 permission_required`; `404 process_not_found` ou `document_not_found` em leitura por processo; `409 document_not_printable` para estado diferente de `CONFIRMED`/`CANCELLED`; `409 document_not_available` sem referência do emissor; `503 issuer_closed` quando a porta de produção está fechada; `503 issuer_unavailable` para falha do emissor, PDF inválido ou maior que 10 MiB; `400 process_ids_invalid` para resumo vazio, ID inválido ou mais de 100 entradas. Erro do PDF é JSON, sem cabeçalho nem byte de arquivo. A resposta pública e a auditoria não expõem emissor, credencial, snapshot privado, endereço, documento pessoal, URL ou chave de storage. `fiscal.document.print_requested` registra pedido atendido pelo serviço após validar os bytes; não atesta impressão física.
 
+### 3.17.2 Fiscal — rito antes de estorno, reabertura e ajuste manual (B-LEG-M07-04c)
+
+Fonte: `src/modules/fiscal/fiscal-reversal.guard.ts`. Um documento fiscal **vivo** — `DRAFT`, `PROCESSING`, `UNKNOWN`, `CONFIRMED` ou `CANCELLING` — exige o rito fiscal concluído antes de estornar, reabrir ou ajustar o ledger do processo (D7, opção A do dono). A tentativa **falha fechada** com `422` (`code: FISCAL_RITO_REQUIRED`, `reason: fiscal_rito_required`) e **não grava nada** — zero estorno, zero ADJUSTMENT, zero evento, zero carimbo. `REJECTED` e `CANCELLED` são terminais e **não** bloqueiam. A consulta usa somente `tenant_id` do ator autenticado + `process_id` sob RLS/FORCE (papel `NOSUPERUSER NOBYPASSRLS`); nunca lê `tenant_id`/`yard_id` de body, header ou parâmetro.
+
+**Onde a trava se aplica** (os quatro escritores de estorno/reabertura):
+
+| Operação | Condição da D7 |
+|---|---|
+| `POST /impound-processes/:processId/charges/settle` (quitação/reconciliação) | somente quando há estorno de **líquido ≠ 0** (`estornosLiquidos.length > 0`); quitação comum e reconciliação sem estorno não consultam a D7 |
+| `POST /impound-processes/:processId/release/revert` | antes da primeira escrita de revogação |
+| `POST /impound-processes/:processId/charges` com `kind: ADJUSTMENT` | `total_amount` **diferente de zero** (positivo ou negativo); zero, `REMOVAL` e `ADDITIONAL` não consultam |
+| `PATCH /impound-processes/:processId` (correção da data de entrada) | somente quando o recálculo gera estorno de líquido ≠ 0 |
+
+**Ordem e preservação.** Sem a(s) permissão(ões) da rota, `403` antes de qualquer consulta fiscal; processo fora do pátio, de outra organização ou ausente, `404` uniforme (sem oráculo); a validação do alvo do ADJUSTMENT (`422`) precede a D7; `409` de idempotência/estado da rota permanece. O corpo do `422` não revela id, status, tipo, pátio ou organização da nota — mensagem estável, sem eco de dado interno.
+
 ---
 
 ### 3.N — Verificação de conteúdo de upload e egresso de arquivo (B-O6R-07b · Ω6R-SEC-004)
@@ -1824,7 +1843,7 @@ usuário-alvo na mesma transação da concessão; o usuário precisa entrar nova
 
 ## 5. Permissões e contratos de cobrança/pagamento (B-LEG-M03-01)
 
-Versão canônica: `m03_access@2026-12-12.b-leg-m03-09a`, em
+Versão canônica: `m03_access@2026-12-16.b-leg-m03-06a`, em
 `src/modules/charging/m03-access.contract.ts`. Rotas internas aplicáveis exigem cumulativamente o módulo
 contratado, a permissão do ato e a permissão `screen:*`; ausência de qualquer uma responde 403
 `FORBIDDEN/permission_required`. A organização vem somente do ator autenticado.
@@ -1838,6 +1857,12 @@ contratado, a permissão do ato e a permissão `screen:*`; ausência de qualquer
   cancelar ou gerar cobrança on-line.
 - Os fluxos legados `013`, `015`, `017`–`023`, `025` e `034` têm família de erro e escopo de idempotência
   congelados no contrato. `implementation: planned` não publica rota nem antecipa os blocos financeiros seguintes.
+- **Ingresso de evento do provedor (fluxo `018`, B-LEG-M03-06a).** O fluxo `018` está `active` SOMENTE para o
+  ingresso durável do evento do provedor da taxa de pátio: recebimento, recibo global idempotente
+  `(provider, external_event_id)` e entrega na fila durável de reconciliação, com reconsulta server-side e
+  consumidor fail-closed (zero efeito financeiro). A quitação financeira do pátio é da 05b e não faz parte deste
+  fluxo; a ausência de tarifa ou valor na reconsulta mantém o evento retomável (`pending_reconciliation`), nunca
+  baixa um valor zerado.
 - O portal público não recebe papel ou token do ERP; permanece em BFF/sessão opaca e allowlist próprios.
 - **Fronteiras de pagamento (B-LEG-M03-09a).** A quitação manual (`charges/settle`, fluxo `015`) e a cobrança
   on-line (`online-payment`, fluxo `017`) recusam, ANTES de qualquer normalização, leitura de valor ou escrita,

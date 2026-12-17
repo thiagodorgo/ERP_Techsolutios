@@ -968,12 +968,18 @@ test("S7 · legado LOTTED congelado há 5 dias: arremate converte o legado em LE
   const sale = await outcome(auction.recordSale(who(ctx), ctx.processId, saleBody("8000.00", 3)));
   const afterSale = { arremate: sale, congelado: (await processOf(ctx)).frozenAt !== undefined, diarias: await dailyCount(ctx), periodosAbertos: (await suspensionsOf(ctx)).filter((suspensao) => suspensao.to === undefined).length };
   await auction.closeAuction(who(ctx), ctx.processId, { round_number: 3, payment_confirmed: true });
-  const frozenAtClose = (await processOf(ctx)).frozenAt?.getTime() === (await lastEventAt(ctx, "AUCTION_CLOSED"));
+  // Prova independente de relógio (falso vermelho do S7 no CI): a propriedade durável de "o encerramento reusa o
+  // congelamento do arremate" é frozenAt == instante do evento AUCTION_SOLD do arremate (o repositório grava
+  // frozenAt a partir de event.occurredAt no arremate e não o altera no encerramento). A comparação antiga
+  // (frozenAt != ocorreu AUCTION_CLOSED) pressupunha arremate e encerramento em milissegundos distintos.
+  const frozenAtClose = (await processOf(ctx)).frozenAt?.getTime();
+  const congelamentoReusadoDoArremate = frozenAtClose !== undefined && frozenAtClose === (await lastEventAt(ctx, "AUCTION_SOLD"));
+  const encerramentoGravado = (await lastEventAt(ctx, "AUCTION_CLOSED")) !== undefined;
   const seqs = await dailySeqs(ctx);
   const dist = await createMemoryAuctionSettlementService().distribute(who(ctx), ctx.processId, {});
   assert.deepEqual(
-    { afterSale, congelamentoNoEncerramento: frozenAtClose, seqs, ...cascadeOf(dist) },
-    { afterSale: { arremate: "aceito", congelado: true, diarias: 5, periodosAbertos: 0 }, congelamentoNoEncerramento: false, seqs: [1, 2, 3, 4, 5], creditoDoPatio: "350.00", saldoDoExDono: "7650.00", somaDoRateioIgualAoLance: true },
+    { afterSale, congelamentoReusadoDoArremate, encerramentoGravado, seqs, ...cascadeOf(dist) },
+    { afterSale: { arremate: "aceito", congelado: true, diarias: 5, periodosAbertos: 0 }, congelamentoReusadoDoArremate: true, encerramentoGravado: true, seqs: [1, 2, 3, 4, 5], creditoDoPatio: "350.00", saldoDoExDono: "7650.00", somaDoRateioIgualAoLance: true },
   );
 });
 

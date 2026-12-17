@@ -50,7 +50,7 @@ jobs:
     # rodava de fato no CI — o gate era ilusório.
     services:
       postgres:
-        image: postgres:16
+        image: public.ecr.aws/docker/library/postgres:16
         env:
           POSTGRES_DB: erp_techsolutions
           POSTGRES_USER: postgres
@@ -63,7 +63,7 @@ jobs:
           --health-timeout 5s
           --health-retries 5
       redis:
-        image: redis:7
+        image: public.ecr.aws/docker/library/redis:7
         ports:
           - 6379:6379
         options: >-
@@ -165,7 +165,7 @@ jobs:
 
     services:
       postgres:
-        image: postgres:16
+        image: public.ecr.aws/docker/library/postgres:16
         env:
           POSTGRES_DB: erp_techsolutions
           POSTGRES_USER: postgres
@@ -178,7 +178,7 @@ jobs:
           --health-timeout 5s
           --health-retries 5
       redis:
-        image: redis:7
+        image: public.ecr.aws/docker/library/redis:7
         ports:
           - 6379:6379
         options: >-
@@ -431,7 +431,7 @@ jobs:
 
     services:
       postgres:
-        image: postgres:16
+        image: public.ecr.aws/docker/library/postgres:16
         env:
           POSTGRES_DB: erp_techsolutions
           POSTGRES_USER: postgres
@@ -444,7 +444,7 @@ jobs:
           --health-timeout 5s
           --health-retries 5
       redis:
-        image: redis:7
+        image: public.ecr.aws/docker/library/redis:7
         ports:
           - 6379:6379
         options: >-
@@ -612,3 +612,5 @@ jobs:
           API_IMAGE: erp-techsolutions-api:ci-smoke
           API_PORT: "3101"
           SMOKE_COMPOSE_BUILD: "0"
+          # O compose de produção permanece igual; este overlay troca só as imagens-base no CI.
+          SMOKE_COMPOSE_EXTRA_FILE: docker-compose.ci.yml

@@ -1,0 +1,216 @@
+// B-NFSE-TELA · F1 (memória) — lista global paginada de documentos fiscais (GET /fiscal/documents).
+// O produto exercitado é o serviço em memória com autorizador de escopo injetável: T-01 isola pátio e
+// falha fechado no escopo vazio (mutação M-01 remove o filtro de escopo); T-02 exige paginação, filtros,
+// Decimal canônico ("150.00", nunca Number) e STUCK derivado no servidor (threshold de 2 dias, mutação
+// M-06 derruba o threshold); T-04 exige a allowlist do item listado e a validação da query (mutação M-04
+// injeta campo proibido — nada de CPF/CNPJ, snapshot, segredo ou tenant_id).
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import test from "node:test";
+
+process.env.CORE_SAAS_PERSISTENCE = "memory";
+process.env.LOG_LEVEL = "silent";
+
+const {
+  AllowMemoryFiscalYardAuthorizer,
+  createMemoryFiscalDocumentService,
+  FiscalDocumentService,
+  getMemoryFiscalDocumentRepositoryForTests,
+  resetFiscalDocumentRuntimeForTests,
+} = await import("../src/modules/fiscal/fiscal-document.service.js");
+const { createMemoryFiscalService, resetFiscalRuntimeForTests } = await import("../src/modules/fiscal/fiscal.service.js");
+const { getMemoryProcessPartyRoleRepositoryForTests } = await import("../src/modules/parties/process-party.service.js");
+const { toFiscalDocumentPageItemDto, toFiscalDocumentReadDto, toFiscalDocumentDto } = await import("../src/modules/fiscal/fiscal.dto.js");
+const { resolveUserAccessScope } = await import("../src/modules/core-saas/access-scope/user-access-scope.js");
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function actor(tenantId: string) {
+  return {
+    tenantId,
+    userId: randomUUID(),
+    roles: ["manager"],
+    permissions: ["fiscal_documents:read"],
+  };
+}
+
+function seedDoc(tenantId: string, fields: {
+  yardId: string; status: string; totalAmount: string;
+  issuedAt?: Date | null; createdAt?: Date; number?: string | null;
+  externalId?: string | null; failureCode?: string | null;
+}) {
+  return {
+    id: randomUUID(),
+    tenantId,
+    processId: randomUUID(),
+    chargeId: randomUUID(),
+    yardId: fields.yardId,
+    documentType: "NFSE",
+    status: fields.status,
+    number: fields.number ?? null,
+    accessKey: "ACESSO-SEGREDO",
+    totalAmount: fields.totalAmount,
+    currency: "BRL",
+    recipientRole: "OWNER",
+    recipientSnapshot: { partyId: randomUUID(), displayName: "Tomador", documentType: "CPF", documentKey: "39053344705" },
+    classificationId: randomUUID(),
+    taxRuleId: randomUUID(),
+    issuerSettingId: randomUUID(),
+    serviceSnapshot: { serviceCode: "06.04", description: "Estadia" },
+    actorId: randomUUID(),
+    clientActionId: `ca-${randomUUID()}`,
+    payloadDigest: "digest-segredo",
+    dispatchState: "DONE",
+    externalId: fields.externalId ?? null,
+    issuedAt: fields.issuedAt ?? null,
+    failureCode: fields.failureCode ?? null,
+    createdAt: fields.createdAt ?? new Date(),
+    updatedAt: new Date(),
+  };
+}
+
+class ScopedFiscalYardAuthorizer {
+  constructor(private readonly options: { organizationWide?: boolean; yardIds?: readonly string[] }) {}
+  async assertAccess(): Promise<void> {
+    throw new Error("assertAccess não é usado no caminho de lista");
+  }
+  async resolveAccessScope() {
+    return resolveUserAccessScope([
+      ...(this.options.organizationWide ? [{ type: "ORGANIZATION", resourceId: null }] : []),
+      ...(this.options.yardIds ?? []).map((yardId) => ({ type: "YARD", resourceId: yardId })),
+    ] as const);
+  }
+}
+
+function serviceScoped(yardIds: readonly string[], organizationWide = false) {
+  return new FiscalDocumentService(
+    getMemoryFiscalDocumentRepositoryForTests(),
+    createMemoryFiscalService(),
+    getMemoryProcessPartyRoleRepositoryForTests(),
+    new ScopedFiscalYardAuthorizer({ yardIds, organizationWide }) as never,
+  );
+}
+
+test("T-01 memória: lista e resumo respeitam o escopo de pátio; escopo vazio falha fechado (M-01)", async () => {
+  resetFiscalRuntimeForTests();
+  resetFiscalDocumentRuntimeForTests();
+  const tenantId = randomUUID();
+  const repo = getMemoryFiscalDocumentRepositoryForTests();
+  const yardA = randomUUID();
+  const yardB = randomUUID();
+  repo.seedDocumentForTests(seedDoc(tenantId, { yardId: yardA, status: "DRAFT", totalAmount: "10.00" }) as never);
+  repo.seedDocumentForTests(seedDoc(tenantId, { yardId: yardB, status: "CONFIRMED", totalAmount: "99.90" }) as never);
+  const who = actor(tenantId);
+
+  const result = await serviceScoped([yardA]).listFiscalDocuments(who, {});
+  assert.equal(result.pagination.totalItems, 1, "só o pátio concedido fica visível");
+  assert.equal(result.items[0]!.yardId, yardA);
+  assert.equal(result.summary.total, 1, "o resumo conta o mesmo universo do item");
+  assert.equal(result.summary.totalAmount, "10.00");
+  assert.equal(result.summary.byStatus.CONFIRMED, 0, "pátio B fica fora até do resumo");
+
+  const closed = await serviceScoped([]).listFiscalDocuments(who, {});
+  assert.deepEqual(closed.items, [], "escopo vazio não vaza linha");
+  assert.equal(closed.pagination.totalItems, 0);
+  assert.equal(closed.summary.total, 0);
+  assert.equal(closed.summary.totalAmount, "0.00");
+
+  const organizationWide = await serviceScoped([], true).listFiscalDocuments(who, {});
+  assert.equal(organizationWide.pagination.totalItems, 2, "ORGANIZATION enxerga todos os pátios");
+});
+
+test("T-02 memória: paginação, filtros, Decimal canônico e summary sob o universo; STUCK derivado no servidor (M-02/M-06)", async () => {
+  resetFiscalRuntimeForTests();
+  resetFiscalDocumentRuntimeForTests();
+  const tenantId = randomUUID();
+  const repo = getMemoryFiscalDocumentRepositoryForTests();
+  const yardA = randomUUID();
+  const yardB = randomUUID();
+  const now = Date.now();
+  repo.seedDocumentForTests(seedDoc(tenantId, { yardId: yardA, status: "PROCESSING", totalAmount: "150.00", issuedAt: new Date(now - 3 * DAY_MS), createdAt: new Date(now - 1000) }) as never);
+  repo.seedDocumentForTests(seedDoc(tenantId, { yardId: yardA, status: "PROCESSING", totalAmount: "50.00", issuedAt: new Date(now - 1 * DAY_MS), createdAt: new Date(now - 2000) }) as never);
+  repo.seedDocumentForTests(seedDoc(tenantId, { yardId: yardA, status: "DRAFT", totalAmount: "10.00", createdAt: new Date(now - 3000) }) as never);
+  repo.seedDocumentForTests(seedDoc(tenantId, { yardId: yardB, status: "REJECTED", totalAmount: "20.00", createdAt: new Date(now - 4000) }) as never);
+  const service = createMemoryFiscalDocumentService();
+  const who = actor(tenantId);
+
+  const page1 = await service.listFiscalDocuments(who, { pageSize: "2" });
+  assert.equal(page1.pagination.page, 1);
+  assert.equal(page1.pagination.pageSize, 2);
+  assert.equal(page1.pagination.totalItems, 4, "totalItems conta o universo filtrado por escopo/status/pátio");
+  assert.equal(page1.pagination.totalPages, 2);
+  assert.equal(page1.items.length, 2);
+  assert.equal(page1.items[0]!.totalAmount, "150.00", "ordem createdAt desc, id desc");
+  assert.equal(page1.items[1]!.totalAmount, "50.00");
+
+  const page2 = await service.listFiscalDocuments(who, { page: "2", pageSize: "2" });
+  assert.deepEqual(page2.items.map((item) => item.totalAmount), ["10.00", "20.00"]);
+
+  assert.equal(page1.summary.total, 4, "summary conta o universo do escopo, não a página");
+  assert.equal(page1.summary.totalAmount, "230.00", "soma canônica com 2 casas, nunca Number");
+  assert.equal(page1.summary.stuck, 1, "só PROCESSING emitida há >= 2 dias");
+  assert.deepEqual(page1.summary.byStatus, {
+    DRAFT: 1, PROCESSING: 2, UNKNOWN: 0, CONFIRMED: 0, REJECTED: 1, CANCELLING: 0, CANCELLED: 0,
+  });
+
+  const processing = await service.listFiscalDocuments(who, { status: "PROCESSING" });
+  assert.equal(processing.pagination.totalItems, 2);
+  assert.ok(processing.items.every((item) => item.status === "PROCESSING"));
+  const recent = processing.items.find((item) => item.totalAmount === "50.00")!;
+  const old = processing.items.find((item) => item.totalAmount === "150.00")!;
+  assert.equal(recent.isStuck, false, "emitida há 1 dia NÃO está presa (threshold no servidor, não no relógio do navegador)");
+  assert.equal(old.isStuck, true, "emitida há 3 dias está presa");
+  assert.equal(typeof processing.items[0]!.totalAmount, "string", "totalAmount é string decimal, nunca Number");
+
+  const yardBOnly = await service.listFiscalDocuments(who, { yardId: yardB });
+  assert.equal(yardBOnly.pagination.totalItems, 1);
+  assert.equal(yardBOnly.items[0]!.totalAmount, "20.00");
+
+  const dto = toFiscalDocumentPageItemDto(processing.items[0]!);
+  assert.deepEqual(Object.keys(dto).sort(), [
+    "chargeId", "currency", "documentType", "id", "isStuck", "issuedAt", "number", "processId",
+    "recipientRole", "status", "totalAmount", "yardId",
+  ].sort());
+});
+
+test("T-04 memória: item listado usa allowlist e query inválida é recusada (M-04)", async () => {
+  resetFiscalRuntimeForTests();
+  resetFiscalDocumentRuntimeForTests();
+  const tenantId = randomUUID();
+  const repo = getMemoryFiscalDocumentRepositoryForTests();
+  repo.seedDocumentForTests(seedDoc(tenantId, {
+    yardId: randomUUID(), status: "PROCESSING", totalAmount: "150.00", issuedAt: new Date(),
+  }) as never);
+  const service = createMemoryFiscalDocumentService();
+  const who = actor(tenantId);
+
+  const result = await service.listFiscalDocuments(who, {});
+  const dto = toFiscalDocumentPageItemDto(result.items[0]!);
+  const allowed = ["id", "processId", "chargeId", "yardId", "documentType", "status", "isStuck", "totalAmount", "currency", "recipientRole", "number", "issuedAt"];
+  assert.deepEqual(Object.keys(dto).sort(), [...allowed].sort(), "allowlist estrita do item");
+  const serialized = JSON.stringify(dto);
+  for (const forbidden of ["tenantId", "recipientSnapshot", "serviceSnapshot", "accessKey", "externalId", "clientActionId", "payloadDigest", "classificationId", "taxRuleId", "issuerSettingId", "actorId", "dispatchState"]) {
+    assert.equal(serialized.includes(forbidden), false, `campo proibido vaza no DTO: ${forbidden}`);
+  }
+
+  for (const query of [{ status: "BOGUS" }, { yardId: "não-é-uuid" }, { page: "0" }, { pageSize: "101" }, { pageSize: "0" }]) {
+    await assert.rejects(service.listFiscalDocuments(who, query), (error: { reason?: string }) => error.reason === "list_query_invalid");
+  }
+});
+
+test("T-05 memória: DTO do read model devolve totalAmount como string decimal exata (M-02-DTO)", () => {
+  resetFiscalRuntimeForTests();
+  resetFiscalDocumentRuntimeForTests();
+  const tenantId = randomUUID();
+  const doc = seedDoc(tenantId, {
+    yardId: randomUUID(), status: "PROCESSING", totalAmount: "150.00", issuedAt: new Date(),
+  }) as never;
+
+  const readDto = toFiscalDocumentReadDto(doc);
+  assert.equal(typeof readDto.totalAmount, "string", "totalAmount no read DTO é string decimal, nunca Number");
+  assert.equal(readDto.totalAmount, "150.00", "o read DTO preserva as duas casas decimais exatas");
+
+  const statusDto = toFiscalDocumentDto(doc);
+  assert.equal(typeof statusDto.totalAmount, "string", "totalAmount no DTO de status é string decimal, nunca Number");
+  assert.equal(statusDto.totalAmount, "150.00", "o DTO de status preserva as duas casas decimais exatas");
+});
