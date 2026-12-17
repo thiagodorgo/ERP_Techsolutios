@@ -106,6 +106,11 @@ model Tenant {
   auction_events                AuctionEvent[]
   auction_event_changes         AuctionEventChange[]
   auction_lots                  AuctionLot[]
+  auction_lot_dispatches        AuctionLotDispatch[]
+  auction_lot_dispatch_items    AuctionLotDispatchItem[]
+  auction_lot_dispatch_attempts AuctionLotDispatchAttempt[]
+  auction_lot_dispatch_tokens   AuctionLotDispatchToken[]
+  auction_lot_dispatch_outboxes AuctionLotDispatchOutbox[]
   auction_result_imports        AuctionResultImport[]
   auction_result_import_rows    AuctionResultImportRow[]
   impound_daily_suspensions     ImpoundDailySuspension[]
@@ -329,6 +334,7 @@ model OfficialAuctioneer {
   tenant              Tenant   @relation(fields: [tenant_id], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "official_auctioneers_tenant_fk")
   branch              Branch?  @relation(fields: [tenant_id, branch_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "official_auctioneers_branch_fk")
   edict_assignments   AuctionEdictOfficialAuctioneer[]
+  lot_dispatches      AuctionLotDispatch[]
 
   @@unique([tenant_id, id])
   @@index([tenant_id, name], map: "official_auctioneers_tenant_name_idx")
@@ -6168,6 +6174,7 @@ model AuctionEvent {
   lots                        AuctionLot[]
   edicts                      AuctionEdict[]
   result_imports              AuctionResultImport[]
+  lot_dispatches              AuctionLotDispatch[]
 
   @@unique([tenant_id, id])
   @@unique([tenant_id, created_by, client_action_id])
@@ -6218,6 +6225,7 @@ model AuctionLot {
   tenant                      Tenant         @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   event                       AuctionEvent   @relation(fields: [tenant_id, event_id], references: [tenant_id, id], onDelete: Restrict)
   process                     ImpoundProcess @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict)
+  dispatch_items              AuctionLotDispatchItem[]
 
   @@unique([tenant_id, id])
   @@unique([tenant_id, event_id, process_id])
@@ -6275,11 +6283,7 @@ model AuctionResultImportRow {
 }
 
 // B-LEG-M06-09 (F1) — envio do lote ao leiloeiro. RLS FORCE, tenant-first.
-// Modelos SCALAR-ONLY: os vínculos de FK (composite, tenant-first) estão raw-only na migração
-// `20261216000000_add_auction_lot_dispatch` e NÃO são modelados aqui para não tocar em
-// Tenant/AuctionEvent/OfficialAuctioneer/AuctionLot fora do escopo da fatia.
-// `auction_lot_dispatch_outboxes.idempotency_key` é UNIQUE real (pg_constraint contype='u'),
-// raw-only na migração (Prisma `@@unique` geraria índice, não constraint) — ver comentário no modelo.
+// As relações compostas espelham as FKs da migração para manter o schema Prisma sem drift.
 model AuctionLotDispatch {
   id              String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id       String    @db.Uuid
@@ -6294,6 +6298,13 @@ model AuctionLotDispatch {
   updated_by      String    @db.Uuid
   created_at      DateTime  @default(now()) @db.Timestamptz(6)
   updated_at      DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
+  tenant          Tenant    @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  event           AuctionEvent @relation(fields: [tenant_id, event_id], references: [tenant_id, id], onDelete: Restrict)
+  auctioneer      OfficialAuctioneer @relation(fields: [tenant_id, auctioneer_id], references: [tenant_id, id], onDelete: Restrict)
+  items           AuctionLotDispatchItem[]
+  attempts        AuctionLotDispatchAttempt[]
+  tokens          AuctionLotDispatchToken[]
+  outboxes        AuctionLotDispatchOutbox[]
 
   @@unique([tenant_id, id])
   @@index([tenant_id, event_id])
@@ -6307,6 +6318,9 @@ model AuctionLotDispatchItem {
   dispatch_id String   @db.Uuid
   lot_id      String   @db.Uuid
   created_at  DateTime @default(now()) @db.Timestamptz(6)
+  tenant      Tenant   @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  dispatch    AuctionLotDispatch @relation(fields: [tenant_id, dispatch_id], references: [tenant_id, id], onDelete: Restrict)
+  lot         AuctionLot @relation(fields: [tenant_id, lot_id], references: [tenant_id, id], onDelete: Restrict)
 
   @@unique([tenant_id, id])
   @@index([tenant_id, dispatch_id])
@@ -6326,6 +6340,8 @@ model AuctionLotDispatchAttempt {
   started_at   DateTime? @db.Timestamptz(6)
   completed_at DateTime? @db.Timestamptz(6)
   created_at   DateTime  @default(now()) @db.Timestamptz(6)
+  tenant       Tenant    @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  dispatch     AuctionLotDispatch @relation(fields: [tenant_id, dispatch_id], references: [tenant_id, id], onDelete: Restrict)
 
   @@unique([tenant_id, id])
   @@index([tenant_id, dispatch_id])
@@ -6343,24 +6359,26 @@ model AuctionLotDispatchToken {
   used_at     DateTime? @db.Timestamptz(6)
   revoked_at  DateTime? @db.Timestamptz(6)
   created_at  DateTime  @default(now()) @db.Timestamptz(6)
+  tenant      Tenant    @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  dispatch    AuctionLotDispatch @relation(fields: [tenant_id, dispatch_id], references: [tenant_id, id], onDelete: Restrict)
 
   @@unique([tenant_id, id])
   @@index([tenant_id, dispatch_id])
   @@map("auction_lot_dispatch_tokens")
 }
 
-// B-LEG-M06-09 (F1) — outbox da criação (atomicidade com o cabeçalho). `idempotency_key` é
-// UNIQUE raw-only na migração (CONSTRAINT real no CREATE TABLE), porque o teste drill exige
-// pg_constraint contype='u'; `@@unique` aqui geraria índice, então NÃO o modelamos.
+// B-LEG-M06-09 (F1) — outbox da criação (atomicidade com o cabeçalho).
 model AuctionLotDispatchOutbox {
   id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id       String   @db.Uuid
   dispatch_id     String   @db.Uuid
-  idempotency_key String
+  idempotency_key String   @unique(map: "auction_lot_dispatch_outboxes_idempotency_key_key")
   event_type      String
   payload         Json?
   status          String   @default("PENDING")
   created_at      DateTime @default(now()) @db.Timestamptz(6)
+  tenant          Tenant   @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  dispatch        AuctionLotDispatch @relation(fields: [tenant_id, dispatch_id], references: [tenant_id, id], onDelete: Restrict)
 
   @@unique([tenant_id, id])
   @@index([tenant_id, dispatch_id])
