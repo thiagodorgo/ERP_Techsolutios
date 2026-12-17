@@ -1324,6 +1324,8 @@ const NOVAS: ReadonlyMap<string, string> = new Map([
   [k("L1", "src/modules/fiscal/fiscal-reversal.guard.ts", "-.assertFiscalRitoInTx", "executor.fiscalDocument", "fiscalDocument.findFirst", "fiscal_documents", "PARAMETRO(executor)", "×1"), "B-LEG-M07-04c (D7): o rito fiscal consulta o primeiro documento fiscal VIVO (DRAFT/PROCESSING/UNKNOWN/CONFIRMED/CANCELLING) do processo via `executor.fiscalDocument.findFirst` — leitura única da D7, no executor (tx) da transação que vai gravar (mesma tx ⇒ rollback único). O predicado repete `tenant_id` (D7_TENANT_SCOPE) + `process_id` + status vivo e seleciona só `id`; todo chamador passa o executor do callback de `withTenantRls` (GUC da organização já setado) ou a role efêmera NOSUPERUSER NOBYPASSRLS nos testes. Acesso escopado por organização, sem cruzar tenant. Chave registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m07-04c-fiscal-rite-t13.json."],
   [k("L2", "src/modules/impound-payments/impound-payment-prisma.repository.ts", "new RlsPrismaImpoundPaymentRepository(prisma)", "CRU", "×1"), "B-LEG-M03-06a: a fábrica recebe o client raiz, mas devolve somente o envoltório RLS; cada operação do ingresso executa no callback de withTenantRls e repete tenant_id nos predicados e dados. Chave colada da saída do gerador oficial e registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m03-06a-provider-event-t13.json."],
   [k("L2", "src/modules/impound-payments/impound-payment.service.ts", "new RlsPrismaImpoundPaymentRepository(client)", "PARAMETRO(client)", "×1"), "B-LEG-M03-06a: o serviço constrói o mesmo envoltório RLS sobre o client injetado; recebimento, recibo idempotente e entrega à fila usam transações tenant-scoped, sem efeito financeiro. Chave colada da saída do gerador oficial e registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m03-06a-provider-event-t13.json."],
+  // B-LEG-M08-08-F2 (CA-31 / E7, fixvolta-pr910): a chave nova do gate de versão do acervo de veículos.
+  [k("L1", "src/modules/legacy-import/importers/m08-prisma.target.ts", "-.assertNoExistingLegacyVehicleArchiveVersion", "tx.historicalRecord", "historicalRecord.findFirst", "historical_records", "PARAMETRO(tx)", "×1"), "B-LEG-M08-08-F2 (CA-31/E7): assertNoExistingLegacyVehicleArchiveVersion é o gate de versão do acervo imutável de veículos, chamado como 1ª instrução de archive com o tx do callback de withTenantRls(client, actor.tenantId, ...) de createPrismaM08PeopleTarget.runTable (GUC da organização já setado); historicalRecord.findFirst repete tenant_id ao filtrar source_table='veiculos' e payload_schema_version='veiculos@1' e, se achar @1, lança legacy_vehicle_archive_version_exists fechando a escrita de @2. Provada por T-F2-VERSAO-GATE sob papel NOSUPERUSER NOBYPASSRLS (CA-31, M35). Chave registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m08-08f2-version-gate-t13.json."],
 ]);
 
 const REMOVIDAS_POSTERIORES: ReadonlyMap<string, string> = new Map([
@@ -1615,4 +1617,9 @@ test("T13 · ratchet semântico: congelado com motivo por chave, 31 formas verme
       rmSync(dir, { recursive: true, force: true });
     }
   });
+});
+
+test("T-A25 nenhuma permissao nova para o carregador M08", () => {
+  const catalog = readFileSync(path.join(REPO_ROOT, "src/modules/core-saas/permissions/catalog.ts"), "utf8");
+  assert.doesNotMatch(catalog, /["'`]legacy:m08:[^"'`]+["'`]/);
 });
