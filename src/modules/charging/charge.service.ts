@@ -1333,6 +1333,8 @@ async function runManualSettlementInUnit(unit: SettlementUnitContext, input: Man
   const requestedIds = parsed.kind === "settlement" ? parsed.chargeIds : undefined;
   const selection = selectSettlementLines(state, ledger, requestedIds, parsed.amountCents);
   const estornos = buildEstornoInstructions(state, ledger);
+  const estornosLiquidos = estornos.filter((estorno) => dailyNetCents(estorno.dailyChargeId, ledger) !== 0); // D7_NET_REVERSAL
+  if (estornosLiquidos.length > 0) await unit.assertFiscalRitoBeforeReversal(tenantId, processId); // D7_SETTLE_REVERSAL
   // (4b) ATO DE RECONCILIAÇÃO — devido ZERO: nenhum dinheiro muda de mão, então NÃO há conta, título,
   // recebimento, recibo nem linha em impound_manual_settlements (a tabela exige title_id/entry_id NOT NULL e
   // CHECK amount > 0 — nenhum predicado é afrouxado). O ato faz só o que o legado fazia: estorno residual das
