@@ -2,12 +2,21 @@ import { createHash } from "node:crypto";
 
 import type { LegacyHistoricalRecordInput, LegacyHistoricalRecordMapInput } from "./legacy-import.types.js";
 import type { LegacyColumnPlan } from "./legacy-column-plan.js";
-import { isLegacyArchiveSourceTable, payloadSchemaVersion as archivePayloadSchemaVersion } from "../legacy-archive/legacy-archive.types.js";
+import {
+  isLegacyArchiveSourceTable,
+  payloadSchemaVersion as archivePayloadSchemaVersion,
+  preserveLegacyVehicleAttachmentValue,
+  LEGACY_M08_VEICULOS_ATTACHMENT_COLUMNS,
+} from "../legacy-archive/legacy-archive.types.js";
 import {
   classifyLegacyImportRow,
   legacyIssueKeyRef,
 } from "./legacy-import-issues.service.js";
 import type { LegacyImportIssueDraft } from "./legacy-import-issues.types.js";
+
+// B-LEG-M08-08 F2 (EMENDA-ANEXO G1): as 13 colunas de anexo de veiculos preservam o valor original
+// no payload privado veiculos@2, sem virar anexo físico nem placeholder de ingestão.
+const LEGACY_M08_VEICULOS_ATTACHMENT_COLUMN_SET: ReadonlySet<string> = new Set(LEGACY_M08_VEICULOS_ATTACHMENT_COLUMNS);
 
 export type LegacySourceRow = Readonly<Record<string, unknown>>;
 
@@ -56,6 +65,10 @@ export function transformLegacyRow(plan: LegacyTableTransform, row: LegacySource
       case "credential_removed":
         break;
       case "historical_attachment":
+        if (plan.table === "veiculos" && LEGACY_M08_VEICULOS_ATTACHMENT_COLUMN_SET.has(column.column)) {
+          payload[column.column] = preserveLegacyVehicleAttachmentValue(column.column, value);
+          break;
+        }
         if (value !== null && value !== "") {
           attachments.push({ sourceColumn: column.column, kind: "legacy_base64", status: "pending_ingestion" });
         }

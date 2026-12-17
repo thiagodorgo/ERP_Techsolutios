@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m08-08f2-version-gate-t13",
+  "reason": "Registra no ratchet T13 a chave nova do gate de versão do acervo de veículos (B-LEG-M08-08-F2, CA-31/E7, fixvolta-pr910): assertNoExistingLegacyVehicleArchiveVersion executa historicalRecord.findFirst sob o tx de withTenantRls.",
+  "decisionRef": "B-LEG-M08-08-F2 (CA-31 · E7 · fixvolta-pr910)",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/importers/m08-prisma.target.ts\t-.assertNoExistingLegacyVehicleArchiveVersion\ttx.historicalRecord\thistoricalRecord.findFirst\thistorical_records\tPARAMETRO(tx)\t×1",
+      "reason": "B-LEG-M08-08-F2 (CA-31/E7): assertNoExistingLegacyVehicleArchiveVersion é o gate de versão do acervo imutável de veículos — na 1ª instrução de archive recebe o tx do callback de withTenantRls(client, actor.tenantId, ...) de createPrismaM08PeopleTarget.runTable (GUC da organização já setado) e historicalRecord.findFirst repete tenant_id ao filtrar source_table='veiculos' e payload_schema_version='veiculos@1'; encontrar @1 lança legacy_vehicle_archive_version_exists e fecha a escrita de @2. O findFirst lê uma única linha FORCE RLS e não cruza organização. Provada por T-F2-VERSAO-GATE sob papel NOSUPERUSER NOBYPASSRLS (CA-31, mutação M35)."
+    }
+  ]
+}
