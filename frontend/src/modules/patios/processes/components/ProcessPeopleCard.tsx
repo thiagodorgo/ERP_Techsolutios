@@ -41,7 +41,9 @@ export function ProcessPeopleCard({ processId, context, canUpdate, onChanged, ap
   const [correcting, setCorrecting] = useState(false);
   const active = people.items.filter((item) => !item.endedAt);
   const ended = people.items.filter((item) => item.endedAt);
+  const expandedActive = active.find((item) => item.id === expandedId);
   const hasOwner = active.some((item) => item.role === "OWNER");
+  const missingRoles = roles.filter((option) => !active.some((item) => item.role === option.value));
   const owner = active.find((item) => item.role === "OWNER");
   const ownerHasAddress = Boolean(currentContact(owner?.snapshot.contacts, "ADDRESS")?.street);
 
@@ -99,12 +101,17 @@ export function ProcessPeopleCard({ processId, context, canUpdate, onChanged, ap
   }
 
   const readiness = hasOwner ? (ownerHasAddress ? "Para notificar: endereço do proprietário informado" : "Para notificar: falta o endereço do proprietário") : "Próximo requisito: identificar o proprietário";
-  const roleRows = active.map((item) => <div key={item.id} role="listitem" style={appearance === "A" ? { minWidth: 0, border: "1px solid var(--color-border)", borderRadius: "var(--radius-md)", padding: "var(--space-8)" } : undefined}>
-    <button type="button" className="pat-os-tab" style={{ maxHeight: 44, width: "100%", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", textAlign: "left" }} title={`${item.roleLabel} · ${item.snapshot.displayName} · ${item.snapshot.document ?? "sem documento"}`} aria-expanded={expandedId === item.id} onClick={() => setExpandedId((current) => current === item.id ? null : item.id)}>{item.roleLabel} · {item.snapshot.displayName} · {item.snapshot.document ?? "sem documento"} · {currentContact(item.snapshot.contacts, "ADDRESS")?.street ? "com endereço" : "sem endereço"}</button>
-    {expandedId === item.id ? detail(item) : null}
+  const missingRoleRows = missingRoles.map((option) => <div key={option.value} role="listitem" style={{ minWidth: 0, border: "1px dashed var(--border-subtle)", borderRadius: "var(--radius-8)", padding: "var(--space-12)", background: "var(--surface-panel-muted)" }}>
+    <strong>{option.label}</strong><p>Não registrado</p>{canUpdate ? <Button type="button" size="sm" variant="secondary" onClick={() => { setRole(option.value); setFormOpen(true); }}>Registrar {option.label.toLowerCase()}</Button> : null}
+  </div>);
+  const roleRows = active.map((item) => <div key={item.id} role="listitem" style={{ minWidth: 0, border: "1px solid var(--border-subtle)", borderRadius: "var(--radius-8)", padding: appearance === "A" ? "var(--space-12)" : "var(--space-6)", background: expandedId === item.id ? "var(--surface-panel-muted)" : "var(--surface-panel)" }}>
+    <button type="button" style={{ width: "100%", minHeight: appearance === "A" ? 96 : 28, border: 0, padding: 0, background: "transparent", color: "var(--text-primary)", cursor: "pointer", textAlign: "left", overflow: "hidden", display: appearance === "A" ? "flex" : "grid", flexDirection: "column", alignItems: "start", justifyContent: "center", gap: appearance === "A" ? 6 : 4, gridTemplateColumns: appearance === "B" ? "minmax(120px, 1fr) minmax(120px, 1fr) minmax(110px, 1fr) minmax(110px, 1fr)" : "minmax(100px, 1fr) minmax(100px, 1fr) minmax(80px, 1fr)" }} title={`${item.roleLabel} · ${item.snapshot.displayName} · ${item.snapshot.document ?? "sem documento"}`} aria-expanded={expandedId === item.id} onClick={() => setExpandedId((current) => current === item.id ? null : item.id)}>
+      {appearance === "A" ? <><small style={{ color: "var(--text-secondary)", textTransform: "uppercase", fontWeight: 700 }}>{item.roleLabel}</small><strong>{item.snapshot.displayName}</strong><span>{item.snapshot.document ?? "sem documento"}</span><small>{currentContact(item.snapshot.contacts, "ADDRESS")?.street ? "com endereço" : "sem endereço"}</small></> : <><strong style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: "100%" }}>{item.roleLabel}</strong><span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: "100%" }}>{item.snapshot.displayName}</span><span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: "100%" }}>{item.snapshot.document ?? "sem documento"}</span>{appearance === "B" ? <span>{currentContact(item.snapshot.contacts, "ADDRESS")?.street ? "com endereço" : "sem endereço"}</span> : null}</>}
+    </button>
+    {appearance !== "A" && expandedId === item.id ? detail(item) : null}
   </div>);
 
-  return <Card title="Pessoas do processo"><div data-people-appearance={appearance}>
+  return <Card title="Pessoas do processo" action={canUpdate && !people.loading && !people.denied && !people.error && missingRoles.length > 0 ? <Button type="button" onClick={() => { setRole(missingRoles[0].value); setFormOpen(true); }}>Registrar pessoa</Button> : undefined}><div data-people-appearance={appearance}>
     {people.loading ? <p role="status">Carregando pessoas…</p> : null}
     {people.denied ? <Alert title="Acesso não permitido" tone="warning">Seu perfil não pode consultar as pessoas deste processo.</Alert> : null}
     {people.error ? <Alert title="Não foi possível carregar" tone="warning">{people.error} <Button type="button" variant="secondary" onClick={() => void people.reload()}>Tentar novamente</Button></Alert> : null}
@@ -115,12 +122,11 @@ export function ProcessPeopleCard({ processId, context, canUpdate, onChanged, ap
       </div> : null}
       {appearance !== "C" ? <p>{readiness} · Para liberar: escolha quem retira.</p> : null}
       {!hasOwner && canUpdate ? <Button type="button" variant="secondary" onClick={() => { setRole("OWNER"); setFormOpen(true); }}>Registrar proprietário</Button> : null}
-      {people.items.length === 0 ? <p>Nenhuma pessoa registrada neste processo.</p> : appearance === "C" ? <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 2fr) minmax(220px, 1fr)", gap: "var(--space-16)" }}><div role="list">{roleRows}</div><Card title="Prontidão"><p>{readiness}</p><p>Para liberar: escolha quem retira.</p></Card></div> : <div role="list" style={appearance === "A" ? { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: "var(--space-8)" } : undefined}>{appearance === "B" ? <p>Papel · Pessoa · Documento · Situação</p> : null}{roleRows}</div>}
+      {people.items.length === 0 ? <p>Nenhuma pessoa registrada neste processo.</p> : appearance === "C" ? <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "var(--space-16)", alignItems: "start" }}><div role="list" style={{ display: "grid", gap: "var(--space-4)", alignContent: "start" }}>{roleRows}{missingRoleRows}</div><Card title="Prontidão"><p>{readiness}</p><p>Para liberar: escolha quem retira.</p></Card></div> : <><div role="list" style={{ display: "grid", gridTemplateColumns: appearance === "A" ? "repeat(auto-fit, minmax(180px, 1fr))" : undefined, gap: "var(--space-8)" }}>{appearance === "B" ? <p>Papel · Pessoa · Documento · Situação</p> : null}{roleRows}{missingRoleRows}</div>{appearance === "A" && expandedActive ? <div style={{ marginTop: "var(--space-12)", padding: "var(--space-16)", border: "1px solid var(--border-subtle)", borderRadius: "var(--radius-8)" }}>{detail(expandedActive)}</div> : null}</>}
       {ended.length > 0 ? <details><summary>Histórico de papéis · {ended.length} encerrado(s)</summary>{ended.map((item) => <div key={item.id}>{item.roleLabel} · {item.snapshot.displayName} · até {item.endedAt ? new Date(item.endedAt).toLocaleDateString("pt-BR") : "—"}{expandedId === item.id ? detail(item) : <Button type="button" variant="ghost" onClick={() => setExpandedId(item.id)}>Ver retrato</Button>}</div>)}</details> : null}
       {financialInstitutionName ? <p>Financiamento: {financialInstitutionName}</p> : null}
       <p>Para trocar uma pessoa, encerre o papel e registre outro. Documento estrangeiro é aceito. Procurador precisa de referência da procuração.</p>
       <small>{context.permissions?.includes("parties:read_personal") ? "Os dados pessoais completos vêm do servidor para este perfil." : "Seu perfil vê nomes e documentos mascarados pelo servidor."}</small>
-      {canUpdate ? <Button type="button" onClick={() => setFormOpen(true)}>Registrar pessoa</Button> : null}
     </> : null}
     {actionError ? <div role="alert">{actionError}</div> : null}
     {endingId && canUpdate ? <Modal title="Encerrar papel" open={Boolean(endingId)} onClose={() => setEndingId(null)}><p>O retrato deste papel ficará no histórico.</p><Button type="button" variant="secondary" onClick={() => setEndingId(null)}>Cancelar</Button><Button type="button" disabled={people.saving} onClick={() => void people.end(endingId).then(() => { setEndingId(null); onChanged(); }).catch(() => setActionError("Não foi possível encerrar o papel."))}>Confirmar encerramento</Button></Modal> : null}
@@ -134,7 +140,7 @@ export function ProcessPeopleCard({ processId, context, canUpdate, onChanged, ap
     </Modal> : null}
     {formOpen && canUpdate ? <Modal title="Registrar pessoa" open={formOpen} size="lg" onClose={() => setFormOpen(false)}>
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: "var(--space-16)" }}>
-          <label className="ui-field">Papel<select className="ui-input" value={role} onChange={(event) => setRole(event.target.value as ProcessPartyRole)}>{roles.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
+          <label className="ui-field">Papel<select className="ui-input" value={role} onChange={(event) => setRole(event.target.value as ProcessPartyRole)}>{roles.map((option) => <option key={option.value} value={option.value} disabled={!missingRoles.some((missing) => missing.value === option.value)}>{option.label}</option>)}</select></label>
           <label className="ui-field">Nome<input className="ui-input" value={name} onChange={(event) => setName(event.target.value)} /></label>
           <label className="ui-field">Tipo de documento<select className="ui-input" value={documentType} onChange={(event) => setDocumentType(event.target.value as typeof documentType)}><option value="CPF">CPF</option><option value="CNPJ">CNPJ</option><option value="FOREIGN">Documento estrangeiro</option></select></label>
           <label className="ui-field">Documento<input className="ui-input" value={document} onChange={(event) => setDocument(event.target.value)} /><small>Informe apenas os números, inclusive para documento estrangeiro.</small></label>
