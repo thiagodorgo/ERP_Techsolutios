@@ -367,6 +367,9 @@ test("T-4/T-5 menu móvel preserva permissão e fecha ao navegar", async () => {
     const trigger = elements(view.container, (el) => el.getAttribute("aria-label") === "Abrir menu")[0];
     assert.equal(elements(view.container, (el) => el.getAttribute("aria-label")?.startsWith("Abrir notificações") ?? false).length, 0);
     await act(async () => trigger.click());
+    const hidden = nav.computeHiddenNavPaths(adaptBackendNavigationMenu(getMockNavigationMenu(undefined)), []);
+    const expectedGroups = nav.buildSidebarNav(["Administrador"], hidden, null).map((group) => ({ label: group.label, paths: group.items.map((item) => item.path) }));
+    assert.deepEqual(groupsOf(navOf(view.container)), expectedGroups, "gaveta reutiliza os mesmos grupos autorizados");
     const dashboard = elements(navOf(view.container), (el) => el.localName === "a" && text(el).includes("Dashboard"))[0];
     await act(async () => dashboard.click());
     assert.equal(trigger.getAttribute("aria-expanded"), "false");
@@ -387,6 +390,17 @@ test("T-3 Escape e fundo fecham a gaveta e liberam rolagem", async () => {
     const trigger = elements(view.container, (el) => el.getAttribute("aria-label") === "Abrir menu")[0];
     await act(async () => trigger.click());
     assert.equal(dom.doc.body.style.overflow, "hidden");
+    const drawer = elements(view.container, (el) => (el.getAttribute("class") ?? "").split(/\s+/).includes("ps-drawer"))[0];
+    for (const element of elements(drawer, () => true)) Object.assign(element, { getClientRects: () => [{}] });
+    const close = elements(drawer, (el) => el.getAttribute("aria-label") === "Fechar menu")[0];
+    const sair = elements(drawer, (el) => el.localName === "button" && text(el).trim() === "Sair")[0];
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    assert.equal(dom.doc.activeElement, close, "ao abrir, foco entra na gaveta");
+    close.focus();
+    await act(async () => { for (const listener of dom.doc.listeners.get("keydown") ?? []) listener({ key: "Tab", shiftKey: true, preventDefault: () => undefined }); });
+    assert.equal(dom.doc.activeElement, sair, "Shift+Tab no primeiro controle volta ao último");
+    await act(async () => { for (const listener of dom.doc.listeners.get("keydown") ?? []) listener({ key: "Tab", shiftKey: false, preventDefault: () => undefined }); });
+    assert.equal(dom.doc.activeElement, close, "Tab no último controle volta ao primeiro");
     await act(async () => {
       for (const listener of dom.doc.listeners.get("keydown") ?? []) listener({ key: "Escape", preventDefault: () => undefined });
     });
