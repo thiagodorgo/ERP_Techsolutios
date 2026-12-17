@@ -853,6 +853,22 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
       "PATCH /api/v1/price-tables/:priceTableId",
     ],
   },
+  {
+    id: "patios.presentations",
+    label: "Veículos a apresentar",
+    description: "Veículos liberados para reparo que têm de voltar ao pátio até o prazo do termo.",
+    path: "/patios/apresentacoes",
+    icon: "CalendarClock",
+    group: "tenant",
+    order: 281,
+    status: "implemented",
+    requiredPermissions: ["presentation:read"],
+    requiredModules: ["patios"],
+    tenantOnly: true,
+    relatedEndpoints: [
+      "GET /api/v1/impound-presentations",
+    ],
+  },
   // B-SAN3-18 (item 16, D3) — os 27 caminhos do menu web (`MVP_NAV_PATHS`) que estavam fora do registro e, por isso,
   // escapavam do esconde-fino. Entram governados pelo MÓDULO (`requiredModules`, ou núcleo), com `requiredPermissions: []`:
   // a permissão dessas páginas continua decidida pelo `PermissionGuard` da rota (frontend/src/App.tsx — a permissão de

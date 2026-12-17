@@ -16,6 +16,7 @@ import {
   type HistoricalAttachmentPieceRole,
 } from "../../legacy-archive/historical-attachment-origin.js";
 import { type LegacyPieceObjectStore } from "./legacy-media-object-store.js";
+import { type LegacyMediaVariant } from "./legacy-media-object-key.js";
 
 export type PendingObjectReconcileOutcome = "stored" | "replayed" | "object_absent" | "object_diverges" | "skipped";
 
@@ -36,6 +37,8 @@ type PendingRow = {
   readonly source_key: string;
   readonly source_column: string;
   readonly piece_role: string;
+  /** B-LEG-M14-01C F3: `null` = linha legada; senão valor fechado em `LEGACY_MEDIA_VARIANTS` (validado na escrita). */
+  readonly variant: string | null;
   readonly kind: string;
   readonly storage_key: string;
   readonly checksum_sha256: string;
@@ -80,6 +83,7 @@ export async function reconcilePendingLegacyObjects(
         source_key: true,
         source_column: true,
         piece_role: true,
+        variant: true,
         kind: true,
         storage_key: true,
         checksum_sha256: true,
@@ -115,6 +119,7 @@ export async function reconcilePendingLegacyObjects(
             sourceKey: row.source_key,
             sourceColumn: row.source_column,
             pieceRole: row.piece_role as HistoricalAttachmentPieceRole,
+            variant: row.variant as LegacyMediaVariant | null,
           },
           objectKey: row.storage_key,
           checksumSha256: row.checksum_sha256,

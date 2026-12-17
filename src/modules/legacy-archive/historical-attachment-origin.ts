@@ -1,11 +1,15 @@
 // B-LEG-M02-15b-fix (PR-1, R5/R6) — a ÚNICA porta de escrita em `historical_attachments`.
-// Uma peça = UMA linha, pela identidade natural (organização, sistema, tabela, chave da linha legada, coluna, papel),
-// garantida pelo índice único `historical_attachments_origin_piece_key`. Toda escrita do caminho M02 e do M14 entra
-// por aqui: `INSERT ... ON CONFLICT (6 colunas) DO NOTHING` + `SELECT ... FOR UPDATE` pela origem; nulos completados por
-// COALESCE; valor não nulo diferente = divergência (sem UPDATE); `stored` nunca é rebaixado nem reescrito.
+// Uma peça = UMA linha, pela identidade natural (organização, sistema, tabela, chave da linha legada, coluna, papel)
+// e, quando presente, pela variante (B-LEG-M14-01C F3, Emenda B): `variant` não nula casa no índice único de 7 colunas
+// `historical_attachments_origin_piece_key`; legado (`variant` NULL) casa no índice parcial `WHERE "variant" IS NULL`.
+// Toda escrita do caminho M02 e do M14 entra por aqui: `INSERT ... ON CONFLICT` bifurcado por variante +
+// `SELECT ... FOR UPDATE` pela origem (com `"variant" IS NOT DISTINCT FROM`); nulos completados por COALESCE;
+// valor não nulo diferente = divergência (sem UPDATE); `stored` nunca é rebaixado nem reescrito.
 // SQL parametrizado (`Prisma.sql`): nada de texto montado.
 
 import { Prisma } from "@prisma/client";
+
+import { type LegacyMediaVariant } from "../legacy-import/media/legacy-media-object-key.js";
 
 export type HistoricalAttachmentPieceRole = "photo" | "signature" | "pdf" | "dfe_link" | "message_body" | "webhook_body";
 
@@ -16,6 +20,8 @@ export type HistoricalAttachmentOrigin = {
   readonly sourceKey: string;
   readonly sourceColumn: string;
   readonly pieceRole: HistoricalAttachmentPieceRole;
+  /** B-LEG-M14-01C F3 (Emenda B): `null` para a linha legada; valores fechados em `LEGACY_MEDIA_VARIANTS`. */
+  readonly variant: LegacyMediaVariant | null;
 };
 
 export type HistoricalAttachmentOriginInput = {
@@ -27,6 +33,8 @@ export type HistoricalAttachmentOriginInput = {
   readonly sourceKey?: string;
   readonly sourceColumn: string;
   readonly kind: string;
+  /** B-LEG-M14-01C F3 (Emenda B): ausente = linha legada (`variant` NULL). */
+  readonly variant?: LegacyMediaVariant | null;
 };
 
 export type HistoricalAttachmentErrorCode =
@@ -142,7 +150,7 @@ export async function resolveHistoricalAttachmentOrigin(
     });
     if (sibling !== null) throw new HistoricalAttachmentOriginError("historical_attachment_source_system_mismatch");
   }
-  return { tenantId, sourceSystem, sourceTable: input.sourceTable, sourceKey, sourceColumn: input.sourceColumn, pieceRole };
+  return { tenantId, sourceSystem, sourceTable: input.sourceTable, sourceKey, sourceColumn: input.sourceColumn, pieceRole, variant: input.variant ?? null };
 }
 
 export type HistoricalAttachmentSeed = HistoricalAttachmentPlacementSeed & {
@@ -219,18 +227,34 @@ export async function lockHistoricalAttachmentByOrigin(
   origin: HistoricalAttachmentOrigin,
   seed: HistoricalAttachmentSeed,
 ): Promise<LockedHistoricalAttachment> {
-  const inserted = await tx.$executeRaw(Prisma.sql`
-    INSERT INTO "historical_attachments" (
-      "tenant_id", "source_system", "source_table", "source_key", "source_column", "piece_role",
-      "historical_record_id", "process_id", "stage", "position", "content_type",
-      "kind", "status", "manifest_ref", "import_batch_id", "created_by", "updated_by"
-    ) VALUES (
-      ${origin.tenantId}::uuid, ${origin.sourceSystem}, ${origin.sourceTable}, ${origin.sourceKey}, ${origin.sourceColumn}, ${origin.pieceRole},
-      ${seed.historicalRecordId}::uuid, ${seed.processId ?? null}::uuid, ${seed.stage}, ${seed.position}, ${seed.contentType},
-      ${seed.kind}, ${seed.status}, ${seed.manifestRef}, ${seed.importBatchId}::uuid, ${seed.actorUserId}::uuid, ${seed.actorUserId}::uuid
-    )
-    ON CONFLICT ("tenant_id", "source_system", "source_table", "source_key", "source_column", "piece_role") DO NOTHING
-  `);
+  // B-LEG-M14-01C F3 (Emenda B): bifurcação do alvo do conflito. `variant` não nula casa no índice único de 7 colunas;
+  // `variant` nula (linha legada) casa no índice parcial `WHERE "variant" IS NULL`, sem nunca gerar 23505 de replay NULL.
+  const inserted =
+    origin.variant === null
+      ? await tx.$executeRaw(Prisma.sql`
+          INSERT INTO "historical_attachments" (
+            "tenant_id", "source_system", "source_table", "source_key", "source_column", "piece_role", "variant",
+            "historical_record_id", "process_id", "stage", "position", "content_type",
+            "kind", "status", "manifest_ref", "import_batch_id", "created_by", "updated_by"
+          ) VALUES (
+            ${origin.tenantId}::uuid, ${origin.sourceSystem}, ${origin.sourceTable}, ${origin.sourceKey}, ${origin.sourceColumn}, ${origin.pieceRole}, NULL,
+            ${seed.historicalRecordId}::uuid, ${seed.processId ?? null}::uuid, ${seed.stage}, ${seed.position}, ${seed.contentType},
+            ${seed.kind}, ${seed.status}, ${seed.manifestRef}, ${seed.importBatchId}::uuid, ${seed.actorUserId}::uuid, ${seed.actorUserId}::uuid
+          )
+          ON CONFLICT ("tenant_id", "source_system", "source_table", "source_key", "source_column", "piece_role") WHERE "variant" IS NULL DO NOTHING
+        `)
+      : await tx.$executeRaw(Prisma.sql`
+          INSERT INTO "historical_attachments" (
+            "tenant_id", "source_system", "source_table", "source_key", "source_column", "piece_role", "variant",
+            "historical_record_id", "process_id", "stage", "position", "content_type",
+            "kind", "status", "manifest_ref", "import_batch_id", "created_by", "updated_by"
+          ) VALUES (
+            ${origin.tenantId}::uuid, ${origin.sourceSystem}, ${origin.sourceTable}, ${origin.sourceKey}, ${origin.sourceColumn}, ${origin.pieceRole}, ${origin.variant},
+            ${seed.historicalRecordId}::uuid, ${seed.processId ?? null}::uuid, ${seed.stage}, ${seed.position}, ${seed.contentType},
+            ${seed.kind}, ${seed.status}, ${seed.manifestRef}, ${seed.importBatchId}::uuid, ${seed.actorUserId}::uuid, ${seed.actorUserId}::uuid
+          )
+          ON CONFLICT ("tenant_id", "source_system", "source_table", "source_key", "source_column", "piece_role", "variant") DO NOTHING
+        `);
   const rows = await tx.$queryRaw<RawLockedRow[]>(Prisma.sql`
     SELECT "id", "status", "kind", "checksum_sha256", "storage_key", "size_bytes", "content_type", "manifest_ref",
            "process_id", "stage", "position", "historical_record_id"
@@ -241,6 +265,7 @@ export async function lockHistoricalAttachmentByOrigin(
        AND "source_key" = ${origin.sourceKey}
        AND "source_column" = ${origin.sourceColumn}
        AND "piece_role" = ${origin.pieceRole}
+       AND "variant" IS NOT DISTINCT FROM ${origin.variant}
        FOR UPDATE
   `);
   const row = rows[0];
@@ -453,6 +478,7 @@ export async function markPieceStoredOnTx(tx: Prisma.TransactionClient, input: M
       FROM "historical_attachments"
      WHERE "tenant_id" = ${o.tenantId}::uuid AND "source_system" = ${o.sourceSystem} AND "source_table" = ${o.sourceTable}
        AND "source_key" = ${o.sourceKey} AND "source_column" = ${o.sourceColumn} AND "piece_role" = ${o.pieceRole}
+       AND "variant" IS NOT DISTINCT FROM ${o.variant}
        FOR UPDATE
   `);
   const row = rows[0];

@@ -142,19 +142,19 @@ if (!connectionString) {
 
   async function insertDoc(
     ctx: Ctx,
-    opts: { yardId: string; processId: string; chargeId: string; status: string; totalAmount: string; issuedAt?: Date | null; number?: string | null },
+    opts: { yardId: string; processId: string; chargeId: string; status: string; totalAmount: string; issuedAt?: Date | null; number?: string | null; createdAt?: Date | null },
   ): Promise<void> {
     const dispatchState = opts.status === "DRAFT" ? "PENDING" : opts.status === "REJECTED" ? "REJECTED" : "DONE";
     const externalId = opts.status === "PROCESSING" ? `ext-${randomUUID()}` : null;
     await client.$executeRawUnsafe(
       `INSERT INTO fiscal_documents (tenant_id, process_id, charge_id, yard_id, document_type, status, number,
         total_amount, currency, recipient_role, recipient_snapshot, classification_id, tax_rule_id, issuer_setting_id,
-        service_snapshot, actor_id, client_action_id, payload_digest, dispatch_state, external_id, issued_at, created_by, updated_by)
+        service_snapshot, actor_id, client_action_id, payload_digest, dispatch_state, external_id, issued_at, created_by, updated_by, created_at)
        VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, 'NFSE', $5, $6, $7::numeric, 'BRL', 'OWNER', $8::jsonb,
-        $9::uuid, $10::uuid, $11::uuid, $12::jsonb, $13::uuid, $14, repeat('p', 64), $15, $16, $17, $13::uuid, $13::uuid)`,
+        $9::uuid, $10::uuid, $11::uuid, $12::jsonb, $13::uuid, $14, repeat('p', 64), $15, $16, $17, $13::uuid, $13::uuid, COALESCE($18::timestamptz, now()))`,
       ctx.tenantId, opts.processId, opts.chargeId, opts.yardId, opts.status, opts.number ?? null, opts.totalAmount,
       JSON.stringify(recipient()), ctx.classificationId, ctx.taxRuleId, ctx.issuerSettingId,
-      JSON.stringify({ serviceCode: "06.04" }), ctx.userId, `ca-${randomUUID()}`, dispatchState, externalId, opts.issuedAt ?? null,
+      JSON.stringify({ serviceCode: "06.04" }), ctx.userId, `ca-${randomUUID()}`, dispatchState, externalId, opts.issuedAt ?? null, opts.createdAt ?? null,
     );
   }
 
@@ -250,5 +250,85 @@ if (!connectionString) {
     } finally {
       await role.drop();
     }
+  });
+
+  test("F1 db: paginação e total correm no banco (LIMIT/OFFSET) preservando ordem, resumo e isolamento", async () => {
+    const ctx = await seed("f1-page");
+    const foreign = await seed("f1-page-foreign");
+    const base = new Date("2026-12-01T12:00:00.000Z");
+
+    await client.$executeRawUnsafe(
+      `INSERT INTO user_access_scopes (tenant_id, user_id, scope_type, yard_id, created_by, updated_by)
+       VALUES ($1::uuid, $2::uuid, 'YARD', $3::uuid, $2::uuid, $2::uuid)`,
+      ctx.tenantId, ctx.userId, ctx.yardId,
+    );
+
+    // Cada nota paginada mora num processo próprio: o partial-unique `process_charges_removal_once_key`
+    // só admite 1 REMOVAL por (tenant, processo), então processo + encargo nascem juntos por documento.
+    const makeProcessCharge = async (amount: string): Promise<{ processId: string; chargeId: string }> =>
+      withTenantRls(client, ctx.tenantId, async (tx: any) => {
+        const [profile] = await tx.$queryRaw<Array<{ id: string }>>`
+          SELECT id FROM jurisdiction_profiles WHERE tenant_id = ${ctx.tenantId}::uuid ORDER BY created_at LIMIT 1`;
+        const [process] = await tx.$queryRaw<Array<{ id: string }>>`
+          INSERT INTO impound_processes (tenant_id, profile_id, origin_authority, vehicle_unidentified, unidentified_reason,
+            status, entered_at, yard_id, removal_document_number, custody_seq_head, custody_hash_head)
+          VALUES (${ctx.tenantId}::uuid, ${profile.id}::uuid, 'Autoridade', true, 'Placa adulterada',
+            'RELEASED', now(), ${ctx.yardId}::uuid, 'RM-' || substr(${ctx.tenantId}::text, 1, 8), 0, NULL) RETURNING id`;
+        const [charge] = await tx.$queryRaw<Array<{ id: string }>>`
+          INSERT INTO process_charges (tenant_id, process_id, kind, description, quantity, unit_amount, total_amount, currency, settled_at)
+          VALUES (${ctx.tenantId}::uuid, ${process.id}::uuid, 'REMOVAL', 'Encargo paginado', 1, ${amount}::numeric, ${amount}::numeric, 'BRL', now()) RETURNING id`;
+        return { processId: process.id, chargeId: charge.id };
+      });
+
+    // 5 notas no pátio A com created_at espaçado: a mais nova deve vir primeiro (created_at DESC, id DESC).
+    const yardDocs = [
+      { number: "NFS-1", amount: "150.00", createdAt: new Date(base.getTime() + 0 * 60_000) },
+      { number: "NFS-2", amount: "10.00", createdAt: new Date(base.getTime() + 1 * 60_000) },
+      { number: "NFS-3", amount: "30.00", createdAt: new Date(base.getTime() + 2 * 60_000) },
+      { number: "NFS-4", amount: "40.00", createdAt: new Date(base.getTime() + 3 * 60_000) },
+      { number: "NFS-5", amount: "5.00", createdAt: new Date(base.getTime() + 4 * 60_000) },
+    ];
+    for (const doc of yardDocs) {
+      const { processId, chargeId } = await makeProcessCharge(doc.amount);
+      await insertDoc(ctx, {
+        yardId: ctx.yardId, processId, chargeId, status: "PROCESSING",
+        totalAmount: doc.amount, number: doc.number, issuedAt: new Date(base.getTime() - DAY_MS), createdAt: doc.createdAt,
+      });
+    }
+    // 1 nota fora do escopo (pátio B) e 1 no tenant alheio — não podem vazar nem para o resumo.
+    await insertDoc(ctx, { yardId: ctx.secondYardId, processId: ctx.secondProcessId, chargeId: ctx.chargeIds[2]!, status: "CONFIRMED", totalAmount: "999.00" });
+    await insertDoc(foreign, { yardId: foreign.yardId, processId: foreign.processId, chargeId: foreign.chargeIds[0]!, status: "CONFIRMED", totalAmount: "1234.00" });
+
+    const authorizer = new PrismaFiscalYardAuthorizer(client);
+    const service = new FiscalDocumentService(
+      repository,
+      new FiscalService(new RlsPrismaFiscalRepository(client)),
+      new RlsPrismaProcessPartyRoleRepository(client),
+      authorizer,
+    );
+    const actor = actorOf(ctx);
+
+    const page1 = await service.listFiscalDocuments(actor, { pageSize: "2" });
+    assert.equal(page1.pagination.page, 1);
+    assert.equal(page1.pagination.pageSize, 2);
+    assert.equal(page1.pagination.totalItems, 5, "só as 5 notas do pátio A entram na paginação");
+    assert.equal(page1.pagination.totalPages, 3);
+    assert.equal(page1.items.length, 2, "LIMIT/OFFSET devolve a página, não a tabela inteira");
+    assert.ok(page1.items.every((item) => item.yardId === ctx.yardId), "nenhum item de outro pátio vaza");
+
+    const page2 = await service.listFiscalDocuments(actor, { page: "2", pageSize: "2" });
+    const page3 = await service.listFiscalDocuments(actor, { page: "3", pageSize: "2" });
+    assert.equal(page2.items.length, 2);
+    assert.equal(page3.items.length, 1);
+
+    const ordered = [...page1.items, ...page2.items, ...page3.items];
+    assert.deepEqual(ordered.map((item) => item.number), ["NFS-5", "NFS-4", "NFS-3", "NFS-2", "NFS-1"], "ordem created_at DESC, id DESC sai do banco");
+    assert.equal(new Set(ordered.map((item) => item.id)).size, 5, "páginas cobrem as 5 notas sem duplicar nem perder");
+
+    const summary = page1.summary;
+    assert.equal(summary.total, 5, "resumo conta o universo do escopo (5 notas do pátio A)");
+    assert.equal(summary.totalAmount, "235.00", "soma decimal canônica do universo");
+    assert.equal(summary.byStatus.PROCESSING, 5);
+    assert.equal(summary.byStatus.CONFIRMED, 0, "o CONFIRMED do pátio B e do tenant alheio não entra no resumo");
   });
 }
