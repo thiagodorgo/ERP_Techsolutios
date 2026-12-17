@@ -16,7 +16,7 @@ import {
 } from "../../../../components/dense-list";
 import type { DenseColumn, DenseListSort } from "../../../../components/dense-list";
 import { KpiStatCard, StatusPill } from "../../../../components/patterns";
-import { Alert, Button, Input, SearchBar, Select } from "../../../../components/ui";
+import { Alert, Button, Card, Input, SearchBar, Select } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
@@ -470,7 +470,7 @@ export function ProcessosPage() {
   const financedFocused = focus?.key === "financed";
   const personGapSpecs = useMemo(() => ({ missingOwner: { personGap: "missing_owner" as const }, ownerWithoutAddress: { personGap: "owner_missing_address" as const } }), []);
   const { counts: personGapCounts } = useProcessCounts(personGapSpecs);
-  const extraIndicator = <>
+  const extraIndicator =
     <KpiStatCard
       icon={Landmark}
       iconBg="var(--surface-panel-muted)"
@@ -484,10 +484,11 @@ export function ProcessosPage() {
         setFinancialInstitutionFilter("");
         setFocus((current) => current?.key === "financed" ? null : { key: "financed", label: "Financiados", filters: financedSpecs.financed });
       }}
-    />
+    />;
+  const personGapPanel = <Card title="Pessoas na lista"><div className="pat-kpi-row" style={{ gridTemplateColumns: "repeat(2, minmax(0, 1fr))" }}>
     <KpiStatCard icon={UserRoundX} iconBg="var(--surface-panel-muted)" iconColor="var(--color-status-warning)" value={formatCount(personGapCounts.missingOwner)} label="Sem proprietário" hint="clique para filtrar" pressed={personGap === "missing_owner"} onClick={() => setPersonGap((current) => current === "missing_owner" ? null : "missing_owner")} />
     <KpiStatCard icon={UserRoundX} iconBg="var(--surface-panel-muted)" iconColor="var(--color-status-warning)" value={formatCount(personGapCounts.ownerWithoutAddress)} label="Proprietário sem endereço" hint="clique para filtrar" pressed={personGap === "owner_missing_address"} onClick={() => setPersonGap((current) => current === "owner_missing_address" ? null : "owner_missing_address")} />
-  </>;
+  </div></Card>;
 
   const pager = (
     <DenseListPagination
@@ -509,7 +510,7 @@ export function ProcessosPage() {
   const viewProps: ProcessosViewProps = {
     headerActions,
     filters: filterRow,
-    notices,
+    notices: <>{notices}{personGapPanel}</>,
     extraChips,
     items,
     total: pagination.total,

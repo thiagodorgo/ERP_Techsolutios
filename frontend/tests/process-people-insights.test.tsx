@@ -17,13 +17,14 @@ test("T-15: histórico ausente não vira zero e o próximo requisito tem ação"
   const host = doc.createElement("div");
   doc.body.appendChild(host);
   const root = createRoot(host as unknown as Element);
-  await React.act(async () => root.render(React.createElement(ProcessPeopleCard, { processId: "process-1", context: { tenantId: "org-1", permissions: ["impound:update"] }, canUpdate: true, onChanged: () => undefined })));
+  await React.act(async () => root.render(React.createElement(ProcessPeopleCard, { processId: "process-1", context: { tenantId: "org-1", permissions: ["impound:update"] }, canUpdate: true, enteredAt: "2026-12-01T05:00:00.000Z", onChanged: () => undefined })));
   for (let i = 0; i < 5; i++) await React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
   const row = elements(host, (element) => element.localName === "button").find((element) => text(element).includes("Comprador"));
   assert.ok(row);
   await React.act(async () => row.click());
   assert.match(text(host), /histórico ainda não disponível/);
   assert.match(text(host), /5\.5 h/);
+  assert.match(text(host), /Registro acima da média/);
   assert.equal(elements(host, (element) => element.localName === "button").some((element) => text(element).includes("Registrar proprietário")), true);
   await React.act(async () => root.unmount());
 });

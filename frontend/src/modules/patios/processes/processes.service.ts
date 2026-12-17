@@ -74,6 +74,12 @@ export async function endProcessPartyRole(context: ProcessesApiContext, processI
   await apiRequest<unknown>(`/impound-processes/${encodeURIComponent(processId)}/parties/${encodeURIComponent(roleId)}/end`, { ...context, method: "POST" });
 }
 
+export async function correctProcessPartyAddress(context: ProcessesApiContext, partyId: string, address: { street: string; city: string; state: string }): Promise<void> {
+  await apiRequest<unknown>(`/parties/${encodeURIComponent(partyId)}`, {
+    ...context, method: "PATCH", body: { contacts: [{ kind: "ADDRESS", source: "operator", street: address.street, city: address.city, state: address.state }] },
+  });
+}
+
 export async function getProcessFiltersPreference(context: ProcessesApiContext): Promise<ProcessFiltersPreference> {
   if (isMockMode()) return {};
   const response = await apiRequest<{ data?: ProcessFiltersPreference }>("/parties/process-filters/preferences", context);

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Alert, Button, Card, Modal } from "../../../../components/ui";
 import type { ProcessPartyContact, ProcessPartyDto, ProcessPartyRole, ProcessesApiContext, RegisterProcessPartyBody } from "../processes.types";
 import { useProcessPeople } from "../useProcessPeople";
+import { correctProcessPartyAddress } from "../processes.service";
 
 type Props = { readonly processId: string; readonly context: ProcessesApiContext; readonly canUpdate: boolean; readonly onChanged: () => void; readonly financialInstitutionName?: string | null; readonly enteredAt?: string | null };
 const roles: readonly { value: ProcessPartyRole; label: string }[] = [
@@ -16,6 +17,12 @@ function currentContact(contacts: readonly ProcessPartyContact[] | undefined, ki
 function address(contact: ProcessPartyContact | undefined) {
   return contact?.street ? [contact.street, contact.number, contact.city, contact.state].filter(Boolean).join(" · ") : "sem endereço";
 }
+function sourceLabel(source: string) {
+  if (source === "migration") return "Migração";
+  if (source === "release") return "Liberação";
+  if (source === "operator" || source === "MANUAL") return "Registro manual";
+  return "Origem não informada";
+}
 
 export function ProcessPeopleCard({ processId, context, canUpdate, onChanged, financialInstitutionName, enteredAt }: Props) {
   const people = useProcessPeople(context, processId);
@@ -28,6 +35,11 @@ export function ProcessPeopleCard({ processId, context, canUpdate, onChanged, fi
   const [actionError, setActionError] = useState<string | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [endingId, setEndingId] = useState<string | null>(null);
+  const [correctingId, setCorrectingId] = useState<string | null>(null);
+  const [street, setStreet] = useState("");
+  const [city, setCity] = useState("");
+  const [state, setState] = useState("");
+  const [correcting, setCorrecting] = useState(false);
   const active = people.items.filter((item) => !item.endedAt);
   const ended = people.items.filter((item) => item.endedAt);
   const hasOwner = active.some((item) => item.role === "OWNER");
@@ -43,11 +55,17 @@ export function ProcessPeopleCard({ processId, context, canUpdate, onChanged, fi
     const elapsedHours = enteredAt ? (new Date(item.effectiveAt).getTime() - new Date(enteredAt).getTime()) / 3_600_000 : null;
     return <div className="page-stack">
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "var(--space-16)" }}>
-        <div><strong>Retrato desta entrada</strong><p>Nome: {item.snapshot.displayName}</p><p>Documento: {item.snapshot.document ?? "—"}</p><p>Endereço: {snapshotAddress}</p><p>Registrado em: {new Date(item.effectiveAt).toLocaleDateString("pt-BR")} {item.recordedByName ? `· ${item.recordedByName}` : ""}</p><small>Este retrato não muda quando o cadastro é corrigido.</small></div>
+        <div><strong>Retrato desta entrada</strong><p>Nome: {item.snapshot.displayName}</p><p>Documento: {item.snapshot.document ?? "—"}</p><p>Endereço: {snapshotAddress}</p><p>Registrado em: {new Date(item.effectiveAt).toLocaleDateString("pt-BR")} · {sourceLabel(item.source)} {item.recordedByName ? `· ${item.recordedByName}` : ""}</p><small>Este retrato não muda quando o cadastro é corrigido.</small></div>
         <div><strong>Cadastro atual da pessoa</strong><p>Endereço vigente: {currentAddress}</p>{changed ? <Alert title="O endereço mudou depois desta entrada" tone="warning">Confira qual endereço usar antes de notificar.</Alert> : null}</div>
       </div>
       {insight ? <p>Veículos no ERP: {insight.erpCount} · {insight.historicalCount === null ? "histórico ainda não disponível" : `Histórico: ${insight.historicalCount}`} · {insight.avgRoleDelayHours === null ? "Tempo médio ainda não disponível" : `Tempo médio até o registro: ${insight.avgRoleDelayHours.toFixed(1)} h`}{elapsedHours !== null && insight.avgRoleDelayHours !== null && elapsedHours > insight.avgRoleDelayHours ? " · Registro acima da média" : ""}</p> : null}
       {item.role === "ATTORNEY" ? <p>Procuração: {item.snapshot.procuracaoReference ?? "referência não informada"}.</p> : null}
+      {context.permissions?.includes("parties:update") ? <Button type="button" variant="secondary" onClick={() => {
+        const current = currentContact(item.party.contacts, "ADDRESS");
+        setStreet(current?.street ?? ""); setCity(current?.city ?? ""); setState(current?.state ?? "");
+        setCorrectingId(item.partyId); setActionError(null);
+      }}>Corrigir endereço</Button> : null}
+      {context.permissions?.includes("parties:read") ? <a className="ui-button ui-button--secondary ui-button--md" href="/cadastros/pessoas">Abrir em Pessoas</a> : null}
       {canUpdate && !item.endedAt ? <Button type="button" variant="secondary" disabled={people.saving} onClick={() => setEndingId(item.id)}>Encerrar papel…</Button> : null}
     </div>;
   }
@@ -66,6 +84,21 @@ export function ProcessPeopleCard({ processId, context, canUpdate, onChanged, fi
     }
   }
 
+  async function submitCorrection() {
+    if (!correctingId || correcting) return;
+    setCorrecting(true); setActionError(null);
+    try {
+      await correctProcessPartyAddress(context, correctingId, { street: street.trim(), city: city.trim(), state: state.trim().toUpperCase() });
+      await people.reload();
+      setCorrectingId(null);
+      onChanged();
+    } catch {
+      setActionError("Não foi possível corrigir o endereço. Confira os dados e tente novamente.");
+    } finally {
+      setCorrecting(false);
+    }
+  }
+
   return <Card title="Pessoas do processo">
     {people.loading ? <p role="status">Carregando pessoas…</p> : null}
     {people.denied ? <Alert title="Acesso não permitido" tone="warning">Seu perfil não pode consultar as pessoas deste processo.</Alert> : null}
@@ -77,7 +110,7 @@ export function ProcessPeopleCard({ processId, context, canUpdate, onChanged, fi
       {people.items.length === 0 ? <p>Nenhuma pessoa registrada neste processo.</p> : <div role="list">
         {active.map((item) => {
           return <div key={item.id} role="listitem">
-            <button type="button" className="pat-os-tab" aria-expanded={expandedId === item.id} onClick={() => setExpandedId((current) => current === item.id ? null : item.id)}>{item.roleLabel} · {item.snapshot.displayName} · {item.snapshot.document ?? "sem documento"} · {currentContact(item.snapshot.contacts, "ADDRESS")?.street ? "com endereço" : "sem endereço"}</button>
+            <button type="button" className="pat-os-tab" style={{ maxHeight: 44, width: "100%", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", textAlign: "left" }} title={`${item.roleLabel} · ${item.snapshot.displayName} · ${item.snapshot.document ?? "sem documento"}`} aria-expanded={expandedId === item.id} onClick={() => setExpandedId((current) => current === item.id ? null : item.id)}>{item.roleLabel} · {item.snapshot.displayName} · {item.snapshot.document ?? "sem documento"} · {currentContact(item.snapshot.contacts, "ADDRESS")?.street ? "com endereço" : "sem endereço"}</button>
             {expandedId === item.id ? detail(item) : null}
           </div>;
         })}
@@ -85,16 +118,29 @@ export function ProcessPeopleCard({ processId, context, canUpdate, onChanged, fi
       {ended.length > 0 ? <details><summary>Histórico de papéis · {ended.length} encerrado(s)</summary>{ended.map((item) => <div key={item.id}>{item.roleLabel} · {item.snapshot.displayName} · até {item.endedAt ? new Date(item.endedAt).toLocaleDateString("pt-BR") : "—"}{expandedId === item.id ? detail(item) : <Button type="button" variant="ghost" onClick={() => setExpandedId(item.id)}>Ver retrato</Button>}</div>)}</details> : null}
       {financialInstitutionName ? <p>Financiamento: {financialInstitutionName}</p> : null}
       <p>Para trocar uma pessoa, encerre o papel e registre outro. Documento estrangeiro é aceito. Procurador precisa de referência da procuração.</p>
+      <small>{context.permissions?.includes("parties:read_personal") ? "Os dados pessoais completos vêm do servidor para este perfil." : "Seu perfil vê nomes e documentos mascarados pelo servidor."}</small>
       {canUpdate ? <Button type="button" onClick={() => setFormOpen(true)}>Registrar pessoa</Button> : null}
     </> : null}
     {actionError ? <div role="alert">{actionError}</div> : null}
     {endingId && canUpdate ? <Modal title="Encerrar papel" open={Boolean(endingId)} onClose={() => setEndingId(null)}><p>O retrato deste papel ficará no histórico.</p><Button type="button" variant="secondary" onClick={() => setEndingId(null)}>Cancelar</Button><Button type="button" disabled={people.saving} onClick={() => void people.end(endingId).then(() => { setEndingId(null); onChanged(); }).catch(() => setActionError("Não foi possível encerrar o papel."))}>Confirmar encerramento</Button></Modal> : null}
+    {correctingId && context.permissions?.includes("parties:update") ? <Modal title="Corrigir endereço" open={Boolean(correctingId)} size="lg" onClose={() => setCorrectingId(null)}>
+      <p>Esta correção atualiza o cadastro vigente. O retrato registrado neste processo permanece.</p>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: "var(--space-16)" }}>
+        <label className="ui-field">Logradouro<input className="ui-input" value={street} onChange={(event) => setStreet(event.target.value)} /></label>
+        <label className="ui-field">Cidade<input className="ui-input" value={city} onChange={(event) => setCity(event.target.value)} /></label>
+        <label className="ui-field">UF<input className="ui-input" value={state} maxLength={2} onChange={(event) => setState(event.target.value)} /></label>
+      </div>
+      <div style={{ display: "flex", gap: "var(--space-8)", justifyContent: "flex-end" }}>
+        <Button type="button" variant="secondary" onClick={() => setCorrectingId(null)}>Cancelar</Button>
+        <Button type="button" disabled={correcting || !street.trim() || !city.trim() || !/^[A-Za-z]{2}$/.test(state.trim())} onClick={() => void submitCorrection()}>{correcting ? "Salvando…" : "Salvar endereço"}</Button>
+      </div>
+    </Modal> : null}
     {formOpen && canUpdate ? <Modal title="Registrar pessoa" open={formOpen} size="lg" onClose={() => setFormOpen(false)}>
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: "var(--space-16)" }}>
           <label className="ui-field">Papel<select className="ui-input" value={role} onChange={(event) => setRole(event.target.value as ProcessPartyRole)}>{roles.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
           <label className="ui-field">Nome<input className="ui-input" value={name} onChange={(event) => setName(event.target.value)} /></label>
           <label className="ui-field">Tipo de documento<select className="ui-input" value={documentType} onChange={(event) => setDocumentType(event.target.value as typeof documentType)}><option value="CPF">CPF</option><option value="CNPJ">CNPJ</option><option value="FOREIGN">Documento estrangeiro</option></select></label>
-          <label className="ui-field">Documento<input className="ui-input" value={document} onChange={(event) => setDocument(event.target.value)} /></label>
+          <label className="ui-field">Documento<input className="ui-input" value={document} onChange={(event) => setDocument(event.target.value)} /><small>Informe apenas os números, inclusive para documento estrangeiro.</small></label>
           {role === "ATTORNEY" ? <label className="ui-field">Referência da procuração<input className="ui-input" value={procuracao} onChange={(event) => setProcuracao(event.target.value)} /></label> : null}
         </div>
         <p>Para corrigir um retrato, encerre o papel e registre um novo. O histórico permanece.</p>
