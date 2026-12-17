@@ -297,7 +297,7 @@ async function buildReleaseService(): Promise<any> {
   };
   const chargeState = async () => ({ debtsSettled: true, reconciliationConsistent: true, settledTotal: "0.00", overAccruedDailyIds: [], persistedDailyCount: 0, nDueNow: 0, nAccrueAtFreeze: 0, dailyShortfall: 0, exigibleCount: 0 });
   const closeDailies = async () => ({ errors: 0 });
-  return new ReleaseService(repo, impound as any, chargeState, closeDailies);
+  return new ReleaseService(repo, impound as any, chargeState, closeDailies, undefined, { accessScopes: { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }] } } as never);
 }
 
 async function setupEntryCorrection(tenantId: string) {
