@@ -269,6 +269,13 @@ export function createImpoundRouter(
     }),
   );
   router.get(
+    "/impound-processes/:processId/issuing-letterhead",
+    requirePermission(IMPOUND_PERMISSIONS.read),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.getIssuingLetterhead(request));
+    }),
+  );
+  router.get(
     "/impound-processes/:processId",
     requirePermission(IMPOUND_PERMISSIONS.read),
     handleAsyncRoute(async (request, response) => {
