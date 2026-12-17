@@ -2011,6 +2011,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/authority-credentials/:credentialId/photo-upload": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/authority-credentials/:credentialId/reactivate": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1

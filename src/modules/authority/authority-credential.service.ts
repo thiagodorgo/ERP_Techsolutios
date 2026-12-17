@@ -9,6 +9,7 @@ import { AuthorityCredentialError, type AuthorityActorContext, type AuthorityCre
 import {
   parseAuthorityName,
   parseAgentFields,
+  parseCanUploadPhotos,
   parseOptionalPassword,
   parseUsername,
 } from "./authority-credential.validators.js";
@@ -53,6 +54,9 @@ export class AuthorityCredentialService {
       const unit = await this.units.findById(actor.tenantId, agentFields.authorityUnitId);
       if (!unit) throw this.unitNotFound();
     }
+    // B-LEG-M10-01p (D-DONO-1512-Q01-FOTO) — flag opcional, fail-closed: ausente/null → false (o serviço grava o
+    // boolean EXPLÍCITO, sem depender só do DEFAULT do banco, e a memória segue a mesma regra). Não booleano → 400.
+    const canUploadPhotos = parseCanUploadPhotos(body.can_upload_photos ?? body.canUploadPhotos) ?? false;
     const credential = await this.repository.create({
       tenantId: actor.tenantId,
       authorityName,
@@ -63,6 +67,7 @@ export class AuthorityCredentialService {
       functionalCard: agentFields.functionalCard ?? null,
       agentName: agentFields.agentName ?? null,
       authorityUnitId: agentFields.authorityUnitId ?? null,
+      canUploadPhotos,
     });
     return { credential, generatedPassword: provided ? undefined : password };
   }
@@ -131,6 +136,21 @@ export class AuthorityCredentialService {
     const credential = await this.repository.updateStatus(actor.tenantId, id, "ACTIVE");
     if (!credential) throw this.notFound();
     return credential;
+  }
+
+  // B-LEG-M10-01p (D-DONO-1512-Q01-FOTO, rota A) — set absoluto da permissão de lançar foto. Lê o valor ANTIGO
+  // antes do UPDATE para a auditoria e devolve { credential, oldValue }; o controller grava { oldValue, newValue }
+  // allowlisted (nunca senha/hash/username). Inexistente ou de outro tenant → 404 uniforme.
+  async setCanUploadPhotos(
+    actor: AuthorityActorContext,
+    id: string,
+    canUploadPhotos: boolean,
+  ): Promise<{ readonly credential: AuthorityCredential; readonly oldValue: boolean }> {
+    const current = await this.repository.findById(actor.tenantId, id);
+    if (!current) throw this.notFound();
+    const credential = await this.repository.updateCanUploadPhotos(actor.tenantId, id, canUploadPhotos);
+    if (!credential) throw this.notFound();
+    return { credential, oldValue: current.canUploadPhotos };
   }
 
   private notFound(): AuthorityCredentialError {

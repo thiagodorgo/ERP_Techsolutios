@@ -73,6 +73,13 @@ export class PrismaTowDriverRepository implements TowDriverRepository {
     return driver ? mapDriverRecord(driver) : undefined;
   }
 
+  async findActiveByUserId(tenantId: string, userId: string): Promise<TowDriver[]> {
+    const drivers = await this.client.towDriver.findMany({
+      where: { tenant_id: tenantId, user_id: userId, is_active: true },
+    });
+    return drivers.map(mapDriverRecord);
+  }
+
   async linkUserToDriver(input: LinkUserToTowDriverInput): Promise<TowDriver> {
     try {
       // Check for existing active driver with same user (unique partial)
@@ -154,6 +161,10 @@ export class RlsPrismaTowDriverRepository implements TowDriverRepository {
 
   findByUserId(tenantId: string, userId: string): Promise<TowDriver | undefined> {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaTowDriverRepository(tx).findByUserId(tenantId, userId));
+  }
+
+  findActiveByUserId(tenantId: string, userId: string): Promise<TowDriver[]> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaTowDriverRepository(tx).findActiveByUserId(tenantId, userId));
   }
 
   linkUserToDriver(input: LinkUserToTowDriverInput): Promise<TowDriver> {
