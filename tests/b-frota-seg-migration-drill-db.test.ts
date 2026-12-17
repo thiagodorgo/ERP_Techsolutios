@@ -5,6 +5,11 @@ import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
+import {
+  dropDisposableGlobalRoles,
+  ensureSharedGlobalRole,
+} from "./helpers/shared-global-roles.js";
+
 const MIGRATION_URL = new URL(
   "../prisma/migrations/20261216160000_fleet_screen_permissions/migration.sql",
   import.meta.url,
@@ -72,6 +77,7 @@ if (!process.env.DATABASE_URL) {
     const sql = (await readFile(MIGRATION_URL, "utf8")).replaceAll("\r\n", "\n");
 
     let createdTenantId: string | undefined;
+    const createdRoleIds: string[] = [];
     try {
       const keys = await db.$queryRawUnsafe<Array<{ key: string }>>(
         "SELECT key FROM permissions WHERE key = ANY($1::text[]) ORDER BY key",
@@ -83,21 +89,15 @@ if (!process.env.DATABASE_URL) {
         "as oito chaves permanecem cadastradas uma vez",
       );
 
+      // Papel GLOBAL é estado compartilhado: nasce SÓ pelo helper sob a trava do provisionamento.
+      // Papel de chave provisionada (todos, menos platform_admin) NUNCA é apagado por teste; o que
+      // este drill criar de descartável (platform_admin) sai no teardown por dropDisposableGlobalRoles.
+      for (const role of REVOKED_ROLES) {
+        const shared = await ensureSharedGlobalRole(db, { key: role, name: role, scope: "system" });
+        if (shared.created) createdRoleIds.push(shared.id);
+      }
+
       await db.$transaction(async (tx) => {
-        const existing = await tx.$queryRawUnsafe<Array<{ key: string }>>(
-          "SELECT key FROM roles WHERE tenant_id IS NULL AND key = ANY($1::text[])",
-          [...REVOKED_ROLES],
-        );
-        const existingKeys = new Set(existing.map((row) => row.key));
-        const createdRoleKeys = REVOKED_ROLES.filter((role) => !existingKeys.has(role));
-        await tx.$executeRawUnsafe(
-          `INSERT INTO roles (key, name, scope)
-           SELECT role_key, role_key, 'system' FROM unnest($1::text[]) AS role_key
-            WHERE NOT EXISTS (
-              SELECT 1 FROM roles existing WHERE existing.tenant_id IS NULL AND existing.key = role_key
-            )`,
-          [...REVOKED_ROLES],
-        );
         await tx.$executeRawUnsafe(
           `INSERT INTO role_permissions (role_id, permission_id)
            SELECT r.id, p.id FROM roles r CROSS JOIN permissions p
@@ -140,12 +140,6 @@ if (!process.env.DATABASE_URL) {
         assert.deepEqual(unrelatedAfter.map((row) => row.role), [...REVOKED_ROLES].sort());
 
         await tx.$executeRawUnsafe("DELETE FROM permissions WHERE key = $1", UNRELATED_KEY);
-        if (createdRoleKeys.length > 0) {
-          await tx.$executeRawUnsafe(
-            "DELETE FROM roles WHERE tenant_id IS NULL AND key = ANY($1::text[])",
-            [...createdRoleKeys],
-          );
-        }
       });
 
       const tenant = await new PrismaCoreSaasStore(db).createTenant({
@@ -162,6 +156,7 @@ if (!process.env.DATABASE_URL) {
           db.tenant.delete({ where: { id: createdTenantId } }),
         ]);
       }
+      await dropDisposableGlobalRoles(db, createdRoleIds);
       await db.$disconnect();
     }
   });
