@@ -270,7 +270,7 @@ test("T-F1-07 · dois atos singulares em meios distintos fecham soma e saldo", a
 
 // ── T-F1-08 — contrato versionado e documentação registram as fronteiras ─────────────────────────────────────
 test("T-F1-08 · contratos registram histórico, fronteiras e reasons versionados", () => {
-  assert.equal(M03_CONTRACT_VERSION, "m03_access@2026-12-12.b-leg-m03-09a");
+  assert.equal(M03_CONTRACT_VERSION, "m03_access@2026-12-16.b-leg-m03-06a");
   for (const flow of ["015", "017"] as const) {
     const codes = M03_FLOW_CONTRACTS[flow].errorCodes;
     assert.ok(codes.includes("grouped_multimeans_historical_only"), `${flow} sem grouped`);
