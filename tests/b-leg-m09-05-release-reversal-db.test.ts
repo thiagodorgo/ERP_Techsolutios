@@ -568,7 +568,7 @@ async function withRouter(service: any, run: (baseUrl: string) => Promise<void>)
 async function post(baseUrl: string, ctx: Seed, permissions: string, body: unknown, userId: string): Promise<{ status: number; text: string }> {
   const res = await fetch(`${baseUrl}/api/v1/impound-processes/${ctx.processId}/release/revert`, {
     method: "POST",
-    headers: { "content-type": "application/json", "x-tenant-id": ctx.tenantId, "x-user-id": userId, "x-role": "tenant_admin", "x-permissions": permissions },
+    headers: { "content-type": "application/json", "x-tenant-id": ctx.tenantId, "x-user-id": userId, "x-role": "legacy_yard_supervisor", "x-permissions": permissions },
     body: JSON.stringify(body),
   });
   return { status: res.status, text: await res.text() };

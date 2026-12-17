@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m01-05a-void-atomic-t13",
+  "reason": "Registra no ratchet T13 a escrita append-only e a nova origem transitiva da unidade atômica de void, sempre sob o GUC da organização.",
+  "decisionRef": "plano-B-LEG-M01-05.md E2.2/E3.1",
+  "operations": [
+    {
+      "kind": "remove",
+      "key": "L2\tsrc/modules/impound/impound-prisma.repository.ts\tnew PrismaImpoundChecklistLinkRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/auction/auction-prisma.repository.ts:new PrismaImpoundRepository(tx) PARAMETRO(tx))\t×1",
+      "reason": "A origem transitiva mudou para o helper atômico local; a instância equivalente é adicionada abaixo."
+    },
+    {
+      "kind": "remove",
+      "key": "L2\tsrc/modules/impound/impound-prisma.repository.ts\tnew PrismaVehicleIdentityRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/auction/auction-prisma.repository.ts:new PrismaImpoundRepository(tx) PARAMETRO(tx))\t×2",
+      "reason": "A origem transitiva mudou para o helper atômico local; as instâncias equivalentes são adicionadas abaixo."
+    },
+    {
+      "kind": "remove",
+      "key": "L2\tsrc/modules/impound/impound-prisma.repository.ts\tnew PrismaYardRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/auction/auction-prisma.repository.ts:new PrismaImpoundRepository(tx) PARAMETRO(tx))\t×1",
+      "reason": "A origem transitiva mudou para o helper atômico local; a instância equivalente é adicionada abaixo."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound/impound-prisma.repository.ts\tRlsPrismaImpoundRepository.work\texecutor.impoundVoidAction\timpoundVoidAction.create\timpound_void_actions\tPARAMETRO(executor)\t×1",
+      "reason": "createVoidAction grava o ato append-only depois de setTenantRlsContext; com client raiz, withTenantRls abre a transação."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/impound/impound-prisma.repository.ts\tnew PrismaImpoundChecklistLinkRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound-prisma.repository.ts:new PrismaImpoundRepository(executor) PARAMETRO(executor))\t×1",
+      "reason": "Instância existente, agora alcançada pelo executor cujo GUC é definido antes da primeira consulta."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/impound/impound-prisma.repository.ts\tnew PrismaImpoundRepository(executor)\tPARAMETRO(executor)\t×1",
+      "reason": "O executor é o tx com GUC definido na instrução anterior do helper createVoidAction."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/impound/impound-prisma.repository.ts\tnew PrismaImpoundRepository(tx)\t$TRANSACTION-SEM-SETTER-PROVADO\t×1",
+      "reason": "createVoidAction define o GUC no mesmo tx antes de lock, revalidação e escrita; o tx conclui o void atomicamente."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/impound/impound-prisma.repository.ts\tnew PrismaVehicleIdentityRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound-prisma.repository.ts:new PrismaImpoundRepository(executor) PARAMETRO(executor))\t×2",
+      "reason": "Instâncias existentes, com origem transitiva atualizada para o executor sob GUC do helper atômico."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/impound/impound-prisma.repository.ts\tnew PrismaYardRepository(this.client)\tINJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound-prisma.repository.ts:new PrismaImpoundRepository(executor) PARAMETRO(executor))\t×1",
+      "reason": "Instância existente, com origem transitiva atualizada para o executor sob GUC do helper atômico."
+    }
+  ]
+}
