@@ -1281,6 +1281,7 @@ test("T-03A-10P/R: mobile:tow:intake allow permanente vale até a revogação (r
     const revoked = await requestJson(baseUrl, `${path}/${grantId}`, {
       method: "DELETE",
       headers: authHeaders(seed.tenantA, seed.adminA, "tenant_admin"),
+      body: { reason: "revogação da liberação nominal do guincho" },
     });
     assert.equal(revoked.status, 204);
 
