@@ -146,9 +146,11 @@ test("T-06: erro inicial oferece retry e falha posterior preserva dado com aviso
 
 test("T-06: corrigir endereço cria contato novo sem mudar o retrato do papel", async () => {
   let patchBody: Record<string, unknown> | null = null;
+  let patchPath = "";
   let currentStreet = "Rua Atual";
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     if (init?.method === "PATCH") {
+      patchPath = String(input);
       patchBody = JSON.parse(String(init.body)) as Record<string, unknown>;
       currentStreet = "Rua Corrigida";
       return new Response(JSON.stringify({ data: { id: "party-1" } }), { status: 200, headers: { "Content-Type": "application/json" } });
@@ -159,7 +161,7 @@ test("T-06: corrigir endereço cria contato novo sem mudar o retrato do papel", 
   const host = doc.createElement("div");
   doc.body.appendChild(host);
   const root = createRoot(host as unknown as Element);
-  await React.act(async () => root.render(React.createElement(ProcessPeopleCard, { processId: "process-1", context: { tenantId: "org-1", permissions: ["parties:read", "parties:update", "impound:update"] }, canUpdate: true, onChanged: () => undefined })));
+  await React.act(async () => root.render(React.createElement(ProcessPeopleCard, { processId: "process-1", context: { tenantId: "org-1", permissions: ["parties:read", "parties:update_address", "impound:update"] }, canUpdate: true, onChanged: () => undefined })));
   await settle();
   const row = elements(host, (element) => element.localName === "button").find((element) => text(element).includes("Proprietário · T. S."));
   assert.ok(row);
@@ -175,7 +177,11 @@ test("T-06: corrigir endereço cria contato novo sem mudar o retrato do papel", 
   await React.act(async () => save.click());
   await settle();
   assert.ok(patchBody);
-  assert.deepEqual(patchBody.contacts, [{ kind: "ADDRESS", source: "operator", street: "Rua Corrigida", city: "Cidade", state: "SP" }]);
+  assert.match(patchPath, /\/parties\/party-1\/address$/);
+  assert.equal(patchBody.street, "Rua Corrigida");
+  assert.equal(patchBody.city, "Cidade");
+  assert.equal(patchBody.state, "SP");
+  assert.equal("contacts" in patchBody, false);
   assert.match(text(host), /Rua do Retrato/);
   assert.match(text(host), /Rua Corrigida/);
   await React.act(async () => root.unmount());
