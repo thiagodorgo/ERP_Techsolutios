@@ -147,7 +147,7 @@ test("menu de catálogo exige cumulativamente poder, módulo e tela", () => {
   assert.ok(!withoutScreen.some((item) => item.path === "/cadastros/servicos"));
   const withScreen = getMenuForCurrentUser({
     ...base,
-    permissions: ["service_catalog:read", "screen:billing_catalog"],
+    permissions: ["service_catalog:read", "screen:registry.serviceCatalog"],
   });
   assert.ok(withScreen.some((item) => item.path === "/cadastros/servicos"));
 });
