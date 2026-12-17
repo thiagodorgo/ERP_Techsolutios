@@ -605,7 +605,7 @@
   .ps-mobile-topbar span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .ps-mobile-menu-button { display: grid; place-items: center; flex-shrink: 0; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 10px; background: var(--ps-amarelo); color: var(--ps-sobre-amarelo); cursor: pointer; }
   .ps-mobile-menu-button:focus-visible { outline: 2px solid var(--ps-foco); outline-offset: 2px; }
-  .ps-drawer { position: fixed; inset: 0 auto 0 0; z-index: 5; width: min(300px, calc(100vw - 48px)); max-height: 100dvh; visibility: hidden; transform: translateX(-100%); transition: transform .18s ease, visibility .18s; }
+  .ps-drawer { position: fixed; inset: 0 auto 0 0; z-index: 5; width: min(300px, calc(100vw - 48px)); max-height: 100dvh; visibility: hidden; transform: translateX(-100%); transition: transform .18s ease; }
   .ps-palco[data-drawer="aberta"] .ps-drawer { visibility: visible; transform: translateX(0); }
   .ps-drawer .ps-sb { width: calc(100% - 16px); margin: 8px; min-width: 0; }
   .ps-drawer .ps-sb__borda { display: none; }

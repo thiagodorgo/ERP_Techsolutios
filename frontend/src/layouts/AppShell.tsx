@@ -152,7 +152,7 @@ export function AppShell() {
     if (!mobile || !drawerOpen) return;
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
-    drawerRef.current?.querySelector<HTMLElement>("button, a")?.focus();
+    const focusFrame = requestAnimationFrame(() => drawerRef.current?.querySelector<HTMLElement>("button, a")?.focus());
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         event.preventDefault();
@@ -170,6 +170,7 @@ export function AppShell() {
     document.addEventListener("keydown", onKeyDown);
     return () => {
       document.body.style.overflow = previousOverflow;
+      cancelAnimationFrame(focusFrame);
       document.removeEventListener("keydown", onKeyDown);
     };
   }, [mobile, drawerOpen]);

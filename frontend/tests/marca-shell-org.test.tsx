@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test, { after } from "node:test";
 
 import { elements, installMiniDom, text, type MiniDomElement } from "./helpers/mini-dom";
@@ -83,7 +84,7 @@ function PathProbe() {
   return null;
 }
 
-function tree(path: string) {
+function tree(path: string, content = "conteúdo") {
   return h(
     MemoryRouter,
     { initialEntries: [path] },
@@ -102,7 +103,7 @@ function tree(path: string) {
             null,
             h(Route, { path: "/login", element: h("p", { "data-rota": "login" }, "tela de login") }),
             h(Route, { path: "/select-context", element: h("p", { "data-rota": "select-context" }, "escolha da organização") }),
-            h(Route, { element: h(AppShell) }, h(Route, { path: "*", element: h("p", { "data-rota": "conteudo" }, "conteúdo") })),
+            h(Route, { element: h(AppShell) }, h(Route, { path: "*", element: h("p", { "data-rota": "conteudo" }, content) })),
           ),
         ),
       ),
@@ -110,12 +111,12 @@ function tree(path: string) {
   );
 }
 
-async function mount(path: string) {
+async function mount(path: string, content?: string) {
   const container = dom.doc.createElement("div");
   dom.doc.body.appendChild(container);
   const root = createRoot(container as unknown as Element);
   await act(async () => {
-    root.render(tree(path) as never);
+    root.render(tree(path, content) as never);
   });
   return {
     container: container as MiniDomElement,
@@ -428,4 +429,33 @@ test("T-4 breakpoint fecha gaveta e preserva recolhimento desktop", async () => 
     await view.unmount();
     dom.win.matchMedia = originalMatchMedia;
   }
+});
+
+test("T-6 CSS do shell móvel e desktop mantém dimensões e tokens", () => {
+  const css = readFileSync(new URL("../src/styles/marca.css", import.meta.url), "utf8");
+  assert.match(css, /\.ps-sb\[data-estado="recolhida"\]\s*\{\s*width:\s*74px/);
+  assert.match(css, /\.ps-sb\s*\{[^}]*width:\s*236px/s);
+  const mobile = /@media\s*\(max-width:\s*600px\)\s*\{([\s\S]*?)\n\}/.exec(css)?.[1] ?? "";
+  assert.match(mobile, /\.ps-palco\s*\{[^}]*height:\s*100dvh;[^}]*min-height:\s*0/s);
+  assert.match(mobile, /\.ps-drawer\s*\{[^}]*position:\s*fixed;[^}]*visibility:\s*hidden/s);
+  assert.match(mobile, /\.ps-mobile-menu-button\s*\{[^}]*width:\s*44px;\s*height:\s*44px/s);
+  assert.match(mobile, /\.ps-drawer-close\s*\{[^}]*width:\s*44px;\s*height:\s*44px/s);
+  assert.match(mobile, /\.ps-mobile-menu-button:focus-visible\s*\{[^}]*var\(--ps-foco\)/s);
+});
+
+test("T-7 shell preserva conteúdo em estados da rota sem máscara fechada", async () => {
+  const originalMatchMedia = dom.win.matchMedia;
+  dom.win.matchMedia = () => ({ matches: true, addEventListener: () => undefined, removeEventListener: () => undefined }) as MediaQueryList;
+  try {
+    for (const state of ["Carregando", "Nenhum registro", "Erro ao carregar", "Acesso não permitido", "Dados desatualizados"]) {
+      seed({ roles: ["Administrador"] });
+      const view = await mount("/dashboard", state);
+      try {
+        const scroll = elements(view.container, (el) => (el.getAttribute("class") ?? "").includes("ps-conteudo__rolagem"))[0];
+        assert.match(text(scroll), new RegExp(state));
+        assert.equal(elements(view.container, (el) => (el.getAttribute("class") ?? "").includes("ps-drawer-backdrop")).length, 0);
+        assert.equal(elements(view.container, (el) => (el.getAttribute("class") ?? "").split(/\s+/).includes("ps-drawer"))[0].getAttribute("inert"), "");
+      } finally { await view.unmount(); }
+    }
+  } finally { dom.win.matchMedia = originalMatchMedia; }
 });
