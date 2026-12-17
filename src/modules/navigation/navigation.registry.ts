@@ -1060,7 +1060,7 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     order: 530,
     status: "implemented",
     requiredPermissions: ["service_catalog:read"],
-    requiredScreenPermissions: ["screen:billing_catalog"],
+    requiredScreenPermissions: ["screen:registry.serviceCatalog"],
     requiredModules: ["master_data"],
     tenantOnly: true,
     relatedEndpoints: [
@@ -1099,7 +1099,7 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     order: 540,
     status: "implemented",
     requiredPermissions: ["tariffs:read"],
-    requiredScreenPermissions: ["screen:billing_catalog"],
+    requiredScreenPermissions: ["screen:registry.tariffs"],
     requiredModules: ["master_data"],
     tenantOnly: true,
     relatedEndpoints: [
