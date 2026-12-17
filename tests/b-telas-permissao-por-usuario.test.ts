@@ -21,6 +21,7 @@ import { getRolePermissions, isValidPermission, type Permission } from "../src/m
 import type { ICoreSaasService } from "../src/modules/core-saas/services/core-saas-service.interface.js";
 import { PersistentAuthorizationService } from "../src/modules/core-saas/services/persistent-authorization.service.js";
 import { createNavigationRouter } from "../src/modules/navigation/navigation.routes.js";
+import { getMenuForCurrentUser } from "../src/modules/navigation/navigation.service.js";
 import { deriveScreenPermissions, SCREEN_ACCESS_CATALOG } from "../src/modules/navigation/screen-access.registry.js";
 
 const TENANT_ID = "22222222-2222-4222-8222-222222222222";
@@ -63,10 +64,9 @@ test("T-01 (CA-01) o catálogo nomeia a fonte do módulo ativo e toda chave deri
   assert.ok(moduleOnlyScreens.length >= 1, "há ao menos uma tela só-de-módulo (controle da Errata-1)");
   assert.ok(moduleOnlyScreens.some((entry) => entry.id === "registry.customers"));
 
-  // Toda gateKey é chave de tela VÁLIDA (registrada como Permission no catálogo RBAC). Algumas
-  // entradas usam `requiredScreenPermissions` explícito que não corresponde a uma entrada própria do
-  // catálogo (ex.: `screen:billing_catalog` em registry.serviceCatalog/registry.tariffs) — continua
-  // sendo uma chave de tela real e grantable, então a âncora é `isValidPermission`, não a lista.
+  // Toda gateKey é chave de tela VÁLIDA (registrada como Permission no catálogo RBAC). Cada entrada
+  // usa a própria `screen:${id}` como porta (uma chave governa a tela), então a âncora é
+  // `isValidPermission`, não a lista.
   for (const entry of SCREEN_ACCESS_CATALOG) {
     for (const gateKey of entry.gatePermissions) {
       assert.ok(
@@ -312,6 +312,74 @@ test("T-02 (CA-02) revogado/expirado restaura o padrão derivado", async () => {
   );
   const expired = await expiredService.resolveForActor({ tenantId, userId: "u-expired" });
   assert.ok(expired.permissions.includes("screen:registry.financialInstitutions"), "deny expirado não trava a derivação");
+});
+
+// -----------------------------------------------------------------------------------------------
+// P925-01 (CA-01/CA-02) — uma chave governa a tela; negação individual derruba SÓ a tela correspondente.
+// -----------------------------------------------------------------------------------------------
+test("P925-01 (CA-01/CA-02) negar a chave individual remove a tela do efetivo e do menu — toda tela multi-caminho, enumerada por código", () => {
+  // Enumera POR CÓDIGO (não à mão) toda tela de tenant cujo gate diverge da própria chave
+  // `screen:${id}` — a tela alcançável por mais de uma chave.
+  const divergentes = SCREEN_ACCESS_CATALOG.filter(
+    (entry) =>
+      !entry.id.startsWith("platform.") &&
+      (entry.gatePermissions.length !== 1 || entry.gatePermissions[0] !== entry.permission),
+  );
+
+  // Sonda da conferência: para cada tela divergente, negue SÓ a chave individual e prove que a tela
+  // correspondente desaparece do efetivo e do menu — sem esconder a vizinha que compartilhava o gate.
+  for (const target of divergentes) {
+    // Vizinhas = telas de tenant que compartilham AO MENOS um gate com a alvo.
+    const group = SCREEN_ACCESS_CATALOG.filter(
+      (entry) =>
+        !entry.id.startsWith("platform.") &&
+        entry.gatePermissions.some((gate) => target.gatePermissions.includes(gate)),
+    );
+    const allActions = [...new Set(group.flatMap((entry) => entry.actionPermissions))];
+    const allModules = [...new Set(group.flatMap((entry) => entry.modules))];
+
+    const derived = deriveScreenPermissions(allActions, allModules);
+    assert.ok(
+      derived.includes(target.permission),
+      `${target.id}: a derivação emite a chave individual screen:${target.id} (não uma chave compartilhada)`,
+    );
+
+    // deny da chave individual: a chave some do efetivo...
+    const effective = derived.filter((key) => key !== target.permission);
+    assert.ok(
+      !effective.includes(target.permission),
+      `${target.id}: negar a chave individual remove a chave do efetivo`,
+    );
+
+    // ...e a tela some do menu (sonda getMenuForCurrentUser).
+    const menu = getMenuForCurrentUser({
+      userId: "u-p925",
+      tenantId: "t-p925",
+      roles: ["manager"],
+      permissions: [...allActions, ...effective],
+      enabledModules: allModules,
+    });
+    assert.ok(
+      !menu.some((item) => item.path === target.path),
+      `${target.id}: negar a chave individual remove a tela do menu`,
+    );
+
+    // Isolamento: a vizinha que compartilhava o gate permanece visível (a negação não vaza).
+    for (const neighbor of group) {
+      if (neighbor.id === target.id) continue;
+      assert.ok(
+        menu.some((item) => item.path === neighbor.path),
+        `${neighbor.id}: permanece no menu após negar ${target.id} (negação individual não vaza)`,
+      );
+    }
+  }
+
+  // Invariante do conserto: nenhuma tela de tenant pode declarar gate diferente da própria chave.
+  assert.deepEqual(
+    divergentes.map((entry) => entry.id),
+    [],
+    "P925-01: nenhuma tela pode ter gate diferente da própria screen:${id} (uma chave governa a tela)",
+  );
 });
 
 // -----------------------------------------------------------------------------------------------

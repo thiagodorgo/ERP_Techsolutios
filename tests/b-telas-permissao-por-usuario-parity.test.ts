@@ -5,9 +5,9 @@
 //
 //   T-08 (CA-08): âncora estrutural completa e sem duplicata (uma chave `screen:${id}` por entrada);
 //                 toda `gatePermissions` (o ÚNICO vocabulário que a derivação emite) é chave de tela
-//                 válida — incluindo `requiredScreenPermissions` explícito como `screen:billing_catalog`
-//                 (registry.serviceCatalog/registry.tariffs), que não é uma entrada própria do catálogo
-//                 mas é uma Permission real e grantable; e a derivação só produz chaves de tela válidas.
+//                 válida — uma chave governa a tela (cada entrada usa a própria `screen:${id}`;
+//                 nenhuma entrada aponta para uma chave externa compartilhada), e a derivação só
+//                 produz chaves de tela válidas.
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -35,11 +35,10 @@ test("T-08 (CA-08) SCREEN_PERMISSION_KEYS é âncora completa, sem duplicata, e 
     assert.ok(SCREEN_PERMISSION_KEYS.includes(entry.permission), `${entry.permission} está na âncora`);
   }
 
-  // Toda gateKey (o vocabulário que a derivação emite) é chave de tela válida. Algumas entradas
-  // declaram `requiredScreenPermissions` explícito sem entrada própria de catálogo (ex.:
-  // `screen:billing_catalog`) — continuam válidas por serem Permission registrada, então o guard de
-  // paridade aceita a chave por `isValidPermission`, mas rejeitaria uma superfície órfã (não
-  // registrada) que alguém adicionasse ao `requiredScreenPermissions`.
+  // Toda gateKey (o vocabulário que a derivação emite) é chave de tela válida. Cada entrada usa a
+  // própria `screen:${id}` como porta; o guard de paridade aceita a chave por `isValidPermission`,
+  // mas rejeitaria uma superfície órfã (não registrada) que alguém adicionasse ao
+  // `requiredScreenPermissions`.
   for (const entry of SCREEN_ACCESS_CATALOG) {
     for (const gateKey of entry.gatePermissions) {
       assert.ok(
