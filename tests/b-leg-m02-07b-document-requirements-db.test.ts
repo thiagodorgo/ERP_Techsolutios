@@ -119,11 +119,25 @@ if (!connectionString) {
     const client = createPrismaClient(connectionString);
     const attachments = new RlsPrismaAttachmentRepository(client);
     const releases = new RlsPrismaReleaseRepository(client);
+    const impound = {
+      async findProcessById(tenantId: string, processId: string): Promise<any> {
+        return withTenantRls(client, tenantId, async (tx: any) => {
+          const rows = await tx.$queryRaw<any[]>`
+            SELECT id, tenant_id, status, yard_id, profile_id, entered_at, frozen_at
+            FROM impound_processes WHERE tenant_id = ${tenantId}::uuid AND id = ${processId}::uuid`;
+          if (!rows[0]) return undefined;
+          const r = rows[0];
+          return { id: r.id, tenantId: r.tenant_id, status: r.status, yardId: r.yard_id, profileId: r.profile_id, enteredAt: r.entered_at, frozenAt: r.frozen_at };
+        });
+      },
+    };
     const service = new ReleaseService(
       releases,
-      { findProcessById: async () => undefined } as never,
+      impound as never,
       async () => undefined,
       async () => ({ errors: 0 }) as never,
+      undefined,
+      { accessScopes: { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }] } } as never,
     );
     const suffix = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
     const tenantIds: string[] = [];
