@@ -37,7 +37,6 @@ function render({ collapsed = false, counts = {} as Counts, activePath = "/dashb
       <Sidebar
         navLabel="Menu principal"
         brand="Pátio Sul"
-        organizationName="Organização Exemplo"
         groups={GROUPS}
         activePath={activePath}
         counts={counts}
@@ -62,6 +61,8 @@ const openTag = (fragment: string) => /^<[^>]+>/.exec(fragment)?.[0] ?? "";
 test("T-S1 aberta e recolhida: 'Recolher menu' vira 'Expandir menu', com aria-expanded, e a largura muda pelo atributo", () => {
   const aberta = render();
   const recolhida = render({ collapsed: true });
+  assert.match(aberta, />Pátio Sul<\/b>/, "o cabeçalho mostra a marca");
+  assert.doesNotMatch(aberta, /Organização Exemplo|ps-sb__org/, "o cabeçalho não mostra uma segunda linha de organização");
   const toggles = (html: string) => [...html.matchAll(/<button\b[^>]*aria-controls="[^"]+"[^>]*>/g)].map((match) => match[0]);
   assert.equal(toggles(aberta).length, 1, "um único botão de recolher");
   assert.equal(attr(toggles(aberta)[0], "aria-label"), "Recolher menu");
