@@ -43,6 +43,22 @@ export function parseOptionalPassword(value: unknown): string | undefined {
   return password;
 }
 
+// ── B-LEG-M10-01p (aditivo) — "pode lançar foto" (flag por credencial) ─────────────────────────────────────
+// Cadastro: flag OPCIONAL. undefined (ausente ou null) → o SERVIÇO grava false (fail-closed); true/false passam;
+// qualquer outro valor presente → 400 AUTHORITY_INVALID / can_upload_photos_invalid, antes de persistir.
+export function parseCanUploadPhotos(value: unknown): boolean | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== "boolean") badRequest("can_upload_photos_invalid", "can_upload_photos must be a boolean.");
+  return value;
+}
+
+// Rota dedicada de troca: corpo exato { can_upload_photos: boolean } — booleano OBRIGATÓRIO (ligar/desligar é
+// explícito; ausente/não booleano → 400). Mesmo code/reason do cadastro para superfície uniforme.
+export function parseRequiredCanUploadPhotos(value: unknown): boolean {
+  if (typeof value !== "boolean") badRequest("can_upload_photos_invalid", "can_upload_photos must be a boolean.");
+  return value;
+}
+
 // ── B-LEG-M09-02 (aditivo) — campos do agente, vínculo de unidade e filtros da lista do console ────────────────
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

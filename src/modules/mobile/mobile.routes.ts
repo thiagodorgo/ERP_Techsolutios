@@ -14,7 +14,13 @@ import { ImpoundChecklistLinkController } from "../impound/impound.checklist-lin
 import { createDefaultImpoundChecklistLinkService } from "../impound/impound.checklist-link.service.js";
 import { createDefaultInventoryService } from "../inventory/inventory.service.js";
 import { createDefaultWorkOrderService } from "../work-orders/work-order.service.js";
-import { buildMobileAccess } from "./mobile-access.js";
+import { buildMobileAccess, MOBILE_TOW_APP_PERMISSION } from "./mobile-access.js";
+import {
+  resolveMobileTowAccess,
+  type MobileTowDeps,
+  type MobileTowResult,
+} from "./mobile-tow-access.js";
+import { createTowAccessReaderDeps } from "../tow-drivers/tow-driver.service.js";
 import { syncMobileChecklistActions } from "./mobile-checklist-sync.js";
 import { syncMobileEvidenceActions } from "./mobile-evidence-sync.js";
 import { uploadMobileEvidenceFile } from "./mobile-evidence-upload.js";
@@ -69,6 +75,10 @@ export function createMobileRouter(
   const resolveYardChecklistService = () =>
     yardChecklistServicePromise ??= createDefaultImpoundChecklistLinkService();
 
+  // B-LEG-M10-01p: leitores do `access.tow` resolvidos lazy (memória compartilhada ou Prisma+RLS).
+  let towReaderDepsPromise: ReturnType<typeof createTowAccessReaderDeps> | undefined;
+  const resolveTowReaderDeps = () => towReaderDepsPromise ??= createTowAccessReaderDeps();
+
   const yardChecklistController = new ImpoundChecklistLinkController(resolveYardChecklistService);
 
   router.use(tenantContextMiddleware);
@@ -117,6 +127,9 @@ export function createMobileRouter(
       const serverTime = new Date();
       const expiresAt = new Date(serverTime.getTime() + BOOTSTRAP_TTL_SECONDS * 1000);
       const featureFlags = buildFeatureFlags(tenant.modules, actor);
+      // B-LEG-M10-01p: canal primeiro, depois leitura do vínculo. Sem permissão → tow null + reason
+      // profile_without_tow_app; com permissão → resolve o vínculo único (ou ambiguous/not_linked).
+      const towResolution = await resolveTowAccessForActor(actor, await resolveTowReaderDeps());
 
       response.json({
         data: {
@@ -163,7 +176,7 @@ export function createMobileRouter(
           })),
           feature_flags: featureFlags,
           mobile_policy: buildMobilePolicy(),
-          access: buildMobileAccess(actor.permissions),
+          access: buildMobileAccess(actor.permissions, towResolution),
           catalogs: buildCatalogs(tenant.modules, actor, expenseCategories),
           expenseCategories,
           serverTime: serverTime.toISOString(),
@@ -513,6 +526,20 @@ function canReadExpenseBootstrapCatalog(actor: AuthenticatedActor): boolean {
     permission === "expense_report:read_own" ||
     permission === "expense_report:create"
   );
+}
+
+// B-LEG-M10-01p: cabo-de-leitura do `access.tow`. PREDICADO DE CANAL PRIMEIRO ([EM2-A2]): sem
+// `mobile:tow:access` nada é lido — retorna null imediatamente. Com a permissão, delega ao resolvedor puro.
+// A guarda `if (!permissions.includes(...)) return null` é a âncora da mutação MTA-1: removê-la faria a
+// leitura acontecer sem o canal do app do guincho.
+export async function resolveTowAccessForActor(
+  actor: Pick<AuthenticatedActor, "permissions" | "tenantId" | "userId">,
+  deps: MobileTowDeps,
+): Promise<MobileTowResult | null> {
+  if (!actor.permissions.includes(MOBILE_TOW_APP_PERMISSION)) {
+    return null;
+  }
+  return resolveMobileTowAccess({ tenantId: actor.tenantId, userId: actor.userId }, deps);
 }
 
 function sendForbidden(

@@ -216,6 +216,8 @@ export const PERMISSION_CATALOG = [
   // venda (prep/lot/sale/close/default/reclaim) REUSAM impound:transition; só o registro/leitura da avaliação exige esta.
   "auction:appraise",
   "auction:reclaim",
+  // B-LEG-M06-09 (F1) — envio de lote ao leiloeiro (born-blocked E5: sem grão por papel até Q10).
+  "auction:send_lot",
   // Ω-VID PR-04 (D-Ω-VID-01) — merge manual de ThirdPartyVehicleIdentity: fundir 2 identidades de veículo de
   // terceiro (irreversível na prática — move ImpoundProcess.identity_id + marca a origem MERGED). EIXO PRÓPRIO,
   // NÃO coberto por impound:update (mesmo padrão de release:approve/auction:appraise: ato de peso maior que
@@ -450,7 +452,8 @@ export const DEFAULT_ADMIN_PERMISSIONS: Permission[] = PERMISSION_CATALOG.filter
   (key) =>
     key !== "impound:record_entry_inspection" &&
     key !== "legacy_import:write" &&
-    key !== "mobile:tow:intake",
+    key !== "mobile:tow:intake" &&
+    key !== "auction:send_lot",
 );
 
 export const STANDARD_ROLES = [

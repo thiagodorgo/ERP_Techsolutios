@@ -26,6 +26,9 @@ export type CreateAuthorityCredentialInput = {
   readonly functionalCard?: string | null;
   readonly agentName?: string | null;
   readonly authorityUnitId?: string | null;
+  // B-LEG-M10-01p — "pode lançar foto". OPCIONAL aqui porque outros testes chamam create direto sem o campo; o
+  // SERVIÇO sempre computa o boolean (fail-closed `?? false`). Repositórios defaultam false quando ausente.
+  readonly canUploadPhotos?: boolean;
 };
 
 // B-LEG-M09-02 — filtros da lista do CONSOLE (status + unidade). Ausente = sem filtro (lista tudo do tenant).
@@ -109,6 +112,8 @@ export interface AuthorityCredentialRepository extends AuthorityCredentialLoginP
   rotatePassword(tenantId: string, id: string, passwordHash: string): Promise<AuthorityCredential | undefined>;
   // Suspender/revogar: muda o status. undefined se não existir.
   updateStatus(tenantId: string, id: string, status: AuthorityCredentialStatus): Promise<AuthorityCredential | undefined>;
+  // B-LEG-M10-01p — set absoluto da permissão de lançar foto (POST dedicado). undefined se não existir.
+  updateCanUploadPhotos(tenantId: string, id: string, canUploadPhotos: boolean): Promise<AuthorityCredential | undefined>;
 }
 
 // ── InMemory (dev/test) ─────────────────────────────────────────────────────────────────────────────────────────
@@ -126,6 +131,7 @@ type Row = {
   functionalCard: string | null;
   agentName: string | null;
   authorityUnitId: string | null;
+  canUploadPhotos: boolean;
   createdBy: string | null;
   locationNoticeVersion: string | null;
   locationNoticeAcceptedAt: Date | null;
@@ -164,6 +170,10 @@ export class InMemoryAuthorityCredentialRepository implements AuthorityCredentia
       functionalCard: input.functionalCard ?? null,
       agentName: input.agentName ?? null,
       authorityUnitId: input.authorityUnitId ?? null,
+      // Fail-closed para chamadores diretos (testes de outras fatias): ausente → false. O serviço SEMPRE
+      // passa o boolean já calculado (default `?? false` lá, âncora MP-5), então este ternário só é exercido
+      // por chamadas diretas ao repositório.
+      canUploadPhotos: input.canUploadPhotos === undefined ? false : input.canUploadPhotos,
       createdBy: input.createdBy,
       locationNoticeVersion: null,
       locationNoticeAcceptedAt: null,
@@ -266,6 +276,14 @@ export class InMemoryAuthorityCredentialRepository implements AuthorityCredentia
     return toEntity(row);
   }
 
+  async updateCanUploadPhotos(tenantId: string, id: string, canUploadPhotos: boolean): Promise<AuthorityCredential | undefined> {
+    const row = this.rows.find((r) => r.tenantId === tenantId && r.id === id);
+    if (!row) return undefined;
+    row.canUploadPhotos = canUploadPhotos;
+    row.updatedAt = new Date();
+    return toEntity(row);
+  }
+
   async acceptLocationNotice(input: AcceptLocationNoticeInput): Promise<AuthorityCredential | undefined> {
     const row = this.rows.find((r) => r.tenantId === input.tenantId && r.id === input.id && r.status === "ACTIVE");
     if (!row) return undefined;
@@ -282,7 +300,6 @@ export class InMemoryAuthorityCredentialRepository implements AuthorityCredentia
   bindAccessLog(sink: PortalAccessLogRepository): void {
     this.accessLogSink = sink;
   }
-
   reset(): void {
     this.rows.length = 0;
   }
@@ -311,6 +328,7 @@ type PrismaRow = {
   functional_card: string | null;
   agent_name: string | null;
   authority_unit_id: string | null;
+  can_upload_photos: boolean;
   created_by: string | null;
   location_notice_version: string | null;
   location_notice_accepted_at: Date | null;
@@ -333,6 +351,8 @@ function fromPrisma(row: PrismaRow): AuthorityCredential {
     functionalCard: row.functional_card,
     agentName: row.agent_name,
     authorityUnitId: row.authority_unit_id,
+    // B-LEG-M10-01p — mapeamento real Da coluna (EMX-3): sem isto a produção FALHA FECHADA e perde acesso às fotos.
+    canUploadPhotos: row.can_upload_photos,
     createdBy: row.created_by,
     locationNoticeVersion: row.location_notice_version,
     locationNoticeAcceptedAt: row.location_notice_accepted_at,
@@ -352,14 +372,17 @@ export class PrismaAuthorityCredentialRepository implements AuthorityCredentialR
   constructor(private readonly prismaClient: PrismaClient) {}
 
   async create(input: CreateAuthorityCredentialInput): Promise<AuthorityCredential> {
+    // Fail-closed p/ chamadores diretos sem o campo. O serviço já passa o boolean calculado.
+    const canUploadPhotos = input.canUploadPhotos === undefined ? false : input.canUploadPhotos;
     try {
       return await withTenantRls(this.prismaClient, input.tenantId, async (tx) => {
         const rows = await tx.$queryRaw<PrismaRow[]>`
           INSERT INTO authority_credentials
             (tenant_id, authority_name, username, password_hash, created_by,
-             registration_number, functional_card, agent_name, authority_unit_id)
+             registration_number, functional_card, agent_name, authority_unit_id, can_upload_photos)
           VALUES (${input.tenantId}::uuid, ${input.authorityName}, ${input.username}, ${input.passwordHash}, ${input.createdBy}::uuid,
-             ${input.registrationNumber ?? null}, ${input.functionalCard ?? null}, ${input.agentName ?? null}, ${input.authorityUnitId ?? null}::uuid)
+             ${input.registrationNumber ?? null}, ${input.functionalCard ?? null}, ${input.agentName ?? null}, ${input.authorityUnitId ?? null}::uuid,
+             ${canUploadPhotos})
           RETURNING *
         `;
         return fromPrisma(rows[0]);
@@ -504,6 +527,18 @@ export class PrismaAuthorityCredentialRepository implements AuthorityCredentialR
       const rows = await tx.$queryRaw<PrismaRow[]>`
         UPDATE authority_credentials
         SET status = ${status}, updated_at = now()
+        WHERE tenant_id = ${tenantId}::uuid AND id = ${id}::uuid
+        RETURNING *
+      `;
+      return rows[0] ? fromPrisma(rows[0]) : undefined;
+    });
+  }
+
+  async updateCanUploadPhotos(tenantId: string, id: string, canUploadPhotos: boolean): Promise<AuthorityCredential | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, async (tx) => {
+      const rows = await tx.$queryRaw<PrismaRow[]>`
+        UPDATE authority_credentials
+        SET can_upload_photos = ${canUploadPhotos}, updated_at = now()
         WHERE tenant_id = ${tenantId}::uuid AND id = ${id}::uuid
         RETURNING *
       `;
