@@ -163,7 +163,7 @@ test("T-06: corrigir endereço cria contato novo sem mudar o retrato do papel", 
   const root = createRoot(host as unknown as Element);
   await React.act(async () => root.render(React.createElement(ProcessPeopleCard, { processId: "process-1", context: { tenantId: "org-1", permissions: ["parties:read", "parties:update_address", "impound:update"] }, canUpdate: true, onChanged: () => undefined })));
   await settle();
-  const row = elements(host, (element) => element.localName === "button").find((element) => text(element).includes("Proprietário · T. S."));
+  const row = elements(host, (element) => element.localName === "button").find((element) => element.getAttribute("title")?.includes("Proprietário · T. S."));
   assert.ok(row);
   await React.act(async () => row.click());
   const correct = elements(host, (element) => element.localName === "button").find((element) => text(element).includes("Corrigir endereço"));
@@ -198,6 +198,26 @@ test("T-10: as três aparências organizam os mesmos papéis sem trocar o shell"
     await settle();
     assert.ok(elements(host, (element) => element.getAttribute("data-people-appearance") === appearance).length > 0, appearance);
     assert.match(text(host), /Proprietário|T\. S\./);
+    if (appearance === "B") assert.match(text(host), /Papéis ativos.*Pendências.*Fora do normal.*Encerrados/);
+    if (appearance === "C") assert.match(text(host), /Prontidão.*Para notificar/);
   }
+  await React.act(async () => root.unmount());
+});
+
+test("T-06: papel ativo não pode ser escolhido outra vez e o papel faltante abre o cadastro", async () => {
+  globalThis.fetch = (async (input: RequestInfo | URL) => new Response(JSON.stringify({ data: String(input).endsWith("/insights") ? [] : [{ id: "role-owner", partyId: "party-1", role: "OWNER", roleLabel: "Proprietário", endedAt: null, effectiveAt: "2026-12-01T12:00:00.000Z", snapshot: { displayName: "T. S.", document: "***123" }, party: {} }] }), { status: 200, headers: { "Content-Type": "application/json" } })) as typeof fetch;
+  const host = doc.createElement("div"); doc.body.appendChild(host);
+  const root = createRoot(host as unknown as Element);
+  await React.act(async () => root.render(React.createElement(ProcessPeopleCard, { processId: "process-1", context: { tenantId: "org-1" }, canUpdate: true, onChanged: () => undefined })));
+  await settle();
+  const registerBuyer = elements(host, (element) => element.localName === "button").find((element) => text(element).includes("Registrar comprador"));
+  assert.ok(registerBuyer);
+  await React.act(async () => registerBuyer.click());
+  const role = elements(host, (element) => element.localName === "select").find((element) => element.parentNode?.textContent.includes("Papel"));
+  assert.ok(role);
+  assert.equal(propsOf(role).value, "BUYER");
+  const owner = elements(role, (element) => element.localName === "option").find((element) => propsOf(element).value === "OWNER");
+  assert.ok(owner);
+  assert.equal(propsOf(owner).disabled, true);
   await React.act(async () => root.unmount());
 });
