@@ -32,6 +32,7 @@ export const SITUATION_GROUP_LABELS: Readonly<Record<ImpoundStatus, string>> = {
   TRANSFERRED_OUT: "Transferido",
   RELEASED_BY_COURT: "Ordem judicial",
   CLOSED: "Encerrado",
+  CANCELLED: "Anulado",
 };
 
 // Um grupo por situação FSM: partição exaustiva (nenhum processo fica sem grupo) e lossless na dimensão moderna.
