@@ -8,6 +8,8 @@ import test from "node:test";
 
 import {
   isLegacyAttachmentObjectKey,
+  isLegacyMediaVariant,
+  LEGACY_MEDIA_VARIANTS,
   legacyAttachmentObjectKey,
   legacyAttachmentObjectKeyTenant,
   serializeLegacyAttachmentOrigin,
@@ -77,4 +79,36 @@ test("T-R6-U1: bytes, batch and manifest do not take part in the identity; inval
   assert.equal(isLegacyAttachmentObjectKey("abc"), false);
   assert.equal(isLegacyAttachmentObjectKey(`${TENANT}/legacy-m02/v1/${"g".repeat(64)}`), false);
   assert.throws(() => legacyAttachmentObjectKeyTenant("abc"), /key_shape_invalid/);
+});
+
+// B-LEG-M14-01C F3 (Emenda B) — T-20 · CA-20: `variant` qualifica a chave; ausente/NULL permanecem byte-idênticos à
+// chave legada de 6 campos (a foto legada não troca de chave; só original × derivada da MESMA origem diferem).
+test("T-20 · CA-20: variant qualifies the key; NULL/absent stay byte-identical to the legacy 6-field key", () => {
+  const base = legacyAttachmentObjectKey(ORIGIN);
+  const serializedBase = serializeLegacyAttachmentOrigin(ORIGIN);
+  assert.equal(legacyAttachmentObjectKey({ ...ORIGIN, variant: null }), base, "variant NULL gera a MESMA chave legada");
+  assert.equal(serializeLegacyAttachmentOrigin({ ...ORIGIN, variant: null }), serializedBase, "serialização idêntica com variant NULL");
+  assert.deepEqual(LEGACY_MEDIA_VARIANTS, ["original", "derivative"], "o domínio de variante é fechado em código");
+  const original = legacyAttachmentObjectKey({ ...ORIGIN, variant: "original" });
+  const derivative = legacyAttachmentObjectKey({ ...ORIGIN, variant: "derivative" });
+  assert.notEqual(original, base, "variante original ≠ chave legada");
+  assert.notEqual(derivative, base, "variante derivative ≠ chave legada");
+  assert.notEqual(original, derivative, "original ≠ derivative");
+  assert.equal(
+    serializeLegacyAttachmentOrigin({ ...ORIGIN, variant: "derivative" }),
+    serializedBase + "\n10:derivative",
+    "variante é anexada como último campo com prefixo de comprimento",
+  );
+});
+
+test("T-20 · CA-20: closed-domain validator rejects anything else; invalid variant fails closed under the key", () => {
+  assert.equal(isLegacyMediaVariant("original"), true);
+  assert.equal(isLegacyMediaVariant("derivative"), true);
+  assert.equal(isLegacyMediaVariant("other"), false);
+  assert.equal(isLegacyMediaVariant(""), false);
+  assert.equal(isLegacyMediaVariant(123), false);
+  assert.equal(isLegacyMediaVariant(null), false);
+  assert.equal(isLegacyMediaVariant(undefined), false);
+  assert.throws(() => legacyAttachmentObjectKey({ ...ORIGIN, variant: "other" as never }), /variant_invalid/);
+  assert.throws(() => serializeLegacyAttachmentOrigin({ ...ORIGIN, variant: "other" as never }), /variant_invalid/);
 });
