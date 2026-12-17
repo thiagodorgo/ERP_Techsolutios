@@ -13,6 +13,9 @@ import {
 import { SupplierError, type SupplierActorContext } from "../src/modules/suppliers/supplier.types.js";
 import { RepoPartyBridge } from "../src/modules/financial-titles/financial-title-party-bridge.js";
 import { InMemoryCustomerRepository } from "../src/modules/customers/customer.repository.js";
+import { grantFleetScreensForRouteTests } from "./helpers/fleet-screen-test-grants.js";
+
+grantFleetScreensForRouteTests();
 
 type Grant = { type: "ORGANIZATION" | "BRANCH" | "YARD" | "TEAM" | "AUTHORITY"; resourceId: string | null };
 

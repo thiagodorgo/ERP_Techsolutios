@@ -4,6 +4,9 @@ import type { AddressInfo } from "node:net";
 import test from "node:test";
 
 import type { Tenant, User } from "../src/modules/core-saas/types/core-saas.types.js";
+import { grantFleetScreensForRouteTests } from "./helpers/fleet-screen-test-grants.js";
+
+grantFleetScreensForRouteTests();
 
 // C2 — Detalhe de OS enriquecido.
 // The single-detail response (GET /api/v1/work-orders/:id) gains a `links` object
