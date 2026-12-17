@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { readFileSync, readdirSync } from "node:fs";
 import { test } from "node:test";
 import path from "node:path";
@@ -10,24 +11,26 @@ const WORKFLOWS = path.join(ROOT, ".github", "workflows");
 type ImageLine = { line: number; image: string };
 type Violation = ImageLine & { reason: string };
 
-// Escopo deliberado (D-DONO-1612-CI-IMAGENS-ECR-PUBLIC / PR #927): o guard cobre os arquivos que o
-// CI resolve e que estão em ECR Public, mais a exceção única do ClamAV. Fora do escopo, com motivo:
-//   - docker-compose.prod.yml  -> produção ficou intocada no #927; as imagens sem registro são
-//     sobrescritas pelo overlay docker-compose.ci.yml no CI (SMOKE_COMPOSE_EXTRA_FILE). Não migrar
-//     produção aqui.
-//   - docker-compose.traccar.yml -> não é usado por nenhum job do CI e traccar/traccar não tem
-//     espelho oficial no ECR Public; está fora da política de imagem de CI.
-//   - docker-compose.clamav.yml  -> contém apenas clamav/clamav, que já é a exceção única nomeada.
-const COMPOSE_FILES = ["docker-compose.yml", "docker-compose.ci.yml"] as const;
-const DOCKERFILES = ["Dockerfile"] as const;
+// Exceções nomeadas. Só estes repositórios não possuem imagem oficial em docker/library.
+const ALLOWED_IMAGES_WITHOUT_ECR_MIRROR: Readonly<Record<string, string>> = {
+  "clamav/clamav": "ClamAV não publica imagem oficial no ECR Public",
+  "traccar/traccar": "Traccar não publica imagem oficial no ECR Public",
+};
+// Imagem construída pelo próprio compose; não é uma imagem remota a espelhar.
+const LOCAL_BUILT_IMAGE = "${API_IMAGE:-erp-techsolutions-api:local}";
 
-// Exceção ÚNICA e NOMEADA (mandato fix-guard-ecr-dsp-2100): a imagem do ClamAV.
-// Motivo: ClamAV não publica imagem oficial no ECR Public; `clamav/clamav` é o único antivírus
-// autorizado e permanece no Docker Hub enquanto não existir espelho ECR oficial. O teste abaixo
-// falha se aparecer OUTRA exceção sem decisão de dono.
-const ALLOWED_IMAGES_WITHOUT_ECR_MIRROR = ["clamav/clamav"] as const;
-
-const DOCKER_HUB_REGISTRIES = new Set(["docker.io", "registry-1.docker.io"]);
+function repositoryFiles(): { compose: string[]; dockerfiles: string[] } {
+  const files = execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], {
+    cwd: ROOT,
+  })
+    .toString("utf8")
+    .split("\0")
+    .filter(Boolean);
+  return {
+    compose: files.filter((file) => /(?:^|\/)docker-compose[^/]*\.yml$/.test(file)).sort(),
+    dockerfiles: files.filter((file) => /(?:^|\/)Dockerfile[^/]*$/.test(file)).sort(),
+  };
+}
 
 function splitImage(image: string): { registry: string | null; repository: string } {
   const normalized = image.replace(/^['"]|['"]$/g, "");
@@ -55,14 +58,13 @@ function splitImage(image: string): { registry: string | null; repository: strin
 }
 
 function violationFor(image: string): string | null {
+  if (image === LOCAL_BUILT_IMAGE) return null;
   const { registry, repository } = splitImage(image);
-  if (registry !== null && DOCKER_HUB_REGISTRIES.has(registry)) {
-    return "Docker Hub";
-  }
-  if (registry === null && !ALLOWED_IMAGES_WITHOUT_ECR_MIRROR.includes(repository)) {
-    return "sem registro explícito";
-  }
-  return null;
+  if (registry === "public.ecr.aws" && repository.startsWith("docker/library/")) return null;
+  if (registry === null && Object.hasOwn(ALLOWED_IMAGES_WITHOUT_ECR_MIRROR, repository)) return null;
+  return registry === "docker.io" || registry === "registry-1.docker.io"
+    ? "Docker Hub"
+    : "fora do ECR Public sem exceção nomeada";
 }
 
 function serviceImages(source: string): ImageLine[] {
@@ -121,16 +123,13 @@ function violationsIn(
   return violations;
 }
 
-test("exceção sem ECR é única: apenas clamav/clamav", () => {
-  assert.deepEqual(
-    [...ALLOWED_IMAGES_WITHOUT_ECR_MIRROR],
-    ["clamav/clamav"],
-    "apareceu outra exceção sem decisão de dono — o guard deve manter uma única exceção nomeada",
-  );
+test("exceções sem espelho ECR são nomeadas e justificadas", () => {
+  assert.deepEqual(Object.keys(ALLOWED_IMAGES_WITHOUT_ECR_MIRROR).sort(), ["clamav/clamav", "traccar/traccar"]);
+  for (const reason of Object.values(ALLOWED_IMAGES_WITHOUT_ECR_MIRROR)) assert.ok(reason.length > 20);
 });
 
 test("recusa imagem sem registro", () => {
-  assert.equal(violationFor("postgres:16"), "sem registro explícito");
+  assert.equal(violationFor("postgres:16"), "fora do ECR Public sem exceção nomeada");
 });
 
 test("recusa docker.io", () => {
@@ -145,7 +144,7 @@ test("aceita ECR Public", () => {
   assert.equal(violationFor("public.ecr.aws/docker/library/node:20-bookworm-slim"), null);
 });
 
-test("aceita a exceção única clamav/clamav com tag e digest", () => {
+test("aceita a exceção clamav/clamav com tag e digest", () => {
   assert.equal(
     violationFor(
       "clamav/clamav:1.4.7@sha256:ac15046e610610347c459afabea6683a52cd041c7a10adf5f050ebb05525d62d",
@@ -157,27 +156,28 @@ test("aceita a exceção única clamav/clamav com tag e digest", () => {
 test("flagra imagem sem registro em bloco services de compose", () => {
   const source = ["services:", "  db:", "    image: postgres:16"].join("\n");
   assert.deepEqual(violationsIn(source, "compose"), [
-    { line: 3, image: "postgres:16", reason: "sem registro explícito" },
+    { line: 3, image: "postgres:16", reason: "fora do ECR Public sem exceção nomeada" },
   ]);
 });
 
 test("flagra FROM sem registro em Dockerfile", () => {
   const source = "FROM postgres:16\n";
   assert.deepEqual(violationsIn(source, "dockerfile"), [
-    { line: 1, image: "postgres:16", reason: "sem registro explícito" },
+    { line: 1, image: "postgres:16", reason: "fora do ECR Public sem exceção nomeada" },
   ]);
 });
 
-test("toda imagem de CI usa registro ECR (workflows, compose e Dockerfile)", () => {
+test("toda imagem do repositório usa ECR ou exceção nomeada (workflows, compose e Dockerfile)", () => {
   const violations: string[] = [];
+  const { compose, dockerfiles } = repositoryFiles();
 
-  for (const file of COMPOSE_FILES) {
+  for (const file of compose) {
     for (const v of violationsIn(readFileSync(path.join(ROOT, file), "utf8"), "compose")) {
       violations.push(`${file}:${v.line}: ${v.image} (${v.reason})`);
     }
   }
 
-  for (const file of DOCKERFILES) {
+  for (const file of dockerfiles) {
     for (const v of violationsIn(readFileSync(path.join(ROOT, file), "utf8"), "dockerfile")) {
       violations.push(`${file}:${v.line}: ${v.image} (${v.reason})`);
     }
