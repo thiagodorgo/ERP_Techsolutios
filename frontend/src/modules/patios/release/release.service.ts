@@ -182,5 +182,8 @@ function toRecipientBody(input: RecipientInput): Record<string, unknown> {
   if (input.recipientName?.trim()) body.recipient_name = input.recipientName.trim();
   if (input.recipientDocument?.trim()) body.recipient_document = input.recipientDocument.trim();
   if (input.recipientRelationship) body.recipient_relationship = input.recipientRelationship;
+  if (input.recipientPartyId) body.recipient_party_id = input.recipientPartyId;
+  if (input.invoiceRecipient) body.invoice_recipient = input.invoiceRecipient;
+  if (input.recipientAuthorization?.trim()) body.recipient_authorization = input.recipientAuthorization.trim();
   return body;
 }

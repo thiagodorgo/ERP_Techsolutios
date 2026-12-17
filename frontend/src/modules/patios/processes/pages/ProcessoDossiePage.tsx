@@ -28,6 +28,7 @@ import { EditarProcessoModal } from "../components/EditarProcessoModal";
 import { InspectionPhotosPanel } from "../components/InspectionPhotosPanel";
 import { ProcessIdentityCard } from "../components/ProcessIdentityCard";
 import { ProcessFinancialInstitutionCard } from "../components/ProcessFinancialInstitutionCard";
+import { ProcessPeopleCard } from "../components/ProcessPeopleCard";
 import { ProcessStatusChip } from "../components/ProcessStatusChip";
 import { ProcessTimeline } from "../components/ProcessTimeline";
 import { SpotPickerModal } from "../components/SpotPickerModal";
@@ -198,6 +199,7 @@ export function ProcessoDossiePage() {
         <>
           <ProcessIdentityCard process={process} yardName={yardName} currentSpot={currentSpot} vehicleTypeName={vehicleTypeName} />
           <ProcessFinancialInstitutionCard process={process} context={context} onChanged={() => void reload()} />
+          <ProcessPeopleCard processId={process.id} context={context} canUpdate={canUpdate} onChanged={() => void reload()} />
         </>
       ),
       integrity: (
