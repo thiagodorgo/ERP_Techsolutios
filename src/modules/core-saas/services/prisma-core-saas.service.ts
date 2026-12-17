@@ -489,6 +489,7 @@ export class PrismaCoreSaasService {
     grantId: string,
     tenantId: string,
     actor: AuthenticatedActor,
+    reason?: string,
   ): Promise<void> {
     assertTenantId(tenantId);
     if (actor.tenantId !== tenantId) throw notFound("grant_not_found", "Grant not found.");
@@ -523,6 +524,8 @@ export class PrismaCoreSaasService {
           metadata: {
             before: permissionGrantAuditSnapshot(before),
             after: { ...permissionGrantAuditSnapshot(before), revoked: true },
+            // CA-03 (M-03): o motivo do restore é gravado no evento de auditoria (allowlist: string ou null).
+            restoreReason: reason ?? null,
             revoked_sessions: revokedSessions.count,
           },
         },

@@ -271,12 +271,12 @@ const PISO_POR_CLASSE: Readonly<Record<Classe, number>> = {
   has_any: 0, // nenhum `.hasAny(` no lib: a regra "qualquer uma" mora no MobileGate, que não usa o resolvedor
   has_all: 1,
   required_permission: 0, // o `ModulePlaceholderScreen` recebe a regra (`gate:`) desde este bloco, não a chave
-  required_permissions: 6,
+  required_permissions: 5,
   perms: 8,
   permissions_const: 12,
   permission_set: 12,
-  // B-O6R-04b: das 7 chaves declaradas em mobile_gates.dart, saíram as 3 de G2/G3; ficam 4, de G1, G1b e G4.
-  mobile_gates: 4,
+  // B-GRV-APP-SEM-APROVACOES: G4 segue no servidor, mas não é mais publicado como gate de tela móvel.
+  mobile_gates: 5,
   // J-561, C2B-03 (medido no conserto, 14/11/2026): o `.permissions.contains('field_location:send')` da telemetria e as
   // 2 posições não literais da definição do primitivo (`permission_resolver.dart`, exceção nomeada).
   contains: 3,
@@ -494,7 +494,7 @@ test("T4.1 · C2B-01 — o canário: a enumeração acha a regra em uma linha e 
 const ordenado = (xs: readonly string[]) => [...xs].sort();
 
 test("T4.1 — cada regra do app é a régua exportada pela rota do servidor (chaves, modo e módulos)", async () => {
-  const [{ classifyRoute }, checklist, workOrders, syncChecklist] = await Promise.all([
+  const [{ classifyRoute }, checklist, , syncChecklist] = await Promise.all([
     import("../src/modules/navigation/route-modules.js"),
     import("../src/modules/checklists/checklist.permissions.js"),
     import("../src/modules/work-orders/work-order.routes.js"),
@@ -525,7 +525,6 @@ test("T4.1 — cada regra do app é a régua exportada pela rota do servidor (ch
   const esperado: Record<string, Omit<Regra, "nome">> = {
     G1: { modulos: mod("GET", "/mobile/checklists/available"), modoModulo: "any", chaves: [C.readRuns, C.createRuns], modo: "any" },
     G1b: { modulos: mod("POST", "/mobile/sync/checklist-actions"), modoModulo: "any", chaves: [acoesDeChecklist["checklist.item_answer"]], modo: "all" },
-    G4: { modulos: mod("POST", "/approvals/x/approve"), modoModulo: "any", chaves: [workOrders.WORK_ORDER_PERMISSIONS.approve], modo: "all" },
     G6: { modulos: mod("GET", "/mobile/yard-processes"), modoModulo: "any", chaves: [impound.IMPOUND_PERMISSIONS.read], modo: "all" },
     G7: { modulos: mod("POST", "/mobile/sync/checklist-actions"), modoModulo: "any", chaves: [acoesDeChecklist["checklist.yard_run_create"]], modo: "all" },
     G8: { modulos: mod("POST", "/mobile/sync/work-order-actions"), modoModulo: "any", chaves: [...towIntakePermissoes], modo: "all" },
@@ -533,7 +532,7 @@ test("T4.1 — cada regra do app é a régua exportada pela rota do servidor (ch
   assert.deepEqual(mod("POST", "/approvals/x/approve").sort(), ["approvals", "work_orders"], "G4: a rota de aprovar mudou de módulos");
 
   const regras = lerRegras();
-  assert.deepEqual([...regras.keys()].sort(), Object.keys(esperado).sort(), "o conjunto de regras do app é fechado: G1, G1b, G4, G6, G7, G8 (G2 e G3 saíram no B-O6R-04b; G5 reservado ao Diagnóstico)");
+  assert.deepEqual([...regras.keys()].sort(), Object.keys(esperado).sort(), "o conjunto de regras do app é fechado: G1, G1b, G6, G7, G8 (G2 e G3 saíram no B-O6R-04b; G4 saiu no B-GRV-APP-SEM-APROVACOES; G5 reservado ao Diagnóstico)");
   assert.deepEqual([...lerRegrasDaLinha().keys()].sort(), [...regras.keys()].sort(), "regra de mobile_gates.dart fora do formato de uma linha");
   for (const [nome, e] of Object.entries(esperado)) {
     const r = regras.get(nome)!;

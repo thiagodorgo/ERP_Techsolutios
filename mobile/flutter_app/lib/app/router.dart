@@ -5,7 +5,6 @@ import 'package:go_router/go_router.dart';
 
 import '../core/auth/auth_notifier.dart';
 import '../core/config/app_config.dart';
-import '../core/permissions/mobile_gates.dart';
 import '../core/location/location_gate.dart';
 import '../core/diagnostics/diagnostics_screen.dart';
 import '../features/auth/change_password_screen.dart';
@@ -294,17 +293,6 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         path: '/location',
         builder: (context, state) => const LocationConsentScreen(),
       ),
-      GoRoute(
-        path: '/approvals',
-        builder: (context, state) => const ModulePlaceholderScreen(
-          title: 'Aprovações',
-          gate: MobileGates.aprovacoes,
-          message: 'As aprovações ainda não estão disponíveis no aplicativo.',
-          blockedMessage:
-              'Seu perfil não tem permissão para aprovar ordens de serviço. '
-              'Fale com o administrador da sua organização.',
-        ),
-      ),
     ],
   );
 });
@@ -470,17 +458,6 @@ final appRouter = GoRouter(
     GoRoute(
       path: '/location',
       builder: (context, state) => const LocationConsentScreen(),
-    ),
-    GoRoute(
-      path: '/approvals',
-      builder: (context, state) => const ModulePlaceholderScreen(
-        title: 'Aprovações',
-        gate: MobileGates.aprovacoes,
-        message: 'As aprovações ainda não estão disponíveis no aplicativo.',
-        blockedMessage:
-            'Seu perfil não tem permissão para aprovar ordens de serviço. '
-            'Fale com o administrador da sua organização.',
-      ),
     ),
   ],
 );

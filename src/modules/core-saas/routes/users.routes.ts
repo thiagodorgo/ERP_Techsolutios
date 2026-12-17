@@ -7,7 +7,7 @@ import {
   parseUserAccessScopesPayload,
   toUserAccessScopeEntry,
 } from "../services/user-access-scope.service.js";
-import { CoreSaasError, type UpdateUserInput, type UserStatus } from "../types/core-saas.types.js";
+import { CoreSaasError, type AuthenticatedActor, type UpdateUserInput, type UserStatus } from "../types/core-saas.types.js";
 import {
   handleAsyncRoute,
   readRouteParam,
@@ -177,12 +177,30 @@ export function createUsersRouter(service: ICoreSaasService): Router {
     requireRole("tenant_admin"),
     handleAsyncRoute(async (request, response) => {
       const actor = requireTenantContext(request);
+      // CA-03 (M-03): o DELETE/restore exige motivo não branco no contrato da rota, igual ao upsert.
+      const body = (request.body ?? {}) as Record<string, unknown>;
+      const reason = readString(body.reason).trim();
+      if (!reason) {
+        throw new CoreSaasError(400, "BAD_REQUEST", "grant_reason_required", "Reason is required.");
+      }
       // Resolve o usuário no mesmo tenant antes de revogar: id de outro tenant nunca vira oráculo.
       await service.getUserForTenant(readRouteParam(request.params.userId), actor.tenantId);
-      await service.revokeUserPermissionGrant(
+      // A interface `ICoreSaasService` (fora do PERMITIDO) mantém 3 argumentos; o Prisma aceita um
+      // 4º opcional para gravar o motivo na auditoria do restore (CA-03). Cast estreito só para isso.
+      await (
+        service as unknown as {
+          revokeUserPermissionGrant(
+            grantId: string,
+            tenantId: string,
+            actor: AuthenticatedActor,
+            reason: string,
+          ): Promise<void>;
+        }
+      ).revokeUserPermissionGrant(
         readRouteParam(request.params.grantId),
         actor.tenantId,
         actor,
+        reason,
       );
       response.status(204).send();
     }),
