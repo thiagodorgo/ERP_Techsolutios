@@ -73,26 +73,42 @@ test("T-A3 as 14 tabelas do acervo cobrem cada coluna exatamente uma vez", () =>
   }
 });
 
-test("T-A4 nove credenciais só em redactedFields e treze mídias só em attachmentFields", () => {
+test("T-A4 nove credenciais só em redactedFields e treze mídias no payload veiculos@2 com guarda de nome simples e contador", () => {
   const secretFields = ["pa_url_cameras", "pa_s2p_token", "pa_s2p_secretkey", "pa_s2p_tokensandbox", "pa_s2p_secretkeysandbox", "pp_token", "pp_secretkey", "pp_tokensandbox", "pp_secretkeysandbox"];
   const mediaFields = ["ve_qnt_foto_reparo", "ve_qnt_foto_docto", ...Array.from({ length: 11 }, (_, index) => `ve_nome_foto_adicional${index + 1}`)];
   const schemas = LEGACY_M08_ARCHIVED_TABLES.map((table) => LEGACY_ARCHIVE_PAYLOAD_SCHEMAS[table]);
+  // As 9 credenciais continuam só em redactedFields, nunca no payload.
   assert.deepEqual(schemas.flatMap((schema) => [...schema.redactedFields]).sort(), secretFields.sort());
-  assert.deepEqual(schemas.flatMap((schema) => [...schema.attachmentFields]).sort(), mediaFields.sort());
+  // F2 (decisão A / G1): as 13 mídias migraram de attachmentFields para payloadFields de veiculos@2; nenhum anexo físico.
+  assert.deepEqual(schemas.flatMap((schema) => [...schema.attachmentFields]).sort(), []);
+  const veiculosPayload = LEGACY_ARCHIVE_PAYLOAD_SCHEMAS.veiculos.payloadFields;
+  for (const field of mediaFields) assert.ok(veiculosPayload.includes(field), `mídia ausente do payload: ${field}`);
+  assert.equal(new Set(veiculosPayload).size, veiculosPayload.length, "payload veiculos sem duplicidade");
   assert.ok(!LEGACY_ARCHIVE_PAYLOAD_SCHEMAS.patios.payloadFields.includes("pa_url_cameras"));
   for (const field of secretFields) {
     const table = field.startsWith("pa_") ? "patios" : "plataforma_pessoa";
     assert.throws(() => assertLegacyArchiveProjection(table, { [field]: "synthetic-secret" }), /field_not_allowed/);
   }
-  for (const field of mediaFields) assert.throws(() => assertLegacyArchiveProjection("veiculos", { [field]: "synthetic-path" }), /field_not_allowed/);
+  // As 13 mídias agora são chaves de payload aceitas com valor seguro (nome vazio / contador inteiro).
+  for (const field of mediaFields) {
+    const value = field.startsWith("ve_qnt_") ? 7 : "";
+    assert.doesNotThrow(() => assertLegacyArchiveProjection("veiculos", { [field]: value }));
+  }
+  // Guarda de nome simples: nome inseguro falha fechado sem eco (E1 / EMENDA-ANEXO).
+  assert.throws(() => assertLegacyArchiveProjection("veiculos", { ve_nome_foto_adicional1: "../segredo.jpg" }), /invalid_legacy_archive_projection/);
+  // Guarda de contador: inteiro negativo / não seguro falha fechado.
+  assert.throws(() => assertLegacyArchiveProjection("veiculos", { ve_qnt_foto_reparo: -1 }), /invalid_legacy_archive_projection/);
+  assert.throws(() => assertLegacyArchiveProjection("veiculos", { ve_qnt_foto_reparo: 1.5 }), /invalid_legacy_archive_projection/);
 });
 
 test("T-A5 versão de esquema e quatro tabelas apenas estruturais", () => {
   const empty = new Set(["veiculos_pessoas", "veiculos_enderecos", "veiculos_emails", "veiculos_fones"]);
   for (const table of LEGACY_M08_ARCHIVED_TABLES) {
     const schema = LEGACY_ARCHIVE_PAYLOAD_SCHEMAS[table];
-    assert.equal(schema.version, `${table}@1`);
-    assert.equal(payloadSchemaVersion(table), `${table}@1`);
+    // F2: veiculos sobe a @2 (allowlist/payload mudam); as demais permanecem @1.
+    const expectedVersion = table === "veiculos" ? "veiculos@2" : `${table}@1`;
+    assert.equal(schema.version, expectedVersion);
+    assert.equal(payloadSchemaVersion(table), expectedVersion);
     assert.equal(schema.structureOnly, empty.has(table));
     if (empty.has(table)) assert.equal(schema.payloadFields.length, 0);
     assert.match(schema.version, /^[a-z0-9_]+@[1-9][0-9]*$/);

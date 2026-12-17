@@ -24,6 +24,9 @@
   "GET /api/v1/auction-events/:eventId/eligible": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/auction-events/:eventId/lot-dispatches": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/auction-events/:eventId/lots": {
     "classe": "NAO-ALCANCADA"
   },
@@ -406,6 +409,9 @@
     "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/impound-processes/:processId/inspection/versions": {
+    "classe": "SEM-DADO-DE-OS"
+  },
+  "GET /api/v1/impound-processes/:processId/issuing-letterhead": {
     "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/impound-processes/:processId/legal-restrictions": {

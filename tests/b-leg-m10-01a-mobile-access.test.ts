@@ -56,17 +56,21 @@ const PAPEIS_SEM_CANAL = ["finance", "manager", "auditor", "legacy_yard_operator
 const PAPEIS_QUE_RECEBEM = ["super_admin", "platform_admin", "tenant_admin", "field_technician", "technician"];
 
 // Forma EXATA do §4.1(3) do plano — literais independentes do produto (não são lidos do módulo novo).
+// Emenda 3/B-LEG-M10-01p (parte A): o canal liberado SEM vínculo ativo de guincheiro agora publica
+// `reason: "tow_driver_not_linked"` e `tow: null` (o resolvedor de `access.tow` roda em todo bootstrap).
 const ACESSO_LIBERADO = {
   version: VERSAO_ACCESS,
-  channel: { tow_app: { allowed: true, reason: null } },
+  channel: { tow_app: { allowed: true, reason: "tow_driver_not_linked" } },
   home: "mobile.workOrders",
   screens: ["mobile.workOrders", "mobile.towExecution", "mobile.towInspection"],
+  tow: null,
 };
 const ACESSO_NEGADO = {
   version: VERSAO_ACCESS,
   channel: { tow_app: { allowed: false, reason: "profile_without_tow_app" } },
   home: null,
   screens: [],
+  tow: null,
 };
 
 // Chaves de topo do bootstrap na main (T-A1f): o bloco novo é ADITIVO (L-2).
@@ -158,14 +162,14 @@ test("T-A1d — sem a tela inicial não há home, mas as outras telas continuam 
   assert.deepEqual(access.screens, ["mobile.towExecution"]);
 });
 
-test("T-A1e — §2.8: allowlist de chaves do bloco access (version, channel, home, screens e nada mais)", async () => {
+test("T-A1e — §2.8: allowlist de chaves do bloco access (version, channel, home, screens, tow e nada mais)", async () => {
   const resposta = await bootstrap("field_technician");
 
   assert.equal(resposta.status, 200);
   const access = resposta.data.access;
 
   assert.notEqual(access, undefined, "o bloco access existe");
-  assert.deepEqual(Object.keys(access).sort(), ["channel", "home", "screens", "version"]);
+  assert.deepEqual(Object.keys(access).sort(), ["channel", "home", "screens", "tow", "version"]);
   assert.deepEqual(Object.keys(access.channel), ["tow_app"]);
   assert.deepEqual(Object.keys(access.channel.tow_app).sort(), ["allowed", "reason"]);
   assert.equal(access.version, VERSAO_ACCESS);

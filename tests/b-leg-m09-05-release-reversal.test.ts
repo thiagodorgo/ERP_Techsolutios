@@ -356,7 +356,7 @@ async function withReleaseRouter(service: ReturnType<typeof createMemoryReleaseS
 async function postRevert(baseUrl: string, tenantId: string, userId: string, processId: string, permissions: string, body: unknown): Promise<{ status: number; text: string }> {
   const response = await fetch(`${baseUrl}/api/v1/impound-processes/${processId}/release/revert`, {
     method: "POST",
-    headers: { "content-type": "application/json", "x-tenant-id": tenantId, "x-user-id": userId, "x-role": "tenant_admin", "x-permissions": permissions },
+    headers: { "content-type": "application/json", "x-tenant-id": tenantId, "x-user-id": userId, "x-role": "legacy_unit_manager", "x-permissions": permissions },
     body: JSON.stringify(body),
   });
   return { status: response.status, text: await response.text() };
@@ -381,7 +381,7 @@ test("T-11 FSM em memória: revogação pré-saída retorna à custódia e relea
 
     const consume = await fetch(`${baseUrl}/api/v1/impound-processes/${processId}/release/consume`, {
       method: "POST",
-      headers: { "x-tenant-id": tenantId, "x-user-id": revokerId, "x-role": "tenant_admin", "x-permissions": "impound:transition" },
+      headers: { "x-tenant-id": tenantId, "x-user-id": revokerId, "x-role": "manager", "x-permissions": "impound:transition" },
     });
     assert.equal(consume.status, 404, "consume recusa depois da revogação (sem release ativa)");
     const body = JSON.parse(await consume.text()) as { error: { reason?: string } };

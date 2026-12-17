@@ -269,6 +269,13 @@ export function createImpoundRouter(
     }),
   );
   router.get(
+    "/impound-processes/:processId/issuing-letterhead",
+    requirePermission(IMPOUND_PERMISSIONS.read),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.getIssuingLetterhead(request));
+    }),
+  );
+  router.get(
     "/impound-processes/:processId",
     requirePermission(IMPOUND_PERMISSIONS.read),
     handleAsyncRoute(async (request, response) => {
@@ -312,6 +319,28 @@ export function createImpoundRouter(
     requirePermission(IMPOUND_PERMISSIONS.transition),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.exitToOtherDestination(request));
+    }),
+  );
+
+  router.post(
+    "/impound-processes/:processId/hold",
+    requirePermission("impound:hold"),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.holdProcess(request));
+    }),
+  );
+  router.post(
+    "/impound-processes/:processId/hold/release",
+    requirePermission("impound:hold"),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.releaseHold(request));
+    }),
+  );
+  router.post(
+    "/impound-processes/:processId/void",
+    requirePermission("impound:void"),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.voidProcess(request));
     }),
   );
 
