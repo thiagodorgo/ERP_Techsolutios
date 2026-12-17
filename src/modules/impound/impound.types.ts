@@ -619,6 +619,25 @@ export type ImpoundProcessDetail = {
   readonly operationalProfile?: ProcessOperationalProfile;
 };
 
+// Cabeçalho textual usado em impressos do processo. branchId permanece interno para vincular o
+// logotipo; o DTO público expõe somente a allowlist cadastral aprovada.
+export type IssuingLetterhead = {
+  readonly source: "BRANCH";
+  readonly branchId: string;
+  readonly displayName: string;
+  readonly cnpj: string | null;
+  readonly phone: string | null;
+  readonly companyEmail: string | null;
+  readonly address: {
+    readonly postalCode: string | null;
+    readonly street: string | null;
+    readonly number: string | null;
+    readonly district: string | null;
+    readonly city: string | null;
+    readonly state: string | null;
+  };
+};
+
 export const LEGAL_RESTRICTION_TYPES = ["RENAJUD", "FINANCING", "THEFT", "BLOCK", "JUDICIAL_CASE"] as const;
 export type LegalRestrictionType = (typeof LEGAL_RESTRICTION_TYPES)[number];
 export const LEGAL_RESTRICTION_ORIGINS = ["MANUAL", "OFFICIAL_DOCUMENT", "EXTERNAL_LOOKUP"] as const;

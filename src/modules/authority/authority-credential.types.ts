@@ -27,6 +27,9 @@ export type AuthorityCredential = {
   readonly functionalCard: string | null;
   readonly agentName: string | null;
   readonly authorityUnitId: string | null;
+  // B-LEG-M10-01p — "pode lançar foto" por credencial (P-02=A). Vai ao DTO de GESTÃO do console (NUNCA ao login
+  // do portal). Existentes=true (migração DEFAULT true); novas=false (DEFAULT final + serviço grava false explícito).
+  readonly canUploadPhotos: boolean;
   readonly createdBy: string | null; // userId do admin do ERP que provisionou (metadata; sem FK dura)
   // B-GRAVE-LOC-GATE-AUTORIDADE — aceite do aviso de localização. Ambos nullable (ausência ⇒ locationNoticeRequired).
   // version = versão aceita (comparada contra AUTHORITY_LOCATION_NOTICE_VERSION no BFF); acceptedAt = carimbo do

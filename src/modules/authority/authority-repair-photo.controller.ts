@@ -91,6 +91,7 @@ export class AuthorityRepairPhotoController {
       case "rate_limited": return { status: 429, body: RATE_LIMITED };
       case "not_found": return { status: 404, body: NOT_FOUND };
       case "conflict": return { status: 409, body: { error: { code: "PRESENTATION_CLOSED", message: "Esta reapresentação já foi encerrada." } } };
+      case "forbidden": return { status: 403, body: { error: { code: "FORBIDDEN", reason: "photo_upload_not_allowed", message: "Acesso não permitido." } } };
     }
   }
 }

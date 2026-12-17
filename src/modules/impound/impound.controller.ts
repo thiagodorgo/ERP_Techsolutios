@@ -14,6 +14,7 @@ import {
   toImpoundProcessDetailDto,
   toImpoundProcessDto,
   toImpoundProcessListDto,
+  toIssuingLetterheadDto,
   toImpoundExitAggregatesDto,
   toLegalRestrictionDto,
   toLegalRestrictionListDto,
@@ -103,6 +104,12 @@ export class ImpoundController {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const detail = await service.getDetail(actor, readRouteParam(request.params.processId));
     return { data: toImpoundProcessDetailDto(detail) };
+  }
+
+  async getIssuingLetterhead(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const letterhead = await service.getIssuingLetterhead(actor, readRouteParam(request.params.processId));
+    return { data: toIssuingLetterheadDto(letterhead) };
   }
 
   // ── B-LEG-M01-04a: restrições legais e perfil operacional ───────────────────────────────────────────────

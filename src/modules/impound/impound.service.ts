@@ -92,6 +92,7 @@ import type {
   ImpoundProcessExitResult,
   ImpoundHoldResult,
   ImpoundVoidResult,
+  IssuingLetterhead,
   ImpoundExitAggregates,
   ImpoundExitKind,
   ImpoundProcessListRow,
@@ -1161,6 +1162,40 @@ export class ImpoundService {
 
   async get(actor: ImpoundActorContext, processId: string): Promise<ImpoundProcess> {
     return this.withEntryBranchNames(actor.tenantId, (await this.getWithScope(actor, processId)).process);
+  }
+
+  async getIssuingLetterhead(actor: ImpoundActorContext, processId: string): Promise<IssuingLetterhead> {
+    const letterheadProcess = (await this.getWithScope(actor, processId)).process;
+    if (!letterheadProcess.yardId) {
+      throw new ImpoundError(404, "IMPOUND_LETTERHEAD_NOT_FOUND", "letterhead_not_found", "Issuing letterhead was not found.");
+    }
+
+    const reader = await this.entryBranchReader();
+    const letterheadBranchId = await reader.findYardBranchId(actor.tenantId, letterheadProcess.yardId);
+    if (!letterheadBranchId) {
+      throw new ImpoundError(404, "IMPOUND_LETTERHEAD_NOT_FOUND", "letterhead_not_found", "Issuing letterhead was not found.");
+    }
+    const letterheadBranch = await reader.findById(actor.tenantId, letterheadBranchId);
+    if (!letterheadBranch) {
+      throw new ImpoundError(404, "IMPOUND_LETTERHEAD_NOT_FOUND", "letterhead_not_found", "Issuing letterhead was not found.");
+    }
+
+    return {
+      source: "BRANCH",
+      branchId: letterheadBranch.id,
+      displayName: letterheadBranch.tradeName?.trim() || letterheadBranch.name,
+      cnpj: letterheadBranch.cnpj,
+      phone: letterheadBranch.phone,
+      companyEmail: letterheadBranch.companyEmail,
+      address: {
+        postalCode: letterheadBranch.postalCode,
+        street: letterheadBranch.street,
+        number: letterheadBranch.number,
+        district: letterheadBranch.district,
+        city: letterheadBranch.city,
+        state: letterheadBranch.state,
+      },
+    };
   }
 
   private async withEntryBranchNames(tenantId: string, process: ImpoundProcess): Promise<ImpoundProcess> {
