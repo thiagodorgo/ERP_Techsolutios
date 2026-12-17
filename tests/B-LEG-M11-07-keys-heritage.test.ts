@@ -26,6 +26,7 @@ const blocked = (): KeySet =>
     ...PRESENTATION_ADMIN_BORN_BLOCKED,
     ...DELEGATED_ONLY_PERMISSIONS,
     ...M01_ADMIN_BORN_BLOCKED,
+    ...AUCTION_SEND_LOT_BORN_BLOCKED,
   ]);
 
 const withoutBlocked = (keys: readonly string[]): string[] =>
@@ -36,12 +37,16 @@ const withoutBlocked = (keys: readonly string[]): string[] =>
 // Não pertence a DELEGATED_ONLY_PERMISSIONS nem a PRESENTATION_ADMIN_BORN_BLOCKED (05p-2.2.1).
 const LEGACY_IMPORT_WRITE_EXCEPTION: readonly string[] = ["legacy_import:write"];
 
+// B-LEG-M06-09 (F1) — `auction:send_lot` NÃO é herança de nenhum administrador (born-blocked E5):
+// excluded de DEFAULT_ADMIN_PERMISSIONS, então super_admin/platform_admin/tenant_admin derivam SEM a chave.
+const AUCTION_SEND_LOT_BORN_BLOCKED: readonly string[] = ["auction:send_lot"];
+
 const expectedSuperAdmin = withoutBlocked([...catalog()]).filter((key) => !LEGACY_IMPORT_WRITE_EXCEPTION.includes(key));
 const expectedPlatformAdmin = [...expectedSuperAdmin, ...LEGACY_IMPORT_WRITE_EXCEPTION];
 const delegatedOnly = (): KeySet => new Set(DELEGATED_ONLY_PERMISSIONS as readonly string[]);
 // R4 (decisoes-dono.md:1393): tenant_admin = catálogo sem `platform:` e sem as só-delegáveis, COM as 4 born-blocked.
 const expectedTenantAdmin = [...catalog()].filter(
-  (key) => !key.startsWith("platform:") && !delegatedOnly().has(key) && !M01_ADMIN_BORN_BLOCKED.has(key as never),
+  (key) => !key.startsWith("platform:") && !delegatedOnly().has(key) && !M01_ADMIN_BORN_BLOCKED.has(key as never) && !AUCTION_SEND_LOT_BORN_BLOCKED.includes(key),
 );
 
 const sorted = (set: KeySet): string[] => [...set].sort();

@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m06-09-auction-send-lot",
+  "reason": "Registra a identidade auction:send_lot no contrato RBAC aprovado (catalog-only, imediatamente após auction:reclaim) SEM concedê-la por papel: nasce born-blocked para super_admin, platform_admin e tenant_admin (DEFAULT_ADMIN_PERMISSIONS exclui a chave) até o Q10, quando a distribuição por papel será decidida pelo dono.",
+  "decisionRef": "B-LEG-M06-09-E5-Q10",
+  "operations": [
+    { "kind": "catalog-only", "key": "auction:send_lot", "after": "auction:reclaim" }
+  ]
+}

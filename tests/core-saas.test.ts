@@ -84,7 +84,7 @@ test("valida papeis oficiais e rejeita papel inexistente", () => {
 // B-LEG-M05-08a: as 4 chaves de apresentacao nascem bloqueadas para o administrador (NG-6); o catalogo as tem, o super_admin nao.
 const CHAVES_DE_APRESENTACAO = ["presentation:read", "presentation:manage", "presentation:void", "screen:patios.presentations"];
 const CHAVES_M01 = ["impound:hold", "impound:void", "release:revert"];
-const CHAVES_ADMIN_BLOQUEADAS = [...CHAVES_DE_APRESENTACAO, "impound:record_entry_inspection", "legacy_import:write", ...CHAVES_M01];
+const CHAVES_ADMIN_BLOQUEADAS = [...CHAVES_DE_APRESENTACAO, "impound:record_entry_inspection", "legacy_import:write", ...CHAVES_M01, "auction:send_lot"];
 const CHAVES_FORA_DA_ORDEM_CATALOGO = [...CHAVES_DE_APRESENTACAO, ...CHAVES_M01];
 const CATALOGO_SEM_CHAVES_ADMIN_BLOQUEADAS = PERMISSION_CATALOG.filter(
   (permission) => !CHAVES_ADMIN_BLOQUEADAS.includes(permission),
@@ -95,7 +95,7 @@ test("mantem catalogo de permissoes integro", () => {
     PERMISSION_CATALOG.filter((permission) => !CHAVES_FORA_DA_ORDEM_CATALOGO.includes(permission)),
     RBAC_APROVADO.CATALOG_ORDER,
   );
-  assert.deepEqual(RBAC_APROVADO.CATALOG_ONLY_PERMISSIONS, ["impound:record_entry_inspection", "legacy_import:write"]);
+  assert.deepEqual(RBAC_APROVADO.CATALOG_ONLY_PERMISSIONS, ["auction:send_lot", "impound:record_entry_inspection", "legacy_import:write"]);
   assert.deepEqual(CATALOGO_SEM_CHAVES_ADMIN_BLOQUEADAS, RBAC_APROVADO.ROLE_PERMISSIONS.super_admin);
   assert.equal(
     PERMISSION_CATALOG.length - CATALOGO_SEM_CHAVES_ADMIN_BLOQUEADAS.length,
