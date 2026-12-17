@@ -208,7 +208,7 @@ test("T-05 requisito YARD_EXIT_INSPECTION é derivado e não aceita satisfação
     async () => undefined,
     async () => ({ examined: false, accrued: 0, errors: 0 }),
     undefined,
-    undefined,
+    { accessScopes: { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }] } } as never,
     async () => proof,
   );
 
