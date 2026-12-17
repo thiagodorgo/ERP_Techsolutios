@@ -106,8 +106,8 @@
     },
     {
       "kind": "add",
-      "key": "L1\tsrc/modules/legacy-archive/historical-attachment-origin.ts\t-.lockHistoricalAttachmentByOrigin\ttx\tRAW-SQL($executeRaw)\thistorical_attachments\tPARAMETRO(tx)\t×1",
-      "reason": "Reserva uma linha por chave tenant+origem via INSERT ... ON CONFLICT DO NOTHING no tx de withTenantRls."
+      "key": "L1\tsrc/modules/legacy-archive/historical-attachment-origin.ts\t-.lockHistoricalAttachmentByOrigin\ttx\tRAW-SQL($executeRaw)\thistorical_attachments\tPARAMETRO(tx)\t×2",
+      "reason": "B-LEG-M14-01C F3 (Emenda B, C-49): a reserva por origem passa a ser DOIS INSERT ... $executeRaw — variante não nula alveja o índice único de 7 colunas e variante nula (legado) alveja o índice parcial de 6 colunas WHERE \"variant\" IS NULL — porque ON CONFLICT do PostgreSQL alveja um único índice por instrução; a chave passa de ×1 a ×2, ambos no tx de withTenantRls."
     },
     {
       "kind": "add",

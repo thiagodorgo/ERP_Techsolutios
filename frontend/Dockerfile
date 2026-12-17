@@ -2,7 +2,7 @@
 # Ω-INFRA-1 — frontend React/Vite servido como ESTÁTICO por nginx (cache/gzip nativos, desacoplado do backend).
 
 # ---- builder: compila o bundle Vite ----
-FROM node:20-bookworm-slim AS builder
+FROM public.ecr.aws/docker/library/node:20-bookworm-slim AS builder
 WORKDIR /app
 # Config de build do Vite (inlined no bundle). API relativa (/api/v1) → mesmo host, nginx faz o proxy.
 ARG VITE_API_BASE_URL=/api/v1
@@ -15,7 +15,7 @@ COPY . .
 RUN npm run build
 
 # ---- runtime: nginx servindo o estático + proxy de /api ----
-FROM nginx:1.27-alpine AS runtime
+FROM public.ecr.aws/docker/library/nginx:1.27-alpine AS runtime
 # Upstream do proxy configurável por env (envsubst nativo do entrypoint em /etc/nginx/templates).
 ENV API_UPSTREAM=http://api:3000
 COPY nginx.conf.template /etc/nginx/templates/default.conf.template
