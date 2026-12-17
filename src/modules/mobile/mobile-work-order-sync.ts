@@ -157,6 +157,11 @@ export async function syncMobileWorkOrderActions(
       continue;
     }
 
+    if (result.status === "already_applied") {
+      alreadyApplied.push(result);
+      continue;
+    }
+
     rejected.push(result);
   }
 
@@ -346,8 +351,19 @@ async function processAction(
     // DEPOIS do escopo (`getForMutation`): um técnico de campo NÃO atribuído recebe `not_assigned_to_actor`
     // antes de qualquer `mobile_tow_*` (G-NEG do o6r07c), nunca um `mobile_tow_*` primeiro.
     if (action.type === TOW_INTAKE_ACTION_TYPE) {
-      const workOrder = await service.completeTowWithIntake(actor, action.client_action_id, action.payload);
-      return acceptedResult(action, workOrder);
+      const outcome = await service.completeTowWithIntake(actor, action.client_action_id, action.payload);
+      // B-LEG-M10-03 (G-1/R4.4) — replay durável (mesmo `client_action_id` + mesmo hash) não grava nada e cai no balde
+      // `already_applied` da resposta, igual ao replay do recibo em memória. Escrita nova segue em `accepted`.
+      if (outcome.status === "already_applied") {
+        return {
+          client_action_id: action.client_action_id,
+          type: action.type,
+          status: "already_applied",
+          work_order_id: outcome.workOrder.id,
+          server_state: toWorkOrderDto(outcome.workOrder),
+        };
+      }
+      return acceptedResult(action, outcome.workOrder);
     }
 
     if (action.type !== "work_order.status_change") {

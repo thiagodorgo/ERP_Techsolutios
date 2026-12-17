@@ -31,7 +31,7 @@ import {
   type CheckinVerdict,
 } from "./work-order.checkin.js";
 import { fieldServiceKindOf, type FieldServiceKind } from "./work-order.field-kind.js";
-import { parseTowIntakeV1, type TowIntakePayload } from "./work-order.tow-intake.js";
+import { canonicalTowIntakeHash, parseTowIntakeV1, TOW_INTAKE_VERSION, type TowIntakePayload } from "./work-order.tow-intake.js";
 import type {
   ActiveDispatchAtSiteResolver,
   AssignWorkOrderFromDispatchInput,
@@ -63,6 +63,7 @@ import {
   matchesAssignedToActor,
   WORK_ORDER_SERVICE_STARTED,
   WorkOrderError,
+  towIntakePayloadMismatch,
   workOrderNotAssignedError,
   workOrderNotFoundError,
 } from "./work-order.types.js";
@@ -1870,12 +1871,13 @@ export class WorkOrderService {
   }
 
   /**
-   * B-LEG-M10-03b — conclusão da OS com a pré-entrada do guincho (ação `work_order.tow_complete_with_intake`,
+   * B-LEG-M10-03 (G-1/R4.4) — conclusão da OS com a pré-entrada do guincho (ação `work_order.tow_complete_with_intake`,
    * §4.1). A primeira escrita só acontece depois de: 404 cross-tenant/escopo (`getForMutation`), as DUAS chaves
-   * do guincho (R4.2/G-1), a validação COMPLETA do corpo (`parseTowIntakeV1`), 422 se a OS já é terminal, e a
-   * conclusão pela MESMA porta de `changeStatus` (transição + pedido de aprovação + evento + completed_at). A
-   * pré-entrada fica DURÁVEL em `serviceDetails.tow_intake_v1` (coluna JSON existente, sem migration) — é o que a
-   * reconciliação do bloco 03a/03d lê. Nenhuma tabela, cobrança ou processo é criado nesta fatia.
+   * do guincho (R4.2/G-1), a validação COMPLETA do corpo (`parseTowIntakeV1`), 422 se a OS já é terminal e a trava da
+   * vistoria de entrega em aberto. A escrita acontece em UMA unidade no repositório (`runTowIntakeCompletionUnit`):
+   * status + service_details.tow_intake_v1 + completed_at + pedido de aprovação + evento + recibo durável — num
+   * commit só, sob a trava exclusiva da OS. O fast-path do recibo (`tow_intake_action_receipts`) resolve antes:
+   * mesmo `client_action_id` + mesmo hash canônico → `already_applied`; mesmo id + outro hash → 409.
    *
    * A ordem escopo → chaves → corpo é proposital (o6r07c): um técnico de campo NÃO atribuído recebe
    * `not_assigned_to_actor` (do `getForMutation`), nunca `mobile_tow_*` nem `invalid_tow_intake` — o escopo é a
@@ -1885,7 +1887,7 @@ export class WorkOrderService {
     actor: WorkOrderActorContext,
     clientActionId: string,
     rawPayload: unknown,
-  ): Promise<WorkOrder> {
+  ): Promise<TowIntakeCompletionOutcome> {
     // Escopo ANTES do corpo: extrai só o `work_order_id` para o `getForMutation`; sem um id string não-vazio, a
     // recusa é a MESMA do parse (`invalid_tow_intake`) — o corpo completo ainda não é lido aqui.
     const workOrderId = readIntakeWorkOrderIdForScope(rawPayload);
@@ -1900,15 +1902,6 @@ export class WorkOrderService {
       throw new WorkOrderError(403, "FORBIDDEN", "mobile_tow_intake_required", "A pré-entrada exige a liberação nominal do administrador."); // EM-M1003-B-R4:intake-action-gate
     }
 
-    if (WORK_ORDER_TERMINAL_STATUSES.includes(current.status)) {
-      throw new WorkOrderError(
-        422,
-        "WORK_ORDER_UNPROCESSABLE",
-        "tow_intake_terminal_work_order",
-        "A OS já foi encerrada e não aceita pré-entrada.",
-      );
-    }
-
     // Validação COMPLETA do corpo (allowlist estrita do §4.1), só depois do escopo e das duas chaves.
     let intake: TowIntakePayload;
     try {
@@ -1918,29 +1911,82 @@ export class WorkOrderService {
       throw new WorkOrderError(400, "BAD_REQUEST", "invalid_tow_intake", message);
     }
 
-    const completed = await this.changeStatus(
-      actor,
-      intake.work_order_id,
-      { status: "completed" },
-      { entry: "mobile_sync" },
-    );
+    // B-LEG-M10-03 (G-1/R4.4) — o fast-path do recibo durável vem ANTES da trava de status/terminal (§4.2, passos 2-3
+    // antes do passo 4): a MESMA ação (mesmo hash canônico) reenviada depois da conclusão é replay sem escrita
+    // (`already_applied`), e o MESMO client_action_id com OUTRO payload conflita (409), sem passar pelo 422 terminal.
+    const payloadHash = canonicalTowIntakeHash(intake);
+    const recorded = await this.repository.findTowIntakeReceipt(actor.tenantId, actor.userId, clientActionId);
+    if (recorded) {
+      if (recorded.payloadHash !== payloadHash) throw towIntakePayloadMismatch();
+      return { status: "already_applied", workOrder: current };
+    }
 
-    const serviceDetails = {
-      ...(current.serviceDetails ?? {}),
-      tow_intake_v1: {
-        ...intake,
-        source: "mobile_sync",
-        client_action_id: clientActionId,
-      },
-    };
+    if (WORK_ORDER_TERMINAL_STATUSES.includes(current.status)) {
+      throw new WorkOrderError(
+        422,
+        "WORK_ORDER_UNPROCESSABLE",
+        "tow_intake_terminal_work_order",
+        "A OS já foi encerrada e não aceita pré-entrada.",
+      );
+    }
 
-    const persisted = await this.repository.update({
+    // A regra de transição que o SERVIÇO dono valida (D-1), aqui para o fast-fail legível na ordem pública; a
+    // autoridade é a MESMA, reaplicada pelo repositório SOB A TRAVA, via `assertCompletable`.
+    assertStatusTransition(current.status, "completed");
+    // B-SAN3-14 (R-A4) — a pré-entrada também conclui a OS: vistoria de entrega em aberto trava aqui, como no status.
+    if (await this.hasOpenDeliveryChecklistRun(actor, current)) {
+      throw new WorkOrderError(
+        DELIVERY_CHECKLIST_PENDING_HTTP_STATUS,
+        "WORK_ORDER_UNPROCESSABLE",
+        "delivery_checklist_pending",
+        "Conclua a vistoria de entrega antes de concluir a OS.",
+      );
+    }
+
+    const outcome = await this.repository.runTowIntakeCompletionUnit({
       tenantId: actor.tenantId,
-      workOrderId: completed.id,
-      serviceDetails,
+      workOrderId: current.id,
+      actorUserId: actor.userId,
+      clientActionId,
+      payloadHash,
+      parsed: intake,
+      assertCompletable: (fromStatus) => assertStatusTransition(fromStatus, "completed"),
+      event: {
+        message: defaultStatusMessage("completed"),
+        // §4.3 — a allowlist técnica: nada de PII/tenant/storage/binário/dinheiro no evento/auditoria.
+        metadata: {
+          source: "mobile_sync",
+          client_action_id: clientActionId,
+          payload_hash: payloadHash,
+          version: TOW_INTAKE_VERSION,
+        },
+      },
+      approvalRequest: {
+        requestedByUserId: actor.userId,
+        pendingReason: "Pre-entrada do guincho concluida e pronta para validacao operacional.",
+      },
     });
 
-    return persisted ?? completed;
+    if (!outcome) throw workOrderNotFoundError();
+    if (outcome.outcome === "already_applied") {
+      return { status: "already_applied", workOrder: outcome.workOrder };
+    }
+
+    // Efeito pós-commit best-effort: nunca converte um commit válido em erro (o §4.2 exige). Fora da unidade,
+    // como no `changeStatus`.
+    await publishDomainEvent(
+      "work_order.status_changed",
+      {
+        entity_type: "work_order",
+        entity_id: outcome.workOrder.id,
+        code: outcome.workOrder.code,
+        from_status: outcome.fromStatus,
+        to_status: "completed",
+      },
+      { tenantId: actor.tenantId, actorId: actor.userId },
+    );
+
+    return { status: "accepted", workOrder: outcome.workOrder };
   }
 
   /**
@@ -3165,6 +3211,13 @@ export type FieldRequestOutcome = {
   readonly dispatcherUserId?: string;
   /** O motivo como está (ou ficou) gravado no evento; no "não iniciou", já rotulado em PT-BR. */
   readonly reason: string;
+};
+
+// B-LEG-M10-03 (G-1/R4.4) — o desfecho da conclusão com pré-entrada. `accepted` para a escrita nova; `already_applied`
+// para o replay durável (mesmo hash), sem nada gravado nesta chamada. O sync traduz o último para o balde já aplicado.
+export type TowIntakeCompletionOutcome = {
+  readonly status: "accepted" | "already_applied";
+  readonly workOrder: WorkOrder;
 };
 
 const FIELD_REQUEST_EVENT_TYPES = {

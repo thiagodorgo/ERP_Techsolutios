@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 // B-LEG-M10-03b — contrato da ação de pré-entrada pelo app do guincho (ação v1, plano base §4.1).
 // O endpoint continua o `mobile/sync/work-order-actions`; esta ação é discriminada por `type` e carrega a
 // pré-entrada no `payload` com `version = "tow_intake_v1"`. Tenant, usuário, perfil, dinheiro, título,
@@ -206,4 +208,27 @@ function parseTowIntakePayload(record: RawRecord): TowIntakePayload {
     owner: parsePerson(record.owner, "owner"),
     ...(record.call !== undefined ? { call: parseCall(record.call) } : {}),
   };
+}
+
+// B-LEG-M10-03 (G-1/R4.4) — impressão digital canônica do payload normalizado. A ordem das chaves é
+// determinística (recursiva, chaves ordenadas) e campos `undefined` não entram, então a mesma pré-entrada
+// reenviada em qualquer ordem produz o mesmo hash. Serve de chave de idempotência do recibo durável.
+function canonicalValue(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map(canonicalValue);
+  }
+  if (typeof value === "object" && value !== null) {
+    const record = value as Record<string, unknown>;
+    const sorted: Record<string, unknown> = {};
+    for (const key of Object.keys(record).sort()) {
+      const entry = record[key];
+      if (entry !== undefined) sorted[key] = canonicalValue(entry);
+    }
+    return sorted;
+  }
+  return value;
+}
+
+export function canonicalTowIntakeHash(input: TowIntakePayload): string {
+  return createHash("sha256").update(JSON.stringify(canonicalValue(input))).digest("hex");
 }
