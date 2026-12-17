@@ -20,6 +20,8 @@ test("T-P2: catálogo da tela fiscal possui chave, caminho e permissão únicos 
     path: "/finance/documentos-fiscais",
     permission: SCREEN_KEY,
     actionPermissions: ["fiscal_documents:read"],
+    modules: ["finance"],
+    gatePermissions: [SCREEN_KEY],
     relatedEndpoints: [],
   });
   assert.match(SCREEN_ACCESS_CATALOG_VERSION, /^\d{4}-\d{2}-\d{2}\.m11-03$/);
