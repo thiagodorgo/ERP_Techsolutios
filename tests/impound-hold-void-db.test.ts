@@ -1,11 +1,15 @@
 import "dotenv/config";
 
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import type { Server } from "node:http";
+import { createRequire } from "node:module";
 import type { AddressInfo } from "node:net";
+import path from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { resolvePermissionsForRoles, type Role } from "../src/modules/core-saas/permissions/catalog.js";
@@ -17,6 +21,7 @@ import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
 
 const connectionString = process.env.DATABASE_URL;
 assert.ok(connectionString, "B-LEG-M01-05a exige DATABASE_URL apontando para o PostgreSQL próprio da tarefa.");
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 type ResponseBody = { readonly data?: Record<string, unknown>; readonly error?: { readonly reason?: string } };
 
@@ -47,11 +52,32 @@ test("T-04 charge ou ISSUED bloqueia antes de chamar a escrita atômica", async 
 test("T-01 hold retorna à origem persistida; T-02 hold bloqueia saída; void pela rota faz rollback integral após a primeira escrita; T-04 charge ou ISSUED impede void; T-07V1 T-07V2 T-07V3 T-07V4 T-07V5 idempotência por tenant ator corrida; T-08 três tenants dois pátios 404; T-11DB catálogo banco revoga chaves; T-RBAC-HOLD autentica a distribuição nominal", async () => {
   const migrationSql = readFileSync("prisma/migrations/20261217020000_impound_hold_void_and_revoke_admin_grants/migration.sql", "utf8");
   assert.match(migrationSql, /CREATE UNIQUE INDEX "impound_void_actions_tenant_actor_action_key" ON "impound_void_actions"\("tenant_id", "actor_id", "client_action_id"\);/);
-  const admin = createPrismaClient(connectionString);
-  const runtimeRole = await createEphemeralRole(admin, connectionString);
+  const clusterAdmin = createPrismaClient(connectionString);
+  const source = new URL(connectionString);
+  const base = decodeURIComponent(source.pathname.replace(/^\//, "")) || "postgres";
+  const databaseName = `${base}_m0105a_${randomUUID().replaceAll("-", "").slice(0, 10)}`.slice(0, 63);
+  assert.match(databaseName, /^[a-z0-9_]+$/);
   let server: Server | undefined;
+  let databaseCreated = false;
+  let adminForCleanup: ReturnType<typeof createPrismaClient> | undefined;
+  let runtimeRoleForCleanup: Awaited<ReturnType<typeof createEphemeralRole>> | undefined;
 
   try {
+    await clusterAdmin.$executeRawUnsafe(`CREATE DATABASE "${databaseName}" TEMPLATE template0`);
+    databaseCreated = true;
+    const target = new URL(connectionString);
+    target.pathname = `/${databaseName}`;
+    const targetUrl = target.toString();
+    const prismaCli = createRequire(path.join(ROOT, "package.json")).resolve("prisma/build/index.js");
+    execFileSync(process.execPath, [prismaCli, "migrate", "deploy"], {
+      cwd: ROOT,
+      env: { ...process.env, DATABASE_URL: targetUrl },
+      stdio: "pipe",
+    });
+    const admin = createPrismaClient(targetUrl);
+    adminForCleanup = admin;
+    const runtimeRole = await createEphemeralRole(admin, targetUrl);
+    runtimeRoleForCleanup = runtimeRole;
     process.env.CORE_SAAS_PERSISTENCE = "prisma";
     process.env.LOG_LEVEL = "silent";
     (globalThis as { prisma?: unknown }).prisma = runtimeRole.client;
@@ -334,7 +360,9 @@ test("T-01 hold retorna à origem persistida; T-02 hold bloqueia saída; void pe
   } finally {
     setImpoundVoidFailpointForTests(undefined);
     if (server) await new Promise<void>((resolve) => server!.close(() => resolve()));
-    await runtimeRole.drop();
-    await admin.$disconnect();
+    await runtimeRoleForCleanup?.drop();
+    await adminForCleanup?.$disconnect();
+    if (databaseCreated) await clusterAdmin.$executeRawUnsafe(`DROP DATABASE IF EXISTS "${databaseName}" WITH (FORCE)`);
+    await clusterAdmin.$disconnect();
   }
 });

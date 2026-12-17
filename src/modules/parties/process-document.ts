@@ -22,6 +22,7 @@ export const ALWAYS_DENIED_EXIT_STATUSES: readonly ImpoundStatus[] = [
   "TRANSFERRED_OUT",
   "CLOSED",
   "RELEASED_BY_COURT",
+  "CANCELLED",
 ];
 
 const DENIED_ONLY_FOR: Record<ExitDocumentType, readonly ImpoundStatus[]> = {
