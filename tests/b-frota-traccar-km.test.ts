@@ -6,6 +6,7 @@ import test from "node:test";
 
 import {
   resolveFleetEffectiveOdometer,
+  resolveFleetEffectiveOdometerByVehicle,
   resolveFleetOdometerSuggestion,
   type TraccarOdometerSample,
 } from "../src/modules/maintenance-orders/maintenance-order.fleet-odometer.js";
@@ -63,4 +64,20 @@ test("[CA-06] km manual funciona com telemetry desligado e não é sobrescrito",
     source: "maintenance_order",
     recordedAt: null,
   });
+});
+
+test("[CA-03/CA-07] alerta ignora Traccar quando um módulo está desligado", async () => {
+  for (const enabledModules of [["vehicles"], ["telemetry"], []]) {
+    let reads = 0;
+    const result = await resolveFleetEffectiveOdometerByVehicle(["v-1"], {
+      enabledModulesForTenant: async () => enabledModules,
+      manualOdometerByVehicle: async () => new Map([["v-1", 5000]]),
+      listTenantTraccarOdometerSamples: async () => {
+        reads += 1;
+        return [SAMPLE];
+      },
+    });
+    assert.equal(reads, 0);
+    assert.equal(result.get("v-1"), 5000);
+  }
 });

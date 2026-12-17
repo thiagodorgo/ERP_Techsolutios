@@ -182,6 +182,7 @@ export async function listTenantTraccarOdometerSamplesPrisma(
 }
 
 export type FleetEffectiveOdometerDeps = {
+  readonly enabledModulesForTenant: () => Promise<readonly string[]>;
   readonly listTenantTraccarOdometerSamples: () => Promise<readonly TraccarOdometerSample[]>;
   readonly manualOdometerByVehicle: (vehicleIds: readonly string[]) => Promise<ReadonlyMap<string, number>>;
 };
@@ -195,10 +196,14 @@ export async function resolveFleetEffectiveOdometerByVehicle(
   vehicleIds: readonly string[],
   deps: FleetEffectiveOdometerDeps,
 ): Promise<ReadonlyMap<string, number>> {
-  const [manualByVehicle, traccarSamples] = await Promise.all([
+  const [manualByVehicle, modules] = await Promise.all([
     deps.manualOdometerByVehicle(vehicleIds),
-    deps.listTenantTraccarOdometerSamples(),
+    deps.enabledModulesForTenant(),
   ]);
+  const enabled = normalizeModuleKeys(modules);
+  const traccarSamples = enabled.includes("vehicles") && enabled.includes("telemetry")
+    ? await deps.listTenantTraccarOdometerSamples()
+    : [];
 
   const effective = new Map<string, number>();
   for (const vehicleId of vehicleIds) {
@@ -232,6 +237,16 @@ export async function createDefaultFleetAlertsEffectiveOdometerResolver(
   return async (vehicleIds) =>
     resolveFleetEffectiveOdometerByVehicle(vehicleIds, {
       manualOdometerByVehicle,
+      enabledModulesForTenant: async () => {
+        try {
+          const { createCoreSaasService } = await import("../core-saas/core-saas-runtime.js");
+          const core = await createCoreSaasService();
+          const tenant = await core.getTenantForActor(tenantId, tenantId);
+          return tenant.modules;
+        } catch {
+          return [];
+        }
+      },
       listTenantTraccarOdometerSamples: async () => {
         try {
           const { withTenantRls } = await import("../../database/rls.js");
