@@ -545,6 +545,8 @@ export type SettlementUnitContext = {
   findProcessForUpdate(tenantId: string, processId: string): Promise<SettlementProcessRef | undefined>;
   /** B-LEG-M03-03r — recorte de pátio do ator decidido NA transação, depois da trava do processo e antes do replay. */
   assertActorScopeAfterProcessLock(actor: ChargeActorContext, process: SettlementProcessRef): Promise<void>;
+  /** D7 — rito fiscal obrigatório antes de estornar COM nota fiscal viva (fail-closed 422). */
+  assertFiscalRitoBeforeReversal(tenantId: string, processId: string): Promise<void>;
 };
 
 /** Porta da unidade atômica (Prisma: withTenantRls; memória: dublê honesto com journal/undo). */

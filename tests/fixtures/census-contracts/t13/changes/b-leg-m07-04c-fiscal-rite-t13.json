@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m07-04c-fiscal-rite-t13",
+  "reason": "B-LEG-M07-04c (D7): nova guarda de rito fiscal antes de estorno/reabertura/ajuste manual e correção de vencimento. Única ponta de acesso a dados: a leitura `executor.fiscalDocument.findFirst` do primeiro documento fiscal VIVO do processo dentro do executor (tx) da transação que grava (rollback único). Predicado escopado por `tenant_id` + `process_id` + status vivo, selecionando só `id`; chamadores passam o executor do callback de `withTenantRls`.",
+  "decisionRef": "B-LEG-M07-04c",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/fiscal/fiscal-reversal.guard.ts\t-.assertFiscalRitoInTx\texecutor.fiscalDocument\tfiscalDocument.findFirst\tfiscal_documents\tPARAMETRO(executor)\t×1",
+      "reason": "Leitura única da D7 no executor da transação; defesa em profundidade com RLS (role NOSUPERUSER NOBYPASSRLS)."
+    }
+  ]
+}
