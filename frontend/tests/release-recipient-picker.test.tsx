@@ -83,3 +83,32 @@ test("T-07: terceiro da lista exige autorização antes de salvar", async () => 
   assert.equal(captured?.recipientAuthorization, "Autorização registrada");
   await React.act(async () => root.unmount());
 });
+
+test("T-07: resposta antiga não permite salvar retirada após falha de atualização", async () => {
+  const React = await import("react");
+  const { createRoot } = await import("react-dom/client");
+  const { DossieLiberacao } = await import("../src/modules/patios/release/components/DossieLiberacao");
+  let fail = false;
+  globalThis.fetch = (async () => fail
+    ? new Response(JSON.stringify({ error: { code: "UNAVAILABLE" } }), { status: 503, headers: { "Content-Type": "application/json" } })
+    : new Response(JSON.stringify({ data: [{ id: "role-owner", partyId: "owner-1", role: "OWNER", roleLabel: "Proprietário", endedAt: null, snapshot: { displayName: "O. W.", document: "***111" } }] }), { status: 200, headers: { "Content-Type": "application/json" } })) as typeof fetch;
+  const host = doc.createElement("div");
+  doc.body.appendChild(host);
+  const root = createRoot(host as unknown as Element);
+  let calls = 0;
+  const props = { processId: "process-1", release: { id: "release-1", recipientName: null } as ReleaseDto, checks: [], canProcess: true, busy: false, error: null, onRecipient: () => { calls += 1; }, onCheck: () => undefined };
+  await React.act(async () => root.render(React.createElement(DossieLiberacao, { ...props, context: { tenantId: "org-1", token: "initial" } })));
+  for (let i = 0; i < 5; i++) await React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+  let radios = elements(host, (element) => element.localName === "input");
+  await React.act(async () => { (propsOf(radios[0]).onChange as () => void)(); (propsOf(radios[1]).onChange as () => void)(); });
+  fail = true;
+  await React.act(async () => root.render(React.createElement(DossieLiberacao, { ...props, context: { tenantId: "org-1", token: "renewed" } })));
+  for (let i = 0; i < 5; i++) await React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+  assert.match(text(host), /Dados desatualizados/);
+  const save = elements(host, (element) => element.localName === "button").find((element) => text(element).includes("Salvar quem retira"));
+  assert.ok(save);
+  assert.equal(propsOf(save).disabled, true);
+  await React.act(async () => save.click());
+  assert.equal(calls, 0);
+  await React.act(async () => root.unmount());
+});
