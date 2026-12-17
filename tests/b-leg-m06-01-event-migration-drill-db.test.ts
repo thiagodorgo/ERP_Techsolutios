@@ -77,6 +77,11 @@ test("T-07 migration drill: every failed DDL prefix rolls back and deploy conver
       ALTER TABLE auction_edicts DROP CONSTRAINT auction_edicts_tenant_id_event_id_fkey;
       DROP INDEX auction_edicts_tenant_id_event_id_idx;
       ALTER TABLE auction_edicts DROP COLUMN event_id;
+      DROP TABLE auction_lot_dispatch_outboxes;
+      DROP TABLE auction_lot_dispatch_tokens;
+      DROP TABLE auction_lot_dispatch_attempts;
+      DROP TABLE auction_lot_dispatch_items;
+      DROP TABLE auction_lot_dispatches;
       DROP TABLE auction_lots;
       DROP TABLE auction_event_changes;
       DROP FUNCTION auction_event_changes_block_mutation();
