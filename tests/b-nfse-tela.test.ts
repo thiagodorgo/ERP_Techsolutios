@@ -20,7 +20,7 @@ const {
 } = await import("../src/modules/fiscal/fiscal-document.service.js");
 const { createMemoryFiscalService, resetFiscalRuntimeForTests } = await import("../src/modules/fiscal/fiscal.service.js");
 const { getMemoryProcessPartyRoleRepositoryForTests } = await import("../src/modules/parties/process-party.service.js");
-const { toFiscalDocumentPageItemDto } = await import("../src/modules/fiscal/fiscal.dto.js");
+const { toFiscalDocumentPageItemDto, toFiscalDocumentReadDto, toFiscalDocumentDto } = await import("../src/modules/fiscal/fiscal.dto.js");
 const { resolveUserAccessScope } = await import("../src/modules/core-saas/access-scope/user-access-scope.js");
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -196,4 +196,21 @@ test("T-04 memória: item listado usa allowlist e query inválida é recusada (M
   for (const query of [{ status: "BOGUS" }, { yardId: "não-é-uuid" }, { page: "0" }, { pageSize: "101" }, { pageSize: "0" }]) {
     await assert.rejects(service.listFiscalDocuments(who, query), (error: { reason?: string }) => error.reason === "list_query_invalid");
   }
+});
+
+test("T-05 memória: DTO do read model devolve totalAmount como string decimal exata (M-02-DTO)", () => {
+  resetFiscalRuntimeForTests();
+  resetFiscalDocumentRuntimeForTests();
+  const tenantId = randomUUID();
+  const doc = seedDoc(tenantId, {
+    yardId: randomUUID(), status: "PROCESSING", totalAmount: "150.00", issuedAt: new Date(),
+  }) as never;
+
+  const readDto = toFiscalDocumentReadDto(doc);
+  assert.equal(typeof readDto.totalAmount, "string", "totalAmount no read DTO é string decimal, nunca Number");
+  assert.equal(readDto.totalAmount, "150.00", "o read DTO preserva as duas casas decimais exatas");
+
+  const statusDto = toFiscalDocumentDto(doc);
+  assert.equal(typeof statusDto.totalAmount, "string", "totalAmount no DTO de status é string decimal, nunca Number");
+  assert.equal(statusDto.totalAmount, "150.00", "o DTO de status preserva as duas casas decimais exatas");
 });

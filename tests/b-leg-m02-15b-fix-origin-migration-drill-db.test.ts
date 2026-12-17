@@ -152,7 +152,9 @@ if (!connectionString) {
     const entries = readdirSync(sourceDir);
     assert.ok(entries.includes(MIGRATION), "a migração do bloco existe no repositório");
     for (const entry of entries) {
-      if (entry !== MIGRATION) cpSync(path.join(sourceDir, entry), path.join(migrationsDir, entry), { recursive: true });
+      // E-02 (crit3): montar `_main` só com entradas anteriores a esta migração — assim a migração de `variant`
+      // (posterior) não entra em `_main` e não tenta DROP do índice de 6 colunas que a base sem esta migração não tem.
+      if (entry < MIGRATION) cpSync(path.join(sourceDir, entry), path.join(migrationsDir, entry), { recursive: true });
     }
     const configPath = path.join(tempRoot, "prisma.config.mjs");
     const prismaConfigModule = createRequire(path.join(ROOT, "package.json")).resolve("prisma/config");
@@ -283,7 +285,7 @@ if (!connectionString) {
       assert.equal(index!.unique, true);
       assert.equal(
         normalize(index!.def),
-        'CREATE UNIQUE INDEX historical_attachments_origin_piece_key ON public.historical_attachments USING btree (tenant_id, source_system, source_table, source_key, source_column, piece_role)',
+        'CREATE UNIQUE INDEX historical_attachments_origin_piece_key ON public.historical_attachments USING btree (tenant_id, source_system, source_table, source_key, source_column, piece_role, variant)',
       );
       const names = await objectNames(db);
       for (const constraint of [

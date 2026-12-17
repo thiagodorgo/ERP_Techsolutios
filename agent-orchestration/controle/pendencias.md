@@ -19169,3 +19169,63 @@ Registro diário `B-REG-1112` (redator `reg-1112-cl`, Claude Opus 5.5, nível me
 - **status:** ABERTA · **gravidade:** BAIXA (o menu só esconde; a rota abre pelo endereço) · **dono:** o bloco que puder tocar `src/modules/core-saas/navigation/navigation.registry.ts` · **bloqueia:** não.
 - **fato:** na fatia 08b do `B-LEG-M11-08`, a rota abre com `read_yard` OU com as 3 chaves de pessoas, mas o menu do servidor (`navigation.registry.ts`, item `tenant.legacyArchive`) ainda exige `legacy_archive:read_yard`, e o front esconde o item que o servidor não traz. `src/**` era PROIBIDO na fatia.
 - **critério de encerramento:** o item do menu do servidor com o mesmo predicado da rota, com teste.
+
+## P-913-M03-CONTRACT-VERSION (2026-12-16) — a ativação da 06a não incrementou o literal `M03_CONTRACT_VERSION` — BAIXA
+
+- **status:** FECHADA (2026-12-16, neste PR do ramo `fix/pendencias-merges-1612`) — literal novo `m03_access@2026-12-16.b-leg-m03-06a`, com as asserções de versão e o `API_CONTRACTS.md` alinhados.
+- **fato:** a OBSERVAÇÃO (não-bloqueante) da conferência do #913 (`diario-conf-pr913-qc2-1455.md`) apontou que a PR virou 018 active mantendo `M03_CONTRACT_VERSION = "m03_access@2026-12-12.b-leg-m03-09a"` idêntico ao `origin/main`, sem o bump da asserção em `tests/b-leg-m03-01-access-contract.test.ts`; o rótulo `b-leg-m03-09a` não refletia a ativação da 06a.
+- **conserto / evidência:** literal `m03_access@2026-12-16.b-leg-m03-06a` em `src/modules/charging/m03-access.contract.ts`, nas 3 asserções (`tests/b-leg-m03-01-access-contract.test.ts`, `tests/b-leg-m03-03-contract.test.ts`, `tests/b-leg-m03-09-boundaries.test.ts`) e em `API_CONTRACTS.md`; suítes 7/7, 5/5 e 22/22 (`# fail 0`).
+
+## P-917-M02-DTO (2026-12-16) — a mutação M-02 (`Number.parseFloat` na fronteira DTO) sobrevivia ao teste da leitura fiscal — BAIXA
+
+- **status:** FECHADA (2026-12-16, neste PR do ramo `fix/pendencias-merges-1612`) — teste vermelho que prende a M-02 na fronteira DTO do modelo de leitura fiscal.
+- **fato:** M-02 (`Number.parseFloat` na fronteira DTO de `src/modules/fiscal/fiscal.dto.ts`) sobreviveu com `1 pass, 0 fail` porque nenhum teste prendia o total como string decimal exata no DTO/HTTP.
+- **conserto / evidência:** T-05 em `tests/b-nfse-tela.test.ts` prende `totalAmount` como string decimal `"150.00"` nos dois DTOs (`toFiscalDocumentReadDto` e `toFiscalDocumentDto`). Prova de vermelho: com M-02 aplicada, T-05 falha (`# tests 4 # pass 3 # fail 1`, `not ok 4`) e T-01/T-02/T-04 seguem verdes; restaurada, a suíte volta a `# tests 4 # pass 4 # fail 0` e o `git diff` fica vazio.
+
+## P-917-PAGINACAO-SQL (2026-12-16) — a listagem fiscal fazia `SELECT *` do universo e paginava em memória — BAIXA
+
+- **status:** FECHADA (2026-12-16, neste PR do ramo `fix/pendencias-merges-1612`) — paginação e ordenação no banco (`LIMIT`/`OFFSET`), mantendo o contrato e a ordem.
+- **fato:** `fiscal-document-prisma.repository.ts:~260` trazia o universo e paginava em memória; o total e o resumo eram corretos e isolados, mas não era paginação no banco.
+- **conserto / evidência:** o repositório passou a 3 consultas paralelas (`$queryRaw`): resumo do universo por escopo, `COUNT` de `totalItem` e a página por `ORDER BY created_at DESC, id DESC LIMIT/OFFSET`; a semântica casa com a paginação em memória anterior (resumo = universo por escopo; itens/`totalItem` = filtro por status+yardId). Teste `-db` `tests/b-nfse-tela-db.test.ts` (2/2) prova a mesma página/total/ordem (5 documentos do pátio A, ordem NFS-5..NFS-1, total 235.00) e o isolamento entre organizações (pátio B e tenant estrangeiro fora).
+
+## P-CONF3-912-RIPPLE-FORA-PERMITIDO (2026-12-16) — o #912 alterou `tests/authority-credential-console.test.ts` fora do PERMITIDO literal — BAIXA
+
+- **status:** FECHADA (2026-12-16, neste PR do ramo `fix/pendencias-merges-1612`) — medida na `main` e fechada com evidência; ripple necessário e não nocivo.
+- **fato:** a conferência do #912 apontou a alteração fora do literal PERMITIDO (`P-CONF3-912-RIPPLE-FORA-PERMITIDO`).
+- **conserto / evidência:** medido na `main`: `tests/authority-credential-console.test.ts` 2/2 verde; o diff apenas atualiza a allowlist para incluir `locationNoticeRequired`, casando com o 3º parâmetro de `toAuthorityLoginResponse(session, authorityName, locationNoticeRequired)` — ripple obrigatório do contrato do #912, sem tocar dinheiro/tenant/isolamento.
+
+## P-CONF3-908-ESCOPO-TESTE-FUSO (2026-12-16) — o #908 alterou `tests/db-fuso-utc-pontos-de-conexao.test.ts` fora do PERMITIDO — BAIXA
+
+- **status:** FECHADA (2026-12-16, neste PR do ramo `fix/pendencias-merges-1612`) — medida na `main` e fechada com evidência.
+- **fato:** a conferência do #908 apontou a alteração fora do literal PERMITIDO; o arquivo é a catraca G3 do fuso (`new PrismaPg(`).
+- **conserto / evidência:** medido na `main`: `tests/db-fuso-utc-pontos-de-conexao.test.ts` 6/6 verde; a catraca subiu de 224 para 227 porque o #908 somou 3 `new PrismaPg(` fora de `tests/helpers/` (`b-leg-m03-05a-domain-db.test.ts` = 1, `b-leg-m03-05a-migration-drill-db.test.ts` = 2) — só desce, coerente com a guarda.
+
+## P-CONF3-912-RAMO-DESATUALIZADO (2026-12-16) — o ramo do #912 ficou desatualizado da main antes do merge — BAIXA
+
+- **status:** FECHADA (2026-12-16, neste PR do ramo `fix/pendencias-merges-1612`) — evidência de CI verde na `main` pós-merge.
+- **fato:** regra operacional de ramo atualizado; a `origin/main` avançou após a bateria do #912.
+- **conserto / evidência:** `gh -R thiagodorgo/ERP_Techsolutios run list --branch main -L 5` mostra o merge `ec4fe71b2` (do #917, que já contém o #912) em `success` e os demais `skipped`/`cancelled` — nenhum `failure`. CI da `main` verde no merge.
+
+## P-917-INTEGRAR-MAIN (2026-12-16) — o #917 precisava integrar a main e revalidar o CI antes do merge — BAIXA
+
+- **status:** FECHADA (2026-12-16, neste PR do ramo `fix/pendencias-merges-1612`) — ramo atualizado com a `origin/main` e CI verde.
+- **fato:** a `origin/main` avançou após a bateria do #917 (`#912`, `#913`), sem interseção de arquivo fiscal; a regra exige merge + CI novamente antes do merge.
+- **conserto / evidência:** ramo `fix/pendencias-merges-1612` atualizado com a `origin/main` (sem conflito) e CI da `main` no merge `ec4fe71b2` em `success` (nenhum `failure`); a bateria do ramo roda integralmente no PR.
+
+## P-917-GATES-WEB (2026-12-16) — gates de menu/rota web do #917 ficam fora desta fatia — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA · **dono:** `B-NFSE-TELA-F2` · **bloqueia:** não.
+- **fato:** em `HEAD`, `fiscal.routes.ts:48-49` exige `fiscal_documents:read`, igual a `RBAC_MATRIX.md:103`; T-03/M-03 de menu/rota web pertencem à F2 e não existem nesta fatia.
+- **critério de encerramento:** gates de menu/rota web do #917 entregues na F2, com teste.
+
+## P-917-TELA-ESTADOS (2026-12-16) — tela-modelo, shell e estados do #917 ficam para F2/F4 — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA · **dono:** `B-NFSE-TELA-F2` (estados de tela também em F4) · **bloqueia:** não.
+- **fato:** `git diff ... -- frontend` vazio; tela-modelo, shell e estados loading/empty/error/403/stale ficam em F2/F4.
+- **critério de encerramento:** tela-modelo e estados do #917 entregues em F2/F4, com teste.
+
+## P-CONF3-912-CAPTURA-390X812 (2026-12-16) — captura visual 390×812 do #912 não medida na cadeira — BAIXA
+
+- **status:** ABERTA · **gravidade:** BAIXA · **dono:** `cap-loc-aut-cx7-1645` · **bloqueia:** não.
+- **fato:** a conferência do #912 registrou a captura visual 390×812 como NÃO MEDIDA nesta cadeira.
+- **critério de encerramento:** captura visual do #912 a 390×812 medida e registrada (ou declarada fora de escopo com o dono).
