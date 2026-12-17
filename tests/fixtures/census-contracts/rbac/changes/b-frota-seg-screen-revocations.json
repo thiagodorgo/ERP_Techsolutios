@@ -91,6 +91,14 @@
     { "kind": "revoke", "role": "legacy_finance", "permission": "screen:fleet.insurance" },
     { "kind": "revoke", "role": "legacy_finance", "permission": "screen:fleet.damages" },
     { "kind": "revoke", "role": "legacy_finance", "permission": "screen:fleet.statement" },
-    { "kind": "revoke", "role": "legacy_finance", "permission": "screen:fleet.statementDetail" }
+    { "kind": "revoke", "role": "legacy_finance", "permission": "screen:fleet.statementDetail" },
+    { "kind": "catalog-only", "key": "screen:registry.vehicles", "after": "screen:registry.suppliers" },
+    { "kind": "catalog-only", "key": "screen:fleet.fuel", "after": "screen:patios.dashboard" },
+    { "kind": "catalog-only", "key": "screen:fleet.maintenance", "after": "screen:fleet.fuel" },
+    { "kind": "catalog-only", "key": "screen:fleet.fines", "after": "screen:fleet.maintenance" },
+    { "kind": "catalog-only", "key": "screen:fleet.insurance", "after": "screen:fleet.fines" },
+    { "kind": "catalog-only", "key": "screen:fleet.damages", "after": "screen:fleet.insurance" },
+    { "kind": "catalog-only", "key": "screen:fleet.statement", "after": "screen:fleet.damages" },
+    { "kind": "catalog-only", "key": "screen:fleet.statementDetail", "after": "screen:patios.processDetail" }
   ]
 }
