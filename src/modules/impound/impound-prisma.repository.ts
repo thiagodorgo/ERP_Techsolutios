@@ -65,6 +65,10 @@ import type {
   EntryChargeDraft,
   EntryPricingContext,
   ImpoundProcess,
+  ImpoundHold,
+  HoldProcessInput,
+  ReleaseHoldInput,
+  ImpoundHoldResult,
   ImpoundProcessExitResult,
   ImpoundExitAggregateQuery,
   ImpoundExitAggregates,
@@ -89,6 +93,7 @@ import type {
   VacateSpotAtomicInput,
 } from "./impound.types.js";
 import { IMPOUND_EXIT_DESTINATION_LABELS, ImpoundError, assertJudicialExitOrigin, assertOtherDestinationExitOrigin } from "./impound.types.js";
+import { assertHoldableOrigin } from "./impound.transitions.js";
 import { assertSafeDocumentPayload } from "./impound.document.types.js";
 
 type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
@@ -98,6 +103,7 @@ const ENTRY_CORRECTION_TX_TIMEOUT_MS = 60_000;
 
 type LockedProcessRow = {
   readonly status: string;
+  readonly yard_id: string | null;
   readonly entered_at: Date | null;
   readonly frozen_at: Date | null;
   // B-LEG-M12-12C — a data declarada na criação vira entered_at na recepção (lida sob a MESMA trava).
@@ -978,6 +984,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     if (locked.status !== input.expectedFrom) {
       throw new ImpoundError(409, "IMPOUND_CONFLICT", "concurrent_custody_append", "The custody process changed concurrently; retry.");
     }
+    if (locked.status === "JUDICIAL_HOLD") await this.assertNoActiveExitHold(input.tenantId, input.processId);
     await this.client.impoundProcess.update({
       where: { id: input.processId },
       data: compact({
@@ -1027,7 +1034,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
   // SELECT ... FOR UPDATE do processo — serializa appends concorrentes no MESMO processo (anti-corrida da FSM).
   private async lockProcess(tenantId: string, processId: string): Promise<LockedProcessRow | undefined> {
     const rows = await this.client.$queryRaw<LockedProcessRow[]>`
-      SELECT status, entered_at, frozen_at, declared_entered_at, custody_seq_head, custody_hash_head
+      SELECT status, yard_id, entered_at, frozen_at, declared_entered_at, custody_seq_head, custody_hash_head
       FROM impound_processes
       WHERE tenant_id = ${tenantId}::uuid AND id = ${processId}::uuid
       FOR UPDATE
@@ -1793,6 +1800,79 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     return process;
   }
 
+  async holdProcessAtomic(input: HoldProcessInput): Promise<ImpoundHoldResult> {
+    const locked = await this.lockProcess(input.tenantId, input.processId);
+    if (!locked || locked.yard_id !== input.yardId) {
+      throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
+    }
+    if (locked.status !== "AUCTION_CLOSED") assertHoldableOrigin(locked.status as ImpoundStatus);
+    const active = await this.client.impoundHold.findFirst({
+      where: { tenant_id: input.tenantId, process_id: input.processId, released_at: null },
+    });
+    if (active) throw new ImpoundError(409, "IMPOUND_CONFLICT", "hold_already_active", "O processo já está bloqueado.");
+    const row = await this.client.impoundHold.create({ data: {
+      tenant_id: input.tenantId, process_id: input.processId, origin_status: locked.status,
+      foundation: input.foundation, activated_at: input.occurredAt, created_by: input.actorId,
+    } });
+    const nextStatus = locked.status === "AUCTION_CLOSED" ? locked.status : "JUDICIAL_HOLD";
+    if (nextStatus !== locked.status) {
+      await this.client.impoundProcess.update({ where: { id: input.processId }, data: { status: nextStatus } });
+    }
+    const appended = await this.insertEventTx(input.tenantId, input.processId, locked.custody_seq_head, locked.custody_hash_head, {
+      type: nextStatus === locked.status ? "ADJUSTMENT" : "STATUS_CHANGE",
+      payload: { from: locked.status, to: nextStatus, action: "HOLD", holdId: row.id },
+      occurredAt: input.occurredAt, actorId: input.actorId,
+    });
+    const hold: ImpoundHold = {
+      id: row.id, tenantId: row.tenant_id, processId: row.process_id,
+      originStatus: row.origin_status as ImpoundStatus, foundation: row.foundation,
+      activatedAt: row.activated_at, createdBy: row.created_by,
+    };
+    return { process: appended.process, hold };
+  }
+
+  async releaseHoldAtomic(input: ReleaseHoldInput): Promise<ImpoundHoldResult> {
+    const locked = await this.lockProcess(input.tenantId, input.processId);
+    if (!locked || locked.yard_id !== input.yardId) {
+      throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
+    }
+    const active = await this.client.impoundHold.findFirst({
+      where: { tenant_id: input.tenantId, process_id: input.processId, released_at: null },
+    });
+    if (!active || (active.origin_status !== "AUCTION_CLOSED" && locked.status !== "JUDICIAL_HOLD")) {
+      throw new ImpoundError(409, "IMPOUND_CONFLICT", "hold_not_active", "Não há bloqueio ativo a levantar.");
+    }
+    const row = await this.client.impoundHold.update({ where: { id: active.id }, data: {
+      released_at: input.occurredAt, released_by: input.actorId,
+      release_reason: input.reason, release_document_reference: input.documentReference,
+    } });
+    if (locked.status !== active.origin_status) {
+      await this.client.impoundProcess.update({ where: { id: input.processId }, data: { status: active.origin_status } });
+    }
+    const appended = await this.insertEventTx(input.tenantId, input.processId, locked.custody_seq_head, locked.custody_hash_head, {
+      type: locked.status === active.origin_status ? "ADJUSTMENT" : "STATUS_CHANGE",
+      payload: { from: locked.status, to: active.origin_status, action: "HOLD_RELEASE", holdId: row.id,
+        documentReference: input.documentReference },
+      occurredAt: input.occurredAt, actorId: input.actorId,
+    });
+    const hold: ImpoundHold = {
+      id: row.id, tenantId: row.tenant_id, processId: row.process_id,
+      originStatus: row.origin_status as ImpoundStatus, foundation: row.foundation,
+      activatedAt: row.activated_at, createdBy: row.created_by,
+      releasedAt: row.released_at ?? undefined, releasedBy: row.released_by ?? undefined,
+      releaseReason: row.release_reason ?? undefined,
+      releaseDocumentReference: row.release_document_reference ?? undefined,
+    };
+    return { process: appended.process, hold };
+  }
+
+  async assertNoActiveExitHold(tenantId: string, processId: string): Promise<void> {
+    const active = await this.client.impoundHold.findFirst({
+      where: { tenant_id: tenantId, process_id: processId, released_at: null }, select: { id: true },
+    });
+    if (active) throw new ImpoundError(409, "IMPOUND_CONFLICT", "impound_exit_held", "A saída está bloqueada por ordem ativa.");
+  }
+
   // B-LEG-M01-01a ? sa?da para outro destino numa ?NICA tx (garantida pelo wrapper RLS): lock no processo,
   // revalida a origem, grava o ProcessExit (append-only), encadeia STATUS_CHANGE, muda o status, congela as
   // di?rias e libera a vaga ocupada. P?tio da MESMA organiza??o tamb?m cria a passagem ligada
@@ -1803,6 +1883,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
     }
     assertOtherDestinationExitOrigin(locked.status as ImpoundStatus);
+    await this.assertNoActiveExitHold(input.tenantId, input.processId);
 
     let destinationYardId: string | undefined;
     let destinationSpotId: string | undefined;
@@ -2291,6 +2372,18 @@ export class RlsPrismaImpoundRepository implements ImpoundRepository {
 
   performOtherDestinationExit(input: OtherDestinationExitInput): Promise<ImpoundProcessExitResult> {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaImpoundRepository(tx).performOtherDestinationExit(input));
+  }
+
+  holdProcessAtomic(input: HoldProcessInput): Promise<ImpoundHoldResult> {
+    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaImpoundRepository(tx).holdProcessAtomic(input));
+  }
+
+  releaseHoldAtomic(input: ReleaseHoldInput): Promise<ImpoundHoldResult> {
+    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaImpoundRepository(tx).releaseHoldAtomic(input));
+  }
+
+  assertNoActiveExitHold(tenantId: string, processId: string): Promise<void> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundRepository(tx).assertNoActiveExitHold(tenantId, processId));
   }
 
   performJudicialExit(input: JudicialExitInput): Promise<ImpoundProcessExitResult> {

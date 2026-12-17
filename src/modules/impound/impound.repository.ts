@@ -39,6 +39,10 @@ import type {
   EntryChargeDraft,
   EntryPricingContext,
   ImpoundProcess,
+  ImpoundHold,
+  HoldProcessInput,
+  ReleaseHoldInput,
+  ImpoundHoldResult,
   ImpoundProcessExitResult,
   ImpoundExitAggregateQuery,
   ImpoundExitAggregates,
@@ -62,6 +66,7 @@ import type {
   VacateSpotAtomicInput,
 } from "./impound.types.js";
 import { assertJudicialExitOrigin, assertOtherDestinationExitOrigin, IMPOUND_EXIT_DESTINATION_LABELS, ImpoundError } from "./impound.types.js";
+import { assertHoldableOrigin } from "./impound.transitions.js";
 
 // ── B-LEG-M02-10b — regras puras da correção da vistoria (compartilhadas pelos dois repositórios) ──────────
 export function inspectionAlreadyCompletedError(): ImpoundError {
@@ -252,6 +257,9 @@ export interface ImpoundRepository {
   appendEvent(input: AppendEventInput): Promise<AppendEventResult>;
   // B-LEG-M01-01a — saída para outro destino: ProcessExit + status + evento + vaga + freeze numa única tx.
   performOtherDestinationExit(input: OtherDestinationExitInput): Promise<ImpoundProcessExitResult>;
+  holdProcessAtomic(input: HoldProcessInput): Promise<ImpoundHoldResult>;
+  releaseHoldAtomic(input: ReleaseHoldInput): Promise<ImpoundHoldResult>;
+  assertNoActiveExitHold(tenantId: string, processId: string): Promise<void>;
   // B-LEG-M01-01b — saída judicial: ato JUDICIAL + status RELEASED_BY_COURT + evento + vaga + freeze condicional
   // + termo versionado, tudo na MESMA tx. O débito (snapshot/saldo) já vem apurado pelo serviço.
   performJudicialExit(input: JudicialExitInput): Promise<ImpoundProcessExitResult>;
@@ -345,6 +353,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
   private readonly partyContacts = new Map<string, { street?: string; postalCode?: string; isCurrent?: boolean }[]>();
   private readonly lateEntryGrants: LateEntryGrant[] = [];
   private readonly processExits = new Map<string, ProcessExit>();
+  private readonly holds = new Map<string, ImpoundHold>();
   private readonly entryCorrectionQueue = new Map<string, Promise<void>>();
   // B-LEG-M12-12C — test-only: o retrato de cobrança do perfil (escopo + catálogo da diária) e o vínculo
   // catálogo→perfil (custody_profile_id). Em produção os dois vivem só no PostgreSQL (jurisdiction_profiles e
@@ -913,6 +922,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     if (process.status !== input.expectedFrom) {
       throw new ImpoundError(409, "IMPOUND_CONFLICT", "concurrent_custody_append", "The custody process changed concurrently; retry.");
     }
+    if (process.status === "JUDICIAL_HOLD") await this.assertNoActiveExitHold(input.tenantId, input.processId);
     const patched: ImpoundProcess = {
       ...process,
       status: input.to,
@@ -941,6 +951,61 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
   }
 
   // B-LEG-M01-01a ? dubl? em mem?ria do ato de sa?da para outro destino: ato append-only, STATUS_CHANGE,
+  async holdProcessAtomic(input: HoldProcessInput): Promise<ImpoundHoldResult> {
+    const process = await this.findProcessById(input.tenantId, input.processId);
+    if (!process || process.yardId !== input.yardId) {
+      throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
+    }
+    if (process.status !== "AUCTION_CLOSED") assertHoldableOrigin(process.status);
+    if (this.holds.has(`${input.tenantId}:${input.processId}`)) {
+      throw new ImpoundError(409, "IMPOUND_CONFLICT", "hold_already_active", "O processo já está bloqueado.");
+    }
+    const hold: ImpoundHold = {
+      id: randomUUID(), tenantId: input.tenantId, processId: input.processId,
+      originStatus: process.status, foundation: input.foundation, activatedAt: input.occurredAt,
+      createdBy: input.actorId,
+    };
+    const nextStatus = process.status === "AUCTION_CLOSED" ? process.status : "JUDICIAL_HOLD";
+    const appended = this.appendInternal({ ...process, status: nextStatus }, {
+      type: "STATUS_CHANGE",
+      payload: { from: process.status, to: nextStatus, action: "HOLD", holdId: hold.id },
+      occurredAt: input.occurredAt, actorId: input.actorId,
+    });
+    this.holds.set(`${input.tenantId}:${input.processId}`, hold);
+    return { process: appended.process, hold };
+  }
+
+  async releaseHoldAtomic(input: ReleaseHoldInput): Promise<ImpoundHoldResult> {
+    const process = await this.findProcessById(input.tenantId, input.processId);
+    if (!process || process.yardId !== input.yardId) {
+      throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
+    }
+    const key = `${input.tenantId}:${input.processId}`;
+    const active = this.holds.get(key);
+    if (!active || (active.originStatus !== "AUCTION_CLOSED" && process.status !== "JUDICIAL_HOLD")) {
+      throw new ImpoundError(409, "IMPOUND_CONFLICT", "hold_not_active", "Não há bloqueio ativo a levantar.");
+    }
+    const hold: ImpoundHold = {
+      ...active, releasedAt: input.occurredAt, releasedBy: input.actorId,
+      releaseReason: input.reason, releaseDocumentReference: input.documentReference,
+    };
+    const appended = this.appendInternal({ ...process, status: active.originStatus }, {
+      type: "STATUS_CHANGE",
+      payload: { from: process.status, to: active.originStatus, action: "HOLD_RELEASE", holdId: hold.id,
+        documentReference: input.documentReference },
+      occurredAt: input.occurredAt, actorId: input.actorId,
+    });
+    this.holds.delete(key);
+    return { process: appended.process, hold };
+  }
+
+  async assertNoActiveExitHold(tenantId: string, processId: string): Promise<void> {
+    if (this.holds.has(`${tenantId}:${processId}`)) {
+      throw new ImpoundError(409, "IMPOUND_CONFLICT", "impound_exit_held", "A saída está bloqueada por ordem ativa.");
+    }
+  }
+
+  // B-LEG-M01-01a ? dubl? em mem?ria do ato de sa?da para outro destino: ato append-only, STATUS_CHANGE,
   // status TRANSFERRED_OUT e (SAME_TENANT_YARD) nova passagem ligada. A atomicidade REAL ? a do PostgreSQL;
   // aqui o single-thread prova a l?gica (T-04/roteiro sem banco).
   async performOtherDestinationExit(input: OtherDestinationExitInput): Promise<ImpoundProcessExitResult> {
@@ -949,6 +1014,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
     }
     assertOtherDestinationExitOrigin(process.status);
+    await this.assertNoActiveExitHold(input.tenantId, input.processId);
     if (input.destinationType === "SAME_TENANT_YARD" && (!input.destinationYardId || !input.destinationSpotId)) {
       throw new ImpoundError(400, "IMPOUND_INVALID", "required_field", "destinationYardId and destinationSpotId are required.");
     }

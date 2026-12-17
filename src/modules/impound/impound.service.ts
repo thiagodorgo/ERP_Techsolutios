@@ -20,6 +20,7 @@ import {
 } from "../charging/charge.validators.js";
 import { readChecklistStorageConfig } from "../checklists/storage/checklist-storage.factory.js";
 import {
+  canAccessRequiredYard,
   canAccessScopedResource,
   resolveActorAccessScope,
   type EffectiveUserAccessScope,
@@ -78,7 +79,7 @@ import {
 import { parseOperationalProfileBody } from "./impound.operational-profile.validators.js";
 import { InMemoryImpoundRepository, type ImpoundRepository } from "./impound.repository.js";
 import type { ImpoundExitService } from "./impound.exit.service.js";
-import { resolveTransition } from "./impound.transitions.js";
+import { assertHoldableOrigin, resolveTransition } from "./impound.transitions.js";
 import type {
   CustodyEvent,
   CustodyEventDraft,
@@ -88,6 +89,7 @@ import type {
   ImpoundProcess,
   ImpoundProcessDetail,
   ImpoundProcessExitResult,
+  ImpoundHoldResult,
   ImpoundExitAggregates,
   ImpoundExitKind,
   ImpoundProcessListRow,
@@ -1482,6 +1484,9 @@ export class ImpoundService {
   async transition(actor: ImpoundActorContext, processId: string, body: RawRecord): Promise<ImpoundProcess> {
     const process = await this.get(actor, processId);
     const to = parseStatus(body.to);
+    if (process.status === "JUDICIAL_HOLD") {
+      await this.repository.assertNoActiveExitHold(actor.tenantId, process.id);
+    }
     const reason = parseOptionalReason(body.reason);
     const sealInput = body.sealNumber ?? body.seal_number;
     if (sealInput !== undefined && !(process.status === "IN_REMOVAL" && to === "RECEPTION")) {
@@ -1528,10 +1533,42 @@ export class ImpoundService {
   }
 
   // B-LEG-M01-01a - saida para outro destino (ato imutavel ProcessExit). A FSM generica nao basta: este fluxo
+  async holdProcess(actor: ImpoundActorContext, processId: string, body: RawRecord): Promise<ImpoundHoldResult> {
+    this.assertPermission(actor, "impound:hold", "hold_forbidden", "O bloqueio exige permissão própria.");
+    const { process, scope } = await this.getWithScope(actor, processId);
+    if (!process.yardId || !canAccessRequiredYard(scope, process.yardId)) {
+      throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
+    }
+    if (process.status !== "AUCTION_CLOSED") assertHoldableOrigin(process.status);
+    return this.repository.holdProcessAtomic({
+      tenantId: actor.tenantId, processId: process.id, yardId: process.yardId!, actorId: actor.userId,
+      foundation: assertNonEmptyString(body.foundation, "foundation", 2000), occurredAt: new Date(),
+    });
+  }
+
+  async releaseHold(actor: ImpoundActorContext, processId: string, body: RawRecord): Promise<ImpoundHoldResult> {
+    this.assertPermission(actor, "impound:hold", "hold_forbidden", "O levantamento exige permissão própria.");
+    const { process, scope } = await this.getWithScope(actor, processId);
+    if (!process.yardId || !canAccessRequiredYard(scope, process.yardId)) {
+      throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
+    }
+    return this.repository.releaseHoldAtomic({
+      tenantId: actor.tenantId, processId: process.id, yardId: process.yardId!, actorId: actor.userId,
+      reason: assertNonEmptyString(body.reason, "reason", 2000),
+      documentReference: assertNonEmptyString(body.document_reference ?? body.documentReference, "documentReference", 280),
+      occurredAt: new Date(),
+    });
+  }
+
+  // B-LEG-M01-01a - saida para outro destino (ato imutavel ProcessExit). A FSM generica nao basta: este fluxo
   // grava o ato final, libera a vaga, congela as diarias e (patio do mesmo tenant) abre a nova passagem ligada.
   async exitToOtherDestination(actor: ImpoundActorContext, processId: string, body: RawRecord): Promise<ImpoundProcessExitResult> {
     this.assertPermission(actor, "impound:transition", "exit_forbidden", "A saida para outro destino exige permissao de transicao.");
-    const { process } = await this.getWithScope(actor, processId);
+    const { process, scope } = await this.getWithScope(actor, processId);
+    if (!canAccessRequiredYard(scope, process.yardId)) {
+      throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
+    }
+    await this.repository.assertNoActiveExitHold(actor.tenantId, process.id);
     const draft = parseOtherDestinationExitBody(body);
     assertOtherDestinationExitOrigin(process.status);
     const now = new Date();

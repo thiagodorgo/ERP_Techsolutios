@@ -1,5 +1,12 @@
 import { ImpoundError, type ImpoundProcess, type ImpoundStatus } from "./impound.types.js";
 
+const HOLDABLE_ORIGINS = ["RECEPTION", "ACTIVE_CUSTODY", "AUCTION_ELIGIBLE", "AUCTION_PREP", "LOTTED", "AUCTIONED"] as const;
+export function assertHoldableOrigin(status: ImpoundStatus): asserts status is (typeof HOLDABLE_ORIGINS)[number] {
+  if (!(HOLDABLE_ORIGINS as readonly string[]).includes(status)) {
+    throw new ImpoundError(409, "IMPOUND_CONFLICT", "hold_origin_invalid", "Esta etapa não aceita bloqueio de custódia.");
+  }
+}
+
 // ── RN-CUS-03 — máquina de estados (§4.2, 14 estados) ──────────────────────────────────────────────────────
 // DOIS portões, reasons DISTINTOS de propósito (o adversarial ataca exatamente a confusão entre eles):
 //   1. LEGALIDADE: `to ∈ IMPOUND_TRANSITIONS[from]`? Tabela data-driven ÚNICA (espelha WORK_ORDER_STATUS_

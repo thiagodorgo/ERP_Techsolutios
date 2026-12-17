@@ -108,6 +108,6 @@ export function canAccessScopedResource(
 // Rotas de pátio exigem o grant do pátio nominal. Grants de filial, equipe ou autoridade
 // não ampliam esse recorte, mesmo quando as outras dimensões do processo coincidem.
 export function canAccessRequiredYard(scope: EffectiveUserAccessScope, yardId: string | null | undefined): boolean {
-  if (!yardId) return false;
-  return scope.organizationWide || scope.yardIds.has(yardId);
+  if (scope.organizationWide) return true;
+  return !!yardId && scope.yardIds.has(yardId);
 }

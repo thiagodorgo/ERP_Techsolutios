@@ -30,6 +30,41 @@ export const IMPOUND_STATUSES = [
 ] as const;
 export type ImpoundStatus = (typeof IMPOUND_STATUSES)[number];
 
+export type ImpoundHold = {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly processId: string;
+  readonly originStatus: ImpoundStatus;
+  readonly foundation: string;
+  readonly activatedAt: Date;
+  readonly releasedAt?: Date;
+  readonly releaseDocumentReference?: string;
+  readonly releaseReason?: string;
+  readonly createdBy: string;
+  readonly releasedBy?: string;
+};
+
+export type HoldProcessInput = {
+  readonly tenantId: string;
+  readonly processId: string;
+  readonly actorId: string;
+  readonly yardId: string;
+  readonly foundation: string;
+  readonly occurredAt: Date;
+};
+
+export type ReleaseHoldInput = {
+  readonly tenantId: string;
+  readonly processId: string;
+  readonly actorId: string;
+  readonly yardId: string;
+  readonly reason: string;
+  readonly documentReference: string;
+  readonly occurredAt: Date;
+};
+
+export type ImpoundHoldResult = { readonly process: ImpoundProcess; readonly hold: ImpoundHold };
+
 // Tipos de evento de custódia (closed union). Os subtipos de leilão são declarados AGORA só p/ os PRs donos
 // (PR-12/13) os USAREM — aditivo-friendly. Em PR-05 o serviço só EMITE STATUS_CHANGE (abertura + transição) e
 // SPOT_ASSIGNED (via assignSpot). Correção retroativa = novo evento ADJUSTMENT (NUNCA UPDATE/DELETE — I2).

@@ -10,6 +10,9 @@ import {
 } from "../src/modules/core-saas/permissions/catalog.js";
 import { PersistentAuthorizationService } from "../src/modules/core-saas/services/persistent-authorization.service.js";
 import { canAccessRequiredYard, resolveUserAccessScope } from "../src/modules/core-saas/access-scope/user-access-scope.js";
+import { InMemoryImpoundRepository } from "../src/modules/impound/impound.repository.js";
+import { ImpoundService } from "../src/modules/impound/impound.service.js";
+import type { ImpoundProcess, ImpoundStatus } from "../src/modules/impound/impound.types.js";
 
 const M01_KEYS = ["impound:hold", "impound:void", "release:revert"] as const;
 const ADMINS = ["super_admin", "platform_admin", "tenant_admin"] as const satisfies readonly Role[];
@@ -54,4 +57,56 @@ test("T-08 escopo YARD nao e ampliado por autoridade coincidente", () => {
   assert.equal(canAccessRequiredYard(scope, yardB), false);
   assert.equal(canAccessRequiredYard(scope, undefined), false);
   assert.equal(canAccessRequiredYard(resolveUserAccessScope([{ type: "ORGANIZATION", resourceId: null }]), yardB), true);
+});
+
+test("T-01 hold retorna a origem persistida em cada etapa permitida", async () => {
+  for (const origin of ["RECEPTION", "ACTIVE_CUSTODY", "AUCTION_ELIGIBLE", "AUCTION_PREP", "LOTTED", "AUCTIONED"] as const satisfies readonly ImpoundStatus[]) {
+    const repo = new InMemoryImpoundRepository();
+    const service = new ImpoundService(repo);
+    const tenantId = randomUUID();
+    const actor = { tenantId, userId: randomUUID(), roles: ["manager"] as const, permissions: ROLE_PERMISSIONS.manager };
+    const process: ImpoundProcess = {
+      id: randomUUID(), tenantId, yardId: randomUUID(), profileId: randomUUID(),
+      vehicleUnidentified: false, originAuthority: "Autoridade de teste", status: origin,
+      custodySeqHead: 0, createdAt: new Date(), updatedAt: new Date(),
+    };
+    repo.seedProcessForTests(process);
+    const held = await service.holdProcess(actor, process.id, { foundation: "Ordem judicial documentada" });
+    assert.equal(held.process.status, "JUDICIAL_HOLD");
+    assert.equal(held.hold.originStatus, origin);
+    await assert.rejects(
+      service.transition(actor, process.id, { to: "ACTIVE_CUSTODY", reason: "Tentativa de contorno" }),
+      (error: unknown) => (error as { statusCode?: number; reason?: string }).statusCode === 409
+        && (error as { reason?: string }).reason === "impound_exit_held",
+    );
+    const released = await service.releaseHold(actor, process.id, {
+      reason: "Ordem revogada", document_reference: "OFICIO-123",
+    });
+    assert.equal(released.process.status, origin);
+    assert.equal(released.hold.releasedBy, actor.userId);
+    assert.equal((await repo.findProcessById(tenantId, process.id))?.status, origin);
+  }
+});
+
+test("T-02 hold apos venda bloqueia saida sem desfazer a venda e levantamento libera", async () => {
+  const repo = new InMemoryImpoundRepository();
+  const service = new ImpoundService(repo);
+  const tenantId = randomUUID();
+  const actor = { tenantId, userId: randomUUID(), roles: ["manager"] as const, permissions: ROLE_PERMISSIONS.manager };
+  const process: ImpoundProcess = {
+    id: randomUUID(), tenantId, yardId: randomUUID(), profileId: randomUUID(),
+    vehicleUnidentified: false, originAuthority: "Autoridade de teste", status: "AUCTION_CLOSED",
+    custodySeqHead: 0, createdAt: new Date(), updatedAt: new Date(),
+  };
+  repo.seedProcessForTests(process);
+  const hold = await service.holdProcess(actor, process.id, { foundation: "Ordem judicial documentada" });
+  assert.equal(hold.process.status, "AUCTION_CLOSED");
+  const body = { destination_type: "OTHER", exit_at: new Date().toISOString(), reason: "Retirada documentada" };
+  await assert.rejects(service.exitToOtherDestination(actor, process.id, body), (error: unknown) =>
+    (error as { statusCode?: number; reason?: string }).statusCode === 409
+    && (error as { reason?: string }).reason === "impound_exit_held");
+  assert.equal((await repo.findProcessById(tenantId, process.id))?.status, "AUCTION_CLOSED");
+  await service.releaseHold(actor, process.id, { reason: "Ordem levantada", document_reference: "OFICIO-123" });
+  const exit = await service.exitToOtherDestination(actor, process.id, body);
+  assert.equal(exit.process.status, "TRANSFERRED_OUT");
 });
