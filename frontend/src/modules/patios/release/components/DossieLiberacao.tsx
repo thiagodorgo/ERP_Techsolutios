@@ -45,12 +45,12 @@ export function DossieLiberacao({
   const [invoiceRecipient, setInvoiceRecipient] = useState<InvoiceRecipientRole | "">(release.invoiceRecipientRole ?? "");
   const [authorization, setAuthorization] = useState("");
   const people = useProcessPeople(context, processId);
-  const eligible = people.items.filter((person) => !person.endedAt);
+  const eligible = people.denied ? [] : people.items.filter((person) => !person.endedAt);
   const selected = eligible.find((person) => person.partyId === selectedPartyId);
   const invoiceRoles = (["OWNER", "ATTORNEY", "DRIVER"] as const).filter((role) => eligible.some((person) => person.role === role));
 
   const thirdParty = !selected || !invoiceRoles.includes(selected.role as InvoiceRecipientRole);
-  const canSubmitRecipient = !busy && Boolean(selected && invoiceRecipient && (!thirdParty || authorization.trim().length > 0));
+  const canSubmitRecipient = !busy && !people.loading && !people.denied && !people.error && !people.stale && Boolean(selected && invoiceRecipient && (!thirdParty || authorization.trim().length > 0));
 
   return (
     <Card title="Quem retira e quem recebe a nota">
@@ -79,6 +79,7 @@ export function DossieLiberacao({
             {people.loading ? <p>Carregando pessoas…</p> : null}
             {people.denied ? <p>Acesso não permitido às pessoas deste processo.</p> : null}
             {people.error ? <p role="alert">{people.error} <Button type="button" variant="secondary" onClick={() => void people.reload()}>Tentar novamente</Button></p> : null}
+            {people.stale ? <Alert title="Dados desatualizados" tone="warning">Atualize as pessoas antes de salvar a retirada. <Button type="button" variant="secondary" onClick={() => void people.reload()}>Tentar novamente</Button></Alert> : null}
             {eligible.map((person) => <label key={person.id} className="ui-field"><input type="radio" name="recipient-party" checked={selectedPartyId === person.partyId} onChange={() => setSelectedPartyId(person.partyId)} /> {person.roleLabel} · {person.snapshot.displayName}</label>)}
             {eligible.length === 0 ? <p>Registre a pessoa no cartão Pessoas do processo antes de indicar quem retira.</p> : null}
           </fieldset>
@@ -93,14 +94,15 @@ export function DossieLiberacao({
           <div style={{ display: "flex", justifyContent: "flex-end" }}>
             <Button
               type="button"
-              onClick={() =>
+              onClick={() => {
+                if (!canSubmitRecipient) return;
                 onRecipient({
                   recipientRelationship: selected ? (thirdParty ? "THIRD_PARTY" : selected.role as RecipientRelationship) : undefined,
                   recipientPartyId: selected?.partyId,
                   invoiceRecipient: invoiceRecipient || undefined,
                   recipientAuthorization: thirdParty ? authorization : undefined,
-                })
-              }
+                });
+              }}
               disabled={!canSubmitRecipient}
               aria-label="Salvar quem retira"
             >

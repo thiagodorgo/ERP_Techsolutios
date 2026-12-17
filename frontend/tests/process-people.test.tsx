@@ -34,6 +34,7 @@ test("T-06: o cartão real mostra o papel e o retrato mascarado recebido do serv
   assert.doesNotMatch(text(rootElement), /12345678901|Nome de cadastro/);
   assert.equal(elements(rootElement, (element) => element.localName === "button").some((button) => text(button).includes("Registrar pessoa")), false);
   assert.equal(calls.some((url) => url.includes("/impound-processes/process-1/parties")), true);
+  assert.equal(calls.some((url) => /12345678901|Nome%20de%20cadastro|T\.\s*S\./.test(url)), false, "dados pessoais não entram na URL");
   await React.act(async () => root.unmount());
 });
 
