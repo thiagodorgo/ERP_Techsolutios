@@ -2460,19 +2460,19 @@ export class RlsPrismaImpoundRepository implements ImpoundRepository {
   private async createVoidAction(client: PrismaExecutor, input: VoidProcessInput): Promise<{
     readonly locked: LockedProcessRow; readonly voidAction: ImpoundVoidAction; readonly existing: boolean;
   }> {
-    const work = async (tx: Prisma.TransactionClient) => {
-      await setTenantRlsContext(tx, input.tenantId);
-      const repository = new PrismaImpoundRepository(tx);
+    const work = async (executor: PrismaExecutor) => {
+      await setTenantRlsContext(executor, input.tenantId);
+      const repository = new PrismaImpoundRepository(executor);
       const validation = await repository.validateVoidProcess(input);
       if (validation.existing) return { locked: validation.locked, voidAction: validation.existing, existing: true };
-      const row = await tx.impoundVoidAction.create({ data: {
+      const row = await executor.impoundVoidAction.create({ data: {
         tenant_id: input.tenantId, process_id: input.processId, actor_id: input.actorId,
         client_action_id: input.clientActionId, request_hash: input.requestHash,
         reason: input.reason, occurred_at: input.occurredAt,
       } });
       return { locked: validation.locked, voidAction: mapVoidAction(row), existing: false };
     };
-    if ("$transaction" in client) return withTenantRls(client, input.tenantId, work);
+    if (client === this.prismaClient) return withTenantRls(this.prismaClient, input.tenantId, work);
     return work(client);
   }
 
@@ -2820,6 +2820,7 @@ type ProcessRecord = {
   readonly entered_at: Date | null;
   readonly declared_entered_at?: Date | null;
   readonly frozen_at: Date | null;
+  readonly voided_at?: Date | null;
   readonly origin_authority: string;
   readonly origin_agent_name: string | null;
   readonly authority_case_number: string | null;
