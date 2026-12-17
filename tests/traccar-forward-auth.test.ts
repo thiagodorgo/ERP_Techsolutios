@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { timingSafeEqual } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
 
@@ -92,20 +92,33 @@ test("auth: recusa o segredo em `Authorization`", { timeout: 30_000 }, () => {
   );
 });
 
-test("auth: compara digests SHA-256 de 32 bytes com timingSafeEqual (espião)", { timeout: 30_000 }, () => {
-  const calls: Array<[number, number]> = [];
-  const spy = ((a: NodeJS.ArrayBufferView, b: NodeJS.ArrayBufferView) => {
-    calls.push([a.byteLength, b.byteLength]);
-    return timingSafeEqual(a, b);
+test("auth: current passa por timingSafeEqual com dois digests SHA-256 de 32 bytes", { timeout: 30_000 }, () => {
+  // Espião que guarda uma CÓPIA dos dois buffers de cada invocação (não referências, não só tamanhos).
+  const calls: Array<{ left: Buffer; right: Buffer }> = [];
+  const spy = ((left: NodeJS.ArrayBufferView, right: NodeJS.ArrayBufferView) => {
+    calls.push({
+      left: Buffer.from(left.buffer, left.byteOffset, left.byteLength),
+      right: Buffer.from(right.buffer, right.byteOffset, right.byteLength),
+    });
+    return timingSafeEqual(left, right);
   }) as typeof timingSafeEqual;
+
   const auth = authenticator({ compare: spy });
-  assert.equal(auth(request({ [TRACCAR_FORWARD_HEADER]: CURRENT })).ok, true);
-  assert.equal(auth(request({ [TRACCAR_FORWARD_HEADER]: "x" })).ok, false);
-  assert.ok(calls.length >= 2, `timingSafeEqual chamado ${calls.length} vez(es)`);
-  for (const [left, right] of calls) {
-    assert.equal(left, 32);
-    assert.equal(right, 32);
+  const result = auth(request({ [TRACCAR_FORWARD_HEADER]: CURRENT }));
+  assert.equal(result.ok, true);
+
+  const digestCurrent = createHash("sha256").update(CURRENT, "utf8").digest();
+  const digestPrevious = createHash("sha256").update(PREVIOUS, "utf8").digest();
+
+  assert.equal(calls.length, 2, `timingSafeEqual chamado ${calls.length} vez(es), esperava exatamente 2`);
+  for (const call of calls) {
+    assert.equal(call.left.byteLength, 32);
+    assert.equal(call.right.byteLength, 32);
   }
+  assert.ok(calls[0].left.equals(digestCurrent), "1ª chamada: esquerdo = SHA-256(CURRENT)");
+  assert.ok(calls[0].right.equals(digestCurrent), "1ª chamada: direito = SHA-256(CURRENT)");
+  assert.ok(calls[1].left.equals(digestCurrent), "2ª chamada: esquerdo = SHA-256(CURRENT)");
+  assert.ok(calls[1].right.equals(digestPrevious), "2ª chamada: direito = SHA-256(PREVIOUS)");
 });
 
 test("auth: a resposta 401 não traz o segredo nem o motivo", { timeout: 30_000 }, async () => {

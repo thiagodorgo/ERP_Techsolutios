@@ -63,7 +63,7 @@ services:
   # Simulador OsmAnd descartável: só alcança o Traccar (rede traccar_devices). Retenta só erro de conexão,
   # nunca depois de uma resposta HTTP. Imprime só o status.
   traccar-sim:
-    image: node:20-bookworm-slim@sha256:2cf067cfed83d5ea958367df9f966191a942351a2df77d6f0193e162b5febfc0
+    image: public.ecr.aws/docker/library/node:20-bookworm-slim@sha256:2cf067cfed83d5ea958367df9f966191a942351a2df77d6f0193e162b5febfc0
     profiles: ["tools"]
     networks:
       - traccar_devices
@@ -111,7 +111,7 @@ services:
   # Receptor de captura da fixture (scripts/traccar-capture-fixture.mjs): só na traccar_private, recebe na 3200,
   # responde 204 e imprime o caminho, o corpo e só os NOMES dos headers (nunca os valores).
   traccar-capture:
-    image: node:20-bookworm-slim@sha256:2cf067cfed83d5ea958367df9f966191a942351a2df77d6f0193e162b5febfc0
+    image: public.ecr.aws/docker/library/node:20-bookworm-slim@sha256:2cf067cfed83d5ea958367df9f966191a942351a2df77d6f0193e162b5febfc0
     profiles: ["capture"]
     networks:
       - traccar_private

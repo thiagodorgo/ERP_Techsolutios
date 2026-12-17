@@ -91,6 +91,7 @@ const ProcessoDossiePage = lazy(() => import("./modules/patios/processes/pages/P
 const LiberacoesPage = lazy(() => import("./modules/patios/release/pages/LiberacoesPage").then((m) => ({ default: m.LiberacoesPage })));
 // B-LEG-M01-08 — Notificações ao proprietário (governada por impound:read; registrar emissão/dispensa: impound:notify).
 const NotificacoesPage = lazy(() => import("./modules/patios/notifications/pages/NotificacoesPage").then((m) => ({ default: m.NotificacoesPage })));
+const ApresentacoesPage = lazy(() => import("./modules/patios/presentations/pages/ApresentacoesPage").then((m) => ({ default: m.ApresentacoesPage })));
 // Ω5P PR-15a — funil de Leilões (governado por impound:read; o dossiê hospeda o painel de leilão).
 const LeiloesPage = lazy(() => import("./modules/patios/auction/pages/LeiloesPage").then((m) => ({ default: m.LeiloesPage })));
 // Ω5P PR-20 — Painel gerencial dos Pátios (dashboard consolidado; governado por impound:read, REUSADA).
@@ -517,6 +518,14 @@ export function App() {
               element={
                 <PermissionGuard permissions={["impound:read"]}>
                   <NotificacoesPage />
+                </PermissionGuard>
+              }
+            />
+            <Route
+              path="/patios/apresentacoes"
+              element={
+                <PermissionGuard permissions={["presentation:read"]}>
+                  <ApresentacoesPage />
                 </PermissionGuard>
               }
             />
