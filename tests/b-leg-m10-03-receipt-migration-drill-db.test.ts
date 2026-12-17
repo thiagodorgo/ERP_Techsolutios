@@ -196,7 +196,7 @@ if (!connectionString) {
     );
     assert.deepEqual(
       (await fks()).map((row) => row.conname),
-      ["tow_intake_action_receipts_actor_fkey", "tow_intake_action_receipts_tenant_fkey"],
+      ["tow_intake_action_receipts_tenant_id_actor_user_id_fkey", "tow_intake_action_receipts_tenant_id_fkey"],
       "as duas FKs (organização e ator) existem",
     );
 

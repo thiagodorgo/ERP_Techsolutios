@@ -23,9 +23,9 @@ CREATE TABLE "tow_intake_action_receipts" (
       CHECK ("source" = 'mobile_sync'),
     CONSTRAINT "tow_intake_action_receipts_client_action_id_chk"
       CHECK (char_length("client_action_id") BETWEEN 1 AND 255),
-    CONSTRAINT "tow_intake_action_receipts_tenant_fkey"
+    CONSTRAINT "tow_intake_action_receipts_tenant_id_fkey"
       FOREIGN KEY ("tenant_id") REFERENCES "tenants"("id") ON DELETE RESTRICT ON UPDATE CASCADE,
-    CONSTRAINT "tow_intake_action_receipts_actor_fkey"
+    CONSTRAINT "tow_intake_action_receipts_tenant_id_actor_user_id_fkey"
       FOREIGN KEY ("tenant_id", "actor_user_id") REFERENCES "users"("tenant_id", "id") ON DELETE RESTRICT ON UPDATE CASCADE
 );
 
