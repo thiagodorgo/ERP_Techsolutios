@@ -117,8 +117,6 @@ class _HomeContentState extends ConsumerState<_HomeContent> {
     final resolver = const PermissionResolver();
     final perms = session.permissions;
     final canCreatePc = resolver.has(perms, 'expense_report:create');
-    // B-MOBILE-GATE-CHAVE — o banner usa o mesmo G4 da tela Aprovações (resposta 2.1 do dono).
-    final canApprove = MobileGates.aprovacoes.permite(session);
     final canVistoriarPatio = MobileGates.vistoriaPatio.permite(session);
     final modoDev = widget.modoDev;
     // B-SAN3-17 (P1): o aviso de localização, só para quem envia e ainda não
@@ -137,9 +135,6 @@ class _HomeContentState extends ConsumerState<_HomeContent> {
         .toList();
     final toSyncCount = allTenantOrders
         .where((o) => o.syncStatus != SyncStatus.synced)
-        .length;
-    final pendingApprovalCount = allTenantOrders
-        .where((o) => o.status == WorkOrderStatus.pendingApproval)
         .length;
     final pendingReports = expenseRepository.reports
         .where((r) => r.status == ExpenseReportStatus.syncPending)
@@ -282,11 +277,6 @@ class _HomeContentState extends ConsumerState<_HomeContent> {
                         ],
                       ),
                       const SizedBox(height: 18),
-
-                      if (canApprove) ...[
-                        _ApprovalsBanner(pendingCount: pendingApprovalCount),
-                        const SizedBox(height: 18),
-                      ],
 
                       Padding(
                         padding: const EdgeInsets.only(bottom: 10),
@@ -583,80 +573,6 @@ class _EmptyOsCard extends StatelessWidget {
             style: TextStyle(fontSize: 12.5, color: ErpMobileTheme.inkMuted),
           ),
         ],
-      ),
-    );
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Banner de aprovações (visível apenas para quem pode aprovar) — B-113
-// ---------------------------------------------------------------------------
-
-class _ApprovalsBanner extends StatelessWidget {
-  const _ApprovalsBanner({required this.pendingCount});
-
-  final int pendingCount;
-
-  @override
-  Widget build(BuildContext context) {
-    final hasPending = pendingCount > 0;
-    final (Color bg, Color fg, Color border) = hasPending
-        ? (
-            const Color(0xFFFEF2F2),
-            ErpMobileTheme.danger,
-            const Color(0xFFFECACA),
-          )
-        : (
-            const Color(0xFFECFDF5),
-            ErpMobileTheme.success,
-            const Color(0xFFA7F3D0),
-          );
-    return InkWell(
-      onTap: () => context.go('/approvals'),
-      borderRadius: BorderRadius.circular(14),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
-        decoration: BoxDecoration(
-          color: bg,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: border),
-        ),
-        child: Row(
-          children: [
-            Icon(
-              hasPending
-                  ? Icons.assignment_late_outlined
-                  : Icons.verified_outlined,
-              color: fg,
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Aprovações',
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w800,
-                      color: fg,
-                    ),
-                  ),
-                  Text(
-                    hasPending
-                        ? '$pendingCount OS aguardando aprovação'
-                        : 'Nenhuma aprovação pendente',
-                    style: const TextStyle(
-                      fontSize: 12.5,
-                      color: ErpMobileTheme.inkMuted,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            Icon(Icons.chevron_right, color: fg),
-          ],
-        ),
       ),
     );
   }
