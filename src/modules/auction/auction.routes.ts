@@ -10,6 +10,8 @@ import { createDefaultAuctionEventService } from "./auction.service.js";
 import { AuctionSettlementController, type AuctionSettlementServiceResolver } from "./auction.settlement.controller.js";
 import { createDefaultAuctionService } from "./auction.service.js";
 import { createDefaultAuctionSettlementService } from "./auction.settlement.service.js";
+import { AuctionLotDispatchController, type AuctionLotDispatchServiceResolver } from "./auction-lot-dispatch.controller.js";
+import { createDefaultAuctionLotDispatchService } from "./auction.runtime.js";
 
 type ControllerResult = {
   readonly status?: number;
@@ -30,18 +32,24 @@ export const AUCTION_PERMISSIONS = {
   // (gestão+admins = impound:transition; NÃO finance/inventory/support/campo). As transições da FSM reusam transition.
   appraise: "auction:appraise",
   reclaim: "auction:reclaim",
+  // B-LEG-M06-09 (F1) — envio de lote ao leiloeiro. Identidade BORN-BLOCKED (E5): existe no
+  // catálogo mas sem grão por papel até Q10, então a rota responde 403 permission_required.
+  sendLot: "auction:send_lot",
 } as const;
 
 export function createAuctionRouter(
   resolveService: AuctionServiceResolver = createDefaultAuctionService,
   resolveSettlementService: AuctionSettlementServiceResolver = createDefaultAuctionSettlementService,
   resolveEventService: () => Promise<AuctionEventService> = createDefaultAuctionEventService,
+  // B-LEG-M06-09 (F1): default preserva `createAuctionRouter()` sem argumentos (src/app.ts) intocado.
+  resolveDispatchService: AuctionLotDispatchServiceResolver = createDefaultAuctionLotDispatchService,
 ): Router {
   const router = Router();
   const controller = new AuctionController(resolveService);
   // B-LEG-M06-04: passa resolveService para o eventController para os novos endpoints de resultado/retirada
   const eventController = new AuctionEventController(resolveEventService, resolveService);
   const settlementController = new AuctionSettlementController(resolveSettlementService);
+  const dispatchController = new AuctionLotDispatchController(resolveDispatchService);
 
   router.use(tenantContextMiddleware);
   router.use(createPersistentRbacContextMiddleware());
@@ -49,6 +57,7 @@ export function createAuctionRouter(
   const eventScreen = requirePermission("screen:patios.auctions");
   const eventRead = requirePermission(AUCTION_PERMISSIONS.read);
   const eventManage = requirePermission(AUCTION_PERMISSIONS.manage);
+  const sendLot = requirePermission(AUCTION_PERMISSIONS.sendLot);
   router.post("/auction-events", eventScreen, eventManage, handleAsyncRoute(async (request, response) =>
     sendResult(response, await eventController.create(request))));
   router.get("/auction-events", eventScreen, eventRead, handleAsyncRoute(async (request, response) =>
@@ -73,6 +82,12 @@ export function createAuctionRouter(
   }));
   router.get("/auction-events/:eventId/lots", eventScreen, eventRead, handleAsyncRoute(async (request, response) =>
     sendResult(response, await eventController.listLots(request))));
+  // B-LEG-M06-09 (F1) — envio de lote ao leiloeiro. POST: tela + `auction:send_lot` (born-blocked E5).
+  // GET: tela + impound:read (listagem mínima; sem PII além do email congelado do destinatário).
+  router.post("/auction-events/:eventId/lot-dispatches", eventScreen, sendLot, handleAsyncRoute(async (request, response) =>
+    sendResult(response, await dispatchController.create(request))));
+  router.get("/auction-events/:eventId/lot-dispatches", eventScreen, eventRead, handleAsyncRoute(async (request, response) =>
+    sendResult(response, await dispatchController.list(request))));
   // B-LEG-M06-02: elegibilidade ao evento — GET /auction-events/:eventId/eligible (impound:read)
   router.get("/auction-events/:eventId/eligible", eventScreen, eventRead, handleAsyncRoute(async (request, response) =>
     sendResult(response, await eventController.listEligible(request))));
