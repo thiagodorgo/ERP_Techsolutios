@@ -5,14 +5,10 @@ import {
   AUTHORITY_ANTI_ABUSE_DEFAULTS,
   InMemoryPortalAccessLogRepository,
   createPrismaPortalAccessLogRepository,
-  ipHash,
-  sessionRateKey,
   type PortalAccessLogRepository,
-  type PortalAction,
-  type PortalOutcome,
 } from "../portal-shared/index.js";
 import { getMemoryAuthorityCredentialRepository } from "./authority-credential.repository.js";
-import { resolveAuthoritySession } from "./authority-portal.session.js";
+import { AuthorityPortalReadContextResolver } from "./authority-portal-read-context.js";
 import {
   InMemoryAuthorityPortalQueueRepository,
   type AuthorityPortalQueueCredentialReader,
@@ -99,28 +95,31 @@ export type PortalDashboardEntry = {
   readonly count: number;
 };
 
-type AuthorizedContext = {
-  readonly credentialId: string;
-  readonly ip: string;
-  readonly ua?: string;
-  readonly credKey: string;
-  readonly unitIds: readonly string[]; // VAZIO = credencial sem unidade (fail-closed; lê, mas não vê nada)
-};
-
 export class AuthorityPortalQueueService {
   private readonly clock: () => number;
+  private readonly readContext: AuthorityPortalReadContextResolver;
 
   constructor(private readonly deps: AuthorityPortalQueueDeps) {
     this.clock = deps.now ?? (() => Date.now());
+    this.readContext = new AuthorityPortalReadContextResolver({
+      tenantId: deps.tenantId,
+      credentials: deps.credentials,
+      units: deps.units,
+      accessLog: deps.accessLog,
+      antiAbuse: deps.antiAbuse,
+      logSecret: deps.logSecret,
+      sessionSecret: deps.sessionSecret,
+      now: deps.now,
+    });
   }
 
   // GET /queues (E1) — metadados das filas. Credencial SEM unidade ⇒ array VAZIO (fail-closed; MU-04a).
   async queues(ctx: PortalQueueRequestContext): Promise<PortalQueueResult<{ queues: readonly unknown[] }>> {
     const startMs = this.clock();
-    const authorized = await this.authorize(ctx, "QUEUE_LISTED");
+    const authorized = await this.readContext.resolve(ctx, "QUEUE_LISTED");
     if ("kind" in authorized) return this.settle(startMs, authorized);
     const queues = authorized.unitIds.length === 0 ? [] : PORTAL_QUEUE_METADATA;
-    await this.log("QUEUE_LISTED", "AUTHORIZED", authorized);
+    await this.readContext.log("QUEUE_LISTED", "AUTHORIZED", authorized);
     return this.settle(startMs, { kind: "ok", value: { queues } });
   }
 
@@ -132,7 +131,7 @@ export class AuthorityPortalQueueService {
     queueId: PortalQueueId,
   ): Promise<PortalQueueResult<PortalQueuePageDto<PortalQueueProcessRow>>> {
     const startMs = this.clock();
-    const authorized = await this.authorize(ctx, "QUEUE_LISTED");
+    const authorized = await this.readContext.resolve(ctx, "QUEUE_LISTED");
     if ("kind" in authorized) return this.settle(startMs, authorized);
     const page = await this.deps.queue.listProcesses({
       tenantId: this.deps.tenantId,
@@ -141,7 +140,7 @@ export class AuthorityPortalQueueService {
       limit: ctx.pagination.limit,
       offset: ctx.pagination.offset,
     });
-    await this.log("QUEUE_LISTED", "AUTHORIZED", authorized);
+    await this.readContext.log("QUEUE_LISTED", "AUTHORIZED", authorized);
     return this.settle(startMs, { kind: "ok", value: { ...page, limit: ctx.pagination.limit, offset: ctx.pagination.offset } });
   }
 
@@ -151,7 +150,7 @@ export class AuthorityPortalQueueService {
     ctx: PortalQueueRequestContext,
   ): Promise<PortalQueueResult<PortalQueuePageDto<PortalQueuePresentationRow>>> {
     const startMs = this.clock();
-    const authorized = await this.authorize(ctx, "QUEUE_LISTED");
+    const authorized = await this.readContext.resolve(ctx, "QUEUE_LISTED");
     if ("kind" in authorized) return this.settle(startMs, authorized);
     const page = await this.deps.queue.listPresentations({
       tenantId: this.deps.tenantId,
@@ -160,7 +159,7 @@ export class AuthorityPortalQueueService {
       offset: ctx.pagination.offset,
       now: new Date(this.clock()),
     });
-    await this.log("QUEUE_LISTED", "AUTHORIZED", authorized);
+    await this.readContext.log("QUEUE_LISTED", "AUTHORIZED", authorized);
     return this.settle(startMs, { kind: "ok", value: { ...page, limit: ctx.pagination.limit, offset: ctx.pagination.offset } });
   }
 
@@ -168,7 +167,7 @@ export class AuthorityPortalQueueService {
   // contador com o total de cada fila). Credencial sem unidade ⇒ tudo zerado (fail-closed).
   async dashboard(ctx: PortalQueueRequestContext): Promise<PortalQueueResult<{ queues: readonly PortalDashboardEntry[] }>> {
     const startMs = this.clock();
-    const authorized = await this.authorize(ctx, "DASHBOARD_VIEWED");
+    const authorized = await this.readContext.resolve(ctx, "DASHBOARD_VIEWED");
     if ("kind" in authorized) return this.settle(startMs, authorized);
     const empty = authorized.unitIds.length === 0;
     const entries: PortalDashboardEntry[] = [];
@@ -201,63 +200,8 @@ export class AuthorityPortalQueueService {
       endpoint: presentationsMeta.endpoint,
       count: presentationsPage.total,
     });
-    await this.log("DASHBOARD_VIEWED", "AUTHORIZED", authorized);
+    await this.readContext.log("DASHBOARD_VIEWED", "AUTHORIZED", authorized);
     return this.settle(startMs, { kind: "ok", value: { queues: entries } });
-  }
-
-  // Autorização por-requisição (padrão custody-document §5.2): sessão JWE → rate-limit → credencial ACTIVE
-  // → escopo (unidade + descendentes). Sessão inválida/credencial não-ACTIVE ⇒ 401 UNIFORME (sem oráculo).
-  private async authorize(
-    ctx: PortalQueueRequestContext,
-    action: PortalAction,
-  ): Promise<AuthorizedContext | { readonly kind: "session_invalid" | "rate_limited" }> {
-    const ip = ipHash(this.deps.logSecret, ctx.ip);
-    const ua = ctx.userAgent?.slice(0, 200);
-    const session = await resolveAuthoritySession(ctx.authorization, this.deps.sessionSecret);
-    if (!session) {
-      if (this.deps.antiAbuse.checkReadRate("anon", ip, this.clock()).limited) return { kind: "rate_limited" };
-      await this.deps.accessLog.append({
-        tenantId: this.deps.tenantId,
-        portal: "AUTHORITY",
-        action,
-        outcome: "SESSION_INVALID",
-        ipHash: ip,
-        userAgent: ua,
-        occurredAt: new Date(),
-      });
-      return { kind: "session_invalid" };
-    }
-    const credKey = sessionRateKey(this.deps.logSecret, session.credentialId);
-    if (this.deps.antiAbuse.checkReadRate(credKey, ip, this.clock()).limited) {
-      await this.log(action, "RATE_LIMITED", { credentialId: session.credentialId, ip, ua, credKey, unitIds: [] });
-      return { kind: "rate_limited" };
-    }
-    const credential = await this.deps.credentials.findById(this.deps.tenantId, session.credentialId);
-    if (!credential || credential.status !== "ACTIVE") {
-      await this.log(action, "SESSION_INVALID", { credentialId: session.credentialId, ip, ua, credKey, unitIds: [] });
-      return { kind: "session_invalid" };
-    }
-    // Escopo: SEM unidade ⇒ VAZIO (fail-closed — nunca a organização inteira). Raiz inexistente (ex.: unidade
-    // de outro tenant — RLS/FK a tornam invisível) ⇒ descendantUnitIds devolve vazio pelo mesmo motivo.
-    const unitIds = credential.authorityUnitId
-      ? await this.deps.units.descendantUnitIds(this.deps.tenantId, credential.authorityUnitId)
-      : [];
-    return { credentialId: session.credentialId, ip, ua, credKey, unitIds };
-  }
-
-  // Allowlist do log (§2.8/T-015): credKey (HMAC) + ipHash + outcome. NUNCA placa, unitId, processId,
-  // tenant_id externo, PII, reference/note, base64 ou storage key.
-  private async log(action: PortalAction, outcome: PortalOutcome, ctx: AuthorizedContext): Promise<void> {
-    await this.deps.accessLog.append({
-      tenantId: this.deps.tenantId,
-      portal: "AUTHORITY",
-      action,
-      outcome,
-      queryFingerprint: ctx.credKey,
-      ipHash: ctx.ip,
-      userAgent: ctx.ua,
-      occurredAt: new Date(),
-    });
   }
 
   // Piso de latência constante (normaliza timing — mesmo padrão do login/custody).
