@@ -10,14 +10,13 @@ if (!connectionString) {
   test("T-02 requires DATABASE_URL and a migrated database", { skip: "PostgreSQL is required." });
 } else {
   test("T-02: resumo inteiro respeita o recorte de filial; organização inteira preserva os totais", async () => {
-    const [{ PrismaPg }, { PrismaClient }, { RlsPatiosDashboardRepository }, { PatiosDashboardService }] =
+    const [{ createPrismaClient }, { RlsPatiosDashboardRepository }, { PatiosDashboardService }] =
       await Promise.all([
-        import("@prisma/adapter-pg"),
-        import("@prisma/client"),
+        import("../src/database/pg-connection.js"),
         import("../src/modules/patios-dashboard/patios-dashboard-prisma.repository.js"),
         import("../src/modules/patios-dashboard/patios-dashboard.service.js"),
       ]);
-    const client = new PrismaClient({ adapter: new PrismaPg({ connectionString }) });
+    const client = createPrismaClient(connectionString);
     const tenant = await client.tenant.create({
       data: { name: `Dashboard scope ${randomUUID()}`, slug: `dashboard-scope-${randomUUID()}` },
     });
