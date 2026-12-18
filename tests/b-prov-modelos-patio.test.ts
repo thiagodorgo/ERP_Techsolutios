@@ -31,6 +31,9 @@ test("U2 · fonte única de YARD_CHECKLIST_TEMPLATE_DEFINITIONS", () => {
   const allowed = new Set([
     "src/modules/checklists/yard-checklist.catalog.ts",
     "src/modules/checklists/yard-checklist.provisioning.ts",
+    // B-GRV-VEICULO-CUSTODIA-VIRADA: a versão 1 do legado saiu do provisioning para um módulo sem auditoria/eventos,
+    // para o caminho de carga do importador não alcançar fila nem job (B-LEG-M14-05 C2/C4). Mesma fonte única.
+    "src/modules/checklists/yard-checklist.legacy-baseline.ts",
     // O importador legado m02.ts lê o catálogo YARD_CHECKLIST_TEMPLATE_DEFINITIONS
     // para construir as vistorias de pátio na virada do sistema antigo: consumo da
     // mesma fonte única, sem acesso direto a banco via Prisma.

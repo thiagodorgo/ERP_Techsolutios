@@ -220,7 +220,8 @@ test("T-15 Ficha: A, B e C pelo menu real mostram o mesmo processo e as mesmas a
       const all = text(container);
       seen[letter] = { actions: headerActions(container), plate: all.includes("ABC1D23"), restriction: all.includes("Renajud") };
     }
-    assert.deepEqual(seen.A, { actions: ["Corrigir dados", "Alocar vaga"], plate: true, restriction: true });
+    // B-LEG-M01-01 (01c): a ficha em custódia ativa passa a oferecer "Registrar saída" a quem tem impound:transition.
+    assert.deepEqual(seen.A, { actions: ["Corrigir dados", "Alocar vaga", "Registrar saída"], plate: true, restriction: true });
     assert.deepEqual(seen.B, seen.A, "B: mesmo processo e mesmas ações");
     assert.deepEqual(seen.C, seen.A, "C: mesmo processo e mesmas ações");
   } finally {
