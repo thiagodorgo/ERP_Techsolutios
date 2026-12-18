@@ -11,8 +11,12 @@
 --     `supplier` permanece como rótulo). FK COMPOSTA (tenant_id, supplier_id) -> suppliers(tenant_id, id)
 --     ON DELETE RESTRICT (mesmo desenho de fuel_logs.supplier_id): só referencia fornecedor do MESMO tenant;
 --     com supplier_id NULL a FK (MATCH SIMPLE) não é checada. Índice com tenant_id primeiro.
+-- (4) permissão `suppliers:workshop` — nasce catalog-only (born-blocked, precedente `auction:send_lot`): existe em
+--     `permissions`, SEM grão por papel (nenhum INSERT em role_permissions). Idempotente (ON CONFLICT DO NOTHING).
 --
 -- Rollback manual (ordem reversa; up-only por política — DROP só em rollback manual, com backup):
+--   DELETE FROM role_permissions WHERE permission_id IN (SELECT id FROM permissions WHERE key = 'suppliers:workshop');
+--   DELETE FROM permissions WHERE key = 'suppliers:workshop';
 --   DROP INDEX IF EXISTS "maintenance_orders_tenant_id_supplier_id_idx";
 --   ALTER TABLE "maintenance_orders" DROP CONSTRAINT IF EXISTS "maintenance_orders_tenant_id_supplier_id_fkey";
 --   ALTER TABLE "maintenance_orders" DROP COLUMN IF EXISTS "supplier_id";
@@ -32,5 +36,10 @@ ALTER TABLE "maintenance_orders"
 
 CREATE INDEX "maintenance_orders_tenant_id_supplier_id_idx"
   ON "maintenance_orders"("tenant_id", "supplier_id");
+
+INSERT INTO permissions (key, description)
+VALUES
+  ('suppliers:workshop', 'Marcar o fornecedor como oficina e editar as especialidades da oficina (nasce bloqueada).')
+ON CONFLICT (key) DO NOTHING;
 
 COMMIT;

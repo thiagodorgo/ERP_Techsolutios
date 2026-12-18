@@ -37,10 +37,13 @@ test("[CA-02] T-02-drill G1: transação explícita, aditiva, sem enum/CHECK de 
   assert.equal(executable.at(-1)?.trim(), "COMMIT;");
   assert.equal(/\b(?:DROP|RENAME|TRUNCATE|DELETE\s+FROM|UPDATE\s+"?suppliers)\b/i.test(executable.join("\n")), false);
   assert.equal(/\bCHECK\b|\bCREATE\s+TYPE\b/i.test(executable.join("\n")), false, "E-CRIT-01: nenhuma categoria fechada");
-  assert.equal(bodyStatements().length, 5, "o drill exercita cada prefixo do arquivo real");
+  assert.equal(bodyStatements().length, 6, "o drill exercita cada prefixo do arquivo real");
   assert.ok(sql.includes('FOREIGN KEY ("tenant_id", "supplier_id") REFERENCES "suppliers"("tenant_id", "id") ON DELETE RESTRICT'));
   assert.ok(sql.includes('"is_workshop" BOOLEAN NOT NULL DEFAULT false'));
   assert.ok(sql.includes(`"workshop_specialties" TEXT[] NOT NULL DEFAULT '{}'`));
+  // CA-08: a chave chega ao banco nascida bloqueada — INSERT em permissions, NENHUM grão em role_permissions.
+  assert.ok(/INSERT INTO permissions \(key, description\)\s+VALUES\s+\('suppliers:workshop'/.test(sql));
+  assert.equal(/role_permissions/i.test(executable.join("\n")), false, "suppliers:workshop nasce sem grão por papel");
 });
 
 if (!connectionString) {
@@ -78,6 +81,7 @@ if (!connectionString) {
       'ALTER TABLE "maintenance_orders" DROP COLUMN "supplier_id"',
       'ALTER TABLE "suppliers" DROP COLUMN "workshop_specialties"',
       'ALTER TABLE "suppliers" DROP COLUMN "is_workshop"',
+      "DELETE FROM permissions WHERE key = 'suppliers:workshop'",
     ]) await db.$executeRawUnsafe(statement);
     assert.deepEqual(await objectState(db), EMPTY);
     const tenantId = randomUUID();
@@ -116,15 +120,18 @@ type ObjectState = {
   readonly supplierId: string | null;
   readonly fk: string | null;
   readonly index: string | null;
+  readonly permission: string;
 };
 
-const EMPTY: ObjectState = { isWorkshop: null, specialties: null, supplierId: null, fk: null, index: null };
+const EMPTY: ObjectState = { isWorkshop: null, specialties: null, supplierId: null, fk: null, index: null, permission: "0|0" };
 const APPLIED: ObjectState = {
   isWorkshop: "boolean|NO|false",
   specialties: "ARRAY|NO|'{}'::text[]",
   supplierId: "uuid|YES|",
   fk: FK_DEF,
   index: INDEX_DEF,
+  // 1 linha em permissions e 0 grão em role_permissions (nasce bloqueada).
+  permission: "1|0",
 };
 
 async function objectState(db: ReturnType<typeof createPrismaClient>): Promise<ObjectState> {
@@ -137,7 +144,10 @@ async function objectState(db: ReturnType<typeof createPrismaClient>): Promise<O
        (SELECT data_type || '|' || is_nullable || '|' || coalesce(column_default, '') FROM information_schema.columns
          WHERE table_schema = 'public' AND table_name = 'maintenance_orders' AND column_name = 'supplier_id') AS "supplierId",
        (SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'maintenance_orders_tenant_id_supplier_id_fkey') AS fk,
-       (SELECT indexdef FROM pg_indexes WHERE indexname = 'maintenance_orders_tenant_id_supplier_id_idx') AS index`,
+       (SELECT indexdef FROM pg_indexes WHERE indexname = 'maintenance_orders_tenant_id_supplier_id_idx') AS index,
+       (SELECT (SELECT count(*) FROM permissions WHERE key = 'suppliers:workshop')::text || '|' ||
+               (SELECT count(*) FROM role_permissions rp JOIN permissions p ON p.id = rp.permission_id
+                 WHERE p.key = 'suppliers:workshop')::text) AS permission`,
   );
   return row!;
 }
