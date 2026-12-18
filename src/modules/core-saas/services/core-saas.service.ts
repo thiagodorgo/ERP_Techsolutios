@@ -580,7 +580,13 @@ export class CoreSaasRegistry {
       throw new CoreSaasError(400, "BAD_REQUEST", "unknown_permission", "Unknown permission.");
     }
     if (!reason) throw new CoreSaasError(400, "BAD_REQUEST", "grant_reason_required", "Reason is required.");
-    if (input.effect === "allow" && expiresAt === null) {
+    if (
+      input.effect === "allow" &&
+      expiresAt === null &&
+      permission === "mobile:tow:intake" // EM-M1003-B-R3:permanent-memory-exception
+    ) {
+      // Ramo A: exceção estreita — o allow-grant de mobile:tow:intake é permanente (vale até a revogação).
+    } else if (input.effect === "allow" && expiresAt === null) {
       throw new CoreSaasError(
         400,
         "BAD_REQUEST",

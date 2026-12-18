@@ -419,6 +419,7 @@ export const PERMISSION_CATALOG = [
   // explicitamente. NENHUM perfil legacy_* recebe: o app é só do guincheiro, vistoriador e pátio usam a
   // web responsiva. Nesta fatia o canal é informativo (a recusa dura é do B-LEG-M10-07).
   "mobile:tow:access",
+  "mobile:tow:intake",
   "screen:mobile.workOrders",
   "screen:mobile.towExecution",
   "screen:mobile.towInspection",
@@ -462,11 +463,14 @@ export const DELEGATED_ONLY_PERMISSIONS = [
 // nenhum papel. super_admin e platform_admin recebem o catálogo MENOS essas chaves; tenant_admin deriva.
 // B-LEG-M10-05p (D-DONO) — `legacy_import:write` também NÃO é herdada por super_admin: só tenant_admin
 // e platform_admin a recebem nominalmente (ver TENANT_ADMIN_PERMISSIONS e ROLE_PERMISSIONS.platform_admin).
+// B-LEG-M10-03b (R4 ramo A / R3) — `mobile:tow:intake` é catalog-only: nenhum papel a recebe por derivação
+// (nem super_admin, platform_admin ou tenant_admin); só a concessão nominal individual a entrega ao guincheiro.
 export const DEFAULT_ADMIN_PERMISSIONS: Permission[] = PERMISSION_CATALOG.filter(
   (key) =>
     !(DELEGATED_ONLY_PERMISSIONS as readonly string[]).includes(key) &&
     key !== "legacy_import:write" &&
     !M01_ADMIN_BORN_BLOCKED.has(key) &&
+    key !== "mobile:tow:intake" &&
     key !== "auction:send_lot",
 );
 
