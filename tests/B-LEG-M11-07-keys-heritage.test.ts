@@ -46,12 +46,17 @@ const CATALOG_ONLY_NO_ROLE: readonly string[] = ["mobile:tow:intake"];
 // excluded de DEFAULT_ADMIN_PERMISSIONS, então super_admin/platform_admin/tenant_admin derivam SEM a chave.
 const AUCTION_SEND_LOT_BORN_BLOCKED: readonly string[] = ["auction:send_lot"];
 
+// B-GRV-MIGRACAO-MIDIA — `legacy_import:media_upload` NÃO é herança de super_admin nem de platform_admin (born-block
+// no efetivo final e fora de DEFAULT_ADMIN_PERMISSIONS); entra nominalmente SÓ em tenant_admin.
+const LEGACY_MEDIA_UPLOAD_TENANT_ONLY: readonly string[] = ["legacy_import:media_upload"];
+
 const expectedSuperAdmin = withoutBlocked([...catalog()]).filter(
   (key) =>
     ![
       ...LEGACY_IMPORT_WRITE_EXCEPTION,
       ...CATALOG_ONLY_NO_ROLE,
       ...AUCTION_SEND_LOT_BORN_BLOCKED,
+      ...LEGACY_MEDIA_UPLOAD_TENANT_ONLY,
     ].includes(key),
 );
 const expectedPlatformAdmin = [...expectedSuperAdmin, ...LEGACY_IMPORT_WRITE_EXCEPTION];
@@ -152,6 +157,7 @@ test("B-LEG-M11-07 herancaAdmM1107: tenant_admin ∪ platform:* === platform_adm
   const platformPlusBlocked = new Set([
     ...ROLE_PERMISSIONS.platform_admin,
     ...PRESENTATION_ADMIN_BORN_BLOCKED,
+    ...LEGACY_MEDIA_UPLOAD_TENANT_ONLY,
   ]);
   assert.deepEqual(sorted(union), sorted(platformPlusBlocked));
 
@@ -159,6 +165,7 @@ test("B-LEG-M11-07 herancaAdmM1107: tenant_admin ∪ platform:* === platform_adm
     ...ROLE_PERMISSIONS.super_admin,
     ...PRESENTATION_ADMIN_BORN_BLOCKED,
     ...LEGACY_IMPORT_WRITE_EXCEPTION,
+    ...LEGACY_MEDIA_UPLOAD_TENANT_ONLY,
   ]);
   assert.deepEqual(sorted(union), sorted(superPlusBlocked));
 });
