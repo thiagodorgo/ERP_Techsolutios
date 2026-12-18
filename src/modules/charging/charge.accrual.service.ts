@@ -5,6 +5,7 @@ import { createDefaultChargeService } from "./charge.service.js";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import type { ConsumeReleaseInput } from "../release/release.types.js";
 import type { AccrueProcessResult } from "./charge.types.js";
+import type { ReconcileRemovalExitInput, ReconcileRemovalExitResult } from "./charge.repository.js";
 
 export async function closeDailiesInReleaseTransaction(
   input: Pick<ConsumeReleaseInput, "tenantId" | "processId" | "occurredAt" | "actorId">,
@@ -39,6 +40,48 @@ export async function closeDailiesInReleaseTransaction(
     input.processId,
     input.occurredAt,
     input.actorId,
+  );
+}
+
+export async function reconcileRemovalToExitInReleaseTransaction(
+  input: ReconcileRemovalExitInput,
+  client: Prisma.TransactionClient | PrismaClient,
+  options: { readonly readOnly?: boolean } = {},
+): Promise<ReconcileRemovalExitResult> {
+  const [
+    { PrismaChargeRepository },
+    { ChargeService },
+    { PrismaTariffRepository },
+    { PrismaPriceTableRepository },
+    { resolveTariff },
+    { resolvePublishedPriceTableIdsScoped },
+  ] = await Promise.all([
+    import("./charge-prisma.repository.js"),
+    import("./charge.service.js"),
+    import("../tariffs/tariff-prisma.repository.js"),
+    import("../price-tables/price-table-prisma.repository.js"),
+    import("../tariffs/tariff-resolution.js"),
+    import("../price-tables/price-table-resolution.js"),
+  ]);
+  const tariffs = new PrismaTariffRepository(client);
+  const priceTables = new PrismaPriceTableRepository(client);
+  const charges = new ChargeService(new PrismaChargeRepository(client), (tariffInput) =>
+    resolveTariff(
+      tariffs,
+      (scoped) => resolvePublishedPriceTableIdsScoped(priceTables, scoped),
+      tariffInput,
+    ),
+  );
+  return charges.reconcileRemovalToExit({ ...input, readOnly: options.readOnly === true });
+}
+
+export async function reconcileRemovalToExit(
+  input: ReconcileRemovalExitInput,
+  client: PrismaClient,
+): Promise<ReconcileRemovalExitResult> {
+  const { withTenantRls } = await import("../../database/rls.js");
+  return withTenantRls(client, input.tenantId, (tx) =>
+    reconcileRemovalToExitInReleaseTransaction(input, tx),
   );
 }
 
