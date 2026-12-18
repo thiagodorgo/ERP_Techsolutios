@@ -29,6 +29,7 @@ import {
   createGrvTenant,
   inspectionRow,
   m02RunnerInput,
+  newImportBatch,
   provisionCurrentYardTemplates,
   readChain,
   runnerFor,
@@ -194,7 +195,7 @@ if (!connectionString) {
 
     // Passada 2: o legado já mostra a custódia encerrada (registro histórico) e a data da saída.
     const closed = photo({ ref: "f:1", key: "1", custody: { kind: "closed", historicalRecordId: historicalId }, eventAt: "2019-02-01T12:00:00.000Z", episode: { ...episode, exitedAt: "2019-03-01T09:00:00.000Z" } });
-    await importPhotos(client, tenant, [closed]);
+    await importPhotos(client, await newImportBatch(rig.admin, tenant), [closed]);
     const afterClose = await readChain(rig.admin, tenant.tenantId, processId);
     assert.equal(afterClose.valid, true, "verifyChain íntegro depois da saída");
     assert.equal(afterClose.events.length, 2, "dois LEGACY_IMPORT no mesmo processo");
@@ -206,7 +207,7 @@ if (!connectionString) {
     assert.equal(afterClose.anchors.length, 2);
 
     // Replay da passada 2: nada muda (contagem, head, hash, cross-anchor).
-    await importPhotos(client, tenant, [closed]);
+    await importPhotos(client, await newImportBatch(rig.admin, tenant), [closed]);
     const afterReplay = await readChain(rig.admin, tenant.tenantId, processId);
     assert.deepEqual(afterReplay, afterClose, "replay não cria evento, não avança o head e não cria cross-anchor");
   });
@@ -225,11 +226,17 @@ if (!connectionString) {
     const before = await photoRow(rig.admin, tenant.tenantId, "f:4");
     assert.equal(before?.process_id, processId);
 
-    const second = await importPhotos(client, tenant, [photo({ ref: "f:4", key: "4", custody: { kind: "closed", historicalRecordId: historicalId }, eventAt: "2020-05-02T08:00:00.000Z", episode: { ...episode, exitedAt: "2020-06-01T08:00:00.000Z" } })]);
+    // A passada 2 é outro lote, como na migração real (é aí que a custódia congelada divergia).
+    const second = await importPhotos(client, await newImportBatch(rig.admin, tenant), [photo({ ref: "f:4", key: "4", custody: { kind: "closed", historicalRecordId: historicalId }, eventAt: "2020-05-02T08:00:00.000Z", episode: { ...episode, exitedAt: "2020-06-01T08:00:00.000Z" } })]);
     assert.equal(second.held, 0, "nenhuma peça retida");
     assert.equal(second.stored, 1);
     const afterRow = await photoRow(rig.admin, tenant.tenantId, "f:4");
     assert.deepEqual(afterRow, before, "a linha fica igual campo a campo (dono, estágio, posição, hash, provas)");
+    assert.equal(
+      await rig.admin.historicalAttachment.count({ where: { tenant_id: tenant.tenantId } }),
+      1,
+      "uma linha só: a custódia que muda não abre 2ª linha pelo registro histórico (o R5 de hoje)",
+    );
     const issues = await issuesOf(rig.admin, tenant.tenantId);
     assert.equal(issues.filter((issue) => issue.reason?.includes("placement_divergence")).length, 0, "sem placement_divergence");
     assert.equal(issues.length, 0, "nenhuma pendência");
@@ -387,8 +394,13 @@ if (!connectionString) {
     ]);
     const before = await readChain(rig.admin, tenant.tenantId, processId);
 
-    await assert.rejects(importPhotos(rig.admin, tenant, pieces, files), /content_unrecognized/);
+    const failure = await importPhotos(rig.admin, tenant, pieces, files).then(
+      () => null,
+      (error: unknown) => error,
+    );
+    assert.ok(failure instanceof Error, "a fatia falha");
 
+    // O estado vem ANTES da mensagem: a prova é que nada escapou da transação da fatia.
     const afterFailure = await readChain(rig.admin, tenant.tenantId, processId);
     assert.deepEqual(afterFailure, before, "evento, head e cross-anchor sem mudança");
     assert.equal(afterFailure.valid, true);
@@ -397,5 +409,6 @@ if (!connectionString) {
       { runs: 0, answers: 0, historicalAttachments: 0, attachments: 0, custodyEvents: 0, anchors: 0 },
       "nada da fatia persiste",
     );
+    assert.match(failure.message, /content_unrecognized/, "a falha é a injetada (bytes sem assinatura de arquivo)");
   });
 }

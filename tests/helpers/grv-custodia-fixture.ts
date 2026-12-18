@@ -123,6 +123,23 @@ export async function createGrvTenant(admin: PrismaClient, tag: string, created:
   return { tenantId: tenant.id, userId: user.id, seedBatchId: batch.id };
 }
 
+/** Lote novo da mesma organização: cada passada da migração é um lote próprio. */
+export async function newImportBatch(admin: PrismaClient, tenant: GrvTenant): Promise<GrvTenant> {
+  const batch = await withTenantRls(admin, tenant.tenantId, (tx) =>
+    tx.legacyImportBatch.create({
+      data: {
+        tenant_id: tenant.tenantId,
+        source_snapshot: "synthetic-next-pass-snapshot",
+        extractor_version: "extractor-v1",
+        transformer_version: "transformer-v1",
+        dictionary_version: "dictionary-v1",
+        scope: "archive",
+      },
+    }),
+  );
+  return { ...tenant, seedBatchId: batch.id };
+}
+
 /** As 4 cópias correntes de pátio pela porta real de provisionamento (a mesma do módulo ligado). */
 export async function provisionCurrentYardTemplates(admin: PrismaClient, tenant: GrvTenant) {
   return withTenantRls(admin, tenant.tenantId, (tx) =>
