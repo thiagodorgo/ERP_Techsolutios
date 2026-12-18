@@ -20,6 +20,12 @@ export type NavigationItem = {
   readonly status: NavigationStatus;
   readonly requiredPermissions: readonly string[];
   readonly requiredScreenPermissions?: readonly string[];
+  // Ω5P PR-15a + B-LEG-M06-03 — ALVO da suíte backend da tela classificada: quando presente, o screen-access
+  // cataloga a partir DAQUI (não de requiredPermissions). requiredPermissions segue sendo o predicado de
+  // VISIBILIDADE do menu (esconde-fino), enquanto actionPermissions é o conjunto de AÇÕES que a ROTA exige
+  // (a autoridade do 403). Desacoplado para a tela cujo predicado de leitura (impound:read) difere das ações
+  // que as rotas exigem (impound:transition + auction:*).
+  readonly actionPermissions?: readonly string[];
   readonly requiredModules?: readonly string[];
   readonly platformOnly?: boolean;
   readonly tenantOnly?: boolean;
