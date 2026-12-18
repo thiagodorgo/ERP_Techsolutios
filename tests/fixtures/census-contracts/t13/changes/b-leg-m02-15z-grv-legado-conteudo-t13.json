@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "id": "b-grv-legado-conteudo-t13",
+  "reason": "B-GRV-LEGADO-CONTEUDO: a pendência M02 passa a ser gravada por um helper único que preserva a primeira razão, incorpora a nova sem repetir e não altera pendência já decidida (a razão nova vai ao histórico). Sem rota nova e sem cliente global.",
+  "decisionRef": "B-GRV-LEGADO-CONTEUDO",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-issues.service.ts\t-.upsertLegacyImportIssuePreservingReasons\ttx.legacyImportIssue\tlegacyImportIssue.findFirst\tlegacy_import_issues\tPARAMETRO(tx)\t×1",
+      "reason": "B-GRV-LEGADO-CONTEUDO (E1-04): upsertLegacyImportIssuePreservingReasons recebe o Prisma.TransactionClient aberto por withTenantRls(client, tenantId, ...) em applySlice de m02.import.ts e de m02-media.import.ts (único chamador de cada importador), sempre com o tenant da carga. O findFirst filtra tenant_id + lote + tabela + origem + código (a chave única tenant-first); legacy_import_issues tem FORCE ROW LEVEL SECURITY. Substitui o upsert com update vazio, que perdia a razão nova."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-issues.service.ts\t-.upsertLegacyImportIssuePreservingReasons\ttx.legacyImportIssue\tlegacyImportIssue.create\tlegacy_import_issues\tPARAMETRO(tx)\t×1",
+      "reason": "B-GRV-LEGADO-CONTEUDO (E1-04): upsertLegacyImportIssuePreservingReasons recebe o Prisma.TransactionClient aberto por withTenantRls(client, tenantId, ...) em applySlice de m02.import.ts e de m02-media.import.ts (único chamador de cada importador), sempre com o tenant da carga. O create grava tenant_id = tenantId e o lote da carga; é o ramo 'ausente' do antigo upsert, com os mesmos dados."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-issues.service.ts\t-.upsertLegacyImportIssuePreservingReasons\ttx.legacyImportIssue\tlegacyImportIssue.updateMany\tlegacy_import_issues\tPARAMETRO(tx)\t×1",
+      "reason": "B-GRV-LEGADO-CONTEUDO (E1-02): upsertLegacyImportIssuePreservingReasons recebe o Prisma.TransactionClient aberto por withTenantRls(client, tenantId, ...) em applySlice de m02.import.ts e de m02-media.import.ts (único chamador de cada importador), sempre com o tenant da carga. O updateMany filtra tenant_id + id + state = 'open' e só troca reason/updated_by pela união estável das razões; pendência já decidida não é alterada (D-DONO-1812-RESPOSTAS-1045 item 2)."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-issues.service.ts\t-.upsertLegacyImportIssuePreservingReasons\ttx.auditLog\tauditLog.findMany\taudit_logs\tPARAMETRO(tx)\t×1",
+      "reason": "B-GRV-LEGADO-CONTEUDO (D-DONO-1812-RESPOSTAS-1045 item 2): upsertLegacyImportIssuePreservingReasons recebe o Prisma.TransactionClient aberto por withTenantRls(client, tenantId, ...) em applySlice de m02.import.ts e de m02-media.import.ts (único chamador de cada importador), sempre com o tenant da carga. Lê o histórico da própria pendência (tenant_id + entity legacy_import_issue + entity_id + ação reason_after_decision) para não repetir a mesma razão num replay; audit_logs tem FORCE ROW LEVEL SECURITY."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-issues.service.ts\t-.upsertLegacyImportIssuePreservingReasons\ttx.auditLog\tauditLog.create\taudit_logs\tPARAMETRO(tx)\t×1",
+      "reason": "B-GRV-LEGADO-CONTEUDO (D-DONO-1812-RESPOSTAS-1045 item 2): upsertLegacyImportIssuePreservingReasons recebe o Prisma.TransactionClient aberto por withTenantRls(client, tenantId, ...) em applySlice de m02.import.ts e de m02-media.import.ts (único chamador de cada importador), sempre com o tenant da carga. Grava no histórico da pendência já decidida a razão nova (códigos curados coluna:classe, nunca texto da linha), com tenant_id = tenantId; a pendência decidida não muda."
+    },
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/legacy-import/importers/m02.import.ts\t-.applySlice\ttx.legacyImportIssue\tlegacyImportIssue.upsert\tlegacy_import_issues\tPARAMETRO(tx)\t×1",
+      "reason": "B-GRV-LEGADO-CONTEUDO (E1-04): o upsert com update vazio saiu do laço de pendências de applySlice; a escrita da pendência passou ao helper único upsertLegacyImportIssuePreservingReasons, no mesmo tx sob withTenantRls."
+    }
+  ]
+}

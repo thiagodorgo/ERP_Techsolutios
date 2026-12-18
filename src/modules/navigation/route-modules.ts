@@ -142,7 +142,7 @@ export const ROUTE_MODULE_PREFIXES: Readonly<Record<string, readonly string[]>> 
   "pois": ["master_data"],
   "operator-profiles": ["master_data"],
   "teams": ["master_data"],
-  "vehicles": ["master_data"],
+  "vehicles": ["vehicles"],
   "customers": ["customers"],
   "parties": ["customers", "suppliers", "patios", "finance"],
   "suppliers": ["suppliers"],

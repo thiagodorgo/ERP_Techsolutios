@@ -18,6 +18,7 @@ import {
 } from "../../impound/impound.intake.types.js";
 import { legacyIssueKeyRef } from "../legacy-import-issues.service.js";
 import type { LegacyImportIssueDraft } from "../legacy-import-issues.types.js";
+import { parseLegacyCustodyInstant } from "./legacy-custody-timeline.js";
 
 export type LegacyM02MediaKind = "photo" | "signature" | "pdf" | "dfe_link";
 
@@ -26,6 +27,25 @@ export type LegacyM02MediaCustody =
   | { readonly kind: "closed"; readonly historicalRecordId: string };
 
 export type LegacyM02MediaLegacyStatus = "ok" | "scan_failed" | "pending_review" | "corrupt";
+
+/**
+ * B-GRV-M02-15 — a passagem do legado a que a peça pertence, como o legado a mostra: chave da passagem, chave do
+ * veículo e os instantes (ISO UTC) de entrada e saída, quando existem. A entrada e a saída datadas viram eventos
+ * LEGACY_IMPORT assinados na cadeia do ERP; instante nulo não vira evento.
+ */
+export type LegacyM02MediaEpisodeInput = {
+  readonly sourceKey: string;
+  readonly vehicleSourceKey: string;
+  readonly enteredAt: string | null;
+  readonly exitedAt: string | null;
+};
+
+export type PlannedLegacyM02MediaEpisode = {
+  readonly sourceKey: string;
+  readonly vehicleSourceKey: string;
+  readonly enteredAt: Date | null;
+  readonly exitedAt: Date | null;
+};
 
 export type LegacyM02MediaPieceInput = {
   /** Referência opaca de origem (nunca path/bucket/key/URL antiga do legado). */
@@ -37,6 +57,9 @@ export type LegacyM02MediaPieceInput = {
   readonly stage: PhotoStage;
   readonly position: string;
   readonly custody: LegacyM02MediaCustody;
+  /** B-GRV-M02-15 — instante da peça no legado (ISO UTC). Nulo ou inválido = sem data: a peça fica retida. */
+  readonly eventAt: string | null;
+  readonly episode: LegacyM02MediaEpisodeInput;
   readonly legacyStatus?: LegacyM02MediaLegacyStatus;
   /** Hash declarado pelo manifesto da cópia privada, quando existe; divergência falha fechado. */
   readonly declaredSha256?: string | null;
@@ -66,6 +89,8 @@ export type PlannedLegacyM02MediaPiece = {
   readonly stage: PhotoStage;
   readonly position: string;
   readonly custody: LegacyM02MediaCustody;
+  readonly eventAt: Date | null;
+  readonly episode: PlannedLegacyM02MediaEpisode;
   readonly status: PlannedLegacyM02MediaStatus;
   readonly checksumSha256: string | null;
   readonly sizeBytes: number | null;
@@ -123,12 +148,38 @@ function validatePiece(piece: LegacyM02MediaPieceInput): void {
   if (piece.custody.kind === "open") assertNonBlank(piece.custody.processId, "process_id");
   else if (piece.custody.kind === "closed") assertNonBlank(piece.custody.historicalRecordId, "historical_record_id");
   else throw new Error("legacy_m02_media_custody_invalid");
+  // B-GRV-M02-15 — a passagem é obrigatória; instante de passagem presente tem de ser válido e a saída não antecede a
+  // entrada. O instante da PEÇA não é validado aqui: sem data, a peça é retida pelo executor (decisão do dono, item 5).
+  if (typeof piece.episode !== "object" || piece.episode === null) throw new Error("legacy_m02_media_episode_required");
+  if (typeof piece.episode.sourceKey !== "string" || piece.episode.sourceKey.trim() === "") throw new Error("legacy_m02_media_episode_required");
+  if (typeof piece.episode.vehicleSourceKey !== "string" || piece.episode.vehicleSourceKey.trim() === "") {
+    throw new Error("legacy_m02_media_episode_required");
+  }
+  const enteredAt = episodeInstant(piece.episode.enteredAt);
+  const exitedAt = episodeInstant(piece.episode.exitedAt);
+  if (enteredAt !== null && exitedAt !== null && exitedAt < enteredAt) throw new Error("legacy_m02_media_episode_instant_invalid");
   if (piece.legacyStatus !== undefined && !LEGACY_STATUSES.has(piece.legacyStatus)) {
     throw new Error(`legacy_m02_media_legacy_status_invalid:${piece.legacyStatus}`);
   }
   if (piece.declaredSha256 !== undefined && piece.declaredSha256 !== null && !SHA256.test(piece.declaredSha256)) {
     throw new Error("legacy_m02_media_declared_sha256_invalid");
   }
+}
+
+function episodeInstant(value: string | null): Date | null {
+  if (value === null) return null;
+  const parsed = parseLegacyCustodyInstant(value);
+  if (parsed === null) throw new Error("legacy_m02_media_episode_instant_invalid");
+  return parsed;
+}
+
+function plannedEpisode(episode: LegacyM02MediaEpisodeInput): PlannedLegacyM02MediaEpisode {
+  return {
+    sourceKey: episode.sourceKey.trim(),
+    vehicleSourceKey: episode.vehicleSourceKey.trim(),
+    enteredAt: episodeInstant(episode.enteredAt),
+    exitedAt: episodeInstant(episode.exitedAt),
+  };
 }
 
 function classify(
@@ -181,6 +232,8 @@ export async function planLegacyM02Media(input: LegacyM02MediaPlanInput): Promis
       stage: piece.stage,
       position: piece.position,
       custody: piece.custody,
+      eventAt: parseLegacyCustodyInstant(piece.eventAt),
+      episode: plannedEpisode(piece.episode),
       status,
       checksumSha256,
       sizeBytes: bytes === null ? null : bytes.length,

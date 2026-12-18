@@ -2,7 +2,7 @@ import { normalizeModuleKeys } from "../platform/platform-modules.service.js";
 import { NAVIGATION_REGISTRY } from "./navigation.registry.js";
 import type { NavigationItem } from "./navigation.types.js";
 
-export const SCREEN_ACCESS_CATALOG_VERSION = "2026-12-16.m11-03";
+export const SCREEN_ACCESS_CATALOG_VERSION = "2026-12-18.m01-01";
 
 export type ScreenAccessEntry = {
   readonly id: string;
@@ -57,7 +57,11 @@ const ROUTE_ONLY_SCREENS: readonly ScreenAccessEntry[] = [
     "GET /api/v1/impound-processes/:processId/verify",
     "GET /api/v1/impound-presentations",
   ], ["patios"]),
-  screen("fleet.statementDetail", "/fleet/statement/:operatorProfileId", ["professional_statements:read"], [], ["finance"]),
+  screen("fleet.statementDetail", "/fleet/statement/:operatorProfileId", ["professional_statements:read", "professional_statements:update"], [
+    "GET /api/v1/professional-statements/:groupId",
+    "PATCH /api/v1/professional-statements/:groupId",
+    "DELETE /api/v1/professional-statements/:groupId",
+  ], ["finance"]),
   screen("inventory.itemDetail", "/inventory/:id", ["inventory_items:read"], [
     "GET /api/v1/inventory-items/:itemId",
     "PATCH /api/v1/inventory-items/:itemId",

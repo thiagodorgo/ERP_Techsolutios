@@ -24,6 +24,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const MIGRATION = "20261130000000_impound_process_documents";
 const TABLE = "impound_process_documents";
 const POLICY = "impound_process_documents_tenant_isolation";
+const VERSIONED_DOCUMENT_FK = "process_document_prints_tenant_id_versioned_document_id_fkey";
 
 const INDEXES = [
   "impound_process_documents_pkey",
@@ -198,6 +199,21 @@ if (!connectionString) {
     const statements = bodyStatements();
     assert.equal(statements.length, SENTENCAS_DO_CORPO);
 
+    const dependencies = (await db.$queryRawUnsafe(
+      `SELECT conname::text AS name
+         FROM pg_constraint
+        WHERE confrelid = $1::regclass
+        ORDER BY conname`,
+      TABLE,
+    )) as Array<{ name: string }>;
+    assert.deepEqual(
+      dependencies.map(({ name }) => name),
+      [VERSIONED_DOCUMENT_FK],
+      "M3 só remove a FK conhecida da 12a antes de recriar a tabela no banco sintético",
+    );
+    await db.$executeRawUnsafe(
+      `ALTER TABLE "process_document_prints" DROP CONSTRAINT IF EXISTS "${VERSIONED_DOCUMENT_FK}"`,
+    );
     await db.$executeRawUnsafe(`DROP TABLE IF EXISTS "${TABLE}"`);
     assert.deepEqual(await catalog(db), VAZIO, "ponto de partida do M3: a tabela não existe");
 

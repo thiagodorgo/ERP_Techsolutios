@@ -14,9 +14,10 @@ import {
   lockHistoricalAttachmentByOrigin,
   resolveHistoricalAttachmentOrigin,
 } from "../../legacy-archive/historical-attachment-origin.js";
+import { ensureLegacyYardChecklistV1Templates } from "../../checklists/yard-checklist.legacy-baseline.js";
 import type { YardVehicleInspectionType } from "../../checklists/yard-checklist.types.js";
 import { assertM02SliceReconciled, reconcileM02InspectionSlice, type M02ReconciliationRow } from "./m02.reconciliation.js";
-import { legacyIssueKeyRef } from "../legacy-import-issues.service.js";
+import { legacyIssueKeyRef, upsertLegacyImportIssuePreservingReasons } from "../legacy-import-issues.service.js";
 import type { LegacyImportIssueCode, LegacyImportIssueDraft } from "../legacy-import-issues.types.js";
 import {
   LegacyImportError,
@@ -29,6 +30,12 @@ import {
   type PlannedLegacyM02Issue,
   type PlannedLegacyM02Row,
 } from "./m02.js";
+import {
+  episodesFromEvents,
+  pickLegacyCustodyEpisodeAt,
+  readLegacyCustodyEvents,
+  type LegacyCustodyTimelineEvent,
+} from "./legacy-custody-timeline.js";
 
 /** D8 — máximo de linhas de origem por transação; os testes leem esta constante. */
 export const LEGACY_M02_SLICE_SIZE = 50;
@@ -48,7 +55,9 @@ export async function applyLegacyM02Inspections(
   const plan = planLegacyM02Projection({ snapshotDate: input.snapshotDate, tables: input.tables });
 
   // E3.2-D5 — exatamente um modelo de pátio publicado por tipo presente na entrada, antes de qualquer
-  // escrita; zero ou mais de um falha fechado com o código do plano.
+  // escrita; zero ou mais de um falha fechado com o código do plano (é a prova de que a organização tem o pátio).
+  // B-GRV-M02-15 (decisão do dono de 18/12, item 3) — a vistoria antiga responde contra a VERSÃO 1 do modelo da
+  // própria organização: o baseline oculto materializado do catálogo, nunca a cópia corrente que o cliente ajustou.
   const typesPresent = [...new Set(plan.rows.map((row) => row.vehicleInspectionType))].sort();
   const templates = new Map<YardVehicleInspectionType, YardTemplateRef>();
   const componentsByType = new Map<YardVehicleInspectionType, ReadonlyMap<string, string>>();
@@ -60,11 +69,25 @@ export async function applyLegacyM02Inspections(
         deleted_at: null,
         schema: { path: ["kind"], equals: "yard_inspection" },
       },
+      select: { id: true, schema: true },
     });
     for (const type of typesPresent) {
       const matching = published.filter((template) => yardTemplateTypeOf(template.schema) === type);
       if (matching.length === 0) throw new Error(`legacy_m02_yard_template_missing:${type}`);
       if (matching.length > 1) throw new Error(`legacy_m02_yard_template_ambiguous:${type}`);
+    }
+    if (typesPresent.length === 0) return;
+    await ensureLegacyYardChecklistV1Templates(tx, { tenantId, actorUserId: input.actorUserId ?? null });
+    const baselines = await tx.checklistTemplate.findMany({
+      where: {
+        tenant_id: tenantId,
+        deleted_at: null,
+        schema: { path: ["kind"], equals: "yard_inspection_legacy_v1" },
+      },
+    });
+    for (const type of typesPresent) {
+      const matching = baselines.filter((template) => yardTemplateTypeOf(template.schema) === type);
+      if (matching.length !== 1) throw new Error(`legacy_m02_yard_baseline_missing:${type}`);
       const template = matching[0]!;
       templates.set(type, { id: template.id, version: template.version });
       const components = await tx.checklistTemplateComponent.findMany({
@@ -135,24 +158,42 @@ async function applySlice(
   let projected = 0;
   let held = 0;
   const expectedProcessByOrigin = new Map<string, string | null>();
+  // B-GRV-M02-15 — a vistoria não grava evento: a linha do tempo do veículo é lida uma vez por fatia.
+  const custodyEventsByVehicle = new Map<string, LegacyCustodyTimelineEvent[]>();
   for (const row of slice) {
     const existing = existingMaps.get(originKey(row.sourceTable, row.sourceKey)) ?? null;
 
-    // D6 — veículo → EXATAMENTE um processo de custódia, pelo mapa declarado (a 15a não o cria).
+    // D6 — veículo → EXATAMENTE um processo de custódia. B-GRV-M02-15 (decisão do dono de 17/12, item 3): com
+    // eventos assinados do veículo na cadeia, a passagem é a que contém a DATA da vistoria; sem eventos, vale o mapa
+    // declarado (a 15a não o cria), como antes.
     let process: { readonly id: string; readonly branchId: string | null } | null = null;
     const extraIssues: PlannedLegacyM02Issue[] = [];
     if (row.run !== null && row.vehicleSourceKey !== null) {
       const vehicleColumn = VEHICLE_COLUMN_BY_TABLE.get(row.sourceTable)!;
-      const destinations = await tx.legacyRecordMap.findMany({
-        where: {
-          tenant_id: tenantId,
-          source_system: input.sourceSystem,
-          source_table: "veiculos",
-          source_key: row.vehicleSourceKey,
-          target_model: "ImpoundProcess",
-        },
-      });
-      const targetIds = [...new Set(destinations.map((destination) => destination.target_id))];
+      let custodyEvents = custodyEventsByVehicle.get(row.vehicleSourceKey);
+      if (custodyEvents === undefined) {
+        custodyEvents = await readLegacyCustodyEvents(tx, tenantId, input.sourceSystem, row.vehicleSourceKey);
+        custodyEventsByVehicle.set(row.vehicleSourceKey, custodyEvents);
+      }
+      let targetIds: string[] = [];
+      let ambiguous = false;
+      if (custodyEvents.length > 0) {
+        const picked = pickLegacyCustodyEpisodeAt(episodesFromEvents(custodyEvents), new Date(row.run.startedAt));
+        if (picked.kind === "one") targetIds = [picked.episode.processId];
+        ambiguous = picked.kind === "ambiguous";
+      } else {
+        const destinations = await tx.legacyRecordMap.findMany({
+          where: {
+            tenant_id: tenantId,
+            source_system: input.sourceSystem,
+            source_table: "veiculos",
+            source_key: row.vehicleSourceKey,
+            target_model: "ImpoundProcess",
+          },
+        });
+        targetIds = [...new Set(destinations.map((destination) => destination.target_id))];
+        ambiguous = targetIds.length > 1;
+      }
       if (targetIds.length === 1) {
         const resolved = await tx.impoundProcess.findFirst({
           where: { tenant_id: tenantId, id: targetIds[0] },
@@ -164,7 +205,7 @@ async function applySlice(
         extraIssues.push({
           code: "ORPHAN_PARENT",
           column: vehicleColumn,
-          issueClass: targetIds.length > 1 ? "ambiguous_destination" : "no_unique_destination",
+          issueClass: ambiguous ? "ambiguous_destination" : "no_unique_destination",
         });
       }
     }
@@ -281,32 +322,17 @@ async function applySlice(
           updated_by: input.actorUserId ?? null,
         },
       });
-      // D7/D8 — pendência explícita só quando a origem é encontrada pela primeira vez: origem em
-      // espera que continua em espera não ganha nada novo (a pendência antiga fica para fechamento
-      // humano). O motivo cita a coluna e a classe do problema, nunca texto livre da linha.
+      // D7/D8 — pendência explícita só quando a origem é encontrada pela primeira vez. O motivo cita a
+      // coluna e a classe do problema, nunca texto livre da linha. B-GRV-LEGADO-CONTEUDO (E1-03, supera o
+      // D7 da 15a no ponto da razão): se a mesma pendência já existe no lote (retomada reusa o MESMO lote),
+      // a razão nova é incorporada sem apagar a primeira; pendência já decidida não muda e a razão nova
+      // fica só no histórico (D-DONO-1812-RESPOSTAS-1045 item 2).
       for (const issue of mergeIssuesByCode(input.sourceSystem, row, extraIssues)) {
-        await tx.legacyImportIssue.upsert({
-          where: {
-            tenant_id_import_batch_id_source_table_source_key_ref_issue_code: {
-              tenant_id: tenantId,
-              import_batch_id: input.importBatchId,
-              source_table: issue.sourceTable,
-              source_key_ref: issue.sourceKeyRef,
-              issue_code: issue.issueCode,
-            },
-          },
-          create: {
-            tenant_id: tenantId,
-            import_batch_id: input.importBatchId,
-            source_table: issue.sourceTable,
-            source_key_ref: issue.sourceKeyRef,
-            issue_code: issue.issueCode,
-            severity: issue.severity,
-            reason: issue.reason,
-            created_by: input.actorUserId ?? null,
-            updated_by: input.actorUserId ?? null,
-          },
-          update: {},
+        await upsertLegacyImportIssuePreservingReasons(tx, {
+          tenantId,
+          importBatchId: input.importBatchId,
+          issue,
+          actorUserId: input.actorUserId ?? null,
         });
       }
     }

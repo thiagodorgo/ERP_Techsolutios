@@ -57,6 +57,37 @@ function buildScopedImpoundProcessWhere(
   return { AND: [{ tenant_id: tenantId }, actorProcessWhere, requestedYardWhere] };
 }
 
+function summaryScope(input: PatiosDashboardSummaryInput): ImpoundAccessScopeFilter {
+  return {
+    allowedYardIds: input.allowedYardIds,
+    allowedBranchIds: input.allowedBranchIds,
+    allowedProfileIds: input.allowedProfileIds,
+  };
+}
+
+function buildYardAccessScopeSql(input: PatiosDashboardSummaryInput): Prisma.Sql {
+  if (
+    input.allowedYardIds === undefined &&
+    input.allowedBranchIds === undefined &&
+    input.allowedProfileIds === undefined
+  ) {
+    return Prisma.empty;
+  }
+  const conditions: Prisma.Sql[] = [];
+  if ((input.allowedYardIds?.length ?? 0) > 0) {
+    conditions.push(
+      Prisma.sql`y.id IN (${Prisma.join(input.allowedYardIds!.map((id) => Prisma.sql`${id}::uuid`))})`,
+    );
+  }
+  if ((input.allowedBranchIds?.length ?? 0) > 0) {
+    conditions.push(
+      Prisma.sql`y.branch_id IN (${Prisma.join(input.allowedBranchIds!.map((id) => Prisma.sql`${id}::uuid`))})`,
+    );
+  }
+  if (conditions.length === 0) return Prisma.sql`AND FALSE`;
+  return Prisma.sql`AND (${Prisma.join(conditions, " OR ")})`;
+}
+
 /**
  * Computa o painel SERVER-SIDE com COUNT/GROUP BY/SELECT sobre as tabelas já existentes (OccupancyService/
  * YardSpot para I1, ProcessNotification para I6, SettlementAllocation para I7) — leitura pura, nenhuma tabela
@@ -68,27 +99,29 @@ export class PrismaPatiosDashboardRepository implements PatiosDashboardRepositor
   async getSummary(input: PatiosDashboardSummaryInput): Promise<PatiosDashboardSummary> {
     const { tenantId, now } = input;
     const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+    const actorProcessWhere = buildImpoundAccessScopeWhere(summaryScope(input)) ?? {};
+    const processWhere = buildScopedImpoundProcessWhere(tenantId, actorProcessWhere, {});
 
     const [occupancy, statusGroups, overdueNotifications, releaseQueueDepth, revenueRows, monthRevenueRows, deadlineAlerts] =
       await Promise.all([
-        this.computeOccupancy(tenantId),
-        this.client.impoundProcess.groupBy({ by: ["status"], where: { tenant_id: tenantId }, _count: true }),
+        this.computeOccupancy(input),
+        this.client.impoundProcess.groupBy({ by: ["status"], where: processWhere, _count: true }),
         this.client.processNotification.count({
-          where: { tenant_id: tenantId, status: "DUE", due_at: { lte: now } },
+          where: { tenant_id: tenantId, status: "DUE", due_at: { lte: now }, process: actorProcessWhere },
         }),
         this.client.impoundRelease.count({
-          where: { tenant_id: tenantId, status: { in: ["IN_PROGRESS", "AUTHORIZED"] } },
+          where: { tenant_id: tenantId, status: { in: ["IN_PROGRESS", "AUTHORIZED"] }, process: actorProcessWhere },
         }),
         this.client.settlementAllocation.groupBy({
           by: ["beneficiary_kind"],
-          where: { tenant_id: tenantId },
+          where: { tenant_id: tenantId, process: actorProcessWhere },
           _sum: { amount: true },
         }),
         this.client.settlementAllocation.aggregate({
-          where: { tenant_id: tenantId, created_at: { gte: monthStart } },
+          where: { tenant_id: tenantId, created_at: { gte: monthStart }, process: actorProcessWhere },
           _sum: { amount: true },
         }),
-        this.computeDeadlineAlerts(tenantId, now),
+        this.computeDeadlineAlerts(input),
       ]);
 
     const processesByPhase = emptyProcessesByPhase();
@@ -125,7 +158,9 @@ export class PrismaPatiosDashboardRepository implements PatiosDashboardRepositor
   // Ocupação por pátio (I1): raw JOIN yard_spots→yard_areas→yards (o vínculo spot→yard não é direto no schema —
   // passa pela área hierárquica). Fonte IDÊNTICA à que o OccupancyService escreve (yard_spots.status), sem
   // duplicar cálculo.
-  private async computeOccupancy(tenantId: string): Promise<readonly YardOccupancySummary[]> {
+  private async computeOccupancy(input: PatiosDashboardSummaryInput): Promise<readonly YardOccupancySummary[]> {
+    const { tenantId } = input;
+    const scopeSql = buildYardAccessScopeSql(input);
     const rows = await this.client.$queryRaw<
       Array<{ yard_id: string; yard_name: string; total: bigint; occupied: bigint; free: bigint; blocked: bigint }>
     >`
@@ -138,6 +173,7 @@ export class PrismaPatiosDashboardRepository implements PatiosDashboardRepositor
       LEFT JOIN yard_areas a ON a.tenant_id = y.tenant_id AND a.yard_id = y.id
       LEFT JOIN yard_spots s ON s.tenant_id = a.tenant_id AND s.area_id = a.id
       WHERE y.tenant_id = ${tenantId}::uuid
+        ${scopeSql}
       GROUP BY y.id, y.name
       ORDER BY y.name ASC
     `;
@@ -154,7 +190,9 @@ export class PrismaPatiosDashboardRepository implements PatiosDashboardRepositor
   // I6 — alertas de prazo REUSANDO o motor puro do PR-09 (computeNotificationSchedule/isNotificationTrailComplete
   // via patios-dashboard.notifications.ts). Candidatos = MESMO filtro de listNotificationCandidates (t0 setado,
   // rito ainda correndo, não suspenso, perfil PÚBLICO); cap defensivo + top-N por due_at.
-  private async computeDeadlineAlerts(tenantId: string, now: Date) {
+  private async computeDeadlineAlerts(input: PatiosDashboardSummaryInput) {
+    const { tenantId, now } = input;
+    const scopeSql = buildImpoundAccessScopeSql(summaryScope(input));
     const rows = await this.client.$queryRaw<
       Array<{ id: string; entered_at: Date; owner_notif_days: number; notice_edict_day: number }>
     >`
@@ -162,6 +200,7 @@ export class PrismaPatiosDashboardRepository implements PatiosDashboardRepositor
              ip.regime_notice_edict_day AS notice_edict_day
       FROM impound_processes ip
       WHERE ip.tenant_id = ${tenantId}::uuid
+        ${scopeSql}
         AND ip.entered_at IS NOT NULL AND ip.frozen_at IS NULL
         AND ip.status <> 'JUDICIAL_HOLD'
         AND ip.regime_scope = 'PUBLIC_AGREEMENT'

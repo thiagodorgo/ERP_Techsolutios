@@ -12,6 +12,8 @@ import { indicatorFilters, PROCESS_INDICATOR_LABELS } from "../../processes.list
 import type { ProcessIndicatorKey } from "../../processes.list";
 import type { ProcessesFilters, ProcessListItem } from "../../processes.types";
 import { useProcessCounts } from "../../useProcesses";
+import { FocusChipBar, IndicatorCard } from "./processos.shared";
+import type { IndicatorTone, ListFocus } from "./processos.shared";
 import { formatCount } from "../../processes.adapter";
 
 // B-LEG-M01-04 (fatia 04b) — Processos, aparência A · "Lista padrão com indicadores" (referência aprovada
@@ -23,12 +25,9 @@ import { formatCount } from "../../processes.adapter";
 export const PROCESSOS_TITLE = "Processos";
 export const PROCESSOS_SUBTITLE = "Veículos sob custódia nos pátios da organização, com a situação e as restrições de cada um.";
 
-/** O que um indicador, bloco, barra ou pátio clicado aplica à lista (a mesma consulta que deu o número). */
-export type ListFocus = {
-  readonly key: string;
-  readonly label: string;
-  readonly filters: Partial<ProcessesFilters>;
-};
+// Peças divididas com as filas de saída (B-LEG-M01-01 01c): vivem em `processos.shared.tsx`, re-exportadas daqui.
+export { FocusChipBar, IndicatorCard };
+export type { IndicatorTone, ListFocus };
 
 export type ProcessosViewProps = {
   readonly headerActions: ReactNode;
@@ -61,74 +60,6 @@ export type ProcessosViewProps = {
 };
 
 export { formatCount };
-
-export type IndicatorTone = "blue" | "amber" | "orange" | "red" | "violet" | "slate";
-const TONES: Readonly<Record<IndicatorTone, { readonly fg: string; readonly bg: string }>> = {
-  blue: { fg: "var(--color-status-info)", bg: "color-mix(in srgb, var(--color-status-info) 12%, var(--surface-panel))" },
-  amber: { fg: "var(--color-status-warning)", bg: "color-mix(in srgb, var(--color-status-warning) 12%, var(--surface-panel))" },
-  orange: { fg: "var(--color-status-escalated)", bg: "color-mix(in srgb, var(--color-status-escalated) 12%, var(--surface-panel))" },
-  red: { fg: "var(--color-status-danger)", bg: "color-mix(in srgb, var(--color-status-danger) 12%, var(--surface-panel))" },
-  violet: { fg: "var(--color-status-pending)", bg: "color-mix(in srgb, var(--color-status-pending) 12%, var(--surface-panel))" },
-  slate: { fg: "var(--color-status-audit)", bg: "color-mix(in srgb, var(--color-status-audit) 12%, var(--surface-panel))" },
-};
-
-/** Indicador que filtra a lista: o número é a contagem do servidor; o clique liga o foco da mesma consulta. */
-export function IndicatorCard({
-  focusKey,
-  label,
-  hint,
-  icon,
-  tone,
-  value,
-  filters,
-  focus,
-  onFocus,
-  tag,
-}: {
-  readonly focusKey: string;
-  readonly label: string;
-  readonly hint: string;
-  readonly icon: LucideIcon;
-  readonly tone: IndicatorTone;
-  readonly value: number | null | undefined;
-  readonly filters: Partial<ProcessesFilters>;
-  readonly focus: ListFocus | null;
-  readonly onFocus: (focus: ListFocus) => void;
-  readonly tag?: KpiStatTag;
-}) {
-  const colors = TONES[tone];
-  return (
-    <KpiStatCard
-      icon={icon}
-      iconColor={colors.fg}
-      iconBg={colors.bg}
-      value={formatCount(value)}
-      label={label}
-      hint={value === null ? "sem resposta do servidor" : hint}
-      tag={tag}
-      onClick={() => onFocus({ key: focusKey, label, filters })}
-      pressed={focus?.key === focusKey}
-    />
-  );
-}
-
-/** O foco ligado aparece acima da lista e sai com um clique (D-PADRAO-BLOCOS-CLICAVEIS). */
-export function FocusChipBar({ focus, onClear, extra }: { readonly focus: ListFocus | null; readonly onClear: () => void; readonly extra?: ReactNode }) {
-  if (!focus && !extra) return null;
-  return (
-    <div className="pat-filtro-chip-bar" style={{ gap: 8, flexWrap: "wrap" }}>
-      {focus ? (
-        <span className="pat-filtro-chip">
-          Filtro: {focus.label}
-          <button type="button" aria-label="Limpar o filtro" onClick={onClear}>
-            <X size={11} aria-hidden />
-          </button>
-        </span>
-      ) : null}
-      {extra}
-    </div>
-  );
-}
 
 /** Estados §7 que ficam acima da lista: erro com "tentar de novo" e dados desatualizados. */
 export function ProcessosBanners({ error, stale, lastUpdatedAt, denied, onRetry }: Pick<ProcessosViewProps, "error" | "stale" | "lastUpdatedAt" | "denied" | "onRetry">) {

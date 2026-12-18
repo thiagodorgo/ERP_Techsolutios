@@ -73,9 +73,16 @@ export class InMemoryPatiosDashboardRepository implements PatiosDashboardReposit
   ) {}
 
   async getSummary(input: PatiosDashboardSummaryInput): Promise<PatiosDashboardSummary> {
-    const { tenantId, now } = input;
+    const { tenantId, now, allowedYardIds, allowedBranchIds, allowedProfileIds } = input;
 
-    const { items: processes } = await this.impound.listProcesses({ tenantId, limit: SCAN_LIMIT, offset: 0 });
+    const { items: processes } = await this.impound.listProcesses({
+      tenantId,
+      limit: SCAN_LIMIT,
+      offset: 0,
+      ...(allowedYardIds === undefined
+        ? {}
+        : { allowedYardIds, allowedBranchIds: allowedBranchIds ?? [], allowedProfileIds: allowedProfileIds ?? [] }),
+    });
 
     const processesByPhase = emptyProcessesByPhase();
     for (const process of processes) {
@@ -83,7 +90,7 @@ export class InMemoryPatiosDashboardRepository implements PatiosDashboardReposit
     }
     const openLots = processes.filter((process) => process.status === "LOTTED").length;
 
-    const occupancy = await this.computeOccupancy(tenantId);
+    const occupancy = await this.computeOccupancy(input);
 
     // overdueNotifications lê DIRETO a materialização I6 (ProcessNotification.status=DUE) — mesma fonte que o
     // sweep do PR-09 escreve. deadlineAlerts (que reusa computeNotificationSchedule/isNotificationTrailComplete)
@@ -142,10 +149,27 @@ export class InMemoryPatiosDashboardRepository implements PatiosDashboardReposit
     };
   }
 
-  private async computeOccupancy(tenantId: string): Promise<readonly YardOccupancySummary[]> {
+  private async computeOccupancy(input: PatiosDashboardSummaryInput): Promise<readonly YardOccupancySummary[]> {
+    const { tenantId, allowedYardIds, allowedBranchIds, allowedProfileIds } = input;
+    const scope: EffectiveUserAccessScope = allowedYardIds === undefined
+      ? {
+          organizationWide: true,
+          branchIds: new Set(),
+          yardIds: new Set(),
+          teamIds: new Set(),
+          authorityIds: new Set(),
+        }
+      : {
+          organizationWide: false,
+          branchIds: new Set(allowedBranchIds ?? []),
+          yardIds: new Set(allowedYardIds),
+          teamIds: new Set(),
+          authorityIds: new Set(allowedProfileIds ?? []),
+        };
     const { items: yards } = await this.yard.listYards({ tenantId, limit: SCAN_LIMIT, offset: 0 });
     const summaries: YardOccupancySummary[] = [];
     for (const yardRow of yards) {
+      if (!canAccessScopedResource(scope, { yardId: yardRow.id, branchId: yardRow.branchId })) continue;
       const spots = await this.yard.listSpotsByYard({ tenantId, yardId: yardRow.id });
       summaries.push({
         yardId: yardRow.id,

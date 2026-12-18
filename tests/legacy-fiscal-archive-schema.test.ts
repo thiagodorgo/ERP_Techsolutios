@@ -111,7 +111,7 @@ test("B-LEG-M07-08 E4: a projeção do arquivo fiscal recusa credencial e base64
   assert.doesNotThrow(() => assertLegacyArchiveProjection("documentos_fiscais", { df_id: 1, df_status: "Confirmada", df_json: "{\"numero\":\"100\"}" }));
   assert.throws(() => assertLegacyArchiveProjection("documentos_fiscais", { df_json: "{\"token\":\"segredo-sintetico\"}" }), LegacyArchiveProjectionError);
   assert.throws(
-    () => assertLegacyArchiveProjection("documentos_fiscais", { df_json: "QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo9QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo9" }),
+    () => assertLegacyArchiveProjection("documentos_fiscais", { df_json: "/9j/4AAQSkZJRgABQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFB" }),
     LegacyArchiveProjectionError,
   );
   assert.throws(() => assertLegacyArchiveProjection("documentos_fiscais", { df_inexistente: "1" }), LegacyArchiveProjectionError);

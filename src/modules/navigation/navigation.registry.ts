@@ -700,8 +700,8 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
       "POST /api/v1/impound-processes/:processId/charges/settle",
     ],
   },
-  // B-LEG-M01-01b — fila R (Outros Destinos): saídas para outro destino e por ordem judicial. status "planned"
-  // (a tela web é da 01c); o backend já serve GET /impound-processes?queue=other_destinations. O path é GOVERNADO
+  // B-LEG-M01-01b — fila R (Outros Destinos): saídas para outro destino e por ordem judicial. Implementada
+  // na 01c (tela web); o backend já serve GET /impound-processes?queue=other_destinations. O path é GOVERNADO
   // pela chave de operação impound:read_other_destinations (EM-3c): a chave de tela só habilita o menu/rota, o
   // backend é a autoridade. ESPELHA patios.releases (requiredModules patios, tenantOnly).
   {
@@ -712,7 +712,7 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     icon: "Truck",
     group: "tenant",
     order: 271,
-    status: "planned",
+    status: "implemented",
     requiredPermissions: ["impound:read", "impound:read_other_destinations"],
     requiredModules: ["patios"],
     tenantOnly: true,
@@ -721,8 +721,8 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
       "GET /api/v1/impound-processes/exit-aggregates",
     ],
   },
-  // B-LEG-M01-01b — fila O (Ordens Judiciais): subconjunto de R só com saídas por ordem judicial. status "planned"
-  // (tela da 01c); o backend serve GET /impound-processes?queue=judicial e POST .../judicial-exit. O path é GOVERNADO
+  // B-LEG-M01-01b — fila O (Ordens Judiciais): subconjunto de R só com saídas por ordem judicial. Implementada
+  // na 01c (tela web); o backend serve GET /impound-processes?queue=judicial e POST .../judicial-exit. O path é GOVERNADO
   // pela chave de operação impound:read_judicial_removals (EM-3c, T-25): a chave de tela não basta.
   {
     id: "patios.judicialRemovals",
@@ -732,7 +732,7 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     icon: "Landmark",
     group: "tenant",
     order: 272,
-    status: "planned",
+    status: "implemented",
     requiredPermissions: ["impound:read", "impound:read_judicial_removals"],
     requiredModules: ["patios"],
     tenantOnly: true,
@@ -1000,8 +1000,9 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     group: "tenant",
     order: 515,
     status: "implemented",
-    requiredPermissions: [],
-    requiredModules: ["master_data"],
+    requiredPermissions: ["vehicles:read"],
+    requiredScreenPermissions: ["screen:registry.vehicles"],
+    requiredModules: ["vehicles"],
     tenantOnly: true,
     relatedEndpoints: [
       "GET /api/v1/vehicles",
@@ -1237,7 +1238,8 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     group: "operations",
     order: 600,
     status: "implemented",
-    requiredPermissions: [],
+    requiredPermissions: ["fuel_logs:read"],
+    requiredScreenPermissions: ["screen:fleet.fuel"],
     requiredModules: ["vehicles"],
     tenantOnly: true,
     relatedEndpoints: [
@@ -1256,7 +1258,8 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     group: "operations",
     order: 605,
     status: "implemented",
-    requiredPermissions: [],
+    requiredPermissions: ["maintenance_orders:read"],
+    requiredScreenPermissions: ["screen:fleet.maintenance"],
     requiredModules: ["vehicles"],
     tenantOnly: true,
     relatedEndpoints: [
@@ -1279,7 +1282,8 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     group: "operations",
     order: 610,
     status: "implemented",
-    requiredPermissions: [],
+    requiredPermissions: ["fines:read"],
+    requiredScreenPermissions: ["screen:fleet.fines"],
     requiredModules: ["vehicles"],
     tenantOnly: true,
     relatedEndpoints: [
@@ -1298,7 +1302,8 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     group: "operations",
     order: 615,
     status: "implemented",
-    requiredPermissions: [],
+    requiredPermissions: ["insurance_policies:read"],
+    requiredScreenPermissions: ["screen:fleet.insurance"],
     requiredModules: ["vehicles"],
     tenantOnly: true,
     relatedEndpoints: [
@@ -1317,7 +1322,8 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     group: "operations",
     order: 620,
     status: "implemented",
-    requiredPermissions: [],
+    requiredPermissions: ["damages:read"],
+    requiredScreenPermissions: ["screen:fleet.damages"],
     requiredModules: ["vehicles"],
     tenantOnly: true,
     relatedEndpoints: [
@@ -1341,7 +1347,8 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     group: "operations",
     order: 625,
     status: "implemented",
-    requiredPermissions: [],
+    requiredPermissions: ["professional_statements:read"],
+    requiredScreenPermissions: ["screen:fleet.statement"],
     requiredModules: ["finance"],
     tenantOnly: true,
     relatedEndpoints: [

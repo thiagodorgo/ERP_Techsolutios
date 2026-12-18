@@ -4,6 +4,7 @@ import { withTenantRls } from "../../database/rls.js";
 import { PrismaNotificationRepository, type EdictNotificationRow as VivoEdictRow } from "../impound/impound.notifications-prisma.repository.js";
 import type { NotificationChannel, NotificationStatus } from "../impound/impound.notifications.types.js";
 import { PROMOTION_LINK_RELATION, PROMOTION_TARGET_ENTITY_TYPE } from "../legacy-archive/legacy-archive-promotion.types.js";
+import { LEGACY_ARCHIVE_SOURCE_SYSTEM } from "../legacy-archive/legacy-archive.types.js";
 import type { NotificationEdictDataset, NotificationEdictQuery, NotificationEdictRow } from "./notification-edict.types.js";
 
 // B-LEG-M13-05a — repositório do edital mensal (leitura pura). Funde DOIS braços sob a MESMA janela de
@@ -57,19 +58,10 @@ export class PrismaNotificationEdictRepository implements NotificationEdictRepos
     input: NotificationEdictQuery,
     vivoProcessIds: string[],
   ): Promise<NotificationEdictRow[]> {
-    // Portal (unitIds) e escopo SÓ de pátio (ou branch presente-mas-vazio) não têm filial no registro antigo
-    // (HistoricalRecord só carrega branch_id) ⇒ braço histórico contribui NADA (fail-closed, documentado).
     // Status: o histórico é SEMPRE o substituto "DUE"; então ISSUED/WAIVED/FAILED ⇒ nada (documentado).
     if (input.status !== undefined && input.status !== "DUE") return [];
-    const branchCondition: Prisma.Sql | null = (() => {
-      if (input.unitIds !== undefined) return null;
-      if (input.allowedBranchIds === undefined && input.allowedYardIds === undefined) return Prisma.sql``; // org-wide
-      if (input.allowedBranchIds && input.allowedBranchIds.length > 0) {
-        return Prisma.sql`AND hr.branch_id = ANY(${[...input.allowedBranchIds]}::uuid[])`;
-      }
-      return null; // yard-only ou branch vazio ⇒ nada
-    })();
-    if (branchCondition === null) return [];
+    const scope = historicoScope(input);
+    if (scope === null) return [];
 
     const antiDup = vivoProcessIds.length > 0
       ? Prisma.sql`AND NOT EXISTS (
@@ -81,20 +73,101 @@ export class PrismaNotificationEdictRepository implements NotificationEdictRepos
         )`
       : Prisma.sql``;
 
+    // B-GRV-TESTES-914 — vínculo do registro antigo, calculado na MESMA consulta (uma chave T13 só):
+    //   1. promovido a processo vivo por EXATAMENTE um elo → escopo do processo (filial COALESCE(ip, pátio),
+    //      pátio ip.yard_id, unidade wo.authority_unit_id, as junções do braço vivo); dois elos ou elo morto = nada;
+    //   2. não promovido → filial hr.branch_id; pátio = destino ÚNICO do de-para `patios`→Yard do `ve_patio`;
+    //      unidade = destino ÚNICO do de-para `uop`→AuthorityUnit do `ve_uop` (D-DONO-1812-EDITAL-HISTORICO-2: a
+    //      unidade manda; registro sem unidade fica fora do portal, nunca pelo pátio nem pelo default_yard_id);
+    //   3. a chave antiga só vale com dígitos (sem zeros à esquerda, como normalizeLegacySourceKey) e diferente de 0.
+    // Organização inteira: sem vínculo nenhum (igual a antes). Vínculo nulo nunca casa (fail-closed).
+    const linked = scope.kind !== "organization";
+    const legacyKey = (field: string) => Prisma.sql`(
+      SELECT CASE WHEN k.v ~ '^[0-9]+$' AND k.v ~ '[1-9]' THEN ltrim(k.v, '0') END
+      FROM (SELECT btrim(hr.payload->>${field}) AS v) k
+    )`;
+    const scopeJoins = linked
+      ? Prisma.sql`
+        LEFT JOIN LATERAL (
+          SELECT count(*)::int AS n, (array_agg(hl.target_entity_id))[1] AS process_id
+          FROM historical_links hl
+          WHERE hl.tenant_id = hr.tenant_id AND hl.historical_record_id = hr.id
+            AND hl.relation = ${PROMOTION_LINK_RELATION}
+            AND hl.target_entity_type = ${PROMOTION_TARGET_ENTITY_TYPE}
+        ) promo ON TRUE
+        LEFT JOIN LATERAL (
+          SELECT COALESCE(ip.branch_id, y.branch_id) AS branch_id, ip.yard_id, wo.authority_unit_id AS unit_id
+          FROM impound_processes ip
+          LEFT JOIN yards y ON y.tenant_id = ip.tenant_id AND y.id = ip.yard_id
+          LEFT JOIN work_orders wo ON wo.tenant_id = ip.tenant_id AND wo.id = ip.service_order_id
+          WHERE promo.n = 1 AND ip.tenant_id = hr.tenant_id AND ip.id = promo.process_id
+        ) live ON TRUE
+        LEFT JOIN LATERAL (
+          SELECT CASE WHEN count(DISTINCT m.target_id) = 1 THEN (array_agg(m.target_id))[1] END AS yard_id
+          FROM legacy_record_maps m
+          JOIN yards ty ON ty.tenant_id = m.tenant_id AND ty.id = m.target_id
+          WHERE m.tenant_id = hr.tenant_id AND m.source_system = ${LEGACY_ARCHIVE_SOURCE_SYSTEM}
+            AND m.source_table = 'patios' AND m.target_model = 'Yard'
+            AND m.source_key_normalized = ${legacyKey("ve_patio")}
+        ) old_yard ON TRUE
+        LEFT JOIN LATERAL (
+          SELECT CASE WHEN count(DISTINCT m.target_id) = 1 THEN (array_agg(m.target_id))[1] END AS unit_id
+          FROM legacy_record_maps m
+          JOIN authority_units tu ON tu.tenant_id = m.tenant_id AND tu.id = m.target_id
+          WHERE m.tenant_id = hr.tenant_id AND m.source_system = ${LEGACY_ARCHIVE_SOURCE_SYSTEM}
+            AND m.source_table = 'uop' AND m.target_model = 'AuthorityUnit'
+            AND m.source_key_normalized = ${legacyKey("ve_uop")}
+        ) old_unit ON TRUE`
+      : Prisma.sql``;
+    const scopeCondition = (() => {
+      if (scope.kind === "organization") return Prisma.sql``;
+      const promoted = Prisma.sql`COALESCE(promo.n, 0) > 0`;
+      if (scope.kind === "unit") {
+        return Prisma.sql`AND (CASE WHEN ${promoted} THEN live.unit_id ELSE old_unit.unit_id END) = ANY(${scope.unitIds}::uuid[])`;
+      }
+      const parts: Prisma.Sql[] = [];
+      if (scope.branchIds.length > 0) {
+        parts.push(Prisma.sql`(CASE WHEN ${promoted} THEN live.branch_id ELSE hr.branch_id END) = ANY(${scope.branchIds}::uuid[])`);
+      }
+      if (scope.yardIds.length > 0) {
+        parts.push(Prisma.sql`(CASE WHEN ${promoted} THEN live.yard_id ELSE old_yard.yard_id END) = ANY(${scope.yardIds}::uuid[])`);
+      }
+      return Prisma.sql`AND COALESCE(${Prisma.join(parts, " OR ")}, FALSE)`;
+    })();
+
     const rows = await tx.$queryRaw<HistoricoDbRow[]>`
       SELECT hr.id, hr.business_date, hr.payload
       FROM historical_records hr
+      ${scopeJoins}
       WHERE hr.tenant_id = ${input.tenantId}::uuid
         AND hr.source_table = 'veiculos'
         AND hr.record_class = ANY(${[...HISTORICO_RECORD_CLASSES]}::text[])
         AND hr.business_date >= ${input.from}
         AND hr.business_date < ${input.toExclusive}
-        ${branchCondition}
+        ${scopeCondition}
         ${antiDup}
       ORDER BY hr.business_date DESC, hr.id ASC
     `;
     return rows.map((row) => toHistoricoRow(row));
   }
+}
+
+// Escopo do braço histórico (o mesmo para o SQL e para o espelho em memória):
+//   null = não participa (escopo presente e vazio); organization = sem filtro; unit = portal; scoped = console.
+type HistoricoScope =
+  | { readonly kind: "organization" }
+  | { readonly kind: "unit"; readonly unitIds: string[] }
+  | { readonly kind: "scoped"; readonly branchIds: string[]; readonly yardIds: string[] };
+
+function historicoScope(input: NotificationEdictQuery): HistoricoScope | null {
+  if (input.unitIds !== undefined) {
+    return input.unitIds.length > 0 ? { kind: "unit", unitIds: [...input.unitIds] } : null;
+  }
+  if (input.allowedBranchIds === undefined && input.allowedYardIds === undefined) return { kind: "organization" };
+  const branchIds = [...(input.allowedBranchIds ?? [])];
+  const yardIds = [...(input.allowedYardIds ?? [])];
+  if (branchIds.length === 0 && yardIds.length === 0) return null;
+  return { kind: "scoped", branchIds, yardIds };
 }
 
 function toVivoRow(row: VivoEdictRow): NotificationEdictRow {
@@ -172,8 +245,14 @@ export type NotificationEdictHistoricoSeed = {
   readonly color: string | null;
   readonly dueAt: Date;
   readonly branchId?: string;
+  // B-GRV-TESTES-914: vínculo JÁ resolvido (o espelho não reimplementa o de-para): pátio do `ve_patio` e unidade
+  // do `ve_uop`, cada um só quando o de-para tem destino único na organização.
+  readonly yardId?: string;
+  readonly unitId?: string;
   // Espelho de HistoricalLink.promoted_to_work: se o id estiver entre os processos VIVOS da query, a linha sai.
   readonly promotedToProcessId?: string;
+  // Escopo do processo vivo do promovido (filial, pátio e unidade da OS); ausente com promoção = sem escopo.
+  readonly promotedScope?: { readonly branchId?: string; readonly yardId?: string; readonly unitId?: string };
 };
 
 export class InMemoryNotificationEdictRepository implements NotificationEdictRepository {
@@ -205,12 +284,13 @@ export class InMemoryNotificationEdictRepository implements NotificationEdictRep
       .map((seed): NotificationEdictRow => ({ arm: "vivo", processId: seed.processId, drv: seed.drv, ownerName: seed.ownerName, creditorName: seed.creditorName, plate: seed.plate, chassis: seed.chassis, brand: seed.brand, model: seed.model, color: seed.color, dueAt: seed.dueAt, status: seed.status, channel: seed.channel }));
 
     const promoted = new Set(vivoRows.map((row) => row.processId).filter((id): id is string => id !== null));
-    const historicoActive = input.unitIds === undefined && (input.status === undefined || input.status === "DUE") && historicoBranchIds(input) !== null;
+    const scope = historicoScope(input);
+    const historicoActive = (input.status === undefined || input.status === "DUE") && scope !== null;
     const historicoRows = !historicoActive
       ? []
       : (this.historico.get(input.tenantId) ?? [])
           .filter((seed) => seed.dueAt.getTime() >= input.from.getTime() && seed.dueAt.getTime() < input.toExclusive.getTime())
-          .filter((seed) => historicoBranchIds(input) === undefined || (seed.branchId !== undefined && seed.branchId !== null && historicoBranchIds(input)!.includes(seed.branchId)))
+          .filter((seed) => historicoSeedInScope(seed, scope))
           .filter((seed) => seed.promotedToProcessId === undefined || !promoted.has(seed.promotedToProcessId))
           .sort((left, right) => right.dueAt.getTime() - left.dueAt.getTime())
           .map((seed): NotificationEdictRow => ({ arm: "historico", processId: null, drv: seed.drv, ownerName: seed.ownerName, creditorName: null, plate: seed.plate, chassis: seed.chassis, brand: seed.brand, model: seed.model, color: seed.color, dueAt: seed.dueAt, status: "DUE", channel: "EDICT" }));
@@ -229,10 +309,14 @@ function seedInScope(seed: NotificationEdictVivoSeed, input: NotificationEdictQu
   return (seed.branchId !== undefined && branchIds.includes(seed.branchId)) || (seed.yardId !== undefined && yardIds.includes(seed.yardId));
 }
 
-// undefined = org-wide; null = braço histórico NÃO participa; array = só essas filiais.
-function historicoBranchIds(input: NotificationEdictQuery): readonly string[] | null | undefined {
-  if (input.unitIds !== undefined) return null;
-  if (input.allowedBranchIds === undefined && input.allowedYardIds === undefined) return undefined;
-  if (input.allowedBranchIds && input.allowedBranchIds.length > 0) return [...input.allowedBranchIds];
-  return null;
+// Mesmo predicado do SQL: o promovido toma o escopo do processo vivo; o não promovido, o do registro antigo.
+function historicoSeedInScope(seed: NotificationEdictHistoricoSeed, scope: HistoricoScope | null): boolean {
+  if (scope === null) return false;
+  if (scope.kind === "organization") return true;
+  const linked = seed.promotedToProcessId !== undefined
+    ? seed.promotedScope ?? {}
+    : { branchId: seed.branchId, yardId: seed.yardId, unitId: seed.unitId };
+  if (scope.kind === "unit") return linked.unitId !== undefined && scope.unitIds.includes(linked.unitId);
+  return (linked.branchId !== undefined && scope.branchIds.includes(linked.branchId))
+    || (linked.yardId !== undefined && scope.yardIds.includes(linked.yardId));
 }

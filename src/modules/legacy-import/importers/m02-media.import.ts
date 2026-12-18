@@ -19,6 +19,7 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../../database/rls.js";
 import { sniffMimeType } from "../../evidence/content-sniff.js";
+import { PrismaImpoundRepository } from "../../impound/impound-prisma.repository.js";
 import {
   decideStoredOutcome,
   HistoricalAttachmentOriginError,
@@ -29,13 +30,18 @@ import {
   resolveHistoricalAttachmentOrigin,
   type HistoricalAttachmentOrigin,
 } from "../../legacy-archive/historical-attachment-origin.js";
-import { legacyIssueKeyRef } from "../legacy-import-issues.service.js";
+import {
+  legacyIssueKeyRef,
+  mergeLegacyImportIssueReasons,
+  upsertLegacyImportIssuePreservingReasons,
+} from "../legacy-import-issues.service.js";
 import type { LegacyImportIssueDraft } from "../legacy-import-issues.types.js";
 import { HISTORICAL_ATTACHMENT_OBJECT_CONFLICT, LegacyMediaIngestError } from "../media/ingest-error.js";
 import type { LegacyMediaObjectStore } from "../media/ingest.js";
 import { legacyAttachmentObjectKey } from "../media/legacy-media-object-key.js";
 import { verifyLegacyMediaBuffer, type LegacyMediaVerification } from "../media/verify.js";
 import { assertM02SliceReconciled, reconcileM02MediaSlice, type M02ReconciliationRow } from "./m02.reconciliation.js";
+import { episodesFromEvents, pickLegacyCustodyEpisodeAt, readLegacyCustodyEvents } from "./legacy-custody-timeline.js";
 import {
   planLegacyM02Media,
   type LegacyM02MediaCounterInput,
@@ -200,11 +206,15 @@ async function applySlice(
   let absent = 0;
   let held = 0;
 
-  // Fase A — decisão e reserva CONFIRMADAS antes de qualquer E/S externa.
+  // Fase A — decisão e reserva CONFIRMADAS antes de qualquer E/S externa. B-GRV-M02-15: os eventos datados da
+  // passagem entram na cadeia assinada pela porta do impound, com a MESMA transação da fase (E-CX-03): se a fase
+  // recua, evento, head, cross-anchor e reserva recuam juntos.
+  const owners = new Map<string, string | null>();
   const decisions = await withTenantRls(client, tenantId, async (tx) => {
+    const impound = new PrismaImpoundRepository(tx);
     const made: PieceDecision[] = [];
     for (const piece of slice) {
-      made.push(await commitPendingPiece(tx, tenantId, input, declaredByRef, piece));
+      made.push(await commitPendingPiece(tx, tenantId, input, declaredByRef, piece, impound, owners));
     }
     return made;
   });
@@ -296,32 +306,17 @@ async function applySlice(
     }
 
     for (const issue of mergeLegacyM02MediaIssueDrafts(issues)) {
-      await tx.legacyImportIssue.upsert({
-        where: {
-          tenant_id_import_batch_id_source_table_source_key_ref_issue_code: {
-            tenant_id: tenantId,
-            import_batch_id: input.importBatchId,
-            source_table: issue.sourceTable,
-            source_key_ref: issue.sourceKeyRef,
-            issue_code: issue.issueCode,
-          },
-        },
-        create: {
-          tenant_id: tenantId,
-          import_batch_id: input.importBatchId,
-          source_table: issue.sourceTable,
-          source_key_ref: issue.sourceKeyRef,
-          issue_code: issue.issueCode,
-          severity: issue.severity,
-          reason: issue.reason,
-          created_by: input.actorUserId ?? null,
-          updated_by: input.actorUserId ?? null,
-        },
-        update: {},
+      // B-GRV-LEGADO-CONTEUDO: a razão nova de uma passada seguinte entra sem apagar a primeira; pendência já
+      // decidida não muda (a razão nova fica só no histórico).
+      await upsertLegacyImportIssuePreservingReasons(tx, {
+        tenantId,
+        importBatchId: input.importBatchId,
+        issue,
+        actorUserId: input.actorUserId ?? null,
       });
     }
 
-    const mediaReport = await readMediaParity(tx, input.sourceSystem, decisions, conflicted, preserved);
+    const mediaReport = await readMediaParity(tx, input.sourceSystem, decisions, conflicted, preserved, owners);
     assertM02SliceReconciled(mediaReport);
   });
   return { total: slice.length, stored, absent, held };
@@ -337,10 +332,22 @@ async function commitPendingPiece(
   input: ApplyLegacyM02MediaInput,
   declaredByRef: ReadonlyMap<string, string | null>,
   piece: PlannedLegacyM02MediaPiece,
+  impound: PrismaImpoundRepository,
+  owners: Map<string, string | null>,
 ): Promise<PieceDecision> {
+  // B-GRV-M02-15 (E-CX-06; decisão do dono, item 5) — sem instante válido a peça fica retida para revisão: nenhuma
+  // passagem é presumida e nada é escrito (linha, evento da cadeia, head, cross-anchor).
+  const eventAt = piece.eventAt;
+  const undatedIssue: PieceDecision = { kind: "blocked", piece, origin: null, snapshot: null, issue: undatedCustodyIssue(input.sourceSystem, piece) };
+  if (eventAt === null) return undatedIssue;
+
   // Custódia resolvida tenant-first: alvo de outra organização (ou inexistente) → pendência, sem escrita.
-  const target = await resolveCustody(tx, tenantId, piece);
-  if (target === null) return { kind: "orphan", piece };
+  const target = await resolveCustody(tx, tenantId, input, impound, piece, eventAt);
+  if (target.kind === "orphan") return { kind: "orphan", piece };
+  if (target.kind === "held") {
+    return { kind: "blocked", piece, origin: null, snapshot: null, issue: custodyEpisodeIssue(input.sourceSystem, piece, target.issueClass) };
+  }
+  owners.set(piece.sourceRef, target.processId);
 
   let origin: HistoricalAttachmentOrigin;
   try {
@@ -446,6 +453,7 @@ async function readMediaParity(
   decisions: readonly PieceDecision[],
   conflicted: ReadonlySet<string>,
   preserved: ReadonlySet<string>,
+  owners: ReadonlyMap<string, string | null>,
 ) {
   const expected: M02ReconciliationRow[] = [];
   const observed: M02ReconciliationRow[] = [];
@@ -455,7 +463,7 @@ async function readMediaParity(
     const hasOrigin = decision.kind !== "orphan" && decision.origin !== null;
     const row = hasOrigin ? await readOriginSnapshot(tx, decision.origin as HistoricalAttachmentOrigin) : null;
     const prior = decision.kind === "orphan" ? null : decision.snapshot;
-    const ownerProcess = piece.custody.kind === "open" ? piece.custody.processId : null;
+    const ownerProcess = owners.get(piece.sourceRef) ?? null;
 
     let status: string | null = null;
     let checksum: string | null = null;
@@ -506,17 +514,84 @@ async function readMediaParity(
   return reconcileM02MediaSlice(expected, observed);
 }
 
+type CustodyResolution =
+  | { readonly kind: "owner"; readonly processId: string | null; readonly historicalRecordId: string | null }
+  | { readonly kind: "orphan" }
+  | { readonly kind: "held"; readonly issueClass: "no_unique_destination" | "ambiguous_destination" };
+
+/**
+ * Dono da peça. B-GRV-M02-15 (decisões do dono de 17/12 item 3 e de 18/12 item 4): a custódia vem com histórico por
+ * evento/data, não estado congelado. A entrada datada da custódia aberta vira LEGACY_IMPORT assinado no processo; a
+ * saída datada, no processo que já guarda a entrada da passagem. Com eventos do veículo na cadeia, o dono é a passagem
+ * que contém o instante da peça (fechar depois não troca o dono); sem eventos, vale a custódia como o legado a mostra.
+ */
 async function resolveCustody(
   tx: Prisma.TransactionClient,
   tenantId: string,
+  input: ApplyLegacyM02MediaInput,
+  impound: PrismaImpoundRepository,
   piece: PlannedLegacyM02MediaPiece,
-): Promise<{ readonly processId: string | null; readonly historicalRecordId: string | null } | null> {
+  eventAt: Date,
+): Promise<CustodyResolution> {
+  let legacy: { readonly processId: string | null; readonly historicalRecordId: string | null } | null = null;
   if (piece.custody.kind === "open") {
     const process = await tx.impoundProcess.findFirst({ where: { tenant_id: tenantId, id: piece.custody.processId }, select: { id: true } });
-    return process === null ? null : { processId: process.id, historicalRecordId: null };
+    legacy = process === null ? null : { processId: process.id, historicalRecordId: null };
+  } else {
+    const record = await tx.historicalRecord.findFirst({ where: { tenant_id: tenantId, id: piece.custody.historicalRecordId }, select: { id: true } });
+    legacy = record === null ? null : { processId: null, historicalRecordId: record.id };
   }
-  const record = await tx.historicalRecord.findFirst({ where: { tenant_id: tenantId, id: piece.custody.historicalRecordId }, select: { id: true } });
-  return record === null ? null : { processId: null, historicalRecordId: record.id };
+
+  const episode = piece.episode;
+  if (legacy !== null && legacy.processId !== null && episode.enteredAt !== null) {
+    await appendLegacyCustodyEvent(impound, tenantId, input, piece, legacy.processId, "ENTRY", episode.enteredAt);
+  }
+  let events = await readLegacyCustodyEvents(tx, tenantId, input.sourceSystem, episode.vehicleSourceKey);
+  if (episode.exitedAt !== null) {
+    const holders = new Set(
+      events
+        .filter((event) => event.episodeSourceKey === episode.sourceKey && event.legacyEventType === "ENTRY")
+        .map((event) => event.processId),
+    );
+    if (holders.size > 1) return { kind: "held", issueClass: "ambiguous_destination" };
+    const [holder] = [...holders];
+    if (holder !== undefined) {
+      const outcome = await appendLegacyCustodyEvent(impound, tenantId, input, piece, holder, "EXIT", episode.exitedAt);
+      if (outcome === "created") events = await readLegacyCustodyEvents(tx, tenantId, input.sourceSystem, episode.vehicleSourceKey);
+    }
+  }
+
+  // Sem evento assinado do veículo: regra legada (a custódia mostrada na peça), sem cadeia.
+  if (events.length === 0) return legacy === null ? { kind: "orphan" } : { kind: "owner", ...legacy };
+
+  // Com eventos: a passagem que contém o instante da peça. O processo vem de `custody_events` da própria organização
+  // (predicado tenant-first + RLS; a FK composta (tenant_id, process_id) garante o dono).
+  const picked = pickLegacyCustodyEpisodeAt(episodesFromEvents(events), eventAt);
+  if (picked.kind === "ambiguous") return { kind: "held", issueClass: "ambiguous_destination" };
+  if (picked.kind === "none") return { kind: "held", issueClass: "no_unique_destination" };
+  return { kind: "owner", processId: picked.episode.processId, historicalRecordId: null };
+}
+
+async function appendLegacyCustodyEvent(
+  impound: PrismaImpoundRepository,
+  tenantId: string,
+  input: ApplyLegacyM02MediaInput,
+  piece: PlannedLegacyM02MediaPiece,
+  processId: string,
+  legacyEventType: "ENTRY" | "EXIT",
+  occurredAt: Date,
+): Promise<"created" | "existing"> {
+  const { outcome } = await impound.appendLegacyImportEventOnce({
+    tenantId,
+    processId,
+    sourceSystem: input.sourceSystem,
+    episodeSourceKey: piece.episode.sourceKey,
+    vehicleSourceKey: piece.episode.vehicleSourceKey,
+    legacyEventType,
+    occurredAt,
+    actorId: input.actorUserId ?? null,
+  });
+  return outcome;
 }
 
 /**
@@ -524,16 +599,13 @@ async function resolveCustody(
  * motivos se unem por `;`, sem repetição, na ordem de chegada. Pura.
  */
 export function mergeLegacyM02MediaIssueDrafts(drafts: readonly LegacyImportIssueDraft[]): LegacyImportIssueDraft[] {
-  const merged = new Map<string, { readonly draft: LegacyImportIssueDraft; readonly reasons: string[] }>();
+  const merged = new Map<string, { readonly draft: LegacyImportIssueDraft; readonly reason: string }>();
   for (const draft of drafts) {
     const key = JSON.stringify([draft.sourceTable, draft.sourceKeyRef, draft.issueCode]);
-    const entry = merged.get(key) ?? { draft, reasons: [] };
-    for (const reason of draft.reason.split(";")) {
-      if (reason !== "" && !entry.reasons.includes(reason)) entry.reasons.push(reason);
-    }
-    merged.set(key, entry);
+    const entry = merged.get(key) ?? { draft, reason: "" };
+    merged.set(key, { draft: entry.draft, reason: mergeLegacyImportIssueReasons(entry.reason, draft.reason) });
   }
-  return [...merged.values()].map(({ draft, reasons }) => ({ ...draft, reason: reasons.join(";") }));
+  return [...merged.values()].map(({ draft, reason }) => ({ ...draft, reason }));
 }
 
 function orphanIssue(sourceSystem: string, piece: PlannedLegacyM02MediaPiece): LegacyImportIssueDraft {
@@ -543,6 +615,32 @@ function orphanIssue(sourceSystem: string, piece: PlannedLegacyM02MediaPiece): L
     issueCode: "ORPHAN_PARENT",
     severity: "review",
     reason: `${piece.sourceColumn}:no_unique_destination`,
+  };
+}
+
+/** B-GRV-M02-15 (E-CX-06) — peça sem instante válido: retida para revisão, motivo determinístico. */
+function undatedCustodyIssue(sourceSystem: string, piece: PlannedLegacyM02MediaPiece): LegacyImportIssueDraft {
+  return {
+    sourceTable: piece.sourceTable,
+    sourceKeyRef: legacyIssueKeyRef(sourceSystem, piece.sourceTable, piece.sourceKey),
+    issueCode: "ORPHAN_PARENT",
+    severity: "review",
+    reason: `${piece.sourceColumn}:custody_event_undated`,
+  };
+}
+
+/** B-GRV-M02-15 — o instante da peça não cai em exatamente uma passagem da cadeia: retida, sem escrita. */
+function custodyEpisodeIssue(
+  sourceSystem: string,
+  piece: PlannedLegacyM02MediaPiece,
+  issueClass: "no_unique_destination" | "ambiguous_destination",
+): LegacyImportIssueDraft {
+  return {
+    sourceTable: piece.sourceTable,
+    sourceKeyRef: legacyIssueKeyRef(sourceSystem, piece.sourceTable, piece.sourceKey),
+    issueCode: "ORPHAN_PARENT",
+    severity: "review",
+    reason: `${piece.sourceColumn}:${issueClass}`,
   };
 }
 

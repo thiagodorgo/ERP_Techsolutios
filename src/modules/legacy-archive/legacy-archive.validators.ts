@@ -11,6 +11,7 @@ import {
   type LegacyDestinationFilterValue,
   type LegacyPeopleFilter,
 } from "./legacy-archive-people.js";
+import { resolveLegacyWallClock } from "../legacy-import/legacy-wall-clock.js";
 
 export const LEGACY_ARCHIVE_SCREENS = ["yard", "people", "access_log", "media"] as const;
 export type LegacyArchiveScreen = (typeof LEGACY_ARCHIVE_SCREENS)[number];
@@ -204,42 +205,9 @@ function businessDayBoundary(value: string, endOfDay: boolean, timeZone: string)
   return zonedMidnightToUtc(civilUtc.getUTCFullYear(), civilUtc.getUTCMonth() + 1, civilUtc.getUTCDate(), timeZone);
 }
 
-type WallClock = { readonly year: number; readonly month: number; readonly day: number; readonly hour: number; readonly minute: number; readonly second: number };
-const timeZoneFormatters = new Map<string, Intl.DateTimeFormat>();
-
-function wallClock(instant: Date, timeZone: string): WallClock {
-  let formatter = timeZoneFormatters.get(timeZone);
-  if (!formatter) {
-    formatter = new Intl.DateTimeFormat("en-US", {
-      timeZone,
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-      second: "2-digit",
-      hourCycle: "h23",
-    });
-    timeZoneFormatters.set(timeZone, formatter);
-  }
-  const parts = new Map(formatter.formatToParts(instant).map((part) => [part.type as string, part.value]));
-  const value = (key: string): number => Number(parts.get(key) ?? "0");
-  const hour = value("hour");
-  return { year: value("year"), month: value("month"), day: value("day"), hour: hour === 24 ? 0 : hour, minute: value("minute"), second: value("second") };
-}
-
-function timeZoneOffsetMs(instant: Date, timeZone: string): number {
-  const wall = wallClock(instant, timeZone);
-  return Date.UTC(wall.year, wall.month - 1, wall.day, wall.hour, wall.minute, wall.second) - instant.getTime();
-}
-
 function zonedMidnightToUtc(year: number, month: number, day: number, timeZone: string): Date {
-  const asUtc = Date.UTC(year, month - 1, day);
-  let offset = timeZoneOffsetMs(new Date(asUtc), timeZone);
-  let utc = asUtc - offset;
-  offset = timeZoneOffsetMs(new Date(utc), timeZone);
-  utc = asUtc - offset;
-  return new Date(utc);
+  // Meia-noite inexistente (virada do verão) resolve para o primeiro instante do dia; o limite de dia sempre existe.
+  return new Date(resolveLegacyWallClock(year, month, day, 0, 0, 0, timeZone).instantMs);
 }
 
 function isUuid(value: string): boolean {
