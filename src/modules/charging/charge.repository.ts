@@ -54,6 +54,31 @@ export type FinishRunInput = {
   readonly errorCount: number;
 };
 
+export type ReconcileRemovalExitInput = {
+  readonly tenantId: string;
+  readonly processId: string;
+  readonly releaseId: string;
+  readonly occurredAt: Date;
+  readonly actorId?: string;
+  readonly readOnly?: boolean;
+};
+
+export type RemovalExitTarget = {
+  readonly amount: string;
+  readonly tariffId: string;
+  readonly currency: string;
+};
+
+export type ReconcileRemovalExitResult = {
+  readonly deltaCents: number;
+  readonly charge?: ProcessCharge;
+};
+
+export type RemovalExitTargetResolver = (
+  removal: ProcessCharge,
+  context: AccrualContext,
+) => Promise<RemovalExitTarget | undefined>;
+
 export interface ChargeRepository {
   // B-LEG-M03-03r — unidade de leitura de dinheiro de um ator (Prisma: travas e recorte na transação). Ausente na
   // memória (single-thread, sem recorte de pátio): o serviço lê o próprio repositório.
@@ -65,6 +90,10 @@ export interface ChargeRepository {
   createManualCharge(input: CreateManualChargeInput): Promise<ProcessCharge>;
   findRemovalByClientAction(tenantId: string, clientActionId: string): Promise<ProcessCharge | undefined>;
   createRemovalCharge(input: CreateRemovalChargeInput): Promise<ProcessCharge>;
+  reconcileRemovalExit(
+    input: ReconcileRemovalExitInput,
+    resolveTarget: RemovalExitTargetResolver,
+  ): Promise<ReconcileRemovalExitResult>;
   // B-LEG-M03-03b: lançamento COM item do catálogo — sob a trava do processo, lê a base do teto e aplica R-1 a R-3
   // (applyItemTerms) na MESMA transação em que grava a linha e o CustodyEvent.
   createChargeWithItem(input: CreateChargeWithItemInput): Promise<ProcessCharge>;
@@ -137,9 +166,13 @@ export function dailyNetCents(dailyChargeId: string, lines: readonly ProcessChar
   let cents = 0;
   for (const line of lines) {
     if (line.id === dailyChargeId) cents += moneyToCents(line.totalAmount);
-    else if (line.kind === "ADJUSTMENT" && line.adjustmentOfChargeId === dailyChargeId) cents += moneyToCents(line.totalAmount);
+    else if (line.kind === "ADJUSTMENT" && line.clientActionId === undefined && line.adjustmentOfChargeId === dailyChargeId) cents += moneyToCents(line.totalAmount);
   }
   return cents;
+}
+
+export function isRemovalExitAdjustment(line: ProcessCharge): boolean {
+  return line.kind === "ADJUSTMENT" && line.clientActionId !== undefined;
 }
 
 // A-01 — COBERTURA do horizonte por refDate: quantas ocorrências daquela data já estão cobertas por uma DAILY de
@@ -362,6 +395,43 @@ export class InMemoryChargeRepository implements ChargeRepository {
     return charge;
   }
 
+  async reconcileRemovalExit(
+    input: ReconcileRemovalExitInput,
+    resolveTarget: RemovalExitTargetResolver,
+  ): Promise<ReconcileRemovalExitResult> {
+    const process = await this.impound.findProcessById(input.tenantId, input.processId);
+    if (!process) {
+      throw new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    }
+    const removal = this.charges.find((line) => line.tenantId === input.tenantId && line.processId === input.processId && line.kind === "REMOVAL");
+    if (!removal) return { deltaCents: 0 };
+    const context = await this.loadAccrualContext(input.tenantId, input.processId);
+    if (!context) return { deltaCents: 0 };
+    const target = await resolveTarget(removal, context);
+    if (!target) return { deltaCents: 0 };
+    const currentCents = this.charges
+      .filter((line) => line.tenantId === input.tenantId && line.processId === input.processId && (line.id === removal.id || (line.kind === "ADJUSTMENT" && line.adjustmentOfChargeId === removal.id)))
+      .reduce((sum, line) => sum + moneyToCents(line.totalAmount), 0);
+    const deltaCents = Math.max(0, moneyToCents(target.amount) - currentCents);
+    if (deltaCents === 0 || input.readOnly) return { deltaCents };
+    const now = new Date();
+    const charge: ProcessCharge = {
+      id: randomUUID(), tenantId: input.tenantId, processId: input.processId, kind: "ADJUSTMENT",
+      description: "Reajuste de remoção pela tarifa vigente na saída", quantity: "1.00",
+      unitAmount: centsToMoney(deltaCents), totalAmount: centsToMoney(deltaCents), currency: target.currency,
+      tariffId: target.tariffId, serviceCatalogId: removal.serviceCatalogId,
+      clientActionId: input.releaseId, adjustmentOfChargeId: removal.id,
+      createdBy: input.actorId, updatedBy: input.actorId, createdAt: now, updatedAt: now,
+    };
+    this.charges.push(charge);
+    await this.impound.appendEvent({
+      tenantId: input.tenantId,
+      processId: input.processId,
+      event: { type: "ADJUSTMENT", payload: buildChargeEventPayload(charge), occurredAt: input.occurredAt, actorId: input.actorId },
+    });
+    return { deltaCents, charge };
+  }
+
 
   // B-LEG-M03-03b — createChargeWithItem (InMemory): espelha o Prisma — confere o processo, a remoção única, LÊ a
   // base do teto (R-2) e aplica R-1 a R-3 por applyItemTerms, tudo no mesmo passo síncrono (o laço de eventos não
@@ -450,7 +520,7 @@ export class InMemoryChargeRepository implements ChargeRepository {
     for (let index = 0; index < this.charges.length; index += 1) {
       const charge = this.charges[index];
       if (charge.tenantId !== input.tenantId || charge.processId !== input.processId) continue;
-      if (charge.kind === "ADJUSTMENT" || charge.settledAt !== undefined) continue;
+      if ((charge.kind === "ADJUSTMENT" && charge.clientActionId === undefined) || charge.settledAt !== undefined) continue;
       // B-LEG-M03-04a — alocação parcial EXPLÍCITA: fora da seleção, a linha NÃO é carimbada.
       if (input.onlyChargeIds !== undefined && !input.onlyChargeIds.includes(charge.id)) continue;
       this.charges[index] = {

@@ -23,6 +23,9 @@ import {
   dailyUncoveredPeriodSeqs,
   type ChargeRepository,
   type FinishRunInput,
+  type ReconcileRemovalExitInput,
+  type ReconcileRemovalExitResult,
+  type RemovalExitTargetResolver,
   type StartRunInput,
 } from "./charge.repository.js";
 import {
@@ -328,6 +331,76 @@ export class PrismaChargeRepository implements ChargeRepository {
     }
   }
 
+  async reconcileRemovalExit(
+    input: ReconcileRemovalExitInput,
+    resolveTarget: RemovalExitTargetResolver,
+  ): Promise<ReconcileRemovalExitResult> {
+    const locked = await this.lockProcess(input.tenantId, input.processId);
+    if (!locked) {
+      throw new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    }
+    const removalRow = await this.client.processCharge.findFirst({
+      where: { tenant_id: input.tenantId, process_id: input.processId, kind: "REMOVAL" },
+    });
+    if (!removalRow) return { deltaCents: 0 };
+    const removal = mapCharge(removalRow as unknown as ChargeRecord);
+    const context = await this.loadAccrualContext(input.tenantId, input.processId);
+    if (!context) return { deltaCents: 0 };
+    const target = await resolveTarget(removal, context);
+    if (!target) return { deltaCents: 0 };
+    const totals = await this.client.$queryRaw<Array<{ total: string }>>`
+      SELECT COALESCE(SUM(total_amount), 0)::text AS total
+      FROM process_charges
+      WHERE tenant_id = ${input.tenantId}::uuid AND process_id = ${input.processId}::uuid
+        AND (id = ${removal.id}::uuid OR (kind = 'ADJUSTMENT' AND adjustment_of_charge_id = ${removal.id}::uuid))
+    `;
+    const deltaCents = Math.max(0, moneyToCents(target.amount) - moneyToCents(totals[0]?.total ?? "0"));
+    if (deltaCents === 0 || input.readOnly) return { deltaCents };
+    const row = await this.client.processCharge.create({
+      data: {
+        tenant_id: input.tenantId,
+        process_id: input.processId,
+        kind: "ADJUSTMENT",
+        description: "Reajuste de remoção pela tarifa vigente na saída",
+        quantity: "1.00",
+        unit_amount: centsToMoney(deltaCents),
+        total_amount: centsToMoney(deltaCents),
+        currency: target.currency,
+        tariff_id: target.tariffId,
+        service_catalog_id: removal.serviceCatalogId,
+        client_action_id: input.releaseId,
+        adjustment_of_charge_id: removal.id,
+        created_by: input.actorId ?? null,
+        updated_by: input.actorId ?? null,
+      },
+    });
+    const charge = mapCharge(row as unknown as ChargeRecord);
+    const head = await this.lockProcess(input.tenantId, input.processId);
+    await this.appendChargeEventTx(input.tenantId, input.processId, head!, {
+      type: "ADJUSTMENT",
+      payload: buildChargeEventPayload(charge),
+      occurredAt: input.occurredAt,
+      actorId: input.actorId,
+    });
+    await this.client.auditLog.create({
+      data: {
+        tenant_id: input.tenantId,
+        actor_user_id: input.actorId ?? null,
+        action: "charging.removal.exit_adjustment.created",
+        entity: "process_charge",
+        entity_id: charge.id,
+        metadata: {
+          release_id: input.releaseId,
+          removal_charge_id: removal.id,
+          tariff_id: target.tariffId,
+          delta_amount: charge.totalAmount,
+          currency: charge.currency,
+        },
+      },
+    });
+    return { deltaCents, charge };
+  }
+
 
   // B-LEG-M03-03b — createChargeWithItem: lançamento COM item do catálogo. A ORDEM é a prova de R-2 sob corrida:
   // (1) trava o processo (FOR UPDATE); (2) SÓ ENTÃO lê o ledger do processo e calcula a base do teto (capBaseFor);
@@ -461,7 +534,7 @@ export class PrismaChargeRepository implements ChargeRepository {
       UPDATE process_charges
       SET settled_at = ${input.occurredAt}, settlement_note = ${input.note ?? null}, updated_by = ${input.actorId ?? null}::uuid, updated_at = now()
       WHERE tenant_id = ${input.tenantId}::uuid AND process_id = ${input.processId}::uuid
-        AND kind <> 'ADJUSTMENT' AND settled_at IS NULL
+        AND (kind <> 'ADJUSTMENT' OR client_action_id IS NOT NULL) AND settled_at IS NULL
         AND (${onlyIdsLiteral}::uuid[] IS NULL OR id = ANY(${onlyIdsLiteral}::uuid[]))
       RETURNING id
     `;
@@ -862,6 +935,15 @@ export class RlsPrismaChargeRepository implements ChargeRepository {
 
   createRemovalCharge(input: CreateRemovalChargeInput): Promise<ProcessCharge> {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaChargeRepository(tx).createRemovalCharge(input));
+  }
+
+  reconcileRemovalExit(
+    input: ReconcileRemovalExitInput,
+    resolveTarget: RemovalExitTargetResolver,
+  ): Promise<ReconcileRemovalExitResult> {
+    return withTenantRls(this.prismaClient, input.tenantId, (tx) =>
+      new PrismaChargeRepository(tx).reconcileRemovalExit(input, resolveTarget),
+    );
   }
 
   createChargeWithItem(input: CreateChargeWithItemInput): Promise<ProcessCharge> {
