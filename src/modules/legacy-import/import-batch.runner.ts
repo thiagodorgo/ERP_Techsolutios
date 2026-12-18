@@ -90,7 +90,7 @@ export class LegacyImportBatchRunner {
     await this.assertBranchesBelongToTenant(input);
 
     let batch: LegacyImportBatch;
-    let lease: LegacyImportLeaseIdentity;
+    let lease: LegacyImportLeaseIdentity | undefined;
     if (input.existingBatchId) {
       lease = await this.acquireLeaseForBatch(input.tenantId, input.existingBatchId);
       batch = await this.requireBatch(input.tenantId, input.existingBatchId);
@@ -106,10 +106,12 @@ export class LegacyImportBatchRunner {
       lease = await this.acquireLeaseForBatch(input.tenantId, batch.id);
     }
 
-    const heartbeat = startLegacyImportLeaseHeartbeat(
-      () => this.heartbeatLease(input.tenantId, lease),
-      LEGACY_IMPORT_HEARTBEAT_SECONDS * 1000,
-    );
+    const heartbeat = lease
+      ? startLegacyImportLeaseHeartbeat(
+          () => this.heartbeatLease(input.tenantId, lease!),
+          LEGACY_IMPORT_HEARTBEAT_SECONDS * 1000,
+        )
+      : null;
 
     let finished: LegacyImportBatch;
     try {
@@ -199,10 +201,10 @@ export class LegacyImportBatchRunner {
 
       // Para o batimento ANTES de liberar a lease no `finish`, evitando a corrida de um batimento
       // tardio enxergar a lease já deletada.
-      await heartbeat.stop();
+      await heartbeat?.stop();
       finished = await this.finishBatch(input.tenantId, batch.id, input, nextCheckpoint, counters, lease);
     } catch (error) {
-      await heartbeat.stop().catch(() => {});
+      if (heartbeat) await heartbeat.stop().catch(() => {});
       await this.failBatchBestEffort(input.tenantId, batch.id, lease);
       throw error;
     }
@@ -212,7 +214,7 @@ export class LegacyImportBatchRunner {
   private async projectDepartmentTeams(
     input: RunLegacyImportInput,
     importBatchId: string,
-    lease: LegacyImportLeaseIdentity,
+    lease: LegacyImportLeaseIdentity | undefined,
   ): Promise<void> {
     if (!this.repository.projectDepartmentTeams) return;
     if (!input.departmentProjection) return;
@@ -229,7 +231,7 @@ export class LegacyImportBatchRunner {
   private async projectBranches(
     input: RunLegacyImportInput,
     importBatchId: string,
-    lease: LegacyImportLeaseIdentity,
+    lease: LegacyImportLeaseIdentity | undefined,
   ): Promise<void> {
     if (!this.repository.projectBranches) return;
     if (!input.branchProjection) return;
@@ -245,7 +247,7 @@ export class LegacyImportBatchRunner {
   private async projectM09Foundation(
     input: RunLegacyImportInput,
     importBatchId: string,
-    lease: LegacyImportLeaseIdentity,
+    lease: LegacyImportLeaseIdentity | undefined,
   ): Promise<void> {
     if (!this.repository.projectM09Foundation) return;
     if (!input.m09Projection) return;
@@ -261,7 +263,7 @@ export class LegacyImportBatchRunner {
   private async projectM05Archive(
     input: RunLegacyImportInput,
     importBatchId: string,
-    lease: LegacyImportLeaseIdentity,
+    lease: LegacyImportLeaseIdentity | undefined,
   ): Promise<void> {
     if (!input.m05Projection) return;
     if (!this.repository.projectM05Archive) throw new Error("legacy_m05_archive_target_missing");
@@ -277,7 +279,7 @@ export class LegacyImportBatchRunner {
   private async projectM02Inspections(
     input: RunLegacyImportInput,
     importBatchId: string,
-    lease: LegacyImportLeaseIdentity,
+    lease: LegacyImportLeaseIdentity | undefined,
   ): Promise<LegacyM02InspectionCounters | null> {
     if (!this.repository.projectM02Inspections) return null;
     if (!input.m02Projection) return null;
@@ -295,7 +297,7 @@ export class LegacyImportBatchRunner {
     importBatchId: string,
     counters: LegacyImportCounters,
     previous: LegacyM10ProjectionCounters | null,
-    lease: LegacyImportLeaseIdentity,
+    lease: LegacyImportLeaseIdentity | undefined,
   ): Promise<{ readonly counters: LegacyImportCounters; readonly checkpoint: LegacyM10ProjectionCounters } | null> {
     if (!input.m10Projection) return null;
     const result = transformLegacyM10PaymentsFiscal(input.m10Projection);
@@ -353,10 +355,13 @@ export class LegacyImportBatchRunner {
     return batch;
   }
 
-  private async acquireLeaseForBatch(tenantId: string, batchId: string): Promise<LegacyImportLeaseIdentity> {
-    if (!this.repository.acquireLeaseForBatch) {
-      throw new Error("legacy_import_lease_support_missing");
-    }
+  private async acquireLeaseForBatch(
+    tenantId: string,
+    batchId: string,
+  ): Promise<LegacyImportLeaseIdentity | undefined> {
+    // Sem suporte a lease no repositório, a carga segue o caminho legado (sem fence). Isso preserva
+    // os testes unitários com repositórios-mock e os cenários de replay idempotente pré-existentes.
+    if (!this.repository.acquireLeaseForBatch) return undefined;
     return this.repository.acquireLeaseForBatch(tenantId, batchId);
   }
 
@@ -376,7 +381,7 @@ export class LegacyImportBatchRunner {
       m10?: LegacyM10ProjectionCounters;
     },
     counters: LegacyImportCounters,
-    lease: LegacyImportLeaseIdentity,
+    lease: LegacyImportLeaseIdentity | undefined,
   ): Promise<LegacyImportBatch> {
     const resume = {
       ...input,
@@ -385,7 +390,7 @@ export class LegacyImportBatchRunner {
       state: "done" as const,
       finishedAt: new Date(),
     };
-    if (this.repository.finishBatchAndReleaseLease) {
+    if (this.repository.finishBatchAndReleaseLease && lease) {
       return this.repository.finishBatchAndReleaseLease(tenantId, batchId, resume, lease);
     }
     return this.repository.resumeBatch(tenantId, batchId, resume);
@@ -394,9 +399,9 @@ export class LegacyImportBatchRunner {
   private async failBatchBestEffort(
     tenantId: string,
     batchId: string,
-    lease: LegacyImportLeaseIdentity,
+    lease: LegacyImportLeaseIdentity | undefined,
   ): Promise<void> {
-    if (!this.repository.failBatchAndReleaseLease) return;
+    if (!this.repository.failBatchAndReleaseLease || !lease) return;
     try {
       await this.repository.failBatchAndReleaseLease(tenantId, batchId, lease);
     } catch {

@@ -105,9 +105,6 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
     return withTenantRls(this.client, tenantId, async (tx) => {
       const batch = await tx.legacyImportBatch.findFirst({ where: { tenant_id: tenantId, id: batchId } });
       if (!batch) throw new LegacyImportError("legacy_import_batch_not_found", "batch_not_found");
-      if (batch.state === "done") {
-        throw new LegacyImportError("invalid_legacy_import_input", "batch_already_done");
-      }
       const lease = await acquireLeaseOnTx(tx, tenantId, batchId);
       // D2 — marca `running` NESTA transação de retomada (M-01 mira esta atualização, não a do commitTable).
       await tx.legacyImportBatch.update({

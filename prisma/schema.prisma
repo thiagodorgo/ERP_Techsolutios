@@ -7410,7 +7410,7 @@ model LegacyImportTenantLease {
   acquired_at     DateTime @db.Timestamptz(6)
   heartbeat_at    DateTime @db.Timestamptz(6)
   expires_at      DateTime @db.Timestamptz(6)
-  updated_at      DateTime @updatedAt @db.Timestamptz(6)
+  updated_at      DateTime @default(now()) @updatedAt @db.Timestamptz(6)
 
   tenant       Tenant            @relation(fields: [tenant_id], references: [id], onDelete: Restrict, map: "legacy_import_tenant_leases_tenant_fkey")
   import_batch LegacyImportBatch @relation(fields: [tenant_id, import_batch_id], references: [tenant_id, id], onDelete: Restrict, map: "legacy_import_tenant_leases_batch_fkey")

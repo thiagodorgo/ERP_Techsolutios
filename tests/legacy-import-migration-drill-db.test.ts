@@ -87,6 +87,8 @@ async function removeMigrationObjects(db: ReturnType<typeof createPrismaClient>)
   // descartável e exclusiva: remova o dependente nominalmente, nunca por CASCADE.
   // B-GRV-MIGRACAO-MIDIA: legacy_media_uploads referencia o lote; sai nominalmente, antes do lote.
   await db.$executeRawUnsafe('DROP TABLE "legacy_media_uploads"');
+  // B-GRV-LEGADO-IDEMPOTENCIA: a lease tenant-scoped referencia o lote; sai nominalmente, antes do lote.
+  await db.$executeRawUnsafe('DROP TABLE "legacy_import_tenant_leases"');
   await db.$executeRawUnsafe('DROP TABLE "legacy_inspection_maps"');
   await db.$executeRawUnsafe('DROP TABLE "legacy_user_reconciliations"');
   await db.$executeRawUnsafe('DROP TABLE "legacy_reconciliation_results"');
