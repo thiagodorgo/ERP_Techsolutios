@@ -969,6 +969,29 @@ const NOVAS: ReadonlyMap<string, string> = new Map([
     k("L2", "src/modules/impound/impound.checklist-link-prisma.repository.ts", "new PrismaImpoundChecklistLinkRepository(handleasPrisma.TransactionClient)", "OUTRO(transaction.checklistTransaction)", "×1"),
     "B-LEG-M02-03a: `handle` vem de `transaction.checklistTransaction` (l.335), passado como `this.client` pelo callback `afterRunInserted` dentro da transação da run aberta por `withTenantRls`, que define `app.current_tenant_id` antes do callback (src/database/rls.ts l.29-36). O vínculo reutiliza essa mesma transação — é o que faz run + vínculo AUTO uma unidade (A-03). A analogia com B-O6R-07c-b1 limita-se ao GUC da organização estabelecido antes do acesso; o b1 descreve `$transaction` interno, portanto não se afirma identidade de estrutura transacional.",
   ],
+  // B-GRV-LEGADO-CONTEUDO: as 5 chaves do helper único da pendência M02 (legacy-import-issues.service.ts), coladas da saída do
+  // gerador no head do bloco; a chave do upsert de m02.import.ts (B-LEG-M02-15a) saiu daqui e tem `remove` no evento
+  // tests/fixtures/census-contracts/t13/changes/b-leg-m02-15z-grv-legado-conteudo-t13.json.
+  [
+    k("L1", "src/modules/legacy-import/legacy-import-issues.service.ts", "-.upsertLegacyImportIssuePreservingReasons", "tx.legacyImportIssue", "legacyImportIssue.findFirst", "legacy_import_issues", "PARAMETRO(tx)", "×1"),
+    "B-GRV-LEGADO-CONTEUDO (E1-04): upsertLegacyImportIssuePreservingReasons recebe o Prisma.TransactionClient aberto por withTenantRls(client, tenantId, ...) em applySlice de m02.import.ts e de m02-media.import.ts (único chamador de cada importador), sempre com o tenant da carga. O findFirst filtra tenant_id + lote + tabela + origem + código (a chave única tenant-first); legacy_import_issues tem FORCE ROW LEVEL SECURITY. Substitui o upsert com update vazio, que perdia a razão nova.",
+  ],
+  [
+    k("L1", "src/modules/legacy-import/legacy-import-issues.service.ts", "-.upsertLegacyImportIssuePreservingReasons", "tx.legacyImportIssue", "legacyImportIssue.create", "legacy_import_issues", "PARAMETRO(tx)", "×1"),
+    "B-GRV-LEGADO-CONTEUDO (E1-04): upsertLegacyImportIssuePreservingReasons recebe o Prisma.TransactionClient aberto por withTenantRls(client, tenantId, ...) em applySlice de m02.import.ts e de m02-media.import.ts (único chamador de cada importador), sempre com o tenant da carga. O create grava tenant_id = tenantId e o lote da carga; é o ramo 'ausente' do antigo upsert, com os mesmos dados.",
+  ],
+  [
+    k("L1", "src/modules/legacy-import/legacy-import-issues.service.ts", "-.upsertLegacyImportIssuePreservingReasons", "tx.legacyImportIssue", "legacyImportIssue.updateMany", "legacy_import_issues", "PARAMETRO(tx)", "×1"),
+    "B-GRV-LEGADO-CONTEUDO (E1-02): upsertLegacyImportIssuePreservingReasons recebe o Prisma.TransactionClient aberto por withTenantRls(client, tenantId, ...) em applySlice de m02.import.ts e de m02-media.import.ts (único chamador de cada importador), sempre com o tenant da carga. O updateMany filtra tenant_id + id + state = 'open' e só troca reason/updated_by pela união estável das razões; pendência já decidida não é alterada (D-DONO-1812-RESPOSTAS-1045 item 2).",
+  ],
+  [
+    k("L1", "src/modules/legacy-import/legacy-import-issues.service.ts", "-.upsertLegacyImportIssuePreservingReasons", "tx.auditLog", "auditLog.findMany", "audit_logs", "PARAMETRO(tx)", "×1"),
+    "B-GRV-LEGADO-CONTEUDO (D-DONO-1812-RESPOSTAS-1045 item 2): upsertLegacyImportIssuePreservingReasons recebe o Prisma.TransactionClient aberto por withTenantRls(client, tenantId, ...) em applySlice de m02.import.ts e de m02-media.import.ts (único chamador de cada importador), sempre com o tenant da carga. Lê o histórico da própria pendência (tenant_id + entity legacy_import_issue + entity_id + ação reason_after_decision) para não repetir a mesma razão num replay; audit_logs tem FORCE ROW LEVEL SECURITY.",
+  ],
+  [
+    k("L1", "src/modules/legacy-import/legacy-import-issues.service.ts", "-.upsertLegacyImportIssuePreservingReasons", "tx.auditLog", "auditLog.create", "audit_logs", "PARAMETRO(tx)", "×1"),
+    "B-GRV-LEGADO-CONTEUDO (D-DONO-1812-RESPOSTAS-1045 item 2): upsertLegacyImportIssuePreservingReasons recebe o Prisma.TransactionClient aberto por withTenantRls(client, tenantId, ...) em applySlice de m02.import.ts e de m02-media.import.ts (único chamador de cada importador), sempre com o tenant da carga. Grava no histórico da pendência já decidida a razão nova (códigos curados coluna:classe, nunca texto da linha), com tenant_id = tenantId; a pendência decidida não muda.",
+  ],
   // B-LEG-M08-05 (E4.23): as 4 chaves do helper da cadeia de notificação (impound.notification-chain-tx.ts), coladas da saída do gerador no head do bloco.
   [
     k("L1", "src/modules/impound/impound.notification-chain-tx.ts", "-.appendNotificationEventTx", "client.auditLog", "auditLog.create", "audit_logs", "PARAMETRO(client)", "×1"),
@@ -1037,10 +1060,6 @@ const NOVAS: ReadonlyMap<string, string> = new Map([
   [
     k("L1", "src/modules/legacy-import/importers/m02.import.ts", "-.applySlice", "tx.impoundProcessChecklistLink", "impoundProcessChecklistLink.create", "impound_process_checklist_links", "PARAMETRO(tx)", "×1"),
     "B-LEG-M02-15a: applySlice recebe tx de withTenantRls(client, tenantId, ...); a criação do link de checklist inclui tenant_id nos dados. O bloco não publica rota nem instancia o repositório com o cliente global.",
-  ],
-  [
-    k("L1", "src/modules/legacy-import/importers/m02.import.ts", "-.applySlice", "tx.legacyImportIssue", "legacyImportIssue.upsert", "legacy_import_issues", "PARAMETRO(tx)", "×1"),
-    "B-LEG-M02-15a: applySlice recebe tx de withTenantRls(client, tenantId, ...); o upsert de issue inclui tenant_id no where (índice único composto) e nos dados. O bloco não publica rota nem instancia o repositório com o cliente global.",
   ],
   [
     k("L1", "src/modules/legacy-import/importers/m02.import.ts", "-.applySlice", "tx.legacyInspectionMap", "legacyInspectionMap.create", "legacy_inspection_maps", "PARAMETRO(tx)", "×1"),
