@@ -626,8 +626,11 @@ if (!connectionString) {
     const serialized = JSON.stringify(captured);
     assert.equal(serialized.includes(seeded[1]!.vehicleId), false, "zero IDs B");
     assert.equal(serialized.includes(seeded[2]!.vehicleId), false, "zero IDs C");
-    assert.equal(serialized.includes('200'), false, "zero km B");
-    assert.equal(serialized.includes('300'), false, "zero km C");
+    assert.deepEqual(
+      captured.map((notification) => (notification.metadata as Record<string, unknown>).effectiveOdometer),
+      [100],
+      "somente o km da organização A entra nos alertas",
+    );
     assert.match(String(captured[0]!.idempotencyKey), new RegExp(`maintenance_due_km:${order.id}:100`));
   });
 }
