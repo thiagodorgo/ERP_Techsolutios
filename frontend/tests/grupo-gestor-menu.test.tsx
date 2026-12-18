@@ -228,7 +228,11 @@ test("GM-MENU-7 a fiação no AppShell.tsx: 1 hook, 1 buildSidebarNav com o 3º 
     /const groupPanelContext = useMemo\(\(\) => \{\n\s*if \(!activeContext \|\| !permissions\.includes\("financial_entries:read"\)\) return null;/,
     "o contexto do hook é gated por financial_entries:read",
   );
-  assert.match(shell, /\}, \[session\?\.user\?\.roles, menu\.items, menu\.governedPaths, groupPanelOrganizations\]\);/, "o useMemo do menu depende do número de pátios");
+  assert.match(
+    shell,
+    /\}, \[session\?\.user\?\.roles, menu\.items, menu\.governedPaths, permissions, groupPanelOrganizations\]\);/,
+    "o useMemo do menu depende das permissões e do número de pátios",
+  );
 });
 
 test("GM-MENU-8 docs/navigation-matrix.md tem UMA linha da tela /group, com financial_entries:read", () => {

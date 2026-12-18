@@ -17,6 +17,7 @@ import { resolveTransition } from "../impound/impound.transitions.js";
 import { AUCTION_MAX_ATTEMPTS } from "../jurisdiction/jurisdiction.defaults.js";
 import { getMemoryReleaseRepositoryForTests } from "../release/release.service.js";
 import { getMemoryBranchRepositoryForTests } from "../branches/branch.service.js";
+import { getMemoryUserAccessScopeStoreForTests } from "../core-saas/services/user-access-scope.service.js";
 import { getMemoryYardRepositoryForTests } from "../yard/yard.service.js";
 import type { ReleaseChargeBasis } from "../release/release.types.js";
 import { auctionReferenceInstant, isAuctionDeadlineReached, isOwnerInitialSatisfied, matchesEventBranch } from "./auction.eligibility.js";
@@ -81,7 +82,21 @@ export class AuctionService {
     private readonly inspectionComplete: AuctionInspectionCompletePort,
     private readonly removalPosted: AuctionRemovalPostedPort,
     private readonly getStatement?: AuctionGetStatementPort,
+    private readonly accessScopes?: UserAccessScopeReader,
   ) {}
+
+  // B-LEG-M06-01c-P2 (P2-1.2) — guarda única de filial/organização antes de qualquer escrita em results/import/withdraw.
+  // Serializa o mesmo predicado de AuctionEventService.publish: evento ausente OU filial fora do escopo ⇒ 404 indistinguível,
+  // ANTES de consultar lote/processo ou gravar. Não escreve; falha fechada (sem reader ⇒ organização toda, legado direto).
+  private async requireEventInScope(actor: AuctionActorContext, eventId: string): Promise<AuctionEventRecord> {
+    const event = await this.repository.getEvent(actor.tenantId, eventId);
+    if (!event) throw new AuctionError(404, "AUCTION_EVENT_NOT_FOUND", "event_not_found", "Auction event was not found.");
+    const scope = await resolveScope(this.accessScopes, actor);
+    if (!scope.organizationWide && !canAccessScopedResource(scope, { branchId: event.branchId })) {
+      throw new AuctionError(404, "AUCTION_EVENT_NOT_FOUND", "event_not_found", "Auction event was not found.");
+    }
+    return event;
+  }
 
   // GET /impound-processes/:id/auction — tentativas + strikeCount derivado + editais designados (impound:read).
   async get(actor: { tenantId: string }, processId: string): Promise<AuctionView> {
@@ -701,6 +716,7 @@ export class AuctionService {
   // B-LEG-M06-04 §2.4 — POST /auction-events/:eventId/results (resultado em lote)
   async recordResults(actor: AuctionActorContext, eventId: string, body: RawRecord): Promise<{ readonly rows: unknown[]; readonly appliedCount: number; readonly failedCount: number }> {
     const normalizedEventId = parseRequiredUuid(eventId, "eventId");
+    await this.requireEventInScope(actor, normalizedEventId);
     const rawResults = Array.isArray((body as { results?: unknown }).results) ? (body as { results: unknown[] }).results : [];
     if (rawResults.length === 0) {
       throw new AuctionError(422, "AUCTION_INVALID", "results_empty", "At least one result must be provided.");
@@ -782,6 +798,7 @@ export class AuctionService {
   // recibos (PENDING/APPLIED/REPLAYED/REJECTED/INTERRUPTED). Retirado o "tudo-ou-nada por arquivo" (R2 §2.1).
   async importResults(actor: AuctionActorContext, eventId: string, body: RawRecord): Promise<{ readonly importId?: string; readonly fileSha256?: string; readonly rowCount: number; readonly appliedCount: number; readonly replayedCount: number; readonly rejectedCount: number; readonly status: string; readonly rows: unknown[]; readonly created: boolean }> {
     const normalizedEventId = parseRequiredUuid(eventId, "eventId");
+    await this.requireEventInScope(actor, normalizedEventId);
     const fileContent = typeof body.content === "string" ? body.content : typeof body.file_content === "string" ? body.file_content : "";
     const fileName = typeof body.file_name === "string" ? body.file_name.trim() : "import.csv";
     if (!fileContent) {
@@ -1005,6 +1022,7 @@ export class AuctionService {
   async withdrawLot(actor: AuctionActorContext, eventId: string, lotId: string, body: RawRecord): Promise<unknown> {
     const normalizedEventId = parseRequiredUuid(eventId, "eventId");
     const normalizedLotId = parseRequiredUuid(lotId, "lotId");
+    await this.requireEventInScope(actor, normalizedEventId);
     const reason = typeof body.reason === "string" ? body.reason.trim() : "";
     if (!reason) {
       throw new AuctionError(422, "AUCTION_INVALID", "withdraw_reason_missing", "O motivo da retirada é obrigatório.");
@@ -1141,6 +1159,7 @@ export function createMemoryAuctionService(): AuctionService {
       const actor = { tenantId, userId: "system", roles: [] as never[], permissions: [] as never[] };
       return memoryChargeService.getStatement(actor, processId, now).catch(() => undefined);
     },
+    getMemoryUserAccessScopeStoreForTests(),
   );
 }
 
@@ -1165,6 +1184,8 @@ async function createPrismaAuctionService(): Promise<AuctionService> {
   const { createPrismaAuctionRepository, createPrismaAuctionPorts } = await import("./auction-prisma.repository.js");
   const { createPrismaImpoundRepository } = await import("../impound/impound-prisma.repository.js");
   const { createDefaultChargeService } = await import("../charging/charge.service.js");
+  const { prisma } = await import("../../database/prisma.js");
+  const { RlsUserAccessScopeRepository } = await import("../core-saas/repositories/user-access-scope.repository.js");
   const [repository, impound, ports, charge] = await Promise.all([
     createPrismaAuctionRepository(),
     createPrismaImpoundRepository(),
@@ -1187,6 +1208,7 @@ async function createPrismaAuctionService(): Promise<AuctionService> {
       const actor = { tenantId, userId: "system", roles: [] as never[], permissions: [] as never[] };
       return charge.getStatement(actor, processId, now).catch(() => undefined);
     },
+    new RlsUserAccessScopeRepository(prisma),
   );
 }
 
@@ -1331,6 +1353,15 @@ export type AuctionEventBalanceSnapshotPort = (
   asOfDate: string, // YYYY-MM-DD
 ) => Promise<{ projectionBalance: string; asOf: string; asOfSource: string; blocked?: "no_current_tariff" } | null>;
 
+// B-LEG-M06-01c-P2 (P2-1.1) — resolução de escopo compartilhada por AuctionService e AuctionEventService.
+// Sem reader (construção direta legada) equivale a organização toda, preservando o comportamento antigo.
+async function resolveScope(reader: UserAccessScopeReader | undefined, actor: AuctionActorContext): Promise<EffectiveUserAccessScope> {
+  if (!reader) {
+    return { organizationWide: true, branchIds: new Set(), yardIds: new Set(), teamIds: new Set(), authorityIds: new Set() };
+  }
+  return resolveActorAccessScope(reader, actor);
+}
+
 export class AuctionEventService {
   constructor(
     private readonly repository: AuctionEventRepository,
@@ -1339,11 +1370,8 @@ export class AuctionEventService {
     private readonly balanceSnapshot?: AuctionEventBalanceSnapshotPort,
   ) {}
 
-  private async resolveScope(actor: AuctionActorContext): Promise<EffectiveUserAccessScope> {
-    if (!this.accessScopes) {
-      return { organizationWide: true, branchIds: new Set(), yardIds: new Set(), teamIds: new Set(), authorityIds: new Set() };
-    }
-    return resolveActorAccessScope(this.accessScopes, actor);
+  private resolveScope(actor: AuctionActorContext): Promise<EffectiveUserAccessScope> {
+    return resolveScope(this.accessScopes, actor);
   }
 
   create(actor: AuctionActorContext, body: RawRecord) {
