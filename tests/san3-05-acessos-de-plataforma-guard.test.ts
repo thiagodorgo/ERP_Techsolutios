@@ -1346,6 +1346,24 @@ const NOVAS: ReadonlyMap<string, string> = new Map([
     k("L2", "src/modules/impound/impound-prisma.repository.ts", "new PrismaYardRepository(this.client)", "INJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound-prisma.repository.ts:new PrismaImpoundRepository(executor) PARAMETRO(executor))", "×1"),
     "B-LEG-M01-05a: mesma instância já inventariada, com origem transitiva atualizada para o executor sob GUC do helper atômico.",
   ],
+  // B-GRV-VEICULO-CUSTODIA-VIRADA: as 4 chaves novas, da saída do guarda no head do bloco; o mesmo conjunto do
+  // change-file b-grv-custodia-virada-t13.json.
+  [
+    k("L1", "src/modules/checklists/yard-checklist.provisioning.ts", "-.ensureLegacyYardChecklistV1Templates", "tx.checklistTemplate", "checklistTemplate.create", "checklist_templates", "PARAMETRO(tx)", "×1"),
+    "B-GRV-VEICULO-CUSTODIA-VIRADA: cria a versão 1 do legado (modelo oculto, archived) da própria organização sob o tx recebido de transação com contexto RLS (assertTenantContext + lockTenantRow no início da função); tenant_id do ator do lote nos dados.",
+  ],
+  [
+    k("L1", "src/modules/checklists/yard-checklist.provisioning.ts", "-.ensureLegacyYardChecklistV1Templates", "tx.checklistTemplateComponent", "checklistTemplateComponent.createMany", "checklist_template_components", "PARAMETRO(tx)", "×1"),
+    "B-GRV-VEICULO-CUSTODIA-VIRADA: cria os componentes da versão 1 do legado no mesmo tx com contexto RLS; tenant_id nos dados.",
+  ],
+  [
+    k("L1", "src/modules/checklists/yard-checklist.provisioning.ts", "-.legacyBaselineExists", "tx", "RAW-SQL($queryRawUnsafe)", "checklist_templates", "PARAMETRO(tx)", "×1"),
+    "B-GRV-VEICULO-CUSTODIA-VIRADA: confere se a versão 1 do legado do tipo já existe, com tenant_id = $1 parametrizado, no tx recebido de transação com contexto RLS; só leitura.",
+  ],
+  [
+    k("L1", "src/modules/legacy-import/importers/legacy-custody-timeline.ts", "-.readLegacyCustodyEvents", "tx", "RAW-SQL($queryRaw)", "custody_events", "PARAMETRO(tx)", "×1"),
+    "B-GRV-VEICULO-CUSTODIA-VIRADA: lê os eventos LEGACY_IMPORT do veículo na cadeia assinada com tenant_id parametrizado no WHERE, no tx da fatia do importador (withTenantRls); só leitura. Provado em tests/b-grv-custodia-virada-db.test.ts (T-06, papel sem bypass e superusuário).",
+  ],
 ]);
 
 const REMOVIDAS_POSTERIORES: ReadonlyMap<string, string> = new Map([
