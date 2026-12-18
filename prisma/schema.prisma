@@ -179,6 +179,7 @@ model Tenant {
   expense_advances                          ExpenseAdvance[]
   mobile_action_receipts                    MobileActionReceipt[]
   mobile_evidences                          MobileEvidence[]
+  tow_intake_action_receipts                TowIntakeActionReceipt[]
   historical_records                        HistoricalRecord[]
   historical_attachments                    HistoricalAttachment[]
   historical_links                          HistoricalLink[]
@@ -476,6 +477,7 @@ model User {
   expense_advances_employee        ExpenseAdvance[]           @relation("ExpenseAdvanceEmployee")
   mobile_action_receipts_actor     MobileActionReceipt[]      @relation("MobileActionReceiptActor")
   mobile_evidences_actor           MobileEvidence[]           @relation("MobileEvidenceActor")
+  tow_intake_action_receipts_actor TowIntakeActionReceipt[]   @relation("TowIntakeActionReceiptActor")
   party_bank_accounts_proposed     PartyBankAccount[]         @relation("PartyBankAccountProposedBy")
   party_bank_accounts_confirmed    PartyBankAccount[]         @relation("PartyBankAccountConfirmedBy")
   party_bank_account_events_actor  PartyBankAccountEvent[]    @relation("PartyBankAccountEventActor")
@@ -4169,6 +4171,25 @@ model MobileActionReceipt {
   @@index([tenant_id, action_type])
   @@index([tenant_id, status])
   @@map("mobile_action_receipts")
+}
+
+// B-LEG-M10-03 (G-1/R4.4) — recibo durável da pré-entrada do guincho. Idempotência por tenant + usuário +
+// client_action_id: reenvio da MESMA ação → `already_applied`; mesmo id com OUTRO payload → 409 conflict.
+// `payload_hash`/`source` têm CHECK e o append-only (trigger) é SQL bruto na migration
+// 20261216120000_tow_intake_action_receipts (não expressáveis em Prisma — precedente mobile_evidences).
+model TowIntakeActionReceipt {
+  tenant_id        String   @db.Uuid
+  actor_user_id    String   @db.Uuid
+  client_action_id String
+  payload_hash     String
+  source           String
+  created_at       DateTime @default(now()) @db.Timestamptz(6)
+  actor_user       User     @relation("TowIntakeActionReceiptActor", fields: [tenant_id, actor_user_id], references: [tenant_id, id], onDelete: Restrict)
+  tenant           Tenant   @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+
+  @@id([tenant_id, actor_user_id, client_action_id])
+  @@index([tenant_id])
+  @@map("tow_intake_action_receipts")
 }
 
 // B-EVIDENCIA-INDICE — F1: índice durável da evidência do app de campo (metadado aceito, recibo de

@@ -4,7 +4,10 @@ import { handleAsyncRoute } from "../core-saas/routes/http.js";
 import { requireAnyPermission, requirePermission } from "../core-saas/middleware/rbac.middleware.js";
 import type { ICoreSaasService } from "../core-saas/services/core-saas-service.interface.js";
 import type { AuthenticatedActor } from "../core-saas/types/core-saas.types.js";
-import { createPersistentRbacContextMiddleware } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
+import {
+  createPersistentRbacContextMiddleware,
+  type PersistentAuthorizationResolver,
+} from "../core-saas/middleware/persistent-rbac-context.middleware.js";
 import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
 import { createDefaultExpenseManagementService } from "../expense-management/expense-management.service.js";
 import { ImpoundChecklistLinkController } from "../impound/impound.checklist-link.controller.js";
@@ -50,7 +53,18 @@ const MOBILE_APP_MIN_SUPPORTED_VERSION = "0.1.0";
 const MOBILE_APP_RECOMMENDED_VERSION = "0.1.0";
 const MOBILE_CATALOG_VERSION = "mobile-catalogs:v1";
 
-export function createMobileRouter(service: ICoreSaasService): Router {
+// B-LEG-M10-03b (R3.2/A-4) — o resolvedor do RBAC persistente fica INJETÁVEL (mesmo padrão de
+// `navigation.routes.ts`): produção usa o resolvedor real; o arnês de memória injeta o grant vigente de
+// `mobile:tow:intake`. Nenhuma guarda `requirePermission` entra como middleware desta rota (G-1 fica no
+// `processAction`, por item).
+type MobileRouterOptions = {
+  readonly resolveAuthorization?: PersistentAuthorizationResolver;
+};
+
+export function createMobileRouter(
+  service: ICoreSaasService,
+  options: MobileRouterOptions = {},
+): Router {
   const router = Router();
   let inventoryServicePromise: ReturnType<typeof createDefaultInventoryService> | undefined;
   let workOrderServicePromise: ReturnType<typeof createDefaultWorkOrderService> | undefined;
@@ -73,7 +87,10 @@ export function createMobileRouter(service: ICoreSaasService): Router {
   // aqui como valem na web. Com o caminho "/mobile" de propósito: este roteador é montado em /api/v1 e um
   // router.use sem caminho consultaria o banco em TODA requisição que o atravessa, inclusive as que não
   // são do app.
-  router.use("/mobile", createPersistentRbacContextMiddleware());
+  router.use("/mobile", createPersistentRbacContextMiddleware({
+    // EM-M1003-B-R4:resolve-authorization — injeta o resolvedor (produção: o real; arnês: grant vigente).
+    resolveAuthorization: options.resolveAuthorization,
+  }));
 
   router.get(
     "/mobile/bootstrap",

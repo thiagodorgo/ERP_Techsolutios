@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m10-03-tow-intake-receipts",
+  "reason": "B-LEG-M10-03 cria recibos duraveis da pre-entrada de guincho com RLS forcado por tenant; entra no censo de medicao.",
+  "decisionRef": "B-LEG-M10-03",
+  "operations": [
+    { "kind": "include", "table": "tow_intake_action_receipts" }
+  ]
+}
