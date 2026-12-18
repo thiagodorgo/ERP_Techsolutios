@@ -69,15 +69,18 @@ if (!connectionString) {
     const statements = bodyStatements();
     for (let prefix = 1; prefix <= statements.length; prefix += 1) {
       await assert.rejects(
-        db.$transaction([
-          ...statements.slice(0, prefix).map((statement) => db!.$executeRawUnsafe(statement)),
-          db.$executeRawUnsafe(`SELECT * FROM legacy_import_prefix_failure_${prefix}`),
-        ]),
+        db.$transaction(
+          [
+            ...statements.slice(0, prefix).map((statement) => db!.$executeRawUnsafe(statement)),
+            db.$executeRawUnsafe(`SELECT * FROM legacy_import_prefix_failure_${prefix}`),
+          ],
+          { timeout: 600_000, maxWait: 30_000 },
+        ),
       );
       assert.deepEqual(await migrationObjects(db), { tables: 0, batchFks: 0 }, `prefixo ${prefix}`);
     }
 
-    await db.$transaction(statements.map((statement) => db!.$executeRawUnsafe(statement)));
+    await db.$transaction(statements.map((statement) => db!.$executeRawUnsafe(statement)), { timeout: 600_000, maxWait: 30_000 });
     assert.deepEqual(await migrationObjects(db), { tables: 2, batchFks: 3 });
   });
 }

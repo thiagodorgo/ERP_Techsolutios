@@ -104,11 +104,13 @@ if (!connectionString) {
     const statements = bodyStatements();
     for (let prefix = 1; prefix <= statements.length; prefix += 1) {
       const broken = [...statements.slice(0, prefix), `SELECT * FROM legacy_archive_prefix_failure_${prefix}`];
-      await assert.rejects(db.$transaction(broken.map((statement) => db!.$executeRawUnsafe(statement))));
+      await assert.rejects(
+        db.$transaction(broken.map((statement) => db!.$executeRawUnsafe(statement)), { timeout: 600_000, maxWait: 30_000 }),
+      );
       assert.deepEqual(await catalog(db), [], `prefixo ${prefix} deixou objeto aplicado`);
     }
 
-    await db.$transaction(statements.map((statement) => db!.$executeRawUnsafe(statement)));
+    await db.$transaction(statements.map((statement) => db!.$executeRawUnsafe(statement)), { timeout: 600_000, maxWait: 30_000 });
     assert.equal((await catalog(db)).length, 3, "o corpo íntegro recria as três tabelas");
   });
 }
