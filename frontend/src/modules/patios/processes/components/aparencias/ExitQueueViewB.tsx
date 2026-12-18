@@ -118,7 +118,7 @@ export function ExitQueueViewB(props: ExitQueueViewProps) {
                 <AggregatesFallback load={load} />
               )}
               {aggregates && isOther ? (
-                <p style={{ ...analyticNoteStyle, marginTop: 6 }}>Azul: outro destino · roxo: ordem judicial.</p>
+                <p style={{ ...analyticNoteStyle, marginTop: 6 }}>Verde: outro destino · vermelho: ordem judicial.</p>
               ) : null}
             </section>
 
