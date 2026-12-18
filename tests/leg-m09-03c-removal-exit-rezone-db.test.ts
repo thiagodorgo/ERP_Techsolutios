@@ -2,9 +2,13 @@ import "dotenv/config";
 
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import test from "node:test";
+import test, { after } from "node:test";
 
 const connectionString = process.env.DATABASE_URL;
+
+after(async () => {
+  if (sharedHarness) await cleanup(await sharedHarness);
+});
 
 if (!connectionString) {
   test("B-LEG-M09-03c exige DATABASE_URL", { skip: "Defina DATABASE_URL para executar a suíte -db." });
@@ -205,8 +209,6 @@ if (!connectionString) {
 
 type Harness = Awaited<ReturnType<typeof bootstrap>>;
 let sharedHarness: Promise<Awaited<ReturnType<typeof bootstrapFresh>>> | undefined;
-let teardownCalls = 0;
-const expectedTeardownCalls = 8;
 
 async function bootstrap(databaseUrl: string) {
   sharedHarness ??= bootstrapFresh(databaseUrl);
@@ -292,8 +294,10 @@ async function seedProcess(h: Harness, removalAmount: string, exitAmount: string
 }
 
 async function teardown(h: Harness): Promise<void> {
-  teardownCalls += 1;
-  if (teardownCalls < expectedTeardownCalls) return;
+  void h;
+}
+
+async function cleanup(h: Harness): Promise<void> {
   try {
     for (const tenantId of h.tenantIds) {
       await h.client.$transaction(async (tx) => {
