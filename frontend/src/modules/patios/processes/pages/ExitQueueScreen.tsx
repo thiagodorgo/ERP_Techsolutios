@@ -19,9 +19,9 @@ import { ExitQueueViewA, OtherQueueLink } from "../components/aparencias/ExitQue
 import type { ExitQueueViewProps } from "../components/aparencias/ExitQueueViewA";
 import { ExitQueueViewB } from "../components/aparencias/ExitQueueViewB";
 import { ExitQueueViewC } from "../components/aparencias/ExitQueueViewC";
-import type { ListFocus } from "../components/aparencias/ProcessosViewA";
+import type { ListFocus } from "../components/aparencias/processos.shared";
 import { formatDate, formatDateTime } from "../processes.adapter";
-import { applyExitFocus, daysUntilExit, NO_SERVER_DATA } from "../processes.list";
+import { applyExitFocus, daysUntilExit, NO_SERVER_DATA } from "../exit-queue.list";
 import type { ExitQueue, ProcessExitDestinationType, ProcessListItem, ProcessesFilters } from "../processes.types";
 import { useProcesses } from "../useProcesses";
 

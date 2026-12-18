@@ -9,12 +9,12 @@ import { DenseTable } from "../../../../../components/dense-list";
 import { KpiStatCard, PageHeader, StatePanel } from "../../../../../components/patterns";
 import { Card, Skeleton } from "../../../../../components/ui";
 import { formatCount } from "../../processes.adapter";
-import { EXIT_INDICATOR_LABELS, exitIndicatorFilters, NO_SERVER_DATA } from "../../processes.list";
-import type { ExitIndicatorKey } from "../../processes.list";
+import { EXIT_INDICATOR_LABELS, exitIndicatorFilters, NO_SERVER_DATA } from "../../exit-queue.list";
+import type { ExitIndicatorKey } from "../../exit-queue.list";
 import type { ExitQueue, ProcessesFilters, ProcessListItem } from "../../processes.types";
 import { useProcessCounts } from "../../useProcesses";
-import { FocusChipBar, IndicatorCard, ProcessosBanners } from "./ProcessosViewA";
-import type { IndicatorTone, ListFocus } from "./ProcessosViewA";
+import { FocusChipBar, IndicatorCard, ListBanners } from "./processos.shared";
+import type { IndicatorTone, ListFocus } from "./processos.shared";
 
 // B-LEG-M01-01 (fatia 01c) — Outros destinos (fila R) e Ordens judiciais (fila O), aparência A · "Lista padrão com
 // indicadores" (referência aprovada `screen-refs/outros-destinos-ordens-judiciais-3opcoes.reference.html`, opção A; molde
@@ -279,9 +279,9 @@ export function ExitQueueViewA(props: ExitQueueViewProps) {
         <ExitForbidden queue={queue} />
       ) : (
         <>
-          <ProcessosBanners error={null} stale={props.stale} lastUpdatedAt={props.lastUpdatedAt} denied={false} onRetry={props.onRetry} />
+          <ListBanners error={null} stale={props.stale} lastUpdatedAt={props.lastUpdatedAt} denied={false} onRetry={props.onRetry} noun={EXIT_QUEUE_COPY[queue].noun} />
           <ExitIndicatorRow queue={queue} indicators={indicators} counts={counts} focus={focus} onFocus={onFocus} onClearFocus={onClearFocus} today={today} disabled={Boolean(error)} />
-          <ExitRetry error={error} onRetry={props.onRetry} />
+          <ExitRetry queue={queue} error={error} onRetry={props.onRetry} />
           <ExitListCard {...props} />
           <ExitQueueNotice queue={queue} otherQueueLink={otherQueueLink} />
         </>
@@ -291,7 +291,7 @@ export function ExitQueueViewA(props: ExitQueueViewProps) {
 }
 
 /** Erro da lista: o "tentar de novo" fica acima da lista (os números já estão neutros). */
-export function ExitRetry({ error, onRetry }: { readonly error: string | null; readonly onRetry: () => void }) {
+export function ExitRetry({ queue, error, onRetry }: { readonly queue: ExitQueue; readonly error: string | null; readonly onRetry: () => void }) {
   if (!error) return null;
-  return <ProcessosBanners error={error} stale={false} lastUpdatedAt={null} denied={false} onRetry={onRetry} />;
+  return <ListBanners error={error} stale={false} lastUpdatedAt={null} denied={false} onRetry={onRetry} noun={EXIT_QUEUE_COPY[queue].noun} />;
 }

@@ -3,7 +3,7 @@ import { useMemo } from "react";
 import { ColumnBars, ProportionBars } from "../../../../../components/charts";
 import type { ColumnBarTone } from "../../../../../components/charts";
 import { formatCount } from "../../processes.adapter";
-import { destinationFilters, monthFilters, monthLongLabel, monthShortLabel, NO_SERVER_DATA, yardDaysFilters } from "../../processes.list";
+import { destinationFilters, monthFilters, monthLongLabel, monthShortLabel, NO_SERVER_DATA, yardDaysFilters } from "../../exit-queue.list";
 import type { ExitAggregates, ProcessesFilters } from "../../processes.types";
 import { useExitAggregates, useProcessCounts } from "../../useProcesses";
 import type { ExitAggregatesLoad } from "../../useProcesses";
@@ -17,8 +17,9 @@ import {
   ExitQueueNotice,
   type ExitQueueViewProps,
   ExitRetry,
+  EXIT_QUEUE_COPY,
 } from "./ExitQueueViewA";
-import { ProcessosBanners } from "./ProcessosViewA";
+import { ListBanners } from "./processos.shared";
 
 // B-LEG-M01-01 (fatia 01c) — Outros destinos / Ordens judiciais, aparência B · "Lista com painel analítico" (referência
 // aprovada `screen-refs/outros-destinos-ordens-judiciais-3opcoes.reference.html`, opção B). Os mesmos indicadores e a
@@ -75,12 +76,12 @@ export function ExitQueueViewB(props: ExitQueueViewProps) {
         <ExitForbidden queue={queue} />
       ) : (
         <>
-          <ProcessosBanners error={null} stale={props.stale} lastUpdatedAt={props.lastUpdatedAt} denied={false} onRetry={props.onRetry} />
+          <ListBanners error={null} stale={props.stale} lastUpdatedAt={props.lastUpdatedAt} denied={false} onRetry={props.onRetry} noun={EXIT_QUEUE_COPY[queue].noun} />
           <ExitIndicatorRow queue={queue} indicators={indicators} counts={counts} focus={focus} onFocus={onFocus} onClearFocus={onClearFocus} today={today} disabled={Boolean(error)} />
           <p style={{ margin: "-4px 0 12px", fontSize: 12, color: "var(--text-secondary)" }}>
             Tendência: <strong>{trendText ?? NO_SERVER_DATA}</strong>
           </p>
-          <ExitRetry error={error} onRetry={props.onRetry} />
+          <ExitRetry queue={queue} error={error} onRetry={props.onRetry} />
 
           <div style={{ display: "grid", gridTemplateColumns: "1.1fr 1fr 1fr", gap: 12, marginBottom: 14 }}>
             <section style={analyticCardStyle} aria-label={isOther ? "Saídas por mês" : "Ordens por mês"} data-grafico="saidas-por-mes">

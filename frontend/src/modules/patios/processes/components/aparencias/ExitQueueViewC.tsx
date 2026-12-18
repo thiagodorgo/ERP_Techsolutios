@@ -6,8 +6,8 @@ import { CategoryDonut, ProportionBars } from "../../../../../components/charts"
 import { DenseExpandableRow } from "../../../../../components/dense-list";
 import type { DenseColumn } from "../../../../../components/dense-list";
 import { formatCount } from "../../processes.adapter";
-import { destinationFilters, EXIT_INDICATOR_LABELS, exitIndicatorFilters, monthFilters, monthLongLabel } from "../../processes.list";
-import type { ExitIndicatorKey } from "../../processes.list";
+import { destinationFilters, EXIT_INDICATOR_LABELS, exitIndicatorFilters, monthFilters, monthLongLabel } from "../../exit-queue.list";
+import type { ExitIndicatorKey } from "../../exit-queue.list";
 import type { ProcessListItem } from "../../processes.types";
 import { useExitAggregates, useProcessCounts } from "../../useProcesses";
 import {
@@ -18,13 +18,14 @@ import {
   ExitQueueNotice,
   type ExitQueueViewProps,
   ExitRetry,
+  EXIT_QUEUE_COPY,
   NEW_PASSAGE_LABEL,
   NoServerIndicator,
   TERM_PENDING_LABEL,
 } from "./ExitQueueViewA";
 import { AggregatesFallback, analyticNoteStyle, withAggregatePeriod } from "./ExitQueueViewB";
-import { IndicatorCard, ProcessosBanners } from "./ProcessosViewA";
-import type { IndicatorTone } from "./ProcessosViewA";
+import { IndicatorCard, ListBanners } from "./processos.shared";
+import type { IndicatorTone } from "./processos.shared";
 
 // B-LEG-M01-01 (fatia 01c) — Outros destinos / Ordens judiciais, aparência C · "Fila do que falta depois da saída"
 // (referência aprovada `screen-refs/outros-destinos-ordens-judiciais-3opcoes.reference.html`, opção C). Quatro blocos do
@@ -178,9 +179,9 @@ export function ExitQueueViewC(props: ExitQueueViewProps) {
         <ExitForbidden queue={queue} />
       ) : (
         <>
-          <ProcessosBanners error={null} stale={props.stale} lastUpdatedAt={props.lastUpdatedAt} denied={false} onRetry={props.onRetry} />
+          <ListBanners error={null} stale={props.stale} lastUpdatedAt={props.lastUpdatedAt} denied={false} onRetry={props.onRetry} noun={EXIT_QUEUE_COPY[queue].noun} />
           {blockRow}
-          <ExitRetry error={error} onRetry={props.onRetry} />
+          <ExitRetry queue={queue} error={error} onRetry={props.onRetry} />
           <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) 280px", gap: 14, alignItems: "start" }}>
             <div style={{ minWidth: 0 }}>
               <ExitListCard {...props} table={table} />
