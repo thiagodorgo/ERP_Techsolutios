@@ -743,6 +743,15 @@ export class ChargeService {
     const normalizedProcessId = parseRequiredUuid(processId, "processId");
     const normalizedSettlementId = parseRequiredUuid(settlementId, "settlementId");
     await this.assertProcessInScope(actor, normalizedProcessId, settlementNotFoundError); // recorte-patio-03r receipt
+    return this.readSettlementReceiptInScope(actor, normalizedProcessId, normalizedSettlementId);
+  }
+
+  // Leitura do recibo DEPOIS do portão (cada método de ator chama o portão uma vez; este helper não é de ator).
+  private async readSettlementReceiptInScope(
+    actor: ChargeActorContext,
+    normalizedProcessId: string,
+    normalizedSettlementId: string,
+  ): Promise<ManualSettlementReceipt> {
     const runner = await this.resolveSettlementUnit();
     // B-LEG-M03-03r — o recibo é lido enquanto a unidade segura processo, pátio e ator com o recorte decidido.
     const stored = await this.withActorReadUnit(actor, normalizedProcessId, settlementNotFoundError, async (scope) => {
@@ -759,7 +768,10 @@ export class ChargeService {
   // mesmos guards, o mesmo recorte e o mesmo 404 uniforme da leitura do recibo (outra organização/pátio,
   // processo divergente ou recibo inexistente). A referência vem só do snapshot: nunca da filial viva.
   async getSettlementReceiptLogo(actor: ChargeActorContext, processId: string, settlementId: string): Promise<ReceiptLogoFile> {
-    const receipt = await this.getSettlementReceipt(actor, processId, settlementId);
+    const normalizedProcessId = parseRequiredUuid(processId, "processId");
+    const normalizedSettlementId = parseRequiredUuid(settlementId, "settlementId");
+    await this.assertProcessInScope(actor, normalizedProcessId, settlementNotFoundError); // recorte-patio-03r receipt-logo
+    const receipt = await this.readSettlementReceiptInScope(actor, normalizedProcessId, normalizedSettlementId);
     if (receipt.version !== 2 || !receipt.letterhead.branchId || !receipt.letterhead.logoAttachmentId) {
       throw settlementLogoNotFoundError();
     }
