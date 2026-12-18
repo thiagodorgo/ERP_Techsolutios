@@ -17,6 +17,8 @@ export type MaintenanceOrder = {
   readonly completedAt: string | null;
   readonly cost: number | null;
   readonly supplier: string | null;
+  // B-FROTA-COMPRAS (a): vínculo tipado ao cadastro de fornecedores (null = só texto livre).
+  readonly supplierId: string | null;
   readonly odometer: number | null;
   // Ω4C PR-06 — data prevista da PRÓXIMA manutenção (por tempo; por-KM é PR-16). Dispara a notificação no backend.
   readonly nextDueAt: string | null;
@@ -122,6 +124,8 @@ export type MaintenanceOrderCreatePayload = {
   readonly scheduledFor?: string;
   readonly odometer?: number;
   readonly supplier?: string;
+  // Vínculo ao cadastro: id do fornecedor; `null` desfaz o vínculo (só na edição).
+  readonly supplierId?: string | null;
   readonly isActive?: boolean;
   // Ω4C PR-06 — próxima manutenção (por tempo). Com data, o backend cria a notificação agendada (sempre PRIVADA;
   // não há visibilidade no contrato — broadcast tenant-wide exige notifications:create pela rota do motor).

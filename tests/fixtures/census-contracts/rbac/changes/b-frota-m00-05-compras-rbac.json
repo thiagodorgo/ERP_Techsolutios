@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "b-frota-m00-05-compras-rbac",
+  "reason": "B-FROTA-COMPRAS fatia (a): registra a identidade suppliers:workshop (marcar/desmarcar oficina e editar especialidades do fornecedor) no contrato RBAC aprovado, catalog-only, imediatamente após suppliers:update, SEM concedê-la por papel: nasce bloqueada para super_admin, platform_admin e tenant_admin (DEFAULT_ADMIN_PERMISSIONS exclui a chave); a concessão é explícita, por pessoa.",
+  "decisionRef": "D-DONO-1612-FROTA-COMPRAS",
+  "operations": [
+    { "kind": "catalog-only", "key": "suppliers:workshop", "after": "suppliers:update" }
+  ]
+}
