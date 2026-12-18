@@ -33,6 +33,13 @@ import {
 //                fora das classes do edital ficam de fora (anti-duplicação);
 //   T-ED-db-03 — unitIds restringe à subárvore autorizada, ignorando pátio/irmã, o braço histórico
 //                não participa e a ordem estável é due_at DESC + id ASC (M-ED-04); total é pré-LIMIT.
+// B-GRV-TESTES-914 (histórico pré-virada no escopo):
+//   T-914-DB-01..03 — console: pátio pelo de-para único do `ve_patio`, fail-closed nas formas ruins e o
+//                     promovido no pátio do processo vivo;
+//   T-914-DB-04..06 — portal: o registro antigo entra só pela unidade (`ve_uop` → AuthorityUnit único) e o
+//                     promovido pela unidade da OS do processo;
+//   T-914-DB-07..09 — as três sondas da ERR-A: pátio compartilhado, unidade de outro órgão no mesmo pátio e
+//                     pátio exclusivo sem unidade ficam fora (sem fonte de pátio de um órgão só; nunca default_yard_id).
 // -----------------------------------------------------------------------------------------------
 
 const connectionString = process.env.DATABASE_URL;
@@ -229,7 +236,7 @@ function plates(result: { rows: ReadonlyArray<{ plate: string | null }> }): stri
 }
 
 if (!connectionString) {
-  test("T-ED-db-01..03 · repositório Prisma do edital mensal exige DATABASE_URL e CREATE DATABASE", {
+  test("T-ED-db-01..03 e T-914-DB-01..09 · repositório Prisma do edital mensal exige DATABASE_URL e CREATE DATABASE", {
     skip: "Defina DATABASE_URL para executar os testes -db do edital mensal (PrismaNotificationEdictRepository).",
   });
 } else {
