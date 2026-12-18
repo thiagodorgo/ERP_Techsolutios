@@ -455,6 +455,7 @@ export function ManutencaoPage() {
           canDeleteAttachments={canUpdate}
           canLaunchPayable={can("financial_titles:create")}
           canRemovePayable={can("financial_titles:update")}
+          canLinkSupplier={can("suppliers:read")}
           onClose={closeModal}
           onSaved={() => {
             closeModal();
