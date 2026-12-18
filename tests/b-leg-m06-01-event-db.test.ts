@@ -370,16 +370,16 @@ test("T-02 -db: busca, ordem, paginação e contagem de lotes no Postgres", asyn
   const tenantId = await createTenant();
   const actor = { tenantId, userId: randomUUID(), roles: ["tenant_admin"], permissions: [] } as const;
   const created = [];
-  for (const [index, auctionOn] of ["2026-12-03", "2026-12-01", "2026-12-02", "2026-11-30", "2026-12-05", "2026-12-04"].entries())
+  for (const [index, auctionOn] of ["2099-12-03", "2099-12-01", "2099-12-02", "2099-11-30", "2099-12-05", "2099-12-04"].entries())
     created.push(await service.create(actor, { name: `Certame ${index}`, auction_on: auctionOn,
-      ...(index === 2 ? { edict_on: "2026-11-02", classification: "UNRECOVERABLE" } : {}), client_action_id: randomUUID() }));
+      ...(index === 2 ? { edict_on: "2099-11-02", classification: "UNRECOVERABLE" } : {}), client_action_id: randomUUID() }));
   await service.addLot(actor, created[1].event.id, { process_id: await seedProcess(tenantId) });
   await service.addLot(actor, created[1].event.id, { process_id: await seedProcess(tenantId) });
   const names = async (query: Record<string, string>) => (await service.list(actor, query)).items.map((row) => row.event.name);
   assert.deepEqual(await names({ search: "Certame 4" }), ["Certame 4"]);
   assert.deepEqual(await names({ search: created[3].event.id }), ["Certame 3"]);
-  assert.deepEqual(await names({ search: "2026-11-02" }), ["Certame 2"]);
-  assert.deepEqual(await names({ search: "2026-12-05" }), ["Certame 4"]);
+  assert.deepEqual(await names({ search: "2099-11-02" }), ["Certame 2"]);
+  assert.deepEqual(await names({ search: "2099-12-05" }), ["Certame 4"]);
   assert.deepEqual(await names({ search: "unrecoverable" }), ["Certame 2"]);
   assert.deepEqual(await names({ search: "nada casa" }), []);
   assert.deepEqual(await names({ sort: "auction_on", order: "asc" }), ["Certame 3", "Certame 1", "Certame 2", "Certame 0", "Certame 5", "Certame 4"]);
