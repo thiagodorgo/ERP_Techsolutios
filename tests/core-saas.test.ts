@@ -96,6 +96,7 @@ const CHAVES_ADMIN_BLOQUEADAS = [
   ...CHAVES_M01,
   "mobile:tow:intake",
   "auction:send_lot",
+  "suppliers:workshop",
 ];
 const CHAVES_FORA_DA_ORDEM_CATALOGO = [...CHAVES_DE_APRESENTACAO, ...CHAVES_M01];
 const CATALOGO_SEM_CHAVES_ADMIN_BLOQUEADAS = PERMISSION_CATALOG.filter(
@@ -108,6 +109,7 @@ test("mantem catalogo de permissoes integro", () => {
     RBAC_APROVADO.CATALOG_ORDER,
   );
   assert.deepEqual(RBAC_APROVADO.CATALOG_ONLY_PERMISSIONS, [
+    "suppliers:workshop",
     ...FLEET_SCREEN_PERMISSION_KEYS,
     "auction:send_lot",
     "mobile:tow:intake",
