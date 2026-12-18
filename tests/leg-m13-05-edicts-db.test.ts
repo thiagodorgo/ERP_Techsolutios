@@ -90,6 +90,8 @@ type VivoSeed = {
   readonly dueAt: Date;
   readonly status?: string;
   readonly notificationId?: string;
+  readonly yardId?: string | null;
+  readonly branchId?: string | null;
 };
 
 async function seedVivo(db: any, seed: VivoSeed): Promise<{ processId: string; notificationId: string }> {
@@ -98,14 +100,16 @@ async function seedVivo(db: any, seed: VivoSeed): Promise<{ processId: string; n
       tenant_id, profile_id, origin_authority, vehicle_unidentified, unidentified_reason,
       status, entered_at, custody_seq_head, custody_hash_head,
       removal_document_number, owner_name, vehicle_plate, vehicle_chassis,
-      vehicle_brand, vehicle_model, vehicle_color, financial_institution_id, service_order_id
+      vehicle_brand, vehicle_model, vehicle_color, financial_institution_id, service_order_id,
+      yard_id, branch_id
     )
     VALUES (
       ${seed.tenantId}::uuid, ${seed.profileId}::uuid, 'Autoridade', false, NULL,
       'ACTIVE_CUSTODY', now(), 1, ${CUSTODY_HASH},
       ${seed.drv ?? null}, ${seed.ownerName ?? null}, ${seed.plate}, ${seed.chassis ?? null},
       ${seed.brand ?? null}, ${seed.model ?? null}, ${seed.color ?? null},
-      ${seed.financialInstitutionId ?? null}::uuid, ${seed.serviceOrderId ?? null}::uuid
+      ${seed.financialInstitutionId ?? null}::uuid, ${seed.serviceOrderId ?? null}::uuid,
+      ${seed.yardId ?? null}::uuid, ${seed.branchId ?? null}::uuid
     )
     RETURNING id::text
   `;
@@ -126,6 +130,8 @@ type HistoricoSeed = {
   readonly plate: string;
   readonly drv?: string | null;
   readonly branchId?: string | null;
+  // B-GRV-TESTES-914: campos crus do payload antigo (`ve_patio`, `ve_uop`), inclusive número JSON.
+  readonly extra?: Record<string, unknown>;
 };
 
 async function seedHistorico(db: any, seed: HistoricoSeed): Promise<string> {
@@ -137,6 +143,7 @@ async function seedHistorico(db: any, seed: HistoricoSeed): Promise<string> {
     ve_veic_marca: "MARCA",
     ve_veic_modelo: "MODELO",
     ve_veic_cor: "COR",
+    ...(seed.extra ?? {}),
   };
   const rows = await db.$queryRaw<Array<{ id: string }>>`
     INSERT INTO historical_records (
@@ -163,20 +170,62 @@ async function seedPromotionLink(db: any, seed: { tenantId: string; historicalRe
   `;
 }
 
-async function seedAuthorityUnit(db: any, tenantId: string, kind: string, name: string, parentId?: string | null): Promise<string> {
+async function seedAuthorityUnit(db: any, tenantId: string, kind: string, name: string, parentId?: string | null, defaultYardId?: string | null): Promise<string> {
   const rows = await db.$queryRaw<Array<{ id: string }>>`
-    INSERT INTO authority_units (tenant_id, kind, name, parent_unit_id)
-    VALUES (${tenantId}::uuid, ${kind}, ${name}, ${parentId ?? null}::uuid) RETURNING id::text
+    INSERT INTO authority_units (tenant_id, kind, name, parent_unit_id, default_yard_id)
+    VALUES (${tenantId}::uuid, ${kind}, ${name}, ${parentId ?? null}::uuid, ${defaultYardId ?? null}::uuid) RETURNING id::text
   `;
   return rows[0]!.id;
 }
 
-async function seedWorkOrder(db: any, tenantId: string, code: string, title: string, unitId: string): Promise<string> {
+async function seedWorkOrder(db: any, tenantId: string, code: string, title: string, unitId: string | null): Promise<string> {
   const rows = await db.$queryRaw<Array<{ id: string }>>`
     INSERT INTO work_orders (tenant_id, code, title, authority_unit_id)
     VALUES (${tenantId}::uuid, ${code}, ${title}, ${unitId}::uuid) RETURNING id::text
   `;
   return rows[0]!.id;
+}
+
+// B-GRV-TESTES-914 — semente do vínculo do registro antigo: filial, pátio, lote de carga e de-para
+// (`legacy_record_maps`, origem `patio_legacy`, chave normalizada como o importador grava).
+async function seedBranch(db: any, tenantId: string, name: string): Promise<string> {
+  const rows = await db.$queryRaw<Array<{ id: string }>>`
+    INSERT INTO branches (tenant_id, name, code) VALUES (${tenantId}::uuid, ${name}, ${slugUnique("br")}) RETURNING id::text
+  `;
+  return rows[0]!.id;
+}
+
+async function seedYard(db: any, tenantId: string, name: string, branchId: string | null): Promise<string> {
+  const rows = await db.$queryRaw<Array<{ id: string }>>`
+    INSERT INTO yards (tenant_id, name, address, branch_id) VALUES (${tenantId}::uuid, ${name}, 'Rua de teste', ${branchId}::uuid) RETURNING id::text
+  `;
+  return rows[0]!.id;
+}
+
+async function seedImportBatch(db: any, tenantId: string): Promise<string> {
+  const rows = await db.$queryRaw<Array<{ id: string }>>`
+    INSERT INTO legacy_import_batches (tenant_id, source_snapshot, extractor_version, transformer_version, dictionary_version, scope)
+    VALUES (${tenantId}::uuid, 'snap-t914', 'x1', 't1', 'd1', 'archive') RETURNING id::text
+  `;
+  return rows[0]!.id;
+}
+
+async function seedMap(
+  db: any,
+  seed: { tenantId: string; batchId: string; sourceTable: "patios" | "uop"; sourceKey: string; targetModel: string; targetId: string; sourceSystem?: string },
+): Promise<void> {
+  const normalized = /^\d+$/.test(seed.sourceKey.trim()) ? seed.sourceKey.trim().replace(/^0+(?=\d)/, "") : seed.sourceKey.trim().toUpperCase();
+  await db.$executeRaw`
+    INSERT INTO legacy_record_maps (tenant_id, source_system, source_table, source_key, source_key_normalized, target_model, target_id, relation_type, import_batch_id)
+    VALUES (${seed.tenantId}::uuid, ${seed.sourceSystem ?? "patio_legacy"}, ${seed.sourceTable}, ${seed.sourceKey}, ${normalized},
+            ${seed.targetModel}, ${seed.targetId}::uuid, '1:1', ${seed.batchId}::uuid)
+  `;
+}
+
+const IN_MONTH = new Date("2026-11-12T12:00:00.000Z");
+
+function plates(result: { rows: ReadonlyArray<{ plate: string | null }> }): string[] {
+  return result.rows.map((row) => row.plate ?? "").sort();
 }
 
 if (!connectionString) {
@@ -395,5 +444,257 @@ if (!connectionString) {
     // Vetor vazio = conjunto vazio (fail-closed), nunca "organização inteira".
     const empty = await repo.list(query(tenantT, { unitIds: [] }));
     assert.equal(empty.total, 0, "unitIds vazio é conjunto vazio");
+  });
+
+  // ── B-GRV-TESTES-914 — histórico pré-virada no escopo de pátio (console) e de unidade (portal) ──────────────
+  // Organização A: filial F com pátios A1 e A2; de-para `patios/7`→A1, `patios/8`→A2, `patios/9`→A1 e A2
+  // (ambíguo). Organização B: `patios/7`→B1 e `patios/12`→B1 (a chave 12 não existe em A).
+  type ConsoleWorld = { tenantA: string; tenantB: string; branchF: string; yardA1: string; yardA2: string; profileA: string };
+
+  async function consoleWorld(label: string): Promise<ConsoleWorld> {
+    const tenantA = await seedTenant(db, `${label}-a`);
+    const tenantB = await seedTenant(db, `${label}-b`);
+    const branchF = await seedBranch(db, tenantA, "Filial F");
+    const yardA1 = await seedYard(db, tenantA, "Pátio A1", branchF);
+    const yardA2 = await seedYard(db, tenantA, "Pátio A2", branchF);
+    const branchB = await seedBranch(db, tenantB, "Filial B");
+    const yardB1 = await seedYard(db, tenantB, "Pátio B1", branchB);
+    const batchA = await seedImportBatch(db, tenantA);
+    const batchB = await seedImportBatch(db, tenantB);
+    await seedMap(db, { tenantId: tenantA, batchId: batchA, sourceTable: "patios", sourceKey: "7", targetModel: "Yard", targetId: yardA1 });
+    await seedMap(db, { tenantId: tenantA, batchId: batchA, sourceTable: "patios", sourceKey: "8", targetModel: "Yard", targetId: yardA2 });
+    await seedMap(db, { tenantId: tenantA, batchId: batchA, sourceTable: "patios", sourceKey: "9", targetModel: "Yard", targetId: yardA1 });
+    await seedMap(db, { tenantId: tenantA, batchId: batchA, sourceTable: "patios", sourceKey: "9", targetModel: "Yard", targetId: yardA2 });
+    await seedMap(db, { tenantId: tenantB, batchId: batchB, sourceTable: "patios", sourceKey: "7", targetModel: "Yard", targetId: yardB1 });
+    await seedMap(db, { tenantId: tenantB, batchId: batchB, sourceTable: "patios", sourceKey: "12", targetModel: "Yard", targetId: yardB1 });
+    const profileA = await seedProfile(db, tenantA, `Perfil ${label}`);
+    return { tenantA, tenantB, branchF, yardA1, yardA2, profileA };
+  }
+
+  async function oldVehicle(tenantId: string, plate: string, extra: Record<string, unknown>, branchId: string | null = null): Promise<string> {
+    return seedHistorico(db, { tenantId, sourceKey: `${plate}-${randomUUID().slice(0, 6)}`, recordClass: "historical", businessDate: IN_MONTH, plate, branchId, extra });
+  }
+
+  test("T-914-DB-01 pátio só vê registro antigo com de-para único para o próprio pátio", async () => {
+    assert.ok(db && role, "depende do setup");
+    const repo = new PrismaNotificationEdictRepository(role!.client);
+    const w = await consoleWorld("t914-01");
+    await oldVehicle(w.tenantA, "P7A1", { ve_patio: "7" });
+    await oldVehicle(w.tenantA, "P07A1", { ve_patio: "07" });
+    await oldVehicle(w.tenantA, "P8A2", { ve_patio: "8" });
+    await oldVehicle(w.tenantB, "P7B1", { ve_patio: "7" });
+
+    const a1 = await repo.list(query(w.tenantA, { allowedBranchIds: [], allowedYardIds: [w.yardA1] }));
+    assert.deepEqual(plates(a1), ["P07A1", "P7A1"], "A1 vê só os antigos cujo ve_patio tem de-para único para A1");
+    assert.ok(a1.rows.every((row) => row.arm === "historico" && row.processId === null));
+
+    const a2 = await repo.list(query(w.tenantA, { allowedBranchIds: [], allowedYardIds: [w.yardA2] }));
+    assert.deepEqual(plates(a2), ["P8A2"], "A2, na mesma filial, não vê os de A1");
+
+    const none = await repo.list(query(w.tenantA, { allowedBranchIds: [], allowedYardIds: [] }));
+    assert.equal(none.total, 0, "escopo presente e vazio continua vazio");
+  });
+
+  test("T-914-DB-02 vínculo ausente, zero, não numérico, ambíguo ou de outra organização fica fora", async () => {
+    assert.ok(db && role, "depende do setup");
+    const repo = new PrismaNotificationEdictRepository(role!.client);
+    const w = await consoleWorld("t914-02");
+    await oldVehicle(w.tenantA, "OK-STR", { ve_patio: "7" });
+    await oldVehicle(w.tenantA, "OK-SPACE", { ve_patio: " 7 " });
+    await oldVehicle(w.tenantA, "OK-NUM", { ve_patio: 7 });
+    const outside = ["NO-KEY", "ZERO", "ZEROS", "ALPHA", "DECIMAL", "AMBIG", "OTHER-ORG", "NULL", "EMPTY", "NEG"];
+    await oldVehicle(w.tenantA, "NO-KEY", {});
+    await oldVehicle(w.tenantA, "ZERO", { ve_patio: "0" });
+    await oldVehicle(w.tenantA, "ZEROS", { ve_patio: "000" });
+    await oldVehicle(w.tenantA, "ALPHA", { ve_patio: "x7" });
+    await oldVehicle(w.tenantA, "DECIMAL", { ve_patio: 7.5 });
+    await oldVehicle(w.tenantA, "AMBIG", { ve_patio: "9" });
+    await oldVehicle(w.tenantA, "OTHER-ORG", { ve_patio: "12" });
+    await oldVehicle(w.tenantA, "NULL", { ve_patio: null });
+    await oldVehicle(w.tenantA, "EMPTY", { ve_patio: "" });
+    await oldVehicle(w.tenantA, "NEG", { ve_patio: "-7" });
+
+    const a1 = await repo.list(query(w.tenantA, { allowedBranchIds: [], allowedYardIds: [w.yardA1] }));
+    assert.deepEqual(plates(a1), ["OK-NUM", "OK-SPACE", "OK-STR"], "só a chave numérica com destino único em A1 entra");
+    const a2 = await repo.list(query(w.tenantA, { allowedBranchIds: [], allowedYardIds: [w.yardA2] }));
+    assert.deepEqual(plates(a2), [], "a chave ambígua 9 não entra em A2");
+    const both = await repo.list(query(w.tenantA, { allowedBranchIds: [], allowedYardIds: [w.yardA1, w.yardA2] }));
+    assert.deepEqual(plates(both), ["OK-NUM", "OK-SPACE", "OK-STR"], "nem com os dois pátios a ambígua entra");
+
+    const wide = await repo.list(query(w.tenantA));
+    assert.deepEqual(plates(wide), [...outside, "OK-NUM", "OK-SPACE", "OK-STR"].sort(), "na organização inteira todos aparecem, como antes");
+  });
+
+  test("T-914-DB-03 promovido segue o pátio do processo vivo", async () => {
+    assert.ok(db && role, "depende do setup");
+    const repo = new PrismaNotificationEdictRepository(role!.client);
+    const w = await consoleWorld("t914-03");
+    // O velho diz A1 (chave 7); o processo vivo foi para A2 e tem edital no mês.
+    const promovidoComEdital = await oldVehicle(w.tenantA, "PROMO-A2", { ve_patio: "7" });
+    const vivoA2 = await seedVivo(db, { tenantId: w.tenantA, profileId: w.profileA, plate: "VIVO-A2", dueAt: IN_MONTH, yardId: w.yardA2 });
+    await seedPromotionLink(db, { tenantId: w.tenantA, historicalRecordId: promovidoComEdital, targetProcessId: vivoA2.processId });
+    // O velho diz A1; o processo vivo está em A2 e não tem edital no mês.
+    const promovidoSemEdital = await seedHistorico(db, { tenantId: w.tenantA, sourceKey: "promo-sem", recordClass: "work", businessDate: IN_MONTH, plate: "PROMO-SEM", extra: { ve_patio: "7" } });
+    const [semEdital] = await db.$queryRaw<Array<{ id: string }>>`
+      INSERT INTO impound_processes (tenant_id, profile_id, origin_authority, vehicle_unidentified, status, entered_at, custody_seq_head, custody_hash_head, vehicle_plate, yard_id)
+      VALUES (${w.tenantA}::uuid, ${w.profileA}::uuid, 'Autoridade', false, 'ACTIVE_CUSTODY', now(), 1, ${CUSTODY_HASH}, 'SEM-EDITAL', ${w.yardA2}::uuid)
+      RETURNING id::text
+    `;
+    await seedPromotionLink(db, { tenantId: w.tenantA, historicalRecordId: promovidoSemEdital, targetProcessId: semEdital.id });
+    // Dois elos de promoção = sem escopo (fail-closed).
+    const doisElos = await oldVehicle(w.tenantA, "PROMO-2X", { ve_patio: "7" });
+    await seedPromotionLink(db, { tenantId: w.tenantA, historicalRecordId: doisElos, targetProcessId: vivoA2.processId });
+    await seedPromotionLink(db, { tenantId: w.tenantA, historicalRecordId: doisElos, targetProcessId: semEdital.id });
+    // Elo para processo que não existe = sem escopo.
+    const eloMorto = await oldVehicle(w.tenantA, "PROMO-MORTO", { ve_patio: "7" });
+    await seedPromotionLink(db, { tenantId: w.tenantA, historicalRecordId: eloMorto, targetProcessId: randomUUID() });
+    // Controle: não promovido com a chave 7 continua em A1.
+    await oldVehicle(w.tenantA, "NAO-PROMO", { ve_patio: "7" });
+
+    const a1 = await repo.list(query(w.tenantA, { allowedBranchIds: [], allowedYardIds: [w.yardA1] }));
+    assert.deepEqual(plates(a1), ["NAO-PROMO"], "A1 não vê o promovido cujo processo está em A2");
+
+    const a2 = await repo.list(query(w.tenantA, { allowedBranchIds: [], allowedYardIds: [w.yardA2] }));
+    assert.deepEqual(plates(a2), ["PROMO-SEM", "VIVO-A2"], "A2 vê o vivo uma vez só e o promovido sem edital pelo pátio do processo");
+    assert.equal(a2.rows.filter((row) => row.plate === "VIVO-A2").length, 1);
+
+    const filial = await repo.list(query(w.tenantA, { allowedBranchIds: [w.branchF], allowedYardIds: [] }));
+    assert.ok(filial.rows.some((row) => row.plate === "PROMO-SEM"), "a filial do processo vivo (pelo pátio) também vê o promovido");
+    assert.ok(!filial.rows.some((row) => row.plate === "PROMO-A2"), "o promovido com edital não aparece em dobro");
+  });
+
+  // Portal (F2, D-DONO-1812-EDITAL-HISTORICO-2 com as erratas da crítica): a UNIDADE manda (ve_uop → AuthorityUnit);
+  // sem unidade, o registro antigo fica FORA (não há fonte de pátio servido por um só órgão; nunca default_yard_id).
+  type PortalWorld = { tenantA: string; u1: string; u2: string; u3: string; yardShared: string; yardExclusive: string; profileA: string; batchA: string };
+
+  async function portalWorld(label: string): Promise<PortalWorld> {
+    const tenantA = await seedTenant(db, `${label}-a`);
+    const tenantB = await seedTenant(db, `${label}-b`);
+    const branch = await seedBranch(db, tenantA, "Filial P");
+    const yardShared = await seedYard(db, tenantA, "Pátio compartilhado", branch);
+    const yardExclusive = await seedYard(db, tenantA, "Pátio exclusivo", branch);
+    // U1 (órgão) > U2; U3 é outro órgão. U2 tem o pátio exclusivo como padrão (preferência, nunca escopo).
+    const u1 = await seedAuthorityUnit(db, tenantA, "ORGAO", "Órgão 1");
+    const u2 = await seedAuthorityUnit(db, tenantA, "UOP", "UOP 2", u1, yardExclusive);
+    const u3 = await seedAuthorityUnit(db, tenantA, "ORGAO", "Órgão 3", null, yardShared);
+    const uB = await seedAuthorityUnit(db, tenantB, "ORGAO", "Órgão B");
+    const batchA = await seedImportBatch(db, tenantA);
+    const batchB = await seedImportBatch(db, tenantB);
+    await seedMap(db, { tenantId: tenantA, batchId: batchA, sourceTable: "uop", sourceKey: "5", targetModel: "AuthorityUnit", targetId: u2 });
+    await seedMap(db, { tenantId: tenantA, batchId: batchA, sourceTable: "uop", sourceKey: "6", targetModel: "AuthorityUnit", targetId: u3 });
+    await seedMap(db, { tenantId: tenantA, batchId: batchA, sourceTable: "uop", sourceKey: "4", targetModel: "AuthorityUnit", targetId: u2 });
+    await seedMap(db, { tenantId: tenantA, batchId: batchA, sourceTable: "uop", sourceKey: "4", targetModel: "AuthorityUnit", targetId: u3 });
+    await seedMap(db, { tenantId: tenantB, batchId: batchB, sourceTable: "uop", sourceKey: "15", targetModel: "AuthorityUnit", targetId: uB });
+    await seedMap(db, { tenantId: tenantA, batchId: batchA, sourceTable: "patios", sourceKey: "30", targetModel: "Yard", targetId: yardShared });
+    await seedMap(db, { tenantId: tenantA, batchId: batchA, sourceTable: "patios", sourceKey: "31", targetModel: "Yard", targetId: yardExclusive });
+    const profileA = await seedProfile(db, tenantA, `Perfil ${label}`);
+    return { tenantA, u1, u2, u3, yardShared, yardExclusive, profileA, batchA };
+  }
+
+  test("T-914-DB-04 portal só traz antigo pela unidade; vetor vazio segue vazio", async () => {
+    assert.ok(db && role, "depende do setup");
+    const repo = new PrismaNotificationEdictRepository(role!.client);
+    const w = await portalWorld("t914-04");
+    await oldVehicle(w.tenantA, "U-COM", { ve_uop: "5", ve_patio: "31" });
+    await oldVehicle(w.tenantA, "U-SEM", { ve_patio: "31" });
+
+    const sub = await repo.list(query(w.tenantA, { unitIds: [w.u1, w.u2] }));
+    assert.deepEqual(plates(sub), ["U-COM"], "só o antigo com unidade da subárvore entra");
+    const empty = await repo.list(query(w.tenantA, { unitIds: [] }));
+    assert.equal(empty.total, 0, "unitIds vazio é conjunto vazio");
+    const issued = await repo.list(query(w.tenantA, { unitIds: [w.u1, w.u2], status: "ISSUED" }));
+    assert.equal(issued.total, 0, "o histórico é sempre DUE: ISSUED não traz antigo");
+  });
+
+  test("T-914-DB-05 portal vê antigo da UOP da subárvore e só ele", async () => {
+    assert.ok(db && role, "depende do setup");
+    const repo = new PrismaNotificationEdictRepository(role!.client);
+    const w = await portalWorld("t914-05");
+    await oldVehicle(w.tenantA, "UOP5", { ve_uop: "5" });
+    await oldVehicle(w.tenantA, "UOP05", { ve_uop: "05" });
+    await oldVehicle(w.tenantA, "UOP5-NUM", { ve_uop: 5 });
+    await oldVehicle(w.tenantA, "UOP6", { ve_uop: "6" });
+    await oldVehicle(w.tenantA, "UOP4-AMBIG", { ve_uop: "4" });
+    await oldVehicle(w.tenantA, "UOP0", { ve_uop: "0" });
+    await oldVehicle(w.tenantA, "UOP-X", { ve_uop: "x5" });
+    await oldVehicle(w.tenantA, "UOP-SEM-MAPA", { ve_uop: "77" });
+    await oldVehicle(w.tenantA, "UOP-OUTRA-ORG", { ve_uop: "15" });
+    await oldVehicle(w.tenantA, "UOP-NENHUMA", {});
+
+    const sub = await repo.list(query(w.tenantA, { unitIds: [w.u1, w.u2] }));
+    assert.deepEqual(plates(sub), ["UOP05", "UOP5", "UOP5-NUM"], "subárvore de U1 vê só a UOP 5 (U2)");
+    const only2 = await repo.list(query(w.tenantA, { unitIds: [w.u2] }));
+    assert.deepEqual(plates(only2), ["UOP05", "UOP5", "UOP5-NUM"]);
+    const root = await repo.list(query(w.tenantA, { unitIds: [w.u1] }));
+    assert.deepEqual(plates(root), [], "a raiz sem a filha na lista não vê o antigo da filha");
+    const other = await repo.list(query(w.tenantA, { unitIds: [w.u3] }));
+    assert.deepEqual(plates(other), ["UOP6"], "o outro órgão vê só a própria UOP; a ambígua fica fora");
+  });
+
+  test("T-914-DB-06 portal usa a unidade da OS do promovido", async () => {
+    assert.ok(db && role, "depende do setup");
+    const repo = new PrismaNotificationEdictRepository(role!.client);
+    const w = await portalWorld("t914-06");
+    // O velho diz UOP 5 (U2); a OS do processo vivo é de U3 e não há edital no mês.
+    const promovido = await oldVehicle(w.tenantA, "PROMO-U3", { ve_uop: "5" });
+    const woU3 = await seedWorkOrder(db, w.tenantA, slugUnique("wo-u3"), "OS U3", w.u3);
+    const [proc] = await db.$queryRaw<Array<{ id: string }>>`
+      INSERT INTO impound_processes (tenant_id, profile_id, origin_authority, vehicle_unidentified, status, entered_at, custody_seq_head, custody_hash_head, vehicle_plate, service_order_id)
+      VALUES (${w.tenantA}::uuid, ${w.profileA}::uuid, 'Autoridade', false, 'ACTIVE_CUSTODY', now(), 1, ${CUSTODY_HASH}, 'SEM-EDITAL-U3', ${woU3}::uuid)
+      RETURNING id::text
+    `;
+    await seedPromotionLink(db, { tenantId: w.tenantA, historicalRecordId: promovido, targetProcessId: proc.id });
+    // O velho diz UOP 5; a OS do processo não tem unidade → fora.
+    const semUnidade = await oldVehicle(w.tenantA, "PROMO-OS-SEM-UNIDADE", { ve_uop: "5" });
+    const woNone = await seedWorkOrder(db, w.tenantA, slugUnique("wo-none"), "OS sem unidade", null);
+    const [procNone] = await db.$queryRaw<Array<{ id: string }>>`
+      INSERT INTO impound_processes (tenant_id, profile_id, origin_authority, vehicle_unidentified, status, entered_at, custody_seq_head, custody_hash_head, vehicle_plate, service_order_id)
+      VALUES (${w.tenantA}::uuid, ${w.profileA}::uuid, 'Autoridade', false, 'ACTIVE_CUSTODY', now(), 1, ${CUSTODY_HASH}, 'SEM-UNIDADE', ${woNone}::uuid)
+      RETURNING id::text
+    `;
+    await seedPromotionLink(db, { tenantId: w.tenantA, historicalRecordId: semUnidade, targetProcessId: procNone.id });
+    await oldVehicle(w.tenantA, "NAO-PROMO-U2", { ve_uop: "5" });
+
+    const u2 = await repo.list(query(w.tenantA, { unitIds: [w.u1, w.u2] }));
+    assert.deepEqual(plates(u2), ["NAO-PROMO-U2"], "U2 não vê o promovido cuja OS é de U3, nem o da OS sem unidade");
+    const u3 = await repo.list(query(w.tenantA, { unitIds: [w.u3] }));
+    assert.deepEqual(plates(u3), ["PROMO-U3"], "U3 vê o promovido pela unidade da OS do processo");
+  });
+
+  // ERR-A da crítica crit-t914-qc3-1345: as três sondas do pátio. Cada uma traz um controle positivo (UOP 5 → U2)
+  // para o teste ser vermelho na base, onde o portal não tinha histórico nenhum.
+  test("T-914-DB-07 pátio compartilhado por dois órgãos não leva o antigo sem unidade a nenhum deles", async () => {
+    assert.ok(db && role, "depende do setup");
+    const repo = new PrismaNotificationEdictRepository(role!.client);
+    const w = await portalWorld("t914-07");
+    await oldVehicle(w.tenantA, "CTRL-U2", { ve_uop: "5", ve_patio: "30" });
+    await oldVehicle(w.tenantA, "CTRL-U3", { ve_uop: "6", ve_patio: "30" });
+    await oldVehicle(w.tenantA, "SEM-UNIDADE-COMP", { ve_patio: "30" });
+
+    assert.deepEqual(plates(await repo.list(query(w.tenantA, { unitIds: [w.u1, w.u2] }))), ["CTRL-U2"]);
+    assert.deepEqual(plates(await repo.list(query(w.tenantA, { unitIds: [w.u3] }))), ["CTRL-U3"]);
+  });
+
+  test("T-914-DB-08 antigo com unidade de outro órgão no mesmo pátio fica fora", async () => {
+    assert.ok(db && role, "depende do setup");
+    const repo = new PrismaNotificationEdictRepository(role!.client);
+    const w = await portalWorld("t914-08");
+    await oldVehicle(w.tenantA, "CTRL-U2", { ve_uop: "5", ve_patio: "31" });
+    await oldVehicle(w.tenantA, "U3-NO-PATIO-DE-U2", { ve_uop: "6", ve_patio: "31" });
+
+    assert.deepEqual(plates(await repo.list(query(w.tenantA, { unitIds: [w.u1, w.u2] }))), ["CTRL-U2"], "a unidade manda, o pátio não");
+  });
+
+  test("T-914-DB-09 antigo sem unidade em pátio exclusivo fica fora (sem fonte de pátio de um órgão só)", async () => {
+    assert.ok(db && role, "depende do setup");
+    const repo = new PrismaNotificationEdictRepository(role!.client);
+    const w = await portalWorld("t914-09");
+    await oldVehicle(w.tenantA, "CTRL-U2", { ve_uop: "5" });
+    // O pátio 31 é o default_yard_id de U2 e só U2 tem antigo nele: mesmo assim fica fora.
+    await oldVehicle(w.tenantA, "SEM-UNIDADE-EXCL", { ve_patio: "31" });
+    await oldVehicle(w.tenantA, "UOP-ZERO-EXCL", { ve_uop: "0", ve_patio: "31" });
+
+    assert.deepEqual(plates(await repo.list(query(w.tenantA, { unitIds: [w.u1, w.u2] }))), ["CTRL-U2"]);
+    assert.deepEqual(plates(await repo.list(query(w.tenantA, { unitIds: [w.u2] }))), ["CTRL-U2"]);
   });
 }
