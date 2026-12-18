@@ -40,6 +40,14 @@ import type {
   RestrictionAlert,
   SignatureStatus,
   VerifyResult,
+  VehicleLookupApplication,
+  VehicleLookupAvailability,
+  VehicleLookupField,
+  VehicleLookupItem,
+  VehicleLookupQuota,
+  VehicleLookupRestriction,
+  VehicleLookupStatus,
+  VehicleLookupVehicle,
 } from "./processes.types";
 
 type ChipTone = "default" | "success" | "warning" | "danger" | "info" | "pending" | "audit";
@@ -1188,4 +1196,81 @@ export function formatCount(value: number | null | undefined): string {
   if (value === undefined) return "…";
   if (value === null) return "—";
   return value.toLocaleString("pt-BR");
+}
+
+// B-LEG-M01-13 (fatia 13b) — consulta externa do veículo. Allowlist: só as chaves do §3.7 do plano entram no tipo da
+// tela; chave desconhecida (inclusive custo, moeda, organização ou reserva) é descartada aqui e nunca chega ao DOM.
+const VEHICLE_LOOKUP_STATUSES: readonly VehicleLookupStatus[] = ["FOUND", "NOT_FOUND", "FAILED"];
+const VEHICLE_LOOKUP_APPLICATIONS: readonly VehicleLookupApplication[] = ["FILLED", "NO_EMPTY_FIELD", "NOT_APPLIED"];
+const VEHICLE_LOOKUP_FIELDS: readonly VehicleLookupField[] = ["vehicleBrand", "vehicleModel", "vehicleColor", "vehicleYear", "vehicleChassis", "vehicleRenavam"];
+const VEHICLE_LOOKUP_AVAILABILITIES: readonly VehicleLookupAvailability[] = ["AVAILABLE", "PROVIDER_UNAVAILABLE", "NO_DAILY_LIMIT", "LIMIT_REACHED"];
+
+function adaptLookupVehicle(input: unknown): VehicleLookupVehicle | null {
+  const record = readRecord(input);
+  if (!record) return null;
+  return {
+    brand: readString(record, ["brand"]) ?? null,
+    model: readString(record, ["model"]) ?? null,
+    color: readString(record, ["color"]) ?? null,
+    year: readNumber(record, ["year"]) ?? null,
+    chassis: readString(record, ["chassis"]) ?? null,
+    renavam: readString(record, ["renavam"]) ?? null,
+  };
+}
+
+function adaptLookupRestrictions(input: unknown): VehicleLookupRestriction[] | null {
+  const list = readArray(input);
+  if (!list) return null;
+  return list
+    .map((entry) => readString(readRecord(entry), ["code"]))
+    .filter((code): code is string => Boolean(code))
+    .slice(0, 50)
+    .map((code) => ({ code }));
+}
+
+function adaptVehicleLookupItem(input: unknown): VehicleLookupItem | null {
+  const record = readRecord(input);
+  const id = readString(record, ["id"]);
+  const occurredAt = readString(record, ["occurredAt"]);
+  const status = readString(record, ["status"]) as VehicleLookupStatus | undefined;
+  if (!record || !id || !occurredAt || !status || !VEHICLE_LOOKUP_STATUSES.includes(status)) return null;
+  const application = readString(record, ["vehicleApplication"]) as VehicleLookupApplication | undefined;
+  const fields = (readArray(record.filledFields) ?? []).filter((field): field is VehicleLookupField => typeof field === "string" && VEHICLE_LOOKUP_FIELDS.includes(field as VehicleLookupField));
+  const found = status === "FOUND";
+  return {
+    id,
+    occurredAt,
+    status,
+    failureReason: status === "FAILED" ? (readString(record, ["failureReason"]) ?? null) : null,
+    vehicleApplication: found && application && VEHICLE_LOOKUP_APPLICATIONS.includes(application) ? application : null,
+    filledFields: found ? fields : [],
+    vehicle: found ? adaptLookupVehicle(record.vehicle) : null,
+    restrictions: found ? adaptLookupRestrictions(record.restrictions) : null,
+    observedAt: found ? (readString(record, ["observedAt"]) ?? null) : null,
+    performedByName: readString(readRecord(record.performedBy), ["name"]) ?? null,
+  };
+}
+
+export function adaptVehicleLookupPage(response: unknown): { readonly items: VehicleLookupItem[]; readonly nextCursor: string | null } {
+  const data = readRecord(readRecord(response)?.data);
+  const items = (readArray(data?.items) ?? []).map(adaptVehicleLookupItem).filter((item): item is VehicleLookupItem => Boolean(item));
+  return { items, nextCursor: readString(data, ["nextCursor"]) ?? null };
+}
+
+/** Resposta do POST (201): o mesmo item do histórico, sem quem consultou (a tela relê o histórico logo depois). */
+export function adaptVehicleLookupResult(response: unknown): VehicleLookupItem | null {
+  return adaptVehicleLookupItem(readRecord(response)?.data);
+}
+
+export function adaptVehicleLookupQuota(response: unknown): VehicleLookupQuota | null {
+  const data = readRecord(readRecord(response)?.data);
+  const availability = readString(data, ["availability"]) as VehicleLookupAvailability | undefined;
+  if (!data || !availability || !VEHICLE_LOOKUP_AVAILABILITIES.includes(availability)) return null;
+  return {
+    availability,
+    dailyLimit: readNumber(data, ["dailyLimit"]) ?? null,
+    usedToday: readNumber(data, ["usedToday"]) ?? 0,
+    remainingToday: readNumber(data, ["remainingToday"]) ?? null,
+    resetsAt: readString(data, ["resetsAt"]) ?? null,
+  };
 }
