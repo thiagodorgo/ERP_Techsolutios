@@ -137,6 +137,13 @@ O Gestor vê dado pessoal completo por `D-DONO-0412-GESTOR-CARTA-ENDERECO`; `par
 - Resposta pública em allowlist estrita: `id`, `status`, `totalAmount`, `currency`, `recipientRole`. Nunca CPF/CNPJ, endereço do tomador, referência da credencial, digest do payload, identificador externo bruto ou `tenant_id`.
 - A emissão real permanece **fechada**: o emissor de produção é `ClosedNfseIssuer` e a configuração fiscal da `main` é toda DRAFT. A nota reservada fica `DRAFT` com intenção de despacho `PENDING`, e nenhuma chamada externa acontece.
 
+### Ações do documento fiscal (B-LEG-M07-04a-2)
+
+- `fiscal_documents:refresh`, `fiscal_documents:cancel` e `fiscal_documents:archive_rejected` são chaves independentes e **delegated-only**: nenhum papel, inclusive `super_admin`, `platform_admin`, `tenant_admin` ou complemento legado, as herda.
+- A concessão é individual, com motivo e vigência, pela administração da organização. `deny` individual vigente prevalece. Uma chave nunca implica as irmãs nem `fiscal_documents:read`.
+- A ação exige também atribuição pessoal `UserAccessScope` ao pátio. Atribuição pessoal `ORGANIZATION` alcança os pátios daquela organização; papel ou marca de gestor, sozinhos, não contam.
+- Falta da chave responde `403 permission_required`. Documento ausente, de outro pátio ou de outra organização responde o mesmo `404 not_found`, antes de replay, porta externa ou escrita.
+
 ### Pessoas jurídicas e remessa (B-LEG-M08-07)
 
 - `organization_legal:manage` e `parties:bank_account_manage`: somente `tenant_admin`, além dos administradores de plataforma que recebem o catálogo integral. A conta nasce pendente e só outro administrador da mesma organização pode confirmá-la.

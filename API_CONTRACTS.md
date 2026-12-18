@@ -1736,6 +1736,16 @@ Fonte: `src/modules/fiscal/{fiscal.routes.ts,fiscal-document.controller.ts,fisca
 
 **Auditoria.** `fiscal.document.issue_requested` e `fiscal.document.read`, `resourceType: fiscal_document`, `resourceId` opaco e metadados allowlisted (`status`, `replayed`). Nome, documento e endereço do tomador nunca entram em log, trilha de auditoria ou resposta.
 
+#### Ações por documento (B-LEG-M07-04a-2)
+
+| Método | Caminho | Permissão RBAC | Descrição |
+|---|---|---|---|
+| POST | `/fiscal/documents/:documentId/refresh` | `fiscal_documents:refresh` + escopo pessoal do pátio | Consulta o emissor novamente; `200`. |
+| POST | `/fiscal/documents/:documentId/cancel` | `fiscal_documents:cancel` + escopo pessoal do pátio | Solicita cancelamento com `{ client_action_id, reason }`; `202`. |
+| POST | `/fiscal/documents/:documentId/archive` | `fiscal_documents:archive_rejected` + escopo pessoal do pátio | Arquiva rejeitada com `{ client_action_id }`; `200`. |
+
+As três chaves são concedidas somente por pessoa e não se implicam. A checagem da chave ocorre antes da busca; falta de chave → `403 permission_required`. Depois dela, documento inexistente, de outra organização ou fora da atribuição pessoal de pátio → mesmo `404 not_found`, antes de replay, porta ou escrita. `UserAccessScope` pessoal `ORGANIZATION` vale para qualquer pátio da organização; marca de gestor não substitui a atribuição. O GET por ID continua com `fiscal_documents:read` e publica `capabilities` como conjunção de estado compatível, chave individual e escopo pessoal. Sem `read`, a resposta da ação fica no recibo mínimo `{ id, status }`.
+
 ### 3.17.1 Fiscal — abertura e impressão da NFS-e (B-LEG-M07-06a)
 
 As três leituras abaixo exigem `fiscal_documents:read`, organização do ator autenticado e escopo do **pátio atual** do processo. Fora do pátio, sem pátio, de outra organização, processo desconhecido ou ID de caminho malformado recebem o mesmo `404 process_not_found` nas leituras por processo. O gestor de grupo com marca ativa e vínculo vigente pode alcançar os pátios da organização pelo autorizador fiscal existente; a permissão de leitura continua obrigatória.
