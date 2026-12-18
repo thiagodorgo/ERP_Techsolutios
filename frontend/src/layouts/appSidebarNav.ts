@@ -161,6 +161,11 @@ const NOTIFICACOES_PATIO: NavItem = { label: "Notificações ao proprietário", 
 // (D-DONO-1512-GESTOR-VE-LEILOES): papéis ERP entram por impound:read; perfis legacy_* exigem impound:read E
 // screen:patios.auctions. O esconde-fino retira o item da Sidebar quando o predicado falha.
 const LEILOES: NavItem = { label: "Leilões", path: "/patios/leiloes", icon: Gavel };
+// B-LEG-M01-01 (fatia 01c) — filas das saídas sem retirada pelo proprietário. A visibilidade usa o predicado único
+// `canAccessExitQueue` (E-01C-04): o mesmo da rota e da ação, igual ao do servidor (impound:read + a chave da fila; perfil
+// legacy_* também a chave de tela, `rbac.middleware.ts`). O esconde-fino retira o item quando qualquer parcela falta.
+const OUTROS_DESTINOS: NavItem = { label: "Outros destinos", path: "/patios/outros-destinos", icon: Truck };
+const ORDENS_JUDICIAIS: NavItem = { label: "Ordens judiciais", path: "/patios/ordens-judiciais", icon: Landmark };
 const PERFIS_NORMATIVOS: NavItem = { label: "Perfis Normativos", path: "/patios/perfis", icon: Scale };
 const TABELA_VALORES_PATIO: NavItem = { label: "Tabela de Valores", path: "/patios/tarifas", icon: Coins };
 // Ω5P PR-20 — Painel gerencial (dashboard consolidado dos Pátios; governado por impound:read, REUSADA).
@@ -199,7 +204,7 @@ const G_TELEMETRIA: NavGroup = {
 };
 // Ω5P PR-04 — grupo PÁTIOS (admin/gestor completo; dispatcher/campo tem os 3 reads → vê a leitura; ações
 // Novo/Editar são gated por :create/:update na tela). finance/support não têm as permissões → o esconde-fino oculta.
-const G_PATIOS: NavGroup = { label: "PÁTIOS", items: [PAINEL_PATIOS, PATIOS, PROCESSOS_CUSTODIA, CONFERENCIA_VISTORIAS, LIBERACOES, NOTIFICACOES_PATIO, LEILOES, PERFIS_NORMATIVOS, TABELA_VALORES_PATIO] };
+const G_PATIOS: NavGroup = { label: "PÁTIOS", items: [PAINEL_PATIOS, PATIOS, PROCESSOS_CUSTODIA, CONFERENCIA_VISTORIAS, LIBERACOES, OUTROS_DESTINOS, ORDENS_JUDICIAIS, NOTIFICACOES_PATIO, LEILOES, PERFIS_NORMATIVOS, TABELA_VALORES_PATIO] };
 
 // B-USERS-ACESSO-POR-MODULO (V4) — mapa módulo → itens do menu. Os módulos são os grupos do §2.1 do plano;
 // um módulo concedido a um usuário insere os itens correspondentes na sidebar (via buildSidebarNav).
@@ -215,7 +220,7 @@ export const MODULE_NAV: Readonly<Record<string, readonly NavItem[]>> = {
   estoque: [ESTOQUE],
   financeiro: [FINANCEIRO, COBRANCAS, PAGAMENTOS, CHEQUES, FECHAMENTO],
   remuneracoes: [REMUNERACOES, EXTRATO_PROFISSIONAL],
-  patios: [PAINEL_PATIOS, PATIOS, PROCESSOS_CUSTODIA, CONFERENCIA_VISTORIAS, LIBERACOES, NOTIFICACOES_PATIO, LEILOES, PERFIS_NORMATIVOS, TABELA_VALORES_PATIO],
+  patios: [PAINEL_PATIOS, PATIOS, PROCESSOS_CUSTODIA, CONFERENCIA_VISTORIAS, LIBERACOES, OUTROS_DESTINOS, ORDENS_JUDICIAIS, NOTIFICACOES_PATIO, LEILOES, PERFIS_NORMATIVOS, TABELA_VALORES_PATIO],
   telemetria: [TELE_QUILOMETRAGEM, TELE_ACESSOS, TELE_RECUSAS, TELE_DISPOSITIVOS, TELE_RASTREAMENTO],
 };
 
@@ -314,6 +319,8 @@ export const MVP_NAV_PATHS = new Set<string>([
   "/patios/processos",
   "/patios/conferencia-vistorias",
   "/patios/liberacoes",
+  "/patios/outros-destinos",
+  "/patios/ordens-judiciais",
   "/patios/notificacoes",
   "/patios/leiloes",
   "/patios/perfis",
@@ -441,6 +448,46 @@ export function canAccessLeiloes(permissions: readonly string[], backendRoles?: 
   return temLeitura && (!perfilLegado || temTela);
 }
 
+/** B-LEG-M01-01 (fatia 01c, E-01C-04) — as duas filas de saída: caminho, permissões da fila e chave de tela. */
+export type ExitQueueKey = "otherDestinations" | "judicialRemovals";
+export const EXIT_QUEUE_ACCESS: Readonly<Record<ExitQueueKey, { readonly path: string; readonly permissions: readonly string[]; readonly screenPermission: string }>> = {
+  otherDestinations: {
+    path: OUTROS_DESTINOS.path,
+    permissions: ["impound:read", "impound:read_other_destinations"],
+    screenPermission: "screen:patios.otherDestinations",
+  },
+  judicialRemovals: {
+    path: ORDENS_JUDICIAIS.path,
+    permissions: ["impound:read", "impound:read_judicial_removals"],
+    screenPermission: "screen:patios.judicialRemovals",
+  },
+};
+
+/**
+ * B-LEG-M01-01 (fatia 01c, E-01C-04) — predicado único de uma fila de saída, o mesmo do servidor:
+ *
+ * ```text
+ * temFila = permissions inclui TODAS as permissões da fila (impound:read E a chave de operação da fila)
+ * perfilLegado = algum backendRole técnico começa com legacy_
+ * temTela = permissions inclui a chave de tela da fila
+ * podeEntrar = temFila && (!perfilLegado || temTela)
+ * ```
+ *
+ * É conjunção, nunca "qualquer uma" (o menu do servidor usa ANY nas requiredPermissions; aqui o front fecha). Governa a
+ * rota (`App.tsx` → `ExitQueueRouteGuard`), a Sidebar e o fallback; o 403 do servidor segue como rede de segurança.
+ */
+export function canAccessExitQueue(
+  permissions: readonly string[],
+  backendRoles: readonly string[] | undefined,
+  required: readonly string[],
+  screenPermission: string,
+): boolean {
+  const temFila = required.length > 0 && required.every((permission) => permissions.includes(permission));
+  const perfilLegado = (backendRoles ?? []).some((role) => role.startsWith("legacy_"));
+  const temTela = permissions.includes(screenPermission);
+  return temFila && (!perfilLegado || temTela);
+}
+
 export function computeHiddenNavPaths(
   menuItems: readonly { readonly path: string; readonly status?: string }[],
   governedPaths: readonly string[],
@@ -454,6 +501,13 @@ export function computeHiddenNavPaths(
   }
   if (permissions && !canAccessLeiloes(permissions, backendRoles)) {
     hidden.add(LEILOES.path);
+  }
+  // As filas de saída fecham por conta própria, com ou sem menu do servidor: com as permissões da sessão em mãos,
+  // falta de qualquer parcela esconde (mesmo contrato de Leilões: sem permissões informadas, não se esconde nada aqui).
+  if (permissions) {
+    for (const queue of Object.values(EXIT_QUEUE_ACCESS)) {
+      if (!canAccessExitQueue(permissions, backendRoles, queue.permissions, queue.screenPermission)) hidden.add(queue.path);
+    }
   }
   return hidden;
 }

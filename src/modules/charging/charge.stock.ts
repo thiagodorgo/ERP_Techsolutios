@@ -5,7 +5,7 @@
 // asOf = min(now, frozen_at), RN-DIA-04). Nada aqui escreve.
 import type { DailyCap, DailyModel } from "../jurisdiction/jurisdiction.types.js";
 import { buildAccrualParams, summarizeAccrual, type AccrualSuspension } from "./charge.accrual.js";
-import { dailyNetCents } from "./charge.repository.js";
+import { dailyNetCents, isRemovalExitAdjustment } from "./charge.repository.js";
 import { publicDueCents } from "./charge.service.js";
 import type { ProcessCharge } from "./charge.types.js";
 
@@ -70,7 +70,7 @@ export function stockIntegralDueCents(lines: readonly ProcessCharge[]): number {
 export function stockCappedDueCents(lines: readonly ProcessCharge[], capDays: number): number {
   let cents = 0;
   for (const line of lines) {
-    if (line.kind === "ADJUSTMENT") continue;
+    if (line.kind === "ADJUSTMENT" && !isRemovalExitAdjustment(line)) continue;
     if (line.settledAt) continue;
     if (line.kind === "DAILY" && (line.periodSeq ?? 0) > capDays) continue;
     cents += dailyNetCents(line.id, lines);

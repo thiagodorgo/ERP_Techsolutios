@@ -6,10 +6,14 @@ import { createPrismaClient } from "../src/database/pg-connection.js";
 import { withTenantRls } from "../src/database/rls.js";
 import { PrismaLegacyArchiveReadRepository } from "../src/modules/legacy-archive/legacy-archive-prisma.repository.js";
 import { PrismaLegacyArchiveRepository } from "../src/modules/legacy-archive/legacy-archive.repository.js";
+import { LegacyArchiveError, LegacyArchiveService } from "../src/modules/legacy-archive/legacy-archive.service.js";
+import { payloadSchemaVersion, type LegacyArchiveSourceTable } from "../src/modules/legacy-archive/legacy-archive.types.js";
+import { legacyArchiveSelectionHash } from "../src/modules/legacy-archive/legacy-archive.audit.js";
 import { PrismaLegacyImportRepository } from "../src/modules/legacy-import/legacy-import-prisma.repository.js";
 import { PrismaLegacyUserReconciliationRepository } from "../src/modules/legacy-import/legacy-user-reconciliation-prisma.repository.js";
 import { LEGACY_USER_COLUMNS, reconcileLegacyUser, type LegacyUserRow } from "../src/modules/legacy-import/legacy-user-reconciliation.js";
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { memoryApprovalService } from "./legacy-archive-test-support.js";
 
 const connectionString = process.env.DATABASE_URL;
 
@@ -152,6 +156,190 @@ if (connectionString) {
         if (tenantIds.length) {
           await admin.historicalRecord.deleteMany({ where: { tenant_id: { in: tenantIds } } });
           await admin.tenant.deleteMany({ where: { id: { in: tenantIds } } });
+        }
+      } finally {
+        await role.drop();
+        await admin.$disconnect();
+      }
+    }
+  });
+
+  test("T-03 banco: acervo recorta filial/null e oculta fontes financeiras e M03 fora de ORGANIZATION", async () => {
+    const admin = createPrismaClient(connectionString);
+    const role = await createEphemeralRole(admin, connectionString);
+    let tenantId: string | undefined;
+    try {
+      const tenant = await admin.tenant.create({
+        data: { name: "Acervo por filial", slug: `archive-scope-${randomUUID()}` },
+      });
+      tenantId = tenant.id;
+      const seeded = await withTenantRls(role.client, tenantId, async (tx) => {
+        const branches = await tx.branch.createManyAndReturn({
+          data: [
+            { tenant_id: tenantId!, name: "Filial X", code: "X" },
+            { tenant_id: tenantId!, name: "Filial Y", code: "Y" },
+          ],
+          select: { id: true, code: true },
+        });
+        const branchX = branches.find((branch) => branch.code === "X")!;
+        const branchY = branches.find((branch) => branch.code === "Y")!;
+        const yardA = await tx.yard.create({
+          data: { tenant_id: tenantId!, branch_id: branchX.id, name: "Pátio A1", address: "Rua A" },
+          select: { id: true },
+        });
+        const actorUser = await tx.user.create({
+          data: { tenant_id: tenantId!, branch_id: branchX.id, name: "Operador", email: `operator-${randomUUID()}@example.invalid` },
+          select: { id: true },
+        });
+        const approverUser = await tx.user.create({
+          data: { tenant_id: tenantId!, name: "Aprovador", email: `approver-${randomUUID()}@example.invalid` },
+          select: { id: true },
+        });
+        const createRecord = (
+          sourceTable: LegacyArchiveSourceTable,
+          sourceKey: string,
+          branchId: string | null,
+        ) =>
+          tx.historicalRecord.create({
+            data: {
+              tenant_id: tenantId!,
+              source_system: "patio_legacy",
+              source_table: sourceTable,
+              source_key: sourceKey,
+              record_class: "historical",
+              period_state: "closed",
+              branch_id: branchId,
+              payload: {},
+              payload_schema_version: payloadSchemaVersion(sourceTable),
+            },
+          });
+        const commonX = await createRecord("bloqueios", "common-x", branchX.id);
+        const commonY = await createRecord("bloqueios", "common-y", branchY.id);
+        const commonNull = await createRecord("bloqueios", "common-null", null);
+        const organizationOnlySources = [
+          "webhook",
+          "itens_planilha_setor_antiga",
+          "documentos_fiscais",
+          "tabela_servicos",
+          "unid_fed",
+          "patios",
+          "patio_split",
+          "itens_planilha_setor_split",
+          "pessoas",
+          "conta_corrente",
+          "itens_planilha",
+        ] as const satisfies readonly LegacyArchiveSourceTable[];
+        const organizationOnlyRecords = [];
+        for (const source of organizationOnlySources) {
+          organizationOnlyRecords.push(await createRecord(source, `organization-only-${source}`, branchX.id));
+        }
+        return {
+          branchXId: branchX.id,
+          yardAId: yardA.id,
+          actorUserId: actorUser.id,
+          approverUserId: approverUser.id,
+          commonX,
+          commonY,
+          commonNull,
+          organizationOnlySources,
+          organizationOnlyRecords,
+        };
+      });
+
+      const reader = new PrismaLegacyArchiveReadRepository(role.client);
+      const yardScoped = new LegacyArchiveService(
+        reader,
+        async () => memoryApprovalService(),
+        undefined,
+        undefined,
+        { listByUserForTenant: async () => [{ scope_type: "YARD", yard_id: seeded.yardAId }] },
+      );
+      const organizationWide = new LegacyArchiveService(
+        reader,
+        async () => memoryApprovalService(),
+        undefined,
+        undefined,
+        { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }] },
+      );
+      const actor = {
+        tenantId,
+        userId: seeded.actorUserId,
+        roles: ["manager" as const],
+        permissions: [
+          "legacy_archive:read" as const,
+          "legacy_archive:read_financial" as const,
+          "legacy_archive:export" as const,
+        ],
+      };
+      const commonFilters = { screen: "yard" as const, sourceTable: "bloqueios" as const };
+
+      const page = await yardScoped.list(actor, { ...commonFilters, limit: 50 });
+      assert.deepEqual(
+        new Set(page.records.map((record) => record.id)),
+        new Set([seeded.commonX.id, seeded.commonNull.id]),
+        "filial do pátio e branch_id null entram; filial Y fica ausente",
+      );
+      assert.equal(page.total, 2);
+      await assert.rejects(
+        () => yardScoped.get(actor, seeded.commonY.id, commonFilters),
+        (error: unknown) => error instanceof LegacyArchiveError && error.statusCode === 404 && error.reason === "not_found",
+      );
+      await assert.rejects(
+        () => yardScoped.listAttachments(actor, seeded.commonY.id, commonFilters),
+        (error: unknown) => error instanceof LegacyArchiveError && error.statusCode === 404 && error.reason === "not_found",
+      );
+
+      const summary = await yardScoped.summary(actor, { screen: "yard" });
+      assert.equal(summary.sources.find((source) => source.key === "bloqueios")?.total, 2);
+      for (const source of seeded.organizationOnlySources) {
+        assert.equal(summary.sources.some((item) => item.key === source), false, `${source} não aparece no resumo restrito`);
+        const filters = { screen: "yard" as const, sourceTable: source };
+        assert.equal((await yardScoped.list(actor, { ...filters, limit: 50 })).total, 0);
+        const record = seeded.organizationOnlyRecords.find((item) => item.source_table === source)!;
+        await assert.rejects(
+          () => yardScoped.get(actor, record.id, filters),
+          (error: unknown) => error instanceof LegacyArchiveError && error.statusCode === 404 && error.reason === "not_found",
+        );
+      }
+
+      const request = await yardScoped.requestExportApproval(actor, commonFilters, "Conferência do recorte");
+      assert.equal(request.recordCount, 2);
+      const scopedRecords = await reader.listAll(tenantId, commonFilters, {
+        organizationWide: false,
+        branchIds: [seeded.branchXId],
+      });
+      const selectionHash = legacyArchiveSelectionHash(commonFilters, scopedRecords.map((record) => record.id));
+      const approval = await withTenantRls(role.client, tenantId, (tx) =>
+        tx.operationalApproval.create({
+          data: {
+            tenant_id: tenantId!,
+            entity_type: "legacy_archive_export",
+            entity_id: selectionHash,
+            status: "approved",
+            requested_by_user_id: seeded.actorUserId,
+            pending_reason: "Conferência do recorte",
+            decided_by_user_id: seeded.approverUserId,
+            decided_at: new Date(),
+          },
+        }),
+      );
+      const exported = await yardScoped.export(actor, commonFilters, approval.id);
+      assert.deepEqual(new Set(exported.records.map((record) => record.id)), new Set([seeded.commonX.id, seeded.commonNull.id]));
+
+      assert.equal((await organizationWide.list(actor, { ...commonFilters, limit: 50 })).total, 3);
+      for (const source of seeded.organizationOnlySources) {
+        assert.equal((await organizationWide.list(actor, { screen: "yard", sourceTable: source, limit: 50 })).total, 1);
+      }
+    } finally {
+      try {
+        if (tenantId) {
+          await admin.$transaction(async (tx) => {
+            await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
+            for (const table of ["audit_logs", "operational_approvals", "historical_records", "users", "yards", "branches"]) {
+              await tx.$executeRawUnsafe(`DELETE FROM ${table} WHERE tenant_id = $1::uuid`, tenantId);
+            }
+          });
+          await admin.tenant.deleteMany({ where: { id: tenantId } });
         }
       } finally {
         await role.drop();

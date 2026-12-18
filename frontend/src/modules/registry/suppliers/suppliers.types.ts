@@ -15,6 +15,9 @@ export type SupplierItem = {
   // `status` textual opaco do backend; a situação de cadastro exibida vem de `isActive`.
   readonly status: string;
   readonly isActive: boolean;
+  // B-FROTA-COMPRAS (a): oficina ligada ao cadastro. A categoria segue texto livre.
+  readonly isWorkshop: boolean;
+  readonly workshopSpecialties: readonly string[];
   readonly createdAt: string;
 };
 
@@ -60,13 +63,16 @@ export type SupplierCreatePayload = {
   readonly address?: string;
   readonly category?: string;
   readonly notes?: string;
+  // Só vão no corpo quando o usuário tem `suppliers:workshop` (o backend recusa sem a chave).
+  readonly isWorkshop?: boolean;
+  readonly workshopSpecialties?: readonly string[];
 };
 
 export type SupplierUpdatePayload = Partial<SupplierCreatePayload> & {
   readonly isActive?: boolean;
 };
 
-export type SupplierField = keyof SupplierCreatePayload;
+export type SupplierField = Exclude<keyof SupplierCreatePayload, "isWorkshop">;
 
 export type SupplierFieldError = {
   readonly field: SupplierField;

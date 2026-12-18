@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import test from "node:test";
 
 import { createPrismaClient } from "../src/database/pg-connection.js";
+import { withTenantRls } from "../src/database/rls.js";
 import type { AuthenticatedActor } from "../src/modules/auth/types/auth.types.js";
 import { createPrismaM08ProjectionTarget } from "../src/modules/legacy-import/importers/m08-prisma.target.js";
 import { cleanupIdentityFixture, createEphemeralRole, createOrgWithUser } from "./helpers/auth-identity-fixture.js";
@@ -164,6 +165,128 @@ if (!connectionString) {
       await admin.yard.deleteMany({ where: { tenant_id: { in: [orgA.tenantId, orgB.tenantId] } } });
       await admin.branch.deleteMany({ where: { tenant_id: { in: [orgA.tenantId, orgB.tenantId] } } });
       await cleanupIdentityFixture(admin, [orgA.tenantId, orgB.tenantId]);
+      await admin.$disconnect();
+    }
+  });
+
+  test("T-S1/T-S2/T-S3: três organizações mantêm contagens, documento e espera isolados", async () => {
+    const admin = createPrismaClient(connectionString);
+    const suffix = `${Date.now()}-${randomUUID().slice(0, 8)}`;
+    const organizations = [];
+    const role = await createEphemeralRole(admin, connectionString);
+    try {
+      for (const label of ["A", "B", "C"]) {
+        const org = await createOrgWithUser(admin, {
+          name: `M08 isolamento ${label} ${suffix}`,
+          slug: `m08-isolation-${label.toLowerCase()}-${suffix}`,
+          email: `m08-isolation-${label.toLowerCase()}-${suffix}@example.invalid`,
+          password: "Senha-M08-08-123!",
+        });
+        const branch = await admin.branch.create({
+          data: { tenant_id: org.tenantId, name: `Filial ${label}`, code: `${label}-${suffix}` },
+        });
+        const yard = await admin.yard.create({
+          data: { tenant_id: org.tenantId, branch_id: branch.id, name: `Pátio ${label}`, address: `Rua ${label}` },
+        });
+        const batch = await admin.legacyImportBatch.create({
+          data: {
+            tenant_id: org.tenantId,
+            source_snapshot: `snapshot-${label}-${suffix}`,
+            extractor_version: "test",
+            transformer_version: "test",
+            dictionary_version: "test",
+            scope: "people",
+            operator_id: org.userId,
+            created_by: org.userId,
+            updated_by: org.userId,
+          },
+        });
+        organizations.push({ ...org, branchId: branch.id, yardId: yard.id, batchId: batch.id });
+      }
+
+      const partyIds: string[] = [];
+      for (const org of organizations) {
+        const actor: AuthenticatedActor = {
+          tenantId: org.tenantId,
+          userId: org.userId,
+          email: org.email,
+          roles: ["tenant_admin"],
+          authType: "jwt",
+        };
+        // Cliente administrativo proposital: além do FORCE RLS medido abaixo, o predicado explícito de tenant
+        // precisa impedir deduplicação cruzada mesmo quando a conexão tem bypass (M-06).
+        const target = await createPrismaM08ProjectionTarget(admin, {
+          actor,
+          importBatchId: org.batchId,
+          accessScopeReader: { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }] },
+        });
+        const created = await target.runTable(
+          { branchId: org.branchId, yardId: org.yardId },
+          async (writer) => {
+            const party = await writer.ensureParty({
+              kind: "PERSON",
+              displayName: `Pessoa ${org.tenantId}`,
+              documentType: "CPF",
+              documentKey: "52998224725",
+              documentCountry: "BR",
+              identityConfidence: "CONFIRMED",
+            });
+            await writer.createIssue({
+              tenant_id: org.tenantId,
+              import_batch_id: org.batchId,
+              source_table: "pessoas",
+              source_key_ref: "mesma-chave",
+              issue_code: "ORPHAN_PARENT",
+              severity: "blocking",
+              reason: "Espera sintética para provar isolamento.",
+              created_by: org.userId,
+              updated_by: org.userId,
+            });
+            return party;
+          },
+        );
+        assert.equal(created.created, true);
+        partyIds.push(created.id);
+      }
+
+      assert.equal(new Set(partyIds).size, 3, "T-S2: o mesmo documento gera três Party distintas");
+      const counts = [];
+      for (const org of organizations) {
+        const visibleParties = await withTenantRls(role.client, org.tenantId, (tx) =>
+          tx.party.findMany({
+            where: { document_type: "CPF", document_key: "52998224725" },
+            select: { id: true, tenant_id: true },
+          }),
+        );
+        assert.deepEqual(visibleParties.map((party) => party.tenant_id), [org.tenantId]);
+        counts.push(visibleParties.length);
+
+        const visibleIssues = await withTenantRls(role.client, org.tenantId, (tx) =>
+          tx.legacyImportIssue.findMany({
+            where: { issue_code: "ORPHAN_PARENT" },
+            select: { tenant_id: true, issue_code: true },
+          }),
+        );
+        assert.deepEqual(
+          visibleIssues,
+          [{ tenant_id: org.tenantId, issue_code: "ORPHAN_PARENT" }],
+          "T-S3: a espera e o mesmo issue_code não atravessam organização",
+        );
+      }
+      assert.equal(counts.reduce((sum, count) => sum + count, 0), 3, "T-S1: contagens por organização somam o total");
+      assert.equal(await admin.party.count({ where: { id: { in: partyIds } } }), 3);
+    } finally {
+      await role.drop();
+      const tenantIds = organizations.map((org) => org.tenantId);
+      if (tenantIds.length > 0) {
+        await admin.legacyImportIssue.deleteMany({ where: { tenant_id: { in: tenantIds } } });
+        await admin.party.deleteMany({ where: { tenant_id: { in: tenantIds } } });
+        await admin.legacyImportBatch.deleteMany({ where: { tenant_id: { in: tenantIds } } });
+        await admin.userAccessScope.deleteMany({ where: { tenant_id: { in: tenantIds } } });
+        await admin.yard.deleteMany({ where: { tenant_id: { in: tenantIds } } });
+        await admin.branch.deleteMany({ where: { tenant_id: { in: tenantIds } } });
+        await cleanupIdentityFixture(admin, tenantIds);
+      }
       await admin.$disconnect();
     }
   });

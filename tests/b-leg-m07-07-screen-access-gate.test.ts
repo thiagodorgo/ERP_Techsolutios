@@ -24,7 +24,7 @@ test("T-P2: catálogo da tela fiscal possui chave, caminho e permissão únicos 
     gatePermissions: [SCREEN_KEY],
     relatedEndpoints: [],
   });
-  assert.match(SCREEN_ACCESS_CATALOG_VERSION, /^\d{4}-\d{2}-\d{2}\.m11-03$/);
+  assert.match(SCREEN_ACCESS_CATALOG_VERSION, /^\d{4}-\d{2}-\d{2}\.m01-01$/);
   assert.equal(new Set(SCREEN_ACCESS_CATALOG.map((entry) => entry.id)).size, SCREEN_ACCESS_CATALOG.length);
   assert.equal(new Set(SCREEN_ACCESS_CATALOG.map((entry) => entry.permission)).size, SCREEN_ACCESS_CATALOG.length);
   assert.equal(new Set(SCREEN_ACCESS_CATALOG.map((entry) => entry.path)).size, SCREEN_ACCESS_CATALOG.length);

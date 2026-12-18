@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-grv-custodia-virada-db.test.ts",
+  "destination": "postgres",
+  "reason": "Cadeia de custódia assinada (custody_events LEGACY_IMPORT, head, cross-anchor em audit_logs) e passagem por data exigem PostgreSQL com FORCE RLS, papel efêmero e superusuário."
+}

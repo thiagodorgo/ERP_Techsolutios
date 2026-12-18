@@ -213,7 +213,7 @@ async function simulate15a(rig: Harness, ctx: Ctx, recordId: string, table: stri
 }
 
 const photoPiece = (ref: string, key: string, column: string, position: string, processId: string, extra: Partial<LegacyM02MediaPieceInput> = {}): LegacyM02MediaPieceInput => ({
-  sourceRef: ref, sourceTable: "veiculos_fotos", sourceKey: key, sourceColumn: column, kind: "photo", stage: "ENTRY", position, custody: { kind: "open", processId }, ...extra,
+  sourceRef: ref, sourceTable: "veiculos_fotos", sourceKey: key, sourceColumn: column, kind: "photo", stage: "ENTRY", position, custody: { kind: "open", processId }, eventAt: "2019-01-01T12:00:00.000Z", episode: { sourceKey: "passagem-sintetica", vehicleSourceKey: "veiculo-sintetico", enteredAt: null, exitedAt: null }, ...extra,
 });
 
 const rowsOf = (rig: Harness, ctx: Ctx, where: Record<string, unknown> = {}) => rig.admin.historicalAttachment.findMany({ where: { tenant_id: ctx.tenantId, ...where }, orderBy: { source_column: "asc" } });
@@ -263,11 +263,11 @@ if (!connectionString) {
       pieces.push(photoPiece(`folder:1:${position}`, "1", `vef_nome_foto_adicional${index + 1}`, position, processId));
     }
     files.set("blob:1:vef_foto", jpeg("blob-doc"));
-    pieces.push({ sourceRef: "blob:1:vef_foto", sourceTable: "veiculos_fotos", sourceKey: "1", sourceColumn: "vef_foto", kind: "photo", stage: "DOCUMENTS", position: "PHOTO_01", custody: { kind: "closed", historicalRecordId: recordId } });
+    pieces.push({ sourceRef: "blob:1:vef_foto", sourceTable: "veiculos_fotos", sourceKey: "1", sourceColumn: "vef_foto", kind: "photo", stage: "DOCUMENTS", position: "PHOTO_01", custody: { kind: "closed", historicalRecordId: recordId }, eventAt: "2019-01-01T12:00:00.000Z", episode: { sourceKey: "passagem-sintetica", vehicleSourceKey: "veiculo-sintetico", enteredAt: null, exitedAt: null } });
     files.set("s3:1:ve_doctoPDF1", PDF);
-    pieces.push({ sourceRef: "s3:1:ve_doctoPDF1", sourceTable: "veiculos_docto", sourceKey: "7", sourceColumn: "ve_doctoPDF1", kind: "pdf", stage: "DOCUMENTS", position: "PHOTO_02", custody: { kind: "closed", historicalRecordId: recordId } });
+    pieces.push({ sourceRef: "s3:1:ve_doctoPDF1", sourceTable: "veiculos_docto", sourceKey: "7", sourceColumn: "ve_doctoPDF1", kind: "pdf", stage: "DOCUMENTS", position: "PHOTO_02", custody: { kind: "closed", historicalRecordId: recordId }, eventAt: "2019-01-01T12:00:00.000Z", episode: { sourceKey: "passagem-sintetica", vehicleSourceKey: "veiculo-sintetico", enteredAt: null, exitedAt: null } });
     files.set("sig:7:ve_assinatura", jpeg("signature"));
-    pieces.push({ sourceRef: "sig:7:ve_assinatura", sourceTable: "veiculos_assinatura", sourceKey: "7", sourceColumn: "ve_assinatura", kind: "signature", stage: "DOCUMENTS", position: "PHOTO_03", custody: { kind: "closed", historicalRecordId: recordId } });
+    pieces.push({ sourceRef: "sig:7:ve_assinatura", sourceTable: "veiculos_assinatura", sourceKey: "7", sourceColumn: "ve_assinatura", kind: "signature", stage: "DOCUMENTS", position: "PHOTO_03", custody: { kind: "closed", historicalRecordId: recordId }, eventAt: "2019-01-01T12:00:00.000Z", episode: { sourceKey: "passagem-sintetica", vehicleSourceKey: "veiculo-sintetico", enteredAt: null, exitedAt: null } });
     files.set("folder:1:ADDITIONAL_01", jpeg("add1"));
     files.set("folder:1:ADDITIONAL_02", jpeg("add2"));
     pieces.push(photoPiece("folder:1:ENGINE", "1", "vef_nome_foto_adicional7", "ENGINE", processId));
@@ -384,7 +384,7 @@ if (!connectionString) {
     const recordId = await seedHistoricalRecord(ctx, "veiculos_assinatura", "9");
     const objects = fakeObjectStore();
     const sig = jpeg("sig");
-    const piece = (ref: string): LegacyM02MediaPieceInput => ({ sourceRef: ref, sourceTable: "veiculos_assinatura", sourceKey: "9", sourceColumn: "ve_assinatura", kind: "signature", stage: "DOCUMENTS", position: "PHOTO_01", custody: { kind: "closed", historicalRecordId: recordId } });
+    const piece = (ref: string): LegacyM02MediaPieceInput => ({ sourceRef: ref, sourceTable: "veiculos_assinatura", sourceKey: "9", sourceColumn: "ve_assinatura", kind: "signature", stage: "DOCUMENTS", position: "PHOTO_01", custody: { kind: "closed", historicalRecordId: recordId }, eventAt: "2019-01-01T12:00:00.000Z", episode: { sourceKey: "passagem-sintetica", vehicleSourceKey: "veiculo-sintetico", enteredAt: null, exitedAt: null } });
     const pending = await simulate15a(rig, ctx, recordId, "veiculos_assinatura", "ve_assinatura");
     await apply(rig, ctx, [piece("sig:9:a")], new Map([["sig:9:a", sig]]), objects);
     const [stored] = await rowsOf(rig, ctx);
@@ -459,7 +459,7 @@ if (!connectionString) {
     const recordId = await seedHistoricalRecord(ctx, "vistoriacarro", "V1");
     const pending = await simulate15a(rig, ctx, recordId, "vistoriacarro", "vi_assinatura");
     const objects = fakeObjectStore();
-    const piece: LegacyM02MediaPieceInput = { sourceRef: "sig:V1", sourceTable: "vistoriacarro", sourceKey: "V1", sourceColumn: "vi_assinatura", kind: "signature", stage: "DOCUMENTS", position: "PHOTO_01", custody: { kind: "open", processId } };
+    const piece: LegacyM02MediaPieceInput = { sourceRef: "sig:V1", sourceTable: "vistoriacarro", sourceKey: "V1", sourceColumn: "vi_assinatura", kind: "signature", stage: "DOCUMENTS", position: "PHOTO_01", custody: { kind: "open", processId }, eventAt: "2019-01-01T12:00:00.000Z", episode: { sourceKey: "passagem-sintetica", vehicleSourceKey: "veiculo-sintetico", enteredAt: null, exitedAt: null } };
     await apply(rig, ctx, [piece], new Map([["sig:V1", jpeg("sig-open")]]), objects);
     const rows = await rowsOf(rig, ctx);
     assert.equal(rows.length, 1, "1 linha");

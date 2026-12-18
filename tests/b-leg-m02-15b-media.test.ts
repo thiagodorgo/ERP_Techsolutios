@@ -37,7 +37,7 @@ function piece(overrides: Partial<LegacyM02MediaPieceInput> & Pick<LegacyM02Medi
     sourceTable: "veiculos_fotos",
     sourceKey: "1",
     kind: "photo",
-    custody: { kind: "open", processId: PROCESS_ID },
+    custody: { kind: "open", processId: PROCESS_ID }, eventAt: "2019-01-01T12:00:00.000Z", episode: { sourceKey: "passagem-sintetica", vehicleSourceKey: "veiculo-sintetico", enteredAt: null, exitedAt: null },
     ...overrides,
   };
 }

@@ -125,6 +125,75 @@ if (!connectionString) {
       assert.deepEqual(fontes, [{ fonte: c.sai.tenant }], "a fonte é a organização que gravou primeiro, dentro da vigência");
     });
   });
+
+  test("T-04: gestor de G alcança todos os pátios de organização membro de G e não alcança organização só de G2", async () => {
+    await comPapel(async (admin, role) => {
+      const suffix = randomUUID().slice(0, 8);
+      const groupG = randomUUID();
+      const groupG2 = randomUUID();
+      const managerTenant = randomUUID();
+      const tenantG = randomUUID();
+      const tenantG2 = randomUUID();
+      const managerIdentity = randomUUID();
+      await admin.$executeRawUnsafe(
+        "INSERT INTO economic_groups (id,name) VALUES ($1::uuid,$2),($3::uuid,$4)",
+        groupG, `Grupo G ${suffix}`, groupG2, `Grupo G2 ${suffix}`,
+      );
+      await admin.$executeRawUnsafe(
+        "INSERT INTO tenants (id,name,slug) VALUES ($1::uuid,$2,$3),($4::uuid,$5,$6),($7::uuid,$8,$9)",
+        managerTenant, "Organização gestora G", `group-manager-${suffix}`,
+        tenantG, "Organização membro G", `group-g-${suffix}`,
+        tenantG2, "Organização membro G2", `group-g2-${suffix}`,
+      );
+      await admin.$executeRawUnsafe(
+        "INSERT INTO economic_group_members (tenant_id,group_id,valid_from) VALUES ($1::uuid,$2::uuid,'2026-01-01'),($3::uuid,$2::uuid,'2026-01-01'),($4::uuid,$5::uuid,'2026-01-01')",
+        managerTenant, groupG, tenantG, tenantG2, groupG2,
+      );
+      await admin.authIdentity.create({ data: { id: managerIdentity } });
+      await admin.economicGroupManager.create({
+        data: { tenant_id: managerTenant, group_id: groupG, identity_id: managerIdentity },
+      });
+
+      const createActor = async (tenantId: string, label: string) => {
+        const userId = randomUUID();
+        const email = `group-${label}-${suffix}@example.test`;
+        await admin.user.create({ data: { id: userId, tenant_id: tenantId, name: `Gestor ${label}`, email } });
+        await admin.authIdentityLink.create({
+          data: { identity_id: managerIdentity, tenant_id: tenantId, user_id: userId, attached_via: "backfill" },
+        });
+        const actor: FiscalActor = {
+          tenantId,
+          userId,
+          email,
+          authType: "jwt",
+          roles: ["manager"],
+          permissions: ["fiscal_config:manage"],
+        };
+        return actor;
+      };
+      const actorG = await createActor(tenantG, "g");
+      const actorG2 = await createActor(tenantG2, "g2");
+      const yardG1 = randomUUID();
+      const yardG2 = randomUUID();
+      const yardOnlyG2 = randomUUID();
+      await admin.$executeRawUnsafe(
+        "INSERT INTO yards (id,tenant_id,name,address) VALUES ($1::uuid,$2::uuid,$3,$4),($5::uuid,$2::uuid,$6,$7),($8::uuid,$9::uuid,$10,$11)",
+        yardG1, tenantG, "Pátio G1", "Rua G1", yardG2, "Pátio G2", "Rua G2",
+        yardOnlyG2, tenantG2, "Pátio apenas G2", "Rua G2 exclusiva",
+      );
+      const clock = relogio("2026-12-18T12:00:00.000Z");
+      const authorizer = new PrismaFiscalYardAuthorizer(
+        role.client,
+        new RlsUserAccessScopeRepository(role.client),
+        new PrismaGroupManagerMarksReader(role.client),
+        clock,
+      );
+
+      assert.equal(await tentar(() => authorizer.assertAccess(actorG, yardG1)), "ok");
+      assert.equal(await tentar(() => authorizer.assertAccess(actorG, yardG2)), "ok");
+      assert.equal(await tentar(() => authorizer.assertAccess(actorG2, yardOnlyG2)), "yard_scope_forbidden");
+    });
+  });
 }
 
 function relogio(instante: string): () => Date {

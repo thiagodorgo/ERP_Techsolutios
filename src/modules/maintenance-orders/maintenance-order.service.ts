@@ -105,8 +105,16 @@ export type MaintenanceStockExitInput = {
   readonly vehicleId?: string;
 };
 
+/** B-FROTA-COMPRAS fatia (a) — fornecedor resolvido no tenant (e no alcance) do ator; `null` = não encontrado. */
+export type MaintenanceResolvedSupplier = { readonly id: string; readonly name: string };
+
 export type MaintenanceOrderReferenceResolvers = {
   readonly resolveVehicle?: (actor: MaintenanceOrderActorContext, id: string) => Promise<boolean>;
+  /**
+   * B-FROTA-COMPRAS fatia (a) — resolve o fornecedor TIPADO no tenant do ator, com a mesma visibilidade da rota
+   * /suppliers. Outro tenant, fora do alcance ou inexistente → `null` (404 uniforme no serviço).
+   */
+  readonly resolveSupplier?: (actor: MaintenanceOrderActorContext, id: string) => Promise<MaintenanceResolvedSupplier | null>;
   readonly maxFuelLogOdometer?: (
     actor: MaintenanceOrderActorContext,
     vehicleId: string,
@@ -199,6 +207,8 @@ export class MaintenanceOrderService {
 
     const nextDueAt = parseOptionalDate(body.next_due_at ?? body.nextDueAt, "nextDueAt");
     const nextDueOdometer = parseOptionalOdometer(body.next_due_odometer ?? body.nextDueOdometer);
+    const supplierLink = await this.resolveSupplierLink(actor, body);
+    const supplierLabel = parseOptionalSupplier(body.supplier);
 
     // A maintenance order always starts on `agendada`; every later status change goes through the PATCH state
     // machine (R2.1).
@@ -210,7 +220,8 @@ export class MaintenanceOrderService {
       scheduledFor: parseOptionalDate(body.scheduled_for ?? body.scheduledFor, "scheduledFor"),
       completedAt: parseOptionalDate(body.completed_at ?? body.completedAt, "completedAt"),
       cost: parseOptionalCost(body.cost),
-      supplier: parseOptionalSupplier(body.supplier),
+      supplier: supplierLabel ?? supplierLink?.name ?? undefined,
+      supplierId: supplierLink?.id ?? undefined,
       odometer,
       nextDueAt,
       nextDueOdometer,
@@ -265,6 +276,8 @@ export class MaintenanceOrderService {
     const nextDueAt = parseOptionalDate(body.next_due_at ?? body.nextDueAt, "nextDueAt");
     const nextDueOdometerProvided = body.next_due_odometer !== undefined || body.nextDueOdometer !== undefined;
     const nextDueOdometer = parseOptionalOdometer(body.next_due_odometer ?? body.nextDueOdometer);
+    const supplierLink = await this.resolveSupplierLink(actor, body);
+    const supplierLabel = parseOptionalSupplier(body.supplier);
 
     if (nextStatus !== undefined && nextStatus !== current.status) {
       // R2.1 — restricted state machine (422 on invalid transition).
@@ -283,7 +296,8 @@ export class MaintenanceOrderService {
       scheduledFor,
       completedAt,
       cost,
-      supplier: parseOptionalSupplier(body.supplier),
+      supplier: supplierLabel ?? supplierLink?.name ?? undefined,
+      supplierId: supplierLink === undefined ? undefined : (supplierLink?.id ?? null),
       odometer,
       nextDueAt: nextDueProvided ? nextDueAt : undefined,
       nextDueOdometer: nextDueOdometerProvided ? nextDueOdometer : undefined,
@@ -537,6 +551,24 @@ export class MaintenanceOrderService {
     return item;
   }
 
+  // B-FROTA-COMPRAS fatia (a) — `supplierId`/`supplier_id` no corpo: ausente → `undefined` (não mexe); `null`/""
+  // → `null` (desfaz o vínculo); UUID → resolvido no tenant do ator ANTES de qualquer escrita. Outro tenant,
+  // fora do alcance e inexistente respondem o MESMO 404 (sem distinguir não-encontrado de não-autorizado).
+  private async resolveSupplierLink(
+    actor: MaintenanceOrderActorContext,
+    body: RawRecord,
+  ): Promise<MaintenanceResolvedSupplier | null | undefined> {
+    const key = Object.hasOwn(body, "supplierId") ? "supplierId" : Object.hasOwn(body, "supplier_id") ? "supplier_id" : null;
+    if (key === null) return undefined;
+    const raw = body[key];
+    if (raw === null || raw === "") return null;
+    const supplierId = parseRequiredUuid(raw, "supplierId");
+    const resolver = this.references.resolveSupplier;
+    const resolved = resolver ? await resolver(actor, supplierId) : null;
+    if (!resolved || resolved.id !== supplierId) throw supplierNotFoundError();
+    return resolved;
+  }
+
   private async assertVehicleReference(actor: MaintenanceOrderActorContext, vehicleId: string): Promise<void> {
     const resolver = this.references.resolveVehicle;
     const exists = resolver ? await resolver(actor, vehicleId) : false;
@@ -715,8 +747,42 @@ async function createPrismaMaintenanceOrderService(): Promise<MaintenanceOrderSe
  * memory mode these share the same singletons the corresponding routes use, so an API-created vehicle, fuel log
  * or notification is visible here.
  */
+function supplierNotFoundError(): MaintenanceOrderError {
+  return new MaintenanceOrderError(404, "MAINTENANCE_SUPPLIER_NOT_FOUND", "supplier_not_found", "Supplier was not found.");
+}
+
+/** Porta mínima do serviço de fornecedores usada pelo resolvedor (o `get` com tenant-first e alcance). */
+export type MaintenanceSupplierLookup = {
+  get(actor: MaintenanceOrderActorContext, supplierId: string): Promise<{ readonly id: string; readonly name: string }>;
+};
+
+/**
+ * B-FROTA-COMPRAS fatia (a) — resolvedor do fornecedor TIPADO sobre o serviço de fornecedores (tenant-first +
+ * visibilidade por alcance, a mesma da rota /suppliers). Só o "não encontrado"/"id inválido" do fornecedor vira
+ * `null`; qualquer outro erro PROPAGA (nunca 404 falso). `import()` dinâmico: sem aresta estática nova.
+ */
+export function createSupplierReferenceResolver(
+  resolveLookup: () => Promise<MaintenanceSupplierLookup>,
+): NonNullable<MaintenanceOrderReferenceResolvers["resolveSupplier"]> {
+  return async (actor, id) => {
+    const { SupplierError } = await import("../suppliers/supplier.types.js");
+    const lookup = await resolveLookup();
+    try {
+      const supplier = await lookup.get(actor, id);
+      return { id: supplier.id, name: supplier.name };
+    } catch (error) {
+      if (error instanceof SupplierError && (error.statusCode === 404 || error.statusCode === 400)) return null;
+      throw error;
+    }
+  };
+}
+
 function createDefaultReferenceResolvers(): MaintenanceOrderReferenceResolvers {
   return {
+    resolveSupplier: createSupplierReferenceResolver(async () => {
+      const { createDefaultSupplierService } = await import("../suppliers/supplier.service.js");
+      return createDefaultSupplierService();
+    }),
     resolveVehicle: async (actor, id) => {
       try {
         const service = await createDefaultVehicleService();
