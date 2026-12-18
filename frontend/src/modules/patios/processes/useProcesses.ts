@@ -2,8 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useAuth } from "../../../providers/AuthProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
-import { countProcesses, listProcessesFromApi } from "./processes.service";
-import type { ProcessesData, ProcessesFilters } from "./processes.types";
+import { countProcesses, getExitAggregates, listProcessesFromApi, ProcessExitError } from "./processes.service";
+import type { ExitAggregates, ExitQueue, ProcessesData, ProcessesFilters } from "./processes.types";
 
 // Hook de listagem de Processos de custódia. Carrega a janela (limit) uma vez; filtros de estado/pátio/placa são
 // client-side na dense-list (mesmo padrão dos cadastros irmãos: yards/profiles/registry).
@@ -114,4 +114,54 @@ export function useProcessCounts<K extends string>(specs: Readonly<Record<K, Par
   }, [activeContext, context, enabled, signature]);
 
   return { counts, loading };
+}
+
+export type ExitAggregatesLoad =
+  | { readonly status: "loading" }
+  | { readonly status: "ready"; readonly aggregates: ExitAggregates }
+  | { readonly status: "unavailable" }
+  | { readonly status: "forbidden" }
+  | { readonly status: "error" };
+
+/**
+ * B-LEG-M01-01 (fatia 01c) — agregados da fila de saída (GET /impound-processes/exit-aggregates). Os números das análises
+ * vêm prontos do servidor, com o mesmo recorte de pátio e organização da lista; a tela não soma. Modo sem servidor →
+ * "unavailable" (sem dado do servidor); 403 → acesso não permitido; outro erro → erro com "tentar de novo".
+ */
+export function useExitAggregates(queue: ExitQueue, yardId: string, enabled = true) {
+  const { session } = useAuth();
+  const { activeContext } = useTenantContext();
+  const [load, setLoad] = useState<ExitAggregatesLoad>({ status: "loading" });
+  const [attempt, setAttempt] = useState(0);
+
+  const context = useMemo(
+    () => ({
+      token: session?.accessToken,
+      tenantId: activeContext?.tenantId,
+      branchId: activeContext?.branchId,
+      role: activeContext?.role,
+      permissions: activeContext?.permissions,
+    }),
+    [activeContext, session?.accessToken],
+  );
+
+  useEffect(() => {
+    if (!activeContext || !enabled) return undefined;
+    let active = true;
+    setLoad({ status: "loading" });
+    getExitAggregates(context, queue, { yardId })
+      .then((aggregates) => {
+        if (active) setLoad(aggregates ? { status: "ready", aggregates } : { status: "unavailable" });
+      })
+      .catch((error: unknown) => {
+        if (!active) return;
+        setLoad(error instanceof ProcessExitError && (error.status === 401 || error.status === 403) ? { status: "forbidden" } : { status: "error" });
+      });
+    return () => {
+      active = false;
+    };
+  }, [activeContext, context, enabled, queue, yardId, attempt]);
+
+  const retry = useCallback(() => setAttempt((current) => current + 1), []);
+  return { load, retry };
 }

@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "id": "b-grv-custodia-virada-t13",
+  "reason": "B-GRV-VEICULO-CUSTODIA-VIRADA: a vistoria antiga responde contra a versão 1 do legado materializada por organização (ensureLegacyYardChecklistV1Templates) e a passagem do veículo é lida dos eventos LEGACY_IMPORT da cadeia assinada; todos os acessos sob tx recebido de transação com contexto RLS.",
+  "decisionRef": "B-GRV-VEICULO-CUSTODIA-VIRADA",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/checklists/yard-checklist.legacy-baseline.ts\t-.ensureLegacyYardChecklistV1Templates\ttx.checklistTemplate\tchecklistTemplate.create\tchecklist_templates\tPARAMETRO(tx)\t×1",
+      "reason": "Cria a versão 1 do legado (baseline oculto archived) do modelo de pátio sob o tx recebido de transação com contexto RLS (assertTenantContext no início da função)."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/checklists/yard-checklist.legacy-baseline.ts\t-.ensureLegacyYardChecklistV1Templates\ttx.checklistTemplateComponent\tchecklistTemplateComponent.createMany\tchecklist_template_components\tPARAMETRO(tx)\t×1",
+      "reason": "Cria os componentes da versão 1 do legado sob o mesmo tx com contexto RLS, tenant_id do ator do lote."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/checklists/yard-checklist.legacy-baseline.ts\t-.legacyBaselineExists\ttx\tRAW-SQL($queryRawUnsafe)\tchecklist_templates\tPARAMETRO(tx)\t×1",
+      "reason": "Confere se a versão 1 do legado do tipo já existe (tenant_id = $1 parametrizado) antes de criar; tx recebido de transação com contexto RLS."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/importers/legacy-custody-timeline.ts\t-.readLegacyCustodyEvents\ttx\tRAW-SQL($queryRaw)\tcustody_events\tPARAMETRO(tx)\t×1",
+      "reason": "Lê os eventos LEGACY_IMPORT do veículo na cadeia assinada com predicado tenant_id parametrizado, sob o tx da fatia do importador (withTenantRls); só leitura."
+    }
+  ]
+}

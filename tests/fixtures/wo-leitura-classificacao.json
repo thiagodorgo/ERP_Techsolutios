@@ -519,6 +519,9 @@
   "GET /api/v1/legacy-import/issues": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/legacy-import/media-uploads/:uploadId": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/letter-cadastros/auctioneers": {
     "classe": "SEM-DADO-DE-OS"
   },

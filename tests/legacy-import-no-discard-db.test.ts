@@ -235,6 +235,10 @@ if (!grvConnectionString) {
       stage: "ENTRY",
       position: "FRONT",
       custody: { kind: "open", processId },
+      // B-GRV-VEICULO-CUSTODIA-VIRADA: a peça traz o instante e a passagem do veículo (obrigatória); sem os
+      // instantes da passagem não há evento datado, e o destino segue o mapa, como antes.
+      eventAt: "2019-01-01T12:00:00.000Z",
+      episode: { sourceKey: "passagem-sintetica", vehicleSourceKey: "veiculo-sintetico", enteredAt: null, exitedAt: null },
     };
   }
 
