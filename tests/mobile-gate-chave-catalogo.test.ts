@@ -501,6 +501,7 @@ test("T4.1 — cada regra do app é a régua exportada pela rota do servidor (ch
     import("../src/modules/mobile/mobile-checklist-sync.js"),
   ]);
   const impound = await import("../src/modules/impound/impound.routes.js");
+  const syncWorkOrder = await import("../src/modules/mobile/mobile-work-order-sync.js");
   const mod = (metodo: string, caminho: string): string[] => {
     const c = classifyRoute(metodo, caminho);
     assert.equal(c.kind, "MODULO", `${metodo} ${caminho} não é rota de módulo`);
@@ -515,17 +516,23 @@ test("T4.1 — cada regra do app é a régua exportada pela rota do servidor (ch
     (syncChecklist as Record<string, unknown>).MOBILE_CHECKLIST_ACTION_PERMISSIONS,
     "MOBILE_CHECKLIST_ACTION_PERMISSIONS",
   ) as Record<string, string>;
+  const acoesDeWorkOrder = exportado(
+    (syncWorkOrder as Record<string, unknown>).MOBILE_WORK_ORDER_ACTION_PERMISSIONS,
+    "MOBILE_WORK_ORDER_ACTION_PERMISSIONS",
+  ) as Record<string, readonly string[]>;
+  const towIntakePermissoes = [...acoesDeWorkOrder["work_order.tow_complete_with_intake"]];
 
   const esperado: Record<string, Omit<Regra, "nome">> = {
     G1: { modulos: mod("GET", "/mobile/checklists/available"), modoModulo: "any", chaves: [C.readRuns, C.createRuns], modo: "any" },
     G1b: { modulos: mod("POST", "/mobile/sync/checklist-actions"), modoModulo: "any", chaves: [acoesDeChecklist["checklist.item_answer"]], modo: "all" },
     G6: { modulos: mod("GET", "/mobile/yard-processes"), modoModulo: "any", chaves: [impound.IMPOUND_PERMISSIONS.read], modo: "all" },
     G7: { modulos: mod("POST", "/mobile/sync/checklist-actions"), modoModulo: "any", chaves: [acoesDeChecklist["checklist.yard_run_create"]], modo: "all" },
+    G8: { modulos: mod("POST", "/mobile/sync/work-order-actions"), modoModulo: "any", chaves: [...towIntakePermissoes], modo: "all" },
   };
   assert.deepEqual(mod("POST", "/approvals/x/approve").sort(), ["approvals", "work_orders"], "G4: a rota de aprovar mudou de módulos");
 
   const regras = lerRegras();
-  assert.deepEqual([...regras.keys()].sort(), Object.keys(esperado).sort(), "o conjunto de regras do app é fechado: G1, G1b, G6, G7 (G4 saiu no B-GRV-APP-SEM-APROVACOES; G5 reservado ao Diagnóstico)");
+  assert.deepEqual([...regras.keys()].sort(), Object.keys(esperado).sort(), "o conjunto de regras do app é fechado: G1, G1b, G6, G7, G8 (G2 e G3 saíram no B-O6R-04b; G4 saiu no B-GRV-APP-SEM-APROVACOES; G5 reservado ao Diagnóstico)");
   assert.deepEqual([...lerRegrasDaLinha().keys()].sort(), [...regras.keys()].sort(), "regra de mobile_gates.dart fora do formato de uma linha");
   for (const [nome, e] of Object.entries(esperado)) {
     const r = regras.get(nome)!;

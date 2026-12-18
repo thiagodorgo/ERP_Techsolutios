@@ -12,6 +12,10 @@ import {
 } from "../work-orders/work-order.service.js";
 import { isCheckinRefusal } from "../work-orders/work-order.checkin.js";
 import {
+  TOW_INTAKE_ACTION_TYPE,
+  TOW_INTAKE_PERMISSIONS,
+} from "../work-orders/work-order.tow-intake.js";
+import {
   ASSIGNMENT_CHANGED_CONFLICT_TYPE,
   ASSIGNMENT_CHANGED_NEXT_ACTION,
   isPreviouslyAssignedRefusal,
@@ -150,6 +154,11 @@ export async function syncMobileWorkOrderActions(
 
     if (result.status === "conflict") {
       conflicts.push(result);
+      continue;
+    }
+
+    if (result.status === "already_applied") {
+      alreadyApplied.push(result);
       continue;
     }
 
@@ -336,6 +345,27 @@ async function processAction(
       return acceptedResult(action, outcome.workOrder);
     }
 
+    // B-LEG-M10-03b (R4.2 / G-1) — pré-entrada do guincheiro pelo app: SOMENTE este ramo exige, em modo `all`,
+    // o canal `mobile:tow:access` E a liberação nominal `mobile:tow:intake`. A recusa sai POR ITEM (deste `try`),
+    // nunca como middleware da rota. A checagem das DUAS chaves acontece DENTRO de `completeTowWithIntake`,
+    // DEPOIS do escopo (`getForMutation`): um técnico de campo NÃO atribuído recebe `not_assigned_to_actor`
+    // antes de qualquer `mobile_tow_*` (G-NEG do o6r07c), nunca um `mobile_tow_*` primeiro.
+    if (action.type === TOW_INTAKE_ACTION_TYPE) {
+      const outcome = await service.completeTowWithIntake(actor, action.client_action_id, action.payload);
+      // B-LEG-M10-03 (G-1/R4.4) — replay durável (mesmo `client_action_id` + mesmo hash) não grava nada e cai no balde
+      // `already_applied` da resposta, igual ao replay do recibo em memória. Escrita nova segue em `accepted`.
+      if (outcome.status === "already_applied") {
+        return {
+          client_action_id: action.client_action_id,
+          type: action.type,
+          status: "already_applied",
+          work_order_id: outcome.workOrder.id,
+          server_state: toWorkOrderDto(outcome.workOrder),
+        };
+      }
+      return acceptedResult(action, outcome.workOrder);
+    }
+
     if (action.type !== "work_order.status_change") {
       throw routeError(400, "BAD_REQUEST", "unsupported_action_type", "type is not supported.");
     }
@@ -471,6 +501,12 @@ function requireActionPermission(
 
   throw routeError(403, "FORBIDDEN", "permission_required", `One of these permissions is required: ${permission}.`);
 }
+
+// B-LEG-M10-03b (R4.2 / R4.5) — a "régua" do servidor para o gesto de pré-entrada, consumida pelos testes de
+// contrato (T4.1/G8): uma ação, suas chaves em modo `all`.
+export const MOBILE_WORK_ORDER_ACTION_PERMISSIONS = {
+  [TOW_INTAKE_ACTION_TYPE]: TOW_INTAKE_PERMISSIONS,
+} as const;
 
 function acceptedResult(
   action: MobileWorkOrderAction,

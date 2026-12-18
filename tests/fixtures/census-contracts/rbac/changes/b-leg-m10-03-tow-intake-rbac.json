@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m10-03b-tow-intake-rbac",
+  "reason": "Registra a identidade mobile:tow:intake no catálogo RBAC aprovado, imediatamente após mobile:tow:access, SEM concedê-la por papel: a chave nasce BLOQUEADA para super_admin, platform_admin e tenant_admin, e nenhum papel recebe a chave; apenas a concessão nominal (effect=allow) pelo administrador da organização a entrega ao guinheiro, e só essa chave pode nascer sem expiração (vale até a revogação).",
+  "decisionRef": "B-LEG-M10-03 (R4 ramo A; A-5)",
+  "operations": [
+    { "kind": "catalog-only", "key": "mobile:tow:intake", "after": "mobile:tow:access" }
+  ]
+}

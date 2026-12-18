@@ -158,6 +158,112 @@ test("concessão individual allow exige início e fim explícitos", () => {
   );
 });
 
+test("T-03A-10P: grant permanente de tow intake vale até a revogação (ramo A, memória)", () => {
+  const core = new CoreSaasRegistry();
+  const tenant = core.createTenant({ name: "Organização" });
+  const admin = core.createUser({
+    tenantId: tenant.id, name: "Admin", email: "admin-intake@example.test", roles: ["tenant_admin"],
+  });
+  const subject = core.createUser({
+    tenantId: tenant.id, name: "Guincho", email: "guincho-intake@example.test", roles: ["legacy_consultation"],
+  });
+  const actor = {
+    tenantId: tenant.id,
+    userId: admin.id,
+    roles: ["tenant_admin"],
+    permissions: ROLE_PERMISSIONS.tenant_admin,
+    explicitPermissions: false,
+  } as const;
+
+  const saved = core.upsertUserPermissionGrant({
+    tenantId: tenant.id,
+    userId: subject.id,
+    permission: "mobile:tow:intake",
+    effect: "allow",
+    startsAt: NOW,
+    expiresAt: null,
+    reason: "liberação nominal do guincho",
+  }, actor);
+
+  assert.equal(saved.effect, "allow");
+  assert.equal(saved.expiresAt, null);
+  assert.equal(saved.revokedAt, null);
+  assert.ok(
+    core.listUserPermissionGrants(subject.id, tenant.id).some(
+      (grant) => grant.permission === "mobile:tow:intake" && grant.revokedAt === null,
+    ),
+  );
+});
+
+test("T-03A-10R: revogar grant permanente remove intake e preserva o item de concessão (revogação lógica)", () => {
+  const core = new CoreSaasRegistry();
+  const tenant = core.createTenant({ name: "Organização" });
+  const admin = core.createUser({
+    tenantId: tenant.id, name: "Admin", email: "admin-intake-rev@example.test", roles: ["tenant_admin"],
+  });
+  const subject = core.createUser({
+    tenantId: tenant.id, name: "Guincho", email: "guincho-intake-rev@example.test", roles: ["legacy_consultation"],
+  });
+  const actor = {
+    tenantId: tenant.id,
+    userId: admin.id,
+    roles: ["tenant_admin"],
+    permissions: ROLE_PERMISSIONS.tenant_admin,
+    explicitPermissions: false,
+  } as const;
+
+  const saved = core.upsertUserPermissionGrant({
+    tenantId: tenant.id,
+    userId: subject.id,
+    permission: "mobile:tow:intake",
+    effect: "allow",
+    startsAt: NOW,
+    expiresAt: null,
+    reason: "liberação nominal do guincho",
+  }, actor);
+
+  core.revokeUserPermissionGrant(saved.id, tenant.id, actor);
+
+  const remaining = core.listUserPermissionGrants(subject.id, tenant.id);
+  // O item é preservado (revogação lógica, não DELETE), mas a permissão não vale mais.
+  assert.equal(remaining.length, 1);
+  assert.equal(remaining[0].permission, "mobile:tow:intake");
+  assert.ok(remaining[0].revokedAt);
+  assert.equal(
+    remaining.some((grant) => grant.permission === "mobile:tow:intake" && grant.revokedAt === null),
+    false,
+    "nenhum grant de intake permanece ativo após a revogação",
+  );
+  assert.equal(core.getAuditEventsForTenant(tenant.id).at(-1)?.action, "user_permission_grant.revoked");
+});
+
+test("outra allow sem expiração continua 400 no adaptador Prisma (regressão ramo A)", async () => {
+  // A validação falha ANTES de tocar o cliente de identidade; o client degreado nunca é alcançado.
+  const service = new PrismaCoreSaasService(
+    {} as ConstructorParameters<typeof PrismaCoreSaasService>[0],
+    {} as unknown as ConstructorParameters<typeof PrismaCoreSaasService>[1],
+  );
+
+  await assert.rejects(
+    service.upsertUserPermissionGrant({
+      tenantId: "00000000-0000-4000-8000-000000000001",
+      userId: "00000000-0000-4000-8000-000000000002",
+      permission: "reports:billing",
+      effect: "allow",
+      startsAt: NOW,
+      expiresAt: null,
+      reason: "acesso temporário",
+    }, {
+      tenantId: "00000000-0000-4000-8000-000000000001",
+      userId: "00000000-0000-4000-8000-000000000003",
+      roles: ["tenant_admin"],
+      permissions: ROLE_PERMISSIONS.tenant_admin,
+      explicitPermissions: false,
+    }),
+    (error: unknown) => error instanceof CoreSaasError && error.reason === "allow_expiration_required",
+  );
+});
+
 test("alterar concessão encerra todas as sessões do usuário na mesma organização", async () => {
   const tenantId = "00000000-0000-4000-8000-000000000001";
   const actorUserId = "00000000-0000-4000-8000-000000000002";

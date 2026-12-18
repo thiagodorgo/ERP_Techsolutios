@@ -4,6 +4,8 @@ import type { Permission, Role } from "../core-saas/permissions/catalog.js";
 import type { WorkOrderChecklistLinkInput } from "./work-order-checklists.types.js";
 // B-SAN3-26 — `import type` pela mesma razão: work-order.checkin.ts importa o WorkOrderError daqui.
 import type { CheckinVerdict } from "./work-order.checkin.js";
+// B-LEG-M10-03 (G-1/R4.4) — tipo do payload normalizado da pré-entrada (idempotência + contrato).
+import type { TowIntakePayload } from "./work-order.tow-intake.js";
 
 export const WORK_ORDER_STATUSES = [
   "open",
@@ -560,6 +562,38 @@ export type CancelWorkOrderWithFinancialDecisionResult = {
   readonly fromStatus: WorkOrderStatus;
 };
 
+// B-LEG-M10-03 (G-1/R4.4) — o recibo durável da pré-entrada. Chave composta por tenant + usuário + ação do
+// cliente: a mesma `client_action_id` reenviada pelo mesmo usuário é idempotente; por OUTRO usuário ou tenant
+// é outra ação. O `payload_hash` é a impressão digital canônica do payload normalizado.
+export type TowIntakeReceipt = {
+  readonly tenantId: string;
+  readonly actorUserId: string;
+  readonly clientActionId: string;
+  readonly payloadHash: string;
+};
+
+// B-LEG-M10-03 (G-1/R4.4) — a conclusão com pré-entrada como UNIDADE no repositório (status + serviceDetails +
+// evento num só commit). O repositório trava a OS (`FOR UPDATE`), relê o recibo/a situação e aplica tudo ou nada.
+export type RunTowIntakeCompletionUnitInput = {
+  readonly tenantId: string;
+  readonly workOrderId: string;
+  readonly actorUserId: string;
+  readonly clientActionId: string;
+  readonly payloadHash: string;
+  readonly parsed: TowIntakePayload;
+  readonly assertCompletable: (fromStatus: WorkOrderStatus) => void;
+  readonly event: { readonly message: string; readonly metadata: JsonRecord };
+  // B-LEG-M10-03 (G-1/R4.4) — o pedido de validação da conclusão nasce DENTRO da unidade (status + serviceDetails +
+  // evento + aprovação + recibo num commit só): a falha dele reverte a conclusão inteira (prova DB04).
+  readonly approvalRequest: { readonly requestedByUserId: string; readonly pendingReason: string };
+};
+
+// `fromStatus` é a situação lida SOB A TRAVA, como no cancelamento (§4.4). O replay sob a trava devolve
+// `outcome: "already_applied"` com a OS como ficou no commit original (sem reescrever nada).
+export type RunTowIntakeCompletionUnitResult =
+  | { readonly outcome: "completed"; readonly workOrder: WorkOrder; readonly fromStatus: WorkOrderStatus }
+  | { readonly outcome: "already_applied"; readonly workOrder: WorkOrder; readonly fromStatus: WorkOrderStatus };
+
 // Ω1b-2 — grava a coordenada geocodificada + metadados do cache na OS (tenant-scoped).
 export type UpdateWorkOrderGeocodeInput = {
   readonly tenantId: string;
@@ -723,6 +757,17 @@ export function workOrderNotAssignedError(wasPreviouslyAssigned = false): WorkOr
 // do papel de campo) lançam ESTE erro, e o texto do alheio não tem como divergir do inexistente.
 export function workOrderNotFoundError(): WorkOrderError {
   return new WorkOrderError(404, "WORK_ORDER_NOT_FOUND", "not_found", "Work order was not found.");
+}
+
+// B-LEG-M10-03 (G-1/R4.4) — a `client_action_id` já foi aplicada com OUTRO payload (hash canônico difere). 409:
+// o sync traduz para `conflict`, sem escrita. Repetir a MESMA ação seria `already_applied`, nunca isto.
+export function towIntakePayloadMismatch(): WorkOrderError {
+  return new WorkOrderError(
+    409,
+    "MOBILE_SYNC_CONFLICT",
+    "tow_intake_payload_mismatch",
+    "client_action_id was already applied with a different tow intake payload.",
+  );
 }
 
 // O tipo de conflito que os lotes do app devolvem ao ex-técnico (`conflicts[]`), e quem decide o que fazer com o
