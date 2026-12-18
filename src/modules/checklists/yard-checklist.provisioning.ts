@@ -227,3 +227,76 @@ export const provisionYardChecklistTemplates: YardProvisioner = async (tx, input
 
   return { created, kept, rulesCreated, rulesKept };
 };
+
+// B-GRV-VEICULO-CUSTODIA-VIRADA (ERRATA CRÍTICA CX-0912, E-CX-02/E-CX-05; D-DONO-1812-RESPOSTAS-MANHA item 3) — as
+// vistorias antigas do legado são importadas contra a VERSÃO 1 do modelo de pátio da própria organização, nunca contra a
+// cópia corrente que o cliente ajustou (a edição do modelo é no lugar e pode remover componente). Por isso cada
+// organização ganha, na primeira carga, 4 baselines OCULTOS e imutáveis (`archived`, fora das listas e da regra de
+// aplicabilidade), montados do catálogo `YARD_CHECKLIST_TEMPLATE_DEFINITIONS`. Repetível: o que existe não é tocado; o
+// índice único parcial `checklist_templates_legacy_yard_v1_key` é o árbitro de um baseline por organização e tipo.
+export const LEGACY_YARD_BASELINE_SCHEMA_KIND = "yard_inspection_legacy_v1";
+
+async function legacyBaselineExists(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  type: YardVehicleInspectionType,
+): Promise<boolean> {
+  const rows = await tx.$queryRawUnsafe<Array<{ cnt: bigint }>>(
+    `SELECT COUNT(*) AS cnt FROM checklist_templates
+     WHERE tenant_id = $1::uuid
+       AND schema->>'kind' = $2
+       AND schema->>'legacyBaseline' = 'v1'
+       AND schema->>'vehicleInspectionType' = $3`,
+    tenantId,
+    LEGACY_YARD_BASELINE_SCHEMA_KIND,
+    type,
+  );
+  return Number(rows[0]!.cnt) > 0;
+}
+
+export async function ensureLegacyYardChecklistV1Templates(
+  tx: Prisma.TransactionClient,
+  input: { readonly tenantId: string; readonly actorUserId: string | null },
+): Promise<{ readonly created: readonly YardVehicleInspectionType[]; readonly kept: readonly YardVehicleInspectionType[] }> {
+  await assertTenantContext(tx, input.tenantId);
+  await lockTenantRow(tx, input.tenantId);
+  const created: YardVehicleInspectionType[] = [];
+  const kept: YardVehicleInspectionType[] = [];
+  for (const definition of YARD_CHECKLIST_TEMPLATE_DEFINITIONS) {
+    const type = definition.vehicleInspectionType;
+    if (await legacyBaselineExists(tx, input.tenantId, type)) {
+      kept.push(type);
+      continue;
+    }
+    const rows = buildYardTemplateRows(definition);
+    const template = await tx.checklistTemplate.create({
+      data: {
+        tenant_id: input.tenantId,
+        name: `${rows.template.name} (versão 1 do legado)`,
+        description: "Versão 1 do modelo de pátio, guardada para as vistorias importadas do sistema antigo. Somente leitura.",
+        type: rows.template.type,
+        status: "archived",
+        version: 1,
+        schema: { kind: LEGACY_YARD_BASELINE_SCHEMA_KIND, vehicleInspectionType: type, legacyBaseline: "v1" },
+        created_by: input.actorUserId,
+        updated_by: input.actorUserId,
+      },
+    });
+    await tx.checklistTemplateComponent.createMany({
+      data: rows.components.map((c) => ({
+        tenant_id: input.tenantId,
+        template_id: template.id,
+        component_key: c.component_key,
+        type: c.type,
+        label: c.label,
+        required: c.required,
+        order_index: c.order_index,
+        config: c.config as Prisma.InputJsonObject,
+        validation_rules: c.validation_rules as Prisma.InputJsonObject,
+        visibility_rules: c.visibility_rules as Prisma.InputJsonObject,
+      })),
+    });
+    created.push(type);
+  }
+  return { created, kept };
+}
