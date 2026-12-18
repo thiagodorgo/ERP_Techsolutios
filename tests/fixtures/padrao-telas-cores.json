@@ -1,7 +1,7 @@
 {
   "geradoPor": "scripts/padrao-telas-census.mjs",
   "versao": 2,
-  "arquivosTotal": 883,
+  "arquivosTotal": 911,
   "cores": {
     "frontend/src/components/TablePage.tsx": {
       "#ecfdf5": 1,
@@ -861,16 +861,6 @@
       "#94a3b8": 1,
       "#334155": 1
     },
-    "frontend/src/modules/patios/auction/pages/LeiloesPage.tsx": {
-      "#b45309": 1,
-      "#dc2626": 1,
-      "#475569": 2,
-      "#2563eb": 1,
-      "#e2e8f0": 1,
-      "#f8fafc": 1,
-      "#ffffff": 1,
-      "#334155": 1
-    },
     "frontend/src/modules/patios/dashboard/components/PainelPatiosView.tsx": {
       "#f1f5f9": 1,
       "#2563eb": 1,
@@ -888,19 +878,16 @@
       "#64748b": 1
     },
     "frontend/src/modules/patios/notifications/components/NotificacoesView.tsx": {
-      "#fef2f2": 3,
-      "#dc2626": 3,
-      "#eff6ff": 2,
-      "#1d4ed8": 1,
-      "#fca5a5": 1,
+      "#dc2626": 1,
+      "#fef2f2": 1,
       "#b45309": 1,
       "#fef3c7": 1,
       "#2563eb": 1,
+      "#eff6ff": 1,
       "#15803d": 1,
       "#dcfce7": 1,
-      "#475569": 1,
-      "#f1f5f9": 1,
-      "#0f172a": 1
+      "#1d4ed8": 1,
+      "#fca5a5": 1
     },
     "frontend/src/modules/patios/notifications/components/ReceivedDocumentsSection.tsx": {
       "#f1f5f9": 1,
@@ -1074,8 +1061,8 @@
       "#64748b": 3
     },
     "frontend/src/modules/patios/release/components/TermoLiberacaoFolha.tsx": {
-      "#000000": 1,
-      "#ffffff": 1
+      "#ffffff": 1,
+      "#000000": 1
     },
     "frontend/src/modules/patios/release/release.types.ts": {
       "#229911": 1,

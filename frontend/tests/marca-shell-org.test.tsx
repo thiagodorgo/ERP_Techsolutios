@@ -150,7 +150,7 @@ const MENU_PROFILES: ReadonlyArray<readonly [string, string[]]> = [
 ];
 
 test("T-S2 para cada um dos 6 perfis, o nav desenha os grupos e as rotas de buildSidebarNav, na mesma ordem", async () => {
-  const hidden = nav.computeHiddenNavPaths(adaptBackendNavigationMenu(getMockNavigationMenu(undefined)), []);
+  const hidden = nav.computeHiddenNavPaths(adaptBackendNavigationMenu(getMockNavigationMenu(undefined)), [], BASE_PERMISSIONS);
   for (const [kind, roles] of MENU_PROFILES) {
     assert.equal(nav.roleKindFor(roles), kind);
     seed({ roles });

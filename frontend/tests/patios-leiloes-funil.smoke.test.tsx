@@ -65,7 +65,7 @@ function seedContext(permissions: readonly string[]) {
   );
 }
 
-async function renderLeiloes(permissions: readonly string[]): Promise<string> {
+async function renderLeiloes(permissions: readonly string[], entry = "/patios/leiloes"): Promise<string> {
   process.env.VITE_USE_MOCKS = "true";
   browser.clear();
   const { mockSessionForEmail } = await import("../src/mocks/auth/context");
@@ -79,7 +79,7 @@ async function renderLeiloes(permissions: readonly string[]): Promise<string> {
   seedContext(permissions);
 
   return renderToString(
-    <MemoryRouter initialEntries={["/patios/leiloes"]}>
+    <MemoryRouter initialEntries={[entry]}>
       <AuthProvider>
         <TenantProvider>
           <PermissionProvider>
@@ -148,13 +148,13 @@ async function renderPanel(permissions: readonly string[]): Promise<string> {
   );
 }
 
-// ── Funil /patios/leiloes ────────────────────────────────────────────────────────────────────────────────────────
-test("leilões: cabeçalho + subtítulo + busca + os 6 cards do funil (§11 page-header, funil vivo)", async () => {
-  const html = await renderLeiloes(["impound:read"]);
+// ── Leilões /patios/leiloes (B-LEG-M06-01 01c) — cabeçalho padrão + aba "Veículos no funil" ─────────────────────────
+test("leilões: cabeçalho + subtítulo + Filtrar + as 6 etapas do funil (PageHeader, funil vivo)", async () => {
+  const html = await renderLeiloes(["impound:read"], "/patios/leiloes?aba=veiculos");
   assert.match(html, /Leilões/);
-  assert.match(html, /Funil do leilão administrativo/);
-  assert.match(html, /Buscar por placa ou autoridade/);
-  // Os 6 selos semânticos do funil.
+  assert.match(html, /Os leilões da organização/);
+  assert.match(html, /Filtrar/);
+  // As 6 etapas do funil (estáticas; a contagem vem do servidor, "—" sem dado).
   assert.match(html, /Elegíveis/);
   assert.match(html, /Em preparação/);
   assert.match(html, /Loteados/);
@@ -164,13 +164,13 @@ test("leilões: cabeçalho + subtítulo + busca + os 6 cards do funil (§11 page
 });
 
 test("leilões: estado vazio honesto (D-007) — modo mock não fabrica processos em leilão", async () => {
-  const html = await renderLeiloes(["impound:read"]);
+  const html = await renderLeiloes(["impound:read"], "/patios/leiloes?aba=veiculos");
   assert.match(html, /Nenhum processo em leilão/);
   assert.doesNotMatch(html, /ABC-?1234|proc-1/);
 });
 
 test("leilões: white-label — nunca 'tenant' nem 'polícia'; §allowlist não vaza tenant_id/branchId", async () => {
-  const html = await renderLeiloes(["impound:read"]);
+  const html = await renderLeiloes(["impound:read"], "/patios/leiloes?aba=veiculos");
   assert.doesNotMatch(html, /\btenant\b/i);
   assert.doesNotMatch(html, /pol[íi]cia/i);
   assert.doesNotMatch(html, new RegExp(TENANT_ID));

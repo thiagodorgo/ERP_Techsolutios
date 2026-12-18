@@ -22,7 +22,7 @@ const NAVIGATION_SCREENS = flattenNavigation(NAVIGATION_REGISTRY).map((item) => 
   id: item.id,
   path: item.path,
   permission: `screen:${item.id}` as const,
-  actionPermissions: [...item.requiredPermissions],
+  actionPermissions: [...(item.actionPermissions ?? item.requiredPermissions)],
   modules: [...(item.requiredModules ?? [])],
   gatePermissions: item.requiredScreenPermissions?.length
     ? [...item.requiredScreenPermissions]

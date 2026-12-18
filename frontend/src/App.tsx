@@ -3,7 +3,10 @@ import { Navigate, Route, Routes } from "react-router-dom";
 
 import { PermissionGuard } from "./guards/PermissionGuard";
 import { AppProviders } from "./providers/AppProviders";
+import { useAuth } from "./providers/AuthProvider";
 import { usePermissions } from "./providers/PermissionProvider";
+import { canAccessLeiloes } from "./layouts/appSidebarNav";
+import { ErrorState } from "./components/ui";
 import { AppShell } from "./layouts/AppShell";
 import { PlatformLayout } from "./layouts/PlatformLayout";
 import { ChecklistEditorPage } from "./modules/checklists/pages/ChecklistEditorPage";
@@ -199,6 +202,26 @@ export function LegacyArchiveRouteGuard({ children }: { readonly children: React
   const { can } = usePermissions();
   const byGrant = can("legacy_archive:read") && can("legacy_archive:read_people") && can("users.read");
   return <PermissionGuard permissions={byGrant ? ["legacy_archive:read"] : ["legacy_archive:read_yard"]}>{children}</PermissionGuard>;
+}
+
+// B-LEG-M06-01 01c-R (D-DONO-1512-GESTOR-VE-LEILOES) — a rota de Leilões usa o MESMO predicado da Sidebar/do
+// fallback (`canAccessLeiloes`), alimentado pelos papéis técnicos (`session.user.backendRoles`): papéis ERP entram
+// por impound:read; perfis legacy_* exigem impound:read E screen:patios.auctions. O 403 segue como rede de segurança.
+export function LeiloesRouteGuard({ children }: { readonly children: ReactNode }) {
+  const { isAuthenticated, isLoading, session } = useAuth();
+  const { permissions } = usePermissions();
+
+  if (isLoading) return null;
+  if (!isAuthenticated) return <Navigate to="/login" replace />;
+  if (!canAccessLeiloes(permissions, session?.user?.backendRoles)) {
+    return (
+      <ErrorState
+        title="Acesso não autorizado"
+        detail="Seu usuário não possui permissão para visualizar esta área."
+      />
+    );
+  }
+  return <>{children}</>;
 }
 
 function PageLoader() {
@@ -532,9 +555,9 @@ export function App() {
             <Route
               path="/patios/leiloes"
               element={
-                <PermissionGuard permissions={["impound:read"]}>
+                <LeiloesRouteGuard>
                   <LeiloesPage />
-                </PermissionGuard>
+                </LeiloesRouteGuard>
               }
             />
             <Route
