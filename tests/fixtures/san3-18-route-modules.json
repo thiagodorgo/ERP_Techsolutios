@@ -646,6 +646,7 @@
  "POST /api/v1/parties/authorized-transporters": "{customers,suppliers,patios,finance}",
  "POST /api/v1/parties/bank-accounts/:accountId/confirm": "{customers,suppliers,patios,finance}",
  "POST /api/v1/parties/merges": "{customers,suppliers,patios,finance}",
+ "POST /api/v1/parties/registry/search": "{customers,suppliers,patios,finance}",
  "POST /api/v1/parties/similar": "{customers,suppliers,patios,finance}",
  "POST /api/v1/platform/billing/credits/:creditId/apply": "PLATAFORMA",
  "POST /api/v1/platform/billing/credits/:creditId/write-off": "PLATAFORMA",
