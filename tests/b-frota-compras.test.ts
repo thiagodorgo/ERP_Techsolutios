@@ -10,6 +10,7 @@ import {
 import { InMemoryMaintenanceOrderRepository } from "../src/modules/maintenance-orders/maintenance-order.repository.js";
 import {
   MaintenanceOrderService,
+  createSupplierReferenceResolver,
   type MaintenanceOrderReferenceResolvers,
 } from "../src/modules/maintenance-orders/maintenance-order.service.js";
 import { toMaintenanceOrderDto } from "../src/modules/maintenance-orders/maintenance-order.dto.js";
@@ -177,15 +178,8 @@ test("[CA-02] T-02m vínculo manutenção-fornecedor resolve só no tenant do at
   const own = await svc.create(actorA, { name: "Oficina A", isWorkshop: true });
   const foreign = await svc.create(actorB, { name: "Oficina B", isWorkshop: true });
 
-  const { repository, service } = maintenanceService(async (actor, id) => {
-    try {
-      const found = await svc.get(actor as unknown as SupplierActorContext, id);
-      return { id: found.id, name: found.name };
-    } catch (error) {
-      if (error instanceof SupplierError && (error.statusCode === 404 || error.statusCode === 400)) return null;
-      throw error;
-    }
-  });
+  // O MESMO resolvedor de produção, sobre o serviço de fornecedores em memória.
+  const { repository, service } = maintenanceService(createSupplierReferenceResolver(async () => svc));
   const maintA = maintenanceActor(tenantA, actorA.userId);
   const vehicleId = randomUUID();
 

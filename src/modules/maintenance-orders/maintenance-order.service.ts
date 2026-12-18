@@ -697,23 +697,38 @@ function supplierNotFoundError(): MaintenanceOrderError {
   return new MaintenanceOrderError(404, "MAINTENANCE_SUPPLIER_NOT_FOUND", "supplier_not_found", "Supplier was not found.");
 }
 
+/** Porta mínima do serviço de fornecedores usada pelo resolvedor (o `get` com tenant-first e alcance). */
+export type MaintenanceSupplierLookup = {
+  get(actor: MaintenanceOrderActorContext, supplierId: string): Promise<{ readonly id: string; readonly name: string }>;
+};
+
+/**
+ * B-FROTA-COMPRAS fatia (a) — resolvedor do fornecedor TIPADO sobre o serviço de fornecedores (tenant-first +
+ * visibilidade por alcance, a mesma da rota /suppliers). Só o "não encontrado"/"id inválido" do fornecedor vira
+ * `null`; qualquer outro erro PROPAGA (nunca 404 falso). `import()` dinâmico: sem aresta estática nova.
+ */
+export function createSupplierReferenceResolver(
+  resolveLookup: () => Promise<MaintenanceSupplierLookup>,
+): NonNullable<MaintenanceOrderReferenceResolvers["resolveSupplier"]> {
+  return async (actor, id) => {
+    const { SupplierError } = await import("../suppliers/supplier.types.js");
+    const lookup = await resolveLookup();
+    try {
+      const supplier = await lookup.get(actor, id);
+      return { id: supplier.id, name: supplier.name };
+    } catch (error) {
+      if (error instanceof SupplierError && (error.statusCode === 404 || error.statusCode === 400)) return null;
+      throw error;
+    }
+  };
+}
+
 function createDefaultReferenceResolvers(): MaintenanceOrderReferenceResolvers {
   return {
-    // B-FROTA-COMPRAS fatia (a) — reusa o serviço de fornecedores (tenant-first + visibilidade por alcance). Só o
-    // "não encontrado"/"id inválido" do fornecedor vira `null`; qualquer outro erro PROPAGA (nunca 404 falso).
-    // `import()` dinâmico: sem aresta estática nova entre os módulos.
-    resolveSupplier: async (actor, id) => {
+    resolveSupplier: createSupplierReferenceResolver(async () => {
       const { createDefaultSupplierService } = await import("../suppliers/supplier.service.js");
-      const { SupplierError } = await import("../suppliers/supplier.types.js");
-      try {
-        const service = await createDefaultSupplierService();
-        const supplier = await service.get(actor, id);
-        return { id: supplier.id, name: supplier.name };
-      } catch (error) {
-        if (error instanceof SupplierError && (error.statusCode === 404 || error.statusCode === 400)) return null;
-        throw error;
-      }
-    },
+      return createDefaultSupplierService();
+    }),
     resolveVehicle: async (actor, id) => {
       try {
         const service = await createDefaultVehicleService();
