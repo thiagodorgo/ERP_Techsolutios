@@ -5,6 +5,9 @@ import type { AddressInfo } from "node:net";
 import test from "node:test";
 
 import type { Tenant, User } from "../src/modules/core-saas/types/core-saas.types.js";
+import { grantFleetScreensForRouteTests } from "./helpers/fleet-screen-test-grants.js";
+
+grantFleetScreensForRouteTests();
 
 // D1 — Selecao de viatura/equipe na atribuicao de OS.
 // The `work_order.assign` action (mobile sync + REST) gains optional vehicle_id/

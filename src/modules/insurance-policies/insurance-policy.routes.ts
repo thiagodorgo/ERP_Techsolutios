@@ -21,6 +21,7 @@ export const INSURANCE_POLICY_PERMISSIONS = {
   create: "insurance_policies:create",
   update: "insurance_policies:update",
 } as const satisfies Record<string, Permission>;
+const INSURANCE_SCREEN_PERMISSION = "screen:fleet.insurance" as const;
 
 export function createInsurancePolicyRouter(
   coreService: ICoreSaasService,
@@ -35,6 +36,7 @@ export function createInsurancePolicyRouter(
   router.get(
     "/insurance-policies",
     requirePermission(INSURANCE_POLICY_PERMISSIONS.read),
+    requirePermission(INSURANCE_SCREEN_PERMISSION),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.list(request));
     }),
@@ -43,6 +45,7 @@ export function createInsurancePolicyRouter(
   router.post(
     "/insurance-policies",
     requirePermission(INSURANCE_POLICY_PERMISSIONS.create),
+    requirePermission(INSURANCE_SCREEN_PERMISSION),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.create(request));
     }),
@@ -51,6 +54,7 @@ export function createInsurancePolicyRouter(
   router.get(
     "/insurance-policies/:insurancePolicyId",
     requirePermission(INSURANCE_POLICY_PERMISSIONS.read),
+    requirePermission(INSURANCE_SCREEN_PERMISSION),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.get(request));
     }),
@@ -59,6 +63,7 @@ export function createInsurancePolicyRouter(
   router.patch(
     "/insurance-policies/:insurancePolicyId",
     requirePermission(INSURANCE_POLICY_PERMISSIONS.update),
+    requirePermission(INSURANCE_SCREEN_PERMISSION),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.update(request));
     }),
