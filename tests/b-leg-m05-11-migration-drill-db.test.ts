@@ -15,7 +15,7 @@ if (!connectionString) {
     .then(([adapter, prisma]) => new prisma.PrismaClient({ adapter: new adapter.PrismaPg({ connectionString }) })));
   after(async () => { if (clientPromise) await (await clientPromise).$disconnect(); });
 
-  test("T-TAR-05 migration drill cria objetos integrais, global sem RLS, tenant com FORCE e zero seed", async () => {
+  test("T-TAR-05 migration drill cria objetos integrais, tarifa global sem RLS, tenants com FORCE e zero seed", async () => {
     const sql = await readFile(migrationPath, "utf8");
     assert.match(sql, /^--[\s\S]*\nBEGIN;/);
     assert.match(sql, /\nCOMMIT;\s*$/);
@@ -28,7 +28,7 @@ if (!connectionString) {
        WHERE relname = ANY(ARRAY['billing_provider_tariffs','billing_provider_reconciliations','impound_payment_ledgers','impound_payment_ledger_parts','patio_charge_outbox']) ORDER BY relname`,
     );
     assert.deepEqual(tables.map((row) => [row.relname, row.relrowsecurity, row.relforcerowsecurity]), [
-      ["billing_provider_reconciliations", false, false],
+      ["billing_provider_reconciliations", true, true],
       ["billing_provider_tariffs", false, false],
       ["impound_payment_ledger_parts", true, true],
       ["impound_payment_ledgers", true, true],
