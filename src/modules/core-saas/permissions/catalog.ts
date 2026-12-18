@@ -1,4 +1,5 @@
 import {
+  FLEET_SCREEN_PERMISSION_KEYS,
   LEGACY_ACCESS_PERMISSION_KEYS,
   LEGACY_ACCESS_ROLE_KEYS,
   LEGACY_ACCESS_ROLE_PERMISSIONS,
@@ -424,6 +425,10 @@ export const PERMISSION_CATALOG = [
   "screen:mobile.towExecution",
   "screen:mobile.towInspection",
   "parties:update_address",
+  // B-LEG-M02-12 (12a) — tela de emissão/impressão dos termos do ato (PLANO/B-LEG-M02-12 §4.4). Nasce
+  // BLOQUEADA PARA TODOS os papéis, inclusive super_admin/platform_admin/tenant_admin: entra no catálogo
+  // como DELEGATED_ONLY (concessão individual, com motivo e vigência), ZERO linhas em role_permissions.
+  "screen:patios:termos:imprimir",
   // B-LEG-M05-08a — Veículos a apresentar (repasse-leilao-023/024/025). Chaves NOVAS que nascem BLOQUEADAS para
   // super_admin e platform_admin (decisoes-dono.md ideia 5): ver PRESENTATION_ADMIN_BORN_BLOCKED.
   // tenant_admin foi LIBERADO por decisão explícita do dono (decisoes-dono.md:1393, M05-08 = A) via a lista
@@ -452,22 +457,28 @@ export function applyM01AdminBornBlock<T extends string>(permissions: readonly T
 // organização concede a uma pessoa, dentro da própria organização, com motivo, vigência e expiração.
 export const DELEGATED_ONLY_PERMISSIONS = [
   "impound:record_entry_inspection",
+  "screen:patios:termos:imprimir",
 ] as const;
 
-// B-LEG-M10-04b (D-DONO 12/12) — a chave estreita do guincho não é herdada por nenhum papel.
-// super_admin e platform_admin passam a receber o catálogo MENOS a chave; tenant_admin deriva deste.
+// B-LEG-M10-04b (D-DONO 12/12) e B-LEG-M02-12 (12a) — chaves DELEGATED_ONLY não são herdadas por
+// nenhum papel. super_admin e platform_admin recebem o catálogo MENOS essas chaves; tenant_admin deriva.
 // B-LEG-M10-05p (D-DONO) — `legacy_import:write` também NÃO é herdada por super_admin: só tenant_admin
 // e platform_admin a recebem nominalmente (ver TENANT_ADMIN_PERMISSIONS e ROLE_PERMISSIONS.platform_admin).
 // B-LEG-M10-03b (R4 ramo A / R3) — `mobile:tow:intake` é catalog-only: nenhum papel a recebe por derivação
 // (nem super_admin, platform_admin ou tenant_admin); só a concessão nominal individual a entrega ao guincheiro.
 export const DEFAULT_ADMIN_PERMISSIONS: Permission[] = PERMISSION_CATALOG.filter(
   (key) =>
-    key !== "impound:record_entry_inspection" &&
+    !(DELEGATED_ONLY_PERMISSIONS as readonly string[]).includes(key) &&
     key !== "legacy_import:write" &&
     !M01_ADMIN_BORN_BLOCKED.has(key) &&
     key !== "mobile:tow:intake" &&
     key !== "auction:send_lot",
 );
+
+function withoutFleetScreenPermissions(permissions: readonly Permission[]): Permission[] {
+  const fleetScreens = new Set<string>(FLEET_SCREEN_PERMISSION_KEYS);
+  return permissions.filter((permission) => !fleetScreens.has(permission));
+}
 
 export const STANDARD_ROLES = [
   "super_admin",
@@ -834,8 +845,11 @@ for (const role of ["legacy_yard_supervisor", "legacy_unit_manager", "legacy_uni
 }
 
 export const ROLE_PERMISSIONS = {
-  super_admin: withoutPresentationAdminKeys(DEFAULT_ADMIN_PERMISSIONS),
-  tenant_admin: [...TENANT_ADMIN_PERMISSIONS, ...PRESENTATION_PERMISSIONS_BY_ROLE.tenant_admin],
+  super_admin: withoutFleetScreenPermissions(withoutPresentationAdminKeys(DEFAULT_ADMIN_PERMISSIONS)),
+  tenant_admin: withoutFleetScreenPermissions([
+    ...TENANT_ADMIN_PERMISSIONS,
+    ...PRESENTATION_PERMISSIONS_BY_ROLE.tenant_admin,
+  ]),
   manager: [
     "faq:read",
     "faq:manage",
@@ -1248,7 +1262,7 @@ export const ROLE_PERMISSIONS = {
     "checklist_runs:read",
   ],
   platform_admin: insertAfter(
-    withoutPresentationAdminKeys(DEFAULT_ADMIN_PERMISSIONS),
+    withoutFleetScreenPermissions(withoutPresentationAdminKeys(DEFAULT_ADMIN_PERMISSIONS)),
     "legacy_import:write",
     "legacy_import:read_reconciliation",
   ),

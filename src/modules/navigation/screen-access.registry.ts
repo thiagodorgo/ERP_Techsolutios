@@ -57,7 +57,11 @@ const ROUTE_ONLY_SCREENS: readonly ScreenAccessEntry[] = [
     "GET /api/v1/impound-processes/:processId/verify",
     "GET /api/v1/impound-presentations",
   ], ["patios"]),
-  screen("fleet.statementDetail", "/fleet/statement/:operatorProfileId", ["professional_statements:read"], [], ["finance"]),
+  screen("fleet.statementDetail", "/fleet/statement/:operatorProfileId", ["professional_statements:read", "professional_statements:update"], [
+    "GET /api/v1/professional-statements/:groupId",
+    "PATCH /api/v1/professional-statements/:groupId",
+    "DELETE /api/v1/professional-statements/:groupId",
+  ], ["finance"]),
   screen("inventory.itemDetail", "/inventory/:id", ["inventory_items:read"], [
     "GET /api/v1/inventory-items/:itemId",
     "PATCH /api/v1/inventory-items/:itemId",

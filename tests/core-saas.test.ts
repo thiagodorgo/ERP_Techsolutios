@@ -16,6 +16,7 @@ import {
   type Tenant,
   type User,
 } from "../src/core-saas.js";
+import { FLEET_SCREEN_PERMISSION_KEYS } from "../src/modules/core-saas/permissions/legacy-access.catalog.js";
 const RBAC_APROVADO = buildRbacContract(contractPaths.rbacBase, contractPaths.rbacChanges);
 const ROLE_PERMISSIONS: Record<string, readonly string[]> = ROLE_PERMISSIONS_TYPED;
 
@@ -83,11 +84,15 @@ test("valida papeis oficiais e rejeita papel inexistente", () => {
 
 // B-LEG-M05-08a: as 4 chaves de apresentacao nascem bloqueadas para o administrador (NG-6); o catalogo as tem, o super_admin nao.
 const CHAVES_DE_APRESENTACAO = ["presentation:read", "presentation:manage", "presentation:void", "screen:patios.presentations"];
+// B-FROTA-SEG (CA-01): as 8 telas de Frota também nascem FORA da herança dos administradores (governo por
+// acesso nominal). Seguem catalogadas (catalog-only), mas super_admin/platform_admin/tenant_admin não as herdam.
 const CHAVES_M01 = ["impound:hold", "impound:void", "release:revert"];
 const CHAVES_ADMIN_BLOQUEADAS = [
   ...CHAVES_DE_APRESENTACAO,
+  ...FLEET_SCREEN_PERMISSION_KEYS,
   "impound:record_entry_inspection",
   "legacy_import:write",
+  "screen:patios:termos:imprimir",
   ...CHAVES_M01,
   "mobile:tow:intake",
   "auction:send_lot",
@@ -103,10 +108,12 @@ test("mantem catalogo de permissoes integro", () => {
     RBAC_APROVADO.CATALOG_ORDER,
   );
   assert.deepEqual(RBAC_APROVADO.CATALOG_ONLY_PERMISSIONS, [
+    ...FLEET_SCREEN_PERMISSION_KEYS,
     "auction:send_lot",
     "mobile:tow:intake",
     "impound:record_entry_inspection",
     "legacy_import:write",
+    "screen:patios:termos:imprimir",
   ]);
   assert.deepEqual(CATALOGO_SEM_CHAVES_ADMIN_BLOQUEADAS, RBAC_APROVADO.ROLE_PERMISSIONS.super_admin);
   assert.equal(

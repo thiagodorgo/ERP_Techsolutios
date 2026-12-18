@@ -4,6 +4,9 @@ import fs from "node:fs";
 import test, { after, before } from "node:test";
 
 import { abrirArnesDoGate, type ArnesDoGate } from "./helpers/san3-18-gate.js";
+import { grantFleetScreensForRouteTests } from "./helpers/fleet-screen-test-grants.js";
+
+grantFleetScreensForRouteTests();
 
 // B-SAN3-18 (item 16 do portão; plano v2 + Emenda 1) — o servidor RECUSA a área não contratada.
 //
