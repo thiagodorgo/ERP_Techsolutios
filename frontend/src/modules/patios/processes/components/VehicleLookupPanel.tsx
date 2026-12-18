@@ -86,7 +86,7 @@ function falhaTexto(item: VehicleLookupItem): string {
   return item.failureReason === "timeout" ? "A base não respondeu a tempo." : "A base estava indisponível.";
 }
 
-const RESULT_COLOR: Readonly<Record<VehicleLookupItem["status"], string>> = { FOUND: "var(--color-status-success, #059669)", NOT_FOUND: "var(--text-muted, #94A3B8)", FAILED: "var(--color-status-danger, #DC2626)" };
+const RESULT_COLOR: Readonly<Record<VehicleLookupItem["status"], string>> = { FOUND: "var(--color-status-success)", NOT_FOUND: "var(--text-muted)", FAILED: "var(--color-status-danger)" };
 
 function Resultado({ item }: { readonly item: VehicleLookupItem }) {
   return (
@@ -97,8 +97,8 @@ function Resultado({ item }: { readonly item: VehicleLookupItem }) {
   );
 }
 
-const neutralText: CSSProperties = { margin: 0, display: "flex", gap: 8, alignItems: "flex-start", fontSize: 13, color: "var(--text-secondary, #475569)", lineHeight: 1.5 };
-const subTitle: CSSProperties = { fontSize: 11, fontWeight: 800, letterSpacing: 0.4, textTransform: "uppercase", color: "var(--text-muted, #64748B)", margin: "0 0 8px" };
+const neutralText: CSSProperties = { margin: 0, display: "flex", gap: 8, alignItems: "flex-start", fontSize: 13, color: "var(--text-secondary)", lineHeight: 1.5 };
+const subTitle: CSSProperties = { fontSize: 11, fontWeight: 800, letterSpacing: 0.4, textTransform: "uppercase", color: "var(--text-muted)", margin: "0 0 8px" };
 const noticeBox = (tone: "info" | "danger" | "success"): CSSProperties => ({
   display: "flex",
   gap: 8,
@@ -107,9 +107,9 @@ const noticeBox = (tone: "info" | "danger" | "success"): CSSProperties => ({
   borderRadius: 10,
   fontSize: 13,
   lineHeight: 1.5,
-  border: `1px solid ${tone === "danger" ? "#FECACA" : tone === "success" ? "#A7F3D0" : "var(--border-subtle, #E2E8F0)"}`,
-  background: tone === "danger" ? "#FEF2F2" : tone === "success" ? "#ECFDF5" : "var(--surface-panel-muted, #F8FAFC)",
-  color: tone === "danger" ? "#991B1B" : "var(--text-primary, #334155)",
+  border: `1px solid ${tone === "danger" ? "color-mix(in srgb, var(--color-status-danger) 30%, var(--surface-panel))" : tone === "success" ? "color-mix(in srgb, var(--color-status-success) 30%, var(--surface-panel))" : "var(--border-subtle)"}`,
+  background: tone === "danger" ? "color-mix(in srgb, var(--color-status-danger) 8%, var(--surface-panel))" : tone === "success" ? "color-mix(in srgb, var(--color-status-success) 10%, var(--surface-panel))" : "var(--surface-panel-muted)",
+  color: tone === "danger" ? "var(--color-status-danger)" : "var(--text-primary)",
 });
 
 function AcessoNaoPermitido() {
@@ -158,13 +158,13 @@ function Saldo({ api, plate, buttonRef, onOpen }: { readonly api: LookupApi; rea
   }
   const pct = quota && limit ? Math.min(100, Math.round((used / limit) * 100)) : null;
   return (
-    <div style={{ display: "flex", flexWrap: "wrap", gap: 12, alignItems: "center", justifyContent: "space-between", padding: "12px 14px", borderRadius: 12, border: "1px solid var(--border-subtle, #E2E8F0)", background: "var(--surface-panel-muted, #F8FAFC)", marginBottom: 14 }}>
+    <div style={{ display: "flex", flexWrap: "wrap", gap: 12, alignItems: "center", justifyContent: "space-between", padding: "12px 14px", borderRadius: 12, border: "1px solid var(--border-subtle)", background: "var(--surface-panel-muted)", marginBottom: 14 }}>
       <div style={{ minWidth: 220, flex: "1 1 260px" }}>
-        <div style={{ fontSize: 13.5, fontWeight: 800, color: "var(--text-primary, #334155)" }}>{title}</div>
-        {detail ? <div style={{ fontSize: 12, color: "var(--text-muted, #64748B)", marginTop: 2 }}>{detail}</div> : null}
+        <div style={{ fontSize: 13.5, fontWeight: 800, color: "var(--text-primary)" }}>{title}</div>
+        {detail ? <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 2 }}>{detail}</div> : null}
         {pct !== null && !block ? (
-          <div role="img" aria-label={`${used} de ${limit} consultas usadas hoje`} style={{ height: 6, borderRadius: 999, background: "var(--border-subtle, #E2E8F0)", marginTop: 8, overflow: "hidden" }}>
-            <span style={{ display: "block", height: "100%", width: `${pct}%`, background: "var(--color-primary, #2563EB)" }} />
+          <div role="img" aria-label={`${used} de ${limit} consultas usadas hoje`} style={{ height: 6, borderRadius: 999, background: "var(--border-subtle)", marginTop: 8, overflow: "hidden" }}>
+            <span style={{ display: "block", height: "100%", width: `${pct}%`, background: "var(--color-status-info)" }} />
           </div>
         ) : null}
       </div>
@@ -184,9 +184,9 @@ function Saldo({ api, plate, buttonRef, onOpen }: { readonly api: LookupApi; rea
           <Search size={14} aria-hidden="true" /> {api.consulting ? "Consultando…" : `Consultar placa ${plate ?? ""}`.trim()}
         </button>
         {api.consulting ? (
-          <small role="status" style={{ fontSize: 11.5, color: "var(--text-muted, #64748B)" }}>Consultando a placa {plate} na base externa…</small>
+          <small role="status" style={{ fontSize: 11.5, color: "var(--text-muted)" }}>Consultando a placa {plate} na base externa…</small>
         ) : api.canConsult ? (
-          <small style={{ fontSize: 11.5, color: "var(--text-muted, #64748B)" }}>Consome 1 consulta do seu limite diário. Só preenche campo vazio da ficha.</small>
+          <small style={{ fontSize: 11.5, color: "var(--text-muted)" }}>Consome 1 consulta do seu limite diário. Só preenche campo vazio da ficha.</small>
         ) : null}
       </div>
     </div>
@@ -234,10 +234,10 @@ function consultaValue(item: VehicleLookupItem, field: VehicleLookupField): stri
 }
 
 const SIT_STYLE: Readonly<Record<"prench" | "igual" | "difer" | "nada", readonly [string, string, string]>> = {
-  prench: ["Preenchido pela consulta", "#ECFDF5", "#047857"],
-  igual: ["Igual à ficha", "#F1F5F9", "#475569"],
-  difer: ["Diferente · ficha mantida", "#FFFBEB", "#B45309"],
-  nada: ["A base não informou", "#F8FAFC", "#94A3B8"],
+  prench: ["Preenchido pela consulta", "color-mix(in srgb, var(--color-status-success) 12%, var(--surface-panel))", "var(--color-status-success)"],
+  igual: ["Igual à ficha", "var(--surface-panel-muted)", "var(--text-secondary)"],
+  difer: ["Diferente · ficha mantida", "color-mix(in srgb, var(--color-status-warning) 12%, var(--surface-panel))", "var(--color-status-warning)"],
+  nada: ["A base não informou", "var(--surface-panel-muted)", "var(--text-muted)"],
 };
 
 function Comparacao({ process, item }: { readonly process: ProcessDetail; readonly item: VehicleLookupItem }) {
@@ -299,7 +299,7 @@ function Restricoes({ item }: { readonly item: VehicleLookupItem | null }) {
       <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gap: 6 }}>
         {codes.map((code, index) => (
           <li key={`${code}-${index}`} style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 13 }}>
-            <AlertTriangle size={14} aria-hidden="true" color="#EA580C" />
+            <AlertTriangle size={14} aria-hidden="true" color="var(--color-status-escalated)" />
             <span>
               Código informado pela base: <code className="pat-mono">{code}</code>
             </span>
@@ -321,7 +321,7 @@ function Ultima({ process, items }: { readonly process: ProcessDetail; readonly 
         <Search size={18} aria-hidden="true" />
         <div>
           <b>Não consultado</b>
-          <div style={{ fontSize: 12, color: "var(--text-muted, #64748B)" }}>Nenhuma consulta externa foi feita para este processo. Os dados do veículo e as restrições da base ainda não foram consultados.</div>
+          <div style={{ fontSize: 12, color: "var(--text-muted)" }}>Nenhuma consulta externa foi feita para este processo. Os dados do veículo e as restrições da base ainda não foram consultados.</div>
         </div>
       </div>
     );
@@ -520,7 +520,7 @@ function ConfirmModal({ plate, remaining, lastAt, onCancel, onConfirm }: { reado
       onCancel();
     }
   };
-  const info: CSSProperties = { flex: "1 1 220px", padding: "12px 14px", borderRadius: 12, border: "1px solid var(--border-subtle, #E2E8F0)", display: "grid", gap: 2 };
+  const info: CSSProperties = { flex: "1 1 220px", padding: "12px 14px", borderRadius: 12, border: "1px solid var(--border-subtle)", display: "grid", gap: 2 };
   return (
     <div data-cv="modal" onKeyDown={onKeyDown}>
       <Modal title={`Consultar a placa ${plate ?? ""}?`} open onClose={onCancel} size="lg">
@@ -528,12 +528,12 @@ function ConfirmModal({ plate, remaining, lastAt, onCancel, onConfirm }: { reado
           <div style={info}>
             <span style={subTitle}>Seu saldo</span>
             <b>{remaining === null ? "Usa 1 consulta do seu limite de hoje" : `Usa 1 das ${remaining} consultas que restam hoje`}</b>
-            <small style={{ color: "var(--text-muted, #64748B)" }}>consome 1 consulta do seu limite diário</small>
+            <small style={{ color: "var(--text-muted)" }}>consome 1 consulta do seu limite diário</small>
           </div>
           <div style={info}>
             <span style={subTitle}>O que muda na ficha</span>
             <b>Só os campos vazios são preenchidos</b>
-            <small style={{ color: "var(--text-muted, #64748B)" }}>o que já está escrito não muda</small>
+            <small style={{ color: "var(--text-muted)" }}>o que já está escrito não muda</small>
           </div>
         </div>
         {lastAt ? (
@@ -577,7 +577,7 @@ export function VehicleLookupPanel({ appearance, process, context, onFichaChange
 
   const action =
     estado === "pronto" ? (
-      <span style={{ display: "inline-flex", alignItems: "center", gap: 10, fontSize: 12, color: "var(--text-muted, #64748B)" }}>
+      <span style={{ display: "inline-flex", alignItems: "center", gap: 10, fontSize: 12, color: "var(--text-muted)" }}>
         <span>{last ? `consultado em ${formatarDataHora(last.occurredAt)}` : "não consultado"}</span>
         <button type="button" className="pat-link" data-cv="recarregar" onClick={api.reload}>
           Atualizar
@@ -636,10 +636,10 @@ export function VehicleLookupPanel({ appearance, process, context, onFichaChange
           {noticeEl}
           {items.length ? (
             <div className="pat-kpi-row pat-kpi-row--4">
-              <KpiStatCard icon={User} iconColor="#2563EB" iconBg="#EFF6FF" value={quota && quota.dailyLimit !== null ? `${quota.usedToday} de ${quota.dailyLimit}` : "—"} label="Suas consultas hoje" hint={quota && quota.dailyLimit !== null ? `restam ${quota.remainingToday ?? 0}` : "saldo não lido"} />
-              <KpiStatCard icon={Search} iconColor="#7C3AED" iconBg="#F5F3FF" value={c.total} label="Consultas neste processo" hint={last ? `última em ${formatarDataHora(last.occurredAt)}` : ""} onClick={() => { setFilter(null); setTabB("hist"); }} pressed={tabB === "hist" && filter === null} />
-              <KpiStatCard icon={CheckCircle2} iconColor="#059669" iconBg="#ECFDF5" value={c.found} label="Encontradas" hint={`${c.notFound + c.failed} sem dados do veículo`} onClick={() => { filterTo("FOUND"); setTabB("hist"); }} pressed={filter === "FOUND"} />
-              <KpiStatCard icon={AlertTriangle} iconColor="#EA580C" iconBg="#FFF7ED" value={c.restr === null ? "—" : c.restr} label="Restrições informadas" hint={c.lastFound ? `na consulta de ${dataDaBase(c.lastFound)}` : "a base não trouxe dados do veículo"} onClick={() => setTabB("restr")} pressed={tabB === "restr"} />
+              <KpiStatCard icon={User} iconColor="var(--color-status-info)" iconBg="color-mix(in srgb, var(--color-status-info) 10%, var(--surface-panel))" value={quota && quota.dailyLimit !== null ? `${quota.usedToday} de ${quota.dailyLimit}` : "—"} label="Suas consultas hoje" hint={quota && quota.dailyLimit !== null ? `restam ${quota.remainingToday ?? 0}` : "saldo não lido"} />
+              <KpiStatCard icon={Search} iconColor="var(--color-status-pending)" iconBg="color-mix(in srgb, var(--color-status-pending) 10%, var(--surface-panel))" value={c.total} label="Consultas neste processo" hint={last ? `última em ${formatarDataHora(last.occurredAt)}` : ""} onClick={() => { setFilter(null); setTabB("hist"); }} pressed={tabB === "hist" && filter === null} />
+              <KpiStatCard icon={CheckCircle2} iconColor="var(--color-status-success)" iconBg="color-mix(in srgb, var(--color-status-success) 10%, var(--surface-panel))" value={c.found} label="Encontradas" hint={`${c.notFound + c.failed} sem dados do veículo`} onClick={() => { filterTo("FOUND"); setTabB("hist"); }} pressed={filter === "FOUND"} />
+              <KpiStatCard icon={AlertTriangle} iconColor="var(--color-status-escalated)" iconBg="color-mix(in srgb, var(--color-status-escalated) 10%, var(--surface-panel))" value={c.restr === null ? "—" : c.restr} label="Restrições informadas" hint={c.lastFound ? `na consulta de ${dataDaBase(c.lastFound)}` : "a base não trouxe dados do veículo"} onClick={() => setTabB("restr")} pressed={tabB === "restr"} />
             </div>
           ) : null}
           {saldo}
@@ -661,10 +661,10 @@ export function VehicleLookupPanel({ appearance, process, context, onFichaChange
 
     const blocos = items.length ? (
       <div className="pat-kpi-row pat-kpi-row--4" style={{ marginTop: 14 }}>
-        <KpiStatCard icon={Search} iconColor="#2563EB" iconBg="#EFF6FF" value={c.total} label="consultas neste processo" onClick={() => setFilter(null)} pressed={filter === null} />
-        <KpiStatCard icon={CheckCircle2} iconColor="#059669" iconBg="#ECFDF5" value={c.found} label={c.found === 1 ? "encontrada" : "encontradas"} onClick={() => filterTo("FOUND")} pressed={filter === "FOUND"} />
-        <KpiStatCard icon={Circle} iconColor="#64748B" iconBg="#F1F5F9" value={c.notFound} label={c.notFound === 1 ? "não encontrada" : "não encontradas"} onClick={() => filterTo("NOT_FOUND")} pressed={filter === "NOT_FOUND"} />
-        <KpiStatCard icon={AlertTriangle} iconColor="#DC2626" iconBg="#FEF2F2" value={c.failed} label={c.failed === 1 ? "falhou" : "falharam"} hint="não contou no limite" onClick={() => filterTo("FAILED")} pressed={filter === "FAILED"} />
+        <KpiStatCard icon={Search} iconColor="var(--color-status-info)" iconBg="color-mix(in srgb, var(--color-status-info) 10%, var(--surface-panel))" value={c.total} label="consultas neste processo" onClick={() => setFilter(null)} pressed={filter === null} />
+        <KpiStatCard icon={CheckCircle2} iconColor="var(--color-status-success)" iconBg="color-mix(in srgb, var(--color-status-success) 10%, var(--surface-panel))" value={c.found} label={c.found === 1 ? "encontrada" : "encontradas"} onClick={() => filterTo("FOUND")} pressed={filter === "FOUND"} />
+        <KpiStatCard icon={Circle} iconColor="var(--color-status-draft)" iconBg="var(--surface-panel-muted)" value={c.notFound} label={c.notFound === 1 ? "não encontrada" : "não encontradas"} onClick={() => filterTo("NOT_FOUND")} pressed={filter === "NOT_FOUND"} />
+        <KpiStatCard icon={AlertTriangle} iconColor="var(--color-status-danger)" iconBg="color-mix(in srgb, var(--color-status-danger) 8%, var(--surface-panel))" value={c.failed} label={c.failed === 1 ? "falhou" : "falharam"} hint="não contou no limite" onClick={() => filterTo("FAILED")} pressed={filter === "FAILED"} />
       </div>
     ) : null;
     const historico = <Historico items={items} filter={filter} onClearFilter={() => setFilter(null)} />;
@@ -682,11 +682,11 @@ export function VehicleLookupPanel({ appearance, process, context, onFichaChange
             type="button"
             aria-expanded={openC}
             onClick={() => setOpenC((current) => !current)}
-            style={{ width: "100%", display: "flex", alignItems: "center", gap: 10, padding: "10px 12px", borderRadius: 10, border: "1px solid var(--border-subtle, #E2E8F0)", background: "var(--surface-panel, #fff)", textAlign: "left", cursor: "pointer", font: "inherit" }}
+            style={{ width: "100%", display: "flex", alignItems: "center", gap: 10, padding: "10px 12px", borderRadius: 10, border: "1px solid var(--border-subtle)", background: "var(--surface-panel)", textAlign: "left", cursor: "pointer", font: "inherit" }}
           >
             <Search size={15} aria-hidden="true" />
             <span style={{ fontWeight: 800 }}>Última consulta</span>
-            <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: "var(--text-muted, #64748B)", fontSize: 12.5 }} title={resumo}>
+            <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: "var(--text-muted)", fontSize: 12.5 }} title={resumo}>
               {resumo}
             </span>
             <ChevronDown size={16} aria-hidden="true" style={{ transform: openC ? "rotate(180deg)" : undefined }} />
