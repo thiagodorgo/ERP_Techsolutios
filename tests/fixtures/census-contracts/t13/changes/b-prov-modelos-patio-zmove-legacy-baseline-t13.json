@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "id": "b-prov-modelos-patio-zmove-legacy-baseline-t13",
+  "reason": "B-GRV-VEICULO-CUSTODIA-VIRADA: assertTenantContext e lockTenantRow (do B-PROV-MODELOS-PATIO) foram movidas 1:1 de yard-checklist.provisioning.ts para yard-checklist.legacy-baseline.ts, módulo sem auditoria/eventos, para o caminho de carga do importador do legado não alcançar fila nem job (B-LEG-M14-05 C2/C4). Mesmo corpo e mesmo tx; o arquivo ordena depois de b-prov-modelos-patio-t13.json, que criou as chaves.",
+  "decisionRef": "B-GRV-VEICULO-CUSTODIA-VIRADA",
+  "operations": [
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/checklists/yard-checklist.provisioning.ts\t-.assertTenantContext\ttx\tRAW-SQL($queryRawUnsafe) OPACO\t?\tPARAMETRO(tx)\t×1",
+      "reason": "Movida 1:1 de yard-checklist.provisioning.ts para yard-checklist.legacy-baseline.ts: o módulo enxuto não alcança auditoria/eventos/fila, e o caminho de carga do importador do legado (B-LEG-M14-05 C2/C4) passa a usá-la sem efeito externo. Mesmo corpo, mesmo tx recebido de transação com contexto RLS."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/checklists/yard-checklist.legacy-baseline.ts\t-.assertTenantContext\ttx\tRAW-SQL($queryRawUnsafe) OPACO\t?\tPARAMETRO(tx)\t×1",
+      "reason": "Movida 1:1 de yard-checklist.provisioning.ts para yard-checklist.legacy-baseline.ts: o módulo enxuto não alcança auditoria/eventos/fila, e o caminho de carga do importador do legado (B-LEG-M14-05 C2/C4) passa a usá-la sem efeito externo. Mesmo corpo, mesmo tx recebido de transação com contexto RLS."
+    },
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/checklists/yard-checklist.provisioning.ts\t-.lockTenantRow\ttx\tRAW-SQL($queryRaw) OPACO\t?\tPARAMETRO(tx)\t×1",
+      "reason": "Movida 1:1 de yard-checklist.provisioning.ts para yard-checklist.legacy-baseline.ts: o módulo enxuto não alcança auditoria/eventos/fila, e o caminho de carga do importador do legado (B-LEG-M14-05 C2/C4) passa a usá-la sem efeito externo. Mesmo corpo, mesmo tx recebido de transação com contexto RLS."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/checklists/yard-checklist.legacy-baseline.ts\t-.lockTenantRow\ttx\tRAW-SQL($queryRaw) OPACO\t?\tPARAMETRO(tx)\t×1",
+      "reason": "Movida 1:1 de yard-checklist.provisioning.ts para yard-checklist.legacy-baseline.ts: o módulo enxuto não alcança auditoria/eventos/fila, e o caminho de carga do importador do legado (B-LEG-M14-05 C2/C4) passa a usá-la sem efeito externo. Mesmo corpo, mesmo tx recebido de transação com contexto RLS."
+    }
+  ]
+}

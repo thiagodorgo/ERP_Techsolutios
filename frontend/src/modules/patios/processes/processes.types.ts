@@ -80,6 +80,98 @@ export type ProcessListItem = {
   readonly originAuthority: string;
   readonly custodySeqHead: number;
   readonly createdAt: string;
+  // B-LEG-M01-01 (fatia 01c) — só nas filas de saída (R/O): o resumo do ato de saída, se o termo judicial já foi
+  // emitido e a passagem de origem. Fora delas o servidor manda `exit: null`.
+  readonly exit?: ProcessExitSummary | null;
+  readonly termIssued?: boolean;
+  readonly originProcessId?: string | null;
+};
+
+// ─────────────── B-LEG-M01-01 (fatia 01c) — saídas sem retirada pelo proprietário (filas R e O) ───────────────
+
+export type ProcessExitKind = "OTHER_DESTINATION" | "JUDICIAL";
+export type ProcessExitDestinationType = "AUTHORITY" | "SAME_TENANT_YARD" | "REPAIR" | "THEFT_REPORT" | "OTHER";
+
+/**
+ * Resumo do ato de saída na linha da fila (toExitSummaryDto). Furto chega protegido: `destinationType` null, rótulo
+ * "Destino restrito", sem motivo. O número do processo judicial só desce para quem vê as ordens judiciais.
+ */
+export type ProcessExitSummary = {
+  readonly kind: ProcessExitKind;
+  readonly destinationType: ProcessExitDestinationType | null;
+  readonly destinationLabel: string;
+  readonly exitAt: string;
+  readonly reason: string | null;
+  readonly courtCaseNumber: string | null;
+};
+
+/** Uma barra de agregado do servidor (chave, rótulo e contagem, todos vindos de lá). */
+export type ExitAggregateBucket = {
+  readonly key: string;
+  readonly label: string;
+  readonly count: number;
+};
+
+export type ExitMonthlyPoint = {
+  readonly month: string;
+  readonly otherDestinations: number;
+  readonly judicial: number;
+};
+
+/** GET /impound-processes/exit-aggregates — números da fila calculados no servidor (a tela não soma). */
+export type ExitAggregates = {
+  readonly total: number;
+  readonly monthlySeries: readonly ExitMonthlyPoint[];
+  readonly byDestination: readonly ExitAggregateBucket[];
+  readonly byYardDays: readonly ExitAggregateBucket[];
+  readonly byCourt: readonly ExitAggregateBucket[];
+  readonly byYard: readonly ExitAggregateBucket[];
+  readonly trend: { readonly current: number; readonly previous: number; readonly delta: number; readonly direction: "up" | "down" | "stable" };
+  readonly periodStart: string;
+  readonly periodEnd: string;
+};
+
+export type ExitQueue = "other_destinations" | "judicial";
+
+/** O ato de saída devolvido pelo POST (toProcessExitDto). Os campos judiciais só vêm no ato judicial. */
+export type ProcessExitAct = {
+  readonly id: string;
+  readonly processId: string;
+  readonly kind: ProcessExitKind;
+  readonly destinationType: ProcessExitDestinationType | null;
+  readonly destinationLabel: string;
+  readonly destinationRef: string | null;
+  readonly destinationYardId: string | null;
+  readonly exitAt: string;
+  readonly recordedAt: string;
+  readonly reason: string | null;
+  readonly courtCaseNumber: string | null;
+  readonly courtName: string | null;
+  readonly officerName: string | null;
+  readonly orderReference: string | null;
+  /** Débito em aberto na saída, como o SERVIDOR o devolveu (texto decimal). A tela não calcula nem altera. */
+  readonly debtOpenAmount: string | null;
+  readonly termDocumentId: string | null;
+};
+
+export type OtherDestinationExitInput = {
+  readonly destinationType: ProcessExitDestinationType;
+  readonly destinationRef?: string;
+  readonly destinationYardId?: string;
+  readonly destinationSpotId?: string;
+  /** ISO 8601. */
+  readonly exitAt: string;
+  readonly reason: string;
+};
+
+export type JudicialExitInput = {
+  readonly courtCaseNumber: string;
+  readonly courtName: string;
+  readonly officerName: string;
+  readonly officerFunctionalId: string;
+  readonly orderReference: string;
+  /** ISO 8601. */
+  readonly exitAt: string;
 };
 
 // Detalhe completo (GET /impound-processes/:id — impound.dto.ts toImpoundProcessDto).
@@ -281,7 +373,7 @@ export type ProcessesData = {
 // Filtro de estado da dense-list ("all" ou um dos 14 estados). Vocabulário PT-BR vem do backend em statusLabel.
 export type ProcessStatusFilter = "all" | ImpoundStatus;
 
-export type ImpoundQueueFilter = "all" | "in_yard" | "released";
+export type ImpoundQueueFilter = "all" | "in_yard" | "released" | ExitQueue;
 
 export type ProcessesFilters = {
   readonly status: ProcessStatusFilter;
@@ -303,6 +395,11 @@ export type ProcessesFilters = {
   // B-LEG-M01-04 (04b) — filtro de restrição ativa (restriction_type) e o campo de data do período (period_field).
   readonly restrictionType?: ProcessRestrictionFilter;
   readonly periodField?: "entry" | "exit";
+  // B-LEG-M01-01 (fatia 01c) — filtros das filas de saída (só valem com queue other_destinations/judicial).
+  readonly exitKind?: ProcessExitKind;
+  readonly destinationType?: ProcessExitDestinationType;
+  readonly yardDaysMin?: number;
+  readonly yardDaysMax?: number;
   readonly offset?: number;
   // Ordenação de SERVIDOR (o estoque inteiro, não só a página carregada). Campo da allowlist do backend.
   readonly sortBy?: ProcessSortField;
