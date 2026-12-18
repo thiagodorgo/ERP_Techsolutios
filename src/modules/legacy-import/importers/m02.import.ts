@@ -17,7 +17,7 @@ import {
 import { ensureLegacyYardChecklistV1Templates } from "../../checklists/yard-checklist.legacy-baseline.js";
 import type { YardVehicleInspectionType } from "../../checklists/yard-checklist.types.js";
 import { assertM02SliceReconciled, reconcileM02InspectionSlice, type M02ReconciliationRow } from "./m02.reconciliation.js";
-import { legacyIssueKeyRef } from "../legacy-import-issues.service.js";
+import { legacyIssueKeyRef, upsertLegacyImportIssuePreservingReasons } from "../legacy-import-issues.service.js";
 import type { LegacyImportIssueCode, LegacyImportIssueDraft } from "../legacy-import-issues.types.js";
 import {
   LegacyImportError,
@@ -322,32 +322,17 @@ async function applySlice(
           updated_by: input.actorUserId ?? null,
         },
       });
-      // D7/D8 — pendência explícita só quando a origem é encontrada pela primeira vez: origem em
-      // espera que continua em espera não ganha nada novo (a pendência antiga fica para fechamento
-      // humano). O motivo cita a coluna e a classe do problema, nunca texto livre da linha.
+      // D7/D8 — pendência explícita só quando a origem é encontrada pela primeira vez. O motivo cita a
+      // coluna e a classe do problema, nunca texto livre da linha. B-GRV-LEGADO-CONTEUDO (E1-03, supera o
+      // D7 da 15a no ponto da razão): se a mesma pendência já existe no lote (retomada reusa o MESMO lote),
+      // a razão nova é incorporada sem apagar a primeira; pendência já decidida não muda e a razão nova
+      // fica só no histórico (D-DONO-1812-RESPOSTAS-1045 item 2).
       for (const issue of mergeIssuesByCode(input.sourceSystem, row, extraIssues)) {
-        await tx.legacyImportIssue.upsert({
-          where: {
-            tenant_id_import_batch_id_source_table_source_key_ref_issue_code: {
-              tenant_id: tenantId,
-              import_batch_id: input.importBatchId,
-              source_table: issue.sourceTable,
-              source_key_ref: issue.sourceKeyRef,
-              issue_code: issue.issueCode,
-            },
-          },
-          create: {
-            tenant_id: tenantId,
-            import_batch_id: input.importBatchId,
-            source_table: issue.sourceTable,
-            source_key_ref: issue.sourceKeyRef,
-            issue_code: issue.issueCode,
-            severity: issue.severity,
-            reason: issue.reason,
-            created_by: input.actorUserId ?? null,
-            updated_by: input.actorUserId ?? null,
-          },
-          update: {},
+        await upsertLegacyImportIssuePreservingReasons(tx, {
+          tenantId,
+          importBatchId: input.importBatchId,
+          issue,
+          actorUserId: input.actorUserId ?? null,
         });
       }
     }

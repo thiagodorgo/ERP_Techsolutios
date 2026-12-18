@@ -5,6 +5,9 @@ import { randomUUID } from "node:crypto";
 import test from "node:test";
 
 import type { Tenant, User } from "../src/modules/core-saas/types/core-saas.types.js";
+import { grantFleetScreensForRouteTests } from "./helpers/fleet-screen-test-grants.js";
+
+grantFleetScreensForRouteTests();
 
 test("POST /fuel-logs cria abastecimento e retorna 201 com objeto completo", async () => {
   await withFuelLogApi(async ({ baseUrl, seed }) => {

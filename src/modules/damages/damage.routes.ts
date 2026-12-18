@@ -27,6 +27,7 @@ export const DAMAGE_PERMISSIONS = {
   create: "damages:create",
   update: "damages:update",
 } as const satisfies Record<string, Permission>;
+const DAMAGE_SCREEN_PERMISSION = "screen:fleet.damages" as const;
 
 export function createDamageRouter(
   coreService: ICoreSaasService,
@@ -41,6 +42,7 @@ export function createDamageRouter(
   router.get(
     "/damages",
     requirePermission(DAMAGE_PERMISSIONS.read),
+    requirePermission(DAMAGE_SCREEN_PERMISSION),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.list(request));
     }),
@@ -49,6 +51,7 @@ export function createDamageRouter(
   router.post(
     "/damages",
     requirePermission(DAMAGE_PERMISSIONS.create),
+    requirePermission(DAMAGE_SCREEN_PERMISSION),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.create(request));
     }),
@@ -57,6 +60,7 @@ export function createDamageRouter(
   router.get(
     "/damages/:damageId",
     requirePermission(DAMAGE_PERMISSIONS.read),
+    requirePermission(DAMAGE_SCREEN_PERMISSION),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.get(request));
     }),
@@ -65,6 +69,7 @@ export function createDamageRouter(
   router.patch(
     "/damages/:damageId",
     requirePermission(DAMAGE_PERMISSIONS.update),
+    requirePermission(DAMAGE_SCREEN_PERMISSION),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.update(request));
     }),
@@ -73,6 +78,7 @@ export function createDamageRouter(
   router.get(
     "/damages/:damageId/attachments",
     requirePermission(DAMAGE_PERMISSIONS.read),
+    requirePermission(DAMAGE_SCREEN_PERMISSION),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.listAttachments(request));
     }),
@@ -82,6 +88,7 @@ export function createDamageRouter(
   router.post(
     "/damages/:damageId/attachments",
     requireAnyPermission([DAMAGE_PERMISSIONS.create, DAMAGE_PERMISSIONS.update]),
+    requirePermission(DAMAGE_SCREEN_PERMISSION),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.createAttachment(request));
     }),
@@ -90,6 +97,7 @@ export function createDamageRouter(
   router.get(
     "/damages/:damageId/attachments/:attachmentId/download",
     requirePermission(DAMAGE_PERMISSIONS.read),
+    requirePermission(DAMAGE_SCREEN_PERMISSION),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.downloadAttachment(request));
     }),
@@ -98,6 +106,7 @@ export function createDamageRouter(
   router.delete(
     "/damages/:damageId/attachments/:attachmentId",
     requirePermission(DAMAGE_PERMISSIONS.update),
+    requirePermission(DAMAGE_SCREEN_PERMISSION),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.deleteAttachment(request));
     }),
