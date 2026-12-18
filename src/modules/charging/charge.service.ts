@@ -13,6 +13,7 @@ import {
 } from "../financial-entries/financial-entry.repository.js";
 import { applyTitlePaymentInUnit, assertTitlePaymentPeriodInUnit } from "../financial-entries/financial-entry.service.js";
 import { getMemoryImpoundRepositoryForTests } from "../impound/impound.service.js";
+import { getMemoryYardRepositoryForTests } from "../yard/yard.service.js";
 import type { ServiceCatalogRepository } from "../service-catalog/service-catalog.repository.js";
 import { withChargeCatalogNames } from "./charge.names.js";
 import { getMemoryServiceCatalogRepositoryForTests } from "../service-catalog/service-catalog.service.js";
@@ -685,6 +686,7 @@ export class ChargeService {
           parsed,
           fingerprint,
           account,
+          accountId: money?.accountId,
           competencia,
         }),
       );
@@ -1165,6 +1167,8 @@ type ManualSettlementUnitInput = {
   // nenhuma conta é usada. Validada no fast-fail de pool ANTES de abrir a unidade; dentro da unidade o ato
   // de dinheiro re-exige a conta (fail-closed) antes de qualquer escrita financeira.
   readonly account: FinancialAccountRef | undefined;
+  // B-GRV-PATIO-INTEGRACOES — a conta pedida no corpo (`account_id`); `undefined` na reconciliação.
+  readonly accountId: string | undefined;
   readonly competencia: string;
 };
 
@@ -1309,7 +1313,7 @@ async function runManualSettlementInUnit(unit: SettlementUnitContext, input: Man
     throw processNotFoundError();
   }
   // (2b) B-LEG-M03-03r — pátio e ator FOR SHARE e concessões relidas nesta tx, ANTES do replay e da escrita.
-  await unit.assertActorScopeAfterProcessLock(input.actor, process); // recorte-patio-03r tx-settle
+  const scope = await unit.assertActorScopeAfterProcessLock(input.actor, process); // recorte-patio-03r tx-settle
   // (3) Idempotência SOB o lock: ato commitado com o mesmo triplo — fingerprint igual ⇒ replay do recibo
   // original (nada é escrito de novo); corpo diverso ⇒ 409 (a chave do cliente não pode ser reaproveitada).
   const existing = await unit.settlements.findByAction(tenantId, actorUserId, parsed.clientActionId);
@@ -1364,6 +1368,13 @@ async function runManualSettlementInUnit(unit: SettlementUnitContext, input: Man
   // (4c) ATO DE DINHEIRO — invariante fail-closed: a conta foi validada no fast-fail de pool ANTES de abrir a
   // unidade (settle). Se um chamador futuro entrar aqui sem conta, NADA é escrito (nunca dinheiro sem conta).
   if (parsed.kind !== "settlement" || account === undefined) {
+    throw invalidAccountReferenceError();
+  }
+  // (4d) B-GRV-PATIO-INTEGRACOES (D-DONO-1812-RESPOSTAS-MANHA, item 10) — a baixa manual só entra na conta CADASTRADA
+  // do pátio do processo, lida da mesma linha de `yards` travada FOR SHARE no passo (2b) (a troca concorrente espera
+  // este commit). Sem pátio, sem conta, ou conta diferente: o MESMO 400 invalid_account_reference, antes de qualquer
+  // escrita (não revela se a conta faltava, divergia ou era de outra organização). Sem fallback. Depois do replay (3).
+  if (scope.yardFinancialAccountId === null || scope.yardFinancialAccountId !== input.accountId) {
     throw invalidAccountReferenceError();
   }
   // Moeda da conta = moeda do ledger (single-currency por conta/título no v1 — mesma regra do payTitle).
@@ -1610,7 +1621,12 @@ async function createDefaultRemovalUnitRunner(): Promise<RemovalUnitRunner> {
 // transação RLS (charge-prisma.repository.ts). Function declaration (hoisted) — o default do construtor refere-a.
 async function createDefaultSettlementUnitRunner(): Promise<SettlementUnitRunner> {
   if (env.CORE_SAAS_PERSISTENCE !== "prisma") {
-    return createMemorySettlementUnitRunner(memoryRepository, getMemoryImpoundRepositoryForTests(), getMemoryManualSettlementStoreForTests());
+    return createMemorySettlementUnitRunner(
+      memoryRepository,
+      getMemoryImpoundRepositoryForTests(),
+      getMemoryManualSettlementStoreForTests(),
+      getMemoryYardRepositoryForTests(),
+    );
   }
   const { createPrismaSettlementUnitRunner } = await import("./charge-prisma.repository.js");
   return createPrismaSettlementUnitRunner();
