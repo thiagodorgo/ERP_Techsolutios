@@ -26,6 +26,7 @@ import '../../checklists/data/checklist_repository.dart';
 import '../../prestador/data/prestador_local_store.dart';
 import '../../prestador/data/prestador_repository.dart';
 import '../domain/work_order_models.dart';
+import '../domain/tow_intake_draft.dart';
 import 'work_order_conflict_resolution_service.dart';
 import 'work_order_local_store.dart';
 import 'work_order_remote_api.dart';
@@ -92,6 +93,8 @@ const workOrderActionReferenceKeys = <String, Set<String>>{
   'work_order.evidence_attach': {'local_id', 'server_id'},
   'work_order.unable_to_start': {'local_id', 'server_id'},
   'work_order.assign': {'local_id', 'server_id'},
+  // B-LEG-M10-03b (R4) — a pré-entrada do guincheiro refere a OS por `work_order_id` (serverId real).
+  'work_order.tow_complete_with_intake': {'work_order_id'},
   // EvidenceSyncActionTypes — as de OS por `work_order_id` (serverId); as de campo não referem OS.
   'evidence.work_order_photo': {'work_order_id'},
   'evidence.work_order_signature': {'work_order_id'},
@@ -145,6 +148,7 @@ class WorkOrderRepository extends ChangeNotifier {
     ServiceRefusalTelemetryHook? onServiceRefusalTelemetry,
     bool allowSeedOrders = true,
     WorkOrderExternalPendingWork? hasExternalPendingWork,
+    TowIntakeDraftStore? towIntakeDraftStore,
   }) : _session = session,
        _allowSeedOrders = allowSeedOrders,
        _hasExternalPendingWork = hasExternalPendingWork,
@@ -154,6 +158,7 @@ class WorkOrderRepository extends ChangeNotifier {
        _remoteApi = remoteApi,
        _evidenceBlobStore = evidenceBlobStore,
        _onServiceRefusalTelemetry = onServiceRefusalTelemetry,
+       _towIntakeDraftStore = towIntakeDraftStore,
        _orders = seedWorkOrders;
 
   final BootstrapSession _session;
@@ -163,6 +168,18 @@ class WorkOrderRepository extends ChangeNotifier {
   final WorkOrderRemoteApi? _remoteApi;
   final EvidenceBlobStore? _evidenceBlobStore;
   final ServiceRefusalTelemetryHook? _onServiceRefusalTelemetry;
+  final TowIntakeDraftStore? _towIntakeDraftStore;
+
+  TowIntakeDraftStore get _intakeDraftStore =>
+      _towIntakeDraftStore ?? sharedTowIntakeDraftStore;
+
+  String get _intakeDraftUserId => _session.user.userId.trim();
+
+  TowIntakeScope _intakeScope(String workOrderLocalId) => TowIntakeScope(
+    tenantId: _session.activeTenant.tenantId.trim(),
+    userId: _intakeDraftUserId,
+    workOrderLocalId: workOrderLocalId,
+  );
   // B-SAN3-13 (Q5) — OS semente só no app de demonstração local; o provider passa `!kIsRemoteAuth`.
   final bool _allowSeedOrders;
   final WorkOrderExternalPendingWork? _hasExternalPendingWork;
@@ -505,6 +522,30 @@ class WorkOrderRepository extends ChangeNotifier {
     ),
   );
 
+  // ── B-LEG-M10-03b (R4): pré-entrada do guincheiro ───────────────────────────
+
+  /// O rascunho da pré-entrada salvo no aparelho (particionado por
+  /// tenant+usuário+OS). Não passa por `_serial`: é leitura pura e idempotente.
+  Future<TowIntakeDraft?> loadTowIntakeDraft(String workOrderLocalId) =>
+      _intakeDraftStore.load(_intakeScope(workOrderLocalId));
+
+  /// Grava o rascunho (autosave do formulário único). Sobrescreve, não apaga.
+  Future<void> saveTowIntakeDraft(
+    String workOrderLocalId,
+    TowIntakeDraft draft,
+  ) => _intakeDraftStore.save(_intakeScope(workOrderLocalId), draft);
+
+  /// Enfileira `work_order.tow_complete_with_intake v1` COM o rascunho retido.
+  ///
+  /// Diferente da conclusão comum, NÃO grava `status_update` nem muda o status
+  /// local: quem conclui a OS é o servidor ao ACEITAR a ação (T-03B-02). O
+  /// rascunho fica salvo (T-03B-03) e só o replay limpa após `accepted`/
+  /// replay compatível (T-03B-05).
+  Future<WorkOrderMutationResult> completeTowWorkOrderWithIntake(
+    String workOrderLocalId,
+    TowIntakeDraft draft,
+  ) => _serial(() => _completeTowIntakeLocked(workOrderLocalId, draft));
+
   Future<WorkOrderMutationResult> createWorkOrder({
     required String title,
     required String customerName,
@@ -768,6 +809,51 @@ class WorkOrderRepository extends ChangeNotifier {
     notifyListeners();
 
     return WorkOrderMutationResult(workOrder: updated, action: action);
+  }
+
+  // B-LEG-M10-03b (R4) — a pré-entrada NÃO mexe no status local (o servidor
+  // conclui ao aceitar); o rascunho fica retido e o `local_id` viaja só por
+  // dentro do app (o payload de backend deriva de `_towIntakePayload` sem ele).
+  Future<WorkOrderMutationResult> _completeTowIntakeLocked(
+    String workOrderLocalId,
+    TowIntakeDraft draft,
+  ) async {
+    final wo = findById(workOrderLocalId);
+    if (wo == null) {
+      throw StateError('WorkOrder $workOrderLocalId not found');
+    }
+    if (!wo.status.canTransitionTo(WorkOrderStatus.completed)) {
+      throw StateError(workOrderCannotCompleteMessage);
+    }
+    if (!draft.isValid) {
+      throw StateError('Preencha todos os campos obrigatórios da pré-entrada.');
+    }
+
+    final serverId = wo.serverId != null && wo.serverId!.trim().isNotEmpty
+        ? wo.serverId!.trim()
+        : null;
+    // `work_order_id` = serverId real quando já existe; senão o `local_id` (a
+    // ação só sai quando o `work_order_id` deixar de ser local — replay gate).
+    final workOrderId = serverId ?? workOrderLocalId;
+
+    final action = _actionFactory.create(
+      tenantId: _session.activeTenant.tenantId,
+      type: WorkOrderSyncActionTypes.towIntake,
+      userId: _intakeDraftUserId,
+      payload: {
+        ...draft.toEnqueuePayload(workOrderId),
+        'local_id': workOrderLocalId,
+        'version': TowIntakeContract.version,
+      },
+    );
+
+    // Retém o rascunho ANTES de enfileirar: offline/erro/conflito preservam
+    // (T-03B-03/04); a limpeza só acontece no replay aceito (T-03B-05).
+    await _intakeDraftStore.save(_intakeScope(workOrderLocalId), draft);
+    await _syncQueue.enqueue(action);
+    notifyListeners();
+
+    return WorkOrderMutationResult(workOrder: wo, action: action);
   }
 
   Future<WorkOrderMutationResult> _createWorkOrderLocked({

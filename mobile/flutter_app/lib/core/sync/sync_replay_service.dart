@@ -1,5 +1,6 @@
 import 'package:dio/dio.dart';
 
+import '../../features/work_orders/domain/tow_intake_draft.dart';
 import '../network/api_contracts.dart';
 import '../network/api_error.dart';
 import '../network/http_client.dart';
@@ -836,6 +837,7 @@ class WorkOrderSyncCodec {
       WorkOrderSyncActionTypes.unableToStart => _unableToStartPayload(
         action.payload,
       ),
+      WorkOrderSyncActionTypes.towIntake => _towIntakePayload(action.payload),
       _ => const {},
     };
   }
@@ -1004,6 +1006,75 @@ class WorkOrderSyncCodec {
     );
   }
 
+  // B-LEG-M10-03b (R4, §4.1) — a pré-entrada do guincheiro sai EXATAMENTE com o allowlist do backend
+  // (`work_order_id`, `version`, `drv_number`, `vehicle`, `driver`, `owner`, `call`). Sem `metadata`, tenant,
+  // token, dinheiro ou storage: qualquer chave extra é recusada (`unknown_intake_key`). A versão é fixa.
+  Map<String, Object?> _towIntakePayload(Map<String, Object?> source) {
+    final explicitWorkOrderId = _readNonEmptyString(source['work_order_id']);
+    final workOrderId =
+        _readNonEmptyString(source['server_id']) ??
+        (explicitWorkOrderId != null &&
+                !_isLocalWorkOrderId(explicitWorkOrderId)
+            ? explicitWorkOrderId
+            : null);
+
+    final payload = <String, Object?>{
+      'version': TowIntakeContract.version,
+      'work_order_id': workOrderId,
+      'drv_number': _readNonEmptyString(source['drv_number']),
+      'vehicle': _towIntakeVehicle(source['vehicle']),
+      'driver': _towIntakePerson(source['driver']),
+      'owner': _towIntakePerson(source['owner']),
+      'call': _towIntakeCall(source['call']),
+    }..removeWhere((_, value) => value == null);
+
+    return Map.unmodifiable(payload);
+  }
+
+  Map<String, Object?>? _towIntakeVehicle(Object? value) {
+    final map = _asStringMap(value);
+    if (map.isEmpty) return null;
+    return Map.unmodifiable(
+      <String, Object?>{
+        'plate': _readNonEmptyString(map['plate']),
+        'brand': _readNonEmptyString(map['brand']),
+        'model': _readNonEmptyString(map['model']),
+        'color': _readNonEmptyString(map['color']),
+        'chassis': _readNonEmptyString(map['chassis']),
+        'renavam': _readNonEmptyString(map['renavam']),
+      }..removeWhere((_, v) => v == null),
+    );
+  }
+
+  Map<String, Object?>? _towIntakePerson(Object? value) {
+    final map = _asStringMap(value);
+    if (map.isEmpty) return null;
+    return Map.unmodifiable(
+      <String, Object?>{
+        'name': _readNonEmptyString(map['name']),
+        'document': _readNonEmptyString(map['document']),
+        'phone': _readNonEmptyString(map['phone']),
+      }..removeWhere((_, v) => v == null),
+    );
+  }
+
+  Map<String, Object?>? _towIntakeCall(Object? value) {
+    final map = _asStringMap(value);
+    if (map.isEmpty) return null;
+    final call = <String, Object?>{
+      'called_at': _readNonEmptyString(map['called_at']),
+      'arrival_at': _readNonEmptyString(map['arrival_at']),
+      'origin': _readNonEmptyString(map['origin']),
+      'destination': _readNonEmptyString(map['destination']),
+      'notes': _readNonEmptyString(map['notes']),
+      'latitude': _readNum(map['latitude']),
+      'longitude': _readNum(map['longitude']),
+    }..removeWhere((_, v) => v == null);
+    return call.isEmpty ? null : Map.unmodifiable(call);
+  }
+
+  num? _readNum(Object? value) => value is num && value.isFinite ? value : null;
+
   // B-SAN3-16 — corta o texto no limite do contrato sem partir um par substituto (UTF-16) ao meio. O servidor conta o
   // tamanho na mesma unidade (`String.length`/`length` nos dois lados); vazio não viaja.
   String? _cut(Object? value, int max) {
@@ -1132,6 +1203,8 @@ const b107BackendWorkOrderActionTypes = {
   // B-SAN3-16 (item 5) — os 2 pedidos do técnico: dependentes da OS no servidor (saem depois do `create`), com motivo.
   WorkOrderSyncActionTypes.approvalRequest,
   WorkOrderSyncActionTypes.unableToStart,
+  // B-LEG-M10-03b (R4) — a pré-entrada do guincheiro é replay-elegível (precisa do serverId real da OS).
+  WorkOrderSyncActionTypes.towIntake,
 };
 
 // B-SAN3-16 — o grupo dos dependentes do replay de OS é DERIVADO do conjunto (todo tipo de envio menos a criação): tipo
@@ -1193,14 +1266,20 @@ class WorkOrderSyncReplayService {
     required WorkOrderSyncBatchApi api,
     this.maxRetry = 5,
     WorkOrderSyncEntityUpdater? entityUpdater,
+    TowIntakeDraftStore? towIntakeDraftStore,
   }) : _queue = queue,
        _api = api,
-       _entityUpdater = entityUpdater;
+       _entityUpdater = entityUpdater,
+       _towIntakeDraftStore = towIntakeDraftStore;
 
   final SyncQueueRepository _queue;
   final WorkOrderSyncBatchApi _api;
   final int maxRetry;
   final WorkOrderSyncEntityUpdater? _entityUpdater;
+  final TowIntakeDraftStore? _towIntakeDraftStore;
+
+  TowIntakeDraftStore get _intakeDraftStore =>
+      _towIntakeDraftStore ?? sharedTowIntakeDraftStore;
 
   Future<SyncReplayResult> replayTenant(String tenantId) async {
     final createResult = await _replayEligible(
@@ -1368,6 +1447,11 @@ class WorkOrderSyncReplayService {
         await _entityUpdater?.call(a, result, next.status);
       }
 
+      // EM-M1003-B-R5 — política única de retenção/limpeza da pré-entrada: só o
+      // aceite compatível (`processed`/`ignored` → synced) limpa o rascunho do
+      // escopo confirmado; falha/conflito/timeout/5xx PRESERVA fila e draft.
+      await _applyTowIntakeDraftPolicy(a, result, next);
+
       switch (next.status) {
         case SyncStatus.synced:
           synced.add(next);
@@ -1403,6 +1487,61 @@ class WorkOrderSyncReplayService {
       );
     }
   }
+
+  /// EM-M1003-B-R5 — decide, com o resultado TIPADO do replay (nunca "HTTP 2xx
+  /// ou ausência de erro"), se o rascunho da pré-entrada é limpo ou preservado.
+  Future<void> _applyTowIntakeDraftPolicy(
+    SyncAction action,
+    SyncActionResult? result,
+    SyncAction next,
+  ) async {
+    if (action.type != WorkOrderSyncActionTypes.towIntake) return;
+
+    final accepted =
+        result != null &&
+        (result.status == 'processed' || result.status == 'ignored') &&
+        next.status == SyncStatus.synced;
+    if (accepted) {
+      await clearAcceptedTowIntakeDraft(
+        action,
+      ); // EM-M1003-B-R5:clear-accepted-only
+      return;
+    }
+
+    return preserveTowIntakeFailure(action); // EM-M1003-B-R5:preserve-failure
+  }
+
+  /// Limpa SOMENTE o rascunho do `(tenantId, userId, workOrderLocalId)` que o
+  /// próprio `action` carrega — o `resultMap` já casou esta resposta com o
+  /// `client_action_id` da ação, portanto nenhum escopo alheio é limpo.
+  Future<void> clearAcceptedTowIntakeDraft(SyncAction action) async {
+    final localId = _readBackendWorkOrderId(action.payload['local_id']);
+    final userId = _normalizeUserIdForDraft(action.userId);
+    final tenantId = action.tenantId.trim();
+    if (localId == null || userId == null || tenantId.isEmpty) return;
+
+    await _intakeDraftStore.clear(
+      TowIntakeScope(
+        tenantId: tenantId,
+        userId: userId,
+        workOrderLocalId: localId,
+      ),
+    );
+  }
+
+  /// Falha no replay NÃO é sucesso implícito: a fila já registrou o status de
+  /// falha e o rascunho do escopo fica intacto para nova tentativa. Nenhum
+  /// `clear` vive neste caminho — é a fronteira que T-R5-06 aponta.
+  Future<void> preserveTowIntakeFailure(SyncAction action) async {
+    // Nada a fazer por design: a pré-entrada já está preservada na fila e no
+    // store (CA-R5-06). O aceite compatível é o único caminho que limpa.
+  }
+}
+
+String? _normalizeUserIdForDraft(String? value) {
+  final trimmed = value?.trim();
+  if (trimmed == null || trimmed.isEmpty) return null;
+  return trimmed;
 }
 
 // ── Checklist batch API ───────────────────────────────────────────────────────

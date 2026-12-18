@@ -23,6 +23,23 @@ import { CoreSaasRegistry } from "../src/modules/core-saas/services/core-saas.se
 import { MemoryCoreSaasAdapter } from "../src/modules/core-saas/services/memory-core-saas.adapter.js";
 import { InMemoryCoreSaasStore } from "../src/modules/core-saas/store/core-saas.store.js";
 import type { Tenant, User } from "../src/modules/core-saas/types/core-saas.types.js";
+import express from "express";
+import { attachAuthenticatedActor } from "../src/modules/auth/middleware/authenticated-actor.middleware.js";
+import { signAccessToken } from "../src/modules/auth/services/jwt.service.js";
+import type { PersistentAuthorizationResolver } from "../src/modules/core-saas/middleware/persistent-rbac-context.middleware.js";
+import {
+  resolvePermissionsForRoles,
+  type Permission,
+  type Role,
+} from "../src/modules/core-saas/permissions/catalog.js";
+import { createMobileRouter } from "../src/modules/mobile/mobile.routes.js";
+import { resetMobileWorkOrderSyncRuntimeForTests } from "../src/modules/mobile/mobile-work-order-sync.js";
+import { verifyCheckin } from "../src/modules/work-orders/work-order.checkin.js";
+import {
+  createMemoryWorkOrderService,
+  getMemoryWorkOrderRepositoryForTests,
+  resetWorkOrderRuntimeForTests,
+} from "../src/modules/work-orders/work-order.service.js";
 
 type SeedData = {
   readonly tenantA: Tenant;
@@ -2666,3 +2683,389 @@ async function closeServer(server: Server): Promise<void> {
     });
   });
 }
+
+// ── B-LEG-M10-03b · pré-entrada pelo app do guincho (T-03A-10 e T-03A-12) ─────────────────────────────
+// Rota e produto REAIS (`createMobileRouter` + `WorkOrderService` em memória) com o resolvedor persistente
+// INJETADO (mesmo padrão de `navigation-menu-jwt-boundaries.test.ts`). `mobile:tow:intake` é catalog-only
+// (nenhum papel deriva a chave), então a única maneira dele alcançar o ator é por este resolver — mede o gate POR AÇÃO (G-1),
+// nunca o header `x-permissions` (que o tenant-context intersecta com os papéis e apaga a chave).
+
+type TowIntakeApiContext = {
+  readonly baseUrl: string;
+  readonly seed: SeedData;
+  readonly createOpenWorkOrder: () => Promise<string>;
+  readonly createWorkOrderInProgress: () => Promise<string>;
+};
+
+type TowIntakePerItem = {
+  readonly status: number;
+  readonly body: {
+    readonly data: {
+      readonly summary: {
+        readonly received: number;
+        readonly accepted: number;
+        readonly rejected: number;
+      };
+      readonly accepted: readonly Array<{
+        readonly client_action_id: string;
+        readonly type: string;
+        readonly status: string;
+        readonly work_order_id: string;
+        readonly server_state: Record<string, unknown>;
+      }>;
+      readonly rejected: readonly Array<{
+        readonly client_action_id: string;
+        readonly status: string;
+        readonly error: { readonly code: string; readonly reason: string; readonly message: string };
+      }>;
+    };
+  };
+};
+
+function intakeResolver(authorization: {
+  readonly role: Role;
+  readonly permissions: readonly Permission[];
+}): PersistentAuthorizationResolver {
+  return async () => ({
+    roles: [authorization.role],
+    permissions: [...authorization.permissions],
+    source: "persistent_rbac",
+  });
+}
+
+async function withMobileTowIntakeApi(
+  resolveAuthorization: PersistentAuthorizationResolver,
+  callback: (context: TowIntakeApiContext) => Promise<void>,
+): Promise<void> {
+  process.env.LOG_LEVEL = "silent";
+
+  resetMobileWorkOrderSyncRuntimeForTests();
+  resetWorkOrderRuntimeForTests();
+
+  const registry = new CoreSaasRegistry(new InMemoryCoreSaasStore());
+  const seed = seedCoreSaas(registry);
+  const adapter = new MemoryCoreSaasAdapter(registry);
+
+  const app = express();
+  app.use(express.json());
+  app.use(
+    "/api/v1",
+    attachAuthenticatedActor(),
+    createMobileRouter(adapter, { resolveAuthorization }),
+  );
+  const server = app.listen(0);
+  const baseUrl = await getBaseUrl(server);
+
+  const service = createMemoryWorkOrderService();
+  const repo = getMemoryWorkOrderRepositoryForTests();
+  const gestao = {
+    tenantId: seed.tenantA.id,
+    userId: seed.adminA.id,
+    roles: ["manager"],
+    permissions: resolvePermissionsForRoles(["manager"]),
+    explicitPermissions: true,
+  };
+
+  const createOpenWorkOrder = async (): Promise<string> => {
+    const os = await service.create(gestao as never, { title: "Reboque pré-entrada mobile" });
+    return os.id;
+  };
+
+  const createWorkOrderInProgress = async (): Promise<string> => {
+    const os = await service.create(gestao as never, { title: "Reboque pré-entrada mobile" });
+    let from = os.status;
+    for (const status of ["assigned", "accepted", "on_route", "on_site", "in_progress"] as const) {
+      const atual = await repo.findById(seed.tenantA.id, os.id);
+      assert.ok(atual);
+      const feito = await repo.changeStatus({
+        tenantId: seed.tenantA.id,
+        workOrderId: os.id,
+        status,
+        expectedStatus: from,
+        actorUserId: seed.adminA.id,
+        message: "preparo do teste de pré-entrada",
+        ...(status === "on_site"
+          ? { checkin: verifyCheckin(gestao as never, atual, null, {}, "http_status_route") }
+          : {}),
+      } as never);
+      assert.ok(feito, `o arnês levou a OS a ${status}`);
+      from = status;
+    }
+    return os.id;
+  };
+
+  try {
+    await callback({ baseUrl, seed, createOpenWorkOrder, createWorkOrderInProgress });
+  } finally {
+    await closeServer(server);
+  }
+}
+
+async function postWorkOrderActions(
+  baseUrl: string,
+  seed: SeedData,
+  actions: readonly Record<string, unknown>[],
+  role: string,
+): Promise<TowIntakePerItem> {
+  const token = await signAccessToken({
+    user_id: seed.adminA.id,
+    tenant_id: seed.tenantA.id,
+    email: `${role}-tow@example.com`,
+    roles: [role],
+  });
+
+  const response = await fetch(`${baseUrl}/api/v1/mobile/sync/work-order-actions`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ client_batch_id: randomUUID(), actions }),
+  });
+
+  return {
+    status: response.status,
+    body: await response.json(),
+  };
+}
+
+function towIntakeAction(workOrderId: string, clientActionId: string): Record<string, unknown> {
+  return {
+    client_action_id: clientActionId,
+    type: "work_order.tow_complete_with_intake",
+    payload: {
+      work_order_id: workOrderId,
+      version: "tow_intake_v1",
+      drv_number: "DRV-1024",
+      vehicle: { plate: "BRA2E19", brand: "Scania", model: "P360", color: "branco" },
+      driver: { name: "Guincheiro Teste", document: "11122233344", phone: "11999998888" },
+      owner: { name: "Proprietário Teste", document: "55566677788", phone: "11977776666" },
+      call: { origin: "Rodovia A", destination: "Pátio Central" },
+    },
+  };
+}
+
+function statusChangeAction(
+  workOrderId: string,
+  clientActionId: string,
+  status: string,
+): Record<string, unknown> {
+  return {
+    client_action_id: clientActionId,
+    type: "work_order.status_change",
+    payload: { work_order_id: workOrderId, status },
+  };
+}
+
+test("T-03A-10A: pré-entrada aceita com as duas chaves do guincho e grava serviceDetails.tow_intake_v1", async () => {
+  await withMobileTowIntakeApi(
+    intakeResolver({
+      role: "operator",
+      permissions: ["work_orders:status", "mobile:tow:access", "mobile:tow:intake"],
+    }),
+    async ({ seed, baseUrl, createWorkOrderInProgress }) => {
+      const workOrderId = await createWorkOrderInProgress();
+      const clientActionId = randomUUID();
+      const response = await postWorkOrderActions(
+        baseUrl,
+        seed,
+        [towIntakeAction(workOrderId, clientActionId)],
+        "operator",
+      );
+
+      assert.equal(response.status, 200, JSON.stringify(response.body));
+      assert.equal(response.body.data.summary.received, 1);
+      assert.equal(response.body.data.summary.accepted, 1);
+      assert.equal(response.body.data.summary.rejected, 0);
+      assert.equal(response.body.data.accepted[0].status, "accepted");
+      assert.equal(response.body.data.accepted[0].type, "work_order.tow_complete_with_intake");
+      assert.equal(response.body.data.accepted[0].work_order_id, workOrderId);
+
+      const repo = getMemoryWorkOrderRepositoryForTests();
+      const saved = await repo.findById(seed.tenantA.id, workOrderId);
+      assert.ok(saved);
+      assert.equal(saved.status, "completed");
+      const stored = saved.serviceDetails?.tow_intake_v1 as
+        | undefined
+        | {
+            readonly source: string;
+            readonly client_action_id: string;
+            readonly drv_number: string;
+            readonly vehicle: { readonly plate: string };
+          };
+      assert.ok(stored);
+      assert.equal(stored.source, "mobile_sync");
+      assert.equal(stored.client_action_id, clientActionId);
+      assert.equal(stored.drv_number, "DRV-1024");
+      assert.equal(stored.vehicle.plate, "BRA2E19");
+
+      assertNoStackTrace(response.body);
+    },
+  );
+});
+
+test("T-03A-10B: sem a liberação nominal a pré-entrada é recusada por item e não grava", async () => {
+  await withMobileTowIntakeApi(
+    intakeResolver({
+      role: "operator",
+      permissions: ["work_orders:status", "mobile:tow:access"],
+    }),
+    async ({ seed, baseUrl, createWorkOrderInProgress }) => {
+      const workOrderId = await createWorkOrderInProgress();
+      const response = await postWorkOrderActions(
+        baseUrl,
+        seed,
+        [towIntakeAction(workOrderId, randomUUID())],
+        "operator",
+      );
+
+      assert.equal(response.status, 200);
+      assert.equal(response.body.data.summary.received, 1);
+      assert.equal(response.body.data.summary.accepted, 0);
+      assert.equal(response.body.data.summary.rejected, 1);
+      assert.equal(response.body.data.rejected[0].status, "rejected");
+      assert.equal(response.body.data.rejected[0].error.code, "FORBIDDEN");
+      assert.equal(response.body.data.rejected[0].error.reason, "mobile_tow_intake_required");
+
+      const repo = getMemoryWorkOrderRepositoryForTests();
+      const saved = await repo.findById(seed.tenantA.id, workOrderId);
+      assert.ok(saved);
+      assert.equal(saved.status, "in_progress");
+      assert.equal(saved.serviceDetails?.tow_intake_v1, undefined);
+
+      assertNoStackTrace(response.body);
+    },
+  );
+});
+
+test("T-03A-10C: sem o canal do guincho a pré-entrada é recusada por item e não grava", async () => {
+  await withMobileTowIntakeApi(
+    intakeResolver({
+      role: "operator",
+      permissions: ["work_orders:status"],
+    }),
+    async ({ seed, baseUrl, createWorkOrderInProgress }) => {
+      const workOrderId = await createWorkOrderInProgress();
+      const response = await postWorkOrderActions(
+        baseUrl,
+        seed,
+        [towIntakeAction(workOrderId, randomUUID())],
+        "operator",
+      );
+
+      assert.equal(response.status, 200);
+      assert.equal(response.body.data.summary.received, 1);
+      assert.equal(response.body.data.summary.accepted, 0);
+      assert.equal(response.body.data.summary.rejected, 1);
+      assert.equal(response.body.data.rejected[0].status, "rejected");
+      assert.equal(response.body.data.rejected[0].error.code, "FORBIDDEN");
+      assert.equal(response.body.data.rejected[0].error.reason, "mobile_tow_access_required");
+
+      const repo = getMemoryWorkOrderRepositoryForTests();
+      const saved = await repo.findById(seed.tenantA.id, workOrderId);
+      assert.ok(saved);
+      assert.equal(saved.status, "in_progress");
+      assert.equal(saved.serviceDetails?.tow_intake_v1, undefined);
+
+      assertNoStackTrace(response.body);
+    },
+  );
+});
+
+test("T-03A-12A: ação de status sem as chaves do guincho continua aceita (a guarda é da ação, não da rota)", async () => {
+  await withMobileTowIntakeApi(
+    intakeResolver({ role: "operator", permissions: ["work_orders:status"] }),
+    async ({ seed, baseUrl, createOpenWorkOrder }) => {
+      const workOrderId = await createOpenWorkOrder();
+      const response = await postWorkOrderActions(
+        baseUrl,
+        seed,
+        [statusChangeAction(workOrderId, randomUUID(), "assigned")],
+        "operator",
+      );
+
+      assert.equal(response.status, 200, JSON.stringify(response.body));
+      assert.equal(response.body.data.summary.received, 1);
+      assert.equal(response.body.data.summary.accepted, 1);
+      assert.equal(response.body.data.summary.rejected, 0);
+      assert.equal(response.body.data.accepted[0].status, "accepted");
+      assert.equal(response.body.data.accepted[0].type, "work_order.status_change");
+
+      const repo = getMemoryWorkOrderRepositoryForTests();
+      const saved = await repo.findById(seed.tenantA.id, workOrderId);
+      assert.ok(saved);
+      assert.equal(saved.status, "assigned");
+
+      assertNoStackTrace(response.body);
+    },
+  );
+});
+
+test("T-03A-12B: manager, operador e despachante de campo concluem ação autorizada sem as chaves do guincho", async () => {
+  for (const role of ["manager", "operator", "field_dispatcher"] as const) {
+    await withMobileTowIntakeApi(
+      intakeResolver({ role, permissions: resolvePermissionsForRoles([role]) }),
+      async ({ seed, baseUrl, createOpenWorkOrder }) => {
+        const workOrderId = await createOpenWorkOrder();
+        const response = await postWorkOrderActions(
+          baseUrl,
+          seed,
+          [statusChangeAction(workOrderId, randomUUID(), "assigned")],
+          role,
+        );
+
+        assert.equal(response.status, 200, `${role}: ${JSON.stringify(response.body)}`);
+        assert.equal(response.body.data.summary.accepted, 1, `${role}: ${JSON.stringify(response.body)}`);
+        assert.equal(response.body.data.summary.rejected, 0, `${role}: ${JSON.stringify(response.body)}`);
+
+        const repo = getMemoryWorkOrderRepositoryForTests();
+        const saved = await repo.findById(seed.tenantA.id, workOrderId);
+        assert.ok(saved);
+        assert.equal(saved.status, "assigned");
+      },
+    );
+  }
+});
+
+test("T-03A-12C: lote misto aceita a ação autorizada e recusa a pré-entrada não autorizada, por item", async () => {
+  await withMobileTowIntakeApi(
+    intakeResolver({
+      role: "operator",
+      permissions: ["work_orders:status"],
+    }),
+    async ({ seed, baseUrl, createOpenWorkOrder, createWorkOrderInProgress }) => {
+      const authorizedId = await createOpenWorkOrder();
+      const unauthorizedId = await createWorkOrderInProgress();
+
+      const response = await postWorkOrderActions(
+        baseUrl,
+        seed,
+        [
+          statusChangeAction(authorizedId, randomUUID(), "assigned"),
+          towIntakeAction(unauthorizedId, randomUUID()),
+        ],
+        "operator",
+      );
+
+      assert.equal(response.status, 200, JSON.stringify(response.body));
+      assert.equal(response.body.data.summary.received, 2);
+      assert.equal(response.body.data.summary.accepted, 1);
+      assert.equal(response.body.data.summary.rejected, 1);
+      assert.equal(response.body.data.accepted[0].type, "work_order.status_change");
+      assert.equal(response.body.data.rejected[0].type, "work_order.tow_complete_with_intake");
+      assert.equal(response.body.data.rejected[0].error.reason, "mobile_tow_access_required");
+
+      const repo = getMemoryWorkOrderRepositoryForTests();
+      const authorized = await repo.findById(seed.tenantA.id, authorizedId);
+      assert.ok(authorized);
+      assert.equal(authorized.status, "assigned");
+
+      const unauthorized = await repo.findById(seed.tenantA.id, unauthorizedId);
+      assert.ok(unauthorized);
+      assert.equal(unauthorized.status, "in_progress");
+      assert.equal(unauthorized.serviceDetails?.tow_intake_v1, undefined);
+
+      assertNoStackTrace(response.body);
+    },
+  );
+});
