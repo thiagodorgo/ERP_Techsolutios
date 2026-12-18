@@ -1,10 +1,10 @@
-import { Camera, CheckCircle2, KeyRound, PauseCircle, Plus, RefreshCw, ShieldX, X } from "lucide-react";
+import { Camera, CheckCircle2, KeyRound, PauseCircle, Plus, ShieldX, X } from "lucide-react";
 import { useMemo, useState } from "react";
 
 import type { DenseColumn } from "../../../../components/dense-list";
 import { DenseListPagination, DenseTable, useDenseList } from "../../../../components/dense-list";
-import { KpiStatCard, PageHeader, StatusPill } from "../../../../components/patterns";
-import { Alert, Button, Card, EmptyState, Modal, SearchBar, Skeleton } from "../../../../components/ui";
+import { KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, StatusPill } from "../../../../components/patterns";
+import { Alert, Button, Card, Modal, SearchBar, Skeleton } from "../../../../components/ui";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useScreenAppearance } from "../../../appearance/useScreenAppearance";
 import { availableCredentialActions, type AuthorityCredentialAction } from "../authority-credentials.actions";
@@ -22,7 +22,7 @@ export function AuthorityCredentialsPage() {
   const { can } = usePermissions();
   const canManage = can("authority_credentials:manage");
   const { appearance } = useScreenAppearance("credenciais-autoridade");
-  const { items, units, loading, error, stale, refresh, context } = useAuthorityCredentials({ enabled: canManage });
+  const { items, units, loading, error, stale, lastUpdatedAt, refresh, context } = useAuthorityCredentials({ enabled: canManage });
   const [filter, setFilter] = useState<Filter | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
@@ -66,11 +66,11 @@ export function AuthorityCredentialsPage() {
     setBusyId(null);
   }
 
-  if (!canManage) return <section className="page-stack work-orders-page"><PageHeader kicker="Administração" title="Credenciais da autoridade" subtitle="Acesso das autoridades aos serviços do pátio." /><Alert title="Acesso não permitido" tone="warning">Seu perfil não pode administrar credenciais da autoridade.</Alert></section>;
+  if (!canManage) return <section className="page-stack work-orders-page"><PageHeader kicker="Administração" title="Credenciais da autoridade" subtitle="Acesso das autoridades aos serviços do pátio." /><StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não pode administrar credenciais da autoridade. Peça ao administrador da organização." /></section>;
 
   return <section className="page-stack work-orders-page" data-aparencia={appearance}>
     <PageHeader kicker="Administração" title="Credenciais da autoridade" subtitle="Cadastre e administre o acesso de agentes e órgãos." actions={<><SearchBar value={dense.search} onChange={dense.setSearch} placeholder="Buscar agente, órgão ou unidade…" /><button type="button" className="pat-btn pat-btn--primary" onClick={() => setModalOpen(true)}><Plus size={15} aria-hidden /> Nova credencial</button></>} />
-    {error ? <Alert title={stale ? "Dados desatualizados" : "Não foi possível carregar as credenciais"} tone="warning">{error} <Button size="sm" variant="secondary" onClick={() => void refresh()}><RefreshCw size={14} aria-hidden /> Tentar novamente</Button></Alert> : null}
+    {error && stale ? <div aria-label="Dados desatualizados"><StaleDataBanner lastUpdatedAt={lastUpdatedAt} onRetry={() => void refresh()} /></div> : null}
     {actionError ? <Alert title="Ação não concluída" tone="danger">{actionError}</Alert> : null}
     <div className="pat-kpi-row pat-kpi-row--4" aria-busy={loading || undefined}>
       <KpiStatCard icon={CheckCircle2} iconBg="var(--ps-ok-fundo)" iconColor="var(--ps-ok)" value={error && !items.length ? "—" : counts.ACTIVE} label="Ativas" hint="acesso liberado" pressed={filter === "ACTIVE"} onClick={() => setFilter(filter === "ACTIVE" ? null : "ACTIVE")} />
@@ -81,7 +81,8 @@ export function AuthorityCredentialsPage() {
     {filter ? <div className="pat-filtro-chip-bar"><span className="pat-filtro-chip">{filterLabels[filter]}<button type="button" aria-label={`Limpar o filtro ${filterLabels[filter]}`} onClick={() => setFilter(null)}><X size={11} aria-hidden /></button></span></div> : null}
     <Card title="Credenciais cadastradas" action={<span>{dense.total} registro(s)</span>}>
       {loading && items.length === 0 ? <><span className="sr-only">Carregando</span><Skeleton lines={7} /></> : null}
-      {!loading && !error && dense.total === 0 ? <EmptyState title={filter || dense.search ? "Nenhuma credencial neste filtro" : "Nenhuma credencial cadastrada"} detail={filter || dense.search ? "Tire o filtro ou ajuste a busca." : "Cadastre a primeira credencial para uma unidade vinculada a pátio."} /> : null}
+      {!loading && error && !stale ? <StatePanel embedded tone="error" title="Não foi possível carregar as credenciais" detail={error} actions={<StatePanelAction label="Tentar novamente" onClick={() => void refresh()} />} /> : null}
+      {!loading && !error && dense.total === 0 ? <StatePanel embedded tone="empty" title={filter || dense.search ? "Nenhuma credencial neste filtro" : "Nenhuma credencial cadastrada"} detail={filter || dense.search ? "Tire o filtro ou ajuste a busca." : "Cadastre a primeira credencial para uma unidade vinculada a pátio."} /> : null}
       {dense.total > 0 ? <><DenseTable rows={dense.visibleItems} keyForRow={(item) => item.id} columns={columns} sort={dense.sort} onSort={dense.toggleSort} onRowClick={(item) => setExpandedId((current) => current === item.id ? null : item.id)} expandedKey={expandedId} renderDetail={(item) => <CredentialDetail item={item} busy={busyId === item.id} onAction={(action) => void runAction(item, action)} onPhoto={() => void togglePhoto(item)} />} /><DenseListPagination page={dense.page} pageSize={dense.pageSize} pageSizeOptions={dense.pageSizeOptions} total={dense.total} totalPages={dense.totalPages} pageStart={dense.pageStart} pageEnd={dense.pageEnd} onPageChange={dense.setPage} onPageSizeChange={dense.setPageSize} /></> : null}
     </Card>
     {modalOpen ? <AuthorityCredentialFormModal context={context} units={units} onClose={() => setModalOpen(false)} onSaved={(result) => { setModalOpen(false); setExpandedId(result.credential.id); setGeneratedPassword(result.generatedPassword); void refresh(); }} /> : null}
