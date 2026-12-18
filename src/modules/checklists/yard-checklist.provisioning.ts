@@ -4,12 +4,16 @@ import type { Prisma } from "@prisma/client";
 
 import { EnterpriseAuditLogService } from "../core-saas/audit/audit-log.service.js";
 import { AuditLogRepository } from "../core-saas/repositories/audit-log.repository.js";
-import type { YardChecklistTemplateDefinition } from "./yard-checklist.catalog.js";
 import { YARD_CHECKLIST_TEMPLATE_DEFINITIONS } from "./yard-checklist.catalog.js";
 import type { YardVehicleInspectionType } from "./yard-checklist.types.js";
 import { YARD_CHECKLIST_ROLES, YARD_VEHICLE_INSPECTION_TYPES } from "./yard-checklist.types.js";
 import { normalizeModuleKeys } from "../platform/platform-modules.service.js";
 import { CHECKLIST_AUDIT_ACTIONS } from "./checklist.audit.js";
+import { assertTenantContext, buildYardTemplateRows, lockTenantRow } from "./yard-checklist.legacy-baseline.js";
+
+// buildYardTemplateRows vive no módulo enxuto (sem auditoria nem eventos) para o importador do legado alcançá-lo sem
+// puxar efeito externo para o caminho de carga (B-LEG-M14-05 C2/C4); reexportado aqui para os chamadores existentes.
+export { buildYardTemplateRows };
 
 export const YARD_MODULE_KEY = "patios";
 
@@ -36,52 +40,6 @@ export type YardProvisioner = (
     readonly publishAuditEvent?: boolean;
   },
 ) => Promise<YardProvisioningResult>;
-
-export function buildYardTemplateRows(definition: YardChecklistTemplateDefinition) {
-  return {
-    template: {
-      name: definition.name,
-      description: "Modelo padrão versionado da vistoria de entrada e saída do pátio.",
-      type: "custom" as const,
-      status: "published" as const,
-      version: 1,
-      schema: { kind: "yard_inspection" as const, vehicleInspectionType: definition.vehicleInspectionType },
-    },
-    components: definition.components.map((component, orderIndex) => ({
-      component_key: component.key,
-      type: component.type,
-      label: component.label,
-      required: false,
-      order_index: orderIndex,
-      config: { ...component.config, sourceTable: component.sourceTable, sourceColumn: component.sourceColumn },
-      validation_rules: {},
-      visibility_rules: {},
-    })),
-  };
-}
-
-async function assertTenantContext(tx: Prisma.TransactionClient, tenantId: string): Promise<void> {
-  const ctx = await tx.$queryRawUnsafe<Array<{ current_setting: string | null }>>(
-    `SELECT current_setting('app.current_tenant_id', true) AS current_setting`,
-  );
-  const actual = ctx[0]?.current_setting ?? null;
-  if (actual !== tenantId) {
-    const err = new Error("Contexto de tenant não confere com o tenantId informado") as Error & { code: string };
-    err.code = "yard_provisioning_context_mismatch";
-    throw err;
-  }
-} // PROV-CTX
-
-async function lockTenantRow(tx: Prisma.TransactionClient, tenantId: string): Promise<void> {
-  const rows = await tx.$queryRaw<Array<{ id: string }>>`
-    SELECT id FROM tenants WHERE id = ${tenantId}::uuid FOR UPDATE
-  `;
-  if (rows.length === 0) {
-    const err = new Error("Organização não encontrada") as Error & { code: string };
-    err.code = "yard_provisioning_tenant_not_found";
-    throw err;
-  }
-} // PROV-TRAVA
 
 async function templateExists(
   tx: Prisma.TransactionClient,

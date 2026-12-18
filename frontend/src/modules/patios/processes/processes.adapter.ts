@@ -1,4 +1,11 @@
 import type {
+  ExitAggregateBucket,
+  ExitAggregates,
+  ExitMonthlyPoint,
+  ProcessExitAct,
+  ProcessExitDestinationType,
+  ProcessExitKind,
+  ProcessExitSummary,
   ChecklistRunStatus,
   ChecklistRunSummaryItem,
   CustodyEventItem,
@@ -721,6 +728,128 @@ function adaptListItem(input: unknown): ProcessListItem | null {
     originAuthority: readString(item, ["originAuthority", "origin_authority"]) ?? "",
     custodySeqHead: readNumber(item, ["custodySeqHead", "custody_seq_head"]) ?? 0,
     createdAt: readString(item, ["createdAt", "created_at"]) ?? new Date().toISOString(),
+    exit: adaptExitSummary(readRecord(item.exit)),
+    termIssued: readBoolean(item, ["termIssued", "term_issued"]) ?? false,
+    originProcessId: readString(item, ["originProcessId", "origin_process_id"]) ?? null,
+  };
+}
+
+// ─────────────── B-LEG-M01-01 (fatia 01c) — filas de saída (R/O) e o ato de saída ───────────────
+
+const EXIT_KINDS: readonly ProcessExitKind[] = ["OTHER_DESTINATION", "JUDICIAL"];
+const EXIT_DESTINATION_TYPES: readonly ProcessExitDestinationType[] = ["AUTHORITY", "SAME_TENANT_YARD", "REPAIR", "THEFT_REPORT", "OTHER"];
+
+function readExitKind(value: string | undefined): ProcessExitKind | null {
+  return value && EXIT_KINDS.includes(value as ProcessExitKind) ? (value as ProcessExitKind) : null;
+}
+
+function readDestinationType(value: string | undefined): ProcessExitDestinationType | null {
+  return value && EXIT_DESTINATION_TYPES.includes(value as ProcessExitDestinationType) ? (value as ProcessExitDestinationType) : null;
+}
+
+/** Resumo do ato na linha da fila. Sem tipo ou data válidos → null (a linha não inventa saída). */
+function adaptExitSummary(input: Record<string, unknown> | undefined): ProcessExitSummary | null {
+  if (!input) return null;
+  const kind = readExitKind(readString(input, ["kind"]));
+  const exitAt = readString(input, ["exitAt", "exit_at"]);
+  if (!kind || !exitAt) return null;
+  return {
+    kind,
+    destinationType: readDestinationType(readString(input, ["destinationType", "destination_type"])),
+    destinationLabel: readString(input, ["destinationLabel", "destination_label"]) ?? "Destino restrito",
+    exitAt,
+    reason: readString(input, ["reason"]) ?? null,
+    courtCaseNumber: readString(input, ["courtCaseNumber", "court_case_number"]) ?? null,
+  };
+}
+
+function adaptBuckets(value: unknown): ExitAggregateBucket[] | null {
+  const items = readArray(value);
+  if (!items) return null;
+  const buckets: ExitAggregateBucket[] = [];
+  for (const raw of items) {
+    const item = readRecord(raw);
+    const key = readString(item, ["key"]);
+    const count = readNumber(item, ["count"]);
+    if (!key || count === undefined || count < 0) return null;
+    buckets.push({ key, label: readString(item, ["label"]) ?? key, count });
+  }
+  return buckets;
+}
+
+/** GET /impound-processes/exit-aggregates. Carga fora do contrato → null (a tela mostra erro, nunca número inventado). */
+export function adaptExitAggregatesResponse(response: unknown): ExitAggregates | null {
+  const payload = readRecord(response);
+  const data = readRecord(payload?.data) ?? payload;
+  if (!data) return null;
+  const total = readNumber(data, ["total"]);
+  const byDestination = adaptBuckets(data.byDestination);
+  const byYardDays = adaptBuckets(data.byYardDays);
+  const byCourt = adaptBuckets(data.byCourt);
+  const byYard = adaptBuckets(data.byYard);
+  const series = readArray(data.monthlySeries);
+  const trendRecord = readRecord(data.trend);
+  const periodStart = readString(data, ["periodStart"]);
+  const periodEnd = readString(data, ["periodEnd"]);
+  if (total === undefined || !byDestination || !byYardDays || !byCourt || !byYard || !series || !trendRecord || !periodStart || !periodEnd) return null;
+  const monthlySeries: ExitMonthlyPoint[] = [];
+  for (const raw of series) {
+    const point = readRecord(raw);
+    const month = readString(point, ["month"]);
+    const otherDestinations = readNumber(point, ["otherDestinations"]);
+    const judicial = readNumber(point, ["judicial"]);
+    if (!month || otherDestinations === undefined || judicial === undefined) return null;
+    monthlySeries.push({ month, otherDestinations, judicial });
+  }
+  const direction = readString(trendRecord, ["direction"]);
+  return {
+    total,
+    monthlySeries,
+    byDestination,
+    byYardDays,
+    byCourt,
+    byYard,
+    trend: {
+      current: readNumber(trendRecord, ["current"]) ?? 0,
+      previous: readNumber(trendRecord, ["previous"]) ?? 0,
+      delta: readNumber(trendRecord, ["delta"]) ?? 0,
+      direction: direction === "up" || direction === "down" ? direction : "stable",
+    },
+    periodStart,
+    periodEnd,
+  };
+}
+
+/**
+ * Resposta do POST de saída (toProcessExitDto). O débito em aberto é o TEXTO que o servidor devolveu: a tela não soma,
+ * não recalcula e não altera dinheiro (E-01C-06).
+ */
+export function adaptProcessExitActResponse(response: unknown): ProcessExitAct | null {
+  const payload = readRecord(response);
+  const data = readRecord(payload?.data) ?? payload;
+  if (!data) return null;
+  const id = readString(data, ["id"]);
+  const processId = readString(data, ["processId", "process_id"]);
+  const kind = readExitKind(readString(data, ["kind"]));
+  const exitAt = readString(data, ["exitAt", "exit_at"]);
+  if (!id || !processId || !kind || !exitAt) return null;
+  return {
+    id,
+    processId,
+    kind,
+    destinationType: readDestinationType(readString(data, ["destinationType", "destination_type"])),
+    destinationLabel: readString(data, ["destinationLabel", "destination_label"]) ?? "Destino restrito",
+    destinationRef: readString(data, ["destinationRef", "destination_ref"]) ?? null,
+    destinationYardId: readString(data, ["destinationYardId", "destination_yard_id"]) ?? null,
+    exitAt,
+    recordedAt: readString(data, ["recordedAt", "recorded_at"]) ?? exitAt,
+    reason: readString(data, ["reason"]) ?? null,
+    courtCaseNumber: readString(data, ["courtCaseNumber", "court_case_number"]) ?? null,
+    courtName: readString(data, ["courtName", "court_name"]) ?? null,
+    officerName: readString(data, ["officerName", "officer_name"]) ?? null,
+    orderReference: readString(data, ["orderReference", "order_reference"]) ?? null,
+    debtOpenAmount: readString(data, ["debtOpenAmount", "debt_open_amount"]) ?? null,
+    termDocumentId: readString(data, ["termDocumentId", "term_document_id"]) ?? null,
   };
 }
 

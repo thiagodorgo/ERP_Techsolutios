@@ -1,6 +1,6 @@
 import { Prisma, type PrismaClient, type ProcessLegalRestriction as DbLegalRestriction, type ProcessOperationalProfile as DbOperationalProfile } from "@prisma/client";
 
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 
 import { endOfBusinessDay } from "../../config/business-time.js";
 import { setTenantRlsContext, withTenantRls } from "../../database/rls.js";
@@ -1038,6 +1038,58 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
     }
     return this.insertEventTx(input.tenantId, input.processId, locked.custody_seq_head, locked.custody_hash_head, input.event);
+  }
+
+  // B-GRV-VEICULO-CUSTODIA-VIRADA (ERRATA CX-0912, E-CX-03/E-CX-04; D-DONO-1812-RESPOSTAS-MANHA item 4) — porta
+  // ÚNICA da entrada e da saída datadas do legado na cadeia assinada: evento LEGACY_IMPORT pelo MESMO núcleo
+  // `insertEventTx` (seq, prev_hash, hash, âncora do processo e cross-anchor em audit_logs, na transação do chamador).
+  // Idempotente pela chave determinística (sistema + passagem + tipo + instante): replay devolve o evento existente sem
+  // avançar o head nem criar outro cross-anchor; o índice único parcial `custody_events_legacy_import_event_key` é o
+  // árbitro sob corrida. Payload só com a allowlist; nenhuma regra da FSM muda (o status do processo não é tocado).
+  async appendLegacyImportEventOnce(input: {
+    readonly tenantId: string;
+    readonly processId: string;
+    readonly sourceSystem: string;
+    readonly episodeSourceKey: string;
+    readonly vehicleSourceKey: string;
+    readonly legacyEventType: "ENTRY" | "EXIT";
+    readonly occurredAt: Date;
+    readonly actorId?: string | null;
+  }): Promise<{ readonly outcome: "created" | "existing"; readonly event: CustodyEvent }> {
+    const locked = await this.lockProcess(input.tenantId, input.processId);
+    if (!locked) {
+      throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
+    }
+    const occurredAtIso = input.occurredAt.toISOString();
+    const legacyEventKey = createHash("sha256")
+      .update(JSON.stringify([input.sourceSystem, input.episodeSourceKey, input.legacyEventType, occurredAtIso]))
+      .digest("hex");
+    const found = await this.client.custodyEvent.findFirst({
+      where: {
+        tenant_id: input.tenantId,
+        type: "LEGACY_IMPORT",
+        AND: [
+          { payload: { path: ["source_system"], equals: input.sourceSystem } },
+          { payload: { path: ["legacy_event_key"], equals: legacyEventKey } },
+        ],
+      },
+    });
+    const existing = found === null ? null : mapEvent(found);
+    if (existing !== null) return { outcome: "existing", event: existing };
+    const appended = await this.insertEventTx(input.tenantId, input.processId, locked.custody_seq_head, locked.custody_hash_head, {
+      type: "LEGACY_IMPORT",
+      payload: {
+        source: "legacy",
+        source_system: input.sourceSystem,
+        episode_source_key: input.episodeSourceKey,
+        legacy_event_key: legacyEventKey,
+        legacy_event_type: input.legacyEventType,
+        vehicle_source_key: input.vehicleSourceKey,
+      },
+      occurredAt: input.occurredAt,
+      actorId: input.actorId ?? undefined,
+    });
+    return { outcome: "created", event: appended.event };
   }
 
   // SELECT ... FOR UPDATE do processo — serializa appends concorrentes no MESMO processo (anti-corrida da FSM).

@@ -6,6 +6,8 @@ import {
   adaptCustodyHistoryResponse,
   adaptEntryChargePreviewResponse,
   adaptEventsResponse,
+  adaptExitAggregatesResponse,
+  adaptProcessExitActResponse,
   adaptInspectionCorrectionResponse,
   adaptInspectionResponse,
   adaptInspectionVersionsResponse,
@@ -26,6 +28,11 @@ import type {
   CustodyHistoryItem,
   EntryChargePreview,
   EntryChargePreviewParams,
+  ExitAggregates,
+  ExitQueue,
+  JudicialExitInput,
+  OtherDestinationExitInput,
+  ProcessExitAct,
   InspectionCorrectionField,
   InspectionCorrectionInput,
   InspectionCorrectionResult,
@@ -463,6 +470,11 @@ export function buildQuery(params: Partial<ProcessesFilters>): string {
   if (params.periodField) query.set("period_field", params.periodField);
   if (params.restrictionType) query.set("restriction_type", params.restrictionType);
   if (params.missingRequiredEntryPhotos === true) query.set("missing_required_entry_photos", "true");
+  // B-LEG-M01-01 (fatia 01c) — filtros das filas de saída (o servidor recusa sem fila R/O).
+  if (params.exitKind) query.set("kind", params.exitKind);
+  if (params.destinationType) query.set("destination_type", params.destinationType);
+  if (typeof params.yardDaysMin === "number" && Number.isFinite(params.yardDaysMin)) query.set("yard_days_min", String(params.yardDaysMin));
+  if (typeof params.yardDaysMax === "number" && Number.isFinite(params.yardDaysMax)) query.set("yard_days_max", String(params.yardDaysMax));
   if (params.limit && Number.isFinite(params.limit)) query.set("limit", String(params.limit));
   if (Number.isFinite(params.offset) && (params.offset ?? 0) > 0) query.set("offset", String(params.offset));
   if (params.sortBy) {
@@ -495,4 +507,108 @@ export async function runVehicleLookup(context: ProcessesApiContext, processId: 
     body: { client_action_id: clientActionId },
   });
   return adaptVehicleLookupResult(response);
+}
+
+// ─────────────── B-LEG-M01-01 (fatia 01c) — filas de saída e registro do ato de saída ───────────────
+
+/** Erro do registro de saída: guarda o status e o `reason` do servidor; a tela traduz, nunca mostra o corpo cru. */
+export class ProcessExitError extends Error {
+  constructor(
+    readonly status: number,
+    readonly reason: string | null,
+  ) {
+    super(processExitErrorMessage(reason, status));
+    this.name = "ProcessExitError";
+  }
+}
+
+const EXIT_ERROR_MESSAGES: Readonly<Record<string, string>> = {
+  charges_missing: "As diárias ainda não foram calculadas. Calcule o débito na ficha e tente de novo.",
+  no_charges_posted: "O processo ainda não tem cobrança lançada. Calcule o débito na ficha e tente de novo.",
+  debt_not_calculated: "O débito ainda não foi calculado. A ordem judicial dispensa o pagamento, não o cálculo.",
+};
+
+export function processExitErrorMessage(reason: string | null, status: number): string {
+  if (reason && EXIT_ERROR_MESSAGES[reason]) return EXIT_ERROR_MESSAGES[reason]!;
+  if (status === 403) return "O seu perfil não permite registrar esta saída.";
+  if (status === 409) return "A situação do processo mudou e a saída não pode ser registrada agora. Recarregue a ficha.";
+  if (status === 400 || status === 422) return "Confira os dados da saída: algum campo não foi aceito.";
+  return "Não foi possível registrar a saída.";
+}
+
+function exitError(error: unknown): ProcessExitError {
+  if (error instanceof ProcessExitError) return error;
+  if (error instanceof ApiError) return new ProcessExitError(error.status, error.reason ?? null);
+  return new ProcessExitError(0, "network");
+}
+
+/**
+ * GET /impound-processes/exit-aggregates?queue=… — os números das análises (B) e da fila (C), contados no servidor com o
+ * mesmo recorte de pátio e organização da lista. Mock → null (a tela mostra "sem dado do servidor", nunca inventa);
+ * erro → ProcessExitError com o status (403 vira "acesso não permitido").
+ */
+export async function getExitAggregates(
+  context: ProcessesApiContext,
+  queue: ExitQueue,
+  params: { readonly yardId?: string; readonly periodStart?: string; readonly periodEnd?: string } = {},
+): Promise<ExitAggregates | null> {
+  if (isMockMode()) return null;
+  const query = new URLSearchParams({ queue });
+  if (params.yardId?.trim()) query.set("yard_id", params.yardId.trim());
+  if (params.periodStart?.trim()) query.set("period_start", params.periodStart.trim());
+  if (params.periodEnd?.trim()) query.set("period_end", params.periodEnd.trim());
+  try {
+    const response = await apiRequest<unknown>(`/impound-processes/exit-aggregates?${query.toString()}`, context);
+    const aggregates = adaptExitAggregatesResponse(response);
+    if (!aggregates) throw new ProcessExitError(502, "aggregates_contract_invalid");
+    return aggregates;
+  } catch (error) {
+    throw exitError(error);
+  }
+}
+
+/** POST /impound-processes/:id/exits (impound:transition). Uma transação no servidor; erro = nada muda. */
+export async function registerOtherDestinationExit(
+  context: ProcessesApiContext,
+  processId: string,
+  input: OtherDestinationExitInput,
+): Promise<ProcessExitAct> {
+  if (isMockMode()) throw new ProcessExitError(503, "mock_mode");
+  const body: Record<string, unknown> = {
+    destination_type: input.destinationType,
+    exit_at: input.exitAt,
+    reason: input.reason,
+  };
+  if (input.destinationRef?.trim()) body.destination_ref = input.destinationRef.trim();
+  if (input.destinationYardId) body.destination_yard_id = input.destinationYardId;
+  if (input.destinationSpotId) body.destination_spot_id = input.destinationSpotId;
+  try {
+    const response = await apiRequest<unknown>(`/impound-processes/${encodeURIComponent(processId)}/exits`, { ...context, method: "POST", body });
+    const act = adaptProcessExitActResponse(response);
+    if (!act) throw new ProcessExitError(502, "exit_contract_invalid");
+    return act;
+  } catch (error) {
+    throw exitError(error);
+  }
+}
+
+/** POST /impound-processes/:id/judicial-exit (impound:transition + release:process). O débito fica em aberto. */
+export async function registerJudicialExit(context: ProcessesApiContext, processId: string, input: JudicialExitInput): Promise<ProcessExitAct> {
+  if (isMockMode()) throw new ProcessExitError(503, "mock_mode");
+  const body = {
+    court_case_number: input.courtCaseNumber.trim(),
+    court_name: input.courtName.trim(),
+    officer_name: input.officerName.trim(),
+    officer_functional_id: input.officerFunctionalId.trim(),
+    order_reference: input.orderReference.trim(),
+    exit_at: input.exitAt,
+  };
+  try {
+    const response = await apiRequest<unknown>(`/impound-processes/${encodeURIComponent(processId)}/judicial-exit`, { ...context, method: "POST", body });
+    const act = adaptProcessExitActResponse(response);
+    if (!act) throw new ProcessExitError(502, "exit_contract_invalid");
+    return act;
+  } catch (error) {
+    throw exitError(error);
+  }
 }

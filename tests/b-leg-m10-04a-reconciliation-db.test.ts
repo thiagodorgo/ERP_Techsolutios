@@ -103,7 +103,7 @@ function mediaInput(ctx: Ctx, pieces: readonly LegacyM02MediaPieceInput[], files
 }
 
 function piece(ctx: Ctx, ref: string, overrides: Partial<LegacyM02MediaPieceInput> = {}): LegacyM02MediaPieceInput {
-  return { sourceRef: ref, sourceTable: "veiculos_fotos", sourceKey: "vehicle-1", sourceColumn: "vef_nome_foto_adicional1", kind: "photo", stage: "ENTRY", position: "FRONT", custody: { kind: "open", processId: ctx.processId }, ...overrides };
+  return { sourceRef: ref, sourceTable: "veiculos_fotos", sourceKey: "vehicle-1", sourceColumn: "vef_nome_foto_adicional1", kind: "photo", stage: "ENTRY", position: "FRONT", custody: { kind: "open", processId: ctx.processId }, eventAt: "2019-01-01T12:00:00.000Z", episode: { sourceKey: "passagem-sintetica", vehicleSourceKey: "veiculo-sintetico", enteredAt: null, exitedAt: null }, ...overrides };
 }
 
 if (!DATABASE_URL) throw new Error("B-LEG-M10-04a exige DATABASE_URL no job backend-postgres");

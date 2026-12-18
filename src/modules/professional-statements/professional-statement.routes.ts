@@ -1,7 +1,7 @@
 import { Router, type Response } from "express";
 
 import { createPersistentRbacContextMiddleware } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
-import { requireAnyPermission, requirePermission } from "../core-saas/middleware/rbac.middleware.js";
+import { requirePermission } from "../core-saas/middleware/rbac.middleware.js";
 import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
 import { ProfessionalStatementController, type ProfessionalStatementServiceResolver } from "./professional-statement.controller.js";
@@ -52,11 +52,13 @@ export function createProfessionalStatementRouter(
     }),
   );
 
-  // Um lançamento (grupo) + suas parcelas.
+  // Um lançamento (grupo) + suas parcelas. A tela do GET é a do DETALHE, como no registro de telas
+  // (`screen-access.registry.ts`, `fleet.statementDetail`) e no PATCH/DELETE: o plano B-FROTA-SEG pede o mesmo predicado no
+  // menu, na rota e no servidor (B-GRV-TESTES-921). A chave da lista (`screen:fleet.statement`) sozinha não abre o detalhe.
   router.get(
     "/professional-statements/:groupId",
     requirePermission(PROFESSIONAL_STATEMENT_PERMISSIONS.read),
-    requireAnyPermission([STATEMENT_SCREEN_PERMISSION, STATEMENT_DETAIL_SCREEN_PERMISSION]),
+    requirePermission(STATEMENT_DETAIL_SCREEN_PERMISSION),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.get(request));
     }),

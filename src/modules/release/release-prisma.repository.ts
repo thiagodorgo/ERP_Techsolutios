@@ -2,7 +2,7 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
 import { moneyToCents } from "../charging/charge.validators.js";
-import { closeDailiesInReleaseTransaction } from "../charging/charge.accrual.service.js";
+import { closeDailiesInReleaseTransaction, reconcileRemovalToExitInReleaseTransaction } from "../charging/charge.accrual.service.js";
 import { computeEventHash, genesisHash } from "../impound/impound.hashchain.js";
 import { appendOutboxEventTx, buildOutboxPayloadFromCustodyEvent } from "../impound/impound.outbox.repository.js";
 import type { CanonicalValue, CustodyEventType } from "../impound/impound.types.js";
@@ -193,6 +193,13 @@ export class PrismaReleaseRepository implements ReleaseRepository {
       occurredAt: input.occurredAt,
       actorId: input.actorId,
     });
+    await reconcileRemovalToExitInReleaseTransaction({
+      tenantId: input.tenantId,
+      processId: input.processId,
+      releaseId: releaseRow.id,
+      occurredAt: input.occurredAt,
+      actorId: input.actorId,
+    }, this.client);
     const checks = await this.client.releaseRequirementCheck.findMany({
       where: { tenant_id: input.tenantId, release_id: releaseRow.id },
       orderBy: [{ code: "asc" }],
@@ -391,6 +398,16 @@ export class PrismaReleaseRepository implements ReleaseRepository {
         throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "release_daily_charges_unpostable", "Could not post required daily charges due to missing service or active tariff.");
       }
     }
+    const removalExit = await reconcileRemovalToExitInReleaseTransaction({
+      tenantId: input.tenantId,
+      processId: input.processId,
+      releaseId: input.releaseId,
+      occurredAt: input.occurredAt,
+      actorId: input.actorId,
+    }, this.client, { readOnly: true });
+    if (removalExit.deltaCents > 0) {
+      throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "release_debts_unsettled", "All chargeable debts must be settled before release.");
+    }
     await this.assertYardExitInsideTransaction(input, release.recipient_party_id);
     const unmet = await this.client.$queryRaw<Array<{ n: number }>>`
       SELECT count(*)::int AS n FROM release_requirement_checks
@@ -416,8 +433,8 @@ export class PrismaReleaseRepository implements ReleaseRepository {
     const counters = await this.client.$queryRaw<Array<{ daily_n: number; exigible_n: number; unsettled_n: number }>>`
       SELECT
         count(*) FILTER (WHERE kind = 'DAILY')::int AS daily_n,
-        count(*) FILTER (WHERE kind <> 'ADJUSTMENT')::int AS exigible_n,
-        count(*) FILTER (WHERE kind <> 'ADJUSTMENT' AND settled_at IS NULL)::int AS unsettled_n
+        count(*) FILTER (WHERE kind <> 'ADJUSTMENT' OR client_action_id IS NOT NULL)::int AS exigible_n,
+        count(*) FILTER (WHERE (kind <> 'ADJUSTMENT' OR client_action_id IS NOT NULL) AND settled_at IS NULL)::int AS unsettled_n
       FROM process_charges
       WHERE tenant_id = ${input.tenantId}::uuid AND process_id = ${input.processId}::uuid
     `;
