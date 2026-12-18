@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m02-12a-t13",
+  "reason": "Registra no ratchet T13 a chave de acesso a dados da fatia 12a de B-LEG-M02-12 (fundação versionada + autorização da emissão/impressão de documentos): a instanciação L2 `new PrismaImpoundDocumentRepository(executor)` dentro de `prismaTransactionForwarders`. O `executor` é SEMPRE o client de transação — o `tx` aberto por `withTenantRls` (RlsPrismaImpoundDocumentRepository.runInTransaction, GUC do tenant fixado, RLS FORCE) ou o `tx` do `$transaction` do executor direto (PrismaImpoundDocumentRepository.runInTransaction). Todas as escritas expostas no ato (createVersionedDocument, createPrint, createPersonalDataAccessLog) filtram por tenant_id, isolando por organização; nenhuma leitura/escrita cruza tenant.",
+  "decisionRef": "B-LEG-M02-12 (fatia 12a — fundação versionada e autorização)",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/impound/impound.document-prisma.repository.ts\tnew PrismaImpoundDocumentRepository(executor)\tPARAMETRO(executor)\t×1",
+      "reason": "prismaTransactionForwarders instancia o repositório de documentos com o MESMO executor da transação (executor = tx de withTenantRls ou de $transaction) para expor apenas as 3 escritas permitidas no ato (snapshot versionado, impressão, log de PII) dentro da transação única; reusa o repositório sem abrir segunda transação, mantendo o isolamento por organização do RLS FORCE. A key cobre a instanciação L2, cujas operações (createDocument/createPrint/createPersonalDataAccessLog) são cobertas pelas chaves L1 respectivas e filtram por tenant_id."
+    }
+  ]
+}
