@@ -57,9 +57,19 @@ export class PatiosDashboardService {
   /** "now" fixado UMA VEZ aqui para que overdue/mês-corrente/deadlineAlerts sejam consistentes num único snapshot. */
   async getSummary(actor: PatiosDashboardActorContext, query: PatiosDashboardQuery = {}): Promise<PatiosDashboardSummary> {
     const now = query.now ?? new Date();
-    const summary = await this.repository.getSummary({ tenantId: actor.tenantId, now });
-    if (!query.period) return summary;
     const scope = await this.resolveScope(actor);
+    const summary = await this.repository.getSummary({
+      tenantId: actor.tenantId,
+      now,
+      ...(scope.organizationWide
+        ? {}
+        : {
+            allowedYardIds: [...scope.yardIds],
+            allowedBranchIds: [...scope.branchIds],
+            allowedProfileIds: [...scope.authorityIds],
+          }),
+    });
+    if (!query.period) return summary;
     return {
       ...summary,
       statistics: await this.buildStatistics(actor, query.period, query.indicator, query.type, now, scope, query.yardId),
