@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useNavigate } from "react-router-dom";
 
 import { ApiError } from "../../../../services/api/client";
 import { PainelPatiosView } from "../components/PainelPatiosView";
@@ -15,6 +16,7 @@ import type { PatiosStatisticsPeriod, StatisticIndicatorKey, StatisticsExportFor
 // período entra pelo hook novo (`usePatiosStatistics`), que busca a mesma rota com `startDate`/`endDate`. O estado do
 // filtro mora aqui para a view seguir testável por props.
 export function PainelPatiosPage() {
+  const navigate = useNavigate();
   const { summary, loading, error, denied, stale, updatedAt, reload } = usePatiosDashboardSummary();
 
   // `draft` é o que está nos campos; `period` é o período aplicado (só muda no "Atualizar", depois de conferido).
@@ -69,6 +71,28 @@ export function PainelPatiosPage() {
     }
   }
 
+  function openProcessList(key: "totalEntries12m" | "currentMonthEntries" | "inYard" | "retired") {
+    if (key === "inYard") {
+      navigate("/patios/processos?fila=em-patio&origem=painel");
+      return;
+    }
+    if (key === "retired") {
+      navigate("/patios/processos?fila=liberados&origem=painel");
+      return;
+    }
+    const months = stats.statistics?.twelveMonthEntries ?? [];
+    const month = key === "currentMonthEntries" ? months.at(-1)?.month : months[0]?.month;
+    if (!month) return;
+    const start = `${month}-01`;
+    const end = key === "totalEntries12m" ? currentMonthPeriod().endDate : monthPeriod(month).endDate;
+    navigate(`/patios/processos?origem=painel&periodo_de=${start}&periodo_ate=${end}&periodo_campo=entrada`);
+  }
+
+  function openEntryMonth(month: string) {
+    const selected = monthPeriod(month);
+    navigate(`/patios/processos?origem=painel&periodo_de=${selected.startDate}&periodo_ate=${selected.endDate}&periodo_campo=entrada`);
+  }
+
   return (
     <PainelPatiosView
       summary={summary}
@@ -91,6 +115,8 @@ export function PainelPatiosPage() {
       onStatisticsReload={() => void stats.reload()}
       activeIndicator={activeIndicator}
       onIndicatorSelect={selectIndicator}
+      onLegacyCardSelect={openProcessList}
+      onEntryMonthSelect={openEntryMonth}
       expandedProcessId={expandedProcessId}
       onRowSelect={(id) => setExpandedProcessId(expandedProcessId === id ? null : id)}
       onExport={stats.canExport ? (format) => void exportList(format) : undefined}
@@ -98,6 +124,17 @@ export function PainelPatiosPage() {
       exportError={exportError}
     />
   );
+}
+
+function monthPeriod(month: string, now: Date = new Date()): PatiosStatisticsPeriod {
+  const match = /^(\d{4})-(\d{2})$/.exec(month);
+  if (!match) return currentMonthPeriod(now);
+  const year = Number(match[1]);
+  const monthIndex = Number(match[2]) - 1;
+  const lastDay = new Date(year, monthIndex + 1, 0).getDate();
+  const current = currentMonthPeriod(now);
+  const naturalEnd = `${match[1]}-${match[2]}-${String(lastDay).padStart(2, "0")}`;
+  return { startDate: `${month}-01`, endDate: month === current.startDate.slice(0, 7) ? current.endDate : naturalEnd };
 }
 
 export default PainelPatiosPage;

@@ -44,12 +44,23 @@ export type StatisticRow = {
 
 export type StatisticsMonthPoint = { readonly month: string; readonly entries: number; readonly releases: number };
 
+export type PatiosDashboardLegacyCards = {
+  readonly totalEntries12m: number;
+  readonly currentMonthEntries: number;
+  readonly inYard: number;
+  readonly retired: number;
+};
+
+export type PatiosDashboardEntriesMonth = { readonly month: string; readonly entries: number };
+
 export type PatiosStatistics = {
   readonly periodStart: string;
   readonly periodEnd: string;
   readonly indicators: readonly StatisticIndicator[];
   readonly analyticalList: readonly StatisticRow[];
   readonly monthlySeries: readonly StatisticsMonthPoint[];
+  readonly legacyCards?: PatiosDashboardLegacyCards;
+  readonly twelveMonthEntries?: readonly PatiosDashboardEntriesMonth[];
 };
 
 export type StatisticsExportFormat = "csv" | "xlsx";
@@ -79,7 +90,7 @@ export function currentMonthPeriod(now: Date = new Date()): PatiosStatisticsPeri
 
 /** Caminho da rota da 06a com o período, o indicador (quando há filtro) e o formato (quando é exportação). */
 export function buildStatisticsQuery(period: PatiosStatisticsPeriod, indicator?: StatisticIndicatorKey | null, format?: StatisticsExportFormat): string {
-  const params = new URLSearchParams({ startDate: period.startDate, endDate: period.endDate });
+  const params = new URLSearchParams({ startDate: period.startDate, endDate: period.endDate, type: "situation" });
   if (indicator) params.set("indicator", indicator);
   if (format) params.set("format", format);
   return `/patios/dashboard/summary?${params.toString()}`;
@@ -225,18 +236,42 @@ function adaptMonthPoint(input: unknown): StatisticsMonthPoint | null {
   return { month, entries: readNumber(item, ["entries"]) ?? 0, releases: readNumber(item, ["releases"]) ?? 0 };
 }
 
+function adaptEntriesMonth(input: unknown): PatiosDashboardEntriesMonth | null {
+  const item = readRecord(input);
+  const month = readString(item, ["month"]);
+  if (!month) return null;
+  return { month, entries: readNumber(item, ["entries"]) ?? 0 };
+}
+
+function adaptLegacyCards(input: unknown): PatiosDashboardLegacyCards | undefined {
+  const item = readRecord(input);
+  if (!item) return undefined;
+  return {
+    totalEntries12m: readNumber(item, ["totalEntries12m", "total_entries_12m"]) ?? 0,
+    currentMonthEntries: readNumber(item, ["currentMonthEntries", "current_month_entries"]) ?? 0,
+    inYard: readNumber(item, ["inYard", "in_yard"]) ?? 0,
+    retired: readNumber(item, ["retired"]) ?? 0,
+  };
+}
+
 /** Lê `statistics` do envelope (`{ data }` ou direto); sem `statistics`, `null` (é o painel de hoje). */
 export function adaptPatiosStatistics(response: unknown): PatiosStatistics | null {
   const payload = readRecord(response);
   const record = readRecord(payload?.data) ?? payload;
   const statistics = readRecord(record?.statistics);
   if (!statistics) return null;
+  const legacyCards = adaptLegacyCards(statistics.legacyCards ?? statistics.legacy_cards);
+  const twelveMonthEntries = readArray(statistics.twelveMonthEntries ?? statistics.twelve_month_entries)
+    .map(adaptEntriesMonth)
+    .filter((item): item is PatiosDashboardEntriesMonth => item !== null);
   return {
     periodStart: readString(statistics, ["periodStart", "period_start"]) ?? "",
     periodEnd: readString(statistics, ["periodEnd", "period_end"]) ?? "",
     indicators: readArray(statistics.indicators).map(adaptIndicator).filter((item): item is StatisticIndicator => item !== null),
     analyticalList: readArray(statistics.analyticalList ?? statistics.analytical_list).map(adaptRow).filter((item): item is StatisticRow => item !== null),
     monthlySeries: readArray(statistics.monthlySeries ?? statistics.monthly_series).map(adaptMonthPoint).filter((item): item is StatisticsMonthPoint => item !== null),
+    ...(legacyCards ? { legacyCards } : {}),
+    ...(twelveMonthEntries.length > 0 ? { twelveMonthEntries } : {}),
   };
 }
 

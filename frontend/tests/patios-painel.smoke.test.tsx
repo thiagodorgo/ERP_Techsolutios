@@ -10,6 +10,7 @@ import { PainelPatiosView } from "../src/modules/patios/dashboard/components/Pai
 import type { PainelPatiosViewProps } from "../src/modules/patios/dashboard/components/PainelPatiosView";
 import type { PatiosDashboardSummary } from "../src/modules/patios/dashboard/dashboard.types";
 import {
+  adaptPatiosStatistics,
   buildStatisticsMonthPoints,
   buildStatisticsQuery,
   currentMonthPeriod,
@@ -98,6 +99,24 @@ const STATISTICS: PatiosStatistics = {
     { month: "2026-12", entries: 2, releases: 1 },
   ],
 };
+
+const LEGACY_STATISTICS = Object.assign({}, STATISTICS, {
+  legacyCards: { totalEntries12m: 41, currentMonthEntries: 6, inYard: 17, retired: 24 },
+  twelveMonthEntries: [
+    { month: "2026-01", entries: 2 },
+    { month: "2026-02", entries: 0 },
+    { month: "2026-03", entries: 1 },
+    { month: "2026-04", entries: 3 },
+    { month: "2026-05", entries: 4 },
+    { month: "2026-06", entries: 5 },
+    { month: "2026-07", entries: 2 },
+    { month: "2026-08", entries: 7 },
+    { month: "2026-09", entries: 4 },
+    { month: "2026-10", entries: 3 },
+    { month: "2026-11", entries: 4 },
+    { month: "2026-12", entries: 6 },
+  ],
+});
 
 function renderStats(overrides: Partial<PainelPatiosViewProps> = {}): string {
   return renderPainel({ summary: SUMMARY, period: PERIOD, statistics: STATISTICS, ...overrides });
@@ -268,7 +287,7 @@ test("período: seletor De/Até nasce no mês corrente e a query leva startDate 
   assert.deepEqual(currentMonthPeriod(new Date(2026, 0, 1, 0, 5)), { startDate: "2026-01-01", endDate: "2026-01-01" });
 
   const query = buildStatisticsQuery({ startDate: "2026-12-01", endDate: "2026-12-11" });
-  assert.equal(query, "/patios/dashboard/summary?startDate=2026-12-01&endDate=2026-12-11");
+  assert.equal(query, "/patios/dashboard/summary?startDate=2026-12-01&endDate=2026-12-11&type=situation");
   // o tenant vem do ator autenticado: nenhum parâmetro de organização vai na query (E4.5)
   assert.doesNotMatch(query, /tenant/i);
   // a mesma regra do 400 do servidor, conferida antes de pedir: início ≤ fim, nada depois de hoje, as duas datas
@@ -309,7 +328,7 @@ test("filtro: card Apreendidos pressionado marca aria-pressed e a lista vem filt
   assert.equal(toggleIndicatorFilter(null, "apprehended"), "apprehended");
   assert.equal(toggleIndicatorFilter("apprehended", "apprehended"), null);
   assert.equal(toggleIndicatorFilter("apprehended", "released"), "released");
-  assert.equal(buildStatisticsQuery(PERIOD, "apprehended"), "/patios/dashboard/summary?startDate=2026-11-01&endDate=2026-12-10&indicator=apprehended");
+  assert.equal(buildStatisticsQuery(PERIOD, "apprehended"), "/patios/dashboard/summary?startDate=2026-11-01&endDate=2026-12-10&type=situation&indicator=apprehended");
 
   const html = renderStats({ activeIndicator: "apprehended" });
   assert.match(cardButton(html, "Apreendidos") ?? "", /aria-pressed="true"/);
@@ -364,6 +383,7 @@ test("exportar: dropdown CSV/XLSX e o caminho do arquivo leva format, período e
   assert.equal(params.get("startDate"), "2026-11-01");
   assert.equal(params.get("endDate"), "2026-12-10");
   assert.equal(params.get("indicator"), "apprehended");
+  assert.equal(params.get("type"), "situation");
   assert.equal(new URLSearchParams(buildStatisticsQuery(PERIOD, null, "xlsx").split("?")[1]).get("format"), "xlsx");
   assert.equal(new URLSearchParams(buildStatisticsQuery(PERIOD, null, "xlsx").split("?")[1]).get("indicator"), null);
 
@@ -447,6 +467,30 @@ test("gráfico: MonthSeriesChart recebe entradas e liberações por mês e a tax
   // contagem de veículo nunca aparece em reais no eixo
   const chartStart = html.indexOf("ui-month-series--lines");
   assert.doesNotMatch(html.slice(chartStart, html.indexOf("</svg>", chartStart)), /R\$/);
+});
+
+test("dashboard_visual_click_and_states · cartões legados e 12 meses vêm do servidor em ColumnBars", () => {
+  const adapted = adaptPatiosStatistics({
+    data: {
+      statistics: {
+        ...STATISTICS,
+        legacyCards: LEGACY_STATISTICS.legacyCards,
+        twelveMonthEntries: LEGACY_STATISTICS.twelveMonthEntries,
+      },
+    },
+  });
+  assert.deepEqual(Reflect.get(adapted ?? {}, "legacyCards"), LEGACY_STATISTICS.legacyCards);
+  assert.deepEqual(Reflect.get(adapted ?? {}, "twelveMonthEntries"), LEGACY_STATISTICS.twelveMonthEntries);
+
+  const html = renderStats({ statistics: LEGACY_STATISTICS });
+  for (const label of ["Entradas em 12 meses", "Entradas no mês", "Em pátio", "Retirados"]) {
+    assert.ok(cardButton(html, label), `o cartão legado ${label} precisa ser clicável`);
+  }
+  assert.match(html, /aria-label="Entradas de veículos nos últimos 12 meses"/);
+  assert.equal(countMatches(html, /class="ui-column-bars__column"/), 12);
+  assert.match(html, /Janeiro de 2026: 2 entradas/);
+  assert.match(html, /Fevereiro de 2026: 0 entradas/);
+  assert.match(html, /aria-pressed="false"/);
 });
 
 const COUNT_SCALE_POINTS = [
