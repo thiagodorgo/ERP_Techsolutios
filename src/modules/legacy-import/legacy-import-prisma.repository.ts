@@ -1,7 +1,7 @@
-import type { LegacyImportBatch, LegacyRecordMap, Prisma, PrismaClient } from "@prisma/client";
+import { Prisma, type LegacyImportBatch, type LegacyRecordMap, type PrismaClient } from "@prisma/client";
 import { isDeepStrictEqual } from "node:util";
 
-import { withTenantRls } from "../../database/rls.js";
+import { setTenantRlsContext, withTenantRls } from "../../database/rls.js";
 import { normalizeLegacySourceKey, type PersistLegacyDictionaryEntry } from "./dictionaries/index.js";
 import {
   LegacyImportError,
@@ -33,9 +33,12 @@ import type { LegacyMediaPersistence } from "./media/ingest.js";
 import { LegacyMediaIngestError } from "./media/ingest-error.js";
 import { archiveLegacyM05, type M05ArchiveInput, type M05ArchiveCounters, type M05ArchiveTarget } from "./importers/m05.import.js";
 import type { YardPayoutProfile } from "../payouts/payout.types.js";
+import { PrismaPayoutRepository } from "../payouts/payout-prisma.repository.js";
+import { fiscalMembershipDay, listFiscalConfigurationInTransaction } from "../fiscal/fiscal-prisma.repository.js";
+import type { M05FiscalProfile } from "./importers/m05.import.js";
 
 export class PrismaLegacyImportRepository implements LegacyImportRepository {
-  constructor(private readonly client: PrismaClient) {}
+  constructor(private readonly client: PrismaClient, private readonly clock: () => Date = () => new Date()) {}
 
   createBatch(tenantId: string, input: CreateLegacyImportBatchInput): Promise<LegacyImportBatch> {
     assertIdentity(input);
@@ -595,8 +598,15 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
     });
   }
 
+  // B-LEG-M05-05 F2a/F2b: acervo, mapa, issue, leitura fiscal e DRAFT decidem e gravam numa ÚNICA transação em
+  // RepeatableRead (o snapshot fica fixo no primeiro comando; regra fiscal alterada por outra transação depois disso não
+  // entra na decisão). O dia de negócio é capturado UMA vez e serve à associação de grupo, à vigência e ao ISS/ICMS.
+  // `withTenantRls` não aceita nível de isolamento; o contexto RLS do ator é a primeira instrução, pelo helper existente.
   projectM05Archive(tenantId: string, input: M05ArchiveInput): Promise<M05ArchiveCounters> {
-    return withTenantRls(this.client, tenantId, async (tx) => {
+    const businessDay = fiscalMembershipDay(this.clock());
+    return this.client.$transaction(async (tx) => {
+      await setTenantRlsContext(tx, tenantId);
+      let fiscalProfile: Promise<M05FiscalProfile> | undefined;
       const batch = await tx.legacyImportBatch.findFirst({ where: { tenant_id: tenantId, id: input.importBatchId }, select: { id: true } });
       if (!batch) throw new LegacyImportError("legacy_import_batch_not_found", "batch_not_found");
       const actor = input.actorUserId ?? null;
@@ -633,6 +643,13 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
               entrySeq: share.entry_seq,
             })),
           };
+        },
+        loadFiscalProfile: () => {
+          fiscalProfile ??= listFiscalConfigurationInTransaction(tx, tenantId, businessDay).then((configuration) => ({
+            businessDate: businessDay.toISOString().slice(0, 10),
+            taxRules: configuration.taxRules,
+          }));
+          return fiscalProfile;
         },
         archive: async (record) => {
           const historical = await tx.historicalRecord.upsert({
@@ -693,22 +710,25 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
             `m05_payout_draft_requires_actor:${decision.sourceKey}`,
           );
         }
-        await tx.payoutRule.create({
-          data: {
-            tenant_id: tenantId,
-            yard_id: decision.yardId,
-            scope: "YARD",
-            profile_id: decision.profileId,
-            status: "DRAFT",
-            version: 0,
-            reason: "Importação legada: repasse do pátio aguarda confirmação.",
-            created_by: actor,
-            updated_by: actor,
-          },
+        // Replay não duplica: a regra pendurada nesta versão do perfil (DRAFT ou já confirmada) basta.
+        const existing = await tx.payoutRule.findFirst({
+          where: { tenant_id: tenantId, yard_id: decision.yardId, profile_id: decision.profileId, status: { in: ["DRAFT", "ACTIVE"] } },
+          select: { id: true },
+        });
+        if (existing) continue;
+        // Porta do B-LEG-M05-01 no MESMO tx: nasce DRAFT (nunca ACTIVE); a confirmação continua com o serviço de regras.
+        await new PrismaPayoutRepository(tx).createDraftRuleFromProfile({
+          tenantId,
+          yardId: decision.yardId,
+          scope: "YARD",
+          profileId: decision.profileId,
+          reason: "Importação legada: repasse do pátio aguarda confirmação.",
+          actorId: actor,
+          occurredAt: this.clock(),
         });
       }
       return result;
-    });
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
   }
 
   /**

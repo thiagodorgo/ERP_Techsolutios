@@ -6,6 +6,8 @@ import { transformLegacyRow, type LegacySourceRow } from "../legacy-row.transfor
 import type { LegacyColumnInventoryRow } from "../legacy-column-plan.js";
 import type { LegacyReconciliationSnapshot } from "../reconciliation.types.js";
 import type { YardPayoutProfile } from "../../payouts/payout.types.js";
+import { assertPayoutProfileShares } from "../../payouts/payout.service.js";
+import type { FiscalTaxLevel, FiscalTaxRule } from "../../fiscal/fiscal.types.js";
 import { compileLegacyM05ColumnPlan, LEGACY_M05_KEY_COLUMNS, LEGACY_M05_TABLES, legacyM05Percent, type LegacyM05Table } from "./m05.js";
 
 export type M05ArchiveInput = {
@@ -27,7 +29,14 @@ export type M05ArchiveTarget = {
   resolveYardId(sourceKey: string): Promise<string | null>;
   /** Perfil ACTIVE do pátio, ou null quando não há perfil vigente. */
   findActiveYardPayoutProfile(yardId: string): Promise<YardPayoutProfile | null>;
+  /**
+   * B-LEG-M05-05 F2b — configuração fiscal efetiva da organização do ator, lida UMA vez na mesma transação que decide
+   * a DRAFT (porta `listFiscalConfigurationInTransaction`), com o dia de negócio capturado uma vez pela projeção.
+   */
+  loadFiscalProfile(): Promise<M05FiscalProfile>;
 };
+
+export type M05FiscalProfile = { readonly businessDate: string; readonly taxRules: readonly FiscalTaxRule[] };
 
 export type M05PayoutDecision =
   | { readonly kind: "draft"; readonly sourceKey: string; readonly yardId: string; readonly profileId: string }
@@ -85,14 +94,22 @@ export async function archiveLegacyM05(input: M05ArchiveInput, target: M05Archiv
         if (!await target.hasMap("patios", sourceKey)) {
           issues.push(draft(table, sourceKeyRef, "M05_E04", "review", "Correspondência de pátio ausente."));
         }
-        const yardId = await target.resolveYardId(sourceKey);
-        const payoutProfile = yardId ? await target.findActiveYardPayoutProfile(yardId) : null;
-        if (payoutProfile?.receiptMode === "PLATFORM_ACCOUNT") {
-          payoutDecisions.push({ kind: "draft", sourceKey, yardId: yardId as string, profileId: payoutProfile.id });
-        } else if (payoutProfile?.receiptMode === "CARD_MACHINE_MANUAL") {
-          payoutDecisions.push({ kind: "card_machine", sourceKey });
-        } else {
-          issues.push(draft(table, sourceKeyRef, "M05_E07", "blocking", "Falta definir recebedor: regra de repasse do pátio não cadastrada."));
+        // A-03: pátio apagado no legado fica só no acervo; não decide repasse nem gera pendência de recebedor.
+        if (!isDeletedYard(row.pa_apagado)) {
+          const yardId = await target.resolveYardId(sourceKey);
+          const payoutProfile = yardId ? usableYardPayoutProfile(await target.findActiveYardPayoutProfile(yardId)) : null;
+          if (payoutProfile?.receiptMode === "PLATFORM_ACCOUNT") {
+            // F2b (EM-1456-C): ISS/ICMS do legado contra o perfil fiscal efetivo; divergente ou ausente não cria DRAFT.
+            if (m05FiscalProfileAllowsDraft(await target.loadFiscalProfile(), yardId as string, row.pa_iss, row.pa_icms)) {
+              payoutDecisions.push({ kind: "draft", sourceKey, yardId: yardId as string, profileId: payoutProfile.id });
+            } else {
+              issues.push(draft(table, sourceKeyRef, "M05_E06", "blocking", "Perfil fiscal do pátio ausente, ambíguo ou divergente do legado."));
+            }
+          } else if (payoutProfile?.receiptMode === "CARD_MACHINE_MANUAL") {
+            payoutDecisions.push({ kind: "card_machine", sourceKey });
+          } else {
+            issues.push(draft(table, sourceKeyRef, "M05_E07", "blocking", "Falta definir recebedor: regra de repasse do pátio não cadastrada."));
+          }
         }
       } else if (table === "pessoas") {
         if (legacyM05Percent(row.pe_percentual).kind === "valid") {
@@ -133,6 +150,71 @@ export async function archiveLegacyM05(input: M05ArchiveInput, target: M05Archiv
     held += 1;
   }
   return { archived, held, tables, payoutDecisions };
+}
+
+// Perfil válido = PLATFORM_ACCOUNT com partes que somam 100% ou CARD_MACHINE_MANUAL sem partes. Inválido conta como ausente
+// (M05_E07): o importador nunca escolhe recebedor, nunca conserta perfil.
+function usableYardPayoutProfile(profile: YardPayoutProfile | null): YardPayoutProfile | null {
+  if (!profile || profile.status !== "ACTIVE") return null;
+  if (profile.receiptMode === "CARD_MACHINE_MANUAL") return profile.shares.length === 0 ? profile : null;
+  try {
+    assertPayoutProfileShares(profile.shares);
+    return profile;
+  } catch {
+    return null;
+  }
+}
+
+function isDeletedYard(value: unknown): boolean {
+  return typeof value === "string" && value.trim().toUpperCase() === "S";
+}
+
+// EM-1456-C: mesmo predicado e mesmos desempates do resolvedor fiscal (fiscal-document.service.ts `resolveTaxRule`), com o
+// nível do imposto como parâmetro: ACTIVE, aprovada, vigente no dia de negócio, pátio antes de grupo, zero/múltiplas falham.
+export function selectM05EffectiveTaxRule(
+  rules: readonly FiscalTaxRule[],
+  yardId: string,
+  taxLevel: FiscalTaxLevel,
+  businessDate: string,
+): FiscalTaxRule | null {
+  const applicable = rules.filter(
+    (rule) =>
+      rule.taxLevel === taxLevel &&
+      rule.status === "ACTIVE" &&
+      rule.approvedBy &&
+      rule.approvedAt &&
+      (!rule.effectiveFrom || rule.effectiveFrom <= businessDate) &&
+      (!rule.effectiveTo || rule.effectiveTo > businessDate),
+  );
+  const yardRules = applicable.filter((rule) => rule.yardId === yardId);
+  const candidates = yardRules.length > 0 ? yardRules : applicable.filter((rule) => rule.scopeType === "GROUP");
+  return candidates.length === 1 ? candidates[0]! : null;
+}
+
+// ISS (MUNICIPAL) e ICMS (STATE): vazio herda o perfil efetivo; preenchido tem de ser IGUAL em decimal exato (milionésimos,
+// sem arredondamento). Perfil ausente, ambíguo, com taxa ilegível, ou valor legado ilegível/diferente: não cria DRAFT.
+export function m05FiscalProfileAllowsDraft(profile: M05FiscalProfile, yardId: string, legacyIss: unknown, legacyIcms: unknown): boolean {
+  return m05TaxMatches(profile, yardId, "MUNICIPAL", legacyIss) && m05TaxMatches(profile, yardId, "STATE", legacyIcms);
+}
+
+function m05TaxMatches(profile: M05FiscalProfile, yardId: string, taxLevel: FiscalTaxLevel, legacyValue: unknown): boolean {
+  const rule = selectM05EffectiveTaxRule(profile.taxRules, yardId, taxLevel, profile.businessDate);
+  if (!rule) return false;
+  const ruleScaled = fiscalRateToMillionths(rule.ratePercent);
+  if (ruleScaled === null) return false;
+  const legacy = legacyM05Percent(legacyValue);
+  if (legacy.kind === "empty") return true;
+  if (legacy.scaled === null) return false;
+  const legacyScaled = legacy.scaled;
+  return legacyScaled === ruleScaled;
+}
+
+function fiscalRateToMillionths(value: string): bigint | null {
+  const match = /^(\d{1,3})(?:\.(\d+))?$/.exec(value.trim());
+  if (!match) return null;
+  const fraction = (match[2] ?? "").replace(/0+$/, "");
+  if (fraction.length > 6) return null;
+  return BigInt(match[1]!) * 1_000_000n + BigInt(fraction.padEnd(6, "0"));
 }
 
 function companyColumn(table: LegacyM05Table): string {
