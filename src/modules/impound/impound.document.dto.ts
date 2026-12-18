@@ -1,9 +1,14 @@
-import type { ImpoundDocumentType, ImpoundProcessDocument } from "./impound.document.types.js";
+import type {
+  ImpoundDocumentType,
+  ImpoundProcessDocument,
+  IssuedDocumentPrint,
+  ProcessDocumentPrintRecord,
+} from "./impound.document.types.js";
 
 // B-LEG-M01-07 — §allowlist: tenant_id NUNCA é exposto. issued_by é id interno do ator (já visível ao operador),
 // payload é o retrato congelado do ato (servido só a impound:read). document_type sai com rótulo PT-BR (linguagem
 // de UI — AGENTS.md §B3): o termo técnico em inglês nunca aparece na tela.
-const DOCUMENT_TYPE_LABELS: Record<ImpoundDocumentType, string> = {
+export const DOCUMENT_TYPE_LABELS: Record<ImpoundDocumentType, string> = {
   RELEASE_RECEIPT: "Termo de liberação",
   AUCTION_COMMITMENT_TERM: "Termo de compromisso do arrematante",
   REPAIR_PRESENTATION_TERM: "Termo de reapresentação após reparo",
@@ -37,5 +42,30 @@ export function toImpoundDocumentVersionsDto(latest: ImpoundProcessDocument | nu
     documentTypeLabel: latest ? DOCUMENT_TYPE_LABELS[latest.documentType] : null,
     title: latest?.title ?? null,
     versions: versions.map(toImpoundDocumentDto),
+  };
+}
+
+// B-LEG-M02-12 (12a) — §2.8: o registro de impressão NÃO leva dado pessoal (só ids, papel, quem/quando e o
+// flag). part_role/part_role_id são sempre null na emissão (12a prevê só pessoa, sem papel); mantidos no DTO
+// por paridade com o contrato de impressões de M08. tenant_id/versioned_document_id nunca saem.
+export function toProcessDocumentPrintDto(print: ProcessDocumentPrintRecord) {
+  return {
+    id: print.id,
+    processId: print.processId,
+    documentType: print.documentType,
+    documentTypeLabel: DOCUMENT_TYPE_LABELS[print.documentType],
+    partyId: print.partyId,
+    partyRole: print.partyRole,
+    partyRoleId: print.partyRoleId,
+    withPersonalData: print.withPersonalData,
+    printedBy: print.printedBy,
+    printedAt: print.printedAt.toISOString(),
+  };
+}
+
+export function toIssuedDocumentPrintDto(result: IssuedDocumentPrint) {
+  return {
+    document: toImpoundDocumentDto(result.document),
+    print: toProcessDocumentPrintDto(result.print),
   };
 }

@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m02-12-terms-print-rbac",
+  "reason": "Termos e impressoes com o conteudo do dia do ato (B-LEG-M02-12, fatia 12a): registra a identidade screen:patios:termos:imprimir no catalogo RBAC aprovado, imediatamente apos parties:update_address, SEM conceder por papel. super_admin, platform_admin, tenant_admin e os demais papeis recebem 403 e nao veem a acao enquanto nao houver concessao individual explicita (delegated-only), com motivo e vigencia.",
+  "decisionRef": "B-LEG-M02-12 (plano B-LEG-M02-12, fatia 12a, §4.4)",
+  "operations": [
+    { "kind": "catalog-only", "key": "screen:patios:termos:imprimir", "after": "parties:update_address" }
+  ]
+}
