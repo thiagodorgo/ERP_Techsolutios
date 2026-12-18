@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "suite": "tests/legacy-import-no-discard-db.test.ts",
-  "destination": "backend",
-  "reason": "Roteamento histórico preservado: executada pela suíte completa do job backend; mudança de ambiente exige medição própria."
+  "destination": "postgres",
+  "reason": "B-GRV-LEGADO-CONTEUDO: a suíte passou a ter casos reais em PostgreSQL (papel NOSUPERUSER NOBYPASSRLS, três organizações e dois pátios, duas passagens do importador M02); roda no backend-postgres. Ids aleatórios e limpeza no after, porque também roda no npm test do job backend."
 }

@@ -8,11 +8,15 @@ import { withTenantRls } from "../../database/rls.js";
 import type { ImpoundDocumentRepository } from "./impound.document.repository.js";
 import type {
   AuctionDocumentSubject,
+  CreateDocumentPrintInput,
   CreateImpoundDocumentInput,
   CreateImpoundDocumentVersionInput,
+  CreatePersonalDataAccessLogInput,
+  ImpoundDocumentTransaction,
   ImpoundDocumentType,
   ImpoundProcessDocument,
   JudicialReleaseDocumentSubject,
+  ProcessDocumentPrintRecord,
   ReleaseDocumentSubject,
   RepairPresentationDocumentSubject,
 } from "./impound.document.types.js";
@@ -38,7 +42,7 @@ export class PrismaImpoundDocumentRepository implements ImpoundDocumentRepositor
         settled_total: { not: null },
       },
       orderBy: { released_at: "desc" },
-      select: { recipient_name: true, released_at: true, settled_total: true },
+      select: { recipient_name: true, released_at: true, settled_total: true, recipient_party_id: true },
     });
     if (!release || release.recipient_name === null || release.released_at === null || release.settled_total === null) {
       return undefined;
@@ -47,6 +51,7 @@ export class PrismaImpoundDocumentRepository implements ImpoundDocumentRepositor
       recipientName: release.recipient_name,
       releasedAt: release.released_at,
       settledTotal: release.settled_total.toFixed(2),
+      ...(release.recipient_party_id !== null ? { recipientPartyId: release.recipient_party_id } : {}),
     };
   }
 
@@ -184,6 +189,43 @@ export class PrismaImpoundDocumentRepository implements ImpoundDocumentRepositor
     });
     return mapDocument(created);
   }
+
+  async createPrint(input: CreateDocumentPrintInput): Promise<ProcessDocumentPrintRecord> {
+    const created = await this.client.processDocumentPrint.create({
+      data: {
+        tenant_id: input.tenantId,
+        process_id: input.processId,
+        document_type: input.documentType,
+        party_id: input.partyId,
+        party_role: input.partyRole,
+        party_role_id: input.partyRoleId,
+        with_personal_data: input.withPersonalData,
+        printed_by: input.printedBy,
+        printed_at: new Date(),
+        versioned_document_id: input.versionedDocumentId,
+      },
+    });
+    return mapPrint(created);
+  }
+
+  async createPersonalDataAccessLog(input: CreatePersonalDataAccessLogInput): Promise<void> {
+    await this.client.partyDataAccessLog.create({
+      data: {
+        tenant_id: input.tenantId,
+        party_id: input.partyId,
+        actor_id: input.actorId,
+        field_class: input.fieldClass,
+        purpose: input.purpose,
+        accessed_at: new Date(),
+      },
+    });
+  }
+
+  // Interface completa: o caminho RLS usa RlsPrismaImpoundDocumentRepository.runInTransaction (withTenantRls).
+  // Este método cobre o executor direto (PrismaClient) com o mesmo contrato transacional.
+  runInTransaction<T>(_tenantId: string, work: (tx: ImpoundDocumentTransaction) => Promise<T>): Promise<T> {
+    return this.client.$transaction((tx) => work(prismaTransactionForwarders(tx)));
+  }
 }
 
 export class RlsPrismaImpoundDocumentRepository implements ImpoundDocumentRepository {
@@ -211,6 +253,12 @@ export class RlsPrismaImpoundDocumentRepository implements ImpoundDocumentReposi
 
   createDocumentVersion(input: CreateImpoundDocumentVersionInput, nextVersion: number): Promise<ImpoundProcessDocument> {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaImpoundDocumentRepository(tx).createDocumentVersion(input, nextVersion));
+  }
+
+  // B-LEG-M02-12 (12a) — UMA transação para snapshot + impressão + log de PII. withTenantRls abre um único
+  // $transaction e fixa o GUC do tenant (RLS FORCE); o objeto opaco expõe só as 3 escritas permitidas no ato.
+  runInTransaction<T>(tenantId: string, work: (tx: ImpoundDocumentTransaction) => Promise<T>): Promise<T> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => work(prismaTransactionForwarders(tx)));
   }
 
   findCompletedReleaseSubject(tenantId: string, processId: string): Promise<ReleaseDocumentSubject | undefined> {
@@ -260,5 +308,46 @@ function mapDocument(record: {
     payload: (record.payload ?? {}) as Record<string, unknown>,
     issuedBy: record.issued_by ?? undefined,
     issuedAt: record.issued_at,
+  };
+}
+
+function prismaTransactionForwarders(executor: PrismaExecutor): ImpoundDocumentTransaction {
+  const repo = new PrismaImpoundDocumentRepository(executor);
+  return {
+    createVersionedDocument: (input) => repo.createDocument(input),
+    createPrint: (input) => repo.createPrint(input),
+    createPersonalDataAccessLog: (input) => repo.createPersonalDataAccessLog(input),
+  };
+}
+
+function mapPrint(record: {
+  readonly id: string;
+  readonly tenant_id: string;
+  readonly process_id: string;
+  readonly document_type: string;
+  readonly party_id: string | null;
+  readonly party_role: string | null;
+  readonly party_role_id: string | null;
+  readonly with_personal_data: boolean;
+  readonly printed_by: string;
+  readonly printed_at: Date;
+  readonly versioned_document_id: string | null;
+}): ProcessDocumentPrintRecord {
+  if (record.versioned_document_id === null) {
+    // Invariante da emissão 12a: toda nova impressão aponta para a versão imutável que prova o conteúdo.
+    throw new Error("process_document_print without versioned_document_id is not supported by the 12a emission path");
+  }
+  return {
+    id: record.id,
+    tenantId: record.tenant_id,
+    processId: record.process_id,
+    documentType: record.document_type as ImpoundDocumentType,
+    partyId: record.party_id,
+    partyRole: record.party_role,
+    partyRoleId: record.party_role_id,
+    withPersonalData: record.with_personal_data,
+    printedBy: record.printed_by,
+    printedAt: record.printed_at,
+    versionedDocumentId: record.versioned_document_id,
   };
 }

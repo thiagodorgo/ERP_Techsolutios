@@ -92,6 +92,7 @@ const CHAVES_ADMIN_BLOQUEADAS = [
   ...FLEET_SCREEN_PERMISSION_KEYS,
   "impound:record_entry_inspection",
   "legacy_import:write",
+  "screen:patios:termos:imprimir",
   ...CHAVES_M01,
   "mobile:tow:intake",
   "auction:send_lot",
@@ -112,6 +113,7 @@ test("mantem catalogo de permissoes integro", () => {
     "mobile:tow:intake",
     "impound:record_entry_inspection",
     "legacy_import:write",
+    "screen:patios:termos:imprimir",
   ]);
   assert.deepEqual(CATALOGO_SEM_CHAVES_ADMIN_BLOQUEADAS, RBAC_APROVADO.ROLE_PERMISSIONS.super_admin);
   assert.equal(

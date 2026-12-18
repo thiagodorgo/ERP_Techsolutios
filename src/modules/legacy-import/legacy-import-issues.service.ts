@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 
-import type { LegacyImportIssue } from "@prisma/client";
+import type { LegacyImportIssue, Prisma } from "@prisma/client";
 
 import type { AuthenticatedActor } from "../core-saas/types/core-saas.types.js";
 import type {
@@ -96,6 +96,107 @@ export function classifyLegacyImportRow(input: LegacyRowClassificationInput): Le
 
 export function legacyIssueKeyRef(sourceSystem: string, sourceTable: string, sourceKey: string): string {
   return createHash("sha256").update(`${sourceSystem}\n${sourceTable}\n${sourceKey}`, "utf8").digest("hex");
+}
+
+/**
+ * B-GRV-LEGADO-CONTEUDO (E1-04): união estável das razões de uma pendência, pelo delimitador canônico `;`.
+ * Preserva a ordem de primeira aparição (a razão já gravada fica na frente), descarta parte vazia e não
+ * repete razão. Não normaliza caixa, acento nem espaço. Sem razão nova, devolve a gravada intacta. Pura.
+ */
+export function mergeLegacyImportIssueReasons(existing: string, incoming: string): string {
+  const existingParts = existing.split(";").filter((part) => part !== "");
+  const incomingParts = incoming.split(";").filter((part) => part !== "");
+  if (incomingParts.every((part) => existingParts.includes(part))) return existing;
+  return [...new Set([...existingParts, ...incomingParts])].join(";");
+}
+
+export const LEGACY_IMPORT_ISSUE_REASON_AFTER_DECISION_ACTION = "legacy_import.issue.reason_after_decision";
+
+export type LegacyImportIssueUpsertInput = {
+  readonly tenantId: string;
+  readonly importBatchId: string;
+  readonly issue: LegacyImportIssueDraft;
+  readonly actorUserId?: string | null;
+};
+
+/**
+ * B-GRV-LEGADO-CONTEUDO (E1-02/E1-03/E1-04): grava a pendência de uma carga do legado sem perder razão.
+ * Roda dentro da transação já aberta pelo importador (sob `withTenantRls` da organização da carga).
+ * - ausente: cria;
+ * - aberta: incorpora a razão nova à gravada (`mergeLegacyImportIssueReasons`); sem razão nova, não escreve;
+ * - já decidida (resolved/accepted/promoted): NÃO é alterada; a razão nova fica só no histórico da pendência
+ *   (`audit_logs`, ação `legacy_import.issue.reason_after_decision`), para revisão — D-DONO-1812-RESPOSTAS-1045
+ *   item 2. O histórico não repete a mesma razão num replay.
+ * Prova de duas passagens SEQUENCIAIS: uma carga do legado por vez em cada organização
+ * (D-DONO-1812-RESPOSTAS-MANHA item 12); corrida simultânea é do B-GRV-LEGADO-IDEMPOTENCIA.
+ */
+export async function upsertLegacyImportIssuePreservingReasons(
+  tx: Prisma.TransactionClient,
+  input: LegacyImportIssueUpsertInput,
+): Promise<void> {
+  const { tenantId, importBatchId, issue } = input;
+  const actorUserId = input.actorUserId ?? null;
+  const existing = await tx.legacyImportIssue.findFirst({
+    where: {
+      tenant_id: tenantId,
+      import_batch_id: importBatchId,
+      source_table: issue.sourceTable,
+      source_key_ref: issue.sourceKeyRef,
+      issue_code: issue.issueCode,
+    },
+    select: { id: true, state: true, reason: true },
+  });
+  if (existing === null) {
+    await tx.legacyImportIssue.create({
+      data: {
+        tenant_id: tenantId,
+        import_batch_id: importBatchId,
+        source_table: issue.sourceTable,
+        source_key_ref: issue.sourceKeyRef,
+        issue_code: issue.issueCode,
+        severity: issue.severity,
+        reason: issue.reason,
+        created_by: actorUserId,
+        updated_by: actorUserId,
+      },
+    });
+    return;
+  }
+  const merged = mergeLegacyImportIssueReasons(existing.reason, issue.reason);
+  if (merged === existing.reason) return;
+  const changed = await tx.legacyImportIssue.updateMany({
+    where: { tenant_id: tenantId, id: existing.id, state: "open" },
+    data: { reason: merged, updated_by: actorUserId },
+  });
+  if (changed.count === 1) return;
+
+  // Pendência já decidida: a decisão humana fica intacta; a razão nova vai só para o histórico.
+  const recorded = new Set<string>(existing.reason.split(";"));
+  const previous = await tx.auditLog.findMany({
+    where: {
+      tenant_id: tenantId,
+      entity: "legacy_import_issue",
+      entity_id: existing.id,
+      action: LEGACY_IMPORT_ISSUE_REASON_AFTER_DECISION_ACTION,
+    },
+    select: { metadata: true },
+  });
+  for (const entry of previous) {
+    const reasons = (entry.metadata as { readonly new_reasons?: unknown } | null)?.new_reasons;
+    if (Array.isArray(reasons)) for (const reason of reasons) if (typeof reason === "string") recorded.add(reason);
+  }
+  const newReasons = [...new Set(issue.reason.split(";").filter((part) => part !== "" && !recorded.has(part)))];
+  if (newReasons.length === 0) return;
+  await tx.auditLog.create({
+    data: {
+      tenant_id: tenantId,
+      actor_user_id: actorUserId,
+      action: LEGACY_IMPORT_ISSUE_REASON_AFTER_DECISION_ACTION,
+      entity: "legacy_import_issue",
+      entity_id: existing.id,
+      metadata: { issue_code: issue.issueCode, state: existing.state, new_reasons: newReasons },
+    },
+  });
 }
 
 export function reconcileLegacyImportCounters(counters: LegacyImportCounters): { rowsRead: bigint; accounted: bigint } {

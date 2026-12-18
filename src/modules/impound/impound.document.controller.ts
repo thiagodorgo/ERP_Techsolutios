@@ -3,8 +3,10 @@ import type { Request } from "express";
 import { recordRequestAuditBestEffort } from "../core-saas/audit/audit-request-context.js";
 import { requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
 import { readRouteParam } from "../core-saas/routes/http.js";
-import { toImpoundDocumentDto, toImpoundDocumentListDto, toImpoundDocumentVersionsDto } from "./impound.document.dto.js";
+import { toImpoundDocumentDto, toImpoundDocumentListDto, toImpoundDocumentVersionsDto, toIssuedDocumentPrintDto } from "./impound.document.dto.js";
 import type { ImpoundDocumentService } from "./impound.document.service.js";
+import { ImpoundDocumentError, isImpoundDocumentType } from "./impound.document.types.js";
+import type { DocumentSourceSelectors } from "./impound.document.types.js";
 
 export type ImpoundDocumentServiceResolver = () => Promise<ImpoundDocumentService>;
 
@@ -57,6 +59,31 @@ export class ImpoundDocumentController {
       metadata: { processId: document.processId, documentId: document.documentId, version: document.version },
     });
     return { status: 201, data: toImpoundDocumentDto(document) };
+  }
+
+  async issueAndPrintDocument(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const documentType = readRouteParam(request.params.documentType);
+    if (!isImpoundDocumentType(documentType)) {
+      throw new ImpoundDocumentError(400, "IMPOUND_DOCUMENT_INVALID", "invalid_document_type", "documentType is not allowed.");
+    }
+
+    // Allowlist exata (§12a): o corpo só pode selecionar a fonte da reimpressão; todo o mais é ignorado pelo servidor.
+    const body = (request.body ?? {}) as Record<string, unknown>;
+    const selectors: DocumentSourceSelectors = typeof body.documentId === "string" && body.documentId.length > 0
+      ? { documentId: body.documentId }
+      : {};
+
+    const result = await service.issueAndRegisterDocumentPrint(actor, readRouteParam(request.params.processId), documentType, selectors);
+    await recordRequestAuditBestEffort(request, {
+      action: "impound.document.printed",
+      resourceType: "impound_process_document",
+      resourceId: result.document.id,
+      outcome: "success",
+      severity: "info",
+      metadata: { processId: result.document.processId, documentType: result.document.documentType, version: result.document.version },
+    });
+    return { status: 201, data: toIssuedDocumentPrintDto(result) };
   }
 
   async issueQrCode(request: Request) {
