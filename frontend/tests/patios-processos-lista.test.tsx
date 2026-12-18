@@ -4,6 +4,8 @@ import test from "node:test";
 import React from "react";
 import { renderToString } from "react-dom/server";
 
+import { panelFocusFromSearchParams } from "../src/modules/patios/processes/pages/ProcessosPage";
+
 // B-LEG-M01-02 (VOLTA da conferência cl-14) — a lista de Processos manda a PÁGINA, a ORDENAÇÃO e os filtros ao
 // servidor, e as colunas opcionais ficam lembradas por usuário. Estes testes ficam vermelhos se a tela voltar a
 // mandar offset 0 (F1), se o serviço web deixar de enviar o offset (F2) ou a ordenação, ou se a escolha de colunas
@@ -22,6 +24,16 @@ function installStorage() {
 }
 
 const storage = installStorage();
+
+test("painel → lista: período profundo preserva data de entrada e chip removível", () => {
+  const focus = panelFocusFromSearchParams(new URLSearchParams("origem=painel&periodo_de=2026-02-01&periodo_ate=2026-02-28&periodo_campo=entrada"));
+  assert.deepEqual(focus, {
+    key: "panel-deeplink",
+    label: "Entradas escolhidas no painel",
+    filters: { periodStart: "2026-02-01", periodEnd: "2026-02-28", periodField: "entry" },
+  });
+  assert.equal(panelFocusFromSearchParams(new URLSearchParams("periodo_de=2026-02-01")), null);
+});
 
 const baseState = {
   queue: "all",

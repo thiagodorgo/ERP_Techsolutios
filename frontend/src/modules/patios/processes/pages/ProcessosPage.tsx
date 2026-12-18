@@ -541,7 +541,7 @@ export function ProcessosPage() {
   );
 }
 
-function panelFocusFromSearchParams(params: URLSearchParams): ListFocus | null {
+export function panelFocusFromSearchParams(params: URLSearchParams): ListFocus | null {
   if (params.get("origem") !== "painel") return null;
   const periodStart = params.get("periodo_de") ?? "";
   const periodEnd = params.get("periodo_ate") ?? "";
