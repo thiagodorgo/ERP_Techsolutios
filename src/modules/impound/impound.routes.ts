@@ -696,6 +696,18 @@ export function createImpoundRouter(
     }),
   );
 
+  // B-LEG-M02-12a — emissão/impressão do termo com o conteúdo do dia do ato. Dois gates em AND, na ordem fechada:
+  // 1º a chave de TELA (screen:patios:termos:imprimir) — controla quem vê/usa a tela de termos;
+  // 2º a porta de DOMÍNIO (release:process) — o ato de liberação que o termo formaliza.
+  router.post(
+    "/impound-processes/:processId/documents/:documentType/issue-and-print",
+    requirePermission("screen:patios:termos:imprimir"),
+    requirePermission("release:process"),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await documentController.issueAndPrintDocument(request));
+    }),
+  );
+
   return router;
 }
 
