@@ -93,6 +93,7 @@ const CLIENTES: NavItem = { label: "Clientes", path: "/cadastros/clientes", icon
 const PESSOAS: NavItem = { label: "Pessoas", path: "/cadastros/pessoas", icon: CircleUserRound };
 const FILIAIS: NavItem = { label: "Filiais", path: "/cadastros/filiais", icon: Building2 };
 const FINANCEIRAS: NavItem = { label: "Financeiras", path: "/cadastros/financeiras", icon: Landmark };
+const CREDENCIAIS_AUTORIDADE: NavItem = { label: "Credenciais da autoridade", path: "/cadastros/credenciais-autoridade", icon: KeyRound };
 const FORNECEDORES: NavItem = { label: "Fornecedores", path: "/cadastros/fornecedores", icon: Factory };
 const EQUIPES: NavItem = { label: "Equipes", path: "/cadastros/equipes", icon: UsersRound };
 const PROFISSIONAIS: NavItem = { label: "Profissionais", path: "/cadastros/profissionais", icon: IdCard };
@@ -188,7 +189,7 @@ const G_GESTAO_FULL: NavGroup = {
 };
 const G_ADMIN_FULL: NavGroup = {
   label: "ADMINISTRAÇÃO",
-  items: [USUARIOS, PERFIS_ACESSO, ACESSOS, SESSOES, NOTIFICACOES, CENTRAL_NOTIFICACOES, MODELOS_CHECKLIST, CONFIGURACOES, AUDITORIA, ACERVO, MINHA_ASSINATURA],
+  items: [USUARIOS, PERFIS_ACESSO, ACESSOS, SESSOES, CREDENCIAIS_AUTORIDADE, NOTIFICACOES, CENTRAL_NOTIFICACOES, MODELOS_CHECKLIST, CONFIGURACOES, AUDITORIA, ACERVO, MINHA_ASSINATURA],
 };
 // Ω4C PR-14 — grupo TELEMETRIA (papéis com telemetry:read: tenant_admin/manager/field_dispatcher/auditor).
 // Visível para os roleKind admin/gestor/dispatcher; o backend é a autoridade final (rota PermissionGuard
@@ -298,6 +299,7 @@ export const MVP_NAV_PATHS = new Set<string>([
   "/cadastros/pessoas",
   "/cadastros/filiais",
   "/cadastros/financeiras",
+  "/cadastros/credenciais-autoridade",
   "/cadastros/fornecedores",
   "/cadastros/viaturas",
   "/cadastros/equipes",
