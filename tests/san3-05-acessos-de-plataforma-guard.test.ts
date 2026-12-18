@@ -1257,16 +1257,16 @@ const NOVAS: ReadonlyMap<string, string> = new Map([
   // B-LEG-M02-04a — as 3 chaves L2 do fechamento de diárias dentro da transação da liberação.
   // Coladas da saída do gerador no head do bloco; gerador e WRAPPERS intocados.
   [
-    k("L2", "src/modules/charging/charge.accrual.service.ts", "new PrismaChargeRepository(client)", "PARAMETRO(client)", "×1"),
-    "B-LEG-M02-04a: closeDailiesInReleaseTransaction recebe o client de consumeReleaseAtomic (PrismaReleaseRepository), que RlsPrismaReleaseRepository abre com withTenantRls(input.tenantId, ...) — o setter do GUC da organização é a primeira instrução da transação (src/database/rls.ts); ChargeService.accrueProcess grava as diárias da liberação na MESMA transação, sem client raiz. PARAMETRO(client) é a forma do cliente por parâmetro (o tx da liberação). Provado em tests/b-leg-m02-04-release-db.test.ts (T-07).",
+    k("L2", "src/modules/charging/charge.accrual.service.ts", "new PrismaChargeRepository(client)", "PARAMETRO(client)", "×2"),
+    "B-LEG-M09-03c: closeDailiesInReleaseTransaction e reconcileRemovalTariffInReleaseTransaction recebem o mesmo client de consumeReleaseAtomic (PrismaReleaseRepository), aberto por RlsPrismaReleaseRepository com withTenantRls(input.tenantId, ...); o setter do GUC da organização é a primeira instrução. As diárias e a reconciliação da remoção rodam na MESMA transação da liberação, sem client raiz. Provado em tests/b-leg-m02-04-release-db.test.ts (T-07) e tests/leg-m09-03c-removal-exit-rezone-db.test.ts (T06–T08).",
   ],
   [
-    k("L2", "src/modules/charging/charge.accrual.service.ts", "new PrismaPriceTableRepository(client)", "PARAMETRO(client)", "×1"),
-    "B-LEG-M02-04a: mesmo client/tx de withTenantRls(input.tenantId, ...) de consumeReleaseAtomic; resolvePublishedPriceTableIdsScoped usa o PrismaPriceTableRepository escopado à organização dentro da MESMA transação da liberação, sem client raiz. PARAMETRO(client) é a forma do cliente por parâmetro (o tx da liberação). Provado em tests/b-leg-m02-04-release-db.test.ts (T-07).",
+    k("L2", "src/modules/charging/charge.accrual.service.ts", "new PrismaPriceTableRepository(client)", "PARAMETRO(client)", "×2"),
+    "B-LEG-M09-03c: os dois helpers da liberação usam o mesmo client/tx de withTenantRls(input.tenantId, ...); a resolução das tabelas publicadas permanece escopada à organização dentro da MESMA transação da liberação, sem client raiz. Provado em tests/b-leg-m02-04-release-db.test.ts (T-07) e tests/leg-m09-03c-removal-exit-rezone-db.test.ts (T06–T08).",
   ],
   [
-    k("L2", "src/modules/charging/charge.accrual.service.ts", "new PrismaTariffRepository(client)", "PARAMETRO(client)", "×1"),
-    "B-LEG-M02-04a: mesmo client/tx de withTenantRls(input.tenantId, ...) de consumeReleaseAtomic; resolveTariff usa o PrismaTariffRepository para resolver a tarifa ativa dentro da MESMA transação da liberação (serializada por FOR UPDATE do processo), sem client raiz. PARAMETRO(client) é a forma do cliente por parâmetro (o tx da liberação). Provado em tests/b-leg-m02-04-release-db.test.ts (T-07).",
+    k("L2", "src/modules/charging/charge.accrual.service.ts", "new PrismaTariffRepository(client)", "PARAMETRO(client)", "×2"),
+    "B-LEG-M09-03c: os dois helpers da liberação usam o mesmo client/tx de withTenantRls(input.tenantId, ...); resolveTariff obtém a tarifa ativa dentro da MESMA transação serializada pela trava do processo, sem client raiz. Provado em tests/b-leg-m02-04-release-db.test.ts (T-07) e tests/leg-m09-03c-removal-exit-rezone-db.test.ts (T06–T08).",
   ],
 
   // B-LEG-M06-01 01c0: os acessos novos do servidor dos números de Leilões, coladas da saída do
