@@ -122,13 +122,13 @@ test("T-08 -db: two concurrent lot links make one active row", async () => {
   const tenantId = await createTenant();
   const actor = { tenantId, userId: randomUUID(), roles: ["tenant_admin"], permissions: [] } as const;
   const processId = await seedProcess(tenantId);
-  const event = await service.create(actor, { name: "Evento lote", auction_on: "2026-12-20", client_action_id: randomUUID() });
+  const event = await service.create(actor, { name: "Evento lote", auction_on: "2099-12-20", client_action_id: randomUUID() });
   const body = { process_id: processId, classification: "CONSERVED" };
   const results = await Promise.all([service.addLot(actor, event.event.id, body), service.addLot(actor, event.event.id, body)]);
   assert.deepEqual(results.map((row) => row.created).sort(), [false, true]);
   assert.equal(results[0].lot.id, results[1].lot.id);
   assert.equal((await service.listLots(actor, event.event.id, {})).total, 1);
-  const secondEvent = await service.create(actor, { name: "Outro evento", auction_on: "2026-12-20", client_action_id: randomUUID() });
+  const secondEvent = await service.create(actor, { name: "Outro evento", auction_on: "2099-12-20", client_action_id: randomUUID() });
   await assert.rejects(service.addLot(actor, secondEvent.event.id, body), (error: unknown) => (error as { statusCode?: number }).statusCode === 409);
   assert.equal((await service.listLots(actor, secondEvent.event.id, {})).total, 0, "nenhum órfão após o erro");
   // O índice parcial é a última barreira: nem o papel da aplicação, escrevendo direto, põe um 2º lote ATIVO no processo.
@@ -157,7 +157,7 @@ test("T-11 -db: auditoria da rota grava só ids e versão, nunca corpo, organiza
   const sentinels = { tenant_id: forged, token: "secret-sentinel", bucket: "secret-bucket", storage_key: "secret-key", appraisal_amount: "999.99" };
   const processId = await seedProcess(tenantId);
   const ids = await withRoute(service, async (call) => {
-    const created = await call("POST", "", tenantId, actorId, { name: "Auditado", auction_on: "2026-12-20", client_action_id: randomUUID(), ...sentinels });
+    const created = await call("POST", "", tenantId, actorId, { name: "Auditado", auction_on: "2099-12-20", client_action_id: randomUUID(), ...sentinels });
     assert.equal(created.status, 201, JSON.stringify(created.body));
     const eventId = String(created.body.id);
     assert.equal((await call("PATCH", `/${eventId}`, tenantId, actorId, { expectedVersion: 1, name: "Auditado 2", ...sentinels })).status, 200);
@@ -192,7 +192,7 @@ test("T-04 -db: route 409 on effective sale leaves event, change, lot and outbox
   const tenantId = await createTenant();
   const actor = { tenantId, userId: randomUUID(), roles: ["tenant_admin"], permissions: [] } as const;
   const processId = await seedProcess(tenantId);
-  const created = await service.create(actor, { name: "Evento vendido", auction_on: "2026-12-20", client_action_id: randomUUID() });
+  const created = await service.create(actor, { name: "Evento vendido", auction_on: "2099-12-20", client_action_id: randomUUID() });
   await service.addLot(actor, created.event.id, { process_id: processId });
   await admin.$executeRawUnsafe(
     "INSERT INTO auction_attempts (tenant_id, process_id, round_number, outcome, sold_amount) VALUES ($1::uuid,$2::uuid,1,'SOLD',100::numeric)",
@@ -216,7 +216,7 @@ test("T-04 -db: route 409 on effective sale leaves event, change, lot and outbox
 test("T-01 -db: replay idempotente devolve um ID e uma linha change", async () => {
   const { service, createTenant } = await fixture();
   const actor = { tenantId: await createTenant(), userId: randomUUID(), roles: ["tenant_admin"], permissions: [] } as const;
-  const body = { name: "Certame", auction_on: "2026-12-20", client_action_id: randomUUID() };
+  const body = { name: "Certame", auction_on: "2099-12-20", client_action_id: randomUUID() };
   const first = await service.create(actor, body);
   const second = await service.create(actor, body);
   assert.equal(first.created, true);
@@ -226,7 +226,7 @@ test("T-01 -db: replay idempotente devolve um ID e uma linha change", async () =
     "SELECT count(*)::int AS n FROM auction_event_changes WHERE tenant_id = $1::uuid AND event_id = $2::uuid", actor.tenantId, first.event.id,
   );
   assert.equal(rows[0].n, 1);
-  const raceBody = { name: "Certame concorrente", auction_on: "2026-12-21", client_action_id: randomUUID() };
+  const raceBody = { name: "Certame concorrente", auction_on: "2099-12-21", client_action_id: randomUUID() };
   const race = await Promise.all([service.create(actor, raceBody), service.create(actor, raceBody), service.create(actor, raceBody)]);
   assert.equal(new Set(race.map((row) => row.event.id)).size, 1);
   assert.equal(race.filter((row) => row.created).length, 1);
@@ -241,7 +241,7 @@ test("T-01 -db: replay idempotente devolve um ID e uma linha change", async () =
 test("T-03 -db: UPDATE com versão concorrente grava só uma emenda (barreira causal)", async () => {
   const { service, createTenant } = await fixture();
   const actor = { tenantId: await createTenant(), userId: randomUUID(), roles: ["tenant_admin"], permissions: [] } as const;
-  const created = await service.create(actor, { name: "Original", auction_on: "2026-12-20", client_action_id: randomUUID() });
+  const created = await service.create(actor, { name: "Original", auction_on: "2099-12-20", client_action_id: randomUUID() });
   const { Client } = (await import("pg")) as unknown as { Client: new (options: { connectionString: string }) => {
     connect(): Promise<void>; query(sql: string, values?: unknown[]): Promise<unknown>; end(): Promise<void> } };
   // A barreira: o admin segura a linha; as duas edições leem a versão 1 e param no UPDATE até ele soltar.
@@ -282,7 +282,7 @@ test("T-03/T-04 -db: falha entre evento e trilha desfaz tudo pela rota (PATCH e 
   const actorId = randomUUID();
   const actor = { tenantId, userId: actorId, roles: ["tenant_admin"], permissions: [] } as const;
   const processId = await seedProcess(tenantId);
-  const created = await service.create(actor, { name: "Atômico", auction_on: "2026-12-20", client_action_id: randomUUID() });
+  const created = await service.create(actor, { name: "Atômico", auction_on: "2099-12-20", client_action_id: randomUUID() });
   await service.addLot(actor, created.event.id, { process_id: processId });
   // Injeção causal: a versão 2 da trilha já existe, então gravar a trilha da edição viola a unicidade DEPOIS de o evento
   // ter sido escrito na mesma transação.
@@ -309,7 +309,7 @@ test("T-03 -db: linked published edict publishes event in the same transaction",
   const tenantId = await createTenant();
   const actor = { tenantId, userId: randomUUID(), roles: ["tenant_admin"], permissions: [] } as const;
   const processId = await seedProcess(tenantId);
-  const created = await service.create(actor, { name: "Edital vinculado", auction_on: "2026-12-20", client_action_id: randomUUID() });
+  const created = await service.create(actor, { name: "Edital vinculado", auction_on: "2099-12-20", client_action_id: randomUUID() });
   const { RlsPrismaAuctionRepository } = await import("../src/modules/auction/auction-prisma.repository.js");
   const auction = new RlsPrismaAuctionRepository(role!.client);
   const result = await auction.registerEdictAtomic({ tenantId, processId, eventId: created.event.id, roundNumber: 1,
@@ -336,7 +336,7 @@ test("T-05 -db: RLS and tenant predicate hide two foreign tenants", async () => 
   const ids = await Promise.all([createTenant(), createTenant(), createTenant()]);
   const actorId = randomUUID();
   const actors = ids.map((tenantId) => ({ tenantId, userId: actorId, roles: ["tenant_admin"], permissions: [] } as const));
-  const created = await service.create(actors[0], { name: "Privado", auction_on: "2026-12-20", client_action_id: randomUUID(), tenant_id: ids[1] });
+  const created = await service.create(actors[0], { name: "Privado", auction_on: "2099-12-20", client_action_id: randomUUID(), tenant_id: ids[1] });
   const processA = await seedProcess(ids[0]);
   await service.addLot(actors[0], created.event.id, { process_id: processA });
   const branchA = await admin.$queryRawUnsafe<Array<{ id: string }>>(
@@ -350,9 +350,9 @@ test("T-05 -db: RLS and tenant predicate hide two foreign tenants", async () => 
     await assert.rejects(service.cancel(other, created.event.id, { expectedVersion: 1, reason: "Invasão" }), is404);
     await assert.rejects(service.addLot(other, created.event.id, { process_id: processA }), is404);
     await assert.rejects(service.listLots(other, created.event.id, {}), is404);
-    const own = await service.create(other, { name: "Próprio", auction_on: "2026-12-20", client_action_id: randomUUID() });
+    const own = await service.create(other, { name: "Próprio", auction_on: "2099-12-20", client_action_id: randomUUID() });
     await assert.rejects(service.addLot(other, own.event.id, { process_id: processA }), is404);
-    await assert.rejects(service.create(other, { name: "Filial alheia", auction_on: "2026-12-20", branch_id: branchA[0].id, client_action_id: randomUUID() }), is404);
+    await assert.rejects(service.create(other, { name: "Filial alheia", auction_on: "2099-12-20", branch_id: branchA[0].id, client_action_id: randomUUID() }), is404);
     await assert.rejects(service.update(other, own.event.id, { expectedVersion: 1, branch_id: branchA[0].id }), is404);
   }
   const rows = await admin.$queryRawUnsafe<Array<{ tenant_id: string; n: number }>>(
@@ -361,7 +361,7 @@ test("T-05 -db: RLS and tenant predicate hide two foreign tenants", async () => 
   assert.deepEqual(rows, ids.map((tenantId) => ({ tenant_id: tenantId, n: 1 })).sort((a, b) => a.tenant_id.localeCompare(b.tenant_id)));
   assert.deepEqual(await eventRow(ids[0], created.event.id), { status: "DRAFT", version: 1, name: "Privado" });
   assert.equal((await service.list(actors[0], {})).total, 1);
-  const withBranch = await service.create(actors[0], { name: "Com filial", auction_on: "2026-12-20", branch_id: branchA[0].id, client_action_id: randomUUID() });
+  const withBranch = await service.create(actors[0], { name: "Com filial", auction_on: "2099-12-20", branch_id: branchA[0].id, client_action_id: randomUUID() });
   assert.equal(withBranch.event.branchId, branchA[0].id);
 });
 
