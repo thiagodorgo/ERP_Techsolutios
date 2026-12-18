@@ -6,6 +6,9 @@ import type { AddressInfo } from "node:net";
 import test from "node:test";
 
 import type { Tenant, User } from "../src/modules/core-saas/types/core-saas.types.js";
+import { grantFleetScreensForRouteTests } from "./helpers/fleet-screen-test-grants.js";
+
+grantFleetScreensForRouteTests();
 
 // B-O6R-11d (P2-bis, Q1 = A, `D-DONO-TODAS-RECOMENDACOES-1111`) — o envio atrasado de viatura/equipe pelo app nunca
 // troca o técnico de uma OS cujo técnico mudou depois de a ação nascer.

@@ -19,6 +19,7 @@ export const FUEL_LOG_PERMISSIONS = {
   create: "fuel_logs:create",
   update: "fuel_logs:update",
 } as const;
+const FUEL_SCREEN_PERMISSION = "screen:fleet.fuel" as const;
 
 export function createFuelLogRouter(resolveService: FuelLogServiceResolver = createDefaultFuelLogService): Router {
   const router = Router();
@@ -30,6 +31,7 @@ export function createFuelLogRouter(resolveService: FuelLogServiceResolver = cre
   router.get(
     "/fuel-logs",
     requirePermission(FUEL_LOG_PERMISSIONS.read),
+    requirePermission(FUEL_SCREEN_PERMISSION),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.list(request));
     }),
@@ -38,6 +40,7 @@ export function createFuelLogRouter(resolveService: FuelLogServiceResolver = cre
   router.post(
     "/fuel-logs",
     requirePermission(FUEL_LOG_PERMISSIONS.create),
+    requirePermission(FUEL_SCREEN_PERMISSION),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.create(request));
     }),
@@ -46,6 +49,7 @@ export function createFuelLogRouter(resolveService: FuelLogServiceResolver = cre
   router.get(
     "/fuel-logs/:fuelLogId",
     requirePermission(FUEL_LOG_PERMISSIONS.read),
+    requirePermission(FUEL_SCREEN_PERMISSION),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.get(request));
     }),
@@ -54,6 +58,7 @@ export function createFuelLogRouter(resolveService: FuelLogServiceResolver = cre
   router.patch(
     "/fuel-logs/:fuelLogId",
     requirePermission(FUEL_LOG_PERMISSIONS.update),
+    requirePermission(FUEL_SCREEN_PERMISSION),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.update(request));
     }),
