@@ -229,7 +229,7 @@ export class FuelLogService {
     const { stationType, supplierId } = await this.resolveStationAndSupplierForUpdate(actor, existing, body);
     const odometer = parseOptionalOdometer(body.odometer);
     if (odometer !== undefined) {
-      await this.assertOdometerMonotonic(actor, existing.vehicleId, odometer);
+      await this.assertOdometerMonotonic(actor, existing.vehicleId, odometer, false);
     }
     const input: UpdateFuelLogInput = {
       tenantId: actor.tenantId,

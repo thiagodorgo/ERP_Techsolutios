@@ -139,6 +139,34 @@ test("[CA-06] FuelLog e MaintenanceOrder preservam manual sem telemetria e recus
   );
 });
 
+test("[CA-06] editar abastecimento antigo sem telemetria preserva o odômetro manual", async () => {
+  const repository = new InMemoryFuelLogRepository();
+  const service = new FuelLogService(repository, {
+    resolveVehicle: async (_actor: unknown, id: string) => id === VEHICLE_ID,
+    maxTraccarOdometer: async () => undefined,
+  });
+  const older = await service.create(ACTOR, {
+    vehicle_id: VEHICLE_ID,
+    liters: 10,
+    total_value: 50,
+    odometer: 5000,
+  });
+  await service.create(ACTOR, {
+    vehicle_id: VEHICLE_ID,
+    liters: 10,
+    total_value: 60,
+    odometer: 6000,
+  });
+
+  const updated = await service.update(ACTOR, older.fuelLog.id, {
+    odometer: 5000,
+    total_value: 55,
+  });
+
+  assert.equal(updated.fuelLog.odometer, 5000);
+  assert.equal(updated.fuelLog.totalValue, 55);
+});
+
 test("[CA-03/CA-07] alerta ignora Traccar quando um módulo está desligado", async () => {
   for (const enabledModules of [["vehicles"], ["telemetry"], []]) {
     let reads = 0;
