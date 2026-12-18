@@ -294,8 +294,8 @@ export function mapSupplierRecord(record: {
   readonly phone: string | null;
   readonly address: string | null;
   readonly category: string | null;
-  readonly is_workshop: boolean;
-  readonly workshop_specialties: readonly string[];
+  readonly is_workshop?: boolean | null;
+  readonly workshop_specialties?: readonly string[] | null;
   readonly notes: string | null;
   readonly status: string;
   readonly is_active: boolean;
@@ -313,8 +313,8 @@ export function mapSupplierRecord(record: {
     phone: record.phone ?? undefined,
     address: record.address ?? undefined,
     category: record.category ?? undefined,
-    isWorkshop: record.is_workshop,
-    workshopSpecialties: [...record.workshop_specialties],
+    isWorkshop: record.is_workshop ?? false,
+    workshopSpecialties: [...(record.workshop_specialties ?? [])],
     notes: record.notes ?? undefined,
     status: record.status,
     isActive: record.is_active,
