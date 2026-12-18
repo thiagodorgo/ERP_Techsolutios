@@ -459,6 +459,9 @@ export class MaintenanceOrderService {
       (value): value is number => value !== undefined,
     );
     const manualOdometer = manualCandidates.length > 0 ? Math.max(...manualCandidates) : undefined;
+    const manualSource = maxFuel !== undefined && (maxMaintenance === undefined || maxFuel >= maxMaintenance)
+      ? "fuel_log"
+      : "maintenance_order";
 
     const { resolveFleetOdometerSuggestion } = await import("./maintenance-order.fleet-odometer.js");
 
@@ -466,6 +469,7 @@ export class MaintenanceOrderService {
       enabledModulesForTenant: () => this.enabledModulesForTenant(actor),
       listTraccarOdometerSamples: (id) => this.listTraccarOdometerSamples(actor, id),
       manualOdometer,
+      manualSource,
     });
   }
 
@@ -735,12 +739,18 @@ function createDefaultReferenceResolvers(): MaintenanceOrderReferenceResolvers {
     // B-FROTA-TRACCAR-KM — módulos provisionados da organização (formas canônicas). Emula o MEU gate de módulos
     // (module-gate.middleware.ts): a telemetria só participa da sugestão quando `vehicles` E `telemetry` estão ON.
     enabledModulesForTenant: async (actor) => {
-      const { createCoreSaasService } = await import("../core-saas/core-saas-runtime.js");
-      const { normalizeModuleKeys } = await import("../platform/platform-modules.service.js");
-      const core = await createCoreSaasService();
-      const tenant = await core.getTenantForActor(actor.tenantId, actor.tenantId);
+      try {
+        const { createCoreSaasService } = await import("../core-saas/core-saas-runtime.js");
+        const { normalizeModuleKeys } = await import("../platform/platform-modules.service.js");
+        const core = await createCoreSaasService();
+        const tenant = await core.getTenantForActor(actor.tenantId, actor.tenantId);
 
-      return normalizeModuleKeys(tenant.modules);
+        return normalizeModuleKeys(tenant.modules);
+      } catch {
+        // Fixtures legadas e modo memória podem não provisionar o tenant no Core SaaS.
+        // Falha fechada para telemetria: sem catálogo comprovado, Traccar não participa.
+        return [];
+      }
     },
     // B-FROTA-TRACCAR-KM — amostras de telemetria POR VIATURA (maior odômetro Traccar válido). Só existe em
     // modo Prisma (a telemetria é fato do banco); em memória devolve vazio → a sugestão fica no manual.

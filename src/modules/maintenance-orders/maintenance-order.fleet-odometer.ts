@@ -52,6 +52,7 @@ export type FleetOdometerSuggestionDeps = {
   readonly enabledModulesForTenant: () => Promise<readonly string[]>;
   readonly listTraccarOdometerSamples: (vehicleId: string) => Promise<readonly TraccarOdometerSample[]>;
   readonly manualOdometer: number | undefined;
+  readonly manualSource?: Extract<FleetOdometerSource, "fuel_log" | "maintenance_order">;
 };
 
 /**
@@ -70,7 +71,7 @@ export async function resolveFleetOdometerSuggestion(
 
   const manualSuggestion: FleetOdometerSuggestion | null =
     manualOdometer !== undefined
-      ? { suggestedOdometer: manualOdometer, source: "maintenance_order", recordedAt: null }
+      ? { suggestedOdometer: manualOdometer, source: deps.manualSource ?? "maintenance_order", recordedAt: null }
       : null;
 
   // CA-03 — participação da telemetria exige os DOIS módulos (porta AND).
