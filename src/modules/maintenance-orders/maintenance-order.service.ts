@@ -34,6 +34,8 @@ import type {
   FleetOdometerSuggestion,
   TraccarOdometerSample,
 } from "./maintenance-order.fleet-odometer.js";
+import { traccarSampleKm } from "./maintenance-order.fleet-odometer.js";
+import { normalizeModuleKeys } from "../platform/platform-modules.service.js";
 import type {
   ListMaintenanceOrdersInput,
   ListMaintenanceOrdersResult,
@@ -196,6 +198,7 @@ export class MaintenanceOrderService {
     }
 
     const nextDueAt = parseOptionalDate(body.next_due_at ?? body.nextDueAt, "nextDueAt");
+    const nextDueOdometer = parseOptionalOdometer(body.next_due_odometer ?? body.nextDueOdometer);
 
     // A maintenance order always starts on `agendada`; every later status change goes through the PATCH state
     // machine (R2.1).
@@ -210,6 +213,7 @@ export class MaintenanceOrderService {
       supplier: parseOptionalSupplier(body.supplier),
       odometer,
       nextDueAt,
+      nextDueOdometer,
       description: parseRequiredDescription(body.description),
       isActive: readOptionalBoolean(body.is_active ?? body.isActive) ?? true,
       createdBy: actor.userId,
@@ -259,6 +263,8 @@ export class MaintenanceOrderService {
 
     const nextDueProvided = body.next_due_at !== undefined || body.nextDueAt !== undefined;
     const nextDueAt = parseOptionalDate(body.next_due_at ?? body.nextDueAt, "nextDueAt");
+    const nextDueOdometerProvided = body.next_due_odometer !== undefined || body.nextDueOdometer !== undefined;
+    const nextDueOdometer = parseOptionalOdometer(body.next_due_odometer ?? body.nextDueOdometer);
 
     if (nextStatus !== undefined && nextStatus !== current.status) {
       // R2.1 — restricted state machine (422 on invalid transition).
@@ -280,6 +286,7 @@ export class MaintenanceOrderService {
       supplier: parseOptionalSupplier(body.supplier),
       odometer,
       nextDueAt: nextDueProvided ? nextDueAt : undefined,
+      nextDueOdometer: nextDueOdometerProvided ? nextDueOdometer : undefined,
       description: parseOptionalDescription(body.description),
       isActive: readOptionalBoolean(body.is_active ?? body.isActive),
       updatedBy: actor.userId,
@@ -547,10 +554,28 @@ export class MaintenanceOrderService {
     vehicleId: string,
     odometer: number,
   ): Promise<void> {
-    const [maxMaintenance, maxFuel] = await Promise.all([
+    const [maxMaintenance, maxFuel, modules] = await Promise.all([
       this.repository.maxOdometerForVehicle(actor.tenantId, vehicleId),
       this.references.maxFuelLogOdometer ? this.references.maxFuelLogOdometer(actor, vehicleId) : Promise.resolve(undefined),
+      this.enabledModulesForTenant(actor),
     ]);
+
+    const normalizedModules = normalizeModuleKeys(modules);
+    let maxTraccarOdometer: number | undefined;
+    if (normalizedModules.includes("vehicles") && normalizedModules.includes("telemetry")) {
+      const samples = await this.listTraccarOdometerSamples(actor, vehicleId);
+      const values = samples.map(traccarSampleKm).filter((value) => value > 0);
+      maxTraccarOdometer = values.length > 0 ? Math.max(...values) : undefined;
+    }
+
+    if (maxTraccarOdometer !== undefined && odometer < maxTraccarOdometer) {
+      throw new MaintenanceOrderError(
+        422,
+        "MAINTENANCE_INVALID",
+        "odometer_regressive",
+        `Odômetro (${odometer}) deve ser ≥ à maior amostra válida do Traccar (${maxTraccarOdometer}).`,
+      );
+    }
 
     const candidates = [maxMaintenance, maxFuel].filter((value): value is number => value !== undefined);
     if (candidates.length === 0) return;

@@ -39,6 +39,7 @@ export function toMaintenanceOrderDto(order: MaintenanceOrder, detail: Maintenan
     supplier: order.supplier ?? null,
     odometer: order.odometer ?? null,
     nextDueAt: order.nextDueAt ? order.nextDueAt.toISOString() : null,
+    nextDueOdometer: order.nextDueOdometer ?? null,
     description: order.description,
     isActive: order.isActive,
     // Total do cabeçalho = Σ itens, DERIVADO server-side (o `cost` legado permanece; total é adicional/honesto).
@@ -69,6 +70,7 @@ export function toMaintenanceOrderListDto(
         supplier: order.supplier ?? null,
         odometer: order.odometer ?? null,
         nextDueAt: order.nextDueAt ? order.nextDueAt.toISOString() : null,
+        nextDueOdometer: order.nextDueOdometer ?? null,
         description: order.description,
         isActive: order.isActive,
         itemCount: totals.itemCount,

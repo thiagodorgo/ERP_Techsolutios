@@ -15,6 +15,7 @@ import test, { after } from "node:test";
 import type { PrismaClient } from "@prisma/client";
 
 import { createPrismaClient } from "../src/database/pg-connection.js";
+import { buildTraccarPositionCommand } from "../src/integrations/traccar/traccar-position.adapter.js";
 import { parseTraccarPositionEnvelope, TraccarPayloadError } from "../src/integrations/traccar/traccar-position.schema.js";
 import {
   listTenantTraccarOdometerSamplesPrisma,
@@ -23,34 +24,76 @@ import {
 } from "../src/modules/maintenance-orders/maintenance-order.fleet-odometer.js";
 import { runMaintenanceDueNotifications } from "../src/modules/maintenance-orders/maintenance-order.notifications.js";
 import { InMemoryMaintenanceOrderRepository } from "../src/modules/maintenance-orders/maintenance-order.repository.js";
+import { MaintenanceOrderService } from "../src/modules/maintenance-orders/maintenance-order.service.js";
+import { InMemoryNotificationRepository } from "../src/modules/notifications/notification.repository.js";
+import { NotificationService } from "../src/modules/notifications/notification.service.js";
+import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 
 const MILLIS_PER_DAY = 24 * 60 * 60 * 1000;
 
 // ------------------------------------------------ casos puros (sem banco)
-test("[CA-04] tenant forjado é ignorado e vínculo decide contexto", () => {
-  assert.throws(
-    () => parseTraccarPositionEnvelope({ tenant_id: "outra-org" }),
-    (error: unknown) => error instanceof TraccarPayloadError && error.reason === "reserved_key",
-  );
+test("[CA-04] envelope completo recusa chaves de organização reservadas antes da ingestão", () => {
+  const valid = validEnvelope("device-ca04-pure", new Date("2026-12-17T12:00:00.000Z"));
+  assert.equal(parseTraccarPositionEnvelope(valid).uniqueId, "device-ca04-pure");
+  for (const key of ["tenant_id", "tenantId"]) {
+    assert.throws(
+      () => parseTraccarPositionEnvelope({ ...valid, [key]: "outra-org" }),
+      (error: unknown) => error instanceof TraccarPayloadError && error.statusCode === 422 && error.reason === "reserved_key",
+    );
+  }
 });
 
-test("[CA-07] sugestão alimenta próximo lançamento e alerta sem reescrever histórico", async () => {
+function validEnvelope(device: string, fixedAt: Date): Record<string, unknown> {
+  return {
+    position: {
+      id: 0,
+      deviceId: 71,
+      protocol: "osmand",
+      fixTime: fixedAt.toISOString(),
+      deviceTime: fixedAt.toISOString(),
+      serverTime: fixedAt.toISOString(),
+      valid: true,
+      latitude: -23.55,
+      longitude: -46.63,
+      speed: 0,
+      course: 0,
+      accuracy: 4,
+      attributes: { odometer: 12_345_000 },
+    },
+    device: { id: 71, uniqueId: device },
+  };
+}
+
+test("[CA-07] consumo fica entre FuelLogs e alertas data/km têm seleção e dedupe próprios", async () => {
   const now = new Date();
   const repository = new InMemoryMaintenanceOrderRepository();
-  await repository.create({
+  const order = await repository.create({
     tenantId: "t-7",
     vehicleId: "v-7",
     type: "preventiva",
     status: "agendada",
     scheduledFor: new Date(now.getTime() + 2 * MILLIS_PER_DAY),
+    nextDueOdometer: 12345,
     description: "troca de óleo",
-  });
+  } as Parameters<typeof repository.create>[0] & { readonly nextDueOdometer: number });
+  const kmOnly = await repository.create({
+    tenantId: "t-7",
+    vehicleId: "v-8",
+    type: "preventiva",
+    status: "agendada",
+    nextDueOdometer: 8000,
+    description: "revisão somente por km",
+  } as Parameters<typeof repository.create>[0] & { readonly nextDueOdometer: number });
 
   const captured: Array<Record<string, unknown>> = [];
+  const dedupe = new Map<string, Record<string, unknown>>();
   const fakeNotificationService = {
     createNotification: async (input: Record<string, unknown>) => {
+      const key = `${input.recipientUserId}:${input.idempotencyKey}`;
+      const existing = dedupe.get(key);
+      if (existing) return existing;
       captured.push(input);
-      return {
+      const created = {
         id: randomUUID(),
         status: "unread",
         severity: "warning",
@@ -59,23 +102,37 @@ test("[CA-07] sugestão alimenta próximo lançamento e alerta sem reescrever hi
         updatedAt: new Date(),
         ...input,
       };
+      dedupe.set(key, created);
+      return created;
     },
   };
 
-  await runMaintenanceDueNotifications({
+  const context = {
     tenantId: "t-7",
     repository,
     notificationService: fakeNotificationService as never,
     recipientUserIds: ["u-1"],
     now,
     resolveEffectiveOdometerByVehicle: async (vehicleIds: readonly string[]) =>
-      new Map(vehicleIds.map((id) => [id, 12345])),
-  });
-  assert.equal(captured.length, 1);
-  assert.equal((captured[0]!.metadata as Record<string, unknown>).effectiveOdometer, 12345);
-  assert.equal((captured[0]!.metadata as Record<string, unknown>).vehicleId, "v-7");
+      new Map(vehicleIds.map((id) => [id, id === "v-8" ? 8000 : 12345])),
+  };
+  const historyBefore = JSON.stringify(await repository.list({ tenantId: "t-7", limit: 20, offset: 0 }));
+  await runMaintenanceDueNotifications(context);
+  assert.equal(captured.length, 3, "data+km geram duas notificações e ordem sem data alerta no limite inclusivo");
+  assert.deepEqual(
+    new Set(captured.map((item) => item.idempotencyKey)),
+    new Set([`maintenance_due:${order.id}`, `maintenance_due_km:${order.id}:12345`, `maintenance_due_km:${kmOnly.id}:8000`]),
+  );
+  const kmAlert = captured.find((item) => item.idempotencyKey === `maintenance_due_km:${order.id}:12345`);
+  assert.equal((kmAlert!.metadata as Record<string, unknown>).effectiveOdometer, 12345);
+  assert.equal((kmAlert!.metadata as Record<string, unknown>).vehicleId, "v-7");
+
+  await runMaintenanceDueNotifications(context);
+  assert.equal(captured.length, 3, "rerun converge sem duplicar chaves");
+  assert.equal(JSON.stringify(await repository.list({ tenantId: "t-7", limit: 20, offset: 0 })), historyBefore, "prefill/alerta não reescrevem histórico");
 
   captured.length = 0;
+  dedupe.clear();
   await runMaintenanceDueNotifications({
     tenantId: "t-7",
     repository,
@@ -83,7 +140,7 @@ test("[CA-07] sugestão alimenta próximo lançamento e alerta sem reescrever hi
     recipientUserIds: ["u-1"],
     now,
   });
-  assert.equal(captured.length, 1);
+  assert.equal(captured.length, 1, "sem odômetro efetivo somente o alerta por data é criado; ordem sem data não entra");
   assert.equal("effectiveOdometer" in (captured[0]!.metadata as Record<string, unknown>), false, "sem resolvedor, metadata não carrega odômetro efetivo");
 });
 
@@ -100,6 +157,59 @@ test("[CA-09] falha ou quarentena preserva evento e fallback manual", async () =
     source: "maintenance_order",
     recordedAt: null,
   });
+
+  const maintenanceRepository = new InMemoryMaintenanceOrderRepository();
+  await maintenanceRepository.create({
+    tenantId: "11111111-1111-4111-8111-111111111111",
+    vehicleId: "33333333-3333-4333-8333-333333333333",
+    type: "preventiva",
+    status: "agendada",
+    odometer: 5000,
+    description: "histórico manual",
+  });
+  const service = new MaintenanceOrderService(maintenanceRepository, {
+    resolveVehicle: async () => true,
+    enabledModulesForTenant: async () => ["vehicles", "telemetry"],
+    listTraccarOdometerSamples: async () => { throw new Error("timeout sintético"); },
+  });
+  assert.deepEqual(
+    await service.odometerSuggestion(
+      { tenantId: "11111111-1111-4111-8111-111111111111", userId: "22222222-2222-4222-8222-222222222222", roles: [], permissions: [] },
+      "33333333-3333-4333-8333-333333333333",
+    ),
+    { suggestedOdometer: 5000, source: "maintenance_order", recordedAt: null },
+    "o serviço real continua disponível pelo histórico manual",
+  );
+
+  const dueRepository = new InMemoryMaintenanceOrderRepository();
+  await dueRepository.create({
+    tenantId: "t-retry",
+    vehicleId: "v-retry",
+    type: "preventiva",
+    status: "agendada",
+    nextDueOdometer: 100,
+    description: "retry",
+  } as Parameters<typeof dueRepository.create>[0] & { nextDueOdometer: number });
+  const notificationRepository = new InMemoryNotificationRepository();
+  const notificationService = new NotificationService(notificationRepository);
+  let calls = 0;
+  const failAfterFirst = {
+    createNotification: async (input: Parameters<NotificationService["createNotification"]>[0]) => {
+      calls += 1;
+      if (calls === 2) throw new Error("falha parcial injetada");
+      return notificationService.createNotification(input);
+    },
+  };
+  const runContext = {
+    tenantId: "t-retry",
+    repository: dueRepository,
+    recipientUserIds: ["u-retry-1", "u-retry-2"],
+    resolveEffectiveOdometerByVehicle: async () => new Map([["v-retry", 100]]),
+  };
+  await assert.rejects(runMaintenanceDueNotifications({ ...runContext, notificationService: failAfterFirst as never }), /falha parcial/);
+  await runMaintenanceDueNotifications({ ...runContext, notificationService });
+  assert.equal((await notificationRepository.listByRecipient({ tenantId: "t-retry", recipientUserId: "u-retry-1" })).length, 1);
+  assert.equal((await notificationRepository.listByRecipient({ tenantId: "t-retry", recipientUserId: "u-retry-2" })).length, 1);
 });
 
 // ------------------------------------------------ casos com banco
@@ -116,6 +226,7 @@ if (!connectionString) {
   const groupIds: string[] = [];
 
   let adminPromise: Promise<Harness> | undefined;
+  let runtimeRole: EphemeralRole | undefined;
   const admin = (): Promise<Harness> => (adminPromise ??= Promise.resolve(createPrismaClient(connectionString)));
 
   after(async () => {
@@ -126,8 +237,17 @@ if (!connectionString) {
         for (const table of [
           "vehicle_telemetry_events",
           "traccar_ingress_receipts",
+          "field_operator_locations",
           "vehicle_tracking_bindings",
+          "field_dispatch_events",
+          "field_dispatches",
+          "work_orders",
+          "maintenance_orders",
           "vehicles",
+          "user_access_scopes",
+          "yards",
+          "branches",
+          "users",
           "economic_group_members",
           "platform_audit_logs",
           "audit_logs",
@@ -139,10 +259,17 @@ if (!connectionString) {
       for (const groupId of groupIds) {
         await client.$executeRawUnsafe(`DELETE FROM economic_groups WHERE id = $1::uuid`, groupId);
       }
+      await client.$executeRawUnsafe(`DELETE FROM traccar_quarantine_items WHERE instance_key = $1`, INSTANCE);
     } finally {
+      if (runtimeRole) await runtimeRole.drop();
       await client.$disconnect();
     }
   });
+
+  async function role(client: Harness): Promise<EphemeralRole> {
+    runtimeRole ??= await createEphemeralRole(client, connectionString);
+    return runtimeRole;
+  }
 
   async function newTenant(client: Harness, tag: string): Promise<string> {
     const slug = `frotakm-${tag}-${randomUUID().slice(0, 8)}`;
@@ -213,6 +340,110 @@ if (!connectionString) {
     });
   }
 
+  test("[CA-04] tenant externo é rejeitado e vínculo server-side decide contexto", { timeout: 120_000 }, async () => {
+    const client = await admin();
+    const ephemeral = await role(client);
+    const tenantA = await newTenant(client, "t04-a");
+    const vehicleA = await newVehicle(client, tenantA, "t04-a");
+    const userA = await client.user.create({
+      data: { tenant_id: tenantA, name: "Operador sintético", email: `frotakm-${randomUUID()}@example.invalid` },
+      select: { id: true },
+    });
+    const workOrderA = await client.workOrder.create({
+      data: { tenant_id: tenantA, code: `FROTA-${randomUUID().slice(0, 8)}`, title: "OS sintética", vehicle_id: vehicleA },
+      select: { id: true },
+    });
+    const [{ withTenantRls }, { PrismaFieldDispatchRepository }, ingestionModule] = await Promise.all([
+      import("../src/database/rls.js"),
+      import("../src/modules/field-dispatch/field-dispatch-prisma.repository.js"),
+      import("../src/integrations/traccar/traccar-ingestion.service.js"),
+    ]);
+    const dispatch = await withTenantRls(ephemeral.client, tenantA, async (tx) => {
+      const repository = new PrismaFieldDispatchRepository(tx);
+      const created = await repository.create({ tenantId: tenantA, workOrderId: workOrderA.id, operatorUserId: userA.id, status: "assigned" });
+      await repository.changeStatus({ tenantId: tenantA, dispatchId: created.id, status: "accepted" });
+      return created;
+    });
+    assert.ok(dispatch.id);
+
+    const device = `device-ca04-${randomUUID().slice(0, 8)}`;
+    await client.$executeRawUnsafe(
+      `INSERT INTO vehicle_tracking_bindings (tenant_id, vehicle_id, instance_key, external_device_key)
+       VALUES ($1::uuid, $2::uuid, $3, $4)`,
+      tenantA,
+      vehicleA,
+      INSTANCE,
+      device,
+    );
+    const makeIngestion = () => ingestionModule.createTraccarIngestionService({
+      client: ephemeral.client,
+      timeoutMs: 20_000,
+      resolver: { maxTenants: 500, hintTtlMs: 60_000, negativeTtlMs: 1, cacheMax: 100 },
+      budgets: { phaseTwo: { maxWait: 5_000, timeout: 10_000 }, discovery: { maxWait: 5_000, timeout: 10_000 } },
+      publish: (async () => ({ event: {} as never, published: true })) as never,
+      logger: { info: () => undefined, warn: () => undefined, error: () => undefined },
+    });
+    const [binding] = await client.$queryRawUnsafe<Array<{ valid_from: Date }>>(
+      `SELECT valid_from FROM vehicle_tracking_bindings WHERE tenant_id = $1::uuid AND instance_key = $2 AND external_device_key = $3 AND valid_to IS NULL`,
+      tenantA,
+      INSTANCE,
+      device,
+    );
+    const fixedAt = new Date(binding!.valid_from.getTime() + 1);
+    const envelope = validEnvelope(device, fixedAt);
+    const command = buildTraccarPositionCommand(parseTraccarPositionEnvelope(envelope), { instanceKey: INSTANCE, receivedAt: new Date() });
+    assert.deepEqual(await makeIngestion().ingest(command), { kind: "stored" }, "vínculo do servidor decide tenant A");
+    const stored = await client.$queryRawUnsafe<Array<{ tenant_id: string }>>(
+      `SELECT r.tenant_id::text FROM traccar_ingress_receipts r JOIN vehicle_tracking_bindings b ON b.id = r.binding_id WHERE r.instance_key = $1 AND b.external_device_key = $2`,
+      INSTANCE,
+      device,
+    );
+    assert.deepEqual(stored.map((row) => row.tenant_id), [tenantA]);
+
+    for (const key of ["tenant_id", "tenantId"]) {
+      assert.throws(
+        () => parseTraccarPositionEnvelope({ ...envelope, [key]: randomUUID() }),
+        (error: unknown) => error instanceof TraccarPayloadError && error.statusCode === 422 && error.reason === "reserved_key",
+      );
+    }
+    const receiptCount = async (externalDeviceKey: string) => {
+      const rows = await client.$queryRawUnsafe<Array<{ n: number }>>(
+        `SELECT count(*)::int AS n FROM traccar_ingress_receipts r JOIN vehicle_tracking_bindings b ON b.id = r.binding_id WHERE r.instance_key = $1 AND b.external_device_key = $2`,
+        INSTANCE,
+        externalDeviceKey,
+      );
+      return rows[0]!.n;
+    };
+    assert.equal(await receiptCount(device), 1, "forjado não escreve");
+
+    const unmapped = `device-unmapped-${randomUUID().slice(0, 8)}`;
+    const unmappedCommand = buildTraccarPositionCommand(parseTraccarPositionEnvelope(validEnvelope(unmapped, new Date())), { instanceKey: INSTANCE, receivedAt: new Date() });
+    assert.deepEqual(await makeIngestion().ingest(unmappedCommand), { kind: "quarantined", reason: "unmapped_device" });
+    assert.equal(await receiptCount(unmapped), 0);
+
+    const tenantB = await newTenant(client, "t04-b");
+    const vehicleB = await newVehicle(client, tenantB, "t04-b");
+    await assert.rejects(
+      client.$executeRawUnsafe(
+        `INSERT INTO vehicle_tracking_bindings (tenant_id, vehicle_id, instance_key, external_device_key)
+         VALUES ($1::uuid, $2::uuid, $3, $4)`,
+        tenantB,
+        vehicleB,
+        INSTANCE,
+        device,
+      ),
+      (error: unknown) => JSON.stringify(error).includes("23505"),
+      "o índice global impede dois vínculos ativos para o mesmo dispositivo",
+    );
+    const activeBindings = await client.$queryRawUnsafe<Array<{ n: number }>>(
+      `SELECT count(*)::int AS n FROM vehicle_tracking_bindings WHERE instance_key = $1 AND external_device_key = $2 AND valid_to IS NULL`,
+      INSTANCE,
+      device,
+    );
+    assert.equal(activeBindings[0]!.n, 1, "ambiguidade falha fechada no banco");
+    assert.equal(await receiptCount(device), 1, "tentativa ambígua não escreve ingestão nova");
+  });
+
   test("[CA-02] organização importada nasce sem vehicles e telemetry", async () => {
     const client = await admin();
     // import dinâmico: o repositório puxa o singleton `database/prisma.js` (que exige DATABASE_URL na carga);
@@ -257,19 +488,146 @@ if (!connectionString) {
     });
   });
 
+  test("[CA-09] falha preserva a linha de telemetria byte a byte", async () => {
+    const client = await admin();
+    const tenantId = await newTenant(client, "t09");
+    const vehicleId = await newVehicle(client, tenantId, "t09");
+    await seedSample(client, tenantId, vehicleId, 9_000_000, new Date("2026-12-16T10:00:00.000Z"));
+    const snapshot = async () => client.$queryRawUnsafe<Array<{ row: string }>>(
+      `SELECT row_to_json(e)::text AS row FROM vehicle_telemetry_events e WHERE tenant_id = $1::uuid AND vehicle_id = $2::uuid ORDER BY id`,
+      tenantId,
+      vehicleId,
+    );
+    const before = await snapshot();
+    const fallback = await resolveFleetOdometerSuggestion(vehicleId, {
+      enabledModulesForTenant: async () => ["vehicles", "telemetry"],
+      listTraccarOdometerSamples: async () => { throw new Error("timeout sintético depois da leitura"); },
+      manualOdometer: 5000,
+    });
+    assert.equal(fallback?.suggestedOdometer, 5000);
+    assert.deepEqual(await snapshot(), before, "o fato imutável permanece byte a byte após a falha");
+  });
+
+  test("[CA-07] repositório Prisma seleciona ordem sem data pelo limiar inclusivo", async () => {
+    const client = await admin();
+    const tenantId = await newTenant(client, "t07-db");
+    const vehicleId = await newVehicle(client, tenantId, "t07-db");
+    const { PrismaMaintenanceOrderRepository } = await import("../src/modules/maintenance-orders/maintenance-order-prisma.repository.js");
+    const repository = new PrismaMaintenanceOrderRepository(client);
+    const order = await repository.create({
+      tenantId,
+      vehicleId,
+      type: "preventiva",
+      status: "agendada",
+      nextDueOdometer: 7000,
+      description: "revisão somente por km",
+    });
+    const captured: Array<Record<string, unknown>> = [];
+    await runMaintenanceDueNotifications({
+      tenantId,
+      repository,
+      notificationService: { createNotification: async (input: Record<string, unknown>) => {
+        captured.push(input);
+        return { id: randomUUID(), ...input } as never;
+      } } as never,
+      recipientUserIds: [randomUUID()],
+      resolveEffectiveOdometerByVehicle: async () => new Map([[vehicleId, 7000]]),
+    });
+    assert.equal(captured.length, 1, "ordem sem data é candidata pelo next_due_odometer");
+    assert.equal(captured[0]!.idempotencyKey, `maintenance_due_km:${order.id}:7000`);
+  });
+
   test("[CA-08] três tenants e pátios não cruzam amostras nem alertas", async () => {
     const client = await admin();
-    const seeded: Array<{ tenantId: string; km: number }> = [];
+    const ephemeral = await role(client);
+    const seeded: Array<{ tenantId: string; vehicleId: string; km: number }> = [];
     for (const km of [100, 200, 300]) {
       const tenantId = await newTenant(client, `t08-${km}`);
       const vehicleId = await newVehicle(client, tenantId, `t08-${km}`);
       await seedSample(client, tenantId, vehicleId, km * 1_000, new Date("2026-12-15T10:00:00.000Z"));
-      seeded.push({ tenantId, km });
+      seeded.push({ tenantId, vehicleId, km });
     }
 
-    const probe = seeded[1]!;
+    const posture = await ephemeral.client.$queryRawUnsafe<Array<{ rolsuper: boolean; rolbypassrls: boolean }>>(
+      `SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user`,
+    );
+    assert.deepEqual(posture, [{ rolsuper: false, rolbypassrls: false }], "papel efêmero sem bypass");
+    const catalog = await client.$queryRawUnsafe<Array<{ relrowsecurity: boolean; relforcerowsecurity: boolean }>>(
+      `SELECT relrowsecurity, relforcerowsecurity FROM pg_class WHERE oid = 'vehicle_telemetry_events'::regclass`,
+    );
+    assert.deepEqual(catalog, [{ relrowsecurity: true, relforcerowsecurity: true }]);
+
+    const withoutGuc = await ephemeral.client.$queryRawUnsafe<Array<{ n: number }>>(
+      `SELECT count(*)::int AS n FROM vehicle_telemetry_events`,
+    );
+    assert.equal(withoutGuc[0]!.n, 0, "sem GUC o papel não vê fatos");
+
+    const { withTenantRls } = await import("../src/database/rls.js");
+    for (const own of seeded) {
+      const visible = await withTenantRls(ephemeral.client, own.tenantId, (tx) =>
+        tx.$queryRawUnsafe<Array<{ tenant_id: string; vehicle_id: string }>>(
+          `SELECT tenant_id::text, vehicle_id::text FROM vehicle_telemetry_events ORDER BY tenant_id, vehicle_id`,
+        ),
+      );
+      assert.deepEqual(visible, [{ tenant_id: own.tenantId, vehicle_id: own.vehicleId }], `RLS sob GUC ${own.km} vê só a própria organização`);
+    }
+
+    const probe = seeded[0]!;
     const rows = await listTenantTraccarOdometerSamplesPrisma(client, probe.tenantId);
-    assert.equal(rows.length, 1, "isolamento tenant-wide: nenhuma amostra de outra organização");
+    assert.equal(rows.length, 1, "filtro Prisma explícito retorna só A mesmo na conexão admin");
     assert.equal(Number(rows[0]!.odometerMeters) / 1000, probe.km);
+
+    const branches = await Promise.all(seeded.map((own) => client.branch.create({
+      data: { tenant_id: own.tenantId, name: `Filial ${own.km}`, code: `FKM-${own.km}-${randomUUID().slice(0, 6)}` },
+    })));
+    const yards = await Promise.all([
+      client.yard.create({ data: { tenant_id: seeded[0]!.tenantId, branch_id: branches[0]!.id, name: "Pátio A permitido", address: "Sintético" } }),
+      client.yard.create({ data: { tenant_id: seeded[0]!.tenantId, branch_id: branches[0]!.id, name: "Pátio A negado", address: "Sintético" } }),
+      client.yard.create({ data: { tenant_id: seeded[1]!.tenantId, branch_id: branches[1]!.id, name: "Pátio B", address: "Sintético" } }),
+      client.yard.create({ data: { tenant_id: seeded[2]!.tenantId, branch_id: branches[2]!.id, name: "Pátio C", address: "Sintético" } }),
+    ]);
+    const userA = await client.user.create({ data: { tenant_id: seeded[0]!.tenantId, name: "Escopo Frota", email: `frotakm-scope-${randomUUID()}@example.invalid` } });
+    await client.userAccessScope.create({
+      data: { tenant_id: seeded[0]!.tenantId, user_id: userA.id, scope_type: "YARD", yard_id: yards[0]!.id, created_by: userA.id, updated_by: userA.id },
+    });
+    const [{ RlsUserAccessScopeRepository }, { resolveActorAccessScope, canAccessScopedResource }] = await Promise.all([
+      import("../src/modules/core-saas/repositories/user-access-scope.repository.js"),
+      import("../src/modules/core-saas/access-scope/user-access-scope.js"),
+    ]);
+    const scope = await resolveActorAccessScope(new RlsUserAccessScopeRepository(ephemeral.client), { userId: userA.id, tenantId: seeded[0]!.tenantId });
+    assert.equal(canAccessScopedResource(scope, { yardId: yards[0]!.id }), true, "pátio A permitido abre");
+    assert.equal(canAccessScopedResource(scope, { yardId: yards[1]!.id }), false, "pátio irmão A fecha");
+    assert.equal(canAccessScopedResource(scope, { yardId: yards[2]!.id }), false, "pátio B fecha");
+    assert.equal(canAccessScopedResource(scope, { yardId: yards[3]!.id }), false, "pátio C fecha");
+
+    const repository = new InMemoryMaintenanceOrderRepository();
+    const order = await repository.create({
+      tenantId: seeded[0]!.tenantId,
+      vehicleId: seeded[0]!.vehicleId,
+      type: "preventiva",
+      status: "agendada",
+      nextDueOdometer: 100,
+      description: "limiar da organização A",
+    } as Parameters<typeof repository.create>[0] & { nextDueOdometer: number });
+    const captured: Array<Record<string, unknown>> = [];
+    await runMaintenanceDueNotifications({
+      tenantId: seeded[0]!.tenantId,
+      repository,
+      notificationService: { createNotification: async (input: Record<string, unknown>) => {
+        captured.push(input);
+        return { id: randomUUID(), ...input } as never;
+      } } as never,
+      recipientUserIds: [userA.id],
+      resolveEffectiveOdometerByVehicle: async () => new Map([[seeded[0]!.vehicleId, 100]]),
+    });
+    assert.equal(captured.length, 1, "exatamente um alerta A");
+    assert.equal((captured[0]!.metadata as Record<string, unknown>).vehicleId, seeded[0]!.vehicleId);
+    assert.equal((captured[0]!.metadata as Record<string, unknown>).effectiveOdometer, 100);
+    const serialized = JSON.stringify(captured);
+    assert.equal(serialized.includes(seeded[1]!.vehicleId), false, "zero IDs B");
+    assert.equal(serialized.includes(seeded[2]!.vehicleId), false, "zero IDs C");
+    assert.equal(serialized.includes('200'), false, "zero km B");
+    assert.equal(serialized.includes('300'), false, "zero km C");
+    assert.match(String(captured[0]!.idempotencyKey), new RegExp(`maintenance_due_km:${order.id}:100`));
   });
 }

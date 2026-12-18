@@ -137,12 +137,14 @@ export function PlatformTenantModulesPage() {
                     {!module.availableInPlan ? "bloqueado" : enabledModules.includes(module.key) ? "habilitado" : "desabilitado"}
                   </Badge>
                 </header>
-                <Checkbox
-                  label={module.availableInPlan ? "Habilitar módulo" : "Bloqueado pelo plano"}
-                  checked={module.availableInPlan && enabledModules.includes(module.key)}
-                  disabled={!canManageModules || !module.availableInPlan}
-                  onChange={() => toggleModule(module)}
-                />
+                {canManageModules ? (
+                  <Checkbox
+                    label={module.availableInPlan ? "Habilitar módulo" : "Bloqueado pelo plano"}
+                    checked={module.availableInPlan && enabledModules.includes(module.key)}
+                    disabled={!module.availableInPlan}
+                    onChange={() => toggleModule(module)}
+                  />
+                ) : null}
               </article>
             ))}
           </div>

@@ -82,6 +82,8 @@ export type FuelLogReferenceResolvers = {
   readonly reverseStockExit?: (actor: FuelLogActorContext, fuelLogId: string) => Promise<void>;
   /** Ω4C PR-08b — existe baixa ATIVA (não estornada) desta fonte? (trava de edição RN-BAIXA-07 + badge). */
   readonly hasActiveStockExit?: (actor: FuelLogActorContext, fuelLogId: string) => Promise<boolean>;
+  /** Maior amostra Traccar válida, já limitada ao tenant e à viatura. */
+  readonly maxTraccarOdometer?: (actor: FuelLogActorContext, vehicleId: string) => Promise<number | undefined>;
 };
 
 export class FuelLogService {
@@ -122,9 +124,7 @@ export class FuelLogService {
     // monotônico (1º abastecimento / correção). Sem a flag, odômetro regressivo continua 422.
     const ignorePreviousOdometer =
       readOptionalBoolean(body.ignore_previous_odometer ?? body.ignorePreviousOdometer) ?? false;
-    if (!ignorePreviousOdometer) {
-      await this.assertOdometerMonotonic(actor.tenantId, vehicleId, odometer);
-    }
+    await this.assertOdometerMonotonic(actor, vehicleId, odometer, !ignorePreviousOdometer);
 
     // RN-ABA-01/02 — posto interno/externo + fornecedor. EXTERNO explícito exige supplier (422); INTERNO
     // proíbe supplier (422); supplier cross-tenant/inexistente → 400 (resolver server-side).
@@ -227,6 +227,10 @@ export class FuelLogService {
     }
 
     const { stationType, supplierId } = await this.resolveStationAndSupplierForUpdate(actor, existing, body);
+    const odometer = parseOptionalOdometer(body.odometer);
+    if (odometer !== undefined) {
+      await this.assertOdometerMonotonic(actor, existing.vehicleId, odometer);
+    }
     const input: UpdateFuelLogInput = {
       tenantId: actor.tenantId,
       fuelLogId: parseRequiredUuid(fuelLogId, "fuelLogId"),
@@ -235,7 +239,7 @@ export class FuelLogService {
       fuelType: parseOptionalFuelType(body.fuel_type ?? body.fuelType),
       liters: parseOptionalLiters(body.liters),
       totalValue: parseOptionalTotalValue(body.total_value ?? body.totalValue),
-      odometer: parseOptionalOdometer(body.odometer),
+      odometer,
       station: parseOptionalStation(body.station),
       stationType,
       supplierId,
@@ -402,8 +406,25 @@ export class FuelLogService {
   // R1.2 — odometer is monotonic non-decreasing per vehicle. On create the new
   // reading must be >= the highest already recorded for the vehicle (F1 scope:
   // checked against fuel_logs only).
-  private async assertOdometerMonotonic(tenantId: string, vehicleId: string, odometer: number): Promise<void> {
-    const maxOdometer = await this.repository.maxOdometerForVehicle(tenantId, vehicleId);
+  private async assertOdometerMonotonic(
+    actor: FuelLogActorContext,
+    vehicleId: string,
+    odometer: number,
+    checkManualHistory = true,
+  ): Promise<void> {
+    const [maxOdometer, maxTraccarOdometer] = await Promise.all([
+      checkManualHistory ? this.repository.maxOdometerForVehicle(actor.tenantId, vehicleId) : Promise.resolve(undefined),
+      this.references.maxTraccarOdometer?.(actor, vehicleId) ?? Promise.resolve(undefined),
+    ]);
+
+    if (maxTraccarOdometer !== undefined && odometer < maxTraccarOdometer) {
+      throw new FuelLogError(
+        422,
+        "FUEL_LOG_INVALID",
+        "odometer_regressive",
+        `Odômetro (${odometer}) deve ser ≥ à maior amostra válida do Traccar (${maxTraccarOdometer}).`,
+      );
+    }
 
     if (maxOdometer !== undefined && odometer < maxOdometer) {
       throw new FuelLogError(
@@ -551,6 +572,29 @@ function createDefaultReferenceResolvers(): FuelLogReferenceResolvers {
         return { id: supplier.id, name: supplier.name };
       } catch {
         return null;
+      }
+    },
+    maxTraccarOdometer: async (actor, vehicleId) => {
+      try {
+        const { createCoreSaasService } = await import("../core-saas/core-saas-runtime.js");
+        const { normalizeModuleKeys } = await import("../platform/platform-modules.service.js");
+        const { listVehicleTraccarOdometerSamplesPrisma, traccarSampleKm } = await import(
+          "../maintenance-orders/maintenance-order.fleet-odometer.js"
+        );
+        const { withTenantRls } = await import("../../database/rls.js");
+        const { prisma } = await import("../../database/prisma.js");
+        const core = await createCoreSaasService();
+        const tenant = await core.getTenantForActor(actor.tenantId, actor.tenantId);
+        const modules = normalizeModuleKeys(tenant.modules);
+        if (!modules.includes("vehicles") || !modules.includes("telemetry")) return undefined;
+
+        const samples = await withTenantRls(prisma, actor.tenantId, (tx) =>
+          listVehicleTraccarOdometerSamplesPrisma(tx, actor.tenantId, vehicleId),
+        );
+        const values = samples.map(traccarSampleKm).filter((value) => value > 0);
+        return values.length > 0 ? Math.max(...values) : undefined;
+      } catch {
+        return undefined;
       }
     },
     // Ω4C PR-08b — baixa de estoque do abastecimento INTERNO via InventoryService.createExitForSource

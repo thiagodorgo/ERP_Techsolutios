@@ -171,6 +171,10 @@ export function validateMaintenanceOrder(input: MaintenanceOrderDraft): Maintena
     errors.push({ field: "odometer", message: "Odômetro deve ser um número inteiro (0 ou mais)." });
   }
 
+  if (input.nextDueOdometer !== undefined && (!Number.isInteger(input.nextDueOdometer) || input.nextDueOdometer < 0)) {
+    errors.push({ field: "nextDueOdometer", message: "Quilometragem da próxima manutenção deve ser um inteiro (0 ou mais)." });
+  }
+
   const supplier = (input.supplier ?? "").trim();
   if (supplier && supplier.length > SUPPLIER_MAX) errors.push({ field: "supplier", message: `Fornecedor deve ter no máximo ${SUPPLIER_MAX} caracteres.` });
 
@@ -350,6 +354,16 @@ export function formatMaintenanceDate(value: string | null | undefined): string 
   return new Intl.DateTimeFormat("pt-BR", { day: "2-digit", month: "2-digit", year: "numeric" }).format(date);
 }
 
+export function formatOdometerSuggestion(suggestion: OdometerSuggestion): string {
+  const value = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 1 }).format(suggestion.suggestedOdometer);
+  if (suggestion.source === "traccar") {
+    const recordedAt = formatMaintenanceDate(suggestion.recordedAt);
+    return `${value} km pelo Traccar${recordedAt === "—" ? "" : ` em ${recordedAt}`}`;
+  }
+  if (suggestion.source === "fuel_log") return `${value} km em um abastecimento`;
+  return `${value} km em uma manutenção anterior`;
+}
+
 function adaptMaintenanceOrder(input: unknown): MaintenanceOrder | null {
   const item = readRecord(input);
   if (!item) return null;
@@ -372,6 +386,7 @@ function adaptMaintenanceOrder(input: unknown): MaintenanceOrder | null {
     supplier: readNullableString(item, ["supplier"]),
     odometer: readNullableNumber(item, ["odometer"]),
     nextDueAt: readNullableString(item, ["nextDueAt", "next_due_at"]),
+    nextDueOdometer: readNullableNumber(item, ["nextDueOdometer", "next_due_odometer"]),
     description: readString(item, ["description"]) ?? "",
     isActive: readBoolean(item, ["isActive", "is_active"]) ?? true,
     // Header da lista: Σ itens DERIVADOS server-side (0 quando ausente; nunca fabricado no cliente).

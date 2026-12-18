@@ -4,12 +4,21 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { FuelLogService } from "../src/modules/fuel-logs/fuel-log.service.js";
+import { InMemoryFuelLogRepository } from "../src/modules/fuel-logs/fuel-log.repository.js";
+import { MaintenanceOrderService } from "../src/modules/maintenance-orders/maintenance-order.service.js";
+import { InMemoryMaintenanceOrderRepository } from "../src/modules/maintenance-orders/maintenance-order.repository.js";
 import {
   resolveFleetEffectiveOdometer,
   resolveFleetEffectiveOdometerByVehicle,
   resolveFleetOdometerSuggestion,
   type TraccarOdometerSample,
 } from "../src/modules/maintenance-orders/maintenance-order.fleet-odometer.js";
+
+const TENANT_ID = "11111111-1111-4111-8111-111111111111";
+const USER_ID = "22222222-2222-4222-8222-222222222222";
+const VEHICLE_ID = "33333333-3333-4333-8333-333333333333";
+const ACTOR = { tenantId: TENANT_ID, userId: USER_ID, roles: [], permissions: [] };
 
 const SAMPLE: TraccarOdometerSample = {
   vehicleId: "v-1",
@@ -64,6 +73,70 @@ test("[CA-06] km manual funciona com telemetry desligado e não é sobrescrito",
     source: "maintenance_order",
     recordedAt: null,
   });
+});
+
+test("[CA-06] FuelLog e MaintenanceOrder preservam manual sem telemetria e recusam regressivo contra Traccar", async () => {
+  const traccarMaximum = async () => 12000;
+  const fuelRepository = new InMemoryFuelLogRepository();
+  const fuelReferences = {
+    resolveVehicle: async (_actor: unknown, id: string) => id === VEHICLE_ID,
+    maxTraccarOdometer: traccarMaximum,
+  };
+  const fuel = new FuelLogService(fuelRepository, fuelReferences);
+  await assert.rejects(
+    () => fuel.create(ACTOR, { vehicle_id: VEHICLE_ID, liters: 10, total_value: 50, odometer: 5000 }),
+    (error: unknown) => (error as { statusCode?: number }).statusCode === 422,
+  );
+
+  const maintenanceRepository = new InMemoryMaintenanceOrderRepository();
+  const maintenance = new MaintenanceOrderService(maintenanceRepository, {
+    resolveVehicle: async (_actor: unknown, id: string) => id === VEHICLE_ID,
+    enabledModulesForTenant: async () => ["vehicles", "telemetry"],
+    listTraccarOdometerSamples: async () => [SAMPLE],
+  });
+  await assert.rejects(
+    () => maintenance.create(ACTOR, { vehicle_id: VEHICLE_ID, type: "preventiva", description: "Revisão", odometer: 5000 }),
+    (error: unknown) => (error as { statusCode?: number }).statusCode === 422,
+  );
+
+  const manualOnlyReferences = {
+    resolveVehicle: async (_actor, id) => id === VEHICLE_ID,
+    maxTraccarOdometer: async () => undefined,
+  };
+  const manualFuelRepository = new InMemoryFuelLogRepository();
+  const fuelWithoutTelemetry = new FuelLogService(manualFuelRepository, manualOnlyReferences);
+  const accepted = await fuelWithoutTelemetry.create(ACTOR, {
+    vehicle_id: VEHICLE_ID,
+    liters: 10,
+    total_value: 50,
+    odometer: 5000,
+  });
+  assert.equal(accepted.fuelLog.odometer, 5000, "sem amostra Traccar o manual continua válido");
+  const fuelWithTelemetry = new FuelLogService(manualFuelRepository, fuelReferences);
+  await assert.rejects(
+    () => fuelWithTelemetry.update(ACTOR, accepted.fuelLog.id, { odometer: 5000 }),
+    (error: unknown) => (error as { statusCode?: number }).statusCode === 422,
+  );
+
+  const maintenanceManualRepository = new InMemoryMaintenanceOrderRepository();
+  const maintenanceWithoutTelemetry = new MaintenanceOrderService(maintenanceManualRepository, {
+    resolveVehicle: async (_actor: unknown, id: string) => id === VEHICLE_ID,
+    enabledModulesForTenant: async () => ["vehicles"],
+  });
+  const acceptedMaintenance = await maintenanceWithoutTelemetry.create(ACTOR, {
+    vehicle_id: VEHICLE_ID,
+    type: "preventiva",
+    description: "Revisão manual",
+    odometer: 5000,
+  });
+  const maintenanceWithTelemetry = new MaintenanceOrderService(maintenanceManualRepository, {
+    enabledModulesForTenant: async () => ["vehicles", "telemetry"],
+    listTraccarOdometerSamples: async () => [SAMPLE],
+  });
+  await assert.rejects(
+    () => maintenanceWithTelemetry.update(ACTOR, acceptedMaintenance.id, { odometer: 5000 }),
+    (error: unknown) => (error as { statusCode?: number }).statusCode === 422,
+  );
 });
 
 test("[CA-03/CA-07] alerta ignora Traccar quando um módulo está desligado", async () => {

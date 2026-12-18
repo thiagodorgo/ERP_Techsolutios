@@ -35,6 +35,8 @@ export type MaintenanceOrder = {
   readonly odometer?: number;
   // Ω4C PR-06 — data prevista da PRÓXIMA manutenção, por TEMPO (D-Ω4C-MANUT-NEXTDUE-NOTIF).
   readonly nextDueAt?: Date;
+  /** B-FROTA-TRACCAR-KM — limiar da preventiva por km, independente do alerta por data. */
+  readonly nextDueOdometer?: number;
   readonly description: string;
   readonly isActive: boolean;
   readonly createdBy?: string;
@@ -81,6 +83,7 @@ export type UpdateMaintenanceOrderInput = Partial<
     | "supplier"
     | "odometer"
     | "nextDueAt"
+    | "nextDueOdometer"
     | "description"
     | "isActive"
     | "updatedBy"

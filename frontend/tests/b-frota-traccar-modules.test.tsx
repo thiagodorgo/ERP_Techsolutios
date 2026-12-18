@@ -140,7 +140,14 @@ async function mount(modules: Mod[], subscription: unknown, { canManage }: { can
     container.parentNode?.removeChild(container);
   };
   leftover = unmount;
-  return { card, toggle, save, unmount, pageText: () => text(container).replace(/\s+/g, " ") };
+  return {
+    card,
+    toggle,
+    save,
+    unmount,
+    pageText: () => text(container).replace(/\s+/g, " "),
+    checkboxCount: () => elements(container, (element) => element.localName === "input").length,
+  };
 }
 
 test("[CA-01] Frota e Telemetria são controles independentes e ocultos sem permissão", async () => {
@@ -157,12 +164,11 @@ test("[CA-01] Frota e Telemetria são controles independentes e ocultos sem perm
 
   await page.unmount();
 
-  // Sem platform:modules:manage a tela é só consulta e os controles ficam desabilitados.
+  // Sem platform:modules:manage a tela é só consulta e os controles NÃO aparecem.
   const readonly = await mount(semAssinatura(["vehicles", "telemetry"]), null, { canManage: false });
 
   assert.match(readonly.pageText(), /Somente consulta/);
-  assert.equal(readonly.card("Frota").disabled, true, "Frota desabilitada sem permissão");
-  assert.equal(readonly.card("Telemetria").disabled, true, "Telemetria desabilitada sem permissão");
+  assert.equal(readonly.checkboxCount(), 0, "sem permissão nenhum controle de alteração é renderizado");
   const salvar = elements(dom.doc.body as unknown as MiniDomElement, (element) => element.localName === "button" && text(element).includes("Salvar alterações"))[0];
   assert.equal(salvar, undefined, "sem permissão não há botão Salvar alterações");
 
