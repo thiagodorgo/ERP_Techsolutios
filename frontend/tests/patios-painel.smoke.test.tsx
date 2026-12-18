@@ -19,6 +19,7 @@ import {
   validateStatisticsPeriod,
 } from "../src/modules/patios/dashboard/usePatiosStatistics";
 import type { PatiosStatistics, PatiosStatisticsPeriod } from "../src/modules/patios/dashboard/usePatiosStatistics";
+import { entryMonthProcessPath, legacyCardProcessPath } from "../src/modules/patios/dashboard/pages/PainelPatiosPage";
 
 // Ω5P PR-20 — PainelPatiosPage (/patios/painel) era a ÚNICA das 13 telas de Pátios sem teste companheiro.
 // PainelPatiosView é a presentational (props-driven, extraída de PainelPatiosPage — mesmo padrão de
@@ -560,4 +561,42 @@ test("Pendências Financeiras: card ativo com dica da união, zero honesto e fil
   assert.doesNotMatch(zeroCard ?? "", /disabled/);
   assert.match(zero, /<div class="pat-kpi__value">0<\/div>/);
   assert.match(zero, /<div class="pat-kpi__hint">—<\/div>/);
+});
+
+// N-951-1 (conferência do PR #951): o servidor recusa `type` com janela > 366 dias (400 `period_window_exceeded`,
+// `parsePatiosStatisticsQuery`) e a tela aceita qualquer período até hoje. A query só manda `type=situation` quando a
+// janela cabe em 366 dias; período maior volta ao pedido da main (sem `type`), que o servidor aceita, no painel e no CSV.
+test("N-951-1: período maior que 366 dias não manda type (o servidor recusaria com 400)", () => {
+  const long = { startDate: "2025-01-01", endDate: "2026-12-18" };
+  for (const query of [buildStatisticsQuery(long), buildStatisticsQuery(long, "apprehended", "csv")]) {
+    const params = new URLSearchParams(query.split("?")[1]);
+    assert.equal(params.get("type"), null, query);
+    assert.equal(params.get("startDate"), "2025-01-01");
+    assert.equal(params.get("endDate"), "2026-12-18");
+  }
+  // borda: 366 dias ainda manda type; 367 não
+  assert.equal(new URLSearchParams(buildStatisticsQuery({ startDate: "2025-01-01", endDate: "2026-01-02" }).split("?")[1]).get("type"), "situation");
+  assert.equal(new URLSearchParams(buildStatisticsQuery({ startDate: "2025-01-01", endDate: "2026-01-03" }).split("?")[1]).get("type"), null);
+});
+
+// N-951-2 (conferência do PR #951): para onde leva o clique nos 4 cartões do legado e nas 12 colunas de entradas.
+test("N-951-2: clique nos cartões e nas colunas leva à lista de processos com o filtro certo", () => {
+  const now = new Date(2026, 11, 18, 10, 0);
+  const months = [{ month: "2026-01" }, { month: "2026-06" }, { month: "2026-12" }];
+  assert.equal(legacyCardProcessPath("inYard", months, now), "/patios/processos?fila=em-patio&origem=painel");
+  assert.equal(legacyCardProcessPath("retired", months, now), "/patios/processos?fila=liberados&origem=painel");
+  assert.equal(
+    legacyCardProcessPath("totalEntries12m", months, now),
+    "/patios/processos?origem=painel&periodo_de=2026-01-01&periodo_ate=2026-12-18&periodo_campo=entrada",
+  );
+  assert.equal(
+    legacyCardProcessPath("currentMonthEntries", months, now),
+    "/patios/processos?origem=painel&periodo_de=2026-12-01&periodo_ate=2026-12-18&periodo_campo=entrada",
+  );
+  // sem série de 12 meses, os cartões de entradas não navegam (nada fabricado)
+  assert.equal(legacyCardProcessPath("totalEntries12m", [], now), null);
+  assert.equal(legacyCardProcessPath("currentMonthEntries", [], now), null);
+  // coluna de um mês fechado vai até o último dia; a do mês corrente, até hoje
+  assert.equal(entryMonthProcessPath("2026-02", now), "/patios/processos?origem=painel&periodo_de=2026-02-01&periodo_ate=2026-02-28&periodo_campo=entrada");
+  assert.equal(entryMonthProcessPath("2026-12", now), "/patios/processos?origem=painel&periodo_de=2026-12-01&periodo_ate=2026-12-18&periodo_campo=entrada");
 });

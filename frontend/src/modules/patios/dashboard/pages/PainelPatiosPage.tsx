@@ -71,26 +71,13 @@ export function PainelPatiosPage() {
     }
   }
 
-  function openProcessList(key: "totalEntries12m" | "currentMonthEntries" | "inYard" | "retired") {
-    if (key === "inYard") {
-      navigate("/patios/processos?fila=em-patio&origem=painel");
-      return;
-    }
-    if (key === "retired") {
-      navigate("/patios/processos?fila=liberados&origem=painel");
-      return;
-    }
-    const months = stats.statistics?.twelveMonthEntries ?? [];
-    const month = key === "currentMonthEntries" ? months.at(-1)?.month : months[0]?.month;
-    if (!month) return;
-    const start = `${month}-01`;
-    const end = key === "totalEntries12m" ? currentMonthPeriod().endDate : monthPeriod(month).endDate;
-    navigate(`/patios/processos?origem=painel&periodo_de=${start}&periodo_ate=${end}&periodo_campo=entrada`);
+  function openProcessList(key: LegacyCardKey) {
+    const path = legacyCardProcessPath(key, stats.statistics?.twelveMonthEntries ?? []);
+    if (path) navigate(path);
   }
 
   function openEntryMonth(month: string) {
-    const selected = monthPeriod(month);
-    navigate(`/patios/processos?origem=painel&periodo_de=${selected.startDate}&periodo_ate=${selected.endDate}&periodo_campo=entrada`);
+    navigate(entryMonthProcessPath(month));
   }
 
   return (
@@ -124,6 +111,29 @@ export function PainelPatiosPage() {
       exportError={exportError}
     />
   );
+}
+
+export type LegacyCardKey = "totalEntries12m" | "currentMonthEntries" | "inYard" | "retired";
+
+/**
+ * Para onde leva o clique em cada cartão do legado (N-951-2): "Em pátio" e "Retirados" abrem as filas da lista; os dois de
+ * entradas abrem a lista pela data de entrada (12 meses: do 1º mês da série até hoje; mês corrente: o último mês). Sem
+ * série, `null` (o clique não navega).
+ */
+export function legacyCardProcessPath(key: LegacyCardKey, months: readonly { readonly month: string }[], now: Date = new Date()): string | null {
+  if (key === "inYard") return "/patios/processos?fila=em-patio&origem=painel";
+  if (key === "retired") return "/patios/processos?fila=liberados&origem=painel";
+  const month = key === "currentMonthEntries" ? months.at(-1)?.month : months[0]?.month;
+  if (!month) return null;
+  const start = `${month}-01`;
+  const end = key === "totalEntries12m" ? currentMonthPeriod(now).endDate : monthPeriod(month, now).endDate;
+  return `/patios/processos?origem=painel&periodo_de=${start}&periodo_ate=${end}&periodo_campo=entrada`;
+}
+
+/** Clique numa coluna do gráfico de 12 meses: a lista pelas entradas daquele mês. */
+export function entryMonthProcessPath(month: string, now: Date = new Date()): string {
+  const selected = monthPeriod(month, now);
+  return `/patios/processos?origem=painel&periodo_de=${selected.startDate}&periodo_ate=${selected.endDate}&periodo_campo=entrada`;
 }
 
 function monthPeriod(month: string, now: Date = new Date()): PatiosStatisticsPeriod {

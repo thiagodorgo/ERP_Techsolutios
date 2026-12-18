@@ -88,9 +88,23 @@ export function currentMonthPeriod(now: Date = new Date()): PatiosStatisticsPeri
   return { startDate: `${year}-${month}-01`, endDate: `${year}-${month}-${pad2(now.getDate())}` };
 }
 
-/** Caminho da rota da 06a com o período, o indicador (quando há filtro) e o formato (quando é exportação). */
+/** Janela máxima que o servidor aceita com `type` (`MAX_ANALYTICS_WINDOW_DAYS`, 400 `period_window_exceeded`). */
+const MAX_SITUATION_WINDOW_DAYS = 366;
+
+function fitsSituationWindow(period: PatiosStatisticsPeriod): boolean {
+  const start = Date.parse(`${period.startDate}T00:00:00.000Z`);
+  const end = Date.parse(`${period.endDate}T00:00:00.000Z`);
+  return Number.isFinite(start) && Number.isFinite(end) && (end - start) / 86_400_000 <= MAX_SITUATION_WINDOW_DAYS;
+}
+
+/**
+ * Caminho da rota da 06a com o período, o indicador (quando há filtro) e o formato (quando é exportação). `type=situation`
+ * (cartões e 12 meses do legado) só vai quando a janela cabe em 366 dias; período maior segue o pedido sem `type`, que o
+ * servidor aceita (N-951-1).
+ */
 export function buildStatisticsQuery(period: PatiosStatisticsPeriod, indicator?: StatisticIndicatorKey | null, format?: StatisticsExportFormat): string {
-  const params = new URLSearchParams({ startDate: period.startDate, endDate: period.endDate, type: "situation" });
+  const params = new URLSearchParams({ startDate: period.startDate, endDate: period.endDate });
+  if (fitsSituationWindow(period)) params.set("type", "situation");
   if (indicator) params.set("indicator", indicator);
   if (format) params.set("format", format);
   return `/patios/dashboard/summary?${params.toString()}`;
