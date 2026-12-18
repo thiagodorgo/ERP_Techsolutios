@@ -8,7 +8,10 @@ import {
   PRESENTATION_ADMIN_BORN_BLOCKED,
   ROLE_PERMISSIONS,
 } from "../src/modules/core-saas/permissions/catalog.js";
-import { LEGACY_ACCESS_PERMISSION_KEYS } from "../src/modules/core-saas/permissions/legacy-access.catalog.js";
+import {
+  FLEET_SCREEN_PERMISSION_KEYS,
+  LEGACY_ACCESS_PERMISSION_KEYS,
+} from "../src/modules/core-saas/permissions/legacy-access.catalog.js";
 
 // B-LEG-M11-07 — M5 herancaAdmM1107: a herança de permissões dos administradores é provada por CATÁLOGO
 // (fonte única, sem banco e sem ator onipotente). Fatos medidos em catalog.ts:
@@ -32,6 +35,12 @@ const blocked = (): KeySet =>
 const withoutBlocked = (keys: readonly string[]): string[] =>
   keys.filter((key) => !blocked().has(key));
 
+// B-FROTA-SEG (CA-01) — as 8 telas de Frota saem da HERANÇA dos três administradores (governo por
+// acesso nominal): `ROLE_PERMISSIONS` dos admin deriva do catálogo MENOS as chaves de tela de Frota.
+const fleetScreens = (): KeySet => new Set(FLEET_SCREEN_PERMISSION_KEYS as readonly string[]);
+const withoutFleetScreens = (keys: readonly string[]): string[] =>
+  keys.filter((key) => !fleetScreens().has(key));
+
 // B-LEG-M10-05p — exceção nominal e FECHADA: `legacy_import:write` NÃO é herança de super_admin
 // (fica fora de DEFAULT_ADMIN_PERMISSIONS), mas entra nominalmente em tenant_admin e platform_admin.
 // Não pertence a DELEGATED_ONLY_PERMISSIONS nem a PRESENTATION_ADMIN_BORN_BLOCKED (05p-2.2.1).
@@ -50,27 +59,31 @@ const AUCTION_SEND_LOT_BORN_BLOCKED: readonly string[] = ["auction:send_lot"];
 // fora de DEFAULT_ADMIN_PERMISSIONS, então nenhum dos três administradores a deriva; só concessão explícita.
 const SUPPLIERS_WORKSHOP_BORN_BLOCKED: readonly string[] = ["suppliers:workshop"];
 
-const expectedSuperAdmin = withoutBlocked([...catalog()]).filter(
-  (key) =>
-    ![
-      ...LEGACY_IMPORT_WRITE_EXCEPTION,
-      ...CATALOG_ONLY_NO_ROLE,
-      ...AUCTION_SEND_LOT_BORN_BLOCKED,
-      ...SUPPLIERS_WORKSHOP_BORN_BLOCKED,
-    ].includes(key),
+const expectedSuperAdmin = withoutFleetScreens(
+  withoutBlocked([...catalog()]).filter(
+    (key) =>
+      ![
+        ...LEGACY_IMPORT_WRITE_EXCEPTION,
+        ...CATALOG_ONLY_NO_ROLE,
+        ...AUCTION_SEND_LOT_BORN_BLOCKED,
+        ...SUPPLIERS_WORKSHOP_BORN_BLOCKED,
+      ].includes(key),
+  ),
 );
 const expectedPlatformAdmin = [...expectedSuperAdmin, ...LEGACY_IMPORT_WRITE_EXCEPTION];
 const delegatedOnly = (): KeySet => new Set(DELEGATED_ONLY_PERMISSIONS as readonly string[]);
 // R4 (decisoes-dono.md:1393): tenant_admin = catálogo sem `platform:`, sem as só-delegáveis e sem as
 // catalog-only (mobile:tow:intake), COM as 4 born-blocked.
-const expectedTenantAdmin = [...catalog()].filter(
-  (key) =>
-    !key.startsWith("platform:") &&
-    !delegatedOnly().has(key) &&
-    !M01_ADMIN_BORN_BLOCKED.has(key as never) &&
-    !CATALOG_ONLY_NO_ROLE.includes(key) &&
-    !AUCTION_SEND_LOT_BORN_BLOCKED.includes(key) &&
-    !SUPPLIERS_WORKSHOP_BORN_BLOCKED.includes(key),
+const expectedTenantAdmin = withoutFleetScreens(
+  [...catalog()].filter(
+    (key) =>
+      !key.startsWith("platform:") &&
+      !delegatedOnly().has(key) &&
+      !M01_ADMIN_BORN_BLOCKED.has(key as never) &&
+      !CATALOG_ONLY_NO_ROLE.includes(key) &&
+      !AUCTION_SEND_LOT_BORN_BLOCKED.includes(key) &&
+      !SUPPLIERS_WORKSHOP_BORN_BLOCKED.includes(key),
+  ),
 );
 
 const sorted = (set: KeySet): string[] => [...set].sort();

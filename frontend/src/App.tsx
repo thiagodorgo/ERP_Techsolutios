@@ -376,7 +376,9 @@ export function App() {
               path="/cadastros/viaturas"
               element={
                 <PermissionGuard permissions={["vehicles:read"]}>
-                  <ViaturasPage />
+                  <PermissionGuard permissions={["screen:registry.vehicles"]}>
+                    <ViaturasPage />
+                  </PermissionGuard>
                 </PermissionGuard>
               }
             />
@@ -588,7 +590,9 @@ export function App() {
               path="/fleet/fuel"
               element={
                 <PermissionGuard permissions={["fuel_logs:read"]}>
-                  <AbastecimentoPage />
+                  <PermissionGuard permissions={["screen:fleet.fuel"]}>
+                    <AbastecimentoPage />
+                  </PermissionGuard>
                 </PermissionGuard>
               }
             />
@@ -596,7 +600,9 @@ export function App() {
               path="/fleet/maintenance"
               element={
                 <PermissionGuard permissions={["maintenance_orders:read"]}>
-                  <ManutencaoPage />
+                  <PermissionGuard permissions={["screen:fleet.maintenance"]}>
+                    <ManutencaoPage />
+                  </PermissionGuard>
                 </PermissionGuard>
               }
             />
@@ -604,7 +610,9 @@ export function App() {
               path="/fleet/fines"
               element={
                 <PermissionGuard permissions={["fines:read"]}>
-                  <MultasPage />
+                  <PermissionGuard permissions={["screen:fleet.fines"]}>
+                    <MultasPage />
+                  </PermissionGuard>
                 </PermissionGuard>
               }
             />
@@ -612,7 +620,9 @@ export function App() {
               path="/fleet/insurance"
               element={
                 <PermissionGuard permissions={["insurance_policies:read"]}>
-                  <SegurosPage />
+                  <PermissionGuard permissions={["screen:fleet.insurance"]}>
+                    <SegurosPage />
+                  </PermissionGuard>
                 </PermissionGuard>
               }
             />
@@ -620,7 +630,9 @@ export function App() {
               path="/fleet/damages"
               element={
                 <PermissionGuard permissions={["damages:read"]}>
-                  <DanosPage />
+                  <PermissionGuard permissions={["screen:fleet.damages"]}>
+                    <DanosPage />
+                  </PermissionGuard>
                 </PermissionGuard>
               }
             />
@@ -628,7 +640,9 @@ export function App() {
               path="/fleet/statement"
               element={
                 <PermissionGuard permissions={["professional_statements:read"]}>
-                  <ExtratoProfissionalPage />
+                  <PermissionGuard permissions={["screen:fleet.statement"]}>
+                    <ExtratoProfissionalPage />
+                  </PermissionGuard>
                 </PermissionGuard>
               }
             />
@@ -636,7 +650,9 @@ export function App() {
               path="/fleet/statement/:operatorProfileId"
               element={
                 <PermissionGuard permissions={["professional_statements:read"]}>
-                  <ExtratoProfissionalPage />
+                  <PermissionGuard permissions={["screen:fleet.statementDetail"]}>
+                    <ExtratoProfissionalPage />
+                  </PermissionGuard>
                 </PermissionGuard>
               }
             />

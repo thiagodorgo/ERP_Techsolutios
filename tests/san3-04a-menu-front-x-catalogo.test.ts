@@ -163,7 +163,7 @@ function sidebarFor(role: TenantRole, nav: NavByRole = NAV_BY_ROLE, kindFor: typ
 // dono `B-SAN3-06a`). Qualquer outro negado → falha; entrada que deixou de ser negada → falha (não apodrece).
 const ALLOWLIST_MENU: Record<string, { negados: string[]; pendencia: string }> = {
   manager: { negados: ["Sessões"], pendencia: "P-SAN3-04A-MENU-RESIDUAL (manager × sessions:read)" },
-  field_technician: { negados: ["Seguros", "Estoque"], pendencia: "P-SAN3-04A-MENU-RESIDUAL (operator×field_technician fundidos)" },
+  field_technician: { negados: ["Estoque"], pendencia: "P-SAN3-04A-MENU-RESIDUAL (operator×field_technician fundidos)" },
 };
 
 for (const role of CANON_TENANT) {
@@ -225,6 +225,6 @@ test("[mutação] tirar o ramo Estoque de roleKindFor → inventory cai em gesto
   const semEstoque = { ...ROLE_KIND_FOR, rules: ROLE_KIND_FOR.rules.filter((r) => !r.terms.some((and) => and.some((a) => a.atom === "Estoque"))) };
   const { kind, negados } = sidebarFor("inventory", NAV_BY_ROLE, (roles) => roleKindFor(roles, semEstoque));
   assert.equal(kind, "gestor");
-  assert.ok(negados.length >= 20, `esperava ≥ 20 negados; veio ${negados.length}: ${negados.join(", ")}`);
-  assert.ok(negados.includes("Viaturas"));
+  assert.ok(negados.length >= 14, `esperava ≥ 14 negados; veio ${negados.length}: ${negados.join(", ")}`);
+  assert.equal(negados.includes("Viaturas"), false, "Viaturas sem tela nominal permanece oculta mesmo na mutacao");
 });
