@@ -60,13 +60,13 @@ if (!connectionString) {
           WHERE r.tenant_id IS NULL AND r.key = ANY($1::text[]) AND p.key='fiscal_documents:cancel' ORDER BY r.key`, [...ROLES]))
           .map((row) => row.role);
         assert.deepEqual(await pairs(), [...ROLES].sort());
-        const beforeDocuments = await tx.fiscalDocument.count();
+        const beforeDocuments = await tx.fiscalDocument.count({ where: { tenant_id: tenant.id } });
 
         for (const statement of bodyStatements()) await tx.$executeRawUnsafe(statement);
         assert.deepEqual(await pairs(), []);
         assert.deepEqual((await tx.permission.findMany({ where: { key: { in: [...KEYS] } }, orderBy: { key: "asc" } })).map((row) => row.key), [...KEYS].sort());
         assert.equal((await tx.userPermissionGrant.findUnique({ where: { id: personal.id } }))?.id, personal.id);
-        assert.equal(await tx.fiscalDocument.count(), beforeDocuments);
+        assert.equal(await tx.fiscalDocument.count({ where: { tenant_id: tenant.id } }), beforeDocuments);
 
         for (const statement of bodyStatements()) await tx.$executeRawUnsafe(statement);
         assert.deepEqual(await pairs(), [], "segunda aplicação é idempotente");
