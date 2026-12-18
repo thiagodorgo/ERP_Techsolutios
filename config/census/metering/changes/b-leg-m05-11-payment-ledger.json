@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m05-11-payment-ledger",
+  "reason": "B-LEG-M05-11 F2 cria ledger, parcelas e outbox de cobranca com RLS forcado por tenant; entram no censo de medicao.",
+  "decisionRef": "B-LEG-M05-11-F2",
+  "operations": [
+    { "kind": "include", "table": "billing_provider_reconciliations" },
+    { "kind": "include", "table": "impound_payment_ledger_parts" },
+    { "kind": "include", "table": "impound_payment_ledgers" },
+    { "kind": "include", "table": "patio_charge_outbox" }
+  ]
+}

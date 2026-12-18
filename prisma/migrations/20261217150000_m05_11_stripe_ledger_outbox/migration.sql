@@ -168,7 +168,7 @@ CREATE TABLE "billing_provider_reconciliation_decisions" (
   "decided_at" TIMESTAMPTZ(6) NOT NULL DEFAULT now(),
   CONSTRAINT "billing_provider_reconciliation_decisions_pkey" PRIMARY KEY ("id"),
   CONSTRAINT "billing_provider_reconciliation_decisions_note_check" CHECK (btrim("note") <> ''),
-  CONSTRAINT "billing_provider_reconciliation_decisions_reconciliation_id_fkey" FOREIGN KEY ("reconciliation_id") REFERENCES "billing_provider_reconciliations"("id") ON DELETE RESTRICT ON UPDATE CASCADE
+  CONSTRAINT "billing_provider_reconciliation_decisions_reconciliation_fkey" FOREIGN KEY ("reconciliation_id") REFERENCES "billing_provider_reconciliations"("id") ON DELETE RESTRICT ON UPDATE CASCADE
 );
 CREATE UNIQUE INDEX "billing_provider_reconciliation_decisions_reconciliation_id_key" ON "billing_provider_reconciliation_decisions"("reconciliation_id");
 
@@ -202,5 +202,8 @@ CREATE POLICY "impound_payment_ledger_parts_tenant_isolation" ON "impound_paymen
 ALTER TABLE "patio_charge_outbox" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "patio_charge_outbox" FORCE ROW LEVEL SECURITY;
 CREATE POLICY "patio_charge_outbox_tenant_isolation" ON "patio_charge_outbox" USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid) WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
+ALTER TABLE "billing_provider_reconciliations" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "billing_provider_reconciliations" FORCE ROW LEVEL SECURITY;
+CREATE POLICY "billing_provider_reconciliations_tenant_isolation" ON "billing_provider_reconciliations" USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid) WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
 
 COMMIT;
