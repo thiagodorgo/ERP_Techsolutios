@@ -46,12 +46,17 @@ const CATALOG_ONLY_NO_ROLE: readonly string[] = ["mobile:tow:intake"];
 // excluded de DEFAULT_ADMIN_PERMISSIONS, então super_admin/platform_admin/tenant_admin derivam SEM a chave.
 const AUCTION_SEND_LOT_BORN_BLOCKED: readonly string[] = ["auction:send_lot"];
 
+// B-FROTA-COMPRAS fatia (a) — `suppliers:workshop` nasce BLOQUEADA (D-DONO-1312-SEM-PERMISSAO-NAO-APARECE):
+// fora de DEFAULT_ADMIN_PERMISSIONS, então nenhum dos três administradores a deriva; só concessão explícita.
+const SUPPLIERS_WORKSHOP_BORN_BLOCKED: readonly string[] = ["suppliers:workshop"];
+
 const expectedSuperAdmin = withoutBlocked([...catalog()]).filter(
   (key) =>
     ![
       ...LEGACY_IMPORT_WRITE_EXCEPTION,
       ...CATALOG_ONLY_NO_ROLE,
       ...AUCTION_SEND_LOT_BORN_BLOCKED,
+      ...SUPPLIERS_WORKSHOP_BORN_BLOCKED,
     ].includes(key),
 );
 const expectedPlatformAdmin = [...expectedSuperAdmin, ...LEGACY_IMPORT_WRITE_EXCEPTION];
@@ -64,7 +69,8 @@ const expectedTenantAdmin = [...catalog()].filter(
     !delegatedOnly().has(key) &&
     !M01_ADMIN_BORN_BLOCKED.has(key as never) &&
     !CATALOG_ONLY_NO_ROLE.includes(key) &&
-    !AUCTION_SEND_LOT_BORN_BLOCKED.includes(key),
+    !AUCTION_SEND_LOT_BORN_BLOCKED.includes(key) &&
+    !SUPPLIERS_WORKSHOP_BORN_BLOCKED.includes(key),
 );
 
 const sorted = (set: KeySet): string[] => [...set].sort();
