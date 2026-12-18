@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "total": 278,
+  "total": 281,
   "lexical": [
     "20260521000000_init_core_saas",
     "20260527000000_add_user_role_assignments",
@@ -274,12 +274,15 @@
     "20261214211500_authority_location_notice",
     "20261215100000_m10_01p_authority_photo_flag",
     "20261215100000_m10_05p_legacy_import_write_permission",
+    "20261215120000_link_process_print_to_versioned_document",
     "20261216000000_add_auction_lot_dispatch",
+    "20261216093000_add_terms_print_permission",
     "20261216120000_tow_intake_action_receipts",
     "20261216130000_historical_attachments_variant",
     "20261216160000_fleet_screen_permissions",
     "20261217020000_impound_hold_void_and_revoke_admin_grants",
-    "20261218110000_legacy_import_tenant_lease"
+    "20261218110000_legacy_import_tenant_lease",
+    "20261218120000_add_maintenance_order_supplier_id"
   ],
   "inputOrder": [
     "20260521000000_init_core_saas",
@@ -559,6 +562,9 @@
     "20261214150000_grant_mobile_tow_intake",
     "20261216120000_tow_intake_action_receipts",
     "20261216160000_fleet_screen_permissions",
+    "20261215120000_link_process_print_to_versioned_document",
+    "20261216093000_add_terms_print_permission",
+    "20261218120000_add_maintenance_order_supplier_id",
     "20261218110000_legacy_import_tenant_lease"
   ]
 }
