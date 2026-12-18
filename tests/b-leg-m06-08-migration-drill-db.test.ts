@@ -81,7 +81,8 @@ test("T-01b migração é transacional, superset integral e documenta rollback",
   const migrationCodes = [...executable.matchAll(/'([A-Z0-9_]+)'/g)].map((match) => match[1]!);
   assert.deepEqual(migrationCodes, [...oldCodes, ...auctionCodes]);
   assert.equal(new Set(migrationCodes).size, 40);
-  assert.equal(await definition(), await expectedDefinition([...oldCodes, ...auctionCodes]));
+  // Depois do deploy inteiro, a última migração que recria o CHECK é a do M05_E07 (20261218010000).
+  assert.equal(await definition(), await expectedDefinition([...oldCodes, ...auctionCodes, ...m05E07Codes]));
 });
 
 test("T-01c rollback volta a 31 códigos e reaplicação aceita os nove AUC_* sob papel sem bypass", async () => {
