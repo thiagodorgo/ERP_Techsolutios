@@ -29,7 +29,11 @@ import {
   resolveHistoricalAttachmentOrigin,
   type HistoricalAttachmentOrigin,
 } from "../../legacy-archive/historical-attachment-origin.js";
-import { legacyIssueKeyRef } from "../legacy-import-issues.service.js";
+import {
+  legacyIssueKeyRef,
+  mergeLegacyImportIssueReasons,
+  upsertLegacyImportIssuePreservingReasons,
+} from "../legacy-import-issues.service.js";
 import type { LegacyImportIssueDraft } from "../legacy-import-issues.types.js";
 import { HISTORICAL_ATTACHMENT_OBJECT_CONFLICT, LegacyMediaIngestError } from "../media/ingest-error.js";
 import type { LegacyMediaObjectStore } from "../media/ingest.js";
@@ -296,28 +300,13 @@ async function applySlice(
     }
 
     for (const issue of mergeLegacyM02MediaIssueDrafts(issues)) {
-      await tx.legacyImportIssue.upsert({
-        where: {
-          tenant_id_import_batch_id_source_table_source_key_ref_issue_code: {
-            tenant_id: tenantId,
-            import_batch_id: input.importBatchId,
-            source_table: issue.sourceTable,
-            source_key_ref: issue.sourceKeyRef,
-            issue_code: issue.issueCode,
-          },
-        },
-        create: {
-          tenant_id: tenantId,
-          import_batch_id: input.importBatchId,
-          source_table: issue.sourceTable,
-          source_key_ref: issue.sourceKeyRef,
-          issue_code: issue.issueCode,
-          severity: issue.severity,
-          reason: issue.reason,
-          created_by: input.actorUserId ?? null,
-          updated_by: input.actorUserId ?? null,
-        },
-        update: {},
+      // B-GRV-LEGADO-CONTEUDO: a razão nova de uma passada seguinte entra sem apagar a primeira; pendência já
+      // decidida não muda (a razão nova fica só no histórico).
+      await upsertLegacyImportIssuePreservingReasons(tx, {
+        tenantId,
+        importBatchId: input.importBatchId,
+        issue,
+        actorUserId: input.actorUserId ?? null,
       });
     }
 
@@ -524,16 +513,13 @@ async function resolveCustody(
  * motivos se unem por `;`, sem repetição, na ordem de chegada. Pura.
  */
 export function mergeLegacyM02MediaIssueDrafts(drafts: readonly LegacyImportIssueDraft[]): LegacyImportIssueDraft[] {
-  const merged = new Map<string, { readonly draft: LegacyImportIssueDraft; readonly reasons: string[] }>();
+  const merged = new Map<string, { readonly draft: LegacyImportIssueDraft; readonly reason: string }>();
   for (const draft of drafts) {
     const key = JSON.stringify([draft.sourceTable, draft.sourceKeyRef, draft.issueCode]);
-    const entry = merged.get(key) ?? { draft, reasons: [] };
-    for (const reason of draft.reason.split(";")) {
-      if (reason !== "" && !entry.reasons.includes(reason)) entry.reasons.push(reason);
-    }
-    merged.set(key, entry);
+    const entry = merged.get(key) ?? { draft, reason: "" };
+    merged.set(key, { draft: entry.draft, reason: mergeLegacyImportIssueReasons(entry.reason, draft.reason) });
   }
-  return [...merged.values()].map(({ draft, reasons }) => ({ ...draft, reason: reasons.join(";") }));
+  return [...merged.values()].map(({ draft, reason }) => ({ ...draft, reason }));
 }
 
 function orphanIssue(sourceSystem: string, piece: PlannedLegacyM02MediaPiece): LegacyImportIssueDraft {

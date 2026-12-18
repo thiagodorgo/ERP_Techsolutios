@@ -227,7 +227,13 @@ if (!connectionString) {
     // B-LEG-M08-06b (decisoes-dono.md:1197): o deploy inteiro inclui a migração seguinte
     // (20261212190000_make_exit_document_party_optional), que acrescenta o 4º CHECK — "sem pessoa, sem papel e
     // sem dado pessoal". FULL, STEP_DELTAS e os itens (b)/(c) seguem com os 3 CHECKs deste arquivo.
-    assert.deepEqual(await catalog(), { ...FULL, checks: 4 }, "o deploy deixa o catálogo completo (3 CHECKs + o do 06b)");
+    // B-LEG-M02-12a: o deploy inteiro também aplica 20261215120000_link_process_print_to_versioned_document,
+    // que acrescenta o 5º FK (tenant_id, versioned_document_id) e o 5º índice nomeado a esta MESMA tabela.
+    assert.deepEqual(
+      await catalog(),
+      { ...FULL, checks: 4, fks: FULL.fks + 1, indexes: FULL.indexes + 1 },
+      "o deploy deixa o catálogo completo (3 CHECKs + o do 06b; +1 FK +1 índice da 12a)",
+    );
     const fourth = (await db.$queryRawUnsafe(
       `SELECT con.conname, pg_get_constraintdef(con.oid) AS def FROM pg_constraint con
          JOIN pg_class c ON c.oid = con.conrelid JOIN pg_namespace n ON n.oid = c.relnamespace

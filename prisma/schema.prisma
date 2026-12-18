@@ -1881,6 +1881,10 @@ model MaintenanceOrder {
   completed_at  DateTime?              @db.Timestamptz(6)
   cost          Decimal?               @db.Decimal(20, 6)
   supplier      String?
+  // B-FROTA-COMPRAS fatia (a) — fornecedor TIPADO da manutenção (oficina ligada ao cadastro). Nullable: o texto
+  // livre `supplier` fica como rótulo legado compatível. FK COMPOSTA (tenant_id, supplier_id) -> suppliers RESTRICT
+  // (mesmo desenho de FuelLog.supplier_id): só referencia fornecedor do MESMO tenant.
+  supplier_id   String?                @db.Uuid
   odometer      Int?
   // Ω4C PR-06 — data prevista da PRÓXIMA manutenção, por TEMPO (D-Ω4C-MANUT-NEXTDUE-NOTIF). Nullable; quando
   // informada, o service dispara UMA ScheduledNotification via o motor PR-04 (dedupe por client_action_id
@@ -1894,12 +1898,14 @@ model MaintenanceOrder {
   updated_at    DateTime               @default(now()) @updatedAt @db.Timestamptz(6)
   tenant        Tenant                 @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   vehicle       Vehicle                @relation(fields: [tenant_id, vehicle_id], references: [tenant_id, id], onDelete: Restrict)
+  linked_supplier Supplier?            @relation(fields: [tenant_id, supplier_id], references: [tenant_id, id], onDelete: Restrict, map: "maintenance_orders_tenant_id_supplier_id_fkey")
   items         MaintenanceOrderItem[]
 
   @@unique([tenant_id, id])
   @@index([tenant_id, vehicle_id, status])
   @@index([tenant_id, status, scheduled_for])
   @@index([tenant_id, created_at])
+  @@index([tenant_id, supplier_id])
   @@map("maintenance_orders")
 }
 
@@ -2580,6 +2586,9 @@ model Supplier {
   phone      String?
   address    String?
   category   String?
+  // B-FROTA-COMPRAS fatia (a) — oficina ligada ao cadastro (E-CRIT-01: `category` segue texto livre, sem enum/CHECK).
+  is_workshop          Boolean  @default(false)
+  workshop_specialties String[] @default([])
   notes      String?
   status     String    @default("active")
   is_active  Boolean   @default(true)
@@ -2591,6 +2600,8 @@ model Supplier {
   // Ω4C PR-05 — relação inversa (virtual) do fornecedor do abastecimento externo; a coluna FK vive
   // só em fuel_logs (D-Ω4C-FUEL-SUPPLIER).
   fuelLogs   FuelLog[]
+  // B-FROTA-COMPRAS fatia (a) — relação inversa do fornecedor tipado da manutenção (FK em maintenance_orders).
+  maintenance_orders MaintenanceOrder[]
   // B-LEG-M09-01 — reboques/equipamentos e motoristas do prestador terceirizado (FK composta nos filhos).
   provider_vehicles ProviderVehicle[]
   tow_drivers       TowDriver[]
@@ -4814,16 +4825,21 @@ model ProcessDocumentPrint {
   with_personal_data Boolean  @default(false)
   printed_by         String   @db.Uuid
   printed_at         DateTime @default(now()) @db.Timestamptz(6)
+  // B-LEG-M02-12 — vínculo com a versão imutável (ImpoundProcessDocument) que prova o CONTEÚDO impresso.
+  // NULL só para impressões históricas anteriores ao bloco; toda nova emissão preenche obrigatoriamente.
+  versioned_document_id String? @db.Uuid
 
   tenant         Tenant            @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   process        ImpoundProcess    @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict)
   party          Party?            @relation(fields: [tenant_id, party_id], references: [tenant_id, id], onDelete: Restrict)
   party_role_row ProcessPartyRole? @relation(fields: [tenant_id, party_role_id], references: [tenant_id, id], onDelete: Restrict)
+  versioned_document ImpoundProcessDocument? @relation("PrintVersionedDocument", fields: [tenant_id, versioned_document_id], references: [tenant_id, id], onDelete: Restrict)
 
   @@unique([tenant_id, id])
   @@index([tenant_id, process_id, printed_at])
   @@index([tenant_id, party_id])
   @@index([tenant_id, printed_by, printed_at])
+  @@index([tenant_id, versioned_document_id], map: "process_document_prints_tenant_versioned_document_idx")
   @@map("process_document_prints")
 }
 
@@ -5288,6 +5304,7 @@ model ImpoundProcessDocument {
   tenant        Tenant         @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   process       ImpoundProcess @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict)
   issuer_user   User?          @relation("ImpoundProcessDocumentIssuer", fields: [tenant_id, issued_by], references: [tenant_id, id], onDelete: Restrict)
+  document_prints ProcessDocumentPrint[] @relation("PrintVersionedDocument")
 
   @@unique([tenant_id, id])
   @@unique([tenant_id, document_id, version])

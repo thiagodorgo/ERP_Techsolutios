@@ -3,7 +3,7 @@ import { useState } from "react";
 
 import { Alert, Button, Checkbox, Input, Modal } from "../../../../components/ui";
 import { ApiError } from "../../../../services/api/client";
-import { validateSupplier } from "../suppliers.adapter";
+import { parseWorkshopSpecialties, validateSupplier } from "../suppliers.adapter";
 import { createSupplier, updateSupplier } from "../suppliers.service";
 import type { SupplierCreatePayload, SupplierField, SupplierItem, SuppliersApiContext } from "../suppliers.types";
 
@@ -15,6 +15,7 @@ const FIELD_ID: Record<string, string> = {
   address: "supplier-field-address",
   category: "supplier-field-category",
   notes: "supplier-field-notes",
+  workshopSpecialties: "supplier-field-workshop-specialties",
 };
 
 const gridStyle: CSSProperties = {
@@ -31,8 +32,12 @@ export function SupplierFormModal({
   context,
   onClose,
   onSaved,
+  canManageWorkshop = false,
 }: {
   readonly supplier: SupplierItem | null;
+  // `suppliers:workshop` (nasce bloqueada). Sem a chave, os campos de oficina não aparecem
+  // e não vão no corpo (D-DONO-1312: escondido, não desabilitado).
+  readonly canManageWorkshop?: boolean;
   readonly context: SuppliersApiContext;
   readonly onClose: () => void;
   readonly onSaved: (saved?: SupplierItem) => void;
@@ -48,6 +53,8 @@ export function SupplierFormModal({
   const [category, setCategory] = useState(supplier?.category ?? "");
   const [notes, setNotes] = useState(supplier?.notes ?? "");
   const [isActive, setIsActive] = useState(supplier?.isActive ?? true);
+  const [isWorkshop, setIsWorkshop] = useState(supplier?.isWorkshop ?? false);
+  const [specialtiesText, setSpecialtiesText] = useState((supplier?.workshopSpecialties ?? []).join(", "));
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<SupplierField, string>>>({});
   const [serverError, setServerError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -61,6 +68,9 @@ export function SupplierFormModal({
       address: address.trim() || undefined,
       category: category.trim() || undefined,
       notes: notes.trim() || undefined,
+      ...(canManageWorkshop
+        ? { isWorkshop, workshopSpecialties: isWorkshop ? parseWorkshopSpecialties(specialtiesText) : [] }
+        : {}),
     };
   }
 
@@ -122,6 +132,26 @@ export function SupplierFormModal({
             <div style={fullWidth}>
               <Checkbox label="Fornecedor ativo" checked={isActive} onChange={(event) => setIsActive(event.target.checked)} />
             </div>
+          ) : null}
+          {canManageWorkshop ? (
+            <>
+              <div style={fullWidth}>
+                <Checkbox label="É oficina" checked={isWorkshop} onChange={(event) => setIsWorkshop(event.target.checked)} />
+              </div>
+              {isWorkshop ? (
+                <div style={fullWidth}>
+                  <Field
+                    id={FIELD_ID.workshopSpecialties}
+                    label="Especialidades da oficina"
+                    value={specialtiesText}
+                    onChange={setSpecialtiesText}
+                    error={fieldErrors.workshopSpecialties}
+                    autoComplete="off"
+                    helper="Separe por vírgula. Ex.: Mecânica, Elétrica, Funilaria"
+                  />
+                </div>
+              ) : null}
+            </>
           ) : null}
           <label className="ui-field" style={fullWidth}>
             <span>Observações</span>

@@ -781,6 +781,26 @@ const PROHIBITED_PROJECTION_KEY =
   /^(?:token|access[_-]?token|refresh[_-]?token|authorization|bearer|password|secret|bucket|storage[_-]?key|file[_-]?url|absolute[_-]?path|local[_-]?path|path|base64|file[_-]?data|binary|tenant[_-]?id)$/i;
 const BASE64_DATA_URI = /^data:[^;,]+;base64,/i;
 const RAW_BASE64_VALUE = /^(?:[A-Za-z0-9+/]{4}){16,}(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+// B-GRV-LEGADO-CONTEUDO (E1-01, D-DONO-1812-RESPOSTAS-1045 item 1): base64 cru só é recusado quando a
+// decodificação estrita começa por assinatura de arquivo desta lista FECHADA. Texto legítimo que apenas tem
+// a forma lexical de base64 (descrição longa sem espaço, hash hexadecimal) passa byte a byte.
+const LEGACY_RAW_BASE64_FILE_SIGNATURES: readonly string[] = [
+  "ffd8ff", // JPEG
+  "89504e47", // PNG
+  "47494638", // GIF
+  "25504446", // PDF
+  "504b0304", // ZIP / Office
+  "52494646", // RIFF / WEBP
+  "424d", // BMP
+];
+
+function isLegacyRawBase64File(compact: string): boolean {
+  if (!RAW_BASE64_VALUE.test(compact)) return false;
+  const decoded = Buffer.from(compact, "base64");
+  if (decoded.toString("base64") !== compact) return false;
+  const head = decoded.subarray(0, 8).toString("hex");
+  return LEGACY_RAW_BASE64_FILE_SIGNATURES.some((signature) => head.startsWith(signature));
+}
 
 export class LegacyArchiveProjectionError extends Error {
   readonly code = "invalid_legacy_archive_projection";
@@ -828,7 +848,7 @@ function assertSafeJson(value: unknown, path: string): void {
   if (value === null || typeof value === "number" || typeof value === "boolean") return;
   if (typeof value === "string") {
     const compact = value.replace(/\s/g, "");
-    if (BASE64_DATA_URI.test(value) || RAW_BASE64_VALUE.test(compact)) {
+    if (BASE64_DATA_URI.test(value) || isLegacyRawBase64File(compact)) {
       throw new LegacyArchiveProjectionError(`base64_value_not_allowed:${path}`);
     }
     assertSerializedJsonIsSafe(value, path);
