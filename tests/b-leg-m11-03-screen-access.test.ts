@@ -10,6 +10,7 @@ import {
 } from "../src/modules/navigation/screen-access.registry.js";
 import { requirePermission } from "../src/modules/core-saas/middleware/rbac.middleware.js";
 import { PERMISSION_CATALOG, ROLE_PERMISSIONS } from "../src/modules/core-saas/permissions/catalog.js";
+import { FLEET_SCREEN_PERMISSION_KEYS } from "../src/modules/core-saas/permissions/legacy-access.catalog.js";
 
 const PUBLIC_OR_REDIRECT_ROUTES = new Set([
   "/login",
@@ -35,7 +36,11 @@ test("A-03: todas as telas atuais têm chave estável no catálogo versionado", 
   assert.equal(new Set(SCREEN_ACCESS_CATALOG.map((screen) => screen.permission)).size, SCREEN_ACCESS_CATALOG.length);
   assert.ok(SCREEN_ACCESS_CATALOG.every((screen) => screen.permission === `screen:${screen.id}`));
   assert.ok(TENANT_SCREEN_PERMISSION_KEYS.every((permission) => PERMISSION_CATALOG.includes(permission)));
-  assert.ok(TENANT_SCREEN_PERMISSION_KEYS.every((permission) => ROLE_PERMISSIONS.legacy_consultation.includes(permission)));
+  assert.ok(
+    TENANT_SCREEN_PERMISSION_KEYS.filter(
+      (permission) => !(FLEET_SCREEN_PERMISSION_KEYS as readonly string[]).includes(permission),
+    ).every((permission) => ROLE_PERMISSIONS.legacy_consultation.includes(permission)),
+  );
   assert.ok(ROLE_PERMISSIONS.legacy_complement_void_impound.every((permission) => !permission.startsWith("screen:")));
 
   const migrationsDir = new URL("../prisma/migrations/", import.meta.url);

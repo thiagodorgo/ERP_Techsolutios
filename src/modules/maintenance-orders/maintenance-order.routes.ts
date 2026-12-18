@@ -22,6 +22,7 @@ export const MAINTENANCE_ORDER_PERMISSIONS = {
   create: "maintenance_orders:create",
   update: "maintenance_orders:update",
 } as const;
+const MAINTENANCE_SCREEN_PERMISSION = "screen:fleet.maintenance" as const;
 
 export function createMaintenanceOrderRouter(
   resolveService: MaintenanceOrderServiceResolver = createDefaultMaintenanceOrderService,
@@ -35,6 +36,7 @@ export function createMaintenanceOrderRouter(
   router.get(
     "/maintenance-orders",
     requirePermission(MAINTENANCE_ORDER_PERMISSIONS.read),
+    requirePermission(MAINTENANCE_SCREEN_PERMISSION),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.list(request));
     }),
@@ -43,6 +45,7 @@ export function createMaintenanceOrderRouter(
   router.post(
     "/maintenance-orders",
     requirePermission(MAINTENANCE_ORDER_PERMISSIONS.create),
+    requirePermission(MAINTENANCE_SCREEN_PERMISSION),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.create(request));
     }),
@@ -53,6 +56,7 @@ export function createMaintenanceOrderRouter(
   router.get(
     "/maintenance-orders/odometer-suggestion",
     requirePermission(MAINTENANCE_ORDER_PERMISSIONS.read),
+    requirePermission(MAINTENANCE_SCREEN_PERMISSION),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.odometerSuggestion(request));
     }),
@@ -61,6 +65,7 @@ export function createMaintenanceOrderRouter(
   router.get(
     "/maintenance-orders/:maintenanceOrderId",
     requirePermission(MAINTENANCE_ORDER_PERMISSIONS.read),
+    requirePermission(MAINTENANCE_SCREEN_PERMISSION),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.get(request));
     }),
@@ -69,6 +74,7 @@ export function createMaintenanceOrderRouter(
   router.patch(
     "/maintenance-orders/:maintenanceOrderId",
     requirePermission(MAINTENANCE_ORDER_PERMISSIONS.update),
+    requirePermission(MAINTENANCE_SCREEN_PERMISSION),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.update(request));
     }),
@@ -79,6 +85,7 @@ export function createMaintenanceOrderRouter(
   router.get(
     "/maintenance-orders/:maintenanceOrderId/items",
     requirePermission(MAINTENANCE_ORDER_PERMISSIONS.read),
+    requirePermission(MAINTENANCE_SCREEN_PERMISSION),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.listItems(request));
     }),
@@ -87,6 +94,7 @@ export function createMaintenanceOrderRouter(
   router.post(
     "/maintenance-orders/:maintenanceOrderId/items",
     requirePermission(MAINTENANCE_ORDER_PERMISSIONS.create),
+    requirePermission(MAINTENANCE_SCREEN_PERMISSION),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.addItem(request));
     }),
@@ -95,6 +103,7 @@ export function createMaintenanceOrderRouter(
   router.patch(
     "/maintenance-orders/:maintenanceOrderId/items/:itemId",
     requirePermission(MAINTENANCE_ORDER_PERMISSIONS.update),
+    requirePermission(MAINTENANCE_SCREEN_PERMISSION),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.updateItem(request));
     }),
@@ -103,6 +112,7 @@ export function createMaintenanceOrderRouter(
   router.delete(
     "/maintenance-orders/:maintenanceOrderId/items/:itemId",
     requirePermission(MAINTENANCE_ORDER_PERMISSIONS.update),
+    requirePermission(MAINTENANCE_SCREEN_PERMISSION),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.removeItem(request));
     }),
