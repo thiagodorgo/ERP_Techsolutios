@@ -43,6 +43,7 @@ export function FornecedoresPage() {
 
   const canCreate = can("suppliers:create");
   const canUpdate = can("suppliers:update");
+  const canManageWorkshop = can("suppliers:workshop");
 
   const context = useMemo(
     () => ({
@@ -84,7 +85,18 @@ export function FornecedoresPage() {
       header: "Categoria",
       sortable: true,
       sortValue: (supplier) => supplier.category ?? "",
-      render: (supplier) => supplier.category ?? <span style={mutedStyle}>—</span>,
+      render: (supplier) =>
+        supplier.isWorkshop ? (
+          <span
+            style={{ display: "inline-flex", alignItems: "center", gap: "var(--space-6)" }}
+            title={supplier.workshopSpecialties.length > 0 ? `Especialidades: ${supplier.workshopSpecialties.join(", ")}` : undefined}
+          >
+            <Chip tone="info">Oficina</Chip>
+            {supplier.category ?? null}
+          </span>
+        ) : (
+          supplier.category ?? <span style={mutedStyle}>—</span>
+        ),
     },
     {
       key: "status",
@@ -197,6 +209,7 @@ export function FornecedoresPage() {
           key={editing?.id ?? "new"}
           supplier={editing}
           context={context}
+          canManageWorkshop={canManageWorkshop}
           onClose={closeModal}
           onSaved={() => {
             closeModal();

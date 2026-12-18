@@ -216,6 +216,9 @@ export class InMemorySupplierRepository implements SupplierRepository {
       ...input,
       id: randomUUID(),
       isActive: input.isActive ?? true,
+      // Mesmo padrão do banco (20261218120000): não é oficina e sem especialidades.
+      isWorkshop: input.isWorkshop ?? false,
+      workshopSpecialties: [...(input.workshopSpecialties ?? [])],
       createdAt: now,
       updatedAt: now,
     };
