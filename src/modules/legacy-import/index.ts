@@ -1,6 +1,7 @@
 export * from "./legacy-import-issues.routes.js";
 export * from "./legacy-import-issues.service.js";
 export * from "./legacy-import-issues.types.js";
+export * from "./legacy-media-upload.routes.js";
 export * from "./importers/m08.import.js";
 export * from "./importers/m08.js";
 export * from "./reconciliation.engine.js";

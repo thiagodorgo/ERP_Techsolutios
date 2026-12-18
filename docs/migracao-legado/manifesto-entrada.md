@@ -52,6 +52,30 @@ Os metadados de proveniência são validados antes de ler os arquivos de tabela:
 
 Chaves desconhecidas e nomes de tabela inválidos são recusados sem reproduzir esses valores no erro. O motivo e a posição estrutural continuam disponíveis, sem conteúdo do recibo privado.
 
+### Seção opcional `transfers` (B-GRV-MIGRACAO-MIDIA)
+
+Quando o dump do banco ou a mídia chegam pelo envio da virada (link temporário multipart), o recibo declara cada
+arquivo enviado numa lista `transfers`:
+
+```json
+{
+  "transfers": [
+    { "kind": "database", "upload_id": "uuid-do-envio", "size_bytes": 4096, "sha256": "64-caracteres-hexadecimais" }
+  ]
+}
+```
+
+- chaves exatas `kind`, `upload_id`, `size_bytes` e `sha256`; qualquer outra chave é recusada;
+- `kind` só `database` ou `media`;
+- `upload_id` é o UUID do envio, em minúsculas, sem repetir na lista;
+- `size_bytes` é inteiro maior que zero, até 5 GiB;
+- `sha256` tem 64 caracteres hexadecimais minúsculos.
+
+A seção é opcional: sem ela, o manifesto sai igual ao de antes. Com ela, a saída repete a lista validada em
+`transfers`. O lote só segue quando o servidor confere que cada `upload_id` declarado é da mesma organização e do
+mesmo lote, está concluído e tem o mesmo tamanho e o mesmo SHA-256 (`transfer_not_ready` ou `transfer_mismatch`,
+sem escrita nenhuma). O recibo nunca traz endereço de armazenamento, chave de objeto nem link de envio.
+
 ## Formato de cada arquivo de tabela
 
 Cada `file` é um NDJSON em UTF-8, com fim de linha LF ou CRLF:
@@ -145,5 +169,6 @@ Nenhuma destas recusas ecoa nome, valor, caminho ou hash: a mensagem traz só o 
 - campo não reconhecido ou indício de segredo;
 - nome de tabela inválido (sem ecoar o valor recebido);
 - `captured_at`, `timezone` ou `encoding` fora do formato de proveniência acima.
+- `transfers` que não é lista, com chave fora das quatro, `kind` fora de `database`/`media`, `upload_id` que não é UUID ou repetido, `size_bytes` fora de 1 byte a 5 GiB ou `sha256` inválido.
 
 Não existe modo tolerante. A divergência é registrada para apuração e o bruto continua preservado.

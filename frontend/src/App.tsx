@@ -5,7 +5,7 @@ import { PermissionGuard } from "./guards/PermissionGuard";
 import { AppProviders } from "./providers/AppProviders";
 import { useAuth } from "./providers/AuthProvider";
 import { usePermissions } from "./providers/PermissionProvider";
-import { canAccessLeiloes } from "./layouts/appSidebarNav";
+import { canAccessExitQueue, canAccessLeiloes } from "./layouts/appSidebarNav";
 import { ErrorState } from "./components/ui";
 import { AppShell } from "./layouts/AppShell";
 import { PlatformLayout } from "./layouts/PlatformLayout";
@@ -97,6 +97,9 @@ const LiberacoesPage = lazy(() => import("./modules/patios/release/pages/Liberac
 const NotificacoesPage = lazy(() => import("./modules/patios/notifications/pages/NotificacoesPage").then((m) => ({ default: m.NotificacoesPage })));
 const ApresentacoesPage = lazy(() => import("./modules/patios/presentations/pages/ApresentacoesPage").then((m) => ({ default: m.ApresentacoesPage })));
 // Ω5P PR-15a — funil de Leilões (governado por impound:read; o dossiê hospeda o painel de leilão).
+// B-LEG-M01-01 (fatia 01c) — filas das saídas sem retirada pelo proprietário: Outros destinos e Ordens judiciais.
+const OtherDestinationsPage = lazy(() => import("./modules/patios/processes/pages/OtherDestinationsPage").then((m) => ({ default: m.OtherDestinationsPage })));
+const JudicialRemovalsPage = lazy(() => import("./modules/patios/processes/pages/JudicialRemovalsPage").then((m) => ({ default: m.JudicialRemovalsPage })));
 const LeiloesPage = lazy(() => import("./modules/patios/auction/pages/LeiloesPage").then((m) => ({ default: m.LeiloesPage })));
 // Ω5P PR-20 — Painel gerencial dos Pátios (dashboard consolidado; governado por impound:read, REUSADA).
 const PainelPatiosPage = lazy(() => import("./modules/patios/dashboard/pages/PainelPatiosPage").then((m) => ({ default: m.PainelPatiosPage })));
@@ -215,6 +218,34 @@ export function LeiloesRouteGuard({ children }: { readonly children: ReactNode }
   if (isLoading) return null;
   if (!isAuthenticated) return <Navigate to="/login" replace />;
   if (!canAccessLeiloes(permissions, session?.user?.backendRoles)) {
+    return (
+      <ErrorState
+        title="Acesso não autorizado"
+        detail="Seu usuário não possui permissão para visualizar esta área."
+      />
+    );
+  }
+  return <>{children}</>;
+}
+
+// B-LEG-M01-01 (fatia 01c, E-01C-04) — a rota de cada fila de saída usa o MESMO predicado do menu e da ação
+// (`canAccessExitQueue`): TODAS as permissões da fila (impound:read E a chave de operação da própria fila) e, para perfil
+// legacy_*, também a chave de tela — a mesma regra do servidor. O 403 segue como rede de segurança.
+export function ExitQueueRouteGuard({
+  permissions: required,
+  screenPermission,
+  children,
+}: {
+  readonly permissions: readonly string[];
+  readonly screenPermission: string;
+  readonly children: ReactNode;
+}) {
+  const { isAuthenticated, isLoading, session } = useAuth();
+  const { permissions } = usePermissions();
+
+  if (isLoading) return null;
+  if (!isAuthenticated) return <Navigate to="/login" replace />;
+  if (!canAccessExitQueue(permissions, session?.user?.backendRoles, required, screenPermission)) {
     return (
       <ErrorState
         title="Acesso não autorizado"
@@ -543,6 +574,28 @@ export function App() {
                 <PermissionGuard permissions={["impound:read"]}>
                   <LiberacoesPage />
                 </PermissionGuard>
+              }
+            />
+            <Route
+              path="/patios/outros-destinos"
+              element={
+                <ExitQueueRouteGuard
+                  permissions={["impound:read", "impound:read_other_destinations"]}
+                  screenPermission="screen:patios.otherDestinations"
+                >
+                  <OtherDestinationsPage />
+                </ExitQueueRouteGuard>
+              }
+            />
+            <Route
+              path="/patios/ordens-judiciais"
+              element={
+                <ExitQueueRouteGuard
+                  permissions={["impound:read", "impound:read_judicial_removals"]}
+                  screenPermission="screen:patios.judicialRemovals"
+                >
+                  <JudicialRemovalsPage />
+                </ExitQueueRouteGuard>
               }
             />
             <Route

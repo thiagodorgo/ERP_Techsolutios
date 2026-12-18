@@ -83,6 +83,13 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
       readonly debtsSettled: boolean;
       readonly reconciliationConsistent: boolean;
     } | undefined>,
+    private reconcileRemovalExitForStart?: (input: {
+      readonly tenantId: string;
+      readonly processId: string;
+      readonly releaseId: string;
+      readonly occurredAt: Date;
+      readonly actorId?: string;
+    }) => Promise<unknown>,
   ) {}
 
   async loadReleaseRequirements(tenantId: string, processId: string): Promise<readonly RequirementSnapshot[] | undefined> {
@@ -177,6 +184,13 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
         occurredAt: input.occurredAt,
         actorId: input.actorId,
       },
+    });
+    await this.reconcileRemovalExitForStart?.({
+      tenantId: input.tenantId,
+      processId: input.processId,
+      releaseId: release.id,
+      occurredAt: input.occurredAt,
+      actorId: input.actorId,
     });
     return { release, checks: this.checksFor(input.tenantId, release.id) };
   }

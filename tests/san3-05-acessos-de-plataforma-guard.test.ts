@@ -1084,12 +1084,12 @@ const NOVAS: ReadonlyMap<string, string> = new Map([
   // B-PROV-MODELOS-PATIO (Emenda EM-711): as 8 chaves de yard-checklist.provisioning.ts, geradas da saída de
   // `node scripts/san3-05-acessos-de-plataforma.mjs .` no head do bloco; o mesmo conjunto do change-file b-prov-modelos-patio-t13.json.
   [
-    k("L1", "src/modules/checklists/yard-checklist.provisioning.ts", "-.assertTenantContext", "tx", "RAW-SQL($queryRawUnsafe) OPACO", "?", "PARAMETRO(tx)", "×1"),
-    "B-PROV-MODELOS-PATIO: assertTenantContext lê o GUC para conferir que o contexto de tenant bate com o tenantId informado; tx recebido de transação com setTenantRlsContext como 1ª instrução.",
+    k("L1", "src/modules/checklists/yard-checklist.legacy-baseline.ts", "-.assertTenantContext", "tx", "RAW-SQL($queryRawUnsafe) OPACO", "?", "PARAMETRO(tx)", "×1"),
+    "B-PROV-MODELOS-PATIO (movida 1:1 para yard-checklist.legacy-baseline.ts no B-GRV-VEICULO-CUSTODIA-VIRADA, para o importador do legado não alcançar fila/job): assertTenantContext lê o GUC para conferir que o contexto de tenant bate com o tenantId informado; tx recebido de transação com setTenantRlsContext como 1ª instrução.",
   ],
   [
-    k("L1", "src/modules/checklists/yard-checklist.provisioning.ts", "-.lockTenantRow", "tx", "RAW-SQL($queryRaw) OPACO", "?", "PARAMETRO(tx)", "×1"),
-    "B-PROV-MODELOS-PATIO: lockTenantRow trava a linha da organização com FOR UPDATE antes de provisionar; tenants é tabela GLOBAL sem RLS; tx recebido de transação com contexto RLS.",
+    k("L1", "src/modules/checklists/yard-checklist.legacy-baseline.ts", "-.lockTenantRow", "tx", "RAW-SQL($queryRaw) OPACO", "?", "PARAMETRO(tx)", "×1"),
+    "B-PROV-MODELOS-PATIO (movida 1:1 para yard-checklist.legacy-baseline.ts no B-GRV-VEICULO-CUSTODIA-VIRADA, para o importador do legado não alcançar fila/job): lockTenantRow trava a linha da organização com FOR UPDATE antes de provisionar; tenants é tabela GLOBAL sem RLS; tx recebido de transação com contexto RLS.",
   ],
   [
     k("L1", "src/modules/checklists/yard-checklist.provisioning.ts", "-.organizationRuleExists", "tx", "RAW-SQL($queryRawUnsafe)", "checklist_applicability_rules", "PARAMETRO(tx)", "×1"),
@@ -1276,16 +1276,16 @@ const NOVAS: ReadonlyMap<string, string> = new Map([
   // B-LEG-M02-04a — as 3 chaves L2 do fechamento de diárias dentro da transação da liberação.
   // Coladas da saída do gerador no head do bloco; gerador e WRAPPERS intocados.
   [
-    k("L2", "src/modules/charging/charge.accrual.service.ts", "new PrismaChargeRepository(client)", "PARAMETRO(client)", "×1"),
-    "B-LEG-M02-04a: closeDailiesInReleaseTransaction recebe o client de consumeReleaseAtomic (PrismaReleaseRepository), que RlsPrismaReleaseRepository abre com withTenantRls(input.tenantId, ...) — o setter do GUC da organização é a primeira instrução da transação (src/database/rls.ts); ChargeService.accrueProcess grava as diárias da liberação na MESMA transação, sem client raiz. PARAMETRO(client) é a forma do cliente por parâmetro (o tx da liberação). Provado em tests/b-leg-m02-04-release-db.test.ts (T-07).",
+    k("L2", "src/modules/charging/charge.accrual.service.ts", "new PrismaChargeRepository(client)", "PARAMETRO(client)", "×2"),
+    "B-LEG-M09-03c: closeDailiesInReleaseTransaction e reconcileRemovalTariffInReleaseTransaction recebem o mesmo client de consumeReleaseAtomic (PrismaReleaseRepository), aberto por RlsPrismaReleaseRepository com withTenantRls(input.tenantId, ...); o setter do GUC da organização é a primeira instrução. As diárias e a reconciliação da remoção rodam na MESMA transação da liberação, sem client raiz. Provado em tests/b-leg-m02-04-release-db.test.ts (T-07) e tests/leg-m09-03c-removal-exit-rezone-db.test.ts (T06–T08).",
   ],
   [
-    k("L2", "src/modules/charging/charge.accrual.service.ts", "new PrismaPriceTableRepository(client)", "PARAMETRO(client)", "×1"),
-    "B-LEG-M02-04a: mesmo client/tx de withTenantRls(input.tenantId, ...) de consumeReleaseAtomic; resolvePublishedPriceTableIdsScoped usa o PrismaPriceTableRepository escopado à organização dentro da MESMA transação da liberação, sem client raiz. PARAMETRO(client) é a forma do cliente por parâmetro (o tx da liberação). Provado em tests/b-leg-m02-04-release-db.test.ts (T-07).",
+    k("L2", "src/modules/charging/charge.accrual.service.ts", "new PrismaPriceTableRepository(client)", "PARAMETRO(client)", "×2"),
+    "B-LEG-M09-03c: os dois helpers da liberação usam o mesmo client/tx de withTenantRls(input.tenantId, ...); a resolução das tabelas publicadas permanece escopada à organização dentro da MESMA transação da liberação, sem client raiz. Provado em tests/b-leg-m02-04-release-db.test.ts (T-07) e tests/leg-m09-03c-removal-exit-rezone-db.test.ts (T06–T08).",
   ],
   [
-    k("L2", "src/modules/charging/charge.accrual.service.ts", "new PrismaTariffRepository(client)", "PARAMETRO(client)", "×1"),
-    "B-LEG-M02-04a: mesmo client/tx de withTenantRls(input.tenantId, ...) de consumeReleaseAtomic; resolveTariff usa o PrismaTariffRepository para resolver a tarifa ativa dentro da MESMA transação da liberação (serializada por FOR UPDATE do processo), sem client raiz. PARAMETRO(client) é a forma do cliente por parâmetro (o tx da liberação). Provado em tests/b-leg-m02-04-release-db.test.ts (T-07).",
+    k("L2", "src/modules/charging/charge.accrual.service.ts", "new PrismaTariffRepository(client)", "PARAMETRO(client)", "×2"),
+    "B-LEG-M09-03c: os dois helpers da liberação usam o mesmo client/tx de withTenantRls(input.tenantId, ...); resolveTariff obtém a tarifa ativa dentro da MESMA transação serializada pela trava do processo, sem client raiz. Provado em tests/b-leg-m02-04-release-db.test.ts (T-07) e tests/leg-m09-03c-removal-exit-rezone-db.test.ts (T06–T08).",
   ],
 
   // B-LEG-M06-01 01c0: os acessos novos do servidor dos números de Leilões, coladas da saída do
@@ -1366,6 +1366,24 @@ const NOVAS: ReadonlyMap<string, string> = new Map([
   [
     k("L2", "src/modules/impound/impound-prisma.repository.ts", "new PrismaYardRepository(this.client)", "INJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound-prisma.repository.ts:new PrismaImpoundRepository(executor) PARAMETRO(executor))", "×1"),
     "B-LEG-M01-05a: mesma instância já inventariada, com origem transitiva atualizada para o executor sob GUC do helper atômico.",
+  ],
+  // B-GRV-VEICULO-CUSTODIA-VIRADA: as 4 chaves novas, da saída do guarda no head do bloco; o mesmo conjunto do
+  // change-file b-grv-custodia-virada-t13.json.
+  [
+    k("L1", "src/modules/checklists/yard-checklist.legacy-baseline.ts", "-.ensureLegacyYardChecklistV1Templates", "tx.checklistTemplate", "checklistTemplate.create", "checklist_templates", "PARAMETRO(tx)", "×1"),
+    "B-GRV-VEICULO-CUSTODIA-VIRADA: cria a versão 1 do legado (modelo oculto, archived) da própria organização sob o tx recebido de transação com contexto RLS (assertTenantContext + lockTenantRow no início da função); tenant_id do ator do lote nos dados.",
+  ],
+  [
+    k("L1", "src/modules/checklists/yard-checklist.legacy-baseline.ts", "-.ensureLegacyYardChecklistV1Templates", "tx.checklistTemplateComponent", "checklistTemplateComponent.createMany", "checklist_template_components", "PARAMETRO(tx)", "×1"),
+    "B-GRV-VEICULO-CUSTODIA-VIRADA: cria os componentes da versão 1 do legado no mesmo tx com contexto RLS; tenant_id nos dados.",
+  ],
+  [
+    k("L1", "src/modules/checklists/yard-checklist.legacy-baseline.ts", "-.legacyBaselineExists", "tx", "RAW-SQL($queryRawUnsafe)", "checklist_templates", "PARAMETRO(tx)", "×1"),
+    "B-GRV-VEICULO-CUSTODIA-VIRADA: confere se a versão 1 do legado do tipo já existe, com tenant_id = $1 parametrizado, no tx recebido de transação com contexto RLS; só leitura.",
+  ],
+  [
+    k("L1", "src/modules/legacy-import/importers/legacy-custody-timeline.ts", "-.readLegacyCustodyEvents", "tx", "RAW-SQL($queryRaw)", "custody_events", "PARAMETRO(tx)", "×1"),
+    "B-GRV-VEICULO-CUSTODIA-VIRADA: lê os eventos LEGACY_IMPORT do veículo na cadeia assinada com tenant_id parametrizado no WHERE, no tx da fatia do importador (withTenantRls); só leitura. Provado em tests/b-grv-custodia-virada-db.test.ts (T-06, papel sem bypass e superusuário).",
   ],
 ]);
 
