@@ -96,6 +96,15 @@ export class PrismaAuctionRepository implements AuctionRepository {
     };
   }
 
+  // B-LEG-M06-01c-P2 (P2-1.3) — leitura do evento pelo par tenant+id com eventFromDb.
+  async getEvent(tenantId: string, eventId: string): Promise<AuctionEventRecord | undefined> {
+    const row = await this.client.auctionEvent.findFirst({
+      where: { tenant_id: tenantId, id: eventId },
+      include: { branch: { select: { name: true } } },
+    });
+    return row ? eventFromDb(row) : undefined;
+  }
+
   async listEdicts(tenantId: string, processId: string): Promise<readonly AuctionEdict[]> {
     const rows = await this.client.auctionEdict.findMany({
       where: { tenant_id: tenantId, process_id: processId },
@@ -1142,6 +1151,10 @@ export class RlsPrismaAuctionRepository implements AuctionRepository {
 
   getState(tenantId: string, processId: string): Promise<AuctionStateSnapshot | undefined> {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaAuctionRepository(tx).getState(tenantId, processId));
+  }
+
+  getEvent(tenantId: string, eventId: string): Promise<AuctionEventRecord | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaAuctionRepository(tx).getEvent(tenantId, eventId));
   }
 
   listEdicts(tenantId: string, processId: string): Promise<readonly AuctionEdict[]> {

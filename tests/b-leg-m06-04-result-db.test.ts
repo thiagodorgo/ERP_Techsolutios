@@ -248,7 +248,8 @@ if (!connectionString) {
     // B — recordResults (origin MANUAL explícito + lot_number/external_ref via itemBody).
     const ctxB = await seed("T-11-B", "AUCTION_ELIGIBLE");
     await toLotted(ctxB, 1);
-    const b = await auction.recordResults(actor(ctxB), randomUUID(), {
+    const eventB = await createEvent(ctxB);
+    const b = await auction.recordResults(actor(ctxB), eventB, {
       results: [{ process_id: ctxB.processId, round_number: 1, outcome: "SOLD", sold_amount: "8000.00", winner_ref: "Arrematante B", sale_note_reference: "NF-B", lot_number: "L-B-1", external_ref: "EXT-B" }],
     });
     assert.equal(b.appliedCount, 1, "recordResults SOLD deve aplicar");

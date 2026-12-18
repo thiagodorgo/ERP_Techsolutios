@@ -269,18 +269,9 @@
       "lista-sem-detalhe"
     ],
     "/patios/processos": [
-      "header-ausente",
-      "header-proprio",
       "acoes-na-linha",
-      "sem-acesso",
-      "desatualizado",
       "vazio",
-      "erro",
-      "lista-sem-detalhe"
-    ],
-    "/patios/processos/:processId": [
-      "header-ausente",
-      "header-proprio"
+      "erro"
     ],
     "/patios/liberacoes": [
       "header-ausente",
@@ -294,19 +285,8 @@
     ],
     "/patios/notificacoes": [
       "sem-acesso",
-      "desatualizado",
       "vazio",
       "erro"
-    ],
-    "/patios/leiloes": [
-      "header-ausente",
-      "header-proprio",
-      "acoes-na-linha",
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro",
-      "lista-sem-detalhe"
     ],
     "/patios/perfis": [
       "header-ausente",

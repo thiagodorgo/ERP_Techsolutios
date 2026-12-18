@@ -16,22 +16,22 @@
     "nota": "permissão no serviço; work_order não registrado em attachment-entity-resolver"
   },
   "GET /api/v1/auction-events": {
-    "classe": "NAO-ALCANCADA"
+    "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/auction-events/:eventId": {
-    "classe": "NAO-ALCANCADA"
+    "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/auction-events/:eventId/eligible": {
-    "classe": "NAO-ALCANCADA"
+    "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/auction-events/:eventId/lot-dispatches": {
-    "classe": "NAO-ALCANCADA"
+    "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/auction-events/:eventId/lots": {
-    "classe": "NAO-ALCANCADA"
+    "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/auction-events/summary": {
-    "classe": "NAO-ALCANCADA"
+    "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/audit-events": {
     "classe": "NAO-ALCANCADA"
