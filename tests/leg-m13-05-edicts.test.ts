@@ -26,6 +26,7 @@ import { AntiAbuse, InMemoryPortalAccessLogRepository, signAuthoritySession, typ
 import {
   createMemoryNotificationEdictService,
   getMemoryNotificationEdictRepositoryForTests,
+  NotificationEdictService,
   resetNotificationEdictRuntimeForTests,
 } from "../src/modules/reports/notification-edict.service.js";
 import type { NotificationEdictHistoricoSeed, NotificationEdictVivoSeed } from "../src/modules/reports/notification-edict.repository.js";
@@ -201,11 +202,18 @@ test("T-ED-HY-03 documento reusa o escaping comum de relatórios", () => {
   assert.doesNotMatch(source, /function html\(/);
 });
 
-test("T-ED-DOC-01 contrato explicita histórico vazio fail-closed no portal por unitIds", () => {
+// B-GRV-TESTES-914 (T-914-04): a frase do portal acompanha D-DONO-1812-EDITAL-HISTORICO-2 — a unidade manda e o
+// registro antigo sem unidade fica fora; nada de pátio nem de pátio padrão da unidade.
+test("T-ED-DOC-01 contrato do portal diz que o histórico entra só pela unidade (T-914-04)", () => {
   const source = readFileSync(new URL("../API_CONTRACTS.md", import.meta.url), "utf8");
   const line = source.split(/\r?\n/).find((candidate) => candidate.includes("/portal/v1/authority/reports/notification-edicts`"));
   assert.ok(line, "rota do edital da autoridade deve estar documentada");
-  assert.match(line, /braço histórico é vazio \(fail-closed\) quando o escopo vem por `unitIds`/);
+  assert.match(line, /registro antigo entra só pela unidade/);
+  assert.match(line, /UOP do recolhimento \(`ve_uop`\) com de-para único/);
+  assert.match(line, /promovido a processo vivo, vale a unidade da OS desse processo/);
+  assert.match(line, /sem unidade, com UOP ambígua ou sem de-para fica fora \(fail-closed\)/);
+  assert.match(line, /nem o pátio padrão da unidade/);
+  assert.doesNotMatch(line, /braço histórico é vazio/);
 });
 
 test("T-ED-01 console exige reports:read para lista e reports:export para documento", async (t) => {
@@ -405,4 +413,98 @@ test("T-ED-08 descendente entra e irmã fica fora; filtro cliente não amplia", 
   assert.equal(widened.status, 200);
   const widenedPayload = widened.json() as { data: { items: Array<{ plate: string | null }> } };
   assert.deepEqual(new Set(widenedPayload.data.items.map((item) => item.plate)), new Set(["PX-1", "PY-1"]));
+});
+
+// ── B-GRV-TESTES-914 — o filtro de pátio e de filial do console vale para os dois braços ─────────────────────
+const T914_YARD_1 = "a1a1a1a1-0000-4000-8000-000000000001";
+const T914_YARD_2 = "a2a2a2a2-0000-4000-8000-000000000002";
+const T914_BRANCH_1 = "b1b1b1b1-0000-4000-8000-000000000001";
+const T914_BRANCH_2 = "b2b2b2b2-0000-4000-8000-000000000002";
+const T914_UNIT = "c1c1c1c1-0000-4000-8000-000000000001";
+
+function seedT914World(): { promotedProcessId: string } {
+  const repo = getMemoryNotificationEdictRepositoryForTests();
+  const promotedProcessId = randomUUID();
+  repo.setVivo(ERP_TENANT, [
+    vivo({ plate: "V-Y1", branchId: T914_BRANCH_1, yardId: T914_YARD_1, unitId: T914_UNIT }),
+    vivo({ plate: "V-Y2", branchId: T914_BRANCH_1, yardId: T914_YARD_2 }),
+    vivo({ plate: "V-B2", branchId: T914_BRANCH_2 }),
+  ]);
+  repo.setHistorico(ERP_TENANT, [
+    historico({ plate: "H-Y1", branchId: T914_BRANCH_1, yardId: T914_YARD_1, unitId: T914_UNIT }),
+    historico({ plate: "H-Y2", branchId: T914_BRANCH_1, yardId: T914_YARD_2 }),
+    historico({ plate: "H-B2", branchId: T914_BRANCH_2 }),
+    historico({ plate: "H-SEM" }),
+    // O velho diz pátio 2; o processo vivo (sem edital no mês) está no pátio 1: vale o do processo.
+    historico({ plate: "H-PROMO", yardId: T914_YARD_2, promotedToProcessId: promotedProcessId, promotedScope: { branchId: T914_BRANCH_1, yardId: T914_YARD_1 } }),
+  ]);
+  return { promotedProcessId };
+}
+
+async function edictPlates(base: string, headers: Record<string, string>, filter: string): Promise<string[]> {
+  const res = await fetch(`${base}/api/v1/reports/notification-edicts?month=${MONTH}${filter}`, { headers: { ...headers, "x-permissions": "reports:read" } });
+  assert.equal(res.status, 200, `filtro ${filter} deveria responder 200`);
+  const payload = (await res.json()) as EdictListPayload;
+  return payload.data.items.map((item) => item.plate ?? "").sort();
+}
+
+test("T-914-01 filtro de pátio e de filial vale para os dois braços", async (t) => {
+  const { base, headers } = await erpApp(t);
+  seedT914World();
+
+  assert.deepEqual(await edictPlates(base, headers, `&yard_id=${T914_YARD_1}`), ["H-PROMO", "H-Y1", "V-Y1"], "pátio 1: vivo e antigo do pátio 1, e o promovido pelo pátio do processo");
+  assert.deepEqual(await edictPlates(base, headers, `&yard_id=${T914_YARD_2}`), ["H-Y2", "V-Y2"], "pátio 2 não vê o promovido que o velho punha no pátio 2");
+  assert.deepEqual(await edictPlates(base, headers, `&branch_id=${T914_BRANCH_2}`), ["H-B2", "V-B2"], "filial 2: só a filial 2");
+  assert.deepEqual(await edictPlates(base, headers, `&branch_id=${T914_BRANCH_1}`), ["H-PROMO", "H-Y1", "H-Y2", "V-Y1", "V-Y2"], "filial 1: a filial 1 inteira");
+  assert.deepEqual(
+    await edictPlates(base, headers, ""),
+    ["H-B2", "H-PROMO", "H-SEM", "H-Y1", "H-Y2", "V-B2", "V-Y1", "V-Y2"],
+    "sem filtro, a organização inteira, como antes",
+  );
+  const both = await fetch(`${base}/api/v1/reports/notification-edicts?month=${MONTH}&yard_id=${T914_YARD_1}&branch_id=${T914_BRANCH_1}`, { headers: { ...headers, "x-permissions": "reports:read" } });
+  assert.equal(both.status, 400, "os dois filtros juntos seguem recusados pelo contrato");
+});
+
+test("T-914-01b filtro fora do escopo do ator segue 403 e o filtro dentro do escopo estreita", async () => {
+  resetNotificationEdictRuntimeForTests();
+  seedT914World();
+  const scopes = {
+    async listByUserForTenant() {
+      return [{ scope_type: "YARD", yard_id: T914_YARD_1 }, { scope_type: "YARD", yard_id: T914_YARD_2 }];
+    },
+  };
+  const service = new NotificationEdictService(getMemoryNotificationEdictRepositoryForTests(), scopes, async () => BUSINESS_TIMEZONE);
+  const scopedActor = { ...actor(), roles: ["operator"] };
+  const narrowed = await service.list(scopedActor, { month: MONTH, yardId: T914_YARD_2 }, { limit: 50, offset: 0 });
+  assert.deepEqual(narrowed.items.map((item) => item.plate).sort(), ["H-Y2", "V-Y2"]);
+  await assert.rejects(
+    () => service.list(scopedActor, { month: MONTH, yardId: randomUUID() }, { limit: 50, offset: 0 }),
+    (error: unknown) => (error as { statusCode?: number }).statusCode === 403,
+  );
+});
+
+test("T-914-02 lista e documento iguais no escopo de pátio sem campo do vínculo", async (t) => {
+  const { base, headers } = await erpApp(t);
+  const { promotedProcessId } = seedT914World();
+
+  const listRes = await fetch(`${base}/api/v1/reports/notification-edicts?month=${MONTH}&yard_id=${T914_YARD_1}&status=DUE`, { headers: { ...headers, "x-permissions": "reports:read" } });
+  assert.equal(listRes.status, 200);
+  const listText = await listRes.text();
+  const listPayload = JSON.parse(listText) as EdictListPayload;
+  assert.equal(listPayload.data.total, 3);
+  for (const item of listPayload.data.items) {
+    for (const key of Object.keys(item)) assert.ok(ALLOWLIST_KEYS.includes(key), `chave proibida na superfície JSON: ${key}`);
+  }
+
+  const printRes = await fetch(`${base}/api/v1/reports/notification-edicts/print?month=${MONTH}&yard_id=${T914_YARD_1}`, { headers: { ...headers, "x-permissions": "reports:read,reports:export" } });
+  assert.equal(printRes.status, 200);
+  const html = await printRes.text();
+  for (const item of listPayload.data.items) assert.ok(html.includes(item.plate!), `documento deve conter placa ${item.plate}`);
+  for (const outside of ["V-Y2", "H-Y2", "V-B2", "H-B2", "H-SEM"]) assert.ok(!html.includes(outside), `documento não pode conter ${outside}`);
+  assert.match(html, /\(3 registros\)/);
+
+  for (const secret of [T914_YARD_1, T914_YARD_2, T914_BRANCH_1, T914_BRANCH_2, T914_UNIT, promotedProcessId, ERP_TENANT, "ve_patio", "ve_uop", "yardId", "unitId", "branchId"]) {
+    assert.ok(!listText.includes(secret), `lista não pode expor ${secret}`);
+    assert.ok(!html.includes(secret), `documento não pode expor ${secret}`);
+  }
 });
