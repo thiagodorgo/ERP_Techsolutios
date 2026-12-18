@@ -1,9 +1,13 @@
 import type { FinancialReportFilters, FinancialReportView, ReportDateType, ReportExportFormat, StockOrder, StockRecorte, StockReportFilters } from "./report.types.js";
 import { ReportError, STOCK_ORDERS } from "./report.types.js";
+import type { NotificationEdictFilters, NotificationEdictStatus } from "./notification-edict.types.js";
+import { NOTIFICATION_EDICT_STATUSES } from "./notification-edict.types.js";
 
 const VIEWS = new Set<FinancialReportView>(["receivable_open", "receivable_paid", "payable_open", "payable_paid"]);
 const DATE_TYPES = new Set<ReportDateType>(["issue", "due", "payment"]);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+// Competência "YYYY-MM" (mês civil 01–12). Round-trip via Date.UTC descarta rolagem silenciosa do JS.
+const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
 
 export function parseFinancialReportFilters(query: Record<string, unknown>): FinancialReportFilters {
   const view = parseString(query.view, "view_required") as FinancialReportView;
@@ -83,6 +87,82 @@ export function parseExportFormat(value: unknown): ReportExportFormat {
 export function parseJobId(value: unknown): string {
   if (typeof value !== "string" || !UUID.test(value)) invalid("export_job_id_invalid");
   return value;
+}
+
+// B-LEG-M13-05a — filtros do edital mensal. `month` é OBRIGATÓRIO (competência civil no fuso da org);
+// `status` opcional e fechado (DUE/ISSUED/WAIVED/FAILED); branch/yard opcionais p/ console ERP (mutuamente
+// exclusivos — a janela é UM contrato de escopo, não dois).
+export function parseNotificationEdictFilters(query: Record<string, unknown>): NotificationEdictFilters {
+  const month = parseString(query.month, "month_required");
+  if (!MONTH.test(month) || month !== roundTripMonth(month)) invalid("month_invalid");
+  const statusValue = query.status;
+  let status: NotificationEdictStatus | undefined;
+  if (statusValue !== undefined) {
+    if (typeof statusValue !== "string" || !(NOTIFICATION_EDICT_STATUSES as readonly string[]).includes(statusValue)) invalid("status_invalid");
+    status = statusValue as NotificationEdictStatus;
+  }
+  const branch = optionalUuid(query.branch_id ?? query.branchId, "branch_id_invalid", "branchId");
+  const yard = optionalUuid(query.yard_id ?? query.yardId, "yard_id_invalid", "yardId");
+  if (branch.branchId && yard.yardId) invalid("scope_filter_conflict");
+  return { month, ...(status ? { status } : {}), ...branch, ...yard };
+}
+
+// Janela do MÊS CIVIL "YYYY-MM" ancorada no fuso informado: [início local, início do mês seguinte),
+// SEMIABERTA — equivale à competência do relatório financeiro (sem o fim-inclusivo .999, que perderia
+// frações de Timestamptz(6) e vazaria o fim do mês). Pura e determinística: sem relógio, sem I/O.
+export function civilMonthRangeUtc(month: string, timeZone: string): { from: Date; toExclusive: Date } {
+  const [year, monthIndex] = month.split("-").map(Number);
+  const nextYear = monthIndex === 12 ? year! + 1 : year!;
+  const nextMonth = monthIndex === 12 ? 1 : monthIndex! + 1;
+  return {
+    from: zonedMidnightToUtc(year!, monthIndex!, 1, timeZone),
+    toExclusive: zonedMidnightToUtc(nextYear, nextMonth, 1, timeZone),
+  };
+}
+
+function roundTripMonth(month: string): string {
+  const [year, monthIndex] = month.split("-").map(Number);
+  return new Date(Date.UTC(year!, monthIndex! - 1, 1)).toISOString().slice(0, 7);
+}
+
+type WallClock = { readonly year: number; readonly month: number; readonly day: number; readonly hour: number; readonly minute: number; readonly second: number };
+const timeZoneFormatters = new Map<string, Intl.DateTimeFormat>();
+
+function wallClock(instant: Date, timeZone: string): WallClock {
+  let formatter = timeZoneFormatters.get(timeZone);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hourCycle: "h23",
+    });
+    timeZoneFormatters.set(timeZone, formatter);
+  }
+  const parts = new Map(formatter.formatToParts(instant).map((part) => [part.type as string, part.value]));
+  const value = (key: string): number => Number(parts.get(key) ?? "0");
+  const hour = value("hour");
+  return { year: value("year"), month: value("month"), day: value("day"), hour: hour === 24 ? 0 : hour, minute: value("minute"), second: value("second") };
+}
+
+function timeZoneOffsetMs(instant: Date, timeZone: string): number {
+  const wall = wallClock(instant, timeZone);
+  return Date.UTC(wall.year, wall.month - 1, wall.day, wall.hour, wall.minute, wall.second) - instant.getTime();
+}
+
+// Meia-noite local → instante UTC, com offset convergido em 2 iterações (DST-safe — padrão do
+// legacy-archive). Evita o deslocamento de ±1h perto de transições de horário de verão.
+function zonedMidnightToUtc(year: number, month: number, day: number, timeZone: string): Date {
+  const asUtc = Date.UTC(year, month - 1, day);
+  let offset = timeZoneOffsetMs(new Date(asUtc), timeZone);
+  let utc = asUtc - offset;
+  offset = timeZoneOffsetMs(new Date(utc), timeZone);
+  utc = asUtc - offset;
+  return new Date(utc);
 }
 
 function parseString(value: unknown, reason: string): string {
