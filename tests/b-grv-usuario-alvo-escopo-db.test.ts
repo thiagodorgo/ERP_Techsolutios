@@ -50,7 +50,7 @@ if (!url) {
     await admin.auditLog.deleteMany({ where });
     await admin.userRoleAssignment.deleteMany({ where });
     if (roleIds.length > 0) await admin.rolePermission.deleteMany({ where: { role_id: { in: [...roleIds] } } });
-    await admin.role.deleteMany({ where });
+    await admin.role.deleteMany({ where: { tenant_id: { in: [...tenantIds] } } });
     await admin.user.deleteMany({ where });
     await admin.yard.deleteMany({ where });
     await admin.branch.deleteMany({ where });
