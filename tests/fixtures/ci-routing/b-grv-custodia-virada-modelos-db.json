@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-grv-custodia-virada-modelos-db.test.ts",
+  "destination": "postgres",
+  "reason": "Modelos de vistoria do pátio por organização e a versão 1 do legado exigem PostgreSQL com RLS e o runner real do M02."
+}
