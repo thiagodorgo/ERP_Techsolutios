@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-leg-m06-01c-p-auction-scope-db.test.ts",
+  "destination": "postgres",
+  "reason": "B-LEG-M06-01c-P2 (CA-06..08) prova no Postgres provisionado, com papel efêmero NOBYPASSRLS/NOINHERIT, que recordResults/importResults/withdrawLot bloqueiam filial B (mesma org) e organização diferente com 404 event_not_found sem escrever nas 8 tabelas medidas."
+}

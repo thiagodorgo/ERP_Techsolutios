@@ -17,6 +17,7 @@ import { resetNotificationRuntimeForTests } from "../src/modules/impound/impound
 import { resetReleaseRuntimeForTests } from "../src/modules/release/release.service.js";
 import {
   createMemoryAuctionService,
+  getMemoryAuctionEventRepositoryForTests,
   getMemoryAuctionRepositoryForTests,
   resetAuctionRuntimeForTests,
 } from "../src/modules/auction/auction.service.js";
@@ -37,6 +38,7 @@ import {
   resetYardRuntimeForTests,
 } from "../src/modules/yard/yard.service.js";
 import type { AuctionActorContext, AuctionLotRecord } from "../src/modules/auction/auction.types.js";
+import { getMemoryUserAccessScopeStoreForTests } from "../src/modules/core-saas/services/user-access-scope.service.js";
 
 const MS_PER_DAY = 86_400_000;
 const HOUR = 3_600_000;
@@ -110,6 +112,26 @@ async function makeLotted(ctx: Ctx, auction = createMemoryAuctionService(), who 
   await auction.lotForAuction(who, ctx.processId, { round_number: 1 });
 }
 
+// B-LEG-M06-01c-P2 (CENSO) — os atos recordResults/importResults/withdrawLot agora exigem um evento real no escopo do
+// ator (guarda de isolamento G-01..G-03). Evento com branchId null exige concessão ORGANIZATION (fail-closed).
+async function seedEvent(tenantId: string, actorId: string): Promise<string> {
+  const created = await getMemoryAuctionEventRepositoryForTests().create(tenantId, actorId, randomUUID(), {
+    branchId: null,
+    name: "Certame de teste",
+    auctionOn: new Date("2026-12-20T03:00:00.000Z"),
+    edictOn: null,
+    classification: "CONSERVED",
+    legacyClassificationLabel: null,
+  });
+  return created.event.id;
+}
+
+async function grantOrg(tenantId: string, userId: string): Promise<void> {
+  await getMemoryUserAccessScopeStoreForTests().replace({
+    tenantId, userId, actorUserId: userId, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }],
+  });
+}
+
 const is409 = (reason: string) => (error: unknown) =>
   (error as { statusCode?: number }).statusCode === 409 && (error as { reason?: string }).reason === reason;
 const is422 = (reason: string) => (error: unknown) =>
@@ -123,9 +145,11 @@ test("T-01: recordResults SOLD cria attempt; replay mesma chave devolve mesmo ID
   const auction = createMemoryAuctionService();
   const who = actor(tenantId);
   await makeLotted(ctx, auction, who);
+  await grantOrg(tenantId, who.userId);
+  const eventWho1 = await seedEvent(tenantId, who.userId);
 
   // SOLD (via recordResults com process_id diretamente)
-  const result1 = await auction.recordResults(who, randomUUID(), {
+  const result1 = await auction.recordResults(who, eventWho1, {
     results: [{ process_id: ctx.processId, round_number: 1, outcome: "SOLD", sold_amount: "9000.00", winner_ref: "ARREMATANTE-001", sale_note_reference: "NF-2026/001" }],
   });
   assert.equal(result1.appliedCount, 1, "SOLD deve contar como aplicado");
@@ -135,7 +159,7 @@ test("T-01: recordResults SOLD cria attempt; replay mesma chave devolve mesmo ID
   assert.equal(soldRow.result.attempt.outcome, "SOLD");
 
   // Idempotência: replay da mesma rodada → round_conflict (attempt já existe)
-  const result1b = await auction.recordResults(who, randomUUID(), {
+  const result1b = await auction.recordResults(who, eventWho1, {
     results: [{ process_id: ctx.processId, round_number: 1, outcome: "SOLD", sold_amount: "9000.00", winner_ref: "ARREMATANTE-001", sale_note_reference: "NF-2026/001" }],
   });
   assert.equal(result1b.appliedCount, 1, "replay SOLD na mesma rodada = idempotente (attempt existente)");
@@ -146,7 +170,9 @@ test("T-01: recordResults SOLD cria attempt; replay mesma chave devolve mesmo ID
   const auction2 = createMemoryAuctionService();
   const who2 = actor(tenantId2);
   await makeLotted(ctx2, auction2, who2);
-  const resultZero = await auction2.recordResults(who2, randomUUID(), {
+  await grantOrg(tenantId2, who2.userId);
+  const eventWho2 = await seedEvent(tenantId2, who2.userId);
+  const resultZero = await auction2.recordResults(who2, eventWho2, {
     results: [{ process_id: ctx2.processId, round_number: 1, outcome: "SOLD", sold_amount: "0.00", winner_ref: "X", sale_note_reference: "NF" }],
   });
   assert.equal(resultZero.failedCount, 1, "sold=0 (abaixo do min_bid) deve falhar");
@@ -157,7 +183,9 @@ test("T-01: recordResults SOLD cria attempt; replay mesma chave devolve mesmo ID
   const auction3 = createMemoryAuctionService();
   const who3 = actor(tenantId3);
   await makeLotted(ctx3, auction3, who3);
-  const resultDeserted = await auction3.recordResults(who3, randomUUID(), {
+  await grantOrg(tenantId3, who3.userId);
+  const eventWho3 = await seedEvent(tenantId3, who3.userId);
+  const resultDeserted = await auction3.recordResults(who3, eventWho3, {
     results: [{ process_id: ctx3.processId, round_number: 1, outcome: "DESERTED" }],
   });
   assert.equal(resultDeserted.appliedCount, 1, "DESERTED deve aplicar");
@@ -173,9 +201,11 @@ test("T-02: sold<min_bid 409; sold ausente em SOLD é inválido; float rejeitado
   const auction = createMemoryAuctionService();
   const who = actor(tenantId);
   await makeLotted(ctx, auction, who);
+  await grantOrg(tenantId, who.userId);
+  const eventT02 = await seedEvent(tenantId, who.userId);
 
   // sold<min_bid (8000) → erro
-  const resultBelowMin = await auction.recordResults(who, randomUUID(), {
+  const resultBelowMin = await auction.recordResults(who, eventT02, {
     results: [{ process_id: ctx.processId, round_number: 1, outcome: "SOLD", sold_amount: "7999.99", winner_ref: "X", sale_note_reference: "NF" }],
   });
   assert.equal(resultBelowMin.failedCount, 1, "sold<min_bid deve falhar");
@@ -183,7 +213,7 @@ test("T-02: sold<min_bid 409; sold ausente em SOLD é inválido; float rejeitado
   assert.match(errRow.code, /sale_below_min_bid|invalid|BELOW/i);
 
   // SOLD sem sold_amount → erro
-  const resultNoAmount = await auction.recordResults(who, randomUUID(), {
+  const resultNoAmount = await auction.recordResults(who, eventT02, {
     results: [{ process_id: ctx.processId, round_number: 1, outcome: "SOLD", winner_ref: "X", sale_note_reference: "NF" }],
   });
   assert.equal(resultNoAmount.failedCount, 1, "SOLD sem sold_amount deve falhar");
@@ -200,7 +230,9 @@ test("T-03: lote de outra organização retorna 404/erro de linha sem vazar dado
   // tenantB tenta registrar resultado no processId do tenantA → deve falhar (isolamento)
   const tenantB = randomUUID();
   const whoB = actor(tenantB);
-  const resultCrossOrg = await auctionA.recordResults(whoB, randomUUID(), {
+  await grantOrg(tenantB, whoB.userId);
+  const eventB = await seedEvent(tenantB, whoB.userId);
+  const resultCrossOrg = await auctionA.recordResults(whoB, eventB, {
     results: [{ process_id: ctxA.processId, round_number: 1, outcome: "SOLD", sold_amount: "9000.00", winner_ref: "X", sale_note_reference: "NF" }],
   });
   assert.equal(resultCrossOrg.failedCount, 1, "cross-org deve falhar sem vazar dado");
@@ -215,7 +247,8 @@ test("T-04: withdrawLot sem venda retorna resultado com lote; venda efetiva bloq
   const ctx = await makeEligibleProcess(tenantId);
   const auction = createMemoryAuctionService();
   const who = actor(tenantId);
-  const eventId = randomUUID();
+  await grantOrg(tenantId, who.userId);
+  const eventId = await seedEvent(tenantId, who.userId);
 
   // Add lot to in-memory repository for getLotById/withdrawLotAtomic
   const lotId = randomUUID();
@@ -246,7 +279,8 @@ test("T-04b: withdrawLot após venda efetiva bloqueia com 409 effective_sale", a
   const ctx = await makeEligibleProcess(tenantId);
   const auction = createMemoryAuctionService();
   const who = actor(tenantId);
-  const eventId = randomUUID();
+  await grantOrg(tenantId, who.userId);
+  const eventId = await seedEvent(tenantId, who.userId);
   await makeLotted(ctx, auction, who);
 
   // Registrar venda
@@ -272,6 +306,8 @@ test("T-05: recordResults sem auction:record_result → erro; RBAC guards corret
   const auction = createMemoryAuctionService();
   const who = actor(tenantId);
   await makeLotted(ctx, auction, who);
+  await grantOrg(tenantId, who.userId);
+  const eventT05 = await seedEvent(tenantId, who.userId);
 
   // Ator sem permissão auction:record_result
   const whoNoPermission: AuctionActorContext = { tenantId, userId: randomUUID(), roles: ["auditor"], permissions: ["impound:read"] };
@@ -280,7 +316,7 @@ test("T-05: recordResults sem auction:record_result → erro; RBAC guards corret
   // No serviço direto, a verificação de RBAC é no middleware HTTP. Para este teste, verificamos que o serviço
   // não verifica permissões internamente (a guarda é no middleware), mas o RBAC_MATRIX exige auction:record_result.
   // Testamos que o serviço aceita ator com as permissões corretas:
-  const resultWithPerm = await auction.recordResults(who, randomUUID(), {
+  const resultWithPerm = await auction.recordResults(who, eventT05, {
     results: [{ process_id: ctx.processId, round_number: 1, outcome: "SOLD", sold_amount: "9000.00", winner_ref: "X", sale_note_reference: "NF" }],
   });
   assert.equal(resultWithPerm.appliedCount, 1, "ator com permissão deve conseguir registrar resultado");
@@ -294,10 +330,12 @@ test("T-05: recordResults sem auction:record_result → erro; RBAC guards corret
   const auction2 = createMemoryAuctionService();
   const who2: AuctionActorContext = { ...whoManager, tenantId: tenantId2 };
   await makeLotted(ctx2, auction2, who2);
+  await grantOrg(tenantId2, who2.userId);
+  const eventT05b = await seedEvent(tenantId2, who2.userId);
   // Importar round 1 DESERTED via CSV com process_id (não exige integration_manage). O ator manager NÃO tem
   // auction:reclaim → DESERTED sobre LOTTED deve ser linha REJECTED (AUC_PERMISSAO_INSUFICIENTE), não erro de guarda.
   const csvWithProcess = `lot_number,plate,external_ref,renavam,chassis,outcome,round_number,sold_amount,winner_ref,sale_note_reference,process_id\nL001,,,,chassis1,DESERTED,1,,,,${ctx2.processId}\n`;
-  const importResult = await auction2.importResults(who2, randomUUID(), { content: csvWithProcess, file_name: "test.csv" });
+  const importResult = await auction2.importResults(who2, eventT05b, { content: csvWithProcess, file_name: "test.csv" });
   // Should work without integration_manage — if it fails, it's because of business rules not permission
   assert.ok(importResult, "importResults deve funcionar sem integration_manage");
   assert.equal(importResult.appliedCount, 0, "DESERTED sem auction:reclaim deve ser rejeitado (zero escrita)");
@@ -348,10 +386,12 @@ test("T-07: importResults não cria Settlement; não dispara repasse; não emite
   const auction = createMemoryAuctionService();
   const who = actor(tenantId);
   await makeLotted(ctx, auction, who);
+  await grantOrg(tenantId, who.userId);
+  const eventT07 = await seedEvent(tenantId, who.userId);
 
   // CSV com DESERTED para evitar arremate (mais simples de provar sem efeito proibido)
   const csv = `lot_number,plate,external_ref,renavam,chassis,outcome,round_number,sold_amount,winner_ref,sale_note_reference,process_id\nL001,,,,,DESERTED,1,,,,${ctx.processId}\n`;
-  const importResult = await auction.importResults(who, randomUUID(), { content: csv, file_name: "test.csv" });
+  const importResult = await auction.importResults(who, eventT07, { content: csv, file_name: "test.csv" });
   assert.ok(importResult, "import deve retornar resultado");
 
   // Verificar que o import não criou charges (ausência de liquidação):
@@ -362,7 +402,7 @@ test("T-07: importResults não cria Settlement; não dispara repasse; não emite
 
   // R2-1886 G2: linha inválida (outcome) → REJECTED por linha; batch PARTIAL; nada de efeito dessa linha (zero escrita).
   const csvInvalid = `lot_number,plate,external_ref,renavam,chassis,outcome,round_number,process_id\nL001,,,,,INVALIDO_OUTCOME,1,${ctx.processId}\n`;
-  const importInvalid = await auction.importResults(who, randomUUID(), { content: csvInvalid, file_name: "invalid.csv" });
+  const importInvalid = await auction.importResults(who, eventT07, { content: csvInvalid, file_name: "invalid.csv" });
   assert.equal(importInvalid.status, "PARTIAL", "arquivo com linha inválida deve fechar como PARTIAL (não rollback global)");
   assert.equal(importInvalid.appliedCount, 0, "nenhuma linha deve ser aplicada em arquivo com apenas linha inválida");
 });
@@ -384,8 +424,10 @@ test("T-R1a: NO_PAYMENT sobre processo AUCTIONED NÃO exige auction:reclaim (seg
   await auction.recordSale(who, ctx.processId, { round_number: 1, outcome: "SOLD", sold_amount: "9000.00", winner_ref: "X", sale_note_reference: "NF" });
 
   const whoNoReclaim = actorWithoutReclaim(tenantId);
+  await grantOrg(tenantId, whoNoReclaim.userId);
+  const eventR1a = await seedEvent(tenantId, whoNoReclaim.userId);
   const csv = `lot_number,plate,external_ref,renavam,chassis,outcome,round_number,sold_amount,winner_ref,sale_note_reference,process_id\nL001,,,,,NO_PAYMENT,2,,,,${ctx.processId}\n`;
-  const result = await auction.importResults(whoNoReclaim, randomUUID(), { content: csv, file_name: "np.csv" });
+  const result = await auction.importResults(whoNoReclaim, eventR1a, { content: csv, file_name: "np.csv" });
   assert.equal(result.appliedCount, 1, "NO_PAYMENT sobre AUCTIONED deve aplicar via default (sem erro de permissão)");
   assert.ok(!result.rows.some((r) => (r as { code?: string }).code === "AUC_PERMISSAO_INSUFICIENTE"), "não deve haver erro de permissão para NO_PAYMENT");
 });
@@ -398,8 +440,10 @@ test("T-R1b: DESERTED sobre processo LOTTED exige auction:reclaim e NÃO escreve
   await makeLotted(ctx, auction, who);
 
   const whoNoReclaim = actorWithoutReclaim(tenantId);
+  await grantOrg(tenantId, whoNoReclaim.userId);
+  const eventR1b = await seedEvent(tenantId, whoNoReclaim.userId);
   const csv = `lot_number,plate,external_ref,renavam,chassis,outcome,round_number,sold_amount,winner_ref,sale_note_reference,process_id\nL001,,,,,DESERTED,1,,,,${ctx.processId}\n`;
-  const result = await auction.importResults(whoNoReclaim, randomUUID(), { content: csv, file_name: "deserted.csv" });
+  const result = await auction.importResults(whoNoReclaim, eventR1b, { content: csv, file_name: "deserted.csv" });
   assert.equal(result.appliedCount, 0, "DESERTED LOTTED sem reclaim não deve aplicar (zero escrita)");
   const rejectedRow = result.rows[0] as { code: string; status: string };
   assert.equal(rejectedRow.code, "AUC_PERMISSAO_INSUFICIENTE", "erro de linha deve ser AUC_PERMISSAO_INSUFICIENTE");
@@ -420,7 +464,9 @@ test("T-R1c: retirada de lote LOTTED exige auction:reclaim e NÃO escreve (403)"
   const who = actor(tenantId);
   await makeLotted(ctx, auction, who);
 
-  const eventId = randomUUID();
+  const whoNoReclaim = actorWithoutReclaim(tenantId);
+  await grantOrg(tenantId, whoNoReclaim.userId);
+  const eventId = await seedEvent(tenantId, whoNoReclaim.userId);
   const lotId = randomUUID();
   getMemoryAuctionRepositoryForTests().addLotForTests({
     id: lotId, tenantId, eventId, processId: ctx.processId, classification: "CONSERVED",
@@ -428,7 +474,6 @@ test("T-R1c: retirada de lote LOTTED exige auction:reclaim e NÃO escreve (403)"
     createdBy: who.userId, updatedBy: who.userId, createdAt: new Date(), updatedAt: new Date(),
   });
 
-  const whoNoReclaim = actorWithoutReclaim(tenantId);
   await assert.rejects(() => auction.withdrawLot(whoNoReclaim, eventId, lotId, { reason: "Retirada" }),
     (error: unknown) => (error as { statusCode?: number; reason?: string }).statusCode === 403 && (error as { reason?: string }).reason === "AUC_PERMISSAO_INSUFICIENTE");
 
@@ -444,14 +489,15 @@ test("T-R1c: retirada de lote LOTTED exige auction:reclaim e NÃO escreve (403)"
   const ctx2 = await makeEligibleProcess(tenantId2);
   const auction2 = createMemoryAuctionService();
   const who2 = actor(tenantId2);
-  const eventId2 = randomUUID();
+  const who2NoReclaim = actorWithoutReclaim(tenantId2);
+  await grantOrg(tenantId2, who2NoReclaim.userId);
+  const eventId2 = await seedEvent(tenantId2, who2NoReclaim.userId);
   const lotId2 = randomUUID();
   getMemoryAuctionRepositoryForTests().addLotForTests({
     id: lotId2, tenantId: tenantId2, eventId: eventId2, processId: ctx2.processId, classification: "CONSERVED",
     legacyClassificationLabel: null, status: "PLANNED",
     createdBy: who2.userId, updatedBy: who2.userId, createdAt: new Date(), updatedAt: new Date(),
   });
-  const who2NoReclaim = actorWithoutReclaim(tenantId2);
   const withdrawn = await auction2.withdrawLot(who2NoReclaim, eventId2, lotId2, { reason: "Retirada antes do lote" });
   assert.ok((withdrawn as { lot?: { withdrawnAt?: Date } }).lot?.withdrawnAt, "lote não-LOTTED pode ser retirado com manage (sem reclaim)");
 });
