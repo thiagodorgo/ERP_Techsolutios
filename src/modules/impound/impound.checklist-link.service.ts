@@ -495,10 +495,7 @@ export class ImpoundChecklistLinkService {
     const validProcessId = parseRequiredUuid(processId, "processId");
     const checklistRunId = parseRequiredUuid(body.checklistRunId, "checklistRunId");
 
-    const processExists = await this.repository.processExists(actor.tenantId, validProcessId);
-    if (!processExists) {
-      throw new ImpoundChecklistLinkError(404, "IMPOUND_NOT_FOUND", "process_not_found", "Custody process was not found.");
-    }
+    await this.assertYardProcessIsReachable(actor, validProcessId);
 
     // A ChecklistRun referenciada precisa pertencer ao MESMO tenant (404 se não — nunca vaza existência
     // cross-tenant).
@@ -520,10 +517,7 @@ export class ImpoundChecklistLinkService {
   // da junta: field_technician tem a 1ª sem a 2ª — reusar só impound:read vazaria dado hoje escondido dele).
   async listChecklistRuns(actor: ImpoundActorContext, processId: string): Promise<readonly ChecklistRunSummary[]> {
     const validProcessId = parseRequiredUuid(processId, "processId");
-    const processExists = await this.repository.processExists(actor.tenantId, validProcessId);
-    if (!processExists) {
-      throw new ImpoundChecklistLinkError(404, "IMPOUND_NOT_FOUND", "process_not_found", "Custody process was not found.");
-    }
+    await this.assertYardProcessIsReachable(actor, validProcessId);
     return this.repository.listChecklistRunsForProcess(actor.tenantId, validProcessId);
   }
 

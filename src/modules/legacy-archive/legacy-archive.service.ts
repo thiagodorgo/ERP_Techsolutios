@@ -8,11 +8,18 @@ import { assertStorageKeyWithinTenant } from "../evidence/storage-key-scope.js";
 import { LegacyMediaVerificationError, readAndVerifyLegacyMediaObject } from "../legacy-import/media/verify.js";
 import type { ApprovalService } from "../work-orders/approval.service.js";
 import { createDefaultApprovalService } from "../work-orders/approval.service.js";
+import {
+  resolveActorAccessScope,
+  type UserAccessScopeReader,
+} from "../core-saas/access-scope/user-access-scope.js";
 import { legacyArchiveAuditMetadata, legacyArchiveSelectionHash } from "./legacy-archive.audit.js";
 import { toLegacyArchiveRecordDto, type LegacyArchiveRecordDto } from "./legacy-archive.dto.js";
 import type { LegacyArchivePeopleRepository } from "./legacy-archive-people-prisma.repository.js";
 import type { LegacyArchiveSummary, LegacyPeopleContext } from "./legacy-archive-people.js";
-import type { LegacyArchiveReadRepository } from "./legacy-archive-prisma.repository.js";
+import type {
+  LegacyArchiveReadRepository,
+  LegacyArchiveReadScope,
+} from "./legacy-archive-prisma.repository.js";
 import {
   encodeCursor,
   FINANCIAL_LEGACY_SOURCES,
@@ -31,11 +38,13 @@ export class LegacyArchiveService {
     private readonly getStorageObject: (provider: "local" | "s3", storageKey: string) => Promise<ChecklistStorageObject> =
       (provider, storageKey) => createChecklistStorageProviderByName(provider).getObject({ storageKey }),
     private readonly peopleRepository?: LegacyArchivePeopleRepository,
+    private readonly accessScopes?: UserAccessScopeReader,
   ) {}
 
   async list(actor: AuthenticatedActor, input: LegacyArchiveListInput) {
     this.assertTenantActor(actor);
     this.assertFinancialAccess(actor, input);
+    const scope = await this.resolveReadScope(actor);
     const isPeopleSource = input.sourceTable === "usuarios" || input.sourceTable === "perfil";
     let effectiveInput: LegacyArchiveListInput = { ...input, recordIds: undefined };
     if (input.peopleFilter && isPeopleSource) {
@@ -48,7 +57,7 @@ export class LegacyArchiveService {
       if (recordIds.length === 0) return { records: [], nextCursor: null, total: 0 };
       effectiveInput = { ...effectiveInput, recordIds };
     }
-    const page = await this.repository.list(actor.tenantId, effectiveInput);
+    const page = await this.repository.list(actor.tenantId, effectiveInput, scope);
     let contexts: ReadonlyMap<string, LegacyPeopleContext> = new Map();
     if (input.sourceTable === "usuarios" && this.peopleRepository && page.records.length > 0) {
       contexts = await this.peopleRepository.contextFor(actor.tenantId, page.records, {
@@ -74,9 +83,14 @@ export class LegacyArchiveService {
   // `legacy_archive:read_access_log` (Q-08B-2 = A). Sem a permissão, a chave nem aparece.
   async summary(actor: AuthenticatedActor, input: { readonly screen: LegacyArchiveScreen }): Promise<LegacyArchiveSummary> {
     this.assertTenantActor(actor);
+    const scope = await this.resolveReadScope(actor);
     const canReadFinancial = actor.permissions.includes("legacy_archive:read_financial");
-    const sources = SCREEN_SOURCES[input.screen].filter((source) => !FINANCIAL_LEGACY_SOURCES.includes(source) || canReadFinancial);
-    const counts = await this.repository.countBySource(actor.tenantId, sources);
+    const sources = SCREEN_SOURCES[input.screen].filter(
+      (source) =>
+        (!FINANCIAL_LEGACY_SOURCES.includes(source) || canReadFinancial) &&
+        (scope.organizationWide || !FINANCIAL_LEGACY_SOURCES.includes(source)),
+    );
+    const counts = await this.repository.countBySource(actor.tenantId, sources, scope);
     if (input.screen !== "people") return { screen: input.screen, sources: counts };
     const people = await this.requirePeopleRepository().peopleSummary(actor.tenantId, {
       includeDestination: canSeeMigrationDestination(actor),
@@ -88,8 +102,9 @@ export class LegacyArchiveService {
   async get(actor: AuthenticatedActor, recordId: string, filters: LegacyArchiveFilters): Promise<LegacyArchiveRecordDto> {
     this.assertTenantActor(actor);
     this.assertFinancialAccess(actor, filters);
-    const record = await this.repository.findById(actor.tenantId, recordId);
-    if (!record || record.source_table !== filters.sourceTable) throw legacyArchiveNotFound();
+    const scope = await this.resolveReadScope(actor);
+    const record = await this.repository.findById(actor.tenantId, recordId, filters.sourceTable, scope);
+    if (!record) throw legacyArchiveNotFound();
     return toLegacyArchiveRecordDto(record);
   }
 
@@ -140,9 +155,10 @@ export class LegacyArchiveService {
     this.assertTenantActor(actor);
     this.assertFinancialAccess(actor, filters);
     this.assertExportPermission(actor);
+    const scope = await this.resolveReadScope(actor);
     const normalizedPurpose = typeof purpose === "string" ? purpose.trim() : "";
     if (!normalizedPurpose || normalizedPurpose.length > 200) throw new LegacyArchiveError(400, "LEGACY_ARCHIVE_EXPORT_INVALID", "purpose_invalid", "Informe uma finalidade válida.");
-    const records = await this.repository.listAll(actor.tenantId, filters);
+    const records = await this.repository.listAll(actor.tenantId, filters, scope);
     if (records.length === 0) return { approval: null, recordCount: 0 };
     const selectionHash = legacyArchiveSelectionHash(filters, records.map((record) => record.id));
     const approval = await (await this.resolveApprovalService()).request({
@@ -159,7 +175,8 @@ export class LegacyArchiveService {
     this.assertTenantActor(actor);
     this.assertFinancialAccess(actor, filters);
     this.assertExportPermission(actor);
-    const records = await this.repository.listAll(actor.tenantId, filters);
+    const scope = await this.resolveReadScope(actor);
+    const records = await this.repository.listAll(actor.tenantId, filters, scope);
     if (records.length === 0) {
       await this.repository.recordExportOutcome(actor.tenantId, {
         actorUserId: actor.userId,
@@ -210,6 +227,18 @@ export class LegacyArchiveService {
     if (actor.roles.includes("platform_admin") || actor.roles.includes("super_admin")) {
       throw new LegacyArchiveError(403, "FORBIDDEN", "platform_identity_forbidden", "Acesso não permitido.");
     }
+  }
+
+  private async resolveReadScope(actor: AuthenticatedActor): Promise<LegacyArchiveReadScope> {
+    if (!this.accessScopes) return { organizationWide: true, branchIds: [] };
+    const scope = await resolveActorAccessScope(this.accessScopes, actor);
+    if (scope.organizationWide) return { organizationWide: true, branchIds: [] };
+    const branchIds = new Set(scope.branchIds);
+    if (scope.yardIds.size > 0) {
+      const resolved = await this.repository.findBranchIdsForYards?.(actor.tenantId, [...scope.yardIds]);
+      for (const branchId of resolved ?? []) branchIds.add(branchId);
+    }
+    return { organizationWide: false, branchIds: [...branchIds] };
   }
 
   private assertFinancialAccess(actor: AuthenticatedActor, filters: LegacyArchiveFilters): void {
@@ -281,11 +310,16 @@ function exportApprovalRequired(): LegacyArchiveError {
 
 let defaultService: LegacyArchiveService | undefined;
 export async function createDefaultLegacyArchiveService(): Promise<LegacyArchiveService> {
+  const [{ prisma }, { RlsUserAccessScopeRepository }] = await Promise.all([
+    import("../../database/prisma.js"),
+    import("../core-saas/repositories/user-access-scope.repository.js"),
+  ]);
   defaultService ??= new LegacyArchiveService(
     new (await import("./legacy-archive-prisma.repository.js")).PrismaLegacyArchiveReadRepository(),
     createDefaultApprovalService,
     undefined,
     new (await import("./legacy-archive-people-prisma.repository.js")).PrismaLegacyArchivePeopleRepository(),
+    new RlsUserAccessScopeRepository(prisma),
   );
   return Promise.resolve(defaultService);
 }

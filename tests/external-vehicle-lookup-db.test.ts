@@ -126,11 +126,19 @@ if (!connectionString) {
   });
 
   test("[V7] RLS sob papel sem privilégio mostra só a organização ativa", async () => {
-    const a = await fixture(), b = await fixture(); await lookup(a); await lookup(b);
+    const a = await fixture(), b = await fixture(), c = await fixture();
+    await lookup(a); await lookup(b); await lookup(c);
     const source = new URL(connectionString); source.pathname = `/${databaseName}`;
     role = await createEphemeralRole(db, source.toString());
-    const visible = await withTenantRls(role.client, a.tenantId, async (tx: any) => tx.$queryRawUnsafe<Array<{ tenant_id: string }>>(`SELECT tenant_id::text FROM external_lookup_calls`));
-    assert.ok(visible.length >= 1); assert.ok(visible.every((row) => row.tenant_id === a.tenantId));
+    for (const current of [a, b, c]) {
+      const visible = await withTenantRls(role.client, current.tenantId, async (tx: any) =>
+        tx.$queryRawUnsafe<Array<{ tenant_id: string }>>(`SELECT tenant_id::text FROM external_lookup_calls`));
+      assert.ok(visible.length >= 1, "cada organização tem ao menos uma consulta própria");
+      assert.ok(
+        visible.every((row) => row.tenant_id === current.tenantId),
+        "cada uma das três organizações vê somente as próprias linhas",
+      );
+    }
   });
 
   test("[V8] linha privada guarda custo e moeda; resposta não expõe ambos", async () => {
