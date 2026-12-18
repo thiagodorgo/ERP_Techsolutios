@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "b-grv-migracao-midia-legacy-media-uploads",
+  "reason": "B-GRV-MIGRACAO-MIDIA cria o andamento durável do envio da virada (legacy_media_uploads) com RLS forçado por organização; entra no censo de medição (decisoes-dono.md:243, :257, :260).",
+  "decisionRef": "B-GRV-MIGRACAO-MIDIA",
+  "operations": [
+    { "kind": "include", "table": "legacy_media_uploads" }
+  ]
+}

@@ -1110,6 +1110,48 @@ function assertCliError(code: string, argv: string[]) {
   assert.match(result.stderr, new RegExp(`ERRO-M14:${code}`));
 }
 
+// B-GRV-MIGRACAO-MIDIA (CA-07) — a seção `transfers` do recibo declara cada arquivo enviado pelo link temporário.
+const VALID_TRANSFER = {
+  kind: "media",
+  upload_id: "6f1d2c3b-4a5e-4f60-8a71-92b3c4d5e6f7",
+  size_bytes: 4096,
+  sha256: "a".repeat(64),
+};
+
+function receiptWithTransfers(transfers: unknown) {
+  return { ...validReceipt(), transfers };
+}
+
+test("manifesto rejeita transferência inválida", async () => {
+  // aceito: sem `transfers` o manifesto não muda; com `transfers` válido, sai na saída como declarado
+  const plain = await buildManifest(buildArgs(validReceipt()));
+  assert.equal(Object.hasOwn(plain, "transfers"), false);
+  const second = { ...VALID_TRANSFER, kind: "database", upload_id: "7a2e3d4c-5b6f-4a70-9b82-a3c4d5e6f708", size_bytes: 5 * 1024 * 1024 * 1024 };
+  const withTransfers = await buildManifest(buildArgs(receiptWithTransfers([VALID_TRANSFER, second])));
+  assert.deepEqual(withTransfers.transfers, [VALID_TRANSFER, second]);
+  assert.deepEqual(await buildManifest(buildArgs(receiptWithTransfers([]))).then((m) => m.transfers), []);
+
+  const cases: Array<[string, unknown]> = [
+    ["TRANSFERS_LISTA", { upload_id: VALID_TRANSFER.upload_id }],
+    ["OBJETO_ESPERADO", ["texto"]],
+    ["CAMPOS_NAO_PERMITIDOS", [{ ...VALID_TRANSFER, storage_key: "legacy-media-uploads/x" }]],
+    ["CAMPOS_NAO_PERMITIDOS", [{ ...VALID_TRANSFER, password: "sintetica" }]],
+    ["TRANSFER_KIND_INVALIDO", [{ ...VALID_TRANSFER, kind: "photo" }]],
+    ["TRANSFER_UPLOAD_ID_INVALIDO", [{ ...VALID_TRANSFER, upload_id: "nao-e-uuid" }]],
+    ["TRANSFER_UPLOAD_ID_INVALIDO", [{ ...VALID_TRANSFER, upload_id: VALID_TRANSFER.upload_id.toUpperCase() }]],
+    ["INTEIRO_INVALIDO", [{ ...VALID_TRANSFER, size_bytes: 0 }]],
+    ["INTEIRO_INVALIDO", [{ ...VALID_TRANSFER, size_bytes: -1 }]],
+    ["INTEIRO_INVALIDO", [{ ...VALID_TRANSFER, size_bytes: 1.5 }]],
+    ["INTEIRO_EXCEDE_LIMITE", [{ ...VALID_TRANSFER, size_bytes: 5 * 1024 * 1024 * 1024 + 1 }]],
+    ["HASH_INVALIDO", [{ ...VALID_TRANSFER, sha256: "A".repeat(64) }]],
+    ["HASH_INVALIDO", [{ ...VALID_TRANSFER, sha256: "a".repeat(63) }]],
+    ["DUPLICADO", [VALID_TRANSFER, { ...VALID_TRANSFER, kind: "database" }]],
+  ];
+  for (const [code, transfers] of cases) {
+    await assertRejectedCode(code, () => buildManifest(buildArgs(receiptWithTransfers(transfers))));
+  }
+});
+
 const errorPathScenarios: Record<string, () => void | Promise<void>> = {
   // Estrutura do recibo / argumentos de buildManifest
   OBJETO_ESPERADO: () => assertRejectedCode("OBJETO_ESPERADO", () => buildManifest({ ...buildArgs(validReceipt()), receipt: 42 })),
@@ -1375,6 +1417,12 @@ const errorPathScenarios: Record<string, () => void | Promise<void>> = {
       "--table-inventory", "x", "--schema-inventory", "x", "--expected-schema", "x", "--files-root", "x", "--output", "x",
     ]);
   },
+  TRANSFERS_LISTA: () =>
+    assertRejectedCode("TRANSFERS_LISTA", () => buildManifest(buildArgs(receiptWithTransfers(TRAVERSAL_SENTINEL)))),
+  TRANSFER_KIND_INVALIDO: () =>
+    assertRejectedCode("TRANSFER_KIND_INVALIDO", () => buildManifest(buildArgs(receiptWithTransfers([{ ...VALID_TRANSFER, kind: TRAVERSAL_SENTINEL }])))),
+  TRANSFER_UPLOAD_ID_INVALIDO: () =>
+    assertRejectedCode("TRANSFER_UPLOAD_ID_INVALIDO", () => buildManifest(buildArgs(receiptWithTransfers([{ ...VALID_TRANSFER, upload_id: TRAVERSAL_SENTINEL }])))),
   RECIBO_JSON_INVALIDO: () => {
     const dir = path.join(staging, "percurso-recipiente-json");
     mkdirSync(dir, { recursive: true });
