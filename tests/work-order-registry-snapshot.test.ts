@@ -5,6 +5,9 @@ import type { AddressInfo } from "node:net";
 import test from "node:test";
 
 import type { Tenant, User } from "../src/modules/core-saas/types/core-saas.types.js";
+import { grantFleetScreensForRouteTests } from "./helpers/fleet-screen-test-grants.js";
+
+grantFleetScreensForRouteTests();
 
 // B1 — OS integrada + snapshot.
 // The work order gains 4 optional cadastro references (customer/vehicle/team/

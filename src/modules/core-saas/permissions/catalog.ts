@@ -1,4 +1,5 @@
 import {
+  FLEET_SCREEN_PERMISSION_KEYS,
   LEGACY_ACCESS_PERMISSION_KEYS,
   LEGACY_ACCESS_ROLE_KEYS,
   LEGACY_ACCESS_ROLE_PERMISSIONS,
@@ -469,6 +470,11 @@ export const DEFAULT_ADMIN_PERMISSIONS: Permission[] = PERMISSION_CATALOG.filter
     key !== "auction:send_lot",
 );
 
+function withoutFleetScreenPermissions(permissions: readonly Permission[]): Permission[] {
+  const fleetScreens = new Set<string>(FLEET_SCREEN_PERMISSION_KEYS);
+  return permissions.filter((permission) => !fleetScreens.has(permission));
+}
+
 export const STANDARD_ROLES = [
   "super_admin",
   "tenant_admin",
@@ -834,8 +840,11 @@ for (const role of ["legacy_yard_supervisor", "legacy_unit_manager", "legacy_uni
 }
 
 export const ROLE_PERMISSIONS = {
-  super_admin: withoutPresentationAdminKeys(DEFAULT_ADMIN_PERMISSIONS),
-  tenant_admin: [...TENANT_ADMIN_PERMISSIONS, ...PRESENTATION_PERMISSIONS_BY_ROLE.tenant_admin],
+  super_admin: withoutFleetScreenPermissions(withoutPresentationAdminKeys(DEFAULT_ADMIN_PERMISSIONS)),
+  tenant_admin: withoutFleetScreenPermissions([
+    ...TENANT_ADMIN_PERMISSIONS,
+    ...PRESENTATION_PERMISSIONS_BY_ROLE.tenant_admin,
+  ]),
   manager: [
     "faq:read",
     "faq:manage",
@@ -1248,7 +1257,7 @@ export const ROLE_PERMISSIONS = {
     "checklist_runs:read",
   ],
   platform_admin: insertAfter(
-    withoutPresentationAdminKeys(DEFAULT_ADMIN_PERMISSIONS),
+    withoutFleetScreenPermissions(withoutPresentationAdminKeys(DEFAULT_ADMIN_PERMISSIONS)),
     "legacy_import:write",
     "legacy_import:read_reconciliation",
   ),

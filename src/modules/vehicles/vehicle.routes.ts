@@ -18,6 +18,7 @@ export const VEHICLE_PERMISSIONS = {
   create: "vehicles:create",
   update: "vehicles:update",
 } as const;
+const VEHICLE_SCREEN_PERMISSION = "screen:registry.vehicles" as const;
 
 export function createVehicleRouter(resolveService: VehicleServiceResolver = createDefaultVehicleService): Router {
   const router = Router();
@@ -29,6 +30,7 @@ export function createVehicleRouter(resolveService: VehicleServiceResolver = cre
   router.get(
     "/vehicles",
     requirePermission(VEHICLE_PERMISSIONS.read),
+    requirePermission(VEHICLE_SCREEN_PERMISSION),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.list(request));
     }),
@@ -37,6 +39,7 @@ export function createVehicleRouter(resolveService: VehicleServiceResolver = cre
   router.post(
     "/vehicles",
     requirePermission(VEHICLE_PERMISSIONS.create),
+    requirePermission(VEHICLE_SCREEN_PERMISSION),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.create(request));
     }),
@@ -45,6 +48,7 @@ export function createVehicleRouter(resolveService: VehicleServiceResolver = cre
   router.get(
     "/vehicles/:vehicleId",
     requirePermission(VEHICLE_PERMISSIONS.read),
+    requirePermission(VEHICLE_SCREEN_PERMISSION),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.get(request));
     }),
@@ -53,6 +57,7 @@ export function createVehicleRouter(resolveService: VehicleServiceResolver = cre
   router.patch(
     "/vehicles/:vehicleId",
     requirePermission(VEHICLE_PERMISSIONS.update),
+    requirePermission(VEHICLE_SCREEN_PERMISSION),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.update(request));
     }),

@@ -20,6 +20,9 @@ import type {
   FinancialTitleActorContext,
 } from "../src/modules/financial-titles/financial-title.types.js";
 import type { Tenant, User } from "../src/modules/core-saas/types/core-saas.types.js";
+import { grantFleetScreensForRouteTests } from "./helpers/fleet-screen-test-grants.js";
+
+grantFleetScreensForRouteTests();
 
 type FinancialTitlesModule = typeof import("../src/modules/financial-titles/index.js");
 let financialTitlesModulePromise: Promise<FinancialTitlesModule> | undefined;

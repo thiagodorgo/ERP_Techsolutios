@@ -99,6 +99,17 @@ const TENANT_SCREEN_PERMISSION_KEYS: readonly `screen:${string}`[] = [
   "screen:tenant.accessProfiles",
 ];
 
+export const FLEET_SCREEN_PERMISSION_KEYS = [
+  "screen:registry.vehicles",
+  "screen:fleet.fuel",
+  "screen:fleet.maintenance",
+  "screen:fleet.fines",
+  "screen:fleet.insurance",
+  "screen:fleet.damages",
+  "screen:fleet.statement",
+  "screen:fleet.statementDetail",
+] as const;
+
 export const LEGACY_ACCESS_PERMISSION_KEYS = [
   "auction:integration_manage",
   "auction:manage",
@@ -534,7 +545,12 @@ export const LEGACY_ACCESS_ROLE_PERMISSIONS = Object.fromEntries(
   LEGACY_FIXED_ACCESS_PROFILES.map((profile) => [
     profile.key,
     profile.kind === "principal"
-      ? [...profile.permissions, ...TENANT_SCREEN_PERMISSION_KEYS]
+      ? [
+          ...profile.permissions,
+          ...TENANT_SCREEN_PERMISSION_KEYS.filter(
+            (permission) => !(FLEET_SCREEN_PERMISSION_KEYS as readonly string[]).includes(permission),
+          ),
+        ]
       : profile.permissions,
   ]),
 ) as unknown as Record<LegacyAccessRole, readonly string[]>;
