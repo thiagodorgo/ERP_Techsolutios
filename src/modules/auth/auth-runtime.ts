@@ -198,16 +198,26 @@ async function createAccountSecurityService(): Promise<AccountSecurityService> {
     );
   }
 
+  // B-EMAIL-SES — a entrega por e-mail sobre a porta única. Sem `EMAIL_DELIVERY_PROVIDER=ses` o remetente é o
+  // desligado: `isAvailable()` falso, convite 503 sem gravar e recuperação 202 sem envio, como antes do bloco.
+  const [{ env }, { createLogger }, { createTransactionalEmailSender, emailDeliveryConfigFromEnv }, { EmailAccountSecurityDelivery }] = await Promise.all([
+    import("../../config/env.js"),
+    import("../../infra/logging/logger.js"),
+    import("../../infra/email/create-email-sender.js"),
+    import("./services/email-account-security-delivery.js"),
+  ]);
+  const logger = createLogger();
   return new AccountSecurityService(
     new PrismaAccountSecurityRepository(prisma),
-    {
-      // O repositório ainda não possui provedor de e-mail aprovado. Falha fechada: convite não é
-      // criado e recuperação responde de forma uniforme sem fabricar entrega nem registrar segredo.
-      isAvailable: () => false,
-      deliverInvitation: async () => { throw new Error("account_security_delivery_unavailable"); },
-      deliverPasswordRecovery: async () => { throw new Error("account_security_delivery_unavailable"); },
-    },
+    new EmailAccountSecurityDelivery({
+      sender: createTransactionalEmailSender(emailDeliveryConfigFromEnv(env)),
+      linkBaseUrl: env.EMAIL_LINK_BASE_URL,
+      bucketSecret: env.JWT_SECRET,
+      logger,
+    }),
     rootSecret,
+    () => new Date(),
+    logger,
   );
 }
 

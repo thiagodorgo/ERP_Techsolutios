@@ -6,6 +6,7 @@ import {
 } from "../anonymous-login.constants.js";
 import { acquireNamedLockExclusive } from "../../../database/financial-period-lock.js";
 import { withTenantRls } from "../../../database/rls.js";
+import { EnterpriseAuditLogService } from "../../core-saas/audit/audit-log.service.js";
 import { AuditLogRepository } from "../../core-saas/repositories/audit-log.repository.js";
 import type {
   AccountSecurityRepository,
@@ -64,6 +65,23 @@ export class PrismaAccountSecurityRepository implements AccountSecurityRepositor
         entity: "user_invitation",
         entity_id: created.id,
         metadata: { userId: input.userId, expiresAt: input.expiresAt.toISOString() },
+      });
+    });
+  }
+
+  // B-EMAIL-SES — auditoria `critical` da falha de envio, na organização do usuário (sob RLS). A `metadata` é a
+  // allowlist EXATA `{ purpose, failureClass, provider }`: nada de e-mail, token, link, id de mensagem nem texto de erro.
+  recordEmailDeliveryFailure(input: Parameters<NonNullable<AccountSecurityRepository["recordEmailDeliveryFailure"]>>[0]): Promise<void> {
+    return withTenantRls(this.client, input.tenantId, async (tx) => { // email-delivery-audit
+      await new EnterpriseAuditLogService(new AuditLogRepository(tx), { publishEvent: false }).record({
+        tenantId: input.tenantId,
+        actorId: input.actorUserId,
+        action: "auth.email.delivery_failed",
+        resourceType: "user",
+        resourceId: input.userId,
+        outcome: "failure",
+        severity: "critical",
+        metadata: { purpose: input.purpose, failureClass: input.failureClass, provider: "ses" },
       });
     });
   }
