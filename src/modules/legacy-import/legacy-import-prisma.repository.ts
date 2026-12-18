@@ -1,17 +1,27 @@
 import type { LegacyImportBatch, LegacyRecordMap, Prisma, PrismaClient } from "@prisma/client";
+import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 
-import { withTenantRls } from "../../database/rls.js";
+import { setTenantRlsContext, withTenantRls } from "../../database/rls.js";
+import {
+  LegacyImportInProgressError,
+  LegacyImportLeaseLostError,
+  LEGACY_IMPORT_LEASE_SECONDS,
+  lockAndAssertLegacyImportLease,
+} from "./legacy-import-lease.js";
 import { normalizeLegacySourceKey, type PersistLegacyDictionaryEntry } from "./dictionaries/index.js";
 import {
   LegacyImportError,
   LEGACY_HISTORICAL_RECORD_TARGET_MODEL,
   type CommitLegacyImportTableInput,
   type CreateLegacyImportBatchInput,
+  type LegacyImportLeaseIdentity,
   type LegacyImportRepository,
+  type LegacyM02InspectionCounters,
   type LegacyM09FoundationCounters,
   type ProjectLegacyBranchesInput,
   type ProjectLegacyDepartmentTeamsInput,
+  type ProjectLegacyM02InspectionsInput,
   type ProjectLegacyM09FoundationInput,
   type PutLegacyRecordMapInput,
   type ResumeLegacyImportBatchInput,
@@ -54,6 +64,62 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
         },
       }),
     );
+  }
+
+  createBatchAndAcquireLease(
+    tenantId: string,
+    input: CreateLegacyImportBatchInput,
+  ): Promise<{ readonly batch: LegacyImportBatch; readonly lease: LegacyImportLeaseIdentity }> {
+    assertIdentity(input);
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      const created = await tx.legacyImportBatch.create({
+        data: {
+          tenant_id: tenantId,
+          source_snapshot: input.sourceSnapshot,
+          extractor_version: input.extractorVersion,
+          transformer_version: input.transformerVersion,
+          dictionary_version: input.dictionaryVersion,
+          scope: input.scope,
+          source_organization_map_version: input.sourceOrganizationMapVersion ?? null,
+          operator_id: input.operatorId ?? null,
+          created_by: input.actorUserId ?? null,
+          updated_by: input.actorUserId ?? null,
+        },
+      });
+      const lease = await acquireLeaseOnTx(tx, tenantId, created.id);
+      // D2 — marca `running` NESTA transação de aquisição (M-01 mira esta atualização, não a do commitTable).
+      const batch = await tx.legacyImportBatch.update({
+        where: { tenant_id_id: { tenant_id: tenantId, id: created.id } },
+        data: {
+          state: "running",
+          started_at: created.started_at ?? new Date(),
+          finished_at: null,
+          updated_by: input.actorUserId ?? null,
+        },
+      });
+      return { batch, lease };
+    });
+  }
+
+  acquireLeaseForBatch(tenantId: string, batchId: string): Promise<LegacyImportLeaseIdentity> {
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      const batch = await tx.legacyImportBatch.findFirst({ where: { tenant_id: tenantId, id: batchId } });
+      if (!batch) throw new LegacyImportError("legacy_import_batch_not_found", "batch_not_found");
+      if (batch.state === "done") {
+        throw new LegacyImportError("invalid_legacy_import_input", "batch_already_done");
+      }
+      const lease = await acquireLeaseOnTx(tx, tenantId, batchId);
+      // D2 — marca `running` NESTA transação de retomada (M-01 mira esta atualização, não a do commitTable).
+      await tx.legacyImportBatch.update({
+        where: { tenant_id_id: { tenant_id: tenantId, id: batchId } },
+        data: {
+          state: "running",
+          started_at: batch.started_at ?? new Date(),
+          finished_at: null,
+        },
+      });
+      return lease;
+    });
   }
 
   findBatch(tenantId: string, batchId: string): Promise<LegacyImportBatch | null> {
@@ -101,6 +167,94 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
           updated_by: input.actorUserId ?? null,
         },
       });
+    });
+  }
+
+  heartbeatLegacyImportLease(tenantId: string, lease: LegacyImportLeaseIdentity): Promise<void> {
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      const affected = await tx.$executeRaw`
+        UPDATE legacy_import_tenant_leases
+        SET heartbeat_at = clock_timestamp(),
+            expires_at = clock_timestamp() + make_interval(secs => ${LEGACY_IMPORT_LEASE_SECONDS}),
+            updated_at = clock_timestamp()
+        WHERE tenant_id = ${tenantId}::uuid
+          AND import_batch_id = ${lease.batchId}::uuid
+          AND owner_token = ${lease.ownerToken}::uuid
+          AND generation = ${lease.generation}
+          AND expires_at > clock_timestamp()
+      `;
+      if (affected === 0) throw new LegacyImportLeaseLostError();
+    });
+  }
+
+  finishBatchAndReleaseLease(
+    tenantId: string,
+    batchId: string,
+    input: ResumeLegacyImportBatchInput,
+    lease: LegacyImportLeaseIdentity,
+  ): Promise<LegacyImportBatch> {
+    assertIdentity(input);
+    assertCounters(input);
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      await lockAndAssertLegacyImportLease(tx, tenantId, lease);
+      const batch = await tx.legacyImportBatch.findFirst({ where: { tenant_id: tenantId, id: batchId } });
+      if (!batch) {
+        throw new LegacyImportError("legacy_import_batch_not_found", "batch_not_found");
+      }
+      if (
+        batch.source_snapshot !== input.sourceSnapshot ||
+        batch.extractor_version !== input.extractorVersion ||
+        batch.transformer_version !== input.transformerVersion ||
+        batch.dictionary_version !== input.dictionaryVersion ||
+        batch.scope !== input.scope
+      ) {
+        throw new LegacyImportError(
+          "legacy_import_checkpoint_identity_mismatch",
+          "snapshot_or_version_or_scope_changed",
+        );
+      }
+      const updated = await tx.legacyImportBatch.update({
+        where: { tenant_id_id: { tenant_id: tenantId, id: batchId } },
+        data: {
+          checkpoint: input.checkpoint as Prisma.InputJsonValue,
+          rows_read: input.counters.rowsRead,
+          rows_written: input.counters.rowsWritten,
+          rows_held: input.counters.rowsHeld,
+          rows_skipped_structure_only: input.counters.rowsSkippedStructureOnly,
+          state: input.state,
+          started_at: batch.started_at ?? new Date(),
+          finished_at: input.finishedAt ?? null,
+          updated_by: input.actorUserId ?? null,
+        },
+      });
+      await releaseLeaseOnTx(tx, tenantId, lease);
+      return updated;
+    });
+  }
+
+  failBatchAndReleaseLease(
+    tenantId: string,
+    batchId: string,
+    lease: LegacyImportLeaseIdentity,
+  ): Promise<LegacyImportBatch> {
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      let holds = true;
+      try {
+        await lockAndAssertLegacyImportLease(tx, tenantId, lease);
+      } catch (error) {
+        if (error instanceof LegacyImportLeaseLostError) holds = false;
+        else throw error;
+      }
+      if (holds) {
+        await tx.legacyImportBatch.update({
+          where: { tenant_id_id: { tenant_id: tenantId, id: batchId } },
+          data: { state: "failed", finished_at: new Date(), updated_by: null },
+        });
+      }
+      await releaseLeaseOnTx(tx, tenantId, lease);
+      const batch = await tx.legacyImportBatch.findFirst({ where: { tenant_id: tenantId, id: batchId } });
+      if (!batch) throw new LegacyImportError("legacy_import_batch_not_found", "batch_not_found");
+      return batch;
     });
   }
 
@@ -257,10 +411,12 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
   commitTable(
     tenantId: string,
     input: CommitLegacyImportTableInput,
+    lease?: LegacyImportLeaseIdentity,
   ): Promise<{ readonly batch: LegacyImportBatch; readonly records: readonly import("@prisma/client").HistoricalRecord[] }> {
     assertIdentity(input);
     assertCounters(input);
     return withTenantRls(this.client, tenantId, async (tx) => {
+      if (lease) await lockAndAssertLegacyImportLease(tx, tenantId, lease);
       const batch = await tx.legacyImportBatch.findFirst({
         where: { tenant_id: tenantId, id: input.batchId },
       });
@@ -410,8 +566,13 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
     });
   }
 
-  projectDepartmentTeams(tenantId: string, input: ProjectLegacyDepartmentTeamsInput): Promise<void> {
+  projectDepartmentTeams(
+    tenantId: string,
+    input: ProjectLegacyDepartmentTeamsInput,
+    lease?: LegacyImportLeaseIdentity,
+  ): Promise<void> {
     return withTenantRls(this.client, tenantId, async (tx) => {
+      if (lease) await lockAndAssertLegacyImportLease(tx, tenantId, lease);
       await applyLegacyDepartmentTeams({
         departmentRows: input.departmentRows as readonly LegacyDepartmentRow[],
         userRows: input.userRows as readonly LegacyDepartmentUserRow[],
@@ -505,8 +666,13 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
     });
   }
 
-  projectBranches(tenantId: string, input: ProjectLegacyBranchesInput): Promise<void> {
+  projectBranches(
+    tenantId: string,
+    input: ProjectLegacyBranchesInput,
+    lease?: LegacyImportLeaseIdentity,
+  ): Promise<void> {
     return withTenantRls(this.client, tenantId, async (tx) => {
+      if (lease) await lockAndAssertLegacyImportLease(tx, tenantId, lease);
       const plan = planLegacyBranches(
         input.sectorRows as readonly LegacySectorRow[],
         input.uopRows as readonly LegacyUopRow[],
@@ -594,8 +760,13 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
     });
   }
 
-  projectM05Archive(tenantId: string, input: M05ArchiveInput): Promise<M05ArchiveCounters> {
+  projectM05Archive(
+    tenantId: string,
+    input: M05ArchiveInput,
+    lease?: LegacyImportLeaseIdentity,
+  ): Promise<M05ArchiveCounters> {
     return withTenantRls(this.client, tenantId, async (tx) => {
+      if (lease) await lockAndAssertLegacyImportLease(tx, tenantId, lease);
       const batch = await tx.legacyImportBatch.findFirst({ where: { tenant_id: tenantId, id: input.importBatchId }, select: { id: true } });
       if (!batch) throw new LegacyImportError("legacy_import_batch_not_found", "batch_not_found");
       const actor = input.actorUserId ?? null;
@@ -665,8 +836,13 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
    * e preserva o original íntegro no acervo antes de qualquer espera. Replay não duplica: o mapa
    * resolve o destino existente e o upsert do acervo mantém a cardinalidade por origem.
    */
-  projectM09Foundation(tenantId: string, input: ProjectLegacyM09FoundationInput): Promise<LegacyM09FoundationCounters> {
+  projectM09Foundation(
+    tenantId: string,
+    input: ProjectLegacyM09FoundationInput,
+    lease?: LegacyImportLeaseIdentity,
+  ): Promise<LegacyM09FoundationCounters> {
     return withTenantRls(this.client, tenantId, async (tx) => {
+      if (lease) await lockAndAssertLegacyImportLease(tx, tenantId, lease);
       const sourceSystem = input.sourceSystem;
       const organizationMap = input.sourceOrganizationMap ?? {};
       const actor = input.actorUserId ?? null;
@@ -990,9 +1166,23 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
 
   projectM02Inspections(
     tenantId: string,
-    input: import("./legacy-import.types.js").ProjectLegacyM02InspectionsInput,
-  ): Promise<import("./legacy-import.types.js").LegacyM02InspectionCounters> {
-    return applyLegacyM02Inspections(this.client as PrismaClient, tenantId, input);
+    input: ProjectLegacyM02InspectionsInput,
+    lease?: LegacyImportLeaseIdentity,
+  ): Promise<LegacyM02InspectionCounters> {
+    if (!lease) {
+      return applyLegacyM02Inspections(this.client as PrismaClient, tenantId, input);
+    }
+    // Fachada M02: `applyLegacyM02Inspections` abre `withTenantRls` (que chama `client.$transaction`),
+    // então interceptar `$transaction` reinsere o fence da lease DENTRO da mesma transação.
+    const fencedClient = {
+      $transaction: (work: (tx: Prisma.TransactionClient) => Promise<unknown>): Promise<unknown> =>
+        this.client.$transaction(async (tx) => {
+          await setTenantRlsContext(tx, tenantId);
+          await lockAndAssertLegacyImportLease(tx, tenantId, lease);
+          return work(tx);
+        }),
+    };
+    return applyLegacyM02Inspections(fencedClient as unknown as PrismaClient, tenantId, input);
   }
 
   listRecordMapsByNormalizedSource(
@@ -1192,4 +1382,63 @@ function assertNonBlank(value: string, reason: string, trim: boolean): void {
   if ((trim ? value.trim() : value).length === 0) {
     throw new LegacyImportError("invalid_legacy_import_input", reason);
   }
+}
+
+async function acquireLeaseOnTx(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  batchId: string,
+): Promise<LegacyImportLeaseIdentity> {
+  const ownerToken = randomUUID();
+  const rows = await tx.$queryRaw<
+    ReadonlyArray<{
+      readonly import_batch_id: string;
+      readonly owner_token: string;
+      readonly generation: bigint;
+    }>
+  >`
+    WITH now_ts AS (SELECT clock_timestamp() AS t)
+    INSERT INTO legacy_import_tenant_leases
+      (tenant_id, import_batch_id, owner_token, generation, acquired_at, heartbeat_at, expires_at, updated_at)
+    SELECT
+      ${tenantId}::uuid,
+      ${batchId}::uuid,
+      ${ownerToken}::uuid,
+      1::bigint,
+      now_ts.t,
+      now_ts.t,
+      now_ts.t + make_interval(secs => ${LEGACY_IMPORT_LEASE_SECONDS}),
+      now_ts.t
+    FROM now_ts
+    ON CONFLICT (tenant_id) DO UPDATE SET
+      import_batch_id = EXCLUDED.import_batch_id,
+      owner_token = EXCLUDED.owner_token,
+      generation = legacy_import_tenant_leases.generation + 1,
+      acquired_at = EXCLUDED.acquired_at,
+      heartbeat_at = EXCLUDED.heartbeat_at,
+      expires_at = EXCLUDED.expires_at,
+      updated_at = EXCLUDED.updated_at
+    WHERE legacy_import_tenant_leases.import_batch_id = EXCLUDED.import_batch_id
+      AND legacy_import_tenant_leases.expires_at <= clock_timestamp()
+    RETURNING import_batch_id, owner_token, generation
+  `;
+  const row = rows[0];
+  if (!row) {
+    throw new LegacyImportInProgressError();
+  }
+  return { batchId: row.import_batch_id, ownerToken: row.owner_token, generation: row.generation };
+}
+
+async function releaseLeaseOnTx(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  lease: LegacyImportLeaseIdentity,
+): Promise<void> {
+  await tx.$executeRaw`
+    DELETE FROM legacy_import_tenant_leases
+    WHERE tenant_id = ${tenantId}::uuid
+      AND import_batch_id = ${lease.batchId}::uuid
+      AND owner_token = ${lease.ownerToken}::uuid
+      AND generation = ${lease.generation}
+  `;
 }

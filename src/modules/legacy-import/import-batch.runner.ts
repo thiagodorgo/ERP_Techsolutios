@@ -5,9 +5,11 @@ import { reconcileLegacyImportCounters } from "./legacy-import-issues.service.js
 import type {
   LegacyImportBatchIdentity,
   LegacyImportCounters,
+  LegacyImportLeaseIdentity,
   LegacyImportRepository,
   LegacyM02InspectionCounters,
 } from "./legacy-import.types.js";
+import { LEGACY_IMPORT_HEARTBEAT_SECONDS, startLegacyImportLeaseHeartbeat } from "./legacy-import-lease.js";
 import {
   LEGACY_M10_RECONCILIATION_TABLE,
   toLegacyM10ReconciliationSnapshot,
@@ -86,105 +88,132 @@ export class LegacyImportBatchRunner {
     assertAuthorizedTenant(input.tenantId);
     assertManifest(input.columns, input.tables, input.manifest);
     await this.assertBranchesBelongToTenant(input);
-    let batch = input.existingBatchId
-      ? await this.requireBatch(input.tenantId, input.existingBatchId)
-      : await this.repository.createBatch(input.tenantId, input);
-    if (input.existingBatchId && batch.source_organization_map_version !== (input.sourceOrganizationMapVersion ?? null)) {
-      throw new Error("legacy_import_checkpoint_identity_mismatch:source_organization_map_version");
-    }
-    const checkpoint = checkpointIndex(batch.checkpoint);
-    let counters = countersFromBatch(batch);
 
-    for (let tableIndex = checkpoint; tableIndex < input.tables.length; tableIndex += 1) {
-      const table = input.tables[tableIndex]!;
-      requireOrganizationMap(input, table);
-      const columns = input.columns.filter((column) => column.table === table.name);
-      if (columns.length === 0) throw new Error(`legacy_table_plan_missing:${table.name}`);
-      const map = input.sourceOrganizationMap ?? {};
-      const transformed = table.rows.map((row) => {
-        const item = transformLegacyRow({
-          sourceSystem: input.sourceSystem,
+    let batch: LegacyImportBatch;
+    let lease: LegacyImportLeaseIdentity;
+    if (input.existingBatchId) {
+      lease = await this.acquireLeaseForBatch(input.tenantId, input.existingBatchId);
+      batch = await this.requireBatch(input.tenantId, input.existingBatchId);
+      if (batch.source_organization_map_version !== (input.sourceOrganizationMapVersion ?? null)) {
+        throw new Error("legacy_import_checkpoint_identity_mismatch:source_organization_map_version");
+      }
+    } else if (this.repository.createBatchAndAcquireLease) {
+      const acquired = await this.repository.createBatchAndAcquireLease(input.tenantId, input);
+      batch = acquired.batch;
+      lease = acquired.lease;
+    } else {
+      batch = await this.repository.createBatch(input.tenantId, input);
+      lease = await this.acquireLeaseForBatch(input.tenantId, batch.id);
+    }
+
+    const heartbeat = startLegacyImportLeaseHeartbeat(
+      () => this.heartbeatLease(input.tenantId, lease),
+      LEGACY_IMPORT_HEARTBEAT_SECONDS * 1000,
+    );
+
+    let finished: LegacyImportBatch;
+    try {
+      const checkpoint = checkpointIndex(batch.checkpoint);
+      let counters = countersFromBatch(batch);
+
+      for (let tableIndex = checkpoint; tableIndex < input.tables.length; tableIndex += 1) {
+        const table = input.tables[tableIndex]!;
+        requireOrganizationMap(input, table);
+        const columns = input.columns.filter((column) => column.table === table.name);
+        if (columns.length === 0) throw new Error(`legacy_table_plan_missing:${table.name}`);
+        const map = input.sourceOrganizationMap ?? {};
+        const transformed = table.rows.map((row) => {
+          const item = transformLegacyRow({
+            sourceSystem: input.sourceSystem,
+            table: table.name,
+            keyColumns: table.keyColumns,
+            businessDateColumn: table.businessDateColumn,
+            cleanup: table.cleanup,
+            columns,
+          }, row);
+          return { ...item, record: { ...item.record, branchId: resolveBranchId(row, map) } };
+        });
+        // Partição exata (B-LEG-M14-06 aceite 6: lidas = escritas + em espera + structure_only).
+        // Pendência informativa preserva a linha nos totais; review/bloqueante conta em `rows_held`.
+        const held = BigInt(transformed.filter((item) => item.issues.some((issue) => issue.severity !== "info")).length);
+        counters = {
+          rowsRead: counters.rowsRead + BigInt(table.rows.length),
+          rowsWritten: counters.rowsWritten + BigInt(transformed.length) - held,
+          rowsHeld: counters.rowsHeld + held,
+          rowsSkippedStructureOnly: counters.rowsSkippedStructureOnly,
+        };
+        const committed = await this.repository.commitTable(input.tenantId, {
+          ...input,
+          batchId: batch.id,
           table: table.name,
-          keyColumns: table.keyColumns,
-          businessDateColumn: table.businessDateColumn,
-          cleanup: table.cleanup,
-          columns,
-        }, row);
-        return { ...item, record: { ...item.record, branchId: resolveBranchId(row, map) } };
-      });
-      // Partição exata (B-LEG-M14-06 aceite 6: lidas = escritas + em espera + structure_only).
-      // Pendência informativa preserva a linha nos totais; review/bloqueante conta em `rows_held`.
-      const held = BigInt(transformed.filter((item) => item.issues.some((issue) => issue.severity !== "info")).length);
-      counters = {
-        rowsRead: counters.rowsRead + BigInt(table.rows.length),
-        rowsWritten: counters.rowsWritten + BigInt(transformed.length) - held,
-        rowsHeld: counters.rowsHeld + held,
-        rowsSkippedStructureOnly: counters.rowsSkippedStructureOnly,
-      };
-      const committed = await this.repository.commitTable(input.tenantId, {
-        ...input,
-        batchId: batch.id,
-        table: table.name,
-        nextTableIndex: tableIndex + 1,
-        records: transformed.map((item) => item.record),
-        issues: transformed.flatMap((item) => item.issues),
-        counters,
-      });
-      batch = committed.batch;
-    }
+          nextTableIndex: tableIndex + 1,
+          records: transformed.map((item) => item.record),
+          issues: transformed.flatMap((item) => item.issues),
+          counters,
+        }, lease);
+        batch = committed.batch;
+      }
 
-    await this.projectDepartmentTeams(input, batch.id);
-    await this.projectBranches(input, batch.id);
-    await this.projectM09Foundation(input, batch.id);
-    await this.projectM05Archive(input, batch.id);
+      await this.projectDepartmentTeams(input, batch.id, lease);
+      await this.projectBranches(input, batch.id, lease);
+      await this.projectM09Foundation(input, batch.id, lease);
+      await this.projectM05Archive(input, batch.id, lease);
 
-    // D9 — contadores do M02 por DELTA contra o checkpoint anterior do lote: retomar o mesmo lote
-    // não conta duas vezes. A chave `m02` só entra no checkpoint final quando a projeção rodou.
-    const previousM02 = m02CheckpointOf(batch.checkpoint);
-    const m02Result = await this.projectM02Inspections(input, batch.id);
-    if (m02Result) {
-      counters = {
-        rowsRead: counters.rowsRead + BigInt(m02Result.total - (previousM02?.total ?? 0)),
-        rowsWritten: counters.rowsWritten + BigInt(m02Result.projected - (previousM02?.projected ?? 0)),
-        rowsHeld: counters.rowsHeld + BigInt(m02Result.held - (previousM02?.held ?? 0)),
-        rowsSkippedStructureOnly: counters.rowsSkippedStructureOnly,
-      };
-    }
+      // D9 — contadores do M02 por DELTA contra o checkpoint anterior do lote: retomar o mesmo lote
+      // não conta duas vezes. A chave `m02` só entra no checkpoint final quando a projeção rodou.
+      const previousM02 = m02CheckpointOf(batch.checkpoint);
+      const m02Result = await this.projectM02Inspections(input, batch.id, lease);
+      if (m02Result) {
+        counters = {
+          rowsRead: counters.rowsRead + BigInt(m02Result.total - (previousM02?.total ?? 0)),
+          rowsWritten: counters.rowsWritten + BigInt(m02Result.projected - (previousM02?.projected ?? 0)),
+          rowsHeld: counters.rowsHeld + BigInt(m02Result.held - (previousM02?.held ?? 0)),
+          rowsSkippedStructureOnly: counters.rowsSkippedStructureOnly,
+        };
+      }
 
-    // B-LEG-M10-06a — DELTA contra o checkpoint anterior (mesmo padrão D9 do M02): retomar o lote
-    // não conta o acervo M10 duas vezes. A reconciliação roda em memória ANTES do `commitTable`.
-    const previousM10 = m10CheckpointOf(batch.checkpoint);
-    const m10Result = await this.projectM10PaymentsFiscal(input, batch.id, counters, previousM10);
-    if (m10Result) {
-      counters = m10Result.counters;
-    }
+      // B-LEG-M10-06a — DELTA contra o checkpoint anterior (mesmo padrão D9 do M02): retomar o lote
+      // não conta o acervo M10 duas vezes. A reconciliação roda em memória ANTES do `commitTable`.
+      const previousM10 = m10CheckpointOf(batch.checkpoint);
+      const m10Result = await this.projectM10PaymentsFiscal(input, batch.id, counters, previousM10, lease);
+      if (m10Result) {
+        counters = m10Result.counters;
+      }
 
-    reconcileLegacyImportCounters(counters);
-    if (await this.repository.countOpenBlockingIssues(input.tenantId, batch.id)) {
-      throw new Error("legacy_import_blocking_issues_open");
+      reconcileLegacyImportCounters(counters);
+      if (await this.repository.countOpenBlockingIssues(input.tenantId, batch.id)) {
+        throw new Error("legacy_import_blocking_issues_open");
+      }
+      const nextCheckpoint: {
+        nextTableIndex: number;
+        complete: boolean;
+        m02?: Record<string, number>;
+        m10?: LegacyM10ProjectionCounters;
+      } = { nextTableIndex: input.tables.length, complete: true };
+      if (m02Result) {
+        nextCheckpoint.m02 = { total: m02Result.total, projected: m02Result.projected, held: m02Result.held };
+      }
+      if (m10Result) {
+        nextCheckpoint.m10 = m10Result.checkpoint;
+      }
+
+      // Para o batimento ANTES de liberar a lease no `finish`, evitando a corrida de um batimento
+      // tardio enxergar a lease já deletada.
+      await heartbeat.stop();
+      finished = await this.finishBatch(input.tenantId, batch.id, input, nextCheckpoint, counters, lease);
+    } catch (error) {
+      await heartbeat.stop().catch(() => {});
+      await this.failBatchBestEffort(input.tenantId, batch.id, lease);
+      throw error;
     }
-    const nextCheckpoint: {
-      nextTableIndex: number;
-      complete: boolean;
-      m02?: Record<string, number>;
-      m10?: LegacyM10ProjectionCounters;
-    } = { nextTableIndex: input.tables.length, complete: true };
-    if (m02Result) {
-      nextCheckpoint.m02 = { total: m02Result.total, projected: m02Result.projected, held: m02Result.held };
-    }
-    if (m10Result) {
-      nextCheckpoint.m10 = m10Result.checkpoint;
-    }
-    return this.repository.resumeBatch(input.tenantId, batch.id, {
-      ...input,
-      checkpoint: nextCheckpoint,
-      counters,
-      state: "done",
-      finishedAt: new Date(),
-    });
+    return finished;
   }
 
-  private async projectDepartmentTeams(input: RunLegacyImportInput, importBatchId: string): Promise<void> {
+  private async projectDepartmentTeams(
+    input: RunLegacyImportInput,
+    importBatchId: string,
+    lease: LegacyImportLeaseIdentity,
+  ): Promise<void> {
     if (!this.repository.projectDepartmentTeams) return;
     if (!input.departmentProjection) return;
 
@@ -194,10 +223,14 @@ export class LegacyImportBatchRunner {
       actorUserId: input.actorUserId,
       departmentRows: input.departmentProjection.departmentRows,
       userRows: input.departmentProjection.userRows,
-    });
+    }, lease);
   }
 
-  private async projectBranches(input: RunLegacyImportInput, importBatchId: string): Promise<void> {
+  private async projectBranches(
+    input: RunLegacyImportInput,
+    importBatchId: string,
+    lease: LegacyImportLeaseIdentity,
+  ): Promise<void> {
     if (!this.repository.projectBranches) return;
     if (!input.branchProjection) return;
     await this.repository.projectBranches(input.tenantId, {
@@ -206,10 +239,14 @@ export class LegacyImportBatchRunner {
       actorUserId: input.actorUserId,
       sectorRows: input.branchProjection.sectorRows,
       uopRows: input.branchProjection.uopRows,
-    });
+    }, lease);
   }
 
-  private async projectM09Foundation(input: RunLegacyImportInput, importBatchId: string): Promise<void> {
+  private async projectM09Foundation(
+    input: RunLegacyImportInput,
+    importBatchId: string,
+    lease: LegacyImportLeaseIdentity,
+  ): Promise<void> {
     if (!this.repository.projectM09Foundation) return;
     if (!input.m09Projection) return;
     await this.repository.projectM09Foundation(input.tenantId, {
@@ -218,10 +255,14 @@ export class LegacyImportBatchRunner {
       importBatchId,
       actorUserId: input.actorUserId,
       sourceOrganizationMap: input.sourceOrganizationMap,
-    });
+    }, lease);
   }
 
-  private async projectM05Archive(input: RunLegacyImportInput, importBatchId: string): Promise<void> {
+  private async projectM05Archive(
+    input: RunLegacyImportInput,
+    importBatchId: string,
+    lease: LegacyImportLeaseIdentity,
+  ): Promise<void> {
     if (!input.m05Projection) return;
     if (!this.repository.projectM05Archive) throw new Error("legacy_m05_archive_target_missing");
     await this.repository.projectM05Archive(input.tenantId, {
@@ -230,12 +271,13 @@ export class LegacyImportBatchRunner {
       importBatchId,
       actorUserId: input.actorUserId,
       sourceOrganizationMap: input.sourceOrganizationMap,
-    });
+    }, lease);
   }
 
   private async projectM02Inspections(
     input: RunLegacyImportInput,
     importBatchId: string,
+    lease: LegacyImportLeaseIdentity,
   ): Promise<LegacyM02InspectionCounters | null> {
     if (!this.repository.projectM02Inspections) return null;
     if (!input.m02Projection) return null;
@@ -245,7 +287,7 @@ export class LegacyImportBatchRunner {
       actorUserId: input.actorUserId,
       snapshotDate: input.m02Projection.snapshotDate,
       tables: input.m02Projection.tables,
-    });
+    }, lease);
   }
 
   private async projectM10PaymentsFiscal(
@@ -253,6 +295,7 @@ export class LegacyImportBatchRunner {
     importBatchId: string,
     counters: LegacyImportCounters,
     previous: LegacyM10ProjectionCounters | null,
+    lease: LegacyImportLeaseIdentity,
   ): Promise<{ readonly counters: LegacyImportCounters; readonly checkpoint: LegacyM10ProjectionCounters } | null> {
     if (!input.m10Projection) return null;
     const result = transformLegacyM10PaymentsFiscal(input.m10Projection);
@@ -278,7 +321,7 @@ export class LegacyImportBatchRunner {
       issues: result.issues,
       counters: nextCounters,
       actorUserId: input.actorUserId,
-    });
+    }, lease);
     return { counters: nextCounters, checkpoint: full };
   }
 
@@ -308,6 +351,57 @@ export class LegacyImportBatchRunner {
     const batch = await this.repository.findBatch(tenantId, batchId);
     if (!batch) throw new Error("legacy_import_batch_not_found");
     return batch;
+  }
+
+  private async acquireLeaseForBatch(tenantId: string, batchId: string): Promise<LegacyImportLeaseIdentity> {
+    if (!this.repository.acquireLeaseForBatch) {
+      throw new Error("legacy_import_lease_support_missing");
+    }
+    return this.repository.acquireLeaseForBatch(tenantId, batchId);
+  }
+
+  private async heartbeatLease(tenantId: string, lease: LegacyImportLeaseIdentity): Promise<void> {
+    if (!this.repository.heartbeatLegacyImportLease) return;
+    await this.repository.heartbeatLegacyImportLease(tenantId, lease);
+  }
+
+  private async finishBatch(
+    tenantId: string,
+    batchId: string,
+    input: RunLegacyImportInput,
+    checkpoint: {
+      nextTableIndex: number;
+      complete: boolean;
+      m02?: Record<string, number>;
+      m10?: LegacyM10ProjectionCounters;
+    },
+    counters: LegacyImportCounters,
+    lease: LegacyImportLeaseIdentity,
+  ): Promise<LegacyImportBatch> {
+    const resume = {
+      ...input,
+      checkpoint,
+      counters,
+      state: "done" as const,
+      finishedAt: new Date(),
+    };
+    if (this.repository.finishBatchAndReleaseLease) {
+      return this.repository.finishBatchAndReleaseLease(tenantId, batchId, resume, lease);
+    }
+    return this.repository.resumeBatch(tenantId, batchId, resume);
+  }
+
+  private async failBatchBestEffort(
+    tenantId: string,
+    batchId: string,
+    lease: LegacyImportLeaseIdentity,
+  ): Promise<void> {
+    if (!this.repository.failBatchAndReleaseLease) return;
+    try {
+      await this.repository.failBatchAndReleaseLease(tenantId, batchId, lease);
+    } catch {
+      // Best-effort: nunca mascarar o erro primário da carga.
+    }
   }
 }
 

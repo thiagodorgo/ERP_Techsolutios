@@ -21,6 +21,7 @@
 //   G5  idem ⇒ declara `-- NAO-ATOMICA: <motivo com ≥ 20 caracteres não brancos>`.
 //   G6  NOVA sob G2 ⇒ o nome do diretório aparece literalmente em algum `tests/*-migration-drill-db.test.ts`.
 //   G7  declaração `NAO-ATOMICA` numa migração SEM DDL não transacional ("declaração usada como opt-out").
+//   G8  carimbo repetido fora de CARIMBOS_REPETIDOS ("repetição nova"); ou carimbo congelado que deixou de repetir.
 // Nova de UMA sentença transacional → isenta de G2 e G6 (a decisão diz "mais de uma sentença"). `BEGIN`/`COMMIT` em volta
 // de uma sentença → tolerado, mas, se houver controle de transação, ele tem de estar na forma de envoltório.
 // Arquivo sem sentença nenhuma (só comentários) → isento: não há o que aplicar pela metade.
@@ -168,6 +169,34 @@ export const ANTERIORES = Object.freeze([
   "20260875000000_validate_location_source_check",
   "20260876000000_work_orders_vehicle_assigned_at",
   "20260877000000_backfill_work_order_assignment_from_active_dispatches",
+]);
+
+// CARIMBOS REPETIDOS (G8) — os 21 prefixos de 14 dígitos que hoje aparecem em mais de um diretório de migração,
+// congelados pelo plano B-GRV-LEGADO-IDEMPOTENCIA (D5/CA-08). ESTA LISTA SÓ ENCOLHE: repetição nova (prefixo com >= 2
+// diretórios fora da lista) e congelado que deixou de repetir (prefixo da lista que passou a aparecer < 2×) são G8.
+// Gerada por `ls prisma/migrations | sed -E 's/^([0-9]{14}).*/\1/' | sort | uniq -c | awk '$1 >= 2'`.
+export const CARIMBOS_REPETIDOS = Object.freeze([
+  "20261130000000",
+  "20261130020000",
+  "20261201000000",
+  "20261201180000",
+  "20261201190000",
+  "20261201200000",
+  "20261201210000",
+  "20261202000000",
+  "20261202010000",
+  "20261202020000",
+  "20261202230000",
+  "20261203020000",
+  "20261203120000",
+  "20261203210000",
+  "20261204110000",
+  "20261204120000",
+  "20261205150000",
+  "20261211120000",
+  "20261211150000",
+  "20261213120000",
+  "20261215100000",
 ]);
 
 // DDL que o Postgres NÃO executa dentro de bloco de transação. Casada contra a sentença com comentários e literais
@@ -415,6 +444,7 @@ export function readDrillSources(testsDir) {
  */
 export function auditMigrationsDir(dir, opts = {}) {
   const anteriores = opts.anteriores ?? ANTERIORES;
+  const repetidos = opts.repetidos ?? (path.resolve(dir) === path.resolve(REPO_MIGRATIONS_DIR) ? CARIMBOS_REPETIDOS : []);
   const drillSources = opts.drillSources ?? readDrillSources(opts.testsDir ?? REPO_TESTS_DIR);
   const names = fs
     .readdirSync(dir, { withFileTypes: true })
@@ -435,6 +465,33 @@ export function auditMigrationsDir(dir, opts = {}) {
         name: old,
         detail: "nome da lista das anteriores ausente do disco (histórico reescrito ou renomeado)",
         line: `G1 ${old}: nome da lista das anteriores ausente do disco (histórico reescrito ou renomeado)`,
+      });
+    }
+  }
+  // G8 — carimbos repetidos: repetição nova (prefixo com >= 2 diretórios fora da lista congelada) e congelado que
+  // deixou de repetir (prefixo da lista que passou a aparecer < 2×). O literal do `if` é âncora da mutação M-08.
+  const repeticao = new Map();
+  for (const name of names) {
+    const carimbo = name.slice(0, 14);
+    repeticao.set(carimbo, (repeticao.get(carimbo) ?? 0) + 1);
+  }
+  for (const [carimbo, contagem] of repeticao) {
+    if (contagem >= 2 && !repetidos.includes(carimbo)) {
+      violations.push({
+        rule: "G8",
+        name: carimbo,
+        detail: `carimbo repetido ${contagem}× sem congelação em CARIMBOS_REPETIDOS; repetição nova não pode esconder erro`,
+        line: `G8 ${carimbo}: carimbo repetido ${contagem}× sem congelação em CARIMBOS_REPETIDOS; repetição nova não pode esconder erro`,
+      });
+    }
+  }
+  for (const carimbo of repetidos) {
+    if ((repeticao.get(carimbo) ?? 0) < 2) {
+      violations.push({
+        rule: "G8",
+        name: carimbo,
+        detail: `carimbo congelado em CARIMBOS_REPETIDOS deixou de repetir (aparece ${repeticao.get(carimbo) ?? 0}× no disco)`,
+        line: `G8 ${carimbo}: carimbo congelado em CARIMBOS_REPETIDOS deixou de repetir (aparece ${repeticao.get(carimbo) ?? 0}× no disco)`,
       });
     }
   }
