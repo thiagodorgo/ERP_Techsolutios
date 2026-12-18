@@ -13,6 +13,7 @@ import { CoreSaasRegistry } from "../src/modules/core-saas/services/core-saas.se
 import { MemoryCoreSaasAdapter } from "../src/modules/core-saas/services/memory-core-saas.adapter.js";
 import { InMemoryCoreSaasStore } from "../src/modules/core-saas/store/core-saas.store.js";
 import {
+  getMemoryUserAccessScopeStoreForTests,
   InMemoryUserAccessScopeStore,
   resetUserAccessScopeRuntimeForTests,
 } from "../src/modules/core-saas/services/user-access-scope.service.js";
@@ -57,6 +58,9 @@ test("T-018 rota de escopo: GET/PUT sob users.manage substitui linha-por-tipo; s
   const tenantId = tenant.id;
   const ator = registry.createUser({ tenantId, name: "Admin Sintético", email: "admin@example.invalid", roles: ["tenant_admin"] });
   const usuario = registry.createUser({ tenantId, name: "Usuário Escopo", email: "escopo@example.invalid", roles: ["operator"] });
+  // B-GRV-USUARIO-ALVO-ESCOPO (semente): o administrador recebe escopo ORGANIZATION — o predicado ator × alvo
+  // exige alcance canônico; sem linha, o ator é restrito vazio e não alcança ninguém (fail-closed).
+  await getMemoryUserAccessScopeStoreForTests().replace({ tenantId, userId: ator.id, actorUserId: ator.id, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] });
   const appInstance = createApp(new MemoryCoreSaasAdapter(registry));
   await withServerApp(appInstance, async (baseUrl) => {
     const admin = headers("tenant_admin", tenantId, ator.id);
@@ -211,6 +215,9 @@ test("B-FIX-761 (T-033): PUT access-scope de outra organizacao da 404 e preserva
   const tenantId = tenant.id;
   const ator = registry.createUser({ tenantId, name: "Admin Alvo", email: "admin-alvo@example.invalid", roles: ["tenant_admin"] });
   const usuario = registry.createUser({ tenantId, name: "Usuário Alvo", email: "usuario-alvo@example.invalid", roles: ["operator"] });
+  // B-GRV-USUARIO-ALVO-ESCOPO (semente): o administrador recebe escopo ORGANIZATION — o predicado ator × alvo
+  // exige alcance canônico; sem linha, o ator é restrito vazio e não alcança ninguém (fail-closed).
+  await getMemoryUserAccessScopeStoreForTests().replace({ tenantId, userId: ator.id, actorUserId: ator.id, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] });
   const outroTenant = registry.createTenant({ name: "Outra Organização" });
   const atorOutro = registry.createUser({ tenantId: outroTenant.id, name: "Admin Alheio", email: "admin-alheio@example.invalid", roles: ["tenant_admin"] });
   const appInstance = createApp(new MemoryCoreSaasAdapter(registry));
