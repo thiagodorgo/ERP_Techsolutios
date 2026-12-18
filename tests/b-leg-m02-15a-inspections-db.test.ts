@@ -21,7 +21,7 @@ import { YARD_CHECKLIST_TEMPLATE_DEFINITIONS } from "../src/modules/checklists/y
 import {
   ensureLegacyYardChecklistV1Templates,
   LEGACY_YARD_BASELINE_SCHEMA_KIND,
-} from "../src/modules/checklists/yard-checklist.provisioning.js";
+} from "../src/modules/checklists/yard-checklist.legacy-baseline.js";
 import type { YardVehicleInspectionType } from "../src/modules/checklists/yard-checklist.types.js";
 import { RlsPrismaChecklistRepository } from "../src/modules/checklists/checklist-prisma.repository.js";
 import { ChecklistService } from "../src/modules/checklists/checklist.service.js";

@@ -14,7 +14,7 @@ import {
   lockHistoricalAttachmentByOrigin,
   resolveHistoricalAttachmentOrigin,
 } from "../../legacy-archive/historical-attachment-origin.js";
-import { ensureLegacyYardChecklistV1Templates } from "../../checklists/yard-checklist.provisioning.js";
+import { ensureLegacyYardChecklistV1Templates } from "../../checklists/yard-checklist.legacy-baseline.js";
 import type { YardVehicleInspectionType } from "../../checklists/yard-checklist.types.js";
 import { assertM02SliceReconciled, reconcileM02InspectionSlice, type M02ReconciliationRow } from "./m02.reconciliation.js";
 import { legacyIssueKeyRef } from "../legacy-import-issues.service.js";

@@ -96,8 +96,9 @@ if (!connectionString) {
   const drill = (): Promise<Drill> => (drillPromise ??= bootstrap());
 
   async function bootstrap(): Promise<Drill> {
-    const [{ PrismaPg }, { PrismaClient }] = await Promise.all([import("@prisma/adapter-pg"), import("@prisma/client")]);
-    const admin = new PrismaClient({ adapter: new PrismaPg({ connectionString: connectionString! }) });
+    // Fábrica do repositório (sessão em UTC), nunca o adaptador construído à mão (catraca G3 de tests/db-fuso-utc-pontos-de-conexao.test.ts).
+    const { createPrismaClient } = await import("../src/database/pg-connection.js");
+    const admin = createPrismaClient(connectionString!);
     adminForTeardown = admin;
     const source = new URL(connectionString!);
     const baseName = decodeURIComponent(source.pathname.replace(/^\//, "")) || "postgres";
@@ -113,7 +114,7 @@ if (!connectionString) {
       env: { ...process.env, DATABASE_URL: target.toString() },
       stdio: "pipe",
     });
-    const db = new PrismaClient({ adapter: new PrismaPg({ connectionString: target.toString() }) });
+    const db = createPrismaClient(target.toString());
     return { admin, db, name };
   }
 
