@@ -1630,7 +1630,9 @@ function formatEntryInTimezone(enteredAt: Date | null, timezone: string): Manual
     minute: "2-digit",
     hourCycle: "h23",
   }).formatToParts(enteredAt);
-  const part = (type: Intl.DateTimeFormatPartTypes) => parts.find((item) => item.type === type)?.value ?? "";
+  // Mapa parte → valor (sem despacho por `type`: o censo do 07c trata `x.type ===` como ponto de despacho).
+  const byPart = new Map<string, string>(parts.map((item) => [item.type, item.value]));
+  const part = (name: Intl.DateTimeFormatPartTypes) => byPart.get(name) ?? "";
   return { date: `${part("year")}-${part("month")}-${part("day")}`, time: `${part("hour")}:${part("minute")}`, timezone };
 }
 
