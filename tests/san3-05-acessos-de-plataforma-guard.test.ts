@@ -1084,12 +1084,12 @@ const NOVAS: ReadonlyMap<string, string> = new Map([
   // B-PROV-MODELOS-PATIO (Emenda EM-711): as 8 chaves de yard-checklist.provisioning.ts, geradas da saída de
   // `node scripts/san3-05-acessos-de-plataforma.mjs .` no head do bloco; o mesmo conjunto do change-file b-prov-modelos-patio-t13.json.
   [
-    k("L1", "src/modules/checklists/yard-checklist.provisioning.ts", "-.assertTenantContext", "tx", "RAW-SQL($queryRawUnsafe) OPACO", "?", "PARAMETRO(tx)", "×1"),
-    "B-PROV-MODELOS-PATIO: assertTenantContext lê o GUC para conferir que o contexto de tenant bate com o tenantId informado; tx recebido de transação com setTenantRlsContext como 1ª instrução.",
+    k("L1", "src/modules/checklists/yard-checklist.legacy-baseline.ts", "-.assertTenantContext", "tx", "RAW-SQL($queryRawUnsafe) OPACO", "?", "PARAMETRO(tx)", "×1"),
+    "B-PROV-MODELOS-PATIO (movida 1:1 para yard-checklist.legacy-baseline.ts no B-GRV-VEICULO-CUSTODIA-VIRADA, para o importador do legado não alcançar fila/job): assertTenantContext lê o GUC para conferir que o contexto de tenant bate com o tenantId informado; tx recebido de transação com setTenantRlsContext como 1ª instrução.",
   ],
   [
-    k("L1", "src/modules/checklists/yard-checklist.provisioning.ts", "-.lockTenantRow", "tx", "RAW-SQL($queryRaw) OPACO", "?", "PARAMETRO(tx)", "×1"),
-    "B-PROV-MODELOS-PATIO: lockTenantRow trava a linha da organização com FOR UPDATE antes de provisionar; tenants é tabela GLOBAL sem RLS; tx recebido de transação com contexto RLS.",
+    k("L1", "src/modules/checklists/yard-checklist.legacy-baseline.ts", "-.lockTenantRow", "tx", "RAW-SQL($queryRaw) OPACO", "?", "PARAMETRO(tx)", "×1"),
+    "B-PROV-MODELOS-PATIO (movida 1:1 para yard-checklist.legacy-baseline.ts no B-GRV-VEICULO-CUSTODIA-VIRADA, para o importador do legado não alcançar fila/job): lockTenantRow trava a linha da organização com FOR UPDATE antes de provisionar; tenants é tabela GLOBAL sem RLS; tx recebido de transação com contexto RLS.",
   ],
   [
     k("L1", "src/modules/checklists/yard-checklist.provisioning.ts", "-.organizationRuleExists", "tx", "RAW-SQL($queryRawUnsafe)", "checklist_applicability_rules", "PARAMETRO(tx)", "×1"),
@@ -1335,7 +1335,7 @@ const NOVAS: ReadonlyMap<string, string> = new Map([
   [k("L1", "src/modules/impound/impound.notifications-prisma.repository.ts", "-.finishPerformed", "tx.attachment", "attachment.create", "attachments", "PARAMETRO(tx)", "×1"), "B-LEG-M05-06 (F1): persiste o comprovante da prova (quando houver) em attachments, vinculado à notificação (entity_type=process_notification, entity_id=notificationId, tenant_id das claims, status stored) na MESMA tx do fecho; qualquer falha posterior desfaz também este insert (rollback total — T-08). Provada em tests/b-leg-m05-06-register-performed-db.test.ts. Chave registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m05-06-register-performed-t13.json."],
   [k("L2", "src/modules/impound/impound.notifications-prisma.repository.ts", "new PrismaNotificationDispatchRepository(tx)", "PARAMETRO(tx)", "×1"), "B-LEG-M05-06 (F1): instancia o repositório de envios com o MESMO executor da operação (tx) para inserir o 1º envio POSTAL/SNE (sequence=1, sent_at=fato) dentro da transação única; reusa o repositório de dispatch existente sem abrir segunda transação, mantendo o isolamento por organização do withTenantRls. Provada em tests/b-leg-m05-06-register-performed-db.test.ts. Chave registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m05-06-register-performed-t13.json."],
   [k("L2", "src/modules/impound/impound.document-prisma.repository.ts", "new PrismaImpoundDocumentRepository(executor)", "PARAMETRO(executor)", "×1"), "B-LEG-M02-12 (fatia 12a): prismaTransactionForwarders instancia o repositório de documentos com o MESMO executor da transação (executor = tx de withTenantRls do RlsPrismaImpoundDocumentRepository.runInTransaction, GUC do tenant fixado e RLS FORCE, ou o tx do $transaction do PrismaImpoundDocumentRepository.runInTransaction) para expor apenas as 3 escritas permitidas no ato (snapshot versionado, impressão, log de PII) dentro da transação única; as operações L1 (createVersionedDocument/createPrint/createPersonalDataAccessLog) filtram por tenant_id, isolando por organização. Chave registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m02-12a-t13.json."],
-  [k("L1", "src/modules/reports/notification-edict.repository.ts", "PrismaNotificationEdictRepository.listHistorico", "tx", "RAW-SQL($queryRaw)", "historical_records", "PARAMETRO(tx)", "×1"), "B-LEG-M13-05a: listHistorico recebe exclusivamente o tx do callback de withTenantRls aberto por list. As rotas ERP exigem reports:read e o print também reports:export; o portal exige JWE, credencial ACTIVE e unidade/descendentes. A consulta filtra historical_records pelo tenant_id do contexto autenticado e pela janela do edital, e o braço histórico permanece fail-closed para unitIds ou escopos que não podem ser expressos por branch_id. Chave registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m13-05a-notification-edict-t13.json."],
+  [k("L1", "src/modules/reports/notification-edict.repository.ts", "PrismaNotificationEdictRepository.listHistorico", "tx", "RAW-SQL($queryRaw)", "historical_records", "PARAMETRO(tx)", "×1"), "B-LEG-M13-05a: listHistorico recebe exclusivamente o tx do callback de withTenantRls aberto por list. As rotas ERP exigem reports:read e o print também reports:export; o portal exige JWE, credencial ACTIVE e unidade/descendentes. A consulta filtra historical_records pelo tenant_id do contexto autenticado e pela janela do edital. B-GRV-TESTES-914: na MESMA consulta (a contagem segue ×1), o escopo de pátio/filial e o de unidade do portal saem do processo vivo do promovido (um elo só) ou do de-para único `patios`→Yard e `uop`→AuthorityUnit da mesma organização; vínculo nulo nunca casa e escopo vazio devolve zero. Provado em tests/leg-m13-05-edicts-db.test.ts (T-914-DB-01..09) sob papel NOSUPERUSER NOBYPASSRLS. Chave registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m13-05a-notification-edict-t13.json."],
   // B-LEG-M07-04c (D7): a única ponta de acesso a dados da guarda do rito fiscal — a leitura `findFirst`
   // de `fiscal_documents` no executor (tx) da transação que vai gravar (mesma tx ⇒ rollback único).
   [k("L1", "src/modules/fiscal/fiscal-reversal.guard.ts", "-.assertFiscalRitoInTx", "executor.fiscalDocument", "fiscalDocument.findFirst", "fiscal_documents", "PARAMETRO(executor)", "×1"), "B-LEG-M07-04c (D7): o rito fiscal consulta o primeiro documento fiscal VIVO (DRAFT/PROCESSING/UNKNOWN/CONFIRMED/CANCELLING) do processo via `executor.fiscalDocument.findFirst` — leitura única da D7, no executor (tx) da transação que vai gravar (mesma tx ⇒ rollback único). O predicado repete `tenant_id` (D7_TENANT_SCOPE) + `process_id` + status vivo e seleciona só `id`; todo chamador passa o executor do callback de `withTenantRls` (GUC da organização já setado) ou a role efêmera NOSUPERUSER NOBYPASSRLS nos testes. Acesso escopado por organização, sem cruzar tenant. Chave registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m07-04c-fiscal-rite-t13.json."],
@@ -1366,6 +1366,24 @@ const NOVAS: ReadonlyMap<string, string> = new Map([
   [
     k("L2", "src/modules/impound/impound-prisma.repository.ts", "new PrismaYardRepository(this.client)", "INJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound-prisma.repository.ts:new PrismaImpoundRepository(executor) PARAMETRO(executor))", "×1"),
     "B-LEG-M01-05a: mesma instância já inventariada, com origem transitiva atualizada para o executor sob GUC do helper atômico.",
+  ],
+  // B-GRV-VEICULO-CUSTODIA-VIRADA: as 4 chaves novas, da saída do guarda no head do bloco; o mesmo conjunto do
+  // change-file b-grv-custodia-virada-t13.json.
+  [
+    k("L1", "src/modules/checklists/yard-checklist.legacy-baseline.ts", "-.ensureLegacyYardChecklistV1Templates", "tx.checklistTemplate", "checklistTemplate.create", "checklist_templates", "PARAMETRO(tx)", "×1"),
+    "B-GRV-VEICULO-CUSTODIA-VIRADA: cria a versão 1 do legado (modelo oculto, archived) da própria organização sob o tx recebido de transação com contexto RLS (assertTenantContext + lockTenantRow no início da função); tenant_id do ator do lote nos dados.",
+  ],
+  [
+    k("L1", "src/modules/checklists/yard-checklist.legacy-baseline.ts", "-.ensureLegacyYardChecklistV1Templates", "tx.checklistTemplateComponent", "checklistTemplateComponent.createMany", "checklist_template_components", "PARAMETRO(tx)", "×1"),
+    "B-GRV-VEICULO-CUSTODIA-VIRADA: cria os componentes da versão 1 do legado no mesmo tx com contexto RLS; tenant_id nos dados.",
+  ],
+  [
+    k("L1", "src/modules/checklists/yard-checklist.legacy-baseline.ts", "-.legacyBaselineExists", "tx", "RAW-SQL($queryRawUnsafe)", "checklist_templates", "PARAMETRO(tx)", "×1"),
+    "B-GRV-VEICULO-CUSTODIA-VIRADA: confere se a versão 1 do legado do tipo já existe, com tenant_id = $1 parametrizado, no tx recebido de transação com contexto RLS; só leitura.",
+  ],
+  [
+    k("L1", "src/modules/legacy-import/importers/legacy-custody-timeline.ts", "-.readLegacyCustodyEvents", "tx", "RAW-SQL($queryRaw)", "custody_events", "PARAMETRO(tx)", "×1"),
+    "B-GRV-VEICULO-CUSTODIA-VIRADA: lê os eventos LEGACY_IMPORT do veículo na cadeia assinada com tenant_id parametrizado no WHERE, no tx da fatia do importador (withTenantRls); só leitura. Provado em tests/b-grv-custodia-virada-db.test.ts (T-06, papel sem bypass e superusuário).",
   ],
 ]);
 

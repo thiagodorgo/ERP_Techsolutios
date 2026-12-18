@@ -149,13 +149,20 @@ test("B-LEG-M02-15a T-A15: data impossível, formato desconhecido, depois do ori
   assert.ok(horaIssue, "hora 25:99 → time_malformed");
   assert.equal(horaIssue!.column, "vi_hora");
 
-  // Horário inexistente (começo do horário de verão de 2018-11-04): com e sem hora.
-  for (const hora of [null, "00:30"]) {
-    const dst = planOne("vistoria1", { vi_es: "E", vi_data: "2018-11-04", vi_hora: hora });
-    assert.equal(dst.run, null, `2018-11-04 hora=${JSON.stringify(hora)} não gera run`);
+  // Horário inexistente (começo do horário de verão de 2018-11-04): sem hora carrega no primeiro instante
+  // do dia; com 00:30 (hora do vão) segue para a espera.
+  {
+    const semHora = planOne("vistoria1", { vi_es: "E", vi_data: "2018-11-04", vi_hora: null });
+    assert.equal(semHora.run?.startedAt, "2018-11-04T03:00:00.000Z", "2018-11-04 sem hora carrega no primeiro instante do dia");
+    assert.equal(issueOf(semHora, "DATE_IMPOSSIBLE", "nonexistent_local_time"), undefined, "sem hora não gera nonexistent_local_time");
+    assert.equal(semHora.businessDate, "2018-11-04", "a data civil válida fica no acervo");
+  }
+  {
+    const dst = planOne("vistoria1", { vi_es: "E", vi_data: "2018-11-04", vi_hora: "00:30" });
+    assert.equal(dst.run, null, "2018-11-04 hora=00:30 não gera run");
     assert.ok(
       issueOf(dst, "DATE_IMPOSSIBLE", "nonexistent_local_time"),
-      `2018-11-04 hora=${JSON.stringify(hora)} → nonexistent_local_time`,
+      "2018-11-04 hora=00:30 → nonexistent_local_time",
     );
     assert.equal(dst.businessDate, "2018-11-04", "a data civil válida fica no acervo");
   }

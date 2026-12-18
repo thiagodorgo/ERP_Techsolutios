@@ -1,4 +1,11 @@
 import type {
+  ExitAggregateBucket,
+  ExitAggregates,
+  ExitMonthlyPoint,
+  ProcessExitAct,
+  ProcessExitDestinationType,
+  ProcessExitKind,
+  ProcessExitSummary,
   ChecklistRunStatus,
   ChecklistRunSummaryItem,
   CustodyEventItem,
@@ -40,6 +47,14 @@ import type {
   RestrictionAlert,
   SignatureStatus,
   VerifyResult,
+  VehicleLookupApplication,
+  VehicleLookupAvailability,
+  VehicleLookupField,
+  VehicleLookupItem,
+  VehicleLookupQuota,
+  VehicleLookupRestriction,
+  VehicleLookupStatus,
+  VehicleLookupVehicle,
 } from "./processes.types";
 
 type ChipTone = "default" | "success" | "warning" | "danger" | "info" | "pending" | "audit";
@@ -713,6 +728,128 @@ function adaptListItem(input: unknown): ProcessListItem | null {
     originAuthority: readString(item, ["originAuthority", "origin_authority"]) ?? "",
     custodySeqHead: readNumber(item, ["custodySeqHead", "custody_seq_head"]) ?? 0,
     createdAt: readString(item, ["createdAt", "created_at"]) ?? new Date().toISOString(),
+    exit: adaptExitSummary(readRecord(item.exit)),
+    termIssued: readBoolean(item, ["termIssued", "term_issued"]) ?? false,
+    originProcessId: readString(item, ["originProcessId", "origin_process_id"]) ?? null,
+  };
+}
+
+// ─────────────── B-LEG-M01-01 (fatia 01c) — filas de saída (R/O) e o ato de saída ───────────────
+
+const EXIT_KINDS: readonly ProcessExitKind[] = ["OTHER_DESTINATION", "JUDICIAL"];
+const EXIT_DESTINATION_TYPES: readonly ProcessExitDestinationType[] = ["AUTHORITY", "SAME_TENANT_YARD", "REPAIR", "THEFT_REPORT", "OTHER"];
+
+function readExitKind(value: string | undefined): ProcessExitKind | null {
+  return value && EXIT_KINDS.includes(value as ProcessExitKind) ? (value as ProcessExitKind) : null;
+}
+
+function readDestinationType(value: string | undefined): ProcessExitDestinationType | null {
+  return value && EXIT_DESTINATION_TYPES.includes(value as ProcessExitDestinationType) ? (value as ProcessExitDestinationType) : null;
+}
+
+/** Resumo do ato na linha da fila. Sem tipo ou data válidos → null (a linha não inventa saída). */
+function adaptExitSummary(input: Record<string, unknown> | undefined): ProcessExitSummary | null {
+  if (!input) return null;
+  const kind = readExitKind(readString(input, ["kind"]));
+  const exitAt = readString(input, ["exitAt", "exit_at"]);
+  if (!kind || !exitAt) return null;
+  return {
+    kind,
+    destinationType: readDestinationType(readString(input, ["destinationType", "destination_type"])),
+    destinationLabel: readString(input, ["destinationLabel", "destination_label"]) ?? "Destino restrito",
+    exitAt,
+    reason: readString(input, ["reason"]) ?? null,
+    courtCaseNumber: readString(input, ["courtCaseNumber", "court_case_number"]) ?? null,
+  };
+}
+
+function adaptBuckets(value: unknown): ExitAggregateBucket[] | null {
+  const items = readArray(value);
+  if (!items) return null;
+  const buckets: ExitAggregateBucket[] = [];
+  for (const raw of items) {
+    const item = readRecord(raw);
+    const key = readString(item, ["key"]);
+    const count = readNumber(item, ["count"]);
+    if (!key || count === undefined || count < 0) return null;
+    buckets.push({ key, label: readString(item, ["label"]) ?? key, count });
+  }
+  return buckets;
+}
+
+/** GET /impound-processes/exit-aggregates. Carga fora do contrato → null (a tela mostra erro, nunca número inventado). */
+export function adaptExitAggregatesResponse(response: unknown): ExitAggregates | null {
+  const payload = readRecord(response);
+  const data = readRecord(payload?.data) ?? payload;
+  if (!data) return null;
+  const total = readNumber(data, ["total"]);
+  const byDestination = adaptBuckets(data.byDestination);
+  const byYardDays = adaptBuckets(data.byYardDays);
+  const byCourt = adaptBuckets(data.byCourt);
+  const byYard = adaptBuckets(data.byYard);
+  const series = readArray(data.monthlySeries);
+  const trendRecord = readRecord(data.trend);
+  const periodStart = readString(data, ["periodStart"]);
+  const periodEnd = readString(data, ["periodEnd"]);
+  if (total === undefined || !byDestination || !byYardDays || !byCourt || !byYard || !series || !trendRecord || !periodStart || !periodEnd) return null;
+  const monthlySeries: ExitMonthlyPoint[] = [];
+  for (const raw of series) {
+    const point = readRecord(raw);
+    const month = readString(point, ["month"]);
+    const otherDestinations = readNumber(point, ["otherDestinations"]);
+    const judicial = readNumber(point, ["judicial"]);
+    if (!month || otherDestinations === undefined || judicial === undefined) return null;
+    monthlySeries.push({ month, otherDestinations, judicial });
+  }
+  const direction = readString(trendRecord, ["direction"]);
+  return {
+    total,
+    monthlySeries,
+    byDestination,
+    byYardDays,
+    byCourt,
+    byYard,
+    trend: {
+      current: readNumber(trendRecord, ["current"]) ?? 0,
+      previous: readNumber(trendRecord, ["previous"]) ?? 0,
+      delta: readNumber(trendRecord, ["delta"]) ?? 0,
+      direction: direction === "up" || direction === "down" ? direction : "stable",
+    },
+    periodStart,
+    periodEnd,
+  };
+}
+
+/**
+ * Resposta do POST de saída (toProcessExitDto). O débito em aberto é o TEXTO que o servidor devolveu: a tela não soma,
+ * não recalcula e não altera dinheiro (E-01C-06).
+ */
+export function adaptProcessExitActResponse(response: unknown): ProcessExitAct | null {
+  const payload = readRecord(response);
+  const data = readRecord(payload?.data) ?? payload;
+  if (!data) return null;
+  const id = readString(data, ["id"]);
+  const processId = readString(data, ["processId", "process_id"]);
+  const kind = readExitKind(readString(data, ["kind"]));
+  const exitAt = readString(data, ["exitAt", "exit_at"]);
+  if (!id || !processId || !kind || !exitAt) return null;
+  return {
+    id,
+    processId,
+    kind,
+    destinationType: readDestinationType(readString(data, ["destinationType", "destination_type"])),
+    destinationLabel: readString(data, ["destinationLabel", "destination_label"]) ?? "Destino restrito",
+    destinationRef: readString(data, ["destinationRef", "destination_ref"]) ?? null,
+    destinationYardId: readString(data, ["destinationYardId", "destination_yard_id"]) ?? null,
+    exitAt,
+    recordedAt: readString(data, ["recordedAt", "recorded_at"]) ?? exitAt,
+    reason: readString(data, ["reason"]) ?? null,
+    courtCaseNumber: readString(data, ["courtCaseNumber", "court_case_number"]) ?? null,
+    courtName: readString(data, ["courtName", "court_name"]) ?? null,
+    officerName: readString(data, ["officerName", "officer_name"]) ?? null,
+    orderReference: readString(data, ["orderReference", "order_reference"]) ?? null,
+    debtOpenAmount: readString(data, ["debtOpenAmount", "debt_open_amount"]) ?? null,
+    termDocumentId: readString(data, ["termDocumentId", "term_document_id"]) ?? null,
   };
 }
 
@@ -1188,4 +1325,81 @@ export function formatCount(value: number | null | undefined): string {
   if (value === undefined) return "…";
   if (value === null) return "—";
   return value.toLocaleString("pt-BR");
+}
+
+// B-LEG-M01-13 (fatia 13b) — consulta externa do veículo. Allowlist: só as chaves do §3.7 do plano entram no tipo da
+// tela; chave desconhecida (inclusive custo, moeda, organização ou reserva) é descartada aqui e nunca chega ao DOM.
+const VEHICLE_LOOKUP_STATUSES: readonly VehicleLookupStatus[] = ["FOUND", "NOT_FOUND", "FAILED"];
+const VEHICLE_LOOKUP_APPLICATIONS: readonly VehicleLookupApplication[] = ["FILLED", "NO_EMPTY_FIELD", "NOT_APPLIED"];
+const VEHICLE_LOOKUP_FIELDS: readonly VehicleLookupField[] = ["vehicleBrand", "vehicleModel", "vehicleColor", "vehicleYear", "vehicleChassis", "vehicleRenavam"];
+const VEHICLE_LOOKUP_AVAILABILITIES: readonly VehicleLookupAvailability[] = ["AVAILABLE", "PROVIDER_UNAVAILABLE", "NO_DAILY_LIMIT", "LIMIT_REACHED"];
+
+function adaptLookupVehicle(input: unknown): VehicleLookupVehicle | null {
+  const record = readRecord(input);
+  if (!record) return null;
+  return {
+    brand: readString(record, ["brand"]) ?? null,
+    model: readString(record, ["model"]) ?? null,
+    color: readString(record, ["color"]) ?? null,
+    year: readNumber(record, ["year"]) ?? null,
+    chassis: readString(record, ["chassis"]) ?? null,
+    renavam: readString(record, ["renavam"]) ?? null,
+  };
+}
+
+function adaptLookupRestrictions(input: unknown): VehicleLookupRestriction[] | null {
+  const list = readArray(input);
+  if (!list) return null;
+  return list
+    .map((entry) => readString(readRecord(entry), ["code"]))
+    .filter((code): code is string => Boolean(code))
+    .slice(0, 50)
+    .map((code) => ({ code }));
+}
+
+function adaptVehicleLookupItem(input: unknown): VehicleLookupItem | null {
+  const record = readRecord(input);
+  const id = readString(record, ["id"]);
+  const occurredAt = readString(record, ["occurredAt"]);
+  const status = readString(record, ["status"]) as VehicleLookupStatus | undefined;
+  if (!record || !id || !occurredAt || !status || !VEHICLE_LOOKUP_STATUSES.includes(status)) return null;
+  const application = readString(record, ["vehicleApplication"]) as VehicleLookupApplication | undefined;
+  const fields = (readArray(record.filledFields) ?? []).filter((field): field is VehicleLookupField => typeof field === "string" && VEHICLE_LOOKUP_FIELDS.includes(field as VehicleLookupField));
+  const found = status === "FOUND";
+  return {
+    id,
+    occurredAt,
+    status,
+    failureReason: status === "FAILED" ? (readString(record, ["failureReason"]) ?? null) : null,
+    vehicleApplication: found && application && VEHICLE_LOOKUP_APPLICATIONS.includes(application) ? application : null,
+    filledFields: found ? fields : [],
+    vehicle: found ? adaptLookupVehicle(record.vehicle) : null,
+    restrictions: found ? adaptLookupRestrictions(record.restrictions) : null,
+    observedAt: found ? (readString(record, ["observedAt"]) ?? null) : null,
+    performedByName: readString(readRecord(record.performedBy), ["name"]) ?? null,
+  };
+}
+
+export function adaptVehicleLookupPage(response: unknown): { readonly items: VehicleLookupItem[]; readonly nextCursor: string | null } {
+  const data = readRecord(readRecord(response)?.data);
+  const items = (readArray(data?.items) ?? []).map(adaptVehicleLookupItem).filter((item): item is VehicleLookupItem => Boolean(item));
+  return { items, nextCursor: readString(data, ["nextCursor"]) ?? null };
+}
+
+/** Resposta do POST (201): o mesmo item do histórico, sem quem consultou (a tela relê o histórico logo depois). */
+export function adaptVehicleLookupResult(response: unknown): VehicleLookupItem | null {
+  return adaptVehicleLookupItem(readRecord(response)?.data);
+}
+
+export function adaptVehicleLookupQuota(response: unknown): VehicleLookupQuota | null {
+  const data = readRecord(readRecord(response)?.data);
+  const availability = readString(data, ["availability"]) as VehicleLookupAvailability | undefined;
+  if (!data || !availability || !VEHICLE_LOOKUP_AVAILABILITIES.includes(availability)) return null;
+  return {
+    availability,
+    dailyLimit: readNumber(data, ["dailyLimit"]) ?? null,
+    usedToday: readNumber(data, ["usedToday"]) ?? 0,
+    remainingToday: readNumber(data, ["remainingToday"]) ?? null,
+    resetsAt: readString(data, ["resetsAt"]) ?? null,
+  };
 }
