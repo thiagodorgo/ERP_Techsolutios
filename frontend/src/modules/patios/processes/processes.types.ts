@@ -679,3 +679,45 @@ export type InspectionCorrectionResult = {
   readonly version: InspectionVersionItem;
   readonly previous: InspectionVersionItem;
 };
+
+// B-LEG-M01-13 (fatia 13b) — consulta externa do veículo pela placa (contrato da 13a1, `API_CONTRACTS.md`). Só as chaves
+// do §3.7 do plano: nunca custo, moeda, organização, reserva, `client_action_id` nem resposta bruta.
+export type VehicleLookupStatus = "FOUND" | "NOT_FOUND" | "FAILED";
+export type VehicleLookupApplication = "FILLED" | "NO_EMPTY_FIELD" | "NOT_APPLIED";
+export type VehicleLookupField = "vehicleBrand" | "vehicleModel" | "vehicleColor" | "vehicleYear" | "vehicleChassis" | "vehicleRenavam";
+
+export type VehicleLookupVehicle = {
+  readonly brand: string | null;
+  readonly model: string | null;
+  readonly color: string | null;
+  readonly year: number | null;
+  readonly chassis: string | null;
+  readonly renavam: string | null;
+};
+
+export type VehicleLookupRestriction = { readonly code: string };
+
+export type VehicleLookupItem = {
+  readonly id: string;
+  readonly occurredAt: string;
+  readonly status: VehicleLookupStatus;
+  readonly failureReason: string | null;
+  readonly vehicleApplication: VehicleLookupApplication | null;
+  readonly filledFields: readonly VehicleLookupField[];
+  /** `null` em NOT_FOUND e FAILED: desconhecido, nunca "vazio". */
+  readonly vehicle: VehicleLookupVehicle | null;
+  /** `null` = não informadas; lista vazia só existe em FOUND. */
+  readonly restrictions: readonly VehicleLookupRestriction[] | null;
+  readonly observedAt: string | null;
+  readonly performedByName: string | null;
+};
+
+export type VehicleLookupAvailability = "AVAILABLE" | "PROVIDER_UNAVAILABLE" | "NO_DAILY_LIMIT" | "LIMIT_REACHED";
+
+export type VehicleLookupQuota = {
+  readonly availability: VehicleLookupAvailability;
+  readonly dailyLimit: number | null;
+  readonly usedToday: number;
+  readonly remainingToday: number | null;
+  readonly resetsAt: string | null;
+};

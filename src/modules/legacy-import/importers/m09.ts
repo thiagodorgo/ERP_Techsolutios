@@ -8,6 +8,7 @@
 
 import type { LegacyColumnInventoryRow, LegacyColumnPlan } from "../legacy-column-plan.js";
 import type { WorkOrderStatus } from "../../work-orders/work-order.types.js";
+import { resolveLegacyWallClock } from "../legacy-wall-clock.js";
 
 // ── Plano de colunas do M09 (92 colunas, 6 tabelas inteiras) ─────────────────────────────────────
 // veiculos (5 colunas) e veiculos_autorizados (1 coluna) são compartilhadas com M01/M08: o M09 só
@@ -125,38 +126,9 @@ export function legacyCallInstant(dateValue: unknown, timeValue: unknown): Date 
   if (calendar.getUTCFullYear() !== year || calendar.getUTCMonth() !== month - 1 || calendar.getUTCDate() !== day) {
     return null;
   }
-  const wallUtc = Date.UTC(year, month - 1, day, hour, minute, second);
-  let candidate = wallUtc - zoneOffsetMs(new Date(wallUtc), "America/Sao_Paulo");
-  candidate = wallUtc - zoneOffsetMs(new Date(candidate), "America/Sao_Paulo");
-  const instant = new Date(candidate);
-  return Number.isNaN(instant.getTime()) ? null : instant;
-}
-
-function zoneOffsetMs(instant: Date, timeZone: string): number {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hour12: false,
-  }).formatToParts(instant);
-  // B-LEG-M09-01 (conserto do CI #709) — monta um mapa por chave do formatToParts em vez de comparar
-  // `part.type === type`: a comparação com variável é lida pelo censo 07c como despacho por `type`
-  // não resolvido (TIPO-NAO-RESOLVIDO), embora aqui seja só a leitura de um Intl.DateTimeFormatPart.
-  const byType: Record<string, string> = {};
-  for (const part of parts) byType[part.type] = part.value;
-  const asUtc = Date.UTC(
-    Number(byType.year),
-    Number(byType.month) - 1,
-    Number(byType.day),
-    Number(byType.hour) % 24,
-    Number(byType.minute),
-    Number(byType.second),
-  );
-  return asUtc - instant.getTime();
+  const resolved = resolveLegacyWallClock(year, month, day, hour, minute, second, "America/Sao_Paulo");
+  if (!resolved.exists) return null;
+  return new Date(resolved.instantMs);
 }
 
 /** Data de negócio (YYYY-MM-DD) → instante UTC meia-noite; impossível devolve null (original no acervo). */
