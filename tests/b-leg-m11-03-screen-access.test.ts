@@ -11,6 +11,7 @@ import {
 import { requirePermission } from "../src/modules/core-saas/middleware/rbac.middleware.js";
 import { PERMISSION_CATALOG, ROLE_PERMISSIONS } from "../src/modules/core-saas/permissions/catalog.js";
 import { FLEET_SCREEN_PERMISSION_KEYS } from "../src/modules/core-saas/permissions/legacy-access.catalog.js";
+import { NAVIGATION_REGISTRY } from "../src/modules/navigation/navigation.registry.js";
 
 const PUBLIC_OR_REDIRECT_ROUTES = new Set([
   "/login",
@@ -30,7 +31,7 @@ test("A-03: todas as telas atuais têm chave estável no catálogo versionado", 
   const catalogPaths = new Set(SCREEN_ACCESS_CATALOG.map((screen) => screen.path));
   const missing = currentRoutes.filter((path) => !catalogPaths.has(path));
 
-  assert.match(SCREEN_ACCESS_CATALOG_VERSION, /^\d{4}-\d{2}-\d{2}\.m11-03$/);
+  assert.match(SCREEN_ACCESS_CATALOG_VERSION, /^\d{4}-\d{2}-\d{2}\.m01-01$/);
   assert.deepEqual(missing, [], `rotas sem chave de tela: ${missing.join(", ")}`);
   assert.equal(new Set(SCREEN_ACCESS_CATALOG.map((screen) => screen.id)).size, SCREEN_ACCESS_CATALOG.length);
   assert.equal(new Set(SCREEN_ACCESS_CATALOG.map((screen) => screen.permission)).size, SCREEN_ACCESS_CATALOG.length);
@@ -104,4 +105,25 @@ test("A-03: operação de tela exige módulo, tela classificada e ação no back
     screensForOperation("GET", "/api/v1/impound-processes/process-1").map((screen) => screen.permission),
     ["screen:patios.processes", permission],
   );
+});
+
+// B-LEG-M01-01 (fatia 01c, T-16 / E-01C-02) — as duas filas de saída deixam de ser "planned": a tela web existe. Cada
+// entrada conserva o caminho e as DUAS permissões aprovadas (leitura de processos + a chave de operação da própria fila),
+// e o catálogo de telas ganha a versão da fatia.
+test("T-16 (B-LEG-M01-01c): Outros destinos e Ordens judiciais implementadas, com caminho e permissões aprovados", () => {
+  const expected = [
+    { id: "patios.otherDestinations", path: "/patios/outros-destinos", operation: "impound:read_other_destinations" },
+    { id: "patios.judicialRemovals", path: "/patios/ordens-judiciais", operation: "impound:read_judicial_removals" },
+  ];
+  for (const item of expected) {
+    const entry = NAVIGATION_REGISTRY.find((candidate) => candidate.id === item.id);
+    assert.ok(entry, `${item.id} no registro de navegação`);
+    assert.equal(entry.status, "implemented", `${item.id} implementada`);
+    assert.equal(entry.path, item.path);
+    assert.deepEqual([...entry.requiredPermissions], ["impound:read", item.operation]);
+    const screen = SCREEN_ACCESS_CATALOG.find((candidate) => candidate.id === item.id);
+    assert.ok(screen, `${item.id} no catálogo de telas`);
+    assert.equal(screen.permission, `screen:${item.id}`);
+  }
+  assert.match(SCREEN_ACCESS_CATALOG_VERSION, /^\d{4}-\d{2}-\d{2}\.m01-01$/);
 });

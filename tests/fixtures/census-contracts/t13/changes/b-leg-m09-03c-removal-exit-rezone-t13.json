@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m09-03c-removal-exit-rezone-t13",
+  "reason": "Registra a segunda composição dos três repositórios de cobrança no helper de reconciliação da tarifa de remoção, executado dentro da mesma transação tenant-scoped da liberação.",
+  "decisionRef": "B-LEG-M09-03c",
+  "operations": [
+    {
+      "kind": "remove",
+      "key": "L2\tsrc/modules/charging/charge.accrual.service.ts\tnew PrismaChargeRepository(client)\tPARAMETRO(client)\t×1",
+      "reason": "A contagem passa de uma para duas composições no mesmo tx da liberação; a chave ×2 substitui esta chave histórica."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/charging/charge.accrual.service.ts\tnew PrismaChargeRepository(client)\tPARAMETRO(client)\t×2",
+      "reason": "closeDailiesInReleaseTransaction e reconcileRemovalTariffInReleaseTransaction recebem o client do callback tenant-scoped de consumeReleaseAtomic; ambos executam na mesma transação da liberação e filtram tenant_id."
+    },
+    {
+      "kind": "remove",
+      "key": "L2\tsrc/modules/charging/charge.accrual.service.ts\tnew PrismaPriceTableRepository(client)\tPARAMETRO(client)\t×1",
+      "reason": "A contagem passa de uma para duas composições no mesmo tx da liberação; a chave ×2 substitui esta chave histórica."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/charging/charge.accrual.service.ts\tnew PrismaPriceTableRepository(client)\tPARAMETRO(client)\t×2",
+      "reason": "Os dois helpers resolvem tabelas de preço publicadas pelo client da transação tenant-scoped da liberação, sem usar o client raiz."
+    },
+    {
+      "kind": "remove",
+      "key": "L2\tsrc/modules/charging/charge.accrual.service.ts\tnew PrismaTariffRepository(client)\tPARAMETRO(client)\t×1",
+      "reason": "A contagem passa de uma para duas composições no mesmo tx da liberação; a chave ×2 substitui esta chave histórica."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/charging/charge.accrual.service.ts\tnew PrismaTariffRepository(client)\tPARAMETRO(client)\t×2",
+      "reason": "Os dois helpers resolvem a tarifa pelo client da transação tenant-scoped da liberação, serializada pela trava do processo e sem client raiz."
+    }
+  ]
+}

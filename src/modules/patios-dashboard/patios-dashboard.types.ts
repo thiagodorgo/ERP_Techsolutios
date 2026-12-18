@@ -102,6 +102,10 @@ export type PatiosDashboardSummaryInput = {
   readonly tenantId: string;
   /** Fixed reference time so "current month" / "overdue" / "deadline alerts" are deterministic. */
   readonly now: Date;
+  /** Ausentes = organização inteira; presentes (inclusive vazios) = recorte autoritativo do ator. */
+  readonly allowedYardIds?: readonly string[];
+  readonly allowedBranchIds?: readonly string[];
+  readonly allowedProfileIds?: readonly string[];
 };
 
 export class PatiosDashboardError extends Error {

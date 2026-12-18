@@ -42,6 +42,8 @@ export class PrismaSupplierRepository implements SupplierRepository {
           phone: input.phone ?? null,
           address: input.address ?? null,
           category: input.category ?? null,
+          is_workshop: input.isWorkshop ?? false,
+          workshop_specialties: [...(input.workshopSpecialties ?? [])],
           notes: input.notes ?? null,
           status: input.status,
           is_active: input.isActive ?? true,
@@ -91,6 +93,8 @@ export class PrismaSupplierRepository implements SupplierRepository {
           phone: nullable(input.phone),
           address: nullable(input.address),
           category: nullable(input.category),
+          is_workshop: input.isWorkshop,
+          workshop_specialties: input.workshopSpecialties === undefined ? undefined : [...input.workshopSpecialties],
           notes: nullable(input.notes),
           status: input.status,
           is_active: input.isActive,
@@ -167,6 +171,8 @@ function mapSupplierRecord(record: {
   readonly phone: string | null;
   readonly address: string | null;
   readonly category: string | null;
+  readonly is_workshop?: boolean | null;
+  readonly workshop_specialties?: readonly string[] | null;
   readonly notes: string | null;
   readonly status: string;
   readonly is_active: boolean;
@@ -184,6 +190,8 @@ function mapSupplierRecord(record: {
     phone: record.phone ?? undefined,
     address: record.address ?? undefined,
     category: record.category ?? undefined,
+    isWorkshop: record.is_workshop ?? false,
+    workshopSpecialties: [...(record.workshop_specialties ?? [])],
     notes: record.notes ?? undefined,
     status: record.status,
     isActive: record.is_active,
