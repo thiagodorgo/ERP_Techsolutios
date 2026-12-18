@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-grv-custodia-virada-migration-drill-db.test.ts",
+  "destination": "postgres",
+  "reason": "Drill da migração dos dois índices únicos parciais exige PostgreSQL próprio com prisma migrate deploy."
+}
