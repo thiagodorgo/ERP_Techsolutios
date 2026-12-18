@@ -62,6 +62,42 @@ export function parseOptionalNotes(value: unknown): string | undefined {
   return parseOptionalBounded(value, "notes", 2000);
 }
 
+// B-FROTA-COMPRAS fatia (a) — campos da oficina. A flag presente tem de ser booleana; a lista de
+// especialidades presente tem de ser array de textos (aparados, não vazios, ≤80), sem duplicata por caixa
+// e com no máximo 20 itens. Ausência é omissão (quem decide o padrão é o serviço).
+const MAX_WORKSHOP_SPECIALTIES = 20;
+const MAX_WORKSHOP_SPECIALTY_LENGTH = 80;
+
+export function parseWorkshopFlag(value: unknown): boolean {
+  if (typeof value === "boolean") return value;
+  throw new SupplierError(400, "SUPPLIER_INVALID", "invalid_boolean", "isWorkshop must be a boolean.");
+}
+
+export function parseWorkshopSpecialties(value: unknown): string[] {
+  if (!Array.isArray(value) || value.length > MAX_WORKSHOP_SPECIALTIES * 5) throw invalidWorkshopSpecialties();
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const raw of value) {
+    const normalized = typeof raw === "string" ? raw.trim() : "";
+    if (!normalized || normalized.length > MAX_WORKSHOP_SPECIALTY_LENGTH) throw invalidWorkshopSpecialties();
+    const key = normalized.toLocaleLowerCase("pt-BR");
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(normalized);
+  }
+  if (result.length > MAX_WORKSHOP_SPECIALTIES) throw invalidWorkshopSpecialties();
+  return result;
+}
+
+function invalidWorkshopSpecialties(): SupplierError {
+  return new SupplierError(
+    400,
+    "SUPPLIER_INVALID",
+    "invalid_workshop_specialties",
+    `workshopSpecialties must be a list of up to ${MAX_WORKSHOP_SPECIALTIES} non-empty texts (max ${MAX_WORKSHOP_SPECIALTY_LENGTH} characters each).`,
+  );
+}
+
 // Status é texto livre curto (≤40); default "active". Soft-delete usa is_active=false.
 export function parseOptionalStatus(value: unknown): string | undefined {
   return parseOptionalBounded(value, "status", 40);

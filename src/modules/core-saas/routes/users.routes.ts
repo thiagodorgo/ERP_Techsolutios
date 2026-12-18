@@ -1,5 +1,11 @@
 import { Router } from "express";
 
+import {
+  canGrantUserAccessScopes,
+  canManageUserTarget,
+  canReadUserTarget,
+} from "../access-scope/user-access-scope.js";
+import { resolveUserTargetReach } from "../access-scope/user-target-reach.js";
 import { requirePermission, requireRole, requireTenantContext } from "../middleware/rbac.middleware.js";
 import type { ICoreSaasService } from "../services/core-saas-service.interface.js";
 import {
@@ -22,11 +28,13 @@ export function createUsersRouter(service: ICoreSaasService): Router {
   // (inexistente ≡ outro tenant). A primitiva `getUserForTenant` passa a responder 404 uniforme nos
   // DOIS modos (memória e Prisma); o colapso local abaixo continua de pé como DEFESA EM PROFUNDIDADE,
   // não como correção de um 403 cross-tenant que a primitiva não emite mais.
+  const userNotFound = (): CoreSaasError =>
+    new CoreSaasError(404, "NOT_FOUND", "user_not_found", "User was not found for this organization.");
   const requireUserInTenant = async (coreService: ICoreSaasService, userId: string, tenantId: string): Promise<void> => {
     try {
       await coreService.getUserForTenant(userId, tenantId);
     } catch {
-      throw new CoreSaasError(404, "NOT_FOUND", "user_not_found", "User was not found for this organization.");
+      throw userNotFound();
     }
   };
 
@@ -217,6 +225,9 @@ export function createUsersRouter(service: ICoreSaasService): Router {
       const actor = requireTenantContext(request);
       const userId = readRouteParam(request.params.userId);
       await requireUserInTenant(service, userId, actor.tenantId);
+      // B-GRV-USUARIO-ALVO-ESCOPO — fora do cruzamento de pátio/filial, 404 igual ao do UUID inexistente.
+      const reach = await resolveUserTargetReach({ tenantId: actor.tenantId, actorUserId: actor.userId, targetUserId: userId });
+      if (!canReadUserTarget(reach.actorScope, reach.targetScope, reach.sameUser)) throw userNotFound();
       const store = await createDefaultUserAccessScopeStore();
       const rows = await store.listByUserForTenant(userId, actor.tenantId);
       response.status(200).json({
@@ -231,8 +242,21 @@ export function createUsersRouter(service: ICoreSaasService): Router {
     handleAsyncRoute(async (request, response) => {
       const actor = requireTenantContext(request);
       const userId = readRouteParam(request.params.userId);
-      await requireUserInTenant(service, userId, actor.tenantId);
+      await requireUserInTenant(service, userId, actor.tenantId); // usuario-alvo=escopo-put-existencia
+      // B-GRV-USUARIO-ALVO-ESCOPO — escrita "só dentro do dele": o restrito não mexe no próprio escopo, alvo
+      // invisível é 404 uniforme, alvo visível maior que o ator é 403, e só se concede o que o ator alcança.
+      const reach = await resolveUserTargetReach({ tenantId: actor.tenantId, actorUserId: actor.userId, targetUserId: userId });
+      if (userId === actor.userId && !reach.actorScope.organizationWide) {
+        throw new CoreSaasError(403, "FORBIDDEN", "own_scope_forbidden", "A restricted user cannot change their own access scope.");
+      }
+      if (!canReadUserTarget(reach.actorScope, reach.targetScope, reach.sameUser)) throw userNotFound();
+      if (!canManageUserTarget(reach.actorScope, reach.targetScope, reach.sameUser)) {
+        throw new CoreSaasError(403, "FORBIDDEN", "target_not_manageable", "The target user is outside the actor's access scope.");
+      }
       const scopes = parseUserAccessScopesPayload((request.body ?? {}) as Record<string, unknown>);
+      if (!canGrantUserAccessScopes(reach.actorScope, scopes)) {
+        throw new CoreSaasError(403, "FORBIDDEN", "scope_not_grantable", "The requested access scope exceeds the actor's access scope.");
+      }
       const store = await createDefaultUserAccessScopeStore();
       const rows = await store.replace({ tenantId: actor.tenantId, userId, actorUserId: actor.userId, scopes });
       response.status(200).json({
