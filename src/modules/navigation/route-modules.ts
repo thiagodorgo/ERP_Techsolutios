@@ -107,6 +107,8 @@ export const ROUTE_MODULE_PREFIXES: Readonly<Record<string, readonly string[]>> 
   "cycle-counts": ["inventory"],
   "fuel-logs": ["vehicles"],
   "maintenance-orders": ["vehicles"],
+  // B-FROTA-COMPRAS fatia (b) — cotação de compra da frota: mesmo módulo da manutenção (Frota).
+  "purchase-quotes": ["vehicles"],
   "fines": ["vehicles"],
   "insurance-policies": ["vehicles"],
   "damages": ["vehicles"],
