@@ -48,21 +48,36 @@ test("T-20 perfil de um recebedor gera DRAFT por profileId e ativa sem escalares
   assert.equal(draft.profileId, profile.id);
   assert.equal(draft.recipientId, undefined);
   assert.equal(draft.percentage, undefined);
+  // E-1155-04: conta não confirmada falha sem escrita; a DRAFT continua DRAFT e nada ACTIVE nasce.
+  const recipientsBefore = repository.listRecipients(tenantA).length;
+  await assert.rejects(
+    service.activateDraftRule(actorA, draft.id, { reason: "confirmação" }),
+    (error: unknown) => error instanceof PayoutError && error.statusCode === 422 && error.reason === "recipient_not_eligible",
+  );
+  assert.deepEqual(
+    repository.listRules(tenantA).map((rule) => rule.status),
+    ["DRAFT"],
+  );
+  await service.confirmRecipientAccount(actorA, recipient.id, "conta-opaca-a");
   const active = await service.activateDraftRule(actorA, draft.id, { reason: "confirmação" });
   assert.equal(active.status, "ACTIVE");
   assert.equal(active.profileId, profile.id);
   assert.equal(active.recipientId, undefined);
   assert.equal(active.percentage, undefined);
+  assert.equal(repository.listRecipients(tenantA).length, recipientsBefore);
 });
 
 test("T-20 profileId inexistente falha sem DRAFT inventada", async () => {
   const repository = new InMemoryPayoutRepository();
   const service = new PayoutService(repository);
+  await service.createRecipient(actorA, { yardId: yardA, displayName: "Recebedor solto" });
+  const recipientsBefore = repository.listRecipients(tenantA).length;
   await assert.rejects(
     service.createDraftRuleFromProfile(actorA, { yardId: yardA, profileId: randomUUID(), reason: "importação" }),
     (error: unknown) => error instanceof PayoutError && error.statusCode === 404 && error.reason === "payout_profile_not_found",
   );
   assert.equal(repository.listRules(tenantA).length, 0);
+  assert.equal(repository.listRecipients(tenantA).length, recipientsBefore);
 });
 
 test("T-23 memória: perfil da organização B não influencia A", async () => {

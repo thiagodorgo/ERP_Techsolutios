@@ -128,19 +128,12 @@ export class PayoutService {
         throw new PayoutError(422, "payout_profile_not_platform", "Perfil não recebe pela conta da plataforma.");
       }
       assertPayoutProfileShares(profile.shares);
-    } else {
-      const recipient = draft.recipientId
-        ? await this.repository.findRecipient(actor.tenantId, draft.recipientId)
-        : undefined;
-      if (
-        !recipient ||
-        recipient.yardId !== draft.yardId ||
-        recipient.status !== "ACTIVE" ||
-        !recipient.paymentAccountRef ||
-        !recipient.accountConfirmedAt
-      ) {
-        throw new PayoutError(422, "recipient_not_eligible", "The recipient must have a confirmed active account.");
+      // E-1155-04: ativação valida todas as contas/partes; uma parte sem conta confirmada falha sem escrita.
+      for (const share of profile.shares) {
+        await this.assertRecipientEligible(actor.tenantId, draft.yardId, share.recipientId);
       }
+    } else {
+      await this.assertRecipientEligible(actor.tenantId, draft.yardId, draft.recipientId);
     }
     const active = await this.repository.activateDraftRule({
       tenantId: actor.tenantId,
@@ -151,6 +144,19 @@ export class PayoutService {
     });
     if (!active) throw notFound("draft_rule_not_found");
     return active;
+  }
+
+  private async assertRecipientEligible(tenantId: string, yardId: string, recipientId: string | undefined): Promise<void> {
+    const recipient = recipientId ? await this.repository.findRecipient(tenantId, recipientId) : undefined;
+    if (
+      !recipient ||
+      recipient.yardId !== yardId ||
+      recipient.status !== "ACTIVE" ||
+      !recipient.paymentAccountRef ||
+      !recipient.accountConfirmedAt
+    ) {
+      throw new PayoutError(422, "recipient_not_eligible", "The recipient must have a confirmed active account.");
+    }
   }
 
   async getActiveRule(actor: Pick<PayoutActor, "tenantId">, query: ActiveRuleQuery): Promise<PayoutRule | null> {

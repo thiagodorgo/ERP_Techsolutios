@@ -259,6 +259,10 @@ export class InMemoryPayoutRepository implements PayoutRepository {
     return max;
   }
 
+  listRecipients(tenantId: string): readonly PayoutRecipient[] {
+    return [...this.recipients.values()].filter((recipient) => recipient.tenantId === tenantId);
+  }
+
   listRules(tenantId: string): readonly PayoutRule[] {
     return [...this.rules.values()].filter((rule) => rule.tenantId === tenantId);
   }
