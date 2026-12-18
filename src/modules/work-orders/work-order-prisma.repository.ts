@@ -14,6 +14,9 @@ import type {
   ListWorkOrdersResult,
   UpdateWorkOrderGeocodeInput,
   FreezeChecklistSnapshotInput,
+  RunTowIntakeCompletionUnitInput,
+  RunTowIntakeCompletionUnitResult,
+  TowIntakeReceipt,
   UpdateWorkOrderInput,
   WorkOrder,
   WorkOrderAssignment,
@@ -26,7 +29,8 @@ import type {
   WorkOrderStatus,
 } from "./work-order.types.js";
 import { assertCheckinVerdictForStatus } from "./work-order.checkin.js";
-import { assignedToActorOperatorIds, hasInvoicedItemsError } from "./work-order.types.js";
+import type { TowIntakePayload } from "./work-order.tow-intake.js";
+import { assignedToActorOperatorIds, hasInvoicedItemsError, towIntakePayloadMismatch } from "./work-order.types.js";
 import { isWorkOrderUuid, WORK_ORDER_TERMINAL_STATUSES } from "./work-order.validators.js";
 import { PrismaApprovalRepository } from "./approval-prisma.repository.js";
 import { assertApprovalRequestOnlyOnCompletion, completionApprovalRequestInput, type ApprovalRepository } from "./approval.repository.js";
@@ -577,6 +581,141 @@ export class PrismaWorkOrderRepository implements WorkOrderRepository {
     return updated[0] ? mapWorkOrderRecord(updated[0]) : undefined;
   }
 
+  // B-LEG-M10-03 (G-1/R4.4) — o recibo da pré-entrada pela PK tripla (tenant, usuário, ação). O serviço consulta no
+  // fast-path ANTES da unidade: mesmo hash → `already_applied`; hash diferente → 409; ausente → segue para a unidade.
+  async findTowIntakeReceipt(
+    tenantId: string,
+    actorUserId: string,
+    clientActionId: string,
+  ): Promise<TowIntakeReceipt | undefined> {
+    const record = await this.client.towIntakeActionReceipt.findUnique({
+      where: {
+        tenant_id_actor_user_id_client_action_id: {
+          tenant_id: tenantId,
+          actor_user_id: actorUserId,
+          client_action_id: clientActionId,
+        },
+      },
+      select: { tenant_id: true, actor_user_id: true, client_action_id: true, payload_hash: true },
+    });
+
+    return record
+      ? {
+          tenantId: record.tenant_id,
+          actorUserId: record.actor_user_id,
+          clientActionId: record.client_action_id,
+          payloadHash: record.payload_hash,
+        }
+      : undefined;
+  }
+
+  // B-LEG-M10-03 (G-1/R4.4) — a conclusão com pré-entrada como UMA unidade: uma transação interna (o `assign` faz o
+  // mesmo sobre a transação do invólucro), com a trava exclusiva da OS, o recibo e a situação relidos sob ela, e então
+  // status + service_details.tow_intake_v1 + completed_at + a aprovação + o evento + o recibo — tudo commita junto, ou
+  // nada. O replay sob a trava devolve `already_applied`; hash diferente conflita sem escrita.
+  async runTowIntakeCompletionUnit(input: RunTowIntakeCompletionUnitInput): Promise<RunTowIntakeCompletionUnitResult | undefined> {
+    return this.client.$transaction(async (tx) => { // B-LEG-M10-03:atomic-unit
+      // A trava exclusiva da OS, no idioma do cancelamento: quem espera relê a linha já commitada (READ COMMITTED).
+      await tx.$queryRaw`SELECT id FROM work_orders WHERE tenant_id = ${input.tenantId}::uuid AND id = ${input.workOrderId}::uuid FOR UPDATE`;
+      const existing = await tx.towIntakeActionReceipt.findUnique({
+        where: {
+          tenant_id_actor_user_id_client_action_id: {
+            tenant_id: input.tenantId,
+            actor_user_id: input.actorUserId,
+            client_action_id: input.clientActionId,
+          },
+        },
+        select: { payload_hash: true },
+      });
+      if (existing) {
+        if (existing.payload_hash !== input.payloadHash) throw towIntakePayloadMismatch();
+        const replayWorkOrder = await tx.workOrder.findFirst({
+          where: { tenant_id: input.tenantId, id: input.workOrderId },
+        });
+        if (!replayWorkOrder) return undefined;
+        return {
+          outcome: "already_applied",
+          workOrder: mapWorkOrderRecord(replayWorkOrder),
+          fromStatus: replayWorkOrder.status as WorkOrderStatus,
+        };
+      }
+      const locked = await tx.workOrder.findFirst({
+        where: { tenant_id: input.tenantId, id: input.workOrderId },
+        select: { status: true, service_details: true },
+      });
+      if (!locked) return undefined;
+      const fromStatus = locked.status as WorkOrderStatus;
+      input.assertCompletable(fromStatus);
+      const previousServiceDetails = (locked.service_details as Record<string, unknown> | null) ?? {};
+      const unit = {
+        updateWorkOrderAndComplete: async (parsed: TowIntakePayload): Promise<WorkOrder | undefined> => {
+          const updated = await tx.workOrder.updateManyAndReturn({
+            where: { tenant_id: input.tenantId, id: input.workOrderId },
+            data: {
+              status: "completed",
+              completed_at: new Date(),
+              service_details: {
+                ...previousServiceDetails,
+                tow_intake_v1: {
+                  ...parsed,
+                  source: "mobile_sync",
+                  client_action_id: input.clientActionId,
+                },
+              } as Prisma.InputJsonObject,
+              updated_by: input.actorUserId,
+            },
+          });
+          return updated[0] ? mapWorkOrderRecord(updated[0]) : undefined;
+        },
+        createCompletionEvent: async (event: CreateWorkOrderEventInput): Promise<WorkOrderEvent> => {
+          const created = await tx.workOrderEvent.create({
+            data: {
+              tenant_id: event.tenantId,
+              work_order_id: event.workOrderId,
+              event_type: event.eventType,
+              from_status: event.fromStatus ?? null,
+              to_status: event.toStatus ?? null,
+              actor_user_id: event.actorUserId ?? null,
+              message: event.message,
+              metadata: toJsonObject(event.metadata ?? {}),
+            },
+          });
+          return mapWorkOrderEventRecord(created);
+        },
+      };
+      const parsed = input.parsed;
+      const workOrder = await unit.updateWorkOrderAndComplete(parsed); // B-LEG-M10-03:complete-in-unit
+      if (!workOrder) return undefined;
+      // A aprovação da conclusão nasce NESTA transação (a forma A de N1 aplicada ao `tx` interno): se falhar,
+      // o savepoint reverte status/details/evento/recibo juntos (a prova é DB04).
+      await new PrismaApprovalRepository(tx).request(
+        completionApprovalRequestInput({ tenantId: input.tenantId, workOrderId: input.workOrderId }, input.approvalRequest),
+      );
+      const event: CreateWorkOrderEventInput = {
+        tenantId: input.tenantId,
+        workOrderId: input.workOrderId,
+        eventType: "work_order_completed",
+        fromStatus,
+        toStatus: "completed",
+        actorUserId: input.actorUserId,
+        message: input.event.message,
+        metadata: input.event.metadata,
+      };
+      await unit.createCompletionEvent(event); // B-LEG-M10-03:event-in-unit
+      await tx.towIntakeActionReceipt.create({
+        data: {
+          tenant_id: input.tenantId,
+          actor_user_id: input.actorUserId,
+          client_action_id: input.clientActionId, // B-LEG-M10-03:durable-action
+          payload_hash: input.payloadHash, // B-LEG-M10-03:payload-fingerprint
+          source: "mobile_sync",
+        },
+      });
+
+      return { outcome: "completed", workOrder, fromStatus };
+    });
+  }
+
   // B-SAN3-23 (P-23.1) — o cancelamento como UMA unidade, nesta ordem:
   //   (1) a trava exclusiva da linha da OS. Ela conflita com a chave estrangeira de quem insere item ou título e com a
   //       trava compartilhada da escrita de item e do faturamento: quem chegou antes commita primeiro, e a leitura
@@ -910,6 +1049,20 @@ export class RlsPrismaWorkOrderRepository implements WorkOrderRepository {
 
   changeStatus(input: ChangeWorkOrderStatusInput): Promise<WorkOrder | undefined> {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaWorkOrderRepository(tx, new PrismaApprovalRepository(tx)).changeStatus(input));
+  }
+
+  // B-LEG-M10-03 (G-1/R4.4) — o recibo e a unidade da conclusão sob RLS, como todo o resto. O repositório de
+  // aprovações nasce com o MESMO `tx` (forma A de N1); dentro da unidade, a aprovação migra para o `tx` interno.
+  findTowIntakeReceipt(tenantId: string, actorUserId: string, clientActionId: string): Promise<TowIntakeReceipt | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) =>
+      new PrismaWorkOrderRepository(tx).findTowIntakeReceipt(tenantId, actorUserId, clientActionId),
+    );
+  }
+
+  runTowIntakeCompletionUnit(input: RunTowIntakeCompletionUnitInput): Promise<RunTowIntakeCompletionUnitResult | undefined> {
+    return withTenantRls(this.prismaClient, input.tenantId, (tx) =>
+      new PrismaWorkOrderRepository(tx).runTowIntakeCompletionUnit(input),
+    );
   }
 
   // B-SAN3-23 — a unidade do cancelamento sob RLS, como todo o resto. O prazo é o padrão do `$transaction` (5 s):

@@ -93,6 +93,7 @@ const CHAVES_ADMIN_BLOQUEADAS = [
   "impound:record_entry_inspection",
   "legacy_import:write",
   ...CHAVES_M01,
+  "mobile:tow:intake",
   "auction:send_lot",
 ];
 const CHAVES_FORA_DA_ORDEM_CATALOGO = [...CHAVES_DE_APRESENTACAO, ...CHAVES_M01];
@@ -108,6 +109,7 @@ test("mantem catalogo de permissoes integro", () => {
   assert.deepEqual(RBAC_APROVADO.CATALOG_ONLY_PERMISSIONS, [
     ...FLEET_SCREEN_PERMISSION_KEYS,
     "auction:send_lot",
+    "mobile:tow:intake",
     "impound:record_entry_inspection",
     "legacy_import:write",
   ]);
@@ -1247,6 +1249,56 @@ test("permission grants: só tenant_admin concede, allow expira, usa tenant do a
       body: { reason: "restaurar padrão do perfil" },
     });
     assert.equal(revoked.status, 204);
+    const actions = service.getAuditEventsForTenant(seed.tenantA.id).map((event) => event.action);
+    assert.ok(actions.includes("user_permission_grant.upserted"));
+    assert.ok(actions.includes("user_permission_grant.revoked"));
+  });
+});
+
+test("T-03A-10P/R: mobile:tow:intake allow permanente vale até a revogação (ramo A, rota)", async () => {
+  await withApi(async ({ baseUrl, seed, service }) => {
+    const path = `/api/v1/users/${seed.viewerA.id}/permission-grants`;
+
+    const created = await requestJson(baseUrl, path, {
+      method: "POST",
+      headers: authHeaders(seed.tenantA, seed.adminA, "tenant_admin"),
+      body: {
+        permission: "mobile:tow:intake",
+        effect: "allow",
+        startsAt: "2026-12-01T12:00:00.000Z",
+        reason: "liberação nominal do guincho",
+      },
+    });
+    assert.equal(created.status, 200);
+    assert.equal(created.body.data.effect, "allow");
+    assert.equal(created.body.data.expiresAt, null);
+    assert.equal(created.body.data.revokedAt, null);
+    const grantId = created.body.data.id;
+
+    const listed = await requestJson(baseUrl, path, {
+      headers: authHeaders(seed.tenantA, seed.adminA, "tenant_admin"),
+    });
+    assert.equal(listed.status, 200);
+    assert.equal(listed.body.data.length, 1);
+    assert.equal(listed.body.data[0].permission, "mobile:tow:intake");
+    assert.equal(listed.body.data[0].expiresAt, null);
+
+    const revoked = await requestJson(baseUrl, `${path}/${grantId}`, {
+      method: "DELETE",
+      headers: authHeaders(seed.tenantA, seed.adminA, "tenant_admin"),
+      body: { reason: "revogação da liberação nominal do guincho" },
+    });
+    assert.equal(revoked.status, 204);
+
+    const afterRevoke = await requestJson(baseUrl, path, {
+      headers: authHeaders(seed.tenantA, seed.adminA, "tenant_admin"),
+    });
+    assert.equal(afterRevoke.status, 200);
+    // Revogação é lógica: o item é preservado, mas marcado como revogado (a permissão deixa de valer).
+    assert.equal(afterRevoke.body.data.length, 1);
+    assert.equal(afterRevoke.body.data[0].permission, "mobile:tow:intake");
+    assert.ok(afterRevoke.body.data[0].revokedAt);
+
     const actions = service.getAuditEventsForTenant(seed.tenantA.id).map((event) => event.action);
     assert.ok(actions.includes("user_permission_grant.upserted"));
     assert.ok(actions.includes("user_permission_grant.revoked"));
