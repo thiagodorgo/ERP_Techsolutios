@@ -14,6 +14,8 @@ export type PartyRegistryFilter = "all" | "active" | "inactive" | "no_document" 
 export type PartyRegistryInput = { readonly tenantId: string; readonly search?: string; readonly kind?: string; readonly filter: PartyRegistryFilter; readonly page: number; readonly pageSize: number };
 export type PartyRegistryRow = { readonly party: Party; readonly processCount: number; readonly activeProcessCount: number };
 export type PartyRegistryResult = { readonly rows: readonly PartyRegistryRow[]; readonly total: number; readonly page: number; readonly pageSize: number; readonly summary: { readonly active: number; readonly noDocument: number; readonly noAddress: number; readonly withProcess: number }; readonly byKind: Readonly<Record<string, number>>; readonly registrationsByMonth: readonly { readonly month: string; readonly total: number }[] };
+export type PartyRegistrySearchInput = { readonly tenantId: string; readonly search: string; readonly page: number; readonly pageSize: number };
+export type PartyRegistrySearchResult = { readonly rows: readonly PartyRegistryRow[]; readonly total: number; readonly page: number; readonly pageSize: number };
 export type PartyRegistryPreference = { readonly kind?: string; readonly filter?: PartyRegistryFilter; readonly pageSize?: number };
 export type PartyDataAccess = { readonly id: string; readonly tenantId: string; readonly partyId: string; readonly actorId: string; readonly fieldClass: string; readonly purpose: string; readonly accessedAt: Date };
 

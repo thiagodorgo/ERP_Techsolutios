@@ -35,6 +35,7 @@ export const PHASE_BUCKET_BY_STATUS: Readonly<Record<ImpoundStatus, ProcessPhase
   // B-LEG-M01-01b — saída por ordem judicial encerra a custódia (bucket CLOSED).
   RELEASED_BY_COURT: "CLOSED",
   CLOSED: "CLOSED",
+  CANCELLED: "CLOSED",
 };
 
 // Belt-and-suspenders: todo status da FSM tem bucket (falha em tempo de build/teste se um status novo esquecer o

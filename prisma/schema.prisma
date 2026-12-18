@@ -62,6 +62,8 @@ model Tenant {
   jurisdiction_profiles         JurisdictionProfile[]
   impound_processes             ImpoundProcess[]
   process_exits                 ProcessExit[]
+  impound_holds                ImpoundHold[]
+  impound_void_actions         ImpoundVoidAction[]
   process_operational_profiles   ProcessOperationalProfile[]
   process_legal_restrictions     ProcessLegalRestriction[]
   parties                       Party[]
@@ -106,6 +108,11 @@ model Tenant {
   auction_events                AuctionEvent[]
   auction_event_changes         AuctionEventChange[]
   auction_lots                  AuctionLot[]
+  auction_lot_dispatches        AuctionLotDispatch[]
+  auction_lot_dispatch_items    AuctionLotDispatchItem[]
+  auction_lot_dispatch_attempts AuctionLotDispatchAttempt[]
+  auction_lot_dispatch_tokens   AuctionLotDispatchToken[]
+  auction_lot_dispatch_outboxes AuctionLotDispatchOutbox[]
   auction_result_imports        AuctionResultImport[]
   auction_result_import_rows    AuctionResultImportRow[]
   impound_daily_suspensions     ImpoundDailySuspension[]
@@ -172,6 +179,7 @@ model Tenant {
   expense_advances                          ExpenseAdvance[]
   mobile_action_receipts                    MobileActionReceipt[]
   mobile_evidences                          MobileEvidence[]
+  tow_intake_action_receipts                TowIntakeActionReceipt[]
   historical_records                        HistoricalRecord[]
   historical_attachments                    HistoricalAttachment[]
   historical_links                          HistoricalLink[]
@@ -320,6 +328,7 @@ model OfficialAuctioneer {
   branch_id           String?  @db.Uuid
   name                String
   registration_number String?
+  email               String?
   status              String   @default("ACTIVE")
   created_by          String   @db.Uuid
   updated_by          String   @db.Uuid
@@ -328,6 +337,7 @@ model OfficialAuctioneer {
   tenant              Tenant   @relation(fields: [tenant_id], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "official_auctioneers_tenant_fk")
   branch              Branch?  @relation(fields: [tenant_id, branch_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "official_auctioneers_branch_fk")
   edict_assignments   AuctionEdictOfficialAuctioneer[]
+  lot_dispatches      AuctionLotDispatch[]
 
   @@unique([tenant_id, id])
   @@index([tenant_id, name], map: "official_auctioneers_tenant_name_idx")
@@ -467,6 +477,7 @@ model User {
   expense_advances_employee        ExpenseAdvance[]           @relation("ExpenseAdvanceEmployee")
   mobile_action_receipts_actor     MobileActionReceipt[]      @relation("MobileActionReceiptActor")
   mobile_evidences_actor           MobileEvidence[]           @relation("MobileEvidenceActor")
+  tow_intake_action_receipts_actor TowIntakeActionReceipt[]   @relation("TowIntakeActionReceiptActor")
   party_bank_accounts_proposed     PartyBankAccount[]         @relation("PartyBankAccountProposedBy")
   party_bank_accounts_confirmed    PartyBankAccount[]         @relation("PartyBankAccountConfirmedBy")
   party_bank_account_events_actor  PartyBankAccountEvent[]    @relation("PartyBankAccountEventActor")
@@ -4162,6 +4173,25 @@ model MobileActionReceipt {
   @@map("mobile_action_receipts")
 }
 
+// B-LEG-M10-03 (G-1/R4.4) — recibo durável da pré-entrada do guincho. Idempotência por tenant + usuário +
+// client_action_id: reenvio da MESMA ação → `already_applied`; mesmo id com OUTRO payload → 409 conflict.
+// `payload_hash`/`source` têm CHECK e o append-only (trigger) é SQL bruto na migration
+// 20261216120000_tow_intake_action_receipts (não expressáveis em Prisma — precedente mobile_evidences).
+model TowIntakeActionReceipt {
+  tenant_id        String   @db.Uuid
+  actor_user_id    String   @db.Uuid
+  client_action_id String
+  payload_hash     String
+  source           String
+  created_at       DateTime @default(now()) @db.Timestamptz(6)
+  actor_user       User     @relation("TowIntakeActionReceiptActor", fields: [tenant_id, actor_user_id], references: [tenant_id, id], onDelete: Restrict)
+  tenant           Tenant   @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+
+  @@id([tenant_id, actor_user_id, client_action_id])
+  @@index([tenant_id])
+  @@map("tow_intake_action_receipts")
+}
+
 // B-EVIDENCIA-INDICE — F1: índice durável da evidência do app de campo (metadado aceito, recibo de
 // idempotência por organização + usuário + código do app e vínculo com o arquivo guardado). Tabela NOVA
 // e aditiva; nenhuma tabela existente muda. `storage_provider`/`storage_key` são colunas INTERNAS: nenhum
@@ -4982,6 +5012,7 @@ model ImpoundProcess {
   // notificações (esses leem entered_at); vira entered_at na recepção. NULL = ninguém declarou (comportamento anterior).
   declared_entered_at                DateTime?                     @db.Timestamptz(6)
   frozen_at                          DateTime?                     @db.Timestamptz(6)
+  voided_at                          DateTime?                     @db.Timestamptz(6)
   origin_authority                   String
   origin_agent_name                  String?
   authority_case_number              String?
@@ -5039,6 +5070,8 @@ model ImpoundProcess {
   documents              ImpoundProcessDocument[] // B-LEG-M01-07 — atos versionados (termo de liberação/termo do arrematante) com versão imutável
   presentations          ImpoundPresentation[] // B-LEG-M01-09 — baixa não reabre custódia
   process_exits          ProcessExit[] // B-LEG-M01-01a - saida fisica imutavel (um ato final por processo)
+  holds                  ImpoundHold[]
+  void_actions           ImpoundVoidAction[]
   party_roles            ProcessPartyRole[]
   external_lookup_calls  ExternalLookupCall[]
   external_lookup_reservations ExternalLookupReservation[]
@@ -5056,6 +5089,51 @@ model ImpoundProcess {
   @@index([tenant_id, origin_process_id])
     fiscal_documents       FiscalDocument[]
 @@map("impound_processes")
+}
+
+// B-LEG-M01-05a — fundamento de bloqueio, inclusive portão de saída após venda.
+// Só uma linha ativa por processo (índice parcial na migração); levantamento preserva o ato.
+model ImpoundHold {
+  id                         String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                  String         @db.Uuid
+  process_id                 String         @db.Uuid
+  origin_status              String
+  foundation                 String
+  activated_at               DateTime       @default(now()) @db.Timestamptz(6)
+  released_at                DateTime?      @db.Timestamptz(6)
+  release_document_reference String?
+  release_reason             String?
+  created_by                 String         @db.Uuid
+  released_by                String?        @db.Uuid
+  created_at                 DateTime       @default(now()) @db.Timestamptz(6)
+  updated_at                 DateTime       @default(now()) @updatedAt @db.Timestamptz(6)
+  tenant                     Tenant         @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  process                    ImpoundProcess @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict)
+
+  @@unique([tenant_id, id])
+  @@index([tenant_id, process_id, released_at])
+  @@map("impound_holds")
+}
+
+// B-LEG-M01-05a — anulação lógica. A linha e a cadeia de custódia são preservadas.
+model ImpoundVoidAction {
+  id               String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id        String         @db.Uuid
+  process_id       String         @db.Uuid
+  actor_id         String         @db.Uuid
+  client_action_id String         @db.Uuid
+  request_hash     String
+  reason           String
+  occurred_at      DateTime       @db.Timestamptz(6)
+  created_at       DateTime       @default(now()) @db.Timestamptz(6)
+  tenant           Tenant         @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  process          ImpoundProcess @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict)
+
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, process_id])
+  @@unique([tenant_id, actor_id, client_action_id], map: "impound_void_actions_tenant_actor_action_key")
+  @@index([tenant_id, actor_id, client_action_id])
+  @@map("impound_void_actions")
 }
 
 // B-LEG-M01-01a - ProcessExit: ato imutavel de saida fisica (outro destino; a saida judicial entra na 01b).
@@ -5328,6 +5406,9 @@ model AuthorityCredential {
   functional_card     String?
   agent_name          String?
   authority_unit_id   String?                   @db.Uuid
+  // B-LEG-M10-01p — "pode lançar foto" por credencial (P-02=A): existentes ficam true (migração); novas nascem
+  // false (DEFAULT final). É o default do banco; sem drift. §2.8: entra no DTO de gestão, NUNCA no login.
+  can_upload_photos   Boolean                   @default(false)
   // B-GRAVE-LOC-GATE-AUTORIDADE — aceite do "aviso de localização" (nullable: ausência ⇒ locationNoticeRequired=true).
   // Versão vigente comparada no BFF; timestamp do aceite carimbado na MESMA transação do PortalAccessLog. A migração
   // 20261214211500_authority_location_notice cria as 2 colunas e alarga o CHECK de action (+LOCATION_NOTICE_ACCEPTED).
@@ -6167,6 +6248,7 @@ model AuctionEvent {
   lots                        AuctionLot[]
   edicts                      AuctionEdict[]
   result_imports              AuctionResultImport[]
+  lot_dispatches              AuctionLotDispatch[]
 
   @@unique([tenant_id, id])
   @@unique([tenant_id, created_by, client_action_id])
@@ -6217,6 +6299,7 @@ model AuctionLot {
   tenant                      Tenant         @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   event                       AuctionEvent   @relation(fields: [tenant_id, event_id], references: [tenant_id, id], onDelete: Restrict)
   process                     ImpoundProcess @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict)
+  dispatch_items              AuctionLotDispatchItem[]
 
   @@unique([tenant_id, id])
   @@unique([tenant_id, event_id, process_id])
@@ -6271,6 +6354,109 @@ model AuctionResultImportRow {
   @@unique([tenant_id, import_id, row_number], map: "auction_result_import_rows_row_key")
   @@index([tenant_id, import_id])
   @@map("auction_result_import_rows")
+}
+
+// B-LEG-M06-09 (F1) — envio do lote ao leiloeiro. RLS FORCE, tenant-first.
+// As relações compostas espelham as FKs da migração para manter o schema Prisma sem drift.
+model AuctionLotDispatch {
+  id              String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id       String    @db.Uuid
+  branch_id       String?   @db.Uuid
+  event_id        String    @db.Uuid
+  auctioneer_id   String    @db.Uuid
+  recipient_email String
+  sender_email    String?
+  status          String    @default("PREPARING") // PREPARING|...
+  version         Int       @default(1)
+  created_by      String    @db.Uuid
+  updated_by      String    @db.Uuid
+  created_at      DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at      DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
+  tenant          Tenant    @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  event           AuctionEvent @relation(fields: [tenant_id, event_id], references: [tenant_id, id], onDelete: Restrict)
+  auctioneer      OfficialAuctioneer @relation(fields: [tenant_id, auctioneer_id], references: [tenant_id, id], onDelete: Restrict)
+  items           AuctionLotDispatchItem[]
+  attempts        AuctionLotDispatchAttempt[]
+  tokens          AuctionLotDispatchToken[]
+  outboxes        AuctionLotDispatchOutbox[]
+
+  @@unique([tenant_id, id])
+  @@index([tenant_id, event_id])
+  @@map("auction_lot_dispatches")
+}
+
+// B-LEG-M06-09 (F1) — snapshot congelado de um lote ativo dentro de um dispatch (uma linha por lote).
+model AuctionLotDispatchItem {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id   String   @db.Uuid
+  dispatch_id String   @db.Uuid
+  lot_id      String   @db.Uuid
+  created_at  DateTime @default(now()) @db.Timestamptz(6)
+  tenant      Tenant   @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  dispatch    AuctionLotDispatch @relation(fields: [tenant_id, dispatch_id], references: [tenant_id, id], onDelete: Restrict)
+  lot         AuctionLot @relation(fields: [tenant_id, lot_id], references: [tenant_id, id], onDelete: Restrict)
+
+  @@unique([tenant_id, id])
+  @@index([tenant_id, dispatch_id])
+  @@map("auction_lot_dispatch_items")
+}
+
+// B-LEG-M06-09 (F1) — tentativa de envio (histórico; F2+ preenche). Sem PII.
+model AuctionLotDispatchAttempt {
+  id           String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id    String    @db.Uuid
+  dispatch_id  String    @db.Uuid
+  attempt_no   Int       @default(1)
+  status       String    @default("PENDING")
+  message_id   String?
+  error_code   String?
+  error_reason String?
+  started_at   DateTime? @db.Timestamptz(6)
+  completed_at DateTime? @db.Timestamptz(6)
+  created_at   DateTime  @default(now()) @db.Timestamptz(6)
+  tenant       Tenant    @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  dispatch     AuctionLotDispatch @relation(fields: [tenant_id, dispatch_id], references: [tenant_id, id], onDelete: Restrict)
+
+  @@unique([tenant_id, id])
+  @@index([tenant_id, dispatch_id])
+  @@map("auction_lot_dispatch_attempts")
+}
+
+// B-LEG-M06-09 (F1) — link temporário (download/confirmação); guarda apenas hash, nunca o token cru.
+model AuctionLotDispatchToken {
+  id          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id   String    @db.Uuid
+  dispatch_id String    @db.Uuid
+  kind        String
+  token_hash  String
+  expires_at  DateTime? @db.Timestamptz(6)
+  used_at     DateTime? @db.Timestamptz(6)
+  revoked_at  DateTime? @db.Timestamptz(6)
+  created_at  DateTime  @default(now()) @db.Timestamptz(6)
+  tenant      Tenant    @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  dispatch    AuctionLotDispatch @relation(fields: [tenant_id, dispatch_id], references: [tenant_id, id], onDelete: Restrict)
+
+  @@unique([tenant_id, id])
+  @@index([tenant_id, dispatch_id])
+  @@map("auction_lot_dispatch_tokens")
+}
+
+// B-LEG-M06-09 (F1) — outbox da criação (atomicidade com o cabeçalho).
+model AuctionLotDispatchOutbox {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id       String   @db.Uuid
+  dispatch_id     String   @db.Uuid
+  idempotency_key String   @unique(map: "auction_lot_dispatch_outboxes_idempotency_key_key")
+  event_type      String
+  payload         Json?
+  status          String   @default("PENDING")
+  created_at      DateTime @default(now()) @db.Timestamptz(6)
+  tenant          Tenant   @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  dispatch        AuctionLotDispatch @relation(fields: [tenant_id, dispatch_id], references: [tenant_id, id], onDelete: Restrict)
+
+  @@unique([tenant_id, id])
+  @@index([tenant_id, dispatch_id])
+  @@map("auction_lot_dispatch_outboxes")
 }
 
 // E11.2 — PERÍODO SEM DIÁRIA. Registro aditivo, sem exclusão: AUCTION/LEGACY_FREEZE nasce aberto quando a

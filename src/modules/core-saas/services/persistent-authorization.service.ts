@@ -1,4 +1,6 @@
+import { deriveScreenPermissions } from "../../navigation/screen-access.registry.js";
 import {
+  applyM01AdminBornBlock,
   applyPresentationBornBlock,
   isValidPermission,
   isValidRole,
@@ -57,6 +59,14 @@ export type UserStatusLookupLike = {
   ): Promise<{ readonly status: string; readonly mustChangePassword?: boolean } | null>;
 };
 
+// M-01 (B-TELAS-PERMISSAO-POR-USUARIO-a) — fonte dos módulos ativos da organização, para derivar o
+// padrão de tela (`screen:*`) de papéis modernos que hoje não recebem essas chaves por SQL. Aceita
+// valor já resolvido ou Promise. OPCIONAL: ausente = sem derivação (compatível com o construtor
+// posicional de 5 argumentos já exercitado pelos testes.)
+export type TenantModuleSourceLike = (
+  tenantId: string,
+) => Promise<readonly string[]> | readonly string[];
+
 export type ResolvePersistentAuthorizationInput = {
   readonly tenantId: string;
   readonly userId: string;
@@ -79,6 +89,7 @@ export class PersistentAuthorizationService {
     private readonly users: UserStatusLookupLike,
     private readonly grants?: UserPermissionGrantRepositoryLike,
     private readonly now: () => Date = () => new Date(),
+    private readonly tenantModules?: TenantModuleSourceLike,
   ) {}
 
   async resolveForActor(
@@ -156,7 +167,9 @@ export class PersistentAuthorizationService {
 
     // B-LEG-M05-08a (EMENDA 2): born-block ABSOLUTO sobre o efetivo FINAL (papéis + união + grants allow), uma
     // única aplicação, antes do laço de deny. Papel misto não contorna; o deny individual continua vencendo.
-    const unblocked = new Set<string>(applyPresentationBornBlock([...effective], validRoles));
+    const unblocked = new Set<string>(
+      applyM01AdminBornBlock(applyPresentationBornBlock([...effective], validRoles), validRoles),
+    );
     for (const permission of [...effective]) {
       if (!unblocked.has(permission)) effective.delete(permission);
     }
@@ -164,6 +177,19 @@ export class PersistentAuthorizationService {
     for (const permission of denied) {
       effective.delete(permission);
       vigenteDenials.add(permission);
+    }
+
+    // M-01 (B-TELAS-PERMISSAO-POR-USUARIO-a) — padrão de tela derivado de módulo ativo + ação do
+    // papel, aplicado DEPOIS do laço de deny: deriva sobre o conjunto de AÇÕES já limpo e descarta
+    // qualquer chave de tela que esteja negada individualmente. `allow` de tela não entra aqui (ação
+    // e módulo não são concedidos por derivação).
+    if (this.tenantModules) {
+      const activeModules = await this.tenantModules(input.tenantId);
+      for (const key of deriveScreenPermissions([...effective], activeModules)) {
+        if (isValidPermission(key) && !denied.has(key)) {
+          effective.add(key as Permission);
+        }
+      }
     }
 
     return {

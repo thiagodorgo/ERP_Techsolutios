@@ -489,6 +489,7 @@ export class PrismaCoreSaasService {
     grantId: string,
     tenantId: string,
     actor: AuthenticatedActor,
+    reason?: string,
   ): Promise<void> {
     assertTenantId(tenantId);
     if (actor.tenantId !== tenantId) throw notFound("grant_not_found", "Grant not found.");
@@ -523,6 +524,8 @@ export class PrismaCoreSaasService {
           metadata: {
             before: permissionGrantAuditSnapshot(before),
             after: { ...permissionGrantAuditSnapshot(before), revoked: true },
+            // CA-03 (M-03): o motivo do restore é gravado no evento de auditoria (allowlist: string ou null).
+            restoreReason: reason ?? null,
             revoked_sessions: revokedSessions.count,
           },
         },
@@ -1009,7 +1012,13 @@ function validatePermissionGrantInput(input: UpsertUserPermissionGrantInput): Re
     throw new CoreSaasError(400, "BAD_REQUEST", "unknown_permission", "Unknown permission.");
   }
   if (!reason) throw new CoreSaasError(400, "BAD_REQUEST", "grant_reason_required", "Reason is required.");
-  if (input.effect === "allow" && expiresAt === null) {
+  if (
+    input.effect === "allow" &&
+    expiresAt === null &&
+    permission === "mobile:tow:intake" // EM-M1003-B-R3:permanent-prisma-exception
+  ) {
+    // Ramo A: exceção estreita — o allow-grant de mobile:tow:intake é permanente (vale até a revogação).
+  } else if (input.effect === "allow" && expiresAt === null) {
     throw new CoreSaasError(
       400,
       "BAD_REQUEST",

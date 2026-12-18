@@ -1,0 +1,354 @@
+import assert from "node:assert/strict";
+import test, { after } from "node:test";
+
+import { elements, hasClass, installMiniDom, MiniDomElement, propsOf, serialize, text, type MiniDomNode } from "./helpers/mini-dom";
+import { AUCTION_EVENTS, AUCTION_FUNNEL, AUCTION_FUNNEL_PROCESSES, AUCTION_SUMMARY, eventDetail, eventLots } from "./helpers/leiloes-aparencias.fixture";
+
+// B-LEG-M06-01 (01c) — Leilões REAL (`LeiloesPage`, o contêiner) montada com o menu de aparência REAL
+// (`AppearanceChoices`), os provedores reais e o hook real (`useAuctionEvents` → service → `fetch`), no DOM mínimo da
+// trilha (`tests/helpers/mini-dom.ts`). A rede é o único dublê: responde com os BYTES do backend 01c-0. Prende por
+// comportamento executado:
+//   (LL1) sem nada guardado abre na A (padrão); o menu oferece "Leilões" com os nomes da referência; os indicadores
+//         trazem os números do servidor (não "—") e a lista traz os leilões;
+//   (LL2) a escolha no menu troca A → B → C na página aberta, grava em `techsol.aparencia.<org>.<usuário>`, e a lista é
+//         pedida UMA vez em toda a troca (trocar de aparência não refaz requisição);
+//   (LL3) a linha abre o detalhe embaixo (um por vez) e só então pede `GET /auction-events/:id` + `/lots`;
+//   (LL4) clicar num indicador filtra a lista no servidor (`?situation=draft`); o chip aparece e limpa;
+//   (LL5) a aba "Veículos no funil" mostra as 6 etapas e os processos; clicar numa etapa recorta o funil; white-label;
+//   (T-01c-L-01) as três aparências usam a linguagem operacional honesta para lote preparado/em preparação;
+//   (T-01c-L-02) a tela não oferece envio/publicação inexistente nem chama a rota residual;
+//   (T-01c-L-03) a informação regulatória "Data do edital" permanece no cadastro, na correção e no detalhe.
+process.env.VITE_USE_MOCKS = "false";
+
+const dom = installMiniDom();
+
+const consoleErrors: string[] = [];
+const originalConsoleError = console.error;
+console.error = (...args: unknown[]) => {
+  consoleErrors.push(args.map((arg) => (arg instanceof Error ? arg.stack ?? arg.message : String(arg))).join(" "));
+};
+
+const React = await import("react");
+const { createRoot } = await import("react-dom/client");
+const { MemoryRouter, Routes, Route, useLocation } = await import("react-router-dom");
+const { LeiloesPage } = await import("../src/modules/patios/auction/pages/LeiloesPage");
+const { AppearanceChoices } = await import("../src/modules/appearance");
+const { AuthProvider } = await import("../src/providers/AuthProvider");
+const { TenantProvider } = await import("../src/providers/TenantProvider");
+const { PermissionProvider } = await import("../src/providers/PermissionProvider");
+const { setStoredAuthSession } = await import("../src/modules/auth/auth.storage");
+const { mockSession } = await import("../src/mocks/auth/context");
+
+const h = React.createElement;
+type ActFn = (callback: () => Promise<void> | void) => Promise<void>;
+const reactAct = (React as unknown as { act?: ActFn }).act;
+const act: ActFn = (callback) => {
+  if (typeof reactAct !== "function") throw new Error("React.act ausente");
+  return reactAct(callback);
+};
+const settle = async () => {
+  for (let i = 0; i < 6; i++) {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  }
+};
+
+after(() => {
+  console.error = originalConsoleError;
+  assert.deepEqual(consoleErrors, [], "nenhum console.error em todo o arquivo");
+});
+
+const TENANT_ID = "org-aparencia-leiloes";
+const BRANCH_ID = "fil-matriz-01";
+const PERMISSIONS = ["impound:read", "auction:manage"];
+
+const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+const calls: string[] = [];
+
+function installFetch(summaryStatus = 200) {
+  calls.length = 0;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input).replace(/^.*\/api\/v1/, "");
+    const method = init?.method ?? "GET";
+    calls.push(`${method} ${url}`);
+    const id = /^\/auction-events\/([^/?]+)/.exec(url)?.[1];
+    if (/^\/auction-events\/summary$/.test(url)) return summaryStatus === 200 ? json(200, AUCTION_SUMMARY) : json(summaryStatus, { error: { code: "FORBIDDEN", reason: "forbidden", message: "sem permissão" } });
+    if (id && /\/lots(\?|$)/.test(url)) return json(200, eventLots(id));
+    if (id && /\/cancel$/.test(url) && method === "POST") return json(200, { ...eventDetail(id), status: "CANCELLED", version: 4 });
+    if (/^\/auction-events(\?|$)/.test(url) && method === "POST") return json(201, eventDetail("evt-draft"));
+    if (id && /^\/auction-events\/[^/?]+(\?|$)/.test(url)) return json(200, eventDetail(id));
+    if (/^\/auction-events(\?|$)/.test(url)) return json(200, { items: AUCTION_EVENTS, total: AUCTION_EVENTS.length });
+    if (/^\/impound-processes\/auction-funnel(\?|$)/.test(url)) return json(200, AUCTION_FUNNEL);
+    if (/^\/impound-processes(\?|$)/.test(url)) return json(200, AUCTION_FUNNEL_PROCESSES);
+    return json(404, { error: { code: "NOT_FOUND", reason: "not_found", message: "não previsto no teste" } });
+  }) as typeof fetch;
+}
+
+function seedSessionAndContext() {
+  dom.storage.clear();
+  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, permissions: [...PERMISSIONS] } });
+  dom.storage.set(
+    "erp-techsolutions.active-context",
+    JSON.stringify({ tenantId: TENANT_ID, tenantName: "Organização de Teste", tenantStatus: "active", branchId: BRANCH_ID, branchName: "Matriz", role: "Gestor Operacional", permissions: PERMISSIONS, enabledModules: ["patios"], scope: "tenant" }),
+  );
+}
+
+const appearanceKey = () => `techsol.aparencia.${TENANT_ID}.${mockSession.user.id}`;
+let currentLocation = "";
+
+function LocationProbe() {
+  currentLocation = `${useLocation().pathname}${useLocation().search}`;
+  return null;
+}
+
+async function press(el: MiniDomElement | undefined) {
+  assert.ok(el, "elemento a acionar não encontrado");
+  const onClick = propsOf(el).onClick as ((ev: unknown) => void) | undefined;
+  assert.equal(typeof onClick, "function", `onClick ausente em <${el.localName}> "${text(el)}"`);
+  await act(async () => {
+    onClick!({ preventDefault() {}, stopPropagation() {}, target: el, currentTarget: el });
+  });
+  await settle();
+}
+
+async function submitForm(form: MiniDomElement | undefined) {
+  assert.ok(form, "formulário não encontrado");
+  await act(async () => {
+    (propsOf(form).onSubmit as (ev: unknown) => void)({ preventDefault() {}, target: form, currentTarget: form });
+  });
+  await settle();
+}
+
+const pageRoot = (container: MiniDomNode) => elements(container, (el) => el.hasAttribute("data-aparencia"))[0];
+const rows = (container: MiniDomNode) => elements(container, (el) => el.localName === "tr" && hasClass(el, "pat-ab-row") && el.hasAttribute("data-row-key"));
+const row = (container: MiniDomNode, id: string) => elements(container, (el) => el.localName === "tr" && el.getAttribute("data-row-key") === id)[0];
+const detailRows = (container: MiniDomNode) => elements(container, (el) => el.localName === "tr" && hasClass(el, "pat-ab-detail-row"));
+const dialogs = (container: MiniDomNode) => elements(container, (el) => el.getAttribute("role") === "dialog");
+const buttonText = (container: MiniDomNode, label: string) => elements(container, (el) => el.localName === "button" && text(el).trim() === label)[0];
+const ariaButton = (container: MiniDomNode, prefix: string) => elements(container, (el) => el.localName === "button" && (el.getAttribute("aria-label") ?? "").startsWith(prefix))[0];
+const menuItem = (container: MiniDomNode, label: string) =>
+  elements(container, (el) => el.getAttribute("role") === "group" && el.getAttribute("aria-labelledby") === "aparencia-leiloes")
+    .flatMap((group) => elements(group, (el) => el.getAttribute("role") === "menuitemradio" && text(el).includes(label)))[0];
+const countCalls = (pattern: RegExp) => calls.filter((call) => pattern.test(call)).length;
+
+// Aciona o export e devolve o texto dos CSVs gerados. O mini-dom não registra props de React em âncoras criadas por
+// `document.createElement`, então o clique da âncora do exportador é neutralizado; o Blob é capturado no createObjectURL.
+async function captureCsv(run: () => Promise<void>): Promise<readonly string[]> {
+  const blobs: Blob[] = [];
+  const originalCreate = URL.createObjectURL;
+  const originalRevoke = URL.revokeObjectURL;
+  const originalClick = MiniDomElement.prototype.click;
+  URL.createObjectURL = (blob: Blob) => {
+    blobs.push(blob);
+    return "blob:leiloes-csv";
+  };
+  URL.revokeObjectURL = () => undefined;
+  MiniDomElement.prototype.click = () => undefined;
+  try {
+    await run();
+  } finally {
+    URL.createObjectURL = originalCreate;
+    URL.revokeObjectURL = originalRevoke;
+    MiniDomElement.prototype.click = originalClick;
+  }
+  return Promise.all(blobs.map((blob) => blob.text()));
+}
+
+async function mount(entry = "/patios/leiloes", summaryStatus = 200) {
+  seedSessionAndContext();
+  installFetch(summaryStatus);
+  const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
+  const root = createRoot(container as unknown as Element);
+  await act(async () => {
+    root.render(
+      h(MemoryRouter, { initialEntries: [entry] },
+        h(AuthProvider, null,
+          h(TenantProvider, null,
+            h(PermissionProvider, null,
+              h("div", { "data-menu": "" }, h(AppearanceChoices, { onChosen: () => undefined })),
+              h(LocationProbe),
+              h(Routes, null, h(Route, { path: "/patios/leiloes", element: h(LeiloesPage) })))))),
+    );
+  });
+  await settle();
+  return {
+    container,
+    unmount: async () => {
+      await act(async () => root.unmount());
+      dom.doc.body.removeChild(container);
+    },
+  };
+}
+
+test("[LL1] sem nada guardado abre na A; o menu oferece Leilões com os nomes da referência; os indicadores e a lista vêm do servidor", async () => {
+  const { container, unmount } = await mount();
+  try {
+    assert.equal(pageRoot(container)?.getAttribute("data-aparencia"), "A", serialize(container).slice(0, 300));
+    assert.equal(menuItem(container, "A · Lista padrão com indicadores")?.getAttribute("aria-checked"), "true");
+    assert.ok(menuItem(container, "B · Lista com painel analítico"), "B no menu");
+    assert.ok(menuItem(container, "C · Agenda do leilão"), "C no menu");
+    assert.match(text(ariaButton(container, "Leilões ativos:")!), /3/, "o indicador de leilões ativos traz o número do servidor");
+    assert.equal(rows(container).length, 3, "as 3 linhas de leilão da lista");
+    assert.equal(dom.storage.has(appearanceKey()), false, "abrir não grava nada");
+  } finally {
+    await unmount();
+  }
+});
+
+test("[LL2] a escolha no menu troca A → B → C, grava na chave da organização e do usuário, e a lista é pedida UMA vez", async () => {
+  const { container, unmount } = await mount();
+  try {
+    assert.equal(countCalls(/^GET \/auction-events(\?|$)/), 1, `chamadas: ${JSON.stringify(calls)}`);
+    await press(menuItem(container, "B · Lista com painel analítico"));
+    assert.equal(pageRoot(container)?.getAttribute("data-aparencia"), "B");
+    assert.deepEqual(JSON.parse(dom.storage.get(appearanceKey()) ?? "{}"), { leiloes: "B" });
+    await press(menuItem(container, "C · Agenda do leilão"));
+    assert.equal(pageRoot(container)?.getAttribute("data-aparencia"), "C");
+    await press(menuItem(container, "A · Lista padrão com indicadores"));
+    assert.equal(pageRoot(container)?.getAttribute("data-aparencia"), "A");
+    assert.equal(countCalls(/^GET \/auction-events(\?|$)/), 1, "trocar de aparência não refaz a requisição da lista");
+  } finally {
+    await unmount();
+  }
+});
+
+test("[LL3] a linha abre o detalhe embaixo (um por vez) e só então pede a trilha e o lote do leilão", async () => {
+  const { container, unmount } = await mount();
+  try {
+    assert.equal(countCalls(/^GET \/auction-events\/evt-/), 0, "nenhuma chamada de detalhe antes de abrir a linha");
+    await press(row(container, "evt-draft"));
+    assert.equal(detailRows(container).length, 1);
+    assert.equal(countCalls(/^GET \/auction-events\/evt-draft(\?|$)/), 1, "a trilha do leilão é pedida ao abrir");
+    assert.equal(countCalls(/^GET \/auction-events\/evt-draft\/lots/), 1, "o lote é pedido ao abrir");
+    await press(row(container, "evt-pub"));
+    assert.equal(detailRows(container).length, 1, "um detalhe por vez");
+    await press(row(container, "evt-pub"));
+    assert.equal(detailRows(container).length, 0, "re-clique fecha o detalhe");
+  } finally {
+    await unmount();
+  }
+});
+
+test("[LL4] clicar no indicador 'Em preparação' filtra a lista no servidor (situation=draft); o chip aparece e limpa", async () => {
+  const { container, unmount } = await mount();
+  try {
+    await press(ariaButton(container, "Em preparação:"));
+    assert.ok(countCalls(/^GET \/auction-events\?[^ ]*situation=draft/) >= 1, `o filtro foi ao servidor: ${JSON.stringify(calls)}`);
+    assert.match(serialize(container), /Filtro: Em preparação/);
+    await press(ariaButton(container, "Limpar filtro"));
+    assert.doesNotMatch(serialize(container), /Filtro: Em preparação/, "o filtro saiu com um clique");
+  } finally {
+    await unmount();
+  }
+});
+
+test("[LL5] a aba 'Veículos no funil' mostra as 6 etapas e os processos; clicar numa etapa recorta o funil; white-label", async () => {
+  const { container, unmount } = await mount();
+  try {
+    const funnelTab = elements(container, (el) => el.localName === "button" && text(el).startsWith("Veículos no funil"))[0];
+    await press(funnelTab);
+    for (const label of ["Elegíveis", "Em preparação", "Loteados", "Arrematados", "Encerrados", "Reciclagem"]) assert.match(serialize(container), new RegExp(label), `etapa ${label}`);
+    assert.deepEqual(rows(container).map((el) => el.getAttribute("data-row-key")).sort(), ["proc-10", "proc-11"]);
+    await press(elements(container, (el) => el.getAttribute("data-alvo") === "AUCTION_PREP")[0]);
+    assert.ok(countCalls(/^GET \/impound-processes\?[^ ]*status=AUCTION_PREP/) >= 1, `a etapa recortou o funil: ${JSON.stringify(calls)}`);
+    const html = serialize(container);
+    assert.doesNotMatch(html, /\btenant\b/i);
+    assert.doesNotMatch(html, /pol[íi]cia/i);
+    assert.doesNotMatch(html, new RegExp(TENANT_ID));
+    assert.doesNotMatch(html, new RegExp(BRANCH_ID));
+  } finally {
+    await unmount();
+  }
+});
+
+test("[T-01c-L-01] três aparências usam aviso de lote sem ação de envio", async () => {
+  const { container, unmount } = await mount();
+  try {
+    for (const option of ["A · Lista padrão com indicadores", "B · Lista com painel analítico", "C · Agenda do leilão"]) {
+      await press(menuItem(container, option));
+      const html = serialize(container);
+      assert.match(html, /Lote preparado/, `${option}: estado preparado`);
+      assert.match(html, /Lote em preparação/, `${option}: estado em preparação`);
+      assert.match(html, /Lote ainda não enviado ao leiloeiro/, `${option}: aviso aprovado sem ação de envio`);
+      assert.doesNotMatch(html, /publicar o edital|edital (?:ainda )?(?:não )?publicado/i, `${option}: linguagem operacional antiga ausente`);
+    }
+  } finally {
+    await unmount();
+  }
+});
+
+test("[T-01c-L-02] rascunho e preparado não oferecem envio fingido nem chamam a rota residual", async () => {
+  const { container, unmount } = await mount();
+  try {
+    await press(row(container, "evt-draft"));
+    assert.equal(buttonText(container, "Enviar lote"), undefined, "rascunho sem CTA de envio");
+    assert.doesNotMatch(serialize(container), /Publicar o edital/);
+    await press(row(container, "evt-pub"));
+    assert.equal(buttonText(container, "Enviar lote"), undefined, "preparado sem CTA de envio");
+    assert.equal(countCalls(/^POST \/auction-events\/[^/]+\/publish$/), 0, `nenhum envio residual: ${JSON.stringify(calls)}`);
+  } finally {
+    await unmount();
+  }
+});
+
+test("[T-01c-L-03] lista usa Data do leilão e auction_on; edital regulatório permanece fora da lista", async () => {
+  const { container, unmount } = await mount();
+  try {
+    // Antes de abrir o detalhe: as três aparências têm uma única coluna DATA DO LEILÃO ligada a auction_on.
+    for (const option of ["A · Lista padrão com indicadores", "B · Lista com painel analítico", "C · Agenda do leilão"]) {
+      await press(menuItem(container, option));
+      assert.match(serialize(container), /DATA DO LEILÃO/, `${option}: cabeçalho único da data do leilão`);
+      assert.doesNotMatch(serialize(container), /DATA DO EDITAL/, `${option}: sem coluna Data do edital na lista`);
+      const pubRow = row(container, "evt-pub");
+      assert.ok(pubRow, `${option}: linha do leilão de abril presente`);
+      assert.match(text(pubRow), /10\/04\/2026/, `${option}: célula ligada a auction_on (10/04/2026)`);
+      assert.doesNotMatch(text(pubRow), /25\/03\/2026/, `${option}: célula não mostra edict_on (25/03/2026)`);
+    }
+
+    await press(menuItem(container, "A · Lista padrão com indicadores"));
+
+    // O CSV do botão Exportar usa uma única coluna Data do leilão, ligada a auction_on.
+    const csvs = await captureCsv(() => press(buttonText(container, "Exportar")));
+    assert.equal(csvs.length, 1, "um único CSV exportado");
+    const csv = csvs[0];
+    assert.match(csv, /"Data do leilão"/, "CSV com a coluna Data do leilão");
+    assert.doesNotMatch(csv, /"Data do edital"/, "CSV sem a coluna Data do edital");
+    assert.match(csv, /10\/04\/2026/, "CSV ligado a auction_on (evt-pub)");
+    assert.doesNotMatch(csv, /25\/03\/2026/, "CSV não traz edict_on (evt-pub)");
+
+    // A informação regulatória "Data do edital" permanece no cadastro, na correção e no detalhe.
+    await press(buttonText(container, "Novo leilão"));
+    assert.match(text(dialogs(container)[0]), /Data do edital/, "campo no cadastro");
+    assert.doesNotMatch(text(dialogs(container)[0]), /publicar o edital/i, "cadastro sem ação de publicação fingida");
+    await press(buttonText(dialogs(container)[0], "Fechar"));
+
+    await press(row(container, "evt-pub"));
+    assert.match(serialize(container), /Data do edital/, "valor informativo no detalhe");
+    await press(buttonText(container, "Corrigir dados \(pede motivo\)"));
+    assert.match(text(dialogs(container)[0]), /Data do edital/, "campo na correção");
+    assert.doesNotMatch(text(dialogs(container)[0]), /edital (?:já )?está publicado/i, "correção usa a linguagem do lote preparado");
+  } finally {
+    await unmount();
+  }
+});
+
+test("[T-01c-L-04] com acesso à tela, a página abre sem ação de envio inexistente", async () => {
+  const { container, unmount } = await mount();
+  try {
+    assert.match(serialize(container), /Leilões/, "a página autorizada abriu");
+    assert.doesNotMatch(serialize(container), /Publicar o edital|Enviar lote/, "nenhuma ação de envio aparece");
+  } finally {
+    await unmount();
+  }
+});
+
+test("[LL7] 403 no resumo vira 'acesso não permitido' (sem derrubar a tela)", async () => {
+  const { container, unmount } = await mount("/patios/leiloes", 403);
+  try {
+    assert.match(serialize(container), /Acesso não permitido/);
+    assert.equal(rows(container).length, 0, "nenhuma linha quando o acesso é negado");
+  } finally {
+    await unmount();
+  }
+});

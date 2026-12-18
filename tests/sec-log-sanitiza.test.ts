@@ -29,7 +29,9 @@ process.env.DATABASE_URL = DATABASE_URL_SENTINELA;
 process.env.REDIS_URL = REDIS_URL_SENTINELA;
 process.env.LOG_LEVEL = "info";
 
-const { createHttpLogger, createLogger, SANITIZER_FAILED_MESSAGE } = await import("../src/infra/logging/logger.js");
+const { createHttpLogger, createLogger, requestPathWithoutQueryOrFragment, SANITIZER_FAILED_MESSAGE } = await import(
+  "../src/infra/logging/logger.js"
+);
 const { classifyPublicError, PG_CONNECTION_LOST_MESSAGES, REDIS_DOWN_MESSAGES, TRANSACTION_START_TIMEOUT_PHRASE } = await import(
   "../src/infra/logging/public-error.js"
 );
@@ -287,7 +289,67 @@ test("L9c child({}, { msgPrefix }) com host e porta sai com 0 sentinela, direto 
   assertSemSentinela(neto.texto());
 });
 
-test("L10 createHttpLogger({ redact }): req.log e res.err com 0 sentinela, authorization redigido, req.method presente", async () => {
+test("L10a createHttpLogger remove query inteira e conserva method/path/status", async () => {
+  const linhas: string[] = [];
+  const destination = new Writable({
+    write(chunk, _encoding, callback) {
+      linhas.push(String(chunk));
+      callback();
+    },
+  });
+  const middleware = createHttpLogger({}, { destination });
+  const servidor = http.createServer((request, response) => {
+    middleware(request, response);
+    response.statusCode = 207;
+    response.end("x");
+  });
+  await new Promise<void>((resolve) => servidor.listen(0, "127.0.0.1", () => resolve()));
+  const porta = (servidor.address() as net.AddressInfo).port;
+  try {
+    const query = [
+      "tenant_id=tenant-a-query-736",
+      "tenant_id=tenant-b-query-736",
+      "permission=work_orders%3Aread-query-736",
+      "amount=R%24%2099%2C90-query-736",
+      "secret=segredo-query-736",
+      "secret=segredo-query-736",
+    ].join("&");
+    await fetch(`http://127.0.0.1:${porta}/rota?${query}`).then((response) => response.text());
+  } finally {
+    await new Promise<void>((resolve, reject) =>
+      servidor.close((error) => {
+        if (error) reject(error);
+        else resolve();
+      }),
+    );
+  }
+  const texto = linhas.join("");
+  assert.ok(linhas.length >= 1, `linhas: ${linhas.length}`);
+  for (const proibido of [
+    "?",
+    "tenant_id",
+    "tenant-a-query-736",
+    "tenant-b-query-736",
+    "permission",
+    "work_orders%3Aread-query-736",
+    "amount",
+    "R%24%2099%2C90-query-736",
+    "secret",
+    "segredo-query-736",
+  ]) {
+    assert.equal(texto.includes(proibido), false, `${proibido} apareceu no log: ${texto.slice(0, 800)}`);
+  }
+  const automatica = linhas
+    .map((linha) => JSON.parse(linha) as Record<string, unknown>)
+    .find((linha) => typeof linha.req === "object" && linha.req !== null && typeof linha.res === "object");
+  assert.ok(automatica, `linha automática ausente: ${texto.slice(0, 800)}`);
+  assert.deepEqual(automatica.req, { method: "GET", path: "/rota" });
+  assert.deepEqual(automatica.res, { statusCode: 207 });
+  assert.equal(requestPathWithoutQueryOrFragment({ originalUrl: "/antes#fragmento?segredo" }), "/antes");
+  assert.equal(requestPathWithoutQueryOrFragment({ url: "/depois?segredo#fragmento" }), "/depois");
+});
+
+test("L10b redaction e saneador permanecem ativos com serializador allowlist", async () => {
   const linhas: string[] = [];
   const destination = new Writable({
     write(chunk, _encoding, callback) {
@@ -299,6 +361,7 @@ test("L10 createHttpLogger({ redact }): req.log e res.err com 0 sentinela, autho
   const servidor = http.createServer((request, response) => {
     middleware(request, response);
     request.log.warn({ error: p1001Modelo() }, "falhou no meio");
+    request.log.child({ req: request, res: response }).info("child seguro");
     response.err = p2010Inalcancavel();
     response.statusCode = 500;
     response.end("x");
@@ -306,19 +369,46 @@ test("L10 createHttpLogger({ redact }): req.log e res.err com 0 sentinela, autho
   await new Promise<void>((resolve) => servidor.listen(0, "127.0.0.1", () => resolve()));
   const porta = (servidor.address() as net.AddressInfo).port;
   try {
-    await fetch(`http://127.0.0.1:${porta}/rota?x=1`, { headers: { authorization: "Bearer segredo-123" } }).then((r) =>
-      r.text(),
-    );
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await fetch(
+      `http://127.0.0.1:${porta}/rota?tenant_id=hstdb-sentinela&permission=perm-query-736&amount=9999-query-736`,
+      {
+        headers: {
+          authorization: "Bearer segredo-authorization-736",
+          "x-sensitive-header": "cabecalho-query-736",
+        },
+      },
+    ).then((response) => response.text());
   } finally {
-    servidor.close();
+    await new Promise<void>((resolve, reject) =>
+      servidor.close((error) => {
+        if (error) reject(error);
+        else resolve();
+      }),
+    );
   }
   const texto = linhas.join("");
-  assert.ok(linhas.length >= 2, `linhas: ${linhas.length}`);
-  assertSemSentinela(texto);
-  assert.ok(texto.includes('"authorization":"[Redacted]"'), "authorization não foi redigido");
-  assert.equal(texto.includes("segredo-123"), false);
+  assert.ok(linhas.length >= 3, `linhas: ${linhas.length}`);
+  assertSemSentinela(texto, {
+    texto: [
+      "authorization",
+      "segredo-authorization-736",
+      "x-sensitive-header",
+      "cabecalho-query-736",
+      "tenant_id",
+      "permission",
+      "perm-query-736",
+      "amount",
+      "9999-query-736",
+      "headers",
+      "rawHeaders",
+      "originalUrl",
+    ],
+  });
+  assert.equal(texto.includes("[Redacted]"), false, "authorization não deve existir nem como marcador");
+  assert.ok(texto.includes('"code":"P1001"'), "erro saneado sumiu");
   assert.ok(texto.includes('"method":"GET"'), "req.method sumiu");
+  assert.ok(texto.includes('"path":"/rota"'), "req.path sumiu");
+  assert.ok(texto.includes('"statusCode":500'), "res.statusCode sumiu");
 });
 
 test("L11 getter que lança no payload: sai logSanitizerFailed com 0 sentinela", () => {

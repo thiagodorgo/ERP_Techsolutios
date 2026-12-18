@@ -58,7 +58,7 @@ async function setup() {
   const accessLog = new InMemoryPortalAccessLogRepository();
   const service = new AuthorityRepairPhotoService({
     tenantId,
-    credentials: { findById: async (candidateTenantId, candidateCredentialId) => candidateTenantId === tenantId && [credentialId, otherCredentialId].includes(candidateCredentialId) ? { status: "ACTIVE" } : undefined },
+    credentials: { findById: async (candidateTenantId, candidateCredentialId) => candidateTenantId === tenantId && [credentialId, otherCredentialId].includes(candidateCredentialId) ? { status: "ACTIVE", canUploadPhotos: true } : undefined },
     approvals: { findLinkedRelease: async (candidateTenantId, candidateCredentialId, candidateProcessId) => candidateTenantId === tenantId && candidateCredentialId === credentialId && candidateProcessId === process.id ? { releaseId, alreadyApproved: true } : undefined },
     presentations: presentationRepository,
     impound,

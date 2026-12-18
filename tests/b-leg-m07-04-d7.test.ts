@@ -189,7 +189,7 @@ async function withReleaseRouter(
 async function postRevert(baseUrl: string, tenantId: string, userId: string, processId: string, permissions: string): Promise<RevertPort> {
   const response = await fetch(`${baseUrl}/api/v1/impound-processes/${processId}/release/revert`, {
     method: "POST",
-    headers: { "content-type": "application/json", "x-tenant-id": tenantId, "x-user-id": userId, "x-role": "tenant_admin", "x-permissions": permissions },
+    headers: { "content-type": "application/json", "x-tenant-id": tenantId, "x-user-id": userId, "x-role": "legacy_unit_manager", "x-permissions": permissions },
     body: JSON.stringify({ reason: "Reanálise", reference: "OF-APROV" }),
   });
   return { status: response.status, text: await response.text() };

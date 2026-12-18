@@ -11,7 +11,7 @@ export const mockSession: AuthSession = {
   sessionId: "mock-session-01",
   tenant: {
     id: "ten-industrial-01",
-    name: "Techsolutions Industrial",
+    name: "Pátio Sul",
   },
   user: {
     id: "usr-ops-01",
@@ -118,7 +118,7 @@ export function mockSessionForEmail(email: string): AuthSession {
 export const mockTenantContexts: TenantContext[] = [
   {
     tenantId: "ten-industrial-01",
-    tenantName: "Techsolutions Industrial",
+    tenantName: "Pátio Sul",
     tenantStatus: "active",
     branchId: "fil-sp-01",
     branchName: "São Paulo - Campo",

@@ -1,219 +1,330 @@
-import { ArrowRight, Gavel, RefreshCw } from "lucide-react";
-import type { CSSProperties } from "react";
-import { useCallback, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { Download, Filter, Plus } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 
-import type { DenseColumn, DenseListStatusFilter } from "../../../../components/dense-list";
-import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, useDenseList } from "../../../../components/dense-list";
-import { Alert, Button, Card, EmptyState, SearchBar, Skeleton } from "../../../../components/ui";
+import { SearchBar } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
-import { useTenantContext } from "../../../../providers/TenantProvider";
-import { ProcessStatusChip } from "../../processes/components/ProcessStatusChip";
-import { formatDate, getVehicleLabel } from "../../processes/processes.adapter";
-import type { ImpoundStatus, ProcessesFilters, ProcessListItem } from "../../processes/processes.types";
-import { useProcesses } from "../../processes/useProcesses";
-import { AUCTION_FUNNEL_STAGES, countAuctionStages, filterAuctionProcesses } from "../auction.adapter";
+import { useScreenAppearance } from "../../../appearance";
+import { cancelAuctionEvent, createAuctionEvent, getAuctionEvent, listAuctionLots, updateAuctionEvent } from "../auction.service";
+import type { FunnelQuery } from "../useAuctionEvents";
+import { useAuctionEvents } from "../useAuctionEvents";
+import type {
+  AuctionEventFilters,
+  AuctionEventListItem,
+  CancelAuctionEventInput,
+  CreateAuctionEventInput,
+  UpdateAuctionEventInput,
+} from "../auction.types";
+import { LeilaoCadastroModal, LeilaoCancelarModal, LeilaoCorrigirModal } from "./LeilaoModais";
+import { formatDateBr, todayInSaoPaulo } from "./views/leiloes.shared";
+import type { ActiveFilter, LeiloesTab, LeiloesViewModel, OpenEventDetail } from "./views/leiloes.view-model";
+import { LeiloesViewA } from "./views/LeiloesViewA";
+import { LeiloesViewB } from "./views/LeiloesViewB";
+import { LeiloesViewC } from "./views/LeiloesViewC";
 
-// Ω5P PR-15a — funil de Leilões (/patios/leiloes). Reuso `useProcesses` (1 só GET /impound-processes — SEM N+1:
-// NUNCA chama .../auction nem .../settlement por linha) + dense-list com filtro de estado CLIENT-SIDE. Cabeçalho-
-// funil VIVO = 6 cards de contagem clicáveis por estado de leilão (Elegíveis · Em preparação · Loteados ·
-// Arrematados · Encerrados · Reciclagem) que filtram a lista. Governado por impound:read (esconde-fino no registry);
-// cada linha linka ao dossiê, onde vive o painel de leilão. White-label; D-007: mock → vazio honesto.
-const STABLE_FILTERS: ProcessesFilters = { status: "all", yardId: "", plate: "", limit: DENSE_LIST_FETCH_LIMIT };
-const countStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 };
-const mutedStyle: CSSProperties = { color: "var(--text-secondary)" };
-const funnelGrid: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: "var(--space-8)" };
+// B-LEG-M06-01 (01c) — "Leilões" (/patios/leiloes). Esta página é o CONTÊINER das 3 aparências aprovadas pelo dono
+// (`screen-refs/leiloes-3opcoes.reference.html`: A · Lista padrão com indicadores, B · Lista com painel analítico,
+// C · Agenda do leilão; D-APARENCIA-POR-USUARIO, padrão A). Padrão do `WorkOrdersPage`: lê a aparência PESSOAL
+// (`useScreenAppearance("leiloes")` — trocar de aparência NÃO repete a chamada), busca UMA vez (`useAuctionEvents`),
+// guarda o estado navegável na querystring (`?aba=`, `?etapa=`, `?aptos=`, `?q=`; é o que deixa um atalho abrir a
+// tela já recortada), monta UM modelo e entrega a uma view PURA. As 4 janelas de ação moram aqui; o backend é a
+// autoridade (manda `expectedVersion`, delega 409/403). Nenhum número é fabricado (D-007).
 
-const TONE_ACCENT: Record<string, string> = { warning: "#B45309", danger: "#DC2626", default: "#475569" };
+const LEILOES_APPEARANCE_KEY = "leiloes";
+
+type ModalState =
+  | { readonly kind: "novo"; readonly seq: number }
+  | { readonly kind: "corrigir" | "cancelar"; readonly event: AuctionEventListItem; readonly seq: number }
+  | null;
+
+function readTab(raw: string | null): LeiloesTab {
+  return raw === "cancelados" || raw === "veiculos" ? raw : "ativos";
+}
 
 export function LeiloesPage() {
-  const { activeContext } = useTenantContext();
-  const { items, pagination, loading, error, refresh } = useProcesses(STABLE_FILTERS);
-  useAutoRefresh(refresh, { enabled: Boolean(activeContext) });
+  const { appearance } = useScreenAppearance(LEILOES_APPEARANCE_KEY); // M-01c-01
+  const [searchParams, setSearchParams] = useSearchParams();
 
-  const [stageFilter, setStageFilter] = useState<ImpoundStatus | "all">("all");
+  const tab = readTab(searchParams.get("aba"));
+  const funnelStage = searchParams.get("etapa");
+  const aptosActive = searchParams.get("aptos") === "1";
+  const q = searchParams.get("q") ?? "";
 
-  const counts = useMemo(() => countAuctionStages(items), [items]);
-  const totalInFunnel = useMemo(() => filterAuctionProcesses(items, "all").length, [items]);
-  const funnelItems = useMemo(() => filterAuctionProcesses(items, stageFilter), [items, stageFilter]);
+  const [filter, setFilter] = useState<ActiveFilter | null>(null);
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [detail, setDetail] = useState<OpenEventDetail | null>(null);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [modal, setModal] = useState<ModalState>(null);
+  const [modalBusy, setModalBusy] = useState(false);
+  const [modalError, setModalError] = useState<string | null>(null);
 
-  const filterAdapter = useCallback(
-    (rows: readonly ProcessListItem[], filters: { search: string; isActive: DenseListStatusFilter }) => {
-      void filters.isActive;
-      const search = filters.search.trim().toLowerCase();
-      if (!search) return [...rows];
-      return rows.filter((row) => [row.vehiclePlate ?? "", row.originAuthority].join(" ").toLowerCase().includes(search));
+  const apiFilters = useMemo<AuctionEventFilters>(() => {
+    const base: Record<string, unknown> = {};
+    if (tab === "cancelados") {
+      base.situation = "cancelled";
+      base.includeCancelled = true;
+    } else if (filter) {
+      Object.assign(base, filter.filters);
+    }
+    if (q.trim()) base.search = q.trim();
+    return base as AuctionEventFilters;
+  }, [tab, filter, q]);
+
+  const funnelQuery = useMemo<FunnelQuery>(() => ({ stage: aptosActive ? "AUCTION_ELIGIBLE" : funnelStage ?? undefined, withoutLot: aptosActive || undefined }), [funnelStage, aptosActive]);
+
+  const result = useAuctionEvents(apiFilters, funnelQuery);
+  const { summary, events, eventsTotal, funnel, funnelProcesses, funnelProcessesTotal, status, loading, stale, lastUpdatedAt, canManage, context, refresh } = result;
+  useAutoRefresh(refresh, { enabled: Boolean(context.tenantId) });
+
+  const now = new Date();
+  const today = summary?.today || todayInSaoPaulo(now);
+
+  // O detalhe do leilão (trilha + lote) é buscado ao abrir a linha de UM leilão (não na aba do funil, cuja linha
+  // mostra o processo). Troca de aba ou de leilão aberto refaz; a falha deixa o detalhe vazio, sem derrubar a tela.
+  useEffect(() => {
+    if (!openId || tab === "veiculos") {
+      setDetail(null);
+      return;
+    }
+    let cancelled = false;
+    setDetail({ eventId: openId, changes: [], lots: [], loading: true });
+    void (async () => {
+      try {
+        const [event, lots] = await Promise.all([getAuctionEvent(context, openId), listAuctionLots(context, openId)]);
+        if (cancelled) return;
+        setDetail({ eventId: openId, changes: event?.changes ?? [], lots: lots.items, loading: false });
+      } catch {
+        if (cancelled) return;
+        setDetail({ eventId: openId, changes: [], lots: [], loading: false });
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [openId, tab, context]);
+
+  const writeParams = useCallback(
+    (mutate: (params: URLSearchParams) => void) => {
+      setSearchParams(
+        (current) => {
+          const next = new URLSearchParams(current);
+          mutate(next);
+          return next;
+        },
+        { replace: true },
+      );
     },
-    [],
+    [setSearchParams],
   );
 
-  const columns: DenseColumn<ProcessListItem>[] = [
-    {
-      key: "vehicle",
-      header: "Identificação",
-      sortable: true,
-      sortValue: (process) => getVehicleLabel(process),
-      render: (process) => (
-        <Link to={`/patios/processos/${process.id}`} aria-label={`Abrir o dossiê do processo ${getVehicleLabel(process)}`}>
-          <strong>{getVehicleLabel(process)}</strong>
-        </Link>
-      ),
+  const onTab = useCallback(
+    (next: LeiloesTab) => {
+      setOpenId(null);
+      setFilter(null);
+      writeParams((params) => {
+        if (next === "ativos") params.delete("aba");
+        else params.set("aba", next);
+        params.delete("etapa");
+        params.delete("aptos");
+      });
     },
-    {
-      key: "status",
-      header: "Situação",
-      sortable: true,
-      sortValue: (process) => process.statusLabel,
-      render: (process) => <ProcessStatusChip status={process.status} label={process.statusLabel} />,
-    },
-    {
-      key: "enteredAt",
-      header: "Entrada",
-      sortable: true,
-      sortValue: (process) => process.enteredAt ?? "",
-      render: (process) => (process.enteredAt ? formatDate(process.enteredAt) : <span style={mutedStyle}>—</span>),
-    },
-    {
-      key: "authority",
-      header: "Autoridade solicitante",
-      sortable: true,
-      sortValue: (process) => process.originAuthority,
-      render: (process) => process.originAuthority || <span style={mutedStyle}>—</span>,
-    },
-    {
-      key: "actions",
-      header: "Ações",
-      render: (process) => (
-        <div className="work-orders-row-actions" onClick={(event) => event.stopPropagation()}>
-          <Link to={`/patios/processos/${process.id}`} className="ui-button ui-button--secondary ui-button--sm" aria-label={`Abrir o dossiê do processo ${getVehicleLabel(process)}`}>
-            <ArrowRight size={14} aria-hidden /> Abrir dossiê
-          </Link>
-        </div>
-      ),
-    },
-  ];
+    [writeParams],
+  );
 
-  const dense = useDenseList<ProcessListItem>({ items: funnelItems, columns, filter: filterAdapter, defaultSort: { key: "enteredAt", dir: "desc" } });
+  const onFilter = useCallback(
+    (next: ActiveFilter) => {
+      setOpenId(null);
+      setFilter(next);
+      writeParams((params) => {
+        params.delete("aba");
+        params.delete("etapa");
+        params.delete("aptos");
+      });
+    },
+    [writeParams],
+  );
+
+  const onClearFilter = useCallback(() => {
+    setFilter(null);
+    writeParams((params) => params.delete("q"));
+  }, [writeParams]);
+
+  const onFunnelStage = useCallback(
+    (stage: string | null) => {
+      setOpenId(null);
+      writeParams((params) => {
+        params.set("aba", "veiculos");
+        params.delete("aptos");
+        if (stage) params.set("etapa", stage);
+        else params.delete("etapa");
+      });
+    },
+    [writeParams],
+  );
+
+  const onAptos = useCallback(() => {
+    setOpenId(null);
+    writeParams((params) => {
+      params.set("aba", "veiculos");
+      params.delete("etapa");
+      params.set("aptos", aptosActive ? "0" : "1");
+      if (aptosActive) params.delete("aptos");
+    });
+  }, [writeParams, aptosActive]);
+
+  const onToggleRow = useCallback((id: string) => {
+    setOpenId((current) => (current === id ? null : id)); // M-01c-04
+  }, []);
+
+  const closeModal = useCallback(() => {
+    setModal(null);
+    setModalError(null);
+    setModalBusy(false);
+  }, []);
+
+  const runAction = useCallback(
+    async (action: () => Promise<unknown>) => {
+      setModalBusy(true);
+      setModalError(null);
+      try {
+        await action();
+        await refresh(true);
+        closeModal();
+      } catch (error) {
+        setModalError(error instanceof Error ? error.message : "Não foi possível concluir a ação do leilão.");
+      } finally {
+        setModalBusy(false);
+      }
+    },
+    [refresh, closeModal],
+  );
+
+  const exportEnabled = status === "ready" && !loading && events.length > 0;
+  const exportHint = exportEnabled ? "Exportar os leilões da lista para uma planilha (CSV)" : status !== "ready" ? "Exportar fica disponível quando a lista carregar" : "Nenhum leilão para exportar";
+
+  const headerActions = (
+    <>
+      <button type="button" className={q ? "pat-btn pat-btn--engaged" : "pat-btn"} aria-expanded={filtersOpen} aria-controls={filtersOpen ? "leiloes-filtros" : undefined} onClick={() => setFiltersOpen((open) => !open)}>
+        <Filter size={15} aria-hidden="true" /> Filtrar
+      </button>
+      <button type="button" className="pat-btn" disabled={!exportEnabled} style={exportEnabled ? undefined : { opacity: 0.55, cursor: "not-allowed" }} title={exportHint} onClick={() => exportAuctionsCsv(events, today)}>
+        <Download size={15} aria-hidden="true" /> Exportar
+      </button>
+      {canManage ? (
+        <button type="button" className="pat-btn pat-btn--primary" onClick={() => setModal({ kind: "novo", seq: Date.now() })}>
+          <Plus size={15} aria-hidden="true" /> Novo leilão
+        </button>
+      ) : null}
+    </>
+  );
+
+  const filterCard = filtersOpen ? (
+    <div id="leiloes-filtros" className="leiloes-filtro-card">
+      <SearchBar value={q} onChange={(value) => writeParams((params) => (value ? params.set("q", value) : params.delete("q")))} placeholder="Buscar pelo nome do leilão…" />
+    </div>
+  ) : null;
+
+  const model: LeiloesViewModel = {
+    status,
+    loading,
+    stale,
+    lastUpdatedAt,
+    summary,
+    events,
+    eventsTotal,
+    funnel,
+    funnelProcesses,
+    funnelProcessesTotal,
+    today,
+    now,
+    tab,
+    filter,
+    funnelStage,
+    aptosActive,
+    openId,
+    detail,
+    access: { manage: canManage },
+    headerActions,
+    filterCard,
+    exportEnabled,
+    exportHint,
+    onTab,
+    onFilter,
+    onClearFilter,
+    onFunnelStage,
+    onAptos,
+    onToggleRow,
+    onNovo: () => setModal({ kind: "novo", seq: Date.now() }),
+    onCorrigir: (event) => setModal({ kind: "corrigir", event, seq: Date.now() }),
+    onCancelar: (event) => setModal({ kind: "cancelar", event, seq: Date.now() }),
+    onRetry: () => void refresh(),
+  };
+
+  const branches = summary?.branches ?? [];
 
   return (
-    <section className="page-stack work-orders-page">
-      <header className="page-heading page-heading--row">
-        <div>
-          <span>Pátios</span>
-          <h1>
-            <Gavel size={20} aria-hidden style={{ verticalAlign: "-3px", marginRight: 6 }} /> Leilões
-          </h1>
-          <p>Funil do leilão administrativo — do processo elegível à arrematação, encerramento e reciclagem. Abra o dossiê para conduzir o certame de cada processo.</p>
-        </div>
-        <div className="work-orders-actions">
-          <SearchBar value={dense.search} onChange={dense.setSearch} placeholder="Buscar por placa ou autoridade…" />
-        </div>
-      </header>
+    <>
+      {appearance === "B" ? <LeiloesViewB model={model} /> : appearance === "C" ? <LeiloesViewC model={model} /> : <LeiloesViewA model={model} />}
 
-      {error ? (
-        <Alert title="Não foi possível carregar os leilões" tone="warning">
-          {error}{" "}
-          <Button type="button" size="sm" variant="secondary" onClick={() => void refresh()}>
-            <RefreshCw size={14} aria-hidden /> Tentar novamente
-          </Button>
-        </Alert>
+      {modal?.kind === "novo" ? (
+        <LeilaoCadastroModal
+          key={modal.seq}
+          open
+          branches={branches}
+          busy={modalBusy}
+          error={modalError}
+          onClose={closeModal}
+          onSubmit={(input: CreateAuctionEventInput) => void runAction(() => createAuctionEvent(context, input))}
+        />
       ) : null}
 
-      <div style={funnelGrid} role="group" aria-label="Filtrar leilões por etapa">
-        <FunnelCard label="Todos" count={totalInFunnel} accent="#2563EB" active={stageFilter === "all"} onClick={() => setStageFilter("all")} />
-        {AUCTION_FUNNEL_STAGES.map((funnelStage) => (
-          <FunnelCard
-            key={funnelStage.status}
-            label={funnelStage.label}
-            count={counts[funnelStage.status] ?? 0}
-            accent={TONE_ACCENT[funnelStage.tone] ?? "#475569"}
-            active={stageFilter === funnelStage.status}
-            onClick={() => setStageFilter(funnelStage.status)}
-          />
-        ))}
-      </div>
+      {modal?.kind === "corrigir" ? (
+        <LeilaoCorrigirModal
+          key={modal.seq}
+          open
+          event={modal.event}
+          branches={branches}
+          busy={modalBusy}
+          error={modalError}
+          onClose={closeModal}
+          onSubmit={(input: UpdateAuctionEventInput) => void runAction(() => updateAuctionEvent(context, modal.event.id, input))}
+        />
+      ) : null}
 
-      <Card
-        title="Processos em leilão"
-        action={
-          <span style={countStyle}>
-            {dense.total} registro(s)
-            {pagination.total > items.length ? ` · janela: primeiros ${items.length} de ${pagination.total}` : ""}
-          </span>
-        }
-      >
-        {loading && items.length === 0 ? <Skeleton lines={5} /> : null}
+      {modal?.kind === "cancelar" ? (
+        <LeilaoCancelarModal
+          key={modal.seq}
+          open
+          event={modal.event}
+          busy={modalBusy}
+          error={modalError}
+          onClose={closeModal}
+          onSubmit={(input: CancelAuctionEventInput) => void runAction(() => cancelAuctionEvent(context, modal.event.id, input))}
+        />
+      ) : null}
 
-        {!loading && !error && dense.total === 0 ? (
-          <EmptyState
-            title="Nenhum processo em leilão"
-            detail={
-              stageFilter === "all"
-                ? "Nenhum processo entrou no funil de leilão. Um processo torna-se elegível no dossiê, em custódia ativa."
-                : "Nenhum processo nesta etapa do leilão. Selecione 'Todos' para ver as demais etapas."
-            }
-          />
-        ) : null}
-
-        {!error && dense.total > 0 ? (
-          <>
-            <DenseTable rows={dense.visibleItems} keyForRow={(process) => process.id} columns={columns} sort={dense.sort} onSort={dense.toggleSort} />
-            <DenseListPagination
-              page={dense.page}
-              pageSize={dense.pageSize}
-              pageSizeOptions={dense.pageSizeOptions}
-              total={dense.total}
-              totalPages={dense.totalPages}
-              pageStart={dense.pageStart}
-              pageEnd={dense.pageEnd}
-              onPageChange={dense.setPage}
-              onPageSizeChange={dense.setPageSize}
-            />
-          </>
-        ) : null}
-      </Card>
-    </section>
+    </>
   );
 }
 
-// Card de contagem do funil — botão clicável (a11y: alvo >=44px, foco visível via .ui-* focus ring, aria-pressed).
-function FunnelCard({
-  label,
-  count,
-  accent,
-  active,
-  onClick,
-}: {
-  readonly label: string;
-  readonly count: number;
-  readonly accent: string;
-  readonly active: boolean;
-  readonly onClick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-pressed={active}
-      style={{
-        display: "flex",
-        flexDirection: "column",
-        gap: 4,
-        alignItems: "flex-start",
-        minHeight: 64,
-        padding: "12px 14px",
-        borderRadius: 10,
-        border: `1px solid ${active ? accent : "#E2E8F0"}`,
-        background: active ? "#F8FAFC" : "#FFFFFF",
-        borderLeft: `4px solid ${accent}`,
-        cursor: "pointer",
-        textAlign: "left",
-      }}
-    >
-      <span style={{ fontSize: 22, fontWeight: 800, color: accent, lineHeight: 1 }}>{count}</span>
-      <span style={{ fontSize: 12, fontWeight: 700, color: "#334155" }}>{label}</span>
-    </button>
-  );
+// CSV dos leilões da lista (o botão "Exportar" do cabeçalho). Só o que está à vista; sem id de filial nem token (§2.8).
+function exportAuctionsCsv(events: readonly AuctionEventListItem[], today: string): void {
+  if (typeof document === "undefined" || events.length === 0) return;
+  const header = ["Nome", "Data do leilão", "Classificação", "Situação", "Filial", "Veículos"];
+  const rows = events.map((event) => {
+    const situation = event.status === "CANCELLED" ? "Cancelado" : event.status === "PUBLISHED" ? (event.auctionOn < today ? "Data já passou" : "Lote preparado") : "Lote em preparação";
+    return [event.name, formatDateBr(event.auctionOn), event.classificationLabel ?? "", situation, event.branchName ?? "", event.lotCount == null ? "" : String(event.lotCount)];
+  });
+  const csv = [header, ...rows].map((cells) => cells.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(";")).join("\r\n");
+  const blob = new Blob([`﻿${csv}`], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `leiloes-${today}.csv`;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
 }
 
 export default LeiloesPage;

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { applyM01AdminBornBlock } from "../core-saas/permissions/catalog.js";
 
 import { deriveBusinessDate, parseBusinessDate } from "../../config/business-time.js";
 import { env } from "../../config/env.js";
@@ -20,6 +21,7 @@ import {
 } from "../charging/charge.validators.js";
 import { readChecklistStorageConfig } from "../checklists/storage/checklist-storage.factory.js";
 import {
+  canAccessRequiredYard,
   canAccessScopedResource,
   resolveActorAccessScope,
   type EffectiveUserAccessScope,
@@ -78,7 +80,7 @@ import {
 import { parseOperationalProfileBody } from "./impound.operational-profile.validators.js";
 import { InMemoryImpoundRepository, type ImpoundRepository } from "./impound.repository.js";
 import type { ImpoundExitService } from "./impound.exit.service.js";
-import { resolveTransition } from "./impound.transitions.js";
+import { assertHoldableOrigin, resolveTransition } from "./impound.transitions.js";
 import type {
   CustodyEvent,
   CustodyEventDraft,
@@ -88,6 +90,9 @@ import type {
   ImpoundProcess,
   ImpoundProcessDetail,
   ImpoundProcessExitResult,
+  ImpoundHoldResult,
+  ImpoundVoidResult,
+  IssuingLetterhead,
   ImpoundExitAggregates,
   ImpoundExitKind,
   ImpoundProcessListRow,
@@ -1159,6 +1164,40 @@ export class ImpoundService {
     return this.withEntryBranchNames(actor.tenantId, (await this.getWithScope(actor, processId)).process);
   }
 
+  async getIssuingLetterhead(actor: ImpoundActorContext, processId: string): Promise<IssuingLetterhead> {
+    const letterheadProcess = (await this.getWithScope(actor, processId)).process;
+    if (!letterheadProcess.yardId) {
+      throw new ImpoundError(404, "IMPOUND_LETTERHEAD_NOT_FOUND", "letterhead_not_found", "Issuing letterhead was not found.");
+    }
+
+    const reader = await this.entryBranchReader();
+    const letterheadBranchId = await reader.findYardBranchId(actor.tenantId, letterheadProcess.yardId);
+    if (!letterheadBranchId) {
+      throw new ImpoundError(404, "IMPOUND_LETTERHEAD_NOT_FOUND", "letterhead_not_found", "Issuing letterhead was not found.");
+    }
+    const letterheadBranch = await reader.findById(actor.tenantId, letterheadBranchId);
+    if (!letterheadBranch) {
+      throw new ImpoundError(404, "IMPOUND_LETTERHEAD_NOT_FOUND", "letterhead_not_found", "Issuing letterhead was not found.");
+    }
+
+    return {
+      source: "BRANCH",
+      branchId: letterheadBranch.id,
+      displayName: letterheadBranch.tradeName?.trim() || letterheadBranch.name,
+      cnpj: letterheadBranch.cnpj,
+      phone: letterheadBranch.phone,
+      companyEmail: letterheadBranch.companyEmail,
+      address: {
+        postalCode: letterheadBranch.postalCode,
+        street: letterheadBranch.street,
+        number: letterheadBranch.number,
+        district: letterheadBranch.district,
+        city: letterheadBranch.city,
+        state: letterheadBranch.state,
+      },
+    };
+  }
+
   private async withEntryBranchNames(tenantId: string, process: ImpoundProcess): Promise<ImpoundProcess> {
     return (await this.withEntryBranchNamesMany(tenantId, [process]))[0];
   }
@@ -1482,6 +1521,9 @@ export class ImpoundService {
   async transition(actor: ImpoundActorContext, processId: string, body: RawRecord): Promise<ImpoundProcess> {
     const process = await this.get(actor, processId);
     const to = parseStatus(body.to);
+    if (process.status === "JUDICIAL_HOLD") {
+      await this.repository.assertNoActiveExitHold(actor.tenantId, process.id);
+    }
     const reason = parseOptionalReason(body.reason);
     const sealInput = body.sealNumber ?? body.seal_number;
     if (sealInput !== undefined && !(process.status === "IN_REMOVAL" && to === "RECEPTION")) {
@@ -1528,10 +1570,72 @@ export class ImpoundService {
   }
 
   // B-LEG-M01-01a - saida para outro destino (ato imutavel ProcessExit). A FSM generica nao basta: este fluxo
+  async holdProcess(actor: ImpoundActorContext, processId: string, body: RawRecord): Promise<ImpoundHoldResult> {
+    if (applyM01AdminBornBlock(["impound:hold"], actor.roles).length === 0) {
+      throw new ImpoundError(403, "IMPOUND_FORBIDDEN", "hold_forbidden", "O bloqueio exige permissão própria.");
+    }
+    this.assertPermission(actor, "impound:hold", "hold_forbidden", "O bloqueio exige permissão própria.");
+    const { process, scope } = await this.getWithScope(actor, processId);
+    if (!process.yardId || !canAccessRequiredYard(scope, process.yardId)) {
+      throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
+    }
+    if (process.status !== "AUCTION_CLOSED") assertHoldableOrigin(process.status);
+    return this.repository.holdProcessAtomic({
+      tenantId: actor.tenantId, processId: process.id, yardId: process.yardId!, actorId: actor.userId,
+      foundation: assertNonEmptyString(body.foundation, "foundation", 2000), occurredAt: new Date(),
+    });
+  }
+
+  async releaseHold(actor: ImpoundActorContext, processId: string, body: RawRecord): Promise<ImpoundHoldResult> {
+    if (applyM01AdminBornBlock(["impound:hold"], actor.roles).length === 0) {
+      throw new ImpoundError(403, "IMPOUND_FORBIDDEN", "hold_forbidden", "O levantamento exige permissão própria.");
+    }
+    this.assertPermission(actor, "impound:hold", "hold_forbidden", "O levantamento exige permissão própria.");
+    const { process, scope } = await this.getWithScope(actor, processId);
+    if (!process.yardId || !canAccessRequiredYard(scope, process.yardId)) {
+      throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
+    }
+    return this.repository.releaseHoldAtomic({
+      tenantId: actor.tenantId, processId: process.id, yardId: process.yardId!, actorId: actor.userId,
+      reason: assertNonEmptyString(body.reason, "reason", 2000),
+      documentReference: assertNonEmptyString(body.document_reference ?? body.documentReference, "documentReference", 280),
+      occurredAt: new Date(),
+    });
+  }
+
+  async voidProcess(actor: ImpoundActorContext, processId: string, body: RawRecord): Promise<ImpoundVoidResult> {
+    if (applyM01AdminBornBlock(["impound:void"], actor.roles).length === 0) {
+      throw new ImpoundError(403, "IMPOUND_FORBIDDEN", "void_forbidden", "A anulação exige permissão própria.");
+    }
+    this.assertPermission(actor, "impound:void", "void_forbidden", "A anulação exige permissão própria.");
+    const { process, scope } = await this.getWithScope(actor, processId);
+    if (!process.yardId || !canAccessRequiredYard(scope, process.yardId)) {
+      throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
+    }
+    const reason = assertNonEmptyString(body.reason, "reason", 2000);
+    const clientActionId = parseRequiredUuid(body.client_action_id ?? body.clientActionId, "clientActionId");
+    const { hasIssuedCharge, hasSentNotification, hasExit } = await this.repository.getVoidFinancialFacts(actor.tenantId, process.id);
+    const blocksVoid = hasIssuedCharge || hasSentNotification;
+    if (blocksVoid || hasExit) {
+      throw new ImpoundError(409, "IMPOUND_CONFLICT", "void_effect_exists", "O processo já tem efeitos que impedem a anulação.");
+    }
+    return this.repository.voidProcessAtomic({
+      tenantId: actor.tenantId, processId: process.id, yardId: process.yardId,
+      actorId: actor.userId, clientActionId, reason,
+      requestHash: createHash("sha256").update(JSON.stringify({ processId: process.id, reason })).digest("hex"),
+      occurredAt: new Date(),
+    });
+  }
+
+  // B-LEG-M01-01a - saida para outro destino (ato imutavel ProcessExit). A FSM generica nao basta: este fluxo
   // grava o ato final, libera a vaga, congela as diarias e (patio do mesmo tenant) abre a nova passagem ligada.
   async exitToOtherDestination(actor: ImpoundActorContext, processId: string, body: RawRecord): Promise<ImpoundProcessExitResult> {
     this.assertPermission(actor, "impound:transition", "exit_forbidden", "A saida para outro destino exige permissao de transicao.");
-    const { process } = await this.getWithScope(actor, processId);
+    const { process, scope } = await this.getWithScope(actor, processId);
+    if (!canAccessRequiredYard(scope, process.yardId)) {
+      throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
+    }
+    await this.repository.assertNoActiveExitHold(actor.tenantId, process.id);
     const draft = parseOtherDestinationExitBody(body);
     assertOtherDestinationExitOrigin(process.status);
     const now = new Date();

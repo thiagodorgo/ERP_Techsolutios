@@ -12,7 +12,7 @@ import { elements, installMiniDom, text, type MiniDomElement } from "./helpers/m
 //         visível, D-DONO-2811-MAPA-SEM-TITULO: o item amarelo diz onde a pessoa está) e em /approvals;
 //   T-S5  "Sair": um único botão com esse nome; o clique limpa a organização, sai e vai para /login, nessa ordem;
 //   T-S6  as guardas do shell: sem sessão vai para /login; sem organização vai para /select-context;
-//   T-S8  sem ficção: o nome vem da sessão (sem nome, o perfil); "TechSolutions", "PLATAFORMA ERP" e "Rafael Souza" somem;
+//   T-S8  sem ficção: o nome vem da sessão (sem nome, o perfil); o cabeçalho mostra só a marca Pátio Sul;
 //   T-S10 o menu de aparência continua no shell, sem escopo de plataforma, agora no bloco de quem entrou, no alto;
 //   T-S11 a busca abre a paleta de comandos;
 //   T-S12 o sino só aparece com `notifications:read` e leva a /notifications.
@@ -150,7 +150,7 @@ const MENU_PROFILES: ReadonlyArray<readonly [string, string[]]> = [
 ];
 
 test("T-S2 para cada um dos 6 perfis, o nav desenha os grupos e as rotas de buildSidebarNav, na mesma ordem", async () => {
-  const hidden = nav.computeHiddenNavPaths(adaptBackendNavigationMenu(getMockNavigationMenu(undefined)), []);
+  const hidden = nav.computeHiddenNavPaths(adaptBackendNavigationMenu(getMockNavigationMenu(undefined)), [], BASE_PERMISSIONS);
   for (const [kind, roles] of MENU_PROFILES) {
     assert.equal(nav.roleKindFor(roles), kind);
     seed({ roles });
@@ -241,7 +241,7 @@ test("T-S6 as guardas do shell: sem sessão vai para /login; sem organização v
   }
 });
 
-test("T-S8 sem ficção: o nome vem da sessão (sem nome, o perfil), sem TechSolutions, PLATAFORMA ERP nem Rafael Souza", async () => {
+test("T-S8 sem ficção: o nome vem da sessão (sem nome, o perfil), e o cabeçalho mostra só Pátio Sul", async () => {
   seed({ roles: ["Administrador"], name: "Alice Prado" });
   let view = await mount("/dashboard");
   try {
@@ -249,7 +249,7 @@ test("T-S8 sem ficção: o nome vem da sessão (sem nome, o perfil), sem TechSol
     assert.match(all, /Alice Prado/, "o nome vem da sessão");
     assert.match(all, /Administrador/, "o perfil aparece");
     assert.match(all, /Pátio Sul/, "a marca");
-    assert.match(all, /Organização Exemplo/, "a organização ativa na linha pequena");
+    assert.doesNotMatch(all, /Organização Exemplo/, "o nome da organização ativa não aparece no cabeçalho");
     for (const fiction of ["TechSolutions", "PLATAFORMA ERP", "Rafael Souza"]) assert.doesNotMatch(all, new RegExp(fiction), `${fiction} não aparece`);
   } finally {
     await view.unmount();

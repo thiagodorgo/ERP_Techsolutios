@@ -82,7 +82,7 @@ if (!connectionString) {
       const photoId = "00000000-0000-4000-8000-0000000000c4";
       const service = new AuthorityRepairPhotoService({
         tenantId: seededTenant,
-        credentials: { findById: async (candidateTenant, candidate) => candidateTenant === seededTenant && candidate === credentialId ? { status: "ACTIVE" } : undefined },
+        credentials: { findById: async (candidateTenant, candidate) => candidateTenant === seededTenant && candidate === credentialId ? { status: "ACTIVE", canUploadPhotos: true } : undefined },
         approvals: { findLinkedRelease: async () => ({ releaseId, alreadyApproved: true }) },
         presentations: { findById: async () => ({ releaseId }) } as never,
         // A foto vem do serviço de pátio; aqui só a trilha I10 é medida, contra o CHECK real do Postgres.

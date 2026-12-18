@@ -19138,7 +19138,7 @@ Registro diário `B-REG-1112` (redator `reg-1112-cl`, Claude Opus 5.5, nível me
 ## P-M10-01P-TELA-FOTO (2026-12-13) — falta o interruptor de permissão de foto da credencial
 
 - **status:** ABERTA · **gravidade:** MÉDIA (permissão) · **dono:** `B-LEG-M10-01b` · **bloqueia:** somente a superfície visual correspondente.
-- **fato:** a Emenda P-01-P-02-A define a permissão `can_upload_photos` da credencial, mas o interruptor da tela pertence ao lote visual do módulo.
+- **fato:** a Emenda P-01-P-02-A define a permissão `can_upload_photos` da credencial, mas o interruptor da tela pertence ao lote visual do módulo. A fatia 01p entregou o servidor: campo na credencial e a rota dedicada `POST /api/v1/authority-credentials/:credentialId/photo-upload` (`authority_credentials:manage`).
 - **critério de encerramento:** a tela de credenciais aprovada permite ao administrador ligar e desligar a permissão, oculta a ação sem a permissão de gestão e prova por teste o mesmo predicado da rota do servidor.
 ## P-08B-ROTULOS-CAMPOS-OUTROS-RECORTES (2026-12-12) — o detalhe dos outros recortes do acervo mostra a chave crua de cada coluna
 

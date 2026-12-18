@@ -21,7 +21,7 @@ import {
 // organização recebe, pela conexão administrativa, as concessões EXATAS de `ROLE_PERMISSIONS[papel]`.
 // Só chaves do catálogo vão ao banco: nenhuma chave inventada na tabela global `permissions`.
 //   D1  /me de cada papel = catálogo do papel, com falta e sobra vazias (o operator é o controle);
-//   D3  menu: tenant_admin vê /cadastros/financeiras, operator não;
+//   D3  menu: tenant_admin e operator veem /cadastros/financeiras porque ambos têm a ação;
 //   D4  trava de tela do perfil legacy (200 na tela concedida, 403 em outra) e negação individual.
 // Na base, D1 (legacy_yard_operator, tenant_admin), D3 e D4 ficam vermelhos: a chave de tela some.
 // -----------------------------------------------------------------------------------------------
@@ -135,7 +135,7 @@ if (!connectionString) {
   test("D1 (A11) operator (controle): /me devolve exatamente o catálogo do papel", () =>
     meIgualAoCatalogo("operator"));
 
-  test("D3 (A12) menu: tenant_admin vê /cadastros/financeiras; operator não", async () => {
+  test("D3 (A12) menu: tenant_admin e operator veem /cadastros/financeiras pela ação do perfil", async () => {
     const menu = async (papel: string): Promise<string> => {
       const c = await cena(papel);
       const response = await requestJson(c.h.baseUrl, "/api/v1/navigation/menu", { headers: c.headers });
@@ -147,7 +147,7 @@ if (!connectionString) {
     };
 
     assert.equal((await menu("tenant_admin")).includes('"/cadastros/financeiras"'), true);
-    assert.equal((await menu("operator")).includes('"/cadastros/financeiras"'), false);
+    assert.equal((await menu("operator")).includes('"/cadastros/financeiras"'), true);
   });
 
   test("D4 (A13) trava de tela do perfil legacy e negação individual da chave de tela", async () => {

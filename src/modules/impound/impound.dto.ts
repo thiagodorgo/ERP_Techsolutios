@@ -6,6 +6,7 @@ import type {
   ImpoundProcess,
   ImpoundProcessDetail,
   ImpoundProcessExitSummary,
+  IssuingLetterhead,
   ImpoundExitAggregates,
   ImpoundStatus,
   LegalRestrictionOrigin,
@@ -15,6 +16,17 @@ import type {
   ProcessLegalRestriction,
   ProcessOperationalProfile,
 } from "./impound.types.js";
+
+export function toIssuingLetterheadDto(letterhead: IssuingLetterhead) {
+  return {
+    source: letterhead.source,
+    displayName: letterhead.displayName,
+    cnpj: letterhead.cnpj,
+    phone: letterhead.phone,
+    companyEmail: letterhead.companyEmail,
+    address: letterhead.address,
+  };
+}
 
 // Labels PT-BR (neutralidade white-label: "autoridade/órgão/pátio/vaga", NUNCA termo de público-alvo/"polícia").
 const STATUS_LABELS: Record<ImpoundStatus, string> = {
@@ -34,6 +46,7 @@ const STATUS_LABELS: Record<ImpoundStatus, string> = {
   TRANSFERRED_OUT: "Transferido",
   RELEASED_BY_COURT: "Ordem judicial",
   CLOSED: "Encerrado",
+  CANCELLED: "Anulado",
 };
 
 const EVENT_TYPE_LABELS: Record<CustodyEventType, string> = {
