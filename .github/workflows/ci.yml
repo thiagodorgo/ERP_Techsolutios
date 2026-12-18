@@ -217,6 +217,13 @@ jobs:
           set -o pipefail
           timeout 3600 node scripts/run-postgres-tests.mjs --destination postgres 2>&1 | tee postgres-subset.tap
 
+      - name: Run party registry secure search against PostgreSQL
+        run: |
+          set -o pipefail
+          timeout 900 node --test --test-concurrency=1 --import tsx tests/parties/party-registry-search-db.test.ts 2>&1 | tee party-registry-search-db.tap
+          skipped=$(grep -E '^# skipped ' party-registry-search-db.tap | awk '{print $3}')
+          test -n "$skipped" && test "$skipped" -eq 0
+
       - name: Route HC1b latency suite alone
         env:
           HC1B_RELOGIO: gate
