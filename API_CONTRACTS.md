@@ -2057,3 +2057,34 @@ Leituras sem máscara de pessoas exigem `parties:read_personal` e registram a ab
 - `POST /api/v1/impound-processes/:processId/hold/release` exige a mesma permissão e escopo. Body `{ reason, document_reference }`; responde `200` com `{ id, status, originStatus, releasedAt }`. O levantamento preserva o ato e retorna ao estado de origem quando aplicável.
 - `POST /api/v1/impound-processes/:processId/void` exige `impound:void` e escopo YARD. Body `{ reason, client_action_id }`; responde `201` com `{ id, status: "CANCELLED", occurredAt }`. Replay semanticamente idêntico devolve o mesmo ato; reuso divergente da ação responde `409 void_client_action_payload_mismatch`.
 - Tenant e pátio vêm do ator/processo, nunca do body. Fora da organização ou do pátio autorizado retorna `404` uniforme. Hold ativo bloqueia a saída com `409 impound_exit_held`; charge, notificação `ISSUED`, saída ou efeito final bloqueiam void com `409 void_effect_exists`. Respostas e auditoria não expõem `tenant_id`, motivo, documento, token, caminho, bucket ou binário.
+
+# Envio da virada por link temporário — B-GRV-MIGRACAO-MIDIA
+
+O dump do banco e a mídia do sistema velho sobem direto para o armazenamento privado, em partes, por link temporário.
+O servidor guarda o andamento em `legacy_media_uploads` (RLS FORCE) e confere o SHA-256 do objeto montado antes de
+dar o envio por pronto. Portões em toda rota: `legacy_import:media_upload` **e** papel `tenant_admin` (super_admin,
+platform_admin e qualquer outro papel → 403, também com concessão individual). Organização sempre do ator; `tenant_id`
+no corpo é recusado. Sem credencial a base responde 403 `tenant_required`; token inválido, 401. Respostas com
+`Cache-Control: no-store`, sem bucket, chave de objeto, id do multipart, organização nem `client_action_id`.
+
+- `POST /api/v1/legacy-import/media-uploads` — corpo com chaves exatas `{ upload_id, client_action_id, import_batch_id,
+  expected_size_bytes (1 byte a 5 GiB), expected_sha256 (64 hex minúsculos), content_type }`. Reserva o envio e abre a
+  sessão multipart. Repetir o mesmo corpo devolve a mesma sessão; corpo divergente para o mesmo `upload_id` → 409
+  `upload_action_conflict`, sem escrita.
+- `GET /api/v1/legacy-import/media-uploads/:uploadId` — estado e partes já recebidas (para retomar).
+- `POST /api/v1/legacy-import/media-uploads/:uploadId/parts/:partNumber/presign` — corpo `{ checksum_sha256 }` (base64
+  do SHA-256 da parte); devolve `url` do PUT da parte, válida por **1 hora** (`expiresAt`), presa ao checksum.
+- `POST /api/v1/legacy-import/media-uploads/:uploadId/complete` — corpo `{ parts: [{ part_number, etag, checksum_sha256 }] }`
+  em ordem crescente. O servidor conclui o multipart, lê o objeto e confere tamanho e SHA-256: igual → `ready`;
+  divergente → `failed` e 409 `size_mismatch`/`sha256_mismatch` (o objeto fica guardado). Repetir em `ready` devolve o
+  mesmo resultado.
+- `POST /api/v1/legacy-import/media-uploads/:uploadId/abort` — descarta as partes de um envio não concluído
+  (`aborted`); envio final → 409 `upload_final`; em conferência → 409 `upload_verifying`.
+- Resposta: `{ data: { uploadId, status, expiresAt, completedParts[{ partNumber, etag, checksumSha256, sizeBytes }],
+  expectedSizeBytes, completedAt } }` (+ `partNumber` e `url` no presign). Estados: `initiating`, `uploading`,
+  `verifying`, `ready`, `failed`, `aborted`, `expired`.
+- Envio parado por **7 dias** vira `expired` e as partes soltas são descartadas; nenhum caminho apaga objeto concluído
+  nem a linha do envio. Sem armazenamento configurado, as rotas respondem 503 `upload_storage_unconfigured`.
+- Portão do lote: o manifesto declara `transfers` (ver `docs/migracao-legado/manifesto-entrada.md`); o lote só segue se
+  cada envio declarado é da mesma organização e do mesmo lote, está `ready` e bate em tamanho e SHA-256 (409
+  `transfer_not_ready` / `transfer_mismatch`, sem escrita).

@@ -49,6 +49,14 @@ const WRITER_ALLOWLIST = [
   "modules/legacy-import/media/legacy-media-object-store.ts",
 ] as const;
 
+/** B-GRV-MIGRACAO-MIDIA: exceção ESTREITA, fora da allowlist de escritores (que segue com 3). O arquivo abaixo
+ * NÃO grava bytes: constrói um `UploadPartCommand` só para ASSINAR o link temporário (getSignedUrl, 1 h) da
+ * parte, e o cliente envia os bytes direto ao armazenamento. A conferência é a do próprio bloco (hash e tamanho
+ * no `complete`, estado `verifying`). A exceção vale só para esse padrão, nesse arquivo; a C5c trava a forma. */
+const PRESIGN_ONLY: Readonly<Record<string, readonly string[]>> = {
+  "modules/legacy-import/media/legacy-media-multipart-upload.ts": ["UploadPartCommand"],
+};
+
 const WRITE_PATTERNS = [
   "writeFile(",
   "writeFileSync(",
@@ -178,6 +186,7 @@ test("C5 censo: padrões de ESCRITA em src/** só nos 3 escritores (tripwire de 
   for (const pattern of WRITE_PATTERNS) {
     for (const file of filesMatching(files, pattern)) {
       if ((WRITER_ALLOWLIST as readonly string[]).includes(file)) continue;
+      if (PRESIGN_ONLY[file]?.includes(pattern)) continue;
       offenders.push(`${file} (${pattern})`);
     }
   }
@@ -194,6 +203,26 @@ test("C5b censo: a allowlist de escritores tem exatamente 3 arquivos, e todos ex
   assert.equal(WRITER_ALLOWLIST.length, 3);
   for (const writer of WRITER_ALLOWLIST) {
     assert.ok(known.has(writer), `escritor da allowlist não existe mais: ${writer}`);
+  }
+});
+
+test("C5c censo: a exceção de assinatura só assina — um único UploadPartCommand, passado ao assinador, nunca enviado", async () => {
+  const files = await sourceFiles();
+  for (const [relativePath, patterns] of Object.entries(PRESIGN_ONLY)) {
+    const file = files.find((candidate) => candidate.relativePath === relativePath);
+    assert.ok(file, `arquivo da exceção de assinatura não existe mais: ${relativePath}`);
+    assert.deepEqual(patterns, ["UploadPartCommand"], "a exceção de assinatura cobre só UploadPartCommand");
+    assert.equal(file.code.split("new UploadPartCommand(").length - 1, 1, `${relativePath}: um único UploadPartCommand construído`);
+    assert.ok(file.code.includes("getSignedUrl("), `${relativePath}: o comando vai para o assinador`);
+    assert.ok(/this\.presign\(this\.config\.client, command, options\)/.test(file.code), `${relativePath}: o comando construído só é passado ao assinador`);
+    const built = file.code.slice(file.code.indexOf("new UploadPartCommand("));
+    const scope = built.slice(0, built.indexOf("return {"));
+    assert.ok(scope.length > 0 && !scope.includes(".send("), `${relativePath}: UploadPartCommand nunca é enviado pelo servidor`);
+    assert.doesNotMatch(file.code, /\.send\(\s*new UploadPartCommand/, `${relativePath}: UploadPartCommand nunca é enviado pelo servidor`);
+    for (const pattern of WRITE_PATTERNS) {
+      if (patterns.includes(pattern)) continue;
+      assert.ok(!file.code.includes(pattern), `${relativePath}: ${pattern} fora da exceção de assinatura`);
+    }
   }
 });
 
