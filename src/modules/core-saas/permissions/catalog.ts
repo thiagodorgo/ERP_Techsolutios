@@ -185,6 +185,9 @@ export const PERMISSION_CATALOG = [
   "price_tables:update",
   "branches:update",
   "suppliers:update",
+  // B-FROTA-COMPRAS fatia (a) — marcar/desmarcar oficina e editar especialidades do fornecedor. Nasce BLOQUEADA:
+  // fora de DEFAULT_ADMIN_PERMISSIONS (nenhum administrador a herda) e sem grão por papel; só concessão explícita.
+  "suppliers:workshop",
   "operator_profiles:update",
   "tags:update",
   "pois:update",
@@ -490,7 +493,8 @@ export const DEFAULT_ADMIN_PERMISSIONS: Permission[] = PERMISSION_CATALOG.filter
     !LEGACY_MEDIA_UPLOAD_ADMIN_BORN_BLOCKED.has(key) &&
     !M01_ADMIN_BORN_BLOCKED.has(key) &&
     key !== "mobile:tow:intake" &&
-    key !== "auction:send_lot",
+    key !== "auction:send_lot" &&
+    key !== "suppliers:workshop",
 );
 
 function withoutFleetScreenPermissions(permissions: readonly Permission[]): Permission[] {

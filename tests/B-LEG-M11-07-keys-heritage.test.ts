@@ -59,6 +59,10 @@ const AUCTION_SEND_LOT_BORN_BLOCKED: readonly string[] = ["auction:send_lot"];
 // no efetivo final e fora de DEFAULT_ADMIN_PERMISSIONS); entra nominalmente SÓ em tenant_admin.
 const LEGACY_MEDIA_UPLOAD_TENANT_ONLY: readonly string[] = ["legacy_import:media_upload"];
 
+// B-FROTA-COMPRAS fatia (a) — `suppliers:workshop` nasce BLOQUEADA (D-DONO-1312-SEM-PERMISSAO-NAO-APARECE):
+// fora de DEFAULT_ADMIN_PERMISSIONS, então nenhum dos três administradores a deriva; só concessão explícita.
+const SUPPLIERS_WORKSHOP_BORN_BLOCKED: readonly string[] = ["suppliers:workshop"];
+
 const expectedSuperAdmin = withoutFleetScreens(
   withoutBlocked([...catalog()]).filter(
     (key) =>
@@ -67,6 +71,7 @@ const expectedSuperAdmin = withoutFleetScreens(
         ...CATALOG_ONLY_NO_ROLE,
         ...AUCTION_SEND_LOT_BORN_BLOCKED,
         ...LEGACY_MEDIA_UPLOAD_TENANT_ONLY,
+        ...SUPPLIERS_WORKSHOP_BORN_BLOCKED,
       ].includes(key),
   ),
 );
@@ -81,7 +86,8 @@ const expectedTenantAdmin = withoutFleetScreens(
       !delegatedOnly().has(key) &&
       !M01_ADMIN_BORN_BLOCKED.has(key as never) &&
       !CATALOG_ONLY_NO_ROLE.includes(key) &&
-      !AUCTION_SEND_LOT_BORN_BLOCKED.includes(key),
+      !AUCTION_SEND_LOT_BORN_BLOCKED.includes(key) &&
+      !SUPPLIERS_WORKSHOP_BORN_BLOCKED.includes(key),
   ),
 );
 

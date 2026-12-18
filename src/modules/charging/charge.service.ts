@@ -31,7 +31,10 @@ import {
   getMemoryManualSettlementStoreForTests,
   InMemoryChargeRepository,
   InMemoryRemovalUnitRunner,
+  isRemovalExitAdjustment,
   type ChargeRepository,
+  type ReconcileRemovalExitInput,
+  type ReconcileRemovalExitResult,
 } from "./charge.repository.js";
 import { createRemovalTariffResolver } from "./charge-removal-tariff.js";
 import {
@@ -212,6 +215,22 @@ export class ChargeService {
       if (winner?.processId === normalizedId) return winner;
       throw new ChargeError(409, "CHARGE_CONFLICT", "client_action_id_reused", "A chave de ação já foi usada em outro processo.");
     }
+  }
+
+  async reconcileRemovalToExit(input: ReconcileRemovalExitInput): Promise<ReconcileRemovalExitResult> {
+    return this.repository.reconcileRemovalExit(input, async (removal, context) => {
+      if (!removal.serviceCatalogId) return undefined;
+      const tariff = await this.resolveTariff({
+        tenantId: input.tenantId,
+        serviceCatalogId: removal.serviceCatalogId,
+        scope: context.scope,
+        branchId: context.branchId,
+        vehicleCategory: context.vehicleCategory,
+        date: input.occurredAt,
+      });
+      if (!tariff) return undefined;
+      return { amount: toMoneyString(tariff.unitPrice), tariffId: tariff.id, currency: tariff.currency };
+    });
   }
 
   async getEntryTariffWarning(
@@ -529,14 +548,14 @@ export class ChargeService {
       .filter((kind) => lines.some((line) => line.kind === kind))
       .map((kind) => {
         const ofKind = lines.filter((line) => line.kind === kind);
-        const exigible = kind === "ADJUSTMENT" ? [] : ofKind;
+        const exigible = kind === "ADJUSTMENT" ? ofKind.filter(isRemovalExitAdjustment) : ofKind;
         const paidCents = exigible.filter((line) => line.settledAt).reduce((acc, line) => acc + dailyNetCents(line.id, lines), 0);
         const balanceCents = exigible.filter((line) => !line.settledAt).reduce((acc, line) => acc + dailyNetCents(line.id, lines), 0);
         return { kind, total: sumMoney(ofKind.map((line) => line.totalAmount)), paid: centsToMoneyString(paidCents), balance: centsToMoneyString(balanceCents) };
       });
     const total = sumMoney(lines.map((line) => line.totalAmount));
     const paidCents = lines
-      .filter((line) => line.kind !== "ADJUSTMENT" && line.settledAt)
+      .filter((line) => (line.kind !== "ADJUSTMENT" || isRemovalExitAdjustment(line)) && line.settledAt)
       .reduce((acc, line) => acc + dailyNetCents(line.id, lines), 0);
     const balanceCents = publicDueCents(lines);
 
@@ -772,12 +791,17 @@ export class ChargeService {
     const items: Array<{ kind: Exclude<ChargeKind, "ADJUSTMENT">; subtotalCents: number; count: number }> = [];
     for (const kind of kinds) {
       const dueLines = lines.filter((line) => line.kind === kind && !line.settledAt);
-      if (dueLines.length === 0) continue;
+      const removalExitAdjustments = kind === "REMOVAL"
+        ? lines.filter((line) => isRemovalExitAdjustment(line) && !line.settledAt)
+        : [];
+      if (dueLines.length === 0 && removalExitAdjustments.length === 0) continue;
       // Subtotal = LÍQUIDO REAL do kind (net COM sinal — cada linha somada aos ADJUSTMENTs que a apontam). NÃO
       // clampamos por-kind: o total é a autoridade; deixar o líquido negativo de um over-crédito insider VISÍVEL como
       // crédito é honesto e faz Σ subtotais == total (quando o global ≥ 0), sem mentir na tela do cidadão.
-      const subtotalCents = dueLines.reduce((acc, line) => acc + dailyNetCents(line.id, lines), 0);
-      items.push({ kind, subtotalCents, count: dueLines.length });
+      const subtotalCents = dueLines.reduce((acc, line) => acc + dailyNetCents(line.id, lines), 0)
+        + removalExitAdjustments.reduce((acc, line) => acc + moneyToCents(line.totalAmount), 0);
+      const count = kind === "REMOVAL" ? lines.filter((line) => line.kind === "REMOVAL").length : dueLines.length;
+      items.push({ kind, subtotalCents, count });
     }
     // TOTAL DEVIDO byte-idêntico ao da CONSULTA (getPublicSummary): MESMO clamp GLOBAL — max(0, Σ líquido de TODAS as
     // exigíveis). REUSA getPublicSummary; NUNCA soma subtotais clampados por-kind (com um kind de líquido negativo daria
@@ -822,7 +846,7 @@ export class ChargeService {
     // Moeda do claim = a das linhas EXIGÍVEIS (REMOVAL/DAILY/ADDITIONAL); fallback à 1ª linha ou BRL (ledger vazio).
     const currency = lines.find((line) => line.kind !== "ADJUSTMENT")?.currency ?? lines[0]?.currency ?? "BRL";
     const cascadeOverAccrued = new Set(state.overAccruedDailyIds);
-    const cascadeOpenLines = lines.filter((line) => line.kind !== "ADJUSTMENT" && !line.settledAt && !cascadeOverAccrued.has(line.id));
+    const cascadeOpenLines = lines.filter((line) => (line.kind !== "ADJUSTMENT" || isRemovalExitAdjustment(line)) && !line.settledAt && !cascadeOverAccrued.has(line.id));
     const cascadeOpenCents = cascadeOpenLines.reduce((acc, line) => acc + dailyNetCents(line.id, lines), 0);
     return { claimCents: Math.max(0, cascadeOpenCents), currency };
   }
@@ -844,7 +868,7 @@ export class ChargeService {
     const overAccrued = new Set(state.overAccruedDailyIds);
     let dueCents = 0;
     for (const line of lines) {
-      if (line.kind === "ADJUSTMENT") continue;
+      if (line.kind === "ADJUSTMENT" && !isRemovalExitAdjustment(line)) continue;
       if (line.settledAt) continue;
       if (overAccrued.has(line.id)) continue;
       dueCents += dailyNetCents(line.id, lines);
@@ -1049,7 +1073,7 @@ export class ChargeService {
 export function publicDueCents(lines: readonly ProcessCharge[]): number {
   let cents = 0;
   for (const line of lines) {
-    if (line.kind === "ADJUSTMENT") continue; // ajustes entram via dailyNetCents da linha que apontam
+    if (line.kind === "ADJUSTMENT" && !isRemovalExitAdjustment(line)) continue; // ajustes comuns entram via o alvo; reajuste de saída é independente
     if (line.settledAt) continue; // já quitada → não é devida
     cents += dailyNetCents(line.id, lines);
   }
@@ -1101,7 +1125,7 @@ function withRefDateOccurrence(periods: readonly DuePeriod[]): Array<{ period: D
 // O ato de quitação recalcula o M03-03 SOB o lock do processo usando o ledger ligado ao tx: o MESMO contrato
 // do gate de liberação, agora como função pura (o getReleaseChargeState apenas carrega ctx/linhas e delega).
 export function computeReleaseChargeState(ctx: AccrualContext, lines: readonly ProcessCharge[], now: Date): ReleaseChargeState {
-  const exigible = lines.filter((line) => line.kind !== "ADJUSTMENT");
+  const exigible = lines.filter((line) => line.kind !== "ADJUSTMENT" || isRemovalExitAdjustment(line));
   const debtsSettled = exigible.every((line) => line.settledAt !== undefined);
   const exigibleCount = exigible.length;
   const dailies = lines.filter((line) => line.kind === "DAILY").sort((left, right) => (left.periodSeq ?? 0) - (right.periodSeq ?? 0));
@@ -1240,7 +1264,7 @@ function selectSettlementLines(
 ): SettlementSelection {
   const currency = lines.find((line) => line.kind !== "ADJUSTMENT")?.currency ?? lines[0]?.currency ?? "BRL";
   const overAccrued = new Set(state.overAccruedDailyIds);
-  const pendingExigible = lines.filter((line) => line.kind !== "ADJUSTMENT" && line.settledAt === undefined);
+  const pendingExigible = lines.filter((line) => (line.kind !== "ADJUSTMENT" || isRemovalExitAdjustment(line)) && line.settledAt === undefined);
   const settleable = pendingExigible.filter((line) => !overAccrued.has(line.id));
   const netById = new Map(settleable.map((line) => [line.id, dailyNetCents(line.id, lines)]));
   const totalDueCents = Math.max(0, settleable.reduce((acc, line) => acc + (netById.get(line.id) ?? 0), 0));

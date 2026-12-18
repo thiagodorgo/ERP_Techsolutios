@@ -28,7 +28,10 @@ export type SupplierUnitActor = {
 };
 
 export type SupplierCommonUpdate = Partial<
-  Pick<Supplier, "name" | "document" | "email" | "phone" | "address" | "category" | "notes" | "status" | "isActive">
+  Pick<
+    Supplier,
+    "name" | "document" | "email" | "phone" | "address" | "category" | "isWorkshop" | "workshopSpecialties" | "notes" | "status" | "isActive"
+  >
 >;
 
 export interface SupplierAccessUnit {
@@ -205,6 +208,8 @@ export class PrismaSupplierAccessUnit implements SupplierAccessUnit {
           phone: input.phone ?? null,
           address: input.address ?? null,
           category: input.category ?? null,
+          is_workshop: input.isWorkshop ?? false,
+          workshop_specialties: [...(input.workshopSpecialties ?? [])],
           notes: input.notes ?? null,
           status: input.status,
           is_active: input.isActive ?? true,
@@ -229,6 +234,8 @@ export class PrismaSupplierAccessUnit implements SupplierAccessUnit {
           ...(data.phone !== undefined ? { phone: data.phone } : {}),
           ...(data.address !== undefined ? { address: data.address } : {}),
           ...(data.category !== undefined ? { category: data.category } : {}),
+          ...(data.isWorkshop !== undefined ? { is_workshop: data.isWorkshop } : {}),
+          ...(data.workshopSpecialties !== undefined ? { workshop_specialties: [...data.workshopSpecialties] } : {}),
           ...(data.notes !== undefined ? { notes: data.notes } : {}),
           ...(data.status !== undefined ? { status: data.status } : {}),
           ...(data.isActive !== undefined ? { is_active: data.isActive } : {}),
@@ -287,6 +294,8 @@ export function mapSupplierRecord(record: {
   readonly phone: string | null;
   readonly address: string | null;
   readonly category: string | null;
+  readonly is_workshop?: boolean | null;
+  readonly workshop_specialties?: readonly string[] | null;
   readonly notes: string | null;
   readonly status: string;
   readonly is_active: boolean;
@@ -304,6 +313,8 @@ export function mapSupplierRecord(record: {
     phone: record.phone ?? undefined,
     address: record.address ?? undefined,
     category: record.category ?? undefined,
+    isWorkshop: record.is_workshop ?? false,
+    workshopSpecialties: [...(record.workshop_specialties ?? [])],
     notes: record.notes ?? undefined,
     status: record.status,
     isActive: record.is_active,

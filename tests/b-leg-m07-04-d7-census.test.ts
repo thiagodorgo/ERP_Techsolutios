@@ -87,13 +87,13 @@ test("T04C-15 C-1 — todo sítio que escreve process_charges está nos dois rep
     const n = count(text, writes) + count(text, sql);
     if (n > 0) out[file] = n;
   }
-  assert.deepEqual(out, { [CH_PRISMA]: 7, [IMP_PRISMA]: 1 });
+  assert.deepEqual(out, { [CH_PRISMA]: 8, [IMP_PRISMA]: 1 });
 });
 
 // ------------------------------------------------------------------------------------------------- C-2
 
-test("T04C-15 C-2 — kind ADJUSTMENT nasce exatamente nos dois repositórios de cobrança (2 e 2)", () => {
-  assert.deepEqual(tally(/kind: "ADJUSTMENT"/g), { [CH_PRISMA]: 2, [CH_MEMORY]: 2 });
+test("T04C-15 C-2 — kind ADJUSTMENT nasce exatamente nos dois repositórios de cobrança (3 e 3)", () => {
+  assert.deepEqual(tally(/kind: "ADJUSTMENT"/g), { [CH_PRISMA]: 3, [CH_MEMORY]: 3 });
 });
 
 // ------------------------------------------------------------------------------------------------- C-3
