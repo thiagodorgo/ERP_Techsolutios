@@ -5,16 +5,18 @@ import { requirePermission } from "../core-saas/middleware/rbac.middleware.js";
 import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
 import type { Permission } from "../core-saas/permissions/catalog.js";
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
+import { NotificationEdictController, type NotificationEdictServiceResolver } from "./notification-edict.controller.js";
 import { ProcessReportController, type ProcessReportServiceResolver } from "./report.process.controller.js";
 import { ReportController, type ReportServiceResolver } from "./report.controller.js";
 import type { ReportExportFile } from "./report.types.js";
 
 export const REPORT_PERMISSIONS = { read: "reports:read", money: "reports:money:read", export: "reports:export" } as const satisfies Record<string, Permission>;
 
-export function createReportRouter(resolveService?: ReportServiceResolver, resolveProcessService?: ProcessReportServiceResolver): Router {
+export function createReportRouter(resolveService?: ReportServiceResolver, resolveProcessService?: ProcessReportServiceResolver, resolveEdictService?: NotificationEdictServiceResolver): Router {
   const router = Router();
   const controller = new ProcessReportController(resolveProcessService);
   const reportController = new ReportController(resolveService);
+  const edictController = new NotificationEdictController(resolveEdictService);
   router.use(tenantContextMiddleware);
   router.use(createPersistentRbacContextMiddleware());
   router.get("/reports/scopes", requirePermission(REPORT_PERMISSIONS.read), handleAsyncRoute(async (request, response) => sendJson(response, await reportController.listScopes(request))));
@@ -30,6 +32,10 @@ export function createReportRouter(resolveService?: ReportServiceResolver, resol
   router.get("/reports/removals", requirePermission(REPORT_PERMISSIONS.read), handleAsyncRoute(async (request, response) => sendJson(response, await controller.removals(request))));
   router.get("/reports/removals/export", requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.export), handleAsyncRoute(async (request, response) => sendExport(response, await controller.exportRemovals(request))));
   router.get("/reports/removals/exports/:exportJobId", requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.export), handleAsyncRoute(async (request, response) => sendExport(response, await controller.getRemovalsExport(request))));
+  // B-LEG-M13-05a — edital mensal (leitura PURA, sem money): lista JSON (read) e documento de impressão
+  // (read + export). O /print é um documento HTML INERTE — CSP sandbox + private,no-store,nosniff.
+  router.get("/reports/notification-edicts", requirePermission(REPORT_PERMISSIONS.read), handleAsyncRoute(async (request, response) => sendJson(response, await edictController.listNotificationEdicts(request))));
+  router.get("/reports/notification-edicts/print", requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.export), handleAsyncRoute(async (request, response) => sendEdictPrint(response, await edictController.printNotificationEdicts(request))));
   return router;
 }
 
@@ -37,4 +43,16 @@ function sendJson(response: Response, result: { data: unknown }): void { respons
 function sendExport(response: Response, result: { status: number; file?: ReportExportFile; jobId?: string }): void {
   if (!result.file) { response.status(result.status).json({ data: { status: "queued", export_job_id: result.jobId } }); return; }
   response.status(result.status).setHeader("Content-Type", result.file.contentType); response.setHeader("Content-Disposition", `attachment; filename="${result.file.fileName}"`); response.setHeader("Cache-Control", "private, no-store"); response.setHeader("X-Content-Type-Options", "nosniff"); response.send(result.file.body);
+}
+
+// Documento de impressão do edital: corpo HTML INERTE servido como anexo, com CSP `sandbox` desligando
+// script/form/link e os mesmos cabeçalhos anti-cache/anti-sniff das rotas de arquivo.
+function sendEdictPrint(response: Response, result: { status: number; file: ReportExportFile }): void {
+  response.status(result.status)
+    .setHeader("Content-Type", result.file.contentType)
+    .setHeader("Content-Disposition", `attachment; filename="${result.file.fileName}"`)
+    .setHeader("Cache-Control", "private, no-store")
+    .setHeader("X-Content-Type-Options", "nosniff")
+    .setHeader("Content-Security-Policy", "sandbox")
+    .send(result.file.body);
 }

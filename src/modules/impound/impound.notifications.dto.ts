@@ -15,14 +15,14 @@ const KIND_LABELS: Record<NotificationKind, string> = {
   REPAIR_PRESENTATION_OVERDUE: "Reapresentação após reparo vencida",
 };
 
-const STATUS_LABELS: Record<NotificationStatus, string> = {
+export const STATUS_LABELS: Record<NotificationStatus, string> = {
   DUE: "Devida",
   ISSUED: "Emitida",
   WAIVED: "Dispensada",
   FAILED: "Falha",
 };
 
-const CHANNEL_LABELS: Record<NotificationChannel, string> = {
+export const CHANNEL_LABELS: Record<NotificationChannel, string> = {
   POSTAL: "Postal",
   SNE: "Sistema Nacional de Notificações Eletrônicas",
   EDICT: "Edital",
