@@ -5,6 +5,7 @@ import {
   ProviderTariffError,
   calculateStripeGrossUp,
 } from "../src/modules/subscription-billing/providers/provider-tariff.service.js";
+import { createVaultPlatformRouter } from "../src/modules/subscription-billing/vault/vault.platform.routes.js";
 
 test("T-TAR-03 gross up minimo inclui margem e usa arredondamento para cima", () => {
   const result = calculateStripeGrossUp({
@@ -32,4 +33,16 @@ test("T-TAR-03 calculo recusa taxa impossivel e overflow sem float silencioso", 
     () => calculateStripeGrossUp({ serviceDueCents: Number.MAX_SAFE_INTEGER, platformMarginCents: 1, fixedFeeCents: 0, percentageRateMicros: 0 }),
     ProviderTariffError,
   );
+});
+
+test("T-TAR-01 contrato append-only expoe somente GET e POST sob manage", () => {
+  const router = createVaultPlatformRouter() as unknown as {
+    stack: Array<{ route?: { path: string; methods: Record<string, boolean>; stack: Array<{ handle: { platformPermission?: string } }> } }>;
+  };
+  const routes = router.stack.filter((layer) => layer.route?.path === "/providers/:provider/tariffs").map((layer) => layer.route!);
+  assert.deepEqual(routes.map((route) => Object.keys(route.methods)[0]).sort(), ["get", "post"]);
+  assert.deepEqual(routes.map((route) => route.stack.map((item) => item.handle.platformPermission).find(Boolean)), [
+    "platform:billing-providers:manage",
+    "platform:billing-providers:manage",
+  ]);
 });

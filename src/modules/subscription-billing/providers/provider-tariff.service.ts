@@ -1,13 +1,112 @@
+import { env } from "../../../config/env.js";
+import {
+  InMemoryProviderTariffRepository,
+  type CreateProviderTariff,
+  type ProviderTariff,
+  type ProviderTariffDimensions,
+  type ProviderTariffRepository,
+} from "./provider-tariff.repository.js";
+
 const RATE_DENOMINATOR = 100_000_000n;
 
 export class ProviderTariffError extends Error {
   readonly code: string;
+  readonly reason: string;
+  readonly statusCode: number;
 
-  constructor(code: string, message: string) {
+  constructor(code: string, message: string, statusCode = 422) {
     super(message);
     this.name = "ProviderTariffError";
     this.code = code;
+    this.reason = code;
+    this.statusCode = statusCode;
   }
+}
+
+export class ProviderTariffService {
+  constructor(private readonly repository: ProviderTariffRepository) {}
+
+  list(provider: string): Promise<readonly ProviderTariff[]> {
+    this.assertProvider(provider);
+    return this.repository.list(provider);
+  }
+
+  create(provider: string, raw: unknown, actorId: string | null): Promise<ProviderTariff> {
+    this.assertProvider(provider);
+    return this.repository.create(parseTariff(raw, actorId));
+  }
+
+  async resolve(dimensions: ProviderTariffDimensions, businessAt: Date): Promise<ProviderTariff> {
+    validateDimensions(dimensions);
+    const row = await this.repository.findEffective(dimensions, businessAt);
+    if (!row) throw new ProviderTariffError("provider_tariff_not_configured", "No provider tariff is effective for these dimensions.");
+    return row;
+  }
+
+  private assertProvider(provider: string): asserts provider is "stripe" {
+    if (provider !== "stripe") throw new ProviderTariffError("provider_not_found", "Unknown billing provider.", 404);
+  }
+}
+
+function parseTariff(raw: unknown, actorId: string | null): CreateProviderTariff {
+  const body = raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
+  const input: CreateProviderTariff = {
+    provider: "stripe",
+    currency: body.currency === "BRL" ? "BRL" : "BRL",
+    paymentMethod: body.paymentMethod as CreateProviderTariff["paymentMethod"],
+    cardRegion: body.cardRegion as CreateProviderTariff["cardRegion"],
+    installmentCount: integer(body.installmentCount, "installmentCount"),
+    fixedFeeCents: integer(body.fixedFeeCents, "fixedFeeCents"),
+    percentageRateMicros: integer(body.percentageRateMicros, "percentageRateMicros"),
+    calculationRule: body.calculationRule as CreateProviderTariff["calculationRule"],
+    effectiveFrom: date(body.effectiveFrom, "effectiveFrom"),
+    createdBy: actorId,
+  };
+  validateDimensions(input);
+  if (body.currency !== "BRL" || input.calculationRule !== "gross_up_minimum_net_v1" || input.fixedFeeCents < 0
+    || input.percentageRateMicros < 0 || input.percentageRateMicros >= Number(RATE_DENOMINATOR)) {
+    throw new ProviderTariffError("provider_tariff_invalid", "The tariff payload is invalid.");
+  }
+  return input;
+}
+
+function validateDimensions(input: ProviderTariffDimensions): void {
+  const direct = input.paymentMethod === "pix" || input.paymentMethod === "boleto";
+  const card = input.paymentMethod === "credit_card";
+  if ((direct && (input.cardRegion !== "not_applicable" || input.installmentCount !== 0))
+    || (card && (!(["domestic", "international"] as const).includes(input.cardRegion as "domestic" | "international")
+      || input.installmentCount < 1 || input.installmentCount > 12))
+    || (!direct && !card)) {
+    throw new ProviderTariffError("provider_tariff_dimensions_unresolved", "The provider tariff dimensions are invalid.");
+  }
+}
+
+function integer(value: unknown, field: string): number {
+  if (!Number.isSafeInteger(value)) throw new ProviderTariffError("provider_tariff_invalid", `${field} must be a safe integer.`);
+  return value as number;
+}
+
+function date(value: unknown, field: string): Date {
+  const parsed = typeof value === "string" ? new Date(value) : null;
+  if (!parsed || Number.isNaN(parsed.getTime())) throw new ProviderTariffError("provider_tariff_invalid", `${field} must be an ISO timestamp.`);
+  return parsed;
+}
+
+let memoryRepository = new InMemoryProviderTariffRepository();
+let prismaService: Promise<ProviderTariffService> | undefined;
+
+export function resetProviderTariffRuntimeForTests(): void {
+  memoryRepository = new InMemoryProviderTariffRepository();
+  prismaService = undefined;
+}
+
+export async function createDefaultProviderTariffService(): Promise<ProviderTariffService> {
+  if (env.CORE_SAAS_PERSISTENCE !== "prisma") return new ProviderTariffService(memoryRepository);
+  prismaService ??= Promise.all([
+    import("../../../database/prisma.js"),
+    import("./provider-tariff.prisma.js"),
+  ]).then(([database, repository]) => new ProviderTariffService(new repository.PrismaProviderTariffRepository(database.prisma)));
+  return prismaService;
 }
 
 export type StripeGrossUpInput = Readonly<{

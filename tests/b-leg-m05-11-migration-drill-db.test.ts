@@ -1,0 +1,47 @@
+import "dotenv/config";
+
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test, { after } from "node:test";
+
+const connectionString = process.env.DATABASE_URL;
+const migrationPath = new URL("../prisma/migrations/20261217150000_m05_11_stripe_ledger_outbox/migration.sql", import.meta.url);
+
+if (!connectionString) {
+  test("B-LEG-M05-11 migration-drill exige DATABASE_URL", { skip: "Defina DATABASE_URL para a suíte -db." });
+} else {
+  let clientPromise: Promise<import("@prisma/client").PrismaClient> | undefined;
+  const client = () => (clientPromise ??= Promise.all([import("@prisma/adapter-pg"), import("@prisma/client")])
+    .then(([adapter, prisma]) => new prisma.PrismaClient({ adapter: new adapter.PrismaPg({ connectionString }) })));
+  after(async () => { if (clientPromise) await (await clientPromise).$disconnect(); });
+
+  test("T-TAR-05 migration drill cria objetos integrais, global sem RLS, tenant com FORCE e zero seed", async () => {
+    const sql = await readFile(migrationPath, "utf8");
+    assert.match(sql, /^--[\s\S]*\nBEGIN;/);
+    assert.match(sql, /\nCOMMIT;\s*$/);
+    assert.equal(/INSERT INTO\s+"billing_provider_tariffs"/i.test(sql), false, "migração não semeia preço");
+    assert.equal((sql.match(/"percentage_rate_micros" < 100000000/g) ?? []).length, 1, "o CHECK nominal mantém taxa estritamente menor que 100%");
+    assert.match(sql, /UNIQUE INDEX "billing_provider_reconciliations_ledger_id_key" ON "billing_provider_reconciliations"\("ledger_id"\)/);
+    const db = await client();
+    const tables = await db.$queryRawUnsafe<Array<{ relname: string; relrowsecurity: boolean; relforcerowsecurity: boolean }>>(
+      `SELECT relname, relrowsecurity, relforcerowsecurity FROM pg_class
+       WHERE relname = ANY(ARRAY['billing_provider_tariffs','billing_provider_reconciliations','impound_payment_ledgers','impound_payment_ledger_parts','patio_charge_outbox']) ORDER BY relname`,
+    );
+    assert.deepEqual(tables.map((row) => [row.relname, row.relrowsecurity, row.relforcerowsecurity]), [
+      ["billing_provider_reconciliations", false, false],
+      ["billing_provider_tariffs", false, false],
+      ["impound_payment_ledger_parts", true, true],
+      ["impound_payment_ledgers", true, true],
+      ["patio_charge_outbox", true, true],
+    ]);
+    const definitions = await db.$queryRawUnsafe<Array<{ name: string; definition: string }>>(
+      `SELECT conname name, pg_get_constraintdef(oid) definition FROM pg_constraint
+       WHERE conname = ANY(ARRAY['billing_provider_tariffs_percentage_rate_check','billing_provider_reconciliations_ledger_id_fkey','impound_payment_ledger_parts_tenant_id_ledger_id_fkey']) ORDER BY conname`,
+    );
+    assert.equal(definitions.length, 3);
+    const byName = Object.fromEntries(definitions.map(({ name, definition }) => [name, definition]));
+    assert.match(byName.billing_provider_tariffs_percentage_rate_check!, /percentage_rate_micros.*< 100000000/);
+    assert.match(byName.billing_provider_reconciliations_ledger_id_fkey!, /FOREIGN KEY \(ledger_id\).*ON DELETE RESTRICT/);
+    assert.match(byName.impound_payment_ledger_parts_tenant_id_ledger_id_fkey!, /FOREIGN KEY \(tenant_id, ledger_id\).*ON DELETE RESTRICT/);
+  });
+}

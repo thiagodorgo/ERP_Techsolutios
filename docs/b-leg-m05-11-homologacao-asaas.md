@@ -1,5 +1,10 @@
 # B-LEG-M05-11 · F0 — Dossiê de homologação do provedor de split (Asaas)
 
+> **Atualização F2 (2026-12-18):** este dossiê permanece como registro histórico da F0, mas o desenho executável foi
+> substituído pela decisão do dono de usar **uma única conta Stripe**, sem Stripe Connect e sem split nativo. A divisão
+> YARD/MANAGER/PLATFORM_MARGIN passa a ser ledger interno do ERP. As fontes oficiais e o contrato vigente estão em
+> `docs/b-leg-m05-11-stripe-conta-unica.md`. Nada neste documento habilita Asaas ou split nativo.
+
 > Entrega da fatia F0 do bloco B-LEG-M05-11 (split de cobrança do pátio no provedor de pagamento). Dinheiro de
 > terceiros + superfície externa → **fail-closed em tudo**. Este dossiê é a porta de entrada do bloco: nenhum código de
 > adaptador (F2) ou execução de sandbox (F5) começa antes de as capacidades estarem **provadas por documentação oficial
