@@ -2,10 +2,14 @@ import { randomUUID } from "node:crypto";
 
 import type {
   AuctionDocumentSubject,
+  CreateDocumentPrintInput,
   CreateImpoundDocumentInput,
   CreateImpoundDocumentVersionInput,
+  CreatePersonalDataAccessLogInput,
   ImpoundProcessDocument,
+  ImpoundDocumentTransaction,
   JudicialReleaseDocumentSubject,
+  ProcessDocumentPrintRecord,
   ReleaseDocumentSubject,
   RepairPresentationDocumentSubject,
 } from "./impound.document.types.js";
@@ -21,6 +25,9 @@ export interface ImpoundDocumentRepository {
   findEffectiveSaleSubject(tenantId: string, processId: string): Promise<AuctionDocumentSubject | undefined>;
   findRepairPresentationSubject(tenantId: string, processId: string): Promise<RepairPresentationDocumentSubject | undefined>;
   findJudicialReleaseSubject(tenantId: string, processId: string): Promise<JudicialReleaseDocumentSubject | undefined>;
+  // B-LEG-M02-12 (12a) — transação única snapshot + impressão + log de PII. O repositório é quem abre a
+  // unidade (em memória: objeto delegando aos mesmos arrays; em Prisma: withTenantRls sobre um único $transaction).
+  runInTransaction<T>(tenantId: string, work: (tx: ImpoundDocumentTransaction) => Promise<T>): Promise<T>;
 
   reset?(): void;
 }
@@ -32,6 +39,8 @@ export class InMemoryImpoundDocumentRepository implements ImpoundDocumentReposit
   private readonly saleSubjects = new Map<string, AuctionDocumentSubject>();
   private readonly presentationSubjects = new Map<string, RepairPresentationDocumentSubject>();
   private readonly judicialSubjects = new Map<string, JudicialReleaseDocumentSubject>();
+  private readonly prints: ProcessDocumentPrintRecord[] = [];
+  private readonly dataAccessLogs: CreatePersonalDataAccessLogInput[] = [];
 
   async processExists(tenantId: string, processId: string): Promise<boolean> {
     return this.processes.has(`${tenantId}:${processId}`);
@@ -106,6 +115,49 @@ export class InMemoryImpoundDocumentRepository implements ImpoundDocumentReposit
     return row;
   }
 
+  async createPrint(input: CreateDocumentPrintInput): Promise<ProcessDocumentPrintRecord> {
+    const row: ProcessDocumentPrintRecord = {
+      id: randomUUID(),
+      tenantId: input.tenantId,
+      processId: input.processId,
+      documentType: input.documentType,
+      partyId: input.partyId,
+      partyRole: input.partyRole,
+      partyRoleId: input.partyRoleId,
+      withPersonalData: input.withPersonalData,
+      printedBy: input.printedBy,
+      printedAt: new Date(),
+      versionedDocumentId: input.versionedDocumentId,
+    };
+    this.prints.push(row);
+    return row;
+  }
+
+  async createPersonalDataAccessLog(input: CreatePersonalDataAccessLogInput): Promise<void> {
+    this.dataAccessLogs.push(input);
+  }
+
+  async runInTransaction<T>(_tenantId: string, work: (tx: ImpoundDocumentTransaction) => Promise<T>): Promise<T> {
+    // Memória: os arrays são os mesmos da instância — não há commit parcial; delegar é fiel à semântica.
+    return work({
+      createVersionedDocument: (input) => this.createDocument(input),
+      createPrint: (input) => this.createPrint(input),
+      createPersonalDataAccessLog: (input) => this.createPersonalDataAccessLog(input),
+    });
+  }
+
+  countDocumentVersionsForTests(): number {
+    return this.rows.length;
+  }
+
+  countPrintsForTests(): number {
+    return this.prints.length;
+  }
+
+  countDataAccessLogsForTests(): number {
+    return this.dataAccessLogs.length;
+  }
+
   registerProcessForTests(tenantId: string, processId: string): void {
     this.processes.add(`${tenantId}:${processId}`);
   }
@@ -133,5 +185,7 @@ export class InMemoryImpoundDocumentRepository implements ImpoundDocumentReposit
     this.saleSubjects.clear();
     this.presentationSubjects.clear();
     this.judicialSubjects.clear();
+    this.prints.length = 0;
+    this.dataAccessLogs.length = 0;
   }
 }
