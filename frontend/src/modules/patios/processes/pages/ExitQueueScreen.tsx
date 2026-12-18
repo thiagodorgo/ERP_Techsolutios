@@ -1,0 +1,398 @@
+import { Lock } from "lucide-react";
+import type { CSSProperties, ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Link } from "react-router-dom";
+
+import { DEFAULT_PAGE_SIZE, DenseListPagination, PAGE_SIZE_OPTIONS } from "../../../../components/dense-list";
+import type { DenseColumn, DenseListSort } from "../../../../components/dense-list";
+import { StatusPill } from "../../../../components/patterns";
+import { Input, SearchBar, Select } from "../../../../components/ui";
+import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
+import { EXIT_QUEUE_ACCESS, canAccessExitQueue } from "../../../../layouts/appSidebarNav";
+import { useAuth } from "../../../../providers/AuthProvider";
+import { usePermissions } from "../../../../providers/PermissionProvider";
+import { useTenantContext } from "../../../../providers/TenantProvider";
+import type { Appearance } from "../../../appearance";
+import { listYardsFromApi } from "../../yards/yards.service";
+import type { YardItem } from "../../yards/yards.types";
+import { ExitQueueViewA, OtherQueueLink } from "../components/aparencias/ExitQueueViewA";
+import type { ExitQueueViewProps } from "../components/aparencias/ExitQueueViewA";
+import { ExitQueueViewB } from "../components/aparencias/ExitQueueViewB";
+import { ExitQueueViewC } from "../components/aparencias/ExitQueueViewC";
+import type { ListFocus } from "../components/aparencias/ProcessosViewA";
+import { formatDate, formatDateTime } from "../processes.adapter";
+import { applyExitFocus, daysUntilExit, NO_SERVER_DATA } from "../processes.list";
+import type { ExitQueue, ProcessExitDestinationType, ProcessListItem, ProcessesFilters } from "../processes.types";
+import { useProcesses } from "../useProcesses";
+
+// B-LEG-M01-01 (fatia 01c) — o CONTÊINER das duas filas de saída (Outros destinos e Ordens judiciais): estado, filtros,
+// consultas, colunas e o detalhe da linha; as vistas A/B/C só desenham. Molde: `ProcessosPage.tsx`. A busca, o pátio, o
+// destino, o período, a página e a ordenação vão para o SERVIDOR na própria fila (`queue=other_destinations|judicial`); o
+// total é o do servidor. A linha tem uma altura, sem botão, e abre o detalhe embaixo (D-PADRAO-BLOCOS-CLICAVEIS). A saída
+// não se registra aqui: ela nasce na ficha do processo ("Registrar saída").
+
+const filterRowStyle: CSSProperties = { display: "flex", alignItems: "flex-end", gap: "var(--space-8)", flexWrap: "wrap", marginBottom: 12 };
+const mutedStyle: CSSProperties = { color: "var(--text-secondary)" };
+const ellipsisStyle: CSSProperties = { display: "inline-block", maxWidth: "100%", overflow: "hidden", whiteSpace: "nowrap", textOverflow: "ellipsis", verticalAlign: "bottom" };
+
+export const DESTINATION_OPTIONS: readonly { readonly value: ProcessExitDestinationType; readonly label: string }[] = [
+  { value: "AUTHORITY", label: "Órgão público" },
+  { value: "SAME_TENANT_YARD", label: "Outro pátio da organização" },
+  { value: "REPAIR", label: "Reparo" },
+  { value: "THEFT_REPORT", label: "Comunicação de furto" },
+  { value: "OTHER", label: "Outro destino" },
+];
+
+const DESTINATION_PILL: Readonly<Record<string, { readonly label: string; readonly fg: string }>> = {
+  AUTHORITY: { label: "Órgão público", fg: "var(--color-status-info)" },
+  SAME_TENANT_YARD: { label: "Outro pátio", fg: "var(--color-status-audit)" },
+  REPAIR: { label: "Reparo", fg: "var(--color-status-warning)" },
+  OTHER: { label: "Outro destino", fg: "var(--text-secondary)" },
+  JUDICIAL: { label: "Ordem judicial", fg: "var(--color-status-pending)" },
+};
+
+function pillFor(process: ProcessListItem): ReactNode {
+  const exit = process.exit;
+  if (!exit) return null;
+  const key = exit.kind === "JUDICIAL" ? "JUDICIAL" : exit.destinationType ?? "";
+  const spec = DESTINATION_PILL[key];
+  if (!spec) return null;
+  return <StatusPill label={spec.label} fg={spec.fg} bg={`color-mix(in srgb, ${spec.fg} 12%, var(--surface-panel))`} sm />;
+}
+
+function vehicleText(process: ProcessListItem): string {
+  return [process.vehicleBrand, process.vehicleModel].filter(Boolean).join(" ") || "Não informado";
+}
+
+/** O que a linha mostra no destino: furto protegido com cadeado; os demais com o rótulo do servidor. */
+function DestinationCell({ process }: { readonly process: ProcessListItem }) {
+  const exit = process.exit;
+  if (!exit) return <span style={mutedStyle}>—</span>;
+  if (exit.kind !== "JUDICIAL" && exit.destinationType === null) {
+    return (
+      <span style={{ ...ellipsisStyle, color: "var(--text-secondary)" }} title="O destino desta saída é protegido. Quem tem permissão vê na ficha do processo.">
+        <Lock size={12} aria-hidden="true" /> {exit.destinationLabel}
+      </span>
+    );
+  }
+  return (
+    <span style={{ display: "inline-flex", alignItems: "center", gap: 6, maxWidth: "100%", overflow: "hidden" }} title={exit.destinationLabel}>
+      {pillFor(process)}
+      <span style={ellipsisStyle}>{exit.destinationLabel}</span>
+    </span>
+  );
+}
+
+export function ExitQueueScreen({ queue, appearance }: { readonly queue: ExitQueue; readonly appearance: Appearance }) {
+  const { session } = useAuth();
+  const { activeContext } = useTenantContext();
+  const { permissions } = usePermissions();
+  const [search, setSearch] = useState("");
+  const [yardFilter, setYardFilter] = useState("");
+  const [destinationFilter, setDestinationFilter] = useState<ProcessExitDestinationType | "">("");
+  const [periodStart, setPeriodStart] = useState("");
+  const [periodEnd, setPeriodEnd] = useState("");
+  // A fila vem na ordem do servidor (a saída mais recente primeiro); a tabela não reordena.
+  const sort: DenseListSort | null = null;
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
+  const [focus, setFocus] = useState<ListFocus | null>(null);
+  const [expandedKey, setExpandedKey] = useState<string | null>(null);
+  const today = useMemo(() => new Date(), []);
+  const isOther = queue === "other_destinations";
+
+  useEffect(() => {
+    setPage(1);
+  }, [search, yardFilter, destinationFilter, periodStart, periodEnd, focus]);
+
+  const filters = useMemo<ProcessesFilters>(() => {
+    const base: ProcessesFilters = {
+      status: "all",
+      yardId: yardFilter,
+      plate: "",
+      queue,
+      search,
+      ...(periodStart || periodEnd ? { periodField: "exit" as const, periodStart, periodEnd } : {}),
+      ...(isOther && destinationFilter ? { destinationType: destinationFilter } : {}),
+      limit: pageSize,
+      offset: (Math.max(1, page) - 1) * pageSize,
+    };
+    return applyExitFocus(base, focus?.filters ?? null);
+  }, [queue, isOther, yardFilter, search, periodStart, periodEnd, destinationFilter, page, pageSize, focus]);
+  const { items, pagination, loading, error, denied, stale, lastUpdatedAt, refresh } = useProcesses(filters);
+  useAutoRefresh(refresh, { enabled: Boolean(activeContext) });
+
+  const [yards, setYards] = useState<YardItem[]>([]);
+  const context = useMemo(
+    () => ({
+      token: session?.accessToken,
+      tenantId: activeContext?.tenantId,
+      branchId: activeContext?.branchId,
+      role: activeContext?.role,
+      permissions: activeContext?.permissions,
+    }),
+    [activeContext, session?.accessToken],
+  );
+  useEffect(() => {
+    if (!activeContext) return undefined;
+    let active = true;
+    void listYardsFromApi(context, { limit: 100 }).then((data) => {
+      if (active) setYards(data.items);
+    });
+    return () => {
+      active = false;
+    };
+  }, [activeContext, context]);
+  const yardNameById = useMemo(() => new Map(yards.map((yard) => [yard.id, yard.name])), [yards]);
+
+  // Atalho para a outra fila: o MESMO predicado do menu e da rota (E-01C-04). Sem ele, o texto fica sem link.
+  const otherKey = isOther ? "judicialRemovals" : "otherDestinations";
+  const other = EXIT_QUEUE_ACCESS[otherKey];
+  const canOpenOther = canAccessExitQueue(permissions, session?.user?.backendRoles, other.permissions, other.screenPermission);
+  const otherQueueLink = canOpenOther ? <OtherQueueLink to={other.path} label={isOther ? "Ordens judiciais" : "Outros destinos"} /> : null;
+
+  const columns = useMemo<DenseColumn<ProcessListItem>[]>(() => {
+    const plate: DenseColumn<ProcessListItem> = {
+      key: "plate",
+      header: "Placa",
+      width: 96,
+      render: (process) => <strong className="pat-mono">{process.vehiclePlate || "Sem placa"}</strong>,
+    };
+    const vehicle: DenseColumn<ProcessListItem> = {
+      key: "vehicle",
+      header: "Veículo",
+      width: 160,
+      render: (process) => <span style={ellipsisStyle} title={vehicleText(process)}>{vehicleText(process)}</span>,
+    };
+    const exitDate: DenseColumn<ProcessListItem> = {
+      key: "exitAt",
+      header: "Saída",
+      tabular: true,
+      width: 100,
+      render: (process) =>
+        process.exit ? <span className="pat-mono" title={formatDateTime(process.exit.exitAt)}>{formatDate(process.exit.exitAt)}</span> : <span style={mutedStyle}>—</span>,
+    };
+    const days: DenseColumn<ProcessListItem> = {
+      key: "days",
+      header: "Dias",
+      align: "right",
+      tabular: true,
+      width: 64,
+      render: (process) => {
+        const value = daysUntilExit(process.enteredAt, process.exit?.exitAt);
+        return value === null ? <span style={mutedStyle}>—</span> : <span title="Dias no pátio, da entrada à saída">{value}</span>;
+      },
+    };
+    if (isOther) {
+      return [
+        plate,
+        vehicle,
+        { key: "destination", header: "Destino", width: 260, render: (process) => <DestinationCell process={process} /> },
+        {
+          key: "reason",
+          header: "Motivo",
+          render: (process) =>
+            process.exit?.reason ? <span style={ellipsisStyle} title={process.exit.reason}>{process.exit.reason}</span> : <span style={mutedStyle}>—</span>,
+        },
+        exitDate,
+        days,
+        {
+          key: "yard",
+          header: "Saiu de",
+          width: 140,
+          render: (process) => {
+            const name = process.yardId ? yardNameById.get(process.yardId) ?? "Pátio" : null;
+            return name ? <span style={ellipsisStyle} title={name}>{name}</span> : <span style={mutedStyle}>—</span>;
+          },
+        },
+      ];
+    }
+    return [
+      plate,
+      vehicle,
+      {
+        key: "courtCase",
+        header: "Nº do processo",
+        width: 210,
+        render: (process) =>
+          process.exit?.courtCaseNumber ? (
+            <span className="pat-mono" style={ellipsisStyle} title={process.exit.courtCaseNumber}>{process.exit.courtCaseNumber}</span>
+          ) : (
+            <span style={mutedStyle}>—</span>
+          ),
+      },
+      exitDate,
+      days,
+      {
+        key: "term",
+        header: "Termo",
+        width: 110,
+        render: (process) =>
+          process.termIssued ? (
+            <StatusPill label="Emitido" fg="var(--color-status-success)" bg="color-mix(in srgb, var(--color-status-success) 12%, var(--surface-panel))" sm />
+          ) : (
+            <StatusPill label="A emitir" fg="var(--color-status-warning)" bg="color-mix(in srgb, var(--color-status-warning) 12%, var(--surface-panel))" sm />
+          ),
+      },
+    ];
+  }, [isOther, yardNameById]);
+
+  const toggleSort = useCallback(() => undefined, []);
+
+  const totalPages = Math.max(1, Math.ceil(pagination.total / pageSize));
+  const pageStart = pagination.total === 0 ? 0 : (page - 1) * pageSize + 1;
+  const pageEnd = Math.min(page * pageSize, pagination.total);
+  const hasAnyFilter = Boolean(focus) || search.trim().length > 0 || yardFilter.length > 0 || destinationFilter !== "" || periodStart.length > 0 || periodEnd.length > 0;
+
+  const renderDetail = (process: ProcessListItem) => (
+    <ExitRowDetail process={process} queue={queue} yardName={process.yardId ? yardNameById.get(process.yardId) ?? "Pátio" : null} />
+  );
+
+  const headerActions = <SearchBar value={search} onChange={setSearch} placeholder="Buscar por placa, chassi, RENAVAM, documento, fabricante, modelo ou cor…" />;
+
+  const filterRow = (
+    <div style={filterRowStyle}>
+      <Select label="Pátio" value={yardFilter} onChange={(event) => setYardFilter(event.target.value)}>
+        <option value="">Todos os pátios</option>
+        {yards.map((yard) => (
+          <option key={yard.id} value={yard.id}>
+            {yard.name}
+          </option>
+        ))}
+      </Select>
+      {isOther ? (
+        <Select label="Destino" value={destinationFilter} onChange={(event) => setDestinationFilter(event.target.value as ProcessExitDestinationType | "")}>
+          <option value="">Todos os destinos</option>
+          {DESTINATION_OPTIONS.map((option) => (
+            <option key={option.value} value={option.value}>
+              {option.label}
+            </option>
+          ))}
+        </Select>
+      ) : null}
+      <Input type="date" label="Saída (de)" value={periodStart} onChange={(event) => setPeriodStart(event.target.value)} />
+      <Input type="date" label="Saída (até)" value={periodEnd} onChange={(event) => setPeriodEnd(event.target.value)} />
+    </div>
+  );
+
+  const pager = (
+    <DenseListPagination
+      page={page}
+      pageSize={pageSize}
+      pageSizeOptions={PAGE_SIZE_OPTIONS}
+      total={pagination.total}
+      totalPages={totalPages}
+      pageStart={pageStart}
+      pageEnd={pageEnd}
+      onPageChange={setPage}
+      onPageSizeChange={(size) => {
+        setPageSize(size);
+        setPage(1);
+      }}
+    />
+  );
+
+  const viewProps: ExitQueueViewProps = {
+    queue,
+    headerActions,
+    filters: filterRow,
+    items,
+    total: pagination.total,
+    loading,
+    error,
+    denied,
+    stale,
+    lastUpdatedAt,
+    onRetry: () => void refresh(),
+    hasAnyFilter,
+    columns,
+    sort,
+    onSort: toggleSort,
+    expandedKey,
+    onToggleRow: (process) => setExpandedKey((current) => (current === process.id ? null : process.id)),
+    renderDetail,
+    pager,
+    focus,
+    onFocus: (next) => setFocus((current) => (current?.key === next.key ? null : next)),
+    onClearFocus: () => setFocus(null),
+    yardId: yardFilter,
+    otherQueueLink,
+    today,
+  };
+
+  // A aparência é escolha PESSOAL do usuário (Configurações e o menu do topo); as três desenham os mesmos dados.
+  const view = appearance === "B" ? <ExitQueueViewB {...viewProps} /> : appearance === "C" ? <ExitQueueViewC {...viewProps} /> : <ExitQueueViewA {...viewProps} />;
+  return <section className="page-stack work-orders-page">{view}</section>;
+}
+
+/** Detalhe da linha (abre embaixo): veículo, a saída e de onde saiu; ações conforme o perfil. */
+function ExitRowDetail({ process, queue, yardName }: { readonly process: ProcessListItem; readonly queue: ExitQueue; readonly yardName: string | null }) {
+  const exit = process.exit;
+  const field = (label: string, value: ReactNode) => (
+    <div className="pat-ab-detail-field">
+      <span className="pat-ab-detail-label">{label}</span>
+      <span className="pat-ab-detail-val">{value}</span>
+    </div>
+  );
+  const days = daysUntilExit(process.enteredAt, exit?.exitAt);
+  const isProtected = exit !== null && exit !== undefined && exit.kind !== "JUDICIAL" && exit.destinationType === null;
+  const judicial = exit?.kind === "JUDICIAL";
+  return (
+    <div className="pat-ab-detail-content" data-detalhe-de={process.id}>
+      <div className="pat-ab-detail-grid" style={{ gridTemplateColumns: "repeat(3, minmax(0, 1fr))" }}>
+        <div className="pat-ab-detail-col">
+          <strong>Veículo</strong>
+          {field("Chassi", process.vehicleChassis || "Não informado")}
+          {field("Marca / modelo", vehicleText(process))}
+          {field("Cor", process.vehicleColor || "Não informada")}
+          {field("Documento de remoção", process.removalDocumentNumber || "Não informado")}
+        </div>
+        {judicial ? (
+          <div className="pat-ab-detail-col">
+            <strong>Ordem judicial</strong>
+            {field("Nº do processo", exit?.courtCaseNumber ? <span className="pat-mono">{exit.courtCaseNumber}</span> : "Não informado")}
+            {field("Vara · oficial · documento", NO_SERVER_DATA)}
+            {field("Data da saída", exit ? formatDateTime(exit.exitAt) : "—")}
+            {queue === "judicial" ? field("Débito na saída", NO_SERVER_DATA) : null}
+            {field("Termo de liberação", process.termIssued ? "Emitido" : "A emitir")}
+          </div>
+        ) : (
+          <div className="pat-ab-detail-col">
+            <strong>Saída</strong>
+            {isProtected ? (
+              <>
+                {field("Data da saída", exit ? formatDateTime(exit.exitAt) : "—")}
+                <p className="pat-ab-detail-note" style={{ margin: 0 }}>
+                  <Lock size={12} aria-hidden="true" /> O destino e o motivo desta saída são protegidos. Quem tem permissão vê na ficha do processo.
+                </p>
+              </>
+            ) : (
+              <>
+                {field("Destino", exit?.destinationLabel ?? "—")}
+                {field("Data da saída", exit ? formatDateTime(exit.exitAt) : "—")}
+                {field("Motivo", exit?.reason ?? "Não informado")}
+              </>
+            )}
+          </div>
+        )}
+        <div className="pat-ab-detail-col">
+          <strong>De onde saiu</strong>
+          {field("Pátio", yardName ?? "Sem pátio")}
+          {field("Entrada", process.enteredAt ? formatDate(process.enteredAt) : "Não informada")}
+          {field("Dias no pátio", days === null ? "—" : `${days} dia(s)`)}
+          {field("Diárias", exit ? `pararam de contar em ${formatDate(exit.exitAt)}` : "—")}
+        </div>
+      </div>
+      <div className="pat-ab-detail-actions">
+        <Link to={`/patios/processos/${process.id}`} className="pat-btn pat-btn--primary">
+          Abrir ficha do processo
+        </Link>
+        <span className="pat-ab-detail-note">
+          {queue === "judicial"
+            ? "O número do processo e a vara só aparecem para quem vê as ordens judiciais."
+            : "A saída não se desfaz pela tela: ela fica registrada na história do processo."}
+        </span>
+      </div>
+    </div>
+  );
+}

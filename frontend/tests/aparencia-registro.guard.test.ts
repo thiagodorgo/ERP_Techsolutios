@@ -51,6 +51,8 @@ export const SCREEN_REFERENCES: Readonly<Record<string, string>> = {
   "processo-dossie": "processo-dossie-3opcoes.reference.html",
   leiloes: "leiloes-3opcoes.reference.html",
   "acervo-legado": "acervo-legado-3opcoes.reference.html",
+  "outros-destinos": "outros-destinos-ordens-judiciais-3opcoes.reference.html",
+  "ordens-judiciais": "outros-destinos-ordens-judiciais-3opcoes.reference.html",
 };
 
 const LABEL_EXCEPTIONS: ReadonlySet<string> = new Set(["patios:A"]);

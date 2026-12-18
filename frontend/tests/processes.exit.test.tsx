@@ -1,0 +1,422 @@
+import assert from "node:assert/strict";
+import test, { after } from "node:test";
+
+import { elements, installMiniDom, propsOf, text, type MiniDomElement, type MiniDomNode } from "./helpers/mini-dom";
+
+// B-LEG-M01-01 (fatia 01c) — T-14: as duas filas de saída REAIS (Outros destinos e Ordens judiciais), montadas com a rede
+// dublada que fala o contrato do servidor (`queue=other_destinations|judicial`, `exit`, `termIssued`, `pagination.total`,
+// `GET /impound-processes/exit-aggregates`). Prova: a fila vai ao servidor; o indicador clicado manda o filtro e vira chip
+// que sai com um clique; a linha abre o detalhe embaixo (clique e teclado); o total é o do servidor; os estados §7
+// (carregando, vazio, erro, acesso não permitido, desatualizado); as 3 aparências; e a tela não mostra nada que o servidor
+// não mandou (destino protegido do furto, outra organização). Plano `plano-B-LEG-M01-01.md`, fatia 01c.
+process.env.VITE_USE_MOCKS = "false";
+
+const dom = installMiniDom();
+
+const consoleErrors: string[] = [];
+const originalConsoleError = console.error;
+console.error = (...args: unknown[]) => {
+  consoleErrors.push(args.map((arg) => (arg instanceof Error ? (arg.stack ?? arg.message) : String(arg))).join(" "));
+};
+
+const React = await import("react");
+const { createRoot } = await import("react-dom/client");
+const { MemoryRouter } = await import("react-router-dom");
+const { OtherDestinationsPage } = await import("../src/modules/patios/processes/pages/OtherDestinationsPage");
+const { JudicialRemovalsPage } = await import("../src/modules/patios/processes/pages/JudicialRemovalsPage");
+const { AppearanceChoices } = await import("../src/modules/appearance");
+const { AuthProvider } = await import("../src/providers/AuthProvider");
+const { TenantProvider } = await import("../src/providers/TenantProvider");
+const { PermissionProvider } = await import("../src/providers/PermissionProvider");
+const { setStoredAuthSession } = await import("../src/modules/auth/auth.storage");
+const { mockSession } = await import("../src/mocks/auth/context");
+
+const h = React.createElement;
+type ActFn = (callback: () => Promise<void> | void) => Promise<void>;
+const reactAct = (React as unknown as { act?: ActFn }).act;
+const act: ActFn = (callback) => {
+  if (typeof reactAct !== "function") throw new Error("React.act ausente");
+  return reactAct(callback);
+};
+const settle = async () => {
+  for (let i = 0; i < 8; i++) {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  }
+};
+
+after(() => {
+  console.error = originalConsoleError;
+  assert.deepEqual(consoleErrors, [], "nenhum console.error em todo o arquivo");
+});
+
+const TENANT_ID = "org-saidas";
+const PERMISSIONS = ["impound:read", "impound:read_other_destinations", "impound:read_judicial_removals"];
+
+const row = (over: Record<string, unknown>) => ({
+  vehiclePlate: null,
+  vehicleChassis: "9BWZZZ377VT004251",
+  vehicleBrand: "Fiat",
+  vehicleModel: "Strada",
+  vehicleColor: "Branca",
+  vehicleTypeId: null,
+  removalDocumentNumber: "REM-1",
+  sealNumber: null,
+  restrictionAlerts: [],
+  vehicleUnidentified: false,
+  yardId: "yard-1",
+  profileId: "prof-1",
+  branchId: null,
+  status: "REMOVED_OTHER_DESTINATION",
+  statusLabel: "Saída para outro destino",
+  enteredAt: "2026-10-01T12:00:00.000Z",
+  releasedAt: null,
+  entryCount: 1,
+  frozenAt: null,
+  originAuthority: "Departamento de Trânsito",
+  custodySeqHead: 4,
+  createdAt: "2026-10-01T12:00:00.000Z",
+  financialInstitutionId: null,
+  financialInstitutionName: null,
+  termIssued: false,
+  originProcessId: null,
+  ...over,
+});
+
+const R_AUTH = row({
+  id: "saida-orgao",
+  vehiclePlate: "ORG1A23",
+  exit: { kind: "OTHER_DESTINATION", destinationType: "AUTHORITY", destinationLabel: "Delegacia de Furtos e Roubos", exitAt: "2026-11-20T15:00:00.000Z", reason: "Requisição por ofício da delegacia" },
+});
+const R_THEFT = row({
+  id: "saida-furto",
+  vehiclePlate: "FUR7B88",
+  // O servidor protege o furto: sem tipo, rótulo neutro e sem motivo.
+  exit: { kind: "OTHER_DESTINATION", destinationType: null, destinationLabel: "Destino restrito", exitAt: "2026-11-25T10:00:00.000Z", reason: null },
+});
+const R_JUD = row({
+  id: "saida-judicial",
+  vehiclePlate: "JUD4A11",
+  status: "REMOVED_JUDICIAL",
+  statusLabel: "Saída por ordem judicial",
+  exit: { kind: "JUDICIAL", destinationType: null, destinationLabel: "Ordem judicial", exitAt: "2026-12-02T13:00:00.000Z", reason: null, courtCaseNumber: "0001234-56.2026.8.26.0100" },
+  termIssued: true,
+});
+const OTHER_ROWS = [R_AUTH, R_THEFT, R_JUD];
+const JUDICIAL_ROWS = [R_JUD];
+
+/** Totais do servidor para as consultas de contagem (limit=1). Diferentes do tamanho da página: a tela não conta linhas. */
+const TOTAL_OTHER = 37;
+const TOTAL_JUDICIAL = 12;
+const TOTAL_AUTHORITY = 21;
+
+type Mode = "ok" | "empty" | "error" | "forbidden";
+let mode: Mode = "ok";
+let failNextList = false;
+
+type Call = { readonly method: string; readonly url: string; readonly tenant: string | null };
+const calls: Call[] = [];
+const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+
+function countTotal(params: URLSearchParams): number {
+  const queue = params.get("queue");
+  if (queue === "judicial") return params.get("period_start") ? 3 : TOTAL_JUDICIAL;
+  if (params.get("destination_type") === "AUTHORITY") return TOTAL_AUTHORITY;
+  if (params.get("kind") === "JUDICIAL") return TOTAL_JUDICIAL;
+  if (params.get("destination_type") === "SAME_TENANT_YARD") return 4;
+  if (params.get("period_start")) return 9;
+  return TOTAL_OTHER;
+}
+
+const AGGREGATES = {
+  data: {
+    total: 37,
+    monthlySeries: [
+      { month: "2026-10", otherDestinations: 10, judicial: 2 },
+      { month: "2026-11", otherDestinations: 14, judicial: 4 },
+      { month: "2026-12", otherDestinations: 13, judicial: 6 },
+    ],
+    byDestination: [
+      { key: "AUTHORITY", label: "Órgão público", count: 21 },
+      { key: "SAME_TENANT_YARD", label: "Outro pátio da organização", count: 4 },
+      { key: "JUDICIAL", label: "Ordem judicial", count: 12 },
+    ],
+    byYardDays: [
+      { key: "0_7", label: "até 7 dias", count: 5 },
+      { key: "8_30", label: "8 a 30 dias", count: 12 },
+      { key: "over_90", label: "mais de 90 dias", count: 3 },
+    ],
+    byCourt: [{ key: "1a-vara", label: "1ª Vara Cível", count: 7 }],
+    byYard: [{ key: "yard-1", label: "Pátio Central", count: 37 }],
+    trend: { current: 13, previous: 14, delta: -1, direction: "down" },
+    periodStart: "2026-07-01",
+    periodEnd: "2026-12-18",
+  },
+};
+
+function installFetch() {
+  calls.length = 0;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input).replace(/^.*\/api\/v1/, "");
+    const headers = new Headers(init?.headers);
+    calls.push({ method: init?.method ?? "GET", url, tenant: headers.get("x-tenant-id") });
+    const parsed = new URL(`http://x${url}`);
+    const path = parsed.pathname;
+    if (mode === "forbidden" && path.startsWith("/impound-processes")) return json(403, { error: { code: "FORBIDDEN", reason: "forbidden", message: "proibido" } });
+    if (path === "/impound-processes/exit-aggregates") return json(200, AGGREGATES);
+    if (path === "/impound-processes") {
+      if (mode === "error") return json(500, { error: { code: "INTERNAL", reason: "internal", message: "falha" } });
+      if (parsed.searchParams.get("limit") === "1") {
+        return json(200, { items: [], pagination: { limit: 1, offset: 0, total: mode === "empty" ? 0 : countTotal(parsed.searchParams) } });
+      }
+      if (failNextList) {
+        failNextList = false;
+        return json(500, { error: { code: "INTERNAL", reason: "internal", message: "falha" } });
+      }
+      if (mode === "empty") return json(200, { items: [], pagination: { limit: 20, offset: 0, total: 0 } });
+      const source = parsed.searchParams.get("queue") === "judicial" ? JUDICIAL_ROWS : OTHER_ROWS;
+      const destination = parsed.searchParams.get("destination_type");
+      const rows = source.filter((item) => !destination || (item.exit as { destinationType: string | null }).destinationType === destination);
+      const total = parsed.searchParams.get("queue") === "judicial" ? TOTAL_JUDICIAL : destination ? TOTAL_AUTHORITY : TOTAL_OTHER;
+      return json(200, { items: rows, pagination: { limit: Number(parsed.searchParams.get("limit") ?? 20), offset: 0, total } });
+    }
+    if (path === "/yards") return json(200, { items: [{ id: "yard-1", name: "Pátio Central", address: "Rua A", timezone: "America/Sao_Paulo", active: true, createdAt: "2026-01-01T00:00:00.000Z" }], pagination: { limit: 100, offset: 0, total: 1 } });
+    return json(404, { error: { code: "NOT_FOUND", reason: "not_found", message: "não previsto no teste" } });
+  }) as typeof fetch;
+}
+
+function seed(permissions: readonly string[] = PERMISSIONS) {
+  dom.storage.clear();
+  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, permissions: [...permissions] } });
+  dom.storage.set(
+    "erp-techsolutions.active-context",
+    JSON.stringify({ tenantId: TENANT_ID, tenantName: "Organização de Teste", tenantStatus: "active", branchId: "fil-1", branchName: "Matriz", role: "Operação", permissions, enabledModules: ["dashboard", "patios"], scope: "tenant" }),
+  );
+}
+
+type Queue = "other" | "judicial";
+const SCREEN_KEY: Record<Queue, string> = { other: "outros-destinos", judicial: "ordens-judiciais" };
+
+async function mount(queue: Queue, options: { readonly appearance?: "A" | "B" | "C"; readonly permissions?: readonly string[] } = {}) {
+  seed(options.permissions);
+  installFetch();
+  dom.intervals.length = 0;
+  const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
+  const root = createRoot(container as unknown as Element);
+  const Page = queue === "other" ? OtherDestinationsPage : JudicialRemovalsPage;
+  await act(async () => {
+    root.render(
+      h(MemoryRouter, { initialEntries: [queue === "other" ? "/patios/outros-destinos" : "/patios/ordens-judiciais"] },
+        h(AuthProvider, null,
+          h(TenantProvider, null,
+            h(PermissionProvider, null, h("div", { "data-menu": "" }, h(AppearanceChoices, { onChosen: () => undefined })), h(Page))))),
+    );
+  });
+  await settle();
+  if (options.appearance && options.appearance !== "A") await choose(container, queue, options.appearance);
+  return {
+    container,
+    unmount: async () => {
+      await act(async () => root.unmount());
+      dom.doc.body.removeChild(container);
+    },
+  };
+}
+
+const LABELS = { A: "A · Lista padrão com indicadores", B: "B · Lista com painel analítico", C: "C · Fila do que falta depois da saída" } as const;
+const pageRoot = (container: MiniDomNode) => elements(container, (el) => el.hasAttribute("data-aparencia"))[0];
+const tableRow = (container: MiniDomNode, id: string) => elements(container, (el) => el.localName === "tr" && el.getAttribute("data-row-key") === id)[0];
+const kpi = (container: MiniDomNode, label: string) => elements(container, (el) => el.localName === "button" && el.getAttribute("aria-label") === label)[0];
+const kpiValue = (el: MiniDomElement | undefined) => (el ? text(elements(el, (node) => (node.getAttribute("class") ?? "").split(/\s+/).includes("pat-kpi__value"))[0] ?? el).trim() : "");
+const params = (call: Call) => new URL(`http://x${call.url}`).searchParams;
+const listCalls = () => calls.filter((call) => call.url.startsWith("/impound-processes?") && params(call).get("limit") !== "1").map(params);
+const countCalls = () => calls.filter((call) => call.url.startsWith("/impound-processes?") && params(call).get("limit") === "1").map(params);
+
+async function choose(container: MiniDomNode, queue: Queue, letter: "A" | "B" | "C") {
+  const item = elements(container, (el) => el.getAttribute("role") === "group" && el.getAttribute("aria-labelledby") === `aparencia-${SCREEN_KEY[queue]}`)
+    .flatMap((group) => elements(group, (el) => el.getAttribute("role") === "menuitemradio" && text(el).includes(LABELS[letter])))[0];
+  assert.ok(item, `opção ${LABELS[letter]} no menu de aparência de ${SCREEN_KEY[queue]}`);
+  await press(item);
+  assert.equal(pageRoot(container)?.getAttribute("data-aparencia"), letter);
+}
+
+async function press(el: MiniDomElement | undefined) {
+  assert.ok(el, "elemento a acionar não encontrado");
+  const onClick = propsOf(el).onClick as ((ev: unknown) => void) | undefined;
+  assert.equal(typeof onClick, "function", `onClick ausente em <${el.localName}>`);
+  await act(async () => {
+    onClick!({ preventDefault() {}, stopPropagation() {}, target: el, currentTarget: el });
+  });
+  await settle();
+}
+
+test("T-14a Outros destinos: a fila vai ao servidor, o total é o do servidor e o indicador filtra com chip removível", async () => {
+  mode = "ok";
+  const { container, unmount } = await mount("other");
+  try {
+    assert.equal(pageRoot(container)?.getAttribute("data-aparencia"), "A");
+    // Toda consulta da tela leva a fila; nenhuma consulta sem ela.
+    const lists = listCalls();
+    assert.ok(lists.length >= 1, "a lista foi pedida");
+    for (const p of [...lists, ...countCalls()]) assert.equal(p.get("queue"), "other_destinations", "toda consulta vai na fila Outros destinos");
+    // Total da lista e do indicador = pagination.total do servidor (a página tem 3 linhas).
+    assert.match(text(container), new RegExp(`${TOTAL_OTHER} registro\\(s\\)`));
+    assert.equal(kpiValue(kpi(container, "Todas as saídas")), String(TOTAL_OTHER));
+    assert.equal(kpiValue(kpi(container, "Para órgão público")), String(TOTAL_AUTHORITY));
+    assert.equal(kpi(container, "Todas as saídas")?.getAttribute("aria-pressed"), "true");
+
+    // Clique no indicador: a lista volta ao servidor com o filtro do indicador, e o chip aparece.
+    calls.length = 0;
+    await press(kpi(container, "Para órgão público"));
+    const filtered = listCalls().at(-1);
+    assert.ok(filtered, "a lista foi pedida de novo");
+    assert.equal(filtered!.get("queue"), "other_destinations");
+    assert.equal(filtered!.get("destination_type"), "AUTHORITY", "o filtro do indicador vai ao servidor");
+    assert.equal(kpi(container, "Para órgão público")?.getAttribute("aria-pressed"), "true");
+    assert.match(text(container), /Filtro: Para órgão público/);
+    assert.match(text(container), new RegExp(`${TOTAL_AUTHORITY} registro\\(s\\)`));
+    assert.equal(tableRow(container, "saida-furto"), undefined, "a linha fora do filtro não aparece");
+
+    // O chip sai com um clique e a lista volta sem o filtro.
+    calls.length = 0;
+    await press(elements(container, (el) => el.localName === "button" && el.getAttribute("aria-label") === "Limpar o filtro")[0]);
+    assert.doesNotMatch(text(container), /Filtro: /);
+    const cleared = listCalls().at(-1);
+    assert.ok(cleared);
+    assert.equal(cleared!.get("destination_type"), null, "sem o chip, sem o filtro");
+    assert.equal(cleared!.get("queue"), "other_destinations");
+
+    // A tela não manda organização nem pátio de fora: a organização sai da sessão (claims), e nenhuma consulta leva
+    // `tenant_id` na query.
+    for (const call of calls) assert.equal(params(call).get("tenant_id"), null);
+  } finally {
+    await unmount();
+  }
+});
+
+test("T-14b Linha de uma altura abre o detalhe embaixo (clique e teclado); o destino protegido do furto não aparece", async () => {
+  mode = "ok";
+  const { container, unmount } = await mount("other");
+  try {
+    const auth = tableRow(container, "saida-orgao");
+    assert.ok(auth);
+    assert.match(text(auth!), /ORG1A23/);
+    assert.match(text(auth!), /Delegacia de Furtos e Roubos/);
+    assert.equal(elements(auth!, (el) => el.localName === "button").length, 0, "nenhum botão na linha");
+    await press(auth);
+    const detail = elements(container, (el) => el.getAttribute("data-detalhe-de") === "saida-orgao")[0];
+    assert.ok(detail, "o detalhe abre embaixo da linha");
+    assert.match(text(detail!), /Requisição por ofício da delegacia/);
+    assert.match(text(detail!), /Abrir ficha do processo/);
+
+    // Teclado: Enter na linha do furto fecha a anterior e abre esta (um detalhe por vez).
+    const theft = tableRow(container, "saida-furto");
+    assert.ok(theft);
+    assert.equal(propsOf(theft!).tabIndex, 0, "a linha recebe foco");
+    const onKeyDown = propsOf(theft!).onKeyDown as (ev: unknown) => void;
+    await act(async () => onKeyDown({ key: "Enter", preventDefault() {} }));
+    await settle();
+    assert.equal(elements(container, (el) => el.hasAttribute("data-detalhe-de")).length, 1, "um detalhe aberto por vez");
+    const theftDetail = elements(container, (el) => el.getAttribute("data-detalhe-de") === "saida-furto")[0];
+    assert.ok(theftDetail);
+    assert.match(text(theft!), /Destino restrito/);
+    assert.match(text(theftDetail!), /O destino e o motivo desta saída são protegidos/);
+    assert.doesNotMatch(text(theftDetail!), /Motivo/, "o furto não mostra motivo");
+  } finally {
+    await unmount();
+  }
+});
+
+test("T-14c Ordens judiciais: fila judicial, número do processo, termo e o total do servidor", async () => {
+  mode = "ok";
+  const { container, unmount } = await mount("judicial");
+  try {
+    for (const p of [...listCalls(), ...countCalls()]) assert.equal(p.get("queue"), "judicial", "toda consulta vai na fila Ordens judiciais");
+    assert.equal(kpiValue(kpi(container, "Retiradas por ordem judicial")), String(TOTAL_JUDICIAL));
+    assert.match(text(container), new RegExp(`${TOTAL_JUDICIAL} registro\\(s\\)`));
+    const jud = tableRow(container, "saida-judicial");
+    assert.ok(jud);
+    assert.match(text(jud!), /0001234-56\.2026\.8\.26\.0100/);
+    assert.match(text(jud!), /Emitido/);
+    assert.equal(tableRow(container, "saida-orgao"), undefined, "a fila judicial não mostra as outras saídas");
+    await press(jud);
+    const detail = elements(container, (el) => el.getAttribute("data-detalhe-de") === "saida-judicial")[0];
+    assert.ok(detail);
+    // A lista não traz vara nem débito: o detalhe diz que o servidor não informa, nunca inventa um valor.
+    assert.match(text(detail!), /Débito na saída/);
+    assert.doesNotMatch(text(detail!), /R\$/, "nenhum valor em dinheiro inventado");
+  } finally {
+    await unmount();
+  }
+});
+
+test("T-14d Estados §7: vazio, erro com números neutros, acesso não permitido e dados desatualizados", async () => {
+  mode = "empty";
+  let mounted = await mount("other");
+  try {
+    assert.match(text(mounted.container), /Nenhuma saída para outro destino/);
+  } finally {
+    await mounted.unmount();
+  }
+
+  mode = "error";
+  mounted = await mount("judicial");
+  try {
+    assert.match(text(mounted.container), /Não foi possível carregar/);
+    assert.equal(kpi(mounted.container, "Retiradas por ordem judicial"), undefined, "com erro, o indicador não é clicável");
+    assert.ok(elements(mounted.container, (el) => (el.getAttribute("class") ?? "").includes("pat-kpi__value") && text(el).trim() === "—").length >= 1, "números neutros");
+  } finally {
+    await mounted.unmount();
+  }
+
+  mode = "forbidden";
+  mounted = await mount("judicial");
+  try {
+    assert.match(text(mounted.container), /Acesso não permitido/);
+    assert.match(text(mounted.container), /têm acesso próprio/);
+    assert.equal(elements(mounted.container, (el) => el.localName === "tr" && el.hasAttribute("data-row-key")).length, 0, "nenhuma linha");
+  } finally {
+    await mounted.unmount();
+  }
+
+  // Desatualizado: a lista carregou, a atualização em segundo plano falhou; as linhas ficam e a faixa avisa.
+  mode = "ok";
+  mounted = await mount("other");
+  try {
+    assert.ok(tableRow(mounted.container, "saida-orgao"));
+    const live = dom.intervals.filter((interval) => interval.fn);
+    assert.ok(live.length >= 1, "a lista se atualiza sozinha");
+    failNextList = true;
+    await act(async () => {
+      for (const interval of live) interval.fn?.();
+    });
+    await settle();
+    assert.ok(elements(mounted.container, (el) => el.getAttribute("data-state") === "stale").length === 1, "faixa de dados desatualizados");
+    assert.ok(tableRow(mounted.container, "saida-orgao"), "as linhas continuam");
+  } finally {
+    failNextList = false;
+    await mounted.unmount();
+  }
+});
+
+test("T-14e As 3 aparências: mesmos dados, a B e a C pedem os agregados do servidor na mesma fila", async () => {
+  mode = "ok";
+  for (const letter of ["B", "C"] as const) {
+    for (const queue of ["other", "judicial"] as const) {
+      const { container, unmount } = await mount(queue, { appearance: letter });
+      try {
+        assert.equal(pageRoot(container)?.getAttribute("data-aparencia"), letter);
+        const aggregate = calls.filter((call) => call.url.startsWith("/impound-processes/exit-aggregates")).map(params).at(-1);
+        assert.ok(aggregate, `a aparência ${letter} pede os agregados`);
+        assert.equal(aggregate!.get("queue"), queue === "other" ? "other_destinations" : "judicial");
+        const id = queue === "other" ? "saida-orgao" : "saida-judicial";
+        assert.ok(tableRow(container, id), `a mesma linha aparece na ${letter}`);
+        await press(tableRow(container, id));
+        assert.ok(elements(container, (el) => el.getAttribute("data-detalhe-de") === id)[0], `a linha abre o detalhe na ${letter}`);
+      } finally {
+        await unmount();
+      }
+    }
+  }
+});

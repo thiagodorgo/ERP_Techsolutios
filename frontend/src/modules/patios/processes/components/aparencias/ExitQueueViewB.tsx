@@ -1,0 +1,212 @@
+import { useMemo } from "react";
+
+import { ColumnBars, ProportionBars } from "../../../../../components/charts";
+import type { ColumnBarTone } from "../../../../../components/charts";
+import { formatCount } from "../../processes.adapter";
+import { destinationFilters, monthFilters, monthLongLabel, monthShortLabel, NO_SERVER_DATA, yardDaysFilters } from "../../processes.list";
+import type { ExitAggregates, ProcessesFilters } from "../../processes.types";
+import { useExitAggregates, useProcessCounts } from "../../useProcesses";
+import type { ExitAggregatesLoad } from "../../useProcesses";
+import {
+  EXIT_INDICATORS,
+  ExitForbidden,
+  ExitIndicatorRow,
+  exitIndicatorSpecs,
+  ExitListCard,
+  ExitQueueHeader,
+  ExitQueueNotice,
+  type ExitQueueViewProps,
+  ExitRetry,
+} from "./ExitQueueViewA";
+import { ProcessosBanners } from "./ProcessosViewA";
+
+// B-LEG-M01-01 (fatia 01c) — Outros destinos / Ordens judiciais, aparência B · "Lista com painel analítico" (referência
+// aprovada `screen-refs/outros-destinos-ordens-judiciais-3opcoes.reference.html`, opção B). Os mesmos indicadores e a
+// mesma lista da A, com três cartões analíticos que vêm prontos do servidor (GET /impound-processes/exit-aggregates, no
+// mesmo recorte de pátio e organização). Cada barra que tem filtro na lista é um botão que filtra; a contagem por vara não
+// tem filtro na lista e fica só para leitura.
+
+const YARD_DAY_TONES: readonly ColumnBarTone[] = ["age-recent", "age-week", "age-old", "age-critical", "age-critical"];
+const DESTINATION_COLORS: Readonly<Record<string, string>> = {
+  AUTHORITY: "var(--color-status-info)",
+  SAME_TENANT_YARD: "var(--color-status-audit)",
+  REPAIR: "var(--color-status-warning)",
+  THEFT_REPORT: "var(--color-status-danger)",
+  OTHER: "var(--text-secondary)",
+  JUDICIAL: "var(--color-status-pending)",
+};
+
+export const analyticCardStyle = { background: "var(--surface-panel)", border: "1px solid var(--border-subtle)", borderRadius: 12, padding: "14px 16px", minWidth: 0 } as const;
+export const analyticTitleStyle = { margin: "0 0 10px", fontSize: 13, fontWeight: 800, color: "var(--text-strong)" } as const;
+export const analyticSmallStyle = { marginLeft: 6, fontSize: 11, fontWeight: 600, color: "var(--text-secondary)" } as const;
+export const analyticNoteStyle = { margin: 0, fontSize: 12, color: "var(--text-secondary)" } as const;
+
+/** O que um cartão analítico mostra quando os agregados não chegaram (carregando, sem permissão, erro ou sem servidor). */
+export function AggregatesFallback({ load }: { readonly load: ExitAggregatesLoad }) {
+  if (load.status === "loading") return <p style={analyticNoteStyle} aria-busy="true">Carregando…</p>;
+  if (load.status === "forbidden") return <p style={analyticNoteStyle}>Acesso não permitido.</p>;
+  if (load.status === "error") return <p style={analyticNoteStyle}>Não foi possível carregar os números do servidor.</p>;
+  return <p style={analyticNoteStyle}>{NO_SERVER_DATA}</p>;
+}
+
+/** Foco que vale no MESMO período dos agregados: o número da barra é o total da lista depois do clique. */
+export function withAggregatePeriod(aggregates: ExitAggregates, filters: Partial<ProcessesFilters>): Partial<ProcessesFilters> {
+  return { periodField: "exit", periodStart: aggregates.periodStart.slice(0, 10), periodEnd: aggregates.periodEnd.slice(0, 10), ...filters };
+}
+
+export function ExitQueueViewB(props: ExitQueueViewProps) {
+  const { queue, headerActions, focus, onFocus, onClearFocus, today, denied, error, otherQueueLink, yardId } = props;
+  const indicators = EXIT_INDICATORS[queue];
+  const specs = useMemo(() => exitIndicatorSpecs(queue, indicators.map((item) => item.key), today), [queue, indicators, today]);
+  const { counts } = useProcessCounts(specs, !denied);
+  const { load } = useExitAggregates(queue, yardId, !denied);
+  const aggregates = load.status === "ready" ? load.aggregates : null;
+  const isOther = queue === "other_destinations";
+
+  const trend = aggregates?.trend;
+  const trendText = trend
+    ? `${trend.delta > 0 ? "+" : ""}${trend.delta} em relação ao período anterior (${trend.current} agora, ${trend.previous} antes)`
+    : null;
+
+  return (
+    <div data-aparencia="B">
+      <ExitQueueHeader queue={queue} actions={denied ? null : headerActions} />
+      {denied ? (
+        <ExitForbidden queue={queue} />
+      ) : (
+        <>
+          <ProcessosBanners error={null} stale={props.stale} lastUpdatedAt={props.lastUpdatedAt} denied={false} onRetry={props.onRetry} />
+          <ExitIndicatorRow queue={queue} indicators={indicators} counts={counts} focus={focus} onFocus={onFocus} onClearFocus={onClearFocus} today={today} disabled={Boolean(error)} />
+          <p style={{ margin: "-4px 0 12px", fontSize: 12, color: "var(--text-secondary)" }}>
+            Tendência: <strong>{trendText ?? NO_SERVER_DATA}</strong>
+          </p>
+          <ExitRetry error={error} onRetry={props.onRetry} />
+
+          <div style={{ display: "grid", gridTemplateColumns: "1.1fr 1fr 1fr", gap: 12, marginBottom: 14 }}>
+            <section style={analyticCardStyle} aria-label={isOther ? "Saídas por mês" : "Ordens por mês"} data-grafico="saidas-por-mes">
+              <h3 style={analyticTitleStyle}>
+                {isOther ? "Saídas por mês" : "Ordens por mês"}
+                <small style={analyticSmallStyle}>últimos 6 meses</small>
+              </h3>
+              {aggregates ? (
+                <ColumnBars
+                  ariaLabel={isOther ? "Saídas por mês — filtrar a lista pelo mês" : "Ordens judiciais por mês — filtrar a lista pelo mês"}
+                  pressedKey={focus?.key.startsWith("month:") ? focus.key.slice(6) : null}
+                  onSelect={(month) => {
+                    const filters = monthFilters(month);
+                    if (filters) onFocus({ key: `month:${month}`, label: `Saídas em ${monthLongLabel(month)}`, filters });
+                  }}
+                  items={aggregates.monthlySeries.map((point) => {
+                    // O total do mês na fila: o servidor já separa outro destino e judicial; a fila O só conta o judicial.
+                    const bars = isOther
+                      ? [
+                          { tone: "inflow" as const, value: point.otherDestinations },
+                          { tone: "outflow" as const, value: point.judicial },
+                        ]
+                      : [{ tone: "outflow" as const, value: point.judicial }];
+                    return {
+                      key: point.month,
+                      label: monthShortLabel(point.month),
+                      ariaLabel: isOther
+                        ? `${monthLongLabel(point.month)}: ${point.otherDestinations} para outro destino e ${point.judicial} por ordem judicial — filtrar a lista`
+                        : `${monthLongLabel(point.month)}: ${point.judicial} por ordem judicial — filtrar a lista`,
+                      bars,
+                    };
+                  })}
+                />
+              ) : (
+                <AggregatesFallback load={load} />
+              )}
+              {aggregates && isOther ? (
+                <p style={{ ...analyticNoteStyle, marginTop: 6 }}>Azul: outro destino · roxo: ordem judicial.</p>
+              ) : null}
+            </section>
+
+            {isOther ? (
+              <section style={analyticCardStyle} aria-label="Para onde foram" data-grafico="para-onde-foram">
+                <h3 style={analyticTitleStyle}>
+                  Para onde foram<small style={analyticSmallStyle}>no período dos últimos 6 meses</small>
+                </h3>
+                {aggregates ? (
+                  <ProportionBars
+                    ariaLabel="Saídas por destino — filtrar a lista pelo destino"
+                    pressedKey={focus?.key.startsWith("dest:") ? focus.key.slice(5) : null}
+                    onSelect={(key) => {
+                      const bucket = aggregates.byDestination.find((item) => item.key === key);
+                      const filters = destinationFilters(key);
+                      if (bucket && filters) onFocus({ key: `dest:${key}`, label: `Destino: ${bucket.label}`, filters: withAggregatePeriod(aggregates, filters) });
+                    }}
+                    items={aggregates.byDestination.map((bucket) => ({
+                      key: bucket.key,
+                      label: bucket.label,
+                      value: bucket.count,
+                      displayValue: formatCount(bucket.count),
+                      color: DESTINATION_COLORS[bucket.key] ?? "var(--text-secondary)",
+                    }))}
+                  />
+                ) : (
+                  <AggregatesFallback load={load} />
+                )}
+              </section>
+            ) : (
+              <section style={analyticCardStyle} aria-label="Por vara" data-grafico="por-vara">
+                <h3 style={analyticTitleStyle}>
+                  Por vara<small style={analyticSmallStyle}>no período dos últimos 6 meses</small>
+                </h3>
+                {aggregates ? (
+                  aggregates.byCourt.length === 0 ? (
+                    <p style={analyticNoteStyle}>Nenhuma ordem no período.</p>
+                  ) : (
+                    <ProportionBars
+                      kind="list"
+                      ariaLabel="Ordens judiciais por vara"
+                      items={aggregates.byCourt.map((bucket) => ({
+                        key: bucket.key,
+                        label: bucket.label,
+                        value: bucket.count,
+                        displayValue: formatCount(bucket.count),
+                        color: "var(--color-status-pending)",
+                      }))}
+                    />
+                  )
+                ) : (
+                  <AggregatesFallback load={load} />
+                )}
+              </section>
+            )}
+
+            <section style={analyticCardStyle} aria-label={isOther ? "Dias no pátio até a saída" : "Dias no pátio até a ordem"} data-grafico="dias-no-patio">
+              <h3 style={analyticTitleStyle}>
+                {isOther ? "Dias no pátio até a saída" : "Dias no pátio até a ordem"}
+                <small style={analyticSmallStyle}>da entrada à saída</small>
+              </h3>
+              {aggregates ? (
+                <ColumnBars
+                  ariaLabel="Saídas por faixa de dias no pátio — filtrar a lista"
+                  pressedKey={focus?.key.startsWith("days:") ? focus.key.slice(5) : null}
+                  onSelect={(key) => {
+                    const bucket = aggregates.byYardDays.find((item) => item.key === key);
+                    const filters = yardDaysFilters(key);
+                    if (bucket && filters) onFocus({ key: `days:${key}`, label: `${bucket.label} no pátio`, filters: withAggregatePeriod(aggregates, filters) });
+                  }}
+                  items={aggregates.byYardDays.map((bucket, index) => ({
+                    key: bucket.key,
+                    label: bucket.label,
+                    ariaLabel: `${bucket.label}: ${formatCount(bucket.count)} saída(s) — filtrar a lista`,
+                    value: bucket.count,
+                    bars: [{ tone: YARD_DAY_TONES[index] ?? "age-critical", value: bucket.count }],
+                  }))}
+                />
+              ) : (
+                <AggregatesFallback load={load} />
+              )}
+            </section>
+          </div>
+
+          <ExitListCard {...props} />
+          <ExitQueueNotice queue={queue} otherQueueLink={otherQueueLink} />
+        </>
+      )}
+    </div>
+  );
+}
