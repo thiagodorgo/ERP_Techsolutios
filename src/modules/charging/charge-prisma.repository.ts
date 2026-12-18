@@ -352,7 +352,7 @@ export class PrismaChargeRepository implements ChargeRepository {
       SELECT COALESCE(SUM(total_amount), 0)::text AS total
       FROM process_charges
       WHERE tenant_id = ${input.tenantId}::uuid AND process_id = ${input.processId}::uuid
-        AND (id = ${removal.id}::uuid OR (kind = 'ADJUSTMENT' AND adjustment_of_charge_id = ${removal.id}::uuid))
+        AND (id = ${removal.id}::uuid OR (kind = 'ADJUSTMENT' AND adjustment_of_charge_id = ${removal.id}::uuid AND client_action_id IS NOT NULL))
     `;
     const deltaCents = Math.max(0, moneyToCents(target.amount) - moneyToCents(totals[0]?.total ?? "0"));
     if (deltaCents === 0 || input.readOnly) return { deltaCents };

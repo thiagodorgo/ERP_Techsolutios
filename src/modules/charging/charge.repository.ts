@@ -410,7 +410,7 @@ export class InMemoryChargeRepository implements ChargeRepository {
     const target = await resolveTarget(removal, context);
     if (!target) return { deltaCents: 0 };
     const currentCents = this.charges
-      .filter((line) => line.tenantId === input.tenantId && line.processId === input.processId && (line.id === removal.id || (line.kind === "ADJUSTMENT" && line.adjustmentOfChargeId === removal.id)))
+      .filter((line) => line.tenantId === input.tenantId && line.processId === input.processId && (line.id === removal.id || (line.kind === "ADJUSTMENT" && line.adjustmentOfChargeId === removal.id && line.clientActionId != null)))
       .reduce((sum, line) => sum + moneyToCents(line.totalAmount), 0);
     const deltaCents = Math.max(0, moneyToCents(target.amount) - currentCents);
     if (deltaCents === 0 || input.readOnly) return { deltaCents };

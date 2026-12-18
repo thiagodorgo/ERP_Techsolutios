@@ -205,6 +205,109 @@ if (!connectionString) {
       await teardown(h);
     }
   });
+
+  // EMENDA EM-QUITADA-2 (A-01, PR #939): ajuste manual (client_action_id NULL) fica fora da base do reajuste de saída.
+  const revertRelease = async (h: Harness, seed: { tenantId: string; processId: string }) => {
+    await h.client.$transaction(async (tx) => {
+      await tx.impoundRelease.updateMany({ where: { tenant_id: seed.tenantId, process_id: seed.processId }, data: { status: "REVOKED" } });
+      await tx.impoundProcess.update({ where: { id: seed.processId }, data: { status: "ACTIVE_CUSTODY", frozen_at: null } });
+    });
+  };
+  const shape = (rows: Awaited<ReturnType<typeof adjustmentRows>>) => rows.map((r) => [r.total_amount, r.client_action_id !== null]);
+
+  test("T-03c-PROBE-A: desconto manual preservado + tarifa igual não muda o saldo", async () => {
+    const h = await bootstrap(connectionString);
+    try {
+      const seed = await seedProcess(h, "100.00", "100.00");
+      await h.charge.createManual(seed.actor, seed.processId, { kind: "ADJUSTMENT", unit_amount: "20.00", total_amount: "-20.00", adjustment_of_charge_id: seed.removalId, description: "desconto autorizado" });
+      const antes = await h.charge.getStatement(seed.actor, seed.processId);
+      await h.release.start(seed.actor, seed.processId, { recipient_name: "Pessoa recebedora" });
+      const depois = await h.charge.getStatement(seed.actor, seed.processId);
+      assert.equal(antes.balance, "80.00");
+      assert.equal(depois.balance, "80.00", "tarifa igual não pode desfazer o desconto");
+      assert.deepEqual(shape(await adjustmentRows(h, seed)), [["-20.00", false]], "desconto intacto e nenhum reajuste");
+    } finally {
+      await teardown(h);
+    }
+  });
+
+  test("T-03c-PROBE-B: estorno total manual preservado + tarifa igual não muda o saldo", async () => {
+    const h = await bootstrap(connectionString);
+    try {
+      const seed = await seedProcess(h, "100.00", "100.00");
+      await h.charge.createManual(seed.actor, seed.processId, { kind: "ADJUSTMENT", unit_amount: "100.00", total_amount: "-100.00", adjustment_of_charge_id: seed.removalId, description: "remoção indevida estornada" });
+      const antes = await h.charge.getStatement(seed.actor, seed.processId);
+      await h.release.start(seed.actor, seed.processId, { recipient_name: "Pessoa recebedora" });
+      const depois = await h.charge.getStatement(seed.actor, seed.processId);
+      assert.equal(antes.balance, "0.00");
+      assert.equal(depois.balance, "0.00", "tarifa igual não pode desfazer o estorno");
+      assert.deepEqual(shape(await adjustmentRows(h, seed)), [["-100.00", false]], "estorno intacto e nenhum reajuste");
+    } finally {
+      await teardown(h);
+    }
+  });
+
+  test("T-03c-PROBE-C: acréscimo manual + tarifa maior cobra só a diferença de tarifa", async () => {
+    const h = await bootstrap(connectionString);
+    try {
+      const seed = await seedProcess(h, "100.00", "130.00");
+      await h.charge.createManual(seed.actor, seed.processId, { kind: "ADJUSTMENT", unit_amount: "50.00", total_amount: "50.00", adjustment_of_charge_id: seed.removalId, description: "acréscimo autorizado" });
+      await h.release.start(seed.actor, seed.processId, { recipient_name: "Pessoa recebedora" });
+      const rows = await adjustmentRows(h, seed);
+      assert.deepEqual(rows.filter((r) => r.client_action_id !== null).map((r) => r.total_amount), ["30.00"], "só a diferença de tarifa");
+      assert.deepEqual(rows.filter((r) => r.client_action_id === null).map((r) => r.total_amount), ["50.00"], "acréscimo manual intacto");
+      assert.equal((await h.charge.getStatement(seed.actor, seed.processId)).balance, "180.00");
+    } finally {
+      await teardown(h);
+    }
+  });
+
+  test("T-03c-PROBE-D: desconto manual + tarifa maior cobra só a diferença e mantém o desconto", async () => {
+    const h = await bootstrap(connectionString);
+    try {
+      const seed = await seedProcess(h, "100.00", "130.00");
+      await h.charge.createManual(seed.actor, seed.processId, { kind: "ADJUSTMENT", unit_amount: "20.00", total_amount: "-20.00", adjustment_of_charge_id: seed.removalId, description: "desconto autorizado" });
+      await h.release.start(seed.actor, seed.processId, { recipient_name: "Pessoa recebedora" });
+      assert.deepEqual(shape(await adjustmentRows(h, seed)), [["-20.00", false], ["30.00", true]]);
+      assert.equal((await h.charge.getStatement(seed.actor, seed.processId)).balance, "110.00");
+    } finally {
+      await teardown(h);
+    }
+  });
+
+  test("T-03c-PROBE-E: desconto manual + tarifa maior, abrir→revogar→abrir não dobra nem re-soma", async () => {
+    const h = await bootstrap(connectionString);
+    try {
+      const seed = await seedProcess(h, "100.00", "130.00");
+      await h.charge.createManual(seed.actor, seed.processId, { kind: "ADJUSTMENT", unit_amount: "20.00", total_amount: "-20.00", adjustment_of_charge_id: seed.removalId, description: "desconto autorizado" });
+      await h.release.start(seed.actor, seed.processId, { recipient_name: "Pessoa recebedora" });
+      await revertRelease(h, seed);
+      await h.release.start(seed.actor, seed.processId, { recipient_name: "Pessoa recebedora" });
+      assert.deepEqual(shape(await adjustmentRows(h, seed)), [["-20.00", false], ["30.00", true]]);
+      assert.equal((await h.charge.getStatement(seed.actor, seed.processId)).balance, "110.00");
+    } finally {
+      await teardown(h);
+    }
+  });
+
+  test("T-03c-PROBE-F: dispensa manual do reajuste sobrevive a revogar→abrir", async () => {
+    const h = await bootstrap(connectionString);
+    try {
+      const seed = await seedProcess(h, "100.00", "130.00");
+      await h.release.start(seed.actor, seed.processId, { recipient_name: "Pessoa recebedora" });
+      assert.equal(typeof (await adjustmentId(h, seed)), "string");
+      await h.charge.createManual(seed.actor, seed.processId, { kind: "ADJUSTMENT", unit_amount: "30.00", total_amount: "-30.00", adjustment_of_charge_id: seed.removalId, description: "dispensa do reajuste de saída" });
+      const antes = await h.charge.getStatement(seed.actor, seed.processId);
+      await revertRelease(h, seed);
+      await h.release.start(seed.actor, seed.processId, { recipient_name: "Pessoa recebedora" });
+      const depois = await h.charge.getStatement(seed.actor, seed.processId);
+      assert.equal(antes.balance, "100.00");
+      assert.equal(depois.balance, "100.00", "a dispensa manual não pode ser desfeita");
+      assert.deepEqual(shape(await adjustmentRows(h, seed)), [["30.00", true], ["-30.00", false]]);
+    } finally {
+      await teardown(h);
+    }
+  });
 }
 
 type Harness = Awaited<ReturnType<typeof bootstrap>>;
