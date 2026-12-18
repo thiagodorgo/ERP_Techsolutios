@@ -1,5 +1,6 @@
 import { env } from "../../config/env.js";
 import { createMemoryChargeService } from "../charging/charge.service.js";
+import { reconcileRemovalToExit } from "../charging/charge.accrual.service.js";
 import { buildPrismaChargeTermItemsReader, createMemoryChargeTermItemsReader } from "../charging/charge.term-items.js";
 import type { AccrueProcessResult, ReleaseChargeState } from "../charging/charge.types.js";
 import type { ImpoundRepository } from "../impound/impound.repository.js";
@@ -84,6 +85,13 @@ function parseRevertReference(value: unknown): string {
 // Port do estado do ledger p/ o gate I5 (dono = charging). Injetado no runtime; testável por DI.
 export type ReleaseChargeStatePort = (tenantId: string, processId: string, now: Date) => Promise<ReleaseChargeState | undefined>;
 export type ReleaseCloseDailiesPort = (tenantId: string, processId: string, now: Date, actorId?: string) => Promise<AccrueProcessResult>;
+export type ReleaseReconcileRemovalExitPort = (
+  tenantId: string,
+  processId: string,
+  releaseId: string,
+  now: Date,
+  actorId?: string,
+) => Promise<{ readonly deltaCents: number }>;
 
 // J-624 C1-01: só o portão 1 (legalidade) de resolveTransition, com o portão 2 neutro. Roda ANTES do fechamento
 // das diárias, para que uma chamada recusada pelo estado do processo não escreva no livro.
@@ -107,6 +115,7 @@ export class ReleaseService {
     private readonly parties?: ReleasePartiesPort,
     private readonly termReaders?: ReleaseTermReaders,
     private readonly yardExitProof?: YardExitProofPort,
+    private readonly reconcileRemovalExit?: ReleaseReconcileRemovalExitPort,
   ) {}
 
   // B-GRV-RELEASE-FAIL-CLOSED — a alçada é obrigatória: sem o leitor injetado a operação recusa com 503 próprio
@@ -472,6 +481,7 @@ export class ReleaseService {
     if (!view) {
       throw new ReleaseError(404, "RELEASE_NOT_FOUND", "release_not_found", "No release in progress for this process.");
     }
+    await this.reconcileRemovalExit?.(actor.tenantId, normalizedId, view.release.id, occurredAt, actor.userId);
     resolveTransition(process, "RELEASED", { releaseGate: LEGALITY_ONLY_CONSUME_GATE });
     const chargeState = await this.chargeState(actor.tenantId, normalizedId, occurredAt);
     const consumeChargeState = chargeState;
@@ -629,6 +639,7 @@ const memoryReleaseRepository = new InMemoryReleaseRepository(
   },
   (input) => memoryChargeService.accrueProcess(input.tenantId, input.processId, input.occurredAt, input.actorId),
   (tenantId, processId) => memoryChargeService.getReleaseChargeState(tenantId, processId, new Date()),
+  (input) => memoryChargeService.reconcileRemovalToExit(input),
 );
 let defaultReleaseServicePromise: Promise<ReleaseService> | undefined;
 let memoryTermAccessScopes: UserAccessScopeReader | undefined;
@@ -672,6 +683,8 @@ export function createMemoryReleaseService(): ReleaseService {
     (tenantId, processId, now, actorId) => memoryChargeService.accrueProcess(tenantId, processId, now, actorId),
     createMemoryProcessPartyService(),
     memoryReleaseTermReaders(),
+    undefined,
+    (tenantId, processId, releaseId, now, actorId) => memoryChargeService.reconcileRemovalToExit({ tenantId, processId, releaseId, occurredAt: now, actorId }),
   );
 }
 
@@ -736,6 +749,7 @@ async function createPrismaReleaseService(): Promise<ReleaseService> {
       }
       return true;
     },
+    (tenantId, processId, releaseId, now, actorId) => reconcileRemovalToExit({ tenantId, processId, releaseId, occurredAt: now, actorId }, prisma),
   );
 }
 

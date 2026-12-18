@@ -17,7 +17,7 @@ import type { TariffResolver } from "../tariffs/tariff-resolution.js";
 import { RlsPrismaChargeRepository } from "./charge-prisma.repository.js";
 import { getMemoryChargeCommentListForTerm, PrismaCommentRepository } from "./charge.comments.js";
 import { formatHundredths, termHundredths, toHundredths } from "./charge.item-terms.js";
-import { dailyNetCents } from "./charge.repository.js";
+import { dailyNetCents, isRemovalExitAdjustment } from "./charge.repository.js";
 import { ChargeService, createMemoryChargeService } from "./charge.service.js";
 import { ChargeError, type ChargeKind, type ProcessCharge } from "./charge.types.js";
 import { moneyToCents } from "./charge.validators.js";
@@ -141,7 +141,9 @@ export function buildChargeTermItems(input: ChargeTermItemsInput): ChargeTermIte
     if (line.kind === "ADJUSTMENT") continue;
     const kind = line.kind;
     const adjustments = lines.filter((other) => other.kind === "ADJUSTMENT" && other.adjustmentOfChargeId === line.id);
-    const netCents = dailyNetCents(line.id, lines);
+    const exitAdjustments = adjustments.filter(isRemovalExitAdjustment);
+    const netCents = dailyNetCents(line.id, lines)
+      + (kind === "REMOVAL" ? exitAdjustments.reduce((sum, adjustment) => sum + moneyToCents(adjustment.totalAmount), 0) : 0);
     if (adjustments.length > 0 && netCents === 0) continue;
     const quantityHundredths = toHundredths(line.quantity);
 
@@ -186,7 +188,9 @@ export function buildChargeTermItems(input: ChargeTermItemsInput): ChargeTermIte
       kind,
       name: resolveName(line, kind, catalog),
       billingModeLabel: resolveLabel(line, kind),
-      unitAmount: formatHundredths(toHundredths(line.unitAmount)),
+      unitAmount: kind === "REMOVAL" && exitAdjustments.length > 0
+        ? formatHundredths(netCents)
+        : formatHundredths(toHundredths(line.unitAmount)),
       // R-T5 — teto do catálogo, só se maior que zero.
       maxHundredths: capHundredths > 0 ? capHundredths : null,
       memberIds: new Set([line.id, ...adjustments.map((adjustment) => adjustment.id)]),

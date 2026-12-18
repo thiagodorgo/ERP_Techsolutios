@@ -44,9 +44,16 @@ import {
   parseOptionalSearch,
   parseOptionalStatus,
   parseRequiredUuid,
+  parseWorkshopFlag,
+  parseWorkshopSpecialties,
   readAccessScopesField,
   readOptionalBoolean,
 } from "./supplier.validators.js";
+import { SupplierError } from "./supplier.types.js";
+
+// B-FROTA-COMPRAS fatia (a) — marcar/desmarcar oficina e editar especialidades exige a chave NOVA
+// `suppliers:workshop`, que nasce BLOQUEADA (nenhum papel a recebe; concessão explícita por pessoa).
+export const SUPPLIER_WORKSHOP_PERMISSION = "suppliers:workshop";
 
 type RawRecord = Record<string, unknown>;
 
@@ -79,6 +86,10 @@ export class SupplierService {
   async create(actor: SupplierActorContext, body: RawRecord): Promise<Supplier> {
     // Tenant vem SEMPRE do ator autenticado; tenant_id no body é ignorado.
     const { desired } = readAccessScopesField(body);
+    const workshop = readWorkshopFields(actor, body);
+    const isWorkshop = workshop.isWorkshop ?? false;
+    const workshopSpecialties = workshop.specialties ?? [];
+    assertWorkshopConsistency(isWorkshop, workshopSpecialties);
     const input: CreateSupplierInput = {
       tenantId: actor.tenantId,
       name: parseName(body.name),
@@ -87,6 +98,8 @@ export class SupplierService {
       phone: parseOptionalPhone(body.phone),
       address: parseOptionalAddress(body.address),
       category: parseOptionalCategory(body.category),
+      isWorkshop,
+      workshopSpecialties,
       notes: parseOptionalNotes(body.notes),
       status: parseOptionalStatus(body.status) ?? "active",
       isActive: readOptionalBoolean(body.is_active ?? body.isActive) ?? true,
@@ -112,6 +125,7 @@ export class SupplierService {
   async update(actor: SupplierActorContext, supplierId: string, body: RawRecord): Promise<Supplier> {
     const id = parseRequiredUuid(supplierId, "supplierId");
     const { hasAccessScopes, desired } = readAccessScopesField(body);
+    const workshop = readWorkshopFields(actor, body);
     const common: SupplierCommonUpdate = compact({
       name: body.name === undefined ? undefined : parseName(body.name),
       document: parseOptionalDocument(body.document),
@@ -136,6 +150,8 @@ export class SupplierService {
       if (isLinkedDriver && hasAccessScopes) throw supplierForbiddenError();
       const scope = await unit.resolveWriteScope();
       if (hasAccessScopes) await assertDesiredScopes(unit, scope, desired);
+      const workshopChange = resolveWorkshopUpdate(visibleCurrent, workshop);
+      Object.assign(common, workshopChange);
       let current: Supplier = visibleCurrent;
       if (Object.keys(common).length > 0) {
         current = await unit.updateSupplier(id, common, actor.userId);
@@ -218,6 +234,49 @@ function projectAccessScopes(
   if (access.isLinkedDriver) return [];
   const activeScopes = links.filter((link) => link.isActive).map((link) => ({ type: link.type, resourceId: link.resourceId }));
   return activeScopes.filter(item => isManageableSupplierScope(scope, item));
+}
+
+// ── Oficina (B-FROTA-COMPRAS fatia (a)) ─────────────────────────────────────────────────────────
+
+type WorkshopFields = { readonly isWorkshop?: boolean; readonly specialties?: string[] };
+
+// Campo presente (em camelCase ou snake_case) = intenção de mexer na oficina → exige a chave nova (403
+// antes de qualquer leitura ou escrita). Ausente = omissão.
+function readWorkshopFields(actor: SupplierActorContext, body: RawRecord): WorkshopFields {
+  const flagKey = Object.hasOwn(body, "isWorkshop") ? "isWorkshop" : Object.hasOwn(body, "is_workshop") ? "is_workshop" : null;
+  const specialtiesKey = Object.hasOwn(body, "workshopSpecialties")
+    ? "workshopSpecialties"
+    : Object.hasOwn(body, "workshop_specialties")
+      ? "workshop_specialties"
+      : null;
+  if (flagKey === null && specialtiesKey === null) return {};
+  if (!(actor.permissions as readonly string[]).includes(SUPPLIER_WORKSHOP_PERMISSION)) {
+    throw new SupplierError(403, "SUPPLIER_FORBIDDEN", "workshop_permission_required", "Permission to manage workshops is required.");
+  }
+  return {
+    ...(flagKey !== null ? { isWorkshop: parseWorkshopFlag(body[flagKey]) } : {}),
+    ...(specialtiesKey !== null ? { specialties: parseWorkshopSpecialties(body[specialtiesKey]) } : {}),
+  };
+}
+
+// Especialidade só existe em oficina (estado FINAL). Desmarcar a oficina sem lista limpa as especialidades.
+function resolveWorkshopUpdate(current: Supplier, change: WorkshopFields): Partial<SupplierCommonUpdate> {
+  if (change.isWorkshop === undefined && change.specialties === undefined) return {};
+  const isWorkshop = change.isWorkshop ?? current.isWorkshop;
+  const specialties = change.specialties ?? (isWorkshop ? [...current.workshopSpecialties] : []);
+  assertWorkshopConsistency(isWorkshop, specialties);
+  return { isWorkshop, workshopSpecialties: specialties };
+}
+
+function assertWorkshopConsistency(isWorkshop: boolean, specialties: readonly string[]): void {
+  if (!isWorkshop && specialties.length > 0) {
+    throw new SupplierError(
+      422,
+      "SUPPLIER_INVALID",
+      "workshop_specialties_require_workshop",
+      "Workshop specialties require the supplier to be marked as a workshop.",
+    );
+  }
 }
 
 function buildListFilters(input: ListSupplierInput): Prisma.SupplierWhereInput {
