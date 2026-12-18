@@ -60,6 +60,11 @@ const RETURNED_UNDELIVERED_SQL = Prisma.sql`COALESCE((
         LIMIT 1
       ), 'DELIVERED') <> 'DELIVERED'`;
 
+// B-LEG-M13-05a — ordem canônica das notificações: vencimento DESC, desempate id ASC. Fragmento ÚNICO compartilhado
+// por listTrail e pelo braço vivo do relatório de editais, para que a mutação M-ED-04 (remover o desempate `id`)
+// afete AMBAS as leituras sem duplicar o literal (âncora medida 1× via grep).
+const NOTIFICATION_STABLE_ORDER = Prisma.sql`ORDER BY pn.due_at DESC, pn.id ASC`;
+
 // Repositório de baixo nível sobre um executor de tx. markDue/issue/waive rodam FOR UPDATE do processo + INSERT/
 // UPDATE da projeção + append do CustodyEvent NOTIFICATION (RÉPLICA FIEL de charge-prisma:appendChargeEventTx
 // reusando só as PURAS computeEventHash/genesisHash — D-Ω5P-NOTIF-01: NÃO edita o código probatório mergeado do
@@ -351,7 +356,7 @@ export class PrismaNotificationRepository implements NotificationRepository {
         AND (${plate}::text IS NULL OR regexp_replace(upper(coalesce(ip.vehicle_plate, '')), '[^0-9A-Z]', '', 'g') LIKE '%' || ${plate}::text || '%')
         AND (${delivery}::text IS DISTINCT FROM 'awaiting_return' OR ${AWAITING_RETURN_SQL})
         AND (${delivery}::text IS DISTINCT FROM 'returned_undelivered' OR ${RETURNED_UNDELIVERED_SQL})
-      ORDER BY pn.due_at DESC, pn.id ASC
+      ${NOTIFICATION_STABLE_ORDER}
       LIMIT ${query.pageSize} OFFSET ${offset}
     `;
     const totals = await this.client.$queryRaw<Array<{ total: number }>>`
@@ -372,6 +377,49 @@ export class PrismaNotificationRepository implements NotificationRepository {
       })),
       total: Number(totals[0]?.total ?? 0),
     };
+  }
+
+  // B-LEG-M13-05a — braço vivo do edital mensal: notificações COMPLEMENTARY_EDICT do mês civil (intervalo semi-aberto
+  // local [from, toExclusive)), escopo branch/pátio (espelho EXATO de report.repository) e/ou unidade (espelho EXATO de
+  // authority-portal-queue). Conjunto COMPLETO ordenado (sem LIMIT/OFFSET): a paginação e a mesclagem com o braço
+  // histórico vivem no repositório do relatório. Escopo ausente = organização inteira; escopo/vetor vazio = [] fail-closed.
+  async listEdictNotifications(input: EdictNotificationQuery): Promise<EdictNotificationRow[]> {
+    const unitIds = input.unitIds ? [...input.unitIds] : undefined;
+    if (unitIds !== undefined && unitIds.length === 0) return [];
+    const conditions: Prisma.Sql[] = [
+      Prisma.sql`pn.tenant_id = ${input.tenantId}::uuid`,
+      Prisma.sql`pn.kind = ${input.kind}`,
+      Prisma.sql`pn.due_at >= ${input.from}`,
+      Prisma.sql`pn.due_at < ${input.toExclusive}`,
+    ];
+    if (input.status) conditions.push(Prisma.sql`pn.status = ${input.status}`);
+    if (input.allowedBranchIds || input.allowedYardIds) {
+      const branchIds = [...(input.allowedBranchIds ?? [])];
+      const yardIds = [...(input.allowedYardIds ?? [])];
+      if (branchIds.length === 0 && yardIds.length === 0) {
+        conditions.push(Prisma.sql`FALSE`); // fail-closed: filtros presentes mas vazios
+      } else {
+        const scopeOr: Prisma.Sql[] = [];
+        if (branchIds.length > 0) scopeOr.push(Prisma.sql`COALESCE(ip.branch_id, y.branch_id) = ANY(${branchIds}::uuid[])`);
+        if (yardIds.length > 0) scopeOr.push(Prisma.sql`ip.yard_id = ANY(${yardIds}::uuid[])`);
+        conditions.push(Prisma.sql`(${Prisma.join(scopeOr, " OR ")})`);
+      }
+    }
+    const unitJoin = unitIds ? Prisma.sql`JOIN work_orders wo ON wo.tenant_id = ip.tenant_id AND wo.id = ip.service_order_id` : Prisma.sql``;
+    if (unitIds) conditions.push(Prisma.sql`wo.authority_unit_id = ANY(${unitIds}::uuid[])`);
+    return this.client.$queryRaw<EdictNotificationRow[]>`
+      SELECT pn.id, pn.process_id, pn.status, pn.channel, pn.due_at,
+             ip.removal_document_number, ip.owner_name, ip.vehicle_plate, ip.vehicle_chassis,
+             ip.vehicle_brand, ip.vehicle_model, ip.vehicle_color,
+             fi.name AS creditor_name
+      FROM process_notifications pn
+      JOIN impound_processes ip ON ip.tenant_id = pn.tenant_id AND ip.id = pn.process_id
+      LEFT JOIN financial_institutions fi ON fi.tenant_id = ip.tenant_id AND fi.id = ip.financial_institution_id
+      LEFT JOIN yards y ON y.tenant_id = ip.tenant_id AND y.id = ip.yard_id
+      ${unitJoin}
+      WHERE ${Prisma.join(conditions, " AND ")}
+      ${NOTIFICATION_STABLE_ORDER}
+    `;
   }
 
   async countTrailByStatus(tenantId: string, filter: Pick<TrailQuery, "kind" | "plate">): Promise<TrailCounts> {
@@ -485,6 +533,10 @@ export class RlsPrismaNotificationRepository implements NotificationRepository {
 
   listTrail(tenantId: string, query: TrailQuery): Promise<TrailPage> {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaNotificationRepository(tx).listTrail(tenantId, query));
+  }
+
+  listEdictNotifications(input: EdictNotificationQuery): Promise<EdictNotificationRow[]> {
+    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaNotificationRepository(tx).listEdictNotifications(input));
   }
 
   countTrailByStatus(tenantId: string, filter: Pick<TrailQuery, "kind" | "plate">): Promise<TrailCounts> {
@@ -691,6 +743,36 @@ type TrailRow = NotificationRecord & {
   readonly vehicle_color: string | null;
   readonly entered_at: Date | null;
   readonly process_status: string;
+};
+
+// B-LEG-M13-05a — braço vivo do relatório de editais: consulta LEAN (só as colunas do documento+lista) com escopo
+// espelhado de report.repository (branch/pátio) e authority-portal-queue (unidade via work_orders). NÃO pagina aqui:
+// o conjunto é pequeno por contrato e o repositório do relatório mescla com o braço histórico ANTES do serviço fatiar.
+export type EdictNotificationQuery = {
+  readonly tenantId: string;
+  readonly kind: string; // sempre 'COMPLEMENTARY_EDICT' (fixo no contrato 05a)
+  readonly from: Date;
+  readonly toExclusive: Date;
+  readonly status?: string;
+  readonly allowedBranchIds?: readonly string[];
+  readonly allowedYardIds?: readonly string[];
+  readonly unitIds?: readonly string[];
+};
+
+export type EdictNotificationRow = {
+  readonly id: string;
+  readonly process_id: string;
+  readonly status: string;
+  readonly channel: string | null;
+  readonly due_at: Date;
+  readonly removal_document_number: string | null;
+  readonly owner_name: string | null;
+  readonly creditor_name: string | null;
+  readonly vehicle_plate: string | null;
+  readonly vehicle_chassis: string | null;
+  readonly vehicle_brand: string | null;
+  readonly vehicle_model: string | null;
+  readonly vehicle_color: string | null;
 };
 
 function toVehicleSummary(row: {
