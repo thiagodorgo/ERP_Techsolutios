@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m10-03-tow-intake-t13",
+  "reason": "Registra as sete novas chaves do recibo e da unidade transacional de conclusão da pré-entrada.",
+  "decisionRef": "B-LEG-M10-03",
+  "operations": [
+    { "kind": "add", "key": "L1\tsrc/modules/work-orders/work-order-prisma.repository.ts\tPrismaWorkOrderRepository.runTowIntakeCompletionUnit\ttx\tRAW-SQL($queryRaw)\twork_orders\t$TRANSACTION-SEM-SETTER-PROVADO\t×1", "reason": "Trava a OS por tenant_id e id antes da conclusão, no contexto de withTenantRls." },
+    { "kind": "add", "key": "L1\tsrc/modules/work-orders/work-order-prisma.repository.ts\tPrismaWorkOrderRepository.runTowIntakeCompletionUnit\ttx.towIntakeActionReceipt\ttowIntakeActionReceipt.create\ttow_intake_action_receipts\t$TRANSACTION-SEM-SETTER-PROVADO\t×1", "reason": "Grava recibo de ação com tenant_id na unidade da conclusão sob withTenantRls." },
+    { "kind": "add", "key": "L1\tsrc/modules/work-orders/work-order-prisma.repository.ts\tPrismaWorkOrderRepository.runTowIntakeCompletionUnit\ttx.towIntakeActionReceipt\ttowIntakeActionReceipt.findUnique\ttow_intake_action_receipts\t$TRANSACTION-SEM-SETTER-PROVADO\t×1", "reason": "Relê recibo pela PK tenant_id, actor_user_id e client_action_id sob withTenantRls." },
+    { "kind": "add", "key": "L1\tsrc/modules/work-orders/work-order-prisma.repository.ts\tPrismaWorkOrderRepository.runTowIntakeCompletionUnit\ttx.workOrder\tworkOrder.findFirst\twork_orders\t$TRANSACTION-SEM-SETTER-PROVADO\t×2", "reason": "Relê a OS sob trava pelo tenant_id e id; replay relê a mesma OS." },
+    { "kind": "add", "key": "L1\tsrc/modules/work-orders/work-order-prisma.repository.ts\tPrismaWorkOrderRepository.runTowIntakeCompletionUnit\ttx.workOrder\tworkOrder.updateManyAndReturn\twork_orders\t$TRANSACTION-SEM-SETTER-PROVADO\t×1", "reason": "Conclui somente a OS do tenant_id e id na mesma unidade do recibo." },
+    { "kind": "add", "key": "L1\tsrc/modules/work-orders/work-order-prisma.repository.ts\tPrismaWorkOrderRepository.runTowIntakeCompletionUnit\ttx.workOrderEvent\tworkOrderEvent.create\twork_order_events\t$TRANSACTION-SEM-SETTER-PROVADO\t×1", "reason": "Cria evento com tenant_id e work_order_id na mesma unidade da conclusão." },
+    { "kind": "add", "key": "L2\tsrc/modules/work-orders/work-order-prisma.repository.ts\tnew PrismaApprovalRepository(tx)\t$TRANSACTION-SEM-SETTER-PROVADO\t×1", "reason": "Aprovação usa o tx da unidade da OS no invólucro withTenantRls." }
+  ]
+}

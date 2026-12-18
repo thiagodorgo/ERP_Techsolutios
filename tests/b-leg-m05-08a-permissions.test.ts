@@ -105,7 +105,7 @@ test("M05-08a T-A12: catálogo e grants são exatamente os do plano (32 pares, t
     for (const key of KEYS) assert.equal(ROLE_PERMISSIONS[role].includes(key as never), false, `${role} sem ${key}`);
   }
   for (const admin of ADMINS) for (const key of KEYS) assert.equal((ROLE_PERMISSIONS[admin] as readonly string[]).includes(key), false, `${admin} nasce bloqueado em ${key}`);
-  // tenant_admin foi liberado pelo dono (decisoes-dono.md:1393): as 4 chaves entram por lista explícita.
+// tenant_admin foi liberado pelo dono (decisoes-dono.md:1393): as 4 chaves entram por lista explícita.
   for (const key of KEYS) assert.equal((ROLE_PERMISSIONS.tenant_admin as readonly string[]).includes(key), true, `tenant_admin com ${key}`);
   assert.deepEqual([...PRESENTATION_ADMIN_BORN_BLOCKED].sort(), [...KEYS].sort());
   assert.deepEqual([...PRESENTATION_BORN_BLOCKED_ROLES].sort(), [...ADMINS].sort());

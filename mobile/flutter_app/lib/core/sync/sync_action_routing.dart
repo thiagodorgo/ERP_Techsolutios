@@ -55,6 +55,7 @@ const syncActionRoutes = <String, SyncActionRoute>{
   WorkOrderSyncActionTypes.assign: SyncActionRoute.replay,
   WorkOrderSyncActionTypes.approvalRequest: SyncActionRoute.replay,
   WorkOrderSyncActionTypes.unableToStart: SyncActionRoute.replay,
+  WorkOrderSyncActionTypes.towIntake: SyncActionRoute.replay,
   // Constante sem produtor no app.
   WorkOrderSyncActionTypes.evidenceAttach: SyncActionRoute.unroutable,
   // Despesas (`ExpenseSyncActionTypes.backendSupported`; o comprovante sai pela rota multipart).
