@@ -28,7 +28,7 @@ const TABLE = "process_document_prints";
 // `some(regex)` — regra do dono.
 const EXPECTED_CONSTRAINTS: Record<string, string> = {
   process_document_prints_type_chk:
-    "CHECK ((document_type = ANY (ARRAY['TRANSPORT_AUTHORIZATION'::text, 'DRIVER_TERM'::text, 'REPAIR_SHOP_TERM'::text])))",
+    "CHECK ((document_type = ANY (ARRAY['TRANSPORT_AUTHORIZATION'::text, 'DRIVER_TERM'::text, 'REPAIR_SHOP_TERM'::text, 'RELEASE_RECEIPT'::text, 'AUCTION_COMMITMENT_TERM'::text, 'REPAIR_PRESENTATION_TERM'::text, 'JUDICIAL_RELEASE_TERM'::text])))",
   process_document_prints_role_chk:
     "CHECK (((party_role IS NULL) OR (party_role = ANY (ARRAY['DRIVER'::text, 'REPAIR_SHOP_CONTACT'::text, 'TRANSPORTER'::text]))))",
   process_document_prints_role_pair_chk: "CHECK (((party_role IS NULL) = (party_role_id IS NULL)))",
@@ -40,6 +40,8 @@ const EXPECTED_CONSTRAINTS: Record<string, string> = {
     "FOREIGN KEY (tenant_id, party_id) REFERENCES parties(tenant_id, id) ON UPDATE CASCADE ON DELETE RESTRICT",
   process_document_prints_tenant_id_party_role_id_fkey:
     "FOREIGN KEY (tenant_id, party_role_id) REFERENCES process_party_roles(tenant_id, id) ON UPDATE CASCADE ON DELETE RESTRICT",
+  process_document_prints_tenant_id_versioned_document_id_fkey:
+    "FOREIGN KEY (tenant_id, versioned_document_id) REFERENCES impound_process_documents(tenant_id, id) ON UPDATE CASCADE ON DELETE RESTRICT",
 };
 const EXPECTED_INDEXES: Record<string, string> = {
   process_document_prints_tenant_id_id_key:
@@ -454,9 +456,19 @@ if (!connectionString) {
       await expectSqlState(client, "document_type fora do conjunto", "23514", INSERT_PRINT, [
         fx.tenantA, fx.processActive, "REPAIR_AUTHORIZATION", fx.driverA, null, null, fx.userA,
       ]);
+      await expectSqlState(client, "document_type fora do conjunto (sentinela)", "23514", INSERT_PRINT, [
+        fx.tenantA, fx.processActive, "UNKNOWN_DOCUMENT_TYPE", fx.driverA, null, null, fx.userA,
+      ]);
       await expectSqlState(client, "party_role fora do conjunto", "23514", INSERT_PRINT, [
         fx.tenantA, fx.processActive, "DRIVER_TERM", fx.driverA, "OWNER", fx.driverRoleA, fx.userA,
       ]);
+      // Controle positivo: cada um dos quatro tipos novos da 12a grava (ROLLBACK para não deixar resíduo).
+      await client.query("BEGIN");
+      await client.query(INSERT_PRINT, [fx.tenantA, fx.processActive, "RELEASE_RECEIPT", fx.driverA, null, null, fx.userA]);
+      await client.query(INSERT_PRINT, [fx.tenantA, fx.processActive, "AUCTION_COMMITMENT_TERM", fx.driverA, null, null, fx.userA]);
+      await client.query(INSERT_PRINT, [fx.tenantA, fx.processActive, "REPAIR_PRESENTATION_TERM", fx.driverA, null, null, fx.userA]);
+      await client.query(INSERT_PRINT, [fx.tenantA, fx.processActive, "JUDICIAL_RELEASE_TERM", fx.driverA, null, null, fx.userA]);
+      await client.query("ROLLBACK");
     });
   });
 

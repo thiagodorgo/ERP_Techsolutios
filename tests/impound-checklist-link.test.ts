@@ -8,6 +8,7 @@ process.env.CORE_SAAS_PERSISTENCE = "memory";
 process.env.LOG_LEVEL = "silent";
 
 import {
+  ImpoundChecklistLinkService,
   createMemoryImpoundChecklistLinkService,
   getMemoryImpoundChecklistLinkRepositoryForTests,
   resetImpoundChecklistLinkRuntimeForTests,
@@ -375,6 +376,65 @@ test("listChecklistRuns: processo inexistente -> 404", async () => {
   await assert.rejects(
     () => service.listChecklistRuns(tenantActor, randomUUID()),
     (error: unknown) => error instanceof ImpoundChecklistLinkError && error.statusCode === 404,
+  );
+});
+
+test("T-01/T-01b: listar e vincular checklist respeitam o pátio do ator sem revelar processo fora do recorte", async () => {
+  const { repository } = setup();
+  const tenantActor = actor();
+  const ownYardId = randomUUID();
+  const otherYardId = randomUUID();
+  const ownProcessId = randomUUID();
+  const otherProcessId = randomUUID();
+  const ownRunId = randomUUID();
+  const otherRunId = randomUUID();
+
+  repository.registerYardProcessForTests(tenantActor.tenantId, ownProcessId, "LIGHT", { yardId: ownYardId });
+  repository.registerYardProcessForTests(tenantActor.tenantId, otherProcessId, "LIGHT", { yardId: otherYardId });
+  for (const runId of [ownRunId, otherRunId]) {
+    repository.registerChecklistRunForTests({
+      id: runId,
+      tenantId: tenantActor.tenantId,
+      templateId: randomUUID(),
+      templateVersion: 1,
+      status: "completed",
+      startedAt: new Date(),
+    });
+  }
+
+  const yardScoped = new ImpoundChecklistLinkService(repository, undefined, {
+    listByUserForTenant: async () => [{ scope_type: "YARD", yard_id: ownYardId }],
+  });
+  const organizationWide = new ImpoundChecklistLinkService(repository, undefined, {
+    listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }],
+  });
+
+  for (const operation of [
+    () => yardScoped.listChecklistRuns(tenantActor, otherProcessId),
+    () => yardScoped.linkChecklistRun(tenantActor, otherProcessId, { checklistRunId: otherRunId }),
+  ]) {
+    await assert.rejects(
+      operation,
+      (error: unknown) =>
+        error instanceof ImpoundChecklistLinkError &&
+        error.statusCode === 404 &&
+        error.reason === "process_not_found",
+    );
+  }
+  assert.deepEqual(
+    await repository.listChecklistRunsForProcess(tenantActor.tenantId, otherProcessId),
+    [],
+    "a recusa do vínculo fora do pátio não pode criar efeito residual",
+  );
+
+  await yardScoped.linkChecklistRun(tenantActor, ownProcessId, { checklistRunId: ownRunId });
+  assert.equal((await yardScoped.listChecklistRuns(tenantActor, ownProcessId)).length, 1, "o próprio pátio permanece acessível");
+
+  await organizationWide.linkChecklistRun(tenantActor, otherProcessId, { checklistRunId: otherRunId });
+  assert.equal(
+    (await organizationWide.listChecklistRuns(tenantActor, otherProcessId)).length,
+    1,
+    "o escopo da organização inteira mantém o comportamento anterior",
   );
 });
 

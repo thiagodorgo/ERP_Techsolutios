@@ -58,8 +58,8 @@ describe("T04B-26 — permissão nova bloqueada por padrão", () => {
     }
   });
 
-  it("lista de exclusão nominal contém só a chave da 04b", () => {
-    assert.deepEqual([...DELEGATED_ONLY_PERMISSIONS], ["impound:record_entry_inspection"]);
+  it("lista de exclusão nominal contém as chaves delegated-only (04b e 12a)", () => {
+    assert.deepEqual([...DELEGATED_ONLY_PERMISSIONS], ["impound:record_entry_inspection", "screen:patios:termos:imprimir"]);
   });
 });
 

@@ -2,14 +2,18 @@ import { env } from "../../config/env.js";
 import { createDefaultAttachmentService } from "../attachments/attachment.service.js";
 import { USER_TERM_IDENTITY_ENTITY_TYPE } from "../attachments/attachment.types.js";
 import { createCoreSaasService } from "../core-saas/core-saas-runtime.js";
+import { DOCUMENT_TYPE_LABELS } from "./impound.document.dto.js";
 import { InMemoryImpoundDocumentRepository, type ImpoundDocumentRepository } from "./impound.document.repository.js";
 import {
   ImpoundDocumentError,
   assertSafeDocumentPayload,
   isImpoundDocumentType,
   type DocumentPayload,
+  type DocumentSourceSelectors,
+  type ImpoundDocumentTransaction,
   type ImpoundDocumentType,
   type ImpoundProcessDocument,
+  type IssuedDocumentPrint,
   type JudicialReleaseDocumentSubject,
 } from "./impound.document.types.js";
 import { deriveImpoundQrKey, signImpoundQrCode, verifyImpoundQrCode } from "./impound.qr-code.js";
@@ -143,6 +147,46 @@ export class ImpoundDocumentService {
     );
   }
 
+  // ── B-LEG-M02-12 (12a): emissão + impressão do termo ────────────────────────────────────────────────────
+  // FRESH (sem documentId): snapshot v1 derivado do ato no servidor + impressão + log de PII, tudo numa transação.
+  // REPRINT (com documentId): a fonte é a VERSÃO CONGELADA (payload nunca recomputado do estado vivo); a
+  // classificação de PII continua derivada do destinatário atual do ato (único lugar onde vive o vínculo de pessoa).
+  async issueAndRegisterDocumentPrint(
+    actor: ImpoundActorContext,
+    processId: string,
+    documentType: ImpoundDocumentType,
+    selectors: DocumentSourceSelectors,
+  ): Promise<IssuedDocumentPrint> {
+    const validProcessId = await this.requireProcess(actor, processId);
+
+    if (selectors.documentId !== undefined) {
+      const validDocumentId = parseRequiredUuid(selectors.documentId, "documentId");
+      const frozen = await this.repository.findLatestByDocumentId(actor.tenantId, validProcessId, validDocumentId);
+      if (!frozen || frozen.documentType !== documentType) {
+        throw new ImpoundDocumentError(404, "IMPOUND_DOCUMENT_NOT_FOUND", "document_not_found", "Document was not found for this process.");
+      }
+      const people = await this.resolvePrintPersonalData(actor, validProcessId, documentType);
+      return this.repository.runInTransaction(actor.tenantId, (tx) =>
+        this.registerPrint(tx, actor, validProcessId, documentType, frozen, people.partyId, people.withPersonalData),
+      );
+    }
+
+    const payload = await this.resolveDocumentPayload(actor, validProcessId, documentType);
+    const people = await this.resolvePrintPersonalData(actor, validProcessId, documentType);
+    const title = DOCUMENT_TYPE_LABELS[documentType];
+    return this.repository.runInTransaction(actor.tenantId, async (tx) => {
+      const document = await tx.createVersionedDocument({
+        tenantId: actor.tenantId,
+        processId: validProcessId,
+        documentType,
+        title,
+        payload,
+        issuedBy: actor.userId,
+      });
+      return this.registerPrint(tx, actor, validProcessId, documentType, document, people.partyId, people.withPersonalData);
+    });
+  }
+
   // ── Etiqueta QR assinada e opaca ───────────────────────────────────────────────────────────────────────────
   async issueQrCode(actor: ImpoundActorContext, processId: string): Promise<string> {
     const validProcessId = await this.requireProcess(actor, processId);
@@ -213,6 +257,58 @@ export class ImpoundDocumentService {
         return assertSafeDocumentPayload(buildJudicialReleaseTermPayload(judicial));
       }
     }
+  }
+
+  // Só o termo de liberação carrega dado pessoal, e apenas quando o ato vincula a PESSOA destinatária
+  // (release.recipient_party_id). Os outros três tipos saem sem pessoa e sem log de acesso.
+  private async resolvePrintPersonalData(
+    actor: ImpoundActorContext,
+    processId: string,
+    documentType: ImpoundDocumentType,
+  ): Promise<{ readonly partyId: string | null; readonly withPersonalData: boolean }> {
+    if (documentType !== "RELEASE_RECEIPT") {
+      return { partyId: null, withPersonalData: false };
+    }
+    const release = await this.repository.findCompletedReleaseSubject(actor.tenantId, processId);
+    if (!release) {
+      throw new ImpoundDocumentError(409, "IMPOUND_DOCUMENT_PRECONDITION", "process_not_released", "Release receipt requires a completed release for this custody process.");
+    }
+    if (release.recipientPartyId === undefined) {
+      return { partyId: null, withPersonalData: false };
+    }
+    return { partyId: release.recipientPartyId, withPersonalData: true };
+  }
+
+  private async registerPrint(
+    tx: ImpoundDocumentTransaction,
+    actor: ImpoundActorContext,
+    processId: string,
+    documentType: ImpoundDocumentType,
+    document: ImpoundProcessDocument,
+    partyId: string | null,
+    withPersonalData: boolean,
+  ): Promise<IssuedDocumentPrint> {
+    const print = await tx.createPrint({
+      tenantId: actor.tenantId,
+      processId,
+      documentType,
+      partyId,
+      partyRole: null,
+      partyRoleId: null,
+      withPersonalData,
+      printedBy: actor.userId,
+      versionedDocumentId: document.id,
+    });
+    if (withPersonalData && partyId !== null) {
+      await tx.createPersonalDataAccessLog({
+        tenantId: actor.tenantId,
+        partyId,
+        actorId: actor.userId,
+        fieldClass: "PERSONAL_DATA",
+        purpose: "impound_document",
+      });
+    }
+    return { document, print };
   }
 
   private async requireProcess(actor: ImpoundActorContext, processId: string): Promise<string> {
