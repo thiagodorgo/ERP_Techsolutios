@@ -5,6 +5,7 @@ import { legacyIssueKeyRef } from "../legacy-import-issues.service.js";
 import { transformLegacyRow, type LegacySourceRow } from "../legacy-row.transformer.js";
 import type { LegacyColumnInventoryRow } from "../legacy-column-plan.js";
 import type { LegacyReconciliationSnapshot } from "../reconciliation.types.js";
+import type { YardPayoutProfile } from "../../payouts/payout.types.js";
 import { compileLegacyM05ColumnPlan, LEGACY_M05_KEY_COLUMNS, LEGACY_M05_TABLES, legacyM05Percent, type LegacyM05Table } from "./m05.js";
 
 export type M05ArchiveInput = {
@@ -22,18 +23,28 @@ export type M05ArchiveTarget = {
   archive(record: LegacyHistoricalRecordInput): Promise<void>;
   hold(issue: LegacyImportIssueDraft): Promise<void>;
   hasMap(sourceTable: string, sourceKey: string): Promise<boolean>;
+  /** Resolve a chave legada do pátio no UUID do Yard mapeado (target_model = 'Yard'), ou null. */
+  resolveYardId(sourceKey: string): Promise<string | null>;
+  /** Perfil ACTIVE do pátio, ou null quando não há perfil vigente. */
+  findActiveYardPayoutProfile(yardId: string): Promise<YardPayoutProfile | null>;
 };
+
+export type M05PayoutDecision =
+  | { readonly kind: "draft"; readonly sourceKey: string; readonly yardId: string; readonly profileId: string }
+  | { readonly kind: "card_machine"; readonly sourceKey: string };
 
 export type M05ArchiveCounters = {
   readonly archived: number;
   readonly held: number;
   readonly tables: LegacyReconciliationSnapshot["tables"];
+  readonly payoutDecisions: readonly M05PayoutDecision[];
 };
 
 export async function archiveLegacyM05(input: M05ArchiveInput, target: M05ArchiveTarget): Promise<M05ArchiveCounters> {
   const columns = compileLegacyM05ColumnPlan(input.inventory);
   const paidYards = new Set(input.paidYardSourceKeys ?? []);
   const splitSums = new Map<string, bigint>();
+  const payoutDecisions: M05PayoutDecision[] = [];
   const tables: LegacyReconciliationSnapshot["tables"] = [
     ...LEGACY_M05_TABLES, "perc_rateio_contas", "rateio_contas",
   ].map((sourceTable) => ({ sourceTable, sourceKeys: [], preservedKeys: [], heldKeys: [], structureOnlyKeys: [] }));
@@ -74,6 +85,15 @@ export async function archiveLegacyM05(input: M05ArchiveInput, target: M05Archiv
         if (!await target.hasMap("patios", sourceKey)) {
           issues.push(draft(table, sourceKeyRef, "M05_E04", "review", "Correspondência de pátio ausente."));
         }
+        const yardId = await target.resolveYardId(sourceKey);
+        const payoutProfile = yardId ? await target.findActiveYardPayoutProfile(yardId) : null;
+        if (payoutProfile?.receiptMode === "PLATFORM_ACCOUNT") {
+          payoutDecisions.push({ kind: "draft", sourceKey, yardId: yardId as string, profileId: payoutProfile.id });
+        } else if (payoutProfile?.receiptMode === "CARD_MACHINE_MANUAL") {
+          payoutDecisions.push({ kind: "card_machine", sourceKey });
+        } else {
+          issues.push(draft(table, sourceKeyRef, "M05_E07", "blocking", "Falta definir recebedor: regra de repasse do pátio não cadastrada."));
+        }
       } else if (table === "pessoas") {
         if (legacyM05Percent(row.pe_percentual).kind === "valid") {
           issues.push(draft(table, sourceKeyRef, "M05_E05", "review", "Percentual de pessoa é apenas histórico."));
@@ -112,7 +132,7 @@ export async function archiveLegacyM05(input: M05ArchiveInput, target: M05Archiv
     await target.hold(draft(table, legacyIssueKeyRef(input.sourceSystem, table, yardKey), "M05_E03", "review", "Soma histórica do split diverge de 100%."));
     held += 1;
   }
-  return { archived, held, tables };
+  return { archived, held, tables, payoutDecisions };
 }
 
 function companyColumn(table: LegacyM05Table): string {

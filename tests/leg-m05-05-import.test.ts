@@ -30,6 +30,8 @@ test("B-LEG-M05-05 T-16: duas fontes ausentes constam só como estrutura com zer
     archive: async () => { throw new Error("linha inexistente não pode ser arquivada"); },
     hold: async () => { throw new Error("linha inexistente não gera issue"); },
     hasMap: async () => { throw new Error("linha inexistente não cria mapa"); },
+    resolveYardId: async () => { throw new Error("linha inexistente não resolve pátio"); },
+    findActiveYardPayoutProfile: async () => { throw new Error("linha inexistente não lê perfil"); },
   };
   const result = await archiveLegacyM05({
     sourceSystem: "patio_legacy", importBatchId: "00000000-0000-4000-8000-000000000001",
@@ -48,7 +50,7 @@ test("B-LEG-M05-05 T-16: duas fontes ausentes constam só como estrutura com zer
   }
 });
 
-test("B-LEG-M05-05 T-18: seis códigos de espera têm rótulos financeiros exatos", () => {
+test("B-LEG-M05-05 T-18: sete códigos de espera têm rótulos financeiros exatos", () => {
   const expected = {
     M05_E01: "Repasse sem percentual definido",
     M05_E02: "Recebedor de teste",
@@ -56,6 +58,7 @@ test("B-LEG-M05-05 T-18: seis códigos de espera têm rótulos financeiros exato
     M05_E04: "Correspondência não encontrada",
     M05_E05: "Percentual de pessoa só no histórico",
     M05_E06: "Percentual ou conta de repasse inválidos",
+    M05_E07: "Recebedor do repasse não definido",
   } as const;
   for (const [code, label] of Object.entries(expected)) {
     assert.equal(legacyHoldIssueLabel(code), label, code);
@@ -132,6 +135,16 @@ test("B-LEG-M05-05 T-09: diferença de uma linha bloqueia fecho; manifesto corre
     archive: async (record) => { archivedRows.push(`${record.sourceTable}:${record.sourceKey}`); },
     hold: async () => {},
     hasMap: async () => true,
+    resolveYardId: async () => "00000000-0000-4000-8000-0000000000aa",
+    findActiveYardPayoutProfile: async () => ({
+      id: "00000000-0000-4000-8000-0000000000bb",
+      tenantId: "00000000-0000-4000-8000-0000000000cc",
+      yardId: "00000000-0000-4000-8000-0000000000aa",
+      receiptMode: "CARD_MACHINE_MANUAL",
+      version: 1,
+      status: "ACTIVE",
+      shares: [],
+    }),
   };
   const result = await archiveLegacyM05({
     sourceSystem: "patio_legacy", importBatchId: "00000000-0000-4000-8000-000000000009",
@@ -175,7 +188,7 @@ function m05Inventory() {
   });
 }
 
-test("B-LEG-M05-05 T-01/T-02/T-04/T-05/T-06: importa acervo e E01–E06 sem regra viva", async () => {
+test("B-LEG-M05-05 T-01/T-02/T-04/T-05/T-06: importa acervo e E01–E07 sem regra viva", async () => {
   const records: LegacyHistoricalRecordInput[] = [];
   const issues: LegacyImportIssueDraft[] = [];
   const events: string[] = [];
@@ -183,6 +196,8 @@ test("B-LEG-M05-05 T-01/T-02/T-04/T-05/T-06: importa acervo e E01–E06 sem regr
     archive: async (record) => { records.push(record); events.push(`archive:${record.sourceTable}:${record.sourceKey}`); },
     hold: async (issue) => { issues.push(issue); events.push(`hold:${issue.sourceTable}:${issue.issueCode}`); },
     hasMap: async () => false,
+    resolveYardId: async () => null,
+    findActiveYardPayoutProfile: async () => { throw new Error("pátio sem mapa não lê perfil"); },
   };
   const result = await archiveLegacyM05({
     sourceSystem: "patio_legacy", importBatchId: "00000000-0000-4000-8000-000000000001",
@@ -202,7 +217,7 @@ test("B-LEG-M05-05 T-01/T-02/T-04/T-05/T-06: importa acervo e E01–E06 sem regr
   assert.equal(result.archived, 7);
   assert.equal(records.length, 7);
   assert.deepEqual(new Set(issues.map((issue) => issue.issueCode)), new Set([
-    "M05_E01", "M05_E02", "M05_E03", "M05_E04", "M05_E05", "M05_E06",
+    "M05_E01", "M05_E02", "M05_E03", "M05_E04", "M05_E05", "M05_E06", "M05_E07",
   ]));
   assert.equal(issues.filter((issue) => issue.issueCode === "M05_E01").length, 1);
   assert.equal(records.find((record) => record.sourceTable === "patio_split")?.recordClass, "test");

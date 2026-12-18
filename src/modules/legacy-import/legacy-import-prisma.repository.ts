@@ -32,6 +32,7 @@ import {
 import type { LegacyMediaPersistence } from "./media/ingest.js";
 import { LegacyMediaIngestError } from "./media/ingest-error.js";
 import { archiveLegacyM05, type M05ArchiveInput, type M05ArchiveCounters, type M05ArchiveTarget } from "./importers/m05.import.js";
+import type { YardPayoutProfile } from "../payouts/payout.types.js";
 
 export class PrismaLegacyImportRepository implements LegacyImportRepository {
   constructor(private readonly client: PrismaClient) {}
@@ -605,6 +606,34 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
             target_model: { not: LEGACY_HISTORICAL_RECORD_TARGET_MODEL } },
           select: { id: true },
         })),
+        resolveYardId: async (sourceKey) => {
+          const mapping = await tx.legacyRecordMap.findFirst({
+            where: { tenant_id: tenantId, source_system: input.sourceSystem, source_table: "patios", source_key: sourceKey, target_model: "Yard" },
+            orderBy: { created_at: "asc" },
+          });
+          return mapping?.target_id ?? null;
+        },
+        findActiveYardPayoutProfile: async (yardId) => {
+          const row = await tx.yardPayoutProfile.findFirst({
+            where: { tenant_id: tenantId, yard_id: yardId, status: "ACTIVE" },
+            include: { shares: { orderBy: { entry_seq: "asc" } } },
+          });
+          if (!row) return null;
+          return {
+            id: row.id,
+            tenantId: row.tenant_id,
+            yardId: row.yard_id,
+            receiptMode: row.receipt_mode as YardPayoutProfile["receiptMode"],
+            version: row.version,
+            status: row.status as YardPayoutProfile["status"],
+            shares: row.shares.map((share) => ({
+              recipientId: share.recipient_id,
+              percentage: share.percentage.toFixed(6),
+              enteredProfileAt: share.entered_profile_at,
+              entrySeq: share.entry_seq,
+            })),
+          };
+        },
         archive: async (record) => {
           const historical = await tx.historicalRecord.upsert({
             where: { tenant_id_source_table_source_key: { tenant_id: tenantId, source_table: record.sourceTable, source_key: record.sourceKey } },
@@ -655,7 +684,30 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
           });
         },
       };
-      return archiveLegacyM05(input, target);
+      const result = await archiveLegacyM05(input, target);
+      for (const decision of result.payoutDecisions) {
+        if (decision.kind !== "draft") continue;
+        if (!actor) {
+          throw new LegacyImportError(
+            "invalid_legacy_import_input",
+            `m05_payout_draft_requires_actor:${decision.sourceKey}`,
+          );
+        }
+        await tx.payoutRule.create({
+          data: {
+            tenant_id: tenantId,
+            yard_id: decision.yardId,
+            scope: "YARD",
+            profile_id: decision.profileId,
+            status: "DRAFT",
+            version: 0,
+            reason: "Importação legada: repasse do pátio aguarda confirmação.",
+            created_by: actor,
+            updated_by: actor,
+          },
+        });
+      }
+      return result;
     });
   }
 

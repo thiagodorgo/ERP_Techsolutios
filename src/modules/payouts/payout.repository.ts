@@ -1,10 +1,13 @@
 import { randomUUID } from "node:crypto";
 
+import { carryProfileEntries } from "./payout.service.js";
 import type {
   PayoutRecipient,
   PayoutRule,
   PayoutRuleScope,
   PayoutScope,
+  YardPayoutProfile,
+  YardPayoutReceiptMode,
 } from "./payout.types.js";
 
 export type CreatePayoutRecipientRecord = {
@@ -19,6 +22,24 @@ export type CreatePayoutRecipientRecord = {
 export type CreatePayoutDraftRecord = PayoutScope & {
   readonly recipientId: string;
   readonly percentage: string;
+  readonly reason: string;
+  readonly actorId: string;
+  readonly occurredAt: Date;
+};
+
+// B-LEG-M05-05 F2 — publicação é a única porta de gravação do perfil; as shares chegam cruas e o
+// repositório herda data de entrada/ordem de registro via carryProfileEntries dentro da mesma transação.
+export type PublishYardPayoutProfileRecord = {
+  readonly tenantId: string;
+  readonly yardId: string;
+  readonly receiptMode: YardPayoutReceiptMode;
+  readonly shares: readonly { readonly recipientId: string; readonly percentage: string }[];
+  readonly actorId: string;
+  readonly occurredAt: Date;
+};
+
+export type CreateDraftRuleFromProfileRecord = PayoutScope & {
+  readonly profileId: string;
   readonly reason: string;
   readonly actorId: string;
   readonly occurredAt: Date;
@@ -51,6 +72,10 @@ export interface PayoutRepository {
   findRule(tenantId: string, ruleId: string): Promise<PayoutRule | undefined>;
   getActiveRule(scope: PayoutScope): Promise<PayoutRule | undefined>;
   activateDraftRule(input: ActivatePayoutDraftRecord): Promise<PayoutRule | undefined>;
+  // B-LEG-M05-05 F2 — perfil de repasse do pátio e regra pendurada nele.
+  findActiveYardPayoutProfile(tenantId: string, yardId: string): Promise<YardPayoutProfile | null>;
+  publishYardPayoutProfile(input: PublishYardPayoutProfileRecord): Promise<YardPayoutProfile>;
+  createDraftRuleFromProfile(input: CreateDraftRuleFromProfileRecord): Promise<PayoutRule>;
 }
 
 const scopeKey = (scope: PayoutScope): string =>
@@ -59,6 +84,7 @@ const scopeKey = (scope: PayoutScope): string =>
 export class InMemoryPayoutRepository implements PayoutRepository {
   private readonly recipients = new Map<string, PayoutRecipient>();
   private readonly rules = new Map<string, PayoutRule>();
+  private readonly profiles = new Map<string, YardPayoutProfile>();
 
   async createRecipient(input: CreatePayoutRecipientRecord): Promise<PayoutRecipient> {
     const row: PayoutRecipient = {
@@ -173,6 +199,64 @@ export class InMemoryPayoutRepository implements PayoutRepository {
     };
     this.rules.set(activated.id, activated);
     return activated;
+  }
+
+  async findActiveYardPayoutProfile(tenantId: string, yardId: string): Promise<YardPayoutProfile | null> {
+    const activeProfile = [...this.profiles.values()].find((profile) => profile.tenantId === tenantId && profile.yardId === yardId && profile.status === "ACTIVE");
+    if (!activeProfile) return null;
+    return activeProfile;
+  }
+
+  async publishYardPayoutProfile(input: PublishYardPayoutProfileRecord): Promise<YardPayoutProfile> {
+    const previous = await this.findActiveYardPayoutProfile(input.tenantId, input.yardId);
+    const lastEntrySeq = this.maxYardPayoutProfileEntrySeq(input.tenantId, input.yardId);
+    const shares = carryProfileEntries(previous?.shares ?? [], input.shares, input.occurredAt, lastEntrySeq);
+    if (previous) {
+      this.profiles.set(previous.id, { ...previous, status: "ARCHIVED" });
+    }
+    const row: YardPayoutProfile = {
+      id: randomUUID(),
+      tenantId: input.tenantId,
+      yardId: input.yardId,
+      receiptMode: input.receiptMode,
+      version: (previous?.version ?? 0) + 1,
+      status: "ACTIVE",
+      shares,
+    };
+    this.profiles.set(row.id, row);
+    return row;
+  }
+
+  async createDraftRuleFromProfile(input: CreateDraftRuleFromProfileRecord): Promise<PayoutRule> {
+    const row: PayoutRule = {
+      id: randomUUID(),
+      tenantId: input.tenantId,
+      yardId: input.yardId,
+      scope: input.scope,
+      yardPriceSheetId: input.yardPriceSheetId,
+      priceSheetItemId: input.priceSheetItemId,
+      profileId: input.profileId,
+      status: "DRAFT",
+      version: 0,
+      reason: input.reason,
+      createdBy: input.actorId,
+      updatedBy: input.actorId,
+      createdAt: input.occurredAt,
+      updatedAt: input.occurredAt,
+    };
+    this.rules.set(row.id, row);
+    return row;
+  }
+
+  private maxYardPayoutProfileEntrySeq(tenantId: string, yardId: string): bigint {
+    let max = 0n;
+    for (const profile of this.profiles.values()) {
+      if (profile.tenantId !== tenantId || profile.yardId !== yardId) continue;
+      for (const share of profile.shares) {
+        if (share.entrySeq > max) max = share.entrySeq;
+      }
+    }
+    return max;
   }
 
   listRules(tenantId: string): readonly PayoutRule[] {

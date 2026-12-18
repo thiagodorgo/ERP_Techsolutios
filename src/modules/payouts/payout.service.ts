@@ -1,10 +1,15 @@
 import type { PayoutRepository } from "./payout.repository.js";
 import {
   PayoutError,
+  YARD_PAYOUT_RECEIPT_MODES,
   type PayoutActor,
+  type PayoutCentsAllocation,
   type PayoutRecipient,
   type PayoutRule,
   type PayoutRuleScope,
+  type YardPayoutProfile,
+  type YardPayoutProfileShare,
+  type YardPayoutReceiptMode,
 } from "./payout.types.js";
 
 type RecipientInput = {
@@ -28,6 +33,18 @@ type ActiveRuleQuery = {
   readonly scope: PayoutRuleScope;
   readonly yardPriceSheetId?: string;
   readonly priceSheetItemId?: string;
+};
+
+type PublishProfileInput = {
+  readonly yardId: string;
+  readonly receiptMode: YardPayoutReceiptMode;
+  readonly shares: readonly { readonly recipientId: string; readonly percentage: string }[];
+};
+
+type DraftRuleFromProfileInput = {
+  readonly yardId: string;
+  readonly profileId: string;
+  readonly reason: string;
 };
 
 export class PayoutService {
@@ -104,15 +121,26 @@ export class PayoutService {
     const id = requiredUuid(draftRuleId, "draftRuleId");
     const draft = await this.repository.findRule(actor.tenantId, id);
     if (!draft || draft.status !== "DRAFT") throw notFound("draft_rule_not_found");
-    const recipient = await this.repository.findRecipient(actor.tenantId, draft.recipientId);
-    if (
-      !recipient ||
-      recipient.yardId !== draft.yardId ||
-      recipient.status !== "ACTIVE" ||
-      !recipient.paymentAccountRef ||
-      !recipient.accountConfirmedAt
-    ) {
-      throw new PayoutError(422, "recipient_not_eligible", "The recipient must have a confirmed active account.");
+    if (draft.profileId) {
+      const profile = await this.repository.findActiveYardPayoutProfile(actor.tenantId, draft.yardId);
+      if (profile?.id !== draft.profileId) throw notFound("payout_profile_not_found");
+      if (profile.receiptMode !== "PLATFORM_ACCOUNT") {
+        throw new PayoutError(422, "payout_profile_not_platform", "Perfil não recebe pela conta da plataforma.");
+      }
+      assertPayoutProfileShares(profile.shares);
+    } else {
+      const recipient = draft.recipientId
+        ? await this.repository.findRecipient(actor.tenantId, draft.recipientId)
+        : undefined;
+      if (
+        !recipient ||
+        recipient.yardId !== draft.yardId ||
+        recipient.status !== "ACTIVE" ||
+        !recipient.paymentAccountRef ||
+        !recipient.accountConfirmedAt
+      ) {
+        throw new PayoutError(422, "recipient_not_eligible", "The recipient must have a confirmed active account.");
+      }
     }
     const active = await this.repository.activateDraftRule({
       tenantId: actor.tenantId,
@@ -140,6 +168,49 @@ export class PayoutService {
       })) ?? null
     );
   }
+
+  // B-LEG-M05-05 F2 — publicação de perfil. O serviço valida o modo e as partes; o repositório herda
+  // a data de entrada/ordem de registro e grava a versão nova (arquivando a anterior) na mesma transação.
+  async publishYardPayoutProfile(actor: PayoutActor, input: PublishProfileInput): Promise<YardPayoutProfile> {
+    const yardId = requiredUuid(input.yardId, "yardId");
+    if (!YARD_PAYOUT_RECEIPT_MODES.includes(input.receiptMode)) {
+      throw new PayoutError(422, "invalid_receipt_mode", "Modo de recebimento do perfil é inválido.");
+    }
+    if (input.receiptMode === "PLATFORM_ACCOUNT") {
+      assertPayoutProfileShares(input.shares);
+    } else if (input.shares.length !== 0) {
+      throw new PayoutError(422, "payout_profile_shares_forbidden", "Perfil de maquininha não aceita partes.");
+    }
+    return this.repository.publishYardPayoutProfile({
+      tenantId: actor.tenantId,
+      yardId,
+      receiptMode: input.receiptMode,
+      shares: input.shares.map((share) => ({
+        recipientId: requiredUuid(share.recipientId, "recipientId"),
+        percentage: normalizePercentage(share.percentage),
+      })),
+      actorId: actor.userId,
+      occurredAt: this.clock(),
+    });
+  }
+
+  async createDraftRuleFromProfile(actor: PayoutActor, input: DraftRuleFromProfileInput): Promise<PayoutRule> {
+    const yardId = requiredUuid(input.yardId, "yardId");
+    const profileId = requiredUuid(input.profileId, "profileId");
+    const profile = await this.repository.findActiveYardPayoutProfile(actor.tenantId, yardId);
+    if (profile?.id !== profileId) throw notFound("payout_profile_not_found");
+    if (profile.receiptMode !== "PLATFORM_ACCOUNT") throw new PayoutError(422, "payout_profile_not_platform", "Perfil não recebe pela conta da plataforma.");
+    assertPayoutProfileShares(profile.shares);
+    return this.repository.createDraftRuleFromProfile({
+      tenantId: actor.tenantId,
+      yardId,
+      scope: "YARD",
+      profileId,
+      reason: requiredText(input.reason, "reason", 500),
+      actorId: actor.userId,
+      occurredAt: this.clock(),
+    });
+  }
 }
 
 export function normalizePercentage(value: string): string {
@@ -151,6 +222,78 @@ export function normalizePercentage(value: string): string {
     throw new PayoutError(422, "invalid_percentage", "Percentage must be an exact decimal from 0 to 100.");
   }
   return `${whole}.${fraction.padEnd(6, "0")}`;
+}
+
+const HUNDRED_PERCENT_SCALED = 100_000_000n;
+
+export function percentageToScaled(value: string): bigint {
+  const [whole, fraction] = normalizePercentage(value).split(".");
+  return BigInt(whole) * 1_000_000n + BigInt(fraction);
+}
+
+export function assertPayoutProfileShares(shares: readonly Pick<YardPayoutProfileShare, "recipientId" | "percentage">[]): void {
+  if (shares.length === 0) throw new PayoutError(422, "payout_profile_shares_empty", "Perfil de plataforma sem recebedor.");
+  if (new Set(shares.map((share) => share.recipientId)).size !== shares.length) {
+    throw new PayoutError(422, "payout_profile_recipient_repeated", "Recebedor repetido no perfil.");
+  }
+  let sum = 0n;
+  for (const share of shares) {
+    const scaled = percentageToScaled(share.percentage);
+    if (scaled <= 0n) throw new PayoutError(422, "payout_profile_share_not_positive", "Parte do perfil deve ser maior que zero.");
+    sum += scaled;
+  }
+  if (sum !== HUNDRED_PERCENT_SCALED) throw new PayoutError(422, "payout_profile_shares_not_100", "Partes do perfil não somam 100%.");
+}
+
+type ResidualCandidate = { readonly share: YardPayoutProfileShare; readonly scaled: bigint; cents: bigint };
+
+// D-DONO-1812-RESPOSTAS-MANHA, itens 1 e 2: maior parte primeiro; empate pela data de entrada no perfil; depois pela ordem do registro.
+export function comparePayoutResidualOrder(a: ResidualCandidate, b: ResidualCandidate): number {
+  if (a.scaled !== b.scaled) return a.scaled > b.scaled ? -1 : 1;
+  const enteredA = a.share.enteredProfileAt.getTime();
+  const enteredB = b.share.enteredProfileAt.getTime();
+  if (enteredA !== enteredB) return enteredA < enteredB ? -1 : 1;
+  return a.share.entrySeq < b.share.entrySeq ? -1 : 1;
+}
+
+export function allocatePayoutCents(totalCents: bigint, shares: readonly YardPayoutProfileShare[]): PayoutCentsAllocation[] {
+  if (totalCents < 0n) throw new PayoutError(422, "payout_total_negative", "Total de repasse negativo.");
+  assertPayoutProfileShares(shares);
+  const candidates: ResidualCandidate[] = shares.map((share) => {
+    const scaled = percentageToScaled(share.percentage);
+    return { share, scaled, cents: (totalCents * scaled) / HUNDRED_PERCENT_SCALED };
+  });
+  let remainingCents = totalCents - candidates.reduce((acc, candidate) => acc + candidate.cents, 0n);
+  for (const candidate of [...candidates].sort(comparePayoutResidualOrder)) {
+    if (remainingCents === 0n) break;
+    candidate.cents += 1n;
+    remainingCents -= 1n;
+  }
+  if (remainingCents !== 0n) throw new PayoutError(500, "payout_allocation_residual_left", "Sobra de centavos não distribuída.");
+  return candidates.map((candidate) => ({ recipientId: candidate.share.recipientId, cents: candidate.cents }));
+}
+
+export function carryProfileEntries(
+  previousShares: readonly YardPayoutProfileShare[],
+  input: readonly { readonly recipientId: string; readonly percentage: string }[],
+  occurredAt: Date,
+  lastEntrySeq: bigint,
+): YardPayoutProfileShare[] {
+  let nextEntrySeq = lastEntrySeq;
+  return input.map((share) => {
+    const percentage = normalizePercentage(share.percentage);
+    const previous = previousShares.find((candidate) => candidate.recipientId === share.recipientId);
+    if (previous) {
+      return {
+        recipientId: share.recipientId,
+        percentage,
+        enteredProfileAt: previous.enteredProfileAt,
+        entrySeq: previous.entrySeq,
+      };
+    }
+    nextEntrySeq += 1n;
+    return { recipientId: share.recipientId, percentage, enteredProfileAt: occurredAt, entrySeq: nextEntrySeq };
+  });
 }
 
 function parseScope(value: string): PayoutRuleScope {

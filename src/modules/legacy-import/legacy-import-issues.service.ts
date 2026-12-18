@@ -15,6 +15,9 @@ import type {
 } from "./legacy-import-issues.types.js";
 import type { LegacyImportCounters } from "./legacy-import.types.js";
 
+// B-LEG-M05-05 F2a (EM-1130): a chave entra no catálogo na F3; até lá nenhum ator a tem e o portão fica fechado.
+const PAYOUTS_RECONCILE_PERMISSION = "payouts:reconcile";
+
 export type LegacyRowClassificationInput = {
   readonly sourceTable: string;
   readonly sourceKeyRef: string;
@@ -43,7 +46,7 @@ export class LegacyImportIssuesService {
   async resolve(
     actor: AuthenticatedActor,
     issueId: string,
-    input: Omit<ResolveLegacyImportIssueInput, "actorUserId">,
+    input: Omit<ResolveLegacyImportIssueInput, "actorUserId" | "canReconcilePayouts">,
   ): Promise<LegacyImportIssueDto> {
     requirePermission(actor, "legacy_import:read");
     requirePermission(actor, "legacy_import:read_holds");
@@ -55,11 +58,12 @@ export class LegacyImportIssuesService {
         ...input,
         resolutionNote: input.resolutionNote.trim(),
         actorUserId: actor.userId,
+        canReconcilePayouts: actor.permissions.includes(PAYOUTS_RECONCILE_PERMISSION as never),
       });
       return toLegacyImportIssueDto(resolved);
     } catch (error) {
       if (error instanceof LegacyImportIssueRepositoryError) {
-        throw new LegacyImportIssueError(error.reason === "issue_not_found" ? 404 : 409, error.reason);
+        throw new LegacyImportIssueError(legacyImportIssueRepositoryStatus(error.reason), error.reason);
       }
       throw error;
     }
@@ -178,4 +182,10 @@ function toLegacyImportIssueDto(issueRecord: LegacyImportIssue): LegacyImportIss
 
 function isUuid(value: string): boolean {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
+}
+
+function legacyImportIssueRepositoryStatus(reason: LegacyImportIssueRepositoryError["reason"]): number {
+  if (reason === "issue_not_found") return 404;
+  if (reason === "payouts_reconcile_required") return 403;
+  return 409;
 }
