@@ -18,6 +18,8 @@ import test from "node:test";
 
 import type { SendEmailCommand } from "@aws-sdk/client-sesv2";
 
+import type { TransactionalEmail } from "../src/infra/email/transactional-email.js";
+
 process.env.LOG_LEVEL = "silent";
 process.env.JWT_SECRET = "b-email-ses-test-root-secret-with-more-than-32-chars";
 process.env.JWT_EXPIRES_IN = "15m";
@@ -97,7 +99,7 @@ class SpySesClient {
 
 class SpyDisabledSender extends DisabledEmailSender {
   sends = 0;
-  override async send(message: Parameters<DisabledEmailSender["send"]>[0]): Promise<void> {
+  override async send(message: TransactionalEmail): Promise<void> {
     this.sends += 1;
     return super.send(message);
   }
