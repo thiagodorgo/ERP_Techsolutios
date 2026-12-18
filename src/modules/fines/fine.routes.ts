@@ -21,6 +21,7 @@ export const FINE_PERMISSIONS = {
   create: "fines:create",
   update: "fines:update",
 } as const satisfies Record<string, Permission>;
+const FINE_SCREEN_PERMISSION = "screen:fleet.fines" as const;
 
 export function createFineRouter(
   coreService: ICoreSaasService,
@@ -35,6 +36,7 @@ export function createFineRouter(
   router.get(
     "/fines",
     requirePermission(FINE_PERMISSIONS.read),
+    requirePermission(FINE_SCREEN_PERMISSION),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.list(request));
     }),
@@ -43,6 +45,7 @@ export function createFineRouter(
   router.post(
     "/fines",
     requirePermission(FINE_PERMISSIONS.create),
+    requirePermission(FINE_SCREEN_PERMISSION),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.create(request));
     }),
@@ -51,6 +54,7 @@ export function createFineRouter(
   router.get(
     "/fines/:fineId",
     requirePermission(FINE_PERMISSIONS.read),
+    requirePermission(FINE_SCREEN_PERMISSION),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.get(request));
     }),
@@ -59,6 +63,7 @@ export function createFineRouter(
   router.patch(
     "/fines/:fineId",
     requirePermission(FINE_PERMISSIONS.update),
+    requirePermission(FINE_SCREEN_PERMISSION),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.update(request));
     }),

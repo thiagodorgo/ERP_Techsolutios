@@ -103,7 +103,7 @@ test("B-LEG-M14-02 S2: a projeção aceita só campos tipados e recusa token, st
     () =>
       assertLegacyArchiveProjection("fotos", {
         ft_id: 1,
-        ft_foto1: "QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo9QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo9",
+        ft_foto1: "/9j/4AAQSkZJRgABQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFB",
       }),
     () =>
       assertLegacyArchiveProjection("webhook", {
