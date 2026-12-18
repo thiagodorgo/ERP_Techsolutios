@@ -20,6 +20,7 @@ import { randomUUID } from "node:crypto";
 import test, { after, before } from "node:test";
 
 const connectionString = process.env.DATABASE_URL;
+const PERMISSION_GRANT_TEST_LOCK = 21212;
 
 if (!connectionString) {
   test("B-LEG-M02-12a: emissão de termos no Postgres", {
@@ -53,6 +54,7 @@ if (!connectionString) {
     partyA: "",
     processA: "",
   };
+  let permissionLockClient: import("pg").Client | undefined;
 
   async function query<T>(sql: string, params: unknown[] = []): Promise<T[]> {
     return (await prisma.$queryRawUnsafe(sql, ...params)) as T[];
@@ -123,6 +125,9 @@ if (!connectionString) {
   }
 
   before(async () => {
+    permissionLockClient = new pg.Client({ connectionString });
+    await permissionLockClient.connect();
+    await permissionLockClient.query("SELECT pg_advisory_lock($1)", [PERMISSION_GRANT_TEST_LOCK]);
     const suffix = randomUUID().slice(0, 8);
     const tenantA = await prisma.tenant.create({ data: { name: `M02-12a A ${suffix}`, slug: `m0212a-a-${suffix}` } });
     const tenantB = await prisma.tenant.create({ data: { name: `M02-12a B ${suffix}`, slug: `m0212a-b-${suffix}` } });
@@ -188,6 +193,10 @@ if (!connectionString) {
         await prisma.tenant.deleteMany({ where: { id: tenantId } });
       }
     } finally {
+      if (permissionLockClient?.readyForQuery) {
+        await permissionLockClient.query("SELECT pg_advisory_unlock($1)", [PERMISSION_GRANT_TEST_LOCK]);
+      }
+      await permissionLockClient?.end();
       await prisma.$disconnect();
     }
   });

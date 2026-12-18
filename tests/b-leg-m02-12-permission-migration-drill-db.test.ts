@@ -6,6 +6,7 @@ import test from "node:test";
 const MIGRATION_NAME = "20261216093000_add_terms_print_permission";
 const MIGRATION_URL = new URL(`../prisma/migrations/${MIGRATION_NAME}/migration.sql`, import.meta.url);
 const PERMISSION = "screen:patios:termos:imprimir";
+const PERMISSION_GRANT_TEST_LOCK = 21212;
 
 test("B-LEG-M02-12a drill SQL: transactional, uma identidade, zero vínculos e reaplicação segura", async () => {
   const sql = (await readFile(MIGRATION_URL, "utf8")).replaceAll("\r\n", "\n");
@@ -26,8 +27,12 @@ test("B-LEG-M02-12a drill DB: uma identidade, zero role_permissions e zero grant
   const databaseUrl = process.env.DATABASE_URL;
   if (!databaseUrl) return;
   const { createPrismaClient } = await import("../src/database/pg-connection.js");
+  const { Client } = await import("pg");
   const db = createPrismaClient(databaseUrl);
+  const lockClient = new Client({ connectionString: databaseUrl });
   try {
+    await lockClient.connect();
+    await lockClient.query("SELECT pg_advisory_lock($1)", [PERMISSION_GRANT_TEST_LOCK]);
     const before = await db.$queryRawUnsafe<Array<{ id: string }>>(
       `SELECT id FROM permissions WHERE key = $1`,
       PERMISSION,
@@ -58,6 +63,10 @@ test("B-LEG-M02-12a drill DB: uma identidade, zero role_permissions e zero grant
     assert.equal(after.length, 1, "reaplicação não duplica a identidade");
     assert.equal(after[0].id, before[0].id, "reaplicação preserva a identidade existente");
   } finally {
+    if (lockClient.readyForQuery) {
+      await lockClient.query("SELECT pg_advisory_unlock($1)", [PERMISSION_GRANT_TEST_LOCK]);
+    }
+    await lockClient.end();
     await db.$disconnect();
   }
 });
