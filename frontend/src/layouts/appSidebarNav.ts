@@ -502,9 +502,12 @@ export function computeHiddenNavPaths(
   if (permissions && !canAccessLeiloes(permissions, backendRoles)) {
     hidden.add(LEILOES.path);
   }
-  // As filas de saída fecham por conta própria, com ou sem menu do servidor: falta de qualquer parcela esconde.
-  for (const queue of Object.values(EXIT_QUEUE_ACCESS)) {
-    if (!permissions || !canAccessExitQueue(permissions, backendRoles, queue.permissions, queue.screenPermission)) hidden.add(queue.path);
+  // As filas de saída fecham por conta própria, com ou sem menu do servidor: com as permissões da sessão em mãos,
+  // falta de qualquer parcela esconde (mesmo contrato de Leilões: sem permissões informadas, não se esconde nada aqui).
+  if (permissions) {
+    for (const queue of Object.values(EXIT_QUEUE_ACCESS)) {
+      if (!canAccessExitQueue(permissions, backendRoles, queue.permissions, queue.screenPermission)) hidden.add(queue.path);
+    }
   }
   return hidden;
 }
