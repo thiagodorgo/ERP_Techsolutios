@@ -77,7 +77,35 @@ export function validateSupplier(input: SupplierCreatePayload): SupplierFieldErr
   const notes = input.notes ?? "";
   if (notes.length > NOTES_MAX) errors.push({ field: "notes", message: `Observações devem ter no máximo ${NOTES_MAX} caracteres.` });
 
+  const specialties = input.workshopSpecialties ?? [];
+  if (specialties.length > SPECIALTIES_MAX_ITEMS) {
+    errors.push({ field: "workshopSpecialties", message: `Informe no máximo ${SPECIALTIES_MAX_ITEMS} especialidades.` });
+  } else if (specialties.some((entry) => entry.length > SPECIALTY_MAX)) {
+    errors.push({ field: "workshopSpecialties", message: `Cada especialidade deve ter no máximo ${SPECIALTY_MAX} caracteres.` });
+  } else if (specialties.length > 0 && input.isWorkshop !== true) {
+    errors.push({ field: "workshopSpecialties", message: "Especialidades só valem para fornecedor marcado como oficina." });
+  }
+
   return errors;
+}
+
+// Mesmos limites do backend (supplier.validators.ts): até 20 especialidades de até 80 caracteres,
+// sem repetição (sem diferenciar maiúsculas). O texto é separado por vírgula.
+export const SPECIALTIES_MAX_ITEMS = 20;
+export const SPECIALTY_MAX = 80;
+
+export function parseWorkshopSpecialties(text: string): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const raw of text.split(",")) {
+    const entry = raw.trim();
+    if (!entry) continue;
+    const key = entry.toLocaleLowerCase("pt-BR");
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(entry);
+  }
+  return result;
 }
 
 // Situação de cadastro (isActive) — fornecedor é MASCULINO ("Ativo"/"Inativo"),
@@ -131,6 +159,8 @@ function adaptSupplier(input: unknown): SupplierItem | null {
     notes: readNullableString(item, ["notes"]),
     status: readString(item, ["status"]) ?? "active",
     isActive: readBoolean(item, ["isActive", "is_active"]) ?? true,
+    isWorkshop: readBoolean(item, ["isWorkshop", "is_workshop"]) ?? false,
+    workshopSpecialties: readStringList(item, ["workshopSpecialties", "workshop_specialties"]),
     createdAt: readString(item, ["createdAt", "created_at"]) ?? new Date().toISOString(),
   };
 }
@@ -146,6 +176,16 @@ function adaptPagination(
     offset: readNumber(pagination, ["offset"]) ?? 0,
     total: readNumber(pagination, ["total"]) ?? fallbackTotal,
   };
+}
+
+function readStringList(input: Record<string, unknown>, keys: readonly string[]): string[] {
+  for (const key of keys) {
+    const value = input[key];
+    if (Array.isArray(value)) {
+      return value.filter((entry): entry is string => typeof entry === "string" && entry.trim().length > 0).map((entry) => entry.trim());
+    }
+  }
+  return [];
 }
 
 function readArray(value: unknown): unknown[] | undefined {
