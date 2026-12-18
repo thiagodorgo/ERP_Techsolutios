@@ -8,6 +8,9 @@ import { setTimeout as delay } from "node:timers/promises";
 import test, { after, before } from "node:test";
 
 import type { Tenant, User } from "../src/modules/core-saas/types/core-saas.types.js";
+import { grantFleetScreensForRouteTests } from "./helpers/fleet-screen-test-grants.js";
+
+grantFleetScreensForRouteTests();
 
 const storagePath = path.join(os.tmpdir(), `erp-damage-attachments-${process.pid}`);
 const DATA = "2026-06-01T00:00:00.000Z";

@@ -142,7 +142,7 @@ export const ROUTE_MODULE_PREFIXES: Readonly<Record<string, readonly string[]>> 
   "pois": ["master_data"],
   "operator-profiles": ["master_data"],
   "teams": ["master_data"],
-  "vehicles": ["master_data"],
+  "vehicles": ["vehicles"],
   "customers": ["customers"],
   "parties": ["customers", "suppliers", "patios", "finance"],
   "suppliers": ["suppliers"],
@@ -176,6 +176,9 @@ export const ROUTE_MODULE_OVERRIDES: readonly RouteOverride[] = [
   { pattern: "/reports/exports", modules: ["finance"] },
   // B-LEG-M13-03 F1 (Emenda C747) — estoque em custódia com dias e saldo devedor é leitura financeira.
   { pattern: "/reports/stock", modules: ["finance"] },
+  // B-LEG-M13-05a — edital mensal (leitura pura, sem money): operação de Pátios, como os relatórios de
+  // movimentação/remoção acima. O /print é o mesmo conjunto-fonte, então o mesmo padrão cobre as duas rotas.
+  { pattern: "/reports/notification-edicts", modules: ["patios"] },
   // R2-01 (Emenda 1) — rotas que escrevem ou leem o razão financeiro ficam em {finance}, mesmo dentro de OS e Frota.
   { pattern: "/work-orders/:id/financial-items", modules: ["finance"] },
   { pattern: "/work-orders/:id/invoice", modules: ["finance"] },
