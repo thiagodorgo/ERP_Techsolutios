@@ -45,5 +45,15 @@
             <action android:name="android.intent.action.PROCESS_TEXT"/>
             <data android:mimeType="text/plain"/>
         </intent>
+        <!-- B-APP-ABRIR-GPS: permite detectar os apps de navegação que abrem
+             geo:/https antes de lançar o toque ("Abrir no GPS"). -->
+        <intent>
+            <action android:name="android.intent.action.VIEW"/>
+            <data android:scheme="geo" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW"/>
+            <data android:scheme="https" />
+        </intent>
     </queries>
 </manifest>

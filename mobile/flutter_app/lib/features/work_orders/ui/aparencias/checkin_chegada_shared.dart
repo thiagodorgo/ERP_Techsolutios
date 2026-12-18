@@ -19,8 +19,8 @@ import 'detalhe_os_shared.dart';
 /// atendimento" muda para Em atendimento.
 ///
 /// Fora da tela, por não existir (F2): a distância e o tempo, o tipo do
-/// veículo, o mapa de ruas. "Ir para a coleta" chega com o B-GUI-15 (não nasce
-/// botão morto); a faixa da A guarda o lugar dele.
+/// veículo, o mapa de ruas. O app de navegação abre pelo "Abrir no GPS"
+/// (B-APP-ABRIR-GPS), que só aparece na fase rota, nas três vistas.
 
 /// A fase da chegada.
 enum CheckinFase {
