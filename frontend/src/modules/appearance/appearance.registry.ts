@@ -218,6 +218,27 @@ export const APPEARANCE_SCREENS: readonly AppearanceScreen[] = [
       { value: "C", label: "Agenda do leilão" },
     ],
   },
+  // B-LEG-M01-01 (fatia 01c) — Outros destinos e Ordens judiciais (referência
+  // `screen-refs/outros-destinos-ordens-judiciais-3opcoes.reference.html`, um seletor para as duas filas). Padrão A, sem
+  // entrada em SCREEN_DEFAULT_APPEARANCE. Contêineres: `OtherDestinationsPage.tsx` e `JudicialRemovalsPage.tsx`.
+  {
+    key: "outros-destinos",
+    label: "Outros destinos",
+    options: [
+      { value: "A", label: "Lista padrão com indicadores" },
+      { value: "B", label: "Lista com painel analítico" },
+      { value: "C", label: "Fila do que falta depois da saída" },
+    ],
+  },
+  {
+    key: "ordens-judiciais",
+    label: "Ordens judiciais",
+    options: [
+      { value: "A", label: "Lista padrão com indicadores" },
+      { value: "B", label: "Lista com painel analítico" },
+      { value: "C", label: "Fila do que falta depois da saída" },
+    ],
+  },
   // B-LEG-M11-08 (fatia 08b) — Acervo do sistema velho (referência `screen-refs/acervo-legado-3opcoes.reference.html`).
   // Padrão A. Contêiner: `modules/legacy-archive/pages/LegacyArchivePage.tsx`.
   {

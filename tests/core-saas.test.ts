@@ -96,6 +96,8 @@ const CHAVES_ADMIN_BLOQUEADAS = [
   ...CHAVES_M01,
   "mobile:tow:intake",
   "auction:send_lot",
+  // B-GRV-MIGRACAO-MIDIA — a chave do envio da virada nasce bloqueada para super_admin e platform_admin.
+  "legacy_import:media_upload",
   "suppliers:workshop",
 ];
 const CHAVES_FORA_DA_ORDEM_CATALOGO = [...CHAVES_DE_APRESENTACAO, ...CHAVES_M01];
@@ -115,6 +117,7 @@ test("mantem catalogo de permissoes integro", () => {
     "mobile:tow:intake",
     "impound:record_entry_inspection",
     "legacy_import:write",
+    "legacy_import:media_upload",
     "screen:patios:termos:imprimir",
   ]);
   assert.deepEqual(CATALOGO_SEM_CHAVES_ADMIN_BLOQUEADAS, RBAC_APROVADO.ROLE_PERMISSIONS.super_admin);

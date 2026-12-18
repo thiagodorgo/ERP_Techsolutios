@@ -1,5 +1,6 @@
 import { deriveScreenPermissions } from "../../navigation/screen-access.registry.js";
 import {
+  applyLegacyMediaUploadBornBlock,
   applyM01AdminBornBlock,
   applyPresentationBornBlock,
   isValidPermission,
@@ -168,7 +169,10 @@ export class PersistentAuthorizationService {
     // B-LEG-M05-08a (EMENDA 2): born-block ABSOLUTO sobre o efetivo FINAL (papéis + união + grants allow), uma
     // única aplicação, antes do laço de deny. Papel misto não contorna; o deny individual continua vencendo.
     const unblocked = new Set<string>(
-      applyM01AdminBornBlock(applyPresentationBornBlock([...effective], validRoles), validRoles),
+      applyM01AdminBornBlock(
+        applyLegacyMediaUploadBornBlock(applyPresentationBornBlock([...effective], validRoles), validRoles),
+        validRoles,
+      ),
     );
     for (const permission of [...effective]) {
       if (!unblocked.has(permission)) effective.delete(permission);

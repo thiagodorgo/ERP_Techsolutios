@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": "b-grv-migracao-midia-rbac",
+  "reason": "Registra a identidade legacy_import:media_upload no contrato RBAC aprovado (catalog-only, imediatamente após legacy_import:write) e concede a chave nominalmente SOMENTE a tenant_admin (após legacy_import:write), conforme a decisão do dono do envio da virada (tabela tenant-scoped + rota só do administrador da organização). super_admin e platform_admin ficam excluídos: a chave nasce bloqueada no efetivo final deles (born-block) e sai de DEFAULT_ADMIN_PERMISSIONS.",
+  "decisionRef": "B-GRV-MIGRACAO-MIDIA-DONO-1742",
+  "operations": [
+    { "kind": "grant", "role": "tenant_admin", "permission": "legacy_import:media_upload", "after": "legacy_import:write" },
+    { "kind": "catalog-only", "key": "legacy_import:media_upload", "after": "legacy_import:write" }
+  ]
+}

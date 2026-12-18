@@ -18,6 +18,10 @@ import type { PrismaClient } from "@prisma/client";
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { withTenantRls } from "../src/database/rls.js";
 import { YARD_CHECKLIST_TEMPLATE_DEFINITIONS } from "../src/modules/checklists/yard-checklist.catalog.js";
+import {
+  ensureLegacyYardChecklistV1Templates,
+  LEGACY_YARD_BASELINE_SCHEMA_KIND,
+} from "../src/modules/checklists/yard-checklist.legacy-baseline.js";
 import type { YardVehicleInspectionType } from "../src/modules/checklists/yard-checklist.types.js";
 import { RlsPrismaChecklistRepository } from "../src/modules/checklists/checklist-prisma.repository.js";
 import { ChecklistService } from "../src/modules/checklists/checklist.service.js";
@@ -405,14 +409,16 @@ if (!connectionString) {
     );
 
     // A FORMA do value é a que o serviço vivo grava: o teste cria uma run pelo serviço e compara.
+    // O serviço vivo grava na cópia corrente; a importação, na versão 1 do legado. Compara-se pela CHAVE.
+    const liveComponents = ctx.currentTemplates.get("CAR")!.componentIdByKey;
     const service = new ChecklistService(new RlsPrismaChecklistRepository(ctx.role.client));
     const liveRun = await service.createRun(
       { tenantId: ctx.tenantId, userId: ctx.userId },
       {
-        checklistId: ctx.templates.get("CAR")!.id,
+        checklistId: ctx.currentTemplates.get("CAR")!.id,
         answers: [
-          { componentId: components.get("vistoriacarro.vi_painel")!, value: "S", metadata: {} },
-          { componentId: components.get("vistoriacarro.vi_obs")!, value: "TEXTO DO SERVICO VIVO", metadata: {} },
+          { componentId: liveComponents.get("vistoriacarro.vi_painel")!, value: "S", metadata: {} },
+          { componentId: liveComponents.get("vistoriacarro.vi_obs")!, value: "TEXTO DO SERVICO VIVO", metadata: {} },
         ],
       },
     );
@@ -420,14 +426,13 @@ if (!connectionString) {
     assert.equal(liveAnswers.length, 2, "o serviço vivo gravou as duas respostas");
     const liveByComponent = new Map(liveAnswers.map((answer) => [answer.component_id, answer.value]));
     for (const key of ["vistoriacarro.vi_painel", "vistoriacarro.vi_obs"]) {
-      const componentId = components.get(key)!;
-      const live = liveByComponent.get(componentId);
-      const legacy = valueByComponent.get(componentId);
+      const live = liveByComponent.get(liveComponents.get(key)!);
+      const legacy = valueByComponent.get(components.get(key)!);
       assert.equal(typeof legacy, typeof live, `${key}: a forma do value é a mesma do serviço vivo`);
       assert.equal(typeof legacy, "string", `${key}: letra/texto puro, sem invólucro`);
     }
-    assert.equal(liveByComponent.get(components.get("vistoriacarro.vi_painel")!), "S");
-    assert.equal(liveByComponent.get(components.get("vistoriacarro.vi_obs")!), "TEXTO DO SERVICO VIVO");
+    assert.equal(liveByComponent.get(liveComponents.get("vistoriacarro.vi_painel")!), "S");
+    assert.equal(liveByComponent.get(liveComponents.get("vistoriacarro.vi_obs")!), "TEXTO DO SERVICO VIVO");
   });
 
   // ── T-A17v — volume: as 3.002 linhas do §2 pelo runner real, em fatias ──
@@ -1097,7 +1102,10 @@ type TestContext = {
   readonly tenantId: string;
   readonly userId: string;
   readonly seedBatchId: string;
+  /** Modelos onde a vistoria importada grava: a versão 1 do legado (decisão do dono, D-DONO-1812 item 3). */
   readonly templates: ReadonlyMap<YardVehicleInspectionType, YardTemplateFixture>;
+  /** Cópias correntes e publicadas, as que o serviço vivo usa. */
+  readonly currentTemplates: ReadonlyMap<YardVehicleInspectionType, YardTemplateFixture>;
   readonly repo: PrismaLegacyImportRepository;
   readonly runner: LegacyImportBatchRunner;
   readonly admin: PrismaClient;
@@ -1301,6 +1309,34 @@ async function seedYardTemplates(
   return templates;
 }
 
+/**
+ * B-GRV-VEICULO-CUSTODIA-VIRADA (AJUSTE-PEQUENO-SEM-EMENDA): a importação grava contra a versão 1 do
+ * legado, materializada pela mesma função que o importador chama (idempotente).
+ */
+async function materializeLegacyBaselines(
+  admin: PrismaClient,
+  tenantId: string,
+  actorUserId: string,
+): Promise<Map<YardVehicleInspectionType, YardTemplateFixture>> {
+  const baselines = new Map<YardVehicleInspectionType, YardTemplateFixture>();
+  await withTenantRls(admin, tenantId, async (tx) => {
+    await ensureLegacyYardChecklistV1Templates(tx, { tenantId, actorUserId });
+    const rows = await tx.checklistTemplate.findMany({
+      where: { tenant_id: tenantId, schema: { path: ["kind"], equals: LEGACY_YARD_BASELINE_SCHEMA_KIND } },
+      include: { components: true },
+    });
+    for (const row of rows) {
+      const type = (row.schema as { vehicleInspectionType: YardVehicleInspectionType }).vehicleInspectionType;
+      baselines.set(type, {
+        id: row.id,
+        version: row.version,
+        componentIdByKey: new Map(row.components.map((component) => [component.component_key, component.id])),
+      });
+    }
+  });
+  return baselines;
+}
+
 async function bootstrap() {
   const admin = createPrismaClient(connectionString!);
   // Arnês das suítes irmãs (tests/legacy-import-runner-db.test.ts): o 2º argumento de createEphemeralRole
@@ -1330,7 +1366,8 @@ async function bootstrap() {
         data: { tenant_id: tenant.id, name: `Operador sintético ${tag}`, email: `m0215a-${tag}-${suffix}@example.test` },
       }),
     );
-    const templates = await seedYardTemplates(admin, tenant.id, options);
+    const currentTemplates = await seedYardTemplates(admin, tenant.id, options);
+    const templates = await materializeLegacyBaselines(admin, tenant.id, user.id);
     // O mapa de veículo carrega FK tenant-first para o lote: o lote-semente existe antes de qualquer de-para.
     const seedBatch = await withTenantRls(admin, tenant.id, (tx) =>
       tx.legacyImportBatch.create({
@@ -1350,6 +1387,7 @@ async function bootstrap() {
       userId: user.id,
       seedBatchId: seedBatch.id,
       templates,
+      currentTemplates,
       repo,
       runner: new LegacyImportBatchRunner(repo),
       admin,
