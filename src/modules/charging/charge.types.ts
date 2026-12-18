@@ -424,7 +424,7 @@ export type ManualSettlementReceiptLine = {
  * §allowlist: sem tenant_id, token, bucket, path, base64 ou segredo. settledTotal/settledCount/estornoCount/
  * chargeIds espelham a resposta legada do settle para o replay devolver o MESMO corpo.
  */
-export type ManualSettlementReceipt = {
+export type ManualSettlementReceiptV1 = {
   readonly version: 1;
   readonly settlementId: string;
   readonly processId: string;
@@ -442,6 +442,86 @@ export type ManualSettlementReceipt = {
   readonly estornoCount: number;
   readonly chargeIds: readonly string[]; // ids carimbados neste ato (campo legado)
   readonly note?: string;
+};
+
+// ── B-LEG-M03-04b (F2b) — recibo v2: a fotografia dos dados que o sistema JÁ tem, congelada no ato ───────────
+// Timbre = processo → pátio → filial (Branch), uma resolução só. Sem pátio ou sem filial a quitação SEGUE e o
+// timbre sai todo nulo (EM-F2B-SEM-FILIAL, D-DONO-1812-QUITACAO-SEM-FILIAL-SEGUE). `branchId` e
+// `logoAttachmentId` são referências INTERNAS do JSON (para a rota binária do logo congelado) e nunca entram no
+// DTO, no log nem na auditoria.
+export type ManualSettlementReceiptLetterhead = {
+  readonly branchId: string | null;
+  readonly logoAttachmentId: string | null;
+  readonly legalName: string | null; // Branch.name (campos 2 e 32)
+  readonly street: string | null;
+  readonly number: string | null;
+  readonly district: string | null;
+  readonly city: string | null;
+  readonly state: string | null;
+  readonly phone: string | null;
+  readonly email: string | null; // Branch.company_email
+  readonly cnpj: string | null; // Branch.cnpj (campo adicional aprovado)
+};
+
+export type ManualSettlementReceiptPayer = {
+  readonly role: "PAYER" | "OWNER" | null; // null = nome congelado no processo, sem documento
+  readonly name: string;
+  readonly documentType: string | null;
+  readonly document: string | null;
+};
+
+export type ManualSettlementReceiptLineV2 = ManualSettlementReceiptLine & {
+  readonly quantity: string;
+  readonly quantityCap: string | null;
+  readonly unitAmount: string;
+  readonly billingMode: string | null;
+  readonly periodSeq: number | null;
+};
+
+export type ManualSettlementReceiptV2 = Omit<ManualSettlementReceiptV1, "version" | "lines"> & {
+  readonly version: 2;
+  readonly issuedAt: string; // = impound_manual_settlements.created_at
+  readonly lines: readonly ManualSettlementReceiptLineV2[];
+  readonly letterhead: ManualSettlementReceiptLetterhead;
+  readonly payer: ManualSettlementReceiptPayer;
+  readonly entry: { readonly date: string | null; readonly time: string | null; readonly timezone: string };
+  readonly call: { readonly origin: string; readonly removalDocumentNumber: string | null };
+  readonly vehicle: {
+    readonly type: string | null;
+    readonly plate: string | null;
+    readonly brand: string | null;
+    readonly model: string | null;
+    readonly color: string | null;
+    readonly chassis: string | null;
+    readonly renavam: string | null;
+  };
+  readonly billingPeriod: { readonly start: string | null; readonly end: string | null };
+};
+
+/** União versionada: v1 (anterior à F2b) continua legível sem backfill; todo recibo novo nasce v2. */
+export type ManualSettlementReceipt = ManualSettlementReceiptV1 | ManualSettlementReceiptV2;
+
+/** Fontes vivas lidas DENTRO da unidade do ato (mesma transação, depois da trava do processo). */
+export type SettlementReceiptSources = {
+  readonly process: {
+    readonly enteredAt: Date | null;
+    readonly originAuthority: string;
+    readonly removalDocumentNumber: string | null;
+    readonly vehicleTypeName: string | null;
+    readonly vehicleCategory: string | null;
+    readonly vehiclePlate: string | null;
+    readonly vehicleBrand: string | null;
+    readonly vehicleModel: string | null;
+    readonly vehicleColor: string | null;
+    readonly vehicleChassis: string | null;
+    readonly vehicleRenavam: string | null;
+  };
+  readonly yardTimezone: string | null;
+  /** Filial do pátio do processo; null = sem pátio ou pátio sem filial. */
+  readonly branch: ManualSettlementReceiptLetterhead | null;
+  readonly payer: { readonly role: "PAYER" | "OWNER"; readonly snapshot: { readonly displayName: string; readonly documentType: string; readonly documentKey?: string } } | null;
+  /** Limite de quantidade do catálogo por service_catalog_id (null = sem limite configurado). */
+  readonly catalogQuantityCaps: Readonly<Record<string, string | null>>;
 };
 
 /** Resultado do ato: recibo + se ele é REPLAY (mesmo tenant/ator/client_action_id + mesmo fingerprint). */
@@ -513,6 +593,8 @@ export type InsertManualSettlementInput = {
   readonly receipt: ManualSettlementReceipt;
   readonly lines: readonly StoredManualSettlementLine[];
   readonly createdBy: string;
+  /** F2b — instante do ato, o MESMO copiado para `issuedAt` do recibo v2 (default: agora). */
+  readonly createdAt?: Date;
 };
 
 /**
@@ -547,6 +629,14 @@ export type SettlementUnitContext = {
   assertActorScopeAfterProcessLock(actor: ChargeActorContext, process: SettlementProcessRef): Promise<void>;
   /** D7 — rito fiscal obrigatório antes de estornar COM nota fiscal viva (fail-closed 422). */
   assertFiscalRitoBeforeReversal(tenantId: string, processId: string): Promise<void>;
+  /** F2b — fotografia do recibo v2: processo, pátio/fuso, filial/timbre, pagador e limites, lidos NESTA transação. */
+  loadReceiptSources(tenantId: string, processId: string, catalogIds: readonly string[]): Promise<SettlementReceiptSources>;
+  /**
+   * F2b — marca o logo da filial como retido pelo recibo (merge de `metadata.retainedForManualSettlementReceipt`,
+   * preservando as demais chaves) NA MESMA transação do snapshot. Devolve false se o anexo não está disponível
+   * (inexistente, apagado ou não armazenado): o recibo então sai sem logo.
+   */
+  retainReceiptLogo(tenantId: string, attachmentId: string): Promise<boolean>;
 };
 
 /** Porta da unidade atômica (Prisma: withTenantRls; memória: dublê honesto com journal/undo). */

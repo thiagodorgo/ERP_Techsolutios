@@ -138,7 +138,7 @@ test("T-M02-14-03: quitação total sem vistoria de recepção", async () => {
   const result = await service.settle(who, processId, body);
 
   assert.equal(result.replayed, false);
-  assert.equal(result.receipt.version, 1);
+  assert.equal(result.receipt.version, 2); // B-LEG-M03-04b (F2b): todo recibo novo nasce v2
   assert.equal(result.receipt.amount, "190.00");
   assert.equal(result.receipt.currency, "BRL");
   assert.equal(result.receipt.settledCount, 2);

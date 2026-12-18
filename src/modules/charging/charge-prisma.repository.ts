@@ -15,6 +15,9 @@ import { centsToMoney, moneyToCents, toMoneyString } from "./charge.validators.j
 import { applyItemTerms, capBaseFor } from "./charge.item-terms.js";
 import { assertChargeProcessInScopeInTx } from "./charge.process-access.js";
 import { assertFiscalRitoInTx } from "../fiscal/fiscal-reversal.guard.js";
+import { PrismaAttachmentRepository } from "../attachments/attachment-prisma.repository.js";
+import { PrismaBranchRepository } from "../branches/branch-prisma.repository.js";
+import { PrismaProcessPartyRoleRepository } from "../parties/process-party-prisma.repository.js";
 import { validateEntryComposition } from "./charge.entry.js";
 import {
   buildChargeEventPayload,
@@ -54,6 +57,7 @@ import {
   type RemovalUnitRunner,
   type ReverseDailyChargesInput,
   type SettlementProcessRef,
+  type SettlementReceiptSources,
   type SettlementUnitContext,
   type SettlementUnitRunner,
   type SettleProcessInput,
@@ -1213,6 +1217,8 @@ export class PrismaManualSettlementStore implements ManualSettlementStore {
           paid_at: input.paidAt,
           receipt_snapshot: input.receipt as unknown as Prisma.InputJsonValue,
           created_by: input.createdBy,
+          // F2b — o instante do ato é o MESMO copiado para `issuedAt` do recibo v2.
+          ...(input.createdAt ? { created_at: input.createdAt } : {}),
           // tenant_id/settlement_id da linha vêm da relação composta (não são setáveis no create aninhado).
           lines: {
             create: input.lines.map((line) => ({
@@ -1274,6 +1280,9 @@ export class PrismaSettlementUnitRunner implements SettlementUnitRunner {
         findProcessForUpdate: (tenant, processId) => charges.findProcessForUpdate(tenant, processId),
         assertActorScopeAfterProcessLock: (actor, process) => charges.assertActorScopeOnLockedProcess(actor, process),
         assertFiscalRitoBeforeReversal: (tenant, process) => assertFiscalRitoInTx(tx, tenant, process),
+        loadReceiptSources: (tenant, processId, catalogIds) => loadSettlementReceiptSourcesInTx(tx, tenant, processId, catalogIds),
+        retainReceiptLogo: (tenant, attachmentId) =>
+          new PrismaAttachmentRepository(tx).markRetainedForManualSettlementReceipt(tenant, attachmentId),
       });
     });
   }
@@ -1289,6 +1298,87 @@ export class PrismaSettlementUnitRunner implements SettlementUnitRunner {
       new PrismaManualSettlementStore(tx).findById(tenantId, settlementId),
     );
   }
+}
+
+// B-LEG-M03-04b (F2b) — fotografia do recibo v2 lida NA transação do ato (mesmo tx, RLS do ator; filtro explícito
+// por tenant_id mantido). Timbre = processo → pátio → filial (Yard.branch_id), uma resolução só; sem pátio ou sem
+// filial ⇒ branch null e o ato SEGUE (EM-F2B-SEM-FILIAL). Pagador: PAYER ativo, senão OWNER ativo (somente-leitura,
+// pelo repositório de papéis ligado ao MESMO tx — nenhum serviço de escrita de partes).
+export async function loadSettlementReceiptSourcesInTx(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  processId: string,
+  catalogIds: readonly string[],
+): Promise<SettlementReceiptSources> {
+  const process = await tx.impoundProcess.findFirst({
+    where: { tenant_id: tenantId, id: processId },
+    select: {
+      entered_at: true,
+      origin_authority: true,
+      removal_document_number: true,
+      vehicle_category: true,
+      vehicle_plate: true,
+      vehicle_brand: true,
+      vehicle_model: true,
+      vehicle_color: true,
+      vehicle_chassis: true,
+      vehicle_renavam: true,
+      yard_id: true,
+      vehicle_type: { select: { name: true } },
+    },
+  });
+  if (!process) {
+    throw new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+  }
+  const yard = process.yard_id
+    ? await tx.yard.findFirst({ where: { tenant_id: tenantId, id: process.yard_id }, select: { timezone: true, branch_id: true } })
+    : null;
+  const branch = yard?.branch_id ? await new PrismaBranchRepository(tx).findById(tenantId, yard.branch_id) : undefined;
+  const parties = new PrismaProcessPartyRoleRepository(tx);
+  const payerRole = (await parties.findActiveByRole(tenantId, processId, "PAYER"))[0];
+  const ownerRole = payerRole ? undefined : (await parties.findActiveByRole(tenantId, processId, "OWNER"))[0];
+  const chosen = payerRole ?? ownerRole;
+  const catalogs = catalogIds.length
+    ? await tx.serviceCatalog.findMany({
+        where: { tenant_id: tenantId, id: { in: [...catalogIds] } },
+        select: { id: true, quantity_cap: true },
+      })
+    : [];
+  return {
+    process: {
+      enteredAt: process.entered_at,
+      originAuthority: process.origin_authority,
+      removalDocumentNumber: process.removal_document_number,
+      vehicleTypeName: process.vehicle_type?.name ?? null,
+      vehicleCategory: process.vehicle_category,
+      vehiclePlate: process.vehicle_plate,
+      vehicleBrand: process.vehicle_brand,
+      vehicleModel: process.vehicle_model,
+      vehicleColor: process.vehicle_color,
+      vehicleChassis: process.vehicle_chassis,
+      vehicleRenavam: process.vehicle_renavam,
+    },
+    yardTimezone: yard?.timezone ?? null,
+    branch: branch
+      ? {
+          branchId: branch.id,
+          logoAttachmentId: branch.logoAttachmentId,
+          legalName: branch.name,
+          street: branch.street,
+          number: branch.number,
+          district: branch.district,
+          city: branch.city,
+          state: branch.state,
+          phone: branch.phone,
+          email: branch.companyEmail,
+          cnpj: branch.cnpj,
+        }
+      : null,
+    payer: chosen ? { role: chosen.role === "PAYER" ? "PAYER" : "OWNER", snapshot: chosen.snapshot } : null,
+    catalogQuantityCaps: Object.fromEntries(
+      catalogs.map((catalog) => [catalog.id, catalog.quantity_cap === null ? null : catalog.quantity_cap.toString()]),
+    ),
+  };
 }
 
 export async function createPrismaSettlementUnitRunner(): Promise<SettlementUnitRunner> {

@@ -169,6 +169,17 @@ export class AttachmentService {
 
   async deleteAttachment(actor: AttachmentActorContext, attachmentIdRaw: string): Promise<Attachment> {
     const attachment = await this.loadOwnedAttachment(actor, attachmentIdRaw, (a, descriptor) => this.requirePermission(a, descriptor.permUpdate));
+    // B-LEG-M03-04b (F2b) — logo congelado num recibo de quitação: o recibo é imutável e não se apaga, então o
+    // anexo marcado (pela PK já carregada, sem consultar receipt_snapshot) nunca sofre exclusão lógica nem física.
+    // Troca/remoção do logo da filial segue desvinculando-o da filial; linha e blob ficam para a reimpressão.
+    if (attachment.metadata.retainedForManualSettlementReceipt === true) {
+      throw new AttachmentError(
+        409,
+        "ATTACHMENT_RETAINED",
+        "attachment_retained_by_receipt",
+        "Attachment is retained by a settlement receipt and cannot be deleted.",
+      );
+    }
     const descriptor = this.resolver.descriptorFor(attachment.entityType);
     if (descriptor) {
       await this.assertWritable(actor, descriptor, attachment.entityId);
