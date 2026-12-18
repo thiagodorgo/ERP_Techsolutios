@@ -212,7 +212,9 @@ async function createAccountSecurityService(): Promise<AccountSecurityService> {
     new EmailAccountSecurityDelivery({
       sender: createTransactionalEmailSender(emailDeliveryConfigFromEnv(env)),
       linkBaseUrl: env.EMAIL_LINK_BASE_URL,
-      bucketSecret: env.JWT_SECRET,
+      // A chave do balde deriva da raiz da segurança de conta (já lida no ponto fechado de env.ts): este arquivo
+      // não lê o segredo do ERP direto (guarda A12/G2 de users-acesso-seg-portao-estatico).
+      bucketSecret: rootSecret,
       logger,
     }),
     rootSecret,
