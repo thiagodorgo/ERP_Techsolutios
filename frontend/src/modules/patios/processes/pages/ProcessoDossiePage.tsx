@@ -1,4 +1,4 @@
-import { AlertTriangle, ArrowLeft, Landmark, PackageOpen, Pencil, Plus, RefreshCw } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Landmark, LogOut, PackageOpen, Pencil, Plus, RefreshCw } from "lucide-react";
 import type { CSSProperties } from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useParams, useSearchParams } from "react-router-dom";
@@ -25,11 +25,13 @@ import { CustodyHistoryPanel } from "../components/CustodyHistoryPanel";
 import { IntegritySeal } from "../components/IntegritySeal";
 import { InspectionSection } from "../components/InspectionSection";
 import { EditarProcessoModal } from "../components/EditarProcessoModal";
+import { ExitProcessModal, exitActions } from "../components/ExitProcessModal";
 import { InspectionPhotosPanel } from "../components/InspectionPhotosPanel";
 import { ProcessIdentityCard } from "../components/ProcessIdentityCard";
 import { ProcessFinancialInstitutionCard } from "../components/ProcessFinancialInstitutionCard";
 import { ProcessStatusChip } from "../components/ProcessStatusChip";
 import { ProcessTimeline } from "../components/ProcessTimeline";
+import { ProcessExitDetail } from "../components/ProcessExitDetail";
 import { SpotPickerModal } from "../components/SpotPickerModal";
 import { TransicaoFsmPanel } from "../components/TransicaoFsmPanel";
 import { VacateSpotModal } from "../components/VacateSpotModal";
@@ -38,6 +40,7 @@ import type { DossieSections, ProcessoDossieViewProps } from "../components/apar
 import { ProcessoDossieViewB } from "../components/aparencias/ProcessoDossieViewB";
 import { ProcessoDossieViewC } from "../components/aparencias/ProcessoDossieViewC";
 import { getVehicleLabel } from "../processes.adapter";
+import type { ProcessExitAct } from "../processes.types";
 import { useCustodyHistory } from "../useCustodyHistory";
 import { useProcessChecklistRuns } from "../useProcessChecklistRuns";
 import { useDossieIndicators, useProcessDossie } from "../useProcessDossie";
@@ -69,6 +72,9 @@ export function ProcessoDossiePage() {
   // Ω-VID PR-07 — mesma lógica de fetch agora no hook COMPARTILHADO useProcessDossie (reusado pelo VehicleDossieModal).
   // Comportamento da página inalterado (mesmas chamadas/ordem/auto-refresh); a página segue como deep-link/fallback.
   const { process, events, verify, inspection, yardName, currentSpot, loading, error, notFound, denied, stale, lastUpdatedAt, reload, context } = useProcessDossie(processId);
+  // B-LEG-M01-01 (01c): registrar saída (outro destino) exige impound:transition; a ordem judicial exige também
+  // release:process (o servidor decide de novo, numa transação só).
+  const exitGestures = exitActions(can, process?.status ?? "RECEPTION");
   // B-LEG-M01-04 (04b) — checks da liberação e contagem de ofícios, para o que falta liberar e os indicadores.
   const { release, releaseFailed, documentsCount } = useDossieIndicators(processId, context, lastUpdatedAt, Boolean(process));
   // "Agora" das contas de dias e de restrição ativa: o instante da última leitura bem-sucedida da ficha.
@@ -77,6 +83,8 @@ export function ProcessoDossiePage() {
   const [moveState, setMoveState] = useState<MoveState>(null);
   const [chargeModalOpen, setChargeModalOpen] = useState(false);
   const [editModalOpen, setEditModalOpen] = useState(false);
+  const [exitModalOpen, setExitModalOpen] = useState(false);
+  const [exitAct, setExitAct] = useState<ProcessExitAct | null>(null);
   const [vehicleTypeName, setVehicleTypeName] = useState<string | null>(null);
 
   useEffect(() => {
@@ -173,6 +181,11 @@ export function ProcessoDossiePage() {
                   <Plus size={15} aria-hidden /> Alocar vaga
                 </Button>
               )
+            ) : null}
+            {exitGestures.register ? (
+              <Button type="button" variant="secondary" onClick={() => setExitModalOpen(true)} data-acao="abrir-saida">
+                <LogOut size={15} aria-hidden /> Registrar saída
+              </Button>
             ) : null}
           </div>
         }
@@ -371,7 +384,27 @@ export function ProcessoDossiePage() {
         <EmptyState title="Processo não encontrado" detail="O processo pode ter sido removido ou o endereço está incorreto. Volte à lista de processos." />
       ) : null}
 
+      {exitAct ? <ProcessExitDetail act={exitAct} currency={statement?.currency ?? "BRL"} onClose={() => setExitAct(null)} /> : null}
+
       {view}
+
+      {exitModalOpen && process ? (
+        <ExitProcessModal
+          process={process}
+          context={context}
+          canJudicial={exitGestures.judicial}
+          debtBalance={statement?.balance ?? null}
+          currency={statement?.currency ?? "BRL"}
+          appearance={appearance}
+          onClose={() => setExitModalOpen(false)}
+          onDone={(act) => {
+            setExitModalOpen(false);
+            setExitAct(act);
+            void reload();
+            void reloadStatement();
+          }}
+        />
+      ) : null}
 
       {chargeModalOpen && process ? (
         <LancamentoChargeModal
