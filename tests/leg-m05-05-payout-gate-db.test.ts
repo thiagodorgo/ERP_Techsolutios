@@ -382,7 +382,7 @@ async function seedBatch(tenantId: string, tag: string): Promise<string> {
   return (
     await k.one(
       `INSERT INTO legacy_import_batches (tenant_id, source_snapshot, extractor_version, transformer_version, dictionary_version, scope)
-       VALUES ($1::uuid, $2, '1', '1', '1', 'legacy-m05-05') RETURNING id`,
+       VALUES ($1::uuid, $2, '1', '1', '1', 'finance') RETURNING id`,
       tenantId,
       `snap-${tag}-${randomUUID().slice(0, 8)}`,
     )
@@ -417,7 +417,7 @@ async function seedHistorical(tenantId: string, batchId: string, sourceSystem: s
   return (
     await k.one(
       `INSERT INTO historical_records (tenant_id, source_system, source_table, source_key, record_class, period_state, payload, payload_schema_version, import_batch_id)
-       VALUES ($1::uuid, $2, 'patios', $3, 'historical', 'open', '{}'::jsonb, '1', $4::uuid) RETURNING id`,
+       VALUES ($1::uuid, $2, 'patios', $3, 'historical', 'open', '{}'::jsonb, 'patios@1', $4::uuid) RETURNING id`,
       tenantId,
       sourceSystem,
       sourceKey,
@@ -430,7 +430,7 @@ async function seedMap(tenantId: string, batchId: string, sourceSystem: string, 
   return (
     await k.one(
       `INSERT INTO legacy_record_maps (tenant_id, source_system, source_table, source_key, source_key_normalized, target_model, target_id, relation_type, import_batch_id)
-       VALUES ($1::uuid, $2, 'patios', $3, $3, 'Yard', $4::uuid, 'maps_to', $5::uuid) RETURNING id`,
+       VALUES ($1::uuid, $2, 'patios', $3, $3, 'Yard', $4::uuid, '1:1', $5::uuid) RETURNING id`,
       tenantId,
       sourceSystem,
       sourceKey,
