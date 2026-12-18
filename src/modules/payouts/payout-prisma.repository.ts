@@ -191,6 +191,8 @@ export class PrismaPayoutRepository {
         price_sheet_item_id: draft.price_sheet_item_id,
         recipient_id: draft.recipient_id,
         percentage: draft.percentage,
+        // B-LEG-M05-05 F2: a versão ACTIVE de uma DRAFT por perfil aponta para o MESMO perfil publicado.
+        profile_id: draft.profile_id,
         status: "ACTIVE",
         version: (current?.version ?? 0) + 1,
         supersedes_rule_id: current?.id ?? null,

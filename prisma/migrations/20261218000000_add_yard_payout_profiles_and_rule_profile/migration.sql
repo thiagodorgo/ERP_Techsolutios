@@ -90,6 +90,56 @@ ALTER TABLE "payout_rules"
 CREATE INDEX "payout_rules_tenant_profile_idx"
   ON "payout_rules" ("tenant_id", "profile_id");
 
+-- A regra por perfil não tem recebedor direto: a guarda de ativação do B-LEG-M05-01 passa a conferir, para ela, o
+-- perfil ACTIVE do mesmo pátio em PLATFORM_ACCOUNT e TODAS as partes em recebedor ACTIVE do pátio com conta confirmada
+-- (E-1155-04: "ativação valida todas as contas/partes"). A regra singleton continua com o corpo de antes, sem mudança.
+CREATE OR REPLACE FUNCTION "payout_rules_guard_eligible_recipient"()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+AS $$
+DECLARE
+  recipient_status TEXT;
+  recipient_account TEXT;
+  recipient_confirmed_at TIMESTAMPTZ;
+BEGIN
+  IF NEW."status" <> 'ACTIVE' THEN
+    RETURN NEW;
+  END IF;
+  IF NEW."profile_id" IS NOT NULL THEN
+    IF NOT EXISTS (
+        SELECT 1 FROM "yard_payout_profiles" p
+         WHERE p."tenant_id" = NEW."tenant_id" AND p."yard_id" = NEW."yard_id" AND p."id" = NEW."profile_id"
+           AND p."status" = 'ACTIVE' AND p."receipt_mode" = 'PLATFORM_ACCOUNT')
+      OR NOT EXISTS (
+        SELECT 1 FROM "yard_payout_profile_shares" s
+         WHERE s."tenant_id" = NEW."tenant_id" AND s."profile_id" = NEW."profile_id")
+      OR EXISTS (
+        SELECT 1 FROM "yard_payout_profile_shares" s
+          LEFT JOIN "payout_recipients" r
+            ON r."tenant_id" = s."tenant_id" AND r."id" = s."recipient_id" AND r."yard_id" = NEW."yard_id"
+         WHERE s."tenant_id" = NEW."tenant_id" AND s."profile_id" = NEW."profile_id"
+           AND (r."id" IS NULL OR r."status" IS DISTINCT FROM 'ACTIVE'
+             OR r."payment_account_ref" IS NULL OR r."account_confirmed_at" IS NULL)) THEN
+      RAISE EXCEPTION 'payout_recipient_not_eligible' USING ERRCODE = '23514';
+    END IF;
+    RETURN NEW;
+  END IF;
+  SELECT "status", "payment_account_ref", "account_confirmed_at"
+    INTO recipient_status, recipient_account, recipient_confirmed_at
+    FROM "payout_recipients"
+    WHERE "tenant_id" = NEW."tenant_id"
+      AND "yard_id" = NEW."yard_id"
+      AND "id" = NEW."recipient_id";
+  IF recipient_status IS DISTINCT FROM 'ACTIVE'
+    OR recipient_account IS NULL
+    OR recipient_confirmed_at IS NULL THEN
+    RAISE EXCEPTION 'payout_recipient_not_eligible' USING ERRCODE = '23514';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+
 ALTER TABLE "yard_payout_profiles" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "yard_payout_profiles" FORCE ROW LEVEL SECURITY;
 CREATE POLICY "yard_payout_profiles_tenant_isolation" ON "yard_payout_profiles"
