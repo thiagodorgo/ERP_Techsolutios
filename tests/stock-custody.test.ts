@@ -5,6 +5,9 @@ import type { AddressInfo } from "node:net";
 import test from "node:test";
 
 import type { Tenant, User } from "../src/modules/core-saas/types/core-saas.types.js";
+import { grantFleetScreensForRouteTests } from "./helpers/fleet-screen-test-grants.js";
+
+grantFleetScreensForRouteTests();
 
 // Ω4C PR-08 (Estoque com custódia e movimentos — ledger imutável). Custódia BASE/PROFISSIONAL/VIATURA,
 // saldo por custódia DERIVADO (Σ quantidade_sinalizada), guard NÃO-NEGATIVO por custódia, LINK/UNLINK
