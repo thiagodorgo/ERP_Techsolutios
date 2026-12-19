@@ -51,8 +51,8 @@ const LEGACY_IMPORT_WRITE_EXCEPTION: readonly string[] = ["legacy_import:write"]
 // concessão nominal individual a entrega ao guincheiro. Fica FORA dos três administradores.
 const CATALOG_ONLY_NO_ROLE: readonly string[] = ["mobile:tow:intake"];
 
-// B-LEG-M06-09 (F1) — `auction:send_lot` NÃO é herança de nenhum administrador (born-blocked E5):
-// excluded de DEFAULT_ADMIN_PERMISSIONS, então super_admin/platform_admin/tenant_admin derivam SEM a chave.
+// B-LEG-M06-09 (F1) — `auction:send_lot` NÃO é herança de DEFAULT_ADMIN_PERMISSIONS: super_admin/platform_admin derivam
+// SEM a chave; tenant_admin a recebe nominalmente (B-PERM-LEILAO-ENVIO-ADMIN).
 const AUCTION_SEND_LOT_BORN_BLOCKED: readonly string[] = ["auction:send_lot"];
 
 // B-GRV-MIGRACAO-MIDIA — `legacy_import:media_upload` NÃO é herança de super_admin nem de platform_admin (born-block
@@ -91,7 +91,6 @@ const expectedTenantAdmin = withoutFleetScreens(
       !delegatedOnly().has(key) &&
       !M01_ADMIN_BORN_BLOCKED.has(key as never) &&
       !CATALOG_ONLY_NO_ROLE.includes(key) &&
-      !AUCTION_SEND_LOT_BORN_BLOCKED.includes(key) &&
       !SUPPLIERS_WORKSHOP_BORN_BLOCKED.includes(key) &&
       !PURCHASE_QUOTE_KEYS_BORN_BLOCKED.includes(key),
   ),
@@ -183,6 +182,7 @@ test("B-LEG-M11-07 herancaAdmM1107: tenant_admin ∪ platform:* === platform_adm
     ...ROLE_PERMISSIONS.platform_admin,
     ...PRESENTATION_ADMIN_BORN_BLOCKED,
     ...LEGACY_MEDIA_UPLOAD_TENANT_ONLY,
+    ...AUCTION_SEND_LOT_BORN_BLOCKED,
   ]);
   assert.deepEqual(sorted(union), sorted(platformPlusBlocked));
 
@@ -191,6 +191,7 @@ test("B-LEG-M11-07 herancaAdmM1107: tenant_admin ∪ platform:* === platform_adm
     ...PRESENTATION_ADMIN_BORN_BLOCKED,
     ...LEGACY_IMPORT_WRITE_EXCEPTION,
     ...LEGACY_MEDIA_UPLOAD_TENANT_ONLY,
+    ...AUCTION_SEND_LOT_BORN_BLOCKED,
   ]);
   assert.deepEqual(sorted(union), sorted(superPlusBlocked));
 });
