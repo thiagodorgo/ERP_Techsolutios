@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "total": 287,
+  "total": 288,
   "lexical": [
     "20260521000000_init_core_saas",
     "20260527000000_add_user_role_assignments",
@@ -288,7 +288,8 @@
     "20261218160000_fiscal_action_permissions",
     "20261218200000_add_purchase_quote",
     "20261218200000_grant_authority_credentials_screen",
-    "20261218200100_purchase_approval_entity_types"
+    "20261218200100_purchase_approval_entity_types",
+    "20261219140000_grant_auction_send_lot_admin_and_managers"
   ],
   "inputOrder": [
     "20260521000000_init_core_saas",
@@ -577,6 +578,7 @@
     "20261218200000_grant_authority_credentials_screen",
     "20261218110000_legacy_import_tenant_lease",
     "20261218200000_add_purchase_quote",
-    "20261218200100_purchase_approval_entity_types"
+    "20261218200100_purchase_approval_entity_types",
+    "20261219140000_grant_auction_send_lot_admin_and_managers"
   ]
 }
