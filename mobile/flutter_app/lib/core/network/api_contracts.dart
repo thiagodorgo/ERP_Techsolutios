@@ -162,6 +162,24 @@ class InventorySyncActionTypes {
   static const materialRemove = 'work_order_material.remove';
 }
 
+// B-APP-ACEITE-DESPACHO — o técnico responde ao despacho dele (aceitar ou recusar com motivo), offline-first.
+// Contrato `mobile_dispatch_actions_sync@2026-12-18.b-app-aceite-despacho`. A lista e o detalhe do despacho são os
+// da Operação de Campo, que o servidor já restringe ao próprio técnico.
+class FieldDispatchApiEndpoints {
+  const FieldDispatchApiEndpoints._();
+
+  static const dispatches = '/api/v1/operations/dispatches';
+  static const sync = '/api/v1/mobile/sync/dispatch-actions';
+
+  static String dispatch(String id) => '/api/v1/operations/dispatches/$id';
+}
+
+class FieldDispatchSyncActionTypes {
+  const FieldDispatchSyncActionTypes._();
+
+  static const decision = 'field_dispatch_decision';
+}
+
 class EvidenceApiEndpoints {
   const EvidenceApiEndpoints._();
 

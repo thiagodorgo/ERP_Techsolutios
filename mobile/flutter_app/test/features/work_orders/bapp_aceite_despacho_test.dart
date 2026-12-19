@@ -1,0 +1,528 @@
+// B-APP-ACEITE-DESPACHO — a tela "Aceite da OS" e o destaque na lista.
+//
+// T-05d: a recusa exige motivo (vazio recusado, contador N/500, texto aparado).
+// T-06:  sem `field_dispatch:read` + `field_dispatch:update`, "Acesso não permitido" e nenhum destaque.
+// T-07:  390x812 nos três temas pessoais, sem estouro de layout e com alvos de toque ≥ 48.
+// T-08:  a matriz de estados da referência aprovada.
+// T-09:  a referência aprovada (`app-aceite-despacho.reference.html`, 390x812) é a fonte dos textos.
+import 'dart:io';
+
+import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_repository.dart';
+import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_session.dart';
+import 'package:erp_techsolutions_mobile/core/network/api_contracts.dart';
+import 'package:erp_techsolutions_mobile/core/network/api_error.dart';
+import 'package:erp_techsolutions_mobile/core/network/connectivity_repository.dart';
+import 'package:erp_techsolutions_mobile/core/permissions/permission_resolver.dart';
+import 'package:erp_techsolutions_mobile/core/sync/sync_action_factory.dart';
+import 'package:erp_techsolutions_mobile/core/sync/sync_models.dart';
+import 'package:erp_techsolutions_mobile/core/sync/sync_providers.dart';
+import 'package:erp_techsolutions_mobile/core/sync/sync_queue_repository.dart';
+import 'package:erp_techsolutions_mobile/features/work_orders/data/field_dispatch_remote_api.dart';
+import 'package:erp_techsolutions_mobile/features/work_orders/data/field_dispatch_repository.dart';
+import 'package:erp_techsolutions_mobile/features/work_orders/data/work_order_local_store.dart';
+import 'package:erp_techsolutions_mobile/features/work_orders/domain/field_dispatch_models.dart';
+import 'package:erp_techsolutions_mobile/features/work_orders/domain/work_order_models.dart';
+import 'package:erp_techsolutions_mobile/features/work_orders/ui/field_dispatch_decision_screen.dart';
+import 'package:erp_techsolutions_mobile/features/work_orders/ui/field_dispatch_inbox.dart';
+import 'package:erp_techsolutions_mobile/shared/theme/erp_mobile_theme.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
+
+const _tenant = 'tenant-aceite';
+const _eu = '7a000000-0000-4000-8000-000000000001';
+const _despacho = '7d000000-0000-4000-8000-0000000000a1';
+const _os = '7e000000-0000-4000-8000-0000000000b1';
+const _referencia =
+    '../../docs/claude-code-handoff/screen-refs/mobile/app-aceite-despacho.reference.html';
+
+const _permissoesTecnico = {
+  'work_orders:read',
+  'field_dispatch:read',
+  'field_dispatch:update',
+};
+
+BootstrapSession _session(Set<String> permissions) => BootstrapSession(
+  activeTenant: const TenantContext(
+    tenantId: _tenant,
+    displayName: 'Organização de Teste',
+  ),
+  enabledModules: const [],
+  permissions: PermissionSet(permissions),
+  user: const AuthenticatedUser(
+    userId: _eu,
+    email: 'tecnico@teste.local',
+    tenantRole: 'field_technician',
+    tenantRoles: ['field_technician'],
+    scope: 'tenant',
+  ),
+);
+
+FieldDispatchSummary _summary({
+  String id = _despacho,
+  String status = 'assigned',
+  String? observation = 'Chave com o porteiro.',
+}) => FieldDispatchSummary(
+  id: id,
+  workOrderId: _os,
+  operatorUserId: _eu,
+  status: status,
+  observation: observation,
+  createdAt: DateTime.now().toUtc(),
+  updatedAt: DateTime.now().toUtc(),
+);
+
+WorkOrder _order() => WorkOrder(
+  localId: 'wo-local-aceite',
+  serverId: _os,
+  tenantId: _tenant,
+  code: 'OS-2412',
+  title: 'Remoção',
+  customerName: 'Cliente de Teste',
+  serviceAddress: 'Rua das Flores, 100',
+  status: WorkOrderStatus.scheduled,
+  priority: WorkOrderPriority.high,
+  syncStatus: SyncStatus.synced,
+  createdAt: DateTime.utc(2026, 12, 18),
+  attendedVehiclePlateMasked: 'ABC-***4',
+  attendedVehicleModel: 'Sedan',
+  attendedVehicleColor: 'Prata',
+);
+
+class _Remote implements FieldDispatchRemoteApi {
+  _Remote({this.one, List<FieldDispatchSummary>? mine, this.fail = false})
+    : mine = mine ?? [?one];
+
+  FieldDispatchSummary? one;
+  List<FieldDispatchSummary> mine;
+  bool fail;
+
+  @override
+  Future<({List<FieldDispatchSummary> items, bool complete})>
+  fetchMine() async {
+    if (fail) throw const ApiNetworkError();
+    return (items: mine, complete: true);
+  }
+
+  @override
+  Future<FieldDispatchSummary?> fetchOne(String dispatchId) async {
+    if (fail) throw const ApiNetworkError();
+    return one;
+  }
+}
+
+class _Offline extends NetworkStatusNotifier {
+  @override
+  NetworkStatus build() => NetworkStatus.offline;
+}
+
+class _Arnes {
+  _Arnes({
+    _Remote? remote,
+    this.permissions = _permissoesTecnico,
+    this.offline = false,
+    bool withOrder = true,
+  }) : remote = remote ?? _Remote(one: _summary()) {
+    if (withOrder) store.saveWorkOrder(_order());
+  }
+
+  final _Remote remote;
+  final Set<String> permissions;
+  final bool offline;
+  final queue = InMemorySyncQueueRepository();
+  final store = InMemoryWorkOrderLocalStore();
+  int kicks = 0;
+
+  FieldDispatchRepository get repo => FieldDispatchRepository(
+    tenantId: _tenant,
+    userId: _eu,
+    queue: queue,
+    actionFactory: SyncActionFactory(),
+    workOrders: store,
+    remote: remote,
+  );
+
+  Widget app(Widget home, {ThemeData? theme}) {
+    final router = GoRouter(
+      initialLocation: '/x',
+      routes: [
+        GoRoute(path: '/x', builder: (_, _) => home),
+        GoRoute(path: '/work-orders', builder: (_, _) => const Text('lista')),
+        GoRoute(path: '/sync', builder: (_, _) => const Text('fila')),
+        GoRoute(
+          path: '/received-work-orders/:id',
+          builder: (_, s) =>
+              FieldDispatchDecisionScreen(dispatchId: s.pathParameters['id']!),
+        ),
+      ],
+    );
+    return ProviderScope(
+      overrides: [
+        bootstrapSessionProvider.overrideWith(
+          (_) async => _session(permissions),
+        ),
+        fieldDispatchRepositoryProvider.overrideWithValue(repo),
+        syncQueueRepositoryProvider.overrideWithValue(queue),
+        fieldDispatchSyncKickProvider.overrideWithValue(() => kicks++),
+        if (offline) networkStatusProvider.overrideWith(_Offline.new),
+      ],
+      child: MaterialApp.router(
+        theme: theme ?? ErpMobileTheme.light(),
+        routerConfig: router,
+      ),
+    );
+  }
+
+  Future<void> open(WidgetTester t, {ThemeData? theme}) async {
+    t.view.physicalSize = const Size(390, 812);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.resetPhysicalSize);
+    addTearDown(t.view.resetDevicePixelRatio);
+    await t.pumpWidget(
+      app(
+        const FieldDispatchDecisionScreen(dispatchId: _despacho),
+        theme: theme,
+      ),
+    );
+    await t.pumpAndSettle();
+  }
+
+  Future<SyncAction> queued() async =>
+      (await queue.actionsForTenant(_tenant)).single;
+}
+
+Future<void> _markQueued(_Arnes a, SyncStatus status, {String? code}) async {
+  final action = await a.repo.decide(
+    dispatch: _summary(),
+    decision: FieldDispatchDecision.accept,
+  );
+  await a.queue.update(
+    action.copyWith(
+      status: status,
+      lastErrorCode: code,
+      processedAt: status == SyncStatus.synced ? DateTime.now().toUtc() : null,
+    ),
+  );
+}
+
+void main() {
+  setUp(FieldDispatchRepository.clearCacheForTest);
+
+  group('T-08 matriz de estados', () {
+    testWidgets(
+      'aguardando: Aceitar OS e Recusar, observação, veículo sem ícone',
+      (t) async {
+        final a = _Arnes();
+        await a.open(t);
+        expect(
+          find.byKey(const Key('dispatch-state-awaiting')),
+          findsOneWidget,
+        );
+        expect(find.text('Aguardando sua resposta'), findsOneWidget);
+        expect(find.text('Aceite da OS'), findsOneWidget);
+        expect(
+          find.byKey(const Key('dispatch-pill-Aguardando')),
+          findsOneWidget,
+        );
+        expect(find.text('Aceitar OS'), findsOneWidget);
+        expect(find.text('Recusar'), findsOneWidget);
+        expect(find.text('Observação da central'), findsOneWidget);
+        expect(find.text('ABC-***4'), findsOneWidget);
+        expect(find.text('Abrir no GPS'), findsOneWidget);
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('dispatch-vehicle')),
+            matching: find.byType(Icon),
+          ),
+          findsNothing,
+        );
+        expect(find.textContaining('Despacho'), findsNothing);
+        expect(find.textContaining('despacho'), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'aceitar guarda UMA ação e mostra "guardado", nunca "Aceita" antes do recibo',
+      (t) async {
+        final a = _Arnes();
+        await a.open(t);
+        await t.tap(find.byKey(const Key('dispatch-accept')));
+        await t.pumpAndSettle();
+        final action = await a.queued();
+        expect(action.type, FieldDispatchSyncActionTypes.decision);
+        expect(action.payload['decision'], 'accept');
+        expect(action.payload['expected_status'], 'assigned');
+        expect(action.payload.containsKey('reason_text'), isFalse);
+        expect(a.kicks, 1);
+        expect(find.byKey(const Key('dispatch-state-queued')), findsOneWidget);
+        expect(find.text('Aceite guardado neste aparelho'), findsOneWidget);
+        expect(find.byKey(const Key('dispatch-pill-Na fila')), findsOneWidget);
+        expect(find.byKey(const Key('dispatch-pill-Aceita')), findsNothing);
+        expect(find.byKey(const Key('dispatch-accept')), findsNothing);
+        expect(
+          find.text(
+            'Enquanto a resposta não for enviada, não dá para trocá-la.',
+          ),
+          findsOneWidget,
+        );
+        expect(find.text('Ver fila de envio'), findsOneWidget);
+      },
+    );
+
+    testWidgets('enviando', (t) async {
+      final a = _Arnes();
+      await _markQueued(a, SyncStatus.syncing);
+      await a.open(t);
+      expect(find.byKey(const Key('dispatch-state-sending')), findsOneWidget);
+      expect(find.text('Enviando sua resposta…'), findsOneWidget);
+    });
+
+    testWidgets('aceita: só depois do recibo, com "Abrir a OS"', (t) async {
+      final a = _Arnes(
+        remote: _Remote(one: _summary(status: 'accepted')),
+      );
+      await _markQueued(a, SyncStatus.synced);
+      await a.open(t);
+      expect(find.byKey(const Key('dispatch-state-accepted')), findsOneWidget);
+      expect(find.textContaining('OS aceita às'), findsOneWidget);
+      expect(find.text('A central já recebeu a sua resposta.'), findsOneWidget);
+      expect(find.byKey(const Key('dispatch-accepted-note')), findsOneWidget);
+      expect(find.text('Abrir a OS'), findsOneWidget);
+    });
+
+    testWidgets('conflito: troca de técnico, guardado, sem reenvio sozinho', (
+      t,
+    ) async {
+      final a = _Arnes(remote: _Remote(one: null));
+      await _markQueued(
+        a,
+        SyncStatus.conflict,
+        code: fieldDispatchAssignmentChangedCode,
+      );
+      await a.open(t);
+      expect(
+        find.byKey(const Key('dispatch-state-assignmentChangedPendingReview')),
+        findsOneWidget,
+      );
+      expect(find.text('Sua resposta não foi aplicada'), findsOneWidget);
+      expect(find.textContaining('passou para outra pessoa'), findsOneWidget);
+      expect(
+        find.textContaining('O app não tenta de novo sozinho'),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const Key('dispatch-pill-Não aplicada')),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('dispatch-accept')), findsNothing);
+      expect(
+        find.text('Fale com a central se precisar desta remoção.'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets(
+      'sumiu: a OS não está mais com o técnico e nada estava na fila',
+      (t) async {
+        final a = _Arnes(remote: _Remote(one: null));
+        await a.open(t);
+        expect(find.byKey(const Key('dispatch-state-gone')), findsOneWidget);
+        expect(find.text('Esta OS não está mais com você'), findsOneWidget);
+        expect(find.byKey(const Key('dispatch-accept')), findsNothing);
+        expect(find.text('Voltar para as OS'), findsOneWidget);
+      },
+    );
+
+    testWidgets('erro: sem rede e sem nada no aparelho', (t) async {
+      final a = _Arnes(remote: _Remote(one: _summary(), fail: true));
+      await a.open(t);
+      expect(find.byKey(const Key('dispatch-load-error')), findsOneWidget);
+      expect(find.text('Não foi possível carregar a OS'), findsOneWidget);
+      expect(find.text('Tentar de novo'), findsOneWidget);
+      expect(find.byKey(const Key('dispatch-accept')), findsNothing);
+    });
+
+    testWidgets(
+      'desatualizado e sem conexão: mostra o que o aparelho sabia, com os avisos',
+      (t) async {
+        final remote = _Remote(one: _summary());
+        final a = _Arnes(remote: remote, offline: true);
+        await a.repo.loadView(_despacho);
+        remote.fail = true;
+        await a.open(t);
+        expect(
+          find.byKey(const Key('dispatch-state-awaiting')),
+          findsOneWidget,
+        );
+        expect(find.text('A OS pode ter mudado na central.'), findsOneWidget);
+        expect(find.byKey(const Key('dispatch-offline')), findsOneWidget);
+        await t.scrollUntilVisible(
+          find.byKey(const Key('dispatch-updated')),
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        expect(
+          find.text('Atualizado há 0 min · atualiza sozinho a cada 15 min'),
+          findsOneWidget,
+        );
+      },
+    );
+  });
+
+  group('T-05d recusa', () {
+    testWidgets('motivo obrigatório, contador N/500, texto aparado', (t) async {
+      final a = _Arnes();
+      await a.open(t);
+      await t.tap(find.byKey(const Key('dispatch-decline')));
+      await t.pumpAndSettle();
+      expect(find.text('Recusar a OS'), findsOneWidget);
+      expect(find.text('Motivo da recusa (obrigatório)'), findsOneWidget);
+      expect(find.text('0/500'), findsOneWidget);
+
+      await t.tap(find.byKey(const Key('dispatch-decline-confirm')));
+      await t.pumpAndSettle();
+      expect(find.text('Escreva o motivo para recusar.'), findsOneWidget);
+      expect(await a.queue.actionsForTenant(_tenant), isEmpty);
+
+      await t.enterText(
+        find.byKey(const Key('dispatch-decline-reason')),
+        'z' * 600,
+      );
+      await t.pump();
+      expect(find.text('500/500'), findsOneWidget);
+
+      await t.enterText(
+        find.byKey(const Key('dispatch-decline-reason')),
+        '  Guincho em manutenção  ',
+      );
+      await t.tap(find.byKey(const Key('dispatch-decline-confirm')));
+      await t.pumpAndSettle();
+      final action = await a.queued();
+      expect(action.payload['decision'], 'decline');
+      expect(action.payload['reason_code'], fieldDispatchDeclineReasonCode);
+      expect(action.payload['reason_text'], 'Guincho em manutenção');
+      expect(find.text('Recusa guardada neste aparelho'), findsOneWidget);
+    });
+
+    testWidgets('Voltar fecha sem guardar nada', (t) async {
+      final a = _Arnes();
+      await a.open(t);
+      await t.tap(find.byKey(const Key('dispatch-decline')));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('dispatch-decline-cancel')));
+      await t.pumpAndSettle();
+      expect(await a.queue.actionsForTenant(_tenant), isEmpty);
+      expect(find.byKey(const Key('dispatch-state-awaiting')), findsOneWidget);
+    });
+  });
+
+  group('T-06 acesso', () {
+    for (final faltando in ['field_dispatch:read', 'field_dispatch:update']) {
+      testWidgets('sem $faltando: acesso não permitido e nenhum destaque', (
+        t,
+      ) async {
+        final a = _Arnes(
+          permissions: {..._permissoesTecnico}..remove(faltando),
+        );
+        await a.open(t);
+        expect(find.byKey(const Key('dispatch-access-denied')), findsOneWidget);
+        expect(find.text('Acesso não permitido'), findsOneWidget);
+        expect(find.byKey(const Key('dispatch-accept')), findsNothing);
+
+        await t.pumpWidget(a.app(const FieldDispatchInbox()));
+        await t.pumpAndSettle();
+        expect(find.textContaining('toque para responder'), findsNothing);
+      });
+    }
+
+    testWidgets(
+      'com as duas: o destaque aparece no alto da lista e abre a tela',
+      (t) async {
+        final a = _Arnes();
+        t.view.physicalSize = const Size(390, 812);
+        t.view.devicePixelRatio = 1;
+        addTearDown(t.view.resetPhysicalSize);
+        addTearDown(t.view.resetDevicePixelRatio);
+        await t.pumpWidget(a.app(const FieldDispatchInbox()));
+        await t.pumpAndSettle();
+        expect(find.textContaining('toque para responder'), findsOneWidget);
+        expect(find.textContaining('OS-2412'), findsOneWidget);
+        await t.tap(find.byKey(const Key('dispatch-inbox-$_despacho')));
+        await t.pumpAndSettle();
+        expect(find.text('Aceite da OS'), findsOneWidget);
+      },
+    );
+
+    testWidgets('três ou mais viram um bloco só', (t) async {
+      final a = _Arnes(
+        remote: _Remote(
+          mine: [
+            for (var i = 1; i <= 3; i++)
+              _summary(id: '7d000000-0000-4000-8000-00000000000$i'),
+          ],
+        ),
+      );
+      await t.pumpWidget(a.app(const FieldDispatchInbox()));
+      await t.pumpAndSettle();
+      expect(find.text('3 OS esperando resposta'), findsOneWidget);
+    });
+  });
+
+  group('T-07 390x812 nos três temas', () {
+    final temas = {
+      'claro': ErpMobileTheme.light(),
+      'escuro': ErpMobileTheme.dark(),
+      'alto contraste': ErpMobileTheme.highContrast(),
+    };
+    for (final entry in temas.entries) {
+      testWidgets('${entry.key}: sem estouro e toque ≥ 48', (t) async {
+        final a = _Arnes();
+        await a.open(t, theme: entry.value);
+        expect(t.takeException(), isNull);
+        for (final key in [
+          'dispatch-accept',
+          'dispatch-decline',
+          'dispatch-back',
+        ]) {
+          final size = t.getSize(find.byKey(Key(key)));
+          expect(size.height, greaterThanOrEqualTo(48), reason: key);
+        }
+        final gps = t.getSize(find.byKey(const Key('dispatch-open-gps')));
+        expect(gps.height, greaterThanOrEqualTo(48));
+        // As cores do cartão saem do tema ativo.
+        final scheme = entry.value.colorScheme;
+        final card = t.widget<Container>(
+          find
+              .descendant(
+                of: find.byKey(const Key('dispatch-state-awaiting')),
+                matching: find.byType(Container),
+              )
+              .first,
+        );
+        final decoration = card.decoration! as BoxDecoration;
+        expect(decoration.color, scheme.surface);
+      });
+    }
+  });
+
+  test('T-09: a referência aprovada é 390x812 e traz os textos da tela', () {
+    final html = File(_referencia).readAsStringSync();
+    expect(html, contains('390x812'));
+    for (final texto in [
+      'Aceite da OS',
+      'Aceitar OS',
+      'Recusar a OS',
+      'Motivo da recusa (obrigatório)',
+      'Escreva o motivo para recusar.',
+      'Aguardando sua resposta',
+      'Ver fila de envio',
+      'Abrir no GPS',
+      'Esta OS não está mais com você',
+      'Não foi possível carregar a OS',
+      'A OS pode ter mudado na central.',
+    ]) {
+      expect(html, contains(texto), reason: texto);
+    }
+  });
+}
