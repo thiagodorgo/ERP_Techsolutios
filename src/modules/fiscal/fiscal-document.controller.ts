@@ -33,7 +33,7 @@ export class FiscalDocumentController {
     const [service, actor] = await this.context(request);
     const document = await service.read(actor, String(request.params.documentId));
     await this.audit(request, "fiscal.document.read", document.id, { status: document.status });
-    return { status: 200, data: toFiscalDocumentReadDto(document) };
+    return { status: 200, data: toFiscalDocumentReadDto(document, await service.readCapabilities(actor, document)) };
   }
 
   async refresh(request: Request) {

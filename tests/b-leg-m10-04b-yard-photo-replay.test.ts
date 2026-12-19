@@ -58,8 +58,14 @@ describe("T04B-26 — permissão nova bloqueada por padrão", () => {
     }
   });
 
-  it("lista de exclusão nominal contém as chaves delegated-only (04b e 12a)", () => {
-    assert.deepEqual([...DELEGATED_ONLY_PERMISSIONS], ["impound:record_entry_inspection", "screen:patios:termos:imprimir"]);
+  it("lista de exclusão nominal contém as cinco chaves delegated-only", () => {
+    assert.deepEqual([...DELEGATED_ONLY_PERMISSIONS], [
+      "impound:record_entry_inspection",
+      "screen:patios:termos:imprimir",
+      "fiscal_documents:refresh",
+      "fiscal_documents:cancel",
+      "fiscal_documents:archive_rejected",
+    ]);
   });
 });
 

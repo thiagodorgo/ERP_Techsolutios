@@ -304,7 +304,7 @@ Fontes: `src/modules/core-saas/routes/{tenants,users,roles,audit}.routes.ts`,
 | GET | `/audit-events` | `audit.read` | Auditoria global da organização — filtros (action/actorId/from/to), paginação (limit 1–200, offset), projeção **§2.8**. |
 | GET | `/tenant-settings` | `tenant_settings:read` | Lê configurações da organização. |
 | GET | `/tenant-settings/:key` | `tenant_settings:read` | Lê uma configuração por chave. |
-| PUT | `/tenant-settings/:key` | `tenant_settings:update` | Grava/atualiza uma configuração. |
+| PUT | `/tenant-settings/:key` | `tenant_settings:update` | Grava/atualiza uma configuração. Chave de credencial ou de integração de pagamento (ex.: `payment.api_key`, `*.secret`, `*.token`) → 422 `integration_credential_not_supported`, nada gravado (B-GRV-PATIO-INTEGRACOES, CA-01). |
 | GET · POST · GET/:id · PATCH/:id | `/teams` (+ `/teams/:teamId/members`, `DELETE /teams/:teamId/members/:userId`) | `teams:read` / `teams:create` / `teams:update` | Equipes e composição de membros (+ CRUD padrão). |
 | GET · POST · GET/:id · PATCH/:id | `/branches` | `branches:read` / `branches:create` / `branches:update` | Filiais da organização (+ CRUD padrão). **B-LEG-M12-11:** 17 campos cadastrais da empresa legada (fantasia, IE, telefone, endereço completo com CEP/ViaCEP, contato e contador). **B-LEG-M12-11b:** `cnpj` (aceita mascarado, grava 14 dígitos, dígitos verificadores validados NO SERVIDOR — inválido → 400 `invalid_field`; `search` da lista também casa CNPJ), `companyEmail` e `logoAttachmentId` (somente leitura no DTO; gerenciado pelas rotas de logo — o PATCH público o ignora). |
 | POST · GET · DELETE | `/branches/:branchId/logo` | `branches:update` (POST/DELETE) · membro autenticado da organização (GET) | Logo da filial (B-LEG-M12-11b). POST: multipart com campo `file`, SOMENTE PNG/JPG ou SVG até 1 MB (413 `logo_too_large` · 415 `logo_unsupported_type` · 415 `logo_unsafe_svg`; bytes verificados pelo gate único Ω6R-SEC-004). SVG (decisão do dono 03/12): sem dependência nova nem rasterização, guardado como veio e recusado se tiver `<script`, atributo `on*`, `javascript:`, `<foreignObject`, `<!DOCTYPE`/`<!ENTITY` ou `href`/`xlink:href` que não comece com `#`; o binário vive no storage único de anexos (`entity_type=branch`) e a filial guarda só o id do anexo — nunca storage key/segredo no payload. A substituição faz soft-delete do anexo anterior. GET: stream autenticado para a prévia (egresso endurecido, sem presigned); o SVG sai como `image/svg+xml` com `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'` e `X-Content-Type-Options: nosniff`, e a tela o mostra só por `<img>`. DELETE: 200 com o DTO da filial já sem logo (`logoAttachmentId: null`) — o client compartilhado parseia JSON em toda resposta; 404 `logo_not_found` quando não há logo. Cross-tenant → 404. |
@@ -1735,6 +1735,16 @@ Fonte: `src/modules/fiscal/{fiscal.routes.ts,fiscal-document.controller.ts,fisca
 **Vínculo encargo → serviço (P3 sem resposta).** A classificação usada é a **única** `FiscalServiceClassification` ACTIVE e vigente da organização; nenhuma (422) ou mais de uma (409) para a emissão. Nada é inferido por descrição do encargo. A regra de imposto é a municipal ACTIVE aprovada e vigente do pátio do processo; sem ela, a do grupo econômico quando houver vínculo.
 
 **Auditoria.** `fiscal.document.issue_requested` e `fiscal.document.read`, `resourceType: fiscal_document`, `resourceId` opaco e metadados allowlisted (`status`, `replayed`). Nome, documento e endereço do tomador nunca entram em log, trilha de auditoria ou resposta.
+
+#### Ações por documento (B-LEG-M07-04a-2)
+
+| Método | Caminho | Permissão RBAC | Descrição |
+|---|---|---|---|
+| POST | `/fiscal/documents/:documentId/refresh` | `fiscal_documents:refresh` + escopo pessoal do pátio | Consulta o emissor novamente; `200`. |
+| POST | `/fiscal/documents/:documentId/cancel` | `fiscal_documents:cancel` + escopo pessoal do pátio | Solicita cancelamento com `{ client_action_id, reason }`; `202`. |
+| POST | `/fiscal/documents/:documentId/archive` | `fiscal_documents:archive_rejected` + escopo pessoal do pátio | Arquiva rejeitada com `{ client_action_id }`; `200`. |
+
+As três chaves são concedidas somente por pessoa e não se implicam. A checagem da chave ocorre antes da busca; falta de chave → `403 permission_required`. Depois dela, documento inexistente, de outra organização ou fora da atribuição pessoal de pátio → mesmo `404 not_found`, antes de replay, porta ou escrita. `UserAccessScope` pessoal `ORGANIZATION` vale para qualquer pátio da organização; marca de gestor não substitui a atribuição. O GET por ID continua com `fiscal_documents:read` e publica `capabilities` como conjunção de estado compatível, chave individual e escopo pessoal. Sem `read`, a resposta da ação fica no recibo mínimo `{ id, status }`.
 
 ### 3.17.1 Fiscal — abertura e impressão da NFS-e (B-LEG-M07-06a)
 

@@ -633,10 +633,14 @@ test("[§4.4] DELIBERATE_REVOCATIONS: lista nomeada, cada item ausente do papel 
   assert.deepEqual(
     lista.map((r) => `${r.role} → ${r.permission}`).sort(),
     [
+      "legacy_complement_manage_fiscal_documents → fiscal_documents:cancel",
       "legacy_complement_notify_presentations → parties:update",
       "legacy_unit_authority_manager → charging:settle",
       "manager → checklist_runs:acknowledge",
       "manager → checklist_runs:update",
+      "platform_admin → fiscal_documents:cancel",
+      "super_admin → fiscal_documents:cancel",
+      "tenant_admin → fiscal_documents:cancel",
     ],
   );
   const catalogo = new Set<string>(PERMISSION_CATALOG);
@@ -644,7 +648,7 @@ test("[§4.4] DELIBERATE_REVOCATIONS: lista nomeada, cada item ausente do papel 
     assert.equal(catalogo.has(r.permission), true, `${r.permission} não existe no catálogo — revogação órfã`);
     const permissions = new Set<string>(ROLE_PERMISSIONS[r.role as keyof typeof ROLE_PERMISSIONS]);
     assert.equal(permissions.has(r.permission), false, `${r.role} ainda tem ${r.permission} no catálogo`);
-    assert.match(r.decision, /B-(?:SAN3-04a|LEG-M03-01|LEG-M08-05P)/, "cada revogação carrega a decisão que a nomeia");
+    assert.match(r.decision, /B-(?:SAN3-04a|LEG-M03-01|LEG-M07-04|LEG-M08-05P)/, "cada revogação carrega a decisão que a nomeia");
   }
   assert.match(lista.find((r) => r.role === "legacy_complement_notify_presentations" && r.permission === "parties:update")?.decision ?? "", /^B-LEG-M08-05P /, "a revogação do complemento carrega a decisão do 05P");
 });

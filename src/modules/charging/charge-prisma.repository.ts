@@ -53,6 +53,7 @@ import {
   type RemovalUnitContext,
   type RemovalUnitRunner,
   type ReverseDailyChargesInput,
+  type ChargeLockedYardScope,
   type SettlementProcessRef,
   type SettlementUnitContext,
   type SettlementUnitRunner,
@@ -810,8 +811,8 @@ export class PrismaChargeRepository implements ChargeRepository {
   }
 
   // B-LEG-M03-03r — recorte de pátio do ator decidido NESTA transação sobre o processo já travado pelo chamador.
-  async assertActorScopeOnLockedProcess(actor: ChargeActorContext, process: SettlementProcessRef): Promise<void> {
-    await assertChargeProcessInScopeInTx(this.client as Prisma.TransactionClient, actor, {
+  async assertActorScopeOnLockedProcess(actor: ChargeActorContext, process: SettlementProcessRef): Promise<ChargeLockedYardScope> {
+    return assertChargeProcessInScopeInTx(this.client as Prisma.TransactionClient, actor, {
       yard_id: process.yardId ?? null,
       profile_id: process.profileId ?? "",
     });
@@ -911,7 +912,13 @@ export class RlsPrismaChargeRepository implements ChargeRepository {
         const charges = new PrismaChargeRepository(tx);
         const locked = await charges.lockProcessForActorRead(actor.tenantId, processId);
         if (!locked) throw notFound();
-        return work({ charges, assertActorInScope: () => assertChargeProcessInScopeInTx(tx, actor, locked, notFound) });
+        // B-GRV-PATIO-INTEGRACOES — a leitura de dinheiro não usa a conta do pátio: aguarda a guarda e descarta o retorno.
+        return work({
+          charges,
+          assertActorInScope: async () => {
+            await assertChargeProcessInScopeInTx(tx, actor, locked, notFound);
+          },
+        });
       }),
   };
 

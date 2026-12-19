@@ -7,6 +7,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
+import { setProcessYardAccount } from "./helpers/grv-patio-conta-fixture.js";
 
 import {
   createMemoryChargeService,
@@ -33,6 +34,7 @@ async function quitFull(service: ReturnType<typeof createMemoryChargeService>, t
     openingBalance: 0,
     status: "active",
   });
+  await setProcessYardAccount(tenantId, processId, account.id); // GRV-PI CA-05: só arranjo
   return service.settle(actor(tenantId), processId, {
     account_id: account.id,
     payment_method: "cash",

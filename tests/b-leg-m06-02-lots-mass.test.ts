@@ -35,7 +35,7 @@ function repoOf() {
 async function eventOf(repo: InMemoryAuctionEventRepository, branchId: string | null = null) {
   const on = new Date(Date.now() + MS_PER_DAY).toISOString().slice(0, 10);
   const fields: AuctionEventFields = { branchId, name: "Leilão", auctionOn: new Date(`${on}T00:00:00.000Z`), edictOn: null,
-    classification: "RECYCLABLE", legacyClassificationLabel: null };
+    classification: "SCRAP", legacyClassificationLabel: null };
   return (await repo.create(TENANT, "actor-a", randomUUID(), fields)).event;
 }
 
@@ -44,6 +44,99 @@ function serviceOf(repo: InMemoryAuctionEventRepository, candidates: AuctionElig
 }
 
 const okPort: AuctionEventBalanceSnapshotPort = async () => ({ projectionBalance: "987.65", asOf: "2026-12-20T12:00:00.000Z", asOfSource: "requested" });
+
+test("B-LEG-M06-02 T-05: massa idempotente não refotografa lotes existentes", async () => {
+  const repo = repoOf();
+  const event = await eventOf(repo);
+  const ids = [randomUUID(), randomUUID(), randomUUID()];
+  let snapshotCalls = 0;
+  const port: AuctionEventBalanceSnapshotPort = async () => {
+    snapshotCalls += 1;
+    return { projectionBalance: "10.00", asOf: "2026-12-20T12:00:00.000Z", asOfSource: "requested" };
+  };
+  const svc = serviceOf(repo, ids.map((id) => candidate(id)), port);
+  const first = await svc.addLots(WITH_PROJECT, event.id, { process_ids: ids });
+  const second = await svc.addLots(WITH_PROJECT, event.id, { process_ids: ids });
+  assert.equal(first.created_count, 3);
+  assert.equal(second.created_count, 0);
+  assert.equal(second.skipped_count, 3);
+  assert.equal(snapshotCalls, 3, "repetição não recalcula fotografia já gravada");
+  assert.equal((await repo.listLots(TENANT, event.id, 0, 50)).total, 3);
+});
+
+// T-10 — formas ambíguas ou UUID repetido são rejeitados antes de qualquer fotografia/escrita.
+test("B-LEG-M06-02 T-10: body duplicado ou com process_id e process_ids → 400", async () => {
+  const repo = repoOf();
+  const event = await eventOf(repo);
+  const pid = randomUUID();
+  const svc = serviceOf(repo, [candidate(pid)], okPort);
+  for (const body of [
+    { process_ids: [pid, pid] },
+    { process_id: pid, process_ids: [pid] },
+  ]) {
+    await assert.rejects(
+      () => svc.addLots(WITH_PROJECT, event.id, body as never),
+      (err: unknown) => err instanceof AuctionError && err.statusCode === 400,
+    );
+  }
+  assert.equal((await repo.listLots(TENANT, event.id, 0, 50)).total, 0);
+});
+
+test("B-LEG-M06-02 T-06b: candidato inelegível reverte a massa antes da fotografia", async () => {
+  const repo = repoOf();
+  const eventBranch = randomUUID();
+  const event = await eventOf(repo, eventBranch);
+  const valid = randomUUID();
+  const invalid = randomUUID();
+  let snapshotCalls = 0;
+  const port: AuctionEventBalanceSnapshotPort = async () => {
+    snapshotCalls += 1;
+    return { projectionBalance: "10.00", asOf: "2026-12-20T12:00:00.000Z", asOfSource: "requested" };
+  };
+  const svc = serviceOf(repo, [candidate(valid, eventBranch), candidate(invalid, randomUUID())], port);
+  await assert.rejects(
+    () => svc.addLots(WITH_PROJECT, event.id, { process_ids: [valid, invalid] }),
+    (err: unknown) => err instanceof AuctionError && err.statusCode === 422 && err.reason === "process_not_eligible",
+  );
+  assert.equal(snapshotCalls, 0, "a validação integral precede qualquer fotografia");
+  assert.equal((await repo.listLots(TENANT, event.id, 0, 50)).total, 0);
+});
+
+test("B-LEG-M06-02 T-08: cancelado e data passada falham no single e na massa antes de escrita", async () => {
+  const cancelledRepo = repoOf();
+  const cancelled = await eventOf(cancelledRepo);
+  await cancelledRepo.cancel(TENANT, cancelled.id, WITH_PROJECT.userId, cancelled.version, "cancelado no teste");
+  const cancelledPid = randomUUID();
+  const cancelledSvc = serviceOf(cancelledRepo, [candidate(cancelledPid)], okPort);
+  await assert.rejects(
+    () => cancelledSvc.addLot(WITH_PROJECT, cancelled.id, { process_id: cancelledPid }),
+    (err: unknown) => err instanceof AuctionError && err.statusCode === 409 && err.reason === "event_cancelled",
+  );
+  await assert.rejects(
+    () => cancelledSvc.addLots(WITH_PROJECT, cancelled.id, { process_ids: [cancelledPid] }),
+    (err: unknown) => err instanceof AuctionError && err.statusCode === 409 && err.reason === "event_cancelled",
+  );
+
+  const pastRepo = repoOf();
+  // "Ontem" no calendário de São Paulo, que é o que o produto compara; "ontem em UTC" é o hoje
+  // de São Paulo das 21:00 às 24:00 e deixava este caso verde ou vermelho conforme a hora.
+  const spToday = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date(Date.now()));
+  const pastOn = new Date(Date.parse(`${spToday}T12:00:00.000Z`) - MS_PER_DAY).toISOString().slice(0, 10);
+  const fields: AuctionEventFields = { branchId: null, name: "Leilão passado", auctionOn: new Date(`${pastOn}T00:00:00.000Z`), edictOn: null,
+    classification: "SCRAP", legacyClassificationLabel: null };
+  const past = (await pastRepo.create(TENANT, WITH_PROJECT.userId, randomUUID(), fields)).event;
+  const pastPid = randomUUID();
+  const pastSvc = serviceOf(pastRepo, [candidate(pastPid)], okPort);
+  await assert.rejects(
+    () => pastSvc.addLot(WITH_PROJECT, past.id, { process_id: pastPid }),
+    (err: unknown) => err instanceof AuctionError && err.statusCode === 409 && err.reason === "event_date_in_past",
+  );
+  await assert.rejects(
+    () => pastSvc.addLots(WITH_PROJECT, past.id, { process_ids: [pastPid] }),
+    (err: unknown) => err instanceof AuctionError && err.statusCode === 409 && err.reason === "event_date_in_past",
+  );
+  assert.equal((await pastRepo.listLots(TENANT, past.id, 0, 50)).total, 0);
+});
 
 // T-18 — G-01: tarifa ausente (blocked) ou fotografia indisponível NUNCA grava lote sem fotografia
 test("B-LEG-M06-02 T-18: no_current_tariff → 422 e zero lote gravado", async () => {
@@ -72,6 +165,40 @@ test("B-LEG-M06-02 T-18b: fotografia indisponível (porta devolve null) → 422 
     (err: unknown) => err instanceof AuctionError && err.statusCode === 422 && err.reason === "balance_projection_unavailable",
   );
   assert.equal((await repo.listLots(TENANT, event.id, 0, 50)).total, 0);
+});
+
+// T-17 — a fotografia congelada conserva valor, data e fonte; não é recalculada como requested.
+test("B-LEG-M06-02 T-17: saldo congelado preserva projection.balance, asOf e source frozen", async () => {
+  const repo = repoOf();
+  const event = await eventOf(repo);
+  const pid = randomUUID();
+  const frozenPort: AuctionEventBalanceSnapshotPort = async () => ({
+    projectionBalance: "321.45",
+    asOf: "2026-10-03T00:00:00.000Z",
+    asOfSource: "frozen",
+  });
+  const svc = serviceOf(repo, [candidate(pid)], frozenPort);
+  await svc.addLots(WITH_PROJECT, event.id, { process_ids: [pid] });
+  const lot = (await repo.listLots(TENANT, event.id, 0, 50)).items[0].lot;
+  assert.equal(lot.balanceSnapshot, "321.45");
+  assert.equal(lot.balanceAsOf, "2026-10-03T00:00:00.000Z");
+  assert.equal(lot.balanceAsOfSource, "frozen");
+});
+
+// T-19 — o contrato single legado não muda: idempotente no evento e 409 em evento diferente.
+test("B-LEG-M06-02 T-19: single preserva existente no mesmo evento e rejeita outro evento", async () => {
+  const repo = repoOf();
+  const eventA = await eventOf(repo);
+  const eventB = await eventOf(repo);
+  const pid = randomUUID();
+  const first = await repo.addLot(TENANT, eventA.id, pid, WITH_PROJECT.userId, null, null);
+  const same = await repo.addLot(TENANT, eventA.id, pid, WITH_PROJECT.userId, null, null);
+  assert.equal(same.created, false);
+  assert.equal(same.lot.id, first.lot.id);
+  await assert.rejects(
+    () => repo.addLot(TENANT, eventB.id, pid, WITH_PROJECT.userId, null, null),
+    (err: unknown) => err instanceof AuctionError && err.statusCode === 409 && err.reason === "process_already_lotted",
+  );
 });
 
 // T-21 — G-02: a resposta do lote respeita a alçada charging:project e nunca leva tenantId
