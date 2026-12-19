@@ -18,7 +18,9 @@ class CampoTopoOs extends StatelessWidget {
     final t = Theme.of(context).textTheme;
     final s =
         selo ??
-        (os.prioridade == null ? null : CampoSelo(os.prioridade!, CampoTom.erro));
+        (os.prioridade == null
+            ? null
+            : CampoSelo(os.prioridade!, CampoTom.erro));
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -51,7 +53,10 @@ class CampoTopoOs extends StatelessWidget {
           ],
         ),
         const SizedBox(height: 4),
-        Text(os.cliente, style: t.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+        Text(
+          os.cliente,
+          style: t.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+        ),
         Text(
           os.solicitante,
           style: t.bodySmall?.copyWith(color: c.onSurfaceVariant),

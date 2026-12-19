@@ -61,11 +61,17 @@ class DetalheOsTela extends StatelessWidget {
     DetalheOsEtapa.concluida => const CampoSelo('Concluída', CampoTom.sucesso),
     DetalheOsEtapa.conflito => const CampoSelo('Mudou', CampoTom.erro),
     DetalheOsEtapa.cancelada => const CampoSelo('Cancelada', CampoTom.erro),
-    DetalheOsEtapa.naoEstaComVoce => const CampoSelo('Reatribuída', CampoTom.erro),
+    DetalheOsEtapa.naoEstaComVoce => const CampoSelo(
+      'Reatribuída',
+      CampoTom.erro,
+    ),
   };
 
   static (IconData, String) botaoDaEtapa(DetalheOsEtapa e) => switch (e) {
-    DetalheOsEtapa.iniciar => (Icons.navigation_outlined, 'Iniciar atendimento'),
+    DetalheOsEtapa.iniciar => (
+      Icons.navigation_outlined,
+      'Iniciar atendimento',
+    ),
     DetalheOsEtapa.rota => (Icons.flag_outlined, 'Cheguei no local'),
     DetalheOsEtapa.noLocal => (Icons.checklist, 'Checklist de coleta'),
     DetalheOsEtapa.concluida => (Icons.assignment_outlined, 'Ver o resumo'),
@@ -89,8 +95,7 @@ class DetalheOsTela extends StatelessWidget {
     final cabecalho = CampoCabecalho(
       titulo: 'Detalhe da OS',
       subtitulo: 'Somente leitura',
-      selo: situacao.bloqueiaConteudo ||
-              etapa == DetalheOsEtapa.naoEstaComVoce
+      selo: situacao.bloqueiaConteudo || etapa == DetalheOsEtapa.naoEstaComVoce
           ? null
           : selo,
       rotuloVoltar: 'Voltar para as OS',
@@ -202,10 +207,7 @@ class DetalheOsTela extends StatelessWidget {
         CampoCartao(
           child: Row(
             children: [
-              CircleAvatar(
-                radius: 22,
-                child: Text(_iniciais(os.contatoNome!)),
-              ),
+              CircleAvatar(radius: 22, child: Text(_iniciais(os.contatoNome!))),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
@@ -216,9 +218,10 @@ class DetalheOsTela extends StatelessWidget {
                       style: const TextStyle(fontWeight: FontWeight.w700),
                     ),
                     Text(
-                      [os.contatoPapel, os.contatoTelefone]
-                          .whereType<String>()
-                          .join(' · '),
+                      [
+                        os.contatoPapel,
+                        os.contatoTelefone,
+                      ].whereType<String>().join(' · '),
                     ),
                   ],
                 ),

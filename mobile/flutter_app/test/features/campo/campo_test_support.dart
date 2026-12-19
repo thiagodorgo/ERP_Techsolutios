@@ -21,7 +21,7 @@ const osExemplo = CampoOs(
   prioridade: 'Prioridade Alta',
   distancia: '1,2 km · 4 min',
   sla: 'Janela até 12:00 · 1h48 restante',
-  contatoNome: 'Carlos Mendes',
+  contatoNome: 'Atendente da portaria',
   contatoPapel: 'Responsável no local',
   contatoTelefone: '(31) 4000-0000',
 );
@@ -56,7 +56,10 @@ void esperarAlvosDe44(WidgetTester tester) {
   );
   for (final e in finder.evaluate()) {
     final size = tester.getSize(find.byWidget(e.widget).first);
-    expect(size.height, greaterThanOrEqualTo(campoAlvoMinimo - 0.01),
-        reason: 'alvo ${e.widget.runtimeType} com ${size.height} dp');
+    expect(
+      size.height,
+      greaterThanOrEqualTo(campoAlvoMinimo - 0.01),
+      reason: 'alvo ${e.widget.runtimeType} com ${size.height} dp',
+    );
   }
 }

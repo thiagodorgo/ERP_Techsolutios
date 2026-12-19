@@ -91,7 +91,12 @@ CampoSelo? seloEnvio(CampoSituacao s) {
 const double campoAlvoMinimo = 44;
 
 class CampoChip extends StatelessWidget {
-  const CampoChip(this.texto, {this.tom = CampoTom.neutro, this.icone, super.key});
+  const CampoChip(
+    this.texto, {
+    this.tom = CampoTom.neutro,
+    this.icone,
+    super.key,
+  });
 
   final String texto;
   final CampoTom tom;
@@ -323,7 +328,11 @@ class CampoFaixaSemConexao extends StatelessWidget {
           bottom: false,
           child: Row(
             children: [
-              Icon(Icons.cloud_off_outlined, size: 18, color: c.onInverseSurface),
+              Icon(
+                Icons.cloud_off_outlined,
+                size: 18,
+                color: c.onInverseSurface,
+              ),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
@@ -726,7 +735,11 @@ class CampoVazio extends StatelessWidget {
 }
 
 class CampoEsqueleto extends StatelessWidget {
-  const CampoEsqueleto({this.cartoes = 4, this.rotulo = 'Carregando', super.key});
+  const CampoEsqueleto({
+    this.cartoes = 4,
+    this.rotulo = 'Carregando',
+    super.key,
+  });
 
   final int cartoes;
   final String rotulo;
@@ -767,7 +780,11 @@ class CampoEsqueleto extends StatelessWidget {
 
 /// Botão "Tentar de novo" dos estados de erro.
 class CampoBotaoTentar extends StatelessWidget {
-  const CampoBotaoTentar({this.onPressed, this.rotulo = 'Tentar de novo', super.key});
+  const CampoBotaoTentar({
+    this.onPressed,
+    this.rotulo = 'Tentar de novo',
+    super.key,
+  });
 
   final VoidCallback? onPressed;
   final String rotulo;
@@ -868,7 +885,11 @@ class CampoRodape extends StatelessWidget {
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Icon(Icons.info_outline, size: 16, color: c.onSurfaceVariant),
+                      Icon(
+                        Icons.info_outline,
+                        size: 16,
+                        color: c.onSurfaceVariant,
+                      ),
                       const SizedBox(width: 6),
                       Expanded(
                         child: Text(
@@ -881,7 +902,10 @@ class CampoRodape extends StatelessWidget {
                   ),
                 ),
               if (extra != null)
-                Padding(padding: const EdgeInsets.only(bottom: 8), child: extra),
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: extra,
+                ),
               ?botao,
             ],
           ),
@@ -994,28 +1018,27 @@ class CampoGradeVeiculo extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = Theme.of(context).colorScheme;
     final t = Theme.of(context).textTheme;
-    Widget campo(String rotulo, String valor, {bool placa = false}) =>
-        Expanded(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 6),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  rotulo,
-                  style: t.labelSmall?.copyWith(color: c.onSurfaceVariant),
-                ),
-                Text(
-                  valor,
-                  style: t.bodyLarge?.copyWith(
-                    fontWeight: FontWeight.w700,
-                    fontFamily: placa ? 'monospace' : null,
-                  ),
-                ),
-              ],
+    Widget campo(String rotulo, String valor, {bool placa = false}) => Expanded(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              rotulo,
+              style: t.labelSmall?.copyWith(color: c.onSurfaceVariant),
             ),
-          ),
-        );
+            Text(
+              valor,
+              style: t.bodyLarge?.copyWith(
+                fontWeight: FontWeight.w700,
+                fontFamily: placa ? 'monospace' : null,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
     return Column(
       children: [
         Row(
@@ -1024,7 +1047,12 @@ class CampoGradeVeiculo extends StatelessWidget {
             campo('Tipo', veiculo.tipo),
           ],
         ),
-        Row(children: [campo('Modelo', veiculo.modelo), campo('Cor', veiculo.cor)]),
+        Row(
+          children: [
+            campo('Modelo', veiculo.modelo),
+            campo('Cor', veiculo.cor),
+          ],
+        ),
       ],
     );
   }
@@ -1227,7 +1255,10 @@ class CampoFolha extends StatelessWidget {
             ),
             if (texto != null) ...[
               const SizedBox(height: 4),
-              Text(texto!, style: t.bodyMedium?.copyWith(color: c.onSurfaceVariant)),
+              Text(
+                texto!,
+                style: t.bodyMedium?.copyWith(color: c.onSurfaceVariant),
+              ),
             ],
             const SizedBox(height: 16),
             ...children,
@@ -1321,7 +1352,9 @@ class CampoTela extends StatelessWidget {
           rodapeFinal = CampoRodapeFila(onVerFila: onVerFila);
         }
     }
-    final mostraPassos = passos != null && situacao != CampoSituacao.erro &&
+    final mostraPassos =
+        passos != null &&
+        situacao != CampoSituacao.erro &&
         situacao != CampoSituacao.semAcesso;
     return Scaffold(
       backgroundColor: c.surfaceContainerLow,
