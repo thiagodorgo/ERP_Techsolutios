@@ -297,6 +297,11 @@ export const PERMISSION_CATALOG = [
   "cycle_counts:create",
   "purchase_orders:read",
   "purchase_orders:create",
+  // B-FROTA-COMPRAS fatia (b) — cotação de compra (ler, criar/editar/enviar, decidir). Nascem BLOQUEADAS: fora de
+  // DEFAULT_ADMIN_PERMISSIONS (PURCHASE_QUOTE_BORN_BLOCKED) e sem grão por papel; só concessão explícita por pessoa.
+  "purchase_quotes:read",
+  "purchase_quotes:create",
+  "purchase_quotes:approve",
   "field_location:read",
   "field_location:send",
   "field_location:history",
@@ -493,6 +498,13 @@ export const DELEGATED_ONLY_PERMISSIONS = [
 // B-FROTA-DANO-APROVACAO (D-DONO-1812-PERMISSOES-LEGADO) — `damages:approve_discount` nasce BLOQUEADA na
 // herança de super_admin e platform_admin (a decisão do desconto é só do administrador da organização);
 // tenant_admin a recebe por inserção nominal em `TENANT_ADMIN_PERMISSIONS` (ver abaixo).
+// B-FROTA-COMPRAS fatia (b) — as chaves da cotação de compra nascem bloqueadas (CA-08): nenhum administrador as deriva.
+export const PURCHASE_QUOTE_BORN_BLOCKED: ReadonlySet<Permission> = new Set<Permission>([
+  "purchase_quotes:read",
+  "purchase_quotes:create",
+  "purchase_quotes:approve",
+]);
+
 export const DEFAULT_ADMIN_PERMISSIONS: Permission[] = PERMISSION_CATALOG.filter(
   (key) =>
     !(DELEGATED_ONLY_PERMISSIONS as readonly string[]).includes(key) &&
@@ -502,7 +514,8 @@ export const DEFAULT_ADMIN_PERMISSIONS: Permission[] = PERMISSION_CATALOG.filter
     key !== "damages:approve_discount" &&
     key !== "mobile:tow:intake" &&
     key !== "auction:send_lot" &&
-    key !== "suppliers:workshop",
+    key !== "suppliers:workshop" &&
+    !PURCHASE_QUOTE_BORN_BLOCKED.has(key),
 );
 
 function withoutFleetScreenPermissions(permissions: readonly Permission[]): Permission[] {

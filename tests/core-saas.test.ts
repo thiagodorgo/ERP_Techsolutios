@@ -105,6 +105,10 @@ const CHAVES_ADMIN_BLOQUEADAS = [
   // B-FROTA-DANO-APROVACAO (D-DONO-1812-PERMISSOES-LEGADO) — a aprovação do desconto nasce bloqueada para os
   // administradores herdados; só o tenant_admin a recebe por nome.
   "damages:approve_discount",
+  // B-FROTA-COMPRAS fatia (b) — as chaves da cotação de compra nascem bloqueadas para os administradores.
+  "purchase_quotes:read",
+  "purchase_quotes:create",
+  "purchase_quotes:approve",
 ];
 const CHAVES_FORA_DA_ORDEM_CATALOGO = [...CHAVES_DE_APRESENTACAO, ...CHAVES_M01];
 const CATALOGO_SEM_CHAVES_ADMIN_BLOQUEADAS = PERMISSION_CATALOG.filter(
@@ -119,6 +123,9 @@ test("mantem catalogo de permissoes integro", () => {
   assert.deepEqual(RBAC_APROVADO.CATALOG_ONLY_PERMISSIONS, [
     "damages:approve_discount",
     "suppliers:workshop",
+    "purchase_quotes:read",
+    "purchase_quotes:create",
+    "purchase_quotes:approve",
     ...FLEET_SCREEN_PERMISSION_KEYS,
     "auction:send_lot",
     "mobile:tow:intake",

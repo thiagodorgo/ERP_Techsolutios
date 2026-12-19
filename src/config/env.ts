@@ -373,6 +373,16 @@ export const envSchema = z.object({
   // B-ASS-08c-wh (P25) — quantos proxies confiáveis acrescentam entrada ao `X-Forwarded-For` antes do app (0..3). 0 =
   // usa o socket e ignora o cabeçalho. É medido na borda escolhida (ato do dono); ligar em produção com 0 é recusado.
   BILLING_WEBHOOK_TRUSTED_PROXY_HOPS: z.preprocess(emptyToUndefined, z.coerce.number().int().min(0).max(3).default(0)),
+  // B-EMAIL-SES — e-mail transacional (convite e recuperação de senha) pelo Amazon SES v2. DESLIGADO por padrão:
+  // `disabled` mantém o comportamento anterior (convite 503, recuperação 202 sem envio, zero chamada ao SES). Não há
+  // variável de chave de acesso: o cliente usa a cadeia padrão do SDK (papel da tarefa). Ligar é o runbook do dono.
+  EMAIL_DELIVERY_PROVIDER: z.enum(["disabled", "ses"]).default("disabled"),
+  EMAIL_SES_REGION: z.string().trim().default("sa-east-1"),
+  EMAIL_FROM_ADDRESS: z.string().trim().default(""),
+  EMAIL_FROM_NAME: z.string().default(""),
+  EMAIL_SES_CONFIGURATION_SET: z.string().trim().default(""),
+  EMAIL_LINK_BASE_URL: z.string().trim().default(""),
+  EMAIL_SEND_TIMEOUT_MS: z.preprocess(emptyToUndefined, z.coerce.number().int().min(1000).max(15000).default(5000)),
 }).superRefine((value, context) => {
   const developmentOnlySecrets = new Set([
     "dev-only-change-me",
@@ -882,6 +892,35 @@ export const envSchema = z.object({
       path: ["BILLING_WEBHOOK_PUBLIC_BASE_URL"],
       message: "BILLING_PROVIDERS_ENABLED=true em produção exige BILLING_WEBHOOK_PUBLIC_BASE_URL https://.",
     });
+  }
+
+  // ── B-EMAIL-SES — portão do e-mail transacional (CA-03) ────────────────────────────────────────────────────────────
+  // Com `ses`, em QUALQUER ambiente (não há valor de dev que faça sentido mandar e-mail real): região na forma AWS,
+  // remetente válido e base do link exatamente `https://<host>` (sem porta, usuário, caminho, consulta nem fragmento:
+  // o token vai no fragmento `#t=` e a base não pode carregá-lo para outro lugar). As mensagens nomeiam a variável e
+  // NUNCA ecoam o valor recebido. `disabled` não exige nada.
+  if (value.EMAIL_DELIVERY_PROVIDER === "ses") {
+    const emailIssue = (key: string, message: string): void => {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: [key], message: `B-EMAIL-SES: ${message}` });
+    };
+    if (!/^[a-z]{2}-[a-z]+-\d$/.test(value.EMAIL_SES_REGION)) {
+      emailIssue("EMAIL_SES_REGION", "EMAIL_SES_REGION precisa ter a forma de região da AWS (por exemplo, sa-east-1).");
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.EMAIL_FROM_ADDRESS)) {
+      emailIssue("EMAIL_FROM_ADDRESS", "EMAIL_FROM_ADDRESS precisa ser um endereço de e-mail válido com EMAIL_DELIVERY_PROVIDER=ses.");
+    }
+    if (/[<>"\r\n]/.test(value.EMAIL_FROM_NAME)) {
+      emailIssue("EMAIL_FROM_NAME", "EMAIL_FROM_NAME não pode ter <, >, aspas nem quebra de linha.");
+    }
+    if (value.EMAIL_SES_CONFIGURATION_SET !== "" && !/^[A-Za-z0-9_-]{1,64}$/.test(value.EMAIL_SES_CONFIGURATION_SET)) {
+      emailIssue("EMAIL_SES_CONFIGURATION_SET", "EMAIL_SES_CONFIGURATION_SET aceita só letras, números, _ e -, até 64 caracteres.");
+    }
+    if (!/^https:\/\/[a-z0-9.-]+$/i.test(value.EMAIL_LINK_BASE_URL)) {
+      emailIssue(
+        "EMAIL_LINK_BASE_URL",
+        "EMAIL_LINK_BASE_URL precisa ser exatamente https://<host>, sem porta, usuário, caminho, consulta, fragmento nem barra final.",
+      );
+    }
   }
 });
 

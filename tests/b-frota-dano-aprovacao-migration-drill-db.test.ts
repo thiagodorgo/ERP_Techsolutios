@@ -12,15 +12,15 @@ import { fileURLToPath } from "node:url";
 import { createPrismaClient } from "../src/database/pg-connection.js";
 
 // B-FROTA-DANO-APROVACAO fatia F1 — drill por prefixo da migração aditiva
-// 20261218160000_damage_discount_approval (discount_status + proposta/motivo/quem decide, quatro CHECKs
+// 20261219195600_damage_discount_approval (discount_status + proposta/motivo/quem decide, quatro CHECKs
 // de coerência com NOME FIXO, índice tenant-first, DROP DEFAULT na mesma transação e a permissão
 // `damages:approve_discount` concedida SÓ ao tenant_admin). Molde: tests/b-frota-compras-migration-drill-db.test.ts.
 // Cobre CA-10 (T-10 — o legado fica `legacy` com o débito intacto) e CA-13 (T-13 — aplica/reaplica/reverte em
 // transação; CHECK ausente, default sobrando ou aplicação parcial matam o teste).
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const MIGRATION = "20261218160000_damage_discount_approval";
-const PREVIOUS = "20261218120000_add_maintenance_order_supplier_id";
+const MIGRATION = "20261219195600_damage_discount_approval";
+const PREVIOUS = "20261219030000_fleet_rdv_effect";
 const TABLE = "damages";
 const INDEX_NAME = "damages_tenant_discount_status_idx";
 const sql = readFileSync(path.join(ROOT, "prisma", "migrations", MIGRATION, "migration.sql"), "utf8").replace(/\r\n/g, "\n");

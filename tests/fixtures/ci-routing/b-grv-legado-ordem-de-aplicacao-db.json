@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-grv-legado-ordem-de-aplicacao-db.test.ts",
+  "destination": "postgres",
+  "reason": "NOVA suíte -db do mandato dev-grv-idempot-qc3-1140: rota explícita no job backend-postgres (T-09 ordem de entrada vs lexical em Postgres próprio)."
+}

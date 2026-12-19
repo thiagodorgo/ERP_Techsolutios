@@ -29,6 +29,7 @@ const APPEARANCE_MODULE = join(SRC, "modules", "appearance");
 
 /** Tela → referência aprovada das 3 opções. */
 export const SCREEN_REFERENCES: Readonly<Record<string, string>> = {
+  "credenciais-autoridade": "credenciais-autoridade-3opcoes.reference.html",
   patios: "patios-3opcoes.reference.html",
   "checklist-editor": "checklist-editor-estados-3opcoes.reference.html",
   financeiro: "financeiro-baixa-conta-conciliacao-3opcoes.reference.html",

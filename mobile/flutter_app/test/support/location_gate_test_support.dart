@@ -8,8 +8,6 @@ import 'dart:async';
 
 import 'package:erp_techsolutions_mobile/app/app.dart';
 import 'package:erp_techsolutions_mobile/app/router.dart';
-import 'package:erp_techsolutions_mobile/core/appearance/app_appearance_providers.dart';
-import 'package:erp_techsolutions_mobile/core/appearance/app_appearance_store.dart';
 import 'package:erp_techsolutions_mobile/core/auth/auth_notifier.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_repository.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_session.dart';
@@ -33,6 +31,8 @@ import 'package:erp_techsolutions_mobile/core/telemetry/telemetry_capture_servic
 import 'package:erp_techsolutions_mobile/core/telemetry/telemetry_event.dart';
 import 'package:erp_techsolutions_mobile/core/telemetry/telemetry_local_store.dart';
 import 'package:erp_techsolutions_mobile/core/telemetry/telemetry_providers.dart';
+import 'package:erp_techsolutions_mobile/core/theme/theme_mode_notifier.dart';
+import 'package:erp_techsolutions_mobile/core/theme/theme_mode_store.dart';
 import 'package:erp_techsolutions_mobile/features/auth/auth_models.dart';
 import 'package:erp_techsolutions_mobile/features/expenses/data/expense_local_store.dart';
 import 'package:erp_techsolutions_mobile/features/expenses/data/expense_repository.dart';
@@ -314,8 +314,16 @@ SyncAction gateWorkAction(String id, String type) => SyncAction(
 
 /// O mundo de um teste do portão.
 class GateWorld {
-  GateWorld({bool accepted = false, this.send = true, this.plainPort})
-    : store = GateConsentStore(accepted: accepted);
+  GateWorld({
+    bool accepted = false,
+    this.send = true,
+    this.plainPort,
+    ThemeModeStore? themeStore,
+  }) : store = GateConsentStore(accepted: accepted),
+       themeStore = themeStore ?? InMemoryThemeModeStore();
+
+  /// A guarda do tema pessoal (B-APP-TEMAS).
+  final ThemeModeStore themeStore;
 
   final bool send;
 
@@ -367,7 +375,7 @@ class GateWorld {
       InMemoryWorkOrderLocalStore(),
     ),
     expenseLocalStoreProvider.overrideWithValue(expenses),
-    appAppearanceStoreProvider.overrideWithValue(InMemoryAppAppearanceStore()),
+    themeModeStoreProvider.overrideWithValue(themeStore),
   ];
 }
 

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/location/gps_service.dart';
+import '../../../shared/theme/ps_cores.dart';
 import '../data/work_order_conflict_resolution_service.dart';
 import '../domain/work_order_models.dart';
 
@@ -146,8 +147,8 @@ class _PlateDialogState extends State<_PlateDialog> {
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             decoration: BoxDecoration(
               color: widget.gpsOk
-                  ? Colors.green.shade50
-                  : cs.errorContainer.withValues(alpha: 0.5),
+                  ? context.psCores.sucessoFundo
+                  : context.psCores.erroFundo,
               borderRadius: BorderRadius.circular(10),
             ),
             child: Row(
@@ -155,7 +156,7 @@ class _PlateDialogState extends State<_PlateDialog> {
                 Icon(
                   widget.gpsOk ? Icons.gps_fixed : Icons.gps_off_outlined,
                   size: 14,
-                  color: widget.gpsOk ? Colors.green.shade700 : cs.error,
+                  color: widget.gpsOk ? context.psCores.sucesso : cs.error,
                 ),
                 const SizedBox(width: 6),
                 Expanded(
@@ -164,7 +165,7 @@ class _PlateDialogState extends State<_PlateDialog> {
                         ? 'GPS ligado'
                         : 'Ative o GPS para confirmar que chegou ao local',
                     style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                      color: widget.gpsOk ? Colors.green.shade700 : cs.error,
+                      color: widget.gpsOk ? context.psCores.sucesso : cs.error,
                       fontWeight: FontWeight.w600,
                     ),
                   ),
@@ -434,7 +435,7 @@ class _BlockSheetState extends State<_BlockSheet> {
                           ),
                           borderRadius: BorderRadius.circular(12),
                           color: _reason == r
-                              ? cs.primaryContainer.withValues(alpha: 0.3)
+                              ? context.psCores.superficie2
                               : null,
                         ),
                         child: Row(

@@ -50,10 +50,11 @@ export class AuthorityCredentialService {
     // B-LEG-M09-02 — campos do agente + unidade (opcionais). A unidade é validada no tenant do ator ANTES do
     // INSERT: inexistente/cross-tenant → 404 uniforme (não vira oráculo de id de outra organização).
     const agentFields = parseAgentFields(body);
-    if (agentFields.authorityUnitId && this.units) {
-      const unit = await this.units.findById(actor.tenantId, agentFields.authorityUnitId);
-      if (!unit) throw this.unitNotFound();
-    }
+    if (!agentFields.authorityUnitId) throw this.unitRequired();
+    if (!this.units) throw this.unitRequired();
+    const unit = await this.units.findById(actor.tenantId, agentFields.authorityUnitId);
+    if (!unit) throw this.unitNotFound();
+    if (!unit.defaultYardId) throw this.unitYardRequired();
     // B-LEG-M10-01p (D-DONO-1512-Q01-FOTO) — flag opcional, fail-closed: ausente/null → false (o serviço grava o
     // boolean EXPLÍCITO, sem depender só do DEFAULT do banco, e a memória segue a mesma regra). Não booleano → 400.
     const canUploadPhotos = parseCanUploadPhotos(body.can_upload_photos ?? body.canUploadPhotos) ?? false;
@@ -106,6 +107,9 @@ export class AuthorityCredentialService {
   }
 
   async suspend(actor: AuthorityActorContext, id: string): Promise<AuthorityCredential> {
+    const current = await this.repository.findById(actor.tenantId, id);
+    if (!current) throw this.notFound();
+    if (current.status === "REVOKED") throw this.revokedIsTerminal();
     const credential = await this.repository.updateStatus(actor.tenantId, id, "SUSPENDED");
     if (!credential) throw this.notFound();
     return credential;
@@ -159,6 +163,18 @@ export class AuthorityCredentialService {
 
   private unitNotFound(): AuthorityCredentialError {
     return new AuthorityCredentialError(404, "AUTHORITY_UNIT_NOT_FOUND", "unit_not_found", "Authority unit was not found.");
+  }
+
+  private unitRequired(): AuthorityCredentialError {
+    return new AuthorityCredentialError(400, "AUTHORITY_UNIT_REQUIRED", "authority_unit_required", "Authority unit is required.");
+  }
+
+  private unitYardRequired(): AuthorityCredentialError {
+    return new AuthorityCredentialError(400, "AUTHORITY_UNIT_YARD_REQUIRED", "authority_unit_yard_required", "Authority unit must have a yard.");
+  }
+
+  private revokedIsTerminal(): AuthorityCredentialError {
+    return new AuthorityCredentialError(409, "AUTHORITY_CREDENTIAL_CONFLICT", "revoked_is_terminal", "A revoked credential is terminal.");
   }
 }
 

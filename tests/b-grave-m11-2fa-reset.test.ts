@@ -415,6 +415,7 @@ test("T-32 mem censo da lista fechada: toda chave do catalogo que casa a rede de
     ["screen:tenant.userLogs", "tela, não ação"],
     ["screen:tenant.legacyArchiveAccessLog", "tela, não ação"],
     ["screen:tenant.accessProfiles", "tela, não ação"],
+    ["screen:registry.authorityCredentials", "tela, não ação"],
   ]);
 
   const rede = /user|role|session|credential|grant|password|mfa|identity|access|tenant\.manage/i;

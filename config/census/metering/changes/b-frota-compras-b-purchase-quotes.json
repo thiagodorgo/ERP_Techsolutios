@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": "b-frota-compras-b-purchase-quotes",
+  "reason": "B-FROTA-COMPRAS fatia (b) cria a cotação de compra e os seus itens, tenant-scoped com RLS forçado; entram no censo de medição.",
+  "decisionRef": "B-FROTA-COMPRAS",
+  "operations": [
+    { "kind": "include", "table": "purchase_quotes" },
+    { "kind": "include", "table": "purchase_quote_items" }
+  ]
+}

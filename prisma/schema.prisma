@@ -39,6 +39,8 @@ model Tenant {
   fuel_logs                     FuelLog[]
   maintenance_orders            MaintenanceOrder[]
   maintenance_order_items       MaintenanceOrderItem[]
+  purchase_quotes               PurchaseQuote[]
+  purchase_quote_items          PurchaseQuoteItem[]
   fines                         Fine[]
   insurance_policies            InsurancePolicy[]
   damages                       Damage[]
@@ -59,6 +61,7 @@ model Tenant {
   yard_price_sheet_items        YardPriceSheetItem[]
   payout_recipients             PayoutRecipient[]
   payout_rules                  PayoutRule[]
+  impound_payment_ledgers       ImpoundPaymentLedger[]
   jurisdiction_profiles         JurisdictionProfile[]
   impound_processes             ImpoundProcess[]
   process_exits                 ProcessExit[]
@@ -186,6 +189,7 @@ model Tenant {
   legacy_retention_orders                   LegacyRetentionOrder[]
   legacy_import_batches                     LegacyImportBatch[]
   legacy_import_issues                      LegacyImportIssue[]
+  legacy_import_tenant_lease                LegacyImportTenantLease?
   legacy_media_uploads                      LegacyMediaUpload[]
   legacy_reconciliation_results             LegacyReconciliationResult[]
   legacy_record_maps                        LegacyRecordMap[]
@@ -489,6 +493,7 @@ model User {
   work_order_events                WorkOrderEvent[]           @relation("WorkOrderEventActor")
   requested_operational_approvals  OperationalApproval[]      @relation("OperationalApprovalRequestedBy")
   decided_operational_approvals    OperationalApproval[]      @relation("OperationalApprovalDecidedBy")
+  requested_purchase_quotes        PurchaseQuote[]            @relation("PurchaseQuoteRequestedBy")
   // CHECKLIST P1 PR-04c-A — quem acrescentou e quem RETIROU vistoria do conjunto de uma ordem. As duas
   // relações são RESTRICT: apagar o usuário que retirou a vistoria apagaria a resposta para "quem tirou isto
   // do conjunto, e por quê" — a pergunta de uma disputa sobre o veículo.
@@ -1808,6 +1813,7 @@ model Vehicle {
   updated_at         DateTime                 @default(now()) @updatedAt @db.Timestamptz(6)
   tenant             Tenant                   @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   work_orders        WorkOrder[]              @relation("WorkOrderVehicle")
+  expense_items      ExpenseItem[]            @relation("ExpenseItemVehicle")
   fuel_logs          FuelLog[]
   maintenance_orders MaintenanceOrder[]
   fines              Fine[]
@@ -1820,6 +1826,8 @@ model Vehicle {
   tracking_bindings  VehicleTrackingBinding[]
   // B-TRC-02 — relação reversa exigida pelo Prisma (telemetria veicular desta viatura; sem coluna em vehicles).
   telemetry_events   VehicleTelemetryEvent[]
+  // B-FROTA-COMPRAS fatia (b) — cotações de compra desta viatura.
+  purchase_quotes    PurchaseQuote[]
 
   @@unique([tenant_id, id])
   @@unique([tenant_id, plate])
@@ -1890,6 +1898,8 @@ model MaintenanceOrder {
   // informada, o service dispara UMA ScheduledNotification via o motor PR-04 (dedupe por client_action_id
   // determinístico). Recorrência por KM = parada honesta D-007 → PR-16.
   next_due_at   DateTime?              @db.Timestamptz(6)
+  // B-FROTA-TRACCAR-KM — limiar próprio da preventiva por km; alerta de data permanece separado.
+  next_due_odometer Int?
   description   String
   is_active     Boolean                @default(true)
   created_by    String?                @db.Uuid
@@ -1904,6 +1914,7 @@ model MaintenanceOrder {
   @@unique([tenant_id, id])
   @@index([tenant_id, vehicle_id, status])
   @@index([tenant_id, status, scheduled_for])
+  @@index([tenant_id, status, next_due_odometer], map: "maintenance_orders_tenant_status_next_due_odometer_idx")
   @@index([tenant_id, created_at])
   @@index([tenant_id, supplier_id])
   @@map("maintenance_orders")
@@ -2190,6 +2201,7 @@ model InventoryItem {
   // Ω4C PR-08b — back-relations das baixas automáticas (item consumido no abastecimento INTERNO / item ESTOQUE).
   fuel_logs           FuelLog[]              @relation("FuelLogStockItem")
   maintenance_items   MaintenanceOrderItem[] @relation("MaintenanceOrderItemStockItem")
+  purchase_quote_items PurchaseQuoteItem[]
 
   @@unique([tenant_id, id])
   @@unique([tenant_id, sku])
@@ -2620,12 +2632,73 @@ model Supplier {
   tow_drivers       TowDriver[]
   // B-LEG-M09-03a-v — vínculos cadastrais explícitos do prestador (filial/pátio/perfil de jurisdição).
   access_scopes     SupplierAccessScope[]
+  // B-FROTA-COMPRAS fatia (b) — cotações de compra do fornecedor (FK composta em purchase_quotes).
+  purchase_quotes   PurchaseQuote[]
 
   @@unique([tenant_id, id])
   @@unique([tenant_id, name])
   @@index([tenant_id, is_active])
   @@index([tenant_id, created_at])
   @@map("suppliers")
+}
+
+// B-FROTA-COMPRAS fatia (b) — cotação de compra (quadro comparativo) com aprovação pela esteira durável
+// `operational_approvals` (entity_type = 'purchase_quote'). Dinheiro Decimal(12,2), quantidade Decimal(10,3).
+// FKs compostas tenant-first (RESTRICT; itens CASCADE da cotação) + RLS FORCE por tenant (migração SQL).
+model PurchaseQuote {
+  id            String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id     String    @db.Uuid
+  supplier_id   String    @db.Uuid
+  supplier_name String?
+  vehicle_id    String?   @db.Uuid
+  yard_id       String?   @db.Uuid
+  title         String
+  notes         String?
+  status        String    @default("draft")
+  approval_id   String?   @db.Uuid
+  frozen_total  Decimal?  @db.Decimal(12, 2)
+  frozen_at     DateTime? @db.Timestamptz(6)
+  requested_by  String    @db.Uuid
+  submitted_at  DateTime? @db.Timestamptz(6)
+  decided_at    DateTime? @db.Timestamptz(6)
+  created_at    DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at    DateTime  @default(now()) @db.Timestamptz(6)
+  tenant        Tenant               @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  supplier      Supplier             @relation(fields: [tenant_id, supplier_id], references: [tenant_id, id], onDelete: Restrict, map: "purchase_quotes_tenant_supplier_fkey")
+  vehicle       Vehicle?             @relation(fields: [tenant_id, vehicle_id], references: [tenant_id, id], onDelete: Restrict, map: "purchase_quotes_tenant_vehicle_fkey")
+  yard          Yard?                @relation(fields: [tenant_id, yard_id], references: [tenant_id, id], onDelete: Restrict, map: "purchase_quotes_tenant_yard_fkey")
+  approval      OperationalApproval? @relation(fields: [tenant_id, approval_id], references: [tenant_id, id], onDelete: Restrict, map: "purchase_quotes_tenant_approval_fkey")
+  requester     User                 @relation("PurchaseQuoteRequestedBy", fields: [tenant_id, requested_by], references: [tenant_id, id], onDelete: Restrict, map: "purchase_quotes_tenant_requested_by_fkey")
+  items         PurchaseQuoteItem[]
+
+  @@unique([tenant_id, id])
+  @@index([tenant_id, status, created_at(sort: Desc)])
+  @@index([tenant_id, supplier_id])
+  @@index([tenant_id, vehicle_id])
+  @@index([tenant_id, yard_id])
+  @@map("purchase_quotes")
+}
+
+model PurchaseQuoteItem {
+  id                String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id         String         @db.Uuid
+  purchase_quote_id String         @db.Uuid
+  position          Int
+  inventory_item_id String?        @db.Uuid
+  description       String
+  part_number       String?
+  quantity          Decimal        @db.Decimal(10, 3)
+  unit_value        Decimal        @db.Decimal(12, 2)
+  frozen_unit_price Decimal?       @db.Decimal(12, 2)
+  created_at        DateTime       @default(now()) @db.Timestamptz(6)
+  tenant            Tenant         @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  quote             PurchaseQuote  @relation(fields: [tenant_id, purchase_quote_id], references: [tenant_id, id], onDelete: Cascade, map: "purchase_quote_items_tenant_quote_fkey")
+  inventory_item    InventoryItem? @relation(fields: [tenant_id, inventory_item_id], references: [tenant_id, id], onDelete: Restrict, map: "purchase_quote_items_tenant_inventory_item_fkey")
+
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, purchase_quote_id, position])
+  @@index([tenant_id, part_number])
+  @@map("purchase_quote_items")
 }
 
 // B-LEG-M09-03a-v (D-DONO-0512-Q-M09-03-VINCULO-B) — vínculo cadastral explícito do prestador com
@@ -3762,6 +3835,7 @@ model OperationalApproval {
   work_order           WorkOrder? @relation(fields: [tenant_id, work_order_id], references: [tenant_id, id], onDelete: Cascade)
   requested_by         User       @relation("OperationalApprovalRequestedBy", fields: [tenant_id, requested_by_user_id], references: [tenant_id, id], onDelete: Restrict)
   decided_by           User?      @relation("OperationalApprovalDecidedBy", fields: [tenant_id, decided_by_user_id], references: [tenant_id, id], onDelete: Restrict)
+  purchase_quotes      PurchaseQuote[]
 
   @@unique([tenant_id, id])
   @@index([tenant_id, status, requested_at(sort: Desc)])
@@ -4075,17 +4149,26 @@ model ExpenseItem {
   km           Decimal?         @db.Decimal(20, 6)
   notes        String?
   policy_flags Json?
+  vehicle_id          String?  @db.Uuid
+  fuel_liters         Decimal? @db.Decimal(20, 6)
+  odometer_km         Decimal? @db.Decimal(20, 6)
+  damage_description  String?
+  fleet_effect_kind   String?
+  fleet_effect_id     String?  @db.Uuid
   created_at   DateTime         @default(now()) @db.Timestamptz(6)
   updated_at   DateTime         @default(now()) @updatedAt @db.Timestamptz(6)
   receipts     ExpenseReceipt[]
   report       ExpenseReport    @relation(fields: [tenant_id, report_id], references: [tenant_id, id], onDelete: Cascade)
   tenant       Tenant           @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  // B-FROTA-RDV — viatura da Frota do gasto (combustível/dano), sempre da mesma organização.
+  vehicle      Vehicle?         @relation("ExpenseItemVehicle", fields: [tenant_id, vehicle_id], references: [tenant_id, id], onDelete: Restrict, map: "expense_items_vehicle_fkey")
 
   @@unique([tenant_id, id])
   @@index([tenant_id])
   @@index([tenant_id, report_id])
   @@index([tenant_id, category_key])
   @@index([tenant_id, spent_at])
+  @@index([tenant_id, vehicle_id], map: "expense_items_tenant_vehicle_idx")
   @@map("expense_items")
 }
 
@@ -4315,6 +4398,7 @@ model Yard {
   areas                YardArea[]
   impound_processes    ImpoundProcess[]
   process_exits        ProcessExit[]    @relation("ProcessExitDestinationYard")
+  payment_ledgers      ImpoundPaymentLedger[]
   user_access_scopes UserAccessScope[]
   supplier_access_scopes SupplierAccessScope[]
   // B-LEG-M09-01 — pátio padrão de uma unidade da autoridade (FK composta no filho).
@@ -4322,6 +4406,7 @@ model Yard {
   fiscal_tax_rules     FiscalTaxRule[]
   payout_recipients    PayoutRecipient[]
   payout_rules         PayoutRule[]
+  purchase_quotes      PurchaseQuote[]
 
   @@unique([tenant_id, id])
   @@index([tenant_id])
@@ -5809,6 +5894,7 @@ model ImpoundPaymentIntent {
   updated_at                  DateTime       @default(now()) @updatedAt @db.Timestamptz(6)
   tenant                      Tenant         @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   process                     ImpoundProcess @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict)
+  payment_ledgers             ImpoundPaymentLedger[]
 
   @@unique([tenant_id, id])
   @@index([tenant_id, process_id])
@@ -5895,6 +5981,88 @@ model ImpoundPaymentRef {
   @@index([next_check_at])
   @@index([tenant_id])
   @@map("impound_payment_refs")
+}
+
+// B-LEG-M05-11 F2 — snapshot imutável da cobrança Stripe na conta única da plataforma.
+// O tenant/pátio continuam explícitos e protegidos por RLS; nenhum identificador de conta vem do cliente.
+model ImpoundPaymentLedger {
+  id                            String                     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                     String                     @db.Uuid
+  yard_id                       String                     @db.Uuid
+  intent_id                     String                     @db.Uuid
+  operation                     String
+  provider                      String
+  external_reference            String
+  provider_charge_id            String?
+  status                        String                     @default("PENDING")
+  currency                      String                     @default("BRL")
+  service_due_cents             Int
+  platform_margin_rate_micros   BigInt
+  platform_margin_cents         Int
+  provider_fee_cents            Int
+  amount_cents                  Int
+  tariff_id                     String                     @db.Uuid
+  tariff_effective_from         DateTime                   @db.Timestamptz(6)
+  tariff_payment_method         String
+  tariff_card_region            String
+  tariff_installment_count      Int
+  tariff_fixed_fee_cents        Int
+  tariff_percentage_rate_micros BigInt
+  tariff_calculation_rule       String
+  charge_business_at            DateTime                   @db.Timestamptz(6)
+  request_fingerprint           String                     @db.Char(64)
+  created_by                    String?                    @db.Uuid
+  created_at                    DateTime                   @default(now()) @db.Timestamptz(6)
+  updated_at                    DateTime                   @default(now()) @updatedAt @db.Timestamptz(6)
+  parts                         ImpoundPaymentLedgerPart[]
+  outbox                        PatioChargeOutbox[]
+  tenant                        Tenant                     @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  yard                          Yard                       @relation(fields: [tenant_id, yard_id], references: [tenant_id, id], onDelete: Restrict)
+  intent                        ImpoundPaymentIntent       @relation(fields: [tenant_id, intent_id], references: [tenant_id, id], onDelete: Restrict)
+  tariff                        BillingProviderTariff      @relation(fields: [tariff_id], references: [id], onDelete: Restrict)
+  reconciliation                BillingProviderReconciliation?
+
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, yard_id, intent_id, operation], map: "impound_payment_ledgers_operation_key")
+  @@index([tenant_id, yard_id, status])
+  @@map("impound_payment_ledgers")
+}
+
+model ImpoundPaymentLedgerPart {
+  id            String               @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id     String               @db.Uuid
+  ledger_id     String               @db.Uuid
+  kind          String
+  amount_cents  Int
+  recipient_ref String
+  created_at    DateTime             @default(now()) @db.Timestamptz(6)
+  ledger        ImpoundPaymentLedger @relation(fields: [tenant_id, ledger_id], references: [tenant_id, id], onDelete: Restrict)
+
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, ledger_id, kind])
+  @@index([tenant_id, ledger_id])
+  @@map("impound_payment_ledger_parts")
+}
+
+model PatioChargeOutbox {
+  id              String               @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id       String               @db.Uuid
+  ledger_id       String               @db.Uuid
+  kind            String
+  reference       String
+  status          String               @default("PENDING")
+  attempts        Int                  @default(0)
+  next_attempt_at DateTime             @default(now()) @db.Timestamptz(6)
+  lease_until     DateTime?            @db.Timestamptz(6)
+  last_error_code String?
+  created_at      DateTime             @default(now()) @db.Timestamptz(6)
+  updated_at      DateTime             @default(now()) @updatedAt @db.Timestamptz(6)
+  ledger          ImpoundPaymentLedger @relation(fields: [tenant_id, ledger_id], references: [tenant_id, id], onDelete: Restrict)
+
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, ledger_id, kind])
+  @@index([tenant_id, status, next_attempt_at])
+  @@map("patio_charge_outbox")
 }
 
 model DailyAccrualRun {
@@ -6917,8 +7085,66 @@ model BillingProviderConfig {
   settings                       Json      @default("{}") // dados fiscais do emissor; NUNCA segredo
   created_at                     DateTime  @default(now()) @db.Timestamptz(6)
   updated_at                     DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
+  tariffs                        BillingProviderTariff[]
 
   @@map("billing_provider_configs")
+}
+
+model BillingProviderTariff {
+  id                     String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  provider               String
+  currency               String
+  payment_method         String
+  card_region            String
+  installment_count      Int
+  fixed_fee_cents        Int
+  percentage_rate_micros BigInt
+  calculation_rule       String
+  effective_from         DateTime @db.Timestamptz(6)
+  created_by             String?  @db.Uuid
+  created_at             DateTime @default(now()) @db.Timestamptz(6)
+  provider_config        BillingProviderConfig @relation(fields: [provider], references: [provider], onDelete: Restrict)
+  ledgers                ImpoundPaymentLedger[]
+
+  @@unique([provider, currency, payment_method, card_region, installment_count, effective_from], map: "billing_provider_tariffs_dimension_effective_key")
+  @@index([provider, currency, payment_method, card_region, installment_count, effective_from(sort: Desc)], map: "billing_provider_tariffs_lookup_idx")
+  @@map("billing_provider_tariffs")
+}
+
+model BillingProviderReconciliation {
+  id                          String                                 @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  ledger_id                   String                                 @unique @db.Uuid
+  provider                    String
+  tenant_id                   String                                 @db.Uuid
+  yard_id                     String                                 @db.Uuid
+  intent_id                   String                                 @db.Uuid
+  expected_provider_fee_cents Int
+  actual_provider_fee_cents   Int?
+  difference_cents            Int?
+  reason                      String
+  status                      String                                 @default("OPEN")
+  opened_at                   DateTime                               @default(now()) @db.Timestamptz(6)
+  closed_at                   DateTime?                              @db.Timestamptz(6)
+  decided_by                  String?                                @db.Uuid
+  decision_note               String?
+  created_at                  DateTime                               @default(now()) @db.Timestamptz(6)
+  decision                    BillingProviderReconciliationDecision?
+  ledger                      ImpoundPaymentLedger                   @relation(fields: [ledger_id], references: [id], onDelete: Restrict, map: "billing_provider_reconciliations_ledger_id_fkey")
+
+  @@index([status, opened_at])
+  @@index([tenant_id, yard_id, intent_id], map: "billing_provider_reconciliations_tenant_yard_intent_idx")
+  @@map("billing_provider_reconciliations")
+}
+
+model BillingProviderReconciliationDecision {
+  id                String                        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  reconciliation_id String                        @unique @db.Uuid
+  actor_id          String                        @db.Uuid
+  note              String
+  decided_at        DateTime                      @default(now()) @db.Timestamptz(6)
+  reconciliation    BillingProviderReconciliation @relation(fields: [reconciliation_id], references: [id], onDelete: Restrict, map: "billing_provider_reconciliation_decisions_reconciliation_fkey")
+
+  @@map("billing_provider_reconciliation_decisions")
 }
 
 model BillingProviderCredential {
@@ -7401,12 +7627,34 @@ model LegacyImportBatch {
   legacy_inspection_maps      LegacyInspectionMap[]
   issues                 LegacyImportIssue[]
   reconciliation_results LegacyReconciliationResult[]
+  tenant_lease           LegacyImportTenantLease?
   media_uploads          LegacyMediaUpload[]
 
   @@unique([tenant_id, id])
   @@index([tenant_id, state, created_at])
   @@index([tenant_id, source_snapshot, extractor_version, transformer_version, dictionary_version], map: "legacy_import_batches_tenant_id_snapshot_versions_idx")
   @@map("legacy_import_batches")
+}
+
+// B-GRV-IDEMPOTENCIA D1 — lease tenant-scoped da importação: no máximo UMA carga em execução por
+// organização. `tenant_id` é a PK física (um registro por org); a FK composta prende a lease ao lote
+// vigente. `generation` desambigua retomadas do mesmo lote; os CHECKs de tempo são impostos só na
+// migração (Prisma não modela CHECK). `owner_token` nunca é devolvido em payload público.
+model LegacyImportTenantLease {
+  tenant_id       String   @id @db.Uuid
+  import_batch_id String   @db.Uuid
+  owner_token     String   @db.Uuid
+  generation      BigInt
+  acquired_at     DateTime @db.Timestamptz(6)
+  heartbeat_at    DateTime @db.Timestamptz(6)
+  expires_at      DateTime @db.Timestamptz(6)
+  updated_at      DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+
+  tenant       Tenant            @relation(fields: [tenant_id], references: [id], onDelete: Restrict, map: "legacy_import_tenant_leases_tenant_fkey")
+  import_batch LegacyImportBatch @relation(fields: [tenant_id, import_batch_id], references: [tenant_id, id], onDelete: Restrict, map: "legacy_import_tenant_leases_batch_fkey")
+
+  @@unique([tenant_id, import_batch_id], map: "legacy_import_tenant_leases_tenant_batch_idx")
+  @@map("legacy_import_tenant_leases")
 }
 
 // B-LEG-M14-09 — relatório agregado por lote e dimensão. `result` contém somente contagens,

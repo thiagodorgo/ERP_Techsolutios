@@ -68,6 +68,9 @@ const SUPPLIERS_WORKSHOP_BORN_BLOCKED: readonly string[] = ["suppliers:workshop"
 // super_admin e platform_admin (fora de DEFAULT_ADMIN_PERMISSIONS), mas tenant_admin a recebe por inserção
 // nominal (TENANT_ADMIN_PERMISSIONS), como o molde de `legacy_import:write`.
 const DAMAGE_DISCOUNT_APPROVAL_BORN_BLOCKED: readonly string[] = ["damages:approve_discount"];
+// B-FROTA-COMPRAS fatia (b) — as chaves da cotação de compra nascem BLOQUEADAS (CA-08): fora de
+// DEFAULT_ADMIN_PERMISSIONS, nenhum dos três administradores as deriva; só concessão explícita por pessoa.
+const PURCHASE_QUOTE_KEYS_BORN_BLOCKED: readonly string[] = ["purchase_quotes:read", "purchase_quotes:create", "purchase_quotes:approve"];
 
 const expectedSuperAdmin = withoutFleetScreens(
   withoutBlocked([...catalog()]).filter(
@@ -79,6 +82,7 @@ const expectedSuperAdmin = withoutFleetScreens(
         ...LEGACY_MEDIA_UPLOAD_TENANT_ONLY,
         ...SUPPLIERS_WORKSHOP_BORN_BLOCKED,
         ...DAMAGE_DISCOUNT_APPROVAL_BORN_BLOCKED,
+        ...PURCHASE_QUOTE_KEYS_BORN_BLOCKED,
       ].includes(key),
   ),
 );
@@ -94,7 +98,8 @@ const expectedTenantAdmin = withoutFleetScreens(
       !M01_ADMIN_BORN_BLOCKED.has(key as never) &&
       !CATALOG_ONLY_NO_ROLE.includes(key) &&
       !AUCTION_SEND_LOT_BORN_BLOCKED.includes(key) &&
-      !SUPPLIERS_WORKSHOP_BORN_BLOCKED.includes(key),
+      !SUPPLIERS_WORKSHOP_BORN_BLOCKED.includes(key) &&
+      !PURCHASE_QUOTE_KEYS_BORN_BLOCKED.includes(key),
   ),
 );
 
