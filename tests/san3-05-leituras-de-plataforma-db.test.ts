@@ -143,6 +143,12 @@ const SUPERFICIE: ReadonlyMap<string, Superficie> = new Map([
   [`POST ${P}/billing/providers/:provider/enable`, S("SEM-FORCE", ["billing_provider_configs", "billing_provider_credentials", "platform_audit_logs"], "enable sob trava da configuração global e trilha de plataforma")],
   [`POST ${P}/billing/providers/:provider/disable`, S("SEM-FORCE", ["billing_provider_configs", "platform_audit_logs"], "disable idempotente da configuração global e trilha de plataforma")],
   [`POST ${P}/billing/vault/rotate`, S("SEM-FORCE", ["billing_provider_credentials", "platform_audit_logs"], "rotação da chave do cofre global (M4)")],
+  // B-LEG-M05-11 F2: fila e tarifas são globais; o POST de tarifa também grava a trilha global.
+  [`GET ${P}/billing/reconciliations`, S("SEM-FORCE", ["billing_provider_reconciliations"], "fila global de diferenças de tarifa (CA-957-01)")],
+  [`GET ${P}/billing/reconciliations/:id`, S("SEM-FORCE", ["billing_provider_reconciliations"], "detalhe da fila global de diferenças de tarifa (CA-957-01)")],
+  [`POST ${P}/billing/reconciliations/:id/decision`, S("SEM-FORCE", ["billing_provider_reconciliations", "billing_provider_reconciliation_decisions"], "decisão imutável da fila global, sem efeito monetário automático (CA-957-01)")],
+  [`GET ${P}/billing/providers/:provider/tariffs`, S("SEM-FORCE", ["billing_provider_tariffs", "billing_provider_configs"], "tarifas e configuração globais do provedor (B-LEG-M05-11 F2)")],
+  [`POST ${P}/billing/providers/:provider/tariffs`, S("SEM-FORCE", ["billing_provider_tariffs", "billing_provider_configs", "platform_audit_logs"], "nova tarifa global e trilha da plataforma (B-LEG-M05-11 F2)")],
   [`GET ${P}/tenants`, S("SEM-FORCE", [], "PlatformTenantsRepository em memória — não toca o banco")],
   [`POST ${P}/tenants`, S("SEM-FORCE", [], "PlatformTenantsRepository em memória — não toca o banco")],
   [`GET ${P}/tenants/:tenantId`, S("SEM-FORCE", [], "PlatformTenantsRepository em memória — não toca o banco")],

@@ -1,6 +1,7 @@
 -- B-LEG-M05-11 F2 — Stripe em conta única, tarifa global versionada e ledger tenant-scoped.
 -- Rollback manual: somente antes de qualquer cobrança, remover na ordem decisions, reconciliations,
 -- outbox, parts, ledgers e tariffs; restaurar o CHECK anterior sem Stripe. Nunca apagar dinheiro gravado.
+-- A fila billing_provider_reconciliations é global sem RLS, como billing_statement_refs.
 BEGIN;
 
 ALTER TABLE "billing_provider_configs" DROP CONSTRAINT "billing_provider_configs_provider_check";
@@ -202,8 +203,4 @@ CREATE POLICY "impound_payment_ledger_parts_tenant_isolation" ON "impound_paymen
 ALTER TABLE "patio_charge_outbox" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "patio_charge_outbox" FORCE ROW LEVEL SECURITY;
 CREATE POLICY "patio_charge_outbox_tenant_isolation" ON "patio_charge_outbox" USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid) WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
-ALTER TABLE "billing_provider_reconciliations" ENABLE ROW LEVEL SECURITY;
-ALTER TABLE "billing_provider_reconciliations" FORCE ROW LEVEL SECURITY;
-CREATE POLICY "billing_provider_reconciliations_tenant_isolation" ON "billing_provider_reconciliations" USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid) WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
-
 COMMIT;

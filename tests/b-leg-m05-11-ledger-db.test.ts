@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test, { after } from "node:test";
 
+import { createPgAdapter } from "../src/database/pg-connection.js";
 import { withTenantRls } from "../src/database/rls.js";
 import { PrismaImpoundPaymentLedgerRepository } from "../src/modules/impound-payments/impound-payment-ledger.prisma.js";
 import { buildLedgerSnapshot, ImpoundPaymentLedgerError } from "../src/modules/impound-payments/impound-payment-ledger.service.js";
@@ -21,8 +22,8 @@ if (!connectionString) {
   const harness = () => (harnessPromise ??= bootstrap());
 
   async function bootstrap() {
-    const [{ PrismaPg }, { PrismaClient }] = await Promise.all([import("@prisma/adapter-pg"), import("@prisma/client")]);
-    const admin = new PrismaClient({ adapter: new PrismaPg({ connectionString: connectionString! }) });
+    const { PrismaClient } = await import("@prisma/client");
+    const admin = new PrismaClient({ adapter: createPgAdapter(connectionString!) });
     const role: EphemeralRole = await createEphemeralRole(admin, connectionString!);
     return { admin, role };
   }

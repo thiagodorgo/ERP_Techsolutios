@@ -42,4 +42,5 @@ relê a tarifa vigente.
 
 Tarifa efetiva ausente ou diferente abre uma única `BillingProviderReconciliation` por ledger, sem liquidar, recobrar
 ou alterar pagador, total ou partes. `platform:billing:read` consulta; `platform:billing:settle` registra uma decisão
-filha imutável e fecha OPEN→CLOSED sem efeito monetário automático.
+filha imutável e fecha OPEN→CLOSED sem efeito monetário automático. A fila de reconciliação é global e sem RLS,
+como `billing_statement_refs`; somente as rotas do Console da Plataforma a expõem.

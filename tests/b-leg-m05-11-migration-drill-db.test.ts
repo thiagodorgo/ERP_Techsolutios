@@ -4,15 +4,17 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test, { after } from "node:test";
 
+import { createPgAdapter } from "../src/database/pg-connection.js";
+
 const connectionString = process.env.DATABASE_URL;
-const migrationPath = new URL("../prisma/migrations/20261217150000_m05_11_stripe_ledger_outbox/migration.sql", import.meta.url);
+const migrationPath = new URL("../prisma/migrations/20261218200000_m05_11_stripe_ledger_outbox/migration.sql", import.meta.url);
 
 if (!connectionString) {
   test("B-LEG-M05-11 migration-drill exige DATABASE_URL", { skip: "Defina DATABASE_URL para a suíte -db." });
 } else {
   let clientPromise: Promise<import("@prisma/client").PrismaClient> | undefined;
-  const client = () => (clientPromise ??= Promise.all([import("@prisma/adapter-pg"), import("@prisma/client")])
-    .then(([adapter, prisma]) => new prisma.PrismaClient({ adapter: new adapter.PrismaPg({ connectionString }) })));
+  const client = () => (clientPromise ??= import("@prisma/client")
+    .then((prisma) => new prisma.PrismaClient({ adapter: createPgAdapter(connectionString) })));
   after(async () => { if (clientPromise) await (await clientPromise).$disconnect(); });
 
   test("T-TAR-05 migration drill cria objetos integrais, tarifa global sem RLS, tenants com FORCE e zero seed", async () => {
@@ -28,7 +30,7 @@ if (!connectionString) {
        WHERE relname = ANY(ARRAY['billing_provider_tariffs','billing_provider_reconciliations','impound_payment_ledgers','impound_payment_ledger_parts','patio_charge_outbox']) ORDER BY relname`,
     );
     assert.deepEqual(tables.map((row) => [row.relname, row.relrowsecurity, row.relforcerowsecurity]), [
-      ["billing_provider_reconciliations", true, true],
+      ["billing_provider_reconciliations", false, false],
       ["billing_provider_tariffs", false, false],
       ["impound_payment_ledger_parts", true, true],
       ["impound_payment_ledgers", true, true],
