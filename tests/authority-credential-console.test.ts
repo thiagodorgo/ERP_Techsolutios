@@ -51,7 +51,7 @@ test("T-016 DTO do console: campos do agente + unidade com rótulo; NUNCA passwo
     const unitsUrl = `${baseUrl}/api/v1/authority-units`;
     const credUrl = `${baseUrl}/api/v1/authority-credentials`;
 
-    const unitRes = await fetch(unitsUrl, { method: "POST", headers: admin, body: JSON.stringify({ kind: "ORGAO", name: "Órgão Central" }) });
+    const unitRes = await fetch(unitsUrl, { method: "POST", headers: admin, body: JSON.stringify({ kind: "ORGAO", name: "Órgão Central", default_yard_id: randomUUID() }) });
     assert.equal(unitRes.status, 201);
     const unit = ((await unitRes.json()) as { data: { id: string } }).data;
 
@@ -148,12 +148,75 @@ test("T-017b matriz 403 da credencial: sem authority_credentials:manage → 403 
     assert.equal(reativar403.status, 403, "reactivate sem manage → 403");
 
     const admin = headers("tenant_admin", tenantId, randomUUID());
+    const unitRes = await fetch(`${baseUrl}/api/v1/authority-units`, {
+      method: "POST",
+      headers: admin,
+      body: JSON.stringify({ kind: "ORGAO", name: "Órgão Z", default_yard_id: randomUUID() }),
+    });
+    const unit = ((await unitRes.json()) as { data: { id: string } }).data;
     const post201 = await fetch(credUrl, {
       method: "POST",
       headers: admin,
-      body: JSON.stringify({ authority_name: "Órgão Z", username: "orgao.z" }),
+      body: JSON.stringify({ authority_name: "Órgão Z", username: "orgao.z", authority_unit_id: unit.id }),
     });
     assert.equal(post201.status, 201, "tenant_admin cria");
     assert.equal((await fetch(credUrl, { headers: admin })).status, 200, "tenant_admin lista");
+  });
+});
+
+test("GRV-CRED-09 create exige unidade com pátio: ausente/sem pátio 400, estrangeira 404, válida 201", async () => {
+  resetAuthorityCredentialRuntimeForTests();
+  resetAuthorityUnitRuntimeForTests();
+  const tenantId = randomUUID();
+  const otherTenantId = randomUUID();
+  const admin = headers("tenant_admin", tenantId, randomUUID());
+  const otherAdmin = headers("tenant_admin", otherTenantId, randomUUID());
+  await withServer(async (baseUrl) => {
+    const credentialUrl = `${baseUrl}/api/v1/authority-credentials`;
+    const unitUrl = `${baseUrl}/api/v1/authority-units`;
+    const withoutYardRes = await fetch(unitUrl, { method: "POST", headers: admin, body: JSON.stringify({ kind: "ORGAO", name: "Sem pátio" }) });
+    const withoutYard = ((await withoutYardRes.json()) as { data: { id: string } }).data;
+    const validRes = await fetch(unitUrl, { method: "POST", headers: admin, body: JSON.stringify({ kind: "ORGAO", name: "Com pátio", default_yard_id: randomUUID() }) });
+    const valid = ((await validRes.json()) as { data: { id: string } }).data;
+    const foreignRes = await fetch(unitUrl, { method: "POST", headers: otherAdmin, body: JSON.stringify({ kind: "ORGAO", name: "Outra organização", default_yard_id: randomUUID() }) });
+    const foreign = ((await foreignRes.json()) as { data: { id: string } }).data;
+
+    const create = (username: string, authorityUnitId?: string) => fetch(credentialUrl, {
+      method: "POST",
+      headers: admin,
+      body: JSON.stringify({ authority_name: "Órgão", username, ...(authorityUnitId ? { authority_unit_id: authorityUnitId } : {}) }),
+    });
+    const missing = await create("sem.unidade");
+    assert.equal(missing.status, 400);
+    assert.equal(((await missing.json()) as { error: { reason: string } }).error.reason, "authority_unit_required");
+    const yardless = await create("sem.patio", withoutYard.id);
+    assert.equal(yardless.status, 400);
+    assert.equal(((await yardless.json()) as { error: { reason: string } }).error.reason, "authority_unit_yard_required");
+    assert.equal((await create("estrangeira", foreign.id)).status, 404);
+    assert.equal((await create("valida", valid.id)).status, 201);
+    const list = (await (await fetch(credentialUrl, { headers: admin })).json() as { data: CredentialDto[] }).data;
+    assert.deepEqual(list.map((item) => item.username), ["valida"]);
+  });
+});
+
+test("GRV-CRED-10 REVOKED é terminal: suspend/reactivate 409 e estado permanece REVOKED", async () => {
+  resetAuthorityCredentialRuntimeForTests();
+  resetAuthorityUnitRuntimeForTests();
+  const tenantId = randomUUID();
+  const admin = headers("tenant_admin", tenantId, randomUUID());
+  await withServer(async (baseUrl) => {
+    const unitRes = await fetch(`${baseUrl}/api/v1/authority-units`, { method: "POST", headers: admin, body: JSON.stringify({ kind: "ORGAO", name: "Órgão", default_yard_id: randomUUID() }) });
+    const unit = ((await unitRes.json()) as { data: { id: string } }).data;
+    const createdRes = await fetch(`${baseUrl}/api/v1/authority-credentials`, { method: "POST", headers: admin, body: JSON.stringify({ authority_name: "Órgão", username: "terminal", authority_unit_id: unit.id }) });
+    const created = ((await createdRes.json()) as { data: CredentialDto }).data;
+    await fetch(`${baseUrl}/api/v1/authority-credentials/${created.id}/revoke`, { method: "POST", headers: admin });
+    const suspended = await fetch(`${baseUrl}/api/v1/authority-credentials/${created.id}/suspend`, { method: "POST", headers: admin });
+    assert.equal(suspended.status, 409);
+    assert.equal(((await suspended.json()) as { error: { reason: string } }).error.reason, "revoked_is_terminal");
+    const reactivated = await fetch(`${baseUrl}/api/v1/authority-credentials/${created.id}/reactivate`, { method: "POST", headers: admin });
+    assert.equal(reactivated.status, 409);
+    assert.equal(((await reactivated.json()) as { error: { reason: string } }).error.reason, "revoked_is_terminal");
+    const listed = (await (await fetch(`${baseUrl}/api/v1/authority-credentials`, { headers: admin })).json() as { data: CredentialDto[] }).data;
+    assert.equal(listed[0]?.status, "REVOKED");
   });
 });

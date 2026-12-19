@@ -151,3 +151,150 @@ async function objectState(db: ReturnType<typeof createPrismaClient>): Promise<O
   );
   return row!;
 }
+
+// ══ B-FROTA-COMPRAS fatia (b) — T-10: drill por prefixo das migrações 20261218200000_add_purchase_quote e
+// 20261218200100_purchase_approval_entity_types (tabelas da cotação com RLS FORCE; CHECK do tipo da fila durável
+// ampliado com purchase_quote e purchase_order). Cada prefixo falho reverte inteiro; a aplicação aceita os tipos novos.
+
+const QUOTE_MIGRATION = "20261218200000_add_purchase_quote";
+const ENTITY_MIGRATION = "20261218200100_purchase_approval_entity_types";
+const readMigration = (name: string) =>
+  readFileSync(path.join(ROOT, "prisma", "migrations", name, "migration.sql"), "utf8").replace(/\r\n/g, "\n");
+const quoteSql = readMigration(QUOTE_MIGRATION);
+const entitySql = readMigration(ENTITY_MIGRATION);
+
+function statementsOf(source: string): string[] {
+  return source.split("\n").filter((line) => !line.trimStart().startsWith("--")).join("\n")
+    .split(/;\s*\n/).map((statement) => statement.replace(/;\s*$/, "").trim())
+    .filter((statement) => statement && !/^(BEGIN|COMMIT)$/i.test(statement));
+}
+
+const OLD_ENTITY_CHECK =
+  "CHECK ((entity_type = ANY (ARRAY['work_order'::text, 'checklist_run'::text, 'evidence'::text, 'legacy_archive_export'::text, 'legacy_archive_promotion'::text])))";
+const NEW_ENTITY_CHECK =
+  "CHECK ((entity_type = ANY (ARRAY['work_order'::text, 'checklist_run'::text, 'evidence'::text, 'legacy_archive_export'::text, 'legacy_archive_promotion'::text, 'purchase_quote'::text, 'purchase_order'::text])))";
+
+test("[CA-05] T-10 G1: as migrações de compras da fatia (b) são transacionais, aditivas e nascem as chaves sem grão", () => {
+  for (const source of [quoteSql, entitySql]) {
+    const executable = source.split("\n").filter((line) => line.trim() && !line.trimStart().startsWith("--"));
+    assert.equal(executable[0]?.trim(), "BEGIN;");
+    assert.equal(executable.at(-1)?.trim(), "COMMIT;");
+    assert.equal(/\bDROP\s+(?:TABLE|COLUMN)\b|\bRENAME\b|\bTRUNCATE\b|\bDELETE\s+FROM\b|^\s*UPDATE\s/im.test(executable.join("\n")), false, "nada existente é apagado");
+    assert.equal(/role_permissions/i.test(executable.join("\n")), false, "nenhum grão por papel");
+  }
+  assert.ok(entitySql.includes(`CHECK ("entity_type" IN ('work_order', 'checklist_run', 'evidence', 'legacy_archive_export', 'legacy_archive_promotion', 'purchase_quote', 'purchase_order'));`));
+  assert.equal(statementsOf(quoteSql).length, 14, "o drill exercita cada prefixo do arquivo real (cotação)");
+  assert.equal(statementsOf(entitySql).length, 2, "o drill exercita cada prefixo do arquivo real (tipo da fila)");
+  for (const table of ["purchase_quotes", "purchase_quote_items"]) {
+    assert.ok(quoteSql.includes(`ALTER TABLE "${table}" FORCE ROW LEVEL SECURITY;`), `${table} com RLS FORCE`);
+  }
+});
+
+if (connectionString) {
+  let quoteAdmin: ReturnType<typeof createPrismaClient> | undefined;
+  let quoteDb: ReturnType<typeof createPrismaClient> | undefined;
+  let quoteDatabase: string | undefined;
+
+  after(async () => {
+    await quoteDb?.$disconnect();
+    if (quoteAdmin && quoteDatabase) await quoteAdmin.$executeRawUnsafe(`DROP DATABASE IF EXISTS "${quoteDatabase}" WITH (FORCE)`);
+    await quoteAdmin?.$disconnect();
+  });
+
+  test("[CA-05] migrações de compras aplicam, reaplicam e revertem", async () => {
+    quoteAdmin = createPrismaClient(connectionString);
+    const source = new URL(connectionString);
+    const base = decodeURIComponent(source.pathname.replace(/^\//, "")) || "postgres";
+    quoteDatabase = `${base}_frota_b_${randomUUID().replaceAll("-", "").slice(0, 8)}`.slice(0, 63);
+    assert.match(quoteDatabase, /^[a-z0-9_]+$/);
+    await quoteAdmin.$executeRawUnsafe(`CREATE DATABASE "${quoteDatabase}" TEMPLATE template0`);
+    const target = new URL(connectionString);
+    target.pathname = `/${quoteDatabase}`;
+    const drillUrl = target.toString();
+    const prismaCli = createRequire(path.join(ROOT, "package.json")).resolve("prisma/build/index.js");
+    execFileSync(process.execPath, [prismaCli, "migrate", "deploy"], { cwd: ROOT, env: { ...process.env, DATABASE_URL: drillUrl }, stdio: "pipe", timeout: 900_000 });
+    const db = (quoteDb = createPrismaClient(drillUrl));
+    assert.deepEqual(await quoteState(db), QUOTE_APPLIED);
+
+    // Desfaz as duas migrações pelo roteiro de rollback dos cabeçalhos e semeia uma pendência LEGADA.
+    for (const statement of [
+      'ALTER TABLE "operational_approvals" DROP CONSTRAINT "operational_approvals_entity_type_check"',
+      `ALTER TABLE "operational_approvals" ADD CONSTRAINT "operational_approvals_entity_type_check" CHECK ("entity_type" IN ('work_order', 'checklist_run', 'evidence', 'legacy_archive_export', 'legacy_archive_promotion'))`,
+      'DROP TABLE "purchase_quote_items"',
+      'DROP TABLE "purchase_quotes"',
+      "DELETE FROM permissions WHERE key IN ('purchase_quotes:read', 'purchase_quotes:create', 'purchase_quotes:approve')",
+    ]) await db.$executeRawUnsafe(statement);
+    assert.deepEqual(await quoteState(db), QUOTE_EMPTY);
+    const tenantId = randomUUID();
+    const userId = randomUUID();
+    await db.$executeRawUnsafe(`INSERT INTO tenants (id, name, slug, updated_at) VALUES ($1::uuid, 'Legado', $2, now())`, tenantId, `legado-b-${tenantId.slice(0, 8)}`);
+    await db.$executeRawUnsafe(`INSERT INTO users (id, tenant_id, name, email, updated_at) VALUES ($1::uuid, $2::uuid, 'Usuário', $3, now())`, userId, tenantId, `legado-${userId}@example.invalid`);
+    const approval = (entityType: string) =>
+      db.$executeRawUnsafe(
+        `INSERT INTO operational_approvals (tenant_id, entity_type, entity_id, requested_by_user_id, pending_reason) VALUES ($1::uuid, $2, $3, $4::uuid, 'Drill')`,
+        tenantId, entityType, randomUUID(), userId,
+      );
+    await approval("evidence");
+    // Antes da migração do tipo, a fila durável recusa os tipos de compra (23514).
+    await assert.rejects(() => approval("purchase_order"), /operational_approvals_entity_type_check/);
+
+    for (const [name, statements] of [[QUOTE_MIGRATION, statementsOf(quoteSql)], [ENTITY_MIGRATION, statementsOf(entitySql)]] as const) {
+      const before = await quoteState(db);
+      for (let prefix = 1; prefix <= statements.length; prefix += 1) {
+        await assert.rejects(db.$transaction([
+          ...statements.slice(0, prefix).map((statement) => db.$executeRawUnsafe(statement)),
+          db.$executeRawUnsafe(`SELECT * FROM frota_b_prefix_failure_${prefix}`),
+        ]));
+        assert.deepEqual(await quoteState(db), before, `${name} prefixo ${prefix}`);
+      }
+      await db.$transaction(statements.map((statement) => db.$executeRawUnsafe(statement)));
+    }
+    assert.deepEqual(await quoteState(db), QUOTE_APPLIED);
+
+    // Aplicada: a fila aceita cotação e pedido; tipo desconhecido segue recusado; o legado ficou intacto.
+    await approval("purchase_quote");
+    await approval("purchase_order");
+    await assert.rejects(() => approval("purchase_invoice"), /operational_approvals_entity_type_check/);
+    const [counts] = await db.$queryRawUnsafe<Array<{ legacy: number; purchase: number }>>(
+      `SELECT count(*) FILTER (WHERE entity_type = 'evidence')::int AS legacy,
+              count(*) FILTER (WHERE entity_type IN ('purchase_quote', 'purchase_order'))::int AS purchase
+         FROM operational_approvals WHERE tenant_id = $1::uuid`, tenantId);
+    assert.deepEqual(counts, { legacy: 1, purchase: 2 });
+
+    // Reaplicar a chave do catálogo é idempotente (ON CONFLICT DO NOTHING).
+    const insertKeys = statementsOf(quoteSql).find((statement) => statement.startsWith("INSERT INTO permissions"));
+    assert.ok(insertKeys);
+    await db.$executeRawUnsafe(insertKeys);
+    assert.deepEqual(await quoteState(db), QUOTE_APPLIED);
+  });
+}
+
+type QuoteState = {
+  readonly entityCheck: string | null;
+  readonly tables: string;
+  readonly policies: string;
+  readonly permissions: string;
+};
+
+const QUOTE_EMPTY: QuoteState = { entityCheck: OLD_ENTITY_CHECK, tables: "", policies: "", permissions: "0|0" };
+const QUOTE_APPLIED: QuoteState = {
+  entityCheck: NEW_ENTITY_CHECK,
+  tables: "purchase_quote_items:t:t,purchase_quotes:t:t",
+  policies: "purchase_quote_items_tenant_isolation,purchase_quotes_tenant_isolation",
+  // 3 chaves em permissions e 0 grão em role_permissions (nascem bloqueadas).
+  permissions: "3|0",
+};
+
+async function quoteState(db: ReturnType<typeof createPrismaClient>): Promise<QuoteState> {
+  const [row] = await db.$queryRawUnsafe<Array<QuoteState>>(
+    `SELECT
+       (SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'operational_approvals_entity_type_check') AS "entityCheck",
+       (SELECT coalesce(string_agg(relname || ':' || (CASE WHEN relrowsecurity THEN 't' ELSE 'f' END) || ':' || (CASE WHEN relforcerowsecurity THEN 't' ELSE 'f' END), ',' ORDER BY relname), '')
+          FROM pg_class WHERE relkind = 'r' AND relname IN ('purchase_quotes', 'purchase_quote_items')) AS tables,
+       (SELECT coalesce(string_agg(policyname, ',' ORDER BY policyname), '') FROM pg_policies WHERE tablename IN ('purchase_quotes', 'purchase_quote_items')) AS policies,
+       (SELECT (SELECT count(*) FROM permissions WHERE key LIKE 'purchase_quotes:%')::text || '|' ||
+               (SELECT count(*) FROM role_permissions rp JOIN permissions p ON p.id = rp.permission_id
+                 WHERE p.key LIKE 'purchase_quotes:%')::text) AS permissions`,
+  );
+  return row!;
+}

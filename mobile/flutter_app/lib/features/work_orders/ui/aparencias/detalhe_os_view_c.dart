@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../../../shared/theme/erp_mobile_theme.dart';
 import '../../../../shared/ui/erp_scaffold.dart';
 import '../../../../shared/ui/mobile_kit.dart';
+import '../abrir_no_gps_button.dart';
 import 'detalhe_os_shared.dart';
 import 'detalhe_os_view_a.dart' show detalheOsComAcao;
 
@@ -219,7 +220,20 @@ class _Linhas extends StatelessWidget {
         'endereco',
         Icons.location_on_outlined,
         'Endereço',
-        _texto(p.wo.serviceAddress),
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _texto(p.wo.serviceAddress),
+            if (abrirGpsNoDetalhe(p.wo.status))
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                child: AbrirNoGpsBotao(
+                  key: const Key('abrir-gps-coleta'),
+                  wo: p.wo,
+                ),
+              ),
+          ],
+        ),
         meta: p.wo.serviceAddress,
       ),
       if (janela != null || pz != null)

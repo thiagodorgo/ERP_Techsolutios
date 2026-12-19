@@ -266,6 +266,22 @@ const FROZEN_ALLOWLIST: ReadonlyMap<string, { readonly count: number; readonly r
           "B-LEG-M05-06 F1 (-db): papel de runtime NOSUPERUSER NOBYPASSRLS criado e descartado na base compartilhada — CREATE ROLE 1 e DROP ROLE 1 (SQL), os únicos de cluster, dentro de withRoleCatalogLock tomado no cliente admin; a 2ª menção de DROP ROLE é a prosa do teardown que explica a ordem (o DROP DATABASE remove os objetos antes do papel global). GRANT 3 são ACL da base descartável, aplicados pelo seedDb fora da trava — a varredura é lexical e os conta do mesmo jeito",
       },
     ],
+    [
+      "b-grv-legado-idempotencia-migration-drill-db.test.ts",
+      {
+        count: 9,
+        reason:
+          "B-GRV-LEGADO-IDEMPOTENCIA T-07: drill da migração 20261218110000_legacy_import_tenant_lease em bases próprias e descartáveis (CREATE DATABASE … TEMPLATE por execução). Composição das 9: CREATE ROLE 1 e DROP ROLE 2 (SQL), os únicos de cluster, dentro de withRoleCatalogLock tomado no cliente admin da base compartilhada; DROP ROLE 2 em prosa (teardown explica a ordem bases→roles); GRANT 3 (USAGE do schema public e privilégios de tabelas/sequences) aplicados na base _ref descartável ao papel efêmero NOSUPERUSER NOBYPASSRLS — ACL do clone, não catálogo de cluster — a varredura é lexical e os conta do mesmo jeito",
+      },
+    ],
+    [
+      "b-grv-legado-ordem-de-aplicacao-db.test.ts",
+      {
+        count: 1,
+        reason:
+          "B-GRV-LEGADO-IDEMPOTENCIA T-09: a única ocorrência é o rótulo literal `GRANT|…` da linha que serializa linhas de role_permissions (SELECT de leitura) na assinatura de convergência L==O — não é SQL de catálogo nem escrita; o drill cria as bases próprias por CREATE DATABASE/TEMPLATE e nunca escreve catálogo de cluster",
+      },
+    ],
   ]);
 
 // Este próprio arquivo carrega os padrões como literais — é o detector, não um escritor. É o
