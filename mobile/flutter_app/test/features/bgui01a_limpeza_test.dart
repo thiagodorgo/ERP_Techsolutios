@@ -200,11 +200,6 @@ String _rota(WidgetTester t) => GoRouter.of(
   t.element(find.byType(Navigator).first),
 ).routerDelegate.currentConfiguration.uri.toString();
 
-Future<void> _tocarAbaMapa(WidgetTester t) async {
-  await t.tap(find.text('Mapa'));
-  await t.pumpAndSettle();
-}
-
 /// Os arquivos `.dart` de `lib/`, com o texto.
 Map<String, String> _lib() => {
   for (final f in Directory('lib').listSync(recursive: true))
@@ -363,69 +358,16 @@ void main() {
     });
   });
 
-  group('L5 — a aba Mapa', () {
-    testWidgets('L5a. abre a OS em andamento', (t) async {
+  group('L5 — a barra inferior sem a aba Mapa', () {
+    testWidgets('L5. sem aba Mapa; as demais continuam', (t) async {
       fixarTela(t, const Size(390, 1600));
-      await t.pumpWidget(
-        _app(
-          initial: '/',
-          orders: [
-            _os('wo-agendada', WorkOrderStatus.scheduled),
-            _os('wo-rota', WorkOrderStatus.enRoute),
-          ],
-        ),
-      );
+      await t.pumpWidget(_app(initial: '/'));
       await t.pumpAndSettle();
-      await _tocarAbaMapa(t);
-      expect(_rota(t), '/field-map?workOrderId=wo-rota');
-      expect(find.text('OS-wo-rota - Indústria Alfa Ltda'), findsOneWidget);
-      expect(find.text('Nenhuma OS em andamento'), findsNothing);
-    });
-
-    testWidgets('L5b. com várias, prefere a que está em atendimento', (
-      t,
-    ) async {
-      fixarTela(t, const Size(390, 1600));
-      await t.pumpWidget(
-        _app(
-          initial: '/',
-          orders: [
-            _os('wo-pausada', WorkOrderStatus.paused),
-            _os('wo-rota', WorkOrderStatus.enRoute),
-            _os('wo-atendendo', WorkOrderStatus.inService),
-          ],
-        ),
-      );
-      await t.pumpAndSettle();
-      await _tocarAbaMapa(t);
-      expect(_rota(t), '/field-map?workOrderId=wo-atendendo');
-    });
-
-    testWidgets('L5c. sem OS em andamento: "Nenhuma OS em andamento" e '
-        '"Ver minhas OS" leva à lista', (t) async {
-      fixarTela(t, const Size(390, 1600));
-      await t.pumpWidget(
-        _app(
-          initial: '/',
-          orders: [
-            _os('wo-agendada', WorkOrderStatus.scheduled),
-            _os('wo-concluida', WorkOrderStatus.completed),
-          ],
-        ),
-      );
-      await t.pumpAndSettle();
-      await _tocarAbaMapa(t);
-      expect(_rota(t), '/field-map');
-      expect(find.text('Nenhuma OS em andamento'), findsOneWidget);
-      expect(find.text('OS nao selecionada'), findsNothing);
-      final botao = find.widgetWithText(FilledButton, 'Ver minhas OS');
-      await t.ensureVisible(botao);
-      await t.pumpAndSettle();
-      expect(t.getSize(botao).height, greaterThanOrEqualTo(44));
-      await t.tap(botao);
-      await t.pumpAndSettle();
-      expect(_rota(t), '/work-orders');
-      expect(find.text('Minhas OS'), findsOneWidget);
+      expect(find.text('Mapa'), findsNothing);
+      expect(find.text('OS'), findsOneWidget);
+      expect(find.text('Finanças'), findsOneWidget);
+      expect(find.text('Perfil'), findsOneWidget);
+      expect(_rota(t), '/');
     });
   });
 
@@ -498,16 +440,6 @@ void main() {
         '/work-orders/wo-1/approval-request',
         [_os('wo-1', WorkOrderStatus.inService)],
         null,
-      ),
-      'ph11-aba-mapa-sem-os': (
-        '/',
-        [_os('wo-agendada', WorkOrderStatus.scheduled)],
-        'Mapa',
-      ),
-      'ph11-aba-mapa-com-os': (
-        '/',
-        [_os('wo-1', WorkOrderStatus.inService)],
-        'Mapa',
       ),
       'ph12-localizacao-indisponivel': (
         '/field-map?workOrderId=wo-1',
