@@ -289,7 +289,7 @@ void main() {
       await t.tap(find.byKey(const Key('diagnosis-next')));
       await t.pumpAndSettle();
 
-      expect(find.text('Execucao do servico'), findsOneWidget);
+      expect(find.text('Execução do serviço'), findsOneWidget);
       expect(find.byKey(const Key('material-ELE-0031')), findsOneWidget);
       expect(find.byKey(const Key('open-technician-stock')), findsOneWidget);
     });

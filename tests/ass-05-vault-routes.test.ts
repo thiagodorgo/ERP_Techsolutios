@@ -190,3 +190,37 @@ test("T-VLT-18 · cada escrita gera a sua linha de trilha, só com chaves da all
     await server.stop();
   }
 });
+
+test("T-TAR-01 rota de tarifas aceita manage de plataforma e recusa todos os papeis de organizacao sem escrever", async () => {
+  const server = await startServer({ BILLING_VAULT_KEY: K1 });
+  const payload = {
+    currency: "BRL",
+    paymentMethod: "pix",
+    cardRegion: "not_applicable",
+    installmentCount: 0,
+    fixedFeeCents: 100,
+    percentageRateMicros: 2500000,
+    calculationRule: "gross_up_minimum_net_v1",
+    effectiveFrom: "2030-01-01T00:00:00.000Z",
+  };
+  try {
+    const denied = await call(server, "POST", "/api/v1/platform/billing/providers/stripe/tariffs", { headers: TENANT_MANAGER, body: payload });
+    assert.deepEqual([denied.status, denied.body.error?.reason], [403, "platform_permission_required"]);
+    const platformWithoutManage = await call(server, "POST", "/api/v1/platform/billing/providers/stripe/tariffs", {
+      headers: { ...PLATFORM, "x-permissions": "platform:billing:read" }, body: payload,
+    });
+    assert.deepEqual([platformWithoutManage.status, platformWithoutManage.body.error?.reason], [403, "platform_permission_required"]);
+    assert.deepEqual((await call(server, "GET", "/api/v1/platform/billing/providers/stripe/tariffs")).body.data, []);
+    const created = await call(server, "POST", "/api/v1/platform/billing/providers/stripe/tariffs", { body: payload });
+    assert.equal(created.status, 201, created.text);
+    assert.equal(created.body.data.fixedFeeCents, 100);
+    const list = await call(server, "GET", "/api/v1/platform/billing/providers/stripe/tariffs");
+    assert.equal(list.body.data.length, 1);
+    for (const method of ["PUT", "PATCH", "DELETE"]) {
+      assert.equal((await call(server, method, "/api/v1/platform/billing/providers/stripe/tariffs", { body: payload })).status, 404);
+    }
+    assert.equal((await call(server, "GET", "/api/v1/platform/billing/providers/unknown/tariffs")).status, 404);
+  } finally {
+    await server.stop();
+  }
+});

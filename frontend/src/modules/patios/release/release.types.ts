@@ -86,6 +86,13 @@ export type ApproveInput = {
   readonly authorityNote?: string;
 };
 
+// B-LEG-M09-05 — revogação do ato da autoridade (release:revert + impound:transition). Motivo e referência do ato são
+// OBRIGATÓRIOS (espelho de parseRevertReason/parseRevertReference do backend: 500 e 120 caracteres).
+export type RevertInput = {
+  readonly reason: string;
+  readonly reference: string;
+};
+
 // Entrada da saída para reparo (impound:transition) — deadline ≤60d (art. 23 §1º) + quem transporta (recipient).
 export type ForRepairInput = RecipientInput & {
   readonly repairDeadline?: string; // ISO — validado no backend (400 ausente/malformado, 422 >60d)
