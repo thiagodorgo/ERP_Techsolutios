@@ -10,6 +10,7 @@ import { PainelPatiosView } from "../src/modules/patios/dashboard/components/Pai
 import type { PainelPatiosViewProps } from "../src/modules/patios/dashboard/components/PainelPatiosView";
 import type { PatiosDashboardSummary } from "../src/modules/patios/dashboard/dashboard.types";
 import {
+  adaptPatiosStatistics,
   buildStatisticsMonthPoints,
   buildStatisticsQuery,
   currentMonthPeriod,
@@ -18,6 +19,7 @@ import {
   validateStatisticsPeriod,
 } from "../src/modules/patios/dashboard/usePatiosStatistics";
 import type { PatiosStatistics, PatiosStatisticsPeriod } from "../src/modules/patios/dashboard/usePatiosStatistics";
+import { entryMonthProcessPath, legacyCardProcessPath } from "../src/modules/patios/dashboard/pages/PainelPatiosPage";
 
 // Ω5P PR-20 — PainelPatiosPage (/patios/painel) era a ÚNICA das 13 telas de Pátios sem teste companheiro.
 // PainelPatiosView é a presentational (props-driven, extraída de PainelPatiosPage — mesmo padrão de
@@ -98,6 +100,24 @@ const STATISTICS: PatiosStatistics = {
     { month: "2026-12", entries: 2, releases: 1 },
   ],
 };
+
+const LEGACY_STATISTICS = Object.assign({}, STATISTICS, {
+  legacyCards: { totalEntries12m: 41, currentMonthEntries: 6, inYard: 17, retired: 24 },
+  twelveMonthEntries: [
+    { month: "2026-01", entries: 2 },
+    { month: "2026-02", entries: 0 },
+    { month: "2026-03", entries: 1 },
+    { month: "2026-04", entries: 3 },
+    { month: "2026-05", entries: 4 },
+    { month: "2026-06", entries: 5 },
+    { month: "2026-07", entries: 2 },
+    { month: "2026-08", entries: 7 },
+    { month: "2026-09", entries: 4 },
+    { month: "2026-10", entries: 3 },
+    { month: "2026-11", entries: 4 },
+    { month: "2026-12", entries: 6 },
+  ],
+});
 
 function renderStats(overrides: Partial<PainelPatiosViewProps> = {}): string {
   return renderPainel({ summary: SUMMARY, period: PERIOD, statistics: STATISTICS, ...overrides });
@@ -268,7 +288,7 @@ test("período: seletor De/Até nasce no mês corrente e a query leva startDate 
   assert.deepEqual(currentMonthPeriod(new Date(2026, 0, 1, 0, 5)), { startDate: "2026-01-01", endDate: "2026-01-01" });
 
   const query = buildStatisticsQuery({ startDate: "2026-12-01", endDate: "2026-12-11" });
-  assert.equal(query, "/patios/dashboard/summary?startDate=2026-12-01&endDate=2026-12-11");
+  assert.equal(query, "/patios/dashboard/summary?startDate=2026-12-01&endDate=2026-12-11&type=situation");
   // o tenant vem do ator autenticado: nenhum parâmetro de organização vai na query (E4.5)
   assert.doesNotMatch(query, /tenant/i);
   // a mesma regra do 400 do servidor, conferida antes de pedir: início ≤ fim, nada depois de hoje, as duas datas
@@ -309,7 +329,7 @@ test("filtro: card Apreendidos pressionado marca aria-pressed e a lista vem filt
   assert.equal(toggleIndicatorFilter(null, "apprehended"), "apprehended");
   assert.equal(toggleIndicatorFilter("apprehended", "apprehended"), null);
   assert.equal(toggleIndicatorFilter("apprehended", "released"), "released");
-  assert.equal(buildStatisticsQuery(PERIOD, "apprehended"), "/patios/dashboard/summary?startDate=2026-11-01&endDate=2026-12-10&indicator=apprehended");
+  assert.equal(buildStatisticsQuery(PERIOD, "apprehended"), "/patios/dashboard/summary?startDate=2026-11-01&endDate=2026-12-10&type=situation&indicator=apprehended");
 
   const html = renderStats({ activeIndicator: "apprehended" });
   assert.match(cardButton(html, "Apreendidos") ?? "", /aria-pressed="true"/);
@@ -364,6 +384,7 @@ test("exportar: dropdown CSV/XLSX e o caminho do arquivo leva format, período e
   assert.equal(params.get("startDate"), "2026-11-01");
   assert.equal(params.get("endDate"), "2026-12-10");
   assert.equal(params.get("indicator"), "apprehended");
+  assert.equal(params.get("type"), "situation");
   assert.equal(new URLSearchParams(buildStatisticsQuery(PERIOD, null, "xlsx").split("?")[1]).get("format"), "xlsx");
   assert.equal(new URLSearchParams(buildStatisticsQuery(PERIOD, null, "xlsx").split("?")[1]).get("indicator"), null);
 
@@ -449,6 +470,30 @@ test("gráfico: MonthSeriesChart recebe entradas e liberações por mês e a tax
   assert.doesNotMatch(html.slice(chartStart, html.indexOf("</svg>", chartStart)), /R\$/);
 });
 
+test("dashboard_visual_click_and_states · cartões legados e 12 meses vêm do servidor em ColumnBars", () => {
+  const adapted = adaptPatiosStatistics({
+    data: {
+      statistics: {
+        ...STATISTICS,
+        legacyCards: LEGACY_STATISTICS.legacyCards,
+        twelveMonthEntries: LEGACY_STATISTICS.twelveMonthEntries,
+      },
+    },
+  });
+  assert.deepEqual(Reflect.get(adapted ?? {}, "legacyCards"), LEGACY_STATISTICS.legacyCards);
+  assert.deepEqual(Reflect.get(adapted ?? {}, "twelveMonthEntries"), LEGACY_STATISTICS.twelveMonthEntries);
+
+  const html = renderStats({ statistics: LEGACY_STATISTICS });
+  for (const label of ["Entradas em 12 meses", "Entradas no mês", "Em pátio", "Retirados"]) {
+    assert.ok(cardButton(html, label), `o cartão legado ${label} precisa ser clicável`);
+  }
+  assert.match(html, /aria-label="Entradas de veículos nos últimos 12 meses"/);
+  assert.equal(countMatches(html, /class="ui-column-bars__column"/), 12);
+  assert.match(html, /Janeiro de 2026: 2 entradas/);
+  assert.match(html, /Fevereiro de 2026: 0 entradas/);
+  assert.match(html, /aria-pressed="false"/);
+});
+
 const COUNT_SCALE_POINTS = [
   { key: "2026-10", label: "out/26", sublabel: "40,0%", a: 5, b: 2, state: "ok" as const, ariaLabel: "Outubro: 5 entradas e 2 liberações" },
   { key: "2026-11", label: "nov/26", sublabel: "64,3%", a: 14, b: 9, state: "ok" as const, ariaLabel: "Novembro: 14 entradas e 9 liberações" },
@@ -516,4 +561,42 @@ test("Pendências Financeiras: card ativo com dica da união, zero honesto e fil
   assert.doesNotMatch(zeroCard ?? "", /disabled/);
   assert.match(zero, /<div class="pat-kpi__value">0<\/div>/);
   assert.match(zero, /<div class="pat-kpi__hint">—<\/div>/);
+});
+
+// N-951-1 (conferência do PR #951): o servidor recusa `type` com janela > 366 dias (400 `period_window_exceeded`,
+// `parsePatiosStatisticsQuery`) e a tela aceita qualquer período até hoje. A query só manda `type=situation` quando a
+// janela cabe em 366 dias; período maior volta ao pedido da main (sem `type`), que o servidor aceita, no painel e no CSV.
+test("N-951-1: período maior que 366 dias não manda type (o servidor recusaria com 400)", () => {
+  const long = { startDate: "2025-01-01", endDate: "2026-12-18" };
+  for (const query of [buildStatisticsQuery(long), buildStatisticsQuery(long, "apprehended", "csv")]) {
+    const params = new URLSearchParams(query.split("?")[1]);
+    assert.equal(params.get("type"), null, query);
+    assert.equal(params.get("startDate"), "2025-01-01");
+    assert.equal(params.get("endDate"), "2026-12-18");
+  }
+  // borda: 366 dias ainda manda type; 367 não
+  assert.equal(new URLSearchParams(buildStatisticsQuery({ startDate: "2025-01-01", endDate: "2026-01-02" }).split("?")[1]).get("type"), "situation");
+  assert.equal(new URLSearchParams(buildStatisticsQuery({ startDate: "2025-01-01", endDate: "2026-01-03" }).split("?")[1]).get("type"), null);
+});
+
+// N-951-2 (conferência do PR #951): para onde leva o clique nos 4 cartões do legado e nas 12 colunas de entradas.
+test("N-951-2: clique nos cartões e nas colunas leva à lista de processos com o filtro certo", () => {
+  const now = new Date(2026, 11, 18, 10, 0);
+  const months = [{ month: "2026-01" }, { month: "2026-06" }, { month: "2026-12" }];
+  assert.equal(legacyCardProcessPath("inYard", months, now), "/patios/processos?fila=em-patio&origem=painel");
+  assert.equal(legacyCardProcessPath("retired", months, now), "/patios/processos?fila=liberados&origem=painel");
+  assert.equal(
+    legacyCardProcessPath("totalEntries12m", months, now),
+    "/patios/processos?origem=painel&periodo_de=2026-01-01&periodo_ate=2026-12-18&periodo_campo=entrada",
+  );
+  assert.equal(
+    legacyCardProcessPath("currentMonthEntries", months, now),
+    "/patios/processos?origem=painel&periodo_de=2026-12-01&periodo_ate=2026-12-18&periodo_campo=entrada",
+  );
+  // sem série de 12 meses, os cartões de entradas não navegam (nada fabricado)
+  assert.equal(legacyCardProcessPath("totalEntries12m", [], now), null);
+  assert.equal(legacyCardProcessPath("currentMonthEntries", [], now), null);
+  // coluna de um mês fechado vai até o último dia; a do mês corrente, até hoje
+  assert.equal(entryMonthProcessPath("2026-02", now), "/patios/processos?origem=painel&periodo_de=2026-02-01&periodo_ate=2026-02-28&periodo_campo=entrada");
+  assert.equal(entryMonthProcessPath("2026-12", now), "/patios/processos?origem=painel&periodo_de=2026-12-01&periodo_ate=2026-12-18&periodo_campo=entrada");
 });

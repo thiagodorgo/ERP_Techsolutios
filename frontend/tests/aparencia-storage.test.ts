@@ -42,9 +42,10 @@ test("chave por organização E usuário; sem um dos dois não há chave", () =>
   assert.equal(appearanceStorageKey("", ""), null);
 });
 
-test("padrão por tela: Pátios = B; as demais = A (D-APARENCIA-RESPOSTAS (b))", () => {
+test("padrão por tela: Pátios e Credenciais da autoridade = B; as demais = A", () => {
   reset();
   assert.equal(defaultAppearanceFor("patios"), "B");
+  assert.equal(defaultAppearanceFor("credenciais-autoridade"), "B");
   assert.equal(defaultAppearanceFor("dashboard"), "A");
   assert.equal(defaultAppearanceFor("work-orders"), "A");
   assert.equal(readScreenAppearance(appearanceStorageKey("org-1", "usr-1"), "patios"), "B", "nada guardado → padrão da tela");

@@ -6,6 +6,7 @@ import '../../../../shared/theme/erp_mobile_theme.dart';
 import '../../../../shared/ui/erp_components.dart';
 import '../../../../shared/ui/mobile_kit.dart';
 import '../../domain/work_order_models.dart';
+import '../abrir_no_gps_button.dart';
 
 /// B-GUI-FID1 — o que as 3 aparências do detalhe da OS recebem prontas da tela
 /// (`work_order_detail_screen.dart`), pela maquete aprovada
@@ -738,8 +739,8 @@ class _LinhaIcone extends StatelessWidget {
   );
 }
 
-/// O cartão "Local e agendamento": o endereço e, com horário marcado, a
-/// janela. Sem distância nem "Abrir rota" (o B-GUI-15 traz o botão).
+/// O cartão "Local e agendamento": o endereço, o botão "Abrir no GPS" (só em
+/// `scheduled`, `dispatched` e `enRoute`) e, com horário marcado, a janela.
 class DetalheOsLocalCard extends StatelessWidget {
   const DetalheOsLocalCard({required this.props, super.key});
 
@@ -760,6 +761,16 @@ class DetalheOsLocalCard extends StatelessWidget {
             label: 'Endereço',
             value: props.wo.serviceAddress,
           ),
+          if (abrirGpsNoDetalhe(props.wo.status)) ...[
+            const Divider(height: 1, color: ErpMobileTheme.cardBorder),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
+              child: AbrirNoGpsBotao(
+                key: const Key('abrir-gps-coleta'),
+                wo: props.wo,
+              ),
+            ),
+          ],
           if (janela != null) ...[
             const Divider(height: 1, color: ErpMobileTheme.cardBorder),
             _LinhaIcone(
@@ -1138,7 +1149,8 @@ class DetalheOsNaoFoiPossivel extends StatelessWidget {
   );
 }
 
-/// A barra fixa: "Mapa" e a ação da OS. [supportingText]: a frase da B.
+/// A barra fixa: a ação da OS (sem "Mapa": a v1 não tem mapa para o técnico).
+/// [supportingText]: a frase da B.
 class DetalheOsBarra extends StatelessWidget {
   const DetalheOsBarra({
     required this.props,
@@ -1175,15 +1187,6 @@ class DetalheOsBarra extends StatelessWidget {
       ),
       DetalheOsAcao.nenhuma => null,
     };
-    final mapa = OutlinedButton.icon(
-      key: const Key('work-order-map-action'),
-      onPressed: p.onMap,
-      style: OutlinedButton.styleFrom(
-        padding: const EdgeInsets.symmetric(horizontal: 12),
-      ),
-      icon: const Icon(Icons.location_on_outlined),
-      label: const Text('Mapa'),
-    );
     return MobileStickyBar(
       key: const Key('detalhe-os-barra'),
       supportingText: supportingText,
@@ -1197,15 +1200,7 @@ class DetalheOsBarra extends StatelessWidget {
               Row(
                 children: [
                   // A OS que não muda mais tem só "Ver histórico" (maquete, estado 4).
-                  if (p.acao == DetalheOsAcao.verHistorico && acao != null)
-                    Expanded(child: acao)
-                  else if (acao == null)
-                    Expanded(child: mapa)
-                  else ...[
-                    Expanded(flex: 3, child: mapa),
-                    const SizedBox(width: 10),
-                    Expanded(flex: 7, child: acao),
-                  ],
+                  if (acao != null) Expanded(child: acao),
                 ],
               ),
               // "Diagnóstico e peças" do socorro, em contorno logo abaixo de "Continuar atendimento" (a opção A

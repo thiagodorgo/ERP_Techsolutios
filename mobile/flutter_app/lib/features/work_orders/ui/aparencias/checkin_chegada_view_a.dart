@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../../../shared/theme/erp_mobile_theme.dart';
 import '../../../../shared/ui/erp_scaffold.dart';
 import '../../../../shared/ui/mobile_kit.dart';
+import '../abrir_no_gps_button.dart';
 import 'checkin_chegada_shared.dart';
 
 /// B-GUI-FID1 — o check-in na opção A, "Fiel ao aprovado"
@@ -84,9 +85,8 @@ class CheckinChegadaViewA extends StatelessWidget {
   }
 }
 
-/// A faixa do alto: o local da coleta e o GPS. No MVP, sem mapa de ruas nem
-/// distância (F2); "Ir para a coleta" entra aqui com o B-GUI-15. No local, a
-/// chegada registrada.
+/// A faixa do alto: o local da coleta, o GPS e, em rota, "Abrir no GPS". Sem
+/// mapa de ruas nem distância (F2). No local, a chegada registrada.
 class _Faixa extends StatelessWidget {
   const _Faixa({required this.props});
 
@@ -155,6 +155,10 @@ class _Faixa extends StatelessWidget {
           if (chegada == null) ...[
             const SizedBox(height: 8),
             CheckinSeloGps(gpsOk: p.gpsOk),
+          ],
+          if (p.fase == CheckinFase.rota) ...[
+            const SizedBox(height: 10),
+            AbrirNoGpsBotao(key: const Key('abrir-gps-checkin'), wo: p.wo),
           ],
         ],
       ),

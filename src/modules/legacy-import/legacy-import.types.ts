@@ -31,6 +31,14 @@ export type LegacyImportBatchIdentity = {
   readonly scope: LegacyImportScope;
 };
 
+/** B-GRV-IDEMPOTENCIA D3 — dono da lease: identidade propagada explicitamente (nunca global).
+ * `ownerToken` nasce de `randomUUID()` no servidor; `generation` sobe a cada retomada do mesmo lote. */
+export type LegacyImportLeaseIdentity = {
+  readonly batchId: string;
+  readonly ownerToken: string;
+  readonly generation: bigint;
+};
+
 export type CreateLegacyImportBatchInput = LegacyImportBatchIdentity & {
   readonly operatorId?: string | null;
   readonly actorUserId?: string | null;
@@ -184,8 +192,30 @@ export type LegacyM02InspectionCounters = {
 
 export interface LegacyImportRepository {
   createBatch(tenantId: string, input: CreateLegacyImportBatchInput): Promise<LegacyImportBatch>;
+  /** B-GRV-IDEMPOTENCIA D2 — lote novo + lease na mesma transação (marca `running`). */
+  createBatchAndAcquireLease?(
+    tenantId: string,
+    input: CreateLegacyImportBatchInput,
+  ): Promise<{ readonly batch: LegacyImportBatch; readonly lease: LegacyImportLeaseIdentity }>;
+  /** D2 — toma a lease de um lote existente: mesmo lote expirado gera geração+1; outro lote/lease viva recusa. */
+  acquireLeaseForBatch?(tenantId: string, batchId: string): Promise<LegacyImportLeaseIdentity>;
   findBatch(tenantId: string, batchId: string): Promise<LegacyImportBatch | null>;
   resumeBatch(tenantId: string, batchId: string, input: ResumeLegacyImportBatchInput): Promise<LegacyImportBatch>;
+  /** D3 — renova o prazo do dono vigente e não expirado; zero linhas = lease perdida. */
+  heartbeatLegacyImportLease?(tenantId: string, lease: LegacyImportLeaseIdentity): Promise<void>;
+  /** D4 — sucesso: grava `done` e apaga a lease condicionalmente ao dono, na mesma transação. */
+  finishBatchAndReleaseLease?(
+    tenantId: string,
+    batchId: string,
+    input: ResumeLegacyImportBatchInput,
+    lease: LegacyImportLeaseIdentity,
+  ): Promise<LegacyImportBatch>;
+  /** D4 — erro tratado: grava `failed` (só se o fence ainda valer) e apaga a lease condicionalmente. */
+  failBatchAndReleaseLease?(
+    tenantId: string,
+    batchId: string,
+    lease: LegacyImportLeaseIdentity,
+  ): Promise<LegacyImportBatch>;
   putRecordMap(tenantId: string, input: PutLegacyRecordMapInput): Promise<LegacyRecordMap>;
   persistDictionaryEntry(
     tenantId: string,
@@ -202,17 +232,18 @@ export interface LegacyImportRepository {
   commitTable(
     tenantId: string,
     input: CommitLegacyImportTableInput,
+    lease?: LegacyImportLeaseIdentity,
   ): Promise<{ readonly batch: LegacyImportBatch; readonly records: readonly HistoricalRecord[] }>;
   /** Projeção vertical opcional; o repositório Prisma a implementa no caminho real. */
-  projectDepartmentTeams?(tenantId: string, input: ProjectLegacyDepartmentTeamsInput): Promise<void>;
+  projectDepartmentTeams?(tenantId: string, input: ProjectLegacyDepartmentTeamsInput, lease?: LegacyImportLeaseIdentity): Promise<void>;
   /** Projeta setor/UOP em Branch; dependências sem de-para permanecem no acervo/área de espera. */
-  projectBranches?(tenantId: string, input: ProjectLegacyBranchesInput): Promise<void>;
+  projectBranches?(tenantId: string, input: ProjectLegacyBranchesInput, lease?: LegacyImportLeaseIdentity): Promise<void>;
   /** B-LEG-M09-01 — fundação de remoção: unidades, reboques, motoristas, credenciais e chamados. */
-  projectM09Foundation?(tenantId: string, input: ProjectLegacyM09FoundationInput): Promise<LegacyM09FoundationCounters>;
+  projectM09Foundation?(tenantId: string, input: ProjectLegacyM09FoundationInput, lease?: LegacyImportLeaseIdentity): Promise<LegacyM09FoundationCounters>;
   /** Acervo M05 adicional ao manifesto fechado M14; nunca cria regra de pagamento. */
-  projectM05Archive?(tenantId: string, input: M05ArchiveInput): Promise<M05ArchiveCounters>;
+  projectM05Archive?(tenantId: string, input: M05ArchiveInput, lease?: LegacyImportLeaseIdentity): Promise<M05ArchiveCounters>;
   /** B-LEG-M02-15a — projetor de vistorias históricas: planeja e grava ChecklistRun + LegacyInspectionMap em transação única. */
-  projectM02Inspections?(tenantId: string, input: ProjectLegacyM02InspectionsInput): Promise<LegacyM02InspectionCounters>;
+  projectM02Inspections?(tenantId: string, input: ProjectLegacyM02InspectionsInput, lease?: LegacyImportLeaseIdentity): Promise<LegacyM02InspectionCounters>;
   /** Devolve, dentre `branchIds`, só os que são filiais da organização `tenantId` (RLS + filtro explícito). */
   listTenantBranchIds(tenantId: string, branchIds: readonly string[]): Promise<readonly string[]>;
   listRecordMapsByNormalizedSource(
