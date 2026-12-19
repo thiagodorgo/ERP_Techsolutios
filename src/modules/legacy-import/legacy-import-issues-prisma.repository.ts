@@ -8,8 +8,10 @@ import type {
 } from "./legacy-import-issues.repository.js";
 import {
   assertLegacyImportIssueDecision,
+  assertLegacyImportIssuePayoutGate,
   LegacyImportIssueRepositoryError,
 } from "./legacy-import-issues.repository.js";
+import { hasValidActivePayoutProfileInTransaction } from "./legacy-import-payout-gate.js";
 import type { LegacyImportIssueCode } from "./legacy-import-issues.types.js";
 
 export class PrismaLegacyImportIssueRepository implements LegacyImportIssueRepository {
@@ -39,6 +41,9 @@ export class PrismaLegacyImportIssueRepository implements LegacyImportIssueRepos
       if (!current) throw new LegacyImportIssueRepositoryError("issue_not_found");
       if (current.state !== "open") throw new LegacyImportIssueRepositoryError("issue_already_decided");
       assertLegacyImportIssueDecision(current.issue_code as LegacyImportIssueCode, input.state);
+      // EM-1130: portão financeiro no MESMO tx que decide; o perfil fica travado (FOR SHARE) até o commit.
+      await assertLegacyImportIssuePayoutGate(current.issue_code as LegacyImportIssueCode, input.canReconcilePayouts,
+        () => hasValidActivePayoutProfileInTransaction(tx, tenantId, current));
       const resolvedAt = new Date();
       const changed = await tx.legacyImportIssue.updateMany({
         where: { tenant_id: tenantId, id: issueId, state: "open" },

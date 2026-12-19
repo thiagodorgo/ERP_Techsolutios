@@ -17,7 +17,10 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const MIGRATION = "20261213130000_add_m12_geographic_issue_codes";
 const geographicCodes = ["GEOGRAPHIC_EMPTY_CODE", "GEOGRAPHIC_EXTRA_UF", "GEOGRAPHIC_NAME_MISMATCH"];
 const auctionCodes = ["AUC_EVENT_SEM_ORGANIZACAO", "AUC_EVENT_SEM_DATA", "AUC_CLASSIFICACAO_SEM_MAPA", "AUC_LOTE_SEM_EVENTO", "AUC_LOTE_SEM_PROCESSO", "AUC_DATA_DIVERGENTE", "AUC_IDENTIDADE_LEILOEIRO_DIVERGE", "AUC_BLOQUEIO_SEM_FUNDAMENTO", "AUC_LEILAO_DE_OUTRA_ORGANIZACAO"];
-const preAuctionCodes = LEGACY_IMPORT_ISSUE_CODES.filter((code) => !auctionCodes.includes(code));
+// B-LEG-M05-05 F2 — o M05_E07 entra depois da migração de leilão; a trava da migração geográfica
+// (31 códigos) não o conhece. `preAuctionCodes` exclui ambos para representar a lista da época.
+const m05E07Codes = ["M05_E07"];
+const preAuctionCodes = LEGACY_IMPORT_ISSUE_CODES.filter((code) => !auctionCodes.includes(code) && !m05E07Codes.includes(code));
 
 function migrationSource(): string {
   const file = path.join(ROOT, "prisma/migrations", MIGRATION, "migration.sql");
@@ -44,7 +47,7 @@ test("T-R1854-G1-01 migração transacional recria o CHECK com nome exato e os 3
   const migrationCodes = [...executable.matchAll(/'([A-Z0-9_]+)'/g)].map((match) => match[1]!);
   assert.deepEqual(migrationCodes, [...preAuctionCodes]);
   assert.equal(new Set(migrationCodes).size, 31);
-  assert.equal(LEGACY_IMPORT_ISSUE_CODES.length, 40);
+  assert.equal(LEGACY_IMPORT_ISSUE_CODES.length, 41);
 
   const oldDefinition = await definition();
   for (const prefix of [1, 2]) {

@@ -62,6 +62,8 @@ model Tenant {
   payout_recipients             PayoutRecipient[]
   payout_rules                  PayoutRule[]
   impound_payment_ledgers       ImpoundPaymentLedger[]
+  yard_payout_profiles         YardPayoutProfile[]
+  yard_payout_profile_shares    YardPayoutProfileShare[]
   jurisdiction_profiles         JurisdictionProfile[]
   impound_processes             ImpoundProcess[]
   process_exits                 ProcessExit[]
@@ -4393,6 +4395,7 @@ model Yard {
   fiscal_tax_rules     FiscalTaxRule[]
   payout_recipients    PayoutRecipient[]
   payout_rules         PayoutRule[]
+  yard_payout_profiles YardPayoutProfile[]
   purchase_quotes      PurchaseQuote[]
 
   @@unique([tenant_id, id])
@@ -4467,6 +4470,7 @@ model PayoutRecipient {
   tenant               Tenant   @relation(fields: [tenant_id], references: [id], onDelete: Restrict, map: "payout_recipients_tenant_id_fkey")
   yard                 Yard     @relation(fields: [tenant_id, yard_id], references: [tenant_id, id], onDelete: Restrict, map: "payout_recipients_tenant_yard_fkey")
   payout_rules         PayoutRule[]
+  yard_payout_profile_shares YardPayoutProfileShare[]
 
   @@unique([tenant_id, id], map: "payout_recipients_tenant_id_id_key")
   @@unique([tenant_id, yard_id, id], map: "payout_recipients_tenant_yard_id_key")
@@ -4483,8 +4487,10 @@ model PayoutRule {
   scope               String
   yard_price_sheet_id String?             @db.Uuid
   price_sheet_item_id String?             @db.Uuid
-  recipient_id        String              @db.Uuid
-  percentage          Decimal             @db.Decimal(9, 6)
+  // B-LEG-M05-05 F2 — regra pendurada em perfil: profile_id OU (recipient_id + percentage), nunca os dois.
+  profile_id          String?             @db.Uuid
+  recipient_id        String?             @db.Uuid
+  percentage          Decimal?            @db.Decimal(9, 6)
   status              String              @default("DRAFT")
   version             Int                 @default(0)
   supersedes_rule_id  String?             @db.Uuid
@@ -4499,7 +4505,8 @@ model PayoutRule {
   updated_at          DateTime            @default(now()) @updatedAt @db.Timestamptz(6)
   tenant              Tenant              @relation(fields: [tenant_id], references: [id], onDelete: Restrict, map: "payout_rules_tenant_id_fkey")
   yard                Yard                @relation(fields: [tenant_id, yard_id], references: [tenant_id, id], onDelete: Restrict, map: "payout_rules_tenant_yard_fkey")
-  recipient           PayoutRecipient     @relation(fields: [tenant_id, yard_id, recipient_id], references: [tenant_id, yard_id, id], onDelete: Restrict, map: "payout_rules_tenant_yard_recipient_fkey")
+  profile             YardPayoutProfile?  @relation(fields: [tenant_id, yard_id, profile_id], references: [tenant_id, yard_id, id], onDelete: Restrict, map: "payout_rules_tenant_yard_profile_fkey")
+  recipient           PayoutRecipient?    @relation(fields: [tenant_id, yard_id, recipient_id], references: [tenant_id, yard_id, id], onDelete: Restrict, map: "payout_rules_tenant_yard_recipient_fkey")
   yard_price_sheet    YardPriceSheet?     @relation(fields: [tenant_id, yard_id, yard_price_sheet_id], references: [tenant_id, yard_id, id], onDelete: Restrict, map: "payout_rules_tenant_yard_sheet_fkey")
   price_sheet_item    YardPriceSheetItem? @relation(fields: [tenant_id, yard_price_sheet_id, price_sheet_item_id], references: [tenant_id, yard_price_sheet_id, id], onDelete: Restrict, map: "payout_rules_tenant_sheet_item_fkey")
   superseded_rule     PayoutRule?         @relation("PayoutRuleHistory", fields: [tenant_id, supersedes_rule_id], references: [tenant_id, id], onDelete: Restrict, map: "payout_rules_tenant_supersedes_fkey")
@@ -4509,7 +4516,55 @@ model PayoutRule {
   @@index([tenant_id, yard_id, scope, status], map: "payout_rules_tenant_yard_scope_status_idx")
   @@index([tenant_id, price_sheet_item_id, status], map: "payout_rules_tenant_item_status_idx")
   @@index([tenant_id, recipient_id], map: "payout_rules_tenant_recipient_idx")
+  @@index([tenant_id, profile_id], map: "payout_rules_tenant_profile_idx")
   @@map("payout_rules")
+}
+
+// B-LEG-M05-05 F2 — Perfil de repasse do pátio: a versão publicada (ACTIVE) é imutável e a soma das
+// partes é conferida no COMMIT (gatilho de restrição deferido). PLATFORM_ACCOUNT exige soma exata de
+// 100.000000; CARD_MACHINE_MANUAL exige zero partes. `version` começa em 0 no DRAFT e só ACTIVE
+// possui version > 0.
+model YardPayoutProfile {
+  id           String                    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id    String                    @db.Uuid
+  yard_id      String                    @db.Uuid
+  receipt_mode String
+  status       String                    @default("DRAFT")
+  version      Int                       @default(0)
+  created_by   String                    @db.Uuid
+  updated_by   String                    @db.Uuid
+  created_at   DateTime                  @default(now()) @db.Timestamptz(6)
+  updated_at   DateTime                  @default(now()) @updatedAt @db.Timestamptz(6)
+  tenant       Tenant                    @relation(fields: [tenant_id], references: [id], onDelete: Restrict, map: "yard_payout_profiles_tenant_id_fkey")
+  yard         Yard                      @relation(fields: [tenant_id, yard_id], references: [tenant_id, id], onDelete: Restrict, map: "yard_payout_profiles_tenant_yard_fkey")
+  shares       YardPayoutProfileShare[]
+  rules        PayoutRule[]
+
+  @@unique([tenant_id, id], map: "yard_payout_profiles_tenant_id_id_key")
+  @@unique([tenant_id, yard_id, id], map: "yard_payout_profiles_tenant_yard_id_key")
+  @@index([tenant_id, yard_id, status], map: "yard_payout_profiles_tenant_yard_status_idx")
+  @@map("yard_payout_profiles")
+}
+
+// B-LEG-M05-05 F2 — Parte do perfil (recebedor + percentual). Imutável depois de publicada (nunca
+// UPDATE/DELETE), com ordem estável de entrada (entry_seq) para o desempate do rateio de centavos.
+model YardPayoutProfileShare {
+  id                 String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id          String            @db.Uuid
+  profile_id         String            @db.Uuid
+  recipient_id       String            @db.Uuid
+  percentage         Decimal           @db.Decimal(9, 6)
+  entered_profile_at DateTime          @db.Timestamptz(6)
+  entry_seq          BigInt
+  tenant             Tenant            @relation(fields: [tenant_id], references: [id], onDelete: Restrict, map: "yard_payout_profile_shares_tenant_id_fkey")
+  profile            YardPayoutProfile @relation(fields: [tenant_id, profile_id], references: [tenant_id, id], onDelete: Restrict, map: "yard_payout_profile_shares_tenant_profile_fkey")
+  recipient          PayoutRecipient   @relation(fields: [tenant_id, recipient_id], references: [tenant_id, id], onDelete: Restrict, map: "yard_payout_profile_shares_tenant_recipient_fkey")
+
+  @@unique([tenant_id, id], map: "yard_payout_profile_shares_tenant_id_id_key")
+  @@unique([tenant_id, profile_id, entry_seq], map: "yard_payout_profile_shares_tenant_profile_seq_key")
+  @@unique([tenant_id, profile_id, recipient_id], map: "yard_payout_profile_shares_tenant_profile_recipient_key")
+  @@index([tenant_id, profile_id], map: "yard_payout_profile_shares_tenant_profile_idx")
+  @@map("yard_payout_profile_shares")
 }
 
 // Ω5P PR-01 — Área hierárquica do pátio (árvore quadra→corredor→fileira). Self-ref via parent_id (onDelete

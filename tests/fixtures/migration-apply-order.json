@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "total": 290,
+  "total": 292,
   "lexical": [
     "20260521000000_init_core_saas",
     "20260527000000_add_user_role_assignments",
@@ -282,6 +282,8 @@
     "20261216160000_fleet_screen_permissions",
     "20261217020000_impound_hold_void_and_revoke_admin_grants",
     "20261217160000_maintenance_due_odometer",
+    "20261218000000_add_yard_payout_profiles_and_rule_profile",
+    "20261218010000_add_m05_e07_missing_payout_profile",
     "20261218110000_legacy_import_tenant_lease",
     "20261218120000_add_maintenance_order_supplier_id",
     "20261218120000_legacy_custody_signed_events",
@@ -583,6 +585,8 @@
     "20261218200000_add_purchase_quote",
     "20261218200100_purchase_approval_entity_types",
     "20261219030000_fleet_rdv_effect",
+    "20261218000000_add_yard_payout_profiles_and_rule_profile",
+    "20261218010000_add_m05_e07_missing_payout_profile",
     "20261218200101_m05_11_stripe_ledger_outbox"
   ]
 }
