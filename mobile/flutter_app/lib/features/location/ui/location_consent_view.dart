@@ -1,18 +1,18 @@
 import 'package:flutter/material.dart';
 
-import '../../../../core/sync/sync_models.dart';
-import '../../../../shared/theme/erp_mobile_theme.dart';
-import '../../../../shared/ui/erp_components.dart';
-import '../../../../shared/ui/mobile_kit.dart';
+import '../../../core/sync/sync_models.dart';
+import '../../../shared/theme/ps_cores.dart';
+import '../../../shared/ui/erp_components.dart';
+import '../../../shared/ui/mobile_kit.dart';
 
-/// B-APP-APARENCIA (F1) — o que as aparências B e C da localização recebem
-/// prontas da tela (`location_consent_screen.dart`).
+/// O que a vista da localização recebe pronta da tela
+/// (`location_consent_screen.dart`).
 ///
-/// As vistas SÓ desenham (Emenda 1, A4): a decisão, a organização, o GPS, a
+/// A vista SÓ desenha (Emenda 1, A4): a decisão, a organização, o GPS, a
 /// captura e as ações chegam calculadas; nenhuma regra de consentimento mora
-/// aqui. A tela calcula tudo uma vez, e as três aparências mostram o mesmo.
+/// aqui.
 
-/// O bloco "Captura" da opção C (plano §2.1, com o A4 da Emenda 1).
+/// O resumo da captura (plano §2.1, com o A4 da Emenda 1).
 enum LocationCaptureSummary {
   /// Concedido no aparelho, GPS disponível e a decisão registrada na
   /// organização: a posição sai com o app aberto.
@@ -53,10 +53,10 @@ extension LocationCaptureSummaryView on LocationCaptureSummary {
     LocationCaptureSummary.off => 'Desligada',
   };
 
-  Color get color => switch (this) {
-    LocationCaptureSummary.withAppOpen => ErpMobileTheme.success,
-    LocationCaptureSummary.deviceOnly => ErpMobileTheme.warning,
-    LocationCaptureSummary.off => const Color(0xFF475569),
+  Color colorOf(PsCores c) => switch (this) {
+    LocationCaptureSummary.withAppOpen => c.sucesso,
+    LocationCaptureSummary.deviceOnly => c.atencao,
+    LocationCaptureSummary.off => c.textoMudo,
   };
 
   IconData get icon => switch (this) {
@@ -67,7 +67,7 @@ extension LocationCaptureSummaryView on LocationCaptureSummary {
 }
 
 /// Uma linha da lista "Como usamos sua localização", com o texto da opção A
-/// (a tela monta a lista uma vez; as três aparências mostram as mesmas linhas).
+/// (a tela monta a lista uma vez).
 class LocationConsentUsageRowData {
   const LocationConsentUsageRowData({
     required this.id,
@@ -100,8 +100,7 @@ class LocationConsentUsageRowData {
       );
 }
 
-/// Tudo o que a vista B e a vista C recebem. As duas recebem o mesmo objeto
-/// (a M1.4 troca uma pela outra e compila).
+/// Tudo o que a vista recebe, pronto da tela.
 class LocationConsentViewProps {
   const LocationConsentViewProps({
     required this.blocked,
@@ -136,7 +135,7 @@ class LocationConsentViewProps {
   /// O consentimento está concedido no aparelho: a ação é revogar.
   final bool granted;
 
-  /// Ainda não há decisão a mostrar (a apresentação da B antes da decisão).
+  /// Ainda não há decisão a mostrar (a apresentação antes da decisão).
   final bool decisionPending;
 
   /// "Agora não" aparece junto de "Permitir".
@@ -169,7 +168,7 @@ class LocationConsentViewProps {
   final VoidCallback onDecline;
   final VoidCallback onRevoke;
 
-  /// O "Acesso não permitido" da tela (o mesmo da A), montado pela tela: o
+  /// O "Acesso não permitido" da tela, montado pela tela: o
   /// `PermissionBlockedState` mora só nos arquivos que a tabela do T1 do
   /// `bsan319b` conhece, com a chave do gate ao lado (T9).
   final Widget blockedState;
@@ -210,13 +209,13 @@ class LocationConsentUsageLabel extends StatelessWidget {
       'Como usamos sua localização',
       style: Theme.of(context).textTheme.titleSmall?.copyWith(
         fontWeight: FontWeight.w800,
-        color: ErpMobileTheme.ink,
+        color: context.psCores.texto,
       ),
     ),
   );
 }
 
-/// A lista "Como usamos sua localização" das opções B e C: as linhas da A,
+/// A lista "Como usamos sua localização": as linhas da maquete,
 /// cada uma abrindo o detalhe logo abaixo (`MobileExpandableRow`).
 class LocationConsentUsageList extends StatelessWidget {
   const LocationConsentUsageList({
@@ -232,7 +231,7 @@ class LocationConsentUsageList extends StatelessWidget {
   final String? openRow;
   final ValueChanged<String> onToggle;
 
-  /// As linhas que levam o ícone de check no lugar do ícone da linha (B).
+  /// As linhas que levam o ícone de check no lugar do ícone da linha.
   final Set<String> checkRows;
   final Color? background;
 
@@ -257,9 +256,9 @@ class LocationConsentUsageList extends StatelessWidget {
                       Icons.check,
                       key: Key('consent-row-check-${row.id}'),
                       size: 20,
-                      color: ErpMobileTheme.ink,
+                      color: context.psCores.texto,
                     )
-                  : Icon(row.icon, size: 20, color: ErpMobileTheme.inkMuted),
+                  : Icon(row.icon, size: 20, color: context.psCores.textoMudo),
               trailing: row.trailing,
               detail: LocationConsentRowDetail(
                 row: row,
@@ -300,10 +299,7 @@ class LocationConsentRowDetail extends StatelessWidget {
                 padding: const EdgeInsets.only(bottom: 6),
                 child: Text(
                   line,
-                  style: const TextStyle(
-                    fontSize: 13,
-                    color: ErpMobileTheme.ink,
-                  ),
+                  style: TextStyle(fontSize: 13, color: context.psCores.texto),
                 ),
               ),
             if (row.facts.isNotEmpty)
@@ -317,17 +313,17 @@ class LocationConsentRowDetail extends StatelessWidget {
                       children: [
                         Text(
                           label,
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 11.5,
-                            color: ErpMobileTheme.inkMuted,
+                            color: context.psCores.textoMudo,
                           ),
                         ),
                         Text(
                           value,
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 13,
                             fontWeight: FontWeight.w700,
-                            color: ErpMobileTheme.ink,
+                            color: context.psCores.texto,
                           ),
                         ),
                       ],
@@ -364,13 +360,13 @@ class LocationConsentButtonSpinner extends StatelessWidget {
     height: 18,
     child: CircularProgressIndicator(
       strokeWidth: 2,
-      color: onPrimary ? Colors.white : null,
+      color: onPrimary ? context.psCores.superficie : null,
       semanticsLabel: 'Registrando',
     ),
   );
 }
 
-/// "Permitir durante o uso do app" (as mesmas chave e ação da A).
+/// "Permitir durante o uso do app".
 class LocationConsentPermitButton extends StatelessWidget {
   const LocationConsentPermitButton({required this.props, super.key});
 
@@ -388,7 +384,7 @@ class LocationConsentPermitButton extends StatelessWidget {
   );
 }
 
-/// "Agora não" (as mesmas chave e ação da A).
+/// "Agora não".
 class LocationConsentDeclineButton extends StatelessWidget {
   const LocationConsentDeclineButton({
     required this.props,
@@ -398,8 +394,7 @@ class LocationConsentDeclineButton extends StatelessWidget {
 
   final LocationConsentViewProps props;
 
-  /// O "Agora não" neutro da opção B (texto escuro, borda clara); a C fica no
-  /// azul do tema.
+  /// O "Agora não" neutro (texto do tema, borda do tema).
   final bool neutral;
 
   @override
@@ -409,8 +404,8 @@ class LocationConsentDeclineButton extends StatelessWidget {
     style: neutral
         ? OutlinedButton.styleFrom(
             minimumSize: const Size.fromHeight(48),
-            foregroundColor: ErpMobileTheme.ink,
-            side: const BorderSide(color: ErpMobileTheme.cardBorder),
+            foregroundColor: context.psCores.texto,
+            side: BorderSide(color: context.psCores.borda),
             textStyle: Theme.of(
               context,
             ).textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w700),
@@ -442,7 +437,7 @@ class LocationConsentRevokeButton extends StatelessWidget {
 const locationConsentLaterNote =
     'Você pode mudar isso depois em Perfil › Privacidade.';
 
-/// "Acesso não permitido" das opções B e C: o mesmo estado da A, com o
+/// "Acesso não permitido": o estado de bloqueio da tela, com o
 /// "Retirar o aceite" vermelho quando havia aceite.
 class LocationConsentBlockedView extends StatelessWidget {
   const LocationConsentBlockedView({required this.props, super.key});
@@ -461,10 +456,13 @@ class LocationConsentBlockedView extends StatelessWidget {
             props.blockedState,
             if (props.granted) ...[
               const SizedBox(height: 14),
-              const Text(
+              Text(
                 'Aviso aceito · Permitido durante o uso do app.',
                 textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 13, color: Color(0xFF475569)),
+                style: TextStyle(
+                  fontSize: 13,
+                  color: context.psCores.textoMudo,
+                ),
               ),
               const SizedBox(height: 12),
               LocationConsentRevokeButton(props: props),
@@ -472,6 +470,193 @@ class LocationConsentBlockedView extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// A tela de localização, "Como o protótipo" (o layout único desde o
+/// B-APP-TEMAS).
+///
+/// Antes da decisão: a apresentação centrada, três blocos curtos de situação,
+/// as ações (logo depois dos blocos: "Agora não" inteiro sem rolar, W11) e a
+/// lista. Depois: o cartão de situação (verde só com o consentimento
+/// concedido), dois blocos, a faixa da organização, a lista e as ações no fim,
+/// com "Revogar consentimento" em vermelho de contorno.
+///
+/// Só desenha: tudo chega pronto em [props] (Emenda 1, A4).
+class LocationConsentView extends StatelessWidget {
+  const LocationConsentView({required this.props, super.key});
+
+  final LocationConsentViewProps props;
+
+  /// As linhas que levam o check, antes e depois da decisão (Emenda 2,
+  /// R2-3 (a); maquete :810).
+  static const checkRows = {'uso', 'quando', 'fechado', 'mudar'};
+
+  @override
+  Widget build(BuildContext context) {
+    return KeyedSubtree(
+      key: const Key('localizacao-consentimento'),
+      child: props.blocked
+          ? LocationConsentBlockedView(props: props)
+          : SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+              child: props.decisionPending
+                  ? _beforeDecision(context.psCores)
+                  : _afterDecision(context.psCores),
+            ),
+    );
+  }
+
+  Widget _gpsBlock() => MobileStatusBlock(
+    key: const Key('consent-b-block-gps'),
+    label: 'GPS',
+    value: props.gpsOff ? 'Indisponível' : 'Disponível',
+    tone: props.gpsOff ? PillTone.danger : PillTone.done,
+    selected: props.openRow == 'gps',
+    onTap: () => props.onOpenRow('gps'),
+  );
+
+  Widget _organizationBlock() => MobileStatusBlock(
+    key: const Key('consent-b-block-organization'),
+    label: 'Organização',
+    value: props.organizationShort,
+    tone: props.organizationTone,
+    selected: props.openRow == 'registro',
+    onTap: () => props.onOpenRow('registro'),
+  );
+
+  Widget _usageList(PsCores c) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      const LocationConsentUsageLabel(),
+      LocationConsentUsageList(
+        rows: props.rows,
+        openRow: props.openRow,
+        onToggle: props.onToggleRow,
+        checkRows: checkRows,
+        background: c.superficie2,
+      ),
+    ],
+  );
+
+  Widget _actions(PsCores c) => IgnorePointer(
+    ignoring: props.busy != null,
+    child: Padding(
+      padding: const EdgeInsets.only(top: 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (props.granted)
+            LocationConsentRevokeButton(props: props)
+          else
+            Text(
+              'O aviso é aceito na entrada do app. Volte ao início para continuar.',
+              key: Key('consent-gate-note'),
+              textAlign: TextAlign.center,
+              style: TextStyle(color: c.textoMudo),
+            ),
+        ],
+      ),
+    ),
+  );
+
+  Widget _beforeDecision(PsCores c) {
+    const intro = MobileIntroHeader(
+      key: Key('consent-b-intro'),
+      icon: Icons.location_on_outlined,
+      title: 'Localização em campo',
+      message:
+          'Sua organização usa a sua localização para o mapa do despacho, o trajeto e a quilometragem do dia.',
+    );
+    final statusBlocks = Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          LayoutBuilder(
+            builder: (context, constraints) => IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(
+                    child: MobileStatusBlock(
+                      key: const Key('consent-status-card'),
+                      label: 'Aviso',
+                      value: props.decisionTitle,
+                      showDot: false,
+                      valueFontSize: mobileStatusBlockFontSize(
+                        context,
+                        props.decisionTitle,
+                        blockWidth: (constraints.maxWidth - 16) / 3,
+                        showDot: false,
+                      ),
+                      selected: props.openRow == 'mudar',
+                      onTap: () => props.onOpenRow('mudar'),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(child: _organizationBlock()),
+                  const SizedBox(width: 8),
+                  Expanded(child: _gpsBlock()),
+                ],
+              ),
+            ),
+          ),
+          if (props.showReconfirm)
+            Padding(
+              padding: const EdgeInsets.only(top: 10),
+              child: MobileNoticeBanner(
+                key: const Key('consent-b-reconfirm-banner'),
+                icon: props.organizationIcon,
+                message: props.organizationLine,
+                tone: props.organizationTone,
+              ),
+            ),
+        ],
+      ),
+    );
+    final actions = _actions(c);
+    final usageList = _usageList(c);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [intro, statusBlocks, actions, usageList],
+    );
+  }
+
+  Widget _afterDecision(PsCores c) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        MobileStatusCard(
+          key: const Key('consent-status-card'),
+          icon: props.granted ? Icons.check : Icons.block_outlined,
+          title: props.decisionTitle,
+          subtitle: props.decisionSubtitle,
+          success: props.granted,
+          onTap: () => props.onOpenRow('mudar'),
+        ),
+        const SizedBox(height: 8),
+        IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(child: _organizationBlock()),
+              const SizedBox(width: 8),
+              Expanded(child: _gpsBlock()),
+            ],
+          ),
+        ),
+        const SizedBox(height: 10),
+        MobileNoticeBanner(
+          key: const Key('consent-b-organization-banner'),
+          icon: props.organizationIcon,
+          message: props.organizationLine,
+          tone: props.organizationTone,
+        ),
+        _usageList(c),
+        _actions(c),
+      ],
     );
   }
 }

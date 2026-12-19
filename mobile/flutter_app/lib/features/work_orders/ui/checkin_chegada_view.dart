@@ -1,17 +1,18 @@
 import 'package:flutter/material.dart';
 
-import '../../../../core/network/connectivity_repository.dart';
-import '../../../../core/sync/sync_models.dart';
-import '../../../../shared/theme/erp_mobile_theme.dart';
-import '../../../../shared/ui/erp_components.dart';
-import '../../../../shared/ui/mobile_kit.dart';
-import '../../domain/work_order_models.dart';
-import 'detalhe_os_shared.dart';
+import '../../../core/network/connectivity_repository.dart';
+import '../../../core/sync/sync_models.dart';
+import '../../../shared/theme/ps_cores.dart';
+import '../../../shared/ui/erp_components.dart';
+import '../../../shared/ui/erp_scaffold.dart';
+import '../../../shared/ui/mobile_kit.dart';
+import '../domain/work_order_models.dart';
+import 'abrir_no_gps_button.dart';
+import 'detalhe_os_view.dart';
 
 /// B-GUI-FID1 — o check-in e a chegada, a 1ª etapa da execução
-/// (`checkin-chegada.png`; `checkin-app-3opcoes.reference.html`), nas 3
-/// aparências da execução do guincho. A tela (`work_order_execute_screen.dart`)
-/// decide; as vistas só desenham.
+/// (`checkin-chegada.png`; `checkin-app-3opcoes.reference.html`, opção A).
+/// A tela (`work_order_execute_screen.dart`) decide; a vista só desenha.
 ///
 /// A regra é a de hoje (a F0 grava as ações): "Iniciar rota" muda a situação
 /// para Em rota; "Cheguei ao local" abre o diálogo da placa
@@ -20,7 +21,7 @@ import 'detalhe_os_shared.dart';
 ///
 /// Fora da tela, por não existir (F2): a distância e o tempo, o tipo do
 /// veículo, o mapa de ruas. O app de navegação abre pelo "Abrir no GPS"
-/// (B-APP-ABRIR-GPS), que só aparece na fase rota, nas três vistas.
+/// (B-APP-ABRIR-GPS), que só aparece na fase rota.
 
 /// A fase da chegada.
 enum CheckinFase {
@@ -42,7 +43,7 @@ CheckinFase? checkinFaseDe(WorkOrderStatus s) => switch (s) {
   _ => null,
 };
 
-/// Tudo o que as aparências do check-in desenham.
+/// Tudo o que o check-in desenha.
 class CheckinChegadaViewProps {
   const CheckinChegadaViewProps({
     required this.wo,
@@ -216,9 +217,9 @@ class CheckinPassos extends StatelessWidget {
   Widget build(BuildContext context) => Container(
     key: const Key('checkin-passos'),
     padding: const EdgeInsets.fromLTRB(8, 6, 8, 8),
-    decoration: const BoxDecoration(
-      color: Colors.white,
-      border: Border(bottom: BorderSide(color: ErpMobileTheme.cardBorder)),
+    decoration: BoxDecoration(
+      color: context.psCores.superficie,
+      border: Border(bottom: BorderSide(color: context.psCores.borda)),
     ),
     child: props.stepper,
   );
@@ -266,15 +267,15 @@ class CheckinSeloGps extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final (label, color) = switch (gpsOk) {
-      true => ('GPS ligado', ErpMobileTheme.success),
-      false => ('GPS desligado', ErpMobileTheme.inkMuted),
-      null => ('Verificando o GPS', ErpMobileTheme.inkMuted),
+      true => ('GPS ligado', context.psCores.sucesso),
+      false => ('GPS desligado', context.psCores.textoMudo),
+      null => ('Verificando o GPS', context.psCores.textoMudo),
     };
     return Container(
       key: const Key('checkin-gps'),
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       decoration: BoxDecoration(
-        color: ErpMobileTheme.ink.withValues(alpha: 0.82),
+        color: context.psCores.texto,
         borderRadius: BorderRadius.circular(6),
       ),
       child: Row(
@@ -288,10 +289,10 @@ class CheckinSeloGps extends StatelessWidget {
           const SizedBox(width: 6),
           Text(
             label,
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 11.5,
               fontWeight: FontWeight.w700,
-              color: Colors.white,
+              color: context.psCores.superficie,
             ),
           ),
         ],
@@ -319,9 +320,9 @@ class CheckinOsCard extends StatelessWidget {
       key: const Key('checkin-os'),
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: context.psCores.superficie,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: ErpMobileTheme.cardBorder),
+        border: Border.all(color: context.psCores.borda),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -331,11 +332,11 @@ class CheckinOsCard extends StatelessWidget {
               Expanded(
                 child: Text(
                   wo.code,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 14.5,
                     fontWeight: FontWeight.w800,
                     letterSpacing: 0.4,
-                    color: ErpMobileTheme.primary,
+                    color: context.psCores.link,
                     fontFeatures: [FontFeature.tabularFigures()],
                   ),
                 ),
@@ -350,26 +351,23 @@ class CheckinOsCard extends StatelessWidget {
           const SizedBox(height: 8),
           Text(
             wo.customerName,
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 16,
               fontWeight: FontWeight.w800,
-              color: ErpMobileTheme.ink,
+              color: context.psCores.texto,
             ),
           ),
           Text(
             compacto ? detalheOsServico(wo) : 'Solicitante do atendimento',
-            style: const TextStyle(
-              fontSize: 13,
-              color: ErpMobileTheme.inkMuted,
-            ),
+            style: TextStyle(fontSize: 13, color: context.psCores.textoMudo),
           ),
           if (vehicle != null) ...[
-            const Divider(height: 24, color: ErpMobileTheme.cardBorder),
+            Divider(height: 24, color: context.psCores.borda),
             Row(
               children: [
-                const Icon(
+                Icon(
                   Icons.local_shipping_outlined,
-                  color: ErpMobileTheme.ink,
+                  color: context.psCores.texto,
                 ),
                 const SizedBox(width: 12),
                 Expanded(child: DetalheOsVeiculoGrade(vehicle: vehicle)),
@@ -377,7 +375,7 @@ class CheckinOsCard extends StatelessWidget {
             ),
           ],
           if (!compacto) ...[
-            const Divider(height: 24, color: ErpMobileTheme.cardBorder),
+            Divider(height: 24, color: context.psCores.borda),
             _Linha(icon: Icons.location_on_outlined, text: wo.serviceAddress),
             if (janela != null) ...[
               const SizedBox(height: 6),
@@ -400,12 +398,12 @@ class _Linha extends StatelessWidget {
   Widget build(BuildContext context) => Row(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      Icon(icon, size: 16, color: ErpMobileTheme.inkMuted),
+      Icon(icon, size: 16, color: context.psCores.textoMudo),
       const SizedBox(width: 8),
       Expanded(
         child: Text(
           text,
-          style: const TextStyle(fontSize: 13.5, color: ErpMobileTheme.ink),
+          style: TextStyle(fontSize: 13.5, color: context.psCores.texto),
         ),
       ),
     ],
@@ -425,19 +423,16 @@ class CheckinContatoCard extends StatelessWidget {
     margin: const EdgeInsets.only(top: 10),
     padding: const EdgeInsets.all(14),
     decoration: BoxDecoration(
-      color: Colors.white,
+      color: context.psCores.superficie,
       borderRadius: BorderRadius.circular(14),
-      border: Border.all(color: ErpMobileTheme.cardBorder),
+      border: Border.all(color: context.psCores.borda),
     ),
     child: Row(
       children: [
         CircleAvatar(
           radius: 20,
           backgroundColor: MobilePill.colorsFor(PillTone.info).$1,
-          child: const Icon(
-            Icons.person_outline,
-            color: ErpMobileTheme.primary,
-          ),
+          child: Icon(Icons.person_outline, color: context.psCores.link),
         ),
         const SizedBox(width: 12),
         Expanded(
@@ -446,17 +441,17 @@ class CheckinContatoCard extends StatelessWidget {
             children: [
               Text(
                 props.wo.customerName,
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 15,
                   fontWeight: FontWeight.w700,
-                  color: ErpMobileTheme.ink,
+                  color: context.psCores.texto,
                 ),
               ),
               Text(
                 'Contato · ${props.phone}',
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 13,
-                  color: ErpMobileTheme.inkMuted,
+                  color: context.psCores.textoMudo,
                 ),
               ),
             ],
@@ -480,10 +475,170 @@ class CheckinNaoFoiPossivel extends StatelessWidget {
       child: TextButton.icon(
         key: const Key('checkin-block'),
         onPressed: onTap,
-        style: TextButton.styleFrom(foregroundColor: ErpMobileTheme.danger),
+        style: TextButton.styleFrom(foregroundColor: context.psCores.erro),
         icon: const Icon(Icons.cancel_outlined),
         label: const Text('Não foi possível iniciar'),
       ),
     ),
   );
+}
+
+/// B-GUI-FID1 — o check-in na opção A, "Fiel ao aprovado"
+/// (`checkin-chegada.png`; `checkin-app-3opcoes.reference.html`, `telaA`): o
+/// título da fase, os passos, a faixa do local (no lugar do mapa), o cartão da
+/// OS com o veículo, o contato, e a barra fixa com os passos curtos e um botão
+/// só. É o layout único do check-in (B-APP-TEMAS).
+class CheckinChegadaView extends StatelessWidget {
+  const CheckinChegadaView({required this.props, super.key});
+
+  final CheckinChegadaViewProps props;
+
+  static const _curtos = [
+    'Iniciar',
+    'Em rota',
+    'Cheguei',
+    'Serviço',
+    'Concluir',
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final p = props;
+    final (title, subtitle) = checkinTitulo(p);
+    final (situacao, tom) = checkinSituacao(p);
+    return ErpScaffold(
+      key: const Key('checkin-chegada'),
+      showAppBar: false,
+      body: Column(
+        children: [
+          MobileScreenHeader(
+            title: title,
+            subtitle: subtitle,
+            onBack: p.onBack,
+            trailing: MobilePill(label: situacao.toUpperCase(), tone: tom),
+          ),
+          CheckinPassos(props: p),
+          if (p.offline) const CheckinSemConexao(),
+          _Faixa(props: p),
+          Expanded(
+            child: ListView(
+              key: const Key('checkin-lista'),
+              padding: const EdgeInsets.all(12),
+              children: [
+                CheckinAvisos(props: p),
+                CheckinOsCard(props: p),
+                if (p.phone != null) CheckinContatoCard(props: p),
+                if (p.onUnableToStart != null)
+                  CheckinNaoFoiPossivel(onTap: p.onUnableToStart!),
+              ],
+            ),
+          ),
+          MobileStickyBar(
+            key: const Key('checkin-barra'),
+            children: [
+              Expanded(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    MobileShortSteps(
+                      labels: _curtos,
+                      current: switch (p.fase) {
+                        CheckinFase.inicio => 0,
+                        CheckinFase.rota => 1,
+                        CheckinFase.local => 3,
+                      },
+                    ),
+                    const SizedBox(height: 10),
+                    CheckinBotaoPrincipal(props: p),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// A faixa do alto: o local da coleta, o GPS e, em rota, "Abrir no GPS". Sem
+/// mapa de ruas nem distância (F2). No local, a chegada registrada.
+class _Faixa extends StatelessWidget {
+  const _Faixa({required this.props});
+
+  final CheckinChegadaViewProps props;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = props;
+    final chegada = checkinChegadaTexto(p);
+    return Container(
+      key: const Key('checkin-faixa'),
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+      decoration: BoxDecoration(
+        color: context.psCores.fundo,
+        border: Border(bottom: BorderSide(color: context.psCores.borda)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (chegada != null) ...[
+            Row(
+              children: [
+                Icon(
+                  p.pendingSync ? Icons.sync_outlined : Icons.check_circle,
+                  color: p.pendingSync
+                      ? context.psCores.atencao
+                      : context.psCores.sucesso,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    chegada,
+                    key: const Key('checkin-chegada'),
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w800,
+                      color: context.psCores.texto,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+          ],
+          Text(
+            p.localLabel.toUpperCase(),
+            style: TextStyle(
+              fontSize: 10.5,
+              fontWeight: FontWeight.w800,
+              letterSpacing: 0.5,
+              color: context.psCores.textoMudo,
+            ),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            p.wo.serviceAddress,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.w700,
+              color: context.psCores.texto,
+            ),
+          ),
+          if (chegada == null) ...[
+            const SizedBox(height: 8),
+            CheckinSeloGps(gpsOk: p.gpsOk),
+          ],
+          if (p.fase == CheckinFase.rota) ...[
+            const SizedBox(height: 10),
+            AbrirNoGpsBotao(key: const Key('abrir-gps-checkin'), wo: p.wo),
+          ],
+        ],
+      ),
+    );
+  }
 }
