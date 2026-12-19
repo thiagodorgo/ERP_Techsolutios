@@ -18,6 +18,9 @@ import {
   adaptProcessesResponse,
   adaptRepairPresentationPage,
   adaptVerifyResponse,
+  adaptVehicleLookupPage,
+  adaptVehicleLookupQuota,
+  adaptVehicleLookupResult,
 } from "./processes.adapter";
 import type {
   ChecklistRunSummaryItem,
@@ -47,6 +50,8 @@ import type {
   ProcessesData,
   ProcessesFilters,
   VerifyResult,
+  VehicleLookupItem,
+  VehicleLookupQuota,
 } from "./processes.types";
 
 const EMPTY_PAGINATION = { limit: 20, offset: 0, total: 0 } as const;
@@ -477,6 +482,31 @@ export function buildQuery(params: Partial<ProcessesFilters>): string {
     query.set("sort_dir", params.sortDir === "desc" ? "desc" : "asc");
   }
   return query.size ? `?${query.toString()}` : "";
+}
+
+// B-LEG-M01-13 (fatia 13b) — consulta externa do veículo (rotas da 13a1, `parties:external_lookup`). Leitura do saldo do
+// ator, do histórico do processo e a consulta paga. Mock → nada inventado (D-007): saldo nulo e histórico vazio; o
+// POST nunca é dublado. Erros sobem como `ApiError` (status + reason) para o painel dizer o que aconteceu.
+const VEHICLE_LOOKUP_PAGE_LIMIT = 100;
+
+export async function getExternalLookupQuota(context: ProcessesApiContext): Promise<VehicleLookupQuota | null> {
+  if (isMockMode()) return null;
+  return adaptVehicleLookupQuota(await apiRequest<unknown>("/parties/external-lookups/me", context));
+}
+
+export async function listVehicleLookups(context: ProcessesApiContext, processId: string): Promise<VehicleLookupItem[]> {
+  if (isMockMode()) return [];
+  const response = await apiRequest<unknown>(`/impound-processes/${encodeURIComponent(processId)}/external-vehicle-lookups?limit=${VEHICLE_LOOKUP_PAGE_LIMIT}`, context);
+  return adaptVehicleLookupPage(response).items;
+}
+
+export async function runVehicleLookup(context: ProcessesApiContext, processId: string, clientActionId: string): Promise<VehicleLookupItem | null> {
+  const response = await apiRequest<unknown>(`/impound-processes/${encodeURIComponent(processId)}/external-vehicle-lookup`, {
+    ...context,
+    method: "POST",
+    body: { client_action_id: clientActionId },
+  });
+  return adaptVehicleLookupResult(response);
 }
 
 // ─────────────── B-LEG-M01-01 (fatia 01c) — filas de saída e registro do ato de saída ───────────────

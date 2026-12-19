@@ -35,6 +35,7 @@ import { ProcessExitDetail } from "../components/ProcessExitDetail";
 import { SpotPickerModal } from "../components/SpotPickerModal";
 import { TransicaoFsmPanel } from "../components/TransicaoFsmPanel";
 import { VacateSpotModal } from "../components/VacateSpotModal";
+import { VehicleLookupPanel } from "../components/VehicleLookupPanel";
 import { ProcessoDossieViewA } from "../components/aparencias/ProcessoDossieViewA";
 import type { DossieSections, ProcessoDossieViewProps } from "../components/aparencias/ProcessoDossieViewA";
 import { ProcessoDossieViewB } from "../components/aparencias/ProcessoDossieViewB";
@@ -68,6 +69,9 @@ export function ProcessoDossiePage() {
   const canReadChecklist = can("checklist_runs:read");
   const canUpdate = can("impound:update");
   const canNotify = can("impound:notify");
+  // B-LEG-M01-13 (13b) — o cartão da consulta externa só existe para quem tem a permissão (o backend segue a autoridade:
+  // escopo de pátio/autoridade fora → 403/404, que o painel mostra como "Acesso não permitido").
+  const canExternalLookup = can("parties:external_lookup");
 
   // Ω-VID PR-07 — mesma lógica de fetch agora no hook COMPARTILHADO useProcessDossie (reusado pelo VehicleDossieModal).
   // Comportamento da página inalterado (mesmas chamadas/ordem/auto-refresh); a página segue como deep-link/fallback.
@@ -209,6 +213,11 @@ export function ProcessoDossiePage() {
     const sections: DossieSections = {
       identity: (
         <>
+          {/* B-LEG-M01-13 (13b) — Consulta externa do veículo, no topo da Identificação: na aparência A fica logo abaixo
+              de Restrições legais (maquete EM-MAQ-13b); o painel arruma o próprio corpo pela aparência do usuário. */}
+          {canExternalLookup ? (
+            <VehicleLookupPanel appearance={appearance} process={process} context={context} onFichaChanged={() => void reload()} />
+          ) : null}
           <ProcessIdentityCard process={process} yardName={yardName} currentSpot={currentSpot} vehicleTypeName={vehicleTypeName} />
           <ProcessFinancialInstitutionCard process={process} context={context} onChanged={() => void reload()} />
         </>
