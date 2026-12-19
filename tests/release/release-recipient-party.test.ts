@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
+import { setProcessYardAccount } from "../helpers/grv-patio-conta-fixture.js";
 
 process.env.CORE_SAAS_PERSISTENCE = "memory";
 process.env.LOG_LEVEL = "silent";
@@ -44,6 +45,7 @@ async function quitFull(
     openingBalance: 0,
     status: "active",
   });
+  await setProcessYardAccount(tenantId, processId, account.id); // GRV-PI CA-05: só arranjo
   return charge.settle(who, processId, {
     account_id: account.id,
     payment_method: "cash",
