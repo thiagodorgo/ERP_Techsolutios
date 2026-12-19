@@ -12,6 +12,12 @@ import '../features/auth/login_screen.dart';
 import '../features/auth/auth_models.dart';
 import '../features/auth/second_factor_screen.dart';
 import '../features/auth/splash_screen.dart';
+import '../features/authority/domain/authority_session.dart';
+import '../features/authority/state/authority_auth_notifier.dart';
+import '../features/authority/ui/authority_home_screen.dart';
+import '../features/authority/ui/authority_my_requests_screen.dart';
+import '../features/authority/ui/authority_profile_screen.dart';
+import '../features/authority/ui/authority_request_removal_screen.dart';
 import '../features/expenses/ui/expense_item_receipts_screen.dart';
 import '../features/expenses/ui/expense_report_detail_screen.dart';
 import '../features/expenses/ui/expense_submit_screen.dart';
@@ -50,6 +56,9 @@ const kRotasForaDoPortao = <String>{
   '/location-gate',
 };
 
+// O "Sair" da rota de teste (sem ProviderScope) é um no-op: nada a limpar.
+void _authorityNoopLogout() {}
+
 final appRouterProvider = Provider<GoRouter>((ref) {
   final notifier = ref.watch(routerNotifierProvider);
 
@@ -60,6 +69,16 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       final authAsync = ref.read(authStateProvider);
       final loc = state.matchedLocation;
       final isPublic = kRotasForaDoPortao.contains(loc);
+
+      // B-APP-AUTORIDADE-a (CA-01): o principal autoridade tem casa própria.
+      // Com sessão de autoridade, toda rota fora das telas dela (inclusive as
+      // públicas de entrada) volta para o Início dela. Sem sessão de autoridade
+      // nada muda: o fluxo do funcionário segue idêntico.
+      final authority = ref.read(authorityAuthStateProvider).asData?.value;
+      if (authority != null && authority.isAuthenticated) {
+        if (loc == '/authority' || loc.startsWith('/authority/')) return null;
+        return '/authority';
+      }
 
       // Uma rota protegida só monta depois que a sessão é conhecida. A tela
       // neutra do portão não consulta registro, localização nem fila.
@@ -148,6 +167,32 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/profile',
         builder: (context, state) => const ProfileScreen(),
+      ),
+      GoRoute(
+        path: '/authority',
+        builder: (context, state) => AuthorityHomeScreen(
+          session:
+              ref.read(authorityAuthStateProvider).asData?.value.session ??
+              AuthoritySession.empty,
+        ),
+      ),
+      GoRoute(
+        path: '/authority/request-removal',
+        builder: (context, state) => const AuthorityRequestRemovalScreen(),
+      ),
+      GoRoute(
+        path: '/authority/my-requests',
+        builder: (context, state) => const AuthorityMyRequestsScreen(),
+      ),
+      GoRoute(
+        path: '/authority/profile',
+        builder: (context, state) => AuthorityProfileScreen(
+          session:
+              ref.read(authorityAuthStateProvider).asData?.value.session ??
+              AuthoritySession.empty,
+          onLogout: () =>
+              unawaited(ref.read(authorityAuthStateProvider.notifier).logout()),
+        ),
       ),
       GoRoute(
         path: '/expenses',
@@ -312,6 +357,25 @@ final appRouter = GoRouter(
     GoRoute(
       path: '/profile',
       builder: (context, state) => const ProfileScreen(),
+    ),
+    GoRoute(
+      path: '/authority',
+      builder: (context, state) => const AuthorityHomeScreen(),
+    ),
+    GoRoute(
+      path: '/authority/request-removal',
+      builder: (context, state) => const AuthorityRequestRemovalScreen(),
+    ),
+    GoRoute(
+      path: '/authority/my-requests',
+      builder: (context, state) => const AuthorityMyRequestsScreen(),
+    ),
+    GoRoute(
+      path: '/authority/profile',
+      builder: (context, state) => AuthorityProfileScreen(
+        session: AuthoritySession.empty,
+        onLogout: _authorityNoopLogout,
+      ),
     ),
     GoRoute(
       path: '/expenses',

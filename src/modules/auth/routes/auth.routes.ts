@@ -49,6 +49,7 @@ import {
   type SecurityLoginPair,
 } from "../services/account-security.service.js";
 import type { SecondFactorMethod } from "../services/second-factor-policy.js";
+import type { AuthorityMobileAuthService } from "../../authority/authority-mobile-auth.js";
 
 // Permissões efetivas dos papéis do usuário — a MESMA resolução que o backend usa
 // no RBAC (tenant-context). Vai no corpo do login para o frontend derivar os guards
@@ -96,6 +97,10 @@ type AuthRouterOptions = {
   // ligá-lo ao papel efêmero (createPersistentAuthorizationResolver). Em produção nada é passado e vale o
   // padrão do middleware (o cliente global, com CORE_SAAS_PERSISTENCE=prisma).
   readonly resolvePersistentAuthorization?: PersistentAuthorizationResolver;
+  // B-APP-AUTORIDADE-a (M-02) — o emissor de sessão MÓVEL da AUTORIDADE, resolvido lazy só quando o shape do
+  // POST /login é o de username (login ÚNICO). Ausente (produção deste app) → a via MÓVEL responde 500 fechado
+  // (o BFF móvel é deploy separado; só os testes o injetam).
+  readonly getAuthorityMobileAuthService?: () => Promise<AuthorityMobileAuthService>;
 };
 
 type LoginRequestBody = {
@@ -125,6 +130,7 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
     options.getAccessTokenExpiresInSeconds ?? getAccessTokenExpiresInSeconds;
   const resolveCoreSaasService = options.getCoreSaasService;
   const resolveIdentityLinkService = options.getIdentityLinkService ?? getIdentityLinkService;
+  const resolveAuthorityMobileAuthService = options.getAuthorityMobileAuthService;
 
   // B-O6R-01 (§6) — o serviço anônimo é cacheado por router: o balde por e-mail vive entre
   // requisições. Sem core-saas configurado não há fonte de candidatos → o login sem tenantId
@@ -278,6 +284,59 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
       }
 
       loginIpBucket.consume(ipBucketKey, ipBucketNowMs);
+
+      // B-APP-AUTORIDADE-a (M-02) — desvio do shape AUTORIDADE ANTES de qualquer parse ERP. O freio por IP acima já
+      // cobrou a via MÓVEL (mesmo balde, mais restritivo vence com o rate do próprio serviço móvel). O shape
+      // AMBÍGUO (username E email) FECHA EM FALHA (401 uniforme, sem oráculo de qual conta existe), e o shape ERP
+      // (email sem username) segue o parser existente — a fatia a NÃO altera NENHUM caminho ERP.
+      const authorityMobileInput = parseAuthorityMobileLoginBody(request.body);
+      if (authorityMobileInput.kind === "ambiguous") {
+        sendAuthorityAuthenticationFailed(response);
+        return;
+      }
+      if (authorityMobileInput.kind === "authority") {
+        if (!resolveAuthorityMobileAuthService) {
+          response.status(500).json({
+            error: {
+              code: "INTERNAL_SERVER_ERROR",
+              message: "Unable to process login.",
+            },
+          });
+          return;
+        }
+        const mobileService = await resolveAuthorityMobileAuthService();
+        const mobileResult = await mobileService.login({
+          username: authorityMobileInput.username,
+          password: authorityMobileInput.password,
+          challengeId: authorityMobileInput.challengeId,
+          solution: authorityMobileInput.solution,
+          ip: clientIp,
+          userAgent: readHeader(request.headers["user-agent"]),
+        });
+        if (mobileResult.kind === "authenticated") {
+          response.status(200).json({
+            data: {
+              principal_kind: "authority",
+              authorityName: mobileResult.response.authorityName,
+              locationNoticeRequired: mobileResult.response.locationNoticeRequired,
+              session: mobileResult.response.session,
+            },
+          });
+        } else if (mobileResult.kind === "invalid") {
+          sendAuthorityAuthenticationFailed(response);
+        } else if (mobileResult.kind === "rate_limited") {
+          response.status(429).json({
+            error: {
+              code: "RATE_LIMITED",
+              message: "Too many attempts. Try again later.",
+            },
+          });
+        } else {
+          // challenge_failed — a razão NUNCA vaza (só vai ao PortalAccessLog).
+          response.status(400).json({ error: { code: "CHALLENGE_FAILED" } });
+        }
+        return;
+      }
 
       const parsedBody = parseLoginRequestBody(request.body);
 
@@ -1127,6 +1186,48 @@ type ParsedLoginRequestBody =
       readonly ok: false;
       readonly message: string;
     };
+
+// B-APP-AUTORIDADE-a (M-02) — discriminação do shape do POST /login. O login da AUTORIDADE usa username (login
+// ÚNICO da credencial); o login ERP usa email. Vias MUTUAMENTE EXCLUSIVAS e SEM oráculo de conta:
+//   · username SEM email → via MÓVEL (emissor de sessão x-authority-session, PoW manual)
+//   · username E email   → AMBÍGUO → 401 fechado (mesmo corpo do AUTHENTICATION_FAILED)
+//   · sem username        → via ERP (parser existente, INALTERADO)
+type AuthorityMobileLoginBodyInput =
+  | {
+      readonly kind: "authority";
+      readonly username: string;
+      readonly password: string;
+      readonly challengeId: string;
+      readonly solution: string;
+    }
+  | { readonly kind: "ambiguous" }
+  | { readonly kind: "erp" };
+
+function parseAuthorityMobileLoginBody(body: unknown): AuthorityMobileLoginBodyInput {
+  const input = isRecord(body) ? body : {};
+  const username = readString(input.username).trim();
+  const email = readString(input.email).trim();
+  if (username.length === 0) return { kind: "erp" };
+  if (email.length !== 0) return { kind: "ambiguous" };
+  return {
+    kind: "authority",
+    username,
+    password: readString(input.password),
+    challengeId: readString(input.challengeId),
+    solution: readString(input.solution),
+  };
+}
+
+// 401 UNIFORME da via MÓVEL — EXATAMENTE o corpo médio do plano (sem oráculo: inexistente ≡ senha-errada ≡
+// status≠ACTIVE ≡ bloqueado). Byte-idêntico em todos os desfechos de credencial.
+function sendAuthorityAuthenticationFailed(response: Response): void {
+  response.status(401).json({
+    error: {
+      code: "AUTHENTICATION_FAILED",
+      message: "Usuário ou senha inválidos.",
+    },
+  });
+}
 
 function parseLoginRequestBody(body: unknown): ParsedLoginRequestBody {
   const input = isRecord(body) ? (body as LoginRequestBody) : {};

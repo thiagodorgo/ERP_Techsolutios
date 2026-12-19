@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../../features/auth/auth_models.dart';
+import '../../features/authority/state/authority_auth_notifier.dart';
 import '../config/app_config.dart';
 import '../network/api_error.dart';
 import '../network/http_client.dart';
@@ -15,6 +16,7 @@ import '../telemetry/telemetry_event.dart';
 import '../telemetry/telemetry_providers.dart';
 import 'auth_repository.dart';
 import 'auth_token_storage.dart';
+import 'mobile_principal.dart';
 import 'listen_sessions.dart';
 import 'pending_revocations.dart';
 import 'session_http_client.dart';
@@ -164,6 +166,29 @@ class AuthNotifier extends AsyncNotifier<AuthState> {
     required String password,
     String? tenantId,
   }) async {
+    // B-APP-AUTORIDADE-a (CA-01): o campo único decide o principal. Sem `@` é
+    // nome de usuário da autoridade: o login roda no estado PESSOAL da
+    // autoridade. Esta continua sendo a porta única do formulário — a falha
+    // volta para cá (a tela lê o `authStateProvider`); o sucesso move o router
+    // para `/authority` (o RouterNotifier ouve o provider da autoridade).
+    if (loginPrincipalKindFor(email) == PrincipalKind.authority) {
+      state = const AsyncValue.loading();
+      try {
+        // Aguarda a restauração (build) antes de mutar: impede uma sessão
+        // velha voltar da memória no meio do login.
+        await ref.read(authorityAuthStateProvider.future);
+        await ref
+            .read(authorityAuthStateProvider.notifier)
+            .login(username: email.trim(), password: password);
+        state = const AsyncValue.data(
+          AuthState(status: AuthStatus.unauthenticated),
+        );
+      } catch (e, st) {
+        state = AsyncValue.error(e, st);
+      }
+      return;
+    }
+
     _bumpEpoch(); // ciclo: login
     state = const AsyncValue.loading();
     final release = await _enterSessionLock();
@@ -560,6 +585,13 @@ class RouterNotifier extends ChangeNotifier {
       notifyListeners();
     });
     _ref.listen(locationGateProvider, (_, _) {
+      notifyListeners();
+    });
+    // B-APP-AUTORIDADE-a: a sessão da autoridade também move o router.
+    _ref.listen<AsyncValue<AuthorityAuthState>>(authorityAuthStateProvider, (
+      _,
+      _,
+    ) {
       notifyListeners();
     });
   }
