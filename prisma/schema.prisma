@@ -1898,6 +1898,8 @@ model MaintenanceOrder {
   // informada, o service dispara UMA ScheduledNotification via o motor PR-04 (dedupe por client_action_id
   // determinístico). Recorrência por KM = parada honesta D-007 → PR-16.
   next_due_at   DateTime?              @db.Timestamptz(6)
+  // B-FROTA-TRACCAR-KM — limiar próprio da preventiva por km; alerta de data permanece separado.
+  next_due_odometer Int?
   description   String
   is_active     Boolean                @default(true)
   created_by    String?                @db.Uuid
@@ -1912,6 +1914,7 @@ model MaintenanceOrder {
   @@unique([tenant_id, id])
   @@index([tenant_id, vehicle_id, status])
   @@index([tenant_id, status, scheduled_for])
+  @@index([tenant_id, status, next_due_odometer], map: "maintenance_orders_tenant_status_next_due_odometer_idx")
   @@index([tenant_id, created_at])
   @@index([tenant_id, supplier_id])
   @@map("maintenance_orders")
