@@ -56,6 +56,7 @@ import {
   type SetAppraisalInput,
   type WithdrawSettledInput,
 } from "./auction.types.js";
+
 import { isBelowMinBid, isPositiveMoney, maskEdictReference } from "./auction.validators.js";
 import { PrismaImpoundRepository } from "../impound/impound-prisma.repository.js";
 import { LEGAL_RESTRICTION_TYPE_LABELS } from "../impound/impound.dto.js";
@@ -65,6 +66,17 @@ import type {
   AuctionProfilePort,
   AuctionVerifyChainPort,
 } from "./auction.service.js";
+
+async function lockProcessesForMassInclusion(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  processIds: readonly string[],
+): Promise<string[]> {
+  const sortedIds = [...processIds].sort();
+  const rows = await tx.$queryRaw<Array<{ id: string }>>`
+    SELECT id FROM impound_processes WHERE tenant_id = ${tenantId}::uuid AND id = ANY(${sortedIds}::uuid[]) FOR UPDATE`;
+  return rows.map((row) => row.id);
+}
 
 type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
 
@@ -1580,10 +1592,8 @@ export class RlsPrismaAuctionEventRepository implements AuctionEventRepository {
         SELECT status, auction_on FROM auction_events WHERE tenant_id = ${tenantId}::uuid AND id = ${eventId}::uuid FOR UPDATE`;
       if (!lockedEvent.length) throw new AuctionError(404, "AUCTION_EVENT_NOT_FOUND", "event_not_found", "Auction event was not found.");
       if (lockedEvent[0].status === "CANCELLED") throw new AuctionError(409, "AUCTION_CONFLICT", "event_cancelled", "Cancelled event cannot receive lots.");
-      // 2. Lock dos processos em ordem crescente de uuid (evita deadlock: lockProcessesForMassInclusion)
-      const sortedIds = [...processIds].sort();
-      const lockedProcesses = await tx.$queryRaw<Array<{ id: string }>>`
-        SELECT id FROM impound_processes WHERE tenant_id = ${tenantId}::uuid AND id = ANY(${sortedIds}::uuid[]) FOR UPDATE`;
+      // 2. Lock dos processos em ordem crescente de uuid (evita deadlock).
+      const lockedProcesses = await lockProcessesForMassInclusion(tx, tenantId, processIds);
       if (lockedProcesses.length !== processIds.length) throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", "One or more custody processes were not found.");
       // 3. Determine created vs skipped
       const items: Array<{ lot: AuctionLotRecord; created: boolean }> = [];
@@ -1598,10 +1608,13 @@ export class RlsPrismaAuctionEventRepository implements AuctionEventRepository {
       // 4. Insert all with snapshot
       for (const pid of toCreate) {
         const snap = snapshots.get(pid);
+        const balanceAsOf = snap?.balanceAsOf
+          ? new Date(/^\d{4}-\d{2}-\d{2}$/.test(snap.balanceAsOf) ? `${snap.balanceAsOf}T00:00:00.000Z` : snap.balanceAsOf)
+          : null;
         const row = await tx.auctionLot.create({ data: { tenant_id: tenantId, event_id: eventId, process_id: pid,
           classification: null, legacy_classification_label: null, created_by: actorId, updated_by: actorId,
           balance_snapshot: snap?.balanceSnapshot != null ? new Prisma.Decimal(snap.balanceSnapshot) : null,
-          balance_as_of: snap?.balanceAsOf ? new Date(snap.balanceAsOf + "T00:00:00.000Z") : null,
+          balance_as_of: balanceAsOf,
           balance_as_of_source: snap?.balanceAsOfSource ?? null } });
         items.push({ lot: lotFromDb(row), created: true });
       }
