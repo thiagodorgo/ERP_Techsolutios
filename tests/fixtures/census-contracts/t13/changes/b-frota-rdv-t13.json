@@ -1,0 +1,48 @@
+{
+  "schemaVersion": 1,
+  "id": "B-FROTA-RDV-t13",
+  "reason": "B-FROTA-RDV (D-DONO-1612-RDV-DESTINO-POR-MODULO): o item de RDV de combustível/dano gera o efeito de Frota (FuelLog/Damage) na mesma transação RLS do item, quando o módulo `vehicles` da organização está ligado.",
+  "decisionRef": "tests/b-frota-rdv-db.test.ts",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/expense-management/expense-management-prisma.repository.ts\t-.assertExpenseVehicle\ttx.vehicle\tvehicle.findFirst\tvehicles\tPARAMETRO(tx)\t×1",
+      "reason": "B-FROTA-RDV (D-DONO-1612-RDV-DESTINO-POR-MODULO): lê a viatura do gasto por `{ tenant_id, id }` ANTES de qualquer escrita; ausente → 404 uniforme. O `tx` é o do `PrismaExpenseManagementRepository` ligado à transação RLS de `withSyncTransaction`/`withTenantRls` (setter do GUC da organização como primeira instrução); filtro `tenant_id` da claim no WHERE/data."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/expense-management/expense-management-prisma.repository.ts\t-.routeExpenseDestination\ttx.damage\tdamage.create\tdamages\tPARAMETRO(tx)\t×1",
+      "reason": "B-FROTA-RDV (D-DONO-1612-RDV-DESTINO-POR-MODULO): cria o Damage da Frota (origem `expense_report`) na mesma transação do item, com `tenant_id` da claim. O `tx` é o do `PrismaExpenseManagementRepository` ligado à transação RLS de `withSyncTransaction`/`withTenantRls` (setter do GUC da organização como primeira instrução); filtro `tenant_id` da claim no WHERE/data."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/expense-management/expense-management-prisma.repository.ts\t-.routeExpenseDestination\ttx.expenseItem\texpenseItem.update\texpense_items\tPARAMETRO(tx)\t×1",
+      "reason": "B-FROTA-RDV (D-DONO-1612-RDV-DESTINO-POR-MODULO): grava `fleet_effect_kind`/`fleet_effect_id` no item recém-criado, por `tenant_id_id`. O `tx` é o do `PrismaExpenseManagementRepository` ligado à transação RLS de `withSyncTransaction`/`withTenantRls` (setter do GUC da organização como primeira instrução); filtro `tenant_id` da claim no WHERE/data."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/expense-management/expense-management-prisma.repository.ts\t-.routeExpenseDestination\ttx.expenseReport\texpenseReport.findFirst\texpense_reports\tPARAMETRO(tx)\t×1",
+      "reason": "B-FROTA-RDV (D-DONO-1612-RDV-DESTINO-POR-MODULO): lê `work_order_id` do relatório por `{ tenant_id, id }` para conferir o alcance da OS. O `tx` é o do `PrismaExpenseManagementRepository` ligado à transação RLS de `withSyncTransaction`/`withTenantRls` (setter do GUC da organização como primeira instrução); filtro `tenant_id` da claim no WHERE/data."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/expense-management/expense-management-prisma.repository.ts\t-.routeExpenseDestination\ttx.fuelLog\tfuelLog.create\tfuel_logs\tPARAMETRO(tx)\t×1",
+      "reason": "B-FROTA-RDV (D-DONO-1612-RDV-DESTINO-POR-MODULO): cria o FuelLog da Frota na mesma transação do item, com `tenant_id` da claim. O `tx` é o do `PrismaExpenseManagementRepository` ligado à transação RLS de `withSyncTransaction`/`withTenantRls` (setter do GUC da organização como primeira instrução); filtro `tenant_id` da claim no WHERE/data."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/expense-management/expense-management-prisma.repository.ts\t-.routeExpenseDestination\ttx.impoundProcess\timpoundProcess.findFirst\timpound_processes\tPARAMETRO(tx)\t×1",
+      "reason": "B-FROTA-RDV (D-DONO-1612-RDV-DESTINO-POR-MODULO): lê pátio/filial do processo ligado à OS do RDV para `canAccessScopedResource`. O `tx` é o do `PrismaExpenseManagementRepository` ligado à transação RLS de `withSyncTransaction`/`withTenantRls` (setter do GUC da organização como primeira instrução); filtro `tenant_id` da claim no WHERE/data."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/expense-management/expense-management-prisma.repository.ts\t-.routeExpenseDestination\ttx.userAccessScope\tuserAccessScope.findMany\tuser_access_scopes\tPARAMETRO(tx)\t×1",
+      "reason": "B-FROTA-RDV (D-DONO-1612-RDV-DESTINO-POR-MODULO): lê as concessões do próprio ator para `resolveActorAccessScope`. O `tx` é o do `PrismaExpenseManagementRepository` ligado à transação RLS de `withSyncTransaction`/`withTenantRls` (setter do GUC da organização como primeira instrução); filtro `tenant_id` da claim no WHERE/data."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/expense-management/expense-management-prisma.repository.ts\t-.routeExpenseDestination\ttx.workOrder\tworkOrder.findFirst\twork_orders\tPARAMETRO(tx)\t×1",
+      "reason": "B-FROTA-RDV (D-DONO-1612-RDV-DESTINO-POR-MODULO): lê a equipe da OS do RDV para `canAccessScopedResource`. O `tx` é o do `PrismaExpenseManagementRepository` ligado à transação RLS de `withSyncTransaction`/`withTenantRls` (setter do GUC da organização como primeira instrução); filtro `tenant_id` da claim no WHERE/data."
+    }
+  ]
+}
