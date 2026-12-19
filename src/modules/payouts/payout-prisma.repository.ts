@@ -2,16 +2,20 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
 import { acquireNamedLockExclusive } from "../../database/financial-period-lock.js";
+import { carryProfileEntries } from "./payout.service.js";
 import type {
   ActivatePayoutDraftRecord,
+  CreateDraftRuleFromProfileRecord,
   CreatePayoutDraftRecord,
   CreatePayoutRecipientRecord,
   PayoutRepository,
+  PublishYardPayoutProfileRecord,
 } from "./payout.repository.js";
 import type {
   PayoutRecipient,
   PayoutRule,
   PayoutScope,
+  YardPayoutProfile,
 } from "./payout.types.js";
 
 type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
@@ -187,6 +191,8 @@ export class PrismaPayoutRepository {
         price_sheet_item_id: draft.price_sheet_item_id,
         recipient_id: draft.recipient_id,
         percentage: draft.percentage,
+        // B-LEG-M05-05 F2: a versão ACTIVE de uma DRAFT por perfil aponta para o MESMO perfil publicado.
+        profile_id: draft.profile_id,
         status: "ACTIVE",
         version: (current?.version ?? 0) + 1,
         supersedes_rule_id: current?.id ?? null,
@@ -201,6 +207,94 @@ export class PrismaPayoutRepository {
       },
     });
     return mapRule(created);
+  }
+
+  async findActiveYardPayoutProfile(tenantId: string, yardId: string): Promise<YardPayoutProfile | null> {
+    const row = await this.client.yardPayoutProfile.findFirst({
+      where: { tenant_id: tenantId, yard_id: yardId, status: "ACTIVE" },
+      include: { shares: { orderBy: { entry_seq: "asc" } } },
+    });
+    return row ? mapYardPayoutProfile(row) : null;
+  }
+
+  // EM-1130: arquiva a versão ACTIVE anterior (UPDATE) e só depois insere a nova, na mesma transação.
+  async publishYardPayoutProfile(input: PublishYardPayoutProfileRecord): Promise<YardPayoutProfile> {
+    const previous = await this.client.yardPayoutProfile.findFirst({
+      where: { tenant_id: input.tenantId, yard_id: input.yardId, status: "ACTIVE" },
+      include: { shares: { orderBy: { entry_seq: "asc" } } },
+    });
+    const lastEntrySeqRows = await this.client.$queryRaw<{ last_entry_seq: bigint }[]>`
+      SELECT COALESCE(MAX(s.entry_seq), 0)::bigint AS last_entry_seq
+      FROM "yard_payout_profile_shares" s
+      JOIN "yard_payout_profiles" p ON p.tenant_id = s.tenant_id AND p.id = s.profile_id
+      WHERE p.tenant_id = ${input.tenantId}::uuid AND p.yard_id = ${input.yardId}::uuid
+    `;
+    const lastEntrySeq = lastEntrySeqRows[0]?.last_entry_seq ?? 0n;
+    const previousProfile = previous ? mapYardPayoutProfile(previous) : null;
+    const shares = carryProfileEntries(previousProfile?.shares ?? [], input.shares, input.occurredAt, lastEntrySeq);
+
+    if (previous) {
+      await this.client.yardPayoutProfile.updateMany({
+        where: { tenant_id: input.tenantId, yard_id: input.yardId, status: "ACTIVE" },
+        data: { status: "ARCHIVED", updated_by: input.actorId, updated_at: input.occurredAt },
+      });
+    }
+    const created = await this.client.yardPayoutProfile.create({
+      data: {
+        tenant_id: input.tenantId,
+        yard_id: input.yardId,
+        receipt_mode: input.receiptMode,
+        status: "ACTIVE",
+        version: (previousProfile?.version ?? 0) + 1,
+        created_by: input.actorId,
+        updated_by: input.actorId,
+        created_at: input.occurredAt,
+        updated_at: input.occurredAt,
+      },
+    });
+    if (shares.length > 0) {
+      await this.client.yardPayoutProfileShare.createMany({
+        data: shares.map((share) => ({
+          tenant_id: input.tenantId,
+          profile_id: created.id,
+          recipient_id: share.recipientId,
+          percentage: share.percentage,
+          entered_profile_at: share.enteredProfileAt,
+          entry_seq: share.entrySeq,
+        })),
+      });
+    }
+    return {
+      id: created.id,
+      tenantId: created.tenant_id,
+      yardId: created.yard_id,
+      receiptMode: created.receipt_mode as YardPayoutProfile["receiptMode"],
+      version: created.version,
+      status: created.status as YardPayoutProfile["status"],
+      shares,
+    };
+  }
+
+  async createDraftRuleFromProfile(input: CreateDraftRuleFromProfileRecord): Promise<PayoutRule> {
+    await this.lockScope(input);
+    const row = await this.client.payoutRule.create({
+      data: {
+        tenant_id: input.tenantId,
+        yard_id: input.yardId,
+        scope: input.scope,
+        yard_price_sheet_id: input.yardPriceSheetId ?? null,
+        price_sheet_item_id: input.priceSheetItemId ?? null,
+        profile_id: input.profileId,
+        status: "DRAFT",
+        version: 0,
+        reason: input.reason,
+        created_by: input.actorId,
+        updated_by: input.actorId,
+        created_at: input.occurredAt,
+        updated_at: input.occurredAt,
+      },
+    });
+    return mapRule(row);
   }
 
   private async lockScope(scope: PayoutScope): Promise<void> {
@@ -285,6 +379,27 @@ export class RlsPrismaPayoutRepository implements PayoutRepository {
       new PrismaPayoutRepository(tx, this.faults).activateDraftRule(input),
     );
   }
+
+  findActiveYardPayoutProfile(
+    tenantId: string,
+    yardId: string,
+  ): Promise<YardPayoutProfile | null> {
+    return withTenantRls(this.client, tenantId, (tx) =>
+      new PrismaPayoutRepository(tx, this.faults).findActiveYardPayoutProfile(tenantId, yardId),
+    );
+  }
+
+  publishYardPayoutProfile(input: PublishYardPayoutProfileRecord): Promise<YardPayoutProfile> {
+    return withTenantRls(this.client, input.tenantId, (tx) =>
+      new PrismaPayoutRepository(tx, this.faults).publishYardPayoutProfile(input),
+    );
+  }
+
+  createDraftRuleFromProfile(input: CreateDraftRuleFromProfileRecord): Promise<PayoutRule> {
+    return withTenantRls(this.client, input.tenantId, (tx) =>
+      new PrismaPayoutRepository(tx, this.faults).createDraftRuleFromProfile(input),
+    );
+  }
 }
 
 export async function createPrismaPayoutRepository(): Promise<RlsPrismaPayoutRepository> {
@@ -313,8 +428,9 @@ type PayoutRuleRecord = {
   readonly scope: string;
   readonly yard_price_sheet_id: string | null;
   readonly price_sheet_item_id: string | null;
-  readonly recipient_id: string;
-  readonly percentage: Prisma.Decimal;
+  readonly profile_id: string | null;
+  readonly recipient_id: string | null;
+  readonly percentage: Prisma.Decimal | null;
   readonly status: string;
   readonly version: number;
   readonly supersedes_rule_id: string | null;
@@ -327,6 +443,23 @@ type PayoutRuleRecord = {
   readonly updated_by: string;
   readonly created_at: Date;
   readonly updated_at: Date;
+};
+
+type YardPayoutProfileShareRecord = {
+  readonly recipient_id: string;
+  readonly percentage: Prisma.Decimal;
+  readonly entered_profile_at: Date;
+  readonly entry_seq: bigint;
+};
+
+type YardPayoutProfileRecord = {
+  readonly id: string;
+  readonly tenant_id: string;
+  readonly yard_id: string;
+  readonly receipt_mode: string;
+  readonly version: number;
+  readonly status: string;
+  readonly shares: readonly YardPayoutProfileShareRecord[];
 };
 
 function mapRecipient(row: PayoutRecipientRecord): PayoutRecipient {
@@ -353,8 +486,9 @@ function mapRule(row: PayoutRuleRecord): PayoutRule {
     scope: row.scope as PayoutRule["scope"],
     yardPriceSheetId: row.yard_price_sheet_id ?? undefined,
     priceSheetItemId: row.price_sheet_item_id ?? undefined,
-    recipientId: row.recipient_id,
-    percentage: row.percentage.toFixed(6),
+    profileId: row.profile_id ?? undefined,
+    recipientId: row.recipient_id ?? undefined,
+    percentage: row.percentage ? row.percentage.toFixed(6) : undefined,
     status: row.status as PayoutRule["status"],
     version: row.version,
     supersedesRuleId: row.supersedes_rule_id ?? undefined,
@@ -367,5 +501,22 @@ function mapRule(row: PayoutRuleRecord): PayoutRule {
     updatedBy: row.updated_by,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
+  };
+}
+
+function mapYardPayoutProfile(row: YardPayoutProfileRecord): YardPayoutProfile {
+  return {
+    id: row.id,
+    tenantId: row.tenant_id,
+    yardId: row.yard_id,
+    receiptMode: row.receipt_mode as YardPayoutProfile["receiptMode"],
+    version: row.version,
+    status: row.status as YardPayoutProfile["status"],
+    shares: row.shares.map((share) => ({
+      recipientId: share.recipient_id,
+      percentage: share.percentage.toFixed(6),
+      enteredProfileAt: share.entered_profile_at,
+      entrySeq: share.entry_seq,
+    })),
   };
 }
