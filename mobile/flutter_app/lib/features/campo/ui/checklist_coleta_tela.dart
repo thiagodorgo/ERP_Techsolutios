@@ -86,8 +86,11 @@ class FotoDoVeiculo extends StatelessWidget {
   final String vista;
   final double altura;
 
-  /// O fundo das fotos é a superfície do tema claro (branca), em qualquer
-  /// tema pessoal: as fotos do projeto têm fundo branco.
+  /// O fundo das fotos é a superfície do tema claro (branca) em QUALQUER
+  /// tema pessoal, de propósito: a maquete aprovada do checklist de coleta
+  /// (artefato 37d335d8, quadro de notas, item 0) pede as fotos reais do
+  /// projeto "em fundo branco também no tema escuro", porque os PNGs em
+  /// assets/images têm fundo branco e ficariam recortados num fundo escuro.
   static final Color _fundoDasFotos =
       ErpMobileTheme.light().colorScheme.surface;
 
