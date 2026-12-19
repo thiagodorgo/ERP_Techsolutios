@@ -206,6 +206,17 @@ export const CARIMBOS_REPETIDOS = Object.freeze([
   "20261218200000",
 ]);
 
+// DIRETÓRIOS REPETIDOS CONGELADOS POR NOME EXATO (G8). Para os carimbos listados aqui, congelar o PREFIXO não basta:
+// uma 3ª migração com o mesmo carimbo passaria calada. Cada carimbo daqui congela o conjunto EXATO de diretórios
+// que o carregam; diretório a mais ou a menos com esse prefixo é G8. Todo carimbo daqui tem de estar também em
+// CARIMBOS_REPETIDOS (assertado no T-08). Os 22 carimbos anteriores seguem congelados só pelo prefixo (pré-existente).
+export const DIRETORIOS_REPETIDOS_EXATOS = Object.freeze({
+  "20261218200000": Object.freeze([
+    "20261218200000_add_purchase_quote",
+    "20261218200000_grant_authority_credentials_screen",
+  ]),
+});
+
 // DDL que o Postgres NÃO executa dentro de bloco de transação. Casada contra a sentença com comentários e literais
 // mascarados, espaços colapsados, em maiúsculas. Acrescentar item = PR de ferramenta com fixture.
 export const DDL_NAO_TRANSACIONAL = Object.freeze([
@@ -447,11 +458,13 @@ export function readDrillSources(testsDir) {
 /**
  * Audita um diretório de migrações inteiro.
  * @param {string} dir
- * @param {{ testsDir?: string, drillSources?: string[], anteriores?: readonly string[] }} [opts]
+ * @param {{ testsDir?: string, drillSources?: string[], anteriores?: readonly string[], repetidos?: readonly string[], repetidosExatos?: Readonly<Record<string, readonly string[]>> }} [opts]
  */
 export function auditMigrationsDir(dir, opts = {}) {
   const anteriores = opts.anteriores ?? ANTERIORES;
   const repetidos = opts.repetidos ?? (path.resolve(dir) === path.resolve(REPO_MIGRATIONS_DIR) ? CARIMBOS_REPETIDOS : []);
+  const repetidosExatos =
+    opts.repetidosExatos ?? (path.resolve(dir) === path.resolve(REPO_MIGRATIONS_DIR) ? DIRETORIOS_REPETIDOS_EXATOS : {});
   const drillSources = opts.drillSources ?? readDrillSources(opts.testsDir ?? REPO_TESTS_DIR);
   const names = fs
     .readdirSync(dir, { withFileTypes: true })
@@ -500,6 +513,31 @@ export function auditMigrationsDir(dir, opts = {}) {
         detail: `carimbo congelado em CARIMBOS_REPETIDOS deixou de repetir (aparece ${repeticao.get(carimbo) ?? 0}× no disco)`,
         line: `G8 ${carimbo}: carimbo congelado em CARIMBOS_REPETIDOS deixou de repetir (aparece ${repeticao.get(carimbo) ?? 0}× no disco)`,
       });
+    }
+  }
+  // G8 por nome exato: para o carimbo congelado por nome, o conjunto de diretórios no disco tem de ser IGUAL ao
+  // congelado — a 3ª migração com o mesmo carimbo é G8, e o congelado que sumiu também.
+  for (const [carimbo, exatos] of Object.entries(repetidosExatos)) {
+    const noDisco = names.filter((name) => name.slice(0, 14) === carimbo);
+    for (const name of noDisco) {
+      if (!exatos.includes(name)) {
+        violations.push({
+          rule: "G8",
+          name,
+          detail: `diretório novo com o carimbo ${carimbo}, congelado por nome exato em DIRETORIOS_REPETIDOS_EXATOS; use um carimbo único`,
+          line: `G8 ${name}: diretório novo com o carimbo ${carimbo}, congelado por nome exato em DIRETORIOS_REPETIDOS_EXATOS; use um carimbo único`,
+        });
+      }
+    }
+    for (const name of exatos) {
+      if (!noDisco.includes(name)) {
+        violations.push({
+          rule: "G8",
+          name,
+          detail: `diretório congelado em DIRETORIOS_REPETIDOS_EXATOS ausente do disco (histórico reescrito ou renomeado)`,
+          line: `G8 ${name}: diretório congelado em DIRETORIOS_REPETIDOS_EXATOS ausente do disco (histórico reescrito ou renomeado)`,
+        });
+      }
     }
   }
   return {

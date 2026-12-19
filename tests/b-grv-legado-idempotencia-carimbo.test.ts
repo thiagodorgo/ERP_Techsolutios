@@ -22,7 +22,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { CARIMBOS_REPETIDOS, REPO_MIGRATIONS_DIR, auditMigrationsDir } from "../scripts/migration-transaction-guard.mjs";
+import { CARIMBOS_REPETIDOS, DIRETORIOS_REPETIDOS_EXATOS, REPO_MIGRATIONS_DIR, auditMigrationsDir } from "../scripts/migration-transaction-guard.mjs";
 
 type Violation = { rule: string; name: string; detail: string };
 
@@ -98,5 +98,58 @@ test("B-GRV-IDEMP T-08: baseline 283 23 71 e repetição nova geram G8", () => {
     assert.match(g8[0]!.detail, /deixou de repetir/);
   } finally {
     fs.rmSync(sumiu, { recursive: true, force: true });
+  }
+
+  // (5) Congelado por NOME EXATO: o conjunto do disco == o congelado, e todo carimbo exato também está no prefixo.
+  for (const [carimbo, exatos] of Object.entries(DIRETORIOS_REPETIDOS_EXATOS)) {
+    assert.ok(CARIMBOS_REPETIDOS.includes(carimbo), `carimbo exato fora de CARIMBOS_REPETIDOS: ${carimbo}`);
+    assert.deepEqual(
+      DISK.filter((name) => name.startsWith(carimbo)),
+      [...exatos].sort(),
+      `diretórios do disco com o carimbo ${carimbo} == congelado por nome`,
+    );
+  }
+
+  // (6) Vermelho-controle: uma 3ª migração com o carimbo 20261218200000 continua G8, mesmo com o prefixo congelado.
+  const terceira = tmpMigrations({
+    "20261218200000_add_purchase_quote": "SELECT 1;",
+    "20261218200000_grant_authority_credentials_screen": "SELECT 1;",
+    "20261218200000_m05_11_stripe_ledger_outbox": "SELECT 1;",
+  });
+  try {
+    const r = auditMigrationsDir(terceira, {
+      anteriores: [],
+      repetidos: ["20261218200000"],
+      repetidosExatos: DIRETORIOS_REPETIDOS_EXATOS,
+    });
+    const g8 = r.violations.filter((v: Violation) => v.rule === "G8");
+    assert.equal(g8.length, 1, "a 3ª migração com o carimbo congelado por nome é uma violação G8");
+    assert.equal(g8[0]!.name, "20261218200000_m05_11_stripe_ledger_outbox");
+    assert.match(g8[0]!.detail, /congelado por nome exato/);
+    // controle: sem o congelamento por nome (só prefixo), a mesma árvore passaria — é o buraco que (6) fecha.
+    const soPrefixo = auditMigrationsDir(terceira, { anteriores: [], repetidos: ["20261218200000"], repetidosExatos: {} });
+    assert.deepEqual(soPrefixo.violations.filter((v: Violation) => v.rule === "G8"), []);
+  } finally {
+    fs.rmSync(terceira, { recursive: true, force: true });
+  }
+
+  // (7) Vermelho-controle: diretório congelado por nome que sumiu (renomeado) é G8.
+  const renomeada = tmpMigrations({
+    "20261218200000_add_purchase_quote": "SELECT 1;",
+    "20261218200000_grant_authority_credentials_screen_v2": "SELECT 1;",
+  });
+  try {
+    const r = auditMigrationsDir(renomeada, {
+      anteriores: [],
+      repetidos: ["20261218200000"],
+      repetidosExatos: DIRETORIOS_REPETIDOS_EXATOS,
+    });
+    const nomes = r.violations.filter((v: Violation) => v.rule === "G8").map((v: Violation) => v.name).sort();
+    assert.deepEqual(nomes, [
+      "20261218200000_grant_authority_credentials_screen",
+      "20261218200000_grant_authority_credentials_screen_v2",
+    ]);
+  } finally {
+    fs.rmSync(renomeada, { recursive: true, force: true });
   }
 });
