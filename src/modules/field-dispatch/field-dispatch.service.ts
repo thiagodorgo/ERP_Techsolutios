@@ -66,6 +66,22 @@ import {
 
 type RawRecord = Record<string, unknown>;
 
+// B-APP-ACEITE-DESPACHO — a entrada e o desfecho da decisão do técnico (ver `decideAsTechnician`).
+export type TechnicianDispatchDecisionInput = {
+  readonly dispatchId: string;
+  readonly expectedStatus: FieldDispatchStatus;
+  readonly nextStatus: "accepted" | "failed";
+  readonly reason?: string;
+  readonly message: string;
+  readonly eventMetadata: Record<string, unknown>;
+};
+
+export type TechnicianDispatchDecisionOutcome =
+  | { readonly kind: "applied"; readonly dispatch: FieldDispatch }
+  | { readonly kind: "not_found" }
+  | { readonly kind: "not_assigned"; readonly wasPreviouslyAssigned: boolean }
+  | { readonly kind: "changed" };
+
 // B-O6R-07c-b1 — os status em que um despacho ainda é "o trabalho em curso" de alguém (a devolução da
 // atribuição ao despacho que sobrou, crítica ajuste 4). `draft` não conta: rascunho não atribui.
 const ACTIVE_DISPATCH_STATUSES: ReadonlySet<FieldDispatchStatus> = new Set<FieldDispatchStatus>([
@@ -934,6 +950,85 @@ export class FieldDispatchService {
     const dispatch = await this.get(actor, dispatchId);
 
     return this.repository.listTimeline(actor.tenantId, dispatch.id);
+  }
+
+  /**
+   * B-APP-ACEITE-DESPACHO — o recibo durável de uma decisão enviada pelo app (organização + ator + `client_action_id`),
+   * com o despacho como ele está agora. Só o próprio ator acha o próprio recibo.
+   */
+  async findTechnicianDecisionReceipt(
+    actor: FieldDispatchActorContext,
+    clientActionId: string,
+  ): Promise<{ readonly event: FieldDispatchEvent; readonly dispatch: FieldDispatch | undefined } | undefined> {
+    const event = await this.repository.findSyncReceipt(actor.tenantId, actor.userId, clientActionId);
+    if (!event) return undefined;
+    return { event, dispatch: await this.repository.findById(actor.tenantId, event.dispatchId) };
+  }
+
+  /**
+   * B-APP-ACEITE-DESPACHO — a decisão do PRÓPRIO técnico sobre o despacho que é dele: aceitar (`accepted`) ou recusar
+   * (`failed`). Não lança por escopo: devolve o desfecho para o lote do app decidir o balde, sem revelar nada de quem
+   * não é o ator. A transição e o evento (com o recibo interno no metadado) vão numa transação só, condicionada ao
+   * status e ao técnico lidos aqui (o CAS do repositório); o perdedor de uma corrida volta como `changed`, sem escrita.
+   *
+   * - despacho inexistente ou de outra organização → `not_found`;
+   * - o despacho não é do ator → `not_assigned`, com `wasPreviouslyAssigned` quando ele já foi o técnico (o evento de
+   *   reatribuição que o tirou) — a regra `D2-07c` dos outros lotes do app;
+   * - status diferente do que o app viu, ou a OS já não está com o ator → `changed`.
+   */
+  async decideAsTechnician(
+    actor: FieldDispatchActorContext,
+    input: TechnicianDispatchDecisionInput,
+  ): Promise<TechnicianDispatchDecisionOutcome> {
+    const current = await this.repository.findById(actor.tenantId, input.dispatchId);
+    if (!current) return { kind: "not_found" };
+    if (current.operatorUserId !== actor.userId) {
+      const timeline = await this.repository.listTimeline(actor.tenantId, current.id);
+      const wasPreviouslyAssigned = timeline.some(
+        (event) => event.eventType === "field_dispatch_reassigned" && event.metadata.previousOperatorUserId === actor.userId,
+      );
+      return { kind: "not_assigned", wasPreviouslyAssigned };
+    }
+    if (current.status !== input.expectedStatus) return { kind: "changed" };
+    if (!(await this.workOrderStillAssigned(actor, current.workOrderId))) return { kind: "changed" };
+    assertStatusTransition(current.status, input.nextStatus);
+
+    const result = await this.repository.transitionWithEvent({
+      tenantId: actor.tenantId,
+      dispatchId: current.id,
+      expected: { status: current.status, operatorUserId: actor.userId },
+      patch: { kind: "status", status: input.nextStatus, reason: input.reason, actorUserId: actor.userId },
+      event: {
+        eventType: statusEventType(input.nextStatus),
+        fromStatus: current.status,
+        toStatus: input.nextStatus,
+        actorUserId: actor.userId,
+        message: input.message,
+        metadata: input.eventMetadata,
+      },
+    });
+    if (result.kind === "not_found") return { kind: "not_found" };
+    if (result.kind === "conflict") return { kind: "changed" };
+    const updated = result.dispatch;
+
+    if (input.nextStatus === "failed") {
+      await this.moveAssignmentToRemainingDispatch(actor, updated, current.status);
+    }
+
+    await publishDomainEvent(
+      "field_dispatch.status_changed",
+      {
+        entity_type: "field_dispatch",
+        entity_id: updated.id,
+        work_order_id: updated.workOrderId,
+        operator_user_id: updated.operatorUserId,
+        from_status: current.status,
+        to_status: input.nextStatus,
+      },
+      { tenantId: actor.tenantId, actorId: actor.userId },
+    );
+
+    return { kind: "applied", dispatch: updated };
   }
 
   // D-CHK-DISPATCH-CREATE — provisão IDEMPOTENTE da run a partir de um despacho já existente (usada pelo

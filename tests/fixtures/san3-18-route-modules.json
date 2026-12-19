@@ -635,6 +635,7 @@
  "POST /api/v1/mobile/location-consent": "{field_operations}",
  "POST /api/v1/mobile/location-consent/revoke": "NUCLEO",
  "POST /api/v1/mobile/sync/checklist-actions": "{tenant_checklist}",
+ "POST /api/v1/mobile/sync/dispatch-actions": "{field_operations}",
  "POST /api/v1/mobile/sync/evidence-actions": "{work_orders,field_operations}",
  "POST /api/v1/mobile/sync/expense-actions": "{expense_management}",
  "POST /api/v1/mobile/sync/inventory-actions": "{inventory}",

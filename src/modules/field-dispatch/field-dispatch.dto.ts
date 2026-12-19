@@ -1,4 +1,9 @@
-import type { FieldDispatch, FieldDispatchEvent, ListFieldDispatchesResult } from "./field-dispatch.types.js";
+import {
+  FIELD_DISPATCH_PUBLIC_EVENT_METADATA_KEYS,
+  type FieldDispatch,
+  type FieldDispatchEvent,
+  type ListFieldDispatchesResult,
+} from "./field-dispatch.types.js";
 
 export function toFieldDispatchDto(dispatch: FieldDispatch) {
   return {
@@ -52,7 +57,9 @@ export function toFieldDispatchEventDto(event: FieldDispatchEvent) {
     toStatus: event.toStatus,
     actorUserId: event.actorUserId,
     message: event.message,
-    metadata: event.metadata,
+    // B-APP-ACEITE-DESPACHO (CA-10) — projeção por allowlist: o recibo interno da decisão do app
+    // (`sync_client_action_id`, `sync_actor_user_id`, `sync_payload_fingerprint`) nunca sai daqui.
+    metadata: publicEventMetadata(event.metadata),
     createdAt: event.createdAt.toISOString(),
   };
 }
@@ -62,4 +69,12 @@ export function toFieldDispatchDetailDto(dispatch: FieldDispatch, timeline: read
     ...toFieldDispatchDto(dispatch),
     timeline: timeline.map(toFieldDispatchEventDto),
   };
+}
+
+function publicEventMetadata(metadata: FieldDispatchEvent["metadata"]): Record<string, unknown> {
+  const projected: Record<string, unknown> = {};
+  for (const key of FIELD_DISPATCH_PUBLIC_EVENT_METADATA_KEYS) {
+    if (metadata[key] !== undefined) projected[key] = metadata[key];
+  }
+  return projected;
 }
