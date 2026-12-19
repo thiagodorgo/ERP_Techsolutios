@@ -65,11 +65,14 @@ function entryOrder() {
   const entered = [];
   const seen = new Set();
   const prefix = `${MIGRATIONS_RELPATH}/`;
+  // Diretório que entrou no histórico e depois foi renomeado ou removido não está no disco: fica
+  // fora de O (o nome novo, que o git registra como rename e não como A, entra por último abaixo).
+  const onDisk = new Set(lexicalOrder());
   for (const commit of commits) {
     for (const file of commit.files) {
       if (!file.startsWith(prefix)) continue;
       const dir = file.slice(prefix.length).split("/")[0];
-      if (!dir || seen.has(dir)) continue;
+      if (!dir || seen.has(dir) || !onDisk.has(dir)) continue;
       seen.add(dir);
       entered.push(dir);
     }
