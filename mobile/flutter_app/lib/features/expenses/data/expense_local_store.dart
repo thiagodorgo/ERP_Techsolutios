@@ -142,6 +142,10 @@ class ExpenseReportCodec {
       'date': item.date.toIso8601String(),
       'city': item.city,
       'vendor_name': item.vendorName,
+      'vehicle_id': item.vehicleId,
+      'fuel_liters': item.fuelLiters,
+      'odometer_km': item.odometerKm,
+      'damage_description': item.damageDescription,
       'receipts': item.receipts.map(_receiptToJson).toList(growable: false),
     };
   }
@@ -157,6 +161,10 @@ class ExpenseReportCodec {
       date: DateTime.parse(json['date'] as String),
       city: json['city'] as String?,
       vendorName: json['vendor_name'] as String?,
+      vehicleId: json['vehicle_id'] as String?,
+      fuelLiters: json['fuel_liters'] as String?,
+      odometerKm: json['odometer_km'] as String?,
+      damageDescription: json['damage_description'] as String?,
       receipts: ((json['receipts'] as List<dynamic>?) ?? const <dynamic>[])
           .map((receipt) => _receiptFromJson(receipt as Map<String, dynamic>))
           .toList(growable: false),
