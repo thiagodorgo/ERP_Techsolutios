@@ -137,6 +137,16 @@ if (!connectionString) {
     await h.admin.tenant.update({ where: { id: tenantId }, data: { modules: ["patios"] } });
   }
 
+  async function unidadeComPatio(h: SessaoRealHarness, tenantId: string, tag: string): Promise<string> {
+    const yard = await h.admin.yard.create({
+      data: { tenant_id: tenantId, name: `Pátio ${tag}`, address: `Endereço ${tag}` },
+    });
+    const unit = await h.admin.authorityUnit.create({
+      data: { tenant_id: tenantId, kind: "ORGAO", name: `Unidade ${tag}`, default_yard_id: yard.id },
+    });
+    return unit.id;
+  }
+
   function contribChaves(metadata: unknown): string[] {
     const record = metadata as Record<string, unknown>;
     return Object.keys(record).filter((key) => !AUDIT_ENVELOPE.has(key)).sort();
@@ -243,6 +253,7 @@ if (!connectionString) {
 
     await habilitarPatios(h, org.tenantId);
     await habilitarPatios(h, orgNeg.tenantId);
+    const authorityUnitId = await unidadeComPatio(h, org.tenantId, "p8db");
 
     const negado = await requestJson(h.baseUrl, "/api/v1/authority-credentials", {
       method: "POST",
@@ -260,7 +271,7 @@ if (!connectionString) {
     const criado = await requestJson(h.baseUrl, "/api/v1/authority-credentials", {
       method: "POST",
       headers: gestor.headers,
-      body: { authority_name: "Órgão Central", username: "orgao.auditado", can_upload_photos: false },
+      body: { authority_name: "Órgão Central", username: "orgao.auditado", authority_unit_id: authorityUnitId, can_upload_photos: false },
     });
     assert.equal(criado.status, 201);
     const dto = criado.body.data as { id: string; canUploadPhotos: boolean; status: string };
@@ -289,11 +300,12 @@ if (!connectionString) {
     const gestor = await gestorDeCredenciais(h, org.tenantId);
 
     await habilitarPatios(h, org.tenantId);
+    const authorityUnitId = await unidadeComPatio(h, org.tenantId, "p8bdb");
 
     const criado = await requestJson(h.baseUrl, "/api/v1/authority-credentials", {
       method: "POST",
       headers: gestor.headers,
-      body: { authority_name: "Órgão Central", username: "orgao.alterna" },
+      body: { authority_name: "Órgão Central", username: "orgao.alterna", authority_unit_id: authorityUnitId },
     });
     assert.equal(criado.status, 201);
     const id = (criado.body.data as { id: string }).id;

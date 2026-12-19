@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-grv-legado-idempotencia-carga-db.test.ts",
+  "destination": "postgres",
+  "reason": "NOVA suíte -db do mandato dev-grv-idempot-qc3-1140: rota explícita no job backend-postgres (T-01..T-06 em Postgres próprio)."
+}

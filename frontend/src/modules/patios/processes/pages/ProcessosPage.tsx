@@ -88,8 +88,8 @@ export function ProcessosPage() {
   const [financialInstitutionFilter, setFinancialInstitutionFilter] = useState(() => searchParams.get("financeira") ?? "");
   const [financedOnly, setFinancedOnly] = useState(() => searchParams.get("financiado") === "sim" || Boolean(searchParams.get("financeira")));
   const [authorityFilter, setAuthorityFilter] = useState("");
-  const [periodStart, setPeriodStart] = useState("");
-  const [periodEnd, setPeriodEnd] = useState("");
+  const [periodStart, setPeriodStart] = useState(() => searchParams.get("periodo_de") ?? "");
+  const [periodEnd, setPeriodEnd] = useState(() => searchParams.get("periodo_ate") ?? "");
   const [missingRequiredEntryPhotos, setMissingRequiredEntryPhotos] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
   const [createWarnings, setCreateWarnings] = useState<readonly ProcessCreateWarning[]>([]);
@@ -97,7 +97,7 @@ export function ProcessosPage() {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
   // Indicador, bloco, barra ou pátio clicado: a lista mostra o universo da MESMA consulta que deu o número.
-  const [focus, setFocus] = useState<ListFocus | null>(null);
+  const [focus, setFocus] = useState<ListFocus | null>(() => panelFocusFromSearchParams(searchParams));
   const [expandedKey, setExpandedKey] = useState<string | null>(null);
   // "Hoje" fixo da montagem: as janelas de período das contagens não mudam a cada render.
   const today = useMemo(() => new Date(), []);
@@ -507,7 +507,13 @@ export function ProcessosPage() {
     pager,
     focus,
     onFocus: (next) => setFocus((current) => (current?.key === next.key ? null : next)),
-    onClearFocus: () => setFocus(null),
+    onClearFocus: () => {
+      if (focus?.key === "panel-deeplink") {
+        setPeriodStart("");
+        setPeriodEnd("");
+      }
+      setFocus(null);
+    },
     today,
     extraIndicator,
   };
@@ -533,6 +539,19 @@ export function ProcessosPage() {
       ) : null}
     </section>
   );
+}
+
+export function panelFocusFromSearchParams(params: URLSearchParams): ListFocus | null {
+  if (params.get("origem") !== "painel") return null;
+  const periodStart = params.get("periodo_de") ?? "";
+  const periodEnd = params.get("periodo_ate") ?? "";
+  const periodField = params.get("periodo_campo") === "saida" ? "exit" : params.get("periodo_campo") === "entrada" ? "entry" : undefined;
+  if (!periodStart && !periodEnd && !periodField) return null;
+  return {
+    key: "panel-deeplink",
+    label: periodField === "exit" ? "Saídas escolhidas no painel" : "Entradas escolhidas no painel",
+    filters: { periodStart, periodEnd, ...(periodField ? { periodField } : {}) },
+  };
 }
 
 /** Restrições da linha: o 1º tipo com o motivo em texto e "+N"; o hover leva todos. Vazio é neutro (T-03). */

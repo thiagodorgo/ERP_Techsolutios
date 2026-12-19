@@ -4,6 +4,7 @@ import '../../../../shared/theme/erp_mobile_theme.dart';
 import '../../../../shared/ui/erp_scaffold.dart';
 import '../../../../shared/ui/mobile_kit.dart';
 import '../../domain/work_order_models.dart';
+import '../abrir_no_gps_button.dart';
 import 'checkin_chegada_shared.dart';
 import 'detalhe_os_shared.dart';
 
@@ -60,7 +61,19 @@ class CheckinChegadaViewC extends StatelessWidget {
                           texto: checkinChegadaTexto(p) ?? p.wo.serviceAddress,
                           rodape: p.fase == CheckinFase.local
                               ? null
-                              : CheckinSeloGps(gpsOk: p.gpsOk),
+                              : Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    CheckinSeloGps(gpsOk: p.gpsOk),
+                                    if (p.fase == CheckinFase.rota) ...[
+                                      const SizedBox(height: 8),
+                                      AbrirNoGpsBotao(
+                                        key: const Key('abrir-gps-checkin'),
+                                        wo: p.wo,
+                                      ),
+                                    ],
+                                  ],
+                                ),
                         ),
                       ),
                       if (janela != null) ...[

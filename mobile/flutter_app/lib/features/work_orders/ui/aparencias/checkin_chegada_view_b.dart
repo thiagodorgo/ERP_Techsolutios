@@ -4,6 +4,7 @@ import '../../../../shared/theme/erp_mobile_theme.dart';
 import '../../../../shared/ui/erp_scaffold.dart';
 import '../../../../shared/ui/mobile_kit.dart';
 import '../../domain/work_order_models.dart';
+import '../abrir_no_gps_button.dart';
 import 'checkin_chegada_shared.dart';
 import 'detalhe_os_shared.dart';
 
@@ -179,6 +180,9 @@ class CheckinChegadaViewB extends StatelessWidget {
         state: estado(1),
         marker: marca(1, Icons.location_on_outlined),
         meta: p.wo.serviceAddress,
+        footer: p.fase == CheckinFase.rota
+            ? AbrirNoGpsBotao(key: const Key('abrir-gps-checkin'), wo: p.wo)
+            : null,
       ),
       MobilePhaseNode(
         title: 'Confirmar a chegada',
