@@ -225,6 +225,17 @@ export const tenantNavigation: NavigationItem[] = [
     status: "implemented",
   },
   {
+    id: "tenant-registry-cost-centers",
+    label: "Centros de Custo",
+    path: "/cadastros/centros-de-custo",
+    scope: "registry",
+    mode: "operation",
+    requiredPermissions: ["cost_centers:read", "screen:registry.costCenters"],
+    allowedRoles: REGISTRY_READ_ROLES,
+    icon: "Coins",
+    status: "implemented",
+  },
+  {
     id: "tenant-registry-authority-credentials",
     label: "Credenciais da autoridade",
     path: "/cadastros/credenciais-autoridade",

@@ -93,6 +93,7 @@ const CLIENTES: NavItem = { label: "Clientes", path: "/cadastros/clientes", icon
 const PESSOAS: NavItem = { label: "Pessoas", path: "/cadastros/pessoas", icon: CircleUserRound };
 const FILIAIS: NavItem = { label: "Filiais", path: "/cadastros/filiais", icon: Building2 };
 const FINANCEIRAS: NavItem = { label: "Financeiras", path: "/cadastros/financeiras", icon: Landmark };
+const CENTROS_CUSTO: NavItem = { label: "Centros de Custo", path: "/cadastros/centros-de-custo", icon: Coins };
 const CREDENCIAIS_AUTORIDADE: NavItem = { label: "Credenciais da autoridade", path: "/cadastros/credenciais-autoridade", icon: KeyRound };
 const FORNECEDORES: NavItem = { label: "Fornecedores", path: "/cadastros/fornecedores", icon: Factory };
 const EQUIPES: NavItem = { label: "Equipes", path: "/cadastros/equipes", icon: UsersRound };
@@ -190,7 +191,7 @@ const G_FROTA_OPERACIONAL: NavGroup = {
 };
 const G_GESTAO_FULL: NavGroup = {
   label: "GESTÃO",
-  items: [PESSOAS, CLIENTES, FILIAIS, FORNECEDORES, EQUIPES, PROFISSIONAIS, SERVICOS, TABELAS_VALORES, TARIFAS, TAGS, TIPOS_VEICULO, PONTOS_INTERESSE, CIDADES, ESTOQUE, REMUNERACOES, FINANCEIRO, COBRANCAS, PAGAMENTOS, CHEQUES, FECHAMENTO, FINANCEIRAS],
+  items: [PESSOAS, CLIENTES, FILIAIS, FORNECEDORES, EQUIPES, PROFISSIONAIS, SERVICOS, TABELAS_VALORES, TARIFAS, TAGS, TIPOS_VEICULO, PONTOS_INTERESSE, CIDADES, ESTOQUE, REMUNERACOES, FINANCEIRO, COBRANCAS, PAGAMENTOS, CHEQUES, FECHAMENTO, FINANCEIRAS, CENTROS_CUSTO],
 };
 const G_ADMIN_FULL: NavGroup = {
   label: "ADMINISTRAÇÃO",
@@ -304,6 +305,7 @@ export const MVP_NAV_PATHS = new Set<string>([
   "/cadastros/pessoas",
   "/cadastros/filiais",
   "/cadastros/financeiras",
+  "/cadastros/centros-de-custo",
   "/cadastros/credenciais-autoridade",
   "/cadastros/fornecedores",
   "/cadastros/viaturas",
