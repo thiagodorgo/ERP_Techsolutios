@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../../shared/theme/erp_mobile_theme.dart';
 import '../../checklists/ui/vehicle_asset_helper.dart';
 import 'campo_kit.dart';
 
@@ -85,9 +86,14 @@ class FotoDoVeiculo extends StatelessWidget {
   final String vista;
   final double altura;
 
+  /// O fundo das fotos é a superfície do tema claro (branca), em qualquer
+  /// tema pessoal: as fotos do projeto têm fundo branco.
+  static final Color _fundoDasFotos =
+      ErpMobileTheme.light().colorScheme.surface;
+
   @override
   Widget build(BuildContext context) => ColoredBox(
-    color: Colors.white,
+    color: _fundoDasFotos,
     child: SizedBox(
       height: altura,
       width: double.infinity,
