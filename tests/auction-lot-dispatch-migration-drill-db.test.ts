@@ -129,12 +129,14 @@ test("B-LEG-M06-09 · drill da migração 20261216000000_add_auction_lot_dispatc
       `SELECT key FROM permissions WHERE key = 'auction:send_lot'`,
     );
     assert.equal(perm.length, 1, "identidade auction:send_lot deve existir em permissions");
+    // B-PERM-LEILAO-ENVIO-ADMIN: o deploy inteiro inclui 20261219140000_grant_auction_send_lot_admin_and_managers, que
+    // concede a chave aos 5 papéis autorizados; nenhum grant fora deles (a plataforma nunca por papel).
     const roleGrants = await db.$queryRawUnsafe<Array<{ n: number }>>(
-      `SELECT count(*)::int AS n FROM role_permissions rp
-        JOIN permissions p ON p.id = rp.permission_id
-       WHERE p.key = 'auction:send_lot'`,
+      `SELECT count(*)::int AS n FROM role_permissions rp JOIN roles r ON r.id = rp.role_id JOIN permissions p ON p.id = rp.permission_id
+       WHERE p.key = 'auction:send_lot'
+         AND r.key NOT IN ('tenant_admin', 'manager', 'legacy_unit_manager', 'legacy_unit_authority_manager', 'legacy_yard_supervisor')`,
     );
-    assert.equal(roleGrants[0]?.n ?? 0, 0, "none role_permissions para auction:send_lot (born-blocked)");
+    assert.equal(roleGrants[0]?.n ?? 0, 0, "nenhum role_permissions de auction:send_lot fora dos 5 papéis autorizados");
 
     // 5. Down (rodapé transacional): derruba as 5 tabelas, a coluna e a identidade.
     await db.$executeRawUnsafe(`
