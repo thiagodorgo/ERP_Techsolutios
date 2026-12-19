@@ -16,8 +16,6 @@ import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:erp_techsolutions_mobile/app/router.dart';
-import 'package:erp_techsolutions_mobile/core/appearance/app_appearance_providers.dart';
-import 'package:erp_techsolutions_mobile/core/appearance/app_appearance_store.dart';
 import 'package:erp_techsolutions_mobile/core/auth/auth_notifier.dart';
 import 'package:erp_techsolutions_mobile/core/auth/auth_repository.dart';
 import 'package:erp_techsolutions_mobile/core/auth/auth_token_storage.dart';
@@ -45,6 +43,8 @@ import 'package:erp_techsolutions_mobile/core/telemetry/telemetry_capture_servic
 import 'package:erp_techsolutions_mobile/core/telemetry/telemetry_event.dart';
 import 'package:erp_techsolutions_mobile/core/telemetry/telemetry_providers.dart';
 import 'package:erp_techsolutions_mobile/core/telemetry/telemetry_signal_source.dart';
+import 'package:erp_techsolutions_mobile/core/theme/theme_mode_notifier.dart';
+import 'package:erp_techsolutions_mobile/core/theme/theme_mode_store.dart';
 import 'package:erp_techsolutions_mobile/features/auth/auth_models.dart';
 import 'package:erp_techsolutions_mobile/features/expenses/data/expense_local_store.dart';
 import 'package:erp_techsolutions_mobile/features/expenses/data/expense_repository.dart';
@@ -330,9 +330,7 @@ Future<_H> _abre(
       ),
       expenseLocalStoreProvider.overrideWithValue(InMemoryExpenseLocalStore()),
       syncActionStoreProvider.overrideWithValue(queue),
-      appAppearanceStoreProvider.overrideWithValue(
-        InMemoryAppAppearanceStore(),
-      ),
+      themeModeStoreProvider.overrideWithValue(InMemoryThemeModeStore()),
       locationConsentStoreProvider.overrideWith(
         (ref) => InMemoryLocationConsentStore(
           ownerResolver: () => locationConsentOwnerOf(ref),
@@ -348,13 +346,6 @@ Future<_H> _abre(
   );
   addTearDown(container.dispose);
   h = _H(server, http, boot, queue, container, porta);
-  // A tela da OS, ao abrir logo depois de a sessão mudar, reconstrói a cadeia
-  // da aparência durante o build e o Flutter acusa "setState durante o build"
-  // (modo debug). É anterior ao bloco (`app_appearance_providers.dart` e
-  // `work_order_detail_screen.dart` sem diff; o mesmo caso que
-  // `bapporg_troca_telas_test.dart` registra para a Sincronização): aqui a
-  // cadeia fica assinada, e a tela lê os mesmos providers de verdade.
-  container.listen(appAppearancePrefsProvider, (_, _) {});
   if (offline) container.read(networkStatusProvider.notifier).setOffline();
   antes?.call(h);
   await tester.pumpWidget(

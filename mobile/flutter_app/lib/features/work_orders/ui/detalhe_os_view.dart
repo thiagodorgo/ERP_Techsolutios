@@ -1,18 +1,19 @@
 import 'package:flutter/material.dart';
 
-import '../../../../core/network/connectivity_repository.dart';
-import '../../../../core/sync/sync_models.dart';
-import '../../../../shared/theme/erp_mobile_theme.dart';
-import '../../../../shared/ui/erp_components.dart';
-import '../../../../shared/ui/mobile_kit.dart';
-import '../../domain/work_order_models.dart';
-import '../abrir_no_gps_button.dart';
+import '../../../core/network/connectivity_repository.dart';
+import '../../../core/sync/sync_models.dart';
+import '../../../shared/theme/ps_cores.dart';
+import '../../../shared/ui/erp_components.dart';
+import '../../../shared/ui/erp_scaffold.dart';
+import '../../../shared/ui/mobile_kit.dart';
+import '../domain/work_order_models.dart';
+import 'abrir_no_gps_button.dart';
 
-/// B-GUI-FID1 — o que as 3 aparências do detalhe da OS recebem prontas da tela
+/// B-GUI-FID1 — o que a vista do detalhe da OS recebe pronto da tela
 /// (`work_order_detail_screen.dart`), pela maquete aprovada
 /// `os-detalhe-app-3opcoes.reference.html`.
 ///
-/// As vistas SÓ desenham: a permissão, a ação principal e o que aparece chegam
+/// A vista SÓ desenha: a permissão, a ação principal e o que aparece chegam
 /// decididos pela tela. Nada é inventado (F2): sem veículo, sem prazo ou sem
 /// telefone, o cartão some; não há tipo do veículo, distância nem tempo (o
 /// servidor não tem nenhum dos três).
@@ -60,7 +61,7 @@ class DetalheOsVistoria {
   final VoidCallback onOpen;
 }
 
-/// Tudo o que as aparências do detalhe desenham. A tela calcula uma vez.
+/// Tudo o que o detalhe desenha. A tela calcula uma vez.
 class DetalheOsViewProps {
   const DetalheOsViewProps({
     required this.wo,
@@ -101,7 +102,7 @@ class DetalheOsViewProps {
   final VoidCallback? onRefresh;
 
   /// O cartão de conflito de hoje, com as 3 saídas (ou "Chegada não
-  /// confirmada"), no alto do corpo, nas três aparências.
+  /// confirmada"), no alto do corpo.
   final Widget? conflictPanel;
 
   final VoidCallback onBack;
@@ -242,7 +243,7 @@ class DetalheOsPrazo {
   final String sub;
   final PillTone tone;
 
-  /// De 0 a 1: quanto da janela já passou (a barra da B).
+  /// De 0 a 1: quanto da janela já passou.
   final double usado;
   final bool vencido;
 }
@@ -352,7 +353,7 @@ const kDetalheOsDesatualizada =
     'desatualizados.';
 
 // ---------------------------------------------------------------------------
-// As peças comuns às três aparências
+// As peças do detalhe
 // ---------------------------------------------------------------------------
 
 /// O cabeçalho: "Detalhe da OS", "Somente leitura" e o selo da situação.
@@ -399,7 +400,7 @@ class DetalheOsHero extends StatelessWidget {
 
   final DetalheOsViewProps props;
 
-  /// Embaixo do cliente (as etapas da B).
+  /// Embaixo do cliente (opcional).
   final Widget? extra;
 
   @override
@@ -411,9 +412,9 @@ class DetalheOsHero extends StatelessWidget {
       key: const Key('detalhe-os-topo'),
       width: double.infinity,
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
-      decoration: const BoxDecoration(
-        color: Colors.white,
-        border: Border(bottom: BorderSide(color: ErpMobileTheme.cardBorder)),
+      decoration: BoxDecoration(
+        color: context.psCores.superficie,
+        border: Border(bottom: BorderSide(color: context.psCores.borda)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -423,11 +424,11 @@ class DetalheOsHero extends StatelessWidget {
               Expanded(
                 child: Text(
                   wo.code,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 15,
                     fontWeight: FontWeight.w800,
                     letterSpacing: 0.4,
-                    color: ErpMobileTheme.primary,
+                    color: context.psCores.link,
                     fontFeatures: [FontFeature.tabularFigures()],
                   ),
                 ),
@@ -449,20 +450,20 @@ class DetalheOsHero extends StatelessWidget {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const Icon(
+                Icon(
                   Icons.build_outlined,
                   size: 15,
-                  color: ErpMobileTheme.primaryDark,
+                  color: context.psCores.link,
                 ),
                 const SizedBox(width: 6),
                 Flexible(
                   child: Text(
                     detalheOsServico(wo),
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 12.5,
                       fontWeight: FontWeight.w700,
-                      color: ErpMobileTheme.primaryDark,
+                      color: context.psCores.link,
                     ),
                   ),
                 ),
@@ -472,16 +473,16 @@ class DetalheOsHero extends StatelessWidget {
           const SizedBox(height: 12),
           Text(
             wo.customerName,
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 17,
               fontWeight: FontWeight.w800,
-              color: ErpMobileTheme.ink,
+              color: context.psCores.texto,
             ),
           ),
           const SizedBox(height: 2),
-          const Text(
+          Text(
             'Solicitante do atendimento',
-            style: TextStyle(fontSize: 13, color: ErpMobileTheme.inkMuted),
+            style: TextStyle(fontSize: 13, color: context.psCores.textoMudo),
           ),
           // O documento do cliente, quando a OS o tem (B-125).
           if (documento != null) ...[
@@ -489,21 +490,21 @@ class DetalheOsHero extends StatelessWidget {
             Row(
               key: const Key('detalhe-os-documento'),
               children: [
-                const Text(
+                Text(
                   'Documento',
                   style: TextStyle(
                     fontSize: 12.5,
-                    color: ErpMobileTheme.inkMuted,
+                    color: context.psCores.textoMudo,
                   ),
                 ),
                 const SizedBox(width: 8),
                 Flexible(
                   child: Text(
                     documento,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 13,
                       fontWeight: FontWeight.w600,
-                      color: ErpMobileTheme.ink,
+                      color: context.psCores.texto,
                     ),
                   ),
                 ),
@@ -528,23 +529,23 @@ class DetalheOsSecao extends StatelessWidget {
     padding: const EdgeInsets.fromLTRB(2, 18, 2, 10),
     child: Text(
       text,
-      style: const TextStyle(
+      style: TextStyle(
         fontSize: 14.5,
         fontWeight: FontWeight.w700,
-        color: ErpMobileTheme.ink,
+        color: context.psCores.texto,
       ),
     ),
   );
 }
 
-BoxDecoration _cardDecoration() => BoxDecoration(
-  color: Colors.white,
+BoxDecoration _cardDecoration(PsCores c) => BoxDecoration(
+  color: c.superficie,
   borderRadius: BorderRadius.circular(14),
-  border: Border.all(color: ErpMobileTheme.cardBorder),
+  border: Border.all(color: c.borda),
 );
 
 /// As faixas do alto do corpo: o conflito, o aguardando envio e o
-/// desatualizado. Iguais nas três aparências.
+/// desatualizado.
 class DetalheOsAvisos extends StatelessWidget {
   const DetalheOsAvisos({required this.props, super.key});
 
@@ -594,11 +595,11 @@ class _Kv extends StatelessWidget {
     children: [
       Text(
         k.toUpperCase(),
-        style: const TextStyle(
+        style: TextStyle(
           fontSize: 10.5,
           fontWeight: FontWeight.w800,
           letterSpacing: 0.5,
-          color: ErpMobileTheme.inkFaint,
+          color: context.psCores.textoMudo,
         ),
       ),
       const SizedBox(height: 2),
@@ -608,7 +609,7 @@ class _Kv extends StatelessWidget {
         style: TextStyle(
           fontSize: 14.5,
           fontWeight: FontWeight.w700,
-          color: ErpMobileTheme.ink,
+          color: context.psCores.texto,
           letterSpacing: mono ? 1 : 0,
           fontFeatures: mono ? const [FontFeature.tabularFigures()] : null,
         ),
@@ -655,20 +656,20 @@ class DetalheOsVeiculoCard extends StatelessWidget {
   Widget build(BuildContext context) => Container(
     key: const Key('detalhe-os-veiculo'),
     padding: const EdgeInsets.all(14),
-    decoration: _cardDecoration(),
+    decoration: _cardDecoration(context.psCores),
     child: Row(
       children: [
         Container(
           width: 46,
           height: 46,
           decoration: BoxDecoration(
-            color: ErpMobileTheme.pageBg,
+            color: context.psCores.fundo,
             borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: ErpMobileTheme.cardBorder),
+            border: Border.all(color: context.psCores.borda),
           ),
-          child: const Icon(
+          child: Icon(
             Icons.local_shipping_outlined,
-            color: ErpMobileTheme.ink,
+            color: context.psCores.texto,
           ),
         ),
         const SizedBox(width: 14),
@@ -716,19 +717,19 @@ class _LinhaIcone extends StatelessWidget {
             children: [
               Text(
                 label,
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 12.5,
-                  color: ErpMobileTheme.inkMuted,
+                  color: context.psCores.textoMudo,
                 ),
               ),
               const SizedBox(height: 2),
               Text(
                 value,
                 key: valueKey,
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 15,
                   fontWeight: FontWeight.w600,
-                  color: ErpMobileTheme.ink,
+                  color: context.psCores.texto,
                 ),
               ),
             ],
@@ -751,18 +752,18 @@ class DetalheOsLocalCard extends StatelessWidget {
     final janela = detalheOsJanela(props.wo.scheduledAt, props.slaDueAt);
     return Container(
       key: const Key('detalhe-os-local'),
-      decoration: _cardDecoration(),
+      decoration: _cardDecoration(context.psCores),
       child: Column(
         children: [
           _LinhaIcone(
             icon: Icons.location_on_outlined,
             bg: MobilePill.colorsFor(PillTone.info).$1,
-            fg: ErpMobileTheme.primary,
+            fg: context.psCores.link,
             label: 'Endereço',
             value: props.wo.serviceAddress,
           ),
           if (abrirGpsNoDetalhe(props.wo.status)) ...[
-            const Divider(height: 1, color: ErpMobileTheme.cardBorder),
+            Divider(height: 1, color: context.psCores.borda),
             Padding(
               padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
               child: AbrirNoGpsBotao(
@@ -772,11 +773,11 @@ class DetalheOsLocalCard extends StatelessWidget {
             ),
           ],
           if (janela != null) ...[
-            const Divider(height: 1, color: ErpMobileTheme.cardBorder),
+            Divider(height: 1, color: context.psCores.borda),
             _LinhaIcone(
               icon: Icons.schedule_outlined,
               bg: MobilePill.colorsFor(PillTone.warning).$1,
-              fg: ErpMobileTheme.warning,
+              fg: context.psCores.atencao,
               label: 'Janela de atendimento',
               value: janela,
               valueKey: const Key('detalhe-os-janela'),
@@ -797,7 +798,7 @@ class DetalheOsPrazoCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final (bg, border, ink) = detalheOsPrazoCores(prazo.tone);
+    final (bg, border, ink) = detalheOsPrazoCores(prazo.tone, context.psCores);
     return Container(
       key: const Key('detalhe-os-prazo'),
       margin: const EdgeInsets.only(top: 12),
@@ -841,22 +842,21 @@ class DetalheOsPrazoCard extends StatelessWidget {
 }
 
 /// O fundo, a borda e a tinta do prazo por tom.
-(Color, Color, Color) detalheOsPrazoCores(PillTone tone) => switch (tone) {
+(Color, Color, Color) detalheOsPrazoCores(
+  PillTone tone, [
+  PsCores c = PsCores.claro,
+]) => switch (tone) {
   PillTone.done => (
-    MobilePill.colorsFor(PillTone.done).$1,
-    const Color(0xFFA7F3D0),
-    const Color(0xFF065F46),
+    MobilePill.colorsFor(PillTone.done, c).$1,
+    c.sucesso,
+    c.sucesso,
   ),
   PillTone.danger => (
-    MobilePill.colorsFor(PillTone.danger).$1,
-    const Color(0xFFFECACA),
-    ErpMobileTheme.dangerInk,
+    MobilePill.colorsFor(PillTone.danger, c).$1,
+    c.erro,
+    c.erro,
   ),
-  _ => (
-    const Color(0xFFFFF7ED),
-    const Color(0xFFFED7AA),
-    const Color(0xFF9A3412),
-  ),
+  _ => (c.atencaoFundo, c.atencao, c.atencao),
 };
 
 /// O cartão "Contato": o cliente e o telefone. Sem botão de ligar: o app ainda
@@ -872,7 +872,7 @@ class DetalheOsContatoCard extends StatelessWidget {
     return Container(
       key: const Key('detalhe-os-contato'),
       padding: const EdgeInsets.all(14),
-      decoration: _cardDecoration(),
+      decoration: _cardDecoration(context.psCores),
       child: Row(
         children: [
           CircleAvatar(
@@ -880,9 +880,9 @@ class DetalheOsContatoCard extends StatelessWidget {
             backgroundColor: MobilePill.colorsFor(PillTone.info).$1,
             child: Text(
               detalheOsIniciais(wo.customerName),
-              style: const TextStyle(
+              style: TextStyle(
                 fontWeight: FontWeight.w800,
-                color: ErpMobileTheme.primaryDark,
+                color: context.psCores.link,
               ),
             ),
           ),
@@ -893,19 +893,19 @@ class DetalheOsContatoCard extends StatelessWidget {
               children: [
                 Text(
                   wo.customerName,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 15,
                     fontWeight: FontWeight.w700,
-                    color: ErpMobileTheme.ink,
+                    color: context.psCores.texto,
                   ),
                 ),
                 const SizedBox(height: 2),
                 Text(
                   'Telefone · ${props.phone}',
                   key: const Key('detalhe-os-telefone'),
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 13,
-                    color: ErpMobileTheme.inkMuted,
+                    color: context.psCores.textoMudo,
                   ),
                 ),
               ],
@@ -954,9 +954,9 @@ class DetalheOsHistoricoLista extends StatelessWidget {
                     width: 82,
                     child: Text(
                       detalheOsDiaHora(e.occurredAt),
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 12,
-                        color: ErpMobileTheme.inkMuted,
+                        color: context.psCores.textoMudo,
                       ),
                     ),
                   ),
@@ -1004,23 +1004,20 @@ class DetalheOsLinkRow extends StatelessWidget {
           padding: const EdgeInsets.fromLTRB(12, 0, 6, 0),
           child: Row(
             children: [
-              Icon(icon, size: 20, color: ErpMobileTheme.inkMuted),
+              Icon(icon, size: 20, color: context.psCores.textoMudo),
               const SizedBox(width: 10),
               Expanded(
                 child: Text(
                   meta == null ? title : '$title · $meta',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 14,
-                    color: ErpMobileTheme.ink,
-                  ),
+                  style: TextStyle(fontSize: 14, color: context.psCores.texto),
                 ),
               ),
-              const Icon(
+              Icon(
                 Icons.chevron_right,
                 size: 20,
-                color: ErpMobileTheme.inkFaint,
+                color: context.psCores.textoMudo,
               ),
             ],
           ),
@@ -1030,7 +1027,7 @@ class DetalheOsLinkRow extends StatelessWidget {
   );
 }
 
-/// "Mais desta OS" da A e da B: vistoria, histórico, localização operacional,
+/// "Mais desta OS": vistoria, histórico, localização operacional,
 /// viatura e equipe (quem atribui) e o pedido de aprovação. Uma linha aberta
 /// por vez.
 class DetalheOsMais extends StatelessWidget {
@@ -1062,10 +1059,10 @@ class DetalheOsMais extends StatelessWidget {
         ),
       MobileExpandableRow(
         key: const Key('detalhe-os-linha-historico'),
-        leading: const Icon(
+        leading: Icon(
           Icons.history,
           size: 20,
-          color: ErpMobileTheme.inkMuted,
+          color: context.psCores.textoMudo,
         ),
         title: 'Histórico',
         // O meta começa com " · ", como nas outras linhas do kit.
@@ -1076,10 +1073,10 @@ class DetalheOsMais extends StatelessWidget {
       ),
       MobileExpandableRow(
         key: const Key('detalhe-os-linha-localizacao'),
-        leading: const Icon(
+        leading: Icon(
           Icons.my_location_outlined,
           size: 20,
-          color: ErpMobileTheme.inkMuted,
+          color: context.psCores.textoMudo,
         ),
         title: 'Localização operacional',
         expanded: aberta == 'localizacao',
@@ -1089,10 +1086,10 @@ class DetalheOsMais extends StatelessWidget {
       if (p.atribuicao != null)
         MobileExpandableRow(
           key: const Key('detalhe-os-linha-atribuicao'),
-          leading: const Icon(
+          leading: Icon(
             Icons.groups_outlined,
             size: 20,
-            color: ErpMobileTheme.inkMuted,
+            color: context.psCores.textoMudo,
           ),
           title: 'Viatura e equipe',
           expanded: aberta == 'atribuicao',
@@ -1113,13 +1110,12 @@ class DetalheOsMais extends StatelessWidget {
     return Container(
       key: const Key('detalhe-os-mais'),
       clipBehavior: Clip.antiAlias,
-      decoration: _cardDecoration(),
+      decoration: _cardDecoration(context.psCores),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           for (var i = 0; i < linhas.length; i++) ...[
-            if (i > 0)
-              const Divider(height: 1, color: ErpMobileTheme.cardBorder),
+            if (i > 0) Divider(height: 1, color: context.psCores.borda),
             linhas[i],
           ],
         ],
@@ -1141,7 +1137,7 @@ class DetalheOsNaoFoiPossivel extends StatelessWidget {
       child: TextButton.icon(
         key: const Key('checkin-block'),
         onPressed: onTap,
-        style: TextButton.styleFrom(foregroundColor: ErpMobileTheme.danger),
+        style: TextButton.styleFrom(foregroundColor: context.psCores.erro),
         icon: const Icon(Icons.cancel_outlined),
         label: const Text('Não foi possível iniciar'),
       ),
@@ -1150,7 +1146,7 @@ class DetalheOsNaoFoiPossivel extends StatelessWidget {
 }
 
 /// A barra fixa: a ação da OS (sem "Mapa": a v1 não tem mapa para o técnico).
-/// [supportingText]: a frase da B.
+/// [supportingText]: a frase de apoio, opcional.
 class DetalheOsBarra extends StatelessWidget {
   const DetalheOsBarra({
     required this.props,
@@ -1221,3 +1217,114 @@ class DetalheOsBarra extends StatelessWidget {
     );
   }
 }
+
+/// B-GUI-FID1 — o detalhe da OS na opção A, "Fiel ao desenho aprovado"
+/// (`os-detalhe.png`; `os-detalhe-app-3opcoes.reference.html`, `telaA`): o
+/// bloco branco com código, prioridade, serviço e cliente; Veículo; Local e
+/// agendamento; o prazo em destaque; Contato; "Mais desta OS"; e a barra fixa
+/// com a ação (sem "Mapa", B-APP-ABRIR-GPS). É o layout único do detalhe (B-APP-TEMAS).
+///
+/// Só desenha: tudo chega pronto em [props].
+class DetalheOsView extends StatefulWidget {
+  const DetalheOsView({required this.props, super.key});
+
+  final DetalheOsViewProps props;
+
+  @override
+  State<DetalheOsView> createState() => _DetalheOsViewState();
+}
+
+class _DetalheOsViewState extends State<DetalheOsView> {
+  String? _aberta;
+
+  void _toggle(String id) =>
+      setState(() => _aberta = _aberta == id ? null : id);
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.props;
+    final prazo = detalheOsPrazo(p.wo, slaDueAt: p.slaDueAt, now: p.now);
+    final vehicle = p.vehicle;
+    return ErpScaffold(
+      key: const Key('detalhe-os'),
+      showAppBar: false,
+      body: Column(
+        children: [
+          DetalheOsHeader(props: p),
+          if (p.offline) const DetalheOsSemConexao(),
+          Expanded(
+            child: ListView(
+              key: const Key('detalhe-os-lista'),
+              padding: EdgeInsets.zero,
+              children: [
+                DetalheOsHero(props: p),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      DetalheOsAvisos(props: p),
+                      if (vehicle != null) ...[
+                        const DetalheOsSecao('Veículo'),
+                        DetalheOsVeiculoCard(vehicle: vehicle),
+                      ],
+                      const DetalheOsSecao('Local e agendamento'),
+                      DetalheOsLocalCard(props: p),
+                      if (prazo != null) DetalheOsPrazoCard(prazo: prazo),
+                      if (p.phone != null) ...[
+                        const DetalheOsSecao('Contato'),
+                        DetalheOsContatoCard(props: p),
+                      ],
+                      const DetalheOsSecao('Mais desta OS'),
+                      DetalheOsMais(
+                        props: p,
+                        aberta: _aberta,
+                        onToggle: _toggle,
+                      ),
+                      if (p.onUnableToStart != null)
+                        DetalheOsNaoFoiPossivel(onTap: p.onUnableToStart!),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          DetalheOsBarra(props: _comHistorico(p)),
+        ],
+      ),
+    );
+  }
+
+  /// "Ver histórico" abre a linha do histórico.
+  DetalheOsViewProps _comHistorico(DetalheOsViewProps p) =>
+      p.acao == DetalheOsAcao.verHistorico
+      ? detalheOsComAcao(p, () => _toggle('historico'))
+      : p;
+}
+
+/// As mesmas props com outra ação no toque da barra.
+DetalheOsViewProps detalheOsComAcao(
+  DetalheOsViewProps p,
+  VoidCallback onAcao,
+) => DetalheOsViewProps(
+  wo: p.wo,
+  now: p.now,
+  onBack: p.onBack,
+  onMap: p.onMap,
+  acao: p.acao,
+  historico: p.historico,
+  localizacao: p.localizacao,
+  vehicle: p.vehicle,
+  slaDueAt: p.slaDueAt,
+  offline: p.offline,
+  pendingSync: p.pendingSync,
+  stale: p.stale,
+  onRefresh: p.onRefresh,
+  conflictPanel: p.conflictPanel,
+  onAcao: onAcao,
+  onUnableToStart: p.onUnableToStart,
+  onServiceDoor: p.onServiceDoor,
+  onApprovalRequest: p.onApprovalRequest,
+  vistoria: p.vistoria,
+  atribuicao: p.atribuicao,
+);
