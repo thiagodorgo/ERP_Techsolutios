@@ -287,6 +287,7 @@ export const PERMISSION_CATALOG = [
   "damages:read",
   "damages:create",
   "damages:update",
+  "damages:approve_discount",
   "inventory_items:read",
   "inventory_items:create",
   "inventory_items:update",
@@ -494,6 +495,9 @@ export const DELEGATED_ONLY_PERMISSIONS = [
 // e platform_admin a recebem nominalmente (ver TENANT_ADMIN_PERMISSIONS e ROLE_PERMISSIONS.platform_admin).
 // B-LEG-M10-03b (R4 ramo A / R3) — `mobile:tow:intake` é catalog-only: nenhum papel a recebe por derivação
 // (nem super_admin, platform_admin ou tenant_admin); só a concessão nominal individual a entrega ao guincheiro.
+// B-FROTA-DANO-APROVACAO (D-DONO-1812-PERMISSOES-LEGADO) — `damages:approve_discount` nasce BLOQUEADA na
+// herança de super_admin e platform_admin (a decisão do desconto é só do administrador da organização);
+// tenant_admin a recebe por inserção nominal em `TENANT_ADMIN_PERMISSIONS` (ver abaixo).
 // B-FROTA-COMPRAS fatia (b) — as chaves da cotação de compra nascem bloqueadas (CA-08): nenhum administrador as deriva.
 export const PURCHASE_QUOTE_BORN_BLOCKED: ReadonlySet<Permission> = new Set<Permission>([
   "purchase_quotes:read",
@@ -507,6 +511,7 @@ export const DEFAULT_ADMIN_PERMISSIONS: Permission[] = PERMISSION_CATALOG.filter
     key !== "legacy_import:write" &&
     !LEGACY_MEDIA_UPLOAD_ADMIN_BORN_BLOCKED.has(key) &&
     !M01_ADMIN_BORN_BLOCKED.has(key) &&
+    key !== "damages:approve_discount" &&
     key !== "mobile:tow:intake" &&
     key !== "auction:send_lot" &&
     key !== "suppliers:workshop" &&
@@ -719,8 +724,12 @@ function insertAfter(
 // tenant_admin por inserção nominal logo após `legacy_import:write` (decisoes-dono.md:1742).
 const TENANT_ADMIN_PERMISSIONS = insertAfter(
   insertAfter(
-    withoutPresentationAdminKeys(
-      DEFAULT_ADMIN_PERMISSIONS.filter((permission) => !permission.startsWith("platform:")),
+    insertAfter(
+      withoutPresentationAdminKeys(
+        DEFAULT_ADMIN_PERMISSIONS.filter((permission) => !permission.startsWith("platform:")),
+      ),
+      "damages:approve_discount",
+      "damages:update",
     ),
     "legacy_import:write",
     "legacy_import:read_reconciliation",

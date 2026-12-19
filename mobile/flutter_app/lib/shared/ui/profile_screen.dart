@@ -2,8 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../core/appearance/app_appearance.dart';
-import '../../core/appearance/app_appearance_providers.dart';
 import '../../core/auth/auth_notifier.dart';
 import '../../core/auth/role_labels.dart';
 import '../../core/bootstrap/bootstrap_repository.dart';
@@ -14,6 +12,7 @@ import '../../core/sync/auto_sync_coordinator.dart';
 import '../../core/theme/theme_mode_notifier.dart';
 import '../../features/auth/auth_models.dart';
 import '../theme/erp_mobile_theme.dart';
+import '../theme/ps_cores.dart';
 import 'erp_components.dart';
 import 'erp_scaffold.dart';
 import 'mobile_kit.dart';
@@ -72,26 +71,8 @@ class ProfileScreen extends ConsumerWidget {
       showAppBar: false,
       body: Column(
         children: [
-          // Header branco com título centralizado (como no protótipo).
-          Container(
-            color: Colors.white,
-            padding: EdgeInsets.fromLTRB(
-              16,
-              MediaQuery.of(context).padding.top + 12,
-              16,
-              12,
-            ),
-            width: double.infinity,
-            child: const Text(
-              'Perfil',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 17,
-                fontWeight: FontWeight.w800,
-                color: ErpMobileTheme.ink,
-              ),
-            ),
-          ),
+          // Cabeçalho na cor do tema, com o filete embaixo (B-APP-TEMAS).
+          const _ProfileHeader(),
           Expanded(
             child: ListView(
               padding: const EdgeInsets.only(bottom: 20),
@@ -99,18 +80,18 @@ class ProfileScreen extends ConsumerWidget {
                 // ── Hero: avatar + nome + e-mail + papel · organização ──
                 // Full-width branco, como no protótipo (perfil.png).
                 Container(
-                  color: Colors.white,
+                  color: context.psCores.superficie,
                   width: double.infinity,
                   padding: const EdgeInsets.fromLTRB(16, 18, 16, 22),
                   child: Column(
                     children: [
                       CircleAvatar(
                         radius: 34,
-                        backgroundColor: ErpMobileTheme.primary,
+                        backgroundColor: context.psCores.acao,
                         child: Text(
                           _initials(email),
-                          style: const TextStyle(
-                            color: Colors.white,
+                          style: TextStyle(
+                            color: context.psCores.sobreAcao,
                             fontWeight: FontWeight.w800,
                             fontSize: 20,
                           ),
@@ -119,28 +100,28 @@ class ProfileScreen extends ConsumerWidget {
                       const SizedBox(height: 10),
                       Text(
                         displayName,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 18,
                           fontWeight: FontWeight.w800,
-                          color: ErpMobileTheme.ink,
+                          color: context.psCores.texto,
                         ),
                       ),
                       const SizedBox(height: 2),
                       Text(
                         email,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 12.5,
-                          color: ErpMobileTheme.inkMuted,
+                          color: context.psCores.textoMudo,
                         ),
                       ),
                       const SizedBox(height: 8),
                       Text(
                         '$rotuloDoPapel · $orgName',
                         textAlign: TextAlign.center,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 12.5,
                           fontWeight: FontWeight.w700,
-                          color: ErpMobileTheme.primary,
+                          color: context.psCores.link,
                         ),
                       ),
                     ],
@@ -172,11 +153,7 @@ class ProfileScreen extends ConsumerWidget {
 
                       // ── Aparência ──
                       const _SectionLabel('Aparência'),
-                      _AppearanceCard(ref: ref),
-                      const SizedBox(height: 12),
-                      // B-APP-APARENCIA (F1): a aparência de cada tela.
-                      const _SectionLabel('Telas'),
-                      const _ScreenAppearanceSection(),
+                      const _ThemeSelector(),
                       const SizedBox(height: 16),
 
                       // ── Segurança e sessão ──
@@ -193,8 +170,8 @@ class ProfileScreen extends ConsumerWidget {
                             label: 'Conectividade',
                             value: online ? 'Online' : 'Offline',
                             valueColor: online
-                                ? ErpMobileTheme.success
-                                : ErpMobileTheme.danger,
+                                ? context.psCores.sucesso
+                                : context.psCores.erro,
                           ),
                           _InfoRow(
                             label: 'Último sync',
@@ -207,13 +184,20 @@ class ProfileScreen extends ConsumerWidget {
                       const SizedBox(height: 20),
 
                       // ── Sair ──
+                      // Contornado, como na maquete aprovada (o fundo é o da
+                      // superfície; o vermelho fica na borda e no texto).
                       FilledButton.icon(
                         onPressed: () =>
                             ref.read(authStateProvider.notifier).logout(),
                         icon: const Icon(Icons.logout),
                         label: const Text('Sair'),
                         style: FilledButton.styleFrom(
-                          backgroundColor: ErpMobileTheme.danger,
+                          backgroundColor: context.psCores.superficie,
+                          foregroundColor: context.psCores.erro,
+                          side: BorderSide(
+                            color: context.psCores.erro,
+                            width: context.psCores.larguraBorda,
+                          ),
                         ),
                       ),
                     ],
@@ -266,10 +250,10 @@ class _SectionLabel extends StatelessWidget {
       padding: const EdgeInsets.only(bottom: 8, left: 2),
       child: Text(
         text,
-        style: const TextStyle(
+        style: TextStyle(
           fontSize: 12.5,
           fontWeight: FontWeight.w800,
-          color: ErpMobileTheme.inkMuted,
+          color: context.psCores.textoMudo,
         ),
       ),
     );
@@ -285,15 +269,19 @@ class _SectionCard extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: context.psCores.superficie,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: ErpMobileTheme.cardBorder),
+        border: Border.all(color: context.psCores.borda),
       ),
       child: Column(
         children: [
           for (var i = 0; i < children.length; i++) ...[
             if (i > 0)
-              const Divider(height: 1, thickness: 1, color: Color(0xFFF1F5F9)),
+              Divider(
+                height: 1,
+                thickness: 1,
+                color: context.psCores.superficie2,
+              ),
             children[i],
           ],
         ],
@@ -318,18 +306,19 @@ class _InfoRow extends StatelessWidget {
           Expanded(
             child: Text(
               label,
-              style: const TextStyle(
-                fontSize: 13,
-                color: ErpMobileTheme.inkMuted,
-              ),
+              style: TextStyle(fontSize: 13, color: context.psCores.textoMudo),
             ),
           ),
-          Text(
-            value,
-            style: TextStyle(
-              fontSize: 13.5,
-              fontWeight: FontWeight.w700,
-              color: valueColor ?? ErpMobileTheme.ink,
+          const SizedBox(width: 12),
+          Flexible(
+            child: Text(
+              value,
+              textAlign: TextAlign.end,
+              style: TextStyle(
+                fontSize: 13.5,
+                fontWeight: FontWeight.w700,
+                color: valueColor ?? context.psCores.texto,
+              ),
             ),
           ),
         ],
@@ -338,110 +327,391 @@ class _InfoRow extends StatelessWidget {
   }
 }
 
-class _NavRow extends StatelessWidget {
-  const _NavRow({required this.label, required this.onTap});
+/// O cabeçalho do Perfil: a faixa na cor do tema e, embaixo, o filete
+/// decorativo (o Alto contraste troca o filete por uma borda sólida).
+class _ProfileHeader extends StatelessWidget {
+  const _ProfileHeader();
 
-  final String label;
+  @override
+  Widget build(BuildContext context) {
+    final c = context.psCores;
+    final filete = c.filete;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          color: c.cabecalho,
+          padding: EdgeInsets.fromLTRB(
+            16,
+            MediaQuery.of(context).padding.top + 12,
+            16,
+            12,
+          ),
+          child: Semantics(
+            header: true,
+            child: Text(
+              'Perfil',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 20,
+                fontWeight: FontWeight.w700,
+                color: c.sobreCabecalho,
+              ),
+            ),
+          ),
+        ),
+        if (filete != null)
+          Container(
+            key: const Key('profile-header-filete'),
+            height: 3,
+            decoration: BoxDecoration(gradient: filete),
+          )
+        else
+          Container(height: 2, color: c.cabecalhoBorda),
+      ],
+    );
+  }
+}
+
+/// Perfil › Aparência: os três temas lado a lado (Claro, Escuro e Alto
+/// contraste). A escolha é pessoal: vale só para quem está logado, neste
+/// aparelho, no app inteiro (B-APP-TEMAS).
+class _ThemeSelector extends ConsumerWidget {
+  const _ThemeSelector();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final c = context.psCores;
+    final async = ref.watch(themeModeProvider);
+    final state = async.asData?.value;
+
+    if (state == null) {
+      return Semantics(
+        label: 'Lendo a sua escolha',
+        child: Column(
+          key: const Key('theme-loading'),
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                for (var i = 0; i < 3; i++) ...[
+                  if (i > 0) const SizedBox(width: 8),
+                  Expanded(
+                    child: Container(
+                      height: 112,
+                      decoration: BoxDecoration(
+                        color: c.superficie2,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+            const SizedBox(height: 10),
+            Text(
+              'Lendo a sua escolha',
+              style: TextStyle(fontSize: 12, color: c.textoMudo),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Semantics(
+          container: true,
+          label: 'Tema do app',
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (final mode in AppThemeMode.values) ...[
+                if (mode != AppThemeMode.values.first) const SizedBox(width: 8),
+                Expanded(
+                  child: _ThemeOptionCard(
+                    mode: mode,
+                    selected: state.mode == mode,
+                    onTap: () =>
+                        ref.read(themeModeProvider.notifier).setMode(mode),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(height: 10),
+        _ThemeStatusLine(state: state),
+        const SizedBox(height: 6),
+        Text(
+          'Escolha pessoal: vale só para você, neste aparelho, no app inteiro.',
+          key: const Key('theme-note'),
+          style: TextStyle(fontSize: 12, color: c.textoMudo),
+        ),
+      ],
+    );
+  }
+}
+
+class _ThemeOptionCard extends StatelessWidget {
+  const _ThemeOptionCard({
+    required this.mode,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final AppThemeMode mode;
+  final bool selected;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    return InkWell(
+    final c = context.psCores;
+    final caption = mode.caption;
+    final semanticLabel = [
+      mode.label,
+      ?caption,
+      if (selected) 'em uso',
+    ].join(', ');
+    final borderWidth = selected
+        ? (c.altoContraste ? 3.0 : 2.0)
+        : c.larguraBorda;
+    return Semantics(
+      inMutuallyExclusiveGroup: true,
+      checked: selected,
+      button: true,
+      label: semanticLabel,
+      excludeSemantics: true,
       onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
-        child: Row(
-          children: [
-            Expanded(
-              child: Text(
-                label,
-                style: const TextStyle(
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w700,
-                  color: ErpMobileTheme.ink,
+      child: PsFocusRing(
+        child: Material(
+          color: c.superficie,
+          borderRadius: BorderRadius.circular(12),
+          child: InkWell(
+            key: Key('theme-option-${mode.name}'),
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(12),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(minWidth: 48, minHeight: 48),
+              child: Container(
+                constraints: const BoxConstraints(minHeight: 112),
+                padding: const EdgeInsets.fromLTRB(8, 10, 8, 10),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: selected ? c.acao : c.borda,
+                    width: borderWidth,
+                  ),
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _ThemeThumbnail(cores: mode.cores),
+                    const SizedBox(height: 8),
+                    Text(
+                      mode.label,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: c.peso(FontWeight.w700),
+                        color: c.texto,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    if (selected)
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            width: 16,
+                            height: 16,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: c.acao,
+                            ),
+                            child: Icon(
+                              Icons.check,
+                              size: 12,
+                              color: c.sobreAcao,
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          Flexible(
+                            child: Text(
+                              'Em uso',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: c.peso(FontWeight.w600),
+                                color: c.texto,
+                              ),
+                            ),
+                          ),
+                        ],
+                      )
+                    else
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            switch (mode) {
+                              AppThemeMode.light => Icons.light_mode_outlined,
+                              AppThemeMode.dark => Icons.dark_mode_outlined,
+                              AppThemeMode.highContrast =>
+                                Icons.contrast_outlined,
+                            },
+                            size: 14,
+                            color: c.textoMudo,
+                          ),
+                          if (caption != null) ...[
+                            const SizedBox(width: 4),
+                            Flexible(
+                              child: Text(
+                                caption,
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: c.peso(FontWeight.w400),
+                                  color: c.textoMudo,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                  ],
                 ),
               ),
             ),
-            const Icon(
-              Icons.chevron_right,
-              size: 20,
-              color: ErpMobileTheme.inkFaint,
-            ),
-          ],
+          ),
         ),
       ),
     );
   }
 }
 
-/// Seletor de aparência — cards Sistema/Claro/Escuro/Contraste, fiel ao
-/// padrão de cartões do protótipo. Mantém o AppThemeMode existente.
-class _AppearanceCard extends ConsumerWidget {
-  const _AppearanceCard({required this.ref});
+/// A miniatura do tema: a faixa do cabeçalho, o corpo no fundo, uma linha na
+/// cor de ação e uma na cor da borda.
+class _ThemeThumbnail extends StatelessWidget {
+  const _ThemeThumbnail({required this.cores});
 
-  final WidgetRef ref;
+  final PsCores cores;
 
   @override
-  Widget build(BuildContext context, WidgetRef watchRef) {
-    final appTheme =
-        watchRef.watch(themeModeProvider).asData?.value ?? AppThemeMode.system;
+  Widget build(BuildContext context) {
+    return Container(
+      width: 64,
+      height: 40,
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        color: cores.fundo,
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: cores.borda, width: cores.larguraBorda),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(height: 10, color: cores.cabecalho),
+          const SizedBox(height: 6),
+          Container(
+            margin: const EdgeInsets.symmetric(horizontal: 6),
+            height: 4,
+            width: 30,
+            color: cores.acao,
+          ),
+          const SizedBox(height: 4),
+          Container(
+            margin: const EdgeInsets.symmetric(horizontal: 6),
+            height: 3,
+            width: 44,
+            color: cores.borda,
+          ),
+        ],
+      ),
+    );
+  }
+}
 
-    IconData iconFor(AppThemeMode mode) => switch (mode) {
-      AppThemeMode.system => Icons.settings_suggest_outlined,
-      AppThemeMode.light => Icons.light_mode_outlined,
-      AppThemeMode.dark => Icons.dark_mode_outlined,
-      AppThemeMode.highContrast => Icons.contrast_outlined,
-    };
+/// A linha de estado da escolha: lendo, guardando, guardado ou a faixa de
+/// atenção quando o aparelho não guardou.
+class _ThemeStatusLine extends StatelessWidget {
+  const _ThemeStatusLine({required this.state});
 
-    return Row(
-      children: [
-        for (final mode in AppThemeMode.values) ...[
-          if (mode != AppThemeMode.values.first) const SizedBox(width: 8),
-          Expanded(
-            child: InkWell(
-              onTap: () =>
-                  watchRef.read(themeModeProvider.notifier).setMode(mode),
-              borderRadius: BorderRadius.circular(12),
-              child: Container(
-                padding: const EdgeInsets.symmetric(vertical: 12),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(
-                    color: appTheme == mode
-                        ? ErpMobileTheme.primary
-                        : ErpMobileTheme.cardBorder,
-                    width: appTheme == mode ? 1.5 : 1,
-                  ),
-                ),
-                child: Column(
-                  children: [
-                    Icon(
-                      iconFor(mode),
-                      size: 18,
-                      color: appTheme == mode
-                          ? ErpMobileTheme.primary
-                          : ErpMobileTheme.inkMuted,
-                    ),
-                    const SizedBox(height: 5),
-                    Text(
-                      mode.label,
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontSize: 10.5,
-                        fontWeight: FontWeight.w700,
-                        color: appTheme == mode
-                            ? ErpMobileTheme.primary
-                            : ErpMobileTheme.inkMuted,
-                      ),
-                    ),
-                  ],
+  final ThemePreferenceState state;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.psCores;
+    if (state.persistenceStatus == ThemePersistenceStatus.sessionOnly) {
+      return Container(
+        key: const Key('theme-status-session-only'),
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(
+          color: c.atencaoFundo,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: c.atencao, width: c.larguraBorda),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(Icons.warning_amber_outlined, size: 18, color: c.atencao),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'Não foi possível guardar a escolha neste aparelho. Ela vale até fechar o app.',
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: c.peso(FontWeight.w400),
+                  color: c.texto,
                 ),
               ),
             ),
+          ],
+        ),
+      );
+    }
+    final (
+      IconData? icon,
+      String? text,
+      Key key,
+    ) = switch (state.persistenceStatus) {
+      ThemePersistenceStatus.saving => (
+        null,
+        'Guardando a escolha…',
+        const Key('theme-status-saving'),
+      ),
+      ThemePersistenceStatus.saved => (
+        Icons.check_circle_outline,
+        'Guardado neste aparelho.',
+        const Key('theme-status-saved'),
+      ),
+      _ when state.readFailed => (
+        Icons.info_outline,
+        'Não foi possível ler a escolha guardada. O app abriu no Claro.',
+        const Key('theme-status-read-failed'),
+      ),
+      _ => (null, null, const Key('theme-status-idle')),
+    };
+    if (text == null) return SizedBox.shrink(key: key);
+    return Semantics(
+      liveRegion: true,
+      child: Row(
+        key: key,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (icon != null) ...[
+            Icon(icon, size: 16, color: c.textoMudo),
+            const SizedBox(width: 6),
+          ],
+          Expanded(
+            child: Text(
+              text,
+              style: TextStyle(fontSize: 12, color: c.textoMudo),
+            ),
           ),
         ],
-      ],
+      ),
     );
   }
 }
@@ -486,100 +756,47 @@ class _ExpiredSessionView extends StatelessWidget {
   }
 }
 
-// ── B-APP-APARENCIA (F1) ──────────────────────────────────────────────────────
-
-/// Perfil › Privacidade › "Localização" na aparência que a pessoa escolheu para
-/// a tela de localização (a mesma chave: uma escolha muda as três peças
-/// juntas; Emenda 1, A1). A: igual à "Trocar de organização"; B: com o selo da
-/// situação; C: com ícone e a situação embaixo do título.
+/// Perfil › Privacidade › "Localização": o selo com a situação da decisão
+/// (o layout único; B-APP-TEMAS fixou o da antiga opção B).
 class _PrivacyLocationRow extends ConsumerWidget {
   const _PrivacyLocationRow();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final appearance =
-        ref
-            .watch(screenAppearanceProvider(kLocationConsentAppearanceKey))
-            .asData
-            ?.value ??
-        AppAppearance.a;
-    void open() => context.push('/location');
-    if (appearance == AppAppearance.a) {
-      return _NavRow(label: 'Localização', onTap: open);
-    }
+    final c = context.psCores;
     final situation = _LocationSituation.of(
       ref.watch(locationConsentStatusProvider).asData?.value,
     );
-    final isC = appearance == AppAppearance.c;
     return Semantics(
       button: true,
-      label: 'Localização. ${isC ? situation.line : situation.short}',
+      label: 'Localização. ${situation.short}',
       excludeSemantics: true,
       child: InkWell(
-        key: Key('profile-location-row-${appearance.letter}'),
-        onTap: open,
+        key: const Key('profile-location-row'),
+        onTap: () => context.push('/location'),
         child: ConstrainedBox(
           constraints: const BoxConstraints(minHeight: 48),
           child: Padding(
-            padding: EdgeInsets.symmetric(
-              horizontal: 14,
-              vertical: isC ? 10 : 13,
-            ),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
             child: Row(
               children: [
-                if (isC) ...[
-                  Container(
-                    width: 32,
-                    height: 32,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: MobilePill.colorsFor(PillTone.info).$1,
-                    ),
-                    child: const Icon(
-                      Icons.location_on_outlined,
-                      size: 18,
-                      color: ErpMobileTheme.primary,
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                ],
                 Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        'Localização',
-                        style: TextStyle(
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w700,
-                          color: ErpMobileTheme.ink,
-                        ),
-                      ),
-                      if (isC)
-                        Text(
-                          situation.line,
-                          key: const Key('profile-location-line'),
-                          style: const TextStyle(
-                            fontSize: 12,
-                            color: ErpMobileTheme.inkMuted,
-                          ),
-                        ),
-                    ],
+                  child: Text(
+                    'Localização',
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w700,
+                      color: c.texto,
+                    ),
                   ),
                 ),
-                if (!isC) ...[
-                  MobilePill(
-                    key: const Key('profile-location-pill'),
-                    label: situation.short,
-                    tone: situation.tone,
-                  ),
-                  const SizedBox(width: 6),
-                ],
-                const Icon(
-                  Icons.chevron_right,
-                  size: 20,
-                  color: ErpMobileTheme.inkFaint,
+                MobilePill(
+                  key: const Key('profile-location-pill'),
+                  label: situation.short,
+                  tone: situation.tone,
                 ),
+                const SizedBox(width: 6),
+                Icon(Icons.chevron_right, size: 20, color: c.textoMudo),
               ],
             ),
           ),
@@ -589,171 +806,32 @@ class _PrivacyLocationRow extends ConsumerWidget {
   }
 }
 
-/// A situação da decisão de localização na linha do Perfil (B e C): as 4 da
-/// maquete (Pendente, Permitido, Aceite retirado, Aviso não aceito), com os
-/// textos da tela de localização.
+/// A situação da decisão de localização na linha do Perfil: as 4 da maquete
+/// (Pendente, Permitido, Aceite retirado, Aviso não aceito).
 class _LocationSituation {
-  const _LocationSituation(this.short, this.line, this.tone);
+  const _LocationSituation(this.short, this.tone);
 
   factory _LocationSituation.of(LocationConsentStatus? status) {
     final kind = status?.kind;
     if (status == null || status.needsDecision || kind == null) {
-      return const _LocationSituation(
-        'Pendente',
-        'Aceite o aviso na entrada para continuar usando o app.',
-        PillTone.warning,
-      );
+      return const _LocationSituation('Pendente', PillTone.warning);
     }
     return switch (kind) {
       LocationConsentDecisionKind.granted => const _LocationSituation(
         'Permitido',
-        'Permitido durante o uso do app.',
         PillTone.done,
       ),
-      LocationConsentDecisionKind.revoked => _LocationSituation(
+      LocationConsentDecisionKind.revoked => const _LocationSituation(
         'Aceite retirado',
-        locationConsentDeclineLine(kind),
         PillTone.neutral,
       ),
-      LocationConsentDecisionKind.declined => _LocationSituation(
+      LocationConsentDecisionKind.declined => const _LocationSituation(
         'Aviso não aceito',
-        locationConsentDeclineLine(kind),
         PillTone.neutral,
       ),
     };
   }
 
   final String short;
-  final String line;
   final PillTone tone;
-}
-
-/// Perfil › Aparência › Telas: uma linha por tela do registro, que abre logo
-/// abaixo as 3 opções (`RadioGroup`), com o selo "padrão" e a nota do web. Um
-/// detalhe aberto por vez (`D-PADRAO-BLOCOS-CLICAVEIS`).
-class _ScreenAppearanceSection extends ConsumerStatefulWidget {
-  const _ScreenAppearanceSection();
-
-  @override
-  ConsumerState<_ScreenAppearanceSection> createState() =>
-      _ScreenAppearanceSectionState();
-}
-
-class _ScreenAppearanceSectionState
-    extends ConsumerState<_ScreenAppearanceSection> {
-  String? _openScreen;
-
-  void _toggle(AppAppearanceScreen screen) => setState(() {
-    _openScreen = _openScreen == screen.key ? null : screen.key;
-  });
-
-  Future<void> _choose(AppAppearanceScreen screen, AppAppearance value) async {
-    final saved = await ref
-        .read(appAppearancePrefsProvider.notifier)
-        .setScreen(screen.key, value);
-    if (!mounted) return;
-    if (!saved) _showNotSavedSnackBar(context);
-  }
-
-  void _showNotSavedSnackBar(BuildContext context) {
-    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-      const SnackBar(
-        key: Key('aparencia-nao-guardada'),
-        content: Text(
-          'Não foi possível guardar a escolha neste aparelho. Ela vale até fechar o app.',
-        ),
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final prefs =
-        ref.watch(appAppearancePrefsProvider).asData?.value ??
-        const <String, AppAppearance>{};
-    return _SectionCard(
-      children: [
-        for (final screen in appAppearanceScreens)
-          MobileExpandableRow(
-            key: Key('aparencia-tela-${screen.key}'),
-            title: screen.label,
-            meta:
-                ' · ${screen.metaOf(resolveAppAppearance(prefs, screen.key))}',
-            expanded: _openScreen == screen.key,
-            onToggle: () => _toggle(screen),
-            detail: _ScreenAppearanceOptions(
-              screen: screen,
-              chosen: resolveAppAppearance(prefs, screen.key),
-              onChanged: (value) => _choose(screen, value),
-            ),
-          ),
-      ],
-    );
-  }
-}
-
-class _ScreenAppearanceOptions extends StatelessWidget {
-  const _ScreenAppearanceOptions({
-    required this.screen,
-    required this.chosen,
-    required this.onChanged,
-  });
-
-  final AppAppearanceScreen screen;
-  final AppAppearance chosen;
-  final ValueChanged<AppAppearance> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    final fallback = defaultAppAppearanceFor(screen.key);
-    return Semantics(
-      container: true,
-      label: screen.label,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(4, 4, 4, 10),
-        // O detalhe da `MobileExpandableRow` tem fundo próprio: o `Material`
-        // transparente deixa a tinta e o fundo dos `RadioListTile` visíveis
-        // por cima dele (assert do `ListTile` no Flutter 3.47).
-        child: Material(
-          type: MaterialType.transparency,
-          child: RadioGroup<AppAppearance>(
-            groupValue: chosen,
-            onChanged: (value) {
-              if (value != null) onChanged(value);
-            },
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                for (final option in screen.options)
-                  RadioListTile<AppAppearance>(
-                    key: Key(
-                      'aparencia-opcao-${screen.key}-${option.value.letter}',
-                    ),
-                    value: option.value,
-                    title: Text(
-                      '${option.value.letter} · ${option.label}',
-                      style: const TextStyle(
-                        fontSize: 13.5,
-                        color: ErpMobileTheme.ink,
-                      ),
-                    ),
-                    secondary: option.value == fallback
-                        ? const MobilePill(label: 'padrão')
-                        : null,
-                  ),
-                const Padding(
-                  padding: EdgeInsets.fromLTRB(12, 6, 12, 0),
-                  child: Text(
-                    'Escolha pessoal: vale só para você, nesta organização e neste aparelho.',
-                    key: Key('aparencia-nota-pessoal'),
-                    style: TextStyle(fontSize: 12, color: Color(0xFF475569)),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
 }

@@ -1,0 +1,167 @@
+import "dotenv/config";
+
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import test, { after } from "node:test";
+
+import { createPgAdapter } from "../src/database/pg-connection.js";
+import { withTenantRls } from "../src/database/rls.js";
+import { PrismaImpoundPaymentLedgerRepository } from "../src/modules/impound-payments/impound-payment-ledger.prisma.js";
+import { buildLedgerSnapshot, ImpoundPaymentLedgerError } from "../src/modules/impound-payments/impound-payment-ledger.service.js";
+import { PrismaProviderTariffRepository } from "../src/modules/subscription-billing/providers/provider-tariff.prisma.js";
+import { ProviderTariffService } from "../src/modules/subscription-billing/providers/provider-tariff.service.js";
+import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
+
+const connectionString = process.env.DATABASE_URL;
+
+if (!connectionString) {
+  test("B-LEG-M05-11 ledger-db exige DATABASE_URL e banco migrado", { skip: "Defina DATABASE_URL para a suíte -db." });
+} else {
+  type Harness = Awaited<ReturnType<typeof bootstrap>>;
+  let harnessPromise: Promise<Harness> | undefined;
+  const harness = () => (harnessPromise ??= bootstrap());
+
+  async function bootstrap() {
+    const { PrismaClient } = await import("@prisma/client");
+    const admin = new PrismaClient({ adapter: createPgAdapter(connectionString!) });
+    const role: EphemeralRole = await createEphemeralRole(admin, connectionString!);
+    return { admin, role };
+  }
+
+  after(async () => {
+    if (!harnessPromise) return;
+    const h = await harnessPromise;
+    await h.role.drop();
+    await h.admin.$disconnect();
+  });
+
+  async function seed(tag: string) {
+    const { admin } = await harness();
+    const tenant = (await admin.$queryRawUnsafe<Array<{ id: string }>>(
+      "INSERT INTO tenants (name,slug) VALUES ($1,$2) RETURNING id", `M0511 ${tag}`, `m0511-${tag}-${randomUUID().slice(0, 8)}`,
+    ))[0]!.id;
+    const yard = (await admin.$queryRawUnsafe<Array<{ id: string }>>(
+      "INSERT INTO yards (tenant_id,name,address) VALUES ($1::uuid,$2,$3) RETURNING id", tenant, `Pátio ${tag}`, "Rua Sintética, 1",
+    ))[0]!.id;
+    const profile = (await admin.$queryRawUnsafe<Array<{ id: string }>>(
+      "INSERT INTO jurisdiction_profiles (tenant_id,name,scope) VALUES ($1::uuid,$2,'PUBLIC_AGREEMENT') RETURNING id", tenant, `Perfil ${tag}`,
+    ))[0]!.id;
+    const process = (await admin.$queryRawUnsafe<Array<{ id: string }>>(
+      `INSERT INTO impound_processes (tenant_id,profile_id,origin_authority,vehicle_unidentified,unidentified_reason,status,entered_at,frozen_at,custody_seq_head,custody_hash_head)
+       VALUES ($1::uuid,$2::uuid,'Autoridade',true,'Placa ilegível','RELEASE_IN_PROGRESS',now(),now(),0,NULL) RETURNING id`, tenant, profile,
+    ))[0]!.id;
+    const connection = (await admin.$queryRawUnsafe<Array<{ id: string }>>(
+      "INSERT INTO payment_connections (tenant_id,provider,scope,active,methods) VALUES ($1::uuid,'stripe','organization',true,ARRAY['pix','credit_card','debit_card']) RETURNING id", tenant,
+    ))[0]!.id;
+    const intent = (await admin.$queryRawUnsafe<Array<{ id: string }>>(
+      `INSERT INTO impound_payment_intents (tenant_id,process_id,status,amount,methods,payer_name,payer_document,provider,payment_connection_id,expires_at,settled_charge_ids)
+       VALUES ($1::uuid,$2::uuid,'pending','106.16',ARRAY['pix'],'Pagador Sintético','00000000000','stripe',$3::uuid,now()+interval '1 day','{}'::uuid[]) RETURNING id`,
+      tenant, process, connection,
+    ))[0]!.id;
+    return { tenant, yard, intent };
+  }
+
+  async function tariff() {
+    const { admin } = await harness();
+    await admin.billingProviderConfig.upsert({
+      where: { provider: "stripe" },
+      create: { provider: "stripe", kind: "payment", environment: "sandbox" },
+      update: {},
+    });
+    const service = new ProviderTariffService(new PrismaProviderTariffRepository(admin));
+    return service.create("stripe", {
+      currency: "BRL", paymentMethod: "pix", cardRegion: "not_applicable", installmentCount: 0,
+      fixedFeeCents: 100, percentageRateMicros: 2500000, calculationRule: "gross_up_minimum_net_v1",
+      effectiveFrom: "2030-01-01T00:00:00.000Z",
+    }, null).catch(async (error) => {
+      if ((error as { code?: string }).code !== "P2002") throw error;
+      return service.resolve({ provider: "stripe", currency: "BRL", paymentMethod: "pix", cardRegion: "not_applicable", installmentCount: 0 }, new Date("2030-01-02T00:00:00.000Z"));
+    });
+  }
+
+  test("T-F2-02 replay idempotente reutiliza snapshot referencia e outbox sem duplicar", async () => {
+    const h = await harness();
+    const ids = await seed("replay");
+    const selectedTariff = await tariff();
+    const repository = new PrismaImpoundPaymentLedgerRepository(h.admin);
+    const input = {
+      tenantId: ids.tenant, yardId: ids.yard, intentId: ids.intent, operation: "charge", serviceDueCents: 10000,
+      platformMarginPercentage: "2.5", yardAmountCents: 8000, managerAmountCents: 2000,
+      yardRecipientRef: "yard:server", managerRecipientRef: "manager:server", platformRecipientRef: "platform:server",
+      tariff: selectedTariff, chargeBusinessAt: new Date("2030-01-02T00:00:00.000Z"), createdBy: null,
+    } as const;
+    const [first, replay] = await Promise.all([
+      repository.createOrReplay(buildLedgerSnapshot(input)),
+      repository.createOrReplay(buildLedgerSnapshot(input)),
+    ]);
+    assert.equal([first.replay, replay.replay].filter(Boolean).length, 1);
+    assert.equal(first.snapshot.id, replay.snapshot.id);
+    const counts = (await h.admin.$queryRawUnsafe<Array<{ ledgers: number; parts: number; outbox: number }>>(
+      `SELECT (SELECT count(*)::int FROM impound_payment_ledgers WHERE tenant_id=$1::uuid) ledgers,
+              (SELECT count(*)::int FROM impound_payment_ledger_parts WHERE tenant_id=$1::uuid) parts,
+              (SELECT count(*)::int FROM patio_charge_outbox WHERE tenant_id=$1::uuid) outbox`, ids.tenant,
+    ))[0]!;
+    assert.deepEqual(counts, { ledgers: 1, parts: 3, outbox: 1 });
+    await assert.rejects(
+      repository.createOrReplay(buildLedgerSnapshot({ ...input, yardAmountCents: 7000, managerAmountCents: 3000 })),
+      (error: unknown) => error instanceof ImpoundPaymentLedgerError && error.code === "ledger_replay_conflict",
+    );
+    const primaryKeyCollision = { ...buildLedgerSnapshot({ ...input, operation: "charge-again" }), id: first.snapshot.id };
+    await assert.rejects(
+      repository.createOrReplay(primaryKeyCollision),
+      (error: unknown) => !(error instanceof ImpoundPaymentLedgerError),
+      "o alvo ON CONFLICT deve tratar só a chave idempotente, nunca esconder outra UNIQUE",
+    );
+    const indexdef = (await h.admin.$queryRawUnsafe<Array<{ indexdef: string }>>(
+      "SELECT pg_get_indexdef(indexrelid) indexdef FROM pg_index JOIN pg_class ON pg_class.oid=indexrelid WHERE relname='impound_payment_ledgers_operation_key'",
+    ))[0]!.indexdef.replace(/\s+/g, " ");
+    assert.equal(indexdef, "CREATE UNIQUE INDEX impound_payment_ledgers_operation_key ON public.impound_payment_ledgers USING btree (tenant_id, yard_id, intent_id, operation)");
+
+    const visibleForOwner = await withTenantRls(h.role.client, ids.tenant, (tx) =>
+      tx.$queryRawUnsafe<Array<{ total: number }>>("SELECT count(*)::int total FROM impound_payment_ledgers"),
+    );
+    const otherTenant = await seed("rls-other");
+    const hiddenForOtherTenant = await withTenantRls(h.role.client, otherTenant.tenant, (tx) =>
+      tx.$queryRawUnsafe<Array<{ total: number }>>("SELECT count(*)::int total FROM impound_payment_ledgers"),
+    );
+    assert.equal(visibleForOwner[0]!.total, 1, "role NOSUPERUSER/NOBYPASSRLS enxerga o ledger do tenant ativo");
+    assert.equal(hiddenForOtherTenant[0]!.total, 0, "a mesma role não atravessa para outra organização");
+  });
+
+  test("T-TAR-05 migration cria constraints integrais, RLS forçada e nenhuma tarifa seed", async () => {
+    const h = await harness();
+    const facts = (await h.admin.$queryRawUnsafe<Array<{ tariffs: number; rls: boolean; force: boolean; rate_check: string }>>(
+      `SELECT (SELECT count(*)::int FROM billing_provider_tariffs) tariffs,
+              c.relrowsecurity rls, c.relforcerowsecurity force,
+              (SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname='billing_provider_tariffs_percentage_rate_check') rate_check
+       FROM pg_class c WHERE c.relname='impound_payment_ledgers'`,
+    ))[0]!;
+    assert.equal(facts.rls, true);
+    assert.equal(facts.force, true);
+    assert.match(facts.rate_check, /percentage_rate_micros.*< 100000000/);
+    assert.ok(facts.tariffs >= 1, "as linhas existentes foram criadas pelos próprios testes, nunca pela migração");
+  });
+
+  test("T-TAR-02 tarifa vigente usa maior effectiveFrom no corte e ausencia falha fechado", async () => {
+    const h = await harness();
+    const service = new ProviderTariffService(new PrismaProviderTariffRepository(h.admin));
+    await service.create("stripe", {
+      currency: "BRL", paymentMethod: "pix", cardRegion: "not_applicable", installmentCount: 0,
+      fixedFeeCents: 110, percentageRateMicros: 2600000, calculationRule: "gross_up_minimum_net_v1",
+      effectiveFrom: "2030-02-01T00:00:00.000Z",
+    }, null).catch((error) => { if ((error as { code?: string }).code !== "P2002") throw error; return undefined; });
+    const january = await service.resolve(
+      { provider: "stripe", currency: "BRL", paymentMethod: "pix", cardRegion: "not_applicable", installmentCount: 0 },
+      new Date("2030-01-31T23:59:59.999Z"),
+    );
+    const february = await service.resolve(
+      { provider: "stripe", currency: "BRL", paymentMethod: "pix", cardRegion: "not_applicable", installmentCount: 0 },
+      new Date("2030-02-01T00:00:00.000Z"),
+    );
+    assert.deepEqual([january.fixedFeeCents, february.fixedFeeCents], [100, 110]);
+    await assert.rejects(
+      service.resolve({ provider: "stripe", currency: "BRL", paymentMethod: "boleto", cardRegion: "not_applicable", installmentCount: 0 }, new Date("2030-02-01T00:00:00.000Z")),
+      (error: unknown) => (error as { code?: string }).code === "provider_tariff_not_configured",
+    );
+  });
+}

@@ -604,6 +604,7 @@ async function createDamage(ctx: UploadApiContext): Promise<string> {
       data: "2026-09-06",
       gravidade: "moderada",
       descricao: "Dano o6r07b",
+      in_garage: true, // B-FROTA-DANO-APROVACAO: todo dano novo declara motorista ou "em garagem"; só arranjo
     },
   });
   assert.equal(created.status, 201, JSON.stringify(created.body));

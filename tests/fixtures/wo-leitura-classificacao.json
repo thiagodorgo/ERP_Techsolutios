@@ -133,20 +133,16 @@
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/damages": {
-    "classe": "SEM-DADO-DE-OS",
-    "pendencia": "P-WO-LEITURA-ID-EM-FROTA"
+    "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/damages/:damageId": {
-    "classe": "SEM-DADO-DE-OS",
-    "pendencia": "P-WO-LEITURA-ID-EM-FROTA"
+    "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/damages/:damageId/attachments": {
-    "classe": "SEM-DADO-DE-OS",
-    "pendencia": "P-WO-LEITURA-ID-EM-FROTA"
+    "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/damages/:damageId/attachments/:attachmentId/download": {
-    "classe": "SEM-DADO-DE-OS",
-    "pendencia": "P-WO-LEITURA-ID-EM-FROTA"
+    "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/dashboard/summary": {
     "classe": "AGREGADO·ESCOPO",
@@ -259,10 +255,10 @@
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/fines": {
-    "classe": "SEM-DADO-DE-OS"
+    "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/fines/:fineId": {
-    "classe": "SEM-DADO-DE-OS"
+    "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/fines/:id/payable": {
     "classe": "NAO-ALCANCADA"
@@ -280,12 +276,10 @@
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/fuel-logs": {
-    "classe": "SEM-DADO-DE-OS",
-    "pendencia": "P-WO-LEITURA-ID-EM-FROTA"
+    "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/fuel-logs/:fuelLogId": {
-    "classe": "SEM-DADO-DE-OS",
-    "pendencia": "P-WO-LEITURA-ID-EM-FROTA"
+    "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/fuel-logs/:id/payable": {
     "classe": "NAO-ALCANCADA"
@@ -538,19 +532,19 @@
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/maintenance-orders": {
-    "classe": "SEM-DADO-DE-OS"
+    "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/maintenance-orders/:id/payable": {
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/maintenance-orders/:maintenanceOrderId": {
-    "classe": "SEM-DADO-DE-OS"
+    "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/maintenance-orders/:maintenanceOrderId/items": {
-    "classe": "SEM-DADO-DE-OS"
+    "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/maintenance-orders/odometer-suggestion": {
-    "classe": "SEM-DADO-DE-OS"
+    "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/me": {
     "classe": "SEM-DADO-DE-OS"
@@ -731,6 +725,15 @@
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/platform/billing/providers/:provider": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/platform/billing/providers/:provider/tariffs": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/platform/billing/reconciliations": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/platform/billing/reconciliations/:id": {
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/platform/billing/statements": {
@@ -1016,10 +1019,10 @@
     "classe": "SEM-DADO-DE-OS"
   },
   "GET /api/v1/vehicles": {
-    "classe": "SEM-DADO-DE-OS"
+    "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/vehicles/:vehicleId": {
-    "classe": "SEM-DADO-DE-OS"
+    "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/work-orders": {
     "classe": "LISTA·FILTRO-SERVIDOR",
