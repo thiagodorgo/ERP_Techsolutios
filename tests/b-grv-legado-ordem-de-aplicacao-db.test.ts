@@ -47,7 +47,7 @@ const FISCAL_KEY = "screen:finance.fiscalDocuments";
 
 // B-MF-1: a ordem de entrada nasce do PISO congelado (tests/fixtures/migration-entry-order-frozen.json). O sha256 do
 // piso é cravado aqui (M1 tira um nome do piso e quebra nesta asserção); a ordem histórica é ancorada em M2.
-const PISO_SHA = "e65fb510d00ad702ac9addecc3a00b3a5af891d8f62af12b2c8c41e6ffff33d6";
+const PISO_SHA = "6e5c5935b311275856fb421d5c92f34b088ead01e5bacd78db674560bd28b905";
 // M2 (âncora): na ordem de ENTRADA cronológica, `20261218150000_add_legacy_media_upload_progress` entrou ANTES de
 // `20261218120000_legacy_custody_signed_events` (o carimbo 12:00 não é a hora de entrada). TROCA DE MUTAÇÃO:
 // `inputOrder` só lexical (sem piso) põe o 12:00 na frente do 15:00 e quebra o teste "o piso preserva a ordem histórica".

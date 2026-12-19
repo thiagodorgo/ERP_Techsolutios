@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "congeladaEm": "b92a09abedefb7d2b53c0c5c1e2d22b8925f5a7f",
+  "congeladaEm": "f0d9fe1c0ffaab79893943eb13f9b560962fd27b",
   "inputOrder": [
     "20260521000000_init_core_saas",
     "20260527000000_add_user_role_assignments",
@@ -285,6 +285,7 @@
     "20261218150000_add_legacy_media_upload_progress",
     "20261218120000_legacy_custody_signed_events",
     "20261218160000_fiscal_action_permissions",
+    "20261219030000_fleet_rdv_effect",
     "20261218200000_grant_authority_credentials_screen",
     "20261218110000_legacy_import_tenant_lease",
     "20261218200000_add_purchase_quote",

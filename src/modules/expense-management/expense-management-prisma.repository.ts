@@ -1,6 +1,10 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
+import { canAccessScopedResource, resolveActorAccessScope } from "../core-saas/access-scope/user-access-scope.js";
+import { PrismaFuelLogRepository } from "../fuel-logs/fuel-log-prisma.repository.js";
+import { FuelLogService } from "../fuel-logs/fuel-log.service.js";
+import { FuelLogError } from "../fuel-logs/fuel-log.types.js";
 import {
   SyncActionAlreadyClaimedError,
   findCompatibleSyncReceipts,
@@ -30,6 +34,7 @@ import type {
   MobileActionReceipt,
   UpdateExpenseReportInput,
 } from "./expense-management.types.js";
+import { ExpenseManagementError } from "./expense-management.types.js";
 import type {
   ExpenseManagementRepository,
   ExpenseSyncTransactionRepository,
@@ -167,6 +172,7 @@ export class PrismaExpenseManagementRepository implements ExpenseSyncTransaction
   }
 
   async addItem(input: CreateExpenseItemInput): Promise<ExpenseItem> {
+    await assertExpenseVehicle(this.client, input);
     const item = await this.client.expenseItem.create({
       data: {
         tenant_id: input.tenantId,
@@ -180,12 +186,18 @@ export class PrismaExpenseManagementRepository implements ExpenseSyncTransaction
         km: input.km ?? null,
         notes: input.notes ?? null,
         policy_flags: input.policyFlags ? toJsonObject(input.policyFlags) : undefined,
+        vehicle_id: input.vehicleId ?? null,
+        fuel_liters: input.fuelLiters ?? null,
+        odometer_km: input.odometerKm ?? null,
+        damage_description: input.damageDescription ?? null,
       },
     });
 
+    const routed = await routeExpenseDestination(this.client, input, item);
+
     await this.recalculatePersistedReport(input.tenantId, input.reportId);
 
-    return mapItemRecord(item);
+    return mapItemRecord(routed);
   }
 
   // B-RDV-COMPROVANTE — comprovante: item por relatório, criação e leitura do registro persistido.
@@ -207,6 +219,31 @@ export class PrismaExpenseManagementRepository implements ExpenseSyncTransaction
         file_key: input.fileKey ?? null,
       },
     });
+    const item = await this.client.expenseItem.findFirst({
+      where: { tenant_id: input.tenantId, id: input.itemId },
+      select: { report_id: true, category_key: true, fleet_effect_kind: true, fleet_effect_id: true },
+    });
+    // B-FROTA-RDV — o anexo do Dano da Frota só nasce do comprovante GUARDADO (`uploaded`) e é uma REFERÊNCIA ao
+    // comprovante: sem `storage_key`/`storage_provider`, para que apagar o anexo no módulo de Danos nunca apague o
+    // arquivo auditável do RDV (o delete de anexo remove o objeto quando há chave).
+    if (
+      input.uploadStatus === "uploaded"
+      && item?.category_key === "damage"
+      && item.fleet_effect_kind === "damage"
+      && item.fleet_effect_id
+    ) {
+      await this.client.damageAttachment.create({
+        data: {
+          tenant_id: input.tenantId,
+          damage_id: item.fleet_effect_id,
+          file_url: `/api/v1/expense-reports/${item.report_id}/items/${input.itemId}/receipt/file`,
+          mime_type: input.mimeType,
+          checksum_sha256: input.localHash,
+          metadata: { source: "expense_receipt", receiptId: receipt.id },
+          created_by: input.actorUserId ?? null,
+        },
+      });
+    }
     return mapExpenseReceiptRecord(receipt);
   }
 
@@ -270,7 +307,8 @@ export class PrismaExpenseManagementRepository implements ExpenseSyncTransaction
 
   async claimMobileActionReceipt(input: ClaimMobileActionReceiptInput): Promise<SyncClaim> {
     try {
-      await this.client.mobileActionReceipt.create({
+      const tx = this.client;
+      await tx.mobileActionReceipt.create({
         data: {
           tenant_id: input.tenantId,
           client_action_id: input.receiptKey,
@@ -500,6 +538,149 @@ function mapPolicyRecord(record: Prisma.ExpensePolicyGetPayload<Record<string, n
   };
 }
 
+/**
+ * B-FROTA-RDV — a viatura do gasto é da organização do ator autenticado (tenant-first), conferida ANTES de qualquer
+ * escrita: viatura de outra organização responde o mesmo 404 de recurso inexistente e não grava nada.
+ */
+async function assertExpenseVehicle(tx: PrismaExecutor, input: CreateExpenseItemInput): Promise<void> {
+  const vehicleId = input.vehicleId;
+  if (!vehicleId) return;
+  const actor = { tenantId: input.tenantId };
+  const vehicle = await tx.vehicle.findFirst({
+    where: { tenant_id: actor.tenantId, id: vehicleId },
+    select: { id: true },
+  });
+  if (!vehicle) {
+    throw new ExpenseManagementError(404, "EXPENSE_NOT_FOUND", "not_found", "Expense resource was not found.");
+  }
+}
+
+async function routeExpenseDestination(
+  tx: PrismaExecutor,
+  input: CreateExpenseItemInput,
+  item: Prisma.ExpenseItemGetPayload<Record<string, never>>,
+): Promise<Prisma.ExpenseItemGetPayload<Record<string, never>>> {
+  const tenant = await tx.tenant.findUnique({
+    where: { id: input.tenantId },
+    select: { modules: true },
+  });
+  const modules = tenant?.modules ?? [];
+  const hasVehicles = modules.includes("vehicles");
+  const expenseOnly = item;
+  if (!hasVehicles) return expenseOnly;
+  if (input.categoryKey !== "fuel" && input.categoryKey !== "damage") return expenseOnly;
+
+  // Sem viatura escolhida (ex.: lista de viaturas indisponível offline), o gasto fica só no RDV: a despesa do
+  // campo nunca é recusada por falta do destino de Frota.
+  const vehicleId = input.vehicleId;
+  if (!vehicleId) return expenseOnly;
+  const report = await tx.expenseReport.findFirst({
+    where: { tenant_id: input.tenantId, id: input.reportId },
+    select: { work_order_id: true },
+  });
+  if (!report) {
+    throw new ExpenseManagementError(404, "EXPENSE_NOT_FOUND", "not_found", "Expense resource was not found.");
+  }
+  if (report.work_order_id) {
+    // Alcance do ator sobre a OS do RDV (pátio, filial, equipe), pelo predicado fail-closed compartilhado.
+    const [workOrder, process, scopeRows] = await Promise.all([
+      tx.workOrder.findFirst({
+        where: { tenant_id: input.tenantId, id: report.work_order_id },
+        select: { team_id: true },
+      }),
+      tx.impoundProcess.findFirst({
+        where: { tenant_id: input.tenantId, service_order_id: report.work_order_id },
+        select: { yard_id: true, branch_id: true },
+      }),
+      tx.userAccessScope.findMany({
+        where: { tenant_id: input.tenantId, user_id: input.actorUserId },
+        select: { scope_type: true, yard_id: true, branch_id: true, team_id: true, jurisdiction_profile_id: true },
+      }),
+    ]);
+    const scope = await resolveActorAccessScope(
+      { listByUserForTenant: async () => scopeRows },
+      { userId: input.actorUserId, tenantId: input.tenantId },
+    );
+    const allowed = canAccessScopedResource(scope, {
+      yardId: process?.yard_id ?? null,
+      branchId: process?.branch_id ?? null,
+      teamId: workOrder?.team_id ?? null,
+    });
+    if (!allowed) {
+      throw new ExpenseManagementError(404, "EXPENSE_NOT_FOUND", "not_found", "Expense resource was not found.");
+    }
+  }
+
+  let fleetEffect: { readonly kind: "fuel_log" | "damage"; readonly id: string };
+  if (input.categoryKey === "fuel") {
+    if (!input.fuelLiters || !input.odometerKm) {
+      throw new ExpenseManagementError(422, "EXPENSE_INVALID", "fuel_fields_required", "fuelLiters and odometerKm are required for a fleet fuel expense.");
+    }
+    const odometer = Number(input.odometerKm);
+    if (!Number.isSafeInteger(odometer)) {
+      throw new ExpenseManagementError(422, "EXPENSE_INVALID", "invalid_odometer", "odometerKm must be a whole number supported by Fleet.");
+    }
+    // EMENDA A-970-02 — o abastecimento passa pelo serviço de Frota, com o repositório preso à MESMA transação do
+    // sync: herda a RN-ABA-05 (odômetro regressivo → 422 `odometer_regressive`, o mesmo código da Frota) e tudo
+    // reverte junto. O RDV não expõe `ignore_previous_odometer`: o técnico de campo não desliga a regra.
+    const fuelLogService = new FuelLogService(new PrismaFuelLogRepository(tx), {
+      resolveVehicle: async (actor, id) =>
+        (await tx.vehicle.findFirst({ where: { tenant_id: actor.tenantId, id }, select: { id: true } })) !== null,
+    });
+    let fuelLog: Awaited<ReturnType<FuelLogService["create"]>>["fuelLog"];
+    try {
+      ({ fuelLog } = await fuelLogService.create(
+        { tenantId: input.tenantId, userId: input.actorUserId, roles: [], permissions: [] },
+        {
+          vehicle_id: vehicleId,
+          work_order_id: report.work_order_id ?? undefined,
+          fueled_at: input.spentAt,
+          liters: input.fuelLiters,
+          total_value: input.amount,
+          odometer,
+          station: input.vendorName,
+          notes: input.notes,
+        },
+      ));
+    } catch (error) {
+      if (error instanceof FuelLogError) {
+        throw new ExpenseManagementError(error.statusCode, error.code, error.reason, error.message);
+      }
+      throw error;
+    }
+    fleetEffect = { kind: "fuel_log", id: fuelLog.id };
+  } else {
+    if (!input.damageDescription) {
+      throw new ExpenseManagementError(422, "EXPENSE_INVALID", "damage_description_required", "damageDescription is required for a fleet damage expense.");
+    }
+    const damage = await tx.damage.create({
+      data: {
+        tenant_id: input.tenantId,
+        vehicle_id: vehicleId,
+        work_order_id: report.work_order_id,
+        data: input.spentAt,
+        gravidade: "moderada",
+        descricao: input.damageDescription,
+        status: "registrado",
+        origem: "expense_report",
+        custo_real: input.amount,
+        created_by: input.actorUserId,
+        updated_by: input.actorUserId,
+      },
+      select: { id: true },
+    });
+    fleetEffect = { kind: "damage", id: damage.id };
+  }
+
+  return tx.expenseItem.update({
+    where: { tenant_id_id: { tenant_id: input.tenantId, id: item.id } },
+    data: {
+      fleet_effect_kind: fleetEffect.kind,
+      fleet_effect_id: fleetEffect.id,
+    },
+  });
+}
+
 function mapReportRecord(record: Prisma.ExpenseReportGetPayload<{ include: typeof reportInclude }>): ExpenseReport {
   return {
     id: record.id,
@@ -562,6 +743,12 @@ function mapItemRecord(record: Prisma.ExpenseItemGetPayload<Record<string, never
     km: record.km === null ? undefined : Number(record.km),
     notes: record.notes ?? undefined,
     policyFlags: record.policy_flags ? toRecord(record.policy_flags) : undefined,
+    vehicleId: record.vehicle_id ?? undefined,
+    fuelLiters: record.fuel_liters?.toString(),
+    odometerKm: record.odometer_km?.toString(),
+    damageDescription: record.damage_description ?? undefined,
+    fleetEffectKind: (record.fleet_effect_kind as ExpenseItem["fleetEffectKind"]) ?? undefined,
+    fleetEffectId: record.fleet_effect_id ?? undefined,
     createdAt: record.created_at,
     updatedAt: record.updated_at,
   };
