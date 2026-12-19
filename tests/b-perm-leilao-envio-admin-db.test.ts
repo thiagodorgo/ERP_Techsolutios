@@ -154,8 +154,8 @@ if (!connectionString) {
       const poisonedSuperA = await orgRole(tenantA, "super_admin", true);
       const platformA = await orgRole(tenantA, "platform_admin", false);
 
-      const makeUser = async (tenantId: string, label: string, roleIds: readonly string[], grants: ReadonlyArray<"allow" | "deny"> = []) => {
-        const userId = randomUUID();
+      const makeUser = async (tenantId: string, label: string, roleIds: readonly string[], grants: ReadonlyArray<"allow" | "deny"> = []): Promise<{ tenantId: string; userId: string }> => {
+        const userId: string = randomUUID();
         await admin.$executeRawUnsafe("INSERT INTO users (id, tenant_id, name, email, status) VALUES ($1::uuid, $2::uuid, $3, $4, 'active')", userId, tenantId, label, `${label}-${userId}@example.invalid`);
         for (const roleId of roleIds) await admin.$executeRawUnsafe("INSERT INTO user_role_assignments (tenant_id, user_id, role_id) VALUES ($1::uuid, $2::uuid, $3::uuid)", tenantId, userId, roleId);
         // Recorte da organização inteira: o evento não tem pátio, então só a permissão decide (o recorte por pátio é
