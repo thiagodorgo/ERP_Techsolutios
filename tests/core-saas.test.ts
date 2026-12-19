@@ -102,6 +102,9 @@ const CHAVES_ADMIN_BLOQUEADAS = [
   // B-GRV-MIGRACAO-MIDIA — a chave do envio da virada nasce bloqueada para super_admin e platform_admin.
   "legacy_import:media_upload",
   "suppliers:workshop",
+  // B-FROTA-DANO-APROVACAO (D-DONO-1812-PERMISSOES-LEGADO) — a aprovação do desconto nasce bloqueada para os
+  // administradores herdados; só o tenant_admin a recebe por nome.
+  "damages:approve_discount",
 ];
 const CHAVES_FORA_DA_ORDEM_CATALOGO = [...CHAVES_DE_APRESENTACAO, ...CHAVES_M01];
 const CATALOGO_SEM_CHAVES_ADMIN_BLOQUEADAS = PERMISSION_CATALOG.filter(
@@ -114,6 +117,7 @@ test("mantem catalogo de permissoes integro", () => {
     RBAC_APROVADO.CATALOG_ORDER,
   );
   assert.deepEqual(RBAC_APROVADO.CATALOG_ONLY_PERMISSIONS, [
+    "damages:approve_discount",
     "suppliers:workshop",
     ...FLEET_SCREEN_PERMISSION_KEYS,
     "auction:send_lot",
