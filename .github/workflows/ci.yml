@@ -85,6 +85,12 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # B-MF-1 — carimbo de migração sem colisão (EM-MF-R1 EM.5). Roda no PR, fora da main: derruba o ramo
+      # cuja migração nova repita carimbo da base ou seja antiga demais (C1/C2/C3), ANTES do merge. O fetch
+      # traz a origin/main para o --base; custa segundos e falha rápido. Sai 1 com uma linha por violação.
+      - name: Migration carimbo guard (carimbos.mjs --base origin/main)
+        run: git fetch --depth=1 origin main && node scripts/main-fluida/carimbos.mjs --base origin/main
+
       # SAN2-2 §3.1(c) — O GUARD DO ESPELHO GANHA GUARDA. `.agents/agents/` é o espelho Codex de
       # `.claude/agents/` (D-INTEROP-CLAUDE-CODEX: "alterou um, altera o outro no mesmo PR"), mas
       # NENHUM job executava o `--check`: drift do espelho chegava à main sem ninguém ver. Roda logo
