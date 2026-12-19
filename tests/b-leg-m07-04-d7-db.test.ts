@@ -484,6 +484,9 @@ if (!connectionString) {
       assert.equal((await chargeService.getSettleableDueCents(tenantId, processId))?.dueCents, 15_000, "pré-condição: 150.00 exigíveis");
 
       const accountId = await seedAccount(tenantId);
+      // B-GRV-PATIO-INTEGRACOES (fixture): a baixa só entra na conta cadastrada do pátio do processo.
+      await admin.$executeRaw`UPDATE impound_processes SET yard_id = ${yardId}::uuid WHERE tenant_id = ${tenantId}::uuid AND id = ${processId}::uuid`;
+      await admin.$executeRaw`UPDATE yards SET financial_account_id = ${accountId}::uuid WHERE tenant_id = ${tenantId}::uuid AND id = ${yardId}::uuid`;
       const result = await chargeService.settle(settleActor(tenantId, userId), processId, {
         account_id: accountId, payment_method: "cash", amount: "150.00", client_action_id: randomUUID(),
       });

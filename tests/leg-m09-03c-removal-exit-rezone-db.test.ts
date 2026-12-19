@@ -436,6 +436,9 @@ async function seedAccount(h: Harness, tenantId: string): Promise<string> {
     tenant_id: tenantId, name: `Caixa ${randomUUID()}`, kind: "cash", currency: "BRL",
     opening_balance: 0, status: "active", is_active: true,
   } }));
+  // B-GRV-PATIO-INTEGRACOES (fixture): a baixa só entra na conta CADASTRADA do pátio do processo; a conta do teste é a
+  // conta cadastrada dos pátios da organização.
+  await h.client.$executeRawUnsafe(`UPDATE yards SET financial_account_id = $1::uuid WHERE tenant_id = $2::uuid`, account.id, tenantId);
   return account.id;
 }
 

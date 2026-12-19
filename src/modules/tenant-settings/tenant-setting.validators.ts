@@ -16,6 +16,54 @@ export function parseKey(value: unknown): string {
   return key;
 }
 
+// B-GRV-PATIO-INTEGRACOES — a configuração livre da organização NÃO guarda credencial nem integração de pagamento:
+// gestor e auditor leem tudo o que está aqui (RBAC_MATRIX), e a API de pagamento própria do pátio é pós-MVP (no MVP
+// o pátio só recebe por baixa manual auditada). A chave, já validada por `parseKey`, é dividida em segmentos por `.`
+// e `_`; recusa se tiver um segmento de credencial, um par adjacente de credencial, ou se o PRIMEIRO segmento for
+// um namespace de integração. É defesa em profundidade por nome: não detecta segredo sob chave inocente.
+const CREDENTIAL_SEGMENTS: ReadonlySet<string> = new Set([
+  "secret",
+  "secrets",
+  "token",
+  "tokens",
+  "password",
+  "passwd",
+  "senha",
+  "credential",
+  "credentials",
+  "apikey",
+  "privatekey",
+  "webhook",
+  "certificate",
+  "certificado",
+]);
+const CREDENTIAL_PAIRS: ReadonlyArray<readonly [string, string]> = [
+  ["api", "key"],
+  ["private", "key"],
+  ["access", "key"],
+  ["client", "secret"],
+];
+const INTEGRATION_NAMESPACES: ReadonlySet<string> = new Set(["payment", "payments", "gateway", "integration", "integrations", "provider"]);
+
+export function assertNotIntegrationCredentialKey(key: string): void {
+  const segments = key.split(/[._]/).filter((segment) => segment.length > 0);
+  const refused =
+    INTEGRATION_NAMESPACES.has(segments[0] ?? "") ||
+    segments.some((segment) => CREDENTIAL_SEGMENTS.has(segment)) ||
+    segments.some((segment, index) =>
+      CREDENTIAL_PAIRS.some(([first, second]) => segment === first && segments[index + 1] === second),
+    );
+  if (refused) {
+    // A mensagem não ecoa a chave nem o valor.
+    throw new TenantSettingError(
+      422,
+      "TENANT_SETTING_INVALID",
+      "integration_credential_not_supported",
+      "Integration credentials are not configurable in organization settings.",
+    );
+  }
+}
+
 // B-SAN3-12a (§4.4, R2-08) — chaves com VALIDADOR PRÓPRIO: o valor livre não vale para elas. A política que delega
 // o desfazer da conciliação ao Financeiro só aceita "true" ou "false" (fora disso → 400 invalid_value); só o
 // Administrador a liga (`tenant_settings:update`). Chave nova com regra própria entra AQUI, com o seu teste.
