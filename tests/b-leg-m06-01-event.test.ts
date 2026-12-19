@@ -58,7 +58,7 @@ test("T-01 evento: criar e repetir client_action_id devolve mesmo ID e uma linha
   await withApp(async (base) => {
     const tenantId = randomUUID();
     const actorId = randomUUID();
-    const payload = { name: "Leilão de junho", auction_on: "2026-06-30", client_action_id: randomUUID() };
+    const payload = { name: "Leilão de junho", auction_on: "2099-06-30", client_action_id: randomUUID() };
     const first = await request(base, "POST", "", tenantId, actorId, payload);
     const replay = await request(base, "POST", "", tenantId, actorId, { ...payload, name: "Outro nome no replay" });
     assert.equal(first.status, 201, JSON.stringify(first));
@@ -124,7 +124,7 @@ test("T-03 evento: PATCH exige versão, e após publicação exige motivo", asyn
     const tenantId = randomUUID();
     const actorId = randomUUID();
     const created = await request(base, "POST", "", tenantId, actorId, {
-      name: "Evento original", auction_on: "2026-06-30", client_action_id: randomUUID(),
+      name: "Evento original", auction_on: "2099-06-30", client_action_id: randomUUID(),
     });
     assert.equal(created.status, 201);
     const eventId = String(created.body.id);
@@ -161,7 +161,7 @@ test("T-04 evento: cancelamento retira da lista ativa e preserva histórico e lo
     const tenantId = randomUUID();
     const actorId = randomUUID();
     const created = await request(base, "POST", "", tenantId, actorId, {
-      name: "Evento cancelável", auction_on: "2026-06-30", client_action_id: randomUUID(),
+      name: "Evento cancelável", auction_on: "2099-06-30", client_action_id: randomUUID(),
     });
     const eventId = String(created.body.id);
     const lot = await request(base, "POST", `/${eventId}/lots`, tenantId, actorId, { process_id: await openProcess(tenantId) });
@@ -191,7 +191,7 @@ test("T-05 evento: três organizações — nenhuma lê, altera, cancela ou lote
     const actorId = randomUUID();
     const [tenantA, tenantB, tenantC] = [randomUUID(), randomUUID(), randomUUID()];
     const created = await request(base, "POST", "", tenantA, actorId, {
-      name: "Leilão reservado", auction_on: "2026-06-30", client_action_id: randomUUID(), tenant_id: tenantB,
+      name: "Leilão reservado", auction_on: "2099-06-30", client_action_id: randomUUID(), tenant_id: tenantB,
     });
     assert.equal(created.status, 201, JSON.stringify(created));
     const eventId = String(created.body.id);
@@ -210,11 +210,11 @@ test("T-05 evento: três organizações — nenhuma lê, altera, cancela ou lote
       assert.equal(list.status, 200, JSON.stringify(list));
       assert.equal(list.body.total, 0);
       // Evento próprio não recebe processo da outra organização.
-      const own = await request(base, "POST", "", tenant, actorId, { name: "Próprio", auction_on: "2026-06-30", client_action_id: randomUUID() });
+      const own = await request(base, "POST", "", tenant, actorId, { name: "Próprio", auction_on: "2099-06-30", client_action_id: randomUUID() });
       const foreignProcess = await request(base, "POST", `/${own.body.id}/lots`, tenant, actorId, { process_id: processA });
       assert.equal(foreignProcess.status, 404, JSON.stringify(foreignProcess));
       // Filial de outra organização: 404, nada gravado.
-      const foreignBranch = await request(base, "POST", "", tenant, actorId, { name: "Filial alheia", auction_on: "2026-06-30",
+      const foreignBranch = await request(base, "POST", "", tenant, actorId, { name: "Filial alheia", auction_on: "2099-06-30",
         branch_id: randomUUID(), client_action_id: randomUUID() });
       assert.equal(foreignBranch.status, 404, JSON.stringify(foreignBranch));
       assert.equal((await request(base, "GET", "", tenant, actorId)).body.total, 1, "só o evento próprio");
@@ -231,7 +231,7 @@ test("T-08 lote: vínculo idempotente e concorrente vira uma linha; processo ati
     const tenantId = randomUUID();
     const actorId = randomUUID();
     const processId = await openProcess(tenantId);
-    const created = await request(base, "POST", "", tenantId, actorId, { name: "Evento com lote", auction_on: "2026-12-20", client_action_id: randomUUID() });
+    const created = await request(base, "POST", "", tenantId, actorId, { name: "Evento com lote", auction_on: "2099-12-20", client_action_id: randomUUID() });
     const path = `/${created.body.id}/lots`;
     const results = await Promise.all([
       request(base, "POST", path, tenantId, actorId, { process_id: processId }),
@@ -242,7 +242,7 @@ test("T-08 lote: vínculo idempotente e concorrente vira uma linha; processo ati
     assert.equal((await request(base, "GET", path, tenantId, actorId)).body.total, 1);
     const list = await request(base, "GET", "", tenantId, actorId);
     assert.equal(items(list)[0].lot_count, 1);
-    const second = await request(base, "POST", "", tenantId, actorId, { name: "Outro evento", auction_on: "2026-12-21", client_action_id: randomUUID() });
+    const second = await request(base, "POST", "", tenantId, actorId, { name: "Outro evento", auction_on: "2099-12-21", client_action_id: randomUUID() });
     const clash = await request(base, "POST", `/${second.body.id}/lots`, tenantId, actorId, { process_id: processId });
     assert.equal(clash.status, 409, JSON.stringify(clash));
     assert.equal((await request(base, "GET", `/${second.body.id}/lots`, tenantId, actorId)).body.total, 0, "nenhum órfão após o erro");
@@ -275,14 +275,14 @@ test("T-10 evento: papel a papel, tela e ação separadas e 403 na rota direta s
     for (const [role, readStatus, canWrite] of expectations) {
       const actorId = randomUUID();
       const as = (method: string, path: string, body?: unknown) => request(base, method, path, tenantId, actorId, body, null, role);
-      const seeded = await request(base, "POST", "", tenantId, adminId, { name: `Base ${role}`.slice(0, 50), auction_on: "2026-06-30", client_action_id: randomUUID() });
+      const seeded = await request(base, "POST", "", tenantId, adminId, { name: `Base ${role}`.slice(0, 50), auction_on: "2099-06-30", client_action_id: randomUUID() });
       const eventId = String(seeded.body.id);
       const processId = await openProcess(tenantId);
       assert.equal((await as("GET", "")).status, readStatus, `${role} lista`);
       assert.equal((await as("GET", `/${eventId}`)).status, readStatus, `${role} detalhe`);
       assert.equal((await as("GET", `/${eventId}/lots`)).status, readStatus, `${role} lotes`);
       const writes = [
-        await as("POST", "", { name: `Novo ${role}`.slice(0, 50), auction_on: "2026-06-30", client_action_id: randomUUID() }),
+        await as("POST", "", { name: `Novo ${role}`.slice(0, 50), auction_on: "2099-06-30", client_action_id: randomUUID() }),
         await as("PATCH", `/${eventId}`, { expectedVersion: 1, name: "Editado" }),
         await as("POST", `/${eventId}/lots`, { process_id: processId }),
         await as("POST", `/${eventId}/cancel`, { expectedVersion: 2, reason: "Cancelado" }),
@@ -296,7 +296,7 @@ test("T-10 evento: papel a papel, tela e ação separadas e 403 na rota direta s
     }
     // Tela é SÓ para perfil legado: paper legado sem a chave no conjunto explícito fica 403 mesmo com a ação
     // (manage/read); papel legado com a tela mas sem a ação também fica 403.
-    const payload = { name: "Restrito", auction_on: "2026-06-30", client_action_id: randomUUID() };
+    const payload = { name: "Restrito", auction_on: "2099-06-30", client_action_id: randomUUID() };
     assert.equal((await request(base, "POST", "", tenantId, adminId, payload, "screen:patios.auctions,impound:read", "legacy_yard_operator")).status, 403);
     assert.equal((await request(base, "POST", "", tenantId, adminId, payload, "auction:manage,impound:read", "legacy_yard_operator")).status, 403);
     assert.equal((await request(base, "GET", "", tenantId, adminId, undefined, "auction:manage,impound:read", "legacy_yard_operator")).status, 403);
@@ -318,7 +318,7 @@ test("T-10 evento (JWT real): gate de módulo classifica as rotas; 403 por permi
         { token, headers: { "x-screen-path": "/patios/leiloes" }, ...(body === undefined ? {} : { body }) });
     };
     const admin = await ator(comPatios.id, ["tenant_admin"]);
-    const created = await admin("POST", "", { name: "Leilão JWT", auction_on: "2026-06-30", client_action_id: randomUUID() });
+    const created = await admin("POST", "", { name: "Leilão JWT", auction_on: "2099-06-30", client_action_id: randomUUID() });
     assert.equal(created.status, 201, JSON.stringify(created.body));
     const eventId = String(created.body.id);
     const processId = await openProcess(comPatios.id);
@@ -331,7 +331,7 @@ test("T-10 evento (JWT real): gate de módulo classifica as rotas; 403 por permi
     const consulta = await ator(comPatios.id, ["legacy_consultation"]);
     assert.equal((await consulta("GET", `/${eventId}`)).status, 200);
     const negadas = [
-      await consulta("POST", "", { name: "Negado", auction_on: "2026-06-30", client_action_id: randomUUID() }),
+      await consulta("POST", "", { name: "Negado", auction_on: "2099-06-30", client_action_id: randomUUID() }),
       await consulta("PATCH", `/${eventId}`, { expectedVersion: 2, name: "Negado" }),
       await consulta("POST", `/${eventId}/cancel`, { expectedVersion: 2, reason: "Negado" }),
     ];
@@ -364,7 +364,7 @@ test("T-11 evento: DTO de evento, lista, trilha, lote e erro só expõem campos 
     const sentinels = { tenant_id: forgedTenant, token: "secret-sentinel", bucket: "secret-bucket", path: "/secret/path",
       storage_key: "secret-storage-key", base64: "c2VjcmV0", appraisal_amount: "999.99", created_by: randomUUID(), status: "PUBLISHED" };
     const created = await request(base, "POST", "", tenantId, actorId, {
-      name: "Evento público", auction_on: "2026-06-30", client_action_id: randomUUID(), ...sentinels,
+      name: "Evento público", auction_on: "2099-06-30", client_action_id: randomUUID(), ...sentinels,
     });
     assert.equal(created.status, 201, JSON.stringify(created));
     assert.equal(created.body.status, "DRAFT", "status do corpo é ignorado");
@@ -406,7 +406,7 @@ test("T-14 evento e lote: rótulo legado desconhecido fica em espera sem classe 
     const actorId = randomUUID();
     const label = "  Classe Sem Mapa — 3 ";
     const created = await request(base, "POST", "", tenantId, actorId, {
-      name: "Leilão importado", auction_on: "2026-06-30", client_action_id: randomUUID(), legacy_classification_label: label,
+      name: "Leilão importado", auction_on: "2099-06-30", client_action_id: randomUUID(), legacy_classification_label: label,
     });
     assert.equal(created.status, 201, JSON.stringify(created));
     assert.equal(created.body.classification, null);
@@ -429,7 +429,7 @@ test("T-14 evento e lote: rótulo legado desconhecido fica em espera sem classe 
     assert.equal(resolved.body.legacy_classification_label, "OUTRO");
     assert.equal(resolved.body.classification_pending, false);
     const invalid = await request(base, "POST", "", tenantId, actorId, {
-      name: "Classe inválida", auction_on: "2026-06-30", client_action_id: randomUUID(), classification: "SUCATA",
+      name: "Classe inválida", auction_on: "2099-06-30", client_action_id: randomUUID(), classification: "SUCATA",
     });
     assert.equal(invalid.status, 422);
   });

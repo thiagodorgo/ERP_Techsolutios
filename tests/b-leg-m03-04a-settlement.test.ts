@@ -36,6 +36,7 @@ import {
 } from "../src/modules/financial-titles/financial-title.service.js";
 import { resetFinancialUowRuntimeForTests } from "../src/modules/financial-uow/index.js";
 import { getMemoryImpoundRepositoryForTests, resetImpoundRuntimeForTests } from "../src/modules/impound/impound.service.js";
+import { placeProcessInTenantYard, setTenantYardAccountIfEmpty } from "./helpers/grv-patio-conta-fixture.js";
 
 function actor(tenantId: string, userId: string = randomUUID()): ChargeActorContext {
   return { tenantId, userId, roles: ["manager"], permissions: ["charging:read", "charging:create", "charging:settle"] };
@@ -75,6 +76,7 @@ async function openProcess(tenantId: string): Promise<string> {
     event: { type: "STATUS_CHANGE", payload: { from: "IN_REMOVAL", to: "RECEPTION", reason: null }, occurredAt: t0, actorId: undefined },
   });
   getMemoryChargeRepositoryForTests().setProfileForTests(tenantId, profileId, { scope: "PUBLIC_AGREEMENT", model: "ROLLING_24H", cap: "SIX_MONTHS" });
+  await placeProcessInTenantYard(tenantId, process.id); // GRV-PI CA-05: só arranjo
   return process.id;
 }
 
@@ -87,6 +89,7 @@ async function seedAccount(tenantId: string, name = "Caixa do balcão"): Promise
     openingBalance: 0,
     status: "active",
   });
+  await setTenantYardAccountIfEmpty(tenantId, account.id); // GRV-PI CA-05: só arranjo
   return account.id;
 }
 

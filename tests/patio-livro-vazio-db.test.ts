@@ -306,6 +306,20 @@ if (!connectionString) {
         },
       }),
     );
+    // B-GRV-PATIO-INTEGRACOES (fixture): a baixa só entra na conta cadastrada do pátio do processo. O processo fica num
+    // pátio (o dele; um novo se ainda não tem) e a conta do teste vira a conta cadastrada desse pátio.
+    await withTenantRls(client, tenantId, async (tx) => {
+      const [row] = await tx.$queryRaw<Array<{ yard_id: string | null }>>`
+        SELECT yard_id FROM impound_processes WHERE tenant_id = ${tenantId}::uuid AND id = ${processId}::uuid`;
+      let yardId = row?.yard_id ?? null;
+      if (!yardId) {
+        const [yard] = await tx.$queryRaw<Array<{ id: string }>>`
+          INSERT INTO yards (tenant_id, name, address) VALUES (${tenantId}::uuid, 'Pátio da baixa', 'Rua X, 1') RETURNING id`;
+        yardId = yard!.id;
+        await tx.$executeRaw`UPDATE impound_processes SET yard_id = ${yardId}::uuid WHERE tenant_id = ${tenantId}::uuid AND id = ${processId}::uuid`;
+      }
+      await tx.$executeRaw`UPDATE yards SET financial_account_id = ${account.id}::uuid WHERE tenant_id = ${tenantId}::uuid AND id = ${yardId}::uuid`;
+    });
     return charge.settle(actor(tenantId, userId), processId, {
       account_id: account.id,
       payment_method: "cash",
@@ -329,6 +343,8 @@ if (!connectionString) {
       await tx.$executeRawUnsafe(`DELETE FROM impound_outbox_events WHERE tenant_id = '${tenantId}'::uuid`);
       await tx.$executeRawUnsafe(`DELETE FROM custody_events WHERE tenant_id = '${tenantId}'::uuid`);
       await tx.$executeRawUnsafe(`DELETE FROM impound_processes WHERE tenant_id = '${tenantId}'::uuid`);
+      // B-GRV-PATIO-INTEGRACOES (fixture): o pátio que a quitação agora cadastra.
+      await tx.$executeRawUnsafe(`DELETE FROM yards WHERE tenant_id = '${tenantId}'::uuid`);
       await tx.$executeRawUnsafe(`DELETE FROM jurisdiction_profiles WHERE tenant_id = '${tenantId}'::uuid`);
       await tx.$executeRawUnsafe(`DELETE FROM tariffs WHERE tenant_id = '${tenantId}'::uuid`);
       await tx.$executeRawUnsafe(`DELETE FROM price_tables WHERE tenant_id = '${tenantId}'::uuid`);

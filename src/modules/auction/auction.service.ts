@@ -20,7 +20,7 @@ import { getMemoryBranchRepositoryForTests } from "../branches/branch.service.js
 import { getMemoryUserAccessScopeStoreForTests } from "../core-saas/services/user-access-scope.service.js";
 import { getMemoryYardRepositoryForTests } from "../yard/yard.service.js";
 import type { ReleaseChargeBasis } from "../release/release.types.js";
-import { auctionReferenceInstant, isAuctionDeadlineReached, isOwnerInitialSatisfied, matchesEventBranch } from "./auction.eligibility.js";
+import { AUCTION_ELIGIBILITY_REASONS, activeLotEligibilityReason, auctionDateIsPast, auctionReferenceInstant, auctionRestrictionReasons, isAuctionDeadlineReached, isOwnerInitialSatisfied, matchesEventBranch } from "./auction.eligibility.js";
 import { auctionLotVehicleLabel, evaluateScrapEdictGate, findActiveSoldRound, isEdictComplete, isResalePending, isRoundNotNew, InMemoryAuctionRepository, type AuctionRepository } from "./auction.repository.js";
 import { InMemoryAuctionEventRepository, type AuctionEventRepository } from "./auction.repository.js";
 import { AUCTION_EVENT_SITUATIONS, AUCTION_EVENT_SORT_FIELDS, AUCTION_EVENT_WINDOWS, type AddLotsBody, type AddLotsResult, type AuctionActorContext, type AuctionEventFields, type AuctionEventListQuery, type AuctionEventRecord, type AuctionEventSituation, type AuctionEventSummary, type AuctionEventWindow, type AuctionLotProcessSnapshot, type EligibleListQuery, type EligibleProcessItem } from "./auction.types.js";
@@ -1353,6 +1353,28 @@ export type AuctionEventBalanceSnapshotPort = (
   asOfDate: string, // YYYY-MM-DD
 ) => Promise<{ projectionBalance: string; asOf: string; asOfSource: string; blocked?: "no_current_tariff" } | null>;
 
+async function snapshotBalanceForLot(
+  port: AuctionEventBalanceSnapshotPort,
+  tenantId: string,
+  processId: string,
+  auctionOn: string,
+): Promise<{ balanceSnapshot: string; balanceAsOf: string; balanceAsOfSource: string }> {
+  const projection = await port(tenantId, processId, auctionOn);
+  if (projection?.blocked === "no_current_tariff") {
+    throw new AuctionError(422, "AUCTION_INVALID", AUCTION_ELIGIBILITY_REASONS.noCurrentTariff,
+      `Process ${processId} has no current tariff; balance cannot be photographed.`);
+  }
+  if (!projection) {
+    throw new AuctionError(422, "AUCTION_INVALID", "balance_projection_unavailable",
+      `Balance projection for process ${processId} is unavailable.`);
+  }
+  return {
+    balanceSnapshot: projection.projectionBalance,
+    balanceAsOf: projection.asOf,
+    balanceAsOfSource: projection.asOfSource,
+  };
+}
+
 // B-LEG-M06-01c-P2 (P2-1.1) — resolução de escopo compartilhada por AuctionService e AuctionEventService.
 // Sem reader (construção direta legada) equivale a organização toda, preservando o comportamento antigo.
 async function resolveScope(reader: UserAccessScopeReader | undefined, actor: AuctionActorContext): Promise<EffectiveUserAccessScope> {
@@ -1412,9 +1434,16 @@ export class AuctionEventService {
   cancel(actor: AuctionActorContext, eventId: string, body: RawRecord) {
     return this.repository.cancel(actor.tenantId, parseRequiredUuid(eventId, "eventId"), actor.userId, expectedVersion(body), requiredReason(body));
   }
-  addLot(actor: AuctionActorContext, eventId: string, body: RawRecord) {
+  async addLot(actor: AuctionActorContext, eventId: string, body: RawRecord) {
+    const id = parseRequiredUuid(eventId, "eventId");
+    const event = await this.repository.getEventForEligible(actor.tenantId, id);
+    if (!event) throw new AuctionError(404, "AUCTION_EVENT_NOT_FOUND", "event_not_found", "Auction event was not found.");
+    const auctionOn = event.auctionOn.toISOString().slice(0, 10);
+    if (auctionDateIsPast(auctionOn, new Date(), "America/Sao_Paulo")) {
+      throw new AuctionError(409, "AUCTION_CONFLICT", AUCTION_ELIGIBILITY_REASONS.eventDateInPast, "Auction event date is in the past.");
+    }
     const legacyLabel = parseLegacyClassificationLabel(body.legacy_classification_label);
-    return this.repository.addLot(actor.tenantId, parseRequiredUuid(eventId, "eventId"), parseRequiredUuid(body.process_id, "process_id"),
+    return this.repository.addLot(actor.tenantId, id, parseRequiredUuid(body.process_id, "process_id"),
       actor.userId, parseClassification(body.classification) ?? mapLegacyAuctionClassification(legacyLabel), legacyLabel);
   }
   async listLots(actor: AuctionActorContext, eventId: string, query: RawRecord) {
@@ -1450,6 +1479,9 @@ export class AuctionEventService {
 
     const now = new Date();
     const auctionOnStr = event.auctionOn.toISOString().slice(0, 10);
+    if (auctionDateIsPast(auctionOnStr, now, "America/Sao_Paulo")) {
+      throw new AuctionError(409, "AUCTION_CONFLICT", AUCTION_ELIGIBILITY_REASONS.eventDateInPast, "Auction event date is in the past.");
+    }
     const hasCharging = actor.permissions.includes("charging:project");
     const candidates = await this.eligibilityCandidates(actor.tenantId);
     const allItems: EligibleProcessItem[] = [];
@@ -1461,30 +1493,44 @@ export class AuctionEventService {
 
       const referenceInstant = auctionReferenceInstant(auctionOnStr, now, c.timezone);
       const reasons: string[] = [];
-      if (!matchesEventBranch(event.branchId, c.branchId)) reasons.push("event_branch_mismatch");
+      if (auctionDateIsPast(auctionOnStr, now, c.timezone)) reasons.push(AUCTION_ELIGIBILITY_REASONS.eventDateInPast);
+      if (!matchesEventBranch(event.branchId, c.branchId)) reasons.push(AUCTION_ELIGIBILITY_REASONS.eventBranchMismatch);
       if (!isAuctionDeadlineReached(c.enteredAt ?? undefined, c.auctionEligibleDay, referenceInstant)) reasons.push("deadline_not_reached");
       // FINANCING não bloqueia (T-03); RENAJUD, THEFT, BLOCK, JUDICIAL_CASE bloqueiam
-      if (c.restrictionAlerts.some((r) => r.type !== "FINANCING")) reasons.push("legal_restriction");
+      reasons.push(...auctionRestrictionReasons(c.restrictionAlerts));
       if (!c.notificationTrailComplete) reasons.push("notification_incomplete");
       if (!c.chainOk) reasons.push("chain_broken");
       if (c.hasActiveRelease) reasons.push("release_in_progress");
 
-      // single-process mode: inclui mesmo se inelegível
-      if (reasons.length > 0 && query.process_id === undefined) continue;
+      const activeLot = await this.repository.findActiveLotForProcess(actor.tenantId, c.processId);
+      const activeLotReason = activeLotEligibilityReason(activeLot?.eventId, event.id);
+      if (activeLotReason) reasons.push(activeLotReason);
 
       const daysInYard = c.enteredAt != null
         ? Math.floor((now.getTime() - c.enteredAt.getTime()) / 86_400_000)
         : 0;
 
       let balanceFields: { balance?: string; balance_as_of?: string; balance_restricted?: true } = {};
-      if (hasCharging) {
-        const snap = await this.balanceSnapshot!(actor.tenantId, c.processId, auctionOnStr);
-        if (snap && !snap.blocked) {
-          balanceFields = { balance: snap.projectionBalance, balance_as_of: snap.asOf };
+      try {
+        const projection = await this.balanceSnapshot!(actor.tenantId, c.processId, auctionOnStr);
+        if (projection && projection.blocked === "no_current_tariff") {
+          reasons.push(AUCTION_ELIGIBILITY_REASONS.noCurrentTariff);
+        } else if (hasCharging && projection) {
+          balanceFields = { balance: projection.projectionBalance, balance_as_of: projection.asOf };
         }
-      } else {
+      } catch (error) {
+        if (error instanceof AuctionError && error.reason === "as_of_in_past") {
+          reasons.push(AUCTION_ELIGIBILITY_REASONS.eventDateInPast);
+        } else {
+          throw error;
+        }
+      }
+      if (!hasCharging) {
         balanceFields = { balance_restricted: true };
       }
+
+      // single-process mode: inclui mesmo se inelegível
+      if (reasons.length > 0 && query.process_id === undefined) continue;
 
       allItems.push({
         process_id: c.processId,
@@ -1514,32 +1560,70 @@ export class AuctionEventService {
     const id = parseRequiredUuid(eventId, "eventId");
     const event = await this.repository.getEventForEligible(actor.tenantId, id);
     if (!event) throw new AuctionError(404, "AUCTION_EVENT_NOT_FOUND", "event_not_found", "Auction event was not found.");
+    if (event.status === "CANCELLED") {
+      throw new AuctionError(409, "AUCTION_CONFLICT", "event_cancelled", "Cancelled event cannot receive lots.");
+    }
     if (event.status !== "DRAFT") {
       throw new AuctionError(422, "AUCTION_EVENT_NOT_DRAFT", "event_not_draft", "Lots can only be added to a draft event.");
     }
     const auctionOnStr = event.auctionOn.toISOString().slice(0, 10);
+    const now = new Date();
+    if (auctionDateIsPast(auctionOnStr, now, "America/Sao_Paulo")) {
+      throw new AuctionError(409, "AUCTION_CONFLICT", AUCTION_ELIGIBILITY_REASONS.eventDateInPast, "Auction event date is in the past.");
+    }
+    const rawBody = body as AddLotsBody & { readonly process_id?: unknown };
+    if (rawBody.process_id !== undefined) {
+      throw new AuctionError(400, "AUCTION_BODY_INVALID", "lot_body_ambiguous", "Use exactly one of process_id or process_ids.");
+    }
     if (!Array.isArray(body.process_ids) || body.process_ids.length === 0) {
-      throw new AuctionError(422, "PROCESS_IDS_REQUIRED", "process_ids_required", "process_ids must be a non-empty array.");
+      throw new AuctionError(400, "PROCESS_IDS_REQUIRED", "process_ids_required", "process_ids must be a non-empty array.");
+    }
+    if (body.process_ids.length > 500) {
+      throw new AuctionError(400, "PROCESS_IDS_INVALID", "process_ids_limit", "process_ids must contain at most 500 items.");
     }
     const processIds = body.process_ids.map((pid: unknown, i: number) =>
       parseRequiredUuid(pid as string, `process_ids[${i}]`));
+    if (new Set(processIds).size !== processIds.length) {
+      throw new AuctionError(400, "PROCESS_IDS_INVALID", "process_ids_duplicate", "process_ids must contain unique UUIDs.");
+    }
+
+    if (!this.eligibilityCandidates) {
+      throw new AuctionError(500, "PORT_NOT_CONFIGURED", "port_not_configured", "Eligibility candidates port not configured.");
+    }
+    const candidates = await this.eligibilityCandidates(actor.tenantId);
+    const candidatesById = new Map(candidates.map((candidate) => [candidate.processId, candidate]));
+    const newProcessIds: string[] = [];
+    for (const pid of processIds) {
+      const activeLot = await this.repository.findActiveLotForProcess(actor.tenantId, pid);
+      if (activeLot?.eventId === event.id) continue;
+      const activeLotReason = activeLotEligibilityReason(activeLot?.eventId, event.id);
+      if (activeLotReason) {
+        throw new AuctionError(422, "AUCTION_INVALID", "process_not_eligible", `Process ${pid} is not eligible: ${activeLotReason}.`);
+      }
+      const candidate = candidatesById.get(pid);
+      const reasons: string[] = [];
+      if (!candidate) {
+        reasons.push("active_custody_required");
+      } else {
+        const referenceInstant = auctionReferenceInstant(auctionOnStr, now, candidate.timezone);
+        if (auctionDateIsPast(auctionOnStr, now, candidate.timezone)) reasons.push(AUCTION_ELIGIBILITY_REASONS.eventDateInPast);
+        if (!matchesEventBranch(event.branchId, candidate.branchId)) reasons.push(AUCTION_ELIGIBILITY_REASONS.eventBranchMismatch);
+        if (!isAuctionDeadlineReached(candidate.enteredAt ?? undefined, candidate.auctionEligibleDay, referenceInstant)) reasons.push("deadline_not_reached");
+        reasons.push(...auctionRestrictionReasons(candidate.restrictionAlerts));
+        if (!candidate.notificationTrailComplete) reasons.push("notification_incomplete");
+        if (!candidate.chainOk) reasons.push("chain_broken");
+        if (candidate.hasActiveRelease) reasons.push("release_in_progress");
+      }
+      if (reasons.length > 0) {
+        throw new AuctionError(422, "AUCTION_INVALID", "process_not_eligible", `Process ${pid} is not eligible: ${reasons.join(", ")}.`);
+      }
+      newProcessIds.push(pid);
+    }
 
     // Coleta snapshots de saldo para todos os processos (paralelo limitado ao batch)
     const snapMap = new Map<string, { balanceSnapshot: string; balanceAsOf: string; balanceAsOfSource: string }>();
-    for (const pid of processIds) {
-      const snap = await this.balanceSnapshot!(actor.tenantId, pid, auctionOnStr);
-      // G-01 (fail-closed): sem fotografia financeira o lote NÃO nasce — tudo-ou-nada, zero escrita.
-      if (snap?.blocked === "no_current_tariff") {
-        throw new AuctionError(422, "AUCTION_INVALID", "no_current_tariff", `Process ${pid} has no current tariff; balance cannot be photographed.`);
-      }
-      if (!snap) {
-        throw new AuctionError(422, "AUCTION_INVALID", "balance_projection_unavailable", `Balance projection for process ${pid} is unavailable.`);
-      }
-      snapMap.set(pid, {
-        balanceSnapshot: snap.projectionBalance,
-        balanceAsOf: snap.asOf,
-        balanceAsOfSource: snap.asOfSource,
-      });
+    for (const pid of newProcessIds) {
+      snapMap.set(pid, await snapshotBalanceForLot(this.balanceSnapshot!, actor.tenantId, pid, auctionOnStr));
     }
 
     return this.repository.addLots(actor.tenantId, id, processIds, actor.userId, snapMap);

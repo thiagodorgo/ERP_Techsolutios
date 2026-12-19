@@ -122,12 +122,18 @@ async function seedCustody(h: Harness): Promise<Seed> {
       VALUES (${tenant.id}::uuid, 'Perfil', 'PUBLIC_AGREEMENT', 'ROLLING_24H', 'SIX_MONTHS')
       RETURNING id`;
     assert.ok(profile);
+    // B-GRV-PATIO-INTEGRACOES (fixture): a baixa só entra na conta CADASTRADA do pátio do processo; o processo nasce
+    // num pátio, e `seedAccount` cadastra nele a conta do teste.
+    const [branch] = await tx.$queryRaw<Array<{ id: string }>>`
+      INSERT INTO branches (tenant_id, name, code) VALUES (${tenant.id}::uuid, 'Filial', 'F1') RETURNING id`;
+    const [yard] = await tx.$queryRaw<Array<{ id: string }>>`
+      INSERT INTO yards (tenant_id, branch_id, name, address) VALUES (${tenant.id}::uuid, ${branch!.id}::uuid, 'Pátio', 'Rua 1') RETURNING id`;
     const [process] = await tx.$queryRaw<Array<{ id: string }>>`
       INSERT INTO impound_processes
-        (tenant_id, profile_id, origin_authority, vehicle_unidentified, unidentified_reason,
+        (tenant_id, profile_id, yard_id, origin_authority, vehicle_unidentified, unidentified_reason,
          status, entered_at, frozen_at, custody_seq_head, custody_hash_head)
       VALUES
-        (${tenant.id}::uuid, ${profile.id}::uuid, 'Autoridade', true, 'Aguardando vistoria',
+        (${tenant.id}::uuid, ${profile.id}::uuid, ${yard!.id}::uuid, 'Autoridade', true, 'Aguardando vistoria',
          'ACTIVE_CUSTODY', ${new Date(Date.now() - 3_600_000)}, NULL, 1, ${"a".repeat(64)})
       RETURNING id`;
     assert.ok(process);
@@ -168,6 +174,8 @@ async function seedAccount(h: Harness, tenantId: string): Promise<string> {
       },
     }),
   );
+  // B-GRV-PATIO-INTEGRACOES (fixture): a conta do teste é a conta cadastrada do pátio da organização.
+  await h.client.$executeRawUnsafe(`UPDATE yards SET financial_account_id = $1::uuid WHERE tenant_id = $2::uuid`, account.id, tenantId);
   return account.id;
 }
 
@@ -229,6 +237,9 @@ async function teardown(h: Harness): Promise<void> {
         await tx.$executeRawUnsafe("DELETE FROM process_charges WHERE tenant_id = $1::uuid", tenantId);
         await tx.$executeRawUnsafe("DELETE FROM custody_events WHERE tenant_id = $1::uuid", tenantId);
         await tx.$executeRawUnsafe("DELETE FROM impound_processes WHERE tenant_id = $1::uuid", tenantId);
+        // B-GRV-PATIO-INTEGRACOES (fixture): o pátio e a filial que a semente agora cria.
+        await tx.$executeRawUnsafe("DELETE FROM yards WHERE tenant_id = $1::uuid", tenantId);
+        await tx.$executeRawUnsafe("DELETE FROM branches WHERE tenant_id = $1::uuid", tenantId);
         await tx.$executeRawUnsafe("DELETE FROM jurisdiction_profiles WHERE tenant_id = $1::uuid", tenantId);
         await tx.$executeRawUnsafe("DELETE FROM user_access_scopes WHERE tenant_id = $1::uuid", tenantId);
         await tx.$executeRawUnsafe("DELETE FROM users WHERE tenant_id = $1::uuid", tenantId);
