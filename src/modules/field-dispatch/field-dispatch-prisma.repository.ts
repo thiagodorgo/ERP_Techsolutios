@@ -26,7 +26,7 @@ import type {
   FindFieldDispatchByIdempotencyKeyInput,
   TransitionFieldDispatchInput,
 } from "./field-dispatch.types.js";
-import { FieldDispatchIdempotencyKeyTakenError } from "./field-dispatch.types.js";
+import { FIELD_DISPATCH_SYNC_RECEIPT_KEYS, FieldDispatchIdempotencyKeyTakenError } from "./field-dispatch.types.js";
 import {
   assertNotTransitionEventType,
   classifyOperatorsAtFixTime,
@@ -307,6 +307,21 @@ export class PrismaFieldDispatchRepository implements FieldDispatchRepository {
 
     return events.map(mapFieldDispatchEventRecord);
   }
+
+  async findSyncReceipt(tenantId: string, actorUserId: string, clientActionId: string): Promise<FieldDispatchEvent | undefined> {
+    const event = await this.client.fieldDispatchEvent.findFirst({
+      where: {
+        tenant_id: tenantId,
+        AND: [
+          { metadata: { path: [FIELD_DISPATCH_SYNC_RECEIPT_KEYS.clientActionId], equals: clientActionId } },
+          { metadata: { path: [FIELD_DISPATCH_SYNC_RECEIPT_KEYS.actorUserId], equals: actorUserId } },
+        ],
+      },
+      orderBy: [{ created_at: "asc" }],
+    });
+
+    return event ? mapFieldDispatchEventRecord(event) : undefined;
+  }
 }
 
 export class RlsPrismaFieldDispatchRepository implements FieldDispatchRepository {
@@ -355,6 +370,12 @@ export class RlsPrismaFieldDispatchRepository implements FieldDispatchRepository
 
   listTimeline(tenantId: string, dispatchId: string): Promise<readonly FieldDispatchEvent[]> {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaFieldDispatchRepository(tx).listTimeline(tenantId, dispatchId));
+  }
+
+  findSyncReceipt(tenantId: string, actorUserId: string, clientActionId: string): Promise<FieldDispatchEvent | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) =>
+      new PrismaFieldDispatchRepository(tx).findSyncReceipt(tenantId, actorUserId, clientActionId),
+    );
   }
 }
 

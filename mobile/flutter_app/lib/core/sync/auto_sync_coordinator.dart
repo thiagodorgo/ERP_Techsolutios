@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../features/auth/auth_models.dart';
 import '../../features/checklists/data/checklist_attachment_upload.dart';
 import '../../features/checklists/data/checklist_repository.dart';
+import '../../features/work_orders/data/field_dispatch_repository.dart';
 import '../auth/auth_notifier.dart';
 import '../bootstrap/bootstrap_repository.dart';
 import '../bootstrap/bootstrap_session.dart';
@@ -284,6 +285,15 @@ class AutoSyncCoordinator extends Notifier<AutoSyncState> {
             .replayTenant(tenantId);
       } catch (_) {
         // Material falho nao bloqueia vistoria, evidencia nem despesa.
+      }
+      if (superseded()) return;
+      // B-APP-ACEITE-DESPACHO — a resposta do tecnico a OS recebida.
+      try {
+        await ref
+            .read(fieldDispatchSyncReplayServiceProvider)
+            .replayTenant(tenantId);
+      } catch (_) {
+        // Resposta a OS falha isolada nao bloqueia os demais dominios.
       }
       if (superseded()) return;
       // B-SAN3-14 (R-A5) — a coleta e a entrega das OS de guincho no aparelho.

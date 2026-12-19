@@ -39,6 +39,9 @@ after(() => {
 const LOTE_VISTORIA = "/api/v1/mobile/sync/checklist-actions";
 const LOTE_EVIDENCIA = "/api/v1/mobile/sync/evidence-actions";
 const LOTE_OS = "/api/v1/mobile/sync/work-order-actions";
+// B-APP-ACEITE-DESPACHO — a resposta do técnico ao despacho (aceitar ou recusar) pelo app.
+const LOTE_DESPACHO = "/api/v1/mobile/sync/dispatch-actions";
+const PAR_DECISAO = `PAR ${LOTE_DESPACHO} · field_dispatch_decision`;
 const CONFLITO = "assignment_changed_pending_review";
 // B-SAN3-26 (só fixture) — o "No local" do técnico confere os 2 últimos caracteres da placa da OS.
 const PLACA_ARNES = "ABC1D23";
@@ -59,8 +62,9 @@ const ENTRADAS_G = Object.entries(INSTANTANEO)
   .map(([chave, v]) => ({ chave, classe: v.classe }))
   .sort((a, b) => a.chave.localeCompare(b.chave));
 
-test("laço G — o instantâneo tem as 24 vias do 07c-b1 nas três classes (nunca vazio, nunca a menos)", () => {
-  assert.equal(ENTRADAS_G.length, 24, ENTRADAS_G.map((e) => e.chave).join("\n"));
+// 24 do 07c-b1 + 1 do B-APP-ACEITE-DESPACHO (a decisão do técnico, `DESPACHO·ALVO`).
+test("laço G — o instantâneo tem as 25 vias de escopo (24 do 07c-b1 + a decisão do técnico) nas três classes (nunca vazio, nunca a menos)", () => {
+  assert.equal(ENTRADAS_G.length, 25, ENTRADAS_G.map((e) => e.chave).join("\n"));
   for (const classe of CLASSES_07CB1) {
     assert.ok(ENTRADAS_G.some((e) => e.classe === classe), `nenhuma entrada ${classe}`);
   }
@@ -137,6 +141,7 @@ for (const entrada of ENTRADAS_G) {
       // G-POS: o técnico A, atribuído pelo despacho, não é recusado por escopo.
       const pos = await executar(ctx, entrada.chave, seed.tecnicoA, "field_technician", await ctx.semente(seed.tecnicoA));
       assert.notEqual(pos.reason, "not_assigned_to_actor", `G-POS ${entrada.chave}: o atribuído foi recusado`);
+      if (entrada.chave === PAR_DECISAO) assert.equal(pos.acao, "applied", `G-POS ${entrada.chave}: ação ${pos.acao} ${pos.reason}`);
       // Conflito de ESTADO (ex.: dar ciência numa vistoria que não pede ciência) é regra da vistoria, não escopo.
       assert.notEqual(pos.conflictType, CONFLITO, `G-POS ${entrada.chave}: o atribuído caiu no conflito de troca de técnico`);
 
@@ -145,6 +150,16 @@ for (const entrada of ENTRADAS_G) {
       for (const papel of SONDA_WIDE) {
         const wide = await executar(ctx, entrada.chave, seed.gestorA, papel, await ctx.semente(seed.tecnicoA));
         if (wide.reason === "permission_required") continue;
+        // Ramo declarado (B-APP-ACEITE-DESPACHO): aceitar ou recusar é ato PESSOAL do técnico atribuído. A gestão
+        // alcança a via (não é `permission_required`), mas não responde em nome do técnico: recusa por ação, sem
+        // escrita. A gestão muda o despacho pela ROTA `PATCH /operations/dispatches/:dispatchId`, que tem G-WIDE
+        // próprio neste laço.
+        if (entrada.chave === PAR_DECISAO) {
+          assert.equal(wide.acao, "rejected", `G-WIDE ${entrada.chave} (${papel}): ação ${wide.acao} ${wide.reason}`);
+          assert.equal(wide.reason, "not_assigned_to_actor", `G-WIDE ${entrada.chave} (${papel}): a gestão respondeu pelo técnico`);
+          provado = true;
+          break;
+        }
         assert.notEqual(wide.reason, "not_assigned_to_actor", `G-WIDE ${entrada.chave} (${papel}): caiu no escopo`);
         assert.notEqual(wide.conflictType, CONFLITO, `G-WIDE ${entrada.chave} (${papel}): caiu no conflito de troca de técnico`);
         provado = true;
@@ -1009,6 +1024,20 @@ async function executar(
     const [lote, tipo] = chave.slice("PAR ".length).split(" · ");
     if (lote === LOTE_VISTORIA) return ctx.lote(lote, h, tipo, ctx.payloadVistoria(CANONICO[tipo] ?? tipo, s));
     if (lote === LOTE_EVIDENCIA) return ctx.lote(lote, h, tipo, ctx.payloadEvidencia(tipo, s));
+    if (lote === LOTE_DESPACHO && tipo === "field_dispatch_decision") {
+      // O lote de despacho devolve `results[]` (não baldes): a ação é achada pelo `client_action_id`.
+      const id = randomUUID();
+      const r = await ctx.req(lote, {
+        method: "POST",
+        headers: h,
+        body: {
+          client_batch_id: randomUUID(),
+          actions: [{ client_action_id: id, type: tipo, local_created_at: new Date().toISOString(), payload: { dispatch_id: s.dispatchId, decision: "accept", expected_status: "assigned" } }],
+        },
+      });
+      const acao = (r.body?.data?.results ?? []).find((a: any) => a.client_action_id === id);
+      return { lote: true, status: r.status, acao: acao?.status, reason: acao?.error?.reason ?? r.body?.error?.reason, conflictType: acao?.conflict?.conflict_type };
+    }
   }
   throw new Error(`laço G: chave sem receita "${chave}" — o laço nunca pula uma entrada`);
 }

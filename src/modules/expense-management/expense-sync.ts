@@ -170,11 +170,26 @@ export function parseCreateReportCommand(actor: ExpenseActorContext, body: RawRe
   };
 }
 
-export function parseCreateItemCommand(tenantId: string, reportId: string, body: RawRecord): CreateExpenseItemInput {
+export function parseCreateItemCommand(tenantId: string, reportId: string, body: RawRecord, actorUserId = tenantId): CreateExpenseItemInput {
+  const categoryKey = assertNonEmptyString(body.categoryKey ?? body.category_key, "categoryKey", 80);
+  const vehicleId = parseOptionalUuid(body.vehicleId ?? body.vehicle_id, "vehicleId");
+  const fuelLiters = parseOptionalDecimalString(body.fuelLiters ?? body.fuel_liters, "fuelLiters");
+  const odometerKm = parseOptionalDecimalString(body.odometerKm ?? body.odometer_km, "odometerKm");
+  const damageDescription = optionalString(body.damageDescription ?? body.damage_description, 1000);
+  if (categoryKey !== "fuel" && (fuelLiters !== undefined || odometerKm !== undefined)) {
+    throw new ExpenseManagementError(400, "EXPENSE_INVALID", "fleet_fields_not_allowed", "Fuel fields are only accepted for fuel expenses.");
+  }
+  if (categoryKey !== "fuel" && categoryKey !== "damage" && vehicleId !== undefined) {
+    throw new ExpenseManagementError(400, "EXPENSE_INVALID", "fleet_fields_not_allowed", "vehicleId is only accepted for fuel or damage expenses.");
+  }
+  if (categoryKey !== "damage" && damageDescription !== undefined) {
+    throw new ExpenseManagementError(400, "EXPENSE_INVALID", "fleet_fields_not_allowed", "damageDescription is only accepted for damage expenses.");
+  }
   return {
     tenantId,
+    actorUserId,
     reportId,
-    categoryKey: assertNonEmptyString(body.categoryKey ?? body.category_key, "categoryKey", 80),
+    categoryKey,
     spentAt: parseRequiredDate(body.spentAt ?? body.spent_at, "spentAt"),
     city: optionalString(body.city, 120),
     vendorName: optionalString(body.vendorName ?? body.vendor_name, 160),
@@ -183,7 +198,19 @@ export function parseCreateItemCommand(tenantId: string, reportId: string, body:
     km: body.km === undefined ? undefined : parseNonNegativeNumber(body.km, "km"),
     notes: optionalString(body.notes, 500),
     policyFlags: sanitizeJsonRecord(body.policyFlags ?? body.policy_flags ?? {}),
+    vehicleId,
+    fuelLiters,
+    odometerKm,
+    damageDescription,
   };
+}
+
+function parseOptionalDecimalString(value: unknown, field: string): string | undefined {
+  if (value === undefined || value === null || value === "") return undefined;
+  if (typeof value !== "string" || !/^\d+(?:\.\d{1,6})?$/.test(value) || Number(value) <= 0) {
+    throw new ExpenseManagementError(400, "EXPENSE_INVALID", "invalid_decimal", `${field} must be a positive decimal string.`);
+  }
+  return value;
 }
 
 function resolveEmployeeUserId(actor: ExpenseActorContext, body: RawRecord): string {
@@ -200,7 +227,7 @@ export function parseSyncCommand(actor: ExpenseActorContext, type: string, paylo
   }
   if (type === "expense_item.create") {
     const reportId = parseRequiredUuid(payload.reportId ?? payload.report_id, "reportId");
-    return { type, reportId, input: parseCreateItemCommand(actor.tenantId, reportId, payload) };
+    return { type, reportId, input: parseCreateItemCommand(actor.tenantId, reportId, payload, actor.userId) };
   }
   if (type === "expense_report.submit") {
     return { type, reportId: parseRequiredUuid(payload.reportId ?? payload.report_id, "reportId") };
@@ -275,6 +302,13 @@ export function normalizeSyncCommand(command: ExpenseSyncCommand): Record<string
       km: input.km,
       notes: input.notes,
       policyFlags: input.policyFlags,
+      // B-FROTA-RDV (C3.6, A-970-01) — os campos de destino da Frota entram no fingerprint: reenviar a mesma ação
+      // com outra viatura, outros litros, outro odômetro ou outra descrição do dano é conflito, nunca replay.
+      // Ausentes, são `undefined` e ficam fora do JSON canônico: o hash dos itens sem Frota não muda.
+      vehicleId: input.vehicleId,
+      fuelLiters: input.fuelLiters,
+      odometerKm: input.odometerKm,
+      damageDescription: input.damageDescription,
     };
   }
 

@@ -227,6 +227,10 @@ export class InMemoryExpenseManagementRepository implements ExpenseManagementRep
       km: input.km,
       notes: input.notes,
       policyFlags: input.policyFlags,
+      vehicleId: input.vehicleId,
+      fuelLiters: input.fuelLiters,
+      odometerKm: input.odometerKm,
+      damageDescription: input.damageDescription,
       createdAt: now,
       updatedAt: now,
     };
