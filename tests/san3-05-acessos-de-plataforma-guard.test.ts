@@ -1424,6 +1424,17 @@ const NOVAS_R2: ReadonlyMap<string, string> = new Map([
   [k("L1", "src/modules/legacy-import/importers/m02-media.import.ts", "-.readOriginSnapshot", "tx.historicalAttachment", "historicalAttachment.findFirst", "historical_attachments", "PARAMETRO(tx)", "×1"), "Leitura somente para replay/paridade com tenant e os cinco componentes da origem mais papel."],
 ]);
 
+const NOVAS_B_FROTA_TRACCAR_KM: ReadonlyMap<string, string> = new Map([
+  [
+    k("L1", "src/modules/maintenance-orders/maintenance-order.fleet-odometer.ts", "-.listTenantTraccarOdometerSamplesPrisma", "client.vehicleTelemetryEvent", "vehicleTelemetryEvent.findMany", "vehicle_telemetry_events", "PARAMETRO(client)", "×1"),
+    "B-FROTA-TRACCAR-KM: alerta tenant-wide lê somente amostras do tenant explícito; o client recebido é o tx aberto por withTenantRls e a consulta repete tenant_id.",
+  ],
+  [
+    k("L1", "src/modules/maintenance-orders/maintenance-order.fleet-odometer.ts", "-.listVehicleTraccarOdometerSamplesPrisma", "client.vehicleTelemetryEvent", "vehicleTelemetryEvent.findMany", "vehicle_telemetry_events", "PARAMETRO(client)", "×1"),
+    "B-FROTA-TRACCAR-KM: validação de regressão lê somente a viatura do tenant explícito; o client recebido é o tx aberto por withTenantRls e a consulta repete tenant_id e vehicle_id.",
+  ],
+]);
+
 const NOVAS_APOS_CONVERSAO: ReadonlyMap<string, string> = new Map([
   [
     k("L1", "src/modules/auction/auction-prisma.repository.ts", "-.lockProcessesForMassInclusion", "tx", "RAW-SQL($queryRaw)", "impound_processes", "PARAMETRO(tx)", "×1"),
@@ -1522,7 +1533,7 @@ test("T13 · ratchet semântico: congelado com motivo por chave, 31 formas verme
   const headKeys = withMutants.keys.filter((key) => !key.includes("\tsrc/modules/zz-mut/")).sort();
 
   await t.test("o inventário do head == congelado (origin/main − sumidas + novas), motivo por chave", () => {
-    for (const [key, motivo] of [...SUMIDAS, ...NOVAS, ...REMOVIDAS_POSTERIORES, ...NOVAS_R2, ...NOVAS_APOS_CONVERSAO]) {
+    for (const [key, motivo] of [...SUMIDAS, ...NOVAS, ...REMOVIDAS_POSTERIORES, ...NOVAS_R2, ...NOVAS_B_FROTA_TRACCAR_KM, ...NOVAS_APOS_CONVERSAO]) {
       assert.ok(motivo.trim().length > 0, `chave sem motivo: ${key}`);
     }
     for (const key of SUMIDAS.keys()) {
@@ -1537,6 +1548,10 @@ test("T13 · ratchet semântico: congelado com motivo por chave, 31 formas verme
     for (const key of NOVAS_R2.keys()) {
       assert.ok(!ORIGIN_MAIN.includes(key), `"nova R2" que já existia no origin/main: ${key}`);
       assert.ok(!NOVAS.has(key), `"nova R2" já registrada no congelado anterior: ${key}`);
+    }
+    for (const key of NOVAS_B_FROTA_TRACCAR_KM.keys()) {
+      assert.ok(!ORIGIN_MAIN.includes(key), `"nova B-FROTA-TRACCAR-KM" que já existia no origin/main: ${key}`);
+      assert.ok(!NOVAS.has(key) && !NOVAS_R2.has(key), `"nova B-FROTA-TRACCAR-KM" já registrada: ${key}`);
     }
     for (const key of NOVAS_APOS_CONVERSAO.keys()) {
       assert.ok(!ORIGIN_MAIN.includes(key), `"nova após conversão" que já existia no origin/main: ${key}`);
@@ -1578,6 +1593,7 @@ test("T13 · ratchet semântico: congelado com motivo por chave, 31 formas verme
     congelado.push(...NOVAS_R2.keys());
     congelado.sort();
     assert.deepEqual(T13_APROVADO, congelado, "a conversão inicial preserva integralmente o ratchet legado");
+    congelado.push(...NOVAS_B_FROTA_TRACCAR_KM.keys());
     congelado.push(...NOVAS_APOS_CONVERSAO.keys());
     congelado.sort();
     const semMotivoNovas = setDiff(headKeys, congelado);

@@ -23,6 +23,10 @@ export type RunMaintenanceDueNotificationsContext = {
   readonly recipientUserIds: readonly string[];
   readonly now?: Date;
   readonly windowDays?: number;
+  /** B-FROTA-TRACCAR-KM — odômetro EFETIVO por viatura (leitura sem escrita; alimenta só metadados). */
+  readonly resolveEffectiveOdometerByVehicle?: (
+    vehicleIds: readonly string[],
+  ) => Promise<ReadonlyMap<string, number>>;
 };
 
 export async function runMaintenanceDueNotifications(
@@ -33,31 +37,56 @@ export async function runMaintenanceDueNotifications(
   const until = new Date(now.getTime() + windowDays * MILLIS_PER_DAY);
 
   const dueOrders = await context.repository.listDuePreventive(context.tenantId, now, until);
+  const effectiveByVehicle = context.resolveEffectiveOdometerByVehicle
+    ? await context.resolveEffectiveOdometerByVehicle(dueOrders.map((order) => order.vehicleId))
+    : undefined;
   const created: Notification[] = [];
 
   for (const order of dueOrders) {
-    for (const recipientUserId of context.recipientUserIds) {
-      const notification = await context.notificationService.createNotification({
-        tenantId: context.tenantId,
-        recipientUserId,
-        type: "maintenance.due",
-        title: "Manutenção preventiva próxima",
-        message: order.scheduledFor
-          ? `Há uma manutenção preventiva agendada para ${order.scheduledFor.toISOString()}.`
-          : "Há uma manutenção preventiva agendada.",
-        severity: "warning",
-        sourceType: "maintenance_order",
-        sourceId: order.id,
-        actionUrl: "/fleet/maintenance",
-        idempotencyKey: `maintenance_due:${order.id}`,
-        metadata: {
-          maintenanceOrderId: order.id,
-          vehicleId: order.vehicleId,
-          scheduledFor: order.scheduledFor,
-        },
-      });
+    const effectiveOdometer = effectiveByVehicle?.get(order.vehicleId);
+    const dateDue = order.scheduledFor !== undefined && order.scheduledFor.getTime() >= now.getTime() && order.scheduledFor.getTime() <= until.getTime();
+    const kmDue =
+      order.nextDueOdometer !== undefined &&
+      effectiveOdometer !== undefined &&
+      effectiveOdometer >= order.nextDueOdometer;
 
-      created.push(notification);
+    for (const recipientUserId of context.recipientUserIds) {
+      if (dateDue) {
+        created.push(await context.notificationService.createNotification({
+          tenantId: context.tenantId,
+          recipientUserId,
+          type: "maintenance.due",
+          title: "Manutenção preventiva próxima",
+          message: `Há uma manutenção preventiva agendada para ${order.scheduledFor?.toISOString()}.`,
+          severity: "warning",
+          sourceType: "maintenance_order",
+          sourceId: order.id,
+          actionUrl: "/fleet/maintenance",
+          idempotencyKey: `maintenance_due:${order.id}`,
+          metadata: { maintenanceOrderId: order.id, vehicleId: order.vehicleId, scheduledFor: order.scheduledFor },
+        }));
+      }
+
+      if (kmDue) {
+        created.push(await context.notificationService.createNotification({
+          tenantId: context.tenantId,
+          recipientUserId,
+          type: "maintenance.due",
+          title: "Manutenção preventiva por quilometragem",
+          message: `A viatura atingiu ${effectiveOdometer} km; revisão prevista em ${order.nextDueOdometer} km.`,
+          severity: "warning",
+          sourceType: "maintenance_order",
+          sourceId: order.id,
+          actionUrl: "/fleet/maintenance",
+          idempotencyKey: `maintenance_due_km:${order.id}:${order.nextDueOdometer}`,
+          metadata: {
+            maintenanceOrderId: order.id,
+            vehicleId: order.vehicleId,
+            nextDueOdometer: order.nextDueOdometer,
+            effectiveOdometer,
+          },
+        }));
+      }
     }
   }
 

@@ -10,6 +10,7 @@ import type { Vehicle } from "../../../registry/vehicles/vehicles.types";
 import {
   MAINTENANCE_TYPE_OPTIONS,
   formatMaintenanceDate,
+  formatOdometerSuggestion,
   getMaintenanceStatusLabel,
   getMaintenanceStatusTone,
   getMaintenanceTypeLabel,
@@ -51,6 +52,7 @@ const FIELD_ID: Record<string, string> = {
   supplier: "maintenance-field-supplier",
   supplierId: "maintenance-field-supplier-id",
   nextDueAt: "maintenance-field-next-due-at",
+  nextDueOdometer: "maintenance-field-next-due-odometer",
 };
 
 const EMPTY_TOTALS: MaintenanceOrderTotals = { totalServices: 0, totalProducts: 0, total: 0, itemCount: 0 };
@@ -99,14 +101,6 @@ function toDateValue(iso: string | null | undefined): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
-function formatOdometer(value: number): string {
-  return new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 1 }).format(value);
-}
-
-function suggestionSourceLabel(source: OdometerSuggestion["source"]): string {
-  return source === "fuel_log" ? "em um abastecimento" : "em uma manutenção anterior";
-}
-
 export function MaintenanceFormModal({
   order,
   vehicles,
@@ -146,6 +140,9 @@ export function MaintenanceFormModal({
   // Ω4C PR-06 — próxima manutenção (por tempo → nextDueAt). A notificação agendada é SEMPRE privada (decidido no
   // backend): não há seletor de visibilidade — broadcast tenant-wide exige notifications:create pela rota do motor.
   const [nextDueAt, setNextDueAt] = useState(toDateValue(order?.nextDueAt));
+  const [nextDueOdometer, setNextDueOdometer] = useState(
+    order?.nextDueOdometer != null ? String(order.nextDueOdometer) : "",
+  );
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<MaintenanceOrderField, string>>>({});
   const [serverError, setServerError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -247,6 +244,7 @@ export function MaintenanceFormModal({
       odometer: parseIntStrict(odometer),
       supplier: supplier.trim() || undefined,
       nextDueAt: nextDueAt.trim() ? new Date(nextDueAt).toISOString() : undefined,
+      nextDueOdometer: parseIntStrict(nextDueOdometer),
     };
   }
 
@@ -273,6 +271,7 @@ export function MaintenanceFormModal({
       supplierId: resolveSupplierIdForPayload(),
       // Próxima manutenção: com data, o backend cria a notificação agendada (sempre PRIVADA — sem visibilidade no payload).
       nextDueAt: draft.nextDueAt,
+      nextDueOdometer: draft.nextDueOdometer,
     };
 
     setSaving(true);
@@ -507,8 +506,7 @@ export function MaintenanceFormModal({
             {showSuggestion && odometerSuggestion ? (
               <div style={suggestionStyle} aria-live="polite">
                 <span>
-                  Encontramos uma leitura de <strong>{formatOdometer(odometerSuggestion.suggestedOdometer)} km</strong>{" "}
-                  {suggestionSourceLabel(odometerSuggestion.source)}. Deseja preencher?
+                  Encontramos uma leitura de <strong>{formatOdometerSuggestion(odometerSuggestion)}</strong>. Deseja preencher?
                 </span>
                 <Button
                   type="button"
@@ -566,6 +564,16 @@ export function MaintenanceFormModal({
             onChange={setNextDueAt}
             error={fieldErrors.nextDueAt}
             helper="Ao salvar com data, um lembrete privado é agendado para a próxima manutenção."
+          />
+          <Field
+            id={FIELD_ID.nextDueOdometer}
+            label="Próxima manutenção por quilometragem"
+            value={nextDueOdometer}
+            onChange={setNextDueOdometer}
+            error={fieldErrors.nextDueOdometer}
+            inputMode="numeric"
+            maxLength={9}
+            helper="Limiar em km para alertar toda a organização."
           />
         </div>
 
