@@ -7,7 +7,7 @@ import test, { after } from "node:test";
 import { createPgAdapter } from "../src/database/pg-connection.js";
 
 const connectionString = process.env.DATABASE_URL;
-const migrationPath = new URL("../prisma/migrations/20261218200000_m05_11_stripe_ledger_outbox/migration.sql", import.meta.url);
+const migrationPath = new URL("../prisma/migrations/20261218200101_m05_11_stripe_ledger_outbox/migration.sql", import.meta.url);
 
 if (!connectionString) {
   test("B-LEG-M05-11 migration-drill exige DATABASE_URL", { skip: "Defina DATABASE_URL para a suíte -db." });
