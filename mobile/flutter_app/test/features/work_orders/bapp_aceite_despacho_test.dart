@@ -488,6 +488,19 @@ void main() {
           final size = t.getSize(find.byKey(Key(key)));
           expect(size.height, greaterThanOrEqualTo(48), reason: key);
         }
+        // A altura visual do botão é 48, não só a área de toque que o Material acolchoa.
+        final aceitar = t.widget<ButtonStyleButton>(
+          find.byKey(const Key('dispatch-accept')),
+        );
+        final recusar = t.widget<ButtonStyleButton>(
+          find.byKey(const Key('dispatch-decline')),
+        );
+        for (final b in [aceitar, recusar]) {
+          expect(
+            b.style!.minimumSize!.resolve(<WidgetState>{})!.height,
+            greaterThanOrEqualTo(48),
+          );
+        }
         final gps = t.getSize(find.byKey(const Key('dispatch-open-gps')));
         expect(gps.height, greaterThanOrEqualTo(48));
         // As cores do cartão saem do tema ativo.

@@ -81,6 +81,25 @@ test("T-01 · técnico lista apenas despachos próprios pelo endpoint existente,
     assert.equal(pedindoOutro.status, 200);
     assert.deepEqual(pedindoOutro.body.items, [], "pedir o despacho de outro técnico é a interseção vazia");
     assert.ok(alheio);
+
+    // Despacho antigo de OUTRO operador numa OS que hoje é do técnico: o alvo do despacho continua valendo, não só
+    // a atribuição da OS (as duas guardas da lista, cada uma provada sozinha — mutação M-01).
+    const os3 = await ctx.novaOs();
+    const antigo = await ctx.despachar(os3, seed.tecnicoA2);
+    const cancelado = await req(ctx.baseUrl, `${DESPACHOS}/${antigo}/status`, {
+      method: "PATCH",
+      headers: h(seed.tenantA, seed.gestorA, "manager"),
+      body: { status: "cancelled", reason: "Troca de técnico." },
+    });
+    assert.equal(cancelado.status, 200, JSON.stringify(cancelado.body));
+    const novo = await ctx.despachar(os3, seed.tecnicoA);
+    const depois = await req(ctx.baseUrl, `${DESPACHOS}?limit=100&offset=0`, { headers: h(seed.tenantA, seed.tecnicoA, "field_technician") });
+    assert.equal(depois.status, 200);
+    assert.deepEqual(
+      depois.body.items.map((d: { id: string }) => d.id).sort(),
+      [meu, novo].sort(),
+      "o despacho cancelado do colega, na OS que agora é do técnico, não aparece para ele",
+    );
   });
 });
 

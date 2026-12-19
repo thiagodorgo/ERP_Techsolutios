@@ -77,6 +77,14 @@ void main() {
   group('codec', () {
     const codec = FieldDispatchSyncCodec();
 
+    test('o tipo e a rota são os do contrato do servidor', () {
+      expect(FieldDispatchSyncActionTypes.decision, 'field_dispatch_decision');
+      expect(
+        FieldDispatchApiEndpoints.sync,
+        '/api/v1/mobile/sync/dispatch-actions',
+      );
+    });
+
     test('só as chaves do contrato saem do aparelho', () {
       final action = SyncAction(
         clientActionId: 'c-1',
