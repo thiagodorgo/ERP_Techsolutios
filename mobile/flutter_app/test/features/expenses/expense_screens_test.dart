@@ -22,7 +22,7 @@ void main() {
       find.text('Prestação de Contas atendimento OS-1042'),
       findsOneWidget,
     );
-    expect(find.textContaining('Violacao de politica'), findsWidgets);
+    expect(find.textContaining('Violação de política'), findsWidgets);
   });
 
   testWidgets('expense detail renders totals and add item action', (

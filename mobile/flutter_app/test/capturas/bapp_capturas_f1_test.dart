@@ -1,16 +1,16 @@
-// B-APP-APARENCIA (F1) — as capturas das 3 aparências para a conferência
-// visual do orquestrador (Emenda 2, R2-4). Não é golden: grava PNG fora do
+// B-APP-APARENCIA (F1) — as capturas para a conferência visual do
+// orquestrador (Emenda 2, R2-4); desde o B-APP-TEMAS, o layout único em cada
+// um dos 3 temas pessoais. Não é golden: grava PNG fora do
 // repositório, na pasta de `ERP_CAPTURAS_DIR`; sem a variável, o teste é
 // pulado (o CI e a suíte não gravam nada, e os casos pulados não contam).
 //
-// Nome: `<tela>-<aparência>-<estado>-<largura>.png`.
-import 'package:erp_techsolutions_mobile/core/appearance/app_appearance.dart';
+// Nome: `<tela>-<tema>-<estado>-<largura>.png`.
+import 'package:erp_techsolutions_mobile/shared/theme/erp_mobile_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'captura_helper.dart';
 
-const _key = kLocationConsentAppearanceKey;
 const _sizes = [Size(390, 812), Size(360, 740)];
 
 const _locStates = [
@@ -56,9 +56,9 @@ void main() {
 
   for (final size in _sizes) {
     final w = size.width.toInt();
-    for (final ap in AppAppearance.values) {
+    for (final tema in AppThemeMode.values) {
       for (final state in _locStates) {
-        testWidgets('localizacao-${ap.letter}-$state-$w', skip: skip != null, (
+        testWidgets('localizacao-${tema.name}-$state-$w', skip: skip != null, (
           t,
         ) async {
           fixarTela(t, size);
@@ -73,61 +73,62 @@ void main() {
                     : state,
               ),
             ),
-            prefs: {_key: ap},
           );
           await t.pumpWidget(
-            aparApp(world, send: !blocked, gps: state != 'gps-off'),
+            aparApp(
+              world,
+              send: !blocked,
+              gps: state != 'gps-off',
+              theme: temaDe(tema),
+            ),
           );
           await t.pumpAndSettle();
-          await capturar(t, 'localizacao-${ap.letter}-$state-$w');
+          await capturar(t, 'localizacao-${tema.name}-$state-$w');
         });
       }
 
       for (final MapEntry(key: name, value: state) in _profileStates.entries) {
-        testWidgets('perfil-${ap.letter}-$name-$w', skip: skip != null, (
+        testWidgets('perfil-${tema.name}-$name-$w', skip: skip != null, (
           t,
         ) async {
           fixarTela(t, size);
           final world = AparWorld(
             consent: FixedConsentStore(consentState(state)),
-            prefs: {_key: ap},
           );
-          await t.pumpWidget(aparApp(world, initial: '/profile'));
+          await t.pumpWidget(
+            aparApp(world, initial: '/profile', theme: temaDe(tema)),
+          );
           await t.pumpAndSettle();
-          await capturar(t, 'perfil-${ap.letter}-$name-$w');
+          await capturar(t, 'perfil-${tema.name}-$name-$w');
         });
       }
 
-      testWidgets('perfil-${ap.letter}-telas-aberto-$w', skip: skip != null, (
-        t,
-      ) async {
+      testWidgets('perfil-${tema.name}-tema-$w', skip: skip != null, (t) async {
         fixarTela(t, size);
-        final world = AparWorld(prefs: {_key: ap});
-        await t.pumpWidget(aparApp(world, initial: '/profile'));
+        final world = AparWorld();
+        await t.pumpWidget(
+          aparApp(world, initial: '/profile', theme: temaDe(tema)),
+        );
         await t.pumpAndSettle();
-        final row = find.byKey(const Key('aparencia-tela-$_key'));
-        await t.ensureVisible(row);
+        await t.ensureVisible(find.byKey(const Key('theme-note')));
         await t.pumpAndSettle();
-        await t.tap(row);
-        await t.pumpAndSettle();
-        await t.ensureVisible(find.byKey(Key('aparencia-opcao-$_key-C')));
-        await t.pumpAndSettle();
-        await capturar(t, 'perfil-${ap.letter}-telas-aberto-$w');
+        await capturar(t, 'perfil-${tema.name}-tema-$w');
       });
 
       for (final MapEntry(key: name, value: (state, send))
           in _homeStates.entries) {
-        testWidgets('inicio-${ap.letter}-$name-$w', skip: skip != null, (
+        testWidgets('inicio-${tema.name}-$name-$w', skip: skip != null, (
           t,
         ) async {
           fixarTela(t, size);
           final world = AparWorld(
             consent: FixedConsentStore(consentState(state)),
-            prefs: {_key: ap},
           );
-          await t.pumpWidget(aparApp(world, initial: '/', send: send));
+          await t.pumpWidget(
+            aparApp(world, initial: '/', send: send, theme: temaDe(tema)),
+          );
           await t.pumpAndSettle();
-          await capturar(t, 'inicio-${ap.letter}-$name-$w');
+          await capturar(t, 'inicio-${tema.name}-$name-$w');
         });
       }
     }
