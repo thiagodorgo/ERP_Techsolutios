@@ -201,7 +201,8 @@ async function processAction(
         return rejected(clientActionId, type, "dispatch_not_found", "Dispatch was not found.");
       case "not_assigned":
         return outcome.wasPreviouslyAssigned
-          ? assignmentChanged(clientActionId, type)
+          ? // Mesmo contrato dos outros lotes (D2-07c): o ex-técnico recebe conflito com reason `not_assigned_to_actor`.
+            assignmentChanged(clientActionId, type, "not_assigned_to_actor")
           : rejected(clientActionId, type, "not_assigned_to_actor", "This dispatch is not assigned to you.");
       case "changed": {
         // A corrida da MESMA ação (dois envios simultâneos): o perdedor do CAS acha o recibo do vencedor.
@@ -297,12 +298,16 @@ function fingerprintOf(decision: NormalizedDecision): string {
   return createHash("sha256").update(canonical).digest("hex");
 }
 
-function assignmentChanged(clientActionId: string, type: string): MobileDispatchActionResult {
+function assignmentChanged(
+  clientActionId: string,
+  type: string,
+  reason: string = ASSIGNMENT_CHANGED_CONFLICT_TYPE,
+): MobileDispatchActionResult {
   return {
     client_action_id: clientActionId,
     type,
     status: "conflict",
-    error: { code: "MOBILE_SYNC_CONFLICT", reason: ASSIGNMENT_CHANGED_CONFLICT_TYPE, message: "The dispatch changed before this decision arrived." },
+    error: { code: "MOBILE_SYNC_CONFLICT", reason, message: "The dispatch changed before this decision arrived." },
     // Reenviar devolve o mesmo conflito: quem decide é a central, não uma nova tentativa.
     conflict: { conflict_type: ASSIGNMENT_CHANGED_CONFLICT_TYPE, next_action: ASSIGNMENT_CHANGED_NEXT_ACTION, retriable: false },
   };
