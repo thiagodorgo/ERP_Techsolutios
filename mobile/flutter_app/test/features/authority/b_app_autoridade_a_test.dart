@@ -290,7 +290,9 @@ void main() {
         expect(find.textContaining('ainda não tem pedidos'), findsOneWidget);
       });
 
-      testWidgets('perfil: nome + aviso + sair >= 48dp, sem overflow', (tester) async {
+      testWidgets('perfil: nome + aviso + sair >= 48dp, sem overflow', (
+        tester,
+      ) async {
         await pumpAt390(
           tester,
           AuthorityProfileScreen(session: session, onLogout: () {}),
