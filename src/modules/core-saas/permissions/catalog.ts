@@ -483,6 +483,9 @@ export function applyLegacyMediaUploadBornBlock<T extends string>(permissions: r
 export const DELEGATED_ONLY_PERMISSIONS = [
   "impound:record_entry_inspection",
   "screen:patios:termos:imprimir",
+  "fiscal_documents:refresh",
+  "fiscal_documents:cancel",
+  "fiscal_documents:archive_rejected",
 ] as const;
 
 // B-LEG-M10-04b (D-DONO 12/12) e B-LEG-M02-12 (12a) — chaves DELEGATED_ONLY não são herdadas por
@@ -1726,6 +1729,26 @@ export const ROLE_PERMISSIONS = {
 // aplica no papel GLOBAL (`tenant_id IS NULL`), de forma idempotente (2ª execução remove 0), e a relata; `--dry-run`
 // só relata. O `satisfies` recusa papel ou permissão fora do catálogo: revogação órfã não compila.
 export const DELIBERATE_REVOCATIONS = [
+  {
+    role: "super_admin",
+    permission: "fiscal_documents:cancel",
+    decision: "B-LEG-M07-04a-2 — ação fiscal somente por concessão individual",
+  },
+  {
+    role: "platform_admin",
+    permission: "fiscal_documents:cancel",
+    decision: "B-LEG-M07-04a-2 — ação fiscal somente por concessão individual",
+  },
+  {
+    role: "tenant_admin",
+    permission: "fiscal_documents:cancel",
+    decision: "B-LEG-M07-04a-2 — ação fiscal somente por concessão individual",
+  },
+  {
+    role: "legacy_complement_manage_fiscal_documents",
+    permission: "fiscal_documents:cancel",
+    decision: "B-LEG-M07-04a-2 — complemento não concede ação fiscal",
+  },
   {
     role: "legacy_unit_authority_manager",
     permission: "charging:settle",

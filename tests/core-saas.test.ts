@@ -93,6 +93,9 @@ const CHAVES_ADMIN_BLOQUEADAS = [
   "impound:record_entry_inspection",
   "legacy_import:write",
   "screen:patios:termos:imprimir",
+  "fiscal_documents:cancel",
+  "fiscal_documents:refresh",
+  "fiscal_documents:archive_rejected",
   ...CHAVES_M01,
   "mobile:tow:intake",
   "auction:send_lot",
@@ -126,6 +129,9 @@ test("mantem catalogo de permissoes integro", () => {
     "legacy_import:write",
     "legacy_import:media_upload",
     "screen:patios:termos:imprimir",
+    "fiscal_documents:cancel",
+    "fiscal_documents:refresh",
+    "fiscal_documents:archive_rejected",
   ]);
   assert.deepEqual(CATALOGO_SEM_CHAVES_ADMIN_BLOQUEADAS, RBAC_APROVADO.ROLE_PERMISSIONS.super_admin);
   assert.equal(

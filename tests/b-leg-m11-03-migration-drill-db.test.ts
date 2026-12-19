@@ -63,11 +63,13 @@ const migratedLegacyRolePermissions = (): Map<string, Set<string>> => {
     }
 
     const deletedPermissions = statement.match(/p\.key = ANY\(ARRAY\[([\s\S]*?)\]\)/)?.[1];
-    if (/\bDELETE FROM role_permissions/.test(statement) && deletedPermissions && arrayTargets) {
+    const deletedPermission = statement.match(/p\.key = '([^']+)'/)?.[1];
+    if (/\bDELETE FROM role_permissions/.test(statement) && (deletedPermissions || deletedPermission) && arrayTargets) {
       for (const role of sqlStringList(arrayTargets)) {
         if (!legacyRoles.has(role)) continue;
         const rolePermissions = permissionsByRole.get(role) ?? new Set<string>();
-        sqlStringList(deletedPermissions).forEach((permission) => rolePermissions.delete(permission));
+        const permissions = deletedPermissions ? sqlStringList(deletedPermissions) : [deletedPermission!];
+        permissions.forEach((permission) => rolePermissions.delete(permission));
         permissionsByRole.set(role, rolePermissions);
       }
       continue;
