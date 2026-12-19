@@ -593,3 +593,67 @@ test("[CA-14] DTO do dano expõe a decisão sem tenantId nem ação", () => {
     assert.ok(!(key in item), `a lista não pode expor ${key}`);
   }
 });
+// ---------- CA-04 · T-04 (M-17): a decisão "cobrar" não lança acima do valor total do dano ----------
+
+test("[CA-04] cobrar acima do valor total do dano → 422 responsible_amount_exceeds_total, sem débito", async () => {
+  const { service, statementService, profileId } = await buildHarness();
+  const created = await service.create(
+    managerActor,
+    baseBody({ custo_real: 300, responsible_operator_profile_id: profileId, responsible_amount: 250 }),
+  );
+  await assert.rejects(
+    () =>
+      service.decideDiscount(approverActor, created.id, {
+        client_action_id: randomUUID(),
+        decision: "charge",
+        amount: 300.01,
+        installment_total: 1,
+        first_due_date: "2027-01-10",
+      }),
+    (error: unknown) => {
+      const err = error as { statusCode?: number; reason?: string };
+      assert.equal(err.statusCode, 422);
+      assert.equal(err.reason, "responsible_amount_exceeds_total");
+      return true;
+    },
+  );
+  const after = await service.get(managerActor, created.id);
+  assert.equal(after.discountStatus, "pending");
+  assert.equal((await statementService.findActiveBySource(managerActor, "damage", created.id)).length, 0);
+});
+
+// ---------- CA-11 · T-11 (M-11, memória): o dano de outra organização não existe para o ator ----------
+
+test("[CA-11] decidir o dano de outra organização → 404 not_found, nada muda", async () => {
+  const { service, statementService, profileId } = await buildHarness();
+  const created = await service.create(
+    managerActor,
+    baseBody({ custo_real: 300, responsible_operator_profile_id: profileId, responsible_amount: 250 }),
+  );
+  const outsider: DamageActorContext = {
+    tenantId: randomUUID(),
+    userId: randomUUID(),
+    roles: ["tenant_admin"],
+    permissions: ["damages:approve_discount"],
+  };
+  await assert.rejects(
+    () =>
+      service.decideDiscount(outsider, created.id, {
+        client_action_id: randomUUID(),
+        decision: "charge",
+        amount: 250,
+        installment_total: 1,
+        first_due_date: "2027-01-10",
+      }),
+    (error: unknown) => {
+      const err = error as { statusCode?: number; reason?: string };
+      assert.equal(err.statusCode, 404);
+      assert.equal(err.reason, "not_found");
+      return true;
+    },
+  );
+  const after = await service.get(managerActor, created.id);
+  assert.equal(after.discountStatus, "pending");
+  assert.equal(after.discountDecisionActionId, undefined);
+  assert.equal((await statementService.findActiveBySource(managerActor, "damage", created.id)).length, 0);
+});
