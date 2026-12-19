@@ -4,6 +4,7 @@ import { getMemoryBranchRepositoryForTests } from "../branches/branch.service.js
 import { createDefaultFinancialUnitOfWork } from "../financial-uow/index.js";
 import type { CanonicalValue, CustodyEventType } from "../impound/impound.types.js";
 import type { ImpoundRepository, MemoryImpoundAuctionDep } from "../impound/impound.repository.js";
+import type { YardRepository } from "../yard/yard.repository.js";
 import type { DailyCap, DailyModel, ProfileScope } from "../jurisdiction/jurisdiction.types.js";
 import {
   ChargeError,
@@ -28,6 +29,7 @@ import {
   type RemovalUnitRunner,
   type ReverseDailyChargesInput,
   type SettlementChargePort,
+  type ChargeLockedYardScope,
   type SettlementProcessRef,
   type SettlementReceiptSources,
   type SettlementUnitRunner,
@@ -875,6 +877,8 @@ export function createMemorySettlementUnitRunner(
   charges: SettlementChargePort,
   impound: Pick<ImpoundRepository, "findProcessById">,
   settlements: ManualSettlementStore = memoryManualSettlementStore,
+  // B-GRV-PATIO-INTEGRACOES — dublê equivalente da leitura do pátio travado: a conta cadastrada do pátio do processo.
+  yards?: Pick<YardRepository, "findYardById">,
 ): SettlementUnitRunner {
   return {
     async run(tenantId, work) {
@@ -897,8 +901,10 @@ export function createMemorySettlementUnitRunner(
             };
           },
           // B-LEG-M03-03r — memória: sem recorte de pátio (o impound de memória é organização inteira).
-          async assertActorScopeAfterProcessLock(): Promise<void> {
-            return undefined;
+          // B-GRV-PATIO-INTEGRACOES — devolve a conta cadastrada do pátio do processo (null sem pátio ou sem conta).
+          async assertActorScopeAfterProcessLock(_actor, process): Promise<ChargeLockedYardScope> {
+            const yard = process.yardId && yards ? await yards.findYardById(tenantId, process.yardId) : undefined;
+            return { yardFinancialAccountId: yard?.financialAccountId ?? null };
           },
           assertFiscalRitoBeforeReversal: (tenant, process) => assertMemoryFiscalRito(tenant, process),
           loadReceiptSources: (tenant, processId) => loadMemoryReceiptSources(impound, tenant, processId),

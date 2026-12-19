@@ -33,7 +33,10 @@ export function toFiscalDocumentDto(document: import("./fiscal-document.types.js
   };
 }
 
-export function toFiscalDocumentReadDto(document: import("./fiscal-document.types.js").FiscalDocument) {
+export function toFiscalDocumentReadDto(
+  document: import("./fiscal-document.types.js").FiscalDocument,
+  capabilities = { canRefresh: false, canCancel: false, canArchive: false },
+) {
   return {
     ...toFiscalDocumentDto(document),
     documentType: document.documentType,
@@ -45,7 +48,7 @@ export function toFiscalDocumentReadDto(document: import("./fiscal-document.type
     cancelReason: document.cancelReason ?? null,
     failureCode: document.failureCode ?? null,
     archivedAt: document.archivedAt?.toISOString() ?? null,
-    capabilities: { canRefresh: false, canCancel: false, canArchive: false },
+    capabilities,
   };
 }
 

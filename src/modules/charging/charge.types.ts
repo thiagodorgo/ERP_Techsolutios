@@ -410,6 +410,15 @@ export type SettlementProcessRef = {
   readonly profileId?: string;
 };
 
+/**
+ * B-GRV-PATIO-INTEGRACOES — o que a guarda na transação devolve: a conta cadastrada do pátio do processo, lida da
+ * MESMA linha de `yards` que ela trava `FOR SHARE` até o fim da transação. `null` = processo sem pátio ou pátio sem
+ * conta: a baixa de dinheiro recusa (sem fallback para outra conta da organização).
+ */
+export type ChargeLockedYardScope = {
+  readonly yardFinancialAccountId: string | null;
+};
+
 /** Linha do recibo: o que foi pago por linha do ledger neste ato (allowlist — sem PII além do que o impresso exige). */
 export type ManualSettlementReceiptLine = {
   readonly chargeId: string;
@@ -626,7 +635,8 @@ export type SettlementUnitContext = {
   readonly settlements: ManualSettlementStore;
   findProcessForUpdate(tenantId: string, processId: string): Promise<SettlementProcessRef | undefined>;
   /** B-LEG-M03-03r — recorte de pátio do ator decidido NA transação, depois da trava do processo e antes do replay. */
-  assertActorScopeAfterProcessLock(actor: ChargeActorContext, process: SettlementProcessRef): Promise<void>;
+  // B-GRV-PATIO-INTEGRACOES — devolve a conta cadastrada do pátio, lida sob a mesma trava (a baixa só usa essa conta).
+  assertActorScopeAfterProcessLock(actor: ChargeActorContext, process: SettlementProcessRef): Promise<ChargeLockedYardScope>;
   /** D7 — rito fiscal obrigatório antes de estornar COM nota fiscal viva (fail-closed 422). */
   assertFiscalRitoBeforeReversal(tenantId: string, processId: string): Promise<void>;
   /** F2b — fotografia do recibo v2: processo, pátio/fuso, filial/timbre, pagador e limites, lidos NESTA transação. */

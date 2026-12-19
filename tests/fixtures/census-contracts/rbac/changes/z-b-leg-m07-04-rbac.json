@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "z-b-leg-m07-04-rbac",
+  "reason": "B-LEG-M07-04a-2 mantém as três ações fiscais somente por concessão individual e revoga o cancel herdado por administradores e pelo complemento legado.",
+  "decisionRef": "P-04-PERM-DONO",
+  "operations": [
+    { "kind": "revoke", "role": "super_admin", "permission": "fiscal_documents:cancel" },
+    { "kind": "revoke", "role": "platform_admin", "permission": "fiscal_documents:cancel" },
+    { "kind": "revoke", "role": "tenant_admin", "permission": "fiscal_documents:cancel" },
+    { "kind": "revoke", "role": "legacy_complement_manage_fiscal_documents", "permission": "fiscal_documents:cancel" },
+    { "kind": "catalog-only", "key": "fiscal_documents:cancel", "after": "fiscal_documents:issue" },
+    { "kind": "catalog-only", "key": "fiscal_documents:refresh", "after": "fiscal_documents:cancel" },
+    { "kind": "catalog-only", "key": "fiscal_documents:archive_rejected", "after": "fiscal_documents:refresh" }
+  ]
+}

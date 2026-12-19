@@ -41,6 +41,7 @@ import {
 } from "../src/modules/financial-titles/financial-title.service.js";
 import { resetFinancialUowRuntimeForTests } from "../src/modules/financial-uow/index.js";
 import { getMemoryImpoundRepositoryForTests, resetImpoundRuntimeForTests } from "../src/modules/impound/impound.service.js";
+import { placeProcessInTenantYard, setTenantYardAccountIfEmpty } from "./helpers/grv-patio-conta-fixture.js";
 import { InMemoryImpoundPaymentRepository } from "../src/modules/impound-payments/impound-payment.repository.js";
 import {
   ImpoundPaymentService,
@@ -96,10 +97,12 @@ async function openProcess(tenantId: string): Promise<string> {
   const process = await impound.openFromRemovalAtomic({ tenantId, serviceOrderId: randomUUID(), profileId, originAuthority: "Autoridade solicitante", unidentifiedReason: "Aguardando vistoria", completedAt: t0, actorId: undefined });
   await impound.applyTransition({ tenantId, processId: process.id, expectedFrom: "IN_REMOVAL", to: "RECEPTION", setEnteredAt: true, setFrozenAt: false, event: { type: "STATUS_CHANGE", payload: { from: "IN_REMOVAL", to: "RECEPTION", reason: null }, occurredAt: t0, actorId: undefined } });
   getMemoryChargeRepositoryForTests().setProfileForTests(tenantId, profileId, { scope: "PUBLIC_AGREEMENT", model: "ROLLING_24H", cap: "SIX_MONTHS" });
+  await placeProcessInTenantYard(tenantId, process.id); // GRV-PI CA-05: só arranjo
   return process.id;
 }
 async function seedAccount(tenantId: string, name = "Caixa do balcão"): Promise<string> {
   const account = await getMemoryFinancialAccountRepositoryForTests().create({ tenantId, name, kind: "cash", currency: "BRL", openingBalance: 0, status: "active" });
+  await setTenantYardAccountIfEmpty(tenantId, account.id); // GRV-PI CA-05: só arranjo
   return account.id;
 }
 async function seedRemoval(who: ChargeActorContext, processId: string, amount: string) {

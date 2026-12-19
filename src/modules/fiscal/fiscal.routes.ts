@@ -15,6 +15,9 @@ export const FISCAL_PERMISSIONS = { read: "fiscal_documents:read", manage: "fisc
 
 export const FISCAL_DOCUMENT_ISSUE_PERMISSION = "fiscal_documents:issue" as const;
 export const FISCAL_DOCUMENT_SCREEN_PERMISSION = "screen:patios:processo:nfse" as const;
+export const FISCAL_DOCUMENT_REFRESH_PERMISSION = "fiscal_documents:refresh" as const;
+export const FISCAL_DOCUMENT_CANCEL_PERMISSION = "fiscal_documents:cancel" as const;
+export const FISCAL_DOCUMENT_ARCHIVE_PERMISSION = "fiscal_documents:archive_rejected" as const;
 
 export function createFiscalRouter(
   resolveService: FiscalServiceResolver = createDefaultFiscalService,
@@ -54,9 +57,21 @@ export function createFiscalRouter(
     requirePermission(FISCAL_PERMISSIONS.read),
     handleAsyncRoute(async (request, response) => send(response, await documentController.read(request))),
   );
-  router.post("/fiscal/documents/:documentId/refresh", (_request, response) => denyPendingFiscalAction(response, "refresh"));
-  router.post("/fiscal/documents/:documentId/cancel", (_request, response) => denyPendingFiscalAction(response, "cancel"));
-  router.post("/fiscal/documents/:documentId/archive", (_request, response) => denyPendingFiscalAction(response, "archive"));
+  router.post(
+    "/fiscal/documents/:documentId/refresh",
+    requirePermission(FISCAL_DOCUMENT_REFRESH_PERMISSION),
+    handleAsyncRoute(async (request, response) => send(response, await documentController.refresh(request))),
+  );
+  router.post(
+    "/fiscal/documents/:documentId/cancel",
+    requirePermission(FISCAL_DOCUMENT_CANCEL_PERMISSION),
+    handleAsyncRoute(async (request, response) => send(response, await documentController.cancel(request))),
+  );
+  router.post(
+    "/fiscal/documents/:documentId/archive",
+    requirePermission(FISCAL_DOCUMENT_ARCHIVE_PERMISSION),
+    handleAsyncRoute(async (request, response) => send(response, await documentController.archive(request))),
+  );
   router.get(
     "/impound-processes/:processId/charges/:chargeId/nfse/pdf",
     requirePermission(FISCAL_PERMISSIONS.read),
@@ -79,11 +94,3 @@ export function createFiscalRouter(
 }
 
 function send(response: Response, result: { status?: number; data: unknown }): void { response.status(result.status ?? 200).json({ data: result.data }); }
-
-function denyPendingFiscalAction(response: Response, action: "refresh" | "cancel" | "archive"): void {
-  response.status(403).json({ error: {
-    code: "FISCAL_ACTION_PENDING_APPROVAL",
-    reason: "fiscal_action_pending_approval",
-    message: `Fiscal ${action} action is pending approval.`,
-  } });
-}
