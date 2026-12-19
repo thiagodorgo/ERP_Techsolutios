@@ -26,6 +26,7 @@ import '../../../shared/ui/organization_avatar.dart';
 import '../data/other_patios_calls.dart';
 import '../data/work_order_repository.dart';
 import '../domain/work_order_models.dart';
+import 'field_dispatch_inbox.dart';
 
 // ---------------------------------------------------------------------------
 // B-APP-ORG-2 (A2; Emendas 1.8 §3.3 e §5.2, 1.8.2 §4.3): a seção "Outros
@@ -104,6 +105,7 @@ class _WorkOrderListScreenState extends ConsumerState<WorkOrderListScreen> {
   _WoGroup _group = _WoGroup.all;
   WorkOrderPriority? _priority;
   String _query = '';
+  int _dispatchInboxToken = 0;
   final _searchController = TextEditingController();
   WorkOrderRepository? _repo;
 
@@ -472,6 +474,7 @@ class _WorkOrderListScreenState extends ConsumerState<WorkOrderListScreen> {
           final filtered = _applyFilters(repo.workOrders);
           return RefreshIndicator(
             onRefresh: () async {
+              setState(() => _dispatchInboxToken++);
               await Future.wait<void>([repo.refresh(), _loadOthers()]);
             },
             child: Column(
@@ -495,6 +498,8 @@ class _WorkOrderListScreenState extends ConsumerState<WorkOrderListScreen> {
                     !repo.isPulling &&
                     repo.lastPullError == null)
                   const _LocalCacheBanner(),
+                // B-APP-ACEITE-DESPACHO — a OS que a central mandou e espera resposta.
+                FieldDispatchInbox(refreshToken: _dispatchInboxToken),
 
                 // Filtros de estado (chips fieis ao prototipo)
                 SingleChildScrollView(
