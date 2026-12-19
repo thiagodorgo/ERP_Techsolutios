@@ -4,7 +4,11 @@ import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
 
-import { ROLE_PERMISSIONS } from "../src/modules/core-saas/permissions/catalog.js";
+import {
+  DELEGATED_ONLY_PERMISSIONS,
+  PERMISSION_CATALOG,
+  ROLE_PERMISSIONS,
+} from "../src/modules/core-saas/permissions/catalog.js";
 import { LEGACY_ACCESS_ROLE_PERMISSIONS } from "../src/modules/core-saas/permissions/legacy-access.catalog.js";
 import { FiscalDocumentService } from "../src/modules/fiscal/fiscal-document.service.js";
 
@@ -46,13 +50,28 @@ test("T-04/T-08 leitura por ID usa 404 idêntico para ausente, outra organizaç�
 
 test("T-35 nenhuma chave de ação fiscal nasce herdada", () => {
   for (const [role, permissions] of Object.entries({ ...ROLE_PERMISSIONS, ...LEGACY_ACCESS_ROLE_PERMISSIONS })) {
-    for (const key of ["fiscal_documents:refresh", "fiscal_documents:archive_rejected"]) {
+    for (const key of ["fiscal_documents:refresh", "fiscal_documents:cancel", "fiscal_documents:archive_rejected"]) {
       assert.equal(permissions.includes(key as never), false, `${role} herdou ${key}`);
     }
   }
 });
 
-test("T-09 ações fiscais públicas permanecem fechadas para papéis e complemento legado", async () => {
+test("T-27 as três chaves fiscais são delegadas individualmente e nunca por papel", () => {
+  const fiscalActions = [
+    "fiscal_documents:refresh",
+    "fiscal_documents:cancel",
+    "fiscal_documents:archive_rejected",
+  ] as const;
+  for (const key of fiscalActions) {
+    assert.equal(PERMISSION_CATALOG.filter((candidate) => candidate === key).length, 1, `${key} deve existir uma vez no catálogo`);
+    assert.equal(DELEGATED_ONLY_PERMISSIONS.filter((candidate) => candidate === key).length, 1, `${key} deve ser delegated-only`);
+    for (const [role, permissions] of Object.entries({ ...ROLE_PERMISSIONS, ...LEGACY_ACCESS_ROLE_PERMISSIONS })) {
+      assert.equal(permissions.includes(key as never), false, `${role} recebeu ${key}`);
+    }
+  }
+});
+
+test("T-09 ações fiscais exigem a chave individual da própria ação", async () => {
   process.env.CORE_SAAS_PERSISTENCE = "memory";
   process.env.LOG_LEVEL = "silent";
   const [{ createApp }, { CoreSaasRegistry }, { InMemoryCoreSaasStore }, { MemoryCoreSaasAdapter }] = await Promise.all([
@@ -106,7 +125,7 @@ test("T-09 ações fiscais públicas permanecem fechadas para papéis e compleme
         });
         const body = await response.json() as { error?: { reason?: string } };
         assert.equal(response.status, 403, `${role} ${action}: ${JSON.stringify(body)}`);
-        assert.equal(body.error?.reason, "fiscal_action_pending_approval", `${role} ${action}`);
+        assert.equal(body.error?.reason, "permission_required", `${role} ${action}`);
       }
     }
   } finally {

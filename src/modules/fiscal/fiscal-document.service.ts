@@ -10,7 +10,14 @@ import type { VerifiedFileToSend } from "../evidence/serve-verified-file.js";
 import type { ProcessPartyRoleRepository } from "../parties/process-party.repository.js";
 import { RlsPrismaProcessPartyRoleRepository } from "../parties/process-party-prisma.repository.js";
 import { getMemoryProcessPartyRoleRepositoryForTests } from "../parties/process-party.service.js";
-import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
+import {
+  canAccessScopedResource,
+  resolveActorAccessScope,
+  type EffectiveUserAccessScope,
+  type UserAccessScopeReader,
+} from "../core-saas/access-scope/user-access-scope.js";
+import { RlsUserAccessScopeRepository } from "../core-saas/repositories/user-access-scope.repository.js";
+import { getMemoryUserAccessScopeStoreForTests } from "../core-saas/services/user-access-scope.service.js";
 import {
   InMemoryFiscalDocumentRepository,
   isoBusinessDateUtc,
@@ -139,6 +146,16 @@ export class AllowMemoryFiscalYardAuthorizer implements FiscalYardAuthorizer {
   }
 }
 
+export class FiscalPersonalYardScope {
+  constructor(private readonly scopes: UserAccessScopeReader) {}
+
+  async canActInYard(actor: FiscalActor, yardId: string): Promise<boolean> {
+    return canAccessScopedResource(await resolveActorAccessScope(this.scopes, actor), { yardId });
+  }
+}
+
+type FiscalActionYardScope = Pick<FiscalPersonalYardScope, "canActInYard">;
+
 export class FiscalDocumentService {
   constructor(
     private readonly documents: FiscalDocumentRepository,
@@ -147,10 +164,32 @@ export class FiscalDocumentService {
     private readonly yardAuthorizer: FiscalYardAuthorizer,
     private readonly issuer: NfseIssuerPort = new ClosedNfseIssuer(),
     private readonly actions: FiscalDocumentActionRepository = new InMemoryFiscalDocumentActionRepository(documents as InMemoryFiscalDocumentRepository),
+    private readonly personalYardScope: FiscalActionYardScope = {
+      canActInYard: async (actor, yardId) => {
+        try { await yardAuthorizer.assertAccess(actor, yardId); return true; } catch { return false; }
+      },
+    },
   ) {}
 
   async read(actor: FiscalActor, documentId: string): Promise<FiscalDocument> {
     return this.loadDocumentInScope(actor, documentId, "read");
+  }
+
+  async readCapabilities(actor: FiscalActor, document: FiscalDocument): Promise<{
+    readonly canRefresh: boolean;
+    readonly canCancel: boolean;
+    readonly canArchive: boolean;
+  }> {
+    const inPersonalYard = !!document.yardId && await this.personalYardScope.canActInYard(actor, document.yardId);
+    return {
+      canRefresh: inPersonalYard && actor.permissions.includes("fiscal_documents:refresh") &&
+        !document.archivedAt && document.status !== "REJECTED" && document.status !== "CANCELLED" &&
+        hasExternalDispatch(document) && !dispatchInFlight(document.dispatchState),
+      canCancel: inPersonalYard && actor.permissions.includes("fiscal_documents:cancel") &&
+        !document.archivedAt && document.status === "CONFIRMED" && hasExternalDispatch(document),
+      canArchive: inPersonalYard && actor.permissions.includes("fiscal_documents:archive_rejected") &&
+        !document.archivedAt && document.status === "REJECTED",
+    };
   }
 
   async listFiscalDocuments(actor: FiscalActor, rawQuery: unknown): Promise<FiscalDocumentListPage> {
@@ -286,7 +325,11 @@ export class FiscalDocumentService {
   private async loadDocumentInScope(actor: FiscalActor, documentId: string, scope: "read" | "action"): Promise<FiscalDocument> {
     const document = await this.documents.findById(actor.tenantId, documentId);
     if (!document) throw fiscalDocumentNotFound();
-    if (scope === "read" || scope === "action") await this.assertYardScope(actor, document.yardId);
+    if (scope === "read") await this.assertYardScope(actor, document.yardId);
+    if (scope === "action") {
+      if (!document.yardId) throw fiscalDocumentNotFound();
+      if (!(await this.personalYardScope.canActInYard(actor, document.yardId))) throw fiscalDocumentNotFound();
+    }
     return document;
   }
 
@@ -571,6 +614,8 @@ export function createMemoryFiscalDocumentService(): FiscalDocumentService {
     getMemoryProcessPartyRoleRepositoryForTests(),
     new AllowMemoryFiscalYardAuthorizer(),
     memoryIssuer,
+    undefined,
+    new FiscalPersonalYardScope(getMemoryUserAccessScopeStoreForTests()),
   );
 }
 
@@ -584,6 +629,7 @@ export async function createDefaultFiscalDocumentService(): Promise<FiscalDocume
       new PrismaFiscalYardAuthorizer(prisma),
       new ClosedNfseIssuer(),
       new PrismaFiscalDocumentActionRepository(prisma),
+      new FiscalPersonalYardScope(new RlsUserAccessScopeRepository(prisma)),
     ),
   );
   return prismaService;
