@@ -19,6 +19,7 @@ import type { YardVehicleInspectionType } from "../../checklists/yard-checklist.
 import {
   M01_SOURCE_TIME_ZONE,
   composeM01SourceInstant,
+  m01LegacyWallTimeExists,
   parseM01LegacyDate,
   parseM01LegacyTime,
 } from "../contracts/m01-load-contract.js";
@@ -326,7 +327,7 @@ function planRow(spec: M02TableSpec, row: LegacyM02SourceRow, snapshotDate: stri
   let instantUtc: string | null = null;
   if (dateOutcome.status === "valid" && !timeRejected) {
     const composed = composeM01SourceInstant(dateOutcome.civilDate, time);
-    if (civilDateInSourceZone(composed.instantUtc) === dateOutcome.civilDate) {
+    if ((time === null || m01LegacyWallTimeExists(dateOutcome.civilDate, time)) && civilDateInSourceZone(composed.instantUtc) === dateOutcome.civilDate) {
       instantUtc = composed.instantUtc;
     } else {
       issues.push({

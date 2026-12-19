@@ -15,6 +15,7 @@ import type { LegacyImportIssueCode } from "../legacy-import-issues.types.js";
 import { reconcileLegacySnapshot } from "../reconciliation.engine.js";
 import type { LegacyReconciliationReport, LegacyReconciliationSnapshot } from "../reconciliation.types.js";
 import type { ImpoundStatus } from "../../impound/impound.types.js";
+import { resolveLegacyWallClock } from "../legacy-wall-clock.js";
 
 export const M01_LOAD_CONTRACT_VERSION = "m01_load@1";
 export const M01_STATUS_MAP_VERSION = "ve_status@1";
@@ -507,24 +508,6 @@ export function parseM01LegacyTime(value: unknown): string | null {
   return `${match[1]}:${match[2]}`;
 }
 
-function zoneOffsetMinutes(utcMs: number, timeZone: string): number {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone,
-    hourCycle: "h23",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  }).formatToParts(new Date(utcMs));
-  // Mapa por campo do relógio (ano, mês, dia...): sem comparar `type` solto, que o censo do despacho lê como despacho.
-  const fields = new Map(parts.map((part) => [part.type as string, part.value]));
-  const read = (field: string): number => Number(fields.get(field));
-  const asUtc = Date.UTC(read("year"), read("month") - 1, read("day"), read("hour"), read("minute"), read("second"));
-  return Math.round((asUtc - utcMs) / 60_000);
-}
-
 /**
  * Data civil (+ hora, se houver) no fuso de origem → instante UTC. A data civil é devolvida intacta: a virada de
  * dia do UTC não muda o dia do processo. Sem hora válida, o instante é o início do dia civil e vem marcado.
@@ -536,11 +519,16 @@ export function composeM01SourceInstant(civilDate: string, time: string | null):
 } {
   const [year, month, day] = civilDate.split("-").map(Number) as [number, number, number];
   const [hour, minute] = time ? (time.split(":").map(Number) as [number, number]) : [0, 0];
-  const wallAsUtc = Date.UTC(year, month - 1, day, hour, minute);
-  let instant = wallAsUtc - zoneOffsetMinutes(wallAsUtc, M01_SOURCE_TIME_ZONE) * 60_000;
-  const corrected = wallAsUtc - zoneOffsetMinutes(instant, M01_SOURCE_TIME_ZONE) * 60_000;
-  if (corrected !== instant) instant = corrected;
+  const instant = resolveLegacyWallClock(year, month, day, hour, minute, 0, M01_SOURCE_TIME_ZONE).instantMs;
   return { civilDate, instantUtc: new Date(instant).toISOString(), timeSource: time ? "legacy_time" : "date_only" };
+}
+
+/** A hora legada existe no relógio de parede do fuso de origem? Sem hora (`null`) conta como existente. */
+export function m01LegacyWallTimeExists(civilDate: string, time: string | null): boolean {
+  if (time === null) return true;
+  const [year, month, day] = civilDate.split("-").map(Number) as [number, number, number];
+  const [hour, minute] = time.split(":").map(Number) as [number, number];
+  return resolveLegacyWallClock(year, month, day, hour, minute, 0, M01_SOURCE_TIME_ZONE).exists;
 }
 
 export function nextM01CalendarDay(civilDate: string): string {
@@ -689,6 +677,7 @@ export function decideM01VehicleRow(row: M01VehicleRow, context: M01DecisionCont
   if (companyKey === null || !context.branchMap.has(companyKey)) return hold("filial_nao_mapeada");
   const entryDate = parseM01LegacyDate(row.entryDate, context.ceiling);
   if (entryDate.kind !== "valid") return hold("data_entrada_invalida");
+  const entryTime = parseM01LegacyTime(row.entryTime);
   return {
     kind: "work",
     tenantId,
@@ -699,7 +688,7 @@ export function decideM01VehicleRow(row: M01VehicleRow, context: M01DecisionCont
     dependency: entry.dependency,
     yardRef: context.yardMap.get(yardKey)!,
     branchRef: context.branchMap.get(companyKey)!,
-    entry: composeM01SourceInstant(entryDate.civilDate, parseM01LegacyTime(row.entryTime)),
+    entry: composeM01SourceInstant(entryDate.civilDate, entryTime !== null && m01LegacyWallTimeExists(entryDate.civilDate, entryTime) ? entryTime : null),
   };
 }
 
