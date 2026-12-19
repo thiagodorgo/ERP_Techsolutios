@@ -8,20 +8,23 @@ import { randomUUID } from "node:crypto";
 import test, { after } from "node:test";
 
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { assertApplicationNamePropagated, buildApplicationName, captureSettled, waitForOwnBlockedStatement, withApplicationName } from "./helpers/pg-barrier.js";
 
 process.env.CORE_SAAS_PERSISTENCE = "prisma";
 process.env.LOG_LEVEL ??= "silent";
 
 const connectionString = process.env.DATABASE_URL;
 if (!connectionString) throw new Error("T-12/T-13 requerem DATABASE_URL");
+const applicationName = buildApplicationName("b-leg-m06-02-lots");
+const taggedConnectionString = withApplicationName(connectionString, applicationName);
 
 const { createPrismaClient } = await import("../src/database/pg-connection.js");
-const admin = createPrismaClient(connectionString);
+const admin = createPrismaClient(taggedConnectionString);
 let role: EphemeralRole | undefined;
 const tenants: string[] = [];
 
 async function fixture() {
-  role ??= await createEphemeralRole(admin, connectionString!);
+  role ??= await createEphemeralRole(admin, taggedConnectionString);
 
   const createTenant = async (): Promise<string> => {
     const slug = `m0602-db-${randomUUID().slice(0, 8)}`;
@@ -77,13 +80,17 @@ async function fixture() {
 after(async () => {
   if (tenants.length > 0) {
     // Delete in dependency order to avoid FK violations
-    await admin.$executeRawUnsafe("DELETE FROM audit_logs WHERE tenant_id = ANY($1::uuid[])", tenants);
-    await admin.$executeRawUnsafe("DELETE FROM auction_lots WHERE tenant_id = ANY($1::uuid[])", tenants);
-    await admin.$executeRawUnsafe("DELETE FROM auction_events WHERE tenant_id = ANY($1::uuid[])", tenants);
-    await admin.$executeRawUnsafe("DELETE FROM impound_processes WHERE tenant_id = ANY($1::uuid[])", tenants);
-    await admin.$executeRawUnsafe("DELETE FROM jurisdiction_profiles WHERE tenant_id = ANY($1::uuid[])", tenants);
-    await admin.$executeRawUnsafe("DELETE FROM users WHERE tenant_id = ANY($1::uuid[])", tenants);
-    await admin.$executeRawUnsafe("DELETE FROM tenants WHERE id = ANY($1::uuid[])", tenants);
+    await admin.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe("SET LOCAL session_replication_role = replica");
+      await tx.$executeRawUnsafe("DELETE FROM audit_logs WHERE tenant_id = ANY($1::uuid[])", tenants);
+      await tx.$executeRawUnsafe("DELETE FROM auction_lots WHERE tenant_id = ANY($1::uuid[])", tenants);
+      await tx.$executeRawUnsafe("DELETE FROM auction_event_changes WHERE tenant_id = ANY($1::uuid[])", tenants);
+      await tx.$executeRawUnsafe("DELETE FROM auction_events WHERE tenant_id = ANY($1::uuid[])", tenants);
+      await tx.$executeRawUnsafe("DELETE FROM impound_processes WHERE tenant_id = ANY($1::uuid[])", tenants);
+      await tx.$executeRawUnsafe("DELETE FROM jurisdiction_profiles WHERE tenant_id = ANY($1::uuid[])", tenants);
+      await tx.$executeRawUnsafe("DELETE FROM users WHERE tenant_id = ANY($1::uuid[])", tenants);
+      await tx.$executeRawUnsafe("DELETE FROM tenants WHERE id = ANY($1::uuid[])", tenants);
+    });
   }
   await role?.drop();
   await admin.$disconnect();
@@ -232,4 +239,185 @@ test("B-LEG-M06-02 T-13: paginação de listEligible com 120 candidatos — tota
   for (const id of allIds) {
     assert.ok(processIds.includes(id), `process_id ${id} não foi semeado`);
   }
+});
+
+// T-16 — duas massas concorrentes no mesmo evento, com interseção, serializam sem duplicar ou tocar a custódia.
+test("B-LEG-M06-02 T-16: massas concorrentes com interseção criam um lote ativo por processo", async () => {
+  const { createTenant, seedProfile, seedProcess, seedUser, createEvent } = await fixture();
+  const tenantId = await createTenant();
+  const profileId = await seedProfile(tenantId);
+  const userId = await seedUser(tenantId);
+  const processIds = await Promise.all([
+    seedProcess(tenantId, profileId),
+    seedProcess(tenantId, profileId),
+    seedProcess(tenantId, profileId),
+  ]);
+  const event = await createEvent(tenantId, userId);
+  await assertApplicationNamePropagated(role!.client, applicationName);
+
+  const { RlsPrismaAuctionEventRepository } = await import("../src/modules/auction/auction-prisma.repository.js");
+  const { AuctionEventService } = await import("../src/modules/auction/auction.service.js");
+  const repo = new RlsPrismaAuctionEventRepository(role!.client);
+  const candidates = async () => processIds.map((processId) => ({
+    processId,
+    enteredAt: new Date(Date.now() - 90 * 86_400_000),
+    branchId: null,
+    auctionEligibleDay: 60,
+    plate: null,
+    vehicleLabel: null,
+    timezone: "America/Sao_Paulo",
+    restrictionAlerts: [] as readonly { type: string; label: string }[],
+    notificationTrailComplete: true,
+    chainOk: true,
+    hasActiveRelease: false,
+  }));
+  const balance = async () => ({ projectionBalance: "10.00", asOf: "2026-12-20T12:00:00.000Z", asOfSource: "requested" });
+  const svc = new AuctionEventService(repo, undefined, candidates, balance);
+  const actor = { tenantId, userId, roles: [] as never[], permissions: ["auction:manage", "impound:read", "charging:project"] as never[] };
+
+  const before = await admin.$queryRawUnsafe<Array<{ status: string; custody_count: bigint }>>(
+    `SELECT p.status, (SELECT count(*) FROM custody_events ce WHERE ce.tenant_id = p.tenant_id AND ce.process_id = p.id) AS custody_count
+       FROM impound_processes p WHERE p.tenant_id = $1::uuid AND p.id = ANY($2::uuid[]) ORDER BY p.id`,
+    tenantId, processIds,
+  );
+  const [left, right] = await Promise.all([
+    svc.addLots(actor, event.id, { process_ids: [processIds[0], processIds[1]] }),
+    svc.addLots(actor, event.id, { process_ids: [processIds[1], processIds[2]] }),
+  ]);
+
+  const lots = await admin.$queryRawUnsafe<Array<{ id: string; process_id: string; status: string }>>(
+    "SELECT id, process_id, status FROM auction_lots WHERE tenant_id = $1::uuid AND event_id = $2::uuid ORDER BY process_id",
+    tenantId, event.id,
+  );
+  assert.equal(lots.length, 3);
+  assert.equal(new Set(lots.map((row) => row.process_id)).size, 3);
+  assert.equal(lots.every((row) => row.status === "PLANNED"), true);
+  const overlap = [...left.items, ...right.items].filter((item) => item.lot.processId === processIds[1]);
+  assert.equal(overlap.length, 2);
+  assert.equal(overlap.filter((item) => item.created).length, 1);
+  assert.equal(overlap[0].lot.id, overlap[1].lot.id);
+
+  const afterRows = await admin.$queryRawUnsafe<Array<{ status: string; custody_count: bigint }>>(
+    `SELECT p.status, (SELECT count(*) FROM custody_events ce WHERE ce.tenant_id = p.tenant_id AND ce.process_id = p.id) AS custody_count
+       FROM impound_processes p WHERE p.tenant_id = $1::uuid AND p.id = ANY($2::uuid[]) ORDER BY p.id`,
+    tenantId, processIds,
+  );
+  assert.deepEqual(afterRows, before, "inclusão em lote não altera status nem cadeia de custódia");
+});
+
+test("B-LEG-M06-02 T-16b: eventos distintos serializam no lock do processo e o perdedor falha limpo", async () => {
+  const { createTenant, seedProfile, seedProcess, seedUser, createEvent } = await fixture();
+  const tenantId = await createTenant();
+  const profileId = await seedProfile(tenantId);
+  const userId = await seedUser(tenantId);
+  const processId = await seedProcess(tenantId, profileId);
+  const eventA = await createEvent(tenantId, userId);
+  const eventB = await createEvent(tenantId, userId);
+  const { RlsPrismaAuctionEventRepository } = await import("../src/modules/auction/auction-prisma.repository.js");
+  const { AuctionEventService } = await import("../src/modules/auction/auction.service.js");
+  const repo = new RlsPrismaAuctionEventRepository(role!.client);
+  const candidates = async () => [{
+    processId, enteredAt: new Date(Date.now() - 90 * 86_400_000), branchId: null, auctionEligibleDay: 60,
+    plate: null, vehicleLabel: null, timezone: "America/Sao_Paulo", restrictionAlerts: [] as readonly { type: string; label: string }[],
+    notificationTrailComplete: true, chainOk: true, hasActiveRelease: false,
+  }];
+  const balance = async () => ({ projectionBalance: "10.00", asOf: "2026-12-20", asOfSource: "requested" });
+  const svc = new AuctionEventService(repo, undefined, candidates, balance);
+  const actor = { tenantId, userId, roles: [] as never[], permissions: ["auction:manage", "impound:read", "charging:project"] as never[] };
+
+  let releaseHolder!: () => void;
+  let holderLocked!: () => void;
+  const holderReady = new Promise<void>((resolve) => { holderLocked = resolve; });
+  const holderRelease = new Promise<void>((resolve) => { releaseHolder = resolve; });
+  const holder = admin.$transaction(async (tx) => {
+    await tx.$queryRawUnsafe("SELECT id FROM impound_processes WHERE tenant_id = $1::uuid AND id = $2::uuid FOR UPDATE", tenantId, processId);
+    holderLocked();
+    await holderRelease;
+  }, { timeout: 30_000 });
+  await holderReady;
+
+  const left = captureSettled(svc.addLots(actor, eventA.id, { process_ids: [processId] }));
+  const right = captureSettled(svc.addLots(actor, eventB.id, { process_ids: [processId] }));
+  try {
+    await waitForOwnBlockedStatement(admin, {
+      applicationName,
+      fragment: "impound_processes",
+      label: "as duas massas chegaram ao lock tenant-scoped do processo",
+    });
+  } finally {
+    releaseHolder();
+    await holder;
+  }
+  const outcomes = await Promise.all([left, right]);
+  assert.equal(outcomes.filter((outcome) => outcome.status === "fulfilled").length, 1);
+  const rejected = outcomes.find((outcome) => outcome.status === "rejected");
+  assert.ok(rejected?.status === "rejected");
+  assert.equal((rejected.reason as { statusCode?: number }).statusCode, 422);
+  assert.equal((rejected.reason as { reason?: string }).reason, "process_not_eligible");
+  const rows = await admin.$queryRawUnsafe<Array<{ id: string }>>(
+    "SELECT id FROM auction_lots WHERE tenant_id = $1::uuid AND process_id = $2::uuid AND status = 'PLANNED'",
+    tenantId, processId,
+  );
+  assert.equal(rows.length, 1);
+});
+
+test("B-LEG-M06-02 T-08-db: single não inclui lote em evento cancelado", async () => {
+  const { createTenant, seedProfile, seedProcess, seedUser, createEvent } = await fixture();
+  const tenantId = await createTenant();
+  const profileId = await seedProfile(tenantId);
+  const userId = await seedUser(tenantId);
+  const processId = await seedProcess(tenantId, profileId);
+  const event = await createEvent(tenantId, userId);
+  const { RlsPrismaAuctionEventRepository } = await import("../src/modules/auction/auction-prisma.repository.js");
+  const repo = new RlsPrismaAuctionEventRepository(role!.client);
+  await repo.cancel(tenantId, event.id, userId, event.version, "cancelado no teste");
+  await assert.rejects(
+    () => repo.addLot(tenantId, event.id, processId, userId, null, null),
+    (error: unknown) => (error as { statusCode?: number; reason?: string }).statusCode === 409
+      && (error as { reason?: string }).reason === "event_cancelled",
+  );
+  const rows = await admin.$queryRawUnsafe<Array<{ id: string }>>(
+    "SELECT id FROM auction_lots WHERE tenant_id = $1::uuid AND event_id = $2::uuid",
+    tenantId, event.id,
+  );
+  assert.equal(rows.length, 0);
+});
+
+test("B-LEG-M06-02 T-06-db: item inválido reverte toda a massa e preserva custódia", async () => {
+  const { createTenant, seedProfile, seedProcess, seedUser, createEvent } = await fixture();
+  const tenantId = await createTenant();
+  const profileId = await seedProfile(tenantId);
+  const userId = await seedUser(tenantId);
+  const valid = await seedProcess(tenantId, profileId);
+  const invalid = await seedProcess(tenantId, profileId);
+  const sourceEvent = await createEvent(tenantId, userId);
+  const targetEvent = await createEvent(tenantId, userId);
+  const { RlsPrismaAuctionEventRepository } = await import("../src/modules/auction/auction-prisma.repository.js");
+  const repo = new RlsPrismaAuctionEventRepository(role!.client);
+  await repo.addLot(tenantId, sourceEvent.id, invalid, userId, null, null);
+  const snapshots = new Map([
+    [valid, { balanceSnapshot: "10.00", balanceAsOf: "2026-12-20", balanceAsOfSource: "requested" }],
+    [invalid, { balanceSnapshot: "20.00", balanceAsOf: "2026-12-20", balanceAsOfSource: "requested" }],
+  ]);
+  const before = await admin.$queryRawUnsafe<Array<{ id: string; status: string; custody_count: bigint }>>(
+    `SELECT p.id, p.status, (SELECT count(*) FROM custody_events ce WHERE ce.tenant_id=p.tenant_id AND ce.process_id=p.id) AS custody_count
+       FROM impound_processes p WHERE p.tenant_id=$1::uuid AND p.id=ANY($2::uuid[]) ORDER BY p.id`,
+    tenantId, [valid, invalid],
+  );
+  await assert.rejects(
+    () => repo.addLots(tenantId, targetEvent.id, [valid, invalid], userId, snapshots),
+    (error: unknown) => (error as { statusCode?: number; reason?: string }).statusCode === 422
+      && (error as { reason?: string }).reason === "process_not_eligible",
+  );
+  const targetLots = await admin.$queryRawUnsafe<Array<{ id: string }>>(
+    "SELECT id FROM auction_lots WHERE tenant_id=$1::uuid AND event_id=$2::uuid",
+    tenantId, targetEvent.id,
+  );
+  assert.equal(targetLots.length, 0, "a resposta de erro não pode deixar o primeiro lote gravado");
+  const afterRows = await admin.$queryRawUnsafe<Array<{ id: string; status: string; custody_count: bigint }>>(
+    `SELECT p.id, p.status, (SELECT count(*) FROM custody_events ce WHERE ce.tenant_id=p.tenant_id AND ce.process_id=p.id) AS custody_count
+       FROM impound_processes p WHERE p.tenant_id=$1::uuid AND p.id=ANY($2::uuid[]) ORDER BY p.id`,
+    tenantId, [valid, invalid],
+  );
+  assert.deepEqual(afterRows, before);
 });

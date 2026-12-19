@@ -58,6 +58,39 @@ export function matchesEventBranch(eventBranchId: string | null | undefined, pro
   return eventBranchId === processBranchId; // processo deve ter a mesma filial
 }
 
+export const AUCTION_ELIGIBILITY_REASONS = {
+  theft: "theft_restriction",
+  alreadyLotted: "already_lotted",
+  eventBranchMismatch: "event_branch_mismatch",
+  noCurrentTariff: "no_current_tariff",
+  eventDateInPast: "event_date_in_past",
+} as const;
+
+export function auctionDateIsPast(auctionOn: string, now: Date, timezone: string): boolean {
+  const wall = localWallClock(now, timezone);
+  const localDate = `${String(wall.year).padStart(4, "0")}-${String(wall.month).padStart(2, "0")}-${String(wall.day).padStart(2, "0")}`;
+  return auctionOn < localDate;
+}
+
+export function auctionRestrictionReasons(
+  alerts: readonly { type: string }[],
+): string[] {
+  const reasons: string[] = [];
+  for (const alert of alerts) {
+    if (alert.type === "FINANCING") continue;
+    if (alert.type === "THEFT") {
+      reasons.push(AUCTION_ELIGIBILITY_REASONS.theft);
+      continue;
+    }
+    reasons.push(`${alert.type.toLowerCase()}_restriction`);
+  }
+  return [...new Set(reasons)];
+}
+
+export function activeLotEligibilityReason(activeEventId: string | undefined, requestedEventId: string): string | undefined {
+  return activeEventId && activeEventId !== requestedEventId ? AUCTION_ELIGIBILITY_REASONS.alreadyLotted : undefined;
+}
+
 // PISO 2 (OWNER_INITIAL): a trilha DEVE conter a notificação inicial ao proprietário EMITIDA (ISSUED) ou DISPENSADA
 // com fundamento (WAIVED + reason), INDEPENDENTE do que requiredNotificationKinds(profile) diz. Fecha o furo "admin
 // zera ownerNotifDays → OWNER_INITIAL sai de required → leilão sem notificar o dono" (ilegal/anulável). Este é o

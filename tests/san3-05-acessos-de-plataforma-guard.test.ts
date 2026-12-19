@@ -1425,6 +1425,13 @@ const NOVAS_R2: ReadonlyMap<string, string> = new Map([
   [k("L1", "src/modules/legacy-import/importers/m02-media.import.ts", "-.readOriginSnapshot", "tx.historicalAttachment", "historicalAttachment.findFirst", "historical_attachments", "PARAMETRO(tx)", "×1"), "Leitura somente para replay/paridade com tenant e os cinco componentes da origem mais papel."],
 ]);
 
+const NOVAS_APOS_CONVERSAO: ReadonlyMap<string, string> = new Map([
+  [
+    k("L1", "src/modules/auction/auction-prisma.repository.ts", "-.lockProcessesForMassInclusion", "tx", "RAW-SQL($queryRaw)", "impound_processes", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M06-02 02a: lockProcessesForMassInclusion recebe o tx do callback de withTenantRls de addLots e trava, em ordem determinística, somente os processos do tenant_id do ator e dos ids solicitados antes de reler/inserir lotes; o SQL usa binds, repete tenant_id no WHERE e não abre cliente raiz. Provado pela barreira causal concorrente T16b em tests/b-leg-m06-02-lots-db.test.ts.",
+  ],
+]);
+
 const T13_R2_EVENT_FILE = path.join(
   contractPaths.t13Changes,
   "b-leg-m10-04a-zfix-t13.json",
@@ -1516,7 +1523,7 @@ test("T13 · ratchet semântico: congelado com motivo por chave, 31 formas verme
   const headKeys = withMutants.keys.filter((key) => !key.includes("\tsrc/modules/zz-mut/")).sort();
 
   await t.test("o inventário do head == congelado (origin/main − sumidas + novas), motivo por chave", () => {
-    for (const [key, motivo] of [...SUMIDAS, ...NOVAS, ...REMOVIDAS_POSTERIORES, ...NOVAS_R2]) {
+    for (const [key, motivo] of [...SUMIDAS, ...NOVAS, ...REMOVIDAS_POSTERIORES, ...NOVAS_R2, ...NOVAS_APOS_CONVERSAO]) {
       assert.ok(motivo.trim().length > 0, `chave sem motivo: ${key}`);
     }
     for (const key of SUMIDAS.keys()) {
@@ -1531,6 +1538,10 @@ test("T13 · ratchet semântico: congelado com motivo por chave, 31 formas verme
     for (const key of NOVAS_R2.keys()) {
       assert.ok(!ORIGIN_MAIN.includes(key), `"nova R2" que já existia no origin/main: ${key}`);
       assert.ok(!NOVAS.has(key), `"nova R2" já registrada no congelado anterior: ${key}`);
+    }
+    for (const key of NOVAS_APOS_CONVERSAO.keys()) {
+      assert.ok(!ORIGIN_MAIN.includes(key), `"nova após conversão" que já existia no origin/main: ${key}`);
+      assert.ok(!NOVAS.has(key) && !NOVAS_R2.has(key), `"nova após conversão" já registrada no congelado histórico: ${key}`);
     }
 
     const r2Event = readJson(T13_R2_EVENT_FILE) as {
@@ -1568,6 +1579,8 @@ test("T13 · ratchet semântico: congelado com motivo por chave, 31 formas verme
     congelado.push(...NOVAS_R2.keys());
     congelado.sort();
     assert.deepEqual(T13_APROVADO, congelado, "a conversão inicial preserva integralmente o ratchet legado");
+    congelado.push(...NOVAS_APOS_CONVERSAO.keys());
+    congelado.sort();
     const semMotivoNovas = setDiff(headKeys, congelado);
     const semMotivoSumidas = setDiff(congelado, headKeys);
 

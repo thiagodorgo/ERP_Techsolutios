@@ -146,6 +146,9 @@ if (!connectionString) {
        VALUES ($1::uuid, 'Caixa', 'cash', 'BRL', 0, 'active', true) RETURNING id`,
       tenantId,
     );
+    // B-GRV-PATIO-INTEGRACOES (fixture): a baixa só entra na conta CADASTRADA do pátio; os pátios da organização usam a
+    // conta do mundo, para as quitações desta suíte seguirem decidindo só pelo recorte.
+    await admin.$executeRawUnsafe(`UPDATE yards SET financial_account_id = $1::uuid WHERE tenant_id = $2::uuid`, account, tenantId);
     const process = (yardId: string, status = "ACTIVE_CUSTODY", profileId = profile) =>
       one(
         `INSERT INTO impound_processes (tenant_id, profile_id, yard_id, vehicle_unidentified, unidentified_reason, status, entered_at, origin_authority)
