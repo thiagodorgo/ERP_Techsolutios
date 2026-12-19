@@ -25,7 +25,7 @@ import type { DamageRepository } from "./damage.repository.js";
 
 type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
 
-export class PrismaDamageRepository implements DamageRepository {
+export class PrismaDamageRepository {
   constructor(private readonly client: PrismaExecutor) {}
 
   async create(input: CreateDamageInput): Promise<Damage> {
@@ -143,65 +143,6 @@ export class PrismaDamageRepository implements DamageRepository {
     }
   }
 
-  /**
-   * B-FROTA-DANO-APROVACAO — §4.3 passo 8: uma ÚNICA transação (`withTenantRls` no wrapper) faz o CAS
-   * `pending`→`approved|rejected` e, se `charge`, lança o débito parcelado no extrato do profissional pelo
-   * caminho INTERNO reservado (typed damage/debit/damage). Erro do extrato → a transação inteira volta e o
-   * dano segue `pending`. Zero linhas no CAS → relê: replay idempotente (mesma ação + mesma situação) ou
-   * undefined (o serviço devolve 409 `damage_discount_not_pending`).
-   */
-  async decideDiscount(input: DecideDamageDiscountInput): Promise<DecideDamageDiscountResult | undefined> {
-    const decidedStatus = input.decision === "charge" ? "approved" : "rejected";
-
-    const updated = await this.client.damage.updateManyAndReturn({
-      where: {
-        tenant_id: input.tenantId,
-        id: input.damageId,
-        discount_status: "pending",
-        is_active: true,
-      },
-      data: compactRecord({
-        discount_status: decidedStatus,
-        discount_decided_by: input.userId,
-        discount_decided_at: new Date(),
-        discount_decision_reason: nullable(input.reason),
-        discount_decision_action_id: input.actionId,
-      }),
-    });
-
-    if (updated[0]) {
-      const decided = mapDamageRecord(updated[0]);
-
-      if (input.decision === "charge" && input.operatorProfileId !== undefined) {
-        await createProfessionalStatementForSourceInRepository(
-          new PrismaProfessionalStatementRepository(this.client),
-          (tenantId, operatorProfileId) => this.lookupOperatorProfileName(tenantId, operatorProfileId),
-          { tenantId: input.tenantId, userId: input.userId, roles: [], permissions: [] },
-          {
-            operatorProfileId: input.operatorProfileId,
-            entryType: "damage",
-            direction: "debit",
-            sourceType: "damage",
-            sourceId: input.damageId,
-            amount: input.amount as number,
-            installmentTotal: input.installmentTotal as number,
-            firstDueDate: input.firstDueDate as Date,
-            description: input.description,
-          },
-        );
-      }
-
-      return { damage: decided, replayed: false };
-    }
-
-    const current = await this.findById(input.tenantId, input.damageId);
-    if (!current) return undefined;
-    if (current.discountDecisionActionId === input.actionId && current.discountStatus === decidedStatus) {
-      return { damage: current, replayed: true };
-    }
-    return undefined;
-  }
-
   async createAttachment(input: CreateDamageAttachmentInput): Promise<DamageAttachment | undefined> {
     const damage = await this.findById(input.tenantId, input.damageId);
     if (!damage) return undefined;
@@ -272,22 +213,6 @@ export class PrismaDamageRepository implements DamageRepository {
 
     return attachment;
   }
-
-  /**
-   * B-FROTA-DANO-APROVACAO — posse do profissional no MESMO tx (espelha o `lookupOperatorProfileNameInUnit`
-   * da Comissão, ERRATA 2): devolve SÓ o full_name como label (§2.8/LGPD). undefined → o rail do extrato
-   * traduz para 404 cross-tenant, sem criar parcela.
-   */
-  private async lookupOperatorProfileName(
-    tenantId: string,
-    operatorProfileId: string,
-  ): Promise<{ readonly fullName: string | undefined } | undefined> {
-    const profile = await this.client.operatorProfile.findFirst({
-      where: { tenant_id: tenantId, id: operatorProfileId },
-      select: { full_name: true },
-    });
-    return profile ? { fullName: profile.full_name ?? undefined } : undefined;
-  }
 }
 
 export class RlsPrismaDamageRepository implements DamageRepository {
@@ -309,10 +234,73 @@ export class RlsPrismaDamageRepository implements DamageRepository {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaDamageRepository(tx).update(input));
   }
 
-  decideDiscount(input: DecideDamageDiscountInput): Promise<DecideDamageDiscountResult | undefined> {
-    return withTenantRls(this.prismaClient, input.tenantId, (tx) =>
-      new PrismaDamageRepository(tx).decideDiscount(input),
-    );
+  /**
+   * B-FROTA-DANO-APROVACAO — §4.3 passo 8: uma ÚNICA transação faz o CAS `pending`→`approved|rejected`
+   * e, se `charge`, lança o débito parcelado no extrato do profissional pelo caminho INTERNO reservado
+   * (typed damage/debit/damage), tudo no MESMO `tx`. Erro do extrato → a transação inteira volta e o dano
+   * segue `pending`. Zero linhas no CAS → relê: replay idempotente (mesma ação + mesma situação) ou
+   * `undefined` (o serviço devolve 409 `damage_discount_not_pending`).
+   */
+  async decideDiscount(input: DecideDamageDiscountInput): Promise<DecideDamageDiscountResult | undefined> {
+    return withTenantRls(this.prismaClient, input.tenantId, async (tx) => {
+      const decidedStatus = input.decision === "charge" ? "approved" : "rejected";
+
+      const updated = await tx.damage.updateManyAndReturn({
+        where: {
+          tenant_id: input.tenantId,
+          id: input.damageId,
+          discount_status: "pending", is_active: true,
+        },
+        data: compactRecord({
+          discount_status: decidedStatus,
+          discount_decided_by: input.userId,
+          discount_decided_at: new Date(),
+          discount_decision_reason: nullable(input.reason),
+          discount_decision_action_id: input.actionId,
+        }),
+      });
+
+      if (updated[0]) {
+        const decided = mapDamageRecord(updated[0]);
+
+        if (input.decision === "charge" && input.operatorProfileId !== undefined) {
+          await createProfessionalStatementForSourceInRepository(
+            new PrismaProfessionalStatementRepository(tx),
+            async (tenantId, operatorProfileId) => {
+              const profile = await tx.operatorProfile.findFirst({
+                where: { tenant_id: tenantId, id: operatorProfileId },
+                select: { full_name: true },
+              });
+              return profile ? { fullName: profile.full_name ?? undefined } : undefined;
+            },
+            { tenantId: input.tenantId, userId: input.userId, roles: [], permissions: [] },
+            {
+              operatorProfileId: input.operatorProfileId,
+              entryType: "damage",
+              direction: "debit",
+              sourceType: "damage",
+              sourceId: input.damageId,
+              amount: input.amount as number,
+              installmentTotal: input.installmentTotal as number,
+              firstDueDate: input.firstDueDate as Date,
+              description: input.description,
+            },
+          );
+        }
+
+        return { damage: decided, replayed: false };
+      }
+
+      const record = await tx.damage.findFirst({
+        where: { tenant_id: input.tenantId, id: input.damageId },
+      });
+      if (!record) return undefined;
+      const current = mapDamageRecord(record);
+      if (current.discountDecisionActionId === input.actionId && current.discountStatus === decidedStatus) {
+        return { damage: current, replayed: true };
+      }
+      return undefined;
+    });
   }
 
   createAttachment(input: CreateDamageAttachmentInput): Promise<DamageAttachment | undefined> {

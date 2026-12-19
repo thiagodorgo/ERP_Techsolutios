@@ -23,7 +23,12 @@ import type {
   ListDamagesInput,
   UpdateDamageInput,
 } from "./damage.types.js";
-import { DEFAULT_DAMAGE_STATUS, DamageError } from "./damage.types.js";
+import {
+  DAMAGE_DISCOUNT_REASON_MAX,
+  DAMAGE_DISCOUNT_REASON_MIN,
+  DEFAULT_DAMAGE_STATUS,
+  DamageError,
+} from "./damage.types.js";
 import {
   assertDamageStatusTransition,
   parseCusto,
@@ -460,6 +465,12 @@ export class DamageService {
       operatorProfileId = damage.responsibleOperatorProfileId; // pending ⇒ motorista presente (CA-01/CA-02).
     } else {
       reason = parseDiscountReason(body.reason);
+      if (reason.length < DAMAGE_DISCOUNT_REASON_MIN) {
+        throw discountReasonRequired();
+      }
+      if (reason.length > DAMAGE_DISCOUNT_REASON_MAX) {
+        throw discountReasonRequired();
+      }
     }
 
     // 8/9) CAS + efeito no extrato (uma transação no Prisma; síncrono no InMemory).
@@ -819,6 +830,16 @@ function discountTermsRequired(): DamageError {
     "DAMAGE_UNPROCESSABLE",
     "discount_terms_required",
     "Para cobrar, informe amount, installment_total e first_due_date.",
+  );
+}
+
+// B-FROTA-DANO-APROVACAO (§4.3 passo 7) — "não cobrar" exige motivo de 3 a 500 caracteres (K-06).
+function discountReasonRequired(): DamageError {
+  return new DamageError(
+    422,
+    "DAMAGE_UNPROCESSABLE",
+    "discount_reason_required",
+    `Para não cobrar, informe um motivo de ${DAMAGE_DISCOUNT_REASON_MIN} a ${DAMAGE_DISCOUNT_REASON_MAX} caracteres.`,
   );
 }
 

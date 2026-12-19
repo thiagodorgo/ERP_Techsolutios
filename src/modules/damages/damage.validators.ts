@@ -1,7 +1,5 @@
 import {
   DAMAGE_DISCOUNT_DECISIONS,
-  DAMAGE_DISCOUNT_REASON_MAX,
-  DAMAGE_DISCOUNT_REASON_MIN,
   DAMAGE_GRAVIDADES,
   DAMAGE_STATUSES,
   DAMAGE_TIPOS,
@@ -296,21 +294,10 @@ export function parseDiscountDecision(value: unknown): DamageDiscountDecision {
 }
 
 /**
- * B-FROTA-DANO-APROVACAO — motivo do "não cobrar" (decisão `waive`, §4.3 passo 7): 3 a 500 caracteres depois
- * do `trim` (espelhado no CHECK `damages_discount_reason_check`). Ausente/vazio/curto/longo → 422
- * `discount_reason_required` (K-06).
+ * B-FROTA-DANO-APROVACAO — motivo do "não cobrar" (decisão `waive`, §4.3 passo 7). Aqui só normaliza para
+ * string (ausente/vazio vira `""`); o rail de 3 a 500 caracteres depois do `trim` vive no serviço
+ * (`damage.service.ts`), espelhando o CHECK `damages_discount_reason_check` (K-06).
  */
 export function parseDiscountReason(value: unknown): string {
-  const normalized = typeof value === "string" ? value.trim() : "";
-
-  if (normalized.length < DAMAGE_DISCOUNT_REASON_MIN || normalized.length > DAMAGE_DISCOUNT_REASON_MAX) {
-    throw new DamageError(
-      422,
-      "DAMAGE_UNPROCESSABLE",
-      "discount_reason_required",
-      `reason must have between ${DAMAGE_DISCOUNT_REASON_MIN} and ${DAMAGE_DISCOUNT_REASON_MAX} characters.`,
-    );
-  }
-
-  return normalized;
+  return typeof value === "string" ? value.trim() : "";
 }
