@@ -53,7 +53,7 @@ import { createTariffRouter } from "./modules/tariffs/index.js";
 import { createYardRouter } from "./modules/yard/index.js";
 import { createJurisdictionRouter } from "./modules/jurisdiction/index.js";
 import { createImpoundRouter } from "./modules/impound/index.js";
-import { createAuthorityCredentialRouter, createAuthorityUnitRouter } from "./modules/authority/index.js";
+import { createAuthorityCredentialRouter, createAuthorityMobileRouter, createAuthorityUnitRouter } from "./modules/authority/index.js";
 import { createLetterCadastrosRouter } from "./modules/letter-cadastros/index.js";
 import { createChargeRouter } from "./modules/charging/index.js";
 import { createReleaseRouter } from "./modules/release/index.js";
@@ -122,6 +122,7 @@ export type CreateAppOptions = {
   readonly resolveLegacyImportIssuesService?: LegacyImportIssuesServiceResolver;
   readonly resolveLegacyMediaUploadService?: LegacyMediaUploadServiceResolver;
   readonly resolveLegacyReconciliationService?: LegacyReconciliationServiceResolver;
+  readonly getAuthorityMobileAuthService?: Parameters<typeof createAuthorityMobileRouter>[0];
 };
 
 function rejectMalformedJson(error: unknown, _request: Request, response: Response, next: NextFunction): void {
@@ -180,7 +181,11 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   // O que essas rotas mudaram neste bloco (claim identity_id, gravações do primeiro login
   // pós-migração) mudou nelas, em auth.routes.ts. git add src/app.ts, senão CI route_not_found.
   app.use("/api/v1/auth", createIdentityLinkRouter(options.getIdentityLinkService));
-  app.use("/api/v1/auth", createAuthRouter({ getCoreSaasService: () => Promise.resolve(service) }));
+  app.use("/api/v1/auth", createAuthRouter({ getCoreSaasService: () => Promise.resolve(service), getAuthorityMobileAuthService: options.getAuthorityMobileAuthService }));
+  // B-APP-AUTORIDADE-a (M-02) — superfície CREDENCIADA MÓVEL da AUTORIDADE. Montada ANTES do gate de módulo / do
+  // attachAuthenticatedActor — o PWA autentica com a PRÓPRIA sessão (header x-authority-session), NUNCA com JWT ERP.
+  // A discriminação do shape AUTORIDADE acontece DENTRO do POST /auth/login (auth.routes.ts), que resolve ESTE serviço.
+  app.use("/api/v1/mobile/authority", createAuthorityMobileRouter(options.getAuthorityMobileAuthService));
   // B-SAN3-18 (item 16) — o gate de módulo: recusa (403) toda chamada com JWT a uma área que a organização do ator não
   // contratou, e toda rota sem classe. Montado UMA vez, depois de /auth e antes da primeira montagem de organização.
   // A classe de cada rota está em src/modules/navigation/route-modules.ts. git add src/app.ts.

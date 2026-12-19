@@ -52,8 +52,14 @@ void main() {
     },
   );
 
-  test('[G3] Dio( só em http_client.dart (1)', () {
-    expect(contarEmLib(RegExp(r'\bDio\(')), {'http_client.dart': 1});
+  test('[G3] Dio( só em http_client.dart (1) e authority_repository.dart (1)', () {
+    // B-APP-AUTORIDADE-a: o cliente da Autoridade é o único Dio fora do http_client.dart.
+    // Ele não carrega `Authorization` nem a renovação da sessão ERP: a sessão da
+    // Autoridade é própria (header x-authority-session) e o servidor a revoga no logout.
+    expect(contarEmLib(RegExp(r'\bDio\(')), {
+      'http_client.dart': 1,
+      'authority_repository.dart': 1,
+    });
   });
 
   test('[G4] tryRefresh, onClearSession e _refreshing = 0', () {

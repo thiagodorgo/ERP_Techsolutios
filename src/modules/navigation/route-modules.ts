@@ -161,6 +161,10 @@ export const ROUTE_MODULE_PREFIXES: Readonly<Record<string, readonly string[]>> 
 // novo sob eles nasce SEM CLASSE.
 export const ROUTE_MODULE_OVERRIDES: readonly RouteOverride[] = [
   { pattern: "/mobile/bootstrap", nucleo: true },
+  // B-APP-AUTORIDADE-a — o BFF móvel da AUTORIDADE nasce no mesmo ponto do /mobile/bootstrap: router próprio
+  // montado em /api/v1/mobile/authority ANTES do attachAuthenticatedActor e do gate de módulos (infra de sessão
+  // JWE própria, sem RBAC de módulo ERP no runtime). Não é operação de OS/vistoria/despacho/evidência.
+  { pattern: "/mobile/authority", nucleo: true },
   // B-LEG-M14-03 — o arquivo é NÚCLEO; seu pedido de aprovação não pode depender da contratação
   // comercial do módulo geral de aprovações.
   { method: "POST", pattern: "/approvals/legacy-archive-exports", nucleo: true },
