@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "total": 283,
+  "total": 284,
   "lexical": [
     "20260521000000_init_core_saas",
     "20260527000000_add_user_role_assignments",
@@ -284,7 +284,8 @@
     "20261218110000_legacy_import_tenant_lease",
     "20261218120000_add_maintenance_order_supplier_id",
     "20261218120000_legacy_custody_signed_events",
-    "20261218150000_add_legacy_media_upload_progress"
+    "20261218150000_add_legacy_media_upload_progress",
+    "20261218160000_fiscal_action_permissions"
   ],
   "inputOrder": [
     "20260521000000_init_core_saas",
@@ -569,6 +570,7 @@
     "20261218120000_add_maintenance_order_supplier_id",
     "20261218110000_legacy_import_tenant_lease",
     "20261218150000_add_legacy_media_upload_progress",
-    "20261218120000_legacy_custody_signed_events"
+    "20261218120000_legacy_custody_signed_events",
+    "20261218160000_fiscal_action_permissions"
   ]
 }
