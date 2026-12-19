@@ -28,7 +28,7 @@ const partyMigrationSql = readFileSync(path.join(ROOT, "prisma", "migrations", "
 const m05MigrationSql = readFileSync(path.join(ROOT, "prisma", "migrations", "20261211090000_add_m05_legacy_issue_codes", "migration.sql"), "utf8").replaceAll("\r\n", "\n");
 const geoMigrationSql = readFileSync(path.join(ROOT, "prisma", "migrations", "20261213130000_add_m12_geographic_issue_codes", "migration.sql"), "utf8").replaceAll("\r\n", "\n");
 const aucMigrationSql = readFileSync(path.join(ROOT, "prisma", "migrations", "20261214120000_add_auction_legacy_import_issue_codes", "migration.sql"), "utf8").replaceAll("\r\n", "\n");
-const m05E07MigrationSql = readFileSync(path.join(ROOT, "prisma", "migrations", "20261218010000_add_m05_e07_missing_payout_profile", "migration.sql"), "utf8").replaceAll("\r\n", "\n");
+const m05E07MigrationSql = readFileSync(path.join(ROOT, "prisma", "migrations", "20261219224711_add_m05_e07_missing_payout_profile", "migration.sql"), "utf8").replaceAll("\r\n", "\n");
 const expectedSchema = readFileSync(path.join(ROOT, "docs", "migracao-legado", "esquema-esperado.csv"), "utf8").replaceAll("\r\n", "\n").trim().split("\n").slice(1);
 
 test("B-LEG-M07-08 E1: as três tabelas fiscais têm versão própria e cobrem exatamente as colunas do esquema esperado", () => {

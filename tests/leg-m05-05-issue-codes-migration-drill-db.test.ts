@@ -27,9 +27,9 @@ const oldCodes = [
 const newCodes = ["M05_E01", "M05_E02", "M05_E03", "M05_E04", "M05_E05", "M05_E06"];
 const geographicIssueCodes = ["GEOGRAPHIC_EMPTY_CODE", "GEOGRAPHIC_EXTRA_UF", "GEOGRAPHIC_NAME_MISMATCH"];
 const auctionIssueCodes = ["AUC_EVENT_SEM_ORGANIZACAO", "AUC_EVENT_SEM_DATA", "AUC_CLASSIFICACAO_SEM_MAPA", "AUC_LOTE_SEM_EVENTO", "AUC_LOTE_SEM_PROCESSO", "AUC_DATA_DIVERGENTE", "AUC_IDENTIDADE_LEILOEIRO_DIVERGE", "AUC_BLOQUEIO_SEM_FUNDAMENTO", "AUC_LEILAO_DE_OUTRA_ORGANIZACAO"];
-// B-LEG-M05-05 F2 — a última recriação do CHECK vem de 20261218010000_add_m05_e07_missing_payout_profile
+// B-LEG-M05-05 F2 — a última recriação do CHECK vem de 20261219224711_add_m05_e07_missing_payout_profile
 // (código M05_E07 "Falta definir recebedor"). O perfil de repasse do pátio que fecha a fatia mora em
-// 20261218000000_add_yard_payout_profiles_and_rule_profile. As duas migrações novas são citadas aqui por
+// 20261219224708_add_yard_payout_profiles_and_rule_profile. As duas migrações novas são citadas aqui por
 // nome para o G6 do migration-transaction-guard (são NOVAS sob G2: mais de uma sentença com BEGIN;/COMMIT;).
 const m05E07Codes = ["M05_E07"];
 const executable = sql.split("\n").filter((line) => !line.trimStart().startsWith("--")).join("\n");
@@ -51,7 +51,7 @@ test("T-17a migração e catálogo preservam a cadeia até a última recriação
     return source.split(/\r?\n/).filter((line) => !line.trimStart().startsWith("--"))
       .join("\n").includes('ADD CONSTRAINT "legacy_import_issues_issue_code_check"');
   });
-  assert.equal(recreations.at(-1), "20261218010000_add_m05_e07_missing_payout_profile");
+  assert.equal(recreations.at(-1), "20261219224711_add_m05_e07_missing_payout_profile");
   const codes = [...executable.matchAll(/'([A-Z0-9_]+)'/g)].map((match) => match[1]!);
   assert.deepEqual(codes, [...oldCodes, ...newCodes]);
   assert.equal(new Set(codes).size, 28);

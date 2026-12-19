@@ -10,7 +10,7 @@ import { createPrismaClient } from "../src/database/pg-connection.js";
 
 const DATABASE_URL = process.env.DATABASE_URL;
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const MIGRATION = path.join(ROOT, "prisma", "migrations", "20261217160000_maintenance_due_odometer", "migration.sql");
+const MIGRATION = path.join(ROOT, "prisma", "migrations", "20261219224704_maintenance_due_odometer", "migration.sql");
 
 if (!DATABASE_URL) {
   test("B-FROTA-TRACCAR-KM migration drill exige DATABASE_URL", { skip: "backend-postgres" });
