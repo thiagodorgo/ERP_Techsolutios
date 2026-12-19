@@ -149,6 +149,21 @@ export class ApprovalService {
       );
     }
 
+    // B-FROTA-COMPRAS (c), EMENDA 18/12 (CA-04b, P1) — o pedido de compra gera contas a pagar: só o papel `finance` OU o
+    // administrador da organização (`tenant_admin`) decide (aprovar E rejeitar). Fica DENTRO de decide(), então cobre a
+    // rota do pedido e a genérica /approvals. Vem DEPOIS da segregação (o solicitante, mesmo finance/tenant_admin, recebe
+    // `self_decision`) e ANTES do 409: quem não pode decidir não aprende o estado da pendência.
+    if (requiresFinanceDecision(current) && !actor.roles.includes("finance") && !actor.roles.includes("tenant_admin")) {
+      throw new ApprovalError(403, "FINANCE_APPROVAL_REQUIRED", "finance_approval_required", "Apenas o financeiro ou o administrador da organização decide este pedido de compra.");
+    }
+
+    // B-FROTA-COMPRAS (b), EMENDA 18/12 (EM-1.3) — a cotação se decide por quem tem `purchase_quotes:approve` (baseline,
+    // sem o portão finance). A rota genérica /approvals exige só `work_orders:approve`; sem esta linha ela decidiria a
+    // cotação por fora da chave da cotação.
+    if (current.entityType === "purchase_quote" && !actor.permissions.includes("purchase_quotes:approve")) {
+      throw new ApprovalError(403, "FORBIDDEN", "purchase_quote_approve_required", "Você não tem permissão para decidir esta cotação de compra.");
+    }
+
     if (current.status !== "pending_approval") {
       throw new ApprovalError(
         409,
@@ -277,7 +292,18 @@ function optionalText(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() ? value.trim() : undefined;
 }
 
+/**
+ * B-FROTA-COMPRAS, EMENDA 18/12 (EM-1.2) — todo pedido de compra gera contas a pagar (o recebimento cria o título), então
+ * toda pendência `purchase_order` exige o papel `finance` ou o administrador da organização. Exceção só por emenda futura.
+ */
+export function requiresFinanceDecision(approval: Pick<OperationalApproval, "entityType">): boolean {
+  return approval.entityType === "purchase_order";
+}
+
 function canReadApprovalEntity(actor: ApprovalActorContext, approval: OperationalApproval): boolean {
+  // B-FROTA-COMPRAS (b)/(c) — a pendência de compra só aparece a quem lê o módulo dela (lista e detalhe).
+  if (approval.entityType === "purchase_order") return actor.permissions.includes("purchase_orders:read");
+  if (approval.entityType === "purchase_quote") return actor.permissions.includes("purchase_quotes:read");
   if (approval.entityType !== "legacy_archive_promotion") return true;
   if (actor.roles.includes("platform_admin") || actor.roles.includes("super_admin")) return false;
   return (

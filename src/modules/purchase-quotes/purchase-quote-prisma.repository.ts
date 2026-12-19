@@ -1,0 +1,192 @@
+import { Prisma, type PrismaClient } from "@prisma/client";
+
+import { withTenantRls } from "../../database/rls.js";
+import { PrismaApprovalRepository } from "../work-orders/approval-prisma.repository.js";
+import type { ApprovalStatus, OperationalApproval, RequestOperationalApprovalInput } from "../work-orders/approval.types.js";
+import type { PurchaseQuoteRepository, PurchaseQuoteStore, PurchaseQuoteTransition } from "./purchase-quote.repository.js";
+import type {
+  CreatePurchaseQuoteInput,
+  ListPurchaseQuotesInput,
+  ListPurchaseQuotesResult,
+  PurchaseQuote,
+  PurchaseQuoteItemInput,
+  PurchaseQuoteStatus,
+  UpdatePurchaseQuoteDraftInput,
+} from "./purchase-quote.types.js";
+import { computeQuoteTotal } from "./purchase-quote.validators.js";
+
+// B-FROTA-COMPRAS fatia (b) — cotação no Postgres (ENABLE + FORCE ROW LEVEL SECURITY por organização), no idioma do
+// repositório de aprovações: `PrismaPurchaseQuoteStore(tx)` recebe a TRANSAÇÃO; `RlsPrismaPurchaseQuoteRepository` abre
+// `withTenantRls` (contexto da organização como 1ª instrução) e entrega o store. A pendência de aprovação nasce pelo
+// repositório durável de aprovações na MESMA transação (envio atômico).
+
+type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
+
+const QUOTE_INCLUDE = { items: { orderBy: { position: "asc" } } } as const satisfies Prisma.PurchaseQuoteInclude;
+
+type QuoteRow = Prisma.PurchaseQuoteGetPayload<{ include: typeof QUOTE_INCLUDE }>;
+
+export class PrismaPurchaseQuoteStore implements PurchaseQuoteStore {
+  constructor(private readonly client: PrismaExecutor) {}
+
+  async findById(tenantId: string, id: string): Promise<PurchaseQuote | undefined> {
+    const row = await this.client.purchaseQuote.findFirst({ where: { tenant_id: tenantId, id }, include: QUOTE_INCLUDE });
+    return row ? toPurchaseQuote(row) : undefined;
+  }
+
+  async list(input: ListPurchaseQuotesInput): Promise<ListPurchaseQuotesResult> {
+    const where: Prisma.PurchaseQuoteWhereInput = {
+      tenant_id: input.tenantId,
+      ...(input.yardIds ? { yard_id: { in: [...input.yardIds] } } : {}),
+      ...(input.status ? { status: input.status } : {}),
+      ...(input.supplierId ? { supplier_id: input.supplierId } : {}),
+      ...(input.vehicleId ? { vehicle_id: input.vehicleId } : {}),
+      ...(input.partNumber ? { items: { some: { part_number: { equals: input.partNumber, mode: "insensitive" } } } } : {}),
+    };
+    const [rows, total] = await Promise.all([
+      this.client.purchaseQuote.findMany({
+        where,
+        include: QUOTE_INCLUDE,
+        orderBy: [{ created_at: "desc" }, { id: "asc" }],
+        skip: input.offset,
+        take: input.limit,
+      }),
+      this.client.purchaseQuote.count({ where }),
+    ]);
+    return { items: rows.map(toPurchaseQuote), total, limit: input.limit, offset: input.offset };
+  }
+
+  async create(input: CreatePurchaseQuoteInput): Promise<PurchaseQuote> {
+    const quote = await this.client.purchaseQuote.create({
+      data: {
+        tenant_id: input.tenantId,
+        supplier_id: input.supplierId,
+        supplier_name: input.supplierName,
+        vehicle_id: input.vehicleId,
+        yard_id: input.yardId,
+        title: input.title,
+        notes: input.notes,
+        status: "draft",
+        requested_by: input.requestedBy,
+      },
+    });
+    await this.writeItems(input.tenantId, quote.id, input.items);
+    return this.mustFind(input.tenantId, quote.id);
+  }
+
+  async updateDraft(input: UpdatePurchaseQuoteDraftInput, at: Date): Promise<PurchaseQuote | undefined> {
+    const updated = await this.client.purchaseQuote.updateMany({
+      where: { tenant_id: input.tenantId, id: input.id, status: "draft" },
+      data: {
+        ...(input.supplierId !== undefined ? { supplier_id: input.supplierId, supplier_name: input.supplierName ?? null } : {}),
+        ...(input.vehicleId !== undefined ? { vehicle_id: input.vehicleId } : {}),
+        ...(input.yardId !== undefined ? { yard_id: input.yardId } : {}),
+        ...(input.title !== undefined ? { title: input.title } : {}),
+        ...(input.notes !== undefined ? { notes: input.notes } : {}),
+        updated_at: at,
+      },
+    });
+    if (updated.count === 0) return undefined;
+    if (input.items !== undefined) {
+      await this.client.purchaseQuoteItem.deleteMany({ where: { tenant_id: input.tenantId, purchase_quote_id: input.id } });
+      await this.writeItems(input.tenantId, input.id, input.items);
+    }
+    return this.mustFind(input.tenantId, input.id);
+  }
+
+  async transition(input: PurchaseQuoteTransition): Promise<PurchaseQuote | undefined> {
+    const current = await this.findById(input.tenantId, input.id);
+    if (!current) return undefined;
+    const updated = await this.client.purchaseQuote.updateMany({
+      where: { tenant_id: input.tenantId, id: input.id, status: { in: [...input.from] } },
+      data: {
+        status: input.to,
+        ...(input.approvalId !== undefined ? { approval_id: input.approvalId } : {}),
+        ...(input.to === "submitted" ? { submitted_at: input.at } : {}),
+        ...(input.to === "approved" || input.to === "rejected" ? { decided_at: input.at } : {}),
+        ...(input.freeze ? { frozen_total: new Prisma.Decimal(computeQuoteTotal(current.items)), frozen_at: input.at } : {}),
+        updated_at: input.at,
+      },
+    });
+    if (updated.count === 0) return undefined;
+    if (input.freeze) {
+      for (const item of current.items) {
+        await this.client.purchaseQuoteItem.updateMany({
+          where: { tenant_id: input.tenantId, id: item.id },
+          data: { frozen_unit_price: new Prisma.Decimal(item.unit_value) },
+        });
+      }
+    }
+    return this.mustFind(input.tenantId, input.id);
+  }
+
+  requestApproval(input: RequestOperationalApprovalInput): Promise<OperationalApproval> {
+    return new PrismaApprovalRepository(this.client).request(input);
+  }
+
+  async readApprovalStatus(tenantId: string, approvalId: string): Promise<ApprovalStatus | undefined> {
+    const row = await this.client.operationalApproval.findFirst({ where: { tenant_id: tenantId, id: approvalId }, select: { status: true } });
+    return row ? (row.status as ApprovalStatus) : undefined;
+  }
+
+  private async writeItems(tenantId: string, quoteId: string, items: readonly PurchaseQuoteItemInput[]): Promise<void> {
+    await this.client.purchaseQuoteItem.createMany({
+      data: items.map((item, index) => ({
+        tenant_id: tenantId,
+        purchase_quote_id: quoteId,
+        position: index + 1,
+        inventory_item_id: item.inventoryItemId,
+        description: item.description,
+        part_number: item.partNumber,
+        quantity: new Prisma.Decimal(item.quantity),
+        unit_value: new Prisma.Decimal(item.unitValue),
+      })),
+    });
+  }
+
+  private async mustFind(tenantId: string, id: string): Promise<PurchaseQuote> {
+    const quote = await this.findById(tenantId, id);
+    if (!quote) throw new Error("purchase_quote_missing_after_write");
+    return quote;
+  }
+}
+
+export class RlsPrismaPurchaseQuoteRepository implements PurchaseQuoteRepository {
+  constructor(private readonly prismaClient: PrismaClient) {}
+
+  withTenant<T>(tenantId: string, work: (store: PurchaseQuoteStore) => Promise<T>): Promise<T> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => work(new PrismaPurchaseQuoteStore(tx)));
+  }
+}
+
+function toPurchaseQuote(row: QuoteRow): PurchaseQuote {
+  return {
+    id: row.id,
+    tenant_id: row.tenant_id,
+    supplier_id: row.supplier_id,
+    supplier_name: row.supplier_name,
+    vehicle_id: row.vehicle_id,
+    yard_id: row.yard_id,
+    title: row.title,
+    notes: row.notes,
+    status: row.status as PurchaseQuoteStatus,
+    approval_id: row.approval_id,
+    frozen_total: row.frozen_total ? row.frozen_total.toFixed(2) : null,
+    frozen_at: row.frozen_at,
+    requested_by: row.requested_by,
+    submitted_at: row.submitted_at,
+    decided_at: row.decided_at,
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+    items: row.items.map((item) => ({
+      id: item.id,
+      position: item.position,
+      inventory_item_id: item.inventory_item_id,
+      description: item.description,
+      part_number: item.part_number,
+      quantity: item.quantity.toFixed(3),
+      unit_value: item.unit_value.toFixed(2),
+      frozen_unit_price: item.frozen_unit_price ? item.frozen_unit_price.toFixed(2) : null,
+    })),
+  };
+}
