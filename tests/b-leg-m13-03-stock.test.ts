@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
+import { setProcessYardAccount } from "./helpers/grv-patio-conta-fixture.js";
 
 import { createApp } from "../src/app.js";
 import { buildAccrualParams, summarizeAccrual, type AccrualSuspension } from "../src/modules/charging/charge.accrual.js";
@@ -79,6 +80,7 @@ async function quitFull(
     openingBalance: 0,
     status: "active",
   });
+  await setProcessYardAccount(tenantId, processId, account.id); // GRV-PI CA-05: só arranjo
   return service.settle(who, processId, {
     account_id: account.id,
     payment_method: "cash",

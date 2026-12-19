@@ -478,6 +478,23 @@ if (!connectionString) {
     return account.id;
   }
 
+  // B-GRV-PATIO-INTEGRACOES (fixture): a baixa só entra na conta cadastrada do pátio do processo. O processo fica num
+  // pátio (o dele; um novo se ainda não tem) e a conta do teste vira a conta cadastrada desse pátio.
+  async function bindProcessYardAccountDb(tenantId: string, processId: string, accountId: string): Promise<void> {
+    await withTenantRls(client, tenantId, async (tx) => {
+      const [row] = await tx.$queryRaw<Array<{ yard_id: string | null }>>`
+        SELECT yard_id FROM impound_processes WHERE tenant_id = ${tenantId}::uuid AND id = ${processId}::uuid`;
+      let yardId = row?.yard_id ?? null;
+      if (!yardId) {
+        const [yard] = await tx.$queryRaw<Array<{ id: string }>>`
+          INSERT INTO yards (tenant_id, name, address) VALUES (${tenantId}::uuid, 'Pátio da baixa', 'Rua X, 1') RETURNING id`;
+        yardId = yard.id;
+        await tx.$executeRaw`UPDATE impound_processes SET yard_id = ${yardId}::uuid WHERE tenant_id = ${tenantId}::uuid AND id = ${processId}::uuid`;
+      }
+      await tx.$executeRaw`UPDATE yards SET financial_account_id = ${accountId}::uuid WHERE tenant_id = ${tenantId}::uuid AND id = ${yardId}::uuid`;
+    });
+  }
+
   async function settleFullBodyDb(
     charge: { getSettleableDueCents(tenantId: string, processId: string, now?: Date): Promise<{ dueCents: number } | undefined> },
     tenantId: string,
@@ -485,8 +502,10 @@ if (!connectionString) {
     note?: string,
   ): Promise<Record<string, unknown>> {
     const due = await charge.getSettleableDueCents(tenantId, processId);
+    const accountId = await cashAccountIdDb(tenantId);
+    await bindProcessYardAccountDb(tenantId, processId, accountId); // GRV-PI CA-05: só arranjo
     return {
-      account_id: await cashAccountIdDb(tenantId),
+      account_id: accountId,
       payment_method: "cash",
       amount: ((due?.dueCents ?? 0) / 100).toFixed(2),
       client_action_id: randomUUID(),
