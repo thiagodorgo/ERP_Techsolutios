@@ -727,6 +727,31 @@ Cloud charge markup rules nao exige variavel de ambiente propria nesta branch. O
 - **Chave perdida:** as credenciais ficam ilegíveis e precisam ser cadastradas de novo na tela, pelo dono. Nada mais
   se perde: o demonstrativo e a baixa manual não dependem do cofre.
 
+### E-mail transacional pelo Amazon SES (B-EMAIL-SES)
+
+Convite de usuário e recuperação de senha saem por e-mail pelo Amazon SES v2. O código nasce **desligado**: sem
+`EMAIL_DELIVERY_PROVIDER=ses` o convite responde `503 delivery_unavailable`, a recuperação responde `202` sem envio e
+nenhuma chamada sai para a AWS. Não há variável de chave de acesso: o cliente usa a cadeia padrão do SDK (o papel da
+tarefa, com permissão `ses:SendEmail` só na identidade do domínio).
+
+| Variável | Padrão | Regra |
+|---|---|---|
+| `EMAIL_DELIVERY_PROVIDER` | `disabled` | `disabled` ou `ses` |
+| `EMAIL_SES_REGION` | `sa-east-1` | com `ses`: forma de região AWS |
+| `EMAIL_FROM_ADDRESS` | vazio | com `ses`: e-mail válido (ex.: `nao-responda@exemplo.com.br`) |
+| `EMAIL_FROM_NAME` | vazio | opcional; sem `<`, `>`, aspas nem quebra de linha |
+| `EMAIL_SES_CONFIGURATION_SET` | vazio | opcional; letras, números, `_` e `-`, até 64 |
+| `EMAIL_LINK_BASE_URL` | vazio | com `ses`: exatamente `https://<host>` (ex.: `https://erp.exemplo.com.br`), sem porta, caminho, consulta, fragmento nem barra final |
+| `EMAIL_SEND_TIMEOUT_MS` | `5000` | inteiro de 1000 a 15000 |
+
+- Com `ses`, configuração incompleta recusa o boot em qualquer ambiente; a mensagem nomeia a variável e não ecoa o valor.
+- O token vai no fragmento do link (`/accept-invitation#t=…`, `/reset-password#t=…`), que o navegador não envia ao servidor.
+- Limite por usuário e por organização em memória, por processo (melhor esforço; com mais de uma instância o limite
+  real multiplica até o store ir para o Redis).
+- Falha de envio vira auditoria `auth.email.delivery_failed` `critical` com só `purpose`, `failureClass` e `provider`.
+- **Ligar é ato do dono**, pelo runbook do SES (fora deste repositório, que é público), com o "pode" em cada passo. As
+  páginas web que leem o link e o alcance do convite por pátio são pré-requisitos de ligar em produção.
+
 ### Webhook de cobrança dos provedores (B-ASS-08b)
 
 - A URL pública registrada em cada provedor é `BILLING_WEBHOOK_PUBLIC_BASE_URL` + `/api/v1/webhooks/billing/<provedor>`

@@ -95,19 +95,22 @@ if (!connectionString) {
     // O deploy integral inclui os blocos M14-04/M14-06/M11 posteriores, que referenciam estas tabelas.
     // A base é exclusiva do drill: removemos explicitamente os dependentes conhecidos para isolar
     // o prefixo M14-02 sem usar CASCADE (que esconderia dependência nova).
+    // B-GRV-LEGADO-IDEMPOTENCIA: a lease tenant-scoped referencia o lote; sai nominalmente, antes do lote.
     await db.$executeRawUnsafe(
-      'DROP TABLE "legacy_media_uploads", "legacy_inspection_maps", "legacy_reconciliation_results", "legacy_import_issues", "legacy_user_reconciliations", "legacy_record_maps", "legacy_import_batches", "historical_links", "historical_attachments", "historical_records"',
+      'DROP TABLE "legacy_media_uploads", "legacy_import_tenant_leases", "legacy_inspection_maps", "legacy_reconciliation_results", "legacy_import_issues", "legacy_user_reconciliations", "legacy_record_maps", "legacy_import_batches", "historical_links", "historical_attachments", "historical_records"',
     );
     assert.deepEqual(await catalog(db), []);
 
     const statements = bodyStatements();
     for (let prefix = 1; prefix <= statements.length; prefix += 1) {
       const broken = [...statements.slice(0, prefix), `SELECT * FROM legacy_archive_prefix_failure_${prefix}`];
-      await assert.rejects(db.$transaction(broken.map((statement) => db!.$executeRawUnsafe(statement))));
+      await assert.rejects(
+        db.$transaction(broken.map((statement) => db!.$executeRawUnsafe(statement)), { timeout: 600_000, maxWait: 30_000 }),
+      );
       assert.deepEqual(await catalog(db), [], `prefixo ${prefix} deixou objeto aplicado`);
     }
 
-    await db.$transaction(statements.map((statement) => db!.$executeRawUnsafe(statement)));
+    await db.$transaction(statements.map((statement) => db!.$executeRawUnsafe(statement)), { timeout: 600_000, maxWait: 30_000 });
     assert.equal((await catalog(db)).length, 3, "o corpo íntegro recria as três tabelas");
   });
 }

@@ -121,6 +121,9 @@ const workOrderActionReferenceKeys = <String, Set<String>>{
   'expense_item.create': {},
   'expense_report.submit': {},
   'expense_receipt.attach': {},
+  // B-APP-ACEITE-DESPACHO — a resposta à OS recebida guarda a OS pelo `work_order_id` (serverId): resposta
+  // pendente ou em conflito retém a OS no aparelho.
+  'field_dispatch_decision': {'work_order_id'},
 };
 
 const _pendingActionStatuses = <SyncStatus>{

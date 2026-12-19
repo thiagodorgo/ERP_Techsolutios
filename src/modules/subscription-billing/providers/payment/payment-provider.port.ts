@@ -56,6 +56,8 @@ export type ChargeLookup = {
   readonly dueDate?: string;
   readonly paidAt?: string;
   readonly paidCents?: number;
+  /** Tarifa efetiva do provedor; ausente significa ainda não conhecida, nunca zero implícito. */
+  readonly providerFeeCents?: number;
   /** D3/§12.2: `PAYMENT_AWAITING_CHARGEBACK_REVERSAL` → chargeback_disputed com disputa vencida pendente. */
   readonly disputeWonPending?: boolean;
   /** A resposta crua do provedor, para a máquina de estados do B-ASS-08. */

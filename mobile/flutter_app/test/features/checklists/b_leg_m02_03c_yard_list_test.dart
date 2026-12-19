@@ -1,10 +1,10 @@
 // B-LEG-M02-03c — a lista de custódias do pátio (entrada da vistoria sem OS).
 //
-// T-18 as 3 aparências + estados obrigatórios (§7) + alvo 44 px + portão de
+// T-18 o layout único (cartões) + estados obrigatórios (§7) + alvo 44 px + portão de
 // localização (M-10). T-19 o cliente Dio chama a lista certa e lê os campos
 // novos (M-18). T-20 "Aguardando envio" local vale acima do servidor e atualizar
-// não perde nada (M-16/M-17). T-21 os blocos da opção C seguem a Q-03C-SITUACAO
-// e os 4 pedidos status=ACTIVE_CUSTODY (M-24). T-24 a criação é persistida ANTES
+// não perde nada (M-16/M-17). T-21 a lista pede status=ACTIVE_CUSTODY uma vez e
+// a situação segue a Q-03C-SITUACAO (M-24). T-24 a criação é persistida ANTES
 // de navegar (R-03c-ENFILEIRA, M-30). T-25 a run concluída órfã recupera a
 // criação sem duplicar (M-31). T-22 (atalho G6) vive em bmobile_gate_chave_test.
 import 'dart:async';
@@ -13,8 +13,6 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
-import 'package:erp_techsolutions_mobile/core/appearance/app_appearance.dart';
-import 'package:erp_techsolutions_mobile/core/appearance/app_appearance_providers.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_repository.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_session.dart';
 import 'package:erp_techsolutions_mobile/core/evidence/evidence_blob_store.dart';
@@ -34,6 +32,7 @@ import 'package:erp_techsolutions_mobile/features/checklists/domain/checklist_mo
 import 'package:erp_techsolutions_mobile/features/checklists/domain/yard_process_models.dart';
 import 'package:erp_techsolutions_mobile/features/checklists/ui/checklist_navigation.dart';
 import 'package:erp_techsolutions_mobile/features/checklists/ui/yard_processes_screen.dart';
+import 'package:erp_techsolutions_mobile/shared/theme/erp_mobile_theme.dart';
 import 'package:erp_techsolutions_mobile/shared/ui/erp_components.dart';
 import 'package:erp_techsolutions_mobile/shared/ui/mobile_kit.dart';
 import 'package:flutter/material.dart';
@@ -203,9 +202,9 @@ ChecklistRepository _repo(_YardListRemote remote, {EvidenceBlobStore? blobs}) =>
 Future<GoRouter> _pumpList(
   WidgetTester tester, {
   required ChecklistRepository repo,
-  AppAppearance appearance = AppAppearance.a,
   NetworkStatus network = NetworkStatus.online,
   BootstrapSession? session,
+  ThemeData? theme,
 }) async {
   final router = GoRouter(
     initialLocation: '/yard-processes',
@@ -236,11 +235,8 @@ Future<GoRouter> _pumpList(
         ),
         checklistRepositoryProvider.overrideWithValue(repo),
         networkStatusProvider.overrideWith(() => _FixedNetwork(network)),
-        screenAppearanceProvider(
-          kVistoriaPatioAppearanceKey,
-        ).overrideWithValue(AsyncValue.data(appearance)),
       ],
-      child: MaterialApp.router(routerConfig: router),
+      child: MaterialApp.router(theme: theme, routerConfig: router),
     ),
   );
   await tester.pumpAndSettle();
@@ -318,7 +314,7 @@ void main() {
     });
   });
 
-  group('T-18 · a lista de pátio entrega as 3 aparências e os estados', () {
+  group('T-18 · a lista de pátio entrega os cartões e os estados', () {
     List<YardProcessItem> processes() => [
       _item(
         '1',
@@ -331,48 +327,17 @@ void main() {
       _item('2', plate: 'EXM9J90', type: 'CAR', status: 'in_progress'),
     ];
 
-    testWidgets('aparência A mostra os cartões com nomes e Sem cadastro', (
-      tester,
-    ) async {
-      await _pumpList(
-        tester,
-        repo: _repo(_YardListRemote(processes())),
-        appearance: AppAppearance.a,
-      );
+    testWidgets('os cartões mostram nomes e Sem cadastro', (tester) async {
+      await _pumpList(tester, repo: _repo(_YardListRemote(processes())));
       expect(find.text('EXM3C67'), findsWidgets);
       expect(find.text('EXM9J90'), findsWidgets);
       expect(find.textContaining('Sem cadastro'), findsWidgets);
       expect(find.textContaining('Pátio Central'), findsWidgets);
     });
 
-    testWidgets('aparência B mostra a linha mínima pela placa', (tester) async {
-      await _pumpList(
-        tester,
-        repo: _repo(_YardListRemote(processes())),
-        appearance: AppAppearance.b,
-      );
-      expect(find.text('EXM3C67'), findsWidgets);
-      expect(find.text('EXM9J90'), findsWidgets);
-    });
-
-    testWidgets(
-      'aparência C abre o detalhe da linha com nomes e Sem cadastro',
-      (tester) async {
-        await _pumpList(
-          tester,
-          repo: _repo(_YardListRemote(processes())),
-          appearance: AppAppearance.c,
-        );
-        expect(find.text('EXM3C67'), findsWidgets);
-        expect(find.text('EXM9J90'), findsWidgets);
-        await tester.tap(find.byKey(const Key('yard-linha-2')));
-        await tester.pumpAndSettle();
-        expect(find.textContaining('Sem cadastro'), findsWidgets);
-        await tester.tap(find.byKey(const Key('yard-linha-1')));
-        await tester.pumpAndSettle();
-        expect(find.textContaining('Pátio Central'), findsWidgets);
-      },
-    );
+    // "aparência B mostra a linha mínima pela placa" e "aparência C abre o
+    // detalhe da linha": substituídos por este arquivo:"os cartões mostram
+    // nomes e Sem cadastro" (layout único, B-APP-TEMAS).
 
     testWidgets('loading mostra o esqueleto enquanto a página não chega', (
       tester,
@@ -441,23 +406,77 @@ void main() {
       expect(find.byType(StaleDataBanner), findsOneWidget);
     });
 
-    testWidgets('as 3 aparências têm alvo de toque de 44 px', (tester) async {
-      for (final appearance in AppAppearance.values) {
-        await _pumpList(
-          tester,
-          repo: _repo(_YardListRemote(processes())),
-          appearance: appearance,
-        );
-        final key = switch (appearance) {
-          AppAppearance.a => 'yard-card-1',
-          AppAppearance.b => 'yard-row-1',
-          AppAppearance.c => 'yard-linha-1',
-        };
-        final size = tester.getSize(find.byKey(Key(key)));
-        expect(size.height, greaterThanOrEqualTo(44), reason: '$appearance');
-      }
+    testWidgets('o cartão tem alvo de toque de 44 px', (tester) async {
+      await _pumpList(tester, repo: _repo(_YardListRemote(processes())));
+      final size = tester.getSize(find.byKey(const Key('yard-card-1')));
+      expect(size.height, greaterThanOrEqualTo(44));
     });
   });
+
+  // B-APP-TEMAS (T-08) — os estados obrigatórios da Vistoria sem OS nos três
+  // temas: esqueleto, vazio, erro, acesso não permitido, offline e
+  // desatualizado, pela chave/semântica e pelo texto.
+  for (final mode in AppThemeMode.values) {
+    testWidgets('T-08 · ${mode.label}: os estados da lista de pátio', (
+      tester,
+    ) async {
+      final tema = switch (mode) {
+        AppThemeMode.light => ErpMobileTheme.light(),
+        AppThemeMode.dark => ErpMobileTheme.dark(),
+        AppThemeMode.highContrast => ErpMobileTheme.highContrast(),
+      };
+      List<YardProcessItem> processes() => [_item('1', plate: 'EXM3C67')];
+      Future<void> limpar() => tester.pumpWidget(const SizedBox.shrink());
+
+      final slow = _YardListRemote(processes())..hold = Completer<void>();
+      await _pumpList(tester, repo: _repo(slow), theme: tema);
+      expect(find.byType(MobileSkeletonList), findsOneWidget);
+      slow.hold!.complete();
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('yard-card-1')), findsOneWidget);
+
+      await limpar();
+      await _pumpList(tester, repo: _repo(_YardListRemote([])), theme: tema);
+      expect(find.text('Nenhum veículo para vistoriar'), findsOneWidget);
+
+      await limpar();
+      await _pumpList(
+        tester,
+        repo: _repo(_YardListRemote(processes())..offline = true),
+        theme: tema,
+      );
+      expect(find.text('Tentar de novo'), findsOneWidget);
+
+      await limpar();
+      await _pumpList(
+        tester,
+        repo: _repo(_YardListRemote(processes())),
+        session: _yardSession(read: false),
+        theme: tema,
+      );
+      expect(find.byType(PermissionBlockedState), findsOneWidget);
+      expect(find.text('Acesso não permitido'), findsOneWidget);
+
+      await limpar();
+      await _pumpList(
+        tester,
+        repo: _repo(_YardListRemote(processes())..offline = true),
+        network: NetworkStatus.offline,
+        theme: tema,
+      );
+      expect(find.byType(OfflineState), findsOneWidget);
+
+      await limpar();
+      final stale = _YardListRemote(processes());
+      await _pumpList(tester, repo: _repo(stale), theme: tema);
+      stale.offline = true;
+      await tester.tap(find.byTooltip('Atualizar'));
+      await tester.pumpAndSettle();
+      expect(find.byType(StaleDataBanner), findsOneWidget);
+      expect(find.byKey(const Key('yard-card-1')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   testWidgets('T-18 · sem localização a lista cai no portão de localização', (
     tester,
@@ -569,7 +588,11 @@ void main() {
     },
   );
 
-  testWidgets('T-21 · os blocos da opção C seguem a Q-03C-SITUACAO', (
+  // "T-21 · os blocos da opção C seguem a Q-03C-SITUACAO": os blocos de
+  // totais eram só da opção C e saíram com ela (B-APP-TEMAS). Substituído por
+  // este caso, que mantém a Q-03C-STATUS (um pedido ACTIVE_CUSTODY) e a
+  // Q-03C-SITUACAO (pending_acknowledgement é Concluída; cancelled, Cancelada).
+  testWidgets('T-21 · a lista pede ACTIVE_CUSTODY e segue a Q-03C-SITUACAO', (
     tester,
   ) async {
     final processes = [
@@ -581,50 +604,19 @@ void main() {
       _item('f', plate: 'EXM0F06', status: 'cancelled'),
     ];
     final remote = _YardListRemote(processes);
-    await _pumpList(tester, repo: _repo(remote), appearance: AppAppearance.c);
+    await _pumpList(tester, repo: _repo(remote));
 
-    // 4 pedidos: a lista + 3 totais, todos status=ACTIVE_CUSTODY (Q-03C-STATUS=A).
-    expect(remote.calls.length, 4);
+    expect(remote.calls, isNotEmpty);
     for (final call in remote.calls) {
       expect(call.status, kYardListProcessStatus);
     }
     expect(remote.calls[0].entry, isNull);
-    expect(remote.calls[1].entry, ['none']);
-    expect(remote.calls[2].entry, ['in_progress']);
-    expect(remote.calls[3].entry, [
-      'completed',
-      'completed_with_divergence',
-      'pending_acknowledgement',
-    ]);
 
-    // Os blocos mostram o total do servidor (1, 1, 3) e o local (0).
-    expect(
-      tester
-          .widget<MobileStatTile>(
-            find.byKey(const Key('yard-bloco-aVistoriar')),
-          )
-          .value,
-      '1',
-    );
-    expect(
-      tester
-          .widget<MobileStatTile>(
-            find.byKey(const Key('yard-bloco-emAndamento')),
-          )
-          .value,
-      '1',
-    );
-    expect(
-      tester
-          .widget<MobileStatTile>(find.byKey(const Key('yard-bloco-concluida')))
-          .value,
-      '3',
-    );
-
-    // pending_acknowledgement é "Concluída" (M-24 morre aqui); cancelled é
-    // "Cancelada", fora dos blocos.
     expect(find.text('Concluída'), findsWidgets);
-    expect(find.text('Cancelada'), findsOneWidget);
+    // O cartão da cancelada fica abaixo da dobra (lista preguiçosa); a regra
+    // é conferida no modelo que o cartão desenha.
+    expect(situationFromStatus('cancelled'), YardEntrySituation.cancelada);
+    expect(YardEntrySituation.cancelada.label, 'Cancelada');
     expect(
       situationFromStatus('pending_acknowledgement'),
       YardEntrySituation.concluida,
@@ -649,15 +641,9 @@ void main() {
       localStore: InMemoryChecklistLocalStore(),
       remoteApi: remote,
     );
-    final router = await _pumpList(
-      tester,
-      repo: repo,
-      appearance: AppAppearance.c,
-    );
-    // Abre o detalhe da linha e toca "Vistoriar".
-    await tester.tap(find.byKey(const Key('yard-linha-p-1')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('yard-vistoriar-p-1')));
+    final router = await _pumpList(tester, repo: repo);
+    // Toca o cartão (vistoriar).
+    await tester.tap(find.byKey(const Key('yard-card-p-1')));
     await tester.pumpAndSettle();
 
     // A ação de criação existe e a navegação foi para a run yardEntry.

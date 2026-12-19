@@ -42,6 +42,7 @@ import 'package:erp_techsolutions_mobile/core/telemetry/telemetry_providers.dart
 import 'package:erp_techsolutions_mobile/core/telemetry/telemetry_sync_service.dart';
 import 'package:erp_techsolutions_mobile/features/expenses/data/expense_local_store.dart';
 import 'package:erp_techsolutions_mobile/features/expenses/data/expense_repository.dart';
+import 'package:erp_techsolutions_mobile/features/work_orders/data/field_dispatch_repository.dart';
 import 'package:erp_techsolutions_mobile/features/work_orders/data/work_order_local_store.dart';
 import 'package:erp_techsolutions_mobile/features/work_orders/data/work_order_repository.dart';
 import 'package:erp_techsolutions_mobile/features/work_orders/domain/work_order_models.dart';
@@ -280,6 +281,8 @@ void main() {
       ...backendChecklistActionTypes,
       ...EvidenceSyncActionTypes.supported,
       ...ExpenseSyncActionTypes.backendSupported,
+      // B-APP-ACEITE-DESPACHO: a resposta do técnico à OS recebida.
+      ...fieldDispatchBackendActionTypes,
     };
     expect(envio, {
       ...conjuntosDeReplay,

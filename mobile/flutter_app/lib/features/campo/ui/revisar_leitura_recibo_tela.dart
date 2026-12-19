@@ -1,0 +1,314 @@
+import 'package:flutter/material.dart';
+
+import 'campo_kit.dart';
+
+/// Situação da leitura do recibo.
+enum LeituraRecibo {
+  /// Lida: valor e data conferidos, estabelecimento a revisar.
+  lida,
+
+  /// Tudo conferido.
+  conferida,
+
+  /// Lida, mas o estabelecimento veio vazio.
+  semEstabelecimento,
+
+  /// A leitura está em andamento.
+  lendo,
+
+  /// Não deu para ler: o técnico digita.
+  naoLeu,
+}
+
+/// Um campo lido do recibo, com a confiança da leitura.
+class CampoLido {
+  const CampoLido({required this.valor, this.confianca, this.conferido = true});
+
+  final String valor;
+
+  /// "98% confiança"; nulo esconde o selo.
+  final String? confianca;
+  final bool conferido;
+}
+
+/// B-LEG-M10-07 — Revisar leitura do recibo (ocr-placa.png aprovado,
+/// maquete 2affb3ba). Foto do recibo com os campos lidos marcados, câmera
+/// para outra foto, Valor, Data e Estabelecimento com a confiança e o botão
+/// fixo "Concluir".
+///
+/// Pendência de backend (registrada no diário do bloco): não há rota que
+/// leia a foto e devolva os campos com a confiança; quem abre a tela entrega
+/// a leitura (do aparelho) ou [LeituraRecibo.naoLeu].
+class RevisarLeituraReciboTela extends StatefulWidget {
+  const RevisarLeituraReciboTela({
+    required this.leitura,
+    this.codigoOs = 'OS',
+    this.situacao = CampoSituacao.normal,
+    this.valor,
+    this.data,
+    this.estabelecimento,
+    this.foto,
+    this.onTirarOutraFoto,
+    this.onConcluir,
+    this.onVerFila,
+    this.onVoltar,
+    this.onTentarDeNovo,
+    super.key,
+  });
+
+  final LeituraRecibo leitura;
+  final String codigoOs;
+  final CampoSituacao situacao;
+  final CampoLido? valor;
+  final CampoLido? data;
+  final CampoLido? estabelecimento;
+
+  /// Foto do recibo (do aparelho). Nula mostra um quadro neutro.
+  final ImageProvider? foto;
+  final VoidCallback? onTirarOutraFoto;
+
+  /// Recebe valor, data e estabelecimento revisados.
+  final void Function(String valor, String data, String estabelecimento)?
+  onConcluir;
+  final VoidCallback? onVerFila;
+  final VoidCallback? onVoltar;
+  final VoidCallback? onTentarDeNovo;
+
+  @override
+  State<RevisarLeituraReciboTela> createState() =>
+      _RevisarLeituraReciboTelaState();
+}
+
+class _RevisarLeituraReciboTelaState extends State<RevisarLeituraReciboTela> {
+  late final TextEditingController _valor;
+  late final TextEditingController _data;
+  late final TextEditingController _estab;
+
+  bool get _naoLeu =>
+      widget.leitura == LeituraRecibo.naoLeu ||
+      widget.situacao == CampoSituacao.offline;
+
+  @override
+  void initState() {
+    super.initState();
+    _valor = TextEditingController(text: _naoLeu ? '' : widget.valor?.valor);
+    _data = TextEditingController(text: _naoLeu ? '' : widget.data?.valor);
+    _estab = TextEditingController(
+      text: _naoLeu || widget.leitura == LeituraRecibo.semEstabelecimento
+          ? ''
+          : widget.estabelecimento?.valor,
+    );
+    for (final c in [_valor, _data, _estab]) {
+      c.addListener(() => setState(() {}));
+    }
+  }
+
+  @override
+  void dispose() {
+    _valor.dispose();
+    _data.dispose();
+    _estab.dispose();
+    super.dispose();
+  }
+
+  bool get _completo =>
+      _valor.text.trim().isNotEmpty &&
+      _data.text.trim().isNotEmpty &&
+      _estab.text.trim().isNotEmpty;
+
+  Widget _campo({
+    required String id,
+    required String rotulo,
+    required TextEditingController controller,
+    CampoLido? lido,
+    String? dica,
+    TextInputType? teclado,
+    String? erro,
+  }) {
+    final mostrarSelo = !_naoLeu && lido?.confianca != null;
+    final tom = lido == null
+        ? CampoTom.neutro
+        : (lido.conferido ? CampoTom.sucesso : CampoTom.atencao);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: TextField(
+        key: Key('recibo-$id'),
+        controller: controller,
+        keyboardType: teclado,
+        decoration: InputDecoration(
+          labelText: rotulo,
+          hintText: dica,
+          errorText: erro,
+          border: const OutlineInputBorder(),
+          suffixIcon: mostrarSelo
+              ? Padding(
+                  padding: const EdgeInsets.all(10),
+                  child: CampoChip(lido!.confianca!, tom: tom),
+                )
+              : null,
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final w = widget;
+    final c = Theme.of(context).colorScheme;
+    final lendo = w.leitura == LeituraRecibo.lendo;
+    final semEstab = w.leitura == LeituraRecibo.semEstabelecimento;
+
+    final recibo = Semantics(
+      label:
+          'Foto do recibo${lendo ? ', leitura em andamento' : (_naoLeu ? '' : ' com os campos lidos marcados')}',
+      child: Container(
+        height: 180,
+        margin: const EdgeInsets.only(bottom: 16),
+        decoration: BoxDecoration(
+          color: c.surfaceContainerHigh,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: c.outlineVariant),
+          image: w.foto == null
+              ? null
+              : DecorationImage(image: w.foto!, fit: BoxFit.cover),
+        ),
+        child: Stack(
+          children: [
+            if (w.foto == null)
+              Center(
+                child: Icon(
+                  Icons.receipt_long_outlined,
+                  size: 48,
+                  color: c.onSurfaceVariant,
+                ),
+              ),
+            if (lendo)
+              const Positioned(
+                left: 12,
+                top: 12,
+                child: CampoChip('Lendo o recibo…', tom: CampoTom.informacao),
+              ),
+            if (w.situacao.noAparelho)
+              const Positioned(
+                left: 12,
+                top: 12,
+                child: CampoChip(
+                  'No aparelho',
+                  tom: CampoTom.pendente,
+                  icone: Icons.pending_actions_outlined,
+                ),
+              ),
+            Positioned(
+              right: 8,
+              bottom: 8,
+              child: IconButton.filled(
+                tooltip: 'Tirar outra foto do recibo',
+                constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+                onPressed: w.onTirarOutraFoto ?? () {},
+                icon: const Icon(Icons.photo_camera_outlined),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    final List<Widget> form;
+    if (lendo) {
+      form = [const CampoEsqueleto(cartoes: 3, rotulo: 'Lendo o recibo')];
+    } else {
+      form = [
+        if (w.leitura == LeituraRecibo.naoLeu)
+          const CampoFaixa(
+            tom: CampoTom.atencao,
+            icone: Icons.warning_amber_outlined,
+            destaque: 'Não deu para ler o recibo.',
+            texto:
+                'Digite os valores ou tire outra foto, com o papel esticado e com luz.',
+          ),
+        _campo(
+          id: 'valor',
+          rotulo: _naoLeu ? 'Valor' : 'Valor detectado',
+          controller: _valor,
+          lido: w.valor,
+          dica: 'R\$ 0,00',
+          teclado: const TextInputType.numberWithOptions(decimal: true),
+        ),
+        _campo(
+          id: 'data',
+          rotulo: _naoLeu ? 'Data' : 'Data detectada',
+          controller: _data,
+          lido: w.data,
+          dica: 'dd/mm/aaaa',
+          teclado: TextInputType.datetime,
+        ),
+        _campo(
+          id: 'estabelecimento',
+          rotulo: 'Estabelecimento',
+          controller: _estab,
+          lido: semEstab ? null : w.estabelecimento,
+          dica: 'Nome no recibo',
+          erro: semEstab && _estab.text.trim().isEmpty
+              ? 'Informe o estabelecimento para concluir.'
+              : null,
+        ),
+      ];
+    }
+
+    final Widget rodape;
+    if (lendo) {
+      rodape = const CampoRodape(
+        nota: 'Aguarde a leitura do recibo ou digite os valores.',
+        botao: CampoBotaoPrincipal(rotulo: 'Concluir'),
+      );
+    } else {
+      final nota = !_completo
+          ? (semEstab
+                ? 'Informe o estabelecimento para concluir.'
+                : 'Preencha valor, data e estabelecimento para concluir.')
+          : (w.situacao == CampoSituacao.offline
+                ? 'Sem conexão: a despesa e a foto ficam no aparelho até a central receber.'
+                : null);
+      rodape = CampoRodape(
+        nota: nota,
+        botao: CampoBotaoPrincipal(
+          rotulo: 'Concluir',
+          onPressed: _completo
+              ? () => w.onConcluir?.call(
+                  _valor.text.trim(),
+                  _data.text.trim(),
+                  _estab.text.trim(),
+                )
+              : null,
+        ),
+      );
+    }
+
+    return CampoTela(
+      situacao: w.situacao,
+      cabecalho: CampoCabecalho(
+        titulo: 'Revisar leitura',
+        subtitulo: 'Recibo · ${w.codigoOs}',
+        selo: w.situacao.bloqueiaConteudo ? null : seloEnvio(w.situacao),
+        rotuloVoltar: 'Voltar para a despesa',
+        onVoltar: w.onVoltar,
+      ),
+      rotuloCarregando: 'Carregando o recibo',
+      onTentarDeNovo: w.onTentarDeNovo,
+      onVerFila: w.onVerFila,
+      corpo: [
+        CampoTopoSituacao(
+          situacao: w.situacao,
+          textoSemRede:
+              'Sem conexão. A foto fica guardada no aparelho e a leitura automática acontece quando a internet voltar. Você pode digitar os valores agora.',
+          textoDesatualizado:
+              'O relatório de despesas pode ter mudado na central.',
+        ),
+        CampoCartaoEnvio(situacao: w.situacao, oQue: 'Recibo'),
+        recibo,
+        ...form,
+      ],
+      rodape: rodape,
+    );
+  }
+}

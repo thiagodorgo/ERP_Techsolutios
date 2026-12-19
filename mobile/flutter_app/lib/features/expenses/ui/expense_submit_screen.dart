@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../shared/theme/ps_cores.dart';
 import '../../../shared/ui/erp_components.dart';
 import '../../../shared/ui/erp_scaffold.dart';
 import '../data/expense_repository.dart';
@@ -200,7 +201,7 @@ class _CheckRow extends StatelessWidget {
       dense: true,
       leading: Icon(
         item.ok ? Icons.check_circle_outline : Icons.error_outline,
-        color: item.ok ? const Color(0xFF127A55) : const Color(0xFFB33333),
+        color: item.ok ? context.psCores.sucesso : context.psCores.erro,
         size: 22,
       ),
       title: Text(item.label),

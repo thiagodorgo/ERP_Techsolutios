@@ -6,7 +6,7 @@ import '../../core/network/connectivity_repository.dart';
 import '../../core/sync/sync_models.dart';
 import '../../features/expenses/domain/expense_models.dart';
 import '../../features/expenses/services/expense_totals_calculator.dart';
-import '../theme/erp_mobile_theme.dart';
+import '../theme/ps_cores.dart';
 
 class TenantContextBar extends StatelessWidget {
   const TenantContextBar({required this.session, super.key});
@@ -45,14 +45,14 @@ class SyncStatusBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = _statusColor(status);
+    final color = _statusColor(status, context.psCores);
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.12),
+        color: context.psCores.fundoDe(color),
         borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: color.withValues(alpha: 0.35)),
+        border: Border.all(color: color, width: context.psCores.larguraBorda),
       ),
       child: Row(
         children: [
@@ -89,27 +89,25 @@ class StaleDataBanner extends StatelessWidget {
       width: double.infinity,
       padding: const EdgeInsets.fromLTRB(12, 4, 4, 4),
       decoration: BoxDecoration(
-        color: ErpMobileTheme.warning.withValues(alpha: 0.10),
+        color: context.psCores.atencaoFundo,
         borderRadius: BorderRadius.circular(8),
-        border: Border.all(
-          color: ErpMobileTheme.warning.withValues(alpha: 0.35),
-        ),
+        border: Border.all(color: context.psCores.atencao),
       ),
       child: Row(
         children: [
-          const Icon(
+          Icon(
             Icons.warning_amber_outlined,
             size: 18,
-            color: ErpMobileTheme.warning,
+            color: context.psCores.atencao,
           ),
           const SizedBox(width: 8),
           Expanded(
             child: Text(
               message,
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 13,
                 height: 18 / 13,
-                color: ErpMobileTheme.warningInk,
+                color: context.psCores.atencao,
               ),
             ),
           ),
@@ -137,17 +135,17 @@ class OperationalStatusChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final color = switch (status) {
-      'success' => ErpMobileTheme.success,
-      'warning' => ErpMobileTheme.warning,
-      'danger' => ErpMobileTheme.danger,
-      'info' => ErpMobileTheme.info,
-      _ => ErpMobileTheme.pending,
+      'success' => context.psCores.sucesso,
+      'warning' => context.psCores.atencao,
+      'danger' => context.psCores.erro,
+      'info' => context.psCores.informacao,
+      _ => context.psCores.pendente,
     };
 
     return Chip(
       label: Text(label),
-      side: BorderSide(color: color.withValues(alpha: 0.45)),
-      backgroundColor: color.withValues(alpha: 0.12),
+      side: BorderSide(color: color, width: context.psCores.larguraBorda),
+      backgroundColor: context.psCores.fundoDe(color),
       labelStyle: TextStyle(color: color, fontWeight: FontWeight.w800),
     );
   }
@@ -251,7 +249,7 @@ class NetworkStatusBanner extends StatelessWidget {
   final NetworkStatus status;
 
   /// O texto da situação, sem conexão (o que acontece com o que a pessoa
-  /// fizer). Com ele, o texto sai em [ErpMobileTheme.dangerInk], 13 px, que
+  /// fizer). Com ele, o texto sai em [context.psCores.erro], 13 px, que
   /// passa no AA sobre o fundo da faixa; sem ele, a faixa é a de sempre.
   final String? offlineMessage;
 
@@ -260,18 +258,18 @@ class NetworkStatusBanner extends StatelessWidget {
     final situation = status == NetworkStatus.offline && offlineMessage != null;
     final (Color color, IconData icon, String message) = switch (status) {
       NetworkStatus.offline => (
-        ErpMobileTheme.danger,
+        context.psCores.erro,
         Icons.wifi_off_outlined,
         offlineMessage ??
             'Modo offline — alteracoes serao sincronizadas ao reconectar.',
       ),
       NetworkStatus.checking => (
-        ErpMobileTheme.warning,
+        context.psCores.atencao,
         Icons.sync_outlined,
         'Verificando conexao...',
       ),
       NetworkStatus.online ||
-      NetworkStatus.unknown => (Colors.transparent, Icons.wifi, ''),
+      NetworkStatus.unknown => (context.psCores.semPintura, Icons.wifi, ''),
     };
 
     if (status == NetworkStatus.online || status == NetworkStatus.unknown) {
@@ -282,9 +280,9 @@ class NetworkStatusBanner extends StatelessWidget {
       width: double.infinity,
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.10),
+        color: context.psCores.fundoDe(color),
         borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: color.withValues(alpha: 0.30)),
+        border: Border.all(color: color, width: context.psCores.larguraBorda),
       ),
       child: Row(
         crossAxisAlignment: situation
@@ -300,10 +298,10 @@ class NetworkStatusBanner extends StatelessWidget {
             child: Text(
               message,
               style: situation
-                  ? const TextStyle(
+                  ? TextStyle(
                       fontSize: 13,
                       height: 18 / 13,
-                      color: ErpMobileTheme.dangerInk,
+                      color: context.psCores.erro,
                     )
                   : TextStyle(color: color),
             ),
@@ -326,15 +324,15 @@ class PolicyViolationBanner extends StatelessWidget {
     }
 
     return Card(
-      color: ErpMobileTheme.danger.withValues(alpha: 0.10),
+      color: context.psCores.erroFundo,
       child: Padding(
         padding: const EdgeInsets.all(12),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Row(
+            Row(
               children: [
-                Icon(Icons.policy_outlined, color: ErpMobileTheme.danger),
+                Icon(Icons.policy_outlined, color: context.psCores.erro),
                 SizedBox(width: 8),
                 Text(
                   'Violacao de politica',
@@ -420,14 +418,14 @@ class ApprovalDecisionCard extends StatelessWidget {
   }
 }
 
-Color _statusColor(SyncStatus status) {
+Color _statusColor(SyncStatus status, PsCores c) {
   return switch (status) {
-    SyncStatus.synced => ErpMobileTheme.success,
-    SyncStatus.failed => ErpMobileTheme.danger,
-    SyncStatus.conflict => ErpMobileTheme.danger,
-    SyncStatus.syncing => ErpMobileTheme.info,
-    SyncStatus.pending => ErpMobileTheme.warning,
-    SyncStatus.local => ErpMobileTheme.pending,
+    SyncStatus.synced => c.sucesso,
+    SyncStatus.failed => c.erro,
+    SyncStatus.conflict => c.erro,
+    SyncStatus.syncing => c.informacao,
+    SyncStatus.pending => c.atencao,
+    SyncStatus.local => c.pendente,
   };
 }
 
@@ -443,4 +441,78 @@ String settlementLabel(ExpenseTotals totals) {
       'A devolver ${formatCurrency(totals.difference)}',
     ExpenseSettlementKind.zero => 'Sem diferenca',
   };
+}
+
+/// B-APP-TEMAS — o anel de foco de teclado dos controles próprios do app.
+///
+/// Desenha por fora do controle, com folga de 2 dp, um anel na cor de ação:
+/// 3 dp no Alto contraste e 2 dp no Claro e no Escuro. Some quando o foco sai.
+class PsFocusRing extends StatefulWidget {
+  const PsFocusRing({required this.child, this.radius = 12, super.key});
+
+  final Widget child;
+  final double radius;
+
+  @override
+  State<PsFocusRing> createState() => _PsFocusRingState();
+}
+
+class _PsFocusRingState extends State<PsFocusRing> {
+  bool _focused = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.psCores;
+    return Focus(
+      skipTraversal: true,
+      canRequestFocus: false,
+      onFocusChange: (value) {
+        if (value != _focused) setState(() => _focused = value);
+      },
+      child: CustomPaint(
+        foregroundPainter: _focused
+            ? PsFocusRingPainter(
+                color: c.acao,
+                width: c.altoContraste ? 3 : 2,
+                radius: widget.radius,
+              )
+            : null,
+        child: widget.child,
+      ),
+    );
+  }
+}
+
+/// O pintor do anel de [PsFocusRing] (exposto para os testes medirem a
+/// espessura e a folga).
+class PsFocusRingPainter extends CustomPainter {
+  const PsFocusRingPainter({
+    required this.color,
+    required this.width,
+    required this.radius,
+  });
+
+  /// A folga entre o controle e o anel.
+  static const double folga = 2;
+
+  final Color color;
+  final double width;
+  final double radius;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final inflate = folga + width / 2;
+    final rect = (Offset.zero & size).inflate(inflate);
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(rect, Radius.circular(radius + inflate)),
+      Paint()
+        ..color = color
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = width,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant PsFocusRingPainter old) =>
+      old.color != color || old.width != width || old.radius != radius;
 }

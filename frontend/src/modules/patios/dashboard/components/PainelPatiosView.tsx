@@ -4,7 +4,7 @@ import type { CSSProperties } from "react";
 import { useMemo } from "react";
 import { Link } from "react-router-dom";
 
-import { MonthSeriesChart } from "../../../../components/charts";
+import { ColumnBars, MonthSeriesChart } from "../../../../components/charts";
 import { ClickableKpiCard } from "../../../../components/kpi";
 import type { KpiDetail } from "../../../../components/kpi";
 import { KpiStatCard } from "../../../../components/patterns/KpiStatCard";
@@ -24,7 +24,7 @@ import {
 } from "../dashboard.adapter";
 import type { PatiosDashboardSummary } from "../dashboard.types";
 import { buildStatisticsMonthPoints, currentMonthPeriod, formatStatisticPercent } from "../usePatiosStatistics";
-import type { PatiosStatistics, PatiosStatisticsPeriod, StatisticIndicator, StatisticIndicatorKey, StatisticsExportFormat } from "../usePatiosStatistics";
+import type { PatiosDashboardEntriesMonth, PatiosStatistics, PatiosStatisticsPeriod, StatisticIndicator, StatisticIndicatorKey, StatisticsExportFormat } from "../usePatiosStatistics";
 import { StatisticsList } from "./StatisticsList";
 
 // Ω5P PR-20 — presentational view do painel gerencial dos Pátios, extraída de PainelPatiosPage para ser
@@ -51,6 +51,8 @@ export type PainelPatiosViewProps = {
   onStatisticsReload?: () => void;
   activeIndicator?: StatisticIndicatorKey | null;
   onIndicatorSelect?: (key: StatisticIndicatorKey) => void;
+  onLegacyCardSelect?: (key: "totalEntries12m" | "currentMonthEntries" | "inYard" | "retired") => void;
+  onEntryMonthSelect?: (month: string) => void;
   expandedProcessId?: string | null;
   onRowSelect?: (processId: string) => void;
   /** Ausente quando o perfil não exporta (sem `reports:export`): os botões somem; o servidor é quem confere. */
@@ -119,6 +121,8 @@ export function PainelPatiosView({
   onStatisticsReload,
   activeIndicator = null,
   onIndicatorSelect,
+  onLegacyCardSelect,
+  onEntryMonthSelect,
   expandedProcessId = null,
   onRowSelect,
   onExport,
@@ -202,6 +206,8 @@ export function PainelPatiosView({
           onStatisticsReload={onStatisticsReload ?? noop}
           activeIndicator={activeIndicator}
           onIndicatorSelect={onIndicatorSelect ?? noop}
+          onLegacyCardSelect={onLegacyCardSelect ?? noop}
+          onEntryMonthSelect={onEntryMonthSelect ?? noop}
           expandedProcessId={expandedProcessId}
           onRowSelect={onRowSelect ?? noop}
           onExport={onExport}
@@ -362,6 +368,8 @@ type StatisticsSectionProps = {
   readonly onStatisticsReload: () => void;
   readonly activeIndicator: StatisticIndicatorKey | null;
   readonly onIndicatorSelect: (key: StatisticIndicatorKey) => void;
+  readonly onLegacyCardSelect: (key: "totalEntries12m" | "currentMonthEntries" | "inYard" | "retired") => void;
+  readonly onEntryMonthSelect: (month: string) => void;
   readonly expandedProcessId: string | null;
   readonly onRowSelect: (processId: string) => void;
   readonly onExport?: (format: StatisticsExportFormat) => void;
@@ -385,6 +393,8 @@ function StatisticsSection({
   onStatisticsReload,
   activeIndicator,
   onIndicatorSelect,
+  onLegacyCardSelect,
+  onEntryMonthSelect,
   expandedProcessId,
   onRowSelect,
   onExport,
@@ -475,6 +485,15 @@ function StatisticsSection({
             <b>Pendências Financeiras:</b> {FINANCIAL_PENDING_HINT}
           </p>
 
+          {statistics.legacyCards && statistics.twelveMonthEntries?.length === 12 ? (
+            <LegacyDashboardSection
+              cards={statistics.legacyCards}
+              months={statistics.twelveMonthEntries}
+              onCardSelect={onLegacyCardSelect}
+              onMonthSelect={onEntryMonthSelect}
+            />
+          ) : null}
+
           {monthPoints.length > 0 ? (
             <div className="pat-card">
               <div className="pat-card__head">
@@ -519,6 +538,87 @@ function StatisticsSection({
           <StatisticsList rows={statistics.analyticalList} expandedProcessId={expandedProcessId} onRowSelect={onRowSelect} onExport={onExport} exporting={exporting} />
         </>
       ) : null}
+    </section>
+  );
+}
+
+type LegacyCardKey = "totalEntries12m" | "currentMonthEntries" | "inYard" | "retired";
+
+function legacyMonthLabel(month: string): string {
+  const match = /^(\d{4})-(\d{2})$/.exec(month);
+  if (!match) return month;
+  const index = Number(match[2]) - 1;
+  return `${["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"][index]}/${match[1].slice(2)}`;
+}
+
+function legacyMonthAria(point: PatiosDashboardEntriesMonth): string {
+  const match = /^(\d{4})-(\d{2})$/.exec(point.month);
+  const monthName = match ? ["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"][Number(match[2]) - 1] : point.month;
+  return `${monthName}${match ? ` de ${match[1]}` : ""}: ${point.entries.toLocaleString("pt-BR")} ${point.entries === 1 ? "entrada" : "entradas"}. Abrir a lista deste mês.`;
+}
+
+function LegacyDashboardSection({
+  cards,
+  months,
+  onCardSelect,
+  onMonthSelect,
+}: {
+  readonly cards: NonNullable<PatiosStatistics["legacyCards"]>;
+  readonly months: readonly PatiosDashboardEntriesMonth[];
+  readonly onCardSelect: (key: LegacyCardKey) => void;
+  readonly onMonthSelect: (month: string) => void;
+}) {
+  const cardItems: readonly { readonly key: LegacyCardKey; readonly label: string; readonly hint: string; readonly value: number; readonly icon: LucideIcon; readonly token: string }[] = [
+    { key: "totalEntries12m", label: "Entradas em 12 meses", hint: "janela móvel · clique para abrir a lista", value: cards.totalEntries12m, icon: FileStack, token: "--color-status-info" },
+    { key: "currentMonthEntries", label: "Entradas no mês", hint: "mês corrente · clique para abrir a lista", value: cards.currentMonthEntries, icon: CarFront, token: "--color-status-pending" },
+    { key: "inYard", label: "Em pátio", hint: "situação atual · clique para abrir a lista", value: cards.inYard, icon: Warehouse, token: "--color-status-warning" },
+    { key: "retired", label: "Retirados", hint: "saída física registrada · clique para abrir a lista", value: cards.retired, icon: LogOut, token: "--color-status-success" },
+  ];
+  return (
+    <section style={statsStackStyle} aria-labelledby="painel-patios-legado">
+      <div>
+        <h2 className="pat-card__title" id="painel-patios-legado">Movimento do pátio</h2>
+        <p style={statsNoteStyle}>Indicadores equivalentes ao painel anterior, calculados pelo servidor no seu alcance de pátio e unidade.</p>
+      </div>
+      <div className="pat-kpi-row pat-kpi-row--4">
+        {cardItems.map((item) => {
+          const look = statusLook(item.icon, item.token);
+          return (
+            <KpiStatCard
+              key={item.key}
+              icon={look.icon}
+              iconColor={look.color}
+              iconBg={look.bg}
+              value={item.value.toLocaleString("pt-BR")}
+              label={item.label}
+              hint={item.hint}
+              ariaLabel={`${item.label}: ${item.value.toLocaleString("pt-BR")}. Abrir a lista filtrada.`}
+              pressed={false}
+              onClick={() => onCardSelect(item.key)}
+            />
+          );
+        })}
+      </div>
+      <div className="pat-card">
+        <div className="pat-card__head">
+          <div>
+            <h3 className="pat-card__title">Entradas nos últimos 12 meses</h3>
+            <div className="pat-card__subtitle">Cada coluna abre a lista do mês, inclusive quando o total real é zero.</div>
+          </div>
+        </div>
+        <ColumnBars
+          ariaLabel="Entradas de veículos nos últimos 12 meses"
+          pressedKey={null}
+          onSelect={onMonthSelect}
+          items={months.map((point) => ({
+            key: point.month,
+            label: legacyMonthLabel(point.month),
+            value: point.entries,
+            ariaLabel: legacyMonthAria(point),
+            bars: [{ tone: "inflow", value: point.entries }],
+          }))}
+        />
+      </div>
     </section>
   );
 }

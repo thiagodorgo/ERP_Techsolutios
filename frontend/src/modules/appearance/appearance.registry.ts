@@ -25,6 +25,15 @@ export type AppearanceScreen = {
 
 export const APPEARANCE_SCREENS: readonly AppearanceScreen[] = [
   {
+    key: "credenciais-autoridade",
+    label: "Credenciais da autoridade",
+    options: [
+      { value: "A", label: "Blocos e lista" },
+      { value: "B", label: "Indicadores e gráficos" },
+      { value: "C", label: "Por pátio e painel do lado" },
+    ],
+  },
+  {
     key: "patios",
     label: "Pátios",
     options: [

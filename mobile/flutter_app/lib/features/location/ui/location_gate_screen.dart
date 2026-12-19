@@ -7,14 +7,14 @@ import '../../../core/location/location_consent_store.dart';
 import '../../../core/location/location_gate.dart';
 import '../../../core/location/location_notice_texts.dart';
 import '../../../core/sync/sync_providers.dart';
-import '../../../shared/theme/erp_mobile_theme.dart';
+import '../../../shared/theme/ps_cores.dart';
 import '../../../shared/ui/mobile_kit.dart';
-import 'aparencias/location_consent_aparencias_shared.dart';
+import 'location_consent_view.dart';
 
 // B-LOC-GATE-APP — a tela do portão de localização (maquete aprovada
 // `screen-refs/localizacao-bloqueio.reference.html`, uma aparência).
 //
-// Tela-modelo: a opção B da Privacidade (`location_consent_view_b.dart`). Só
+// Tela-modelo: a Privacidade (`location_consent_view.dart`). Só
 // peças que já existem no kit: cabeçalho sem Voltar, apresentação centrada,
 // faixa em destaque, cartão de situação, a lista "Como usamos sua
 // localização" e o rodapé fixo. A regra mora no LocationGateNotifier; a tela
@@ -80,13 +80,13 @@ class _LocationGateScreenState extends ConsumerState<LocationGateScreen> {
     final (queueStrong, queueRest) = _queueLine(queueCount);
 
     return Scaffold(
-      backgroundColor: ErpMobileTheme.pageBg,
+      backgroundColor: context.psCores.fundo,
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           // Sem Voltar: com o portão fechado não há para onde voltar.
           const MobileScreenHeader(title: 'Localização'),
-          const Divider(height: 1, color: ErpMobileTheme.cardBorder),
+          Divider(height: 1, color: context.psCores.borda),
           Expanded(
             child: ListView(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
@@ -138,10 +138,10 @@ class _LocationGateScreenState extends ConsumerState<LocationGateScreen> {
                       support,
                       key: const Key('location-gate-support'),
                       textAlign: TextAlign.center,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 12.5,
                         height: 17 / 12.5,
-                        color: ErpMobileTheme.inkMuted,
+                        color: context.psCores.textoMudo,
                       ),
                     ),
                   ),
@@ -172,24 +172,24 @@ class _LocationGateScreenState extends ConsumerState<LocationGateScreen> {
                             children: [
                               TextSpan(
                                 text: queueStrong,
-                                style: const TextStyle(
-                                  color: ErpMobileTheme.ink,
+                                style: TextStyle(
+                                  color: context.psCores.texto,
                                   fontWeight: FontWeight.w700,
                                 ),
                               ),
                               TextSpan(text: queueRest),
                             ],
                           ),
-                          style: _footerStyle,
+                          style: _footerStyle(context.psCores),
                         ),
                       ),
                     if (acceptedOffline)
-                      const _FooterLine(
+                      _FooterLine(
                         key: Key('location-gate-offline'),
                         icon: Icons.cloud_off_outlined,
                         text: Text(
                           locationGateOfflineNotice,
-                          style: _footerStyle,
+                          style: _footerStyle(context.psCores),
                         ),
                       ),
                     Center(
@@ -245,11 +245,8 @@ class _LocationGateScreenState extends ConsumerState<LocationGateScreen> {
   }
 }
 
-const _footerStyle = TextStyle(
-  fontSize: 12.5,
-  height: 17 / 12.5,
-  color: ErpMobileTheme.inkMuted,
-);
+TextStyle _footerStyle(PsCores c) =>
+    TextStyle(fontSize: 12.5, height: 17 / 12.5, color: c.textoMudo);
 
 class _FooterLine extends StatelessWidget {
   const _FooterLine({required this.icon, required this.text, super.key});
@@ -266,7 +263,7 @@ class _FooterLine extends StatelessWidget {
         children: [
           Padding(
             padding: const EdgeInsets.only(top: 1),
-            child: Icon(icon, size: 16, color: ErpMobileTheme.inkMuted),
+            child: Icon(icon, size: 16, color: context.psCores.textoMudo),
           ),
           const SizedBox(width: 6),
           Expanded(child: text),
@@ -283,13 +280,13 @@ class _NeutralLocationGate extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return const Scaffold(
-      backgroundColor: ErpMobileTheme.pageBg,
+    return Scaffold(
+      backgroundColor: context.psCores.fundo,
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           MobileScreenHeader(title: 'Localização'),
-          Divider(height: 1, color: ErpMobileTheme.cardBorder),
+          Divider(height: 1, color: context.psCores.borda),
           Expanded(
             child: Center(
               child: Padding(
@@ -303,7 +300,10 @@ class _NeutralLocationGate extends StatelessWidget {
                       'Conferindo a localização…',
                       key: Key('location-gate-neutral'),
                       textAlign: TextAlign.center,
-                      style: TextStyle(fontSize: 14, color: ErpMobileTheme.ink),
+                      style: TextStyle(
+                        fontSize: 14,
+                        color: context.psCores.texto,
+                      ),
                     ),
                   ],
                 ),
