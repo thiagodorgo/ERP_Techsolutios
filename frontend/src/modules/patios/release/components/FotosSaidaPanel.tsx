@@ -2,7 +2,7 @@ import { Camera, ChevronDown, Image as ImageIcon, XCircle } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 
 import { Alert, Button, Card, EmptyState, Skeleton } from "../../../../components/ui";
-import { useScreenAppearance, type ScreenAppearance } from "../../../appearance";
+import type { Appearance } from "../../../appearance";
 import { canUploadInspectionPhotoStage } from "../../processes/components/InspectionPhotosPanel";
 import { formatDateTime } from "../../processes/processes.adapter";
 import {
@@ -52,8 +52,6 @@ type FotosSaidaHandlers = {
 
 type UploadInspectionPhoto = typeof uploadInspectionPhoto;
 type InvalidateInspectionPhoto = typeof invalidateInspectionPhoto;
-type Appearance = ScreenAppearance["appearance"];
-
 const panelBody: CSSProperties = { display: "flex", flexDirection: "column", gap: 12 };
 const grid: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 230px), 1fr))", gap: 12 };
 const list: CSSProperties = { display: "flex", flexDirection: "column", gap: 8 };
@@ -132,7 +130,8 @@ export async function submitExitPhoto(
 }
 
 export function FotosSaidaPanel({ processId, context }: { readonly processId: string; readonly context: ReleaseApiContext }) {
-  const { appearance } = useScreenAppearance("patios");
+  const panelRef = useRef<HTMLDivElement>(null);
+  const [appearance, setAppearance] = useState<Appearance>("A");
   const [view, setView] = useState<InspectionView | undefined>(undefined);
   const viewRef = useRef<InspectionView | undefined>(undefined);
   const [status, setStatus] = useState<FotosSaidaRenderState["status"]>("loading");
@@ -169,6 +168,10 @@ export function FotosSaidaPanel({ processId, context }: { readonly processId: st
   useEffect(() => {
     void load(false);
   }, [load]);
+  useEffect(() => {
+    const inherited = panelRef.current?.parentElement?.closest<HTMLElement>("[data-aparencia]")?.dataset.aparencia;
+    if (inherited === "A" || inherited === "B" || inherited === "C") setAppearance(inherited);
+  }, []);
 
   const rows = useMemo(() => groupExitPhotos(view ?? null), [view]);
   useEffect(() => {
@@ -233,21 +236,23 @@ export function FotosSaidaPanel({ processId, context }: { readonly processId: st
   };
 
   return (
-    <FotosSaidaPanelView
-      appearance={appearance}
-      state={renderState}
-      context={context}
-      handlers={{
-        onRetry: () => void load(viewRef.current !== undefined),
-        onSelectPosition: setSelectedPosition,
-        onTogglePhoto: (photoId) => setExpandedPhotoId((current) => current === photoId ? null : photoId),
-        onChooseFile: chooseFile,
-        onUpload: () => void doUpload(),
-        onStartInvalidation: setInvalidationPhotoId,
-        onInvalidationReasonChange: setInvalidationReason,
-        onInvalidate: () => void doInvalidate(),
-      }}
-    />
+    <div ref={panelRef}>
+      <FotosSaidaPanelView
+        appearance={appearance}
+        state={renderState}
+        context={context}
+        handlers={{
+          onRetry: () => void load(viewRef.current !== undefined),
+          onSelectPosition: setSelectedPosition,
+          onTogglePhoto: (photoId) => setExpandedPhotoId((current) => current === photoId ? null : photoId),
+          onChooseFile: chooseFile,
+          onUpload: () => void doUpload(),
+          onStartInvalidation: setInvalidationPhotoId,
+          onInvalidationReasonChange: setInvalidationReason,
+          onInvalidate: () => void doInvalidate(),
+        }}
+      />
+    </div>
   );
 }
 
