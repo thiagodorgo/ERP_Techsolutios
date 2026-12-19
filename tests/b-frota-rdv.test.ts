@@ -1,0 +1,106 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import { toExpenseItemDto } from "../src/modules/expense-management/expense-management.dto.js";
+import { createMemoryExpenseManagementService, resetExpenseManagementRuntimeForTests } from "../src/modules/expense-management/expense-management.service.js";
+import type { ExpenseActorContext, ExpenseItem } from "../src/modules/expense-management/expense-management.types.js";
+
+const actor: ExpenseActorContext = {
+  tenantId: "11111111-1111-4111-8111-111111111111",
+  userId: "22222222-2222-4222-8222-222222222222",
+  roles: [],
+  permissions: ["expense_report:create", "expense_report:read", "expense_report:update", "expense_sync:write"],
+};
+
+test.afterEach(() => resetExpenseManagementRuntimeForTests());
+
+test("[CA-07] resposta e auditoria usam allowlist", async () => {
+  const service = createMemoryExpenseManagementService();
+  const categories = service.listCategories();
+  assert.equal(categories.total, 9);
+  assert.deepEqual(
+    categories.items.map(({ key, label }) => [key, label]),
+    [
+      ["fuel", "Combustível"],
+      ["meal", "Alimentação"],
+      ["hotel", "Hotel"],
+      ["toll", "Pedágio"],
+      ["parking", "Estacionamento"],
+      ["transport", "Transporte"],
+      ["materials", "Materiais emergenciais"],
+      ["other", "Outros"],
+      ["damage", "Dano"],
+    ],
+  );
+
+  const item = {
+    id: "33333333-3333-4333-8333-333333333333",
+    tenantId: actor.tenantId,
+    reportId: "44444444-4444-4444-8444-444444444444",
+    categoryKey: "damage",
+    spentAt: new Date("2026-12-19T00:00:00.000Z"),
+    amount: 125.5,
+    currency: "BRL",
+    vehicleId: "55555555-5555-4555-8555-555555555555",
+    damageDescription: "Pneu furado",
+    fleetEffectKind: "damage",
+    fleetEffectId: "66666666-6666-4666-8666-666666666666",
+    createdAt: new Date("2026-12-19T00:00:00.000Z"),
+    updatedAt: new Date("2026-12-19T00:00:00.000Z"),
+  } as unknown as ExpenseItem;
+
+  const dto = toExpenseItemDto(item) as Record<string, unknown>;
+  assert.deepEqual(dto.fleetEffect, {
+    kind: "damage",
+    id: "66666666-6666-4666-8666-666666666666",
+  });
+  assert.equal(dto.vehicleId, "55555555-5555-4555-8555-555555555555");
+  assert.equal(dto.damageDescription, "Pneu furado");
+
+  const serialized = JSON.stringify(dto);
+  for (const forbidden of ["tenantId", "tenant_id", "storageKey", "storage_key", "bucket", "base64", "token", "fileKey", "path"]) {
+    assert.equal(serialized.includes(forbidden), false, `campo proibido na resposta: ${forbidden}`);
+  }
+});
+
+
+// A-970-01 (conferência conf-966-970-1040) — o C3.6 do plano manda o fingerprint incluir os campos de destino.
+// Reenviar a MESMA ação com viatura, litros, odômetro ou descrição do dano diferentes é conflito, nunca replay.
+test("[CA-06] fingerprint inclui viatura, litros, odômetro e descrição do dano (A-970-01)", async () => {
+  const service = createMemoryExpenseManagementService();
+  const sync = async (actions: unknown[]) =>
+    (await service.syncExpenseActions(actor, { actions })).results as Array<{ status: string; errorCode: string | null; replayed: boolean }>;
+  const [report] = await sync([{
+    clientActionId: "77777777-7777-4777-8777-000000000001",
+    type: "expense_report.create",
+    payload: { periodStart: "2026-12-01", periodEnd: "2026-12-31", origin: "field", advanceAmount: 0 },
+  }]);
+  assert.equal(report?.status, "processed", JSON.stringify(report));
+  const reportId = (report as unknown as { resultRef: string }).resultRef;
+
+  const vehicleA = "55555555-5555-4555-8555-555555555555";
+  const vehicleB = "55555555-5555-4555-8555-555555555556";
+  const cases: Array<[string, Record<string, unknown>, Record<string, unknown>]> = [
+    ["vehicleId (fuel)", { categoryKey: "fuel", vehicleId: vehicleA, fuelLiters: "20.5", odometerKm: "1000" }, { vehicleId: vehicleB }],
+    ["fuelLiters", { categoryKey: "fuel", vehicleId: vehicleA, fuelLiters: "20.5", odometerKm: "1000" }, { fuelLiters: "30" }],
+    ["odometerKm", { categoryKey: "fuel", vehicleId: vehicleA, fuelLiters: "20.5", odometerKm: "1000" }, { odometerKm: "1001" }],
+    ["vehicleId (damage)", { categoryKey: "damage", vehicleId: vehicleA, damageDescription: "Retrovisor" }, { vehicleId: vehicleB }],
+    ["damageDescription", { categoryKey: "damage", vehicleId: vehicleA, damageDescription: "Retrovisor" }, { damageDescription: "Farol" }],
+  ];
+  let n = 10;
+  for (const [label, base, changed] of cases) {
+    const clientActionId = `77777777-7777-4777-8777-0000000000${n++}`;
+    const action = (extra: Record<string, unknown>) => ({
+      clientActionId,
+      type: "expense_item.create",
+      payload: { reportId, spentAt: "2026-12-18T10:00:00.000Z", amount: 100, ...base, ...extra },
+    });
+    const [first] = await sync([action({})]);
+    assert.equal(first?.status, "processed", `${label}: ${JSON.stringify(first)}`);
+    const [same] = await sync([action({})]);
+    assert.equal(same?.replayed, true, `${label}: reenvio igual é replay`);
+    const [diff] = await sync([action(changed)]);
+    assert.equal(diff?.status, "conflict", `${label}: reenvio com o campo diferente tem de conflitar, veio ${JSON.stringify(diff)}`);
+    assert.equal(diff?.errorCode, "payload_mismatch", label);
+  }
+});

@@ -92,6 +92,12 @@ export type ExpenseItem = {
   readonly km?: number;
   readonly notes?: string;
   readonly policyFlags?: ExpenseJsonRecord;
+  readonly vehicleId?: string;
+  readonly fuelLiters?: string;
+  readonly odometerKm?: string;
+  readonly damageDescription?: string;
+  readonly fleetEffectKind?: "fuel_log" | "damage";
+  readonly fleetEffectId?: string;
   readonly createdAt: Date;
   readonly updatedAt: Date;
 };
@@ -133,6 +139,7 @@ export type ExpenseReceiptRecord = {
 
 export type CreateExpenseReceiptInput = {
   readonly tenantId: string;
+  readonly actorUserId?: string;
   readonly itemId: string;
   readonly localHash: string;
   readonly mimeType: string;
@@ -187,6 +194,7 @@ export type UpdateExpenseReportInput = {
 
 export type CreateExpenseItemInput = {
   readonly tenantId: string;
+  readonly actorUserId: string;
   readonly reportId: string;
   readonly categoryKey: string;
   readonly spentAt: Date;
@@ -197,6 +205,10 @@ export type CreateExpenseItemInput = {
   readonly km?: number;
   readonly notes?: string;
   readonly policyFlags?: ExpenseJsonRecord;
+  readonly vehicleId?: string;
+  readonly fuelLiters?: string;
+  readonly odometerKm?: string;
+  readonly damageDescription?: string;
 };
 
 export type CreateExpenseEventInput = {

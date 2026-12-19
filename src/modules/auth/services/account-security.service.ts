@@ -20,6 +20,7 @@ import {
   type SecondFactorMethod,
   type SecondFactorRequirement,
 } from "./second-factor-policy.js";
+import { EmailDeliveryError, type EmailFailureClass } from "../../../infra/email/transactional-email.js";
 
 export const PASSWORD_RECOVERY_TTL_MS = 30 * 60 * 1000;
 export const INVITATION_TTL_MS = 24 * 60 * 60 * 1000;
@@ -114,12 +115,38 @@ export interface AccountSecurityRepository {
   clearMfaFailures?(tenantId: string, userId: string): Promise<void>;
   countRemainingRecoveryCodes?(tenantId: string, userId: string): Promise<number>;
   readLoginPair?(tenantId: string, userId: string): Promise<SecurityLoginPair | null>;
+  // B-EMAIL-SES — auditoria `critical` da falha de envio (só `purpose`, `failureClass` e `provider`).
+  recordEmailDeliveryFailure?(input: {
+    tenantId: string;
+    userId: string;
+    actorUserId: string | null;
+    purpose: AccountEmailPurpose;
+    failureClass: EmailFailureClass;
+  }): Promise<void>;
 }
+
+// B-EMAIL-SES — os dois propósitos de e-mail de conta. `tenantId`/`userId` servem só ao limite e à auditoria da
+// entrega; nunca são enviados para fora (o e-mail não leva organização nem id).
+export type AccountEmailPurpose = "invitation" | "password_recovery";
+
+export type AccountSecurityDeliveryInput = {
+  readonly email: string;
+  readonly token: string;
+  readonly expiresAt: Date;
+  readonly tenantId: string;
+  readonly userId: string;
+};
 
 export type AccountSecurityDelivery = {
   isAvailable(): boolean;
-  deliverInvitation(input: { readonly email: string; readonly token: string; readonly expiresAt: Date }): Promise<void>;
-  deliverPasswordRecovery(input: { readonly email: string; readonly token: string; readonly expiresAt: Date }): Promise<void>;
+  // Opcional: os dublês antigos não limitam; a entrega por e-mail real limita por usuário e por organização.
+  admit?(input: { readonly purpose: AccountEmailPurpose; readonly tenantId: string; readonly userId: string }): boolean;
+  deliverInvitation(input: AccountSecurityDeliveryInput): Promise<void>;
+  deliverPasswordRecovery(input: AccountSecurityDeliveryInput): Promise<void>;
+};
+
+export type AccountSecurityFailureLogger = {
+  error(message: string): void;
 };
 
 type PasswordConsumptionInput = {
@@ -148,7 +175,8 @@ export class AccountSecurityError extends Error {
       | "mfa_enrollment_required"
       | "mfa_already_active"
       | "inactive_account"
-      | "delivery_unavailable",
+      | "delivery_unavailable"
+      | "delivery_rate_limited",
     readonly statusCode: number,
   ) {
     super(reason);
@@ -162,12 +190,17 @@ export class AccountSecurityService {
     private readonly delivery: AccountSecurityDelivery,
     private readonly rootSecret: string,
     private readonly clock: () => Date = () => new Date(),
+    private readonly failureLogger?: AccountSecurityFailureLogger,
   ) {}
 
   async issueInvitation(tenantId: string, userId: string, actorUserId: string): Promise<void> {
     if (!this.delivery.isAvailable()) throw new AccountSecurityError("delivery_unavailable", 503);
     const user = await this.repository.findSecurityUserById(tenantId, userId);
     assertEligible(user);
+    // B-EMAIL-SES — limite por usuário e por organização ANTES de gravar: o convite anterior continua valendo.
+    if (this.delivery.admit && !this.delivery.admit({ purpose: "invitation", tenantId, userId })) {
+      throw new AccountSecurityError("delivery_rate_limited", 429);
+    }
     const token = sealActionToken(tenantId, user.email, this.rootSecret);
     const expiresAt = new Date(this.clock().getTime() + INVITATION_TTL_MS);
     await this.repository.replaceInvitation({
@@ -179,8 +212,9 @@ export class AccountSecurityService {
       actorUserId,
     });
     try {
-      await this.delivery.deliverInvitation({ email: user.email, token, expiresAt });
-    } catch {
+      await this.delivery.deliverInvitation({ email: user.email, token, expiresAt, tenantId, userId });
+    } catch (error) {
+      await this.recordDeliveryFailure(error, { tenantId, userId, actorUserId, purpose: "invitation" });
       throw new AccountSecurityError("delivery_unavailable", 503);
     }
   }
@@ -200,6 +234,8 @@ export class AccountSecurityService {
     // Anti-enumeração: inexistente, usuário inativo e organização inativa produzem exatamente o
     // mesmo retorno público e não chamam a entrega.
     if (!isEligible(user)) return;
+    // B-EMAIL-SES — acima do limite: mesma resposta pública, sem desafio novo e sem envio.
+    if (this.delivery.admit && !this.delivery.admit({ purpose: "password_recovery", tenantId, userId: user.userId })) return;
     const token = sealActionToken(tenantId, user.email, this.rootSecret);
     const expiresAt = new Date(this.clock().getTime() + PASSWORD_RECOVERY_TTL_MS);
     await this.repository.replacePasswordRecovery({
@@ -210,10 +246,26 @@ export class AccountSecurityService {
       expiresAt,
     });
     try {
-      await this.delivery.deliverPasswordRecovery({ email: user.email, token, expiresAt });
-    } catch {
+      await this.delivery.deliverPasswordRecovery({ email: user.email, token, expiresAt, tenantId, userId: user.userId });
+    } catch (error) {
+      await this.recordDeliveryFailure(error, { tenantId, userId: user.userId, actorUserId: null, purpose: "password_recovery" });
       // O endpoint público continua uniforme; a indisponibilidade deve ser observada internamente
       // pelo adaptador de entrega, nunca exposta como prova de que a conta existe.
+    }
+  }
+
+  // B-EMAIL-SES — falha de envio do provedor vira auditoria `critical` (só a classe). O limite interno não é auditado.
+  // Falha ao gravar a auditoria não muda a resposta e sai como uma linha `error` sem dado.
+  private async recordDeliveryFailure(
+    error: unknown,
+    input: { tenantId: string; userId: string; actorUserId: string | null; purpose: AccountEmailPurpose },
+  ): Promise<void> {
+    if (!(error instanceof EmailDeliveryError) || error.failureClass === "rate_limited") return;
+    if (!this.repository.recordEmailDeliveryFailure) return;
+    try {
+      await this.repository.recordEmailDeliveryFailure({ ...input, failureClass: error.failureClass });
+    } catch {
+      this.failureLogger?.error("email_delivery_audit_failed");
     }
   }
 

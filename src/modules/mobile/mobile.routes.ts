@@ -21,7 +21,9 @@ import {
   type MobileTowResult,
 } from "./mobile-tow-access.js";
 import { createTowAccessReaderDeps } from "../tow-drivers/tow-driver.service.js";
+import { createDefaultFieldDispatchService } from "../field-dispatch/field-dispatch.service.js";
 import { syncMobileChecklistActions } from "./mobile-checklist-sync.js";
+import { syncMobileDispatchActions } from "./mobile-dispatch-sync.js";
 import { syncMobileEvidenceActions } from "./mobile-evidence-sync.js";
 import { uploadMobileEvidenceFile } from "./mobile-evidence-upload.js";
 import { MOBILE_INVENTORY_SYNC_PERMISSION, syncMobileInventoryActions } from "./mobile-inventory-sync.js";
@@ -74,6 +76,8 @@ export function createMobileRouter(
   const resolveWorkOrderService = () => workOrderServicePromise ??= createDefaultWorkOrderService();
   const resolveYardChecklistService = () =>
     yardChecklistServicePromise ??= createDefaultImpoundChecklistLinkService();
+  // B-APP-ACEITE-DESPACHO — o serviço de despacho, lazy (memória compartilhada ou Prisma+RLS).
+  const resolveFieldDispatchService = () => createDefaultFieldDispatchService(service);
 
   // B-LEG-M10-01p: leitores do `access.tow` resolvidos lazy (memória compartilhada ou Prisma+RLS).
   let towReaderDepsPromise: ReturnType<typeof createTowAccessReaderDeps> | undefined;
@@ -229,6 +233,19 @@ export function createMobileRouter(
     handleAsyncRoute(async (request, response) => {
       response.json({
         data: await syncMobileChecklistActions(request.tenantContext, request.body ?? {}),
+      });
+    }),
+  );
+
+  // B-APP-ACEITE-DESPACHO — o técnico aceita ou recusa a OS que a central lhe enviou. Decidir é mudar o status do
+  // próprio despacho, a mesma permissão de `PATCH /operations/dispatches/:id/status`; o escopo (só o despacho do ator)
+  // e a organização vêm da sessão e são conferidos por item no serviço.
+  router.post(
+    "/mobile/sync/dispatch-actions",
+    requirePermission("field_dispatch:update"),
+    handleAsyncRoute(async (request, response) => {
+      response.json({
+        data: await syncMobileDispatchActions(request.tenantContext, request.body ?? {}, await resolveFieldDispatchService()),
       });
     }),
   );
