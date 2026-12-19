@@ -1,15 +1,20 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
+import { createProfessionalStatementForSourceInRepository } from "../professional-statements/professional-statement.service.js";
+import { PrismaProfessionalStatementRepository } from "../professional-statements/professional-statement-prisma.repository.js";
 import type {
   CreateDamageAttachmentInput,
   CreateDamageInput,
   Damage,
   DamageAttachment,
+  DamageDiscountStatus,
   DamageGravidade,
   DamageMarker,
   DamageStatus,
   DamageTipo,
+  DecideDamageDiscountInput,
+  DecideDamageDiscountResult,
   JsonRecord,
   ListDamagesInput,
   ListDamagesResult,
@@ -45,6 +50,12 @@ export class PrismaDamageRepository implements DamageRepository {
           is_active: input.isActive ?? true,
           created_by: input.createdBy ?? null,
           updated_by: input.updatedBy ?? null,
+          // B-FROTA-DANO-APROVACAO — situação da máquina de decisão (obrigatória, sem DEFAULT) e a PROPOSTA
+          // de quem registrou. Os campos DECIDIDOS nascem nulos (só `decideDiscount` os grava).
+          discount_status: input.discountStatus,
+          discount_proposed_amount: input.discountProposedAmount ?? null,
+          discount_proposed_installments: input.discountProposedInstallments ?? null,
+          discount_proposed_first_due_date: input.discountProposedFirstDueDate ?? null,
         },
       });
 
@@ -113,6 +124,12 @@ export class PrismaDamageRepository implements DamageRepository {
           custo_real: nullable(input.custoReal),
           is_active: input.isActive,
           updated_by: nullable(input.updatedBy),
+          // B-FROTA-DANO-APROVACAO — transições da §4.2 (movem a situação e limpam a proposta). Tri-estado:
+          // `nullable` mapeia undefined → indefinido (não muda) e null → NULL (limpa). Decididos ficam de fora.
+          discount_status: input.discountStatus,
+          discount_proposed_amount: nullable(input.discountProposedAmount),
+          discount_proposed_installments: nullable(input.discountProposedInstallments),
+          discount_proposed_first_due_date: nullable(input.discountProposedFirstDueDate),
         }),
       });
 
@@ -124,6 +141,65 @@ export class PrismaDamageRepository implements DamageRepository {
 
       throw error;
     }
+  }
+
+  /**
+   * B-FROTA-DANO-APROVACAO — §4.3 passo 8: uma ÚNICA transação (`withTenantRls` no wrapper) faz o CAS
+   * `pending`→`approved|rejected` e, se `charge`, lança o débito parcelado no extrato do profissional pelo
+   * caminho INTERNO reservado (typed damage/debit/damage). Erro do extrato → a transação inteira volta e o
+   * dano segue `pending`. Zero linhas no CAS → relê: replay idempotente (mesma ação + mesma situação) ou
+   * undefined (o serviço devolve 409 `damage_discount_not_pending`).
+   */
+  async decideDiscount(input: DecideDamageDiscountInput): Promise<DecideDamageDiscountResult | undefined> {
+    const decidedStatus = input.decision === "charge" ? "approved" : "rejected";
+
+    const updated = await this.client.damage.updateManyAndReturn({
+      where: {
+        tenant_id: input.tenantId,
+        id: input.damageId,
+        discount_status: "pending",
+        is_active: true,
+      },
+      data: compactRecord({
+        discount_status: decidedStatus,
+        discount_decided_by: input.userId,
+        discount_decided_at: new Date(),
+        discount_decision_reason: nullable(input.reason),
+        discount_decision_action_id: input.actionId,
+      }),
+    });
+
+    if (updated[0]) {
+      const decided = mapDamageRecord(updated[0]);
+
+      if (input.decision === "charge" && input.operatorProfileId !== undefined) {
+        await createProfessionalStatementForSourceInRepository(
+          new PrismaProfessionalStatementRepository(this.client),
+          (tenantId, operatorProfileId) => this.lookupOperatorProfileName(tenantId, operatorProfileId),
+          { tenantId: input.tenantId, userId: input.userId, roles: [], permissions: [] },
+          {
+            operatorProfileId: input.operatorProfileId,
+            entryType: "damage",
+            direction: "debit",
+            sourceType: "damage",
+            sourceId: input.damageId,
+            amount: input.amount as number,
+            installmentTotal: input.installmentTotal as number,
+            firstDueDate: input.firstDueDate as Date,
+            description: input.description,
+          },
+        );
+      }
+
+      return { damage: decided, replayed: false };
+    }
+
+    const current = await this.findById(input.tenantId, input.damageId);
+    if (!current) return undefined;
+    if (current.discountDecisionActionId === input.actionId && current.discountStatus === decidedStatus) {
+      return { damage: current, replayed: true };
+    }
+    return undefined;
   }
 
   async createAttachment(input: CreateDamageAttachmentInput): Promise<DamageAttachment | undefined> {
@@ -196,6 +272,22 @@ export class PrismaDamageRepository implements DamageRepository {
 
     return attachment;
   }
+
+  /**
+   * B-FROTA-DANO-APROVACAO — posse do profissional no MESMO tx (espelha o `lookupOperatorProfileNameInUnit`
+   * da Comissão, ERRATA 2): devolve SÓ o full_name como label (§2.8/LGPD). undefined → o rail do extrato
+   * traduz para 404 cross-tenant, sem criar parcela.
+   */
+  private async lookupOperatorProfileName(
+    tenantId: string,
+    operatorProfileId: string,
+  ): Promise<{ readonly fullName: string | undefined } | undefined> {
+    const profile = await this.client.operatorProfile.findFirst({
+      where: { tenant_id: tenantId, id: operatorProfileId },
+      select: { full_name: true },
+    });
+    return profile ? { fullName: profile.full_name ?? undefined } : undefined;
+  }
 }
 
 export class RlsPrismaDamageRepository implements DamageRepository {
@@ -215,6 +307,12 @@ export class RlsPrismaDamageRepository implements DamageRepository {
 
   update(input: UpdateDamageInput): Promise<Damage | undefined> {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaDamageRepository(tx).update(input));
+  }
+
+  decideDiscount(input: DecideDamageDiscountInput): Promise<DecideDamageDiscountResult | undefined> {
+    return withTenantRls(this.prismaClient, input.tenantId, (tx) =>
+      new PrismaDamageRepository(tx).decideDiscount(input),
+    );
   }
 
   createAttachment(input: CreateDamageAttachmentInput): Promise<DamageAttachment | undefined> {
@@ -278,6 +376,14 @@ function mapDamageRecord(record: {
   readonly updated_by: string | null;
   readonly created_at: Date;
   readonly updated_at: Date;
+  readonly discount_status: string;
+  readonly discount_proposed_amount: unknown;
+  readonly discount_proposed_installments: number | null;
+  readonly discount_proposed_first_due_date: Date | null;
+  readonly discount_decided_by: string | null;
+  readonly discount_decided_at: Date | null;
+  readonly discount_decision_reason: string | null;
+  readonly discount_decision_action_id: string | null;
 }): Damage {
   return {
     id: record.id,
@@ -301,6 +407,14 @@ function mapDamageRecord(record: {
     updatedBy: record.updated_by ?? undefined,
     createdAt: record.created_at,
     updatedAt: record.updated_at,
+    discountStatus: record.discount_status as DamageDiscountStatus,
+    discountProposedAmount: optionalDecimal(record.discount_proposed_amount),
+    discountProposedInstallments: record.discount_proposed_installments ?? undefined,
+    discountProposedFirstDueDate: record.discount_proposed_first_due_date ?? undefined,
+    discountDecidedBy: record.discount_decided_by ?? undefined,
+    discountDecidedAt: record.discount_decided_at ?? undefined,
+    discountDecisionReason: record.discount_decision_reason ?? undefined,
+    discountDecisionActionId: record.discount_decision_action_id ?? undefined,
   };
 }
 

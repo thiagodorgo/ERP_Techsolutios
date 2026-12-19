@@ -30,6 +30,7 @@ const blocked = (): KeySet =>
     ...DELEGATED_ONLY_PERMISSIONS,
     ...M01_ADMIN_BORN_BLOCKED,
     ...AUCTION_SEND_LOT_BORN_BLOCKED,
+    ...DAMAGE_DISCOUNT_APPROVAL_BORN_BLOCKED,
   ]);
 
 const withoutBlocked = (keys: readonly string[]): string[] =>
@@ -59,6 +60,11 @@ const AUCTION_SEND_LOT_BORN_BLOCKED: readonly string[] = ["auction:send_lot"];
 // fora de DEFAULT_ADMIN_PERMISSIONS, então nenhum dos três administradores a deriva; só concessão explícita.
 const SUPPLIERS_WORKSHOP_BORN_BLOCKED: readonly string[] = ["suppliers:workshop"];
 
+// B-FROTA-DANO-APROVACAO (D-DONO-1812-PERMISSOES-LEGADO) — `damages:approve_discount` nasce BLOQUEADA para
+// super_admin e platform_admin (fora de DEFAULT_ADMIN_PERMISSIONS), mas tenant_admin a recebe por inserção
+// nominal (TENANT_ADMIN_PERMISSIONS), como o molde de `legacy_import:write`.
+const DAMAGE_DISCOUNT_APPROVAL_BORN_BLOCKED: readonly string[] = ["damages:approve_discount"];
+
 const expectedSuperAdmin = withoutFleetScreens(
   withoutBlocked([...catalog()]).filter(
     (key) =>
@@ -67,6 +73,7 @@ const expectedSuperAdmin = withoutFleetScreens(
         ...CATALOG_ONLY_NO_ROLE,
         ...AUCTION_SEND_LOT_BORN_BLOCKED,
         ...SUPPLIERS_WORKSHOP_BORN_BLOCKED,
+        ...DAMAGE_DISCOUNT_APPROVAL_BORN_BLOCKED,
       ].includes(key),
   ),
 );
@@ -162,6 +169,10 @@ test("B-LEG-M11-07 herancaAdmM1107: tenant_admin = catálogo sem platform: (com 
   for (const key of DELEGATED_ONLY_PERMISSIONS) {
     assert.equal(tenant.has(key as string), false, `tenant_admin não herda ${key} (delegada-only)`);
   }
+  // B-FROTA-DANO-APROVACAO: tenant_admin recebe a chave por inserção nominal (bloqueada só para os super-papéis).
+  for (const key of DAMAGE_DISCOUNT_APPROVAL_BORN_BLOCKED) {
+    assert.equal(tenant.has(key), true, `tenant_admin recebe ${key} (nominal)`);
+  }
 });
 
 test("B-LEG-M11-07 herancaAdmM1107: tenant_admin ∪ platform:* === platform_admin ∪ born-block", () => {
@@ -171,6 +182,7 @@ test("B-LEG-M11-07 herancaAdmM1107: tenant_admin ∪ platform:* === platform_adm
   const platformPlusBlocked = new Set([
     ...ROLE_PERMISSIONS.platform_admin,
     ...PRESENTATION_ADMIN_BORN_BLOCKED,
+    ...DAMAGE_DISCOUNT_APPROVAL_BORN_BLOCKED,
   ]);
   assert.deepEqual(sorted(union), sorted(platformPlusBlocked));
 
@@ -178,6 +190,7 @@ test("B-LEG-M11-07 herancaAdmM1107: tenant_admin ∪ platform:* === platform_adm
     ...ROLE_PERMISSIONS.super_admin,
     ...PRESENTATION_ADMIN_BORN_BLOCKED,
     ...LEGACY_IMPORT_WRITE_EXCEPTION,
+    ...DAMAGE_DISCOUNT_APPROVAL_BORN_BLOCKED,
   ]);
   assert.deepEqual(sorted(union), sorted(superPlusBlocked));
 });
