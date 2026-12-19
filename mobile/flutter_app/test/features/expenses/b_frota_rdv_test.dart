@@ -6,8 +6,10 @@ import 'package:drift/native.dart';
 import 'package:erp_techsolutions_mobile/app/router.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_session.dart';
 import 'package:erp_techsolutions_mobile/core/evidence/evidence_blob_store.dart';
+import 'package:erp_techsolutions_mobile/core/evidence/evidence_picker.dart';
 import 'package:erp_techsolutions_mobile/core/network/api_error.dart';
 import 'package:erp_techsolutions_mobile/core/local_db/app_database.dart';
+import 'package:erp_techsolutions_mobile/core/local_db/drift_expense_local_store.dart';
 import 'package:erp_techsolutions_mobile/core/sync/expense_receipt_sync.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_action_factory.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_action_store.dart';
@@ -75,6 +77,152 @@ void main() {
         findsOneWidget,
         reason: 'o rascunho permanece na tela quando faltam evidências',
       );
+    },
+  );
+
+  // A-970-04 (conferência conf-966-970-1040) — falta UMA das duas evidências: o dano não sai, e o rascunho fica.
+  for (final only in const ['foto', 'comprovante']) {
+    testWidgets(
+      '[CA-01] dano com só $only (falta a outra evidência) não envia e o rascunho fica (A-970-04)',
+      (tester) async {
+        final store = InMemoryExpenseLocalStore();
+        appRouter.go('/expenses/PC-local-1/items/new');
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              expenseLocalStoreProvider.overrideWithValue(store),
+              syncActionStoreProvider.overrideWithValue(
+                InMemorySyncActionStore(),
+              ),
+              evidencePickerProvider.overrideWithValue(_FakePicker()),
+            ],
+            child: MaterialApp.router(routerConfig: appRouter),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Combustível'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Dano').last);
+        await tester.pumpAndSettle();
+
+        await tester.enterText(
+          find.widgetWithText(TextFormField, 'Descrição do dano'),
+          'Retrovisor quebrado',
+        );
+        await tester.enterText(
+          find.widgetWithText(TextField, 'Valor'),
+          '125,50',
+        );
+        await tester.tap(
+          find.text(
+            only == 'foto' ? 'Adicionar foto' : 'Adicionar comprovante',
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Camera'));
+        await tester.pumpAndSettle();
+        expect(
+          find.text(
+            only == 'foto' ? 'Foto adicionada' : 'Comprovante adicionado',
+          ),
+          findsOneWidget,
+          reason: 'a evidência escolhida entrou no rascunho',
+        );
+
+        await tester.scrollUntilVisible(
+          find.text('Salvar gasto'),
+          300,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.drag(find.byType(Scrollable).first, const Offset(0, -180));
+        await tester.pump();
+        await tester.tap(find.byType(FilledButton));
+        await tester.pump();
+
+        expect(
+          find.text('Adicione a foto do dano e o comprovante.'),
+          findsOneWidget,
+          reason: 'só $only não basta: o dano exige foto E comprovante',
+        );
+        expect(
+          find.text('Salvar gasto'),
+          findsOneWidget,
+          reason: 'o rascunho permanece na tela',
+        );
+        final saved = await store.loadReports();
+        expect(
+          saved.expand((report) => report.items),
+          isEmpty,
+          reason: 'nenhum gasto de dano gravado sem as duas evidências',
+        );
+      },
+    );
+  }
+
+  // A-970-03 (conferência conf-966-970-1040) — os campos de Frota do rascunho atravessam o store Drift REAL e um
+  // repositório NOVO (reinício do app), e seguem no payload da fila.
+  test(
+    '[CA-01] store Drift lê de volta viatura, litros, odômetro e descrição do dano após reinício (A-970-03)',
+    () async {
+      final db = AppDatabase.openInMemory();
+      addTearDown(db.close);
+      final store = DriftExpenseLocalStore(db);
+      final queue = InMemorySyncQueueRepository();
+      LocalExpenseRepository open() => LocalExpenseRepository(
+        session: devBootstrapSession,
+        syncQueue: queue,
+        actionFactory: SyncActionFactory(),
+        localStore: store,
+        blobStore: InMemoryEvidenceBlobStore(),
+      );
+      final first = open();
+      final created = await first.createReport(
+        title: 'RDV Frota',
+        advanceAmount: 0,
+      );
+      final reportId = created.report.localId;
+      await first.addItem(
+        reportId: reportId,
+        categoryId: 'fuel',
+        amount: 50,
+        city: 'Campinas',
+        vendorName: 'Posto',
+        vehicleId: 'veh-1',
+        fuelLiters: '20.5',
+        odometerKm: '12345',
+      );
+      await first.addItem(
+        reportId: reportId,
+        categoryId: 'damage',
+        amount: 90,
+        city: 'Campinas',
+        vendorName: 'Oficina',
+        vehicleId: 'veh-2',
+        damageDescription: 'Retrovisor',
+      );
+
+      final restarted = open();
+      await restarted.load();
+      final items = restarted.reports
+          .firstWhere((report) => report.localId == reportId)
+          .items;
+      final fuel = items.firstWhere((item) => item.categoryId == 'fuel');
+      final damage = items.firstWhere((item) => item.categoryId == 'damage');
+      expect(
+        [fuel.vehicleId, fuel.fuelLiters, fuel.odometerKm],
+        ['veh-1', '20.5', '12345'],
+      );
+      expect(
+        [damage.vehicleId, damage.damageDescription],
+        ['veh-2', 'Retrovisor'],
+      );
+      final payloads = (await queue.actionsForTenant(
+        'tenant-demo',
+      )).map((action) => action.payload.toString()).join('|');
+      expect(payloads, contains('veh-1'));
+      expect(payloads, contains('20.5'));
+      expect(payloads, contains('Retrovisor'));
     },
   );
 
@@ -179,6 +327,19 @@ CREATE TABLE expense_items (
   server_id TEXT
 )'''),
   );
+}
+
+class _FakePicker implements EvidencePickerService {
+  @override
+  Future<EvidencePickerResult?> pickImage(EvidenceCaptureSource source) async =>
+      EvidencePickerResult(
+        fileName: 'evidencia.jpg',
+        mimeType: 'image/jpeg',
+        sizeBytes: 16,
+        captureSource: source,
+        sha256: 'c' * 64,
+        bytes: Uint8List.fromList(List<int>.filled(16, 3)),
+      );
 }
 
 class _ReceiptApi implements ExpenseReceiptUploadApi {
