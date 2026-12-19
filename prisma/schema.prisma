@@ -1808,6 +1808,7 @@ model Vehicle {
   updated_at         DateTime                 @default(now()) @updatedAt @db.Timestamptz(6)
   tenant             Tenant                   @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   work_orders        WorkOrder[]              @relation("WorkOrderVehicle")
+  expense_items      ExpenseItem[]            @relation("ExpenseItemVehicle")
   fuel_logs          FuelLog[]
   maintenance_orders MaintenanceOrder[]
   fines              Fine[]
@@ -4073,12 +4074,15 @@ model ExpenseItem {
   receipts     ExpenseReceipt[]
   report       ExpenseReport    @relation(fields: [tenant_id, report_id], references: [tenant_id, id], onDelete: Cascade)
   tenant       Tenant           @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  // B-FROTA-RDV — viatura da Frota do gasto (combustível/dano), sempre da mesma organização.
+  vehicle      Vehicle?         @relation("ExpenseItemVehicle", fields: [tenant_id, vehicle_id], references: [tenant_id, id], onDelete: Restrict, map: "expense_items_vehicle_fkey")
 
   @@unique([tenant_id, id])
   @@index([tenant_id])
   @@index([tenant_id, report_id])
   @@index([tenant_id, category_key])
   @@index([tenant_id, spent_at])
+  @@index([tenant_id, vehicle_id], map: "expense_items_tenant_vehicle_idx")
   @@map("expense_items")
 }
 

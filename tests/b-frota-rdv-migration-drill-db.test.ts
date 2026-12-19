@@ -72,7 +72,7 @@ test("B-FROTA-RDV T-09 (estático): BEGIN/COMMIT nas pontas, 4 sentenças aditiv
   assert.equal(statements.length, 4, `4 sentenças entre BEGIN e COMMIT (achei ${statements.length})`);
   for (const statement of statements) {
     assert.match(statement, /^(ALTER TABLE "expense_items"\s+ADD |CREATE (UNIQUE )?INDEX ")/, `só ADD/CREATE INDEX: ${statement.slice(0, 60)}`);
-    assert.doesNotMatch(statement.replace(/ON DELETE RESTRICT/g, ""), /\b(DROP|DELETE|UPDATE|TRUNCATE)\b/i, `corpo aditivo: ${statement.slice(0, 60)}`);
+    assert.doesNotMatch(statement.replace(/ON DELETE RESTRICT|ON UPDATE CASCADE/g, ""), /\b(DROP|DELETE|UPDATE|TRUNCATE)\b/i, `corpo aditivo: ${statement.slice(0, 60)}`);
     assert.match(statement, /expense_items/, "só toca expense_items");
   }
 });

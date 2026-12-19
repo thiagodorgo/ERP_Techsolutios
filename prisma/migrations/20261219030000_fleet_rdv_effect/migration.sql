@@ -11,7 +11,7 @@ ALTER TABLE "expense_items"
 ALTER TABLE "expense_items"
   ADD CONSTRAINT "expense_items_vehicle_fkey"
     FOREIGN KEY ("tenant_id", "vehicle_id")
-    REFERENCES "vehicles"("tenant_id", "id") ON DELETE RESTRICT,
+    REFERENCES "vehicles"("tenant_id", "id") ON DELETE RESTRICT ON UPDATE CASCADE,
   ADD CONSTRAINT "expense_items_fleet_fields_by_category_check" CHECK (
     ("category_key" = 'fuel' OR ("fuel_liters" IS NULL AND "odometer_km" IS NULL))
     AND ("category_key" = 'damage' OR "damage_description" IS NULL)
