@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import test from "node:test";
 
 import { signAccessToken } from "../src/modules/auth/index.js";
+import { signAuthoritySession, verifyAuthoritySession } from "../src/modules/portal-shared/portal-session.js";
 import {
   isSessionLive,
   signAuthorityMobileSession,
@@ -97,4 +98,20 @@ test("T-02 fronteira: bootstrap sem X-Authority-Session → 401 SESSION_INVALID"
     assert.equal(r.status, 401);
     assert.equal((r.body as any).error.code, "SESSION_INVALID");
   });
+});
+
+// T-10 (CA-10, M-10) — a fronteira de AUDIÊNCIA entre o portal web e o app móvel, isolada do segredo: com o MESMO
+// segredo dos dois lados, a sessão móvel NÃO verifica como sessão do portal web (nem vice-versa). Sem isto, só o
+// segredo separaria as duas sessões — e trocar a audiência do portal pela móvel (M-10) passaria despercebido.
+test("T-10 fronteira de audiência: sessão móvel não verifica no portal web e sessão web não verifica no app", async () => {
+  const secret = "t10-mesmo-segredo-dos-dois-lados";
+  const mobile = await signAuthorityMobileSession(
+    { tenantId: randomUUID(), credentialId: randomUUID(), jti: randomUUID() },
+    { secret },
+  );
+  await assert.rejects(verifyAuthoritySession(mobile, { secret }));
+  const web = await signAuthoritySession({ credentialId: randomUUID() }, { secret });
+  await assert.rejects(verifyAuthorityMobileSession(web, { secret }));
+  const roundTrip = await verifyAuthoritySession(web, { secret });
+  assert.equal(typeof roundTrip.credentialId, "string");
 });
