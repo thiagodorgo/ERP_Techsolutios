@@ -126,6 +126,10 @@ const SUMIDAS: ReadonlyMap<string, string> = new Map([
 
 // O que este bloco ACRESCENTOU ao inventário, com o motivo (nenhuma é acesso a tabela FORCE sem contexto).
 const NOVAS: ReadonlyMap<string, string> = new Map([
+  [k("L1", "src/modules/impound-payments/impound-payment-ledger.prisma.ts", "-.readSnapshot", "tx.impoundPaymentLedger", "impoundPaymentLedger.findUnique", "impound_payment_ledgers", "PARAMETRO(tx)", "×1"), "B-LEG-M05-11 F2: readSnapshot recebe exclusivamente o tx aberto por withTenantRls e usa a chave composta tenant_id+yard_id+intent_id+operation."],
+  [k("L1", "src/modules/impound-payments/impound-payment-ledger.prisma.ts", "-.readSnapshot", "tx.impoundPaymentLedger", "impoundPaymentLedger.findUnique.include.parts", "impound_payment_ledger_parts", "PARAMETRO(tx)", "×1"), "B-LEG-M05-11 F2: as partes são incluídas pela relação tenant-first do ledger dentro do mesmo tx de withTenantRls; o teste -db prova a FORCE RLS com papel sem bypass."],
+  [k("L1", "src/modules/subscription-billing/providers/provider-reconciliation.prisma.ts", "PrismaProviderReconciliationRepository.close", "tx", "RAW-SQL($queryRaw) OPACO", "?", "$TRANSACTION-SEM-SETTER-PROVADO", "×1"), "B-LEG-M05-11 F2: trava por id a reconciliação global do Console da Plataforma; a tabela não tem RLS e o DTO público omite tenant_id, yard_id e intent_id."],
+  [k("L1", "src/modules/subscription-billing/providers/provider-reconciliation.prisma.ts", "PrismaProviderReconciliationRepository.openOrUpdate", "tx", "RAW-SQL($queryRaw) OPACO", "?", "$TRANSACTION-SEM-SETTER-PROVADO", "×1"), "B-LEG-M05-11 F2: trava por ledger_id a reconciliação global, cuja unique integral torna o replay idempotente; nenhuma tabela FORCE é acessada por esta consulta."],
   // B-LEG-M10-03: unidade da pré-entrada executa no tx de withTenantRls; todas as leituras e escritas filtram tenant_id.
   [k("L1", "src/modules/work-orders/work-order-prisma.repository.ts", "PrismaWorkOrderRepository.runTowIntakeCompletionUnit", "tx", "RAW-SQL($queryRaw)", "work_orders", "$TRANSACTION-SEM-SETTER-PROVADO", "×1"), "Trava a OS por tenant_id e id antes da conclusão, no contexto de withTenantRls."],
   [k("L1", "src/modules/work-orders/work-order-prisma.repository.ts", "PrismaWorkOrderRepository.runTowIntakeCompletionUnit", "tx.towIntakeActionReceipt", "towIntakeActionReceipt.create", "tow_intake_action_receipts", "$TRANSACTION-SEM-SETTER-PROVADO", "×1"), "Grava recibo de ação com tenant_id na unidade da conclusão sob withTenantRls."],
@@ -1385,7 +1389,16 @@ const NOVAS: ReadonlyMap<string, string> = new Map([
     k("L1", "src/modules/legacy-import/importers/legacy-custody-timeline.ts", "-.readLegacyCustodyEvents", "tx", "RAW-SQL($queryRaw)", "custody_events", "PARAMETRO(tx)", "×1"),
     "B-GRV-VEICULO-CUSTODIA-VIRADA: lê os eventos LEGACY_IMPORT do veículo na cadeia assinada com tenant_id parametrizado no WHERE, no tx da fatia do importador (withTenantRls); só leitura. Provado em tests/b-grv-custodia-virada-db.test.ts (T-06, papel sem bypass e superusuário).",
   ],
-  [k("L1", "src/modules/legacy-import/legacy-import-lease.ts", "-.lockAndAssertLegacyImportLease", "tx", "RAW-SQL($queryRaw)", "legacy_import_tenant_leases", "PARAMETRO(tx)", "×1"), "B-GRV-LEGADO-IDEMPOTENCIA: Cerca do dono vigente: SELECT … FOR UPDATE da lease (dono, geração, prazo) como primeira instrução dentro do tx com contexto RLS de cada escritor. Lease da carga do legado (B-GRV-LEGADO-IDEMPOTENCIA, CA-01/CA-03): legacy_import_tenant_leases é ENABLE+FORCE por organização e a chamada recebe o tx de withTenantRls do PrismaLegacyImportRepository (ou da fachada M02, que chama setTenantRlsContext antes), com tenant_id filtrado tenant-primeiro na própria SQL."],
+[k("L1", "src/modules/expense-management/expense-management-prisma.repository.ts", "-.assertExpenseVehicle", "tx.vehicle", "vehicle.findFirst", "vehicles", "PARAMETRO(tx)", "×1"), "B-FROTA-RDV (D-DONO-1612-RDV-DESTINO-POR-MODULO): lê a viatura do gasto por `{ tenant_id, id }` ANTES de qualquer escrita; ausente → 404 uniforme. O `tx` é o do `PrismaExpenseManagementRepository` ligado à transação RLS de `withSyncTransaction`/`withTenantRls` (setter do GUC da organização como primeira instrução); filtro `tenant_id` da claim no WHERE/data."],
+  [k("L1", "src/modules/expense-management/expense-management-prisma.repository.ts", "-.routeExpenseDestination", "tx.damage", "damage.create", "damages", "PARAMETRO(tx)", "×1"), "B-FROTA-RDV (D-DONO-1612-RDV-DESTINO-POR-MODULO): cria o Damage da Frota (origem `expense_report`) na mesma transação do item, com `tenant_id` da claim. O `tx` é o do `PrismaExpenseManagementRepository` ligado à transação RLS de `withSyncTransaction`/`withTenantRls` (setter do GUC da organização como primeira instrução); filtro `tenant_id` da claim no WHERE/data."],
+  [k("L1", "src/modules/expense-management/expense-management-prisma.repository.ts", "-.routeExpenseDestination", "tx.expenseItem", "expenseItem.update", "expense_items", "PARAMETRO(tx)", "×1"), "B-FROTA-RDV (D-DONO-1612-RDV-DESTINO-POR-MODULO): grava `fleet_effect_kind`/`fleet_effect_id` no item recém-criado, por `tenant_id_id`. O `tx` é o do `PrismaExpenseManagementRepository` ligado à transação RLS de `withSyncTransaction`/`withTenantRls` (setter do GUC da organização como primeira instrução); filtro `tenant_id` da claim no WHERE/data."],
+  [k("L1", "src/modules/expense-management/expense-management-prisma.repository.ts", "-.routeExpenseDestination", "tx.expenseReport", "expenseReport.findFirst", "expense_reports", "PARAMETRO(tx)", "×1"), "B-FROTA-RDV (D-DONO-1612-RDV-DESTINO-POR-MODULO): lê `work_order_id` do relatório por `{ tenant_id, id }` para conferir o alcance da OS. O `tx` é o do `PrismaExpenseManagementRepository` ligado à transação RLS de `withSyncTransaction`/`withTenantRls` (setter do GUC da organização como primeira instrução); filtro `tenant_id` da claim no WHERE/data."],
+  [k("L1", "src/modules/expense-management/expense-management-prisma.repository.ts", "-.routeExpenseDestination", "tx.vehicle", "vehicle.findFirst", "vehicles", "PARAMETRO(tx)", "×1"), "B-FROTA-RDV (EMENDA A-970-02): o `resolveVehicle` do `FuelLogService` lê a viatura por `{ tenant_id, id }` (o mesmo filtro tenant-first do serviço de Frota). O `tx` é o do `PrismaExpenseManagementRepository` ligado à transação RLS de `withSyncTransaction`/`withTenantRls` (setter do GUC da organização como primeira instrução); filtro `tenant_id` da claim no WHERE/data."],
+  [k("L2", "src/modules/expense-management/expense-management-prisma.repository.ts", "new PrismaFuelLogRepository(tx)", "PARAMETRO(tx)", "×1"), "B-FROTA-RDV (EMENDA A-970-02): o abastecimento do RDV passa pelo `FuelLogService` com o repositório da Frota preso à MESMA transação do item (herda a RN-ABA-05); toda escrita/leitura do repositório filtra por `tenant_id`. O `tx` é o do `PrismaExpenseManagementRepository` ligado à transação RLS de `withSyncTransaction`/`withTenantRls` (setter do GUC da organização como primeira instrução); filtro `tenant_id` da claim no WHERE/data."],
+  [k("L1", "src/modules/expense-management/expense-management-prisma.repository.ts", "-.routeExpenseDestination", "tx.impoundProcess", "impoundProcess.findFirst", "impound_processes", "PARAMETRO(tx)", "×1"), "B-FROTA-RDV (D-DONO-1612-RDV-DESTINO-POR-MODULO): lê pátio/filial do processo ligado à OS do RDV para `canAccessScopedResource`. O `tx` é o do `PrismaExpenseManagementRepository` ligado à transação RLS de `withSyncTransaction`/`withTenantRls` (setter do GUC da organização como primeira instrução); filtro `tenant_id` da claim no WHERE/data."],
+  [k("L1", "src/modules/expense-management/expense-management-prisma.repository.ts", "-.routeExpenseDestination", "tx.userAccessScope", "userAccessScope.findMany", "user_access_scopes", "PARAMETRO(tx)", "×1"), "B-FROTA-RDV (D-DONO-1612-RDV-DESTINO-POR-MODULO): lê as concessões do próprio ator para `resolveActorAccessScope`. O `tx` é o do `PrismaExpenseManagementRepository` ligado à transação RLS de `withSyncTransaction`/`withTenantRls` (setter do GUC da organização como primeira instrução); filtro `tenant_id` da claim no WHERE/data."],
+  [k("L1", "src/modules/expense-management/expense-management-prisma.repository.ts", "-.routeExpenseDestination", "tx.workOrder", "workOrder.findFirst", "work_orders", "PARAMETRO(tx)", "×1"), "B-FROTA-RDV (D-DONO-1612-RDV-DESTINO-POR-MODULO): lê a equipe da OS do RDV para `canAccessScopedResource`. O `tx` é o do `PrismaExpenseManagementRepository` ligado à transação RLS de `withSyncTransaction`/`withTenantRls` (setter do GUC da organização como primeira instrução); filtro `tenant_id` da claim no WHERE/data."],
+[k("L1", "src/modules/legacy-import/legacy-import-lease.ts", "-.lockAndAssertLegacyImportLease", "tx", "RAW-SQL($queryRaw)", "legacy_import_tenant_leases", "PARAMETRO(tx)", "×1"), "B-GRV-LEGADO-IDEMPOTENCIA: Cerca do dono vigente: SELECT … FOR UPDATE da lease (dono, geração, prazo) como primeira instrução dentro do tx com contexto RLS de cada escritor. Lease da carga do legado (B-GRV-LEGADO-IDEMPOTENCIA, CA-01/CA-03): legacy_import_tenant_leases é ENABLE+FORCE por organização e a chamada recebe o tx de withTenantRls do PrismaLegacyImportRepository (ou da fachada M02, que chama setTenantRlsContext antes), com tenant_id filtrado tenant-primeiro na própria SQL."],
   [k("L1", "src/modules/legacy-import/legacy-import-prisma.repository.ts", "-.acquireLeaseOnTx", "tx", "RAW-SQL($queryRaw)", "legacy_import_tenant_leases", "PARAMETRO(tx)", "×1"), "B-GRV-LEGADO-IDEMPOTENCIA: Aquisição atômica: INSERT … ON CONFLICT (tenant_id) DO UPDATE … RETURNING no mesmo tx de withTenantRls que marca o lote running. Lease da carga do legado (B-GRV-LEGADO-IDEMPOTENCIA, CA-01/CA-03): legacy_import_tenant_leases é ENABLE+FORCE por organização e a chamada recebe o tx de withTenantRls do PrismaLegacyImportRepository (ou da fachada M02, que chama setTenantRlsContext antes), com tenant_id filtrado tenant-primeiro na própria SQL."],
   [k("L1", "src/modules/legacy-import/legacy-import-prisma.repository.ts", "-.releaseLeaseOnTx", "tx", "RAW-SQL($executeRaw)", "legacy_import_tenant_leases", "PARAMETRO(tx)", "×1"), "B-GRV-LEGADO-IDEMPOTENCIA: Liberação condicional a owner_token no mesmo tx de withTenantRls que grava done/failed. Lease da carga do legado (B-GRV-LEGADO-IDEMPOTENCIA, CA-01/CA-03): legacy_import_tenant_leases é ENABLE+FORCE por organização e a chamada recebe o tx de withTenantRls do PrismaLegacyImportRepository (ou da fachada M02, que chama setTenantRlsContext antes), com tenant_id filtrado tenant-primeiro na própria SQL."],
 ]);
@@ -1422,6 +1435,17 @@ const NOVAS_R2: ReadonlyMap<string, string> = new Map([
   [k("L1", "src/modules/legacy-archive/historical-attachment-origin.ts", "-.reservePendingPieceOnTx", "tx.historicalAttachment", "historicalAttachment.updateMany", "historical_attachments", "PARAMETRO(tx)", "×1"), "Reserva chave/hash no registro tenant+id antes do I/O."],
   [k("L1", "src/modules/legacy-archive/historical-attachment-origin.ts", "-.markPieceStoredOnTx", "tx", "RAW-SQL($queryRaw)", "historical_attachments", "PARAMETRO(tx)", "×1"), "Trava a origem tenant-primeiro para conferir chave/hash."],
   [k("L1", "src/modules/legacy-import/importers/m02-media.import.ts", "-.readOriginSnapshot", "tx.historicalAttachment", "historicalAttachment.findFirst", "historical_attachments", "PARAMETRO(tx)", "×1"), "Leitura somente para replay/paridade com tenant e os cinco componentes da origem mais papel."],
+]);
+
+const NOVAS_B_FROTA_TRACCAR_KM: ReadonlyMap<string, string> = new Map([
+  [
+    k("L1", "src/modules/maintenance-orders/maintenance-order.fleet-odometer.ts", "-.listTenantTraccarOdometerSamplesPrisma", "client.vehicleTelemetryEvent", "vehicleTelemetryEvent.findMany", "vehicle_telemetry_events", "PARAMETRO(client)", "×1"),
+    "B-FROTA-TRACCAR-KM: alerta tenant-wide lê somente amostras do tenant explícito; o client recebido é o tx aberto por withTenantRls e a consulta repete tenant_id.",
+  ],
+  [
+    k("L1", "src/modules/maintenance-orders/maintenance-order.fleet-odometer.ts", "-.listVehicleTraccarOdometerSamplesPrisma", "client.vehicleTelemetryEvent", "vehicleTelemetryEvent.findMany", "vehicle_telemetry_events", "PARAMETRO(client)", "×1"),
+    "B-FROTA-TRACCAR-KM: validação de regressão lê somente a viatura do tenant explícito; o client recebido é o tx aberto por withTenantRls e a consulta repete tenant_id e vehicle_id.",
+  ],
 ]);
 
 const NOVAS_APOS_CONVERSAO: ReadonlyMap<string, string> = new Map([
@@ -1522,7 +1546,7 @@ test("T13 · ratchet semântico: congelado com motivo por chave, 31 formas verme
   const headKeys = withMutants.keys.filter((key) => !key.includes("\tsrc/modules/zz-mut/")).sort();
 
   await t.test("o inventário do head == congelado (origin/main − sumidas + novas), motivo por chave", () => {
-    for (const [key, motivo] of [...SUMIDAS, ...NOVAS, ...REMOVIDAS_POSTERIORES, ...NOVAS_R2, ...NOVAS_APOS_CONVERSAO]) {
+    for (const [key, motivo] of [...SUMIDAS, ...NOVAS, ...REMOVIDAS_POSTERIORES, ...NOVAS_R2, ...NOVAS_B_FROTA_TRACCAR_KM, ...NOVAS_APOS_CONVERSAO]) {
       assert.ok(motivo.trim().length > 0, `chave sem motivo: ${key}`);
     }
     for (const key of SUMIDAS.keys()) {
@@ -1537,6 +1561,10 @@ test("T13 · ratchet semântico: congelado com motivo por chave, 31 formas verme
     for (const key of NOVAS_R2.keys()) {
       assert.ok(!ORIGIN_MAIN.includes(key), `"nova R2" que já existia no origin/main: ${key}`);
       assert.ok(!NOVAS.has(key), `"nova R2" já registrada no congelado anterior: ${key}`);
+    }
+    for (const key of NOVAS_B_FROTA_TRACCAR_KM.keys()) {
+      assert.ok(!ORIGIN_MAIN.includes(key), `"nova B-FROTA-TRACCAR-KM" que já existia no origin/main: ${key}`);
+      assert.ok(!NOVAS.has(key) && !NOVAS_R2.has(key), `"nova B-FROTA-TRACCAR-KM" já registrada: ${key}`);
     }
     for (const key of NOVAS_APOS_CONVERSAO.keys()) {
       assert.ok(!ORIGIN_MAIN.includes(key), `"nova após conversão" que já existia no origin/main: ${key}`);
@@ -1578,6 +1606,7 @@ test("T13 · ratchet semântico: congelado com motivo por chave, 31 formas verme
     congelado.push(...NOVAS_R2.keys());
     congelado.sort();
     assert.deepEqual(T13_APROVADO, congelado, "a conversão inicial preserva integralmente o ratchet legado");
+    congelado.push(...NOVAS_B_FROTA_TRACCAR_KM.keys());
     congelado.push(...NOVAS_APOS_CONVERSAO.keys());
     congelado.sort();
     const semMotivoNovas = setDiff(headKeys, congelado);

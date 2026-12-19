@@ -14,6 +14,7 @@ import '../../../core/location/operational_map_projection.dart';
 import '../../../core/permissions/permission_resolver.dart';
 import '../../../core/sync/sync_models.dart';
 import '../../../core/sync/sync_providers.dart';
+import '../../../shared/theme/ps_cores.dart';
 import '../../../shared/ui/erp_components.dart';
 import '../../../shared/ui/erp_scaffold.dart';
 import '../data/work_order_repository.dart';
@@ -476,7 +477,7 @@ class _OperationalMapPanel extends ConsumerWidget {
                 AspectRatio(
                   aspectRatio: 1.5,
                   child: CustomPaint(
-                    painter: _OperationalMapPainter(projected),
+                    painter: _OperationalMapPainter(projected, context.psCores),
                     child: projected.isEmpty
                         ? const Center(
                             child: Text(
@@ -519,22 +520,23 @@ class _OperationalMapPanel extends ConsumerWidget {
 }
 
 class _OperationalMapPainter extends CustomPainter {
-  const _OperationalMapPainter(this.points);
+  const _OperationalMapPainter(this.points, this.c);
 
   final List<ProjectedOperationalMapPoint> points;
+  final PsCores c;
 
   @override
   void paint(Canvas canvas, Size size) {
     final cs = Paint()
-      ..color = const Color(0xFFE5E7EB)
+      ..color = c.borda
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1;
     final border = Paint()
-      ..color = const Color(0xFFCBD5E1)
+      ..color = c.borda
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.4;
     final fill = Paint()
-      ..color = const Color(0xFFF8FAFC)
+      ..color = c.superficie2
       ..style = PaintingStyle.fill;
 
     final rect = Offset.zero & size;
@@ -561,7 +563,7 @@ class _OperationalMapPainter extends CustomPainter {
         a,
         b,
         Paint()
-          ..color = const Color(0xFF64748B)
+          ..color = c.textoMudo
           ..style = PaintingStyle.stroke
           ..strokeWidth = 2,
       );
@@ -569,9 +571,7 @@ class _OperationalMapPainter extends CustomPainter {
 
     for (final point in points) {
       final offset = _offset(point, size);
-      final color = point.id == 'os'
-          ? const Color(0xFF2563EB)
-          : const Color(0xFFCA8A04);
+      final color = point.id == 'os' ? c.link : c.atencao;
       canvas.drawCircle(
         offset,
         point.id == 'os' ? 11 : 9,
@@ -581,7 +581,7 @@ class _OperationalMapPainter extends CustomPainter {
         offset,
         point.id == 'os' ? 16 : 14,
         Paint()
-          ..color = color.withValues(alpha: 0.16)
+          ..color = c.fundoDe(color)
           ..style = PaintingStyle.fill,
       );
       _drawLabel(canvas, point.label, offset + const Offset(12, -18), color);
@@ -609,7 +609,7 @@ class _OperationalMapPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _OperationalMapPainter oldDelegate) =>
-      oldDelegate.points != points;
+      oldDelegate.points != points || oldDelegate.c != c;
 }
 
 String _fmtDate(DateTime dt) =>

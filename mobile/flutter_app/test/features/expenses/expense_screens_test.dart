@@ -53,6 +53,13 @@ void main() {
 
       expect(find.text('Novo item'), findsOneWidget);
       expect(find.text('Recibo anexado estruturalmente'), findsNothing);
+      // B-FROTA-RDV: combustível ganhou viatura, litros e odômetro; o botão
+      // fica abaixo da dobra da tela de teste e é alcançado rolando a lista.
+      await tester.scrollUntilVisible(
+        find.text('Salvar gasto'),
+        300,
+        scrollable: find.byType(Scrollable).first,
+      );
       expect(find.text('Salvar gasto'), findsOneWidget);
     },
   );

@@ -1,3 +1,4 @@
+import '../../../shared/theme/ps_cores.dart';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -598,7 +599,7 @@ class _FieldCard extends StatelessWidget {
                   ),
                 ),
                 if (field.required)
-                  const Text(' *', style: TextStyle(color: Colors.red)),
+                  Text(' *', style: TextStyle(color: context.psCores.erro)),
               ],
             ),
             if (field.description != null) ...[
@@ -873,7 +874,7 @@ class _VehicleSelectorFieldState extends State<_VehicleSelectorField> {
                   border: Border.all(
                     color: selected
                         ? Theme.of(context).colorScheme.primary
-                        : Colors.grey.shade300,
+                        : context.psCores.borda,
                     width: selected ? 2 : 1,
                   ),
                   borderRadius: BorderRadius.circular(8),
@@ -888,7 +889,7 @@ class _VehicleSelectorFieldState extends State<_VehicleSelectorField> {
                         fit: BoxFit.contain,
                         errorBuilder: (_, _, _) => Icon(
                           Icons.directions_car_outlined,
-                          color: Colors.grey.shade400,
+                          color: context.psCores.textoMudo,
                         ),
                       ),
                     ),
@@ -899,7 +900,7 @@ class _VehicleSelectorFieldState extends State<_VehicleSelectorField> {
                         fontSize: 10,
                         color: selected
                             ? Theme.of(context).colorScheme.primary
-                            : Colors.grey.shade600,
+                            : context.psCores.textoMudo,
                         fontWeight: selected
                             ? FontWeight.w700
                             : FontWeight.normal,
@@ -1009,13 +1010,13 @@ class _PhotoUploadFieldState extends State<_PhotoUploadField> {
             children: [
               Icon(
                 Icons.check_circle_outline,
-                color: Colors.green.shade600,
+                color: context.psCores.sucesso,
                 size: 16,
               ),
               const SizedBox(width: 4),
               Text(
                 'Evidencia registrada',
-                style: TextStyle(color: Colors.green.shade600, fontSize: 13),
+                style: TextStyle(color: context.psCores.sucesso, fontSize: 13),
               ),
               const SizedBox(width: 8),
               const Chip(label: Text('Pendente sync')),
@@ -1265,7 +1266,9 @@ class _SignatureField extends StatelessWidget {
             children: [
               Icon(
                 Icons.check_circle_outline,
-                color: refused ? Colors.orange.shade700 : Colors.green.shade600,
+                color: refused
+                    ? context.psCores.atencao
+                    : context.psCores.sucesso,
                 size: 16,
               ),
               const SizedBox(width: 4),
@@ -1273,8 +1276,8 @@ class _SignatureField extends StatelessWidget {
                 refused ? 'Recusa registrada' : 'Assinatura registrada',
                 style: TextStyle(
                   color: refused
-                      ? Colors.orange.shade700
-                      : Colors.green.shade600,
+                      ? context.psCores.atencao
+                      : context.psCores.sucesso,
                   fontSize: 13,
                 ),
               ),
@@ -1324,19 +1327,23 @@ class _PhotoRow extends StatelessWidget {
           width: 56,
           height: 48,
           decoration: BoxDecoration(
-            color: hasAttachment ? Colors.green.shade50 : Colors.grey.shade100,
+            color: hasAttachment
+                ? context.psCores.sucessoFundo
+                : context.psCores.superficie2,
             borderRadius: BorderRadius.circular(8),
             border: Border.all(
               color: hasAttachment
-                  ? Colors.green.shade300
-                  : Colors.grey.shade300,
+                  ? context.psCores.sucesso
+                  : context.psCores.borda,
             ),
           ),
           child: Icon(
             hasAttachment
                 ? Icons.check_circle_outline
                 : Icons.add_a_photo_outlined,
-            color: hasAttachment ? Colors.green.shade600 : Colors.grey,
+            color: hasAttachment
+                ? context.psCores.sucesso
+                : context.psCores.textoMudo,
             size: 24,
           ),
         ),
@@ -1349,7 +1356,9 @@ class _PhotoRow extends StatelessWidget {
               Text(
                 hasAttachment ? 'Evidencia registrada' : 'Sem evidencia',
                 style: TextStyle(
-                  color: hasAttachment ? Colors.green.shade600 : Colors.grey,
+                  color: hasAttachment
+                      ? context.psCores.sucesso
+                      : context.psCores.textoMudo,
                   fontSize: 12,
                 ),
               ),

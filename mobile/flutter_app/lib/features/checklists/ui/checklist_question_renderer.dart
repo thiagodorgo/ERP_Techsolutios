@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../../shared/theme/ps_cores.dart';
 import '../domain/checklist_template_models.dart';
 
 // ---------------------------------------------------------------------------
@@ -90,9 +91,9 @@ class _QuestionShell extends StatelessWidget {
               ).style.copyWith(fontWeight: FontWeight.w600, fontSize: 14),
               children: [
                 if (question.required)
-                  const TextSpan(
+                  TextSpan(
                     text: ' *',
-                    style: TextStyle(color: Colors.red),
+                    style: TextStyle(color: context.psCores.erro),
                   ),
               ],
             ),
@@ -101,7 +102,7 @@ class _QuestionShell extends StatelessWidget {
             const SizedBox(height: 2),
             Text(
               question.helpText!,
-              style: const TextStyle(fontSize: 12, color: Colors.black54),
+              style: TextStyle(fontSize: 12, color: context.psCores.textoMudo),
             ),
           ],
           const SizedBox(height: 6),
@@ -259,21 +260,21 @@ class _YesNoBuilder implements ChecklistQuestionWidgetBuilder {
         _ChoiceButton(
           label: 'Sim',
           selected: current == 'yes',
-          color: Colors.green,
+          colorOf: (c) => c.sucesso,
           onTap: () => onChanged(_answer(question, context, text: 'yes')),
         ),
         const SizedBox(width: 12),
         _ChoiceButton(
           label: 'Não',
           selected: current == 'no',
-          color: Colors.red,
+          colorOf: (c) => c.erro,
           onTap: () => onChanged(_answer(question, context, text: 'no')),
         ),
         const SizedBox(width: 12),
         _ChoiceButton(
           label: 'N/A',
           selected: current == 'na',
-          color: Colors.grey,
+          colorOf: (c) => c.textoMudo,
           onTap: () => onChanged(_answer(question, context, text: 'na')),
         ),
       ],
@@ -420,26 +421,31 @@ class _SectionNoteBuilder implements ChecklistQuestionWidgetBuilder {
     required ValueChanged<ChecklistAnswer> onChanged,
     required ChecklistRunContext context,
   }) {
-    return Container(
-      padding: const EdgeInsets.all(10),
-      decoration: BoxDecoration(
-        color: Colors.blue.shade50,
-        borderRadius: BorderRadius.circular(6),
-        border: Border.all(color: Colors.blue.shade200),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(Icons.info_outline, size: 16, color: Colors.blue.shade700),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              question.label,
-              style: TextStyle(fontSize: 13, color: Colors.blue.shade900),
-            ),
+    return Builder(
+      builder: (context) {
+        final c = context.psCores;
+        return Container(
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+            color: c.informacaoFundo,
+            borderRadius: BorderRadius.circular(6),
+            border: Border.all(color: c.informacao),
           ),
-        ],
-      ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(Icons.info_outline, size: 16, color: c.informacao),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  question.label,
+                  style: TextStyle(fontSize: 13, color: c.informacao),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 }
@@ -461,30 +467,31 @@ class _UnknownTypeBuilder implements ChecklistQuestionWidgetBuilder {
     required ValueChanged<ChecklistAnswer> onChanged,
     required ChecklistRunContext context,
   }) {
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: Colors.amber.shade50,
-        borderRadius: BorderRadius.circular(6),
-        border: Border.all(color: Colors.amber.shade300),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(
-            Icons.warning_amber_outlined,
-            size: 16,
-            color: Colors.amber.shade700,
+    return Builder(
+      builder: (context) {
+        final c = context.psCores;
+        return Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: c.atencaoFundo,
+            borderRadius: BorderRadius.circular(6),
+            border: Border.all(color: c.atencao),
           ),
-          const SizedBox(width: 8),
-          const Expanded(
-            child: Text(
-              'Este tipo de pergunta ainda não é suportado nesta versão do app.',
-              style: TextStyle(fontSize: 13),
-            ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(Icons.warning_amber_outlined, size: 16, color: c.atencao),
+              const SizedBox(width: 8),
+              const Expanded(
+                child: Text(
+                  'Este tipo de pergunta ainda não é suportado nesta versão do app.',
+                  style: TextStyle(fontSize: 13),
+                ),
+              ),
+            ],
           ),
-        ],
-      ),
+        );
+      },
     );
   }
 }
@@ -549,25 +556,27 @@ class _ChoiceButton extends StatelessWidget {
   const _ChoiceButton({
     required this.label,
     required this.selected,
-    required this.color,
+    required this.colorOf,
     required this.onTap,
   });
 
   final String label;
   final bool selected;
-  final MaterialColor color;
+  final Color Function(PsCores) colorOf;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
+    final c = context.psCores;
+    final color = colorOf(c);
     return OutlinedButton(
       style: OutlinedButton.styleFrom(
-        backgroundColor: selected ? color.shade100 : null,
+        backgroundColor: selected ? c.fundoDe(color) : null,
         side: BorderSide(
-          color: selected ? color.shade700 : Colors.grey.shade400,
+          color: selected ? color : c.textoMudo,
           width: selected ? 2 : 1,
         ),
-        foregroundColor: selected ? color.shade800 : Colors.grey.shade700,
+        foregroundColor: selected ? color : c.textoMudo,
         minimumSize: const Size(68, 40),
         padding: EdgeInsets.zero,
       ),

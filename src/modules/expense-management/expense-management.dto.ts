@@ -59,6 +59,9 @@ export function toExpenseReportDto(report: ExpenseReport) {
 }
 
 export function toExpenseItemDto(item: ExpenseItem) {
+  const publicExpenseEffectDto = item.fleetEffectKind && item.fleetEffectId
+    ? { kind: item.fleetEffectKind, id: item.fleetEffectId }
+    : null;
   return {
     id: item.id,
     reportId: item.reportId,
@@ -71,6 +74,11 @@ export function toExpenseItemDto(item: ExpenseItem) {
     km: item.km ?? null,
     notes: item.notes ?? null,
     policyFlags: item.policyFlags ?? null,
+    vehicleId: item.vehicleId ?? null,
+    fuelLiters: item.fuelLiters ?? null,
+    odometerKm: item.odometerKm ?? null,
+    damageDescription: item.damageDescription ?? null,
+    fleetEffect: publicExpenseEffectDto,
     createdAt: item.createdAt.toISOString(),
     updatedAt: item.updatedAt.toISOString(),
   };

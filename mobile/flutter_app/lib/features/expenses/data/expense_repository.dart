@@ -151,6 +151,10 @@ class LocalExpenseRepository extends ChangeNotifier {
     required double amount,
     required String city,
     required String vendorName,
+    String? vehicleId,
+    String? fuelLiters,
+    String? odometerKm,
+    String? damageDescription,
     bool attachReceiptPlaceholder = false,
   }) async {
     await load();
@@ -169,6 +173,10 @@ class LocalExpenseRepository extends ChangeNotifier {
       date: spentAt,
       city: city.trim().isEmpty ? null : city.trim(),
       vendorName: vendorName.trim().isEmpty ? null : vendorName.trim(),
+      vehicleId: _trimmedOrNull(vehicleId),
+      fuelLiters: _trimmedOrNull(fuelLiters),
+      odometerKm: _trimmedOrNull(odometerKm),
+      damageDescription: _trimmedOrNull(damageDescription),
       receipts: attachReceiptPlaceholder
           ? [
               Receipt(
@@ -203,6 +211,11 @@ class LocalExpenseRepository extends ChangeNotifier {
         'amount': amount,
         'city': item.city,
         'vendor_name': item.vendorName,
+        if (item.vehicleId != null) 'vehicle_id': item.vehicleId,
+        if (item.fuelLiters != null) 'fuel_liters': item.fuelLiters,
+        if (item.odometerKm != null) 'odometer_km': item.odometerKm,
+        if (item.damageDescription != null)
+          'damage_description': item.damageDescription,
         'receipt_placeholder': attachReceiptPlaceholder,
       },
     );
@@ -569,6 +582,11 @@ int _suffixNumber(String value, String prefix) {
     return 0;
   }
   return int.tryParse(value.substring(prefix.length)) ?? 0;
+}
+
+String? _trimmedOrNull(String? value) {
+  final trimmed = value?.trim();
+  return trimmed == null || trimmed.isEmpty ? null : trimmed;
 }
 
 List<ExpenseReport> _initialReports(BootstrapSession session) {

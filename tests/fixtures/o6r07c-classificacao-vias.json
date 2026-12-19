@@ -1171,6 +1171,18 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/platform/billing/providers/:provider/tariffs": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/platform/billing/reconciliations": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/platform/billing/reconciliations/:id": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/platform/billing/statements": {
   "classe": "LEITURA",
   "n": 1
@@ -2655,6 +2667,10 @@
   "classe": "LOTE",
   "n": 1
  },
+ "ROTA POST /api/v1/mobile/sync/dispatch-actions": {
+  "classe": "LOTE",
+  "n": 1
+ },
  "ROTA POST /api/v1/mobile/sync/evidence-actions": {
   "classe": "LOTE",
   "n": 1
@@ -2783,7 +2799,15 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/platform/billing/providers/:provider/tariffs": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/platform/billing/providers/:provider/test-connection": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/platform/billing/reconciliations/:id/decision": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
@@ -3145,7 +3169,7 @@
  },
  "ROTEADOR /api/v1/platform/billing": {
   "classe": "ROTEADOR",
-  "n": 7
+  "n": 8
  },
  "ROTEADOR /api/v1/platform/cloud-cost-allocations": {
   "classe": "ROTEADOR",
@@ -3269,6 +3293,10 @@
  },
  "PAR /api/v1/mobile/sync/inventory-actions · work_order_material.remove": {
   "classe": "OS·07c-a",
+  "n": 1
+ },
+ "PAR /api/v1/mobile/sync/dispatch-actions · field_dispatch_decision": {
+  "classe": "DESPACHO·ALVO",
   "n": 1
  },
  "PAR /api/v1/mobile/sync/evidence-actions · evidence.field_observation": {
