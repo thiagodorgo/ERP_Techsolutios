@@ -91,3 +91,31 @@ export async function verifyAuthoritySession(
   }
   return { credentialId: payload.credential_id };
 }
+
+// B-APP-AUTORIDADE-a — JWE do portal para uma AUDIENCE nomeada pelo chamador (hoje só a sessão móvel da autoridade,
+// `authority-mobile.session.ts`). O `jose` fica neste ponto fechado (guarda A12/G2): o módulo da sessão móvel monta
+// e confere as claims; aqui só se cifra e decifra, com o mesmo issuer e a mesma derivação de chave.
+export async function encryptPortalSessionToken(
+  payload: Record<string, string>,
+  options: { secret: string; audience: string; ttlSeconds: number },
+): Promise<string> {
+  const issuedAt = Math.floor(Date.now() / 1000);
+  return new EncryptJWT(payload)
+    .setProtectedHeader({ alg: "dir", enc: "A256GCM" })
+    .setIssuedAt(issuedAt)
+    .setExpirationTime(issuedAt + options.ttlSeconds)
+    .setIssuer(PORTAL_ISSUER)
+    .setAudience(options.audience)
+    .encrypt(deriveKey(options.secret));
+}
+
+export async function decryptPortalSessionToken(
+  token: string,
+  options: { secret: string; audience: string },
+): Promise<Record<string, unknown>> {
+  const { payload } = await jwtDecrypt(token, deriveKey(options.secret), {
+    issuer: PORTAL_ISSUER,
+    audience: options.audience,
+  });
+  return payload as Record<string, unknown>;
+}

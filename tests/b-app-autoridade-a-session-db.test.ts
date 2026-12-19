@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 
 import type { PrismaClient } from "@prisma/client";
 
+import { createCensusPrismaClient } from "./helpers/census-db.js";
 import { PrismaAuthorityCredentialRepository } from "../src/modules/authority/authority-credential.repository.js";
 import { PrismaAuthorityMobileSessionRepository } from "../src/modules/authority/authority-mobile-session.repository.js";
 import { AuthorityMobileAuthService } from "../src/modules/authority/authority-mobile-auth.js";
@@ -58,8 +59,8 @@ if (!connectionString) {
   });
 
   test("T-06 setup: base própria + migrate deploy", async () => {
-    const [{ PrismaPg }, { PrismaClient }] = await Promise.all([import("@prisma/adapter-pg"), import("@prisma/client")]);
-    admin = new PrismaClient({ adapter: new PrismaPg({ connectionString: connectionString! }) });
+    // Cliente-base pelo ajudante de tests/helpers (a catraca G3 do adaptador não cresce).
+    admin = createCensusPrismaClient(connectionString!);
     const base = decodeURIComponent(new URL(connectionString!).pathname.replace(/^\//, "")) || "postgres";
     databaseName = `${base}_app_auth_db_${randomUUID().replaceAll("-", "").slice(0, 8)}`.slice(0, 63);
     await admin.$executeRawUnsafe(`CREATE DATABASE "${databaseName}" TEMPLATE template0`);
@@ -68,7 +69,7 @@ if (!connectionString) {
     targetUrl = url.toString();
     const prismaCli = createRequire(path.join(ROOT, "package.json")).resolve("prisma/build/index.js");
     execFileSync(process.execPath, [prismaCli, "migrate", "deploy"], { cwd: ROOT, env: { ...process.env, DATABASE_URL: targetUrl }, stdio: "pipe" });
-    db = new PrismaClient({ adapter: new PrismaPg({ connectionString: targetUrl }) });
+    db = createCensusPrismaClient(targetUrl);
   });
 
   test("T-06-db-1: login grava jti (revokedAt null); logout revoga (revokedAt não-null) e o jti revogado não autentica", async () => {

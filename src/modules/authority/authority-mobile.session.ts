@@ -1,6 +1,4 @@
-import { createHash } from "node:crypto";
-
-import { EncryptJWT, jwtDecrypt } from "jose";
+import { decryptPortalSessionToken, encryptPortalSessionToken } from "../portal-shared/portal-session.js";
 
 // B-APP-AUTORIDADE-a — SESSÃO do PWA mobile da AUTORIDADE. MESMO mecanismo JWE (dir + A256GCM) do owner/authority
 // portal, mas com AUDIENCE PRÓPRIA (erp-authority-mobile) e SECRET PRÓPRIO (PORTAL_AUTHORITY_MOBILE_SESSION_SECRET,
@@ -8,8 +6,6 @@ import { EncryptJWT, jwtDecrypt } from "jose";
 // falha e vice-versa. TTL 30 dias (sessão de dispositivo do agente) — D-APP-AUTH.
 export const AUTHORITY_MOBILE_AUDIENCE = "erp-authority-mobile";
 export const AUTHORITY_MOBILE_SESSION_TTL_SECONDS = 30 * 24 * 60 * 60; // 30 dias
-
-const PORTAL_ISSUER = "erp-portal";
 
 export type AuthorityMobileSessionClaims = {
   readonly jti: string;
@@ -25,39 +21,30 @@ export type VerifiedAuthorityMobileSession = {
   readonly jti: string;
 };
 
-// Chave A256GCM (32 bytes) derivada do segredo por SHA-256 — aceita segredo de qualquer comprimento.
-function deriveKey(secret: string): Uint8Array {
-  return createHash("sha256").update(secret, "utf8").digest();
-}
-
 export async function signAuthorityMobileSession(
   claims: AuthorityMobileSessionClaims,
   options: { secret: string; ttlSeconds?: number },
 ): Promise<string> {
-  const issuedAt = Math.floor(Date.now() / 1000);
-  const ttl = options.ttlSeconds ?? AUTHORITY_MOBILE_SESSION_TTL_SECONDS;
-  return new EncryptJWT({
-    principal_kind: "authority",
-    tenant_id: claims.tenantId,
-    credential_id: claims.credentialId,
-    jti: claims.jti,
-  })
-    .setProtectedHeader({ alg: "dir", enc: "A256GCM" })
-    .setIssuedAt(issuedAt)
-    .setExpirationTime(issuedAt + ttl)
-    .setIssuer(PORTAL_ISSUER)
-    .setAudience(AUTHORITY_MOBILE_AUDIENCE)
-    .encrypt(deriveKey(options.secret));
+  return encryptPortalSessionToken(
+    {
+      principal_kind: "authority",
+      tenant_id: claims.tenantId,
+      credential_id: claims.credentialId,
+      jti: claims.jti,
+    },
+    {
+      secret: options.secret,
+      audience: AUTHORITY_MOBILE_AUDIENCE,
+      ttlSeconds: options.ttlSeconds ?? AUTHORITY_MOBILE_SESSION_TTL_SECONDS,
+    },
+  );
 }
 
 export async function verifyAuthorityMobileSession(
   token: string,
   options: { secret: string },
 ): Promise<VerifiedAuthorityMobileSession> {
-  const { payload } = await jwtDecrypt(token, deriveKey(options.secret), {
-    issuer: PORTAL_ISSUER,
-    audience: AUTHORITY_MOBILE_AUDIENCE,
-  });
+  const payload = await decryptPortalSessionToken(token, { secret: options.secret, audience: AUTHORITY_MOBILE_AUDIENCE });
   if (payload.principal_kind !== "authority") {
     throw new Error("Invalid authority mobile session payload.");
   }
