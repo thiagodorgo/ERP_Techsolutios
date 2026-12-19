@@ -225,6 +225,16 @@ export const tenantNavigation: NavigationItem[] = [
     status: "implemented",
   },
   {
+    id: "tenant-registry-authority-credentials",
+    label: "Credenciais da autoridade",
+    path: "/cadastros/credenciais-autoridade",
+    scope: "registry",
+    mode: "operation",
+    requiredPermissions: ["authority_credentials:manage"],
+    icon: "KeyRound",
+    status: "implemented",
+  },
+  {
     // Ω2-d — Tags/Etiquetas. Gate por permissão real (tags:read); sem requiredModules
     // (mesmo padrão dos demais Cadastros irmãos).
     id: "tenant-registry-tags",
