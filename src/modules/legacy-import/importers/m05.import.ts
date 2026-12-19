@@ -7,7 +7,6 @@ import type { LegacyColumnInventoryRow } from "../legacy-column-plan.js";
 import type { LegacyReconciliationSnapshot } from "../reconciliation.types.js";
 import type { YardPayoutProfile } from "../../payouts/payout.types.js";
 import { assertPayoutProfileShares } from "../../payouts/payout.service.js";
-import type { FiscalTaxLevel, FiscalTaxRule } from "../../fiscal/fiscal.types.js";
 import { compileLegacyM05ColumnPlan, LEGACY_M05_KEY_COLUMNS, LEGACY_M05_TABLES, legacyM05Percent, type LegacyM05Table } from "./m05.js";
 
 export type M05ArchiveInput = {
@@ -36,7 +35,23 @@ export type M05ArchiveTarget = {
   loadFiscalProfile(): Promise<M05FiscalProfile>;
 };
 
-export type M05FiscalProfile = { readonly businessDate: string; readonly taxRules: readonly FiscalTaxRule[] };
+// Forma local (estrutural) da regra de imposto que o M05 lê: o caminho de carga não importa o módulo fiscal, nem por tipo
+// (B-LEG-M14-05 C2/C4). A compatibilidade com a regra fiscal real é checada pelo compilador no leitor injetado
+// (`legacy-import-m05-tax-reader.ts`), que fica fora do grafo do importador.
+export type M05TaxLevel = "MUNICIPAL" | "STATE" | "FEDERAL";
+export type M05TaxRule = {
+  readonly yardId?: string;
+  readonly scopeType: string;
+  readonly taxLevel: M05TaxLevel;
+  readonly ratePercent: string;
+  readonly status: string;
+  readonly effectiveFrom?: string;
+  readonly effectiveTo?: string;
+  readonly approvedBy?: string;
+  readonly approvedAt?: Date;
+};
+
+export type M05FiscalProfile = { readonly businessDate: string; readonly taxRules: readonly M05TaxRule[] };
 
 export type M05PayoutDecision =
   | { readonly kind: "draft"; readonly sourceKey: string; readonly yardId: string; readonly profileId: string }
@@ -171,12 +186,12 @@ function isDeletedYard(value: unknown): boolean {
 
 // EM-1456-C: mesmo predicado e mesmos desempates do resolvedor fiscal (fiscal-document.service.ts `resolveTaxRule`), com o
 // nível do imposto como parâmetro: ACTIVE, aprovada, vigente no dia de negócio, pátio antes de grupo, zero/múltiplas falham.
-export function selectM05EffectiveTaxRule(
-  rules: readonly FiscalTaxRule[],
+export function selectM05EffectiveTaxRule<R extends M05TaxRule>(
+  rules: readonly R[],
   yardId: string,
-  taxLevel: FiscalTaxLevel,
+  taxLevel: M05TaxLevel,
   businessDate: string,
-): FiscalTaxRule | null {
+): R | null {
   const applicable = rules.filter(
     (rule) =>
       rule.taxLevel === taxLevel &&
@@ -197,7 +212,7 @@ export function m05FiscalProfileAllowsDraft(profile: M05FiscalProfile, yardId: s
   return m05TaxMatches(profile, yardId, "MUNICIPAL", legacyIss) && m05TaxMatches(profile, yardId, "STATE", legacyIcms);
 }
 
-function m05TaxMatches(profile: M05FiscalProfile, yardId: string, taxLevel: FiscalTaxLevel, legacyValue: unknown): boolean {
+function m05TaxMatches(profile: M05FiscalProfile, yardId: string, taxLevel: M05TaxLevel, legacyValue: unknown): boolean {
   const rule = selectM05EffectiveTaxRule(profile.taxRules, yardId, taxLevel, profile.businessDate);
   if (!rule) return false;
   const ruleScaled = fiscalRateToMillionths(rule.ratePercent);

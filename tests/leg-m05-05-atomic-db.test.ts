@@ -11,6 +11,7 @@ import { LEGACY_ARCHIVE_PAYLOAD_SCHEMAS } from "../src/modules/legacy-archive/le
 import type { M05ArchiveInput } from "../src/modules/legacy-import/importers/m05.import.js";
 import { LEGACY_M05_TABLES } from "../src/modules/legacy-import/importers/m05.js";
 import { PrismaLegacyImportRepository } from "../src/modules/legacy-import/legacy-import-prisma.repository.js";
+import { legacyM05TaxReader } from "../src/modules/legacy-import/legacy-import-m05-tax-reader.js";
 import { RlsPrismaPayoutRepository } from "../src/modules/payouts/payout-prisma.repository.js";
 import { PayoutService } from "../src/modules/payouts/payout.service.js";
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
@@ -116,7 +117,7 @@ async function snapshot(org: Org) {
   };
 }
 
-const importer = () => new PrismaLegacyImportRepository(role.client as PrismaClient, clock);
+const importer = () => new PrismaLegacyImportRepository(role.client as PrismaClient, clock, legacyM05TaxReader);
 
 test("T-08 -db: recarga é idempotente — uma DRAFT por pátio/perfil, acervo, mapas e pendências iguais", async () => {
   const org = await organization();

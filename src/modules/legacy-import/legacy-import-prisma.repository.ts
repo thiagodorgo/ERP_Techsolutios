@@ -34,11 +34,24 @@ import { LegacyMediaIngestError } from "./media/ingest-error.js";
 import { archiveLegacyM05, type M05ArchiveInput, type M05ArchiveCounters, type M05ArchiveTarget } from "./importers/m05.import.js";
 import type { YardPayoutProfile } from "../payouts/payout.types.js";
 import { PrismaPayoutRepository } from "../payouts/payout-prisma.repository.js";
-import { fiscalMembershipDay, listFiscalConfigurationInTransaction } from "../fiscal/fiscal-prisma.repository.js";
-import type { M05FiscalProfile } from "./importers/m05.import.js";
+import type { M05FiscalProfile, M05TaxRule } from "./importers/m05.import.js";
+
+/**
+ * B-LEG-M05-05 F2b — porta de leitura do perfil de imposto do M05, injetada. O caminho de carga não importa o módulo fiscal
+ * (B-LEG-M14-05 C2/C4); quem compõe passa o leitor real (`legacyM05TaxReader`, em `legacy-import-m05-tax-reader.ts`).
+ * `businessDay` captura o dia de negócio UMA vez; `readTaxRules` lê na transação do chamador, sem abrir outra.
+ */
+export type LegacyM05TaxReader = {
+  businessDay(now: Date): Date;
+  readTaxRules(tx: Prisma.TransactionClient, tenantId: string, businessDay: Date): Promise<readonly M05TaxRule[]>;
+};
 
 export class PrismaLegacyImportRepository implements LegacyImportRepository {
-  constructor(private readonly client: PrismaClient, private readonly clock: () => Date = () => new Date()) {}
+  constructor(
+    private readonly client: PrismaClient,
+    private readonly clock: () => Date = () => new Date(),
+    private readonly m05TaxReader?: LegacyM05TaxReader,
+  ) {}
 
   createBatch(tenantId: string, input: CreateLegacyImportBatchInput): Promise<LegacyImportBatch> {
     assertIdentity(input);
@@ -603,7 +616,8 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
   // entra na decisão). O dia de negócio é capturado UMA vez e serve à associação de grupo, à vigência e ao ISS/ICMS.
   // `withTenantRls` não aceita nível de isolamento; o contexto RLS do ator é a primeira instrução, pelo helper existente.
   projectM05Archive(tenantId: string, input: M05ArchiveInput): Promise<M05ArchiveCounters> {
-    const businessDay = fiscalMembershipDay(this.clock());
+    const taxReader = this.m05TaxReader;
+    const businessDay = taxReader?.businessDay(this.clock());
     return this.client.$transaction(async (tx) => {
       await setTenantRlsContext(tx, tenantId);
       let fiscalProfile: Promise<M05FiscalProfile> | undefined;
@@ -645,9 +659,11 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
           };
         },
         loadFiscalProfile: () => {
-          fiscalProfile ??= listFiscalConfigurationInTransaction(tx, tenantId, businessDay).then((configuration) => ({
+          // Sem leitor injetado a decisão da DRAFT falha fechado (a carga aborta; nada grava), nunca decide sem o perfil.
+          if (!taxReader || !businessDay) return Promise.reject(new Error("legacy_m05_tax_reader_missing"));
+          fiscalProfile ??= taxReader.readTaxRules(tx, tenantId, businessDay).then((taxRules) => ({
             businessDate: businessDay.toISOString().slice(0, 10),
-            taxRules: configuration.taxRules,
+            taxRules,
           }));
           return fiscalProfile;
         },
