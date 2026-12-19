@@ -35,6 +35,7 @@ import {
   resetProcessPartyRuntimeForTests,
 } from "../src/modules/parties/process-party.service.js";
 import type { PartyRoleSnapshot } from "../src/modules/parties/process-party.types.js";
+import { placeProcessInTenantYard, setTenantYardAccountIfEmpty } from "./helpers/grv-patio-conta-fixture.js";
 
 function actor(tenantId: string, userId = randomUUID()): ChargeActorContext {
   return {
@@ -84,6 +85,9 @@ async function openProcess(tenantId: string, extras: { driverName?: string; remo
     model: "ROLLING_24H",
     cap: "SIX_MONTHS",
   });
+  // B-GRV-PATIO-INTEGRACOES (CA-05, da main): a baixa manual só entra na conta cadastrada do pátio. Só arranjo: o
+  // pátio da organização nasce sem filial, que é o caso do EM-F2B-SEM-FILIAL.
+  await placeProcessInTenantYard(tenantId, process.id);
   return process.id;
 }
 
@@ -96,6 +100,7 @@ async function seedAccount(tenantId: string): Promise<string> {
     openingBalance: 0,
     status: "active",
   });
+  await setTenantYardAccountIfEmpty(tenantId, account.id); // GRV-PI CA-05: só arranjo
   return account.id;
 }
 
@@ -244,11 +249,11 @@ test("T-01: a rota real devolve o recibo v2 com os 32 campos + CNPJ e nenhuma ch
   });
 });
 
-test("EM-F2B-SEM-FILIAL: processo sem pátio/filial QUITA e o recibo v2 sai sem timbre", async () => {
+test("EM-F2B-SEM-FILIAL: processo em pátio sem filial QUITA e o recibo v2 sai sem timbre", async () => {
   resetAll();
   const tenantId = randomUUID();
   const who = actor(tenantId);
-  const processId = await openProcess(tenantId); // memória: processo sem pátio ⇒ sem filial
+  const processId = await openProcess(tenantId); // pátio da organização sem `branch_id` ⇒ sem filial
   const service = createMemoryChargeService();
   await service.createManual(who, processId, { kind: "ADDITIONAL", quantity: "1", unit_amount: "80.00" });
   const receipt = await settleTotal(who, processId, await seedAccount(tenantId), "80.00");

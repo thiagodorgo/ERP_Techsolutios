@@ -161,6 +161,9 @@ if (!connectionString) {
        VALUES ($1::uuid, 'Caixa', 'cash', 'BRL', 0, 'active', true) RETURNING id`,
       tenantId,
     );
+    // B-GRV-PATIO-INTEGRACOES (CA-05, da main): a baixa manual só entra na conta cadastrada do pátio do processo. Só
+    // arranjo: a conta do teste é a cadastrada em todos os pátios da organização.
+    await admin.$executeRawUnsafe(`UPDATE yards SET financial_account_id = $1::uuid WHERE tenant_id = $2::uuid`, account, tenantId);
     // Entrada efetiva 10/03/2026 03:30 UTC = 09/03/2026 23:30 em Manaus; a declarada (01/03) nunca entra no recibo.
     const process = (yardId: string | null) =>
       one(
@@ -507,12 +510,11 @@ if (!connectionString) {
     assert.equal(await count(`SELECT count(*) AS n FROM impound_manual_settlements WHERE tenant_id = $1::uuid`, w.tenantId), 1);
   });
 
-  test("EM-F2B-SEM-FILIAL pátio sem filial e processo sem pátio quitam; o recibo sai sem timbre", async () => {
+  // "Processo sem pátio" saiu deste caso ao integrar a main: com B-GRV-PATIO-INTEGRACOES (#948) a baixa manual sem pátio
+  // responde 400 invalid_account_reference (não há conta cadastrada). Pergunta ao dono registrada (P-M0304-SEM-PATIO).
+  test("EM-F2B-SEM-FILIAL pátio sem filial quita; o recibo sai sem timbre", async () => {
     const w = await seedWorld("semfilial");
-    for (const [label, yardId] of [
-      ["pátio sem filial", w.yardNoBranch],
-      ["processo sem pátio", null],
-    ] as const) {
+    for (const [label, yardId] of [["pátio sem filial", w.yardNoBranch]] as const) {
       const processId = await w.process(yardId);
       const settlementId = await settleOnce(w, processId);
       const reply = await call(baseUrl, w.ao, "GET", receiptPath(processId, settlementId));
