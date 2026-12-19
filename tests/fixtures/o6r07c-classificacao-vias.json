@@ -2159,6 +2159,10 @@
   "classe": "N",
   "n": 1
  },
+ "ROTA POST /api/v1/damages/:damageId/discount-decision": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/document-types": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1

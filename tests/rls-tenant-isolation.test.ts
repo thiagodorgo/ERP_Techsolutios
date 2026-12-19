@@ -2075,10 +2075,10 @@ if (!connectionString) {
         `;
         const [damage] = await tx.$queryRaw<Array<{ id: string }>>`
           INSERT INTO damages (
-            tenant_id, vehicle_id, responsible_operator_profile_id, data, gravidade, descricao, status, tipo, origem
+            tenant_id, vehicle_id, responsible_operator_profile_id, data, gravidade, descricao, status, tipo, origem, discount_status
           )
           VALUES (
-            ${tenantId}::uuid, ${vehicle.id}::uuid, ${operatorProfileId}::uuid, now(), 'moderada', 'RLS damage', 'registrado', 'internal', 'multa'
+            ${tenantId}::uuid, ${vehicle.id}::uuid, ${operatorProfileId}::uuid, now(), 'moderada', 'RLS damage', 'registrado', 'internal', 'multa', 'legacy'
           )
           RETURNING id
         `;
@@ -2099,8 +2099,8 @@ if (!connectionString) {
               RETURNING id
             `;
             await tx.$executeRaw`
-              INSERT INTO damages (tenant_id, vehicle_id, responsible_operator_profile_id, data, gravidade, descricao, status)
-              VALUES (${tenantA.id}::uuid, ${vehicle.id}::uuid, ${operatorProfileBId}::uuid, now(), 'leve', 'RLS xfk', 'registrado')
+              INSERT INTO damages (tenant_id, vehicle_id, responsible_operator_profile_id, data, gravidade, descricao, status, discount_status)
+              VALUES (${tenantA.id}::uuid, ${vehicle.id}::uuid, ${operatorProfileBId}::uuid, now(), 'leve', 'RLS xfk', 'registrado', 'legacy')
             `;
           }),
         "damages.responsible_operator_profile_id cross-tenant deve violar a FK composta RESTRICT",

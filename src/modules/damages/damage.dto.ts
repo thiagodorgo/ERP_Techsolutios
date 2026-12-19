@@ -15,6 +15,16 @@ export function toDamageDto(damage: Damage) {
     workOrderId: damage.workOrderId ?? null,
     responsibleOperatorProfileId: damage.responsibleOperatorProfileId ?? null,
     disposition: deriveDisposition(damage),
+    // B-FROTA-DANO-APROVACAO (§4.5) — allowlist da decisão do desconto. `discountProposed*` é SEMPRE a
+    // PROPOSTA de quem registrou; o DECIDIDO vive no extrato (`statementDebit.*`). `discountDecisionActionId`
+    // e `tenantId` NUNCA saem (CA-14).
+    discountStatus: damage.discountStatus,
+    discountProposedAmount: damage.discountProposedAmount ?? null,
+    discountProposedInstallments: damage.discountProposedInstallments ?? null,
+    discountProposedFirstDueDate: damage.discountProposedFirstDueDate?.toISOString() ?? null,
+    discountDecidedBy: damage.discountDecidedBy ?? null,
+    discountDecidedAt: damage.discountDecidedAt?.toISOString() ?? null,
+    discountDecisionReason: damage.discountDecisionReason ?? null,
     data: damage.data.toISOString(),
     gravidade: damage.gravidade,
     descricao: damage.descricao,
@@ -42,6 +52,15 @@ export function toDamageListDto(result: ListDamagesResult) {
       workOrderId: damage.workOrderId ?? null,
       responsibleOperatorProfileId: damage.responsibleOperatorProfileId ?? null,
       disposition: deriveDisposition(damage),
+      // B-FROTA-DANO-APROVACAO (§4.5) — a LISTA expõe a mesma decisão/situação do DTO (selo da linha, CA-16),
+      // sem `discountDecisionActionId` nem `tenantId`.
+      discountStatus: damage.discountStatus,
+      discountProposedAmount: damage.discountProposedAmount ?? null,
+      discountProposedInstallments: damage.discountProposedInstallments ?? null,
+      discountProposedFirstDueDate: damage.discountProposedFirstDueDate?.toISOString() ?? null,
+      discountDecidedBy: damage.discountDecidedBy ?? null,
+      discountDecidedAt: damage.discountDecidedAt?.toISOString() ?? null,
+      discountDecisionReason: damage.discountDecisionReason ?? null,
       data: damage.data.toISOString(),
       gravidade: damage.gravidade,
       descricao: damage.descricao,
