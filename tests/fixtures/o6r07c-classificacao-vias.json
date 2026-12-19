@@ -803,6 +803,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/impound-processes/:processId/settlement-receipt/:id/logo": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/impound-processes/:processId/verify": {
   "classe": "LEITURA",
   "n": 1
