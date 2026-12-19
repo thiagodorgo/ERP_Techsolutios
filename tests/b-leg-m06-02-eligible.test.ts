@@ -111,6 +111,14 @@ function todayPlusDays(days: number): string {
   return new Date(Date.now() + days * MS_PER_DAY).toISOString().slice(0, 10);
 }
 
+// "Hoje" no calendário de São Paulo, que é o que o produto compara (auctionDateIsPast com
+// "America/Sao_Paulo"). "Ontem em UTC" não serve para "data passada": das 21:00 às 24:00 de
+// São Paulo o dia UTC já virou e o "ontem UTC" é o hoje de São Paulo.
+function saoPauloTodayPlusDays(days: number): string {
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date(Date.now()));
+  return new Date(Date.parse(`${today}T12:00:00.000Z`) + days * MS_PER_DAY).toISOString().slice(0, 10);
+}
+
 // T-01 — prazo medido até a data do evento (não `now`), piso 60 e perfil alonga.
 test("B-LEG-M06-02 T-01: deadline usa referenceInstant (auctionOn), não now", async () => {
   resetAll();
@@ -401,7 +409,7 @@ test("B-LEG-M06-02 T-10c: addLots em evento PUBLISHED → rejeita", async () => 
 test("B-LEG-M06-02 T-14: evento passado → 409 event_date_in_past", async () => {
   resetAll();
   const repo = makeLocalEventRepo();
-  const event = await createEvent(repo, todayPlusDays(-1));
+  const event = await createEvent(repo, saoPauloTodayPlusDays(-1));
   const candidate = makeCandidate();
   const { svc } = await makeEventService([candidate], undefined, repo);
 

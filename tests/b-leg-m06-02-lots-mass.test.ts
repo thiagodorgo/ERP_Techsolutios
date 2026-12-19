@@ -118,7 +118,10 @@ test("B-LEG-M06-02 T-08: cancelado e data passada falham no single e na massa an
   );
 
   const pastRepo = repoOf();
-  const pastOn = new Date(Date.now() - MS_PER_DAY).toISOString().slice(0, 10);
+  // "Ontem" no calendário de São Paulo, que é o que o produto compara; "ontem em UTC" é o hoje
+  // de São Paulo das 21:00 às 24:00 e deixava este caso verde ou vermelho conforme a hora.
+  const spToday = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date(Date.now()));
+  const pastOn = new Date(Date.parse(`${spToday}T12:00:00.000Z`) - MS_PER_DAY).toISOString().slice(0, 10);
   const fields: AuctionEventFields = { branchId: null, name: "Leilão passado", auctionOn: new Date(`${pastOn}T00:00:00.000Z`), edictOn: null,
     classification: "SCRAP", legacyClassificationLabel: null };
   const past = (await pastRepo.create(TENANT, WITH_PROJECT.userId, randomUUID(), fields)).event;
