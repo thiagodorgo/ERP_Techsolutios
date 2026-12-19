@@ -30,7 +30,7 @@ export function EstornarAutoridade({
         </Alert>
       ) : null}
 
-      <p style={{ fontSize: 13, color: "#475569", margin: "0 0 12px" }}>
+      <p style={{ fontSize: 13, color: "var(--text-secondary)", margin: "0 0 12px" }}>
         Revogue o ato da autoridade quando ele for cancelado (ordem judicial ou outro destino). O processo volta à custódia
         ativa; cobranças e documentos já emitidos não são desfeitos.
       </p>
