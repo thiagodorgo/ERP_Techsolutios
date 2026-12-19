@@ -7,6 +7,12 @@ const TABLE_NAME = /^[a-z][a-z0-9_]*$/;
 const SHA256 = /^[a-f0-9]{64}$/;
 const COLUMN_NAME = /^[\p{L}_][\p{L}\p{N}_]*$/u;
 const HEADER_KEY = "$columns";
+// B-GRV-MIGRACAO-MIDIA (CA-07) — seção opcional `transfers` do recibo: cada arquivo enviado pelo link temporário
+// (dump do banco ou mídia) com o id do envio, o tamanho e o SHA-256 que o portão do lote confere no servidor.
+const TRANSFER_KEYS = ["kind", "upload_id", "size_bytes", "sha256"];
+const TRANSFER_KINDS = ["database", "media"];
+const TRANSFER_MAX_SIZE_BYTES = 5 * 1024 * 1024 * 1024;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 // ---------------------------------------------------------------------------
 // Saída de erro em UM ponto único (emenda E-M14-01, CLAUDE.md §2.8).
@@ -91,6 +97,9 @@ const ERROR_CODES = Object.freeze({
   ARGUMENTO_OBRIGATORIO: true,
   RECIBO_ILEGIVEL: true,
   RECIBO_JSON_INVALIDO: true,
+  TRANSFERS_LISTA: true,
+  TRANSFER_KIND_INVALIDO: true,
+  TRANSFER_UPLOAD_ID_INVALIDO: true,
 });
 
 export const MANIFEST_ERROR_CODES = Object.freeze(Object.keys(ERROR_CODES));
@@ -222,6 +231,27 @@ function assertUnique(values, label) {
     if (seen.has(value)) fail("DUPLICADO", { field: label });
     seen.add(value);
   }
+}
+
+// CA-07 — chaves exatas, tipo fechado, UUID, inteiro > 0 até 5 GiB, SHA-256 hex minúsculo e upload_id único.
+function parseTransfers(transfers) {
+  if (!Array.isArray(transfers)) fail("TRANSFERS_LISTA");
+  const parsed = transfers.map((transfer, index) => {
+    assertExactKeys(transfer, TRANSFER_KEYS, "transfers[]");
+    if (!TRANSFER_KINDS.includes(transfer.kind)) fail("TRANSFER_KIND_INVALIDO", { field: `transfers[${index}].kind` });
+    if (typeof transfer.upload_id !== "string" || !UUID.test(transfer.upload_id)) {
+      fail("TRANSFER_UPLOAD_ID_INVALIDO", { field: `transfers[${index}].upload_id` });
+    }
+    const sizeBytes = parseNonNegativeInteger(transfer.size_bytes, `transfers[${index}].size_bytes`);
+    if (sizeBytes === 0) fail("INTEIRO_INVALIDO", { field: `transfers[${index}].size_bytes` });
+    if (sizeBytes > TRANSFER_MAX_SIZE_BYTES) fail("INTEIRO_EXCEDE_LIMITE", { field: `transfers[${index}].size_bytes` });
+    if (typeof transfer.sha256 !== "string" || !SHA256.test(transfer.sha256)) {
+      fail("HASH_INVALIDO", { field: `transfers[${index}].sha256` });
+    }
+    return { kind: transfer.kind, upload_id: transfer.upload_id, size_bytes: sizeBytes, sha256: transfer.sha256 };
+  });
+  assertUnique(parsed.map((transfer) => transfer.upload_id), "transfers");
+  return parsed;
 }
 
 function assertNoSecretMaterial(serialized) {
@@ -512,7 +542,7 @@ export async function buildManifest({
   hashFile,
   tableReader,
 }) {
-  assertExactKeys(receipt, ["snapshot", "tables"], "recebimento");
+  assertExactKeys(receipt, ["snapshot", "tables", "transfers"], "recebimento");
   assertExactKeys(
     receipt.snapshot,
     ["id", "captured_at", "encoding", "timezone", "schema_sha256"],
@@ -521,6 +551,7 @@ export async function buildManifest({
   if (!Array.isArray(receipt.tables)) fail("RECEIPT_TABLES_LISTA");
   if (typeof hashFile !== "function") fail("HASH_FILE_OBRIGATORIO");
   if (typeof tableReader !== "function") fail("TABLE_READER_OBRIGATORIO");
+  const transfers = Object.hasOwn(receipt, "transfers") ? parseTransfers(receipt.transfers) : null;
 
   const snapshot = receipt.snapshot;
   for (const key of ["id", "captured_at", "encoding", "timezone"]) {
@@ -688,6 +719,7 @@ export async function buildManifest({
     tables,
     schema,
     received_schema: receivedItems,
+    ...(transfers === null ? {} : { transfers }),
   };
   assertNoSecretMaterial(JSON.stringify(manifest));
   return manifest;

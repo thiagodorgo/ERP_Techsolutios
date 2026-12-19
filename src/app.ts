@@ -104,6 +104,8 @@ import type { LegacyArchiveServiceResolver } from "./modules/legacy-archive/lega
 import type { LegacyArchivePromotionServiceResolver } from "./modules/legacy-archive/legacy-archive-promotion.controller.js";
 import { createLegacyImportIssuesRouter } from "./modules/legacy-import/index.js";
 import type { LegacyImportIssuesServiceResolver } from "./modules/legacy-import/legacy-import-issues.controller.js";
+import { createLegacyMediaUploadRouter } from "./modules/legacy-import/index.js";
+import type { LegacyMediaUploadServiceResolver } from "./modules/legacy-import/legacy-media-upload.controller.js";
 import { createLegacyReconciliationRouter } from "./modules/legacy-import/reconciliation.routes.js";
 import type { LegacyReconciliationServiceResolver } from "./modules/legacy-import/reconciliation.controller.js";
 import { healthRouter } from "./routes/health.routes.js";
@@ -117,6 +119,7 @@ export type CreateAppOptions = {
   readonly resolveLegacyArchiveService?: LegacyArchiveServiceResolver;
   readonly resolveLegacyArchivePromotionService?: LegacyArchivePromotionServiceResolver;
   readonly resolveLegacyImportIssuesService?: LegacyImportIssuesServiceResolver;
+  readonly resolveLegacyMediaUploadService?: LegacyMediaUploadServiceResolver;
   readonly resolveLegacyReconciliationService?: LegacyReconciliationServiceResolver;
   readonly getAuthorityMobileAuthService?: Parameters<typeof createAuthorityMobileRouter>[0];
 };
@@ -210,6 +213,8 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   app.use("/api/v1", attachAuthenticatedActor(), createLegacyArchiveRouter(options.resolveLegacyArchiveService, options.resolveLegacyArchivePromotionService));
   app.use("/api/v1", attachAuthenticatedActor(), createReportRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createLegacyImportIssuesRouter(options.resolveLegacyImportIssuesService));
+  // B-GRV-MIGRACAO-MIDIA — envio da virada por link temporário multipart; só tenant_admin (decisoes-dono.md:1742).
+  app.use("/api/v1", attachAuthenticatedActor(), createLegacyMediaUploadRouter(options.resolveLegacyMediaUploadService));
   app.use("/api/v1", attachAuthenticatedActor(), createLegacyReconciliationRouter(options.resolveLegacyReconciliationService));
   app.use("/api/v1", attachAuthenticatedActor(), createDashboardRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createCustomerRouter());

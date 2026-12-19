@@ -25,7 +25,7 @@
  },
  "MIDDLEWARE /api/v1 · (anônima)": {
   "classe": "MIDDLEWARE",
-  "n": 163
+  "n": 165
  },
  "MIDDLEWARE /api/v1 · moduleGate": {
   "classe": "MIDDLEWARE",
@@ -33,7 +33,7 @@
  },
  "MIDDLEWARE /api/v1 · tenantContextMiddleware": {
   "classe": "MIDDLEWARE",
-  "n": 78
+  "n": 79
  },
  "MIDDLEWARE /api/v1/auth/identity-links · (anônima)": {
   "classe": "MIDDLEWARE",
@@ -904,6 +904,10 @@
   "n": 1
  },
  "ROTA GET /api/v1/legacy-import/issues": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/legacy-import/media-uploads/:uploadId": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -2555,6 +2559,22 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/legacy-import/media-uploads": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/legacy-import/media-uploads/:uploadId/abort": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/legacy-import/media-uploads/:uploadId/complete": {
+  "classe": "LOTE",
+  "n": 1
+ },
+ "ROTA POST /api/v1/legacy-import/media-uploads/:uploadId/parts/:partNumber/presign": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/letter-cadastros/auctioneers": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -3093,7 +3113,7 @@
  },
  "ROTEADOR /api/v1": {
   "classe": "ROTEADOR",
-  "n": 85
+  "n": 86
  },
  "ROTEADOR /api/v1/audit-events": {
   "classe": "ROTEADOR",
