@@ -10,6 +10,7 @@ import {
   groupExitPhotos,
   performExitPhotoInvalidation,
   performExitPhotoUpload,
+  submitExitPhoto,
   type FotosSaidaRenderState,
 } from "../src/modules/patios/release/components/FotosSaidaPanel";
 import type { InspectionPhotoItem, InspectionView } from "../src/modules/patios/processes/processes.types";
@@ -121,7 +122,7 @@ test("sem permissão, a ação de upload não aparece e a invalidação não apa
   assert.deepEqual(calls, [[{}, "process-1", "exit-front", "Imagem sem nitidez"]]);
 });
 
-test("os estados loading/vazio/erro cobrem o painel", () => {
+test("os estados loading/vazio/erro cobrem o painel", async () => {
   const loading = renderToString(<FotosSaidaPanelView appearance="A" state={state({ status: "loading", rows: [] })} handlers={handlers} />);
   const empty = renderToString(<FotosSaidaPanelView appearance="B" state={state({ rows: groupExitPhotos(inspection([])) })} handlers={handlers} />);
   const error = renderToString(<FotosSaidaPanelView appearance="C" state={state({ status: "error", rows: [], actionError: "Falha de rede" })} handlers={handlers} />);
@@ -135,4 +136,10 @@ test("os estados loading/vazio/erro cobrem o painel", () => {
   assert.match(stale, /Falha ao enviar/);
   assert.match(stale, /saida\.jpg/, "o arquivo escolhido continua disponível após a falha");
   assert.match(stale, /data-aparencia="C"/);
+
+  const failed = await submitExitPhoto({}, "process-1", "FRONT", pending, async () => {
+    throw new Error("Falha ao enviar");
+  });
+  assert.equal(failed.error, "Falha ao enviar");
+  assert.equal(failed.pendingFile, pending, "o handler preserva o arquivo escolhido quando o envio falha");
 });

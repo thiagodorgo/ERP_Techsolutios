@@ -112,6 +112,25 @@ export function performExitPhotoInvalidation(
   return invalidate(context, processId, photoId, reason);
 }
 
+export async function submitExitPhoto(
+  context: ProcessesApiContext,
+  processId: string,
+  position: string,
+  file: File,
+  upload: UploadInspectionPhoto = uploadInspectionPhoto,
+): Promise<{ readonly ok: boolean; readonly error: string | null; readonly pendingFile: File | null }> {
+  try {
+    await performExitPhotoUpload(context, processId, position, file, upload);
+    return { ok: true, error: null, pendingFile: null };
+  } catch (error) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : "Não foi possível enviar a foto.",
+      pendingFile: file,
+    };
+  }
+}
+
 export function FotosSaidaPanel({ processId, context }: { readonly processId: string; readonly context: ReleaseApiContext }) {
   const { appearance } = useScreenAppearance("patios");
   const [view, setView] = useState<InspectionView | undefined>(undefined);
@@ -172,11 +191,10 @@ export function FotosSaidaPanel({ processId, context }: { readonly processId: st
     setBusy(true);
     setActionError(null);
     try {
-      await performExitPhotoUpload(context, processId, selectedPosition, pendingFile);
-      setPendingFile(null);
-      await load(true);
-    } catch (error) {
-      setActionError(error instanceof Error ? error.message : "Não foi possível enviar a foto.");
+      const result = await submitExitPhoto(context, processId, selectedPosition, pendingFile);
+      setActionError(result.error);
+      setPendingFile(result.pendingFile);
+      if (result.ok) await load(true);
     } finally {
       setBusy(false);
     }
