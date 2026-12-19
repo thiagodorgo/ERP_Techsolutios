@@ -12,7 +12,7 @@ export class FiscalController {
 
   async list(request: Request) {
     const [service, actor] = await this.context(request);
-    return { data: toFiscalConfigurationDto(await service.list(actor)) };
+    return { data: toFiscalConfigurationDto(await service.listConfigurationForActor(actor)) };
   }
 
   async createService(request: Request) {
