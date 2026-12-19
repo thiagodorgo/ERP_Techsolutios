@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "B-GRV-LEGADO-IDEMPOTENCIA-lease",
+  "reason": "Inclui no rateio de uso a tabela tenant-scoped com FORCE RLS do lease idempotente de importação do legado.",
+  "decisionRef": "prisma/migrations/20261218110000_legacy_import_tenant_lease/migration.sql",
+  "operations": [
+    { "kind": "include", "table": "legacy_import_tenant_leases" }
+  ]
+}
