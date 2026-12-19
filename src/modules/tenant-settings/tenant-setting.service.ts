@@ -10,6 +10,7 @@ import type {
 } from "./tenant-setting.types.js";
 import { TenantSettingError } from "./tenant-setting.types.js";
 import {
+  assertNotIntegrationCredentialKey,
   parseKey,
   parseOptionalCategory,
   parseOptionalCategoryFilter,
@@ -40,6 +41,8 @@ export class TenantSettingService {
   async upsert(actor: TenantSettingActorContext, key: string, body: RawRecord): Promise<TenantSetting> {
     // Tenant vem SEMPRE do ator autenticado; upsert só alcança o tenant da claim.
     const parsedKey = parseKey(key);
+    // B-GRV-PATIO-INTEGRACOES — chave de credencial/integração recusa 422 ANTES do valor e do repositório.
+    assertNotIntegrationCredentialKey(parsedKey);
     return this.repository.upsert({
       tenantId: actor.tenantId,
       key: parsedKey,

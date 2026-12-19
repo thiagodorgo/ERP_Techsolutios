@@ -149,8 +149,10 @@ export class ChargeController {
       resourceId: readRouteParam(request.params.processId),
       outcome: "success",
       severity: "info",
-      // §2.8 allowlist: só contagens e flags de estado. `reconciliation: true` marca o ato de devido zero
-      // (nenhum dinheiro), para a auditoria distingui-lo de um pagamento.
+      // §2.8 allowlist: só contagens, flags de estado e o MEIO do ato de dinheiro (rótulo fechado
+      // cash|pix|boleto|card|transfer, nunca valor). `reconciliation: true` marca o ato de devido zero
+      // (nenhum dinheiro, nenhum meio), para a auditoria distingui-lo de um pagamento. B-GRV-PATIO-INTEGRACOES:
+      // o meio é complementar; a fonte autoritativa e atômica continua `impound_manual_settlements.payment_method`.
       metadata:
         result.kind === "reconciliation"
           ? {
@@ -163,6 +165,7 @@ export class ChargeController {
               settledCount: result.receipt.settledCount,
               estornoCount: result.receipt.estornoCount,
               replayed: result.replayed,
+              paymentMethod: result.receipt.paymentMethod,
             },
     });
     return { body: { data: toManualSettlementDto(result) } };
