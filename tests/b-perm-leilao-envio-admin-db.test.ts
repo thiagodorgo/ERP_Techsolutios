@@ -123,8 +123,29 @@ if (!connectionString) {
   test("B-PERM-LEILAO CA-1..CA-12: quem envia lote pela rota real (papéis do banco, papel sem bypass de RLS)", async () => {
     process.env.CORE_SAAS_PERSISTENCE = "prisma";
     process.env.LOG_LEVEL = "silent";
-    const admin = createPrismaClient(connectionString!);
-    const role = await createEphemeralRole(admin, connectionString!);
+    // Base DESCARTÁVEL própria (migrate deploy + provision-rbac, como um ambiente provisionado): o banco do job
+    // `backend` da CI só é migrado, e outras suítes criam ali papéis globais sem as permissões do catálogo; medir
+    // a rota nele mediria o arnês dos outros, não o provisionamento deste bloco.
+    const databaseName = `bperm_rota_${randomUUID().replaceAll("-", "").slice(0, 12)}`;
+    const target = new URL(connectionString!);
+    target.pathname = `/${databaseName}`;
+    const rootAdmin = createPrismaClient(connectionString!);
+    await rootAdmin.$executeRawUnsafe(`CREATE DATABASE "${databaseName}" TEMPLATE template0`);
+    const dropDatabase = async () => {
+      await rootAdmin.$executeRawUnsafe(`DROP DATABASE IF EXISTS "${databaseName}" WITH (FORCE)`).catch(() => undefined);
+      await rootAdmin.$disconnect();
+    };
+    try {
+      const cli = createRequire(path.join(root, "package.json")).resolve("prisma/build/index.js");
+      const env = { ...process.env, DATABASE_URL: target.toString() };
+      execFileSync(process.execPath, [cli, "migrate", "deploy"], { cwd: root, env, stdio: "pipe", timeout: 900_000 });
+      execFileSync(process.execPath, ["--import", "tsx", "scripts/provision-rbac.ts"], { cwd: root, env, stdio: "pipe", timeout: 900_000 });
+    } catch (error) {
+      await dropDatabase();
+      throw error;
+    }
+    const admin = createPrismaClient(target.toString());
+    const role = await createEphemeralRole(admin, target.toString());
     (globalThis as { prisma?: unknown }).prisma = role.client;
     const tenantA = randomUUID();
     const tenantB = randomUUID();
@@ -302,8 +323,9 @@ if (!connectionString) {
         await admin.$executeRawUnsafe("DELETE FROM users WHERE tenant_id = $1::uuid", tenantId).catch(() => undefined);
         await admin.$executeRawUnsafe("DELETE FROM tenants WHERE id = $1::uuid", tenantId).catch(() => undefined);
       }
-      await role.drop();
+      await role.drop().catch(() => undefined);
       await admin.$disconnect();
+      await dropDatabase();
     }
   });
 }
