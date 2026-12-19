@@ -25,6 +25,7 @@ import { useRelease } from "../useRelease";
 import { AprovacaoAutoridade } from "./AprovacaoAutoridade";
 import { ComprovanteLiberacao } from "./ComprovanteLiberacao";
 import { DossieLiberacao } from "./DossieLiberacao";
+import { FotosSaidaPanel } from "./FotosSaidaPanel";
 import { GateLiberacaoChecklist } from "./GateLiberacaoChecklist";
 import { QuitacaoPanel } from "./QuitacaoPanel";
 import { ReparoPanel } from "./ReparoPanel";
@@ -252,6 +253,7 @@ export function LiberacaoPanel({
       {stage === "standard" && release ? (
         <>
           <DossieLiberacao release={release} checks={checks} canProcess={canProcess} busy={busy} savingCodes={savingCodes} automaticCodes={automaticCodes} error={null} onRecipient={handleRecipient} onCheck={handleCheck} />
+          <FotosSaidaPanel processId={process.id} context={context} />
           <QuitacaoPanel statement={statement} settleResult={settleResult} canSettle={canSettle} busy={busy} error={null} onSettle={handleSettle} />
           <AprovacaoAutoridade release={release} canApprove={canApprove} busy={busy} error={null} onApprove={handleApprove} />
           <GateLiberacaoChecklist preconditions={preconditions} canConsume={canTransition} busy={busy || checksSaving} error={null} onConsume={handleConsume} />

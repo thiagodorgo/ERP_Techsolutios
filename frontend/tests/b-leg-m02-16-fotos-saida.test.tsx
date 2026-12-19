@@ -1,0 +1,138 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import React from "react";
+import { renderToString } from "react-dom/server";
+
+import {
+  FotosSaidaPanelView,
+  canUploadExitPhoto,
+  groupExitPhotos,
+  performExitPhotoInvalidation,
+  performExitPhotoUpload,
+  type FotosSaidaRenderState,
+} from "../src/modules/patios/release/components/FotosSaidaPanel";
+import type { InspectionPhotoItem, InspectionView } from "../src/modules/patios/processes/processes.types";
+
+const exitPhoto: InspectionPhotoItem = {
+  id: "exit-front",
+  stage: "EXIT",
+  position: "FRONT",
+  set: "EXIT",
+  fileUrl: "https://example.invalid/exit-front.jpg",
+  status: "VALID",
+  createdAt: "2026-12-19T18:00:00.000Z",
+  uploadedByName: "Operador",
+  duplicate: false,
+};
+
+const entryPhoto: InspectionPhotoItem = { ...exitPhoto, id: "entry-front", stage: "ENTRY" };
+
+function inspection(photos: InspectionPhotoItem[] = [entryPhoto, exitPhoto]): NonNullable<InspectionView> {
+  return {
+    inspection: {
+      id: "inspection-1",
+      processId: "process-1",
+      inspectedAt: "2026-12-19T17:00:00.000Z",
+      agentName: null,
+      bodyworkState: null,
+      paintState: null,
+      tiresState: null,
+      internalObjects: null,
+      missingEquipment: null,
+      odometerKm: null,
+      observations: null,
+      signerName: null,
+      signatureStatus: "PENDING",
+      signatureStatusLabel: "Pendente",
+      signedAt: null,
+      completedAt: null,
+    },
+    photos,
+    requiredSets: [],
+    complete: false,
+    stages: [{ code: "ENTRY", label: "Entrada" }, { code: "EXIT", label: "Saída" }],
+    positions: [
+      { stage: "EXIT", code: "FRONT", label: "Frente", howTo: "Fotografe a frente.", recommended: true, compareKey: "FRONT" },
+      { stage: "EXIT", code: "REAR", label: "Traseira", howTo: "Fotografe a traseira.", recommended: true, compareKey: "REAR" },
+    ],
+  };
+}
+
+const noop = () => undefined;
+const handlers = {
+  onRetry: noop,
+  onSelectPosition: (_position: string) => undefined,
+  onTogglePhoto: (_photoId: string) => undefined,
+  onChooseFile: (_file: File | null) => undefined,
+  onUpload: noop,
+  onStartInvalidation: (_photoId: string) => undefined,
+  onInvalidationReasonChange: (_reason: string) => undefined,
+  onInvalidate: noop,
+};
+
+function state(overrides: Partial<FotosSaidaRenderState> = {}): FotosSaidaRenderState {
+  return {
+    status: "ready",
+    rows: groupExitPhotos(inspection()),
+    stale: false,
+    canUpload: true,
+    canInvalidate: true,
+    busy: false,
+    pendingFile: null,
+    actionError: null,
+    selectedPosition: "FRONT",
+    expandedPhotoId: null,
+    invalidationPhotoId: null,
+    invalidationReason: "",
+    ...overrides,
+  };
+}
+
+test("a foto de saída grava com stage EXIT e a posição escolhida", async () => {
+  const rows = groupExitPhotos(inspection());
+  assert.deepEqual(rows.map((row) => [row.position.code, row.photos.map((photo) => photo.id)]), [
+    ["FRONT", ["exit-front"]],
+    ["REAR", []],
+  ]);
+
+  const calls: unknown[][] = [];
+  const file = new File(["foto"], "saida.jpg", { type: "image/jpeg" });
+  await performExitPhotoUpload({}, "process-1", "REAR", file, async (...args) => {
+    calls.push(args);
+    return null;
+  });
+  assert.deepEqual(calls, [[{}, "process-1", "EXIT", "REAR", file]]);
+});
+
+test("sem permissão, a ação de upload não aparece e a invalidação não apaga", async () => {
+  assert.equal(canUploadExitPhoto(["screen:patios:processo:fotos"]), false);
+  assert.equal(canUploadExitPhoto(["screen:patios:processo:fotos", "impound:inspect"]), true);
+
+  const withoutUpload = renderToString(<FotosSaidaPanelView appearance="A" state={state({ canUpload: false })} handlers={handlers} />);
+  assert.doesNotMatch(withoutUpload, /Adicionar foto de saída/);
+  assert.match(withoutUpload, /Frente/);
+
+  const calls: unknown[][] = [];
+  await performExitPhotoInvalidation({}, "process-1", "exit-front", "Imagem sem nitidez", async (...args) => {
+    calls.push(args);
+    return null;
+  });
+  assert.deepEqual(calls, [[{}, "process-1", "exit-front", "Imagem sem nitidez"]]);
+});
+
+test("os estados loading/vazio/erro cobrem o painel", () => {
+  const loading = renderToString(<FotosSaidaPanelView appearance="A" state={state({ status: "loading", rows: [] })} handlers={handlers} />);
+  const empty = renderToString(<FotosSaidaPanelView appearance="B" state={state({ rows: groupExitPhotos(inspection([])) })} handlers={handlers} />);
+  const error = renderToString(<FotosSaidaPanelView appearance="C" state={state({ status: "error", rows: [], actionError: "Falha de rede" })} handlers={handlers} />);
+  const pending = new File(["foto"], "saida.jpg", { type: "image/jpeg" });
+  const stale = renderToString(<FotosSaidaPanelView appearance="C" state={state({ stale: true, actionError: "Falha ao enviar", pendingFile: pending })} handlers={handlers} />);
+
+  assert.match(loading, /aria-busy="true"/);
+  assert.match(empty, /Nenhuma foto de saída registrada/);
+  assert.match(error, /Não foi possível carregar as fotos de saída/);
+  assert.match(stale, /Dados desatualizados/);
+  assert.match(stale, /Falha ao enviar/);
+  assert.match(stale, /saida\.jpg/, "o arquivo escolhido continua disponível após a falha");
+  assert.match(stale, /data-aparencia="C"/);
+});
