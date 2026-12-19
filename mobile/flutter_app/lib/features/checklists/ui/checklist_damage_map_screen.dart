@@ -350,7 +350,7 @@ class _AddMarkerDialogState extends State<_AddMarkerDialog> {
             TextField(
               controller: _labelCtrl,
               decoration: const InputDecoration(
-                labelText: 'Identificacao',
+                labelText: 'Identificação',
                 border: OutlineInputBorder(),
               ),
             ),
@@ -358,7 +358,7 @@ class _AddMarkerDialogState extends State<_AddMarkerDialog> {
             TextField(
               controller: _descCtrl,
               decoration: const InputDecoration(
-                labelText: 'Descricao',
+                labelText: 'Descrição',
                 border: OutlineInputBorder(),
               ),
               maxLines: 2,

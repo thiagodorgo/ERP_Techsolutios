@@ -68,7 +68,7 @@ class ExpenseReportDetailScreen extends ConsumerWidget {
                   icon: Icons.add_card_outlined,
                   title: 'Sem itens',
                   message:
-                      'Adicione uma despesa para calcular totais e politica.',
+                      'Adicione uma despesa para calcular totais e política.',
                   action: FilledButton(
                     onPressed: () =>
                         context.go('/expenses/$reportId/items/new'),
@@ -305,8 +305,8 @@ class _ExpenseItemCard extends StatelessWidget {
 
   String _violationLabel(String code) => switch (code) {
     'category_limit_exceeded' => 'Acima do limite',
-    'receipt_required' => 'Recibo obrigatorio',
-    _ => 'Violacao de politica',
+    'receipt_required' => 'Recibo obrigatório',
+    _ => 'Violação de política',
   };
 }
 
