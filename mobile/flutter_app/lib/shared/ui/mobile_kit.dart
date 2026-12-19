@@ -736,7 +736,6 @@ class MobileBottomNav extends StatelessWidget {
   static const items = <MobileBottomNavItem>[
     MobileBottomNavItem(icon: Icons.home_outlined, label: 'Início'),
     MobileBottomNavItem(icon: Icons.assignment_outlined, label: 'OS'),
-    MobileBottomNavItem(icon: Icons.place_outlined, label: 'Mapa'),
     MobileBottomNavItem(icon: Icons.attach_money_outlined, label: 'Finanças'),
     MobileBottomNavItem(icon: Icons.person_outline, label: 'Perfil'),
   ];

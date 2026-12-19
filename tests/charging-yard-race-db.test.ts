@@ -185,6 +185,9 @@ if (!connectionString) {
        VALUES ($1::uuid, 'Caixa', 'cash', 'BRL', 0, 'active', true) RETURNING id`,
       tenantId,
     );
+    // B-GRV-PATIO-INTEGRACOES (fixture): a baixa só entra na conta CADASTRADA do pátio; os dois pátios usam a conta do
+    // mundo, para os atos de quitação desta suíte seguirem decidindo só pelo recorte.
+    await admin.$executeRawUnsafe(`UPDATE yards SET financial_account_id = $1::uuid WHERE tenant_id = $2::uuid`, account, tenantId);
     return { tenantId, yardX, yardY, areaX, areaY, profile, km, removal, account, a1: { tenantId, userId: a1 }, ao: { tenantId, userId: ao } };
   }
 
@@ -714,6 +717,61 @@ if (!connectionString) {
     assert.deepEqual(without(replay.body, "replayed"), without(first.body, "replayed"));
     assert.deepEqual(await counts(w.tenantId), { ...after, audit_logs: (await counts(w.tenantId)).audit_logs }, "o replay não escreve dinheiro");
     assert.equal(await statusOf(p.id), "ACTIVE_CUSTODY");
+  });
+
+  // ── GRV-PI-11 (B-GRV-PATIO-INTEGRACOES, CA-05): a conta do pátio é lida sob a trava do pátio ────────────────────
+  test("GRV-PI-11 troca concorrente da conta espera a baixa e a conta antiga recusa depois", async () => {
+    const w = await seedWorld("pi11");
+    const p = await newProcess(w);
+    await seedCharge(w, p.id);
+    const newAccount = await one(
+      `INSERT INTO financial_accounts (tenant_id, name, kind, currency, opening_balance, status, is_active)
+       VALUES ($1::uuid, 'Caixa novo do pátio X', 'cash', 'BRL', 0, 'active', true) RETURNING id`,
+      w.tenantId,
+    );
+    const { arm, gate } = barrier(w.a1.userId);
+    lockArm = arm;
+    const pending = call(w.a1, "POST", `${charges(p.id)}/settle`, settleBody(w));
+    await reachedOrFailed(gate, pending, "a baixa"); // pátio FOR SHARE e conta lida; nada escrito ainda
+    let updated = false;
+    const update = admin
+      .$executeRawUnsafe(
+        `UPDATE yards SET financial_account_id = $1::uuid /* grv-pi-11 troca-conta */ WHERE tenant_id = $2::uuid AND id = $3::uuid`,
+        newAccount,
+        w.tenantId,
+        w.yardX,
+      )
+      .then(() => {
+        updated = true;
+      });
+    // A troca tem de ficar ESPERANDO a trava do pátio enquanto a baixa está aberta (observado no catálogo, sem relógio).
+    let waiting = false;
+    for (let round = 0; round < 500 && !waiting; round += 1) {
+      assert.equal(updated, false, "a troca da conta confirmou com a baixa aberta (não esperou a trava do pátio)");
+      const rows = (await admin.$queryRawUnsafe(
+        `SELECT count(*)::int AS n FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE '%grv-pi-11 troca-conta%'`,
+      )) as Array<{ n: number }>;
+      waiting = rows[0]!.n > 0;
+      if (!waiting) await new Promise((resolve) => setImmediate(resolve));
+    }
+    assert.equal(waiting, true, "a troca da conta não ficou esperando a trava do pátio");
+    assert.equal(updated, false);
+    gate.release();
+    const reply = await pending;
+    await update;
+    assert.equal(reply.status, 200, JSON.stringify(reply.body));
+    assert.equal(reply.body.data.settlement.accountId, w.account, "a baixa usou a conta lida sob a trava");
+    assert.equal(updated, true);
+
+    // Depois da troca, a conta antiga recusa e nada é gravado; a nova passa.
+    await seedCharge(w, p.id);
+    const before = await counts(w.tenantId);
+    const stale = await call(w.a1, "POST", `${charges(p.id)}/settle`, settleBody(w));
+    assert.equal(stale.status, 400, JSON.stringify(stale.body));
+    assert.equal(stale.body.error?.reason, "invalid_account_reference");
+    assert.deepEqual(await counts(w.tenantId), before, "a conta antiga não grava nada");
+    const fresh = await call(w.a1, "POST", `${charges(p.id)}/settle`, { ...settleBody(w), account_id: newAccount });
+    assert.equal(fresh.status, 200, JSON.stringify(fresh.body));
   });
 
   test("T-R3-DB-20 composição de entrada autorizada preserva soma, evento e replay", async () => {

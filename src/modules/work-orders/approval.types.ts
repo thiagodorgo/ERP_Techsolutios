@@ -7,6 +7,11 @@ export const APPROVAL_ENTITY_TYPES = [
   "legacy_archive_export",
   // B-LEG-M14-03P — promoção auditada de registro histórico a trabalho vivo (outro administrador decide).
   "legacy_archive_promotion",
+  // B-FROTA-COMPRAS (b)/(c), EMENDA 18/12 — cotação de compra (decisão por quem tem purchase_quotes:approve, com
+  // segregação) e pedido de compra (decisão do papel finance OU do administrador da organização; ver
+  // requiresFinanceDecision em approval.service.ts).
+  "purchase_quote",
+  "purchase_order",
 ] as const;
 
 export const APPROVAL_STATUSES = [

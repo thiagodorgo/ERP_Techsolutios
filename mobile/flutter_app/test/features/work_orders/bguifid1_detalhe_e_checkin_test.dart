@@ -386,7 +386,7 @@ void main() {
             of: find.byKey(const Key('detalhe-os-barra')),
             matching: find.text('Mapa'),
           ),
-          findsOneWidget,
+          findsNothing,
         );
         expect(find.text('Janela até 12:00 · 1h48 restante'), findsOneWidget);
         expect(find.text('17/11 · 10:00–12:00'), findsOneWidget);
