@@ -1105,7 +1105,7 @@ const _kDadosDesatualizados =
 // B-SAN3-14 — o aviso da trava diz qual vistoria falta (guincho); o fluxo do
 // prestador mantém o texto de hoje.
 String _lockTitle(_ExecData data) {
-  if (!data.isTow) return 'Checklist obrigatorio pendente';
+  if (!data.isTow) return 'Checklist obrigatório pendente';
   return data.isCollectionComplete
       ? 'Vistoria de entrega pendente'
       : 'Vistoria de coleta pendente';
@@ -1113,7 +1113,7 @@ String _lockTitle(_ExecData data) {
 
 String _lockMessage(_ExecData data) {
   if (!data.isTow) {
-    return 'Conclua o checklist obrigatorio antes de finalizar a OS.';
+    return 'Conclua o checklist obrigatório antes de finalizar a OS.';
   }
   return data.isCollectionComplete
       ? 'Conclua a vistoria de entrega antes de concluir a OS.'

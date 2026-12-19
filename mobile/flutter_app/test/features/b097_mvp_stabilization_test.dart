@@ -441,7 +441,7 @@ void main() {
         ),
       );
       expect(find.text('Sim'), findsOneWidget);
-      expect(find.text('Nao'), findsOneWidget);
+      expect(find.text('Não'), findsOneWidget);
       expect(find.text('N/A'), findsOneWidget);
     });
 
@@ -526,7 +526,7 @@ void main() {
         ),
       );
       expect(
-        find.textContaining('Este tipo de pergunta ainda nao e suportado'),
+        find.textContaining('Este tipo de pergunta ainda não é suportado'),
         findsOneWidget,
       );
     });

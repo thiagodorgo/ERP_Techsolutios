@@ -71,7 +71,7 @@ class WorkOrderOperationalMapScreen extends ConsumerWidget {
                   title: const Text('Mapa operacional simples conectado a OS'),
                   subtitle: Text(
                     workOrder == null
-                        ? 'Selecione uma OS para visualizar ponto de atendimento e ultimo fix do tecnico.'
+                        ? 'Selecione uma OS para visualizar ponto de atendimento e último fix do técnico.'
                         : '${workOrder.code} - ${workOrder.customerName}',
                   ),
                 ),
@@ -164,10 +164,10 @@ class _OperationalLocationCardState
             'Não foi possível obter a localização deste aparelho.';
       } else {
         await service.syncTenant(widget.session.activeTenant.tenantId);
-        _safeMessage = 'Localizacao operacional enfileirada para sync.';
+        _safeMessage = 'Localização operacional enfileirada para sync.';
       }
     } catch (_) {
-      _safeMessage = 'Nao foi possivel registrar a localizacao operacional.';
+      _safeMessage = 'Não foi possível registrar a localização operacional.';
     } finally {
       if (mounted) {
         setState(() {
@@ -210,7 +210,7 @@ class _OperationalLocationCardState
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        'Localizacao operacional',
+                        'Localização operacional',
                         style: Theme.of(context).textTheme.titleMedium,
                       ),
                     ),
@@ -244,15 +244,15 @@ class _OperationalLocationCardState
                 if (latest == null)
                   const Text('Nenhum fix operacional registrado nesta OS.')
                 else ...[
-                  Text('Ultimo fix: ${_fmtDate(latest.recordedAt)}'),
+                  Text('Último fix: ${_fmtDate(latest.recordedAt)}'),
                   if (latest.accuracyMeters != null)
                     Text(
-                      'Precisao: ${latest.accuracyMeters!.toStringAsFixed(1)} m',
+                      'Precisão: ${latest.accuracyMeters!.toStringAsFixed(1)} m',
                     ),
                   if (latest.syncedAt != null)
-                    Text('Ultimo envio: ${_fmtDate(latest.syncedAt!)}'),
+                    Text('Último envio: ${_fmtDate(latest.syncedAt!)}'),
                   if (latest.lastSafeError != null)
-                    Text('Ultima falha: ${latest.lastSafeError}'),
+                    Text('Última falha: ${latest.lastSafeError}'),
                 ],
                 if (_safeMessage != null) ...[
                   const SizedBox(height: 8),
@@ -273,7 +273,7 @@ class _OperationalLocationCardState
                                 ),
                               )
                             : const Icon(Icons.my_location_outlined),
-                        label: const Text('Enviar localizacao agora'),
+                        label: const Text('Enviar localização agora'),
                       ),
                     ),
                     const SizedBox(width: 8),
@@ -360,7 +360,7 @@ class _LocationPrivacyStatus extends StatelessWidget {
   Widget build(BuildContext context) {
     final current = status;
     if (current == null) {
-      return const Text('Verificando status de localizacao...');
+      return const Text('Verificando status de localização...');
     }
 
     return Column(
@@ -377,14 +377,14 @@ class _LocationPrivacyStatus extends StatelessWidget {
               status: current.consentAccepted ? 'success' : 'warning',
             ),
             OperationalStatusChip(
-              label: 'Permissao: ${current.permissionLabel}',
+              label: 'Permissão: ${current.permissionLabel}',
               status: _permissionTone(current.permissionLabel),
             ),
             if (current.serviceEnabled != null)
               OperationalStatusChip(
                 label: current.serviceEnabled!
-                    ? 'Servico ligado'
-                    : 'Servico desligado',
+                    ? 'Serviço ligado'
+                    : 'Serviço desligado',
                 status: current.serviceEnabled! ? 'success' : 'danger',
               ),
           ],
@@ -413,7 +413,7 @@ class _LocationPrivacyStatus extends StatelessWidget {
               OutlinedButton.icon(
                 onPressed: onOpenSettings,
                 icon: const Icon(Icons.settings_outlined),
-                label: const Text('Abrir configuracoes'),
+                label: const Text('Abrir configurações'),
               ),
           ],
         ),
@@ -461,7 +461,7 @@ class _OperationalMapPanel extends ConsumerWidget {
           if (latest != null)
             OperationalMapPoint(
               id: 'tech',
-              label: 'Tecnico',
+              label: 'Técnico',
               latitude: latest.latitude,
               longitude: latest.longitude,
             ),
@@ -494,7 +494,7 @@ class _OperationalMapPanel extends ConsumerWidget {
                   children: [
                     const OperationalStatusChip(label: 'OS', status: 'info'),
                     const OperationalStatusChip(
-                      label: 'Tecnico',
+                      label: 'Técnico',
                       status: 'warning',
                     ),
                     if (wo?.latitude == null || wo?.longitude == null)
@@ -504,7 +504,7 @@ class _OperationalMapPanel extends ConsumerWidget {
                       ),
                     if (latest == null)
                       const OperationalStatusChip(
-                        label: 'Sem fix do tecnico',
+                        label: 'Sem fix do técnico',
                         status: 'info',
                       ),
                   ],

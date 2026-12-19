@@ -149,10 +149,10 @@ class _ExpenseListScreenState extends ConsumerState<ExpenseListScreen> {
                             icon: Icons.receipt_long_outlined,
                             title: _group == _PcGroup.all
                                 ? 'Nenhuma Prestação de Contas local'
-                                : 'Nenhum relatorio nesta categoria',
+                                : 'Nenhum relatório nesta categoria',
                             message: _group == _PcGroup.all
                                 ? 'Crie uma prestação de contas para começar.'
-                                : 'Nenhum relatorio corresponde ao filtro selecionado.',
+                                : 'Nenhum relatório corresponde ao filtro selecionado.',
                             action: _group == _PcGroup.all && canCreate
                                 ? FilledButton(
                                     onPressed: () =>

@@ -218,7 +218,7 @@ class ErrorState extends StatelessWidget {
   Widget build(BuildContext context) {
     return EmptyState(
       icon: Icons.error_outline,
-      title: 'Nao foi possivel carregar',
+      title: 'Não foi possível carregar',
       message: message,
     );
   }
@@ -233,7 +233,7 @@ class OfflineState extends StatelessWidget {
       icon: Icons.cloud_off_outlined,
       title: 'Modo offline',
       message:
-          'Os dados locais continuam disponiveis e a fila sera sincronizada depois.',
+          'Os dados locais continuam disponíveis e a fila será sincronizada depois.',
     );
   }
 }
@@ -263,12 +263,12 @@ class NetworkStatusBanner extends StatelessWidget {
         ErpMobileTheme.danger,
         Icons.wifi_off_outlined,
         offlineMessage ??
-            'Modo offline — alteracoes serao sincronizadas ao reconectar.',
+            'Modo offline — alterações serão sincronizadas ao reconectar.',
       ),
       NetworkStatus.checking => (
         ErpMobileTheme.warning,
         Icons.sync_outlined,
-        'Verificando conexao...',
+        'Verificando conexão...',
       ),
       NetworkStatus.online ||
       NetworkStatus.unknown => (Colors.transparent, Icons.wifi, ''),
@@ -337,7 +337,7 @@ class PolicyViolationBanner extends StatelessWidget {
                 Icon(Icons.policy_outlined, color: ErpMobileTheme.danger),
                 SizedBox(width: 8),
                 Text(
-                  'Violacao de politica',
+                  'Violação de política',
                   style: TextStyle(fontWeight: FontWeight.w800),
                 ),
               ],

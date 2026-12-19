@@ -31,7 +31,7 @@ class ExpenseSubmitScreen extends ConsumerWidget {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   const ErrorState(
-                    message: 'Prestação de Contas nao encontrada.',
+                    message: 'Prestação de Contas não encontrada.',
                   ),
                   const SizedBox(height: 12),
                   FilledButton.icon(
@@ -123,9 +123,9 @@ class ExpenseSubmitScreen extends ConsumerWidget {
 
     return [
       _CheckItem(
-        label: 'Relatorio preenchido',
+        label: 'Relatório preenchido',
         ok: hasTitle,
-        detail: hasTitle ? null : 'Titulo obrigatorio',
+        detail: hasTitle ? null : 'Título obrigatório',
       ),
       _CheckItem(
         label: 'Itens adicionados',
@@ -135,23 +135,23 @@ class ExpenseSubmitScreen extends ConsumerWidget {
             : 'Adicione ao menos um item',
       ),
       _CheckItem(
-        label: 'Recibos obrigatorios',
+        label: 'Recibos obrigatórios',
         ok: receiptViolations.isEmpty,
         detail: receiptViolations.isEmpty
             ? 'Todos os recibos presentes'
             : '${receiptViolations.length} recibo(s) pendente(s)',
       ),
       _CheckItem(
-        label: 'Dentro da politica',
+        label: 'Dentro da política',
         ok: limitViolations.isEmpty,
         detail: limitViolations.isEmpty
             ? 'Nenhum limite excedido'
             : '${limitViolations.length} limite(s) excedido(s)',
       ),
       _CheckItem(
-        label: 'Status valido para envio',
+        label: 'Status válido para envio',
         ok: !alreadySubmitted,
-        detail: alreadySubmitted ? 'Relatorio ja submetido' : null,
+        detail: alreadySubmitted ? 'Relatório já submetido' : null,
       ),
     ];
   }

@@ -60,7 +60,7 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
     await repo.load();
     final schema = await repo.getSchema(widget.checklistId);
     if (schema == null) {
-      throw Exception('Schema nao encontrado: ${widget.checklistId}');
+      throw Exception('Schema não encontrado: ${widget.checklistId}');
     }
     // D-CHK-DISPATCH-CREATE — o guincheiro BAIXA a run pré-criada pelo despacho;
     // não a cria. Lista vazia = aguardando despacho.
@@ -167,7 +167,7 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
       if (mounted) {
         context.pop();
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Checklist concluido com sucesso.')),
+          const SnackBar(content: Text('Checklist concluído com sucesso.')),
         );
       }
     } catch (e) {
@@ -302,7 +302,7 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
               MobileScreenHeader(
                 title: schema.title,
                 subtitle: totalRequired > 0
-                    ? 'Obrigatorios: $answeredRequired/$totalRequired'
+                    ? 'Obrigatórios: $answeredRequired/$totalRequired'
                     : null,
                 onBack: () => Navigator.of(context).maybePop(),
                 trailing: MobilePill(
@@ -313,7 +313,7 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
               if (totalRequired > 0)
                 LinearProgressIndicator(
                   value: answeredRequired / totalRequired,
-                  semanticsLabel: 'Progresso dos campos obrigatorios',
+                  semanticsLabel: 'Progresso dos campos obrigatórios',
                 ),
               // B-LEG-M02-10c — estados da correção e do offline (pátio):
               // motivo/versões em PT-BR, aviso honesto de conflito e a marca
@@ -636,7 +636,7 @@ class _FieldCard extends StatelessWidget {
         controller: ctrl,
         decoration: const InputDecoration(
           border: OutlineInputBorder(),
-          hintText: 'Digite o numero',
+          hintText: 'Digite o número',
         ),
         keyboardType: const TextInputType.numberWithOptions(decimal: true),
         onChanged: (v) => onAnswer(
@@ -648,7 +648,7 @@ class _FieldCard extends StatelessWidget {
         ),
       ),
       MobileChecklistFieldType.boolean => SwitchListTile(
-        title: Text(answer?.boolValue == true ? 'Sim' : 'Nao'),
+        title: Text(answer?.boolValue == true ? 'Sim' : 'Não'),
         value: answer?.boolValue ?? false,
         contentPadding: EdgeInsets.zero,
         onChanged: (v) => onAnswer(
@@ -706,7 +706,7 @@ class _FieldCard extends StatelessWidget {
         controller: ctrl,
         decoration: const InputDecoration(
           border: OutlineInputBorder(),
-          hintText: 'Adicione observacoes',
+          hintText: 'Adicione observações',
         ),
         maxLines: 4,
         onChanged: (v) => onAnswer(
@@ -735,7 +735,7 @@ class _FieldCard extends StatelessWidget {
           '/checklists/$checklistId/run/acknowledgement?runId=$runId',
         ),
         icon: const Icon(Icons.verified_user_outlined),
-        label: const Text('Registrar ciencia'),
+        label: const Text('Registrar ciência'),
       ),
       MobileChecklistFieldType.signature => _SignatureField(
         field: field,
@@ -823,7 +823,7 @@ class _VehicleSelectorFieldState extends State<_VehicleSelectorField> {
       children: [
         InputDecorator(
           decoration: const InputDecoration(
-            labelText: 'Tipo de veiculo',
+            labelText: 'Tipo de veículo',
             border: OutlineInputBorder(),
             contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 4),
           ),
@@ -854,7 +854,7 @@ class _VehicleSelectorFieldState extends State<_VehicleSelectorField> {
         ),
         const SizedBox(height: 12),
         Text(
-          'Vista do veiculo',
+          'Vista do veículo',
           style: Theme.of(
             context,
           ).textTheme.labelMedium?.copyWith(fontWeight: FontWeight.w600),
