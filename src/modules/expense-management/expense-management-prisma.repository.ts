@@ -2,6 +2,9 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
 import { canAccessScopedResource, resolveActorAccessScope } from "../core-saas/access-scope/user-access-scope.js";
+import { PrismaFuelLogRepository } from "../fuel-logs/fuel-log-prisma.repository.js";
+import { FuelLogService } from "../fuel-logs/fuel-log.service.js";
+import { FuelLogError } from "../fuel-logs/fuel-log.types.js";
 import {
   SyncActionAlreadyClaimedError,
   findCompatibleSyncReceipts,
@@ -617,23 +620,34 @@ async function routeExpenseDestination(
     if (!Number.isSafeInteger(odometer)) {
       throw new ExpenseManagementError(422, "EXPENSE_INVALID", "invalid_odometer", "odometerKm must be a whole number supported by Fleet.");
     }
-    const fuelLog = await tx.fuelLog.create({
-      data: {
-        tenant_id: input.tenantId,
-        vehicle_id: vehicleId,
-        work_order_id: report.work_order_id,
-        fueled_at: input.spentAt,
-        liters: input.fuelLiters,
-        total_value: input.amount,
-        odometer,
-        station: input.vendorName ?? null,
-        station_type: "external",
-        notes: input.notes ?? null,
-        created_by: input.actorUserId,
-        updated_by: input.actorUserId,
-      },
-      select: { id: true },
+    // EMENDA A-970-02 — o abastecimento passa pelo serviço de Frota, com o repositório preso à MESMA transação do
+    // sync: herda a RN-ABA-05 (odômetro regressivo → 422 `odometer_regressive`, o mesmo código da Frota) e tudo
+    // reverte junto. O RDV não expõe `ignore_previous_odometer`: o técnico de campo não desliga a regra.
+    const fuelLogService = new FuelLogService(new PrismaFuelLogRepository(tx), {
+      resolveVehicle: async (actor, id) =>
+        (await tx.vehicle.findFirst({ where: { tenant_id: actor.tenantId, id }, select: { id: true } })) !== null,
     });
+    let fuelLog: Awaited<ReturnType<FuelLogService["create"]>>["fuelLog"];
+    try {
+      ({ fuelLog } = await fuelLogService.create(
+        { tenantId: input.tenantId, userId: input.actorUserId, roles: [], permissions: [] },
+        {
+          vehicle_id: vehicleId,
+          work_order_id: report.work_order_id ?? undefined,
+          fueled_at: input.spentAt,
+          liters: input.fuelLiters,
+          total_value: input.amount,
+          odometer,
+          station: input.vendorName,
+          notes: input.notes,
+        },
+      ));
+    } catch (error) {
+      if (error instanceof FuelLogError) {
+        throw new ExpenseManagementError(error.statusCode, error.code, error.reason, error.message);
+      }
+      throw error;
+    }
     fleetEffect = { kind: "fuel_log", id: fuelLog.id };
   } else {
     if (!input.damageDescription) {

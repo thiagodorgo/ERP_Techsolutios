@@ -199,6 +199,36 @@ if (!connectionString) {
     );
     assert.deepEqual(await h.footprint(t.tenantId), before, "erro de destino: zero estado parcial");
   });
+
+  // A-970-02 (EMENDA A-970-02 do plano) — o abastecimento do RDV passa pelo serviço de Frota e herda a RN-ABA-05.
+  test("[CA-02] odômetro regressivo pelo RDV é recusado como na Frota (RN-ABA-05, A-970-02)", async () => {
+    const t = await h.seedTenant("t02-odo", ["vehicles"]);
+    const reportId = await h.createReport(t, t.tech);
+    const [first] = await h.sync(t.tech, [
+      h.itemAction(randomUUID(), reportId, { categoryKey: "fuel", amount: 100, vehicleId: t.vehicleId, fuelLiters: "10", odometerKm: "1000" }),
+    ]);
+    assert.equal(first?.status, "processed", JSON.stringify(first));
+
+    const before = await h.footprint(t.tenantId);
+    await assert.rejects(
+      h.sync(t.tech, [
+        h.itemAction(randomUUID(), reportId, { categoryKey: "fuel", amount: 100, vehicleId: t.vehicleId, fuelLiters: "10", odometerKm: "500" }),
+      ]),
+      (error: unknown) => isDomainError(error, 422, "odometer_regressive")
+        && (error as { code?: unknown }).code === "FUEL_LOG_INVALID",
+      "odômetro menor que o anterior → 422 odometer_regressive, o mesmo código da Frota",
+    );
+    assert.deepEqual(await h.footprint(t.tenantId), before, "nada do item regressivo persiste");
+    const odometers = (await h.admin.fuelLog.findMany({ where: { tenant_id: t.tenantId }, select: { odometer: true } }))
+      .map((row: { odometer: number }) => row.odometer);
+    assert.deepEqual(odometers, [1000], "só o primeiro abastecimento existe");
+
+    // Igual ao anterior é aceito (a regra é "não menor").
+    const [same] = await h.sync(t.tech, [
+      h.itemAction(randomUUID(), reportId, { categoryKey: "fuel", amount: 100, vehicleId: t.vehicleId, fuelLiters: "10", odometerKm: "1000" }),
+    ]);
+    assert.equal(same?.status, "processed", JSON.stringify(same));
+  });
 }
 
 function isDomainError(error: unknown, statusCode: number, reason: string): boolean {

@@ -26,11 +26,6 @@
     },
     {
       "kind": "add",
-      "key": "L1\tsrc/modules/expense-management/expense-management-prisma.repository.ts\t-.routeExpenseDestination\ttx.fuelLog\tfuelLog.create\tfuel_logs\tPARAMETRO(tx)\t×1",
-      "reason": "B-FROTA-RDV (D-DONO-1612-RDV-DESTINO-POR-MODULO): cria o FuelLog da Frota na mesma transação do item, com `tenant_id` da claim. O `tx` é o do `PrismaExpenseManagementRepository` ligado à transação RLS de `withSyncTransaction`/`withTenantRls` (setter do GUC da organização como primeira instrução); filtro `tenant_id` da claim no WHERE/data."
-    },
-    {
-      "kind": "add",
       "key": "L1\tsrc/modules/expense-management/expense-management-prisma.repository.ts\t-.routeExpenseDestination\ttx.impoundProcess\timpoundProcess.findFirst\timpound_processes\tPARAMETRO(tx)\t×1",
       "reason": "B-FROTA-RDV (D-DONO-1612-RDV-DESTINO-POR-MODULO): lê pátio/filial do processo ligado à OS do RDV para `canAccessScopedResource`. O `tx` é o do `PrismaExpenseManagementRepository` ligado à transação RLS de `withSyncTransaction`/`withTenantRls` (setter do GUC da organização como primeira instrução); filtro `tenant_id` da claim no WHERE/data."
     },
@@ -43,6 +38,16 @@
       "kind": "add",
       "key": "L1\tsrc/modules/expense-management/expense-management-prisma.repository.ts\t-.routeExpenseDestination\ttx.workOrder\tworkOrder.findFirst\twork_orders\tPARAMETRO(tx)\t×1",
       "reason": "B-FROTA-RDV (D-DONO-1612-RDV-DESTINO-POR-MODULO): lê a equipe da OS do RDV para `canAccessScopedResource`. O `tx` é o do `PrismaExpenseManagementRepository` ligado à transação RLS de `withSyncTransaction`/`withTenantRls` (setter do GUC da organização como primeira instrução); filtro `tenant_id` da claim no WHERE/data."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/expense-management/expense-management-prisma.repository.ts\t-.routeExpenseDestination\ttx.vehicle\tvehicle.findFirst\tvehicles\tPARAMETRO(tx)\t×1",
+      "reason": "B-FROTA-RDV (EMENDA A-970-02): o `resolveVehicle` do `FuelLogService` lê a viatura por `{ tenant_id, id }` (o mesmo filtro tenant-first do serviço de Frota). O `tx` é o do `PrismaExpenseManagementRepository` ligado à transação RLS de `withSyncTransaction`/`withTenantRls` (setter do GUC da organização como primeira instrução); filtro `tenant_id` da claim no WHERE/data."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/expense-management/expense-management-prisma.repository.ts\tnew PrismaFuelLogRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "B-FROTA-RDV (EMENDA A-970-02): o abastecimento do RDV passa pelo `FuelLogService` com o repositório da Frota preso à MESMA transação do item (herda a RN-ABA-05); toda escrita/leitura do repositório filtra por `tenant_id`. O `tx` é o do `PrismaExpenseManagementRepository` ligado à transação RLS de `withSyncTransaction`/`withTenantRls` (setter do GUC da organização como primeira instrução); filtro `tenant_id` da claim no WHERE/data."
     }
   ]
 }
