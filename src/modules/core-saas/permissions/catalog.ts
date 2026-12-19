@@ -478,6 +478,21 @@ export function applyLegacyMediaUploadBornBlock<T extends string>(permissions: r
   return permissions.filter((permission) => !LEGACY_MEDIA_UPLOAD_ADMIN_BORN_BLOCKED.has(permission as Permission));
 }
 
+// B-J4-FINANCEIRO-DIA (plano-B-J4-FINANCEIRO-DIA, EMENDA R2) — `financial_entries:reverse` (Estornar) nasce
+// bloqueada para super_admin e platform_admin no efetivo FINAL (papel, união de papéis e grant `allow`).
+// Alex mantém o direito (decisoes-dono.md:1204-1206: "Só Admin da org mantém"): tenant_admin, finance e
+// legacy_finance ficam intocados — os dois últimos por lista explícita de papel de negócio. super_admin/
+// platform_admin respondem 403. Papel misto super_admin+tenant_admin continua bloqueado (basta um papel
+// bloqueado entre os do ator). O par persistente é entregue pela migração DELETE correspondente.
+export const FINANCIAL_ENTRIES_REVERSE_ADMIN_BORN_BLOCKED: ReadonlySet<Permission> = new Set<Permission>([
+  "financial_entries:reverse",
+]);
+export const FINANCIAL_ENTRIES_REVERSE_BORN_BLOCKED_ROLES: ReadonlySet<Role> = new Set<Role>(["super_admin", "platform_admin"]);
+export function applyFinancialEntriesReverseBornBlock<T extends string>(permissions: readonly T[], roles: readonly string[]): T[] {
+  if (!roles.some((role) => FINANCIAL_ENTRIES_REVERSE_BORN_BLOCKED_ROLES.has(role as Role))) return [...permissions];
+  return permissions.filter((permission) => !FINANCIAL_ENTRIES_REVERSE_ADMIN_BORN_BLOCKED.has(permission as Permission));
+}
+
 // Permissões que NUNCA entram por papel (nem super_admin/platform_admin): só o administrador da
 // organização concede a uma pessoa, dentro da própria organização, com motivo, vigência e expiração.
 export const DELEGATED_ONLY_PERMISSIONS = [
@@ -506,6 +521,7 @@ export const DEFAULT_ADMIN_PERMISSIONS: Permission[] = PERMISSION_CATALOG.filter
     !(DELEGATED_ONLY_PERMISSIONS as readonly string[]).includes(key) &&
     key !== "legacy_import:write" &&
     !LEGACY_MEDIA_UPLOAD_ADMIN_BORN_BLOCKED.has(key) &&
+    !FINANCIAL_ENTRIES_REVERSE_ADMIN_BORN_BLOCKED.has(key) &&
     !M01_ADMIN_BORN_BLOCKED.has(key) &&
     key !== "mobile:tow:intake" &&
     key !== "auction:send_lot" &&
@@ -717,16 +733,22 @@ function insertAfter(
 
 // B-GRV-MIGRACAO-MIDIA — `legacy_import:media_upload` sai de DEFAULT_ADMIN_PERMISSIONS (born-block) e volta SÓ para
 // tenant_admin por inserção nominal logo após `legacy_import:write` (decisoes-dono.md:1742).
+// B-J4-FINANCEIRO-DIA — `financial_entries:reverse` também sai de DEFAULT_ADMIN_PERMISSIONS (born-block) e volta SÓ
+// para tenant_admin por inserção nominal logo após `financial_entries:update` (decisoes-dono.md:1204-1206).
 const TENANT_ADMIN_PERMISSIONS = insertAfter(
   insertAfter(
-    withoutPresentationAdminKeys(
-      DEFAULT_ADMIN_PERMISSIONS.filter((permission) => !permission.startsWith("platform:")),
+    insertAfter(
+      withoutPresentationAdminKeys(
+        DEFAULT_ADMIN_PERMISSIONS.filter((permission) => !permission.startsWith("platform:")),
+      ),
+      "legacy_import:write",
+      "legacy_import:read_reconciliation",
     ),
+    "legacy_import:media_upload",
     "legacy_import:write",
-    "legacy_import:read_reconciliation",
   ),
-  "legacy_import:media_upload",
-  "legacy_import:write",
+  "financial_entries:reverse",
+  "financial_entries:update",
 );
 
 // Distribuição aprovada das 4 chaves (PLANO/M05.md:330-352, R-1866): 28 pares não-administradores + tenant_admin
@@ -1854,7 +1876,13 @@ export function resolvePermissionsForRoles(
 ): Permission[] {
   // EMENDA 2 (B-LEG-M05-08a): o born-block é aplicado à UNIÃO, não por papel — papel misto não o contorna.
   return applyM01AdminBornBlock(
-    applyLegacyMediaUploadBornBlock(applyPresentationBornBlock(uniquePermissions(roles.flatMap((role) => [...ROLE_PERMISSIONS[role]])), roles), roles),
+    applyLegacyMediaUploadBornBlock(
+      applyFinancialEntriesReverseBornBlock(
+        applyPresentationBornBlock(uniquePermissions(roles.flatMap((role) => [...ROLE_PERMISSIONS[role]])), roles),
+        roles,
+      ),
+      roles,
+    ),
     roles,
   );
 }

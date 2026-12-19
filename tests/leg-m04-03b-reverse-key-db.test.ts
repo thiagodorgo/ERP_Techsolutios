@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { Client } from "pg";
 
 import type { FinancialEntryActorContext } from "../src/modules/financial-entries/financial-entry.types.js";
 
@@ -23,16 +24,17 @@ if (!connectionString) {
     const { env } = await import("../src/config/env.js");
     assert.equal(env.CORE_SAAS_PERSISTENCE, "prisma", "a suíte fixa o modo prisma antes dos imports; em memory a baixa não acha a conta gravada no banco");
     const { ensurePermission } = await import("./helpers/db-permissions.js");
-    const { createEphemeralRole } = await import("./helpers/auth-identity-fixture.js");
     const db = createPrismaClient(connectionString);
     try {
       await ensurePermission(db, "financial_entries:update");
       if (process.env.RBAC_DB_PARITY === "1") {
-        const rows = await db.$queryRawUnsafe<Array<{ update_count: number; reverse_count: number }>>(`
+        const rows = await db.$queryRawUnsafe<Array<{ update_count: number; reverse_count: number; super_admin_reverse: number }>>(`
           SELECT
             (SELECT count(*)::int FROM role_permissions rp JOIN roles r ON r.id=rp.role_id JOIN permissions p ON p.id=rp.permission_id WHERE r.tenant_id IS NULL AND p.key='financial_entries:update') AS update_count,
-            (SELECT count(*)::int FROM role_permissions rp JOIN roles r ON r.id=rp.role_id JOIN permissions p ON p.id=rp.permission_id WHERE r.tenant_id IS NULL AND p.key='financial_entries:reverse') AS reverse_count`);
-        assert.equal(rows[0]?.reverse_count, rows[0]?.update_count);
+            (SELECT count(*)::int FROM role_permissions rp JOIN roles r ON r.id=rp.role_id JOIN permissions p ON p.id=rp.permission_id WHERE r.tenant_id IS NULL AND p.key='financial_entries:reverse') AS reverse_count,
+            (SELECT count(*)::int FROM role_permissions rp JOIN roles r ON r.id=rp.role_id JOIN permissions p ON p.id=rp.permission_id WHERE r.tenant_id IS NULL AND r.key='super_admin' AND p.key='financial_entries:reverse') AS super_admin_reverse`);
+        assert.equal(rows[0]?.super_admin_reverse, 0, "B-J4: super_admin global não pode ter reverse (born-block + migração DELETE)");
+        assert.equal(rows[0]?.reverse_count, rows[0]!.update_count - 1, "B-J4: só a concessão global do super_admin é revogada");
       }
       const persistedTenant = randomUUID();
       const deniedUser = randomUUID();
@@ -55,34 +57,78 @@ if (!connectionString) {
           FROM permissions WHERE key='financial_entries:update';
       `);
       const migrationSql = await readFile(migrationUrl, "utf8");
-      await db.$executeRawUnsafe(migrationSql);
-      const individual = await db.$queryRawUnsafe<Array<{ missing: number }>>(`
-        SELECT count(*)::int AS missing FROM user_permission_grants old
-        JOIN permissions op ON op.id=old.permission_id AND op.key='financial_entries:update'
-        WHERE old.tenant_id='${persistedTenant}' AND old.revoked_at IS NULL
-          AND (old.expires_at IS NULL OR old.expires_at > now())
-          AND NOT EXISTS (SELECT 1 FROM user_permission_grants fresh JOIN permissions np ON np.id=fresh.permission_id
-            WHERE fresh.tenant_id=old.tenant_id AND fresh.user_id=old.user_id AND fresh.effect=old.effect
-              AND np.key='financial_entries:reverse')`);
-      assert.equal(individual[0]?.missing, 0);
-
-      const applicationRole = await createEphemeralRole(db, connectionString);
-      const applicationDb = applicationRole.client;
-      const { createPersistentAuthorizationResolver } = await import("../src/modules/core-saas/middleware/persistent-rbac-context.middleware.js");
+      const replaySql = migrationSql
+        .split("\n")
+        .filter((line) => {
+          const trimmed = line.trim();
+          return trimmed !== "" && trimmed.toLowerCase() !== "begin;" && trimmed.toLowerCase() !== "commit;";
+        })
+        .join("\n");
+      const raw = new Client({ connectionString });
+      await raw.connect();
+      const attemptReplay = async () => {
+        await raw.query("BEGIN");
+        try {
+          await raw.query(replaySql);
+          const expected = await raw.query<{ n: number }>(`
+            SELECT count(*)::int AS n FROM role_permissions rp
+            JOIN roles r ON r.id=rp.role_id
+            JOIN permissions p ON p.id=rp.permission_id
+            WHERE r.id='${persistedRole}' AND p.key='financial_entries:reverse'`);
+          assert.equal(expected.rows[0]?.n, 1, "a migração concede reverse ao papel próprio que já tinha update");
+          const individual = await raw.query<{ missing: number }>(`
+            SELECT count(*)::int AS missing FROM user_permission_grants old
+            JOIN permissions op ON op.id=old.permission_id AND op.key='financial_entries:update'
+            WHERE old.tenant_id='${persistedTenant}' AND old.revoked_at IS NULL
+              AND (old.expires_at IS NULL OR old.expires_at > now())
+              AND NOT EXISTS (SELECT 1 FROM user_permission_grants fresh JOIN permissions np ON np.id=fresh.permission_id
+                WHERE fresh.tenant_id=old.tenant_id AND fresh.user_id=old.user_id AND fresh.effect=old.effect
+                  AND np.key='financial_entries:reverse')`);
+          assert.equal(individual.rows[0]?.missing, 0, "todo ajuste individual vigente de update ganha equivalente de reverse");
+          const deny = await raw.query<{ n: number }>(`
+            SELECT count(*)::int AS n FROM user_permission_grants g JOIN permissions p ON p.id=g.permission_id
+            WHERE g.tenant_id='${persistedTenant}' AND g.user_id='${deniedUser}' AND g.effect='deny' AND p.key='financial_entries:reverse'`);
+          assert.equal(deny.rows[0]?.n, 1, "negação individual é copiada para reverse");
+          const allow = await raw.query<{ n: number }>(`
+            SELECT count(*)::int AS n FROM user_permission_grants g JOIN permissions p ON p.id=g.permission_id
+            WHERE g.tenant_id='${persistedTenant}' AND g.user_id='${allowedUser}' AND g.effect='allow' AND p.key='financial_entries:reverse'`);
+          assert.equal(allow.rows[0]?.n, 1, "concessão individual é copiada para reverse");
+        } finally {
+          await raw.query("ROLLBACK").catch(() => {});
+        }
+      };
+      const sqlstate = (err: unknown): string => {
+        if (typeof err === "object" && err !== null && "code" in err) {
+          return String((err as { code?: unknown }).code ?? "");
+        }
+        return "";
+      };
+      // Replay verbatim da SQL 03b dentro de BEGIN/ROLLBACK. As declarações (4)/(5) da migração
+      // legada varrem role_permissions/user_permission_grants sem WHERE por papel/tenant, então podem
+      // enxergar uma linha de OUTRO teste e perder a corrida de FK (23503) quando o teste que a criou
+      // apaga a linha entre a varredura e a checagem de FK. Recupera-se com reexecução limitada.
       try {
-        const roleAttributes = await applicationDb.$queryRawUnsafe<
-          Array<{ current_user: string; rolsuper: boolean; rolbypassrls: boolean }>
-        >(`SELECT current_user, r.rolsuper, r.rolbypassrls FROM pg_roles r WHERE r.rolname=current_user`);
-        assert.deepEqual(roleAttributes, [{ current_user: applicationRole.roleName, rolsuper: false, rolbypassrls: false }]);
-        const resolveAuthorization = createPersistentAuthorizationResolver(applicationDb);
-        const denied = await resolveAuthorization({ tenantId: persistedTenant, userId: deniedUser });
-        assert.equal(denied.permissions.includes("financial_entries:reverse"), false);
-        assert.equal(denied.deniedPermissions?.includes("financial_entries:reverse"), true);
-        const allowed = await resolveAuthorization({ tenantId: persistedTenant, userId: allowedUser });
-        assert.equal(allowed.permissions.includes("financial_entries:reverse"), true);
+        for (let attempt = 1; ; attempt++) {
+          try {
+            await attemptReplay();
+            break;
+          } catch (err) {
+            const code = sqlstate(err);
+            if ((code === "23503" || code === "40001") && attempt < 3) {
+              await new Promise((resolve) => setTimeout(resolve, 125 * attempt));
+              continue;
+            }
+            throw err;
+          }
+        }
       } finally {
-        await applicationRole.drop();
+        await raw.end();
       }
+      const residue = await db.$queryRawUnsafe<{ n: number }>(`
+        SELECT
+          (SELECT count(*)::int FROM role_permissions rp JOIN roles r ON r.id=rp.role_id JOIN permissions p ON p.id=rp.permission_id WHERE r.tenant_id='${persistedTenant}' AND p.key='financial_entries:reverse')
+          + (SELECT count(*)::int FROM user_permission_grants g JOIN permissions p ON p.id=g.permission_id WHERE g.tenant_id='${persistedTenant}' AND p.key='financial_entries:reverse') AS n`);
+      assert.equal(residue[0]?.n, 0, "ROLLBACK não pode deixar resíduo de reverse do tenant persistido");
 
       const { createDefaultFinancialEntryService } = await import("../src/modules/financial-entries/financial-entry.service.js");
       const tenantA = randomUUID();

@@ -49,25 +49,71 @@ if (!connectionString) {
       const before = await db.$queryRawUnsafe<Array<{ indexname: string; indexdef: string }>>(
         "SELECT indexname,indexdef FROM pg_indexes WHERE schemaname='public' AND tablename='financial_entries' ORDER BY indexname",
       );
-      await db.$executeRawUnsafe(sql);
-      const roleCopies = await db.$queryRawUnsafe<Array<{ permission_key: string }>>(`
-        SELECT p.key AS permission_key FROM role_permissions rp JOIN permissions p ON p.id=rp.permission_id
-        WHERE rp.role_id='${roleId}' ORDER BY p.key`);
-      assert.deepEqual(roleCopies.map((row) => row.permission_key).filter((key) => key.startsWith("financial_entries:")), ["financial_entries:reverse", "financial_entries:update"]);
-      const copied = await db.$queryRawUnsafe<Array<{ user_id: string; effect: string; reason: string }>>(`
-        SELECT g.user_id::text,g.effect,g.reason FROM user_permission_grants g JOIN permissions p ON p.id=g.permission_id
-        WHERE g.tenant_id='${tenantId}' AND p.key='financial_entries:reverse' ORDER BY g.user_id::text`);
-      assert.deepEqual(new Set(copied.map((row) => row.user_id)), new Set([actorIds[0], actorIds[1], actorIds[4]]));
-      assert.equal(copied.find((row) => row.user_id === actorIds[0])?.effect, "allow");
-      assert.equal(copied.find((row) => row.user_id === actorIds[1])?.effect, "deny");
-      assert.equal(copied.every((row) => row.reason.startsWith("[B-LEG-M04-03b: copiada de financial_entries:update] ")), true);
-      const countsBeforeReplay = { roles: roleCopies.length, grants: copied.length };
-      await db.$executeRawUnsafe(sql);
-      const countsAfterReplay = await db.$queryRawUnsafe<Array<{ roles: number; grants: number }>>(`
+      const replaySql = sql
+        .split("\n")
+        .filter((line) => {
+          const trimmed = line.trim();
+          return trimmed !== "" && trimmed.toLowerCase() !== "begin;" && trimmed.toLowerCase() !== "commit;";
+        })
+        .join("\n");
+      const raw = new Client({ connectionString });
+      await raw.connect();
+      const attemptReplay = async () => {
+        await raw.query("BEGIN");
+        try {
+          await raw.query(replaySql);
+          const roleCopies = await raw.query<{ permission_key: string }>(`
+            SELECT p.key AS permission_key FROM role_permissions rp JOIN permissions p ON p.id=rp.permission_id
+            WHERE rp.role_id='${roleId}' ORDER BY p.key`);
+          assert.deepEqual(roleCopies.rows.map((row) => row.permission_key).filter((key) => key.startsWith("financial_entries:")), ["financial_entries:reverse", "financial_entries:update"]);
+          const copied = await raw.query<{ user_id: string; effect: string; reason: string }>(`
+            SELECT g.user_id::text,g.effect,g.reason FROM user_permission_grants g JOIN permissions p ON p.id=g.permission_id
+            WHERE g.tenant_id='${tenantId}' AND p.key='financial_entries:reverse' ORDER BY g.user_id::text`);
+          assert.deepEqual(new Set(copied.rows.map((row) => row.user_id)), new Set([actorIds[0], actorIds[1], actorIds[4]]));
+          assert.equal(copied.rows.find((row) => row.user_id === actorIds[0])?.effect, "allow");
+          assert.equal(copied.rows.find((row) => row.user_id === actorIds[1])?.effect, "deny");
+          assert.equal(copied.rows.every((row) => row.reason.startsWith("[B-LEG-M04-03b: copiada de financial_entries:update] ")), true);
+          const countsBeforeReplay = { roles: roleCopies.rows.length, grants: copied.rows.length };
+          await raw.query(replaySql);
+          const countsAfterReplay = await raw.query<{ roles: number; grants: number }>(`
+            SELECT
+              (SELECT count(*)::int FROM role_permissions WHERE role_id='${roleId}') AS roles,
+              (SELECT count(*)::int FROM user_permission_grants WHERE tenant_id='${tenantId}' AND permission_id=(SELECT id FROM permissions WHERE key='financial_entries:reverse')) AS grants`);
+          assert.deepEqual(countsAfterReplay.rows[0], countsBeforeReplay);
+        } finally {
+          await raw.query("ROLLBACK").catch(() => {});
+        }
+      };
+      const sqlstate = (err: unknown): string => {
+        if (typeof err === "object" && err !== null && "code" in err) {
+          return String((err as { code?: unknown }).code ?? "");
+        }
+        return "";
+      };
+      // Mesma exposição de FK do T6: as declarações (4)/(5) da migração legada são varreduras GLOBAIS
+      // e podem perder a corrida (23503) com a limpeza de outro teste concorrente.
+      try {
+        for (let attempt = 1; ; attempt++) {
+          try {
+            await attemptReplay();
+            break;
+          } catch (err) {
+            const code = sqlstate(err);
+            if ((code === "23503" || code === "40001") && attempt < 3) {
+              await new Promise((resolve) => setTimeout(resolve, 125 * attempt));
+              continue;
+            }
+            throw err;
+          }
+        }
+      } finally {
+        await raw.end();
+      }
+      const residue = await db.$queryRawUnsafe<{ n: number }>(`
         SELECT
-          (SELECT count(*)::int FROM role_permissions WHERE role_id='${roleId}') AS roles,
-          (SELECT count(*)::int FROM user_permission_grants WHERE tenant_id='${tenantId}' AND permission_id=(SELECT id FROM permissions WHERE key='financial_entries:reverse')) AS grants`);
-      assert.deepEqual(countsAfterReplay[0], countsBeforeReplay);
+          (SELECT count(*)::int FROM role_permissions rp JOIN roles r ON r.id=rp.role_id JOIN permissions p ON p.id=rp.permission_id WHERE r.tenant_id='${tenantId}' AND p.key='financial_entries:reverse')
+          + (SELECT count(*)::int FROM user_permission_grants g JOIN permissions p ON p.id=g.permission_id WHERE g.tenant_id='${tenantId}' AND p.key='financial_entries:reverse') AS n`);
+      assert.equal(residue[0]?.n, 0, "ROLLBACK não pode deixar resíduo de reverse do tenant do drill");
       const after = await db.$queryRawUnsafe<Array<{ indexname: string; indexdef: string }>>(
         "SELECT indexname,indexdef FROM pg_indexes WHERE schemaname='public' AND tablename='financial_entries' ORDER BY indexname",
       );

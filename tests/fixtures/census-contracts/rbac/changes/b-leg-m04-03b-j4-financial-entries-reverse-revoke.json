@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m04-03b-j4-financial-entries-reverse-revoke",
+  "reason": "Reverso parcial da B-LEG-M04-03b: o estorno de lançamento de caixa deixa de caber a super_admin e platform_admin; só o Admin da organização mantém (decisoes-dono.md:1204-1206). tenant_admin, finance e legacy_finance ficam intocados.",
+  "decisionRef": "B-J4-FINANCEIRO-DIA",
+  "operations": [
+    { "kind": "revoke", "role": "super_admin", "permission": "financial_entries:reverse", "supersedes": "b-leg-m04-03b-financial-entries-reverse" },
+    { "kind": "revoke", "role": "platform_admin", "permission": "financial_entries:reverse", "supersedes": "b-leg-m04-03b-financial-entries-reverse" }
+  ]
+}

@@ -13,11 +13,12 @@ import { useFinancialSummary } from "../dashboard/useFinancialSummary";
 import { useFinancialCategories } from "../classifications/useFinancialCategories";
 import { BaixaForm } from "../entries/components/BaixaForm";
 import { ConciliarForm } from "../entries/components/ConciliarForm";
+import { EditTitleForm } from "../entries/components/EditTitleForm";
 import { LancamentoAvulsoForm } from "../entries/components/LancamentoAvulsoForm";
 import { financeErrorMessage, financeErrorReason } from "../entries/finance-errors";
 import type { EntriesAggregateQuery, FinancialEntry } from "../entries/financial-entries.types";
 import { useEntriesAggregate } from "../entries/useEntriesAggregate";
-import { reconcilePayloadFor, useFinanceActions } from "../entries/useFinanceActions";
+import { formatMoneyInput, parseMoneyInput, reconcilePayloadFor, useFinanceActions } from "../entries/useFinanceActions";
 import { useFinancialEntries } from "../entries/useFinancialEntries";
 import { useReconciliationPolicy } from "../entries/useReconciliationPolicy";
 import type { FinancialTitle } from "../titles/financial-titles.types";
@@ -62,6 +63,12 @@ export function FinanceiroPage() {
     unlinkCheque: can("cheques:unlink_title"),
     // E2/R5: cancelar o cheque já desvinculado — o gate exato da rota POST /cheques/:id/cancel.
     cancelCheque: can("cheques:update"),
+    // B-J4-FINANCEIRO-DIA: estorno segue a permissão efetiva `financial_entries:reverse` (nunca o nome do papel).
+    // super_admin/platform_admin ficam sem ela (catálogo em modo memória + DELETE migration + censo).
+    reverse: can("financial_entries:reverse"),
+    deleteEntry: can("financial_entries:update"),
+    updateTitle: can("financial_titles:update"),
+    deleteTitle: can("financial_titles:delete"),
   };
 
   const summary = useFinancialSummary();
@@ -154,6 +161,7 @@ export function FinanceiroPage() {
   const [newEntryOpen, setNewEntryOpen] = useState(false);
   const [entryBusyId, setEntryBusyId] = useState<string | null>(null);
   const [entryMessage, setEntryMessage] = useState<{ entryId: string; text: string } | null>(null);
+  const [editTitle, setEditTitle] = useState<FinancialTitle | null>(null);
 
   const refreshSummary = summary.refresh;
   const refreshAccounts = accounts.refresh;
@@ -207,6 +215,59 @@ export function FinanceiroPage() {
       setEntryBusyId(null);
     }
   }
+
+  async function reverseOne(entry: FinancialEntry) {
+    setEntryBusyId(entry.id);
+    setEntryMessage(null);
+    try {
+      // O estorno GERA o contra-lançamento em vez de editar o original: recarrega o extrato + agregados.
+      await actions.reverseEntry(entry.id);
+      void Promise.all([refreshEntries(true), refreshAggregates(true)]);
+    } catch (error) {
+      setEntryMessage({ entryId: entry.id, text: financeErrorMessage(error) });
+    } finally {
+      setEntryBusyId(null);
+    }
+  }
+
+  async function deleteOneEntry(entry: FinancialEntry) {
+    setEntryBusyId(entry.id);
+    setEntryMessage(null);
+    try {
+      await actions.deleteEntry(entry.id);
+      void Promise.all([refreshEntries(true), refreshAggregates(true)]);
+    } catch (error) {
+      setEntryMessage({ entryId: entry.id, text: financeErrorMessage(error) });
+    } finally {
+      setEntryBusyId(null);
+    }
+  }
+
+  async function deleteOneTitle(title: FinancialTitle) {
+    try {
+      await actions.deleteTitle(title.id);
+      setEditTitle((current) => (current?.id === title.id ? null : current));
+      void Promise.all([refreshReceivables(true), refreshPayables(true), refreshSummary(true)]);
+    } catch (error) {
+      setEntryMessage({ entryId: `title:${title.id}`, text: financeErrorMessage(error) });
+    }
+  }
+
+  const closeEditTitle = () => setEditTitle(null);
+  const editTitleForm = editTitle ? (
+    <EditTitleForm
+      key={editTitle.id}
+      title={editTitle}
+      accounts={accounts.items}
+      updateTitle={actions.updateTitle}
+      onDone={() => {
+        setEditTitle(null);
+        // O título atualizado continua na mesma lista (direction é imutável): recarrega receber + pagar + resumo.
+        void Promise.all([refreshReceivables(true), refreshPayables(true), refreshSummary(true)]);
+      }}
+      onClose={closeEditTitle}
+    />
+  ) : null;
 
   const summaryFailed = !summary.loading && summary.data.source === "fallback" && !summaryView.stale;
   const accountsFailed = access.readAccounts && !accounts.loading && accounts.source === "fallback";
@@ -297,6 +358,11 @@ export function FinanceiroPage() {
     onCloseReconcile: () => setReconcileOp(null),
     reconcilePanel: reconcileEntry && reconcileInline ? { entryId: reconcileEntry.id, node: reconcileForm } : null,
     onUnreconcile: (entry) => void unreconcile(entry),
+    onReverse: (entry) => void reverseOne(entry),
+    onDeleteEntry: (entry) => void deleteOneEntry(entry),
+    onUpdateTitle: (title) => setEditTitle(title),
+    onDeleteTitle: (title) => void deleteOneTitle(title),
+    editTitlePanel: editTitle ? { titleId: editTitle.id, node: editTitleForm } : null,
   };
 
   const receivable = payTitle?.direction !== "payable";

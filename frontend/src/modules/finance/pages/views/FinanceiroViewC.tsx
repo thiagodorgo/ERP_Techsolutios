@@ -354,7 +354,20 @@ export function FinanceiroViewC(model: FinanceiroViewModel) {
                   {group.label}
                   <small>{plural(group.rows.length, "título", "títulos")}</small>
                 </button>
-                <TitlesTable rows={groupRows} receivable={null} openKey={openTitleId} onToggle={(id) => setOpenTitleId((current) => (current === id ? null : id))} renderDetail={(title) => <TitleDetail title={title} canPay={model.access.pay} onPay={() => model.onPay(title)} />} />
+                <TitlesTable rows={groupRows} receivable={null} openKey={openTitleId} onToggle={(id) => setOpenTitleId((current) => (current === id ? null : id))} renderDetail={(title) => (
+                        <div>
+                          <TitleDetail
+                            title={title}
+                            canPay={model.access.pay}
+                            canUpdate={model.access.updateTitle}
+                            canDelete={model.access.deleteTitle}
+                            onPay={() => model.onPay(title)}
+                            onUpdate={() => model.onUpdateTitle(title)}
+                            onDelete={() => model.onDeleteTitle(title)}
+                          />
+                          {model.editTitlePanel?.titleId === title.id ? <div className="financeiro-bc__inline-form">{model.editTitlePanel.node}</div> : null}
+                        </div>
+                      )} />
               </div>
             );
             })}
