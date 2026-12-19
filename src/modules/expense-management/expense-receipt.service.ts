@@ -414,6 +414,7 @@ export class ExpenseReceiptService {
         const stored = saved;
         const receipt = await repository.createExpenseReceipt({
           tenantId: actor.tenantId,
+          actorUserId: actor.userId,
           itemId: item.id,
           localHash: computedSha256,
           mimeType: stored.mimeType,

@@ -8,7 +8,7 @@ class AppDatabase extends GeneratedDatabase {
   AppDatabase(super.e);
 
   @override
-  int get schemaVersion => 19;
+  int get schemaVersion => 20;
 
   @override
   Iterable<TableInfo<Table, dynamic>> get allTables => const [];
@@ -286,6 +286,31 @@ class AppDatabase extends GeneratedDatabase {
           }
         }
       }
+      if (from < 20) {
+        // B-FROTA-RDV — campos condicionais do rascunho offline. A migração é
+        // aditiva e guardada por coluna: aparelhos que voltam da versão nova
+        // para a antiga não quebram ao atualizar novamente.
+        final tables = await m.database
+            .customSelect(
+              "SELECT name FROM sqlite_master WHERE type='table' AND name='expense_items'",
+            )
+            .get();
+        if (tables.isNotEmpty) {
+          final columns = await m.database
+              .customSelect("PRAGMA table_info('expense_items')")
+              .get();
+          final existing = columns
+              .map((column) => column.read<String>('name'))
+              .toSet();
+          for (final entry in _kExpenseItemsV20Columns.entries) {
+            if (!existing.contains(entry.key)) {
+              await m.database.customStatement(
+                'ALTER TABLE expense_items ADD COLUMN ${entry.key} ${entry.value}',
+              );
+            }
+          }
+        }
+      }
     },
   );
 
@@ -324,8 +349,19 @@ CREATE TABLE IF NOT EXISTS expense_items (
   date INTEGER NOT NULL,
   city TEXT,
   vendor_name TEXT,
-  server_id TEXT
+  server_id TEXT,
+  vehicle_id TEXT,
+  fuel_liters TEXT,
+  odometer_km TEXT,
+  damage_description TEXT
 )''';
+
+const _kExpenseItemsV20Columns = <String, String>{
+  'vehicle_id': 'TEXT',
+  'fuel_liters': 'TEXT',
+  'odometer_km': 'TEXT',
+  'damage_description': 'TEXT',
+};
 
 const _kExpenseReceipts = '''
 CREATE TABLE IF NOT EXISTS expense_receipts (

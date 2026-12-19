@@ -295,7 +295,7 @@ void main() {
 
       final db = AppDatabase(NativeDatabase(File(path)));
       addTearDown(db.close);
-      expect(await _userVersion(db), 19);
+      expect(await _userVersion(db), 20);
       final depois = await _foto(db);
 
       for (final t in _tabelas) {
@@ -348,7 +348,7 @@ void main() {
 
       final db = AppDatabase(NativeDatabase(File(path)));
       addTearDown(db.close);
-      expect(await _userVersion(db), 19);
+      expect(await _userVersion(db), 20);
       expect(await _foto(db), antes);
       final wo1 = (await _foto(db))['work_orders']!.first;
       expect(wo1['destination_address'], 'Rua Destino');
@@ -370,7 +370,7 @@ void main() {
       );
       final db = AppDatabase(NativeDatabase(File(path)));
       addTearDown(db.close);
-      expect(await _userVersion(db), 19);
+      expect(await _userVersion(db), 20);
       final esquema = await _esquema(db);
       for (final c in _sete) {
         expect(esquema, contains('$c:${_seteTipos[c]}'));
@@ -397,7 +397,7 @@ void main() {
         final path = await _semear(dir, nome, version: version, sql: sql);
         final db = AppDatabase(NativeDatabase(File(path)));
         try {
-          expect(await _userVersion(db), 19, reason: nome);
+          expect(await _userVersion(db), 20, reason: nome);
           return await _esquema(db);
         } finally {
           await db.close();

@@ -143,8 +143,30 @@ if (process.env.EXPENSE_SYNC_FIXTURES_ONLY !== "1") {
     for (const [field, value] of Object.entries(itemVariants)) {
       assert.notEqual(fp("expense_item.create", { ...baseItem, [field]: value }), itemBase, `item: mudar ${field} tem de mudar o hash`);
     }
+    // B-FROTA-RDV (C3.6, A-970-01) — os campos de destino da Frota também alimentam o efeito e mudam o hash.
+    const fleetVariants: Record<string, unknown> = {
+      vehicleId: "2a8fad5b-d9cb-469f-a165-70867728950f",
+      fuelLiters: "30.5",
+      odometerKm: "1001",
+      damageDescription: "Farol quebrado",
+    };
+    const fuelBase = { ...baseItem, vehicleId: "1a8fad5b-d9cb-469f-a165-70867728950e", fuelLiters: "20.5", odometerKm: "1000" };
+    const damageBase = { ...baseItem, categoryKey: "damage", vehicleId: "1a8fad5b-d9cb-469f-a165-70867728950e", damageDescription: "Retrovisor" };
+    for (const [field, value] of Object.entries(fleetVariants)) {
+      const base = field === "damageDescription" ? damageBase : fuelBase;
+      assert.notEqual(fp("expense_item.create", { ...base, [field]: value }), fp("expense_item.create", base), `item: mudar ${field} tem de mudar o hash`);
+    }
+    assert.equal(
+      fp("expense_item.create", baseItem),
+      fp("expense_item.create", { ...baseItem, vehicleId: undefined }),
+      "item sem Frota: o hash não muda com os campos de Frota ausentes",
+    );
     const itemNormalized = sync.normalizeSyncCommand(sync.parseSyncCommand(manager, "expense_item.create", baseItem));
-    assert.deepEqual(Object.keys(itemNormalized).sort(), Object.keys(itemVariants).sort(), "normalizado do item = exatamente os campos consumidos");
+    assert.deepEqual(
+      Object.keys(itemNormalized).sort(),
+      [...Object.keys(itemVariants), ...Object.keys(fleetVariants)].sort(),
+      "normalizado do item = exatamente os campos consumidos",
+    );
 
     assert.notEqual(
       fp("expense_report.submit", { reportId: REPORT_ID }),
