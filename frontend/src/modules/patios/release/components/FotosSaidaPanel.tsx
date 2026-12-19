@@ -1,4 +1,4 @@
-import { AlertTriangle, Camera, ChevronDown, Image as ImageIcon, XCircle } from "lucide-react";
+import { Camera, ChevronDown, Image as ImageIcon, XCircle } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 
 import { Alert, Button, Card, EmptyState, Skeleton } from "../../../../components/ui";
@@ -57,7 +57,7 @@ type Appearance = ScreenAppearance["appearance"];
 const panelBody: CSSProperties = { display: "flex", flexDirection: "column", gap: 12 };
 const grid: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 230px), 1fr))", gap: 12 };
 const list: CSSProperties = { display: "flex", flexDirection: "column", gap: 8 };
-const split: CSSProperties = { display: "grid", gridTemplateColumns: "minmax(160px, 0.7fr) minmax(0, 1.8fr)", gap: 12 };
+const split: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 230px), 1fr))", gap: 12 };
 const card: CSSProperties = { border: "1px solid var(--ps-border, #d7dee8)", borderRadius: 10, padding: 12, minWidth: 0 };
 const touchButton: CSSProperties = { minHeight: 44, width: "100%", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, textAlign: "left" };
 const photoButton: CSSProperties = { ...touchButton, border: 0, background: "transparent", padding: "8px 0", cursor: "pointer" };

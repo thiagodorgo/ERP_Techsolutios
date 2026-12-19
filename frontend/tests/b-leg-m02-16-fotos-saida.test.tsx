@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import React from "react";
@@ -120,6 +121,12 @@ test("sem permissão, a ação de upload não aparece e a invalidação não apa
     return null;
   });
   assert.deepEqual(calls, [[{}, "process-1", "exit-front", "Imagem sem nitidez"]]);
+
+  const panelSource = readFileSync(new URL("../src/modules/patios/release/components/FotosSaidaPanel.tsx", import.meta.url), "utf8");
+  const hostSource = readFileSync(new URL("../src/modules/patios/release/components/LiberacaoPanel.tsx", import.meta.url), "utf8");
+  assert.match(panelSource, /invalidateInspectionPhoto/);
+  assert.doesNotMatch(panelSource, /deleteInspectionPhoto|removeInspectionPhoto/);
+  assert.ok(hostSource.indexOf("<FotosSaidaPanel") < hostSource.indexOf("<GateLiberacaoChecklist"), "fotos ficam fora e antes do gate de liberação");
 });
 
 test("os estados loading/vazio/erro cobrem o painel", async () => {
@@ -136,6 +143,9 @@ test("os estados loading/vazio/erro cobrem o painel", async () => {
   assert.match(stale, /Falha ao enviar/);
   assert.match(stale, /saida\.jpg/, "o arquivo escolhido continua disponível após a falha");
   assert.match(stale, /data-aparencia="C"/);
+  for (const appearance of ["A", "B", "C"] as const) {
+    assert.match(renderToString(<FotosSaidaPanelView appearance={appearance} state={state()} handlers={handlers} />), new RegExp(`data-aparencia="${appearance}"`));
+  }
 
   const failed = await submitExitPhoto({}, "process-1", "FRONT", pending, async () => {
     throw new Error("Falha ao enviar");
