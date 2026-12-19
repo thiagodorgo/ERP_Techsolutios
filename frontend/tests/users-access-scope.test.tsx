@@ -1,0 +1,321 @@
+import assert from "node:assert/strict";
+import test, { after } from "node:test";
+
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+
+import { UserAccessScopeField, normalizeScopeEntry } from "../src/modules/users/components/UserAccessScopeField";
+import {
+  canPersistUserAccessScope,
+  getUserAccessScope,
+  interpretAccessScopeSaveError,
+  updateUserAccessScope,
+} from "../src/modules/users/users.service";
+import { ApiError } from "../src/services/api/client";
+import { elements, installMiniDom, propsOf, text, type MiniDomElement } from "./helpers/mini-dom";
+
+// Shim NÃO-destrutivo: `buildAuthHeaders` → `getStoredToken` → `getStoredAuthSession` lê `window.localStorage`.
+const g = globalThis as unknown as { window?: { localStorage?: unknown; dispatchEvent?: unknown } };
+g.window ??= {};
+g.window.localStorage ??= {
+  getItem: () => null,
+  setItem: () => undefined,
+  removeItem: () => undefined,
+};
+g.window.dispatchEvent ??= () => true;
+
+// =====================================================================================================================
+// EMENDA EM-J2-R3 · CA-01′ — a carga do escopo é PREGUIÇOSA. Harness de montagem duplicado de
+// `users.reset-second-factor.test.tsx` (mini-DOM; o `fetch` é o único dublê, com método/caminho/corpo).
+// =====================================================================================================================
+process.env.VITE_USE_MOCKS = "false";
+process.env.VITE_API_BASE_URL = "/api/v1";
+const dom = installMiniDom();
+
+const consoleErrors: string[] = [];
+const originalConsoleError = console.error;
+console.error = (...args: unknown[]) => {
+  consoleErrors.push(args.map((arg) => (arg instanceof Error ? (arg.stack ?? arg.message) : String(arg))).join(" "));
+};
+after(() => {
+  console.error = originalConsoleError;
+  assert.deepEqual(consoleErrors, [], "nenhum console.error em todo o arquivo");
+});
+
+const { createRoot } = await import("react-dom/client");
+const { UserFormModal } = await import("../src/modules/users/components/UserFormModal");
+
+type User = import("../src/modules/users/users.types").User;
+type ActFn = (callback: () => Promise<void> | void) => Promise<void>;
+const reactAct = (React as unknown as { act?: ActFn }).act;
+const act: ActFn = (callback) => {
+  if (typeof reactAct !== "function") throw new Error("React.act ausente");
+  return reactAct(callback);
+};
+const settle = async () => {
+  for (let i = 0; i < 8; i++) {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  }
+};
+
+// ---- o servidor de mentira ------------------------------------------------------------------------------------------
+type Call = { readonly method: string; readonly url: string; readonly rawBody: string | undefined };
+type Reply = { readonly status?: number; readonly body?: unknown; readonly reason?: string; readonly message?: string; readonly hold?: Promise<void> };
+type Route = (call: Call) => Reply | undefined;
+let calls: Call[] = [];
+let routes: Route[] = [];
+// Mensagem do servidor que NENHUMA tela pode ecoar (o texto cru poderia citar o outro pátio).
+const SERVER_LEAK = "Patio Norte Guinchos (tenant 7f3a)";
+
+globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+  const call: Call = { method: init?.method ?? "GET", url: String(input), rawBody: init?.body === undefined ? undefined : String(init.body) };
+  calls.push(call);
+  for (const route of routes) {
+    const reply = route(call);
+    if (reply) {
+      if (reply.hold) await reply.hold;
+      const status = reply.status ?? 200;
+      const body = status >= 400 ? { error: { code: "ERRO", reason: reply.reason ?? "erro", message: reply.message ?? SERVER_LEAK } } : reply.body;
+      return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+    }
+  }
+  return new Response(JSON.stringify({ error: { code: "SEM_ROTA", reason: "sem_rota", message: call.url } }), { status: 599, headers: { "Content-Type": "application/json" } });
+}) as typeof fetch;
+
+function serve(...list: Route[]) {
+  calls = [];
+  routes = list;
+}
+const on = (method: string, pathPart: string, reply: Reply): Route => (call) => (call.method === method && call.url.includes(pathPart) ? reply : undefined);
+const writes = () => calls.filter((call) => call.method !== "GET");
+const countGets = (pathPart: string) => calls.filter((call) => call.method === "GET" && call.url.includes(pathPart)).length;
+
+// ---- montagem ---------------------------------------------------------------------------------------------------------
+const CONTEXT = { token: "tok-z", tenantId: "ten-z", permissions: ["users.read", "users.manage"] };
+const TECH: User = { id: "22222222-2222-4222-8222-222222222222", name: "Carlos Guincheiro", email: "carlos@grupo.example", roles: ["field_technician"], branchIds: [], status: "active", createdAt: "2026-11-01T12:00:00.000Z" };
+const LIST_BODY = { data: { items: [], pagination: { limit: 20, offset: 0, total: 0 } } };
+
+type Mounted = { readonly container: MiniDomElement; readonly rerender: (element: unknown) => Promise<void>; readonly unmount: () => Promise<void> };
+
+async function mount(element: unknown): Promise<Mounted> {
+  const container = dom.doc.createElement("div");
+  dom.doc.body.appendChild(container);
+  const root = createRoot(container as unknown as Element);
+  await act(async () => {
+    root.render(element as Parameters<typeof root.render>[0]);
+  });
+  await settle();
+  return {
+    container,
+    rerender: async (next) => {
+      await act(async () => {
+        root.render(next as Parameters<typeof root.render>[0]);
+      });
+      await settle();
+    },
+    unmount: async () => {
+      await act(async () => root.unmount());
+      container.parentNode?.removeChild(container);
+    },
+  };
+}
+
+const buttons = (root: MiniDomElement) => elements(root, (el) => el.localName === "button");
+function button(root: MiniDomElement, label: RegExp): MiniDomElement {
+  const byText = buttons(root).filter((el) => label.test(text(el)));
+  const found = byText.length > 0 ? byText : buttons(root).filter((el) => label.test(el.getAttribute("aria-label") ?? ""));
+  assert.equal(found.length, 1, `exatamente 1 botão ${label} (achei ${found.length}): ${text(root)}`);
+  return found[0];
+}
+
+async function click(el: MiniDomElement) {
+  const handler = propsOf(el).onClick;
+  if (typeof handler === "function") await act(async () => (handler as () => void)());
+  await settle();
+}
+
+test("T-01 leitura de escopo monta a URL com id codificado e desembrulha `scopes`", async () => {
+  // Fixture de id que o encodeURIComponent muda: sem a codificação a URL não casa com a esperada.
+  const userId = "usr ops/01";
+  const encoded = encodeURIComponent(userId);
+
+  let seenUrl = "";
+  const original = globalThis.fetch;
+  globalThis.fetch = (async (input: Parameters<typeof fetch>[0]) => {
+    seenUrl = typeof input === "string" ? input : String(input.url);
+    return new Response(JSON.stringify({ data: { scopes: [{ scopeType: "YARD", resourceId: "yard-1" }] } }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  }) as typeof fetch;
+
+  try {
+    const scopes = await getUserAccessScope({}, userId);
+    assert.ok(seenUrl.includes(`/users/${encoded}/access-scope`), `URL observada: ${seenUrl}`);
+    assert.ok(!seenUrl.includes(`/users/${userId}/access-scope`), `a URL não pode levar o id cru: ${seenUrl}`);
+    assert.deepEqual(scopes, [{ scopeType: "YARD", resourceId: "yard-1" }]);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test("T-02 escrita de escopo envia PUT com `scope_type`/`resource_id`", async () => {
+  let seenMethod = "";
+  let seenBody: string | undefined;
+  const original = globalThis.fetch;
+  globalThis.fetch = (async (_input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+    seenMethod = init?.method ?? "GET";
+    seenBody = typeof init?.body === "string" ? init.body : undefined;
+    return new Response(JSON.stringify({ data: { scopes: [{ scopeType: "BRANCH", resourceId: "b-1" }] } }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  }) as typeof fetch;
+
+  try {
+    const scopes = await updateUserAccessScope({}, "usr-1", [{ scopeType: "BRANCH", resourceId: "b-1" }]);
+    assert.equal(seenMethod, "PUT");
+    assert.deepEqual(JSON.parse(seenBody ?? "{}"), { scopes: [{ scope_type: "BRANCH", resource_id: "b-1" }] });
+    assert.deepEqual(scopes, [{ scopeType: "BRANCH", resourceId: "b-1" }]);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test("T-03 ORGANIZATION grava `resourceId` nulo e as demais dimensões guardam o id", () => {
+  assert.deepEqual(normalizeScopeEntry("ORGANIZATION", "org-x"), { scopeType: "ORGANIZATION", resourceId: null });
+  for (const [type, id] of [
+    ["BRANCH", "b-1"],
+    ["YARD", "y-1"],
+    ["TEAM", "t-1"],
+    ["AUTHORITY", "a-1"],
+  ] as const) {
+    assert.deepEqual(normalizeScopeEntry(type, id), { scopeType: type, resourceId: id });
+  }
+});
+
+test("T-04 erro 422/403 vira mensagem ancorada no campo", () => {
+  assert.deepEqual(interpretAccessScopeSaveError(new ApiError(422, "x")), { field: "scope", message: "Escopo de acesso inválido." });
+  assert.deepEqual(interpretAccessScopeSaveError(new ApiError(403, "x")), {
+    field: "scope",
+    message: "Seu perfil não pode alterar o escopo deste usuário.",
+  });
+  assert.deepEqual(interpretAccessScopeSaveError(new ApiError(404, "x")), { field: "scope", message: "Usuário não encontrado." });
+});
+
+test("T-05 portão desabilita salvar fora de `loaded` e o campo mostra carregando/erro/fallback", () => {
+  assert.equal(canPersistUserAccessScope("loading"), false);
+  assert.equal(canPersistUserAccessScope("error"), false);
+  assert.equal(canPersistUserAccessScope("loaded"), true);
+
+  const loading = renderToStaticMarkup(<UserAccessScopeField id="field-scope" loadState="loading" value={[]} optionLists={{}} onChange={() => {}} />);
+  assert.match(loading, /data-state="loading"/);
+  assert.match(loading, /Carregando escopo de acesso/);
+
+  const error = renderToStaticMarkup(<UserAccessScopeField id="field-scope" loadState="error" value={[]} optionLists={{}} onChange={() => {}} />);
+  assert.match(error, /data-state="error"/);
+  assert.match(error, /Não foi possível carregar o escopo de acesso/);
+
+  const loadedFallback = renderToStaticMarkup(
+    <UserAccessScopeField
+      id="field-scope"
+      loadState="loaded"
+      value={[]}
+      optionLists={{
+        BRANCH: { source: "fallback", items: [], fallbackReason: "Não foi possível consultar as Filiais." },
+        YARD: { source: "mock", items: [] },
+        TEAM: { source: "mock", items: [] },
+        AUTHORITY: { source: "mock", items: [] },
+      }}
+      onChange={() => {}}
+    />,
+  );
+  assert.match(loadedFallback, /data-state="loaded"/);
+  assert.match(loadedFallback, /Não foi possível carregar as opções de Setor\/filial\./);
+});
+
+// =====================================================================================================================
+// T-06 · CA-01′ (EMENDA EM-J2-R3) — a carga é PREGUIÇOSA: ZERO chamadas ao montar/abrir o modal, 1 GET de
+// escopo + 1 GET de cada lista ao abrir o campo, e o salvar bloqueado enquanto o GET não voltou "loaded".
+// =====================================================================================================================
+test("T-06 CA-01′ carga preguiçosa do escopo: 0 chamadas ao abrir, 1 GET ao abrir o campo, salvar bloqueado fora de `loaded`", async () => {
+  const ACCESS = "/access-scope";
+
+  // (a) abrir o modal de criação = 0 chamadas de escopo
+  serve();
+  const create = await mount(React.createElement(UserFormModal, { user: null, context: CONTEXT, onClose: () => {}, onSaved: () => {} }));
+  assert.equal(calls.length, 0, "CA-01′(a): abrir o modal de criação não chama o servidor");
+  assert.doesNotMatch(text(create.container), /Ajustar escopo de acesso/);
+  await create.unmount();
+
+  // (b) abrir a edição sem abrir o campo = 0 chamadas
+  serve();
+  const edit = await mount(React.createElement(UserFormModal, { user: TECH, context: CONTEXT, onClose: () => {}, onSaved: () => {} }));
+  assert.match(text(edit.container), /Ajustar escopo de acesso/, "CA-01′(b): o botão de abrir o campo existe na edição");
+  assert.equal(calls.length, 0, "CA-01′(b): mostrar o botão não chama o servidor");
+  assert.equal(writes().length, 0, "CA-01′(b): nenhuma escrita tampouco");
+  await edit.unmount();
+
+  // (c) abrir o campo = exatamente 1 GET de escopo + 1 GET de cada lista de opção; nada de escrita
+  serve(
+    on("GET", ACCESS, { body: { data: { scopes: [] } } }),
+    on("GET", "/branches", { body: LIST_BODY }),
+    on("GET", "/yards", { body: LIST_BODY }),
+    on("GET", "/teams", { body: LIST_BODY }),
+    on("GET", "/jurisdiction-profiles", { body: LIST_BODY }),
+  );
+  const open = await mount(React.createElement(UserFormModal, { user: TECH, context: CONTEXT, onClose: () => {}, onSaved: () => {} }));
+  await click(button(open.container, /Ajustar escopo de acesso/));
+  assert.equal(countGets(ACCESS), 1, "CA-01′(c): abrir o campo faz exatamente 1 GET de escopo");
+  assert.equal(countGets("/branches"), 1, "CA-01′(c): 1 GET de filiais");
+  assert.equal(countGets("/yards"), 1, "CA-01′(c): 1 GET de pátios");
+  assert.equal(countGets("/teams"), 1, "CA-01′(c): 1 GET de equipes");
+  assert.equal(countGets("/jurisdiction-profiles"), 1, "CA-01′(c): 1 GET de perfis");
+  assert.equal(writes().length, 0, "CA-01′(c): abrir o campo não escreve nada");
+  const fieldset = elements(open.container, (el) => el.getAttribute("id") === "user-field-scope")[0];
+  assert.ok(fieldset, "CA-01′(c): o campo de escopo aparece");
+  assert.equal(fieldset.getAttribute("id"), "user-field-scope", "CA-01′(c): id do campo");
+  assert.equal(fieldset.getAttribute("data-state"), "loaded", "CA-01′(c): estado carregado após o GET");
+  assert.equal(propsOf(button(open.container, /Salvar alterações/)).disabled, false, "CA-01′(c): carregado → salvar habilitado");
+  await open.unmount();
+
+  // (d1) enquanto o GET não voltou, o salvar fica bloqueado; ao voltar, libera
+  let release!: () => void;
+  const hold = new Promise<void>((resolve) => (release = resolve));
+  serve(
+    on("GET", ACCESS, { body: { data: { scopes: [] } }, hold }),
+    on("GET", "/branches", { body: LIST_BODY }),
+    on("GET", "/yards", { body: LIST_BODY }),
+    on("GET", "/teams", { body: LIST_BODY }),
+    on("GET", "/jurisdiction-profiles", { body: LIST_BODY }),
+  );
+  const gate = await mount(React.createElement(UserFormModal, { user: TECH, context: CONTEXT, onClose: () => {}, onSaved: () => {} }));
+  const gateOpen = button(gate.container, /Ajustar escopo de acesso/);
+  await act(async () => {
+    (propsOf(gateOpen).onClick as () => void)();
+  });
+  await settle();
+  assert.equal(propsOf(button(gate.container, /Salvar alterações/)).disabled, true, "CA-01′(d): GET em voo → salvar bloqueado");
+  release();
+  await settle();
+  assert.equal(propsOf(button(gate.container, /Salvar alterações/)).disabled, false, "CA-01′(d): GET carregado → salvar liberado");
+  await gate.unmount();
+
+  // (d2) GET com erro → o campo mostra o erro e o salvar continua bloqueado
+  serve(
+    on("GET", ACCESS, { status: 500 }),
+    on("GET", "/branches", { body: LIST_BODY }),
+    on("GET", "/yards", { body: LIST_BODY }),
+    on("GET", "/teams", { body: LIST_BODY }),
+    on("GET", "/jurisdiction-profiles", { body: LIST_BODY }),
+  );
+  const broken = await mount(React.createElement(UserFormModal, { user: TECH, context: CONTEXT, onClose: () => {}, onSaved: () => {} }));
+  await click(button(broken.container, /Ajustar escopo de acesso/));
+  const brokenFieldset = elements(broken.container, (el) => el.getAttribute("id") === "user-field-scope")[0];
+  assert.equal(brokenFieldset.getAttribute("data-state"), "error", "CA-01′(d): estado de erro");
+  assert.match(text(broken.container), /Não foi possível carregar o escopo de acesso\./, "CA-01′(d): mensagem de erro");
+  assert.equal(propsOf(button(broken.container, /Salvar alterações/)).disabled, true, "CA-01′(d): erro → salvar bloqueado");
+  await broken.unmount();
+});

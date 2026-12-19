@@ -587,8 +587,8 @@
     "20261218110000_legacy_import_tenant_lease",
     "20261218200000_add_purchase_quote",
     "20261218200100_purchase_approval_entity_types",
+    "20261219140000_grant_auction_send_lot_admin_and_managers",
     "20261219030000_fleet_rdv_effect",
-    "20261218200101_m05_11_stripe_ledger_outbox",
-    "20261219140000_grant_auction_send_lot_admin_and_managers"
+    "20261218200101_m05_11_stripe_ledger_outbox"
   ]
 }
