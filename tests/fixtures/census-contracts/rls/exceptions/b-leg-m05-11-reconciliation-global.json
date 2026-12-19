@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "exceptions": [
+    {
+      "table": "billing_provider_reconciliations",
+      "classification": "tenant-required-without-rls",
+      "reason": "Fila global do Console da Plataforma (decisão TAR-Q2 = A; CA-TAR-05 e EMENDA TOPO-957 CA-957-01): carrega tenant_id e é global sem RLS, como billing_statement_refs; só as rotas de plataforma a expõem.",
+      "decisionRef": "prisma/migrations/20261218200101_m05_11_stripe_ledger_outbox/migration.sql"
+    }
+  ]
+}
