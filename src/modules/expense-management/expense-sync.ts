@@ -302,6 +302,13 @@ export function normalizeSyncCommand(command: ExpenseSyncCommand): Record<string
       km: input.km,
       notes: input.notes,
       policyFlags: input.policyFlags,
+      // B-FROTA-RDV (C3.6, A-970-01) — os campos de destino da Frota entram no fingerprint: reenviar a mesma ação
+      // com outra viatura, outros litros, outro odômetro ou outra descrição do dano é conflito, nunca replay.
+      // Ausentes, são `undefined` e ficam fora do JSON canônico: o hash dos itens sem Frota não muda.
+      vehicleId: input.vehicleId,
+      fuelLiters: input.fuelLiters,
+      odometerKm: input.odometerKm,
+      damageDescription: input.damageDescription,
     };
   }
 
