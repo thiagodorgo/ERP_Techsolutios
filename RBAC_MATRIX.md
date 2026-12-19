@@ -88,6 +88,7 @@ Baseline authorization matrix for the ERP Techsolutions multi-tenant SaaS ERP. T
 - `legacy_import:hold_resolve`: somente tenant_admin; toda decisão exige motivo e auditoria.
 - `legacy_import:read_reconciliation`: tenant_admin e finance; o backend exige também `legacy_import:read` e devolve somente agregados do lote.
 - `legacy_import:write`: somente `tenant_admin` e `platform_admin`; `super_admin` e todos os demais papéis ficam excluídos da chave. O `platform_admin` grava somente depois de selecionar a organização ativa e dentro do `actor.tenantId` dela — exceção única à regra de que `platform_admin` não usa rotas da organização. Não cria acesso cross-tenant e não libera as chaves de leitura (`legacy_import:read`, `legacy_import:read_holds`, `legacy_import:read_reconciliation`) automaticamente.
+- `legacy_import:media_upload` (B-GRV-MIGRACAO-MIDIA): somente `tenant_admin`, na própria organização. Nasce bloqueada para `super_admin` e `platform_admin` no efetivo final (papel, papel misto e concessão individual `allow` não a devolvem); a rota exige também o papel `tenant_admin`, então concessão individual a outro papel não abre o envio. Dá acesso às 5 rotas de envio da virada por link temporário (`/legacy-import/media-uploads`).
 - support, inventory e field_technician não usam as rotas da organização (e `platform_admin`, exceto `legacy_import:write` acima). O backend exige a chave geral e a chave de tela simultaneamente.
 
 ### Relatórios financeiros (B-LEG-M13-01)
@@ -136,6 +137,13 @@ O Gestor vê dado pessoal completo por `D-DONO-0412-GESTOR-CARTA-ENDERECO`; `par
 - Além da permissão, emitir exige o escopo de pátio do ator (`UserAccessScope`). Processo de outra organização, ou de pátio fora do escopo, responde **404 uniforme** — sem confirmar existência.
 - Resposta pública em allowlist estrita: `id`, `status`, `totalAmount`, `currency`, `recipientRole`. Nunca CPF/CNPJ, endereço do tomador, referência da credencial, digest do payload, identificador externo bruto ou `tenant_id`.
 - A emissão real permanece **fechada**: o emissor de produção é `ClosedNfseIssuer` e a configuração fiscal da `main` é toda DRAFT. A nota reservada fica `DRAFT` com intenção de despacho `PENDING`, e nenhuma chamada externa acontece.
+
+### Ações do documento fiscal (B-LEG-M07-04a-2)
+
+- `fiscal_documents:refresh`, `fiscal_documents:cancel` e `fiscal_documents:archive_rejected` são chaves independentes e **delegated-only**: nenhum papel, inclusive `super_admin`, `platform_admin`, `tenant_admin` ou complemento legado, as herda.
+- A concessão é individual, com motivo e vigência, pela administração da organização. `deny` individual vigente prevalece. Uma chave nunca implica as irmãs nem `fiscal_documents:read`.
+- A ação exige também atribuição pessoal `UserAccessScope` ao pátio. Atribuição pessoal `ORGANIZATION` alcança os pátios daquela organização; papel ou marca de gestor, sozinhos, não contam.
+- Falta da chave responde `403 permission_required`. Documento ausente, de outro pátio ou de outra organização responde o mesmo `404 not_found`, antes de replay, porta externa ou escrita.
 
 ### Pessoas jurídicas e remessa (B-LEG-M08-07)
 

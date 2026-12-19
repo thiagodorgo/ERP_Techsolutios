@@ -2,7 +2,7 @@ import { normalizeModuleKeys } from "../platform/platform-modules.service.js";
 import { NAVIGATION_REGISTRY } from "./navigation.registry.js";
 import type { NavigationItem } from "./navigation.types.js";
 
-export const SCREEN_ACCESS_CATALOG_VERSION = "2026-12-16.m11-03";
+export const SCREEN_ACCESS_CATALOG_VERSION = "2026-12-18.m01-01";
 
 export type ScreenAccessEntry = {
   readonly id: string;

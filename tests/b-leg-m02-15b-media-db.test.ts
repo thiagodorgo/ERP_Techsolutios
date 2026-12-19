@@ -198,7 +198,7 @@ if (!connectionString) {
     const files = new Map([["folder:1:FRONT", bytes]]);
     const pieces: LegacyM02MediaPieceInput[] = [{
       sourceRef: "folder:1:FRONT", sourceTable: "veiculos_fotos", sourceKey: "1", sourceColumn: "vef_nome_foto_adicional1",
-      kind: "photo", stage: "ENTRY", position: "FRONT", custody: { kind: "open", processId },
+      kind: "photo", stage: "ENTRY", position: "FRONT", custody: { kind: "open", processId }, eventAt: "2019-01-01T12:00:00.000Z", episode: { sourceKey: "passagem-sintetica", vehicleSourceKey: "veiculo-sintetico", enteredAt: null, exitedAt: null },
     }];
     const input = { sourceSystem: SOURCE_SYSTEM, importBatchId: ctx.batchId, actorUserId: ctx.userId, pieces, copy: syntheticCopy(files), objects };
     assert.equal(LEGACY_M02_MEDIA_SLICE_SIZE, 50);
@@ -229,7 +229,7 @@ if (!connectionString) {
     const bytesB = Buffer.concat([JPEG, Buffer.from("synthetic-B")]);
     const piece: LegacyM02MediaPieceInput = {
       sourceRef: "folder:1:FRONT", sourceTable: "veiculos_fotos", sourceKey: "1", sourceColumn: "vef_nome_foto_adicional1",
-      kind: "photo", stage: "ENTRY", position: "FRONT", custody: { kind: "open", processId },
+      kind: "photo", stage: "ENTRY", position: "FRONT", custody: { kind: "open", processId }, eventAt: "2019-01-01T12:00:00.000Z", episode: { sourceKey: "passagem-sintetica", vehicleSourceKey: "veiculo-sintetico", enteredAt: null, exitedAt: null },
     };
     const base = { sourceSystem: SOURCE_SYSTEM, importBatchId: ctx.batchId, actorUserId: ctx.userId, pieces: [piece], objects };
     await applyLegacyM02Media(rig.role.client as PrismaClient, ctx.tenantId, { ...base, copy: syntheticCopy(new Map([["folder:1:FRONT", bytesA]])) });
@@ -296,8 +296,8 @@ if (!connectionString) {
     const objects = fakeObjectStore();
     const files = new Map([["folder:1:FRONT", Buffer.concat([JPEG, Buffer.from("synthetic-front")])], ["s3:1:ve_doctoPDF1", PDF]]);
     const pieces: LegacyM02MediaPieceInput[] = [
-      { sourceRef: "folder:1:FRONT", sourceTable: "veiculos_fotos", sourceKey: "1", sourceColumn: "vef_nome_foto_adicional1", kind: "photo", stage: "ENTRY", position: "FRONT", custody: { kind: "open", processId: processA } },
-      { sourceRef: "s3:1:ve_doctoPDF1", sourceTable: "veiculos_docto", sourceKey: "7", sourceColumn: "ve_doctoPDF1", kind: "pdf", stage: "DOCUMENTS", position: "PHOTO_01", custody: { kind: "closed", historicalRecordId: recordA } },
+      { sourceRef: "folder:1:FRONT", sourceTable: "veiculos_fotos", sourceKey: "1", sourceColumn: "vef_nome_foto_adicional1", kind: "photo", stage: "ENTRY", position: "FRONT", custody: { kind: "open", processId: processA }, eventAt: "2019-01-01T12:00:00.000Z", episode: { sourceKey: "passagem-sintetica", vehicleSourceKey: "veiculo-sintetico", enteredAt: null, exitedAt: null } },
+      { sourceRef: "s3:1:ve_doctoPDF1", sourceTable: "veiculos_docto", sourceKey: "7", sourceColumn: "ve_doctoPDF1", kind: "pdf", stage: "DOCUMENTS", position: "PHOTO_01", custody: { kind: "closed", historicalRecordId: recordA }, eventAt: "2019-01-01T12:00:00.000Z", episode: { sourceKey: "passagem-sintetica", vehicleSourceKey: "veiculo-sintetico", enteredAt: null, exitedAt: null } },
     ];
     const applied = await applyLegacyM02Media(rig.role.client as PrismaClient, tenantA.tenantId, { sourceSystem: SOURCE_SYSTEM, importBatchId: tenantA.batchId, actorUserId: tenantA.userId, pieces, copy: syntheticCopy(files), objects });
     assert.equal(applied.stored, 2);
@@ -318,7 +318,7 @@ if (!connectionString) {
     assert.equal(crossingAtt.length, 0, "RLS não deixa B ler o Attachment de A");
     const orphan = await applyLegacyM02Media(rig.role.client as PrismaClient, tenantB.tenantId, {
       sourceSystem: SOURCE_SYSTEM, importBatchId: tenantB.batchId, actorUserId: tenantB.userId,
-      pieces: [{ sourceRef: "folder:1:FRONT", sourceTable: "veiculos_fotos", sourceKey: "1", sourceColumn: "vef_nome_foto_adicional1", kind: "photo", stage: "ENTRY", position: "FRONT", custody: { kind: "open", processId: processA } }],
+      pieces: [{ sourceRef: "folder:1:FRONT", sourceTable: "veiculos_fotos", sourceKey: "1", sourceColumn: "vef_nome_foto_adicional1", kind: "photo", stage: "ENTRY", position: "FRONT", custody: { kind: "open", processId: processA }, eventAt: "2019-01-01T12:00:00.000Z", episode: { sourceKey: "passagem-sintetica", vehicleSourceKey: "veiculo-sintetico", enteredAt: null, exitedAt: null } }],
       copy: syntheticCopy(files), objects,
     });
     assert.equal(orphan.held, 1);
@@ -342,11 +342,11 @@ if (!connectionString) {
   });
   const photoPiece = (processId: string): LegacyM02MediaPieceInput => ({
     sourceRef: "folder:1:FRONT", sourceTable: "veiculos_fotos", sourceKey: "1", sourceColumn: "vef_nome_foto_adicional1",
-    kind: "photo", stage: "ENTRY", position: "FRONT", custody: { kind: "open", processId },
+    kind: "photo", stage: "ENTRY", position: "FRONT", custody: { kind: "open", processId }, eventAt: "2019-01-01T12:00:00.000Z", episode: { sourceKey: "passagem-sintetica", vehicleSourceKey: "veiculo-sintetico", enteredAt: null, exitedAt: null },
   });
   const signaturePiece = (recordId: string): LegacyM02MediaPieceInput => ({
     sourceRef: "sig:9:ve_assinatura", sourceTable: "veiculos_assinatura", sourceKey: "9", sourceColumn: "ve_assinatura",
-    kind: "signature", stage: "DOCUMENTS", position: "PHOTO_01", custody: { kind: "closed", historicalRecordId: recordId },
+    kind: "signature", stage: "DOCUMENTS", position: "PHOTO_01", custody: { kind: "closed", historicalRecordId: recordId }, eventAt: "2019-01-01T12:00:00.000Z", episode: { sourceKey: "passagem-sintetica", vehicleSourceKey: "veiculo-sintetico", enteredAt: null, exitedAt: null },
   });
   const seedPendingSignature = (rig: Harness, ctx: Ctx, recordId: string) =>
     withTenantRls(rig.admin, ctx.tenantId, (tx) =>
@@ -406,7 +406,7 @@ if (!connectionString) {
       const objects = fakeObjectStore();
       const piece: LegacyM02MediaPieceInput = {
         sourceRef: "s3:1:ve_doctoPDF1", sourceTable: "veiculos_docto", sourceKey: "7", sourceColumn: "ve_doctoPDF1",
-        kind: "pdf", stage: "DOCUMENTS", position: "PHOTO_01", custody: { kind: "closed", historicalRecordId: recordId },
+        kind: "pdf", stage: "DOCUMENTS", position: "PHOTO_01", custody: { kind: "closed", historicalRecordId: recordId }, eventAt: "2019-01-01T12:00:00.000Z", episode: { sourceKey: "passagem-sintetica", vehicleSourceKey: "veiculo-sintetico", enteredAt: null, exitedAt: null },
       };
       const base = { sourceSystem: SOURCE_SYSTEM, importBatchId: ctx.batchId, actorUserId: ctx.userId, objects, copy: syntheticCopy(new Map([["s3:1:ve_doctoPDF1", PDF]])) };
       const first = await applyLegacyM02Media(rig.role.client as PrismaClient, ctx.tenantId, { ...base, pieces: [piece] });

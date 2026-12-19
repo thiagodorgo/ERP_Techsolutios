@@ -67,6 +67,10 @@ export const PERMISSION_CATALOG = [
   "legacy_import:read_holds",
   "legacy_import:read_reconciliation",
   "legacy_import:write",
+  // B-GRV-MIGRACAO-MIDIA — envio da virada (banco e mídia) por link temporário multipart (decisoes-dono.md:1742).
+  // Nasce BLOQUEADA para super_admin e platform_admin (LEGACY_MEDIA_UPLOAD_ADMIN_BORN_BLOCKED); só tenant_admin a
+  // recebe, por inserção nominal; a rota exige também requireRole("tenant_admin").
+  "legacy_import:media_upload",
   "tenant.manage",
   "users.manage",
   "users.read",
@@ -457,11 +461,27 @@ export function applyM01AdminBornBlock<T extends string>(permissions: readonly T
   return permissions.filter((permission) => !M01_ADMIN_BORN_BLOCKED.has(permission as Permission));
 }
 
+// B-GRV-MIGRACAO-MIDIA — `legacy_import:media_upload` nasce bloqueada para super_admin e platform_admin, no efetivo
+// FINAL (papel, união de papéis e grant `allow`). tenant_admin é liberado por decisão do dono (decisoes-dono.md:1742)
+// e NÃO entra nos papéis bloqueados: papel misto super_admin+tenant_admin continua bloqueado porque basta um papel
+// bloqueado entre os do ator. Os born-blocks existentes (apresentação, M01) ficam intocados.
+export const LEGACY_MEDIA_UPLOAD_ADMIN_BORN_BLOCKED: ReadonlySet<Permission> = new Set<Permission>([
+  "legacy_import:media_upload",
+]);
+export const LEGACY_MEDIA_UPLOAD_BORN_BLOCKED_ROLES: ReadonlySet<Role> = new Set<Role>(["super_admin", "platform_admin"]);
+export function applyLegacyMediaUploadBornBlock<T extends string>(permissions: readonly T[], roles: readonly string[]): T[] {
+  if (!roles.some((role) => LEGACY_MEDIA_UPLOAD_BORN_BLOCKED_ROLES.has(role as Role))) return [...permissions];
+  return permissions.filter((permission) => !LEGACY_MEDIA_UPLOAD_ADMIN_BORN_BLOCKED.has(permission as Permission));
+}
+
 // Permissões que NUNCA entram por papel (nem super_admin/platform_admin): só o administrador da
 // organização concede a uma pessoa, dentro da própria organização, com motivo, vigência e expiração.
 export const DELEGATED_ONLY_PERMISSIONS = [
   "impound:record_entry_inspection",
   "screen:patios:termos:imprimir",
+  "fiscal_documents:refresh",
+  "fiscal_documents:cancel",
+  "fiscal_documents:archive_rejected",
 ] as const;
 
 // B-LEG-M10-04b (D-DONO 12/12) e B-LEG-M02-12 (12a) — chaves DELEGATED_ONLY não são herdadas por
@@ -477,6 +497,7 @@ export const DEFAULT_ADMIN_PERMISSIONS: Permission[] = PERMISSION_CATALOG.filter
   (key) =>
     !(DELEGATED_ONLY_PERMISSIONS as readonly string[]).includes(key) &&
     key !== "legacy_import:write" &&
+    !LEGACY_MEDIA_UPLOAD_ADMIN_BORN_BLOCKED.has(key) &&
     !M01_ADMIN_BORN_BLOCKED.has(key) &&
     key !== "damages:approve_discount" &&
     key !== "mobile:tow:intake" &&
@@ -686,16 +707,22 @@ function insertAfter(
   return [...permissions.slice(0, anchor + 1), key, ...permissions.slice(anchor + 1)];
 }
 
+// B-GRV-MIGRACAO-MIDIA — `legacy_import:media_upload` sai de DEFAULT_ADMIN_PERMISSIONS (born-block) e volta SÓ para
+// tenant_admin por inserção nominal logo após `legacy_import:write` (decisoes-dono.md:1742).
 const TENANT_ADMIN_PERMISSIONS = insertAfter(
   insertAfter(
-    withoutPresentationAdminKeys(
-      DEFAULT_ADMIN_PERMISSIONS.filter((permission) => !permission.startsWith("platform:")),
+    insertAfter(
+      withoutPresentationAdminKeys(
+        DEFAULT_ADMIN_PERMISSIONS.filter((permission) => !permission.startsWith("platform:")),
+      ),
+      "damages:approve_discount",
+      "damages:update",
     ),
-    "damages:approve_discount",
-    "damages:update",
+    "legacy_import:write",
+    "legacy_import:read_reconciliation",
   ),
+  "legacy_import:media_upload",
   "legacy_import:write",
-  "legacy_import:read_reconciliation",
 );
 
 // Distribuição aprovada das 4 chaves (PLANO/M05.md:330-352, R-1866): 28 pares não-administradores + tenant_admin
@@ -1699,6 +1726,26 @@ export const ROLE_PERMISSIONS = {
 // só relata. O `satisfies` recusa papel ou permissão fora do catálogo: revogação órfã não compila.
 export const DELIBERATE_REVOCATIONS = [
   {
+    role: "super_admin",
+    permission: "fiscal_documents:cancel",
+    decision: "B-LEG-M07-04a-2 — ação fiscal somente por concessão individual",
+  },
+  {
+    role: "platform_admin",
+    permission: "fiscal_documents:cancel",
+    decision: "B-LEG-M07-04a-2 — ação fiscal somente por concessão individual",
+  },
+  {
+    role: "tenant_admin",
+    permission: "fiscal_documents:cancel",
+    decision: "B-LEG-M07-04a-2 — ação fiscal somente por concessão individual",
+  },
+  {
+    role: "legacy_complement_manage_fiscal_documents",
+    permission: "fiscal_documents:cancel",
+    decision: "B-LEG-M07-04a-2 — complemento não concede ação fiscal",
+  },
+  {
     role: "legacy_unit_authority_manager",
     permission: "charging:settle",
     decision: "B-LEG-M03-01 — autoridade pode lançar encargos, mas não quitar",
@@ -1803,7 +1850,7 @@ export function resolvePermissionsForRoles(
 ): Permission[] {
   // EMENDA 2 (B-LEG-M05-08a): o born-block é aplicado à UNIÃO, não por papel — papel misto não o contorna.
   return applyM01AdminBornBlock(
-    applyPresentationBornBlock(uniquePermissions(roles.flatMap((role) => [...ROLE_PERMISSIONS[role]])), roles),
+    applyLegacyMediaUploadBornBlock(applyPresentationBornBlock(uniquePermissions(roles.flatMap((role) => [...ROLE_PERMISSIONS[role]])), roles), roles),
     roles,
   );
 }
