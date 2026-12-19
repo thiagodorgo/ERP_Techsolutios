@@ -54,6 +54,7 @@ const TENANT_SCREEN_PERMISSION_KEYS: readonly `screen:${string}`[] = [
   "screen:registry.customers",
   "screen:registry.branches",
   "screen:registry.financialInstitutions",
+  "screen:registry.authorityCredentials",
   "screen:registry.suppliers",
   "screen:registry.vehicles",
   "screen:registry.teams",
@@ -124,6 +125,9 @@ export const LEGACY_ACCESS_PERMISSION_KEYS = [
   "fiscal_documents:read",
   "fiscal_documents:issue",
   "fiscal_documents:cancel",
+  // B-LEG-M07-04a-2 — identidades para concessão individual; nenhum perfil as recebe aqui.
+  "fiscal_documents:refresh",
+  "fiscal_documents:archive_rejected",
   "faq:read",
   "faq:manage",
   "help_articles:read",
@@ -479,7 +483,6 @@ export const LEGACY_FIXED_ACCESS_PROFILES = [
     kind: "complement",
     permissions: [
       "fiscal_documents:read",
-      "fiscal_documents:cancel",
       "legacy_archive:read_financial",
     ],
   },

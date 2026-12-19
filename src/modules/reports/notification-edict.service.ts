@@ -70,7 +70,7 @@ export class NotificationEdictService {
       from,
       toExclusive,
       ...(filters.status ? { status: filters.status } : {}),
-      ...(scope.organizationWide ? {} : { allowedBranchIds: [...scope.branchIds], allowedYardIds: [...scope.yardIds] }),
+      ...applyEdictFilter(scope, filters),
       limit: pagination.limit,
       offset: pagination.offset,
     };
@@ -82,6 +82,18 @@ export class NotificationEdictService {
     }
     return resolveActorAccessScope(this.accessScopes, actor);
   }
+}
+
+// B-GRV-TESTES-914 — o filtro do console (já conferido contra o escopo em `query`) passa a valer para os dois
+// braços: com `yardId`, só aquele pátio; com `branchId`, só aquela filial (o contrato recusa os dois juntos; se
+// vierem, vale o pátio, o mais estreito). Sem filtro, o escopo do ator, como antes.
+export function applyEdictFilter(
+  scope: { readonly organizationWide: boolean; readonly branchIds: ReadonlySet<string>; readonly yardIds: ReadonlySet<string> },
+  filters: Pick<NotificationEdictFilters, "branchId" | "yardId">,
+): Pick<NotificationEdictQuery, "allowedBranchIds" | "allowedYardIds"> {
+  if (filters.yardId) return { allowedBranchIds: [], allowedYardIds: [filters.yardId] };
+  if (filters.branchId) return { allowedBranchIds: [filters.branchId], allowedYardIds: [] };
+  return scope.organizationWide ? {} : { allowedBranchIds: [...scope.branchIds], allowedYardIds: [...scope.yardIds] };
 }
 
 // Allowlist (11 colunas + rótulos): converte a linha interna fundida no DTO de superfície. NUNCA entra

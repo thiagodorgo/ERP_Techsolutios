@@ -313,7 +313,7 @@ void main() {
       expect(find.text('Concluída'), findsWidgets);
     });
 
-    testWidgets('9. botoes Checklist / Mapa presentes', (tester) async {
+    testWidgets('9. botao Checklist presente; Mapa ausente', (tester) async {
       await tester.pumpWidget(
         _wrapWo(
           const WorkOrderDetailScreen(workOrderId: 'det2'),
@@ -322,16 +322,16 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // B-GUI-FID1 — a vistoria mora em "Mais desta OS" (abaixo do fold) e o "Mapa" na barra fixa.
+      // B-GUI-FID1 — a vistoria mora em "Mais desta OS" (abaixo do fold).
       await tester.scrollUntilVisible(
         find.byKey(const Key('detalhe-os-vistoria')),
         300,
       );
       expect(find.byKey(const Key('detalhe-os-vistoria')), findsOneWidget);
-      expect(find.byKey(const Key('work-order-map-action')), findsOneWidget);
-      // "Mapa" agora aparece também como aba da barra inferior (Início/OS/Mapa/…),
-      // por isso findsWidgets em vez de findsOneWidget.
-      expect(find.text('Mapa'), findsWidgets);
+      // O botão "Mapa" e a aba da barra inferior saíram com a emenda
+      // B-APP-ABRIR-GPS/EM-SEM-MAPA.
+      expect(find.byKey(const Key('work-order-map-action')), findsNothing);
+      expect(find.text('Mapa'), findsNothing);
     });
   });
 

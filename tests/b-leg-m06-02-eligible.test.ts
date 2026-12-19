@@ -21,7 +21,7 @@ import { resetNotificationRuntimeForTests } from "../src/modules/impound/impound
 import { resetReleaseRuntimeForTests } from "../src/modules/release/release.service.js";
 import { resetChargeRuntimeForTests } from "../src/modules/charging/charge.service.js";
 import { auctionReferenceInstant, isAuctionDeadlineReached } from "../src/modules/auction/auction.eligibility.js";
-import type { AuctionActorContext, AuctionEventFields } from "../src/modules/auction/auction.types.js";
+import { AuctionError, type AuctionActorContext, type AuctionEventFields } from "../src/modules/auction/auction.types.js";
 
 const MS_PER_DAY = 86_400_000;
 const SP = "America/Sao_Paulo";
@@ -77,7 +77,7 @@ async function createEvent(repo: InMemoryAuctionEventRepository, auctionOnDate: 
     name: "Leilão Teste",
     auctionOn: new Date(`${auctionOnDate}T00:00:00.000Z`),
     edictOn: null,
-    classification: "RECYCLABLE",
+    classification: "SCRAP",
     legacyClassificationLabel: null,
   };
   const result = await repo.create(TENANT, ACTOR.userId, randomUUID(), fields);
@@ -109,6 +109,14 @@ function resetAll() {
 
 function todayPlusDays(days: number): string {
   return new Date(Date.now() + days * MS_PER_DAY).toISOString().slice(0, 10);
+}
+
+// "Hoje" no calendário de São Paulo, que é o que o produto compara (auctionDateIsPast com
+// "America/Sao_Paulo"). "Ontem em UTC" não serve para "data passada": das 21:00 às 24:00 de
+// São Paulo o dia UTC já virou e o "ontem UTC" é o hoje de São Paulo.
+function saoPauloTodayPlusDays(days: number): string {
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date(Date.now()));
+  return new Date(Date.parse(`${today}T12:00:00.000Z`) + days * MS_PER_DAY).toISOString().slice(0, 10);
 }
 
 // T-01 — prazo medido até a data do evento (não `now`), piso 60 e perfil alonga.
@@ -143,8 +151,8 @@ test("B-LEG-M06-02 T-02: cada trava individual vira reason distinto", async () =
   const event = await createEvent(repo, auctionOnStr);
 
   const cases: Array<[Partial<AuctionEligibilityCandidateData>, string]> = [
-    [{ restrictionAlerts: [{ type: "THEFT", label: "Roubo" }] }, "legal_restriction"],
-    [{ restrictionAlerts: [{ type: "RENAJUD", label: "Renajud" }] }, "legal_restriction"],
+    [{ restrictionAlerts: [{ type: "THEFT", label: "Roubo" }] }, "theft_restriction"],
+    [{ restrictionAlerts: [{ type: "RENAJUD", label: "Renajud" }] }, "renajud_restriction"],
     [{ notificationTrailComplete: false }, "notification_incomplete"],
     [{ chainOk: false }, "chain_broken"],
     [{ hasActiveRelease: true }, "release_in_progress"],
@@ -217,11 +225,13 @@ test("B-LEG-M06-02 T-04: processo já lotado em outro evento é rejeitado no add
   const { svc } = await makeEventService([makeCandidate({ processId })], undefined, repo);
   await assert.rejects(
     () => svc.addLots(ACTOR, event2.id, { process_ids: [processId] }),
-    (err: Error) => {
-      return err.message.includes("already") || err.message.includes("outro evento") || err.message.includes("event");
-    },
+    (err: unknown) => err instanceof AuctionError && err.statusCode === 422 && err.reason === "process_not_eligible" && err.message.includes("already_lotted"),
     "should reject with error when process is already in another event",
   );
+
+  const single = await svc.listEligible(ACTOR, event2.id, { process_id: processId, offset: 0, limit: 50 });
+  assert.equal(single.items[0].eligible, false);
+  assert.ok(single.items[0].reasons.includes("already_lotted"));
 
   // Verify event2 has no lots
   const lots = await repo.listLots(TENANT, event2.id, 0, 50);
@@ -343,8 +353,8 @@ test("B-LEG-M06-02 T-09: processo sem enteredAt → não elegível (fail-closed)
     "fail-closed: missing enteredAt → deadline_not_reached");
 });
 
-// T-10 — P-EM749=A: balance_restricted=true para usuário sem charging:project.
-test("B-LEG-M06-02 T-10: balance_restricted=true para ator sem charging:project", async () => {
+// T-20 — P-EM749=A: balance_restricted=true para usuário sem charging:project.
+test("B-LEG-M06-02 T-20: balance_restricted=true para ator sem charging:project", async () => {
   resetAll();
   const auctionOnStr = todayPlusDays(1);
   const repo = makeLocalEventRepo();
@@ -360,8 +370,8 @@ test("B-LEG-M06-02 T-10: balance_restricted=true para ator sem charging:project"
   assert.equal(item.balance_as_of, undefined, "should not have balance_as_of field");
 });
 
-// T-10b — Com charging:project, balance fields são expostos.
-test("B-LEG-M06-02 T-10b: balance fields expostos para ator com charging:project", async () => {
+// T-20b — Com charging:project, balance fields são expostos.
+test("B-LEG-M06-02 T-20b: balance fields expostos para ator com charging:project", async () => {
   resetAll();
   const auctionOnStr = todayPlusDays(1);
   const repo = makeLocalEventRepo();
@@ -393,4 +403,79 @@ test("B-LEG-M06-02 T-10c: addLots em evento PUBLISHED → rejeita", async () => 
     (err: Error) => err.message.includes("draft") || err.message.length > 0,
     "should reject addLots for published event",
   );
+});
+
+// T-14 — evento global passado falha cedo; data passada no fuso do processo vira reason no modo single.
+test("B-LEG-M06-02 T-14: evento passado → 409 event_date_in_past", async () => {
+  resetAll();
+  const repo = makeLocalEventRepo();
+  const event = await createEvent(repo, saoPauloTodayPlusDays(-1));
+  const candidate = makeCandidate();
+  const { svc } = await makeEventService([candidate], undefined, repo);
+
+  await assert.rejects(
+    () => svc.listEligible(ACTOR, event.id, { offset: 0, limit: 50 }),
+    (err: unknown) => err instanceof AuctionError && err.statusCode === 409 && err.reason === "event_date_in_past",
+  );
+  await assert.rejects(
+    () => svc.addLots(ACTOR, event.id, { process_ids: [candidate.processId] }),
+    (err: unknown) => err instanceof AuctionError && err.statusCode === 409 && err.reason === "event_date_in_past",
+  );
+  assert.equal((await repo.listLots(TENANT, event.id, 0, 50)).total, 0);
+});
+
+test("B-LEG-M06-02 T-14b: as_of_in_past do fuso vira reason, sem 422 cru", async () => {
+  resetAll();
+  const repo = makeLocalEventRepo();
+  const event = await createEvent(repo, todayPlusDays(1));
+  const candidate = makeCandidate();
+  const pastInProcessTimezone: AuctionEventBalanceSnapshotPort = async () => {
+    throw new AuctionError(422, "CHARGE_AS_OF_INVALID", "as_of_in_past", "asOf is already past in the yard timezone.");
+  };
+  const { svc } = await makeEventService([candidate], pastInProcessTimezone, repo);
+  const single = await svc.listEligible(ACTOR, event.id, { process_id: candidate.processId, offset: 0, limit: 50 });
+  assert.equal(single.items[0].eligible, false);
+  assert.deepEqual(single.items[0].reasons, ["event_date_in_past"]);
+});
+
+// T-15 — filial do evento limita candidatos; evento sem filial cobre toda a organização.
+test("B-LEG-M06-02 T-15: filial divergente bloqueia e evento sem filial não filtra", async () => {
+  resetAll();
+  const repo = makeLocalEventRepo();
+  const eventBranch = randomUUID();
+  const event = await createEvent(repo, todayPlusDays(1), eventBranch);
+  const otherBranch = makeCandidate({ branchId: randomUUID() });
+  const noBranch = makeCandidate({ branchId: null });
+  const sameBranch = makeCandidate({ branchId: eventBranch });
+  const { svc } = await makeEventService([otherBranch, noBranch, sameBranch], undefined, repo);
+
+  const list = await svc.listEligible(ACTOR, event.id, { offset: 0, limit: 50 });
+  assert.deepEqual(list.items.map((item) => item.process_id), [sameBranch.processId]);
+  for (const candidate of [otherBranch, noBranch]) {
+    const single = await svc.listEligible(ACTOR, event.id, { process_id: candidate.processId, offset: 0, limit: 50 });
+    assert.deepEqual(single.items[0].reasons, ["event_branch_mismatch"]);
+  }
+
+  const orgEvent = await createEvent(repo, todayPlusDays(1));
+  const orgList = await svc.listEligible(ACTOR, orgEvent.id, { offset: 0, limit: 50 });
+  assert.equal(orgList.items.length, 3);
+});
+
+// T-18 — tarifa ausente é uma razão de inelegibilidade e nunca expõe saldo corrente como fotografia.
+test("B-LEG-M06-02 T-18: no_current_tariff aparece como reason no eligible", async () => {
+  resetAll();
+  const repo = makeLocalEventRepo();
+  const event = await createEvent(repo, todayPlusDays(1));
+  const candidate = makeCandidate();
+  const blocked: AuctionEventBalanceSnapshotPort = async () => ({
+    projectionBalance: "0.00",
+    asOf: `${todayPlusDays(1)}T12:00:00.000Z`,
+    asOfSource: "requested",
+    blocked: "no_current_tariff",
+  });
+  const { svc } = await makeEventService([candidate], blocked, repo);
+  const single = await svc.listEligible(ACTOR, event.id, { process_id: candidate.processId, offset: 0, limit: 50 });
+  assert.equal(single.items[0].eligible, false);
+  assert.deepEqual(single.items[0].reasons, ["no_current_tariff"]);
+  assert.equal(single.items[0].balance, undefined);
 });

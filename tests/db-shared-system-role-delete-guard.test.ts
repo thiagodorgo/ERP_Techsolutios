@@ -83,6 +83,7 @@ const ESCRITAS_CONGELADAS: ReadonlyMap<string, { readonly count: number; readonl
   ["auction-reclaim-migration-drill-db.test.ts", { count: 1, reason: DRILL_INSERE_SE_FALTAR }],
   ["b-grv-migracao-midia-migration-drill-db.test.ts", { count: 1, reason: DRILL_EM_BASE_PROPRIA }],
   ["b-leg-m02-06b-permissions-migration-drill-db.test.ts", { count: 1, reason: DRILL_INSERE_SE_FALTAR }],
+  ["b-leg-m07-04-permissions-migration-drill-db.test.ts", { count: 1, reason: DRILL_INSERE_SE_FALTAR }],
   ["b-leg-m08-05p-permissions-migration-drill-db.test.ts", { count: 1, reason: DRILL_INSERE_SE_FALTAR }],
   ["b-leg-m10-01a-mobile-access-migration-drill-db.test.ts", { count: 1, reason: DRILL_INSERE_SE_FALTAR }],
   ["b-leg-m10-05p-legacy-import-write-permission-migration-drill-db.test.ts", { count: 1, reason: DRILL_INSERE_SE_FALTAR }],
