@@ -1,6 +1,8 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
-import '../theme/erp_mobile_theme.dart';
+import '../theme/ps_cores.dart';
 
 /// Biblioteca de componentes fiéis ao protótipo (screen-refs/mobile).
 ///
@@ -32,19 +34,21 @@ class MobilePill extends StatelessWidget {
   final String label;
   final PillTone tone;
 
-  static (Color bg, Color fg) colorsFor(PillTone tone) => switch (tone) {
-    PillTone.info => (const Color(0xFFEFF6FF), ErpMobileTheme.info),
-    PillTone.scheduled ||
-    PillTone.warning => (const Color(0xFFFFFBEB), ErpMobileTheme.warning),
-    PillTone.done => (const Color(0xFFECFDF5), ErpMobileTheme.success),
-    PillTone.danger => (const Color(0xFFFEF2F2), ErpMobileTheme.danger),
-    PillTone.purple => (const Color(0xFFF5F3FF), ErpMobileTheme.purple),
-    PillTone.neutral => (const Color(0xFFF1F5F9), const Color(0xFF475569)),
+  static (Color bg, Color fg) colorsFor(
+    PillTone tone, [
+    PsCores c = PsCores.claro,
+  ]) => switch (tone) {
+    PillTone.info => (c.informacaoFundo, c.informacao),
+    PillTone.scheduled || PillTone.warning => (c.atencaoFundo, c.atencao),
+    PillTone.done => (c.sucessoFundo, c.sucesso),
+    PillTone.danger => (c.erroFundo, c.erro),
+    PillTone.purple => (c.pendenteFundo, c.pendente),
+    PillTone.neutral => (c.superficie2, c.textoMudo),
   };
 
   @override
   Widget build(BuildContext context) {
-    final (bg, fg) = colorsFor(tone);
+    final (bg, fg) = colorsFor(tone, context.psCores);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
       decoration: BoxDecoration(
@@ -91,11 +95,11 @@ class MobileSectionLabel extends StatelessWidget {
       padding: padding ?? const EdgeInsets.only(bottom: 8, top: 4),
       child: Text(
         text.toUpperCase(),
-        style: const TextStyle(
+        style: TextStyle(
           fontSize: 11,
           fontWeight: FontWeight.w800,
           letterSpacing: 0.6,
-          color: ErpMobileTheme.inkFaint,
+          color: context.psCores.textoMudo,
         ),
       ),
     );
@@ -124,13 +128,7 @@ class MobileNavyHeader extends StatelessWidget {
     return Container(
       width: double.infinity,
       padding: EdgeInsets.fromLTRB(20, topPad + 16, 16, 22),
-      decoration: const BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [ErpMobileTheme.navy, ErpMobileTheme.navy2],
-        ),
-      ),
+      color: context.psCores.cabecalho,
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -140,18 +138,18 @@ class MobileNavyHeader extends StatelessWidget {
               children: [
                 Text(
                   greeting,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 22,
                     fontWeight: FontWeight.w800,
-                    color: Colors.white,
+                    color: context.psCores.sobreCabecalho,
                   ),
                 ),
                 const SizedBox(height: 2),
                 Text(
                   subtitle,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 12.5,
-                    color: Color(0xFF9FB4CC),
+                    color: context.psCores.sobreCabecalho,
                   ),
                 ),
               ],
@@ -188,10 +186,10 @@ class MobileHeaderIconButton extends StatelessWidget {
         width: 40,
         height: 40,
         decoration: BoxDecoration(
-          color: Colors.white.withValues(alpha: 0.10),
+          color: context.psCores.cabecalhoBorda,
           shape: BoxShape.circle,
         ),
-        child: Icon(icon, size: 19, color: Colors.white),
+        child: Icon(icon, size: 19, color: context.psCores.sobreCabecalho),
       ),
     );
 
@@ -209,17 +207,17 @@ class MobileHeaderIconButton extends StatelessWidget {
                     minWidth: 18,
                     minHeight: 18,
                   ),
-                  decoration: const BoxDecoration(
-                    color: Color(0xFFEF4444),
+                  decoration: BoxDecoration(
+                    color: context.psCores.contador,
                     shape: BoxShape.circle,
                   ),
                   alignment: Alignment.center,
                   child: Text(
                     '$badgeCount',
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 10,
                       fontWeight: FontWeight.w800,
-                      color: Colors.white,
+                      color: context.psCores.sobreContador,
                     ),
                   ),
                 ),
@@ -258,7 +256,7 @@ class MobileScreenHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final topPad = MediaQuery.of(context).padding.top;
     return Container(
-      color: Colors.white,
+      color: context.psCores.superficie,
       padding: EdgeInsets.fromLTRB(12, topPad + 10, 14, 12),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.center,
@@ -266,7 +264,7 @@ class MobileScreenHeader extends StatelessWidget {
           if (onBack != null)
             IconButton(
               onPressed: onBack,
-              icon: const Icon(Icons.arrow_back, color: ErpMobileTheme.ink),
+              icon: Icon(Icons.arrow_back, color: context.psCores.texto),
               tooltip: 'Voltar',
               splashRadius: 22,
             )
@@ -278,18 +276,18 @@ class MobileScreenHeader extends StatelessWidget {
               children: [
                 Text(
                   title,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 18,
                     fontWeight: FontWeight.w800,
-                    color: ErpMobileTheme.ink,
+                    color: context.psCores.texto,
                   ),
                 ),
                 if (subtitle != null)
                   Text(
                     subtitle!,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 12,
-                      color: ErpMobileTheme.inkMuted,
+                      color: context.psCores.textoMudo,
                     ),
                   ),
               ],
@@ -321,7 +319,7 @@ class MobileStatTile extends StatelessWidget {
   final String label;
   final Color color;
 
-  /// B-APP-APARENCIA (F1) — o bloco como botão (opção C da localização): com
+  /// O bloco como botão: com
   /// [onTap], é botão para o leitor de tela ([selected] diz se é o aberto),
   /// com foco visível e Enter/Espaço. Sem [onTap], [selected] e [icon], a peça
   /// desenha exatamente como antes.
@@ -336,7 +334,8 @@ class MobileStatTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final icon = this.icon;
     final onTap = this.onTap;
-    final tile = icon == null ? _valueTile() : _iconTile(icon);
+    final c = context.psCores;
+    final tile = icon == null ? _valueTile(c) : _iconTile(icon, c);
     if (onTap == null) return tile;
     return _TappableBlock(
       selected: selected,
@@ -346,20 +345,20 @@ class MobileStatTile extends StatelessWidget {
     );
   }
 
-  BoxDecoration get _decoration => BoxDecoration(
-    color: Colors.white,
+  BoxDecoration _decoration(PsCores c) => BoxDecoration(
+    color: c.superficie,
     borderRadius: BorderRadius.circular(14),
     border: Border.all(
-      color: selected ? ErpMobileTheme.primary : ErpMobileTheme.cardBorder,
+      color: selected ? c.link : c.borda,
       width: selected ? 1.5 : 1,
     ),
   );
 
-  Widget _iconTile(IconData icon) {
+  Widget _iconTile(IconData icon, PsCores c) {
     return Container(
       constraints: const BoxConstraints(minHeight: 84),
       padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 6),
-      decoration: _decoration,
+      decoration: _decoration(c),
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
@@ -368,7 +367,7 @@ class MobileStatTile extends StatelessWidget {
             height: 30,
             decoration: BoxDecoration(
               shape: BoxShape.circle,
-              color: color.withValues(alpha: 0.12),
+              color: c.fundoDe(color),
             ),
             child: Icon(icon, size: 18, color: color),
           ),
@@ -378,21 +377,21 @@ class MobileStatTile extends StatelessWidget {
             textAlign: TextAlign.center,
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 12.5,
               fontWeight: FontWeight.w800,
               height: 1.28,
-              color: ErpMobileTheme.ink,
+              color: c.texto,
             ),
           ),
           const SizedBox(height: 2),
           Text(
             label,
             textAlign: TextAlign.center,
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 11,
               fontWeight: FontWeight.w600,
-              color: ErpMobileTheme.inkMuted,
+              color: c.textoMudo,
             ),
           ),
         ],
@@ -400,10 +399,10 @@ class MobileStatTile extends StatelessWidget {
     );
   }
 
-  Widget _valueTile() {
+  Widget _valueTile(PsCores c) {
     return Container(
       padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 10),
-      decoration: _decoration,
+      decoration: _decoration(c),
       child: Column(
         children: [
           Text(
@@ -418,10 +417,10 @@ class MobileStatTile extends StatelessWidget {
           Text(
             label,
             textAlign: TextAlign.center,
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 11.5,
               fontWeight: FontWeight.w600,
-              color: ErpMobileTheme.inkMuted,
+              color: c.textoMudo,
             ),
           ),
         ],
@@ -454,29 +453,29 @@ class MobileActionTile extends StatelessWidget {
       child: Container(
         padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 8),
         decoration: BoxDecoration(
-          color: Colors.white,
+          color: context.psCores.superficie,
           borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: ErpMobileTheme.cardBorder),
+          border: Border.all(color: context.psCores.borda),
         ),
         child: Column(
           children: [
             Container(
               width: 38,
               height: 38,
-              decoration: const BoxDecoration(
-                color: Color(0xFFF1F5F9),
+              decoration: BoxDecoration(
+                color: context.psCores.superficie2,
                 shape: BoxShape.circle,
               ),
-              child: Icon(icon, size: 19, color: const Color(0xFF475569)),
+              child: Icon(icon, size: 19, color: context.psCores.textoMudo),
             ),
             const SizedBox(height: 8),
             Text(
               label,
               textAlign: TextAlign.center,
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 12,
                 fontWeight: FontWeight.w700,
-                color: ErpMobileTheme.ink,
+                color: context.psCores.texto,
               ),
             ),
           ],
@@ -527,9 +526,9 @@ class MobileOsCard extends StatelessWidget {
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: context.psCores.superficie,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: ErpMobileTheme.cardBorder),
+        border: Border.all(color: context.psCores.borda),
       ),
       clipBehavior: Clip.antiAlias,
       child: IntrinsicHeight(
@@ -549,10 +548,10 @@ class MobileOsCard extends StatelessWidget {
                         children: [
                           Text(
                             code,
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 12,
                               fontWeight: FontWeight.w700,
-                              color: ErpMobileTheme.inkFaint,
+                              color: context.psCores.textoMudo,
                             ),
                           ),
                           if (priorityLabel != null) ...[
@@ -570,18 +569,18 @@ class MobileOsCard extends StatelessWidget {
                       const SizedBox(height: 6),
                       Text(
                         title,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 15.5,
                           fontWeight: FontWeight.w800,
-                          color: ErpMobileTheme.ink,
+                          color: context.psCores.texto,
                         ),
                       ),
                       const SizedBox(height: 2),
                       Text(
                         customerLine,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 12.5,
-                          color: ErpMobileTheme.inkMuted,
+                          color: context.psCores.textoMudo,
                         ),
                       ),
                       if (address != null) ...[
@@ -640,17 +639,14 @@ class _IconLine extends StatelessWidget {
   Widget build(BuildContext context) {
     return Row(
       children: [
-        Icon(icon, size: 14, color: ErpMobileTheme.inkFaint),
+        Icon(icon, size: 14, color: context.psCores.textoMudo),
         const SizedBox(width: 5),
         Expanded(
           child: Text(
             text,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              fontSize: 12.5,
-              color: ErpMobileTheme.inkMuted,
-            ),
+            style: TextStyle(fontSize: 12.5, color: context.psCores.textoMudo),
           ),
         ),
       ],
@@ -672,9 +668,8 @@ class MobileStickyBar extends StatelessWidget {
 
   final List<Widget> children;
 
-  /// B-APP-APARENCIA (F2) — o texto de apoio, centrado acima das ações (a
-  /// barra da opção B da execução do guincho). Sem ele, a barra desenha como
-  /// antes.
+  /// O texto de apoio, centrado acima das ações. Sem ele, a barra desenha
+  /// como antes.
   final String? supportingText;
 
   /// A cor do texto de apoio; o padrão é o cinza das frases do kit.
@@ -691,9 +686,9 @@ class MobileStickyBar extends StatelessWidget {
         16,
         12 + MediaQuery.of(context).padding.bottom,
       ),
-      decoration: const BoxDecoration(
-        color: Colors.white,
-        border: Border(top: BorderSide(color: ErpMobileTheme.cardBorder)),
+      decoration: BoxDecoration(
+        color: context.psCores.superficie,
+        border: Border(top: BorderSide(color: context.psCores.borda)),
       ),
       child: text == null
           ? row
@@ -707,7 +702,7 @@ class MobileStickyBar extends StatelessWidget {
                   style: TextStyle(
                     fontSize: 12,
                     height: 16 / 12,
-                    color: supportingTextColor ?? _textSecondary,
+                    color: supportingTextColor ?? context.psCores.textoMudo,
                   ),
                 ),
                 const SizedBox(height: 8),
@@ -748,14 +743,20 @@ class MobileBottomNav extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final c = context.psCores;
+    // A barra cresce com o texto do aparelho (sem limite de escala): ícone,
+    // folga e o rótulo de 11 na escala do sistema.
+    final rotulo = MediaQuery.textScalerOf(context).scale(11) * 1.4;
     return Container(
-      decoration: const BoxDecoration(
-        color: Colors.white,
-        border: Border(top: BorderSide(color: ErpMobileTheme.cardBorder)),
+      decoration: BoxDecoration(
+        color: c.superficie,
+        border: Border(
+          top: BorderSide(color: c.borda, width: c.larguraBorda),
+        ),
       ),
       padding: EdgeInsets.only(bottom: MediaQuery.of(context).padding.bottom),
       child: SizedBox(
-        height: 58,
+        height: math.max(58, 22 + 3 + rotulo + 12),
         child: Row(
           children: [
             for (var i = 0; i < items.length; i++)
@@ -780,18 +781,24 @@ class _NavCell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = active ? ErpMobileTheme.primary : ErpMobileTheme.inkFaint;
+    final color = active ? context.psCores.link : context.psCores.textoMudo;
     return Column(
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
         Icon(item.icon, size: 22, color: color),
         const SizedBox(height: 3),
-        Text(
-          item.label,
-          style: TextStyle(
-            fontSize: 11,
-            fontWeight: active ? FontWeight.w700 : FontWeight.w600,
-            color: color,
+        // A palavra inteira: se não couber na largura da célula, ela encolhe
+        // em vez de quebrar ou cortar.
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Text(
+            item.label,
+            maxLines: 1,
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: active ? FontWeight.w700 : FontWeight.w600,
+              color: color,
+            ),
           ),
         ),
       ],
@@ -843,7 +850,7 @@ class MobileExpandableRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final openFill = MobilePill.colorsFor(PillTone.info).$1;
+    final openFill = MobilePill.colorsFor(PillTone.info, context.psCores).$1;
     final scheme = Theme.of(context).colorScheme;
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -853,7 +860,7 @@ class MobileExpandableRow extends StatelessWidget {
           button: true,
           expanded: expanded,
           child: Material(
-            color: expanded ? openFill : Colors.transparent,
+            color: expanded ? openFill : context.psCores.semPintura,
             child: InkWell(
               onTap: onToggle,
               child: SizedBox(
@@ -881,8 +888,8 @@ class MobileExpandableRow extends StatelessWidget {
                           Icons.chevron_right,
                           size: 20,
                           color: expanded
-                              ? ErpMobileTheme.primary
-                              : ErpMobileTheme.inkFaint,
+                              ? context.psCores.link
+                              : context.psCores.textoMudo,
                         ),
                       ),
                     ],
@@ -935,7 +942,7 @@ class _RowTexts extends StatelessWidget {
   Widget build(BuildContext context) {
     // J-564 C3-03 — a linha inteira num estilo só: peso normal, na cor do texto forte (`.ln`, 14 px, #0F172A).
     final titleStyle = Theme.of(context).textTheme.bodyMedium?.copyWith(
-      color: ErpMobileTheme.ink,
+      color: context.psCores.texto,
       fontWeight: FontWeight.w400,
     );
     final metaStyle = titleStyle;
@@ -974,18 +981,8 @@ class _RowTexts extends StatelessWidget {
 }
 
 // ---------------------------------------------------------------------------
-// B-APP-APARENCIA (F1) — peças das aparências B e C da localização
-// (`localizacao-consentimento-3opcoes.reference.html`). Cada uma tem 1 linha
-// em COMPONENT_LIBRARY.md.
+// Peças da tela de localização. Cada uma tem 1 linha em COMPONENT_LIBRARY.md.
 // ---------------------------------------------------------------------------
-
-/// O verde de texto sobre fundo claro (o `#047857` da maquete): o
-/// [ErpMobileTheme.success] dá 3,8:1 em texto pequeno, abaixo de AA.
-const _successInk = Color(0xFF047857);
-
-/// O cinza das frases das peças novas (o `#475569` da maquete, 6,9:1 sobre o
-/// branco).
-const _textSecondary = Color(0xFF475569);
 
 /// O toque, o foco visível e a semântica de botão dos blocos clicáveis do kit
 /// ([MobileStatTile], [MobileStatusBlock] e [MobileStatusCard]). Enter e Espaço
@@ -1009,12 +1006,12 @@ class _TappableBlock extends StatelessWidget {
       button: true,
       selected: selected,
       child: Material(
-        color: Colors.transparent,
+        color: context.psCores.semPintura,
         borderRadius: BorderRadius.circular(radius),
         child: InkWell(
           onTap: onTap,
           borderRadius: BorderRadius.circular(radius),
-          focusColor: ErpMobileTheme.primary.withValues(alpha: 0.16),
+          focusColor: context.psCores.link,
           child: child,
         ),
       ),
@@ -1038,7 +1035,7 @@ class MobileIntroHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final (bg, _) = MobilePill.colorsFor(PillTone.info);
+    final (bg, _) = MobilePill.colorsFor(PillTone.info, context.psCores);
     return Padding(
       padding: const EdgeInsets.fromLTRB(8, 8, 8, 4),
       child: Column(
@@ -1050,17 +1047,17 @@ class MobileIntroHeader extends StatelessWidget {
               color: bg,
               borderRadius: BorderRadius.circular(14),
             ),
-            child: Icon(icon, size: 28, color: ErpMobileTheme.primary),
+            child: Icon(icon, size: 28, color: context.psCores.link),
           ),
           const SizedBox(height: 10),
           Text(
             title,
             textAlign: TextAlign.center,
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 19,
               fontWeight: FontWeight.w800,
               height: 1.25,
-              color: ErpMobileTheme.ink,
+              color: context.psCores.texto,
             ),
           ),
           const SizedBox(height: 6),
@@ -1069,10 +1066,10 @@ class MobileIntroHeader extends StatelessWidget {
             child: Text(
               message,
               textAlign: TextAlign.center,
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 13.5,
                 height: 19 / 13.5,
-                color: _textSecondary,
+                color: context.psCores.textoMudo,
               ),
             ),
           ),
@@ -1112,25 +1109,24 @@ class MobileStatusBlock extends StatelessWidget {
   final VoidCallback? onTap;
   final bool selected;
 
-  (Color, Color) get _dotAndText => switch (tone) {
-    PillTone.done => (ErpMobileTheme.success, _successInk),
-    PillTone.warning ||
-    PillTone.scheduled => (ErpMobileTheme.warning, ErpMobileTheme.warningInk),
-    PillTone.danger => (ErpMobileTheme.danger, ErpMobileTheme.dangerInk),
-    _ => (ErpMobileTheme.inkFaint, _textSecondary),
+  (Color, Color) _dotAndText(PsCores c) => switch (tone) {
+    PillTone.done => (c.sucesso, c.sucesso),
+    PillTone.warning || PillTone.scheduled => (c.atencao, c.atencao),
+    PillTone.danger => (c.erro, c.erro),
+    _ => (c.textoMudo, c.textoMudo),
   };
 
   @override
   Widget build(BuildContext context) {
-    final (dot, text) = _dotAndText;
+    final (dot, text) = _dotAndText(context.psCores);
     final block = Container(
       constraints: const BoxConstraints(minHeight: 56),
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: context.psCores.superficie,
         borderRadius: BorderRadius.circular(12),
         border: Border.all(
-          color: selected ? ErpMobileTheme.primary : ErpMobileTheme.cardBorder,
+          color: selected ? context.psCores.link : context.psCores.borda,
           width: selected ? 1.5 : 1,
         ),
       ),
@@ -1140,12 +1136,12 @@ class MobileStatusBlock extends StatelessWidget {
         children: [
           Text(
             label.toUpperCase(),
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 10,
               fontWeight: FontWeight.w800,
               letterSpacing: 0.5,
               height: 1.4,
-              color: ErpMobileTheme.inkMuted,
+              color: context.psCores.textoMudo,
             ),
           ),
           const SizedBox(height: 2),
@@ -1247,15 +1243,15 @@ class MobileStatusCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final (successBg, _) = MobilePill.colorsFor(PillTone.done);
+    final (successBg, _) = MobilePill.colorsFor(PillTone.done, context.psCores);
     final card = Container(
       width: double.infinity,
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       decoration: BoxDecoration(
-        color: success ? successBg : Colors.white,
+        color: success ? successBg : context.psCores.superficie,
         borderRadius: BorderRadius.circular(14),
         border: Border.all(
-          color: success ? const Color(0xFFA7F3D0) : ErpMobileTheme.cardBorder,
+          color: success ? context.psCores.sucesso : context.psCores.borda,
         ),
       ),
       child: Row(
@@ -1265,14 +1261,14 @@ class MobileStatusCard extends StatelessWidget {
             height: 40,
             decoration: BoxDecoration(
               shape: BoxShape.circle,
-              color: success
-                  ? ErpMobileTheme.success
-                  : ErpMobileTheme.cardBorder,
+              color: success ? context.psCores.sucesso : context.psCores.borda,
             ),
             child: Icon(
               icon,
               size: 22,
-              color: success ? Colors.white : _textSecondary,
+              color: success
+                  ? context.psCores.superficie
+                  : context.psCores.textoMudo,
             ),
           ),
           const SizedBox(width: 12),
@@ -1287,8 +1283,8 @@ class MobileStatusCard extends StatelessWidget {
                     fontWeight: FontWeight.w800,
                     height: 20 / 15,
                     color: success
-                        ? const Color(0xFF065F46)
-                        : ErpMobileTheme.ink,
+                        ? context.psCores.sucesso
+                        : context.psCores.texto,
                   ),
                 ),
                 const SizedBox(height: 1),
@@ -1297,7 +1293,9 @@ class MobileStatusCard extends StatelessWidget {
                   style: TextStyle(
                     fontSize: 12.5,
                     height: 17 / 12.5,
-                    color: success ? _successInk : _textSecondary,
+                    color: success
+                        ? context.psCores.sucesso
+                        : context.psCores.textoMudo,
                   ),
                 ),
               ],
@@ -1334,9 +1332,9 @@ class MobileDangerOutlineButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final style = OutlinedButton.styleFrom(
-      foregroundColor: ErpMobileTheme.dangerInk,
+      foregroundColor: context.psCores.erro,
       minimumSize: const Size.fromHeight(48),
-      side: const BorderSide(color: Color(0xFFFECACA)),
+      side: BorderSide(color: context.psCores.erro),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
       textStyle: Theme.of(
         context,
@@ -1374,32 +1372,32 @@ class MobileNoticeBanner extends StatelessWidget {
   final String message;
   final PillTone tone;
 
-  (Color, Color, Color) get _palette => switch (tone) {
+  (Color, Color, Color) _palette(PsCores c) => switch (tone) {
     PillTone.done => (
-      MobilePill.colorsFor(PillTone.done).$1,
-      const Color(0xFFA7F3D0),
-      const Color(0xFF065F46),
+      MobilePill.colorsFor(PillTone.done, c).$1,
+      c.sucesso,
+      c.sucesso,
     ),
     PillTone.warning || PillTone.scheduled => (
-      MobilePill.colorsFor(PillTone.warning).$1,
-      const Color(0xFFFDE68A),
-      ErpMobileTheme.warningInk,
+      MobilePill.colorsFor(PillTone.warning, c).$1,
+      c.atencao,
+      c.atencao,
     ),
     PillTone.danger => (
-      MobilePill.colorsFor(PillTone.danger).$1,
-      const Color(0xFFFECACA),
-      ErpMobileTheme.dangerInk,
+      MobilePill.colorsFor(PillTone.danger, c).$1,
+      c.erro,
+      c.erro,
     ),
     _ => (
-      MobilePill.colorsFor(PillTone.info).$1,
-      const Color(0xFFBFDBFE),
-      const Color(0xFF1E3A8A),
+      MobilePill.colorsFor(PillTone.info, c).$1,
+      c.informacao,
+      c.informacao,
     ),
   };
 
   @override
   Widget build(BuildContext context) {
-    final (bg, border, ink) = _palette;
+    final (bg, border, ink) = _palette(context.psCores);
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
@@ -1429,12 +1427,11 @@ class MobileNoticeBanner extends StatelessWidget {
 }
 
 // ---------------------------------------------------------------------------
-// B-APP-APARENCIA (F2) — peças das aparências B e C da execução do guincho
-// (`execucao-guincho-3opcoes.reference.html`). Cada uma tem 1 linha em
+// Peças de fases e requisitos do kit. Cada uma tem 1 linha em
 // COMPONENT_LIBRARY.md.
 // ---------------------------------------------------------------------------
 
-/// O estado de um nó da [MobilePhaseTimeline] (e de uma fase da opção C).
+/// O estado de um nó da [MobilePhaseTimeline].
 enum MobilePhaseState {
   /// A fase terminou: marca verde com o visto.
   done,
@@ -1515,11 +1512,11 @@ class MobilePhaseTimeline extends StatelessWidget {
               Expanded(
                 child: Text(
                   title.toUpperCase(),
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 11,
                     fontWeight: FontWeight.w800,
                     letterSpacing: 0.6,
-                    color: ErpMobileTheme.inkMuted,
+                    color: context.psCores.textoMudo,
                   ),
                 ),
               ),
@@ -1536,20 +1533,12 @@ class MobilePhaseTimeline extends StatelessWidget {
 }
 
 /// As cores da marca de uma fase: fundo, ícone e, na travada, a borda.
-(Color, Color, Color?) _phaseMarkerColors(MobilePhaseState state) =>
+(Color, Color, Color?) _phaseMarkerColors(MobilePhaseState state, PsCores c) =>
     switch (state) {
-      MobilePhaseState.done => (ErpMobileTheme.success, Colors.white, null),
-      MobilePhaseState.active => (ErpMobileTheme.primary, Colors.white, null),
-      MobilePhaseState.todo => (
-        ErpMobileTheme.cardBorder,
-        ErpMobileTheme.inkMuted,
-        null,
-      ),
-      MobilePhaseState.locked => (
-        const Color(0xFFFFFBEB),
-        ErpMobileTheme.warning,
-        const Color(0xFFFCD34D),
-      ),
+      MobilePhaseState.done => (c.sucesso, c.superficie, null),
+      MobilePhaseState.active => (c.link, c.superficie, null),
+      MobilePhaseState.todo => (c.borda, c.textoMudo, null),
+      MobilePhaseState.locked => (c.atencaoFundo, c.atencao, c.atencao),
     };
 
 class _PhaseNodeView extends StatelessWidget {
@@ -1560,7 +1549,7 @@ class _PhaseNodeView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final (bg, fg, border) = _phaseMarkerColors(node.state);
+    final (bg, fg, border) = _phaseMarkerColors(node.state, context.psCores);
     final todo = node.state == MobilePhaseState.todo;
     final progress = node.progress;
     return IntrinsicHeight(
@@ -1593,8 +1582,8 @@ class _PhaseNodeView extends StatelessWidget {
                       margin: const EdgeInsets.only(top: 4, bottom: 2),
                       decoration: BoxDecoration(
                         color: node.state == MobilePhaseState.done
-                            ? const Color(0xFFA7F3D0)
-                            : ErpMobileTheme.cardBorder,
+                            ? context.psCores.sucesso
+                            : context.psCores.borda,
                         borderRadius: BorderRadius.circular(2),
                       ),
                     ),
@@ -1623,8 +1612,8 @@ class _PhaseNodeView extends StatelessWidget {
                               height: 1.25,
                               fontWeight: FontWeight.w700,
                               color: todo
-                                  ? ErpMobileTheme.inkMuted
-                                  : ErpMobileTheme.ink,
+                                  ? context.psCores.textoMudo
+                                  : context.psCores.texto,
                             ),
                           ),
                         ),
@@ -1639,10 +1628,10 @@ class _PhaseNodeView extends StatelessWidget {
                     const SizedBox(height: 2),
                     Text(
                       node.meta!,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 12.5,
                         height: 17 / 12.5,
-                        color: _textSecondary,
+                        color: context.psCores.textoMudo,
                       ),
                     ),
                   ],
@@ -1654,8 +1643,8 @@ class _PhaseNodeView extends StatelessWidget {
                         value: progress,
                         minHeight: 4,
                         borderRadius: BorderRadius.circular(2),
-                        backgroundColor: ErpMobileTheme.cardBorder,
-                        color: ErpMobileTheme.primary,
+                        backgroundColor: context.psCores.borda,
+                        color: context.psCores.link,
                       ),
                     ),
                   ],
@@ -1739,10 +1728,10 @@ class MobilePhaseCard extends StatelessWidget {
     return Container(
       padding: EdgeInsets.all(current ? 11.5 : 12),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: context.psCores.superficie,
         borderRadius: BorderRadius.circular(14),
         border: Border.all(
-          color: current ? ErpMobileTheme.primary : ErpMobileTheme.cardBorder,
+          color: current ? context.psCores.link : context.psCores.borda,
           width: current ? 1.5 : 1,
         ),
       ),
@@ -1764,10 +1753,10 @@ class MobilePhaseCard extends StatelessWidget {
           if (message != null)
             Text(
               message!,
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 12.5,
                 height: 17 / 12.5,
-                color: _textSecondary,
+                color: context.psCores.textoMudo,
               ),
             )
           else ...[
@@ -1777,20 +1766,20 @@ class MobilePhaseCard extends StatelessWidget {
                   children: [
                     TextSpan(
                       text: value,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 24,
                         height: 1.1,
                         fontWeight: FontWeight.w800,
-                        color: ErpMobileTheme.ink,
+                        color: context.psCores.texto,
                       ),
                     ),
                     if (valueSuffix != null)
                       TextSpan(
                         text: ' $valueSuffix',
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 11.5,
                           fontWeight: FontWeight.w500,
-                          color: _textSecondary,
+                          color: context.psCores.textoMudo,
                         ),
                       ),
                   ],
@@ -1804,8 +1793,8 @@ class MobilePhaseCard extends StatelessWidget {
                   value: progress,
                   minHeight: 4,
                   borderRadius: BorderRadius.circular(2),
-                  backgroundColor: ErpMobileTheme.cardBorder,
-                  color: done ? ErpMobileTheme.success : ErpMobileTheme.primary,
+                  backgroundColor: context.psCores.borda,
+                  color: done ? context.psCores.sucesso : context.psCores.link,
                 ),
               ),
             ],
@@ -1818,17 +1807,17 @@ class MobilePhaseCard extends StatelessWidget {
                     if (metaEmphasis != null)
                       TextSpan(
                         text: ' · $metaEmphasis',
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontWeight: FontWeight.w600,
-                          color: ErpMobileTheme.warningInk,
+                          color: context.psCores.atencao,
                         ),
                       ),
                   ],
                 ),
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 12,
                   height: 16 / 12,
-                  color: _textSecondary,
+                  color: context.psCores.textoMudo,
                 ),
               ),
             ],
@@ -1920,32 +1909,32 @@ class _RequirementRow extends StatelessWidget {
     ) = switch (item.state) {
       MobileRequirementState.met => (
         Icons.check_circle,
-        ErpMobileTheme.success,
-        ErpMobileTheme.ink,
+        context.psCores.sucesso,
+        context.psCores.texto,
         ' (feito)',
       ),
       MobileRequirementState.pending => (
         Icons.radio_button_unchecked,
-        ErpMobileTheme.warning,
-        ErpMobileTheme.warningInk,
+        context.psCores.atencao,
+        context.psCores.atencao,
         ' (falta)',
       ),
       MobileRequirementState.unmet => (
         Icons.cancel_outlined,
-        ErpMobileTheme.danger,
-        ErpMobileTheme.dangerInk,
+        context.psCores.erro,
+        context.psCores.erro,
         ' (não atendido)',
       ),
       MobileRequirementState.info => (
         Icons.info_outline,
-        ErpMobileTheme.inkFaint,
-        _textSecondary,
+        context.psCores.textoMudo,
+        context.psCores.textoMudo,
         '',
       ),
       MobileRequirementState.queued => (
         Icons.sync_outlined,
-        ErpMobileTheme.warning,
-        ErpMobileTheme.ink,
+        context.psCores.atencao,
+        context.psCores.texto,
         '',
       ),
     };
@@ -1969,11 +1958,11 @@ class _RequirementRow extends StatelessWidget {
 }
 
 /// A borda tracejada de cantos redondos (a linha "Comparar coleta × entrega"
-/// da opção B do guincho, `m-row` da maquete): cada traço é desenhado à parte.
+/// do guincho, `m-row` da maquete): cada traço é desenhado à parte.
 class MobileDashedBorder extends StatelessWidget {
   const MobileDashedBorder({
     required this.child,
-    this.color = const Color(0xFFBFDBFE),
+    this.color,
     this.radius = 10,
     this.dash = 4,
     this.gap = 3,
@@ -1982,7 +1971,9 @@ class MobileDashedBorder extends StatelessWidget {
   });
 
   final Widget child;
-  final Color color;
+
+  /// A cor do traço; sem ela, a de informação do tema.
+  final Color? color;
   final double radius;
   final double dash;
   final double gap;
@@ -1992,7 +1983,7 @@ class MobileDashedBorder extends StatelessWidget {
   Widget build(BuildContext context) {
     return CustomPaint(
       foregroundPainter: _DashedRRectPainter(
-        color: color,
+        color: color ?? context.psCores.informacao,
         radius: radius,
         dash: dash,
         gap: gap,
@@ -2070,11 +2061,11 @@ class _PhaseCardHeader extends StatelessWidget {
   final PillTone statusTone;
   final double? maxWidth;
 
-  static const _labelStyle = TextStyle(
+  static TextStyle _labelStyle(PsCores c) => TextStyle(
     fontSize: 11,
     fontWeight: FontWeight.w800,
     letterSpacing: 0.6,
-    color: ErpMobileTheme.inkMuted,
+    color: c.textoMudo,
   );
 
   /// O menor tamanho da pílula antes de ela descer para a linha de baixo.
@@ -2088,7 +2079,7 @@ class _PhaseCardHeader extends StatelessWidget {
       upper,
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
-      style: _labelStyle,
+      style: _labelStyle(context.psCores),
     );
     final row = Row(
       children: [
@@ -2126,7 +2117,7 @@ class _PhaseCardHeader extends StatelessWidget {
           const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
         ) +
         18;
-    final room = available - measure(upper, _labelStyle) - gap;
+    final room = available - measure(upper, _labelStyle(context.psCores)) - gap;
     if (pillWidth * minPillScale <= room) return row;
     return Wrap(
       spacing: gap,
@@ -2183,24 +2174,28 @@ class MobileShortSteps extends StatelessWidget {
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
                       color: i < current
-                          ? ErpMobileTheme.success
+                          ? context.psCores.sucesso
                           : i == current
-                          ? ErpMobileTheme.primary
-                          : Colors.white,
+                          ? context.psCores.acao
+                          : context.psCores.superficie,
                       border: i > current
-                          ? Border.all(color: ErpMobileTheme.cardBorder)
+                          ? Border.all(color: context.psCores.borda)
                           : null,
                     ),
                     child: i < current
-                        ? const Icon(Icons.check, size: 13, color: Colors.white)
+                        ? Icon(
+                            Icons.check,
+                            size: 13,
+                            color: context.psCores.superficie,
+                          )
                         : Text(
                             '${i + 1}',
                             style: TextStyle(
                               fontSize: 10.5,
                               fontWeight: FontWeight.w800,
                               color: i == current
-                                  ? Colors.white
-                                  : ErpMobileTheme.inkMuted,
+                                  ? context.psCores.sobreAcao
+                                  : context.psCores.textoMudo,
                             ),
                           ),
                   ),
@@ -2215,8 +2210,8 @@ class MobileShortSteps extends StatelessWidget {
                           ? FontWeight.w800
                           : FontWeight.w600,
                       color: i == current
-                          ? ErpMobileTheme.primary
-                          : _textSecondary,
+                          ? context.psCores.link
+                          : context.psCores.textoMudo,
                     ),
                   ),
                 ],
@@ -2262,9 +2257,9 @@ class MobileSkeletonList extends StatelessWidget {
               margin: const EdgeInsets.only(bottom: 10),
               padding: const EdgeInsets.symmetric(horizontal: 14),
               decoration: BoxDecoration(
-                color: ErpMobileTheme.surface,
+                color: context.psCores.superficie,
                 borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: ErpMobileTheme.cardBorder),
+                border: Border.all(color: context.psCores.borda),
               ),
               child: const Column(
                 mainAxisAlignment: MainAxisAlignment.center,
@@ -2295,7 +2290,7 @@ class _SkeletonBar extends StatelessWidget {
       child: Container(
         height: height,
         decoration: BoxDecoration(
-          color: ErpMobileTheme.pageBg,
+          color: context.psCores.fundo,
           borderRadius: BorderRadius.circular(99),
         ),
       ),

@@ -1,13 +1,11 @@
+import 'checkin_chegada_view.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../../core/appearance/app_appearance.dart';
-import '../../../core/appearance/app_appearance_providers.dart';
 import '../../../core/bootstrap/bootstrap_repository.dart';
-import '../../../core/bootstrap/bootstrap_session.dart';
 import '../../../core/evidence/evidence_picker.dart';
 import '../../../core/location/gps_service.dart';
 import '../../../core/network/api_error.dart';
@@ -15,12 +13,11 @@ import '../../../core/network/connectivity_repository.dart';
 import '../../../core/permissions/permission_resolver.dart';
 import '../../../core/sync/sync_action_routing.dart';
 import '../../../core/sync/sync_models.dart';
-import '../../../shared/theme/erp_mobile_theme.dart';
+import '../../../shared/theme/ps_cores.dart';
 import '../../../shared/ui/erp_components.dart';
 import '../../../shared/ui/erp_scaffold.dart';
 import '../../../shared/ui/mobile_kit.dart';
 import '../../checklists/data/checklist_repository.dart';
-import '../../checklists/domain/checklist_comparison.dart';
 import '../../checklists/domain/checklist_models.dart';
 import '../../checklists/ui/checklist_navigation.dart';
 import '../../prestador/domain/prestador_flow.dart';
@@ -28,13 +25,6 @@ import '../data/work_order_repository.dart';
 import '../domain/work_order_conclusion.dart';
 import '../domain/work_order_models.dart';
 import '../domain/work_order_steps.dart';
-import 'aparencias/checkin_chegada_shared.dart';
-import 'aparencias/checkin_chegada_view_a.dart';
-import 'aparencias/checkin_chegada_view_b.dart';
-import 'aparencias/checkin_chegada_view_c.dart';
-import 'aparencias/execucao_guincho_aparencias_shared.dart';
-import 'aparencias/execucao_guincho_view_b.dart';
-import 'aparencias/execucao_guincho_view_c.dart';
 import 'checkin_confirm_dialog.dart';
 import 'work_order_detail_screen.dart' show WorkOrderConflictResolutionPanel;
 import 'work_order_operational_map_screen.dart';
@@ -472,7 +462,6 @@ class _WorkOrderExecuteScreenState
   Widget _checkinView({
     required _ExecData data,
     required CheckinFase fase,
-    required AppAppearance appearance,
     required bool offline,
     required WorkOrderRepository woRepo,
   }) {
@@ -505,190 +494,7 @@ class _WorkOrderExecuteScreenState
           ? () => _checkinUnableToStart(wo)
           : null,
     );
-    return switch (appearance) {
-      AppAppearance.a => CheckinChegadaViewA(props: props),
-      AppAppearance.b => CheckinChegadaViewB(props: props),
-      AppAppearance.c => CheckinChegadaViewC(props: props),
-    };
-  }
-
-  // B-APP-APARENCIA (F2) — o estado pronto das aparências B e C, calculado uma
-  // vez aqui a partir do `_ExecData` (Emenda 1, A4): as vistas só desenham.
-  ExecucaoGuinchoViewProps _towViewProps({
-    required _ExecData data,
-    required bool offline,
-    required BootstrapSession? session,
-    required WorkOrderRepository woRepo,
-    required List<WorkOrderStatus> regularTransitions,
-    required bool canComplete,
-    required bool canApprovalRequest,
-  }) {
-    final wo = data.wo;
-    final showVistorias =
-        wo.checklistId != null &&
-        !wo.status.isFinal &&
-        wo.status.allowedTransitions.isNotEmpty;
-    final refresh = offline ? null : _refreshNow;
-    final unverified =
-        data.deliveryUnverified && data.confirmedDelivery == null;
-    // A âncora da M2.7 fica numa linha só (Emenda 1, A5).
-    // dart format off
-    final showComparePreview = data.canCompare && data.isCollectionComplete && data.isDeliveryComplete;
-    // dart format on
-
-    final collection = _towPhase(
-      data,
-      run: data.collectionRun,
-      checklistId: data.collectionRun?.checklistId ?? wo.checklistId,
-      label: 'Coleta',
-      phase: 'coleta',
-      done: data.isCollectionComplete,
-      current: !data.isCollectionComplete,
-      marker: Icons.checklist_outlined,
-      nodeAction: data.isCollectionComplete,
-      onAction: wo.checklistId == null
-          ? null
-          : () => _openRun(
-              data.collectionRun?.checklistId ?? wo.checklistId!,
-              wo.localId,
-              MobileChecklistRunKind.collection,
-            ),
-    );
-    final delivery = data.confirmedDelivery == null
-        ? _unconfirmedTowDelivery(data, onRefresh: refresh)
-        : _towPhase(
-            data,
-            run: data.confirmedDelivery,
-            checklistId: data.confirmedDelivery!.checklistId,
-            label: 'Entrega',
-            phase: 'entrega',
-            done: data.isDeliveryComplete,
-            current: data.isCollectionComplete && !data.isDeliveryComplete,
-            marker: Icons.local_shipping_outlined,
-            nodeAction: data.isDeliveryComplete || !data.isCollectionComplete,
-            onAction: () => _openRun(
-              data.confirmedDelivery!.checklistId,
-              wo.localId,
-              MobileChecklistRunKind.delivery,
-            ),
-          );
-
-    final transitions = [
-      for (final next in regularTransitions)
-        _towTransition(
-          _TransitionButton(
-            workOrder: wo,
-            targetStatus: next,
-            isLoading: _isLoading,
-            onPressed: () => _doTransition(woRepo, wo, next),
-          ),
-        ),
-    ];
-
-    return ExecucaoGuinchoViewProps(
-      code: wo.code,
-      workOrderTitle: wo.title,
-      customerName: wo.customerName,
-      serviceTypeLabel: wo.serviceType?.label ?? 'Guincho',
-      address: wo.serviceAddress,
-      vehiclePlate: wo.vehiclePlate,
-      teamName: wo.teamName,
-      statusLabel: wo.status.label,
-      statusPillTone: pillToneFromStatus(wo.status.statusTone),
-      onBack: () => context.go('/work-orders/${widget.workOrderId}'),
-      showOfflineBanner: offline,
-      offlineMessage: _kSemConexao,
-      showPendingBanner:
-          wo.syncStatus == SyncStatus.pending || data.hasQueuedTowRuns,
-      pendingMessage:
-          'Alterações locais aguardando sincronização com o servidor.',
-      safeError: _safeError,
-      stepper: WorkOrderStepper(
-        serviceType: wo.serviceType,
-        status: wo.status,
-        towLeg: data.towLeg,
-      ),
-      locationCard: session == null
-          ? const SizedBox.shrink()
-          : OperationalLocationCard(session: session, workOrder: wo),
-      evidenceSection: _EvidenceSection(
-        evidences: data.evidences,
-        isLoading: _isLoading,
-        onAdd: () => _attachEvidence(woRepo),
-      ),
-      notice: wo.status.isFinal
-          ? ExecucaoGuinchoAviso(
-              icon: Icons.check_circle_outline,
-              title: 'OS ${wo.status.label.toLowerCase()}',
-              subtitle: 'Status final — sem transições possíveis.',
-            )
-          : wo.status.allowedTransitions.isEmpty
-          ? const ExecucaoGuinchoAviso(
-              icon: Icons.block_outlined,
-              title: 'Nenhuma transição disponível',
-              subtitle: 'Este status não permite alterações no momento.',
-            )
-          : null,
-      showVistorias: showVistorias,
-      fase: _towFase(data, showVistorias: showVistorias),
-      collection: collection,
-      delivery: delivery,
-      showStaleBanner: data.refreshFailed && data.confirmedDelivery != null,
-      staleMessage: _kDadosDesatualizados,
-      onRefresh: refresh,
-      canCompare: data.canCompare,
-      compareModelTitle: data.schemas[data.collectionRun?.checklistId]?.title,
-      compareText: showComparePreview
-          ? _comparePreviewText(data)
-          : _kComparacaoIncompleta,
-      timelineCompareText: showComparePreview
-          ? _kComparacaoPronta
-          : _kComparacaoIncompleta,
-      onCompare: data.canCompare ? () => _openComparison(data) : null,
-      lockTitle: data.canConclude ? null : _lockTitle(data),
-      lockMessage: data.canConclude ? null : _lockMessage(data),
-      canComplete: canComplete && !wo.status.isFinal,
-      canConclude: data.canConclude,
-      busy: _isLoading,
-      onConclude: () => _doComplete(woRepo, data),
-      unverifiedNotice: unverified ? _kAvisoNaoVerificada : null,
-      queueNotice:
-          offline &&
-              data.isDeliveryComplete &&
-              data.isQueued(data.confirmedDelivery)
-          ? _kAvisoFilaConclusao
-          : null,
-      deliveryQueueNotice:
-          offline && data._deliveryStarted && !data.isDeliveryComplete
-          ? _kAvisoFilaEntrega
-          : null,
-      conclusionMeta: !offline
-          ? 'Liberada.'
-          : unverified
-          ? 'Liberada. Sem sinal, a entrega não foi conferida.'
-          : 'Liberada. Sem sinal, a conclusão vai para a fila.',
-      nextAction: _towNextAction(
-        data,
-        showVistorias: showVistorias,
-        canComplete: canComplete && !wo.status.isFinal,
-        offline: offline,
-        unverified: unverified,
-      ),
-      requirements: showVistorias
-          ? _towRequirements(data, offline: offline, unverified: unverified)
-          : const [],
-      transitions: transitions,
-      // B-SAN3-16 (E-580-APARENCIA-2) — a mesma condição e o mesmo toque do
-      // botão próprio "Solicitar aprovação" da opção A.
-      onApprovalRequest:
-          regularTransitions.isNotEmpty &&
-              canApprovalRequest &&
-              wo.status.allowedTransitions.contains(
-                WorkOrderStatus.pendingApproval,
-              )
-          ? () => _openApprovalRequest(wo)
-          : null,
-    );
+    return CheckinChegadaView(props: props);
   }
 
   @override
@@ -708,16 +514,6 @@ class _WorkOrderExecuteScreenState
         _refreshNow();
       }
     });
-
-    // B-APP-APARENCIA (F2): a aparência que a pessoa escolheu no Perfil, só
-    // para OS de guincho. Carregando: o indicador da tela (nunca a A antes da
-    // B); erro: a A.
-    final appearanceAsync = ref.watch(
-      screenAppearanceProvider(kExecucaoGuinchoAppearanceKey),
-    );
-    final chosen = appearanceAsync.asData?.value ?? AppAppearance.a;
-    final appearanceLoading =
-        appearanceAsync.asData == null && appearanceAsync.isLoading;
 
     final canStatus = session == null
         ? false
@@ -778,7 +574,7 @@ class _WorkOrderExecuteScreenState
           );
         }
 
-        if (!snapshot.hasData || appearanceLoading) {
+        if (!snapshot.hasData) {
           return const ErpScaffold(
             showAppBar: false,
             body: Center(child: CircularProgressIndicator.adaptive()),
@@ -798,36 +594,16 @@ class _WorkOrderExecuteScreenState
         // C3-F2 — sem conexão: a rede está fora, ou a pré-carga não saiu.
         final offline = networkOffline || data.refresh == _Refresh.offline;
 
-        // B-APP-APARENCIA (F2): B e C só para OS de guincho; o resto desenha a
-        // A, seja qual for a escolha. A A é o corpo de hoje, sem mudança.
-        final towAppearance = data.isTow ? chosen : AppAppearance.a;
         // B-GUI-FID1 — antes do atendimento, a execução abre no check-in ("Início", "Rota de coleta", "Coleta").
         final checkinFase = checkinFaseDe(wo.status);
         if (checkinFase != null) {
           return _checkinView(
             data: data,
             fase: checkinFase,
-            appearance: towAppearance,
             offline: offline,
             woRepo: woRepo,
           );
         }
-        ExecucaoGuinchoViewProps props() => _towViewProps(
-          data: data,
-          offline: offline,
-          session: session,
-          woRepo: woRepo,
-          regularTransitions: regularTransitions,
-          canComplete: canComplete,
-          canApprovalRequest: canApprovalRequest,
-        );
-        final Widget? aparencia = switch (towAppearance) {
-          AppAppearance.a => null,
-          AppAppearance.b => ExecucaoGuinchoViewB(props: props()),
-          AppAppearance.c => ExecucaoGuinchoViewC(props: props()),
-        };
-        if (aparencia != null) return aparencia;
-
         return ErpScaffold(
           showAppBar: false,
           body: Column(
@@ -1056,7 +832,10 @@ class _WorkOrderExecuteScreenState
                             label: const Text('Concluir OS'),
                             style: FilledButton.styleFrom(
                               backgroundColor: data.canConclude
-                                  ? ErpMobileTheme.success
+                                  ? context.psCores.sucesso
+                                  : null,
+                              foregroundColor: data.canConclude
+                                  ? context.psCores.superficie
                                   : null,
                             ),
                           ),
@@ -1118,312 +897,6 @@ String _lockMessage(_ExecData data) {
   return data.isCollectionComplete
       ? 'Conclua a vistoria de entrega antes de concluir a OS.'
       : 'Conclua a vistoria de coleta antes de concluir a OS.';
-}
-
-// ---------------------------------------------------------------------------
-// B-APP-APARENCIA (F2) — os valores prontos das aparências B e C
-// (`execucao-guincho-3opcoes.reference.html`). A regra continua no `_ExecData`;
-// aqui só se escolhe o texto e o desenho de cada estado.
-// ---------------------------------------------------------------------------
-
-const _kAvisoFilaEntrega =
-    'As respostas da entrega ficam salvas no aparelho e vão para o servidor '
-    'quando o sinal voltar.';
-const _kComparacaoPronta = 'As duas vistorias concluídas: veja o que mudou.';
-const _kComparacaoIncompleta = 'Fica completa quando a entrega for concluída.';
-
-PillTone _towTone(String tone) => switch (tone) {
-  'success' => PillTone.done,
-  'warning' => PillTone.warning,
-  'pending' => PillTone.purple,
-  _ => PillTone.info,
-};
-
-/// "às 09:42", na hora do aparelho.
-String? _towHour(DateTime? at) {
-  if (at == null) return null;
-  final local = at.toLocal();
-  final h = local.hour.toString().padLeft(2, '0');
-  final m = local.minute.toString().padLeft(2, '0');
-  return 'às $h:$m';
-}
-
-/// Uma vistoria que conta (a coleta, ou a entrega confirmada pelo servidor).
-ExecucaoGuinchoFaseView _towPhase(
-  _ExecData data, {
-  required MobileChecklistRun? run,
-  required String? checklistId,
-  required String label,
-  required String phase,
-  required bool done,
-  required bool current,
-  required IconData marker,
-  required bool nodeAction,
-  required VoidCallback? onAction,
-}) {
-  final (statusLabel, tone) = _phaseStatus(run);
-  final schema = checklistId == null ? null : data.schemas[checklistId];
-  final required = schema?.requiredFields;
-  final total = required?.length ?? 0;
-  final answered = run == null || required == null
-      ? 0
-      : required.where((f) => run.answers[f.id]?.hasValue ?? false).length;
-  final started = run != null && _hasAnswers(run);
-  final queue = _queuePill(run, data);
-  final savedOnDevice = queue != null && !done;
-  final hour = done ? _towHour(run?.completedAt) : null;
-  final meta = [
-    ?schema?.title,
-    if (total > 0) '$answered de $total obrigatórios',
-    if (savedOnDevice) 'salvas no aparelho',
-    ?hour,
-  ];
-  return ExecucaoGuinchoFaseView(
-    label: label,
-    statusLabel: statusLabel,
-    statusTone: _towTone(tone),
-    nodeState: done
-        ? MobilePhaseState.done
-        : current
-        ? MobilePhaseState.active
-        : MobilePhaseState.todo,
-    marker: done ? Icons.check : marker,
-    current: current,
-    timelineMeta: meta.isEmpty ? null : meta.join(' · '),
-    cardValue: total > 0 ? '$answered/$total' : null,
-    progress: total > 0 && (started || done) ? answered / total : null,
-    cardMeta: done
-        ? (hour == null ? 'Concluída' : 'Concluída $hour')
-        : savedOnDevice
-        ? 'Salvas no aparelho'
-        : started
-        ? 'Em andamento'
-        : 'Não iniciada',
-    cardMetaEmphasis: done && queue != null ? 'na fila' : null,
-    queuePill: queue,
-    actionLabel: _phaseAction(run, phase),
-    shortActionLabel: switch (statusLabel) {
-      'Concluída' => 'Ver',
-      'Em andamento' => 'Continuar',
-      _ => 'Abrir',
-    },
-    actionIcon: _phaseActionIcon(run),
-    onAction: onAction,
-    nodeAction: nodeAction,
-  );
-}
-
-/// A entrega que o servidor não confirmou: verificando, não verificada,
-/// aguardando despacho ou sem entrega (as frases da A).
-ExecucaoGuinchoFaseView _unconfirmedTowDelivery(
-  _ExecData data, {
-  required VoidCallback? onRefresh,
-}) {
-  final (statusLabel, tone) = _unconfirmedDeliveryStatus(data);
-  return ExecucaoGuinchoFaseView(
-    label: 'Entrega',
-    statusLabel: statusLabel,
-    statusTone: _towTone(tone),
-    nodeState: MobilePhaseState.todo,
-    marker: _unconfirmedDeliveryIcon(data),
-    message: _unconfirmedDeliveryMessage(data),
-    actionLabel: data.canRefreshAwaiting ? 'Atualizar' : null,
-    shortActionLabel: data.canRefreshAwaiting ? 'Atualizar' : null,
-    actionIcon: Icons.refresh_outlined,
-    onAction: onRefresh,
-    nodeAction: true,
-    nodeActionIcon: Icons.refresh_outlined,
-  );
-}
-
-/// A mudança de situação: o rótulo e o ícone do botão de hoje, e o verbo do
-/// menu "Mais ações" da B.
-ExecucaoGuinchoTransicao _towTransition(_TransitionButton button) {
-  final next = button.targetStatus;
-  return ExecucaoGuinchoTransicao(
-    key: ValueKey('guincho-transicao-${next.name}'),
-    label: next.label,
-    menuLabel: switch (next) {
-      WorkOrderStatus.paused => 'Pausar',
-      WorkOrderStatus.pendingApproval => 'Solicitar aprovação',
-      WorkOrderStatus.exception => 'Registrar exceção',
-      _ => next.label,
-    },
-    icon: button._iconFor(next),
-    color: switch (next) {
-      WorkOrderStatus.completed ||
-      WorkOrderStatus.approved => ErpMobileTheme.success,
-      WorkOrderStatus.cancelled ||
-      WorkOrderStatus.exception => ErpMobileTheme.danger,
-      _ => ErpMobileTheme.primary,
-    },
-    onPressed: button.onPressed,
-  );
-}
-
-/// A fase que dá o título da B: lida das vistorias que a trava lê.
-ExecucaoGuinchoFase _towFase(_ExecData data, {required bool showVistorias}) {
-  if (!showVistorias) return ExecucaoGuinchoFase.semFase;
-  if (!data.isCollectionComplete) return ExecucaoGuinchoFase.coleta;
-  if (!data.deliveryRequired) return ExecucaoGuinchoFase.semFase;
-  if (data.isDeliveryComplete) return ExecucaoGuinchoFase.pronta;
-  return data._deliveryStarted
-      ? ExecucaoGuinchoFase.entrega
-      : ExecucaoGuinchoFase.rotaEntrega;
-}
-
-/// A prévia da comparação da C, pela `compareChecklistRuns` no aparelho. Sem
-/// o modelo no aparelho, a prévia sai e fica a frase da B.
-String _comparePreviewText(_ExecData data) {
-  final collection = data.collectionRun;
-  final delivery = data.confirmedDelivery;
-  final schema = collection == null
-      ? null
-      : data.schemas[collection.checklistId];
-  if (collection == null || delivery == null || schema == null) {
-    return _kComparacaoPronta;
-  }
-  final changed = compareChecklistRuns(
-    schema: schema,
-    collection: collection,
-    delivery: delivery,
-  );
-  if (changed.isEmpty) return 'Sem divergências entre a coleta e a entrega.';
-  String lower(String s) =>
-      s.isEmpty ? s : '${s.substring(0, 1).toLowerCase()}${s.substring(1)}';
-  final names = [for (final d in changed) lower(d.label)];
-  if (names.length == 1) return '1 item mudou: ${names.single}.';
-  final shown = names.length > 3 ? names.sublist(0, 3) : names;
-  final rest = names.length - shown.length;
-  final list = rest > 0
-      ? '${shown.join(', ')} e mais $rest'
-      : '${shown.sublist(0, shown.length - 1).join(', ')} e ${shown.last}';
-  return '${names.length} itens mudaram: $list.';
-}
-
-/// A barra fixa da B: a vistoria que falta, ou concluir (e o porquê).
-ExecucaoGuinchoProximaAcao? _towNextAction(
-  _ExecData data, {
-  required bool showVistorias,
-  required bool canComplete,
-  required bool offline,
-  required bool unverified,
-}) {
-  if (!showVistorias) {
-    return canComplete
-        ? const ExecucaoGuinchoProximaAcao(
-            kind: ExecucaoGuinchoAcao.concluir,
-            supportingText: '',
-          )
-        : null;
-  }
-  if (!data.isCollectionComplete) {
-    return const ExecucaoGuinchoProximaAcao(
-      kind: ExecucaoGuinchoAcao.abrirColeta,
-      supportingText:
-          'Conclua a vistoria de coleta para seguir para a entrega.',
-    );
-  }
-  if (!data.deliveryGateOpen) {
-    return ExecucaoGuinchoProximaAcao(
-      kind: ExecucaoGuinchoAcao.abrirEntrega,
-      locked: true,
-      supportingText: data._deliveryStarted
-          ? 'Conclua a vistoria de entrega para liberar a conclusão da OS.'
-          : 'Leve o veículo até o local de entrega e abra a vistoria ao '
-                'chegar.',
-    );
-  }
-  if (!canComplete) return null;
-  final String support;
-  if (offline) {
-    support = unverified
-        ? 'Sem sinal, a entrega não foi conferida. Se a OS tiver entrega, a '
-              'conclusão só é aceita depois dela.'
-        : 'Sem sinal: a conclusão fica na fila e é enviada quando o sinal '
-              'voltar.';
-  } else if (data.deliveryRequired) {
-    support = 'Coleta e entrega concluídas.';
-  } else if (data.checking) {
-    support = 'Verificando com o servidor se esta OS tem vistoria de entrega.';
-  } else if (data.deliveryRun != null) {
-    support = 'A entrega aguarda a central e não impede concluir a OS.';
-  } else {
-    support = 'Esta OS conclui só com a coleta.';
-  }
-  return ExecucaoGuinchoProximaAcao(
-    kind: ExecucaoGuinchoAcao.concluir,
-    supportingText: support,
-  );
-}
-
-/// "Para concluir a OS" da C: só o que a trava já lê, mais a rede.
-List<MobileRequirement> _towRequirements(
-  _ExecData data, {
-  required bool offline,
-  required bool unverified,
-}) {
-  const collectionText = 'Vistoria de coleta concluída';
-  const deliveryText = 'Vistoria de entrega concluída';
-  final MobileRequirement delivery;
-  if (data.deliveryRequired) {
-    delivery = MobileRequirement(
-      data.isDeliveryComplete
-          ? MobileRequirementState.met
-          : MobileRequirementState.pending,
-      deliveryText,
-    );
-  } else if (data.checking) {
-    delivery = const MobileRequirement(
-      MobileRequirementState.info,
-      'Vistoria de entrega: verificando com o servidor',
-      icon: Icons.sync_outlined,
-    );
-  } else if (unverified) {
-    delivery = MobileRequirement(
-      MobileRequirementState.info,
-      offline
-          ? 'Vistoria de entrega: não verificada sem sinal. Se a OS tiver '
-                'entrega, a conclusão só é aceita depois dela.'
-          : 'Vistoria de entrega: não verificada. Se a OS tiver entrega, a '
-                'conclusão só é aceita depois dela.',
-      icon: Icons.cloud_off_outlined,
-    );
-  } else if (data.deliveryRun != null) {
-    delivery = const MobileRequirement(
-      MobileRequirementState.info,
-      'Vistoria de entrega: aguardando despacho, não exigida por enquanto',
-      icon: Icons.schedule_outlined,
-    );
-  } else {
-    delivery = const MobileRequirement(
-      MobileRequirementState.info,
-      'Vistoria de entrega: não exigida nesta OS',
-    );
-  }
-  return [
-    MobileRequirement(
-      data.isCollectionComplete
-          ? MobileRequirementState.met
-          : MobileRequirementState.pending,
-      collectionText,
-    ),
-    delivery,
-    if (!offline)
-      const MobileRequirement(
-        MobileRequirementState.met,
-        'Com sinal: a conclusão vai para o servidor na hora',
-      )
-    else
-      MobileRequirement(
-        MobileRequirementState.queued,
-        data.isDeliveryComplete
-            ? 'Sem sinal: a entrega e a conclusão ficam na fila; a entrega vai '
-                  'primeiro e a OS conclui logo depois'
-            : 'Sem sinal: o que você fizer fica no aparelho e vai quando o '
-                  'sinal voltar',
-      ),
-  ];
 }
 
 // ---------------------------------------------------------------------------
@@ -1658,10 +1131,7 @@ class _PhaseCard extends StatelessWidget {
             titleAlignment: ListTileTitleAlignment.top,
             leading: Icon(icon),
             // P-APP-TEMA-SUCESSO-TERTIARY: o título no tom da opção A.
-            title: Text(
-              title,
-              style: const TextStyle(color: ErpMobileTheme.ink),
-            ),
+            title: Text(title, style: TextStyle(color: context.psCores.texto)),
             subtitle: subtitle == null && queue == null
                 ? null
                 : Column(
@@ -1670,10 +1140,10 @@ class _PhaseCard extends StatelessWidget {
                       if (subtitle != null)
                         Text(
                           subtitle!,
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 13.5,
                             height: 19 / 13.5,
-                            color: ErpMobileTheme.inkMuted,
+                            color: context.psCores.textoMudo,
                           ),
                         ),
                       if (queue != null) ...[
@@ -1690,19 +1160,19 @@ class _PhaseCard extends StatelessWidget {
               child: Row(
                 children: [
                   // C3-F3 — a nota da trava nos tokens de atenção da opção A.
-                  const Icon(
+                  Icon(
                     Icons.lock_outline,
                     size: 16,
-                    color: ErpMobileTheme.warning,
+                    color: context.psCores.atencao,
                   ),
                   const SizedBox(width: 6),
                   Expanded(
                     child: Text(
                       note!,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 12.5,
                         height: 17 / 12.5,
-                        color: ErpMobileTheme.warningInk,
+                        color: context.psCores.atencao,
                       ),
                     ),
                   ),
@@ -1841,10 +1311,10 @@ class _TransitionButton extends StatelessWidget {
 
   Color _colorFor(WorkOrderStatus s, BuildContext context) => switch (s) {
     WorkOrderStatus.completed ||
-    WorkOrderStatus.approved => ErpMobileTheme.success,
+    WorkOrderStatus.approved => context.psCores.sucesso,
     WorkOrderStatus.cancelled ||
-    WorkOrderStatus.exception => ErpMobileTheme.danger,
-    _ => ErpMobileTheme.primary,
+    WorkOrderStatus.exception => context.psCores.erro,
+    _ => context.psCores.link,
   };
 }
 
@@ -1866,28 +1336,16 @@ class _EvidenceSection extends StatelessWidget {
   // Mapeia o estado real da evidência para o pill/faixa semânticos do
   // protótipo (evidencias.png): Armazenado verde, Pendente sync âmbar,
   // Salvo no aparelho azul, Falha/Conflito vermelho.
-  (String, PillTone, Color) _stateFor(WorkOrderEvidence e) {
+  (String, PillTone, Color) _stateFor(WorkOrderEvidence e, PsCores c) {
     if (e.uploadStatus == SyncStatus.synced) {
-      return ('Armazenado', PillTone.done, ErpMobileTheme.success);
+      return ('Armazenado', PillTone.done, c.sucesso);
     }
     return switch (e.syncStatus) {
-      SyncStatus.synced => ('Enviando', PillTone.purple, ErpMobileTheme.purple),
-      SyncStatus.failed => (
-        'Falha no envio',
-        PillTone.danger,
-        ErpMobileTheme.danger,
-      ),
-      SyncStatus.conflict => (
-        'Conflito',
-        PillTone.danger,
-        ErpMobileTheme.danger,
-      ),
-      SyncStatus.local => (
-        'Salvo no aparelho',
-        PillTone.info,
-        ErpMobileTheme.info,
-      ),
-      _ => ('Pendente sync', PillTone.scheduled, ErpMobileTheme.warning),
+      SyncStatus.synced => ('Enviando', PillTone.purple, c.pendente),
+      SyncStatus.failed => ('Falha no envio', PillTone.danger, c.erro),
+      SyncStatus.conflict => ('Conflito', PillTone.danger, c.erro),
+      SyncStatus.local => ('Salvo no aparelho', PillTone.info, c.informacao),
+      _ => ('Pendente sync', PillTone.scheduled, c.atencao),
     };
   }
 
@@ -1907,13 +1365,13 @@ class _EvidenceSection extends StatelessWidget {
         for (final e in evidences)
           Builder(
             builder: (context) {
-              final (label, tone, accent) = _stateFor(e);
+              final (label, tone, accent) = _stateFor(e, context.psCores);
               return Container(
                 margin: const EdgeInsets.only(bottom: 8),
                 decoration: BoxDecoration(
-                  color: Colors.white,
+                  color: context.psCores.superficie,
                   borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: ErpMobileTheme.cardBorder),
+                  border: Border.all(color: context.psCores.borda),
                 ),
                 clipBehavior: Clip.antiAlias,
                 child: IntrinsicHeight(
@@ -1929,8 +1387,8 @@ class _EvidenceSection extends StatelessWidget {
                               Container(
                                 width: 36,
                                 height: 36,
-                                decoration: const BoxDecoration(
-                                  color: Color(0xFFF1F5F9),
+                                decoration: BoxDecoration(
+                                  color: context.psCores.superficie2,
                                   shape: BoxShape.circle,
                                 ),
                                 child: Icon(
@@ -1938,7 +1396,7 @@ class _EvidenceSection extends StatelessWidget {
                                       ? Icons.camera_alt_outlined
                                       : Icons.photo_library_outlined,
                                   size: 17,
-                                  color: const Color(0xFF475569),
+                                  color: context.psCores.textoMudo,
                                 ),
                               ),
                               const SizedBox(width: 10),
@@ -1950,19 +1408,19 @@ class _EvidenceSection extends StatelessWidget {
                                       e.fileName,
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
+                                      style: TextStyle(
                                         fontSize: 13,
                                         fontWeight: FontWeight.w700,
-                                        color: ErpMobileTheme.ink,
+                                        color: context.psCores.texto,
                                       ),
                                     ),
                                     const SizedBox(height: 2),
                                     Text(
                                       '${e.captureSource == 'camera' ? 'Câmera' : 'Galeria'}'
                                       ' · ${_sizeLabel(e.sizeBytes)}',
-                                      style: const TextStyle(
+                                      style: TextStyle(
                                         fontSize: 11,
-                                        color: ErpMobileTheme.inkMuted,
+                                        color: context.psCores.textoMudo,
                                       ),
                                     ),
                                   ],

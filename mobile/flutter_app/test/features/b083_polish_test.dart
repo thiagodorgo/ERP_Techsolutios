@@ -1,5 +1,3 @@
-import 'package:erp_techsolutions_mobile/core/appearance/app_appearance.dart';
-import 'package:erp_techsolutions_mobile/core/appearance/app_appearance_providers.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_repository.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_session.dart';
 import 'package:erp_techsolutions_mobile/core/permissions/permission_resolver.dart';
@@ -291,26 +289,29 @@ void main() {
   // ── 3. WorkOrderDetailScreen — stepper ──────────────────────────────────
 
   group('WorkOrderDetailScreen — stepper', () {
-    testWidgets('8. stepper exibe todos os labels de etapa', (tester) async {
-      await tester.pumpWidget(
-        _wrapWo(
-          const WorkOrderDetailScreen(workOrderId: 'det1'),
-          seed: [_wo(id: 'det1')],
-          // B-GUI-FID1 — as etapas moram na aparência B do detalhe ("Prazo e etapas à vista"), com acento.
-          extra: [
-            screenAppearanceProvider(
-              kDetalheOsAppearanceKey,
-            ).overrideWithValue(const AsyncValue.data(AppAppearance.b)),
-          ],
-        ),
-      );
-      await tester.pumpAndSettle();
-
-      expect(find.text('Agendada'), findsWidgets);
-      expect(find.text('Em rota'), findsWidgets);
-      expect(find.text('No local'), findsWidgets);
-      expect(find.text('Em atendimento'), findsWidgets);
-      expect(find.text('Concluída'), findsWidgets);
+    // B-APP-TEMAS: o detalhe tem um layout só (o da antiga opção A), sem o
+    // bloco de etapas da B; cada etapa aparece no selo da situação, com acento.
+    testWidgets('8. o detalhe mostra a etapa da OS no selo, com acento', (
+      tester,
+    ) async {
+      const etapas = {
+        WorkOrderStatus.scheduled: 'A INICIAR',
+        WorkOrderStatus.enRoute: 'EM ROTA',
+        WorkOrderStatus.arrived: 'NO LOCAL',
+        WorkOrderStatus.inService: 'EM ATENDIMENTO',
+        WorkOrderStatus.completed: 'CONCLUÍDA',
+      };
+      for (final MapEntry(key: status, value: selo) in etapas.entries) {
+        final id = 'det-${status.name}';
+        await tester.pumpWidget(
+          _wrapWo(
+            WorkOrderDetailScreen(workOrderId: id),
+            seed: [_wo(id: id, status: status)],
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text(selo), findsWidgets, reason: status.name);
+      }
     });
 
     testWidgets('9. botoes Checklist / Mapa presentes', (tester) async {
