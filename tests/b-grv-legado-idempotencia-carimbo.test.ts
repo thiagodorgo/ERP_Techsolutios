@@ -1,4 +1,4 @@
-// B-GRV-LEGADO-IDEMPOTENCIA T-08 · CA-08 — baseline de carimbos repetidos (22 carimbos / 69 diretórios) congelada em
+// B-GRV-LEGADO-IDEMPOTENCIA T-08 · CA-08 — baseline de carimbos repetidos (23 carimbos / 71 diretórios) congelada em
 // `CARIMBOS_REPETIDOS` e G8 do guard. Sem banco: roda no job `backend`.
 //
 // POR QUE ESTE ARQUIVO EXISTE: a carga inteira-por-organização depende da ordem em que as migrações são aplicadas; um
@@ -11,7 +11,9 @@
 // `20261218120000_legacy_custody_signed_events`, que colide com a pré-existente
 // `20261218120000_add_maintenance_order_supplier_id` — o prefixo 20261218120000 passa a repetir 2× (21 -> 22 carimbos,
 // 67 -> 69 diretórios). Reconstrução de baseline ABSORVENDO a repetição que a main criou; não é abrandamento do bloco.
-// O teste assere o conjunto exato (22/69) e um piso para o total que avança com a main.
+// Depois a main trouxe `20261218200000_add_purchase_quote` e `20261218200000_grant_authority_credentials_screen` (o
+// prefixo 20261218200000 repete 2×: 22 -> 23 carimbos, 69 -> 71 diretórios), absorvido pelo mesmo critério.
+// O teste assere o conjunto exato (23/71) e um piso para o total que avança com a main.
 
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -48,18 +50,18 @@ function tmpMigrations(entries: Record<string, string>): string {
   return dir;
 }
 
-test("B-GRV-IDEMP T-08: baseline 283 22 69 e repetição nova geram G8", () => {
-  // (1) A lista congelada está íntegra: 22 carimbos, únicos, prefixos de 14 dígitos, e IGUAL ao disco (nem repetição
+test("B-GRV-IDEMP T-08: baseline 283 23 71 e repetição nova geram G8", () => {
+  // (1) A lista congelada está íntegra: 23 carimbos, únicos, prefixos de 14 dígitos, e IGUAL ao disco (nem repetição
   // nova escondida, nem congelado que sumiu). Só cresceu por repetição que a main criou.
-  assert.equal(CARIMBOS_REPETIDOS.length, 22, "CARIMBOS_REPETIDOS congela 22 carimbos (main criou repetição nova)");
-  assert.equal(new Set(CARIMBOS_REPETIDOS).size, 22, "carimbo congelado duplicado na lista");
+  assert.equal(CARIMBOS_REPETIDOS.length, 23, "CARIMBOS_REPETIDOS congela 23 carimbos (main criou repetição nova)");
+  assert.equal(new Set(CARIMBOS_REPETIDOS).size, 23, "carimbo congelado duplicado na lista");
   for (const carimbo of CARIMBOS_REPETIDOS) assert.match(carimbo, /^\d{14}$/, `prefixo de 14 dígitos: ${carimbo}`);
 
   const freq = frequencias(DISK);
   const repetidosNoDisco = [...freq.entries()].filter(([, c]) => c >= 2).map(([s]) => s).sort();
   assert.deepEqual(repetidosNoDisco, [...CARIMBOS_REPETIDOS].sort(), "conjunto congelado == carimbos repetidos do disco");
   const dirsRepetidos = DISK.filter((name) => (freq.get(name.slice(0, 14)) ?? 0) >= 2);
-  assert.equal(dirsRepetidos.length, 69, "69 diretórios pertencem a carimbos repetidos");
+  assert.equal(dirsRepetidos.length, 71, "71 diretórios pertencem a carimbos repetidos");
   assert.ok(DISK.length >= 276, `total ${DISK.length} não pode ter encolhido abaixo da baseline 276`);
 
   // (2) Baseline verde: o guard sobre o disco real não tem NENHUMA violação G8 (outras regras — p.ex. G6 — são alheias
@@ -68,7 +70,7 @@ test("B-GRV-IDEMP T-08: baseline 283 22 69 e repetição nova geram G8", () => {
   assert.deepEqual(
     real.violations.filter((v: Violation) => v.rule === "G8"),
     [],
-    "o guard não pode acusar G8 no histórico real (22/69 congelados e íntegros)",
+    "o guard não pode acusar G8 no histórico real (23/71 congelados e íntegros)",
   );
 
   // (3) Vermelho-controle: repetição NOVA (prefixo com >= 2 diretórios fora da lista congelada) gera G8.

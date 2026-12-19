@@ -171,12 +171,14 @@ export const ANTERIORES = Object.freeze([
   "20260877000000_backfill_work_order_assignment_from_active_dispatches",
 ]);
 
-// CARIMBOS REPETIDOS (G8) — os 22 prefixos de 14 dígitos que hoje aparecem em mais de um diretório de migração,
+// CARIMBOS REPETIDOS (G8) — os 23 prefixos de 14 dígitos que hoje aparecem em mais de um diretório de migração,
 // congelados pelo plano B-GRV-LEGADO-IDEMPOTENCIA (D5/CA-08). ESTA LISTA SÓ ENCOLHE: repetição nova (prefixo com >= 2
 // diretórios fora da lista) e congelado que deixou de repetir (prefixo da lista que passou a aparecer < 2×) são G8.
 // Baselines pós-merge da main: 21 carimbos no congelamento D5; a main avançou e trouxe `20261218120000` (AGORA REPETIDO
 // 2× pela migração `20261218120000_legacy_custody_signed_events` colidindo com a pré-existente
-// `20261218120000_add_maintenance_order_supplier_id`) — absorvido em 22 (reconstrução de baseline, não abrandamento).
+// `20261218120000_add_maintenance_order_supplier_id`) — absorvido em 22 (reconstrução de baseline, não abrandamento). Depois a main trouxe `20261218200000` repetido 2×
+// (`20261218200000_add_purchase_quote` e `20261218200000_grant_authority_credentials_screen`, ambas já na main) —
+// absorvido em 23 pelo mesmo critério (reconstrução de baseline, não abrandamento; nenhuma migração da main renomeada).
 // Gerada por `ls prisma/migrations | sed -E 's/^([0-9]{14}).*/\1/' | sort | uniq -c | awk '$1 >= 2'`.
 export const CARIMBOS_REPETIDOS = Object.freeze([
   "20261130000000",
@@ -201,6 +203,7 @@ export const CARIMBOS_REPETIDOS = Object.freeze([
   "20261213120000",
   "20261215100000",
   "20261218120000",
+  "20261218200000",
 ]);
 
 // DDL que o Postgres NÃO executa dentro de bloco de transação. Casada contra a sentença com comentários e literais
