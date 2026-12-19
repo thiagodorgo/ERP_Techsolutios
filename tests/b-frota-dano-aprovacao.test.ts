@@ -473,6 +473,124 @@ test("[CA-08] só tenant_admin e concessão nominal decidem; admins de plataform
   assert.ok(!ROLE_PERMISSIONS.platform_admin.includes(APPROVE_DISCOUNT));
 });
 
+// ---------- CA-08 · T-08 pela ROTA: o portão é `damages:approve_discount`, não `damages:update` ----------
+// O teste acima só lê o catálogo. Este chama a rota real (app em memória) com um manager, que TEM
+// `damages:update` e NÃO tem `damages:approve_discount`: tem de levar 403 e o dano segue `pending`. Um
+// tenant_admin (outro que não quem registrou) decide com 200. Sob a mutação do conferente (rota com
+// `damages:update`), o manager passa a decidir e este teste fica vermelho.
+
+test("[CA-08] rota da decisão: manager (só damages:update) recebe 403; tenant_admin decide com 200", async () => {
+  process.env.LOG_LEVEL = "silent";
+  process.env.CORE_SAAS_PERSISTENCE = "memory";
+  assert.ok(ROLE_PERMISSIONS.manager.includes("damages:update"), "premissa: manager tem damages:update");
+  assert.ok(!ROLE_PERMISSIONS.manager.includes("damages:approve_discount"), "premissa: manager não tem a chave");
+
+  // A tela nominal da Frota é concessão por usuário; aqui entra em todos os papéis (como nas suítes de rota)
+  // e sai no fim, para não vazar para os outros testes deste arquivo.
+  const snapshot = new Map(
+    (Object.keys(ROLE_PERMISSIONS) as (keyof typeof ROLE_PERMISSIONS)[]).map((role) => [role, [...ROLE_PERMISSIONS[role]]]),
+  );
+  const [
+    { grantFleetScreensForRouteTests },
+    { createApp },
+    { resetDamageRuntimeForTests },
+    { resetVehicleRuntimeForTests },
+    { CoreSaasRegistry },
+    { MemoryCoreSaasAdapter },
+    { InMemoryCoreSaasStore },
+  ] = await Promise.all([
+    import("./helpers/fleet-screen-test-grants.js"),
+    import("../src/app.js"),
+    import("../src/modules/damages/index.js"),
+    import("../src/modules/vehicles/index.js"),
+    import("../src/modules/core-saas/services/core-saas.service.js"),
+    import("../src/modules/core-saas/services/memory-core-saas.adapter.js"),
+    import("../src/modules/core-saas/store/core-saas.store.js"),
+  ]);
+  grantFleetScreensForRouteTests();
+  resetDamageRuntimeForTests();
+  resetVehicleRuntimeForTests();
+  resetOperatorProfileRuntimeForTests();
+  resetProfessionalStatementRuntimeForTests();
+
+  const core = new CoreSaasRegistry(new InMemoryCoreSaasStore());
+  const org = core.createTenant({ name: "Organização Danos T-08", modules: ["dashboard", "work_orders"] });
+  const user = (role: string) =>
+    core.createUser({ tenantId: org.id, name: `T-08 ${role}`, email: `t08-${role}-${randomUUID()}@example.com`, roles: [role] });
+  const registrar = user("tenant_admin");
+  const approver = user("tenant_admin");
+  const manager = user("manager");
+  const headers = (actor: { id: string }, role: string) => ({
+    "content-type": "application/json",
+    "x-tenant-id": org.id,
+    "x-user-id": actor.id,
+    "x-role": role,
+  });
+  const call = async (path: string, method: string, h: Record<string, string>, body?: unknown) => {
+    const response = await fetch(`${baseUrl}${path}`, {
+      method,
+      headers: h,
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const text = await response.text();
+    return { status: response.status, body: text ? JSON.parse(text) : null };
+  };
+  const charge = () => ({
+    client_action_id: randomUUID(),
+    decision: "charge",
+    amount: 200,
+    installment_total: 2,
+    first_due_date: "2027-01-10",
+  });
+
+  const app = createApp(new MemoryCoreSaasAdapter(core));
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise<void>((resolve) => server.once("listening", () => resolve()));
+  const baseUrl = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  try {
+    const vehicle = await call("/api/v1/vehicles", "POST", headers(registrar, "tenant_admin"), { plate: "TOI8A08", model: "Guincho" });
+    assert.equal(vehicle.status, 201, JSON.stringify(vehicle.body));
+    const profile = await call("/api/v1/operator-profiles", "POST", headers(registrar, "tenant_admin"), {
+      user_id: randomUUID(),
+      full_name: "Motorista T-08",
+    });
+    assert.equal(profile.status, 201, JSON.stringify(profile.body));
+    const damage = await call("/api/v1/damages", "POST", headers(registrar, "tenant_admin"), {
+      vehicle_id: vehicle.body.data.id,
+      data: "2026-06-01T00:00:00.000Z",
+      gravidade: "moderada",
+      descricao: "Dano para a prova da rota",
+      custo_real: 300,
+      responsible_operator_profile_id: profile.body.data.id,
+      responsible_amount: 200,
+      responsible_installment_total: 2,
+      responsible_first_due_date: "2027-01-10",
+    });
+    assert.equal(damage.status, 201, JSON.stringify(damage.body));
+    const damageId = damage.body.data.id as string;
+    const decisionPath = `/api/v1/damages/${damageId}/discount-decision`;
+
+    // manager: tem damages:update, não tem damages:approve_discount → 403 na rota, nada decidido.
+    const denied = await call(decisionPath, "POST", headers(manager, "manager"), charge());
+    assert.equal(denied.status, 403, `manager não pode decidir o desconto: ${JSON.stringify(denied.body)}`);
+    const afterDenied = await call(`/api/v1/damages/${damageId}`, "GET", headers(registrar, "tenant_admin"));
+    assert.equal(afterDenied.body.data.discountStatus, "pending", "a recusa 403 não decide o dano");
+
+    // tenant_admin (outro, não quem registrou) com a tela → 200 e o dano aprovado.
+    const decided = await call(decisionPath, "POST", headers(approver, "tenant_admin"), charge());
+    assert.equal(decided.status, 200, JSON.stringify(decided.body));
+    assert.equal(decided.body.data.discountStatus, "approved");
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    for (const [role, permissions] of snapshot) {
+      const live = ROLE_PERMISSIONS[role] as string[];
+      live.splice(0, live.length, ...permissions);
+    }
+    resetDamageRuntimeForTests();
+    resetVehicleRuntimeForTests();
+  }
+});
+
 // ---------- CA-12 · T-12: auditoria da decisão — crítica e allowlist estrita ----------
 
 test("[CA-12] auditoria da decisão é crítica e só tem chaves permitidas", () => {
