@@ -14,28 +14,16 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { alocarCarimbo, carimbosDosArquivosDePr } from "./main-fluida/carimbos.mjs";
+import { CARIMBO_RE, alocarCarimbo, carimbosDosArquivosDePr, maiorCarimboDaArvore } from "./main-fluida/carimbos.mjs";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const MIGRATIONS_DIR = path.join(repoRoot, "prisma", "migrations");
 const MIGRATIONS_RELPATH = "prisma/migrations";
 
-function git(args) {
-  try {
-    return execFileSync("git", ["-C", repoRoot, ...args], { encoding: "utf8" });
-  } catch {
-    return null;
-  }
-}
-
-function maiorCarimboDeArvore(ref) {
-  const out = git(["ls-tree", "-d", "--name-only", ref, MIGRATIONS_RELPATH]);
-  if (out == null) return null;
-  return out
-    .trim()
-    .split("\n")
-    .filter(Boolean)
-    .reduce((m, n) => (n > m ? n : m), "");
+// Conserto A1 (conferência do #972): o `ls-tree` sem a barra final devolvia o próprio `prisma/migrations`, e o
+// alocador recebia `NaN`. Agora a leitura é a de carimbos.mjs (com a barra, só os filhos) e devolve o CARIMBO.
+export function maiorCarimboDeArvore(ref) {
+  return maiorCarimboDaArvore(ref);
 }
 
 function main() {
@@ -73,6 +61,10 @@ function main() {
   }
 
   const carimbo = alocarCarimbo({ agora: Date.now(), maxMain, prasMax });
+  if (!CARIMBO_RE.test(carimbo)) {
+    process.stderr.write(`carimbo inválido '${carimbo}'; nada foi criado\n`);
+    process.exit(1);
+  }
   const nome = `${carimbo}_${slug}`;
   const dir = path.join(MIGRATIONS_DIR, nome);
   const sqlFile = path.join(dir, "migration.sql");

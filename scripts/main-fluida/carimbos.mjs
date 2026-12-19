@@ -37,9 +37,29 @@ export function carimboUtc(ms) {
   return `${d.getUTCFullYear()}${p(d.getUTCMonth() + 1, 2)}${p(d.getUTCDate(), 2)}${p(d.getUTCHours(), 2)}${p(d.getUTCMinutes(), 2)}${p(d.getUTCSeconds(), 2)}`;
 }
 
-// Os carimbos congelados da main terminam em segundos `00`; somar 1 ao inteiro compacto é exatamente "+1 segundo".
+/**
+ * "+1 segundo" como soma de TEMPO (conserto A2 da conferência do #972): `20261231235959` vira `20270101000000`,
+ * nunca `20261231235960`. Carimbo legado com data impossível (ex.: dia 78) tem os campos pequenos demais
+ * (mês/dia 00) levados ao mínimo e os grandes normalizados para a frente pelo relógio UTC; o resultado é sempre
+ * uma data real e ESTRITAMENTE maior que a entrada, senão lança (falha fechado, nunca carimbo inválido).
+ */
 export function incrementarCarimbo(carimbo) {
-  return String(Number(carimbo) + 1);
+  const c = String(carimbo);
+  if (!CARIMBO_RE.test(c)) throw new Error(`incrementarCarimbo: '${c}' não é carimbo de 14 dígitos`);
+  const campo = (a, b) => Number(c.slice(a, b));
+  const ms = Date.UTC(
+    campo(0, 4),
+    Math.max(campo(4, 6), 1) - 1,
+    Math.max(campo(6, 8), 1),
+    campo(8, 10),
+    campo(10, 12),
+    campo(12, 14),
+  );
+  const novo = carimboUtc(ms + 1000);
+  if (!CARIMBO_RE.test(novo) || novo <= c) {
+    throw new Error(`incrementarCarimbo: '${c}' não gera carimbo maior (veio '${novo}')`);
+  }
+  return novo;
 }
 
 /**
@@ -48,12 +68,17 @@ export function incrementarCarimbo(carimbo) {
  * @param {{ agora?: number, maxMain?: string, prasMax?: string[] }} [opts]
  */
 export function alocarCarimbo({ agora = Date.now(), maxMain = "0", prasMax = [] } = {}) {
+  // maxMain pode vir como NOME de diretório (o `--recarimbar` passa o maior nome da base): só o carimbo conta.
+  // Vazio/"0" = sem base. Qualquer outra coisa que não seja carimbo lança (conserto A1: nunca `NaN_<slug>`).
+  const base = maxMain == null || maxMain === "" || maxMain === "0" ? null : carimboDe(maxMain);
   const candidatos = [
-    Number(carimboUtc(agora)),
-    Number(incrementarCarimbo(String(maxMain ?? "0"))),
-    ...(prasMax ?? []).map((c) => Number(incrementarCarimbo(String(c)))),
+    carimboUtc(agora),
+    ...(base == null ? [] : [incrementarCarimbo(base)]),
+    ...(prasMax ?? []).map((c) => incrementarCarimbo(carimboDe(c))),
   ];
-  return String(Math.max(...candidatos));
+  const carimbo = candidatos.reduce((m, c) => (c > m ? c : m));
+  if (!CARIMBO_RE.test(carimbo)) throw new Error(`alocarCarimbo: carimbo inválido '${carimbo}'`);
+  return carimbo;
 }
 
 /** Novas = diretórios no disco que não estão na base. */
@@ -154,9 +179,9 @@ function readDirNames() {
     .sort();
 }
 
-function baseNamesDe(ref) {
+export function baseNamesDe(ref) {
   // O slash final importa: `ls-tree -d <ref> prisma/migrations` devolve só o próprio
-  // diretório (1 entrada); `prisma/migrations/` devolve os 287 diretórios-filhos.
+  // diretório (1 entrada); `prisma/migrations/` devolve os diretórios-filhos.
   const out = git(["ls-tree", "-d", "--name-only", ref, `${MIGRATIONS_RELPATH}/`]);
   const prefix = `${MIGRATIONS_RELPATH}/`;
   return out
@@ -164,6 +189,18 @@ function baseNamesDe(ref) {
     .split("\n")
     .filter(Boolean)
     .map((p) => (p.startsWith(prefix) ? p.slice(prefix.length) : p));
+}
+
+/** Maior carimbo (14 dígitos) entre os diretórios-filhos de prisma/migrations em `ref`; `null` se o git falhar. */
+export function maiorCarimboDaArvore(ref) {
+  let nomes;
+  try {
+    nomes = baseNamesDe(ref);
+  } catch {
+    return null;
+  }
+  const carimbos = nomes.map(carimboDe).filter((c) => CARIMBO_RE.test(c));
+  return carimbos.reduce((m, c) => (c > m ? c : m), "") || null;
 }
 
 function main() {

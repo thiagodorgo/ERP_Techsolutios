@@ -10,11 +10,13 @@ import test from "node:test";
 
 import {
   alocarCarimbo,
+  incrementarCarimbo,
   auditarNovas,
   carimboUtc,
   listarNovas,
   recarimbarRecusado,
 } from "../scripts/main-fluida/carimbos.mjs";
+import { maiorCarimboDeArvore } from "../scripts/nova-migracao.mjs";
 
 const MAX_BASE = "20261218150000_add_legacy_media_upload_progress";
 
@@ -70,4 +72,42 @@ test("alocador: relógio UTC ao segundo vence quando base e PRs são antigos", (
 
 test("listarNovas: novas = disco − base", () => {
   assert.deepEqual(listarNovas(["a", "b"], ["a", "b", "c"]), ["c"]);
+});
+// ── conserto da conferência do PR #972 (conf972-c4-1610) ─────────────────────────────────────────────
+
+test("A2: +1 segundo no fim do ano vira o ano seguinte (nunca 20261231235960)", () => {
+  const carimbo = alocarCarimbo({ agora: Date.UTC(2026, 0, 1), maxMain: "20261231235959", prasMax: [] });
+  assert.equal(carimbo, "20270101000000");
+});
+
+test("A2: +1 segundo no rollover de minuto/hora vale também para os PRs abertos", () => {
+  assert.equal(incrementarCarimbo("20261218155959"), "20261218160000");
+  const carimbo = alocarCarimbo({ agora: Date.UTC(2026, 0, 1), maxMain: "20261201120000", prasMax: ["20261231235959"] });
+  assert.equal(carimbo, "20270101000000");
+});
+
+test("A2: carimbo legado com data impossível (dia 78) ainda gera carimbo válido e maior", () => {
+  const novo = incrementarCarimbo("20260878000000");
+  assert.match(novo, /^\d{14}$/);
+  assert.ok(novo > "20260878000000", novo);
+  assert.equal(carimboUtc(Date.UTC(+novo.slice(0, 4), +novo.slice(4, 6) - 1, +novo.slice(6, 8), +novo.slice(8, 10), +novo.slice(10, 12), +novo.slice(12, 14))), novo, "carimbo gerado é data real");
+});
+
+test("A1/A4: maxMain como NOME de diretório (o que --recarimbar passa) usa só o carimbo", () => {
+  const carimbo = alocarCarimbo({
+    agora: Date.UTC(2026, 0, 1),
+    maxMain: "20261218150000_add_legacy_media_upload_progress",
+    prasMax: [],
+  });
+  assert.equal(carimbo, "20261218150001");
+});
+
+test("A1: maxMain que não é carimbo falha fechado (nunca devolve NaN)", () => {
+  assert.throws(() => alocarCarimbo({ agora: Date.UTC(2026, 0, 1), maxMain: "prisma/migrations", prasMax: [] }));
+});
+
+test("A1: o alocador real lê os FILHOS de prisma/migrations na árvore (ls-tree com barra)", () => {
+  const maior = maiorCarimboDeArvore("HEAD");
+  assert.match(String(maior), /^\d{14}$/, `maior carimbo da árvore: ${maior}`);
+  assert.ok(String(maior) >= "20261219030000", String(maior));
 });
