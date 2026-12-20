@@ -15,3 +15,5 @@ Características:
 - escrita com `flag: wx`, sem sobrescrever evidência anterior.
 
 O script não acessa banco, armazenamento remoto ou serviço externo. A extração e a cópia são atos separados e autorizados; o script apenas mede arquivos já recebidos na área privada.
+
+`sql-to-ndjson.mjs` converte, em memória e sem escrita própria, o dump MySQL de uma tabela já recebida para o NDJSON consumido por `extract.mjs`. Ele reconhece introdutores de literal do MySQL (`_binary`, `_utf8mb4`, `_latin1` e `_utf8`), recusa hexadecimal e falha fechado quando a aridade da tupla diverge do `CREATE TABLE`.
