@@ -56,6 +56,7 @@ export type ProcessListItem = {
   readonly vehicleColor: string | null;
   readonly vehicleTypeId?: string | null;
   readonly removalDocumentNumber?: string | null;
+  readonly ownerDisplayName?: string | null;
   readonly financialInstitutionId: string | null;
   readonly financialInstitutionName: string | null;
   readonly vehicleUnidentified: boolean;

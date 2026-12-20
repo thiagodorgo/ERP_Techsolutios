@@ -289,6 +289,97 @@ if (!connectionString) {
       await client.$disconnect();
     }
   });
+
+  // B-PATIO-FILA-SAIDA-COLUNAS · ERRATA E2 (conf988-cx7-0330, "FALTA ISOLAMENTO") — T-04. A lista que agora leva o
+  // proprietário atravessa o ROTEADOR REAL (`createImpoundRouter`) e o `ImpoundService.list`/`getDetail` reais, com
+  // o repositório Prisma ligado a um papel NOSUPERUSER NOBYPASSRLS. O escopo do ator (YARD Y1 da organização A) vem
+  // de um leitor de escopo em memória — o que se prova aqui é o recorte do SERVIÇO + RLS do banco, não o cadastro
+  // de escopos. M-04: retirar `allowedYardIds` da chamada de `list` (impound.service.ts) deixa este teste vermelho.
+  test("T-04 · lista com proprietário mantém recorte de organização e pátio sob papel NOSUPERUSER NOBYPASSRLS", async (t) => {
+    process.env.LOG_LEVEL ??= "silent";
+    const { client } = await bootstrap(connectionString);
+    const { createEphemeralRole } = await import("./helpers/auth-identity-fixture.js");
+    const { RlsPrismaImpoundRepository } = await import("../src/modules/impound/impound-prisma.repository.js");
+    const { ImpoundService } = await import("../src/modules/impound/impound.service.js");
+    const { createImpoundRouter } = await import("../src/modules/impound/impound.routes.js");
+    const express = (await import("express")).default;
+    const a = await seedScopedTenant(client, uniq());
+    const b = await seedScopedTenant(client, uniq());
+    const role = await createEphemeralRole(client, connectionString);
+    const userId = "00000000-0000-4000-8000-0000000000a4";
+    const ownerY1 = "Ana Visível Pátio Um";
+    const ownerY2 = "Bruno Oculto Pátio Dois";
+    const ownerB = "Carla Outra Organização";
+    try {
+      const [roleAttrs] = await client.$queryRawUnsafe<Array<{ rolsuper: boolean; rolbypassrls: boolean }>>(
+        "SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = $1",
+        role.roleName,
+      );
+      assert.equal(roleAttrs.rolsuper, false, "o papel de leitura não é superusuário");
+      assert.equal(roleAttrs.rolbypassrls, false, "o papel de leitura não faz bypass de RLS");
+
+      const y1 = await seedProcess(client, a, { plate: "QFA1A11", authority: "Autoridade A", yardId: a.yardIds[0], branchId: a.branchIds[0], profileId: a.profileIds[0], ownerName: ownerY1 });
+      const y2 = await seedProcess(client, a, { plate: "QFA2A22", authority: "Autoridade A", yardId: a.yardIds[1], branchId: a.branchIds[1], profileId: a.profileIds[1], ownerName: ownerY2 });
+      const other = await seedProcess(client, b, { plate: "QFB1B11", authority: "Autoridade B", yardId: b.yardIds[0], branchId: b.branchIds[0], profileId: b.profileIds[0], ownerName: ownerB });
+
+      const scopeReader = {
+        listByUserForTenant: async (user: string, tenantId: string) =>
+          user === userId && tenantId === a.tenantId ? [{ scope_type: "YARD", yard_id: a.yardIds[0] }] : [],
+      };
+      const service = new ImpoundService(new RlsPrismaImpoundRepository(role.client), undefined, scopeReader);
+      const app = express();
+      app.use("/api/v1", createImpoundRouter(async () => service));
+      const server = app.listen(0, "127.0.0.1");
+      await new Promise<void>((resolve) => server.once("listening", resolve));
+      t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
+      const { port } = server.address() as import("node:net").AddressInfo;
+      const base = `http://127.0.0.1:${port}/api/v1/impound-processes`;
+      // `parties:read_personal` faz o DTO mostrar o nome INTEIRO: se o recorte vazar, o nome vaza junto.
+      const headers = {
+        "x-tenant-id": a.tenantId,
+        "x-user-id": userId,
+        "x-role": "manager",
+        "x-permissions": "impound:read,parties:read_personal",
+      };
+
+      for (const query of ["", "?search=QF", "?search=Oculto", "?search=Carla"]) {
+        const response = await fetch(`${base}${query}`, { headers });
+        assert.equal(response.status, 200, `lista ${query || "sem busca"} responde 200`);
+        const raw = await response.text();
+        const body = JSON.parse(raw) as { items: Array<{ id: string; ownerDisplayName: string | null }> };
+        const expected = query === "" || query === "?search=QF" ? [y1] : [];
+        assert.deepEqual(body.items.map((item) => item.id), expected, `lista ${query || "sem busca"}: só o pátio Y1 da organização A`);
+        assert.ok(!raw.includes(y2) && !raw.includes(other), `lista ${query || "sem busca"}: nenhum id de Y2/A nem da organização B`);
+        assert.ok(!raw.includes("Bruno") && !raw.includes("Oculto"), `lista ${query || "sem busca"}: o proprietário de Y2/A não aparece`);
+        assert.ok(!raw.includes("Carla") && !raw.includes("Outra Organiza"), `lista ${query || "sem busca"}: o proprietário da organização B não aparece`);
+        assert.ok(!raw.includes(b.tenantId), `lista ${query || "sem busca"}: a organização B não aparece`);
+        if (expected.length === 1) assert.equal(body.items[0].ownerDisplayName, ownerY1, "controle: o proprietário de Y1 aparece inteiro");
+      }
+
+      // Controle positivo do detalhe: o processo de Y1 abre.
+      const own = await fetch(`${base}/${y1}`, { headers });
+      assert.equal(own.status, 200, "o dossiê de Y1 abre para o ator de Y1");
+      await own.text();
+
+      // 404 uniforme: Y2 da mesma organização, processo da organização B e um id que não existe respondem IGUAL.
+      const missing = "00000000-0000-4000-8000-00000000dead";
+      const answers = [];
+      for (const id of [y2, other, missing]) {
+        const response = await fetch(`${base}/${id}`, { headers });
+        const raw = await response.text();
+        assert.equal(response.status, 404, `GET /impound-processes/${id === y2 ? "Y2" : id === other ? "B" : "inexistente"} responde 404`);
+        assert.ok(!raw.includes("Bruno") && !raw.includes("Carla"), "o corpo do 404 não leva proprietário");
+        answers.push(raw.replaceAll(id, "<id>"));
+      }
+      assert.equal(answers[0], answers[2], "404 de Y2/A é byte a byte igual ao de um id inexistente");
+      assert.equal(answers[1], answers[2], "404 da organização B é byte a byte igual ao de um id inexistente");
+    } finally {
+      await role.drop();
+      await teardownScoped(client, a.tenantId);
+      await teardownScoped(client, b.tenantId);
+      await client.$disconnect();
+    }
+  });
 }
 
 // ── infra (mesmo padrão de tests/impound-custody-history-db.test.ts) ─────────────────────────────────────────────
@@ -329,15 +420,15 @@ async function seedTenant(client: BootstrapClient, suffix: string): Promise<Tena
 async function seedProcess(
   client: BootstrapClient,
   ctx: TenantCtx,
-  input: { plate?: string; chassis?: string; renavam?: string; brand?: string; authority: string; status?: string; enteredAt?: Date; identityId?: string; profileId?: string; yardId?: string; branchId?: string },
+  input: { plate?: string; chassis?: string; renavam?: string; brand?: string; authority: string; status?: string; enteredAt?: Date; identityId?: string; profileId?: string; yardId?: string; branchId?: string; ownerName?: string },
 ): Promise<string> {
   const { withTenantRls } = await import("../src/database/rls.js");
   return withTenantRls(client, ctx.tenantId, async (tx) => {
     const rows = await tx.$queryRaw<Array<{ id: string }>>`
       INSERT INTO impound_processes
-        (tenant_id, profile_id, origin_authority, vehicle_plate, vehicle_chassis, vehicle_renavam, vehicle_brand, vehicle_unidentified, status, entered_at, identity_id, yard_id, branch_id)
+        (tenant_id, profile_id, origin_authority, vehicle_plate, vehicle_chassis, vehicle_renavam, vehicle_brand, vehicle_unidentified, status, entered_at, identity_id, yard_id, branch_id, owner_name)
       VALUES
-        (${ctx.tenantId}::uuid, ${input.profileId ?? ctx.profileId}::uuid, ${input.authority}, ${input.plate ?? null}, ${input.chassis ?? null}, ${input.renavam ?? null}, ${input.brand ?? null}, false, ${input.status ?? "ACTIVE_CUSTODY"}, ${input.enteredAt ?? null}, ${input.identityId ?? null}::uuid, ${input.yardId ?? null}::uuid, ${input.branchId ?? null}::uuid)
+        (${ctx.tenantId}::uuid, ${input.profileId ?? ctx.profileId}::uuid, ${input.authority}, ${input.plate ?? null}, ${input.chassis ?? null}, ${input.renavam ?? null}, ${input.brand ?? null}, false, ${input.status ?? "ACTIVE_CUSTODY"}, ${input.enteredAt ?? null}, ${input.identityId ?? null}::uuid, ${input.yardId ?? null}::uuid, ${input.branchId ?? null}::uuid, ${input.ownerName ?? null})
       RETURNING id
     `;
     return rows[0].id;

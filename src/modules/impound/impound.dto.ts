@@ -1,5 +1,6 @@
 import type { VerifyChainResult } from "./impound.hashchain.js";
 import type { EntryBranchOptions, EntryChargePreview } from "./impound.service.js";
+import { maskName } from "../parties/party.dto.js";
 import type {
   CustodyEvent,
   CustodyEventType,
@@ -166,8 +167,9 @@ function toExitSummaryDto(exit: ImpoundProcessExitSummary, canReadJudicial: bool
   };
 }
 
-export function toImpoundProcessListDto(result: ListImpoundProcessResult, options: { canReadJudicial?: boolean } = {}) {
+export function toImpoundProcessListDto(result: ListImpoundProcessResult, options: { canReadJudicial?: boolean; personalDataRead?: boolean } = {}) {
   const canReadJudicial = options.canReadJudicial === true;
+  const personalDataRead = options.personalDataRead === true;
   return {
     items: result.items.map((process) => ({
       id: process.id,
@@ -182,6 +184,7 @@ export function toImpoundProcessListDto(result: ListImpoundProcessResult, option
       vehicleTypeId: process.vehicleTypeId ?? null,
       vehicleTypeName: process.vehicleTypeName ?? null,
       removalDocumentNumber: process.removalDocumentNumber ?? null,
+      ownerDisplayName: personalDataRead ? process.ownerName ?? null : maskName(process.ownerName),
       sealNumber: process.sealNumber ?? null,
       // B-LEG-M01-04a (A4) — motivos EM TEXTO das restrições ativas. Vetor vazio = nenhuma restrição
       // registrada; a lista nunca afirma "sem restrição" (T-03) e nunca carrega case_number (A9/M9).
