@@ -3,7 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../../core/bootstrap/bootstrap_repository.dart';
 import '../../../core/permissions/mobile_gates.dart';
-import '../../../shared/theme/erp_mobile_theme.dart';
+import '../../../shared/theme/ps_cores.dart';
 import '../../../shared/ui/erp_components.dart';
 import '../../../shared/ui/erp_scaffold.dart';
 import '../../../shared/ui/mobile_kit.dart';
@@ -241,24 +241,24 @@ class _TemplateCard extends StatelessWidget {
                 Expanded(
                   child: Text(
                     template.title,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 15,
                       fontWeight: FontWeight.w800,
-                      color: ErpMobileTheme.ink,
+                      color: context.psCores.texto,
                     ),
                   ),
                 ),
                 if (template.isRequired)
-                  const MobilePill(label: 'Obrigatorio', tone: PillTone.danger),
+                  const MobilePill(label: 'Obrigatório', tone: PillTone.danger),
               ],
             ),
             if (template.description != null) ...[
               const SizedBox(height: 4),
               Text(
                 template.description!,
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 12.5,
-                  color: ErpMobileTheme.inkMuted,
+                  color: context.psCores.textoMudo,
                 ),
               ),
             ],
@@ -277,13 +277,12 @@ class _TemplateCard extends StatelessWidget {
                   FilledButton(
                     onPressed: isDone ? null : onStart,
                     style: FilledButton.styleFrom(
-                      backgroundColor: ErpMobileTheme.primary,
                       minimumSize: const Size(0, 40),
                       padding: const EdgeInsets.symmetric(horizontal: 18),
                     ),
                     child: Text(
                       isDone
-                          ? 'Concluido'
+                          ? 'Concluído'
                           : isInProgress
                           ? 'Continuar'
                           : 'Iniciar',
@@ -372,9 +371,7 @@ class _CacheBanner extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      color: Theme.of(
-        context,
-      ).colorScheme.surfaceContainerHighest.withValues(alpha: 0.7),
+      color: context.psCores.superficie2,
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
       child: Row(
         children: [
@@ -418,8 +415,8 @@ class _EmptyState extends StatelessWidget {
             const SizedBox(height: 16),
             Text(
               hasError
-                  ? 'Nao foi possivel atualizar os modelos de checklist agora.'
-                  : 'Nenhum checklist disponivel para esta ordem.',
+                  ? 'Não foi possível atualizar os modelos de checklist agora.'
+                  : 'Nenhum checklist disponível para esta ordem.',
               textAlign: TextAlign.center,
               style: Theme.of(context).textTheme.bodyMedium,
             ),

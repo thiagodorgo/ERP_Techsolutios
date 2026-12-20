@@ -35,6 +35,7 @@ Define baseline approval, escalation, and exception patterns for the ERP Techsol
 - Can escalate to platform_admin when platform-wide impact exists
 - Should act as the highest normal approver for tenant governance matters that do not require platform intervention
 - Can delegate undo-reconciliation to finance via tenant policy (`finance.unreconcile_delegated_to_finance`); owns cheque-link swaps (`cheques:unlink_title`, justification required, critical audit) — B-SAN3-12a
+- É o aprovador do desconto de danos de frota (`damages:approve_discount`): decide "cobrar" ou "não cobrar" o motorista. `super_admin`/`platform_admin` NÃO derivam a chave (nasce bloqueada), quem registrou o dano não decide o desconto (auto-aprovação recusada) e o responsável indicado não aprova o próprio débito — B-FROTA-DANO-APROVACAO
 
 ### manager
 - Can approve operational and service workflow actions within policy limits

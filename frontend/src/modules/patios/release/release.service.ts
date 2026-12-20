@@ -17,6 +17,7 @@ import type {
   ReleaseDto,
   ReleaseTerm,
   ReleaseView,
+  RevertInput,
   SettleResult,
 } from "./release.types";
 
@@ -122,6 +123,19 @@ export async function approveRelease(context: ReleaseApiContext, processId: stri
     if (input.authorityNote?.trim()) body.authority_note = input.authorityNote.trim();
     const response = await apiRequest<unknown>(releasePath(processId, "/approve"), { ...context, method: "POST", body });
     return adaptReleaseData(response);
+  } catch (error) {
+    rethrow(error);
+  }
+}
+
+// POST /release/revert (release:revert + impound:transition) — B-LEG-M09-05: REVOGA o ato da autoridade (append-only;
+// título, nota e cobrança nunca são revertidos). Quem aprovou não revoga (409 release_authority_self_revert) e documento
+// fiscal vivo barra a revogação (422 fiscal_rito_required): a UI não reimplementa nada disso, só traduz a recusa. Em
+// sucesso a liberação sai dos status ativos e o processo volta à custódia ativa — o painel relê, não adapta a resposta.
+export async function revertRelease(context: ReleaseApiContext, processId: string, input: RevertInput): Promise<void> {
+  try {
+    const body = { reason: input.reason.trim(), reference: input.reference.trim() };
+    await apiRequest<unknown>(releasePath(processId, "/revert"), { ...context, method: "POST", body });
   } catch (error) {
     rethrow(error);
   }

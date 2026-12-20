@@ -366,17 +366,17 @@ test("[MANUT-04] sugestão de hodômetro = max(fuel, maintenance); null sem hist
   await service.create(actor, { vehicle_id: VEHICLE_V, type: "corretiva", description: "M.", odometer: 3000 });
   fuelOdometers.set(VEHICLE_V, 5000);
   const s1 = await service.odometerSuggestion(actor, VEHICLE_V);
-  assert.deepEqual(s1, { suggestedOdometer: 5000, source: "fuel_log" });
+  assert.deepEqual(s1, { suggestedOdometer: 5000, source: "fuel_log", recordedAt: null });
 
   // Maintenance 8000 > fuel 5000 → 8000 / maintenance_order.
   await service.create(actor, { vehicle_id: VEHICLE_V, type: "corretiva", description: "M2.", odometer: 8000 });
   const s2 = await service.odometerSuggestion(actor, VEHICLE_V);
-  assert.deepEqual(s2, { suggestedOdometer: 8000, source: "maintenance_order" });
+  assert.deepEqual(s2, { suggestedOdometer: 8000, source: "maintenance_order", recordedAt: null });
 
   // Só maintenance (VEHICLE_W sem fuel) → maintenance_order.
   await service.create(actor, { vehicle_id: VEHICLE_W, type: "corretiva", description: "W.", odometer: 1200 });
   const s3 = await service.odometerSuggestion(actor, VEHICLE_W);
-  assert.deepEqual(s3, { suggestedOdometer: 1200, source: "maintenance_order" });
+  assert.deepEqual(s3, { suggestedOdometer: 1200, source: "maintenance_order", recordedAt: null });
 });
 
 test("[MANUT-08] DTO do cabeçalho expõe totals + nextDueAt e OMITE tenant_id (§2.8)", async () => {

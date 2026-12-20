@@ -382,7 +382,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('Localizacao operacional'), findsOneWidget);
+      expect(find.text('Localização operacional'), findsOneWidget);
       expect(
         find.textContaining('nada é capturado com o app fechado ou minimizado'),
         findsOneWidget,
@@ -415,8 +415,8 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.textContaining('Ultimo envio'), findsOneWidget);
-      await tester.tap(find.text('Enviar localizacao agora'));
+      expect(find.textContaining('Último envio'), findsOneWidget);
+      await tester.tap(find.text('Enviar localização agora'));
       await tester.pumpAndSettle();
 
       expect(service.captureCalls, 1);

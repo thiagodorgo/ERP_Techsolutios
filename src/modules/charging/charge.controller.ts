@@ -187,6 +187,22 @@ export class ChargeController {
     return { body: { data: toManualSettlementReceiptDto(receipt) } };
   }
 
+  // B-LEG-M03-04b (F2b) — binário do logo congelado no recibo. Auditoria por allowlist: só o id do ato.
+  async getSettlementReceiptLogo(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const processId = readRouteParam(request.params.processId);
+    const settlementId = readRouteParam(request.params.id);
+    const file = await service.getSettlementReceiptLogo(actor, processId, settlementId);
+    await recordRequestAuditBestEffort(request, {
+      action: "charging.settlement_receipt.logo_read",
+      resourceType: "process_charge_settlement",
+      resourceId: settlementId,
+      outcome: "success",
+      severity: "info",
+    });
+    return { file };
+  }
+
   private async resolveServiceWithActor(request: Request) {
     return [await this.resolveService(), requireTenantContext(request)] as const;
   }

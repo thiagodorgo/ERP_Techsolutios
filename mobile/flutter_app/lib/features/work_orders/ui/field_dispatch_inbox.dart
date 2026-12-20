@@ -12,7 +12,7 @@ import 'package:go_router/go_router.dart';
 import '../../../core/bootstrap/bootstrap_repository.dart';
 import '../../../core/sync/sync_providers.dart';
 import '../../../core/sync/sync_queue_repository.dart';
-import '../../../shared/theme/erp_mobile_theme.dart';
+import '../../../shared/theme/ps_cores.dart';
 import '../data/field_dispatch_repository.dart';
 import '../domain/field_dispatch_models.dart';
 import '../domain/work_order_models.dart';
@@ -178,7 +178,7 @@ class _InboxCard extends StatelessWidget {
           padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: ErpMobileTheme.warning, width: 1.5),
+            border: Border.all(color: context.psCores.atencao, width: 1.5),
           ),
           child: Row(
             children: [

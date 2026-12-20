@@ -14,17 +14,19 @@ import {
   consumeRelease,
   returnFromRepair,
   ReleaseActionError,
+  revertRelease,
   setRecipient,
   setRequirementCheck,
   settleCharges,
   startForRepair,
   startRelease,
 } from "../release.service";
-import type { ApproveInput, ForRepairInput, RecipientInput, ReleaseApiContext, ReleaseCheckDto, SettleResult } from "../release.types";
+import type { ApproveInput, ForRepairInput, RecipientInput, ReleaseApiContext, ReleaseCheckDto, RevertInput, SettleResult } from "../release.types";
 import { useRelease } from "../useRelease";
 import { AprovacaoAutoridade } from "./AprovacaoAutoridade";
 import { ComprovanteLiberacao } from "./ComprovanteLiberacao";
 import { DossieLiberacao } from "./DossieLiberacao";
+import { EstornarAutoridade } from "./EstornarAutoridade";
 import { GateLiberacaoChecklist } from "./GateLiberacaoChecklist";
 import { QuitacaoPanel } from "./QuitacaoPanel";
 import { ReparoPanel } from "./ReparoPanel";
@@ -75,7 +77,7 @@ export function LiberacaoPanel({
   readonly context: ReleaseApiContext;
   readonly onDone: () => void;
 }) {
-  const { can } = usePermissions();
+  const { can, permissions } = usePermissions();
   const { release, checks, loading, error, denied, loaded, reload, applyCheck } = useRelease(process.id);
 
   const canTransition = can("impound:transition");
@@ -85,9 +87,14 @@ export function LiberacaoPanel({
   // B-LEG-M04-10 — abrir o recebimento exige o MESMO que o destino: a rota /finance (`financial_entries:read` OU
   // `finance:read`, App.tsx) e a aba A receber (`financial_titles:read`, FinanceiroPage). Quitar não basta.
   const canViewReceipt = can("financial_titles:read") && (can("financial_entries:read") || can("finance:read"));
+  // B-LEG-M09-05 — revogar o ato da autoridade exige as DUAS chaves da rota (release:revert + impound:transition).
+  // `release:revert` é lida LITERAL da sessão, sem o atalho de admin do `can`: o backend a bloqueia para os admins
+  // (born-block M01 + revogação 20261217020000), então mostrar o cartão a eles seria um botão que sempre dá 403.
+  const canRevert = permissions.includes("release:revert") && can("impound:transition");
 
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [revertError, setRevertError] = useState<string | null>(null);
   const [settleResult, setSettleResult] = useState<SettleResult | null>(null);
   const [comprovanteOpen, setComprovanteOpen] = useState(false);
   // Requisitos em gravação, por código. Cada requisito grava sozinho (não trava o painel inteiro) e fica
@@ -151,6 +158,23 @@ export function LiberacaoPanel({
   const checksSaving = savingCodes.size > 0;
   const handleApprove = (input: ApproveInput) => void run(() => approveRelease(context, process.id, input));
   const handleConsume = () => void run(() => consumeRelease(context, process.id));
+  // A recusa da revogação aparece NO cartão de revogação (não no topo do painel); o sucesso relê a liberação (404 →
+  // sem liberação ativa) e avisa o pai, que relê o processo (de volta à custódia ativa).
+  async function revert(input: RevertInput): Promise<void> {
+    if (busy) return;
+    setBusy(true);
+    setRevertError(null);
+    try {
+      await revertRelease(context, process.id, input);
+      await reload(true);
+      onDone();
+    } catch (err) {
+      setRevertError(err instanceof ReleaseActionError ? err.message : "Não foi possível revogar a autorização da autoridade.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  const handleRevert = (input: RevertInput) => void revert(input);
   const handlePrepareRepair = (input: ForRepairInput) => void run(() => startForRepair(context, process.id, input));
   const handleEffectRepair = () => void run(() => startForRepair(context, process.id));
   const handleReturnRepair = () => void run(() => returnFromRepair(context, process.id));
@@ -257,6 +281,7 @@ export function LiberacaoPanel({
           <DossieLiberacao release={release} checks={checks} canProcess={canProcess} busy={busy} savingCodes={savingCodes} automaticCodes={automaticCodes} error={null} onRecipient={handleRecipient} onCheck={handleCheck} />
           <QuitacaoPanel statement={statement} settleResult={settleResult} canSettle={canSettle} canViewReceipt={canViewReceipt} busy={busy} error={null} onSettle={handleSettle} />
           <AprovacaoAutoridade release={release} canApprove={canApprove} busy={busy} error={null} onApprove={handleApprove} />
+          {canRevert && release.authorityApprovedAt ? <EstornarAutoridade busy={busy} error={revertError} onRevert={handleRevert} /> : null}
           <GateLiberacaoChecklist preconditions={preconditions} canConsume={canTransition} busy={busy || checksSaving} error={null} onConsume={handleConsume} />
         </>
       ) : null}
