@@ -25,7 +25,7 @@ class DiagnosticsScreen extends ConsumerWidget {
     final channelOff = ref.watch(expenseSyncChannelOffProvider);
 
     return ErpScaffold(
-      title: 'Diagnostico',
+      title: 'Diagnóstico',
       body: FutureBuilder<List<SyncAction>>(
         future: session == null
             ? Future.value(const <SyncAction>[])
@@ -149,5 +149,5 @@ String _domainBreakdown(List<SyncAction> actions) {
   if (os > 0) parts.add('OS: $os');
   if (estoque > 0) parts.add('Estoque: $estoque');
   if (outro > 0) parts.add('Outro: $outro');
-  return parts.isEmpty ? 'Sem acoes na fila.' : parts.join(' · ');
+  return parts.isEmpty ? 'Sem ações na fila.' : parts.join(' · ');
 }

@@ -463,12 +463,20 @@ if (!connectionString) {
     return { email, password, identityId, groupId: group.id, orgs };
   }
 
+  // Outras suítes `-db` criam a mesma chave do catálogo em paralelo na mesma base (a do job `backend`
+  // só é migrada, sem seed): o `upsert` do Prisma lê e depois insere, e quem perde a corrida recebe
+  // P2002. A linha já existe nesse caso; relê-la é o resultado que o `upsert` teria devolvido.
   async function permissaoDoCatalogo(h: Harness, key: string) {
-    return h.admin.permission.upsert({
-      where: { key },
-      update: {},
-      create: { key, description: `Permissao ${key}` },
-    });
+    try {
+      return await h.admin.permission.upsert({
+        where: { key },
+        update: {},
+        create: { key, description: `Permissao ${key}` },
+      });
+    } catch (error) {
+      if ((error as { code?: unknown }).code !== "P2002") throw error;
+      return h.admin.permission.findUniqueOrThrow({ where: { key } });
+    }
   }
 
   async function papelDoPatio(h: Harness, tenantId: string, key: string) {

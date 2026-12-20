@@ -1,4 +1,4 @@
-import type { LegacyImportBatch, LegacyRecordMap, Prisma, PrismaClient } from "@prisma/client";
+import { Prisma, type LegacyImportBatch, type LegacyRecordMap, type PrismaClient } from "@prisma/client";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 
@@ -42,9 +42,26 @@ import {
 import type { LegacyMediaPersistence } from "./media/ingest.js";
 import { LegacyMediaIngestError } from "./media/ingest-error.js";
 import { archiveLegacyM05, type M05ArchiveInput, type M05ArchiveCounters, type M05ArchiveTarget } from "./importers/m05.import.js";
+import type { YardPayoutProfile } from "../payouts/payout.types.js";
+import { PrismaPayoutRepository } from "../payouts/payout-prisma.repository.js";
+import type { M05FiscalProfile, M05TaxRule } from "./importers/m05.import.js";
+
+/**
+ * B-LEG-M05-05 F2b — porta de leitura do perfil de imposto do M05, injetada. O caminho de carga não importa o módulo fiscal
+ * (B-LEG-M14-05 C2/C4); quem compõe passa o leitor real (`legacyM05TaxReader`, em `legacy-import-m05-tax-reader.ts`).
+ * `businessDay` captura o dia de negócio UMA vez; `readTaxRules` lê na transação do chamador, sem abrir outra.
+ */
+export type LegacyM05TaxReader = {
+  businessDay(now: Date): Date;
+  readTaxRules(tx: Prisma.TransactionClient, tenantId: string, businessDay: Date): Promise<readonly M05TaxRule[]>;
+};
 
 export class PrismaLegacyImportRepository implements LegacyImportRepository {
-  constructor(private readonly client: PrismaClient) {}
+  constructor(
+    private readonly client: PrismaClient,
+    private readonly clock: () => Date = () => new Date(),
+    private readonly m05TaxReader?: LegacyM05TaxReader,
+  ) {}
 
   createBatch(tenantId: string, input: CreateLegacyImportBatchInput): Promise<LegacyImportBatch> {
     assertIdentity(input);
@@ -757,13 +774,25 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
     });
   }
 
+  // B-LEG-M05-05 F2a/F2b: acervo, mapa, issue, leitura fiscal e DRAFT decidem e gravam numa ÚNICA transação em
+  // RepeatableRead (o snapshot fica fixo no primeiro comando; regra fiscal alterada por outra transação depois disso não
+  // entra na decisão). O dia de negócio é capturado UMA vez e serve à associação de grupo, à vigência e ao ISS/ICMS.
+  // `withTenantRls` não aceita nível de isolamento; o contexto RLS do ator é a primeira instrução, pelo helper existente.
+  // B-GRV-LEGADO-IDEMPOTENCIA (#959): com lease, o fence `lockAndAssertLegacyImportLease` vem logo depois do contexto
+  // RLS (a tabela da lease é FORCE RLS) e antes de qualquer leitura ou escrita de domínio; o FOR UPDATE fica preso até o
+  // commit. Sob RepeatableRead, um heartbeat que renove a lease entre o snapshot e o fence aborta a transação com erro
+  // de serialização (falha fechado, nada grava).
   projectM05Archive(
     tenantId: string,
     input: M05ArchiveInput,
     lease?: LegacyImportLeaseIdentity,
   ): Promise<M05ArchiveCounters> {
-    return withTenantRls(this.client, tenantId, async (tx) => {
+    const taxReader = this.m05TaxReader;
+    const businessDay = taxReader?.businessDay(this.clock());
+    return this.client.$transaction(async (tx) => {
+      await setTenantRlsContext(tx, tenantId);
       if (lease) await lockAndAssertLegacyImportLease(tx, tenantId, lease);
+      let fiscalProfile: Promise<M05FiscalProfile> | undefined;
       const batch = await tx.legacyImportBatch.findFirst({ where: { tenant_id: tenantId, id: input.importBatchId }, select: { id: true } });
       if (!batch) throw new LegacyImportError("legacy_import_batch_not_found", "batch_not_found");
       const actor = input.actorUserId ?? null;
@@ -773,6 +802,43 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
             target_model: { not: LEGACY_HISTORICAL_RECORD_TARGET_MODEL } },
           select: { id: true },
         })),
+        resolveYardId: async (sourceKey) => {
+          const mapping = await tx.legacyRecordMap.findFirst({
+            where: { tenant_id: tenantId, source_system: input.sourceSystem, source_table: "patios", source_key: sourceKey, target_model: "Yard" },
+            orderBy: { created_at: "asc" },
+          });
+          return mapping?.target_id ?? null;
+        },
+        findActiveYardPayoutProfile: async (yardId) => {
+          const row = await tx.yardPayoutProfile.findFirst({
+            where: { tenant_id: tenantId, yard_id: yardId, status: "ACTIVE" },
+            include: { shares: { orderBy: { entry_seq: "asc" } } },
+          });
+          if (!row) return null;
+          return {
+            id: row.id,
+            tenantId: row.tenant_id,
+            yardId: row.yard_id,
+            receiptMode: row.receipt_mode as YardPayoutProfile["receiptMode"],
+            version: row.version,
+            status: row.status as YardPayoutProfile["status"],
+            shares: row.shares.map((share) => ({
+              recipientId: share.recipient_id,
+              percentage: share.percentage.toFixed(6),
+              enteredProfileAt: share.entered_profile_at,
+              entrySeq: share.entry_seq,
+            })),
+          };
+        },
+        loadFiscalProfile: () => {
+          // Sem leitor injetado a decisão da DRAFT falha fechado (a carga aborta; nada grava), nunca decide sem o perfil.
+          if (!taxReader || !businessDay) return Promise.reject(new Error("legacy_m05_tax_reader_missing"));
+          fiscalProfile ??= taxReader.readTaxRules(tx, tenantId, businessDay).then((taxRules) => ({
+            businessDate: businessDay.toISOString().slice(0, 10),
+            taxRules,
+          }));
+          return fiscalProfile;
+        },
         archive: async (record) => {
           const historical = await tx.historicalRecord.upsert({
             where: { tenant_id_source_table_source_key: { tenant_id: tenantId, source_table: record.sourceTable, source_key: record.sourceKey } },
@@ -823,8 +889,34 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
           });
         },
       };
-      return archiveLegacyM05(input, target);
-    });
+      const result = await archiveLegacyM05(input, target);
+      for (const decision of result.payoutDecisions) {
+        if (decision.kind !== "draft") continue;
+        if (!actor) {
+          throw new LegacyImportError(
+            "invalid_legacy_import_input",
+            `m05_payout_draft_requires_actor:${decision.sourceKey}`,
+          );
+        }
+        // Replay não duplica: a regra pendurada nesta versão do perfil (DRAFT ou já confirmada) basta.
+        const existing = await tx.payoutRule.findFirst({
+          where: { tenant_id: tenantId, yard_id: decision.yardId, profile_id: decision.profileId, status: { in: ["DRAFT", "ACTIVE"] } },
+          select: { id: true },
+        });
+        if (existing) continue;
+        // Porta do B-LEG-M05-01 no MESMO tx: nasce DRAFT (nunca ACTIVE); a confirmação continua com o serviço de regras.
+        await new PrismaPayoutRepository(tx).createDraftRuleFromProfile({
+          tenantId,
+          yardId: decision.yardId,
+          scope: "YARD",
+          profileId: decision.profileId,
+          reason: "Importação legada: repasse do pátio aguarda confirmação.",
+          actorId: actor,
+          occurredAt: this.clock(),
+        });
+      }
+      return result;
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
   }
 
   /**

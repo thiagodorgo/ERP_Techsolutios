@@ -664,6 +664,10 @@ async function routeExpenseDestination(
         status: "registrado",
         origem: "expense_report",
         custo_real: input.amount,
+        // B-FROTA-DANO-APROVACAO × B-FROTA-RDV — o dano lançado pelo RDV não declara motorista
+        // (responsible_operator_profile_id nulo), logo nasce `no_driver`: sem proposta e sem débito,
+        // como o dano "em garagem" do serviço de danos (o CHECK damages_discount_driver_check exige isso).
+        discount_status: "no_driver",
         created_by: input.actorUserId,
         updated_by: input.actorUserId,
       },

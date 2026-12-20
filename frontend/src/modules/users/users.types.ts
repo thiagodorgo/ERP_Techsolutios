@@ -67,7 +67,35 @@ export type UserUpdatePayload = {
   readonly status?: UserWritableStatus;
 };
 
-export type UserField = "name" | "email" | "roles" | "status";
+export type UserField = "name" | "email" | "roles" | "status" | "scope";
+
+// B-J2-M09-07 — escopo de acesso do usuário (pátio, setor/filial, delegacia/órgão, UOP, organização). Contrato do
+// backend (`UserAccessScopeType` = ORGANIZATION | BRANCH | YARD | TEAM | AUTHORITY); ORGANIZATION grava `resourceId: null`.
+export type UserAccessScopeType = "ORGANIZATION" | "BRANCH" | "YARD" | "TEAM" | "AUTHORITY";
+
+export type UserAccessScopeEntry = {
+  readonly scopeType: UserAccessScopeType;
+  readonly resourceId: string | null;
+};
+
+// Estado de carga do GET /users/:userId/access-scope. Só "loaded" renderiza o formulário e autoriza salvar
+// (fecha a janela do PUT { scopes: [] } que apagaria todas as concessões com uma leitura pendente/falha).
+export type UserAccessScopeLoadState = "loading" | "loaded" | "error";
+
+// Uma lista de opções de uma dimensão (BRANCH/YARD/TEAM/AUTHORITY), vinda de um dos serviços de opção reusados.
+// `source: "fallback"` (a fonte falhou) vira aviso visível no campo, nunca silêncio vazio.
+export type UserAccessScopeOptionSource = "api" | "mock" | "fallback";
+
+export type UserAccessScopeOptionItem = {
+  readonly id: string;
+  readonly name: string;
+};
+
+export type UserAccessScopeOptionList = {
+  readonly source: UserAccessScopeOptionSource;
+  readonly items: readonly UserAccessScopeOptionItem[];
+  readonly fallbackReason?: string;
+};
 
 export type UserFieldError = {
   readonly field: UserField;

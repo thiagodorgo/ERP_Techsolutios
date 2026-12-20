@@ -99,6 +99,9 @@ const FROZEN: Readonly<Record<string, string>> = {
   "src/modules/subscription-billing/economic-groups/economic-group-managers.prisma.ts#PrismaEconomicGroupManagersRepository.accountsForIdentity#forEachTenantRls": "sem-tabela-do-mapa",
   // B-ASS-09 (Emenda 2.3 §1): a versão nova do câmbio sob `LOCK TABLE platform_fx_rates` (tabela global, sem RLS); nenhuma tabela do mapa.
   "src/modules/subscription-billing/fx-rates/fx-rates.prisma.ts#PrismaFxRatesRepository.appendVersion#.$transaction": "sem-tabela-do-mapa",
+  // B-LEG-M05-11 F2: a fila global de reconciliação não cita tabela do mapa de demonstrativos/outbox.
+  "src/modules/subscription-billing/providers/provider-reconciliation.prisma.ts#PrismaProviderReconciliationRepository.openOrUpdate#.$transaction": "sem-tabela-do-mapa",
+  "src/modules/subscription-billing/providers/provider-reconciliation.prisma.ts#PrismaProviderReconciliationRepository.close#.$transaction": "sem-tabela-do-mapa",
   "src/modules/subscription-billing/invoice-sequence.service.ts#nextDpsNumber#.$transaction": "sem-tabela-do-mapa",
   "src/modules/subscription-billing/vault/vault.prisma-runtime.ts#PrismaProviderConfigRepository.enableLocked#.$transaction": "cenario:providerConfig.enableLocked",
   "src/modules/subscription-billing/invoices/invoices.prisma.ts#PrismaStatementInvoiceRepository.beginIssue#withTenantRls": "cenario:invoices.beginIssue",

@@ -48,6 +48,7 @@ export const LEGACY_HOLD_ISSUE_LABELS: Readonly<Record<string, string>> = {
   M05_E04: "Correspondência não encontrada",
   M05_E05: "Percentual de pessoa só no histórico",
   M05_E06: "Percentual ou conta de repasse inválidos",
+  M05_E07: "Recebedor do repasse não definido",
   DOCUMENTO_INVALIDO: "Documento inválido",
   DOCUMENTO_COM_FORMATO_DE_OUTRO_CAMPO: "Documento com formato de outro campo",
   PROCURADOR_SEM_DADOS: "Procurador sem dados",

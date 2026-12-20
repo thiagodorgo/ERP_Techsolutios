@@ -4,6 +4,7 @@ import type {
   DamageAttachment,
   DamageAttachmentMarker,
   DamageData,
+  DamageDiscountStatus,
   DamageDisposition,
   DamageDraft,
   DamageFieldError,
@@ -187,6 +188,16 @@ export function validateDamage(input: DamageDraft): DamageFieldError[] {
   if (!descricao) errors.push({ field: "descricao", message: "Descreva o dano." });
   else if (descricao.length > DESCRICAO_MAX) errors.push({ field: "descricao", message: `A descrição deve ter no máximo ${DESCRICAO_MAX} caracteres.` });
 
+  // B-FROTA-DANO-APROVACAO (CA-01) — exatamente uma escolha: motorista OU "Em garagem — sem motorista".
+  // O formulário espelha o 422 do backend antes do envio (driver_choice_required / driver_choice_conflict).
+  const hasDriver = Boolean(input.responsibleOperatorProfileId?.trim());
+  const inGarage = input.inGarage === true;
+  if (!hasDriver && !inGarage) {
+    errors.push({ field: "responsibleOperatorProfileId", message: "Selecione o motorista ou “Em garagem — sem motorista”." });
+  } else if (hasDriver && inGarage) {
+    errors.push({ field: "responsibleOperatorProfileId", message: "Escolha o motorista OU “Em garagem — sem motorista”, não os dois." });
+  }
+
   if (input.custoEstimado !== undefined && (!Number.isFinite(input.custoEstimado) || input.custoEstimado < 0)) {
     errors.push({ field: "custoEstimado", message: "Custo estimado inválido (use um valor em R$ ≥ 0)." });
   }
@@ -258,6 +269,22 @@ export const DAMAGE_REASON_FEEDBACK: Record<string, DamageSubmitFeedback> = {
     reason: "invalid_operator_profile_reference",
     field: "responsibleOperatorProfileId",
     message: "Profissional inválido para esta organização. Selecione outro profissional.",
+  },
+  // B-FROTA-DANO-APROVACAO (CA-01/CA-02) — escolha obrigatória do motorista/garagem (422 do backend).
+  driver_choice_required: {
+    reason: "driver_choice_required",
+    field: "responsibleOperatorProfileId",
+    message: "Selecione o motorista ou “Em garagem — sem motorista”.",
+  },
+  driver_choice_conflict: {
+    reason: "driver_choice_conflict",
+    field: "responsibleOperatorProfileId",
+    message: "Escolha o motorista OU “Em garagem — sem motorista”, não os dois.",
+  },
+  discount_requires_driver: {
+    reason: "discount_requires_driver",
+    field: "responsibleAmount",
+    message: "Não há desconto sem motorista: a opção “Em garagem — sem motorista” não aceita valor, parcelas ou 1º desconto.",
   },
   // Ω4C PR-09 (D-Ω4C-DANO-TRAVA / alerta amarelo AutEM) — dano com desconto ativo no extrato: Valor Total e
   // desativação travados até todas as parcelas serem removidas do extrato.
@@ -459,6 +486,14 @@ function adaptDamage(input: unknown): Damage | null {
     workOrderId: readNullableString(item, ["workOrderId", "work_order_id"]),
     responsibleOperatorProfileId: readNullableString(item, ["responsibleOperatorProfileId", "responsible_operator_profile_id"]),
     disposition: coerceDisposition(readString(item, ["disposition"])),
+    // B-FROTA-DANO-APROVACAO (CA-14/§4.5) — situação da decisão + PROPOSTA de quem registrou (snake/camel).
+    discountStatus: coerceDiscountStatus(readString(item, ["discountStatus", "discount_status"])),
+    discountProposedAmount: readNullableNumber(item, ["discountProposedAmount", "discount_proposed_amount"]),
+    discountProposedInstallments: readNullableNumber(item, ["discountProposedInstallments", "discount_proposed_installments"]),
+    discountProposedFirstDueDate: readNullableString(item, ["discountProposedFirstDueDate", "discount_proposed_first_due_date"]),
+    discountDecidedBy: readNullableString(item, ["discountDecidedBy", "discount_decided_by"]),
+    discountDecidedAt: readNullableString(item, ["discountDecidedAt", "discount_decided_at"]),
+    discountDecisionReason: readNullableString(item, ["discountDecisionReason", "discount_decision_reason"]),
     data: readString(item, ["data"]) ?? "",
     gravidade: coerceGravidade(readString(item, ["gravidade"])),
     descricao,
@@ -493,6 +528,14 @@ function coerceDisposition(value: string | undefined): DamageDisposition {
 
 function coerceTipo(value: string | undefined): DamageTipo | null {
   return isDamageTipo(value) ? value : null;
+}
+
+// B-FROTA-DANO-APROVACAO (§4.1) — token da decisão do desconto; ausente/inválido → `legacy` (dano pré-migração).
+const DAMAGE_DISCOUNT_STATUS_VALUES: readonly DamageDiscountStatus[] = ["legacy", "no_driver", "pending", "approved", "rejected"];
+function coerceDiscountStatus(value: string | undefined): DamageDiscountStatus {
+  return typeof value === "string" && (DAMAGE_DISCOUNT_STATUS_VALUES as readonly string[]).includes(value)
+    ? (value as DamageDiscountStatus)
+    : "legacy";
 }
 
 // Ω4C PR-09 — bloco DERIVADO do débito ativo no extrato (§2.8: agregado; nunca parcela individual/CNH).

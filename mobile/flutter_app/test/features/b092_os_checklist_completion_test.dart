@@ -193,7 +193,7 @@ void main() {
             isA<StateError>().having(
               (e) => e.message,
               'message',
-              'Conclua o checklist obrigatorio antes de finalizar a OS.',
+              'Conclua o checklist obrigatório antes de finalizar a OS.',
             ),
           ),
         );
@@ -326,13 +326,13 @@ void main() {
         // Scroll down to reveal the blocking card (below transitions list)
         await tester.scrollUntilVisible(
           find.textContaining(
-            'Conclua o checklist obrigatorio antes de finalizar a OS.',
+            'Conclua o checklist obrigatório antes de finalizar a OS.',
           ),
           200.0,
         );
         expect(
           find.textContaining(
-            'Conclua o checklist obrigatorio antes de finalizar a OS.',
+            'Conclua o checklist obrigatório antes de finalizar a OS.',
           ),
           findsOneWidget,
         );
@@ -370,7 +370,7 @@ void main() {
 
         // No blocking message anywhere in the tree
         expect(
-          find.textContaining('checklist obrigatorio antes de finalizar'),
+          find.textContaining('checklist obrigatório antes de finalizar'),
           findsNothing,
         );
 
@@ -407,7 +407,7 @@ void main() {
 
         // No blocking message (checklist complete)
         expect(
-          find.textContaining('checklist obrigatorio antes de finalizar'),
+          find.textContaining('checklist obrigatório antes de finalizar'),
           findsNothing,
         );
 

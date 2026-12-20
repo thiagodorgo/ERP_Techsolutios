@@ -6,7 +6,7 @@
 
 import type { CredentialKind } from "../vault/vault.repository.js";
 
-export const PROVIDER_IDS = ["asaas", "iugu", "mercadopago", "focusnfe", "nfeio", "plugnotas"] as const;
+export const PROVIDER_IDS = ["asaas", "iugu", "mercadopago", "focusnfe", "nfeio", "plugnotas", "stripe"] as const;
 export type ProviderId = (typeof PROVIDER_IDS)[number];
 export type ProviderKind = "payment" | "invoice";
 
@@ -104,6 +104,21 @@ export const PROVIDER_CATALOG: Readonly<Record<ProviderId, ProviderCatalogEntry>
     requiredFiscalFields: [...BASE_FISCAL_FIELDS, "issAliquota", "issTipoTributacao", "issExigibilidade"],
     pendingHomologation: ["municipality_rejection", "webhook_real_body", "situacao_enum", "company_without_other_blocks", "global_rate_limit", "nt009_cutover"],
     webhookRegistrationMode: "api",
+  },
+  stripe: {
+    id: "stripe",
+    label: "Stripe",
+    kind: "payment",
+    hosts: { sandbox: "https://api.stripe.com/v1", production: "https://api.stripe.com/v1" },
+    credentialKinds: PAYMENT_CREDENTIALS,
+    requiredFiscalFields: [],
+    pendingHomologation: [
+      "form_encoded_body",
+      "idempotency_key_header",
+      "balance_transaction_refetch_for_fee",
+      "confirmation_event_delay",
+    ],
+    webhookRegistrationMode: "manual",
   },
 };
 

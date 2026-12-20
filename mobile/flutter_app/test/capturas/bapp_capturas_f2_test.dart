@@ -1,11 +1,11 @@
-// B-APP-APARENCIA (F2) — as capturas da execução do guincho nas 3 aparências,
+// B-APP-APARENCIA (F2) — as capturas da execução do guincho nos 3 temas,
 // para a conferência visual do orquestrador (Emenda 2, R2-4). Não é golden:
 // grava PNG fora do repositório, na pasta de `ERP_CAPTURAS_DIR`; sem a
 // variável, o teste é pulado (o CI e a suíte não gravam nada, e os casos
 // pulados não contam).
 //
-// Nome: `guincho-<aparência>-<estado>-<largura>.png`.
-import 'package:erp_techsolutions_mobile/core/appearance/app_appearance.dart';
+// Nome: `guincho-<tema>-<estado>-<largura>.png`.
+import 'package:erp_techsolutions_mobile/shared/theme/erp_mobile_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -26,13 +26,13 @@ void main() {
 
   for (final size in _sizes) {
     final w = size.width.toInt();
-    for (final ap in AppAppearance.values) {
+    for (final tema in AppThemeMode.values) {
       for (final estado in guinchoEstados) {
-        final nome = 'guincho-${ap.letter}-$estado-$w';
+        final nome = 'guincho-${tema.name}-$estado-$w';
         testWidgets(nome, skip: skip != null, (t) async {
           fixarTela(t, size);
           await t.pumpWidget(
-            await guinchoApp(GuinchoCenario.of(estado), appearance: ap),
+            await guinchoApp(GuinchoCenario.of(estado), theme: temaDe(tema)),
           );
           if (estado == 'carregando') {
             // A sessão chega; a OS ainda não (o FutureBuilder sem dado).
