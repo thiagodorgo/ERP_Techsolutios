@@ -27,6 +27,7 @@ import { AprovacaoAutoridade } from "./AprovacaoAutoridade";
 import { ComprovanteLiberacao } from "./ComprovanteLiberacao";
 import { DossieLiberacao } from "./DossieLiberacao";
 import { EstornarAutoridade } from "./EstornarAutoridade";
+import { FotosSaidaPanel } from "./FotosSaidaPanel";
 import { GateLiberacaoChecklist } from "./GateLiberacaoChecklist";
 import { QuitacaoPanel } from "./QuitacaoPanel";
 import { ReparoPanel } from "./ReparoPanel";
@@ -279,6 +280,7 @@ export function LiberacaoPanel({
       {stage === "standard" && release ? (
         <>
           <DossieLiberacao release={release} checks={checks} canProcess={canProcess} busy={busy} savingCodes={savingCodes} automaticCodes={automaticCodes} error={null} onRecipient={handleRecipient} onCheck={handleCheck} />
+          <FotosSaidaPanel processId={process.id} context={context} />
           <QuitacaoPanel statement={statement} settleResult={settleResult} canSettle={canSettle} canViewReceipt={canViewReceipt} busy={busy} error={null} onSettle={handleSettle} />
           <AprovacaoAutoridade release={release} canApprove={canApprove} busy={busy} error={null} onApprove={handleApprove} />
           {canRevert && release.authorityApprovedAt ? <EstornarAutoridade busy={busy} error={revertError} onRevert={handleRevert} /> : null}
