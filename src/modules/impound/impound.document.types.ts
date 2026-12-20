@@ -17,6 +17,12 @@ const FORBIDDEN_PAYLOAD_KEY_PATTERN =
 
 export type DocumentPayload = Record<string, unknown>;
 
+export type ImpoundDocumentProcessScope = {
+  readonly id: string;
+  readonly yardId: string | null;
+  readonly authorityId: string | null;
+};
+
 export type ImpoundProcessDocument = {
   readonly id: string;
   readonly tenantId: string;
