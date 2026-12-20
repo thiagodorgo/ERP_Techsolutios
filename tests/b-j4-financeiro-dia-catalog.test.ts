@@ -14,6 +14,7 @@ process.env.LOG_LEVEL = "silent";
 import {
   FINANCIAL_ENTRIES_REVERSE_ADMIN_BORN_BLOCKED,
   FINANCIAL_ENTRIES_REVERSE_BORN_BLOCKED_ROLES,
+  FINANCIAL_ENTRIES_REVERSE_KEEPER_ROLES,
   ROLE_PERMISSIONS,
   applyFinancialEntriesReverseBornBlock,
   resolvePermissionsForRoles,
@@ -36,7 +37,7 @@ const MATRIZ: Partial<Record<Role, boolean>> = {
   legacy_finance: true,
 };
 
-test("[CA-01] catálogo: super_admin/platform_admin sem reverse (inclusive papel misto); tenant_admin/finance/legacy_finance com reverse", () => {
+test("[CA-01] catálogo: super_admin/platform_admin sem reverse (sozinhos ou só com papel que não estorna); com tenant_admin/finance/legacy_finance, com reverse", () => {
   // (a) os 5 papéis do invariante, no objeto estático ROLE_PERMISSIONS.
   for (const role of BLOQUEADOS) {
     assert.equal(
@@ -53,8 +54,15 @@ test("[CA-01] catálogo: super_admin/platform_admin sem reverse (inclusive papel
     );
   }
 
-  // (b) união de papéis na memória (resolvePermissionsForRoles): o born-block é absoluto — basta um papel bloqueado.
-  for (const mixed of [["super_admin", "tenant_admin"], ["platform_admin", "finance"], ["super_admin", "manager"]] as const) {
+  // (b) união de papéis na memória (resolvePermissionsForRoles) — D-DONO-2012-ESTORNO-PAPEL-MISTO (20/12, resposta (b)):
+  // papel de plataforma JUNTO com papel da organização que estorna (tenant_admin, finance, legacy_finance) conserva o
+  // estorno; papel de plataforma sozinho, ou só com papel que não estorna, segue SEM.
+  for (const mixed of [["super_admin", "tenant_admin"], ["platform_admin", "finance"], ["super_admin", "legacy_finance"]] as const) {
+    const permissions = resolvePermissionsForRoles([...mixed]);
+    assert.equal(permissions.includes(REVERSE), true, `${mixed.join("+")} conserva ${REVERSE} (papel da organização)`);
+    assert.equal(permissions.includes(UPDATE), true, `${mixed.join("+")} conserva ${UPDATE}`);
+  }
+  for (const mixed of [["super_admin"], ["platform_admin"], ["super_admin", "platform_admin"], ["super_admin", "manager"]] as const) {
     const permissions = resolvePermissionsForRoles([...mixed]);
     assert.equal(permissions.includes(REVERSE), false, `${mixed.join("+")} deve continuar SEM ${REVERSE}`);
     assert.equal(permissions.includes(UPDATE), true, `o resto da união de ${mixed.join("+")} segue intacto (${UPDATE} não é bloqueado)`);
@@ -68,6 +76,7 @@ test("[CA-01] catálogo: super_admin/platform_admin sem reverse (inclusive papel
   // (d) as constantes do born-block espelham exatamente o desenho do plano.
   assert.deepEqual([...FINANCIAL_ENTRIES_REVERSE_ADMIN_BORN_BLOCKED].sort(), [REVERSE].sort());
   assert.deepEqual([...FINANCIAL_ENTRIES_REVERSE_BORN_BLOCKED_ROLES].sort(), [...BLOQUEADOS].sort());
+  assert.deepEqual([...FINANCIAL_ENTRIES_REVERSE_KEEPER_ROLES].sort(), [...MANTEM].sort());
 
   // (e) o aplicador literal: sem papel bloqueado, nada muda; com um papel bloqueado, só a chave bloqueada sai.
   assert.deepEqual(
@@ -79,5 +88,12 @@ test("[CA-01] catálogo: super_admin/platform_admin sem reverse (inclusive papel
     applyFinancialEntriesReverseBornBlock([REVERSE, UPDATE], ["manager", "super_admin"]),
     [UPDATE],
     "com super_admin, o aplicador remove só a chave bloqueada",
+  );
+  // Aplicador com allow individual já somado: plataforma sozinha perde; com papel da organização, conserva.
+  assert.deepEqual(applyFinancialEntriesReverseBornBlock([REVERSE, UPDATE], ["platform_admin"]), [UPDATE], "plataforma sozinha não estorna");
+  assert.deepEqual(
+    applyFinancialEntriesReverseBornBlock([REVERSE, UPDATE], ["super_admin", "finance"]),
+    [REVERSE, UPDATE],
+    "plataforma + financeiro conserva o estorno",
   );
 });
