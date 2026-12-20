@@ -409,7 +409,7 @@ void main() {
       );
       await t.pumpAndSettle();
       await t.tap(
-        find.widgetWithText(FilledButton, 'Enviar localizacao agora'),
+        find.widgetWithText(FilledButton, 'Enviar localização agora'),
       );
       await t.pumpAndSettle();
       expect(find.text(_semLocalizacao), findsOneWidget);

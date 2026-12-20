@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m05-05-f2-t13",
+  "reason": "Registra no ratchet T13 derivado as leituras em tx do portão EM-1130 e do perfil fiscal F2b introduzidas no B-LEG-M05-05 F2, com o mesmo motivo por chave registrado em NOVAS do guarda.",
+  "decisionRef": "B-LEG-M05-05-F2",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/fiscal/fiscal-prisma.repository.ts\t-.activeGroupIdInTransaction\ttx.economicGroupMember\teconomicGroupMember.findMany\teconomic_group_members\tPARAMETRO(tx)\t×1",
+      "reason": "B-LEG-M05-05 F2b: listFiscalConfigurationInTransaction recebe o tx da projeção M05 (withTenantRls do ator, RepeatableRead); lê a configuração local do ator e, se o ator for membro vigente de um grupo econômico com fonte fiscal, troca o GUC para a organização-fonte só para conferir que ela é membro vigente do MESMO grupo e ler as regras GROUP daquele grupo, restaurando o GUC do ator no finally antes de qualquer gravação; toda linha devolvida é conferida por tenant_id/grupo/escopo. Provada em tests/leg-m05-05-fiscal-profile-db.test.ts (T-13TX, T-14TX, T-15TX)."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-payout-gate.ts\t-.hasValidActivePayoutProfileInTransaction\ttx\tRAW-SQL($queryRaw)\thistorical_records\tPARAMETRO(tx)\t×1",
+      "reason": "B-LEG-M05-05 F2a (EM-1130): hasValidActivePayoutProfileInTransaction recebe exclusivamente o tx do callback de withTenantRls(client, tenantId) aberto por PrismaLegacyImportIssueRepository.resolveIssue; o portão financeiro lê, no MESMO tx que decide a pendência M05_E07, o pátio mapeado do legado, o perfil de repasse ACTIVE (FOR SHARE até o commit) e as cotas; toda consulta repete tenant_id do ator, e as tabelas têm FORCE RLS. Provada em tests/leg-m05-05-payout-gate-db.test.ts."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-payout-gate.ts\t-.hasValidActivePayoutProfileInTransaction\ttx\tRAW-SQL($queryRaw)\tlegacy_record_maps\tPARAMETRO(tx)\t×1",
+      "reason": "B-LEG-M05-05 F2a (EM-1130): hasValidActivePayoutProfileInTransaction recebe exclusivamente o tx do callback de withTenantRls(client, tenantId) aberto por PrismaLegacyImportIssueRepository.resolveIssue; o portão financeiro lê, no MESMO tx que decide a pendência M05_E07, o pátio mapeado do legado, o perfil de repasse ACTIVE (FOR SHARE até o commit) e as cotas; toda consulta repete tenant_id do ator, e as tabelas têm FORCE RLS. Provada em tests/leg-m05-05-payout-gate-db.test.ts."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-payout-gate.ts\t-.hasValidActivePayoutProfileInTransaction\ttx\tRAW-SQL($queryRaw)\tyard_payout_profile_shares\tPARAMETRO(tx)\t×1",
+      "reason": "B-LEG-M05-05 F2a (EM-1130): hasValidActivePayoutProfileInTransaction recebe exclusivamente o tx do callback de withTenantRls(client, tenantId) aberto por PrismaLegacyImportIssueRepository.resolveIssue; o portão financeiro lê, no MESMO tx que decide a pendência M05_E07, o pátio mapeado do legado, o perfil de repasse ACTIVE (FOR SHARE até o commit) e as cotas; toda consulta repete tenant_id do ator, e as tabelas têm FORCE RLS. Provada em tests/leg-m05-05-payout-gate-db.test.ts."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-payout-gate.ts\t-.hasValidActivePayoutProfileInTransaction\ttx\tRAW-SQL($queryRaw)\tyard_payout_profiles\tPARAMETRO(tx)\t×1",
+      "reason": "B-LEG-M05-05 F2a (EM-1130): hasValidActivePayoutProfileInTransaction recebe exclusivamente o tx do callback de withTenantRls(client, tenantId) aberto por PrismaLegacyImportIssueRepository.resolveIssue; o portão financeiro lê, no MESMO tx que decide a pendência M05_E07, o pátio mapeado do legado, o perfil de repasse ACTIVE (FOR SHARE até o commit) e as cotas; toda consulta repete tenant_id do ator, e as tabelas têm FORCE RLS. Provada em tests/leg-m05-05-payout-gate-db.test.ts."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-payout-gate.ts\t-.hasValidActivePayoutProfileInTransaction\ttx\tRAW-SQL($queryRaw)\tyards\tPARAMETRO(tx)\t×1",
+      "reason": "B-LEG-M05-05 F2a (EM-1130): hasValidActivePayoutProfileInTransaction recebe exclusivamente o tx do callback de withTenantRls(client, tenantId) aberto por PrismaLegacyImportIssueRepository.resolveIssue; o portão financeiro lê, no MESMO tx que decide a pendência M05_E07, o pátio mapeado do legado, o perfil de repasse ACTIVE (FOR SHARE até o commit) e as cotas; toda consulta repete tenant_id do ator, e as tabelas têm FORCE RLS. Provada em tests/leg-m05-05-payout-gate-db.test.ts."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/fiscal/fiscal-prisma.repository.ts\tnew PrismaFiscalRepository(tx)\tPARAMETRO(tx)\t×2",
+      "reason": "B-LEG-M05-05 F2b: listFiscalConfigurationInTransaction recebe o tx da projeção M05 (withTenantRls do ator, RepeatableRead); lê a configuração local do ator e, se o ator for membro vigente de um grupo econômico com fonte fiscal, troca o GUC para a organização-fonte só para conferir que ela é membro vigente do MESMO grupo e ler as regras GROUP daquele grupo, restaurando o GUC do ator no finally antes de qualquer gravação; toda linha devolvida é conferida por tenant_id/grupo/escopo. Provada em tests/leg-m05-05-fiscal-profile-db.test.ts (T-13TX, T-14TX, T-15TX)."
+    }
+  ]
+}

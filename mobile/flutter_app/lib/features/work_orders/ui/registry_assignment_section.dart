@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../shared/theme/erp_mobile_theme.dart';
+import '../../../shared/theme/ps_cores.dart';
 import '../data/registry_options_remote_api.dart';
 import '../data/work_order_repository.dart';
 import '../domain/registry_options.dart';
@@ -113,10 +113,10 @@ class _RegistryAssignmentSectionState
           children: [
             Row(
               children: [
-                const Icon(
+                Icon(
                   Icons.local_shipping_outlined,
                   size: 18,
-                  color: ErpMobileTheme.primary,
+                  color: context.psCores.link,
                 ),
                 const SizedBox(width: 8),
                 Text(
@@ -161,10 +161,10 @@ class _RegistryAssignmentSectionState
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text(
+          Text(
             'Nenhuma viatura ou equipe disponível para seleção no momento.',
             key: Key('registry-assignment-empty'),
-            style: TextStyle(fontSize: 12.5, color: ErpMobileTheme.inkMuted),
+            style: TextStyle(fontSize: 12.5, color: context.psCores.textoMudo),
           ),
           if (widget.workOrder.vehiclePlate != null ||
               widget.workOrder.teamName != null) ...[
@@ -249,18 +249,12 @@ class _RegistryAssignmentSectionState
         if (plate != null && plate.isNotEmpty)
           Text(
             'Viatura atual: $plate',
-            style: const TextStyle(
-              fontSize: 12.5,
-              color: ErpMobileTheme.inkMuted,
-            ),
+            style: TextStyle(fontSize: 12.5, color: context.psCores.textoMudo),
           ),
         if (team != null && team.isNotEmpty)
           Text(
             'Equipe atual: $team',
-            style: const TextStyle(
-              fontSize: 12.5,
-              color: ErpMobileTheme.inkMuted,
-            ),
+            style: TextStyle(fontSize: 12.5, color: context.psCores.textoMudo),
           ),
       ],
     );
@@ -275,19 +269,13 @@ class _OperatorRequiredHint extends StatelessWidget {
       key: const Key('registry-assignment-operator-hint'),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       decoration: BoxDecoration(
-        color: ErpMobileTheme.warning.withValues(alpha: 0.12),
+        color: context.psCores.atencaoFundo,
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(
-          color: ErpMobileTheme.warning.withValues(alpha: 0.35),
-        ),
+        border: Border.all(color: context.psCores.atencao),
       ),
       child: Row(
         children: [
-          const Icon(
-            Icons.info_outline,
-            size: 16,
-            color: ErpMobileTheme.warning,
-          ),
+          Icon(Icons.info_outline, size: 16, color: context.psCores.atencao),
           const SizedBox(width: 8),
           Expanded(
             child: Text(

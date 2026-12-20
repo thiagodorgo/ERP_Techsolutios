@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": "b-frota-dano-aprovacao-rbac",
+  "reason": "Registra a identidade damages:approve_discount no contrato RBAC aprovado (catalog-only, imediatamente após damages:update) e concede a chave nominalmente SOMENTE a tenant_admin (após damages:update), conforme decisão do dono (D-DONO-1812-PERMISSOES-LEGADO). super_admin e platform_admin ficam excluídos: a chave nasce bloqueada na herança dos dois super-papéis (DEFAULT_ADMIN_PERMISSIONS exclui a chave); tenant_admin a recebe por inserção nominal.",
+  "decisionRef": "B-FROTA-DANO-APROVACAO-DONO-1997",
+  "operations": [
+    { "kind": "grant", "role": "tenant_admin", "permission": "damages:approve_discount", "after": "damages:update" },
+    { "kind": "catalog-only", "key": "damages:approve_discount", "after": "damages:update" }
+  ]
+}

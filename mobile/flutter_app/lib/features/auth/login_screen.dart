@@ -5,7 +5,7 @@ import '../../core/auth/auth_notifier.dart';
 import '../../core/config/app_config.dart';
 import '../../core/network/api_error.dart';
 import '../../core/network/connectivity_repository.dart';
-import '../../shared/theme/erp_mobile_theme.dart';
+import '../../shared/theme/ps_cores.dart';
 import '../../shared/ui/mobile_kit.dart';
 import '../../shared/ui/organization_avatar.dart';
 import 'auth_models.dart';
@@ -159,17 +159,17 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      const Icon(
+                      Icon(
                         Icons.lock_outline,
                         size: 13,
-                        color: ErpMobileTheme.inkFaint,
+                        color: context.psCores.textoMudo,
                       ),
                       const SizedBox(width: 6),
                       Text(
                         'Conexão segura · TLS 1.3',
                         style: TextStyle(
                           fontSize: 11,
-                          color: ErpMobileTheme.inkFaint,
+                          color: context.psCores.textoMudo,
                         ),
                       ),
                     ],
@@ -178,8 +178,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                     const SizedBox(height: 24),
                     OutlinedButton.icon(
                       style: OutlinedButton.styleFrom(
-                        side: BorderSide(color: Colors.orange.shade300),
-                        foregroundColor: Colors.orange.shade800,
+                        side: BorderSide(color: context.psCores.atencao),
+                        foregroundColor: context.psCores.atencao,
                       ),
                       onPressed: isLoading ? null : _doDevLogin,
                       icon: const Icon(Icons.developer_mode),
@@ -270,20 +270,20 @@ class _BrandCard extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: context.psCores.superficie,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: ErpMobileTheme.cardBorder),
+        border: Border.all(color: context.psCores.borda),
       ),
       child: Row(
         children: [
           Container(
             width: 44,
             height: 44,
-            decoration: const BoxDecoration(
-              color: Color(0xFFECFDF5),
+            decoration: BoxDecoration(
+              color: context.psCores.sucessoFundo,
               shape: BoxShape.circle,
             ),
-            child: const Icon(Icons.eco, color: Color(0xFF059669), size: 24),
+            child: Icon(Icons.eco, color: context.psCores.sucesso, size: 24),
           ),
           const SizedBox(width: 12),
           Expanded(
@@ -295,14 +295,14 @@ class _BrandCard extends StatelessWidget {
                   style: TextStyle(
                     fontSize: 16,
                     fontWeight: FontWeight.w800,
-                    color: ErpMobileTheme.ink,
+                    color: context.psCores.texto,
                   ),
                 ),
                 Text(
                   'Plataforma de operação em campo',
                   style: TextStyle(
                     fontSize: 12.5,
-                    color: ErpMobileTheme.inkMuted,
+                    color: context.psCores.textoMudo,
                   ),
                 ),
               ],
@@ -314,10 +314,10 @@ class _BrandCard extends StatelessWidget {
   }
 }
 
-BoxDecoration _cardDecoration() => BoxDecoration(
-  color: Colors.white,
+BoxDecoration _cardDecoration(PsCores c) => BoxDecoration(
+  color: c.superficie,
   borderRadius: BorderRadius.circular(16),
-  border: Border.all(color: ErpMobileTheme.cardBorder),
+  border: Border.all(color: c.borda),
 );
 
 class _ErrorBox extends StatelessWidget {
@@ -335,22 +335,19 @@ class _ErrorBox extends StatelessWidget {
         width: double.infinity,
         padding: const EdgeInsets.all(11),
         decoration: BoxDecoration(
-          color: const Color(0xFFFEF2F2),
+          color: context.psCores.erroFundo,
           borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: const Color(0xFFFECACA)),
+          border: Border.all(color: context.psCores.erro),
         ),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Icon(Icons.error_outline, size: 18, color: Color(0xFF991B1B)),
+            Icon(Icons.error_outline, size: 18, color: context.psCores.erro),
             const SizedBox(width: 8),
             Expanded(
               child: Text(
                 message,
-                style: const TextStyle(
-                  fontSize: 12.5,
-                  color: Color(0xFF991B1B),
-                ),
+                style: TextStyle(fontSize: 12.5, color: context.psCores.erro),
               ),
             ),
           ],
@@ -386,7 +383,7 @@ class _EntrarCard extends StatelessWidget {
     final canSubmit = !isLoading && !offline;
     return Container(
       padding: const EdgeInsets.all(18),
-      decoration: _cardDecoration(),
+      decoration: _cardDecoration(context.psCores),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -395,7 +392,7 @@ class _EntrarCard extends StatelessWidget {
             style: TextStyle(
               fontSize: 17,
               fontWeight: FontWeight.w800,
-              color: ErpMobileTheme.ink,
+              color: context.psCores.texto,
             ),
           ),
           const SizedBox(height: 14),
@@ -410,15 +407,15 @@ class _EntrarCard extends StatelessWidget {
                 width: double.infinity,
                 padding: const EdgeInsets.all(11),
                 decoration: BoxDecoration(
-                  color: const Color(0xFFF0FDF4),
+                  color: context.psCores.sucessoFundo,
                   borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: const Color(0xFFBBF7D0)),
+                  border: Border.all(color: context.psCores.sucesso),
                 ),
                 child: Text(
                   notice!,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 12.5,
-                    color: Color(0xFF166534),
+                    color: context.psCores.sucesso,
                   ),
                 ),
               ),
@@ -432,7 +429,10 @@ class _EntrarCard extends StatelessWidget {
             keyboardType: TextInputType.emailAddress,
             textInputAction: TextInputAction.next,
             enabled: !isLoading,
-            decoration: _fieldDecoration(hint: 'voce@empresa.com.br'),
+            decoration: _fieldDecoration(
+              context.psCores,
+              hint: 'voce@empresa.com.br',
+            ),
           ),
           const SizedBox(height: 12),
           const _FieldLabel('Senha'),
@@ -443,6 +443,7 @@ class _EntrarCard extends StatelessWidget {
             enabled: !isLoading,
             onSubmitted: canSubmit ? (_) => onSubmit() : null,
             decoration: _fieldDecoration(
+              context.psCores,
               hint: '••••••••',
               prefix: Icons.lock_outline,
             ),
@@ -479,15 +480,19 @@ class _EntrarCard extends StatelessWidget {
     );
   }
 
-  InputDecoration _fieldDecoration({required String hint, IconData? prefix}) {
+  InputDecoration _fieldDecoration(
+    PsCores c, {
+    required String hint,
+    IconData? prefix,
+  }) {
     return InputDecoration(
       hintText: hint,
-      hintStyle: const TextStyle(color: ErpMobileTheme.inkFaint),
+      hintStyle: TextStyle(color: c.textoMudo),
       prefixIcon: prefix != null
-          ? Icon(prefix, size: 18, color: ErpMobileTheme.inkFaint)
+          ? Icon(prefix, size: 18, color: c.textoMudo)
           : null,
       filled: true,
-      fillColor: const Color(0xFFF1F5F9),
+      fillColor: c.superficie2,
       isDense: true,
       contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
       border: OutlineInputBorder(
@@ -496,7 +501,7 @@ class _EntrarCard extends StatelessWidget {
       ),
       enabledBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(10),
-        borderSide: const BorderSide(color: ErpMobileTheme.cardBorder),
+        borderSide: BorderSide(color: c.borda),
       ),
     );
   }
@@ -526,7 +531,7 @@ class _EscolhaCard extends StatelessWidget {
     return Container(
       key: const Key('login-escolha'),
       padding: const EdgeInsets.all(18),
-      decoration: _cardDecoration(),
+      decoration: _cardDecoration(context.psCores),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -535,41 +540,44 @@ class _EscolhaCard extends StatelessWidget {
             style: TextStyle(
               fontSize: 17,
               fontWeight: FontWeight.w800,
-              color: ErpMobileTheme.ink,
+              color: context.psCores.texto,
             ),
           ),
           const SizedBox(height: 4),
           Text(
             'Sua senha vale em ${choices.length} organizações. Toque na '
             'organização em que quer entrar.',
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 12.5,
               height: 1.4,
-              color: ErpMobileTheme.inkMuted,
+              color: context.psCores.textoMudo,
             ),
           ),
           const SizedBox(height: 10),
           Row(
             children: [
-              const Icon(
+              Icon(
                 Icons.mail_outline,
                 size: 16,
-                color: ErpMobileTheme.inkFaint,
+                color: context.psCores.textoMudo,
               ),
               const SizedBox(width: 6),
-              const Text(
+              Text(
                 'Entrando como ',
-                style: TextStyle(fontSize: 12, color: ErpMobileTheme.inkMuted),
+                style: TextStyle(
+                  fontSize: 12,
+                  color: context.psCores.textoMudo,
+                ),
               ),
               Flexible(
                 child: Text(
                   email,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w700,
-                    color: ErpMobileTheme.ink,
+                    color: context.psCores.texto,
                   ),
                 ),
               ),
@@ -627,20 +635,18 @@ class _ChoiceRow extends StatelessWidget {
         child: Material(
           color: choosing
               ? MobilePill.colorsFor(PillTone.info).$1
-              : Colors.white,
+              : context.psCores.superficie,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(12),
             side: BorderSide(
-              color: choosing
-                  ? ErpMobileTheme.primary
-                  : ErpMobileTheme.cardBorder,
+              color: choosing ? context.psCores.link : context.psCores.borda,
             ),
           ),
           clipBehavior: Clip.antiAlias,
           child: InkWell(
             key: Key('login-escolha-${choice.id}'),
             onTap: enabled ? onTap : null,
-            focusColor: ErpMobileTheme.primary.withValues(alpha: 0.16),
+            focusColor: context.psCores.link,
             child: ConstrainedBox(
               constraints: const BoxConstraints(minHeight: 52),
               child: Padding(
@@ -658,10 +664,10 @@ class _ChoiceRow extends StatelessWidget {
                         choice.name,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 14,
                           fontWeight: FontWeight.w700,
-                          color: ErpMobileTheme.ink,
+                          color: context.psCores.texto,
                         ),
                       ),
                     ),
@@ -672,10 +678,10 @@ class _ChoiceRow extends StatelessWidget {
                         child: CircularProgressIndicator(strokeWidth: 2),
                       )
                     else
-                      const Icon(
+                      Icon(
                         Icons.chevron_right,
                         size: 20,
-                        color: ErpMobileTheme.inkFaint,
+                        color: context.psCores.textoMudo,
                       ),
                   ],
                 ),
@@ -699,10 +705,10 @@ class _FieldLabel extends StatelessWidget {
       padding: const EdgeInsets.only(bottom: 6),
       child: Text(
         text,
-        style: const TextStyle(
+        style: TextStyle(
           fontSize: 12,
           fontWeight: FontWeight.w600,
-          color: ErpMobileTheme.inkMuted,
+          color: context.psCores.textoMudo,
         ),
       ),
     );

@@ -4,8 +4,6 @@
 // abertura e Emenda 1 da abertura). Todos montam `theme: ErpMobileTheme.light()`.
 import 'dart:io';
 
-import 'package:erp_techsolutions_mobile/core/appearance/app_appearance.dart';
-import 'package:erp_techsolutions_mobile/core/appearance/app_appearance_providers.dart';
 import 'package:erp_techsolutions_mobile/core/auth/auth_notifier.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_repository.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_session.dart';
@@ -279,14 +277,7 @@ void main() {
   testWidgets('W2. Início, sem decisão e com permissão de enviar: sem '
       'cartão; o aceite é só no portão', (t) async {
     final w = _World();
-    final aparenciaA = [
-      screenAppearanceProvider(
-        kLocationConsentAppearanceKey,
-      ).overrideWithValue(const AsyncValue.data(AppAppearance.a)),
-    ]; // B-GUI-00: a A da Localização
-    await t.pumpWidget(
-      _app(w, initial: '/', extra: [..._homeOverrides(), ...aparenciaA]),
-    );
+    await t.pumpWidget(_app(w, initial: '/', extra: _homeOverrides()));
     await t.pumpAndSettle();
 
     expect(find.byType(HomeScreen), findsOneWidget);
@@ -322,13 +313,8 @@ void main() {
   testWidgets('W5. na tela, Revogar → a decisão pendente é "não" e o plugin '
       'não é mais chamado', (t) async {
     final w = _World();
-    final aparenciaA = [
-      screenAppearanceProvider(
-        kLocationConsentAppearanceKey,
-      ).overrideWithValue(const AsyncValue.data(AppAppearance.a)),
-    ]; // B-GUI-00: a A da Localização
     await w.sync.accept(_tenant);
-    await t.pumpWidget(_app(w, extra: aparenciaA));
+    await t.pumpWidget(_app(w));
     await t.pumpAndSettle();
     final container = ProviderScope.containerOf(
       t.element(find.byType(LocationConsentScreen)),
@@ -337,6 +323,9 @@ void main() {
     expect(w.port.positions, 1, reason: 'com consentimento, o plugin lê');
 
     w.api.script.add(const ApiNetworkError()); // a revogação fica pendente
+    // B-APP-TEMAS: no layout único, "Retirar o aceite" fica no fim da tela.
+    await t.ensureVisible(find.byKey(const Key('consent-revoke')));
+    await t.pumpAndSettle();
     await t.tap(find.byKey(const Key('consent-revoke')));
     await t.pumpAndSettle();
     await t.tap(find.text('Retirar e bloquear'));
@@ -450,14 +439,9 @@ void main() {
       '"Permitir" e depois "Revogar" é "Revogado"; depois de "Confirme de '
       'novo", "Agora não" é "Não permitido"', (t) async {
     // (i)
-    final aparenciaA = [
-      screenAppearanceProvider(
-        kLocationConsentAppearanceKey,
-      ).overrideWithValue(const AsyncValue.data(AppAppearance.a)),
-    ]; // B-GUI-00: a A da Localização
     final w1 = _World();
     await w1.sync.decline(_tenant);
-    await t.pumpWidget(_app(w1, extra: aparenciaA));
+    await t.pumpWidget(_app(w1));
     await t.pumpAndSettle();
     expect(find.text('Aviso não aceito. Nada é capturado.'), findsOneWidget);
 
@@ -465,7 +449,7 @@ void main() {
     final w2 = _World();
     await w2.sync.accept(_tenant);
     await w2.sync.revoke(_tenant);
-    await t.pumpWidget(_app(w2, extra: aparenciaA));
+    await t.pumpWidget(_app(w2));
     await t.pumpAndSettle();
     expect(find.text('Aceite retirado. Nada é capturado.'), findsOneWidget);
 
@@ -478,7 +462,7 @@ void main() {
       ),
     );
     await w3.sync.accept(_tenant);
-    await t.pumpWidget(_app(w3, extra: aparenciaA));
+    await t.pumpWidget(_app(w3));
     await t.pumpAndSettle();
     expect(
       find.text(
@@ -488,7 +472,7 @@ void main() {
     );
     await w3.sync.decline(_tenant);
     await t.pumpWidget(const SizedBox());
-    await t.pumpWidget(_app(w3, extra: aparenciaA));
+    await t.pumpWidget(_app(w3));
     await t.pumpAndSettle();
     expect(find.text('Aviso não aceito. Nada é capturado.'), findsOneWidget);
   });

@@ -27,26 +27,31 @@ const oldCodes = [
 const newCodes = ["M05_E01", "M05_E02", "M05_E03", "M05_E04", "M05_E05", "M05_E06"];
 const geographicIssueCodes = ["GEOGRAPHIC_EMPTY_CODE", "GEOGRAPHIC_EXTRA_UF", "GEOGRAPHIC_NAME_MISMATCH"];
 const auctionIssueCodes = ["AUC_EVENT_SEM_ORGANIZACAO", "AUC_EVENT_SEM_DATA", "AUC_CLASSIFICACAO_SEM_MAPA", "AUC_LOTE_SEM_EVENTO", "AUC_LOTE_SEM_PROCESSO", "AUC_DATA_DIVERGENTE", "AUC_IDENTIDADE_LEILOEIRO_DIVERGE", "AUC_BLOQUEIO_SEM_FUNDAMENTO", "AUC_LEILAO_DE_OUTRA_ORGANIZACAO"];
+// B-LEG-M05-05 F2 — a última recriação do CHECK vem de 20261219224711_add_m05_e07_missing_payout_profile
+// (código M05_E07 "Falta definir recebedor"). O perfil de repasse do pátio que fecha a fatia mora em
+// 20261219224708_add_yard_payout_profiles_and_rule_profile. As duas migrações novas são citadas aqui por
+// nome para o G6 do migration-transaction-guard (são NOVAS sob G2: mais de uma sentença com BEGIN;/COMMIT;).
+const m05E07Codes = ["M05_E07"];
 const executable = sql.split("\n").filter((line) => !line.trimStart().startsWith("--")).join("\n");
 const statements = executable.split(/;\s*\n/).map((part) => part.replace(/;\s*$/, "").trim())
   .filter((part) => part && !/^(BEGIN|COMMIT)$/i.test(part));
 const checkSql = (codes: readonly string[]) => `CHECK ("issue_code" IN (${codes.map((code) => `'${code}'`).join(", ")}))`;
 
-test("T-17a migração e catálogo preservam a cadeia até a última recriação do CHECK (40 códigos)", () => {
+test("T-17a migração e catálogo preservam a cadeia até a última recriação do CHECK (41 códigos)", () => {
   const lines = executable.trim().split("\n").map((line) => line.trim()).filter(Boolean);
   assert.equal(lines[0], "BEGIN;");
   assert.equal(lines.at(-1), "COMMIT;");
   assert.equal(statements.length, 2);
   assert.match(sql, /-- Rollback,/);
   assert.equal(/\b(?:DROP\s+TABLE|TRUNCATE|RENAME|DELETE)\b/i.test(executable), false);
-  assert.deepEqual([...LEGACY_IMPORT_ISSUE_CODES], [...oldCodes, ...newCodes, ...geographicIssueCodes, ...auctionIssueCodes]);
+  assert.deepEqual([...LEGACY_IMPORT_ISSUE_CODES], [...oldCodes, ...newCodes, ...geographicIssueCodes, ...auctionIssueCodes, ...m05E07Codes]);
   const migrations = readdirSync(path.join(ROOT, "prisma/migrations")).sort();
   const recreations = migrations.filter((name) => {
     const source = readFileSync(path.join(ROOT, "prisma/migrations", name, "migration.sql"), "utf8");
     return source.split(/\r?\n/).filter((line) => !line.trimStart().startsWith("--"))
       .join("\n").includes('ADD CONSTRAINT "legacy_import_issues_issue_code_check"');
   });
-  assert.equal(recreations.at(-1), "20261214120000_add_auction_legacy_import_issue_codes");
+  assert.equal(recreations.at(-1), "20261219224711_add_m05_e07_missing_payout_profile");
   const codes = [...executable.matchAll(/'([A-Z0-9_]+)'/g)].map((match) => match[1]!);
   assert.deepEqual(codes, [...oldCodes, ...newCodes]);
   assert.equal(new Set(codes).size, 28);
@@ -133,8 +138,8 @@ async function expectedDefinition(codes: readonly string[]): Promise<string> {
   });
 }
 
-test("T-17b cadeia de migrações deixa CHECK de 40 códigos antes de reposição", async () => {
-  assert.equal(await definition(), await expectedDefinition([...oldCodes, ...newCodes, ...geographicIssueCodes, ...auctionIssueCodes]));
+test("T-17b cadeia de migrações deixa CHECK de 41 códigos antes de reposição", async () => {
+  assert.equal(await definition(), await expectedDefinition([...oldCodes, ...newCodes, ...geographicIssueCodes, ...auctionIssueCodes, ...m05E07Codes]));
 });
 
 test("T-17c prefixos falham atomicamente e 28 códigos entram por INSERT real", async () => {
@@ -163,7 +168,7 @@ test("T-17c prefixos falham atomicamente e 28 códigos entram por INSERT real", 
 });
 
 test("T-17d pg_get_constraintdef coincide com o texto inteiro de 28 códigos", async () => {
-  assert.deepEqual([...LEGACY_IMPORT_ISSUE_CODES], [...oldCodes, ...newCodes, ...geographicIssueCodes, ...auctionIssueCodes]);
+  assert.deepEqual([...LEGACY_IMPORT_ISSUE_CODES], [...oldCodes, ...newCodes, ...geographicIssueCodes, ...auctionIssueCodes, ...m05E07Codes]);
   const actual = await definition();
   const expected = await expectedDefinition([...oldCodes, ...newCodes]);
   assert.equal(actual, expected);

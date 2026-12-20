@@ -454,6 +454,9 @@ UM só desde `D-KPI-DUPLA-REVOGADA`).
 **Migração nova** (`D-MIGRACAO-COM-TRANSACAO-EXPLICITA`): com mais de uma sentença leva `BEGIN;`/`COMMIT;` no próprio
 `migration.sql` e drill por prefixo; DDL não transacional (`CONCURRENTLY`) fica sozinha no arquivo e declara
 `-- NAO-ATOMICA: <motivo>`; o guard é `node scripts/migration-transaction-guard.mjs`, que roda no `npm test`.
+**Migração nova nasce de `node scripts/nova-migracao.mjs <slug>`** (B-MF-1): o alocador escolhe um carimbo que nunca
+colide com a base nem com os PRs abertos; carimbo repetido é barrado antes do merge pelo guard de migração
+(`node scripts/main-fluida/carimbos.mjs --base origin/main`, passo do job `backend` no CI).
 
 ## C5. Limpeza pós-validação e **pós-merge** (permanente)
 
