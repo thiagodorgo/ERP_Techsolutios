@@ -49,4 +49,3 @@ export type ImpoundPaymentReadError = {
   readonly retryable: boolean;
   readonly denied: boolean;
 };
-

@@ -7,4 +7,3 @@ export function formatCents(cents: number): string {
   const fraction = String(absolute % 100).padStart(2, "0");
   return `${safeCents < 0 ? "-" : ""}R$ ${reais},${fraction}`;
 }
-

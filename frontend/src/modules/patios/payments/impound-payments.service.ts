@@ -25,4 +25,3 @@ export async function getImpoundPaymentHistory(
   const data = await apiData<readonly unknown[]>(paymentPath(processId, true), context);
   return Array.isArray(data) ? data.map(adaptImpoundPayment) : [];
 }
-

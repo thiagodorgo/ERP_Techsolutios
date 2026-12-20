@@ -106,4 +106,3 @@ export function adaptImpoundPayment(raw: unknown): ImpoundPayment {
   };
   return payment;
 }
-

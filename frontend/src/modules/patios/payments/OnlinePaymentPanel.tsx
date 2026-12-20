@@ -173,4 +173,3 @@ export function OnlinePaymentPanel({ processId }: { readonly processId: string }
 }
 
 export default OnlinePaymentPanel;
-

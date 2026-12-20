@@ -80,4 +80,3 @@ export function useImpoundPayment(processId: string, enabled: boolean) {
 
   return { ...state, denied: state.error?.denied ?? false, reload };
 }
-
