@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "b-rap-hist-bancarios-financial-classifications-screen-rbac",
+  "reason": "Registra a chave de tela do cadastro de Históricos Bancários para os administradores e perfis legados cobertos pelo precedente de Cadastros.",
+  "decisionRef": "B-RAP-HIST-BANCARIOS",
+  "operations": [
+    { "kind": "grant", "role": "super_admin", "permission": "screen:registry.financialClassifications", "after": "screen:registry.financialInstitutions" },
+    { "kind": "grant", "role": "tenant_admin", "permission": "screen:registry.financialClassifications", "after": "screen:registry.financialInstitutions" },
+    { "kind": "grant", "role": "platform_admin", "permission": "screen:registry.financialClassifications", "after": "screen:registry.financialInstitutions" },
+    { "kind": "grant", "role": "legacy_consultation", "permission": "screen:registry.financialClassifications", "after": "screen:registry.financialInstitutions" },
+    { "kind": "grant", "role": "legacy_management_consultation", "permission": "screen:registry.financialClassifications", "after": "screen:registry.financialInstitutions" },
+    { "kind": "grant", "role": "legacy_yard_operator", "permission": "screen:registry.financialClassifications", "after": "screen:registry.financialInstitutions" },
+    { "kind": "grant", "role": "legacy_release_operator", "permission": "screen:registry.financialClassifications", "after": "screen:registry.financialInstitutions" },
+    { "kind": "grant", "role": "legacy_yard_supervisor", "permission": "screen:registry.financialClassifications", "after": "screen:registry.financialInstitutions" },
+    { "kind": "grant", "role": "legacy_unit_manager", "permission": "screen:registry.financialClassifications", "after": "screen:registry.financialInstitutions" },
+    { "kind": "grant", "role": "legacy_unit_authority_manager", "permission": "screen:registry.financialClassifications", "after": "screen:registry.financialInstitutions" },
+    { "kind": "grant", "role": "legacy_finance", "permission": "screen:registry.financialClassifications", "after": "screen:registry.financialInstitutions" }
+  ]
+}
