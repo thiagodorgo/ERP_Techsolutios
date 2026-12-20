@@ -15,13 +15,14 @@ import {
 
 test("T-D1 fluxo real: challenge no portal → login no ERP → bootstrap no portal", async () => {
   const { deps, repo, tenantId, sessionStore } = buildMobileHarness();
+  const productionLikeDeps = { ...deps, challengeStore: undefined };
   await seedCredential(repo, tenantId, {
     username: "orgao.sp",
     password: "correct-horse-battery",
     authorityName: "Secretaria de Mobilidade",
   });
 
-  await withComposedApps(deps, async ({ erp, portal }) => {
+  await withComposedApps(productionLikeDeps, async ({ erp, portal }) => {
     const login = await mobileLoginFlow({ erp, portal }, { username: "orgao.sp", password: "correct-horse-battery" });
     assert.equal(login.status, 200);
     assert.equal((login.body as any).data.principal_kind, "authority");
@@ -43,6 +44,34 @@ test("T-D1 fluxo real: challenge no portal → login no ERP → bootstrap no por
     assert.equal((bootstrap.body as any).data.principal_kind, "authority");
     assert.equal((bootstrap.body as any).data.authorityName, "Secretaria de Mobilidade");
   });
+});
+
+test("A1: falha posterior à criação revoga a sessão e não persiste estado autenticado", async () => {
+  const { deps, repo, tenantId, sessionStore } = buildMobileHarness({ minLatencyMs: 0 });
+  const credentialId = await seedCredential(repo, tenantId, {
+    username: "falha.http",
+    password: "senha-forte-9999",
+  });
+  const accessLog = {
+    append: async (entry: { outcome: string }) => {
+      if (entry.outcome === "AUTHENTICATED") throw new Error("falha-log-controlada");
+    },
+  };
+
+  await withComposedApps({ ...deps, accessLog }, async (apps) => {
+    const response = await mobileLoginFlow(apps, {
+      username: "falha.http",
+      password: "senha-forte-9999",
+    });
+    assert.equal(response.status, 500);
+    assert.equal((response.body as any).error.code, "INTERNAL_SERVER_ERROR");
+  });
+
+  const credential = await repo.findById(tenantId, credentialId);
+  const rows = (sessionStore as unknown as { rows: Array<{ revokedAt: Date | null }> }).rows;
+  assert.equal(credential?.lastLoginAt, null);
+  assert.equal(rows.length, 1);
+  assert.ok(rows[0]?.revokedAt instanceof Date);
 });
 
 test("T-D1b sem segredo: login 500 e challenge 503", async () => {

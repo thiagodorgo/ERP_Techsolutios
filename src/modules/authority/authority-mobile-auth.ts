@@ -211,23 +211,30 @@ export class AuthorityMobileAuthService {
       return this.settle(startMs, { kind: "invalid" });
     }
 
-    // (5) SUCESSO → zera o contador + carimba last_login_at + PERSISTE o jti + emite a JWE mobile.
-    await this.deps.credentials.resetLoginState(this.deps.tenantId, credential.id, new Date(nowMs));
+    // (5) SUCESSO → PERSISTE o jti e compensa qualquer falha posterior revogando-o. O estado de login só é
+    // carimbado depois de a sessão ter sido assinada e o log probatório ter sido gravado: resposta de erro não
+    // pode coexistir com sessão viva nem com last_login_at de sucesso.
     const jti = randomUUID();
     await this.deps.sessionStore.create({ tenantId: this.deps.tenantId, jti });
-    const session = await signAuthorityMobileSession(
-      { jti, tenantId: this.deps.tenantId, credentialId: credential.id },
-      { secret: this.deps.sessionSecret, ttlSeconds: this.deps.sessionTtlSeconds },
-    );
-    await this.log("LOGIN", "AUTHENTICATED", { ip, ua, credKey });
-    return this.settle(startMs, {
-      kind: "authenticated",
-      response: {
-        session,
-        authorityName: credential.authorityName,
-        locationNoticeRequired: this.isLocationNoticeRequired(credential),
-      },
-    });
+    try {
+      const session = await signAuthorityMobileSession(
+        { jti, tenantId: this.deps.tenantId, credentialId: credential.id },
+        { secret: this.deps.sessionSecret, ttlSeconds: this.deps.sessionTtlSeconds },
+      );
+      await this.log("LOGIN", "AUTHENTICATED", { ip, ua, credKey });
+      await this.deps.credentials.resetLoginState(this.deps.tenantId, credential.id, new Date(nowMs));
+      return this.settle(startMs, {
+        kind: "authenticated",
+        response: {
+          session,
+          authorityName: credential.authorityName,
+          locationNoticeRequired: this.isLocationNoticeRequired(credential),
+        },
+      });
+    } catch (error) {
+      await this.deps.sessionStore.revoke(this.deps.tenantId, jti, new Date(this.clock()));
+      throw error;
+    }
   }
 
   // POST /api/v1/mobile/authority/bootstrap — reidratar o principal do app a partir da sessão PERSISTENTE. A sessão
