@@ -25,6 +25,13 @@ import {
   resetSupplierRuntimeForTests,
 } from "../src/modules/suppliers/supplier.service.js";
 import { SupplierError, type SupplierActorContext } from "../src/modules/suppliers/supplier.types.js";
+import {
+  createMemoryApprovalService,
+  getApprovalAuditEventsForTests,
+  resetApprovalRuntimeForTests,
+} from "../src/modules/work-orders/approval.service.js";
+import { ApprovalError, type ApprovalActorContext } from "../src/modules/work-orders/approval.types.js";
+import { getMemoryUserAccessScopeStoreForTests } from "../src/modules/core-saas/services/user-access-scope.service.js";
 
 // B-FROTA-COMPRAS · Fatia (a) — fornecedor tipado + oficina ligada ao cadastro.
 // Errata E-CRIT-01: `category` segue texto livre (compatível); a fatia acrescenta `isWorkshop` (padrão falso),
@@ -208,4 +215,261 @@ test("[CA-02] T-02m vínculo manutenção-fornecedor resolve só no tenant do at
   assert.equal(unlinked.supplierId, undefined);
   assert.equal(toMaintenanceOrderDto(unlinked).supplierId, null);
   assert.equal(unlinked.supplier, "Oficina A", "desvincular não apaga o rótulo legado");
+});
+
+// ══ Fatia (b) — cotação + quadro comparativo + aprovação por alçada (EMENDA 18/12, erratas E-CX-1105-01..08) ══
+
+const QUOTE_KEYS = ["purchase_quotes:read", "purchase_quotes:create", "purchase_quotes:approve"] as const;
+
+type QuoteModule = typeof import("../src/modules/purchase-quotes/purchase-quote.service.js");
+type QuoteDtoModule = typeof import("../src/modules/purchase-quotes/purchase-quote.dto.js");
+type QuoteTypesModule = typeof import("../src/modules/purchase-quotes/purchase-quote.types.js");
+
+async function quoteModules(): Promise<{ service: QuoteModule; dto: QuoteDtoModule; types: QuoteTypesModule }> {
+  return {
+    service: await import("../src/modules/purchase-quotes/purchase-quote.service.js"),
+    dto: await import("../src/modules/purchase-quotes/purchase-quote.dto.js"),
+    types: await import("../src/modules/purchase-quotes/purchase-quote.types.js"),
+  };
+}
+
+type QuoteActor = { tenantId: string; userId: string; roles: string[]; permissions: string[] };
+
+async function quoteWorld() {
+  resetSupplierRuntimeForTests();
+  resetApprovalRuntimeForTests();
+  getMemoryUserAccessScopeStoreForTests().reset();
+  const mods = await quoteModules();
+  mods.service.resetPurchaseQuoteRuntimeForTests();
+  const tenantId = randomUUID();
+  const actor = async (roles: string[], permissions: string[], scope: "ORGANIZATION" | { yardId: string } = "ORGANIZATION"): Promise<QuoteActor> => {
+    const ctx: QuoteActor = { tenantId, userId: randomUUID(), roles, permissions };
+    await getMemoryUserAccessScopeStoreForTests().replace({
+      tenantId, userId: ctx.userId, actorUserId: ctx.userId,
+      scopes: [scope === "ORGANIZATION" ? { scopeType: "ORGANIZATION", resourceId: null } : { scopeType: "YARD", resourceId: scope.yardId }],
+    } as never);
+    getMemorySupplierRepositoryForTests().accessDirectory.grant(tenantId, ctx.userId, { type: "ORGANIZATION", resourceId: null });
+    return ctx;
+  };
+  const suppliers = createMemorySupplierService();
+  const supplierAdmin = await actor(["manager"], [...BASE_SUPPLIER_PERMISSIONS]);
+  const supplierA = await suppliers.create(supplierAdmin as unknown as SupplierActorContext, { name: "Distribuidora Alfa" });
+  const supplierB = await suppliers.create(supplierAdmin as unknown as SupplierActorContext, { name: "Distribuidora Beta" });
+  const quotes = mods.service.createMemoryPurchaseQuoteService();
+  return { ...mods, tenantId, actor, quotes, supplierA, supplierB };
+}
+
+const isQuoteErr = (status: number, reason?: string) => (error: unknown) =>
+  (error as { statusCode?: number }).statusCode === status && (reason === undefined || (error as { reason?: string }).reason === reason);
+
+test("[CA-03] cotação e pedido recusam dinheiro em number e congelam Decimal(12,2) em string", async () => {
+  const w = await quoteWorld();
+  const buyer = await w.actor(["manager"], [...QUOTE_KEYS]);
+  const approver = await w.actor(["manager"], [...QUOTE_KEYS]);
+
+  // number → 422 money_must_be_string, nada gravado (a borda só aceita string).
+  await assert.rejects(
+    () => w.quotes.create(buyer as never, { supplier_id: w.supplierA.id, title: "Pastilha", items: [{ description: "Pastilha", quantity: "2", unit_value: 10.1 }] }),
+    isQuoteErr(422, "money_must_be_string"),
+  );
+  for (const bad of ["10.123", "-1.00", "1e3", "", "12345678901.00", " 1.00"]) {
+    await assert.rejects(
+      () => w.quotes.create(buyer as never, { supplier_id: w.supplierA.id, title: "Pastilha", items: [{ description: "Pastilha", quantity: "2", unit_value: bad }] }),
+      isQuoteErr(422, "money_invalid_format"),
+      `valor ${JSON.stringify(bad)} recusado`,
+    );
+  }
+  assert.equal((await w.quotes.list(buyer as never, {})).total, 0, "nenhuma cotação gravada nas recusas");
+
+  const created = await w.quotes.create(buyer as never, {
+    supplier_id: w.supplierA.id,
+    title: "Freio dianteiro",
+    items: [
+      { description: "Pastilha", part_number: "PST-1", quantity: "3", unit_value: "10.10" },
+      { description: "Disco", quantity: "0.5", unit_value: "199.99" },
+    ],
+  });
+  const draftDto = w.dto.toPurchaseQuoteDto(created);
+  assert.equal(draftDto.status, "draft");
+  assert.equal(draftDto.items[0]?.unitValue, "10.10");
+  assert.equal(typeof draftDto.items[0]?.unitValue, "string");
+  assert.equal(draftDto.items[1]?.quantity, "0.500");
+  assert.equal(draftDto.total, "130.30", "3 × 10,10 + 0,5 × 199,99 = 30,30 + 100,00 (meio centavo arredonda para cima)");
+  assert.equal(draftDto.frozenTotal, null, "rascunho não congela");
+
+  await w.quotes.update(buyer as never, created.id, { status: "submitted" });
+  const approved = await w.quotes.approve(approver as never, created.id, { note: "Melhor preço" });
+  const dto = w.dto.toPurchaseQuoteDto(approved);
+  assert.equal(dto.status, "approved");
+  assert.equal(dto.frozenTotal, "130.30");
+  assert.equal(typeof dto.frozenTotal, "string");
+  assert.deepEqual(dto.items.map((item) => item.frozenUnitPrice), ["10.10", "199.99"]);
+  // Depois de aprovada, nada se edita (valor congelado).
+  await assert.rejects(() => w.quotes.update(buyer as never, created.id, { title: "Outro" }), isQuoteErr(409, "purchase_quote_not_draft"));
+  const json = JSON.stringify(dto);
+  assert.equal(/"(unitValue|frozenTotal|total|frozenUnitPrice)":\d/.test(json), false, "nenhum dinheiro sai como number");
+});
+
+test("[CA-04a] cotação: quem pediu não decide; outro aprovador sem finance aprova", async () => {
+  const w = await quoteWorld();
+  const requester = await w.actor(["manager"], [...QUOTE_KEYS]);
+  const other = await w.actor(["manager"], [...QUOTE_KEYS]);
+  const quote = await w.quotes.create(requester as never, { supplier_id: w.supplierA.id, title: "Óleo", items: [{ description: "Óleo 15W40", quantity: "4", unit_value: "42.00" }] });
+  const submitted = await w.quotes.update(requester as never, quote.id, { status: "submitted" });
+  assert.equal(submitted.status, "submitted");
+  assert.ok(submitted.approval_id, "a pendência durável nasce no envio");
+
+  const before = getApprovalAuditEventsForTests().filter((event) => event.action === "approval.self_decision_denied").length;
+  await assert.rejects(() => w.quotes.approve(requester as never, quote.id, {}), isQuoteErr(403, "self_decision"));
+  await assert.rejects(() => w.quotes.reject(requester as never, quote.id, { reason: "Eu mesmo" }), isQuoteErr(403, "self_decision"));
+  const denied = getApprovalAuditEventsForTests().filter((event) => event.action === "approval.self_decision_denied");
+  assert.equal(denied.length - before, 2, "cada recusa grava approval.self_decision_denied antes do 403");
+  assert.equal(denied.at(-1)?.entityType, "purchase_quote");
+  assert.equal((await w.quotes.get(other as never, quote.id)).status, "submitted", "a recusa não deixou efeito");
+
+  // Controle positivo: outro manager, sem o papel finance, aprova a cotação (o portão finance NÃO alcança a cotação).
+  const approved = await w.quotes.approve(other as never, quote.id, { note: "ok" });
+  assert.equal(approved.status, "approved");
+  assert.equal(w.dto.toPurchaseQuoteDto(approved).frozenTotal, "168.00");
+
+  // Sem purchase_quotes:approve, mesmo a porta genérica de aprovações recusa decidir a cotação.
+  const q2 = await w.quotes.create(requester as never, { supplier_id: w.supplierB.id, title: "Filtro", items: [{ description: "Filtro", quantity: "1", unit_value: "30.00" }] });
+  const s2 = await w.quotes.update(requester as never, q2.id, { status: "submitted" });
+  const readOnly = await w.actor(["manager"], ["purchase_quotes:read", "work_orders:approve"]);
+  await assert.rejects(
+    () => createMemoryApprovalService().approve(readOnly as unknown as ApprovalActorContext, s2.approval_id!, {}),
+    (error: unknown) => error instanceof ApprovalError && error.statusCode === 403 && error.reason === "purchase_quote_approve_required",
+  );
+  // Rejeitar exige motivo; com motivo, outro aprovador rejeita.
+  await assert.rejects(() => w.quotes.reject(other as never, q2.id, {}), isQuoteErr(400));
+  const rejected = await w.quotes.reject(other as never, q2.id, { reason: "Preço acima do mercado" });
+  assert.equal(rejected.status, "rejected");
+  assert.equal(w.dto.toPurchaseQuoteDto(rejected).frozenTotal, null, "rejeitada não congela");
+});
+
+test("[CA-04b] pedido que gera contas a pagar só se decide por finance ou tenant_admin; autoaprovação recusada (serviço de aprovações, as 2 portas)", async () => {
+  resetApprovalRuntimeForTests();
+  const approvals = createMemoryApprovalService();
+  const tenantId = randomUUID();
+  const who = (roles: string[], extra: string[] = []): ApprovalActorContext =>
+    ({ tenantId, userId: randomUUID(), roles, permissions: ["purchase_orders:read", "purchase_orders:approve", "work_orders:approve", ...extra] }) as unknown as ApprovalActorContext;
+  const requester = who(["manager"]);
+  const pending = async (by: ApprovalActorContext) =>
+    approvals.request({ tenantId, entityType: "purchase_order", entityId: randomUUID(), requestedByUserId: by.userId, pendingReason: "Pedido de compra enviado." } as never);
+  const isFinanceDenied = (error: unknown) => error instanceof ApprovalError && error.statusCode === 403 && error.reason === "finance_approval_required";
+
+  const p1 = await pending(requester);
+  assert.equal(p1.status, "pending_approval");
+  // 2/3. manager ≠ requester, sem finance e sem tenant_admin → 403 (a pendência segue aberta).
+  await assert.rejects(() => approvals.approve(who(["manager"]), p1.id, {}), isFinanceDenied);
+  assert.equal((await approvals.get(who(["manager"]), p1.id)).status, "pending_approval");
+  // 4. super_admin e platform_admin sem finance → 403.
+  await assert.rejects(() => approvals.approve(who(["super_admin"]), p1.id, {}), isFinanceDenied);
+  await assert.rejects(() => approvals.approve(who(["platform_admin"]), p1.id, {}), isFinanceDenied);
+  // 5. tenant_admin sem finance, ≠ requester → 200 approved.
+  const admin = who(["tenant_admin"]);
+  const decidedByAdmin = await approvals.approve(admin, p1.id, {});
+  assert.equal(decidedByAdmin.status, "approved");
+  assert.equal(decidedByAdmin.decidedByUserId, admin.userId);
+
+  // 6. tenant_admin solicitante → 403 self_decision, com 1 evento de recusa.
+  const countDenied = () => getApprovalAuditEventsForTests().filter((event) => event.action === "approval.self_decision_denied").length;
+  const adminRequester = who(["tenant_admin"]);
+  const p2 = await pending(adminRequester);
+  let before = countDenied();
+  await assert.rejects(() => approvals.approve(adminRequester, p2.id, {}), (e: unknown) => e instanceof ApprovalError && e.reason === "self_decision");
+  assert.equal(countDenied() - before, 1);
+  // 7. [manager, finance] solicitante → 403 self_decision.
+  const financeRequester = who(["manager", "finance"]);
+  const p3 = await pending(financeRequester);
+  before = countDenied();
+  await assert.rejects(() => approvals.approve(financeRequester, p3.id, {}), (e: unknown) => e instanceof ApprovalError && e.reason === "self_decision");
+  assert.equal(countDenied() - before, 1);
+
+  // 8. finance ≠ requester rejeita sem reason → 400; com reason → rejected.
+  const finance = who(["finance"]);
+  const p4 = await pending(requester);
+  await assert.rejects(async () => approvals.reject(finance, p4.id, {}), (e: unknown) => e instanceof ApprovalError && e.statusCode === 400);
+  assert.equal((await approvals.reject(finance, p4.id, { reason: "Sem verba" })).status, "rejected");
+  // 9. finance ≠ requester aprova → approved.
+  const p5 = await pending(requester);
+  const byFinance = await approvals.approve(finance, p5.id, {});
+  assert.equal(byFinance.status, "approved");
+  assert.equal(byFinance.decidedByUserId, finance.userId);
+  // 10. 2ª decisão → 409.
+  await assert.rejects(() => approvals.approve(who(["finance"]), p5.id, {}), (e: unknown) => e instanceof ApprovalError && e.statusCode === 409);
+  // 11. sem finance e sem tenant_admin sobre a já decidida → 403 finance_approval_required, nunca 409.
+  await assert.rejects(() => approvals.approve(who(["manager"]), p5.id, {}), isFinanceDenied);
+});
+
+test("[CA-08] chaves novas de cotação e pedido nascem bloqueadas e dão 403", async () => {
+  for (const key of QUOTE_KEYS) {
+    assert.ok((PERMISSION_CATALOG as readonly string[]).includes(key), `${key} no catálogo`);
+    assert.equal((DEFAULT_ADMIN_PERMISSIONS as readonly string[]).includes(key), false, `${key} fora dos administradores`);
+    for (const [role, permissions] of Object.entries(ROLE_PERMISSIONS)) {
+      assert.equal((permissions as readonly string[]).includes(key), false, `${key} não nasce no papel ${role}`);
+    }
+  }
+
+  // HTTP real (memória): os três administradores e o manager, sem a chave, recebem 403 e nada é gravado.
+  process.env.LOG_LEVEL = "silent";
+  process.env.CORE_SAAS_PERSISTENCE = "memory";
+  const [{ createApp }, { CoreSaasRegistry }, { MemoryCoreSaasAdapter }, { InMemoryCoreSaasStore }] = await Promise.all([
+    import("../src/app.js"),
+    import("../src/modules/core-saas/services/core-saas.service.js"),
+    import("../src/modules/core-saas/services/memory-core-saas.adapter.js"),
+    import("../src/modules/core-saas/store/core-saas.store.js"),
+  ]);
+  const { service } = await quoteModules();
+  service.resetPurchaseQuoteRuntimeForTests();
+  const core = new CoreSaasRegistry(new InMemoryCoreSaasStore());
+  const tenant = core.createTenant({ name: "Compras bloqueadas", modules: ["work_orders"] });
+  const app = createApp(new MemoryCoreSaasAdapter(core));
+  const server = app.listen(0);
+  await new Promise<void>((resolve) => server.once("listening", resolve));
+  const port = (server.address() as { port: number }).port;
+  try {
+    for (const role of ["super_admin", "platform_admin", "tenant_admin", "manager"]) {
+      // Papéis de plataforma não se atribuem por fluxo de organização: o ator vem só dos cabeçalhos legados.
+      const platformRole = role === "super_admin" || role === "platform_admin";
+      const userId = platformRole
+        ? `usr-${role}-${randomUUID()}`
+        : core.createUser({ tenantId: tenant.id, name: role, email: `compras-${randomUUID()}@example.com`, roles: [role as never] }).id;
+      const headers = { "content-type": "application/json", "x-tenant-id": tenant.id, "x-user-id": userId, "x-role": role };
+      const calls: Array<[string, string, unknown?]> = [
+        ["GET", "/api/v1/purchase-quotes"],
+        ["POST", "/api/v1/purchase-quotes", { supplier_id: randomUUID(), title: "X", items: [] }],
+        ["GET", `/api/v1/purchase-quotes/${randomUUID()}`],
+        ["PATCH", `/api/v1/purchase-quotes/${randomUUID()}`, { title: "Y" }],
+        ["POST", `/api/v1/purchase-quotes/${randomUUID()}/approve`, {}],
+        ["POST", `/api/v1/purchase-quotes/${randomUUID()}/reject`, { reason: "x" }],
+      ];
+      for (const [method, path, body] of calls) {
+        const response = await fetch(`http://127.0.0.1:${port}${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+        assert.equal(response.status, 403, `${role} ${method} ${path} sem a chave → 403`);
+        const payload = (await response.json()) as { error?: { reason?: string } };
+        assert.equal(payload.error?.reason, "permission_required", `${role} ${method} ${path}: o 403 é da chave, não do contexto`);
+      }
+    }
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+  const tenantActor = { tenantId: tenant.id, userId: randomUUID(), roles: ["manager"], permissions: [...QUOTE_KEYS] };
+  await getMemoryUserAccessScopeStoreForTests().replace({ tenantId: tenant.id, userId: tenantActor.userId, actorUserId: tenantActor.userId, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] } as never);
+  assert.equal((await service.createMemoryPurchaseQuoteService().list(tenantActor as never, {})).total, 0, "nenhuma escrita pelas chamadas negadas");
+
+  // A pendência de cotação/pedido não aparece na fila genérica de aprovações para quem não tem a leitura do módulo.
+  resetApprovalRuntimeForTests();
+  const approvals = createMemoryApprovalService();
+  const tenantId = randomUUID();
+  const requesterId = randomUUID();
+  const quoteApproval = await approvals.request({ tenantId, entityType: "purchase_quote", entityId: randomUUID(), requestedByUserId: requesterId, pendingReason: "Cotação" } as never);
+  const orderApproval = await approvals.request({ tenantId, entityType: "purchase_order", entityId: randomUUID(), requestedByUserId: requesterId, pendingReason: "Pedido" } as never);
+  const reader = (permissions: string[]) => ({ tenantId, userId: randomUUID(), roles: ["manager"], permissions: ["work_orders:read", ...permissions] }) as unknown as ApprovalActorContext;
+  const ids = async (permissions: string[]) => (await approvals.listPending(reader(permissions))).map((item) => item.id).sort();
+  assert.deepEqual(await ids([]), [], "sem leitura de compras: nenhuma pendência de compra listada");
+  assert.deepEqual(await ids(["purchase_quotes:read"]), [quoteApproval.id]);
+  assert.deepEqual(await ids(["purchase_orders:read"]), [orderApproval.id]);
+  await assert.rejects(() => approvals.get(reader([]), orderApproval.id), (e: unknown) => e instanceof ApprovalError && e.statusCode === 404);
+  await assert.rejects(() => approvals.get(reader(["purchase_orders:read"]), quoteApproval.id), (e: unknown) => e instanceof ApprovalError && e.statusCode === 404);
 });

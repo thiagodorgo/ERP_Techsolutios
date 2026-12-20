@@ -1,34 +1,17 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../core/appearance/app_appearance.dart';
-import '../../../core/appearance/app_appearance_providers.dart';
 import '../../../core/bootstrap/bootstrap_repository.dart';
 import '../../../core/location/gps_service.dart';
 import '../../../core/location/location_consent_providers.dart';
 import '../../../core/location/location_consent_store.dart';
 import '../../../core/location/location_consent_sync.dart';
 import '../../../core/sync/sync_providers.dart';
-import '../../../shared/theme/erp_mobile_theme.dart';
+import '../../../shared/theme/ps_cores.dart';
 import '../../../shared/ui/erp_components.dart';
 import '../../../shared/ui/erp_scaffold.dart';
 import '../../../shared/ui/mobile_kit.dart';
-import 'aparencias/location_consent_aparencias_shared.dart';
-import 'aparencias/location_consent_view_b.dart';
-import 'aparencias/location_consent_view_c.dart';
-
-/// B-APP-APARENCIA (F1) — o bloco "Captura" da opção C: a conferência de envio
-/// que já existe (`positionsStillAllowed`: concedido, registrado e o dono da
-/// sessão igual), lida a cada mudança da decisão. A regra continua lá.
-final _captureRegisteredProvider = FutureProvider.autoDispose<bool>((
-  ref,
-) async {
-  await ref.watch(locationConsentStatusProvider.future);
-  final tenantId =
-      ref.watch(bootstrapSessionProvider).asData?.value.activeTenant.tenantId ??
-      '';
-  return ref.read(locationConsentSyncProvider).positionsStillAllowed(tenantId);
-});
+import 'location_consent_view.dart';
 
 /// Perfil › Privacidade › Localização (B-SAN3-17, itens 18 e 52; opção A da
 /// maquete `localizacao-consentimento-3opcoes.reference.html`).
@@ -86,28 +69,12 @@ class _LocationConsentScreenState extends ConsumerState<LocationConsentScreen> {
         (session == null ||
             session.permissions.contains('field_location:send'));
     final status = statusAsync.asData?.value;
-    final needsDecision = status == null || status.needsDecision;
 
-    // B-APP-APARENCIA (F1): a aparência que a pessoa escolheu no Perfil.
-    // Carregando: o indicador da tela (nunca a A antes da B); erro: a A.
-    final appearanceAsync = ref.watch(
-      screenAppearanceProvider(kLocationConsentAppearanceKey),
-    );
-    final appearance = appearanceAsync.asData?.value;
-    final appearanceLoading = appearance == null && appearanceAsync.isLoading;
-
-    final title = appearance == AppAppearance.b
-        ? 'Privacidade · Localização'
-        : !canSend
-        ? 'Privacidade · Localização'
-        : (needsDecision
-              ? 'Localização em campo'
-              : 'Privacidade · Localização');
+    // B-APP-TEMAS: um layout só (o aprovado, antes chamado de "B").
+    const title = 'Privacidade · Localização';
 
     final Widget body;
-    if (appearanceLoading) {
-      body = const Center(child: CircularProgressIndicator.adaptive());
-    } else if (status == null && statusAsync.hasError) {
+    if (status == null && statusAsync.hasError) {
       body = EmptyState(
         icon: Icons.error_outline,
         title: 'Não foi possível ler a sua decisão',
@@ -120,35 +87,28 @@ class _LocationConsentScreenState extends ConsumerState<LocationConsentScreen> {
     } else if (status == null) {
       body = const Center(child: CircularProgressIndicator.adaptive());
     } else {
-      // As vistas B e C recebem o estado pronto (Emenda 1, A4); a A é o corpo
-      // de hoje, sem mudança.
-      LocationConsentViewProps props() => _viewProps(
-        status,
-        canSend: canSend,
-        tenantId: tenantId,
-        captureRegistered:
-            appearance == AppAppearance.c &&
-            (ref.watch(_captureRegisteredProvider).asData?.value ?? false),
-      );
+      // A vista recebe o estado pronto (Emenda 1, A4): só desenha.
       body = _ConsentScope(
         status: status,
         tenantId: tenantId,
         busy: _busy,
         consentSync: consentSync,
-        child: switch (appearance ?? AppAppearance.a) {
-          AppAppearance.a =>
-            canSend ? _consentBody(context, status) : const _BlockedBody(),
-          AppAppearance.b => LocationConsentViewB(props: props()),
-          AppAppearance.c => LocationConsentViewC(props: props()),
-        },
+        child: LocationConsentView(
+          props: _viewProps(
+            status,
+            canSend: canSend,
+            tenantId: tenantId,
+            captureRegistered: false,
+          ),
+        ),
       );
     }
 
     return ErpScaffold(title: title, body: body);
   }
 
-  /// O estado pronto das vistas B e C: os mesmos textos, linhas e ações da A,
-  /// calculados uma vez aqui.
+  /// O estado pronto da vista: textos, linhas e ações, calculados uma vez
+  /// aqui.
   LocationConsentViewProps _viewProps(
     LocationConsentStatus status, {
     required bool canSend,
@@ -197,86 +157,6 @@ class _LocationConsentScreenState extends ConsumerState<LocationConsentScreen> {
       onDecline: () => consentSync.decline(tenantId),
       onRevoke: () => consentSync.revoke(tenantId),
       blockedState: _blockedState,
-    );
-  }
-
-  Widget _consentBody(BuildContext context, LocationConsentStatus status) {
-    final gpsAsync = ref.watch(gpsAvailableProvider);
-    final gpsOk = gpsAsync.asData?.value;
-    final organization = _OrganizationView.of(status);
-    final decision = _DecisionView.of(status);
-
-    return SingleChildScrollView(
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Card(
-            key: const Key('consent-status-card'),
-            color: status.granted
-                ? Theme.of(context).colorScheme.tertiaryContainer
-                : Theme.of(context).colorScheme.surfaceContainerHighest,
-            child: ListTile(
-              onTap: () => _openOnly('mudar'),
-              leading: Icon(
-                status.granted
-                    ? Icons.verified_user_outlined
-                    : Icons.privacy_tip_outlined,
-              ),
-              title: Text(decision.title),
-              subtitle: Text(decision.subtitle),
-            ),
-          ),
-          const SizedBox(height: 12),
-          Card(
-            key: const Key('consent-organization-card'),
-            child: ListTile(
-              onTap: () => _openOnly('registro'),
-              leading: Icon(organization.icon, color: organization.color),
-              title: const Text('Na sua organização'),
-              subtitle: Text(organization.line),
-            ),
-          ),
-          const SizedBox(height: 12),
-          Card(
-            key: const Key('consent-gps-card'),
-            child: ListTile(
-              onTap: () => _openOnly('gps'),
-              leading: Icon(
-                gpsOk == false
-                    ? Icons.gps_off_outlined
-                    : Icons.gps_fixed_outlined,
-              ),
-              title: const Text('GPS do dispositivo'),
-              trailing: gpsAsync.when(
-                data: (ok) => OperationalStatusChip(
-                  label: ok ? 'Disponível' : 'Indisponível',
-                  status: ok ? 'success' : 'danger',
-                ),
-                loading: () => const SizedBox(
-                  width: 16,
-                  height: 16,
-                  child: CircularProgressIndicator.adaptive(strokeWidth: 2),
-                ),
-                error: (_, _) => const OperationalStatusChip(
-                  label: 'Indisponível',
-                  status: 'danger',
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(height: 16),
-          // A retirada fica logo depois dos cartões. O aceite acontece somente
-          // no portão obrigatório de entrada.
-          const _ConsentActions(),
-          const SizedBox(height: 16),
-          _ConsentUsageList(
-            rows: _rows(status, decision, organization, gpsOk),
-            openRow: _openRow,
-            onToggle: _toggleRow,
-          ),
-        ],
-      ),
     );
   }
 
@@ -432,75 +312,11 @@ class _ConsentScope extends InheritedWidget {
   final String? busy;
   final _ConsentScreenSync consentSync;
 
-  static _ConsentScope of(BuildContext context) =>
-      context.dependOnInheritedWidgetOfExactType<_ConsentScope>()!;
-
   @override
   bool updateShouldNotify(_ConsentScope oldWidget) =>
       status != oldWidget.status ||
       tenantId != oldWidget.tenantId ||
       busy != oldWidget.busy;
-}
-
-/// As ações da decisão. O nome curto é um apelido, para o bloco das ações ter
-/// uma marca única na tela (a âncora da MA25 é o uso, logo depois dos cartões).
-typedef _ConsentActions = _ConsentActionsView;
-
-class _ConsentActionsView extends StatelessWidget {
-  const _ConsentActionsView();
-
-  @override
-  Widget build(BuildContext context) {
-    final scope = _ConsentScope.of(context);
-    final status = scope.status;
-    final consentSync = scope.consentSync;
-    final tenantId = scope.tenantId;
-    final busy = scope.busy;
-    // Enquanto uma decisão é registrada, nenhuma outra ação aceita toque.
-    return IgnorePointer(
-      ignoring: busy != null,
-      child: _buttons(status, consentSync, tenantId, busy),
-    );
-  }
-
-  Widget _buttons(
-    LocationConsentStatus status,
-    _ConsentScreenSync consentSync,
-    String tenantId,
-    String? busy,
-  ) {
-    if (status.granted) {
-      return OutlinedButton.icon(
-        key: const Key('consent-revoke'),
-        onPressed: () => consentSync.revoke(tenantId),
-        icon: busy == 'revoke'
-            ? const _ButtonSpinner()
-            : const Icon(Icons.block_outlined),
-        label: const Text('Retirar o aceite'),
-      );
-    }
-    return const Text(
-      'O aviso é aceito na entrada do app. Volte ao início para continuar.',
-      key: Key('consent-gate-note'),
-      textAlign: TextAlign.center,
-      style: TextStyle(fontSize: 12.5, color: ErpMobileTheme.inkMuted),
-    );
-  }
-}
-
-class _ButtonSpinner extends StatelessWidget {
-  const _ButtonSpinner();
-
-  @override
-  Widget build(BuildContext context) => SizedBox(
-    width: 18,
-    height: 18,
-    child: CircularProgressIndicator(
-      strokeWidth: 2,
-      color: null,
-      semanticsLabel: 'Registrando',
-    ),
-  );
 }
 
 /// Uma linha da lista "Como usamos sua localização".
@@ -524,162 +340,13 @@ class _UsageRow {
   final (String, VoidCallback)? action;
 }
 
-class _ConsentUsageList extends StatelessWidget {
-  const _ConsentUsageList({
-    required this.rows,
-    required this.openRow,
-    required this.onToggle,
-  });
-
-  final List<_UsageRow> rows;
-  final String? openRow;
-  final void Function(String id) onToggle;
-
-  @override
-  Widget build(BuildContext context) {
-    return Card(
-      clipBehavior: Clip.antiAlias,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(14, 14, 14, 6),
-            child: Text(
-              'Como usamos sua localização',
-              style: Theme.of(context).textTheme.titleSmall,
-            ),
-          ),
-          for (final row in rows)
-            MobileExpandableRow(
-              key: Key('consent-row-${row.id}'),
-              title: row.title,
-              expanded: openRow == row.id,
-              onToggle: () => _toggleRow(row.id),
-              leading: Icon(row.icon, size: 20, color: ErpMobileTheme.inkMuted),
-              trailing: row.trailing,
-              detail: _RowDetail(row: row, onClose: () => onToggle(row.id)),
-            ),
-          const SizedBox(height: 6),
-        ],
-      ),
-    );
-  }
-
-  void _toggleRow(String id) => onToggle(id);
-}
-
-class _RowDetail extends StatelessWidget {
-  const _RowDetail({required this.row, required this.onClose});
-
-  final _UsageRow row;
-  final VoidCallback onClose;
-
-  @override
-  Widget build(BuildContext context) {
-    final action = row.action;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(14, 6, 14, 10),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          for (final line in row.lines)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 6),
-              child: Text(
-                line,
-                style: const TextStyle(fontSize: 13, color: ErpMobileTheme.ink),
-              ),
-            ),
-          if (row.facts.isNotEmpty)
-            Wrap(
-              spacing: 18,
-              runSpacing: 6,
-              children: [
-                for (final (label, value) in row.facts)
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        label,
-                        style: const TextStyle(
-                          fontSize: 11.5,
-                          color: ErpMobileTheme.inkMuted,
-                        ),
-                      ),
-                      Text(
-                        value,
-                        style: const TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w700,
-                          color: ErpMobileTheme.ink,
-                        ),
-                      ),
-                    ],
-                  ),
-              ],
-            ),
-          Align(
-            alignment: Alignment.centerRight,
-            child: Wrap(
-              spacing: 8,
-              children: [
-                if (action != null)
-                  TextButton(onPressed: action.$2, child: Text(action.$1)),
-                TextButton(onPressed: onClose, child: const Text('Fechar')),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// O estado "Acesso não permitido" da tela, um só para as 3 aparências
-/// (B-APP-APARENCIA F1: o T1/T9 do `bsan319b` contam 1 chamada por arquivo).
+/// O estado "Acesso não permitido" da tela, um só (o T1/T9 do `bsan319b`
+/// contam 1 chamada por arquivo).
 const _blockedState = PermissionBlockedState(
   title: 'Acesso não permitido',
   message:
       'Seu perfil não tem permissão para enviar localização. Fale com o administrador da sua organização.',
 );
-
-/// "Acesso não permitido" (padrão do #540). Se havia consentimento, a
-/// revogação continua e funciona: a rota de revogar não exige a permissão de
-/// enviar (P6).
-class _BlockedBody extends StatelessWidget {
-  const _BlockedBody();
-
-  @override
-  Widget build(BuildContext context) {
-    final scope = _ConsentScope.of(context);
-    return SingleChildScrollView(
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _blockedState,
-          if (scope.status.granted) ...[
-            const SizedBox(height: 14),
-            const Text(
-              'Aviso aceito · Permitido durante o uso do app.',
-              textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 13, color: ErpMobileTheme.inkMuted),
-            ),
-            const SizedBox(height: 12),
-            OutlinedButton.icon(
-              key: const Key('consent-revoke'),
-              onPressed: () => scope.consentSync.revoke(scope.tenantId),
-              icon: scope.busy == 'revoke'
-                  ? const _ButtonSpinner()
-                  : const Icon(Icons.block_outlined),
-              label: const Text('Retirar o aceite'),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-}
 
 /// O cartão e a linha da decisão.
 class _DecisionView {
@@ -765,10 +432,10 @@ class _OrganizationView {
   final PillTone tone;
   final IconData icon;
 
-  Color get color => switch (tone) {
-    PillTone.done => ErpMobileTheme.success,
-    PillTone.warning => ErpMobileTheme.warning,
-    _ => ErpMobileTheme.inkMuted,
+  Color colorOf(PsCores c) => switch (tone) {
+    PillTone.done => c.sucesso,
+    PillTone.warning => c.atencao,
+    _ => c.textoMudo,
   };
 }
 

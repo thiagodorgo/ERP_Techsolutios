@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../core/bootstrap/bootstrap_repository.dart';
 import '../../../core/permissions/permission_resolver.dart';
+import '../../../shared/theme/ps_cores.dart';
 import '../../../shared/ui/erp_components.dart';
 import '../../../shared/ui/erp_scaffold.dart';
 import '../../commissions/ui/finance_section_switch.dart';
@@ -149,10 +150,10 @@ class _ExpenseListScreenState extends ConsumerState<ExpenseListScreen> {
                             icon: Icons.receipt_long_outlined,
                             title: _group == _PcGroup.all
                                 ? 'Nenhuma Prestação de Contas local'
-                                : 'Nenhum relatorio nesta categoria',
+                                : 'Nenhum relatório nesta categoria',
                             message: _group == _PcGroup.all
                                 ? 'Crie uma prestação de contas para começar.'
-                                : 'Nenhum relatorio corresponde ao filtro selecionado.',
+                                : 'Nenhum relatório corresponde ao filtro selecionado.',
                             action: _group == _PcGroup.all && canCreate
                                 ? FilledButton(
                                     onPressed: () =>
@@ -281,8 +282,8 @@ class _AmountTile extends StatelessWidget {
     final color = isPositive == null
         ? Theme.of(context).colorScheme.onSurface
         : isPositive!
-        ? const Color(0xFF127A55)
-        : const Color(0xFFB33333);
+        ? context.psCores.sucesso
+        : context.psCores.erro;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,

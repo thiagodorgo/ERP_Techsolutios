@@ -22,7 +22,7 @@ void main() {
       find.text('Prestação de Contas atendimento OS-1042'),
       findsOneWidget,
     );
-    expect(find.textContaining('Violacao de politica'), findsWidgets);
+    expect(find.textContaining('Violação de política'), findsWidgets);
   });
 
   testWidgets('expense detail renders totals and add item action', (
@@ -53,6 +53,13 @@ void main() {
 
       expect(find.text('Novo item'), findsOneWidget);
       expect(find.text('Recibo anexado estruturalmente'), findsNothing);
+      // B-FROTA-RDV: combustível ganhou viatura, litros e odômetro; o botão
+      // fica abaixo da dobra da tela de teste e é alcançado rolando a lista.
+      await tester.scrollUntilVisible(
+        find.text('Salvar gasto'),
+        300,
+        scrollable: find.byType(Scrollable).first,
+      );
       expect(find.text('Salvar gasto'), findsOneWidget);
     },
   );

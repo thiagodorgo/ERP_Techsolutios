@@ -1298,6 +1298,8 @@ function sendAccountSecurityError(response: Response, error: unknown): void {
         ? "invalid_or_expired_challenge"
         : failure.reason === "invalid_mfa_code"
           ? "invalid_mfa_code"
+          : failure.statusCode === 429
+            ? "RATE_LIMITED"
           : failure.statusCode === 503
         ? "SERVICE_UNAVAILABLE"
         : failure.statusCode === 423
@@ -1310,7 +1312,9 @@ function sendAccountSecurityError(response: Response, error: unknown): void {
       reason: failure.reason,
       message: failure.reason === "delivery_unavailable"
         ? "Invitation delivery is not configured."
-        : "The security action could not be completed.",
+        : failure.reason === "delivery_rate_limited"
+          ? "Too many invitations for now. Try again later."
+          : "The security action could not be completed.",
     },
   });
 }

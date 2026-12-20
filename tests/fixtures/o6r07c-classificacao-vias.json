@@ -25,7 +25,7 @@
  },
  "MIDDLEWARE /api/v1 · (anônima)": {
   "classe": "MIDDLEWARE",
-  "n": 165
+  "n": 167
  },
  "MIDDLEWARE /api/v1 · moduleGate": {
   "classe": "MIDDLEWARE",
@@ -33,7 +33,7 @@
  },
  "MIDDLEWARE /api/v1 · tenantContextMiddleware": {
   "classe": "MIDDLEWARE",
-  "n": 79
+  "n": 80
  },
  "MIDDLEWARE /api/v1/auth/identity-links · (anônima)": {
   "classe": "MIDDLEWARE",
@@ -807,6 +807,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/impound-processes/:processId/settlement-receipt/:id/logo": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/impound-processes/:processId/verify": {
   "classe": "LEITURA",
   "n": 1
@@ -1175,6 +1179,18 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/platform/billing/providers/:provider/tariffs": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/platform/billing/reconciliations": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/platform/billing/reconciliations/:id": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/platform/billing/statements": {
   "classe": "LEITURA",
   "n": 1
@@ -1308,6 +1324,14 @@
   "n": 1
  },
  "ROTA GET /api/v1/provider-vehicles/:vehicleId": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/purchase-quotes": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/purchase-quotes/:quoteId": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -1819,6 +1843,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA PATCH /api/v1/purchase-quotes/:quoteId": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA PATCH /api/v1/service-catalog/:serviceId": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -2133,6 +2161,10 @@
  },
  "ROTA POST /api/v1/damages/:damageId/attachments": {
   "classe": "N",
+  "n": 1
+ },
+ "ROTA POST /api/v1/damages/:damageId/discount-decision": {
+  "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
  "ROTA POST /api/v1/document-types": {
@@ -2671,6 +2703,10 @@
   "classe": "LOTE",
   "n": 1
  },
+ "ROTA POST /api/v1/mobile/sync/dispatch-actions": {
+  "classe": "LOTE",
+  "n": 1
+ },
  "ROTA POST /api/v1/mobile/sync/evidence-actions": {
   "classe": "LOTE",
   "n": 1
@@ -2799,7 +2835,15 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/platform/billing/providers/:provider/tariffs": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/platform/billing/providers/:provider/test-connection": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/platform/billing/reconciliations/:id/decision": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
@@ -2880,6 +2924,18 @@
   "n": 1
  },
  "ROTA POST /api/v1/provider-vehicles": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/purchase-quotes": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/purchase-quotes/:quoteId/approve": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/purchase-quotes/:quoteId/reject": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
@@ -3113,7 +3169,7 @@
  },
  "ROTEADOR /api/v1": {
   "classe": "ROTEADOR",
-  "n": 86
+  "n": 87
  },
  "ROTEADOR /api/v1/audit-events": {
   "classe": "ROTEADOR",
@@ -3153,7 +3209,7 @@
  },
  "ROTEADOR /api/v1/platform/billing": {
   "classe": "ROTEADOR",
-  "n": 7
+  "n": 8
  },
  "ROTEADOR /api/v1/platform/cloud-cost-allocations": {
   "classe": "ROTEADOR",
@@ -3277,6 +3333,10 @@
  },
  "PAR /api/v1/mobile/sync/inventory-actions · work_order_material.remove": {
   "classe": "OS·07c-a",
+  "n": 1
+ },
+ "PAR /api/v1/mobile/sync/dispatch-actions · field_dispatch_decision": {
+  "classe": "DESPACHO·ALVO",
   "n": 1
  },
  "PAR /api/v1/mobile/sync/evidence-actions · evidence.field_observation": {

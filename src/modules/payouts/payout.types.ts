@@ -33,8 +33,10 @@ export type PayoutRule = {
   readonly scope: PayoutRuleScope;
   readonly yardPriceSheetId?: string;
   readonly priceSheetItemId?: string;
-  readonly recipientId: string;
-  readonly percentage: string;
+  // B-LEG-M05-05 F2 — regra pendurada em perfil: profile_id OU (recipient_id + percentage), nunca os dois.
+  readonly profileId?: string;
+  readonly recipientId?: string;
+  readonly percentage?: string;
   readonly status: PayoutRuleStatus;
   readonly version: number;
   readonly supersedesRuleId?: string;
@@ -67,3 +69,22 @@ export class PayoutError extends Error {
     this.name = "PayoutError";
   }
 }
+
+export const YARD_PAYOUT_RECEIPT_MODES = ["PLATFORM_ACCOUNT", "CARD_MACHINE_MANUAL"] as const;
+export type YardPayoutReceiptMode = (typeof YARD_PAYOUT_RECEIPT_MODES)[number];
+export type YardPayoutProfileShare = {
+  readonly recipientId: string;
+  readonly percentage: string;
+  readonly enteredProfileAt: Date; // data de entrada do recebedor no perfil do pátio (D-DONO-1812, item 1)
+  readonly entrySeq: bigint; // ordem do registro (empate restante)
+};
+export type YardPayoutProfile = {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly yardId: string;
+  readonly receiptMode: YardPayoutReceiptMode;
+  readonly version: number;
+  readonly status: "DRAFT" | "ACTIVE" | "ARCHIVED";
+  readonly shares: readonly YardPayoutProfileShare[];
+};
+export type PayoutCentsAllocation = { readonly recipientId: string; readonly cents: bigint };

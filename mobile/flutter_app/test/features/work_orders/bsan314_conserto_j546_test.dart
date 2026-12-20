@@ -14,6 +14,7 @@ import 'package:erp_techsolutions_mobile/features/work_orders/data/work_order_re
 import 'package:erp_techsolutions_mobile/features/work_orders/domain/work_order_models.dart';
 import 'package:erp_techsolutions_mobile/features/work_orders/ui/work_order_execute_screen.dart';
 import 'package:erp_techsolutions_mobile/shared/theme/erp_mobile_theme.dart';
+import 'package:erp_techsolutions_mobile/shared/theme/ps_cores.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -633,27 +634,32 @@ void main() {
     });
   });
 
-  group('J-546 C3-F3 · as cores da opção A, nos tokens da biblioteca', () {
-    testWidgets('a nota da trava: texto #92400E a 12,5 px e cadeado #D97706', (
-      t,
-    ) async {
-      final repo = await _repoWith(_FakeRemoteApi(runs: _online), [
-        _collectionDone(),
-        _delivery(),
-      ]);
-      await _pump(t, repo);
+  // B-APP-TEMAS: as cores da opção A passaram aos tokens de atenção do tema
+  // (`PsCores`, tabela aprovada de 14/12); os tamanhos e o lugar ficam.
+  group('J-546 C3-F3 · as cores da opção A, nos tokens do tema', () {
+    testWidgets(
+      'a nota da trava: texto e cadeado na cor de atenção, a 12,5 px',
+      (t) async {
+        final repo = await _repoWith(_FakeRemoteApi(runs: _online), [
+          _collectionDone(),
+          _delivery(),
+        ]);
+        await _pump(t, repo);
 
-      final nota = t.widget<Text>(find.text('Obrigatória para concluir a OS'));
-      expect(nota.style?.color, const Color(0xFF92400E));
-      expect(nota.style?.fontSize, 12.5);
-      final cadeado = t.widget<Icon>(
-        _inCard('bsan314-fase-entrega', find.byIcon(Icons.lock_outline)),
-      );
-      expect(cadeado.color, const Color(0xFFD97706));
-    });
+        final nota = t.widget<Text>(
+          find.text('Obrigatória para concluir a OS'),
+        );
+        expect(nota.style?.color, PsCores.claro.atencao);
+        expect(nota.style?.fontSize, 12.5);
+        final cadeado = t.widget<Icon>(
+          _inCard('bsan314-fase-entrega', find.byIcon(Icons.lock_outline)),
+        );
+        expect(cadeado.color, PsCores.claro.atencao);
+      },
+    );
 
-    testWidgets('a faixa de dados desatualizados: fundo âmbar a 10 %, borda a '
-        '35 %, texto #92400E a 13 px, fora de cartão', (t) async {
+    testWidgets('a faixa de dados desatualizados: fundo e borda de atenção, '
+        'texto de atenção a 13 px, fora de cartão', (t) async {
       final repo = await _repoWith(
         _FakeRemoteApi(error: const ApiTimeoutError()),
         [_collectionDone(), _delivery()],
@@ -661,7 +667,7 @@ void main() {
       await _pump(t, repo);
 
       final texto = t.widget<Text>(find.text(_desatualizado));
-      expect(texto.style?.color, const Color(0xFF92400E));
+      expect(texto.style?.color, PsCores.claro.atencao);
       expect(texto.style?.fontSize, 13);
       expect(
         find.ancestor(
@@ -681,11 +687,8 @@ void main() {
             .first,
       );
       final deco = faixa.decoration! as BoxDecoration;
-      expect(deco.color, const Color(0xFFD97706).withValues(alpha: 0.10));
-      expect(
-        (deco.border! as Border).top.color,
-        const Color(0xFFD97706).withValues(alpha: 0.35),
-      );
+      expect(deco.color, PsCores.claro.atencaoFundo);
+      expect((deco.border! as Border).top.color, PsCores.claro.atencao);
     });
   });
 

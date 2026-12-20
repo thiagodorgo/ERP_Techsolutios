@@ -382,7 +382,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('Localizacao operacional'), findsOneWidget);
+      expect(find.text('Localização operacional'), findsOneWidget);
       expect(
         find.textContaining('nada é capturado com o app fechado ou minimizado'),
         findsOneWidget,
@@ -415,8 +415,8 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.textContaining('Ultimo envio'), findsOneWidget);
-      await tester.tap(find.text('Enviar localizacao agora'));
+      expect(find.textContaining('Último envio'), findsOneWidget);
+      await tester.tap(find.text('Enviar localização agora'));
       await tester.pumpAndSettle();
 
       expect(service.captureCalls, 1);
@@ -441,19 +441,18 @@ void main() {
       expect(find.text('OS'), findsWidgets);
     });
 
-    testWidgets('21. botao Mapa da OS abre /field-map', (tester) async {
+    testWidgets('21. botao Mapa sumiu do detalhe da OS (emenda EM-SEM-MAPA)', (
+      tester,
+    ) async {
       await tester.pumpWidget(
         _wrapRouter(initialLocation: '/work-orders/wo-local-105'),
       );
       await tester.pumpAndSettle();
 
-      final mapButton = find.byKey(const Key('work-order-map-action'));
-      await tester.scrollUntilVisible(mapButton, 200);
-      await tester.pumpAndSettle();
-      await tester.tap(mapButton);
-      await tester.pumpAndSettle();
-
-      expect(find.text('Mapa operacional'), findsOneWidget);
+      // A emenda B-APP-ABRIR-GPS/EM-SEM-MAPA removeu o botão "Mapa" da
+      // tela de detalhe da OS; a rota /field-map (teste 20) permanece.
+      expect(find.byKey(const Key('work-order-map-action')), findsNothing);
+      expect(find.text('Mapa'), findsNothing);
     });
   });
 

@@ -18,7 +18,7 @@ import '../../../core/sync/pending_count_provider.dart';
 import '../../../core/sync/sync_models.dart';
 import '../../../core/sync/sync_providers.dart';
 import '../../../core/sync/sync_user_scope.dart';
-import '../../../shared/theme/erp_mobile_theme.dart';
+import '../../../shared/theme/ps_cores.dart';
 import '../../../shared/ui/erp_components.dart';
 import '../../../shared/ui/erp_scaffold.dart';
 import '../../../shared/ui/mobile_kit.dart';
@@ -26,6 +26,7 @@ import '../../../shared/ui/organization_avatar.dart';
 import '../data/other_patios_calls.dart';
 import '../data/work_order_repository.dart';
 import '../domain/work_order_models.dart';
+import 'field_dispatch_inbox.dart';
 
 // ---------------------------------------------------------------------------
 // B-APP-ORG-2 (A2; Emendas 1.8 §3.3 e §5.2, 1.8.2 §4.3): a seção "Outros
@@ -66,7 +67,7 @@ extension _WoGroupX on _WoGroup {
     _WoGroup.all => 'Todas',
     _WoGroup.scheduled => 'Agendadas',
     _WoGroup.field => 'Em campo',
-    _WoGroup.done => 'Concluidas',
+    _WoGroup.done => 'Concluídas',
   };
 
   bool matches(WorkOrderStatus s) => switch (this) {
@@ -104,6 +105,7 @@ class _WorkOrderListScreenState extends ConsumerState<WorkOrderListScreen> {
   _WoGroup _group = _WoGroup.all;
   WorkOrderPriority? _priority;
   String _query = '';
+  int _dispatchInboxToken = 0;
   final _searchController = TextEditingController();
   WorkOrderRepository? _repo;
 
@@ -300,10 +302,7 @@ class _WorkOrderListScreenState extends ConsumerState<WorkOrderListScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         key: const Key('troca-pendencias'),
-        icon: const Icon(
-          Icons.cloud_upload_outlined,
-          color: ErpMobileTheme.warningInk,
-        ),
+        icon: Icon(Icons.cloud_upload_outlined, color: context.psCores.atencao),
         title: Text(
           '${pending == 1 ? 'Envio pendente' : 'Envios pendentes'} em '
           '$activeName',
@@ -460,8 +459,8 @@ class _WorkOrderListScreenState extends ConsumerState<WorkOrderListScreen> {
       floatingActionButton: canCreate
           ? FloatingActionButton.extended(
               onPressed: () => context.go('/work-orders/new'),
-              backgroundColor: ErpMobileTheme.primary,
-              foregroundColor: Colors.white,
+              backgroundColor: context.psCores.acao,
+              foregroundColor: context.psCores.sobreAcao,
               icon: const Icon(Icons.add),
               label: const Text('Nova OS'),
             )
@@ -472,6 +471,7 @@ class _WorkOrderListScreenState extends ConsumerState<WorkOrderListScreen> {
           final filtered = _applyFilters(repo.workOrders);
           return RefreshIndicator(
             onRefresh: () async {
+              setState(() => _dispatchInboxToken++);
               await Future.wait<void>([repo.refresh(), _loadOthers()]);
             },
             child: Column(
@@ -495,6 +495,8 @@ class _WorkOrderListScreenState extends ConsumerState<WorkOrderListScreen> {
                     !repo.isPulling &&
                     repo.lastPullError == null)
                   const _LocalCacheBanner(),
+                // B-APP-ACEITE-DESPACHO — a OS que a central mandou e espera resposta.
+                FieldDispatchInbox(refreshToken: _dispatchInboxToken),
 
                 // Filtros de estado (chips fieis ao prototipo)
                 SingleChildScrollView(
@@ -521,25 +523,25 @@ class _WorkOrderListScreenState extends ConsumerState<WorkOrderListScreen> {
                   child: TextField(
                     controller: _searchController,
                     onChanged: (v) => setState(() => _query = v),
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 13.5,
-                      color: ErpMobileTheme.ink,
+                      color: context.psCores.texto,
                     ),
                     decoration: InputDecoration(
-                      hintText: 'Buscar OS, cliente ou endereco...',
-                      hintStyle: const TextStyle(
-                        color: ErpMobileTheme.inkFaint,
+                      hintText: 'Buscar OS, cliente ou endereço...',
+                      hintStyle: TextStyle(
+                        color: context.psCores.textoMudo,
                         fontSize: 13.5,
                       ),
-                      prefixIcon: const Icon(
+                      prefixIcon: Icon(
                         Icons.search_outlined,
                         size: 19,
-                        color: ErpMobileTheme.inkFaint,
+                        color: context.psCores.textoMudo,
                       ),
                       suffixIcon: _query.isNotEmpty
                           ? IconButton(
                               icon: const Icon(Icons.clear, size: 18),
-                              color: ErpMobileTheme.inkFaint,
+                              color: context.psCores.textoMudo,
                               onPressed: () {
                                 _searchController.clear();
                                 setState(() => _query = '');
@@ -547,18 +549,14 @@ class _WorkOrderListScreenState extends ConsumerState<WorkOrderListScreen> {
                             )
                           : null,
                       filled: true,
-                      fillColor: Colors.white,
+                      fillColor: context.psCores.superficie,
                       border: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(12),
-                        borderSide: const BorderSide(
-                          color: ErpMobileTheme.cardBorder,
-                        ),
+                        borderSide: BorderSide(color: context.psCores.borda),
                       ),
                       enabledBorder: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(12),
-                        borderSide: const BorderSide(
-                          color: ErpMobileTheme.cardBorder,
-                        ),
+                        borderSide: BorderSide(color: context.psCores.borda),
                       ),
                       contentPadding: const EdgeInsets.symmetric(vertical: 10),
                       isDense: true,
@@ -574,12 +572,12 @@ class _WorkOrderListScreenState extends ConsumerState<WorkOrderListScreen> {
                   ),
                   child: Row(
                     children: [
-                      const Text(
+                      Text(
                         'Prioridade:',
                         style: TextStyle(
                           fontSize: 12.5,
                           fontWeight: FontWeight.w600,
-                          color: ErpMobileTheme.inkMuted,
+                          color: context.psCores.textoMudo,
                         ),
                       ),
                       const SizedBox(width: 8),
@@ -587,10 +585,10 @@ class _WorkOrderListScreenState extends ConsumerState<WorkOrderListScreen> {
                         value: _priority,
                         hint: const Text('Todas'),
                         isDense: true,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 12.5,
                           fontWeight: FontWeight.w600,
-                          color: ErpMobileTheme.ink,
+                          color: context.psCores.texto,
                         ),
                         underline: const SizedBox.shrink(),
                         items: [
@@ -621,7 +619,7 @@ class _WorkOrderListScreenState extends ConsumerState<WorkOrderListScreen> {
                                 repo.workOrders.isEmpty)
                               EmptyState(
                                 icon: Icons.cloud_off_outlined,
-                                title: 'Nao foi possivel carregar ordens',
+                                title: 'Não foi possível carregar ordens',
                                 message: repo.lastPullError!,
                                 action: TextButton.icon(
                                   onPressed: () => repo.refresh(),
@@ -650,7 +648,7 @@ class _WorkOrderListScreenState extends ConsumerState<WorkOrderListScreen> {
                                         _group != _WoGroup.all ||
                                         _priority != null
                                     ? 'Nenhuma OS corresponde aos filtros selecionados.'
-                                    : 'Voce ainda nao possui ordens atribuidas.',
+                                    : 'Você ainda não possui ordens atribuídas.',
                               ),
                             if (others != null)
                               Padding(
@@ -782,9 +780,9 @@ class _WorkOrderListScreenState extends ConsumerState<WorkOrderListScreen> {
         Container(
           margin: const EdgeInsets.only(bottom: 10),
           decoration: BoxDecoration(
-            color: ErpMobileTheme.surface,
+            color: context.psCores.superficie,
             borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: ErpMobileTheme.cardBorder),
+            border: Border.all(color: context.psCores.borda),
           ),
           clipBehavior: Clip.antiAlias,
           child: Semantics(
@@ -814,18 +812,18 @@ class _WorkOrderListScreenState extends ConsumerState<WorkOrderListScreen> {
                               block.tenantName,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 14.5,
                                 fontWeight: FontWeight.w800,
-                                color: ErpMobileTheme.ink,
+                                color: context.psCores.texto,
                               ),
                             ),
                             const SizedBox(height: 2),
                             Text(
                               summary,
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 12,
-                                color: ErpMobileTheme.inkMuted,
+                                color: context.psCores.textoMudo,
                               ),
                             ),
                             if (pending > 0 ||
@@ -853,9 +851,9 @@ class _WorkOrderListScreenState extends ConsumerState<WorkOrderListScreen> {
                           ],
                         ),
                       ),
-                      const Icon(
+                      Icon(
                         Icons.chevron_right,
-                        color: ErpMobileTheme.inkFaint,
+                        color: context.psCores.textoMudo,
                       ),
                     ],
                   ),
@@ -875,9 +873,9 @@ class _WorkOrderListScreenState extends ConsumerState<WorkOrderListScreen> {
             padding: const EdgeInsets.fromLTRB(4, 0, 4, 12),
             child: Text(
               'Nenhum chamado aberto em ${block.tenantName} para você.',
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 12.5,
-                color: ErpMobileTheme.inkMuted,
+                color: context.psCores.textoMudo,
               ),
             ),
           )
@@ -932,11 +930,11 @@ class _WorkOrderListScreenState extends ConsumerState<WorkOrderListScreen> {
   }
 
   Color _accentForTone(String tone) => switch (tone) {
-    'danger' => ErpMobileTheme.danger,
-    'warning' => ErpMobileTheme.warning,
-    'success' => ErpMobileTheme.success,
-    'info' => ErpMobileTheme.info,
-    _ => ErpMobileTheme.inkFaint,
+    'danger' => context.psCores.erro,
+    'warning' => context.psCores.atencao,
+    'success' => context.psCores.sucesso,
+    'info' => context.psCores.informacao,
+    _ => context.psCores.textoMudo,
   };
 
   String _fmtDate(DateTime dt) =>
@@ -956,7 +954,7 @@ class _ListHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      color: Colors.white,
+      color: context.psCores.superficie,
       width: double.infinity,
       padding: EdgeInsets.fromLTRB(
         16,
@@ -964,12 +962,12 @@ class _ListHeader extends StatelessWidget {
         16,
         12,
       ),
-      child: const Text(
-        'Ordens de Servico',
+      child: Text(
+        'Ordens de Serviço',
         style: TextStyle(
           fontSize: 20,
           fontWeight: FontWeight.w800,
-          color: ErpMobileTheme.ink,
+          color: context.psCores.texto,
         ),
       ),
     );
@@ -999,10 +997,10 @@ class _FilterChip extends StatelessWidget {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
         decoration: BoxDecoration(
-          color: active ? ErpMobileTheme.primary : Colors.white,
+          color: active ? context.psCores.link : context.psCores.superficie,
           borderRadius: BorderRadius.circular(99),
           border: Border.all(
-            color: active ? ErpMobileTheme.primary : ErpMobileTheme.cardBorder,
+            color: active ? context.psCores.link : context.psCores.borda,
           ),
         ),
         child: Text(
@@ -1010,7 +1008,9 @@ class _FilterChip extends StatelessWidget {
           style: TextStyle(
             fontSize: 12.5,
             fontWeight: active ? FontWeight.w700 : FontWeight.w600,
-            color: active ? Colors.white : const Color(0xFF475569),
+            color: active
+                ? context.psCores.superficie
+                : context.psCores.textoMudo,
           ),
         ),
       ),
@@ -1034,22 +1034,18 @@ class _PullErrorBanner extends StatelessWidget {
       margin: const EdgeInsets.fromLTRB(16, 10, 16, 0),
       padding: const EdgeInsets.all(11),
       decoration: BoxDecoration(
-        color: const Color(0xFFFEF2F2),
+        color: context.psCores.erroFundo,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: const Color(0xFFFECACA)),
+        border: Border.all(color: context.psCores.erro),
       ),
       child: Row(
         children: [
-          const Icon(
-            Icons.cloud_off_outlined,
-            size: 18,
-            color: ErpMobileTheme.danger,
-          ),
+          Icon(Icons.cloud_off_outlined, size: 18, color: context.psCores.erro),
           const SizedBox(width: 8),
           Expanded(
             child: Text(
               message,
-              style: const TextStyle(fontSize: 12.5, color: Color(0xFF991B1B)),
+              style: TextStyle(fontSize: 12.5, color: context.psCores.erro),
             ),
           ),
           TextButton(onPressed: onRetry, child: const Text('Tentar novamente')),
@@ -1070,22 +1066,15 @@ class _LastUpdatedBanner extends StatelessWidget {
     final m = at.toLocal().minute.toString().padLeft(2, '0');
     return Container(
       width: double.infinity,
-      color: Colors.white,
+      color: context.psCores.superficie,
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 5),
       child: Row(
         children: [
-          const Icon(
-            Icons.sync_outlined,
-            size: 14,
-            color: ErpMobileTheme.success,
-          ),
+          Icon(Icons.sync_outlined, size: 14, color: context.psCores.sucesso),
           const SizedBox(width: 6),
           Text(
             'Atualizado as $h:$m',
-            style: const TextStyle(
-              fontSize: 11,
-              color: ErpMobileTheme.inkMuted,
-            ),
+            style: TextStyle(fontSize: 11, color: context.psCores.textoMudo),
           ),
         ],
       ),
@@ -1103,17 +1092,21 @@ class _LocalCacheBanner extends StatelessWidget {
       margin: const EdgeInsets.fromLTRB(16, 10, 16, 0),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
       decoration: BoxDecoration(
-        color: const Color(0xFFEFF6FF),
+        color: context.psCores.informacaoFundo,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: const Color(0xFFBFDBFE)),
+        border: Border.all(color: context.psCores.informacao),
       ),
-      child: const Row(
+      child: Row(
         children: [
-          Icon(Icons.storage_outlined, size: 14, color: ErpMobileTheme.info),
+          Icon(
+            Icons.storage_outlined,
+            size: 14,
+            color: context.psCores.informacao,
+          ),
           SizedBox(width: 6),
           Text(
             'Mostrando dados salvos neste aparelho.',
-            style: TextStyle(fontSize: 11.5, color: Color(0xFF1E40AF)),
+            style: TextStyle(fontSize: 11.5, color: context.psCores.informacao),
           ),
         ],
       ),
@@ -1132,14 +1125,14 @@ class _OtherPatiosLoading extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return const Column(
+    return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Padding(
           padding: EdgeInsets.only(bottom: 8),
           child: Text(
             'Buscando os chamados dos outros pátios…',
-            style: TextStyle(fontSize: 12.5, color: ErpMobileTheme.inkMuted),
+            style: TextStyle(fontSize: 12.5, color: context.psCores.textoMudo),
           ),
         ),
         MobileSkeletonList(
@@ -1202,10 +1195,10 @@ class _OtherPatioSwitching extends StatelessWidget {
         children: [
           Text(
             'Entrando em $target',
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 14,
               fontWeight: FontWeight.w800,
-              color: ErpMobileTheme.ink,
+              color: context.psCores.texto,
             ),
           ),
           const SizedBox(height: 6),

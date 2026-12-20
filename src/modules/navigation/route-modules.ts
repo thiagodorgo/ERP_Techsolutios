@@ -107,6 +107,8 @@ export const ROUTE_MODULE_PREFIXES: Readonly<Record<string, readonly string[]>> 
   "cycle-counts": ["inventory"],
   "fuel-logs": ["vehicles"],
   "maintenance-orders": ["vehicles"],
+  // B-FROTA-COMPRAS fatia (b) — cotação de compra da frota: mesmo módulo da manutenção (Frota).
+  "purchase-quotes": ["vehicles"],
   "fines": ["vehicles"],
   "insurance-policies": ["vehicles"],
   "damages": ["vehicles"],
@@ -216,6 +218,8 @@ export const ROUTE_MODULE_OVERRIDES: readonly RouteOverride[] = [
   { pattern: "/mobile/technician/stock", modules: ["inventory"] },
   { pattern: "/mobile/sync/inventory-actions", modules: ["inventory"] },
   { pattern: "/mobile/sync/expense-actions", modules: ["expense_management"] },
+  // B-APP-ACEITE-DESPACHO — a resposta do técnico ao despacho é da Operação de Campo, como `/operations/dispatches`.
+  { pattern: "/mobile/sync/dispatch-actions", modules: ["field_operations"] },
   { pattern: "/mobile/telemetry", modules: ["telemetry"] },
 ];
 

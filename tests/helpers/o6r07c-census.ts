@@ -481,7 +481,7 @@ export function classificar(c3: any, s3: any, snap: Instantaneo | null): Classif
   }
   for (const p of s3.pares) {
     const k = "PAR " + p.lote + " · " + p.type;
-    vivas.set(k, { k, n: 1, tipo: "PAR", p, prop: /^work_order(_material)?[.]/.test(p.type) || /^checklist/.test(p.type) || /^evidence[.]work_order_/.test(p.type), semAlcance: !p.field_technician.alcanca && !p.technician.alcanca });
+    vivas.set(k, { k, n: 1, tipo: "PAR", p, prop: /^work_order(_material)?[.]/.test(p.type) || /^checklist/.test(p.type) || /^evidence[.]work_order_/.test(p.type) || /^field_dispatch_/.test(p.type), semAlcance: !p.field_technician.alcanca && !p.technician.alcanca });
   }
   function porRegra(v: any): string {
     if (v.tipo === "MIDDLEWARE" || v.tipo === "ROTEADOR" || v.tipo === "SUBAPP") return v.tipo;
@@ -509,6 +509,9 @@ export function classificar(c3: any, s3: any, snap: Instantaneo | null): Classif
       if (v.semAlcance) return "OS·SEM-ALCANCE";
       if (/^work_order(_material)?[.]/.test(t)) return "OS·07c-a";
       if (/^checklist/.test(t)) return "VISTORIA·ESCOPO";
+      // B-APP-ACEITE-DESPACHO: a resposta do técnico ao despacho (aceitar/recusar) é guardada pelo ALVO do despacho — o
+      // operador gravado nele (CAS em status + operator_user_id), a mesma régua de `PATCH …/dispatches/:dispatchId/status`.
+      if (/^field_dispatch_/.test(t)) return "DESPACHO·ALVO";
       return "EVIDENCIA-OS·ESCOPO";
     }
     if (/^expense_/.test(t)) return "R";

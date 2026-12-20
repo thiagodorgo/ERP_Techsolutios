@@ -3,8 +3,8 @@
 // vazias e os 4 modelos de pátio semeados do catálogo exportado (E3.4).
 // T-A12, T-A12s, T-A12t, T-A13, T-A14, T-A17v, T-A17r, T-A17c, T-A17p, T-A18, T-A19, T-04, T-06.
 // Fixtures geradas do catálogo, sem dado de pessoa; snapshotDate fixo "2026-12-01"; sem relógio,
-// sem skip, sem repetição por tentativa; a única pausa é a da barreira causal do T-A17c (declarada
-// no diário, item 18 da bateria).
+// sem skip, sem repetição por tentativa; o T-A17c estaciona a 1ª carga num portão do próprio teste,
+// sem trava de banco (EM-959-TA17C).
 
 import "dotenv/config";
 
@@ -31,6 +31,7 @@ import { legacyIssueKeyRef } from "../src/modules/legacy-import/legacy-import-is
 import { LEGACY_M02_TABLE_SPECS } from "../src/modules/legacy-import/importers/m02.js";
 import { compileLegacyColumnPlan, type LegacyColumnInventoryRow } from "../src/modules/legacy-import/legacy-column-plan.js";
 import { PrismaLegacyImportRepository } from "../src/modules/legacy-import/legacy-import-prisma.repository.js";
+import { LegacyImportInProgressError } from "../src/modules/legacy-import/legacy-import-lease.js";
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 
 const connectionString = process.env.DATABASE_URL;
@@ -550,12 +551,12 @@ if (!connectionString) {
     assert.equal(await ctx.admin.checklistRun.count({ where: { tenant_id: ctx.tenantId } }), 1);
   });
 
-  // ── T-A17c — colisão simultânea com BARREIRA CAUSAL (E4.5; sem sleep como prova) ──
+  // ── T-A17c — 2ª carga da mesma organização recusada pela lease (EM-959-TA17C; sem trava de banco) ──
 
   test(
-    "B-LEG-M02-15a T-A17c: duas execuções simultâneas da mesma origem convergem para 1 acervo, 1 mapa e 1 run por origem",
-    { timeout: 600_000 },
-    async (t) => {
+    "B-LEG-M02-15a T-A17c: segunda carga da mesma organização é recusada pela lease e a seguinte converge para 1 acervo, 1 mapa e 1 run por origem",
+    { timeout: 180_000 },
+    async () => {
       const ctx = await prepare("ta17c");
       const processId = await seedProcess(ctx);
       await seedVehicleMap(ctx, "100", processId);
@@ -567,66 +568,119 @@ if (!connectionString) {
 
       const roleOne = await ctx.newRole();
       const roleTwo = await ctx.newRole();
-      const runnerOne = new LegacyImportBatchRunner(new PrismaLegacyImportRepository(roleOne.client));
+
+      // Portão do PRÓPRIO teste, antes do método real: nenhuma transação aberta nem linha travada
+      // enquanto a 1ª carga está parada (depois do commitTable, com a lease vigente).
+      let reachedResolve!: () => void;
+      const reached = new Promise<void>((resolve) => { reachedResolve = resolve; });
+      let gateResolve!: () => void;
+      const gate = new Promise<void>((resolve) => { gateResolve = resolve; });
+      class GatedRepo extends PrismaLegacyImportRepository {
+        override async projectM02Inspections(...args: Parameters<PrismaLegacyImportRepository["projectM02Inspections"]>) {
+          reachedResolve();
+          await gate;
+          return super.projectM02Inspections(...args);
+        }
+      }
+      const runnerOne = new LegacyImportBatchRunner(new GatedRepo(roleOne.client));
       const runnerTwo = new LegacyImportBatchRunner(new PrismaLegacyImportRepository(roleTwo.client));
-      const roleNames = [roleOne.roleName, roleTwo.roleName];
 
-      let firstRun!: Promise<unknown>;
-      let secondRun!: Promise<unknown>;
-      const barrier = await ctx.admin.$transaction(
-        async (tx) => {
-          // Trava de relação: leitura livre, escrita em legacy_inspection_maps espera. As duas execuções
-          // leem os mapas (vazios) antes de qualquer uma gravar — é isso que a barreira prova.
-          await tx.$executeRawUnsafe('LOCK TABLE "legacy_inspection_maps" IN SHARE ROW EXCLUSIVE MODE');
-          firstRun = runnerOne.run(m02Input(ctx.tenantId, tables));
-          secondRun = runnerTwo.run(m02Input(ctx.tenantId, tables));
-          firstRun.catch(() => undefined);
-          secondRun.catch(() => undefined);
+      // Lotes da carga (o lote-semente do arnês fica de fora da contagem).
+      const loadBatches = () =>
+        ctx.admin.legacyImportBatch.findMany({ where: { tenant_id: ctx.tenantId, id: { not: ctx.seedBatchId } } });
+      const readLease = () =>
+        ctx.admin.$queryRaw<Array<{ import_batch_id: string; owner_token: string; generation: bigint; vigente: boolean }>>`
+          SELECT import_batch_id::text AS import_batch_id, owner_token::text AS owner_token, generation,
+                 (expires_at > clock_timestamp()) AS vigente
+            FROM legacy_import_tenant_leases
+           WHERE tenant_id = ${ctx.tenantId}::uuid
+        `;
+      const snapshot = async () => ({
+        batches: (await loadBatches()).length,
+        historicalRecord: await ctx.admin.historicalRecord.count({ where: { tenant_id: ctx.tenantId } }),
+        legacyInspectionMap: await ctx.admin.legacyInspectionMap.count({ where: { tenant_id: ctx.tenantId } }),
+        checklistRun: await ctx.admin.checklistRun.count({ where: { tenant_id: ctx.tenantId } }),
+        impoundProcessChecklistLink: await ctx.admin.impoundProcessChecklistLink.count({ where: { tenant_id: ctx.tenantId } }),
+        checklistRunAnswer: await ctx.admin.checklistRunAnswer.count({ where: { tenant_id: ctx.tenantId } }),
+        legacyImportIssue: await ctx.admin.legacyImportIssue.count({ where: { tenant_id: ctx.tenantId } }),
+        leases: (await readLease()).length,
+      });
 
-          const deadline = Date.now() + 60_000;
-          for (;;) {
-            const waiting = await tx.$queryRaw<{ usename: string; locktype: string; relname: string | null }[]>`
-              SELECT activity.usename::text AS usename, locks.locktype::text AS locktype, relation.relname::text AS relname
-              FROM pg_locks AS locks
-              JOIN pg_stat_activity AS activity ON activity.pid = locks.pid
-              LEFT JOIN pg_class AS relation ON relation.oid = locks.relation
-              WHERE locks.granted = false AND activity.usename::text = ANY(${roleNames})
-            `;
-            const waitsOnMaps = (name: string): boolean =>
-              waiting.some((row) => row.usename === name && row.locktype === "relation" && row.relname === "legacy_inspection_maps");
-            const waitsOnSomething = (name: string): boolean => waiting.some((row) => row.usename === name);
-            if (
-              (waitsOnMaps(roleOne.roleName) && waitsOnSomething(roleTwo.roleName)) ||
-              (waitsOnMaps(roleTwo.roleName) && waitsOnSomething(roleOne.roleName))
-            ) {
-              return waiting;
-            }
-            if (Date.now() > deadline) throw new Error("a barreira não se formou");
-            await new Promise((resolve) => setTimeout(resolve, 250));
-          }
-        },
-        { timeout: 120_000, maxWait: 30_000 },
-      );
-      assert.ok(barrier.length >= 2, "as duas execuções estavam esperando trava ao mesmo tempo");
-      t.diagnostic(`barreira T-A17c: ${JSON.stringify(barrier)}`);
+      const firstRun = runnerOne.run(m02Input(ctx.tenantId, tables));
+      firstRun.catch(() => undefined);
+      try {
+        let deadline: ReturnType<typeof setTimeout> | undefined;
+        await Promise.race([
+          reached,
+          new Promise<never>((_resolve, reject) => {
+            deadline = setTimeout(() => reject(new Error("a 1ª carga não chegou ao M02")), 60_000);
+          }),
+        ]).finally(() => clearTimeout(deadline));
 
-      const settled = await Promise.allSettled([firstRun, secondRun]);
-      assert.ok(
-        settled.some((result) => result.status === "fulfilled"),
-        "ao menos uma das duas execuções terminou",
-      );
-      for (const result of settled) {
-        if (result.status === "fulfilled") continue;
-        const message = String((result.reason as { message?: string })?.message ?? result.reason);
-        assert.match(message, /Unique constraint|duplicate key|P2002/i, `a colisão falha só por unicidade: ${message}`);
+        // A lease é a causa: 1 linha, do lote da 1ª carga, geração 1, vigente pelo relógio do banco.
+        const [batchOne, ...otherBatches] = await loadBatches();
+        assert.ok(batchOne, "o lote da 1ª carga existe");
+        assert.equal(otherBatches.length, 0, "só o lote da 1ª carga neste ponto");
+        const leaseBefore = await readLease();
+        assert.equal(leaseBefore.length, 1, "exatamente 1 lease da organização");
+        assert.equal(leaseBefore[0]!.import_batch_id, batchOne.id, "a lease é do lote da 1ª carga");
+        assert.equal(leaseBefore[0]!.generation, 1n);
+        assert.equal(leaseBefore[0]!.vigente, true, "lease vigente por clock_timestamp()");
+        const before = await snapshot();
+        const batchOneBefore = {
+          rows_read: batchOne.rows_read,
+          rows_written: batchOne.rows_written,
+          rows_held: batchOne.rows_held,
+          state: batchOne.state,
+          checkpoint: JSON.stringify(batchOne.checkpoint),
+        };
+
+        // A 2ª carga da mesma organização é recusada na aquisição, sem esperar.
+        await assert.rejects(
+          runnerTwo.run(m02Input(ctx.tenantId, tables)),
+          (error: unknown) =>
+            error instanceof LegacyImportInProgressError || (error as Error).name === "LegacyImportInProgressError",
+        );
+
+        // Nada gravado pela 2ª: contagens idênticas, lease com o mesmo dono e geração, lote 1 intacto.
+        assert.deepEqual(await snapshot(), before, "a 2ª carga não grava nada");
+        const leaseAfter = await readLease();
+        assert.equal(leaseAfter.length, 1);
+        assert.deepEqual(
+          { batch: leaseAfter[0]!.import_batch_id, owner: leaseAfter[0]!.owner_token, generation: leaseAfter[0]!.generation },
+          { batch: leaseBefore[0]!.import_batch_id, owner: leaseBefore[0]!.owner_token, generation: leaseBefore[0]!.generation },
+          "a lease não troca de dono nem de geração",
+        );
+        const batchOneNow = await ctx.admin.legacyImportBatch.findUniqueOrThrow({ where: { id: batchOne.id } });
+        assert.deepEqual(
+          {
+            rows_read: batchOneNow.rows_read,
+            rows_written: batchOneNow.rows_written,
+            rows_held: batchOneNow.rows_held,
+            state: batchOneNow.state,
+            checkpoint: JSON.stringify(batchOneNow.checkpoint),
+          },
+          batchOneBefore,
+        );
+      } finally {
+        gateResolve();
       }
 
-      // A terceira execução (lote novo, mesma entrada) converge sem erro.
+      const first = (await firstRun) as { state: string; rows_read: bigint; rows_written: bigint; rows_held: bigint };
+      assert.equal(first.state, "done");
+      assert.equal(first.rows_read, 30n);
+      assert.equal(first.rows_written, 30n);
+      assert.equal(first.rows_held, 0n);
+      assert.equal((await readLease()).length, 0, "a lease foi liberada no fim da 1ª carga");
+
+      // A carga seguinte (lote novo, mesma entrada) converge sem erro.
       const third = await ctx.runner.run(m02Input(ctx.tenantId, tables));
       assert.equal(third.state, "done");
       assert.equal(third.rows_read, 30n);
       assert.equal(third.rows_written, 30n);
       assert.equal(third.rows_held, 0n);
+      assert.equal((await loadBatches()).length, 2, "lote 1 e lote 3; nenhum lote da 2ª carga");
+      assert.equal((await readLease()).length, 0, "nenhuma lease restante");
       assert.equal(await ctx.admin.historicalRecord.count({ where: { tenant_id: ctx.tenantId } }), 30, "1 acervo por origem");
       const maps = await ctx.admin.legacyInspectionMap.findMany({ where: { tenant_id: ctx.tenantId } });
       assert.equal(maps.length, 30, "1 mapa por origem");

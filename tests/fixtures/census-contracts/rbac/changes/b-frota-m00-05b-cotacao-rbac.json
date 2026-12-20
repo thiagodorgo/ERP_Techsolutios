@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "id": "b-frota-m00-05b-cotacao-rbac",
+  "reason": "B-FROTA-COMPRAS fatia (b): registra as identidades purchase_quotes:read, purchase_quotes:create e purchase_quotes:approve (cotação de compra: consultar o quadro comparativo; criar, editar, enviar e anular; aprovar ou rejeitar a cotação de outra pessoa) no contrato RBAC aprovado, catalog-only, logo após purchase_orders:create, SEM concedê-las por papel: nascem bloqueadas para super_admin, platform_admin e tenant_admin (DEFAULT_ADMIN_PERMISSIONS exclui as chaves); a concessão é explícita, por pessoa.",
+  "decisionRef": "D-DONO-1612-FROTA-COMPRAS",
+  "operations": [
+    { "kind": "catalog-only", "key": "purchase_quotes:read", "after": "purchase_orders:create" },
+    { "kind": "catalog-only", "key": "purchase_quotes:create", "after": "purchase_quotes:read" },
+    { "kind": "catalog-only", "key": "purchase_quotes:approve", "after": "purchase_quotes:create" }
+  ]
+}

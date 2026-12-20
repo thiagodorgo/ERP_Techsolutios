@@ -37,6 +37,7 @@ import '../features/location/ui/location_consent_screen.dart';
 import '../features/location/ui/location_gate_screen.dart';
 import '../features/prestador/ui/prestador_service_screen.dart';
 import '../features/prestador/ui/technician_stock_screen.dart';
+import '../features/work_orders/ui/field_dispatch_decision_screen.dart';
 import '../features/work_orders/ui/new_work_order_screen.dart';
 import '../features/work_orders/ui/work_order_approval_request_screen.dart';
 import '../features/work_orders/ui/work_order_conclusion_screen.dart';
@@ -245,6 +246,13 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         path: '/work-orders',
         builder: (context, state) => const WorkOrderListScreen(),
       ),
+      // B-APP-ACEITE-DESPACHO — a OS que a central mandou: aceitar ou recusar com motivo.
+      GoRoute(
+        path: '/received-work-orders/:dispatchId',
+        builder: (context, state) => FieldDispatchDecisionScreen(
+          dispatchId: state.pathParameters['dispatchId']!,
+        ),
+      ),
       GoRoute(
         path: '/work-orders/new',
         builder: (context, state) => const NewWorkOrderScreen(),
@@ -427,6 +435,13 @@ final appRouter = GoRouter(
     GoRoute(
       path: '/work-orders',
       builder: (context, state) => const WorkOrderListScreen(),
+    ),
+    // B-APP-ACEITE-DESPACHO — a OS que a central mandou: aceitar ou recusar com motivo.
+    GoRoute(
+      path: '/received-work-orders/:dispatchId',
+      builder: (context, state) => FieldDispatchDecisionScreen(
+        dispatchId: state.pathParameters['dispatchId']!,
+      ),
     ),
     GoRoute(
       path: '/work-orders/new',

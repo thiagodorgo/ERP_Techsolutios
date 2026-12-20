@@ -1,0 +1,274 @@
+import 'package:flutter/material.dart';
+
+import 'campo_kit.dart';
+
+/// Quem concluiu: guincho (com veículo) ou prestador (com equipamento).
+enum TipoAtendimento { guincho, prestador }
+
+/// Comissão mostrada na conclusão.
+enum ComissaoSituacao {
+  /// Valor confirmado pela central.
+  confirmada,
+
+  /// Estimativa (em cálculo, ou a conclusão ainda não chegou à central).
+  estimada,
+
+  /// O perfil não tem comissão: o cartão some.
+  semComissao,
+}
+
+/// B-LEG-M10-07 — Atendimento concluído (conclusao-guincho.png e
+/// conclusao-prestador.png aprovados, maquete 2affb3ba): cabeçalho com o
+/// selo do tipo, a comissão em destaque, distância e tempo, o resumo e o
+/// botão "OK".
+///
+/// Pendências de backend (no diário do bloco): comissão por OS logo após
+/// concluir (hoje o cálculo é por período) e distância/tempo porta a porta
+/// já somados.
+class AtendimentoConcluidoTela extends StatelessWidget {
+  const AtendimentoConcluidoTela({
+    required this.tipo,
+    required this.codigoOs,
+    required this.finalizadoEm,
+    required this.servico,
+    required this.cliente,
+    this.veiculo,
+    this.equipamento,
+    this.comissao = ComissaoSituacao.semComissao,
+    this.valorComissao,
+    this.detalheComissao,
+    this.distanciaKm,
+    this.tempo,
+    this.situacao = CampoSituacao.normal,
+    this.onOk,
+    this.onVerTrechos,
+    this.onVerTempo,
+    this.onVerFila,
+    this.onTentarDeNovo,
+    super.key,
+  });
+
+  final TipoAtendimento tipo;
+  final String codigoOs;
+  final String finalizadoEm;
+  final String servico;
+  final String cliente;
+  final CampoVeiculo? veiculo;
+  final String? equipamento;
+  final ComissaoSituacao comissao;
+  final String? valorComissao;
+  final String? detalheComissao;
+  final String? distanciaKm;
+  final String? tempo;
+  final CampoSituacao situacao;
+  final VoidCallback? onOk;
+  final VoidCallback? onVerTrechos;
+  final VoidCallback? onVerTempo;
+  final VoidCallback? onVerFila;
+  final VoidCallback? onTentarDeNovo;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final enviando =
+        situacao == CampoSituacao.fila || situacao == CampoSituacao.offline;
+    final falha = situacao == CampoSituacao.falha;
+    final tomIcone = enviando
+        ? CampoTom.pendente
+        : (falha ? CampoTom.erro : CampoTom.sucesso);
+    final cores = campoTom(context, tomIcone);
+    final titulo = enviando
+        ? 'Concluído no aparelho'
+        : (falha ? 'Conclusão não aceita' : 'Atendimento concluído');
+    final estimada = comissao == ComissaoSituacao.estimada || enviando || falha;
+
+    Widget metrica(
+      IconData icone,
+      String rotulo,
+      String valor,
+      String sub,
+      String semantica,
+      VoidCallback? onTap,
+    ) => Expanded(
+      child: Semantics(
+        button: true,
+        label: semantica,
+        excludeSemantics: true,
+        child: InkWell(
+          onTap: onTap ?? () {},
+          borderRadius: BorderRadius.circular(12),
+          child: CampoCartao(
+            margin: const EdgeInsets.symmetric(horizontal: 4),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(icone, size: 16),
+                    const SizedBox(width: 6),
+                    Expanded(child: Text(rotulo, style: t.labelMedium)),
+                    const Icon(Icons.chevron_right, size: 16),
+                  ],
+                ),
+                Text(
+                  valor,
+                  style: t.headlineSmall?.copyWith(fontWeight: FontWeight.w800),
+                ),
+                Text(sub, style: t.bodySmall),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+
+    return CampoTela(
+      situacao: situacao,
+      cabecalho: CampoCabecalho(
+        titulo: titulo,
+        subtitulo: '$codigoOs · finalizado $finalizadoEm',
+        selo: CampoSelo(
+          tipo == TipoAtendimento.guincho ? 'Guincho' : 'Prestador',
+          CampoTom.informacao,
+        ),
+        iconeInicio: Container(
+          width: 40,
+          height: 40,
+          decoration: BoxDecoration(color: cores.fundo, shape: BoxShape.circle),
+          child: Icon(
+            enviando
+                ? Icons.pending_actions_outlined
+                : (falha ? Icons.error_outline : Icons.check),
+            color: cores.frente,
+          ),
+        ),
+      ),
+      rotuloCarregando: 'Carregando o resumo',
+      onTentarDeNovo: onTentarDeNovo,
+      onVerFila: onVerFila,
+      corpo: [
+        CampoTopoSituacao(
+          situacao: situacao,
+          textoSemRede:
+              'Sem conexão. A conclusão, as fotos e a assinatura ficam guardadas no aparelho e vão quando a internet voltar.',
+          textoDesatualizado: 'O valor da comissão pode ter mudado na central.',
+        ),
+        if (falha)
+          const CampoCartaoSituacao(
+            tom: CampoTom.erro,
+            icone: Icons.error_outline,
+            titulo: 'A central não aceitou a conclusão',
+            texto:
+                'Nada foi perdido: a conclusão, as fotos e a assinatura seguem na fila, no aparelho.',
+          ),
+        if (comissao != ComissaoSituacao.semComissao)
+          CampoCartao(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(
+                      estimada ? Icons.schedule : Icons.payments_outlined,
+                      size: 16,
+                    ),
+                    const SizedBox(width: 6),
+                    Text('Sua comissão', style: t.labelLarge),
+                  ],
+                ),
+                Text(
+                  estimada
+                      ? '≈ ${valorComissao ?? '—'}'
+                      : (valorComissao ?? '—'),
+                  style: t.headlineMedium?.copyWith(
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                Text(
+                  estimada
+                      ? (comissao == ComissaoSituacao.estimada && !enviando
+                            ? 'Em cálculo na central · o valor final aparece aqui'
+                            : 'Estimativa · a central confirma depois de receber a conclusão')
+                      : (detalheComissao ?? ''),
+                  style: t.bodySmall,
+                ),
+              ],
+            ),
+          ),
+        if (distanciaKm != null || tempo != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Row(
+              children: [
+                if (distanciaKm != null)
+                  metrica(
+                    Icons.navigation_outlined,
+                    'Distância',
+                    distanciaKm!,
+                    'km · ver trechos',
+                    'Distância $distanciaKm km, ver trechos',
+                    onVerTrechos,
+                  ),
+                if (tempo != null)
+                  metrica(
+                    Icons.schedule,
+                    'Tempo',
+                    tempo!,
+                    'porta a porta · detalhes',
+                    'Tempo $tempo porta a porta, ver detalhes',
+                    onVerTempo,
+                  ),
+              ],
+            ),
+          ),
+        CampoCartao(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text('Resumo do atendimento', style: t.labelLarge),
+                  ),
+                  Text(
+                    codigoOs,
+                    style: t.labelLarge?.copyWith(fontFamily: 'monospace'),
+                  ),
+                ],
+              ),
+              CampoInfoLinha(
+                icone: Icons.build_outlined,
+                rotulo: 'Serviço',
+                valor: servico,
+              ),
+              CampoInfoLinha(
+                icone: Icons.apartment_outlined,
+                rotulo: 'Cliente',
+                valor: cliente,
+              ),
+              if (tipo == TipoAtendimento.guincho && veiculo != null)
+                CampoGradeVeiculo(veiculo!)
+              else if (equipamento != null)
+                CampoInfoLinha(
+                  icone: Icons.inventory_2_outlined,
+                  rotulo: 'Equipamento',
+                  valor: equipamento!,
+                ),
+              CampoInfoLinha(
+                icone: Icons.schedule,
+                rotulo: 'Finalizado em',
+                valor: finalizadoEm,
+              ),
+            ],
+          ),
+        ),
+      ],
+      rodape: CampoRodape(
+        nota: enviando
+            ? 'Pode seguir para a próxima OS: o envio acontece sozinho quando a internet voltar.'
+            : null,
+        botao: CampoBotaoPrincipal(rotulo: 'OK', onPressed: onOk ?? () {}),
+      ),
+    );
+  }
+}
