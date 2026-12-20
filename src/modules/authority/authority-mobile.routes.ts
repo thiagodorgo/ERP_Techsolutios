@@ -101,7 +101,7 @@ export function createAuthorityMobileRouter(
     });
   }
 
-  // Fallback 404 (método/verbo desconhecido na base /api/v1/mobile/authority). Falha fechado — "não é desta casa".
+  // Fallback 404 (método/verbo desconhecido na base /portal/v1/authority-mobile). Falha fechado — "não é desta casa".
   router.use((_request: Request, response: Response, _next: NextFunction) => {
     if (response.headersSent) return;
     response.status(404).json({ error: { code: "NOT_FOUND" } });

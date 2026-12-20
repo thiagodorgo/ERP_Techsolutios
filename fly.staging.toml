@@ -12,6 +12,7 @@
 #                           (regra geral: TODO ambiente com NODE_ENV=production, staging incluso, exige CORS_ORIGIN.)
 #   PORTAL_SESSION_SECRET → segredo PRÓPRIO da sessão do owner-portal (≠ JWT_SECRET do ERP)
 #   PORTAL_AUTHORITY_SESSION_SECRET → segredo PRÓPRIO da sessão do authority-portal (≠ ERP e ≠ owner)
+#   PORTAL_AUTHORITY_MOBILE_SESSION_SECRET → segredo PRÓPRIO da sessão MÓVEL da authority (≠ ERP, owner e authority-portal)
 #   PORTAL_LOG_SECRET     → segredo do HMAC do PortalAccessLog (≠ JWT_REFRESH_SECRET)
 #   PORTAL_TENANT_ID      → binding de organização do deploy do portal. NÃO é segredo, mas é o id de uma
 #                           organização real: fica fora do repositório por §2.8.

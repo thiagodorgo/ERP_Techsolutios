@@ -1,7 +1,6 @@
 import { createLogger } from "./infra/logging/logger.js";
 
-import { createApp } from "./app.js";
-import { createPortalApp } from "./portal-app.js";
+import { composeRuntimeApps } from "./runtime-apps.js";
 import { env } from "./config/env.js";
 import { assertRuntimeDatabaseRoleIfEnforced } from "./database/runtime-role.bootstrap.js";
 import { assertDatabaseSessionTimezoneUtc } from "./database/session-timezone.bootstrap.js";
@@ -19,7 +18,7 @@ async function main(): Promise<void> {
   await assertRuntimeDatabaseRoleIfEnforced({ logger });
   await assertDatabaseSessionTimezoneUtc({ logger });
   const coreSaasRuntime = await createCoreSaasService();
-  const app = createApp(coreSaasRuntime);
+  const { app, portalApp } = composeRuntimeApps(coreSaasRuntime);
 
   await startJobWorkerIfEnabled({ logger });
 
@@ -38,7 +37,6 @@ async function main(): Promise<void> {
   // Ω5P PR-16 (D-Ω5P-PORTAL-01) — sobe TAMBÉM o portal PÚBLICO num app/porta SEPARADOS (aditivo; não quebra o
   // core na :3000). Deployável como container próprio. O binding de tenant vem de PORTAL_TENANT_ID (ausente em dev
   // = o app sobe, mas as consultas falham fechado — sem vazar). Superfície isolada: nenhum middleware de auth do ERP.
-  const portalApp = createPortalApp();
   portalApp.listen(env.PORTAL_PORT, () => {
     logger.info(
       { port: env.PORTAL_PORT, env: env.NODE_ENV, tenantBound: env.PORTAL_TENANT_ID !== "" },

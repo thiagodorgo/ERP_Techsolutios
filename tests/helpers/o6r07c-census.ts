@@ -458,19 +458,8 @@ export function classificar(c3: any, s3: any, snap: Instantaneo | null): Classif
   // ui_preferences), alcança só o perfil do ator e não toca OS, vistoria, despacho nem evidência — mesmo critério
   // do POST /api/v1/mobile/location-consent. A permissão segue impound:read (operator lembra o filtro).
   N.add("ROTA PUT /api/v1/parties/process-filters/preferences");
-  // B-APP-AUTORIDADE-a — o BFF móvel da AUTORIDADE entra em N pela MESMA regra de `/mobile/bootstrap`: router próprio
-  // montado em /api/v1/mobile/authority ANTES do attachAuthenticatedActor (sessão JWE própria via X-Authority-Session),
-  // responde igual com e sem papel de campo e não toca OS, vistoria, despacho nem evidência. approve/reject/release
-  // FEcham em 403 FORBIDDEN por presença (deny-by-PRESENCE) — nunca alcançam dado de OS. challenge/bootstrap/logout
-  // resolvem a SESSÃO da autoridade, não um papel de campo.
-  for (const chave of [
-    "ROTA POST /api/v1/mobile/authority/challenge",
-    "ROTA POST /api/v1/mobile/authority/bootstrap",
-    "ROTA POST /api/v1/mobile/authority/logout",
-    "ROTA POST /api/v1/mobile/authority/approve",
-    "ROTA POST /api/v1/mobile/authority/reject",
-    "ROTA POST /api/v1/mobile/authority/release",
-  ]) N.add(chave);
+  // B-APP-AUTORIDADE R1 opção B: as rotas móveis saíram do app ERP e passaram ao portal público; portanto não
+  // pertencem mais ao censo desta aplicação.
   const lotes = new Set(s3.lotes);
   const vivas = new Map<string, any>();
   for (const [k, n] of Object.entries(c3.contagem)) vivas.set(k, { k, n, tipo: k.split(" ")[0] });

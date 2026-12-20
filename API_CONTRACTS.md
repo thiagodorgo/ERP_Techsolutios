@@ -141,20 +141,21 @@ posição ACEITA, pendurada no recibo dela; a quarentena guarda só o episódio,
 
 ### 2.1-ter App da Autoridade — login único e sessão móvel revogável (B-APP-AUTORIDADE-a)
 
-Router próprio montado em **`/api/v1/mobile/authority`** ANTES de `attachAuthenticatedActor` e do gate de módulo.
+Router próprio montado no portal público em **`/portal/v1/authority-mobile`**, fora do app ERP. O login único permanece
+em `POST /api/v1/auth/login`; os dois apps compartilham uma única instância do serviço no mesmo processo.
 A credencial da Autoridade **não vira ator ERP**: sem RBAC de organização, sem JWT do ERP.
 
-- `POST /api/v1/mobile/authority/challenge` → 200 `{data:{challengeId,salt,difficulty}}` · 429.
+- `POST /portal/v1/authority-mobile/challenge` → 200 `{data:{challengeId,salt,difficulty}}` · 429.
 - `POST /api/v1/auth/login` com corpo de Autoridade `{username,password,challengeId,solution}` (sem `email`) →
   200 `{data:{session,principal_kind:"authority",authorityName,locationNoticeRequired}}` · 400 `CHALLENGE_FAILED`
   (PoW forjado, reusado ou vencido) · 429 · 401 `AUTHENTICATION_FAILED` uniforme (inexistente ≡ senha errada ≡
   suspensa ≡ bloqueada). Corpo com `email` E `username` falha fechado em 401; corpo só com `email` segue o login ERP
   sem mudança.
-- `POST /api/v1/mobile/authority/bootstrap` (header `X-Authority-Session`) → 200
+- `POST /portal/v1/authority-mobile/bootstrap` (header `X-Authority-Session`) → 200
   `{data:{principal_kind:"authority",capabilities:["request_removal","my_requests","profile"],authorityName,unit,locationNoticeRequired}}`
   · 401 `SESSION_INVALID`.
-- `POST /api/v1/mobile/authority/logout` → 200 `{data:{revoked:true}}` (revoga o `jti` no servidor; idempotente) · 401.
-- `POST /api/v1/mobile/authority/{approve|reject|release}` → **403 `FORBIDDEN`** com ou sem sessão: o app nunca
+- `POST /portal/v1/authority-mobile/logout` → 200 `{data:{revoked:true}}` (revoga o `jti` no servidor; idempotente) · 401.
+- `POST /portal/v1/authority-mobile/{approve|reject|release}` → **403 `FORBIDDEN`** com ou sem sessão: o app nunca
   aprova nem libera. Qualquer outro caminho sob a base → 404 `NOT_FOUND`.
 - **Sessão:** JWE própria (audiência `erp-authority-mobile`, distinta de `erp-authority-portal`), TTL 30 dias, viva
   só enquanto a linha do `jti` em `authority_mobile_sessions` não tem `revoked_at` (tabela tenant-first, RLS FORCE).

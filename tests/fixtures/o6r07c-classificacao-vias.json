@@ -75,10 +75,6 @@
   "classe": "MIDDLEWARE",
   "n": 1
  },
- "MIDDLEWARE /api/v1/mobile/authority · (anônima)": {
-  "classe": "MIDDLEWARE",
-  "n": 1
- },
  "MIDDLEWARE /api/v1/navigation · (anônima)": {
   "classe": "MIDDLEWARE",
   "n": 2
@@ -2631,30 +2627,6 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
- "ROTA POST /api/v1/mobile/authority/approve": {
-  "classe": "N",
-  "n": 1
- },
- "ROTA POST /api/v1/mobile/authority/bootstrap": {
-  "classe": "N",
-  "n": 1
- },
- "ROTA POST /api/v1/mobile/authority/challenge": {
-  "classe": "N",
-  "n": 1
- },
- "ROTA POST /api/v1/mobile/authority/logout": {
-  "classe": "N",
-  "n": 1
- },
- "ROTA POST /api/v1/mobile/authority/reject": {
-  "classe": "N",
-  "n": 1
- },
- "ROTA POST /api/v1/mobile/authority/release": {
-  "classe": "N",
-  "n": 1
- },
  "ROTA POST /api/v1/mobile/checklist-runs": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -3192,10 +3164,6 @@
   "n": 1
  },
  "ROTEADOR /api/v1/maintenance-orders": {
-  "classe": "ROTEADOR",
-  "n": 1
- },
- "ROTEADOR /api/v1/mobile/authority": {
   "classe": "ROTEADOR",
   "n": 1
  },

@@ -11,7 +11,7 @@ import {
   mintAuthoritySession,
   request,
   seedCredential,
-  withMainApp,
+  withComposedApps,
 } from "./b-app-autoridade-a-harness.js";
 
 // ──────────────────────────────────────────────────────────────────────────────────────────────
@@ -25,12 +25,12 @@ test("T-03 contrato: capabilities = exatamente 3; forbidden = aprovação+libera
 });
 
 test("T-03 bootstrap: principal_kind authority + capabilities exatas do contrato (3, valores íntegros)", async () => {
-  const { service, repo, tenantId } = buildMobileHarness();
+  const { service, deps, repo, tenantId } = buildMobileHarness();
   await seedCredential(repo, tenantId, { username: "orgao.sp", password: "correct-horse-battery", authorityName: "Departamento XYZ" });
 
-  await withMainApp(service, async (baseUrl) => {
+  await withComposedApps(deps, async ({ portal }) => {
     const session = await mintAuthoritySession(service, { username: "orgao.sp", password: "correct-horse-battery", ip: "203.0.113.7" });
-    const bootstrap = await request(baseUrl, "/api/v1/mobile/authority/bootstrap", {
+    const bootstrap = await request(portal, "/portal/v1/authority-mobile/bootstrap", {
       method: "POST",
       headers: { "x-authority-session": session },
     });
@@ -46,10 +46,10 @@ test("T-03 bootstrap: principal_kind authority + capabilities exatas do contrato
 });
 
 test("T-03 proibição estrutural: approve/reject/release → 403 FORBIDDEN sem sessão (não depende de sessão)", async () => {
-  const { service } = buildMobileHarness();
-  await withMainApp(service, async (baseUrl) => {
+  const { deps } = buildMobileHarness();
+  await withComposedApps(deps, async ({ portal }) => {
     for (const action of AUTHORITY_MOBILE_FORBIDDEN_ACTIONS) {
-      const r = await request(baseUrl, `/api/v1/mobile/authority/${action}`, { method: "POST", body: {} });
+      const r = await request(portal, `/portal/v1/authority-mobile/${action}`, { method: "POST", body: {} });
       assert.equal(r.status, 403, `ação ${action} deve ser ESTRUTURALMENTE negada`);
       assert.equal((r.body as any).error.code, "FORBIDDEN");
     }
@@ -57,13 +57,13 @@ test("T-03 proibição estrutural: approve/reject/release → 403 FORBIDDEN sem 
 });
 
 test("T-03 sessão válida NÃO eleva privilégio: approve/reject/release → 403 FORBIDDEN", async () => {
-  const { service, repo, tenantId } = buildMobileHarness();
+  const { service, deps, repo, tenantId } = buildMobileHarness();
   await seedCredential(repo, tenantId, { username: "orgao.sp", password: "correct-horse-battery" });
 
-  await withMainApp(service, async (baseUrl) => {
+  await withComposedApps(deps, async ({ portal }) => {
     const session = await mintAuthoritySession(service, { username: "orgao.sp", password: "correct-horse-battery", ip: "203.0.113.7" });
     for (const action of AUTHORITY_MOBILE_FORBIDDEN_ACTIONS) {
-      const r = await request(baseUrl, `/api/v1/mobile/authority/${action}`, {
+      const r = await request(portal, `/portal/v1/authority-mobile/${action}`, {
         method: "POST",
         headers: { "x-authority-session": session },
         body: {},
@@ -75,13 +75,13 @@ test("T-03 sessão válida NÃO eleva privilégio: approve/reject/release → 40
 });
 
 test("T-03 rota fora do contrato: caminho móvel não registrado → 404 uniforme NOT_FOUND", async () => {
-  const { service, repo, tenantId } = buildMobileHarness();
+  const { service, deps, repo, tenantId } = buildMobileHarness();
   await seedCredential(repo, tenantId, { username: "orgao.sp", password: "correct-horse-battery" });
 
-  await withMainApp(service, async (baseUrl) => {
+  await withComposedApps(deps, async ({ portal }) => {
     const session = await mintAuthoritySession(service, { username: "orgao.sp", password: "correct-horse-battery", ip: "203.0.113.7" });
     for (const path of ["granular", "approvals", "nada", "reports"]) {
-      const r = await request(baseUrl, `/api/v1/mobile/authority/${path}`, {
+      const r = await request(portal, `/portal/v1/authority-mobile/${path}`, {
         method: "POST",
         headers: { "x-authority-session": session },
         body: {},

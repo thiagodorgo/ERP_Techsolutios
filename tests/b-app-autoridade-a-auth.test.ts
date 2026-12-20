@@ -10,7 +10,7 @@ import {
   request,
   seedCredential,
   sleep,
-  withMainApp,
+  withComposedApps,
 } from "./b-app-autoridade-a-harness.js";
 
 // ──────────────────────────────────────────────────────────────────────────────────────────────
@@ -22,9 +22,9 @@ import {
 // ──────────────────────────────────────────────────────────────────────────────────────────────
 
 test("T-01 challenge: emite desafio PoW com shape {challengeId,salt,difficulty}", async () => {
-  const { service } = buildMobileHarness();
-  await withMainApp(service, async (baseUrl) => {
-    const r = await request(baseUrl, "/api/v1/mobile/authority/challenge", { method: "POST", body: {} });
+  const { deps } = buildMobileHarness();
+  await withComposedApps(deps, async ({ portal }) => {
+    const r = await request(portal, "/portal/v1/authority-mobile/challenge", { method: "POST", body: {} });
     assert.equal(r.status, 200);
     const data = (r.body as { data: Record<string, unknown> }).data;
     assert.deepEqual(Object.keys(data).sort(), ["challengeId", "difficulty", "salt"].sort());
@@ -34,10 +34,10 @@ test("T-01 challenge: emite desafio PoW com shape {challengeId,salt,difficulty}"
 });
 
 test("T-01 login único: corpo sem email autentica autoridade e devolve principal_kind=authority + JWE opaca", async () => {
-  const { service, repo, tenantId } = buildMobileHarness();
+  const { deps, repo, tenantId } = buildMobileHarness();
   await seedCredential(repo, tenantId, { username: "orgao.sp", password: "correct-horse-battery", authorityName: "Departamento XYZ" });
-  await withMainApp(service, async (baseUrl) => {
-    const r = await mobileLoginFlow(baseUrl, { username: "orgao.sp", password: "correct-horse-battery" });
+  await withComposedApps(deps, async ({ erp, portal }) => {
+    const r = await mobileLoginFlow({ erp, portal }, { username: "orgao.sp", password: "correct-horse-battery" });
     assert.equal(r.status, 200);
     const data = (r.body as { data: Record<string, unknown> }).data;
     assert.equal(data.principal_kind, "authority");
@@ -48,34 +48,34 @@ test("T-01 login único: corpo sem email autentica autoridade e devolve principa
 });
 
 test("T-01 PoW: challenge forjado e reusado → 400 CHALLENGE_FAILED", async () => {
-  const { service } = buildMobileHarness();
-  await withMainApp(service, async (baseUrl) => {
-    const forged = await request(baseUrl, "/api/v1/auth/login", {
+  const { deps } = buildMobileHarness();
+  await withComposedApps(deps, async ({ erp, portal }) => {
+    const forged = await request(erp, "/api/v1/auth/login", {
       method: "POST",
       body: { username: "qualquer.org", password: "x", challengeId: "forjado", solution: "0" },
     });
     assert.equal(forged.status, 400);
     assert.equal((forged.body as any).error.code, "CHALLENGE_FAILED");
 
-    const ch = await request(baseUrl, "/api/v1/mobile/authority/challenge", { method: "POST", body: {} });
+    const ch = await request(portal, "/portal/v1/authority-mobile/challenge", { method: "POST", body: {} });
     const challenge = (ch.body as { data: { challengeId: string; salt: string; difficulty: number } }).data;
     const solution = solveChallenge(challenge.salt, challenge.difficulty);
     const body = { username: "qualquer.org", password: "senha", challengeId: challenge.challengeId, solution };
-    const first = await request(baseUrl, "/api/v1/auth/login", { method: "POST", body });
-    const second = await request(baseUrl, "/api/v1/auth/login", { method: "POST", body });
+    const first = await request(erp, "/api/v1/auth/login", { method: "POST", body });
+    const second = await request(erp, "/api/v1/auth/login", { method: "POST", body });
     assert.equal(first.status, 401, "PoW válido → chega à credencial (inexistente → 401 uniforme)");
     assert.equal(second.status, 400, "reuso do challenge consumido → CHALLENGE_FAILED");
   });
 });
 
 test("T-01 PoW: challenge EXPIRADO → 400 CHALLENGE_FAILED", async () => {
-  const { service } = buildMobileHarness({ challengeTtlMs: 30, minLatencyMs: 0 });
-  await withMainApp(service, async (baseUrl) => {
-    const ch = await request(baseUrl, "/api/v1/mobile/authority/challenge", { method: "POST", body: {} });
+  const { deps } = buildMobileHarness({ challengeTtlMs: 30, minLatencyMs: 0 });
+  await withComposedApps(deps, async ({ erp, portal }) => {
+    const ch = await request(portal, "/portal/v1/authority-mobile/challenge", { method: "POST", body: {} });
     const challenge = (ch.body as { data: { challengeId: string; salt: string; difficulty: number } }).data;
     const solution = solveChallenge(challenge.salt, challenge.difficulty);
     await sleep(60); // ultrapassa o ttl de 30ms
-    const r = await request(baseUrl, "/api/v1/auth/login", {
+    const r = await request(erp, "/api/v1/auth/login", {
       method: "POST",
       body: { username: "qualquer.org", password: "x", challengeId: challenge.challengeId, solution },
     });
@@ -85,17 +85,17 @@ test("T-01 PoW: challenge EXPIRADO → 400 CHALLENGE_FAILED", async () => {
 });
 
 test("T-01 enumeração: inexistente ≡ senha-errada ≡ suspenso ≡ bloqueado → 401 byte-idêntico", async () => {
-  const { service, repo, tenantId } = buildMobileHarness();
+  const { deps, repo, tenantId } = buildMobileHarness();
   await seedCredential(repo, tenantId, { username: "conta.ok", password: "senha-ok-9999" });
   await seedCredential(repo, tenantId, { username: "susp.org", password: "senha-susp-9999", status: "SUSPENDED" });
   const lockId = await seedCredential(repo, tenantId, { username: "orgao.sp", password: "correct-horse-battery" });
   await repo.applyFailedLogin(tenantId, lockId, 5, new Date(Date.now() + 3_600_000));
 
-  await withMainApp(service, async (baseUrl) => {
-    const absent = await mobileLoginFlow(baseUrl, { username: "nao.existe", password: "x" });
-    const wrong = await mobileLoginFlow(baseUrl, { username: "conta.ok", password: "senha-errada" });
-    const suspended = await mobileLoginFlow(baseUrl, { username: "susp.org", password: "senha-susp-9999" });
-    const locked = await mobileLoginFlow(baseUrl, { username: "orgao.sp", password: "correct-horse-battery" });
+  await withComposedApps(deps, async ({ erp, portal }) => {
+    const absent = await mobileLoginFlow({ erp, portal }, { username: "nao.existe", password: "x" });
+    const wrong = await mobileLoginFlow({ erp, portal }, { username: "conta.ok", password: "senha-errada" });
+    const suspended = await mobileLoginFlow({ erp, portal }, { username: "susp.org", password: "senha-susp-9999" });
+    const locked = await mobileLoginFlow({ erp, portal }, { username: "orgao.sp", password: "correct-horse-battery" });
 
     const uniform = JSON.stringify({ error: { code: "AUTHENTICATION_FAILED", message: "Usuário ou senha inválidos." } });
     for (const r of [absent, wrong, suspended, locked]) {
@@ -107,32 +107,32 @@ test("T-01 enumeração: inexistente ≡ senha-errada ≡ suspenso ≡ bloqueado
 });
 
 test("T-01 lockout: 3 senhas erradas travam; senha certa continua caindo em 401 uniforme", async () => {
-  const { service, repo, tenantId } = buildMobileHarness({ lockThreshold: 3 });
+  const { deps, repo, tenantId } = buildMobileHarness({ lockThreshold: 3 });
   const id = await seedCredential(repo, tenantId, { username: "conta.org", password: "senha-certa-9999" });
 
-  await withMainApp(service, async (baseUrl) => {
+  await withComposedApps(deps, async ({ erp, portal }) => {
     for (let i = 0; i < 3; i++) {
-      const r = await mobileLoginFlow(baseUrl, { username: "conta.org", password: `errada-${i}` });
+      const r = await mobileLoginFlow({ erp, portal }, { username: "conta.org", password: `errada-${i}` });
       assert.equal(r.status, 401);
     }
     const lockedCredential = await repo.findById(tenantId, id);
     assert.equal(lockedCredential?.failedLoginCount, 3);
     assert.ok(lockedCredential?.lockedUntil && lockedCredential.lockedUntil.getTime() > Date.now());
 
-    const whileLocked = await mobileLoginFlow(baseUrl, { username: "conta.org", password: "senha-certa-9999" });
+    const whileLocked = await mobileLoginFlow({ erp, portal }, { username: "conta.org", password: "senha-certa-9999" });
     assert.equal(whileLocked.status, 401, "a senha certa NÃO pode autenticar enquanto a credencial estiver bloqueada");
   });
 });
 
 test("T-01 ambiguidade: email E username juntos → falha fechada (401, sem sessão)", async () => {
-  const { service, repo, tenantId } = buildMobileHarness();
+  const { deps, repo, tenantId } = buildMobileHarness();
   await seedCredential(repo, tenantId, { username: "orgao.sp", password: "correct-horse-battery" });
 
-  await withMainApp(service, async (baseUrl) => {
-    const ch = await request(baseUrl, "/api/v1/mobile/authority/challenge", { method: "POST", body: {} });
+  await withComposedApps(deps, async ({ erp, portal }) => {
+    const ch = await request(portal, "/portal/v1/authority-mobile/challenge", { method: "POST", body: {} });
     const challenge = (ch.body as { data: { challengeId: string; salt: string; difficulty: number } }).data;
     const solution = solveChallenge(challenge.salt, challenge.difficulty);
-    const r = await request(baseUrl, "/api/v1/auth/login", {
+    const r = await request(erp, "/api/v1/auth/login", {
       method: "POST",
       body: { email: "x@example.com", username: "orgao.sp", password: "correct-horse-battery", challengeId: challenge.challengeId, solution },
     });
@@ -142,9 +142,9 @@ test("T-01 ambiguidade: email E username juntos → falha fechada (401, sem sess
 });
 
 test("T-01 discriminação: corpo email puro segue o parser ERP (senha ausente → 400 BAD_REQUEST)", async () => {
-  const { service } = buildMobileHarness();
-  await withMainApp(service, async (baseUrl) => {
-    const r = await request(baseUrl, "/api/v1/auth/login", { method: "POST", body: { email: "func@example.com" } });
+  const { deps } = buildMobileHarness();
+  await withComposedApps(deps, async ({ erp }) => {
+    const r = await request(erp, "/api/v1/auth/login", { method: "POST", body: { email: "func@example.com" } });
     assert.equal(r.status, 400);
     assert.equal((r.body as any).error.code, "BAD_REQUEST");
   });

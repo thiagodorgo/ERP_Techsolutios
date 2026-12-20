@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/permissions/mobile_gates.dart';
-import '../../../shared/theme/erp_mobile_theme.dart';
+import '../../../shared/theme/ps_cores.dart';
 import '../domain/authority_session.dart';
 import 'authority_layout.dart';
 
@@ -23,7 +23,7 @@ class AuthorityHomeScreen extends StatelessWidget {
         children: [
           Text(
             session.authorityName,
-            style: const TextStyle(color: ErpMobileTheme.inkMuted),
+            style: TextStyle(color: context.psCores.textoMudo),
           ),
           const SizedBox(height: 16),
           if (AuthorityMobileGates.pedirRemocao.permite(capabilities))

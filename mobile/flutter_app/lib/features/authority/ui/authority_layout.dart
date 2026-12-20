@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../../shared/theme/erp_mobile_theme.dart';
+import '../../../shared/theme/ps_cores.dart';
 
 // M-08 (`kAuthorityMinTouchTarget`): todo alvo de toque da superfície da
 // autoridade respeita no mínimo 48 dp — a âncora da fatia a no Flutter.
@@ -12,10 +13,10 @@ abstract final class AuthorityTheme {
   static ThemeData pessoal() {
     final base = ErpMobileTheme.light();
     return base.copyWith(
-      appBarTheme: const AppBarTheme(
+      appBarTheme: AppBarTheme(
         centerTitle: false,
-        backgroundColor: ErpMobileTheme.navy,
-        foregroundColor: Colors.white,
+        backgroundColor: PsCores.claro.cabecalho,
+        foregroundColor: PsCores.claro.sobreCabecalho,
         elevation: 0,
       ),
       filledButtonTheme: FilledButtonThemeData(
@@ -68,7 +69,7 @@ class AuthorityEntryTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Material(
-      color: ErpMobileTheme.surface,
+      color: context.psCores.superficie,
       borderRadius: BorderRadius.circular(14),
       child: InkWell(
         onTap: onTap,
@@ -82,18 +83,18 @@ class AuthorityEntryTile extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
             child: Row(
               children: [
-                Icon(icon, color: ErpMobileTheme.primary),
+                Icon(icon, color: context.psCores.acao),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Text(
                     label,
-                    style: const TextStyle(
-                      color: ErpMobileTheme.ink,
+                    style: TextStyle(
+                      color: context.psCores.texto,
                       fontWeight: FontWeight.w700,
                     ),
                   ),
                 ),
-                const Icon(Icons.chevron_right, color: ErpMobileTheme.inkMuted),
+                Icon(Icons.chevron_right, color: context.psCores.textoMudo),
               ],
             ),
           ),

@@ -17,7 +17,7 @@ import {
   MOBILE_SECRET,
   request,
   seedCredential,
-  withMainApp,
+  withComposedApps,
 } from "./b-app-autoridade-a-harness.js";
 
 // ──────────────────────────────────────────────────────────────────────────────────────────────
@@ -47,27 +47,27 @@ test("T-02 isSessionLive: revokedAt null = vivo; revokedAt preenchido = morto", 
 });
 
 test("T-02 fronteira: sessão móvel em Authorization na rota ERP → 401 INVALID_TOKEN (não é access token)", async () => {
-  const { service, repo, tenantId } = buildMobileHarness();
+  const { service, deps, repo, tenantId } = buildMobileHarness();
   await seedCredential(repo, tenantId, { username: "orgao.sp", password: "correct-horse-battery" });
 
-  await withMainApp(service, async (baseUrl) => {
+  await withComposedApps(deps, async ({ erp }) => {
     const session = await mintAuthoritySession(service, { username: "orgao.sp", password: "correct-horse-battery", ip: "203.0.113.7" });
-    const r = await request(baseUrl, "/api/v1/users", { headers: { authorization: `Bearer ${session}` } });
+    const r = await request(erp, "/api/v1/users", { headers: { authorization: `Bearer ${session}` } });
     assert.equal(r.status, 401);
     assert.equal((r.body as any).error.code, "INVALID_TOKEN");
   });
 });
 
 test("T-02 fronteira: access token ERP em X-Authority-Session → 401 SESSION_INVALID", async () => {
-  const { service } = buildMobileHarness();
-  await withMainApp(service, async (baseUrl) => {
+  const { deps } = buildMobileHarness();
+  await withComposedApps(deps, async ({ portal }) => {
     const accessToken = await signAccessToken({
       user_id: randomUUID(),
       tenant_id: randomUUID(),
       email: "x@example.com",
       roles: ["tenant_admin"],
     });
-    const r = await request(baseUrl, "/api/v1/mobile/authority/bootstrap", {
+    const r = await request(portal, "/portal/v1/authority-mobile/bootstrap", {
       method: "POST",
       headers: { "x-authority-session": accessToken },
     });
@@ -77,12 +77,12 @@ test("T-02 fronteira: access token ERP em X-Authority-Session → 401 SESSION_IN
 });
 
 test("T-02 fronteira: sessão móvel em Authorization (header ERP) no bootstrap → 401 SESSION_INVALID", async () => {
-  const { service, repo, tenantId } = buildMobileHarness();
+  const { service, deps, repo, tenantId } = buildMobileHarness();
   await seedCredential(repo, tenantId, { username: "orgao.sp", password: "correct-horse-battery" });
 
-  await withMainApp(service, async (baseUrl) => {
+  await withComposedApps(deps, async ({ portal }) => {
     const session = await mintAuthoritySession(service, { username: "orgao.sp", password: "correct-horse-battery", ip: "203.0.113.7" });
-    const r = await request(baseUrl, "/api/v1/mobile/authority/bootstrap", {
+    const r = await request(portal, "/portal/v1/authority-mobile/bootstrap", {
       method: "POST",
       headers: { authorization: `Bearer ${session}` },
     });
@@ -92,9 +92,9 @@ test("T-02 fronteira: sessão móvel em Authorization (header ERP) no bootstrap 
 });
 
 test("T-02 fronteira: bootstrap sem X-Authority-Session → 401 SESSION_INVALID", async () => {
-  const { service } = buildMobileHarness();
-  await withMainApp(service, async (baseUrl) => {
-    const r = await request(baseUrl, "/api/v1/mobile/authority/bootstrap", { method: "POST" });
+  const { deps } = buildMobileHarness();
+  await withComposedApps(deps, async ({ portal }) => {
+    const r = await request(portal, "/portal/v1/authority-mobile/bootstrap", { method: "POST" });
     assert.equal(r.status, 401);
     assert.equal((r.body as any).error.code, "SESSION_INVALID");
   });

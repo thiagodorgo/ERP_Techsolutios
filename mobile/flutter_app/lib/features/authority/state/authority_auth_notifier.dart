@@ -39,7 +39,10 @@ final authoritySessionStorageProvider = Provider<AuthoritySessionStorage>((
 });
 
 final authorityRepositoryProvider = Provider<AuthorityRepository>((ref) {
-  return AuthorityRepository(dio: createAuthorityHttpClient());
+  return AuthorityRepository(
+    erpDio: createAuthorityErpHttpClient(),
+    portalDio: createAuthorityPortalHttpClient(),
+  );
 });
 
 final authorityAuthStateProvider =

@@ -5,11 +5,12 @@ import type { AddressInfo } from "node:net";
 
 process.env.CORE_SAAS_PERSISTENCE = "memory";
 process.env.LOG_LEVEL = "silent";
+delete process.env.PORTAL_AUTHORITY_MOBILE_SESSION_SECRET;
 
-import { createApp } from "../src/app.js";
 import { CoreSaasRegistry } from "../src/modules/core-saas/services/core-saas.service.js";
 import { MemoryCoreSaasAdapter } from "../src/modules/core-saas/services/memory-core-saas.adapter.js";
 import { InMemoryCoreSaasStore } from "../src/modules/core-saas/store/core-saas.store.js";
+import { composeRuntimeApps, type ComposeRuntimeAppsDeps } from "../src/runtime-apps.js";
 import { InMemoryAuthorityCredentialRepository } from "../src/modules/authority/authority-credential.repository.js";
 import { InMemoryAuthorityMobileSessionRepository } from "../src/modules/authority/authority-mobile-session.repository.js";
 import { AuthorityMobileAuthService } from "../src/modules/authority/authority-mobile-auth.js";
@@ -71,6 +72,7 @@ export type MobileHarness = {
   readonly antiAbuse: AntiAbuse;
   readonly challengeStore: InMemoryChallengeStore;
   readonly service: AuthorityMobileAuthService;
+  readonly deps: ComposeRuntimeAppsDeps;
 };
 
 export function buildMobileHarness(
@@ -88,6 +90,10 @@ export function buildMobileHarness(
   const accessLog = new InMemoryPortalAccessLogRepository();
   const antiAbuse = new AntiAbuse({ ...BASE_ANTI_ABUSE, ...overrides.antiAbuse });
   const challengeStore = new InMemoryChallengeStore();
+  const minLatencyMs = overrides.minLatencyMs ?? 15;
+  const challengeTtlMs = overrides.challengeTtlMs ?? 120_000;
+  const lockThreshold = overrides.lockThreshold ?? 3;
+  const lockDurationMs = overrides.lockDurationMs ?? 3_600_000;
   const service = new AuthorityMobileAuthService({
     tenantId,
     credentials: repo,
@@ -97,13 +103,28 @@ export function buildMobileHarness(
     sessionStore,
     logSecret: LOG_SECRET,
     sessionSecret: MOBILE_SECRET,
-    minLatencyMs: overrides.minLatencyMs ?? 15,
-    challengeTtlMs: overrides.challengeTtlMs ?? 120_000,
-    lockThreshold: overrides.lockThreshold ?? 3,
-    lockDurationMs: overrides.lockDurationMs ?? 3_600_000,
+    minLatencyMs,
+    challengeTtlMs,
+    lockThreshold,
+    lockDurationMs,
     scryptParams: FAST_PARAMS,
   });
-  return { tenantId, repo, sessionStore, accessLog, antiAbuse, challengeStore, service };
+  const deps: ComposeRuntimeAppsDeps = {
+    sessionSecret: MOBILE_SECRET,
+    tenantId,
+    logSecret: LOG_SECRET,
+    credentials: repo,
+    accessLog,
+    sessionStore,
+    antiAbuse,
+    challengeStore,
+    minLatencyMs,
+    challengeTtlMs,
+    lockThreshold,
+    lockDurationMs,
+    scryptParams: FAST_PARAMS,
+  };
+  return { tenantId, repo, sessionStore, accessLog, antiAbuse, challengeStore, service, deps };
 }
 
 export async function seedCredential(
@@ -147,33 +168,33 @@ export async function mintAuthoritySession(
 
 // Fluxo HTTP do login único: challenge móvel → solve → POST /api/v1/auth/login no shape autoridade (sem email).
 export async function mobileLoginFlow(
-  baseUrl: string,
+  bases: { erp: string; portal: string },
   cred: { username: string; password: string },
 ): Promise<{ status: number; text: string; body: any }> {
-  const ch = await request(baseUrl, "/api/v1/mobile/authority/challenge", { method: "POST", body: {} });
+  const ch = await request(bases.portal, "/portal/v1/authority-mobile/challenge", { method: "POST", body: {} });
   assert.equal(ch.status, 200, "o challenge deve emitir no fluxo de login móvel");
   const challenge = (ch.body as { data: { challengeId: string; salt: string; difficulty: number } }).data;
   const solution = solveChallenge(challenge.salt, challenge.difficulty);
-  return request(baseUrl, "/api/v1/auth/login", {
+  return request(bases.erp, "/api/v1/auth/login", {
     method: "POST",
     body: { username: cred.username, password: cred.password, challengeId: challenge.challengeId, solution },
   });
 }
 
 // ── HTTP via app principal (createApp com getAuthorityMobileAuthService injetado) ───────────────────────────────
-export async function withMainApp(
-  service: AuthorityMobileAuthService,
-  run: (baseUrl: string) => Promise<void>,
+export async function withComposedApps(
+  deps: ComposeRuntimeAppsDeps,
+  run: (bases: { erp: string; portal: string }) => Promise<void>,
 ): Promise<void> {
   const core = new CoreSaasRegistry(new InMemoryCoreSaasStore());
-  const app = createApp(new MemoryCoreSaasAdapter(core), {
-    getAuthorityMobileAuthService: () => Promise.resolve(service),
-  });
+  const { app, portalApp } = composeRuntimeApps(new MemoryCoreSaasAdapter(core), deps);
   const server = app.listen(0);
+  const portalServer = portalApp.listen(0);
   try {
-    await run(await getBaseUrl(server));
+    const [erp, portal] = await Promise.all([getBaseUrl(server), getBaseUrl(portalServer)]);
+    await run({ erp, portal });
   } finally {
-    await closeServer(server);
+    await Promise.all([closeServer(server), closeServer(portalServer)]);
   }
 }
 

@@ -6,10 +6,24 @@ import 'authority_codec.dart';
 
 /// Cliente HTTP da superfície móvel da autoridade: JSON comum, SEM
 /// `Authorization`. O token da sessão viaja SÓ no header `x-authority-session`.
-Dio createAuthorityHttpClient() {
+Dio createAuthorityErpHttpClient() {
   return Dio(
     BaseOptions(
       baseUrl: kDefaultApiBaseUrl,
+      connectTimeout: const Duration(seconds: 10),
+      receiveTimeout: const Duration(seconds: 15),
+      headers: const {
+        'Content-Type': 'application/json',
+        'Accept': 'application/json',
+      },
+    ),
+  );
+}
+
+Dio createAuthorityPortalHttpClient() {
+  return Dio(
+    BaseOptions(
+      baseUrl: kDefaultPortalBaseUrl,
       connectTimeout: const Duration(seconds: 10),
       receiveTimeout: const Duration(seconds: 15),
       headers: const {
@@ -29,13 +43,18 @@ Map<String, String> authoritySessionHeaders(String token) => {
 };
 
 class AuthorityRepository {
-  AuthorityRepository({required Dio dio}) : _dio = dio;
+  AuthorityRepository({required Dio erpDio, required Dio portalDio})
+    : _erpDio = erpDio,
+      _portalDio = portalDio;
 
-  final Dio _dio;
+  final Dio _erpDio;
+  final Dio _portalDio;
 
   Future<AuthorityChallenge> requestChallenge() async {
     try {
-      final response = await _dio.post('/api/v1/mobile/authority/challenge');
+      final response = await _portalDio.post(
+        '/portal/v1/authority-mobile/challenge',
+      );
       return parseAuthorityChallenge(response.data);
     } on DioException catch (error) {
       throw mapAuthorityChallengeError(error);
@@ -49,7 +68,7 @@ class AuthorityRepository {
     required String solution,
   }) async {
     try {
-      final response = await _dio.post(
+      final response = await _erpDio.post(
         '/api/v1/auth/login',
         data: {
           'username': username,
@@ -66,8 +85,8 @@ class AuthorityRepository {
 
   Future<AuthorityBootstrap> bootstrap(String token) async {
     try {
-      final response = await _dio.post(
-        '/api/v1/mobile/authority/bootstrap',
+      final response = await _portalDio.post(
+        '/portal/v1/authority-mobile/bootstrap',
         options: Options(headers: authoritySessionHeaders(token)),
       );
       return parseAuthorityBootstrap(response.data);
@@ -78,8 +97,8 @@ class AuthorityRepository {
 
   Future<void> logout(String token) async {
     try {
-      await _dio.post(
-        '/api/v1/mobile/authority/logout',
+      await _portalDio.post(
+        '/portal/v1/authority-mobile/logout',
         options: Options(headers: authoritySessionHeaders(token)),
       );
     } on DioException catch (error) {

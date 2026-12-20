@@ -148,10 +148,90 @@ void main() {
       });
 
       test('cliente da autoridade não injeta Authorization', () {
-        final dio = createAuthorityHttpClient();
-        expect(dio.options.baseUrl, kDefaultApiBaseUrl);
-        expect(dio.options.headers.containsKey('Authorization'), isFalse);
+        final erpDio = createAuthorityErpHttpClient();
+        final portalDio = createAuthorityPortalHttpClient();
+        expect(erpDio.options.baseUrl, kDefaultApiBaseUrl);
+        expect(portalDio.options.baseUrl, kDefaultPortalBaseUrl);
+        expect(erpDio.options.headers.containsKey('Authorization'), isFalse);
+        expect(portalDio.options.headers.containsKey('Authorization'), isFalse);
       });
+
+      test(
+        'login usa ERP; challenge, bootstrap e logout usam portal',
+        () async {
+          final erpDio = createAuthorityErpHttpClient();
+          final portalDio = createAuthorityPortalHttpClient();
+          final chamadas = <Uri>[];
+
+          void instalarDubles(Dio dio) {
+            dio.interceptors.add(
+              InterceptorsWrapper(
+                onRequest: (options, handler) {
+                  chamadas.add(options.uri);
+                  Map<String, dynamic> data;
+                  if (options.path.endsWith('/challenge')) {
+                    data = {
+                      'data': {
+                        'challengeId': 'c-1',
+                        'salt': 'salt',
+                        'difficulty': 0,
+                      },
+                    };
+                  } else if (options.path.endsWith('/auth/login')) {
+                    data = {
+                      'data': {'principal_kind': 'authority', 'session': 'jwe'},
+                    };
+                  } else if (options.path.endsWith('/bootstrap')) {
+                    data = {
+                      'data': {
+                        'principal_kind': 'authority',
+                        'authorityName': 'Autoridade',
+                        'locationNoticeRequired': false,
+                        'unit': {'id': 'u-1'},
+                        'capabilities': ['profile'],
+                      },
+                    };
+                  } else {
+                    data = {
+                      'data': {'revoked': true},
+                    };
+                  }
+                  handler.resolve(
+                    Response<dynamic>(
+                      requestOptions: options,
+                      statusCode: 200,
+                      data: data,
+                    ),
+                  );
+                },
+              ),
+            );
+          }
+
+          instalarDubles(erpDio);
+          instalarDubles(portalDio);
+          final repository = AuthorityRepository(
+            erpDio: erpDio,
+            portalDio: portalDio,
+          );
+          await repository.requestChallenge();
+          await repository.login(
+            username: 'autoridade',
+            password: 'senha',
+            challengeId: 'c-1',
+            solution: '0',
+          );
+          await repository.bootstrap('jwe');
+          await repository.logout('jwe');
+
+          expect(chamadas.map((uri) => uri.toString()).toList(), [
+            '$kDefaultPortalBaseUrl/portal/v1/authority-mobile/challenge',
+            '$kDefaultApiBaseUrl/api/v1/auth/login',
+            '$kDefaultPortalBaseUrl/portal/v1/authority-mobile/bootstrap',
+            '$kDefaultPortalBaseUrl/portal/v1/authority-mobile/logout',
+          ]);
+        },
+      );
     },
   );
 
