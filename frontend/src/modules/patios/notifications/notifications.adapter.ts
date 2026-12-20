@@ -225,6 +225,7 @@ function adaptNotificationBase(raw: Raw | null, processId: string | null): Proce
     reason: text(raw.reason),
     issueNote: text(raw.issueNote),
     delivery: adaptDelivery(raw.delivery),
+    createdAt: text(raw.createdAt),
   };
 }
 

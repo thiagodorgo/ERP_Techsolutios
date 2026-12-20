@@ -68,6 +68,8 @@ export type TrailItem = {
   readonly issueNote: string | null;
   /** B-LEG-M08-05b — resumo dos envios com AR (`delivery`, §4.1 do plano); `detailed: false` = emitida antes do registro. */
   readonly delivery: DeliverySummary;
+  /** Instante do registro no servidor; distinto de `issuedAt`, que é a data do fato. */
+  readonly createdAt: string | null;
   readonly vehicle: QueueVehicle;
 };
 

@@ -1,5 +1,5 @@
 import { Printer } from "lucide-react";
-import type { CSSProperties } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
@@ -19,6 +19,7 @@ import type { ChargeStatementView } from "../../charges/charges.types";
 import { useStatement } from "../../charges/useStatement";
 import { LiberacaoPanel } from "../../release/components/LiberacaoPanel";
 import { LiquidacaoPanel } from "../../settlement/components/LiquidacaoPanel";
+import { NotificationsDossierSection } from "../../notifications/components/NotificationDispatchPanel";
 import { getVehicleLabel } from "../processes.adapter";
 import { correctInspection } from "../processes.service";
 import type {
@@ -205,6 +206,7 @@ export type VehicleDossieViewProps = {
   readonly onLaunchCharge: () => void;
   readonly onPrint: () => void;
   readonly printReady: boolean;
+  readonly notificationsSection?: ReactNode;
   /** B-LEG-M02-10 fatia 10d — sem ele, as abas de vistoria ficam como antes (somente leitura). */
   readonly correction?: DossieCorrectionProps;
 };
@@ -246,6 +248,7 @@ export function VehicleDossieView({
   onLaunchCharge,
   onPrint,
   printReady,
+  notificationsSection,
   correction,
 }: VehicleDossieViewProps) {
   const appearance: Appearance = correction?.appearance ?? "A";
@@ -315,6 +318,7 @@ export function VehicleDossieView({
         {effectiveTab === "overview" ? (
           <>
             <ProcessIdentityCard process={process} yardName={yardName} currentSpot={currentSpot} />
+            {notificationsSection}
             {/* Ω-VID PR-07 (junta, MÉDIA) — como a vaga do mapa deixou de navegar para a página e passou a abrir ESTE
                 modal, a transição da FSM de custódia (impound:transition) precisa viver aqui também, senão o operador
                 perderia a ação no novo ponto de entrada. Mesmo componente/props/onDone da página; silencioso-honesto
@@ -659,6 +663,7 @@ export function VehicleDossieModal({ processId, onClose }: { readonly processId:
         onLaunchCharge={() => setChargeModalOpen(true)}
         onPrint={handlePrint}
         printReady={printReady}
+        notificationsSection={process ? <NotificationsDossierSection processId={process.id} vehiclePlate={process.vehiclePlate} context={context} /> : null}
         correction={{
           appearance,
           versions: versions.data,

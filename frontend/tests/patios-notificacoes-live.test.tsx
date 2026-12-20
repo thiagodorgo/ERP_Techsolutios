@@ -157,9 +157,66 @@ test("A2 · item futuro sem notificação materializada não oferece Registrar e
     await settle();
     const html = serialize(page.container);
     assert.doesNotMatch(html, /Registrar envio/);
-    assert.match(html, /O prazo venceu\. A notificação entra para registro/);
+    assert.match(html, /Registrar notificação realizada/, "a linha sem id oferece o registro do fato, não o envio de uma linha materializada");
   } finally {
     await page.unmount();
+  }
+});
+
+test("T-17 · OWNER_INITIAL sem notificationId oferece Registrar notificação realizada somente com impound:notify", async () => {
+  queueResponse = queueOf([{ ...dueItem(), processId: "p-realizada", plate: "TST0R00", notificationId: null, notificationStatus: null, notificationStatusLabel: null }]);
+
+  const readOnly = await mountPage(["impound:read"]);
+  try {
+    await click(rowByKey(readOnly.container, "p-realizada:OWNER_INITIAL"));
+    await settle();
+    assert.doesNotMatch(serialize(readOnly.container), /Registrar notificação realizada/, "sem impound:notify a entrada não existe no DOM");
+  } finally {
+    await readOnly.unmount();
+  }
+
+  extraRoute = (method, url) => {
+    if (method === "POST" && url.endsWith("/impound-processes/p-realizada/notifications/register-performed")) {
+      return json(201, { data: { id: "n-realizada", processId: "p-realizada", kind: "OWNER_INITIAL", status: "ISSUED" } });
+    }
+    return null;
+  };
+  const allowed = await mountPage(["impound:read", "impound:notify"]);
+  try {
+    await click(rowByKey(allowed.container, "p-realizada:OWNER_INITIAL"));
+    await settle();
+    const open = buttonByText(allowed.container, /Registrar notificação realizada/);
+    assert.ok(open, "com a chave e a linha correta a entrada aparece");
+    await click(open);
+    await settle();
+    assert.match(serialize(dom.doc.body), /Data do fato/);
+    const confirm = buttonByText(dom.doc.body, /Confirmar registro/);
+    assert.ok(confirm, "modal paisagem oferece confirmação");
+    assert.equal(propsOf(confirm).disabled, true, "sem AR/protocolo o modal falha fechado");
+    const proof = elements(dom.doc.body, (el) => el.localName === "input" && propsOf(el).maxLength === 40)[0];
+    assert.ok(proof, "campo da prova postal presente");
+    await typeInto(proof, "AR020021");
+    assert.equal(propsOf(confirm).disabled, false, "a prova adequada libera o registro");
+    await click(confirm);
+    await settle();
+    const call = calls.find((entry) => entry.method === "POST" && entry.url.endsWith("/impound-processes/p-realizada/notifications/register-performed"));
+    assert.ok(call, "a ação usa a rota real da F1");
+    assert.equal((call.body as { channel?: string }).channel, "POSTAL");
+    assert.ok((call.body as { issued_at?: string }).issued_at, "a data do fato vai no contrato");
+    assert.equal((call.body as { ar_number?: string }).ar_number, "AR020021");
+  } finally {
+    extraRoute = null;
+    await allowed.unmount();
+  }
+
+  queueResponse = queueOf([{ ...dueItem(), processId: "p-edital", plate: "TST0E00", kind: "COMPLEMENTARY_EDICT", kindLabel: "Edital complementar", notificationId: null, notificationStatus: null }]);
+  const wrongKind = await mountPage(["impound:read", "impound:notify"]);
+  try {
+    await click(rowByKey(wrongKind.container, "p-edital:COMPLEMENTARY_EDICT"));
+    await settle();
+    assert.doesNotMatch(serialize(wrongKind.container), /Registrar notificação realizada/, "a entrada é exclusiva de OWNER_INITIAL sem id");
+  } finally {
+    await wrongKind.unmount();
   }
 });
 

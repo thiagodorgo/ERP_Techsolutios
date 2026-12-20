@@ -74,6 +74,26 @@ export async function issueNotification(
   await apiRequest<unknown>(`/impound-processes/${processId}/notifications/${notificationId}/issue`, { ...context, method: "POST", body });
 }
 
+export async function registerPerformedNotification(
+  context: NotificationsApiContext,
+  processId: string,
+  input: { readonly channel: NotificationChannel; readonly issuedAt: string; readonly arNumber?: string; readonly fileUrl?: string; readonly recipientRef?: string; readonly note?: string },
+): Promise<void> {
+  await apiRequest<unknown>(`/impound-processes/${processId}/notifications/register-performed`, {
+    ...context,
+    method: "POST",
+    body: {
+      channel: input.channel,
+      issued_at: input.issuedAt,
+      ar_number: input.arNumber?.trim() || undefined,
+      file_url: input.fileUrl?.trim() || undefined,
+      proof_type: input.fileUrl ? input.channel : undefined,
+      recipient_ref: input.recipientRef?.trim() || undefined,
+      note: input.note?.trim() || undefined,
+    },
+  });
+}
+
 const notificationPath = (processId: string, notificationId: string) => `/impound-processes/${processId}/notifications/${notificationId}`;
 
 export async function fetchDispatches(context: NotificationsApiContext, processId: string, notificationId: string): Promise<NotificationDispatch[]> {
