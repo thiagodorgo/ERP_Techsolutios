@@ -6,6 +6,9 @@ const MIGRATION_NAME = "20261220201359_m01_13g_manager_external_lookup_grant";
 const MIGRATION_URL = new URL(`../prisma/migrations/${MIGRATION_NAME}/migration.sql`, import.meta.url);
 const PERMISSION = "parties:external_lookup";
 const NEGATIVE_ROLES = ["auditor", "field_technician", "finance", "inventory", "support"];
+const BANCO_SEMEADO = process.env.RBAC_DB_PARITY === "1";
+const MOTIVO_BANCO_NAO_SEMEADO =
+  "RBAC_DB_PARITY não é 1: T-13G-05/06 exigem banco provisionado por migrate + seed";
 
 async function migration() {
   const sql = (await readFile(MIGRATION_URL, "utf8")).replaceAll("\r\n", "\n");
@@ -30,14 +33,21 @@ async function countPair(
   return Number(rows[0]?.total ?? 0n);
 }
 
-test("T-13G-05 migração concede a chave só ao manager global e reaplicar mantém uma linha", async () => {
+test("T-13G-00 contrato da migração é transacional, idempotente e restrito ao manager", async () => {
   const { sql, insert } = await migration();
   assert.match(sql, /^--[^\n]+\nBEGIN;\n/);
   assert.match(sql, /\nCOMMIT;\s*$/);
   assert.equal((sql.match(/WHERE r\.key='manager' AND r\.tenant_id IS NULL/g) ?? []).length, 1);
   assert.match(sql, /ON CONFLICT \(role_id, permission_id\) DO NOTHING;/);
   assert.doesNotMatch(sql, /\b(?:DROP|DELETE\s+FROM|UPDATE|ALTER)\b/i);
-  if (!process.env.DATABASE_URL) return;
+  assert.ok(insert);
+});
+
+if (!BANCO_SEMEADO) console.info(`PULADOS: ${MOTIVO_BANCO_NAO_SEMEADO}`);
+
+if (BANCO_SEMEADO) test("T-13G-05 migração concede a chave só ao manager global e reaplicar mantém uma linha", async () => {
+  const { insert } = await migration();
+  assert.ok(process.env.DATABASE_URL, "RBAC_DB_PARITY=1 exige DATABASE_URL");
 
   const { createPrismaClient } = await import("../src/database/pg-connection.js");
   const db = createPrismaClient(process.env.DATABASE_URL);
@@ -61,9 +71,9 @@ test("T-13G-05 migração concede a chave só ao manager global e reaplicar mant
   }
 });
 
-test("T-13G-06 falha entre o INSERT e o COMMIT desfaz a concessão", async () => {
+if (BANCO_SEMEADO) test("T-13G-06 falha entre o INSERT e o COMMIT desfaz a concessão", async () => {
   const { insert } = await migration();
-  if (!process.env.DATABASE_URL) return;
+  assert.ok(process.env.DATABASE_URL, "RBAC_DB_PARITY=1 exige DATABASE_URL");
 
   const { createPrismaClient } = await import("../src/database/pg-connection.js");
   const db = createPrismaClient(process.env.DATABASE_URL);
