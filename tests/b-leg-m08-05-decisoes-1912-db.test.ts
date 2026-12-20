@@ -3,7 +3,8 @@ import { randomUUID } from "node:crypto";
 import test, { after } from "node:test";
 
 import { createPrismaClient } from "../src/database/pg-connection.js";
-import { PrismaNotificationDispatchRepository } from "../src/modules/impound/impound.notification-dispatch-prisma.repository.js";
+import { RlsPrismaNotificationDispatchRepository } from "../src/modules/impound/impound.notification-dispatch-prisma.repository.js";
+import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
 
 const connectionString = process.env.DATABASE_URL;
 
@@ -11,7 +12,6 @@ if (!connectionString) {
   test("B-LEG-M08-05 decisões 19/12 exigem DATABASE_URL", { skip: "Defina DATABASE_URL para T-1912-03-DB e T-1912-05-DB." });
 } else {
   const db = createPrismaClient(connectionString);
-  const repository = new PrismaNotificationDispatchRepository(db);
   after(async () => db.$disconnect());
 
   async function seed(tag: string) {
@@ -57,12 +57,22 @@ if (!connectionString) {
       a.notificationId,
       a.userId,
     );
-    const own = await repository.list(a.tenantId, a.processId, a.notificationId);
-    assert.equal(own.length, 1);
-    assert.equal(own[0]?.channel, "PHONE_MESSAGE");
-    assert.equal(own[0]?.createdBy, a.userId);
-    assert.equal(own[0]?.arNumber, undefined);
-    assert.equal((await repository.list(b.tenantId, a.processId, a.notificationId)).length, 0);
+    const role = await createEphemeralRole(db, connectionString);
+    try {
+      const [who] = (await role.client.$queryRawUnsafe(
+        `SELECT rolsuper AS su, rolbypassrls AS by FROM pg_roles WHERE rolname = current_user`,
+      )) as Array<{ su: boolean; by: boolean }>;
+      assert.deepEqual(who, { su: false, by: false });
+      const repository = new RlsPrismaNotificationDispatchRepository(role.client);
+      const own = await repository.list(a.tenantId, a.processId, a.notificationId);
+      assert.equal(own.length, 1);
+      assert.equal(own[0]?.channel, "PHONE_MESSAGE");
+      assert.equal(own[0]?.createdBy, a.userId);
+      assert.equal(own[0]?.arNumber, undefined);
+      assert.equal((await repository.list(b.tenantId, a.processId, a.notificationId)).length, 0);
+    } finally {
+      await role.drop();
+    }
   });
 
   test("T-1912-05-DB SNE preserva sent_at e returned_at distintos para o gate jurídico", async () => {
