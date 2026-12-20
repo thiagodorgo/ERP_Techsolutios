@@ -10,6 +10,38 @@ const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}
 // Dinheiro com sinal (o ADJUSTMENT carrega delta negativo). Até 10 inteiros + 2 decimais (Decimal(12,2)).
 const moneyPattern = /^-?\d{1,10}(\.\d{1,2})?$/;
 const dateOnlyPattern = /^\d{4}-\d{2}-\d{2}$/;
+const DECIMAL_12_2_MAX_HUNDREDTHS = 999_999_999_999n;
+
+function exactNonNegativeHundredths(value: unknown): bigint | undefined {
+  const raw = typeof value === "number" && Number.isFinite(value)
+    ? String(value)
+    : typeof value === "string"
+      ? value.trim()
+      : "";
+  const match = /^(\d+)(?:\.(\d{1,2}))?$/.exec(raw);
+  if (!match) return undefined;
+  return BigInt(match[1]!) * 100n + BigInt((match[2] ?? "").padEnd(2, "0"));
+}
+
+// B-J5-ITENS-ENTRADA F1 — guarda aditiva e específica da composição de entrada. Não muda os parsers
+// compartilhados (que preservam o contrato 400 para formato inválido); somente a rota de composição converte
+// estouro estrutural de Decimal(12,2) em 422 com o campo, antes de qualquer escrita. O produto é calculado e
+// arredondado em inteiros (meio centavo para cima), sem Number/float.
+export function assertEntryChargeDecimal12_2(quantity: unknown, unitAmount: unknown): void {
+  const quantityHundredths = exactNonNegativeHundredths(quantity);
+  const unitCents = exactNonNegativeHundredths(unitAmount);
+  if (quantityHundredths !== undefined && quantityHundredths > DECIMAL_12_2_MAX_HUNDREDTHS) {
+    throw new ChargeError(422, "CHARGE_INVALID", "informed_quantity_out_of_range", "informedQuantity exceeds Decimal(12,2).");
+  }
+  if (unitCents !== undefined && unitCents > DECIMAL_12_2_MAX_HUNDREDTHS) {
+    throw new ChargeError(422, "CHARGE_INVALID", "unit_amount_out_of_range", "unitAmount exceeds Decimal(12,2).");
+  }
+  if (quantityHundredths === undefined || unitCents === undefined) return;
+  const totalCents = (quantityHundredths * unitCents + 50n) / 100n;
+  if (totalCents > DECIMAL_12_2_MAX_HUNDREDTHS) {
+    throw new ChargeError(422, "CHARGE_INVALID", "total_amount_out_of_range", "totalAmount exceeds Decimal(12,2).");
+  }
+}
 
 export function parseChargeKind(value: unknown): ChargeKind {
   const normalized = typeof value === "string" ? value.trim().toUpperCase() : "";

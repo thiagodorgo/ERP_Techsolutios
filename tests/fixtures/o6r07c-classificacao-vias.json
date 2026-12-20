@@ -1739,6 +1739,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA PATCH /api/v1/impound-processes/:processId/presentations/:presentationId": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA PATCH /api/v1/insurance-policies/:insurancePolicyId": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -2508,6 +2512,10 @@
   "n": 1
  },
  "ROTA POST /api/v1/impound-processes/:processId/received-documents/:documentId/void": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/impound-processes/:processId/reentry": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
@@ -3295,16 +3303,16 @@
   "classe": "OS·SEM-ALCANCE",
   "n": 1
  },
+ "PAR /api/v1/mobile/sync/dispatch-actions · field_dispatch_decision": {
+  "classe": "DESPACHO·ALVO",
+  "n": 1
+ },
  "PAR /api/v1/mobile/sync/inventory-actions · work_order_material.add": {
   "classe": "OS·07c-a",
   "n": 1
  },
  "PAR /api/v1/mobile/sync/inventory-actions · work_order_material.remove": {
   "classe": "OS·07c-a",
-  "n": 1
- },
- "PAR /api/v1/mobile/sync/dispatch-actions · field_dispatch_decision": {
-  "classe": "DESPACHO·ALVO",
   "n": 1
  },
  "PAR /api/v1/mobile/sync/evidence-actions · evidence.field_observation": {

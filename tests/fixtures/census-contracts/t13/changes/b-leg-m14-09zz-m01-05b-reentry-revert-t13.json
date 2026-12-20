@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m01-05b-reentry-revert-t13",
+  "reason": "Registra as duas origens transacionais da unidade atômica de reentrada no ratchet T13.",
+  "decisionRef": "plano-B-LEG-M01-05.md em-m0105 E6.1/E6.7",
+  "operations": [
+    {
+      "kind": "remove",
+      "key": "L2\tsrc/modules/impound/impound-prisma.repository.ts\tnew PrismaImpoundRepository(tx)\t$TRANSACTION-SEM-SETTER-PROVADO\t×1",
+      "reason": "A contagem anterior é substituída abaixo pela contagem pós-05b, que acrescenta a finalização da reentrada na mesma transação."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/impound/impound-prisma.repository.ts\tnew PrismaImpoundRepository(client)\tPARAMETRO(client)\t×1",
+      "reason": "createReentryAction recebe o executor da transação depois de setTenantRlsContext no mesmo helper."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/impound/impound-prisma.repository.ts\tnew PrismaImpoundRepository(tx)\t$TRANSACTION-SEM-SETTER-PROVADO\t×2",
+      "reason": "Void e reentrada instanciam o repositório cru somente dentro da transação; cada fluxo define o GUC antes da leitura ou escrita."
+    }
+  ]
+}

@@ -20,6 +20,7 @@ const PUBLIC_OR_REDIRECT_ROUTES = new Set([
   "/patios",
   "/finance/charges",
   "/finance/payments",
+  "/cadastros/centros-de-custo", // D-DONO-2012-UMA-TELA-CENTRO-DE-CUSTO: redireciona para a tela única
   "*",
 ]);
 

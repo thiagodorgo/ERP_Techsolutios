@@ -82,9 +82,40 @@ export type Damage = {
   readonly statementDebit: DamageStatementDebit | null;
   readonly isActive: boolean;
   readonly attachments: DamageAttachment[];
+  // B-FROTA-DANO-APROVACAO F2 (CA-16) — quem registrou o dano (só no DETALHE `GET /:id`; ausente na lista).
+  // A tela usa para DESLIGAR "Cobrar do motorista"/"Não cobrar" para o registrante; o servidor decide (403).
+  readonly createdBy?: string | null;
   readonly createdAt: string;
   readonly updatedAt: string;
 };
+
+// B-FROTA-DANO-APROVACAO F2 (§4.3) — corpo de `POST /damages/:id/discount-decision`. `client_action_id` é gerado
+// UMA vez por decisão aberta (o reenvio usa o mesmo, replay idempotente). Dinheiro vai como string decimal.
+export type DamageDiscountDecisionPayload =
+  | {
+      readonly client_action_id: string;
+      readonly decision: "charge";
+      readonly amount: string;
+      readonly installment_total: number;
+      readonly first_due_date: string;
+    }
+  | { readonly client_action_id: string; readonly decision: "waive"; readonly reason: string };
+
+export type DamageDiscountDecisionResult = {
+  readonly damage: Damage;
+  readonly statementDebit: DamageStatementDebit | null;
+};
+
+// Rascunho do "Cobrar do motorista" — vem da PROPOSTA de quem registrou e pode ser ajustado.
+export type DamageDiscountChargeDraft = {
+  readonly amount: string;
+  readonly installmentTotal: string;
+  readonly firstDueDate: string;
+  readonly confirmed: boolean;
+};
+
+// Filtros dos blocos/lista pela decisão do desconto (rótulo de UI, nunca o token técnico).
+export type DamageDiscountFilter = "aguardando" | "aprovada" | "nao_cobrado" | "sem_motorista";
 
 export type DamagePagination = {
   readonly limit: number;
@@ -99,6 +130,8 @@ export type DamageData = {
   readonly pagination: DamagePagination;
   readonly source: DamageSource;
   readonly fallbackReason?: string;
+  // F2 (§7) — a consulta respondeu 403: "acesso não permitido".
+  readonly forbidden?: boolean;
 };
 
 // Filtro de situação lógica (compatível com a dense-list: all/active/inactive → is_active).

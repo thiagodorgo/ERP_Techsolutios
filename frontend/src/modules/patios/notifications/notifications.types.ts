@@ -6,7 +6,7 @@
 // B-LEG-M08-05b — a reapresentação vencida (B-LEG-M01-09) já é uma notificação do servidor; o front passa a lê-la (T5).
 export type NotificationKind = "OWNER_INITIAL" | "COMPLEMENTARY_EDICT" | "AUCTION_EDICT" | "REPAIR_PRESENTATION_OVERDUE";
 export type NotificationStatus = "DUE" | "ISSUED" | "WAIVED" | "FAILED";
-export type NotificationChannel = "POSTAL" | "SNE" | "EDICT" | "IN_PERSON";
+export type NotificationChannel = "POSTAL" | "SNE" | "EDICT" | "IN_PERSON" | "PHONE_MESSAGE";
 
 export type QueueVehicle = {
   readonly processId: string;
@@ -148,6 +148,7 @@ export type NotificationLetterPerson = {
 };
 
 export type NotificationLetter = {
+  readonly deliveryMode: "MANUAL";
   readonly source: "dispatch" | "preview";
   readonly restricted: boolean;
   readonly restrictedReason?: "personal_data_permission_required";

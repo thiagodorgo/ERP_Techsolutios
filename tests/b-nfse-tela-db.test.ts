@@ -331,4 +331,47 @@ if (!connectionString) {
     assert.equal(summary.byStatus.PROCESSING, 5);
     assert.equal(summary.byStatus.CONFIRMED, 0, "o CONFIRMED do pátio B e do tenant alheio não entra no resumo");
   });
+
+  // B-NFSE-TELA · F3 — o painel da ficha pede `processId`. O processo entra no UNIVERSO (itens, contagem e resumo) sob o
+  // MESMO escopo de pátio: o processo de outro pátio, ou de outra organização, devolve zero item e resumo zerado.
+  test("F3 db: filtro por processo restringe itens e resumo ao processo, sob o mesmo escopo (CA-01)", async () => {
+    const ctx = await seed("f3");
+    const foreign = await seed("f3-foreign");
+    await client.$executeRawUnsafe(
+      `INSERT INTO user_access_scopes (tenant_id, user_id, scope_type, yard_id, created_by, updated_by)
+       VALUES ($1::uuid, $2::uuid, 'YARD', $3::uuid, $2::uuid, $2::uuid)`,
+      ctx.tenantId, ctx.userId, ctx.yardId,
+    );
+    await insertDoc(ctx, { yardId: ctx.yardId, processId: ctx.processId, chargeId: ctx.chargeIds[0]!, status: "CONFIRMED", totalAmount: "150.00", number: "NFS-9" });
+    await insertDoc(ctx, { yardId: ctx.yardId, processId: ctx.processId, chargeId: ctx.chargeIds[1]!, status: "REJECTED", totalAmount: "10.00" });
+    await insertDoc(ctx, { yardId: ctx.secondYardId, processId: ctx.secondProcessId, chargeId: ctx.chargeIds[2]!, status: "CONFIRMED", totalAmount: "20.00" });
+    await insertDoc(foreign, { yardId: foreign.yardId, processId: foreign.processId, chargeId: foreign.chargeIds[0]!, status: "CONFIRMED", totalAmount: "999.99" });
+
+    const service = new FiscalDocumentService(
+      repository,
+      new FiscalService(new RlsPrismaFiscalRepository(client)),
+      new RlsPrismaProcessPartyRoleRepository(client),
+      new PrismaFiscalYardAuthorizer(client),
+    );
+    const actor = actorOf(ctx);
+
+    const own = await service.listFiscalDocuments(actor, { processId: ctx.processId, pageSize: "100" });
+    assert.equal(own.pagination.totalItems, 2);
+    assert.ok(own.items.every((item) => item.processId === ctx.processId));
+    assert.equal(own.summary.total, 2, "o resumo é só do processo");
+    assert.equal(own.summary.totalAmount, "160.00");
+    assert.equal(own.summary.byStatus.CONFIRMED, 1);
+    assert.equal(own.summary.byStatus.REJECTED, 1);
+
+    const otherYard = await service.listFiscalDocuments(actor, { processId: ctx.secondProcessId });
+    assert.equal(otherYard.pagination.totalItems, 0, "processo de pátio fora do escopo não aparece");
+    assert.equal(otherYard.summary.total, 0, "nem no resumo");
+    assert.equal(otherYard.summary.totalAmount, "0.00");
+
+    const otherTenant = await service.listFiscalDocuments(actor, { processId: foreign.processId });
+    assert.equal(otherTenant.pagination.totalItems, 0, "processo de outra organização não aparece");
+    assert.equal(otherTenant.summary.total, 0);
+
+    await assert.rejects(service.listFiscalDocuments(actor, { processId: "nao-e-uuid" }), (error: { reason?: string }) => error.reason === "list_query_invalid");
+  });
 }

@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 import { env } from "../../config/env.js";
 import { createMemoryChargeService } from "../charging/charge.service.js";
 import { reconcileRemovalToExit } from "../charging/charge.accrual.service.js";
@@ -444,15 +446,29 @@ export class ReleaseService {
     const normalizedId = parseRequiredUuid(processId, "processId");
     const occurredAt = new Date();
     await this.assertWriteScope(scope, actor, normalizedId);
-    const view = await this.resolveActiveReleaseView(actor, normalizedId);
     const process = await this.impound.findProcessById(actor.tenantId, normalizedId);
     if (!process) {
       throw new ReleaseError(404, "RELEASE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
-    // Portão 1 + guarda de revogação RESOLVIDA pelo release.service (nunca pelo endpoint genérico de transição).
-    resolveTransition(process, "ACTIVE_CUSTODY", { releaseRevert: { active: true } });
     const reason = parseRevertReason(body.reason ?? body.reason_text ?? body.reasonText);
     const reference = parseRevertReference(body.reference ?? body.authority_reference ?? body.authorityReference);
+    let clientActionId: string;
+    try {
+      clientActionId = parseRequiredUuid(body.client_action_id ?? body.clientActionId, "clientActionId");
+    } catch {
+      throw new ReleaseError(400, "RELEASE_INVALID", "invalid_client_action_id", "client_action_id must be a valid UUID.");
+    }
+    if (!actor.userId) throw new ReleaseError(403, "RELEASE_FORBIDDEN", "actor_required", "An authenticated user is required.");
+    const requestHash = createHash("sha256").update(JSON.stringify({ reason, reference })).digest("hex");
+    const replay = await this.repository.findReversalByClientAction(actor.tenantId, actor.userId, clientActionId);
+    const view = replay
+      ? { release: await this.repository.findReleaseById(actor.tenantId, replay.releaseId) }
+      : await this.resolveActiveReleaseView(actor, normalizedId);
+    if (!view.release) throw new ReleaseError(404, "RELEASE_NOT_FOUND", "release_not_found", "The release was not found for this tenant.");
+    if (!replay) {
+      // Portão 1 + guarda de revogação RESOLVIDA pelo release.service (nunca pelo endpoint genérico de transição).
+      resolveTransition(process, "ACTIVE_CUSTODY", { releaseRevert: { active: true } });
+    }
     return this.repository.revertReleaseAtomic({
       tenantId: actor.tenantId,
       processId: normalizedId,
@@ -461,6 +477,8 @@ export class ReleaseService {
       reason,
       reference,
       actorUserId: actor.userId,
+      clientActionId,
+      requestHash,
       occurredAt,
     });
   }

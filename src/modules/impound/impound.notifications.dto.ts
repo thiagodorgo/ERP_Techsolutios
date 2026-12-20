@@ -27,6 +27,7 @@ export const CHANNEL_LABELS: Record<NotificationChannel, string> = {
   SNE: "Sistema Nacional de Notificações Eletrônicas",
   EDICT: "Edital",
   IN_PERSON: "Pessoalmente",
+  PHONE_MESSAGE: "Telefone ou mensagem",
 };
 
 // §allowlist: tenant_id NUNCA é exposto (resolvido pelo ator autenticado). Superfície do CONSOLE AUTENTICADO

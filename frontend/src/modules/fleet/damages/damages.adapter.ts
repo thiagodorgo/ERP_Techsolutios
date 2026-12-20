@@ -4,6 +4,9 @@ import type {
   DamageAttachment,
   DamageAttachmentMarker,
   DamageData,
+  DamageDiscountChargeDraft,
+  DamageDiscountDecisionPayload,
+  DamageDiscountFilter,
   DamageDiscountStatus,
   DamageDisposition,
   DamageDraft,
@@ -508,6 +511,8 @@ function adaptDamage(input: unknown): Damage | null {
     statementDebit: adaptStatementDebit(item.statementDebit ?? item.statement_debit),
     isActive: readBoolean(item, ["isActive", "is_active"]) ?? true,
     attachments,
+    // F2 (CA-16) — só o DETALHE traz quem registrou; na lista fica `undefined` (desconhecido, nunca inventado).
+    createdBy: readNullableString(item, ["createdBy", "created_by"]),
     createdAt: readString(item, ["createdAt", "created_at"]) ?? new Date().toISOString(),
     updatedAt: readString(item, ["updatedAt", "updated_at"]) ?? readString(item, ["createdAt", "created_at"]) ?? new Date().toISOString(),
   };
@@ -634,4 +639,134 @@ function readBoolean(input: Record<string, unknown>, keys: readonly string[]): b
 
 function normalize(value: string): string {
   return value.trim().toLowerCase();
+}
+
+/** F2 — o `statementDebit` (LANÇADO) da resposta da decisão `{ data, statementDebit }`. */
+export function adaptStatementDebitResponse(response: unknown): DamageStatementDebit | null {
+  const record = readRecord(response);
+  return record ? adaptStatementDebit(record.statementDebit ?? record.statement_debit) : null;
+}
+
+// ── B-FROTA-DANO-APROVACAO F2 (CA-16) — decisão do desconto na tela ──────────────────────────────────────────
+// Rótulos e tons de UI da situação do desconto (o token técnico nunca aparece na tela, §3). `legacy` é o dano
+// anterior à regra: não entra na fila de decisão (R-04 do plano) e não tem selo de decisão.
+const DAMAGE_DISCOUNT_META: Record<DamageDiscountStatus, { label: string; tone: "default" | "warning" | "success" | "danger" | "audit" }> = {
+  pending: { label: "Aguardando decisão", tone: "warning" },
+  approved: { label: "Cobrança aprovada", tone: "success" },
+  rejected: { label: "Não cobrado", tone: "default" },
+  no_driver: { label: "Sem motorista", tone: "audit" },
+  legacy: { label: "Registro anterior", tone: "default" },
+};
+
+export function getDamageDiscountLabel(status: DamageDiscountStatus): string {
+  return DAMAGE_DISCOUNT_META[status]?.label ?? "—";
+}
+
+export function getDamageDiscountTone(status: DamageDiscountStatus) {
+  return DAMAGE_DISCOUNT_META[status]?.tone ?? ("default" as const);
+}
+
+/** Filtros pela decisão (bloco "Aguardando decisão" e o chip "Filtro: …" acima da lista). */
+export const DAMAGE_DISCOUNT_FILTERS: Record<DamageDiscountFilter, string> = {
+  aguardando: "Aguardando decisão do administrador",
+  aprovada: "Cobrança aprovada",
+  nao_cobrado: "Não cobrado",
+  sem_motorista: "Sem motorista",
+};
+
+const DISCOUNT_FILTER_STATUS: Record<DamageDiscountFilter, DamageDiscountStatus> = {
+  aguardando: "pending",
+  aprovada: "approved",
+  nao_cobrado: "rejected",
+  sem_motorista: "no_driver",
+};
+
+export function isDamageDiscountFilter(value: string | null | undefined): value is DamageDiscountFilter {
+  return typeof value === "string" && Object.hasOwn(DISCOUNT_FILTER_STATUS, value);
+}
+
+export function filterDamagesByDiscount<T extends Pick<Damage, "discountStatus">>(rows: readonly T[], filter: DamageDiscountFilter | undefined): T[] {
+  if (!filter) return [...rows];
+  const status = DISCOUNT_FILTER_STATUS[filter];
+  return rows.filter((row) => row.discountStatus === status);
+}
+
+export function countDamagesByDiscountFilter(rows: readonly Pick<Damage, "discountStatus">[], filter: DamageDiscountFilter): number {
+  return filterDamagesByDiscount(rows, filter).length;
+}
+
+const DECIMAL_BR = new Intl.NumberFormat("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+/** "Cobrar do motorista" nasce da PROPOSTA de quem registrou (o administrador pode ajustar). */
+export function buildDiscountChargeDraft(damage: Pick<Damage, "discountProposedAmount" | "discountProposedInstallments" | "discountProposedFirstDueDate">): DamageDiscountChargeDraft {
+  return {
+    amount: damage.discountProposedAmount !== null && Number.isFinite(damage.discountProposedAmount) ? DECIMAL_BR.format(damage.discountProposedAmount) : "",
+    installmentTotal: damage.discountProposedInstallments ? String(damage.discountProposedInstallments) : "",
+    firstDueDate: damage.discountProposedFirstDueDate ? damage.discountProposedFirstDueDate.slice(0, 10) : "",
+    confirmed: false,
+  };
+}
+
+/** Validação do "Cobrar do motorista" antes de enviar (o servidor revalida: 422). `null` = ok. */
+export function validateDiscountChargeDraft(draft: DamageDiscountChargeDraft): string | null {
+  const amount = parsePtBrNumber(draft.amount);
+  if (amount === undefined || amount <= 0) return "Informe o valor a descontar.";
+  const installments = parseIntStrict(draft.installmentTotal);
+  if (installments === undefined || installments < 1 || installments > 60) return "Informe as parcelas (de 1 a 60).";
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(draft.firstDueDate.trim())) return "Informe a data do 1º desconto.";
+  if (!draft.confirmed) return "Marque a confirmação do lançamento no extrato.";
+  return null;
+}
+
+export const DAMAGE_DISCOUNT_REASON_MIN = 3;
+export const DAMAGE_DISCOUNT_REASON_MAX = 500;
+
+/** Motivo do "Não cobrar": de 3 a 500 caracteres depois do trim, como o servidor (CA-06). `null` = ok. */
+export function validateDiscountWaiveReason(reason: string): string | null {
+  const trimmed = reason.trim();
+  if (trimmed.length < DAMAGE_DISCOUNT_REASON_MIN) return "Escreva o motivo, com pelo menos 3 caracteres.";
+  if (trimmed.length > DAMAGE_DISCOUNT_REASON_MAX) return "O motivo tem no máximo 500 caracteres.";
+  return null;
+}
+
+export function buildDiscountDecisionPayload(
+  clientActionId: string,
+  input: { readonly kind: "charge"; readonly draft: DamageDiscountChargeDraft } | { readonly kind: "waive"; readonly reason: string },
+): DamageDiscountDecisionPayload {
+  if (input.kind === "waive") return { client_action_id: clientActionId, decision: "waive", reason: input.reason.trim() };
+  const amount = parsePtBrNumber(input.draft.amount) ?? 0;
+  return {
+    client_action_id: clientActionId,
+    decision: "charge",
+    amount: amount.toFixed(2),
+    installment_total: parseIntStrict(input.draft.installmentTotal) ?? 0,
+    first_due_date: input.draft.firstDueDate.trim(),
+  };
+}
+
+const DAMAGE_DECISION_MESSAGES: Record<string, string> = {
+  damage_discount_self_approval: "Quem registrou o dano não decide o desconto. A decisão fica com outro administrador.",
+  damage_discount_own_debit: "O motorista do dano não decide o próprio desconto. A decisão fica com outro administrador.",
+  damage_discount_not_pending: "Este desconto já foi decidido por outra pessoa. A lista foi recarregada com a decisão atual.",
+  client_action_conflict: "Este desconto já foi decidido de outra forma. A lista foi recarregada com a decisão atual.",
+  damage_discount_decided: "Este desconto já foi decidido; motorista e proposta não mudam mais.",
+  damage_inactive: "O dano foi desativado e não aceita decisão de desconto.",
+  discount_reason_required: "Escreva o motivo de não cobrar, com pelo menos 3 caracteres.",
+  discount_terms_required: "Informe o valor, as parcelas e a data do 1º desconto para cobrar do motorista.",
+  responsible_amount_exceeds_total: "O valor a descontar não pode passar do Valor Total do dano.",
+  damage_total_required: "Informe o Valor Total do dano (Editar) antes de cobrar do motorista.",
+  invalid_responsible_amount: "O valor a descontar deve ser maior que zero.",
+  invalid_responsible_installment_total: "As parcelas vão de 1 a 60.",
+};
+
+/** Erro da decisão (403/409/422 do servidor) → mensagem PT-BR, sem termo técnico. */
+export function interpretDamageDecisionError(error: unknown): string {
+  const reason = readErrorReason(error);
+  if (reason && DAMAGE_DECISION_MESSAGES[reason]) return DAMAGE_DECISION_MESSAGES[reason];
+  const status = readErrorStatus(error);
+  if (status === 403) return "Seu perfil não tem permissão para decidir o desconto deste dano.";
+  if (status === 404) return "O dano não foi encontrado. A lista foi recarregada.";
+  if (status === 409) return "O dano mudou enquanto você decidia. A lista foi recarregada; confira e tente de novo.";
+  if (status === 422) return "Confira os dados da decisão e tente de novo.";
+  return "Não foi possível registrar a decisão. Nada foi lançado; tente de novo.";
 }

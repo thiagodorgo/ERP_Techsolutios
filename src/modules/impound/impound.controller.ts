@@ -43,7 +43,12 @@ export class ImpoundController {
     const result = await service.list(actor, request.query as Record<string, unknown>);
     // B-LEG-M01-01b (A-10/A-11) — o número da ordem na fila O/R só desce para quem tem a chave de operação
     // judicial; a chave de tela NÃO basta (o middleware da rota já barrou o GET sem ela; aqui é o DTO).
-    return { body: toImpoundProcessListDto(result, { canReadJudicial: actor.permissions.includes("impound:read_judicial_removals") }) };
+    return {
+      body: toImpoundProcessListDto(result, {
+        canReadJudicial: actor.permissions.includes("impound:read_judicial_removals"),
+        personalDataRead: actor.permissions.includes("parties:read_personal"),
+      }),
+    };
   }
 
   async exitAggregates(request: Request) {
@@ -297,6 +302,34 @@ export class ImpoundController {
     });
     return { status: 201, data: { id: result.voidAction.id, status: result.process.status,
       occurredAt: result.voidAction.occurredAt.toISOString() } };
+  }
+
+  async reenterProcess(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const result = await service.reenterProcess(actor, readRouteParam(request.params.processId), request.body ?? {});
+    await recordRequestAuditBestEffort(request, {
+      action: "impound.reentry.created",
+      resourceType: "impound_reentry",
+      resourceId: result.reentry.id,
+      outcome: "success",
+      severity: "info",
+      metadata: {},
+    });
+    return {
+      status: 201,
+      data: {
+        process: toImpoundProcessDto(result.process),
+        reentry: {
+          id: result.reentry.id,
+          originProcessId: result.reentry.originProcessId,
+          newProcessId: result.reentry.newProcessId,
+          reason: result.reentry.reason,
+          originExitAt: result.reentry.originExitAt.toISOString(),
+          declaredEnteredAt: result.reentry.declaredEnteredAt.toISOString(),
+          occurredAt: result.reentry.occurredAt.toISOString(),
+        },
+      },
+    };
   }
 
   // B-LEG-M01-01b — saída judicial. Auditoria allowlist {processId,exitId,kind,destinationType,actorId,occurredAt}:

@@ -353,19 +353,6 @@ if (!connectionString) {
       data: { tenant_id: tenantA, code: `FROTA-${randomUUID().slice(0, 8)}`, title: "OS sintética", vehicle_id: vehicleA },
       select: { id: true },
     });
-    const [{ withTenantRls }, { PrismaFieldDispatchRepository }, ingestionModule] = await Promise.all([
-      import("../src/database/rls.js"),
-      import("../src/modules/field-dispatch/field-dispatch-prisma.repository.js"),
-      import("../src/integrations/traccar/traccar-ingestion.service.js"),
-    ]);
-    const dispatch = await withTenantRls(ephemeral.client, tenantA, async (tx) => {
-      const repository = new PrismaFieldDispatchRepository(tx);
-      const created = await repository.create({ tenantId: tenantA, workOrderId: workOrderA.id, operatorUserId: userA.id, status: "assigned" });
-      await repository.changeStatus({ tenantId: tenantA, dispatchId: created.id, status: "accepted" });
-      return created;
-    });
-    assert.ok(dispatch.id);
-
     const device = `device-ca04-${randomUUID().slice(0, 8)}`;
     await client.$executeRawUnsafe(
       `INSERT INTO vehicle_tracking_bindings (tenant_id, vehicle_id, instance_key, external_device_key)
@@ -375,6 +362,25 @@ if (!connectionString) {
       INSTANCE,
       device,
     );
+    const [{ withTenantRls }, { PrismaFieldDispatchRepository }, ingestionModule] = await Promise.all([
+      import("../src/database/rls.js"),
+      import("../src/modules/field-dispatch/field-dispatch-prisma.repository.js"),
+      import("../src/integrations/traccar/traccar-ingestion.service.js"),
+    ]);
+    const dispatch = await withTenantRls(ephemeral.client, tenantA, async (tx) => {
+      const repository = new PrismaFieldDispatchRepository(tx);
+      const created = await repository.create({
+        tenantId: tenantA,
+        workOrderId: workOrderA.id,
+        operatorUserId: userA.id,
+        towVehicleId: vehicleA,
+        status: "assigned",
+      });
+      await repository.changeStatus({ tenantId: tenantA, dispatchId: created.id, status: "accepted" });
+      return created;
+    });
+    assert.ok(dispatch.id);
+
     const makeIngestion = () => ingestionModule.createTraccarIngestionService({
       client: ephemeral.client,
       timeoutMs: 20_000,
@@ -383,13 +389,17 @@ if (!connectionString) {
       publish: (async () => ({ event: {} as never, published: true })) as never,
       logger: { info: () => undefined, warn: () => undefined, error: () => undefined },
     });
-    const [binding] = await client.$queryRawUnsafe<Array<{ valid_from: Date }>>(
-      `SELECT valid_from FROM vehicle_tracking_bindings WHERE tenant_id = $1::uuid AND instance_key = $2 AND external_device_key = $3 AND valid_to IS NULL`,
+    const [binding] = await client.$queryRawUnsafe<Array<{ valid_from: Date; accepted_at: Date }>>(
+      `SELECT b.valid_from, d.accepted_at
+         FROM vehicle_tracking_bindings b
+         JOIN field_dispatches d ON d.tenant_id = b.tenant_id AND d.id = $4::uuid
+        WHERE b.tenant_id = $1::uuid AND b.instance_key = $2 AND b.external_device_key = $3 AND b.valid_to IS NULL`,
       tenantA,
       INSTANCE,
       device,
+      dispatch.id,
     );
-    const fixedAt = new Date(binding!.valid_from.getTime() + 1);
+    const fixedAt = new Date(Math.max(binding!.valid_from.getTime(), binding!.accepted_at.getTime()) + 1);
     const envelope = validEnvelope(device, fixedAt);
     const command = buildTraccarPositionCommand(parseTraccarPositionEnvelope(envelope), { instanceKey: INSTANCE, receivedAt: new Date() });
     assert.deepEqual(await makeIngestion().ingest(command), { kind: "stored" }, "vínculo do servidor decide tenant A");

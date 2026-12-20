@@ -9,8 +9,15 @@ import { FINANCIAL_ENTRY_PERMISSIONS } from "../src/modules/financial-entries/fi
 test("T5: catálogo conserva reverse exatamente onde existe update e o portão real usa reverse", async () => {
   assert.equal((FINANCIAL_ENTRY_PERMISSIONS as Record<string, string>).reverse, "financial_entries:reverse");
   assert.equal(PERMISSION_CATALOG.includes("financial_entries:reverse" as never), true);
+  // B-SEG-PERM-NOVA-BLOQUEADA (decisoes-dono.md:1206) — matriz nominal: reverse segue update em todo papel,
+  // salvo super_admin e platform_admin, que têm update e NÃO têm reverse.
+  const REVERSE_WITHDRAWN = new Set(["super_admin", "platform_admin"]);
   for (const [role, permissions] of Object.entries(ROLE_PERMISSIONS)) {
-    assert.equal(permissions.includes("financial_entries:reverse" as never), permissions.includes("financial_entries:update"), role);
+    const expected = REVERSE_WITHDRAWN.has(role) ? false : permissions.includes("financial_entries:update");
+    assert.equal(permissions.includes("financial_entries:reverse" as never), expected, role);
+  }
+  for (const role of REVERSE_WITHDRAWN) {
+    assert.equal((ROLE_PERMISSIONS as Record<string, readonly string[]>)[role].includes("financial_entries:update"), true, `${role} conserva update`);
   }
   assert.equal(LEGACY_ACCESS_ROLE_PERMISSIONS.legacy_finance.includes("financial_entries:reverse" as never), true);
 
@@ -23,6 +30,7 @@ test("T5: catálogo conserva reverse exatamente onde existe update e o portão r
   assert.match(routes, /"\/financial-entries\/:financialEntryId\/reverse"[\s\S]*?requirePermission\(FINANCIAL_ENTRY_PERMISSIONS\.reverse\)/);
   assert.match(routes, /"\/financial-titles\/:financialTitleId\/pay"[\s\S]*?requirePermission\(FINANCIAL_ENTRY_PERMISSIONS\.create\)/);
   for (const [role, permissions] of Object.entries({ ...ROLE_PERMISSIONS, ...LEGACY_ACCESS_ROLE_PERMISSIONS })) {
-    assert.equal(permissions.includes("financial_entries:reverse" as never), permissions.includes("financial_entries:update" as never), `reverse conserva update em ${role}`);
+    const expected = REVERSE_WITHDRAWN.has(role) ? false : permissions.includes("financial_entries:update" as never);
+    assert.equal(permissions.includes("financial_entries:reverse" as never), expected, `reverse conserva update em ${role}`);
   }
 });

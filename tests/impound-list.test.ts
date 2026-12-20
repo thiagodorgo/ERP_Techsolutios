@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
+import type { Request } from "express";
 
 process.env.CORE_SAAS_PERSISTENCE = "memory";
 process.env.LOG_LEVEL = "silent";
@@ -10,8 +11,10 @@ import {
   getMemoryImpoundRepositoryForTests,
   resetImpoundRuntimeForTests,
 } from "../src/modules/impound/impound.service.js";
+import { ImpoundController } from "../src/modules/impound/impound.controller.js";
 import { toImpoundProcessListDto } from "../src/modules/impound/impound.dto.js";
 import { ImpoundError, type ImpoundActorContext, type ImpoundProcess } from "../src/modules/impound/impound.types.js";
+import { maskName } from "../src/modules/parties/party.dto.js";
 
 function actor(tenantId = randomUUID()): ImpoundActorContext {
   return {
@@ -252,6 +255,37 @@ test("dto: lista expõe documento de remoção no bloco de destino e mantém Lac
   assert.equal(item.removalDocumentNumber, "REM-0042");
   // Lacre continua no B-LEG-M01-04.
   assert.equal("seal" in item, false);
+});
+
+test("controller da lista mascara proprietário sem parties:read_personal e libera o nome somente com a permissão", async () => {
+  const service = setup();
+  const baseActor = actor();
+  const ownerName = "Pessoa Proprietaria Sintetica";
+  const repo = getMemoryImpoundRepositoryForTests();
+  repo.seedProcessForTests(bareProcess(baseActor.tenantId, { ownerName }));
+  const page = await service.list(baseActor, {});
+  const controller = new ImpoundController(async () => ({ list: async () => page }) as never);
+
+  async function listWith(permissions: readonly string[]) {
+    const request = {
+      query: {},
+      tenantContext: { ...baseActor, permissions },
+      method: "GET",
+      path: "/api/v1/impound-processes",
+    } as unknown as Request;
+    const response = await controller.list(request);
+    return response.body as { items: Array<{ ownerDisplayName?: string | null }> };
+  }
+
+  const masked = await listWith(["impound:read"]);
+  assert.equal(masked.items[0]?.ownerDisplayName, maskName(ownerName));
+  assert.doesNotMatch(JSON.stringify(masked), new RegExp(ownerName));
+
+  const allowed = await listWith(["impound:read", "parties:read_personal"]);
+  assert.equal(allowed.items[0]?.ownerDisplayName, ownerName);
+
+  const failClosed = toImpoundProcessListDto(page) as { items: Array<{ ownerDisplayName?: string | null }> };
+  assert.equal(failClosed.items[0]?.ownerDisplayName, maskName(ownerName), "opção ausente mascara por padrão");
 });
 
 // ── achado 2 (conferência): combinar fila + situação aplica os DOIS filtros (E lógico) ─────────────────────

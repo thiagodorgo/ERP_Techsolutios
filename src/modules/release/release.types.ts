@@ -244,6 +244,8 @@ export type ReleaseAuthorityReversal = {
   readonly decision: "REVOKED";
   readonly actorCredentialId?: string;
   readonly actorUserId?: string;
+  readonly clientActionId?: string;
+  readonly requestHash?: string;
   readonly reason: string;
   readonly reference?: string;
   readonly decidedAt: Date;
@@ -260,6 +262,8 @@ export type RevertReleaseInput = {
   readonly reference: string;
   readonly actorUserId?: string;
   readonly actorCredentialId?: string;
+  readonly clientActionId: string;
+  readonly requestHash: string;
   readonly occurredAt: Date;
 };
 // B-LEG-M08-03 — port de pessoas para a liberação (dono = módulo parties; release só consome). Opcional no

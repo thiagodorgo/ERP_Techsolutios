@@ -31,6 +31,7 @@ if (!connectionString) {
   const { RlsPrismaAuctionSettlementRepository } = await import("../src/modules/auction/auction-settlement-prisma.repository.js");
   const { distributeCascade } = await import("../src/modules/auction/auction.settlement.repository.js");
   const { createDefaultChargeService } = await import("../src/modules/charging/charge.service.js");
+  const { createDefaultNotificationService } = await import("../src/modules/impound/impound.notifications.service.js");
   const { createPrismaChargeRepository } = await import("../src/modules/charging/charge-prisma.repository.js");
   const { summarizeAccrual } = await import("../src/modules/charging/charge.accrual.js");
   const { createDefaultReleaseService } = await import("../src/modules/release/release.service.js");
@@ -131,9 +132,18 @@ if (!connectionString) {
   async function completeTrail(ctx: Ctx): Promise<void> {
     await withTenantRls(client, ctx.tenantId, async (tx) => {
       for (const kind of ["OWNER_INITIAL", "COMPLEMENTARY_EDICT"]) {
-        await tx.$executeRaw`
+        const [notification] = await tx.$queryRaw<Array<{ id: string }>>`
           INSERT INTO process_notifications (tenant_id, process_id, kind, status, due_at, issued_at, channel)
-          VALUES (${ctx.tenantId}::uuid, ${ctx.processId}::uuid, ${kind}, 'ISSUED', now(), now(), 'POSTAL')`;
+          VALUES (${ctx.tenantId}::uuid, ${ctx.processId}::uuid, ${kind}, 'ISSUED', ${ctx.enteredAt}, ${new Date(ctx.enteredAt.getTime() - 5 * MS_PER_DAY)}, 'POSTAL')
+          RETURNING id`;
+        if (kind === "OWNER_INITIAL") {
+          await tx.$executeRaw`
+            INSERT INTO process_notification_dispatches
+              (tenant_id,process_id,notification_id,sequence,channel,recipient_label,ar_number,sent_at,returned_at,result,returned_by,created_by)
+            VALUES
+              (${ctx.tenantId}::uuid,${ctx.processId}::uuid,${notification!.id}::uuid,1,'POSTAL','Destinatário sintético','AR1912',
+               ${new Date(ctx.enteredAt.getTime() - 5 * MS_PER_DAY)},${ctx.enteredAt},'REFUSED',${ctx.userId}::uuid,${ctx.userId}::uuid)`;
+        }
       }
     });
   }
@@ -443,7 +453,7 @@ if (!connectionString) {
 
   // AuctionService Prisma pela API pública que o plano cria (portas 7 a 10). Na `main` o construtor tem 6 parâmetros.
   async function prismaAuctionServiceWith(ports: { closeDailies?: (t: string, p: string, now: Date, a?: string) => Promise<unknown>; chargeState?: (t: string, p: string, now: Date) => Promise<unknown> }) {
-    const [repository, impound, auctionPorts, charge] = await Promise.all([createPrismaAuctionRepository(), createPrismaImpoundRepository(), createPrismaAuctionPorts(), createDefaultChargeService()]);
+    const [repository, impound, auctionPorts, charge, notifications] = await Promise.all([createPrismaAuctionRepository(), createPrismaImpoundRepository(), createPrismaAuctionPorts(), createDefaultChargeService(), createDefaultNotificationService()]);
     const Ctor = AuctionService as unknown as new (...args: unknown[]) => InstanceType<typeof AuctionService>;
     return new Ctor(
       repository,
@@ -456,6 +466,9 @@ if (!connectionString) {
       ports.chargeState ?? ((t: string, p: string, now: Date) => charge.getReleaseChargeState(t, p, now)),
       async () => true,
       async () => true,
+      undefined,
+      undefined,
+      (t: string, p: string) => notifications.dispatchService!.getOwnerArSummary(t, p),
     );
   }
 

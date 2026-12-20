@@ -292,13 +292,14 @@ export class FieldDispatchService {
   async createOrReplay(actor: FieldDispatchActorContext, body: RawRecord): Promise<FieldDispatchCreateResult> {
     const workOrderId = parseRequiredUuid(body.workOrderId, "workOrderId");
     const operatorUserId = parseRequiredUuid(body.operatorUserId ?? body.operatorId ?? body.userId, "operatorUserId");
+    const towVehicleId = parseOptionalUuid(body.towVehicleId, "towVehicleId");
     const status = parseInitialFieldDispatchStatus(body.status);
     const idempotencyKey = parseOptionalIdempotencyKey(body.idempotencyKey);
 
     // P3 — a pré-consulta vem antes de qualquer leitura de negócio e de qualquer escrita (freeze, vistoria): a repetição
     // de um pedido que já deu certo não depende do estado de hoje da OS.
     if (idempotencyKey !== undefined) {
-      const replay = await this.findReplay(actor, idempotencyKey, { workOrderId, operatorUserId, status });
+      const replay = await this.findReplay(actor, idempotencyKey, { workOrderId, operatorUserId, towVehicleId, status });
       if (replay) return replay;
     }
 
@@ -512,6 +513,7 @@ export class FieldDispatchService {
             tenantId: actor.tenantId,
             workOrderId,
             operatorUserId,
+            towVehicleId,
             status,
             observation: optionalString(body.observation),
             reason: optionalString(body.reason),
@@ -526,6 +528,7 @@ export class FieldDispatchService {
             message: "Despacho operacional criado.",
             metadata: {
               operatorUserId,
+              towVehicleId,
             },
           },
           idempotencyKey,
@@ -550,7 +553,7 @@ export class FieldDispatchService {
       ));
     } catch (error) {
       if (idempotencyKey !== undefined && error instanceof FieldDispatchIdempotencyKeyTakenError) {
-        return await this.replayCreate(actor, idempotencyKey, { workOrderId, operatorUserId, status });
+        return await this.replayCreate(actor, idempotencyKey, { workOrderId, operatorUserId, towVehicleId, status });
       }
       throw error;
     }
@@ -650,10 +653,15 @@ export class FieldDispatchService {
   ): Promise<FieldDispatchCreateResult | undefined> {
     const found = await this.repository.findByIdempotencyKey({ tenantId: actor.tenantId, createdBy: actor.userId, idempotencyKey });
     if (!found) return undefined;
-    const { workOrderId, operatorUserId, status } = request;
+    const { workOrderId, operatorUserId, towVehicleId, status } = request;
     const { dispatch: existing, original } = found;
     if (!original) throw idempotencyRetryError();
-    if (original.workOrderId !== workOrderId || original.operatorUserId !== operatorUserId || original.status !== status) {
+    if (
+      original.workOrderId !== workOrderId ||
+      original.operatorUserId !== operatorUserId ||
+      original.towVehicleId !== towVehicleId ||
+      original.status !== status
+    ) {
       throw new FieldDispatchError(
         422,
         "FIELD_DISPATCH_IDEMPOTENCY_KEY_REUSED",
@@ -857,6 +865,7 @@ export class FieldDispatchService {
     assertStatusTransition(current.status, "reassigned");
 
     const operatorUserId = parseRequiredUuid(body.operatorUserId ?? body.operatorId ?? body.userId, "operatorUserId");
+    const towVehicleId = parseOptionalUuid(body.towVehicleId, "towVehicleId") ?? current.towVehicleId ?? undefined;
     await this.assertOperatorBelongsToTenant(actor.tenantId, operatorUserId);
     // B-O6R-07c-b1 — reatribuir o despacho reatribui a OS (`D1-07c` = (c)); OS encerrada é recusada antes.
     const workOrder = await this.assertWorkOrderBelongsToTenant(actor, current.workOrderId);
@@ -864,7 +873,7 @@ export class FieldDispatchService {
     // B-O6R-07c-b1 ciclo 2 (P-TRAVA, corolário) — reatribuir à MESMA pessoa não troca ninguém e NÃO ESCREVE nada:
     // nem `repository.reassign` (que mudaria o status para `reassigned` e apagaria a marca de "No local" — a via X1
     // do ciclo 1), nem evento, nem atribuição da OS. Devolve o despacho como está.
-    if (operatorUserId === current.operatorUserId) {
+    if (operatorUserId === current.operatorUserId && towVehicleId === (current.towVehicleId ?? undefined)) {
       return current;
     }
     // `D-07CB1-TRAVA-ATE-B2` — pré-checagem pela trava ÚNICA da OS, antes de mexer no despacho.
@@ -889,6 +898,7 @@ export class FieldDispatchService {
         patch: {
           kind: "reassign",
           operatorUserId,
+          towVehicleId,
           reason: optionalString(body.reason),
           observation: optionalString(body.observation),
           actorUserId: actor.userId,
@@ -902,6 +912,7 @@ export class FieldDispatchService {
           metadata: {
             previousOperatorUserId: current.operatorUserId,
             operatorUserId,
+            towVehicleId,
             reason: optionalString(body.reason),
           },
         },

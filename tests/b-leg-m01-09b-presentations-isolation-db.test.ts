@@ -24,18 +24,29 @@ if (!connectionString) {
     const tenantB = randomUUID();
     const profileA = randomUUID();
     const profileB = randomUUID();
+    const userA = randomUUID();
+    const userB = randomUUID();
+    const yardA = randomUUID();
+    const yardB = randomUUID();
     const processA = randomUUID();
     const processB = randomUUID();
     const releaseA = randomUUID();
     const releaseB = randomUUID();
     let server: Server | undefined;
 
-    const seed = async (tenantId: string, profileId: string, processId: string, releaseId: string, plate: string) => {
+    const seed = async (tenantId: string, userId: string, profileId: string, yardId: string, processId: string, releaseId: string, plate: string) => {
       await admin.$executeRawUnsafe(
         "INSERT INTO tenants (id, name, slug) VALUES ($1::uuid, $2, $3)",
         tenantId,
         `Organização ${plate}`,
         `m0109b-${plate.toLowerCase()}-${tenantId.slice(0, 8)}`,
+      );
+      await admin.$executeRawUnsafe(
+        "INSERT INTO users (id, tenant_id, name, email) VALUES ($1::uuid, $2::uuid, $3, $4)",
+        userId,
+        tenantId,
+        `Usuário ${plate}`,
+        `m0109b-${userId.slice(0, 8)}@example.invalid`,
       );
       await admin.$executeRawUnsafe(
         "INSERT INTO jurisdiction_profiles (id, tenant_id, name, scope) VALUES ($1::uuid, $2::uuid, $3, 'PUBLIC_AGREEMENT')",
@@ -44,14 +55,28 @@ if (!connectionString) {
         `Perfil ${plate}`,
       );
       await admin.$executeRawUnsafe(
+        "INSERT INTO yards (id, tenant_id, name, address) VALUES ($1::uuid, $2::uuid, $3, $4)",
+        yardId,
+        tenantId,
+        `Pátio ${plate}`,
+        `Endereço ${plate}`,
+      );
+      await admin.$executeRawUnsafe(
+        "INSERT INTO user_access_scopes (tenant_id, user_id, scope_type, yard_id, created_by, updated_by) VALUES ($1::uuid, $2::uuid, 'YARD', $3::uuid, $2::uuid, $2::uuid)",
+        tenantId,
+        userId,
+        yardId,
+      );
+      await admin.$executeRawUnsafe(
         `INSERT INTO impound_processes
-           (id, tenant_id, profile_id, vehicle_plate, vehicle_brand, vehicle_model, vehicle_color,
+           (id, tenant_id, profile_id, yard_id, vehicle_plate, vehicle_brand, vehicle_model, vehicle_color,
             origin_authority, vehicle_unidentified, status, entered_at)
-         VALUES ($1::uuid, $2::uuid, $3::uuid, $4, 'Marca', 'Modelo', 'Cinza',
-                 'Autoridade de teste', false, 'RELEASED_FOR_REPAIR', $5::timestamptz)`,
+         VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5, 'Marca', 'Modelo', 'Cinza',
+                 'Autoridade de teste', false, 'RELEASED_FOR_REPAIR', $6::timestamptz)`,
         processId,
         tenantId,
         profileId,
+        yardId,
         plate,
         new Date("2026-12-01T12:00:00.000Z"),
       );
@@ -79,8 +104,8 @@ if (!connectionString) {
       );
       assert.deepEqual({ su, bypass }, { su: false, bypass: false });
 
-      await seed(tenantA, profileA, processA, releaseA, "AAA1A11");
-      await seed(tenantB, profileB, processB, releaseB, "BBB2B22");
+      await seed(tenantA, userA, profileA, yardA, processA, releaseA, "AAA1A11");
+      await seed(tenantB, userB, profileB, yardB, processB, releaseB, "BBB2B22");
 
       const { createApp } = await import("../src/app.js");
       server = createApp().listen(0);
@@ -89,7 +114,7 @@ if (!connectionString) {
       const response = await fetch(`${baseUrl}/api/v1/impound-presentations`, {
         headers: {
           "x-tenant-id": tenantA,
-          "x-user-id": randomUUID(),
+          "x-user-id": userA,
           "x-role": "manager",
           "x-permissions": "presentation:read",
         },
@@ -117,7 +142,7 @@ if (!connectionString) {
       await admin.$transaction(async (tx) => {
         await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
         for (const tenantId of [tenantA, tenantB]) {
-          for (const table of ["impound_presentations", "impound_releases", "impound_processes", "jurisdiction_profiles"]) {
+          for (const table of ["impound_presentation_versions", "impound_presentations", "user_access_scopes", "impound_releases", "impound_processes", "yards", "jurisdiction_profiles", "users"]) {
             await tx.$executeRawUnsafe(`DELETE FROM ${table} WHERE tenant_id = $1::uuid`, tenantId);
           }
           await tx.$executeRawUnsafe("DELETE FROM tenants WHERE id = $1::uuid", tenantId);

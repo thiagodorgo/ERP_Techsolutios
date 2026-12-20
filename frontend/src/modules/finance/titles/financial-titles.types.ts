@@ -31,6 +31,10 @@ export type FinancialTitle = {
   readonly accountId: string | null;
   // B-SAN3-12a (§4.7) — a LISTA passa a trazer a OS de origem; opcional para quem monta título à mão (mock, testes).
   readonly workOrderId?: string | null;
+  // B-LEG-M04-10 — a ORIGEM do título (lista e detalhe). `impound_process` = recebimento criado pela quitação do pátio; o
+  // `sourceId` é o id do ATO de quitação (não do processo). Opcional para quem monta título à mão (mock, testes).
+  readonly sourceType?: string | null;
+  readonly sourceId?: string | null;
   readonly overdue: boolean; // DERIVADO no backend — não recalcular
   readonly active: boolean;
   readonly createdAt: string;
@@ -86,4 +90,17 @@ export type PayFinancialTitlePayload = {
   readonly client_action_id: string;
   // B-LEG-M12-08H — histórico bancário escolhido na baixa (obrigatório nas telas; opcional na API geral).
   readonly financial_category_id?: string;
+};
+
+// B-J4-FINANCEIRO-DIA — corpo do PATCH /financial-titles/:id (edição de título ABERTO). Só os campos editáveis viajam;
+// os imutáveis (status/paid_amount/competencia/direction/party_type) NUNCA entram no payload (M-05). O servidor recusa
+// título pago/abatido (422) e amount com baixa ativa (422 title_has_active_abatement / title_has_pending_cheque).
+export type PatchFinancialTitlePayload = {
+  readonly party_name: string;
+  readonly document: string | null;
+  readonly category: string | null;
+  readonly description: string | null;
+  readonly amount: number;
+  readonly due_date: string;
+  readonly account_id: string | null;
 };

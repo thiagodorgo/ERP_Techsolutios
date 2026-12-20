@@ -140,9 +140,19 @@ if (!connectionString) {
   async function completeTrail(ctx: Ctx): Promise<void> {
     await withTenantRls(client, ctx.tenantId, async (tx) => {
       for (const kind of ["OWNER_INITIAL", "COMPLEMENTARY_EDICT"]) {
-        await tx.$executeRaw`
+        const [notification] = await tx.$queryRaw<Array<{ id: string }>>`
           INSERT INTO process_notifications (tenant_id, process_id, kind, status, due_at, issued_at, channel)
-          VALUES (${ctx.tenantId}::uuid, ${ctx.processId}::uuid, ${kind}, 'ISSUED', now(), now(), 'POSTAL')`;
+          VALUES (${ctx.tenantId}::uuid, ${ctx.processId}::uuid, ${kind}, 'ISSUED', now(), now(), 'POSTAL')
+          RETURNING id`;
+        if (kind === "OWNER_INITIAL") {
+          await tx.$executeRaw`
+            INSERT INTO process_notification_dispatches
+              (tenant_id, process_id, notification_id, sequence, channel, ar_number, sent_at, returned_at, result, returned_by, created_by)
+            VALUES
+              (${ctx.tenantId}::uuid, ${ctx.processId}::uuid, ${notification.id}::uuid, 1, 'POSTAL',
+               ${`AR-${ctx.processId}`}, now() - interval '70 days', now() - interval '65 days', 'DELIVERED',
+               ${ctx.userId}::uuid, ${ctx.userId}::uuid)`;
+        }
       }
     });
   }

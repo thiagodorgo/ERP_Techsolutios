@@ -7,10 +7,13 @@ import {
   parseLoginRequest,
 } from "./authority-portal.validators.js";
 import type { AuthorityRemovalService } from "./authority-removal.service.js";
+import type { AuthorityRemovalTrackingService } from "./authority-removal-tracking.service.js";
+import { toAuthorityRemovalTrackingDto } from "./authority-portal.dto.js";
 import { parseRemovalRequest } from "./authority-removal.validators.js";
 
 export type AuthorityPortalServiceResolver = () => Promise<AuthorityPortalService>;
 export type AuthorityRemovalServiceResolver = () => Promise<AuthorityRemovalService>;
+export type AuthorityRemovalTrackingServiceResolver = () => Promise<AuthorityRemovalTrackingService>;
 
 export type ControllerResult = {
   readonly status: number;
@@ -65,6 +68,7 @@ export class AuthorityPortalController {
   constructor(
     private readonly resolveService: AuthorityPortalServiceResolver,
     private readonly resolveRemovalService: AuthorityRemovalServiceResolver,
+    private readonly resolveTrackingService: AuthorityRemovalTrackingServiceResolver,
   ) {}
 
   async challenge(request: Request): Promise<ControllerResult> {
@@ -171,6 +175,17 @@ export class AuthorityPortalController {
       case "rate_limited":
         return { status: 429, body: RATE_LIMITED_BODY };
     }
+  }
+
+  async removalTracking(request: Request): Promise<ControllerResult> {
+    const service = await this.resolveTrackingService();
+    const result = await service.getRemovalTracking({
+      authorization: authorization(request),
+      requestId: typeof request.params.id === "string" ? request.params.id : "",
+    });
+    if (result.kind === "ok") return { status: 200, body: { data: toAuthorityRemovalTrackingDto(result.value) } };
+    if (result.kind === "session_invalid") return { status: 401, body: SESSION_INVALID_BODY };
+    return { status: 404, body: { error: { code: "NOT_FOUND", message: "Recurso não encontrado." } } };
   }
 }
 

@@ -4,6 +4,7 @@ import { withTenantRls } from "../../../database/rls.js";
 import type { AuthenticatedActor } from "../../auth/types/auth.types.js";
 import type { M08ProjectionTarget, M08ProjectionTargetTx } from "./m08.import.js";
 import type { PlannedParty } from "./m08.js";
+import { assertNoStaleLegacyArchiveVersion } from "../legacy-archive-version-gate.js";
 import {
   canAccessScopedResource,
   resolveActorAccessScope,
@@ -192,6 +193,7 @@ export async function createPrismaM08ProjectionTarget(
             return row.id;
           },
           async createHistoricalRecord(recordData) {
+            await assertNoStaleLegacyArchiveVersion(tx, actor.tenantId, recordData.source_table);
             const row = await tx.historicalRecord.create({ data: recordData });
             return row.id;
           },
@@ -297,6 +299,7 @@ export async function createPrismaM08PeopleTarget(
           resolveMap,
           putMap,
           async archive(record) {
+            await assertNoStaleLegacyArchiveVersion(tx, tenantId, record.sourceTable);
             await assertNoExistingLegacyVehicleArchiveVersion(tx, tenantId);
             const existingId = await resolveMap(record.sourceTable, record.sourceKey, "HistoricalRecord");
             if (existingId) return;
