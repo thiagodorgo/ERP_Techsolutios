@@ -255,7 +255,8 @@ async function teardown(admin: PrismaClient, tenantId: string): Promise<void> {
     await tx.$executeRawUnsafe("DELETE FROM role_permissions WHERE role_id IN (SELECT id FROM roles WHERE tenant_id = $1::uuid)", tenantId);
     for (const { table_name } of tabelas) await tx.$executeRawUnsafe(`DELETE FROM "${table_name}" WHERE tenant_id = $1::uuid`, tenantId);
     await tx.$executeRawUnsafe("DELETE FROM tenants WHERE id = $1::uuid", tenantId);
-  });
+    // Mesmo prazo do teardown do #984: um DELETE por tabela com tenant_id estoura os 5 s padrão sob a carga da CI.
+  }, { maxWait: 10_000, timeout: 120_000 });
   for (const { table_name } of tabelas) {
     const [{ n }]: Array<{ n: number }> = await admin.$queryRawUnsafe(`SELECT count(*)::int AS n FROM "${table_name}" WHERE tenant_id = $1::uuid`, tenantId);
     assert.equal(n, 0, `teardown deixou ${n} linha(s) em ${table_name} da organização descartável`);
