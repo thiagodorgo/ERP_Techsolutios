@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import { toProcessChargeListDto } from "../src/modules/charging/charge.dto.js";
@@ -80,4 +81,18 @@ test("T-F6-06 DTO diferencia snapshot zero de legado sem snapshot", () => {
 
   assert.equal(result[0]?.capBaseQuantity, "0.00");
   assert.equal(result[1]?.capBaseQuantity, null);
+});
+
+test("T-F6-04 trava precede a leitura da base e a inserção no repositório Prisma", () => {
+  const source = readFileSync(new URL("../src/modules/charging/charge-prisma.repository.ts", import.meta.url), "utf8");
+  const method = source.slice(source.indexOf("async createChargeWithItem"), source.indexOf("private async insertEntryChargeItemLocked"));
+  assert.ok(method.indexOf("this.lockProcess") >= 0);
+  assert.ok(method.indexOf("this.lockProcess") < method.indexOf("this.insertChargeWithItemUnderLock"));
+  const underLock = source.slice(source.indexOf("private async insertChargeWithItemUnderLock"), source.indexOf("async settleProcess"));
+  assert.ok(underLock.indexOf("this.listCharges") < underLock.indexOf("applyItemTerms"));
+});
+
+test("T-F6-06 porta Prisma grava o snapshot devolvido pelo motor, sem null fabricado", () => {
+  const source = readFileSync(new URL("../src/modules/charging/charge-prisma.repository.ts", import.meta.url), "utf8");
+  assert.match(source, /cap_base_quantity:\s*terms\.capBaseQuantity/);
 });
