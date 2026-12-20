@@ -845,13 +845,7 @@ export class FinancialEntryService {
   }
 
   private async classifyPaymentReplayBeforePayability(actor: FinancialEntryActorContext, attempt: ReplayAttempt): Promise<void> {
-    const reader = this.extras.replayReader ?? (this.repository as unknown as FinancialEntryReplayReader);
-    let holder: FinancialEntry | undefined;
-    try {
-      holder = await reader.findActiveEntryByTitleAndClientActionId(actor.tenantId, attempt.titleId, attempt.clientActionId);
-    } catch {
-      throw clientActionConflictError();
-    }
+    const holder = await this.readReplayHolderFailClosed(actor, attempt);
     if (holder !== undefined) {
       await this.classifyPaymentReplay(actor, attempt);
     }
@@ -863,14 +857,7 @@ export class FinancialEntryService {
   // R6.9, agora com o `details` allowlistado). Qualquer outra colisão, não achado ou falha de leitura →
   // R6.4/R6.5 (409 client_action_conflict, OPACO). NUNCA grava e NUNCA repete o create sem a chave.
   private async classifyPaymentReplay(actor: FinancialEntryActorContext, attempt: ReplayAttempt): Promise<never> {
-    const reader = this.extras.replayReader ?? (this.repository as unknown as FinancialEntryReplayReader);
-    let holder: FinancialEntry | undefined;
-    try {
-      holder = await reader.findActiveEntryByTitleAndClientActionId(actor.tenantId, attempt.titleId, attempt.clientActionId);
-    } catch {
-      // R6.5 — a leitura da classificação falhou → conflito OPACO (fail-closed).
-      throw clientActionConflictError();
-    }
+    const holder = await this.readReplayHolderFailClosed(actor, attempt);
     const stored: ReplayStored | undefined =
       holder === undefined
         ? undefined
@@ -896,6 +883,21 @@ export class FinancialEntryService {
     };
     const conflict = duplicatePaymentError();
     throw new FinancialEntryError(conflict.statusCode, conflict.code, conflict.reason, conflict.message, replay.details);
+  }
+
+  private async readReplayHolderFailClosed(
+    actor: FinancialEntryActorContext,
+    attempt: ReplayAttempt,
+  ): Promise<FinancialEntry | undefined> {
+    const reader = this.extras.replayReader ?? (this.repository as unknown as FinancialEntryReplayReader);
+    let holder: FinancialEntry | undefined;
+    try {
+      holder = await reader.findActiveEntryByTitleAndClientActionId(actor.tenantId, attempt.titleId, attempt.clientActionId);
+    } catch {
+      // R6.5 — a leitura da classificação falhou → conflito OPACO (fail-closed).
+      throw clientActionConflictError();
+    }
+    return holder;
   }
 
   private async readReplayAbatementFailClosed(tenantId: string, settlementEntryId: string): Promise<number> {
