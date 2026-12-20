@@ -1,6 +1,7 @@
 import { Ban, Download, FileWarning, ImageOff, ImagePlus, Trash2, Wallet } from "lucide-react";
 import type { CSSProperties, ChangeEvent } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
 
 import { Alert, Button, Checkbox, Chip, Input, Modal, Skeleton } from "../../../../components/ui";
@@ -566,7 +567,10 @@ export function DamageDiscountDecisionPanel({
         )
       ) : null}
 
-      <Modal title={mode === "charge" ? "Cobrar do motorista" : "Não cobrar do motorista"} open={mode !== null} onClose={close} size="lg">
+      {/* A janela abre no `body` (portal): o detalhe vive dentro de uma célula da tabela, e sem o portal o
+          contexto de empilhamento do conteúdo deixava a sidebar por cima dela (medido na conferência visual). */}
+      {mode !== null && typeof document !== "undefined" && document.body ? createPortal(
+      <Modal title={mode === "charge" ? "Cobrar do motorista" : "Não cobrar do motorista"} open onClose={close} size="lg">
         <p style={{ ...decisionNoteStyle, marginTop: 0 }}>
           <strong>{damage.descricao}</strong> · motorista <strong>{motorista}</strong>
         </p>
@@ -604,7 +608,9 @@ export function DamageDiscountDecisionPanel({
             {submitting ? "Registrando…" : mode === "charge" ? "Confirmar a cobrança" : "Não cobrar"}
           </Button>
         </div>
-      </Modal>
+      </Modal>,
+      document.body,
+      ) : null}
     </div>
   );
 }

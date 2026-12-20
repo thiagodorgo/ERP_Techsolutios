@@ -216,7 +216,7 @@ test("[CA-16] tela de Danos: blocos que filtram, Aguardando decisão e estados (
   assert.match(html, /Aguardando decisão/);
   assert.match(html, /cobrar ou não do motorista/);
   // O bloco filtra (botão com aria-pressed), não abre janela.
-  assert.match(html, /aria-pressed="true"[^>]*aria-label="Aguardando decisão/);
+  assert.match(html, /aria-label="Aguardando decisão[^"]*" aria-pressed="true"/);
   assert.doesNotMatch(html, /aria-haspopup="dialog"/);
   // O filtro ativo aparece acima da lista e sai com um clique.
   assert.match(html, /Filtro: Aguardando decisão do administrador/);
