@@ -14,9 +14,9 @@ import { EntryDetail, reconciliationPill } from "../../entries/components/EntryD
 import { TitleDetail } from "../../entries/components/TitleDetail";
 import type { EntriesAggregate, FinancialEntry, ReconciliationPolicy } from "../../entries/financial-entries.types";
 import { paymentMethodLabel, titleOpenBalance } from "../../entries/useFinanceActions";
-import { formatBRL, formatCompactBRL, formatDueDate, getTitleStatusLabel, getTitleStatusTone } from "../../titles/financial-titles.adapter";
+import { formatBRL, formatCompactBRL, formatDueDate, getTitleSourceLabel, getTitleStatusLabel, getTitleStatusTone } from "../../titles/financial-titles.adapter";
 import type { FinancialTitle } from "../../titles/financial-titles.types";
-import { daysUntil, isOpenTitle, monthName, targetLabel, titleMatchesTarget, type FinanceState, type FinanceTab } from "../financeiro.state";
+import { daysUntil, isOpenTitle, isTitleFocusTarget, monthName, targetLabel, titleMatchesTarget, type FinanceState, type FinanceTab } from "../financeiro.state";
 import { PaymentMethodSettlementBlocks } from "./financeiro.shared";
 
 // B-SAN3-12b — APARÊNCIA A "Abas do Financeiro" (referência aprovada pelo dono, "Aprovo as 3":
@@ -62,6 +62,10 @@ export type FinanceiroViewModel = {
     readonly createEntry: boolean;
     readonly reconcile: boolean;
     readonly createAccount: boolean;
+    readonly reverse: boolean;
+    readonly deleteEntry: boolean;
+    readonly updateTitle: boolean;
+    readonly deleteTitle: boolean;
   };
   /** Erro de carga sem dado anterior no resumo ou nas contas: a tela inteira vira o painel de erro. */
   readonly failed: boolean;
@@ -75,11 +79,17 @@ export type FinanceiroViewModel = {
   readonly onPay: (title: FinancialTitle, initialAccountId?: string) => void;
   /** Formulário de baixa inline da aparência B; a A ignora e conserva seu modal. */
   readonly payPanel?: { readonly titleId: string; readonly node: ReactNode } | null;
+  /** Formulário de edição de título inline no detalhe (sem modal); aparece nas três aparências. */
+  readonly editTitlePanel?: { readonly titleId: string; readonly node: ReactNode } | null;
   /** Formulário de conciliação dentro do detalhe (B e C, referência `detLanc`); a A conserva seu modal. */
   readonly reconcilePanel?: { readonly entryId: string; readonly node: ReactNode } | null;
   readonly onCloseReconcile?: () => void;
   readonly onReconcile: (entry: FinancialEntry, onDone?: () => void, inline?: boolean) => void;
   readonly onUnreconcile: (entry: FinancialEntry) => void;
+  readonly onReverse: (entry: FinancialEntry) => void;
+  readonly onDeleteEntry: (entry: FinancialEntry) => void;
+  readonly onUpdateTitle: (title: FinancialTitle) => void;
+  readonly onDeleteTitle: (title: FinancialTitle) => void;
 };
 
 const card = { background: "#fff", border: "1px solid #E2E8F0", borderRadius: 14, padding: 16 } as const;
@@ -439,7 +449,10 @@ export function FinanceiroViewA(model: FinanceiroViewModel) {
   if (state.tab === "rec" || state.tab === "pag") {
     const receivable = state.tab === "rec";
     const list = receivable ? model.receivables : model.payables;
-    const base = receivable ? openRec : openPag;
+    const openBase = receivable ? openRec : openPag;
+    // B-LEG-M04-10 — com um título indicado no endereço (o recebimento da quitação, que nasce pago), a lista mostra esse
+    // título qualquer que seja a situação; sem ele, só os em aberto, como sempre.
+    const base = isTitleFocusTarget(state.target) ? list.items : openBase;
     const visible = base
       .filter((title) => titleMatchesTarget(title, state.target) && titleMatchesSearch(title, titleSearch))
       .sort((a, b) => a.dueDate.localeCompare(b.dueDate));
@@ -478,7 +491,7 @@ export function FinanceiroViewA(model: FinanceiroViewModel) {
     } else {
       const today = new Date();
       const todayIso = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
-      const count = (target: string) => base.filter((title) => titleMatchesTarget(title, target, todayIso)).length;
+      const count = (target: string) => openBase.filter((title) => titleMatchesTarget(title, target, todayIso)).length;
       const complete = list.items.length >= list.total;
       const overdueCount = model.summaryLoading ? null : receivable ? summary.receivable.overdueCount : summary.payable.overdueCount;
       intro = (
@@ -569,7 +582,20 @@ export function FinanceiroViewA(model: FinanceiroViewModel) {
             receivable={receivable}
             openKey={openKey}
             onToggle={toggleRow}
-            renderDetail={(title) => <TitleDetail title={title} canPay={access.pay} onPay={() => model.onPay(title)} />}
+            renderDetail={(title) => (
+              <div>
+                <TitleDetail
+                  title={title}
+                  canPay={access.pay}
+                  canUpdate={access.updateTitle}
+                  canDelete={access.deleteTitle}
+                  onPay={() => model.onPay(title)}
+                  onUpdate={() => model.onUpdateTitle(title)}
+                  onDelete={() => model.onDeleteTitle(title)}
+                />
+                {model.editTitlePanel?.titleId === title.id ? <div className="financeiro-bc__inline-form">{model.editTitlePanel.node}</div> : null}
+              </div>
+            )}
           />
         );
       }
@@ -694,10 +720,14 @@ export function FinanceiroViewA(model: FinanceiroViewModel) {
               accountName={accountName(entry.accountId)}
               canReconcile={access.reconcile}
               canUnreconcile={model.policy.canUnreconcile}
+              canReverse={access.reverse}
+              canDelete={access.deleteEntry}
               busy={model.entryBusyId === entry.id}
               message={model.entryMessage?.entryId === entry.id ? model.entryMessage.text : null}
               onReconcile={() => model.onReconcile(entry)}
               onUnreconcile={() => model.onUnreconcile(entry)}
+              onReverse={() => model.onReverse(entry)}
+              onDelete={() => model.onDeleteEntry(entry)}
             />
           )}
         />
@@ -825,7 +855,20 @@ export function TitlesTable({
         );
       },
     },
-    { key: "party", header: receivable === null ? "CLIENTE OU FORNECEDOR" : receivable ? "CLIENTE" : "FORNECEDOR", render: (t) => <b>{t.partyName}</b> },
+    {
+      key: "party",
+      header: receivable === null ? "CLIENTE OU FORNECEDOR" : receivable ? "CLIENTE" : "FORNECEDOR",
+      // B-LEG-M04-10 — a origem do título na MESMA linha, depois do nome (texto inline; a célula corta com reticências).
+      render: (t) => {
+        const origin = getTitleSourceLabel(t.sourceType);
+        return (
+          <>
+            <b>{t.partyName}</b>
+            {origin ? <span className="pat-cell-muted">{` · ${origin}`}</span> : null}
+          </>
+        );
+      },
+    },
     {
       key: "due",
       header: "VENCIMENTO",
@@ -869,7 +912,12 @@ export function TitlesTable({
       onRowClick={(t) => onToggle(t.id)}
       expandedKey={openKey}
       renderDetail={renderDetail}
-      cellTitle={(t, key) => (key === "doc" ? (t.document ?? undefined) : key === "party" ? t.partyName : undefined)}
+      cellTitle={(t, key) => {
+        if (key === "doc") return t.document ?? undefined;
+        if (key !== "party") return undefined;
+        const origin = getTitleSourceLabel(t.sourceType);
+        return origin ? `${t.partyName} · ${origin}` : t.partyName;
+      }}
     />
   );
 }

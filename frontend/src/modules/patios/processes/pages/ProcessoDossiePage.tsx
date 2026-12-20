@@ -17,6 +17,7 @@ import { useChargeComments } from "../../charges/useChargeComments";
 import { useEntryComposition } from "../../charges/useEntryComposition";
 import { LiberacaoPanel } from "../../release/components/LiberacaoPanel";
 import { ExitDocumentsPanel } from "../components/ExitDocumentsPanel";
+import { NfseProcessPanel, NfseReleaseTrigger } from "../../../finance/fiscal-documents/components/NfseProcessPanel";
 import { LiquidacaoPanel } from "../../settlement/components/LiquidacaoPanel";
 import { NotificationsDossierSection } from "../../notifications/components/NotificationDispatchPanel";
 import { ReceivedDocumentsSection } from "../../notifications/components/ReceivedDocumentsSection";
@@ -29,6 +30,7 @@ import { ExitProcessModal, exitActions } from "../components/ExitProcessModal";
 import { InspectionPhotosPanel } from "../components/InspectionPhotosPanel";
 import { ProcessIdentityCard } from "../components/ProcessIdentityCard";
 import { ProcessFinancialInstitutionCard } from "../components/ProcessFinancialInstitutionCard";
+import { ProcessPeopleCard } from "../components/ProcessPeopleCard";
 import { ProcessStatusChip } from "../components/ProcessStatusChip";
 import { ProcessTimeline } from "../components/ProcessTimeline";
 import { ProcessExitDetail } from "../components/ProcessExitDetail";
@@ -220,6 +222,7 @@ export function ProcessoDossiePage() {
           ) : null}
           <ProcessIdentityCard process={process} yardName={yardName} currentSpot={currentSpot} vehicleTypeName={vehicleTypeName} />
           <ProcessFinancialInstitutionCard process={process} context={context} onChanged={() => void reload()} />
+          <ProcessPeopleCard processId={process.id} context={context} canUpdate={canUpdate} onChanged={() => void reload()} appearance={appearance} financialInstitutionName={process.financialInstitutionName} enteredAt={process.enteredAt} />
         </>
       ),
       integrity: (
@@ -322,7 +325,11 @@ export function ProcessoDossiePage() {
               void reload();
               void reloadStatement();
             }}
+            fiscalTrigger={process.status === "RELEASED" ? <NfseReleaseTrigger processId={process.id} lines={statement?.lines ?? null} /> : null}
           />
+          {/* B-NFSE-TELA (F3) — as notas fiscais de serviço do processo, logo depois da Liberação (referência
+              `nfse-3opcoes.reference.html`); o painel segue a aparência da ficha. */}
+          <NfseProcessPanel processId={process.id} released={process.status === "RELEASED"} lines={statement?.lines ?? null} appearance={appearance} />
           <ExitDocumentsPanel processId={process.id} context={context} />
         </>
       ),

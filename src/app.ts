@@ -257,7 +257,7 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   // route_not_found). GET .../charges (ledger) + .../charges/statement (memória de cálculo) sob charging:read;
   // POST .../charges (REMOVAL/ADDITIONAL/ADJUSTMENT manual) sob charging:create. A DIÁRIA é acumulada pelo job
   // (SISTEMA). Montado APÓS o impound router (paths .../charges não colidem com os do impound).
-  app.use("/api/v1", attachAuthenticatedActor(), createChargeRouter());
+  app.use("/api/v1", attachAuthenticatedActor(), createChargeRouter(undefined, resolveUserName));
   // Ω5P PR-10a — Liberação do veículo (I5). Router NOVO sob /api/v1 (git add src/app.ts, senão CI route_not_found).
   // GET .../release (impound:read) · POST .../release/start|consume (impound:transition, os saltos da FSM) ·
   // .../release/recipient|checks (release:process) · .../release/approve (release:approve). QUITAÇÃO fica no

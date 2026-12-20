@@ -11,6 +11,7 @@ const CHANNEL_LABELS: Record<string, string> = {
   SNE: "Sistema Nacional de Notificações Eletrônicas",
   EDICT: "Edital",
   IN_PERSON: "Pessoalmente",
+  PHONE_MESSAGE: "Telefone ou mensagem",
 };
 const RESULT_LABELS: Record<string, string> = {
   DELIVERED: "Entregue",
@@ -102,6 +103,7 @@ function letterAddressDto(address: LetterAddress | null) {
 export function toNotificationLetterDto(letter: NotificationLetter) {
   return {
     data: {
+      deliveryMode: "MANUAL",
       source: letter.source,
       restricted: letter.restricted,
       // ausente fora do modo restrito: `undefined` não sai no JSON.

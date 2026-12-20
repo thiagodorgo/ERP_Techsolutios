@@ -193,10 +193,14 @@ export function EntryPanel({
         accountName={accountName}
         canReconcile={model.access.reconcile}
         canUnreconcile={model.policy.canUnreconcile}
+        canReverse={model.access.reverse}
+        canDelete={model.access.deleteEntry}
         busy={model.entryBusyId === entry.id}
         message={model.entryMessage?.entryId === entry.id ? model.entryMessage.text : null}
         onReconcile={onReconcile}
         onUnreconcile={() => model.onUnreconcile(entry)}
+        onReverse={() => model.onReverse(entry)}
+        onDelete={() => model.onDeleteEntry(entry)}
       />
       {panel ? <div className="financeiro-bc__inline-form">{panel}</div> : null}
       {children}

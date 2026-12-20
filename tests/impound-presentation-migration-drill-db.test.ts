@@ -98,6 +98,7 @@ if (!connectionString) {
       for (let prefix = 1; prefix <= body.length; prefix += 1) {
         await assert.rejects(
           drill.$transaction(async (tx) => {
+            await tx.$executeRawUnsafe(`DROP TABLE "impound_presentation_versions"`);
             await tx.$executeRawUnsafe(`DROP TABLE "impound_presentations"`);
             for (const statement of body.slice(0, prefix)) await tx.$executeRawUnsafe(statement);
             await tx.$executeRawUnsafe(`SELECT * FROM impound_presentation_prefix_failure_${prefix}`);

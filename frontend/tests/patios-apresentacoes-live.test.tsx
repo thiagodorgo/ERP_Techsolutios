@@ -11,7 +11,7 @@ console.error = (...args: unknown[]) => consoleErrors.push(args.map(String).join
 const React = await import("react");
 (globalThis as { React?: typeof React }).React = React;
 const { createRoot } = await import("react-dom/client");
-const { MemoryRouter } = await import("react-router-dom");
+const { MemoryRouter, useLocation } = await import("react-router-dom");
 const { ApresentacoesPage } = await import("../src/modules/patios/presentations/pages/ApresentacoesPage");
 const { AuthProvider } = await import("../src/providers/AuthProvider");
 const { TenantProvider } = await import("../src/providers/TenantProvider");
@@ -33,7 +33,7 @@ const rows = [item("a", "AAA1A11"), item("b", "BBB2B22", "OPEN", "ISSUED")];
 type Reply = (url: URL, count: number) => Response | Promise<Response>;
 const calls: URL[] = [];
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
-let reply: Reply = (url) => {
+const defaultReply: Reply = (url) => {
   const size = url.searchParams.get("page_size");
   if (size !== "1") return json(200, { items: rows, total: 2 });
   const state = url.searchParams.get("state");
@@ -41,6 +41,7 @@ let reply: Reply = (url) => {
   const total = state === "OVERDUE" && notified === "false" ? 3 : state === "OVERDUE" ? 6 : state === "OPEN" ? 21 : state === "PRESENTED" ? 148 : 4;
   return json(200, { items: [], total });
 };
+let reply: Reply = defaultReply;
 
 function seed() {
   dom.storage.clear(); calls.length = 0; dom.intervals.length = 0;
@@ -52,13 +53,15 @@ function seed() {
 
 async function mount(entry = "/patios/apresentacoes") {
   seed(); const container = dom.doc.body.appendChild(dom.doc.createElement("div")); const root = createRoot(container as unknown as Element);
-  await act(async () => root.render(h(MemoryRouter, { initialEntries: [entry] }, h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, h(ApresentacoesPage)))))));
+  const LocationProbe = () => h("output", { "data-testid": "location" }, useLocation().search);
+  await act(async () => root.render(h(MemoryRouter, { initialEntries: [entry] }, h(React.Fragment, null, h(LocationProbe), h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, h(ApresentacoesPage))))))));
   await settle();
   return { container, unmount: async () => { await act(async () => root.unmount()); dom.doc.body.removeChild(container); } };
 }
 const button = (container: MiniDomNode, fragment: string) => elements(container, (el) => el.localName === "button" && text(el).includes(fragment))[0];
 const rowsIn = (container: MiniDomNode) => elements(container, (el) => el.localName === "tr" && (el.getAttribute("class") ?? "").includes("pat-ab-row"));
 async function click(element: MiniDomElement | undefined) { assert.ok(element); const handler = propsOf(element).onClick as (() => void) | undefined; assert.equal(typeof handler, "function"); await act(async () => handler!()); await settle(); }
+const locationSearch = (container: MiniDomNode) => text(elements(container, (el) => el.getAttribute("data-testid") === "location")[0]);
 
 test("blocos: os cinco números são o total de cada leitura e só sai GET da rota de apresentações", async () => {
   const mounted = await mount(); try { assert.equal(calls.length, 6, `chamadas=${calls.length}; tela=${text(mounted.container)}`); for (const [label, value] of [["Apresentação vencida", "6"], ["No prazo", "21"], ["Vencidas sem notificação", "3"], ["Apresentados", "148"], ["Anuladas", "4"]]) { const card = button(mounted.container, label); assert.ok(card, label); assert.ok(text(card).includes(value), `${label}: ${text(card)}`); } for (const call of calls) assert.equal(call.pathname, "/api/v1/impound-presentations"); } finally { await mounted.unmount(); }
@@ -66,6 +69,64 @@ test("blocos: os cinco números são o total de cada leitura e só sai GET da ro
 
 test("bloco: clique filtra, marca aria-pressed, mostra o chip e o X limpa o filtro", async () => {
   const mounted = await mount(); try { await click(button(mounted.container, "Vencidas sem notificação")); const selected = button(mounted.container, "Vencidas sem notificação"); assert.equal(selected?.getAttribute("aria-pressed"), "true"); assert.match(text(mounted.container), /Filtro: Vencidas sem notificação emitida/); assert.ok(calls.some((url) => url.searchParams.get("notified") === "false" && url.searchParams.get("page_size") === "25")); await click(elements(mounted.container, (el) => el.localName === "button" && text(el).trim() === "✕")[0]); assert.doesNotMatch(text(mounted.container), /Filtro: Vencidas sem notificação emitida/); } finally { await mounted.unmount(); }
+});
+
+test("vencidas: URL inicial filtra no servidor e o botão X limpa para a página 1", async () => {
+  reply = (url) => {
+    if (url.searchParams.get("page_size") === "1") return json(200, { items: [], total: 1 });
+    return url.searchParams.get("state") === "OVERDUE"
+      ? json(200, { items: [item("overdue", "VEN1C23")], total: 1 })
+      : json(200, { items: [item("general", "GER1A23", "OPEN", "ISSUED")], total: 1 });
+  };
+  const mounted = await mount("/patios/apresentacoes?bloco=vencidas&pagina=2");
+  try {
+    const selected = button(mounted.container, "Apresentação vencida");
+    assert.equal(selected?.getAttribute("aria-pressed"), "true");
+    assert.match(text(mounted.container), /Filtro: Apresentação vencida/);
+    assert.match(text(mounted.container), /VEN1C23/);
+    assert.doesNotMatch(text(mounted.container), /GER1A23/);
+    assert.ok(calls.some((url) => url.searchParams.get("state") === "OVERDUE" && url.searchParams.get("page") === "2" && url.searchParams.get("page_size") === "25"));
+    assert.equal(locationSearch(mounted.container), "?bloco=vencidas&pagina=2");
+
+    const removeFilter = elements(
+      mounted.container,
+      (el) => el.localName === "button" && el.getAttribute("aria-label") === "Remover o filtro Apresentação vencida",
+    )[0];
+    await click(removeFilter);
+    const listCall = calls.filter((url) => url.searchParams.get("page_size") === "25").at(-1);
+    assert.equal(listCall?.searchParams.has("state"), false);
+    assert.equal(listCall?.searchParams.get("page"), "1");
+    assert.equal(locationSearch(mounted.container), "");
+    assert.doesNotMatch(text(mounted.container), /Filtro: Apresentação vencida/);
+    assert.match(text(mounted.container), /GER1A23/);
+
+    await click(button(mounted.container, "Apresentação vencida"));
+    const reselectedCall = calls.filter((url) => url.searchParams.get("page_size") === "25").at(-1);
+    assert.equal(reselectedCall?.searchParams.get("state"), "OVERDUE");
+    assert.equal(reselectedCall?.searchParams.get("page"), "1");
+    assert.equal(locationSearch(mounted.container), "?bloco=vencidas");
+  } finally { reply = defaultReply; await mounted.unmount(); }
+});
+
+test("vencidas: trocar da página 2 geral reinicia na página 1 sem resposta velha", async () => {
+  let resolveOld!: (response: Response) => void;
+  const oldResponse = new Promise<Response>((resolve) => { resolveOld = resolve; });
+  reply = (url) => {
+    if (url.searchParams.get("page_size") === "1") return json(200, { items: [], total: 1 });
+    if (!url.searchParams.has("state")) return oldResponse;
+    return json(200, { items: [item("overdue-new", "NEW3C33")], total: 1 });
+  };
+  const mounted = await mount("/patios/apresentacoes?pagina=2");
+  await click(button(mounted.container, "Apresentação vencida"));
+  const filteredCall = calls.filter((url) => url.searchParams.get("page_size") === "25" && url.searchParams.get("state") === "OVERDUE").at(-1);
+  assert.equal(filteredCall?.searchParams.get("page"), "1");
+  assert.equal(locationSearch(mounted.container), "?bloco=vencidas");
+  resolveOld(json(200, { items: [item("old-general", "OLD2B22", "OPEN", "ISSUED")], total: 1 }));
+  await settle();
+  try {
+    assert.match(text(mounted.container), /NEW3C33/);
+    assert.doesNotMatch(text(mounted.container), /OLD2B22/);
+  } finally { reply = defaultReply; await mounted.unmount(); }
 });
 
 test("linha: clique, Enter e Espaço abrem o detalhe abaixo, Esc fecha e só um fica aberto", async () => {

@@ -1,6 +1,7 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../../database/rls.js";
+import { ensureGlobalGeographicCatalog } from "./geographic-catalog-platform.writer.js";
 import type {
   GeographicCode,
   CreateGeographicCodeInput,
@@ -111,15 +112,40 @@ export class RlsPrismaGeographicCodeRepository implements GeographicCodeReposito
     return withTenantRls(this.prismaClient, input.rlsTenantId, (tx) => new PrismaGeographicCodeRepository(tx).create(input));
   }
 
-  createBatch(inputs: readonly CreateGeographicCodeInput[]): Promise<readonly GeographicCode[]> {
-    if (inputs.length === 0) return Promise.resolve([]);
+  async createBatch(inputs: readonly CreateGeographicCodeInput[]): Promise<readonly GeographicCode[]> {
+    if (inputs.length === 0) return [];
     const rlsTenantId = inputs[0]!.rlsTenantId;
     if (inputs.some((input) => input.rlsTenantId !== rlsTenantId)) {
-      return Promise.reject(new Error("Geographic catalog batch requires a single RLS tenant context."));
+      throw new Error("Geographic catalog batch requires a single RLS tenant context.");
     }
-    return withTenantRls(this.prismaClient, rlsTenantId, (tx) =>
-      new PrismaGeographicCodeRepository(tx).createBatch(inputs),
-    );
+    // B-LEG-M12-01b-G0 (E-GLOBAL.2 item 4, padrão do FAQ): o global (tenant_id NULL) vai ao escritor de plataforma
+    // FORA de `withTenantRls` — a sessão da organização não cria global. As atendidas seguem sob o contexto da
+    // organização. Lote misto: globais primeiro (idempotente e imutável), atendidas depois; falha nas atendidas
+    // deixa só globais válidos e reexecutáveis. O portão `assertPlatformCatalogWriter` do serviço não muda.
+    const globals = inputs.filter((input) => input.tenantId === null);
+    const attended = inputs.filter((input) => input.tenantId !== null);
+    if (globals.length > 0) {
+      await ensureGlobalGeographicCatalog(
+        this.prismaClient,
+        globals.map((input) => ({ kind: input.kind, code: input.code, name: input.name, uf: input.uf, version: input.version, isAttended: input.isAttended })),
+      );
+    }
+    return withTenantRls(this.prismaClient, rlsTenantId, async (tx) => {
+      const createdAttended = attended.length > 0 ? await new PrismaGeographicCodeRepository(tx).createBatch(attended) : [];
+      if (globals.length === 0) return createdAttended;
+      // O global é legível em qualquer contexto: devolve as linhas globais do lote como estão gravadas.
+      const keys = new Set(globals.map((input) => `${input.kind}\t${input.code}\t${input.version}`));
+      const stored = await tx.geographicCode.findMany({
+        where: {
+          tenant_id: null,
+          kind: { in: [...new Set(globals.map((input) => input.kind))] },
+          code: { in: [...new Set(globals.map((input) => input.code))] },
+          version: { in: [...new Set(globals.map((input) => input.version))] },
+        },
+      });
+      const storedGlobals = stored.filter((record) => keys.has(`${record.kind}\t${record.code}\t${record.version}`)).map(mapGeographicCode);
+      return [...storedGlobals, ...createdAttended];
+    });
   }
 
   list(input: ListGeographicCodeInput): Promise<ListGeographicCodeResult> {

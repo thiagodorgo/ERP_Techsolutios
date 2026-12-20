@@ -535,7 +535,8 @@ test("T-E421-Q1 documento e telefone só no DTO da carta, auditados por pessoa c
     const response = await call(tenantId, userId, processId, sent.notificationId, { dispatch_id: sent.dispatchId }, true);
     assert.equal(response.status, 200);
     const data = response.json.data;
-    assert.deepEqual(Object.keys(data).sort(), ["buyer", "issuer", "marks", "recipient", "restricted", "source"]);
+    assert.deepEqual(Object.keys(data).sort(), ["buyer", "deliveryMode", "issuer", "marks", "recipient", "restricted", "source"]);
+    assert.equal(data.deliveryMode, "MANUAL");
     assert.deepEqual(Object.keys(data.recipient).sort(), ["address", "documentNumber", "documentType", "hasAddress", "label", "name", "phone", "roleLabel"]);
     assert.equal(data.recipient.name, "Dona Sintetica Q1");
     assert.equal(data.recipient.documentType, "CPF");

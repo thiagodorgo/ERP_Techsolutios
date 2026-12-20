@@ -7,6 +7,7 @@ import type {
   CreateImpoundDocumentVersionInput,
   CreatePersonalDataAccessLogInput,
   ImpoundProcessDocument,
+  ImpoundDocumentProcessScope,
   ImpoundDocumentTransaction,
   JudicialReleaseDocumentSubject,
   ProcessDocumentPrintRecord,
@@ -16,6 +17,7 @@ import type {
 
 export interface ImpoundDocumentRepository {
   processExists(tenantId: string, processId: string): Promise<boolean>;
+  findProcessScope(tenantId: string, processId: string): Promise<ImpoundDocumentProcessScope | undefined>;
   listDocumentsForProcess(tenantId: string, processId: string): Promise<readonly ImpoundProcessDocument[]>;
   findLatestByDocumentId(tenantId: string, processId: string, documentId: string): Promise<ImpoundProcessDocument | undefined>;
   listVersionsByDocumentId(tenantId: string, processId: string, documentId: string): Promise<readonly ImpoundProcessDocument[]>;
@@ -34,6 +36,7 @@ export interface ImpoundDocumentRepository {
 
 export class InMemoryImpoundDocumentRepository implements ImpoundDocumentRepository {
   private readonly processes = new Set<string>(); // `${tenantId}:${processId}`
+  private readonly processScopes = new Map<string, ImpoundDocumentProcessScope>();
   private readonly rows: ImpoundProcessDocument[] = [];
   private readonly releaseSubjects = new Map<string, ReleaseDocumentSubject>();
   private readonly saleSubjects = new Map<string, AuctionDocumentSubject>();
@@ -44,6 +47,10 @@ export class InMemoryImpoundDocumentRepository implements ImpoundDocumentReposit
 
   async processExists(tenantId: string, processId: string): Promise<boolean> {
     return this.processes.has(`${tenantId}:${processId}`);
+  }
+
+  async findProcessScope(tenantId: string, processId: string): Promise<ImpoundDocumentProcessScope | undefined> {
+    return this.processScopes.get(`${tenantId}:${processId}`);
   }
 
   async listDocumentsForProcess(tenantId: string, processId: string): Promise<readonly ImpoundProcessDocument[]> {
@@ -158,8 +165,18 @@ export class InMemoryImpoundDocumentRepository implements ImpoundDocumentReposit
     return this.dataAccessLogs.length;
   }
 
-  registerProcessForTests(tenantId: string, processId: string): void {
-    this.processes.add(`${tenantId}:${processId}`);
+  registerProcessForTests(
+    tenantId: string,
+    processId: string,
+    scope: { readonly yardId?: string | null; readonly authorityId?: string | null } = {},
+  ): void {
+    const key = `${tenantId}:${processId}`;
+    this.processes.add(key);
+    this.processScopes.set(key, {
+      id: processId,
+      yardId: scope.yardId ?? null,
+      authorityId: scope.authorityId ?? null,
+    });
   }
 
   registerCompletedReleaseForTests(tenantId: string, processId: string, subject: ReleaseDocumentSubject): void {
@@ -180,6 +197,7 @@ export class InMemoryImpoundDocumentRepository implements ImpoundDocumentReposit
 
   reset(): void {
     this.processes.clear();
+    this.processScopes.clear();
     this.rows.length = 0;
     this.releaseSubjects.clear();
     this.saleSubjects.clear();

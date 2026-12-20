@@ -1,6 +1,6 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 
-import { withTenantRls } from "../../database/rls.js";
+import { setTenantRlsContext, withTenantRls } from "../../database/rls.js";
 import { PrismaImpoundRepository } from "./impound-prisma.repository.js";
 import {
   derivePresentationState,
@@ -10,6 +10,7 @@ import {
 import {
   PresentationError,
   type CompletePresentationInput,
+  type CorrectPresentationInput,
   type CreatePresentationInput,
   type ImpoundPresentation,
   type PresentationListItem,
@@ -30,6 +31,7 @@ type PresentationListRow = {
   process_id: string;
   release_id: string;
   due_at: Date;
+  version: number;
   presented_at: Date | null;
   presented_by: string | null;
   voided_at: Date | null;
@@ -92,6 +94,10 @@ export class PrismaPresentationRepository implements PresentationRepository {
   }
 
   private presentationMatchCte(input: PresentationListQuery): Prisma.Sql {
+    const scope = input.scope ?? {
+      organizationWide: true,
+      yardIds: new Set<string>(),
+    };
     return Prisma.sql`
       WITH params AS (
         SELECT ${input.tenantId}::uuid AS tenant_id,
@@ -100,6 +106,8 @@ export class PrismaPresentationRepository implements PresentationRepository {
                ${input.now}::timestamptz AS now,
                ${input.limit}::int AS lim,
                ${input.offset}::int AS off
+             , ${scope.organizationWide}::boolean AS organization_wide
+             , ${[...scope.yardIds]}::uuid[] AS yard_ids
       ),
       matched AS (
         SELECT p.*,
@@ -121,6 +129,8 @@ export class PrismaPresentationRepository implements PresentationRepository {
            AND date_trunc('milliseconds', pn.due_at) = date_trunc('milliseconds', p.due_at)
          CROSS JOIN params
          WHERE p.tenant_id = params.tenant_id
+           AND (params.organization_wide
+             OR pr.yard_id = ANY(params.yard_ids))
            AND (params.state IS NULL OR
              (params.state = 'OPEN'      AND p.voided_at IS NULL AND p.presented_at IS NULL AND p.due_at >= params.now) OR
              (params.state = 'OVERDUE'   AND p.voided_at IS NULL AND p.presented_at IS NULL AND p.due_at <  params.now) OR
@@ -183,6 +193,65 @@ export class PrismaPresentationRepository implements PresentationRepository {
     return (await this.findById(input.tenantId, input.processId, input.presentationId))!;
   }
 
+  async correct(input: CorrectPresentationInput): Promise<ImpoundPresentation> {
+    const rows = await this.client.$queryRaw<Array<{
+      id: string;
+      due_at: Date;
+      version: number;
+      presented_at: Date | null;
+      voided_at: Date | null;
+    }>>`
+      SELECT id, due_at, version, presented_at, voided_at
+        FROM impound_presentations
+       WHERE tenant_id = ${input.tenantId}::uuid
+         AND process_id = ${input.processId}::uuid
+         AND id = ${input.presentationId}::uuid
+       FOR UPDATE
+    `;
+    const current = rows[0];
+    if (!current) throw notFound();
+    if (current.presented_at || current.voided_at) throw closed();
+
+    await this.client.impoundPresentationVersion.create({
+      data: {
+        tenant_id: input.tenantId,
+        presentation_id: input.presentationId,
+        previous_due_at: current.due_at,
+        due_at: input.dueAt,
+        reason: input.reason,
+        recorded_by: input.actorId,
+        recorded_at: input.occurredAt,
+      },
+    });
+    const updated = await this.client.impoundPresentation.updateMany({
+      where: {
+        tenant_id: input.tenantId,
+        process_id: input.processId,
+        id: input.presentationId,
+        presented_at: null,
+        voided_at: null,
+        version: input.expectedVersion,
+      },
+      data: {
+        due_at: input.dueAt,
+        version: { increment: 1 },
+        updated_by: input.actorId,
+      },
+    });
+    if (updated.count !== 1) throw versionConflict();
+    await new PrismaImpoundRepository(this.client).appendEvent({
+      tenantId: input.tenantId,
+      processId: input.processId,
+      event: {
+        type: "PRESENTATION",
+        payload: { event: "due_at_corrected", previousVersion: current.version, version: current.version + 1 },
+        occurredAt: input.occurredAt,
+        actorId: input.actorId,
+      },
+    });
+    return (await this.findById(input.tenantId, input.processId, input.presentationId))!;
+  }
+
   async void(input: VoidPresentationInput): Promise<ImpoundPresentation> {
     const current = await this.requireOpen(input.tenantId, input.processId, input.presentationId);
     const result = await this.client.impoundPresentation.updateMany({
@@ -223,6 +292,15 @@ export class RlsPrismaPresentationRepository implements PresentationRepository {
   findById(tenantId: string, processId: string, presentationId: string) { return withTenantRls(this.prisma, tenantId, (tx) => new PrismaPresentationRepository(tx).findById(tenantId, processId, presentationId)); }
   createFromForRepairRelease(input: CreatePresentationInput) { return withTenantRls(this.prisma, input.tenantId, (tx) => new PrismaPresentationRepository(tx).createFromForRepairRelease(input)); }
   complete(input: CompletePresentationInput) { return withTenantRls(this.prisma, input.tenantId, (tx) => new PrismaPresentationRepository(tx).complete(input)); }
+  correct(input: CorrectPresentationInput) {
+    return this.prisma.$transaction(
+      async (tx) => {
+        await setTenantRlsContext(tx, input.tenantId);
+        return new PrismaPresentationRepository(tx).correct(input);
+      },
+      { timeout: 15_000 },
+    );
+  }
   void(input: VoidPresentationInput) { return withTenantRls(this.prisma, input.tenantId, (tx) => new PrismaPresentationRepository(tx).void(input)); }
   listOverdueCandidates(tenantId: string, now: Date, limit: number) { return withTenantRls(this.prisma, tenantId, (tx) => new PrismaPresentationRepository(tx).listOverdueCandidates(tenantId, now, limit)); }
 }
@@ -232,8 +310,8 @@ export async function createPrismaPresentationRepository(): Promise<RlsPrismaPre
   return new RlsPrismaPresentationRepository(prisma);
 }
 
-function mapPresentation(row: { id: string; tenant_id: string; process_id: string; release_id: string; due_at: Date; presented_at: Date | null; presented_by: string | null; voided_at: Date | null; voided_by: string | null; void_reason: string | null; created_by: string | null; updated_by: string | null; created_at: Date; updated_at: Date }): ImpoundPresentation {
-  return { id: row.id, tenantId: row.tenant_id, processId: row.process_id, releaseId: row.release_id, dueAt: row.due_at, presentedAt: row.presented_at ?? undefined, presentedBy: row.presented_by ?? undefined, voidedAt: row.voided_at ?? undefined, voidedBy: row.voided_by ?? undefined, voidReason: row.void_reason ?? undefined, createdBy: row.created_by ?? undefined, updatedBy: row.updated_by ?? undefined, createdAt: row.created_at, updatedAt: row.updated_at };
+function mapPresentation(row: { id: string; tenant_id: string; process_id: string; release_id: string; due_at: Date; version: number; presented_at: Date | null; presented_by: string | null; voided_at: Date | null; voided_by: string | null; void_reason: string | null; created_by: string | null; updated_by: string | null; created_at: Date; updated_at: Date }): ImpoundPresentation {
+  return { id: row.id, tenantId: row.tenant_id, processId: row.process_id, releaseId: row.release_id, dueAt: row.due_at, version: row.version, presentedAt: row.presented_at ?? undefined, presentedBy: row.presented_by ?? undefined, voidedAt: row.voided_at ?? undefined, voidedBy: row.voided_by ?? undefined, voidReason: row.void_reason ?? undefined, createdBy: row.created_by ?? undefined, updatedBy: row.updated_by ?? undefined, createdAt: row.created_at, updatedAt: row.updated_at };
 }
 
 function notFound(): PresentationError {
@@ -242,6 +320,10 @@ function notFound(): PresentationError {
 
 function closed(): PresentationError {
   return new PresentationError(409, "PRESENTATION_CONFLICT", "presentation_closed", "The presentation obligation is already closed.");
+}
+
+function versionConflict(): PresentationError {
+  return new PresentationError(409, "PRESENTATION_CONFLICT", "presentation_version_conflict", "Presentation obligation changed; reload it before correcting the deadline.");
 }
 
 function isUniqueViolation(error: unknown): boolean {

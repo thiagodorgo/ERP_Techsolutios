@@ -580,7 +580,7 @@ test("S-W7 — o PATCH de status do despacho antigo pelo ex-técnico segue 200 e
     assert.equal(r.j.data.workOrderId, ctx.s.osX);
     assert.equal(r.j.data.observation, "OBSCANX2");
     assert.deepEqual(Object.keys(r.j.data), [
-      "id", "workOrderId", "operatorUserId", "status", "observation", "acceptedAt", "onRouteAt", "arrivedAt", "inServiceAt",
+      "id", "workOrderId", "operatorUserId", "towVehicleId", "status", "observation", "acceptedAt", "onRouteAt", "arrivedAt", "inServiceAt",
       "completedAt", "cancelledAt", "failedAt", "createdBy", "updatedBy", "createdAt", "updatedAt",
     ]);
     const g = await ctx.http("GET", `/api/v1/operations/dispatches/${ctx.s.dispA}`, H);

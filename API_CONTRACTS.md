@@ -1764,6 +1764,15 @@ Fonte: `src/modules/fiscal/{fiscal.routes.ts,fiscal-document.controller.ts,fisca
 
 **Auditoria.** `fiscal.document.issue_requested` e `fiscal.document.read`, `resourceType: fiscal_document`, `resourceId` opaco e metadados allowlisted (`status`, `replayed`). Nome, documento e endereço do tomador nunca entram em log, trilha de auditoria ou resposta.
 
+#### Lista de documentos fiscais (B-NFSE-TELA)
+
+| Método | Caminho | Permissão RBAC | Descrição |
+|---|---|---|---|
+| GET | `/fiscal/documents` | `fiscal_documents:read` + escopo de pátio do ator | Lista paginada `{ items, summary, pagination }`. Query: `page` (≥ 1), `pageSize` (1..100), `status` (`DRAFT|PROCESSING|UNKNOWN|CONFIRMED|REJECTED|CANCELLING|CANCELLED`), `yardId` (UUID) e `processId` (UUID, F3). `status` é lente só da lista; `yardId` e `processId` restringem o universo, inclusive o `summary`. `summary = { total, byStatus, stuck, totalAmount }` usa o mesmo predicado dos itens (nunca conta pátio invisível); `totalAmount` e o `totalAmount` de cada item são strings decimais (`"0.00"`), nunca número. `isStuck` vem do servidor. Query inválida → `422 list_query_invalid`. Processo de pátio fora do escopo ou de outra organização devolve lista vazia e `summary` zerado. |
+| GET | `/fiscal/process-summaries?processIds=` | `fiscal_documents:read` + escopo de pátio | Resumo por processo para a lista de Processos: `[{ processId, documentTypes, canOpen }]`, 1..100 ids por pedido; pátio fora do escopo não aparece. A tela mostra "Nota disponível" (`canOpen`), "Nota pedida" (NFS-e sem PDF) ou "—". |
+
+A tela canônica é `/finance/documentos-fiscais`; `/finance/invoices` redireciona para ela.
+
 #### Ações por documento (B-LEG-M07-04a-2)
 
 | Método | Caminho | Permissão RBAC | Descrição |
@@ -1800,6 +1809,12 @@ Fonte: `src/modules/fiscal/fiscal-reversal.guard.ts`. Um documento fiscal **vivo
 | `PATCH /impound-processes/:processId` (correção da data de entrada) | somente quando o recálculo gera estorno de líquido ≠ 0 |
 
 **Ordem e preservação.** Sem a(s) permissão(ões) da rota, `403` antes de qualquer consulta fiscal; processo fora do pátio, de outra organização ou ausente, `404` uniforme (sem oráculo); a validação do alvo do ADJUSTMENT (`422`) precede a D7; `409` de idempotência/estado da rota permanece. O corpo do `422` não revela id, status, tipo, pátio ou organização da nota — mensagem estável, sem eco de dado interno.
+
+### 3.17.3 Reentrada no pátio e repetição segura do estorno (B-LEG-M01-05b)
+
+`POST /impound-processes/:processId/reentry` exige simultaneamente `impound:create` e `impound:transition`. O corpo contém `reason` (`ERROR_CORRECTION`, `CUSTODY_EXTENSION` ou `NEW_REMOVAL`) e `client_action_id` UUID. Uma origem efetivamente encerrada (`RELEASED`, `TRANSFERRED_OUT` ou `RELEASED_BY_COURT`) gera uma nova passagem `IN_REMOVAL`, ligada por `originProcessId`, no mesmo pátio, com entrada declarada no início do próximo dia civil do fuso do pátio. Cobranças, pagamentos, notas, saída e release não são copiados. Replay do mesmo ator, ação e conteúdo devolve o mesmo ato; conteúdo divergente recebe `409 reentry_client_action_payload_mismatch`; uma segunda passagem da mesma origem recebe `409 reentry_origin_already_reentered`.
+
+`POST /impound-processes/:processId/release/revert` passa a exigir também `client_action_id` UUID (`400 invalid_client_action_id` quando ausente ou inválido). O mesmo ator, ação e conteúdo normalizado devolve a mesma reversão mesmo depois de `REVOKED`, sem repetir evento ou suspensão; conteúdo divergente recebe `409 revert_client_action_payload_mismatch`. A dupla porta existente da rota e a proibição de auto-revogação permanecem.
 
 ---
 
@@ -1995,8 +2010,9 @@ Os portões abaixo substituem `impound:read` e o par `impound:transition` + `rel
 
 | Método | Caminho | Permissões | Observação |
 |---|---|---|---|
-| GET | `/api/v1/impound-presentations` | `presentation:read` | Lista paginada (formato inalterado). |
+| GET | `/api/v1/impound-presentations` | `presentation:read` | Lista paginada, filtrada pelo escopo de pátio/autoridade antes da contagem; cada item inclui `version`. |
 | POST | `/api/v1/impound-processes/:processId/presentations` | `impound:transition` + `release:process` + `presentation:read` | Cria a obrigação a partir da liberação para reparo; o terceiro portão preserva exatamente quem cria hoje. |
+| PATCH | `/api/v1/impound-processes/:processId/presentations/:presentationId` | `presentation:manage` | Corrige somente o prazo de obrigação aberta. Corpo `{due_at, reason, expected_version}`; motivo 5–500, versão positiva. Sucesso cria histórico append-only e incrementa `version`; versão antiga/obrigação fechada → 409; organização ou pátio fora do escopo → 404 uniforme; erro não deixa escrita parcial. |
 | POST | `/api/v1/impound-processes/:processId/presentations/:presentationId/complete` | `presentation:manage` | Baixa como apresentado; não reabre custódia nem cria diária. |
 | POST | `/api/v1/impound-processes/:processId/presentations/:presentationId/void` | `presentation:void` | Anulação lógica com motivo. |
 

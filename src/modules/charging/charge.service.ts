@@ -75,6 +75,7 @@ import {
 } from "./charge.types.js";
 import {
   buildSettlementFingerprint,
+  assertEntryChargeDecimal12_2,
   moneyToCents,
   multiplyMoney,
   optionalString,
@@ -504,12 +505,21 @@ export class ChargeService {
     if (!tariff.billingMode) throw new ChargeError(422, "CHARGE_INVALID", "billing_mode_unset", "The tariff of this service has no billing mode.");
     const billingMode = tariff.billingMode;
     const rawQuantity = body.informedQuantity ?? body.informed_quantity;
-    const unitAmount = billingMode === "AMOUNT" ? parseMoney(body.unitAmount ?? body.unit_amount, "unitAmount") : toMoneyString(tariff.unitPrice);
+    const rawUnitAmount = body.unitAmount ?? body.unit_amount;
+    const quantityCandidate = billingMode === "AMOUNT" || billingMode === "DAILY"
+      ? "1.00"
+      : billingMode === "UNIT" && (rawQuantity === undefined || rawQuantity === "")
+        ? "1.00"
+        : rawQuantity;
+    const unitAmountCandidate = billingMode === "AMOUNT" ? rawUnitAmount : String(tariff.unitPrice);
+    assertEntryChargeDecimal12_2(quantityCandidate, unitAmountCandidate);
+    const unitAmount = billingMode === "AMOUNT" ? parseMoney(rawUnitAmount, "unitAmount") : toMoneyString(tariff.unitPrice);
     const informedQuantity = billingMode === "AMOUNT" || billingMode === "DAILY"
       ? "1.00"
       : billingMode === "UNIT" && (rawQuantity === undefined || rawQuantity === "")
         ? "1.00"
         : parseInformedQuantity(rawQuantity, "informedQuantity");
+    assertEntryChargeDecimal12_2(informedQuantity, unitAmount);
     return {
       tenantId: actor.tenantId, processId, kind: parsedKind, serviceCatalogId, tariffId: tariff.id,
       billingMode: billingMode as Exclude<typeof billingMode, "DAILY">, informedQuantity,

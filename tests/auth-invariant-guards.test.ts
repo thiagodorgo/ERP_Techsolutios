@@ -264,7 +264,7 @@ test("guard 11: imports do catálogo não podem alcançar env — é o que mant�
   const imports = [...catalogo.matchAll(/\bimport[\s\S]*?\bfrom\s+["']([^"']+)["'];/g)].map((m) => m[1]);
   assert.deepEqual(
     imports,
-    ["./legacy-access.catalog.js"],
+    ["./legacy-access.catalog.js", "./admin-inheritance.baseline.js"],
     "catalog.ts só pode importar o catálogo legado estático auditado por este guard; outro import pode " +
       "alcançar src/config/env.ts antes de a suíte -db fixar o modo Prisma.",
   );
@@ -278,6 +278,17 @@ test("guard 11: imports do catálogo não podem alcançar env — é o que mant�
     /(?:config\/env|process\.env|CORE_SAAS_PERSISTENCE)/.test(legado),
     false,
     "legacy-access.catalog.ts não pode alcançar nem consultar configuração de ambiente",
+  );
+  // B-SEG-PERM-NOVA-BLOQUEADA — a baseline congelada do marco é folha de dados, sem import nem env.
+  const baseline = readFileSync(
+    fileURLToPath(new URL("../src/modules/core-saas/permissions/admin-inheritance.baseline.ts", import.meta.url)),
+    "utf8",
+  );
+  assert.equal(/^\s*import\b/m.test(baseline), false, "admin-inheritance.baseline.ts deve continuar folha, sem imports");
+  assert.equal(
+    /(?:config\/env|process\.env|CORE_SAAS_PERSISTENCE)/.test(baseline),
+    false,
+    "admin-inheritance.baseline.ts não pode alcançar nem consultar configuração de ambiente",
   );
   const declarativeDependencies = [
     "../src/modules/core-saas/permissions/legacy-access.catalog.ts",

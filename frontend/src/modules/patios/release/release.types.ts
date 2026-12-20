@@ -14,7 +14,8 @@ export type ReleaseKind = "STANDARD" | "FOR_REPAIR";
 // consumada (RELEASED, sink I9). RETURNED = retorno do reparo.
 export type ReleaseStatus = "IN_PROGRESS" | "AUTHORIZED" | "COMPLETED" | "RETURNED";
 
-export type RecipientRelationship = "OWNER" | "ATTORNEY" | "THIRD_PARTY";
+export type RecipientRelationship = "OWNER" | "ATTORNEY" | "DRIVER" | "THIRD_PARTY";
+export type InvoiceRecipientRole = "OWNER" | "ATTORNEY" | "DRIVER";
 
 // ReleaseDto — espelha src/modules/release/release.dto.ts toImpoundReleaseDto (NÃO inventar campo). Datas ISO
 // string | null; settledTotal string canônica | null; repairOverdue é o boolean do SERVIDOR (art. 23 §1º).
@@ -33,6 +34,9 @@ export type ReleaseDto = {
   readonly recipientDocument: string | null; // §2.8 — renderiza SÓ no comprovante art. 24 (console autenticado)
   readonly recipientRelationship: RecipientRelationship | null;
   readonly recipientRelationshipLabel: string | null;
+  readonly recipientPartyId: string | null;
+  readonly invoiceRecipientRole: InvoiceRecipientRole | null;
+  readonly invoiceRecipientRoleLabel: string | null;
   readonly releasedAt: string | null;
   readonly repairDeadline: string | null;
   readonly repairOverdue: boolean; // servidor: now > repair_deadline (art. 23 §1º) — NÃO muda o estado
@@ -71,6 +75,9 @@ export type SettleResult = {
   readonly settledCount: number;
   readonly estornoCount: number;
   readonly chargeIds: string[];
+  // B-LEG-M04-10 — o recebimento (título a receber) que a quitação criou, de `data.settlement.titleId`. `null` na
+  // conciliação (devido zero, `settlement: null`) e na resposta antiga: aí não há recebimento a abrir.
+  readonly titleId: string | null;
 };
 
 // Entrada do "quem retira" (release:process) — nome + documento + relação. Documento é §2.8 (só comprovante).
@@ -78,6 +85,9 @@ export type RecipientInput = {
   readonly recipientName?: string;
   readonly recipientDocument?: string;
   readonly recipientRelationship?: RecipientRelationship;
+  readonly recipientPartyId?: string;
+  readonly invoiceRecipient?: InvoiceRecipientRole;
+  readonly recipientAuthorization?: string;
 };
 
 // Entrada do ato da autoridade (release:approve) — idempotente. Referência/nota são opcionais (§2.8: só comprovante).

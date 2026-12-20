@@ -1,5 +1,5 @@
 import { FileText, Unlock } from "lucide-react";
-import type { CSSProperties } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { useRef, useState } from "react";
 
 import { Alert, Badge, Button, Card, Chip, EmptyState, Skeleton } from "../../../../components/ui";
@@ -27,6 +27,7 @@ import { AprovacaoAutoridade } from "./AprovacaoAutoridade";
 import { ComprovanteLiberacao } from "./ComprovanteLiberacao";
 import { DossieLiberacao } from "./DossieLiberacao";
 import { EstornarAutoridade } from "./EstornarAutoridade";
+import { FotosSaidaPanel } from "./FotosSaidaPanel";
 import { GateLiberacaoChecklist } from "./GateLiberacaoChecklist";
 import { QuitacaoPanel } from "./QuitacaoPanel";
 import { ReparoPanel } from "./ReparoPanel";
@@ -71,11 +72,14 @@ export function LiberacaoPanel({
   statement,
   context,
   onDone,
+  fiscalTrigger,
 }: {
   readonly process: ProcessDetail;
   readonly statement: ChargeStatementView | null;
   readonly context: ReleaseApiContext;
   readonly onDone: () => void;
+  /** B-NFSE-TELA (F3) — o gatilho das notas de serviço, mostrado na liberação CONCLUÍDA (a ficha monta e passa). */
+  readonly fiscalTrigger?: ReactNode;
 }) {
   const { can, permissions } = usePermissions();
   const { release, checks, loading, error, denied, loaded, reload, applyCheck } = useRelease(process.id);
@@ -84,6 +88,9 @@ export function LiberacaoPanel({
   const canProcess = can("release:process");
   const canApprove = can("release:approve");
   const canSettle = can("charging:settle") && can("screen:impound_settlement");
+  // B-LEG-M04-10 — abrir o recebimento exige o MESMO que o destino: a rota /finance (`financial_entries:read` OU
+  // `finance:read`, App.tsx) e a aba A receber (`financial_titles:read`, FinanceiroPage). Quitar não basta.
+  const canViewReceipt = can("financial_titles:read") && (can("financial_entries:read") || can("finance:read"));
   // B-LEG-M09-05 — revogar o ato da autoridade exige as DUAS chaves da rota (release:revert + impound:transition).
   // `release:revert` é lida LITERAL da sessão, sem o atalho de admin do `can`: o backend a bloqueia para os admins
   // (born-block M01 + revogação 20261217020000), então mostrar o cartão a eles seria um botão que sempre dá 403.
@@ -253,6 +260,7 @@ export function LiberacaoPanel({
             {release?.settledTotal != null ? (
               <p style={{ fontSize: 13, color: "#166534", margin: 0 }}>Total quitado: {formatMoney(release.settledTotal, statement?.currency ?? "BRL")}.</p>
             ) : null}
+            {fiscalTrigger ?? null}
           </div>
         ) : null}
 
@@ -275,8 +283,9 @@ export function LiberacaoPanel({
 
       {stage === "standard" && release ? (
         <>
-          <DossieLiberacao release={release} checks={checks} canProcess={canProcess} busy={busy} savingCodes={savingCodes} automaticCodes={automaticCodes} error={null} onRecipient={handleRecipient} onCheck={handleCheck} />
-          <QuitacaoPanel statement={statement} settleResult={settleResult} canSettle={canSettle} busy={busy} error={null} onSettle={handleSettle} />
+          <DossieLiberacao processId={process.id} context={context} release={release} checks={checks} canProcess={canProcess} busy={busy} savingCodes={savingCodes} automaticCodes={automaticCodes} error={null} onRecipient={handleRecipient} onCheck={handleCheck} />
+          <FotosSaidaPanel processId={process.id} context={context} />
+          <QuitacaoPanel statement={statement} settleResult={settleResult} canSettle={canSettle} canViewReceipt={canViewReceipt} busy={busy} error={null} onSettle={handleSettle} />
           <AprovacaoAutoridade release={release} canApprove={canApprove} busy={busy} error={null} onApprove={handleApprove} />
           {canRevert && release.authorityApprovedAt ? <EstornarAutoridade busy={busy} error={revertError} onRevert={handleRevert} /> : null}
           <GateLiberacaoChecklist preconditions={preconditions} canConsume={canTransition} busy={busy || checksSaving} error={null} onConsume={handleConsume} />
@@ -285,7 +294,7 @@ export function LiberacaoPanel({
 
       {stage === "for_repair_prep" && release ? (
         <>
-          <DossieLiberacao release={release} checks={checks} canProcess={canProcess} busy={busy} savingCodes={savingCodes} automaticCodes={automaticCodes} error={null} onRecipient={handleRecipient} onCheck={handleCheck} />
+          <DossieLiberacao processId={process.id} context={context} release={release} checks={checks} canProcess={canProcess} busy={busy} savingCodes={savingCodes} automaticCodes={automaticCodes} error={null} onRecipient={handleRecipient} onCheck={handleCheck} />
           <AprovacaoAutoridade release={release} canApprove={canApprove} busy={busy} error={null} onApprove={handleApprove} />
           <ReparoPanel mode="effect" release={release} canTransition={canTransition} busy={busy || checksSaving} error={null} onPrepare={handlePrepareRepair} onEffect={handleEffectRepair} onReturn={handleReturnRepair} />
         </>

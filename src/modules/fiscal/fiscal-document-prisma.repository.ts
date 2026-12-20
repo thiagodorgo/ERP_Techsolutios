@@ -277,6 +277,8 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
         : Prisma.sql`AND yard_id IN (${Prisma.join(query.scopeYardIds.map((id) => Prisma.sql`${id}::uuid`))})`;
       const statusFilter = query.status ? Prisma.sql`AND status = ${query.status}` : Prisma.empty;
       const yardIdFilter = query.yardId ? Prisma.sql`AND yard_id = ${query.yardId}::uuid` : Prisma.empty;
+      // B-NFSE-TELA F3 — o processo entra no UNIVERSO (resumo, contagem e itens), junto do escopo de pátio.
+      const processFilter = query.processId ? Prisma.sql`AND process_id = ${query.processId}::uuid` : Prisma.empty;
       const stuckCutoff = new Date(query.now.getTime() - STUCK_AFTER_MS);
 
       const [summaryRow, totalItemRow, rows] = await Promise.all([
@@ -293,15 +295,15 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
             (COUNT(*) FILTER (WHERE status = 'PROCESSING' AND issued_at IS NOT NULL AND issued_at <= ${stuckCutoff}))::int AS stuck,
             COALESCE(SUM(total_amount), 0::numeric) AS total_amount
           FROM fiscal_documents
-          WHERE tenant_id = ${tenantId}::uuid ${yardFilter}
+          WHERE tenant_id = ${tenantId}::uuid ${yardFilter} ${processFilter}
         `,
         tx.$queryRaw<[FiscalDocumentCountSql]>`
           SELECT (COUNT(*))::int AS total FROM fiscal_documents
-          WHERE tenant_id = ${tenantId}::uuid ${yardFilter} ${statusFilter} ${yardIdFilter}
+          WHERE tenant_id = ${tenantId}::uuid ${yardFilter} ${processFilter} ${statusFilter} ${yardIdFilter}
         `,
         tx.$queryRaw<DocumentRow[]>`
           SELECT * FROM fiscal_documents
-          WHERE tenant_id = ${tenantId}::uuid ${yardFilter} ${statusFilter} ${yardIdFilter}
+          WHERE tenant_id = ${tenantId}::uuid ${yardFilter} ${processFilter} ${statusFilter} ${yardIdFilter}
           ORDER BY created_at DESC, id DESC
           LIMIT ${query.pageSize} OFFSET ${(query.page - 1) * query.pageSize}
         `,

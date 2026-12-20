@@ -1069,6 +1069,98 @@
   padding-left: var(--space-16);
 }
 
+.external-lookup-intro,
+.external-lookup-business-date {
+  margin: 0 0 var(--space-12);
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+}
+
+.external-lookup-refreshing,
+.external-lookup-limit-detail,
+.external-lookup-modal-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+}
+
+.external-lookup-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-8);
+  margin-bottom: var(--space-10);
+}
+
+.external-lookup-metrics button {
+  display: grid;
+  gap: var(--space-4);
+  min-height: 64px;
+  padding: var(--space-10);
+  text-align: left;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-8);
+  background: var(--surface-panel-muted);
+  color: var(--text-primary);
+}
+
+.external-lookup-metrics button.is-active,
+.external-lookup-metrics button:focus-visible {
+  border-color: var(--color-core-primary);
+  outline: 2px solid color-mix(in srgb, var(--color-core-primary) 24%, transparent);
+}
+
+.external-lookup-metrics strong { font-size: var(--text-lg); }
+.external-lookup-metrics span { color: var(--text-secondary); font-size: var(--text-sm); }
+
+.external-lookup-limit-list {
+  display: grid;
+  gap: var(--space-6);
+  margin: var(--space-10) 0;
+}
+
+.external-lookup-limit-item {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-8);
+  overflow: hidden;
+}
+
+.external-lookup-limit-row {
+  display: grid;
+  grid-template-columns: minmax(160px, 1fr) repeat(4, minmax(92px, auto));
+  align-items: center;
+  gap: var(--space-10);
+  width: 100%;
+  min-height: 44px;
+  padding: var(--space-8) var(--space-10);
+  border: 0;
+  background: var(--surface-page);
+  color: var(--text-primary);
+  text-align: left;
+}
+
+.external-lookup-limit-row > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 700;
+}
+
+.external-lookup-limit-row:focus-visible { outline: 2px solid var(--color-core-primary); outline-offset: -2px; }
+.external-lookup-limit-detail { justify-content: space-between; padding: var(--space-8) var(--space-10); background: var(--surface-panel-muted); }
+.external-lookup-limit-form { display: grid; gap: var(--space-16); }
+.external-lookup-limit-form > p { margin: 0; color: var(--text-secondary); }
+.external-lookup-modal-actions { justify-content: flex-end; position: sticky; bottom: 0; padding-top: var(--space-10); background: var(--surface-panel); }
+
+@media (max-width: 760px) {
+  .external-lookup-metrics { grid-template-columns: 1fr; }
+  .external-lookup-limit-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .external-lookup-limit-row > span:nth-child(3),
+  .external-lookup-limit-row > span:nth-child(4),
+  .external-lookup-limit-row > span:nth-child(5) { display: none; }
+  .external-lookup-modal-actions { align-items: stretch; flex-direction: column-reverse; }
+  .external-lookup-modal-actions .ui-button { min-height: 44px; width: 100%; }
+}
+
 .tenant-settings-link {
   width: max-content;
   max-width: 100%;
@@ -8111,6 +8203,7 @@ button.opmap-os--atd {
 
 /* Linha de KPIs (4 ou 5 colunas) */
 .pat-kpi-row { display: grid; gap: 12px; margin-bottom: 14px; }
+.pat-kpi-row--3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .pat-kpi-row--4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .pat-kpi-row--5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 /* 6 indicadores (Financeiro, opção A): valor a 18 px, 15,5 px até 1340 px, sem quebra e com reticências (B-SAN3-12b, E3/R-E3-3) */
@@ -8151,6 +8244,7 @@ button.opmap-os--atd {
   .nt-refresh { white-space: normal; }
   .nt-weeks__bars button { grid-template-columns: 90px minmax(0, 1fr) 24px; }
   .pat-kpi-row--6 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .pat-kpi-row--3 { grid-template-columns: minmax(0, 1fr); }
 }
 
 /* Filtro ativo vindo de um bloco clicável: visível e removível */

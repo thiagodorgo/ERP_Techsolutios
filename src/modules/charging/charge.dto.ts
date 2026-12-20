@@ -21,7 +21,9 @@ const KIND_LABELS: Record<ChargeKind, string> = {
 // §allowlist: tenant_id NUNCA é exposto (resolvido pelo ator autenticado). Superfície do CONSOLE AUTENTICADO
 // (charging:read). Valores (money) são a base de cálculo — visíveis a operadores autorizados; sem storage_key/
 // token/PII do proprietário. O portal público (owner-portal, PR-16) usará DTO próprio minimizado.
-export function toProcessChargeDto(charge: ProcessCharge) {
+const AUTHOR_NOT_REGISTERED = "não registrado";
+
+export function toProcessChargeDto(charge: ProcessCharge, authorNames: ReadonlyMap<string, string> = new Map()) {
   return {
     id: charge.id,
     processId: charge.processId,
@@ -41,35 +43,35 @@ export function toProcessChargeDto(charge: ProcessCharge) {
     informedQuantity: charge.informedQuantity ?? null,
     franchiseApplied: charge.franchiseApplied ?? null,
     capApplied: charge.capApplied ?? null,
+    capBaseQuantity: charge.capBaseQuantity ?? null,
     capReached: charge.capReached ?? null,
     adjustmentOfChargeId: charge.adjustmentOfChargeId ?? null,
     settledAt: charge.settledAt ? charge.settledAt.toISOString() : null,
     settlementNote: charge.settlementNote ?? null,
-    createdBy: charge.createdBy ?? null,
-    updatedBy: charge.updatedBy ?? null,
+    authorName: (charge.createdBy ? authorNames.get(charge.createdBy) : null) ?? AUTHOR_NOT_REGISTERED,
     createdAt: charge.createdAt.toISOString(),
     updatedAt: charge.updatedAt.toISOString(),
   };
 }
 
-export function toProcessChargeListDto(charges: readonly ProcessCharge[]) {
-  return { items: charges.map(toProcessChargeDto) };
+export function toProcessChargeListDto(charges: readonly ProcessCharge[], authorNames: ReadonlyMap<string, string> = new Map()) {
+  return { items: charges.map((charge) => toProcessChargeDto(charge, authorNames)) };
 }
 
-export function toEntryCompositionDto(result: RegisterEntryCompositionResult) {
+export function toEntryCompositionDto(result: RegisterEntryCompositionResult, authorNames: ReadonlyMap<string, string> = new Map()) {
   return {
-    charges: result.charges.map(toProcessChargeDto),
+    charges: result.charges.map((charge) => toProcessChargeDto(charge, authorNames)),
     exempt: result.receipt.exempt,
     idempotentReplay: result.idempotentReplay,
   };
 }
 
 // Memória de cálculo (RN-DIA-06) — linhas discriminadas + subtotais por kind + status do teto + projeção até asOf.
-export function toChargeStatementDto(statement: ChargeStatement) {
+export function toChargeStatementDto(statement: ChargeStatement, authorNames: ReadonlyMap<string, string> = new Map()) {
   return {
     processId: statement.processId,
     currency: statement.currency,
-    lines: statement.lines.map(toProcessChargeDto),
+    lines: statement.lines.map((charge) => toProcessChargeDto(charge, authorNames)),
     subtotals: statement.subtotals.map((entry) => ({
       kind: entry.kind,
       kindLabel: KIND_LABELS[entry.kind],

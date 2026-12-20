@@ -560,6 +560,8 @@ async function createPrismaNotificationService(): Promise<NotificationService> {
       new NotificationRecipientAdapter(roles, parties),
       createLetterIssuerPort(processes, branches),
       parties,
+      // G1 — as rotas de envio recortam por pátio com o mesmo leitor do dossiê.
+      new RlsUserAccessScopeRepository(prisma),
     ),
     // B-LEG-M05-06 F1 — leitor canônico de escopo (RLS) do ato novo. O recorte de pátio/autoridade re-verifica sob o
     // lock no repositório (M-14); este leitor é a autorização pré-lock do serviço.

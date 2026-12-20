@@ -182,6 +182,7 @@ export class InMemoryFieldDispatchRepository implements FieldDispatchRepository 
     const now = new Date();
     const dispatch: FieldDispatch = {
       ...input.dispatch,
+      towVehicleId: input.dispatch.towVehicleId ?? null,
       id: randomUUID(),
       status: input.dispatch.status ?? "assigned",
       metadata: input.dispatch.metadata ?? {},
@@ -329,6 +330,7 @@ function applyTransitionPatch(current: FieldDispatch, patch: FieldDispatchTransi
     return {
       ...current,
       operatorUserId: patch.operatorUserId,
+      towVehicleId: patch.towVehicleId ?? current.towVehicleId,
       status: "reassigned",
       reason: patch.reason ?? current.reason,
       observation: patch.observation ?? current.observation,

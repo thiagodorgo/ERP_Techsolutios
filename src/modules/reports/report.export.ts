@@ -1,33 +1,52 @@
-import type { FinancialReportFilters, FinancialReportRow, ReportExportFile, ReportExportFormat } from "./report.types.js";
+import type { FinancialReportColumnKey, FinancialReportRow, FinancialReportSpec, ReportExportFile, ReportExportFormat } from "./report.types.js";
 
-const HEADERS = ["Descrição", "Documento", "Categoria", "Situação", "Emissão", "Vencimento", "Pagamento", "Valor", "Valor pago", "Moeda"] as const;
+const queriedFinancialSpecs = new WeakSet<object>();
+export function registerQueriedFinancialSpec(spec: FinancialReportSpec): void { queriedFinancialSpecs.add(spec); }
 
-export function buildReportExport(format: ReportExportFormat, filters: FinancialReportFilters, rows: readonly FinancialReportRow[]): ReportExportFile {
-  const values = rows.map((row) => [
-    row.partyName, row.document ?? "", row.category ?? "", statusLabel(row.status), isoDate(row.issueDate), isoDate(row.dueDate), row.paymentDate ? isoDate(row.paymentDate) : "", row.amount, row.paidAmount, row.currency,
-  ]);
-  const totals = ["TOTAL", "", "", "", "", "", "", moneyTotal(rows, "amount"), moneyTotal(rows, "paidAmount"), rows[0]?.currency ?? "BRL"];
-  const suffix = `${filters.view}-${isoDate(new Date())}`;
+export function buildReportExport(format: ReportExportFormat, spec: FinancialReportSpec, rows: readonly FinancialReportRow[]): ReportExportFile {
+  if (!queriedFinancialSpecs.has(spec)) throw new Error("financial_report_spec_not_queried");
+  const headers = spec.profile.columns.map((column) => column.label);
+  const values = rows.map((row) => spec.profile.columns.map((column) => financialCell(row, column.key)));
+  const total = moneyTotal(rows, spec.profile.totalField);
+  const totals = spec.profile.columns.map((column, index) => index === 0 ? "TOTAL" : column.key === spec.profile.totalField ? total : "");
+  const suffix = `${spec.view}-${isoDate(spec.generatedAt)}`;
   if (format === "csv") {
-    const csv = [HEADERS, ...values, totals].map((line) => line.map(csvCell).join(";")).join("\r\n");
+    const csv = [headers, ...values, totals].map((line) => line.map(csvCell).join(";")).join("\r\n");
     return { body: Buffer.from(`\ufeff${csv}`, "utf8"), contentType: "text/csv; charset=utf-8", fileName: `${suffix}.csv`, rowCount: rows.length };
   }
-  return { body: buildXlsx(HEADERS, [...values, totals]), contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", fileName: `${suffix}.xlsx`, rowCount: rows.length };
+  return { body: buildXlsx(headers, [...values, totals]), contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", fileName: `${suffix}.xlsx`, rowCount: rows.length };
 }
 
-function moneyTotal(rows: readonly FinancialReportRow[], field: "amount" | "paidAmount"): string { return rows.reduce((sum, row) => sum + Number(row[field]), 0).toFixed(2); }
+export function moneyFromDecimalStrings(values: readonly string[]): string {
+  const cents = values.reduce((total, value) => {
+    const match = /^(-?)(\d+)\.(\d{2})$/.exec(value);
+    if (!match) throw new Error("invalid_money");
+    const amount = BigInt(match[2]!) * 100n + BigInt(match[3]!);
+    return total + (match[1] === "-" ? -amount : amount);
+  }, 0n);
+  const sign = cents < 0n ? "-" : "";
+  const absolute = cents < 0n ? -cents : cents;
+  return `${sign}${absolute / 100n}.${String(absolute % 100n).padStart(2, "0")}`;
+}
+
+function moneyTotal(rows: readonly FinancialReportRow[], field: "amount" | "paidAmount"): string {
+  return moneyFromDecimalStrings(rows.map((row) => row[field]));
+}
+
+function financialCell(row: FinancialReportRow, key: FinancialReportColumnKey): string {
+  if (key === "dueDate") return isoDate(row.dueDate);
+  if (key === "paymentDate") return row.paymentDate ? isoDate(row.paymentDate) : "";
+  return row[key] ?? "";
+}
 
 export function csvCell(value: string): string {
   const safe = /^[=+\-@]/.test(value) ? `'${value}` : value;
   return /[";\r\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
 }
 function isoDate(value: Date): string { return value.toISOString().slice(0, 10); }
-function statusLabel(status: string): string {
-  return ({ open: "Em aberto", scheduled: "Agendado", partially_paid: "Parcialmente pago", paid: "Pago", in_dispute: "Em contestação", cancelled: "Cancelado" } as Record<string, string>)[status] ?? status;
-}
 
 export function buildXlsx(headers: readonly string[], rows: readonly (readonly string[])[]): Buffer {
-  const sheetRows = [headers, ...rows].map((row, index) => `<row r="${index + 1}">${row.map((cell, column) => `<c r="${columnName(column)}${index + 1}" t="inlineStr"><is><t>${escapeReportMarkup(cell)}</t></is></c>`).join("")}</row>`).join("");
+  const sheetRows = [headers, ...rows].map((row, index) => `<row r="${index + 1}">${row.map((cell, column) => `<c r="${columnName(column)}${index + 1}" t="inlineStr"><is><t>${escapeReportMarkup(safeTextCell(cell))}</t></is></c>`).join("")}</row>`).join("");
   const files: Record<string, string> = {
     "[Content_Types].xml": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>`,
     "_rels/.rels": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`,
@@ -55,3 +74,4 @@ export function zipStored(files: Record<string, string>): Buffer {
 function crc32(buffer: Buffer): number { let crc = 0xffffffff; for (const byte of buffer) { crc ^= byte; for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ ((crc & 1) ? 0xedb88320 : 0); } return (crc ^ 0xffffffff) >>> 0; }
 function columnName(index: number): string { let value = index + 1; let result = ""; while (value) { value--; result = String.fromCharCode(65 + (value % 26)) + result; value = Math.floor(value / 26); } return result; }
 export function escapeReportMarkup(value: string): string { return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"); }
+function safeTextCell(value: string): string { return /^[=+\-@]/.test(value) ? `'${value}` : value; }

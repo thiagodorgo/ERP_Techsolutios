@@ -439,7 +439,12 @@ function assertConnectionSecretsAbsent(serialized: string, urls: readonly string
     const parts = connectionParts(urlText);
     for (const [label, value] of Object.entries(parts)) {
       if (value.length === 0) continue;
-      assert.equal(withoutAllowedRoleIdentities.includes(value), false, `${label} da conexão apareceu no log`);
+      const escaped = value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const leaked =
+        label === "port"
+          ? new RegExp(`(?<!\\d)${escaped}(?!\\d)`).test(withoutAllowedRoleIdentities)
+          : withoutAllowedRoleIdentities.includes(value);
+      assert.equal(leaked, false, `${label} da conexão apareceu no log`);
     }
   }
 }
@@ -570,6 +575,19 @@ const PROD_BASE = {
   CHECKLIST_STORAGE_S3_REGION: "us-east-1",
   CHECKLIST_STORAGE_S3_ENDPOINT: "https://s3.us-east-1.amazonaws.com",
 } as const;
+
+test("T15 · porta da conexão respeita fronteiras numéricas sem afrouxar vazamento", () => {
+  const url = "postgresql://role_only:secret_only@db.internal:5432/database_only";
+  assert.doesNotThrow(
+    () => assertConnectionSecretsAbsent('{"pid":15432}', [url]),
+    "a porta da conexão não pode casar como substring de PID ou timestamp",
+  );
+  assert.throws(
+    () => assertConnectionSecretsAbsent('{"database_port":5432}', [url]),
+    /port da conexão apareceu no log/,
+    "a porta real com fronteiras precisa continuar proibida",
+  );
+});
 
 test(
   "B-SAN3-05 · o papel de runtime não contorna FORCE RLS",

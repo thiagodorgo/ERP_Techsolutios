@@ -8,6 +8,62 @@ export type ReportDateType = "issue" | "due" | "payment";
 export type FinancialReportView = "receivable_open" | "receivable_paid" | "payable_open" | "payable_paid";
 export type ReportExportFormat = "csv" | "xlsx";
 
+export type FinancialReportColumnKey =
+  | "document"
+  | "installment"
+  | "dueDate"
+  | "paymentDate"
+  | "partyName"
+  | "description"
+  | "amount"
+  | "paidAmount"
+  | "documentType"
+  | "history";
+
+export type FinancialReportColumn = {
+  readonly key: FinancialReportColumnKey;
+  readonly label: string;
+};
+
+export type FinancialViewProfile = {
+  readonly title: string;
+  readonly dateField: "issueDate" | "dueDate" | "paymentDate";
+  readonly totalField: "amount" | "paidAmount";
+  readonly columns: readonly FinancialReportColumn[];
+};
+
+const PAYABLE_OPEN_COLUMNS = [
+  { key: "document", label: "Documento" }, { key: "installment", label: "Parcela" },
+  { key: "dueDate", label: "Vencimento" }, { key: "partyName", label: "Fornecedor" },
+  { key: "description", label: "Descrição da Despesa" }, { key: "amount", label: "Valor" },
+  { key: "documentType", label: "Tipo Documento" }, { key: "history", label: "Histórico" },
+] as const satisfies readonly FinancialReportColumn[];
+const PAYABLE_PAID_COLUMNS = [
+  { key: "document", label: "Documento" }, { key: "installment", label: "Parcela" },
+  { key: "paymentDate", label: "Pagamento" }, { key: "partyName", label: "Fornecedor" },
+  { key: "description", label: "Descrição" }, { key: "paidAmount", label: "Valor Pago" },
+  { key: "documentType", label: "Tipo Documento" }, { key: "history", label: "Histórico" },
+] as const satisfies readonly FinancialReportColumn[];
+const RECEIVABLE_OPEN_COLUMNS = [
+  { key: "document", label: "Documento" }, { key: "installment", label: "Parcela" },
+  { key: "dueDate", label: "Vencimento" }, { key: "partyName", label: "Cliente/Parceiro" },
+  { key: "amount", label: "Valor" }, { key: "documentType", label: "Tipo Documento" },
+  { key: "history", label: "Histórico" },
+] as const satisfies readonly FinancialReportColumn[];
+const RECEIVABLE_PAID_COLUMNS = [
+  { key: "document", label: "Documento" }, { key: "installment", label: "Parcela" },
+  { key: "paymentDate", label: "Pagamento" }, { key: "partyName", label: "Cliente/Parceiro" },
+  { key: "paidAmount", label: "Valor Pago" }, { key: "documentType", label: "Tipo Documento" },
+  { key: "history", label: "Histórico" },
+] as const satisfies readonly FinancialReportColumn[];
+
+export const FINANCIAL_VIEW_PROFILES = Object.freeze({
+  receivable_open: { title: "Contas a Receber", dateField: "dueDate", totalField: "amount", columns: RECEIVABLE_OPEN_COLUMNS },
+  receivable_paid: { columns: RECEIVABLE_PAID_COLUMNS, title: "Contas Recebidas", dateField: "paymentDate", totalField: "paidAmount" },
+  payable_open: { totalField: "amount", title: "Contas a Pagar", dateField: "dueDate", columns: PAYABLE_OPEN_COLUMNS },
+  payable_paid: { dateField: "paymentDate", title: "Contas Pagas", totalField: "paidAmount", columns: PAYABLE_PAID_COLUMNS },
+} as const satisfies Record<FinancialReportView, FinancialViewProfile>);
+
 export type FinancialReportFilters = {
   readonly view: FinancialReportView;
   readonly dateType: ReportDateType;
@@ -15,13 +71,29 @@ export type FinancialReportFilters = {
   readonly toExclusive?: Date;
   readonly branchId?: string;
   readonly yardId?: string;
+  readonly teamId?: string;
+  readonly authorityId?: string;
+  readonly partyId?: string;
+  readonly documentTypeId?: string;
+  readonly historyCategoryId?: string;
+  readonly costCenterId?: string;
+  readonly originCategoryId?: string;
+  readonly accountId?: string;
+  readonly search?: string;
 };
 
-export type FinancialReportQuery = FinancialReportFilters & {
+export type FinancialReportSpec = FinancialReportFilters & {
   readonly tenantId: string;
+  readonly generatedAt: Date;
   readonly allowedBranchIds?: readonly string[];
   readonly allowedYardIds?: readonly string[];
   readonly allowedTeamIds?: readonly string[];
+  readonly allowedAuthorityIds?: readonly string[];
+  readonly profile: FinancialViewProfile;
+};
+
+export type FinancialReportQuery = FinancialReportSpec & {
+  readonly spec: FinancialReportSpec;
   readonly limit: number;
   readonly offset: number;
 };
@@ -34,6 +106,22 @@ export type FinancialReportRow = {
   readonly document: string | null;
   readonly category: string | null;
   readonly description: string | null;
+  readonly installment: string;
+  readonly documentType: string | null;
+  readonly history: string | null;
+  readonly costCenter: string | null;
+  readonly origin: string | null;
+  readonly account: string | null;
+  readonly partyId?: string | null;
+  readonly documentTypeId?: string | null;
+  readonly historyCategoryId?: string | null;
+  readonly costCenterId?: string | null;
+  readonly originCategoryId?: string | null;
+  readonly accountId?: string | null;
+  readonly branchId?: string | null;
+  readonly yardId?: string | null;
+  readonly teamId?: string | null;
+  readonly authorityId?: string | null;
   readonly amount: string;
   readonly paidAmount: string;
   readonly currency: string;
