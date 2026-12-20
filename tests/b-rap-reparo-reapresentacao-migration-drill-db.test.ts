@@ -13,7 +13,7 @@ import { createPrismaClient } from "../src/database/pg-connection.js";
 
 const connectionString = process.env.DATABASE_URL?.trim();
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const MIGRATION = "20261220010000_version_impound_presentations";
+const MIGRATION = "20261220010001_version_impound_presentations";
 const MIGRATION_SQL = readFileSync(path.join(ROOT, "prisma", "migrations", MIGRATION, "migration.sql"), "utf8").replace(/\r\n/g, "\n");
 const DOLLAR_TAG = /^\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$/;
 

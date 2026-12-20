@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
-const MIGRATION_NAME = "20261220010000_grant_cost_centers_screen";
+const MIGRATION_NAME = "20261220010002_grant_cost_centers_screen";
 const MIGRATION_URL = new URL(`../prisma/migrations/${MIGRATION_NAME}/migration.sql`, import.meta.url);
 const PERMISSION = "screen:registry.costCenters";
 const ROLES = [
