@@ -18,6 +18,7 @@ if (!connectionString) {
     const { PrismaAuthorityRemovalTrackingRepository } = await import(
       "../src/modules/authority/authority-removal-tracking.repository.js"
     );
+    const { FieldDispatchError } = await import("../src/modules/field-dispatch/field-dispatch.types.js");
 
     const admin = createPrismaClient(connectionString);
     const suffix = randomUUID().replaceAll("-", "").slice(0, 12);
@@ -82,6 +83,21 @@ if (!connectionString) {
         /Tow vehicle was not found or has no active tracking binding/,
       );
       assert.equal(await countDispatches(admin, seeded.tenantA), beforeInvalid, "T-J5-01: viatura B deixa zero escrita");
+      await assert.rejects(
+        new PrismaFieldDispatchRepository(admin).createWithEvent({
+          dispatch: {
+            tenantId: seeded.tenantA,
+            workOrderId: seeded.workOrderA,
+            operatorUserId: seeded.operatorA,
+            towVehicleId: seeded.towVehicleB,
+            status: "assigned",
+            createdBy: seeded.managerA,
+          },
+          event,
+        }),
+        (error: unknown) => error instanceof FieldDispatchError && error.reason === "tow_vehicle_unavailable",
+        "T-J5-01: predicado tenant-first da aplicação recusa B antes da FK",
+      );
       await assert.rejects(
         repository.createWithEvent({
           dispatch: {
