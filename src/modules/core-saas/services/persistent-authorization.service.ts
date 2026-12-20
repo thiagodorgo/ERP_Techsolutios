@@ -1,5 +1,6 @@
 import { deriveScreenPermissions } from "../../navigation/screen-access.registry.js";
 import {
+  applyFinancialEntriesReverseBornBlock,
   applyLegacyMediaUploadBornBlock,
   applyM01AdminBornBlock,
   applyPresentationBornBlock,
@@ -219,7 +220,10 @@ export class PersistentAuthorizationService {
     // única aplicação, antes do laço de deny. Papel misto não contorna; o deny individual continua vencendo.
     const unblocked = new Set<string>(
       applyM01AdminBornBlock(
-        applyLegacyMediaUploadBornBlock(applyPresentationBornBlock([...effective], validRoles), validRoles),
+        applyLegacyMediaUploadBornBlock(
+          applyFinancialEntriesReverseBornBlock(applyPresentationBornBlock([...effective], validRoles), validRoles),
+          validRoles,
+        ),
         validRoles,
       ),
     );

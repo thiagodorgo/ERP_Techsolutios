@@ -87,3 +87,16 @@ export type PayFinancialTitlePayload = {
   // B-LEG-M12-08H — histórico bancário escolhido na baixa (obrigatório nas telas; opcional na API geral).
   readonly financial_category_id?: string;
 };
+
+// B-J4-FINANCEIRO-DIA — corpo do PATCH /financial-titles/:id (edição de título ABERTO). Só os campos editáveis viajam;
+// os imutáveis (status/paid_amount/competencia/direction/party_type) NUNCA entram no payload (M-05). O servidor recusa
+// título pago/abatido (422) e amount com baixa ativa (422 title_has_active_abatement / title_has_pending_cheque).
+export type PatchFinancialTitlePayload = {
+  readonly party_name: string;
+  readonly document: string | null;
+  readonly category: string | null;
+  readonly description: string | null;
+  readonly amount: number;
+  readonly due_date: string;
+  readonly account_id: string | null;
+};

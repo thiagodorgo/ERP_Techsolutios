@@ -120,3 +120,21 @@ export async function unlinkChequeFromTitle(context: FinanceApiContext, chequeId
 export async function cancelCheque(context: FinanceApiContext, chequeId: string): Promise<void> {
   await apiRequest<unknown>(`/cheques/${encodeURIComponent(chequeId)}/cancel`, { ...context, method: "POST" });
 }
+
+// B-J4-FINANCEIRO-DIA — estorno (POST /financial-entries/:id/reverse): devolve a contrapartida criada pelo servidor.
+// O servidor recusa conciliado (422 entry_reconciled), par já estornado (422 reversal_pair_immutable), cheque (422
+// cheque_entry_immutable), 2º estorno (409 already_reversed) e período fechado (422 period_closed); tudo propaga.
+export async function reverseFinancialEntry(context: FinanceApiContext, entryId: string): Promise<FinancialEntry> {
+  const entry = adaptFinancialEntryResponse(
+    await apiRequest<unknown>(`/financial-entries/${encodeURIComponent(entryId)}/reverse`, { ...context, method: "POST" }),
+  );
+  if (!entry) throw new Error("invalid_financial_entry_response");
+  return entry;
+}
+
+// B-J4-FINANCEIRO-DIA — exclusão lógica (DELETE /financial-entries/:id): o lançamento some do extrato.
+// Conciliado (422 entry_reconciled), par de estorno (422 reversal_pair_immutable), liquidação (422
+// settlement_entry_immutable) e cheque (422 cheque_entry_immutable) são recusados pelo servidor.
+export async function deleteFinancialEntry(context: FinanceApiContext, entryId: string): Promise<void> {
+  await apiRequest<unknown>(`/financial-entries/${encodeURIComponent(entryId)}`, { ...context, method: "DELETE" });
+}

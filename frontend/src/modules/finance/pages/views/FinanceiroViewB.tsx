@@ -265,8 +265,17 @@ export function FinanceiroViewB(model: FinanceiroViewModel) {
               onToggle={toggle}
               renderDetail={(title) => (
                 <div>
-                  <TitleDetail title={title} canPay={model.access.pay} onPay={() => (selected.active ? model.onPay(title, selected.id) : model.onPay(title))} />
+                  <TitleDetail
+                    title={title}
+                    canPay={model.access.pay}
+                    canUpdate={model.access.updateTitle}
+                    canDelete={model.access.deleteTitle}
+                    onPay={() => (selected.active ? model.onPay(title, selected.id) : model.onPay(title))}
+                    onUpdate={() => model.onUpdateTitle(title)}
+                    onDelete={() => model.onDeleteTitle(title)}
+                  />
                   {model.payPanel?.titleId === title.id ? <div className="financeiro-bc__inline-form">{model.payPanel.node}</div> : null}
+                  {model.editTitlePanel?.titleId === title.id ? <div className="financeiro-bc__inline-form">{model.editTitlePanel.node}</div> : null}
                 </div>
               )}
             />

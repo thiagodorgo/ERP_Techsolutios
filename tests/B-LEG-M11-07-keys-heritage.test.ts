@@ -74,6 +74,8 @@ const PURCHASE_QUOTE_KEYS_BORN_BLOCKED: readonly string[] = ["purchase_quotes:re
 
 // B-SEG-PERM-NOVA-BLOQUEADA (R7.8, decisoes-dono.md:1206) — `financial_entries:reverse` sai da herança de
 // super_admin e platform_admin (entram em DELIBERATE_REVOCATIONS no catalog); tenant_admin/finance seguem com ela.
+// B-J4-FINANCEIRO-DIA (trem 20/12, união com o #979) — a mesma retirada, pela EMENDA R2 do B-J4; uma constante só
+// para não duplicar a chave nas uniões abaixo.
 const REVERSE_ADMIN_WITHDRAWN: readonly string[] = ["financial_entries:reverse"];
 
 const expectedSuperAdmin = withoutFleetScreens(
