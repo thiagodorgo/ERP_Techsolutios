@@ -602,6 +602,7 @@
   "POST /api/v1/impound-processes/:processId/presentations/:presentationId/void": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "POST /api/v1/impound-processes/:processId/received-documents": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "POST /api/v1/impound-processes/:processId/received-documents/:documentId/void": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
+  "POST /api/v1/impound-processes/:processId/reentry": {"escopo":"ORGANIZACAO","motivo":"REVISADO: reentrada pertence ao processo de pátio da organização"},
   "POST /api/v1/impound-processes/:processId/release/approve": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "POST /api/v1/impound-processes/:processId/release/checks": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "POST /api/v1/impound-processes/:processId/release/consume": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
