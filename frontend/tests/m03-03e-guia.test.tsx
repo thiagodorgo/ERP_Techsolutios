@@ -403,6 +403,14 @@ test("T-E12 carregando, vazio, erro com nova tentativa e acesso negado", async (
   } finally {
     await view.unmount();
   }
+
+  view = await mountGuia(["screen:impound_charges"]);
+  try {
+    assert.equal(calls.filter(isStatement).length, 0, "sem charging:read nenhuma chamada sai");
+    assert.match(text(view.container), /Sem acesso à guia de débitos/);
+  } finally {
+    await view.unmount();
+  }
 });
 
 test("T-E12 dados desatualizados: a atualização em segundo plano falha e o valor anterior fica com o aviso", async () => {
