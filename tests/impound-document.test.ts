@@ -6,10 +6,12 @@ process.env.CORE_SAAS_PERSISTENCE = "memory";
 process.env.LOG_LEVEL = "silent";
 
 import {
+  ImpoundDocumentService,
   createMemoryImpoundDocumentService,
   getMemoryImpoundDocumentRepositoryForTests,
   resetImpoundDocumentRuntimeForTests,
 } from "../src/modules/impound/impound.document.service.js";
+import { InMemoryImpoundDocumentRepository } from "../src/modules/impound/impound.document.repository.js";
 import {
   ImpoundDocumentError,
   assertSafeDocumentPayload,
@@ -282,6 +284,24 @@ test("QR: emitir e resolver devolvem o processId do ator; código é opaco e ass
 
   const resolved = await service.resolveQrCode(tenant, code);
   assert.equal(resolved, processId);
+});
+
+test("QR: emissão exige recurso escopado e não aceita mera existência booleana", async () => {
+  const repository = new InMemoryImpoundDocumentRepository();
+  const tenant = actor();
+  const processId = randomUUID();
+  repository.registerProcessForTests(tenant.tenantId, processId);
+  Object.assign(repository, {
+    findProcessScope: async () => undefined,
+  });
+  const service = new ImpoundDocumentService(repository, undefined, {
+    listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }],
+  });
+
+  await assert.rejects(
+    service.issueQrCode(tenant, processId),
+    (error: unknown) => error instanceof ImpoundDocumentError && error.statusCode === 404 && error.reason === "process_not_found",
+  );
 });
 
 test("QR: código adulterado é recusado (404) — assinatura", async () => {
