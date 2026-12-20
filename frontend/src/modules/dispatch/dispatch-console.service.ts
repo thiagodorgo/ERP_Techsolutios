@@ -53,6 +53,85 @@ export type DispatchConsoleSnapshot = {
   readonly locations: ConsoleSourceResult<readonly FieldLocationItem[]>;
 };
 
+export type AuthorityRemovalCall = {
+  readonly id: string;
+  readonly status: "OPEN";
+  readonly identifier: string;
+  readonly requestedAt: string;
+  readonly origin: string;
+  readonly yardName: string;
+  readonly vehiclePlate: string | null;
+};
+
+export type AuthorityRemovalPreference = { readonly alarmSound: boolean };
+
+function text(record: Record<string, unknown>, ...keys: string[]): string | null {
+  for (const key of keys) {
+    const value = record[key];
+    if (typeof value === "string" && value.trim()) return value.trim();
+  }
+  return null;
+}
+
+function unwrapList(value: unknown): readonly unknown[] {
+  if (Array.isArray(value)) return value;
+  if (!isRecord(value)) return [];
+  if (Array.isArray(value.data)) return value.data;
+  if (isRecord(value.data)) {
+    if (Array.isArray(value.data.items)) return value.data.items;
+    if (Array.isArray(value.data.calls)) return value.data.calls;
+  }
+  if (Array.isArray(value.items)) return value.items;
+  if (Array.isArray(value.calls)) return value.calls;
+  return [];
+}
+
+/** Allowlist da fila: nenhum tenantId/yardId ou campo desconhecido atravessa a fronteira da API. */
+export function adaptAuthorityRemovalQueue(value: unknown): readonly AuthorityRemovalCall[] {
+  return unwrapList(value).flatMap((entry) => {
+    if (!isRecord(entry) || entry.status !== "OPEN") return [];
+    const id = text(entry, "id", "callId");
+    const identifier = text(entry, "identifier", "code", "protocol");
+    const requestedAt = text(entry, "requestedAt", "createdAt");
+    const origin = text(entry, "origin", "authorityName", "requesterName");
+    const yardName = text(entry, "yardName", "yard");
+    if (!id || !identifier || !requestedAt || !origin || !yardName) return [];
+    return [{ id, status: "OPEN" as const, identifier, requestedAt, origin, yardName, vehiclePlate: text(entry, "vehiclePlate", "plate") }];
+  });
+}
+
+function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(new DOMException("Aborted", "AbortError"));
+  return new Promise<T>((resolve, reject) => {
+    const abort = () => reject(new DOMException("Aborted", "AbortError"));
+    signal.addEventListener("abort", abort, { once: true });
+    promise.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
+  });
+}
+
+export async function listAuthorityRemovalCalls(context: OperationsMapApiContext, signal: AbortSignal): Promise<readonly AuthorityRemovalCall[]> {
+  if (isMockMode()) return [];
+  const response = await abortable(apiRequest<unknown>("/authority-removals", context), signal);
+  return adaptAuthorityRemovalQueue(response);
+}
+
+export async function readAuthorityRemovalPreference(context: OperationsMapApiContext, signal: AbortSignal): Promise<AuthorityRemovalPreference> {
+  if (isMockMode()) return { alarmSound: false };
+  const response = await abortable(apiRequest<unknown>("/authority-removals/preferences", context), signal);
+  const payload = isRecord(response) && isRecord(response.data) ? response.data : response;
+  return { alarmSound: isRecord(payload) && payload.alarmSound === true };
+}
+
+export async function writeAuthorityRemovalPreference(context: OperationsMapApiContext, alarmSound: boolean): Promise<AuthorityRemovalPreference> {
+  if (isMockMode()) return { alarmSound };
+  await apiRequest<unknown>("/authority-removals/preferences", { ...context, method: "PUT", body: { alarmSound } });
+  return { alarmSound };
+}
+
+export async function receiveAuthorityRemoval(context: OperationsMapApiContext, callId: string): Promise<void> {
+  await apiRequest<unknown>(`/authority-removals/${encodeURIComponent(callId)}/receive`, { ...context, method: "POST" });
+}
+
 const SUMMARY_ERROR = "Não foi possível consultar o resumo da operação.";
 const WORK_ORDERS_ERROR = "Não foi possível consultar as ordens de serviço.";
 const LOCATIONS_ERROR = "Não foi possível consultar a localização da equipe de campo.";

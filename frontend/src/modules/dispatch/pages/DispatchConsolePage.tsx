@@ -1,5 +1,5 @@
 import { AlertTriangle, ClipboardList, MapPin, Send, UserRound } from "lucide-react";
-import type { CSSProperties } from "react";
+import { useState, type CSSProperties, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 
 import { CH } from "../../../components/TablePage";
@@ -12,6 +12,7 @@ import { formatClockTime, StaleDataBanner } from "../../../components/patterns/S
 import { StatePanel, StatePanelAction } from "../../../components/patterns/StatePanel";
 import { WORK_ORDER_PRIORITY_LABEL, WORK_ORDER_STATUS_LABEL } from "../../work-orders/work-orders-row.logic";
 import type { WorkOrderPriority, WorkOrderStatus } from "../../work-orders/work-orders.types";
+import { useScreenAppearance } from "../../appearance";
 import {
   availableTechnicians,
   buildConsoleQueue,
@@ -24,6 +25,7 @@ import {
   type ConsoleTechnicianRow,
 } from "../dispatch-console.logic";
 import { DISPATCH_CONSOLE_SOURCE_PERMISSION, type ConsoleWorkOrders } from "../dispatch-console.service";
+import { RemovalCallsPanel } from "../dispatch-console.appearance";
 import type { FieldOperatorStatusTone } from "../field-operators.types";
 import { useDispatchConsole } from "../useDispatchConsole";
 
@@ -118,12 +120,52 @@ export type DispatchConsoleViewProps = {
   readonly can: (permission: string) => boolean;
   readonly onRetry: () => void;
   readonly onNavigate: (to: string) => void;
+  readonly removalPanel?: ReactNode;
 };
 
 export function DispatchConsolePage() {
   const navigate = useNavigate();
   const { can } = usePermissions();
-  const { summary, workOrders, locations, tenantName, refresh } = useDispatchConsole();
+  const { appearance } = useScreenAppearance("despachos");
+  const {
+    summary,
+    workOrders,
+    locations,
+    removalCalls,
+    tenantName,
+    refresh,
+    refreshRemovalCalls,
+    alarmEnabled,
+    alarmPreferenceLoading,
+    toggleAlarm,
+    receivingCallId,
+    removalMessage,
+    receiveCall,
+  } = useDispatchConsole();
+  const [expandedCallId, setExpandedCallId] = useState<string | null>(null);
+  const canReadRemovalCalls = can("authority_removals:read");
+  const canReceiveRemovalCalls = can("authority_removals:receive");
+  const removalPanel = canReadRemovalCalls ? (
+    <>
+      <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 8 }}>
+        <button type="button" className="pat-btn" style={{ minHeight: 44 }} disabled={alarmPreferenceLoading} aria-pressed={alarmEnabled} onClick={() => void toggleAlarm()}>
+          {alarmEnabled ? "Desativar alarme" : "Ativar alarme de chamados"}
+        </button>
+      </div>
+      <RemovalCallsPanel
+        appearance={appearance}
+        canRead={canReadRemovalCalls}
+        canReceive={canReceiveRemovalCalls}
+        block={removalCalls}
+        expandedCallId={expandedCallId}
+        receivingCallId={receivingCallId}
+        message={removalMessage}
+        onExpand={(callId) => setExpandedCallId((current) => (current === callId ? null : callId))}
+        onReceive={(callId) => void receiveCall(callId)}
+        onRetry={() => void refreshRemovalCalls()}
+      />
+    </>
+  ) : null;
   return (
     <DispatchConsoleView
       tenantName={tenantName}
@@ -134,11 +176,12 @@ export function DispatchConsolePage() {
       can={can}
       onRetry={() => void refresh()}
       onNavigate={(to) => navigate(to)}
+      removalPanel={removalPanel}
     />
   );
 }
 
-export function DispatchConsoleView({ tenantName, summary, workOrders, locations, now, can, onRetry, onNavigate }: DispatchConsoleViewProps) {
+export function DispatchConsoleView({ tenantName, summary, workOrders, locations, now, can, onRetry, onNavigate, removalPanel }: DispatchConsoleViewProps) {
   // Backend continua a autoridade (RBAC_MATRIX field_dispatch:*); aqui só se molda a UX: o que o papel não pode, some.
   const canDispatch = can("field_dispatch:create");
   const canMap = can(DISPATCH_CONSOLE_SOURCE_PERMISSION.locations);
@@ -173,6 +216,8 @@ export function DispatchConsoleView({ tenantName, summary, workOrders, locations
   return (
     <div style={{ color: "#0F172A" }}>
       <PageHeader kicker="OPERAÇÃO" title="Console Dispatcher" subtitle={subtitle} actions={actions} />
+
+      {removalPanel}
 
       <ConsoleKpis summary={summary} locations={locations} onRetry={onRetry} />
 
