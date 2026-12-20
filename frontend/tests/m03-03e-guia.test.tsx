@@ -277,8 +277,8 @@ test("T-E11 memória e rótulos: nome, descrição e tipo como fallback, diária
     for (const el of elements(view.container, () => true)) {
       for (const attr of ["title", "aria-label"]) assert.doesNotMatch(el.getAttribute(attr) ?? "", UUID, `${attr} sem UUID`);
     }
-    assert.doesNotMatch(visible, /base do teto/i, "F-6: a base do teto não é reconstruída");
-    assert.doesNotMatch(visible, /Lançado por|Autor do lançamento/i, "F-6: o autor do lançamento não é inventado");
+    assert.match(visible, /Base do teto neste lançamento\s*não registrado/, "F-6: legado não fabrica base histórica");
+    assert.match(visible, /Lançado por\s*não registrado/, "F-6: legado não inventa autor");
     assert.doesNotMatch(visible, /2026-07-20/, "data crua não aparece");
   } finally {
     await view.unmount();
@@ -399,6 +399,14 @@ test("T-E12 carregando, vazio, erro com nova tentativa e acesso negado", async (
   view = await mountGuia(["charging:read"]);
   try {
     assert.equal(calls.filter(isStatement).length, 0, "sem a tela nenhuma chamada sai");
+    assert.match(text(view.container), /Sem acesso à guia de débitos/);
+  } finally {
+    await view.unmount();
+  }
+
+  view = await mountGuia(["screen:impound_charges"]);
+  try {
+    assert.equal(calls.filter(isStatement).length, 0, "sem charging:read nenhuma chamada sai");
     assert.match(text(view.container), /Sem acesso à guia de débitos/);
   } finally {
     await view.unmount();

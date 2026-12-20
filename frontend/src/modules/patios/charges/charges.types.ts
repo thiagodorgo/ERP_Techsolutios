@@ -33,6 +33,8 @@ export type ChargeLine = {
   readonly informedQuantity: string | null;
   readonly franchiseApplied: string | null;
   readonly capApplied: string | null;
+  readonly capBaseQuantity?: string | null;
+  readonly authorName?: string;
   readonly capReached: boolean | null;
   readonly quantity: string;
   readonly unitAmount: string;
