@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../shared/theme/erp_mobile_theme.dart';
+import '../../shared/theme/ps_cores.dart';
 
 class SplashScreen extends StatefulWidget {
   const SplashScreen({super.key});
@@ -25,15 +25,9 @@ class _SplashScreenState extends State<SplashScreen> {
     return GestureDetector(
       onTap: () => context.go('/'),
       child: Scaffold(
-        backgroundColor: ErpMobileTheme.navy,
+        backgroundColor: context.psCores.cabecalho,
         body: DecoratedBox(
-          decoration: const BoxDecoration(
-            gradient: RadialGradient(
-              center: Alignment(0, -0.2),
-              radius: 0.9,
-              colors: [Color(0xFF16324A), ErpMobileTheme.navy],
-            ),
-          ),
+          decoration: BoxDecoration(color: context.psCores.cabecalho),
           child: SafeArea(
             child: Padding(
               padding: const EdgeInsets.fromLTRB(28, 0, 28, 28),
@@ -42,29 +36,29 @@ class _SplashScreenState extends State<SplashScreen> {
                   const Spacer(),
                   ClipRRect(
                     borderRadius: BorderRadius.circular(99),
-                    child: const LinearProgressIndicator(
+                    child: LinearProgressIndicator(
                       minHeight: 4,
-                      backgroundColor: Color(0x1AFFFFFF),
-                      valueColor: AlwaysStoppedAnimation(Color(0xFF7BE084)),
+                      backgroundColor: context.psCores.cabecalhoBorda,
+                      valueColor: AlwaysStoppedAnimation(context.psCores.acao),
                     ),
                   ),
                   const SizedBox(height: 14),
                   Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      const SizedBox(
+                      SizedBox(
                         width: 14,
                         height: 14,
                         child: CircularProgressIndicator(
                           strokeWidth: 2,
-                          color: Color(0xFF7BE084),
+                          color: context.psCores.acao,
                         ),
                       ),
                       const SizedBox(width: 10),
                       Text(
                         'Restaurando sessão…',
                         style: TextStyle(
-                          color: Colors.white.withValues(alpha: 0.92),
+                          color: context.psCores.sobreCabecalho,
                           fontSize: 13,
                           fontWeight: FontWeight.w600,
                         ),
@@ -72,9 +66,12 @@ class _SplashScreenState extends State<SplashScreen> {
                     ],
                   ),
                   const SizedBox(height: 6),
-                  const Text(
+                  Text(
                     'TechSolutions ERP · Operação de campo',
-                    style: TextStyle(color: Color(0xFF5B7A96), fontSize: 11),
+                    style: TextStyle(
+                      color: context.psCores.sobreCabecalho,
+                      fontSize: 11,
+                    ),
                   ),
                 ],
               ),

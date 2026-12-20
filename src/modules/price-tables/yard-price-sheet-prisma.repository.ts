@@ -1,18 +1,23 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
+import { canAccessScopedResource, resolveActorAccessScope } from "../core-saas/access-scope/user-access-scope.js";
+import { resolveCanonicalUserAccessScopes } from "../core-saas/repositories/user-access-scope.repository.js";
 import type { YardPriceSheetRepository } from "./yard-price-sheet.repository.js";
 import type {
   CreateYardPriceSheetInput,
   CreateYardPriceSheetItemInput,
   ListYardPriceSheetInput,
   ListYardPriceSheetResult,
+  OutOfYardScope,
   PricingMode,
   UpdateYardPriceSheetItemInput,
   YardPriceSheet,
   YardPriceSheetItem,
+  YardScopeActor,
+  YardScopedWrites,
 } from "./yard-price-sheet.types.js";
-import { YardPriceSheetError } from "./yard-price-sheet.types.js";
+import { OUT_OF_YARD_SCOPE, YardPriceSheetError } from "./yard-price-sheet.types.js";
 
 type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
 
@@ -40,6 +45,7 @@ export class PrismaYardPriceSheetRepository implements YardPriceSheetRepository 
     const where: Prisma.YardPriceSheetWhereInput = {
       tenant_id: input.tenantId,
       ...(input.yardId !== undefined ? { yard_id: input.yardId } : {}),
+      ...(input.allowedYardIds !== undefined ? { AND: [{ yard_id: { in: [...input.allowedYardIds] } }] } : {}),
     };
     const [items, total] = await Promise.all([
       this.client.yardPriceSheet.findMany({ where, orderBy: [{ created_at: "desc" }], take: input.limit, skip: input.offset }),
@@ -103,8 +109,91 @@ export class PrismaYardPriceSheetRepository implements YardPriceSheetRepository 
   }
 }
 
-export class RlsPrismaYardPriceSheetRepository implements YardPriceSheetRepository {
+const anyUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Ganchos de teste (interleaving determinístico). Ausentes no produto: nenhuma espera, nenhum desvio. */
+export type YardPriceSheetScopeTestHooks = {
+  /** Dentro da transação da escrita, antes de travar pátio e ator (o pré-portão do serviço já passou). */
+  readonly beforeScopeLockInTx?: (actor: YardScopeActor) => Promise<void>;
+  /** Depois das travas e do predicado, antes de qualquer escrita. */
+  readonly afterScopeLockInTx?: (actor: YardScopeActor) => Promise<void>;
+};
+
+let scopeHooks: YardPriceSheetScopeTestHooks = {};
+
+export function setYardPriceSheetScopeHooksForTests(hooks: YardPriceSheetScopeTestHooks = {}): void {
+  scopeHooks = hooks;
+}
+
+// B-SEG-ROTAS-ESCOPO-PATIO (R-CRIT-C5 §2) — ordem única das travas, a do precedente da cobrança
+// (charge.process-access.ts): pátio FOR SHARE → ator FOR SHARE → releitura canônica das concessões NESTA transação →
+// predicado. A troca de concessões trava a mesma linha do ator (FOR NO KEY UPDATE) antes de apagar: ou a revogação
+// confirma antes e esta leitura já a vê, ou ela espera a escrita terminar.
+export async function yardPriceSheetYardInScopeInTx(
+  tx: Prisma.TransactionClient,
+  actor: YardScopeActor,
+  yardId: string,
+): Promise<boolean> {
+  if (!anyUuid.test(actor.userId)) return false;
+  const yards = await tx.$queryRaw<Array<{ id: string }>>`
+    SELECT id FROM yards WHERE tenant_id = ${actor.tenantId}::uuid AND id = ${yardId}::uuid FOR SHARE /* seg-rotas-planilha yard-lock */
+  `;
+  if (yards.length === 0) return false;
+  const users = await tx.$queryRaw<Array<{ id: string }>>`
+    SELECT id FROM users WHERE tenant_id = ${actor.tenantId}::uuid AND id = ${actor.userId}::uuid FOR SHARE /* seg-rotas-planilha scope-lock */
+  `;
+  if (users.length === 0) return false;
+  const scope = await resolveActorAccessScope(
+    { listByUserForTenant: (userId, tenantId) => resolveCanonicalUserAccessScopes(tx, userId, tenantId) },
+    actor,
+  );
+  return canAccessScopedResource(scope, { yardId });
+}
+
+export class RlsPrismaYardPriceSheetRepository implements YardPriceSheetRepository, YardScopedWrites {
   constructor(private readonly prismaClient: PrismaClient) {}
+
+  createSheetInYardScope(actor: YardScopeActor, input: CreateYardPriceSheetInput): Promise<YardPriceSheet | OutOfYardScope> {
+    return this.inYardScope(actor, async () => input.yardId, (repository) => repository.createSheet(input));
+  }
+
+  createItemInYardScope(actor: YardScopeActor, input: CreateYardPriceSheetItemInput): Promise<YardPriceSheetItem | OutOfYardScope> {
+    return this.inYardScope(
+      actor,
+      async (tx) => (await new PrismaYardPriceSheetRepository(tx).findSheetById(input.tenantId, input.yardPriceSheetId))?.yardId,
+      (repository) => repository.createItem(input),
+    );
+  }
+
+  updateItemInYardScope(
+    actor: YardScopeActor,
+    input: UpdateYardPriceSheetItemInput,
+  ): Promise<YardPriceSheetItem | undefined | OutOfYardScope> {
+    return this.inYardScope(
+      actor,
+      async (tx) => {
+        const repository = new PrismaYardPriceSheetRepository(tx);
+        const item = await repository.findItemById(input.tenantId, input.itemId);
+        return item ? (await repository.findSheetById(input.tenantId, item.yardPriceSheetId))?.yardId : undefined;
+      },
+      (repository) => repository.updateItem(input),
+    );
+  }
+
+  private inYardScope<T>(
+    actor: YardScopeActor,
+    readYardId: (tx: Prisma.TransactionClient) => Promise<string | undefined>,
+    write: (repository: PrismaYardPriceSheetRepository) => Promise<T>,
+  ): Promise<T | OutOfYardScope> {
+    return withTenantRls(this.prismaClient, actor.tenantId, async (tx) => {
+      if (scopeHooks.beforeScopeLockInTx) await scopeHooks.beforeScopeLockInTx(actor);
+      const yardId = await readYardId(tx);
+      const inScope = yardId !== undefined && (await yardPriceSheetYardInScopeInTx(tx, actor, yardId));
+      if (!inScope) return OUT_OF_YARD_SCOPE;
+      if (scopeHooks.afterScopeLockInTx) await scopeHooks.afterScopeLockInTx(actor);
+      return write(new PrismaYardPriceSheetRepository(tx));
+    });
+  }
 
   createSheet(input: CreateYardPriceSheetInput): Promise<YardPriceSheet> {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaYardPriceSheetRepository(tx).createSheet(input));

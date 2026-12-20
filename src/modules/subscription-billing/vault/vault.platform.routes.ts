@@ -14,6 +14,8 @@ import { resolveRequestActor } from "../../auth/middleware/authenticated-actor.m
 import { pickBillingAuditMetadata } from "../platform-audit/audit-metadata.js";
 import { getProviderCatalogEntry } from "../providers/provider.catalog.js";
 import { ProviderConfigError } from "../providers/provider-config.service.js";
+import type { ProviderTariff } from "../providers/provider-tariff.repository.js";
+import { createDefaultProviderTariffService } from "../providers/provider-tariff.service.js";
 import { createDefaultVaultRuntime } from "./vault.factory.js";
 import { isCredentialKind, VaultServiceError, type CredentialInput } from "./vault.service.js";
 
@@ -262,5 +264,49 @@ export function createVaultPlatformRouter(): Router {
     }),
   );
 
+  router.get(
+    "/providers/:provider/tariffs",
+    requirePlatformPermission("platform:billing-providers:manage"),
+    handleAsyncRoute(async (request, response) => {
+      const provider = providerParam(request);
+      const service = await createDefaultProviderTariffService();
+      response.status(200).json({ data: (await service.list(provider)).map(toTariffDto) });
+    }),
+  );
+
+  router.post(
+    "/providers/:provider/tariffs",
+    requirePlatformPermission("platform:billing-providers:manage"),
+    handleAsyncRoute(async (request, response) => {
+      const provider = providerParam(request);
+      const service = await createDefaultProviderTariffService();
+      const tariff = await service.create(provider, request.body, actorId(request));
+      const runtime = await createDefaultVaultRuntime();
+      await runtime.audit.record({
+        action: "billing_provider.tariff_created",
+        entity: "billing_provider_tariff",
+        entityId: tariff.id,
+        metadata: pickBillingAuditMetadata({ actor_user_id: actorId(request), provider, kind: tariff.paymentMethod }),
+      });
+      response.status(201).json({ data: toTariffDto(tariff) });
+    }),
+  );
+
   return router;
+}
+
+function toTariffDto(tariff: ProviderTariff) {
+  return {
+    id: tariff.id,
+    provider: tariff.provider,
+    currency: tariff.currency,
+    paymentMethod: tariff.paymentMethod,
+    cardRegion: tariff.cardRegion,
+    installmentCount: tariff.installmentCount,
+    fixedFeeCents: tariff.fixedFeeCents,
+    percentageRateMicros: tariff.percentageRateMicros,
+    calculationRule: tariff.calculationRule,
+    effectiveFrom: tariff.effectiveFrom.toISOString(),
+    createdAt: tariff.createdAt.toISOString(),
+  };
 }

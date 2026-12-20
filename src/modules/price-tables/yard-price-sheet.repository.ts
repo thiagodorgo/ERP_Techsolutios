@@ -59,6 +59,7 @@ export class InMemoryYardPriceSheetRepository implements YardPriceSheetRepositor
     const filtered = [...this.sheets.values()]
       .filter((sheet) => sheet.tenantId === input.tenantId)
       .filter((sheet) => input.yardId === undefined || sheet.yardId === input.yardId)
+      .filter((sheet) => (input.allowedYardIds ?? [sheet.yardId]).includes(sheet.yardId))
       .sort((left, right) => right.createdAt.getTime() - left.createdAt.getTime());
     return {
       items: filtered.slice(input.offset, input.offset + input.limit),

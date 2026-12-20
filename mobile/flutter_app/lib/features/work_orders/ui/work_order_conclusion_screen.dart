@@ -262,7 +262,7 @@ class _WorkOrderConclusionScreenState
 
   /// B-LEG-M10-03b (R5) — o corpo da pré-entrada no formulário único.
   ///
-  /// Sem aparências A/B/C e sem `AppAppearance`: o `TowIntakeForm` é a única
+  /// O `TowIntakeForm` é a única
   /// composição visual (CA-R5-08) e usa os tokens do tema ativo (CA-R5-09).
   Widget _towBody(
     BuildContext context,
