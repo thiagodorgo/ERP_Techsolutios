@@ -45,6 +45,7 @@ export type ProcessCharge = {
   readonly informedQuantity?: string;
   readonly franchiseApplied?: string;
   readonly capApplied?: string;
+  readonly capBaseQuantity?: string;
   readonly clientActionId?: string;
   readonly adjustmentOfChargeId?: string;
   readonly settledAt?: Date;

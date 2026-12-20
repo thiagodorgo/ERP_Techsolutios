@@ -474,6 +474,7 @@ export class InMemoryChargeRepository implements ChargeRepository {
       informedQuantity: input.informedQuantity,
       franchiseApplied: terms.franchiseApplied,
       capApplied: terms.capApplied,
+      capBaseQuantity: terms.capBaseQuantity,
       createdBy: input.actorId,
       updatedBy: input.actorId,
       createdAt: now,

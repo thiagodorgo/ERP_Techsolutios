@@ -3,6 +3,7 @@ import { Router, type RequestHandler, type Response } from "express";
 import { createPersistentRbacContextMiddleware } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
 import { requirePermission } from "../core-saas/middleware/rbac.middleware.js";
 import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
+import type { UserNameResolver } from "../core-saas/users/user-name-resolver.js";
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
 import { ChargeController, type ChargeServiceResolver } from "./charge.controller.js";
 import { createDefaultChargeService } from "./charge.service.js";
@@ -36,9 +37,12 @@ const requireProjectionPermissionWhenAsOf: RequestHandler = (request, response, 
   requireProjection(request, response, next).catch(next);
 };
 
-export function createChargeRouter(resolveService: ChargeServiceResolver = createDefaultChargeService): Router {
+export function createChargeRouter(
+  resolveService: ChargeServiceResolver = createDefaultChargeService,
+  resolveUserName?: UserNameResolver,
+): Router {
   const router = Router();
-  const controller = new ChargeController(resolveService);
+  const controller = new ChargeController(resolveService, resolveUserName);
 
   router.use(tenantContextMiddleware);
   router.use(createPersistentRbacContextMiddleware());

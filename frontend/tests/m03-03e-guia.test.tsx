@@ -277,8 +277,8 @@ test("T-E11 memória e rótulos: nome, descrição e tipo como fallback, diária
     for (const el of elements(view.container, () => true)) {
       for (const attr of ["title", "aria-label"]) assert.doesNotMatch(el.getAttribute(attr) ?? "", UUID, `${attr} sem UUID`);
     }
-    assert.doesNotMatch(visible, /base do teto/i, "F-6: a base do teto não é reconstruída");
-    assert.doesNotMatch(visible, /Lançado por|Autor do lançamento/i, "F-6: o autor do lançamento não é inventado");
+    assert.match(visible, /Base do teto neste lançamento\s*não registrado/, "F-6: legado não fabrica base histórica");
+    assert.match(visible, /Lançado por\s*não registrado/, "F-6: legado não inventa autor");
     assert.doesNotMatch(visible, /2026-07-20/, "data crua não aparece");
   } finally {
     await view.unmount();

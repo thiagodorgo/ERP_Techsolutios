@@ -3,6 +3,7 @@ import type { Request } from "express";
 import { recordRequestAuditBestEffort } from "../core-saas/audit/audit-request-context.js";
 import { requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
 import { readRouteParam } from "../core-saas/routes/http.js";
+import { resolveUserNames, type UserNameResolver } from "../core-saas/users/user-name-resolver.js";
 import { createDefaultChargeCommentsService } from "./charge.comments.js";
 import { listEntryChargeOptions } from "./charge.entry-options.js";
 import { createDefaultEntryChargeOptionPorts } from "./charge.service.js";
@@ -16,11 +17,19 @@ import {
 } from "./charge.dto.js";
 import { ChargeEntryItemError } from "./charge.entry.js";
 import type { ChargeService } from "./charge.service.js";
+import type { ProcessCharge } from "./charge.types.js";
 
 export type ChargeServiceResolver = () => Promise<ChargeService>;
 
 export class ChargeController {
-  constructor(private readonly resolveService: ChargeServiceResolver) {}
+  constructor(
+    private readonly resolveService: ChargeServiceResolver,
+    private readonly resolveUserName?: UserNameResolver,
+  ) {}
+
+  private resolveAuthorNames(tenantId: string, charges: readonly ProcessCharge[]) {
+    return resolveUserNames(this.resolveUserName, tenantId, charges.map((charge) => charge.createdBy));
+  }
 
   async entryOptions(request: Request) {
     const actor = requireTenantContext(request);
@@ -53,7 +62,7 @@ export class ChargeController {
   async list(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const charges = await service.list(actor, readRouteParam(request.params.processId));
-    return { body: toProcessChargeListDto(charges) };
+    return { body: toProcessChargeListDto(charges, await this.resolveAuthorNames(actor.tenantId, charges)) };
   }
 
   async getEntryComposition(request: Request) {
@@ -86,7 +95,10 @@ export class ChargeController {
       outcome: "success", severity: "info",
       metadata: { itemCount, kinds, idempotentReplay }, // M03-03c audit allowlist
     });
-    return { status: result.idempotentReplay ? 200 : 201, data: toEntryCompositionDto(result) };
+    return {
+      status: result.idempotentReplay ? 200 : 201,
+      data: toEntryCompositionDto(result, await this.resolveAuthorNames(actor.tenantId, result.charges)),
+    };
   }
 
   async statement(request: Request) {
@@ -108,7 +120,7 @@ export class ChargeController {
         metadata: { asOfDate: asOf },
       });
     }
-    return { body: toChargeStatementDto(statement) };
+    return { body: toChargeStatementDto(statement, await this.resolveAuthorNames(actor.tenantId, statement.lines)) };
   }
 
   async create(request: Request) {
@@ -129,13 +141,13 @@ export class ChargeController {
       // Auditoria §2.8/§6: só kind e a presença do item (nunca valor, quantidade, tarifa, placa nem origem).
       metadata: { kind: charge.kind, hasCatalogItem: hasItem },
     });
-    return { status: 201, data: toProcessChargeDto(charge) };
+    return { status: 201, data: toProcessChargeDto(charge, await this.resolveAuthorNames(actor.tenantId, [charge])) };
   }
 
   async createRemoval(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const charge = await service.createRemoval(actor, readRouteParam(request.params.processId), request.body ?? {});
-    return { status: 201, data: toProcessChargeDto(charge) };
+    return { status: 201, data: toProcessChargeDto(charge, await this.resolveAuthorNames(actor.tenantId, [charge])) };
   }
 
   // POST /impound-processes/:id/charges/settle — QUITAÇÃO manual (charging:settle; B-LEG-M03-04a). Auditoria
