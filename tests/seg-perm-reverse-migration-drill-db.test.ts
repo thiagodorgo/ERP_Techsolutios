@@ -37,7 +37,10 @@ const SCENARIO_ROWS_SQL = (tenantId: string) => `
    WHERE r.tenant_id = '${tenantId}'
    ORDER BY 1, 2`;
 
-const GRANT_IDS_SQL = `SELECT g.id::text AS id FROM user_permission_grants g`;
+// Concessões individuais do cenário (a migração não toca user_permission_grants). Escopo da organização
+// descartável: outras suítes -db apagam as próprias concessões em paralelo no banco da CI.
+const GRANT_IDS_SQL = (tenantId: string) =>
+  `SELECT g.id::text AS id FROM user_permission_grants g WHERE g.tenant_id = '${tenantId}' ORDER BY 1`;
 
 test("T-DB-2 (forma): migração transacional, DELETE único e nomeado, declaração SEG-PERM", async () => {
   const sql = (await readFile(MIGRATION_URL, "utf8")).replaceAll("\r\n", "\n");
@@ -66,20 +69,38 @@ if (!connectionString) {
     try {
       // Cenário: papéis POR ORGANIZAÇÃO com as chaves admin e não-admin, todos com reverse e update
       // (o estado anterior à migração).
-      await db.$executeRawUnsafe(`INSERT INTO tenants (id,name,slug) VALUES ('${tenantId}','SEG-PERM drill','segperm-drill-${tenantId}')`);
-      for (const key of ["super_admin", "platform_admin", "tenant_admin", "finance", "legacy_finance"]) {
-        const roleId = randomUUID();
-        await db.$executeRawUnsafe(
-          `INSERT INTO roles (id,tenant_id,key,name,scope) VALUES ('${roleId}','${tenantId}','${key}','drill ${key}','tenant')`,
+      // Cenário montado e capturado numa transação só: outra suíte que reaplica a retirada em paralelo não
+      // apaga um par entre a inserção e a captura.
+      const userId = randomUUID();
+      const { scenarioBefore, captured } = await db.$transaction(async (tx) => {
+        await tx.$executeRawUnsafe(`INSERT INTO tenants (id,name,slug) VALUES ('${tenantId}','SEG-PERM drill','segperm-drill-${tenantId}')`);
+        await tx.$executeRawUnsafe(
+          `INSERT INTO users (id,tenant_id,name,email) VALUES ('${userId}','${tenantId}','SEG-PERM drill','segperm-drill-${tenantId}@example.invalid')`,
         );
-        await db.$executeRawUnsafe(`
-          INSERT INTO role_permissions (role_id, permission_id)
-          SELECT '${roleId}', id FROM permissions WHERE key IN ('financial_entries:reverse','financial_entries:update','financial_entries:read')`);
-      }
-      const scenarioBefore = await db.$queryRawUnsafe<Array<{ key: string; permission: string }>>(SCENARIO_ROWS_SQL(tenantId));
-      const captured = await db.$queryRawUnsafe<Array<{ role_id: string; permission_id: string }>>(CAPTURE_SQL(tenantId));
+        for (const key of ["super_admin", "platform_admin", "tenant_admin", "finance", "legacy_finance"]) {
+          const roleId = randomUUID();
+          await tx.$executeRawUnsafe(
+            `INSERT INTO roles (id,tenant_id,key,name,scope) VALUES ('${roleId}','${tenantId}','${key}','drill ${key}','tenant')`,
+          );
+          await tx.$executeRawUnsafe(`
+            INSERT INTO role_permissions (role_id, permission_id)
+            SELECT '${roleId}', id FROM permissions WHERE key IN ('financial_entries:reverse','financial_entries:update','financial_entries:read')`);
+        }
+        await tx.$executeRawUnsafe(`
+          INSERT INTO user_permission_grants (tenant_id,user_id,permission_id,effect,expires_at,reason,created_by,updated_by)
+          SELECT '${tenantId}'::uuid,'${userId}'::uuid,id,'allow',now()+interval '1 day','SEG-PERM drill allow','${userId}'::uuid,'${userId}'::uuid
+            FROM permissions WHERE key='financial_entries:reverse'
+          UNION ALL
+          SELECT '${tenantId}'::uuid,'${userId}'::uuid,id,'deny',NULL::timestamptz,'SEG-PERM drill deny','${userId}'::uuid,'${userId}'::uuid
+            FROM permissions WHERE key='financial_entries:update'`);
+        return {
+          scenarioBefore: await tx.$queryRawUnsafe<Array<{ key: string; permission: string }>>(SCENARIO_ROWS_SQL(tenantId)),
+          captured: await tx.$queryRawUnsafe<Array<{ role_id: string; permission_id: string }>>(CAPTURE_SQL(tenantId)),
+        };
+      });
       assert.equal(captured.length, 2, "um par por organização para super_admin e um para platform_admin");
-      const grantIdsBefore = (await db.$queryRawUnsafe<Array<{ id: string }>>(GRANT_IDS_SQL)).map((row) => row.id);
+      const grantIdsBefore = (await db.$queryRawUnsafe<Array<{ id: string }>>(GRANT_IDS_SQL(tenantId))).map((row) => row.id);
+      assert.equal(grantIdsBefore.length, 2, "as duas concessões individuais do cenário");
       const expectedAfter = scenarioBefore.filter(
         (row) => !(row.permission === "financial_entries:reverse" && WITHDRAWN_ROLES.includes(row.key)),
       );
@@ -88,7 +109,7 @@ if (!connectionString) {
         await db.$executeRawUnsafe(sql);
         assert.deepEqual(await db.$queryRawUnsafe(CAPTURE_SQL(tenantId)), [], "nenhum super/platform com reverse");
         assert.deepEqual(await db.$queryRawUnsafe(SCENARIO_ROWS_SQL(tenantId)), expectedAfter, "tenant_admin, finance, legacy_finance e update preservados");
-        const grantIdsAfter = new Set((await db.$queryRawUnsafe<Array<{ id: string }>>(GRANT_IDS_SQL)).map((row) => row.id));
+        const grantIdsAfter = new Set((await db.$queryRawUnsafe<Array<{ id: string }>>(GRANT_IDS_SQL(tenantId))).map((row) => row.id));
         assert.deepEqual(grantIdsBefore.filter((id) => !grantIdsAfter.has(id)), [], "nenhuma concessão individual apagada");
       });
 
@@ -125,12 +146,14 @@ if (!connectionString) {
            WHERE r.tenant_id IS NULL AND p.key = 'financial_entries:reverse' AND r.key IN ('tenant_admin','finance','legacy_finance')
            ORDER BY 1`);
         assert.deepEqual(globalReverse.map((row) => row.key), ["finance", "legacy_finance", "tenant_admin"], "globais não-retirados seguem com reverse");
-        const grantIdsAfter = new Set((await db.$queryRawUnsafe<Array<{ id: string }>>(GRANT_IDS_SQL)).map((row) => row.id));
+        const grantIdsAfter = new Set((await db.$queryRawUnsafe<Array<{ id: string }>>(GRANT_IDS_SQL(tenantId))).map((row) => row.id));
         assert.deepEqual(grantIdsBefore.filter((id) => !grantIdsAfter.has(id)), [], "nenhuma concessão individual apagada");
       });
     } finally {
+      await db.$executeRawUnsafe(`DELETE FROM user_permission_grants WHERE tenant_id='${tenantId}'`);
       await db.$executeRawUnsafe(`DELETE FROM role_permissions WHERE role_id IN (SELECT id FROM roles WHERE tenant_id='${tenantId}')`);
       await db.$executeRawUnsafe(`DELETE FROM roles WHERE tenant_id='${tenantId}'`);
+      await db.$executeRawUnsafe(`DELETE FROM users WHERE tenant_id='${tenantId}'`);
       await db.$executeRawUnsafe(`DELETE FROM tenants WHERE id='${tenantId}'`);
       await db.$disconnect();
     }
