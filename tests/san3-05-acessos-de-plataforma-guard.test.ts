@@ -1468,6 +1468,10 @@ const NOVAS_B_FROTA_TRACCAR_KM: ReadonlyMap<string, string> = new Map([
 
 const NOVAS_APOS_CONVERSAO: ReadonlyMap<string, string> = new Map([
   [
+    k("L1", "src/modules/field-dispatch/field-dispatch-prisma.repository.ts", "-.findOperatorsForVehicleAt", "tx", "RAW-SQL($queryRaw)", "field_dispatch_events", "PARAMETRO(tx)", "×1"),
+    "fix985 G-985-01: findOperatorsForVehicleAt consulta, no mesmo tx tenant-scoped recebido de withTenantRls, se houve field_dispatch_reassigned posterior ao instante do fix; o SQL usa binds e filtra tenant_id + dispatch_id para mandar o histórico ambíguo à quarentena. Provado pelo caso de reatribuição em tests/traccar-position-ingestion-db.test.ts.",
+  ],
+  [
     k("L1", "src/modules/auction/auction-prisma.repository.ts", "-.lockProcessesForMassInclusion", "tx", "RAW-SQL($queryRaw)", "impound_processes", "PARAMETRO(tx)", "×1"),
     "B-LEG-M06-02 02a: lockProcessesForMassInclusion recebe o tx do callback de withTenantRls de addLots e trava, em ordem determinística, somente os processos do tenant_id do ator e dos ids solicitados antes de reler/inserir lotes; o SQL usa binds, repete tenant_id no WHERE e não abre cliente raiz. Provado pela barreira causal concorrente T16b em tests/b-leg-m06-02-lots-db.test.ts.",
   ],
