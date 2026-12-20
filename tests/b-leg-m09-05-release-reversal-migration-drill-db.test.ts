@@ -73,8 +73,11 @@ const OBJECT_NAMES = {
   decisionChk: "release_authority_reversals_decision_chk",
   actorChk: "release_authority_reversals_actor_shape_chk",
   reasonChk: "release_authority_reversals_reason_present_chk",
+  actionHashChk: "release_authority_reversals_action_hash_pair_chk",
+  requestHashChk: "release_authority_reversals_request_hash_chk",
   uniqueId: "release_authority_reversals_tenant_id_id_key",
   uniqueDecision: "release_authority_reversals_tenant_id_reverses_decision_id_key",
+  uniqueAction: "release_authority_reversals_tenant_actor_action_key",
   trigger: "release_authority_reversals_block_mutation",
 } as const;
 
@@ -98,9 +101,9 @@ async function catalog(db: PrismaClient): Promise<Record<string, number>> {
         WHERE tablename = 'release_authority_reversals'
           AND qual LIKE '%app.current_tenant_id%' AND with_check LIKE '%app.current_tenant_id%') AS policies,
       (SELECT count(*)::int FROM pg_constraint
-        WHERE conname IN ('${OBJECT_NAMES.decisionChk}','${OBJECT_NAMES.actorChk}','${OBJECT_NAMES.reasonChk}')) AS checks,
+        WHERE conname IN ('${OBJECT_NAMES.decisionChk}','${OBJECT_NAMES.actorChk}','${OBJECT_NAMES.reasonChk}','${OBJECT_NAMES.actionHashChk}','${OBJECT_NAMES.requestHashChk}')) AS checks,
       (SELECT count(*)::int FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-        WHERE n.nspname = 'public' AND c.relname IN ('${OBJECT_NAMES.uniqueId}','${OBJECT_NAMES.uniqueDecision}') AND c.relkind = 'i') AS uniques,
+        WHERE n.nspname = 'public' AND c.relname IN ('${OBJECT_NAMES.uniqueId}','${OBJECT_NAMES.uniqueDecision}','${OBJECT_NAMES.uniqueAction}') AND c.relkind = 'i') AS uniques,
       (SELECT count(*)::int FROM pg_constraint
         WHERE conname IN ('${FK_NAMES.join("','")}')) AS fks,
       (SELECT count(*)::int FROM pg_trigger
@@ -109,8 +112,9 @@ async function catalog(db: PrismaClient): Promise<Record<string, number>> {
   return rows[0]!;
 }
 
-const EXPECTED_CATALOG = { table_count: 1, forced: 1, policies: 1, checks: 3, uniques: 2, fks: 5, trigger_count: 1 };
-async function assertCatalogTexts(db: PrismaClient): Promise<void> {
+const EXPECTED_BASE_CATALOG = { table_count: 1, forced: 1, policies: 1, checks: 3, uniques: 2, fks: 5, trigger_count: 1 };
+const EXPECTED_EXTENDED_CATALOG = { ...EXPECTED_BASE_CATALOG, checks: 5, uniques: 3 };
+async function assertCatalogTexts(db: PrismaClient, includeM0105b = false): Promise<void> {
   const normalizeSql = (value: string): string => value.replace(/\s+/g, " ").trim();
   const constraints = await db.$queryRawUnsafe<Array<{ name: string; def: string }>>(`
     SELECT conname AS name, pg_get_constraintdef(oid, true) AS def
@@ -141,6 +145,12 @@ async function assertCatalogTexts(db: PrismaClient): Promise<void> {
     constraints.map((row) => `${row.name}=${normalizeSql(row.def)}`).sort(),
     [
       `${OBJECT_NAMES.actorChk}=CHECK ((actor_credential_id IS NULL) <> (actor_user_id IS NULL))`,
+      ...(includeM0105b
+        ? [
+            `${OBJECT_NAMES.actionHashChk}=CHECK ((client_action_id IS NULL) = (request_hash IS NULL))`,
+            `${OBJECT_NAMES.requestHashChk}=CHECK (request_hash IS NULL OR request_hash ~ '^[a-f0-9]{64}$'::text)`,
+          ]
+        : []),
       `${OBJECT_NAMES.decisionChk}=CHECK (decision = 'REVOKED'::text)`,
       `${OBJECT_NAMES.reasonChk}=CHECK (btrim(reason) <> ''::text)`,
       `${FK_NAMES[0]}=FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON UPDATE CASCADE ON DELETE RESTRICT`,
@@ -158,6 +168,9 @@ async function assertCatalogTexts(db: PrismaClient): Promise<void> {
       "release_authority_reversals_tenant_id_actor_user_id_idx=CREATE INDEX release_authority_reversals_tenant_id_actor_user_id_idx ON public.release_authority_reversals USING btree (tenant_id, actor_user_id)",
       `${OBJECT_NAMES.uniqueId}=CREATE UNIQUE INDEX release_authority_reversals_tenant_id_id_key ON public.release_authority_reversals USING btree (tenant_id, id)`,
       `${OBJECT_NAMES.uniqueDecision}=CREATE UNIQUE INDEX release_authority_reversals_tenant_id_reverses_decision_id_key ON public.release_authority_reversals USING btree (tenant_id, reverses_decision_id)`,
+      ...(includeM0105b
+        ? [`${OBJECT_NAMES.uniqueAction}=CREATE UNIQUE INDEX release_authority_reversals_tenant_actor_action_key ON public.release_authority_reversals USING btree (tenant_id, actor_user_id, client_action_id)`]
+        : []),
     ].sort(),
   );
 }
@@ -204,8 +217,8 @@ if (!connectionString) {
     const { PrismaPg: TargetPg } = await import("@prisma/adapter-pg");
     db = new TargetClient({ adapter: new TargetPg({ connectionString: targetUrl() }) });
     await deploy();
-    assert.deepEqual(await catalog(db), EXPECTED_CATALOG);
-    await assertCatalogTexts(db);
+    assert.deepEqual(await catalog(db), EXPECTED_EXTENDED_CATALOG);
+    await assertCatalogTexts(db, true);
   });
 
   test("B-LEG-M09-05 D2: down em transação única + re-up por sentença converge; prefixo quebrado é atômico", async () => {
@@ -219,7 +232,7 @@ if (!connectionString) {
     assert.equal((await catalog(db)).table_count, 0, "down remove só a tabela nova");
 
     await db.$transaction(statements.map((s) => db.$executeRawUnsafe(s)));
-    assert.deepEqual(await catalog(db), EXPECTED_CATALOG, "re-up por sentença converge");
+    assert.deepEqual(await catalog(db), EXPECTED_BASE_CATALOG, "re-up por sentença converge");
     await assertCatalogTexts(db);
 
     await db.$transaction([...DOWN.map((s) => db.$executeRawUnsafe(s))]);
@@ -229,7 +242,7 @@ if (!connectionString) {
       assert.equal((await catalog(db)).table_count, 0, `prefixo k=${k} não deixa resíduo`);
     }
     await db.$transaction(statements.map((s) => db.$executeRawUnsafe(s)));
-    assert.deepEqual(await catalog(db), EXPECTED_CATALOG, "re-up final deixa a tabela pronta para o D3");
+    assert.deepEqual(await catalog(db), EXPECTED_BASE_CATALOG, "re-up final deixa a tabela pronta para o D3");
     await assertCatalogTexts(db);
   });
 

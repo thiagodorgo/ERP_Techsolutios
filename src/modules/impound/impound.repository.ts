@@ -46,6 +46,9 @@ import type {
   ImpoundVoidAction,
   ImpoundVoidResult,
   VoidProcessInput,
+  ImpoundReentry,
+  ImpoundReentryResult,
+  ReenterProcessInput,
   ImpoundProcessExitResult,
   ImpoundExitAggregateQuery,
   ImpoundExitAggregates,
@@ -68,7 +71,7 @@ import type {
   UpsertOperationalProfileInput,
   VacateSpotAtomicInput,
 } from "./impound.types.js";
-import { assertJudicialExitOrigin, assertOtherDestinationExitOrigin, IMPOUND_EXIT_DESTINATION_LABELS, ImpoundError } from "./impound.types.js";
+import { assertJudicialExitOrigin, assertOtherDestinationExitOrigin, IMPOUND_EXIT_DESTINATION_LABELS, ImpoundError, REENTRY_ORIGIN_STATUSES } from "./impound.types.js";
 import { assertHoldableOrigin } from "./impound.transitions.js";
 
 // ── B-LEG-M02-10b — regras puras da correção da vistoria (compartilhadas pelos dois repositórios) ──────────
@@ -265,6 +268,7 @@ export interface ImpoundRepository {
   assertNoActiveExitHold(tenantId: string, processId: string): Promise<void>;
   getVoidFinancialFacts(tenantId: string, processId: string): Promise<{ hasIssuedCharge: boolean; hasSentNotification: boolean; hasExit: boolean }>;
   voidProcessAtomic(input: VoidProcessInput): Promise<ImpoundVoidResult>;
+  reenterProcessAtomic(input: ReenterProcessInput): Promise<ImpoundReentryResult>;
   // B-LEG-M01-01b — saída judicial: ato JUDICIAL + status RELEASED_BY_COURT + evento + vaga + freeze condicional
   // + termo versionado, tudo na MESMA tx. O débito (snapshot/saldo) já vem apurado pelo serviço.
   performJudicialExit(input: JudicialExitInput): Promise<ImpoundProcessExitResult>;
@@ -360,6 +364,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
   private readonly processExits = new Map<string, ProcessExit>();
   private readonly holds = new Map<string, ImpoundHold>();
   private readonly voidActions = new Map<string, ImpoundVoidAction>();
+  private readonly reentries = new Map<string, ImpoundReentry>();
   private readonly voidFinancialFacts = new Map<string, { hasIssuedCharge: boolean; hasSentNotification: boolean; hasExit: boolean }>();
   private readonly entryCorrectionQueue = new Map<string, Promise<void>>();
   // B-LEG-M12-12C — test-only: o retrato de cobrança do perfil (escopo + catálogo da diária) e o vínculo
@@ -399,7 +404,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
 
     const now = new Date();
     const base: ImpoundProcess = {
-      id: randomUUID(),
+      id: input.id ?? randomUUID(),
       tenantId: input.tenantId,
       vehiclePlate: input.vehiclePlate,
       vehicleChassis: input.vehicleChassis,
@@ -446,6 +451,8 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       serviceOrderId: input.serviceOrderId,
       financialInstitutionId: input.financialInstitutionId,
       financialInstitutionName: input.financialInstitutionName,
+      identityId: input.identityId,
+      originProcessId: input.originProcessId,
       custodySeqHead: 0,
       custodyHashHead: undefined,
       createdBy: input.createdBy,
@@ -1059,6 +1066,57 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     });
     this.voidActions.set(key, action);
     return { process: appended.process, voidAction: action };
+  }
+
+  async reenterProcessAtomic(input: ReenterProcessInput): Promise<ImpoundReentryResult> {
+    const origin = await this.findProcessById(input.tenantId, input.originProcessId);
+    if (!origin || origin.yardId !== input.yardId) {
+      throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
+    }
+    const replay = [...this.reentries.values()].find((item) =>
+      item.tenantId === input.tenantId && item.actorId === input.actorId && item.clientActionId === input.clientActionId,
+    );
+    if (replay) {
+      if (replay.requestHash !== input.requestHash) {
+        throw new ImpoundError(409, "REENTRY_IDEMPOTENCY_CONFLICT", "reentry_client_action_payload_mismatch", "The client action was already used with different data.");
+      }
+      const process = await this.findProcessById(input.tenantId, replay.newProcessId);
+      if (!process) throw new ImpoundError(409, "IMPOUND_CONFLICT", "reentry_process_missing", "The reentry process could not be loaded.");
+      return { process, reentry: replay };
+    }
+    if (!(REENTRY_ORIGIN_STATUSES as readonly string[]).includes(origin.status)) {
+      throw new ImpoundError(409, "IMPOUND_CONFLICT", "reentry_origin_not_exited", "The origin process has not exited custody.");
+    }
+    const childPassages = [...this.processes.values()].filter((item) => item.tenantId === input.tenantId && item.originProcessId === origin.id).length;
+    if (childPassages > 0) {
+      throw new ImpoundError(409, "IMPOUND_CONFLICT", "reentry_origin_already_reentered", "The origin process already has a later passage.");
+    }
+    const originExitAt = [...this.processExits.values()].find((item) => item.tenantId === input.tenantId && item.processId === origin.id)?.exitAt
+      ?? this.releaseDates.get(origin.id);
+    if (!originExitAt) {
+      throw new ImpoundError(409, "IMPOUND_CONFLICT", "reentry_origin_exit_missing", "The origin exit instant is missing.");
+    }
+    const newProcessId = randomUUID();
+    const declaredEnteredAt = new Date(originExitAt.getTime() + 86_400_000);
+    const process = await this.createProcess({
+      id: newProcessId, tenantId: input.tenantId, vehiclePlate: origin.vehiclePlate,
+      vehicleChassis: origin.vehicleChassis, vehicleRenavam: origin.vehicleRenavam,
+      vehicleBrand: origin.vehicleBrand, vehicleModel: origin.vehicleModel, vehicleColor: origin.vehicleColor,
+      vehicleYear: origin.vehicleYear, vehicleCategory: origin.vehicleCategory, vehicleTypeId: origin.vehicleTypeId,
+      vehicleUnidentified: origin.vehicleUnidentified, unidentifiedReason: origin.unidentifiedReason,
+      yardId: origin.yardId, profileId: origin.profileId, branchId: origin.branchId, uopId: origin.uopId,
+      originAuthority: origin.originAuthority, identityId: origin.identityId, originProcessId: origin.id,
+      declaredEnteredAt, createdBy: input.actorId, updatedBy: input.actorId,
+      openingEvent: { type: "STATUS_CHANGE", payload: { from: null, to: "IN_REMOVAL", reason: "reentry" }, occurredAt: input.occurredAt, actorId: input.actorId },
+    });
+    const reentry: ImpoundReentry = {
+      id: randomUUID(), tenantId: input.tenantId, originProcessId: origin.id, newProcessId: process.id,
+      actorId: input.actorId, clientActionId: input.clientActionId, requestHash: input.requestHash,
+      reason: input.reason, originExitAt, declaredEnteredAt, occurredAt: input.occurredAt,
+    };
+    this.reentries.set(`${input.tenantId}:${origin.id}`, reentry);
+    this.appendInternal(origin, { type: "REENTRY_LINKED", payload: { newProcessId: process.id, reason: input.reason }, occurredAt: input.occurredAt, actorId: input.actorId });
+    return { process, reentry };
   }
 
   // B-LEG-M01-01a ? dubl? em mem?ria do ato de sa?da para outro destino: ato append-only, STATUS_CHANGE,

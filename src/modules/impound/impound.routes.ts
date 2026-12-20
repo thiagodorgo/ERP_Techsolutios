@@ -351,6 +351,15 @@ export function createImpoundRouter(
     }),
   );
 
+  router.post(
+    "/impound-processes/:processId/reentry",
+    requirePermission(IMPOUND_PERMISSIONS.create),
+    requirePermission(IMPOUND_PERMISSIONS.transition),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.reenterProcess(request));
+    }),
+  );
+
   // B-LEG-M01-01b — saída judicial dedicada. release:process (autoridade da ordem) + impound:transition (dirigir a
   // FSM). Não é o consume padrão de release: rota irmã, com guardas de débito apurado e origem só ACTIVE_CUSTODY.
   router.post(

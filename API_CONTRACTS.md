@@ -1787,6 +1787,12 @@ Fonte: `src/modules/fiscal/fiscal-reversal.guard.ts`. Um documento fiscal **vivo
 
 **Ordem e preservação.** Sem a(s) permissão(ões) da rota, `403` antes de qualquer consulta fiscal; processo fora do pátio, de outra organização ou ausente, `404` uniforme (sem oráculo); a validação do alvo do ADJUSTMENT (`422`) precede a D7; `409` de idempotência/estado da rota permanece. O corpo do `422` não revela id, status, tipo, pátio ou organização da nota — mensagem estável, sem eco de dado interno.
 
+### 3.17.3 Reentrada no pátio e repetição segura do estorno (B-LEG-M01-05b)
+
+`POST /impound-processes/:processId/reentry` exige simultaneamente `impound:create` e `impound:transition`. O corpo contém `reason` (`ERROR_CORRECTION`, `CUSTODY_EXTENSION` ou `NEW_REMOVAL`) e `client_action_id` UUID. Uma origem efetivamente encerrada (`RELEASED`, `TRANSFERRED_OUT` ou `RELEASED_BY_COURT`) gera uma nova passagem `IN_REMOVAL`, ligada por `originProcessId`, no mesmo pátio, com entrada declarada no início do próximo dia civil do fuso do pátio. Cobranças, pagamentos, notas, saída e release não são copiados. Replay do mesmo ator, ação e conteúdo devolve o mesmo ato; conteúdo divergente recebe `409 reentry_client_action_payload_mismatch`; uma segunda passagem da mesma origem recebe `409 reentry_origin_already_reentered`.
+
+`POST /impound-processes/:processId/release/revert` passa a exigir também `client_action_id` UUID (`400 invalid_client_action_id` quando ausente ou inválido). O mesmo ator, ação e conteúdo normalizado devolve a mesma reversão mesmo depois de `REVOKED`, sem repetir evento ou suspensão; conteúdo divergente recebe `409 revert_client_action_payload_mismatch`. A dupla porta existente da rota e a proibição de auto-revogação permanecem.
+
 ---
 
 ### 3.N — Verificação de conteúdo de upload e egresso de arquivo (B-O6R-07b · Ω6R-SEC-004)

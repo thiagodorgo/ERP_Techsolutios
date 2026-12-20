@@ -64,6 +64,7 @@ const EVENT_TYPE_LABELS: Record<CustodyEventType, string> = {
   STATUS_CHANGE: "Mudança de estado",
   SEAL: "Lacre confirmado",
   RELEASE: "Liberação",
+  REENTRY_LINKED: "Reentrada vinculada",
   SETTLEMENT: "Quitação",
   AUCTION_PREP: "Preparação de leilão",
   AUCTION_LOTTED: "Loteamento",
