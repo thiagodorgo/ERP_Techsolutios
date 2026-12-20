@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../../shared/theme/erp_mobile_theme.dart';
+import '../../../shared/theme/ps_cores.dart';
 
 /// B-APP-ORG-2 (A3, tela) — a troca "Despesas | Comissões" no topo de
 /// Finanças (decisão do dono `D-DONO-2111-TELA-COMISSOES`, item 1). A barra de
@@ -23,7 +23,7 @@ class FinanceSectionSwitch extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      color: ErpMobileTheme.surface,
+      color: context.psCores.superficie,
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
       child: SegmentedButton<FinanceSection>(
         segments: const [
@@ -48,16 +48,16 @@ class FinanceSectionSwitch extends StatelessWidget {
           tapTargetSize: MaterialTapTargetSize.padded,
           backgroundColor: WidgetStateProperty.resolveWith(
             (states) => states.contains(WidgetState.selected)
-                ? ErpMobileTheme.surface
-                : ErpMobileTheme.pageBg,
+                ? context.psCores.superficie
+                : context.psCores.fundo,
           ),
           foregroundColor: WidgetStateProperty.resolveWith(
             (states) => states.contains(WidgetState.selected)
-                ? ErpMobileTheme.primary
-                : ErpMobileTheme.inkMuted,
+                ? context.psCores.link
+                : context.psCores.textoMudo,
           ),
-          side: const WidgetStatePropertyAll(
-            BorderSide(color: ErpMobileTheme.cardBorder),
+          side: WidgetStatePropertyAll(
+            BorderSide(color: context.psCores.borda),
           ),
           textStyle: const WidgetStatePropertyAll(
             TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),

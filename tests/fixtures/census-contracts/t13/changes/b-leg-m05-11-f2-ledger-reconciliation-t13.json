@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "id": "B-LEG-M05-11-F2-t13",
+  "reason": "Quatro consultas novas: duas no ledger sob withTenantRls e duas na reconciliação global da plataforma.",
+  "decisionRef": "D-DONO-1612-M05-11-TARIFA-STRIPE",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound-payments/impound-payment-ledger.prisma.ts\t-.readSnapshot\ttx.impoundPaymentLedger\timpoundPaymentLedger.findUnique\timpound_payment_ledgers\tPARAMETRO(tx)\t×1",
+      "reason": "readSnapshot recebe o tx de withTenantRls e filtra pela chave composta tenant_id, yard_id, intent_id e operation."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound-payments/impound-payment-ledger.prisma.ts\t-.readSnapshot\ttx.impoundPaymentLedger\timpoundPaymentLedger.findUnique.include.parts\timpound_payment_ledger_parts\tPARAMETRO(tx)\t×1",
+      "reason": "As partes são lidas pela relação tenant-first do ledger no mesmo tx de withTenantRls."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/subscription-billing/providers/provider-reconciliation.prisma.ts\tPrismaProviderReconciliationRepository.close\ttx\tRAW-SQL($queryRaw) OPACO\t?\t$TRANSACTION-SEM-SETTER-PROVADO\t×1",
+      "reason": "A consulta trava por id a reconciliação global do Console da Plataforma; não acessa tabela FORCE."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/subscription-billing/providers/provider-reconciliation.prisma.ts\tPrismaProviderReconciliationRepository.openOrUpdate\ttx\tRAW-SQL($queryRaw) OPACO\t?\t$TRANSACTION-SEM-SETTER-PROVADO\t×1",
+      "reason": "A consulta trava por ledger_id a reconciliação global; a unique integral garante uma pendência por ledger."
+    }
+  ]
+}

@@ -2,14 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../../core/appearance/app_appearance.dart';
-import '../../../core/appearance/app_appearance_providers.dart';
 import '../../../core/bootstrap/bootstrap_repository.dart';
 import '../../../core/network/connectivity_repository.dart';
 import '../../../core/permissions/permission_resolver.dart';
 import '../../../core/sync/sync_models.dart';
 import '../../../core/sync/sync_providers.dart';
-import '../../../shared/theme/erp_mobile_theme.dart';
+import '../../../shared/theme/ps_cores.dart';
 import '../../../shared/ui/erp_components.dart';
 import '../../../shared/ui/erp_scaffold.dart';
 import '../../../shared/ui/mobile_kit.dart';
@@ -20,11 +18,8 @@ import '../../prestador/domain/prestador_flow.dart';
 import '../data/work_order_conflict_resolution_service.dart';
 import '../data/work_order_repository.dart';
 import '../domain/work_order_models.dart';
-import 'aparencias/detalhe_os_shared.dart';
-import 'aparencias/detalhe_os_view_a.dart';
-import 'aparencias/detalhe_os_view_b.dart';
-import 'aparencias/detalhe_os_view_c.dart';
 import 'checkin_confirm_dialog.dart';
+import 'detalhe_os_view.dart';
 import 'registry_assignment_section.dart';
 import 'work_order_operational_map_screen.dart';
 
@@ -36,10 +31,10 @@ export 'checkin_confirm_dialog.dart'
         showArrivalConfirmationDialog,
         showUnableToStartSheet;
 
-/// B-GUI-FID1 — o detalhe da OS, fiel ao desenho aprovado (`os-detalhe.png`), nas 3 aparências da maquete
-/// `os-detalhe-app-3opcoes.reference.html` (chave [kDetalheOsAppearanceKey]).
+/// B-GUI-FID1 — o detalhe da OS, fiel ao desenho aprovado (`os-detalhe.png`). B-APP-TEMAS: um layout só (o
+/// aprovado, antes chamado de "A"), com o tema pessoal do usuário.
 ///
-/// A tela decide (permissão, ação, o que aparece); as vistas em `aparencias/` só desenham. O check-in ("Iniciar rota",
+/// A tela decide (permissão, ação, o que aparece); a vista (`detalhe_os_view.dart`) só desenha. O check-in ("Iniciar rota",
 /// "Cheguei ao local" com a placa) mora agora na execução: "Iniciar atendimento" abre a execução no passo "Início",
 /// sem mudar a situação da OS.
 class WorkOrderDetailScreen extends ConsumerStatefulWidget {
@@ -125,9 +120,6 @@ class _WorkOrderDetailScreenState extends ConsumerState<WorkOrderDetailScreen> {
     final sessionAsync = ref.watch(bootstrapSessionProvider);
     final session = sessionAsync.maybeWhen(data: (v) => v, orElse: () => null);
     final repo = ref.watch(workOrderRepositoryProvider);
-    final appearanceAsync = ref.watch(
-      screenAppearanceProvider(kDetalheOsAppearanceKey),
-    );
 
     if (session == null && sessionAsync.isLoading) {
       return _Esqueleto(onBack: _back);
@@ -157,12 +149,6 @@ class _WorkOrderDetailScreenState extends ConsumerState<WorkOrderDetailScreen> {
         ),
       );
     }
-
-    // A aparência escolhida; carregando, o esqueleto (nunca a A antes da B); erro, a A.
-    if (appearanceAsync.asData == null && appearanceAsync.isLoading) {
-      return _Esqueleto(onBack: _back);
-    }
-    final appearance = appearanceAsync.asData?.value ?? AppAppearance.a;
 
     final permissions = session.permissions;
     const resolver = PermissionResolver();
@@ -229,11 +215,7 @@ class _WorkOrderDetailScreenState extends ConsumerState<WorkOrderDetailScreen> {
                       : null,
                   vistoria: vist.data,
                 );
-                return switch (appearance) {
-                  AppAppearance.a => DetalheOsViewA(props: props),
-                  AppAppearance.b => DetalheOsViewB(props: props),
-                  AppAppearance.c => DetalheOsViewC(props: props),
-                };
+                return DetalheOsView(props: props);
               },
             ),
           );
@@ -379,7 +361,7 @@ class _Esqueleto extends StatelessWidget {
       height: h,
       margin: const EdgeInsets.only(bottom: 12),
       decoration: BoxDecoration(
-        color: ErpMobileTheme.cardBorder,
+        color: context.psCores.borda,
         borderRadius: BorderRadius.circular(r),
       ),
     );

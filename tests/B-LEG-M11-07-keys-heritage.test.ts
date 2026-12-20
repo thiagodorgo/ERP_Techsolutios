@@ -30,6 +30,7 @@ const blocked = (): KeySet =>
     ...DELEGATED_ONLY_PERMISSIONS,
     ...M01_ADMIN_BORN_BLOCKED,
     ...AUCTION_SEND_LOT_BORN_BLOCKED,
+    ...DAMAGE_DISCOUNT_APPROVAL_BORN_BLOCKED,
   ]);
 
 const withoutBlocked = (keys: readonly string[]): string[] =>
@@ -51,8 +52,8 @@ const LEGACY_IMPORT_WRITE_EXCEPTION: readonly string[] = ["legacy_import:write"]
 // concessão nominal individual a entrega ao guincheiro. Fica FORA dos três administradores.
 const CATALOG_ONLY_NO_ROLE: readonly string[] = ["mobile:tow:intake"];
 
-// B-LEG-M06-09 (F1) — `auction:send_lot` NÃO é herança de nenhum administrador (born-blocked E5):
-// excluded de DEFAULT_ADMIN_PERMISSIONS, então super_admin/platform_admin/tenant_admin derivam SEM a chave.
+// B-LEG-M06-09 (F1) — `auction:send_lot` NÃO é herança de DEFAULT_ADMIN_PERMISSIONS: super_admin/platform_admin derivam
+// SEM a chave; tenant_admin a recebe nominalmente (B-PERM-LEILAO-ENVIO-ADMIN).
 const AUCTION_SEND_LOT_BORN_BLOCKED: readonly string[] = ["auction:send_lot"];
 
 // B-GRV-MIGRACAO-MIDIA — `legacy_import:media_upload` NÃO é herança de super_admin nem de platform_admin (born-block
@@ -63,6 +64,10 @@ const LEGACY_MEDIA_UPLOAD_TENANT_ONLY: readonly string[] = ["legacy_import:media
 // fora de DEFAULT_ADMIN_PERMISSIONS, então nenhum dos três administradores a deriva; só concessão explícita.
 const SUPPLIERS_WORKSHOP_BORN_BLOCKED: readonly string[] = ["suppliers:workshop"];
 
+// B-FROTA-DANO-APROVACAO (D-DONO-1812-PERMISSOES-LEGADO) — `damages:approve_discount` nasce BLOQUEADA para
+// super_admin e platform_admin (fora de DEFAULT_ADMIN_PERMISSIONS), mas tenant_admin a recebe por inserção
+// nominal (TENANT_ADMIN_PERMISSIONS), como o molde de `legacy_import:write`.
+const DAMAGE_DISCOUNT_APPROVAL_BORN_BLOCKED: readonly string[] = ["damages:approve_discount"];
 // B-FROTA-COMPRAS fatia (b) — as chaves da cotação de compra nascem BLOQUEADAS (CA-08): fora de
 // DEFAULT_ADMIN_PERMISSIONS, nenhum dos três administradores as deriva; só concessão explícita por pessoa.
 const PURCHASE_QUOTE_KEYS_BORN_BLOCKED: readonly string[] = ["purchase_quotes:read", "purchase_quotes:create", "purchase_quotes:approve"];
@@ -80,6 +85,7 @@ const expectedSuperAdmin = withoutFleetScreens(
         ...AUCTION_SEND_LOT_BORN_BLOCKED,
         ...LEGACY_MEDIA_UPLOAD_TENANT_ONLY,
         ...SUPPLIERS_WORKSHOP_BORN_BLOCKED,
+        ...DAMAGE_DISCOUNT_APPROVAL_BORN_BLOCKED,
         ...PURCHASE_QUOTE_KEYS_BORN_BLOCKED,
         ...FINANCIAL_REVERSE_PLATFORM_EXCEPTION,
       ].includes(key),
@@ -96,7 +102,6 @@ const expectedTenantAdmin = withoutFleetScreens(
       !delegatedOnly().has(key) &&
       !M01_ADMIN_BORN_BLOCKED.has(key as never) &&
       !CATALOG_ONLY_NO_ROLE.includes(key) &&
-      !AUCTION_SEND_LOT_BORN_BLOCKED.includes(key) &&
       !SUPPLIERS_WORKSHOP_BORN_BLOCKED.includes(key) &&
       !PURCHASE_QUOTE_KEYS_BORN_BLOCKED.includes(key),
   ),
@@ -178,6 +183,10 @@ test("B-LEG-M11-07 herancaAdmM1107: tenant_admin = catálogo sem platform: (com 
   for (const key of DELEGATED_ONLY_PERMISSIONS) {
     assert.equal(tenant.has(key as string), false, `tenant_admin não herda ${key} (delegada-only)`);
   }
+  // B-FROTA-DANO-APROVACAO: tenant_admin recebe a chave por inserção nominal (bloqueada só para os super-papéis).
+  for (const key of DAMAGE_DISCOUNT_APPROVAL_BORN_BLOCKED) {
+    assert.equal(tenant.has(key), true, `tenant_admin recebe ${key} (nominal)`);
+  }
 });
 
 test("B-LEG-M11-07 herancaAdmM1107: tenant_admin ∪ platform:* === platform_admin ∪ born-block", () => {
@@ -187,8 +196,10 @@ test("B-LEG-M11-07 herancaAdmM1107: tenant_admin ∪ platform:* === platform_adm
   const platformPlusBlocked = new Set([
     ...ROLE_PERMISSIONS.platform_admin,
     ...PRESENTATION_ADMIN_BORN_BLOCKED,
+    ...DAMAGE_DISCOUNT_APPROVAL_BORN_BLOCKED,
     ...LEGACY_MEDIA_UPLOAD_TENANT_ONLY,
     ...FINANCIAL_REVERSE_PLATFORM_EXCEPTION,
+    ...AUCTION_SEND_LOT_BORN_BLOCKED,
   ]);
   assert.deepEqual(sorted(union), sorted(platformPlusBlocked));
 
@@ -196,8 +207,10 @@ test("B-LEG-M11-07 herancaAdmM1107: tenant_admin ∪ platform:* === platform_adm
     ...ROLE_PERMISSIONS.super_admin,
     ...PRESENTATION_ADMIN_BORN_BLOCKED,
     ...LEGACY_IMPORT_WRITE_EXCEPTION,
+    ...DAMAGE_DISCOUNT_APPROVAL_BORN_BLOCKED,
     ...LEGACY_MEDIA_UPLOAD_TENANT_ONLY,
     ...FINANCIAL_REVERSE_PLATFORM_EXCEPTION,
+    ...AUCTION_SEND_LOT_BORN_BLOCKED,
   ]);
   assert.deepEqual(sorted(union), sorted(superPlusBlocked));
 });

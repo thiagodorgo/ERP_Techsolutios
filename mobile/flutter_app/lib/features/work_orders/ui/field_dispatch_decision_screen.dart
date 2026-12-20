@@ -21,7 +21,7 @@ import '../../../core/permissions/permission_resolver.dart';
 import '../../../core/sync/auto_sync_coordinator.dart';
 import '../../../core/sync/sync_providers.dart';
 import '../../../core/sync/sync_queue_repository.dart';
-import '../../../shared/theme/erp_mobile_theme.dart';
+import '../../../shared/theme/ps_cores.dart';
 import '../data/field_dispatch_repository.dart';
 import '../domain/field_dispatch_models.dart';
 import '../domain/work_order_models.dart';
@@ -299,16 +299,16 @@ enum DispatchTone { warning, neutral, info, success, danger }
       FieldDispatchViewState.gone => null,
     };
 
-Color _toneColor(ColorScheme cs, DispatchTone tone) => switch (tone) {
-  DispatchTone.warning => ErpMobileTheme.warning,
+Color _toneColor(ColorScheme cs, PsCores p, DispatchTone t) => switch (t) {
+  DispatchTone.warning => p.atencao,
   DispatchTone.neutral => cs.onSurfaceVariant,
   DispatchTone.info => cs.primary,
-  DispatchTone.success => ErpMobileTheme.success,
+  DispatchTone.success => p.sucesso,
   DispatchTone.danger => cs.error,
 };
 
-Color _toneBackground(ColorScheme cs, DispatchTone tone) =>
-    Color.alphaBlend(_toneColor(cs, tone).withValues(alpha: 0.14), cs.surface);
+Color _toneBackground(ColorScheme cs, PsCores p, DispatchTone t) =>
+    Color.alphaBlend(_toneColor(cs, p, t).withValues(alpha: 0.14), cs.surface);
 
 class DispatchPill extends StatelessWidget {
   const DispatchPill({required this.label, required this.tone, super.key});
@@ -323,7 +323,7 @@ class DispatchPill extends StatelessWidget {
       key: Key('dispatch-pill-$label'),
       padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
       decoration: BoxDecoration(
-        color: _toneBackground(cs, tone),
+        color: _toneBackground(cs, context.psCores, tone),
         borderRadius: BorderRadius.circular(999),
       ),
       child: Text(
@@ -1070,7 +1070,7 @@ class _Notice extends StatelessWidget {
       margin: const EdgeInsets.only(top: 8),
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: _toneBackground(cs, tone),
+        color: _toneBackground(cs, context.psCores, tone),
         borderRadius: BorderRadius.circular(10),
       ),
       child: Row(
