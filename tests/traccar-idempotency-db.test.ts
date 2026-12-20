@@ -124,7 +124,13 @@ if (!connectionString) {
     );
     await pause(STEP_MS);
     const created = await h.rls.withTenantRls(h.role.client as PrismaClient, tenantId, (tx) =>
-      new h.dispatch.PrismaFieldDispatchRepository(tx).create({ tenantId, workOrderId, operatorUserId: techId, status: "assigned" }),
+      new h.dispatch.PrismaFieldDispatchRepository(tx).create({
+        tenantId,
+        workOrderId,
+        operatorUserId: techId,
+        towVehicleId: vehicleId,
+        status: "assigned",
+      }),
     );
     await pause(STEP_MS);
     await h.rls.withTenantRls(h.role.client as PrismaClient, tenantId, (tx) =>

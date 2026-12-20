@@ -1,5 +1,12 @@
 import { env } from "../../config/env.js";
+import {
+  canAccessScopedResource,
+  resolveActorAccessScope,
+  type EffectiveUserAccessScope,
+  type UserAccessScopeReader,
+} from "../core-saas/access-scope/user-access-scope.js";
 import { getMemoryImpoundRepositoryForTests } from "./impound.service.js";
+import type { ImpoundRepository } from "./impound.repository.js";
 import {
   InMemoryPresentationRepository,
   type PresentationRepository,
@@ -23,6 +30,8 @@ export class PresentationService {
   constructor(
     private readonly repository: PresentationRepository,
     private readonly notificationService?: NotificationService,
+    private readonly processReader?: Pick<ImpoundRepository, "findProcessById">,
+    private readonly accessScopes?: UserAccessScopeReader,
   ) {}
 
   async list(
@@ -45,6 +54,7 @@ export class PresentationService {
       limit: pageSize,
       offset: (page - 1) * pageSize,
       now,
+      scope: await this.resolveScope(actor),
     });
   }
 
@@ -73,12 +83,44 @@ export class PresentationService {
     presentationId: string,
     now = new Date(),
   ): Promise<ImpoundPresentation> {
+    await this.assertProcessAccess(actor, processId);
     return this.repository.complete({
       tenantId: actor.tenantId,
       processId: parseRequiredUuid(processId, "processId"),
       presentationId: parseRequiredUuid(presentationId, "presentationId"),
       presentedAt: now,
       actorId: actor.userId,
+    });
+  }
+
+  async correct(
+    actor: PresentationActorContext,
+    processId: string,
+    presentationId: string,
+    body: RawRecord,
+    now = new Date(),
+  ): Promise<ImpoundPresentation> {
+    const parsedProcessId = parseRequiredUuid(processId, "processId");
+    const parsedPresentationId = parseRequiredUuid(presentationId, "presentationId");
+    const dueAt = parseDueAt(body.due_at);
+    const reason = typeof body.reason === "string" ? body.reason.trim() : "";
+    if (reason.length < 5 || reason.length > 500) {
+      throw new PresentationError(400, "PRESENTATION_INVALID", "invalid_correction_reason", "reason must contain between 5 and 500 characters.");
+    }
+    const expectedVersion = body.expected_version;
+    if (typeof expectedVersion !== "number" || !Number.isInteger(expectedVersion) || expectedVersion < 1) {
+      throw new PresentationError(400, "PRESENTATION_INVALID", "invalid_expected_version", "expected_version must be a positive integer.");
+    }
+    await this.assertProcessAccess(actor, parsedProcessId);
+    return this.repository.correct({
+      tenantId: actor.tenantId,
+      processId: parsedProcessId,
+      presentationId: parsedPresentationId,
+      dueAt,
+      reason,
+      expectedVersion,
+      actorId: actor.userId,
+      occurredAt: now,
     });
   }
 
@@ -127,6 +169,25 @@ export class PresentationService {
     }
     return marked;
   }
+
+  private async assertProcessAccess(actor: PresentationActorContext, processId: string): Promise<void> {
+    if (!this.processReader) return;
+    const process = await this.processReader.findProcessById(actor.tenantId, parseRequiredUuid(processId, "processId"));
+    if (!process || !canAccessScopedResource(await this.resolveScope(actor), { yardId: process.yardId })) {
+      throw new PresentationError(404, "PRESENTATION_NOT_FOUND", "presentation_not_found", "Presentation obligation was not found for this process.");
+    }
+  }
+
+  private async resolveScope(actor: PresentationActorContext): Promise<EffectiveUserAccessScope> {
+    if (this.accessScopes) return resolveActorAccessScope(this.accessScopes, actor);
+    return {
+      organizationWide: true,
+      branchIds: new Set(),
+      yardIds: new Set(),
+      teamIds: new Set(),
+      authorityIds: new Set(),
+    };
+  }
 }
 
 const memoryRepository = new InMemoryPresentationRepository(
@@ -150,7 +211,7 @@ export function createMemoryPresentationService(
           )
       : undefined,
   );
-  return new PresentationService(memoryRepository, notificationService);
+  return new PresentationService(memoryRepository, notificationService, getMemoryImpoundRepositoryForTests());
 }
 export function getMemoryPresentationRepositoryForTests() {
   return memoryRepository;
@@ -169,14 +230,33 @@ async function createPrismaPresentationService(): Promise<PresentationService> {
   const [
     { createPrismaPresentationRepository },
     { createDefaultNotificationService },
+    { createPrismaImpoundRepository },
+    { prisma },
+    { RlsUserAccessScopeRepository },
   ] = await Promise.all([
     import("./impound.presentation-prisma.repository.js"),
     import("./impound.notifications.service.js"),
+    import("./impound-prisma.repository.js"),
+    import("../../database/prisma.js"),
+    import("../core-saas/repositories/user-access-scope.repository.js"),
   ]);
   return new PresentationService(
     await createPrismaPresentationRepository(),
     await createDefaultNotificationService(),
+    await createPrismaImpoundRepository(),
+    new RlsUserAccessScopeRepository(prisma),
   );
+}
+
+function parseDueAt(value: unknown): Date {
+  if (typeof value !== "string" || value.trim() === "") {
+    throw new PresentationError(400, "PRESENTATION_INVALID", "invalid_due_at", "due_at must be a valid instant.");
+  }
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) {
+    throw new PresentationError(400, "PRESENTATION_INVALID", "invalid_due_at", "due_at must be a valid instant.");
+  }
+  return parsed;
 }
 function parseState(value: unknown): PresentationState | undefined {
   if (value === undefined || value === "") return undefined;

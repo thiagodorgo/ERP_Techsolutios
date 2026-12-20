@@ -10,10 +10,13 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-
 const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
 
 export function parseFinancialReportFilters(query: Record<string, unknown>): FinancialReportFilters {
+  if (query.tenant_id !== undefined || query.tenantId !== undefined) invalid("tenant_filter_forbidden");
   const view = parseString(query.view, "view_required") as FinancialReportView;
   if (!VIEWS.has(view)) invalid("view_invalid");
-  const dateType = (query.date_type ?? query.dateType ?? "due") as unknown;
+  const paidView = view.endsWith("_paid");
+  const dateType = (query.date_type ?? query.dateType ?? (paidView ? "payment" : "due")) as unknown;
   if (typeof dateType !== "string" || !DATE_TYPES.has(dateType as ReportDateType)) invalid("date_type_invalid");
+  if ((paidView && dateType !== "payment") || (!paidView && dateType === "payment")) invalid("date_type_view_invalid");
   const from = parseDate(query.from, "from_invalid");
   const to = parseDate(query.to, "to_invalid");
   if ((from && !to) || (!from && to)) invalid("period_incomplete");
@@ -21,7 +24,15 @@ export function parseFinancialReportFilters(query: Record<string, unknown>): Fin
   const toExclusive = to ? new Date(to.getTime() + 86_400_000) : undefined;
   const branch = optionalUuid(query.branch_id ?? query.branchId, "branch_id_invalid", "branchId");
   const yard = optionalUuid(query.yard_id ?? query.yardId, "yard_id_invalid", "yardId");
-  if (branch.branchId && yard.yardId) invalid("scope_filter_conflict");
+  const team = optionalUuid(query.uop_id ?? query.team_id ?? query.teamId, "uop_id_invalid", "teamId");
+  const authority = optionalUuid(query.authority_id ?? query.profile_id ?? query.authorityId, "authority_id_invalid", "authorityId");
+  const party = optionalUuid(query.party_id ?? query.partyId, "party_id_invalid", "partyId");
+  const documentType = optionalUuid(query.document_type_id ?? query.documentTypeId, "document_type_id_invalid", "documentTypeId");
+  const historyCategory = optionalUuid(query.history_category_id ?? query.financial_category_id ?? query.historyCategoryId, "history_category_id_invalid", "historyCategoryId");
+  const costCenter = optionalUuid(query.cost_center_id ?? query.costCenterId, "cost_center_id_invalid", "costCenterId");
+  const originCategory = optionalUuid(query.origin_category_id ?? query.originCategoryId, "origin_category_id_invalid", "originCategoryId");
+  const account = optionalUuid(query.account_id ?? query.accountId, "account_id_invalid", "accountId");
+  const search = optionalSearch(query.search);
   return {
     view,
     dateType: dateType as ReportDateType,
@@ -29,6 +40,15 @@ export function parseFinancialReportFilters(query: Record<string, unknown>): Fin
     ...(toExclusive ? { toExclusive } : {}),
     ...branch,
     ...yard,
+    ...team,
+    ...authority,
+    ...party,
+    ...documentType,
+    ...historyCategory,
+    ...costCenter,
+    ...originCategory,
+    ...account,
+    ...(search ? { search } : {}),
   };
 }
 
@@ -178,10 +198,20 @@ function parseDate(value: unknown, reason: string): Date | undefined {
   return parsed;
 }
 
-function optionalUuid(value: unknown, reason: string, key: "branchId" | "yardId" | "vehicleTypeId"): Partial<Record<"branchId" | "yardId" | "vehicleTypeId", string>> {
+type UuidFilterKey = "branchId" | "yardId" | "vehicleTypeId" | "teamId" | "authorityId" | "partyId" | "documentTypeId" | "historyCategoryId" | "costCenterId" | "originCategoryId" | "accountId";
+
+function optionalUuid(value: unknown, reason: string, key: UuidFilterKey): Partial<Record<UuidFilterKey, string>> {
   if (value === undefined) return {};
   if (typeof value !== "string" || !UUID.test(value)) invalid(reason);
   return { [key]: value } as Record<typeof key, string>;
+}
+
+function optionalSearch(value: unknown): string | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== "string") invalid("search_invalid");
+  const normalized = value.trim();
+  if (normalized.length === 0 || normalized.length > 120) invalid("search_invalid");
+  return normalized;
 }
 
 function integer(value: unknown, fallback: number, min: number, max: number, reason: string): number {

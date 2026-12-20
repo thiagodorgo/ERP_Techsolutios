@@ -125,7 +125,7 @@ export function NotificationActions({
             : {
                 recipientRoleId: chosen?.roleId,
                 recipientLabel: chosen ? undefined : recipient,
-                arNumber,
+                arNumber: channel === "PHONE_MESSAGE" ? undefined : arNumber,
                 clientActionId: actionId,
               }),
         });
@@ -218,7 +218,11 @@ export function NotificationActions({
             <Input label="Data do envio" type="date" value={issuedOn} max={today} onChange={(event) => setIssuedOn(event.target.value)} required />
           </div>
           <div className="nt-form__col">
-            <Input label="Número do AR" helper="letras e números; espaços saem sozinhos" placeholder="como está no comprovante" maxLength={AR_MAX} value={arNumber} onChange={(event) => setArNumber(event.target.value)} />
+            {channel === "PHONE_MESSAGE" ? (
+              <span className="nt-dica">Contato manual: registra data e autor, sem número de AR nem retorno postal.</span>
+            ) : (
+              <Input label="Número do AR" helper="letras e números; espaços saem sozinhos" placeholder="como está no comprovante" maxLength={AR_MAX} value={arNumber} onChange={(event) => setArNumber(event.target.value)} />
+            )}
             <Input label="Observação" placeholder="opcional" maxLength={NOTE_MAX} value={note} onChange={(event) => setNote(event.target.value)} />
           </div>
           <p className="nt-dica nt-form__largo">O canal mais usado nesta organização já vem selecionado e a data é a de hoje.</p>

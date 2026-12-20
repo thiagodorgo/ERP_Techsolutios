@@ -1,0 +1,7 @@
+{
+  "schemaVersion": 1,
+  "id": "b-rap-hist-bancarios-financial-classifications-screen-rbac",
+  "reason": "Registra a chave de tela do cadastro de Históricos Bancários para os administradores e perfis legados cobertos pelo precedente de Cadastros. Trem de 20/12: a MESMA chave, com os MESMOS 11 grants, já é registrada pelo evento b-leg-m12-08b-screen-rbac (#1001), que vem antes na ordem; o censo não aceita conceder duas vezes, então este evento fica sem operação e só guarda o motivo.",
+  "decisionRef": "B-RAP-HIST-BANCARIOS",
+  "operations": []
+}

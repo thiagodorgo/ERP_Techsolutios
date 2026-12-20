@@ -16,7 +16,7 @@ import {
 import type { DistributeSettlementResult } from "../src/modules/auction/auction.settlement.types.js";
 import { createMemoryChargeService, getMemoryChargeRepositoryForTests, resetChargeRuntimeForTests } from "../src/modules/charging/charge.service.js";
 import { verifyChain } from "../src/modules/impound/impound.hashchain.js";
-import { getMemoryNotificationRepositoryForTests, resetNotificationRuntimeForTests } from "../src/modules/impound/impound.notifications.service.js";
+import { createMemoryNotificationService, getMemoryNotificationRepositoryForTests, resetNotificationRuntimeForTests } from "../src/modules/impound/impound.notifications.service.js";
 import { getMemoryImpoundRepositoryForTests, resetImpoundRuntimeForTests } from "../src/modules/impound/impound.service.js";
 import { createMemoryImpoundPaymentService, resetImpoundPaymentRuntimeForTests } from "../src/modules/impound-payments/impound-payment.service.js";
 import { PAYMENT_METHODS, type PaymentConnectionPort } from "../src/modules/impound-payments/impound-payment.types.js";
@@ -155,7 +155,24 @@ async function completeTrail(ctx: Ctx): Promise<void> {
   for (const kind of ["OWNER_INITIAL", "COMPLEMENTARY_EDICT"] as const) {
     const result = await repo.markDue({ tenantId: ctx.tenantId, processId: ctx.processId, kind, dueAt: new Date(), occurredAt: new Date() });
     if (result.notification) {
-      await repo.issue({ tenantId: ctx.tenantId, processId: ctx.processId, notificationId: result.notification.id, channel: "POSTAL", issuedAt: new Date(), occurredAt: new Date() });
+      const issuedAt = new Date(ctx.enteredAt.getTime() - 5 * MS_PER_DAY);
+      await repo.issue({
+        tenantId: ctx.tenantId,
+        processId: ctx.processId,
+        notificationId: result.notification.id,
+        channel: "POSTAL",
+        issuedAt,
+        occurredAt: issuedAt,
+        ...(kind === "OWNER_INITIAL" ? { firstDispatch: { arNumber: "AR1912", recipientLabel: "Destinatário sintético" } } : {}),
+      });
+      if (kind === "OWNER_INITIAL") {
+        const service = createMemoryNotificationService().dispatchService!;
+        const [dispatch] = await service.list(who(ctx), ctx.processId, result.notification.id);
+        await service.recordReturn(who(ctx), ctx.processId, result.notification.id, dispatch!.id, {
+          returned_at: ctx.enteredAt.toISOString(),
+          result: "REFUSED",
+        });
+      }
     }
   }
 }
@@ -341,6 +358,9 @@ function auctionServiceWith(ports: AuctionPorts): AuctionService {
     ports.chargeState ?? ((tenantId: string, processId: string, now: Date) => charge.getReleaseChargeState(tenantId, processId, now)),
     ports.inspectionComplete ?? (async () => true),
     ports.removalPosted ?? (async () => true),
+    undefined,
+    undefined,
+    (tenantId: string, processId: string) => createMemoryNotificationService().dispatchService!.getOwnerArSummary(tenantId, processId),
   );
 }
 

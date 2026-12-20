@@ -236,6 +236,8 @@ function adaptLine(input: unknown, fallbackCurrency: string): ChargeLine | null 
     informedQuantity: readMoney(item, ["informedQuantity"]) ?? null,
     franchiseApplied: readMoney(item, ["franchiseApplied"]) ?? null,
     capApplied: readMoney(item, ["capApplied"]) ?? null,
+    capBaseQuantity: readMoney(item, ["capBaseQuantity"]) ?? null,
+    authorName: readString(item, ["authorName"]) ?? "não registrado",
     capReached: readBoolean(item, ["capReached"]) ?? null,
     quantity,
     unitAmount,

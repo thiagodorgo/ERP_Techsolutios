@@ -19,6 +19,22 @@ export function toAuthorityLoginResponse(
   return { session, authorityName, locationNoticeRequired };
 }
 
+import type { RemovalTrackingView } from "./authority-removal-tracking.service.js";
+
+export function toAuthorityRemovalTrackingDto(view: RemovalTrackingView) {
+  return {
+    status: view.status,
+    terminal: view.terminal,
+    driverLabel: view.driverLabel,
+    towVehicleLabel: view.towVehicleLabel,
+    position: view.position,
+    capturedAt: view.capturedAt,
+    isStale: view.isStale,
+    yardLabel: view.yardLabel,
+    travel: view.travel,
+  };
+}
+
 // ── B-LEG-M09-02 (aditivo) — DTOs das FILAS do portal (A-6..A-9, E1) ───────────────────────────────────────────
 // Allowlist ESTRITA (T-015): placa/marca/modelo/entrada/pátio/status + ids de recurso do próprio portal.
 // NUNCA: tenant_id, ownerName/CPF ou qualquer PII do proprietário, base64, storage key, bucket,

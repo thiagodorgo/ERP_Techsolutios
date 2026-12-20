@@ -89,6 +89,22 @@ test("[permissão] GET sem cost_centers:read → 403; POST sem cost_centers:crea
   });
 });
 
+test("T-B1/T-B3 [permissão] PATCH de centro só com cost_centers:read → 403", async () => {
+  await withApi(async ({ baseUrl, seed }) => {
+    const created = await requestJson(baseUrl, "/api/v1/cost-centers", {
+      method: "POST",
+      headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
+      body: { name: "Centro somente leitura" },
+    });
+    const patch = await requestJson(baseUrl, `/api/v1/cost-centers/${created.body.data.id}`, {
+      method: "PATCH",
+      headers: { ...authHeaders(seed.tenantA, seed.managerA, "manager"), "x-permissions": "cost_centers:read" },
+      body: { isActive: false },
+    });
+    assert.equal(patch.status, 403);
+  });
+});
+
 test("[permissão] GET sem financial_categories:read → 403; PATCH sem financial_categories:update → 403", async () => {
   await withApi(async ({ baseUrl, seed }) => {
     const created = await requestJson(baseUrl, "/api/v1/financial-categories", {
@@ -104,6 +120,22 @@ test("[permissão] GET sem financial_categories:read → 403; PATCH sem financia
     const patch = await requestJson(baseUrl, `/api/v1/financial-categories/${created.body.data.id}`, {
       method: "PATCH",
       headers: authHeaders(seed.tenantA, seed.viewerA, "viewer"),
+      body: { isActive: false },
+    });
+    assert.equal(patch.status, 403);
+  });
+});
+
+test("T-B3 [permissão] PATCH de categoria só com financial_categories:read → 403", async () => {
+  await withApi(async ({ baseUrl, seed }) => {
+    const created = await requestJson(baseUrl, "/api/v1/financial-categories", {
+      method: "POST",
+      headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
+      body: { name: "Origem somente leitura", kind: "ORIGEM" },
+    });
+    const patch = await requestJson(baseUrl, `/api/v1/financial-categories/${created.body.data.id}`, {
+      method: "PATCH",
+      headers: { ...authHeaders(seed.tenantA, seed.managerA, "manager"), "x-permissions": "financial_categories:read" },
       body: { isActive: false },
     });
     assert.equal(patch.status, 403);

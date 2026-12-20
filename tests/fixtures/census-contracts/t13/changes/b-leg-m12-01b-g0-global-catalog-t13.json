@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "id": "B-LEG-M12-01b-G0",
+  "reason": "B-LEG-M12-01b-G0 (EMENDA E-GLOBAL do plano B-LEG-M12-01): o catálogo geográfico global só é criado pelo escritor de plataforma `ensureGlobalGeographicCatalog`, numa transação própria SEM GUC de organização (padrão do FAQ e dos scripts de operador); a sessão da organização só lê o global.",
+  "decisionRef": "tests/geographic-codes-global-write-db.test.ts",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/registry/geographic-codes/geographic-catalog-platform.writer.ts\t-.ensureGlobalGeographicCatalog\ttx\tRAW-SQL($executeRaw)\tgeographic_codes\t$TRANSACTION-SEM-SETTER-PROVADO\t×1",
+      "reason": "escritor de plataforma do catálogo global, sem GUC de organização, E-GLOBAL: o INSERT de linha global (tenant_id NULL) com ON CONFLICT (kind, code, version) WHERE tenant_id IS NULL DO NOTHING; nunca UPDATE. A política de INSERT endurecida (20261220120000) só aceita global numa transação sem GUC de organização."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/registry/geographic-codes/geographic-catalog-platform.writer.ts\t-.ensureGlobalGeographicCatalog\ttx\tRAW-SQL($queryRaw)\tgeographic_codes\t$TRANSACTION-SEM-SETTER-PROVADO\t×1",
+      "reason": "escritor de plataforma do catálogo global, sem GUC de organização, E-GLOBAL: relê a linha global recém-garantida (tenant_id IS NULL AND kind/code/version) para falhar fechado na divergência de nome/UF; a leitura de global é ampla pela política SELECT."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/registry/geographic-codes/geographic-catalog-platform.writer.ts\t-.ensureGlobalGeographicCatalog\ttx\tRAW-SQL($queryRaw) OPACO\t?\t$TRANSACTION-SEM-SETTER-PROVADO\t×1",
+      "reason": "escritor de plataforma do catálogo global, sem GUC de organização, E-GLOBAL: a 1ª instrução da transação lê só current_setting('app.current_tenant_id', true) e recusa (geographic_platform_writer_in_tenant_context) se houver organização; não acessa tabela."
+    }
+  ]
+}

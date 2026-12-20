@@ -30,6 +30,7 @@ const { Client } = pg;
 // tests/charging-item-terms-db.test.ts (T-14). Este drill roda como dono da base própria e descartável.
 
 const MIGRATION_NAME = "20261205202712_m03_03b_charge_item_provenance";
+const DEPENDENT_MIGRATIONS = new Set(["20261219225500_m03_03_f6_author_cap_base"]);
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1")), "..");
 const MIGRATIONS = path.join(ROOT, "prisma/migrations");
 const MIGRATION_PATH = path.join(MIGRATIONS, MIGRATION_NAME, "migration.sql");
@@ -154,6 +155,7 @@ if (!connectionString) {
     const dir = path.join(tempRoot, `migrations-${rotulo}`);
     mkdirSync(dir);
     for (const entrada of readdirSync(MIGRATIONS)) {
+      if (DEPENDENT_MIGRATIONS.has(entrada)) continue;
       if (entrada === MIGRATION_NAME) {
         if (sqlDoBloco === null) continue;
         mkdirSync(path.join(dir, entrada));

@@ -531,7 +531,7 @@ if (!connectionString) {
       const before = await snapshot(tenantId, processId);
       const service = await buildReleaseService();
       await assert.rejects(
-        service.revert({ tenantId, userId: revokerId }, processId, { reason: "Reanálise", reference: "OF-APROV" }),
+        service.revert({ tenantId, userId: revokerId }, processId, { reason: "Reanálise", reference: "OF-APROV", client_action_id: randomUUID() }),
         (error: unknown) => isDomainError(error, 422, "fiscal_rito_required"),
         "release/revert com nota viva recusa 422",
       );

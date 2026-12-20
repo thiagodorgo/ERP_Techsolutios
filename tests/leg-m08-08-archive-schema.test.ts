@@ -105,12 +105,30 @@ test("T-A5 versão de esquema e quatro tabelas apenas estruturais", () => {
   const empty = new Set(["veiculos_pessoas", "veiculos_enderecos", "veiculos_emails", "veiculos_fones"]);
   for (const table of LEGACY_M08_ARCHIVED_TABLES) {
     const schema = LEGACY_ARCHIVE_PAYLOAD_SCHEMAS[table];
-    // F2: veiculos sobe a @2 (allowlist/payload mudam); as demais permanecem @1.
-    const expectedVersion = table === "veiculos" ? "veiculos@2" : `${table}@1`;
+    // F2: veiculos e as cinco tabelas com colunas recuperadas sobem a @2.
+    const versionTwo = new Set(["veiculos", "atendimento", "atendimento_seguradora", "autoridades", "motoristas", "conta_corrente"]);
+    const expectedVersion = versionTwo.has(table) ? `${table}@2` : `${table}@1`;
     assert.equal(schema.version, expectedVersion);
     assert.equal(payloadSchemaVersion(table), expectedVersion);
     assert.equal(schema.structureOnly, empty.has(table));
     if (empty.has(table)) assert.equal(schema.payloadFields.length, 0);
     assert.match(schema.version, /^[a-z0-9_]+@[1-9][0-9]*$/);
+  }
+});
+
+test("T-03 sete colunas órfãs pertencem aos cinco payloads @2 corretos", () => {
+  const expected = {
+    atendimento: ["at_motorista_nome"],
+    atendimento_seguradora: ["at_fone", "at_email_resp"],
+    autoridades: ["au_fone", "au_email"],
+    motoristas: ["mt_descricao"],
+    conta_corrente: ["cc_tipo_pessoa"],
+  } as const;
+
+  for (const [table, fields] of Object.entries(expected)) {
+    const schema = LEGACY_ARCHIVE_PAYLOAD_SCHEMAS[table as keyof typeof expected];
+    assert.equal(schema.version, `${table}@2`, table);
+    assert.equal(payloadSchemaVersion(table), `${table}@2`, table);
+    for (const field of fields) assert.ok(schema.payloadFields.includes(field), `${table}.${field}`);
   }
 });
