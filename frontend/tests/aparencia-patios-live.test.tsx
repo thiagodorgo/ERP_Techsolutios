@@ -339,6 +339,8 @@ const YARDS = [
 
 const YARD_CENTRO_DETAIL = {
   id: "yard-centro",
+  // B-PATIO-FILIAL-OBRIGATORIA: o pátio tem filial (o modal exige o campo).
+  branchId: "fil-1",
   name: "Pátio Centro",
   address: "Rua A, 10",
   capacityHint: 100,
