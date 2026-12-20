@@ -291,6 +291,11 @@ async function seed(admin: Db, suffix: string) {
      VALUES ($1::uuid, $2::uuid, $3::uuid, 'assigned', '{}'::jsonb) RETURNING id::text`,
     tenantA, workOrderA, operatorA,
   );
+  await one(
+    `INSERT INTO field_dispatches (tenant_id, work_order_id, operator_user_id, tow_vehicle_id, status, metadata)
+     VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, 'on_route', '{}'::jsonb) RETURNING id::text`,
+    tenantA, workOrderOtherA, operatorA, towVehicleA,
+  );
   void bindingA;
   void operatorB;
   return {
