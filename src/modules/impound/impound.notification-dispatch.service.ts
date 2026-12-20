@@ -15,6 +15,11 @@ import {
 } from "./impound.notification-dispatch.types.js";
 import type { Party } from "../parties/party.types.js";
 import {
+  canAccessScopedResource,
+  resolveActorAccessScope,
+  type UserAccessScopeReader,
+} from "../core-saas/access-scope/user-access-scope.js";
+import {
   dispatchesInOrder,
   summarizeDelivery,
   summarizeDeliveryByNotification,
@@ -26,6 +31,7 @@ import type {
   NotificationActorContext,
   NotificationChannel,
 } from "./impound.notifications.types.js";
+import { NotificationError } from "./impound.notifications.types.js";
 import {
   parseArNumber,
   parseDispatchResult,
@@ -74,6 +80,9 @@ export class NotificationDispatchService {
     // B-LEG-M08-05 (E4.22 A5, R2.1) — portas da carta: filial emissora do pátio do processo e sede da organização.
     private readonly issuers?: LetterIssuerPort,
     private readonly parties?: LetterLegalPartyPort,
+    // G1 (verificação iso982, emenda 19/12 "Pátio e organização") — o MESMO leitor de escopo do dossiê
+    // (`ImpoundService.getWithScope`). Ausente (memória/testes de unidade) ⇒ sem recorte, como o ImpoundService.
+    private readonly scopeReader?: UserAccessScopeReader,
   ) {}
   async list(
     actor: NotificationActorContext,
@@ -171,6 +180,9 @@ export class NotificationDispatchService {
     channel: NotificationChannel,
     sentAt: Date,
   ): Promise<FirstDispatchInput> {
+    // G1 — processo fora do pátio do ator: o mesmo 404 de processo inexistente na emissão, antes de qualquer leitura.
+    if (!(await this.canAccessProcess(actor, processId)))
+      throw new NotificationError(404, "NOTIFICATION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     // §3.2 regra 7: o envio nº 1 nasce com sent_at = issued_at, que nunca está no futuro.
     parseSentAt(sentAt.toISOString());
     const clientActionId = parseOptionalUuid(
@@ -612,7 +624,8 @@ export class NotificationDispatchService {
       actor.tenantId,
       n,
     );
-    if (!row || row.processId !== p)
+    // G1 — fora do pátio do ator ⇒ o MESMO 404 da notificação inexistente (listar, criar, retorno, anular, carta).
+    if (!row || row.processId !== p || !(await this.canAccessProcess(actor, p)))
       throw new NotificationDispatchError(
         404,
         "NOTIFICATION_NOT_FOUND",
@@ -620,6 +633,14 @@ export class NotificationDispatchService {
         "Notification not found.",
       );
     return { processId: p, notificationId: n, row };
+  }
+  // G1 — recorte de pátio/autoridade do processo com o predicado do dossiê (`canAccessScopedResource`).
+  private async canAccessProcess(actor: NotificationActorContext, processId: string): Promise<boolean> {
+    if (!this.scopeReader) return true;
+    const scope = await resolveActorAccessScope(this.scopeReader, { userId: actor.userId, tenantId: actor.tenantId });
+    if (scope.organizationWide) return true;
+    const location = await this.notifications.loadProcessLocation(actor.tenantId, processId);
+    return Boolean(location) && canAccessScopedResource(scope, { yardId: location?.yardId, authorityId: location?.authorityId });
   }
   private async requireIssued(
     actor: NotificationActorContext,
