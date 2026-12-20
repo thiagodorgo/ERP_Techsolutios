@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
 import test from "node:test";
 
-const MIGRATION_NAME = "20261220000000_grant_provider_vehicles_screen";
+const MIGRATION_NAME = "20261220130000_grant_provider_vehicles_screen";
 const MIGRATION_URL = new URL(`../prisma/migrations/${MIGRATION_NAME}/migration.sql`, import.meta.url);
 const PERMISSION = "screen:registry.providerVehicles";
 const APPLY_ORDER_URL = new URL("./fixtures/migration-apply-order.json", import.meta.url);

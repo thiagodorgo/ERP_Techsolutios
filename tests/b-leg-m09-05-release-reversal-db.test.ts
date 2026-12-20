@@ -69,7 +69,7 @@ if (!connectionString) {
     await admin?.$disconnect();
     delete (globalThis as { prisma?: unknown }).prisma;
   });
-  test("T-16 objetos do §1.1 conferidos pelo nome e pelo texto inteiro (3 CHECK, 3 índices e 2 únicos, FKs, trigger, RLS FORCE)", async () => {
+  test("T-16 objetos do §1.1 e da 05b conferidos pelo nome e texto inteiro (5 CHECKs, índices, FKs, trigger, RLS FORCE)", async () => {
     const normalizeSql = (value: string): string => value.replace(/\s+/g, " ").trim();
     const constraints = await admin.$queryRawUnsafe<Array<{ name: string; def: string }>>(`
       SELECT conname AS name, pg_get_constraintdef(oid, true) AS def
@@ -104,9 +104,11 @@ if (!connectionString) {
     assert.deepEqual(
       constraints.map((row) => `${row.name}=${normalizeSql(row.def)}`).sort(),
       [
+        "release_authority_reversals_action_hash_pair_chk=CHECK ((client_action_id IS NULL) = (request_hash IS NULL))",
         `${REVERSAL_COLUMNS.actorChk}=CHECK ((actor_credential_id IS NULL) <> (actor_user_id IS NULL))`,
         `${REVERSAL_COLUMNS.decisionChk}=CHECK (decision = 'REVOKED'::text)`,
         `${REVERSAL_COLUMNS.reasonChk}=CHECK (btrim(reason) <> ''::text)`,
+        "release_authority_reversals_request_hash_chk=CHECK (request_hash IS NULL OR request_hash ~ '^[a-f0-9]{64}$'::text)",
         "release_authority_reversals_tenant_id_actor_credential_id_fkey=FOREIGN KEY (tenant_id, actor_credential_id) REFERENCES authority_credentials(tenant_id, id) ON UPDATE CASCADE ON DELETE RESTRICT",
         "release_authority_reversals_tenant_id_actor_user_id_fkey=FOREIGN KEY (tenant_id, actor_user_id) REFERENCES users(tenant_id, id) ON UPDATE CASCADE ON DELETE RESTRICT",
         "release_authority_reversals_tenant_id_fkey=FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON UPDATE CASCADE ON DELETE RESTRICT",
@@ -117,6 +119,7 @@ if (!connectionString) {
     assert.deepEqual(
       indexes.map((row) => `${row.name}=${normalizeSql(row.def)}`).sort(),
       [
+        "release_authority_reversals_tenant_actor_action_key=CREATE UNIQUE INDEX release_authority_reversals_tenant_actor_action_key ON public.release_authority_reversals USING btree (tenant_id, actor_user_id, client_action_id)",
         "release_authority_reversals_tenant_id_release_id_idx=CREATE INDEX release_authority_reversals_tenant_id_release_id_idx ON public.release_authority_reversals USING btree (tenant_id, release_id)",
         "release_authority_reversals_tenant_id_actor_credential_id_idx=CREATE INDEX release_authority_reversals_tenant_id_actor_credential_id_idx ON public.release_authority_reversals USING btree (tenant_id, actor_credential_id)",
         "release_authority_reversals_tenant_id_actor_user_id_idx=CREATE INDEX release_authority_reversals_tenant_id_actor_user_id_idx ON public.release_authority_reversals USING btree (tenant_id, actor_user_id)",
@@ -201,22 +204,22 @@ if (!connectionString) {
     try {
       const service = await buildService();
       await assert.rejects(
-        () => service.revert({ tenantId: ctx.tenantId, userId: ctx.approverId }, ctx.processId, { reason: "X", reference: "OF" }),
+        () => service.revert({ tenantId: ctx.tenantId, userId: ctx.approverId }, ctx.processId, { reason: "X", reference: "OF", client_action_id: randomUUID() }),
         (e: any) => e?.reason === "release_authority_self_revert",
       );
       await assert.rejects(
-        () => service.revert({ tenantId: ctx.tenantId, userId: ctx.revokerId }, ctx.processId, { reason: "", reference: "OF" }),
+        () => service.revert({ tenantId: ctx.tenantId, userId: ctx.revokerId }, ctx.processId, { reason: "", reference: "OF", client_action_id: randomUUID() }),
         (e: any) => e?.statusCode === 400 && e?.reason === "release_reason_required",
       );
       await assert.rejects(
-        () => service.revert({ tenantId: ctx.tenantId, userId: ctx.revokerId }, ctx.processId, { reason: "X", reference: "" }),
+        () => service.revert({ tenantId: ctx.tenantId, userId: ctx.revokerId }, ctx.processId, { reason: "X", reference: "", client_action_id: randomUUID() }),
         (e: any) => e?.statusCode === 400 && e?.reason === "release_reference_required",
       );
       const [n] = await admin.$queryRaw`SELECT count(*)::int AS n FROM release_authority_reversals WHERE tenant_id = ${ctx.tenantId}::uuid`;
       assert.equal(n.n, 0, "nenhum negativo escreveu");
 
       await withRouter(service, async (baseUrl) => {
-        const denied = await post(baseUrl, ctx, "release:revert", { reason: "X", reference: "OF" }, ctx.revokerId);
+        const denied = await post(baseUrl, ctx, "release:revert", { reason: "X", reference: "OF", client_action_id: randomUUID() }, ctx.revokerId);
         assert.equal(denied.status, 403, "sem impound:transition a rota recusa");
       });
       const [m] = await admin.$queryRaw`SELECT count(*)::int AS n FROM release_authority_reversals WHERE tenant_id = ${ctx.tenantId}::uuid`;
@@ -251,13 +254,13 @@ if (!connectionString) {
     try {
       const service = await buildService();
       await withRouter(service, async (baseUrl) => {
-        const deniedPort = await post(baseUrl, ctx, "release:revert", { reason: "X", reference: "OF" }, ctx.revokerId);
+        const deniedPort = await post(baseUrl, ctx, "release:revert", { reason: "X", reference: "OF", client_action_id: randomUUID() }, ctx.revokerId);
         assert.equal(deniedPort.status, 403, "porta ausente recusada");
-        const self = await post(baseUrl, ctx, "release:revert,impound:transition", { reason: "X", reference: "OF" }, ctx.approverId);
+        const self = await post(baseUrl, ctx, "release:revert,impound:transition", { reason: "X", reference: "OF", client_action_id: randomUUID() }, ctx.approverId);
         assert.equal(self.status, 409, "auto-reversão recusada");
-        const noReason = await post(baseUrl, ctx, "release:revert,impound:transition", { reason: "", reference: "OF" }, ctx.revokerId);
+        const noReason = await post(baseUrl, ctx, "release:revert,impound:transition", { reason: "", reference: "OF", client_action_id: randomUUID() }, ctx.revokerId);
         assert.equal(noReason.status, 400, "motivo ausente recusado");
-        const ok = await post(baseUrl, ctx, "release:revert,impound:transition", { reason: "Reanálise", reference: "OF-APROV" }, ctx.revokerId);
+        const ok = await post(baseUrl, ctx, "release:revert,impound:transition", { reason: "Reanálise", reference: "OF-APROV", client_action_id: randomUUID() }, ctx.revokerId);
         assert.equal(ok.status, 200, "positivo aceito");
       });
       const [n] = await admin.$queryRaw`SELECT count(*)::int AS n FROM release_authority_reversals WHERE tenant_id = ${ctx.tenantId}::uuid`;
@@ -290,7 +293,7 @@ if (!connectionString) {
 
       const service = await buildService();
       await withRouter(service, async (baseUrl) => {
-        const result = await post(baseUrl, ctx, "release:revert,impound:transition", { reason: "Reanálise", reference: "OF-APROV" }, ctx.revokerId);
+        const result = await post(baseUrl, ctx, "release:revert,impound:transition", { reason: "Reanálise", reference: "OF-APROV", client_action_id: randomUUID() }, ctx.revokerId);
         assert.equal(result.status, 200, result.text);
       });
 
@@ -329,7 +332,7 @@ if (!connectionString) {
     let releaseHolder: (() => void) | undefined;
     try {
       const service = await buildService();
-      const attempt = () => service.revert({ tenantId: ctx.tenantId, userId: ctx.revokerId }, ctx.processId, { reason: "Reanálise", reference: "OF" });
+      const attempt = () => service.revert({ tenantId: ctx.tenantId, userId: ctx.revokerId }, ctx.processId, { reason: "Reanálise", reference: "OF", client_action_id: randomUUID() });
 
       let signalReady!: () => void;
       const ready = new Promise<void>((resolve) => { signalReady = resolve; });
@@ -394,7 +397,7 @@ if (!connectionString) {
       const service = await buildService();
       const before = await orderedSnapshot(admin, ctx);
       await withRouter(service, async (baseUrl) => {
-        const res = await post(baseUrl, ctx, "release:revert,impound:transition", { reason: "Reanálise", reference: "OF" }, ctx.revokerId);
+        const res = await post(baseUrl, ctx, "release:revert,impound:transition", { reason: "Reanálise", reference: "OF", client_action_id: randomUUID() }, ctx.revokerId);
         assert.ok([409, 500].includes(res.status), `falha no append da cadeia recusa a revogação (status=${res.status})`);
       });
       assert.deepEqual(await orderedSnapshot(admin, ctx), before, "erro não altera revogação, custódia, suspensão ou cobrança");
@@ -506,7 +509,7 @@ async function seedRelease(admin: any, opts: { approved: boolean; corruptHash?: 
 }
 
 function revertInput(ctx: Seed) {
-  return { tenantId: ctx.tenantId, processId: ctx.processId, releaseId: ctx.releaseId, expectedFrom: "RELEASE_IN_PROGRESS", reason: "Reanálise", reference: "OF-APROV", actorUserId: ctx.revokerId, occurredAt: new Date() } as any;
+  return { tenantId: ctx.tenantId, processId: ctx.processId, releaseId: ctx.releaseId, expectedFrom: "RELEASE_IN_PROGRESS", reason: "Reanálise", reference: "OF-APROV", actorUserId: ctx.revokerId, clientActionId: randomUUID(), requestHash: "a".repeat(64), occurredAt: new Date() } as any;
 }
 
 async function buildService(): Promise<ReleaseService> {

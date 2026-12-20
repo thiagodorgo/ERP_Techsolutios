@@ -275,6 +275,14 @@ const FROZEN_ALLOWLIST: ReadonlyMap<string, { readonly count: number; readonly r
       },
     ],
     [
+      "b-j4-financeiro-dia-db.test.ts",
+      {
+        count: 1,
+        reason:
+          "B-J4-FINANCEIRO-DIA T-01: a unica ocorrencia e a palavra GRANT na prosa que explica as permissoes dos papeis tenant-scoped; o teste nao escreve catalogo de cluster e cria papeis de organizacao por id",
+      },
+    ],
+    [
       "b-grv-legado-ordem-de-aplicacao-db.test.ts",
       {
         count: 1,

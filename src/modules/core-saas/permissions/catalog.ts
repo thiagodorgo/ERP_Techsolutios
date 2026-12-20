@@ -5,6 +5,7 @@ import {
   LEGACY_ACCESS_ROLE_PERMISSIONS,
   type LegacyAccessRole,
 } from "./legacy-access.catalog.js";
+import { ADMIN_INHERITANCE_BASELINE } from "./admin-inheritance.baseline.js";
 
 // B-LEG-M13-02 — telas de Relatorios de movimento e de remocoes (DONO Q1..Q5=A).
 const SCREEN_REPORTS_PROCESS_MOVEMENTS = "screen:reports.processMovements" as const;
@@ -480,6 +481,26 @@ export function applyLegacyMediaUploadBornBlock<T extends string>(permissions: r
   return permissions.filter((permission) => !LEGACY_MEDIA_UPLOAD_ADMIN_BORN_BLOCKED.has(permission as Permission));
 }
 
+// B-J4-FINANCEIRO-DIA (plano-B-J4-FINANCEIRO-DIA, EMENDA R2) — `financial_entries:reverse` (Estornar) nasce
+// bloqueada para super_admin e platform_admin no efetivo FINAL (papel, união de papéis e grant `allow`).
+// Alex mantém o direito (decisoes-dono.md:1204-1206: "Só Admin da org mantém"): tenant_admin, finance e
+// legacy_finance ficam intocados — os dois últimos por lista explícita de papel de negócio. super_admin/
+// platform_admin respondem 403. Papel misto: ver D-DONO-2012-ESTORNO-PAPEL-MISTO logo abaixo (com tenant_admin,
+// finance ou legacy_finance o estorno fica). O par persistente é entregue pela migração DELETE correspondente.
+export const FINANCIAL_ENTRIES_REVERSE_ADMIN_BORN_BLOCKED: ReadonlySet<Permission> = new Set<Permission>([
+  "financial_entries:reverse",
+]);
+export const FINANCIAL_ENTRIES_REVERSE_BORN_BLOCKED_ROLES: ReadonlySet<Role> = new Set<Role>(["super_admin", "platform_admin"]);
+// D-DONO-2012-ESTORNO-PAPEL-MISTO (20/12, resposta (b)): papel de plataforma SOZINHO não estorna, nem com allow
+// individual; JUNTO com um papel da organização que tem o estorno por papel (tenant_admin, finance, legacy_finance)
+// o estorno fica — a regra do B-SEG-PERM (T-R7-BORN). Papel de plataforma não tira o que o papel da organização dá.
+export const FINANCIAL_ENTRIES_REVERSE_KEEPER_ROLES: ReadonlySet<Role> = new Set<Role>(["tenant_admin", "finance", "legacy_finance"]);
+export function applyFinancialEntriesReverseBornBlock<T extends string>(permissions: readonly T[], roles: readonly string[]): T[] {
+  if (!roles.some((role) => FINANCIAL_ENTRIES_REVERSE_BORN_BLOCKED_ROLES.has(role as Role))) return [...permissions];
+  if (roles.some((role) => FINANCIAL_ENTRIES_REVERSE_KEEPER_ROLES.has(role as Role))) return [...permissions];
+  return permissions.filter((permission) => !FINANCIAL_ENTRIES_REVERSE_ADMIN_BORN_BLOCKED.has(permission as Permission));
+}
+
 // Permissões que NUNCA entram por papel (nem super_admin/platform_admin): só o administrador da
 // organização concede a uma pessoa, dentro da própria organização, com motivo, vigência e expiração.
 export const DELEGATED_ONLY_PERMISSIONS = [
@@ -743,21 +764,26 @@ function withTenantAdminAuctionSendLot(permissions: readonly Permission[]): Perm
 
 // B-GRV-MIGRACAO-MIDIA — `legacy_import:media_upload` sai de DEFAULT_ADMIN_PERMISSIONS (born-block) e volta SÓ para
 // tenant_admin por inserção nominal logo após `legacy_import:write` (decisoes-dono.md:1742).
-const TENANT_ADMIN_PERMISSIONS = withTenantAdminAuctionSendLot(insertAfter(
+// B-J4-FINANCEIRO-DIA — no trem de 20/12 (D-DONO-2012-ESTORNO-PAPEL-MISTO), `financial_entries:reverse` volta a ser
+// herdada de DEFAULT_ADMIN_PERMISSIONS (na posição do catálogo, logo após `financial_entries:update`) e o portão de
+// fonte do B-SEG-PERM (ADMIN_POST_MARK_WITHDRAWN) a retira de super_admin e platform_admin; tenant_admin conserva.
+const TENANT_ADMIN_PERMISSIONS = withTenantAdminAuctionSendLot(
   insertAfter(
-    insertAfter(
-      withoutPresentationAdminKeys(
-        DEFAULT_ADMIN_PERMISSIONS.filter((permission) => !permission.startsWith("platform:")),
+      insertAfter(
+        insertAfter(
+          withoutPresentationAdminKeys(
+            DEFAULT_ADMIN_PERMISSIONS.filter((permission) => !permission.startsWith("platform:")),
+          ),
+          "damages:approve_discount",
+          "damages:update",
+        ),
+        "legacy_import:write",
+        "legacy_import:read_reconciliation",
       ),
-      "damages:approve_discount",
-      "damages:update",
+      "legacy_import:media_upload",
+      "legacy_import:write",
     ),
-    "legacy_import:write",
-    "legacy_import:read_reconciliation",
-  ),
-  "legacy_import:media_upload",
-  "legacy_import:write",
-));
+);
 
 // Distribuição aprovada das 4 chaves (PLANO/M05.md:330-352, R-1866): 28 pares não-administradores + tenant_admin
 // (decisao do dono M05-08 = A, decisoes-dono.md:1393) — 32 pares ao todo. super_admin/platform_admin seguem bloqueados.
@@ -918,12 +944,97 @@ for (const role of ["legacy_yard_supervisor", "legacy_unit_manager", "legacy_uni
   legacyAccessRolePermissions[role] = [...legacyAccessRolePermissions[role], "impound:hold"];
 }
 
-export const ROLE_PERMISSIONS = {
+// B-SEG-PERM-NOVA-BLOQUEADA — filtro de herança admin (R7.3).
+export type AdminRole = "super_admin" | "platform_admin" | "tenant_admin";
+
+export const ALL_ADMIN_ROLES: readonly AdminRole[] = ["super_admin", "platform_admin", "tenant_admin"];
+
+export type AdminExplicitGrant = {
+  permission: string;
+  roles: readonly AdminRole[];
+  decisionRef: string;
+};
+
+const ADMIN_GRANT_REF_REGEX = /^decisoes-dono\.md:(1186|1206|1216|1393|1608|1648-1658|1742|1963|2027|2169|2201-2202)$/;
+
+export const ADMIN_EXPLICIT_GRANTS: readonly AdminExplicitGrant[] = [
+  { permission: "payouts:read", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1186" },
+  { permission: "payouts:manage_rules", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1186" },
+  { permission: "screen:finance.payouts", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1186" },
+  { permission: "screen:patios.yardPayoutRules", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1186" },
+  { permission: "users:grant_organization_view", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1216" },
+  { permission: "financial_entries:reverse", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1206" },
+  { permission: "presentation:read", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1393" },
+  { permission: "presentation:manage", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1393" },
+  { permission: "presentation:void", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1393" },
+  { permission: "screen:patios.presentations", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1393" },
+  { permission: "legacy_import:media_upload", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1742" },
+  { permission: "impound:read_dashboard", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:1648-1658" },
+  { permission: "impound:read_judicial_removals", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:1648-1658" },
+  { permission: "impound:read_other_destinations", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:1648-1658" },
+  { permission: "screen:patios.judicialRemovals", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:1648-1658" },
+  { permission: "screen:patios.otherDestinations", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:1648-1658" },
+  { permission: "screen:patios:processo:nfse", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:1648-1658" },
+  { permission: "screen:reports.processMovements", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:1648-1658" },
+  { permission: "screen:reports.removals", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:1648-1658" },
+  { permission: "legacy_import:write", roles: ["tenant_admin", "platform_admin"], decisionRef: "decisoes-dono.md:1608" },
+  { permission: "screen:registry.authorityCredentials", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:2169" },
+  { permission: "auction:send_lot", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1963" },
+  { permission: "damages:approve_discount", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:2027" },
+  // D-DONO-2012-ADMIN-TELAS-CADASTRO (decisoes-dono.md:2201-2202, 20/12): "sim, libera para os três administradores".
+  { permission: "screen:registry.costCenters", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:2201-2202" },
+  { permission: "screen:registry.financialClassifications", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:2201-2202" },
+];
+
+export const ADMIN_POST_MARK_WITHDRAWN = [
+  { permission: "financial_entries:reverse", role: "super_admin", decisionRef: "decisoes-dono.md:1206" },
+  { permission: "financial_entries:reverse", role: "platform_admin", decisionRef: "decisoes-dono.md:1206" },
+] as const;
+
+export function isAdminRole(role: string): role is AdminRole {
+  return role === "super_admin" || role === "platform_admin" || role === "tenant_admin";
+}
+
+const ADMIN_INHERITANCE_BASELINE_SET: ReadonlySet<string> = new Set(ADMIN_INHERITANCE_BASELINE);
+
+export function isAdminPermissionAllowedForRole(role: AdminRole, permission: Permission): boolean {
+  return ADMIN_INHERITANCE_BASELINE_SET.has(permission) || ADMIN_EXPLICIT_GRANTS.some((grant) => grant.permission === permission && grant.roles.includes(role));
+}
+
+{
+  const seen = new Set<string>();
+  for (const grant of ADMIN_EXPLICIT_GRANTS) {
+    if (seen.has(grant.permission)) {
+      throw new Error(`ADMIN_EXPLICIT_GRANTS: chave duplicada ${grant.permission}`);
+    }
+    seen.add(grant.permission);
+    for (const role of grant.roles) {
+      if (!isAdminRole(role)) {
+        throw new Error(`ADMIN_EXPLICIT_GRANTS: papel fora dos três admins em ${grant.permission}: ${role}`);
+      }
+    }
+    if (!ADMIN_GRANT_REF_REGEX.test(grant.decisionRef)) {
+      throw new Error(`ADMIN_EXPLICIT_GRANTS: referência fora do regex em ${grant.permission}: ${grant.decisionRef}`);
+    }
+  }
+}
+
+export const ADMIN_ROLE_PERMISSIONS_UNGATED = {
   super_admin: withoutFleetScreenPermissions(withoutPresentationAdminKeys(DEFAULT_ADMIN_PERMISSIONS)),
   tenant_admin: withoutFleetScreenPermissions([
     ...TENANT_ADMIN_PERMISSIONS,
     ...PRESENTATION_PERMISSIONS_BY_ROLE.tenant_admin,
   ]),
+  platform_admin: insertAfter(
+    withoutFleetScreenPermissions(withoutPresentationAdminKeys(DEFAULT_ADMIN_PERMISSIONS)),
+    "legacy_import:write",
+    "legacy_import:read_reconciliation",
+  ),
+} as const;
+
+export const ROLE_PERMISSIONS = {
+  super_admin: ADMIN_ROLE_PERMISSIONS_UNGATED.super_admin.filter((permission) => isAdminPermissionAllowedForRole("super_admin", permission)),
+  tenant_admin: ADMIN_ROLE_PERMISSIONS_UNGATED.tenant_admin.filter((permission) => isAdminPermissionAllowedForRole("tenant_admin", permission)),
   manager: [
     "faq:read",
     "faq:manage",
@@ -1337,11 +1448,7 @@ export const ROLE_PERMISSIONS = {
     "tenant_checklists:read",
     "checklist_runs:read",
   ],
-  platform_admin: insertAfter(
-    withoutFleetScreenPermissions(withoutPresentationAdminKeys(DEFAULT_ADMIN_PERMISSIONS)),
-    "legacy_import:write",
-    "legacy_import:read_reconciliation",
-  ),
+  platform_admin: ADMIN_ROLE_PERMISSIONS_UNGATED.platform_admin.filter((permission) => isAdminPermissionAllowedForRole("platform_admin", permission)),
   operator: [
     "faq:read",
     "screen:ajuda:duvidas",
@@ -1801,6 +1908,16 @@ export const DELIBERATE_REVOCATIONS = [
     permission: "parties:update",
     decision: "B-LEG-M08-05P — P3 do dono (04/12): o complemento só corrige endereço",
   },
+  {
+    role: "super_admin",
+    permission: "financial_entries:reverse",
+    decision: "B-SEG-PERM-NOVA-BLOQUEADA — chave nova nasce bloqueada para o administrador (decisoes-dono.md:1206)",
+  },
+  {
+    role: "platform_admin",
+    permission: "financial_entries:reverse",
+    decision: "B-SEG-PERM-NOVA-BLOQUEADA — chave nova nasce bloqueada para o administrador (decisoes-dono.md:1206)",
+  },
 ] as const satisfies readonly { role: Role; permission: Permission; decision: string }[];
 
 export function buildPermissionIndex<T extends string>(keys: readonly T[]): ReadonlyMap<string, T> {
@@ -1886,7 +2003,13 @@ export function resolvePermissionsForRoles(
 ): Permission[] {
   // EMENDA 2 (B-LEG-M05-08a): o born-block é aplicado à UNIÃO, não por papel — papel misto não o contorna.
   return applyM01AdminBornBlock(
-    applyLegacyMediaUploadBornBlock(applyPresentationBornBlock(uniquePermissions(roles.flatMap((role) => [...ROLE_PERMISSIONS[role]])), roles), roles),
+    applyLegacyMediaUploadBornBlock(
+      applyFinancialEntriesReverseBornBlock(
+        applyPresentationBornBlock(uniquePermissions(roles.flatMap((role) => [...ROLE_PERMISSIONS[role]])), roles),
+        roles,
+      ),
+      roles,
+    ),
     roles,
   );
 }

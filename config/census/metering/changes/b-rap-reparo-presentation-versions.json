@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "b-rap-reparo-presentation-versions",
+  "reason": "B-RAP-REPARO-REAPRESENTACAO F1 cria o histórico append-only de correções da apresentação com RLS forçado por tenant; a tabela entra no censo de medição.",
+  "decisionRef": "B-RAP-REPARO-REAPRESENTACAO-F1",
+  "operations": [
+    { "kind": "include", "table": "impound_presentation_versions" }
+  ]
+}

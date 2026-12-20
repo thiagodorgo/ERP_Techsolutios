@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m13-01-financial-report-t13",
+  "reason": "Registra no ratchet T13 derivado as três leituras financeiras introduzidas na fatia 01a, com o mesmo motivo por chave registrado no guarda.",
+  "decisionRef": "B-LEG-M13-01-01a",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/reports/report.repository.ts\t-.listFinancialRows\ttx.financialEntry\tfinancialEntry.findMany\tfinancial_entries\tPARAMETRO(tx)\t×1",
+      "reason": "A vista paga lê financial_entries pelo title_id no tx de withTenantRls, repetindo tenant_id depois de fechar o escopo do ator."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/reports/report.repository.ts\t-.listFinancialRows\ttx.financialEntry\tfinancialEntry.findMany.where.title\tfinancial_titles\tPARAMETRO(tx)\t×1",
+      "reason": "A relação title da data de pagamento restringe financial_titles ao tenant_id no mesmo tx de withTenantRls."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/reports/report.repository.ts\t-.listFinancialRows\ttx.financialTitle\tfinancialTitle.findMany\tfinancial_titles\tPARAMETRO(tx)\t×2",
+      "reason": "As duas leituras paginadas da especificação financeira rodam no tx de withTenantRls com tenant_id e escopo UOP/delegacia fail-closed."
+    }
+  ]
+}

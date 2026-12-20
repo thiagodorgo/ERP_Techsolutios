@@ -32,7 +32,7 @@ type Raw = Record<string, unknown>;
 const KINDS: readonly NotificationKind[] = ["OWNER_INITIAL", "COMPLEMENTARY_EDICT", "AUCTION_EDICT", "REPAIR_PRESENTATION_OVERDUE"];
 const RESULTS: readonly DispatchResult[] = ["DELIVERED", "REFUSED", "ABSENT", "WRONG_ADDRESS", "OTHER"];
 const STATUSES: readonly NotificationStatus[] = ["DUE", "ISSUED", "WAIVED", "FAILED"];
-const CHANNELS: readonly NotificationChannel[] = ["POSTAL", "SNE", "EDICT", "IN_PERSON"];
+const CHANNELS: readonly NotificationChannel[] = ["POSTAL", "SNE", "EDICT", "IN_PERSON", "PHONE_MESSAGE"];
 const RESPONSE_STATES: readonly ReceivedDocumentResponseState[] = ["NONE", "OPEN", "DUE_TODAY", "OVERDUE"];
 
 export const KIND_LABELS: Record<NotificationKind, string> = {
@@ -54,6 +54,7 @@ export const CHANNEL_OPTIONS: readonly { readonly value: NotificationChannel; re
   { value: "SNE", label: "Sistema Nacional de Notificações Eletrônicas" },
   { value: "EDICT", label: "Edital" },
   { value: "IN_PERSON", label: "Pessoalmente" },
+  { value: "PHONE_MESSAGE", label: "Telefone ou mensagem" },
 ];
 
 export const STATUS_TONES: Record<NotificationStatus, { readonly bg: string; readonly fg: string }> = {
@@ -348,11 +349,12 @@ export function adaptNotificationLetter(response: unknown): NotificationLetter |
   const data = asRecord(asRecord(response)?.data);
   const recipient = asRecord(data?.recipient);
   const issuer = asRecord(data?.issuer);
-  if (!data || !recipient || !issuer) return null;
+  if (!data || !recipient || !issuer || data.deliveryMode !== "MANUAL") return null;
   const footer = asRecord(issuer.footer);
   const buyer = asRecord(data.buyer);
   const restricted = data.restricted === true;
   return {
+    deliveryMode: "MANUAL",
     source: data.source === "dispatch" ? "dispatch" : "preview",
     restricted,
     ...(restricted ? { restrictedReason: "personal_data_permission_required" as const } : {}),

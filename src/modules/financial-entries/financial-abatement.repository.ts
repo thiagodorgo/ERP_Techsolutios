@@ -9,7 +9,11 @@ export interface FinancialAbatementRepository {
   reset?(): void;
 }
 
-export class InMemoryFinancialAbatementRepository implements FinancialAbatementRepository {
+export interface FinancialAbatementReplayReader {
+  findBySettlementEntry(tenantId: string, settlementEntryId: string): Promise<FinancialAbatement | undefined>;
+}
+
+export class InMemoryFinancialAbatementRepository implements FinancialAbatementRepository, FinancialAbatementReplayReader {
   private rows: FinancialAbatement[] = [];
 
   async create(input: CreateFinancialAbatementInput): Promise<FinancialAbatement> {
@@ -20,6 +24,12 @@ export class InMemoryFinancialAbatementRepository implements FinancialAbatementR
 
   async findActiveBySettlementEntry(tenantId: string, settlementEntryId: string): Promise<FinancialAbatement | undefined> {
     return this.activeRows(tenantId).find((row) => row.settlementEntryId === settlementEntryId);
+  }
+
+  async findBySettlementEntry(tenantId: string, settlementEntryId: string): Promise<FinancialAbatement | undefined> {
+    return this.rows.find(
+      (row) => row.tenantId === tenantId && row.settlementEntryId === settlementEntryId && row.reversesAbatementId == null,
+    );
   }
 
   async findActiveByTitle(tenantId: string, titleId: string): Promise<FinancialAbatement | undefined> {

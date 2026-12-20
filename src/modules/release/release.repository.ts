@@ -38,6 +38,7 @@ export interface ReleaseRepository {
   getActiveReleaseView(tenantId: string, processId: string): Promise<ReleaseView | undefined>;
   hasActiveRelease(tenantId: string, processId: string): Promise<boolean>;
   findReleaseById(tenantId: string, releaseId: string): Promise<ImpoundRelease | undefined>;
+  findReversalByClientAction(tenantId: string, actorUserId: string, clientActionId: string): Promise<ReleaseAuthorityReversal | undefined>;
   // Salto A ATÔMICO: cria a liberação (IN_PROGRESS) + snapshot dos checks + transiciona o processo
   // (ACTIVE_CUSTODY→RELEASE_IN_PROGRESS, setFrozenAt=T_stop) + STATUS_CHANGE na cadeia — tudo numa operação.
   startReleaseAtomic(input: StartReleaseInput): Promise<ReleaseView>;
@@ -423,6 +424,16 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
   }
 
   async revertReleaseAtomic(input: RevertReleaseInput): Promise<ReleaseView> {
+    const existingReversal = this.reversals.find((item) => item.tenantId === input.tenantId
+      && item.actorUserId === input.actorUserId && item.clientActionId === input.clientActionId);
+    if (existingReversal) {
+      if (existingReversal.requestHash !== input.requestHash) {
+        throw new ReleaseError(409, "RELEASE_CONFLICT", "revert_client_action_payload_mismatch", "The client action was already used with different data.");
+      }
+      const replayIndex = this.releases.findIndex((item) => item.tenantId === input.tenantId && item.id === existingReversal.releaseId);
+      if (replayIndex < 0) throw new ReleaseError(404, "RELEASE_NOT_FOUND", "release_not_found", "The release was not found for this tenant.");
+      return { release: this.releases[replayIndex], checks: this.checksFor(input.tenantId, existingReversal.releaseId) };
+    }
     const index = this.requireActiveIndex(input.tenantId, input.releaseId);
     const release = this.releases[index];
     if (!release.authorityApprovedAt) {
@@ -448,6 +459,8 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
       decision: "REVOKED",
       actorCredentialId: input.actorCredentialId,
       actorUserId: input.actorUserId,
+      clientActionId: input.clientActionId,
+      requestHash: input.requestHash,
       reason: input.reason,
       reference: input.reference,
       decidedAt: input.occurredAt,
@@ -470,6 +483,10 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
     const updated: ImpoundRelease = { ...release, status: "REVOKED", updatedBy: input.actorUserId ?? release.updatedBy, updatedAt: now };
     this.releases[index] = updated;
     return { release: updated, checks: this.checksFor(input.tenantId, release.id) };
+  }
+
+  async findReversalByClientAction(tenantId: string, actorUserId: string, clientActionId: string): Promise<ReleaseAuthorityReversal | undefined> {
+    return this.reversals.find((item) => item.tenantId === tenantId && item.actorUserId === actorUserId && item.clientActionId === clientActionId);
   }
 
   private sameAuthorityActor(release: ImpoundRelease, input: RevertReleaseInput): boolean {

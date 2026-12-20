@@ -190,7 +190,7 @@ async function postRevert(baseUrl: string, tenantId: string, userId: string, pro
   const response = await fetch(`${baseUrl}/api/v1/impound-processes/${processId}/release/revert`, {
     method: "POST",
     headers: { "content-type": "application/json", "x-tenant-id": tenantId, "x-user-id": userId, "x-role": "legacy_unit_manager", "x-permissions": permissions },
-    body: JSON.stringify({ reason: "Reanálise", reference: "OF-APROV" }),
+    body: JSON.stringify({ reason: "Reanálise", reference: "OF-APROV", client_action_id: randomUUID() }),
   });
   return { status: response.status, text: await response.text() };
 }
@@ -215,7 +215,7 @@ test("T04C-09 D7 em memória: release/revert e settle com estorno recusam docume
     const live = seedFiscal(tenantId, processId, "CONFIRMED");
     const revokerId = randomUUID();
     await assert.rejects(
-      release.revert(releaseActor(tenantId, revokerId), processId, { reason: "Reanálise", reference: "OF-APROV" }),
+      release.revert(releaseActor(tenantId, revokerId), processId, { reason: "Reanálise", reference: "OF-APROV", client_action_id: randomUUID() }),
       isFiscalRitoError,
       "revogação com documento vivo deve recusar 422",
     );
@@ -224,7 +224,7 @@ test("T04C-09 D7 em memória: release/revert e settle com estorno recusam docume
     // Documento terminal no MESMO processo: a revogação passa e grava UMA reversão.
     getMemoryFiscalDocumentRepositoryForTests().reset();
     seedFiscal(tenantId, processId, "REJECTED");
-    const view = await release.revert(releaseActor(tenantId, revokerId), processId, { reason: "Reanálise", reference: "OF-APROV" });
+    const view = await release.revert(releaseActor(tenantId, revokerId), processId, { reason: "Reanálise", reference: "OF-APROV", client_action_id: randomUUID() });
     assert.equal(view.release.status, "REVOKED");
     assert.equal(getMemoryReleaseRepositoryForTests().readReversalsForTests().length, 1, "terminal deixa gravar");
     void live;

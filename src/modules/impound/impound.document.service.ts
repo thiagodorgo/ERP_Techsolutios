@@ -2,6 +2,11 @@ import { env } from "../../config/env.js";
 import { createDefaultAttachmentService } from "../attachments/attachment.service.js";
 import { USER_TERM_IDENTITY_ENTITY_TYPE } from "../attachments/attachment.types.js";
 import { createCoreSaasService } from "../core-saas/core-saas-runtime.js";
+import {
+  canAccessScopedResource,
+  resolveActorAccessScope,
+  type UserAccessScopeReader,
+} from "../core-saas/access-scope/user-access-scope.js";
 import { DOCUMENT_TYPE_LABELS } from "./impound.document.dto.js";
 import { InMemoryImpoundDocumentRepository, type ImpoundDocumentRepository } from "./impound.document.repository.js";
 import {
@@ -76,6 +81,7 @@ export class ImpoundDocumentService {
   constructor(
     private readonly repository: ImpoundDocumentRepository,
     private readonly resolveResponsibleAgentIdentity: ResponsibleAgentTermIdentityResolver = resolveDefaultResponsibleAgentIdentity,
+    private readonly accessScopes?: UserAccessScopeReader,
   ) {}
 
   // ── Documentos versionados ────────────────────────────────────────────────────────────────────────────────
@@ -189,7 +195,7 @@ export class ImpoundDocumentService {
 
   // ── Etiqueta QR assinada e opaca ───────────────────────────────────────────────────────────────────────────
   async issueQrCode(actor: ImpoundActorContext, processId: string): Promise<string> {
-    const validProcessId = await this.requireProcess(actor, processId);
+    const validProcessId = await this.requireScopedProcess(actor, processId, "process");
     return signImpoundQrCode(deriveImpoundQrKey(env.PORTAL_LOG_SECRET), validProcessId);
   }
 
@@ -198,12 +204,7 @@ export class ImpoundDocumentService {
     if (!processId) {
       throw new ImpoundDocumentError(404, "IMPOUND_QR_INVALID", "qr_invalid", "QR code is invalid or was not issued by this server.");
     }
-    // O processId decodificado pertence ao tenant do ator? Fora dele → 404 (nunca vaza existência cross-tenant).
-    const exists = await this.repository.processExists(actor.tenantId, processId);
-    if (!exists) {
-      throw new ImpoundDocumentError(404, "IMPOUND_QR_NOT_FOUND", "qr_process_not_found", "QR code does not match any custody process in this organization.");
-    }
-    return processId;
+    return this.requireScopedProcess(actor, processId, "qr");
   }
 
   // V1 — retrato autoritativo por tipo de ato. 409 quando o processo não está no estado que o ato formal exige
@@ -319,6 +320,31 @@ export class ImpoundDocumentService {
     }
     return validProcessId;
   }
+
+  private async requireScopedProcess(
+    actor: ImpoundActorContext,
+    processId: string,
+    notFoundKind: "process" | "qr",
+  ): Promise<string> {
+    const validProcessId = parseRequiredUuid(processId, "processId");
+    const process = await this.repository.findProcessScope(actor.tenantId, validProcessId);
+    const scope = this.accessScopes
+      ? await resolveActorAccessScope(this.accessScopes, actor)
+      : {
+          organizationWide: true,
+          branchIds: new Set<string>(),
+          yardIds: new Set<string>(),
+          teamIds: new Set<string>(),
+          authorityIds: new Set<string>(),
+        };
+    if (!process || !canAccessScopedResource(scope, { yardId: process.yardId, authorityId: process.authorityId })) {
+      if (notFoundKind === "qr") {
+        throw new ImpoundDocumentError(404, "IMPOUND_QR_NOT_FOUND", "qr_process_not_found", "QR code does not match any custody process in this organization.");
+      }
+      throw new ImpoundDocumentError(404, "IMPOUND_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    }
+    return process.id;
+  }
 }
 
 async function resolveDefaultResponsibleAgentIdentity(
@@ -389,6 +415,14 @@ export function resetImpoundDocumentRuntimeForTests(): void {
 }
 
 async function createPrismaImpoundDocumentService(): Promise<ImpoundDocumentService> {
-  const { createPrismaImpoundDocumentRepository } = await import("./impound.document-prisma.repository.js");
-  return new ImpoundDocumentService(await createPrismaImpoundDocumentRepository());
+  const [{ prisma }, { RlsPrismaImpoundDocumentRepository }, { RlsUserAccessScopeRepository }] = await Promise.all([
+    import("../../database/prisma.js"),
+    import("./impound.document-prisma.repository.js"),
+    import("../core-saas/repositories/user-access-scope.repository.js"),
+  ]);
+  return new ImpoundDocumentService(
+    new RlsPrismaImpoundDocumentRepository(prisma),
+    undefined,
+    new RlsUserAccessScopeRepository(prisma),
+  );
 }

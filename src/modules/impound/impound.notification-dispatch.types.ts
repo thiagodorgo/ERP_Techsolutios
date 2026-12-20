@@ -56,6 +56,8 @@ export type OwnerArSummary = {
   readonly lastReturnedAt?: Date;
   readonly lastResult?: DispatchResult;
   readonly arNumber?: string;
+  /** Marco jurídico do último AR postal/SNE devolvido; nunca deriva de envio, emissão ou contato. */
+  readonly deliveryOrAttemptAt?: Date;
 };
 
 // `notificationKind` (E4.3): o tipo da notificação entra na carga do evento `dispatched`; não é coluna do envio.
@@ -99,6 +101,7 @@ export type LetterIssuer = {
 };
 
 export type NotificationLetter = {
+  readonly deliveryMode: "MANUAL";
   readonly source: "dispatch" | "preview";
   readonly restricted: boolean;
   readonly recipient: LetterPerson & {

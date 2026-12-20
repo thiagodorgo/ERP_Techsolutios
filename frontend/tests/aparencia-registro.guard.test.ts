@@ -41,6 +41,7 @@ export const SCREEN_REFERENCES: Readonly<Record<string, string>> = {
   estoque: "estoque-3opcoes.reference.html",
   "troca-senha": "troca-senha-3opcoes.reference.html",
   cheques: "cheques-3opcoes.reference.html",
+  "documentos-fiscais": "nfse-3opcoes.reference.html",
   fechamento: "fechamento-periodo-3opcoes.reference.html",
   "platform-cloud-billing": "platform-cloud-billing-3opcoes.reference.html",
   "platform-billing": "platform-cobranca-3opcoes.reference.html",

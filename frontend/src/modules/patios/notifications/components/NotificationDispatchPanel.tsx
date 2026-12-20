@@ -328,9 +328,9 @@ export function NotificationDispatchPanel({ context, processId, notificationId, 
   const [voidId, setVoidId] = useState("");
   const [voidReason, setVoidReason] = useState("");
 
-  const open = items.filter(isOpenDispatch);
+  const open = items.filter((item) => item.channel !== "PHONE_MESSAGE" && isOpenDispatch(item));
   const active = items.filter((dispatch) => !dispatch.voidedAt);
-  const withRecipient = items.filter((dispatch) => dispatch.recipient?.role);
+  const withRecipient = items.filter((dispatch) => dispatch.channel !== "PHONE_MESSAGE" && dispatch.recipient?.role);
   const options = recipients.status === "ready" ? recipients.options : [];
   const lastWithRole = active.find((dispatch) => dispatch.recipient?.role) ?? null;
   const addressTargets = lastWithRole ? options.filter((option) => option.role === lastWithRole.recipient?.role) : options.filter((option) => option.role === "OWNER");
@@ -545,7 +545,11 @@ export function NotificationDispatchPanel({ context, processId, notificationId, 
             <Input label="Data do envio" type="date" value={sentOn} max={today} onChange={(event) => setSentOn(event.target.value)} />
           </div>
           <div className="nt-form__col">
-            <Input label="Número do AR" helper="letras e números; espaços saem sozinhos" placeholder="como está no comprovante" maxLength={AR_MAX} value={arNumber} onChange={(event) => setArNumber(event.target.value)} />
+            {channel === "PHONE_MESSAGE" ? (
+              <span className="nt-dica">Contato manual: registra data e autor, sem número de AR nem retorno postal.</span>
+            ) : (
+              <Input label="Número do AR" helper="letras e números; espaços saem sozinhos" placeholder="como está no comprovante" maxLength={AR_MAX} value={arNumber} onChange={(event) => setArNumber(event.target.value)} />
+            )}
           </div>
           <div className="pat-ab-detail-actions nt-form__largo">
             <button type="button" className="pat-btn pat-btn--primary" disabled={!dispatchReady} aria-busy={busy || undefined} onClick={() => void submitDispatch()}>

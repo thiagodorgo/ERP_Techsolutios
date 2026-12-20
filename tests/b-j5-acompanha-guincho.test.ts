@@ -1,0 +1,89 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import test from "node:test";
+
+import { signAuthoritySession } from "../src/modules/portal-shared/index.js";
+import {
+  AuthorityRemovalTrackingService,
+  estimateTowTravel,
+} from "../src/modules/authority/authority-removal-tracking.service.js";
+import type { AuthorityRemovalTrackingRepository } from "../src/modules/authority/authority-removal-tracking.repository.js";
+
+test("T-J5-04 · rótulo honesto de distância e tempo", () => {
+  assert.deepEqual(estimateTowTravel(14), {
+    distanceLabel: "~14 km (linha reta)",
+    durationLabel: "~30 min (estimado, sem trânsito)",
+    distanceKm: 14,
+    durationMinutes: 30,
+  });
+  assert.equal(estimateTowTravel(null), null);
+  assert.equal(estimateTowTravel(Number.NaN), null);
+});
+
+test("T-J5-04 · projeção calcula linha reta e marca posição antiga sem inventar destino", async () => {
+  const credentialId = randomUUID();
+  const requestId = randomUUID();
+  const secret = "b-j5-tracking-unit-session-secret";
+  const repository: AuthorityRemovalTrackingRepository = {
+    async findOwnTracking(input) {
+      assert.equal(input.credentialId, credentialId);
+      assert.equal(input.requestId, requestId);
+      return {
+        status: "on_route",
+        driverLabel: "Equipe operacional",
+        towVehicleLabel: "TOW1A23 · Guincho",
+        latitude: -23.5505,
+        longitude: -46.6333,
+        capturedAt: new Date("2026-12-19T23:40:00.000Z"),
+        yardLabel: "Pátio central",
+        yardLatitude: -23.5005,
+        yardLongitude: -46.6003,
+      };
+    },
+  };
+  const service = new AuthorityRemovalTrackingService({
+    tenantId: randomUUID(),
+    sessionSecret: secret,
+    repository,
+    now: () => Date.parse("2026-12-20T00:00:00.000Z"),
+  });
+  const token = await signAuthoritySession({ credentialId }, { secret });
+
+  const result = await service.getRemovalTracking({ authorization: `Bearer ${token}`, requestId });
+  assert.equal(result.kind, "ok");
+  if (result.kind !== "ok") return;
+  assert.equal(result.value.isStale, true);
+  assert.equal(result.value.terminal, false);
+  assert.match(result.value.travel?.distanceLabel ?? "", /^~[0-9.,]+ km \(linha reta\)$/);
+  assert.match(result.value.travel?.durationLabel ?? "", /^~[0-9]+ min \(estimado, sem trânsito\)$/);
+  assert.deepEqual(Object.keys(result.value).sort(), [
+    "capturedAt",
+    "driverLabel",
+    "isStale",
+    "position",
+    "status",
+    "terminal",
+    "towVehicleLabel",
+    "travel",
+    "yardLabel",
+  ]);
+});
+
+test("T-J5-06 · sessão usa somente a credencial assinada e alheio recebe não encontrado", async () => {
+  const ownCredentialId = randomUUID();
+  const requestId = randomUUID();
+  const secret = "b-j5-tracking-isolation-session-secret";
+  const repository: AuthorityRemovalTrackingRepository = {
+    async findOwnTracking(input) {
+      assert.equal(input.credentialId, ownCredentialId);
+      return undefined;
+    },
+  };
+  const service = new AuthorityRemovalTrackingService({ tenantId: randomUUID(), sessionSecret: secret, repository });
+  const token = await signAuthoritySession({ credentialId: ownCredentialId }, { secret });
+  assert.deepEqual(
+    await service.getRemovalTracking({ authorization: `Bearer ${token}`, requestId }),
+    { kind: "not_found" },
+  );
+  assert.deepEqual(await service.getRemovalTracking({ requestId }), { kind: "session_invalid" });
+});

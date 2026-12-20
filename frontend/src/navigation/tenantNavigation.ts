@@ -236,6 +236,19 @@ export const tenantNavigation: NavigationItem[] = [
     status: "implemented",
   },
   {
+    // Trem de 20/12: id próprio; "tenant-registry-financial-classifications" é da tela do #1001.
+    id: "tenant-registry-bank-histories",
+    label: "Históricos Bancários",
+    path: "/cadastros/historicos-bancarios",
+    scope: "registry",
+    mode: "operation",
+    requiredPermissions: ["financial_categories:read"],
+    allowedRoles: REGISTRY_READ_ROLES,
+    icon: "Landmark",
+    moduleKey: "finance",
+    status: "implemented",
+  },
+  {
     id: "tenant-registry-authority-credentials",
     label: "Credenciais da autoridade",
     path: "/cadastros/credenciais-autoridade",
@@ -254,6 +267,19 @@ export const tenantNavigation: NavigationItem[] = [
     scope: "registry",
     mode: "operation",
     requiredPermissions: ["tags:read"],
+    allowedRoles: REGISTRY_READ_ROLES,
+    icon: "Tags",
+    status: "implemented",
+  },
+  {
+    // B-LEG-M12-08b-b — uma entrada para centros de custo e categorias financeiras. O predicado OR
+    // é o mesmo da rota: cada aba continua oculta quando falta sua leitura específica.
+    id: "tenant-registry-financial-classifications",
+    label: "Classificações do financeiro",
+    path: "/cadastros/classificacoes-financeiras",
+    scope: "registry",
+    mode: "operation",
+    requiredPermissions: ["cost_centers:read", "financial_categories:read", "screen:registry.financialClassifications"],
     allowedRoles: REGISTRY_READ_ROLES,
     icon: "Tags",
     status: "implemented",

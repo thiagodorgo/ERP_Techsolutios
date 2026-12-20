@@ -530,8 +530,8 @@ function DetailField({ label, value }: { readonly label: string; readonly value:
   );
 }
 
-// Memória de cálculo de UMA linha, em passos, com os valores que o servidor gravou. A base do teto e o autor do
-// lançamento não aparecem (F-6 fora desta fatia): nada é reconstruído nem inventado.
+// Memória de cálculo de UMA linha, em passos, com os valores que o servidor gravou. A base do teto e o autor
+// são snapshots vindos do servidor: nada é reconstruído nem inventado.
 function ChargeLineDetail({
   line,
   model,
@@ -583,6 +583,8 @@ function ChargeLineDetail({
           <DetailField label="Tipo" value={line.kindLabel} />
           <DetailField label="Cobrança" value={line.kind === "DAILY" ? `Diária · ${getDailyWindowLabel(model)}` : getBillingModeLabel(line)} />
           <DetailField label="Lançado em" value={line.kind === "DAILY" ? `ref. ${formatRefDate(line.refDate)}` : formatDateTime(line.createdAt)} />
+          <DetailField label="Lançado por" value={line.authorName ?? "não registrado"} />
+          <DetailField label="Base do teto neste lançamento" value={line.capBaseQuantity ?? "não registrado"} />
           {line.description && line.description.trim() !== getLinePrimaryLabel(line) ? <DetailField label="Descrição" value={line.description.trim()} /> : null}
           <DetailField label="Situação" value={line.settledAt ? `Quitado em ${formatDateTime(line.settledAt)}` : "Em aberto"} />
         </div>

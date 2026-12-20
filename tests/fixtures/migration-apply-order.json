@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "total": 295,
+  "total": 305,
   "lexical": [
     "20260521000000_init_core_saas",
     "20260527000000_add_user_role_assignments",
@@ -296,7 +296,17 @@
     "20261219224708_add_yard_payout_profiles_and_rule_profile",
     "20261219224711_add_m05_e07_missing_payout_profile",
     "20261219224713_m05_11_stripe_ledger_outbox",
-    "20261220000000_grant_provider_vehicles_screen"
+    "20261219225500_m03_03_f6_author_cap_base",
+    "20261219235900_grant_financial_classifications_screen",
+    "20261220010000_seg_perm_reverse_platform_admins",
+    "20261220010001_version_impound_presentations",
+    "20261220010002_grant_cost_centers_screen",
+    "20261220010003_add_field_dispatch_tow_vehicle",
+    "20261220025405_j4_financeiro_dia_reverse_only_org_admin",
+    "20261220064000_grant_financial_classifications_screen",
+    "20261220072525_impound_reentry_revert",
+    "20261220120000_geographic_codes_global_insert_platform_only",
+    "20261220130000_grant_provider_vehicles_screen"
   ],
   "inputOrder": [
     "20260521000000_init_core_saas",
@@ -593,6 +603,16 @@
     "20261219224708_add_yard_payout_profiles_and_rule_profile",
     "20261219224711_add_m05_e07_missing_payout_profile",
     "20261219224713_m05_11_stripe_ledger_outbox",
-    "20261220000000_grant_provider_vehicles_screen"
+    "20261219225500_m03_03_f6_author_cap_base",
+    "20261219235900_grant_financial_classifications_screen",
+    "20261220010000_seg_perm_reverse_platform_admins",
+    "20261220010001_version_impound_presentations",
+    "20261220010002_grant_cost_centers_screen",
+    "20261220010003_add_field_dispatch_tow_vehicle",
+    "20261220025405_j4_financeiro_dia_reverse_only_org_admin",
+    "20261220064000_grant_financial_classifications_screen",
+    "20261220072525_impound_reentry_revert",
+    "20261220120000_geographic_codes_global_insert_platform_only",
+    "20261220130000_grant_provider_vehicles_screen"
   ]
 }

@@ -1,0 +1,7 @@
+{
+  "schemaVersion": 1,
+  "id": "b-seg-perm-reverse-admin-revokes",
+  "reason": "B-SEG-PERM-NOVA-BLOQUEADA: chave nova nasce bloqueada para os administradores; financial_entries:reverse sai da heranca de super_admin e platform_admin e fica com tenant_admin, finance e legacy_finance. Trem de 20/12: a mesma retirada (super_admin e platform_admin, mesma decisao 1206) ja e registrada pelo evento b-leg-m04-03b-j4-financial-entries-reverse-revoke (B-J4, #979), que vem antes na ordem; o censo nao aceita revogar duas vezes o mesmo grant, entao este evento fica sem operacao e so guarda o motivo.",
+  "decisionRef": "decisoes-dono.md:1206",
+  "operations": []
+}
