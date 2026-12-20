@@ -38,8 +38,8 @@ if (!connectionString) {
     process.env.JWT_SECRET = process.env.JWT_SECRET ?? "dev-only-change-me";
     process.env.JWT_EXPIRES_IN = process.env.JWT_EXPIRES_IN ?? "15m";
 
-    const [{ PrismaPg }, { PrismaClient: Client }] = await Promise.all([import("@prisma/adapter-pg"), import("@prisma/client")]);
-    const admin = new Client({ adapter: new PrismaPg({ connectionString }) }) as unknown as PrismaClient;
+    const { createPrismaClient } = await import("../src/database/pg-connection.js");
+    const admin = createPrismaClient(connectionString) as unknown as PrismaClient;
     const efemera = await createEphemeralRole(admin, connectionString);
     (globalThis as { prisma?: unknown }).prisma = efemera.client;
     const tenants: string[] = [];
@@ -65,41 +65,30 @@ if (!connectionString) {
       const A = await novaOrg("a");
       const B = await novaOrg("b");
 
-      const papelGlobal = async (key: string): Promise<string> =>
-        admin.$transaction(async (tx) => {
-          await tx.$executeRawUnsafe("SELECT pg_advisory_xact_lock(20260863::bigint)");
-          const achado = await tx.$queryRawUnsafe<Array<{ id: string }>>(
-            "SELECT id FROM roles WHERE key = $1 AND tenant_id IS NULL ORDER BY created_at ASC LIMIT 1",
-            key,
-          );
-          const roleId =
-            achado[0]?.id ??
-            (
-              await tx.$queryRawUnsafe<Array<{ id: string }>>(
-                "INSERT INTO roles (tenant_id, key, name, scope) VALUES (NULL, $1, $2, 'system') RETURNING id",
-                key,
-                `Papel ${key}`,
-              )
-            )[0].id;
-          for (const permissao of (ROLE_PERMISSIONS as Record<string, readonly string[]>)[key]) {
-            const [{ id: pid }] = await tx.$queryRawUnsafe<Array<{ id: string }>>(
-              "INSERT INTO permissions (key, description) VALUES ($1, $1) ON CONFLICT (key) DO UPDATE SET key = EXCLUDED.key RETURNING id",
-              permissao,
-            );
-            await tx.$executeRawUnsafe(
-              "INSERT INTO role_permissions (role_id, permission_id) VALUES ($1::uuid, $2::uuid) ON CONFLICT (role_id, permission_id) DO NOTHING",
-              roleId,
-              pid,
-            );
-          }
-          return roleId;
-        });
+      // Papel DA ORGANIZAÇÃO (tenant_id = org), só com as três permissões de centro de custo: nenhum papel global nasce
+      // nem muda (o banco é compartilhado com outras suítes; o ratchet `db-shared-system-role-delete-guard` vigia).
+      const PERMS = ["cost_centers:read", "cost_centers:create", "cost_centers:update"] as const;
       const PAPEL = "finance";
-      const perms = (ROLE_PERMISSIONS as Record<string, readonly string[]>)[PAPEL];
-      for (const p of ["cost_centers:read", "cost_centers:create", "cost_centers:update"]) {
-        assert.ok(perms.includes(p), `o papel ${PAPEL} precisa de ${p} para a sonda valer`);
+      for (const p of PERMS) {
+        assert.ok((ROLE_PERMISSIONS as Record<string, readonly string[]>)[PAPEL].includes(p), `o papel ${PAPEL} do catálogo tem ${p}`);
       }
-      const roleId = await papelGlobal(PAPEL);
+      const papelDaOrg = async (tenantId: string): Promise<string> => {
+        const [{ id: roleId }] = await sql<{ id: string }>(
+          "INSERT INTO roles (tenant_id, key, name, scope) VALUES ($1::uuid, $2, $3, 'tenant') RETURNING id",
+          tenantId,
+          PAPEL,
+          "Financeiro (sonda iso987)",
+        );
+        for (const permissao of PERMS) {
+          await sql("INSERT INTO permissions (key, description) VALUES ($1, $1) ON CONFLICT (key) DO NOTHING", permissao);
+          await sql(
+            "INSERT INTO role_permissions (role_id, permission_id) SELECT $1::uuid, id FROM permissions WHERE key = $2 ON CONFLICT (role_id, permission_id) DO NOTHING",
+            roleId,
+            permissao,
+          );
+        }
+        return roleId;
+      };
       const novoUsuario = async (tenantId: string, tag: string) => {
         const email = `iso987-db-${tag}-${sufixo}@example.com`;
         const [{ id }] = await sql<{ id: string }>(
@@ -108,7 +97,7 @@ if (!connectionString) {
           `Usuário ${tag}`,
           email,
         );
-        await sql("INSERT INTO user_role_assignments (tenant_id, user_id, role_id) VALUES ($1::uuid, $2::uuid, $3::uuid)", tenantId, id, roleId);
+        await sql("INSERT INTO user_role_assignments (tenant_id, user_id, role_id) VALUES ($1::uuid, $2::uuid, $3::uuid)", tenantId, id, await papelDaOrg(tenantId));
         return { id, email, tenantId };
       };
       const uA = await novoUsuario(A, "fin-a");
