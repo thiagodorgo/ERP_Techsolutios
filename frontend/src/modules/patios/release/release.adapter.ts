@@ -98,6 +98,23 @@ export function releaseActionErrorMessage(reason: string | null | undefined, sta
       return "Informe um prazo de reparo válido (até 60 dias, art. 23 §1º).";
     case "release_for_repair_not_active":
       return "Não há saída para reparo ativa para este processo.";
+    // Revogação do ato da autoridade (B-LEG-M09-05) — 3×409, 4×400 e 1×422 do backend.
+    case "release_authority_self_revert":
+      return "A revogação precisa ser feita por um aprovador diferente de quem registrou a autorização da autoridade.";
+    case "release_authority_decision_missing":
+      return "Não há autorização da autoridade registrada para revogar nesta liberação. Recarregue o dossiê.";
+    case "release_already_revoked":
+      return "Esta autorização da autoridade já foi revogada. Recarregue o dossiê.";
+    case "release_reason_required":
+      return "Informe o motivo da revogação.";
+    case "release_reason_too_long":
+      return "O motivo da revogação deve ter no máximo 500 caracteres.";
+    case "release_reference_required":
+      return "Informe a referência do ato que revoga a autorização (ofício, processo).";
+    case "release_reference_too_long":
+      return "A referência do ato deve ter no máximo 120 caracteres.";
+    case "fiscal_rito_required":
+      return "Há documento fiscal vivo neste processo. Conclua o rito fiscal antes de revogar a autorização da liberação.";
     // Defensivos da FSM/gate
     case "release_gate_unresolved":
       return "Não foi possível validar as pré-condições da liberação. Recarregue o dossiê e tente novamente.";

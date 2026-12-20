@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "id": "b-perm-leilao-envio-admin-rbac",
+  "reason": "Concede auction:send_lot por papel (após auction:reclaim) a tenant_admin, manager, legacy_unit_manager, legacy_unit_authority_manager e legacy_yard_supervisor, pela decisão 18 do dono (decisoes-dono.md:1963) confirmada em 19/12, com as respostas Q-LEILAO-1 (gestor envia: manager e os gestores do legado, R1) e Q-LEILAO-4 (o Supervisor de pátio envia, R3). super_admin e platform_admin seguem sem a chave (fora de DEFAULT_ADMIN_PERMISSIONS) e, pela Q-LEILAO-2 (R2), só a obtêm pela fonte papel de um papel da organização.",
+  "decisionRef": "D-DONO-1912-LEILAO-ENVIO-ADMIN",
+  "operations": [
+    { "kind": "grant", "role": "tenant_admin", "permission": "auction:send_lot", "after": "auction:reclaim" },
+    { "kind": "grant", "role": "manager", "permission": "auction:send_lot", "after": "auction:reclaim" },
+    { "kind": "grant", "role": "legacy_unit_manager", "permission": "auction:send_lot", "after": "auction:reclaim" },
+    { "kind": "grant", "role": "legacy_unit_authority_manager", "permission": "auction:send_lot", "after": "auction:reclaim" },
+    { "kind": "grant", "role": "legacy_yard_supervisor", "permission": "auction:send_lot", "after": "auction:reclaim" }
+  ]
+}

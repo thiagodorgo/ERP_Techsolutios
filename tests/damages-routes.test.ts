@@ -34,6 +34,7 @@ test("POST /damages cria dano (201) sem vazar tenant; GET /:id inclui galeria va
         gravidade: "moderada",
         descricao: "Risco na lateral direita",
         custo_estimado: 500.5,
+        in_garage: true,
       },
     });
 
@@ -174,12 +175,12 @@ test("[validação] gravidade/descricao/vehicle_id ausentes retornam 400", async
     const missingGravidade = await requestJson(baseUrl, "/api/v1/damages", {
       method: "POST",
       headers,
-      body: { vehicle_id: vehicleId, data: DATA, descricao: "x" },
+      body: { vehicle_id: vehicleId, data: DATA, descricao: "x", in_garage: true },
     });
     const missingDescricao = await requestJson(baseUrl, "/api/v1/damages", {
       method: "POST",
       headers,
-      body: { vehicle_id: vehicleId, data: DATA, gravidade: "leve" },
+      body: { vehicle_id: vehicleId, data: DATA, gravidade: "leve", in_garage: true },
     });
 
     assert.equal(missingVehicle.status, 400);
@@ -496,6 +497,9 @@ function damageBody(overrides: Record<string, unknown>): Record<string, unknown>
     data: DATA,
     gravidade: "moderada",
     descricao: "Dano de teste",
+    // B-FROTA-DANO-APROVACAO (CA-01) — create exige UMA escolha: motorista OU `in_garage`. Os testes de rota
+    // não cobrem desconto/responsável, então "em garagem, sem motorista" é o caminho neutro.
+    in_garage: true,
     ...overrides,
   };
 }

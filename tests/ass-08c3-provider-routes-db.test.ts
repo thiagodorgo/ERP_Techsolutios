@@ -762,8 +762,10 @@ if (!connectionString) {
     const expected = [
       "GET /providers",
       "GET /providers/:provider",
+      "GET /providers/:provider/tariffs",
       "PUT /providers/:provider",
       "PUT /providers/:provider/credentials",
+      "POST /providers/:provider/tariffs",
       "POST /providers/:provider/test-connection",
       "POST /providers/:provider/register-webhook",
       "POST /providers/:provider/enable",

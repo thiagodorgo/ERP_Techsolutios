@@ -1,10 +1,13 @@
 import { randomUUID } from "node:crypto";
 
+import { createMemoryProfessionalStatementService } from "../professional-statements/professional-statement.service.js";
 import type {
   CreateDamageAttachmentInput,
   CreateDamageInput,
   Damage,
   DamageAttachment,
+  DecideDamageDiscountInput,
+  DecideDamageDiscountResult,
   ListDamagesInput,
   ListDamagesResult,
   UpdateDamageInput,
@@ -15,6 +18,9 @@ export interface DamageRepository {
   list(input: ListDamagesInput): Promise<ListDamagesResult>;
   findById(tenantId: string, damageId: string): Promise<Damage | undefined>;
   update(input: UpdateDamageInput): Promise<Damage | undefined>;
+  // B-FROTA-DANO-APROVACAO — decisão do desconto (§4.3 passo 8/9): CAS `pending`→`approved|rejected` + efeito
+  // no extrato (decisão `charge`). undefined = fora de `pending` sem ação igual (o serviço devolve 409).
+  decideDiscount(input: DecideDamageDiscountInput): Promise<DecideDamageDiscountResult | undefined>;
   createAttachment(input: CreateDamageAttachmentInput): Promise<DamageAttachment | undefined>;
   listAttachments(tenantId: string, damageId: string): Promise<DamageAttachment[]>;
   findAttachmentById(tenantId: string, damageId: string, attachmentId: string): Promise<DamageAttachment | undefined>;
@@ -76,15 +82,73 @@ export class InMemoryDamageRepository implements DamageRepository {
         ? current.responsibleOperatorProfileId
         : (responsibleOperatorProfileId ?? undefined);
 
+    // B-FROTA-DANO-APROVACAO — a proposta (`discountProposed*`) é tri-estado como o responsável:
+    // undefined = não muda; null = LIMPAR a proposta; valor = setar. Tratada à parte para não vazar `null`.
+    const { discountProposedAmount, discountProposedInstallments, discountProposedFirstDueDate, ...rest } = restInput;
+    const nextProposedAmount = triState(current.discountProposedAmount, discountProposedAmount);
+    const nextProposedInstallments = triState(current.discountProposedInstallments, discountProposedInstallments);
+    const nextProposedFirstDueDate = triState(current.discountProposedFirstDueDate, discountProposedFirstDueDate);
+
     const updated: Damage = {
       ...current,
-      ...definedFields(restInput),
+      ...definedFields(rest),
       responsibleOperatorProfileId: nextResponsible,
+      discountProposedAmount: nextProposedAmount,
+      discountProposedInstallments: nextProposedInstallments,
+      discountProposedFirstDueDate: nextProposedFirstDueDate,
       updatedAt: new Date(),
     };
     this.damages.set(updated.id, updated);
 
     return updated;
+  }
+
+  // B-FROTA-DANO-APROVACAO — §4.3 passo 9: a mesma checagem-e-troca síncrona do Prisma + o serviço de extrato
+  // em memória. Fora de `pending`/ativo → replay idempotente (mesma ação + mesma situação) ou undefined. O
+  // efeito no extrato roda ANTES de gravar: se falhar, o dano segue `pending` (estado anterior preservado).
+  async decideDiscount(input: DecideDamageDiscountInput): Promise<DecideDamageDiscountResult | undefined> {
+    const current = await this.findById(input.tenantId, input.damageId);
+    if (!current) return undefined;
+
+    const decidedStatus = input.decision === "charge" ? "approved" : "rejected";
+
+    if (current.discountStatus !== "pending" || !current.isActive) {
+      if (current.discountDecisionActionId === input.actionId && current.discountStatus === decidedStatus) {
+        return { damage: current, replayed: true };
+      }
+      return undefined;
+    }
+
+    if (input.decision === "charge" && input.operatorProfileId !== undefined) {
+      await createMemoryProfessionalStatementService().createForSource(
+        { tenantId: input.tenantId, userId: input.userId, roles: [], permissions: [] },
+        {
+          operatorProfileId: input.operatorProfileId,
+          entryType: "damage",
+          direction: "debit",
+          sourceType: "damage",
+          sourceId: input.damageId,
+          amount: input.amount as number,
+          installmentTotal: input.installmentTotal as number,
+          firstDueDate: input.firstDueDate as Date,
+          description: input.description,
+        },
+      );
+    }
+
+    const now = new Date();
+    const decided: Damage = {
+      ...current,
+      discountStatus: decidedStatus,
+      discountDecidedBy: input.userId,
+      discountDecidedAt: now,
+      discountDecisionReason: input.reason,
+      discountDecisionActionId: input.actionId,
+      updatedAt: now,
+    };
+    this.damages.set(decided.id, decided);
+
+    return { damage: decided, replayed: false };
   }
 
   async createAttachment(input: CreateDamageAttachmentInput): Promise<DamageAttachment | undefined> {
@@ -166,4 +230,10 @@ function matchesSearch(damage: Damage, search: string | undefined): boolean {
 
 function definedFields<T extends Record<string, unknown>>(input: T): Partial<T> {
   return Object.fromEntries(Object.entries(input).filter(([, value]) => value !== undefined)) as Partial<T>;
+}
+
+// Tri-estado das colunas novas: undefined = não muda; null = LIMPAR (→ undefined); valor = setar.
+function triState<T>(current: T | undefined, next: T | null | undefined): T | undefined {
+  if (next === undefined) return current;
+  return next ?? undefined;
 }

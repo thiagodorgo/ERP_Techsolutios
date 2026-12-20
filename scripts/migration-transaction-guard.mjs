@@ -171,51 +171,135 @@ export const ANTERIORES = Object.freeze([
   "20260877000000_backfill_work_order_assignment_from_active_dispatches",
 ]);
 
-// CARIMBOS REPETIDOS (G8) — os 23 prefixos de 14 dígitos que hoje aparecem em mais de um diretório de migração,
-// congelados pelo plano B-GRV-LEGADO-IDEMPOTENCIA (D5/CA-08). ESTA LISTA SÓ ENCOLHE: repetição nova (prefixo com >= 2
-// diretórios fora da lista) e congelado que deixou de repetir (prefixo da lista que passou a aparecer < 2×) são G8.
-// Baselines pós-merge da main: 21 carimbos no congelamento D5; a main avançou e trouxe `20261218120000` (AGORA REPETIDO
-// 2× pela migração `20261218120000_legacy_custody_signed_events` colidindo com a pré-existente
-// `20261218120000_add_maintenance_order_supplier_id`) — absorvido em 22 (reconstrução de baseline, não abrandamento). Depois a main trouxe `20261218200000` repetido 2×
-// (`20261218200000_add_purchase_quote` e `20261218200000_grant_authority_credentials_screen`, ambas já na main) —
-// absorvido em 23 pelo mesmo critério (reconstrução de baseline, não abrandamento; nenhuma migração da main renomeada).
-// Gerada por `ls prisma/migrations | sed -E 's/^([0-9]{14}).*/\1/' | sort | uniq -c | awk '$1 >= 2'`.
-export const CARIMBOS_REPETIDOS = Object.freeze([
-  "20261130000000",
-  "20261130020000",
-  "20261201000000",
-  "20261201180000",
-  "20261201190000",
-  "20261201200000",
-  "20261201210000",
-  "20261202000000",
-  "20261202010000",
-  "20261202020000",
-  "20261202230000",
-  "20261203020000",
-  "20261203120000",
-  "20261203210000",
-  "20261204110000",
-  "20261204120000",
-  "20261205150000",
-  "20261211120000",
-  "20261211150000",
-  "20261213120000",
-  "20261215100000",
-  "20261218120000",
-  "20261218200000",
-]);
-
-// DIRETÓRIOS REPETIDOS CONGELADOS POR NOME EXATO (G8). Para os carimbos listados aqui, congelar o PREFIXO não basta:
-// uma 3ª migração com o mesmo carimbo passaria calada. Cada carimbo daqui congela o conjunto EXATO de diretórios
-// que o carregam; diretório a mais ou a menos com esse prefixo é G8. Todo carimbo daqui tem de estar também em
-// CARIMBOS_REPETIDOS (assertado no T-08). Os 22 carimbos anteriores seguem congelados só pelo prefixo (pré-existente).
+// DIRETÓRIOS REPETIDOS CONGELADOS POR NOME EXATO (G8) — B-MF-1 / EM-MF-R1 EM.5. Uma fonte só: os 23 carimbos
+// (71 nomes) que a main carrega repetidos, congelados por NOME EXATO. Congelar só o prefixo abria uma porta
+// (um 3º/6º diretório com o carimbo congelado passava calado); congelando o conjunto exato, diretório a mais
+// OU a menos com esse prefixo é G8. GERADA DO DISCO, nunca à mão:
+//   ls prisma/migrations | awk '{c=substr($0,1,14); n[c]++; d[c]=d[c] " " $0} END{for(c in n) if(n[c]>=2) print c d[c]}' | sort
+// Reconstrução de baseline absorvendo só repetição que a main criou; nenhuma migração da main renomeada.
 export const DIRETORIOS_REPETIDOS_EXATOS = Object.freeze({
+  "20261130000000": Object.freeze([
+    "20261130000000_add_branch_company_profile",
+    "20261130000000_add_charge_catalog_terms",
+    "20261130000000_add_vehicle_types",
+    "20261130000000_b_leg_m01_10_yard_fiscal_and_price_sheet",
+    "20261130000000_impound_process_documents",
+  ]),
+  "20261130020000": Object.freeze([
+    "20261130020000_allow_invalidated_attachment_status",
+    "20261130020000_yard_vehicle_class_category_map",
+  ]),
+  "20261201000000": Object.freeze([
+    "20261201000000_add_legacy_archive",
+    "20261201000000_impound_entry_identity",
+    "20261201000000_impound_received_documents",
+  ]),
+  "20261201180000": Object.freeze([
+    "20261201180000_add_legacy_user_reconciliation",
+    "20261201180000_grant_legacy_import_run_permission",
+  ]),
+  "20261201190000": Object.freeze([
+    "20261201190000_add_legacy_import_issue",
+    "20261201190000_add_user_permission_grants",
+  ]),
+  "20261201200000": Object.freeze([
+    "20261201200000_add_legacy_archive_period_state_historical",
+    "20261201200000_add_m03_access_contract",
+    "20261201200000_add_team_type",
+    "20261201200000_add_user_access_scopes",
+    "20261201200000_add_yard_checklist_base",
+  ]),
+  "20261201210000": Object.freeze([
+    "20261201210000_add_faq_and_reference_documents",
+    "20261201210000_add_legacy_import_batch_source_organization_map_version",
+  ]),
+  "20261202000000": Object.freeze([
+    "20261202000000_add_auction_action_permissions",
+    "20261202000000_add_document_types",
+    "20261202000000_add_financial_classifications",
+    "20261202000000_add_financial_institutions",
+    "20261202000000_add_geographic_codes",
+    "20261202000000_add_holiday_dates",
+  ]),
+  "20261202010000": Object.freeze([
+    "20261202010000_add_branch_kind_hierarchy_uop",
+    "20261202010000_add_impound_presentations",
+    "20261202010000_add_parties_foundation",
+    "20261202010000_grant_document_types_permissions",
+    "20261202010000_grant_financial_classifications_permissions",
+    "20261202010000_grant_holiday_permissions",
+  ]),
+  "20261202020000": Object.freeze([
+    "20261202020000_add_account_security_flows",
+    "20261202020000_add_legacy_reconciliation_results",
+    "20261202020000_grant_finance_billing_catalog",
+    "20261202020000_grant_holiday_screen",
+  ]),
+  "20261202230000": Object.freeze([
+    "20261202230000_add_legacy_retention",
+    "20261202230000_add_m12_tariff_branch_category",
+  ]),
+  "20261203020000": Object.freeze([
+    "20261203020000_add_fiscal_configuration",
+    "20261203020000_add_legal_parties_and_bank_accounts",
+    "20261203020000_add_portal_custody_document_actions",
+    "20261203020000_grant_legacy_archive_promotion",
+  ]),
+  "20261203120000": Object.freeze([
+    "20261203120000_add_branch_cnpj_email_logo",
+    "20261203120000_add_impound_entry_sector_uop",
+    "20261203120000_add_m09_removal_foundation",
+    "20261203120000_add_party_registry_fields",
+    "20261203120000_add_release_recipient_party",
+    "20261203120000_m04_01_financial_foundation",
+  ]),
+  "20261203210000": Object.freeze([
+    "20261203210000_add_economic_group_fiscal_source",
+    "20261203210000_add_impound_photo_stage_upload_permissions",
+  ]),
+  "20261204110000": Object.freeze([
+    "20261204110000_add_external_lookup_call_application",
+    "20261204110000_add_legacy_archive_screens",
+    "20261204110000_add_mfa_login_challenge",
+    "20261204110000_add_notification_dispatches",
+  ]),
+  "20261204120000": Object.freeze([
+    "20261204120000_add_impound_manual_removal_fields",
+    "20261204120000_add_m09_provider_driver_branch",
+  ]),
+  "20261205150000": Object.freeze([
+    "20261205150000_grant_fiscal_documents_screen",
+    "20261205150000_m04_02b_financial_title_launches",
+  ]),
+  "20261211120000": Object.freeze([
+    "20261211120000_add_process_document_prints",
+    "20261211120000_m09_05_release_authority_reversal",
+  ]),
+  "20261211150000": Object.freeze([
+    "20261211150000_grant_nfse_issue_screen",
+    "20261211150000_m03_03c_entry_composition",
+  ]),
+  "20261213120000": Object.freeze([
+    "20261213120000_add_financial_entry_history_category",
+    "20261213120000_complete_impound_presentations",
+  ]),
+  "20261215100000": Object.freeze([
+    "20261215100000_m10_01p_authority_photo_flag",
+    "20261215100000_m10_05p_legacy_import_write_permission",
+  ]),
+  "20261218120000": Object.freeze([
+    "20261218120000_add_maintenance_order_supplier_id",
+    "20261218120000_legacy_custody_signed_events",
+  ]),
   "20261218200000": Object.freeze([
     "20261218200000_add_purchase_quote",
     "20261218200000_grant_authority_credentials_screen",
   ]),
 });
+
+// CARIMBOS REPETIDOS (G8) — DERIVADOS das chaves de DIRETORIOS_REPETIDOS_EXATOS (uma fonte só; EM-MF-R1 EM.5).
+// A lista só encolhe quando a repetição encapsulada é resolvida; repetição nova fora daqui é G8.
+export const CARIMBOS_REPETIDOS = Object.freeze(Object.keys(DIRETORIOS_REPETIDOS_EXATOS).sort());
 
 // DDL que o Postgres NÃO executa dentro de bloco de transação. Casada contra a sentença com comentários e literais
 // mascarados, espaços colapsados, em maiúsculas. Acrescentar item = PR de ferramenta com fixture.

@@ -11,6 +11,32 @@ export type DamageStatus = (typeof DAMAGE_STATUSES)[number];
 export const DEFAULT_DAMAGE_STATUS: DamageStatus = "registrado";
 
 /**
+ * B-FROTA-DANO-APROVACAO (D-DONO-1812-DANO-MOTORISTA-E-APROVACAO) — máquina de decisão do desconto.
+ * - `legacy` — dano anterior à migração (débito já lançado no extrato segue intocado).
+ * - `no_driver` — "Em garagem — sem motorista" (sem proposta, sem débito).
+ * - `pending` — motorista escolhido; a proposta fica guardada aguardando a decisão do administrador.
+ * - `approved` / `rejected` — decisão tomada (`charge` / `waive`), quem e quando gravados.
+ * Domínio espelhado no CHECK `damages_discount_status_check` (migração 20261218160000).
+ */
+export const DAMAGE_DISCOUNT_STATUSES = ["legacy", "no_driver", "pending", "approved", "rejected"] as const;
+export type DamageDiscountStatus = (typeof DAMAGE_DISCOUNT_STATUSES)[number];
+
+/**
+ * B-FROTA-DANO-APROVACAO (D-DONO-1812-DANO-MOTORISTA-E-APROVACAO) — a decisão do desconto: `charge`
+ * ("Cobrar do motorista") → `approved` + débito criado na MESMA transação; `waive` ("Não cobrar") →
+ * `rejected` + motivo. Só `pending` decide (§4.3).
+ */
+export const DAMAGE_DISCOUNT_DECISIONS = ["charge", "waive"] as const;
+export type DamageDiscountDecision = (typeof DAMAGE_DISCOUNT_DECISIONS)[number];
+
+/**
+ * B-FROTA-DANO-APROVACAO — motivo do "não cobrar" (decisão `waive`): obrigatório quando `rejected`,
+ * 3 a 500 caracteres depois do `trim` (espelhado no CHECK `damages_discount_reason_check`).
+ */
+export const DAMAGE_DISCOUNT_REASON_MIN = 3;
+export const DAMAGE_DISCOUNT_REASON_MAX = 500;
+
+/**
  * Ω4C PR-09 (D-Ω4C-DANO-MODEL) — "Tipo de Dano" do AutEM (Informações Gerais): enum-app em INGLÊS com
  * labels PT-BR na fronteira (INTERNO/EXTERNO/AMBOS). SEM CHECK no banco — validado na app.
  */
@@ -55,6 +81,17 @@ export type Damage = {
   readonly gravidade: DamageGravidade;
   readonly descricao: string;
   readonly status: DamageStatus;
+  // B-FROTA-DANO-APROVACAO — máquina de decisão do desconto. `discountStatus` é OBRIGATÓRIO (o Prisma não
+  // tem @default após a migração retirar o DEFAULT 'legacy'); as `discountProposed*` são a PROPOSTA de quem
+  // registrou (nunca o valor final; o DECIDIDO vive no extrato `statementDebit`, ERRATA 3).
+  readonly discountStatus: DamageDiscountStatus;
+  readonly discountProposedAmount?: number;
+  readonly discountProposedInstallments?: number;
+  readonly discountProposedFirstDueDate?: Date;
+  readonly discountDecidedBy?: string;
+  readonly discountDecidedAt?: Date;
+  readonly discountDecisionReason?: string;
+  readonly discountDecisionActionId?: string;
   // Ω4C PR-09 — campos descritivos (display/impressão). `analiseInterna` NUNCA é impressa (ANALISE:126).
   readonly tipo?: DamageTipo;
   readonly origem?: string;
@@ -126,7 +163,22 @@ export type ListDamagesResult = {
   readonly offset: number;
 };
 
-export type CreateDamageInput = Omit<Damage, "id" | "isActive" | "createdAt" | "updatedAt"> & {
+export type CreateDamageInput = Omit<
+  Damage,
+  | "id"
+  | "isActive"
+  | "createdAt"
+  | "updatedAt"
+  // A máquina de desconto DERIVA todos os campos de DECISÃO (`discountDecided*`/`discountDecisionReason`/
+  // `discountDecisionActionId`) no service — o cliente nunca os envia. `discountStatus` fica OBRIGATÓRIO no
+  // input (a coluna não tem @default após a migração retirar o DEFAULT 'legacy'; o service sempre calcula
+  // `no_driver`/`pending` — esquecer quebra a compilação, R-06/ERRATA 1). A PROPOSTA (`discountProposed*`) é
+  // a única parte que entra vinda do formulário.
+  | "discountDecidedBy"
+  | "discountDecidedAt"
+  | "discountDecisionReason"
+  | "discountDecisionActionId"
+> & {
   readonly isActive?: boolean;
 };
 
@@ -154,6 +206,48 @@ export type UpdateDamageInput = Partial<
   readonly damageId: string;
   // `null` = LIMPAR o profissional responsável (retira o débito do extrato); `undefined` = não muda.
   readonly responsibleOperatorProfileId?: string | null;
+  // B-FROTA-DANO-APROVACAO — a máquina de desconto move o dano entre situações (§4.2) pelo service; o
+  // cliente NUNCA envia `discountStatus`. Os três `discountProposed*` são tri-estado: `undefined` = não muda,
+  // `null` = LIMPAR a proposta (ex.: garagem), valor = setar. Os campos DECIDIDOS não entram aqui — só a decisão
+  // (`decideDiscount`) os grava.
+  readonly discountStatus?: DamageDiscountStatus;
+  readonly discountProposedAmount?: number | null;
+  readonly discountProposedInstallments?: number | null;
+  readonly discountProposedFirstDueDate?: Date | null;
+};
+
+/**
+ * B-FROTA-DANO-APROVACAO — entrada do repositório para a decisão do desconto (§4.3 passo 8). O serviço já
+ * validou/segregou; aqui entra o pedido tipado para o CAS atômico + efeito no extrato (decisão `charge`).
+ * `discountDecisionActionId`/`discountDecidedBy`/`discountDecidedAt` NUNCA vêm do cliente — são derivados do
+ * `client_action_id` e do ator no serviço. O débito DECIDIDO (amount/installments/firstDueDate) vive no
+ * extrato (ERRATA 3): a PROPOSTA `discountProposed*` não é tocada aqui.
+ */
+export type DecideDamageDiscountInput = {
+  readonly tenantId: string;
+  readonly damageId: string;
+  readonly userId: string;
+  readonly actionId: string;
+  readonly decision: DamageDiscountDecision;
+  // charge — o próprio dano já guarda o responsável (`responsibleOperatorProfileId`); o serviço o repete aqui
+  // para o efeito no extrato, junto com os termos DECIDIDOS (não a proposta).
+  readonly operatorProfileId?: string;
+  readonly amount?: number;
+  readonly installmentTotal?: number;
+  readonly firstDueDate?: Date;
+  readonly description?: string;
+  // waive — motivo (3..500 depois do trim).
+  readonly reason?: string;
+};
+
+/**
+ * B-FROTA-DANO-APROVACAO — saída do repositório para a decisão. `replayed` marca o replay idempotente pelo
+ * mesmo `client_action_id` (zero linhas no CAS + ação igual + situação igual): o serviço devolve o estado
+ * atual sem efeito novo.
+ */
+export type DecideDamageDiscountResult = {
+  readonly damage: Damage;
+  readonly replayed: boolean;
 };
 
 export type CreateDamageAttachmentInput = {

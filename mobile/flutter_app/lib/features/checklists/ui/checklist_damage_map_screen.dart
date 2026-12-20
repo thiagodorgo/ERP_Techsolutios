@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../shared/theme/ps_cores.dart';
 import '../../../shared/ui/erp_scaffold.dart';
 import '../data/checklist_repository.dart';
 import '../domain/checklist_models.dart';
@@ -171,7 +172,7 @@ class _VehicleViewSelector extends StatelessWidget {
                 border: Border.all(
                   color: selected
                       ? Theme.of(context).colorScheme.primary
-                      : Colors.grey.shade300,
+                      : context.psCores.borda,
                   width: selected ? 2 : 1,
                 ),
                 borderRadius: BorderRadius.circular(8),
@@ -186,7 +187,7 @@ class _VehicleViewSelector extends StatelessWidget {
                       fit: BoxFit.contain,
                       errorBuilder: (_, _, _) => Icon(
                         Icons.directions_car_outlined,
-                        color: Colors.grey.shade400,
+                        color: context.psCores.textoMudo,
                         size: 20,
                       ),
                     ),
@@ -198,7 +199,7 @@ class _VehicleViewSelector extends StatelessWidget {
                       fontSize: 9,
                       color: selected
                           ? Theme.of(context).colorScheme.primary
-                          : Colors.grey.shade600,
+                          : context.psCores.textoMudo,
                       fontWeight: selected
                           ? FontWeight.w700
                           : FontWeight.normal,
@@ -349,7 +350,7 @@ class _AddMarkerDialogState extends State<_AddMarkerDialog> {
             TextField(
               controller: _labelCtrl,
               decoration: const InputDecoration(
-                labelText: 'Identificacao',
+                labelText: 'Identificação',
                 border: OutlineInputBorder(),
               ),
             ),
@@ -357,7 +358,7 @@ class _AddMarkerDialogState extends State<_AddMarkerDialog> {
             TextField(
               controller: _descCtrl,
               decoration: const InputDecoration(
-                labelText: 'Descricao',
+                labelText: 'Descrição',
                 border: OutlineInputBorder(),
               ),
               maxLines: 2,
