@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
+import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
 
 const connectionString = process.env.DATABASE_URL;
 
@@ -22,22 +23,12 @@ if (!connectionString) {
 
     const admin = createPrismaClient(connectionString);
     const suffix = randomUUID().replaceAll("-", "").slice(0, 12);
-    const role = `j5_${suffix}`;
-    const password = `j5_${suffix}_password`;
     let app: ReturnType<typeof createPrismaClient> | undefined;
+    let dropEphemeralRole: (() => Promise<void>) | undefined;
     try {
-      await admin.$executeRawUnsafe(
-        `CREATE ROLE ${role} LOGIN PASSWORD '${password}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS`,
-      );
-      await admin.$executeRawUnsafe(`GRANT CONNECT ON DATABASE current_database() TO ${role}`.replace("current_database()", currentDatabase(connectionString)));
-      await admin.$executeRawUnsafe(`GRANT USAGE ON SCHEMA public TO ${role}`);
-      await admin.$executeRawUnsafe(`GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO ${role}`);
-      await admin.$executeRawUnsafe(`GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO ${role}`);
-
-      const appUrl = new URL(connectionString);
-      appUrl.username = role;
-      appUrl.password = password;
-      app = createPrismaClient(appUrl.toString());
+      const ephemeral = await createEphemeralRole(admin, connectionString);
+      app = ephemeral.client;
+      dropEphemeralRole = ephemeral.drop;
       const [principal] = await app.$queryRawUnsafe<Array<{ rolsuper: boolean; rolbypassrls: boolean }>>(
         "SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user",
       );
@@ -204,18 +195,11 @@ if (!connectionString) {
       );
       assert.equal(legacy?.towVehicleId, null, "T-J5-01: linha antiga nula segue legível");
     } finally {
-      if (app) await app.$disconnect();
-      await admin.$executeRawUnsafe(`DROP OWNED BY ${role}`);
-      await admin.$executeRawUnsafe(`DROP ROLE IF EXISTS ${role}`);
+      if (dropEphemeralRole) await dropEphemeralRole();
+      else if (app) await app.$disconnect();
       await admin.$disconnect();
     }
   });
-}
-
-function currentDatabase(connection: string): string {
-  const name = new URL(connection).pathname.replace(/^\//, "");
-  if (!/^[a-zA-Z0-9_]+$/.test(name)) throw new Error("unsafe_database_name");
-  return name;
 }
 
 type Db = ReturnType<typeof import("../src/database/pg-connection.js")["createPrismaClient"]>;
