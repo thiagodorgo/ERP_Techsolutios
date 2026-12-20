@@ -22,6 +22,7 @@ import type {
   Yard,
   YardArea,
   YardAreaKind,
+  YardBranchRef,
   YardSpot,
 } from "./yard.types.js";
 import { YardError } from "./yard.types.js";
@@ -41,7 +42,7 @@ export class PrismaYardRepository implements YardRepository {
       const created = await this.client.yard.create({
         data: {
           tenant_id: input.tenantId,
-          branch_id: input.branchId ?? null,
+          branch_id: input.branchId,
           name: input.name,
           address: input.address,
           capacity_hint: input.capacityHint ?? null,
@@ -94,6 +95,15 @@ export class PrismaYardRepository implements YardRepository {
   async findYardById(tenantId: string, yardId: string): Promise<Yard | undefined> {
     const yard = await this.client.yard.findFirst({ where: { tenant_id: tenantId, id: yardId } });
     return yard ? mapYard(yard) : undefined;
+  }
+
+  // B-PATIO-FILIAL-OBRIGATORIA — filtro explícito de organização (além da RLS): filial alheia = não encontrada.
+  async findBranchForYard(tenantId: string, branchId: string): Promise<YardBranchRef | undefined> {
+    const branch = await this.client.branch.findFirst({
+      where: { tenant_id: tenantId, id: branchId },
+      select: { id: true, kind: true, status: true },
+    });
+    return branch ?? undefined;
   }
 
   async updateYard(input: UpdateYardInput): Promise<Yard | undefined> {
@@ -365,6 +375,10 @@ export class RlsPrismaYardRepository implements YardRepository {
 
   updateYard(input: UpdateYardInput): Promise<Yard | undefined> {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaYardRepository(tx).updateYard(input));
+  }
+
+  findBranchForYard(tenantId: string, branchId: string): Promise<YardBranchRef | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaYardRepository(tx).findBranchForYard(tenantId, branchId));
   }
 
   createArea(input: CreateYardAreaInput): Promise<YardArea> {

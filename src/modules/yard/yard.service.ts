@@ -72,11 +72,9 @@ export class YardService {
   }
 
   async create(actor: YardActorContext, body: RawRecord): Promise<Yard> {
-    const branchId = parseOptionalUuid(body.branch_id ?? body.branchId, "branchId");
+    // B-PATIO-FILIAL-OBRIGATORIA — todo pátio nasce com filial (tipo Filial, ativa, da organização e do escopo do ator).
     const scope = await this.resolveScope(actor);
-    if (!scope.organizationWide && (!branchId || !scope.branchIds.has(branchId))) {
-      throw new YardError(404, "YARD_NOT_FOUND", "not_found", "Yard was not found.");
-    }
+    const branchId = await this.requireFilial(actor, scope, body.branch_id ?? body.branchId);
     return this.repository.createYard({
       tenantId: actor.tenantId,
       branchId,
@@ -135,11 +133,15 @@ export class YardService {
   }
 
   async update(actor: YardActorContext, yardId: string, body: RawRecord): Promise<Yard> {
-    await this.get(actor, yardId);
+    const current = await this.get(actor, yardId);
+    // B-PATIO-FILIAL-OBRIGATORIA — sem o campo, a filial fica; com `null`/vazio, 422; a filial NOVA passa pelo
+    // escopo do ator (CA-05) e pela mesma validação da criação.
+    const scope = await this.resolveScope(actor);
+    const branchId = hasOwnBranch(body) ? await this.requireFilial(actor, scope, body.branch_id ?? body.branchId, current.branchId) : undefined;
     const updated = await this.repository.updateYard({
       tenantId: actor.tenantId,
       yardId: parseRequiredUuid(yardId, "yardId"),
-      branchId: parseNullableUuid(body.branch_id ?? body.branchId, "branchId"),
+      branchId,
       name: body.name === undefined ? undefined : parseOptionalName(body.name),
       address: body.address === undefined ? undefined : parseOptionalAddress(body.address),
       capacityHint: parseOptionalCapacityHint(body.capacity_hint ?? body.capacityHint),
@@ -306,10 +308,50 @@ export class YardService {
     return this.repository.listSpotsByYard({ tenantId: actor.tenantId, yardId: parseRequiredUuid(yardId, "yardId") });
   }
 
+  // B-PATIO-FILIAL-OBRIGATORIA — ordem: obrigatoriedade → formato → escopo (404) → existência na organização (422)
+  // → tipo → situação. O escopo vem antes da existência para o ator restrito não descobrir filial alheia pelo código.
+  // `current` (filial atual, na edição) dispensa tipo e situação: filial que ficou inativa não trava a edição (P-1).
+  private async requireFilial(actor: YardActorContext, scope: EffectiveUserAccessScope, raw: unknown, current?: string): Promise<string> {
+    if (raw === undefined || raw === null || raw === "") throw branchRequired();
+    const branchId = parseRequiredUuid(raw, "branchId");
+    if (!scope.organizationWide && !scope.branchIds.has(branchId)) throw yardNotFound();
+    if (branchId === current) return branchId;
+    const branch = await this.repository.findBranchForYard(actor.tenantId, branchId);
+    if (!branch) throw invalidBranchReference();
+    if (branch.kind !== "FILIAL") throw branchNotFilial();
+    if (branch.status !== "active") throw branchInactive();
+    return branchId;
+  }
+
   private async resolveScope(actor: YardActorContext): Promise<EffectiveUserAccessScope> {
     if (!this.accessScopes) return resolveUserAccessScopeForLegacyRuntime();
     return resolveActorAccessScope(this.accessScopes, actor);
   }
+}
+
+function hasOwnBranch(body: RawRecord): boolean {
+  return Object.prototype.hasOwnProperty.call(body, "branch_id") || Object.prototype.hasOwnProperty.call(body, "branchId");
+}
+
+function yardNotFound(): YardError {
+  return new YardError(404, "YARD_NOT_FOUND", "not_found", "Yard was not found.");
+}
+
+function branchRequired(): YardError {
+  return new YardError(422, "YARD_BRANCH_REQUIRED", "branch_required", "The yard branch is required.");
+}
+
+// Mesmo corpo para filial inexistente e para filial de outra organização (não vaza existência entre organizações).
+function invalidBranchReference(): YardError {
+  return new YardError(422, "YARD_BRANCH_INVALID", "invalid_branch_reference", "The referenced branch does not exist for this tenant.");
+}
+
+function branchNotFilial(): YardError {
+  return new YardError(422, "YARD_BRANCH_INVALID", "branch_not_filial", "The yard branch must be of kind FILIAL.");
+}
+
+function branchInactive(): YardError {
+  return new YardError(422, "YARD_BRANCH_INVALID", "branch_inactive", "The yard branch is inactive.");
 }
 
 function resolveUserAccessScopeForLegacyRuntime(): EffectiveUserAccessScope {
