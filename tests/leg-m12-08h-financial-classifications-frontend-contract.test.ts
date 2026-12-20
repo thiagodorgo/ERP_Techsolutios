@@ -4,19 +4,27 @@ import test from "node:test";
 
 import { NAVIGATION_REGISTRY } from "../src/modules/navigation/navigation.registry.js";
 
-const PATH = "/cadastros/historicos-bancarios";
+const PATH = "/cadastros/classificacoes-financeiras";
 const SCREEN_PERMISSION = "screen:registry.financialClassifications";
 const read = (path: string) => readFile(new URL(`../${path}`, import.meta.url), "utf8");
 
+// Trem de 20/12 (D-DONO-2012-UMA-TELA-CENTRO-DE-CUSTO; a chave já era "tela futura do #1001" na
+// D-DONO-2012-ADMIN-TELAS-CADASTRO): a chave do #984 abre UMA tela, a do #1001. A escrita de históricos
+// bancários segue exigindo a chave; a leitura de financial-categories é compartilhada e fica fora da tela.
 test("[CA-01] menu, caminho e guard duplo trancados por permissão", async () => {
-  const entry = NAVIGATION_REGISTRY.find((item) => item.id === "registry.financialClassifications");
-  assert.ok(entry);
+  const entries = NAVIGATION_REGISTRY.filter((item) => item.id === "registry.financialClassifications");
+  assert.equal(entries.length, 1);
+  const entry = entries[0]!;
   assert.equal(entry.path, PATH);
-  assert.deepEqual(entry.requiredPermissions, ["financial_categories:read"]);
+  assert.equal(NAVIGATION_REGISTRY.some((item) => item.path === "/cadastros/historicos-bancarios"), false);
+  assert.deepEqual(entry.requiredPermissions, ["cost_centers:read", "financial_categories:read"]);
   assert.deepEqual(entry.requiredScreenPermissions, [SCREEN_PERMISSION]);
-  assert.deepEqual(entry.actionPermissions, ["financial_categories:create", "financial_categories:update"]);
-  assert.deepEqual(entry.requiredModules, ["finance"]);
-  assert.deepEqual(entry.relatedEndpoints, [
+  for (const action of ["financial_categories:create", "financial_categories:update"]) {
+    assert.ok(entry.actionPermissions?.includes(action), action);
+  }
+  assert.ok(entry.requiredModules?.includes("finance"));
+  const categoryEndpoints = (entry.relatedEndpoints ?? []).filter((endpoint) => endpoint.includes("/financial-categories"));
+  assert.deepEqual(categoryEndpoints, [
     "POST /api/v1/financial-categories",
     "PATCH /api/v1/financial-categories/:financialCategoryId",
   ]);

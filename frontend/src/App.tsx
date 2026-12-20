@@ -71,7 +71,6 @@ const TarifasPage = lazy(() => import("./modules/registry/tariffs/pages/TarifasP
 const OrcamentosPage = lazy(() => import("./modules/registry/service-quotes/pages/OrcamentosPage").then((m) => ({ default: m.OrcamentosPage })));
 const FiliaisPage = lazy(() => import("./modules/registry/branches/pages/FiliaisPage").then((m) => ({ default: m.FiliaisPage })));
 const FinancialInstitutionsPage = lazy(() => import("./modules/registry/financial-institutions/pages/FinancialInstitutionsPage").then((m) => ({ default: m.FinancialInstitutionsPage })));
-const CostCentersPage = lazy(() => import("./modules/registry/cost-centers/pages/CostCentersPage").then((m) => ({ default: m.CostCentersPage })));
 const AuthorityCredentialsPage = lazy(() => import("./modules/registry/authority-credentials/pages/AuthorityCredentialsPage").then((m) => ({ default: m.AuthorityCredentialsPage })));
 const FornecedoresPage = lazy(() => import("./modules/registry/suppliers/pages/FornecedoresPage").then((m) => ({ default: m.FornecedoresPage })));
 const TagsPage = lazy(() => import("./modules/registry/tags/pages/TagsPage").then((m) => ({ default: m.TagsPage })));
@@ -470,16 +469,8 @@ export function App() {
                 </PermissionGuard>
               }
             />
-            <Route
-              path="/cadastros/centros-de-custo"
-              element={
-                <PermissionGuard permissions={["cost_centers:read"]}>
-                  <PermissionGuard permissions={["screen:registry.costCenters"]}>
-                    <CostCentersPage />
-                  </PermissionGuard>
-                </PermissionGuard>
-              }
-            />
+            {/* D-DONO-2012-UMA-TELA-CENTRO-DE-CUSTO: Centros de custo vive em Classificações do financeiro. */}
+            <Route path="/cadastros/centros-de-custo" element={<Navigate to="/cadastros/classificacoes-financeiras" replace />} />
             <Route
               path="/cadastros/credenciais-autoridade"
               element={

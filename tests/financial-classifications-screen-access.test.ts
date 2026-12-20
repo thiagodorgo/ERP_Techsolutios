@@ -10,7 +10,9 @@ process.env.LOG_LEVEL = "silent";
 import { app } from "../src/app.js";
 import { screensForOperation } from "../src/modules/navigation/screen-access.registry.js";
 
-const PATH = "/cadastros/historicos-bancarios";
+// Trem de 20/12: a chave do #984 passou a abrir a tela única do #1001 (D-DONO-2012-UMA-TELA-CENTRO-DE-CUSTO);
+// o caminho /cadastros/historicos-bancarios nunca teve rota no App.
+const PATH = "/cadastros/classificacoes-financeiras";
 const SCREEN_PERMISSION = "screen:registry.financialClassifications";
 const TENANT_ID = randomUUID();
 const USER_ID = randomUUID();

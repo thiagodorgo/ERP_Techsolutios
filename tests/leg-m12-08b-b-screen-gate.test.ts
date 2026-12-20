@@ -25,10 +25,28 @@ const ATTEMPTS: readonly Attempt[] = [
   { method: "GET", baseUrl: "/api/v1/cost-centers", routePath: "/", resourcePath: "/api/v1/cost-centers", action: "cost_centers:read" },
   { method: "POST", baseUrl: "/api/v1/cost-centers", routePath: "/", resourcePath: "/api/v1/cost-centers", action: "cost_centers:create" },
   { method: "PATCH", baseUrl: "/api/v1/cost-centers", routePath: "/:costCenterId", resourcePath: "/api/v1/cost-centers/cc-1", action: "cost_centers:update" },
-  { method: "GET", baseUrl: "/api/v1/financial-categories", routePath: "/", resourcePath: "/api/v1/financial-categories", action: "financial_categories:read" },
   { method: "POST", baseUrl: "/api/v1/financial-categories", routePath: "/", resourcePath: "/api/v1/financial-categories", action: "financial_categories:create" },
   { method: "PATCH", baseUrl: "/api/v1/financial-categories", routePath: "/:financialCategoryId", resourcePath: "/api/v1/financial-categories/fc-1", action: "financial_categories:update" },
 ];
+
+// Trem de 20/12 (D-DONO-2012-UMA-TELA-CENTRO-DE-CUSTO + CA-01 do #984): as LEITURAS de financial-categories são
+// compartilhadas (ex.: /finance) e ficam fora de qualquer tela; a chave segue escondendo só menu e rota
+// (D-DONO-2012-CHAVE-DE-TELA). Escrita de categorias e todas as operações de centros de custo são da tela única.
+const SHARED_READS: readonly Attempt[] = [
+  { method: "GET", baseUrl: "/api/v1/financial-categories", routePath: "/", resourcePath: "/api/v1/financial-categories", action: "financial_categories:read" },
+  { method: "GET", baseUrl: "/api/v1/financial-categories", routePath: "/origin-usage", resourcePath: "/api/v1/financial-categories/origin-usage", action: "financial_categories:read" },
+  { method: "GET", baseUrl: "/api/v1/financial-categories", routePath: "/:financialCategoryId", resourcePath: "/api/v1/financial-categories/fc-1", action: "financial_categories:read" },
+];
+
+test("T-B1 leituras de financial-categories não pertencem a tela nenhuma e passam sem a chave", async () => {
+  for (const attempt of SHARED_READS) {
+    assert.deepEqual(screensForOperation(attempt.method, attempt.resourcePath), [], `${attempt.method} ${attempt.resourcePath}`);
+    const fromFinance = await run(attempt, [attempt.action], "/finance");
+    assert.deepEqual(fromFinance, { status: 0, reason: "", nextCalls: 1 }, `${attempt.resourcePath} a partir de /finance`);
+    const noAction = await run(attempt, [SCREEN], PATH);
+    assert.deepEqual(noAction, { status: 403, reason: "permission_required", nextCalls: 0 });
+  }
+});
 
 test("T-B1 portão classifica GET/POST/PATCH das classificações financeiras para a tela correta", () => {
   for (const attempt of ATTEMPTS) {

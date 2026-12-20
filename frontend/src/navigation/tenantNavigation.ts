@@ -225,18 +225,8 @@ export const tenantNavigation: NavigationItem[] = [
     status: "implemented",
   },
   {
-    id: "tenant-registry-cost-centers",
-    label: "Centros de Custo",
-    path: "/cadastros/centros-de-custo",
-    scope: "registry",
-    mode: "operation",
-    requiredPermissions: ["cost_centers:read", "screen:registry.costCenters"],
-    allowedRoles: REGISTRY_READ_ROLES,
-    icon: "Coins",
-    status: "implemented",
-  },
-  {
-    id: "tenant-registry-financial-classifications",
+    // Trem de 20/12: id próprio; "tenant-registry-financial-classifications" é da tela do #1001.
+    id: "tenant-registry-bank-histories",
     label: "Históricos Bancários",
     path: "/cadastros/historicos-bancarios",
     scope: "registry",

@@ -995,47 +995,11 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
       "PATCH /api/v1/financial-institutions/:financialInstitutionId",
     ],
   },
-  {
-    id: "registry.costCenters",
-    label: "Centros de Custo",
-    description: "Cadastro dos centros de custo da organização.",
-    path: "/cadastros/centros-de-custo",
-    icon: "Coins",
-    group: "tenant",
-    order: 509,
-    status: "implemented",
-    requiredPermissions: ["cost_centers:read"],
-    actionPermissions: ["cost_centers:read", "cost_centers:create", "cost_centers:update"],
-    requiredScreenPermissions: ["screen:registry.costCenters"],
-    requiredModules: ["finance"],
-    tenantOnly: true,
-    relatedEndpoints: [
-      "GET /api/v1/cost-centers",
-      "GET /api/v1/cost-centers/usage",
-      "POST /api/v1/cost-centers",
-      "GET /api/v1/cost-centers/:costCenterId",
-      "PATCH /api/v1/cost-centers/:costCenterId",
-    ],
-  },
-  {
-    id: "registry.financialClassifications",
-    label: "Históricos Bancários",
-    description: "Cadastro das classificações financeiras usadas como históricos bancários.",
-    path: "/cadastros/historicos-bancarios",
-    icon: "Landmark",
-    group: "tenant",
-    order: 509,
-    status: "implemented",
-    requiredPermissions: ["financial_categories:read"],
-    requiredScreenPermissions: ["screen:registry.financialClassifications"],
-    actionPermissions: ["financial_categories:create", "financial_categories:update"],
-    requiredModules: ["finance"],
-    tenantOnly: true,
-    relatedEndpoints: [
-      "POST /api/v1/financial-categories",
-      "PATCH /api/v1/financial-categories/:financialCategoryId",
-    ],
-  },
+  // D-DONO-2012-UMA-TELA-CENTRO-DE-CUSTO (decisoes-dono.md:2199, 20/12): a tela própria de Centros de custo
+  // (#987, /cadastros/centros-de-custo) e a entrada de Históricos Bancários (#984, /cadastros/historicos-bancarios,
+  // sem rota no App) deram lugar a UMA tela: registry.financialClassifications, em /cadastros/classificacoes-financeiras
+  // (#1001). O caminho antigo de Centros de custo redireciona no App; a chave screen:registry.costCenters segue no
+  // catálogo sem tela até um bloco próprio retirá-la com migração.
   {
     id: "registry.authorityCredentials",
     label: "Credenciais da autoridade",
@@ -1223,10 +1187,9 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
       "POST /api/v1/cost-centers",
       "GET /api/v1/cost-centers/:costCenterId",
       "PATCH /api/v1/cost-centers/:costCenterId",
-      "GET /api/v1/financial-categories",
-      "GET /api/v1/financial-categories/origin-usage",
+      // As leituras de financial-categories ficam FORA da tela: são compartilhadas (ex.: /finance) e a
+      // D-DONO-2012-CHAVE-DE-TELA mantém a chave escondendo só menu e rota (CA-01 do #984).
       "POST /api/v1/financial-categories",
-      "GET /api/v1/financial-categories/:financialCategoryId",
       "PATCH /api/v1/financial-categories/:financialCategoryId",
     ],
   },
