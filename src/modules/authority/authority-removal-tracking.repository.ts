@@ -1,0 +1,89 @@
+import type { PrismaClient } from "@prisma/client";
+
+import { withTenantRls } from "../../database/rls.js";
+
+export type RemovalTrackingRecord = {
+  readonly status: string;
+  readonly driverLabel: string;
+  readonly towVehicleLabel: string;
+  readonly latitude: number | null;
+  readonly longitude: number | null;
+  readonly capturedAt: Date | null;
+  readonly yardLabel: string | null;
+  readonly yardLatitude: number | null;
+  readonly yardLongitude: number | null;
+};
+
+export type FindOwnRemovalTrackingInput = {
+  readonly tenantId: string;
+  readonly credentialId: string;
+  readonly requestId: string;
+};
+
+export interface AuthorityRemovalTrackingRepository {
+  findOwnTracking(input: FindOwnRemovalTrackingInput): Promise<RemovalTrackingRecord | undefined>;
+}
+
+export class PrismaAuthorityRemovalTrackingRepository implements AuthorityRemovalTrackingRepository {
+  constructor(private readonly prismaClient: PrismaClient) {}
+
+  findOwnTracking(input: FindOwnRemovalTrackingInput): Promise<RemovalTrackingRecord | undefined> {
+    return withTenantRls(this.prismaClient, input.tenantId, async (tx) => {
+      const rows = await tx.$queryRaw<RemovalTrackingRecord[]>`
+        SELECT d.status AS status,
+               u.name AS "driverLabel",
+               concat_ws(' · ', v.plate, NULLIF(v.model, '')) AS "towVehicleLabel",
+               loc.latitude AS latitude,
+               loc.longitude AS longitude,
+               loc.recorded_at AS "capturedAt",
+               y.name AS "yardLabel",
+               y.latitude::float8 AS "yardLatitude",
+               y.longitude::float8 AS "yardLongitude"
+          FROM authority_removal_requests r
+          JOIN authority_credentials c
+            ON c.tenant_id = r.tenant_id
+           AND c.id = r.credential_id
+           AND c.status = 'ACTIVE'
+          JOIN field_dispatches d
+            ON d.tenant_id = r.tenant_id
+           AND d.work_order_id = r.work_order_id
+           AND d.tow_vehicle_id IS NOT NULL
+          JOIN users u
+            ON u.tenant_id = d.tenant_id
+           AND u.id = d.operator_user_id
+          JOIN vehicles v
+            ON v.tenant_id = d.tenant_id
+           AND v.id = d.tow_vehicle_id
+          LEFT JOIN authority_units au
+            ON au.tenant_id = r.tenant_id
+           AND au.id = r.authority_unit_id
+          LEFT JOIN yards y
+            ON y.tenant_id = au.tenant_id
+           AND y.id = au.default_yard_id
+          LEFT JOIN LATERAL (
+            SELECT l.latitude, l.longitude, l.recorded_at
+              FROM traccar_ingress_receipts receipt
+              JOIN field_operator_locations l
+                ON l.tenant_id = receipt.tenant_id
+               AND l.id = receipt.location_id
+             WHERE receipt.tenant_id = d.tenant_id
+               AND receipt.vehicle_id = d.tow_vehicle_id
+               AND l.operator_user_id = d.operator_user_id
+               AND (d.accepted_at IS NULL OR receipt.fix_time >= d.accepted_at)
+             ORDER BY receipt.fix_time DESC, receipt.id DESC
+             LIMIT 1
+          ) loc ON true
+         WHERE r.tenant_id = ${input.tenantId}::uuid
+           AND r.id = ${input.requestId}::uuid
+           AND r.credential_id = ${input.credentialId}::uuid
+         ORDER BY d.created_at DESC, d.id DESC
+         LIMIT 1`;
+      return rows[0];
+    });
+  }
+}
+
+export async function createPrismaAuthorityRemovalTrackingRepository(): Promise<PrismaAuthorityRemovalTrackingRepository> {
+  const { prisma } = await import("../../database/prisma.js");
+  return new PrismaAuthorityRemovalTrackingRepository(prisma);
+}

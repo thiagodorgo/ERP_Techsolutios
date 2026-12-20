@@ -26,7 +26,7 @@ import type {
   FindFieldDispatchByIdempotencyKeyInput,
   TransitionFieldDispatchInput,
 } from "./field-dispatch.types.js";
-import { FIELD_DISPATCH_SYNC_RECEIPT_KEYS, FieldDispatchIdempotencyKeyTakenError } from "./field-dispatch.types.js";
+import { FIELD_DISPATCH_SYNC_RECEIPT_KEYS, FieldDispatchError, FieldDispatchIdempotencyKeyTakenError } from "./field-dispatch.types.js";
 import {
   assertNotTransitionEventType,
   classifyOperatorsAtFixTime,
@@ -62,12 +62,12 @@ export async function findOperatorsForVehicleAt(
     SELECT d.operator_user_id::text AS "operatorUserId",
            d.operator_assigned_at AS "operatorAssignedAt",
            d.accepted_at AS "acceptedAt",
-           wo.vehicle_assigned_at AS "vehicleAssignedAt",
-           (wo.vehicle_assigned_at > ${input.at}) AS "vehicleAssignedAfterFix"
+           d.created_at AS "vehicleAssignedAt",
+           false AS "vehicleAssignedAfterFix"
       FROM field_dispatches d
       JOIN work_orders wo ON wo.tenant_id = d.tenant_id AND wo.id = d.work_order_id
      WHERE d.tenant_id = ${input.tenantId}::uuid
-       AND (wo.vehicle_id = ${input.vehicleId}::uuid OR wo.vehicle_assigned_at > ${input.at})
+       AND d.tow_vehicle_id = ${input.vehicleId}::uuid
        AND d.accepted_at IS NOT NULL
        AND d.accepted_at <= ${input.at}
        AND (LEAST(d.completed_at, d.cancelled_at, d.failed_at) IS NULL
@@ -84,11 +84,13 @@ export class PrismaFieldDispatchRepository implements FieldDispatchRepository {
   // chega com a chave de uma transação ainda aberta ESPERA por ela no índice, e só falha se ela fizer commit.
   async create(input: CreateFieldDispatchInput, idempotencyKey?: string): Promise<FieldDispatch> {
     try {
+      if (input.towVehicleId !== undefined) await this.assertTowVehicleAvailable(input.tenantId, input.towVehicleId);
       const dispatch = await this.client.fieldDispatch.create({
         data: {
           tenant_id: input.tenantId,
           work_order_id: input.workOrderId,
           operator_user_id: input.operatorUserId,
+          tow_vehicle_id: input.towVehicleId ?? null,
           status: input.status ?? "assigned",
           observation: input.observation ?? null,
           reason: input.reason ?? null,
@@ -201,6 +203,7 @@ export class PrismaFieldDispatchRepository implements FieldDispatchRepository {
       },
       data: compactRecord({
         operator_user_id: input.operatorUserId,
+        tow_vehicle_id: input.towVehicleId,
         status: "reassigned",
         reason: input.reason,
         observation: input.observation,
@@ -215,6 +218,9 @@ export class PrismaFieldDispatchRepository implements FieldDispatchRepository {
   // em que a transição foi validada: sob READ COMMITTED, quem chega depois espera a linha e reavalia o `where` sobre a
   // versão que o vencedor gravou — zero linhas, sem evento. Uma linha → o evento → o gancho (a atribuição da OS).
   async transitionWithEvent(input: TransitionFieldDispatchInput, hooks?: FieldDispatchWriteHooks): Promise<FieldDispatchTransitionResult> {
+    if (input.patch.kind === "reassign" && input.patch.towVehicleId !== undefined) {
+      await this.assertTowVehicleAvailable(input.tenantId, input.patch.towVehicleId);
+    }
     const updated = await this.client.fieldDispatch.updateManyAndReturn({
       where: {
         tenant_id: input.tenantId,
@@ -242,6 +248,29 @@ export class PrismaFieldDispatchRepository implements FieldDispatchRepository {
     if (hooks?.beforeCommit) await hooks.beforeCommit(result.dispatch, this.txScope());
 
     return result;
+  }
+
+  private async assertTowVehicleAvailable(tenantId: string, towVehicleId: string): Promise<void> {
+    const rows = await this.client.$queryRaw<Array<{ id: string }>>`
+      SELECT v.id::text AS id
+        FROM vehicles v
+        JOIN vehicle_tracking_bindings b
+          ON b.tenant_id = v.tenant_id
+         AND b.vehicle_id = v.id
+         AND b.valid_to IS NULL
+         AND b.valid_from <= now()
+       WHERE v.tenant_id = ${tenantId}::uuid
+         AND v.id = ${towVehicleId}::uuid
+         AND v.is_active = true
+       LIMIT 1
+       FOR SHARE OF v, b`;
+    if (rows.length === 1) return;
+    throw new FieldDispatchError(
+      422,
+      "FIELD_DISPATCH_TOW_VEHICLE_UNAVAILABLE",
+      "tow_vehicle_unavailable",
+      "Tow vehicle was not found or has no active tracking binding.",
+    );
   }
 
   // B-O6R-09 — preso a um `tx`: o despacho, o evento e o gancho, nesta ordem. O gancho (a atribuição da OS) vem por
@@ -412,6 +441,7 @@ function mapFieldDispatchRecord(record: {
   readonly tenant_id: string;
   readonly work_order_id: string;
   readonly operator_user_id: string;
+  readonly tow_vehicle_id: string | null;
   readonly status: string;
   readonly observation: string | null;
   readonly reason: string | null;
@@ -433,6 +463,7 @@ function mapFieldDispatchRecord(record: {
     tenantId: record.tenant_id,
     workOrderId: record.work_order_id,
     operatorUserId: record.operator_user_id,
+    towVehicleId: record.tow_vehicle_id,
     status: record.status as FieldDispatchStatus,
     observation: record.observation ?? undefined,
     reason: record.reason ?? undefined,
@@ -501,14 +532,21 @@ function isUniqueViolation(error: unknown): boolean {
 
 function originalCreateRequest(event: FieldDispatchEvent): FieldDispatchCreateRequest | undefined {
   const operatorUserId = event.metadata.operatorUserId;
+  const towVehicleId = event.metadata.towVehicleId;
   if (!event.toStatus || typeof operatorUserId !== "string") return undefined;
-  return { workOrderId: event.workOrderId, operatorUserId, status: event.toStatus };
+  return {
+    workOrderId: event.workOrderId,
+    operatorUserId,
+    towVehicleId: typeof towVehicleId === "string" ? towVehicleId : undefined,
+    status: event.toStatus,
+  };
 }
 
 function transitionData(patch: FieldDispatchTransitionPatch, now: Date) {
   if (patch.kind === "reassign") {
     return compactRecord({
       operator_user_id: patch.operatorUserId,
+      tow_vehicle_id: patch.towVehicleId,
       status: "reassigned",
       reason: patch.reason,
       observation: patch.observation,

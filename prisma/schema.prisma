@@ -1823,6 +1823,7 @@ model Vehicle {
   stock_custody      StockMovement[]          @relation("StockMovementCustodyVehicle")
   // B-TRC-01 — relação reversa exigida pelo Prisma (vínculos de rastreador desta viatura; sem coluna em vehicles).
   tracking_bindings  VehicleTrackingBinding[]
+  tow_dispatches     FieldDispatch[]           @relation("FieldDispatchTowVehicle")
   // B-TRC-02 — relação reversa exigida pelo Prisma (telemetria veicular desta viatura; sem coluna em vehicles).
   telemetry_events   VehicleTelemetryEvent[]
   // B-FROTA-COMPRAS fatia (b) — cotações de compra desta viatura.
@@ -3856,6 +3857,7 @@ model FieldDispatch {
   tenant_id            String               @db.Uuid
   work_order_id        String               @db.Uuid
   operator_user_id     String               @db.Uuid
+  tow_vehicle_id       String?              @db.Uuid
   status               String               @default("assigned")
   observation          String?
   reason               String?
@@ -3881,6 +3883,7 @@ model FieldDispatch {
   created_by_user      User?                @relation("FieldDispatchCreatedBy", fields: [tenant_id, created_by], references: [tenant_id, id], onDelete: Restrict)
   events               FieldDispatchEvent[]
   operator_user        User                 @relation("FieldDispatchOperator", fields: [tenant_id, operator_user_id], references: [tenant_id, id], onDelete: Restrict)
+  tow_vehicle          Vehicle?             @relation("FieldDispatchTowVehicle", fields: [tenant_id, tow_vehicle_id], references: [tenant_id, id], onDelete: Restrict)
   tenant               Tenant               @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   updated_by_user      User?                @relation("FieldDispatchUpdatedBy", fields: [tenant_id, updated_by], references: [tenant_id, id], onDelete: Restrict)
   work_order           WorkOrder            @relation(fields: [tenant_id, work_order_id], references: [tenant_id, id], onDelete: Cascade)
@@ -3889,6 +3892,7 @@ model FieldDispatch {
   @@unique([tenant_id, created_by, idempotency_key])
   @@index([tenant_id, work_order_id])
   @@index([tenant_id, operator_user_id, status])
+  @@index([tenant_id, tow_vehicle_id, status])
   @@index([tenant_id, status])
   @@index([tenant_id, created_at])
   @@map("field_dispatches")
