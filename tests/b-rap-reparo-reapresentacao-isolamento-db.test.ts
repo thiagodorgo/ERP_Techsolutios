@@ -126,10 +126,18 @@ if (!connectionString) {
       baseUrl = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
 
       const targetB = `/api/v1/impound-processes/${processB}/presentations/${presentationB}`;
-      // B corrige a própria obrigação: nasce o histórico de versões da B (controle positivo da rota).
-      const ownCorrection = await request("PATCH", targetB, tenantB, userB, { due_at: "2026-12-22T12:00:00.000Z", reason: "Correção legítima da própria organização", expected_version: 1 });
-      assert.equal(ownCorrection.status, 200, JSON.stringify(ownCorrection.body));
-      assert.equal((await versionsSeenBy(tenantB, presentationB)).length, 1, "controle positivo: B vê a própria versão");
+      // Histórico de versões da B semeado direto (mestre na versão 2 + uma linha de versão). Não passa pelo PATCH
+      // da B porque isso grava em custody_events, onde outra suíte paralela instala/derruba um gatilho global de
+      // falha injetada (b_rap_reparo_fail_event) — no CI isso devolveu 400 à B (run 50589401792).
+      await admin.$executeRawUnsafe(
+        "INSERT INTO impound_presentation_versions (id, tenant_id, presentation_id, previous_due_at, due_at, reason, recorded_by, recorded_at) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::timestamptz, $5::timestamptz, $6, $7::uuid, $8::timestamptz)",
+        randomUUID(), tenantB, presentationB, new Date("2026-12-20T12:00:00.000Z"), new Date("2026-12-22T12:00:00.000Z"), "Correção legítima da própria organização", userB, new Date("2026-12-19T12:00:00.000Z"),
+      );
+      await admin.$executeRawUnsafe(
+        "UPDATE impound_presentations SET due_at = $1::timestamptz, version = 2, updated_by = $2::uuid WHERE tenant_id = $3::uuid AND id = $4::uuid",
+        new Date("2026-12-22T12:00:00.000Z"), userB, tenantB, presentationB,
+      );
+      assert.equal((await versionsSeenBy(tenantB, presentationB)).length, 1, "controle positivo: B vê a própria versão sob o papel sem bypass");
 
       const before = await snapshotB();
       assert.equal((before.versions as unknown[]).length, 1);
