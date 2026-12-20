@@ -171,6 +171,7 @@ const PRODUCTION_BASE = {
   PORTAL_SESSION_SECRET: "prod-portal-session-secret-for-env-test",
   PORTAL_LOG_SECRET: "prod-portal-log-secret-for-env-test",
   PORTAL_AUTHORITY_SESSION_SECRET: "prod-portal-authority-secret-for-env-test",
+  PORTAL_AUTHORITY_MOBILE_SESSION_SECRET: "prod-portal-authority-mobile-secret-for-env-test",
   PORTAL_TENANT_ID: "00000000-0000-0000-0000-000000000000",
   PORTAL_CORS_ORIGIN: "https://portal.example.com",
   CORE_SAAS_PERSISTENCE: "prisma",

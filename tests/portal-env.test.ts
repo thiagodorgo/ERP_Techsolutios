@@ -19,6 +19,7 @@ const PROD_OK = {
   // Ω5P PR-18a — o authority-portal somou um secret de sessão PRÓPRIO obrigatório em produção; o baseline VÁLIDO
   // do owner precisa incluí-lo (senão os testes de rejeição do owner ficariam vacuamente verdadeiros).
   PORTAL_AUTHORITY_SESSION_SECRET: "a-real-production-authority-session-secret",
+  PORTAL_AUTHORITY_MOBILE_SESSION_SECRET: "a-real-production-authority-mobile-session-secret",
   PORTAL_TENANT_ID: "00000000-0000-0000-0000-000000000001",
   PORTAL_CORS_ORIGIN: "https://consulta.exemplo.com",
   // B-O6R-05 — gates de RUNTIME de produção (Ω6R-DAT-001 + Ω6R-DIN-006). O baseline VÁLIDO precisa
