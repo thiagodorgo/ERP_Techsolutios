@@ -1371,8 +1371,12 @@ const NOVAS: ReadonlyMap<string, string> = new Map([
     "B-LEG-M01-05a: executor é o tx com GUC definido na instrução anterior do helper createVoidAction; o repositório revalida lock, efeitos e idempotência no mesmo contexto.",
   ],
   [
-    k("L2", "src/modules/impound/impound-prisma.repository.ts", "new PrismaImpoundRepository(tx)", "$TRANSACTION-SEM-SETTER-PROVADO", "×1"),
-    "B-LEG-M01-05a: o callback externo entrega tx a createVoidAction, que executa setTenantRlsContext antes da primeira consulta; o mesmo tx conclui status, evento e auditoria atomicamente.",
+    k("L2", "src/modules/impound/impound-prisma.repository.ts", "new PrismaImpoundRepository(client)", "PARAMETRO(client)", "×1"),
+    "B-LEG-M01-05b: createReentryAction recebe o executor da transação depois de setTenantRlsContext e prepara o ato append-only antes de criar a nova passagem.",
+  ],
+  [
+    k("L2", "src/modules/impound/impound-prisma.repository.ts", "new PrismaImpoundRepository(tx)", "$TRANSACTION-SEM-SETTER-PROVADO", "×2"),
+    "B-LEG-M01-05a/05b: void e reentrada concluem status, processo e eventos no mesmo tx; cada fluxo define o GUC da organização antes da primeira consulta.",
   ],
   [
     k("L2", "src/modules/impound/impound-prisma.repository.ts", "new PrismaVehicleIdentityRepository(this.client)", "INJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound-prisma.repository.ts:new PrismaImpoundRepository(executor) PARAMETRO(executor))", "×2"),

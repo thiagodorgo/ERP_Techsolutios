@@ -69,6 +69,7 @@ model Tenant {
   process_exits                 ProcessExit[]
   impound_holds                ImpoundHold[]
   impound_void_actions         ImpoundVoidAction[]
+  impound_reentries            ImpoundReentry[]
   process_operational_profiles   ProcessOperationalProfile[]
   process_legal_restrictions     ProcessLegalRestriction[]
   parties                       Party[]
@@ -531,6 +532,7 @@ model User {
   external_lookup_calls            ExternalLookupCall[]
   external_lookup_reservations     ExternalLookupReservation[]
   release_authority_reversals       ReleaseAuthorityReversal[]
+  impound_reentries                 ImpoundReentry[]
   tenant                           Tenant                  @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
 
   @@unique([tenant_id, id])
@@ -5242,6 +5244,8 @@ model ImpoundProcess {
   process_exits          ProcessExit[] // B-LEG-M01-01a - saida fisica imutavel (um ato final por processo)
   holds                  ImpoundHold[]
   void_actions           ImpoundVoidAction[]
+  reentries_as_origin    ImpoundReentry[] @relation("ImpoundReentryOrigin")
+  reentry_as_new_process ImpoundReentry?  @relation("ImpoundReentryNewProcess")
   party_roles            ProcessPartyRole[]
   external_lookup_calls  ExternalLookupCall[]
   external_lookup_reservations ExternalLookupReservation[]
@@ -5304,6 +5308,32 @@ model ImpoundVoidAction {
   @@unique([tenant_id, actor_id, client_action_id], map: "impound_void_actions_tenant_actor_action_key")
   @@index([tenant_id, actor_id, client_action_id])
   @@map("impound_void_actions")
+}
+
+// B-LEG-M01-05b — ato imutável que liga uma passagem encerrada à nova passagem no pátio.
+model ImpoundReentry {
+  id                  String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id           String         @db.Uuid
+  origin_process_id   String         @db.Uuid
+  new_process_id      String         @db.Uuid
+  actor_id            String         @db.Uuid
+  client_action_id    String         @db.Uuid
+  request_hash        String         @db.Char(64)
+  reason              String
+  origin_exit_at      DateTime       @db.Timestamptz(6)
+  declared_entered_at DateTime       @db.Timestamptz(6)
+  occurred_at         DateTime       @db.Timestamptz(6)
+  created_at          DateTime       @default(now()) @db.Timestamptz(6)
+  tenant              Tenant         @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  origin_process      ImpoundProcess @relation("ImpoundReentryOrigin", fields: [tenant_id, origin_process_id], references: [tenant_id, id], onDelete: Restrict)
+  new_process         ImpoundProcess @relation("ImpoundReentryNewProcess", fields: [tenant_id, new_process_id], references: [tenant_id, id], onDelete: Restrict)
+  actor               User           @relation(fields: [tenant_id, actor_id], references: [tenant_id, id], onDelete: Restrict)
+
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, actor_id, client_action_id], map: "impound_reentries_tenant_actor_action_key")
+  @@unique([tenant_id, origin_process_id], map: "impound_reentries_tenant_origin_key")
+  @@unique([tenant_id, new_process_id])
+  @@map("impound_reentries")
 }
 
 // B-LEG-M01-01a - ProcessExit: ato imutavel de saida fisica (outro destino; a saida judicial entra na 01b).
@@ -6338,6 +6368,8 @@ model ReleaseAuthorityReversal {
   decision             String   @default("REVOKED") // REVOKED (CHECK no banco)
   actor_credential_id  String?  @db.Uuid
   actor_user_id        String?  @db.Uuid
+  client_action_id     String?  @db.Uuid
+  request_hash         String?  @db.Char(64)
   reason               String
   reference            String?
   decided_at           DateTime @db.Timestamptz(6)
@@ -6351,6 +6383,7 @@ model ReleaseAuthorityReversal {
 
   @@unique([tenant_id, id])
   @@unique([tenant_id, reverses_decision_id])
+  @@unique([tenant_id, actor_user_id, client_action_id], map: "release_authority_reversals_tenant_actor_action_key")
   @@index([tenant_id, release_id])
   @@index([tenant_id, actor_credential_id])
   @@index([tenant_id, actor_user_id])

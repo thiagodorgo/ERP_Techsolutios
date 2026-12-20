@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m01-05b-impound-reentry-revert",
+  "reason": "B-LEG-M01-05b cria o ato de reentrada com RLS forçado por organização e o inclui no censo de medição.",
+  "decisionRef": "plano-B-LEG-M01-05.md em-m0105",
+  "operations": [
+    { "kind": "include", "table": "impound_reentries" }
+  ]
+}

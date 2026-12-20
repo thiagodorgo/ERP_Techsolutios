@@ -4,6 +4,8 @@ import { createHash, randomUUID } from "node:crypto";
 
 import { endOfBusinessDay } from "../../config/business-time.js";
 import { setTenantRlsContext, withTenantRls } from "../../database/rls.js";
+import { nextM01CalendarDay } from "../legacy-import/contracts/m01-load-contract.js";
+import { resolveLegacyWallClock } from "../legacy-import/legacy-wall-clock.js";
 import { buildChargeEventPayload, chargeEventType } from "../charging/charge.repository.js";
 import type { ProcessCharge } from "../charging/charge.types.js";
 import { normalizeChassisKey, normalizePlateKey, normalizeRenavamKey } from "../portal-shared/portal-crypto.js";
@@ -72,6 +74,9 @@ import type {
   ImpoundVoidAction,
   ImpoundVoidResult,
   VoidProcessInput,
+  ImpoundReentry,
+  ImpoundReentryResult,
+  ReenterProcessInput,
   ImpoundProcessExitResult,
   ImpoundExitAggregateQuery,
   ImpoundExitAggregates,
@@ -95,7 +100,7 @@ import type {
   UpsertOperationalProfileInput,
   VacateSpotAtomicInput,
 } from "./impound.types.js";
-import { IMPOUND_EXIT_DESTINATION_LABELS, ImpoundError, assertJudicialExitOrigin, assertOtherDestinationExitOrigin } from "./impound.types.js";
+import { IMPOUND_EXIT_DESTINATION_LABELS, ImpoundError, REENTRY_ORIGIN_STATUSES, assertJudicialExitOrigin, assertOtherDestinationExitOrigin } from "./impound.types.js";
 import { assertHoldableOrigin } from "./impound.transitions.js";
 import { assertSafeDocumentPayload } from "./impound.document.types.js";
 
@@ -107,6 +112,11 @@ const ENTRY_CORRECTION_TX_TIMEOUT_MS = 60_000;
 let voidFailpointForTests: ((phase: "after_first_write") => void | Promise<void>) | undefined;
 export function setImpoundVoidFailpointForTests(failpoint?: (phase: "after_first_write") => void | Promise<void>): void {
   voidFailpointForTests = failpoint;
+}
+
+let reentryFailpointForTests: ((phase: "after_first_write") => void | Promise<void>) | undefined;
+export function setImpoundReentryFailpointForTests(failpoint?: (phase: "after_first_write") => void | Promise<void>): void {
+  reentryFailpointForTests = failpoint;
 }
 
 type LockedProcessRow = {
@@ -137,6 +147,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     try {
       created = await this.client.impoundProcess.create({
         data: {
+          ...(input.id ? { id: input.id } : {}),
           tenant_id: input.tenantId,
           vehicle_plate: input.vehiclePlate ?? null,
           vehicle_chassis: input.vehicleChassis ?? null,
@@ -190,6 +201,8 @@ export class PrismaImpoundRepository implements ImpoundRepository {
           legal_basis: input.legalBasis ?? null,
           service_order_id: input.serviceOrderId ?? null,
           financial_institution_id: input.financialInstitutionId ?? null,
+          identity_id: input.identityId ?? null,
+          origin_process_id: input.originProcessId ?? null,
           created_by: input.createdBy ?? null,
           updated_by: input.updatedBy ?? null,
         },
@@ -1991,6 +2004,104 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     return this.finishVoidProcess(input, validation.locked, mapVoidAction(row));
   }
 
+  async createReentryAction(input: ReenterProcessInput): Promise<{
+    readonly locked: { readonly id: string; readonly status: string; readonly yard_id: string | null };
+    readonly existing?: ImpoundReentry;
+    readonly reentry?: ImpoundReentry;
+    readonly origin?: ImpoundProcess;
+    readonly declaredEnteredAt?: Date;
+    readonly newProcessId?: string;
+  }> {
+    const lockedRows = await this.client.$queryRaw<Array<{ id: string; status: string; yard_id: string | null }>>`
+      SELECT id, status, yard_id FROM impound_processes
+      WHERE tenant_id = ${input.tenantId}::uuid AND id = ${input.originProcessId}::uuid
+      FOR UPDATE
+    `;
+    const locked = lockedRows[0];
+    if (!locked || locked.yard_id !== input.yardId) {
+      throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
+    }
+    const existingReentry = await this.client.impoundReentry.findFirst({
+      where: { tenant_id: input.tenantId, actor_id: input.actorId, client_action_id: input.clientActionId },
+    });
+    if (existingReentry) {
+      if (existingReentry.request_hash === input.requestHash) return { locked, existing: mapImpoundReentry(existingReentry) };
+      throw new ImpoundError(409, "REENTRY_IDEMPOTENCY_CONFLICT", "reentry_client_action_payload_mismatch", "The client action was already used with different data.");
+    }
+    if (!(REENTRY_ORIGIN_STATUSES as readonly string[]).includes(locked.status)) {
+      throw new ImpoundError(409, "IMPOUND_CONFLICT", "reentry_origin_not_exited", "The origin process has not exited custody.");
+    }
+    const childPassages = await this.client.impoundProcess.count({
+      where: { tenant_id: input.tenantId, origin_process_id: input.originProcessId },
+    });
+    if (childPassages > 0) {
+      throw new ImpoundError(409, "IMPOUND_CONFLICT", "reentry_origin_already_reentered", "The origin process already has a later passage.");
+    }
+    const origin = await this.findProcessById(input.tenantId, input.originProcessId);
+    if (!origin) throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
+    const [originExit, completedRelease, yard] = await Promise.all([
+      this.client.processExit.findFirst({ where: { tenant_id: input.tenantId, process_id: input.originProcessId }, orderBy: [{ exit_at: "desc" }, { id: "asc" }] }),
+      this.client.impoundRelease.findFirst({ where: { tenant_id: input.tenantId, process_id: input.originProcessId, status: "COMPLETED" }, orderBy: [{ released_at: "desc" }, { id: "asc" }] }),
+      this.client.yard.findFirst({ where: { tenant_id: input.tenantId, id: input.yardId }, select: { timezone: true } }),
+    ]);
+    const originExitAt = originExit?.exit_at ?? completedRelease?.released_at ?? null;
+    if (!originExitAt) {
+      throw new ImpoundError(409, "IMPOUND_CONFLICT", "reentry_origin_exit_missing", "The origin exit instant is missing.");
+    }
+    if (!yard?.timezone) {
+      throw new ImpoundError(409, "IMPOUND_CONFLICT", "reentry_yard_timezone_missing", "The origin yard timezone is missing.");
+    }
+    const dates = {
+      declaredEnteredAt: nextYardCivilDayStart(originExitAt, yard.timezone),
+    };
+    const newProcessId = randomUUID();
+    const reentryAction = await this.client.impoundReentry.create({ data: {
+      tenant_id: input.tenantId, origin_process_id: input.originProcessId, new_process_id: newProcessId,
+      actor_id: input.actorId, client_action_id: input.clientActionId, request_hash: input.requestHash,
+      reason: input.reason, origin_exit_at: originExitAt, declared_entered_at: dates.declaredEnteredAt, occurred_at: input.occurredAt,
+    } });
+    return {
+      locked, reentry: mapImpoundReentry(reentryAction), origin,
+      declaredEnteredAt: dates.declaredEnteredAt, newProcessId,
+    };
+  }
+
+  async finishReentryProcess(
+    input: ReenterProcessInput,
+    prepared: Awaited<ReturnType<PrismaImpoundRepository["createReentryAction"]>>,
+  ): Promise<ImpoundReentryResult> {
+    if (prepared.existing) {
+      const process = await this.findProcessById(input.tenantId, prepared.existing.newProcessId);
+      if (!process) throw new ImpoundError(409, "IMPOUND_CONFLICT", "reentry_process_missing", "The reentry process could not be loaded.");
+      return { process, reentry: prepared.existing };
+    }
+    const { origin, reentry, declaredEnteredAt, newProcessId } = prepared;
+    if (!origin || !reentry || !declaredEnteredAt || !newProcessId) {
+      throw new ImpoundError(409, "IMPOUND_CONFLICT", "reentry_invalid_preparation", "The reentry action is incomplete.");
+    }
+    const process = await this.createProcess({
+      id: newProcessId, tenantId: input.tenantId, vehiclePlate: origin.vehiclePlate,
+      vehicleChassis: origin.vehicleChassis, vehicleRenavam: origin.vehicleRenavam,
+      vehicleBrand: origin.vehicleBrand, vehicleModel: origin.vehicleModel, vehicleColor: origin.vehicleColor,
+      vehicleYear: origin.vehicleYear, vehicleCategory: origin.vehicleCategory, vehicleTypeId: origin.vehicleTypeId,
+      vehicleUnidentified: origin.vehicleUnidentified, unidentifiedReason: origin.unidentifiedReason,
+      yardId: origin.yardId, profileId: origin.profileId, branchId: origin.branchId, uopId: origin.uopId,
+      originAuthority: origin.originAuthority, identityId: origin.identityId, originProcessId: origin.id,
+      declaredEnteredAt, createdBy: input.actorId, updatedBy: input.actorId,
+      openingEvent: { type: "STATUS_CHANGE", payload: { from: null, to: "IN_REMOVAL", reason: "reentry" }, occurredAt: input.occurredAt, actorId: input.actorId },
+    });
+    await this.appendEvent({
+      tenantId: input.tenantId, processId: origin.id,
+      event: { type: "REENTRY_LINKED", payload: { newProcessId: process.id, reentryId: reentry.id, reason: input.reason }, occurredAt: input.occurredAt, actorId: input.actorId },
+    });
+    return { process, reentry };
+  }
+
+  async reenterProcessAtomic(input: ReenterProcessInput): Promise<ImpoundReentryResult> {
+    const prepared = await this.createReentryAction(input);
+    return this.finishReentryProcess(input, prepared);
+  }
+
   // B-LEG-M01-01a ? sa?da para outro destino numa ?NICA tx (garantida pelo wrapper RLS): lock no processo,
   // revalida a origem, grava o ProcessExit (append-only), encadeia STATUS_CHANGE, muda o status, congela as
   // di?rias e libera a vaga ocupada. P?tio da MESMA organiza??o tamb?m cria a passagem ligada
@@ -2546,6 +2657,23 @@ export class RlsPrismaImpoundRepository implements ImpoundRepository {
     });
   }
 
+  private async createReentryAction(client: PrismaExecutor, input: ReenterProcessInput) {
+    await setTenantRlsContext(client, input.tenantId);
+    return new PrismaImpoundRepository(client).createReentryAction(input);
+  }
+
+  private async runReentryFailpointForTests(phase: "after_first_write"): Promise<void> {
+    await reentryFailpointForTests?.(phase);
+  }
+
+  reenterProcessAtomic(input: ReenterProcessInput): Promise<ImpoundReentryResult> {
+    return this.client.$transaction(async (tx) => {
+      const reentryAction = await this.createReentryAction(tx, input);
+      await this.runReentryFailpointForTests("after_first_write");
+      return new PrismaImpoundRepository(tx).finishReentryProcess(input, reentryAction);
+    });
+  }
+
   performJudicialExit(input: JudicialExitInput): Promise<ImpoundProcessExitResult> {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaImpoundRepository(tx).performJudicialExit(input));
   }
@@ -2900,6 +3028,37 @@ function mapVoidAction(row: {
     clientActionId: row.client_action_id, requestHash: row.request_hash,
     reason: row.reason, occurredAt: row.occurred_at,
   };
+}
+
+function mapImpoundReentry(row: {
+  readonly id: string;
+  readonly tenant_id: string;
+  readonly origin_process_id: string;
+  readonly new_process_id: string;
+  readonly actor_id: string;
+  readonly client_action_id: string;
+  readonly request_hash: string;
+  readonly reason: string;
+  readonly origin_exit_at: Date;
+  readonly declared_entered_at: Date;
+  readonly occurred_at: Date;
+}): ImpoundReentry {
+  return {
+    id: row.id, tenantId: row.tenant_id, originProcessId: row.origin_process_id,
+    newProcessId: row.new_process_id, actorId: row.actor_id, clientActionId: row.client_action_id,
+    requestHash: row.request_hash, reason: row.reason as ImpoundReentry["reason"],
+    originExitAt: row.origin_exit_at, declaredEnteredAt: row.declared_entered_at, occurredAt: row.occurred_at,
+  };
+}
+
+export function nextYardCivilDayStart(originExitAt: Date, yardTimezone: string): Date {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: yardTimezone, year: "numeric", month: "2-digit", day: "2-digit",
+  }).formatToParts(originExitAt);
+  const fields = new Map(parts.map((part) => [part.type, part.value]));
+  const civilDate = `${fields.get("year")}-${fields.get("month")}-${fields.get("day")}`;
+  const [year, month, day] = nextM01CalendarDay(civilDate).split("-").map(Number) as [number, number, number];
+  return new Date(resolveLegacyWallClock(year, month, day, 0, 0, 0, yardTimezone).instantMs);
 }
 
 function mapLegalRestriction(row: DbLegalRestriction): ProcessLegalRestriction {

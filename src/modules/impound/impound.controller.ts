@@ -299,6 +299,34 @@ export class ImpoundController {
       occurredAt: result.voidAction.occurredAt.toISOString() } };
   }
 
+  async reenterProcess(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const result = await service.reenterProcess(actor, readRouteParam(request.params.processId), request.body ?? {});
+    await recordRequestAuditBestEffort(request, {
+      action: "impound.reentry.created",
+      resourceType: "impound_reentry",
+      resourceId: result.reentry.id,
+      outcome: "success",
+      severity: "info",
+      metadata: {},
+    });
+    return {
+      status: 201,
+      data: {
+        process: toImpoundProcessDto(result.process),
+        reentry: {
+          id: result.reentry.id,
+          originProcessId: result.reentry.originProcessId,
+          newProcessId: result.reentry.newProcessId,
+          reason: result.reentry.reason,
+          originExitAt: result.reentry.originExitAt.toISOString(),
+          declaredEnteredAt: result.reentry.declaredEnteredAt.toISOString(),
+          occurredAt: result.reentry.occurredAt.toISOString(),
+        },
+      },
+    };
+  }
+
   // B-LEG-M01-01b — saída judicial. Auditoria allowlist {processId,exitId,kind,destinationType,actorId,occurredAt}:
   // NUNCA número da ordem, vara, oficial, motivo ou saldo no AuditLog/log/erro (M11). O detalhe autorizado
   // (resposta) preserva a referência; o termo emitido vai como termDocumentId (mecanismo versionado M01-07).
