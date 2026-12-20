@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 
 // B-APP-AUTORIDADE-a (C-11) — drill estrutural da migração da sessão móvel revogável da Autoridade.
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const MIGRATION = "20261219000000_app_authority_mobile_sessions";
+const MIGRATION = "20261220143000_app_authority_mobile_sessions";
 const sql = readFileSync(path.join(ROOT, "prisma", "migrations", MIGRATION, "migration.sql"), "utf8").replace(/\r\n/g, "\n");
 const executable = sql.split("\n").filter((line) => line.trim() && !line.trimStart().startsWith("--"));
 const code = executable.join("\n");
