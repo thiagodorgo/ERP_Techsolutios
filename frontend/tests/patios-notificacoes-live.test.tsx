@@ -22,6 +22,7 @@ const { createRoot } = await import("react-dom/client");
 const { MemoryRouter } = await import("react-router-dom");
 const { NotificacoesPage } = await import("../src/modules/patios/notifications/pages/NotificacoesPage");
 const { NotificationActions } = await import("../src/modules/patios/notifications/components/NotificationActions");
+const { NotificationsDossierSection } = await import("../src/modules/patios/notifications/components/NotificationDispatchPanel");
 const { AuthProvider } = await import("../src/providers/AuthProvider");
 const { TenantProvider } = await import("../src/providers/TenantProvider");
 const { PermissionProvider } = await import("../src/providers/PermissionProvider");
@@ -112,6 +113,32 @@ async function mountPage(permissions: readonly string[], initialEntry = "/patios
     root.render(
       h(MemoryRouter, { initialEntries: [initialEntry] },
         h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, h(NotificacoesPage)))) as never) as never,
+    );
+  });
+  await settle();
+  return {
+    container,
+    unmount: async () => {
+      await act(async () => root.unmount());
+      dom.doc.body.removeChild(container);
+    },
+  };
+}
+
+async function mountDossier(permissions: readonly string[]) {
+  dom.storage.clear();
+  calls = [];
+  setStoredSessionPermissions({ ...mockSession, user: { ...mockSession.user, roles: [] } }, permissions);
+  dom.win.localStorage.setItem("erp-techsolutions.active-context", JSON.stringify({ ...CONTEXT, permissions: [...permissions] }));
+  const container = dom.doc.createElement("div");
+  dom.doc.body.appendChild(container);
+  const root = createRoot(container as unknown as Element);
+  await act(async () => {
+    root.render(
+      h(MemoryRouter, null,
+        h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null,
+          h(NotificationsDossierSection, { processId: "p-iss", context: { tenantId: CONTEXT.tenantId } }),
+        ))) as never) as never,
     );
   });
   await settle();
@@ -501,6 +528,25 @@ test("T-1912-06 · Telefone ou mensagem preserva a tela A/B/C, exige data e ocul
   } finally {
     extraRoute = null;
     await page.unmount();
+  }
+
+  extraRoute = (method, url) => {
+    if (method === "GET" && url.endsWith("/impound-processes/p-iss/notifications")) return json(200, { items: [issuedItem()] });
+    if (method === "GET" && url.endsWith("/notifications/n-iss/dispatches")) return json(200, { items: TWO_DISPATCHES });
+    return null;
+  };
+  const readOnlyDetail = await mountDossier(["impound:read"]);
+  try {
+    await click(rowByKey(readOnlyDetail.container, "n-iss"));
+    await settle();
+    const html = serialize(readOnlyDetail.container);
+    assert.match(html, /Envios desta notificação/, "o ator de leitura ainda enxerga o detalhe emitido");
+    assert.equal(buttonByText(readOnlyDetail.container, /Registrar retorno/), undefined, "sem impound:notify não há retorno");
+    assert.equal(buttonByText(readOnlyDetail.container, /Novo envio/), undefined, "sem impound:notify não há novo envio");
+    assert.equal(buttonByText(readOnlyDetail.container, /Anular envio/), undefined, "sem impound:notify não há anulação");
+  } finally {
+    extraRoute = null;
+    await readOnlyDetail.unmount();
   }
 });
 
