@@ -21,6 +21,7 @@ import {
   type LegacyM09FoundationCounters,
   type ProjectLegacyBranchesInput,
   type ProjectLegacyDepartmentTeamsInput,
+  type ProjectLegacyGeographicCatalogInput,
   type ProjectLegacyM02InspectionsInput,
   type ProjectLegacyM09FoundationInput,
   type PutLegacyRecordMapInput,
@@ -29,6 +30,8 @@ import {
 import { applyLegacyDepartmentTeams } from "./importers/departments.import.js";
 import type { LegacyDepartmentRow, LegacyDepartmentUserRow } from "./importers/departments.js";
 import { planLegacyBranches, type LegacySectorRow, type LegacyUopRow } from "./importers/branches.js";
+import { persistLegacyGeographicProjection } from "./importers/geographic.import.js";
+import type { LegacyGeographyCounters } from "./importers/geographic.js";
 import { applyLegacyM09Foundation, type M09ProjectionTarget } from "./importers/m09.import.js";
 import { applyLegacyM02Inspections } from "./importers/m02.import.js";
 import {
@@ -45,7 +48,6 @@ import { archiveLegacyM05, type M05ArchiveInput, type M05ArchiveCounters, type M
 import type { YardPayoutProfile } from "../payouts/payout.types.js";
 import { PrismaPayoutRepository } from "../payouts/payout-prisma.repository.js";
 import type { M05FiscalProfile, M05TaxRule } from "./importers/m05.import.js";
-import { assertNoStaleLegacyArchiveVersion } from "./legacy-archive-version-gate.js";
 
 /**
  * B-LEG-M05-05 F2b — porta de leitura do perfil de imposto do M05, injetada. O caminho de carga não importa o módulo fiscal
@@ -57,11 +59,14 @@ export type LegacyM05TaxReader = {
   readTaxRules(tx: Prisma.TransactionClient, tenantId: string, businessDay: Date): Promise<readonly M05TaxRule[]>;
 };
 
+export const LEGACY_GEOGRAPHIC_TX_TIMEOUT_MS = 600_000;
+
 export class PrismaLegacyImportRepository implements LegacyImportRepository {
   constructor(
     private readonly client: PrismaClient,
     private readonly clock: () => Date = () => new Date(),
     private readonly m05TaxReader?: LegacyM05TaxReader,
+    private readonly geographicTxTimeoutMs = LEGACY_GEOGRAPHIC_TX_TIMEOUT_MS,
   ) {}
 
   createBatch(tenantId: string, input: CreateLegacyImportBatchInput): Promise<LegacyImportBatch> {
@@ -439,9 +444,6 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
       assertBatchIdentity(batch, input);
 
       const records = [];
-      for (const sourceTable of new Set(input.records.map((record) => record.sourceTable))) {
-        await assertNoStaleLegacyArchiveVersion(tx, tenantId, sourceTable);
-      }
       for (const record of input.records) {
         const saved = await tx.historicalRecord.upsert({
           where: {
@@ -778,6 +780,24 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
     });
   }
 
+  projectGeographicCatalog(
+    tenantId: string,
+    input: ProjectLegacyGeographicCatalogInput,
+    lease?: LegacyImportLeaseIdentity,
+  ): Promise<LegacyGeographyCounters> {
+    return this.client.$transaction(async (tx) => {
+      await setTenantRlsContext(tx, tenantId);
+      if (lease) await lockAndAssertLegacyImportLease(tx, tenantId, lease);
+      const batch = await tx.legacyImportBatch.findFirst({
+        where: { tenant_id: tenantId, id: input.importBatchId },
+        select: { id: true },
+      });
+      if (!batch) throw new LegacyImportError("legacy_import_batch_not_found", "batch_not_found");
+      await persistLegacyGeographicProjection(tx, tenantId, input);
+      return input.projection.counters;
+    }, { timeout: this.geographicTxTimeoutMs });
+  }
+
   // B-LEG-M05-05 F2a/F2b: acervo, mapa, issue, leitura fiscal e DRAFT decidem e gravam numa ÚNICA transação em
   // RepeatableRead (o snapshot fica fixo no primeiro comando; regra fiscal alterada por outra transação depois disso não
   // entra na decisão). O dia de negócio é capturado UMA vez e serve à associação de grupo, à vigência e ao ISS/ICMS.
@@ -844,7 +864,6 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
           return fiscalProfile;
         },
         archive: async (record) => {
-          await assertNoStaleLegacyArchiveVersion(tx, tenantId, record.sourceTable);
           const historical = await tx.historicalRecord.upsert({
             where: { tenant_id_source_table_source_key: { tenant_id: tenantId, source_table: record.sourceTable, source_key: record.sourceKey } },
             create: {
@@ -987,7 +1006,6 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
         resolveMap,
         putMap,
         archive: async (record) => {
-          await assertNoStaleLegacyArchiveVersion(tx, tenantId, record.sourceTable);
           const historical = await tx.historicalRecord.upsert({
             where: { tenant_id_source_table_source_key: { tenant_id: tenantId, source_table: record.sourceTable, source_key: record.sourceKey } },
             create: {
