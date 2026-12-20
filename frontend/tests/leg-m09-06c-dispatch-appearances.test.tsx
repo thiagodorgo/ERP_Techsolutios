@@ -37,8 +37,21 @@ test("B-J5 CA-06: A B C compartilham modelo e estados", () => {
     { status: "forbidden", data: null, error: "sem acesso", stale: false, lastUpdatedAt: null },
     { status: "ready", data: [call], error: "falhou", stale: true, lastUpdatedAt: "2026-12-19T20:00:00Z" },
   ];
+  const expected = ["loading", "empty", "error", "forbidden", "stale"];
   for (const appearance of ["A", "B", "C"] as const) {
-    for (const state of states) assert.match(render(appearance, state), /data-state="(loading|empty|error|forbidden|stale)"/);
+    states.forEach((state, index) => {
+      const html = render(appearance, state);
+      // fix981-claude-1025 (conf981 ponto 12): cada estado tem o SEU marcador no contêiner do bloco (o 1º data-state;
+      // o StatePanel interno pode repetir o próprio), não basta "algum estado".
+      const found = html.match(/data-state="([a-z]+)"/)?.[1];
+      assert.equal(found, expected[index], `${appearance}: ${state.status}${state.stale ? "+stale" : ""} → ${expected[index]}`);
+      for (const other of expected.filter((value) => value !== expected[index])) {
+        assert.doesNotMatch(html, new RegExp(`data-state="${other}"`), `${appearance}: ${state.status} não emite ${other}`);
+      }
+    });
+    const stale = render(appearance, states[4]!);
+    assert.match(stale, /CH-A/, "desatualizado mantém o último dado bom");
+    assert.match(render(appearance, states[2]!), /Tentar novamente/, "erro oferece nova tentativa");
   }
   const pageSource = readFileSync(new URL("../src/modules/dispatch/pages/DispatchConsolePage.tsx", import.meta.url), "utf8");
   assert.equal((pageSource.match(/useScreenAppearance\("despachos"\)/g) ?? []).length, 1);

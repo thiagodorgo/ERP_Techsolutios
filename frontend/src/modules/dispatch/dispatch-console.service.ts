@@ -115,6 +115,30 @@ export async function listAuthorityRemovalCalls(context: OperationsMapApiContext
   return adaptAuthorityRemovalQueue(response);
 }
 
+const REMOVAL_CALLS_ERROR = "Não foi possível consultar os chamados novos.";
+
+function isAbortError(error: unknown): boolean {
+  return error instanceof DOMException && error.name === "AbortError";
+}
+
+/**
+ * A fila como FONTE do console (fix981): 403 do servidor vira "acesso não permitido" (o redutor tira o dado da tela,
+ * mesmo em segundo plano — permissão revogada não deixa chamado antigo visível); outro erro vira "erro"; o abort sobe
+ * para quem cancelou descartar a resposta.
+ */
+export async function readAuthorityRemovalCalls(
+  context: OperationsMapApiContext,
+  signal: AbortSignal,
+): Promise<ConsoleSourceResult<readonly AuthorityRemovalCall[]>> {
+  try {
+    return { kind: "ok", data: await listAuthorityRemovalCalls(context, signal) };
+  } catch (error) {
+    if (signal.aborted || isAbortError(error)) throw error;
+    if (error instanceof ApiError && error.status === 403) return { kind: "forbidden", requested: true };
+    return { kind: "error", message: REMOVAL_CALLS_ERROR };
+  }
+}
+
 export async function readAuthorityRemovalPreference(context: OperationsMapApiContext, signal: AbortSignal): Promise<AuthorityRemovalPreference> {
   if (isMockMode()) return { alarmSound: false };
   const response = await abortable(apiRequest<unknown>("/authority-removals/preferences", context), signal);

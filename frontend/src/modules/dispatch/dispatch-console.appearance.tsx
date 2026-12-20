@@ -46,7 +46,21 @@ function PanelShell({ appearance, children }: { readonly appearance: Appearance;
   );
 }
 
-function PanelHeader({ count, appearance }: { readonly count: number; readonly appearance: Appearance }) {
+function CallsMessage({ message }: { readonly message: RemovalCallsPanelProps["message"] }) {
+  if (!message) return null;
+  return (
+    <div role={message.tone === "error" ? "alert" : "status"} style={{ margin: "10px 16px", padding: "8px 10px", borderRadius: 8, background: message.tone === "error" ? "var(--ps-danger-soft)" : "var(--ps-info-soft)", color: message.tone === "error" ? "var(--ps-danger-strong)" : "var(--ps-info-strong)", fontSize: 12 }}>
+      {message.text}
+    </div>
+  );
+}
+
+/** Só há número quando há leitura boa na tela (pronto ou desatualizado); carregando, erro e sem acesso não afirmam zero. */
+function countOf(block: RemovalCallsPanelProps["block"]): number | null {
+  return block.status === "ready" || block.status === "empty" ? (block.data?.length ?? 0) : null;
+}
+
+function PanelHeader({ count, appearance }: { readonly count: number | null; readonly appearance: Appearance }) {
   const subtitle = appearance === "B" ? "visão analítica da fila de entrada" : appearance === "C" ? "quadro da recepção por etapa" : "fila da autoridade aguardando recepção";
   return (
     <header style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, padding: "12px 16px", borderBottom: "1px solid var(--ps-border-soft)" }}>
@@ -56,9 +70,11 @@ function PanelHeader({ count, appearance }: { readonly count: number; readonly a
         </h2>
         <div style={{ marginTop: 2, fontSize: 11.5, color: "var(--ps-text-muted)" }}>{subtitle}</div>
       </div>
-      <span aria-label={`${count} chamados novos`} style={{ padding: "5px 10px", borderRadius: 999, background: "var(--ps-info-soft)", color: "var(--ps-info-strong)", fontSize: 12, fontWeight: 800, fontVariantNumeric: "tabular-nums" }}>
-        {count} novos
-      </span>
+      {count === null ? null : (
+        <span aria-label={`${count} chamados novos`} style={{ padding: "5px 10px", borderRadius: 999, background: "var(--ps-info-soft)", color: "var(--ps-info-strong)", fontSize: 12, fontWeight: 800, fontVariantNumeric: "tabular-nums" }}>
+          {count} novos
+        </span>
+      )}
     </header>
   );
 }
@@ -81,7 +97,7 @@ function CallDetail({ call, canReceive, receiving, onReceive }: { readonly call:
 }
 
 function CallsContent(props: RemovalCallsPanelProps) {
-  const { block, expandedCallId, canReceive, receivingCallId, message, onExpand, onReceive, onRetry } = props;
+  const { block, expandedCallId, canReceive, receivingCallId, onExpand, onReceive, onRetry } = props;
   if (block.status === "loading") return <div data-state="loading" className="pat-skel" style={{ height: 88, margin: 16 }} aria-label="Carregando chamados" />;
   if (block.status === "error") return <div data-state="error"><StatePanel embedded tone="error" title="Não foi possível carregar os chamados" detail={block.error ?? "Tente novamente em instantes."} actions={<StatePanelAction label="Tentar novamente" onClick={onRetry} />} /></div>;
   if (block.status === "forbidden") return <div data-state="forbidden"><StatePanel embedded tone="forbidden" title="Sem acesso aos chamados" detail="Seu perfil não inclui a leitura desta fila." /></div>;
@@ -89,9 +105,6 @@ function CallsContent(props: RemovalCallsPanelProps) {
   return (
     <div data-state={block.stale ? "stale" : "ready"}>
       {block.stale ? <div style={{ padding: "12px 16px 0" }}><StaleDataBanner lastUpdatedAt={block.lastUpdatedAt} onRetry={onRetry} /></div> : null}
-      {message ? <div role={message.tone === "error" ? "alert" : "status"} style={{ margin: "10px 16px", padding: "8px 10px", borderRadius: 8, background: message.tone === "error" ? "var(--ps-danger-soft)" : "var(--ps-info-soft)", color: message.tone === "error" ? "var(--ps-danger-strong)" : "var(--ps-info-strong)", fontSize: 12 }}>
-        {message.text}
-      </div> : null}
       {block.data.map((call) => (
         <div key={call.id}>
           <button type="button" data-row="removal-call" aria-expanded={expandedCallId === call.id} onClick={() => onExpand(call.id)} style={rowStyle}>
@@ -111,7 +124,8 @@ export function RemovalCallsPanel(props: RemovalCallsPanelProps) {
   if (!props.canRead) return null;
   return (
     <PanelShell appearance={props.appearance}>
-      <PanelHeader appearance={props.appearance} count={props.block.data?.length ?? 0} />
+      <PanelHeader appearance={props.appearance} count={countOf(props.block)} />
+      <CallsMessage message={props.message} />
       <CallsContent {...props} />
     </PanelShell>
   );
