@@ -225,6 +225,18 @@ export const tenantNavigation: NavigationItem[] = [
     status: "implemented",
   },
   {
+    id: "tenant-registry-financial-classifications",
+    label: "Históricos Bancários",
+    path: "/cadastros/historicos-bancarios",
+    scope: "registry",
+    mode: "operation",
+    requiredPermissions: ["financial_categories:read"],
+    allowedRoles: REGISTRY_READ_ROLES,
+    icon: "Landmark",
+    moduleKey: "finance",
+    status: "implemented",
+  },
+  {
     id: "tenant-registry-authority-credentials",
     label: "Credenciais da autoridade",
     path: "/cadastros/credenciais-autoridade",

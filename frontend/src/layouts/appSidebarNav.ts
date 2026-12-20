@@ -93,6 +93,7 @@ const CLIENTES: NavItem = { label: "Clientes", path: "/cadastros/clientes", icon
 const PESSOAS: NavItem = { label: "Pessoas", path: "/cadastros/pessoas", icon: CircleUserRound };
 const FILIAIS: NavItem = { label: "Filiais", path: "/cadastros/filiais", icon: Building2 };
 const FINANCEIRAS: NavItem = { label: "Financeiras", path: "/cadastros/financeiras", icon: Landmark };
+const HISTORICOS_BANCARIOS: NavItem = { label: "Históricos Bancários", path: "/cadastros/historicos-bancarios", icon: Landmark };
 const CREDENCIAIS_AUTORIDADE: NavItem = { label: "Credenciais da autoridade", path: "/cadastros/credenciais-autoridade", icon: KeyRound };
 const FORNECEDORES: NavItem = { label: "Fornecedores", path: "/cadastros/fornecedores", icon: Factory };
 const EQUIPES: NavItem = { label: "Equipes", path: "/cadastros/equipes", icon: UsersRound };
@@ -190,7 +191,7 @@ const G_FROTA_OPERACIONAL: NavGroup = {
 };
 const G_GESTAO_FULL: NavGroup = {
   label: "GESTÃO",
-  items: [PESSOAS, CLIENTES, FILIAIS, FORNECEDORES, EQUIPES, PROFISSIONAIS, SERVICOS, TABELAS_VALORES, TARIFAS, TAGS, TIPOS_VEICULO, PONTOS_INTERESSE, CIDADES, ESTOQUE, REMUNERACOES, FINANCEIRO, COBRANCAS, PAGAMENTOS, CHEQUES, FECHAMENTO, FINANCEIRAS],
+  items: [PESSOAS, CLIENTES, FILIAIS, FORNECEDORES, EQUIPES, PROFISSIONAIS, SERVICOS, TABELAS_VALORES, TARIFAS, TAGS, TIPOS_VEICULO, PONTOS_INTERESSE, CIDADES, ESTOQUE, REMUNERACOES, FINANCEIRO, COBRANCAS, PAGAMENTOS, CHEQUES, FECHAMENTO, FINANCEIRAS, HISTORICOS_BANCARIOS],
 };
 const G_ADMIN_FULL: NavGroup = {
   label: "ADMINISTRAÇÃO",
@@ -261,7 +262,7 @@ export const NAV_BY_ROLE: Record<RoleKind, readonly NavGroup[]> = {
     // levava ao 403. O backend é a autoridade; esta camada só molda o menu.
     { label: "OPERAÇÃO", items: [OS, ORCAMENTOS, APROVACOES, CHECKLISTS] },
     { label: "FROTA", items: [ABASTECIMENTO, MANUTENCAO, MULTAS, SEGUROS, DANOS, EXTRATO_PROFISSIONAL] },
-    { label: "GESTÃO", items: [PESSOAS, CLIENTES, SERVICOS, ESTOQUE, REMUNERACOES, FINANCEIRO, COBRANCAS, PAGAMENTOS, CHEQUES, FECHAMENTO] },
+    { label: "GESTÃO", items: [PESSOAS, CLIENTES, SERVICOS, ESTOQUE, REMUNERACOES, FINANCEIRO, COBRANCAS, PAGAMENTOS, CHEQUES, FECHAMENTO, HISTORICOS_BANCARIOS] },
     { label: "ADMINISTRAÇÃO", items: [NOTIFICACOES, MODELOS_CHECKLIST, MINHA_ASSINATURA] },
   ],
   // B-SAN3-04a (item 38, P-026) — Estoque (inventory): menu PRÓPRIO. Antes o papel não tinha rótulo, caía em "gestor"
@@ -304,6 +305,7 @@ export const MVP_NAV_PATHS = new Set<string>([
   "/cadastros/pessoas",
   "/cadastros/filiais",
   "/cadastros/financeiras",
+  "/cadastros/historicos-bancarios",
   "/cadastros/credenciais-autoridade",
   "/cadastros/fornecedores",
   "/cadastros/viaturas",
