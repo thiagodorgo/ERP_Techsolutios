@@ -22,7 +22,9 @@ export type ImpoundStatus =
   | "JUDICIAL_HOLD"
   | "CLOSED"
   | "TRANSFERRED_OUT"
-  | "RELEASED_BY_COURT";
+  | "RELEASED_BY_COURT"
+  // B-LEG-M01-05 (05c) — processo anulado (05a); o servidor devolve o rótulo "Anulado".
+  | "CANCELLED";
 
 export type CustodyEventType =
   | "RECEPTION"
