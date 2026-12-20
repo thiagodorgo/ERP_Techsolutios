@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "b-leg-m09-07-provider-vehicles-screen-rbac",
-  "reason": "Registra no contrato RBAC derivado a chave da tela Cadastro de Reboques (frota de guinchos), na mesma lista da migração 20261220000000, preservando a ordem do catálogo de telas. A chave sozinha não abre nada: menu, rota web e rotas do servidor continuam exigindo provider_vehicles:read.",
+  "reason": "Registra no contrato RBAC derivado a chave da tela Cadastro de Reboques (frota de guinchos), na mesma lista da migração 20261220130000, preservando a ordem do catálogo de telas. A chave sozinha não abre nada: menu, rota web e rotas do servidor continuam exigindo provider_vehicles:read.",
   "decisionRef": "B-LEG-M09-07",
   "operations": [
     { "kind": "grant", "role": "super_admin", "permission": "screen:registry.providerVehicles", "after": "screen:registry.suppliers" },
