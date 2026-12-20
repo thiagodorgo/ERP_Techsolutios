@@ -1,6 +1,6 @@
 import { isMockMode } from "../../../config/env";
 import { apiBlobRequest, apiFormDataRequest, apiRequest } from "../../../services/api/client";
-import { adaptDamageAttachment, adaptDamageResponse, adaptDamagesResponse } from "./damages.adapter";
+import { adaptDamageAttachment, adaptDamageResponse, adaptDamagesResponse, adaptStatementDebitResponse } from "./damages.adapter";
 import type {
   Damage,
   DamageApiContext,
@@ -9,6 +9,8 @@ import type {
   DamageAttachmentUploadOptions,
   DamageCreatePayload,
   DamageData,
+  DamageDiscountDecisionPayload,
+  DamageDiscountDecisionResult,
   DamageFilters,
   DamageUpdatePayload,
 } from "./damages.types";
@@ -24,12 +26,15 @@ export async function listDamagesFromApi(context: DamageApiContext, params: Part
   try {
     const response = await apiRequest<unknown>(`/damages${buildQuery(params)}`, context);
     return adaptDamagesResponse(response, "api");
-  } catch {
+  } catch (error) {
+    // F2 (§7) — 403 é "acesso não permitido", não falha de rede: a tela mostra o estado próprio.
+    const forbidden = typeof error === "object" && error !== null && (error as { status?: unknown }).status === 403;
     return {
       items: [],
       pagination: { ...EMPTY_PAGINATION },
       source: "fallback",
       fallbackReason: "Não foi possível consultar os danos da frota.",
+      forbidden,
     };
   }
 }
@@ -57,6 +62,25 @@ export async function updateDamage(context: DamageApiContext, id: string, patch:
     body: patch,
   });
   return adaptDamageResponse(response);
+}
+
+// B-FROTA-DANO-APROVACAO F2 (§4.3) — "Cobrar do motorista" / "Não cobrar". A rota exige
+// `damages:approve_discount` + a tela; o servidor é quem decide (403 registrante/motorista, 409 já decidido, 422).
+// O erro sobe para a tela, que o traduz (`interpretDamageDecisionError`) e recarrega a lista.
+export async function decideDamageDiscount(
+  context: DamageApiContext,
+  id: string,
+  payload: DamageDiscountDecisionPayload,
+): Promise<DamageDiscountDecisionResult | null> {
+  const response = await apiRequest<unknown>(`/damages/${id}/discount-decision`, {
+    ...context,
+    method: "POST",
+    body: payload,
+  });
+  const damage = adaptDamageResponse(response);
+  if (!damage) return null;
+  const statementDebit = adaptStatementDebitResponse(response);
+  return { damage: { ...damage, statementDebit }, statementDebit };
 }
 
 // ── Anexos (fotos) — multipart, stream autenticado, exclusão ─────────────────
