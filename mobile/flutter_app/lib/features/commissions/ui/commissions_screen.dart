@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/network/connectivity_repository.dart';
-import '../../../shared/theme/erp_mobile_theme.dart';
+import '../../../shared/theme/ps_cores.dart';
 import '../../../shared/ui/erp_components.dart';
 import '../../../shared/ui/erp_scaffold.dart';
 import '../../../shared/ui/mobile_kit.dart';
@@ -138,7 +138,7 @@ class _CommissionsFrame extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ColoredBox(
-      color: ErpMobileTheme.pageBg,
+      color: context.psCores.fundo,
       child: Column(
         children: [
           MobileScreenHeader(
@@ -151,7 +151,7 @@ class _CommissionsFrame extends StatelessWidget {
             ),
           ),
           const FinanceSectionSwitch(current: FinanceSection.commissions),
-          const Divider(height: 1, color: ErpMobileTheme.cardBorder),
+          Divider(height: 1, color: context.psCores.borda),
           Expanded(
             child: ListView(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
@@ -330,9 +330,9 @@ class _CommissionPatioBlockState extends ConsumerState<CommissionPatioBlock> {
     return Container(
       key: ValueKey('commission-block-$_patioId'),
       decoration: BoxDecoration(
-        color: ErpMobileTheme.surface,
+        color: context.psCores.superficie,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: ErpMobileTheme.cardBorder),
+        border: Border.all(color: context.psCores.borda),
       ),
       clipBehavior: Clip.antiAlias,
       padding: const EdgeInsets.fromLTRB(14, 14, 14, 6),
@@ -418,7 +418,7 @@ class _CommissionPatioBlockState extends ConsumerState<CommissionPatioBlock> {
                 key: ValueKey('commission-indicator-$_patioId'),
                 value: data.formattedTotal,
                 label: _indicatorLabel(data),
-                color: ErpMobileTheme.primary,
+                color: context.psCores.link,
                 selected: filter != null && filter.fromIndicator,
                 onTap: months.isEmpty
                     ? null
@@ -451,11 +451,11 @@ class _CommissionPatioBlockState extends ConsumerState<CommissionPatioBlock> {
             onClear: () => _setFilter(null),
           ),
         if (visible.isEmpty)
-          const Padding(
+          Padding(
             padding: EdgeInsets.symmetric(vertical: 12),
             child: Text(
               'Nenhum lançamento neste mês.',
-              style: TextStyle(fontSize: 13, color: ErpMobileTheme.inkMuted),
+              style: TextStyle(fontSize: 13, color: context.psCores.textoMudo),
             ),
           )
         else
@@ -515,10 +515,10 @@ class _PatioHeader extends StatelessWidget {
             width: 34,
             height: 34,
             decoration: BoxDecoration(color: bg, shape: BoxShape.circle),
-            child: const Icon(
+            child: Icon(
               Icons.home_work_outlined,
               size: 18,
-              color: ErpMobileTheme.primary,
+              color: context.psCores.link,
             ),
           ),
         ),
@@ -531,17 +531,17 @@ class _PatioHeader extends StatelessWidget {
                 name,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 15,
                   fontWeight: FontWeight.w800,
-                  color: ErpMobileTheme.ink,
+                  color: context.psCores.texto,
                 ),
               ),
               Text(
                 subtitle,
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 11.5,
-                  color: ErpMobileTheme.inkMuted,
+                  color: context.psCores.textoMudo,
                 ),
               ),
             ],
@@ -587,7 +587,7 @@ class _BlockLoading extends StatelessWidget {
   Widget build(BuildContext context) {
     // O esqueleto: o indicador, as barras e uma linha.
     final decoration = BoxDecoration(
-      color: ErpMobileTheme.cardBorder,
+      color: context.psCores.borda,
       borderRadius: BorderRadius.circular(8),
     );
     Widget bone(SizedBox size) =>
@@ -679,10 +679,10 @@ class _MonthBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final cents = summary.totalCents;
     final color = selected
-        ? ErpMobileTheme.primaryDark
+        ? context.psCores.link
         : current
-        ? ErpMobileTheme.primary
-        : ErpMobileTheme.primary.withValues(alpha: 0.30);
+        ? context.psCores.link
+        : context.psCores.link;
     final start = summary.month.start;
     final rest = maxCents - cents;
     return Semantics(
@@ -695,7 +695,7 @@ class _MonthBar extends StatelessWidget {
       child: InkWell(
         onTap: onTap,
         borderRadius: BorderRadius.circular(8),
-        focusColor: ErpMobileTheme.primary.withValues(alpha: 0.16),
+        focusColor: context.psCores.link,
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 6),
           child: Column(
@@ -723,8 +723,8 @@ class _MonthBar extends StatelessWidget {
                   fontSize: 11,
                   fontWeight: FontWeight.w700,
                   color: current || selected
-                      ? ErpMobileTheme.primary
-                      : ErpMobileTheme.inkMuted,
+                      ? context.psCores.link
+                      : context.psCores.textoMudo,
                 ),
               ),
             ],
@@ -744,14 +744,14 @@ class _MonthCaption extends StatelessWidget {
   Widget build(BuildContext context) {
     return Text.rich(
       TextSpan(
-        style: const TextStyle(fontSize: 12, color: ErpMobileTheme.inkMuted),
+        style: TextStyle(fontSize: 12, color: context.psCores.textoMudo),
         children: [
           TextSpan(text: '${_monthName(summary.month.start)}: '),
           TextSpan(
             text: summary.formattedTotal,
-            style: const TextStyle(
+            style: TextStyle(
               fontWeight: FontWeight.w700,
-              color: ErpMobileTheme.ink,
+              color: context.psCores.texto,
             ),
           ),
           TextSpan(text: ' · ${_attendances(summary.count)}'),
@@ -772,9 +772,9 @@ class _FilterChip extends StatelessWidget {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        const Text(
+        Text(
           'Filtrando:',
-          style: TextStyle(fontSize: 12, color: ErpMobileTheme.inkMuted),
+          style: TextStyle(fontSize: 12, color: context.psCores.textoMudo),
         ),
         const SizedBox(width: 6),
         InputChip(
@@ -844,19 +844,16 @@ class _DetailLine extends StatelessWidget {
             width: 96,
             child: Text(
               label,
-              style: const TextStyle(
-                fontSize: 13,
-                color: ErpMobileTheme.inkMuted,
-              ),
+              style: TextStyle(fontSize: 13, color: context.psCores.textoMudo),
             ),
           ),
           Expanded(
             child: Text(
               value,
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 13,
                 fontWeight: FontWeight.w700,
-                color: ErpMobileTheme.ink,
+                color: context.psCores.texto,
               ),
             ),
           ),

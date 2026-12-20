@@ -146,7 +146,16 @@ if (!connectionString) {
 
   test("(b) down em transação única → nada sobra; re-up converge; a M-REC-1 quebrada no fim falha inteira", async () => {
     assert.ok(db, "depende do (a)");
-    const down = [...rollbackStatements(M7A), `DROP TABLE "impound_payment_refs"`, `DROP TABLE "impound_payment_intents"`];
+    const down = [
+      ...rollbackStatements(M7A),
+      `DROP TABLE "billing_provider_reconciliation_decisions"`,
+      `DROP TABLE "billing_provider_reconciliations"`,
+      `DROP TABLE "patio_charge_outbox"`,
+      `DROP TABLE "impound_payment_ledger_parts"`,
+      `DROP TABLE "impound_payment_ledgers"`,
+      `DROP TABLE "impound_payment_refs"`,
+      `DROP TABLE "impound_payment_intents"`,
+    ];
     await db.$transaction(down.map((statement: string) => db.$executeRawUnsafe(statement)));
     assert.deepEqual(await catalog(), { intents: 0, refs: 0, key: 0 }, "depois do down");
     assert.deepEqual(await grants(), []);

@@ -3,8 +3,6 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
-import 'package:erp_techsolutions_mobile/core/appearance/app_appearance.dart';
-import 'package:erp_techsolutions_mobile/core/appearance/app_appearance_providers.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_repository.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_session.dart';
 import 'package:erp_techsolutions_mobile/core/local_db/app_database.dart';
@@ -219,7 +217,7 @@ GoRouter _router(WorkOrder wo) => GoRouter(
   ],
 );
 
-Widget _detalhe(WorkOrder wo, {AppAppearance aparencia = AppAppearance.a}) {
+Widget _detalhe(WorkOrder wo) {
   final store = InMemoryWorkOrderLocalStore([wo]);
   final queue = InMemorySyncQueueRepository();
   final repo = WorkOrderRepository(
@@ -236,7 +234,7 @@ Widget _detalhe(WorkOrder wo, {AppAppearance aparencia = AppAppearance.a}) {
       syncActionStoreProvider.overrideWithValue(InMemorySyncActionStore([])),
       workOrderRepositoryProvider.overrideWithValue(repo),
       gpsAvailableProvider.overrideWith((_) async => true),
-      // Emenda 1.2: o mesmo arnês do `bguifid1_detalhe_e_checkin_test.dart` (vistoria, conflito e as 3 aparências).
+      // Emenda 1.2: o mesmo arnês do `bguifid1_detalhe_e_checkin_test.dart` (vistoria e conflito).
       workOrderConflictResolutionServiceProvider.overrideWithValue(
         WorkOrderConflictResolutionService(queue: queue, store: store),
       ),
@@ -246,12 +244,6 @@ Widget _detalhe(WorkOrder wo, {AppAppearance aparencia = AppAppearance.a}) {
           remoteApi: GuinchoRemoteApi(GuinchoRemote.ok),
         ),
       ),
-      screenAppearanceProvider(
-        kDetalheOsAppearanceKey,
-      ).overrideWithValue(AsyncValue.data(aparencia)),
-      screenAppearanceProvider(
-        kExecucaoGuinchoAppearanceKey,
-      ).overrideWithValue(AsyncValue.data(aparencia)),
     ],
     child: MaterialApp.router(
       theme: ErpMobileTheme.light(),
@@ -462,10 +454,11 @@ void main() {
     );
 
     // Emenda 1.2 — o percurso do B-GUI-FID1: detalhe → "Iniciar atendimento" → tela de chegada → "Iniciar rota" →
-    // "Cheguei ao local" → diálogo com a dica `plate-masked-hint`. Nas 3 aparências (o arnês do FID1 expõe a troca).
-    for (final ap in AppAppearance.values) {
+    // "Cheguei ao local" → diálogo com a dica `plate-masked-hint`. Layout único (B-APP-TEMAS): o laço pelas
+    // aparências A/B/C virou um caso só.
+    {
       testWidgets(
-        'D7b — ${ap.letter}: com plateMasked ABC1D** e fim ZQ, nenhum texto do detalhe, da chegada nem do diálogo traz ZQ',
+        'D7b — com plateMasked ABC1D** e fim ZQ, nenhum texto do detalhe, da chegada nem do diálogo traz ZQ',
         (t) async {
           fixarTela(t, const Size(390, 1800));
           // "ZQ": letras que nenhum id, código ou data tem (sentinela do B-SAN3-26).
@@ -488,14 +481,11 @@ void main() {
             }
           }
 
-          await t.pumpWidget(_detalhe(wo, aparencia: ap));
+          await t.pumpWidget(_detalhe(wo));
           await t.pumpAndSettle();
           semFim('detalhe');
           await tocar(find.byKey(const Key('detalhe-os-iniciar')));
-          expect(
-            find.byKey(Key('aparencia-checkin-${ap.letter}')),
-            findsOneWidget,
-          );
+          expect(find.byKey(const Key('checkin-chegada')), findsOneWidget);
           semFim('chegada');
           await tocar(find.byKey(const Key('checkin-start-route')));
           semFim('chegada em rota');

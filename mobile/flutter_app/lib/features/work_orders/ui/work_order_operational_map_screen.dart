@@ -14,6 +14,7 @@ import '../../../core/location/operational_map_projection.dart';
 import '../../../core/permissions/permission_resolver.dart';
 import '../../../core/sync/sync_models.dart';
 import '../../../core/sync/sync_providers.dart';
+import '../../../shared/theme/ps_cores.dart';
 import '../../../shared/ui/erp_components.dart';
 import '../../../shared/ui/erp_scaffold.dart';
 import '../data/work_order_repository.dart';
@@ -71,7 +72,7 @@ class WorkOrderOperationalMapScreen extends ConsumerWidget {
                   title: const Text('Mapa operacional simples conectado a OS'),
                   subtitle: Text(
                     workOrder == null
-                        ? 'Selecione uma OS para visualizar ponto de atendimento e ultimo fix do tecnico.'
+                        ? 'Selecione uma OS para visualizar ponto de atendimento e último fix do técnico.'
                         : '${workOrder.code} - ${workOrder.customerName}',
                   ),
                 ),
@@ -164,10 +165,10 @@ class _OperationalLocationCardState
             'Não foi possível obter a localização deste aparelho.';
       } else {
         await service.syncTenant(widget.session.activeTenant.tenantId);
-        _safeMessage = 'Localizacao operacional enfileirada para sync.';
+        _safeMessage = 'Localização operacional enfileirada para sync.';
       }
     } catch (_) {
-      _safeMessage = 'Nao foi possivel registrar a localizacao operacional.';
+      _safeMessage = 'Não foi possível registrar a localização operacional.';
     } finally {
       if (mounted) {
         setState(() {
@@ -210,7 +211,7 @@ class _OperationalLocationCardState
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        'Localizacao operacional',
+                        'Localização operacional',
                         style: Theme.of(context).textTheme.titleMedium,
                       ),
                     ),
@@ -244,15 +245,15 @@ class _OperationalLocationCardState
                 if (latest == null)
                   const Text('Nenhum fix operacional registrado nesta OS.')
                 else ...[
-                  Text('Ultimo fix: ${_fmtDate(latest.recordedAt)}'),
+                  Text('Último fix: ${_fmtDate(latest.recordedAt)}'),
                   if (latest.accuracyMeters != null)
                     Text(
-                      'Precisao: ${latest.accuracyMeters!.toStringAsFixed(1)} m',
+                      'Precisão: ${latest.accuracyMeters!.toStringAsFixed(1)} m',
                     ),
                   if (latest.syncedAt != null)
-                    Text('Ultimo envio: ${_fmtDate(latest.syncedAt!)}'),
+                    Text('Último envio: ${_fmtDate(latest.syncedAt!)}'),
                   if (latest.lastSafeError != null)
-                    Text('Ultima falha: ${latest.lastSafeError}'),
+                    Text('Última falha: ${latest.lastSafeError}'),
                 ],
                 if (_safeMessage != null) ...[
                   const SizedBox(height: 8),
@@ -273,7 +274,7 @@ class _OperationalLocationCardState
                                 ),
                               )
                             : const Icon(Icons.my_location_outlined),
-                        label: const Text('Enviar localizacao agora'),
+                        label: const Text('Enviar localização agora'),
                       ),
                     ),
                     const SizedBox(width: 8),
@@ -360,7 +361,7 @@ class _LocationPrivacyStatus extends StatelessWidget {
   Widget build(BuildContext context) {
     final current = status;
     if (current == null) {
-      return const Text('Verificando status de localizacao...');
+      return const Text('Verificando status de localização...');
     }
 
     return Column(
@@ -377,14 +378,14 @@ class _LocationPrivacyStatus extends StatelessWidget {
               status: current.consentAccepted ? 'success' : 'warning',
             ),
             OperationalStatusChip(
-              label: 'Permissao: ${current.permissionLabel}',
+              label: 'Permissão: ${current.permissionLabel}',
               status: _permissionTone(current.permissionLabel),
             ),
             if (current.serviceEnabled != null)
               OperationalStatusChip(
                 label: current.serviceEnabled!
-                    ? 'Servico ligado'
-                    : 'Servico desligado',
+                    ? 'Serviço ligado'
+                    : 'Serviço desligado',
                 status: current.serviceEnabled! ? 'success' : 'danger',
               ),
           ],
@@ -413,7 +414,7 @@ class _LocationPrivacyStatus extends StatelessWidget {
               OutlinedButton.icon(
                 onPressed: onOpenSettings,
                 icon: const Icon(Icons.settings_outlined),
-                label: const Text('Abrir configuracoes'),
+                label: const Text('Abrir configurações'),
               ),
           ],
         ),
@@ -461,7 +462,7 @@ class _OperationalMapPanel extends ConsumerWidget {
           if (latest != null)
             OperationalMapPoint(
               id: 'tech',
-              label: 'Tecnico',
+              label: 'Técnico',
               latitude: latest.latitude,
               longitude: latest.longitude,
             ),
@@ -476,7 +477,7 @@ class _OperationalMapPanel extends ConsumerWidget {
                 AspectRatio(
                   aspectRatio: 1.5,
                   child: CustomPaint(
-                    painter: _OperationalMapPainter(projected),
+                    painter: _OperationalMapPainter(projected, context.psCores),
                     child: projected.isEmpty
                         ? const Center(
                             child: Text(
@@ -494,7 +495,7 @@ class _OperationalMapPanel extends ConsumerWidget {
                   children: [
                     const OperationalStatusChip(label: 'OS', status: 'info'),
                     const OperationalStatusChip(
-                      label: 'Tecnico',
+                      label: 'Técnico',
                       status: 'warning',
                     ),
                     if (wo?.latitude == null || wo?.longitude == null)
@@ -504,7 +505,7 @@ class _OperationalMapPanel extends ConsumerWidget {
                       ),
                     if (latest == null)
                       const OperationalStatusChip(
-                        label: 'Sem fix do tecnico',
+                        label: 'Sem fix do técnico',
                         status: 'info',
                       ),
                   ],
@@ -519,22 +520,23 @@ class _OperationalMapPanel extends ConsumerWidget {
 }
 
 class _OperationalMapPainter extends CustomPainter {
-  const _OperationalMapPainter(this.points);
+  const _OperationalMapPainter(this.points, this.c);
 
   final List<ProjectedOperationalMapPoint> points;
+  final PsCores c;
 
   @override
   void paint(Canvas canvas, Size size) {
     final cs = Paint()
-      ..color = const Color(0xFFE5E7EB)
+      ..color = c.borda
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1;
     final border = Paint()
-      ..color = const Color(0xFFCBD5E1)
+      ..color = c.borda
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.4;
     final fill = Paint()
-      ..color = const Color(0xFFF8FAFC)
+      ..color = c.superficie2
       ..style = PaintingStyle.fill;
 
     final rect = Offset.zero & size;
@@ -561,7 +563,7 @@ class _OperationalMapPainter extends CustomPainter {
         a,
         b,
         Paint()
-          ..color = const Color(0xFF64748B)
+          ..color = c.textoMudo
           ..style = PaintingStyle.stroke
           ..strokeWidth = 2,
       );
@@ -569,9 +571,7 @@ class _OperationalMapPainter extends CustomPainter {
 
     for (final point in points) {
       final offset = _offset(point, size);
-      final color = point.id == 'os'
-          ? const Color(0xFF2563EB)
-          : const Color(0xFFCA8A04);
+      final color = point.id == 'os' ? c.link : c.atencao;
       canvas.drawCircle(
         offset,
         point.id == 'os' ? 11 : 9,
@@ -581,7 +581,7 @@ class _OperationalMapPainter extends CustomPainter {
         offset,
         point.id == 'os' ? 16 : 14,
         Paint()
-          ..color = color.withValues(alpha: 0.16)
+          ..color = c.fundoDe(color)
           ..style = PaintingStyle.fill,
       );
       _drawLabel(canvas, point.label, offset + const Offset(12, -18), color);
@@ -609,7 +609,7 @@ class _OperationalMapPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _OperationalMapPainter oldDelegate) =>
-      oldDelegate.points != points;
+      oldDelegate.points != points || oldDelegate.c != c;
 }
 
 String _fmtDate(DateTime dt) =>

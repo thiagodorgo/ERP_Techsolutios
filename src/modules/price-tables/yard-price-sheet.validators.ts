@@ -62,22 +62,29 @@ function invalidValue(message: string): YardPriceSheetError {
 // B-LEG-M01-10 (achado 1, dinheiro) — o valor é número JSON ou texto numérico com ponto decimal. Recusa com 400:
 // ausente/vazio/só espaço (required_field), booleano, objeto, NaN/Infinito, negativo, mais de 2 casas decimais
 // (a coluna arredondaria em silêncio) e acima do teto da coluna. O percentual (PERCENT) vai de 0 a 100.
+// B-SEG-ROTAS-ESCOPO-PATIO (D-1, dinheiro) — no máximo 2 casas medidas sobre o TEXTO do número, sem tolerância
+// numérica: "0.290000001" recusa em vez de virar 0,29 em silêncio; zeros à direita seguem livres ("10.500").
+const AT_MOST_TWO_DECIMALS = /^[+-]?(?:\d+(?:\.\d{0,2}0*)?|\.\d{1,2}0*)$/;
+
 export function parseSheetItemValue(value: unknown, pricingMode?: PricingMode): number {
   if (value === undefined || value === null || (typeof value === "string" && value.trim() === "")) {
     throw new YardPriceSheetError(400, "YARD_PRICE_SHEET_INVALID", "required_field", "value is required.");
   }
   let parsed: number;
+  let decimalText: string;
   if (typeof value === "number") {
     parsed = value;
+    decimalText = String(value);
   } else if (typeof value === "string" && /^[+-]?(\d+(\.\d*)?|\.\d+)$/.test(value.trim())) {
     parsed = Number(value.trim());
+    decimalText = value.trim();
   } else {
     throw invalidValue("value must be a number.");
   }
   if (!Number.isFinite(parsed) || parsed < 0) {
     throw invalidValue("value must be a number greater than or equal to zero.");
   }
-  if (Math.abs(parsed * 100 - Math.round(parsed * 100)) > 1e-6) {
+  if (!AT_MOST_TWO_DECIMALS.test(decimalText)) {
     throw invalidValue("value must have at most 2 decimal places.");
   }
   if (parsed > SHEET_ITEM_VALUE_MAX) {

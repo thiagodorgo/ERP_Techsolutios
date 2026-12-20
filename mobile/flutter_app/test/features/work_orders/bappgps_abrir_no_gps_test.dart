@@ -4,12 +4,13 @@
 // O plugin nativo não existe no `flutter_test`: todo teste de tela injeta um
 // fake pelo `navigationLauncherProvider`; nenhum `launchUrl` real roda aqui.
 //
-// CA-EM1: além de nenhum botão "Mapa" na barra do detalhe (A/B/C), a navegação
+// B-APP-TEMAS: o app de campo tem um layout só; os testes que rodavam nas 3
+// aparências (A/B/C) rodam nos 3 temas (claro, escuro, alto contraste).
+//
+// CA-EM1: além de nenhum botão "Mapa" na barra do detalhe, a navegação
 // inferior do técnico não mostra mais a aba "Mapa" — e o resto continua.
 import 'dart:async';
 
-import 'package:erp_techsolutions_mobile/core/appearance/app_appearance.dart';
-import 'package:erp_techsolutions_mobile/core/appearance/app_appearance_providers.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_repository.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_session.dart';
 import 'package:erp_techsolutions_mobile/core/location/gps_service.dart';
@@ -44,6 +45,13 @@ const _tenant = 'tenant-abrirgps';
 const _user = 'user-abrirgps';
 const _wo = 'wo-abrirgps';
 const _org = 'Org Abrir GPS';
+
+/// Os 3 temas do app de campo (B-APP-TEMAS), no lugar das antigas aparências.
+final _temas = <String, ThemeData Function()>{
+  'claro': ErpMobileTheme.light,
+  'escuro': ErpMobileTheme.dark,
+  'alto contraste': ErpMobileTheme.highContrast,
+};
 
 const _todas = [
   'work_orders:read',
@@ -139,12 +147,7 @@ class _Mundo {
         {'type': a.type, ...Map.of(a.payload)..remove('occurred_at')},
   ];
 
-  Widget app({
-    NavigationLauncher? nav,
-    AppAppearance detalhe = AppAppearance.a,
-    AppAppearance execucao = AppAppearance.a,
-    String? initial,
-  }) {
+  Widget app({NavigationLauncher? nav, ThemeData? tema, String? initial}) {
     final router = GoRouter(
       initialLocation: initial ?? '/work-orders/$_wo',
       routes: [
@@ -183,16 +186,10 @@ class _Mundo {
         gpsAvailableProvider.overrideWith((_) async => true),
         if (nav != null) navigationLauncherProvider.overrideWithValue(nav),
         if (offline) networkStatusProvider.overrideWith(_Offline.new),
-        screenAppearanceProvider(
-          kDetalheOsAppearanceKey,
-        ).overrideWithValue(AsyncValue.data(detalhe)),
-        screenAppearanceProvider(
-          kExecucaoGuinchoAppearanceKey,
-        ).overrideWithValue(AsyncValue.data(execucao)),
       ],
       child: MaterialApp.router(
         debugShowCheckedModeBanner: false,
-        theme: ErpMobileTheme.light(),
+        theme: tema ?? ErpMobileTheme.light(),
         routerConfig: router,
       ),
     );
@@ -211,32 +208,17 @@ Future<void> _telaQuieto(WidgetTester t, Size size) async {
   await t.pumpAndSettle();
 }
 
-/// Na aparência C o destinto fica dentro da linha expansível "Endereço"
-/// (`detalhe-os-linha-endereco`) — só o conteúdo, nunca o `meta` (A5 do plano).
-/// A e B montam o cartão `DetalheOsLocalCard` já aberto; só a C precisa abrir.
-Future<void> _abreDestinoNaC(WidgetTester t, AppAppearance ap) async {
-  if (ap != AppAppearance.c) return;
-  final linha = find.byKey(const Key('detalhe-os-linha-endereco'));
-  await t.ensureVisible(linha);
-  await t.pumpAndSettle();
-  await t.tap(linha);
-  await t.pumpAndSettle();
-}
-
 void main() {
   // -------------------------------------------------------------------------
   // T-04 · CA-04 (tela) — sem destino: botão desligado com o apoio exato
   // -------------------------------------------------------------------------
   group('T-04 · CA-04 sem destino na tela', () {
-    for (final ap in AppAppearance.values) {
-      testWidgets('${ap.letter}: o botão fica desligado com o apoio', (
-        t,
-      ) async {
+    for (final ap in _temas.keys) {
+      testWidgets('$ap: o botão fica desligado com o apoio', (t) async {
         await _telaQuieto(t, const Size(390, 1800));
         final m = _Mundo(_order(WorkOrderStatus.dispatched, address: '   '));
-        await t.pumpWidget(m.app(detalhe: ap));
+        await t.pumpWidget(m.app(tema: _temas[ap]!()));
         await t.pumpAndSettle();
-        await _abreDestinoNaC(t, ap);
         final botao = find.byKey(const Key('abrir-gps-coleta'));
         expect(botao, findsOneWidget);
         expect(
@@ -266,7 +248,7 @@ void main() {
         _order(WorkOrderStatus.enRoute, lat: -23.561414, lng: -46.655881),
       );
       final fake = _FakeNav(answer: NavigationLaunchResult.noApp);
-      await t.pumpWidget(m.app(detalhe: AppAppearance.a, nav: fake));
+      await t.pumpWidget(m.app(nav: fake));
       await t.pumpAndSettle();
       await _tocar(t, find.byKey(const Key('abrir-gps-coleta')));
       expect(fake.calls, 1);
@@ -280,7 +262,7 @@ void main() {
       );
       final gate = Completer<void>();
       final fake = _FakeNav(gate: gate);
-      await t.pumpWidget(m.app(detalhe: AppAppearance.a, nav: fake));
+      await t.pumpWidget(m.app(nav: fake));
       await t.pumpAndSettle();
       final botao = find.byKey(const Key('abrir-gps-coleta'));
       await t.ensureVisible(botao);
@@ -297,21 +279,20 @@ void main() {
   });
 
   // -------------------------------------------------------------------------
-  // T-07 · CA-07 — o lugar certo (detalhe e check-in nas 3 aparências)
+  // T-07 · CA-07 — o lugar certo (detalhe e check-in nos 3 temas)
   // -------------------------------------------------------------------------
   group('T-07 · CA-07 lugar certo no detalhe', () {
-    for (final ap in AppAppearance.values) {
+    for (final ap in _temas.keys) {
       for (final status in const [
         WorkOrderStatus.scheduled,
         WorkOrderStatus.dispatched,
         WorkOrderStatus.enRoute,
       ]) {
-        testWidgets('${ap.letter}: ${status.name} mostra o botão', (t) async {
+        testWidgets('$ap: ${status.name} mostra o botão', (t) async {
           await _telaQuieto(t, const Size(390, 1800));
           final m = _Mundo(_order(status, lat: -23.561414, lng: -46.655881));
-          await t.pumpWidget(m.app(detalhe: ap));
+          await t.pumpWidget(m.app(tema: _temas[ap]!()));
           await t.pumpAndSettle();
-          await _abreDestinoNaC(t, ap);
           expect(find.byKey(const Key('abrir-gps-coleta')), findsOneWidget);
         });
       }
@@ -320,12 +301,11 @@ void main() {
         WorkOrderStatus.completed,
         WorkOrderStatus.cancelled,
       ]) {
-        testWidgets('${ap.letter}: ${status.name} esconde o botão', (t) async {
+        testWidgets('$ap: ${status.name} esconde o botão', (t) async {
           await _telaQuieto(t, const Size(390, 1800));
           final m = _Mundo(_order(status, lat: -23.561414, lng: -46.655881));
-          await t.pumpWidget(m.app(detalhe: ap));
+          await t.pumpWidget(m.app(tema: _temas[ap]!()));
           await t.pumpAndSettle();
-          await _abreDestinoNaC(t, ap);
           expect(find.byKey(const Key('abrir-gps-coleta')), findsNothing);
         });
       }
@@ -333,14 +313,14 @@ void main() {
   });
 
   group('T-07 · CA-07 lugar certo no check-in', () {
-    for (final ap in AppAppearance.values) {
-      testWidgets('${ap.letter}: Em rota mostra; No local esconde', (t) async {
+    for (final ap in _temas.keys) {
+      testWidgets('$ap: Em rota mostra; No local esconde', (t) async {
         await _telaQuieto(t, const Size(390, 1800));
         final m = _Mundo(
           _order(WorkOrderStatus.enRoute, lat: -23.561414, lng: -46.655881),
         );
         await t.pumpWidget(
-          m.app(initial: '/work-orders/$_wo/execute', execucao: ap),
+          m.app(initial: '/work-orders/$_wo/execute', tema: _temas[ap]!()),
         );
         await t.pumpAndSettle();
         expect(find.byKey(const Key('abrir-gps-checkin')), findsOneWidget);
@@ -348,7 +328,7 @@ void main() {
         await t.pumpWidget(
           _Mundo(
             _order(WorkOrderStatus.arrived, lat: -23.561414, lng: -46.655881),
-          ).app(initial: '/work-orders/$_wo/execute', execucao: ap),
+          ).app(initial: '/work-orders/$_wo/execute', tema: _temas[ap]!()),
         );
         await t.pumpAndSettle();
         expect(find.byKey(const Key('abrir-gps-checkin')), findsNothing);
@@ -363,7 +343,7 @@ void main() {
         _order(WorkOrderStatus.enRoute, lat: -23.561414, lng: -46.655881),
         offline: true,
       );
-      await t.pumpWidget(m.app(detalhe: AppAppearance.a));
+      await t.pumpWidget(m.app());
       await t.pumpAndSettle();
       final botao = find.byKey(const Key('abrir-gps-coleta'));
       expect(botao, findsOneWidget);
@@ -383,7 +363,7 @@ void main() {
         _order(WorkOrderStatus.enRoute, lat: -23.561414, lng: -46.655881),
       );
       final fake = _FakeNav();
-      await t.pumpWidget(m.app(detalhe: AppAppearance.a, nav: fake));
+      await t.pumpWidget(m.app(nav: fake));
       await t.pumpAndSettle();
       await _tocar(t, find.byKey(const Key('abrir-gps-coleta')));
       expect(fake.calls, 1);
@@ -395,11 +375,7 @@ void main() {
         _order(WorkOrderStatus.enRoute, lat: -23.561414, lng: -46.655881),
       );
       await t.pumpWidget(
-        m2.app(
-          initial: '/work-orders/$_wo/execute',
-          execucao: AppAppearance.a,
-          nav: fake,
-        ),
+        m2.app(initial: '/work-orders/$_wo/execute', nav: fake),
       );
       await t.pumpAndSettle();
       await _tocar(t, find.byKey(const Key('abrir-gps-checkin')));
@@ -412,11 +388,9 @@ void main() {
   // T-09 · CA-09 — alvo ≥ 48 dp e rótulo semântico
   // -------------------------------------------------------------------------
   group('T-09 · CA-09 alvo e semântica', () {
-    for (final ap in AppAppearance.values) {
+    for (final ap in _temas.keys) {
       for (final largura in const [360, 390]) {
-        testWidgets('${ap.letter}: alvo ≥ 48 dp em $largura de largura', (
-          t,
-        ) async {
+        testWidgets('$ap: alvo ≥ 48 dp em $largura de largura', (t) async {
           await _telaQuieto(t, Size(largura.toDouble(), 1800));
           final m = _Mundo(
             _order(
@@ -425,9 +399,8 @@ void main() {
               lng: -46.655881,
             ),
           );
-          await t.pumpWidget(m.app(detalhe: ap));
+          await t.pumpWidget(m.app(tema: _temas[ap]!()));
           await t.pumpAndSettle();
-          await _abreDestinoNaC(t, ap);
           final botao = find.byKey(const Key('abrir-gps-coleta'));
           expect(botao, findsOneWidget);
           expect(t.getSize(botao).height, greaterThanOrEqualTo(48));
@@ -441,15 +414,13 @@ void main() {
   // CA-EM1 — nenhuma entrada para /field-map no técnico
   // -------------------------------------------------------------------------
   group('CA-EM1 sem entrada para /field-map', () {
-    for (final ap in AppAppearance.values) {
-      testWidgets('${ap.letter}: sem botão "Mapa" na barra do detalhe', (
-        t,
-      ) async {
+    for (final ap in _temas.keys) {
+      testWidgets('$ap: sem botão "Mapa" na barra do detalhe', (t) async {
         await _telaQuieto(t, const Size(390, 1800));
         final m = _Mundo(
           _order(WorkOrderStatus.dispatched, lat: -23.561414, lng: -46.655881),
         );
-        await t.pumpWidget(m.app(detalhe: ap));
+        await t.pumpWidget(m.app(tema: _temas[ap]!()));
         await t.pumpAndSettle();
         expect(find.byKey(const Key('work-order-map-action')), findsNothing);
         expect(
