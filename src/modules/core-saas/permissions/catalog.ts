@@ -893,6 +893,7 @@ const M09_FOUNDATION_PERMISSIONS_BY_LEGACY_ROLE = {
     "provider_vehicles:read",
     "provider_vehicles:create",
     "provider_vehicles:update",
+    "screen:registry.providerVehicles",
   ],
 } as const satisfies Partial<Record<LegacyAccessRole, readonly Permission[]>>;
 

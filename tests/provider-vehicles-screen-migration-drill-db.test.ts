@@ -18,6 +18,7 @@ const ROLES = [
   "legacy_unit_manager",
   "legacy_unit_authority_manager",
   "legacy_finance",
+  "legacy_complement_transport_authorizations",
 ] as const;
 
 test("B-LEG-M09-07: migração da tela de reboques é transacional, aditiva e idempotente", async () => {
@@ -65,7 +66,7 @@ test("B-LEG-M09-07: catálogo aplicado contém a permissão da tela de reboques"
       PERMISSION,
     );
     assert.deepEqual(rows.map((row) => row.role), [...ROLES].sort());
-    assert.equal(rows.length, 11, "a tela é concedida aos onze papéis exatos do plano");
+    assert.equal(rows.length, 12, "a tela é concedida aos doze papéis exatos autorizados");
   } finally {
     await client.end();
     await db.$disconnect();

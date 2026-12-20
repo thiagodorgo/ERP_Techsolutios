@@ -18,7 +18,8 @@ WHERE r.tenant_id IS NULL
     'super_admin', 'platform_admin', 'tenant_admin',
     'legacy_consultation', 'legacy_management_consultation', 'legacy_yard_operator',
     'legacy_release_operator', 'legacy_yard_supervisor', 'legacy_unit_manager',
-    'legacy_unit_authority_manager', 'legacy_finance'
+    'legacy_unit_authority_manager', 'legacy_finance',
+    'legacy_complement_transport_authorizations'
   )
   AND p.key = 'screen:registry.providerVehicles'
 ON CONFLICT (role_id, permission_id) DO NOTHING;

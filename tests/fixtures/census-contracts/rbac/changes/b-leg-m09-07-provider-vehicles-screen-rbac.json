@@ -14,6 +14,7 @@
     { "kind": "grant", "role": "legacy_yard_supervisor", "permission": "screen:registry.providerVehicles", "after": "screen:registry.suppliers" },
     { "kind": "grant", "role": "legacy_unit_manager", "permission": "screen:registry.providerVehicles", "after": "screen:registry.suppliers" },
     { "kind": "grant", "role": "legacy_unit_authority_manager", "permission": "screen:registry.providerVehicles", "after": "screen:registry.suppliers" },
-    { "kind": "grant", "role": "legacy_finance", "permission": "screen:registry.providerVehicles", "after": "screen:registry.suppliers" }
+    { "kind": "grant", "role": "legacy_finance", "permission": "screen:registry.providerVehicles", "after": "screen:registry.suppliers" },
+    { "kind": "grant", "role": "legacy_complement_transport_authorizations", "permission": "screen:registry.providerVehicles", "after": "provider_vehicles:update" }
   ]
 }
