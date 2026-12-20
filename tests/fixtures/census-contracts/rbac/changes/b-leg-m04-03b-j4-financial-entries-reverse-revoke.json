@@ -5,6 +5,7 @@
   "decisionRef": "B-J4-FINANCEIRO-DIA",
   "operations": [
     { "kind": "revoke", "role": "super_admin", "permission": "financial_entries:reverse", "supersedes": "b-leg-m04-03b-financial-entries-reverse" },
-    { "kind": "revoke", "role": "platform_admin", "permission": "financial_entries:reverse", "supersedes": "b-leg-m04-03b-financial-entries-reverse" }
+    { "kind": "revoke", "role": "platform_admin", "permission": "financial_entries:reverse", "supersedes": "b-leg-m04-03b-financial-entries-reverse" },
+    { "kind": "catalog-only", "key": "financial_entries:reverse", "after": "financial_entries:update" }
   ]
 }

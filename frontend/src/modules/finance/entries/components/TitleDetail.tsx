@@ -102,7 +102,7 @@ export function TitleDetail({
         ) : null}
       </div>
       {canDelete && hasActiveBaixa ? (
-        <p id={`trava-titulo-${title.id}`} style={{ fontSize: 12, color: "#64748B", margin: 0 }}>
+        <p id={`trava-titulo-${title.id}`} style={{ fontSize: 12, color: "var(--text-muted)", margin: 0 }}>
           Há uma baixa ativa neste título. Estorne a baixa antes de excluir o título.
         </p>
       ) : null}
