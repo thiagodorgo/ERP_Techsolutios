@@ -1,27 +1,39 @@
-import { randomUUID } from "node:crypto";
-
 import { env } from "../../config/env.js";
 import { parseStockCapDays, stockCappedDueCents, stockDays, stockIntegralDueCents } from "../charging/charge.stock.js";
 import { centsToMoney } from "../charging/charge.validators.js";
 import { resolveActorAccessScope, type UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
 import { RlsUserAccessScopeRepository } from "../core-saas/repositories/user-access-scope.repository.js";
 import { buildReportExport } from "./report.export.js";
+import { ExportJobStore, ImmediateExportExecutor, type ExportExecutor } from "./report.export-jobs.js";
 import { InMemoryReportRepository, PrismaReportRepository, type ReportRepository } from "./report.repository.js";
-import type { FinancialReportFilters, ReportActor, ReportExportFile, ReportExportFormat, StockAgingBin, StockAgingTotal, StockOrder, StockProcessRow, StockReportFilters, StockReportItem, StockReportResult } from "./report.types.js";
+import { FINANCIAL_VIEW_PROFILES, type FinancialReportFilters, type FinancialReportSpec, type ReportActor, type ReportExportFile, type ReportExportFormat, type StockAgingBin, type StockAgingTotal, type StockOrder, type StockProcessRow, type StockReportFilters, type StockReportItem, type StockReportResult } from "./report.types.js";
 import { ReportError } from "./report.types.js";
 
 export const SYNC_EXPORT_LIMIT = 10_000;
 export const EXPORT_PAGE_SIZE = 2_000;
 export const JOB_TTL_MS = 15 * 60_000;
 
-type ExportJob = { tenantId: string; userId: string; status: "queued" | "ready" | "failed"; expiresAt: number; file?: ReportExportFile };
+type AccessScope = { readonly organizationWide: boolean; readonly branchIds: ReadonlySet<string>; readonly yardIds: ReadonlySet<string>; readonly teamIds: ReadonlySet<string>; readonly authorityIds: ReadonlySet<string> };
 
 export class ReportService {
-  private readonly jobs = new Map<string, ExportJob>();
-  constructor(private readonly repository: ReportRepository, private readonly accessScopes?: UserAccessScopeReader) {}
+  private readonly jobs: ExportJobStore;
+  private readonly executor: ExportExecutor;
+  private readonly clock: () => number;
+  constructor(
+    private readonly repository: ReportRepository,
+    private readonly accessScopes?: UserAccessScopeReader,
+    jobs?: ExportJobStore,
+    executor: ExportExecutor = new ImmediateExportExecutor(),
+    clock: () => number = Date.now,
+  ) {
+    this.jobs = jobs ?? new ExportJobStore(clock);
+    this.executor = executor;
+    this.clock = clock;
+  }
 
   async listFinancialTitles(actor: ReportActor, filters: FinancialReportFilters, pagination: { limit: number; offset: number }) {
-    return this.repository.listFinancialTitles(await this.query(actor, filters, pagination));
+    const spec = await this.spec(actor, filters);
+    return this.repository.listFinancialTitles({ ...spec, spec, ...pagination });
   }
 
   // B-LEG-M13-03 F1 — estoque em custódia com dias e saldo devedor. O saldo integral é o MESMO
@@ -76,51 +88,74 @@ export class ReportService {
   }
 
   async requestExport(actor: ReportActor, filters: FinancialReportFilters, format: ReportExportFormat): Promise<{ status: 200; file: ReportExportFile } | { status: 202; jobId: string }> {
-    const count = await this.repository.listFinancialTitles(await this.query(actor, filters, { limit: 1, offset: 0 }));
+    const spec = await this.spec(actor, filters);
+    const count = await this.repository.listFinancialTitles({ ...spec, spec, limit: 1, offset: 0 });
     if (count.total <= SYNC_EXPORT_LIMIT) {
-      const file = await this.generate(actor, filters, format, count.total);
+      const file = await this.generate(actor, spec, format, count.total);
       return { status: 200, file };
     }
-    const jobId = randomUUID();
-    this.jobs.set(jobId, { tenantId: actor.tenantId, userId: actor.userId, status: "queued", expiresAt: Date.now() + JOB_TTL_MS });
-    setImmediate(() => { void this.finishJob(jobId, actor, filters, format, count.total); });
+    const jobId = this.jobs.enqueue(actor.tenantId, actor.userId, "financial_titles");
+    this.executor.schedule(() => this.finishJob(jobId, actor, spec, format, count.total));
     return { status: 202, jobId };
   }
 
   getExport(actor: ReportActor, jobId: string): { status: 202; jobId: string } | { status: 200; file: ReportExportFile } {
-    const job = this.jobs.get(jobId);
-    if (!job || job.expiresAt <= Date.now() || job.tenantId !== actor.tenantId || job.userId !== actor.userId) throw new ReportError(404, "REPORT_EXPORT_NOT_FOUND", "export_not_found", "A exportação não foi encontrada.");
+    const job = this.jobs.get(jobId, actor, "financial_titles");
+    if (!job) throw new ReportError(404, "REPORT_EXPORT_NOT_FOUND", "export_not_found", "A exportação não foi encontrada.");
     if (job.status === "failed") throw new ReportError(503, "REPORT_EXPORT_UNAVAILABLE", "export_failed", "Não foi possível gerar a exportação.");
     return job.status === "ready" && job.file ? { status: 200, file: job.file } : { status: 202, jobId };
   }
 
-  private async finishJob(jobId: string, actor: ReportActor, filters: FinancialReportFilters, format: ReportExportFormat, total: number): Promise<void> {
-    try { const file = await this.generate(actor, filters, format, total); const job = this.jobs.get(jobId); if (job) this.jobs.set(jobId, { ...job, status: "ready", file }); }
-    catch { const job = this.jobs.get(jobId); if (job) this.jobs.set(jobId, { ...job, status: "failed" }); }
+  private async finishJob(jobId: string, actor: ReportActor, spec: FinancialReportSpec, format: ReportExportFormat, total: number): Promise<void> {
+    try {
+      const file = await this.generate(actor, spec, format, total);
+      this.jobs.markReady(jobId, file);
+    } catch {
+      this.jobs.markFailed(jobId);
+    }
   }
 
-  private async generate(actor: ReportActor, filters: FinancialReportFilters, format: ReportExportFormat, total: number): Promise<ReportExportFile> {
+  private async generate(actor: ReportActor, spec: FinancialReportSpec, format: ReportExportFormat, total: number): Promise<ReportExportFile> {
+    const filters = spec;
     const rows = [];
     for (let offset = 0; offset < total; offset += EXPORT_PAGE_SIZE) {
-      const page = await this.repository.listFinancialTitles(await this.query(actor, filters, { limit: Math.min(EXPORT_PAGE_SIZE, total - offset), offset }));
+      const page = await this.repository.listFinancialTitles({ ...spec, spec, limit: Math.min(EXPORT_PAGE_SIZE, total - offset), offset });
       rows.push(...page.items);
     }
-    const file = buildReportExport(format, filters, rows);
-    await this.repository.recordExport(actor.tenantId, actor.userId, { report: "financial_titles", view: filters.view, date_type: filters.dateType, from: filters.from?.toISOString() ?? null, to_exclusive: filters.toExclusive?.toISOString() ?? null, branch_id: filters.branchId ?? null, yard_id: filters.yardId ?? null, format, record_count: file.rowCount });
+    const file = buildReportExport(format, spec, rows);
+    const metadata = { report: "financial_titles", view: spec.view, date_type: spec.dateType, from: spec.from?.toISOString() ?? null, to_exclusive: spec.toExclusive?.toISOString() ?? null, branch_id: spec.branchId ?? null, yard_id: spec.yardId ?? null, uop_id: spec.teamId ?? null, authority_id: spec.authorityId ?? null, format, record_count: file.rowCount };
+    await this.repository.recordExport(actor.tenantId, actor.userId, metadata); // AUDIT_BEFORE_READY
     return file;
   }
 
-  private async query(actor: ReportActor, filters: FinancialReportFilters, pagination: { limit: number; offset: number }) {
+  private async spec(actor: ReportActor, filters: FinancialReportFilters): Promise<FinancialReportSpec> {
     const scope = await this.scope(actor);
     if (filters.branchId && !scope.organizationWide && !scope.branchIds.has(filters.branchId)) forbidden();
     if (filters.yardId && !scope.organizationWide && !scope.yardIds.has(filters.yardId)) forbidden();
-    return { tenantId: actor.tenantId, ...filters, ...pagination, ...(scope.organizationWide ? {} : { allowedBranchIds: [...scope.branchIds], allowedYardIds: [...scope.yardIds], allowedTeamIds: [...scope.teamIds] }) };
+    if (filters.teamId && !scope.organizationWide && !scope.teamIds.has(filters.teamId)) forbidden();
+    if (filters.authorityId && !scope.organizationWide && !scope.authorityIds.has(filters.authorityId)) forbidden();
+    return buildFinancialReportSpec(actor, filters, scope, this.clock);
   }
 
   private scope(actor: ReportActor) {
     if (!this.accessScopes) return Promise.resolve({ organizationWide: true, branchIds: new Set<string>(), yardIds: new Set<string>(), teamIds: new Set<string>(), authorityIds: new Set<string>() });
     return resolveActorAccessScope(this.accessScopes, actor);
   }
+}
+
+export function buildFinancialReportSpec(actor: ReportActor, filters: FinancialReportFilters, scope: AccessScope, clock: () => number = Date.now): FinancialReportSpec {
+  return Object.freeze({
+    tenantId: actor.tenantId,
+    generatedAt: new Date(clock()),
+    ...filters,
+    profile: FINANCIAL_VIEW_PROFILES[filters.view],
+    ...(scope.organizationWide ? {} : {
+      allowedBranchIds: [...scope.branchIds],
+      allowedYardIds: [...scope.yardIds],
+      allowedTeamIds: [...scope.teamIds],
+      allowedAuthorityIds: [...scope.authorityIds], // FINANCIAL_AUTHORITY_SCOPE
+    }),
+  });
 }
 
 const memoryRepository = new InMemoryReportRepository(); let defaultServicePromise: Promise<ReportService> | undefined;
