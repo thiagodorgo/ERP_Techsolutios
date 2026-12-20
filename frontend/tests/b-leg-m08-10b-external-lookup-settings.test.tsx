@@ -82,15 +82,16 @@ test("nao consulta nem renderiza a secao sem tenant_settings update", async () =
   const { TenantProvider } = await import("../src/providers/TenantProvider");
   const { PermissionProvider } = await import("../src/providers/PermissionProvider");
   const { TenantSettingsPage } = await import("../src/modules/settings/pages/TenantSettingsPage");
+  const { ExternalLookupLimitsSection } = await import("../src/modules/settings/components/ExternalLookupLimitsSection");
   setStoredAuthSession(mockSessionForEmail("admin@techsolutions.example"));
   storage.set(
     "erp-techsolutions.active-context",
     JSON.stringify({ tenantId: "tenant", tenantName: "Organizacao", branchId: "branch", branchName: "Filial", role: "Leitor", permissions: ["tenant_settings:read"], enabledModules: [], scope: "tenant" }),
   );
   const html = renderToString(
-    <MemoryRouter><AuthProvider><TenantProvider><PermissionProvider><TenantSettingsPage /></PermissionProvider></TenantProvider></AuthProvider></MemoryRouter>,
+    <MemoryRouter><AuthProvider><TenantProvider><PermissionProvider><TenantSettingsPage /><ExternalLookupLimitsSection context={{ tenantId: "tenant" }} /></PermissionProvider></TenantProvider></AuthProvider></MemoryRouter>,
   );
-  assert.doesNotMatch(html, /Tetos diarios de consulta externa/);
+  assert.doesNotMatch(html, /Tetos diários de consulta externa/);
 });
 
 test("mostra skeleton vazio erro retry e refresh sem apagar linhas", async () => {
