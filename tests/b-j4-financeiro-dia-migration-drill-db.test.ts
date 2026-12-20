@@ -37,7 +37,7 @@ const REVERSE = "financial_entries:reverse";
 
 const connectionString = process.env.DATABASE_URL?.trim();
 const migrationPath = new URL(
-  "../prisma/migrations/20261219090000_j4_financeiro_dia_reverse_only_org_admin/migration.sql",
+  "../prisma/migrations/20261220025405_j4_financeiro_dia_reverse_only_org_admin/migration.sql",
   import.meta.url,
 );
 const migrationSql = readFileSync(migrationPath, "utf8");
