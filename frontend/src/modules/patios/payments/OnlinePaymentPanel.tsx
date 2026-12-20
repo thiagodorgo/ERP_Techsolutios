@@ -17,9 +17,9 @@ const detailGrid: CSSProperties = {
   gap: 12,
   margin: "12px 0",
 };
-const detail: CSSProperties = { margin: 0, padding: 10, borderRadius: 8, background: "#F8FAFC" };
-const term: CSSProperties = { color: "#64748B", fontSize: 12, marginBottom: 4 };
-const value: CSSProperties = { color: "#0F172A", fontSize: 14, fontWeight: 700, margin: 0, overflowWrap: "anywhere" };
+const detail: CSSProperties = { margin: 0, padding: 10, borderRadius: 8, background: "var(--surface-panel-muted)" };
+const term: CSSProperties = { color: "var(--text-secondary)", fontSize: 12, marginBottom: 4 };
+const value: CSSProperties = { color: "var(--text-strong)", fontSize: 14, fontWeight: 700, margin: 0, overflowWrap: "anywhere" };
 
 function statusTone(status: ImpoundPaymentStatus): "default" | "success" | "warning" | "danger" | "info" | "pending" {
   if (status === "settled") return "success";
@@ -37,7 +37,7 @@ function PaymentDetails({ payment }: { readonly payment: ImpoundPayment }) {
     <div data-payment-status={payment.status}>
       <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
         <Badge tone={statusTone(payment.status)}>{impoundPaymentStatusLabel(payment.status)}</Badge>
-        {payment.expiresAt ? <span style={{ color: "#64748B", fontSize: 12 }}>Válida até {formatDateTime(payment.expiresAt)}</span> : null}
+        {payment.status === "pending" && payment.expiresAt ? <span style={{ color: "var(--text-secondary)", fontSize: 12 }}>Válida até {formatDateTime(payment.expiresAt)}</span> : null}
       </div>
 
       {pendingWithoutCode ? (
@@ -53,7 +53,7 @@ function PaymentDetails({ payment }: { readonly payment: ImpoundPayment }) {
         </div>
         <div style={detail}>
           <dt style={term}>Pago</dt>
-          <dd data-testid="pix-pago">{formatCents(payment.paidCents)}</dd>
+          <dd data-testid="pix-pago" style={value}>{formatCents(payment.paidCents)}</dd>
         </div>
         <div style={detail}>
           <dt style={term}>Aplicado</dt>
@@ -62,7 +62,7 @@ function PaymentDetails({ payment }: { readonly payment: ImpoundPayment }) {
         <div style={detail}>
           <dt style={term}>Retido</dt>
           <dd style={value}>{formatCents(payment.heldCents)}</dd>
-          {heldReason ? <small style={{ color: "#92400E" }}>{heldReason}</small> : null}
+          {heldReason ? <small style={{ color: "var(--color-status-warning)" }}>{heldReason}</small> : null}
         </div>
         <div style={detail}>
           <dt style={term}>Devolvido</dt>
@@ -71,7 +71,7 @@ function PaymentDetails({ payment }: { readonly payment: ImpoundPayment }) {
         <div style={detail}>
           <dt style={term}>Pagador</dt>
           <dd style={value}>{payment.payerName || "Não informado"}</dd>
-          {payment.payerDocument ? <small style={{ color: "#64748B" }}>{payment.payerDocument}</small> : null}
+          {payment.payerDocument ? <small style={{ color: "var(--text-secondary)" }}>{payment.payerDocument}</small> : null}
         </div>
         <div style={detail}>
           <dt style={term}>Formas</dt>
@@ -104,7 +104,7 @@ function PixCode({ value: pixCode }: { readonly value: string }) {
           {copied ? <Check size={15} aria-hidden /> : <Clipboard size={15} aria-hidden />} {copied ? "Copiado" : "Copiar"}
         </Button>
       </div>
-      <code style={{ overflowWrap: "anywhere", color: "#0F172A" }}>{pixCode}</code>
+      <code style={{ overflowWrap: "anywhere", color: "var(--text-strong)" }}>{pixCode}</code>
     </div>
   );
 }
@@ -139,7 +139,7 @@ export function OnlinePaymentView({
         <Alert title={error.title} tone={error.denied ? "warning" : "danger"}>
           {error.message}{" "}
           {error.retryable && !payment ? (
-            <Button type="button" size="sm" variant="secondary" onClick={() => void reload()}>
+            <Button type="button" size="sm" variant="secondary" style={{ minHeight: 44 }} onClick={() => void reload()}>
               Tentar de novo
             </Button>
           ) : null}

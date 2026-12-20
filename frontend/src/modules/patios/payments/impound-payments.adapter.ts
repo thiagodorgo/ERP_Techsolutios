@@ -59,7 +59,7 @@ function readUrl(value: unknown): string | null {
   if (typeof value !== "string") return null;
   try {
     const url = new URL(value);
-    return url.protocol === "https:" || url.protocol === "http:" ? value : null;
+    return url.protocol === "https:" ? value : null;
   } catch {
     return null;
   }

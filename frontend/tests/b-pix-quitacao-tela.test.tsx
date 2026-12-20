@@ -242,3 +242,43 @@ test("[CA-R6] quitação manual intacta", async () => {
   assert.match(text(withBoth.container), /A quitação registra o pagamento presencial/);
   await withBoth.unmount();
 });
+
+// fix1012-claude — consertos P1–P4 e P6 da revisão rev1012-claude-1635; cada teste fica vermelho sem o conserto.
+test("[fix1012-P1] painel sem cor hex: só tokens do design system", async () => {
+  const { readFileSync } = await import("node:fs");
+  const source = readFileSync(new URL("../src/modules/patios/payments/OnlinePaymentPanel.tsx", import.meta.url), "utf8");
+  assert.deepEqual(source.match(/#[0-9a-fA-F]{3,8}\b/g) ?? [], [], "cor escrita em hex no painel");
+});
+
+test("[fix1012-P2] valor pago usa o mesmo estilo dos demais valores", async () => {
+  const view = await mount(h(OnlinePaymentView, { payment: adaptedPayment(), history: [], loading: false, loaded: true, error: null, reload: () => undefined }));
+  const valor = byTestId(view.container, "pix-valor");
+  const pago = byTestId(view.container, "pix-pago");
+  assert.ok(valor && pago);
+  assert.deepEqual(propsOf(pago).style, propsOf(valor).style, "pix-pago com o mesmo estilo de pix-valor");
+  await view.unmount();
+});
+
+test("[fix1012-P3] 'Tentar de novo' tem alvo de 44 px", async () => {
+  const error = { title: "Não foi possível carregar a cobrança", message: "Não foi possível carregar a cobrança agora.", retryable: true, denied: false };
+  const view = await mount(h(OnlinePaymentView, { payment: null, history: [], loading: false, loaded: true, error, reload: () => undefined }));
+  const retry = button(view.container, /Tentar de novo/);
+  assert.ok(retry, "botão Tentar de novo");
+  const style = (propsOf(retry).style ?? {}) as { minHeight?: number };
+  assert.ok((style.minHeight ?? 0) >= 44, `minHeight ${style.minHeight}`);
+  await view.unmount();
+});
+
+test("[fix1012-P4] 'Válida até' só aparece em cobrança pendente", async () => {
+  for (const status of ["pending", "settled", "expired", "funds_held", "cancelled", "reversed", "disputed", "cancel_requested", "paid"]) {
+    const view = await mount(h(OnlinePaymentView, { payment: adaptedPayment({ status }), history: [], loading: false, loaded: true, error: null, reload: () => undefined }));
+    assert.equal(/Válida até/.test(text(view.container)), status === "pending", status);
+    await view.unmount();
+  }
+});
+
+test("[fix1012-P6] link de pagamento só com https", () => {
+  assert.equal(adaptedPayment({ payUrl: "http://pagamento.exemplo.invalid/c/1" }).payUrl, null);
+  assert.equal(adaptedPayment({ payUrl: "javascript:alert(1)" }).payUrl, null);
+  assert.equal(adaptedPayment({ payUrl: "https://pagamento.exemplo.invalid/c/1" }).payUrl, "https://pagamento.exemplo.invalid/c/1");
+});
