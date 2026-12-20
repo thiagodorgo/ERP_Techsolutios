@@ -195,6 +195,18 @@ function installFetch(state: ServerState) {
     if (method !== "GET") return apiError(405, "metodo_nao_previsto");
     if (path === `/impound-processes/${PROCESS_A}`) return json(200, { data: processData(PROCESS_A, "yard-1") });
     if (path === `/impound-processes/${PROCESS_B}`) return json(200, { data: processData(PROCESS_B, "yard-2") });
+    if (/^\/impound-processes\/[^/]+\/issuing-letterhead$/.test(path)) {
+      return json(200, {
+        data: {
+          source: "BRANCH",
+          displayName: path.includes(PROCESS_B) ? "Pátio Exemplo B" : "Pátio Exemplo",
+          cnpj: FILIAL.cnpj,
+          phone: FILIAL.phone,
+          companyEmail: FILIAL.companyEmail,
+          address: { postalCode: FILIAL.postalCode, street: FILIAL.street, number: FILIAL.number, district: FILIAL.district, city: FILIAL.city, state: FILIAL.state },
+        },
+      });
+    }
     const byYard = /^\/branches\/logo-by-yard\/([^/]+)$/.exec(path);
     if (byYard) {
       if (state.logoStatus !== 200) return apiError(state.logoStatus, state.logoStatus === 404 ? "logo_not_found" : "logo_error");
@@ -318,7 +330,8 @@ test("T-logo-web-01: cadastros negados (403) e rota binária 200 — o modal do 
   decodeMode = "auto";
   const view = await mount(dossieModal());
   await settle();
-  assert.equal(calls.filter((call) => call === "GET /yards/yard-1").length > 0, true, "o cadastro do pátio foi tentado (e negado)");
+  assert.deepEqual(calls.filter((call) => call.endsWith("/issuing-letterhead")), [`GET /impound-processes/${PROCESS_A}/issuing-letterhead`]);
+  assert.equal(calls.some((call) => /^GET \/(yards|branches)\/[^/]+$/.test(call)), false, "nenhum cadastro é consultado");
   assert.deepEqual(binaryCalls(), ["GET /branches/logo-by-yard/yard-1"], "uma busca binária pelo carregador do logo");
   assert.deepEqual(registryBinaryCalls(), [], "nenhuma busca binária pelo cadastro");
   const [printDoc] = dossiePrint();
@@ -326,11 +339,11 @@ test("T-logo-web-01: cadastros negados (403) e rota binária 200 — o modal do 
   const [logo] = logos(printDoc);
   assert.ok(logo, "o dossiê impresso traz a imagem mesmo sem o cadastro da filial");
   assert.equal(logo.getAttribute("src"), "blob:logo-1");
-  assert.equal(logo.getAttribute("alt"), "Logo do emitente", "sem cadastro, o alt não inventa nome de filial");
+  assert.equal(logo.getAttribute("alt"), "Logo de Pátio Exemplo");
   const head = all(printDoc, (el) => el.getAttribute("data-doc-letterhead") !== null)[0];
-  assert.equal(head?.getAttribute("data-doc-letterhead"), "organizacao");
-  assert.match(text(head), new RegExp(ORG_NAME), "o nome da organização continua no cabeçalho");
-  assert.doesNotMatch(text(printDoc), /CNPJ 11\.222|Pátio Exemplo</, "nenhum dado cadastral fabricado");
+  assert.equal(head?.getAttribute("data-doc-letterhead"), "filial");
+  assert.match(text(head), /Pátio Exemplo/);
+  assert.match(text(printDoc), /CNPJ 11\.222\.333\/0001-81/, "o timbre estreito traz o dado autorizado");
   assert.ok(calls.every((call) => call.startsWith("GET ")), "só leituras");
   await view.unmount();
 });
@@ -346,11 +359,10 @@ test("T-logo-web-01: cadastros negados (403) e rota binária 200 — a notifica�
     const [logo] = logos(view.container);
     assert.ok(logo, `a notificação traz a imagem sem o cadastro (nome: ${fallbackName ?? "ausente"})`);
     assert.equal(logo.getAttribute("src"), "blob:logo-1");
-    assert.equal(logo.getAttribute("alt"), "Logo do emitente");
+    assert.equal(logo.getAttribute("alt"), "Logo de Pátio Exemplo");
     const head = all(view.container, (el) => el.getAttribute("data-doc-letterhead") !== null)[0];
-    assert.equal(head?.getAttribute("data-doc-letterhead"), "organizacao");
-    if (fallbackName) assert.match(text(head), new RegExp(fallbackName));
-    else assert.equal(all(head, (el) => el.localName === "p").length, 0, "sem nome, nenhum bloco de texto vazio");
+    assert.equal(head?.getAttribute("data-doc-letterhead"), "filial");
+    assert.match(text(head), /Pátio Exemplo/);
     assert.equal(isDisabled(byAria(view.container, "Imprimir notificação")), false, "decidida a marca, Imprimir libera");
     assert.ok(calls.every((call) => call.startsWith("GET ")), "só leituras: carregar o logo não envia notificação");
     await view.unmount();
@@ -425,7 +437,8 @@ test("T-logo-web-02: notificação — logo pendente de decode bloqueia Imprimir
   await settle();
   assert.deepEqual(binaryCalls(), ["GET /branches/logo-by-yard/yard-1"], "uma busca da imagem pelo carregador");
   assert.deepEqual(registryBinaryCalls(), [], "o cadastro em modo external não busca imagem");
-  assert.ok(calls.includes("GET /branches/fil-a"), "o cadastro segue sendo lido para os textos");
+  assert.ok(calls.includes(`GET /impound-processes/${PROCESS_A}/issuing-letterhead`), "o texto vem da leitura estreita");
+  assert.ok(!calls.includes("GET /branches/fil-a"), "o cadastro não é lido para o timbre");
   assert.deepEqual([...pendingDecodes.keys()], ["blob:logo-1"], "a decodificação está pendente");
   assert.equal(isDisabled(byAria(view.container, "Imprimir notificação")), true, "logo pendente: Imprimir bloqueado");
   assert.equal(logos(view.container).length, 0, "nenhuma imagem antes de decodificar");
@@ -473,7 +486,7 @@ test("T-logo-web-02: 404, 500 e erro de decode liberam a impressão sem imagem; 
     assert.deepEqual(binaryCalls(), ["GET /branches/logo-by-yard/yard-1"], `${label}: uma tentativa, sem nova tentativa automática`);
     assert.equal(logos(view.container).length, 0, `${label}: sem imagem`);
     assert.equal(isDisabled(byAria(view.container, "Imprimir notificação")), false, `${label}: a impressão não fica presa`);
-    assert.match(text(view.container), new RegExp(ORG_NAME), `${label}: o nome da organização como antes`);
+    assert.match(text(view.container), /Pátio Exemplo/, `${label}: o timbre textual independe da imagem`);
     if (label === "decode") assert.deepEqual(revokedUrls, ["blob:logo-1"], "decode falhou: a URL criada é revogada");
     else assert.deepEqual(createdUrls, [], `${label}: nenhuma URL criada`);
     await view.unmount();

@@ -118,7 +118,9 @@ export function hasBranchLogo(item: BranchItem): boolean {
 }
 
 /** Endereço de uma linha para o detalhe (nunca inventa parte ausente — D-007). */
-export function formatBranchAddress(item: BranchItem): string | null {
+export type BranchAddressFields = Pick<BranchItem, "street" | "number" | "district" | "city" | "state" | "postalCode">;
+
+export function formatBranchAddress(item: BranchAddressFields): string | null {
   const street = [item.street, item.number].filter(Boolean).join(", ");
   const parts = [street, item.district, [item.city, item.state].filter(Boolean).join("/")].filter(Boolean);
   const cep = item.postalCode ? `CEP ${maskCep(item.postalCode)}` : null;
