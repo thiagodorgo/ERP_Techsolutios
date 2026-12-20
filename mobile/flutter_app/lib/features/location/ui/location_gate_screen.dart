@@ -9,6 +9,7 @@ import '../../../core/location/location_notice_texts.dart';
 import '../../../core/sync/sync_providers.dart';
 import '../../../shared/theme/ps_cores.dart';
 import '../../../shared/ui/mobile_kit.dart';
+import 'location_consent_screen.dart' show locationConsentProcessorsText;
 import 'location_consent_view.dart';
 
 // B-LOC-GATE-APP — a tela do portão de localização (maquete aprovada
@@ -110,7 +111,11 @@ class _LocationGateScreenState extends ConsumerState<LocationGateScreen> {
                     key: const Key('location-gate-status'),
                     icon: _statusIcon(gate),
                     title: _statusText(gate),
-                    subtitle: '',
+                    // O aceite acontece aqui: o aviso de operadores (P7,
+                    // B-MAPA-AWS-08) fica à vista antes do "Li e aceito".
+                    subtitle: gate.status == LocationGateStatus.avisoPendente
+                        ? locationConsentProcessorsText
+                        : '',
                   ),
                 ),
                 if (label != null) ...[
@@ -385,6 +390,8 @@ String _statusText(LocationGateState gate) => switch (gate.status) {
 IconData _statusIcon(LocationGateState gate) {
   final consent = gate.consentStatus;
   return switch (gate.status) {
+    LocationGateStatus.avisoPendente when _noticeTextChanged(consent) =>
+      Icons.info_outline,
     LocationGateStatus.avisoPendente when consent?.needsReconfirm ?? false =>
       Icons.business_outlined,
     LocationGateStatus.avisoPendente
@@ -405,13 +412,18 @@ IconData _statusIcon(LocationGateState gate) {
   };
 }
 
+/// Aceito com um texto de aviso que não é mais o vigente (P-MAPA-2=A). Vem
+/// antes do "não registrou": o store também marca este caso para reaceite.
+bool _noticeTextChanged(LocationConsentStatus? consent) =>
+    consent?.granted == true &&
+    consent?.textVersion != locationConsentTextVersion;
+
 String _noticePendingText(LocationConsentStatus? consent) {
+  if (_noticeTextChanged(consent)) {
+    return 'O aviso de localização mudou. Leia e aceite para continuar.';
+  }
   if (consent?.needsReconfirm ?? false) {
     return 'Sua organização não registrou o aceite anterior. Aceite de novo.';
-  }
-  if (consent?.granted == true &&
-      consent?.textVersion != locationConsentTextVersion) {
-    return 'O aviso de localização mudou. Leia e aceite para continuar.';
   }
   if (consent?.kind == LocationConsentDecisionKind.revoked ||
       consent?.kind == LocationConsentDecisionKind.declined) {

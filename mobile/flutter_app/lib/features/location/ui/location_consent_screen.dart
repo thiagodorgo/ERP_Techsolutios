@@ -451,6 +451,13 @@ class _OrganizationView {
 /// A linha de estado da organização (§2.4 do plano v2; "Aceite retirado" e
 /// "Aviso não aceito" moram no cartão da decisão, E2.6).
 String locationConsentOrganizationLine(LocationConsentStatus status) {
+  // Aceito com o aviso anterior (P-MAPA-2=A): o motivo é o aviso novo, não a
+  // organização (que registrou a decisão anterior).
+  if (status.needsReconfirm &&
+      status.granted &&
+      status.textVersion != locationConsentTextVersion) {
+    return 'O aviso de localização mudou. Aceite de novo na entrada do app.';
+  }
   if (status.needsReconfirm) {
     return 'Confirme de novo: a sua organização não registrou a decisão anterior.';
   }
