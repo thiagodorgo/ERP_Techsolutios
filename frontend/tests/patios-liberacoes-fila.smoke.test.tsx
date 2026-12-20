@@ -6,7 +6,7 @@ import { renderToString } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 
 import { DenseTable } from "../src/components/dense-list";
-import { buildReleaseQueueColumns } from "../src/modules/patios/release/release-queue.columns";
+import { buildReleaseQueueColumns, ReleaseQueueRows } from "../src/modules/patios/release/release-queue.columns";
 import { filterReleaseQueueRows } from "../src/modules/patios/release/pages/LiberacoesPage";
 import type { ProcessListItem } from "../src/modules/patios/processes/processes.types";
 
@@ -178,4 +178,29 @@ test("liberações: busca usa os campos operacionais e preserva alerta e abrir d
   );
   assert.match(html, /Restrição ativa registrada/);
   assert.match(html, /Abrir dossiê/);
+});
+
+test("liberações: em celular (A-01) a fila tem cartões com identificação, colunas principais e abrir dossiê de 44px", () => {
+  const yards = new Map([["yard-01", "Pátio Centro"]]);
+  const html = renderToString(
+    <MemoryRouter>
+      <ReleaseQueueRows rows={[RELEASE_ROW]} columns={buildReleaseQueueColumns(yards)} yardNameById={yards} sort={null} onSort={() => undefined} />
+    </MemoryRouter>,
+  );
+  // A tabela segue para o desktop; o app.css esconde `.ui-table-wrap` abaixo de 768px e mostra `.work-orders-mobile-list`.
+  assert.match(html, /class="ui-table-wrap"/);
+  const start = html.indexOf('class="work-orders-mobile-list"');
+  assert.ok(start >= 0, "a fila tem representação móvel (.work-orders-mobile-list)");
+  const mobile = html.slice(start);
+  assert.match(mobile, /data-release-mobile-card="processo-liberacao-01"/);
+  for (const value of ["ABC1D23", "Volkswagen", "Gol", "Prata", "P••••• S••••••", "LAC-77", "REM-0042", "Pátio Centro", "Autoridade Municipal", "Liberação em andamento"]) {
+    assert.match(mobile, new RegExp(value), `cartão móvel mostra ${value}`);
+  }
+  assert.match(mobile, /Restrição ativa registrada/);
+  const link = /<a[^>]*href="\/patios\/processos\/processo-liberacao-01"[^>]*>/.exec(mobile)?.[0] ?? "";
+  assert.match(link, /min-height:44px/, "alvo de toque do abrir dossiê ≥ 44px");
+  assert.match(link, /aria-label="Abrir o dossiê do processo ABC1D23/);
+  assert.match(mobile, /Abrir dossiê/);
+  // Nunca o nome completo do proprietário nem identificador da organização no cartão.
+  assert.doesNotMatch(mobile, new RegExp(TENANT_ID));
 });

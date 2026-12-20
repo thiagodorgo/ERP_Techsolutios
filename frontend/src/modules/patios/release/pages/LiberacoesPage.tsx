@@ -3,7 +3,7 @@ import type { CSSProperties } from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import type { DenseColumn, DenseListStatusFilter } from "../../../../components/dense-list";
-import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, useDenseList } from "../../../../components/dense-list";
+import { DenseListPagination, DENSE_LIST_FETCH_LIMIT, useDenseList } from "../../../../components/dense-list";
 import { Alert, Button, Card, Checkbox, EmptyState, SearchBar, Skeleton } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { useAuth } from "../../../../providers/AuthProvider";
@@ -13,7 +13,7 @@ import { useProcesses } from "../../processes/useProcesses";
 import { listYardsFromApi } from "../../yards/yards.service";
 import type { YardItem } from "../../yards/yards.types";
 import { filterReleasableProcesses } from "../release.adapter";
-import { buildReleaseQueueColumns } from "../release-queue.columns";
+import { buildReleaseQueueColumns, ReleaseQueueRows } from "../release-queue.columns";
 
 // Ω5P PR-11 — fila de Liberações (/patios/liberacoes). Reuso `useProcesses` + dense-list com filtro multi-status
 // CLIENT-SIDE (RELEASE_IN_PROGRESS + RELEASED_FOR_REPAIR, e ACTIVE_CUSTODY quando "incluir elegíveis"). SEM
@@ -131,7 +131,7 @@ export function LiberacoesPage() {
 
         {!error && dense.total > 0 ? (
           <>
-            <DenseTable rows={dense.visibleItems} keyForRow={(process) => process.id} columns={columns} sort={dense.sort} onSort={dense.toggleSort} />
+            <ReleaseQueueRows rows={dense.visibleItems} columns={columns} yardNameById={yardNameById} sort={dense.sort} onSort={dense.toggleSort} />
             <DenseListPagination
               page={dense.page}
               pageSize={dense.pageSize}

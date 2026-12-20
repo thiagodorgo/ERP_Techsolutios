@@ -2,7 +2,8 @@ import { AlertTriangle, ArrowRight } from "lucide-react";
 import type { CSSProperties } from "react";
 import { Link } from "react-router-dom";
 
-import type { DenseColumn } from "../../../components/dense-list";
+import type { DenseColumn, DenseListSort } from "../../../components/dense-list";
+import { DenseTable } from "../../../components/dense-list";
 import { ProcessStatusChip } from "../processes/components/ProcessStatusChip";
 import { formatDate, getVehicleLabel } from "../processes/processes.adapter";
 import type { ProcessListItem } from "../processes/processes.types";
@@ -124,4 +125,86 @@ export function buildReleaseQueueColumns(yardNameById: ReadonlyMap<string, strin
     },
   ];
   return columns;
+}
+
+const mobileOpenStyle: CSSProperties = { minHeight: 44, minWidth: 44 };
+const mobileListStyle: CSSProperties = { listStyle: "none", margin: 0, padding: 0, gridTemplateColumns: "minmax(0, 1fr)" };
+const mobileCardStyle: CSSProperties = { minWidth: 0, overflowWrap: "anywhere" };
+const mobileWrapRowStyle: CSSProperties = { flexWrap: "wrap" };
+const mobileTitleStyle: CSSProperties = { display: "inline-flex", alignItems: "center", gap: "var(--space-6)", color: "var(--text-primary)" };
+
+function vehicleDescription(process: ProcessListItem): string {
+  return [process.vehicleBrand, process.vehicleModel, process.vehicleColor].filter(Boolean).join(" · ") || "Veículo sem descrição";
+}
+
+// A-01 (conf988) — abaixo de 768px o `.ui-table-wrap` some (app.css); a fila mostra os mesmos processos em cartões,
+// no padrão da tela-modelo de OS (`.work-orders-mobile-list` / `.work-orders-mobile-card`, WorkOrdersTable.tsx).
+// Sem dado novo: as mesmas linhas já filtradas e paginadas da tabela; o proprietário continua mascarado pelo DTO.
+export function ReleaseQueueMobileList({
+  rows,
+  yardNameById,
+}: {
+  readonly rows: readonly ProcessListItem[];
+  readonly yardNameById: ReadonlyMap<string, string>;
+}) {
+  return (
+    <ul className="work-orders-mobile-list" aria-label="Liberações" style={mobileListStyle}>
+      {rows.map((process) => {
+        const label = getVehicleLabel(process);
+        const hasRestriction = (process.restrictionAlerts ?? []).length > 0;
+        return (
+          <li key={process.id} className="work-orders-mobile-card" style={mobileCardStyle} data-release-mobile-card={process.id}>
+            <header style={mobileWrapRowStyle}>
+              <div>
+                <strong style={mobileTitleStyle}>
+                  {label}
+                  {hasRestriction ? (
+                    <AlertTriangle size={13} color="var(--color-status-escalated)" aria-label="Restrição ativa registrada" />
+                  ) : null}
+                </strong>
+                <span>{vehicleDescription(process)}</span>
+              </div>
+              <ProcessStatusChip status={process.status} label={process.statusLabel} />
+            </header>
+            <p>Proprietário: {process.ownerDisplayName || "—"}</p>
+            <p>Lacre: {process.sealNumber || "Sem lacre"} · Documento de remoção: {process.removalDocumentNumber || "—"}</p>
+            <p>Pátio: {process.yardId ? yardNameById.get(process.yardId) ?? "Pátio" : "Sem pátio"} · Autoridade solicitante: {process.originAuthority || "—"}</p>
+            <footer style={mobileWrapRowStyle}>
+              <span>Entrada: {process.enteredAt ? formatDate(process.enteredAt) : "—"}</span>
+              <Link
+                to={`/patios/processos/${process.id}`}
+                className="ui-button ui-button--secondary"
+                style={mobileOpenStyle}
+                aria-label={`Abrir o dossiê do processo ${label}`}
+              >
+                <ArrowRight size={14} aria-hidden /> Abrir dossiê
+              </Link>
+            </footer>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+// Tabela (desktop) + cartões (celular) sobre as MESMAS linhas visíveis; o CSS escolhe qual aparece.
+export function ReleaseQueueRows({
+  rows,
+  columns,
+  yardNameById,
+  sort,
+  onSort,
+}: {
+  readonly rows: readonly ProcessListItem[];
+  readonly columns: DenseColumn<ProcessListItem>[];
+  readonly yardNameById: ReadonlyMap<string, string>;
+  readonly sort: DenseListSort | null;
+  readonly onSort: (key: string) => void;
+}) {
+  return (
+    <>
+      <DenseTable rows={rows} keyForRow={(process) => process.id} columns={columns} sort={sort} onSort={onSort} />
+      <ReleaseQueueMobileList rows={rows} yardNameById={yardNameById} />
+    </>
+  );
 }
