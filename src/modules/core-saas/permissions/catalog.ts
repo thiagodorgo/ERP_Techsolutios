@@ -954,7 +954,7 @@ export type AdminExplicitGrant = {
   decisionRef: string;
 };
 
-const ADMIN_GRANT_REF_REGEX = /^decisoes-dono\.md:(1186|1206|1216|1393|1608|1648-1658|1742|1963|2027|2169)$/;
+const ADMIN_GRANT_REF_REGEX = /^decisoes-dono\.md:(1186|1206|1216|1393|1608|1648-1658|1742|1963|2027|2169|2201-2202)$/;
 
 export const ADMIN_EXPLICIT_GRANTS: readonly AdminExplicitGrant[] = [
   { permission: "payouts:read", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1186" },
@@ -980,6 +980,9 @@ export const ADMIN_EXPLICIT_GRANTS: readonly AdminExplicitGrant[] = [
   { permission: "screen:registry.authorityCredentials", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:2169" },
   { permission: "auction:send_lot", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1963" },
   { permission: "damages:approve_discount", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:2027" },
+  // D-DONO-2012-ADMIN-TELAS-CADASTRO (decisoes-dono.md:2201-2202, 20/12): "sim, libera para os três administradores".
+  { permission: "screen:registry.costCenters", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:2201-2202" },
+  { permission: "screen:registry.financialClassifications", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:2201-2202" },
 ];
 
 export const ADMIN_POST_MARK_WITHDRAWN = [
