@@ -7,7 +7,7 @@ const connectionString = process.env.DATABASE_URL;
 if (!connectionString) {
   test("B-J5 requer DATABASE_URL e banco migrado", { skip: true }, () => {});
 } else {
-  test("T-J5-01/02/03/06 · vínculo, resolução, atomicidade e credencial sob papel NOBYPASSRLS", async () => {
+  test("T-J5-01 · despacho vincula somente viatura Traccar da própria organização", async (t) => {
     const { createPrismaClient } = await import("../src/database/pg-connection.js");
     const { withTenantRls } = await import("../src/database/rls.js");
     const {
@@ -71,8 +71,10 @@ if (!connectionString) {
         ),
         /forced_admin_before_commit_failure/,
       );
-      assert.equal(await countDispatches(admin, seeded.tenantA), atomicBefore, "T-J5-03: a transação mãe reverte antes do erro HTTP");
-      assert.equal(await countEvents(admin, seeded.tenantA), 0, "T-J5-03: evento não escapa da transação mãe");
+      await t.test("T-J5-03 · falha reverte despacho evento e vínculo", async () => {
+        assert.equal(await countDispatches(admin, seeded.tenantA), atomicBefore, "a transação mãe reverte antes do erro HTTP");
+        assert.equal(await countEvents(admin, seeded.tenantA), 0, "evento não escapa da transação mãe");
+      });
 
       const created = await repository.createWithEvent({
         dispatch: {
@@ -150,7 +152,9 @@ if (!connectionString) {
           at: fixAt,
         }),
       );
-      assert.deepEqual(operator, { kind: "single", operatorUserId: seeded.operatorA }, "T-J5-02: usa guincho, não veículo da OS");
+      await t.test("T-J5-02 · fix Traccar resolve motorista pelo guincho do despacho", () => {
+        assert.deepEqual(operator, { kind: "single", operatorUserId: seeded.operatorA }, "usa guincho, não veículo da OS");
+      });
 
       const beforeRollback = await countDispatches(admin, seeded.tenantA);
       await assert.rejects(
@@ -174,21 +178,26 @@ if (!connectionString) {
       assert.equal(await countEvents(admin, seeded.tenantA), 1, "T-J5-03: evento também volta");
 
       const tracking = new PrismaAuthorityRemovalTrackingRepository(app);
-      assert.ok(await tracking.findOwnTracking({
+      const ownTracking = await tracking.findOwnTracking({
         tenantId: seeded.tenantA,
         credentialId: seeded.credentialA,
         requestId: seeded.requestA,
-      }));
-      assert.equal(await tracking.findOwnTracking({
+      });
+      const otherCredentialTracking = await tracking.findOwnTracking({
         tenantId: seeded.tenantA,
         credentialId: seeded.credentialA,
         requestId: seeded.requestOtherCredential,
-      }), undefined, "T-J5-06: pedido de outra credencial é 404 uniforme no serviço");
-      assert.equal(await tracking.findOwnTracking({
+      });
+      const otherTenantTracking = await tracking.findOwnTracking({
         tenantId: seeded.tenantA,
         credentialId: seeded.credentialA,
         requestId: seeded.requestB,
-      }), undefined, "T-J5-06: pedido de outra organização é invisível");
+      });
+      await t.test("T-J5-06 · credencial A nunca acompanha pedido B", () => {
+        assert.ok(ownTracking);
+        assert.equal(otherCredentialTracking, undefined, "pedido de outra credencial é 404 uniforme no serviço");
+        assert.equal(otherTenantTracking, undefined, "pedido de outra organização é invisível");
+      });
 
       const legacy = await withTenantRls(app, seeded.tenantA, (tx) =>
         new PrismaFieldDispatchRepository(tx).findById(seeded.tenantA, seeded.legacyDispatchA),
