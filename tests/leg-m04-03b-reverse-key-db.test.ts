@@ -11,6 +11,10 @@ const migrationUrl = new URL(
   "../prisma/migrations/20261211100000_m04_03b_financial_entries_reverse/migration.sql",
   import.meta.url,
 );
+const withdrawalUrl = new URL(
+  "../prisma/migrations/20261220010000_seg_perm_reverse_platform_admins/migration.sql",
+  import.meta.url,
+);
 
 if (!connectionString) {
   test("T6 exige DATABASE_URL e PostgreSQL migrado", { skip: "Defina DATABASE_URL para a prova persistente." });
@@ -28,11 +32,17 @@ if (!connectionString) {
     try {
       await ensurePermission(db, "financial_entries:update");
       if (process.env.RBAC_DB_PARITY === "1") {
-        const rows = await db.$queryRawUnsafe<Array<{ update_count: number; reverse_count: number }>>(`
+        const rows = await db.$queryRawUnsafe<Array<{ update_count: number; reverse_count: number; update_all_count: number; super_admin_reverse: number }>>(`
           SELECT
-            (SELECT count(*)::int FROM role_permissions rp JOIN roles r ON r.id=rp.role_id JOIN permissions p ON p.id=rp.permission_id WHERE r.tenant_id IS NULL AND p.key='financial_entries:update') AS update_count,
-            (SELECT count(*)::int FROM role_permissions rp JOIN roles r ON r.id=rp.role_id JOIN permissions p ON p.id=rp.permission_id WHERE r.tenant_id IS NULL AND p.key='financial_entries:reverse') AS reverse_count`);
+            (SELECT count(*)::int FROM role_permissions rp JOIN roles r ON r.id=rp.role_id JOIN permissions p ON p.id=rp.permission_id WHERE r.tenant_id IS NULL AND p.key='financial_entries:update' AND r.key NOT IN ('super_admin','platform_admin')) AS update_count,
+            (SELECT count(*)::int FROM role_permissions rp JOIN roles r ON r.id=rp.role_id JOIN permissions p ON p.id=rp.permission_id WHERE r.tenant_id IS NULL AND p.key='financial_entries:reverse') AS reverse_count,
+            (SELECT count(*)::int FROM role_permissions rp JOIN roles r ON r.id=rp.role_id JOIN permissions p ON p.id=rp.permission_id WHERE r.tenant_id IS NULL AND p.key='financial_entries:update') AS update_all_count,
+            (SELECT count(*)::int FROM role_permissions rp JOIN roles r ON r.id=rp.role_id JOIN permissions p ON p.id=rp.permission_id WHERE r.tenant_id IS NULL AND r.key='super_admin' AND p.key='financial_entries:reverse') AS super_admin_reverse`);
+        // B-SEG-PERM-NOVA-BLOQUEADA (decisoes-dono.md:1206): matriz nominal — super_admin e platform_admin têm update, não reverse.
         assert.equal(rows[0]?.reverse_count, rows[0]?.update_count);
+        // Trem 20/12 (união #993 × #979): as asserções do B-J4 seguem valendo junto das do B-SEG-PERM.
+        assert.equal(rows[0]?.super_admin_reverse, 0, "B-J4: super_admin global não pode ter reverse (born-block + migração DELETE)");
+        assert.equal(rows[0]?.reverse_count, rows[0]!.update_all_count - 1, "B-J4: só a concessão global do super_admin é revogada");
       }
       const persistedTenant = randomUUID();
       const deniedUser = randomUUID();
@@ -54,8 +64,46 @@ if (!connectionString) {
           SELECT '${persistedTenant}','${allowedUser}',id,'allow',now()+interval '1 day','T6 concessão vigente','${allowedUser}','${allowedUser}'
           FROM permissions WHERE key='financial_entries:update';
       `);
+      // B-SEG-PERM-NOVA-BLOQUEADA: a reaplicação da 03b vem seguida, NA MESMA TRANSAÇÃO, da retirada posterior
+      // (20261220010000), como no histórico em ordem. Assim nenhuma outra suíte -db que roda em paralelo no banco
+      // da CI (a paridade do catálogo lê os papéis globais) vê super/platform com reverse no meio do caminho.
       const migrationSql = await readFile(migrationUrl, "utf8");
-      await db.$executeRawUnsafe(migrationSql);
+      const withdrawalSql = await readFile(withdrawalUrl, "utf8");
+      const withdrawalBody = withdrawalSql.slice(withdrawalSql.indexOf("BEGIN;") + "BEGIN;".length, withdrawalSql.lastIndexOf("COMMIT;"));
+      const commitAt = migrationSql.lastIndexOf("COMMIT;");
+      assert.ok(commitAt > 0 && withdrawalBody.includes("DELETE FROM role_permissions"), "replay em ordem: 03b + retirada numa transação");
+      // Trem 20/12 (união #993 × #979): reexecução limitada em 23503/40001 — as declarações (4)/(5) da 03b varrem
+      // role_permissions/user_permission_grants sem WHERE por papel/tenant e podem perder a corrida de FK para outra
+      // suíte -db em paralelo (motivo registrado pelo B-J4). A transação abortada não deixa resíduo.
+      const sqlstate = (err: unknown): string =>
+        typeof err === "object" && err !== null && "code" in err ? String((err as { code?: unknown }).code ?? "") : "";
+      for (let attempt = 1; ; attempt++) {
+        try {
+          await db.$executeRawUnsafe(`${migrationSql.slice(0, commitAt)}${withdrawalBody}\n${migrationSql.slice(commitAt)}`);
+          break;
+        } catch (err) {
+          const code = sqlstate(err) || String((err as { meta?: { code?: unknown } })?.meta?.code ?? "");
+          if ((code === "23503" || code === "40001") && attempt < 3) {
+            await new Promise((resolve) => setTimeout(resolve, 125 * attempt));
+            continue;
+          }
+          throw err;
+        }
+      }
+      const expected = await db.$queryRawUnsafe<Array<{ n: number }>>(`
+        SELECT count(*)::int AS n FROM role_permissions rp
+        JOIN roles r ON r.id=rp.role_id
+        JOIN permissions p ON p.id=rp.permission_id
+        WHERE r.id='${persistedRole}' AND p.key='financial_entries:reverse'`);
+      assert.equal(expected[0]?.n, 1, "a migração concede reverse ao papel próprio que já tinha update");
+      const deny = await db.$queryRawUnsafe<Array<{ n: number }>>(`
+        SELECT count(*)::int AS n FROM user_permission_grants g JOIN permissions p ON p.id=g.permission_id
+        WHERE g.tenant_id='${persistedTenant}' AND g.user_id='${deniedUser}' AND g.effect='deny' AND p.key='financial_entries:reverse'`);
+      assert.equal(deny[0]?.n, 1, "negação individual é copiada para reverse");
+      const allow = await db.$queryRawUnsafe<Array<{ n: number }>>(`
+        SELECT count(*)::int AS n FROM user_permission_grants g JOIN permissions p ON p.id=g.permission_id
+        WHERE g.tenant_id='${persistedTenant}' AND g.user_id='${allowedUser}' AND g.effect='allow' AND p.key='financial_entries:reverse'`);
+      assert.equal(allow[0]?.n, 1, "concessão individual é copiada para reverse");
       const individual = await db.$queryRawUnsafe<Array<{ missing: number }>>(`
         SELECT count(*)::int AS missing FROM user_permission_grants old
         JOIN permissions op ON op.id=old.permission_id AND op.key='financial_entries:update'
@@ -64,7 +112,7 @@ if (!connectionString) {
           AND NOT EXISTS (SELECT 1 FROM user_permission_grants fresh JOIN permissions np ON np.id=fresh.permission_id
             WHERE fresh.tenant_id=old.tenant_id AND fresh.user_id=old.user_id AND fresh.effect=old.effect
               AND np.key='financial_entries:reverse')`);
-      assert.equal(individual[0]?.missing, 0);
+      assert.equal(individual[0]?.missing, 0, "todo ajuste individual vigente de update ganha equivalente de reverse");
 
       const applicationRole = await createEphemeralRole(db, connectionString);
       const applicationDb = applicationRole.client;

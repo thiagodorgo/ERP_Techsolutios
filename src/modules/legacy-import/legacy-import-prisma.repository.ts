@@ -45,6 +45,7 @@ import { archiveLegacyM05, type M05ArchiveInput, type M05ArchiveCounters, type M
 import type { YardPayoutProfile } from "../payouts/payout.types.js";
 import { PrismaPayoutRepository } from "../payouts/payout-prisma.repository.js";
 import type { M05FiscalProfile, M05TaxRule } from "./importers/m05.import.js";
+import { assertNoStaleLegacyArchiveVersion } from "./legacy-archive-version-gate.js";
 
 /**
  * B-LEG-M05-05 F2b — porta de leitura do perfil de imposto do M05, injetada. O caminho de carga não importa o módulo fiscal
@@ -438,6 +439,9 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
       assertBatchIdentity(batch, input);
 
       const records = [];
+      for (const sourceTable of new Set(input.records.map((record) => record.sourceTable))) {
+        await assertNoStaleLegacyArchiveVersion(tx, tenantId, sourceTable);
+      }
       for (const record of input.records) {
         const saved = await tx.historicalRecord.upsert({
           where: {
@@ -840,6 +844,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
           return fiscalProfile;
         },
         archive: async (record) => {
+          await assertNoStaleLegacyArchiveVersion(tx, tenantId, record.sourceTable);
           const historical = await tx.historicalRecord.upsert({
             where: { tenant_id_source_table_source_key: { tenant_id: tenantId, source_table: record.sourceTable, source_key: record.sourceKey } },
             create: {
@@ -982,6 +987,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
         resolveMap,
         putMap,
         archive: async (record) => {
+          await assertNoStaleLegacyArchiveVersion(tx, tenantId, record.sourceTable);
           const historical = await tx.historicalRecord.upsert({
             where: { tenant_id_source_table_source_key: { tenant_id: tenantId, source_table: record.sourceTable, source_key: record.sourceKey } },
             create: {

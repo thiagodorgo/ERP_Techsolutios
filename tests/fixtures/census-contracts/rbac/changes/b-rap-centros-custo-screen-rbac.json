@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "b-rap-centros-custo-screen-rbac",
+  "reason": "Registra no contrato RBAC derivado a tela de centros de custo para administradores e perfis legados, preservando a ordem do catálogo de telas.",
+  "decisionRef": "B-RAP-CENTROS-CUSTO",
+  "operations": [
+    { "kind": "grant", "role": "super_admin", "permission": "screen:registry.costCenters", "after": "screen:registry.financialInstitutions" },
+    { "kind": "grant", "role": "tenant_admin", "permission": "screen:registry.costCenters", "after": "screen:registry.financialInstitutions" },
+    { "kind": "grant", "role": "platform_admin", "permission": "screen:registry.costCenters", "after": "screen:registry.financialInstitutions" },
+    { "kind": "grant", "role": "legacy_consultation", "permission": "screen:registry.costCenters", "after": "screen:registry.financialInstitutions" },
+    { "kind": "grant", "role": "legacy_management_consultation", "permission": "screen:registry.costCenters", "after": "screen:registry.financialInstitutions" },
+    { "kind": "grant", "role": "legacy_yard_operator", "permission": "screen:registry.costCenters", "after": "screen:registry.financialInstitutions" },
+    { "kind": "grant", "role": "legacy_release_operator", "permission": "screen:registry.costCenters", "after": "screen:registry.financialInstitutions" },
+    { "kind": "grant", "role": "legacy_yard_supervisor", "permission": "screen:registry.costCenters", "after": "screen:registry.financialInstitutions" },
+    { "kind": "grant", "role": "legacy_unit_manager", "permission": "screen:registry.costCenters", "after": "screen:registry.financialInstitutions" },
+    { "kind": "grant", "role": "legacy_unit_authority_manager", "permission": "screen:registry.costCenters", "after": "screen:registry.financialInstitutions" },
+    { "kind": "grant", "role": "legacy_finance", "permission": "screen:registry.costCenters", "after": "screen:registry.financialInstitutions" }
+  ]
+}

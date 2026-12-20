@@ -499,14 +499,6 @@
     "/group": [
       "kpi-popup"
     ],
-    "/finance/invoices": [
-      "header-ausente",
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro",
-      "carregando"
-    ],
     "/finance/cheques": [
       "vazio"
     ],

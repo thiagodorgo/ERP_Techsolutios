@@ -45,6 +45,12 @@ import type {
   ProcessCreatePayload,
   ProcessCreateResult,
   ProcessDetail,
+  ProcessPartyDto,
+  ProcessPartyInsight,
+  PartyRegistrySearchResult,
+  PersonGap,
+  ProcessFiltersPreference,
+  RegisterProcessPartyBody,
   ProcessUpdatePayload,
   ProcessesApiContext,
   ProcessesData,
@@ -57,6 +63,54 @@ import type {
 const EMPTY_PAGINATION = { limit: 20, offset: 0, total: 0 } as const;
 const PROCESS_PAGE_LIMIT = 100;
 const PROCESS_MAX_PAGES = 50;
+
+function dataArray<T>(response: unknown): T[] {
+  if (typeof response !== "object" || response === null || !("data" in response)) return [];
+  return Array.isArray(response.data) ? response.data as T[] : [];
+}
+
+export async function listProcessParties(context: ProcessesApiContext, processId: string): Promise<ProcessPartyDto[]> {
+  if (isMockMode()) return [];
+  return dataArray<ProcessPartyDto>(await apiRequest<unknown>(`/impound-processes/${encodeURIComponent(processId)}/parties`, context));
+}
+
+export async function listProcessPartyInsights(context: ProcessesApiContext, processId: string): Promise<ProcessPartyInsight[]> {
+  if (isMockMode()) return [];
+  return dataArray<ProcessPartyInsight>(await apiRequest<unknown>(`/impound-processes/${encodeURIComponent(processId)}/parties/insights`, context));
+}
+
+export async function registerProcessParty(context: ProcessesApiContext, processId: string, body: RegisterProcessPartyBody): Promise<void> {
+  await apiRequest<unknown>(`/impound-processes/${encodeURIComponent(processId)}/parties`, { ...context, method: "POST", body });
+}
+
+export async function endProcessPartyRole(context: ProcessesApiContext, processId: string, roleId: string): Promise<void> {
+  await apiRequest<unknown>(`/impound-processes/${encodeURIComponent(processId)}/parties/${encodeURIComponent(roleId)}/end`, { ...context, method: "POST" });
+}
+
+export async function correctProcessPartyAddress(context: ProcessesApiContext, partyId: string, address: { street: string; number: string; complement: string; neighborhood: string; city: string; state: string; postalCode: string; ibgeCode: string }): Promise<void> {
+  await apiRequest<unknown>(`/parties/${encodeURIComponent(partyId)}/address`, {
+    ...context, method: "PATCH", body: { street: address.street, number: address.number, complement: address.complement, neighborhood: address.neighborhood, city: address.city, state: address.state, postal_code: address.postalCode, ibge_code: address.ibgeCode, source: "operator" },
+  });
+}
+
+export async function searchPartyRegistry(context: ProcessesApiContext, search: string): Promise<PartyRegistrySearchResult> {
+  const response = await apiRequest<{ data?: PartyRegistrySearchResult }>("/parties/registry/search", {
+    ...context,
+    method: "POST",
+    body: { search: search.trim(), page: 1, page_size: 25 },
+  });
+  return response.data ?? { rows: [], total: 0, page: 1, pageSize: 25 };
+}
+
+export async function getProcessFiltersPreference(context: ProcessesApiContext): Promise<ProcessFiltersPreference> {
+  if (isMockMode()) return {};
+  const response = await apiRequest<{ data?: ProcessFiltersPreference }>("/parties/process-filters/preferences", context);
+  return response.data ?? {};
+}
+
+export async function saveProcessFiltersPreference(context: ProcessesApiContext, personGap: PersonGap | null): Promise<void> {
+  await apiRequest<unknown>("/parties/process-filters/preferences", { ...context, method: "PUT", body: { person_gap: personGap } });
+}
 
 export async function downloadInspectionPhoto(context: ProcessesApiContext, downloadPath: string, signal: AbortSignal): Promise<Blob> {
   if (!/^\/api\/v1\/impound-processes\/[^/?#]+\/inspection\/photos\/[^/?#]+\/download$/.test(downloadPath)) {
@@ -451,6 +505,7 @@ export function toProcessBody(payload: ProcessUpdatePayload): Record<string, unk
 // Exportada para o teste de contrato da tela (a página 2 tem de chegar ao servidor como offset; a ordenação também).
 export function buildQuery(params: Partial<ProcessesFilters>): string {
   const query = new URLSearchParams();
+  if (params.personGap) query.set("person_gap", params.personGap);
   if (params.status && params.status !== "all") query.set("status", params.status);
   if (params.queue && params.queue !== "all") query.set("queue", params.queue);
   if (params.yardId?.trim()) query.set("yard_id", params.yardId.trim());

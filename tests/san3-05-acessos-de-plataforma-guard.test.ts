@@ -1371,8 +1371,12 @@ const NOVAS: ReadonlyMap<string, string> = new Map([
     "B-LEG-M01-05a: executor é o tx com GUC definido na instrução anterior do helper createVoidAction; o repositório revalida lock, efeitos e idempotência no mesmo contexto.",
   ],
   [
-    k("L2", "src/modules/impound/impound-prisma.repository.ts", "new PrismaImpoundRepository(tx)", "$TRANSACTION-SEM-SETTER-PROVADO", "×1"),
-    "B-LEG-M01-05a: o callback externo entrega tx a createVoidAction, que executa setTenantRlsContext antes da primeira consulta; o mesmo tx conclui status, evento e auditoria atomicamente.",
+    k("L2", "src/modules/impound/impound-prisma.repository.ts", "new PrismaImpoundRepository(client)", "PARAMETRO(client)", "×1"),
+    "B-LEG-M01-05b: createReentryAction recebe o executor da transação depois de setTenantRlsContext e prepara o ato append-only antes de criar a nova passagem.",
+  ],
+  [
+    k("L2", "src/modules/impound/impound-prisma.repository.ts", "new PrismaImpoundRepository(tx)", "$TRANSACTION-SEM-SETTER-PROVADO", "×2"),
+    "B-LEG-M01-05a/05b: void e reentrada concluem status, processo e eventos no mesmo tx; cada fluxo define o GUC da organização antes da primeira consulta.",
   ],
   [
     k("L2", "src/modules/impound/impound-prisma.repository.ts", "new PrismaVehicleIdentityRepository(this.client)", "INJETADO-TRANSITIVO:SUSPEITO-ACIMA(src/modules/impound/impound-prisma.repository.ts:new PrismaImpoundRepository(executor) PARAMETRO(executor))", "×2"),
@@ -1419,6 +1423,21 @@ const NOVAS: ReadonlyMap<string, string> = new Map([
 [k("L1", "src/modules/legacy-import/legacy-import-lease.ts", "-.lockAndAssertLegacyImportLease", "tx", "RAW-SQL($queryRaw)", "legacy_import_tenant_leases", "PARAMETRO(tx)", "×1"), "B-GRV-LEGADO-IDEMPOTENCIA: Cerca do dono vigente: SELECT … FOR UPDATE da lease (dono, geração, prazo) como primeira instrução dentro do tx com contexto RLS de cada escritor. Lease da carga do legado (B-GRV-LEGADO-IDEMPOTENCIA, CA-01/CA-03): legacy_import_tenant_leases é ENABLE+FORCE por organização e a chamada recebe o tx de withTenantRls do PrismaLegacyImportRepository (ou da fachada M02, que chama setTenantRlsContext antes), com tenant_id filtrado tenant-primeiro na própria SQL."],
   [k("L1", "src/modules/legacy-import/legacy-import-prisma.repository.ts", "-.acquireLeaseOnTx", "tx", "RAW-SQL($queryRaw)", "legacy_import_tenant_leases", "PARAMETRO(tx)", "×1"), "B-GRV-LEGADO-IDEMPOTENCIA: Aquisição atômica: INSERT … ON CONFLICT (tenant_id) DO UPDATE … RETURNING no mesmo tx de withTenantRls que marca o lote running. Lease da carga do legado (B-GRV-LEGADO-IDEMPOTENCIA, CA-01/CA-03): legacy_import_tenant_leases é ENABLE+FORCE por organização e a chamada recebe o tx de withTenantRls do PrismaLegacyImportRepository (ou da fachada M02, que chama setTenantRlsContext antes), com tenant_id filtrado tenant-primeiro na própria SQL."],
   [k("L1", "src/modules/legacy-import/legacy-import-prisma.repository.ts", "-.releaseLeaseOnTx", "tx", "RAW-SQL($executeRaw)", "legacy_import_tenant_leases", "PARAMETRO(tx)", "×1"), "B-GRV-LEGADO-IDEMPOTENCIA: Liberação condicional a owner_token no mesmo tx de withTenantRls que grava done/failed. Lease da carga do legado (B-GRV-LEGADO-IDEMPOTENCIA, CA-01/CA-03): legacy_import_tenant_leases é ENABLE+FORCE por organização e a chamada recebe o tx de withTenantRls do PrismaLegacyImportRepository (ou da fachada M02, que chama setTenantRlsContext antes), com tenant_id filtrado tenant-primeiro na própria SQL."],
+  [
+    k("L1", "src/modules/reports/report.repository.ts", "-.listFinancialRows", "tx.financialEntry", "financialEntry.findMany", "financial_entries", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M13-01 01a: listFinancialRows recebe exclusivamente o tx do callback de withTenantRls e, na vista paga, lê a data real de pagamento em financial_entries pelo title_id; a consulta repete tenant_id e o escopo já foi fechado no mesmo tx. Provado em tests/b-leg-m13-01-financial-db.test.ts sob papel NOSUPERUSER NOBYPASSRLS. Registrado também em tests/fixtures/census-contracts/t13/changes/b-leg-m13-01-financial-report-t13.json.",
+  ],
+  [
+    k("L1", "src/modules/reports/report.repository.ts", "-.listFinancialRows", "tx.financialEntry", "financialEntry.findMany.where.title", "financial_titles", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M13-01 01a: a relação title da leitura da data de pagamento restringe explicitamente financial_titles ao tenant_id do ator, dentro do tx de withTenantRls. Provado em tests/b-leg-m13-01-financial-db.test.ts sob papel NOSUPERUSER NOBYPASSRLS. Registrado também em tests/fixtures/census-contracts/t13/changes/b-leg-m13-01-financial-report-t13.json.",
+  ],
+  [
+    k("L1", "src/modules/reports/report.repository.ts", "-.listFinancialRows", "tx.financialTitle", "financialTitle.findMany", "financial_titles", "PARAMETRO(tx)", "×2"),
+    "B-LEG-M13-01 01a: listFinancialRows executa no tx de withTenantRls as duas leituras paginadas da mesma especificação financeira — ids ordenados e projeção completa — ambas com tenant_id e o escopo UOP/delegacia fail-closed. Provado em tests/b-leg-m13-01-financial-db.test.ts sob papel NOSUPERUSER NOBYPASSRLS. Registrado também em tests/fixtures/census-contracts/t13/changes/b-leg-m13-01-financial-report-t13.json.",
+  ],
+  [k("L1", "src/modules/registry/geographic-codes/geographic-catalog-platform.writer.ts", "-.ensureGlobalGeographicCatalog", "tx", "RAW-SQL($executeRaw)", "geographic_codes", "$TRANSACTION-SEM-SETTER-PROVADO", "×1"), "B-LEG-M12-01b-G0 (E-GLOBAL.2 item 3): escritor de plataforma do catálogo global, sem GUC de organização, E-GLOBAL: INSERT de linha global com ON CONFLICT … DO NOTHING; nunca UPDATE. Chave registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m12-01b-g0-global-catalog-t13.json."],
+  [k("L1", "src/modules/registry/geographic-codes/geographic-catalog-platform.writer.ts", "-.ensureGlobalGeographicCatalog", "tx", "RAW-SQL($queryRaw)", "geographic_codes", "$TRANSACTION-SEM-SETTER-PROVADO", "×1"), "B-LEG-M12-01b-G0 (E-GLOBAL.2 item 3): escritor de plataforma do catálogo global, sem GUC de organização, E-GLOBAL: relê a linha global para falhar fechado na divergência de nome/UF. Chave registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m12-01b-g0-global-catalog-t13.json."],
+  [k("L1", "src/modules/registry/geographic-codes/geographic-catalog-platform.writer.ts", "-.ensureGlobalGeographicCatalog", "tx", "RAW-SQL($queryRaw) OPACO", "?", "$TRANSACTION-SEM-SETTER-PROVADO", "×1"), "B-LEG-M12-01b-G0 (E-GLOBAL.2 item 3): escritor de plataforma do catálogo global, sem GUC de organização, E-GLOBAL: a 1ª instrução lê só current_setting('app.current_tenant_id', true) e recusa se houver organização; não acessa tabela. Chave registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m12-01b-g0-global-catalog-t13.json."],
 ]);
 
 const REMOVIDAS_POSTERIORES: ReadonlyMap<string, string> = new Map([
@@ -1467,6 +1486,14 @@ const NOVAS_B_FROTA_TRACCAR_KM: ReadonlyMap<string, string> = new Map([
 ]);
 
 const NOVAS_APOS_CONVERSAO: ReadonlyMap<string, string> = new Map([
+  [
+    k("L1", "src/modules/legacy-import/legacy-archive-version-gate.ts", "-.assertNoStaleLegacyArchiveVersion", "tx.historicalRecord", "historicalRecord.findFirst", "historical_records", "PARAMETRO(tx)", "×1"),
+    "B-GRV-LEGADO-LEITOR-PROJECOES (CA-04/T-04): antes de gravar uma das cinco tabelas promovidas a payload @2, recusa no mesmo tx qualquer registro @1 do tenant, sistema e tabela. O tx vem de withTenantRls no repositório Prisma e a consulta filtra tenant_id explicitamente; somente leitura. Provado em tests/grv-legado-leitor-versao-db.test.ts.",
+  ],
+  [
+    k("L1", "src/modules/field-dispatch/field-dispatch-prisma.repository.ts", "-.findOperatorsForVehicleAt", "tx", "RAW-SQL($queryRaw)", "field_dispatch_events", "PARAMETRO(tx)", "×1"),
+    "fix985 G-985-01: findOperatorsForVehicleAt consulta, no mesmo tx tenant-scoped recebido de withTenantRls, se houve field_dispatch_reassigned posterior ao instante do fix; o SQL usa binds e filtra tenant_id + dispatch_id para mandar o histórico ambíguo à quarentena. Provado pelo caso de reatribuição em tests/traccar-position-ingestion-db.test.ts.",
+  ],
   [
     k("L1", "src/modules/auction/auction-prisma.repository.ts", "-.lockProcessesForMassInclusion", "tx", "RAW-SQL($queryRaw)", "impound_processes", "PARAMETRO(tx)", "×1"),
     "B-LEG-M06-02 02a: lockProcessesForMassInclusion recebe o tx do callback de withTenantRls de addLots e trava, em ordem determinística, somente os processos do tenant_id do ator e dos ids solicitados antes de reler/inserir lotes; o SQL usa binds, repete tenant_id no WHERE e não abre cliente raiz. Provado pela barreira causal concorrente T16b em tests/b-leg-m06-02-lots-db.test.ts.",

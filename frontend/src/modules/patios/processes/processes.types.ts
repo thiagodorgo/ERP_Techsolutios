@@ -56,6 +56,7 @@ export type ProcessListItem = {
   readonly vehicleColor: string | null;
   readonly vehicleTypeId?: string | null;
   readonly removalDocumentNumber?: string | null;
+  readonly ownerDisplayName?: string | null;
   readonly financialInstitutionId: string | null;
   readonly financialInstitutionName: string | null;
   readonly vehicleUnidentified: boolean;
@@ -376,6 +377,7 @@ export type ProcessStatusFilter = "all" | ImpoundStatus;
 export type ImpoundQueueFilter = "all" | "in_yard" | "released" | ExitQueue;
 
 export type ProcessesFilters = {
+  readonly personGap?: PersonGap;
   readonly status: ProcessStatusFilter;
   readonly yardId: string;
   // B-LEG-M12-12b — filtro por setor/filial da entrada.
@@ -415,6 +417,45 @@ export type ProcessesApiContext = {
   readonly branchId?: string;
   readonly role?: string;
   readonly permissions?: string[];
+};
+
+// O servidor aplica a máscara antes de devolver o retrato. A UI conserva esses valores como recebidos.
+export type ProcessPartyRole = "OWNER" | "BUYER" | "DRIVER" | "ATTORNEY" | "PAYER" | "RECIPIENT" | "REPAIR_SHOP_CONTACT" | "TRANSPORTER" | "AUCTION_WINNER";
+export type ProcessPartyDto = {
+  readonly id: string;
+  readonly processId: string;
+  readonly partyId: string;
+  readonly role: ProcessPartyRole;
+  readonly roleLabel: string;
+  readonly source: string;
+  readonly effectiveAt: string;
+  readonly endedAt: string | null;
+  readonly snapshot: { readonly displayName: string; readonly document: string | null; readonly contacts?: readonly ProcessPartyContact[]; readonly procuracaoReference?: string | null };
+  readonly party: { readonly displayName?: string; readonly name?: string; readonly document?: string | null; readonly contacts?: readonly ProcessPartyContact[] };
+  readonly recordedByName: string | null;
+};
+export type ProcessPartyContact = { readonly kind?: "ADDRESS" | "PHONE" | "EMAIL"; readonly street?: string | null; readonly number?: string | null; readonly complement?: string | null; readonly neighborhood?: string | null; readonly city?: string | null; readonly state?: string | null; readonly postalCode?: string | null; readonly ibgeCode?: string | null; readonly phone?: string | null; readonly email?: string | null; readonly isCurrent?: boolean };
+export type ProcessPartyInsight = { readonly partyId: string; readonly erpCount: number; readonly historicalCount: number | null; readonly avgRoleDelayHours: number | null };
+export type PersonGap = "missing_owner" | "owner_missing_address";
+export type ProcessFiltersPreference = { readonly personGap?: PersonGap | "" | null };
+export type PartyRegistrySearchItem = {
+  readonly party: { readonly id: string; readonly displayName?: string; readonly document?: string | null };
+  readonly processCount: number;
+  readonly activeProcessCount: number;
+};
+export type PartyRegistrySearchResult = {
+  readonly rows: readonly PartyRegistrySearchItem[];
+  readonly total: number;
+  readonly page: number;
+  readonly pageSize: number;
+};
+export type RegisterProcessPartyBody = {
+  readonly role: ProcessPartyRole;
+  readonly party_id?: string;
+  readonly display_name?: string;
+  readonly document_type?: "CPF" | "CNPJ" | "FOREIGN";
+  readonly document?: string;
+  readonly procuracao_reference?: string;
 };
 
 // Endereço em partes (D-MIG-ENDERECO-EM-TODO-CADASTRO): todos os campos editáveis; CEP preenche, operador completa.

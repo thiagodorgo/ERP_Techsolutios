@@ -1,18 +1,19 @@
-import { ArrowRight, RefreshCw, Unlock } from "lucide-react";
+import { RefreshCw, Unlock } from "lucide-react";
 import type { CSSProperties } from "react";
-import { useCallback, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import type { DenseColumn, DenseListStatusFilter } from "../../../../components/dense-list";
-import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, useDenseList } from "../../../../components/dense-list";
+import { DenseListPagination, DENSE_LIST_FETCH_LIMIT, useDenseList } from "../../../../components/dense-list";
 import { Alert, Button, Card, Checkbox, EmptyState, SearchBar, Skeleton } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
+import { useAuth } from "../../../../providers/AuthProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
-import { ProcessStatusChip } from "../../processes/components/ProcessStatusChip";
-import { formatDate, getVehicleLabel } from "../../processes/processes.adapter";
 import type { ProcessesFilters, ProcessListItem } from "../../processes/processes.types";
 import { useProcesses } from "../../processes/useProcesses";
+import { listYardsFromApi } from "../../yards/yards.service";
+import type { YardItem } from "../../yards/yards.types";
 import { filterReleasableProcesses } from "../release.adapter";
+import { buildReleaseQueueColumns, ReleaseQueueRows } from "../release-queue.columns";
 
 // Ω5P PR-11 — fila de Liberações (/patios/liberacoes). Reuso `useProcesses` + dense-list com filtro multi-status
 // CLIENT-SIDE (RELEASE_IN_PROGRESS + RELEASED_FOR_REPAIR, e ACTIVE_CUSTODY quando "incluir elegíveis"). SEM
@@ -21,72 +22,60 @@ import { filterReleasableProcesses } from "../release.adapter";
 const STABLE_FILTERS: ProcessesFilters = { status: "all", yardId: "", plate: "", limit: DENSE_LIST_FETCH_LIMIT };
 const filterRowStyle: CSSProperties = { display: "flex", alignItems: "center", gap: "var(--space-8)", flexWrap: "wrap" };
 const countStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 };
-const mutedStyle: CSSProperties = { color: "var(--text-secondary)" };
+
+export function filterReleaseQueueRows(rows: readonly ProcessListItem[], rawSearch: string): ProcessListItem[] {
+  const search = rawSearch.trim().toLowerCase();
+  if (!search) return [...rows];
+  return rows.filter((process) => [
+    process.vehiclePlate ?? "",
+    process.vehicleBrand ?? "",
+    process.vehicleModel ?? "",
+    process.vehicleColor ?? "",
+    process.ownerDisplayName ?? "",
+    process.removalDocumentNumber ?? "",
+    process.originAuthority,
+  ].join(" ").toLowerCase().includes(search));
+}
 
 export function LiberacoesPage() {
+  const { session } = useAuth();
   const { activeContext } = useTenantContext();
   const { items, pagination, loading, error, refresh } = useProcesses(STABLE_FILTERS);
   useAutoRefresh(refresh, { enabled: Boolean(activeContext) });
 
   const [includeEligible, setIncludeEligible] = useState(false);
+  const [yards, setYards] = useState<YardItem[]>([]);
+
+  const context = useMemo(() => ({
+    token: session?.accessToken,
+    tenantId: activeContext?.tenantId,
+    branchId: activeContext?.branchId,
+    role: activeContext?.role,
+    permissions: activeContext?.permissions,
+  }), [activeContext, session?.accessToken]);
+
+  useEffect(() => {
+    if (!activeContext) return;
+    let active = true;
+    void listYardsFromApi(context, { limit: 100 })
+      .then((data) => { if (active) setYards(data.items); })
+      .catch(() => undefined);
+    return () => { active = false; };
+  }, [activeContext, context]);
+
+  const yardNameById = useMemo(() => new Map(yards.map((yard) => [yard.id, yard.name])), [yards]);
 
   const releasable = useMemo(() => filterReleasableProcesses(items, includeEligible), [items, includeEligible]);
 
   const filterAdapter = useCallback(
     (rows: readonly ProcessListItem[], filters: { search: string; isActive: DenseListStatusFilter }) => {
       void filters.isActive;
-      const search = filters.search.trim().toLowerCase();
-      if (!search) return [...rows];
-      return rows.filter((row) => [row.vehiclePlate ?? "", row.originAuthority].join(" ").toLowerCase().includes(search));
+      return filterReleaseQueueRows(rows, filters.search);
     },
     [],
   );
 
-  const columns: DenseColumn<ProcessListItem>[] = [
-    {
-      key: "vehicle",
-      header: "Identificação",
-      sortable: true,
-      sortValue: (process) => getVehicleLabel(process),
-      render: (process) => (
-        <Link to={`/patios/processos/${process.id}`} aria-label={`Abrir o dossiê do processo ${getVehicleLabel(process)}`}>
-          <strong>{getVehicleLabel(process)}</strong>
-        </Link>
-      ),
-    },
-    {
-      key: "status",
-      header: "Situação",
-      sortable: true,
-      sortValue: (process) => process.statusLabel,
-      render: (process) => <ProcessStatusChip status={process.status} label={process.statusLabel} />,
-    },
-    {
-      key: "enteredAt",
-      header: "Entrada",
-      sortable: true,
-      sortValue: (process) => process.enteredAt ?? "",
-      render: (process) => (process.enteredAt ? formatDate(process.enteredAt) : <span style={mutedStyle}>—</span>),
-    },
-    {
-      key: "authority",
-      header: "Autoridade solicitante",
-      sortable: true,
-      sortValue: (process) => process.originAuthority,
-      render: (process) => process.originAuthority || <span style={mutedStyle}>—</span>,
-    },
-    {
-      key: "actions",
-      header: "Ações",
-      render: (process) => (
-        <div className="work-orders-row-actions" onClick={(event) => event.stopPropagation()}>
-          <Link to={`/patios/processos/${process.id}`} className="ui-button ui-button--secondary ui-button--sm" aria-label={`Abrir o dossiê do processo ${getVehicleLabel(process)}`}>
-            <ArrowRight size={14} aria-hidden /> Abrir dossiê
-          </Link>
-        </div>
-      ),
-    },
-  ];
+  const columns: DenseColumn<ProcessListItem>[] = useMemo(() => buildReleaseQueueColumns(yardNameById), [yardNameById]);
 
   const dense = useDenseList<ProcessListItem>({ items: releasable, columns, filter: filterAdapter, defaultSort: { key: "enteredAt", dir: "desc" } });
 
@@ -142,7 +131,7 @@ export function LiberacoesPage() {
 
         {!error && dense.total > 0 ? (
           <>
-            <DenseTable rows={dense.visibleItems} keyForRow={(process) => process.id} columns={columns} sort={dense.sort} onSort={dense.toggleSort} />
+            <ReleaseQueueRows rows={dense.visibleItems} columns={columns} yardNameById={yardNameById} sort={dense.sort} onSort={dense.toggleSort} />
             <DenseListPagination
               page={dense.page}
               pageSize={dense.pageSize}

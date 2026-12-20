@@ -232,7 +232,7 @@ test("T-05 matriz de papéis em memória (admin, manager, operator, finance, aud
     // Revogador DISTINTO: o papel não é o que autoriza (a permissão fica na rota) — o serviço revoga.
     const revoker = actor(tenantId, randomUUID());
     revoker.roles = [role as never];
-    const view = await release.revert(revoker, processId, { reason: "Reanálise documental", reference: "OF-APROV" });
+    const view = await release.revert(revoker, processId, { reason: "Reanálise documental", reference: "OF-APROV", client_action_id: randomUUID() });
     assert.equal(view.release.status, "REVOKED", `${role} deve poder revogar com revogador distinto`);
     assert.equal(getMemoryReleaseRepositoryForTests().readReversalsForTests().length, 1);
   }
@@ -248,7 +248,7 @@ test("T-05b auto-reversão: o próprio aprovador é recusado (409 release_author
   getMemoryReleaseRepositoryForTests().seedAuthorityDecisionForTests(tenantId, started.release.id, randomUUID());
 
   await assert.rejects(
-    release.revert(actor(tenantId, approverId), processId, { reason: "X", reference: "OF-APROV" }),
+    release.revert(actor(tenantId, approverId), processId, { reason: "X", reference: "OF-APROV", client_action_id: randomUUID() }),
     (error: unknown) => {
       const e = error as { statusCode?: number; reason?: string };
       return e.statusCode === 409 && e.reason === "release_authority_self_revert";
@@ -314,7 +314,7 @@ test("T-07 reimpressão do documento sem novo ato, conservando autoria e referê
 
   // A REVOGAÇÃO conserva o ato e acrescenta a linha de revogação — NÃO cria um novo APPROVED.
   releaseRepo.seedAuthorityDecisionForTests(tenantId, decisions[0].releaseId, decisions[0].id);
-  await createMemoryReleaseService().revert(actor(tenantId), process.id, { reason: "Cumprimento de decisão", reference: "OF-AUTORIA" });
+  await createMemoryReleaseService().revert(actor(tenantId), process.id, { reason: "Cumprimento de decisão", reference: "OF-AUTORIA", client_action_id: randomUUID() });
 
   const decisionsAfter = approvals.readDecisionsForTests().filter((d) => d.releaseId === decisions[0].releaseId);
   assert.deepEqual(decisionsAfter, decisions, "APPROVED original byte-idêntico (nenhum ato novo)");
@@ -357,7 +357,7 @@ async function postRevert(baseUrl: string, tenantId: string, userId: string, pro
   const response = await fetch(`${baseUrl}/api/v1/impound-processes/${processId}/release/revert`, {
     method: "POST",
     headers: { "content-type": "application/json", "x-tenant-id": tenantId, "x-user-id": userId, "x-role": "legacy_unit_manager", "x-permissions": permissions },
-    body: JSON.stringify(body),
+    body: JSON.stringify({ ...(body as Record<string, unknown>), client_action_id: randomUUID() }),
   });
   return { status: response.status, text: await response.text() };
 }
@@ -402,17 +402,17 @@ test("T-23 positivo e negativo PELA ROTA: revogador distinto, permissionado e co
 
   // Auto-reversão: recusada pelo serviço sem escrita (o repositorio continua com zero reversões).
   await assert.rejects(
-    release.revert(actor(tenantId, approverId), processId, { reason: "X", reference: "OF-APROV" }),
+    release.revert(actor(tenantId, approverId), processId, { reason: "X", reference: "OF-APROV", client_action_id: randomUUID() }),
     (error: unknown) => (error as { reason?: string }).reason === "release_authority_self_revert",
   );
 
   // Motivo ausente (e referência ausente): contrato 400 antes de qualquer escrita.
   await assert.rejects(
-    release.revert(actor(tenantId, randomUUID()), processId, { reason: "", reference: "OF-APROV" }),
+    release.revert(actor(tenantId, randomUUID()), processId, { reason: "", reference: "OF-APROV", client_action_id: randomUUID() }),
     (error: unknown) => (error as { statusCode?: number; reason?: string }).statusCode === 400 && (error as { reason?: string }).reason === "release_reason_required",
   );
   await assert.rejects(
-    release.revert(actor(tenantId, randomUUID()), processId, { reason: "Motivo", reference: "" }),
+    release.revert(actor(tenantId, randomUUID()), processId, { reason: "Motivo", reference: "", client_action_id: randomUUID() }),
     (error: unknown) => (error as { statusCode?: number; reason?: string }).statusCode === 400 && (error as { reason?: string }).reason === "release_reference_required",
   );
   assert.equal(releaseRepo.readReversalsForTests().length, 0, "nenhuma escrita nos negativos");

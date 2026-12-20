@@ -77,6 +77,26 @@ test("rotas de documento: 403 por permissão em cada rota (cada gate no lugar ce
   });
 });
 
+test("rota QR de emissão exige impound:read independentemente", async () => {
+  await withImpoundDocumentApi(async ({ baseUrl, seed }) => {
+    const response = await requestJson(baseUrl, `/api/v1/impound-processes/${randomUUID()}/qr-label`, {
+      headers: authHeaders(seed.tenantA, seed.adminA, "tenant_admin", ["release:process"]),
+    });
+    assert.equal(response.status, 403);
+    assert.equal(response.body.error.reason, "permission_required");
+  });
+});
+
+test("rota QR de resolução exige impound:read independentemente", async () => {
+  await withImpoundDocumentApi(async ({ baseUrl, seed }) => {
+    const response = await requestJson(baseUrl, "/api/v1/impound-qr/qualquer", {
+      headers: authHeaders(seed.tenantA, seed.adminA, "tenant_admin", ["release:process"]),
+    });
+    assert.equal(response.status, 403);
+    assert.equal(response.body.error.reason, "permission_required");
+  });
+});
+
 test("rotas de documento: fluxo feliz das 7 rotas e cross-tenant 404", async () => {
   await withImpoundDocumentApi(async ({ baseUrl, seed, registerProcess, registerRelease }) => {
     const processId = randomUUID();

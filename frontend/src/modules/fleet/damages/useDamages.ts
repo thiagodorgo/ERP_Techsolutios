@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useAuth } from "../../../providers/AuthProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
@@ -12,6 +12,12 @@ export function useDamages(filters: DamageFilters) {
   const [loading, setLoading] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // B-FROTA-DANO-APROVACAO F2 (§7) — acesso não permitido (403) e dado desatualizado (a consulta falhou depois
+  // de uma carga boa: a lista anterior fica visível, com o aviso e a hora da última atualização).
+  const [forbidden, setForbidden] = useState(false);
+  const [stale, setStale] = useState(false);
+  const [lastUpdatedAt, setLastUpdatedAt] = useState<string | null>(null);
+  const lastGoodRef = useRef<DamageData | null>(null);
 
   const context = useMemo(
     () => ({
@@ -33,8 +39,20 @@ export function useDamages(filters: DamageFilters) {
     else setLoading(true);
     setError(null);
     const nextData = await listDamagesFromApi(context, filters);
-    setData(nextData);
-    if (nextData.source === "fallback") setError(nextData.fallbackReason ?? "Fallback local ativo.");
+    if (nextData.source === "fallback") {
+      setForbidden(nextData.forbidden === true);
+      setError(nextData.forbidden ? null : nextData.fallbackReason ?? "Fallback local ativo.");
+      // Já havia dado bom: mantém a lista e marca desatualizado, em vez de apagar o que o usuário via.
+      const keep = !nextData.forbidden && lastGoodRef.current !== null && lastGoodRef.current.items.length > 0;
+      setStale(keep);
+      if (!keep) setData(nextData);
+    } else {
+      lastGoodRef.current = nextData;
+      setData(nextData);
+      setForbidden(false);
+      setStale(false);
+      setLastUpdatedAt(new Date().toISOString());
+    }
     setLoading(false);
     setIsRefreshing(false);
   }, [activeContext, context, filters]);
@@ -50,6 +68,9 @@ export function useDamages(filters: DamageFilters) {
     loading,
     isRefreshing,
     error,
+    forbidden,
+    stale,
+    lastUpdatedAt,
     refresh,
   };
 }

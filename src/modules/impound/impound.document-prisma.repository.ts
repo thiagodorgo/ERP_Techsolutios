@@ -13,6 +13,7 @@ import type {
   CreateImpoundDocumentVersionInput,
   CreatePersonalDataAccessLogInput,
   ImpoundDocumentTransaction,
+  ImpoundDocumentProcessScope,
   ImpoundDocumentType,
   ImpoundProcessDocument,
   JudicialReleaseDocumentSubject,
@@ -29,6 +30,19 @@ export class PrismaImpoundDocumentRepository implements ImpoundDocumentRepositor
   async processExists(tenantId: string, processId: string): Promise<boolean> {
     const process = await this.client.impoundProcess.findFirst({ where: { tenant_id: tenantId, id: processId }, select: { id: true } });
     return process !== null;
+  }
+
+  async findProcessScope(tenantId: string, processId: string): Promise<ImpoundDocumentProcessScope | undefined> {
+    const process = await this.client.impoundProcess.findFirst({
+      where: { tenant_id: tenantId, id: processId },
+      select: { id: true, yard_id: true, profile_id: true },
+    });
+    if (!process) return undefined;
+    return {
+      id: process.id,
+      yardId: process.yard_id,
+      authorityId: process.profile_id,
+    };
   }
 
   async findCompletedReleaseSubject(tenantId: string, processId: string): Promise<ReleaseDocumentSubject | undefined> {
@@ -233,6 +247,10 @@ export class RlsPrismaImpoundDocumentRepository implements ImpoundDocumentReposi
 
   processExists(tenantId: string, processId: string): Promise<boolean> {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundDocumentRepository(tx).processExists(tenantId, processId));
+  }
+
+  findProcessScope(tenantId: string, processId: string): Promise<ImpoundDocumentProcessScope | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundDocumentRepository(tx).findProcessScope(tenantId, processId));
   }
 
   listDocumentsForProcess(tenantId: string, processId: string): Promise<readonly ImpoundProcessDocument[]> {

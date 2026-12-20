@@ -401,14 +401,14 @@ function guardAuctionEligible(_process: ImpoundProcess, inputs: TransitionInputs
   if (gate.scopeNotPublic) {
     throw new ImpoundError(409, "IMPOUND_GUARD_FAILED", "auction_scope_not_public", "Only public-agreement yards run the administrative auction (art. 328).");
   }
-  if (gate.deadlineNotReached) {
-    throw new ImpoundError(409, "IMPOUND_GUARD_FAILED", "auction_deadline_not_reached", "The auction eligibility deadline (>= 60 days from entry, art. 328) has not been reached.");
-  }
   if (gate.trailIncomplete) {
     throw new ImpoundError(409, "IMPOUND_GUARD_FAILED", "auction_notification_trail_incomplete", "The legal notification trail must be complete before the auction (I6).");
   }
   if (gate.ownerInitialMissing) {
     throw new ImpoundError(409, "IMPOUND_GUARD_FAILED", "auction_owner_initial_missing", "The owner's initial notification must be issued (or waived) before the auction.");
+  }
+  if (gate.deadlineNotReached) {
+    throw new ImpoundError(409, "IMPOUND_GUARD_FAILED", "auction_deadline_not_reached", "The auction eligibility deadline from the returned postal/SNE AR has not been reached.");
   }
   if (gate.chainBroken) {
     throw new ImpoundError(409, "IMPOUND_GUARD_FAILED", "auction_chain_broken", "The custody hash chain must verify before the auction (I2).");

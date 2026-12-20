@@ -61,6 +61,19 @@ test("query: state, notified, page e page_size certos; nada de placa, período o
   }
 });
 
+test("query vencidas envia somente OVERDUE e paginação", async () => {
+  const { presentationsQuery } = await import("../src/modules/patios/presentations/presentations.adapter");
+  const query = new URLSearchParams(presentationsQuery("vencidas", 3, 25));
+  assert.deepEqual([...query.entries()], [
+    ["page", "3"],
+    ["page_size", "25"],
+    ["state", "OVERDUE"],
+  ]);
+  assert.equal(query.has("notified"), false);
+  assert.equal(query.has("tenant_id"), false);
+  assert.equal(query.has("yard_id"), false);
+});
+
 test("rótulos: situação, prazo e notificação em português de negócio, com now fixo", async () => {
   const adapter = await import("../src/modules/patios/presentations/presentations.adapter");
   const now = new Date("2026-12-20T12:00:00.000Z");

@@ -195,6 +195,13 @@ export function createImpoundRouter(
       sendResult(response, await presentationController.complete(request));
     }),
   );
+  router.patch(
+    "/impound-processes/:processId/presentations/:presentationId",
+    requirePermission(PRESENTATION_PERMISSIONS.manage),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await presentationController.correct(request));
+    }),
+  );
   router.post(
     "/impound-processes/:processId/presentations/:presentationId/void",
     requirePermission(PRESENTATION_PERMISSIONS.void),
@@ -341,6 +348,15 @@ export function createImpoundRouter(
     requirePermission("impound:void"),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.voidProcess(request));
+    }),
+  );
+
+  router.post(
+    "/impound-processes/:processId/reentry",
+    requirePermission(IMPOUND_PERMISSIONS.create),
+    requirePermission(IMPOUND_PERMISSIONS.transition),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.reenterProcess(request));
     }),
   );
 

@@ -5,6 +5,7 @@ import { Alert, Badge, Button, EmptyState, Skeleton } from "../../../components/
 import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { TenantSettingsGroups } from "../components/TenantSettingsGroups";
+import { ExternalLookupLimitsSection } from "../components/ExternalLookupLimitsSection";
 import { useTenantSettings } from "../useTenantSettings";
 
 // Configurações da Organização (Ω2-e) — DATA-BACKED por parâmetros key-value reais
@@ -62,6 +63,8 @@ export function TenantSettingsPage() {
       {items.length > 0 ? (
         <TenantSettingsGroups items={items} canUpdate={canUpdate} context={context} onSaved={() => void refresh()} />
       ) : null}
+
+      {canUpdate ? <ExternalLookupLimitsSection context={context} /> : null}
     </section>
   );
 }

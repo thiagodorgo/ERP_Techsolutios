@@ -53,6 +53,37 @@ export type VoidProcessInput = {
 };
 export type ImpoundVoidResult = { readonly process: ImpoundProcess; readonly voidAction: ImpoundVoidAction };
 
+export const REENTRY_REASONS = ["ERROR_CORRECTION", "CUSTODY_EXTENSION", "NEW_REMOVAL"] as const;
+export type ReentryReason = (typeof REENTRY_REASONS)[number];
+export const REENTRY_ORIGIN_STATUSES = ["RELEASED", "TRANSFERRED_OUT", "RELEASED_BY_COURT"] as const;
+
+export type ImpoundReentry = {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly originProcessId: string;
+  readonly newProcessId: string;
+  readonly actorId: string;
+  readonly clientActionId: string;
+  readonly requestHash: string;
+  readonly reason: ReentryReason;
+  readonly originExitAt: Date;
+  readonly declaredEnteredAt: Date;
+  readonly occurredAt: Date;
+};
+
+export type ReenterProcessInput = {
+  readonly tenantId: string;
+  readonly originProcessId: string;
+  readonly actorId: string;
+  readonly yardId: string;
+  readonly clientActionId: string;
+  readonly requestHash: string;
+  readonly reason: ReentryReason;
+  readonly occurredAt: Date;
+};
+
+export type ImpoundReentryResult = { readonly process: ImpoundProcess; readonly reentry: ImpoundReentry };
+
 export type ImpoundHold = {
   readonly id: string;
   readonly tenantId: string;
@@ -105,6 +136,7 @@ export const CUSTODY_EVENT_TYPES = [
   "STATUS_CHANGE",
   "SEAL",
   "RELEASE",
+  "REENTRY_LINKED",
   // Ω5P PR-10a — SETTLEMENT: registro do ATO DE QUITAÇÃO (settled_*) na cadeia hash (I2). type é TEXT livre no
   // banco; a union é a allowlist da APP. RELEASE já existia (consumação da liberação).
   "SETTLEMENT",
@@ -375,6 +407,7 @@ export type ImpoundProcessExitSummary = {
   readonly termIssued: boolean;
 };
 export type CreateImpoundProcessInput = {
+  readonly id?: string;
   readonly tenantId: string;
   readonly vehiclePlate?: string;
   readonly vehicleChassis?: string;
@@ -419,6 +452,8 @@ export type CreateImpoundProcessInput = {
   // B-LEG-M12-07 — financeira escolhida no lançamento do veículo financiado (id + nome já resolvido pelo serviço).
   readonly financialInstitutionId?: string;
   readonly financialInstitutionName?: string;
+  readonly identityId?: string;
+  readonly originProcessId?: string;
   readonly createdBy?: string;
   readonly updatedBy?: string;
   // B-LEG-M12-12C — data de entrada declarada na criação (coluna declared_entered_at; nunca entered_at aqui).

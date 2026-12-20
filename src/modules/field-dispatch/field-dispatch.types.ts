@@ -73,6 +73,7 @@ export type FieldDispatch = {
   readonly tenantId: string;
   readonly workOrderId: string;
   readonly operatorUserId: string;
+  readonly towVehicleId: string | null;
   readonly status: FieldDispatchStatus;
   readonly observation?: string;
   readonly reason?: string;
@@ -128,6 +129,7 @@ export type CreateFieldDispatchInput = {
   readonly tenantId: string;
   readonly workOrderId: string;
   readonly operatorUserId: string;
+  readonly towVehicleId?: string;
   readonly status: FieldDispatchStatus;
   readonly observation?: string;
   readonly reason?: string;
@@ -149,6 +151,7 @@ export type ReassignFieldDispatchInput = {
   readonly tenantId: string;
   readonly dispatchId: string;
   readonly operatorUserId: string;
+  readonly towVehicleId?: string;
   readonly observation?: string;
   readonly reason?: string;
   readonly actorUserId?: string;
@@ -214,6 +217,7 @@ export type FieldDispatchTransitionPatch =
   | {
       readonly kind: "reassign";
       readonly operatorUserId: string;
+      readonly towVehicleId?: string;
       readonly reason?: string;
       readonly observation?: string;
       readonly actorUserId?: string;
@@ -240,6 +244,7 @@ export type FieldDispatchTransitionResult =
 export type FieldDispatchCreateRequest = {
   readonly workOrderId: string;
   readonly operatorUserId: string;
+  readonly towVehicleId?: string;
   readonly status: FieldDispatchStatus;
 };
 
