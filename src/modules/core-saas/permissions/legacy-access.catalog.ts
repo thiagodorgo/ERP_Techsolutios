@@ -533,7 +533,7 @@ export const LEGACY_FIXED_ACCESS_PROFILES = [
     key: "legacy_complement_transport_authorizations",
     name: "Veículos autorizados a transportar",
     kind: "complement",
-    permissions: ["vehicles:read", "vehicles:create", "vehicles:update"],
+    permissions: ["vehicles:read", "vehicles:create", "vehicles:update", "screen:registry.providerVehicles"],
   },
   {
     key: "legacy_complement_management_reports",
