@@ -1741,6 +1741,15 @@ Fonte: `src/modules/fiscal/{fiscal.routes.ts,fiscal-document.controller.ts,fisca
 
 **Auditoria.** `fiscal.document.issue_requested` e `fiscal.document.read`, `resourceType: fiscal_document`, `resourceId` opaco e metadados allowlisted (`status`, `replayed`). Nome, documento e endereço do tomador nunca entram em log, trilha de auditoria ou resposta.
 
+#### Lista de documentos fiscais (B-NFSE-TELA)
+
+| Método | Caminho | Permissão RBAC | Descrição |
+|---|---|---|---|
+| GET | `/fiscal/documents` | `fiscal_documents:read` + escopo de pátio do ator | Lista paginada `{ items, summary, pagination }`. Query: `page` (≥ 1), `pageSize` (1..100), `status` (`DRAFT|PROCESSING|UNKNOWN|CONFIRMED|REJECTED|CANCELLING|CANCELLED`), `yardId` (UUID) e `processId` (UUID, F3). `status` é lente só da lista; `yardId` e `processId` restringem o universo, inclusive o `summary`. `summary = { total, byStatus, stuck, totalAmount }` usa o mesmo predicado dos itens (nunca conta pátio invisível); `totalAmount` e o `totalAmount` de cada item são strings decimais (`"0.00"`), nunca número. `isStuck` vem do servidor. Query inválida → `422 list_query_invalid`. Processo de pátio fora do escopo ou de outra organização devolve lista vazia e `summary` zerado. |
+| GET | `/fiscal/process-summaries?processIds=` | `fiscal_documents:read` + escopo de pátio | Resumo por processo para a lista de Processos: `[{ processId, documentTypes, canOpen }]`, 1..100 ids por pedido; pátio fora do escopo não aparece. A tela mostra "Nota disponível" (`canOpen`), "Nota pedida" (NFS-e sem PDF) ou "—". |
+
+A tela canônica é `/finance/documentos-fiscais`; `/finance/invoices` redireciona para ela.
+
 #### Ações por documento (B-LEG-M07-04a-2)
 
 | Método | Caminho | Permissão RBAC | Descrição |

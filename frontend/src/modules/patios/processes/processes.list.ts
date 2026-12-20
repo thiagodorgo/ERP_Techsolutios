@@ -28,6 +28,8 @@ export const PROCESS_COLUMN_OPTIONS: readonly ColumnOption[] = [
   { key: "releasedAt", label: "Saída" },
   { key: "entryCount", label: "Ent." },
   { key: "authority", label: "Autoridade solicitante" },
+  // B-NFSE-TELA (F3) — indicador de nota fiscal do processo; opcional, e só aparece para quem lê documentos fiscais.
+  { key: "fiscal", label: "Nota fiscal" },
   { key: "actions", label: "Ações", locked: true },
 ];
 

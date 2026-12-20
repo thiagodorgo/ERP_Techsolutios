@@ -129,7 +129,7 @@ const DispatchConsolePage = lazy(() => import("./modules/dispatch/pages/Dispatch
 const FinanceiroPage = lazy(() => import("./modules/finance/pages/FinanceiroPage").then((m) => ({ default: m.FinanceiroPage })));
 // B-GRUPO-GESTOR-1b — o Painel do gestor do grupo (`/group`), só de leitura; a porta real é a marca de gestor, no servidor.
 const GroupPanelPage = lazy(() => import("./modules/group-panel/pages/GroupPanelPage").then((m) => ({ default: m.GroupPanelPage })));
-const InvoicesPage = lazy(() => import("./modules/finance/pages/InvoicesPage").then((m) => ({ default: m.InvoicesPage })));
+const FiscalDocumentsPage = lazy(() => import("./modules/finance/pages/InvoicesPage").then((m) => ({ default: m.FiscalDocumentsPage })));
 const RemuneracoesPage = lazy(() => import("./modules/finance/commissions/pages/RemuneracoesPage").then((m) => ({ default: m.RemuneracoesPage })));
 const ChequesPage = lazy(() => import("./modules/finance/cheques/ChequesPage").then((m) => ({ default: m.ChequesPage })));
 const FechamentoPage = lazy(() => import("./modules/finance/period-closes/FechamentoPage").then((m) => ({ default: m.FechamentoPage })));
@@ -874,13 +874,15 @@ export function App() {
               // B-SAN3-12b (F13; A1 da crítica v2): uma tela só para o mesmo título — Cobranças é a aba "A receber".
               element={<Navigate to="/finance?aba=rec" replace />}
             />
+            {/* B-NFSE-TELA (F2) — a rota antiga de "Faturas" só redireciona para a tela canônica de documentos fiscais. */}
+            <Route path="/finance/invoices" element={<Navigate to="/finance/documentos-fiscais" replace />} />
             <Route
-              path="/finance/invoices"
+              path="/finance/documentos-fiscais"
               element={
-                // Faturas ≈ títulos/faturamento → gate real financial_titles:read (como Cobranças/Pagamentos);
-                // finance:read fica como fallback de compat (era órfã p/ não-admins).
-                <PermissionGuard permissions={["financial_titles:read", "finance:read"]}>
-                  <InvoicesPage />
+                // O MESMO predicado do menu (`finance.fiscalDocuments`) e da rota do servidor (`GET /fiscal/documents`):
+                // `fiscal_documents:read`. Quem tem a leitura de notas e não tem `finance:read` não fica preso.
+                <PermissionGuard permissions={["fiscal_documents:read"]}>
+                  <FiscalDocumentsPage />
                 </PermissionGuard>
               }
             />
