@@ -183,7 +183,7 @@ if (!connectionString) {
     assert.equal(Number(current.title.abatement), activeAbatement);
   }
 
-  test("baixa abatida concorrente do mesmo ator tem um vencedor e um replay", async () => {
+  test("baixa concorrente do mesmo ator tem um vencedor e um replay", async () => {
     const h = await harness();
     const s = await seed(h.admin, "t05");
     let arrivals = 0;
