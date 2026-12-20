@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 
+import type { PrismaClient } from "@prisma/client";
+
+import { createPrismaClient } from "../src/database/pg-connection.js";
 import type { GeoRoutingActor, RouteBatchResponse } from "../src/modules/geo-routing/geo-routing.types.js";
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 
@@ -11,7 +14,7 @@ const tenantB = randomUUID();
 const assigned = randomUUID();
 const other = randomUUID();
 const workOrder = randomUUID();
-let admin: any;
+let admin: PrismaClient;
 let role: EphemeralRole;
 let GeoRoutingService: any;
 let loadRouteEndpointsForTenant: any;
@@ -19,12 +22,11 @@ let productPrisma: any;
 
 before(async () => {
   assert.ok(connectionString, "DATABASE_URL é obrigatória no teste -db");
-  const [{ PrismaPg }, { PrismaClient }] = await Promise.all([import("@prisma/adapter-pg"), import("@prisma/client")]);
-  admin = new PrismaClient({ adapter: new PrismaPg({ connectionString }) });
+  admin = createPrismaClient(connectionString);
   let roleConnectionString = "";
   role = await createEphemeralRole(admin, connectionString, (url) => {
     roleConnectionString = url;
-    return new PrismaClient({ adapter: new PrismaPg({ connectionString: url }) });
+    return createPrismaClient(url);
   });
   await admin.tenant.createMany({ data: [
     { id: tenantA, name: "Route A", slug: `route-a-${tenantA}` },
@@ -93,10 +95,8 @@ test("T-R13 coordenadas lidas sob RLS (B pedindo OS de A → 404, 0 fetch)", asy
 });
 
 test("T-R14 só o técnico atribuído é ponto de partida", async () => {
-  const fetches = { value: 0 };
-  const result = await service(fetches).batch(actor(tenantA), [{ workOrderId: workOrder }]);
-  assert.equal("geometry" in result[0]! && result[0].geometry[0]?.[0], -46.63);
-  assert.equal(fetches.value, 1);
+  const endpoints = await loadRouteEndpointsForTenant(actor(tenantA), workOrder);
+  assert.deepEqual(endpoints?.start, [-46.63, -23.55]);
 });
 
 test("T-R20 lote não cruza escopo", async () => {
