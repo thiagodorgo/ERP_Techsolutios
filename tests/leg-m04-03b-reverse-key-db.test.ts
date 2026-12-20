@@ -30,8 +30,9 @@ if (!connectionString) {
       if (process.env.RBAC_DB_PARITY === "1") {
         const rows = await db.$queryRawUnsafe<Array<{ update_count: number; reverse_count: number }>>(`
           SELECT
-            (SELECT count(*)::int FROM role_permissions rp JOIN roles r ON r.id=rp.role_id JOIN permissions p ON p.id=rp.permission_id WHERE r.tenant_id IS NULL AND p.key='financial_entries:update') AS update_count,
+            (SELECT count(*)::int FROM role_permissions rp JOIN roles r ON r.id=rp.role_id JOIN permissions p ON p.id=rp.permission_id WHERE r.tenant_id IS NULL AND p.key='financial_entries:update' AND r.key NOT IN ('super_admin','platform_admin')) AS update_count,
             (SELECT count(*)::int FROM role_permissions rp JOIN roles r ON r.id=rp.role_id JOIN permissions p ON p.id=rp.permission_id WHERE r.tenant_id IS NULL AND p.key='financial_entries:reverse') AS reverse_count`);
+        // B-SEG-PERM-NOVA-BLOQUEADA (decisoes-dono.md:1206): matriz nominal — super_admin e platform_admin têm update, não reverse.
         assert.equal(rows[0]?.reverse_count, rows[0]?.update_count);
       }
       const persistedTenant = randomUUID();

@@ -3,6 +3,8 @@ import {
   applyLegacyMediaUploadBornBlock,
   applyM01AdminBornBlock,
   applyPresentationBornBlock,
+  isAdminPermissionAllowedForRole,
+  isAdminRole,
   isValidPermission,
   isValidRole,
   uniquePermissions,
@@ -83,6 +85,24 @@ export type PersistentAuthorizationResult = {
   readonly source: "persistent_rbac";
 };
 
+// B-SEG-PERM-NOVA-BLOQUEADA (E6) — portão de fonte admin:
+//   - passesAdminSourceGate: papel não-admin passa sempre; papel admin só passa a chave que a
+//     baseline congelada ou a aprovação nominal (isAdminPermissionAllowedForRole) deixar.
+//   - isAllowBlockedForAdmin: o ator tem algum papel admin pelo qual esta chave é pós-marco sem
+//     aprovação — nesse caso o allow individual não reabre a chave.
+function passesAdminSourceGate(role: Role, permission: Permission): boolean {
+  return !isAdminRole(role) || isAdminPermissionAllowedForRole(role, permission);
+}
+
+function isAllowBlockedForAdmin(
+  validRoles: readonly Role[],
+  permission: Permission,
+): boolean {
+  return validRoles.some(
+    (role) => isAdminRole(role) && !isAdminPermissionAllowedForRole(role, permission),
+  );
+}
+
 export class PersistentAuthorizationService {
   constructor(
     private readonly userRoles: UserRoleRepositoryLike,
@@ -128,16 +148,26 @@ export class PersistentAuthorizationService {
       .filter(isValidRole)
       .map((role) => role as Role);
     const permissionRecords = await Promise.all(
-      [...roleEntries.values()].map((role) =>
-        this.roles.listPermissionsByRoleId(role.id),
-      ),
+      [...roleEntries.values()].map(async (role) => ({
+        role: role.key,
+        records: await this.roles.listPermissionsByRoleId(role.id),
+      })),
     );
     const basePermissions = uniquePermissions(
       permissionRecords
-        .flat()
-        .map((entry) => entry.permission.key)
-        .filter(isValidPermission)
-        .map((permission) => permission as Permission),
+        .flatMap(({ role, records }) =>
+          records
+            .map((entry) => entry.permission.key)
+            .filter(isValidPermission)
+            .map(
+              (key): { role: Role; key: Permission } => ({
+                role: role as Role,
+                key,
+              }),
+            ),
+        )
+        .filter((entry) => passesAdminSourceGate(entry.role, entry.key))
+        .map((entry) => entry.key),
     );
     const effective = new Set<Permission>(basePermissions);
     const vigenteDenials = new Set<Permission>();
@@ -159,7 +189,7 @@ export class PersistentAuthorizationService {
         }
 
         const permission = grant.permission.key as Permission;
-        if (grant.effect === "allow") allowed.add(permission);
+        if (grant.effect === "allow" && !isAllowBlockedForAdmin(validRoles, permission)) allowed.add(permission);
         if (grant.effect === "deny") denied.add(permission);
       }
 
