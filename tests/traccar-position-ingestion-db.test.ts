@@ -810,4 +810,49 @@ if (!connectionString) {
     assert.deepEqual([Number(seen.locations[0]!.n), Number(seen.receipts[0]!.n), Number(seen.bindings[0]!.n)], [0, 0, 0]);
     assert.ok((await count(h, "traccar_ingress_receipts", "tenant_id = $1::uuid", a.tenantId)) >= 1, "controle: o recibo de A existe");
   });
+
+  test("ingestão: fix atrasado anterior à troca de guincho não vai para o novo operador", { timeout: 120_000 }, async () => {
+    const h = await harness();
+    const w = await world(h, "tow-swap");
+    const vehicle2 = await newVehicle(h, w.tenantId);
+    const vehicle3 = await newVehicle(h, w.tenantId);
+    const device2 = `dev${randomUUID().slice(0, 8)}`;
+    await bind(h, w.tenantId, vehicle2, device2);
+    await bind(h, w.tenantId, vehicle3, `dev${randomUUID().slice(0, 8)}`);
+
+    const workOrderB = await newWorkOrder(h, w.tenantId, vehicle2);
+    const dispatchB = await createDispatch(h, w.tenantId, workOrderB, w.techB, vehicle2);
+    await setStatus(h, w.tenantId, dispatchB, "accepted");
+    const fixWhileBUsedVehicle2 = await fixNow();
+
+    const reassign = async (dispatchId: string, operatorUserId: string, towVehicleId: string) =>
+      dispatchRepo(h, w.tenantId, (repo) =>
+        repo.transitionWithEvent({
+          tenantId: w.tenantId,
+          dispatchId,
+          expected: { status: "accepted", operatorUserId },
+          patch: { kind: "reassign", operatorUserId, towVehicleId, actorUserId: operatorUserId },
+          event: {
+            eventType: "field_dispatch_reassigned",
+            fromStatus: "accepted",
+            toStatus: "reassigned",
+            actorUserId: operatorUserId,
+            message: "troca de guincho sintética",
+            metadata: { operatorUserId, towVehicleId },
+          },
+        }),
+      );
+    assert.equal((await reassign(dispatchB, w.techB, vehicle3)).kind, "ok");
+    assert.equal((await reassign(w.dispatchId, w.techA, vehicle2)).kind, "ok");
+    await pause(STEP_MS);
+
+    assert.deepEqual(
+      await h.ingestion.ingest(command(h, device2, fixWhileBUsedVehicle2, -23.71, -46.71)),
+      { kind: "quarantined", reason: "operator_history_ambiguous" },
+      "sem histórico temporal do guincho, o fix anterior à troca deve ir à quarentena",
+    );
+    assert.equal(await locationsOf(h, w.tenantId, w.techA), 0, "o novo operador nunca recebe o fix atrasado");
+    assert.equal(await locationsOf(h, w.tenantId, w.techB), 0, "o caminho conservador não inventa o operador anterior");
+    assert.equal(await quarantineOf(h, device2, "operator_history_ambiguous"), 1);
+  });
 }

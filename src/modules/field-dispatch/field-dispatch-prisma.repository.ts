@@ -50,10 +50,9 @@ export const FIELD_DISPATCH_HELD_TX_TIMEOUT_MS = 20_000;
 // da ingestão (já sob o GUC da organização confirmada, com orçamento de tempo) e NÃO abre transação. Lê só os
 // despachos cuja janela contém o instante: `accepted_at ≤ at` e `at` antes do primeiro entre `completed_at`,
 // `cancelled_at` e `failed_at` que não for nulo. A regra de elegibilidade é `classifyOperatorsAtFixTime`.
-// Ciclo 3 (J-B-TRC-01-ciclo2, (c′)-P1) — a OS entra como candidata se tem a viatura AGORA ou se a viatura dela foi
-// (re)atribuída DEPOIS do instante (`vehicle_assigned_at > at`): o que ela tinha no instante é desconhecido — pode ter
-// sido esta — e o classificador a trata como histórico ambíguo. `vehicleAssignedAfterFix` nasce no SQL, da MESMA
-// expressão que a inclui, para a borda de microssegundos não divergir entre o banco e o Node.
+// Ciclo 3 (J-B-TRC-01-ciclo2, (c′)-P1) — quando o despacho foi reatribuído DEPOIS do instante, o guincho que ele tinha
+// no fix é desconhecido. Sem inventar histórico, qualquer evento de reatribuição posterior torna a resolução
+// conservadoramente ambígua. O evento e a troca do guincho são gravados na mesma transação por `transitionWithEvent`.
 export async function findOperatorsForVehicleAt(
   tx: Prisma.TransactionClient,
   input: FindOperatorsForVehicleAtInput,
@@ -63,7 +62,14 @@ export async function findOperatorsForVehicleAt(
            d.operator_assigned_at AS "operatorAssignedAt",
            d.accepted_at AS "acceptedAt",
            d.created_at AS "vehicleAssignedAt",
-           false AS "vehicleAssignedAfterFix"
+           EXISTS (
+             SELECT 1
+               FROM field_dispatch_events e
+              WHERE e.tenant_id = d.tenant_id
+                AND e.dispatch_id = d.id
+                AND e.event_type = 'field_dispatch_reassigned'
+                AND e.created_at > ${input.at}
+           ) AS "vehicleAssignedAfterFix"
       FROM field_dispatches d
       JOIN work_orders wo ON wo.tenant_id = d.tenant_id AND wo.id = d.work_order_id
      WHERE d.tenant_id = ${input.tenantId}::uuid
