@@ -49,7 +49,7 @@ function PaymentDetails({ payment }: { readonly payment: ImpoundPayment }) {
       <dl style={detailGrid}>
         <div style={detail}>
           <dt style={term}>Valor da cobrança</dt>
-          <dd data-testid="pix-valor">{payment.amountLabel}</dd>
+          <dd data-testid="pix-valor" style={value}>{payment.amountLabel}</dd>
         </div>
         <div style={detail}>
           <dt style={term}>Pago</dt>
