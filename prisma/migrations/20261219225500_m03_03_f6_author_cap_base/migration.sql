@@ -7,7 +7,11 @@ ALTER TABLE public."process_charges"
 -- O PostgreSQL ainda aplica o predicado a todo INSERT/UPDATE novo.
 ALTER TABLE public."process_charges"
   ADD CONSTRAINT "process_charges_item_cap_base_required"
-  CHECK ("informed_quantity" IS NULL OR "cap_base_quantity" IS NOT NULL)
+  CHECK (
+    "service_catalog_id" IS NULL
+    OR "informed_quantity" IS NULL
+    OR "cap_base_quantity" IS NOT NULL
+  )
   NOT VALID;
 
 CREATE OR REPLACE FUNCTION public."process_charges_cap_base_immutable"()

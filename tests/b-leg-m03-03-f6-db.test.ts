@@ -39,7 +39,7 @@ if (!connectionString) {
          WHERE c.conname = 'process_charges_item_cap_base_required'
       `);
       assert.equal(objects.length, 1);
-      assert.equal(normalize(objects[0]!.constraint_def), "CHECK (((informed_quantity IS NULL) OR (cap_base_quantity IS NOT NULL))) NOT VALID");
+      assert.equal(normalize(objects[0]!.constraint_def), "CHECK (((service_catalog_id IS NULL) OR (informed_quantity IS NULL) OR (cap_base_quantity IS NOT NULL))) NOT VALID");
       assert.equal(normalize(objects[0]!.trigger_def), "CREATE TRIGGER process_charges_cap_base_immutable BEFORE UPDATE ON public.process_charges FOR EACH ROW EXECUTE FUNCTION process_charges_cap_base_immutable()");
       assert.equal(
         normalize(objects[0]!.function_def),
