@@ -43,7 +43,12 @@ export class ImpoundController {
     const result = await service.list(actor, request.query as Record<string, unknown>);
     // B-LEG-M01-01b (A-10/A-11) — o número da ordem na fila O/R só desce para quem tem a chave de operação
     // judicial; a chave de tela NÃO basta (o middleware da rota já barrou o GET sem ela; aqui é o DTO).
-    return { body: toImpoundProcessListDto(result, { canReadJudicial: actor.permissions.includes("impound:read_judicial_removals") }) };
+    return {
+      body: toImpoundProcessListDto(result, {
+        canReadJudicial: actor.permissions.includes("impound:read_judicial_removals"),
+        personalDataRead: actor.permissions.includes("parties:read_personal"),
+      }),
+    };
   }
 
   async exitAggregates(request: Request) {

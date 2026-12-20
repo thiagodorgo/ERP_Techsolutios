@@ -5,6 +5,11 @@ import React from "react";
 import { renderToString } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 
+import { DenseTable } from "../src/components/dense-list";
+import { buildReleaseQueueColumns } from "../src/modules/patios/release/release-queue.columns";
+import { filterReleaseQueueRows } from "../src/modules/patios/release/pages/LiberacoesPage";
+import type { ProcessListItem } from "../src/modules/patios/processes/processes.types";
+
 function installBrowserTestGlobals() {
   const storage = new Map<string, string>();
   const listeners = new Map<string, Set<EventListener>>();
@@ -45,6 +50,31 @@ const browser = installBrowserTestGlobals();
 
 const TENANT_ID = "ten-industrial-01";
 const BRANCH_ID = "fil-sp-01";
+
+const RELEASE_ROW = {
+  id: "processo-liberacao-01",
+  vehiclePlate: "ABC1D23",
+  vehicleChassis: "9BWZZZ377VT004251",
+  vehicleBrand: "Volkswagen",
+  vehicleModel: "Gol",
+  vehicleColor: "Prata",
+  ownerDisplayName: "P••••• S••••••",
+  removalDocumentNumber: "REM-0042",
+  sealNumber: "LAC-77",
+  restrictionAlerts: [{ type: "JUDICIAL", typeLabel: "Judicial", reason: "Restrição sintética" }],
+  financialInstitutionId: null,
+  financialInstitutionName: null,
+  vehicleUnidentified: false,
+  yardId: "yard-01",
+  profileId: "authority-01",
+  status: "RELEASE_IN_PROGRESS",
+  statusLabel: "Liberação em andamento",
+  enteredAt: "2026-12-19T12:00:00.000Z",
+  frozenAt: null,
+  originAuthority: "Autoridade Municipal",
+  custodySeqHead: 1,
+  createdAt: "2026-12-19T12:00:00.000Z",
+} as unknown as ProcessListItem;
 
 function seedContext(permissions: readonly string[]) {
   browser.localStorage.setItem(
@@ -110,4 +140,42 @@ test("liberações: white-label — nunca 'tenant' nem 'polícia'; §allowlist n
   assert.doesNotMatch(html, /pol[íi]cia/i);
   assert.doesNotMatch(html, new RegExp(TENANT_ID));
   assert.doesNotMatch(html, new RegExp(BRANCH_ID));
+});
+
+test("liberações: colunas operacionais do legado mostram os dados da linha na ordem definida", () => {
+  const columns = buildReleaseQueueColumns(new Map([["yard-01", "Pátio Centro"]]));
+  const html = renderToString(
+    <MemoryRouter>
+      <DenseTable rows={[RELEASE_ROW]} keyForRow={(row) => row.id} columns={columns} sort={null} onSort={() => undefined} />
+    </MemoryRouter>,
+  );
+  const headers = [
+    "Identificação", "Lacre", "Fabricante", "Modelo", "Cor", "Proprietário", "Documento de remoção",
+    "Situação", "Entrada", "Pátio", "Autoridade solicitante", "Ações",
+  ];
+  let cursor = -1;
+  for (const header of headers) {
+    const next = html.indexOf(header);
+    assert.ok(next > cursor, `${header} aparece na ordem definida`);
+    cursor = next;
+  }
+  for (const value of ["ABC1D23", "LAC-77", "Volkswagen", "Gol", "Prata", "P••••• S••••••", "REM-0042", "Pátio Centro", "Autoridade Municipal", "Abrir dossiê"]) {
+    assert.match(html, new RegExp(value));
+  }
+  assert.match(html, /Restrição ativa registrada/);
+});
+
+test("liberações: busca usa os campos operacionais e preserva alerta e abrir dossiê", () => {
+  for (const search of ["volkswagen", "gol", "prata", "p•••••", "rem-0042", "autoridade municipal"]) {
+    assert.deepEqual(filterReleaseQueueRows([RELEASE_ROW], search).map((row) => row.id), [RELEASE_ROW.id], search);
+  }
+  assert.equal(filterReleaseQueueRows([RELEASE_ROW], "não existe").length, 0);
+  const columns = buildReleaseQueueColumns(new Map([["yard-01", "Pátio Centro"]]));
+  const html = renderToString(
+    <MemoryRouter>
+      <DenseTable rows={filterReleaseQueueRows([RELEASE_ROW], "rem-0042")} keyForRow={(row) => row.id} columns={columns} sort={null} onSort={() => undefined} />
+    </MemoryRouter>,
+  );
+  assert.match(html, /Restrição ativa registrada/);
+  assert.match(html, /Abrir dossiê/);
 });
