@@ -764,3 +764,16 @@ export type VehicleLookupQuota = {
   readonly remainingToday: number | null;
   readonly resetsAt: string | null;
 };
+
+// ─────────────── B-LEG-M01-05 (fatia 05c) — atos do processo no dossiê ───────────────
+
+/** Bloqueio ativo (05a), derivado dos eventos do servidor: a etapa de volta e o instante do bloqueio. */
+export type ActiveHold = { readonly originStatus: ImpoundStatus; readonly since: string };
+
+/** Motivos da reentrada aceitos pelo servidor (`REENTRY_REASONS`, decisão D-DONO-1812-REENTRADA-P1-A). */
+export type ReentryReason = "ERROR_CORRECTION" | "CUSTODY_EXTENSION" | "NEW_REMOVAL";
+
+export type HoldProcessInput = { readonly foundation: string };
+export type ReleaseProcessHoldInput = { readonly reason: string; readonly documentReference: string };
+export type VoidProcessInput = { readonly reason: string; readonly clientActionId: string };
+export type ReenterProcessInput = { readonly reason: ReentryReason; readonly clientActionId: string };

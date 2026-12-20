@@ -1,4 +1,5 @@
 import type {
+  ActiveHold,
   ExitAggregateBucket,
   ExitAggregates,
   ExitMonthlyPoint,
@@ -1061,6 +1062,22 @@ function adaptPagination(
 
 function coerceStatus(value: string | undefined): ImpoundStatus {
   return value && STATUSES.includes(value as ImpoundStatus) ? (value as ImpoundStatus) : "IN_REMOVAL";
+}
+
+// B-LEG-M01-05 (05c, D2) — bloqueio ativo derivado dos eventos (o servidor grava `payload.action` "HOLD" ou
+// "HOLD_RELEASE" e devolve todos os eventos em ordem de `seq`). Do último para o primeiro: o primeiro marcador achado
+// decide. O bloqueio judicial da FSM antiga não traz `action` e não conta (o caminho judicial da FSM segue igual).
+export function deriveActiveHold(events: readonly CustodyEventItem[]): ActiveHold | null {
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    const item = events[index];
+    const action = typeof item?.payload?.action === "string" ? item.payload.action : null;
+    if (action === "HOLD_RELEASE") return null;
+    if (action === "HOLD" && item) {
+      const from = item.payload?.from;
+      return { originStatus: coerceStatus(typeof from === "string" ? from : undefined), since: item.occurredAt };
+    }
+  }
+  return null;
 }
 
 function coerceEventType(value: string | undefined): CustodyEventType {

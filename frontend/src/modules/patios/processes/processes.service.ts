@@ -24,6 +24,10 @@ import {
 } from "./processes.adapter";
 import type {
   ChecklistRunSummaryItem,
+  HoldProcessInput,
+  ReenterProcessInput,
+  ReleaseProcessHoldInput,
+  VoidProcessInput,
   CustodyEventItem,
   CustodyHistoryItem,
   EntryChargePreview,
@@ -666,4 +670,111 @@ export async function registerJudicialExit(context: ProcessesApiContext, process
   } catch (error) {
     throw exitError(error);
   }
+}
+
+// ─────────────── B-LEG-M01-05 (fatia 05c) — atos do processo: bloquear, levantar, anular e reentrar ───────────────
+// As 4 rotas já existem no servidor (05a/05b), que é a autoridade: permissão própria, recorte de pátio e organização
+// (404 uniforme), estado e efeitos. A tela só molda, esconde e traduz a recusa (D7), nunca mostra o código interno.
+
+/** D7 — recusa do servidor em frase de negócio. */
+export function impoundActionErrorMessage(reason: string | null, status: number): string {
+  switch (reason) {
+    case "void_effect_exists":
+      return "Não é possível anular: o processo já tem cobrança emitida, notificação enviada, saída registrada ou bloqueio ativo.";
+    case "hold_already_active":
+      return "O processo já está bloqueado.";
+    case "hold_not_active":
+      return "Este processo está sem bloqueio ativo para levantar.";
+    case "impound_exit_held":
+      return "A saída está bloqueada por ordem ativa.";
+    case "reentry_origin_already_reentered":
+      return "Este processo já tem reentrada registrada.";
+    case "reentry_origin_not_exited":
+    case "reentry_origin_exit_missing":
+      return "A reentrada exige um processo com saída registrada.";
+    case "void_client_action_payload_mismatch":
+    case "reentry_client_action_payload_mismatch":
+      return "Este envio já foi registrado com outros dados. Recarregue o dossiê.";
+    default:
+      if (status === 403) return "Você não tem permissão para este ato.";
+      if (status === 404) return "Processo não encontrado.";
+      return "Não foi possível concluir o ato.";
+  }
+}
+
+/** Erro tipado dos atos do processo: guarda o status e o `reason` do servidor; a mensagem já vem traduzida. */
+export class ImpoundActionError extends Error {
+  constructor(
+    readonly status: number,
+    readonly reason: string | null,
+  ) {
+    super(impoundActionErrorMessage(reason, status));
+    this.name = "ImpoundActionError";
+  }
+}
+
+function impoundActionError(error: unknown): ImpoundActionError {
+  if (error instanceof ImpoundActionError) return error;
+  if (error instanceof ApiError) return new ImpoundActionError(error.status, error.reason ?? null);
+  return new ImpoundActionError(0, "network");
+}
+
+/** Id da ação para a idempotência do servidor: só UUID (o servidor recusa outro formato), sem recurso alternativo. */
+export function newImpoundActionId(): string {
+  return globalThis.crypto.randomUUID();
+}
+
+function actPath(processId: string, suffix: string): string {
+  return `/impound-processes/${encodeURIComponent(processId)}/${suffix}`;
+}
+
+/** POST /impound-processes/:id/hold (impound:hold). */
+export async function holdProcess(context: ProcessesApiContext, processId: string, input: HoldProcessInput): Promise<void> {
+  if (isMockMode()) throw new ImpoundActionError(503, "mock_mode");
+  const holdBody = { foundation: input.foundation.trim() };
+  try {
+    await apiRequest<unknown>(actPath(processId, "hold"), { ...context, method: "POST", body: holdBody });
+  } catch (error) {
+    throw impoundActionError(error);
+  }
+}
+
+/** POST /impound-processes/:id/hold/release (impound:hold). */
+export async function releaseProcessHold(context: ProcessesApiContext, processId: string, input: ReleaseProcessHoldInput): Promise<void> {
+  if (isMockMode()) throw new ImpoundActionError(503, "mock_mode");
+  const holdReleaseBody = { reason: input.reason.trim(), document_reference: input.documentReference.trim() };
+  try {
+    await apiRequest<unknown>(actPath(processId, "hold/release"), { ...context, method: "POST", body: holdReleaseBody });
+  } catch (error) {
+    throw impoundActionError(error);
+  }
+}
+
+/** POST /impound-processes/:id/void (impound:void), idempotente por `client_action_id`. */
+export async function voidProcess(context: ProcessesApiContext, processId: string, input: VoidProcessInput): Promise<void> {
+  if (isMockMode()) throw new ImpoundActionError(503, "mock_mode");
+  const voidBody = { reason: input.reason.trim(), client_action_id: input.clientActionId };
+  try {
+    await apiRequest<unknown>(actPath(processId, "void"), { ...context, method: "POST", body: voidBody });
+  } catch (error) {
+    throw impoundActionError(error);
+  }
+}
+
+/** POST /impound-processes/:id/reentry (impound:create + impound:transition). Devolve o processo novo, ligado a este. */
+export async function reenterProcess(context: ProcessesApiContext, processId: string, input: ReenterProcessInput): Promise<{ readonly newProcessId: string }> {
+  if (isMockMode()) throw new ImpoundActionError(503, "mock_mode");
+  const reentryBody = { reason: input.reason, client_action_id: input.clientActionId };
+  let response: unknown;
+  try {
+    response = await apiRequest<unknown>(actPath(processId, "reentry"), { ...context, method: "POST", body: reentryBody });
+  } catch (error) {
+    throw impoundActionError(error);
+  }
+  const envelope = response && typeof response === "object" ? (response as Record<string, unknown>) : null;
+  const data = envelope?.data && typeof envelope.data === "object" ? (envelope.data as Record<string, unknown>) : envelope;
+  const reentry = data?.reentry && typeof data.reentry === "object" ? (data.reentry as Record<string, unknown>) : null;
+  const newProcessId = typeof reentry?.newProcessId === "string" ? reentry.newProcessId : null;
+  if (!newProcessId) throw new ImpoundActionError(502, "reentry_contract_invalid");
+  return { newProcessId };
 }
