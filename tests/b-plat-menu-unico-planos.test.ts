@@ -10,6 +10,10 @@ import { getMenuForCurrentUser, NAVIGATION_REGISTRY } from "../src/modules/navig
 import { SCREEN_ACCESS_CATALOG } from "../src/modules/navigation/screen-access.registry.js";
 
 const root = resolve(import.meta.dirname, "..");
+const incorporatedMain = execFileSync("git", ["merge-base", "HEAD", "origin/main"], {
+  cwd: root,
+  encoding: "utf8",
+}).trim();
 
 function blockFrom(source: string, anchor: string, nextAnchor: RegExp): string {
   const start = source.indexOf(anchor);
@@ -20,7 +24,7 @@ function blockFrom(source: string, anchor: string, nextAnchor: RegExp): string {
 }
 
 function mainSource(path: string): string {
-  return execFileSync("git", ["show", `origin/main:${path}`], { cwd: root, encoding: "utf8" });
+  return execFileSync("git", ["show", `${incorporatedMain}:${path}`], { cwd: root, encoding: "utf8" });
 }
 
 function evaluateMainModule(source: string, requireModule: (specifier: string) => unknown): Record<string, unknown> {
