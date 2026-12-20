@@ -8203,6 +8203,7 @@ button.opmap-os--atd {
 
 /* Linha de KPIs (4 ou 5 colunas) */
 .pat-kpi-row { display: grid; gap: 12px; margin-bottom: 14px; }
+.pat-kpi-row--3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .pat-kpi-row--4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .pat-kpi-row--5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 /* 6 indicadores (Financeiro, opção A): valor a 18 px, 15,5 px até 1340 px, sem quebra e com reticências (B-SAN3-12b, E3/R-E3-3) */
@@ -8243,6 +8244,7 @@ button.opmap-os--atd {
   .nt-refresh { white-space: normal; }
   .nt-weeks__bars button { grid-template-columns: 90px minmax(0, 1fr) 24px; }
   .pat-kpi-row--6 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .pat-kpi-row--3 { grid-template-columns: minmax(0, 1fr); }
 }
 
 /* Filtro ativo vindo de um bloco clicável: visível e removível */
