@@ -52,6 +52,7 @@ const usage: ClassificationUsage = {
 test("T-B1 classificações financeiras ocultam entrada, rota, abas e ações pelo mesmo predicado do servidor", async () => {
   const { filterNavigationItems } = await import("../src/navigation/types");
   const { tenantNavigation } = await import("../src/navigation/tenantNavigation");
+  const { getMenuForCurrentUser } = await import("../../src/modules/navigation/navigation.service");
   const visiblePaths = (permissions: string[]) =>
     filterNavigationItems({ roles: ["Gestor Operacional"], permissions, mode: "operation", scope: "tenant", tenantStatus: "active" }, tenantNavigation)
       .flatMap((item) => [item.path, ...(item.children?.map((child) => child.path) ?? [])]);
@@ -59,6 +60,17 @@ test("T-B1 classificações financeiras ocultam entrada, rota, abas e ações pe
   assert.equal(visiblePaths([]).includes("/cadastros/classificacoes-financeiras"), false);
   assert.equal(visiblePaths(["cost_centers:read"]).includes("/cadastros/classificacoes-financeiras"), true);
   assert.equal(visiblePaths(["financial_categories:read"]).includes("/cadastros/classificacoes-financeiras"), true);
+
+  const serverMenuPaths = (enabledModules: string[]) =>
+    getMenuForCurrentUser({
+      userId: "user-t-b1",
+      tenantId: "tenant-t-b1",
+      roles: ["tenant_admin"],
+      permissions: ["cost_centers:read"],
+      enabledModules,
+    }).map((item) => item.path);
+  assert.equal(serverMenuPaths(["master_data"]).includes("/cadastros/classificacoes-financeiras"), false);
+  assert.equal(serverMenuPaths(["master_data", "finance"]).includes("/cadastros/classificacoes-financeiras"), true);
 
   const centerOnly = renderContent(["cost_centers:read"]);
   assert.match(centerOnly, /Centros de custo/);
@@ -89,7 +101,25 @@ test("T-B3 criar editar inativar reativar e conflito respeitam create update glo
   assert.doesNotMatch(globalHtml, /Inativar|Reativar/);
 });
 
-test("T-B4 agregados preservam centavos string série média uso e links filtrados", () => {
+test("T-B4 agregados preservam centavos string série média uso e links filtrados", async () => {
+  const { toClassificationUsageReportDto } = await import("../../src/modules/registry/financial-classifications/financial-classifications.dto");
+  const serverDto = toClassificationUsageReportDto({
+    months: ["2026-10", "2026-11", "2026-12"],
+    items: [{
+      id: "cc-big",
+      name: "Centro exato",
+      isActive: true,
+      isGlobal: false,
+      openTitleCount: 14,
+      openAmountCents: "900719925474099301",
+      lastUsedAt: new Date("2026-12-19T10:00:00.000Z"),
+      usedLast90Days: true,
+      monthlySeries: [{ month: "2026-12", openAmountCents: "900719925474099301" }],
+      averageOpenAmountCents: "900719925474099301",
+    }],
+  });
+  assert.equal(serverDto.items[0].openAmountCents, "900719925474099301");
+  assert.equal(serverDto.items[0].usedLast90Days, true);
   const adapted = adaptUsageReport({ data: { months: ["2026-10", "2026-11", "2026-12"], items: [usage] } });
   assert.equal(adapted.items[0].openAmountCents, "900719925474099301");
   assert.equal(formatCents(adapted.items[0].openAmountCents), "R$ 9.007.199.254.740.993,01");

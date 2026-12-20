@@ -126,6 +126,22 @@ test("[permissão] GET sem financial_categories:read → 403; PATCH sem financia
   });
 });
 
+test("T-B3 [permissão] PATCH de categoria só com financial_categories:read → 403", async () => {
+  await withApi(async ({ baseUrl, seed }) => {
+    const created = await requestJson(baseUrl, "/api/v1/financial-categories", {
+      method: "POST",
+      headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
+      body: { name: "Origem somente leitura", kind: "ORIGEM" },
+    });
+    const patch = await requestJson(baseUrl, `/api/v1/financial-categories/${created.body.data.id}`, {
+      method: "PATCH",
+      headers: { ...authHeaders(seed.tenantA, seed.managerA, "manager"), "x-permissions": "financial_categories:read" },
+      body: { isActive: false },
+    });
+    assert.equal(patch.status, 403);
+  });
+});
+
 type SeedData = { readonly tenantA: Tenant; readonly tenantB: Tenant; readonly managerA: User; readonly managerB: User; readonly viewerA: User };
 type ApiContext = { readonly baseUrl: string; readonly seed: SeedData };
 

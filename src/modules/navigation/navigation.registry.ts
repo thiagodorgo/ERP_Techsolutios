@@ -1161,7 +1161,7 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     order: 547,
     status: "implemented",
     requiredPermissions: ["cost_centers:read", "financial_categories:read"],
-    requiredModules: ["master_data"],
+    requiredModules: ["master_data", "finance"],
     tenantOnly: true,
     relatedEndpoints: [
       "GET /api/v1/cost-centers",
