@@ -26,6 +26,7 @@ de demonstração e dados de exemplo, sem chamar o servidor.
 | `ERP_AUTH_MODE` | `local` | `local` usa o login de demonstração; `remote` usa o login real no servidor. |
 | `ERP_ENV` | `production` | `dev` liga as ferramentas de desenvolvimento (tela de diagnóstico, acesso rápido no login). Build de produção nunca usa `dev`. |
 | `API_BASE_URL` | `http://10.0.2.2:3000` | Endereço do servidor da API. O padrão é o computador local visto pelo emulador Android. |
+| `PORTAL_BASE_URL` | `http://10.0.2.2:3100` | Endereço do portal público usado pela Autoridade para desafio, contexto e saída. |
 | `ERP_APP_VERSION` | `1.0.0` | Versão informada na telemetria. Mantenha igual ao `version:` do `pubspec.yaml`. |
 
 Exemplo de build ligado a um servidor:
@@ -33,7 +34,8 @@ Exemplo de build ligado a um servidor:
 ```bash
 flutter run \
   --dart-define=ERP_AUTH_MODE=remote \
-  --dart-define=API_BASE_URL=https://api.exemplo.com.br
+  --dart-define=API_BASE_URL=https://api.exemplo.com.br \
+  --dart-define=PORTAL_BASE_URL=https://portal.exemplo.com.br
 ```
 
 ## Testes e qualidade
