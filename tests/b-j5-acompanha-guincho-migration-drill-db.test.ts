@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 const MIGRATION_URL = new URL(
-  "../prisma/migrations/20261220010000_add_field_dispatch_tow_vehicle/migration.sql",
+  "../prisma/migrations/20261220010003_add_field_dispatch_tow_vehicle/migration.sql",
   import.meta.url,
 );
 
