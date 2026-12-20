@@ -31,6 +31,10 @@ export type FinancialTitle = {
   readonly accountId: string | null;
   // B-SAN3-12a (§4.7) — a LISTA passa a trazer a OS de origem; opcional para quem monta título à mão (mock, testes).
   readonly workOrderId?: string | null;
+  // B-LEG-M04-10 — a ORIGEM do título (lista e detalhe). `impound_process` = recebimento criado pela quitação do pátio; o
+  // `sourceId` é o id do ATO de quitação (não do processo). Opcional para quem monta título à mão (mock, testes).
+  readonly sourceType?: string | null;
+  readonly sourceId?: string | null;
   readonly overdue: boolean; // DERIVADO no backend — não recalcular
   readonly active: boolean;
   readonly createdAt: string;

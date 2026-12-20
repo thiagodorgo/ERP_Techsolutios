@@ -254,6 +254,7 @@ export function adaptSettleResult(response: unknown): SettleResult {
     settledCount: readNumber(record, ["settledCount", "settled_count"]) ?? 0,
     estornoCount: readNumber(record, ["estornoCount", "estorno_count"]) ?? 0,
     chargeIds,
+    titleId: readString(readRecord(record?.settlement), ["titleId", "title_id"]) ?? null,
   };
 }
 
