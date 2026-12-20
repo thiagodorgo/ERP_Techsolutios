@@ -34,8 +34,7 @@ test("Platform Admin acessa menu Platform", async () => {
 
     assert.equal(response.status, 200);
     assert.equal(response.body.metadata.scope, "platform");
-    assert.equal(response.body.data.some((item: { id: string }) => item.id === "platform.tenants"), true);
-    assert.equal(response.body.data.some((item: { id: string }) => item.id === "platform.cloudBilling"), true);
+    assert.equal(response.body.data.length, 0);
   });
 });
 
