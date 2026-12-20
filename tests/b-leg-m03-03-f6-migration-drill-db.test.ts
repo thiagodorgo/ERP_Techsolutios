@@ -8,7 +8,7 @@ const migration = readFileSync(new URL(`../prisma/migrations/${MIGRATION_NAME}/m
 test("T-F6-06-DB drill estático: migração é transacional, aditiva, sem backfill e com objetos nomeados", () => {
   assert.match(migration, /^BEGIN;/);
   assert.match(migration, /ADD COLUMN "cap_base_quantity" DECIMAL\(20,6\);/);
-  assert.match(migration, /CHECK \("service_catalog_id" IS NULL OR "cap_base_quantity" IS NOT NULL\)\s+NOT VALID;/);
+  assert.match(migration, /CHECK \("billing_mode" IS NULL OR "cap_base_quantity" IS NOT NULL\)\s+NOT VALID;/);
   assert.match(migration, /NEW\."cap_base_quantity" IS DISTINCT FROM OLD\."cap_base_quantity"/);
   assert.match(migration, /CREATE TRIGGER "process_charges_cap_base_immutable"/);
   assert.doesNotMatch(migration, /UPDATE\s+public\."process_charges"/i, "não fabrica snapshot para legado");

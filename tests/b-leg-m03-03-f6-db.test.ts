@@ -39,7 +39,7 @@ if (!connectionString) {
          WHERE c.conname = 'process_charges_item_cap_base_required'
       `);
       assert.equal(objects.length, 1);
-      assert.equal(normalize(objects[0]!.constraint_def), "CHECK (((service_catalog_id IS NULL) OR (cap_base_quantity IS NOT NULL))) NOT VALID");
+      assert.equal(normalize(objects[0]!.constraint_def), "CHECK (((billing_mode IS NULL) OR (cap_base_quantity IS NOT NULL))) NOT VALID");
       assert.equal(normalize(objects[0]!.trigger_def), "CREATE TRIGGER process_charges_cap_base_immutable BEFORE UPDATE ON public.process_charges FOR EACH ROW EXECUTE FUNCTION process_charges_cap_base_immutable()");
       assert.equal(
         normalize(objects[0]!.function_def),
@@ -106,8 +106,8 @@ if (!connectionString) {
 
 function insertSql(withItem = true): string {
   return `INSERT INTO process_charges
-    (id, tenant_id, process_id, kind, quantity, unit_amount, total_amount, currency, service_catalog_id, cap_base_quantity, created_at, updated_at)
-    VALUES ($1::uuid, $2::uuid, $3::uuid, 'ADDITIONAL', 1, 1, 1, 'BRL', $4::uuid, $5::decimal, now(), now())`;
+    (id, tenant_id, process_id, kind, quantity, unit_amount, total_amount, currency, service_catalog_id, billing_mode, cap_base_quantity, created_at, updated_at)
+    VALUES ($1::uuid, $2::uuid, $3::uuid, 'ADDITIONAL', 1, 1, 1, 'BRL', $4::uuid, ${withItem ? "'DISTANCE'" : "NULL"}, $5::decimal, now(), now())`;
 }
 
 function normalize(value: string): string {
