@@ -9,11 +9,13 @@ import {
   type AuthorityPortalServiceResolver,
   type AuthorityReportServiceResolver,
   type AuthorityRemovalServiceResolver,
+  type AuthorityRemovalTrackingServiceResolver,
 } from "./authority-portal.controller.js";
 import { createDefaultAuthorityPortalQueueService } from "./authority-portal-queue.service.js";
 import { createDefaultAuthorityReportService } from "./authority-report.runtime.js";
 import { createDefaultAuthorityPortalService } from "./authority-portal.runtime.js";
 import { createDefaultAuthorityRemovalService } from "./authority-removal.runtime.js";
+import { createDefaultAuthorityRemovalTrackingService } from "./authority-removal-tracking.service.js";
 import {
   AuthorityReleaseApprovalController,
   type AuthorityReleaseApprovalServiceResolver,
@@ -46,9 +48,10 @@ export function createAuthorityPortalRouter(
   resolveQueueService: AuthorityPortalQueueServiceResolver = createDefaultAuthorityPortalQueueService,
   // B-LEG-M13-05a — 7º resolvedor, também no FIM (chamadas posicionais existentes seguem válidas).
   resolveReportService: AuthorityReportServiceResolver = createDefaultAuthorityReportService,
+  resolveTrackingService: AuthorityRemovalTrackingServiceResolver = createDefaultAuthorityRemovalTrackingService,
 ): Router {
   const router = Router();
-  const controller = new AuthorityPortalController(resolveService, resolveRemovalService);
+  const controller = new AuthorityPortalController(resolveService, resolveRemovalService, resolveTrackingService);
   const approvalController = new AuthorityReleaseApprovalController(resolveApprovalService);
   const custodyDocumentController = new AuthorityCustodyDocumentController(resolveCustodyDocumentService);
   const repairPhotoController = new AuthorityRepairPhotoController(resolveRepairPhotoService);
@@ -116,6 +119,10 @@ export function createAuthorityPortalRouter(
   router.post(
     "/removals",
     handle((request) => controller.requestRemoval(request)),
+  );
+  router.get(
+    "/removals/:id/tracking",
+    handle((request) => controller.removalTracking(request)),
   );
   // Ω5P PR-19 — fila de aprovações pendentes vinculadas à credencial da sessão (D-08). Bearer JWE obrigatório.
   router.get(

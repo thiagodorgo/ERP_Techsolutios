@@ -92,6 +92,7 @@ import type {
   ImpoundProcessExitResult,
   ImpoundHoldResult,
   ImpoundVoidResult,
+  ImpoundReentryResult,
   IssuingLetterhead,
   ImpoundExitAggregates,
   ImpoundExitKind,
@@ -106,8 +107,9 @@ import type {
   LateEntryGrant,
   ProcessLegalRestriction,
   ProcessOperationalProfile,
+  ReentryReason,
 } from "./impound.types.js";
-import { AUCTION_FUNNEL_STATUSES, ImpoundError, LEGAL_RESTRICTION_TYPES, PERSON_GAPS, assertOtherDestinationExitOrigin } from "./impound.types.js";
+import { AUCTION_FUNNEL_STATUSES, ImpoundError, LEGAL_RESTRICTION_TYPES, PERSON_GAPS, REENTRY_REASONS, assertOtherDestinationExitOrigin } from "./impound.types.js";
 import {
   assertIdentity,
   assertManualEntryMinimum,
@@ -1623,6 +1625,25 @@ export class ImpoundService {
       tenantId: actor.tenantId, processId: process.id, yardId: process.yardId,
       actorId: actor.userId, clientActionId, reason,
       requestHash: createHash("sha256").update(JSON.stringify({ processId: process.id, reason })).digest("hex"),
+      occurredAt: new Date(),
+    });
+  }
+
+  async reenterProcess(actor: ImpoundActorContext, processId: string, body: RawRecord): Promise<ImpoundReentryResult> {
+    const { process: origin, scope } = await this.getWithScope(actor, processId);
+    if (!origin.yardId || !canAccessRequiredYard(scope, origin.yardId)) {
+      throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
+    }
+    const reasonRaw = assertNonEmptyString(body.reason, "reason", 80).trim().toUpperCase();
+    if (!(REENTRY_REASONS as readonly string[]).includes(reasonRaw)) {
+      throw new ImpoundError(400, "IMPOUND_INVALID", "invalid_reentry_reason", "reason must be ERROR_CORRECTION, CUSTODY_EXTENSION or NEW_REMOVAL.");
+    }
+    const reason = reasonRaw as ReentryReason;
+    const clientActionId = parseRequiredUuid(body.client_action_id ?? body.clientActionId, "clientActionId");
+    return this.repository.reenterProcessAtomic({
+      tenantId: actor.tenantId, originProcessId: origin.id, yardId: origin.yardId,
+      actorId: actor.userId, clientActionId, reason,
+      requestHash: createHash("sha256").update(JSON.stringify({ processId: origin.id, reason })).digest("hex"),
       occurredAt: new Date(),
     });
   }

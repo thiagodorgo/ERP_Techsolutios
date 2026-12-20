@@ -4,6 +4,7 @@ import { withTenantRls } from "../../database/rls.js";
 import { parseStockSuspensions, STOCK_CAP_DAYS_SETTING_KEY, stockTermNumber } from "../charging/charge.stock.js";
 import type { ProcessCharge } from "../charging/charge.types.js";
 import { toMoneyString } from "../charging/charge.validators.js";
+import { moneyFromDecimalStrings, registerQueriedFinancialSpec } from "./report.export.js";
 import type { DailyCap, DailyModel } from "../jurisdiction/jurisdiction.types.js";
 import type {
   FinancialReportQuery,
@@ -29,15 +30,27 @@ export class PrismaReportRepository implements ReportRepository {
   constructor(private readonly client: PrismaClient) {}
 
   listFinancialTitles(input: FinancialReportQuery): Promise<FinancialReportResult> {
+    registerQueriedFinancialSpec(input.spec);
     return withTenantRls(this.client, input.tenantId, async (tx) => {
       const where = financialWhere(input);
       const [rows, total, sums] = await Promise.all([
-        tx.financialTitle.findMany({ where, include: { financial_entries: { where: { tenant_id: input.tenantId, deleted_at: null }, orderBy: { occurred_at: "desc" }, take: 1, select: { occurred_at: true } } }, orderBy: [{ due_date: "desc" }, { id: "desc" }], skip: input.offset, take: input.limit }),
+        listFinancialRows(tx, input, where),
         tx.financialTitle.count({ where }),
         tx.financialTitle.aggregate({ where, _sum: { amount: true, paid_amount: true } }),
       ]);
       return {
-        items: rows.map((row): FinancialReportRow => ({ id: row.id, direction: row.direction, status: row.status, partyName: row.party_name, document: row.document, category: row.category, description: row.description, amount: row.amount.toFixed(2), paidAmount: row.paid_amount.toFixed(2), currency: row.currency, issueDate: row.issue_date, dueDate: row.due_date, paymentDate: row.financial_entries[0]?.occurred_at ?? null })),
+        items: rows.map((row): FinancialReportRow => ({
+          id: row.id, direction: row.direction, status: row.status, partyName: row.party_name,
+          partyId: row.party_id, document: row.document, category: row.category, description: row.description,
+          installment: row.installment_number && row.installment_total ? `${row.installment_number}/${row.installment_total}` : "",
+          documentType: row.document_type?.name ?? null, documentTypeId: row.document_type_id,
+          history: row.financial_category?.name ?? row.category, historyCategoryId: row.financial_category_id,
+          costCenter: row.cost_center?.name ?? null, costCenterId: row.cost_center_id,
+          origin: row.origin_category?.name ?? null, originCategoryId: row.origin_category_id,
+          account: row.account?.name ?? null, accountId: row.account_id,
+          amount: row.amount.toFixed(2), paidAmount: row.paid_amount.toFixed(2), currency: row.currency,
+          issueDate: row.issue_date, dueDate: row.due_date, paymentDate: row.financial_entries[0]?.occurred_at ?? null,
+        })),
         total,
         totalAmount: sums._sum.amount?.toFixed(2) ?? "0.00",
         totalPaidAmount: sums._sum.paid_amount?.toFixed(2) ?? "0.00",
@@ -186,6 +199,7 @@ export class InMemoryReportRepository implements ReportRepository {
   private rows: { tenantId: string; row: FinancialReportRow }[] = [];
   readonly audits: { tenantId: string; actorUserId: string; metadata: Prisma.InputJsonObject }[] = [];
   lastQuery: FinancialReportQuery | undefined;
+  readonly financialQueries: FinancialReportQuery[] = [];
   private stockProcesses: { tenantId: string; seed: StockProcessSeed }[] = [];
   private readonly stockCharges = new Map<string, ProcessCharge[]>();
   private readonly stockCapDays = new Map<string, string | null>();
@@ -194,10 +208,20 @@ export class InMemoryReportRepository implements ReportRepository {
     this.rows = [...this.rows.filter((stored) => stored.tenantId !== tenantId), ...rows.map((row) => ({ tenantId, row }))];
   }
   async listFinancialTitles(input: FinancialReportQuery): Promise<FinancialReportResult> {
+    registerQueriedFinancialSpec(input.spec);
     this.lastQuery = input;
+    this.financialQueries.push(input);
     const paid = input.view.endsWith("_paid"); const direction = input.view.startsWith("receivable") ? "receivable" : "payable";
-    const filtered = this.rows.filter((stored) => stored.tenantId === input.tenantId).map((stored) => stored.row).filter((row) => row.direction === direction && (paid ? row.status === "paid" : row.status !== "paid" && row.status !== "cancelled")).filter((row) => { const date = input.dateType === "issue" ? row.issueDate : input.dateType === "payment" ? row.paymentDate : row.dueDate; return date !== null && (!input.from || date >= input.from) && (!input.toExclusive || date < input.toExclusive); });
-    const sum = (key: "amount" | "paidAmount") => filtered.reduce((total, row) => total + Number(row[key]), 0).toFixed(2);
+    const filtered = this.rows
+      .filter((stored) => stored.tenantId === input.tenantId).map((stored) => stored.row)
+      .filter((row) => row.direction === direction && (paid ? row.status === "paid" : row.status !== "paid" && row.status !== "cancelled"))
+      .filter((row) => memoryRowMatchesFilters(row, input))
+      .filter((row) => memoryRowInScope(row, input))
+      .sort((left, right) => {
+        const leftDate = financialRowDate(left, input).getTime(); const rightDate = financialRowDate(right, input).getTime();
+        return rightDate - leftDate || (left.id < right.id ? 1 : left.id > right.id ? -1 : 0);
+      });
+    const sum = (key: "amount" | "paidAmount") => moneyFromDecimalStrings(filtered.map((row) => row[key]));
     return { items: filtered.slice(input.offset, input.offset + input.limit), total: filtered.length, totalAmount: sum("amount"), totalPaidAmount: sum("paidAmount"), limit: input.limit, offset: input.offset };
   }
   setStockProcesses(tenantId: string, processes: readonly StockProcessSeed[]): void {
@@ -238,7 +262,7 @@ export class InMemoryReportRepository implements ReportRepository {
   }
   async listScopes(_tenantId: string, scope: { organizationWide: boolean }): Promise<ReportScopeOptions> { return { organizationWide: scope.organizationWide, branches: [], yards: [], authorities: [] }; }
   async recordExport(tenantId: string, actorUserId: string, metadata: Prisma.InputJsonObject): Promise<void> { this.audits.push({ tenantId, actorUserId, metadata }); }
-  reset(): void { this.rows = []; this.audits.length = 0; this.lastQuery = undefined; this.stockProcesses = []; this.stockCharges.clear(); this.stockCapDays.clear(); this.lastStockQuery = undefined; }
+  reset(): void { this.rows = []; this.audits.length = 0; this.lastQuery = undefined; this.financialQueries.length = 0; this.stockProcesses = []; this.stockCharges.clear(); this.stockCapDays.clear(); this.lastStockQuery = undefined; }
 }
 
 function financialWhere(input: FinancialReportQuery): Prisma.FinancialTitleWhereInput {
@@ -249,14 +273,104 @@ function financialWhere(input: FinancialReportQuery): Prisma.FinancialTitleWhere
     if (input.dateType === "payment") where.financial_entries = { some: { tenant_id: input.tenantId, deleted_at: null, occurred_at: range } };
     else where[input.dateType === "issue" ? "issue_date" : "due_date"] = range;
   }
-  if (input.branchId) where.account = { yards: { some: { tenant_id: input.tenantId, branch_id: input.branchId } } };
-  else if (input.yardId) where.account = { yards: { some: { tenant_id: input.tenantId, id: input.yardId } } };
-  else if (input.allowedBranchIds || input.allowedYardIds || input.allowedTeamIds) where.OR = [
-    ...(input.allowedBranchIds?.length ? [{ account: { yards: { some: { tenant_id: input.tenantId, branch_id: { in: [...input.allowedBranchIds] } } } } } as Prisma.FinancialTitleWhereInput] : []),
-    ...(input.allowedYardIds?.length ? [{ account: { yards: { some: { tenant_id: input.tenantId, id: { in: [...input.allowedYardIds] } } } } } as Prisma.FinancialTitleWhereInput] : []),
-    ...(input.allowedTeamIds?.length ? [{ work_order: { team_id: { in: [...input.allowedTeamIds] } } } as Prisma.FinancialTitleWhereInput] : []),
-  ];
+  if (input.partyId) where.party_id = input.partyId;
+  if (input.documentTypeId) where.document_type_id = input.documentTypeId;
+  if (input.historyCategoryId) where.financial_category_id = input.historyCategoryId;
+  if (input.costCenterId) where.cost_center_id = input.costCenterId;
+  if (input.originCategoryId) where.origin_category_id = input.originCategoryId;
+  if (input.accountId) where.account_id = input.accountId;
+  if (input.search) where.AND = [{ OR: [{ party_name: { contains: input.search, mode: "insensitive" } }, { document: { contains: input.search, mode: "insensitive" } }, { description: { contains: input.search, mode: "insensitive" } }] }];
+  const scope = buildFinancialScopePredicate(input);
+  if (scope) where.AND = [...asWhereList(where.AND), scope];
   return where;
+}
+
+export function buildFinancialScopePredicate(input: FinancialReportQuery): Prisma.FinancialTitleWhereInput | undefined {
+  const explicit: Prisma.FinancialTitleWhereInput[] = [];
+  if (input.branchId) explicit.push({ OR: [{ account: { yards: { some: { tenant_id: input.tenantId, branch_id: input.branchId } } } }, { work_order: { impound_processes: { some: { tenant_id: input.tenantId, branch_id: input.branchId } } } }] });
+  if (input.yardId) explicit.push({ OR: [{ account: { yards: { some: { tenant_id: input.tenantId, id: input.yardId } } } }, { work_order: { impound_processes: { some: { tenant_id: input.tenantId, yard_id: input.yardId } } } }] });
+  if (input.teamId) explicit.push({ work_order: { impound_processes: { some: { tenant_id: input.tenantId, uop_id: input.teamId } } } });
+  if (input.authorityId) explicit.push({ work_order: { impound_processes: { some: { tenant_id: input.tenantId, profile_id: input.authorityId } } } });
+  const allowed = allowedFinancialScopePredicate(input);
+  if (allowed) explicit.push(allowed);
+  return explicit.length > 0 ? { AND: explicit } : undefined;
+}
+
+function allowedFinancialScopePredicate(input: FinancialReportQuery): Prisma.FinancialTitleWhereInput | undefined {
+  if (!input.allowedBranchIds && !input.allowedYardIds && !input.allowedTeamIds && !input.allowedAuthorityIds) return undefined;
+  const scopeOr: Prisma.FinancialTitleWhereInput[] = [];
+  if (input.allowedBranchIds?.length) scopeOr.push({ OR: [{ account: { yards: { some: { tenant_id: input.tenantId, branch_id: { in: [...input.allowedBranchIds] } } } } }, { work_order: { impound_processes: { some: { tenant_id: input.tenantId, branch_id: { in: [...input.allowedBranchIds] } } } } }] });
+  if (input.allowedYardIds?.length) scopeOr.push({ OR: [{ account: { yards: { some: { tenant_id: input.tenantId, id: { in: [...input.allowedYardIds] } } } } }, { work_order: { impound_processes: { some: { tenant_id: input.tenantId, yard_id: { in: [...input.allowedYardIds] } } } } }] });
+  if (input.allowedTeamIds?.length) scopeOr.push({ OR: [{ work_order: { team_id: { in: [...input.allowedTeamIds] } } }, { work_order: { impound_processes: { some: { tenant_id: input.tenantId, uop_id: { in: [...input.allowedTeamIds] } } } } }] });
+  if (input.allowedAuthorityIds?.length) {
+    const processScope = { tenant_id: input.tenantId, profile_id: { in: [...input.allowedAuthorityIds] } };
+    scopeOr.push({ work_order: {
+      impound_processes: { some: processScope }, // FINANCIAL_PROCESS_EXISTS
+    } });
+  }
+  if (scopeOr.length === 0) scopeOr.push({ id: { in: [] } });
+  return { OR: scopeOr }; // FINANCIAL_SCOPE_FAIL_CLOSED
+}
+
+function asWhereList(value: Prisma.FinancialTitleWhereInput["AND"]): Prisma.FinancialTitleWhereInput[] {
+  if (!value) return [];
+  return Array.isArray(value) ? [...value] : [value];
+}
+
+const financialTitleInclude = {
+  financial_entries: { where: { deleted_at: null }, orderBy: { occurred_at: "desc" as const }, take: 1, select: { occurred_at: true } },
+  cost_center: { select: { name: true } }, financial_category: { select: { name: true } },
+  origin_category: { select: { name: true } }, document_type: { select: { name: true } }, account: { select: { name: true } },
+} satisfies Prisma.FinancialTitleInclude;
+
+async function listFinancialRows(tx: Prisma.TransactionClient, input: FinancialReportQuery, where: Prisma.FinancialTitleWhereInput) {
+  if (input.dateType !== "payment") return tx.financialTitle.findMany({ where, include: financialTitleInclude, orderBy: dateOrder(input), skip: input.offset, take: input.limit });
+  const orderedEntries = await tx.financialEntry.findMany({
+    where: { tenant_id: input.tenantId, deleted_at: null, title_id: { not: null }, title: { is: where } },
+    distinct: ["title_id"], orderBy: [{ occurred_at: "desc" }, { title_id: "desc" }],
+    skip: input.offset, take: input.limit, select: { title_id: true },
+  });
+  const ids = orderedEntries.flatMap((entry) => entry.title_id ? [entry.title_id] : []);
+  const rows = await tx.financialTitle.findMany({ where: { tenant_id: input.tenantId, id: { in: ids } }, include: financialTitleInclude });
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  return ids.flatMap((id) => { const row = byId.get(id); return row ? [row] : []; });
+}
+
+function dateOrder(input: FinancialReportQuery): Prisma.FinancialTitleOrderByWithRelationInput[] {
+  if (input.dateType === "issue") return [{ issue_date: "desc" }, { id: "desc" }];
+  return [{ due_date: "desc" }, { id: "desc" }];
+}
+
+function financialRowDate(row: FinancialReportRow, input: FinancialReportQuery): Date {
+  return input.dateType === "issue" ? row.issueDate : input.dateType === "payment" ? row.paymentDate ?? new Date(0) : row.dueDate;
+}
+
+function memoryRowMatchesFilters(row: FinancialReportRow, input: FinancialReportQuery): boolean {
+  const date = financialRowDate(row, input);
+  if ((input.from && date < input.from) || (input.toExclusive && date >= input.toExclusive)) return false;
+  if (input.partyId && row.partyId !== input.partyId) return false;
+  if (input.documentTypeId && row.documentTypeId !== input.documentTypeId) return false;
+  if (input.historyCategoryId && row.historyCategoryId !== input.historyCategoryId) return false;
+  if (input.costCenterId && row.costCenterId !== input.costCenterId) return false;
+  if (input.originCategoryId && row.originCategoryId !== input.originCategoryId) return false;
+  if (input.accountId && row.accountId !== input.accountId) return false;
+  if (input.search) {
+    const haystack = `${row.partyName} ${row.document ?? ""} ${row.description ?? ""}`.toLocaleLowerCase("pt-BR");
+    if (!haystack.includes(input.search.toLocaleLowerCase("pt-BR"))) return false;
+  }
+  return true;
+}
+
+function memoryRowInScope(row: FinancialReportRow, input: FinancialReportQuery): boolean {
+  if (input.branchId && row.branchId !== input.branchId) return false;
+  if (input.yardId && row.yardId !== input.yardId) return false;
+  if (input.teamId && row.teamId !== input.teamId) return false;
+  if (input.authorityId && row.authorityId !== input.authorityId) return false;
+  if (!input.allowedBranchIds && !input.allowedYardIds && !input.allowedTeamIds && !input.allowedAuthorityIds) return true;
+  return (row.branchId !== null && row.branchId !== undefined && (input.allowedBranchIds ?? []).includes(row.branchId))
+    || (row.yardId !== null && row.yardId !== undefined && (input.allowedYardIds ?? []).includes(row.yardId))
+    || (row.teamId !== null && row.teamId !== undefined && (input.allowedTeamIds ?? []).includes(row.teamId))
+    || (row.authorityId !== null && row.authorityId !== undefined && (input.allowedAuthorityIds ?? []).includes(row.authorityId));
 }
 
 // B-LEG-M13-03 F1 — linhas de banco (Q1/Q2) do estoque em custódia e espelho das sementes em memória.

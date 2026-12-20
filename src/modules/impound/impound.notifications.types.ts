@@ -30,7 +30,7 @@ export const NOTIFICATION_STATUSES = ["DUE", "ISSUED", "WAIVED", "FAILED"] as co
 export type NotificationStatus = (typeof NOTIFICATION_STATUSES)[number];
 
 // Canal do envio (parametrizado; envio real = Ω6). SNE exclusivo >=2027 (Lei 14.440/2022) — só rótulo aqui.
-export const NOTIFICATION_CHANNELS = ["POSTAL", "SNE", "EDICT", "IN_PERSON"] as const;
+export const NOTIFICATION_CHANNELS = ["POSTAL", "SNE", "EDICT", "IN_PERSON", "PHONE_MESSAGE"] as const;
 export type NotificationChannel = (typeof NOTIFICATION_CHANNELS)[number];
 
 // Projeção consultável MUTÁVEL (DUE→ISSUED carimba issued_at/channel — como ProcessCharge.settled_*).

@@ -425,6 +425,10 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     requiredModules: ["finance"],
     tenantOnly: true,
   },
+  // B-NFSE-TELA (F2) — a rota `/finance/invoices` agora só redireciona para `/finance/documentos-fiscais` (a tela canônica
+  // abaixo, gate `fiscal_documents:read`). A entrada "Faturas" segue "future" aqui porque dela nasce a permissão de tela
+  // `screen:finance.invoices` (screen-access); retirá-la muda o catálogo de permissões e fica para bloco próprio
+  // (pendência P-NFSE-FATURAS-MENU).
   {
     id: "finance.invoices",
     label: "Faturas",
@@ -440,7 +444,7 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
   },
   {
     id: "finance.fiscalDocuments",
-    label: "Documentos Fiscais",
+    label: "Documentos fiscais",
     description: "Documentos fiscais da organização.",
     path: "/finance/documentos-fiscais",
     icon: "FileText",
@@ -991,6 +995,11 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
       "PATCH /api/v1/financial-institutions/:financialInstitutionId",
     ],
   },
+  // D-DONO-2012-UMA-TELA-CENTRO-DE-CUSTO (decisoes-dono.md:2199, 20/12): a tela própria de Centros de custo
+  // (#987, /cadastros/centros-de-custo) e a entrada de Históricos Bancários (#984, /cadastros/historicos-bancarios,
+  // sem rota no App) deram lugar a UMA tela: registry.financialClassifications, em /cadastros/classificacoes-financeiras
+  // (#1001). O caminho antigo de Centros de custo redireciona no App; a chave screen:registry.costCenters segue no
+  // catálogo sem tela até um bloco próprio retirá-la com migração.
   {
     id: "registry.authorityCredentials",
     label: "Credenciais da autoridade",
@@ -1149,6 +1158,39 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
       "POST /api/v1/tags",
       "GET /api/v1/tags/:tagId",
       "PATCH /api/v1/tags/:tagId",
+    ],
+  },
+  {
+    id: "registry.financialClassifications",
+    label: "Classificações do financeiro",
+    description: "Centros de custo, origens das contas e históricos bancários.",
+    path: "/cadastros/classificacoes-financeiras",
+    icon: "Tags",
+    group: "tenant",
+    order: 547,
+    status: "implemented",
+    requiredPermissions: ["cost_centers:read", "financial_categories:read"],
+    actionPermissions: [
+      "cost_centers:read",
+      "cost_centers:create",
+      "cost_centers:update",
+      "financial_categories:read",
+      "financial_categories:create",
+      "financial_categories:update",
+    ],
+    requiredScreenPermissions: ["screen:registry.financialClassifications"],
+    requiredModules: ["master_data", "finance"],
+    tenantOnly: true,
+    relatedEndpoints: [
+      "GET /api/v1/cost-centers",
+      "GET /api/v1/cost-centers/usage",
+      "POST /api/v1/cost-centers",
+      "GET /api/v1/cost-centers/:costCenterId",
+      "PATCH /api/v1/cost-centers/:costCenterId",
+      // As leituras de financial-categories ficam FORA da tela: são compartilhadas (ex.: /finance) e a
+      // D-DONO-2012-CHAVE-DE-TELA mantém a chave escondendo só menu e rota (CA-01 do #984).
+      "POST /api/v1/financial-categories",
+      "PATCH /api/v1/financial-categories/:financialCategoryId",
     ],
   },
   {

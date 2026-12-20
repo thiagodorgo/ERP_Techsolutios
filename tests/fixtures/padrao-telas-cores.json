@@ -508,17 +508,6 @@
     "frontend/src/modules/finance/entries/financial-entries.service.ts": {
       "#445566": 1
     },
-    "frontend/src/modules/finance/pages/InvoicesPage.tsx": {
-      "#ffffff": 2,
-      "#e2e8f0": 2,
-      "#0f172a": 3,
-      "#64748b": 1,
-      "#f1f5f9": 1,
-      "#94a3b8": 2,
-      "#eff6ff": 1,
-      "#2563eb": 2,
-      "#475569": 1
-    },
     "frontend/src/modules/finance/pages/views/FinanceiroViewA.tsx": {
       "#ffffff": 1,
       "#e2e8f0": 1,

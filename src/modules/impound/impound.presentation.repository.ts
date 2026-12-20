@@ -2,8 +2,13 @@ import { randomUUID } from "node:crypto";
 
 import type { ImpoundRepository } from "./impound.repository.js";
 import {
+  canAccessScopedResource,
+  type EffectiveUserAccessScope,
+} from "../core-saas/access-scope/user-access-scope.js";
+import {
   PresentationError,
   type CompletePresentationInput,
+  type CorrectPresentationInput,
   type CreatePresentationInput,
   type ImpoundPresentation,
   type PresentationListItem,
@@ -21,6 +26,7 @@ export type PresentationListQuery = {
   readonly limit: number;
   readonly offset: number;
   readonly now: Date;
+  readonly scope?: EffectiveUserAccessScope;
 };
 
 export type PresentationNotificationProvider = (
@@ -33,6 +39,7 @@ export interface PresentationRepository {
   findById(tenantId: string, processId: string, presentationId: string): Promise<ImpoundPresentation | undefined>;
   createFromForRepairRelease(input: CreatePresentationInput): Promise<ImpoundPresentation>;
   complete(input: CompletePresentationInput): Promise<ImpoundPresentation>;
+  correct(input: CorrectPresentationInput): Promise<ImpoundPresentation>;
   void(input: VoidPresentationInput): Promise<ImpoundPresentation>;
   listOverdueCandidates(tenantId: string, now: Date, limit: number): Promise<readonly ImpoundPresentation[]>;
   reset?(): void;
@@ -50,6 +57,13 @@ type ReleaseSubject = {
 export class InMemoryPresentationRepository implements PresentationRepository {
   private readonly rows: ImpoundPresentation[] = [];
   private readonly releases: ReleaseSubject[] = [];
+  private readonly versions: Array<{
+    readonly presentationId: string;
+    readonly previousDueAt: string;
+    readonly dueAt: string;
+    readonly reason: string;
+    readonly recordedBy: string;
+  }> = [];
 
   constructor(private readonly impound: Pick<ImpoundRepository, "findProcessById" | "appendEvent">) {}
 
@@ -60,6 +74,7 @@ export class InMemoryPresentationRepository implements PresentationRepository {
   }
 
   async list(input: PresentationListQuery): Promise<PresentationListResult> {
+    const scope = input.scope ?? organizationWideScope();
     const items: PresentationListItem[] = [];
     for (const row of this.rows) {
       if (row.tenantId !== input.tenantId) continue;
@@ -67,6 +82,7 @@ export class InMemoryPresentationRepository implements PresentationRepository {
       if (input.state && state !== input.state) continue;
       const process = await this.impound.findProcessById(input.tenantId, row.processId);
       if (!process) continue;
+      if (!canAccessScopedResource(scope, { yardId: process.yardId })) continue;
       const notification = await this.matchNotification(input.tenantId, row);
       if (input.notified === true && notification?.status !== "ISSUED") continue;
       if (input.notified === false && notification?.status === "ISSUED") continue;
@@ -121,6 +137,7 @@ export class InMemoryPresentationRepository implements PresentationRepository {
       processId: input.processId,
       releaseId: release.id,
       dueAt: release.repairDeadline,
+      version: 1,
       createdBy: input.actorId,
       updatedBy: input.actorId,
       createdAt: now,
@@ -148,6 +165,38 @@ export class InMemoryPresentationRepository implements PresentationRepository {
         type: "PRESENTATION",
         payload: { event: "presented", dueAt: current.dueAt.toISOString(), presentedAt: input.presentedAt.toISOString() },
         occurredAt: input.presentedAt,
+        actorId: input.actorId,
+      },
+    });
+    return updated;
+  }
+
+  async correct(input: CorrectPresentationInput): Promise<ImpoundPresentation> {
+    const index = this.requireOpenIndex(input.tenantId, input.processId, input.presentationId);
+    const current = this.rows[index];
+    if (current.version !== input.expectedVersion) throw versionConflict();
+    this.versions.push({
+      presentationId: current.id,
+      previousDueAt: current.dueAt.toISOString(),
+      dueAt: input.dueAt.toISOString(),
+      reason: input.reason,
+      recordedBy: input.actorId,
+    });
+    const updated: ImpoundPresentation = {
+      ...current,
+      dueAt: input.dueAt,
+      version: current.version + 1,
+      updatedBy: input.actorId,
+      updatedAt: input.occurredAt,
+    };
+    this.rows[index] = updated;
+    await this.impound.appendEvent({
+      tenantId: input.tenantId,
+      processId: input.processId,
+      event: {
+        type: "PRESENTATION",
+        payload: { event: "due_at_corrected", previousVersion: current.version, version: updated.version },
+        occurredAt: input.occurredAt,
         actorId: input.actorId,
       },
     });
@@ -185,6 +234,12 @@ export class InMemoryPresentationRepository implements PresentationRepository {
     this.releases.push(release);
   }
 
+  listVersionsForTests(presentationId: string) {
+    return this.versions
+      .filter((row) => row.presentationId === presentationId)
+      .map(({ previousDueAt, dueAt, reason, recordedBy }) => ({ previousDueAt, dueAt, reason, recordedBy }));
+  }
+
   private requireOpenIndex(tenantId: string, processId: string, presentationId: string): number {
     const index = this.rows.findIndex((row) => row.tenantId === tenantId && row.processId === processId && row.id === presentationId);
     if (index < 0) throw notFound();
@@ -197,6 +252,7 @@ export class InMemoryPresentationRepository implements PresentationRepository {
   reset(): void {
     this.rows.length = 0;
     this.releases.length = 0;
+    this.versions.length = 0;
   }
 }
 
@@ -214,4 +270,18 @@ function compareUuid(left: string, right: string): number {
 
 function notFound(): PresentationError {
   return new PresentationError(404, "PRESENTATION_NOT_FOUND", "presentation_not_found", "Presentation obligation was not found for this process.");
+}
+
+function versionConflict(): PresentationError {
+  return new PresentationError(409, "PRESENTATION_CONFLICT", "presentation_version_conflict", "Presentation obligation changed; reload it before correcting the deadline.");
+}
+
+function organizationWideScope(): EffectiveUserAccessScope {
+  return {
+    organizationWide: true,
+    branchIds: new Set(),
+    yardIds: new Set(),
+    teamIds: new Set(),
+    authorityIds: new Set(),
+  };
 }

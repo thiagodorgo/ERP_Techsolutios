@@ -17,6 +17,7 @@ import {
   type ImpoundRelease,
   type RecipientRelationship,
   type ReleaseKind,
+  type ReleaseAuthorityReversal,
   type ReleaseRequirementCheck,
   type ReleaseStatus,
   type ReleaseView,
@@ -111,6 +112,13 @@ export class PrismaReleaseRepository implements ReleaseRepository {
   async findReleaseById(tenantId: string, releaseId: string): Promise<ImpoundRelease | undefined> {
     const row = await this.client.impoundRelease.findFirst({ where: { tenant_id: tenantId, id: releaseId } });
     return row ? mapRelease(row) : undefined;
+  }
+
+  async findReversalByClientAction(tenantId: string, actorUserId: string, clientActionId: string): Promise<ReleaseAuthorityReversal | undefined> {
+    const row = await this.client.releaseAuthorityReversal.findFirst({
+      where: { tenant_id: tenantId, actor_user_id: actorUserId, client_action_id: clientActionId },
+    });
+    return row ? mapReleaseReversal(row) : undefined;
   }
 
   async startReleaseAtomic(input: StartReleaseInput): Promise<ReleaseView> {
@@ -275,6 +283,13 @@ export class PrismaReleaseRepository implements ReleaseRepository {
     if (!locked) {
       throw new ReleaseError(404, "RELEASE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
+    const existingReversal = await this.client.releaseAuthorityReversal.findFirst({
+      where: { tenant_id: input.tenantId, actor_user_id: input.actorUserId ?? null, client_action_id: input.clientActionId },
+    });
+    if (existingReversal) {
+      if (existingReversal.request_hash === input.requestHash) return this.revertReplayView(input.tenantId, existingReversal.release_id);
+      throw new ReleaseError(409, "RELEASE_CONFLICT", "revert_client_action_payload_mismatch", "The client action was already used with different data.");
+    }
     if (locked.status !== input.expectedFrom) {
       throw new ReleaseError(409, "RELEASE_CONFLICT", "concurrent_custody_append", "The custody process changed concurrently; retry.");
     }
@@ -317,8 +332,8 @@ export class PrismaReleaseRepository implements ReleaseRepository {
     }
     try {
       await this.client.$executeRaw`
-        INSERT INTO release_authority_reversals (tenant_id, release_id, reverses_decision_id, decision, actor_credential_id, actor_user_id, reason, reference, decided_at)
-        VALUES (${input.tenantId}::uuid, ${input.releaseId}::uuid, ${decisionId}::uuid, 'REVOKED', ${input.actorCredentialId ?? null}::uuid, ${input.actorUserId ?? null}::uuid, ${input.reason}, ${input.reference}, ${input.occurredAt})
+        INSERT INTO release_authority_reversals (tenant_id, release_id, reverses_decision_id, decision, actor_credential_id, actor_user_id, client_action_id, request_hash, reason, reference, decided_at)
+        VALUES (${input.tenantId}::uuid, ${input.releaseId}::uuid, ${decisionId}::uuid, 'REVOKED', ${input.actorCredentialId ?? null}::uuid, ${input.actorUserId ?? null}::uuid, ${input.clientActionId}::uuid, ${input.requestHash}, ${input.reason}, ${input.reference}, ${input.occurredAt})
       `;
     } catch (error) {
       if (isUniqueViolation(error)) {
@@ -359,6 +374,15 @@ export class PrismaReleaseRepository implements ReleaseRepository {
       orderBy: [{ code: "asc" }],
     });
     return { release: mapRelease(updated), checks: checks.map(mapCheck) };
+  }
+
+  private async revertReplayView(tenantId: string, releaseId: string): Promise<ReleaseView> {
+    const [release, checks] = await Promise.all([
+      this.client.impoundRelease.findFirst({ where: { tenant_id: tenantId, id: releaseId } }),
+      this.client.releaseRequirementCheck.findMany({ where: { tenant_id: tenantId, release_id: releaseId }, orderBy: [{ code: "asc" }] }),
+    ]);
+    if (!release) throw new ReleaseError(404, "RELEASE_NOT_FOUND", "release_not_found", "The release was not found for this tenant.");
+    return { release: mapRelease(release), checks: checks.map(mapCheck) };
   }
   async consumeReleaseAtomic(input: ConsumeReleaseInput): Promise<ReleaseView> {
     const locked = await this.lockProcess(input.tenantId, input.processId);
@@ -784,6 +808,10 @@ export class RlsPrismaReleaseRepository implements ReleaseRepository {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaReleaseRepository(tx).findReleaseById(tenantId, releaseId));
   }
 
+  findReversalByClientAction(tenantId: string, actorUserId: string, clientActionId: string): Promise<ReleaseAuthorityReversal | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaReleaseRepository(tx).findReversalByClientAction(tenantId, actorUserId, clientActionId));
+  }
+
   startReleaseAtomic(input: StartReleaseInput): Promise<ReleaseView> {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaReleaseRepository(tx).startReleaseAtomic(input));
   }
@@ -850,6 +878,30 @@ type ReleaseRecord = {
   readonly created_at: Date;
   readonly updated_at: Date;
 };
+
+function mapReleaseReversal(row: {
+  readonly id: string;
+  readonly tenant_id: string;
+  readonly release_id: string;
+  readonly reverses_decision_id: string;
+  readonly decision: string;
+  readonly actor_credential_id: string | null;
+  readonly actor_user_id: string | null;
+  readonly client_action_id: string | null;
+  readonly request_hash: string | null;
+  readonly reason: string;
+  readonly reference: string | null;
+  readonly decided_at: Date;
+  readonly created_at: Date;
+}): ReleaseAuthorityReversal {
+  return {
+    id: row.id, tenantId: row.tenant_id, releaseId: row.release_id, reversesDecisionId: row.reverses_decision_id,
+    decision: "REVOKED", actorCredentialId: row.actor_credential_id ?? undefined,
+    actorUserId: row.actor_user_id ?? undefined, clientActionId: row.client_action_id ?? undefined,
+    requestHash: row.request_hash ?? undefined, reason: row.reason, reference: row.reference ?? undefined,
+    decidedAt: row.decided_at, createdAt: row.created_at,
+  };
+}
 
 function mapRelease(record: ReleaseRecord): ImpoundRelease {
   return {

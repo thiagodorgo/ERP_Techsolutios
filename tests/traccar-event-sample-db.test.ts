@@ -185,7 +185,9 @@ if (!connectionString) {
     const device = `smp${randomUUID().slice(0, 8)}`;
     await bind(h, tenantId, vehicleId, device);
     if (options.dispatch !== false) {
-      const created = await dispatchRepo(h, tenantId, (repo) => repo.create({ tenantId, workOrderId, operatorUserId: tech, status: "assigned" }));
+      const created = await dispatchRepo(h, tenantId, (repo) =>
+        repo.create({ tenantId, workOrderId, operatorUserId: tech, towVehicleId: vehicleId, status: "assigned" }),
+      );
       await pause(STEP_MS);
       await dispatchRepo(h, tenantId, (repo) => repo.changeStatus({ tenantId, dispatchId: created.id, status: "accepted" as never }));
       await pause(STEP_MS);

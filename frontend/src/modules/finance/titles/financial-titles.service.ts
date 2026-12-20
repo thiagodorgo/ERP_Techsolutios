@@ -6,6 +6,7 @@ import type {
   FinancialTitlesApiContext,
   FinancialTitlesData,
   FinancialTitlesFilters,
+  PatchFinancialTitlePayload,
   PayFinancialTitlePayload,
 } from "./financial-titles.types";
 
@@ -51,6 +52,44 @@ export async function getFinancialTitle(context: FinancialTitlesApiContext, titl
 export async function payFinancialTitle(context: FinancialTitlesApiContext, titleId: string, payload: PayFinancialTitlePayload): Promise<FinancialTitle | null> {
   const response = await apiRequest<unknown>(`/financial-titles/${encodeURIComponent(titleId)}/pay`, { ...context, method: "POST", body: payload });
   return adaptFinancialTitleResponse(response);
+}
+
+// B-J4-FINANCEIRO-DIA — edição de título ABERTO (PATCH /financial-titles/:id): o patch só leva os campos editáveis
+// (M-05). Título pago/abatido → o servidor devolve 422; amount com baixa ativa ou cheque pendente → 422
+// `title_has_active_abatement` / `title_has_pending_cheque`. O erro propaga (a tela decide o que dizer).
+
+/** Campos que o patch NUNCA envia (imutáveis, regra do servidor). O payload leva só os 7 editáveis. */
+const TITLE_PATCH_IMMUTABLE_FIELDS = new Set(["status", "paid_amount", "competencia", "direction", "party_type"]);
+
+/** B-J4-FINANCEIRO-DIA (M-05) — filtro de imutáveis: devolve SÓ os campos editáveis do título, descartando
+ *  `status/paid_amount/competencia/direction/party_type` mesmo que o chamador os passe. T-05 importa esta função. */
+export function buildPatchFinancialTitlePayload(input: unknown): PatchFinancialTitlePayload {
+  const sanitized: Record<string, unknown> = {};
+  if (input && typeof input === "object") {
+    for (const [key, value] of Object.entries(input as Record<string, unknown>)) {
+      if (value !== undefined && !TITLE_PATCH_IMMUTABLE_FIELDS.has(key)) sanitized[key] = value;
+    }
+  }
+  return sanitized as unknown as PatchFinancialTitlePayload;
+}
+
+export async function updateFinancialTitle(
+  context: FinancialTitlesApiContext,
+  titleId: string,
+  patch: PatchFinancialTitlePayload,
+): Promise<FinancialTitle> {
+  const body = buildPatchFinancialTitlePayload(patch);
+  const title = adaptFinancialTitleResponse(
+    await apiRequest<unknown>(`/financial-titles/${encodeURIComponent(titleId)}`, { ...context, method: "PATCH", body }),
+  );
+  if (!title) throw new Error("invalid_financial_title_response");
+  return title;
+}
+
+// B-J4-FINANCEIRO-DIA — exclusão de título (DELETE /financial-titles/:id). Título com baixa ativa (422
+// title_has_active_abatement) ou cheque pendente (422 title_has_pending_cheque) é recusado pelo servidor.
+export async function deleteFinancialTitle(context: FinancialTitlesApiContext, titleId: string): Promise<void> {
+  await apiRequest<unknown>(`/financial-titles/${encodeURIComponent(titleId)}`, { ...context, method: "DELETE" });
 }
 
 function buildQuery(filters: FinancialTitlesFilters): string {

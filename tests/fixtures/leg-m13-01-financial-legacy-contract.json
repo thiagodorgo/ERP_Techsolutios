@@ -1,0 +1,26 @@
+{
+  "receivable_open": {
+    "title": "Contas a Receber",
+    "columns": ["Documento", "Parcela", "Vencimento", "Cliente/Parceiro", "Valor", "Tipo Documento", "Histórico"],
+    "totalField": "amount",
+    "dateField": "dueDate"
+  },
+  "receivable_paid": {
+    "title": "Contas Recebidas",
+    "columns": ["Documento", "Parcela", "Pagamento", "Cliente/Parceiro", "Valor Pago", "Tipo Documento", "Histórico"],
+    "totalField": "paidAmount",
+    "dateField": "paymentDate"
+  },
+  "payable_open": {
+    "title": "Contas a Pagar",
+    "columns": ["Documento", "Parcela", "Vencimento", "Fornecedor", "Descrição da Despesa", "Valor", "Tipo Documento", "Histórico"],
+    "totalField": "amount",
+    "dateField": "dueDate"
+  },
+  "payable_paid": {
+    "title": "Contas Pagas",
+    "columns": ["Documento", "Parcela", "Pagamento", "Fornecedor", "Descrição", "Valor Pago", "Tipo Documento", "Histórico"],
+    "totalField": "paidAmount",
+    "dateField": "paymentDate"
+  }
+}

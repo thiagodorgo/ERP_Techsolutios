@@ -468,6 +468,7 @@ export class PrismaChargeRepository implements ChargeRepository {
         informed_quantity: input.informedQuantity,
         franchise_applied: terms.franchiseApplied,
         cap_applied: terms.capApplied,
+        cap_base_quantity: terms.capBaseQuantity,
         created_by: input.actorId ?? null,
         updated_by: input.actorId ?? null,
       },
@@ -1085,6 +1086,7 @@ type ChargeRecord = {
   readonly informed_quantity: Prisma.Decimal | null;
   readonly franchise_applied: Prisma.Decimal | null;
   readonly cap_applied: Prisma.Decimal | null;
+  readonly cap_base_quantity: Prisma.Decimal | null;
   readonly client_action_id: string | null;
   readonly adjustment_of_charge_id: string | null;
   readonly settled_at: Date | null;
@@ -1114,6 +1116,7 @@ function mapCharge(record: ChargeRecord): ProcessCharge {
     informedQuantity: record.informed_quantity !== null ? toMoneyString(Number(record.informed_quantity)) : undefined,
     franchiseApplied: record.franchise_applied !== null ? toMoneyString(Number(record.franchise_applied)) : undefined,
     capApplied: record.cap_applied !== null ? toMoneyString(Number(record.cap_applied)) : undefined,
+    capBaseQuantity: record.cap_base_quantity !== null ? toMoneyString(Number(record.cap_base_quantity)) : undefined,
     clientActionId: record.client_action_id ?? undefined,
     adjustmentOfChargeId: record.adjustment_of_charge_id ?? undefined,
     settledAt: record.settled_at ?? undefined,

@@ -136,6 +136,7 @@ export type ItemChargeTerms = {
   readonly chargedQuantity: string;
   readonly franchiseApplied: string;
   readonly capApplied: string;
+  readonly capBaseQuantity: string;
   readonly totalAmount: string;
   readonly capReached: boolean;
 };
@@ -149,6 +150,7 @@ export function applyItemTerms(input: ItemChargeTermsInput): ItemChargeTerms {
     chargedQuantity: formatHundredths(chargedQuantity),
     franchiseApplied: formatHundredths(franchiseApplied),
     capApplied: formatHundredths(capApplied),
+    capBaseQuantity: formatHundredths(input.capBase),
     totalAmount: multiplyQuantityMoney(chargedQuantity, toHundredths(input.unitAmount)),
     capReached,
   };

@@ -24,6 +24,29 @@ export class PresentationController {
     await this.audit(request, "impound.presentation.completed", result.id, result.processId);
     return { data: toPresentationDto(result) };
   }
+  async correct(request: Request) {
+    const [service, actor] = await this.resolve(request);
+    const result = await service.correct(
+      actor,
+      readRouteParam(request.params.processId),
+      readRouteParam(request.params.presentationId),
+      request.body ?? {},
+    );
+    await recordRequestAuditBestEffort(request, {
+      action: "impound.presentation.corrected",
+      resourceType: "impound_presentation",
+      resourceId: result.id,
+      outcome: "success",
+      severity: "info",
+      metadata: {
+        processId: result.processId,
+        presentationId: result.id,
+        previousVersion: result.version - 1,
+        version: result.version,
+      },
+    });
+    return { data: toPresentationDto(result) };
+  }
   async void(request: Request) {
     const [service, actor] = await this.resolve(request);
     const result = await service.void(actor, readRouteParam(request.params.processId), readRouteParam(request.params.presentationId), request.body ?? {});

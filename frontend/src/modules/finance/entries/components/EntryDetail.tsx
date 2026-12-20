@@ -37,19 +37,27 @@ export function EntryDetail({
   accountName,
   canReconcile,
   canUnreconcile,
+  canReverse,
+  canDelete,
   busy,
   message,
   onReconcile,
   onUnreconcile,
+  onReverse,
+  onDelete,
 }: {
   readonly entry: FinancialEntry;
   readonly accountName: string | null;
   readonly canReconcile: boolean;
   readonly canUnreconcile: boolean;
+  readonly canReverse: boolean;
+  readonly canDelete: boolean;
   readonly busy: boolean;
   readonly message: string | null;
   readonly onReconcile: () => void;
   readonly onUnreconcile: () => void;
+  readonly onReverse: () => void;
+  readonly onDelete: () => void;
 }) {
   const incoming = entry.direction === "in";
   return (
@@ -106,7 +114,21 @@ export function EntryDetail({
               Excluir
             </button>
           </>
-        ) : null}
+        ) : (
+          <>
+            {!entry.reconciled && canReverse ? (
+              <button type="button" className="pat-btn" onClick={onReverse} disabled={busy}>
+                <Undo2 size={14} aria-hidden="true" />
+                Estornar
+              </button>
+            ) : null}
+            {!entry.reconciled && canDelete ? (
+              <button type="button" className="pat-btn" onClick={onDelete} disabled={busy}>
+                Excluir
+              </button>
+            ) : null}
+          </>
+        )}
         {!canReconcile ? (
           <span className="pat-cell-muted" style={{ fontSize: 12, display: "inline-flex", alignItems: "center", gap: 6 }}>
             <Lock size={13} aria-hidden="true" /> Seu perfil só consulta o extrato.

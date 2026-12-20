@@ -1743,6 +1743,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA PATCH /api/v1/impound-processes/:processId/presentations/:presentationId": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA PATCH /api/v1/insurance-policies/:insurancePolicyId": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -2512,6 +2516,10 @@
   "n": 1
  },
  "ROTA POST /api/v1/impound-processes/:processId/received-documents/:documentId/void": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/impound-processes/:processId/reentry": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },

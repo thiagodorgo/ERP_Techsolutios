@@ -9,7 +9,7 @@ import { TitleDetail } from "../../entries/components/TitleDetail";
 import { getAccountKindLabel } from "../../accounts/financial-accounts.adapter";
 import type { FinancialAccount } from "../../accounts/financial-accounts.types";
 import { formatBRL, formatCompactBRL } from "../../titles/financial-titles.adapter";
-import { isOpenTitle, monthName, sixMonthCompetencias, targetLabel, titleMatchesTarget } from "../financeiro.state";
+import { isOpenTitle, isTitleFocusTarget, monthName, sixMonthCompetencias, targetLabel, titleMatchesTarget } from "../financeiro.state";
 import { AGGREGATE_KEYS, EntriesTable, FilterChips, TitlesTable, entryMatchesSearch, titleMatchesSearch, type FilterChipItem, type FinanceiroViewModel } from "./FinanceiroViewA";
 import { AnalyticCard, EntryPanel, FilterBlock, FinanceToolbar, PagedRows, PaymentMethodSettlementBlocks } from "./financeiro.shared";
 
@@ -162,11 +162,16 @@ export function FinanceiroViewB(model: FinanceiroViewModel) {
     </aside>
   );
 
-  const loadedTitles = [...model.receivables.items, ...model.payables.items].filter(isOpenTitle);
+  const allTitles = [...model.receivables.items, ...model.payables.items];
+  const loadedTitles = allTitles.filter(isOpenTitle);
+  // CA-03 (B-LEG-M04-10): o título indicado por link (`titulo:<id>`) aparece mesmo baixado — o recebimento da quitação
+  // nasce pago. Os blocos e as contagens continuam sobre os títulos em aberto.
+  const focusing = isTitleFocusTarget(model.state.target);
+  const listedTitles = focusing ? allTitles.filter((title) => title.active) : loadedTitles;
   const titlesComplete = model.receivables.items.length >= model.receivables.total && model.payables.items.length >= model.payables.total;
   const titlesLoading = model.receivables.loading || model.payables.loading;
   const titlesFailed = model.receivables.failed || model.payables.failed;
-  const visibleTitles = loadedTitles.filter((title) => titleMatchesTarget(title, model.state.target) && titleMatchesSearch(title, search)).sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+  const visibleTitles = listedTitles.filter((title) => titleMatchesTarget(title, model.state.target) && titleMatchesSearch(title, search)).sort((a, b) => a.dueDate.localeCompare(b.dueDate));
   const visibleEntries = model.entries.items.filter((entry) => entry.accountId === selected.id && entryMatchesSearch(entry, search));
   const entriesOfAccount = pending !== null && reconciled !== null ? pending + reconciled : null;
   const openTitlesCount = model.summaryLoading ? null : model.summary.receivable.openCount + model.summary.payable.openCount;
@@ -265,8 +270,17 @@ export function FinanceiroViewB(model: FinanceiroViewModel) {
               onToggle={toggle}
               renderDetail={(title) => (
                 <div>
-                  <TitleDetail title={title} canPay={model.access.pay} onPay={() => (selected.active ? model.onPay(title, selected.id) : model.onPay(title))} />
+                  <TitleDetail
+                    title={title}
+                    canPay={model.access.pay}
+                    canUpdate={model.access.updateTitle}
+                    canDelete={model.access.deleteTitle}
+                    onPay={() => (selected.active ? model.onPay(title, selected.id) : model.onPay(title))}
+                    onUpdate={() => model.onUpdateTitle(title)}
+                    onDelete={() => model.onDeleteTitle(title)}
+                  />
                   {model.payPanel?.titleId === title.id ? <div className="financeiro-bc__inline-form">{model.payPanel.node}</div> : null}
+                  {model.editTitlePanel?.titleId === title.id ? <div className="financeiro-bc__inline-form">{model.editTitlePanel.node}</div> : null}
                 </div>
               )}
             />

@@ -90,16 +90,30 @@ export function parseAmount(value: unknown): number {
   return assertMoneyInRange(rounded, "amount");
 }
 
+function parsePositivePlainMoney(value: unknown, field: "amount" | "abatementAmount"): number {
+  const text = typeof value === "number" ? String(value) : typeof value === "string" ? value.trim() : "";
+  const numeric = Number(text);
+  if (!Number.isFinite(numeric) || numeric <= 0 || /[eE]/.test(text)) {
+    const message = field === "amount" ? "amount must be a number greater than zero." : "abatementAmount must be greater than zero.";
+    throw new FinancialEntryError(400, "FINANCIAL_ENTRY_INVALID", "invalid_amount", message);
+  }
+  if (!/^\d+(?:\.\d{1,2})?$/.test(text)) {
+    const message =
+      field === "amount"
+        ? "amount must have at most two decimal places when an abatement is informed."
+        : "abatementAmount must have at most two decimal places.";
+    throw new FinancialEntryError(400, "FINANCIAL_ENTRY_INVALID", "invalid_amount_precision", message);
+  }
+  return numeric;
+}
+
+export function assertAbatedPaymentAmountPrecision(value: unknown): void {
+  parsePositivePlainMoney(value, "amount");
+}
+
 export function parseOptionalAbatementAmount(value: unknown): number {
   if (value === undefined || value === null || value === "") return 0;
-  const text = typeof value === "number" ? String(value) : typeof value === "string" ? value.trim() : "";
-  if (!/^\d+(?:\.\d{1,2})?$/.test(text)) {
-    throw new FinancialEntryError(400, "FINANCIAL_ENTRY_INVALID", "invalid_amount_precision", "abatementAmount must have at most two decimal places.");
-  }
-  const amount = Number(text);
-  if (!Number.isFinite(amount) || amount <= 0) {
-    throw new FinancialEntryError(400, "FINANCIAL_ENTRY_INVALID", "invalid_amount", "abatementAmount must be greater than zero.");
-  }
+  const amount = parsePositivePlainMoney(value, "abatementAmount");
   return assertMoneyInRange(amount, "abatementAmount");
 }
 
