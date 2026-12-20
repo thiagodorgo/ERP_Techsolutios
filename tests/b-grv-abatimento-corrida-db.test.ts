@@ -23,11 +23,8 @@ if (!connectionString) {
   const harness = () => (harnessPromise ??= bootstrap());
 
   async function bootstrap() {
-    const [{ PrismaPg }, { PrismaClient: Client }] = await Promise.all([
-      import("@prisma/adapter-pg"),
-      import("@prisma/client"),
-    ]);
-    const admin = new Client({ adapter: new PrismaPg({ connectionString: connectionString! }) });
+    const { createPrismaClient } = await import("../src/database/pg-connection.js");
+    const admin = createPrismaClient(connectionString!);
     const role: EphemeralRole = await createEphemeralRole(admin, connectionString!);
     const posture = await role.client.$queryRawUnsafe<Array<{ rolsuper: boolean; rolbypassrls: boolean }>>(
       "SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname=current_user",
