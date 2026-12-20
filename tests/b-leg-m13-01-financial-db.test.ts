@@ -14,6 +14,7 @@ import { PrismaReportRepository } from "../src/modules/reports/report.repository
 import { createReportRouter } from "../src/modules/reports/report.routes.js";
 import { ReportService } from "../src/modules/reports/report.service.js";
 import { ReportError, type FinancialReportQuery } from "../src/modules/reports/report.types.js";
+import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
 
 const adminUrl = process.env.DATABASE_URL;
 
@@ -23,11 +24,9 @@ if (!adminUrl) {
   process.env.CORE_SAAS_PERSISTENCE = "memory";
   process.env.LOG_LEVEL = "silent";
 
-  const runtimeRole = "devlegm1301a_o1_runtime";
-  const runtimePassword = "devlegm1301a-o1-runtime";
-  const runtimeUrl = (() => { const url = new URL(adminUrl); url.username = runtimeRole; url.password = runtimePassword; return url.toString(); })();
   const admin = createPrismaClient(adminUrl, { max: 2 });
-  const runtime = createPrismaClient(runtimeUrl, { max: 2 });
+  let ephemeralRole: Awaited<ReturnType<typeof createEphemeralRole>>;
+  let runtime: ReturnType<typeof createPrismaClient>;
   const ids = {
     tenantA: randomUUID(), tenantB: randomUUID(), userA: randomUUID(),
     branchA: randomUUID(), uopA: randomUUID(), authorityA: randomUUID(), authorityB: randomUUID(),
@@ -35,13 +34,10 @@ if (!adminUrl) {
     workA1: randomUUID(), workA0: randomUUID(), workA2: randomUUID(), workB1: randomUUID(), titleA1: randomUUID(), titleA0: randomUUID(), titlePaid: randomUUID(), titleB1: randomUUID(),
   };
 
-  async function setupRole(): Promise<void> {
-    await admin.$executeRawUnsafe(`DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '${runtimeRole}') THEN CREATE ROLE ${runtimeRole} LOGIN PASSWORD '${runtimePassword}' NOSUPERUSER NOBYPASSRLS; END IF; END $$`);
-    await admin.$executeRawUnsafe(`ALTER ROLE ${runtimeRole} WITH LOGIN PASSWORD '${runtimePassword}' NOSUPERUSER NOBYPASSRLS`);
-    await admin.$executeRawUnsafe(`GRANT USAGE ON SCHEMA public TO ${runtimeRole}`);
-    await admin.$executeRawUnsafe(`GRANT SELECT ON ALL TABLES IN SCHEMA public TO ${runtimeRole}`);
-    await admin.$executeRawUnsafe(`GRANT INSERT ON audit_logs TO ${runtimeRole}`);
-  }
+  test.before(async () => {
+    ephemeralRole = await createEphemeralRole(admin, adminUrl, (url) => createPrismaClient(url, { max: 2 }));
+    runtime = ephemeralRole.client;
+  });
 
   async function seed(): Promise<void> {
     await admin.tenant.createMany({ data: [
@@ -107,8 +103,8 @@ if (!adminUrl) {
   }
 
   test("setup: Postgres próprio e papel NOSUPERUSER NOBYPASSRLS", async () => {
-    await setupRole(); await seed();
-    const posture = await admin.$queryRawUnsafe<{ rolsuper: boolean; rolbypassrls: boolean }[]>(`select rolsuper, rolbypassrls from pg_roles where rolname='${runtimeRole}'`);
+    await seed();
+    const posture = await admin.$queryRawUnsafe<{ rolsuper: boolean; rolbypassrls: boolean }[]>(`select rolsuper, rolbypassrls from pg_roles where rolname='${ephemeralRole.roleName}'`);
     assert.deepEqual(posture, [{ rolsuper: false, rolbypassrls: false }]);
   });
 
@@ -154,5 +150,5 @@ if (!adminUrl) {
     const after = await admin.auditLog.count({ where: { tenant_id: ids.tenantA, entity: "financial_titles_report" } }); assert.equal(after, before);
   });
 
-  test.after(async () => { await runtime.$disconnect(); await admin.$disconnect(); });
+  test.after(async () => { await ephemeralRole.drop(); await admin.$disconnect(); });
 }

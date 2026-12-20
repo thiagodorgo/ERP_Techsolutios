@@ -20,7 +20,7 @@ export type ExportJob = {
 export class ExportJobStore {
   private readonly jobs = new Map<string, ExportJob>();
 
-  constructor(private readonly now: () => number = Date.now) {}
+  constructor(private readonly now: () => number = () => Date.now()) {}
 
   enqueue(tenantId: string, userId: string, kind: ExportJobKind): string {
     const jobId = randomUUID();
