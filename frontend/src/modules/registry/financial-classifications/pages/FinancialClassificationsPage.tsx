@@ -1,11 +1,11 @@
-import { Activity, CirclePause, Layers3, LockKeyhole, Plus, ReceiptText, RefreshCw } from "lucide-react";
+import { Activity, CirclePause, Layers3, LockKeyhole, Plus, ReceiptText } from "lucide-react";
 import type { CSSProperties } from "react";
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
 import type { DenseColumn } from "../../../../components/dense-list";
 import { DenseTable } from "../../../../components/dense-list";
-import { KpiStatCard } from "../../../../components/patterns";
+import { KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../../components/patterns";
 import { Alert, Button, Card, Chip, EmptyState, SearchBar, Skeleton } from "../../../../components/ui";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { formatCents, labelForType } from "../financial-classifications.adapter";
@@ -89,19 +89,20 @@ export function FinancialClassificationsContent(props: {
     { key: "open", header: "Contas abertas", align: "right", tabular: true, render: (item) => props.type === "history" ? "—" : String(usageById.get(item.id)?.openTitleCount ?? 0) },
   ];
 
+  if (allowedTabs.length === 0) {
+    return <section className="page-stack work-orders-page"><PageHeader kicker="Cadastros" title="Classificações do financeiro" subtitle="Centros de custo, origens das contas e históricos usados nas contas a pagar e a receber." /><StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não pode consultar as classificações financeiras desta organização." /></section>;
+  }
+
   return (
     <section className="page-stack work-orders-page" data-screen="financial-classifications">
-      <header className="page-heading page-heading--row">
-        <div><span>Cadastros</span><h1>Classificações do financeiro</h1><p>Centros de custo, origens das contas e históricos usados nas contas a pagar e a receber.</p></div>
-        <div className="work-orders-actions"><SearchBar value={props.search} onChange={props.onSearchChange} placeholder="Buscar pelo nome…" />{canCreate ? <Button type="button" onClick={props.onCreate}><Plus size={16} aria-hidden /> {labels.create}</Button> : null}</div>
-      </header>
+      <PageHeader kicker="Cadastros" title="Classificações do financeiro" subtitle="Centros de custo, origens das contas e históricos usados nas contas a pagar e a receber." actions={<><SearchBar value={props.search} onChange={props.onSearchChange} placeholder="Buscar pelo nome…" />{canCreate ? <Button type="button" onClick={props.onCreate}><Plus size={16} aria-hidden /> {labels.create}</Button> : null}</>} />
 
       <div role="tablist" aria-label="Tipo de classificação" style={{ display: "flex", gap: "var(--space-8)", flexWrap: "wrap" }}>
         {allowedTabs.map((tab) => <Button key={tab.type} type="button" role="tab" style={{ minHeight: 44 }} variant={props.type === tab.type ? "primary" : "ghost"} aria-selected={props.type === tab.type} onClick={() => props.onTypeChange(tab.type)}>{tab.label}</Button>)}
       </div>
 
-      {props.error ? <Alert title={props.error.includes("403") ? "Sem permissão" : "Não foi possível carregar as classificações"} tone="warning">{props.error} <Button type="button" size="sm" variant="secondary" onClick={props.onRetry}><RefreshCw size={14} aria-hidden /> Tentar novamente</Button></Alert> : null}
-      {props.stale ? <Alert title="Dados preservados" tone="info">Uma resposta antiga foi ignorada enquanto o filtro mudava.</Alert> : null}
+      {props.error && props.items.length === 0 ? <StatePanel tone="error" title="Não foi possível carregar as classificações" detail={props.error} actions={<StatePanelAction label="Tentar novamente" onClick={props.onRetry} />} /> : null}
+      {(props.stale || (props.error && props.items.length > 0)) ? <StaleDataBanner lastUpdatedAt={null} onRetry={props.onRetry} /> : null}
       {props.refreshing ? <span role="status">Atualizando dados…</span> : null}
 
       <div style={cardGrid}>
@@ -119,7 +120,7 @@ export function FinancialClassificationsContent(props: {
             {(["all", "active", "inactive"] as const).map((status) => <Button key={status} type="button" size="sm" variant={props.status === status ? "primary" : "ghost"} aria-pressed={props.status === status} onClick={() => props.onStatusChange(status)}>{status === "all" ? "Todos" : status === "active" ? "Ativos" : "Inativos"}</Button>)}
           </div>
           {props.loading && props.items.length === 0 ? <Skeleton lines={6} /> : null}
-          {!props.loading && !props.error && rows.length === 0 ? <EmptyState title={`Nenhum ${labels.singular} encontrado`} detail="Ajuste a busca ou os filtros para ver outros registros." /> : null}
+          {!props.loading && !props.error && rows.length === 0 ? <StatePanel tone="empty" embedded title={`Nenhum ${labels.singular} encontrado`} detail="Ajuste a busca ou os filtros para ver outros registros." /> : null}
           {rows.length ? <DenseTable rows={rows} keyForRow={(item) => item.id} columns={columns} sort={null} onSort={() => undefined} expandedKey={props.expandedId} onRowClick={(item) => props.onToggleRow(item.id)} renderDetail={(item) => <Detail item={item} usage={usageById.get(item.id)} canUpdate={canUpdate} onEdit={props.onEdit} onToggleActive={props.onToggleActive} onOpenFinance={() => navigate(`/finance?classification=${props.type}&classification_id=${encodeURIComponent(item.id)}`)} />} /> : null}
           <footer style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: "var(--space-12)" }}>
             <span>{props.pagination.total ? `${props.pagination.offset + 1}–${Math.min(props.pagination.offset + props.pagination.limit, props.pagination.total)} de ${props.pagination.total}` : "0 registros"}</span>
