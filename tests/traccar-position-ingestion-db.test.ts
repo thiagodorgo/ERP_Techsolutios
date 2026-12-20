@@ -164,8 +164,16 @@ if (!connectionString) {
   function dispatchRepo<T>(h: Harness, tenantId: string, work: (repo: InstanceType<Harness["dispatch"]["PrismaFieldDispatchRepository"]>) => Promise<T>) {
     return h.rls.withTenantRls(h.role.client as PrismaClient, tenantId, (tx) => work(new h.dispatch.PrismaFieldDispatchRepository(tx)));
   }
-  async function createDispatch(h: Harness, tenantId: string, workOrderId: string, operatorUserId: string): Promise<string> {
-    const dispatch = await dispatchRepo(h, tenantId, (repo) => repo.create({ tenantId, workOrderId, operatorUserId, status: "assigned" }));
+  async function createDispatch(
+    h: Harness,
+    tenantId: string,
+    workOrderId: string,
+    operatorUserId: string,
+    towVehicleId: string,
+  ): Promise<string> {
+    const dispatch = await dispatchRepo(h, tenantId, (repo) =>
+      repo.create({ tenantId, workOrderId, operatorUserId, towVehicleId, status: "assigned" }),
+    );
     await pause(STEP_MS);
     return dispatch.id;
   }
@@ -225,7 +233,7 @@ if (!connectionString) {
     const workOrderId = await newWorkOrder(h, tenantId, vehicleId);
     const device = `dev${randomUUID().slice(0, 8)}`;
     await bind(h, tenantId, vehicleId, device);
-    const dispatchId = await createDispatch(h, tenantId, workOrderId, techA);
+    const dispatchId = await createDispatch(h, tenantId, workOrderId, techA, vehicleId);
     await setStatus(h, tenantId, dispatchId, "accepted");
     return { tenantId, vehicleId, techA, techB, workOrderId, device, dispatchId };
   }
@@ -300,7 +308,7 @@ if (!connectionString) {
     const bWo = await newWorkOrder(h, bTenant, bVehicle);
     await unbind(h, a.tenantId, a.device);
     await bind(h, bTenant, bVehicle, a.device);
-    const bDispatch = await createDispatch(h, bTenant, bWo, bTech);
+    const bDispatch = await createDispatch(h, bTenant, bWo, bTech, bVehicle);
     await setStatus(h, bTenant, bDispatch, "accepted");
     assert.equal((await h.ingestion.ingest(command(h, a.device, await fixNow(), -22.5, -43.2))).kind, "stored");
     assert.equal(await locationsOf(h, bTenant, bTech), 1, "a posição nova foi para a organização que tem o vínculo AGORA");
@@ -361,11 +369,11 @@ if (!connectionString) {
     const tech = await newUser(h, tenantId, "noop-t");
     const device = `dev${randomUUID().slice(0, 8)}`;
     await bind(h, tenantId, vehicleId, device);
-    await createDispatch(h, tenantId, await newWorkOrder(h, tenantId, vehicleId), tech); // só "assigned"
+    await createDispatch(h, tenantId, await newWorkOrder(h, tenantId, vehicleId), tech, vehicleId); // só "assigned"
     const onlyAssigned = await h.ingestion.ingest(command(h, device, await fixNow()));
     assert.deepEqual(onlyAssigned, { kind: "quarantined", reason: "no_operator_at_fix_time" });
 
-    const finished = await createDispatch(h, tenantId, await newWorkOrder(h, tenantId, vehicleId), tech);
+    const finished = await createDispatch(h, tenantId, await newWorkOrder(h, tenantId, vehicleId), tech, vehicleId);
     await setStatus(h, tenantId, finished, "accepted");
     await setStatus(h, tenantId, finished, "completed");
     const afterEnd = await h.ingestion.ingest(command(h, device, await fixNow(), -23.6));
@@ -376,7 +384,7 @@ if (!connectionString) {
   test("ingestão: dois operadores com despacho aceito no fix — `ambiguous_operator_at_fix_time`", { timeout: 120_000 }, async () => {
     const h = await harness();
     const w = await world(h, "amb");
-    const other = await createDispatch(h, w.tenantId, await newWorkOrder(h, w.tenantId, w.vehicleId), w.techB);
+    const other = await createDispatch(h, w.tenantId, await newWorkOrder(h, w.tenantId, w.vehicleId), w.techB, w.vehicleId);
     await setStatus(h, w.tenantId, other, "accepted");
     const outcome = await h.ingestion.ingest(command(h, w.device, await fixNow()));
     assert.deepEqual(outcome, { kind: "quarantined", reason: "ambiguous_operator_at_fix_time" });
@@ -433,7 +441,7 @@ if (!connectionString) {
     assert.equal(await locationsOf(h, w.tenantId, w.techA), 0, "nada do período de B foi para A");
   });
 
-  test("ingestão: a viatura da OS é a do instante do fix — fix atrasado da viatura nova vai à quarentena (histórico ambíguo)", { timeout: 120_000 }, async () => {
+  test("ingestão: trocar a viatura atendida da OS não troca o guincho do despacho", { timeout: 120_000 }, async () => {
     const h = await harness();
     const w = await world(h, "vehicle-window");
     const vehicle2 = await newVehicle(h, w.tenantId);
@@ -444,29 +452,23 @@ if (!connectionString) {
     await assignVehicle(h, w.tenantId, w.workOrderId, w.techA, vehicle2);
     const afterSwap = await fixNow();
 
-    // Ciclo 3 ((c′)-P1): a OS ganhou V2 depois de `beforeSwap` — o que ela tinha naquele instante é desconhecido, não "ninguém".
+    // B-J5: V2 é a viatura atendida da OS; o guincho continua sendo V1 no despacho.
     assert.deepEqual(
       await h.ingestion.ingest(command(h, device2, beforeSwap)),
-      { kind: "quarantined", reason: "operator_history_ambiguous" },
-      "T-C1 a1 (C1): fix da viatura NOVA anterior à troca → histórico ambíguo",
+      { kind: "quarantined", reason: "no_operator_at_fix_time" },
+      "T-C1 a1: V2 nunca foi o guincho do despacho",
     );
     assert.equal(await locationsOf(h, w.tenantId, w.techA), 0, "T-C1 a2: nada gravado para A pelo fix anterior à troca");
-    assert.equal((await h.ingestion.ingest(command(h, device2, afterSwap))).kind, "stored", "T-C1 a3 (C2): fix da viatura nova depois da troca → A");
-    assert.equal(await locationsOf(h, w.tenantId, w.techA), 1, "T-C1 a4: um ponto de A");
     assert.deepEqual(
-      await h.ingestion.ingest(command(h, w.device, afterSwap, -23.61)),
+      await h.ingestion.ingest(command(h, device2, afterSwap, -23.61)),
       { kind: "quarantined", reason: "no_operator_at_fix_time" },
-      "T-C1 a5 (C3): fix da viatura ANTIGA depois da troca → sabe-se que ninguém a tinha",
+      "T-C1 a3: trocar work_orders.vehicle_id não transforma V2 em guincho",
     );
-    assert.deepEqual(
-      await h.ingestion.ingest(command(h, w.device, beforeSwap, -23.62)),
-      { kind: "quarantined", reason: "operator_history_ambiguous" },
-      "T-C1 a6 (C4): fix da viatura ANTIGA anterior à troca, entregue depois → histórico ambíguo (perda aceita, motivo honesto)",
-    );
-    assert.equal(await locationsOf(h, w.tenantId, w.techA), 1, "a viatura antiga fica sem dono após a troca");
+    assert.equal((await h.ingestion.ingest(command(h, w.device, beforeSwap, -23.62))).kind, "stored", "T-C1 a4: V1 segue como guincho");
+    assert.equal(await locationsOf(h, w.tenantId, w.techA), 1, "somente o fix do guincho explícito chega a A");
   });
 
-  test("ingestão: OS anterior à migração fica ambígua até a próxima atribuição", { timeout: 120_000 }, async () => {
+  test("ingestão: vehicle_assigned_at legado não interfere no guincho explícito do despacho", { timeout: 120_000 }, async () => {
     const h = await harness();
     const w = await world(h, "legacy-vehicle-window");
     await h.admin.$transaction(async (tx) => {
@@ -478,11 +480,8 @@ if (!connectionString) {
       );
     });
 
-    assert.deepEqual(await h.ingestion.ingest(command(h, w.device, await fixNow())), {
-      kind: "quarantined",
-      reason: "operator_history_ambiguous",
-    });
-    assert.equal(await locationsOf(h, w.tenantId, w.techA), 0);
+    assert.equal((await h.ingestion.ingest(command(h, w.device, await fixNow()))).kind, "stored");
+    assert.equal(await locationsOf(h, w.tenantId, w.techA), 1);
 
     await assignVehicle(h, w.tenantId, w.workOrderId, w.techA, w.vehicleId);
     const assignedAt = await h.admin.$queryRawUnsafe<Array<{ vehicle_assigned_at: Date | null }>>(
@@ -492,6 +491,7 @@ if (!connectionString) {
     );
     assert.ok(assignedAt[0]!.vehicle_assigned_at, "o primeiro UPDATE torna a OS elegível dali em diante");
     assert.equal((await h.ingestion.ingest(command(h, w.device, await fixNow(), -23.63))).kind, "stored");
+    assert.equal(await locationsOf(h, w.tenantId, w.techA), 2);
   });
 
   test("gatilho: vehicle_assigned_at é do banco — forja ignorada, troca regrava, repetição preserva e nulo zera", { timeout: 120_000 }, async () => {
@@ -546,15 +546,12 @@ if (!connectionString) {
     assert.deepEqual(await readAssignedAt(), { vehicle_id: null, vehicle_assigned_at: null });
   });
 
-  // B-TRC-01 ciclo 3 (J-B-TRC-01-ciclo2, (c′)-P1) — o cenário exato da sonda da cadeira (c′): duas OS com a MESMA viatura,
-  // uma troca de viatura, e um fix tirado antes da troca e entregue depois. A OS que perdeu a viatura continua na janela
-  // como "desconhecida no instante"; o fix vai à quarentena, nunca ao outro técnico pelo estado de agora.
-  test("ingestão: a OS que tinha a viatura no instante do fix e a perdeu depois continua na janela — o fix ambíguo vai à quarentena, não ao outro técnico", { timeout: 120_000 }, async () => {
+  test("ingestão: dois despachos com o mesmo guincho continuam ambíguos após troca da viatura atendida", { timeout: 120_000 }, async () => {
     const h = await harness();
     const w = await world(h, "p1-lost-vehicle");
     const vehicle2 = await newVehicle(h, w.tenantId);
     const workOrderB = await newWorkOrder(h, w.tenantId, w.vehicleId);
-    const dispatchB = await createDispatch(h, w.tenantId, workOrderB, w.techB);
+    const dispatchB = await createDispatch(h, w.tenantId, workOrderB, w.techB, w.vehicleId);
     await setStatus(h, w.tenantId, dispatchB, "accepted");
     const whileBothHadV1 = await fixNow();
     const stillBothHadV1 = await fixNow();
@@ -570,47 +567,44 @@ if (!connectionString) {
 
     assert.deepEqual(
       await h.ingestion.ingest(command(h, w.device, stillBothHadV1, -23.64)),
-      { kind: "quarantined", reason: "operator_history_ambiguous" },
-      "T-P1 a2 (P1): fix de V1 do período em que as duas OS a tinham, entregue depois da troca → quarentena, não B",
+      { kind: "quarantined", reason: "ambiguous_operator_at_fix_time" },
+      "T-P1 a2: a troca da viatura atendida não muda nenhum dos dois guinchos",
     );
     assert.equal(await locationsOf(h, w.tenantId, w.techB), 0, "T-P1 a3: o fix ambíguo NÃO foi para B");
     assert.equal(await locationsOf(h, w.tenantId, w.techA), 0, "T-P1 a4: nem para A");
 
-    assert.equal(
-      (await h.ingestion.ingest(command(h, w.device, afterSwap, -23.65))).kind,
-      "stored",
-      "T-P1 a5: depois da troca só a OS de B tem V1 → B",
+    assert.deepEqual(
+      await h.ingestion.ingest(command(h, w.device, afterSwap, -23.65)),
+      { kind: "quarantined", reason: "ambiguous_operator_at_fix_time" },
+      "T-P1 a5: depois da troca as duas continuam com o guincho V1",
     );
-    assert.equal(await locationsOf(h, w.tenantId, w.techB), 1, "T-P1 a6: um ponto de B, o posterior à troca");
+    assert.equal(await locationsOf(h, w.tenantId, w.techB), 0, "T-P1 a6: nada foi atribuído a B");
     assert.equal(await locationsOf(h, w.tenantId, w.techA), 0, "T-P1 a7: nada para A");
   });
 
-  test("ingestão: OS de OUTRA viatura que trocou de viatura depois do fix torna o instante desconhecido — quarentena, nunca atribuição pelo estado de agora", { timeout: 120_000 }, async () => {
+  test("ingestão: trocar a viatura atendida de outro despacho não captura o fix do guincho de A", { timeout: 120_000 }, async () => {
     const h = await harness();
     const w = await world(h, "p2-other-vehicle");
     const vehicle2 = await newVehicle(h, w.tenantId);
     const vehicle3 = await newVehicle(h, w.tenantId);
+    await bind(h, w.tenantId, vehicle3, `dev${randomUUID().slice(0, 8)}`);
     const workOrderB = await newWorkOrder(h, w.tenantId, vehicle3);
-    const dispatchB = await createDispatch(h, w.tenantId, workOrderB, w.techB);
+    const dispatchB = await createDispatch(h, w.tenantId, workOrderB, w.techB, vehicle3);
     await setStatus(h, w.tenantId, dispatchB, "accepted");
     const beforeSwap = await fixNow();
 
     await assignVehicle(h, w.tenantId, workOrderB, w.techB, vehicle2);
     const afterSwap = await fixNow();
 
-    assert.deepEqual(
-      await h.ingestion.ingest(command(h, w.device, beforeSwap)),
-      { kind: "quarantined", reason: "operator_history_ambiguous" },
-      "T-P2 a1 (N1): a OS de B trocou V3→V2 depois do fix — o que ela tinha no instante é desconhecido → quarentena",
-    );
-    assert.equal(await locationsOf(h, w.tenantId), 0, "T-P2 a2: nada gravado pelo fix de instante desconhecido");
+    assert.equal((await h.ingestion.ingest(command(h, w.device, beforeSwap))).kind, "stored", "T-P2 a1: V1 pertence ao guincho de A");
+    assert.equal(await locationsOf(h, w.tenantId, w.techA), 1, "T-P2 a2: o primeiro fix foi atribuído a A");
 
     assert.equal(
       (await h.ingestion.ingest(command(h, w.device, afterSwap, -23.66))).kind,
       "stored",
       "T-P2 a3: depois da troca, sabe-se que só A tem V1 → A",
     );
-    assert.equal(await locationsOf(h, w.tenantId, w.techA), 1, "T-P2 a4: um ponto de A");
+    assert.equal(await locationsOf(h, w.tenantId, w.techA), 2, "T-P2 a4: ambos os pontos são de A");
     assert.equal(await locationsOf(h, w.tenantId, w.techB), 0, "T-P2 a5: nada para B");
   });
 
