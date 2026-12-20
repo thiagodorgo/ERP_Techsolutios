@@ -1,5 +1,5 @@
 import { FileText, Unlock } from "lucide-react";
-import type { CSSProperties } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { useRef, useState } from "react";
 
 import { Alert, Badge, Button, Card, Chip, EmptyState, Skeleton } from "../../../../components/ui";
@@ -72,11 +72,14 @@ export function LiberacaoPanel({
   statement,
   context,
   onDone,
+  fiscalTrigger,
 }: {
   readonly process: ProcessDetail;
   readonly statement: ChargeStatementView | null;
   readonly context: ReleaseApiContext;
   readonly onDone: () => void;
+  /** B-NFSE-TELA (F3) — o gatilho das notas de serviço, mostrado na liberação CONCLUÍDA (a ficha monta e passa). */
+  readonly fiscalTrigger?: ReactNode;
 }) {
   const { can, permissions } = usePermissions();
   const { release, checks, loading, error, denied, loaded, reload, applyCheck } = useRelease(process.id);
@@ -257,6 +260,7 @@ export function LiberacaoPanel({
             {release?.settledTotal != null ? (
               <p style={{ fontSize: 13, color: "#166534", margin: 0 }}>Total quitado: {formatMoney(release.settledTotal, statement?.currency ?? "BRL")}.</p>
             ) : null}
+            {fiscalTrigger ?? null}
           </div>
         ) : null}
 

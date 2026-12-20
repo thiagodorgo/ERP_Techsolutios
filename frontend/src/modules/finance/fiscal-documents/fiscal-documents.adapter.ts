@@ -1,0 +1,141 @@
+import {
+  FISCAL_DOCUMENT_STATUSES,
+  FISCAL_RECIPIENT_ROLES,
+  type FiscalDocument,
+  type FiscalDocumentDetail,
+  type FiscalDocumentsPage,
+  type FiscalDocumentStatus,
+  type FiscalRecipientRole,
+} from "./fiscal-documents.types";
+
+// B-NFSE-TELA (F2) — adaptador defensivo: o corpo do servidor é `unknown` até provar a forma. Dinheiro só passa se for
+// string decimal canônica (o servidor nunca manda `Number`; um número cru aqui é contrato quebrado e vira erro, não um
+// valor arredondado). Campo fora da allowlist é ignorado: a tela só conhece o que está tipado.
+// R-E2E-JWT: TypeScript puro (sem React), para o teste de contrato chamar no job `backend`.
+
+const CANONICAL_AMOUNT = /^-?\d+\.\d{2}$/;
+
+export class FiscalContractError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "FiscalContractError";
+  }
+}
+
+function record(value: unknown, what: string): Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) throw new FiscalContractError(`${what} inválido`);
+  return value as Record<string, unknown>;
+}
+
+function str(value: unknown, what: string): string {
+  if (typeof value !== "string" || value.length === 0) throw new FiscalContractError(`${what} inválido`);
+  return value;
+}
+
+function optStr(value: unknown): string | null {
+  return typeof value === "string" && value.length > 0 ? value : null;
+}
+
+function int(value: unknown, what: string): number {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 0) throw new FiscalContractError(`${what} inválido`);
+  return value;
+}
+
+export function adaptAmount(value: unknown, what = "valor"): string {
+  if (typeof value !== "string" || !CANONICAL_AMOUNT.test(value)) throw new FiscalContractError(`${what} não é decimal canônico`);
+  return value;
+}
+
+export function adaptStatus(value: unknown): FiscalDocumentStatus {
+  if (typeof value === "string" && (FISCAL_DOCUMENT_STATUSES as readonly string[]).includes(value)) return value as FiscalDocumentStatus;
+  throw new FiscalContractError("situação da nota inválida");
+}
+
+function adaptRole(value: unknown): FiscalRecipientRole | null {
+  return typeof value === "string" && (FISCAL_RECIPIENT_ROLES as readonly string[]).includes(value) ? (value as FiscalRecipientRole) : null;
+}
+
+/** Um item da lista global. */
+export function adaptFiscalDocument(raw: unknown): FiscalDocument {
+  const item = record(raw, "nota");
+  return {
+    id: str(item.id, "id"),
+    processId: str(item.processId, "processo"),
+    chargeId: str(item.chargeId, "serviço"),
+    yardId: str(item.yardId, "pátio"),
+    documentType: str(item.documentType, "tipo"),
+    status: adaptStatus(item.status),
+    isStuck: item.isStuck === true,
+    totalAmount: adaptAmount(item.totalAmount),
+    currency: optStr(item.currency) ?? "BRL",
+    recipientRole: adaptRole(item.recipientRole),
+    number: optStr(item.number),
+    issuedAt: optStr(item.issuedAt),
+  };
+}
+
+function unwrap(body: unknown): unknown {
+  const outer = record(body, "resposta");
+  return "data" in outer ? outer.data : outer;
+}
+
+/** `{ data: { items, summary, pagination } }` → página tipada. */
+export function adaptFiscalDocumentsPage(body: unknown): FiscalDocumentsPage {
+  const data = record(unwrap(body), "página");
+  if (!Array.isArray(data.items)) throw new FiscalContractError("itens inválidos");
+  const summary = record(data.summary, "resumo");
+  const byStatusRaw = record(summary.byStatus, "contagem por situação");
+  const byStatus = Object.fromEntries(FISCAL_DOCUMENT_STATUSES.map((status) => [status, int(byStatusRaw[status] ?? 0, status)])) as Record<FiscalDocumentStatus, number>;
+  const pagination = record(data.pagination, "paginação");
+  return {
+    items: data.items.map(adaptFiscalDocument),
+    summary: {
+      total: int(summary.total, "total"),
+      byStatus,
+      stuck: int(summary.stuck, "paradas"),
+      totalAmount: adaptAmount(summary.totalAmount, "valor total"),
+    },
+    pagination: {
+      page: int(pagination.page, "página"),
+      pageSize: int(pagination.pageSize, "tamanho da página"),
+      totalItems: int(pagination.totalItems, "total de itens"),
+      totalPages: int(pagination.totalPages, "total de páginas"),
+    },
+  };
+}
+
+/** `GET /fiscal/documents/:id` → detalhe. */
+export function adaptFiscalDocumentDetail(body: unknown): FiscalDocumentDetail {
+  const data = record(unwrap(body), "nota");
+  return {
+    id: str(data.id, "id"),
+    status: adaptStatus(data.status),
+    totalAmount: adaptAmount(data.totalAmount),
+    recipientRole: adaptRole(data.recipientRole),
+    number: optStr(data.number),
+    issuedAt: optStr(data.issuedAt),
+    confirmedAt: optStr(data.confirmedAt),
+    cancelledAt: optStr(data.cancelledAt),
+    rejectionMessage: optStr(data.rejectionMessage),
+  };
+}
+
+/** `POST …/nfse` → a nota que o servidor gravou (id + situação). */
+export function adaptIssuedDocument(body: unknown): { readonly id: string; readonly status: FiscalDocumentStatus } {
+  const data = record(unwrap(body), "nota emitida");
+  return { id: str(data.id, "id"), status: adaptStatus(data.status) };
+}
+
+/** Resumo fiscal de um processo na lista de Processos: só "tem nota que abre" e "tem nota em andamento". */
+export type FiscalProcessSummary = { readonly processId: string; readonly hasNfse: boolean; readonly canOpen: boolean };
+
+/** `GET /fiscal/process-summaries` → `{ data: [{ processId, documentTypes, canOpen }] }`. */
+export function adaptFiscalProcessSummaries(body: unknown): readonly FiscalProcessSummary[] {
+  const data = unwrap(body);
+  if (!Array.isArray(data)) throw new FiscalContractError("resumo fiscal inválido");
+  return data.map((raw) => {
+    const item = record(raw, "resumo fiscal");
+    const types = Array.isArray(item.documentTypes) ? item.documentTypes : [];
+    return { processId: str(item.processId, "processo"), hasNfse: types.includes("NFSE"), canOpen: item.canOpen === true };
+  });
+}

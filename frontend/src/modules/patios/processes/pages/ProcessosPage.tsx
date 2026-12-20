@@ -22,6 +22,7 @@ import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
 import { useScreenAppearance } from "../../../appearance";
+import { FISCAL_INDICATOR_LABEL, fiscalIndicatorOf, useFiscalProcessSummaries } from "../../../finance/fiscal-documents/useFiscalProcessSummaries";
 import { useFinancialInstitutions } from "../../../registry/financial-institutions/useFinancialInstitutions";
 import { listYardsFromApi } from "../../yards/yards.service";
 import type { YardItem } from "../../yards/yards.types";
@@ -145,6 +146,10 @@ export function ProcessosPage() {
   const canReadFinancialInstitutions = can("financial_institutions:read");
   const { items: financialInstitutions } = useFinancialInstitutions({ enabled: canReadFinancialInstitutions });
 
+  // B-NFSE-TELA (F3) — a coluna "Nota fiscal" só existe para quem lê documentos fiscais.
+  const canReadFiscal = can("fiscal_documents:read");
+  const columnOptions = useMemo(() => (canReadFiscal ? PROCESS_COLUMN_OPTIONS : PROCESS_COLUMN_OPTIONS.filter((option) => option.key !== "fiscal")), [canReadFiscal]);
+
   const canCreate = can("impound:create");
   const canUpdate = can("impound:update");
   const canAllocate = can("impound:allocate");
@@ -210,6 +215,10 @@ export function ProcessosPage() {
     },
     [columnPrefsKey],
   );
+
+  const fiscalColumnOn = canReadFiscal && visibleColumns.includes("fiscal");
+  const pageProcessIds = useMemo(() => items.map((process) => process.id), [items]);
+  const fiscalSummaries = useFiscalProcessSummaries(context, pageProcessIds, fiscalColumnOn);
 
   // Filtros, paginação e ordenação já foram aplicados no SERVIDOR: a tabela mostra a página como ela veio. Só as
   // colunas com campo ordenável no servidor (PROCESS_SORT_FIELD_BY_COLUMN) têm cabeçalho clicável. A linha não tem
@@ -329,13 +338,24 @@ export function ProcessosPage() {
       sortable: true,
       render: (process) => process.originAuthority || <span style={mutedStyle}>—</span>,
     },
-  ], [yardNameById, vehicleTypeNameById, today]);
+    {
+      key: "fiscal",
+      header: "Nota fiscal",
+      render: (process) => {
+        const indicator = fiscalIndicatorOf(fiscalSummaries.get(process.id));
+        if (indicator === "none") return <span style={mutedStyle}>—</span>;
+        return indicator === "available"
+          ? <StatusPill sm label={FISCAL_INDICATOR_LABEL.available} bg="color-mix(in srgb, var(--color-status-success) 12%, var(--surface-panel))" fg="var(--color-status-success)" />
+          : <StatusPill sm label={FISCAL_INDICATOR_LABEL.in_progress} bg="color-mix(in srgb, var(--color-status-info) 12%, var(--surface-panel))" fg="var(--color-status-info)" />;
+      },
+    },
+  ], [yardNameById, vehicleTypeNameById, today, fiscalSummaries]);
 
   // "Ações" segue no seletor como coluna travada, mas a linha não desenha botão: as ações moram no detalhe.
   const columns = useMemo(() => {
     const visible = new Set(visibleColumns);
-    return allColumns.filter((column) => visible.has(column.key));
-  }, [allColumns, visibleColumns]);
+    return allColumns.filter((column) => visible.has(column.key) && (column.key !== "fiscal" || canReadFiscal));
+  }, [allColumns, visibleColumns, canReadFiscal]);
 
   const toggleSort = useCallback((key: string) => {
     if (!PROCESS_SORT_FIELD_BY_COLUMN[key]) return;
@@ -424,9 +444,9 @@ export function ProcessosPage() {
         <span><input type="checkbox" checked={missingRequiredEntryPhotos} onChange={(event) => setMissingRequiredEntryPhotos(event.target.checked)} /> Sem foto obrigatória</span>
       </label>
       <ColumnSelector
-        options={PROCESS_COLUMN_OPTIONS}
+        options={columnOptions}
         visible={visibleColumns}
-        onToggle={(columnKey) => chooseColumns(toggleColumn(visibleColumns, PROCESS_COLUMN_OPTIONS, columnKey))}
+        onToggle={(columnKey) => chooseColumns(toggleColumn(visibleColumns, columnOptions, columnKey))}
         presets={[
           { label: "Visão principal", columns: PROCESS_DEFAULT_COLUMNS },
           { label: "Visão alternativa", columns: PROCESS_ALTERNATE_COLUMNS },

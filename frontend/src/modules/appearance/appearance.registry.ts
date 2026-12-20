@@ -93,6 +93,17 @@ export const APPEARANCE_SCREENS: readonly AppearanceScreen[] = [
       { value: "C", label: "Central de prioridades" },
     ],
   },
+  // B-NFSE-TELA (F2) — Documentos fiscais (`/finance/documentos-fiscais`; referência `screen-refs/nfse-3opcoes.reference.html`).
+  // Na ficha do processo, o painel "Notas fiscais de serviço" segue a aparência da ficha (`processo-dossie`).
+  {
+    key: "documentos-fiscais",
+    label: "Documentos fiscais",
+    options: [
+      { value: "A", label: "Painel na ficha e janela como a do sistema anterior" },
+      { value: "B", label: "Indicadores, andamento de cada nota e emissão em passos" },
+      { value: "C", label: "Fila fiscal e emissão dentro da ficha" },
+    ],
+  },
   // B-SAN3-24 (24a) — Cheques (referência `screen-refs/cheques-3opcoes.reference.html`, aprovada com as 3 opções em 11/11).
   {
     key: "cheques",

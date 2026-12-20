@@ -425,6 +425,10 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     requiredModules: ["finance"],
     tenantOnly: true,
   },
+  // B-NFSE-TELA (F2) — a rota `/finance/invoices` agora só redireciona para `/finance/documentos-fiscais` (a tela canônica
+  // abaixo, gate `fiscal_documents:read`). A entrada "Faturas" segue "future" aqui porque dela nasce a permissão de tela
+  // `screen:finance.invoices` (screen-access); retirá-la muda o catálogo de permissões e fica para bloco próprio
+  // (pendência P-NFSE-FATURAS-MENU).
   {
     id: "finance.invoices",
     label: "Faturas",
@@ -440,7 +444,7 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
   },
   {
     id: "finance.fiscalDocuments",
-    label: "Documentos Fiscais",
+    label: "Documentos fiscais",
     description: "Documentos fiscais da organização.",
     path: "/finance/documentos-fiscais",
     icon: "FileText",
