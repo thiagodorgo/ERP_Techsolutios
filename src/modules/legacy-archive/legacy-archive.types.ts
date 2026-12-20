@@ -310,11 +310,11 @@ export const LEGACY_ARCHIVE_PAYLOAD_SCHEMAS = {
   // demais preservam o original íntegro. veiculos/veiculos_autorizados NÃO entram aqui: o dono do
   // registro completo é M01/M08; o M09 só projeta as suas colunas no alvo vivo.
   "atendimento": {
-    version: "atendimento@1",
+    version: "atendimento@2",
     payloadFields: [
       "at_id", "at_data", "at_hora", "at_autoridade", "at_empresa", "at_setor", "at_delegacia", "at_uop",
       "at_cidade", "at_autoridade_latitude", "at_autoridade_longitude", "at_motorista",
-      "at_motorista_latitude", "at_motorista_longitude", "at_km_ate_chegada", "at_km_ate_entrega",
+      "at_motorista_latitude", "at_motorista_longitude", "at_motorista_nome", "at_km_ate_chegada", "at_km_ate_entrega",
       "at_aberto", "at_em_atendimento", "at_chegou", "at_status", "at_tipo_ocorrencia",
       "at_motorista_latitude_atual", "at_motorista_longitude_atual", "at_km_ate_chegada_atual",
       "at_tempo_ate_chegada_atual", "at_endereco", "at_usuario_visualizou", "at_veic_tipo",
@@ -329,12 +329,12 @@ export const LEGACY_ARCHIVE_PAYLOAD_SCHEMAS = {
     structureOnly: false,
   },
   "atendimento_seguradora": {
-    version: "atendimento_seguradora@1",
+    version: "atendimento_seguradora@2",
     payloadFields: [
       "at_id", "at_usuario", "at_data", "at_hora", "at_ocorrencia_tipo", "at_cliente", "at_empresa",
       "at_endereco", "at_uf", "at_cep", "at_ponto_referencia", "at_ocorrencia_latitude",
       "at_ocorrencia_longitude", "at_status", "at_prestador", "at_valor_prestador", "at_apagado",
-      "at_nf", "at_nf_prestador",
+      "at_nf", "at_nf_prestador", "at_fone", "at_email_resp",
     ],
     attachmentFields: [],
     redactedFields: [],
@@ -342,11 +342,11 @@ export const LEGACY_ARCHIVE_PAYLOAD_SCHEMAS = {
     structureOnly: false,
   },
   "autoridades": {
-    version: "autoridades@1",
+    version: "autoridades@2",
     payloadFields: [
       "au_id", "au_empresa", "au_descricao", "au_registro", "au_uop", "au_apagado", "au_uf",
       "au_delegacia", "au_setor", "au_cidade", "au_orgao", "au_liberado", "au_lanca_foto",
-      "au_cart_funcional",
+      "au_cart_funcional", "au_fone", "au_email",
     ],
     attachmentFields: [],
     redactedFields: [],
@@ -362,8 +362,8 @@ export const LEGACY_ARCHIVE_PAYLOAD_SCHEMAS = {
     structureOnly: false,
   },
   "motoristas": {
-    version: "motoristas@1",
-    payloadFields: ["mt_id", "mt_empresa", "mt_auto_socorro", "mt_apagado", "mt_placa"],
+    version: "motoristas@2",
+    payloadFields: ["mt_id", "mt_empresa", "mt_auto_socorro", "mt_apagado", "mt_placa", "mt_descricao"],
     attachmentFields: [],
     redactedFields: [],
     structureFields: [],
@@ -394,8 +394,8 @@ export const LEGACY_ARCHIVE_PAYLOAD_SCHEMAS = {
     structureOnly: false,
   },
   "conta_corrente": {
-    version: "conta_corrente@1",
-    payloadFields: ["cc_plataforma"],
+    version: "conta_corrente@2",
+    payloadFields: ["cc_plataforma", "cc_tipo_pessoa"],
     attachmentFields: [],
     redactedFields: [],
     structureFields: [],
