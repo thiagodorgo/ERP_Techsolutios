@@ -27,8 +27,8 @@ const NFEIO = { ...BASE, companyId: "comp-123", municipalTaxStatus: "Active" };
 const rejects = (status: number, reason: string) => (error: unknown) =>
   error instanceof ProviderConfigError && error.status === status && error.reason === reason;
 
-test("T-VLT-14b · o catálogo tem os 6 provedores, com kind, hosts e os kinds de credencial", () => {
-  assert.deepEqual([...PROVIDER_IDS], ["asaas", "iugu", "mercadopago", "focusnfe", "nfeio", "plugnotas"]);
+test("T-VLT-14b · o catálogo tem os 7 provedores, com kind, hosts e os kinds de credencial", () => {
+  assert.deepEqual([...PROVIDER_IDS], ["asaas", "iugu", "mercadopago", "focusnfe", "nfeio", "plugnotas", "stripe"]);
   for (const id of PROVIDER_IDS) {
     const entry = PROVIDER_CATALOG[id];
     assert.match(entry.hosts.sandbox, /^https:\/\//);
@@ -97,7 +97,7 @@ test("T-VLT-24b · segredo em settings → 400 secret_in_settings, em qualquer g
   assert.equal((await service.get("focusnfe")).configured, false, "nada foi gravado");
 });
 
-test("T-VLT-24c · provedor desconhecido → 404; ambiente inválido → 400; a lista traz os 6, configurados ou não", async () => {
+test("T-VLT-24c · provedor desconhecido → 404; ambiente inválido → 400; a lista traz os 7, configurados ou não", async () => {
   const { service } = setup();
   await assert.rejects(service.get("pagseguro"), rejects(404, "provider_not_found"));
   await assert.rejects(service.updateSettings("pagseguro", { settings: {} }), rejects(404, "provider_not_found"));

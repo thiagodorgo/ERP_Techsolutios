@@ -1,0 +1,145 @@
+// B-SEG-ROTAS-ESCOPO-PATIO (F3; decisão do dono `decisoes-dono.md:1140`, ideia 6) — censo de rotas por escopo.
+// Toda rota montada declara PATIO (com prova no código), ORGANIZACAO (LEGADO só na base congelada, ou REVISADO com motivo)
+// ou NA (PLATAFORMA, PUBLICA ou SESSAO_PROPRIA com motivo) em tests/fixtures/seg-rotas-escopo.json.
+//
+//   T-C01 · toda rota montada tem declaração, e toda declaração é de rota viva;
+//   T-C02 · as 15 candidatas têm a classe fixada (7 PATIO, 4 ORGANIZACAO REVISADO, 4 LEGADO na base);
+//   T-C03 · forma por classe, prova PATIO no código, NA PLATAFORMA só em caminho de plataforma, 401/403 sem ator;
+//   T-C04 · catraca: LEGADO só na base congelada, e a base com TETO_LEGADO entradas (só desce);
+//   T-C05 · mutação: rota injetada zz-seg-sem-escopo sem declaração acende o censo;
+//   T-C06 · o walk e o instantâneo san3-18 enumeram as mesmas rotas;
+//   T-C07 · rotas sem ator fora de 401/403: só as da lista fechada, com status e reason medidos e sem dado no corpo.
+//
+// Um processo por arquivo: o registro de caminhos do walk é instalado por `subirApp` ANTES do import do app. Memória.
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import test, { after, before } from "node:test";
+
+const TETO_LEGADO = 631;
+
+// Medidas sem ator em 19/12 (bate de scripts/plat-perm-censo.mjs, app em memória). Portão herdado da entidade no serviço
+// (comentário de src/modules/attachments/attachment.routes.ts); revisão na pendência P-SEG-ROTAS-ANEXOS-SEM-ATOR.
+const SEM_ATOR_FORA_401_403: ReadonlyArray<readonly [string, number, string]> = [
+  ["DELETE /api/v1/attachments/:attachmentId", 400, "invalid_request"],
+  ["GET /api/v1/attachments", 400, "invalid_request"],
+  ["GET /api/v1/attachments/:attachmentId/download", 400, "invalid_request"],
+  ["POST /api/v1/attachments", 400, "invalid_request"],
+];
+
+const PATIO_PLANILHA = "src/modules/price-tables/yard-price-sheet.service.ts#canAccessScopedResource";
+const PATIO_FISCAL = "src/modules/fiscal/fiscal.service.ts#canAccessScopedResource";
+const CANDIDATAS_PATIO: Record<string, string> = {
+  "GET /api/v1/price-tables/yard-sheets": PATIO_PLANILHA,
+  "GET /api/v1/price-tables/yard-sheets/:sheetId": PATIO_PLANILHA,
+  "GET /api/v1/price-tables/yard-sheets/:sheetId/items": PATIO_PLANILHA,
+  "POST /api/v1/price-tables/yard-sheets": PATIO_PLANILHA,
+  "POST /api/v1/price-tables/yard-sheets/:sheetId/items": PATIO_PLANILHA,
+  "PATCH /api/v1/price-tables/yard-sheet-items/:itemId": PATIO_PLANILHA,
+  "GET /api/v1/fiscal/configuration": PATIO_FISCAL,
+};
+const LEITURAS_FILIAL = ["GET /api/v1/branches", "GET /api/v1/branches/:branchId", "GET /api/v1/branches/:branchId/logo", "GET /api/v1/branches/logo-by-yard/:yardId"];
+const ESCRITAS_FILIAL = ["POST /api/v1/branches", "PATCH /api/v1/branches/:branchId", "POST /api/v1/branches/:branchId/logo", "DELETE /api/v1/branches/:branchId/logo"];
+const MOTIVO_FILIAL = "REVISADO: dado institucional da organização (D-DONO-0512-LOGO-TODOS-VEEM, D-DONO-0612-POR-ENQUANTO-UMA-API)";
+
+type Declaracao = { readonly escopo: string; readonly prova?: string; readonly motivo?: string };
+let censo: any;
+let amb: any;
+let walk: any;
+let vivas: string[] = [];
+let instantaneo: Record<string, Declaracao> = {};
+let base: string[] = [];
+let sondas: Record<string, { status: number; reason?: string }> = {};
+
+before(async () => {
+  process.env.CORE_SAAS_PERSISTENCE = "memory";
+  process.env.LOG_LEVEL = "silent";
+  censo = await import("../scripts/seg-rotas-escopo-censo.mjs");
+  const plat = await import("../scripts/plat-perm-censo.mjs");
+  amb = await plat.subirApp();
+  walk = await import("./helpers/route-walk.js");
+  vivas = censo.chavesVivas(amb.percurso);
+  instantaneo = censo.lerJson(censo.INSTANTANEO);
+  base = censo.lerJson(censo.BASE_LEGADO);
+  sondas = await censo.sondarSemAtor(amb, vivas);
+});
+
+after(async () => {
+  await amb?.fechar();
+});
+
+const semSonda = (violacoes: string[]) => violacoes.filter((v) => !v.startsWith("sem-ator-fora-401-403 "));
+const linhaSemAtor = ([rota, status, reason]: readonly [string, number, string]) => `sem-ator-fora-401-403 ${rota} ${status} ${reason}`;
+
+test("SEG-ROTAS C01 · toda rota montada tem declaração de escopo, e toda declaração é de rota viva", () => {
+  assert.ok(vivas.length >= 700, `rotas enumeradas: ${vivas.length}`);
+  assert.deepEqual(vivas.filter((rota) => !Object.hasOwn(instantaneo, rota)), [], "rota viva sem declaração");
+  assert.deepEqual(Object.keys(instantaneo).filter((rota) => !vivas.includes(rota)), [], "declaração de rota que não existe");
+  assert.deepEqual(
+    censo.conferirCenso(vivas, instantaneo, base).filter((v: string) => v.startsWith("sem-declaracao ") || v.startsWith("declaracao-morta ")),
+    [],
+  );
+});
+
+test("SEG-ROTAS C02 · as 15 candidatas têm a classe fixada (7 PATIO, 4 ORGANIZACAO REVISADO, 4 LEGADO na base)", () => {
+  for (const [rota, prova] of Object.entries(CANDIDATAS_PATIO)) {
+    assert.deepEqual(instantaneo[rota], { escopo: "PATIO", prova }, `${rota} é PATIO`);
+  }
+  for (const rota of LEITURAS_FILIAL) {
+    assert.equal(instantaneo[rota]?.escopo, "ORGANIZACAO", `${rota}: escopo`);
+    assert.equal(instantaneo[rota]?.motivo, MOTIVO_FILIAL, `${rota}: motivo da decisão do dono`);
+  }
+  for (const rota of ESCRITAS_FILIAL) {
+    assert.deepEqual(instantaneo[rota], { escopo: "ORGANIZACAO", motivo: "LEGADO" }, `${rota}: LEGADO (B-SEG-FILIAL-ESCRITA)`);
+    assert.ok(base.includes(rota), `${rota} na base congelada`);
+  }
+});
+
+test("SEG-ROTAS C03 · forma por classe, âncora PATIO, NA PLATAFORMA só em caminho de plataforma, 401/403 sem ator", () => {
+  const violacoes: string[] = censo.conferirCenso(vivas, instantaneo, base, sondas);
+  assert.deepEqual(semSonda(violacoes), [], "forma, prova PATIO, plataforma, catraca");
+  const permitidas = new Set(SEM_ATOR_FORA_401_403.map(linhaSemAtor));
+  assert.deepEqual(violacoes.filter((v) => !permitidas.has(v) && v.startsWith("sem-ator-fora-401-403 ")), [], "PATIO/ORGANIZACAO sem ator fora de 401/403");
+  const patio = Object.values(instantaneo).filter((valor) => valor.escopo === "PATIO");
+  assert.equal(patio.length, 8, "8 rotas PATIO");
+  for (const valor of patio) assert.ok(censo.provaConfere(valor.prova), `prova ${valor.prova} existe no código`);
+});
+
+test("SEG-ROTAS C04 · catraca: LEGADO só na base congelada e base com TETO_LEGADO entradas", () => {
+  assert.equal(base.length, TETO_LEGADO, "a base tem TETO_LEGADO entradas (a catraca só desce)");
+  const legados = Object.keys(instantaneo).filter((rota) => instantaneo[rota]!.escopo === "ORGANIZACAO" && instantaneo[rota]!.motivo === "LEGADO").sort();
+  assert.deepEqual(legados, base, "LEGADO no instantâneo = base congelada");
+  assert.deepEqual(
+    censo.conferirCenso(vivas, instantaneo, base).filter((v: string) => /^(legado-fora-da-base|base-sem-legado|base-fora-de-ordem)/.test(v)),
+    [],
+  );
+});
+
+test("SEG-ROTAS C05 · mutação: rota injetada zz-seg-sem-escopo sem declaração acende o censo", async () => {
+  const [{ createApp }, { injetarRota }] = await Promise.all([import("../src/app.js"), import("./fixtures/san3-18-formas/inject.mts")]);
+  const outro = createApp();
+  injetarRota(outro, "get", "/zz-seg-sem-escopo");
+  const injetadas = censo.chavesVivas(walk.percorrerApp(outro));
+  assert.ok(injetadas.includes("GET /api/v1/zz-seg-sem-escopo"), "o walk enxerga a rota injetada");
+  assert.deepEqual(censo.conferirCenso(injetadas, instantaneo, base), ["sem-declaracao GET /api/v1/zz-seg-sem-escopo"]);
+});
+
+test("SEG-ROTAS C06 · o walk e o instantâneo san3-18 enumeram as mesmas rotas", () => {
+  const san318 = Object.keys(JSON.parse(fs.readFileSync(new URL("./fixtures/san3-18-route-modules.json", import.meta.url), "utf8"))).sort();
+  assert.deepEqual(vivas, san318);
+});
+
+test("SEG-ROTAS C07 · rotas sem ator fora de 401/403: só as da lista fechada, com status e reason medidos e sem dado no corpo", async () => {
+  const medidas = Object.entries(sondas)
+    .filter(([rota, r]) => r.status !== 401 && r.status !== 403 && ["PATIO", "ORGANIZACAO"].includes(instantaneo[rota]?.escopo ?? ""))
+    .map(([rota, r]) => linhaSemAtor([rota, r.status, String(r.reason)]))
+    .sort();
+  assert.deepEqual(medidas, SEM_ATOR_FORA_401_403.map(linhaSemAtor).sort(), "lista fechada nos dois sentidos");
+  for (const [rota] of SEM_ATOR_FORA_401_403) {
+    const espaco = rota.indexOf(" ");
+    const metodo = rota.slice(0, espaco);
+    const url = amb.base + walk.preencherParametros(rota.slice(espaco + 1), () => "0b9f6a2e-1c3d-4e5f-8a7b-9c0d1e2f3a4b");
+    const resposta = await fetch(url, { method: metodo, headers: { "content-type": "application/json" }, body: metodo === "GET" ? undefined : "{}" });
+    const corpo = (await resposta.json().catch(() => ({}))) as Record<string, unknown>;
+    assert.equal(Object.hasOwn(corpo, "data"), false, `${rota}: corpo sem dado`);
+  }
+});

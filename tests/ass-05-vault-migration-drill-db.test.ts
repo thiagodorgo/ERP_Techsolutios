@@ -19,6 +19,14 @@ const connectionString = process.env.DATABASE_URL;
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const M4 = "20260899000000_ass05_billing_vault";
 const TABLES = ["billing_provider_configs", "billing_provider_credentials", "platform_audit_logs"] as const;
+const M4_DEPENDENTS = [
+  "billing_provider_reconciliation_decisions",
+  "billing_provider_reconciliations",
+  "patio_charge_outbox",
+  "impound_payment_ledger_parts",
+  "impound_payment_ledgers",
+  "billing_provider_tariffs",
+] as const;
 const migrationSql = (): string =>
   readFileSync(path.join(ROOT, "prisma", "migrations", M4, "migration.sql"), "utf8").replace(/\r\n/g, "\n");
 
@@ -48,6 +56,24 @@ async function tableCount(db: any): Promise<number> {
       WHERE n.nspname = 'public' AND c.relkind = 'r' AND c.relname IN (${TABLES.map((t) => `'${t}'`).join(", ")})`,
   )) as Array<{ n: number }>;
   return rows[0]!.n;
+}
+
+async function runM4DownWithLaterDependents(db: any, down: readonly string[]): Promise<void> {
+  await db.$transaction(async (tx: any) => {
+    for (const table of M4_DEPENDENTS) await tx.$executeRawUnsafe(`DROP TABLE IF EXISTS "${table}"`);
+    const external = (await tx.$queryRawUnsafe(
+      `SELECT count(*)::int AS n
+         FROM pg_constraint c
+         JOIN pg_class source ON source.oid = c.conrelid
+         JOIN pg_class target ON target.oid = c.confrelid
+        WHERE c.contype = 'f'
+          AND target.relname = ANY($1::text[])
+          AND NOT (source.relname = ANY($1::text[]))`,
+      [...TABLES],
+    )) as Array<{ n: number }>;
+    assert.equal(external[0]!.n, 0, "FK externa à M4 ainda aponta para as tabelas do cofre; atualize M4_DEPENDENTS");
+    for (const sql of down) await tx.$executeRawUnsafe(sql);
+  });
 }
 
 if (!connectionString) {
@@ -158,7 +184,7 @@ if (!connectionString) {
     assert.ok(db, "depende do deploy");
     const down = downStatements();
     assert.equal(down.length, 4, "runbook down da M4 tem três DROP e um DELETE escopado");
-    await db.$transaction(down.map((sql: string) => db.$executeRawUnsafe(sql)));
+    await runM4DownWithLaterDependents(db, down);
     assert.equal(await tableCount(db), 0);
     const sentinel = (await db.$queryRawUnsafe(
       `SELECT count(*)::int AS n FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relname = 'tenants' AND c.relkind = 'r'`,
@@ -170,7 +196,7 @@ if (!connectionString) {
 
   test("M4 drill: todo prefixo quebrado é atômico", async () => {
     assert.ok(db, "depende do deploy");
-    await db.$transaction(downStatements().map((sql: string) => db.$executeRawUnsafe(sql)));
+    await runM4DownWithLaterDependents(db, downStatements());
     const statements = bodyStatements();
     assert.ok(statements.length >= 7, "M4 tem uma sequência material de DDL");
     for (let k = 1; k <= statements.length; k += 1) {

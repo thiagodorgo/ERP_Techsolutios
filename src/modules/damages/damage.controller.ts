@@ -13,6 +13,7 @@ import {
   toDamageDetailDto,
   toDamageDto,
   toDamageListDto,
+  toDamageStatementDebitDto,
 } from "./damage.dto.js";
 import { DamageError } from "./damage.types.js";
 import type { DamageService } from "./damage.service.js";
@@ -130,6 +131,36 @@ export class DamageController {
     });
   }
 
+  // B-FROTA-DANO-APROVACAO (§4.3/§4.5) — decisão do desconto. A permissão `damages:approve_discount` é da
+  // ROTA; aqui a auditoria da decisão: CRÍTICA (dinheiro + permissão), com allowlist de metadado via os
+  // builders puros `buildDamageDiscountApprovedAudit`/`buildDamageDiscountRejectedAudit` (CA-12, M-12).
+  async decideDiscount(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const body = (request.body ?? {}) as Record<string, unknown>;
+    const decided = await service.decideDiscount(actor, readRouteParam(request.params.damageId), body);
+
+    const decision: "charge" | "waive" = decided.damage.discountStatus === "rejected" ? "waive" : "charge";
+    const result = {
+      decision,
+      operatorProfileId: decided.damage.responsibleOperatorProfileId,
+      installmentTotal: readDiscountInstallmentTotal(body),
+    };
+
+    await recordRequestAuditBestEffort(
+      request,
+      decision === "charge"
+        ? buildDamageDiscountApprovedAudit(result, decided.damage.id)
+        : buildDamageDiscountRejectedAudit(result, decided.damage.id),
+    );
+
+    return {
+      body: {
+        data: toDamageDto(decided.damage),
+        statementDebit: toDamageStatementDebitDto(decided.statementDebit),
+      },
+    };
+  }
+
   async listAttachments(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const attachments = await service.listAttachments(actor, readRouteParam(request.params.damageId));
@@ -222,4 +253,46 @@ function readInstallmentTotal(body: Record<string, unknown>): number | undefined
   if (raw === undefined || raw === null || raw === "") return undefined;
   const parsed = typeof raw === "number" ? raw : Number.parseInt(String(raw), 10);
   return Number.isInteger(parsed) ? parsed : undefined;
+}
+
+// B-FROTA-DANO-APROVACAO — as parcelas DECIDIDAS (não a proposta) que a decisão `charge` lança no extrato.
+function readDiscountInstallmentTotal(body: Record<string, unknown>): number | undefined {
+  const raw = body.installment_total ?? body.installmentTotal;
+  if (raw === undefined || raw === null || raw === "") return undefined;
+  const parsed = typeof raw === "number" ? raw : Number.parseInt(String(raw), 10);
+  return Number.isInteger(parsed) ? parsed : undefined;
+}
+
+type DamageDiscountAuditResult = {
+  readonly decision: "charge" | "waive";
+  readonly operatorProfileId?: string;
+  readonly installmentTotal?: number;
+};
+
+/**
+ * B-FROTA-DANO-APROVACAO (§4.5, CA-12) — entrada PURA de auditoria da decisão (o teste a confere sem banco).
+ * Allowlist ESTRITA do metadado: só `{decision, operatorProfileId, installmentTotal}` — valor, motivo, CNH,
+ * `tenant_id`, `source_id` e `client_action_id` NUNCA entram (a mutação M-12 troca por `{...result}` e vaza).
+ */
+export function buildDamageDiscountApprovedAudit(result: DamageDiscountAuditResult, damageId: string) {
+  return {
+    action: "damage.discount_approved",
+    resourceType: "damage",
+    resourceId: damageId,
+    outcome: "success" as const,
+    severity: "critical" as const,
+    metadata: { decision: result.decision, operatorProfileId: result.operatorProfileId, installmentTotal: result.installmentTotal },
+  };
+}
+
+/** B-FROTA-DANO-APROVACAO (§4.5) — o "não cobrar" só leva `{decision, operatorProfileId}` (sem parcelas). */
+export function buildDamageDiscountRejectedAudit(result: DamageDiscountAuditResult, damageId: string) {
+  return {
+    action: "damage.discount_rejected",
+    resourceType: "damage",
+    resourceId: damageId,
+    outcome: "success" as const,
+    severity: "critical" as const,
+    metadata: { decision: result.decision, operatorProfileId: result.operatorProfileId },
+  };
 }

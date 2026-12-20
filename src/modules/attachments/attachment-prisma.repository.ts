@@ -93,6 +93,17 @@ export class PrismaAttachmentRepository implements AttachmentRepository {
     return record ? mapRecord(record) : undefined;
   }
 
+  // B-LEG-M03-04b (F2b) — marca de retenção do logo congelado no recibo, por PK e NA transação do chamador.
+  // MERGE de chave (`metadata || jsonb`): description/documentType e demais chaves ficam intactos. Só anexo vivo e
+  // armazenado é retido; 0 linha ⇒ false (o recibo sai sem logo). Sem varredura de receipt_snapshot.
+  async markRetainedForManualSettlementReceipt(tenantId: string, attachmentId: string): Promise<boolean> {
+    const updated = await this.client.$executeRaw`
+      UPDATE attachments
+         SET metadata = COALESCE(metadata, '{}'::jsonb) || '{"retainedForManualSettlementReceipt": true}'::jsonb
+       WHERE tenant_id = ${tenantId}::uuid AND id = ${attachmentId}::uuid AND deleted_at IS NULL AND status = 'stored'`;
+    return updated === 1;
+  }
+
   async deleteAttachment(tenantId: string, attachmentId: string): Promise<Attachment | undefined> {
     let current = await this.findById(tenantId, attachmentId);
     if (!current) return undefined;

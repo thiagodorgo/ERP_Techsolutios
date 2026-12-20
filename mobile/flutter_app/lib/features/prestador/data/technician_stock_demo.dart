@@ -49,14 +49,14 @@ const demoTechnicianStock = <TechnicianStockItem>[
   TechnicianStockItem(
     sku: 'CON-0021',
     name: 'Conector WAGO 3 vias',
-    category: 'Conexao',
+    category: 'Conexão',
     available: 40,
     unit: 'un',
   ),
   TechnicianStockItem(
     sku: 'FIX-0012',
     name: 'Abracadeira nylon 200mm',
-    category: 'Fixacao',
+    category: 'Fixação',
     available: 60,
     unit: 'un',
   ),
@@ -64,5 +64,5 @@ const demoTechnicianStock = <TechnicianStockItem>[
 
 const demoTechnicianStockCustody = TechnicianStockCustody(
   kind: 'professional',
-  label: 'Tecnico de Campo',
+  label: 'Técnico de Campo',
 );

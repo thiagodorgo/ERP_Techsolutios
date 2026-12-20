@@ -4,7 +4,7 @@ import type { PrismaClient } from "@prisma/client";
 import { canAccessScopedResource, resolveActorAccessScope, type EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import { RlsUserAccessScopeRepository } from "../core-saas/repositories/user-access-scope.repository.js";
 import { PrismaGroupManagerMarksReader } from "../group-panel/group-panel.prisma.js";
-import { FiscalError, type FiscalActor, type FiscalTaxRule, type TenantFiscalSetting } from "./fiscal.types.js";
+import { FiscalError, type FiscalActor, type FiscalConfiguration, type FiscalTaxRule, type TenantFiscalSetting } from "./fiscal.types.js";
 import { InMemoryFiscalRepository, type FiscalRepository } from "./fiscal.repository.js";
 import { fiscalMembershipDay, RlsPrismaFiscalRepository, systemFiscalClock, type FiscalClock } from "./fiscal-prisma.repository.js";
 import { isIsoCalendarDate, parseIssuerSetting, parseServiceClassification, parseTaxRule } from "./fiscal.validators.js";
@@ -27,6 +27,9 @@ export interface FiscalYardAuthorizer {
   // Escopo para a listagem global: sem o fallback grosseiro de gerente de grupo — a tela lista somente o
   // que o escopo persistido (user_access_scopes) concede, direto de resolveActorAccessScope.
   resolveAccessScope(actor: FiscalActor): Promise<EffectiveUserAccessScope>;
+  // B-SEG-ROTAS-ESCOPO-PATIO: a mesma regra de assertAccess, em lote, para a leitura da
+  // configuração. Autorizador sem o método esconde toda regra YARD (fail-closed).
+  accessibleYardIds?(actor: FiscalActor, yardIds: readonly string[]): Promise<ReadonlySet<string>>;
 }
 
 export class DenyFiscalYardAuthorizer implements FiscalYardAuthorizer {
@@ -52,18 +55,24 @@ export class PrismaFiscalYardAuthorizer implements FiscalYardAuthorizer {
   }
 
   async assertAccess(actor: FiscalActor, yardId: string): Promise<void> {
+    if ((await this.accessibleYardIds(actor, [yardId])).has(yardId)) return;
+    return new DenyFiscalYardAuthorizer().assertAccess();
+  }
+
+  async accessibleYardIds(actor: FiscalActor, yardIds: readonly string[]): Promise<ReadonlySet<string>> {
+    if (yardIds.length === 0) return new Set<string>();
     const scope = await resolveActorAccessScope(this.scopes, actor);
-    if (canAccessScopedResource(scope, { yardId })) return;
-    if (!actor.email || actor.authType === undefined || actor.authType === "legacy_headers") {
-      return new DenyFiscalYardAuthorizer().assertAccess();
-    }
+    const inScope = new Set(yardIds.filter((yardId) => canAccessScopedResource(scope, { yardId })));
+    const remaining = yardIds.filter((yardId) => !inScope.has(yardId));
+    if (remaining.length === 0) return inScope;
+    if (!actor.email || actor.authType === undefined || actor.authType === "legacy_headers") return inScope;
     const managerMarks = await this.marks.listMarksForActor(actor as import("../auth/types/auth.types.js").AuthenticatedActor);
     const managedGroupIds = managerMarks.filter((mark) => mark.revokedAt === null).map((mark) => mark.groupId);
-    if (managedGroupIds.length === 0) return new DenyFiscalYardAuthorizer().assertAccess();
+    if (managedGroupIds.length === 0) return inScope;
     const managerDay = fiscalMembershipDay(this.clock());
-    const allowed = await withTenantRls(this.prisma, actor.tenantId, async (tx) => {
-      const [yard, membership] = await Promise.all([
-        tx.yard.findFirst({ where: { tenant_id: actor.tenantId, id: yardId }, select: { id: true } }),
+    const viaGroup = await withTenantRls(this.prisma, actor.tenantId, async (tx) => {
+      const [yards, membership] = await Promise.all([
+        tx.yard.findMany({ where: { tenant_id: actor.tenantId, id: { in: remaining } }, select: { id: true } }),
         tx.economicGroupMember.findFirst({
           where: {
             tenant_id: actor.tenantId,
@@ -74,9 +83,9 @@ export class PrismaFiscalYardAuthorizer implements FiscalYardAuthorizer {
           select: { id: true },
         }),
       ]);
-      return yard !== null && membership !== null;
+      return membership === null ? [] : yards.map((yard) => yard.id);
     });
-    if (!allowed) return new DenyFiscalYardAuthorizer().assertAccess();
+    return new Set([...inScope, ...viaGroup]);
   }
 }
 
@@ -120,6 +129,21 @@ export class FiscalService {
 
   list(actor: FiscalActor) {
     return this.repository.list(actor.tenantId);
+  }
+
+  // Leitura de GET /fiscal/configuration (B-SEG-ROTAS-ESCOPO-PATIO): regra YARD só do pátio que o
+  // ator alcança; quem só gerencia (sem fiscal_documents:read) vê apenas as regras YARD dele.
+  async listConfigurationForActor(actor: FiscalActor): Promise<FiscalConfiguration> {
+    const readsWholeConfiguration = actor.permissions.includes("fiscal_documents:read");
+    const configuration = await this.list(actor);
+    const yardIds = [...new Set(configuration.taxRules.filter((rule) => rule.scopeType === "YARD").map((rule) => rule.yardId!))];
+    const visibleYards = this.yardAuthorizer.accessibleYardIds ? await this.yardAuthorizer.accessibleYardIds(actor, yardIds) : new Set<string>();
+    const scoped: FiscalConfiguration = {
+      ...configuration,
+      taxRules: configuration.taxRules.filter((rule) => (rule.scopeType === "YARD" ? visibleYards.has(rule.yardId!) : true)),
+    };
+    if (readsWholeConfiguration) return scoped;
+    return { ...scoped, serviceClassifications: [], issuerSettings: [], taxRules: scoped.taxRules.filter((rule) => rule.scopeType === "YARD") };
   }
 
   createServiceClassification(actor: FiscalActor, body: Raw) {

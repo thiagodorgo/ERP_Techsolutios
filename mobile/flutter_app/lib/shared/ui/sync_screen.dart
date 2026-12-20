@@ -15,6 +15,7 @@ import '../../core/sync/sync_stalled_resolver.dart';
 import '../../core/sync/sync_user_scope.dart';
 import '../../features/work_orders/data/work_order_conflict_resolution_service.dart';
 import '../../features/work_orders/data/work_order_repository.dart';
+import '../theme/ps_cores.dart';
 import 'erp_components.dart';
 import 'erp_scaffold.dart';
 import 'mobile_kit.dart';
@@ -325,8 +326,8 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
                           key: const Key('other-users-sync-notice'),
                           padding: const EdgeInsets.all(12),
                           decoration: BoxDecoration(
-                            color: Colors.blueGrey.shade50,
-                            border: Border.all(color: Colors.blueGrey.shade200),
+                            color: context.psCores.superficie2,
+                            border: Border.all(color: context.psCores.borda),
                             borderRadius: BorderRadius.circular(8),
                           ),
                           child: Row(
@@ -334,7 +335,7 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
                             children: [
                               Icon(
                                 Icons.person_outline,
-                                color: Colors.blueGrey.shade700,
+                                color: context.psCores.textoMudo,
                                 size: 18,
                               ),
                               const SizedBox(width: 8),
@@ -344,7 +345,7 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
                                       ? '1 ação de outro usuário neste aparelho aguarda o login dele.'
                                       : '${othersAwaiting.length} ações de outro usuário neste aparelho aguardam o login dele.',
                                   style: TextStyle(
-                                    color: Colors.blueGrey.shade900,
+                                    color: context.psCores.texto,
                                     fontSize: 12,
                                     fontWeight: FontWeight.w500,
                                   ),
@@ -362,8 +363,8 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
                           key: const Key('legacy-sync-notice'),
                           padding: const EdgeInsets.all(12),
                           decoration: BoxDecoration(
-                            color: Colors.amber.shade50,
-                            border: Border.all(color: Colors.amber.shade300),
+                            color: context.psCores.atencaoFundo,
+                            border: Border.all(color: context.psCores.atencao),
                             borderRadius: BorderRadius.circular(8),
                           ),
                           child: Row(
@@ -371,7 +372,7 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
                             children: [
                               Icon(
                                 Icons.history_outlined,
-                                color: Colors.amber.shade800,
+                                color: context.psCores.atencao,
                                 size: 18,
                               ),
                               const SizedBox(width: 8),
@@ -381,7 +382,7 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
                                   'Toque Assumir para que sejam enviados com '
                                   'o seu usuário quando o envio estiver ativo.',
                                   style: TextStyle(
-                                    color: Colors.amber.shade900,
+                                    color: context.psCores.atencao,
                                     fontSize: 12,
                                   ),
                                 ),
@@ -450,12 +451,12 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
                                   .read(autoSyncCoordinatorProvider.notifier)
                                   .triggerManual(),
                         icon: autoSync.isRunning
-                            ? const SizedBox(
+                            ? SizedBox(
                                 width: 16,
                                 height: 16,
                                 child: CircularProgressIndicator(
                                   strokeWidth: 2,
-                                  color: Colors.white,
+                                  color: context.psCores.sobreAcao,
                                 ),
                               )
                             : const Icon(Icons.sync),
@@ -614,14 +615,14 @@ class _BackendPendingNotice extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: Colors.amber.shade50,
-        border: Border.all(color: Colors.amber.shade300),
+        color: context.psCores.atencaoFundo,
+        border: Border.all(color: context.psCores.atencao),
         borderRadius: BorderRadius.circular(8),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(Icons.info_outline, color: Colors.amber.shade700, size: 18),
+          Icon(Icons.info_outline, color: context.psCores.atencao, size: 18),
           const SizedBox(width: 8),
           Expanded(
             child: Column(
@@ -631,7 +632,7 @@ class _BackendPendingNotice extends StatelessWidget {
                   'Envio de despesas ainda não ativado',
                   style: TextStyle(
                     fontWeight: FontWeight.w600,
-                    color: Colors.amber.shade900,
+                    color: context.psCores.atencao,
                     fontSize: 13,
                   ),
                 ),
@@ -641,7 +642,10 @@ class _BackendPendingNotice extends StatelessWidget {
                   'Aguardando envio até o envio ser ativado. Ordens de '
                   'serviço, checklists e evidências não dependem disso e '
                   'seguem sincronizando.',
-                  style: TextStyle(color: Colors.amber.shade900, fontSize: 12),
+                  style: TextStyle(
+                    color: context.psCores.atencao,
+                    fontSize: 12,
+                  ),
                 ),
               ],
             ),
@@ -666,25 +670,25 @@ class _SummaryRow extends StatelessWidget {
         _KpiChip(
           label: 'Pendentes',
           value: counts.pending,
-          color: Colors.orange.shade700,
+          color: context.psCores.atencao,
         ),
         const SizedBox(width: 8),
         _KpiChip(
           label: 'Sincronizados',
           value: counts.synced,
-          color: Colors.green.shade700,
+          color: context.psCores.sucesso,
         ),
         const SizedBox(width: 8),
         _KpiChip(
           label: 'Erros',
           value: counts.errors,
-          color: Colors.red.shade700,
+          color: context.psCores.erro,
         ),
         const SizedBox(width: 8),
         _KpiChip(
           label: 'Conflitos',
           value: counts.conflicts,
-          color: Colors.red.shade900,
+          color: context.psCores.erro,
         ),
       ],
     );
@@ -708,10 +712,10 @@ class _KpiChip extends StatelessWidget {
       child: Container(
         padding: const EdgeInsets.symmetric(vertical: 10),
         decoration: BoxDecoration(
-          color: value > 0 ? color.withAlpha(18) : Colors.grey.shade100,
+          color: value > 0 ? color.withAlpha(18) : context.psCores.superficie2,
           borderRadius: BorderRadius.circular(8),
           border: Border.all(
-            color: value > 0 ? color.withAlpha(80) : Colors.grey.shade300,
+            color: value > 0 ? color.withAlpha(80) : context.psCores.borda,
           ),
         ),
         child: Column(
@@ -721,14 +725,14 @@ class _KpiChip extends StatelessWidget {
               style: TextStyle(
                 fontSize: 20,
                 fontWeight: FontWeight.w700,
-                color: value > 0 ? color : Colors.grey.shade500,
+                color: value > 0 ? color : context.psCores.textoMudo,
               ),
             ),
             Text(
               label,
               style: TextStyle(
                 fontSize: 10,
-                color: value > 0 ? color : Colors.grey.shade500,
+                color: value > 0 ? color : context.psCores.textoMudo,
               ),
               textAlign: TextAlign.center,
             ),
@@ -767,7 +771,9 @@ class _AutoSyncCard extends StatelessWidget {
                 autoSync.hasError
                     ? Icons.error_outline
                     : Icons.cloud_sync_outlined,
-                color: autoSync.hasError ? Colors.red : Colors.blueGrey,
+                color: autoSync.hasError
+                    ? context.psCores.erro
+                    : context.psCores.textoMudo,
               ),
         title: Text(
           autoSync.isRunning ? 'Sincronizando...' : 'Sincronização automática',
@@ -775,7 +781,7 @@ class _AutoSyncCard extends StatelessWidget {
         subtitle: Text(
           subtitle,
           style: TextStyle(
-            color: autoSync.hasError ? Colors.red.shade700 : null,
+            color: autoSync.hasError ? context.psCores.erro : null,
             fontSize: 12,
           ),
         ),
@@ -784,8 +790,8 @@ class _AutoSyncCard extends StatelessWidget {
             : Icon(
                 Icons.check_circle_outline,
                 color: autoSync.lastSyncAt != null && !autoSync.hasError
-                    ? Colors.green.shade600
-                    : Colors.grey.shade400,
+                    ? context.psCores.sucesso
+                    : context.psCores.textoMudo,
                 size: 20,
               ),
       ),
@@ -834,7 +840,11 @@ class _DomainGroup extends StatelessWidget {
           padding: const EdgeInsets.symmetric(vertical: 8),
           child: Row(
             children: [
-              Icon(_domainIcon(domain), size: 16, color: Colors.blueGrey),
+              Icon(
+                _domainIcon(domain),
+                size: 16,
+                color: context.psCores.textoMudo,
+              ),
               const SizedBox(width: 6),
               Text(
                 domain,
@@ -847,15 +857,21 @@ class _DomainGroup extends StatelessWidget {
               if (pending > 0)
                 _StatusPill(
                   label: '$pending pendente(s)',
-                  color: Colors.orange,
+                  color: context.psCores.atencao,
                 ),
               if (failed > 0) ...[
                 const SizedBox(width: 4),
-                _StatusPill(label: '$failed erro(s)', color: Colors.red),
+                _StatusPill(
+                  label: '$failed erro(s)',
+                  color: context.psCores.erro,
+                ),
               ],
               if (conflicts > 0) ...[
                 const SizedBox(width: 4),
-                _StatusPill(label: '$conflicts conflito(s)', color: Colors.red),
+                _StatusPill(
+                  label: '$conflicts conflito(s)',
+                  color: context.psCores.erro,
+                ),
               ],
             ],
           ),
@@ -872,22 +888,22 @@ class _StatusPill extends StatelessWidget {
   const _StatusPill({required this.label, required this.color});
 
   final String label;
-  final MaterialColor color;
+  final Color color;
 
   @override
   Widget build(BuildContext context) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
       decoration: BoxDecoration(
-        color: color.shade50,
+        color: context.psCores.fundoDe(color),
         borderRadius: BorderRadius.circular(4),
-        border: Border.all(color: color.shade300),
+        border: Border.all(color: color),
       ),
       child: Text(
         label,
         style: TextStyle(
           fontSize: 10,
-          color: color.shade800,
+          color: color,
           fontWeight: FontWeight.w600,
         ),
       ),
@@ -912,7 +928,7 @@ class _ActionRow extends StatelessWidget {
 
     return Card(
       margin: const EdgeInsets.only(bottom: 6),
-      color: hasError ? Colors.red.shade50 : null,
+      color: hasError ? context.psCores.erroFundo : null,
       child: ListTile(
         dense: true,
         visualDensity: VisualDensity.compact,
@@ -933,7 +949,9 @@ class _ActionRow extends StatelessWidget {
                 action.lastSafeError!,
                 style: TextStyle(
                   fontSize: 11,
-                  color: discarded ? Colors.grey : Colors.red.shade700,
+                  color: discarded
+                      ? context.psCores.textoMudo
+                      : context.psCores.erro,
                 ),
               ),
             // B-SAN3-16 (C3-02): o não enviável nunca foi enviado; a linha mostra a causa acima, não "Tentativa N".
@@ -943,7 +961,10 @@ class _ActionRow extends StatelessWidget {
                 action.lastErrorCode != syncUnroutableErrorCode)
               Text(
                 'Tentativa ${action.retryCount}',
-                style: const TextStyle(fontSize: 11, color: Colors.grey),
+                style: TextStyle(
+                  fontSize: 11,
+                  color: context.psCores.textoMudo,
+                ),
               ),
           ],
         ),
