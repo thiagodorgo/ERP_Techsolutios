@@ -64,6 +64,7 @@ const WorkOrdersPage = lazy(() =>
 const ClientesPage = lazy(() => import("./modules/registry/customers/pages/ClientesPage").then((m) => ({ default: m.ClientesPage })));
 const PessoasPage = lazy(() => import("./modules/registry/parties/pages/PessoasPage").then((m) => ({ default: m.PessoasPage })));
 const ViaturasPage = lazy(() => import("./modules/registry/vehicles/pages/ViaturasPage").then((m) => ({ default: m.ViaturasPage })));
+const ReboquesPage = lazy(() => import("./modules/fleet/reboques/pages/ReboquesPage").then((m) => ({ default: m.ReboquesPage })));
 const EquipesPage = lazy(() => import("./modules/registry/teams/pages/EquipesPage").then((m) => ({ default: m.EquipesPage })));
 const ServicosPage = lazy(() => import("./modules/registry/service-catalog/pages/ServicosPage").then((m) => ({ default: m.ServicosPage })));
 const TabelasValoresPage = lazy(() => import("./modules/registry/price-tables/pages/TabelasValoresPage").then((m) => ({ default: m.TabelasValoresPage })));
@@ -410,6 +411,16 @@ export function App() {
                 <PermissionGuard permissions={["vehicles:read"]}>
                   <PermissionGuard permissions={["screen:registry.vehicles"]}>
                     <ViaturasPage />
+                  </PermissionGuard>
+                </PermissionGuard>
+              }
+            />
+            <Route
+              path="/cadastros/reboques"
+              element={
+                <PermissionGuard permissions={["provider_vehicles:read"]}>
+                  <PermissionGuard permissions={["screen:registry.providerVehicles"]}>
+                    <ReboquesPage />
                   </PermissionGuard>
                 </PermissionGuard>
               }
