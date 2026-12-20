@@ -25,7 +25,7 @@
  },
  "MIDDLEWARE /api/v1 · (anônima)": {
   "classe": "MIDDLEWARE",
-  "n": 167
+  "n": 169
  },
  "MIDDLEWARE /api/v1 · moduleGate": {
   "classe": "MIDDLEWARE",
@@ -33,7 +33,7 @@
  },
  "MIDDLEWARE /api/v1 · tenantContextMiddleware": {
   "classe": "MIDDLEWARE",
-  "n": 80
+  "n": 81
  },
  "MIDDLEWARE /api/v1/auth/identity-links · (anônima)": {
   "classe": "MIDDLEWARE",
@@ -1607,6 +1607,10 @@
   "classe": "LEITURA-OS",
   "n": 1
  },
+ "ROTA GET /api/v1/work-orders/:workOrderId/route": {
+  "classe": "LEITURA-OS",
+  "n": 1
+ },
  "ROTA GET /api/v1/work-orders/:workOrderId/timeline": {
   "classe": "LEITURA-OS",
   "n": 1
@@ -2723,6 +2727,10 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/operations/map/routes": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/operator-profiles": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -3141,7 +3149,7 @@
  },
  "ROTEADOR /api/v1": {
   "classe": "ROTEADOR",
-  "n": 87
+  "n": 88
  },
  "ROTEADOR /api/v1/audit-events": {
   "classe": "ROTEADOR",
@@ -3295,16 +3303,16 @@
   "classe": "OS·SEM-ALCANCE",
   "n": 1
  },
+ "PAR /api/v1/mobile/sync/dispatch-actions · field_dispatch_decision": {
+  "classe": "DESPACHO·ALVO",
+  "n": 1
+ },
  "PAR /api/v1/mobile/sync/inventory-actions · work_order_material.add": {
   "classe": "OS·07c-a",
   "n": 1
  },
  "PAR /api/v1/mobile/sync/inventory-actions · work_order_material.remove": {
   "classe": "OS·07c-a",
-  "n": 1
- },
- "PAR /api/v1/mobile/sync/dispatch-actions · field_dispatch_decision": {
-  "classe": "DESPACHO·ALVO",
   "n": 1
  },
  "PAR /api/v1/mobile/sync/evidence-actions · evidence.field_observation": {
