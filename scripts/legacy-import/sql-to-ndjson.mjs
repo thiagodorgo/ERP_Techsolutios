@@ -5,17 +5,22 @@ const LEGACY_SQL_INTRODUCERS = new Set(["_binary", "_utf8mb4", "_latin1", "_utf8
  * contrato NDJSON do extrator. Não abre arquivo, banco ou rede.
  */
 export function convertMysqlTableDump(sqlText, expectedColumns) {
-  const schema = parseCreateTable(sqlText);
+  const statements = splitSqlStatements(sqlText);
+  const schema = parseCreateTable(statements);
   assertColumns(schema.columns, expectedColumns);
 
   const rows = [];
-  const insertPattern = /INSERT\s+INTO\s+`([^`]+)`\s+VALUES\s*/giu;
-  for (const match of sqlText.matchAll(insertPattern)) {
-    if (match[1] !== schema.table) continue;
-    const start = match.index + match[0].length;
-    const parsed = parseInsertRows(sqlText, start, schema.columns, rows.length);
+  for (const statement of statements) {
+    if (!/^(?:INSERT|REPLACE)\b/iu.test(statement)) continue;
+    const plain = /^INSERT\s+INTO\s+`([^`]+)`\s+VALUES\s*/iu.exec(statement);
+    if (!plain) throw new Error(`legacy_convert_insert_form_unsupported:${rows.length + 1}`);
+    if (plain[1] !== schema.table) continue;
+    const terminated = `${statement};`;
+    const parsed = parseInsertRows(terminated, plain[0].length, schema.columns, rows.length);
+    if (parsed.end !== terminated.length) {
+      throw new Error(`legacy_convert_insert_terminator_invalid:${rows.length + parsed.rows.length}`);
+    }
     rows.push(...parsed.rows);
-    insertPattern.lastIndex = parsed.end;
   }
 
   const lines = [
@@ -29,8 +34,84 @@ export function convertMysqlTableDump(sqlText, expectedColumns) {
   });
 }
 
-function parseCreateTable(sqlText) {
-  const match = /CREATE\s+TABLE(?:\s+IF\s+NOT\s+EXISTS)?\s+`([^`]+)`\s*\(([\s\S]*?)\)\s*ENGINE\b/iu.exec(sqlText);
+/**
+ * Separa o dump em instruções terminadas por `;` FORA de literal e de comentário. Literais ('…', "…", `…`)
+ * passam intactos; comentários (`-- `, `#`, `/* … *\/`) viram um espaço. Texto de INSERT dentro de um valor
+ * nunca é lido como instrução, e o que sobra sem `;` no fim falha fechado.
+ */
+function splitSqlStatements(sqlText) {
+  const statements = [];
+  let parts = [];
+  let segment = 0;
+  let cursor = 0;
+  while (cursor < sqlText.length) {
+    const char = sqlText[cursor];
+    if (char === "'" || char === "\"" || char === "`") {
+      cursor = skipQuoted(sqlText, cursor, char);
+      continue;
+    }
+    const commentEnd = commentEndAt(sqlText, cursor);
+    if (commentEnd !== -1) {
+      parts.push(sqlText.slice(segment, cursor), " ");
+      cursor = commentEnd;
+      segment = cursor;
+      continue;
+    }
+    if (char === ";") {
+      parts.push(sqlText.slice(segment, cursor));
+      const statement = parts.join("").trim();
+      if (statement.length > 0) statements.push(statement);
+      parts = [];
+      cursor += 1;
+      segment = cursor;
+      continue;
+    }
+    cursor += 1;
+  }
+  parts.push(sqlText.slice(segment));
+  if (parts.join("").trim().length > 0) throw new Error("legacy_convert_statement_unterminated");
+  return statements;
+}
+
+function skipQuoted(sqlText, start, quote) {
+  let cursor = start + 1;
+  while (cursor < sqlText.length) {
+    const char = sqlText[cursor];
+    if (char === "\\" && quote !== "`") {
+      cursor += 2;
+      continue;
+    }
+    if (char === quote) {
+      if (sqlText[cursor + 1] === quote) {
+        cursor += 2;
+        continue;
+      }
+      return cursor + 1;
+    }
+    cursor += 1;
+  }
+  throw new Error("legacy_convert_string_unterminated");
+}
+
+function commentEndAt(sqlText, cursor) {
+  const char = sqlText[cursor];
+  if (char === "#" || (char === "-" && sqlText[cursor + 1] === "-" && /\s/u.test(sqlText[cursor + 2] ?? "\n"))) {
+    const newline = sqlText.indexOf("\n", cursor);
+    return newline === -1 ? sqlText.length : newline + 1;
+  }
+  if (char === "/" && sqlText[cursor + 1] === "*") {
+    const close = sqlText.indexOf("*/", cursor + 2);
+    if (close === -1) throw new Error("legacy_convert_comment_unterminated");
+    return close + 2;
+  }
+  return -1;
+}
+
+function parseCreateTable(statements) {
+  const statement = statements.find((candidate) => /^CREATE\s+TABLE\b/iu.test(candidate));
+  const match = statement
+    ? /^CREATE\s+TABLE(?:\s+IF\s+NOT\s+EXISTS)?\s+`([^`]+)`\s*\(([\s\S]*)\)\s*ENGINE\b/iu.exec(statement)
+    : null;
   if (!match) throw new Error("legacy_convert_create_table_missing");
   const columns = [...match[2].matchAll(/^\s*`([^`]+)`\s+/gmu)].map((column) => column[1]);
   if (columns.length === 0) throw new Error("legacy_convert_columns_missing");
@@ -100,7 +181,8 @@ function parseValue(sqlText, start, column) {
   let end = cursor;
   while (end < sqlText.length && !/[\s,)]/u.test(sqlText[end])) end += 1;
   const token = sqlText.slice(cursor, end);
-  if (/^0x/iu.test(token)) throw new Error(`legacy_convert_hex_literal_unsupported:${column ?? "extra"}`);
+  if (/^0x/iu.test(token) || /^x'/iu.test(token)) throw new Error(`legacy_convert_hex_literal_unsupported:${column ?? "extra"}`);
+  if (/^0b/iu.test(token) || /^b'/iu.test(token)) throw new Error(`legacy_convert_bit_literal_unsupported:${column ?? "extra"}`);
   if (/^null$/iu.test(token)) return { value: null, end };
   if (token.length === 0) throw new Error(`legacy_convert_value_missing:${column ?? "extra"}`);
   return { value: token, end };
