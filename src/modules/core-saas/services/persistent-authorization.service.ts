@@ -3,6 +3,7 @@ import {
   applyLegacyMediaUploadBornBlock,
   applyM01AdminBornBlock,
   applyPresentationBornBlock,
+  ADMIN_ROLE_PERMISSIONS_UNGATED,
   isAdminPermissionAllowedForRole,
   isAdminRole,
   isValidPermission,
@@ -88,18 +89,28 @@ export type PersistentAuthorizationResult = {
 // B-SEG-PERM-NOVA-BLOQUEADA (E6) — portão de fonte admin:
 //   - passesAdminSourceGate: papel não-admin passa sempre; papel admin só passa a chave que a
 //     baseline congelada ou a aprovação nominal (isAdminPermissionAllowedForRole) deixar.
-//   - isAllowBlockedForAdmin: o ator tem algum papel admin pelo qual esta chave é pós-marco sem
-//     aprovação — nesse caso o allow individual não reabre a chave.
+//   - isAllowBlockedForAdmin: o ator tem algum papel admin que herdaria esta chave e de quem o filtro a
+//     RETIROU (hoje: reverse × super/platform) — nesse caso o allow individual não reabre a chave. Chave que o
+//     papel admin nunca herdou (tela delegated-only) segue o canal individual (EMENDA R7.13-ALLOW).
 function passesAdminSourceGate(role: Role, permission: Permission): boolean {
   return !isAdminRole(role) || isAdminPermissionAllowedForRole(role, permission);
 }
+
+const ADMIN_UNGATED_SETS: Readonly<Record<keyof typeof ADMIN_ROLE_PERMISSIONS_UNGATED, ReadonlySet<string>>> = {
+  super_admin: new Set(ADMIN_ROLE_PERMISSIONS_UNGATED.super_admin),
+  tenant_admin: new Set(ADMIN_ROLE_PERMISSIONS_UNGATED.tenant_admin),
+  platform_admin: new Set(ADMIN_ROLE_PERMISSIONS_UNGATED.platform_admin),
+};
 
 function isAllowBlockedForAdmin(
   validRoles: readonly Role[],
   permission: Permission,
 ): boolean {
   return validRoles.some(
-    (role) => isAdminRole(role) && !isAdminPermissionAllowedForRole(role, permission),
+    (role) =>
+      isAdminRole(role) &&
+      ADMIN_UNGATED_SETS[role].has(permission) &&
+      !isAdminPermissionAllowedForRole(role, permission),
   );
 }
 
