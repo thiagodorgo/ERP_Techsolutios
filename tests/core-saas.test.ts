@@ -110,10 +110,12 @@ const CHAVES_ADMIN_BLOQUEADAS = [
   "purchase_quotes:read",
   "purchase_quotes:create",
   "purchase_quotes:approve",
-  // B-SEG-PERM-NOVA-BLOQUEADA (decisoes-dono.md:1206) — reverse sai de super_admin e platform_admin.
-  "financial_entries:reverse",
+  // B-SEG-PERM-NOVA-BLOQUEADA (decisoes-dono.md:1206) — reverse sai de super_admin e platform_admin (trem 20/12: a chave
+  // já está na lista acima, pelo B-J4 #979; uma entrada só, senão a conta de bloqueadas fica com uma a mais).
 ];
-const CHAVES_FORA_DA_ORDEM_CATALOGO = [...CHAVES_DE_APRESENTACAO, ...CHAVES_M01, "financial_entries:reverse"];
+// Trem 20/12: no censo do trem a revogação de reverse vem do evento do B-J4 (#979), que mantém a chave na ordem
+// do catálogo (catalog-only); por isso ela não entra mais na lista "fora da ordem" que o #993 tinha posto.
+const CHAVES_FORA_DA_ORDEM_CATALOGO = [...CHAVES_DE_APRESENTACAO, ...CHAVES_M01];
 const CATALOGO_SEM_CHAVES_ADMIN_BLOQUEADAS = PERMISSION_CATALOG.filter(
   (permission) => !CHAVES_ADMIN_BLOQUEADAS.includes(permission),
 );
