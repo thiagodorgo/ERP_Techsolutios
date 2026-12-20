@@ -1,18 +1,33 @@
 import type { CSSProperties, FormEvent } from "react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { Alert, Button, Input, Modal, Select } from "../../../components/ui";
+import { listYardsFromApi } from "../../patios/yards/yards.service";
+import { listProfilesFromApi } from "../../patios/profiles/profiles.service";
+import { listBranchesFromApi } from "../../registry/branches/branches.service";
+import { listTeamsFromApi } from "../../registry/teams/teams.service";
 import { GRANT_ACCESS_ACTION_LABEL, USER_ROLE_OPTIONS, interpretUserSubmitError, isEmailInGroupError, userRoleLabel, validateUser } from "../users.adapter";
-import { createUser, updateUser } from "../users.service";
-import type { User, UserField, UsersApiContext, UserWritableStatus } from "../users.types";
+import { canPersistUserAccessScope, createUser, getUserAccessScope, interpretAccessScopeSaveError, updateUser, updateUserAccessScope } from "../users.service";
+import type {
+  User,
+  UserAccessScopeEntry,
+  UserAccessScopeLoadState,
+  UserAccessScopeOptionList,
+  UserAccessScopeType,
+  UserField,
+  UsersApiContext,
+  UserWritableStatus,
+} from "../users.types";
 import { ResetPasswordFlow } from "./ResetPasswordFlow";
 import { ResetSecondFactorFlow } from "./ResetSecondFactorFlow";
+import { UserAccessScopeField } from "./UserAccessScopeField";
 
 const FIELD_ID: Record<string, string> = {
   name: "user-field-name",
   email: "user-field-email",
   roles: "user-field-roles",
   status: "user-field-status",
+  scope: "user-field-scope",
 };
 
 const gridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "var(--space-12)" };
@@ -37,6 +52,18 @@ const legendStyle: CSSProperties = { fontSize: "var(--text-sm)", fontWeight: 700
 const roleGridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(180px, 1fr))", gap: "var(--space-6)", marginTop: "var(--space-6)" };
 // Alvo de toque ≥44px (a11y).
 const roleOptionStyle: CSSProperties = { display: "flex", alignItems: "center", gap: "var(--space-8)", minHeight: 44, cursor: "pointer" };
+
+// B-J2-M09-07 — converte a resposta de um dos quatro serviços de opção (todos com `{ items, source, fallbackReason }`)
+// para a forma do campo; cada item vira { id, name } e o `source` (inclusive "fallback") é preservado para o aviso.
+function toScopeOptionList(
+  data: { readonly items: readonly { id: string; name: string }[]; readonly source: "api" | "mock" | "fallback"; readonly fallbackReason?: string },
+): UserAccessScopeOptionList {
+  return {
+    source: data.source,
+    items: data.items.map((item) => ({ id: item.id, name: item.name })),
+    fallbackReason: data.fallbackReason,
+  };
+}
 
 export function UserFormModal({
   user,
@@ -67,6 +94,17 @@ export function UserFormModal({
   const [resetOpen, setResetOpen] = useState(false);
   // B-GRAVE-M11-2FA-RESET — idem para o 2º fator: abre NO LUGAR do formulário e, ao fechar, volta a ele.
   const [secondFactorResetOpen, setSecondFactorResetOpen] = useState(false);
+  // B-J2-M09-07 — escopo de acesso (só modo edição): máquina de estados do GET, entradas controladas do campo e as
+  // listas de opção das quatro dimensões (resolvidas pelos serviços reusados; "fallback" vira aviso no campo).
+  const [accessScopeLoadState, setAccessScopeLoadState] = useState<UserAccessScopeLoadState>(isEdit ? "loading" : "loaded");
+  const [accessScopeEntries, setAccessScopeEntries] = useState<readonly UserAccessScopeEntry[]>([]);
+  const [scopeOptionLists, setScopeOptionLists] = useState<Partial<Record<UserAccessScopeType, UserAccessScopeOptionList>>>({});
+  // EM-J2-R3 — carga preguiçosa: o campo de escopo só é ABERTO (e só então lê GET + listas) quando o operador
+  // expande a seção no modo de edição. Montar a tela ou exibir botões nunca chama o servidor; o `scopeOpen` só
+  // passa a travar o salvar depois que a seção foi aberta (antes, o formulário salva nome/perfis/situação como
+  // antes do recurso existir — não há escrita de escopo sem o campo ter sido aberto).
+  const [scopeOpen, setScopeOpen] = useState(false);
+  const scopeRequested = useRef(false);
 
   // Opções = papéis canônicos + eventuais papéis já atribuídos ao usuário fora da lista padrão
   // (para não descartá-los silenciosamente ao editar).
@@ -82,6 +120,44 @@ export function UserFormModal({
     setRoles((current) => (current.includes(role) ? current.filter((value) => value !== role) : [...current, role]));
   }
 
+  // EM-J2-R3 — carga PREGUIÇOSA: o GET de escopo do alvo e as quatro listas de opção só são pedidos quando o campo
+  // de escopo é ABERTO no modo de edição (expandir a seção), nunca ao montar a tela, ao abrir o modal de criação ou
+  // ao mostrar botões. O ref `scopeRequested` garante que a carga dispare uma única vez, ainda que o efeito rode de
+  // novo. Só a leitura do escopo decide a máquina de estados: "loaded" com o desembrulho, "error" se rejeitar. As
+  // listas de opção nunca rejeitam (cada serviço degrada para fallback), então o aviso de fonte falha fica no campo.
+  useEffect(() => {
+    if (!isEdit || !user || !scopeOpen) return;
+    if (scopeRequested.current) return;
+    scopeRequested.current = true;
+    let cancelled = false;
+    setAccessScopeLoadState("loading");
+    void (async () => {
+      try {
+        const [scopes, branches, yards, teams, profiles] = await Promise.all([
+          getUserAccessScope(context, user.id),
+          listBranchesFromApi(context),
+          listYardsFromApi(context),
+          listTeamsFromApi(context),
+          listProfilesFromApi(context),
+        ]);
+        if (cancelled) return;
+        setAccessScopeEntries(scopes);
+        setScopeOptionLists({
+          BRANCH: toScopeOptionList(branches),
+          YARD: toScopeOptionList(yards),
+          TEAM: toScopeOptionList(teams),
+          AUTHORITY: toScopeOptionList(profiles),
+        });
+        setAccessScopeLoadState("loaded");
+      } catch {
+        if (!cancelled) setAccessScopeLoadState("error");
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [isEdit, user, context, scopeOpen]);
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setServerError(null);
@@ -96,10 +172,29 @@ export function UserFormModal({
     }
     setFieldErrors({});
 
+    // EM-J2-R3 — o portão do salvar só vale DEPOIS que a seção de escopo foi aberta (scopeOpen): fora de "loaded"
+    // (leitura pendente/falha) o PUT { scopes: [] } devastador não pode disparar. Se a seção nunca foi aberta, não
+    // há escrita de escopo e o formulário salva nome/perfis/situação como antes do recurso existir.
+    if (isEdit && scopeOpen && !canPersistUserAccessScope(accessScopeLoadState)) return;
+
     setSaving(true);
     try {
       if (isEdit && user) {
         const updated = await updateUser(context, user.id, { name: draft.name, roles: draft.roles, status });
+        // EM-J2-R3 — a escrita do escopo só acontece se a seção foi aberta (scopeOpen). É o SEGUNDO passo: a resposta
+        // confirmada substitui o estado local; falha aqui mantém a tela aberta com a mensagem ancorada no campo.
+        if (scopeOpen) {
+          try {
+            const confirmed = await updateUserAccessScope(context, user.id, accessScopeEntries);
+            setAccessScopeEntries(confirmed);
+          } catch (scopeError) {
+            const feedback = interpretAccessScopeSaveError(scopeError);
+            setFieldErrors((prev) => ({ ...prev, scope: feedback.message }));
+            setServerError(feedback.message);
+            focusField("scope");
+            return;
+          }
+        }
         onSaved(updated ?? undefined);
       } else {
         const created = await createUser(context, { name: draft.name, email: draft.email, roles: draft.roles, status });
@@ -203,6 +298,25 @@ export function UserFormModal({
               </small>
             ) : null}
           </div>
+
+          {isEdit && user ? (
+            scopeOpen ? (
+              <UserAccessScopeField
+                id={FIELD_ID.scope}
+                loadState={accessScopeLoadState}
+                value={accessScopeEntries}
+                optionLists={scopeOptionLists}
+                onChange={(entries) => setAccessScopeEntries(entries)}
+                error={fieldErrors.scope}
+              />
+            ) : (
+              <div style={fullWidth}>
+                <Button type="button" variant="secondary" onClick={() => setScopeOpen(true)} disabled={saving}>
+                  Ajustar escopo de acesso
+                </Button>
+              </div>
+            )
+          ) : null}
         </div>
 
         <footer style={footerStyle}>
@@ -233,7 +347,7 @@ export function UserFormModal({
           <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>
             Cancelar
           </Button>
-          <Button type="submit" disabled={saving}>
+          <Button type="submit" disabled={saving || (isEdit && scopeOpen && !canPersistUserAccessScope(accessScopeLoadState))}>
             {saving ? "Salvando…" : isEdit ? "Salvar alterações" : "Criar usuário"}
           </Button>
         </footer>

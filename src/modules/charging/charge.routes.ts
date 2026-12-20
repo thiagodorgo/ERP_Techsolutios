@@ -7,6 +7,8 @@ import type { UserNameResolver } from "../core-saas/users/user-name-resolver.js"
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
 import { ChargeController, type ChargeServiceResolver } from "./charge.controller.js";
 import { createDefaultChargeService } from "./charge.service.js";
+import { LOGO_MAX_BYTES } from "../branches/branch.service.js";
+import { sendVerifiedLogoFile } from "../evidence/serve-verified-file.js";
 import { M03_POWER_PERMISSIONS, M03_SCREEN_PERMISSIONS } from "./m03-access.contract.js";
 
 type ControllerResult = {
@@ -144,6 +146,18 @@ export function createChargeRouter(
     requirePermission(M03_SCREEN_PERMISSIONS.financialReceipt),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.getSettlementReceipt(request));
+    }),
+  );
+  // B-LEG-M03-04b (F2b) — logo CONGELADO do recibo: os mesmos dois guards de leitura, sem permissão nova; entrega
+  // pelo egresso endurecido do logo (stream verificado, sem URL assinada nem storage key).
+  router.get(
+    "/impound-processes/:processId/settlement-receipt/:id/logo",
+    requirePermission("impound:read"),
+    requirePermission(M03_SCREEN_PERMISSIONS.financialReceipt),
+    handleAsyncRoute(async (request, response) => {
+      const { file } = await controller.getSettlementReceiptLogo(request);
+      response.status(200);
+      void sendVerifiedLogoFile(response, file, LOGO_MAX_BYTES);
     }),
   );
 

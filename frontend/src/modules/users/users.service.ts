@@ -1,5 +1,5 @@
 import { isMockMode } from "../../config/env";
-import { ApiError, apiRequest } from "../../services/api/client";
+import { ApiError, apiData, apiRequest } from "../../services/api/client";
 import { adaptCreatedUserResponse, adaptPasswordResetResponse, adaptSecondFactorResetResponse, adaptUserResponse, adaptUsersResponse } from "./users.adapter";
 import type {
   CreatedUserResult,
@@ -9,6 +9,8 @@ import type {
   SecondFactorResetResult,
   User,
   UserAccessGrantPayload,
+  UserAccessScopeEntry,
+  UserAccessScopeLoadState,
   UserCreatePayload,
   UserUpdatePayload,
   UsersApiContext,
@@ -95,6 +97,45 @@ export async function updateUser(context: UsersApiContext, id: string, patch: Us
     body: patch,
   });
   return adaptUserResponse(response);
+}
+
+// B-J2-M09-07 — caminho das rotas de escopo (GET/PUT /users/:userId/access-scope, perm users.manage). O id do alvo
+// entra sempre por encodeURIComponent; a âncora literal única vive aqui para as duas funções de serviço.
+function accessScopePath(userId: string): string {
+  return `/users/${encodeURIComponent(userId)}/access-scope`;
+}
+
+// GET /users/:userId/access-scope (perm users.manage) → lê o escopo de acesso do alvo. Desembrulha o envelope
+// { data: { scopes } }; cada entrada já vem em camelCase ({ scopeType, resourceId } — toUserAccessScopeEntry).
+export async function getUserAccessScope(context: UsersApiContext, userId: string): Promise<UserAccessScopeEntry[]> {
+  const path = accessScopePath(userId);
+  const payload = await apiData<{ scopes: UserAccessScopeEntry[] }>(path, context);
+  return payload.scopes;
+}
+
+// PUT /users/:userId/access-scope (perm users.manage) → substitui o conjunto inteiro de concessões do alvo. Corpo
+// canônico em snake_case ({ scopes: [{ scope_type, resource_id }] }); a resposta confirmada substitui o estado local.
+export async function updateUserAccessScope(context: UsersApiContext, userId: string, scopes: readonly UserAccessScopeEntry[]): Promise<UserAccessScopeEntry[]> {
+  const path = accessScopePath(userId);
+  const body = { scopes: scopes.map((entry) => ({ scope_type: entry.scopeType, resource_id: entry.resourceId })) };
+  const payload = await apiData<{ scopes: UserAccessScopeEntry[] }>(path, { ...context, method: "PUT", body });
+  return payload.scopes;
+}
+
+// B-J2-M09-07 — traduz o erro da rota de escopo para uma mensagem ancorada no campo (sem engolir falha; o campo fica
+// em "scope" e a tela permanece aberta). 422 = validação; 403 = permissão/alcance; 404 = alvo fora do alcance.
+export function interpretAccessScopeSaveError(error: unknown): { field: "scope"; message: string } {
+  const status = error instanceof ApiError ? error.status : undefined;
+  if (status === 422) return { field: "scope", message: "Escopo de acesso inválido." };
+  if (status === 403) return { field: "scope", message: "Seu perfil não pode alterar o escopo deste usuário." };
+  if (status === 404) return { field: "scope", message: "Usuário não encontrado." };
+  return { field: "scope", message: "Não foi possível salvar o escopo de acesso." };
+}
+
+// B-J2-M09-07 — portão do salvar: só a leitura "loaded" autoriza o PUT (fecha a janela do A-01 — um GET pendente ou
+// falho não pode virar PUT { scopes: [] } e apagar pátio/setor/delegacia/UOP inteiros).
+export function canPersistUserAccessScope(state: UserAccessScopeLoadState): boolean {
+  return state === "loaded";
 }
 
 function buildQuery(params: Partial<UsersFilters>): string {

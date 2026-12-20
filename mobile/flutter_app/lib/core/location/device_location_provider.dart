@@ -13,7 +13,7 @@ class DeviceLocationStatus {
   const DeviceLocationStatus({
     required this.consentAccepted,
     this.serviceEnabled,
-    this.permissionLabel = 'Nao verificada',
+    this.permissionLabel = 'Não verificada',
     this.safeMessage,
     this.settingsAvailable = false,
   });

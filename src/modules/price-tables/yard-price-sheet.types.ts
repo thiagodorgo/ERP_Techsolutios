@@ -39,6 +39,8 @@ export type YardPriceSheetItem = {
 export type ListYardPriceSheetInput = {
   readonly tenantId: string;
   readonly yardId?: string;
+  // B-SEG-ROTAS-ESCOPO-PATIO — recorte por pátio do ator sem concessão ORGANIZATION (ausente = organização inteira).
+  readonly allowedYardIds?: readonly string[];
   readonly limit: number;
   readonly offset: number;
 };
@@ -76,6 +78,26 @@ export type UpdateYardPriceSheetItemInput = {
   readonly value?: number;
   readonly updatedBy?: string;
 };
+
+// B-SEG-ROTAS-ESCOPO-PATIO (R-CRIT-C5 §2) — escrita sob a trava do escopo: o pátio dono, a linha do ator e as
+// concessões são relidos e travados na MESMA transação da escrita (molde de charge.process-access.ts). Fora do
+// recorte, nada é gravado e volta OUT_OF_YARD_SCOPE; o serviço o traduz para a resposta uniforme de hoje.
+export const OUT_OF_YARD_SCOPE: unique symbol = Symbol("yard_price_sheet_out_of_yard_scope");
+export type OutOfYardScope = typeof OUT_OF_YARD_SCOPE;
+
+export type YardScopeActor = {
+  readonly tenantId: string;
+  readonly userId: string;
+};
+
+export interface YardScopedWrites {
+  createSheetInYardScope(actor: YardScopeActor, input: CreateYardPriceSheetInput): Promise<YardPriceSheet | OutOfYardScope>;
+  createItemInYardScope(actor: YardScopeActor, input: CreateYardPriceSheetItemInput): Promise<YardPriceSheetItem | OutOfYardScope>;
+  updateItemInYardScope(
+    actor: YardScopeActor,
+    input: UpdateYardPriceSheetItemInput,
+  ): Promise<YardPriceSheetItem | undefined | OutOfYardScope>;
+}
 
 export class YardPriceSheetError extends Error {
   constructor(

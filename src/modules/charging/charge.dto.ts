@@ -3,6 +3,7 @@ import type {
   ChargeStatement,
   DailyAccrualRun,
   ManualSettlementReceipt,
+  ManualSettlementReceiptV2,
   ManualSettlementResult,
   ProcessCharge,
   RegisterEntryCompositionResult,
@@ -158,7 +159,11 @@ export function toManualSettlementDto(result: ManualSettlementResult) {
 
 // B-LEG-M03-04b — detalhe/reimpressão do snapshot. Allowlist explícita: não há tenant, ator, storage ou token.
 export function toManualSettlementReceiptDto(receipt: ManualSettlementReceipt) {
+  if (receipt.version === 2) {
+    return toManualSettlementReceiptV2Dto(receipt);
+  }
   return {
+    version: 1 as const,
     id: receipt.settlementId,
     processId: receipt.processId,
     titleId: receipt.titleId,
@@ -179,6 +184,74 @@ export function toManualSettlementReceiptDto(receipt: ManualSettlementReceipt) {
       refDate: line.refDate ?? null,
       description: line.description ?? null,
       amount: line.amount,
+    })),
+  };
+}
+
+// B-LEG-M03-04b (F2b) — recibo v2: os 32 campos do impresso legado + o CNPJ do timbre, todos do SNAPSHOT (nunca de
+// fonte viva). Allowlist explícita, campo a campo: o JSON interno guarda branchId/logoAttachmentId para a rota
+// binária do logo congelado, mas eles NÃO saem aqui — o cliente só recebe `logoAvailable`. Sem tenant, ator,
+// storage key, path, bucket, base64 ou token.
+function toManualSettlementReceiptV2Dto(receipt: ManualSettlementReceiptV2) {
+  const letterhead = receipt.letterhead;
+  return {
+    version: 2 as const,
+    id: receipt.settlementId,
+    processId: receipt.processId,
+    titleId: receipt.titleId,
+    entryId: receipt.entryId,
+    originalAmount: receipt.amount,
+    paidAmount: receipt.amount, // 30
+    paidAt: receipt.paidAt, // 31
+    issuedAt: receipt.issuedAt, // 8
+    paymentMethod: receipt.paymentMethod,
+    accountId: receipt.accountId,
+    currency: receipt.currency,
+    partyName: receipt.payer.name, // 20 (legado)
+    payer: {
+      name: receipt.payer.name, // 20
+      documentType: receipt.payer.documentType,
+      document: receipt.payer.document, // 21
+    },
+    note: receipt.note ?? null, // 29
+    settledTotal: receipt.settledTotal,
+    letterhead: {
+      logoAvailable: letterhead.logoAttachmentId !== null, // 1
+      legalName: letterhead.legalName, // 2
+      street: letterhead.street, // 3
+      number: letterhead.number, // 3
+      district: letterhead.district, // 4
+      city: letterhead.city, // 5
+      state: letterhead.state, // 5
+      phone: letterhead.phone, // 6
+      email: letterhead.email, // 7
+      cnpj: letterhead.cnpj, // CNPJ do timbre
+      signatoryName: letterhead.legalName, // 32 — a mesma filial, sem segunda resolução
+    },
+    entry: { date: receipt.entry.date, time: receipt.entry.time, timezone: receipt.entry.timezone }, // 9, 10
+    call: { origin: receipt.call.origin, removalDocumentNumber: receipt.call.removalDocumentNumber }, // 11, 12
+    vehicle: {
+      type: receipt.vehicle.type, // 13
+      plate: receipt.vehicle.plate, // 14
+      brand: receipt.vehicle.brand, // 15
+      model: receipt.vehicle.model, // 16
+      color: receipt.vehicle.color, // 17
+      chassis: receipt.vehicle.chassis, // 18
+      renavam: receipt.vehicle.renavam, // 19
+    },
+    billingPeriod: { start: receipt.billingPeriod.start, end: receipt.billingPeriod.end }, // 28
+    lines: receipt.lines.map((line) => ({
+      chargeId: line.chargeId,
+      kind: line.kind,
+      kindLabel: KIND_LABELS[line.kind], // 23
+      refDate: line.refDate ?? null,
+      description: line.description ?? null, // 22
+      quantity: line.quantity, // 24
+      quantityCap: line.quantityCap, // 25
+      unitAmount: line.unitAmount, // 26
+      amount: line.amount, // 27
+      billingMode: line.billingMode,
+      periodSeq: line.periodSeq,
     })),
   };
 }

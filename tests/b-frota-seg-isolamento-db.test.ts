@@ -260,7 +260,7 @@ async function seedOrg(admin: PrismaClient, label: string): Promise<OrgRows> {
     },
   });
   const damage = await admin.damage.create({
-    data: { tenant_id: tenantId, vehicle_id: vehicle.id, data: now, gravidade: "leve", descricao: "Risco na porta" },
+    data: { tenant_id: tenantId, vehicle_id: vehicle.id, data: now, gravidade: "leve", descricao: "Risco na porta", discount_status: "legacy" },
   });
   const profile = await admin.operatorProfile.create({ data: { tenant_id: tenantId, user_id: user.id } });
   const groupId = randomUUID();

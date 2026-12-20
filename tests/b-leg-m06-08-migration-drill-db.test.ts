@@ -38,6 +38,8 @@ const oldCodes = [
   "M05_E01", "M05_E02", "M05_E03", "M05_E04", "M05_E05", "M05_E06",
   "GEOGRAPHIC_EMPTY_CODE", "GEOGRAPHIC_EXTRA_UF", "GEOGRAPHIC_NAME_MISMATCH",
 ] as const;
+// B-LEG-M05-05 F2 — o M05_E07 entra por último na mesma trava (migração 20261218010000).
+const m05E07Codes = ["M05_E07"];
 
 function migrationSource(): string {
   const file = path.join(ROOT, "prisma/migrations", MIGRATION, "migration.sql");
@@ -54,8 +56,8 @@ const checkSql = (codes: readonly string[]) =>
   `CHECK ("issue_code" IN (${codes.map((code) => `'${code}'`).join(", ")}))`;
 
 test("T-01a catálogo TS contém os nove AUC_* e LEGACY_IMPORT com rótulo PT-BR", () => {
-  assert.deepEqual([...LEGACY_IMPORT_ISSUE_CODES], [...oldCodes, ...auctionCodes]);
-  assert.equal(LEGACY_IMPORT_ISSUE_CODES.length, 40);
+  assert.deepEqual([...LEGACY_IMPORT_ISSUE_CODES], [...oldCodes, ...auctionCodes, ...m05E07Codes]);
+  assert.equal(LEGACY_IMPORT_ISSUE_CODES.length, 41);
   assert.equal(CUSTODY_EVENT_TYPES.includes("LEGACY_IMPORT" as never), true);
   const now = new Date("2026-12-14T12:00:00.000Z");
   const dto = toCustodyEventDto({
@@ -79,7 +81,8 @@ test("T-01b migração é transacional, superset integral e documenta rollback",
   const migrationCodes = [...executable.matchAll(/'([A-Z0-9_]+)'/g)].map((match) => match[1]!);
   assert.deepEqual(migrationCodes, [...oldCodes, ...auctionCodes]);
   assert.equal(new Set(migrationCodes).size, 40);
-  assert.equal(await definition(), await expectedDefinition([...oldCodes, ...auctionCodes]));
+  // Depois do deploy inteiro, a última migração que recria o CHECK é a do M05_E07 (20261218010000).
+  assert.equal(await definition(), await expectedDefinition([...oldCodes, ...auctionCodes, ...m05E07Codes]));
 });
 
 test("T-01c rollback volta a 31 códigos e reaplicação aceita os nove AUC_* sob papel sem bypass", async () => {

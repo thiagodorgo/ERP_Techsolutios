@@ -31,6 +31,7 @@ import {
   type SettlementChargePort,
   type ChargeLockedYardScope,
   type SettlementProcessRef,
+  type SettlementReceiptSources,
   type SettlementUnitRunner,
   type SettleProcessInput,
   type SettleResult,
@@ -843,7 +844,7 @@ export class InMemoryManualSettlementStore implements ManualSettlementStore {
       paidAt: input.paidAt,
       receipt: input.receipt,
       lines: input.lines,
-      createdAt: new Date(),
+      createdAt: input.createdAt ?? new Date(),
     };
     this.rows.push(stored);
     return stored;
@@ -907,10 +908,70 @@ export function createMemorySettlementUnitRunner(
             return { yardFinancialAccountId: yard?.financialAccountId ?? null };
           },
           assertFiscalRitoBeforeReversal: (tenant, process) => assertMemoryFiscalRito(tenant, process),
+          loadReceiptSources: (tenant, processId) => loadMemoryReceiptSources(impound, tenant, processId),
+          // F2b — memória: a marca de retenção vai ao repositório de anexos de memória (merge de metadata).
+          async retainReceiptLogo(tenant, attachmentId): Promise<boolean> {
+            const { getMemoryAttachmentRepositoryForTests } = await import("../attachments/attachment.service.js");
+            return getMemoryAttachmentRepositoryForTests().markRetainedForManualSettlementReceipt(tenant, attachmentId);
+          },
         }),
       );
     },
     peekSettlement: (tenantId, actorUserId, clientActionId) => settlements.findByAction(tenantId, actorUserId, clientActionId),
     findSettlementById: (tenantId, settlementId) => settlements.findById(tenantId, settlementId),
+  };
+}
+
+// F2b — fotografia do recibo em memória: processo do impound de memória, filial pelo pátio registrado no
+// repositório de filiais de memória e pagador pelo repositório de papéis de memória (PAYER → OWNER).
+async function loadMemoryReceiptSources(
+  impound: Pick<ImpoundRepository, "findProcessById">,
+  tenantId: string,
+  processId: string,
+): Promise<SettlementReceiptSources> {
+  const process = await impound.findProcessById(tenantId, processId);
+  if (!process) {
+    throw new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+  }
+  const branches = getMemoryBranchRepositoryForTests();
+  const branchId = process.yardId ? await branches.findYardBranchId(tenantId, process.yardId) : undefined;
+  const branch = branchId ? await branches.findById(tenantId, branchId) : undefined;
+  const { getMemoryProcessPartyRoleRepositoryForTests } = await import("../parties/process-party.service.js");
+  const roles = getMemoryProcessPartyRoleRepositoryForTests();
+  const payerRole = (await roles.findActiveByRole(tenantId, processId, "PAYER"))[0];
+  const ownerRole = payerRole ? undefined : (await roles.findActiveByRole(tenantId, processId, "OWNER"))[0];
+  const chosen = payerRole ?? ownerRole;
+  return {
+    process: {
+      enteredAt: process.enteredAt ?? null,
+      originAuthority: process.originAuthority,
+      removalDocumentNumber: process.removalDocumentNumber ?? null,
+      vehicleTypeName: null,
+      vehicleCategory: process.vehicleCategory ?? null,
+      vehiclePlate: process.vehiclePlate ?? null,
+      vehicleBrand: process.vehicleBrand ?? null,
+      vehicleModel: process.vehicleModel ?? null,
+      vehicleColor: process.vehicleColor ?? null,
+      vehicleChassis: process.vehicleChassis ?? null,
+      vehicleRenavam: process.vehicleRenavam ?? null,
+    },
+    yardTimezone: null,
+    branch: branch
+      ? {
+          branchId: branch.id,
+          logoAttachmentId: branch.logoAttachmentId,
+          legalName: branch.name,
+          street: branch.street,
+          number: branch.number,
+          district: branch.district,
+          city: branch.city,
+          state: branch.state,
+          phone: branch.phone,
+          email: branch.companyEmail,
+          cnpj: branch.cnpj,
+        }
+      : null,
+    payer: chosen ? { role: chosen.role === "PAYER" ? "PAYER" : "OWNER", snapshot: chosen.snapshot } : null,
+    catalogQuantityCaps: {},
   };
 }
