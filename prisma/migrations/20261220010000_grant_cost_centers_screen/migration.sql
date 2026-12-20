@@ -22,4 +22,3 @@ WHERE r.tenant_id IS NULL
 ON CONFLICT (role_id, permission_id) DO NOTHING;
 
 COMMIT;
-
