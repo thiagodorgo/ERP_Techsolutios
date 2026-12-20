@@ -39,7 +39,7 @@ if (!connectionString) {
          WHERE c.conname = 'process_charges_item_cap_base_required'
       `);
       assert.equal(objects.length, 1);
-      assert.equal(normalize(objects[0]!.constraint_def), "CHECK (((billing_mode IS NULL) OR (cap_base_quantity IS NOT NULL))) NOT VALID");
+      assert.equal(normalize(objects[0]!.constraint_def), "CHECK (((informed_quantity IS NULL) OR (cap_base_quantity IS NOT NULL))) NOT VALID");
       assert.equal(normalize(objects[0]!.trigger_def), "CREATE TRIGGER process_charges_cap_base_immutable BEFORE UPDATE ON public.process_charges FOR EACH ROW EXECUTE FUNCTION process_charges_cap_base_immutable()");
       assert.equal(
         normalize(objects[0]!.function_def),
@@ -80,6 +80,23 @@ if (!connectionString) {
       const legacy = await db.$queryRawUnsafe<Array<{ cap_base_quantity: string | null }>>("SELECT cap_base_quantity::text FROM process_charges WHERE id = $1::uuid", legacyId);
       assert.equal(legacy[0]?.cap_base_quantity, null);
 
+      const dailyId = randomUUID();
+      createdIds.push(dailyId);
+      await db.$transaction(async (tx: any) => {
+        await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
+        await tx.$executeRawUnsafe(
+          `INSERT INTO process_charges
+          (id, tenant_id, process_id, kind, period_seq, ref_date, quantity, unit_amount, total_amount, currency, service_catalog_id, billing_mode, cap_base_quantity, created_at, updated_at)
+         VALUES ($1::uuid, $2::uuid, $3::uuid, 'DAILY', 900001, DATE '2026-12-19', 1, 1, 1, 'BRL', $4::uuid, 'DAILY', NULL, now(), now())`,
+          dailyId,
+          tenantId,
+          processId,
+          serviceCatalogId,
+        );
+      });
+      const daily = await db.$queryRawUnsafe<Array<{ cap_base_quantity: string | null }>>("SELECT cap_base_quantity::text FROM process_charges WHERE id = $1::uuid", dailyId);
+      assert.equal(daily[0]?.cap_base_quantity, null, "diária automática não passa por capBaseFor");
+
       await assert.rejects(
         db.$transaction(async (tx: any) => {
           await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
@@ -106,8 +123,8 @@ if (!connectionString) {
 
 function insertSql(withItem = true): string {
   return `INSERT INTO process_charges
-    (id, tenant_id, process_id, kind, quantity, unit_amount, total_amount, currency, service_catalog_id, billing_mode, cap_base_quantity, created_at, updated_at)
-    VALUES ($1::uuid, $2::uuid, $3::uuid, 'ADDITIONAL', 1, 1, 1, 'BRL', $4::uuid, ${withItem ? "'DISTANCE'" : "NULL"}, $5::decimal, now(), now())`;
+    (id, tenant_id, process_id, kind, quantity, unit_amount, total_amount, currency, service_catalog_id, billing_mode, informed_quantity, cap_base_quantity, created_at, updated_at)
+    VALUES ($1::uuid, $2::uuid, $3::uuid, 'ADDITIONAL', 1, 1, 1, 'BRL', $4::uuid, ${withItem ? "'DISTANCE'" : "NULL"}, ${withItem ? "1" : "NULL"}, $5::decimal, now(), now())`;
 }
 
 function normalize(value: string): string {
