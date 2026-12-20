@@ -11,6 +11,7 @@ import {
   resetImpoundRuntimeForTests,
 } from "../src/modules/impound/impound.service.js";
 import {
+  createMemoryNotificationService,
   getMemoryNotificationRepositoryForTests,
   resetNotificationRuntimeForTests,
 } from "../src/modules/impound/impound.notifications.service.js";
@@ -192,17 +193,36 @@ async function makeActiveProcess(
 
 // Marca um marco DEVIDO (DUE) e, se issue=true, o carimba ISSUED — encadeando NOTIFICATION na cadeia (I2). Ambos os
 // caminhos são o que a trilha real produz (o sweep marca DUE; o operador emite ISSUED).
-async function addNotification(tenantId: string, processId: string, kind: NotificationKind, issue: boolean): Promise<void> {
+async function addNotification(tenantId: string, processId: string, kind: NotificationKind, issue: boolean, returnedAt?: Date): Promise<void> {
   const repo = getMemoryNotificationRepositoryForTests();
   const result = await repo.markDue({ tenantId, processId, kind, dueAt: new Date(), occurredAt: new Date() });
   if (issue && result.notification) {
-    await repo.issue({ tenantId, processId, notificationId: result.notification.id, channel: "POSTAL", issuedAt: new Date(), occurredAt: new Date() });
+    const issuedAt = returnedAt ? new Date(returnedAt.getTime() - 5 * MS_PER_DAY) : new Date();
+    await repo.issue({
+      tenantId,
+      processId,
+      notificationId: result.notification.id,
+      channel: "POSTAL",
+      issuedAt,
+      occurredAt: issuedAt,
+      ...(kind === "OWNER_INITIAL" && returnedAt
+        ? { firstDispatch: { arNumber: "AR1912", recipientLabel: "Destinatário sintético" } }
+        : {}),
+    });
+    if (kind === "OWNER_INITIAL" && returnedAt) {
+      const service = createMemoryNotificationService().dispatchService!;
+      const [dispatch] = await service.list(actor(tenantId), processId, result.notification.id);
+      await service.recordReturn(actor(tenantId), processId, result.notification.id, dispatch!.id, {
+        returned_at: returnedAt.toISOString(),
+        result: "REFUSED",
+      });
+    }
   }
 }
 
 // Trilha COMPLETA (OWNER_INITIAL + COMPLEMENTARY_EDICT ISSUED) — satisfaz I6 + o PISO OWNER_INITIAL.
-async function completeTrail(tenantId: string, processId: string): Promise<void> {
-  await addNotification(tenantId, processId, "OWNER_INITIAL", true);
+async function completeTrail(tenantId: string, processId: string, returnedAt = new Date(Date.now() - 90 * MS_PER_DAY)): Promise<void> {
+  await addNotification(tenantId, processId, "OWNER_INITIAL", true, returnedAt);
   await addNotification(tenantId, processId, "COMPLEMENTARY_EDICT", true);
 }
 
@@ -255,7 +275,7 @@ test("(2b) OWNER_INITIAL presente mas NÃO emitido (DUE) + trilha completa ⇒ a
 test("(2c) antes de D+60 (auctionEligibleDay=60) ⇒ auction_deadline_not_reached", async () => {
   const tenantId = await reset();
   const ctx = await makeActiveProcess(tenantId, { t0: new Date(Date.now() - 30 * MS_PER_DAY), auctionEligibleDay: 60 });
-  await completeTrail(tenantId, ctx.processId);
+  await completeTrail(tenantId, ctx.processId, new Date(Date.now() - 30 * MS_PER_DAY));
   await expectReason(createMemoryAuctionService().markEligible(actor(tenantId), ctx.processId), "auction_deadline_not_reached");
 });
 
@@ -263,7 +283,7 @@ test("(2d) auctionEligibleDay=0 zerado ⇒ PISO 60 barra (auction_deadline_not_r
   const tenantId = await reset();
   // t0 = -30d. Sem PISO, auctionEligibleDay=0 ⇒ prazo=0 ⇒ elegível. COM o PISO 60d ⇒ deadline=t0+60d>now ⇒ barrado.
   const ctx = await makeActiveProcess(tenantId, { t0: new Date(Date.now() - 30 * MS_PER_DAY), auctionEligibleDay: 0 });
-  await completeTrail(tenantId, ctx.processId);
+  await completeTrail(tenantId, ctx.processId, new Date(Date.now() - 30 * MS_PER_DAY));
   await expectReason(createMemoryAuctionService().markEligible(actor(tenantId), ctx.processId), "auction_deadline_not_reached");
 });
 
@@ -296,6 +316,8 @@ test("(2f) cadeia quebrada ⇒ auction_chain_broken", async () => {
     async () => true,
     async () => true,
     async () => true,
+    undefined,
+    (t, p) => createMemoryNotificationService().dispatchService!.getOwnerArSummary(t, p),
   );
   await expectReason(broken.markEligible(actor(tenantId), ctx.processId), "auction_chain_broken");
 });

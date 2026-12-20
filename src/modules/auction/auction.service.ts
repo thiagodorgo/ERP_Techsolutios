@@ -9,7 +9,8 @@ import { createMemoryChargeService } from "../charging/charge.service.js";
 import { verifyChain, type VerifyChainResult } from "../impound/impound.hashchain.js";
 import { isNotificationTrailComplete } from "../impound/impound.notifications.js";
 import type { ProcessNotification } from "../impound/impound.notifications.types.js";
-import { getMemoryNotificationRepositoryForTests } from "../impound/impound.notifications.service.js";
+import { createDefaultNotificationService, createMemoryNotificationService, getMemoryNotificationRepositoryForTests } from "../impound/impound.notifications.service.js";
+import type { OwnerArSummary } from "../impound/impound.notification-dispatch.types.js";
 import type { ImpoundRepository } from "../impound/impound.repository.js";
 import { getMemoryImpoundRepositoryForTests } from "../impound/impound.service.js";
 import { isIntakeComplete } from "../impound/impound.intake.js";
@@ -68,6 +69,7 @@ export type AuctionChargeStatePort = (tenantId: string, processId: string, now: 
 export type AuctionGetStatementPort = (tenantId: string, processId: string, now: Date) => Promise<ChargeStatement | undefined>;
 export type AuctionInspectionCompletePort = (tenantId: string, processId: string) => Promise<boolean>;
 export type AuctionRemovalPostedPort = (tenantId: string, processId: string) => Promise<boolean>;
+export type AuctionOwnerArSummaryPort = (tenantId: string, processId: string) => Promise<OwnerArSummary>;
 
 export class AuctionService {
   constructor(
@@ -83,6 +85,7 @@ export class AuctionService {
     private readonly removalPosted: AuctionRemovalPostedPort,
     private readonly getStatement?: AuctionGetStatementPort,
     private readonly accessScopes?: UserAccessScopeReader,
+    private readonly ownerArSummary?: AuctionOwnerArSummaryPort,
   ) {}
 
   // B-LEG-M06-01c-P2 (P2-1.2) — guarda única de filial/organização antes de qualquer escrita em results/import/withdraw.
@@ -121,18 +124,19 @@ export class AuctionService {
     if (!process) {
       throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
-    const [profile, notifications, chain, releaseInProgress] = await Promise.all([
+    const [profile, notifications, chain, releaseInProgress, ownerAr] = await Promise.all([
       this.profile(actor.tenantId, normalizedId),
       this.notifications(actor.tenantId, normalizedId),
       this.verifyChainPort(actor.tenantId, normalizedId),
       this.hasActiveRelease(actor.tenantId, normalizedId),
+      this.ownerArSummary?.(actor.tenantId, normalizedId),
     ]);
     const now = new Date();
 
     // As 6 flags (fail-closed: perfil ausente ⇒ scope/trilha bloqueiam). Cada uma vira um reason 409 DISTINTO na guarda.
     const gate = {
       scopeNotPublic: profile?.scope !== "PUBLIC_AGREEMENT",
-      deadlineNotReached: !isAuctionDeadlineReached(process.enteredAt, profile?.auctionEligibleDay ?? 0, now),
+      deadlineNotReached: !isAuctionDeadlineReached(ownerAr?.deliveryOrAttemptAt, profile?.auctionEligibleDay ?? 0, now),
       trailIncomplete: !(profile !== undefined && isNotificationTrailComplete({ ownerNotifDays: profile.ownerNotifDays, noticeEdictDay: profile.noticeEdictDay }, notifications)),
       ownerInitialMissing: !isOwnerInitialSatisfied(notifications),
       chainBroken: !(chain?.valid === true),
@@ -1160,6 +1164,7 @@ export function createMemoryAuctionService(): AuctionService {
       return memoryChargeService.getStatement(actor, processId, now).catch(() => undefined);
     },
     getMemoryUserAccessScopeStoreForTests(),
+    (tenantId, processId) => createMemoryNotificationService().dispatchService!.getOwnerArSummary(tenantId, processId),
   );
 }
 
@@ -1186,11 +1191,12 @@ async function createPrismaAuctionService(): Promise<AuctionService> {
   const { createDefaultChargeService } = await import("../charging/charge.service.js");
   const { prisma } = await import("../../database/prisma.js");
   const { RlsUserAccessScopeRepository } = await import("../core-saas/repositories/user-access-scope.repository.js");
-  const [repository, impound, ports, charge] = await Promise.all([
+  const [repository, impound, ports, charge, notificationService] = await Promise.all([
     createPrismaAuctionRepository(),
     createPrismaImpoundRepository(),
     createPrismaAuctionPorts(),
     createDefaultChargeService(),
+    createDefaultNotificationService(),
   ]);
   return new AuctionService(
     repository,
@@ -1209,6 +1215,7 @@ async function createPrismaAuctionService(): Promise<AuctionService> {
       return charge.getStatement(actor, processId, now).catch(() => undefined);
     },
     new RlsUserAccessScopeRepository(prisma),
+    (tenantId, processId) => notificationService.dispatchService!.getOwnerArSummary(tenantId, processId),
   );
 }
 

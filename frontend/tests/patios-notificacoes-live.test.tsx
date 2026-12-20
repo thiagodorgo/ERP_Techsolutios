@@ -417,6 +417,7 @@ const PARTIES = {
 const PROCESS = { data: { id: "p-iss", vehiclePlate: "EXM2B45", vehicleUnidentified: false, yardId: "yard-1", profileId: "prof-1", status: "ACTIVE_CUSTODY", enteredAt: "2026-10-03T10:00:00.000Z", custodySeqHead: 1, createdAt: "2026-10-03T10:00:00.000Z", updatedAt: "2026-10-03T10:00:00.000Z", vehicleBrand: "Marca X", vehicleModel: "Modelo Y", vehicleColor: "Prata" } };
 const letterFor = (street: string, restricted = false) => ({
   data: {
+    deliveryMode: "MANUAL",
     source: "dispatch",
     restricted,
     ...(restricted ? { restrictedReason: "personal_data_permission_required" } : {}),
@@ -470,6 +471,33 @@ test("T-F1 · formulário de envio escolhe destinatário, AR e observação e en
     assert.equal(body.note, "postado na agência central", "a observação vai no corpo");
     assert.match(String(body.client_action_id), /^[0-9a-f-]{36}$/, "o clique leva a chave de idempotência");
     assert.ok(body.issuedAt, "a data do envio vai no corpo");
+  } finally {
+    extraRoute = null;
+    await page.unmount();
+  }
+});
+
+test("T-1912-06 · Telefone ou mensagem preserva a tela A/B/C, exige data e oculta AR", async () => {
+  queueResponse = queueOf([dueItem()]);
+  extraRoute = (method, url) => (method === "GET" && url.endsWith("/impound-processes/p-due/parties") ? json(200, PARTIES) : null);
+  const page = await mountPage(["impound:read", "impound:notify"]);
+  try {
+    await click(rowByKey(page.container, "p-due:OWNER_INITIAL"));
+    await settle();
+    await click(buttonByText(page.container, /Registrar envio/));
+    await settle();
+    await change(inputByLabel(page.container, "Canal")!, "PHONE_MESSAGE");
+    assert.equal(inputByLabel(page.container, "Número do AR"), undefined, "contato manual não mostra AR");
+    assert.match(serialize(page.container), /Contato manual: registra data e autor/);
+    assert.match(serialize(page.container), /data-aparencia=/, "a aparência aprovada continua montada");
+    await click(buttonByText(page.container, /Confirmar envio/));
+    await settle();
+    const issue = calls.find((call) => call.method === "POST" && call.url.endsWith("/issue"));
+    assert.ok(issue);
+    const body = issue.body as Record<string, unknown>;
+    assert.equal(body.channel, "PHONE_MESSAGE");
+    assert.equal(body.ar_number, undefined);
+    assert.ok(body.issuedAt);
   } finally {
     extraRoute = null;
     await page.unmount();

@@ -40,6 +40,32 @@ import {
 } from "./impound.notification-dispatch.validators.js";
 
 type Raw = Record<string, unknown>;
+const DELIVERY_OR_ATTEMPT_CHANNELS: readonly NotificationChannel[] = ["POSTAL", "SNE"];
+
+function dispatchArNumber(channel: NotificationChannel, value: unknown): string | undefined {
+  const arNumber = parseArNumber(value);
+  if (channel !== "PHONE_MESSAGE") return arNumber;
+  if (arNumber)
+    throw new NotificationDispatchError(
+      400,
+      "NOTIFICATION_INVALID",
+      "ar_not_allowed",
+      "PHONE_MESSAGE does not accept an AR number.",
+    );
+  return undefined;
+}
+
+function dispatchSentAt(channel: NotificationChannel, value: unknown): Date {
+  if (channel === "PHONE_MESSAGE" && (value === undefined || value === null || value === ""))
+    throw new NotificationDispatchError(
+      400,
+      "NOTIFICATION_INVALID",
+      "required_field",
+      "sentAt is required for PHONE_MESSAGE.",
+    );
+  return parseSentAt(value);
+}
+
 export class NotificationDispatchService {
   constructor(
     private readonly dispatches: NotificationDispatchRepository,
@@ -126,8 +152,8 @@ export class NotificationDispatchService {
       recipientRole: recipient.resolved?.role,
       recipientContactId: recipient.resolved?.contactId,
       recipientLabel: recipient.recipientLabel,
-      arNumber: parseArNumber(body.ar_number ?? body.arNumber),
-      sentAt: parseSentAt(body.sent_at ?? body.sentAt),
+      arNumber: dispatchArNumber(channel, body.ar_number ?? body.arNumber),
+      sentAt: dispatchSentAt(channel, body.sent_at ?? body.sentAt),
       clientActionId,
       createdBy: actor.userId,
     });
@@ -174,7 +200,7 @@ export class NotificationDispatchService {
       recipientRole: recipient.resolved?.role,
       recipientContactId: recipient.resolved?.contactId,
       recipientLabel: recipient.recipientLabel,
-      arNumber: parseArNumber(body.ar_number ?? body.arNumber),
+      arNumber: dispatchArNumber(channel, body.ar_number ?? body.arNumber),
       clientActionId,
       createdBy: actor.userId,
     };
@@ -255,6 +281,13 @@ export class NotificationDispatchService {
         "NOTIFICATION_NOT_FOUND",
         "dispatch_not_found",
         "Dispatch not found.",
+      );
+    if (existing.channel === "PHONE_MESSAGE")
+      throw new NotificationDispatchError(
+        422,
+        "NOTIFICATION_INVALID",
+        "channel_has_no_ar_return",
+        "PHONE_MESSAGE does not have an AR return.",
       );
     const returnedAt = parseReturnedAt(body.returned_at ?? body.returnedAt);
     if (saoPauloDay(returnedAt) < saoPauloDay(existing.sentAt))
@@ -419,6 +452,7 @@ export class NotificationDispatchService {
     const marks = { primaryLogoAvailable: Boolean(branch?.logoAttachmentId) };
     if (!canReadPersonal)
       return {
+        deliveryMode: "MANUAL",
         source,
         restricted: true,
         restrictedReason: "personal_data_permission_required",
@@ -472,6 +506,7 @@ export class NotificationDispatchService {
         "Recipient data could not be loaded.",
       );
     return {
+      deliveryMode: "MANUAL",
       source,
       restricted: false,
       recipient: {
@@ -510,7 +545,7 @@ export class NotificationDispatchService {
     notificationId: string,
   ): Promise<DeliverySummary> {
     return summarizeDelivery(
-      await this.dispatches.list(tenantId, processId, notificationId),
+      (await this.dispatches.list(tenantId, processId, notificationId)).filter((row) => row.channel !== "PHONE_MESSAGE"),
     );
   }
   // E4.5 — o resumo de entrega de VÁRIAS notificações numa leitura só (a página inteira da trilha ou a lista do
@@ -522,7 +557,7 @@ export class NotificationDispatchService {
     if (notificationIds.length === 0) return new Map();
     return summarizeDeliveryByNotification(
       notificationIds,
-      await this.dispatches.listByNotifications(tenantId, notificationIds),
+      (await this.dispatches.listByNotifications(tenantId, notificationIds)).filter((row) => row.channel !== "PHONE_MESSAGE"),
     );
   }
   async getOwnerArSummary(
@@ -535,11 +570,15 @@ export class NotificationDispatchService {
     if (!owner) return { source: "none" };
     const rows = dispatchesInOrder(
       (await this.dispatches.list(tenantId, processId, owner.id)).filter(
-        (row) => !row.voidedAt && row.channel === "POSTAL",
+        (row) => !row.voidedAt && DELIVERY_OR_ATTEMPT_CHANNELS.includes(row.channel),
       ),
     );
     const last = rows.at(-1);
-    if (last)
+    if (last) {
+      const eligibleReturns = rows.filter(
+        (row) => Boolean(row.arNumber && row.returnedAt && row.result),
+      );
+      const deliveryOrAttemptAt = eligibleReturns.at(-1)?.returnedAt;
       return {
         source: "dispatch",
         firstSentAt: rows[0]?.sentAt,
@@ -547,7 +586,9 @@ export class NotificationDispatchService {
         lastReturnedAt: last.returnedAt,
         lastResult: last.result,
         arNumber: last.arNumber,
+        deliveryOrAttemptAt,
       };
+    }
     if (
       owner.status === "ISSUED" &&
       owner.channel === "POSTAL" &&
