@@ -1,9 +1,9 @@
 import { useState } from "react";
 import { Alert, Button, Card, Modal } from "../../../../components/ui";
 import { CepAddressFields, type AddressFormValue } from "../../../../components/patterns";
-import type { ProcessPartyContact, ProcessPartyDto, ProcessPartyRole, ProcessesApiContext, RegisterProcessPartyBody } from "../processes.types";
+import type { PartyRegistrySearchItem, ProcessPartyContact, ProcessPartyDto, ProcessPartyRole, ProcessesApiContext, RegisterProcessPartyBody } from "../processes.types";
 import { useProcessPeople } from "../useProcessPeople";
-import { correctProcessPartyAddress } from "../processes.service";
+import { correctProcessPartyAddress, searchPartyRegistry } from "../processes.service";
 
 type Props = { readonly processId: string; readonly context: ProcessesApiContext; readonly canUpdate: boolean; readonly onChanged: () => void; readonly appearance?: "A" | "B" | "C"; readonly financialInstitutionName?: string | null; readonly enteredAt?: string | null };
 const roles: readonly { value: ProcessPartyRole; label: string }[] = [
@@ -33,6 +33,11 @@ export function ProcessPeopleCard({ processId, context, canUpdate, onChanged, ap
   const [documentType, setDocumentType] = useState<"CPF" | "CNPJ" | "FOREIGN">("CPF");
   const [document, setDocument] = useState("");
   const [procuracao, setProcuracao] = useState("");
+  const [registrySearch, setRegistrySearch] = useState("");
+  const [registryResults, setRegistryResults] = useState<readonly PartyRegistrySearchItem[]>([]);
+  const [selectedParty, setSelectedParty] = useState<PartyRegistrySearchItem | null>(null);
+  const [searchingRegistry, setSearchingRegistry] = useState(false);
+  const [registryError, setRegistryError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [endingId, setEndingId] = useState<string | null>(null);
@@ -46,6 +51,7 @@ export function ProcessPeopleCard({ processId, context, canUpdate, onChanged, ap
   const missingRoles = roles.filter((option) => !active.some((item) => item.role === option.value));
   const owner = active.find((item) => item.role === "OWNER");
   const ownerHasAddress = Boolean(currentContact(owner?.snapshot.contacts, "ADDRESS")?.street);
+  const canSearchRegistry = canUpdate && Boolean(context.permissions?.includes("parties:read"));
 
 
   function detail(item: ProcessPartyDto) {
@@ -72,17 +78,40 @@ export function ProcessPeopleCard({ processId, context, canUpdate, onChanged, ap
   }
 
   async function submit() {
-    const body: RegisterProcessPartyBody = { role, display_name: name.trim(), document_type: documentType, document: document.trim(), ...(role === "ATTORNEY" ? { procuracao_reference: procuracao.trim() } : {}) };
+    const body: RegisterProcessPartyBody = selectedParty
+      ? { role, party_id: selectedParty.party.id, ...(role === "ATTORNEY" ? { procuracao_reference: procuracao.trim() } : {}) }
+      : { role, display_name: name.trim(), document_type: documentType, document: document.trim(), ...(role === "ATTORNEY" ? { procuracao_reference: procuracao.trim() } : {}) };
     setActionError(null);
     try {
       await people.register(body);
       setFormOpen(false);
       setName("");
       setDocument("");
+      setSelectedParty(null);
+      setRegistrySearch("");
+      setRegistryResults([]);
       onChanged();
     } catch {
       setActionError("Não foi possível registrar esta pessoa. Confira os dados e tente novamente.");
     }
+  }
+
+  async function runRegistrySearch() {
+    if (!canSearchRegistry || registrySearch.trim().length < 3 || searchingRegistry) return;
+    setSearchingRegistry(true); setRegistryError(null); setSelectedParty(null);
+    try {
+      const result = await searchPartyRegistry(context, registrySearch);
+      setRegistryResults(result.rows);
+    } catch {
+      setRegistryError("Não foi possível pesquisar o cadastro. Tente novamente.");
+      setRegistryResults([]);
+    } finally {
+      setSearchingRegistry(false);
+    }
+  }
+
+  function openRegistration(nextRole: ProcessPartyRole) {
+    setRole(nextRole); setSelectedParty(null); setRegistrySearch(""); setRegistryResults([]); setRegistryError(null); setFormOpen(true);
   }
 
   async function submitCorrection() {
@@ -102,7 +131,7 @@ export function ProcessPeopleCard({ processId, context, canUpdate, onChanged, ap
 
   const readiness = hasOwner ? (ownerHasAddress ? "Para notificar: endereço do proprietário informado" : "Para notificar: falta o endereço do proprietário") : "Próximo requisito: identificar o proprietário";
   const missingRoleRows = missingRoles.map((option) => <div key={option.value} role="listitem" style={{ minWidth: 0, border: "1px dashed var(--border-subtle)", borderRadius: "var(--radius-8)", padding: "var(--space-12)", background: "var(--surface-panel-muted)" }}>
-    <strong>{option.label}</strong><p>Não registrado</p>{canUpdate ? <Button type="button" size="sm" variant="secondary" onClick={() => { setRole(option.value); setFormOpen(true); }}>Registrar {option.label.toLowerCase()}</Button> : null}
+    <strong>{option.label}</strong><p>Não registrado</p>{canUpdate ? <Button type="button" size="sm" variant="secondary" onClick={() => openRegistration(option.value)}>Registrar {option.label.toLowerCase()}</Button> : null}
   </div>);
   const roleRows = active.map((item) => <div key={item.id} role="listitem" style={{ minWidth: 0, border: "1px solid var(--border-subtle)", borderRadius: "var(--radius-8)", padding: appearance === "A" ? "var(--space-12)" : "var(--space-6)", background: expandedId === item.id ? "var(--surface-panel-muted)" : "var(--surface-panel)" }}>
     <button type="button" style={{ width: "100%", minHeight: appearance === "A" ? 96 : 28, border: 0, padding: 0, background: "transparent", color: "var(--text-primary)", cursor: "pointer", textAlign: "left", overflow: "hidden", display: appearance === "A" ? "flex" : "grid", flexDirection: "column", alignItems: "start", justifyContent: "center", gap: appearance === "A" ? 6 : 4, gridTemplateColumns: appearance === "B" ? "minmax(120px, 1fr) minmax(120px, 1fr) minmax(110px, 1fr) minmax(110px, 1fr)" : "minmax(100px, 1fr) minmax(100px, 1fr) minmax(80px, 1fr)" }} title={`${item.roleLabel} · ${item.snapshot.displayName} · ${item.snapshot.document ?? "sem documento"}`} aria-expanded={expandedId === item.id} onClick={() => setExpandedId((current) => current === item.id ? null : item.id)}>
@@ -111,7 +140,7 @@ export function ProcessPeopleCard({ processId, context, canUpdate, onChanged, ap
     {appearance !== "A" && expandedId === item.id ? detail(item) : null}
   </div>);
 
-  return <Card title="Pessoas do processo" action={canUpdate && !people.loading && !people.denied && !people.error && missingRoles.length > 0 ? <Button type="button" onClick={() => { setRole(missingRoles[0].value); setFormOpen(true); }}>Registrar pessoa</Button> : undefined}><div data-people-appearance={appearance}>
+  return <Card title="Pessoas do processo" action={canUpdate && !people.loading && !people.denied && !people.error && missingRoles.length > 0 ? <Button type="button" onClick={() => openRegistration(missingRoles[0].value)}>Registrar pessoa</Button> : undefined}><div data-people-appearance={appearance}>
     {people.loading ? <p role="status">Carregando pessoas…</p> : null}
     {people.denied ? <Alert title="Acesso não permitido" tone="warning">Seu perfil não pode consultar as pessoas deste processo.</Alert> : null}
     {people.error ? <Alert title="Não foi possível carregar" tone="warning">{people.error} <Button type="button" variant="secondary" onClick={() => void people.reload()}>Tentar novamente</Button></Alert> : null}
@@ -121,7 +150,7 @@ export function ProcessPeopleCard({ processId, context, canUpdate, onChanged, ap
         <Card title="Papéis ativos">{active.length}</Card><Card title="Pendências">{!hasOwner || !ownerHasAddress ? 1 : 0}</Card><Card title="Fora do normal">{people.insights.filter((entry) => entry.avgRoleDelayHours !== null && active.some((item) => item.partyId === entry.partyId && enteredAt && (new Date(item.effectiveAt).getTime() - new Date(enteredAt).getTime()) / 3_600_000 > entry.avgRoleDelayHours!)).length}</Card><Card title="Encerrados">{ended.length}</Card>
       </div> : null}
       {appearance !== "C" ? <p>{readiness} · Para liberar: escolha quem retira.</p> : null}
-      {!hasOwner && canUpdate ? <Button type="button" variant="secondary" onClick={() => { setRole("OWNER"); setFormOpen(true); }}>Registrar proprietário</Button> : null}
+      {!hasOwner && canUpdate ? <Button type="button" variant="secondary" onClick={() => openRegistration("OWNER")}>Registrar proprietário</Button> : null}
       {people.items.length === 0 ? <p>Nenhuma pessoa registrada neste processo.</p> : appearance === "C" ? <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "var(--space-16)", alignItems: "start" }}><div role="list" style={{ display: "grid", gap: "var(--space-4)", alignContent: "start" }}>{roleRows}{missingRoleRows}</div><Card title="Prontidão"><p>{readiness}</p><p>Para liberar: escolha quem retira.</p></Card></div> : <><div role="list" style={{ display: "grid", gridTemplateColumns: appearance === "A" ? "repeat(auto-fit, minmax(180px, 1fr))" : undefined, gap: "var(--space-8)" }}>{appearance === "B" ? <p>Papel · Pessoa · Documento · Situação</p> : null}{roleRows}{missingRoleRows}</div>{appearance === "A" && expandedActive ? <div style={{ marginTop: "var(--space-12)", padding: "var(--space-16)", border: "1px solid var(--border-subtle)", borderRadius: "var(--radius-8)" }}>{detail(expandedActive)}</div> : null}</>}
       {ended.length > 0 ? <details><summary>Histórico de papéis · {ended.length} encerrado(s)</summary>{ended.map((item) => <div key={item.id}>{item.roleLabel} · {item.snapshot.displayName} · até {item.endedAt ? new Date(item.endedAt).toLocaleDateString("pt-BR") : "—"}{expandedId === item.id ? detail(item) : <Button type="button" variant="ghost" onClick={() => setExpandedId(item.id)}>Ver retrato</Button>}</div>)}</details> : null}
       {financialInstitutionName ? <p>Financiamento: {financialInstitutionName}</p> : null}
@@ -139,17 +168,24 @@ export function ProcessPeopleCard({ processId, context, canUpdate, onChanged, ap
       </div>
     </Modal> : null}
     {formOpen && canUpdate ? <Modal title="Registrar pessoa" open={formOpen} size="lg" onClose={() => setFormOpen(false)}>
+        {canSearchRegistry ? <div className="page-stack">
+          <label className="ui-field">Buscar pessoa existente<input className="ui-input" value={registrySearch} onChange={(event) => setRegistrySearch(event.target.value)} /></label>
+          <div><Button type="button" variant="secondary" disabled={searchingRegistry || registrySearch.trim().length < 3} onClick={() => void runRegistrySearch()}>{searchingRegistry ? "Pesquisando…" : "Pesquisar cadastro"}</Button></div>
+          {registryError ? <div role="alert">{registryError}</div> : null}
+          {registryResults.length > 0 ? <div role="list" style={{ display: "grid", gap: "var(--space-8)" }}>{registryResults.map((item) => <Button key={item.party.id} type="button" variant={selectedParty?.party.id === item.party.id ? "primary" : "secondary"} onClick={() => setSelectedParty(item)}>Selecionar {item.party.displayName ?? "pessoa"} · {item.party.document ?? "documento protegido"}</Button>)}</div> : null}
+          {selectedParty ? <p>Pessoa selecionada: {selectedParty.party.displayName ?? "cadastro protegido"}. <Button type="button" variant="ghost" onClick={() => setSelectedParty(null)}>Cadastrar nova pessoa</Button></p> : null}
+        </div> : null}
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: "var(--space-16)" }}>
           <label className="ui-field">Papel<select className="ui-input" value={role} onChange={(event) => setRole(event.target.value as ProcessPartyRole)}>{roles.map((option) => <option key={option.value} value={option.value} disabled={!missingRoles.some((missing) => missing.value === option.value)}>{option.label}</option>)}</select></label>
-          <label className="ui-field">Nome<input className="ui-input" value={name} onChange={(event) => setName(event.target.value)} /></label>
+          {!selectedParty ? <><label className="ui-field">Nome<input className="ui-input" value={name} onChange={(event) => setName(event.target.value)} /></label>
           <label className="ui-field">Tipo de documento<select className="ui-input" value={documentType} onChange={(event) => setDocumentType(event.target.value as typeof documentType)}><option value="CPF">CPF</option><option value="CNPJ">CNPJ</option><option value="FOREIGN">Documento estrangeiro</option></select></label>
-          <label className="ui-field">Documento<input className="ui-input" value={document} onChange={(event) => setDocument(event.target.value)} /><small>Informe apenas os números, inclusive para documento estrangeiro.</small></label>
+          <label className="ui-field">Documento<input className="ui-input" value={document} onChange={(event) => setDocument(event.target.value)} /><small>Informe apenas os números, inclusive para documento estrangeiro.</small></label></> : null}
           {role === "ATTORNEY" ? <label className="ui-field">Referência da procuração<input className="ui-input" value={procuracao} onChange={(event) => setProcuracao(event.target.value)} /></label> : null}
         </div>
         <p>Para corrigir um retrato, encerre o papel e registre um novo. O histórico permanece.</p>
         <div style={{ display: "flex", gap: "var(--space-8)", justifyContent: "flex-end" }}>
           <Button type="button" variant="secondary" onClick={() => setFormOpen(false)}>Cancelar</Button>
-          <Button type="button" disabled={people.saving || !name.trim() || !document.trim() || (role === "ATTORNEY" && !procuracao.trim())} onClick={() => void submit()}>{people.saving ? "Salvando…" : "Salvar pessoa"}</Button>
+          <Button type="button" disabled={people.saving || (!selectedParty && (!name.trim() || !document.trim())) || (role === "ATTORNEY" && !procuracao.trim())} onClick={() => void submit()}>{people.saving ? "Salvando…" : selectedParty ? "Vincular pessoa" : "Salvar pessoa"}</Button>
         </div>
     </Modal> : null}
   </div></Card>;

@@ -437,6 +437,17 @@ export type ProcessPartyContact = { readonly kind?: "ADDRESS" | "PHONE" | "EMAIL
 export type ProcessPartyInsight = { readonly partyId: string; readonly erpCount: number; readonly historicalCount: number | null; readonly avgRoleDelayHours: number | null };
 export type PersonGap = "missing_owner" | "owner_missing_address";
 export type ProcessFiltersPreference = { readonly personGap?: PersonGap | "" | null };
+export type PartyRegistrySearchItem = {
+  readonly party: { readonly id: string; readonly displayName?: string; readonly document?: string | null };
+  readonly processCount: number;
+  readonly activeProcessCount: number;
+};
+export type PartyRegistrySearchResult = {
+  readonly rows: readonly PartyRegistrySearchItem[];
+  readonly total: number;
+  readonly page: number;
+  readonly pageSize: number;
+};
 export type RegisterProcessPartyBody = {
   readonly role: ProcessPartyRole;
   readonly party_id?: string;

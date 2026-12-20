@@ -224,3 +224,72 @@ test("T-06: papel ativo não pode ser escolhido outra vez e o papel faltante abr
   assert.equal(propsOf(owner).disabled, true);
   await React.act(async () => root.unmount());
 });
+
+test("T-20A: busca de pessoa envia o termo somente no corpo do POST", async () => {
+  const marker = "Pessoa Busca Segura 80471";
+  let requestUrl = "";
+  let requestInit: RequestInit | undefined;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    requestUrl = String(input);
+    requestInit = init;
+    return new Response(JSON.stringify({ data: { rows: [], total: 0, page: 1, pageSize: 25 } }), { status: 200, headers: { "Content-Type": "application/json" } });
+  }) as typeof fetch;
+  const service = await import("../src/modules/patios/processes/processes.service");
+
+  await service.searchPartyRegistry({ tenantId: "org-1" }, marker);
+
+  assert.match(requestUrl, /\/parties\/registry\/search$/);
+  assert.doesNotMatch(requestUrl, /Pessoa|80471|search=/);
+  assert.equal(requestInit?.method, "POST");
+  assert.deepEqual(JSON.parse(String(requestInit?.body)), { search: marker, page: 1, page_size: 25 });
+});
+
+test("T-21B: busca do cadastro fica oculta sem parties:read", async () => {
+  globalThis.fetch = (async (input: RequestInfo | URL) => new Response(JSON.stringify({ data: String(input).endsWith("/insights") ? [] : [] }), { status: 200, headers: { "Content-Type": "application/json" } })) as typeof fetch;
+  const host = doc.createElement("div"); doc.body.appendChild(host);
+  const root = createRoot(host as unknown as Element);
+  await React.act(async () => root.render(React.createElement(ProcessPeopleCard, { processId: "process-1", context: { tenantId: "org-1", permissions: ["impound:update"] }, canUpdate: true, onChanged: () => undefined })));
+  await settle();
+  const open = elements(host, (element) => element.localName === "button").find((element) => text(element).includes("Registrar pessoa"));
+  assert.ok(open);
+  await React.act(async () => open.click());
+  assert.doesNotMatch(text(host), /Buscar pessoa existente|Pesquisar cadastro/);
+  await React.act(async () => root.unmount());
+});
+
+test("T-24: busca segura vincula a pessoa escolhida apenas por party_id", async () => {
+  let registered: Record<string, unknown> | null = null;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input);
+    if (path.endsWith("/parties/registry/search")) {
+      return new Response(JSON.stringify({ data: { rows: [{ party: { id: "party-existing", displayName: "T. S.", document: "***123" }, processCount: 1, activeProcessCount: 1 }], total: 1, page: 1, pageSize: 25 } }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    if (init?.method === "POST" && path.endsWith("/impound-processes/process-1/parties")) registered = JSON.parse(String(init.body)) as Record<string, unknown>;
+    return new Response(JSON.stringify({ data: path.endsWith("/insights") ? [] : [] }), { status: 200, headers: { "Content-Type": "application/json" } });
+  }) as typeof fetch;
+  const host = doc.createElement("div"); doc.body.appendChild(host);
+  const root = createRoot(host as unknown as Element);
+  await React.act(async () => root.render(React.createElement(ProcessPeopleCard, { processId: "process-1", context: { tenantId: "org-1", permissions: ["impound:update", "parties:read"] }, canUpdate: true, onChanged: () => undefined })));
+  await settle();
+  const open = elements(host, (element) => element.localName === "button").find((element) => text(element).includes("Registrar pessoa"));
+  assert.ok(open);
+  await React.act(async () => open.click());
+  const search = elements(host, (element) => element.localName === "input").find((element) => element.parentNode?.textContent.includes("Buscar pessoa existente"));
+  assert.ok(search);
+  await React.act(async () => { (propsOf(search).onChange as (event: unknown) => void)({ target: { value: "Pessoa Existente" } }); });
+  const searchButton = elements(host, (element) => element.localName === "button").find((element) => text(element).includes("Pesquisar cadastro"));
+  assert.ok(searchButton);
+  await React.act(async () => searchButton.click());
+  await settle();
+  const choose = elements(host, (element) => element.localName === "button").find((element) => text(element).includes("Selecionar T. S."));
+  assert.ok(choose);
+  await React.act(async () => choose.click());
+  const link = elements(host, (element) => element.localName === "button").find((element) => text(element).includes("Vincular pessoa"));
+  assert.ok(link);
+  await React.act(async () => link.click());
+  await settle();
+  assert.deepEqual(registered, { role: "OWNER", party_id: "party-existing" });
+  assert.equal("display_name" in (registered ?? {}), false);
+  assert.equal("document" in (registered ?? {}), false);
+  await React.act(async () => root.unmount());
+});

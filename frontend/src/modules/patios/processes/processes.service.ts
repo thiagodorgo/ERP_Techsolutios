@@ -47,6 +47,7 @@ import type {
   ProcessDetail,
   ProcessPartyDto,
   ProcessPartyInsight,
+  PartyRegistrySearchResult,
   PersonGap,
   ProcessFiltersPreference,
   RegisterProcessPartyBody,
@@ -90,6 +91,15 @@ export async function correctProcessPartyAddress(context: ProcessesApiContext, p
   await apiRequest<unknown>(`/parties/${encodeURIComponent(partyId)}/address`, {
     ...context, method: "PATCH", body: { street: address.street, number: address.number, complement: address.complement, neighborhood: address.neighborhood, city: address.city, state: address.state, postal_code: address.postalCode, ibge_code: address.ibgeCode, source: "operator" },
   });
+}
+
+export async function searchPartyRegistry(context: ProcessesApiContext, search: string): Promise<PartyRegistrySearchResult> {
+  const response = await apiRequest<{ data?: PartyRegistrySearchResult }>("/parties/registry/search", {
+    ...context,
+    method: "POST",
+    body: { search: search.trim(), page: 1, page_size: 25 },
+  });
+  return response.data ?? { rows: [], total: 0, page: 1, pageSize: 25 };
 }
 
 export async function getProcessFiltersPreference(context: ProcessesApiContext): Promise<ProcessFiltersPreference> {
