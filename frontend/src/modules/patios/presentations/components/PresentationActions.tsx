@@ -86,6 +86,11 @@ function CompleteConfirm({ item, context, onCancel, onDone }: { readonly item: P
 
 function CorrectionForm({ item, context, onCancel, onDone }: { readonly item: PresentationItem; readonly context: PresentationsApiContext; readonly onCancel: () => void; readonly onDone: () => void }) {
   const mounted = useMounted();
+  const actionsRef = useRef<HTMLDivElement>(null);
+  // O botão de salvar fica à vista assim que o formulário abre.
+  useEffect(() => {
+    actionsRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, []);
   // A versão é a do momento em que o formulário abriu; nunca relida de `item` no envio.
   const [expectedVersion] = useState(item.version);
   const [day, setDay] = useState("");
@@ -112,20 +117,20 @@ function CorrectionForm({ item, context, onCancel, onDone }: { readonly item: Pr
 
   return (
     <div className="pat-ab-detail-content">
-      <div className="nt-form nt-form--reap">
-        <Input label="Novo prazo" type="date" value={day} onChange={(event) => setDay(event.target.value)} required />
-        <div className="ui-field">
-          <span>Prazo atual</span>
-          <strong>{formatInstantDate(item.dueAt)}</strong>
-        </div>
-        <label className="ui-field nt-form__largo">
+      <div className="nt-form">
+        <label className="ui-field">
           <span>Motivo</span>
           <textarea className="ui-input" rows={2} maxLength={REASON_MAX} placeholder="ex.: termo retificado" value={reason} onChange={(event) => setReason(event.target.value)} required />
           <small>{`${trimmed.length}/${REASON_MAX} caracteres · mínimo ${REASON_MIN}`}</small>
         </label>
-        <p className="nt-dica nt-form__largo">O novo prazo vale até o fim do dia escolhido. A correção fica registrada com o motivo.</p>
+        <Input label="Novo prazo" type="date" value={day} onChange={(event) => setDay(event.target.value)} required />
+        <div className="ui-field">
+          <span>Prazo atual</span>
+          <strong>{formatInstantDate(item.dueAt)}</strong>
+          <small>O novo prazo vale até o fim do dia escolhido.</small>
+        </div>
       </div>
-      <div className="pat-ab-detail-actions">
+      <div className="pat-ab-detail-actions" ref={actionsRef}>
         <button type="button" className="pat-btn pat-btn--primary" disabled={!canSubmit} aria-busy={busy || undefined} onClick={() => void submit()}>
           <Check size={14} aria-hidden="true" />
           Salvar o novo prazo
