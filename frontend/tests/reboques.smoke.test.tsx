@@ -116,6 +116,9 @@ function respond(url: string, init?: RequestInit): Response {
   if (init?.method === "POST" || init?.method === "PATCH") {
     return jsonResponse(PROVIDER_VEHICLE_SINGLE);
   }
+  if (url === "/api/v1/provider-vehicles/pveh-1") {
+    return jsonResponse(PROVIDER_VEHICLE_SINGLE);
+  }
   return jsonResponse({ items: [], pagination: { limit: 20, offset: 0, total: 0 } });
 }
 
@@ -149,12 +152,13 @@ test("[CA-03] CRUD usa o recurso provider-vehicles e suppliers", async () => {
   const context = { token: "tok", tenantId: "ten-industrial-01", role: "Gestor Operacional", permissions };
 
   await withFetchStub(async (calls) => {
-    const { createReboque, listReboquesFromApi, updateReboque } = await import(
+    const { createReboque, getReboque, listReboquesFromApi, updateReboque } = await import(
       "../src/modules/fleet/reboques/reboques.service"
     );
     const { listSuppliersFromApi } = await import("../src/modules/registry/suppliers/suppliers.service");
 
     await listReboquesFromApi(context, {});
+    const detail = await getReboque(context, "pveh-1");
     await createReboque(context, {
       plate: "AAA1B23",
       kind: "RAMPA",
@@ -169,6 +173,11 @@ test("[CA-03] CRUD usa o recurso provider-vehicles e suppliers", async () => {
       calls.some((call) => call.url === "/api/v1/provider-vehicles" && call.init?.method === "GET"),
       "listagem usa GET /provider-vehicles",
     );
+    assert.ok(
+      calls.some((call) => call.url === "/api/v1/provider-vehicles/pveh-1" && call.init?.method === "GET"),
+      "detalhe e edição usam GET /provider-vehicles/:id",
+    );
+    assert.equal(detail?.authorizedUntil, "2027-01-31");
     assert.ok(
       calls.some((call) => call.url === "/api/v1/provider-vehicles" && call.init?.method === "POST"),
       "criacao usa POST /provider-vehicles",

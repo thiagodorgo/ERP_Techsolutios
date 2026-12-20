@@ -27,12 +27,11 @@ export function ReboqueFormModal({ reboque, context, onClose, onSaved }: Props) 
   const isEdit = Boolean(reboque);
   const suppliers = useSuppliers(STABLE_SUPPLIER_FILTERS);
 
-  // O DTO de lista não expõe `authorizedUntil` nem `branchId`; na edição, a vigência parte vazia
-  // (o backend mantém o valor atual quando omitido, mas aqui enviamos sempre o payload completo).
+  // A página resolve o DTO único antes de editar; por isso a vigência atual chega preenchida.
   const [plate, setPlate] = useState(reboque?.plate ?? "");
   const [kind, setKind] = useState(reboque?.kind ?? "");
   const [isActive, setIsActive] = useState<boolean>(reboque?.isActive ?? true);
-  const [authorizedUntil, setAuthorizedUntil] = useState("");
+  const [authorizedUntil, setAuthorizedUntil] = useState(reboque?.authorizedUntil?.slice(0, 10) ?? "");
   const [supplierId, setSupplierId] = useState(reboque?.supplierId ?? "");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);

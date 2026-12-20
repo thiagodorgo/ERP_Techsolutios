@@ -1,0 +1,98 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import { signAccessToken } from "../src/modules/auth/index.js";
+import { CoreSaasRegistry } from "../src/modules/core-saas/services/core-saas.service.js";
+import { MemoryCoreSaasAdapter } from "../src/modules/core-saas/services/memory-core-saas.adapter.js";
+import { InMemoryCoreSaasStore } from "../src/modules/core-saas/store/core-saas.store.js";
+import { getMemorySupplierRepositoryForTests } from "../src/modules/suppliers/supplier.service.js";
+
+process.env.LOG_LEVEL = "silent";
+process.env.JWT_SECRET = "dev-only-change-me";
+process.env.JWT_EXPIRES_IN = "15m";
+
+const { createApp } = await import("../src/app.js");
+
+test("B-LEG-M09-07: supervisor legado com create cria reboque pela tela", async (t) => {
+  const service = new CoreSaasRegistry(new InMemoryCoreSaasStore());
+  const tenant = service.createTenant({ name: "Organização de teste", modules: ["patios"] } as never);
+  const user = service.createUser({
+    tenantId: tenant.id,
+    name: "Supervisor de teste",
+    email: "supervisor-reboques@example.test",
+    roles: ["legacy_yard_supervisor"],
+  } as never);
+  const token = await signAccessToken({
+    user_id: user.id,
+    tenant_id: tenant.id,
+    email: user.email,
+    roles: ["legacy_yard_supervisor"],
+  } as never);
+  getMemorySupplierRepositoryForTests().accessDirectory.grant(tenant.id, user.id, { type: "ORGANIZATION", resourceId: null });
+  const server = createApp(new MemoryCoreSaasAdapter(service)).listen(0, "127.0.0.1");
+  await new Promise<void>((resolve) => server.once("listening", resolve));
+  t.after(() => server.close());
+
+  const address = server.address();
+  assert.ok(address && typeof address === "object");
+  const response = await fetch(`http://127.0.0.1:${address.port}/api/v1/provider-vehicles`, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${token}`,
+      "content-type": "application/json",
+      "x-screen-path": "/cadastros/reboques",
+    },
+    body: JSON.stringify({ plate: "TST1A23", kind: "RAMPA" }),
+  });
+
+  const created = await response.json() as { data?: { id?: string } };
+  assert.equal(response.status, 201, JSON.stringify(created));
+  assert.ok(created.data?.id);
+
+  const patched = await fetch(`http://127.0.0.1:${address.port}/api/v1/provider-vehicles/${created.data.id}`, {
+    method: "PATCH",
+    headers: {
+      authorization: `Bearer ${token}`,
+      "content-type": "application/json",
+      "x-screen-path": "/cadastros/reboques",
+    },
+    body: JSON.stringify({ isActive: false }),
+  });
+  assert.equal(patched.status, 200, JSON.stringify(await patched.json()));
+});
+
+test("B-LEG-M09-07: complemento sem chave da tela continua fail-closed", async (t) => {
+  const service = new CoreSaasRegistry(new InMemoryCoreSaasStore());
+  const tenant = service.createTenant({ name: "Organização de teste", modules: ["patios"] } as never);
+  const user = service.createUser({
+    tenantId: tenant.id,
+    name: "Complemento de teste",
+    email: "complemento-reboques@example.test",
+    roles: ["legacy_complement_transport_authorizations"],
+  } as never);
+  const token = await signAccessToken({
+    user_id: user.id,
+    tenant_id: tenant.id,
+    email: user.email,
+    roles: ["legacy_complement_transport_authorizations"],
+  } as never);
+  const server = createApp(new MemoryCoreSaasAdapter(service)).listen(0, "127.0.0.1");
+  await new Promise<void>((resolve) => server.once("listening", resolve));
+  t.after(() => server.close());
+
+  const address = server.address();
+  assert.ok(address && typeof address === "object");
+  const response = await fetch(`http://127.0.0.1:${address.port}/api/v1/provider-vehicles`, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${token}`,
+      "content-type": "application/json",
+      "x-screen-path": "/cadastros/reboques",
+    },
+    body: JSON.stringify({ plate: "TST9Z87", kind: "RAMPA" }),
+  });
+  const body = await response.json() as { error?: { reason?: string } };
+
+  assert.equal(response.status, 403);
+  assert.equal(body.error?.reason, "screen_permission_required");
+});

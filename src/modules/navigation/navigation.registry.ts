@@ -1043,6 +1043,11 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     order: 516,
     status: "implemented",
     requiredPermissions: ["provider_vehicles:read"],
+    actionPermissions: [
+      "provider_vehicles:read",
+      "provider_vehicles:create",
+      "provider_vehicles:update",
+    ],
     requiredScreenPermissions: ["screen:registry.providerVehicles"],
     requiredModules: ["patios"],
     tenantOnly: true,

@@ -41,6 +41,8 @@ export type ReboqueItem = {
   readonly kind: string;
   readonly supplierId: string | null;
   readonly isActive: boolean;
+  /** Presente no DTO único; ausente no DTO de lista. */
+  readonly authorizedUntil?: string | null;
   readonly createdAt: string;
 };
 

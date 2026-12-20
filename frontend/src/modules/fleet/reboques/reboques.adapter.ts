@@ -68,6 +68,7 @@ function adaptReboque(input: unknown): ReboqueItem | null {
     kind: readString(item, ["kind"]) ?? "",
     supplierId: readNullableString(item, ["supplierId", "supplier_id"]),
     isActive: readBoolean(item, ["isActive", "is_active"]) ?? true,
+    authorizedUntil: readOptionalNullableString(item, ["authorizedUntil", "authorized_until"]),
     createdAt: readString(item, ["createdAt", "created_at"]) ?? new Date().toISOString(),
   };
 }
@@ -104,6 +105,13 @@ function readString(input: Record<string, unknown> | undefined, keys: readonly s
 
 function readNullableString(input: Record<string, unknown>, keys: readonly string[]): string | null {
   return readString(input, keys) ?? null;
+}
+
+function readOptionalNullableString(input: Record<string, unknown>, keys: readonly string[]): string | null | undefined {
+  for (const key of keys) {
+    if (key in input) return typeof input[key] === "string" && input[key].trim() ? input[key].trim() : null;
+  }
+  return undefined;
 }
 
 function readNumber(input: Record<string, unknown> | undefined, keys: readonly string[]): number | undefined {

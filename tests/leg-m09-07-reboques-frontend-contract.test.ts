@@ -20,6 +20,29 @@ test("B-LEG-M09-07 liga a tela, o menu e a permissão própria", async () => {
   assert.match(page, /Acesso não permitido/);
 });
 
+test("B-LEG-M09-07 classifica leitura, criação e edição na catraca da tela", async () => {
+  const registry = await read("src/modules/navigation/navigation.registry.ts");
+  const entry = registry.slice(registry.indexOf('id: "registry.providerVehicles"'), registry.indexOf('id: "registry.teams"'));
+
+  assert.match(entry, /actionPermissions:\s*\[\s*"provider_vehicles:read",\s*"provider_vehicles:create",\s*"provider_vehicles:update",?\s*\]/);
+});
+
+test("B-LEG-M09-07 mostra KPIs clicáveis, validade do GET único e affordances corretas", async () => {
+  const [page, modal] = await Promise.all([
+    read("frontend/src/modules/fleet/reboques/pages/ReboquesPage.tsx"),
+    read("frontend/src/modules/fleet/reboques/components/ReboqueFormModal.tsx"),
+  ]);
+
+  assert.match(page, /\bKpiStatCard\b/);
+  assert.equal(page.match(/<KpiStatCard\b/g)?.length, 4);
+  assert.match(page, /summaryFilter === "active"[\s\S]*onClick=/);
+  assert.match(page, /\bgetReboque\b/);
+  assert.match(page, /label="Autorizado até"/);
+  assert.match(page, /<Pencil size=\{14\}/);
+  assert.match(page, /placeholder="Buscar reboques…"/);
+  assert.match(modal, /reboque\?\.authorizedUntil/);
+});
+
 test("B-LEG-M09-07 usa somente tokens para cores novas", async () => {
   const files = await Promise.all([
     read("frontend/src/modules/fleet/reboques/pages/ReboquesPage.tsx"),
