@@ -67,6 +67,10 @@ const SUPPLIERS_WORKSHOP_BORN_BLOCKED: readonly string[] = ["suppliers:workshop"
 // DEFAULT_ADMIN_PERMISSIONS, nenhum dos três administradores as deriva; só concessão explícita por pessoa.
 const PURCHASE_QUOTE_KEYS_BORN_BLOCKED: readonly string[] = ["purchase_quotes:read", "purchase_quotes:create", "purchase_quotes:approve"];
 
+// B-J4-FINANCEIRO-DIA — `financial_entries:reverse` foi deliberadamente retirada de super_admin e
+// platform_admin; tenant_admin conserva a chave. Esta exceção fecha só essa retirada no guarda de herança.
+const FINANCIAL_REVERSE_PLATFORM_EXCEPTION: readonly string[] = ["financial_entries:reverse"];
+
 const expectedSuperAdmin = withoutFleetScreens(
   withoutBlocked([...catalog()]).filter(
     (key) =>
@@ -77,6 +81,7 @@ const expectedSuperAdmin = withoutFleetScreens(
         ...LEGACY_MEDIA_UPLOAD_TENANT_ONLY,
         ...SUPPLIERS_WORKSHOP_BORN_BLOCKED,
         ...PURCHASE_QUOTE_KEYS_BORN_BLOCKED,
+        ...FINANCIAL_REVERSE_PLATFORM_EXCEPTION,
       ].includes(key),
   ),
 );
@@ -183,6 +188,7 @@ test("B-LEG-M11-07 herancaAdmM1107: tenant_admin ∪ platform:* === platform_adm
     ...ROLE_PERMISSIONS.platform_admin,
     ...PRESENTATION_ADMIN_BORN_BLOCKED,
     ...LEGACY_MEDIA_UPLOAD_TENANT_ONLY,
+    ...FINANCIAL_REVERSE_PLATFORM_EXCEPTION,
   ]);
   assert.deepEqual(sorted(union), sorted(platformPlusBlocked));
 
@@ -191,6 +197,7 @@ test("B-LEG-M11-07 herancaAdmM1107: tenant_admin ∪ platform:* === platform_adm
     ...PRESENTATION_ADMIN_BORN_BLOCKED,
     ...LEGACY_IMPORT_WRITE_EXCEPTION,
     ...LEGACY_MEDIA_UPLOAD_TENANT_ONLY,
+    ...FINANCIAL_REVERSE_PLATFORM_EXCEPTION,
   ]);
   assert.deepEqual(sorted(union), sorted(superPlusBlocked));
 });
