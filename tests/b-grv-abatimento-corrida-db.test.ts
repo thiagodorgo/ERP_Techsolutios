@@ -204,12 +204,17 @@ if (!connectionString) {
       service.payTitle(s.actor, s.titleId, request),
       service.payTitle(s.actor, s.titleId, request),
     ]);
-    const winners = outcomes.filter((result) => result.status === "fulfilled");
+    const winners = outcomes.filter(
+      (result): result is PromiseFulfilledResult<{ id: string }> => result.status === "fulfilled",
+    );
     const losers = outcomes.filter((result): result is PromiseRejectedResult => result.status === "rejected");
     assert.equal(winners.length, 1);
     assert.equal(losers.length, 1);
     assert.equal((losers[0]!.reason as { statusCode?: number }).statusCode, 409);
     assert.equal((losers[0]!.reason as { reason?: string }).reason, "duplicate_payment");
+    const loserDetails = (losers[0]!.reason as { details?: { replayed?: boolean; entry?: { id?: string } } }).details;
+    assert.equal(loserDetails?.replayed, true);
+    assert.equal(loserDetails?.entry?.id, winners[0]!.value.id);
     const final = await snapshot(h.admin, s.tenantId, s.titleId);
     assert.equal(final.entries.length, 1);
     assert.equal(final.abatements.length, 1);
