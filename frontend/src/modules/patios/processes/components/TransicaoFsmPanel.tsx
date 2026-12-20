@@ -60,13 +60,15 @@ export function TransicaoFsmPanel({
           title="Somente leitura"
           detail="Você não tem permissão para alterar o estado deste processo de custódia."
         />
-      ) : holdActive ? (
-        <EmptyState title="Bloqueio ativo" detail="Use Levantar bloqueio, em Atos do processo." />
       ) : actions.length === 0 ? (
-        <EmptyState
-          title="Nenhuma transição disponível"
-          detail="Não há ação de custódia habilitada a partir do estado atual do processo."
-        />
+        holdActive ? (
+          <EmptyState title="Bloqueio ativo" detail="Use Levantar bloqueio, em Atos do processo." />
+        ) : (
+          <EmptyState
+            title="Nenhuma transição disponível"
+            detail="Não há ação de custódia habilitada a partir do estado atual do processo."
+          />
+        )
       ) : (
         <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
           {error ? (
