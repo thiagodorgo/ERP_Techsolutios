@@ -88,7 +88,7 @@ if (!connectionString) {
     };
   }
 
-  async function runtimeFor(client: PrismaClient, failAbatement = false) {
+  async function runtimeFor(client: PrismaClient, failAbatement = false, beforeUow?: () => Promise<void>) {
     const [entries, entryPrisma, titles, titlePrisma, uow, abatements] = await Promise.all([
       import("../src/modules/financial-entries/financial-entry.service.js"),
       import("../src/modules/financial-entries/financial-entry-prisma.repository.js"),
@@ -106,6 +106,7 @@ if (!connectionString) {
       async () => new uow.PrismaFinancialUnitOfWork(client),
     );
     const resolveUow = async () => {
+      await beforeUow?.();
       const real = new uow.PrismaFinancialUnitOfWork(client);
       if (!failAbatement) return real;
       return {
@@ -188,7 +189,16 @@ if (!connectionString) {
   test("baixa abatida concorrente do mesmo ator tem um vencedor e um replay", async () => {
     const h = await harness();
     const s = await seed(h.admin, "t05");
-    const { service } = await runtimeFor(h.role.client);
+    let arrivals = 0;
+    let release!: () => void;
+    const bothPrechecksFinished = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const { service } = await runtimeFor(h.role.client, false, async () => {
+      arrivals += 1;
+      if (arrivals === 2) release();
+      await bothPrechecksFinished;
+    });
     const request = body(s, randomUUID());
     const outcomes = await Promise.allSettled([
       service.payTitle(s.actor, s.titleId, request),
@@ -246,6 +256,10 @@ if (!connectionString) {
   test("restorePaymentGuarded recusa abatimento maior que o do título (0 linhas, sem erro)", async () => {
     const h = await harness();
     const s = await seed(h.admin, "t08c");
+    await h.admin.financialTitle.update({
+      where: { id: s.titleId },
+      data: { status: "partially_paid", paid_amount: 1 },
+    });
     const { titleRepository } = await runtimeFor(h.role.client);
     const restored = await titleRepository.restorePaymentGuarded({
       tenantId: s.tenantId,
@@ -256,8 +270,8 @@ if (!connectionString) {
     });
     assert.equal(restored, undefined);
     assert.deepEqual((await snapshot(h.admin, s.tenantId, s.titleId)).title, {
-      status: "open",
-      paid: "0.00",
+      status: "partially_paid",
+      paid: "1.00",
       abatement: "0.00",
     });
   });
