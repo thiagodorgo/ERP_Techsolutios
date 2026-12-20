@@ -38,7 +38,7 @@ void main() {
       final result = await provider.currentLocation();
 
       expect(result.isAvailable, isFalse);
-      expect(result.safeMessage, contains('Servico de localizacao desligado'));
+      expect(result.safeMessage, contains('Serviço de localização desligado'));
       expect(port.currentPositionCalls, 0);
     });
 
@@ -78,7 +78,7 @@ void main() {
       final result = await _provider(port, accepted: true).currentLocation();
 
       expect(result.isAvailable, isFalse);
-      expect(result.safeMessage, contains('Permissao de localizacao negada'));
+      expect(result.safeMessage, contains('Permissão de localização negada'));
       expect(result.safeMessage, isNot(contains('-23.')));
     });
 
@@ -89,7 +89,7 @@ void main() {
       final result = await _provider(port, accepted: true).currentLocation();
 
       expect(result.isAvailable, isFalse);
-      expect(result.safeMessage, contains('configuracoes'));
+      expect(result.safeMessage, contains('configurações'));
       expect(port.requestPermissionCalls, 0);
       expect(port.currentPositionCalls, 0);
     });
@@ -169,7 +169,7 @@ void main() {
       await tester.pumpWidget(_cardApp(deviceProvider: provider));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('Enviar localizacao agora'));
+      await tester.tap(find.text('Enviar localização agora'));
       await tester.pumpAndSettle();
 
       expect(provider.currentLocationCalls, 1);
@@ -302,7 +302,7 @@ void main() {
 
         final result = await provider.currentLocation();
 
-        expect(result.safeMessage, contains('configuracoes'));
+        expect(result.safeMessage, contains('configurações'));
         expect(result.safeMessage, isNot(contains('-23.')));
         expect(result.safeMessage, isNot(contains('tenant')));
       },

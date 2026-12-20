@@ -82,6 +82,7 @@ const ESCRITAS_CONGELADAS: ReadonlyMap<string, { readonly count: number; readonl
   ["san3-04a-menu-com-permissoes-do-banco-db.test.ts", { count: 1, reason: PAPEL_DE_ORGANIZACAO_PELO_ID }],
   ["auction-reclaim-migration-drill-db.test.ts", { count: 1, reason: DRILL_INSERE_SE_FALTAR }],
   ["b-grv-migracao-midia-migration-drill-db.test.ts", { count: 1, reason: DRILL_EM_BASE_PROPRIA }],
+  ["b-frota-dano-aprovacao-migration-drill-db.test.ts", { count: 1, reason: DRILL_EM_BASE_PROPRIA }],
   ["b-leg-m02-06b-permissions-migration-drill-db.test.ts", { count: 1, reason: DRILL_INSERE_SE_FALTAR }],
   ["b-leg-m07-04-permissions-migration-drill-db.test.ts", { count: 1, reason: DRILL_INSERE_SE_FALTAR }],
   ["b-leg-m08-05p-permissions-migration-drill-db.test.ts", { count: 1, reason: DRILL_INSERE_SE_FALTAR }],

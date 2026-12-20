@@ -1,263 +1,379 @@
 import 'package:flutter/material.dart';
 
+import 'ps_cores.dart';
+
+/// B-APP-TEMAS — a fábrica do `ThemeData` dos três temas do app de campo.
+///
+/// Toda cor vem de [PsCores] (a tabela aprovada); esta classe só a liga aos
+/// componentes do Material 3. Não há mais cor solta aqui: quem precisa de cor
+/// usa `context.psCores` ou o `ColorScheme`.
 class ErpMobileTheme {
   const ErpMobileTheme._();
 
-  // Brand palette — alinhada ao protótipo (screen-refs/mobile)
-  static const primary = Color(0xFF2563EB); // azul ativo/primário
-  static const primaryDark = Color(0xFF1D4ED8);
-  static const accent = Color(0xFF2563EB);
-  static const surface = Color(0xFFFFFFFF);
-  static const success = Color(0xFF059669);
-  static const warning = Color(0xFFD97706);
-  static const danger = Color(0xFFDC2626);
-  static const info = Color(0xFF2563EB);
-  static const pending = Color(0xFF7C3AED);
+  /// Claro (dia) — o padrão de fábrica.
+  static ThemeData light() => _build(PsCores.claro, Brightness.light);
 
-  // Tokens do protótipo (usados diretamente pelo mobile_kit para fidelidade)
-  static const navy = Color(0xFF0D1B2A); // header escuro (Início)
-  static const navy2 = Color(0xFF16324A); // fim do gradiente do header
-  static const pageBg = Color(0xFFF1F5F9); // fundo de página
-  static const cardBorder = Color(0xFFE2E8F0);
-  static const ink = Color(0xFF0F172A); // texto forte
-  static const inkMuted = Color(0xFF64748B); // texto secundário
-  static const inkFaint = Color(0xFF94A3B8); // texto terciário/labels
-  static const purple = Color(0xFF7C3AED);
+  /// Escuro (noite).
+  static ThemeData dark() => _build(PsCores.escuro, Brightness.dark);
 
-  // Tinta de texto sobre as faixas claras de atenção e de erro, em AA. O texto
-  // no próprio [warning] ou [danger] sobre o fundo a 10 % fica abaixo de 4,5:1.
-  static const warningInk = Color(0xFF92400E);
-  static const dangerInk = Color(0xFFB91C1C);
+  /// Alto contraste: borda branca de 2 dp, foco amarelo de 3 dp, peso mínimo
+  /// 500, sem sombra, degradê, transparência nem animação decorativa.
+  static ThemeData highContrast() =>
+      _build(PsCores.altoContrasteCores, Brightness.dark);
 
-  // Dark palette
-  static const _darkBg = Color(0xFF0E1922);
-  static const _darkSurface = Color(0xFF182533);
-  static const _darkPrimary = Color(0xFF1AADDB);
-  static const _darkOnSurface = Color(0xFFD0E8F5);
+  /// O texto forte do Claro, para os testes de fidelidade que já comparavam
+  /// com a cor de texto do tema (as telas leem `context.psCores.texto`).
+  static Color get ink => PsCores.claro.texto;
 
-  // High-contrast palette (WCAG AAA on black)
-  static const _hcPrimary = Color(0xFF00E5FF);
-  static const _hcError = Color(0xFFFF5252);
-  static const _hcSuccess = Color(0xFF69FF47);
+  /// O texto de apoio do Claro, nas mesmas condições de [ink].
+  static Color get inkFaint => PsCores.claro.textoMudo;
 
-  static ThemeData light() {
-    final scheme = ColorScheme.fromSeed(
-      seedColor: primary,
-      primary: primary,
-      secondary: accent,
-      surface: surface,
-      error: danger,
+  static ThemeData _build(PsCores c, Brightness brightness) {
+    final hc = c.altoContraste;
+    final scheme = ColorScheme(
+      brightness: brightness,
+      primary: c.acao,
+      onPrimary: c.sobreAcao,
+      primaryContainer: c.acao,
+      onPrimaryContainer: c.sobreAcao,
+      secondary: c.link,
+      onSecondary: c.superficie,
+      secondaryContainer: c.superficie2,
+      onSecondaryContainer: c.texto,
+      tertiary: c.informacao,
+      onTertiary: c.superficie,
+      error: c.erro,
+      onError: brightness == Brightness.light ? c.superficie : c.sobreAcao,
+      errorContainer: c.erroFundo,
+      onErrorContainer: c.erro,
+      surface: c.superficie,
+      onSurface: c.texto,
+      onSurfaceVariant: c.textoMudo,
+      surfaceTint: c.superficie,
+      surfaceContainerLowest: c.superficie,
+      surfaceContainerLow: c.superficie,
+      surfaceContainer: c.superficie,
+      surfaceContainerHigh: c.superficie2,
+      surfaceContainerHighest: c.superficie2,
+      outline: c.borda,
+      outlineVariant: c.borda,
+      inverseSurface: c.cabecalho,
+      onInverseSurface: c.sobreCabecalho,
+      inversePrimary: c.acao,
     );
+
+    final radius10 = BorderRadius.circular(10);
+    final focusSide = BorderSide(color: c.acao, width: hc ? 3 : 2);
+    TextStyle w(FontWeight weight) => TextStyle(fontWeight: c.peso(weight));
+
+    WidgetStateProperty<BorderSide?> outlinedSide(Color color) =>
+        WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.focused)) return focusSide;
+          if (states.contains(WidgetState.disabled)) return c.lado;
+          return BorderSide(color: color, width: hc ? 2 : 1);
+        });
+
+    final body = c.peso(FontWeight.w400);
 
     return ThemeData(
       colorScheme: scheme,
       useMaterial3: true,
-      scaffoldBackgroundColor: pageBg,
-      appBarTheme: const AppBarTheme(
+      brightness: brightness,
+      extensions: <ThemeExtension<dynamic>>[c],
+      scaffoldBackgroundColor: c.fundo,
+      canvasColor: c.fundo,
+      dividerColor: c.borda,
+      focusColor: c.superficie2,
+      splashFactory: hc ? NoSplash.splashFactory : null,
+      appBarTheme: AppBarTheme(
         centerTitle: false,
-        backgroundColor: Colors.white,
-        foregroundColor: ink,
+        backgroundColor: c.cabecalho,
+        foregroundColor: c.sobreCabecalho,
+        surfaceTintColor: c.cabecalho,
         elevation: 0,
+        scrolledUnderElevation: 0,
+        shape: Border(
+          bottom: BorderSide(color: c.cabecalhoBorda, width: c.larguraBorda),
+        ),
       ),
       cardTheme: CardThemeData(
         elevation: 0,
-        color: Colors.white,
+        color: c.superficie,
+        surfaceTintColor: c.superficie,
         margin: const EdgeInsets.symmetric(vertical: 6),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(14),
-          side: const BorderSide(color: cardBorder),
+          side: hc
+              ? BorderSide(color: c.borda, width: 2)
+              : BorderSide(color: c.borda),
         ),
       ),
+      dividerTheme: DividerThemeData(color: c.borda, thickness: c.larguraBorda),
+      iconTheme: IconThemeData(color: c.texto),
       filledButtonTheme: FilledButtonThemeData(
-        style: FilledButton.styleFrom(
-          minimumSize: const Size.fromHeight(44),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+        style: ButtonStyle(
+          backgroundColor: WidgetStateProperty.resolveWith(
+            (s) => s.contains(WidgetState.disabled) ? c.superficie2 : c.acao,
+          ),
+          foregroundColor: WidgetStateProperty.resolveWith(
+            (s) => s.contains(WidgetState.disabled) ? c.textoMudo : c.sobreAcao,
+          ),
+          minimumSize: const WidgetStatePropertyAll(Size(48, 48)),
+          shape: WidgetStatePropertyAll(
+            RoundedRectangleBorder(borderRadius: radius10),
+          ),
+          side: WidgetStateProperty.resolveWith(
+            (s) => s.contains(WidgetState.focused)
+                ? BorderSide(color: c.texto, width: hc ? 3 : 2)
+                : null,
+          ),
+          textStyle: WidgetStatePropertyAll(w(FontWeight.w700)),
+        ),
+      ),
+      elevatedButtonTheme: ElevatedButtonThemeData(
+        style: ElevatedButton.styleFrom(
+          backgroundColor: c.acao,
+          foregroundColor: c.sobreAcao,
+          elevation: 0,
+          minimumSize: const Size(48, 48),
+          shape: RoundedRectangleBorder(borderRadius: radius10),
+          textStyle: w(FontWeight.w700),
         ),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
-        style: OutlinedButton.styleFrom(
-          minimumSize: const Size.fromHeight(44),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+        style: ButtonStyle(
+          foregroundColor: WidgetStatePropertyAll(c.texto),
+          minimumSize: const WidgetStatePropertyAll(Size(48, 48)),
+          shape: WidgetStatePropertyAll(
+            RoundedRectangleBorder(borderRadius: radius10),
+          ),
+          side: outlinedSide(c.texto),
+          textStyle: WidgetStatePropertyAll(w(FontWeight.w600)),
+        ),
+      ),
+      textButtonTheme: TextButtonThemeData(
+        style: ButtonStyle(
+          foregroundColor: WidgetStatePropertyAll(c.link),
+          minimumSize: const WidgetStatePropertyAll(Size(48, 48)),
+          side: WidgetStateProperty.resolveWith(
+            (s) => s.contains(WidgetState.focused) ? focusSide : null,
+          ),
+          textStyle: WidgetStatePropertyAll(
+            TextStyle(
+              fontWeight: c.peso(FontWeight.w600),
+              decoration: hc ? TextDecoration.underline : null,
+            ),
+          ),
+        ),
+      ),
+      iconButtonTheme: IconButtonThemeData(
+        style: ButtonStyle(
+          minimumSize: const WidgetStatePropertyAll(Size(48, 48)),
+          side: WidgetStateProperty.resolveWith(
+            (s) => s.contains(WidgetState.focused) ? focusSide : null,
+          ),
         ),
       ),
       inputDecorationTheme: InputDecorationTheme(
-        border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-      ),
-      textTheme: const TextTheme(
-        titleLarge: TextStyle(fontWeight: FontWeight.w800),
-        titleMedium: TextStyle(fontWeight: FontWeight.w700),
-        titleSmall: TextStyle(fontWeight: FontWeight.w700),
-        labelMedium: TextStyle(fontWeight: FontWeight.w700),
-      ),
-    );
-  }
-
-  static ThemeData dark() {
-    final scheme = ColorScheme.fromSeed(
-      seedColor: _darkPrimary,
-      brightness: Brightness.dark,
-      primary: _darkPrimary,
-      secondary: accent,
-      surface: _darkSurface,
-      error: const Color(0xFFE57373),
-      onSurface: _darkOnSurface,
-    );
-
-    return ThemeData(
-      colorScheme: scheme,
-      useMaterial3: true,
-      brightness: Brightness.dark,
-      scaffoldBackgroundColor: _darkBg,
-      appBarTheme: AppBarTheme(
-        centerTitle: false,
-        backgroundColor: _darkBg,
-        foregroundColor: _darkOnSurface,
-        elevation: 0,
-      ),
-      cardTheme: CardThemeData(
-        elevation: 0,
-        color: _darkSurface,
-        margin: const EdgeInsets.symmetric(vertical: 6),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(8),
-          side: const BorderSide(color: Color(0xFF2A3D50)),
-        ),
-      ),
-      filledButtonTheme: FilledButtonThemeData(
-        style: FilledButton.styleFrom(
-          minimumSize: const Size.fromHeight(44),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-        ),
-      ),
-      outlinedButtonTheme: OutlinedButtonThemeData(
-        style: OutlinedButton.styleFrom(
-          minimumSize: const Size.fromHeight(44),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-        ),
-      ),
-      inputDecorationTheme: InputDecorationTheme(
-        border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-      ),
-      textTheme: const TextTheme(
-        titleLarge: TextStyle(fontWeight: FontWeight.w800),
-        titleMedium: TextStyle(fontWeight: FontWeight.w700),
-        titleSmall: TextStyle(fontWeight: FontWeight.w700),
-        labelMedium: TextStyle(fontWeight: FontWeight.w700),
-      ),
-    );
-  }
-
-  static ThemeData highContrast() {
-    const bg = Colors.black;
-    const fg = Colors.white;
-
-    final scheme = ColorScheme(
-      brightness: Brightness.dark,
-      primary: _hcPrimary,
-      onPrimary: Colors.black,
-      secondary: _hcSuccess,
-      onSecondary: Colors.black,
-      error: _hcError,
-      onError: Colors.black,
-      surface: bg,
-      onSurface: fg,
-    );
-
-    return ThemeData(
-      colorScheme: scheme,
-      useMaterial3: true,
-      brightness: Brightness.dark,
-      scaffoldBackgroundColor: bg,
-      appBarTheme: const AppBarTheme(
-        centerTitle: false,
-        backgroundColor: bg,
-        foregroundColor: fg,
-        elevation: 0,
-      ),
-      cardTheme: CardThemeData(
-        elevation: 0,
-        color: bg,
-        margin: const EdgeInsets.symmetric(vertical: 6),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(8),
-          side: const BorderSide(color: fg, width: 1.5),
-        ),
-      ),
-      filledButtonTheme: FilledButtonThemeData(
-        style: FilledButton.styleFrom(
-          backgroundColor: _hcPrimary,
-          foregroundColor: Colors.black,
-          minimumSize: const Size.fromHeight(44),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-          side: const BorderSide(color: fg),
-        ),
-      ),
-      outlinedButtonTheme: OutlinedButtonThemeData(
-        style: OutlinedButton.styleFrom(
-          foregroundColor: _hcPrimary,
-          minimumSize: const Size.fromHeight(44),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-          side: const BorderSide(color: _hcPrimary, width: 2),
-        ),
-      ),
-      inputDecorationTheme: InputDecorationTheme(
-        border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+        filled: true,
+        fillColor: c.superficie,
+        labelStyle: TextStyle(color: c.textoMudo),
+        floatingLabelStyle: TextStyle(color: c.texto),
+        hintStyle: TextStyle(color: c.textoMudo),
+        helperStyle: TextStyle(color: c.textoMudo),
+        errorStyle: TextStyle(color: c.erro),
+        prefixIconColor: c.textoMudo,
+        suffixIconColor: c.textoMudo,
+        border: OutlineInputBorder(borderRadius: radius10, borderSide: c.lado),
         enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(8),
-          borderSide: const BorderSide(color: fg, width: 1.5),
+          borderRadius: radius10,
+          borderSide: c.lado,
         ),
         focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(8),
-          borderSide: const BorderSide(color: _hcPrimary, width: 2),
+          borderRadius: radius10,
+          borderSide: BorderSide(color: hc ? c.acao : c.texto, width: 2),
         ),
-        labelStyle: const TextStyle(color: fg),
+        errorBorder: OutlineInputBorder(
+          borderRadius: radius10,
+          borderSide: BorderSide(color: c.erro, width: c.larguraBorda),
+        ),
+        focusedErrorBorder: OutlineInputBorder(
+          borderRadius: radius10,
+          borderSide: BorderSide(color: c.erro, width: 2),
+        ),
       ),
-      iconTheme: const IconThemeData(color: fg),
-      textTheme: const TextTheme(
-        bodyLarge: TextStyle(color: fg),
-        bodyMedium: TextStyle(color: fg),
-        bodySmall: TextStyle(color: fg),
-        titleLarge: TextStyle(color: fg, fontWeight: FontWeight.w800),
-        titleMedium: TextStyle(color: fg, fontWeight: FontWeight.w700),
-        titleSmall: TextStyle(color: fg, fontWeight: FontWeight.w700),
-        labelMedium: TextStyle(color: fg, fontWeight: FontWeight.w700),
+      navigationBarTheme: NavigationBarThemeData(
+        backgroundColor: c.cabecalho,
+        surfaceTintColor: c.cabecalho,
+        indicatorColor: c.acao,
+        elevation: 0,
+        iconTheme: WidgetStateProperty.resolveWith(
+          (s) => IconThemeData(
+            size: 24,
+            color: s.contains(WidgetState.selected)
+                ? c.sobreAcao
+                : c.sobreCabecalho,
+          ),
+        ),
+        labelTextStyle: WidgetStateProperty.resolveWith(
+          (s) => TextStyle(
+            fontSize: 12,
+            color: c.sobreCabecalho,
+            fontWeight: s.contains(WidgetState.selected)
+                ? FontWeight.w700
+                : c.peso(FontWeight.w600),
+          ),
+        ),
+      ),
+      bottomNavigationBarTheme: BottomNavigationBarThemeData(
+        backgroundColor: c.cabecalho,
+        selectedItemColor: c.acao,
+        unselectedItemColor: c.sobreCabecalho,
+        elevation: 0,
+      ),
+      chipTheme: ChipThemeData(
+        backgroundColor: c.superficie2,
+        selectedColor: c.acao,
+        labelStyle: TextStyle(
+          color: c.texto,
+          fontWeight: c.peso(FontWeight.w600),
+        ),
+        secondaryLabelStyle: TextStyle(color: c.sobreAcao),
+        side: c.lado,
+        checkmarkColor: c.sobreAcao,
+      ),
+      progressIndicatorTheme: ProgressIndicatorThemeData(
+        color: c.link,
+        linearTrackColor: c.superficie2,
+        circularTrackColor: c.superficie2,
+      ),
+      checkboxTheme: CheckboxThemeData(
+        fillColor: WidgetStateProperty.resolveWith(
+          (s) => s.contains(WidgetState.selected) ? c.acao : c.superficie,
+        ),
+        checkColor: WidgetStatePropertyAll(c.sobreAcao),
+        side: BorderSide(color: c.texto, width: hc ? 2 : 1.5),
+      ),
+      radioTheme: RadioThemeData(
+        fillColor: WidgetStateProperty.resolveWith(
+          (s) => s.contains(WidgetState.selected) ? c.link : c.textoMudo,
+        ),
+      ),
+      switchTheme: SwitchThemeData(
+        thumbColor: WidgetStateProperty.resolveWith(
+          (s) => s.contains(WidgetState.selected) ? c.sobreAcao : c.textoMudo,
+        ),
+        trackColor: WidgetStateProperty.resolveWith(
+          (s) => s.contains(WidgetState.selected) ? c.acao : c.superficie2,
+        ),
+        trackOutlineColor: WidgetStatePropertyAll(c.borda),
+      ),
+      snackBarTheme: SnackBarThemeData(
+        backgroundColor: c.cabecalho,
+        contentTextStyle: TextStyle(color: c.sobreCabecalho),
+        actionTextColor: c.acao,
+        shape: hc
+            ? RoundedRectangleBorder(
+                side: c.lado,
+                borderRadius: BorderRadius.circular(8),
+              )
+            : null,
+      ),
+      dialogTheme: DialogThemeData(
+        backgroundColor: c.superficie,
+        surfaceTintColor: c.superficie,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: hc ? c.lado : BorderSide.none,
+        ),
+      ),
+      bottomSheetTheme: BottomSheetThemeData(
+        backgroundColor: c.superficie,
+        surfaceTintColor: c.superficie,
+        modalBackgroundColor: c.superficie,
+      ),
+      listTileTheme: ListTileThemeData(
+        iconColor: c.texto,
+        textColor: c.texto,
+        minTileHeight: 56,
+      ),
+      tooltipTheme: TooltipThemeData(
+        decoration: BoxDecoration(
+          color: c.cabecalho,
+          borderRadius: BorderRadius.circular(6),
+          border: hc ? Border.all(color: c.borda, width: 2) : null,
+        ),
+        textStyle: TextStyle(color: c.sobreCabecalho),
+      ),
+      textSelectionTheme: TextSelectionThemeData(
+        cursorColor: c.texto,
+        selectionHandleColor: c.link,
+        selectionColor: c.superficie2,
+      ),
+      textTheme: TextTheme(
+        bodyLarge: TextStyle(color: c.texto, fontWeight: body),
+        bodyMedium: TextStyle(color: c.texto, fontWeight: body),
+        bodySmall: TextStyle(color: c.textoMudo, fontWeight: body),
+        labelLarge: TextStyle(
+          color: c.texto,
+          fontWeight: c.peso(FontWeight.w600),
+        ),
+        labelMedium: TextStyle(color: c.texto, fontWeight: FontWeight.w700),
+        labelSmall: TextStyle(
+          color: c.textoMudo,
+          fontWeight: c.peso(FontWeight.w500),
+        ),
+        titleLarge: TextStyle(color: c.texto, fontWeight: FontWeight.w800),
+        titleMedium: TextStyle(color: c.texto, fontWeight: FontWeight.w700),
+        titleSmall: TextStyle(color: c.texto, fontWeight: FontWeight.w700),
+        headlineSmall: TextStyle(color: c.texto, fontWeight: FontWeight.w800),
+        headlineMedium: TextStyle(color: c.texto, fontWeight: FontWeight.w800),
       ),
     );
   }
 }
 
-/// Custom theme mode that extends Flutter's ThemeMode with high contrast.
-enum AppThemeMode { system, light, dark, highContrast }
+/// O tema pessoal do app de campo: exatamente três, sem "Sistema" e sem troca
+/// automática pelo horário (decisão do dono de 14/12).
+enum AppThemeMode { light, dark, highContrast }
 
 extension AppThemeModeLabel on AppThemeMode {
   String get label => switch (this) {
-    AppThemeMode.system => 'Sistema',
     AppThemeMode.light => 'Claro',
     AppThemeMode.dark => 'Escuro',
     AppThemeMode.highContrast => 'Alto contraste',
   };
 
-  /// Maps to the Flutter ThemeMode used by MaterialApp.
-  /// highContrast uses ThemeMode.light so MaterialApp picks the overridden
-  /// `theme` (which we swap to highContrast()) rather than `darkTheme`.
-  ThemeMode get flutterMode => switch (this) {
-    AppThemeMode.system => ThemeMode.system,
-    AppThemeMode.light => ThemeMode.light,
-    AppThemeMode.dark => ThemeMode.dark,
-    AppThemeMode.highContrast => ThemeMode.light,
+  /// A legenda curta do cartão (o momento do dia; o alto contraste não tem).
+  String? get caption => switch (this) {
+    AppThemeMode.light => 'dia',
+    AppThemeMode.dark => 'noite',
+    AppThemeMode.highContrast => null,
+  };
+
+  /// Os tokens do tema.
+  PsCores get cores => switch (this) {
+    AppThemeMode.light => PsCores.claro,
+    AppThemeMode.dark => PsCores.escuro,
+    AppThemeMode.highContrast => PsCores.altoContrasteCores,
   };
 
   String get storageKey => switch (this) {
-    AppThemeMode.system => 'system',
     AppThemeMode.light => 'light',
     AppThemeMode.dark => 'dark',
     AppThemeMode.highContrast => 'highContrast',
   };
 
+  /// O valor guardado → o tema. Ausente, vazio, `system` (o legado), corrompido
+  /// ou desconhecido abrem no Claro.
   static AppThemeMode fromKey(String? key) => switch (key) {
     'light' => AppThemeMode.light,
     'dark' => AppThemeMode.dark,
     'highContrast' => AppThemeMode.highContrast,
-    _ => AppThemeMode.system,
+    _ => AppThemeMode.light,
   };
+
+  /// O valor guardado é um dos três temas (o resto não migra).
+  static bool isKnownKey(String? key) =>
+      key == 'light' || key == 'dark' || key == 'highContrast';
 }

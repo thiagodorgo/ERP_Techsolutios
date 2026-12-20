@@ -1,0 +1,140 @@
+import { createHash, randomUUID } from "node:crypto";
+
+import { assertValidSplitChargeInput, calculatePlatformMarginCents, type SplitDestination } from "../subscription-billing/providers/payment/split-payment-provider.port.js";
+import type { ProviderTariff } from "../subscription-billing/providers/provider-tariff.repository.js";
+import { calculateStripeGrossUp } from "../subscription-billing/providers/provider-tariff.service.js";
+
+export type LedgerPart = Readonly<{ kind: "YARD" | "MANAGER" | "PLATFORM_MARGIN"; amountCents: number; recipientRef: string }>;
+
+export type ImpoundPaymentLedgerSnapshot = Readonly<{
+  id: string;
+  tenantId: string;
+  yardId: string;
+  intentId: string;
+  operation: string;
+  provider: "stripe";
+  externalReference: string;
+  serviceDueCents: number;
+  platformMarginPercentage: string;
+  platformMarginRateMicros: number;
+  platformMarginCents: number;
+  providerFeeCents: number;
+  amountCents: number;
+  currency: "BRL";
+  tariff: ProviderTariff;
+  chargeBusinessAt: Date;
+  requestFingerprint: string;
+  createdBy: string | null;
+  parts: readonly LedgerPart[];
+}>;
+
+export type CreateLedgerInput = Readonly<{
+  tenantId: string;
+  yardId: string;
+  intentId: string;
+  operation: string;
+  serviceDueCents: number;
+  platformMarginPercentage: string;
+  yardAmountCents: number;
+  managerAmountCents: number;
+  yardRecipientRef: string;
+  managerRecipientRef: string;
+  platformRecipientRef: string;
+  tariff: ProviderTariff;
+  chargeBusinessAt: Date;
+  createdBy: string | null;
+}>;
+
+export interface ImpoundPaymentLedgerRepository {
+  createOrReplay(snapshot: ImpoundPaymentLedgerSnapshot): Promise<{ snapshot: ImpoundPaymentLedgerSnapshot; replay: boolean }>;
+}
+
+export class ImpoundPaymentLedgerError extends Error {
+  readonly code: string;
+  readonly statusCode: number;
+  readonly reason: string;
+  constructor(statusCode: number, code: string, message: string) { super(message); this.name = "ImpoundPaymentLedgerError"; this.statusCode = statusCode; this.code = code; this.reason = code; }
+}
+
+export class ImpoundPaymentLedgerService {
+  constructor(private readonly repository: ImpoundPaymentLedgerRepository) {}
+
+  createOrReplay(input: CreateLedgerInput) {
+    return this.repository.createOrReplay(buildLedgerSnapshot(input));
+  }
+}
+
+export function buildLedgerSnapshot(input: CreateLedgerInput): ImpoundPaymentLedgerSnapshot {
+  const platformMarginCents = calculatePlatformMarginCents(input.serviceDueCents, input.platformMarginPercentage);
+  const gross = calculateStripeGrossUp({
+    serviceDueCents: input.serviceDueCents,
+    platformMarginCents,
+    fixedFeeCents: input.tariff.fixedFeeCents,
+    percentageRateMicros: input.tariff.percentageRateMicros,
+  });
+  const parts: LedgerPart[] = [
+    { kind: "YARD", amountCents: input.yardAmountCents, recipientRef: requiredServerRef(input.yardRecipientRef) },
+    { kind: "MANAGER", amountCents: input.managerAmountCents, recipientRef: requiredServerRef(input.managerRecipientRef) },
+    ...(platformMarginCents > 0 ? [{ kind: "PLATFORM_MARGIN" as const, amountCents: platformMarginCents, recipientRef: requiredServerRef(input.platformRecipientRef) }] : []),
+  ];
+  const splitDestinations: readonly SplitDestination[] = parts.map((part) => ({ role: part.kind, recipientRef: part.recipientRef, amountCents: part.amountCents }));
+  assertValidSplitChargeInput({
+    customerId: "server-resolved-ledger-customer",
+    amountCents: gross.amountCents,
+    dueDate: input.chargeBusinessAt.toISOString().slice(0, 10),
+    externalReference: "ledger-validation",
+    method: input.tariff.paymentMethod === "boleto" ? "boleto" : input.tariff.paymentMethod,
+    idempotencyKey: "ledger-validation",
+    tenantId: input.tenantId,
+    intentId: input.intentId,
+    serviceDueCents: input.serviceDueCents,
+    platformMarginPercentage: input.platformMarginPercentage,
+    providerFeeCents: gross.providerFeeCents,
+    destinations: splitDestinations,
+  });
+  const sum = parts.reduce((total, part) => total + part.amountCents, 0);
+  const snapshot = {
+    tenantId: input.tenantId,
+    yardId: input.yardId,
+    intentId: input.intentId,
+    operation: input.operation,
+    provider: "stripe" as const,
+    serviceDueCents: input.serviceDueCents,
+    platformMarginPercentage: input.platformMarginPercentage,
+    platformMarginRateMicros: percentageToMicros(input.platformMarginPercentage),
+    platformMarginCents,
+    providerFeeCents: gross.providerFeeCents,
+    amountCents: gross.amountCents,
+    currency: "BRL" as const,
+    tariff: input.tariff,
+    chargeBusinessAt: input.chargeBusinessAt,
+    createdBy: input.createdBy,
+    parts,
+  };
+  if (sum + snapshot.providerFeeCents !== snapshot.amountCents) {
+    throw new ImpoundPaymentLedgerError(422, "ledger_amount_mismatch", "Ledger parts plus provider fee must equal the charged amount.");
+  }
+  const requestFingerprint = fingerprint(snapshot);
+  return {
+    ...snapshot,
+    id: randomUUID(),
+    requestFingerprint,
+    externalReference: `pcl_${requestFingerprint.slice(0, 32)}`,
+  };
+}
+
+function fingerprint(value: object): string {
+  return createHash("sha256").update(JSON.stringify(value, (_key, item) => item instanceof Date ? item.toISOString() : item)).digest("hex");
+}
+
+function requiredServerRef(value: string): string {
+  if (typeof value !== "string" || value.trim() === "") throw new ImpoundPaymentLedgerError(422, "recipient_resolution_failed", "A server-resolved recipient is required.");
+  return value;
+}
+
+function percentageToMicros(value: string): number {
+  const match = /^(100(?:\.0{1,6})?|\d{1,2}(?:\.\d{1,6})?)$/.exec(value);
+  if (!match) throw new ImpoundPaymentLedgerError(422, "platform_margin_invalid", "Platform margin must be a canonical percentage.");
+  const [whole, fraction = ""] = value.split(".");
+  return Number(whole) * 1_000_000 + Number(fraction.padEnd(6, "0"));
+}

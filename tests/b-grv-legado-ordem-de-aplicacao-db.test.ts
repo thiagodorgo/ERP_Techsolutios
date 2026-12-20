@@ -24,8 +24,8 @@ import "dotenv/config";
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
-import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
@@ -35,15 +35,24 @@ import { pathToFileURL } from "node:url";
 import type { PrismaClient } from "@prisma/client";
 
 import { createPrismaClient } from "../src/database/pg-connection.js";
+import { buildApplyOrder } from "../scripts/migration-apply-order.mjs";
 
 const connectionString = process.env.DATABASE_URL;
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1")), "..");
 const MIGRATIONS_DIR = path.join(ROOT, "prisma", "migrations");
-const FIXTURE = path.join(ROOT, "tests", "fixtures", "migration-apply-order.json");
 
 const GRANT_MIGRATION = "20261205150000_grant_fiscal_documents_screen";
 const SYNTHETIC_NAME = "grv_idempotencia_synthetic_fiscal_documents_delete";
 const FISCAL_KEY = "screen:finance.fiscalDocuments";
+
+// B-MF-1: a ordem de entrada nasce do PISO congelado (tests/fixtures/migration-entry-order-frozen.json). O sha256 do
+// piso é cravado aqui (M1 tira um nome do piso e quebra nesta asserção); a ordem histórica é ancorada em M2.
+const PISO_SHA = "6e5c5935b311275856fb421d5c92f34b088ead01e5bacd78db674560bd28b905";
+// M2 (âncora): na ordem de ENTRADA cronológica, `20261218150000_add_legacy_media_upload_progress` entrou ANTES de
+// `20261218120000_legacy_custody_signed_events` (o carimbo 12:00 não é a hora de entrada). TROCA DE MUTAÇÃO:
+// `inputOrder` só lexical (sem piso) põe o 12:00 na frente do 15:00 e quebra o teste "o piso preserva a ordem histórica".
+const ENTRADA_ANTES = "20261218150000_add_legacy_media_upload_progress";
+const ENTRADA_DEPOIS = "20261218120000_legacy_custody_signed_events";
 
 // M-09 (âncora): na ordem L a entrada sintética fica DEPOIS do grant, igual à ordem O.
 // TROCA DE MUTAÇÃO: "after" -> "before".
@@ -51,31 +60,39 @@ const SYNTHETIC_AFTER_GRANT_IN_L: "after" | "before" = "after";
 
 const normalize = (text: string): string => text.replace(/\s+/g, " ").trim();
 
-type ApplyOrderFixture = { schemaVersion: number; total: number; lexical: string[]; inputOrder: string[] };
-
-const loadFixture = (): ApplyOrderFixture => JSON.parse(readFileSync(FIXTURE, "utf8")) as ApplyOrderFixture;
-
 const syntheticMigrationSql = (): string =>
   `BEGIN;\nDELETE FROM permissions WHERE key = '${FISCAL_KEY}';\nCOMMIT;\n`;
 
 // ── estrutura ────────────────────────────────────────────────────────────────────────────────────────
 
-test("B-GRV-IDEMP T-09 estrutura: fixture das ordens cobre todas as migrações", () => {
-  const fixture = loadFixture();
+test("B-GRV-IDEMP T-09 estrutura: piso congelado cobre todas as migrações", () => {
+  const order = buildApplyOrder();
   const onDisk = readdirSync(MIGRATIONS_DIR, { withFileTypes: true })
     .filter((entry) => entry.isDirectory())
     .map((entry) => entry.name)
     .sort();
 
-  assert.equal(fixture.schemaVersion, 1);
-  assert.equal(fixture.total, onDisk.length);
-  assert.deepEqual(fixture.lexical, onDisk, "lexical == diretórios no disco em ordem");
-  assert.equal(fixture.inputOrder.length, fixture.total, "entrada tem o mesmo total");
-  assert.deepEqual([...fixture.lexical].sort(), [...fixture.inputOrder].sort(), "mesmo conjunto nas duas ordens");
-  assert.equal(new Set(fixture.lexical).size, fixture.lexical.length, "lexical sem duplicatas");
-  assert.equal(new Set(fixture.inputOrder).size, fixture.inputOrder.length, "entrada sem duplicatas");
-  assert.ok(fixture.lexical.includes(GRANT_MIGRATION), "grant presente na ordem lexical");
-  assert.ok(fixture.inputOrder.includes(GRANT_MIGRATION), "grant presente na ordem de entrada");
+  assert.equal(order.schemaVersion, 2, "piso no schemaVersion 2 (B-MF-1)");
+  assert.deepEqual(order.lexical, onDisk, "lexical == diretórios no disco em ordem");
+  assert.deepEqual([...order.inputOrder].sort(), [...order.lexical].sort(), "inputOrder e lexical têm o mesmo conjunto");
+  assert.equal(new Set(order.lexical).size, order.lexical.length, "lexical sem duplicatas");
+  assert.equal(new Set(order.inputOrder).size, order.inputOrder.length, "inputOrder sem duplicatas");
+  assert.equal(new Set(order.piso).size, order.piso.length, "piso sem duplicatas");
+  for (const name of order.piso) assert.ok(onDisk.includes(name), `nome do piso existe no disco: ${name}`);
+  assert.equal(
+    createHash("sha256").update(JSON.stringify(order.piso)).digest("hex"),
+    PISO_SHA,
+    "sha256 do piso igual ao literal do teste (M1 tira um nome do piso e quebra aqui)",
+  );
+});
+
+test("B-GRV-IDEMP T-09 estrutura: a ordem de entrada preserva a ordem histórica do piso", () => {
+  const order = buildApplyOrder();
+  const antes = order.inputOrder.indexOf(ENTRADA_ANTES);
+  const depois = order.inputOrder.indexOf(ENTRADA_DEPOIS);
+  assert.ok(antes !== -1, `${ENTRADA_ANTES} presente na ordem de entrada`);
+  assert.ok(depois !== -1, `${ENTRADA_DEPOIS} presente na ordem de entrada`);
+  assert.ok(antes < depois, `${ENTRADA_ANTES} entrou antes de ${ENTRADA_DEPOIS} (M2: inputOrder só lexical rompe aqui)`);
 });
 
 // ── prova em base ─────────────────────────────────────────────────────────────────────────────────────
@@ -345,15 +362,15 @@ if (!connectionString) {
   test("B-GRV-IDEMP T-09: ordem de entrada e lexical dão resultado igual", async () => {
     const admin = createPrismaClient(connectionString!);
     adminForTeardown = admin;
-    const fixture = loadFixture();
+    const order = buildApplyOrder();
 
-    const orderL = insertSynthetic(fixture.lexical, SYNTHETIC_AFTER_GRANT_IN_L === "after");
-    const orderO = insertSynthetic(fixture.inputOrder, true);
+    const orderL = insertSynthetic(order.lexical, SYNTHETIC_AFTER_GRANT_IN_L === "after");
+    const orderO = insertSynthetic(order.inputOrder, true);
 
     const dbL = await deployOrder(admin, "lex", orderL);
     const dbO = await deployOrder(admin, "ent", orderO);
     try {
-      const expectedNames = [...fixture.lexical, SYNTHETIC_NAME].sort();
+      const expectedNames = [...order.lexical, SYNTHETIC_NAME].sort();
       assert.deepEqual(await appliedNames(dbL), expectedNames, "L aplicou cada migração exatamente uma vez");
       assert.deepEqual(await appliedNames(dbO), expectedNames, "O aplicou cada migração exatamente uma vez");
 

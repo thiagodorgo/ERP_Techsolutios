@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test, { after } from "node:test";
 
-import { elements, hasClass, installMiniDom, propsOf, text, type MiniDomElement } from "./helpers/mini-dom";
+import { elements, hasClass, installMiniDom, text, type MiniDomElement } from "./helpers/mini-dom";
 
 process.env.VITE_USE_MOCKS = "false";
 const dom = installMiniDom();
@@ -158,18 +158,10 @@ test("PM4 módulos sem a chave", async () => {
   const page = await mount("modules", ["platform:tenants:read"]);
   const before = text(page.container);
   const save = elements(page.container, (element) => element.localName === "button" && text(element).includes("Salvar alterações"));
-  const input = elements(page.container, (element) => element.localName === "input")[0] as MiniDomElement;
-  assert.ok(input, "chave do módulo");
-  const disabled = propsOf(input).disabled;
-  await act(async () => {
-    (propsOf(input).onChange as (event: unknown) => void)({ target: input, currentTarget: input });
-  });
-  await settle();
-  const afterForcedChange = propsOf(input).checked;
-  console.log(`MEDIDA PM4 save=${save.length} disabled=${String(disabled)} checkedDepois=${String(afterForcedChange)} writes=${writes.length}`);
+  const inputs = elements(page.container, (element) => element.localName === "input");
+  console.log(`MEDIDA PM4 save=${save.length} inputs=${inputs.length} writes=${writes.length}`);
   assert.equal(save.length, 0);
-  assert.equal(disabled, true);
-  assert.equal(afterForcedChange, true, "clique forçado não altera a chave");
+  assert.equal(inputs.length, 0, "sem permissão, nenhum controle de módulo aparece");
   assert.match(before, /Seu perfil só consulta os módulos desta organização\./);
   assert.equal(writes.length, 0);
 });

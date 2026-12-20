@@ -3,8 +3,10 @@ import {
   applyLegacyMediaUploadBornBlock,
   applyM01AdminBornBlock,
   applyPresentationBornBlock,
+  isPlatformRole,
   isValidPermission,
   isValidRole,
+  orgRoleSourceOnlyViolations,
   uniquePermissions,
   type Permission,
   type Role,
@@ -139,6 +141,12 @@ export class PersistentAuthorizationService {
         .filter(isValidPermission)
         .map((permission) => permission as Permission),
     );
+    // B-PERM-LEILAO-ENVIO-ADMIN R2 — fonte papel da ORGANIZAÇÃO: só papéis que não são de plataforma.
+    const orgRoleSourcePermissions = new Set<string>(
+      [...roleEntries.values()].flatMap((role, index) =>
+        isPlatformRole(role.key) ? [] : (permissionRecords[index] ?? []).map((entry) => entry.permission.key),
+      ),
+    );
     const effective = new Set<Permission>(basePermissions);
     const vigenteDenials = new Set<Permission>();
     const denied = new Set<Permission>();
@@ -177,6 +185,8 @@ export class PersistentAuthorizationService {
     for (const permission of [...effective]) {
       if (!unblocked.has(permission)) effective.delete(permission);
     }
+    // B-PERM-LEILAO-ENVIO-ADMIN R2 — plataforma só envia lote pela fonte papel da organização (Q-LEILAO-2).
+    for (const permission of orgRoleSourceOnlyViolations([...effective], validRoles, orgRoleSourcePermissions)) effective.delete(permission as Permission);
     // Negação individual sempre vence categoria, complemento e concessão individual.
     for (const permission of denied) {
       effective.delete(permission);

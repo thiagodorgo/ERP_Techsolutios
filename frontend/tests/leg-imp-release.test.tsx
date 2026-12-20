@@ -885,3 +885,181 @@ test("T-imp-02 quem abre: sem release:process o botão do comprovante não exist
   assert.ok(printSheet(withIt.container), "a folha do termo está no modal");
   await withIt.unmount();
 });
+
+// ======================================== B-LEG-M09-05 — revogar a autorização ========================================
+// Estorno/revogação da liberação autorizada (decisão do dono Q2: aprovador DIFERENTE, com permissão própria). O backend
+// já faz a reversão append-only (POST /release/revert, `release:revert` + `impound:transition`); aqui se prova só a ação
+// de UI: quem vê o cartão, a URL e o corpo do clique, as recusas em PT-BR e o painel de volta à custódia ativa.
+
+const PROCESS_IN_PROGRESS = { ...(PROCESS as unknown as Record<string, unknown>), status: "RELEASE_IN_PROGRESS", statusLabel: "Liberação em andamento" };
+const RELEASE_AUTHORIZED = {
+  ...RELEASE,
+  status: "AUTHORIZED",
+  statusLabel: "Autorizada",
+  authorityApprovedBy: "user-aprovador",
+  releasedAt: null,
+  settledTotal: null,
+};
+const REVERT_BUTTON = "Revogar autorização da autoridade";
+const REVERT_PATH = `/impound-processes/${PID}/release/revert`;
+
+type RevertServer = {
+  release: Record<string, unknown> | null;
+  processStatus: string;
+  revert: { readonly status: number; readonly reason?: string };
+  bodies: unknown[];
+};
+
+// Dublê da rede da revogação: a escrita do caminho de reversão é montada aqui (o `installFetch` acima recusa todo
+// método não-leitura com 405). Sucesso = o backend real: a liberação sai dos status ativos (GET → 404) e o processo
+// volta a ACTIVE_CUSTODY.
+function installRevertFetch(server: RevertServer) {
+  calls = [];
+  networkGate = null;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const method = init?.method ?? "GET";
+    const raw = String(input).replace(/^.*\/api\/v1/, "");
+    const path = new URL(`http://x${raw}`).pathname;
+    calls.push(`${method} ${path}`);
+    if (method === "POST" && path === REVERT_PATH) {
+      server.bodies.push(JSON.parse(String(init?.body ?? "{}")));
+      if (server.revert.status !== 200) return apiError(server.revert.status, server.revert.reason ?? "erro");
+      const revoked = { ...server.release, status: "REVOKED" };
+      server.release = null;
+      server.processStatus = "ACTIVE_CUSTODY";
+      return json(200, { data: revoked, checks: [] });
+    }
+    if (method !== "GET") return apiError(405, "metodo_nao_previsto");
+    if (path === `/impound-processes/${PID}/release`) {
+      return server.release ? json(200, { data: server.release, checks: [] }) : apiError(404, "release_not_found");
+    }
+    return apiError(404, "rota_nao_prevista_no_teste");
+  }) as typeof fetch;
+}
+
+// O processo vem do pai; `onDone` é o pai relendo o processo (aqui, o status que o dublê do servidor guarda).
+function RevertHarness({ server }: { readonly server: RevertServer }) {
+  const [status, setStatus] = React.useState(server.processStatus);
+  return h(LiberacaoPanel, {
+    process: { ...PROCESS_IN_PROGRESS, status } as never,
+    statement: null,
+    context: {},
+    onDone: () => setStatus(server.processStatus),
+  });
+}
+
+function revertServer(overrides: Partial<RevertServer> = {}): RevertServer {
+  return { release: { ...RELEASE_AUTHORIZED }, processStatus: "RELEASE_IN_PROGRESS", revert: { status: 200 }, bodies: [], ...overrides };
+}
+
+async function mountRevert(server: RevertServer) {
+  installRevertFetch(server);
+  const view = await mount(
+    h(MemoryRouter, null, h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, h(RevertHarness, { server }))))),
+  );
+  await settle();
+  return view;
+}
+
+const byId = (root: MiniDomNode, id: string) => all(root, (el) => el.getAttribute("id") === id)[0];
+
+async function typeInto(el: MiniDomElement | undefined, value: string) {
+  assert.ok(el, "campo ausente");
+  await act(async () => {
+    (propsOf(el).onChange as (event: unknown) => void)({ target: { value }, currentTarget: { value } });
+  });
+}
+
+async function fillRevert(root: MiniDomNode, reference: string, reason: string) {
+  await typeInto(byId(root, "release-revert-reference"), reference);
+  await typeInto(byId(root, "release-revert-reason"), reason);
+}
+
+const DUAL = ["impound:read", "release:revert", "impound:transition"];
+
+test("T-J1-01 Cartão de revogação só com a dupla permissão", async () => {
+  seed(DUAL);
+  const both = await mountRevert(revertServer());
+  assert.ok(calls.includes(`GET /impound-processes/${PID}/release`), "o painel carregou a liberação");
+  assert.ok(byAria(both.container, REVERT_BUTTON), "com release:revert + impound:transition: o cartão aparece");
+  assert.match(text(both.container), /Revogar a autorização/);
+  await both.unmount();
+
+  for (const [caso, permissions] of [
+    ["só release:revert", ["impound:read", "release:revert"]],
+    ["só impound:transition", ["impound:read", "impound:transition"]],
+    // Admin de plataforma: o `can` da UI lhe devolve tudo, mas `release:revert` é bloqueada para os admins no backend
+    // (born-block M01 + revogação 20261217020000). Sem a chave literal na sessão, nada de cartão.
+    ["admin sem a chave literal", ["impound:read", "impound:transition", "platform:tenants:read"]],
+  ] as const) {
+    seed(permissions);
+    const view = await mountRevert(revertServer());
+    assert.ok(calls.includes(`GET /impound-processes/${PID}/release`), `${caso}: o painel carregou a liberação`);
+    assert.equal(byAria(view.container, REVERT_BUTTON), undefined, `${caso}: o cartão não aparece`);
+    assert.doesNotMatch(text(view.container), /Revogar a autorização/, `${caso}: nada do cartão no DOM`);
+    await view.unmount();
+  }
+
+  // Sem autorização registrada não há o que revogar: nem com as duas chaves.
+  seed(DUAL);
+  const notApproved = await mountRevert(revertServer({ release: { ...RELEASE_AUTHORIZED, status: "IN_PROGRESS", authorityApprovedAt: null } }));
+  assert.equal(byAria(notApproved.container, REVERT_BUTTON), undefined, "sem authorityApprovedAt: sem cartão");
+  await notApproved.unmount();
+});
+
+const REVERT_REFUSALS: readonly (readonly [number, string, RegExp])[] = [
+  [409, "release_authority_self_revert", /aprovador diferente/],
+  [409, "release_authority_decision_missing", /Não há autorização da autoridade registrada/],
+  [409, "release_already_revoked", /já foi revogada/],
+  [400, "release_reason_required", /Informe o motivo da revogação/],
+  [400, "release_reason_too_long", /motivo da revogação deve ter no máximo 500/],
+  [400, "release_reference_required", /Informe a referência do ato/],
+  [400, "release_reference_too_long", /referência do ato deve ter no máximo 120/],
+  [422, "fiscal_rito_required", /rito fiscal/],
+];
+
+test("T-J1-02 Recusas do estorno viram mensagem PT-BR", async () => {
+  for (const [status, reason, expected] of REVERT_REFUSALS) {
+    seed(DUAL);
+    const server = revertServer({ revert: { status, reason } });
+    const view = await mountRevert(server);
+    await fillRevert(view.container, "Ofício 0002/2026", "Ordem judicial suspendeu a restituição.");
+    await press(byAria(view.container, REVERT_BUTTON), REVERT_BUTTON);
+    assert.ok(calls.includes(`POST ${REVERT_PATH}`), `${reason}: o clique chamou a revogação`);
+    const shown = text(view.container);
+    assert.match(shown, expected, `${reason}: frase PT-BR específica`);
+    assert.doesNotMatch(shown, new RegExp(reason), `${reason}: a razão técnica não vaza`);
+    assert.doesNotMatch(shown, /O estado do processo mudou|Não foi possível concluir a ação de liberação/, `${reason}: não cai no genérico`);
+    assert.ok(byAria(view.container, REVERT_BUTTON), `${reason}: o cartão continua (a recusa não muda o estado)`);
+    await view.unmount();
+  }
+});
+
+test("T-J1-03 Clique confirma e volta a processo em custódia ativa", async () => {
+  seed(DUAL);
+  const server = revertServer();
+  const view = await mountRevert(server);
+
+  // Referência e motivo são obrigatórios: com um deles vazio, o botão não dispara.
+  await fillRevert(view.container, "   ", "Ordem judicial suspendeu a restituição.");
+  assert.equal(isDisabled(byAria(view.container, REVERT_BUTTON)), true, "referência vazia: botão bloqueado");
+  await fillRevert(view.container, "Ofício 0002/2026", "");
+  assert.equal(isDisabled(byAria(view.container, REVERT_BUTTON)), true, "motivo vazio: botão bloqueado");
+  assert.equal(calls.filter((call) => call.startsWith("POST")).length, 0, "nada foi enviado");
+  assert.equal(String(propsOf(byId(view.container, "release-revert-reference")!).maxLength), "120");
+  assert.equal(String(propsOf(byId(view.container, "release-revert-reason")!).maxLength), "500");
+
+  await fillRevert(view.container, " Ofício 0002/2026 ", " Ordem judicial suspendeu a restituição. ");
+  await press(byAria(view.container, REVERT_BUTTON), REVERT_BUTTON);
+  assert.deepEqual(
+    calls.filter((call) => call.startsWith("POST")),
+    [`POST ${REVERT_PATH}`],
+    "uma chamada, na URL /release/revert",
+  );
+  assert.deepEqual(server.bodies, [{ reason: "Ordem judicial suspendeu a restituição.", reference: "Ofício 0002/2026" }], "corpo { reason, reference }");
+  const getsAfter = calls.slice(calls.indexOf(`POST ${REVERT_PATH}`) + 1);
+  assert.ok(getsAfter.includes(`GET /impound-processes/${PID}/release`), "a liberação foi relida depois do clique");
+  assert.equal(byAria(view.container, REVERT_BUTTON), undefined, "o cartão sai");
+  assert.ok(byAria(view.container, "Iniciar liberação"), "o painel voltou ao estágio start (custódia ativa)");
+  await view.unmount();
+});

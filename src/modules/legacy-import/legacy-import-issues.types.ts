@@ -43,6 +43,8 @@ export const LEGACY_IMPORT_ISSUE_CODES = [
   "AUC_IDENTIDADE_LEILOEIRO_DIVERGE",
   "AUC_BLOQUEIO_SEM_FUNDAMENTO",
   "AUC_LEILAO_DE_OUTRA_ORGANIZACAO",
+  // B-LEG-M05-05 F2 — perfil de repasse ausente entra por último (ordem da migração 20261218010000).
+  "M05_E07",
 ] as const;
 export type LegacyImportIssueCode = (typeof LEGACY_IMPORT_ISSUE_CODES)[number];
 

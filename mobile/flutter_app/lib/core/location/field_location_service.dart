@@ -210,7 +210,7 @@ bool _refusedForConsent(Object error) =>
   }
   return (
     code: 'SYNC_ERROR',
-    safeMessage: 'Nao foi possivel sincronizar a localizacao.',
+    safeMessage: 'Não foi possível sincronizar a localização.',
   );
 }
 

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import { createLogger } from "../../infra/logging/logger.js";
 
-import { deriveCompetencia } from "../../config/business-time.js";
+import { BUSINESS_TIMEZONE, deriveCompetencia } from "../../config/business-time.js";
 import { env } from "../../config/env.js";
 import {
   accountInactiveError,
@@ -57,7 +57,12 @@ import {
   type ChargeStatementCap,
   type EstornoInstruction,
   type ManualSettlementReceipt,
+  type ManualSettlementReceiptLineV2,
+  type ManualSettlementReceiptPayer,
+  type ManualSettlementReceiptV2,
   type ManualSettlementResult,
+  type SettlementProcessRef,
+  type SettlementReceiptSources,
   type ProcessCharge,
   type CreateChargeWithItemInput,
   type EntryCompositionReceipt,
@@ -118,6 +123,9 @@ export class ChargeService {
     // B-LEG-M03-03r — o leitor do portão de pátio (o `ImpoundService.get`, que aplica o predicado canônico). Fica no
     // FIM para não deslocar nenhum chamador posicional; injetável para teste.
     private readonly getProcess: ChargeProcessReader = defaultChargeProcessReader,
+    // B-LEG-M03-04b (F2b) — leitor do binário do logo congelado no recibo (anexo da filial, por PK). Fica no FIM
+    // para não deslocar nenhum chamador posicional; injetável para teste.
+    private readonly resolveReceiptLogoReader: () => Promise<ReceiptLogoReader> = defaultReceiptLogoReader,
   ) {}
 
   // B-LEG-M03-03r — portão de pátio de TODO método de ator da cobrança (rejeição antecipada, antes de replay, trava,
@@ -747,6 +755,15 @@ export class ChargeService {
     const normalizedProcessId = parseRequiredUuid(processId, "processId");
     const normalizedSettlementId = parseRequiredUuid(settlementId, "settlementId");
     await this.assertProcessInScope(actor, normalizedProcessId, settlementNotFoundError); // recorte-patio-03r receipt
+    return this.readSettlementReceiptInScope(actor, normalizedProcessId, normalizedSettlementId);
+  }
+
+  // Leitura do recibo DEPOIS do portão (cada método de ator chama o portão uma vez; este helper não é de ator).
+  private async readSettlementReceiptInScope(
+    actor: ChargeActorContext,
+    normalizedProcessId: string,
+    normalizedSettlementId: string,
+  ): Promise<ManualSettlementReceipt> {
     const runner = await this.resolveSettlementUnit();
     // B-LEG-M03-03r — o recibo é lido enquanto a unidade segura processo, pátio e ator com o recorte decidido.
     const stored = await this.withActorReadUnit(actor, normalizedProcessId, settlementNotFoundError, async (scope) => {
@@ -757,6 +774,28 @@ export class ChargeService {
       throw settlementNotFoundError();
     }
     return stored.receipt;
+  }
+
+  // GET /impound-processes/:processId/settlement-receipt/:id/logo — binário do logo CONGELADO no recibo v2. Os
+  // mesmos guards, o mesmo recorte e o mesmo 404 uniforme da leitura do recibo (outra organização/pátio,
+  // processo divergente ou recibo inexistente). A referência vem só do snapshot: nunca da filial viva.
+  async getSettlementReceiptLogo(actor: ChargeActorContext, processId: string, settlementId: string): Promise<ReceiptLogoFile> {
+    const normalizedProcessId = parseRequiredUuid(processId, "processId");
+    const normalizedSettlementId = parseRequiredUuid(settlementId, "settlementId");
+    await this.assertProcessInScope(actor, normalizedProcessId, settlementNotFoundError); // recorte-patio-03r receipt-logo
+    const receipt = await this.readSettlementReceiptInScope(actor, normalizedProcessId, normalizedSettlementId);
+    if (receipt.version !== 2 || !receipt.letterhead.branchId || !receipt.letterhead.logoAttachmentId) {
+      throw settlementLogoNotFoundError();
+    }
+    const reader = await this.resolveReceiptLogoReader();
+    try {
+      return await reader.getBranchLogoDownload(actor.tenantId, receipt.letterhead.branchId, receipt.letterhead.logoAttachmentId);
+    } catch (error) {
+      if ((error as { statusCode?: number }).statusCode === 404 || (error as { statusCode?: number }).statusCode === 409) {
+        throw settlementLogoNotFoundError();
+      }
+      throw error;
+    }
   }
 
   // Estado do ledger para o GATE DE LIBERAÇÃO (I5) — consumido pelo release.service. Computa débitos quitados,
@@ -1233,6 +1272,27 @@ function settlementNotFoundError(): ChargeError {
   return new ChargeError(404, "CHARGE_SETTLEMENT_NOT_FOUND", "settlement_not_found", "Settlement receipt was not found.");
 }
 
+function settlementLogoNotFoundError(): ChargeError {
+  return new ChargeError(404, "CHARGE_SETTLEMENT_NOT_FOUND", "logo_not_found", "Settlement receipt has no logo.");
+}
+
+/** F2b — arquivo do logo congelado (stream verificado; sem storage key, path ou URL no payload). */
+export type ReceiptLogoFile = {
+  readonly body: Buffer | import("node:stream").Readable;
+  readonly fileName: string;
+  readonly mimeType: string;
+  readonly sizeBytes?: number;
+};
+
+export type ReceiptLogoReader = {
+  getBranchLogoDownload(tenantId: string, branchId: string, attachmentId: string): Promise<ReceiptLogoFile>;
+};
+
+async function defaultReceiptLogoReader(): Promise<ReceiptLogoReader> {
+  const { createDefaultAttachmentService } = await import("../attachments/attachment.service.js");
+  return createDefaultAttachmentService();
+}
+
 function noPendingChargesError(): ChargeError {
   return new ChargeError(409, "CHARGE_CONFLICT", "no_pending_charges", "There are no pending charges to settle for this process.");
 }
@@ -1421,8 +1481,19 @@ async function runManualSettlementInUnit(unit: SettlementUnitContext, input: Man
   // impound_manual_settlements.title_id — o serviço NÃO procura título por processId. Paridade mínima
   // com o legado (gravaConta.php): um processo pago em duas idas ao balcão tem duas contas. O índice de
   // origem segue valendo sem predicado alterado: um source_id (ato) por título.
-  // Pagador: proprietário ?? condutor ?? placa ?? "Responsável não identificado" (M08-06 NÃO presumido).
-  const partyName = process.ownerName ?? process.driverName ?? process.vehiclePlate ?? UNIDENTIFIED_PAYER;
+  // (4d) F2b — FOTOGRAFIA do recibo v2, lida NESTA transação (depois das travas, antes de qualquer escrita do
+  // ato): processo/veículo, entrada efetiva, pátio/fuso, filial/timbre, pagador e limites do catálogo. Falha de
+  // leitura aborta a unidade inteira (nem título, nem recebimento, nem carimbo). Sem pátio ou sem filial a
+  // quitação SEGUE com o timbre nulo (EM-F2B-SEM-FILIAL — decisão do dono D-DONO-1812-QUITACAO-SEM-FILIAL-SEGUE).
+  const sources = await unit.loadReceiptSources(
+    tenantId,
+    processId,
+    [...new Set(selection.lines.map((line) => line.charge.serviceCatalogId).filter((id): id is string => Boolean(id)))],
+  );
+  // Pagador: snapshot ativo PAYER ?? snapshot ativo OWNER ?? nome congelado no processo (proprietário ?? condutor
+  // ?? placa ?? "Responsável não identificado"). O documento acompanha EXATAMENTE a pessoa escolhida.
+  const payer = resolveReceiptPayer(sources, process);
+  const partyName = payer.name;
   const settlementId = randomUUID();
   const title = await unit.fin.titles.create({
     tenantId,
@@ -1471,15 +1542,24 @@ async function runManualSettlementInUnit(unit: SettlementUnitContext, input: Man
   // unicidade aborta TUDO no Postgres (o serviço decide replay × 409 fora da tx). Linha com líquido negativo
   // (só por ADJUSTMENT de insider) é gravada como 0.00 — o CHECK amount >= 0 da migration não é afrouxado e o
   // total recebido do recibo permanece o valor real do ato.
-  const receiptLines = selection.lines.map((line) => ({
+  const receiptLines: ManualSettlementReceiptLineV2[] = selection.lines.map((line) => ({
     chargeId: line.charge.id,
     kind: line.charge.kind,
     refDate: line.charge.refDate,
     description: line.charge.description,
     amount: centsToMoneyString(Math.max(0, line.amountCents)),
+    // F2b — atributos congelados da própria linha quitada: nada aqui recalcula preço, total ou diária.
+    quantity: line.charge.quantity,
+    quantityCap: receiptQuantityCap(line.charge, accrual, sources),
+    unitAmount: line.charge.unitAmount,
+    billingMode: line.charge.billingMode ?? null,
+    periodSeq: line.charge.periodSeq ?? null,
   }));
-  const receipt: ManualSettlementReceipt = {
-    version: 1,
+  // (8a) F2b — logo congelado: a marca de retenção entra NESTA transação (rollback junto com o ato).
+  const letterhead = await freezeReceiptLetterhead(unit, tenantId, sources);
+  const issuedAt = new Date();
+  const receipt: ManualSettlementReceiptV2 = {
+    version: 2,
     settlementId,
     processId,
     titleId: title.id,
@@ -1496,6 +1576,24 @@ async function runManualSettlementInUnit(unit: SettlementUnitContext, input: Man
     estornoCount: settleResult.estornoCount,
     chargeIds: settleResult.chargeIds,
     note: parsed.note,
+    issuedAt: issuedAt.toISOString(),
+    letterhead,
+    payer,
+    entry: formatEntryInTimezone(sources.process.enteredAt, sources.yardTimezone ?? accrual.timezone ?? BUSINESS_TIMEZONE),
+    call: {
+      origin: sources.process.originAuthority,
+      removalDocumentNumber: sources.process.removalDocumentNumber,
+    },
+    vehicle: {
+      type: sources.process.vehicleTypeName ?? sources.process.vehicleCategory,
+      plate: sources.process.vehiclePlate,
+      brand: sources.process.vehicleBrand,
+      model: sources.process.vehicleModel,
+      color: sources.process.vehicleColor,
+      chassis: sources.process.vehicleChassis,
+      renavam: sources.process.vehicleRenavam,
+    },
+    billingPeriod: buildReceiptBillingPeriod(receiptLines),
   };
   await unit.settlements.insert({
     id: receipt.settlementId,
@@ -1513,9 +1611,97 @@ async function runManualSettlementInUnit(unit: SettlementUnitContext, input: Man
     receipt,
     lines: receiptLines.map((line) => ({ chargeId: line.chargeId, amount: line.amount })),
     createdBy: actorUserId,
+    createdAt: issuedAt,
   });
   return { kind: "settlement", replayed: false, receipt };
 }
+
+// ── B-LEG-M03-04b (F2b) — funções PURAS da fotografia do recibo v2 ─────────────────────────────────────────────
+
+function resolveReceiptPayer(sources: SettlementReceiptSources, process: SettlementProcessRef): ManualSettlementReceiptPayer {
+  if (sources.payer) {
+    const snapshot = sources.payer.snapshot;
+    const hasDocument = snapshot.documentType !== "NONE" && Boolean(snapshot.documentKey);
+    return {
+      role: sources.payer.role,
+      name: snapshot.displayName,
+      documentType: hasDocument ? snapshot.documentType : null,
+      document: hasDocument ? snapshot.documentKey ?? null : null,
+    };
+  }
+  return {
+    role: null,
+    name: process.ownerName ?? process.driverName ?? process.vehiclePlate ?? UNIDENTIFIED_PAYER,
+    documentType: null,
+    document: null,
+  };
+}
+
+// Entrada EFETIVA (entered_at, nunca declared_entered_at) no fuso do pátio: data AAAA-MM-DD e hora HH:MM.
+function formatEntryInTimezone(enteredAt: Date | null, timezone: string): ManualSettlementReceiptV2["entry"] {
+  if (!enteredAt) {
+    return { date: null, time: null, timezone };
+  }
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: timezone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(enteredAt);
+  // Mapa parte → valor (sem despacho por `type`: o censo do 07c trata `x.type ===` como ponto de despacho).
+  const byPart = new Map<string, string>(parts.map((item) => [item.type, item.value]));
+  const part = (name: Intl.DateTimeFormatPartTypes) => byPart.get(name) ?? "";
+  return { date: `${part("year")}-${part("month")}-${part("day")}`, time: `${part("hour")}:${part("minute")}`, timezone };
+}
+
+// Período de cobrança: do menor ao maior ref_date das linhas QUITADAS neste ato (sem relógio, sem catálogo).
+function buildReceiptBillingPeriod(lines: readonly ManualSettlementReceiptLineV2[]): ManualSettlementReceiptV2["billingPeriod"] {
+  const dates = lines.map((line) => line.refDate).filter((date): date is string => Boolean(date)).sort();
+  return { start: dates[0] ?? null, end: dates[dates.length - 1] ?? null };
+}
+
+// Limite congelado: DAILY usa o limite do regime do processo (regime_daily_quantity_cap); item de catálogo usa
+// o quantity_cap do catálogo; nulo quando não se aplica.
+function receiptQuantityCap(charge: ProcessCharge, accrual: AccrualContext, sources: SettlementReceiptSources): string | null {
+  if (charge.kind === "DAILY") {
+    return accrual.dailyItemCap === undefined || accrual.dailyItemCap === null ? null : String(accrual.dailyItemCap);
+  }
+  if (charge.serviceCatalogId) {
+    return sources.catalogQuantityCaps[charge.serviceCatalogId] ?? null;
+  }
+  return null;
+}
+
+// Timbre de UMA filial (a do pátio do processo). Sem filial ⇒ tudo nulo e o ato segue. O logo só é congelado se
+// o anexo for marcado como retido NESTA transação; senão o recibo sai sem logo.
+async function freezeReceiptLetterhead(
+  unit: SettlementUnitContext,
+  tenantId: string,
+  sources: SettlementReceiptSources,
+): Promise<ManualSettlementReceiptV2["letterhead"]> {
+  const branch = sources.branch;
+  if (!branch) {
+    return {
+      branchId: null,
+      logoAttachmentId: null,
+      legalName: null,
+      street: null,
+      number: null,
+      district: null,
+      city: null,
+      state: null,
+      phone: null,
+      email: null,
+      cnpj: null,
+    };
+  }
+  const retained = branch.logoAttachmentId ? await unit.retainReceiptLogo(tenantId, branch.logoAttachmentId) : false;
+  return { ...branch, logoAttachmentId: retained ? branch.logoAttachmentId : null };
+}
+
 
 // ── runtime (env-gate memory×prisma), espelha impound/jurisdiction ──────────────────────────────────────────
 const memoryRepository = new InMemoryChargeRepository(getMemoryImpoundRepositoryForTests());

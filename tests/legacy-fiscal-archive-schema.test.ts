@@ -28,6 +28,7 @@ const partyMigrationSql = readFileSync(path.join(ROOT, "prisma", "migrations", "
 const m05MigrationSql = readFileSync(path.join(ROOT, "prisma", "migrations", "20261211090000_add_m05_legacy_issue_codes", "migration.sql"), "utf8").replaceAll("\r\n", "\n");
 const geoMigrationSql = readFileSync(path.join(ROOT, "prisma", "migrations", "20261213130000_add_m12_geographic_issue_codes", "migration.sql"), "utf8").replaceAll("\r\n", "\n");
 const aucMigrationSql = readFileSync(path.join(ROOT, "prisma", "migrations", "20261214120000_add_auction_legacy_import_issue_codes", "migration.sql"), "utf8").replaceAll("\r\n", "\n");
+const m05E07MigrationSql = readFileSync(path.join(ROOT, "prisma", "migrations", "20261219224711_add_m05_e07_missing_payout_profile", "migration.sql"), "utf8").replaceAll("\r\n", "\n");
 const expectedSchema = readFileSync(path.join(ROOT, "docs", "migracao-legado", "esquema-esperado.csv"), "utf8").replaceAll("\r\n", "\n").trim().split("\n").slice(1);
 
 test("B-LEG-M07-08 E1: as três tabelas fiscais têm versão própria e cobrem exatamente as colunas do esquema esperado", () => {
@@ -185,7 +186,19 @@ test("B-LEG-M07-08 E5: espera fiscal FIS_* entra no catálogo e na trava do banc
     "AUC_LEILAO_DE_OUTRA_ORGANIZACAO", "AUC_LOTE_SEM_EVENTO", "AUC_LOTE_SEM_PROCESSO",
   ], "a migração 08a acrescenta exatamente nove códigos de leilão");
   assert.deepEqual(geoCodes.filter((code) => !aucCodes.includes(code)), []);
-  assert.deepEqual([...LEGACY_IMPORT_ISSUE_CODES].sort(), aucCodes, "o catálogo equivale à união cumulativa das migrações");
+  const m05E07Executable = m05E07MigrationSql.split("\n").filter((line) => !line.trimStart().startsWith("--")).join("\n");
+  const m05E07Lines = m05E07Executable.split("\n").map((line) => line.trim()).filter(Boolean);
+  assert.equal(m05E07Lines[0], "BEGIN;");
+  assert.equal(m05E07Lines.at(-1), "COMMIT;");
+  assert.equal(/\b(?:DROP\s+TABLE|TRUNCATE|RENAME)\b/i.test(m05E07Executable), false);
+  const m05E07List = /ADD CONSTRAINT "legacy_import_issues_issue_code_check" CHECK \("issue_code" IN \(([^)]*)\)\)/.exec(m05E07Executable);
+  assert.ok(m05E07List, "a migração 20261218010000 recria o CHECK com lista completa");
+  const m05E07Codes = [...m05E07List![1]!.matchAll(/'([A-Z0-9_]+)'/g)].map((match) => match[1]!).sort();
+  assert.equal(m05E07Codes.length, 41);
+  assert.equal(new Set(m05E07Codes).size, 41);
+  assert.deepEqual(m05E07Codes.filter((code) => !aucCodes.includes(code)), ["M05_E07"], "a migração M05_E07 acrescenta exatamente um código de perfil de repasse ausente");
+  assert.deepEqual(aucCodes.filter((code) => !m05E07Codes.includes(code)), []);
+  assert.deepEqual([...LEGACY_IMPORT_ISSUE_CODES].sort(), m05E07Codes, "o catálogo equivale à união cumulativa das migrações");
   assert.equal(/\b(?:DROP\s+TABLE|TRUNCATE|RENAME)\b/i.test(migrationSql), false);
   assert.match(migrationSql, /ADD CONSTRAINT "legacy_import_issues_issue_code_check"/);
 });

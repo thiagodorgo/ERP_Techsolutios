@@ -263,7 +263,7 @@ async function bootstrap() {
     data: { tenant_id: tenantA.id, plate: `S${suffix.replace(/\D/g, "").slice(-6).padStart(6, "0")}`, model: "SAN303" },
   });
   const damage = await client.damage.create({
-    data: { tenant_id: tenantA.id, vehicle_id: vehicle.id, data: periodStart, gravidade: "baixa", descricao: "SAN303" },
+    data: { tenant_id: tenantA.id, vehicle_id: vehicle.id, data: periodStart, gravidade: "baixa", descricao: "SAN303", discount_status: "legacy" },
   });
   return {
     client,

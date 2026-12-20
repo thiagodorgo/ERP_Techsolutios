@@ -81,7 +81,7 @@ assert.ok(connectionString, "B-LEG-M05-05 -db exige DATABASE_URL em Postgres prÃ
     batch: await admin.legacyImportBatch.findUnique({ where: { id: batchId }, select: { rows_read: true, rows_written: true, rows_held: true } }),
   });
 
-  test("T-01/T-04/T-05/T-06 -db: repositÃ³rio grava acervo, mapas e seis esperas sob papel RLS", async () => {
+  test("T-01/T-04/T-05/T-06 -db: repositÃ³rio grava acervo, mapas e sete esperas sob papel RLS", async () => {
     const flags = await admin.$queryRawUnsafe<Array<{ rolsuper: boolean; rolbypassrls: boolean }>>(
       "SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname=$1", role.roleName,
     );
@@ -97,7 +97,7 @@ assert.ok(connectionString, "B-LEG-M05-05 -db exige DATABASE_URL em Postgres prÃ
     assert.equal(await admin.legacyRecordMap.count({ where: { tenant_id: tenantA, source_system: sourceSystem } }), 5);
     const issues = await admin.legacyImportIssue.findMany({ where: { tenant_id: tenantA, import_batch_id: batchId } });
     assert.deepEqual(new Set(issues.map((issue) => issue.issue_code)), new Set([
-      "M05_E01", "M05_E02", "M05_E03", "M05_E04", "M05_E05", "M05_E06",
+      "M05_E01", "M05_E02", "M05_E03", "M05_E04", "M05_E05", "M05_E06", "M05_E07",
     ]));
     assert.equal(records.find((item) => item.source_table === "patio_split")?.record_class, "test");
     assert.equal(await admin.historicalRecord.count({ where: { tenant_id: tenantB } }), 0);
