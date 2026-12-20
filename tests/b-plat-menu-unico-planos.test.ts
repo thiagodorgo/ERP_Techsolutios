@@ -10,10 +10,12 @@ import { getMenuForCurrentUser, NAVIGATION_REGISTRY } from "../src/modules/navig
 import { SCREEN_ACCESS_CATALOG } from "../src/modules/navigation/screen-access.registry.js";
 
 const root = resolve(import.meta.dirname, "..");
-const incorporatedMain = execFileSync("git", ["merge-base", "HEAD", "origin/main"], {
+const mainMerge = execFileSync("git", ["rev-list", "--first-parent", "--merges", "--max-count=1", "HEAD"], {
   cwd: root,
   encoding: "utf8",
 }).trim();
+assert.notEqual(mainMerge, "", "o ramo precisa incorporar a main por merge");
+const incorporatedMain = `${mainMerge}^2`;
 
 function blockFrom(source: string, anchor: string, nextAnchor: RegExp): string {
   const start = source.indexOf(anchor);
@@ -74,7 +76,7 @@ test("B-PLAT-MENU-UNICO T-10 o registro do servidor não tem item de plataforma"
   assert.equal(menu.some((item) => item.group === "platform"), false);
 });
 
-test("B-PLAT-MENU-UNICO T-11 o catálogo de telas preserva a origin/main exceto Planos", () => {
+test("B-PLAT-MENU-UNICO T-11 o catálogo preserva a main incorporada exceto Planos", () => {
   const mainNavigation = evaluateMainModule(
     mainSource("src/modules/navigation/navigation.registry.ts"),
     () => ({}),
