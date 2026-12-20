@@ -62,8 +62,8 @@ if (!connectionString) {
   });
 
   test("G0 drill: migrate deploy aplica a migração e a política de INSERT fica no literal endurecido", async () => {
-    const [{ PrismaPg }, { PrismaClient }] = await Promise.all([import("@prisma/adapter-pg"), import("@prisma/client")]);
-    admin = new PrismaClient({ adapter: new PrismaPg({ connectionString: connectionString! }) });
+    const { createPrismaClient } = await import("../src/database/pg-connection.js");
+    admin = createPrismaClient(connectionString!);
     const base = decodeURIComponent(new URL(connectionString!).pathname.replace(/^\//, "")) || "postgres";
     databaseName = `${base}_g0geo_${randomUUID().replaceAll("-", "").slice(0, 8)}`.slice(0, 63);
     assert.match(databaseName, /^[a-z0-9_]+$/);
@@ -72,7 +72,7 @@ if (!connectionString) {
     target.pathname = `/${databaseName}`;
     const prismaCli = createRequire(path.join(ROOT, "package.json")).resolve("prisma/build/index.js");
     execFileSync(process.execPath, [prismaCli, "migrate", "deploy"], { cwd: ROOT, env: { ...process.env, DATABASE_URL: target.toString() }, stdio: "pipe" });
-    db = new PrismaClient({ adapter: new PrismaPg({ connectionString: target.toString() }) });
+    db = createPrismaClient(target.toString());
     const applied = (await db.$queryRawUnsafe(
       "SELECT count(*)::int AS n FROM _prisma_migrations WHERE migration_name = $1 AND finished_at IS NOT NULL AND rolled_back_at IS NULL", G0,
     )) as Array<{ n: number }>;
