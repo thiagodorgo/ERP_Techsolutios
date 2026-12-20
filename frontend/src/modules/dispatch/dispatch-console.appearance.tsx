@@ -20,21 +20,21 @@ export type RemovalCallsPanelProps = {
   readonly onRetry: () => void;
 };
 
-const panelStyle = { background: "var(--ps-surface, #fff)", border: "1px solid var(--ps-border, #E2E8F0)", borderRadius: 14, overflow: "hidden", marginBottom: 14 } as const;
-const rowStyle = { width: "100%", minHeight: 44, maxHeight: 44, display: "grid", gridTemplateColumns: "minmax(110px,.8fr) minmax(150px,1.2fr) minmax(130px,1fr) minmax(110px,.8fr)", gap: 12, alignItems: "center", padding: "0 16px", border: 0, borderBottom: "1px solid var(--ps-border-soft, #F1F5F9)", background: "transparent", color: "inherit", textAlign: "left", cursor: "pointer" } as const;
+const panelStyle = { background: "var(--ps-surface)", border: "1px solid var(--ps-border)", borderRadius: 14, overflow: "hidden", marginBottom: 14 } as const;
+const rowStyle = { width: "100%", minHeight: 44, maxHeight: 44, display: "grid", gridTemplateColumns: "minmax(110px,.8fr) minmax(150px,1.2fr) minmax(130px,1fr) minmax(110px,.8fr)", gap: 12, alignItems: "center", padding: "0 16px", border: 0, borderBottom: "1px solid var(--ps-border-soft)", background: "transparent", color: "inherit", textAlign: "left", cursor: "pointer" } as const;
 const ellipsis = { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } as const;
 
 function PanelShell({ appearance, children }: { readonly appearance: Appearance; readonly children: ReactNode }) {
   if (appearance === "B") {
     return (
-      <section data-aparencia="B" aria-label="Chamados novos" style={{ ...panelStyle, borderLeft: "4px solid var(--ps-info, #2563EB)" }}>
+      <section data-aparencia="B" aria-label="Chamados novos" style={{ ...panelStyle, borderLeft: "4px solid var(--ps-info)" }}>
         {children}
       </section>
     );
   }
   if (appearance === "C") {
     return (
-      <section data-aparencia="C" aria-label="Chamados novos" style={{ ...panelStyle, boxShadow: "var(--ps-shadow-sm, 0 1px 2px rgba(15,23,42,.08))" }}>
+      <section data-aparencia="C" aria-label="Chamados novos" style={{ ...panelStyle, boxShadow: "var(--ps-shadow-sm)" }}>
         {children}
       </section>
     );
@@ -49,14 +49,14 @@ function PanelShell({ appearance, children }: { readonly appearance: Appearance;
 function PanelHeader({ count, appearance }: { readonly count: number; readonly appearance: Appearance }) {
   const subtitle = appearance === "B" ? "visão analítica da fila de entrada" : appearance === "C" ? "quadro da recepção por etapa" : "fila da autoridade aguardando recepção";
   return (
-    <header style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, padding: "12px 16px", borderBottom: "1px solid var(--ps-border-soft, #F1F5F9)" }}>
+    <header style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, padding: "12px 16px", borderBottom: "1px solid var(--ps-border-soft)" }}>
       <div>
         <h2 style={{ display: "flex", alignItems: "center", gap: 8, margin: 0, fontSize: 14, fontWeight: 800 }}>
           <BellRing size={16} aria-hidden="true" /> Chamados novos
         </h2>
-        <div style={{ marginTop: 2, fontSize: 11.5, color: "var(--ps-text-muted, #64748B)" }}>{subtitle}</div>
+        <div style={{ marginTop: 2, fontSize: 11.5, color: "var(--ps-text-muted)" }}>{subtitle}</div>
       </div>
-      <span aria-label={`${count} chamados novos`} style={{ padding: "5px 10px", borderRadius: 999, background: "var(--ps-info-soft, #DBEAFE)", color: "var(--ps-info-strong, #1D4ED8)", fontSize: 12, fontWeight: 800, fontVariantNumeric: "tabular-nums" }}>
+      <span aria-label={`${count} chamados novos`} style={{ padding: "5px 10px", borderRadius: 999, background: "var(--ps-info-soft)", color: "var(--ps-info-strong)", fontSize: 12, fontWeight: 800, fontVariantNumeric: "tabular-nums" }}>
         {count} novos
       </span>
     </header>
@@ -65,8 +65,8 @@ function PanelHeader({ count, appearance }: { readonly count: number; readonly a
 
 function CallDetail({ call, canReceive, receiving, onReceive }: { readonly call: AuthorityRemovalCall; readonly canReceive: boolean; readonly receiving: boolean; readonly onReceive: () => void }) {
   return (
-    <div data-detail="removal-call" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 16, padding: "12px 16px 14px", background: "var(--ps-surface-subtle, #F8FAFC)", borderBottom: "1px solid var(--ps-border-soft, #F1F5F9)" }}>
-      <div style={{ display: "flex", gap: 18, flexWrap: "wrap", minWidth: 0, fontSize: 12, color: "var(--ps-text-muted, #64748B)" }}>
+    <div data-detail="removal-call" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 16, padding: "12px 16px 14px", background: "var(--ps-surface-subtle)", borderBottom: "1px solid var(--ps-border-soft)" }}>
+      <div style={{ display: "flex", gap: 18, flexWrap: "wrap", minWidth: 0, fontSize: 12, color: "var(--ps-text-muted)" }}>
         <span><Building2 size={13} aria-hidden="true" /> {call.origin}</span>
         <span><Truck size={13} aria-hidden="true" /> {call.vehiclePlate ?? "Placa não informada"}</span>
         <span><Clock3 size={13} aria-hidden="true" /> Solicitado às {formatClockTime(call.requestedAt) ?? "horário não informado"}</span>
@@ -89,7 +89,7 @@ function CallsContent(props: RemovalCallsPanelProps) {
   return (
     <div data-state={block.stale ? "stale" : "ready"}>
       {block.stale ? <div style={{ padding: "12px 16px 0" }}><StaleDataBanner lastUpdatedAt={block.lastUpdatedAt} onRetry={onRetry} /></div> : null}
-      {message ? <div role={message.tone === "error" ? "alert" : "status"} style={{ margin: "10px 16px", padding: "8px 10px", borderRadius: 8, background: message.tone === "error" ? "var(--ps-danger-soft, #FEE2E2)" : "var(--ps-info-soft, #DBEAFE)", color: message.tone === "error" ? "var(--ps-danger-strong, #B91C1C)" : "var(--ps-info-strong, #1D4ED8)", fontSize: 12 }}>
+      {message ? <div role={message.tone === "error" ? "alert" : "status"} style={{ margin: "10px 16px", padding: "8px 10px", borderRadius: 8, background: message.tone === "error" ? "var(--ps-danger-soft)" : "var(--ps-info-soft)", color: message.tone === "error" ? "var(--ps-danger-strong)" : "var(--ps-info-strong)", fontSize: 12 }}>
         {message.text}
       </div> : null}
       {block.data.map((call) => (
