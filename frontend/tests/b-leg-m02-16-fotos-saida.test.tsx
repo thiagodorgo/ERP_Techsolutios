@@ -5,7 +5,9 @@ import test from "node:test";
 import React from "react";
 import { renderToString } from "react-dom/server";
 
+import { installMiniDom, text, type MiniDomElement } from "./helpers/mini-dom";
 import {
+  FotosSaidaPanel,
   FotosSaidaPanelView,
   canUploadExitPhoto,
   groupExitPhotos,
@@ -15,6 +17,15 @@ import {
   type FotosSaidaRenderState,
 } from "../src/modules/patios/release/components/FotosSaidaPanel";
 import type { InspectionPhotoItem, InspectionView } from "../src/modules/patios/processes/processes.types";
+
+installMiniDom();
+const { createRoot } = await import("react-dom/client");
+type ActFn = (callback: () => Promise<void> | void) => Promise<void>;
+const reactAct = (React as unknown as { act?: ActFn }).act;
+const act: ActFn = (callback) => {
+  if (typeof reactAct !== "function") throw new Error("React.act ausente");
+  return reactAct(callback);
+};
 
 const exitPhoto: InspectionPhotoItem = {
   id: "exit-front",
@@ -127,6 +138,44 @@ test("sem permissão, a ação de upload não aparece e a invalidação não apa
   assert.match(panelSource, /invalidateInspectionPhoto/);
   assert.doesNotMatch(panelSource, /deleteInspectionPhoto|removeInspectionPhoto/);
   assert.ok(hostSource.indexOf("<FotosSaidaPanel") < hostSource.indexOf("<GateLiberacaoChecklist"), "fotos ficam fora e antes do gate de liberação");
+});
+
+test("sem a permissão da tela, o painel não monta nem chama o GET das fotos", async () => {
+  const requests: string[] = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (input) => {
+    requests.push(String(input));
+    return new Response(JSON.stringify({ inspection: null }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  };
+  const container = document.createElement("div") as unknown as MiniDomElement;
+  (document.body as unknown as MiniDomElement).appendChild(container);
+  const root = createRoot(container as unknown as Element);
+  try {
+    await act(async () => {
+      root.render(<FotosSaidaPanel processId="process-1" context={{ permissions: ["impound:read"] }} />);
+    });
+    assert.doesNotMatch(text(container), /Fotos de saída/);
+    assert.deepEqual(requests, [], "o GET da vistoria não é chamado sem a permissão da superfície");
+  } finally {
+    await act(async () => root.unmount());
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("a aparência B mantém cada linha em 44 px, com reticências e tooltip completo", () => {
+  const longLabel = "Lateral traseira direita com descrição extensa para conferir a saída";
+  const rows = groupExitPhotos(inspection()).map((row, index) => index === 0
+    ? { ...row, position: { ...row.position, label: longLabel } }
+    : row);
+  const html = renderToString(<FotosSaidaPanelView appearance="B" state={state({ rows })} handlers={handlers} />);
+  assert.match(html, /data-appearance-b-row="true"/);
+  assert.match(html, /height:44px/);
+  assert.match(html, /white-space:nowrap/);
+  assert.match(html, /text-overflow:ellipsis/);
+  assert.match(html, new RegExp(`title="${longLabel} · 1 foto`));
 });
 
 test("os estados loading/vazio/erro cobrem o painel", async () => {

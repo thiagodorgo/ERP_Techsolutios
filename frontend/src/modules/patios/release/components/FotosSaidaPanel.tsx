@@ -130,6 +130,11 @@ export async function submitExitPhoto(
 }
 
 export function FotosSaidaPanel({ processId, context }: { readonly processId: string; readonly context: ReleaseApiContext }) {
+  if (!context.permissions?.includes("screen:patios:processo:fotos")) return null;
+  return <FotosSaidaPanelContent processId={processId} context={context} />;
+}
+
+function FotosSaidaPanelContent({ processId, context }: { readonly processId: string; readonly context: ReleaseApiContext }) {
   const panelRef = useRef<HTMLDivElement>(null);
   const [appearance, setAppearance] = useState<Appearance>("A");
   const [view, setView] = useState<InspectionView | undefined>(undefined);
@@ -352,8 +357,55 @@ function ExitPhotoPosition({
   readonly handlers: FotosSaidaHandlers;
   readonly compact: boolean;
 }) {
+  if (compact) {
+    const photo = row.photos[0];
+    const open = photo ? state.expandedPhotoId === photo.id : false;
+    const invalidating = photo ? state.invalidationPhotoId === photo.id : false;
+    const summary = `${row.position.label} · ${row.photos.length} ${row.photos.length === 1 ? "foto" : "fotos"}${photo ? ` · ${formatDateTime(photo.createdAt)} · ${photo.uploadedByName ?? "Autor não identificado"}` : ""}`;
+    return (
+      <article
+        data-appearance-b-row="true"
+        style={{ ...card, padding: 0, border: 0, boxShadow: "inset 0 0 0 1px var(--ps-fio)", overflow: "hidden" }}
+      >
+        <button
+          type="button"
+          style={{ ...touchButton, height: 44, maxHeight: 44, padding: "0 12px", border: 0, background: "transparent", cursor: photo ? "pointer" : "default" }}
+          aria-expanded={photo ? open : undefined}
+          disabled={!photo}
+          onClick={() => photo && handlers.onTogglePhoto(photo.id)}
+        >
+          <span
+            title={summary}
+            style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+          >
+            {summary}
+          </span>
+          {photo ? <ChevronDown size={16} aria-hidden /> : <ImageIcon size={18} aria-hidden />}
+        </button>
+        {photo && open ? (
+          <div style={{ ...panelBody, borderTop: "1px solid var(--ps-fio)", padding: 12 }}>
+            <PhotoPreview photo={photo} context={context} />
+            {state.canInvalidate ? (
+              invalidating ? (
+                <div style={panelBody}>
+                  <label className="ui-field">
+                    <span>Motivo da invalidação</span>
+                    <input className="ui-input" value={state.invalidationReason} onChange={(event) => handlers.onInvalidationReasonChange(event.currentTarget.value)} />
+                  </label>
+                  <Button type="button" variant="danger" disabled={!state.invalidationReason.trim() || state.busy} onClick={handlers.onInvalidate}>
+                    <XCircle size={16} aria-hidden /> {state.busy ? "Invalidando…" : "Confirmar invalidação"}
+                  </Button>
+                </div>
+              ) : <Button type="button" variant="secondary" onClick={() => handlers.onStartInvalidation(photo.id)}>Invalidar foto</Button>
+            ) : null}
+          </div>
+        ) : null}
+      </article>
+    );
+  }
+
   return (
-    <article style={{ ...card, padding: compact ? "8px 12px" : 12 }}>
+    <article style={{ ...card, padding: 12 }}>
       <header style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
         <div>
           <strong title={row.position.label}>{row.position.label}</strong>
