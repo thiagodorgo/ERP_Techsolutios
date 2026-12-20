@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import React from "react";
@@ -12,6 +13,7 @@ import {
 } from "../src/modules/dispatch/dispatch-console.service";
 import { findNewOpenCallIds, shouldPlayRemovalAlarm } from "../src/modules/dispatch/dispatch-console.logic";
 import { RemovalCallsPanel } from "../src/modules/dispatch/dispatch-console.appearance";
+import { removalCallPermissions } from "../src/modules/dispatch/pages/DispatchConsolePage";
 import { scheduleRemovalCallsPolling } from "../src/modules/dispatch/useDispatchConsole";
 
 const CALL: AuthorityRemovalCall = {
@@ -57,6 +59,8 @@ test("B-J5 CA-01: fila e Receber usam as duas chaves exatas", async () => {
     <RemovalCallsPanel appearance="A" canRead canReceive block={{ status: "ready", data: [CALL], error: null, stale: false, lastUpdatedAt: null }} expandedCallId="call-1" receivingCallId={null} message={null} onExpand={() => undefined} onReceive={() => undefined} onRetry={() => undefined} />,
   );
   assert.match(both, />Receber</);
+  const exact = removalCallPermissions((permission) => permission === "authority_removals:receive");
+  assert.deepEqual(exact, { canRead: false, canReceive: true }, "uma chave não substitui a outra");
 });
 
 test("B-J5 CA-02: linha única abre detalhe com Receber", () => {
@@ -88,6 +92,9 @@ test("B-J5 CA-03: erro de receive preserva chamado e sucesso relê", async () =>
     ["/api/v1/authority-removals/call-1/receive", "POST"],
   ]);
   assert.deepEqual(adaptAuthorityRemovalQueue({ data: [CALL] }), [CALL], "erro não remove o cartão do modelo local");
+  const hookSource = readFileSync(new URL("../src/modules/dispatch/useDispatchConsole.ts", import.meta.url), "utf8");
+  assert.match(hookSource, /await receiveAuthorityRemoval\(context, callId\);/);
+  assert.doesNotMatch(hookSource, /removeCallFromLocalState/);
 });
 
 test("B-J5 CA-04: alarme toca uma vez só após opt-in e ID novo", () => {
@@ -123,4 +130,6 @@ test("B-J5 CA-05: polling não sobrepõe e aborta no unmount", async () => {
   await new Promise((resolve) => setTimeout(resolve, 25));
   assert.equal(calls, afterAbort);
   assert.equal(controller.signal.aborted, true);
+  const hookSource = readFileSync(new URL("../src/modules/dispatch/useDispatchConsole.ts", import.meta.url), "utf8");
+  assert.equal((hookSource.match(/return \(\) => controller\.abort\(\);/g) ?? []).length, 1);
 });

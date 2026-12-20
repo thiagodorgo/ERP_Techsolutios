@@ -123,6 +123,13 @@ export type DispatchConsoleViewProps = {
   readonly removalPanel?: ReactNode;
 };
 
+export function removalCallPermissions(can: (permission: string) => boolean) {
+  return {
+    canRead: can("authority_removals:read"),
+    canReceive: can("authority_removals:receive"),
+  };
+}
+
 export function DispatchConsolePage() {
   const navigate = useNavigate();
   const { can } = usePermissions();
@@ -143,8 +150,7 @@ export function DispatchConsolePage() {
     receiveCall,
   } = useDispatchConsole();
   const [expandedCallId, setExpandedCallId] = useState<string | null>(null);
-  const canReadRemovalCalls = can("authority_removals:read");
-  const canReceiveRemovalCalls = can("authority_removals:receive");
+  const { canRead: canReadRemovalCalls, canReceive: canReceiveRemovalCalls } = removalCallPermissions(can);
   const removalPanel = canReadRemovalCalls ? (
     <>
       <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 8 }}>

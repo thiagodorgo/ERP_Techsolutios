@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import React from "react";
@@ -39,4 +40,6 @@ test("B-J5 CA-06: A B C compartilham modelo e estados", () => {
   for (const appearance of ["A", "B", "C"] as const) {
     for (const state of states) assert.match(render(appearance, state), /data-state="(loading|empty|error|forbidden|stale)"/);
   }
+  const pageSource = readFileSync(new URL("../src/modules/dispatch/pages/DispatchConsolePage.tsx", import.meta.url), "utf8");
+  assert.equal((pageSource.match(/useScreenAppearance\("despachos"\)/g) ?? []).length, 1);
 });
