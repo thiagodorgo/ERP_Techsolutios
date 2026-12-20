@@ -32,15 +32,15 @@ CREATE TABLE "impound_reentries" (
 CREATE UNIQUE INDEX "impound_reentries_tenant_id_id_key" ON "impound_reentries"("tenant_id", "id");
 CREATE UNIQUE INDEX "impound_reentries_tenant_actor_action_key" ON "impound_reentries"("tenant_id", "actor_id", "client_action_id");
 CREATE UNIQUE INDEX "impound_reentries_tenant_origin_key" ON "impound_reentries"("tenant_id", "origin_process_id");
-CREATE UNIQUE INDEX "impound_reentries_tenant_new_process_key" ON "impound_reentries"("tenant_id", "new_process_id");
+CREATE UNIQUE INDEX "impound_reentries_tenant_id_new_process_id_key" ON "impound_reentries"("tenant_id", "new_process_id");
 
 ALTER TABLE "impound_reentries" ADD CONSTRAINT "impound_reentries_tenant_id_fkey"
   FOREIGN KEY ("tenant_id") REFERENCES "tenants"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
-ALTER TABLE "impound_reentries" ADD CONSTRAINT "impound_reentries_origin_process_fkey"
+ALTER TABLE "impound_reentries" ADD CONSTRAINT "impound_reentries_tenant_id_origin_process_id_fkey"
   FOREIGN KEY ("tenant_id", "origin_process_id") REFERENCES "impound_processes"("tenant_id", "id") ON DELETE RESTRICT ON UPDATE CASCADE;
-ALTER TABLE "impound_reentries" ADD CONSTRAINT "impound_reentries_new_process_fkey"
+ALTER TABLE "impound_reentries" ADD CONSTRAINT "impound_reentries_tenant_id_new_process_id_fkey"
   FOREIGN KEY ("tenant_id", "new_process_id") REFERENCES "impound_processes"("tenant_id", "id") ON DELETE RESTRICT ON UPDATE CASCADE DEFERRABLE INITIALLY DEFERRED;
-ALTER TABLE "impound_reentries" ADD CONSTRAINT "impound_reentries_actor_fkey"
+ALTER TABLE "impound_reentries" ADD CONSTRAINT "impound_reentries_tenant_id_actor_id_fkey"
   FOREIGN KEY ("tenant_id", "actor_id") REFERENCES "users"("tenant_id", "id") ON DELETE RESTRICT ON UPDATE CASCADE;
 
 CREATE OR REPLACE FUNCTION impound_reentries_block_mutation() RETURNS trigger LANGUAGE plpgsql AS $$

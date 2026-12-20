@@ -45,9 +45,9 @@ test("T-12R drill da migração da 05b confere índices integrais, RLS FORCE e F
     `;
     assert.equal(constraints.length, 4);
     assert.ok(constraints.every((row) => row.confdeltype === "r"), "todas as FKs devem ser ON DELETE RESTRICT");
-    const newProcessFk = constraints.find((row) => row.conname === "impound_reentries_new_process_fkey");
+    const newProcessFk = constraints.find((row) => row.conname === "impound_reentries_tenant_id_new_process_id_fkey");
     assert.deepEqual(newProcessFk, {
-      conname: "impound_reentries_new_process_fkey", confdeltype: "r", condeferrable: true, condeferred: true,
+      conname: "impound_reentries_tenant_id_new_process_id_fkey", confdeltype: "r", condeferrable: true, condeferred: true,
     });
 
     const columns = await prisma.$queryRaw<Array<{ column_name: string; is_nullable: string }>>`
