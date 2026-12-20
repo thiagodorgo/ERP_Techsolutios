@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
 import test from "node:test";
 
 import { requirePermission } from "../src/modules/core-saas/middleware/rbac.middleware.js";
@@ -47,6 +48,14 @@ test("T-06 legacy finance exige ação, tela e caminho; negação não chama o s
     const noScreen = await run(attempt, [attempt.action], PATH);
     assert.deepEqual(noScreen, { status: 403, reason: "screen_permission_required", nextCalls: 0 });
   }
+});
+
+test("T-11 smoke descobre o teste dedicado sem exceção por nome", () => {
+  const testUrl = new URL("../frontend/tests/b-rap-centros-custo.test.tsx", import.meta.url);
+  assert.equal(existsSync(testUrl), true);
+  const runner = readFileSync(new URL("../frontend/scripts/run-smoke.mjs", import.meta.url), "utf8");
+  assert.match(runner, /SMOKE_TEST_FILE = \/\\\.test\\\.tsx\?\$\//);
+  assert.doesNotMatch(runner, /b-rap-centros-custo/);
 });
 
 async function run(attempt: Attempt, permissions: readonly string[], screenPath: string | undefined) {

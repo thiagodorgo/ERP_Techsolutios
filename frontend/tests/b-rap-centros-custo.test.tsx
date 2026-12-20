@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
+import { canAccessCostCenters } from "../src/layouts/appSidebarNav";
 import { CostCenterFormModal } from "../src/modules/registry/cost-centers/components/CostCenterFormModal";
 import { isProtectedCostCenterError } from "../src/modules/registry/cost-centers/cost-centers.errors";
 import {
@@ -72,6 +73,10 @@ test("T-02 guarda dupla e ações ficam ocultas sem as permissões exigidas", ()
   assert.match(app, /path="\/cadastros\/centros-de-custo"[\s\S]{0,500}cost_centers:read[\s\S]{0,250}screen:registry\.costCenters/);
   const navigation = readFileSync(path.join(ROOT, "frontend/src/navigation/tenantNavigation.ts"), "utf8");
   assert.match(navigation, /tenant-registry-cost-centers[\s\S]{0,400}cost_centers:read[\s\S]{0,200}screen:registry\.costCenters/);
+  assert.equal(canAccessCostCenters([]), false);
+  assert.equal(canAccessCostCenters(["cost_centers:read"]), false);
+  assert.equal(canAccessCostCenters(["screen:registry.costCenters"]), false);
+  assert.equal(canAccessCostCenters(["cost_centers:read", "screen:registry.costCenters"]), true);
 });
 
 test("T-03 mock de runtime é vazio e paginação não fabrica linhas", async () => {
@@ -82,6 +87,10 @@ test("T-03 mock de runtime é vazio e paginação não fabrica linhas", async ()
   } finally {
     process.env.VITE_USE_MOCKS = "";
   }
+  const service = readFileSync(path.join(ROOT, "frontend/src/modules/registry/cost-centers/cost-centers.service.ts"), "utf8");
+  const page = readFileSync(path.join(ROOT, "frontend/src/modules/registry/cost-centers/pages/CostCentersPage.tsx"), "utf8");
+  assert.match(service, /return \{ items: \[\], pagination: EMPTY_COST_CENTER_PAGINATION, source: "mock" \}/);
+  assert.match(page, /onRowClick=\{\(item\) => props\.onExpandedChange/);
 });
 
 test("T-04 POST/PATCH enviam somente campos públicos e nunca DELETE", async () => {
