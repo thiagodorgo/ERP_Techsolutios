@@ -11,7 +11,7 @@ test("T-J5-09 · migração é forward/backward segura", async () => {
   const sql = (await readFile(MIGRATION_URL, "utf8")).replaceAll("\r\n", "\n");
   assert.match(sql, /^BEGIN;\n/);
   assert.match(sql, /ADD COLUMN tow_vehicle_id uuid;/);
-  assert.match(sql, /FOREIGN KEY \(tenant_id, tow_vehicle_id\)\n  REFERENCES vehicles \(tenant_id, id\)\n  ON DELETE RESTRICT;/);
+  assert.match(sql, /FOREIGN KEY \(tenant_id, tow_vehicle_id\)\n  REFERENCES vehicles \(tenant_id, id\)\n  ON DELETE RESTRICT\n  ON UPDATE CASCADE;/);
   assert.match(sql, /CREATE INDEX field_dispatches_tenant_id_tow_vehicle_id_status_idx\n  ON field_dispatches \(tenant_id, tow_vehicle_id, status\);/);
   assert.doesNotMatch(sql, /(?:DROP|TRUNCATE|DELETE\s+FROM)/i);
   assert.match(sql, /\nCOMMIT;\n?$/);
@@ -39,7 +39,7 @@ test("T-J5-09 · catálogo aplicado tem FK e índice exatos e preserva RLS", asy
     );
     assert.deepEqual(constraints, [{
       name: "field_dispatches_tenant_id_tow_vehicle_id_fkey",
-      definition: "FOREIGN KEY (tenant_id, tow_vehicle_id) REFERENCES vehicles(tenant_id, id) ON DELETE RESTRICT",
+      definition: "FOREIGN KEY (tenant_id, tow_vehicle_id) REFERENCES vehicles(tenant_id, id) ON UPDATE CASCADE ON DELETE RESTRICT",
     }]);
 
     const indexes = await db.$queryRawUnsafe<Array<{ indexname: string; indexdef: string }>>(
