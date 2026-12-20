@@ -56,10 +56,10 @@ const panelBody: CSSProperties = { display: "flex", flexDirection: "column", gap
 const grid: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 230px), 1fr))", gap: 12 };
 const list: CSSProperties = { display: "flex", flexDirection: "column", gap: 8 };
 const split: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 230px), 1fr))", gap: 12 };
-const card: CSSProperties = { border: "1px solid var(--ps-border, #d7dee8)", borderRadius: 10, padding: 12, minWidth: 0 };
+const card: CSSProperties = { border: "1px solid var(--ps-fio)", borderRadius: 10, padding: 12, minWidth: 0 };
 const touchButton: CSSProperties = { minHeight: 44, width: "100%", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, textAlign: "left" };
 const photoButton: CSSProperties = { ...touchButton, border: 0, background: "transparent", padding: "8px 0", cursor: "pointer" };
-const preview: CSSProperties = { width: "100%", maxHeight: 240, objectFit: "contain", borderRadius: 8, background: "var(--ps-surface-muted, #f1f5f9)" };
+const preview: CSSProperties = { width: "100%", maxHeight: 240, objectFit: "contain", borderRadius: 8, background: "var(--ps-superficie-2)" };
 const actions: CSSProperties = { display: "flex", flexWrap: "wrap", alignItems: "end", gap: 8, marginTop: 10 };
 
 export function groupExitPhotos(view: InspectionView): ExitPhotoRow[] {
@@ -296,7 +296,7 @@ export function FotosSaidaPanelView({
   return (
     <Card title="Fotos de saída">
       <div data-aparencia={appearance} style={panelBody}>
-        <p style={{ margin: 0, color: "var(--ps-text-muted, #475569)" }}>Registre a condição do veículo na retirada. Estas fotos não bloqueiam a liberação.</p>
+        <p style={{ margin: 0, color: "var(--ps-texto-mudo)" }}>Registre a condição do veículo na retirada. Estas fotos não bloqueiam a liberação.</p>
         {state.stale ? <Alert title="Dados desatualizados" tone="warning">A última atualização falhou. Os dados anteriores continuam visíveis. <Button type="button" size="sm" variant="secondary" onClick={handlers.onRetry}>Atualizar</Button></Alert> : null}
         {state.actionError ? <Alert title="A ação não foi concluída" tone="danger">{state.actionError}</Alert> : null}
         {photoCount === 0 ? <EmptyState title="Nenhuma foto de saída registrada" detail="Escolha uma posição para adicionar a primeira foto da retirada." /> : null}
@@ -366,7 +366,7 @@ function ExitPhotoPosition({
         const open = state.expandedPhotoId === photo.id;
         const invalidating = state.invalidationPhotoId === photo.id;
         return (
-          <div key={photo.id} style={{ borderTop: "1px solid var(--ps-border, #d7dee8)", marginTop: 8 }}>
+          <div key={photo.id} style={{ borderTop: "1px solid var(--ps-fio)", marginTop: 8 }}>
             <button type="button" style={photoButton} aria-expanded={open} onClick={() => handlers.onTogglePhoto(photo.id)}>
               <span>{formatDateTime(photo.createdAt)} · {photo.uploadedByName ?? "Autor não identificado"}</span>
               <ChevronDown size={16} aria-hidden />
