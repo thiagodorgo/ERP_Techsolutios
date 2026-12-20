@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m03-04b-receipt-sources-t13",
+  "reason": "Registra no ratchet T13 derivado as 6 chaves da leitura da fotografia do recibo v2 (B-LEG-M03-04b, fatia F2b) no tx da unidade do ato de quitação, com o motivo por chave já registrado em NOVAS do guarda.",
+  "decisionRef": "B-LEG-M03-04b-F2b",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/charging/charge-prisma.repository.ts\t-.loadSettlementReceiptSourcesInTx\ttx.impoundProcess\timpoundProcess.findFirst\timpound_processes\tPARAMETRO(tx)\t×1",
+      "reason": "B-LEG-M03-04b (F2b): `loadSettlementReceiptSourcesInTx` lê a fotografia do recibo v2 com o `tx` da unidade do ato (`PrismaSettlementUnitRunner.run` → `withTenantRls`, cujo setter do GUC da organização é a 1ª instrução), com filtro explícito por tenant_id; só leitura: processo e veículo do recibo. Provado em tests/b-leg-m03-04b-receipt-data-db.test.ts (T-02, T-07, T-08) sob papel NOSUPERUSER NOBYPASSRLS. Chave colada da saída do guarda (novasSemMotivo); gerador e WRAPPERS intocados. Registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m03-04b-receipt-sources-t13.json."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/charging/charge-prisma.repository.ts\t-.loadSettlementReceiptSourcesInTx\ttx.impoundProcess\timpoundProcess.findFirst.select.vehicle_type\tvehicle_types\tPARAMETRO(tx)\t×1",
+      "reason": "B-LEG-M03-04b (F2b): `loadSettlementReceiptSourcesInTx` lê a fotografia do recibo v2 com o `tx` da unidade do ato (`PrismaSettlementUnitRunner.run` → `withTenantRls`, cujo setter do GUC da organização é a 1ª instrução), com filtro explícito por tenant_id; só leitura: nome do tipo de veículo, relação aninhada da mesma consulta. Provado em tests/b-leg-m03-04b-receipt-data-db.test.ts (T-02, T-07, T-08) sob papel NOSUPERUSER NOBYPASSRLS. Chave colada da saída do guarda (novasSemMotivo); gerador e WRAPPERS intocados. Registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m03-04b-receipt-sources-t13.json."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/charging/charge-prisma.repository.ts\t-.loadSettlementReceiptSourcesInTx\ttx.serviceCatalog\tserviceCatalog.findMany\tservice_catalog\tPARAMETRO(tx)\t×1",
+      "reason": "B-LEG-M03-04b (F2b): `loadSettlementReceiptSourcesInTx` lê a fotografia do recibo v2 com o `tx` da unidade do ato (`PrismaSettlementUnitRunner.run` → `withTenantRls`, cujo setter do GUC da organização é a 1ª instrução), com filtro explícito por tenant_id; só leitura: limite (quantity_cap) dos itens quitados. Provado em tests/b-leg-m03-04b-receipt-data-db.test.ts (T-02, T-07, T-08) sob papel NOSUPERUSER NOBYPASSRLS. Chave colada da saída do guarda (novasSemMotivo); gerador e WRAPPERS intocados. Registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m03-04b-receipt-sources-t13.json."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/charging/charge-prisma.repository.ts\t-.loadSettlementReceiptSourcesInTx\ttx.yard\tyard.findFirst\tyards\tPARAMETRO(tx)\t×1",
+      "reason": "B-LEG-M03-04b (F2b): `loadSettlementReceiptSourcesInTx` lê a fotografia do recibo v2 com o `tx` da unidade do ato (`PrismaSettlementUnitRunner.run` → `withTenantRls`, cujo setter do GUC da organização é a 1ª instrução), com filtro explícito por tenant_id; só leitura: fuso e filial do pátio do processo. Provado em tests/b-leg-m03-04b-receipt-data-db.test.ts (T-02, T-07, T-08) sob papel NOSUPERUSER NOBYPASSRLS. Chave colada da saída do guarda (novasSemMotivo); gerador e WRAPPERS intocados. Registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m03-04b-receipt-sources-t13.json."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/charging/charge-prisma.repository.ts\tnew PrismaBranchRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "B-LEG-M03-04b (F2b): `loadSettlementReceiptSourcesInTx` lê a fotografia do recibo v2 com o `tx` da unidade do ato (`PrismaSettlementUnitRunner.run` → `withTenantRls`, cujo setter do GUC da organização é a 1ª instrução), com filtro explícito por tenant_id; só leitura: repositório de filiais sobre o mesmo tx, só findById (timbre). Provado em tests/b-leg-m03-04b-receipt-data-db.test.ts (T-02, T-07, T-08) sob papel NOSUPERUSER NOBYPASSRLS. Chave colada da saída do guarda (novasSemMotivo); gerador e WRAPPERS intocados. Registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m03-04b-receipt-sources-t13.json."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/charging/charge-prisma.repository.ts\tnew PrismaProcessPartyRoleRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "B-LEG-M03-04b (F2b): `loadSettlementReceiptSourcesInTx` lê a fotografia do recibo v2 com o `tx` da unidade do ato (`PrismaSettlementUnitRunner.run` → `withTenantRls`, cujo setter do GUC da organização é a 1ª instrução), com filtro explícito por tenant_id; só leitura: repositório de papéis sobre o mesmo tx, só findActiveByRole (pagador PAYER → OWNER). Provado em tests/b-leg-m03-04b-receipt-data-db.test.ts (T-02, T-07, T-08) sob papel NOSUPERUSER NOBYPASSRLS. Chave colada da saída do guarda (novasSemMotivo); gerador e WRAPPERS intocados. Registrada também em tests/fixtures/census-contracts/t13/changes/b-leg-m03-04b-receipt-sources-t13.json."
+    }
+  ]
+}

@@ -3,11 +3,13 @@
 // mudança, porque o Entrar e a lista de chamados o usam.
 import 'package:flutter/material.dart';
 
-const _avatarColors = <(Color, Color)>[
-  (Color(0xFFEFF6FF), Color(0xFF2563EB)),
-  (Color(0xFFECFDF5), Color(0xFF059669)),
-  (Color(0xFFFFFBEB), Color(0xFFD97706)),
-  (Color(0xFFF5F3FF), Color(0xFF7C3AED)),
+import '../theme/ps_cores.dart';
+
+List<(Color, Color)> _avatarColors(PsCores c) => <(Color, Color)>[
+  (c.informacaoFundo, c.link),
+  (c.sucessoFundo, c.sucesso),
+  (c.atencaoFundo, c.atencao),
+  (c.pendenteFundo, c.pendente),
 ];
 
 /// O avatar de iniciais da organização (o da Seleção de organização desde
@@ -34,7 +36,8 @@ class OrganizationAvatar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final (bg, fg) = _avatarColors[index % _avatarColors.length];
+    final cores = _avatarColors(context.psCores);
+    final (bg, fg) = cores[index % cores.length];
     return ExcludeSemantics(
       child: Container(
         width: size,

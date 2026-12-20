@@ -80,12 +80,12 @@ async function renderDamageModal(damage: Damage | null): Promise<string> {
 }
 
 // ── 1. Create: 4 seções tituladas + select de responsável + rótulos PT-BR + §2.8 ─
-test("registrar dano: 4 seções (Identificação/Responsável/Custos/Análise) + select de Profissional, sem CNH", async () => {
+test("registrar dano: 4 seções (Identificação/Motorista/Custos/Análise) + select de Profissional, sem CNH", async () => {
   const html = await renderDamageModal(null);
 
   // As 4 seções do AutEM, recriadas com títulos claros (não um formulário achatado).
   assert.match(html, /Identificação do dano/);
-  assert.match(html, /Responsável/);
+  assert.match(html, /Motorista/);
   assert.match(html, /Custos e desconto/);
   assert.match(html, /Análise interna/);
 
@@ -96,7 +96,7 @@ test("registrar dano: 4 seções (Identificação/Responsável/Custos/Análise) 
 
   // Select de responsável reusa a lista de Profissionais (nome como label).
   assert.match(html, /Marcos Guincheiro/);
-  assert.match(html, /Sem responsável \(empresa absorve\)/);
+  assert.match(html, /Em garagem — sem motorista/);
 
   // §2.8: a CNH do profissional NUNCA aparece no HTML (o nome vem da lista, a CNH jamais).
   assert.doesNotMatch(html, new RegExp(CNH_SECRET));
@@ -167,7 +167,7 @@ test("validação do desconto: parcial (amount<total) OK; excede total / ≤0 / 
   // Parcelas inválidas com responsável → erro; sem responsável → ignorado.
   const badInst = validateDamage({ ...base, responsibleOperatorProfileId: "op-1", responsibleInstallmentTotal: 0 });
   assert.ok(badInst.some((e) => e.field === "responsibleInstallmentTotal"));
-  const ignoredInst = validateDamage({ ...base, responsibleInstallmentTotal: 999 });
+  const ignoredInst = validateDamage({ ...base, inGarage: true, responsibleInstallmentTotal: 999 });
   assert.equal(ignoredInst.length, 0);
 });
 

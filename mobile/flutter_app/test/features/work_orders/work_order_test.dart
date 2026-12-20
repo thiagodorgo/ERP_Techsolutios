@@ -430,7 +430,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('Ordens de Servico'), findsOneWidget);
+      expect(find.text('Ordens de Serviço'), findsOneWidget);
       expect(find.textContaining('OS-T-wo-vis-01'), findsOneWidget);
       expect(find.textContaining('OS-T-wo-vis-02'), findsOneWidget);
     });
@@ -491,7 +491,7 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        expect(find.text('Ordens de Servico'), findsOneWidget);
+        expect(find.text('Ordens de Serviço'), findsOneWidget);
       },
     );
   });

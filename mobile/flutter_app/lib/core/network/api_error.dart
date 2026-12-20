@@ -5,12 +5,12 @@ sealed class ApiError implements Exception {
 }
 
 final class ApiNetworkError extends ApiError {
-  const ApiNetworkError([super.safeMessage = 'Sem conexao com o servidor.']);
+  const ApiNetworkError([super.safeMessage = 'Sem conexão com o servidor.']);
 }
 
 final class ApiTimeoutError extends ApiError {
   const ApiTimeoutError([
-    super.safeMessage = 'Servidor nao respondeu a tempo. Tente novamente.',
+    super.safeMessage = 'Servidor não respondeu a tempo. Tente novamente.',
   ]);
 }
 
@@ -44,7 +44,7 @@ final class ApiForbiddenError extends ApiUnauthorizedError {
 
 final class ApiConflictError extends ApiError {
   const ApiConflictError([
-    super.safeMessage = 'Conflito de dados. Sincronizacao manual necessaria.',
+    super.safeMessage = 'Conflito de dados. Sincronização manual necessária.',
   ]);
 }
 

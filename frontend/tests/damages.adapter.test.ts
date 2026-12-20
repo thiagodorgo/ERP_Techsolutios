@@ -6,12 +6,27 @@ import type { Damage } from "../src/modules/fleet/damages/damages.types";
 function makeDamage(partial: Partial<Damage> & Pick<Damage, "id" | "vehicleId">): Damage {
   return {
     workOrderId: null,
+    responsibleOperatorProfileId: null,
+    disposition: "none",
+    discountStatus: "legacy",
+    discountProposedAmount: null,
+    discountProposedInstallments: null,
+    discountProposedFirstDueDate: null,
+    discountDecidedBy: null,
+    discountDecidedAt: null,
+    discountDecisionReason: null,
     data: "2026-06-01",
     gravidade: "leve",
     descricao: "Arranhão no para-choque",
     status: "registrado",
+    tipo: null,
+    origem: null,
+    objeto: null,
+    identificacaoObjeto: null,
+    analiseInterna: null,
     custoEstimado: null,
     custoReal: null,
+    statementDebit: null,
     isActive: true,
     attachments: [],
     createdAt: "2026-06-01T10:00:00.000Z",
@@ -249,9 +264,44 @@ test("damages adapter: validação de campos obrigatórios e custos ≥ 0", asyn
   const negative = validateDamage({ vehicleId: "veh-1", gravidade: "leve", data: "2026-06-01", descricao: "ok", custoEstimado: -5 });
   assert.ok(negative.some((e) => e.field === "custoEstimado"));
 
-  // Rascunho completo e válido (custos opcionais) não gera erros.
+  // B-FROTA-DANO-APROVACAO (CA-01/CA-15) — exige exatamente uma escolha: motorista OU garagem.
+  const semEscolha = validateDamage({
+    vehicleId: "veh-1",
+    gravidade: "moderada",
+    data: "2026-06-01",
+    descricao: "Amassado",
+    custoEstimado: 1200,
+    custoReal: 900,
+  });
+  assert.ok(semEscolha.some((e) => e.field === "responsibleOperatorProfileId"));
+
+  const conflito = validateDamage({
+    vehicleId: "veh-1",
+    gravidade: "moderada",
+    data: "2026-06-01",
+    descricao: "Amassado",
+    responsibleOperatorProfileId: "op-1",
+    inGarage: true,
+  });
+  assert.ok(conflito.some((e) => e.field === "responsibleOperatorProfileId"));
+
+  // Motorista escolhido (custos opcionais) → sem erros.
   assert.equal(
-    validateDamage({ vehicleId: "veh-1", gravidade: "moderada", data: "2026-06-01", descricao: "Amassado", custoEstimado: 1200, custoReal: 900 }).length,
+    validateDamage({
+      vehicleId: "veh-1",
+      gravidade: "moderada",
+      data: "2026-06-01",
+      descricao: "Amassado",
+      custoEstimado: 1200,
+      custoReal: 900,
+      responsibleOperatorProfileId: "op-1",
+    }).length,
+    0,
+  );
+
+  // Garagem escolhida (custos opcionais) → sem erros.
+  assert.equal(
+    validateDamage({ vehicleId: "veh-1", gravidade: "moderada", data: "2026-06-01", descricao: "Amassado", inGarage: true }).length,
     0,
   );
 });
