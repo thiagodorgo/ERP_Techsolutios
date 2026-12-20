@@ -41,6 +41,14 @@ function useMounted() {
   return mounted;
 }
 
+// Enquanto um formulário grava, os botões de cima ficam travados (não se troca de ação no meio do envio).
+function useReportBusy(busy: boolean, onBusy: (busy: boolean) => void) {
+  useEffect(() => {
+    onBusy(busy);
+    return () => onBusy(false);
+  }, [busy, onBusy]);
+}
+
 function ErrorNotice({ message }: { readonly message: string | null }) {
   return message ? (
     <div role="alert">
@@ -51,9 +59,10 @@ function ErrorNotice({ message }: { readonly message: string | null }) {
   ) : null;
 }
 
-function CompleteConfirm({ item, context, onCancel, onDone }: { readonly item: PresentationItem; readonly context: PresentationsApiContext; readonly onCancel: () => void; readonly onDone: () => void }) {
+function CompleteConfirm({ item, context, onCancel, onDone, onBusy }: { readonly item: PresentationItem; readonly context: PresentationsApiContext; readonly onCancel: () => void; readonly onDone: () => void; readonly onBusy: (busy: boolean) => void }) {
   const mounted = useMounted();
   const [busy, setBusy] = useState(false);
+  useReportBusy(busy, onBusy);
   const [error, setError] = useState<string | null>(null);
   const confirm = async () => {
     setBusy(true);
@@ -84,7 +93,7 @@ function CompleteConfirm({ item, context, onCancel, onDone }: { readonly item: P
   );
 }
 
-function CorrectionForm({ item, context, onCancel, onDone }: { readonly item: PresentationItem; readonly context: PresentationsApiContext; readonly onCancel: () => void; readonly onDone: () => void }) {
+function CorrectionForm({ item, context, onCancel, onDone, onBusy }: { readonly item: PresentationItem; readonly context: PresentationsApiContext; readonly onCancel: () => void; readonly onDone: () => void; readonly onBusy: (busy: boolean) => void }) {
   const mounted = useMounted();
   const actionsRef = useRef<HTMLDivElement>(null);
   // O botão de salvar fica à vista assim que o formulário abre.
@@ -96,6 +105,7 @@ function CorrectionForm({ item, context, onCancel, onDone }: { readonly item: Pr
   const [day, setDay] = useState("");
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
+  useReportBusy(busy, onBusy);
   const [error, setError] = useState<string | null>(null);
   const dueAt = dueAtFromBusinessDay(day);
   const trimmed = reason.trim();
@@ -149,6 +159,7 @@ export function PresentationActions({ item, context, onDone }: { readonly item: 
   const canManage = permissions.includes("presentation:manage");
   const canNotify = permissions.includes("impound:notify");
   const [mode, setMode] = useState<Mode>(null);
+  const [busy, setBusy] = useState(false);
   const open = item.state === "OPEN" || item.state === "OVERDUE";
   const showComplete = canManage && open;
   const showCorrect = canManage && open && item.version !== null;
@@ -166,21 +177,21 @@ export function PresentationActions({ item, context, onDone }: { readonly item: 
       {showComplete || showCorrect ? (
         <div className="pat-ab-detail-actions">
           {showComplete ? (
-            <button type="button" className={mode === "complete" ? "pat-btn pat-btn--engaged" : "pat-btn pat-btn--primary"} aria-expanded={mode === "complete"} onClick={() => toggle("complete")}>
+            <button type="button" className={mode === "complete" ? "pat-btn pat-btn--engaged" : "pat-btn pat-btn--primary"} aria-expanded={mode === "complete"} disabled={busy} onClick={() => toggle("complete")}>
               <CheckCircle2 size={14} aria-hidden="true" />
               Marcar como apresentado
             </button>
           ) : null}
           {showCorrect ? (
-            <button type="button" className={mode === "correct" ? "pat-btn pat-btn--engaged" : "pat-btn"} aria-expanded={mode === "correct"} onClick={() => toggle("correct")}>
+            <button type="button" className={mode === "correct" ? "pat-btn pat-btn--engaged" : "pat-btn"} aria-expanded={mode === "correct"} disabled={busy} onClick={() => toggle("correct")}>
               <CalendarClock size={14} aria-hidden="true" />
               Corrigir prazo
             </button>
           ) : null}
         </div>
       ) : null}
-      {mode === "complete" && showComplete ? <CompleteConfirm item={item} context={context} onCancel={() => setMode(null)} onDone={finish} /> : null}
-      {mode === "correct" && showCorrect ? <CorrectionForm item={item} context={context} onCancel={() => setMode(null)} onDone={finish} /> : null}
+      {mode === "complete" && showComplete ? <CompleteConfirm item={item} context={context} onCancel={() => setMode(null)} onDone={finish} onBusy={setBusy} /> : null}
+      {mode === "correct" && showCorrect ? <CorrectionForm item={item} context={context} onCancel={() => setMode(null)} onDone={finish} onBusy={setBusy} /> : null}
       {showNotify && item.notification !== null ? (
         <NotificationActions context={context} processId={item.processId} notificationId={item.notification.id} kind="REPAIR_PRESENTATION_OVERDUE" onDone={onDone} />
       ) : null}

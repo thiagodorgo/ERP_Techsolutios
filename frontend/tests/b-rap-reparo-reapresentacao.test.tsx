@@ -148,10 +148,13 @@ test("T-09 · CA-08 · Corrigir prazo envia due_at, reason e expected_version da
     const sending = buttonExact(mounted.container, "Salvar o novo prazo");
     assert.equal(propsOf(sending!).disabled, true, "enviando: botão desabilitado");
     assert.equal(sending!.getAttribute("aria-busy"), "true", "enviando: aria-busy");
+    assert.equal(propsOf(buttonExact(mounted.container, "Corrigir prazo")!).disabled, true, "enviando: troca de ação travada");
+    assert.equal(propsOf(buttonExact(mounted.container, "Marcar como apresentado")!).disabled, true, "enviando: troca de ação travada");
     await act(async () => release(json(200, { data: {} })));
     await settle();
     assert.ok(listCalls().length > before, "recarrega depois do sucesso");
     assert.equal(fieldControl(mounted.container, "Novo prazo", "input"), undefined, "o formulário fecha no sucesso");
+    assert.equal(propsOf(buttonExact(mounted.container, "Corrigir prazo")!).disabled, false, "depois do envio as ações voltam");
   } finally { reply = () => json(200, { data: {} }); await mounted.unmount(); }
 
   listItems = [item({ version: undefined })];
