@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import test from "node:test";
 
 import { toProcessChargeListDto } from "../src/modules/charging/charge.dto.js";
-import { applyItemTerms } from "../src/modules/charging/charge.item-terms.js";
+import { applyItemTerms, capBaseFor } from "../src/modules/charging/charge.item-terms.js";
 import type { ProcessCharge } from "../src/modules/charging/charge.types.js";
 
 const createdBy = randomUUID();
@@ -47,13 +47,23 @@ test("T-F6-02 autor legado nulo ou não resolvido usa o literal neutro", () => {
 });
 
 test("T-F6-03 base do teto devolvida pelo motor é a quantidade cobrada, não a informada", () => {
+  const capBase = capBaseFor([
+    {
+      id: randomUUID(),
+      kind: "ADDITIONAL",
+      quantity: "8.00",
+      informedQuantity: "10.00",
+      totalAmount: "80.00",
+      serviceCatalogId: "catalogo-a",
+    } as Parameters<typeof capBaseFor>[0][number] & { informedQuantity: string },
+  ], "catalogo-a");
   const terms = applyItemTerms({
     billingMode: "DISTANCE",
     informedQuantity: "10.00",
     franchise: "2.00",
     itemCap: "20.00",
     unitAmount: "10.00",
-    capBase: 800,
+    capBase,
   }) as ReturnType<typeof applyItemTerms> & { capBaseQuantity?: string };
 
   assert.equal(terms.chargedQuantity, "8.00");
