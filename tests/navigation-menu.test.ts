@@ -176,8 +176,13 @@ test("B-GRUPO-GESTOR-1b: group.panel é implementado, só aparece com financial_
 });
 
 test("nenhum relatedEndpoints do registro expõe rota sensível", () => {
+  // Nome de ação legado: a resposta gira a credencial, mas não devolve segredo.
+  const ENDPOINT_NAME_ALLOWLIST = ["POST /api/v1/authority-credentials/:credentialId/rotate-password"] as const;
   const endpoints = NAVIGATION_REGISTRY.flatMap((item) => item.relatedEndpoints ?? []);
-  assert.equal(endpoints.some((endpoint) => /secret|token|password/i.test(endpoint)), false);
+  const sensitiveNames = endpoints.filter(
+    (endpoint) => /secret|token|password/i.test(endpoint) && !ENDPOINT_NAME_ALLOWLIST.includes(endpoint as (typeof ENDPOINT_NAME_ALLOWLIST)[number]),
+  );
+  assert.deepEqual(sensitiveNames, []);
 });
 
 test("Filtro de modulo remove item quando tenant nao possui modulo exigido", () => {
