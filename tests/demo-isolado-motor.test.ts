@@ -73,7 +73,7 @@ function criarApi(opcoes: Opcoes = {}) {
   const tokens = new Map<string, string>();
   const c: Record<string, Json[]> = {
     customers: [], vehicles: [], teams: [], "service-catalog": [], "price-tables": [], tariffs: [], "jurisdiction-profiles": [],
-    yards: [], areas: [], spots: [], processos: [], charges: [], locations: [], "work-orders": [], eventos: [],
+    branches: [], yards: [], areas: [], spots: [], processos: [], charges: [], locations: [], "work-orders": [], eventos: [],
     "financial-accounts": [], "financial-titles": [], "financial-entries": [], settings: [],
     perfis: [], auditoria: [],
   };
@@ -160,7 +160,7 @@ function criarApi(opcoes: Opcoes = {}) {
     }
 
     // Cadastros (F3-T3; criacao repetida F3-T7).
-    const cad = /^\/(customers|vehicles|teams|service-catalog|price-tables|tariffs|jurisdiction-profiles|yards|financial-accounts|financial-titles|financial-entries)(?:\/([^/]+))?(?:\/(members|areas|pay))?$/.exec(caminho);
+    const cad = /^\/(customers|vehicles|teams|service-catalog|price-tables|tariffs|jurisdiction-profiles|branches|yards|financial-accounts|financial-titles|financial-entries)(?:\/([^/]+))?(?:\/(members|areas|pay))?$/.exec(caminho);
     if (cad) {
       const [, nome, id, sub] = cad;
       const itens = c[nome];
@@ -209,7 +209,13 @@ function criarApi(opcoes: Opcoes = {}) {
         if (nome === "vehicles" && itens.some((i) => i.plate === corpo.plate)) return erro(409, "CONFLICT", "duplicate_plate");
         if (["teams", "service-catalog", "price-tables"].includes(nome) && itens.some((i) => i.name === corpo.name)) return erro(409, "CONFLICT", "duplicate_name");
         if (nome === "financial-accounts" && itens.some((i) => i.name === corpo.name)) return erro(409, "CONFLICT", "duplicate_account");
+        // B-PATIO-FILIAL-OBRIGATORIA: pátio sem filial → 422 branch_required; a filial tem de existir na organização.
+        if (nome === "yards" && !c.branches.some((b) => b.id === corpo.branch_id)) {
+          return erro(422, "YARD_BRANCH_REQUIRED", corpo.branch_id ? "invalid_branch_reference" : "branch_required");
+        }
         const novo: Json = { id: randomUUID(), name: corpo.name };
+        if (nome === "branches") Object.assign(novo, { code: corpo.code, kind: corpo.kind ?? "FILIAL", status: "active" });
+        if (nome === "yards") Object.assign(novo, { branchId: corpo.branch_id });
         if (nome === "vehicles") Object.assign(novo, { plate: corpo.plate, status: "active" });
         if (nome === "teams") Object.assign(novo, { members: [], memberCount: 0 });
         if (nome === "service-catalog") Object.assign(novo, { basePrice: 350, requiresDestination: corpoDe("requires_destination") === true });

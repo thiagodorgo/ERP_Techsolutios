@@ -132,6 +132,9 @@ export function filterYards(items: readonly YardItem[], filters: { search: strin
 export function validateYard(input: YardCreatePayload): YardFieldError[] {
   const errors: YardFieldError[] = [];
 
+  // B-PATIO-FILIAL-OBRIGATORIA — todo pátio tem filial (o servidor decide; aqui é só a ajuda local).
+  if (!(input.branchId ?? "").trim()) errors.push({ field: "branchId", message: "Informe a filial do pátio." });
+
   const name = (input.name ?? "").trim();
   if (!name) errors.push({ field: "name", message: "Nome é obrigatório." });
   else if (name.length > NAME_MAX) errors.push({ field: "name", message: `Nome deve ter no máximo ${NAME_MAX} caracteres.` });
@@ -261,7 +264,25 @@ export function buildYardUpdatePatch(initial: YardItem, draft: YardFormDraft): Y
 
   if (draft.active !== initial.active) patch.active = draft.active;
 
+  // B-PATIO-FILIAL-OBRIGATORIA — a filial só vai quando mudou; nunca vazia nem `null` (a filial não sai, só troca).
+  const branchId = (draft.branchId ?? "").trim();
+  if (branchId && branchId !== (initial.branchId ?? "")) patch.branchId = branchId;
+
   return patch as YardUpdatePayload;
+}
+
+/**
+ * B-PATIO-FILIAL-OBRIGATORIA — mensagem em português para a recusa do servidor ao salvar o pátio, pelo `reason`.
+ * Nunca mostra termo técnico nem id; `undefined` = sem tradução específica (a tela usa a mensagem genérica).
+ */
+export function describeYardSaveError(status: number, reason: string | undefined): string | undefined {
+  if (reason === "branch_required") return "Informe a filial do pátio.";
+  if (reason === "invalid_branch_reference") return "Filial não encontrada.";
+  if (reason === "branch_not_filial") return "Escolha uma filial (não setor nem UOP).";
+  if (reason === "branch_inactive") return "Esta filial está inativa.";
+  if (status === 404) return "Pátio não encontrado.";
+  if (status === 409) return "Já existe um pátio com estes dados nesta organização.";
+  return undefined;
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -380,6 +401,7 @@ function adaptYard(input: unknown): YardItem | null {
     managerName: readString(item, ["managerName", "manager_name"]) ?? null,
     managerDocument: readString(item, ["managerDocument", "manager_document"]) ?? null,
     policeStationId: readString(item, ["policeStationId", "police_station_id"]) ?? null,
+    branchId: readString(item, ["branchId", "branch_id"]) ?? null,
     financialAccountId: readString(item, ["financialAccountId", "financial_account_id"]) ?? null,
     bankCode: readString(item, ["bankCode", "bank_code"]) ?? null,
     bankAgency: readString(item, ["bankAgency", "bank_agency"]) ?? null,

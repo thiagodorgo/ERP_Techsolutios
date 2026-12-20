@@ -44,6 +44,8 @@ export type YardItem = {
   readonly bankAccountType: string | null;
   readonly latitude: number | null;
   readonly longitude: number | null;
+  /** B-PATIO-FILIAL-OBRIGATORIA — filial do pátio (só para o formulário; nunca renderizado como texto). */
+  readonly branchId?: string | null;
 };
 
 export type YardAreaItem = {
@@ -122,6 +124,8 @@ export type YardsApiContext = {
 
 // Criação/edição do Pátio — timezone default America/Sao_Paulo (foundation de diárias DST-safe, I4).
 export type YardCreatePayload = {
+  /** B-PATIO-FILIAL-OBRIGATORIA — todo pátio tem filial (obrigatória na criação). */
+  readonly branchId: string;
   readonly name: string;
   readonly address: string;
   readonly timezone?: string;
@@ -154,6 +158,8 @@ export type YardCreatePayload = {
 };
 
 export type YardUpdatePayload = {
+  /** B-PATIO-FILIAL-OBRIGATORIA — só troca (nunca `null`); omitir mantém a filial. */
+  readonly branchId?: string;
   readonly name?: string;
   readonly address?: string;
   readonly timezone?: string;
@@ -186,7 +192,7 @@ export type YardUpdatePayload = {
   readonly longitude?: number | null;
 };
 
-export type YardField = "name" | "address" | "timezone" | "capacityHint" | "document" | "legalName" | "tradeName" | "cityIbgeCode" | "street" | "addressNumber" | "addressComplement" | "addressNeighborhood" | "addressCity" | "addressState" | "zipCode" | "phone" | "email" | "managerName" | "managerDocument" | "bankCode" | "bankAgency" | "bankAgencyDigit" | "bankAccount" | "bankAccountDigit" | "bankAccountType" | "latitude" | "longitude";
+export type YardField = "branchId" | "name" | "address" | "timezone" | "capacityHint" | "document" | "legalName" | "tradeName" | "cityIbgeCode" | "street" | "addressNumber" | "addressComplement" | "addressNeighborhood" | "addressCity" | "addressState" | "zipCode" | "phone" | "email" | "managerName" | "managerDocument" | "bankCode" | "bankAgency" | "bankAgencyDigit" | "bankAccount" | "bankAccountDigit" | "bankAccountType" | "latitude" | "longitude";
 
 // B-LEG-M01-10 (A2) — rascunho cru do formulário de edição (strings + active). É a matéria-prima do diff
 // "mande só os campos alterados", que evita limpar o que a tela não carregou.
@@ -222,6 +228,8 @@ export type YardFormDraft = {
   /** Vínculos opcionais (ausentes no rascunho = o formulário não os mostrou; nunca viram `null`). */
   readonly policeStationId?: string;
   readonly financialAccountId?: string;
+  /** B-PATIO-FILIAL-OBRIGATORIA — filial escolhida no formulário; só vai no PATCH quando muda. */
+  readonly branchId?: string;
 };
 
 export type YardFieldError = {
