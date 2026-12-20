@@ -11,12 +11,14 @@
 //       B. Sem esta camada, retirar o filtro passaria verde, porque o RLS FORCE isola sozinho na camada HTTP;
 //   (3) controle positivo: o administrador da própria B faz as mesmas quatro operações (201/200), provando que
 //       os 404 de (1) vieram do isolamento e não de dado inválido;
-//   (4) guarda do estorno pelo resolvedor persistente (decisoes-dono "Só Admin da org mantém"): papel
-//       `super_admin` e `platform_admin` ENVENENADOS (ainda com a linha de `financial_entries:reverse`, sem o
-//       corte da migração), papel misto `super_admin`+`tenant_admin` e `super_admin` com concessão individual
-//       `allow` recebem 403 e nada muda; `tenant_admin` e `finance` estornam (201).
-//       O born-block aplicado no efetivo final do resolvedor persistente é o que segura (4): retirá-lo deixa
-//       este teste vermelho.
+//   (4) guarda do estorno pelo resolvedor persistente (decisoes-dono "Só Admin da org mantém" e
+//       D-DONO-2012-ESTORNO-PAPEL-MISTO, resposta (b), 20/12): papel `super_admin` e `platform_admin`
+//       ENVENENADOS (ainda com a linha de `financial_entries:reverse`, sem o corte da migração) e o
+//       `super_admin` SÓ com a concessão individual `allow` (sem papel da organização: fora da pergunta (b),
+//       fica fechado até o dono responder) recebem 403 e nada muda; o papel misto `super_admin`+`tenant_admin`,
+//       `tenant_admin` e `finance` estornam (201), com exatamente um contra-lançamento no banco.
+//       O born-block aplicado no efetivo final do resolvedor persistente é o que segura os 403: retirá-lo
+//       deixa este teste vermelho; voltar à regra antiga (misto/allow bloqueados) também.
 import "dotenv/config";
 
 import assert from "node:assert/strict";
@@ -337,7 +339,7 @@ if (!connectionString) {
       });
 
       // ---------------------------------------------------------------- (4) guarda do estorno
-      await t.test("(4) estorno só para tenant_admin e finance: super_admin, platform_admin, misto e allow individual -> 403, nada muda", async () => {
+      await t.test("(4) estorno: super_admin e platform_admin sozinhos (mesmo com allow individual) -> 403, nada muda; misto, tenant_admin e finance -> 201 (D-DONO-2012-ESTORNO-PAPEL-MISTO (b))", async () => {
         const entryFor = async (label: string) => {
           const id = randomUUID();
           await insertEntry(id, tenantA, ids.accountA, "100.00");
@@ -351,8 +353,9 @@ if (!connectionString) {
         const denied: Array<[string, string]> = [
           ["super_admin (com a linha de reverse envenenada)", users.superA],
           ["platform_admin (com a linha de reverse envenenada)", users.platformA],
-          ["misto super_admin + tenant_admin", users.mixedA],
-          ["super_admin com allow individual do estorno", users.superGrantA],
+          // Plataforma SEM papel da organização, só com o allow individual: a pergunta (b) do dono tratou de quem
+          // "também é Admin da organização ou Financeiro"; este caso fica fechado (fail-closed) até resposta.
+          ["super_admin só com allow individual do estorno", users.superGrantA],
         ];
         for (const [label, userId] of denied) {
           const entry = await entryFor(label);
@@ -364,11 +367,24 @@ if (!connectionString) {
         }
 
         // decisoes-dono "Só Admin da org mantém": tenant_admin segue; finance/legacy_finance "seguem como estão".
-        for (const [label, userId] of [["tenant_admin", users.adminA], ["finance", users.financeA]] as const) {
+        // D-DONO-2012-ESTORNO-PAPEL-MISTO (b): plataforma junto de papel da organização, ou com a permissão
+        // individual, PODE estornar; plataforma sozinha não (acima).
+        const allowed: Array<[string, string]> = [
+          ["misto super_admin + tenant_admin", users.mixedA],
+          ["tenant_admin", users.adminA],
+          ["finance", users.financeA],
+        ];
+        for (const [label, userId] of allowed) {
           const entry = await entryFor(label);
           const response = await call({ userId, tenantId: tenantA }, "POST", `/financial-entries/${entry.id}/reverse`, {});
           assert.equal(response.status, 201, `${label} -> ${response.status} ${JSON.stringify(response.json)}`);
           assert.equal(await contraOf(entry.id), 1, `${label}: exatamente um contra-lançamento`);
+          const contra = (await admin.$queryRawUnsafe<Array<{ tenant_id: string; created_by: string }>>(
+            "SELECT tenant_id::text, created_by::text FROM financial_entries WHERE reversal_of = $1::uuid",
+            entry.id,
+          ))[0];
+          assert.equal(contra?.tenant_id, tenantA, `${label}: o contra-lançamento nasceu na própria organização`);
+          assert.equal(contra?.created_by, userId, `${label}: o contra-lançamento é do próprio ator`);
         }
         assert.equal(await contraEmQualquerLugar(), 1, "a guarda em A não tocou B");
       });
