@@ -101,6 +101,7 @@ const SERVICOS: NavItem = { label: "Serviços", path: "/cadastros/servicos", ico
 const TABELAS_VALORES: NavItem = { label: "Tabela de Valores", path: "/cadastros/tabelas-valores", icon: Coins };
 const TARIFAS: NavItem = { label: "Tarifas", path: "/cadastros/tarifas", icon: Tags };
 const TAGS: NavItem = { label: "Tags", path: "/cadastros/tags", icon: Tag };
+const CLASSIFICACOES_FINANCEIRAS: NavItem = { label: "Classificações do financeiro", path: "/cadastros/classificacoes-financeiras", icon: Tags };
 const TIPOS_VEICULO: NavItem = { label: "Tipos de Veículo", path: "/cadastros/tipos-veiculo", icon: Car };
 const PONTOS_INTERESSE: NavItem = { label: "Pontos de Interesse", path: "/cadastros/pontos-interesse", icon: MapPin };
 const CIDADES: NavItem = { label: "Cidades", path: "/cadastros/cidades", icon: MapPin };
@@ -190,7 +191,7 @@ const G_FROTA_OPERACIONAL: NavGroup = {
 };
 const G_GESTAO_FULL: NavGroup = {
   label: "GESTÃO",
-  items: [PESSOAS, CLIENTES, FILIAIS, FORNECEDORES, EQUIPES, PROFISSIONAIS, SERVICOS, TABELAS_VALORES, TARIFAS, TAGS, TIPOS_VEICULO, PONTOS_INTERESSE, CIDADES, ESTOQUE, REMUNERACOES, FINANCEIRO, COBRANCAS, PAGAMENTOS, CHEQUES, FECHAMENTO, FINANCEIRAS],
+  items: [PESSOAS, CLIENTES, FILIAIS, FORNECEDORES, EQUIPES, PROFISSIONAIS, SERVICOS, TABELAS_VALORES, TARIFAS, TAGS, CLASSIFICACOES_FINANCEIRAS, TIPOS_VEICULO, PONTOS_INTERESSE, CIDADES, ESTOQUE, REMUNERACOES, FINANCEIRO, COBRANCAS, PAGAMENTOS, CHEQUES, FECHAMENTO, FINANCEIRAS],
 };
 const G_ADMIN_FULL: NavGroup = {
   label: "ADMINISTRAÇÃO",
@@ -217,7 +218,7 @@ export const MODULE_NAV: Readonly<Record<string, readonly NavItem[]>> = {
   orcamentos: [ORCAMENTOS],
   vistorias: [CHECKLISTS, MODELOS_CHECKLIST],
   frota: [VIATURAS, ABASTECIMENTO, MANUTENCAO, MULTAS, SEGUROS, DANOS],
-  cadastros: [CLIENTES, PESSOAS, FILIAIS, FORNECEDORES, EQUIPES, PROFISSIONAIS, SERVICOS, TABELAS_VALORES, TARIFAS, TAGS, TIPOS_VEICULO, PONTOS_INTERESSE, CIDADES],
+  cadastros: [CLIENTES, PESSOAS, FILIAIS, FORNECEDORES, EQUIPES, PROFISSIONAIS, SERVICOS, TABELAS_VALORES, TARIFAS, TAGS, CLASSIFICACOES_FINANCEIRAS, TIPOS_VEICULO, PONTOS_INTERESSE, CIDADES],
   estoque: [ESTOQUE],
   financeiro: [FINANCEIRO, COBRANCAS, PAGAMENTOS, CHEQUES, FECHAMENTO],
   remuneracoes: [REMUNERACOES, EXTRATO_PROFISSIONAL],
@@ -261,7 +262,7 @@ export const NAV_BY_ROLE: Record<RoleKind, readonly NavGroup[]> = {
     // levava ao 403. O backend é a autoridade; esta camada só molda o menu.
     { label: "OPERAÇÃO", items: [OS, ORCAMENTOS, APROVACOES, CHECKLISTS] },
     { label: "FROTA", items: [ABASTECIMENTO, MANUTENCAO, MULTAS, SEGUROS, DANOS, EXTRATO_PROFISSIONAL] },
-    { label: "GESTÃO", items: [PESSOAS, CLIENTES, SERVICOS, ESTOQUE, REMUNERACOES, FINANCEIRO, COBRANCAS, PAGAMENTOS, CHEQUES, FECHAMENTO] },
+    { label: "GESTÃO", items: [PESSOAS, CLIENTES, SERVICOS, CLASSIFICACOES_FINANCEIRAS, ESTOQUE, REMUNERACOES, FINANCEIRO, COBRANCAS, PAGAMENTOS, CHEQUES, FECHAMENTO] },
     { label: "ADMINISTRAÇÃO", items: [NOTIFICACOES, MODELOS_CHECKLIST, MINHA_ASSINATURA] },
   ],
   // B-SAN3-04a (item 38, P-026) — Estoque (inventory): menu PRÓPRIO. Antes o papel não tinha rótulo, caía em "gestor"
@@ -313,6 +314,7 @@ export const MVP_NAV_PATHS = new Set<string>([
   "/cadastros/tabelas-valores",
   "/cadastros/tarifas",
   "/cadastros/tags",
+  "/cadastros/classificacoes-financeiras",
   "/cadastros/tipos-veiculo",
   "/cadastros/pontos-interesse",
   "/cadastros/cidades",

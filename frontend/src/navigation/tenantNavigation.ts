@@ -248,6 +248,19 @@ export const tenantNavigation: NavigationItem[] = [
     status: "implemented",
   },
   {
+    // B-LEG-M12-08b-b — uma entrada para centros de custo e categorias financeiras. O predicado OR
+    // é o mesmo da rota: cada aba continua oculta quando falta sua leitura específica.
+    id: "tenant-registry-financial-classifications",
+    label: "Classificações do financeiro",
+    path: "/cadastros/classificacoes-financeiras",
+    scope: "registry",
+    mode: "operation",
+    requiredPermissions: ["cost_centers:read", "financial_categories:read"],
+    allowedRoles: REGISTRY_READ_ROLES,
+    icon: "Tags",
+    status: "implemented",
+  },
+  {
     // B-LEG-M12-06 (D-MIG-TIPOS-VEICULO-A-E-B) — Tipos de Veículo. Gate por permissão real
     // (vehicle_types:read); sem requiredModules (mesmo padrão dos Cadastros irmãos).
     id: "tenant-registry-vehicle-types",

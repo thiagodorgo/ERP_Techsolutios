@@ -74,6 +74,7 @@ const FinancialInstitutionsPage = lazy(() => import("./modules/registry/financia
 const AuthorityCredentialsPage = lazy(() => import("./modules/registry/authority-credentials/pages/AuthorityCredentialsPage").then((m) => ({ default: m.AuthorityCredentialsPage })));
 const FornecedoresPage = lazy(() => import("./modules/registry/suppliers/pages/FornecedoresPage").then((m) => ({ default: m.FornecedoresPage })));
 const TagsPage = lazy(() => import("./modules/registry/tags/pages/TagsPage").then((m) => ({ default: m.TagsPage })));
+const FinancialClassificationsPage = lazy(() => import("./modules/registry/financial-classifications/pages/FinancialClassificationsPage").then((m) => ({ default: m.FinancialClassificationsPage })));
 const VehicleTypesPage = lazy(() => import("./modules/registry/vehicle-types/pages/VehicleTypesPage").then((m) => ({ default: m.VehicleTypesPage })));
 const CitiesPage = lazy(() => import("./modules/registry/cities/pages/CitiesPage").then((m) => ({ default: m.CitiesPage })));
 const PontosInteressePage = lazy(() => import("./modules/registry/pois/pages/PontosInteressePage").then((m) => ({ default: m.PontosInteressePage })));
@@ -489,6 +490,14 @@ export function App() {
               element={
                 <PermissionGuard permissions={["tags:read"]}>
                   <TagsPage />
+                </PermissionGuard>
+              }
+            />
+            <Route
+              path="/cadastros/classificacoes-financeiras"
+              element={
+                <PermissionGuard permissions={["cost_centers:read", "financial_categories:read"]}>
+                  <FinancialClassificationsPage />
                 </PermissionGuard>
               }
             />

@@ -1152,6 +1152,31 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     ],
   },
   {
+    id: "registry.financialClassifications",
+    label: "Classificações do financeiro",
+    description: "Centros de custo, origens das contas e históricos bancários.",
+    path: "/cadastros/classificacoes-financeiras",
+    icon: "Tags",
+    group: "tenant",
+    order: 547,
+    status: "implemented",
+    requiredPermissions: ["cost_centers:read", "financial_categories:read"],
+    requiredModules: ["master_data"],
+    tenantOnly: true,
+    relatedEndpoints: [
+      "GET /api/v1/cost-centers",
+      "GET /api/v1/cost-centers/usage",
+      "POST /api/v1/cost-centers",
+      "GET /api/v1/cost-centers/:costCenterId",
+      "PATCH /api/v1/cost-centers/:costCenterId",
+      "GET /api/v1/financial-categories",
+      "GET /api/v1/financial-categories/origin-usage",
+      "POST /api/v1/financial-categories",
+      "GET /api/v1/financial-categories/:financialCategoryId",
+      "PATCH /api/v1/financial-categories/:financialCategoryId",
+    ],
+  },
+  {
     // B-LEG-M12-06 (D-MIG-TIPOS-VEICULO-A-E-B) — cadastro de tipos de veículo (cada tipo aponta para
     // uma categoria fixa). Permissão própria: leitura ampla; escrita vehicle_types:manage (no guard da rota).
     id: "registry.vehicleTypes",
