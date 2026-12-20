@@ -1,0 +1,176 @@
+import { Check, Clipboard, ExternalLink, RefreshCw } from "lucide-react";
+import { useState, type CSSProperties } from "react";
+
+import { Alert, Badge, Button, Card, Skeleton } from "../../../components/ui";
+import { formatDateTime } from "../processes/processes.adapter";
+import { impoundPaymentHeldReasonLabel, impoundPaymentStatusLabel } from "./impound-payments.adapter";
+import { formatCents } from "./impound-payments.format";
+import type { ImpoundPayment, ImpoundPaymentReadError, ImpoundPaymentStatus } from "./impound-payments.types";
+import { useImpoundPayment } from "./useImpoundPayment";
+
+export const NO_CHARGE_NOTICE = "Nenhuma cobrança on-line foi encontrada para este processo.";
+export const PENDING_NO_CODE_NOTICE = "Cobrança registrada. O código PIX ainda não está disponível.";
+
+const detailGrid: CSSProperties = {
+  display: "grid",
+  gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))",
+  gap: 12,
+  margin: "12px 0",
+};
+const detail: CSSProperties = { margin: 0, padding: 10, borderRadius: 8, background: "#F8FAFC" };
+const term: CSSProperties = { color: "#64748B", fontSize: 12, marginBottom: 4 };
+const value: CSSProperties = { color: "#0F172A", fontSize: 14, fontWeight: 700, margin: 0, overflowWrap: "anywhere" };
+
+function statusTone(status: ImpoundPaymentStatus): "default" | "success" | "warning" | "danger" | "info" | "pending" {
+  if (status === "settled") return "success";
+  if (status === "funds_held" || status === "cancel_requested") return "warning";
+  if (status === "disputed" || status === "unknown") return "danger";
+  if (status === "pending") return "pending";
+  if (status === "cancelled" || status === "expired" || status === "reversed") return "default";
+  return "info";
+}
+
+function PaymentDetails({ payment }: { readonly payment: ImpoundPayment }) {
+  const heldReason = impoundPaymentHeldReasonLabel(payment.heldReason);
+  const pendingWithoutCode = payment.status === "pending" && !payment.pixCopyPaste && !payment.payUrl;
+  return (
+    <div data-payment-status={payment.status}>
+      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+        <Badge tone={statusTone(payment.status)}>{impoundPaymentStatusLabel(payment.status)}</Badge>
+        {payment.expiresAt ? <span style={{ color: "#64748B", fontSize: 12 }}>Válida até {formatDateTime(payment.expiresAt)}</span> : null}
+      </div>
+
+      {pendingWithoutCode ? (
+        <Alert title="Código PIX indisponível" tone="warning">
+          {PENDING_NO_CODE_NOTICE}
+        </Alert>
+      ) : null}
+
+      <dl style={detailGrid}>
+        <div style={detail}>
+          <dt style={term}>Valor da cobrança</dt>
+          <dd data-testid="pix-valor">{payment.amountLabel}</dd>
+        </div>
+        <div style={detail}>
+          <dt style={term}>Pago</dt>
+          <dd data-testid="pix-pago">{formatCents(payment.paidCents)}</dd>
+        </div>
+        <div style={detail}>
+          <dt style={term}>Aplicado</dt>
+          <dd style={value}>{formatCents(payment.appliedCents)}</dd>
+        </div>
+        <div style={detail}>
+          <dt style={term}>Retido</dt>
+          <dd style={value}>{formatCents(payment.heldCents)}</dd>
+          {heldReason ? <small style={{ color: "#92400E" }}>{heldReason}</small> : null}
+        </div>
+        <div style={detail}>
+          <dt style={term}>Devolvido</dt>
+          <dd style={value}>{formatCents(payment.refundedCents)}</dd>
+        </div>
+        <div style={detail}>
+          <dt style={term}>Pagador</dt>
+          <dd style={value}>{payment.payerName || "Não informado"}</dd>
+          {payment.payerDocument ? <small style={{ color: "#64748B" }}>{payment.payerDocument}</small> : null}
+        </div>
+        <div style={detail}>
+          <dt style={term}>Formas</dt>
+          <dd style={value}>{payment.methods.length > 0 ? payment.methods.join(" · ") : "Não informadas"}</dd>
+        </div>
+      </dl>
+
+      {payment.pixCopyPaste ? <PixCode value={payment.pixCopyPaste} /> : null}
+      {payment.payUrl ? (
+        <a href={payment.payUrl} target="_blank" rel="noreferrer" className="ui-button ui-button--secondary ui-button--md" style={{ textDecoration: "none", minHeight: 44 }}>
+          <ExternalLink size={16} aria-hidden /> Abrir página de pagamento
+        </a>
+      ) : null}
+    </div>
+  );
+}
+
+function PixCode({ value: pixCode }: { readonly value: string }) {
+  const [copied, setCopied] = useState(false);
+  async function copy(): Promise<void> {
+    if (!globalThis.navigator?.clipboard) return;
+    await globalThis.navigator.clipboard.writeText(pixCode);
+    setCopied(true);
+  }
+  return (
+    <div style={{ ...detail, marginBottom: 12 }}>
+      <div style={{ ...term, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+        <span>PIX copia e cola</span>
+        <Button type="button" variant="secondary" size="sm" style={{ minHeight: 44 }} onClick={() => void copy()} aria-label="Copiar código PIX">
+          {copied ? <Check size={15} aria-hidden /> : <Clipboard size={15} aria-hidden />} {copied ? "Copiado" : "Copiar"}
+        </Button>
+      </div>
+      <code style={{ overflowWrap: "anywhere", color: "#0F172A" }}>{pixCode}</code>
+    </div>
+  );
+}
+
+export function OnlinePaymentView({
+  payment,
+  history,
+  loading,
+  loaded,
+  error,
+  reload,
+}: {
+  readonly payment: ImpoundPayment | null;
+  readonly history: readonly ImpoundPayment[];
+  readonly loading: boolean;
+  readonly loaded: boolean;
+  readonly error: ImpoundPaymentReadError | null;
+  readonly reload: () => void | Promise<void>;
+}) {
+  const showNoChargeNotice = !loading && error === null && payment === null;
+  return (
+    <Card
+      title="Pagamento on-line (PIX)"
+      action={
+        <Button type="button" variant="secondary" size="sm" style={{ minHeight: 44 }} onClick={() => void reload()} disabled={loading} aria-label="Atualizar situação do pagamento on-line">
+          <RefreshCw size={15} aria-hidden /> {loading && loaded ? "Atualizando…" : "Atualizar situação"}
+        </Button>
+      }
+    >
+      {loading && !loaded ? <Skeleton lines={4} /> : null}
+      {error ? (
+        <Alert title={error.title} tone={error.denied ? "warning" : "danger"}>
+          {error.message}{" "}
+          {error.retryable && !payment ? (
+            <Button type="button" size="sm" variant="secondary" onClick={() => void reload()}>
+              Tentar de novo
+            </Button>
+          ) : null}
+        </Alert>
+      ) : null}
+      {showNoChargeNotice ? (
+        <Alert title="Sem cobrança on-line" tone="info">
+          {NO_CHARGE_NOTICE}
+        </Alert>
+      ) : null}
+      {payment ? <PaymentDetails payment={payment} /> : null}
+      {history.length > 0 ? (
+        <details style={{ marginTop: 12 }}>
+          <summary style={{ cursor: "pointer", fontWeight: 700 }}>Histórico ({history.length})</summary>
+          <ul style={{ margin: "10px 0 0", paddingLeft: 20 }}>
+            {history.map((entry) => (
+              <li key={entry.id || `${entry.status}-${entry.createdAt}`} style={{ marginBottom: 6 }}>
+                {impoundPaymentStatusLabel(entry.status)} · {entry.amountLabel} · {entry.createdAt ? formatDateTime(entry.createdAt) : "data indisponível"}
+              </li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
+    </Card>
+  );
+}
+
+export function OnlinePaymentPanel({ processId }: { readonly processId: string }) {
+  const view = useImpoundPayment(processId, true);
+  return <OnlinePaymentView {...view} />;
+}
+
+export default OnlinePaymentPanel;
+
