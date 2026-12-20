@@ -5,6 +5,7 @@ import {
   LEGACY_ACCESS_ROLE_PERMISSIONS,
   type LegacyAccessRole,
 } from "./legacy-access.catalog.js";
+import { ADMIN_INHERITANCE_BASELINE } from "./admin-inheritance.baseline.js";
 
 // B-LEG-M13-02 — telas de Relatorios de movimento e de remocoes (DONO Q1..Q5=A).
 const SCREEN_REPORTS_PROCESS_MOVEMENTS = "screen:reports.processMovements" as const;
@@ -918,12 +919,94 @@ for (const role of ["legacy_yard_supervisor", "legacy_unit_manager", "legacy_uni
   legacyAccessRolePermissions[role] = [...legacyAccessRolePermissions[role], "impound:hold"];
 }
 
-export const ROLE_PERMISSIONS = {
+// B-SEG-PERM-NOVA-BLOQUEADA — filtro de herança admin (R7.3).
+export type AdminRole = "super_admin" | "platform_admin" | "tenant_admin";
+
+export const ALL_ADMIN_ROLES: readonly AdminRole[] = ["super_admin", "platform_admin", "tenant_admin"];
+
+export type AdminExplicitGrant = {
+  permission: string;
+  roles: readonly AdminRole[];
+  decisionRef: string;
+};
+
+const ADMIN_GRANT_REF_REGEX = /^decisoes-dono\.md:(1186|1206|1216|1393|1608|1648-1658|1742|1963|2027|2169)$/;
+
+export const ADMIN_EXPLICIT_GRANTS: readonly AdminExplicitGrant[] = [
+  { permission: "payouts:read", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1186" },
+  { permission: "payouts:manage_rules", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1186" },
+  { permission: "screen:finance.payouts", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1186" },
+  { permission: "screen:patios.yardPayoutRules", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1186" },
+  { permission: "users:grant_organization_view", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1216" },
+  { permission: "financial_entries:reverse", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1206" },
+  { permission: "presentation:read", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1393" },
+  { permission: "presentation:manage", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1393" },
+  { permission: "presentation:void", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1393" },
+  { permission: "screen:patios.presentations", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1393" },
+  { permission: "legacy_import:media_upload", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1742" },
+  { permission: "impound:read_dashboard", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:1648-1658" },
+  { permission: "impound:read_judicial_removals", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:1648-1658" },
+  { permission: "impound:read_other_destinations", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:1648-1658" },
+  { permission: "screen:patios.judicialRemovals", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:1648-1658" },
+  { permission: "screen:patios.otherDestinations", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:1648-1658" },
+  { permission: "screen:patios:processo:nfse", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:1648-1658" },
+  { permission: "screen:reports.processMovements", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:1648-1658" },
+  { permission: "screen:reports.removals", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:1648-1658" },
+  { permission: "legacy_import:write", roles: ["tenant_admin", "platform_admin"], decisionRef: "decisoes-dono.md:1608" },
+  { permission: "screen:registry.authorityCredentials", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:2169" },
+  { permission: "auction:send_lot", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1963" },
+  { permission: "damages:approve_discount", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:2027" },
+];
+
+export const ADMIN_POST_MARK_WITHDRAWN = [
+  { permission: "financial_entries:reverse", role: "super_admin", decisionRef: "decisoes-dono.md:1206" },
+  { permission: "financial_entries:reverse", role: "platform_admin", decisionRef: "decisoes-dono.md:1206" },
+] as const;
+
+export function isAdminRole(role: string): role is AdminRole {
+  return role === "super_admin" || role === "platform_admin" || role === "tenant_admin";
+}
+
+const ADMIN_INHERITANCE_BASELINE_SET: ReadonlySet<string> = new Set(ADMIN_INHERITANCE_BASELINE);
+
+export function isAdminPermissionAllowedForRole(role: AdminRole, permission: Permission): boolean {
+  return ADMIN_INHERITANCE_BASELINE_SET.has(permission) || ADMIN_EXPLICIT_GRANTS.some((grant) => grant.permission === permission && grant.roles.includes(role));
+}
+
+{
+  const seen = new Set<string>();
+  for (const grant of ADMIN_EXPLICIT_GRANTS) {
+    if (seen.has(grant.permission)) {
+      throw new Error(`ADMIN_EXPLICIT_GRANTS: chave duplicada ${grant.permission}`);
+    }
+    seen.add(grant.permission);
+    for (const role of grant.roles) {
+      if (!isAdminRole(role)) {
+        throw new Error(`ADMIN_EXPLICIT_GRANTS: papel fora dos três admins em ${grant.permission}: ${role}`);
+      }
+    }
+    if (!ADMIN_GRANT_REF_REGEX.test(grant.decisionRef)) {
+      throw new Error(`ADMIN_EXPLICIT_GRANTS: referência fora do regex em ${grant.permission}: ${grant.decisionRef}`);
+    }
+  }
+}
+
+export const ADMIN_ROLE_PERMISSIONS_UNGATED = {
   super_admin: withoutFleetScreenPermissions(withoutPresentationAdminKeys(DEFAULT_ADMIN_PERMISSIONS)),
   tenant_admin: withoutFleetScreenPermissions([
     ...TENANT_ADMIN_PERMISSIONS,
     ...PRESENTATION_PERMISSIONS_BY_ROLE.tenant_admin,
   ]),
+  platform_admin: insertAfter(
+    withoutFleetScreenPermissions(withoutPresentationAdminKeys(DEFAULT_ADMIN_PERMISSIONS)),
+    "legacy_import:write",
+    "legacy_import:read_reconciliation",
+  ),
+} as const;
+
+export const ROLE_PERMISSIONS = {
+  super_admin: ADMIN_ROLE_PERMISSIONS_UNGATED.super_admin.filter((permission) => isAdminPermissionAllowedForRole("super_admin", permission)),
+  tenant_admin: ADMIN_ROLE_PERMISSIONS_UNGATED.tenant_admin.filter((permission) => isAdminPermissionAllowedForRole("tenant_admin", permission)),
   manager: [
     "faq:read",
     "faq:manage",
@@ -1337,11 +1420,7 @@ export const ROLE_PERMISSIONS = {
     "tenant_checklists:read",
     "checklist_runs:read",
   ],
-  platform_admin: insertAfter(
-    withoutFleetScreenPermissions(withoutPresentationAdminKeys(DEFAULT_ADMIN_PERMISSIONS)),
-    "legacy_import:write",
-    "legacy_import:read_reconciliation",
-  ),
+  platform_admin: ADMIN_ROLE_PERMISSIONS_UNGATED.platform_admin.filter((permission) => isAdminPermissionAllowedForRole("platform_admin", permission)),
   operator: [
     "faq:read",
     "screen:ajuda:duvidas",
@@ -1800,6 +1879,16 @@ export const DELIBERATE_REVOCATIONS = [
     role: "legacy_complement_notify_presentations",
     permission: "parties:update",
     decision: "B-LEG-M08-05P — P3 do dono (04/12): o complemento só corrige endereço",
+  },
+  {
+    role: "super_admin",
+    permission: "financial_entries:reverse",
+    decision: "B-SEG-PERM-NOVA-BLOQUEADA — chave nova nasce bloqueada para o administrador (decisoes-dono.md:1206)",
+  },
+  {
+    role: "platform_admin",
+    permission: "financial_entries:reverse",
+    decision: "B-SEG-PERM-NOVA-BLOQUEADA — chave nova nasce bloqueada para o administrador (decisoes-dono.md:1206)",
   },
 ] as const satisfies readonly { role: Role; permission: Permission; decision: string }[];
 

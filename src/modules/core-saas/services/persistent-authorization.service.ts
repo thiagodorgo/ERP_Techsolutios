@@ -3,6 +3,9 @@ import {
   applyLegacyMediaUploadBornBlock,
   applyM01AdminBornBlock,
   applyPresentationBornBlock,
+  ADMIN_ROLE_PERMISSIONS_UNGATED,
+  isAdminPermissionAllowedForRole,
+  isAdminRole,
   isPlatformRole,
   isValidPermission,
   isValidRole,
@@ -85,6 +88,34 @@ export type PersistentAuthorizationResult = {
   readonly source: "persistent_rbac";
 };
 
+// B-SEG-PERM-NOVA-BLOQUEADA (E6) — portão de fonte admin:
+//   - passesAdminSourceGate: papel não-admin passa sempre; papel admin só passa a chave que a
+//     baseline congelada ou a aprovação nominal (isAdminPermissionAllowedForRole) deixar.
+//   - isAllowBlockedForAdmin: o ator tem algum papel admin que herdaria esta chave e de quem o filtro a
+//     RETIROU (hoje: reverse × super/platform) — nesse caso o allow individual não reabre a chave. Chave que o
+//     papel admin nunca herdou (tela delegated-only) segue o canal individual (EMENDA R7.13-ALLOW).
+function passesAdminSourceGate(role: Role, permission: Permission): boolean {
+  return !isAdminRole(role) || isAdminPermissionAllowedForRole(role, permission);
+}
+
+const ADMIN_UNGATED_SETS: Readonly<Record<keyof typeof ADMIN_ROLE_PERMISSIONS_UNGATED, ReadonlySet<string>>> = {
+  super_admin: new Set(ADMIN_ROLE_PERMISSIONS_UNGATED.super_admin),
+  tenant_admin: new Set(ADMIN_ROLE_PERMISSIONS_UNGATED.tenant_admin),
+  platform_admin: new Set(ADMIN_ROLE_PERMISSIONS_UNGATED.platform_admin),
+};
+
+function isAllowBlockedForAdmin(
+  validRoles: readonly Role[],
+  permission: Permission,
+): boolean {
+  return validRoles.some(
+    (role) =>
+      isAdminRole(role) &&
+      ADMIN_UNGATED_SETS[role].has(permission) &&
+      !isAdminPermissionAllowedForRole(role, permission),
+  );
+}
+
 export class PersistentAuthorizationService {
   constructor(
     private readonly userRoles: UserRoleRepositoryLike,
@@ -130,21 +161,31 @@ export class PersistentAuthorizationService {
       .filter(isValidRole)
       .map((role) => role as Role);
     const permissionRecords = await Promise.all(
-      [...roleEntries.values()].map((role) =>
-        this.roles.listPermissionsByRoleId(role.id),
-      ),
+      [...roleEntries.values()].map(async (role) => ({
+        role: role.key,
+        records: await this.roles.listPermissionsByRoleId(role.id),
+      })),
     );
     const basePermissions = uniquePermissions(
       permissionRecords
-        .flat()
-        .map((entry) => entry.permission.key)
-        .filter(isValidPermission)
-        .map((permission) => permission as Permission),
+        .flatMap(({ role, records }) =>
+          records
+            .map((entry) => entry.permission.key)
+            .filter(isValidPermission)
+            .map(
+              (key): { role: Role; key: Permission } => ({
+                role: role as Role,
+                key,
+              }),
+            ),
+        )
+        .filter((entry) => passesAdminSourceGate(entry.role, entry.key))
+        .map((entry) => entry.key),
     );
     // B-PERM-LEILAO-ENVIO-ADMIN R2 — fonte papel da ORGANIZAÇÃO: só papéis que não são de plataforma.
     const orgRoleSourcePermissions = new Set<string>(
       [...roleEntries.values()].flatMap((role, index) =>
-        isPlatformRole(role.key) ? [] : (permissionRecords[index] ?? []).map((entry) => entry.permission.key),
+        isPlatformRole(role.key) ? [] : (permissionRecords[index]?.records ?? []).map((entry) => entry.permission.key),
       ),
     );
     const effective = new Set<Permission>(basePermissions);
@@ -167,7 +208,7 @@ export class PersistentAuthorizationService {
         }
 
         const permission = grant.permission.key as Permission;
-        if (grant.effect === "allow") allowed.add(permission);
+        if (grant.effect === "allow" && !isAllowBlockedForAdmin(validRoles, permission)) allowed.add(permission);
         if (grant.effect === "deny") denied.add(permission);
       }
 

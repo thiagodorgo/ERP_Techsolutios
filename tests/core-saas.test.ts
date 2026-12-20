@@ -109,8 +109,10 @@ const CHAVES_ADMIN_BLOQUEADAS = [
   "purchase_quotes:read",
   "purchase_quotes:create",
   "purchase_quotes:approve",
+  // B-SEG-PERM-NOVA-BLOQUEADA (decisoes-dono.md:1206) — reverse sai de super_admin e platform_admin.
+  "financial_entries:reverse",
 ];
-const CHAVES_FORA_DA_ORDEM_CATALOGO = [...CHAVES_DE_APRESENTACAO, ...CHAVES_M01];
+const CHAVES_FORA_DA_ORDEM_CATALOGO = [...CHAVES_DE_APRESENTACAO, ...CHAVES_M01, "financial_entries:reverse"];
 const CATALOGO_SEM_CHAVES_ADMIN_BLOQUEADAS = PERMISSION_CATALOG.filter(
   (permission) => !CHAVES_ADMIN_BLOQUEADAS.includes(permission),
 );

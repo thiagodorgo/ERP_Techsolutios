@@ -107,7 +107,6 @@
           "financial_categories:update",
           "financial_entries:create",
           "financial_entries:read",
-          "financial_entries:reverse",
           "financial_entries:unreconcile",
           "financial_entries:update",
           "financial_institutions:manage",

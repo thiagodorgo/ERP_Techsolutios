@@ -7,6 +7,7 @@ import { Client } from "pg";
 
 const connectionString = process.env.DATABASE_URL;
 const migrationUrl = new URL("../prisma/migrations/20261211100000_m04_03b_financial_entries_reverse/migration.sql", import.meta.url);
+const withdrawalUrl = new URL("../prisma/migrations/20261220010000_seg_perm_reverse_platform_admins/migration.sql", import.meta.url);
 
 if (!connectionString) {
   test("T7 exige DATABASE_URL e PostgreSQL migrado", { skip: "Defina DATABASE_URL para o drill." });
@@ -24,6 +25,14 @@ if (!connectionString) {
       assert.match(sql, /SET LOCAL row_security = off;/);
       assert.match(sql, /COMMIT;/);
       assert.doesNotMatch(sql, /DROP\s+INDEX/i);
+      // B-SEG-PERM-NOVA-BLOQUEADA: cada reaplicação da 03b leva, NA MESMA TRANSAÇÃO, a retirada posterior
+      // (20261220010000), como no histórico em ordem. Sem isso o drill devolve reverse a super/platform globais no banco
+      // compartilhado da CI e a paridade do catálogo, que roda em paralelo, mede o banco no meio do caminho.
+      const withdrawalSql = await readFile(withdrawalUrl, "utf8");
+      const withdrawalBody = withdrawalSql.slice(withdrawalSql.indexOf("BEGIN;") + "BEGIN;".length, withdrawalSql.lastIndexOf("COMMIT;"));
+      const commitAt = sql.lastIndexOf("COMMIT;");
+      assert.ok(commitAt > 0 && withdrawalBody.includes("DELETE FROM role_permissions"), "replay em ordem: 03b + retirada numa transação");
+      const replaySql = `${sql.slice(0, commitAt)}${withdrawalBody}\n${sql.slice(commitAt)}`;
       const tenantId = randomUUID();
       const roleId = randomUUID();
       const actorIds = Array.from({ length: 5 }, () => randomUUID());
@@ -49,7 +58,7 @@ if (!connectionString) {
       const before = await db.$queryRawUnsafe<Array<{ indexname: string; indexdef: string }>>(
         "SELECT indexname,indexdef FROM pg_indexes WHERE schemaname='public' AND tablename='financial_entries' ORDER BY indexname",
       );
-      await db.$executeRawUnsafe(sql);
+      await db.$executeRawUnsafe(replaySql);
       const roleCopies = await db.$queryRawUnsafe<Array<{ permission_key: string }>>(`
         SELECT p.key AS permission_key FROM role_permissions rp JOIN permissions p ON p.id=rp.permission_id
         WHERE rp.role_id='${roleId}' ORDER BY p.key`);
@@ -62,7 +71,7 @@ if (!connectionString) {
       assert.equal(copied.find((row) => row.user_id === actorIds[1])?.effect, "deny");
       assert.equal(copied.every((row) => row.reason.startsWith("[B-LEG-M04-03b: copiada de financial_entries:update] ")), true);
       const countsBeforeReplay = { roles: roleCopies.length, grants: copied.length };
-      await db.$executeRawUnsafe(sql);
+      await db.$executeRawUnsafe(replaySql);
       const countsAfterReplay = await db.$queryRawUnsafe<Array<{ roles: number; grants: number }>>(`
         SELECT
           (SELECT count(*)::int FROM role_permissions WHERE role_id='${roleId}') AS roles,

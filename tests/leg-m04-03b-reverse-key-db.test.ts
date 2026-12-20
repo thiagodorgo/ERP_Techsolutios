@@ -11,6 +11,10 @@ const migrationUrl = new URL(
   "../prisma/migrations/20261211100000_m04_03b_financial_entries_reverse/migration.sql",
   import.meta.url,
 );
+const withdrawalUrl = new URL(
+  "../prisma/migrations/20261220010000_seg_perm_reverse_platform_admins/migration.sql",
+  import.meta.url,
+);
 
 if (!connectionString) {
   test("T6 exige DATABASE_URL e PostgreSQL migrado", { skip: "Defina DATABASE_URL para a prova persistente." });
@@ -30,8 +34,9 @@ if (!connectionString) {
       if (process.env.RBAC_DB_PARITY === "1") {
         const rows = await db.$queryRawUnsafe<Array<{ update_count: number; reverse_count: number }>>(`
           SELECT
-            (SELECT count(*)::int FROM role_permissions rp JOIN roles r ON r.id=rp.role_id JOIN permissions p ON p.id=rp.permission_id WHERE r.tenant_id IS NULL AND p.key='financial_entries:update') AS update_count,
+            (SELECT count(*)::int FROM role_permissions rp JOIN roles r ON r.id=rp.role_id JOIN permissions p ON p.id=rp.permission_id WHERE r.tenant_id IS NULL AND p.key='financial_entries:update' AND r.key NOT IN ('super_admin','platform_admin')) AS update_count,
             (SELECT count(*)::int FROM role_permissions rp JOIN roles r ON r.id=rp.role_id JOIN permissions p ON p.id=rp.permission_id WHERE r.tenant_id IS NULL AND p.key='financial_entries:reverse') AS reverse_count`);
+        // B-SEG-PERM-NOVA-BLOQUEADA (decisoes-dono.md:1206): matriz nominal — super_admin e platform_admin têm update, não reverse.
         assert.equal(rows[0]?.reverse_count, rows[0]?.update_count);
       }
       const persistedTenant = randomUUID();
@@ -54,8 +59,15 @@ if (!connectionString) {
           SELECT '${persistedTenant}','${allowedUser}',id,'allow',now()+interval '1 day','T6 concessão vigente','${allowedUser}','${allowedUser}'
           FROM permissions WHERE key='financial_entries:update';
       `);
+      // B-SEG-PERM-NOVA-BLOQUEADA: a reaplicação da 03b vem seguida, NA MESMA TRANSAÇÃO, da retirada posterior
+      // (20261220010000), como no histórico em ordem. Assim nenhuma outra suíte -db que roda em paralelo no banco
+      // da CI (a paridade do catálogo lê os papéis globais) vê super/platform com reverse no meio do caminho.
       const migrationSql = await readFile(migrationUrl, "utf8");
-      await db.$executeRawUnsafe(migrationSql);
+      const withdrawalSql = await readFile(withdrawalUrl, "utf8");
+      const withdrawalBody = withdrawalSql.slice(withdrawalSql.indexOf("BEGIN;") + "BEGIN;".length, withdrawalSql.lastIndexOf("COMMIT;"));
+      const commitAt = migrationSql.lastIndexOf("COMMIT;");
+      assert.ok(commitAt > 0 && withdrawalBody.includes("DELETE FROM role_permissions"), "replay em ordem: 03b + retirada numa transação");
+      await db.$executeRawUnsafe(`${migrationSql.slice(0, commitAt)}${withdrawalBody}\n${migrationSql.slice(commitAt)}`);
       const individual = await db.$queryRawUnsafe<Array<{ missing: number }>>(`
         SELECT count(*)::int AS missing FROM user_permission_grants old
         JOIN permissions op ON op.id=old.permission_id AND op.key='financial_entries:update'
