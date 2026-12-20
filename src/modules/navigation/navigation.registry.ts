@@ -1161,6 +1161,15 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     order: 547,
     status: "implemented",
     requiredPermissions: ["cost_centers:read", "financial_categories:read"],
+    actionPermissions: [
+      "cost_centers:read",
+      "cost_centers:create",
+      "cost_centers:update",
+      "financial_categories:read",
+      "financial_categories:create",
+      "financial_categories:update",
+    ],
+    requiredScreenPermissions: ["screen:registry.financialClassifications"],
     requiredModules: ["master_data", "finance"],
     tenantOnly: true,
     relatedEndpoints: [

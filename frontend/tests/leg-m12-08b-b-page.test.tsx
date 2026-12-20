@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 import React from "react";
@@ -50,6 +51,7 @@ const usage: ClassificationUsage = {
 };
 
 test("T-B1 classificações financeiras ocultam entrada, rota, abas e ações pelo mesmo predicado do servidor", async () => {
+  const { canAccessFinancialClassifications } = await import("../src/layouts/appSidebarNav");
   const { filterNavigationItems } = await import("../src/navigation/types");
   const { tenantNavigation } = await import("../src/navigation/tenantNavigation");
   const { getMenuForCurrentUser } = await import("../../src/modules/navigation/navigation.service");
@@ -58,15 +60,24 @@ test("T-B1 classificações financeiras ocultam entrada, rota, abas e ações pe
       .flatMap((item) => [item.path, ...(item.children?.map((child) => child.path) ?? [])]);
 
   assert.equal(visiblePaths([]).includes("/cadastros/classificacoes-financeiras"), false);
-  assert.equal(visiblePaths(["cost_centers:read"]).includes("/cadastros/classificacoes-financeiras"), true);
-  assert.equal(visiblePaths(["financial_categories:read"]).includes("/cadastros/classificacoes-financeiras"), true);
+  assert.equal(canAccessFinancialClassifications(["cost_centers:read"]), false);
+  assert.equal(canAccessFinancialClassifications(["financial_categories:read"]), false);
+  assert.equal(canAccessFinancialClassifications(["screen:registry.financialClassifications"]), false);
+  assert.equal(canAccessFinancialClassifications(["cost_centers:read", "screen:registry.financialClassifications"]), true);
+  assert.equal(canAccessFinancialClassifications(["financial_categories:read", "screen:registry.financialClassifications"]), true);
+
+  const appSource = await readFile(new URL("../src/App.tsx", import.meta.url), "utf8");
+  assert.match(
+    appSource,
+    /PermissionGuard permissions=\{\["cost_centers:read", "financial_categories:read"\]\}>\s*<PermissionGuard permissions=\{\["screen:registry\.financialClassifications"\]\}>/,
+  );
 
   const serverMenuPaths = (enabledModules: string[]) =>
     getMenuForCurrentUser({
       userId: "user-t-b1",
       tenantId: "tenant-t-b1",
       roles: ["tenant_admin"],
-      permissions: ["cost_centers:read"],
+      permissions: ["cost_centers:read", "screen:registry.financialClassifications"],
       enabledModules,
     }).map((item) => item.path);
   assert.equal(serverMenuPaths(["master_data"]).includes("/cadastros/classificacoes-financeiras"), false);

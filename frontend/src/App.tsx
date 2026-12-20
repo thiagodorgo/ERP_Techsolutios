@@ -497,7 +497,9 @@ export function App() {
               path="/cadastros/classificacoes-financeiras"
               element={
                 <PermissionGuard permissions={["cost_centers:read", "financial_categories:read"]}>
-                  <FinancialClassificationsPage />
+                  <PermissionGuard permissions={["screen:registry.financialClassifications"]}>
+                    <FinancialClassificationsPage />
+                  </PermissionGuard>
                 </PermissionGuard>
               }
             />

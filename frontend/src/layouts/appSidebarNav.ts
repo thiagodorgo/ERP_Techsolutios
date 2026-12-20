@@ -452,6 +452,12 @@ export function canAccessLeiloes(permissions: readonly string[], backendRoles?: 
   return temLeitura && (!perfilLegado || temTela);
 }
 
+/** B-LEG-M12-08b-b — leitura de uma das coleções E chave nominal da tela. */
+export function canAccessFinancialClassifications(permissions: readonly string[]): boolean {
+  const hasRead = permissions.includes("cost_centers:read") || permissions.includes("financial_categories:read");
+  return hasRead && permissions.includes("screen:registry.financialClassifications");
+}
+
 /** B-LEG-M01-01 (fatia 01c, E-01C-04) — as duas filas de saída: caminho, permissões da fila e chave de tela. */
 export type ExitQueueKey = "otherDestinations" | "judicialRemovals";
 export const EXIT_QUEUE_ACCESS: Readonly<Record<ExitQueueKey, { readonly path: string; readonly permissions: readonly string[]; readonly screenPermission: string }>> = {
@@ -505,6 +511,9 @@ export function computeHiddenNavPaths(
   }
   if (permissions && !canAccessLeiloes(permissions, backendRoles)) {
     hidden.add(LEILOES.path);
+  }
+  if (permissions && !canAccessFinancialClassifications(permissions)) {
+    hidden.add(CLASSIFICACOES_FINANCEIRAS.path);
   }
   // As filas de saída fecham por conta própria, com ou sem menu do servidor: com as permissões da sessão em mãos,
   // falta de qualquer parcela esconde (mesmo contrato de Leilões: sem permissões informadas, não se esconde nada aqui).

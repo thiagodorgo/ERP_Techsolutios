@@ -255,7 +255,7 @@ export const tenantNavigation: NavigationItem[] = [
     path: "/cadastros/classificacoes-financeiras",
     scope: "registry",
     mode: "operation",
-    requiredPermissions: ["cost_centers:read", "financial_categories:read"],
+    requiredPermissions: ["cost_centers:read", "financial_categories:read", "screen:registry.financialClassifications"],
     allowedRoles: REGISTRY_READ_ROLES,
     icon: "Tags",
     status: "implemented",
