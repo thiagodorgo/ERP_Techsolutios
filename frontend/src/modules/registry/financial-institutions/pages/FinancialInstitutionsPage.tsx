@@ -1,12 +1,12 @@
 import { Car, CheckCircle2, Landmark, Lock, Pencil, Plus, RefreshCw, Tags, X } from "lucide-react";
-import type { CSSProperties, ReactNode } from "react";
+import type { CSSProperties } from "react";
 import { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
 import { ProportionBars } from "../../../../components/charts/ProportionBars";
 import type { DenseColumn } from "../../../../components/dense-list";
 import { DenseListPagination, DenseTable, useDenseList } from "../../../../components/dense-list";
-import { KpiStatCard, PageHeader, StatusPill } from "../../../../components/patterns";
+import { DetailProp, KpiStatCard, PageHeader, StatusPill } from "../../../../components/patterns";
 import { Alert, Button, Card, Chip, EmptyState, SearchBar, Skeleton } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { usePermissions } from "../../../../providers/PermissionProvider";
@@ -126,10 +126,9 @@ export function FinancialInstitutionsPage() {
 }
 
 function Detail({ item, canManage, onEdit, onToggle, onProcesses }: { readonly item: FinancialInstitutionItem; readonly canManage: boolean; readonly onEdit: () => void; readonly onToggle: () => void; readonly onProcesses: () => void }) {
-  return <div className="pat-ab-detail-content"><div className="pat-ab-detail-grid pat-ab-detail-grid--2"><div className="pat-ab-detail-col"><Prop label="Nome"><strong>{item.name}</strong></Prop><Prop label="Também conhecida como">{item.aliases.join(" · ") || "—"}</Prop><Prop label="Situação"><Chip tone={item.isActive ? "success" : "default"}>{item.isActive ? "Ativa" : "Inativa"}</Chip></Prop></div><div className="pat-ab-detail-col"><Prop label="Comum a todas as organizações">{item.isGlobal ? <span><Lock size={12} aria-hidden /> sim, não se edita aqui</span> : "não, só desta organização"}</Prop><Prop label="Veículos em pátio"><button type="button" className="pat-link" onClick={onProcesses}>{item.processCount} · ver os processos</button></Prop><Prop label="Cadastrada em">{formatDate(item.createdAt)} <span style={muted}>por {item.createdByName ?? "não informado"}</span></Prop></div></div><div className="pat-ab-detail-actions">{item.isGlobal ? <span style={muted}><Lock size={12} aria-hidden /> Financeira comum: só a plataforma altera.</span> : canManage ? <><Button type="button" size="sm" variant="secondary" onClick={onEdit}><Pencil size={14} aria-hidden /> Editar</Button><Button type="button" size="sm" variant={item.isActive ? "danger" : "secondary"} onClick={onToggle}>{item.isActive ? "Inativar" : "Reativar"}</Button></> : null}</div></div>;
+  return <div className="pat-ab-detail-content"><div className="pat-ab-detail-grid pat-ab-detail-grid--2"><div className="pat-ab-detail-col"><DetailProp label="Nome"><strong>{item.name}</strong></DetailProp><DetailProp label="Também conhecida como">{item.aliases.join(" · ") || "—"}</DetailProp><DetailProp label="Situação"><Chip tone={item.isActive ? "success" : "default"}>{item.isActive ? "Ativa" : "Inativa"}</Chip></DetailProp></div><div className="pat-ab-detail-col"><DetailProp label="Comum a todas as organizações">{item.isGlobal ? <span><Lock size={12} aria-hidden /> sim, não se edita aqui</span> : "não, só desta organização"}</DetailProp><DetailProp label="Veículos em pátio"><button type="button" className="pat-link" onClick={onProcesses}>{item.processCount} · ver os processos</button></DetailProp><DetailProp label="Cadastrada em">{formatDate(item.createdAt)} <span style={muted}>por {item.createdByName ?? "não informado"}</span></DetailProp></div></div><div className="pat-ab-detail-actions">{item.isGlobal ? <span style={muted}><Lock size={12} aria-hidden /> Financeira comum: só a plataforma altera.</span> : canManage ? <><Button type="button" size="sm" variant="secondary" onClick={onEdit}><Pencil size={14} aria-hidden /> Editar</Button><Button type="button" size="sm" variant={item.isActive ? "danger" : "secondary"} onClick={onToggle}>{item.isActive ? "Inativar" : "Reativar"}</Button></> : null}</div></div>;
 }
 
-function Prop({ label, children }: { readonly label: string; readonly children: ReactNode }) { return <div className="pat-ab-detail-field"><span className="pat-ab-detail-label">{label}</span><span className="pat-ab-detail-val">{children}</span></div>; }
 function filterItems(items: readonly FinancialInstitutionItem[], filters: { readonly search: string; readonly isActive: "all" | "active" | "inactive" }): FinancialInstitutionItem[] { const query = filters.search.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim(); return items.filter((item) => { const activeMatches = filters.isActive === "all" || (filters.isActive === "active" ? item.isActive : !item.isActive); return activeMatches && [item.name, ...item.aliases].join(" ").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().includes(query); }); }
 function formatDate(value: string): string { if (!value) return "data não informada"; return new Intl.DateTimeFormat("pt-BR").format(new Date(value)); }
 
