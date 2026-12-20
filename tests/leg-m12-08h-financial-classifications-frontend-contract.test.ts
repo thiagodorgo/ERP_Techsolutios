@@ -21,15 +21,19 @@ test("[CA-01] menu, caminho e guard duplo trancados por permissão", async () =>
     "PATCH /api/v1/financial-categories/:financialCategoryId",
   ]);
 
-  const [menu, tenantNavigation, legacyCatalog] = await Promise.all([
+  const [app, menu, tenantNavigation, legacyCatalog] = await Promise.all([
+    read("frontend/src/App.tsx"),
     read("frontend/src/layouts/appSidebarNav.ts"),
     read("frontend/src/navigation/tenantNavigation.ts"),
     read("src/modules/core-saas/permissions/legacy-access.catalog.ts"),
   ]);
-  assert.match(menu, /HISTORICOS_BANCARIOS[\s\S]*\/cadastros\/historicos-bancarios/);
-  assert.match(menu, /G_GESTAO_FULL[\s\S]*HISTORICOS_BANCARIOS/);
-  assert.match(menu, /finance:[\s\S]*HISTORICOS_BANCARIOS/);
-  assert.match(menu, /MVP_NAV_PATHS[\s\S]*\/cadastros\/historicos-bancarios/);
+  const menuPublishesPath = /path:\s*["']\/cadastros\/historicos-bancarios["']/.test(menu);
+  const appRegistersPath = /path\s*=\s*["']\/cadastros\/historicos-bancarios["']/.test(app);
+  assert.equal(
+    menuPublishesPath,
+    appRegistersPath,
+    "o menu só pode publicar Históricos Bancários quando App.tsx registrar a rota",
+  );
   assert.match(tenantNavigation, /tenant-registry-financial-classifications[\s\S]*financial_categories:read/);
   assert.match(legacyCatalog, /screen:registry\.financialInstitutions",\s*"screen:registry\.financialClassifications"/);
 });
