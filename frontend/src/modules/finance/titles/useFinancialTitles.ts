@@ -2,8 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useAuth } from "../../../providers/AuthProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
-import { listFinancialTitlesFromApi } from "./financial-titles.service";
-import type { FinancialTitleDirection, FinancialTitlesData } from "./financial-titles.types";
+import { getFinancialTitle, listFinancialTitlesFromApi } from "./financial-titles.service";
+import type { FinancialTitle, FinancialTitleDirection, FinancialTitlesData } from "./financial-titles.types";
 
 const PAGE_LIMIT = 100;
 
@@ -15,7 +15,14 @@ function mergePages(pages: readonly FinancialTitlesData[]) {
 // Hook parametrizado por direction — a MESMA lógica alimenta Cobranças (receivable) e Pagamentos
 // (payable). O contexto (token/tenant/permissões) vem da sessão/organização ativa e serve tanto ao
 // carregamento da lista quanto às ações de escrita (criar/transição de status).
-export function useFinancialTitles(direction: FinancialTitleDirection) {
+//
+// B-LEG-M04-10 — `focusTitleId`: o título que o endereço indica (`?filtro=titulo:<UUID>`, o recebimento que a quitação do
+// pátio criou) pode estar além das páginas carregadas. O hook o lê pela rota de detalhe, na mesma rodada da lista, e o
+// devolve junto dos itens (sem duplicar). Ele fica FORA da paginação: `loadMore` continua avançando pelo que o servidor
+// paginou, e o total continua o do servidor. Se a leitura pontual falhar (404 de outra organização, rede, 5xx),
+// `focusFailed` liga e a tela mostra o erro — nunca uma lista vazia nem outro título no lugar dele.
+export function useFinancialTitles(direction: FinancialTitleDirection, options: { readonly focusTitleId?: string | null } = {}) {
+  const focusTitleId = options.focusTitleId ?? null;
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
   const [data, setData] = useState<FinancialTitlesData>({
@@ -26,6 +33,8 @@ export function useFinancialTitles(direction: FinancialTitleDirection) {
   const [loading, setLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [focused, setFocused] = useState<FinancialTitle | null>(null);
+  const [focusFailed, setFocusFailed] = useState(false);
   const loadingMoreRef = useRef(false);
   const dataRef = useRef(data);
   const requestRound = useRef(0);
@@ -64,10 +73,19 @@ export function useFinancialTitles(direction: FinancialTitleDirection) {
     else setLoading(true);
     const reached = Math.max(PAGE_LIMIT, dataRef.current.items.length);
     const offsets = Array.from({ length: Math.max(1, Math.ceil(reached / PAGE_LIMIT)) }, (_, index) => index * PAGE_LIMIT);
-    const pages = await Promise.all(
-      offsets.map((offset) => listFinancialTitlesFromApi(context, { direction, limit: PAGE_LIMIT, offset })),
-    );
+    const [pages, focus] = await Promise.all([
+      Promise.all(offsets.map((offset) => listFinancialTitlesFromApi(context, { direction, limit: PAGE_LIMIT, offset }))),
+      focusTitleId
+        ? getFinancialTitle(context, focusTitleId).then(
+            (title) => ({ title, failed: false }),
+            () => ({ title: null, failed: true }),
+          )
+        : Promise.resolve({ title: null, failed: false }),
+    ]);
     if (round === requestRound.current) {
+      // Título de outra direção não entra nesta lista (o recebível nunca aparece em "a pagar").
+      setFocused(focus.title && focus.title.direction === direction ? focus.title : null);
+      setFocusFailed(focus.failed);
       const failed = pages.find((page) => page.source === "fallback");
       if (failed) {
         // Mesma forma de antes da paginação: a falha devolve o fallback vazio; quem mostra o último dado bom
@@ -85,7 +103,7 @@ export function useFinancialTitles(direction: FinancialTitleDirection) {
       setLoading(false);
       setIsRefreshing(false);
     }
-  }, [activeContext, commitData, context, direction]);
+  }, [activeContext, commitData, context, direction, focusTitleId]);
 
   const loadMore = useCallback(async () => {
     if (!activeContext || loadingMoreRef.current) return;
@@ -123,8 +141,13 @@ export function useFinancialTitles(direction: FinancialTitleDirection) {
     void refresh();
   }, [refresh]);
 
+  const items = useMemo(
+    () => (focused && !data.items.some((item) => item.id === focused.id) ? [...data.items, focused] : data.items),
+    [data.items, focused],
+  );
+
   return {
-    items: data.items,
+    items,
     pagination: data.pagination,
     total: data.pagination.total,
     hasMore: data.items.length < data.pagination.total,
@@ -134,6 +157,7 @@ export function useFinancialTitles(direction: FinancialTitleDirection) {
     fallbackReason: data.fallbackReason,
     loading,
     isRefreshing,
+    focusFailed,
     refresh,
     context,
   };

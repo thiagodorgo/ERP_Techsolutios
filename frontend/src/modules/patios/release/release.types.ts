@@ -71,6 +71,9 @@ export type SettleResult = {
   readonly settledCount: number;
   readonly estornoCount: number;
   readonly chargeIds: string[];
+  // B-LEG-M04-10 — o recebimento (título a receber) que a quitação criou, de `data.settlement.titleId`. `null` na
+  // conciliação (devido zero, `settlement: null`) e na resposta antiga: aí não há recebimento a abrir.
+  readonly titleId: string | null;
 };
 
 // Entrada do "quem retira" (release:process) — nome + documento + relação. Documento é §2.8 (só comprovante).

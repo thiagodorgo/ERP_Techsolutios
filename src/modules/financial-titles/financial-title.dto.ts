@@ -84,6 +84,10 @@ export function toFinancialTitleListDto(result: ListFinancialTitleResult) {
       accountId: title.accountId ?? null,
       // B-SAN3-12a (§4.7) — o nº da OS na linha da lista (a maquete marcava "falta"). Id do PRÓPRIO tenant.
       workOrderId: title.workOrderId ?? null,
+      // B-LEG-M04-10 — a ORIGEM do título também na lista (a quitação do pátio grava `impound_process` + o id do ATO
+      // de quitação). Mesma exposição do detalhe: valor de negócio e id do PRÓPRIO tenant; nenhum outro campo.
+      sourceType: title.sourceType ?? null,
+      sourceId: title.sourceId ?? null,
       parentTitleId: title.parentTitleId ?? null,
       // B-LEG-M04-02b (§3.7) — os mesmos campos novos do detalhe, também na lista.
       originCategoryId: title.originCategoryId ?? null,

@@ -9,7 +9,7 @@ import { TitleDetail } from "../../entries/components/TitleDetail";
 import type { FinancialEntry } from "../../entries/financial-entries.types";
 import { formatBRL, formatCompactBRL, formatDueDate } from "../../titles/financial-titles.adapter";
 import type { FinancialTitle } from "../../titles/financial-titles.types";
-import { daysUntil, fourteenDayDates, isOpenTitle, localIsoDate, targetLabel, titleMatchesTarget, type PendingAgeKey } from "../financeiro.state";
+import { daysUntil, fourteenDayDates, isOpenTitle, isTitleFocusTarget, localIsoDate, targetLabel, titleMatchesTarget, type PendingAgeKey } from "../financeiro.state";
 import { AGGREGATE_KEYS, EntriesTable, FilterChips, TitlesTable, entryMatchesSearch, titleMatchesSearch, type FilterChipItem, type FinanceiroViewModel } from "./FinanceiroViewA";
 import { AnalyticCard, EntryPanel, FilterBlock, FinanceToolbar, PagedRows, PaymentMethodSettlementBlocks } from "./financeiro.shared";
 
@@ -251,7 +251,13 @@ export function FinanceiroViewC(model: FinanceiroViewModel) {
   const toSettle = allTitles.filter((title) => isOverdue(title) || dueToday(title));
   const routineTitles = allTitles.filter((title) => isOverdue(title) || dueToday(title) || upcoming(title));
   const matchesRoutineTarget = (title: FinancialTitle) => (state.target === "venc" ? isOverdue(title) : state.target === "hoje" ? dueToday(title) : state.target === "sem7" ? upcoming(title) : true);
-  const visibleTitles = routineTitles.filter((title) => matchesRoutineTarget(title) && titleMatchesSearch(title, search)).sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+  // B-LEG-M04-10 — título indicado no endereço (o recebimento da quitação, que nasce pago): ele entra mesmo fora da janela
+  // da rotina e fora dos em aberto, num grupo próprio; sem ele, a rotina segue igual.
+  const focusTarget = isTitleFocusTarget(state.target) ? state.target : null;
+  const focusTitles = focusTarget ? [...model.receivables.items, ...model.payables.items].filter((title) => title.active && titleMatchesTarget(title, focusTarget)) : [];
+  const visibleTitles = (focusTarget ? focusTitles : routineTitles.filter((title) => matchesRoutineTarget(title)))
+    .filter((title) => titleMatchesSearch(title, search))
+    .sort((a, b) => a.dueDate.localeCompare(b.dueDate));
 
   const daily = model.aggregates[AGGREGATE_KEYS.routineDays(accountId)];
   const pendingDaily = model.aggregates[AGGREGATE_KEYS.routineDaysPending(accountId)];
@@ -320,11 +326,13 @@ export function FinanceiroViewC(model: FinanceiroViewModel) {
     );
   };
 
-  const titleGroups: readonly { readonly key: string; readonly label: string; readonly className: string; readonly rows: readonly FinancialTitle[] }[] = [
-    { key: "venc", label: "Vencidos", className: "financeiro-bc__group-head--overdue", rows: visibleTitles.filter(isOverdue) },
-    { key: "hoje", label: "Vencem hoje", className: "financeiro-bc__group-head--today", rows: visibleTitles.filter(dueToday) },
-    { key: "sem7", label: "Próximos dias", className: "", rows: visibleTitles.filter(upcoming) },
-  ];
+  const titleGroups: readonly { readonly key: string; readonly label: string; readonly className: string; readonly rows: readonly FinancialTitle[] }[] = focusTarget
+    ? [{ key: focusTarget, label: targetLabel(focusTarget), className: "", rows: visibleTitles }]
+    : [
+        { key: "venc", label: "Vencidos", className: "financeiro-bc__group-head--overdue", rows: visibleTitles.filter(isOverdue) },
+        { key: "hoje", label: "Vencem hoje", className: "financeiro-bc__group-head--today", rows: visibleTitles.filter(dueToday) },
+        { key: "sem7", label: "Próximos dias", className: "", rows: visibleTitles.filter(upcoming) },
+      ];
 
   const titlesBody =
     model.receivables.loading || model.payables.loading ? (

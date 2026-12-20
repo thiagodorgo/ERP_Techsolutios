@@ -23,7 +23,7 @@ import { useFinancialEntries } from "../entries/useFinancialEntries";
 import { useReconciliationPolicy } from "../entries/useReconciliationPolicy";
 import type { FinancialTitle } from "../titles/financial-titles.types";
 import { useFinancialTitles } from "../titles/useFinancialTitles";
-import { entriesFiltersFor, financeStateSearch, fourteenDayRange, pendingAgeRange, readFinanceState, sixMonthRange, useLastGood, type FinanceState, type PendingAgeKey } from "./financeiro.state";
+import { entriesFiltersFor, financeStateSearch, focusedTitleId, fourteenDayRange, pendingAgeRange, readFinanceState, sixMonthRange, useLastGood, type FinanceState, type PendingAgeKey } from "./financeiro.state";
 import { AGGREGATE_KEYS, FinanceiroViewA, type FinanceiroViewModel } from "./views/FinanceiroViewA";
 import { FinanceiroViewB } from "./views/FinanceiroViewB";
 import { FinanceiroViewC } from "./views/FinanceiroViewC";
@@ -73,8 +73,10 @@ export function FinanceiroPage() {
 
   const summary = useFinancialSummary();
   const accounts = useFinancialAccounts({ enabled: access.readAccounts });
-  const receivables = useFinancialTitles("receivable");
-  const payables = useFinancialTitles("payable");
+  // B-LEG-M04-10 — `?filtro=titulo:<UUID>` (o recebimento da quitação do pátio): a lista da aba lê também esse título.
+  const focusTitleId = focusedTitleId(state);
+  const receivables = useFinancialTitles("receivable", { focusTitleId: state.tab === "rec" ? focusTitleId : null });
+  const payables = useFinancialTitles("payable", { focusTitleId: state.tab === "pag" ? focusTitleId : null });
   const historyCategories = useFinancialCategories({ enabled: can("financial_entries:create") });
   const effectiveAccountId = useMemo(() => {
     if (appearance !== "B") return state.accountId;
@@ -322,7 +324,8 @@ export function FinanceiroPage() {
     receivables: {
       items: receivablesView.value,
       loading: receivables.loading && !receivablesView.stale,
-      failed: !receivables.loading && receivables.source === "fallback" && !receivablesView.stale,
+      // A leitura pontual do título indicado que falha é ERRO da aba, mesmo com dado bom antigo (nunca "nada para este filtro").
+      failed: !receivables.loading && ((receivables.source === "fallback" && !receivablesView.stale) || receivables.focusFailed),
       total: receivables.total,
       hasMore: receivables.hasMore,
       loadingMore: receivables.loadingMore,
@@ -331,7 +334,7 @@ export function FinanceiroPage() {
     payables: {
       items: payablesView.value,
       loading: payables.loading && !payablesView.stale,
-      failed: !payables.loading && payables.source === "fallback" && !payablesView.stale,
+      failed: !payables.loading && ((payables.source === "fallback" && !payablesView.stale) || payables.focusFailed),
       total: payables.total,
       hasMore: payables.hasMore,
       loadingMore: payables.loadingMore,
