@@ -1,8 +1,10 @@
 import {
+  DAMAGE_DISCOUNT_DECISIONS,
   DAMAGE_GRAVIDADES,
   DAMAGE_STATUSES,
   DAMAGE_TIPOS,
   DamageError,
+  type DamageDiscountDecision,
   type DamageGravidade,
   type DamageStatus,
   type DamageTipo,
@@ -269,4 +271,33 @@ export function parseOptionalSearch(value: unknown): string | undefined {
   if (!search) return undefined;
 
   return search.slice(0, 120);
+}
+
+/**
+ * B-FROTA-DANO-APROVACAO (D-DONO-1812-DANO-MOTORISTA-E-APROVACAO) — decisão do desconto (§4.3 passo 1):
+ * `charge|waive` (400 `invalid_discount_decision`). Normaliza case/trim; qualquer outro valor (inclusive
+ * ausente) é 400.
+ */
+export function parseDiscountDecision(value: unknown): DamageDiscountDecision {
+  const normalized = typeof value === "string" ? value.trim().toLowerCase() : "";
+
+  if ((DAMAGE_DISCOUNT_DECISIONS as readonly string[]).includes(normalized)) {
+    return normalized as DamageDiscountDecision;
+  }
+
+  throw new DamageError(
+    400,
+    "DAMAGE_INVALID",
+    "invalid_discount_decision",
+    `decision must be one of: ${DAMAGE_DISCOUNT_DECISIONS.join(", ")}.`,
+  );
+}
+
+/**
+ * B-FROTA-DANO-APROVACAO — motivo do "não cobrar" (decisão `waive`, §4.3 passo 7). Aqui só normaliza para
+ * string (ausente/vazio vira `""`); o rail de 3 a 500 caracteres depois do `trim` vive no serviço
+ * (`damage.service.ts`), espelhando o CHECK `damages_discount_reason_check` (K-06).
+ */
+export function parseDiscountReason(value: unknown): string {
+  return typeof value === "string" ? value.trim() : "";
 }

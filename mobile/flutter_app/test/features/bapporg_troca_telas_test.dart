@@ -42,8 +42,6 @@ import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:erp_techsolutions_mobile/app/router.dart';
-import 'package:erp_techsolutions_mobile/core/appearance/app_appearance_providers.dart';
-import 'package:erp_techsolutions_mobile/core/appearance/app_appearance_store.dart';
 import 'package:erp_techsolutions_mobile/core/location/device_location_provider.dart';
 import 'package:erp_techsolutions_mobile/core/location/location_consent_providers.dart';
 import 'package:erp_techsolutions_mobile/core/location/location_consent_store.dart';
@@ -71,6 +69,8 @@ import 'package:erp_techsolutions_mobile/core/sync/sync_providers.dart';
 import 'package:erp_techsolutions_mobile/core/telemetry/telemetry_capture_service.dart';
 import 'package:erp_techsolutions_mobile/core/telemetry/telemetry_event.dart';
 import 'package:erp_techsolutions_mobile/core/telemetry/telemetry_providers.dart';
+import 'package:erp_techsolutions_mobile/core/theme/theme_mode_notifier.dart';
+import 'package:erp_techsolutions_mobile/core/theme/theme_mode_store.dart';
 import 'package:erp_techsolutions_mobile/features/auth/auth_models.dart';
 import 'package:erp_techsolutions_mobile/features/expenses/data/expense_local_store.dart';
 import 'package:erp_techsolutions_mobile/features/expenses/data/expense_repository.dart';
@@ -411,9 +411,7 @@ Future<_H> _abre(
         InMemoryExpenseLocalStore([_pc('pc-a1', _orgA), _pc('pc-b1', _orgB)]),
       ),
       syncActionStoreProvider.overrideWithValue(queue),
-      appAppearanceStoreProvider.overrideWithValue(
-        InMemoryAppAppearanceStore(),
-      ),
+      themeModeStoreProvider.overrideWithValue(InMemoryThemeModeStore()),
       locationConsentStoreProvider.overrideWith(
         (ref) => InMemoryLocationConsentStore(
           ownerResolver: () => locationConsentOwnerOf(ref),

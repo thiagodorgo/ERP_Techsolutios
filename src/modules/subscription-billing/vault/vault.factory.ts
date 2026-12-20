@@ -6,6 +6,7 @@ import { RecordingPlatformAuditWriter, type PlatformAuditWriter } from "../plans
 import { billingHttpClientFromEnv } from "../providers/http/billing-http.client.js";
 import { createFocusNfeAdapter } from "../providers/invoice/focusnfe/index.js";
 import { createAsaasAdapter } from "../providers/payment/asaas/index.js";
+import { createStripeAdapter } from "../providers/payment/stripe/index.js";
 import { InMemoryProviderConfigRepository, type ProviderConfigRepository } from "../providers/provider-config.repository.js";
 import { ProviderConfigService, type ProviderAdapterFactory } from "../providers/provider-config.service.js";
 import { EnvVaultKeyProvider, type VaultKeyProvider } from "./vault-keys.js";
@@ -39,7 +40,11 @@ export function buildVaultRuntime(parts: {
 }): VaultRuntime {
   const vault = new VaultService(parts.credentials, parts.keys, parts.audit, parts.clock);
   const adapters: ProviderAdapterFactory = {
-    payment: (provider, environment) => (provider === "asaas" ? createAsaasAdapter(billingHttpClientFromEnv(provider, environment), vault) : null),
+    payment: (provider, environment) => {
+      if (provider === "asaas") return createAsaasAdapter(billingHttpClientFromEnv(provider, environment), vault);
+      if (provider === "stripe") return createStripeAdapter(billingHttpClientFromEnv(provider, environment), vault);
+      return null;
+    },
     invoice: (provider, environment) => (provider === "focusnfe" ? createFocusNfeAdapter(billingHttpClientFromEnv(provider, environment), vault) : null),
   };
   return { ...parts, vault, providers: new ProviderConfigService(parts.configs, vault, parts.clock, adapters) };

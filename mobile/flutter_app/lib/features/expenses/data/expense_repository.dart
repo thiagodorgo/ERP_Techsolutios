@@ -614,7 +614,7 @@ List<ExpenseReport> _initialReports(BootstrapSession session) {
     ),
     ExpenseReport(
       localId: 'PC-local-2',
-      title: 'Prestação de Contas manutencao preventiva',
+      title: 'Prestação de Contas manutenção preventiva',
       tenantId: tenantId,
       employeeId: session.user.userId,
       policyVersion: session.expensePolicy.version,

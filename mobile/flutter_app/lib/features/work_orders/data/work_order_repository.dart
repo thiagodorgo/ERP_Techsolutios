@@ -328,7 +328,7 @@ class WorkOrderRepository extends ChangeNotifier {
     } catch (e) {
       _lastPullError = e is ApiError
           ? e.safeMessage
-          : 'Nao foi possivel atualizar suas ordens agora.';
+          : 'Não foi possível atualizar suas ordens agora.';
       _loaded = true;
       return _orders.isEmpty
           ? WorkOrderPullOutcome.error
@@ -764,7 +764,7 @@ class WorkOrderRepository extends ChangeNotifier {
 
     if (wo.checklistId != null && !checklistComplete) {
       throw StateError(
-        'Conclua o checklist obrigatorio antes de finalizar a OS.',
+        'Conclua o checklist obrigatório antes de finalizar a OS.',
       );
     }
 
@@ -1308,7 +1308,7 @@ List<WorkOrder> _seedOrders(BootstrapSession session) {
       localId: 'wo-local-2',
       tenantId: tenantId,
       code: 'OS-1043',
-      title: 'Manutencao preventiva de bomba hidraulica',
+      title: 'Manutenção preventiva de bomba hidráulica',
       customerName: 'Industria Exemplo SA',
       serviceAddress: 'Rua das Industrias, 500 - Santo Andre',
       status: WorkOrderStatus.scheduled,
@@ -1321,7 +1321,7 @@ List<WorkOrder> _seedOrders(BootstrapSession session) {
       localId: 'wo-local-3',
       tenantId: tenantId,
       code: 'OS-1044',
-      title: 'Reparo de painel eletrico',
+      title: 'Reparo de painel elétrico',
       customerName: 'Condominio Torres Verde',
       serviceAddress: 'Rua Verde, 200 - Campinas',
       status: WorkOrderStatus.pendingApproval,

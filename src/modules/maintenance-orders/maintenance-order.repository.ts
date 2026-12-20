@@ -101,9 +101,10 @@ export class InMemoryMaintenanceOrderRepository implements MaintenanceOrderRepos
         order.isActive &&
         order.type === "preventiva" &&
         order.status === "agendada" &&
-        order.scheduledFor !== undefined &&
-        order.scheduledFor.getTime() >= now.getTime() &&
-        order.scheduledFor.getTime() <= until.getTime(),
+        ((order.scheduledFor !== undefined &&
+          order.scheduledFor.getTime() >= now.getTime() &&
+          order.scheduledFor.getTime() <= until.getTime()) ||
+          order.nextDueOdometer !== undefined),
     );
   }
 
