@@ -282,6 +282,14 @@ if (!connectionString) {
       });
     } finally {
       await app.close();
+      // Limpa o RBAC do cenário (papéis, vínculos e concessões das organizações descartáveis): outras suítes -db
+      // contam papéis por chave no mesmo banco.
+      for (const tenantId of [tenantA, tenantB]) {
+        await db.$executeRawUnsafe(`DELETE FROM user_permission_grants WHERE tenant_id='${tenantId}'`);
+        await db.$executeRawUnsafe(`DELETE FROM user_role_assignments WHERE tenant_id='${tenantId}'`);
+        await db.$executeRawUnsafe(`DELETE FROM role_permissions WHERE role_id IN (SELECT id FROM roles WHERE tenant_id='${tenantId}')`);
+        await db.$executeRawUnsafe(`DELETE FROM roles WHERE tenant_id='${tenantId}'`);
+      }
       await db.$disconnect();
       const { prisma } = await import("../src/database/prisma.js");
       await prisma.$disconnect();
