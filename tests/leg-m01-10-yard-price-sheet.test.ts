@@ -21,7 +21,7 @@ function setup() {
 
 // A planilha exige pátio da MESMA organização (FK composta no Postgres; lookup na memória — paridade).
 async function yardOf(ctx: YardPriceSheetActorContext): Promise<string> {
-  const yard = await createMemoryYardService().create(
+  const yard = await criarPatioComFilial(createMemoryYardService(), 
     { tenantId: ctx.tenantId, userId: ctx.userId, roles: ["manager"], permissions: ["yard:create"] },
     { name: `Pátio ${randomUUID().slice(0, 6)}`, address: "Rua Sintética, 1" },
   );
@@ -105,3 +105,4 @@ test("B-LEG-M01-10 · isolamento: planilha de outro tenant → 404", async () =>
     (error: unknown) => error instanceof YardPriceSheetError && error.statusCode === 404,
   );
 });
+import { criarPatioComFilial } from "./helpers/yard-branch-seed.js";

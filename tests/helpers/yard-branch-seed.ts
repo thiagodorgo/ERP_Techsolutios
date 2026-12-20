@@ -41,3 +41,14 @@ export async function insertFilialSql(
   });
   return branch.id;
 }
+
+type YardCreator = { create(actor: { readonly tenantId: string }, body: Record<string, unknown>): Promise<{ readonly id: string }> };
+
+/** Cria o pátio pelo serviço em memória já com uma filial semeada da MESMA organização do ator. */
+export function criarPatioComFilial<S extends YardCreator>(
+  service: S,
+  actor: Parameters<S["create"]>[0],
+  body: Record<string, unknown>,
+): ReturnType<S["create"]> {
+  return service.create(actor, { branch_id: seedMemoryFilial(actor.tenantId), ...body }) as ReturnType<S["create"]>;
+}

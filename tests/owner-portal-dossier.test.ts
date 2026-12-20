@@ -36,6 +36,7 @@ import {
   createMemoryYardService,
   resetYardRuntimeForTests,
 } from "../src/modules/yard/yard.service.js";
+import { criarPatioComFilial } from "./helpers/yard-branch-seed.js";
 import {
   createMemoryJurisdictionService,
   resetJurisdictionRuntimeForTests,
@@ -110,7 +111,7 @@ async function seedProcessWithSession(input: {
 
   const yardService = createMemoryYardService();
   const yardName = "Pátio Municipal Central";
-  const yard = await yardService.create(actor(), { name: yardName, address: "Av. das Custódias, 1000 - Centro" });
+  const yard = await criarPatioComFilial(yardService, actor(), { name: yardName, address: "Av. das Custódias, 1000 - Centro" });
 
   const impound = createMemoryImpoundService();
   const process = await impound.create(actor(), {
