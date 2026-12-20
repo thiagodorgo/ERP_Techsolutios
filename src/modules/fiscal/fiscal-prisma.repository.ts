@@ -1,6 +1,6 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 
-import { withTenantRls } from "../../database/rls.js";
+import { setTenantRlsContext, withTenantRls } from "../../database/rls.js";
 import { todayBusinessDate } from "../subscription-billing/economic-groups/membership.rules.js";
 import type {
   CreateIssuerSettingInput,
@@ -256,6 +256,73 @@ export class RlsPrismaFiscalRepository implements FiscalRepository {
     });
     await this.assertActiveMembership(source.source_tenant_id, groupId);
     return source.source_tenant_id;
+  }
+}
+
+// B-LEG-M05-05 F2b (EM-M05-05-porta-fiscal-tx): a mesma configuração que `RlsPrismaFiscalRepository.list` devolve, lida
+// INTEIRA dentro da transação que o chamador já abriu (o M05 decide a DRAFT nela, em RepeatableRead). Não abre transação,
+// não instancia cliente, não chama `withTenantRls`. A troca de RLS para a organização-fonte do grupo só acontece depois de
+// validar o vínculo do ator e a fonte, e o contexto do ator é restaurado no `finally`, antes de o chamador gravar ou decidir.
+// `businessDay` é o dia de negócio capturado UMA vez pelo chamador (mesmo valor de `fiscalMembershipDay`).
+export async function listFiscalConfigurationInTransaction(
+  tx: Tx,
+  actorTenantId: string,
+  businessDay: Date,
+): Promise<FiscalConfiguration> {
+  const local = await new PrismaFiscalRepository(tx).list(actorTenantId);
+  assertTenantRows([...local.serviceClassifications, ...local.taxRules, ...local.issuerSettings], actorTenantId);
+  const localOnly: FiscalConfiguration = {
+    serviceClassifications: local.serviceClassifications,
+    taxRules: local.taxRules.filter((rule) => rule.scopeType !== "GROUP"),
+    issuerSettings: local.issuerSettings.filter((setting) => setting.scopeType !== "GROUP"),
+  };
+  const groupId = await activeGroupIdInTransaction(tx, actorTenantId, businessDay);
+  if (!groupId) return localOnly;
+  const source = await tx.economicGroupFiscalSource.findUnique({
+    where: { group_id: groupId },
+    select: { source_tenant_id: true, group: { select: { deleted_at: true } } },
+  });
+  if (!source) return localOnly;
+  if (source.group.deleted_at !== null) {
+    throw new FiscalError(409, "FISCAL_GROUP_SOURCE_INVALID", "invalid_group_source", "Fiscal group source is invalid.");
+  }
+  let inherited: Pick<FiscalConfiguration, "taxRules" | "issuerSettings">;
+  try {
+    await setTenantRlsContext(tx, source.source_tenant_id);
+    if ((await activeGroupIdInTransaction(tx, source.source_tenant_id, businessDay)) !== groupId) {
+      throw new FiscalError(409, "FISCAL_GROUP_SOURCE_INVALID", "invalid_group_source", "Fiscal group source is invalid.");
+    }
+    inherited = await new PrismaFiscalRepository(tx).listGroup(source.source_tenant_id, groupId);
+  } finally {
+    await setTenantRlsContext(tx, actorTenantId);
+  }
+  for (const row of [...inherited.taxRules, ...inherited.issuerSettings]) {
+    if (row.tenantId !== source.source_tenant_id || row.economicGroupId !== groupId || row.scopeType !== "GROUP") {
+      throw new FiscalError(409, "FISCAL_GROUP_SOURCE_INVALID", "invalid_group_source", "Fiscal group source is invalid.");
+    }
+  }
+  return {
+    serviceClassifications: localOnly.serviceClassifications,
+    taxRules: uniqueById([...localOnly.taxRules, ...inherited.taxRules]),
+    issuerSettings: uniqueById([...localOnly.issuerSettings, ...inherited.issuerSettings]),
+  };
+}
+
+async function activeGroupIdInTransaction(tx: Tx, tenantId: string, activeDay: Date): Promise<string | undefined> {
+  const memberships = await tx.economicGroupMember.findMany({
+    where: { tenant_id: tenantId, valid_from: { lte: activeDay }, OR: [{ valid_to: null }, { valid_to: { gt: activeDay } }] },
+    select: { group_id: true },
+    take: 2,
+  });
+  if (memberships.length > 1) {
+    throw new FiscalError(409, "FISCAL_GROUP_AMBIGUOUS", "ambiguous_group_membership", "Economic group membership is ambiguous.");
+  }
+  return memberships[0]?.group_id;
+}
+
+function assertTenantRows(rows: readonly { readonly tenantId: string }[], tenantId: string): void {
+  if (rows.some((row) => row.tenantId !== tenantId)) {
+    throw new FiscalError(409, "FISCAL_GROUP_SOURCE_INVALID", "invalid_group_source", "Fiscal configuration row belongs to another organization.");
   }
 }
 

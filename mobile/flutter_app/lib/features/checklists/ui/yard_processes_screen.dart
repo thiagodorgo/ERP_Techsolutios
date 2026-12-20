@@ -2,30 +2,27 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../../core/appearance/app_appearance.dart';
-import '../../../core/appearance/app_appearance_providers.dart';
 import '../../../core/bootstrap/bootstrap_repository.dart';
 import '../../../core/network/connectivity_repository.dart';
 import '../../../core/permissions/mobile_gates.dart';
-import '../../../shared/theme/erp_mobile_theme.dart';
+import '../../../shared/theme/ps_cores.dart';
 import '../../../shared/ui/erp_components.dart';
 import '../../../shared/ui/erp_scaffold.dart';
 import '../../../shared/ui/mobile_kit.dart';
 import '../data/checklist_repository.dart';
 import '../domain/checklist_models.dart';
 import '../domain/yard_process_models.dart';
-import 'aparencias/yard_processes_view_a.dart';
-import 'aparencias/yard_processes_view_b.dart';
-import 'aparencias/yard_processes_view_c.dart';
 import 'checklist_navigation.dart';
+import 'yard_processes_view.dart';
 
 /// B-LEG-M02-03c — a lista de custódias do pátio, entrada da vistoria sem OS.
 /// Contêiner: decide permissão (G6 lê, G7 cria), carrega a lista estreita
 /// (`status=ACTIVE_CUSTODY`, Q-03C-STATUS-PROCESSO=A), os estados obrigatórios
-/// (§7) e a aparência escolhida. As três vistas SÓ desenham sobre [props].
+/// (§7). A vista (`yard_processes_view.dart`, o layout único) SÓ desenha sobre
+/// [props].
 ///
-/// Tela-modelo: `checklist_available_screen.dart`; molde das vistas:
-/// `aparencias/detalhe_os_view_a.dart`. Maquete aprovada:
+/// Tela-modelo: `checklist_available_screen.dart`; molde da vista:
+/// `detalhe_os_view.dart`. Maquete aprovada:
 /// `docs/claude-code-handoff/screen-refs/vistoria-patio-sem-os-3opcoes.reference.html`.
 class YardProcessesScreen extends ConsumerStatefulWidget {
   const YardProcessesScreen({super.key});
@@ -53,13 +50,6 @@ class _YardProcessesScreenState extends ConsumerState<YardProcessesScreen> {
     Future.microtask(_load);
   }
 
-  AppAppearance get _appearance =>
-      ref
-          .read(screenAppearanceProvider(kVistoriaPatioAppearanceKey))
-          .asData
-          ?.value ??
-      AppAppearance.a;
-
   bool get _offline => ref.read(networkStatusProvider) == NetworkStatus.offline;
 
   Future<void> _load() async {
@@ -69,7 +59,6 @@ class _YardProcessesScreenState extends ConsumerState<YardProcessesScreen> {
       _prepareError = null;
     });
     final repo = ref.read(checklistRepositoryProvider);
-    final appearance = _appearance;
     try {
       final page = await repo.listYardProcesses(
         status: kYardListProcessStatus,
@@ -77,22 +66,7 @@ class _YardProcessesScreenState extends ConsumerState<YardProcessesScreen> {
         limit: 20,
         offset: 0,
       );
-      var totals = const <YardEntrySituation, int>{};
-      if (appearance == AppAppearance.c) {
-        totals = {
-          for (final bloco in const [
-            YardEntrySituation.aVistoriar,
-            YardEntrySituation.emAndamento,
-            YardEntrySituation.concluida,
-          ])
-            bloco: (await repo.listYardProcesses(
-              status: kYardListProcessStatus,
-              entryInspectionStatuses: entryInspectionFilterFor(bloco),
-              limit: 1,
-              offset: 0,
-            )).total,
-        };
-      }
+      const totals = <YardEntrySituation, int>{};
       if (!mounted) return;
       setState(() {
         _page = page;
@@ -179,12 +153,6 @@ class _YardProcessesScreenState extends ConsumerState<YardProcessesScreen> {
         .maybeWhen(data: (v) => v, orElse: () => null);
     final canRead = MobileGates.vistoriaPatio.permite(session);
     final canCreate = MobileGates.criarVistoriaPatio.permite(session);
-    final appearance =
-        ref
-            .watch(screenAppearanceProvider(kVistoriaPatioAppearanceKey))
-            .asData
-            ?.value ??
-        AppAppearance.a;
     final offline = ref.watch(networkStatusProvider) == NetworkStatus.offline;
 
     if (!canRead) {
@@ -291,12 +259,6 @@ class _YardProcessesScreenState extends ConsumerState<YardProcessesScreen> {
           .where((i) => (i.vehiclePlate ?? '').toUpperCase().contains(q))
           .toList(growable: false);
     }
-    if (appearance == AppAppearance.c && _filtro != null) {
-      items = items
-          .where((i) => yardItemInBlock(i, _filtro!))
-          .toList(growable: false);
-    }
-
     final props = YardProcessesViewProps(
       items: items,
       total: page.total,
@@ -321,15 +283,7 @@ class _YardProcessesScreenState extends ConsumerState<YardProcessesScreen> {
       onVistoriar: _vistoriar,
     );
 
-    Widget view;
-    switch (appearance) {
-      case AppAppearance.a:
-        view = YardProcessesViewA(props: props);
-      case AppAppearance.b:
-        view = YardProcessesViewB(props: props);
-      case AppAppearance.c:
-        view = YardProcessesViewC(props: props);
-    }
+    final Widget view = YardProcessesView(props: props);
 
     if (page.items.isEmpty && !localSearch) {
       return ErpScaffold(
@@ -361,7 +315,7 @@ class _YardProcessesScreenState extends ConsumerState<YardProcessesScreen> {
   }
 }
 
-/// Cabeçalho comum às três aparências e aos estados (maquete `hdr`).
+/// Cabeçalho comum à lista e aos estados (maquete `hdr`).
 class YardProcessesHeader extends StatelessWidget {
   const YardProcessesHeader({required this.onBack, this.onRefresh, super.key});
 
@@ -379,7 +333,7 @@ class YardProcessesHeader extends StatelessWidget {
           : IconButton(
               onPressed: onRefresh,
               tooltip: 'Atualizar',
-              icon: const Icon(Icons.refresh, color: ErpMobileTheme.ink),
+              icon: Icon(Icons.refresh, color: context.psCores.texto),
             ),
     );
   }
@@ -467,22 +421,25 @@ class YardAvisos extends StatelessWidget {
             margin: const EdgeInsets.only(bottom: 8),
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
-              color: ErpMobileTheme.info.withValues(alpha: 0.08),
+              color: context.psCores.informacaoFundo,
               borderRadius: BorderRadius.circular(10),
             ),
-            child: const Row(
+            child: Row(
               children: [
                 Icon(
                   Icons.wifi_off_outlined,
                   size: 16,
-                  color: ErpMobileTheme.info,
+                  color: context.psCores.informacao,
                 ),
                 SizedBox(width: 8),
                 Expanded(
                   child: Text(
                     'Sem conexão. Pode vistoriar normalmente: tudo fica salvo '
                     'no aparelho e é enviado quando o sinal voltar.',
-                    style: TextStyle(fontSize: 13, color: ErpMobileTheme.ink),
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: context.psCores.texto,
+                    ),
                   ),
                 ),
               ],
@@ -497,11 +454,11 @@ class YardAvisos extends StatelessWidget {
             ),
           ),
         if (props.localSearch && props.search.trim().isNotEmpty)
-          const Padding(
+          Padding(
             padding: EdgeInsets.only(bottom: 8),
             child: Text(
               'Busca só no que está carregado neste aparelho.',
-              style: TextStyle(fontSize: 12, color: ErpMobileTheme.inkMuted),
+              style: TextStyle(fontSize: 12, color: context.psCores.textoMudo),
             ),
           ),
         if (props.prepareError != null)
@@ -509,24 +466,21 @@ class YardAvisos extends StatelessWidget {
             margin: const EdgeInsets.only(bottom: 8),
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
-              color: ErpMobileTheme.danger.withValues(alpha: 0.08),
+              color: context.psCores.erroFundo,
               borderRadius: BorderRadius.circular(10),
             ),
             child: Row(
               children: [
-                const Icon(
+                Icon(
                   Icons.error_outline,
                   size: 16,
-                  color: ErpMobileTheme.danger,
+                  color: context.psCores.erro,
                 ),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
                     props.prepareError!,
-                    style: const TextStyle(
-                      fontSize: 13,
-                      color: ErpMobileTheme.dangerInk,
-                    ),
+                    style: TextStyle(fontSize: 13, color: context.psCores.erro),
                   ),
                 ),
               ],
@@ -553,10 +507,10 @@ class YardSectionTitle extends StatelessWidget {
           Expanded(
             child: Text(
               text,
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 13,
                 fontWeight: FontWeight.w800,
-                color: ErpMobileTheme.inkMuted,
+                color: context.psCores.textoMudo,
               ),
             ),
           ),

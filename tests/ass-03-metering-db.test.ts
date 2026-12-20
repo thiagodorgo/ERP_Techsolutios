@@ -133,8 +133,8 @@ if (!connectionString) {
 
   async function newDamage(h: Harness, tenantId: string, vehicleId: string): Promise<string> {
     const rows = await h.admin.$queryRawUnsafe<Array<{ id: string }>>(
-      `INSERT INTO damages (tenant_id, vehicle_id, data, gravidade, descricao)
-       VALUES ($1::uuid, $2::uuid, now(), 'media', 'ass03') RETURNING id`,
+      `INSERT INTO damages (tenant_id, vehicle_id, data, gravidade, descricao, discount_status)
+       VALUES ($1::uuid, $2::uuid, now(), 'media', 'ass03', 'legacy') RETURNING id`,
       tenantId,
       vehicleId,
     );

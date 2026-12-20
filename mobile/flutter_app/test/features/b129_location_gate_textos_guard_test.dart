@@ -5,7 +5,7 @@
 // pede localização em segundo plano.
 import 'dart:io';
 
-import 'package:erp_techsolutions_mobile/core/appearance/app_appearance.dart';
+import 'package:erp_techsolutions_mobile/shared/theme/erp_mobile_theme.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -84,7 +84,7 @@ void main() {
   group(
     'G2 Privacidade e Perfil sem "consentimento" e sem "Revog" na tela',
     () {
-      for (final appearance in AppAppearance.values) {
+      for (final tema in AppThemeMode.values) {
         for (final state in const [
           'concedido',
           'revogado',
@@ -92,12 +92,11 @@ void main() {
           'nao-permitido',
           'nao-decidiu',
         ]) {
-          testWidgets('Privacidade ${appearance.letter} — $state', (t) async {
+          testWidgets('Privacidade ${tema.name} — $state', (t) async {
             final w = AparWorld(
               consent: FixedConsentStore(consentState(state)),
-              prefs: {kLocationConsentAppearanceKey: appearance},
             );
-            await t.pumpWidget(aparApp(w));
+            await t.pumpWidget(aparApp(w, theme: temaDe(tema)));
             await t.pumpAndSettle();
             final texts = _rendered(t);
             expect(texts, isNotEmpty);

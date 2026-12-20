@@ -226,7 +226,8 @@ export const PERMISSION_CATALOG = [
   // venda (prep/lot/sale/close/default/reclaim) REUSAM impound:transition; só o registro/leitura da avaliação exige esta.
   "auction:appraise",
   "auction:reclaim",
-  // B-LEG-M06-09 (F1) — envio de lote ao leiloeiro (born-blocked E5: sem grão por papel até Q10).
+  // B-LEG-M06-09 (F1) — envio de lote ao leiloeiro. Por papel só tenant_admin, manager e os gestores/supervisor do
+  // legado (B-PERM-LEILAO-ENVIO-ADMIN, decisoes-dono.md:1963); fora de DEFAULT_ADMIN_PERMISSIONS (plataforma nunca).
   "auction:send_lot",
   // Ω-VID PR-04 (D-Ω-VID-01) — merge manual de ThirdPartyVehicleIdentity: fundir 2 identidades de veículo de
   // terceiro (irreversível na prática — move ImpoundProcess.identity_id + marca a origem MERGED). EIXO PRÓPRIO,
@@ -288,6 +289,7 @@ export const PERMISSION_CATALOG = [
   "damages:read",
   "damages:create",
   "damages:update",
+  "damages:approve_discount",
   "inventory_items:read",
   "inventory_items:create",
   "inventory_items:update",
@@ -495,6 +497,9 @@ export const DELEGATED_ONLY_PERMISSIONS = [
 // e platform_admin a recebem nominalmente (ver TENANT_ADMIN_PERMISSIONS e ROLE_PERMISSIONS.platform_admin).
 // B-LEG-M10-03b (R4 ramo A / R3) — `mobile:tow:intake` é catalog-only: nenhum papel a recebe por derivação
 // (nem super_admin, platform_admin ou tenant_admin); só a concessão nominal individual a entrega ao guincheiro.
+// B-FROTA-DANO-APROVACAO (D-DONO-1812-PERMISSOES-LEGADO) — `damages:approve_discount` nasce BLOQUEADA na
+// herança de super_admin e platform_admin (a decisão do desconto é só do administrador da organização);
+// tenant_admin a recebe por inserção nominal em `TENANT_ADMIN_PERMISSIONS` (ver abaixo).
 // B-FROTA-COMPRAS fatia (b) — as chaves da cotação de compra nascem bloqueadas (CA-08): nenhum administrador as deriva.
 export const PURCHASE_QUOTE_BORN_BLOCKED: ReadonlySet<Permission> = new Set<Permission>([
   "purchase_quotes:read",
@@ -508,6 +513,7 @@ export const DEFAULT_ADMIN_PERMISSIONS: Permission[] = PERMISSION_CATALOG.filter
     key !== "legacy_import:write" &&
     !LEGACY_MEDIA_UPLOAD_ADMIN_BORN_BLOCKED.has(key) &&
     !M01_ADMIN_BORN_BLOCKED.has(key) &&
+    key !== "damages:approve_discount" &&
     key !== "mobile:tow:intake" &&
     key !== "auction:send_lot" &&
     key !== "suppliers:workshop" &&
@@ -640,6 +646,19 @@ export function isTenantAssignableRole(role: string): role is TenantAssignableRo
   return tenantAssignableRoleSet.has(normalizeRole(role));
 }
 
+// B-PERM-LEILAO-ENVIO-ADMIN R2 (Q-LEILAO-2 do dono, 19/12) — chaves que um ator com papel de PLATAFORMA só obtém pela
+// FONTE PAPEL de um papel da ORGANIZAÇÃO. Nem allow individual nem linha de role_permissions do próprio papel de
+// plataforma as entregam. Quem não tem papel de plataforma não é afetado (o allow individual segue valendo).
+export const ORG_ROLE_SOURCE_ONLY_PERMISSIONS: ReadonlySet<string> = new Set(["auction:send_lot"]);
+export function orgRoleSourceOnlyViolations(
+  effective: readonly string[],
+  roles: readonly string[],
+  orgRoleSourcePermissions: ReadonlySet<string>,
+): string[] {
+  if (!roles.some((role) => isPlatformRole(role))) return [];
+  return effective.filter((key) => ORG_ROLE_SOURCE_ONLY_PERMISSIONS.has(key) && !orgRoleSourcePermissions.has(key));
+}
+
 export class RoleNotAssignableError extends Error {
   readonly statusCode = 403;
   readonly code = "FORBIDDEN";
@@ -716,19 +735,30 @@ function insertAfter(
   return [...permissions.slice(0, anchor + 1), key, ...permissions.slice(anchor + 1)];
 }
 
+// B-PERM-LEILAO-ENVIO-ADMIN — `auction:send_lot` por papel SÓ para tenant_admin (decisoes-dono.md:1963, decisão 18,
+// confirmada pelo dono em 19/12: "O administrador da organização deve poder enviar lote para leilão").
+// Continua fora de DEFAULT_ADMIN_PERMISSIONS: super_admin e platform_admin seguem sem a chave.
+function withTenantAdminAuctionSendLot(permissions: readonly Permission[]): Permission[] {
+  return insertAfter(permissions, "auction:send_lot", "auction:reclaim");
+}
+
 // B-GRV-MIGRACAO-MIDIA — `legacy_import:media_upload` sai de DEFAULT_ADMIN_PERMISSIONS (born-block) e volta SÓ para
 // tenant_admin por inserção nominal logo após `legacy_import:write` (decisoes-dono.md:1742).
-const TENANT_ADMIN_PERMISSIONS = insertAfter(
+const TENANT_ADMIN_PERMISSIONS = withTenantAdminAuctionSendLot(insertAfter(
   insertAfter(
-    withoutPresentationAdminKeys(
-      DEFAULT_ADMIN_PERMISSIONS.filter((permission) => !permission.startsWith("platform:")),
+    insertAfter(
+      withoutPresentationAdminKeys(
+        DEFAULT_ADMIN_PERMISSIONS.filter((permission) => !permission.startsWith("platform:")),
+      ),
+      "damages:approve_discount",
+      "damages:update",
     ),
     "legacy_import:write",
     "legacy_import:read_reconciliation",
   ),
   "legacy_import:media_upload",
   "legacy_import:write",
-);
+));
 
 // Distribuição aprovada das 4 chaves (PLANO/M05.md:330-352, R-1866): 28 pares não-administradores + tenant_admin
 // (decisao do dono M05-08 = A, decisoes-dono.md:1393) — 32 pares ao todo. super_admin/platform_admin seguem bloqueados.
@@ -900,7 +930,7 @@ export type AdminExplicitGrant = {
   decisionRef: string;
 };
 
-const ADMIN_GRANT_REF_REGEX = /^decisoes-dono\.md:(1186|1206|1216|1393|1608|1648-1658|1742|2169)$/;
+const ADMIN_GRANT_REF_REGEX = /^decisoes-dono\.md:(1186|1206|1216|1393|1608|1648-1658|1742|1963|2027|2169)$/;
 
 export const ADMIN_EXPLICIT_GRANTS: readonly AdminExplicitGrant[] = [
   { permission: "payouts:read", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1186" },
@@ -924,6 +954,8 @@ export const ADMIN_EXPLICIT_GRANTS: readonly AdminExplicitGrant[] = [
   { permission: "screen:reports.removals", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:1648-1658" },
   { permission: "legacy_import:write", roles: ["tenant_admin", "platform_admin"], decisionRef: "decisoes-dono.md:1608" },
   { permission: "screen:registry.authorityCredentials", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:2169" },
+  { permission: "auction:send_lot", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1963" },
+  { permission: "damages:approve_discount", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:2027" },
 ];
 
 export const ADMIN_POST_MARK_WITHDRAWN = [
@@ -1095,6 +1127,8 @@ export const ROLE_PERMISSIONS = {
     "auction:pickup",
     "auction:record_result",
     "auction:reclaim",
+    // B-PERM-LEILAO-ENVIO-ADMIN — decisão 18 + R1 (gestor envia)
+    "auction:send_lot",
     // Ω-VID PR-04 — gestão pode mergear identidades de veículo de terceiro (D-Ω-VID-01, aprovado pela junta).
     "vehicle_identity:merge",
     "service_quotes:create",

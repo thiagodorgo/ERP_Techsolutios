@@ -1,6 +1,6 @@
 # Padrão de cores, ícones e elementos — app de campo e app da entidade
 
-Versão 1 · 14/12/2026 · status: **proposta para aprovação do dono**
+Versão 1 · 14/12/2026 · status: **aprovado pelo dono** (B-APP-TEMAS)
 
 Este padrão vale para os dois aplicativos móveis do Pátio Sul ERP:
 

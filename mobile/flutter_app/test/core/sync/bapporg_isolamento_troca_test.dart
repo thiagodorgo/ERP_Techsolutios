@@ -27,9 +27,6 @@ import 'dart:typed_data';
 import 'package:dio/dio.dart';
 import 'package:drift/drift.dart' show Variable;
 import 'package:drift/native.dart';
-import 'package:erp_techsolutions_mobile/core/appearance/app_appearance.dart';
-import 'package:erp_techsolutions_mobile/core/appearance/app_appearance_providers.dart';
-import 'package:erp_techsolutions_mobile/core/appearance/app_appearance_store.dart';
 import 'package:erp_techsolutions_mobile/core/auth/auth_notifier.dart';
 import 'package:erp_techsolutions_mobile/core/auth/auth_repository.dart';
 import 'package:erp_techsolutions_mobile/core/auth/auth_token_storage.dart';
@@ -56,6 +53,8 @@ import 'package:erp_techsolutions_mobile/core/telemetry/telemetry_event.dart';
 import 'package:erp_techsolutions_mobile/core/telemetry/telemetry_local_store.dart';
 import 'package:erp_techsolutions_mobile/core/telemetry/telemetry_providers.dart';
 import 'package:erp_techsolutions_mobile/core/telemetry/telemetry_signal_source.dart';
+import 'package:erp_techsolutions_mobile/core/theme/theme_mode_notifier.dart';
+import 'package:erp_techsolutions_mobile/core/theme/theme_mode_store.dart';
 import 'package:erp_techsolutions_mobile/features/auth/auth_models.dart';
 import 'package:erp_techsolutions_mobile/features/checklists/data/checklist_repository.dart';
 import 'package:erp_techsolutions_mobile/features/checklists/domain/checklist_models.dart';
@@ -63,6 +62,7 @@ import 'package:erp_techsolutions_mobile/features/expenses/data/expense_reposito
 import 'package:erp_techsolutions_mobile/features/prestador/data/prestador_repository.dart';
 import 'package:erp_techsolutions_mobile/features/work_orders/data/work_order_repository.dart';
 import 'package:erp_techsolutions_mobile/features/work_orders/domain/work_order_models.dart';
+import 'package:erp_techsolutions_mobile/shared/theme/erp_mobile_theme.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -281,7 +281,7 @@ List<String> _eventos(Object? body) => [
       if (e is Map) e['client_action_id'] as String,
 ];
 
-/// O armazenamento seguro em memória (consentimento e aparência).
+/// O armazenamento seguro em memória (consentimento e tema).
 class _Cofre implements FlutterSecureStorage {
   final Map<String, String> m = {};
 
@@ -417,9 +417,7 @@ Future<_App> _abre() async {
           ownerResolver: () => locationConsentOwnerOf(ref),
         ),
       ),
-      appAppearanceStoreProvider.overrideWithValue(
-        SecureAppAppearanceStore(cofre),
-      ),
+      themeModeStoreProvider.overrideWithValue(SecureThemeModeStore(cofre)),
       deviceLocationProvider.overrideWithValue(
         const PendingDeviceLocationProvider(),
       ),
@@ -509,7 +507,7 @@ void main() {
   // ── T11: nada perdido ──────────────────────────────────────────────────────
 
   test('[T11] a troca para B e o pull de B com o _reconcile deixam toda linha '
-      'de A igual (Drift, foto, consentimento e aparência)', () async {
+      'de A igual (Drift, foto, consentimento e tema)', () async {
     final app = await _abre();
     final c = app.c;
     final store = DriftWorkOrderLocalStore(app.db);
@@ -622,15 +620,11 @@ void main() {
         createdAt: DateTime.utc(2026, 11, 20, 9),
       ),
     );
-    // Consentimento e aparência de A.
+    // Consentimento e tema de A.
     await c.read(locationConsentStoreProvider).acceptManualCapture();
     final gravou = await c
-        .read(appAppearanceStoreProvider)
-        .write(
-          const AppAppearanceOwner(tenantId: _orgA, userId: 'u-a'),
-          'dashboard',
-          AppAppearance.b,
-        );
+        .read(themeModeStoreProvider)
+        .write('u-a', AppThemeMode.dark);
     expect(gravou, isTrue);
 
     final antes = await _retratoA(app.db);

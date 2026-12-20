@@ -266,7 +266,7 @@ const devBootstrapSession = BootstrapSession(
     ),
     ExpenseCategorySnapshot(
       id: 'meal',
-      label: 'Alimentacao',
+      label: 'Alimentação',
       requiresReceipt: false,
       limit: 80,
     ),

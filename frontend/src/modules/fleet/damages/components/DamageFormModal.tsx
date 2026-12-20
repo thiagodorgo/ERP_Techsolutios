@@ -33,6 +33,10 @@ import type {
 } from "../damages.types";
 import { PrintDamageModal } from "./PrintDamageModal";
 
+// B-FROTA-DANO-APROVACAO (CA-15) — sentinela do Select "Motorista" para "Em garagem — sem motorista".
+// `inGarage` é DERIVADO do sentinela (`responsibleId === GARAGE_VALUE`); nunca vira `responsibleOperatorProfileId`.
+const GARAGE_VALUE = "__in_garage__";
+
 const FIELD_ID: Record<string, string> = {
   vehicleId: "damage-field-vehicle",
   gravidade: "damage-field-gravidade",
@@ -137,7 +141,10 @@ export function DamageFormModal({
   const [custoEstimado, setCustoEstimado] = useState(toMoneyInput(damage?.custoEstimado));
   const [custoReal, setCustoReal] = useState(toMoneyInput(damage?.custoReal));
   // Ω4C PR-09 — responsável (Profissional) + desconto no extrato (parcial permitido) + parcelas + 1º venc.
-  const [responsibleId, setResponsibleId] = useState(damage?.responsibleOperatorProfileId ?? "");
+  // B-FROTA-DANO-APROVACAO (CA-15) — dano "em garagem" (`no_driver`) inicia com o sentinela de garagem.
+  const [responsibleId, setResponsibleId] = useState(
+    damage?.discountStatus === "no_driver" ? GARAGE_VALUE : damage?.responsibleOperatorProfileId ?? "",
+  );
   const [responsibleAmount, setResponsibleAmount] = useState(toMoneyInput(statementDebit?.totalAmount));
   const [installmentTotal, setInstallmentTotal] = useState(statementDebit ? String(statementDebit.installmentTotal) : "1");
   const [firstDueDate, setFirstDueDate] = useState(toDateInputValue(statementDebit?.firstDueDate));
@@ -146,7 +153,10 @@ export function DamageFormModal({
   const [saving, setSaving] = useState(false);
   const [printOpen, setPrintOpen] = useState(false);
 
-  const hasResponsible = responsibleId.trim().length > 0;
+  // B-FROTA-DANO-APROVACAO (CA-15) — "Em garagem" anula o motorista e esconde a proposta de desconto.
+  const inGarage = responsibleId === GARAGE_VALUE;
+  const hasResponsible = responsibleId.trim().length > 0 && !inGarage;
+  const showDiscountFields = hasResponsible && !inGarage;
 
   function buildDraft(): DamageDraft {
     return {
@@ -162,9 +172,12 @@ export function DamageFormModal({
       analiseInterna: analiseInterna.trim() || undefined,
       custoEstimado: parsePtBrNumber(custoEstimado),
       custoReal: parsePtBrNumber(custoReal),
-      responsibleOperatorProfileId: responsibleId.trim() || undefined,
+      // CA-15 — o sentinela de garagem NUNCA vira motorista; garagem envia `inGarage` e zera a proposta.
+      responsibleOperatorProfileId: hasResponsible ? responsibleId.trim() : undefined,
+      inGarage: inGarage || undefined,
       // Financeiro travado com débito ativo → não valida/envia amount/parcelas/venc. (alterar exige remover do extrato).
-      responsibleAmount: locked ? undefined : parsePtBrNumber(responsibleAmount),
+      // Em garagem (`!hasResponsible`) a proposta também não é enviada.
+      responsibleAmount: hasResponsible && !locked ? parsePtBrNumber(responsibleAmount) : undefined,
       responsibleInstallmentTotal: hasResponsible && !locked ? parseIntStrict(installmentTotal) : undefined,
       responsibleFirstDueDate: hasResponsible && !locked ? firstDueDate.trim() || undefined : undefined,
     };
@@ -175,6 +188,8 @@ export function DamageFormModal({
   //  - Sem mudança de responsável → trava do dano (damage_statement_locked).
   function dispositionIntent(): DamageDispositionIntent | undefined {
     if (!isEdit || !damage) return undefined;
+    // CA-15 — "Em garagem" não é setar/trocar motorista (não desambigua 409 de troca de responsável).
+    if (inGarage) return undefined;
     const original = damage.responsibleOperatorProfileId ?? "";
     const next = responsibleId.trim();
     if (next && next !== original) return "set";
@@ -212,7 +227,8 @@ export function DamageFormModal({
           custoEstimado: draft.custoEstimado,
           // Valor Total travado com débito ativo → não reenvia (evita 409 espúrio); sem débito → envia.
           custoReal: locked ? undefined : draft.custoReal,
-          // Envia o responsável SEMPRE (null limpa; string seta/troca) para respeitar a disposição.
+          // CA-15 — envia a garagem quando escolhida; motorista SEMPRE (null limpa; string seta/troca).
+          inGarage: draft.inGarage,
           responsibleOperatorProfileId: draft.responsibleOperatorProfileId ?? null,
           responsibleAmount: !locked && draft.responsibleOperatorProfileId ? draft.responsibleAmount : undefined,
           responsibleInstallmentTotal: !locked && draft.responsibleOperatorProfileId ? draft.responsibleInstallmentTotal : undefined,
@@ -234,6 +250,7 @@ export function DamageFormModal({
           analiseInterna: draft.analiseInterna,
           custoEstimado: draft.custoEstimado,
           custoReal: draft.custoReal,
+          inGarage: draft.inGarage,
           responsibleOperatorProfileId: draft.responsibleOperatorProfileId,
           responsibleAmount: draft.responsibleOperatorProfileId ? draft.responsibleAmount : undefined,
           responsibleInstallmentTotal: draft.responsibleOperatorProfileId ? draft.responsibleInstallmentTotal : undefined,
@@ -441,19 +458,22 @@ export function DamageFormModal({
           </div>
         </section>
 
-        {/* ── Seção 2: Responsável ───────────────────────────────────────────── */}
-        <section style={sectionStyle} aria-label="Responsável pelo dano">
-          <h4 style={sectionTitleStyle}>Responsável</h4>
+        {/* ── Seção 2: Motorista ──────────────────────────────────────────────── */}
+        <section style={sectionStyle} aria-label="Motorista do dano">
+          <h4 style={sectionTitleStyle}>Motorista</h4>
           <div>
             <Select
               id={FIELD_ID.responsibleOperatorProfileId}
-              label="Responsável"
+              label="Motorista *"
               value={responsibleId}
+              aria-required
               aria-invalid={fieldErrors.responsibleOperatorProfileId ? true : undefined}
               aria-describedby={fieldErrors.responsibleOperatorProfileId ? `${FIELD_ID.responsibleOperatorProfileId}-error` : undefined}
               onChange={(event) => setResponsibleId(event.target.value)}
             >
-              <option value="">— Sem responsável (empresa absorve) —</option>
+              <option value="">Selecione o motorista…</option>
+              {/* CA-15 — opção de garagem (sentinela); esconde a proposta e envia `in_garage: true`. */}
+              <option value={GARAGE_VALUE}>Em garagem — sem motorista</option>
               {operatorProfiles.map((profile) => (
                 <option key={profile.id} value={profile.id}>
                   {profile.fullName?.trim() || "Profissional sem nome"}
@@ -465,7 +485,7 @@ export function DamageFormModal({
                 {fieldErrors.responsibleOperatorProfileId}
               </small>
             ) : (
-              <small style={mutedStyle}>Profissional que sofreu ou causou o dano. Com valor a cobrar, vira desconto no extrato.</small>
+              <small style={mutedStyle}>Motorista que estava com a viatura. Com valor a cobrar, vira proposta de desconto que aguarda a decisão do administrador.</small>
             )}
           </div>
 
@@ -517,7 +537,7 @@ export function DamageFormModal({
               helper="Opcional. Ex.: 1.200,00"
             />
 
-            {hasResponsible ? (
+            {showDiscountFields ? (
               <>
                 <Field
                   id={FIELD_ID.responsibleAmount}
@@ -528,7 +548,7 @@ export function DamageFormModal({
                   maxLength={16}
                   inputMode="decimal"
                   disabled={locked}
-                  helper="Valor a descontar do profissional (pode ser parcial). Deixe em branco para só identificar."
+                  helper="Proposta de desconto (pode ser parcial). Aguarda a decisão do administrador."
                 />
 
                 <Field

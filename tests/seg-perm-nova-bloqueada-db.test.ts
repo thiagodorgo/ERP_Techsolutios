@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 //   T-403-REV     rota real com RBAC persistente: super/platform 403 mesmo com allow individual (a linha do
 //                 allow segue gravada); tenant_admin e finance 201.
 //   T-403-DBROLE  o portão de fonte filtra a linha de papel admin gravada no banco (global e por organização);
-//                 papel não-admin preservado (E6); chave pós-marco real negada ao tenant_admin (auction:send_lot).
+//                 papel não-admin preservado (E6); chave pós-marco real negada ao tenant_admin (purchase_quotes:read; auction:send_lot ganhou decisão :1963).
 //   T-404-ORG     reverse de lançamento de OUTRA organização = 404, por barreira:
 //                 (a)  papel NOSUPERUSER NOBYPASSRLS (RLS) — roda num processo filho com a URL desse papel;
 //                 (b1) superusuário, lançamento conciliado: B1 (FPR findFirst com tenant_id) segura o 404;
@@ -133,7 +133,7 @@ if (!connectionString) {
         ["org_super_admin", "super_admin", ["financial_entries:reverse", "financial_entries:update", "financial_entries:read"]],
         ["org_platform_admin", "platform_admin", ["financial_entries:reverse", "financial_entries:update", "financial_entries:read"]],
         ["org_finance", "finance", ["financial_entries:reverse", "financial_entries:read"]],
-        ["org_tenant_admin", "tenant_admin", ["auction:send_lot", "financial_entries:read"]],
+        ["org_tenant_admin", "tenant_admin", ["purchase_quotes:read", "financial_entries:read"]],
       ] as const) {
         orgRoles[user] = randomUUID();
         await db.$executeRawUnsafe(
@@ -213,9 +213,9 @@ if (!connectionString) {
         // (c) papel não-admin por organização preserva reverse (E6).
         const orgFinance = await resolve({ tenantId: tenantA, userId: users.org_finance });
         assert.equal(orgFinance.permissions.includes("financial_entries:reverse"), true, "(c) finance por organização");
-        // (d) chave pós-marco real negada ao tenant_admin: auction:send_lot gravada no papel.
+        // (d) chave pós-marco real sem decisão para o tenant_admin: purchase_quotes:read gravada no papel.
         const orgTenant = await resolve({ tenantId: tenantA, userId: users.org_tenant_admin });
-        assert.equal(orgTenant.permissions.includes("auction:send_lot"), false, "(d) auction:send_lot no tenant_admin");
+        assert.equal(orgTenant.permissions.includes("purchase_quotes:read"), false, "(d) purchase_quotes:read no tenant_admin");
         assert.equal(orgTenant.permissions.includes("financial_entries:read"), true);
       });
 

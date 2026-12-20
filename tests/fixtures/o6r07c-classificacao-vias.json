@@ -803,6 +803,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/impound-processes/:processId/settlement-receipt/:id/logo": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/impound-processes/:processId/verify": {
   "classe": "LEITURA",
   "n": 1
@@ -1168,6 +1172,18 @@
   "n": 1
  },
  "ROTA GET /api/v1/platform/billing/providers/:provider": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/platform/billing/providers/:provider/tariffs": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/platform/billing/reconciliations": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/platform/billing/reconciliations/:id": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -2143,6 +2159,10 @@
   "classe": "N",
   "n": 1
  },
+ "ROTA POST /api/v1/damages/:damageId/discount-decision": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/document-types": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -2787,7 +2807,15 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/platform/billing/providers/:provider/tariffs": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/platform/billing/providers/:provider/test-connection": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/platform/billing/reconciliations/:id/decision": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
@@ -3149,7 +3177,7 @@
  },
  "ROTEADOR /api/v1/platform/billing": {
   "classe": "ROTEADOR",
-  "n": 7
+  "n": 8
  },
  "ROTEADOR /api/v1/platform/cloud-cost-allocations": {
   "classe": "ROTEADOR",

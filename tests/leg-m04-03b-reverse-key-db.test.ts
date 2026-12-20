@@ -31,8 +31,11 @@ if (!connectionString) {
         const rows = await db.$queryRawUnsafe<Array<{ update_count: number; reverse_count: number }>>(`
           SELECT
             (SELECT count(*)::int FROM role_permissions rp JOIN roles r ON r.id=rp.role_id JOIN permissions p ON p.id=rp.permission_id WHERE r.tenant_id IS NULL AND p.key='financial_entries:update' AND r.key NOT IN ('super_admin','platform_admin')) AS update_count,
-            (SELECT count(*)::int FROM role_permissions rp JOIN roles r ON r.id=rp.role_id JOIN permissions p ON p.id=rp.permission_id WHERE r.tenant_id IS NULL AND p.key='financial_entries:reverse') AS reverse_count`);
+            (SELECT count(*)::int FROM role_permissions rp JOIN roles r ON r.id=rp.role_id JOIN permissions p ON p.id=rp.permission_id WHERE r.tenant_id IS NULL AND p.key='financial_entries:reverse' AND r.key NOT IN ('super_admin','platform_admin')) AS reverse_count`);
         // B-SEG-PERM-NOVA-BLOQUEADA (decisoes-dono.md:1206): matriz nominal — super_admin e platform_admin têm update, não reverse.
+        // Os dois lados excluem super/platform: o próprio T6 reaplica a 03b no banco compartilhado (devolve reverse a
+        // super_admin), então contar a retirada aqui quebraria a 2ª execução. A retirada é provada no drill
+        // seg-perm-reverse-migration-drill-db (T-DB-1/T-DB-2) e no T-403-DBROLE.
         assert.equal(rows[0]?.reverse_count, rows[0]?.update_count);
       }
       const persistedTenant = randomUUID();
