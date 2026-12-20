@@ -1,5 +1,5 @@
 import type { ColumnOption, DenseListSort } from "../../../components/dense-list";
-import type { ImpoundQueueFilter, LegalRestrictionType, ProcessesFilters, ProcessRestrictionFilter, ProcessSortField, ProcessStatusFilter } from "./processes.types";
+import type { ImpoundQueueFilter, LegalRestrictionType, PersonGap, ProcessesFilters, ProcessRestrictionFilter, ProcessSortField, ProcessStatusFilter } from "./processes.types";
 
 // B-LEG-M01-02 — estado da lista de Processos (lógica pura, testável sem DOM). A página monta os filtros que vão ao
 // SERVIDOR a partir daqui: a página escolhida vira offset, a coluna clicada vira sort_by/sort_dir, e a fila de
@@ -51,6 +51,7 @@ export const PROCESS_SORT_FIELD_BY_COLUMN: Readonly<Record<string, ProcessSortFi
 };
 
 export type ProcessListState = {
+  readonly personGap?: PersonGap;
   readonly queue: ImpoundQueueFilter;
   readonly status: ProcessStatusFilter;
   readonly yardId: string;
@@ -74,6 +75,7 @@ export type ProcessListState = {
 export function buildProcessListFilters(state: ProcessListState): ProcessesFilters {
   const sortBy = state.sort ? PROCESS_SORT_FIELD_BY_COLUMN[state.sort.key] : undefined;
   return {
+    personGap: state.personGap,
     status: state.status,
     yardId: state.yardId,
     branchId: state.branchId ?? "",

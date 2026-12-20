@@ -1,4 +1,4 @@
-import { AlertTriangle, Landmark, Plus, X } from "lucide-react";
+import { AlertTriangle, Landmark, Plus, UserRoundX, X } from "lucide-react";
 import type { CSSProperties, ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
@@ -16,7 +16,7 @@ import {
 } from "../../../../components/dense-list";
 import type { DenseColumn, DenseListSort } from "../../../../components/dense-list";
 import { KpiStatCard, StatusPill } from "../../../../components/patterns";
-import { Alert, Button, Input, SearchBar, Select } from "../../../../components/ui";
+import { Alert, Button, Card, Input, SearchBar, Select } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
@@ -52,8 +52,8 @@ import {
   restrictionFilterFromValue,
   showReleasedWindowNotice,
 } from "../processes.list";
-import { listProcessBranchOptions } from "../processes.service";
-import type { ImpoundQueueFilter, ProcessBranchOption, ProcessCreateWarning, ProcessListItem, ProcessesFilters, ProcessRestrictionFilter, ProcessStatusFilter } from "../processes.types";
+import { getProcessFiltersPreference, listProcessBranchOptions, saveProcessFiltersPreference } from "../processes.service";
+import type { ImpoundQueueFilter, PersonGap, ProcessBranchOption, ProcessCreateWarning, ProcessListItem, ProcessesFilters, ProcessRestrictionFilter, ProcessStatusFilter } from "../processes.types";
 import { useProcessCounts, useProcesses } from "../useProcesses";
 
 // Ω5P PR-08a — Processos de custódia ligada a GET /api/v1/impound-processes. B-LEG-M01-02: a busca multi-campo,
@@ -91,6 +91,8 @@ export function ProcessosPage() {
   const [periodStart, setPeriodStart] = useState(() => searchParams.get("periodo_de") ?? "");
   const [periodEnd, setPeriodEnd] = useState(() => searchParams.get("periodo_ate") ?? "");
   const [missingRequiredEntryPhotos, setMissingRequiredEntryPhotos] = useState(false);
+  const [personGap, setPersonGap] = useState<PersonGap | null>(null);
+  const [personPreferenceError, setPersonPreferenceError] = useState<string | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [createWarnings, setCreateWarnings] = useState<readonly ProcessCreateWarning[]>([]);
   const [sort, setSort] = useState<DenseListSort | null>({ key: "enteredAt", dir: "desc" });
@@ -105,7 +107,7 @@ export function ProcessosPage() {
   // Filtro, foco ou ordenação trocados → volta para a primeira página (o servidor é a fonte da página).
   useEffect(() => {
     setPage(1);
-  }, [serverSearch, queueFilter, statusFilter, restrictionFilter, yardFilter, sectorFilter, vehicleTypeFilter, financialInstitutionFilter, financedOnly, authorityFilter, periodStart, periodEnd, missingRequiredEntryPhotos, sort, focus]);
+  }, [serverSearch, queueFilter, statusFilter, restrictionFilter, yardFilter, sectorFilter, vehicleTypeFilter, financialInstitutionFilter, financedOnly, authorityFilter, periodStart, periodEnd, missingRequiredEntryPhotos, personGap, sort, focus]);
 
   // B-LEG-M01-02 — filtros, PAGINAÇÃO e ORDENAÇÃO vão para o servidor (processes.list.ts monta offset e sort_by).
   const filters = useMemo<ProcessesFilters>(
@@ -125,13 +127,14 @@ export function ProcessosPage() {
           periodStart,
           periodEnd,
           missingRequiredEntryPhotos,
+          personGap: personGap ?? undefined,
           sort,
           page,
           pageSize,
         }),
         focus?.filters ?? null,
       ),
-    [statusFilter, restrictionFilter, yardFilter, sectorFilter, vehicleTypeFilter, financialInstitutionFilter, financedOnly, queueFilter, serverSearch, authorityFilter, periodStart, periodEnd, missingRequiredEntryPhotos, sort, page, pageSize, focus],
+    [statusFilter, restrictionFilter, yardFilter, sectorFilter, vehicleTypeFilter, financialInstitutionFilter, financedOnly, queueFilter, serverSearch, authorityFilter, periodStart, periodEnd, missingRequiredEntryPhotos, personGap, sort, page, pageSize, focus],
   );
   const { items, pagination, loading, error, denied, stale, lastUpdatedAt, refresh } = useProcesses(filters);
   useAutoRefresh(refresh, { enabled: Boolean(activeContext) });
@@ -156,6 +159,17 @@ export function ProcessosPage() {
     }),
     [activeContext, session?.accessToken],
   );
+
+  useEffect(() => {
+    if (!activeContext) return undefined;
+    let active = true;
+    void getProcessFiltersPreference(context).then((preference) => {
+      if (active) setPersonGap(preference.personGap || null);
+    }).catch(() => {
+      if (active) setPersonPreferenceError("Não foi possível recuperar seu filtro salvo.");
+    });
+    return () => { active = false; };
+  }, [activeContext, context]);
 
   useEffect(() => {
     if (!activeContext) return;
@@ -332,7 +346,7 @@ export function ProcessosPage() {
   const pageStart = pagination.total === 0 ? 0 : (page - 1) * pageSize + 1;
   const pageEnd = Math.min(page * pageSize, pagination.total);
 
-  const hasAnyFilter = Boolean(focus) || serverSearch.trim().length > 0 || queueFilter !== "all" || statusFilter !== "all" || restrictionFilter !== "" || yardFilter.length > 0 || sectorFilter.length > 0 || vehicleTypeFilter.length > 0 || financialInstitutionFilter.length > 0 || financedOnly || authorityFilter.trim().length > 0 || periodStart.length > 0 || periodEnd.length > 0 || missingRequiredEntryPhotos;
+  const hasAnyFilter = Boolean(focus) || Boolean(personGap) || serverSearch.trim().length > 0 || queueFilter !== "all" || statusFilter !== "all" || restrictionFilter !== "" || yardFilter.length > 0 || sectorFilter.length > 0 || vehicleTypeFilter.length > 0 || financialInstitutionFilter.length > 0 || financedOnly || authorityFilter.trim().length > 0 || periodStart.length > 0 || periodEnd.length > 0 || missingRequiredEntryPhotos;
 
   const renderDetail = (process: ProcessListItem, extra?: ReactNode) => (
     <ProcessRowDetail
@@ -439,18 +453,24 @@ export function ProcessosPage() {
   );
 
   // O filtro de financiados (link do cadastro de financeiras) segue como chip removível, ao lado do foco.
-  const extraChips = financedOnly ? (
-    <span className="pat-filtro-chip">
+  const extraChips = <>
+    {financedOnly ? <span className="pat-filtro-chip">
       {financialInstitutionFilter ? `Financiados · ${financialInstitutions.find((item) => item.id === financialInstitutionFilter)?.name ?? "financeira escolhida"}` : "Financiados"}
       <button type="button" aria-label="Limpar o filtro de financiados" onClick={() => { setFinancedOnly(false); setFinancialInstitutionFilter(""); }}><X size={11} aria-hidden /></button>
-    </span>
-  ) : null;
+    </span> : null}
+    {personGap ? <span className="pat-filtro-chip">{personGap === "missing_owner" ? "Sem proprietário" : "Proprietário sem endereço"}<button type="button" aria-label="Limpar filtro de pessoa" onClick={() => setPersonGap(null)}><X size={11} aria-hidden /></button></span> : null}
+    {personGap ? <Button type="button" size="sm" variant="secondary" onClick={() => void saveProcessFiltersPreference(context, personGap).catch(() => setPersonPreferenceError("Não foi possível salvar sua preferência."))}>Do seu jeito</Button> : null}
+    <Button type="button" size="sm" variant="ghost" onClick={() => { setPersonGap(null); void saveProcessFiltersPreference(context, null).catch(() => setPersonPreferenceError("Não foi possível limpar sua preferência.")); }}>Começar do zero</Button>
+    {personPreferenceError ? <span role="alert">{personPreferenceError}</span> : null}
+  </>;
 
   // Indicador "Financiados" do B-LEG-M12-07b: o número e o foco da lista usam a mesma consulta do servidor.
   const financedSpecs = useMemo(() => ({ financed: { queue: "in_yard" as const, financed: true } }), []);
   const { counts: financedCounts } = useProcessCounts(financedSpecs);
   const financedFocused = focus?.key === "financed";
-  const extraIndicator = (
+  const personGapSpecs = useMemo(() => ({ missingOwner: { personGap: "missing_owner" as const }, ownerWithoutAddress: { personGap: "owner_missing_address" as const } }), []);
+  const { counts: personGapCounts } = useProcessCounts(personGapSpecs);
+  const extraIndicator =
     <KpiStatCard
       icon={Landmark}
       iconBg="var(--surface-panel-muted)"
@@ -464,8 +484,11 @@ export function ProcessosPage() {
         setFinancialInstitutionFilter("");
         setFocus((current) => current?.key === "financed" ? null : { key: "financed", label: "Financiados", filters: financedSpecs.financed });
       }}
-    />
-  );
+    />;
+  const personGapPanel = <Card title="Pessoas na lista"><div className="pat-kpi-row" style={{ gridTemplateColumns: "repeat(2, minmax(0, 1fr))" }}>
+    <KpiStatCard icon={UserRoundX} iconBg="var(--surface-panel-muted)" iconColor="var(--color-status-warning)" value={formatCount(personGapCounts.missingOwner)} label="Sem proprietário" hint="clique para filtrar" pressed={personGap === "missing_owner"} onClick={() => setPersonGap((current) => current === "missing_owner" ? null : "missing_owner")} />
+    <KpiStatCard icon={UserRoundX} iconBg="var(--surface-panel-muted)" iconColor="var(--color-status-warning)" value={formatCount(personGapCounts.ownerWithoutAddress)} label="Proprietário sem endereço" hint="clique para filtrar" pressed={personGap === "owner_missing_address"} onClick={() => setPersonGap((current) => current === "owner_missing_address" ? null : "owner_missing_address")} />
+  </div></Card>;
 
   const pager = (
     <DenseListPagination
@@ -487,7 +510,7 @@ export function ProcessosPage() {
   const viewProps: ProcessosViewProps = {
     headerActions,
     filters: filterRow,
-    notices,
+    notices: <>{notices}{personGapPanel}</>,
     extraChips,
     items,
     total: pagination.total,

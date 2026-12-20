@@ -31,6 +31,7 @@ const STATUS_LABELS: Record<ReleaseStatus, string> = {
 const RELATIONSHIP_LABELS: Record<RecipientRelationship, string> = {
   OWNER: "Proprietário",
   ATTORNEY: "Procurador",
+  DRIVER: "Condutor",
   THIRD_PARTY: "Terceiro autorizado",
 };
 
@@ -45,7 +46,7 @@ export function isAutomaticallyManagedReleaseCheck(
 ): boolean {
   return isAutomaticallyManagedReleaseRequirement(check.code) || (discoveredCodes?.has(check.code) ?? false);
 }
-const RELATIONSHIPS: readonly RecipientRelationship[] = ["OWNER", "ATTORNEY", "THIRD_PARTY"];
+const RELATIONSHIPS: readonly RecipientRelationship[] = ["OWNER", "ATTORNEY", "DRIVER", "THIRD_PARTY"];
 
 export const RECIPIENT_RELATIONSHIP_OPTIONS: readonly { value: RecipientRelationship; label: string }[] =
   RELATIONSHIPS.map((value) => ({ value, label: RELATIONSHIP_LABELS[value] }));
@@ -296,6 +297,9 @@ function adaptRelease(input: Record<string, unknown> | undefined): ReleaseDto | 
     recipientName: readString(input, ["recipientName", "recipient_name"]) ?? null,
     recipientDocument: readString(input, ["recipientDocument", "recipient_document"]) ?? null,
     recipientRelationship: relationship,
+    recipientPartyId: readString(input, ["recipientPartyId", "recipient_party_id"]) ?? null,
+    invoiceRecipientRole: (readString(input, ["invoiceRecipientRole", "invoice_recipient_role"]) as ReleaseDto["invoiceRecipientRole"]) ?? null,
+    invoiceRecipientRoleLabel: readString(input, ["invoiceRecipientRoleLabel", "invoice_recipient_role_label"]) ?? null,
     recipientRelationshipLabel:
       readString(input, ["recipientRelationshipLabel"]) ?? (relationship ? getRelationshipLabel(relationship) : null),
     releasedAt: readString(input, ["releasedAt", "released_at"]) ?? null,
