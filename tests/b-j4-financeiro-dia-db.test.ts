@@ -136,12 +136,17 @@ if (!connectionString) {
       const financeAId = await makeUser(tenantIdA, "finance-a", financeLikeRoleId);
       const tenantAdminBId = await makeUser(tenantIdB, "tenant-admin-b", adminBRoleId);
 
-      // Resolvedor REAL de produção: RED-CONTROL — antes da migration, o super_admin envenenado CONSERVA a
-      // chave (prova que o seed envenenou de verdade; se o corte já se aplicasse aqui, a medição seria falsa).
+      // RED-CONTROL do estado persistido — antes da migration, o papel envenenado CONSERVA a linha de
+      // role_permissions. O resolvedor de produção ja aplica o born-block final e, corretamente, nao pode servir
+      // como controle do estado cru que a migration deve limpar.
       const { createPersistentAuthorizationResolver } = await import("../src/modules/core-saas/middleware/persistent-rbac-context.middleware.js");
       const resolver = createPersistentAuthorizationResolver(role.client);
-      const preSuperA = await resolver({ tenantId: tenantIdA, userId: superAId });
-      assert.equal(preSuperA.permissions.includes("financial_entries:reverse"), true, "RED-CONTROL: super-like envenenado conserva reverse ANTES do corte");
+      const preCut = await admin.$queryRawUnsafe<Array<{ n: bigint }>>(
+        "SELECT count(*) AS n FROM role_permissions WHERE role_id = $1::uuid AND permission_id = $2::uuid",
+        superLikeRoleId,
+        reversePerm,
+      );
+      assert.equal(Number(preCut[0]?.n), 1, "RED-CONTROL: a linha reverse envenenada existe ANTES do corte");
 
       // EXECUTA o efeito pós-seed da migration (prisma) sobre o estado envenenado. ISOLAMENTO DE BASE
       // COMPARTILHADA: o runner CI `postgres` roda até 4 arquivos `-db` EM PARALELO contra o mesmo banco.
