@@ -1,7 +1,10 @@
 import "dotenv/config";
 
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -127,25 +130,49 @@ if (!connectionString) {
   test("B-RAP-REPARO: todo prefixo quebrado reverte sem perder a migração aplicada", async () => {
     const body = migrationStatements();
     assert.equal(body.length, 8, "o drill acompanha exatamente as oito sentenças da migração");
-    const exercised: number[] = [];
-    for (let prefix = 1; prefix <= body.length; prefix += 1) {
-      await assert.rejects(
-        db.$transaction(async (tx) => {
-          await tx.$executeRawUnsafe('DROP TRIGGER "impound_presentation_versions_block_mutation" ON "impound_presentation_versions"');
-          await tx.$executeRawUnsafe('DROP FUNCTION "impound_presentation_versions_block_mutation"()');
-          await tx.$executeRawUnsafe('DROP TABLE "impound_presentation_versions"');
-          await tx.$executeRawUnsafe('ALTER TABLE "impound_presentations" DROP CONSTRAINT "impound_presentations_version_positive_check", DROP COLUMN "version"');
-          for (const statement of body.slice(0, prefix)) await tx.$executeRawUnsafe(statement);
-          await tx.$executeRawUnsafe(`SELECT * FROM b_rap_reparo_prefix_failure_${prefix}`);
-        }),
-        new RegExp(`b_rap_reparo_prefix_failure_${prefix}`),
-      );
-      const [state] = await db.$queryRawUnsafe<Array<{ table_exists: boolean; version_exists: boolean }>>(
-        "SELECT to_regclass('public.impound_presentation_versions') IS NOT NULL AS table_exists, EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='impound_presentations' AND column_name='version') AS version_exists",
-      );
-      assert.deepEqual(state, { table_exists: true, version_exists: true }, `prefixo ${prefix} restaurou o estado migrado`);
-      exercised.push(prefix);
+    const admin = createPrismaClient(connectionString);
+    let drill: ReturnType<typeof createPrismaClient> | undefined;
+    let databaseName: string | undefined;
+    try {
+      const source = new URL(connectionString);
+      const base = decodeURIComponent(source.pathname.replace(/^\//, "")) || "postgres";
+      databaseName = `${base}_brapdrill_${randomUUID().replaceAll("-", "").slice(0, 8)}`.slice(0, 63);
+      assert.match(databaseName, /^[a-z0-9_]+$/, "o banco do drill tem nome validado antes de existir");
+      await admin.$executeRawUnsafe(`CREATE DATABASE "${databaseName}" TEMPLATE template0`);
+      const target = new URL(connectionString);
+      target.pathname = `/${databaseName}`;
+      const prismaCli = createRequire(path.join(ROOT, "package.json")).resolve("prisma/build/index.js");
+      execFileSync(process.execPath, [prismaCli, "migrate", "deploy"], {
+        cwd: ROOT,
+        env: { ...process.env, DATABASE_URL: target.toString() },
+        stdio: "pipe",
+      });
+      drill = createPrismaClient(target.toString());
+
+      const exercised: number[] = [];
+      for (let prefix = 1; prefix <= body.length; prefix += 1) {
+        await assert.rejects(
+          drill.$transaction(async (tx) => {
+            await tx.$executeRawUnsafe('DROP TRIGGER "impound_presentation_versions_block_mutation" ON "impound_presentation_versions"');
+            await tx.$executeRawUnsafe('DROP FUNCTION "impound_presentation_versions_block_mutation"()');
+            await tx.$executeRawUnsafe('DROP TABLE "impound_presentation_versions"');
+            await tx.$executeRawUnsafe('ALTER TABLE "impound_presentations" DROP CONSTRAINT "impound_presentations_version_positive_check", DROP COLUMN "version"');
+            for (const statement of body.slice(0, prefix)) await tx.$executeRawUnsafe(statement);
+            await tx.$executeRawUnsafe(`SELECT * FROM b_rap_reparo_prefix_failure_${prefix}`);
+          }),
+          new RegExp(`b_rap_reparo_prefix_failure_${prefix}`),
+        );
+        const [state] = await drill.$queryRawUnsafe<Array<{ table_exists: boolean; version_exists: boolean }>>(
+          "SELECT to_regclass('public.impound_presentation_versions') IS NOT NULL AS table_exists, EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='impound_presentations' AND column_name='version') AS version_exists",
+        );
+        assert.deepEqual(state, { table_exists: true, version_exists: true }, `prefixo ${prefix} restaurou o estado migrado`);
+        exercised.push(prefix);
+      }
+      assert.deepEqual(exercised, body.map((_statement, index) => index + 1));
+    } finally {
+      await drill?.$disconnect();
+      if (databaseName) await admin.$executeRawUnsafe(`DROP DATABASE IF EXISTS "${databaseName}" WITH (FORCE)`);
+      await admin.$disconnect();
     }
-    assert.deepEqual(exercised, body.map((_statement, index) => index + 1));
   });
 }

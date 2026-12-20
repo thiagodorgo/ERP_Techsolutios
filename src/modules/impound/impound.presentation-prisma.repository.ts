@@ -1,6 +1,6 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 
-import { withTenantRls } from "../../database/rls.js";
+import { setTenantRlsContext, withTenantRls } from "../../database/rls.js";
 import { PrismaImpoundRepository } from "./impound-prisma.repository.js";
 import {
   derivePresentationState,
@@ -292,7 +292,15 @@ export class RlsPrismaPresentationRepository implements PresentationRepository {
   findById(tenantId: string, processId: string, presentationId: string) { return withTenantRls(this.prisma, tenantId, (tx) => new PrismaPresentationRepository(tx).findById(tenantId, processId, presentationId)); }
   createFromForRepairRelease(input: CreatePresentationInput) { return withTenantRls(this.prisma, input.tenantId, (tx) => new PrismaPresentationRepository(tx).createFromForRepairRelease(input)); }
   complete(input: CompletePresentationInput) { return withTenantRls(this.prisma, input.tenantId, (tx) => new PrismaPresentationRepository(tx).complete(input)); }
-  correct(input: CorrectPresentationInput) { return withTenantRls(this.prisma, input.tenantId, (tx) => new PrismaPresentationRepository(tx).correct(input)); }
+  correct(input: CorrectPresentationInput) {
+    return this.prisma.$transaction(
+      async (tx) => {
+        await setTenantRlsContext(tx, input.tenantId);
+        return new PrismaPresentationRepository(tx).correct(input);
+      },
+      { timeout: 15_000 },
+    );
+  }
   void(input: VoidPresentationInput) { return withTenantRls(this.prisma, input.tenantId, (tx) => new PrismaPresentationRepository(tx).void(input)); }
   listOverdueCandidates(tenantId: string, now: Date, limit: number) { return withTenantRls(this.prisma, tenantId, (tx) => new PrismaPresentationRepository(tx).listOverdueCandidates(tenantId, now, limit)); }
 }
