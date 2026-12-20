@@ -23,6 +23,47 @@ function client(overrides: Partial<ConstructorParameters<typeof BillingHttpClien
   });
 }
 
+test("T-F2-04 cliente HTTP serializa form Stripe sem rede e preserva JSON dos provedores atuais", async () => {
+  const originalFetch = globalThis.fetch;
+  const calls: Array<{ body: unknown; contentType: string | null }> = [];
+  globalThis.fetch = async (_url, init) => {
+    const headers = new Headers(init?.headers);
+    calls.push({ body: init?.body, contentType: headers.get("content-type") });
+    return new Response("{}", { status: 200 });
+  };
+  try {
+    const http = client({ provider: "stripe" });
+    await http.request({
+      op: "createCharge",
+      method: "POST",
+      path: "/payment_intents",
+      headers: { "Content-Type": "application/json" },
+      formBody: { amount: "1000", currency: "brl" },
+    });
+    await assert.rejects(
+      http.request({
+        op: "createCharge",
+        method: "POST",
+        path: "/payment_intents",
+        body: { amount: 1000 },
+        formBody: { amount: "1000" },
+      } as never),
+    );
+    await client().request({
+      op: "createCharge",
+      method: "POST",
+      path: "/payments",
+      body: { value: 1000 },
+    });
+    assert.deepEqual(calls, [
+      { body: "amount=1000&currency=brl", contentType: "application/x-www-form-urlencoded" },
+      { body: '{"value":1000}', contentType: "application/json" },
+    ]);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("T-PAY-CLIENT-1 · canal desligado → channel_disabled ANTES de tocar a rede (R-PAY-4)", async () => {
   const server = await startFakeServer((_req, res) => sendJson(res, 200, { ok: true }));
   try {

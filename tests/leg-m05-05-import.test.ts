@@ -14,6 +14,8 @@ import { FINANCIAL_LEGACY_SOURCES, parseLegacyArchiveFilters } from "../src/modu
 import { LEGACY_FINANCIAL_SOURCES, LEGACY_SCREEN_SOURCES } from "../frontend/src/modules/legacy-archive/legacy-archive.types.js";
 import { legacyHoldIssueLabel } from "../frontend/src/modules/legacy-archive/legacy-archive.labels.js";
 import { reconcileLegacySnapshot } from "../src/modules/legacy-import/reconciliation.engine.js";
+import { InMemoryPayoutRepository } from "../src/modules/payouts/payout.repository.js";
+import { PayoutService } from "../src/modules/payouts/payout.service.js";
 
 const SOURCES = ["patios", "patio_split", "itens_planilha_setor_split", "pessoas"] as const;
 const COUNTS = { patios: 40, patio_split: 9, itens_planilha_setor_split: 9, pessoas: 40 } as const;
@@ -30,6 +32,9 @@ test("B-LEG-M05-05 T-16: duas fontes ausentes constam só como estrutura com zer
     archive: async () => { throw new Error("linha inexistente não pode ser arquivada"); },
     hold: async () => { throw new Error("linha inexistente não gera issue"); },
     hasMap: async () => { throw new Error("linha inexistente não cria mapa"); },
+    resolveYardId: async () => { throw new Error("linha inexistente não resolve pátio"); },
+    findActiveYardPayoutProfile: async () => { throw new Error("linha inexistente não lê perfil"); },
+    loadFiscalProfile: async () => { throw new Error("linha inexistente não lê perfil fiscal"); },
   };
   const result = await archiveLegacyM05({
     sourceSystem: "patio_legacy", importBatchId: "00000000-0000-4000-8000-000000000001",
@@ -48,7 +53,7 @@ test("B-LEG-M05-05 T-16: duas fontes ausentes constam só como estrutura com zer
   }
 });
 
-test("B-LEG-M05-05 T-18: seis códigos de espera têm rótulos financeiros exatos", () => {
+test("B-LEG-M05-05 T-18: sete códigos de espera têm rótulos financeiros exatos", () => {
   const expected = {
     M05_E01: "Repasse sem percentual definido",
     M05_E02: "Recebedor de teste",
@@ -56,6 +61,7 @@ test("B-LEG-M05-05 T-18: seis códigos de espera têm rótulos financeiros exato
     M05_E04: "Correspondência não encontrada",
     M05_E05: "Percentual de pessoa só no histórico",
     M05_E06: "Percentual ou conta de repasse inválidos",
+    M05_E07: "Recebedor do repasse não definido",
   } as const;
   for (const [code, label] of Object.entries(expected)) {
     assert.equal(legacyHoldIssueLabel(code), label, code);
@@ -132,6 +138,17 @@ test("B-LEG-M05-05 T-09: diferença de uma linha bloqueia fecho; manifesto corre
     archive: async (record) => { archivedRows.push(`${record.sourceTable}:${record.sourceKey}`); },
     hold: async () => {},
     hasMap: async () => true,
+    resolveYardId: async () => "00000000-0000-4000-8000-0000000000aa",
+    findActiveYardPayoutProfile: async () => ({
+      id: "00000000-0000-4000-8000-0000000000bb",
+      tenantId: "00000000-0000-4000-8000-0000000000cc",
+      yardId: "00000000-0000-4000-8000-0000000000aa",
+      receiptMode: "CARD_MACHINE_MANUAL",
+      version: 1,
+      status: "ACTIVE",
+      shares: [],
+    }),
+    loadFiscalProfile: async () => { throw new Error("maquininha não lê perfil fiscal"); },
   };
   const result = await archiveLegacyM05({
     sourceSystem: "patio_legacy", importBatchId: "00000000-0000-4000-8000-000000000009",
@@ -175,7 +192,7 @@ function m05Inventory() {
   });
 }
 
-test("B-LEG-M05-05 T-01/T-02/T-04/T-05/T-06: importa acervo e E01–E06 sem regra viva", async () => {
+test("B-LEG-M05-05 T-01/T-02/T-04/T-05/T-06: importa acervo e E01–E07 sem regra viva", async () => {
   const records: LegacyHistoricalRecordInput[] = [];
   const issues: LegacyImportIssueDraft[] = [];
   const events: string[] = [];
@@ -183,6 +200,9 @@ test("B-LEG-M05-05 T-01/T-02/T-04/T-05/T-06: importa acervo e E01–E06 sem regr
     archive: async (record) => { records.push(record); events.push(`archive:${record.sourceTable}:${record.sourceKey}`); },
     hold: async (issue) => { issues.push(issue); events.push(`hold:${issue.sourceTable}:${issue.issueCode}`); },
     hasMap: async () => false,
+    resolveYardId: async () => null,
+    findActiveYardPayoutProfile: async () => { throw new Error("pátio sem mapa não lê perfil"); },
+    loadFiscalProfile: async () => { throw new Error("pátio sem mapa não lê perfil fiscal"); },
   };
   const result = await archiveLegacyM05({
     sourceSystem: "patio_legacy", importBatchId: "00000000-0000-4000-8000-000000000001",
@@ -202,7 +222,7 @@ test("B-LEG-M05-05 T-01/T-02/T-04/T-05/T-06: importa acervo e E01–E06 sem regr
   assert.equal(result.archived, 7);
   assert.equal(records.length, 7);
   assert.deepEqual(new Set(issues.map((issue) => issue.issueCode)), new Set([
-    "M05_E01", "M05_E02", "M05_E03", "M05_E04", "M05_E05", "M05_E06",
+    "M05_E01", "M05_E02", "M05_E03", "M05_E04", "M05_E05", "M05_E06", "M05_E07",
   ]));
   assert.equal(issues.filter((issue) => issue.issueCode === "M05_E01").length, 1);
   assert.equal(records.find((record) => record.sourceTable === "patio_split")?.recordClass, "test");
@@ -241,4 +261,55 @@ test("B-LEG-M05-05 T-15: quatro origens M05 espelhadas nas telas e no gate finan
     assert.equal(new Set(LEGACY_FINANCIAL_SOURCES).size, LEGACY_FINANCIAL_SOURCES.length);
     assert.deepEqual([...LEGACY_FINANCIAL_SOURCES].sort(), [...FINANCIAL_LEGACY_SOURCES].sort());
   }
+});
+
+// T-22 (importação, memória): o alvo lê o perfil pelo repositório de repasse real em memória. Pátio sem perfil, com
+// dois recebedores soltos, não ganha DRAFT nem recebedor inventado: uma M05_E07 com a razão literal. Recarga repete a
+// mesma decisão; depois que o Financeiro publica um perfil válido, a recarga decide DRAFT.
+test("B-LEG-M05-05 T-22: sem perfil, dois recebedores soltos não viram DRAFT; recarga não duplica; perfil depois decide", async () => {
+  const tenantId = "00000000-0000-4000-8000-0000000000e1";
+  const yardId = "00000000-0000-4000-8000-0000000000e2";
+  const actor = { tenantId, userId: "00000000-0000-4000-8000-0000000000e3" };
+  const repository = new InMemoryPayoutRepository();
+  const payouts = new PayoutService(repository, () => new Date("2026-12-18T15:00:00Z"));
+  const first = await payouts.createRecipient(actor, { yardId, displayName: "Recebedor solto 1" });
+  await payouts.createRecipient(actor, { yardId, displayName: "Recebedor solto 2" });
+  const run = async () => {
+    const issues: LegacyImportIssueDraft[] = [];
+    const result = await archiveLegacyM05({
+      sourceSystem: "patio_legacy", importBatchId: "00000000-0000-4000-8000-0000000000e4", inventory: m05Inventory(),
+      rows: { patios: [m05Row("patios", "1", { pa_perc: "75,25" })] },
+    }, {
+      archive: async () => {},
+      hold: async (issue) => { issues.push(issue); },
+      hasMap: async () => true,
+      resolveYardId: async () => yardId,
+      findActiveYardPayoutProfile: (id) => repository.findActiveYardPayoutProfile(tenantId, id),
+      loadFiscalProfile: async () => ({
+        businessDate: "2026-12-18",
+        taxRules: (["MUNICIPAL", "STATE"] as const).map((taxLevel, index) => ({
+          id: `00000000-0000-4000-8000-0000000000f${index}`, tenantId, scopeType: taxLevel === "STATE" ? "GROUP" as const : "YARD" as const,
+          yardId: taxLevel === "STATE" ? undefined : yardId, economicGroupId: taxLevel === "STATE" ? "00000000-0000-4000-8000-0000000000f9" : undefined,
+          taxLevel, taxCode: taxLevel === "STATE" ? "ICMS" : "ISS", ratePercent: "5", regime: "1", status: "ACTIVE" as const,
+          approvedBy: actor.userId, approvedAt: new Date("2026-01-01T00:00:00Z"), createdBy: actor.userId, createdAt: new Date("2026-01-01T00:00:00Z"),
+        })),
+      }),
+    });
+    return { result, issues };
+  };
+  for (const attempt of ["carga", "recarga"]) {
+    const { result, issues } = await run();
+    assert.deepEqual(result.payoutDecisions, [], attempt);
+    assert.deepEqual(issues.map((issue) => [issue.issueCode, issue.severity, issue.reason]), [
+      ["M05_E07", "blocking", "Falta definir recebedor: regra de repasse do pátio não cadastrada."],
+    ], attempt);
+  }
+  assert.equal(repository.listRules(tenantId).length, 0);
+  assert.equal(repository.listRecipients(tenantId).length, 2, "nenhum recebedor inventado");
+  const profile = await payouts.publishYardPayoutProfile(actor, {
+    yardId, receiptMode: "PLATFORM_ACCOUNT", shares: [{ recipientId: first.id, percentage: "100" }],
+  });
+  const later = await run();
+  assert.deepEqual(later.result.payoutDecisions, [{ kind: "draft", sourceKey: "1", yardId, profileId: profile.id }]);
+  assert.deepEqual(later.issues, []);
 });

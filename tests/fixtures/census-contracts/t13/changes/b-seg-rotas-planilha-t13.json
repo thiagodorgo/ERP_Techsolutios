@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "id": "b-seg-rotas-planilha-t13",
+  "reason": "Registra no ratchet T13 as 3 chaves da escrita da planilha de custos sob a trava de pátio e de ator (yardPriceSheetYardInScopeInTx e o repositório no tx de inYardScope, B-SEG-ROTAS-ESCOPO-PATIO F1), com o motivo por chave também em NOVAS do guard.",
+  "decisionRef": "B-SEG-ROTAS-ESCOPO-PATIO-F1",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/price-tables/yard-price-sheet-prisma.repository.ts\t-.yardPriceSheetYardInScopeInTx\ttx\tRAW-SQL($queryRaw)\tusers\tPARAMETRO(tx)\t×1",
+      "reason": "B-SEG-ROTAS-ESCOPO-PATIO (F1): a escrita da planilha do pátio trava a linha do ator (`SELECT id FROM users … FOR SHARE`, `tenant_id` do ator no WHERE) no `tx` do `withTenantRls` aberto por `inYardScope`, depois da trava do pátio e antes de reler as concessões no mesmo `tx`. Provado em tests/b-seg-rotas-planilha-patio-db.test.ts (P10a, P10b)."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/price-tables/yard-price-sheet-prisma.repository.ts\t-.yardPriceSheetYardInScopeInTx\ttx\tRAW-SQL($queryRaw)\tyards\tPARAMETRO(tx)\t×1",
+      "reason": "B-SEG-ROTAS-ESCOPO-PATIO (F1): a escrita da planilha trava o pátio alvo (`SELECT id FROM yards … FOR SHARE`, `tenant_id` do ator no WHERE) no `tx` do `withTenantRls` aberto por `inYardScope`, cujo setter do GUC da organização é a 1ª instrução. Provado em tests/b-seg-rotas-planilha-patio-db.test.ts (P05, P10a)."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/price-tables/yard-price-sheet-prisma.repository.ts\tnew PrismaYardPriceSheetRepository(tx)\tPARAMETRO(tx de callback de inYardScope)\t×2",
+      "reason": "B-SEG-ROTAS-ESCOPO-PATIO (F1): `inYardScope` instancia o repositório da planilha com o MESMO `tx` do callback de `withTenantRls` em que o pátio e o ator foram travados; as escritas e a leitura do pátio dono correm nesse `tx`, que filtra `tenant_id`."
+    }
+  ]
+}

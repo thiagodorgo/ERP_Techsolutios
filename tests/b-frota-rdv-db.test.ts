@@ -103,6 +103,11 @@ if (!connectionString) {
     assert.equal(damages[0].descricao, "Para-choque amassado");
     assert.equal(damages[0].origem, "expense_report");
     assert.equal(damages[0].custo_real?.toString(), "420");
+    // B-FROTA-DANO-APROVACAO × B-FROTA-RDV — o dano do RDV não declara motorista: nasce `no_driver`, sem proposta
+    // (discount_status é NOT NULL sem DEFAULT; sem o valor no caminho do RDV o insert falha).
+    assert.equal(damages[0].discount_status, "no_driver");
+    assert.equal(damages[0].responsible_operator_profile_id, null);
+    assert.equal(damages[0].discount_proposed_amount, null);
     assert.equal(await h.admin.fuelLog.count({ where: { tenant_id: t.tenantId } }), 0);
 
     // Comprovante ainda NÃO guardado: nenhum anexo. Guardado (`uploaded`): um anexo-referência, sem chave de storage.
