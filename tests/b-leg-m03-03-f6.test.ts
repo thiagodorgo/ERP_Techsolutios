@@ -88,6 +88,7 @@ test("T-F6-04 trava precede a leitura da base e a inserção no repositório Pri
   const method = source.slice(source.indexOf("async createChargeWithItem"), source.indexOf("private async insertEntryChargeItemLocked"));
   assert.ok(method.indexOf("this.lockProcess") >= 0);
   assert.ok(method.indexOf("this.lockProcess") < method.indexOf("this.insertChargeWithItemUnderLock"));
+  assert.equal(method.includes("this.listCharges"), false, "a porta pública não lê a base antes da trava");
   const underLock = source.slice(source.indexOf("private async insertChargeWithItemUnderLock"), source.indexOf("async settleProcess"));
   assert.ok(underLock.indexOf("this.listCharges") < underLock.indexOf("applyItemTerms"));
 });
