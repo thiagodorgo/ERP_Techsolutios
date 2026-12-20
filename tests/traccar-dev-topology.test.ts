@@ -131,6 +131,15 @@ test("traccar: nenhum serviço publica 3200, 5055 ou 8082", { timeout: 60_000 },
   }
 });
 
+test("traccar: o demo vincula explicitamente o guincho rastreado ao despacho", () => {
+  const demo = read(DEMO_SCRIPT);
+  assert.match(
+    demo,
+    /INSERT INTO field_dispatches \(id, tenant_id, work_order_id, operator_user_id, tow_vehicle_id, status\) VALUES \([^;]+\$\{vehicleId\}[^;]+\);/,
+    "o demo vertical precisa gravar tow_vehicle_id para a posição Traccar resolver o operador",
+  );
+});
+
 test("traccar: a `api` publica só a 3000 e só em 127.0.0.1", { timeout: 60_000 }, () => {
   const ports = composeConfig().services.api?.ports ?? [];
   assert.equal(ports.length, 1, `a api deve publicar exatamente uma porta; publica ${ports.length}`);
