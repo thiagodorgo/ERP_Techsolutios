@@ -444,7 +444,7 @@ class DetalheOsHero extends StatelessWidget {
             key: const Key('detalhe-os-servico'),
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
             decoration: BoxDecoration(
-              color: MobilePill.colorsFor(PillTone.info).$1,
+              color: MobilePill.colorsFor(PillTone.info, context.psCores).$1,
               borderRadius: BorderRadius.circular(99),
             ),
             child: Row(
@@ -757,7 +757,7 @@ class DetalheOsLocalCard extends StatelessWidget {
         children: [
           _LinhaIcone(
             icon: Icons.location_on_outlined,
-            bg: MobilePill.colorsFor(PillTone.info).$1,
+            bg: MobilePill.colorsFor(PillTone.info, context.psCores).$1,
             fg: context.psCores.link,
             label: 'Endereço',
             value: props.wo.serviceAddress,
@@ -776,7 +776,7 @@ class DetalheOsLocalCard extends StatelessWidget {
             Divider(height: 1, color: context.psCores.borda),
             _LinhaIcone(
               icon: Icons.schedule_outlined,
-              bg: MobilePill.colorsFor(PillTone.warning).$1,
+              bg: MobilePill.colorsFor(PillTone.warning, context.psCores).$1,
               fg: context.psCores.atencao,
               label: 'Janela de atendimento',
               value: janela,
@@ -842,22 +842,20 @@ class DetalheOsPrazoCard extends StatelessWidget {
 }
 
 /// O fundo, a borda e a tinta do prazo por tom.
-(Color, Color, Color) detalheOsPrazoCores(
-  PillTone tone, [
-  PsCores c = PsCores.claro,
-]) => switch (tone) {
-  PillTone.done => (
-    MobilePill.colorsFor(PillTone.done, c).$1,
-    c.sucesso,
-    c.sucesso,
-  ),
-  PillTone.danger => (
-    MobilePill.colorsFor(PillTone.danger, c).$1,
-    c.erro,
-    c.erro,
-  ),
-  _ => (c.atencaoFundo, c.atencao, c.atencao),
-};
+(Color, Color, Color) detalheOsPrazoCores(PillTone tone, PsCores c) =>
+    switch (tone) {
+      PillTone.done => (
+        MobilePill.colorsFor(PillTone.done, c).$1,
+        c.sucesso,
+        c.sucesso,
+      ),
+      PillTone.danger => (
+        MobilePill.colorsFor(PillTone.danger, c).$1,
+        c.erro,
+        c.erro,
+      ),
+      _ => (c.atencaoFundo, c.atencao, c.atencao),
+    };
 
 /// O cartão "Contato": o cliente e o telefone. Sem botão de ligar: o app ainda
 /// não abre o discador (não nasce botão morto).
@@ -877,7 +875,10 @@ class DetalheOsContatoCard extends StatelessWidget {
         children: [
           CircleAvatar(
             radius: 21,
-            backgroundColor: MobilePill.colorsFor(PillTone.info).$1,
+            backgroundColor: MobilePill.colorsFor(
+              PillTone.info,
+              context.psCores,
+            ).$1,
             child: Text(
               detalheOsIniciais(wo.customerName),
               style: TextStyle(
