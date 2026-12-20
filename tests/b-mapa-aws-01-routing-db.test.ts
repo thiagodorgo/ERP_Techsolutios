@@ -9,6 +9,7 @@ import type { GeoRoutingActor, RouteBatchResponse } from "../src/modules/geo-rou
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 
 const connectionString = process.env.DATABASE_URL ?? "";
+const inheritedPersistence = process.env.CORE_SAAS_PERSISTENCE;
 const tenantA = randomUUID();
 const tenantB = randomUUID();
 const assigned = randomUUID();
@@ -45,6 +46,7 @@ before(async () => {
     { tenant_id: tenantA, operator_user_id: other, source: "traccar", latitude: -22.9, longitude: -43.2, recorded_at: new Date(), metadata: {} },
   ] });
   process.env.DATABASE_URL = roleConnectionString;
+  process.env.CORE_SAAS_PERSISTENCE = "prisma";
   ({ GeoRoutingService, loadRouteEndpointsForTenant } = await import("../src/modules/geo-routing/geo-routing.service.js"));
   ({ prisma: productPrisma } = await import("../src/database/prisma.js"));
 });
@@ -59,6 +61,8 @@ after(async () => {
   if (productPrisma) await productPrisma.$disconnect();
   if (role) await role.drop();
   if (admin) await admin.$disconnect();
+  if (inheritedPersistence === undefined) delete process.env.CORE_SAAS_PERSISTENCE;
+  else process.env.CORE_SAAS_PERSISTENCE = inheritedPersistence;
 });
 
 const actor = (tenantId: string): GeoRoutingActor => ({
