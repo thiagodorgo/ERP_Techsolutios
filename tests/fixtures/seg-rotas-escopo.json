@@ -409,6 +409,7 @@
   "PATCH /api/v1/impound-processes/:processId": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "PATCH /api/v1/impound-processes/:processId/legal-restrictions/:restrictionId": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "PATCH /api/v1/impound-processes/:processId/operational-profile": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
+  "PATCH /api/v1/impound-processes/:processId/presentations/:presentationId": {"escopo":"PATIO","prova":"src/modules/impound/impound.presentation.service.ts#canAccessScopedResource"},
   "PATCH /api/v1/insurance-policies/:insurancePolicyId": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "PATCH /api/v1/inventory-items/:itemId": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "PATCH /api/v1/jurisdiction-profiles/:profileId": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},

@@ -195,6 +195,13 @@ export function createImpoundRouter(
       sendResult(response, await presentationController.complete(request));
     }),
   );
+  router.patch(
+    "/impound-processes/:processId/presentations/:presentationId",
+    requirePermission(PRESENTATION_PERMISSIONS.manage),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await presentationController.correct(request));
+    }),
+  );
   router.post(
     "/impound-processes/:processId/presentations/:presentationId/void",
     requirePermission(PRESENTATION_PERMISSIONS.void),

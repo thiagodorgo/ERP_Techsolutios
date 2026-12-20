@@ -9,6 +9,7 @@ export function toPresentationDto(row: ImpoundPresentation) {
     processId: row.processId,
     releaseId: row.releaseId,
     dueAt: row.dueAt.toISOString(),
+    version: row.version,
     presentedAt: row.presentedAt?.toISOString() ?? null,
     voidedAt: row.voidedAt?.toISOString() ?? null,
     voidReason: row.voidReason ?? null,

@@ -92,6 +92,7 @@ model Tenant {
   impound_received_documents    ImpoundReceivedDocument[] // B-LEG-M01-08 — ofícios recebidos pelo processo (anular nunca apaga)
   impound_process_documents     ImpoundProcessDocument[] // B-LEG-M01-07 — atos versionados (termo de liberação/termo do arrematante)
   impound_presentations         ImpoundPresentation[] // B-LEG-M01-09 — obrigação após liberação para reparo
+  impound_presentation_versions ImpoundPresentationVersion[] // B-RAP-REPARO-REAPRESENTACAO — correções append-only do prazo
   process_charges               ProcessCharge[]
   process_charge_comments       ProcessChargeComment[]
   charge_entry_receipts         ChargeEntryReceipt[]
@@ -6278,6 +6279,7 @@ model ImpoundPresentation {
   process_id   String    @db.Uuid
   release_id   String    @db.Uuid
   due_at       DateTime  @db.Timestamptz(6)
+  version      Int       @default(1)
   presented_at DateTime? @db.Timestamptz(6)
   presented_by String?   @db.Uuid
   voided_at    DateTime? @db.Timestamptz(6)
@@ -6290,12 +6292,31 @@ model ImpoundPresentation {
   tenant       Tenant         @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   process      ImpoundProcess @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict)
   release      ImpoundRelease @relation(fields: [tenant_id, release_id], references: [tenant_id, id], onDelete: Restrict)
+  versions     ImpoundPresentationVersion[]
 
   @@unique([tenant_id, id])
   @@unique([tenant_id, release_id])
   @@index([tenant_id, process_id, due_at], map: "impound_presentations_tenant_process_due_idx")
   @@index([tenant_id, due_at, presented_at, voided_at], map: "impound_presentations_tenant_due_open_idx")
   @@map("impound_presentations")
+}
+
+// B-RAP-REPARO-REAPRESENTACAO — cada correção do prazo preserva o valor anterior, motivo, ator e instante.
+// A tabela é append-only no banco; correção retroativa exige outra correção, nunca UPDATE/DELETE.
+model ImpoundPresentationVersion {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id       String   @db.Uuid
+  presentation_id String   @db.Uuid
+  previous_due_at DateTime @db.Timestamptz(6)
+  due_at          DateTime @db.Timestamptz(6)
+  reason          String
+  recorded_by     String   @db.Uuid
+  recorded_at     DateTime @default(now()) @db.Timestamptz(6)
+  tenant          Tenant               @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  presentation    ImpoundPresentation @relation(fields: [tenant_id, presentation_id], references: [tenant_id, id], onDelete: Restrict)
+
+  @@index([tenant_id, presentation_id, recorded_at, id], map: "impound_presentation_versions_tenant_presentation_recorded_idx")
+  @@map("impound_presentation_versions")
 }
 
 // Ω5P PR-19 — ReleaseAuthorityDecision: decisão FORMAL (APPROVED|REJECTED) da autoridade credenciada sobre a

@@ -409,6 +409,7 @@
  "PATCH /api/v1/impound-processes/:processId": "{patios}",
  "PATCH /api/v1/impound-processes/:processId/legal-restrictions/:restrictionId": "{patios}",
  "PATCH /api/v1/impound-processes/:processId/operational-profile": "{patios}",
+ "PATCH /api/v1/impound-processes/:processId/presentations/:presentationId": "{patios}",
  "PATCH /api/v1/insurance-policies/:insurancePolicyId": "{vehicles}",
  "PATCH /api/v1/inventory-items/:itemId": "{inventory}",
  "PATCH /api/v1/jurisdiction-profiles/:profileId": "{patios}",

@@ -17,6 +17,7 @@ export type ImpoundPresentation = {
   readonly processId: string;
   readonly releaseId: string;
   readonly dueAt: Date;
+  readonly version: number;
   readonly presentedAt?: Date;
   readonly presentedBy?: string;
   readonly voidedAt?: Date;
@@ -26,6 +27,17 @@ export type ImpoundPresentation = {
   readonly updatedBy?: string;
   readonly createdAt: Date;
   readonly updatedAt: Date;
+};
+
+export type ImpoundPresentationVersion = {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly presentationId: string;
+  readonly previousDueAt: Date;
+  readonly dueAt: Date;
+  readonly reason: string;
+  readonly recordedBy: string;
+  readonly recordedAt: Date;
 };
 
 export type PresentationState = "OPEN" | "OVERDUE" | "PRESENTED" | "VOIDED";
@@ -63,6 +75,17 @@ export type CompletePresentationInput = {
   readonly presentationId: string;
   readonly presentedAt: Date;
   readonly actorId?: string;
+};
+
+export type CorrectPresentationInput = {
+  readonly tenantId: string;
+  readonly processId: string;
+  readonly presentationId: string;
+  readonly dueAt: Date;
+  readonly reason: string;
+  readonly expectedVersion: number;
+  readonly actorId: string;
+  readonly occurredAt: Date;
 };
 
 export type VoidPresentationInput = {
