@@ -43,5 +43,11 @@ test("[CA-01] menu, caminho e guard duplo trancados por permissão", async () =>
     "o menu só pode publicar Históricos Bancários quando App.tsx registrar a rota",
   );
   assert.match(tenantNavigation, /tenant-registry-financial-classifications[\s\S]*financial_categories:read/);
-  assert.match(legacyCatalog, /screen:registry\.financialInstitutions",\s*"screen:registry\.financialClassifications"/);
+  // A ordem do catálogo legado é a do contrato RBAC (eventos aplicados por nome): na main, o evento de
+  // screen:registry.authorityCredentials (b-leg-m14-09zzz, "after" financialInstitutions) aplica depois do
+  // b-leg-m12-08b, então a chave da tela fica DEPOIS de financialInstitutions, mas não colada nela.
+  const institutionsAt = legacyCatalog.indexOf('"screen:registry.financialInstitutions"');
+  const classificationsAt = legacyCatalog.indexOf('"screen:registry.financialClassifications"');
+  assert.ok(institutionsAt >= 0 && classificationsAt > institutionsAt, "financialClassifications no catálogo legado, depois de financialInstitutions");
+  assert.equal(legacyCatalog.split('"screen:registry.financialClassifications"').length, 2, "chave uma vez só");
 });
