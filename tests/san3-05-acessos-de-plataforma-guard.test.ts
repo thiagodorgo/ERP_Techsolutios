@@ -1488,6 +1488,10 @@ const NOVAS_APOS_CONVERSAO: ReadonlyMap<string, string> = new Map([
     "B-GRV-LEGADO-LEITOR-PROJECOES (CA-04/T-04): antes de gravar uma das cinco tabelas promovidas a payload @2, recusa no mesmo tx qualquer registro @1 do tenant, sistema e tabela. O tx vem de withTenantRls no repositório Prisma e a consulta filtra tenant_id explicitamente; somente leitura. Provado em tests/grv-legado-leitor-versao-db.test.ts.",
   ],
   [
+    k("L1", "src/modules/field-dispatch/field-dispatch-prisma.repository.ts", "-.findOperatorsForVehicleAt", "tx", "RAW-SQL($queryRaw)", "field_dispatch_events", "PARAMETRO(tx)", "×1"),
+    "fix985 G-985-01: findOperatorsForVehicleAt consulta, no mesmo tx tenant-scoped recebido de withTenantRls, se houve field_dispatch_reassigned posterior ao instante do fix; o SQL usa binds e filtra tenant_id + dispatch_id para mandar o histórico ambíguo à quarentena. Provado pelo caso de reatribuição em tests/traccar-position-ingestion-db.test.ts.",
+  ],
+  [
     k("L1", "src/modules/auction/auction-prisma.repository.ts", "-.lockProcessesForMassInclusion", "tx", "RAW-SQL($queryRaw)", "impound_processes", "PARAMETRO(tx)", "×1"),
     "B-LEG-M06-02 02a: lockProcessesForMassInclusion recebe o tx do callback de withTenantRls de addLots e trava, em ordem determinística, somente os processos do tenant_id do ator e dos ids solicitados antes de reler/inserir lotes; o SQL usa binds, repete tenant_id no WHERE e não abre cliente raiz. Provado pela barreira causal concorrente T16b em tests/b-leg-m06-02-lots-db.test.ts.",
   ],

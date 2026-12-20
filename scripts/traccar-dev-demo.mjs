@@ -334,7 +334,7 @@ try {
       [
         `INSERT INTO vehicles (id, tenant_id, plate, model) VALUES ('${vehicleId}', '${seed.tenantId}', 'TRC0D01', 'Viatura demo Traccar');`,
         `INSERT INTO work_orders (id, tenant_id, code, title, vehicle_id) VALUES ('${workOrderId}', '${seed.tenantId}', 'TRC-DEMO-01', 'OS demo Traccar', '${vehicleId}');`,
-        `INSERT INTO field_dispatches (id, tenant_id, work_order_id, operator_user_id, status) VALUES ('${dispatchId}', '${seed.tenantId}', '${workOrderId}', '${seed.techId}', 'assigned');`,
+        `INSERT INTO field_dispatches (id, tenant_id, work_order_id, operator_user_id, tow_vehicle_id, status) VALUES ('${dispatchId}', '${seed.tenantId}', '${workOrderId}', '${seed.techId}', '${vehicleId}', 'assigned');`,
         `INSERT INTO vehicle_tracking_bindings (tenant_id, vehicle_id, instance_key, external_device_key) VALUES ('${seed.tenantId}', '${vehicleId}', '${INSTANCE_KEY}', '${DEVICE_ID}');`,
       ].join(" "),
     );
