@@ -21,7 +21,7 @@ function setup() {
 
 // A planilha exige pátio da MESMA organização (FK composta no Postgres; lookup na memória — paridade).
 async function yardOf(ctx: YardPriceSheetActorContext): Promise<string> {
-  const yard = await criarPatioComFilial(createMemoryYardService(), 
+  const yard = await criarPatioComFilial(createMemoryYardService(),
     { tenantId: ctx.tenantId, userId: ctx.userId, roles: ["manager"], permissions: ["yard:create"] },
     { name: `Pátio ${randomUUID().slice(0, 6)}`, address: "Rua Sintética, 1" },
   );

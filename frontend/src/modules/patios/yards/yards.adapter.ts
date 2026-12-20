@@ -129,11 +129,14 @@ export function filterYards(items: readonly YardItem[], filters: { search: strin
   });
 }
 
-export function validateYard(input: YardCreatePayload): YardFieldError[] {
+export function validateYard(input: YardCreatePayload, options: { readonly legacyWithoutBranch?: boolean } = {}): YardFieldError[] {
   const errors: YardFieldError[] = [];
 
   // B-PATIO-FILIAL-OBRIGATORIA — todo pátio tem filial (o servidor decide; aqui é só a ajuda local).
-  if (!(input.branchId ?? "").trim()) errors.push({ field: "branchId", message: "Informe a filial do pátio." });
+  // Obrigatória na criação. Na edição de pátio legado sem filial (até a F2/F3), não bloqueia: o modal só avisa.
+  if (!options.legacyWithoutBranch) {
+    if (!(input.branchId ?? "").trim()) errors.push({ field: "branchId", message: "Informe a filial do pátio." });
+  }
 
   const name = (input.name ?? "").trim();
   if (!name) errors.push({ field: "name", message: "Nome é obrigatório." });

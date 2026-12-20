@@ -151,7 +151,7 @@ export function YardFormModal({
     setServerError(null);
 
     const payload = buildPayload();
-    const errors = validateYard(payload);
+    const errors = validateYard(payload, { legacyWithoutBranch: isEdit && !yard?.branchId });
     if (errors.length > 0) {
       setFieldErrors(Object.fromEntries(errors.map((error) => [error.field, error.message])) as Partial<Record<YardField, string>>);
       focusField(errors[0].field);
@@ -233,6 +233,7 @@ export function YardFormModal({
             options={links.branches}
             status={links.branchesStatus}
             currentBranchId={yard?.branchId ?? null}
+            legacyWithoutBranch={isEdit && !yard?.branchId}
             onRetry={links.reloadBranches}
             error={fieldErrors.branchId}
           />
@@ -407,6 +408,7 @@ function BranchSelect({
   options,
   status,
   currentBranchId,
+  legacyWithoutBranch,
   onRetry,
   error,
 }: {
@@ -416,13 +418,16 @@ function BranchSelect({
   readonly options: readonly YardLinkOption[];
   readonly status: YardBranchOptionsStatus;
   readonly currentBranchId: string | null;
+  readonly legacyWithoutBranch: boolean;
   readonly onRetry: () => void;
   readonly error?: string;
 }) {
   // Na edição, a filial atual aparece mesmo fora da lista (ex.: ficou inativa): "Filial atual".
   const showCurrent = Boolean(currentBranchId) && !options.some((option) => option.id === currentBranchId);
   const helper =
-    status === "loading"
+    legacyWithoutBranch && !value
+      ? "Este pátio ainda não tem filial. Escolha uma quando puder; salvar sem ela mantém o pátio como está."
+      : status === "loading"
       ? "Carregando filiais…"
       : status === "forbidden"
         ? "Sem acesso às filiais."
