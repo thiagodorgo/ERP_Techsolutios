@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m14-09zz-m01-13g-manager-external-lookup-rbac",
+  "reason": "O prefixo m14-09zz e apenas o slot tardio de ordenacao para aplicar depois de b-leg-m08-05p; o bloco real e M01-13g. Concede parties:external_lookup somente ao manager.",
+  "decisionRef": "D-DONO-0512-24-NA-RECOMENDACAO",
+  "operations": [
+    {
+      "kind": "grant",
+      "role": "manager",
+      "permission": "parties:external_lookup",
+      "after": "parties:read_personal"
+    }
+  ]
+}
