@@ -53,6 +53,27 @@ if (!connectionString) {
         metadata: { operatorUserId: seeded.operatorA, towVehicleId: seeded.towVehicleA },
       };
 
+      const atomicBefore = await countDispatches(admin, seeded.tenantA);
+      await assert.rejects(
+        new RlsPrismaFieldDispatchRepository(admin).createWithEvent(
+          {
+            dispatch: {
+              tenantId: seeded.tenantA,
+              workOrderId: seeded.workOrderA,
+              operatorUserId: seeded.operatorA,
+              towVehicleId: seeded.towVehicleA,
+              status: "assigned",
+              createdBy: seeded.managerA,
+            },
+            event,
+          },
+          { beforeCommit: async () => { throw new Error("forced_admin_before_commit_failure"); } },
+        ),
+        /forced_admin_before_commit_failure/,
+      );
+      assert.equal(await countDispatches(admin, seeded.tenantA), atomicBefore, "T-J5-03: a transação mãe reverte antes do erro HTTP");
+      assert.equal(await countEvents(admin, seeded.tenantA), 0, "T-J5-03: evento não escapa da transação mãe");
+
       const created = await repository.createWithEvent({
         dispatch: {
           tenantId: seeded.tenantA,
