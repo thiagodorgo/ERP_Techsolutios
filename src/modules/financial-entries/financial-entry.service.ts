@@ -900,7 +900,9 @@ export class FinancialEntryService {
 
   private async readReplayAbatementFailClosed(tenantId: string, settlementEntryId: string): Promise<number> {
     try {
-      return (await (this.extras.abatementReader ?? memoryAbatementRepository).findBySettlementEntry(tenantId, settlementEntryId))?.amount ?? 0;
+      const actor = { tenantId };
+      const holder = { id: settlementEntryId };
+      return (await (this.extras.abatementReader ?? memoryAbatementRepository).findBySettlementEntry(actor.tenantId, holder.id))?.amount ?? 0;
     } catch {
       throw clientActionConflictError();
     }
