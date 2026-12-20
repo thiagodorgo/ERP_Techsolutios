@@ -9,7 +9,7 @@ import {
   deriveStatementDebit,
   type DamageReferenceResolvers,
 } from "../src/modules/damages/damage.service.js";
-import type { DamageActorContext } from "../src/modules/damages/damage.types.js";
+import type { Damage, DamageActorContext } from "../src/modules/damages/damage.types.js";
 import { parseResponsibleAmount, parseTipo } from "../src/modules/damages/damage.validators.js";
 import {
   createMemoryOperatorProfileService,
@@ -34,6 +34,15 @@ const managerActor: DamageActorContext = {
   permissions: [],
 };
 
+// B-FROTA-DANO-APROVACAO (CA-04/CA-07) — a decisão do desconto é de OUTRO CPF: o registrante (managerActor)
+// receberia 403 self_approval. A permissão de decisão é da ROTA (aqui é service-level).
+const approverActor: DamageActorContext = {
+  tenantId: TENANT,
+  userId: randomUUID(),
+  roles: ["tenant_admin"],
+  permissions: ["damages:approve_discount"],
+};
+
 function baseBody(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     vehicle_id: VEHICLE_V,
@@ -48,6 +57,7 @@ type ResponsibleHarness = {
   readonly service: DamageService;
   readonly statementService: ProfessionalStatementService;
   readonly statementRepo: InMemoryProfessionalStatementRepository;
+  readonly repository: InMemoryDamageRepository;
   readonly profileId: string;
 };
 
@@ -95,24 +105,92 @@ async function buildResponsibleHarness(): Promise<ResponsibleHarness> {
     getActiveStatementDebit: async (actorCtx, damageId) =>
       deriveStatementDebit(await statementService.findActiveBySource(actorCtx, "damage", damageId)),
   };
+  const repository = new InMemoryDamageRepository();
   return {
-    service: new DamageService(new InMemoryDamageRepository(), references),
+    service: new DamageService(repository, references),
     statementService,
     statementRepo,
+    repository,
     profileId: profile.id,
   };
 }
 
-// ---------- DANO-01: rail do extrato (reusa PR-07) ----------
+// B-FROTA-DANO-APROVACAO — §6: um dano `legacy` (débito já lançado na migração) não nasce por nenhum caminho de
+// `create` (que grava só pending/no_driver); para exercitar a reversão/troca do LEGADO, o débito é semeado direto
+// no repositório/extrato — exatamente o estado que a migração deixa (§4.1 coluna "legacy").
+async function seedLegacy(
+  harness: ResponsibleHarness,
+  options: { responsibleOperatorProfileId?: string; custoReal?: number },
+): Promise<Damage> {
+  return harness.repository.create({
+    tenantId: TENANT,
+    vehicleId: VEHICLE_V,
+    data: new Date("2026-06-01T10:00:00.000Z"),
+    gravidade: "moderada",
+    descricao: "Dano legado da migração",
+    status: "registrado",
+    discountStatus: "legacy",
+    responsibleOperatorProfileId: options.responsibleOperatorProfileId,
+    custoReal: options.custoReal,
+    createdBy: managerActor.userId,
+    updatedBy: managerActor.userId,
+  });
+}
 
-test("[DANO-01] responsável + valor → débito parcelado (damage/debit, amount = valor REAL)", async () => {
+async function seedLegacyDebit(
+  harness: ResponsibleHarness,
+  damageId: string,
+  profileId: string,
+  amount: number,
+  installmentTotal: number,
+): Promise<void> {
+  await harness.statementService.createForSource(managerActor, {
+    operatorProfileId: profileId,
+    entryType: "damage",
+    direction: "debit",
+    sourceType: "damage",
+    sourceId: damageId,
+    amount,
+    installmentTotal,
+    firstDueDate: new Date("2026-07-01T10:00:00.000Z"),
+    description: "Dano em viatura (moderada)",
+  });
+}
+
+function chargeTerms(): Record<string, unknown> {
+  return {
+    client_action_id: randomUUID(),
+    decision: "charge",
+    amount: 300,
+    installment_total: 1,
+    first_due_date: "2026-07-01T10:00:00.000Z",
+  };
+}
+
+// ---------- DANO-01: rail do extrato (reusa PR-07) — salvar não lança; a decisão charge lança ----------
+
+test("[DANO-01] responsável + valor → pending, proposta gravada, zero débito; débito só depois de charge", async () => {
   const { service, statementService, profileId } = await buildResponsibleHarness();
   const created = await service.create(
     managerActor,
     baseBody({ custo_real: 300, responsible_operator_profile_id: profileId, responsible_amount: 300, responsible_installment_total: 3 }),
   );
   assert.equal(created.responsibleOperatorProfileId, profileId);
+  // Salvar/`pending` NÃO lança no extrato: a proposta fica gravada e o débito é zero (sem a regra, débito no salvar).
+  assert.equal(created.discountStatus, "pending");
+  assert.equal(created.discountProposedAmount, 300);
+  assert.equal(created.discountProposedInstallments, 3);
+  assert.equal((await statementService.findActiveBySource(managerActor, "damage", created.id)).length, 0);
 
+  // A decisão charge (OUTRO ator) cria o débito parcelado; amount = valor DECIDIDO (nunca fabricado).
+  const decided = await service.decideDiscount(approverActor, created.id, {
+    client_action_id: randomUUID(),
+    decision: "charge",
+    amount: 300,
+    installment_total: 3,
+    first_due_date: "2026-07-01T10:00:00.000Z",
+  });
+  assert.equal(decided.damage.discountStatus, "approved");
   const entries = await statementService.findActiveBySource(managerActor, "damage", created.id);
   assert.equal(entries.length, 3);
   assert.equal(entries[0]?.entryType, "damage");
@@ -121,7 +199,7 @@ test("[DANO-01] responsável + valor → débito parcelado (damage/debit, amount
   assert.equal(
     entries.reduce((sum, entry) => Math.round((sum + entry.amount) * 100) / 100, 0),
     300,
-    "Σparcelas = valor REAL do desconto (nunca fabricado)",
+    "Σparcelas = valor DECIDIDO do desconto (nunca fabricado)",
   );
 });
 
@@ -131,8 +209,23 @@ test("[DANO-01] reprocessar a MESMA fonte não duplica (idempotente por origem, 
     managerActor,
     baseBody({ custo_real: 100, responsible_operator_profile_id: profileId, responsible_amount: 100 }),
   );
-  // PATCH re-atribuindo o MESMO responsável + valor é no-op (não recria).
-  await service.update(managerActor, created.id, { responsible_operator_profile_id: profileId, responsible_amount: 100 });
+  const actionId = randomUUID();
+  await service.decideDiscount(approverActor, created.id, {
+    client_action_id: actionId,
+    decision: "charge",
+    amount: 100,
+    installment_total: 1,
+    first_due_date: "2026-07-01T10:00:00.000Z",
+  });
+  // Replay do MESMO client_action_id + MESMA decisão é no-op (não recria o extrato).
+  const replayed = await service.decideDiscount(approverActor, created.id, {
+    client_action_id: actionId,
+    decision: "charge",
+    amount: 100,
+    installment_total: 1,
+    first_due_date: "2026-07-01T10:00:00.000Z",
+  });
+  assert.equal(replayed.damage.discountStatus, "approved");
   assert.equal((await statementService.findActiveBySource(managerActor, "damage", created.id)).length, 1);
 });
 
@@ -144,12 +237,21 @@ test("[DANO-04] desconto PARCIAL (responsible_amount < custo_real) é permitido"
     managerActor,
     baseBody({ custo_real: 500, responsible_operator_profile_id: profileId, responsible_amount: 250 }),
   );
+  assert.equal(created.discountProposedAmount, 250);
+  const decided = await service.decideDiscount(approverActor, created.id, {
+    client_action_id: randomUUID(),
+    decision: "charge",
+    amount: 250,
+    installment_total: 1,
+    first_due_date: "2026-07-01T10:00:00.000Z",
+  });
+  assert.equal(decided.damage.discountStatus, "approved");
   const entries = await statementService.findActiveBySource(managerActor, "damage", created.id);
   assert.equal(entries.length, 1);
   assert.equal(entries[0]?.amount, 250, "cobra só o valor parcial (250 de 500)");
 });
 
-test("[DANO-04] responsible_amount > custo_real → 422 responsible_amount_exceeds_total", async () => {
+test("[DANO-04] responsible_amount > custo_real → 422 responsible_amount_exceeds_total (POST)", async () => {
   const { service, profileId } = await buildResponsibleHarness();
   await assert.rejects(
     () => service.create(managerActor, baseBody({ custo_real: 200, responsible_operator_profile_id: profileId, responsible_amount: 500 })),
@@ -162,10 +264,46 @@ test("[DANO-04] responsible_amount > custo_real → 422 responsible_amount_excee
   );
 });
 
-test("[DANO-04] cobrar sem custo_real → 422 damage_total_required", async () => {
+test("[DANO-04] decisão charge com amount > custo_real → 422 responsible_amount_exceeds_total", async () => {
+  const { service, profileId } = await buildResponsibleHarness();
+  const created = await service.create(
+    managerActor,
+    baseBody({ custo_real: 200, responsible_operator_profile_id: profileId, responsible_amount: 200 }),
+  );
+  await assert.rejects(
+    () => service.decideDiscount(approverActor, created.id, { ...chargeTerms(), amount: 500 }),
+    (error: unknown) => {
+      const err = error as { statusCode?: number; reason?: string };
+      assert.equal(err.statusCode, 422);
+      assert.equal(err.reason, "responsible_amount_exceeds_total");
+      return true;
+    },
+  );
+});
+
+test("[DANO-04] cobrar sem custo_real → 422 damage_total_required (POST)", async () => {
   const { service, profileId } = await buildResponsibleHarness();
   await assert.rejects(
     () => service.create(managerActor, baseBody({ responsible_operator_profile_id: profileId, responsible_amount: 100 })),
+    (error: unknown) => {
+      const err = error as { statusCode?: number; reason?: string };
+      assert.equal(err.statusCode, 422);
+      assert.equal(err.reason, "damage_total_required");
+      return true;
+    },
+  );
+});
+
+test("[DANO-04] decisão charge sem custo_real → 422 damage_total_required", async () => {
+  const { service, profileId } = await buildResponsibleHarness();
+  // Motorista SEM custo_real e SEM proposta existe como `pending` (identificação-só); o valor total é exigido
+  // só quando há dinheiro a cobrar — repetido na decisão charge.
+  const created = await service.create(
+    managerActor,
+    baseBody({ responsible_operator_profile_id: profileId }),
+  );
+  await assert.rejects(
+    () => service.decideDiscount(approverActor, created.id, chargeTerms()),
     (error: unknown) => {
       const err = error as { statusCode?: number; reason?: string };
       assert.equal(err.statusCode, 422);
@@ -188,70 +326,76 @@ test("[DANO-04] responsible_amount <= 0 → 422 invalid_responsible_amount", asy
   );
 });
 
-test("[DANO-04] responsável SEM valor → identificação-só (sem efeito no extrato)", async () => {
+test("[DANO-04] responsável SEM valor → pending sem proposta; zero débito", async () => {
   const { service, statementService, profileId } = await buildResponsibleHarness();
   const created = await service.create(managerActor, baseBody({ custo_real: 300, responsible_operator_profile_id: profileId }));
   assert.equal(created.responsibleOperatorProfileId, profileId);
+  assert.equal(created.discountStatus, "pending");
+  assert.equal(created.discountProposedAmount, undefined);
   assert.equal((await statementService.findActiveBySource(managerActor, "damage", created.id)).length, 0);
 });
 
-// ---------- DANO-02: reversão / troca ----------
+// ---------- DANO-02: reversão / troca (SÓ para dano legacy — débito só nasce na decisão) ----------
 
-test("[DANO-02] limpar o responsável retira o débito do extrato (reversível)", async () => {
-  const { service, statementService, profileId } = await buildResponsibleHarness();
-  const created = await service.create(
-    managerActor,
-    baseBody({ custo_real: 100, responsible_operator_profile_id: profileId, responsible_amount: 100 }),
-  );
-  assert.equal((await statementService.findActiveBySource(managerActor, "damage", created.id)).length, 1);
+test("[DANO-02] limpar o responsável retira o débito do extrato (reversível, legacy)", async () => {
+  const harness = await buildResponsibleHarness();
+  const legacy = await seedLegacy(harness, { responsibleOperatorProfileId: harness.profileId, custoReal: 100 });
+  await seedLegacyDebit(harness, legacy.id, harness.profileId, 100, 1);
+  assert.equal((await harness.statementService.findActiveBySource(managerActor, "damage", legacy.id)).length, 1);
 
-  const cleared = await service.update(managerActor, created.id, { responsible_operator_profile_id: null });
+  const cleared = await harness.service.update(managerActor, legacy.id, { responsible_operator_profile_id: null });
   assert.equal(cleared.responsibleOperatorProfileId, undefined);
-  assert.equal((await statementService.findActiveBySource(managerActor, "damage", created.id)).length, 0);
+  assert.equal((await harness.statementService.findActiveBySource(managerActor, "damage", legacy.id)).length, 0);
 });
 
-test("[DANO-02] trocar o responsável remove o débito anterior e cria o do novo", async () => {
-  const { service, statementService, profileId } = await buildResponsibleHarness();
+test("[DANO-02] trocar o responsável remove o débito anterior e NÃO cria outro (vai a pending)", async () => {
+  const harness = await buildResponsibleHarness();
   const profile2 = await createMemoryOperatorProfileService().create(managerActor, {
     user_id: randomUUID(),
     full_name: "Segundo Profissional",
   });
-  const created = await service.create(
-    managerActor,
-    baseBody({ custo_real: 200, responsible_operator_profile_id: profileId, responsible_amount: 200 }),
-  );
-  const before = await statementService.findActiveBySource(managerActor, "damage", created.id);
+  const legacy = await seedLegacy(harness, { responsibleOperatorProfileId: harness.profileId, custoReal: 200 });
+  await seedLegacyDebit(harness, legacy.id, harness.profileId, 200, 1);
+  const before = await harness.statementService.findActiveBySource(managerActor, "damage", legacy.id);
   const groupBefore = before[0]?.groupId;
+  assert.ok(groupBefore, "débito legado existe antes da troca");
 
-  const changed = await service.update(managerActor, created.id, { responsible_operator_profile_id: profile2.id, responsible_amount: 150 });
+  const changed = await harness.service.update(managerActor, legacy.id, {
+    responsible_operator_profile_id: profile2.id,
+    responsible_amount: 150,
+  });
   assert.equal(changed.responsibleOperatorProfileId, profile2.id);
+  assert.equal(changed.discountStatus, "pending", "trocar nunca cria débito — vai a pending (proposta guardada)");
+  assert.equal(changed.discountProposedAmount, 150);
 
-  const after = await statementService.findActiveBySource(managerActor, "damage", created.id);
-  assert.equal(after.length, 1);
-  assert.equal(after[0]?.operatorProfileId, profile2.id);
-  assert.equal(after[0]?.amount, 150);
-  assert.notEqual(after[0]?.groupId, groupBefore, "novo lançamento = novo group_id");
+  const after = await harness.statementService.findActiveBySource(managerActor, "damage", legacy.id);
+  assert.equal(after.length, 0, "o débito legado é retirado e NENHUM novo é criado pela troca");
 });
 
 test("[DANO-02] limpar responsável sem débito ativo é no-op (não lança)", async () => {
-  const { service, statementService, profileId } = await buildResponsibleHarness();
-  // responsável setado SEM valor (sem débito). Limpar não deve falhar.
-  const created = await service.create(managerActor, baseBody({ custo_real: 100, responsible_operator_profile_id: profileId }));
-  const cleared = await service.update(managerActor, created.id, { responsible_operator_profile_id: null });
+  const harness = await buildResponsibleHarness();
+  const legacy = await seedLegacy(harness, { responsibleOperatorProfileId: harness.profileId, custoReal: 100 });
+  const cleared = await harness.service.update(managerActor, legacy.id, { responsible_operator_profile_id: null });
   assert.equal(cleared.responsibleOperatorProfileId, undefined);
-  assert.equal((await statementService.findActiveBySource(managerActor, "damage", created.id)).length, 0);
+  assert.equal((await harness.statementService.findActiveBySource(managerActor, "damage", legacy.id)).length, 0);
 });
 
-// ---------- DANO-03: trava (D-Ω4C-DANO-TRAVA) ----------
+// ---------- DANO-03: trava (D-Ω4C-DANO-TRAVA) — sobre dano `approved` com débito ativo ----------
+
+async function createApprovedDamage(harness: ResponsibleHarness): Promise<string> {
+  const created = await harness.service.create(
+    managerActor,
+    baseBody({ custo_real: 300, responsible_operator_profile_id: harness.profileId, responsible_amount: 300 }),
+  );
+  await harness.service.decideDiscount(approverActor, created.id, chargeTerms());
+  return created.id;
+}
 
 test("[DANO-03] trava: desativar o dano (is_active=false) com débito ativo → 409 damage_statement_locked", async () => {
-  const { service, profileId } = await buildResponsibleHarness();
-  const created = await service.create(
-    managerActor,
-    baseBody({ custo_real: 300, responsible_operator_profile_id: profileId, responsible_amount: 300 }),
-  );
+  const harness = await buildResponsibleHarness();
+  const id = await createApprovedDamage(harness);
   await assert.rejects(
-    () => service.update(managerActor, created.id, { is_active: false }),
+    () => harness.service.update(managerActor, id, { is_active: false }),
     (error: unknown) => {
       const err = error as { statusCode?: number; reason?: string };
       assert.equal(err.statusCode, 409);
@@ -262,13 +406,10 @@ test("[DANO-03] trava: desativar o dano (is_active=false) com débito ativo → 
 });
 
 test("[DANO-03] trava: editar custo_real com débito ativo → 409 damage_statement_locked", async () => {
-  const { service, profileId } = await buildResponsibleHarness();
-  const created = await service.create(
-    managerActor,
-    baseBody({ custo_real: 300, responsible_operator_profile_id: profileId, responsible_amount: 300 }),
-  );
+  const harness = await buildResponsibleHarness();
+  const id = await createApprovedDamage(harness);
   await assert.rejects(
-    () => service.update(managerActor, created.id, { custo_real: 400 }),
+    () => harness.service.update(managerActor, id, { custo_real: 400 }),
     (error: unknown) => {
       const err = error as { statusCode?: number; reason?: string };
       assert.equal(err.statusCode, 409);
@@ -279,17 +420,15 @@ test("[DANO-03] trava: editar custo_real com débito ativo → 409 damage_statem
 });
 
 test("[DANO-03] campos NÃO-financeiros permanecem editáveis com débito ativo", async () => {
-  const { service, profileId } = await buildResponsibleHarness();
-  const created = await service.create(
-    managerActor,
-    baseBody({ custo_real: 300, responsible_operator_profile_id: profileId, responsible_amount: 300 }),
-  );
-  const updated = await service.update(managerActor, created.id, {
+  const harness = await buildResponsibleHarness();
+  const id = await createApprovedDamage(harness);
+  const updated = await harness.service.update(managerActor, id, {
     descricao: "Descrição revisada",
     tipo: "external",
     objeto: "Retrovisor",
     analise_interna: "Nota interna",
   });
+  assert.equal(updated.discountStatus, "approved");
   assert.equal(updated.descricao, "Descrição revisada");
   assert.equal(updated.tipo, "external");
   assert.equal(updated.objeto, "Retrovisor");
@@ -297,30 +436,25 @@ test("[DANO-03] campos NÃO-financeiros permanecem editáveis com débito ativo"
 });
 
 test("[DANO-03] custo_real IGUAL (no-op) não dispara a trava", async () => {
-  const { service, profileId } = await buildResponsibleHarness();
-  const created = await service.create(
-    managerActor,
-    baseBody({ custo_real: 300, responsible_operator_profile_id: profileId, responsible_amount: 300 }),
-  );
-  const updated = await service.update(managerActor, created.id, { custo_real: 300, descricao: "ok" });
+  const harness = await buildResponsibleHarness();
+  const id = await createApprovedDamage(harness);
+  const updated = await harness.service.update(managerActor, id, { custo_real: 300, descricao: "ok" });
   assert.equal(updated.custoReal, 300);
   assert.equal(updated.descricao, "ok");
 });
 
 test("[DANO-02] removeForSource com parcela liquidada (settled) → 409 statement_entry_locked", async () => {
-  const { service, statementService, statementRepo, profileId } = await buildResponsibleHarness();
-  const created = await service.create(
-    managerActor,
-    baseBody({ custo_real: 500, responsible_operator_profile_id: profileId, responsible_amount: 500, responsible_installment_total: 2 }),
-  );
-  const entries = await statementService.findActiveBySource(managerActor, "damage", created.id);
+  const harness = await buildResponsibleHarness();
+  const legacy = await seedLegacy(harness, { responsibleOperatorProfileId: harness.profileId, custoReal: 500 });
+  await seedLegacyDebit(harness, legacy.id, harness.profileId, 500, 2);
+  const entries = await harness.statementService.findActiveBySource(managerActor, "damage", legacy.id);
   assert.equal(entries.length, 2);
   // Fixture PR-03: liquida a 1ª parcela (a transição real pending→settled é da folha PR-14/15).
-  assert.equal(statementRepo.settleInstallmentForTests(TENANT, entries[0]!.groupId, 1), true);
+  assert.equal(harness.statementRepo.settleInstallmentForTests(TENANT, entries[0]!.groupId, 1), true);
 
   // Limpar o responsável tenta removeForSource → parcela settled → 409 (RN-EXT-01).
   await assert.rejects(
-    () => service.update(managerActor, created.id, { responsible_operator_profile_id: null }),
+    () => harness.service.update(managerActor, legacy.id, { responsible_operator_profile_id: null }),
     (error: unknown) => {
       const err = error as { statusCode?: number; reason?: string };
       assert.equal(err.statusCode, 409);
@@ -366,6 +500,13 @@ test("[DANO-06] DETAIL DTO deriva statementDebit agregado + disposition; nunca e
     managerActor,
     baseBody({ custo_real: 400, responsible_operator_profile_id: profileId, responsible_amount: 400, responsible_installment_total: 2 }),
   );
+  await service.decideDiscount(approverActor, created.id, {
+    client_action_id: randomUUID(),
+    decision: "charge",
+    amount: 400,
+    installment_total: 2,
+    first_due_date: "2026-07-01T10:00:00.000Z",
+  });
   const detail = await service.getWithAttachments(managerActor, created.id);
   const dto = toDamageDetailDto(detail) as Record<string, unknown>;
 
@@ -384,7 +525,7 @@ test("[DANO-06] DETAIL DTO deriva statementDebit agregado + disposition; nunca e
 
 test("[DANO-06] DETAIL DTO: statementDebit null + disposition 'none' sem responsável", async () => {
   const { service } = await buildResponsibleHarness();
-  const created = await service.create(managerActor, baseBody({ custo_real: 100 }));
+  const created = await service.create(managerActor, baseBody({ custo_real: 100, in_garage: true }));
   const detail = await service.getWithAttachments(managerActor, created.id);
   const dto = toDamageDetailDto(detail) as Record<string, unknown>;
   assert.equal(dto.disposition, "none");

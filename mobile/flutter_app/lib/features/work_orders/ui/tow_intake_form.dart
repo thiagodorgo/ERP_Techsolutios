@@ -8,8 +8,7 @@ import '../domain/tow_intake_draft.dart';
 
 /// Pré-entrada do guincheiro — fatia 03b (B-LEG-M10-03, R5).
 ///
-/// UM layout só para a coleta do intake: sem aparências A/B/C e sem consulta a
-/// `AppAppearance`/`screenAppearanceProvider`. Cores, tipografia, superfícies,
+/// UM layout só para a coleta do intake. Cores, tipografia, superfícies,
 /// bordas e estados vêm de `Theme.of(context)`; nenhuma paleta concreta é
 /// escolhida aqui. A validação usa `TowIntakeDraft.missingFields` (CA-R5-10).
 class TowIntakeForm extends StatefulWidget {

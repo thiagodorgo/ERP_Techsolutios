@@ -103,12 +103,29 @@ export async function runFleetAlerts(context: RunFleetAlertsContext): Promise<Fl
     createDefaultInventoryRepository(),
   ]);
 
+  const { createDefaultFleetAlertsEffectiveOdometerResolver } = await import(
+    "../maintenance-orders/maintenance-order.fleet-odometer.js"
+  );
+  const resolveEffectiveOdometerByVehicle = await createDefaultFleetAlertsEffectiveOdometerResolver(
+    context.tenantId,
+    async (vehicleIds) => {
+      const manual = new Map<string, number>();
+      for (const vehicleId of vehicleIds) {
+        const value = await maintenanceRepository.maxOdometerForVehicle(context.tenantId, vehicleId);
+        if (value !== undefined) manual.set(vehicleId, value);
+      }
+
+      return manual;
+    },
+  );
+
   const maintenance = await runMaintenanceDueNotifications({
     tenantId: context.tenantId,
     repository: maintenanceRepository,
     notificationService,
     recipientUserIds: context.recipientUserIds,
     now,
+    resolveEffectiveOdometerByVehicle,
   });
 
   const fines = await runFineDueNotifications({
