@@ -69,7 +69,11 @@ export class PrismaAuthorityRemovalTrackingRepository implements AuthorityRemova
              WHERE receipt.tenant_id = d.tenant_id
                AND receipt.vehicle_id = d.tow_vehicle_id
                AND l.operator_user_id = d.operator_user_id
-               AND (d.accepted_at IS NULL OR receipt.fix_time >= d.accepted_at)
+               -- G-ISO985-01: só a janela do despacho desta remoção (aceito → fim); sem aceite, sem posição.
+               AND d.accepted_at IS NOT NULL
+               AND receipt.fix_time >= d.accepted_at
+               AND (LEAST(d.completed_at, d.cancelled_at, d.failed_at) IS NULL
+                    OR receipt.fix_time <= LEAST(d.completed_at, d.cancelled_at, d.failed_at))
              ORDER BY receipt.fix_time DESC, receipt.id DESC
              LIMIT 1
           ) loc ON true

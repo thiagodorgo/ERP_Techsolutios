@@ -72,7 +72,9 @@ export class AuthorityRemovalTrackingService {
 }
 
 function toTrackingView(record: RemovalTrackingRecord, nowMs: number): RemovalTrackingView {
-  const hasPosition = record.latitude !== null && record.longitude !== null;
+  // G-ISO985-01 / contrato 6: despacho terminal encerra o acompanhamento — o status fica, a posição e o tempo não.
+  const terminal = TERMINAL_DISPATCH_STATUSES.has(record.status);
+  const hasPosition = !terminal && record.latitude !== null && record.longitude !== null;
   const hasYard = record.yardLatitude !== null && record.yardLongitude !== null;
   const distanceKm = hasPosition && hasYard
     ? haversineMeters(
@@ -82,7 +84,7 @@ function toTrackingView(record: RemovalTrackingRecord, nowMs: number): RemovalTr
     : null;
   return {
     status: record.status,
-    terminal: TERMINAL_DISPATCH_STATUSES.has(record.status),
+    terminal,
     driverLabel: record.driverLabel,
     towVehicleLabel: record.towVehicleLabel,
     position: hasPosition ? { latitude: record.latitude!, longitude: record.longitude! } : null,
