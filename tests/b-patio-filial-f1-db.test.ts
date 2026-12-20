@@ -7,7 +7,7 @@ import test, { after } from "node:test";
 import type { PrismaClient } from "@prisma/client";
 
 import { createPrismaClient } from "../src/database/pg-connection.js";
-import { RlsPrismaYardRepository } from "../src/modules/yard/yard-prisma.repository.js";
+import { PrismaYardRepository, RlsPrismaYardRepository } from "../src/modules/yard/yard-prisma.repository.js";
 import { YardService } from "../src/modules/yard/yard.service.js";
 import { YardError, type YardActorContext } from "../src/modules/yard/yard.types.js";
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
@@ -130,12 +130,81 @@ if (!connectionString) {
   });
 }
 
+// A1 da junta do #1006: o T-03-db roda sob RLS, que esconde B mesmo sem o filtro explícito `tenant_id`. Este teste
+// roda o repositório SEM a camada RLS, na conexão de bypass (superusuário), e prova que o filtro do próprio
+// `findBranchForYard` isola a organização: filial, setor e filial inativa de B dão o MESMO 422 que um id aleatório.
+if (connectionString) {
+  const bypass = createPrismaClient(connectionString);
+  const tenantIds: string[] = [];
+  after(async () => {
+    try {
+      if (tenantIds.length > 0) {
+        await bypass.yard.deleteMany({ where: { tenant_id: { in: tenantIds } } });
+        await bypass.branch.deleteMany({ where: { tenant_id: { in: tenantIds } } });
+        await bypass.tenant.deleteMany({ where: { id: { in: tenantIds } } });
+      }
+    } finally {
+      await bypass.$disconnect();
+    }
+  });
+
+  test("T-03b-db · CA-03 · F1-db: sem RLS (conexão de bypass), findBranchForYard não lê filial de outra organização e o 422 não revela tipo nem situação", async () => {
+    const fx = await createFixtures(bypass);
+    tenantIds.push(fx.tenantA, fx.tenantB);
+    const attrs = await bypass.$queryRawUnsafe<Array<{ bypass: boolean }>>(
+      `SELECT (rolsuper OR rolbypassrls) AS bypass FROM pg_roles WHERE rolname = current_user`,
+    );
+    assert.deepEqual(attrs, [{ bypass: true }], "a conexão do teste contorna a RLS (só o filtro do repositório isola)");
+
+    const repository = new PrismaYardRepository(bypass);
+    for (const id of [fx.filialB, fx.setorB, fx.inativaB]) {
+      assert.equal(await repository.findBranchForYard(fx.tenantA, id), undefined, "filial de B invisível para A");
+    }
+    assert.equal((await repository.findBranchForYard(fx.tenantA, fx.filialA))?.id, fx.filialA, "controle: a filial de A é lida");
+
+    const service = new YardService(repository);
+    const actorA: YardActorContext = {
+      tenantId: fx.tenantA,
+      userId: randomUUID(),
+      roles: ["manager"],
+      permissions: ["yard:read", "yard:create", "yard:update"],
+    };
+    const bodyOf = async (run: () => Promise<unknown>) => {
+      try {
+        await run();
+      } catch (error) {
+        assert.ok(error instanceof YardError, `esperado YardError, veio ${String(error)}`);
+        return { status: error.statusCode, code: error.code, reason: error.reason, message: error.message };
+      }
+      return { status: 201 };
+    };
+    const before = await bypass.yard.count({ where: { tenant_id: { in: [fx.tenantA, fx.tenantB] } } });
+    const random = await bodyOf(() => service.create(actorA, { name: "Aleatória", address: "Rua", branch_id: randomUUID() }));
+    assert.deepEqual(random, {
+      status: 422,
+      code: "YARD_BRANCH_INVALID",
+      reason: "invalid_branch_reference",
+      message: "The referenced branch does not exist for this tenant.",
+    });
+    for (const id of [fx.filialB, fx.setorB, fx.inativaB]) {
+      assert.deepEqual(await bodyOf(() => service.create(actorA, { name: "Vaza?", address: "Rua", branch_id: id })), random, "criar: mesmo corpo do id aleatório");
+      assert.deepEqual(await bodyOf(() => service.update(actorA, fx.yardA, { branch_id: id })), random, "editar: mesmo corpo do id aleatório");
+    }
+    assert.equal(await bypass.yard.count({ where: { tenant_id: { in: [fx.tenantA, fx.tenantB] } } }), before, "nada gravado");
+    const yardA = await bypass.yard.findUniqueOrThrow({ where: { id: fx.yardA }, select: { branch_id: true } });
+    assert.equal(yardA.branch_id, fx.filialA, "a filial do pátio de A não mudou");
+  });
+}
+
 async function createFixtures(admin: PrismaClient) {
   const suffix = randomUUID().replaceAll("-", "").slice(0, 12);
   const tenantA = await admin.tenant.create({ data: { name: `Filial obrigatória A-${suffix}`, slug: `pfo-a-${suffix}` } });
   const tenantB = await admin.tenant.create({ data: { name: `Filial obrigatória B-${suffix}`, slug: `pfo-b-${suffix}` } });
   const filialA = await insertFilialSql(admin, tenantA.id);
   const filialB = await insertFilialSql(admin, tenantB.id);
+  // Em B, um Setor e uma Filial inativa: a leitura de A não pode revelar o tipo nem a situação deles.
+  const setorB = await insertFilialSql(admin, tenantB.id, { kind: "SETOR" });
+  const inativaB = await insertFilialSql(admin, tenantB.id, { status: "inactive" });
   // Em A também um Setor e uma Filial inativa (o plano pede as duas na semente; o tipo/situação é coberto no T-04).
   await insertFilialSql(admin, tenantA.id, { kind: "SETOR" });
   await insertFilialSql(admin, tenantA.id, { status: "inactive" });
@@ -145,5 +214,5 @@ async function createFixtures(admin: PrismaClient) {
   const yardB = await admin.yard.create({
     data: { tenant_id: tenantB.id, branch_id: filialB, name: "Pátio B", address: "Endereço sintético" },
   });
-  return { tenantA: tenantA.id, tenantB: tenantB.id, filialA, filialB, yardA: yardA.id, yardB: yardB.id };
+  return { tenantA: tenantA.id, tenantB: tenantB.id, filialA, filialB, setorB, inativaB, yardA: yardA.id, yardB: yardB.id };
 }
