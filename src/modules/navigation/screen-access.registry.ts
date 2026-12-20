@@ -34,6 +34,7 @@ const NAVIGATION_SCREENS = flattenNavigation(NAVIGATION_REGISTRY).map((item) => 
 // O teste do catálogo compara esta lista com App.tsx e falha quando uma nova tela nasce sem classificação.
 const ROUTE_ONLY_SCREENS: readonly ScreenAccessEntry[] = [
   screen("platform.overview", "/platform/overview", ["platform:health:read"]),
+  screen("platform.dashboard", "/platform/dashboard", ["platform:dashboard:read"]),
   screen("platform.tenants", "/platform/tenants", ["platform:tenants:read"], [
     "GET /api/v1/platform/tenants",
     "POST /api/v1/platform/tenants",
