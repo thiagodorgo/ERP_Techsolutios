@@ -409,10 +409,10 @@ test("deep-link carrega e seleciona título fora da primeira página", async () 
   assert.deepEqual(adapted.filter((t) => titleMatchesTarget(t, `titulo:${TITLE_ID}`)).map((t) => t.id), [TITLE_ID]);
 
   const url = `/finance?aba=rec&filtro=titulo:${TITLE_ID}`;
-  // A e C: a lista do servidor NÃO tem o título (está além das 100 primeiras); a leitura pontual o traz. A aparência B
-  // filtra os títulos em aberto dentro de `FinanceiroViewB.tsx`, arquivo fora do escopo deste bloco: o recebimento da
-  // quitação nasce pago e ali não aparece. Registrado como pergunta ao orquestrador (diário devquit-claude-2210, PAUSA-PERGUNTA).
-  for (const appearance of ["A", "C"] as const) {
+  // A, B e C: a lista do servidor NÃO tem o título (está além das 100 primeiras); a leitura pontual o traz. O recebimento
+  // da quitação nasce PAGO: nenhuma aparência pode esconder o título indicado por estar baixado (CA-03; a B entrou pela
+  // emenda do orquestrador de 20/12 02:45Z).
+  for (const appearance of APPEARANCES) {
     const view = await mountFinance({
       url,
       appearance,
