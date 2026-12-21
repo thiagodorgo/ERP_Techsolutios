@@ -427,12 +427,11 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
     const existingReversal = this.reversals.find((item) => item.tenantId === input.tenantId
       && item.actorUserId === input.actorUserId && item.clientActionId === input.clientActionId);
     if (existingReversal) {
-      if (existingReversal.requestHash !== input.requestHash) {
+      const replayRelease = this.releases.find((item) => item.tenantId === input.tenantId && item.id === existingReversal.releaseId);
+      if (existingReversal.requestHash !== input.requestHash || replayRelease?.processId !== input.processId) {
         throw new ReleaseError(409, "RELEASE_CONFLICT", "revert_client_action_payload_mismatch", "The client action was already used with different data.");
       }
-      const replayIndex = this.releases.findIndex((item) => item.tenantId === input.tenantId && item.id === existingReversal.releaseId);
-      if (replayIndex < 0) throw new ReleaseError(404, "RELEASE_NOT_FOUND", "release_not_found", "The release was not found for this tenant.");
-      return { release: this.releases[replayIndex], checks: this.checksFor(input.tenantId, existingReversal.releaseId) };
+      return { release: replayRelease, checks: this.checksFor(input.tenantId, existingReversal.releaseId) };
     }
     const index = this.requireActiveIndex(input.tenantId, input.releaseId);
     const release = this.releases[index];
@@ -450,6 +449,11 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
       throw new ReleaseError(409, "RELEASE_CONFLICT", "release_already_revoked", "This authority decision has already been revoked.");
     }
     await assertMemoryFiscalRito(input.tenantId, input.processId); // D7_RELEASE_REVERT
+    const concurrentReversal = this.reversals.find((item) => item.tenantId === input.tenantId
+      && item.actorUserId === input.actorUserId && item.clientActionId === input.clientActionId);
+    if (concurrentReversal) {
+      throw new ReleaseError(409, "RELEASE_CONFLICT", "revert_client_action_payload_mismatch", "The client action was already used with different data.");
+    }
     const now = new Date();
     this.reversals.push({
       id: randomUUID(),
