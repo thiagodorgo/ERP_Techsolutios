@@ -1,0 +1,127 @@
+import type { Express } from "express";
+
+import { createApp } from "./app.js";
+import { env } from "./config/env.js";
+import { createPortalApp } from "./portal-app.js";
+import type { ICoreSaasService } from "./modules/core-saas/services/core-saas-service.interface.js";
+import { createAuthorityMobileRouter } from "./modules/authority/index.js";
+import {
+  AuthorityMobileAuthService,
+  type AuthorityMobileAuthService as AuthorityMobileAuthServiceType,
+} from "./modules/authority/authority-mobile-auth.js";
+import type { AuthorityCredentialLoginPort } from "./modules/authority/authority-credential.repository.js";
+import { getMemoryAuthorityCredentialRepository } from "./modules/authority/authority-credential.repository.js";
+import {
+  InMemoryAuthorityMobileSessionRepository,
+  PrismaAuthorityMobileSessionRepository,
+  type AuthorityMobileSessionRepository,
+} from "./modules/authority/authority-mobile-session.repository.js";
+import type { ScryptParams } from "./modules/authority/authority-password.js";
+import {
+  AntiAbuse,
+  AUTHORITY_ANTI_ABUSE_DEFAULTS,
+  createPrismaPortalAccessLogRepository,
+  InMemoryChallengeStore,
+  InMemoryPortalAccessLogRepository,
+  POW_DEFAULT_TTL_MS,
+  type ChallengeStore,
+  type PortalAccessLogRepository,
+} from "./modules/portal-shared/index.js";
+
+const AUTHORITY_MIN_LATENCY_MS = 250;
+const AUTHORITY_LOCK_THRESHOLD = 5;
+const AUTHORITY_LOCK_DURATION_MS = 15 * 60 * 1000;
+
+export type ComposeRuntimeAppsDeps = {
+  readonly sessionSecret?: string;
+  readonly tenantId?: string;
+  readonly logSecret?: string;
+  readonly credentials?: AuthorityCredentialLoginPort;
+  readonly accessLog?: PortalAccessLogRepository;
+  readonly sessionStore?: AuthorityMobileSessionRepository;
+  readonly antiAbuse?: AntiAbuse;
+  readonly challengeStore?: ChallengeStore;
+  readonly minLatencyMs?: number;
+  readonly challengeTtlMs?: number;
+  readonly lockThreshold?: number;
+  readonly lockDurationMs?: number;
+  readonly sessionTtlSeconds?: number;
+  readonly scryptParams?: ScryptParams;
+  readonly now?: () => number;
+};
+
+async function buildAccessLog(deps: ComposeRuntimeAppsDeps): Promise<PortalAccessLogRepository> {
+  if (deps.accessLog) return deps.accessLog;
+  if (env.CORE_SAAS_PERSISTENCE === "prisma") {
+    return createPrismaPortalAccessLogRepository();
+  }
+  return new InMemoryPortalAccessLogRepository();
+}
+
+async function buildCredentials(deps: ComposeRuntimeAppsDeps): Promise<AuthorityCredentialLoginPort> {
+  if (deps.credentials) return deps.credentials;
+  if (env.CORE_SAAS_PERSISTENCE === "prisma") {
+    const { createPrismaAuthorityCredentialRepository } = await import(
+      "./modules/authority/authority-credential.repository.js"
+    );
+    return createPrismaAuthorityCredentialRepository();
+  }
+  return getMemoryAuthorityCredentialRepository();
+}
+
+async function buildSessionStore(deps: ComposeRuntimeAppsDeps): Promise<AuthorityMobileSessionRepository> {
+  if (deps.sessionStore) return deps.sessionStore;
+  if (env.CORE_SAAS_PERSISTENCE === "prisma") {
+    const { prisma } = await import("./database/prisma.js");
+    return new PrismaAuthorityMobileSessionRepository(prisma);
+  }
+  return new InMemoryAuthorityMobileSessionRepository();
+}
+
+function composeMobileAuthServiceGetter(
+  deps: ComposeRuntimeAppsDeps,
+): (() => Promise<AuthorityMobileAuthServiceType>) | undefined {
+  const secret = deps.sessionSecret ?? env.PORTAL_AUTHORITY_MOBILE_SESSION_SECRET;
+  if (!secret) return undefined;
+
+  let instance: Promise<AuthorityMobileAuthServiceType> | undefined;
+  return async () => {
+    instance ??= (async () => {
+      const [credentials, accessLog, sessionStore] = await Promise.all([
+        buildCredentials(deps),
+        buildAccessLog(deps),
+        buildSessionStore(deps),
+      ]);
+      return new AuthorityMobileAuthService({
+        tenantId: deps.tenantId ?? env.PORTAL_TENANT_ID,
+        credentials,
+        accessLog,
+        antiAbuse: deps.antiAbuse ?? new AntiAbuse(AUTHORITY_ANTI_ABUSE_DEFAULTS),
+        challengeStore: deps.challengeStore ?? new InMemoryChallengeStore(),
+        sessionStore,
+        logSecret: deps.logSecret ?? env.PORTAL_LOG_SECRET,
+        sessionSecret: secret,
+        minLatencyMs: deps.minLatencyMs ?? AUTHORITY_MIN_LATENCY_MS,
+        challengeTtlMs: deps.challengeTtlMs ?? POW_DEFAULT_TTL_MS,
+        lockThreshold: deps.lockThreshold ?? AUTHORITY_LOCK_THRESHOLD,
+        lockDurationMs: deps.lockDurationMs ?? AUTHORITY_LOCK_DURATION_MS,
+        sessionTtlSeconds: deps.sessionTtlSeconds,
+        scryptParams: deps.scryptParams,
+        now: deps.now,
+      });
+    })();
+    return instance;
+  };
+}
+
+export function composeRuntimeApps(
+  coreSaasRuntime: ICoreSaasService,
+  deps: ComposeRuntimeAppsDeps = {},
+): { app: Express; portalApp: Express } {
+  const getAuthorityMobileAuthService = composeMobileAuthServiceGetter(deps);
+  const app = createApp(coreSaasRuntime, { getAuthorityMobileAuthService });
+  const portalApp = createPortalApp({
+    authorityMobileRouter: createAuthorityMobileRouter(getAuthorityMobileAuthService),
+  });
+  return { app, portalApp };
+}

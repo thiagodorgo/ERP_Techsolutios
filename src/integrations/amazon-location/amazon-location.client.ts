@@ -1,0 +1,162 @@
+import { env } from "../../config/env.js";
+
+export type LocationPoint = readonly [longitude: number, latitude: number];
+
+export type CalculateRouteInput = {
+  readonly origin: LocationPoint;
+  readonly destination: LocationPoint;
+  readonly waypoints?: readonly LocationPoint[];
+  readonly includeTolls: boolean;
+};
+
+export type CalculateRouteResult = {
+  readonly distanceMeters: number;
+  readonly durationSeconds: number;
+  readonly geometry: readonly LocationPoint[];
+  readonly toll?: { readonly amount: number; readonly currency: string };
+};
+
+export type AmazonLocationReason = "timeout" | "throttled" | "upstream_error" | "disabled";
+
+export class AmazonLocationError extends Error {
+  constructor(readonly reason: AmazonLocationReason) {
+    super(`Amazon Location unavailable: ${reason}.`);
+    this.name = "AmazonLocationError";
+  }
+}
+
+type FetchLike = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
+
+type AmazonLocationClientOptions = {
+  readonly region: string;
+  readonly serverKey: string;
+  readonly enabled?: boolean;
+  readonly fetchImpl?: FetchLike;
+  readonly timeoutMs?: number;
+};
+
+export const locationKeyValues = [env.AWS_LOCATION_SERVER_KEY].filter((value) => value.length > 0);
+
+export class AmazonLocationClient {
+  private readonly fetchImpl: FetchLike;
+  private readonly timeoutMs: number;
+  private readonly enabled: boolean;
+
+  constructor(private readonly options: AmazonLocationClientOptions) {
+    this.fetchImpl = options.fetchImpl ?? fetch;
+    this.timeoutMs = options.timeoutMs ?? 3_000;
+    this.enabled = options.enabled ?? true;
+  }
+
+  async calculateRoute(input: CalculateRouteInput): Promise<CalculateRouteResult> {
+    const payload = {
+      Origin: input.origin,
+      Destination: input.destination,
+      ...(input.waypoints?.length ? { Waypoints: input.waypoints } : {}),
+      TravelMode: "Car",
+      DepartNow: true,
+      LegGeometryFormat: "Simple",
+      LegAdditionalFeatures: input.includeTolls ? ["Summary", "Tolls"] : ["Summary"],
+    };
+    const response = await this.request("routes", "/v2/routes", payload);
+    return parseRouteResponse(response, input.includeTolls);
+  }
+
+  async geocode(payload: unknown): Promise<unknown> {
+    return this.request("places", "/v2/geocode", payload);
+  }
+
+  async getPlace(placeId: string): Promise<unknown> {
+    return this.request("places", `/v2/place/${encodeURIComponent(placeId)}`, undefined, "GET");
+  }
+
+  async autocomplete(payload: unknown): Promise<unknown> {
+    return this.request("places", "/v2/autocomplete", payload);
+  }
+
+  private async request(
+    service: "routes" | "places",
+    path: string,
+    body?: unknown,
+    method = "POST",
+  ): Promise<unknown> {
+    if (!this.enabled || !this.options.serverKey) throw new AmazonLocationError("disabled");
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+    try {
+      const url = new URL(`https://${service}.geo.${this.options.region}.amazonaws.com${path}`);
+      url.searchParams.set("key", this.options.serverKey);
+      const response = await this.fetchImpl(url, {
+        method,
+        signal: controller.signal,
+        headers: body === undefined ? undefined : { "content-type": "application/json" },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+      if (response.status === 429) throw new AmazonLocationError("throttled");
+      if (!response.ok) throw new AmazonLocationError("upstream_error");
+      return await response.json();
+    } catch (error) {
+      if (error instanceof AmazonLocationError) throw error;
+      if (controller.signal.aborted || (error instanceof Error && error.name === "AbortError")) {
+        throw new AmazonLocationError("timeout");
+      }
+      throw new AmazonLocationError("upstream_error");
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+}
+
+function parseRouteResponse(value: unknown, includeTolls: boolean): CalculateRouteResult {
+  const record = asRecord(value);
+  const route = firstRecord(record.Routes ?? record.routes);
+  const leg = firstRecord(route.Legs ?? route.legs);
+  const summary = asRecord(leg.Summary ?? leg.summary ?? route.Summary ?? route.summary);
+  const geometryRecord = asRecord(leg.Geometry ?? leg.geometry ?? route.Geometry ?? route.geometry);
+  const geometry = readGeometry(geometryRecord.LineString ?? geometryRecord.lineString);
+  const distanceMeters = readFinite(summary.Distance ?? summary.distance ?? route.Distance ?? route.distance);
+  const durationSeconds = readFinite(summary.Duration ?? summary.duration ?? route.Duration ?? route.duration);
+  if (geometry.length < 2 || distanceMeters === undefined || durationSeconds === undefined) {
+    throw new AmazonLocationError("upstream_error");
+  }
+  const toll = includeTolls ? readToll(leg.Tolls ?? leg.tolls ?? route.Tolls ?? route.tolls) : undefined;
+  return { distanceMeters, durationSeconds, geometry, ...(toll ? { toll } : {}) };
+}
+
+function readToll(value: unknown): { amount: number; currency: string } | undefined {
+  const entries = Array.isArray(value) ? value : [value];
+  let amount = 0;
+  let currency = "";
+  for (const entry of entries) {
+    const record = asRecord(entry);
+    const price = asRecord(record.Price ?? record.price ?? record.Amount ?? record.amount);
+    const candidate = readFinite(price.Value ?? price.value ?? record.Value ?? record.value);
+    const candidateCurrency = String(price.Currency ?? price.currency ?? record.Currency ?? record.currency ?? "");
+    if (candidate !== undefined) amount += candidate;
+    if (!currency && candidateCurrency) currency = candidateCurrency;
+  }
+  return amount > 0 && currency ? { amount, currency } : undefined;
+}
+
+function readGeometry(value: unknown): readonly LocationPoint[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((point) => {
+    if (!Array.isArray(point) || point.length < 2) return [];
+    const longitude = Number(point[0]);
+    const latitude = Number(point[1]);
+    return Number.isFinite(longitude) && Number.isFinite(latitude) ? [[longitude, latitude] as const] : [];
+  });
+}
+
+function readFinite(value: unknown): number | undefined {
+  const number = Number(value);
+  return Number.isFinite(number) && number >= 0 ? number : undefined;
+}
+
+function asRecord(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+}
+
+function firstRecord(value: unknown): Record<string, unknown> {
+  return asRecord(Array.isArray(value) ? value[0] : value);
+}

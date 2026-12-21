@@ -562,6 +562,7 @@ const PROD_BASE = {
   PORTAL_SESSION_SECRET: "s305-portal-session-production-value",
   PORTAL_LOG_SECRET: "s305-portal-log-production-value",
   PORTAL_AUTHORITY_SESSION_SECRET: "s305-authority-production-value",
+  PORTAL_AUTHORITY_MOBILE_SESSION_SECRET: "s305-authority-mobile-production-value",
   PORTAL_TENANT_ID: "00000000-0000-0000-0000-000000000001",
   PORTAL_CORS_ORIGIN: "https://consulta.exemplo.com",
   CORE_SAAS_PERSISTENCE: "prisma",

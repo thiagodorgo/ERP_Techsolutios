@@ -6,6 +6,10 @@ import { elements, installMiniDom, propsOf, serialize, text, type MiniDomElement
 process.env.VITE_USE_MOCKS = "false";
 process.env.VITE_API_BASE_URL = "/api/v1";
 const dom = installMiniDom();
+let printCalls = 0;
+(dom.win as unknown as { print: () => void }).print = () => {
+  printCalls += 1;
+};
 
 const consoleErrors: string[] = [];
 const originalConsoleError = console.error;
@@ -244,6 +248,63 @@ test("T-17 · OWNER_INITIAL sem notificationId oferece Registrar notificação r
     assert.doesNotMatch(serialize(wrongKind.container), /Registrar notificação realizada/, "a entrada é exclusiva de OWNER_INITIAL sem id");
   } finally {
     await wrongKind.unmount();
+  }
+});
+
+test("T-17 · ação e modal do registro realizado funcionam nas três aparências aprovadas", async () => {
+  for (const appearance of ["A", "B", "C"] as const) {
+    dom.storage.clear();
+    dom.win.localStorage.setItem(
+      `techsol.aparencia.${CONTEXT.tenantId}.${mockSession.user.id}`,
+      JSON.stringify({ "notificacoes-ar": appearance }),
+    );
+    queueResponse = queueOf([{ ...dueItem(), processId: `p-aparencia-${appearance}`, plate: `TST0${appearance}00`, notificationId: null, notificationStatus: null, notificationStatusLabel: null }]);
+    const page = await mountPage(["impound:read", "impound:notify"], "/patios/notificacoes", false);
+    try {
+      const root = elements(page.container, (element) => element.hasAttribute("data-aparencia"))[0];
+      assert.equal(root?.getAttribute("data-aparencia"), appearance, `aparência ${appearance} montada`);
+      await click(rowByKey(page.container, `p-aparencia-${appearance}:OWNER_INITIAL`));
+      await settle();
+      const open = buttonByText(page.container, /Registrar notificação realizada/);
+      assert.ok(open, `aparência ${appearance}: ação presente`);
+      await click(open);
+      await settle();
+      assert.match(serialize(dom.doc.body), /aria-label="Registrar notificação realizada"/, `aparência ${appearance}: modal real aberto`);
+    } finally {
+      await page.unmount();
+    }
+  }
+});
+
+test("T-17 · modal conserva o formulário e anuncia erro de rede e conflito 409", async () => {
+  for (const scenario of [
+    { status: 500, body: { error: { code: "INTERNAL_ERROR", reason: "failure", message: "Falha sintética ao registrar." } }, expected: /Falha no servidor\. Tente novamente em instantes\./ },
+    { status: 409, body: { error: { code: "CONFLICT", reason: "already_registered", message: "already_registered" } }, expected: /A notificação realizada já foi registrada\. Atualize a lista\./ },
+  ]) {
+    queueResponse = queueOf([{ ...dueItem(), processId: `p-erro-${scenario.status}`, plate: "TST0E09", notificationId: null, notificationStatus: null, notificationStatusLabel: null }]);
+    extraRoute = (method, url) =>
+      method === "POST" && url.endsWith(`/impound-processes/p-erro-${scenario.status}/notifications/register-performed`)
+        ? json(scenario.status, scenario.body)
+        : null;
+    const page = await mountPage(["impound:read", "impound:notify"]);
+    try {
+      await click(rowByKey(page.container, `p-erro-${scenario.status}:OWNER_INITIAL`));
+      await settle();
+      await click(buttonByText(page.container, /Registrar notificação realizada/));
+      await settle();
+      const proof = elements(dom.doc.body, (element) => element.localName === "input" && propsOf(element).maxLength === 40)[0];
+      assert.ok(proof);
+      await typeInto(proof, "AR409500");
+      await click(buttonByText(dom.doc.body, /Confirmar registro/));
+      await settle();
+      const html = serialize(dom.doc.body);
+      assert.match(html, /role="alert"/, `${scenario.status}: falha anunciada`);
+      assert.match(html, scenario.expected, `${scenario.status}: mensagem adequada`);
+      assert.match(html, /aria-label="Registrar notificação realizada"/, `${scenario.status}: modal permanece aberto para correção`);
+    } finally {
+      extraRoute = null;
+      await page.unmount();
+    }
   }
 });
 
@@ -710,8 +771,9 @@ test("T-F2 · detalhe lista envios e executa retorno, novo envio e anulação no
   extraRoute = null;
 });
 
-test("T-F3 · carta espera os dados, reimprime o endereço do envio e imprime o modo restrito com aviso", async () => {
+test("T-F3 / T-17 · carta espera o sucesso, imprime, reimprime o endereço do envio e mantém o modo restrito", async () => {
   trailResponse = trailOf([issuedItem()]);
+  printCalls = 0;
   const pending = deferred<Response>();
   let restricted = false;
   let first = true;
@@ -741,6 +803,8 @@ test("T-F3 · carta espera os dados, reimprime o endereço do envio e imprime o 
     const letterCall = calls.find((call) => call.method === "POST" && call.url.endsWith("/letter"));
     assert.deepEqual(letterCall!.body, { dispatch_id: "d-2" }, "a carta é pedida pelo envio");
     assert.match(cartaText(page.container, "endereco-valor"), /Avenida Exemplo Nova/);
+    await click(exactButton(page.container, "Imprimir"));
+    assert.equal(printCalls, 1, "a impressão só é acionada depois do documento carregar com sucesso");
     // reimpressão do envio nº 1: o endereço daquele envio, não o vigente
     await change(elements(page.container, (el) => el.localName === "select" && el.getAttribute("aria-label") === "Qual carta imprimir")[0]!, "d-1");
     await settle();

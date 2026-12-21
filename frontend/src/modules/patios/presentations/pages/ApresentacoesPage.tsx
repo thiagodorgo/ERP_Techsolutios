@@ -4,6 +4,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { StatusPill } from "../../../../components/patterns";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { ApresentacoesView, type ApresentacoesViewModel } from "../components/ApresentacoesView";
+import { PresentationActions } from "../components/PresentationActions";
 import { formatInstantDate, formatInstantDateTime, presentationDueLabel, presentationNotificationDetail, presentationVehicleLabel, readTarget, STATE_LABELS, STATE_TONES } from "../presentations.adapter";
 import type { PresentationItem, PresentationTarget } from "../presentations.types";
 import { usePresentations } from "../usePresentations";
@@ -28,6 +29,7 @@ export function ApresentacoesPage() {
       <div className="pat-ab-detail-col"><Field label="Notificação">{presentationNotificationDetail(item.notification)}</Field></div>
     </div>
     {item.state === "OVERDUE" && item.notification && item.notification.status !== "ISSUED" ? <aside role="status" className="pat-banner pat-banner--warning"><div><strong>A notificação de reapresentação vencida já está aberta</strong><p>Registre a emissão em Notificações ao proprietário para correr o prazo legal.</p></div><Link className="pat-btn" to="/patios/notificacoes?bloco=devidas">Ir para a notificação</Link></aside> : null}
+    <PresentationActions key={item.id} item={item} context={context} onDone={() => void refresh()} />
     <div className="pat-ab-detail-actions"><Link className="pat-btn" to={`/patios/processos/${item.processId}`}>Abrir o dossiê</Link></div>
   </div>;
   const model: ApresentacoesViewModel = { list, counts, status, stale, lastUpdatedAt, target, page, pageSize, openKey, onTarget: (value) => write({ bloco: value }), onPage: (value) => write({ pagina: value }), onPageSize: (value) => { setPageSize(value); write({ pagina: 1 }); }, onToggle: (id) => setOpenKey((current) => current === id ? null : id), onRetry: () => void refresh(), renderDetail };

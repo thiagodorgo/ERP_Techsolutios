@@ -110,6 +110,7 @@ export const R_ROTAS: readonly RotaNumerada[] = [
   { r: "R18", chave: "GET /api/v1/dashboard/summary", query: "" },
   { r: "R19", chave: `${W}/evidences`, query: "" },
   { r: "R20", chave: `${W}/evidences/:evidenceId/download`, query: "" },
+  { r: "R21", chave: `${W}/route`, query: "" },
 ];
 export const rotulosDe = (chave: string): string[] => R_ROTAS.filter((x) => x.chave === chave).map((x) => x.r);
 const rotulo = (chave: string): string => rotulosDe(chave).join(",") || "—";
@@ -284,6 +285,13 @@ export async function semear(http: Http, h: Cabecalhos, u: Usuarios, opcoes: { r
   const osX = os1.id as string;
   const disp = exigir(await http("POST", "/api/v1/operations/dispatches", G, { workOrderId: osX, operatorUserId: u.A, observation: "OBSCANX" }), 201, "despacho").data;
   exigir(await http("PATCH", `/api/v1/operations/dispatches/${disp.id}/status`, A, { status: "accepted" }), 200, "aceite");
+  const { getMemoryFieldLocationRepositoryForTests } = await import(
+    pathToFileURL(path.join(RAIZ_DO_REPO, "src", "modules", "field-location", "field-location.service.ts")).href
+  );
+  await getMemoryFieldLocationRepositoryForTests().record({
+    tenantId: G["x-tenant-id"]!, operatorUserId: u.A, source: "traccar", latitude: -23.55, longitude: -46.63,
+    recordedAt: new Date(), metadata: {},
+  });
   const runs = exigir(await http("GET", `/api/v1/mobile/checklist-runs?workOrderId=${osX}&roleAware=1`, G), 200, "runs").data;
   if (!Array.isArray(runs) || runs.length === 0) throw new Error("semente: o despacho não provisionou a vistoria");
   const runX = runs[0].id as string;

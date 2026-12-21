@@ -47,3 +47,32 @@ test("B-LEG-M12-01 G2: catálogo PostgreSQL aplicado tem a tabela e os grants", 
     await db.$disconnect();
   }
 });
+
+test("T-DB-05 índices e políticas geográficas têm nome e definição integral", async () => {
+  const databaseUrl = process.env.DATABASE_URL;
+  if (!databaseUrl) return;
+  const { createPrismaClient } = await import("../src/database/pg-connection.js");
+  const db = createPrismaClient(databaseUrl);
+  try {
+    const indexes = await db.$queryRawUnsafe<Array<{ name: string; definition: string }>>(
+      `SELECT indexname AS name, indexdef AS definition FROM pg_indexes WHERE schemaname=current_schema() AND tablename='geographic_codes' ORDER BY indexname`,
+    );
+    assert.deepEqual(indexes, [
+      { name: "geographic_codes_global_catalog_key", definition: 'CREATE UNIQUE INDEX geographic_codes_global_catalog_key ON public.geographic_codes USING btree (kind, code, version) WHERE (tenant_id IS NULL)' },
+      { name: "geographic_codes_kind_uf_name_idx", definition: 'CREATE INDEX geographic_codes_kind_uf_name_idx ON public.geographic_codes USING btree (kind, uf, name)' },
+      { name: "geographic_codes_pkey", definition: 'CREATE UNIQUE INDEX geographic_codes_pkey ON public.geographic_codes USING btree (id)' },
+      { name: "geographic_codes_tenant_id_kind_idx", definition: 'CREATE INDEX geographic_codes_tenant_id_kind_idx ON public.geographic_codes USING btree (tenant_id, kind)' },
+      { name: "geographic_codes_tenant_kind_code_version_key", definition: 'CREATE UNIQUE INDEX geographic_codes_tenant_kind_code_version_key ON public.geographic_codes USING btree (tenant_id, kind, code, version)' },
+    ]);
+    const policies = await db.$queryRawUnsafe<Array<{ name: string; command: string; roles: string[]; using: string | null; check: string | null }>>(
+      `SELECT policyname AS name, cmd AS command, roles::text[] AS roles, qual AS using, with_check AS check FROM pg_policies WHERE schemaname=current_schema() AND tablename='geographic_codes' ORDER BY policyname`,
+    );
+    assert.deepEqual(policies, [
+      { name: "geographic_codes_read", command: "SELECT", roles: ["public"], using: "((tenant_id IS NULL) OR (tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid))", check: null },
+      { name: "geographic_codes_tenant_insert", command: "INSERT", roles: ["public"], using: null, check: "(((tenant_id IS NULL) AND (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text) IS NULL)) OR (tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid))" },
+      { name: "geographic_codes_tenant_update", command: "UPDATE", roles: ["public"], using: "(tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid)", check: "(tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid)" },
+    ]);
+  } finally {
+    await db.$disconnect();
+  }
+});

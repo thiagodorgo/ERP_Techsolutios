@@ -48,9 +48,12 @@ import {
   type FiscalDocumentStatus,
 } from "./fiscal-document.types.js";
 import {
+  AllowMemoryFiscalOrgAuthorizer,
   createDefaultFiscalService,
   createMemoryFiscalService,
+  PrismaFiscalOrgAuthorizer,
   PrismaFiscalYardAuthorizer,
+  type FiscalOrgAuthorizer,
   type FiscalService,
   type FiscalYardAuthorizer,
 } from "./fiscal.service.js";
@@ -171,6 +174,7 @@ export class FiscalDocumentService {
         try { await yardAuthorizer.assertAccess(actor, yardId); return true; } catch { return false; }
       },
     },
+    private readonly orgAuthorizer: FiscalOrgAuthorizer = new AllowMemoryFiscalOrgAuthorizer(),
   ) {}
 
   async read(actor: FiscalActor, documentId: string): Promise<FiscalDocument> {
@@ -327,7 +331,7 @@ export class FiscalDocumentService {
   private async loadDocumentInScope(actor: FiscalActor, documentId: string, scope: "read" | "action"): Promise<FiscalDocument> {
     const document = await this.documents.findById(actor.tenantId, documentId);
     if (!document) throw fiscalDocumentNotFound();
-    if (scope === "read") await this.assertYardScope(actor, document.yardId);
+    if (scope === "read") await this.assertYardScope(actor, document.yardId, fiscalDocumentNotFound);
     if (scope === "action") {
       if (!document.yardId) throw fiscalDocumentNotFound();
       if (!(await this.personalYardScope.canActInYard(actor, document.yardId))) throw fiscalDocumentNotFound();
@@ -341,7 +345,7 @@ export class FiscalDocumentService {
     if (!context) {
       throw new FiscalDocumentError(404, "NOT_FOUND", "process_not_found", "Impound process was not found.");
     }
-    await this.assertYardScope(actor, context.yardId);
+    await this.assertYardScope(actor, context.yardId, processNotFound);
     const recipient = await this.resolveRecipient(actor, target.processId, parsed.recipientRole);
     const configuration = await this.fiscal.list(actor);
     const businessDate = isoBusinessDateUtc(new Date());
@@ -370,7 +374,7 @@ export class FiscalDocumentService {
     if (!context) {
       throw new FiscalDocumentError(404, "NOT_FOUND", "process_not_found", "Impound process was not found.");
     }
-    await this.assertYardScope(actor, context.yardId);
+    await this.assertYardScope(actor, context.yardId, processNotFound);
     const document = await this.documents.findByCharge(actor.tenantId, target.processId, target.chargeId);
     if (!document) {
       throw new FiscalDocumentError(404, "NOT_FOUND", "document_not_found", "No NFS-e document exists for this charge.");
@@ -387,7 +391,7 @@ export class FiscalDocumentService {
     if (!context) {
       throw new FiscalDocumentError(404, "NOT_FOUND", "process_not_found", "Impound process was not found.");
     }
-    await this.assertYardScope(actor, context.yardId);
+    await this.assertYardScope(actor, context.yardId, processNotFound);
     const live = await this.documents.findByCharge(actor.tenantId, target.processId, target.chargeId);
     if (live) return live;
     const terminal = await this.documents.findLatestTerminalByCharge(actor.tenantId, target.processId, target.chargeId);
@@ -426,11 +430,11 @@ export class FiscalDocumentService {
     if (!UUID.test(processId)) throw processNotFound();
     const listContext = await this.documents.loadProcessContext(actor.tenantId, processId);
     if (!listContext) throw processNotFound();
-    await this.assertYardScope(actor, listContext.yardId).catch(uniformReadNotFound);
+    await this.assertYardScope(actor, listContext.yardId, processNotFound).catch(uniformReadNotFound);
     const rows = await this.documents.listByProcessIds(actor.tenantId, [processId]);
     const currentYardId = rows[0]?.currentYardId;
     if (rows.length > 0 && currentYardId !== listContext.yardId) {
-      await this.assertYardScope(actor, currentYardId).catch(uniformReadNotFound);
+      await this.assertYardScope(actor, currentYardId, processNotFound).catch(uniformReadNotFound);
     }
     return rows.map((row) => ({ ...row, canOpen: printable(row) }));
   }
@@ -501,14 +505,16 @@ export class FiscalDocumentService {
   }
 
   // Outro tenant ou fora do escopo de pátio ⇒ 404 uniforme (não vaza existência).
-  private async assertYardScope(actor: FiscalActor, yardId: string | null): Promise<void> {
+  // B-SEG-FISCAL-ESCOPO-ANTES-DO-422: o escopo vem antes do 422. Processo sem pátio só existe, para fins de
+  // alcance, para quem tem a organização inteira (PrismaFiscalOrgAuthorizer); o restrito recebe o 404 de quem
+  // chamou, igual ao do objeto desconhecido, e qualquer erro ao ler o escopo também vira esse 404 (fail-closed).
+  private async assertYardScope(actor: FiscalActor, yardId: string | null, notFound: () => FiscalDocumentError): Promise<void> {
     if (!yardId) {
-      throw new FiscalDocumentError(422, "FISCAL_DOCUMENT_PENDING", "yard_required", "The impound process has no yard; NFS-e requires the provision municipality.");
+      try { await this.orgAuthorizer.assertOrganizationWide(actor); } catch { throw notFound(); } // sem pátio: só a organização inteira
+      throw new FiscalDocumentError(422, "FISCAL_DOCUMENT_PENDING", "yard_required", "The impound process has no yard; NFS-e requires the provision municipality."); // 422 só para a organização inteira
     }
-    try {
-      await this.yardAuthorizer.assertAccess(actor, yardId);
-    } catch {
-      throw fiscalDocumentNotFound();
+    try { await this.yardAuthorizer.assertAccess(actor, yardId); } catch {
+      throw notFound(); // pátio fora do escopo
     }
   }
 
@@ -632,6 +638,7 @@ export async function createDefaultFiscalDocumentService(): Promise<FiscalDocume
       new ClosedNfseIssuer(),
       new PrismaFiscalDocumentActionRepository(prisma),
       new FiscalPersonalYardScope(new RlsUserAccessScopeRepository(prisma)),
+      new PrismaFiscalOrgAuthorizer(prisma),
     ),
   );
   return prismaService;

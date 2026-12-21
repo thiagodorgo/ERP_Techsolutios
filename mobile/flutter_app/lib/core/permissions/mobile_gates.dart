@@ -64,3 +64,23 @@ abstract final class MobileGates {
   static const itensCobrancaEntrada = MobileGate(nome: 'G9', modulos: ['patios'], modoModulo: Modo.any, chaves: ['charging:create', 'screen:impound_charges'], modo: Modo.all);
   // dart format on
 }
+
+// B-APP-AUTORIDADE-a (CA-02) — a porta de CAPACIDADE do principal autoridade.
+// FONTE: as capacidades do bootstrap móvel (a rota repete a decisão, 403),
+// NUNCA os módulos/chaves do catálogo do funcionário. Por isso NÃO é um
+// `MobileGate(`: o T4.1 do servidor conta cada `MobileGate(` e precisa
+// continuar achando só as 6 regras do empregado. Falta da capacidade =
+// entrada oculta (fail-closed), nunca desabilitada.
+class AuthorityMobileCapabilityGate {
+  const AuthorityMobileCapabilityGate(this.capability);
+
+  final String capability;
+
+  bool permite(Set<String> capabilities) => capabilities.contains(capability);
+}
+
+abstract final class AuthorityMobileGates {
+  static const pedirRemocao = AuthorityMobileCapabilityGate('request_removal');
+  static const meusPedidos = AuthorityMobileCapabilityGate('my_requests');
+  static const perfil = AuthorityMobileCapabilityGate('profile');
+}

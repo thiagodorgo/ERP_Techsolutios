@@ -52,7 +52,8 @@ export function adaptPresentationsResponse(response: unknown): PresentationList 
     const dueAt = text(raw?.dueAt);
     const state = oneOf(raw?.state, STATES);
     if (!id || !processId || !dueAt || !state) continue;
-    items.push({ id, processId, releaseId: text(raw?.releaseId), dueAt, presentedAt: text(raw?.presentedAt), voidedAt: text(raw?.voidedAt), voidReason: text(raw?.voidReason), state, vehicle: vehicleOf(raw?.vehicle), notification: notificationOf(raw?.notification) });
+    const version = typeof raw?.version === "number" && Number.isInteger(raw.version) && raw.version >= 1 ? raw.version : null;
+    items.push({ id, processId, releaseId: text(raw?.releaseId), dueAt, version, presentedAt: text(raw?.presentedAt), voidedAt: text(raw?.voidedAt), voidReason: text(raw?.voidReason), state, vehicle: vehicleOf(raw?.vehicle), notification: notificationOf(raw?.notification) });
   }
   return { items, total };
 }
@@ -82,6 +83,13 @@ export const presentationCountQuery = (target: PresentationTarget): string => pr
 const dateFormatter = (withTime: boolean) => new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit", year: "numeric", ...(withTime ? { hour: "2-digit", minute: "2-digit" } : {}) });
 export function formatInstantDate(value: string | null): string { const date = value ? new Date(value) : null; return date && !Number.isNaN(date.getTime()) ? dateFormatter(false).format(date) : "—"; }
 export function formatInstantDateTime(value: string | null): string { const date = value ? new Date(value) : null; return date && !Number.isNaN(date.getTime()) ? dateFormatter(true).format(date) : "—"; }
+// F2 — o dia escolhido vira o fim do dia útil em São Paulo (o "vencida" do servidor compara due_at < agora).
+export function dueAtFromBusinessDay(day: string): string | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return null;
+  const calendar = new Date(`${day}T12:00:00.000Z`);
+  if (Number.isNaN(calendar.getTime()) || calendar.toISOString().slice(0, 10) !== day) return null;
+  return new Date(`${day}T23:59:59.999-03:00`).toISOString();
+}
 function businessDay(value: Date): string { return new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit" }).format(value); }
 export function daysUntil(dueAt: string, now: Date): number { const [ny, nm, nd] = businessDay(now).split("-").map(Number); const [dy, dm, dd] = businessDay(new Date(dueAt)).split("-").map(Number); return Math.round((Date.UTC(dy!, dm! - 1, dd) - Date.UTC(ny!, nm! - 1, nd)) / 86400000); }
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;

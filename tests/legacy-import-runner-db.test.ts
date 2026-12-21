@@ -12,6 +12,8 @@ import { withTenantRls } from "../src/database/rls.js";
 import { LegacyImportBatchRunner } from "../src/modules/legacy-import/import-batch.runner.js";
 import { compileLegacyColumnPlan, type LegacyColumnInventoryRow } from "../src/modules/legacy-import/legacy-column-plan.js";
 import { PrismaLegacyImportRepository } from "../src/modules/legacy-import/legacy-import-prisma.repository.js";
+import { planLegacyGeography } from "../src/modules/legacy-import/importers/geographic.js";
+import { ensureGlobalGeographicCatalog } from "../src/modules/registry/geographic-codes/geographic-catalog-platform.writer.js";
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 
 const connectionString = process.env.DATABASE_URL;
@@ -32,6 +34,7 @@ if (!connectionString) {
     await h.admin.legacyRecordMap.deleteMany({ where: { tenant_id: { in: all } } });
     await h.admin.legacyImportIssue.deleteMany({ where: { tenant_id: { in: all } } });
     await h.admin.legacyImportBatch.deleteMany({ where: { tenant_id: { in: all } } });
+    await h.admin.geographicCode.deleteMany({ where: { tenant_id: { in: all } } });
     await h.admin.branch.deleteMany({ where: { tenant_id: { in: all } } });
     await h.admin.tenant.deleteMany({ where: { id: { in: all } } });
     await h.role.drop();
@@ -185,6 +188,109 @@ if (!connectionString) {
     assert.equal(valid?.period_state, "historical");
   });
 
+  test("T-DB-06 M09 resolve cidade pelo mapa geográfico produzido antes", async () => {
+    const h = await harness();
+    const tenantId = await freshTenant(h, "geo-m09");
+    const repository = new PrismaLegacyImportRepository(h.role.client as PrismaClient);
+    const originalM09 = repository.projectM09Foundation.bind(repository);
+    repository.projectM09Foundation = async (tenant, input, lease) => {
+      const map = await h.admin.legacyRecordMap.findFirst({
+        where: {
+          tenant_id: tenantId,
+          source_system: "legacy-synthetic",
+          source_table: "cidades",
+          source_key: "17",
+          target_model: "GeographicCode",
+        },
+      });
+      assert.ok(map, "o mapa de cidades precisa existir antes de o M09 iniciar");
+      return originalM09(tenant, input, lease);
+    };
+    const runner = new LegacyImportBatchRunner(repository);
+    const columns = compileLegacyColumnPlan(readInventory());
+    const tables = syntheticTables(columns);
+    const geographicProjection = planLegacyGeography({
+      sourceSystem: "legacy-synthetic",
+      version: `test-m09-${randomUUID()}`,
+      cidadesIbge: [{ cid_cod: "3550308", cid_nome: "São Paulo", cid_uf: "SP" }],
+      cidades: [{ cid_id: "17", cid_cod: "", cid_nome: "São Paulo", cid_uf: "SP", cid_apagado: "N" }],
+      ufAtendida: [],
+      unidFed: [{ uf_uf: "SP", uf_cod_ibge: "35" }],
+      tabelaServicos: [],
+    });
+    await ensureGlobalGeographicCatalog(
+      h.role.client as PrismaClient,
+      geographicProjection.codes.filter((code) => !code.isAttended).map((code) => ({
+        kind: code.kind, code: code.code, name: code.name, uf: code.uf ?? undefined, version: code.version,
+      })),
+    );
+    const batch = await runner.run({
+      ...baseInput(tenantId, columns, tables),
+      geographicProjection,
+      m09Projection: { inventory: readM09Inventory() },
+    });
+    assert.equal(batch.state, "done");
+  });
+
+  test("T-DB-04R runner com falha na geografia marca o lote failed e não deixa escrita geográfica parcial", async () => {
+    const h = await harness();
+    const tenantId = await freshTenant(h, "geo-failure");
+    const version = `test-runner-failure-${randomUUID()}`;
+    const geographicProjection = planLegacyGeography({
+      sourceSystem: "legacy-synthetic",
+      version,
+      cidadesIbge: [{ cid_cod: "3550308", cid_nome: "São Paulo", cid_uf: "SP" }],
+      cidades: [{ cid_id: "29", cid_cod: "", cid_nome: "São Paulo", cid_uf: "SP", cid_apagado: "N" }],
+      ufAtendida: [{ uf_id: "1", uf_sigla: "SP", uf_apagado: "N" }],
+      unidFed: [{ uf_uf: "SP", uf_cod_ibge: "35" }],
+      tabelaServicos: [],
+    });
+    await ensureGlobalGeographicCatalog(
+      h.role.client as PrismaClient,
+      geographicProjection.codes.filter((code) => !code.isAttended).map((code) => ({
+        kind: code.kind, code: code.code, name: code.name, uf: code.uf ?? undefined, version: code.version,
+      })),
+    );
+    const before = await geographicState(h.admin, tenantId, version);
+    const suffix = randomUUID().replaceAll("-", "").slice(0, 12);
+    const functionName = `test_geo_map_fail_${suffix}`;
+    const triggerName = `test_geo_map_fail_trigger_${suffix}`;
+    await h.admin.$executeRawUnsafe(`
+      CREATE FUNCTION ${functionName}() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN RAISE EXCEPTION 'test_geo_map_failure' USING ERRCODE = 'P0001'; END $$`);
+    await h.admin.$executeRawUnsafe(`
+      CREATE TRIGGER ${triggerName} BEFORE INSERT ON legacy_record_maps
+      FOR EACH ROW WHEN (
+        current_setting('app.current_tenant_id', true) = '${tenantId}' AND NEW.source_table = 'cidades'
+      ) EXECUTE FUNCTION ${functionName}()`);
+    const sourceSnapshot = `geo-failure-${suffix}`;
+    try {
+      const runner = new LegacyImportBatchRunner(new PrismaLegacyImportRepository(h.role.client as PrismaClient));
+      const columns = compileLegacyColumnPlan(readInventory());
+      const tables = syntheticTables(columns).map((table) => ({ ...table, rows: [] }));
+      await assert.rejects(
+        runner.run({
+          ...baseInput(tenantId, columns, tables),
+          sourceSnapshot,
+          manifest: Object.fromEntries(tables.map((table) => [table.name, 0])),
+          geographicProjection,
+        }),
+        /test_geo_map_failure/,
+      );
+      const batch = await h.admin.legacyImportBatch.findFirstOrThrow({ where: { tenant_id: tenantId, source_snapshot: sourceSnapshot } });
+      assert.equal(batch.state, "failed");
+      assert.ok(batch.finished_at);
+      assert.equal(batch.rows_read, 0n);
+      assert.equal(batch.rows_written, 0n);
+      assert.equal(batch.rows_held, 0n);
+      assert.equal(await h.admin.legacyImportTenantLease.count({ where: { tenant_id: tenantId } }), 0);
+      assert.deepEqual(await geographicState(h.admin, tenantId, version), before);
+    } finally {
+      await h.admin.$executeRawUnsafe(`DROP TRIGGER IF EXISTS ${triggerName} ON legacy_record_maps`);
+      await h.admin.$executeRawUnsafe(`DROP FUNCTION IF EXISTS ${functionName}()`);
+    }
+  });
+
   function baseInput(tenantId: string, columns: ReturnType<typeof compileLegacyColumnPlan>, tables: ReturnType<typeof syntheticTables>) {
     return {
       tenantId,
@@ -200,6 +306,28 @@ if (!connectionString) {
       sourceOrganizationMapVersion: "synthetic-approved-map-v1",
       sourceOrganizationMap: {} as Record<string, string>,
     };
+  }
+
+  function readM09Inventory(): readonly LegacyColumnInventoryRow[] {
+    return readFileSync(new URL("../docs/migracao-legado/inventario-esquema-m09.csv", import.meta.url), "utf8")
+      .replaceAll("\r\n", "\n").trimEnd().split("\n").slice(1).map((line) => {
+        const fields = line.split(";");
+        return { itemId: fields[0]!, description: fields[3]!, usage: fields[5]! };
+      });
+  }
+
+  async function geographicState(admin: ReturnType<typeof createPrismaClient>, tenantId: string, version: string) {
+    const [codes, records, maps, issues] = await Promise.all([
+      admin.geographicCode.findMany({
+        where: { version, OR: [{ tenant_id: tenantId }, { tenant_id: null }] },
+        select: { id: true, tenant_id: true, kind: true, code: true, name: true, uf: true, version: true, is_attended: true },
+        orderBy: { id: "asc" },
+      }),
+      admin.historicalRecord.findMany({ where: { tenant_id: tenantId, source_table: { in: ["cidades", "cidades_ibge", "uf_atendida"] } }, select: { id: true }, orderBy: { id: "asc" } }),
+      admin.legacyRecordMap.findMany({ where: { tenant_id: tenantId, target_model: "GeographicCode" }, select: { id: true }, orderBy: { id: "asc" } }),
+      admin.legacyImportIssue.findMany({ where: { tenant_id: tenantId, source_table: { in: ["cidades", "cidades_ibge", "uf_atendida"] } }, select: { id: true }, orderBy: { id: "asc" } }),
+    ]);
+    return { codes, records, maps, issues };
   }
 
   async function freshTenant(h: Harness, label: string): Promise<string> {

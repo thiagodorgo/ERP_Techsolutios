@@ -17,6 +17,7 @@ import { createImpoundReconcileRemovalsJobHandler } from "../../modules/impound/
 import { createChargingAccrueDailyJobHandler } from "../../modules/charging/charge.jobs.js";
 import { createImpoundNotifyDueJobHandler } from "../../modules/impound/impound.notifications.jobs.js";
 import { createCommissionsReconcileJobHandler } from "../../modules/commissions/commission.jobs.js";
+import { createAuctionLotDispatchPrepareJobHandler, createAuctionLotDispatchSendJobHandler } from "../../modules/auction/auction-lot-send.job.js";
 
 export type JobHandler<TPayload extends JobPayload = JobPayload> = (
   payload: TPayload,
@@ -71,6 +72,8 @@ function createDefaultJobRegistry(): JobRegistry {
   registry.register("impound.reconcile-removals", createImpoundReconcileRemovalsJobHandler());
   registry.register("charging.accrue-daily", createChargingAccrueDailyJobHandler());
   registry.register("impound.notify-due", createImpoundNotifyDueJobHandler());
+  registry.register("auction.lot-dispatch.prepare", createAuctionLotDispatchPrepareJobHandler());
+  registry.register("auction.lot-dispatch.send", createAuctionLotDispatchSendJobHandler());
   registry.register("commissions.reconcile", createCommissionsReconcileJobHandler());
 
   return registry;
