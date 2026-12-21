@@ -7,6 +7,7 @@ import { installFinalErrorHandler } from "./infra/http/final-error-handler.js";
 import { env } from "./config/env.js";
 import { createAuthorityPortalRouter } from "./modules/authority/index.js";
 import { createOwnerPortalRouter } from "./modules/owner-portal/index.js";
+import { createDefaultAuctioneerLinkRouter } from "./modules/auction/auction-lot-public.routes.js";
 
 // Ω5P PR-16 (D-Ω5P-PORTAL-01) — o portal PÚBLICO é um app EXPRESS DISTINTO do core (src/app.ts): helmet/CORS
 // PRÓPRIOS, porta própria (PORTAL_PORT), DTOs próprios, SEM attachAuthenticatedActor, SEM nada sob /api/v1.
@@ -19,7 +20,7 @@ import { createOwnerPortalRouter } from "./modules/owner-portal/index.js";
 //   - trust proxy PERMANECE desligado (default) → req.ip = socket, não X-Forwarded-For spoofável (o rate-limit
 //     por IP não é burlável por header forjado). Em produção, atrás de proxy confiável, configurar a contagem de
 //     saltos exata no deploy (fronteira de ativação humana — D-Ω5P-PORTAL-07).
-export function createPortalApp(options: { ownerRouter?: Router; authorityRouter?: Router } = {}): Express {
+export function createPortalApp(options: { ownerRouter?: Router; authorityRouter?: Router; auctioneerRouter?: Router } = {}): Express {
   const app = express();
 
   app.use(helmet());
@@ -38,6 +39,7 @@ export function createPortalApp(options: { ownerRouter?: Router; authorityRouter
     createHttpLogger({
       // Redige cabeçalhos sensíveis; o portal não usa Authorization do ERP, mas a redação é defensiva.
       redact: ["req.headers.authorization", "req.headers.cookie"],
+      requestPathRedactor: (requestPath) => requestPath.replace(/(\/portal\/v1\/auctioneer\/links\/)[^/]+/, "$1:envelope"),
     }),
   );
 
@@ -46,6 +48,7 @@ export function createPortalApp(options: { ownerRouter?: Router; authorityRouter
   // ownerRouter segue intacto. MESMO app Express (helmet/CORS/noindex compartilhados), rotas próprias, sessão JWE
   // com secret PRÓPRIO (PORTAL_AUTHORITY_SESSION_SECRET). NUNCA sob /api/v1, NUNCA reusa auth do ERP.
   app.use("/portal/v1/authority", options.authorityRouter ?? createAuthorityPortalRouter());
+  app.use("/portal/v1/auctioneer", options.auctioneerRouter ?? createDefaultAuctioneerLinkRouter());
 
   app.use((_request, response) => {
     response.status(404).json({ error: { code: "NOT_FOUND", message: "Route not found." } });

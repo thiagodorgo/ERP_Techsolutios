@@ -3,6 +3,31 @@ import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
+test("foto padronizada 1600/80 sem EXIF e owner portal intacto", async () => {
+  const { standardizePhoto } = await import("../src/modules/owner-portal/photo-standardizer.js");
+  const source = await new Jimp({ width: 2000, height: 1000, color: 0xff0000ff }).getBuffer("image/jpeg", { quality: 95 });
+  const result = await standardizePhoto(source);
+  assert.equal(Math.max(result.width, result.height), 1600);
+  assert.equal(result.bytes.includes(Buffer.from("Exif\0\0", "binary")), false);
+  const owner = await minimizePhotoBuffer(source, () => new Date("2026-01-01T00:00:00Z"));
+  const ownerImage = await Jimp.read(owner.buffer);
+  assert.equal(Math.max(ownerImage.width, ownerImage.height), 1024);
+});
+
+test("foto com extensão falsa é recusada pelo conteúdo", async () => {
+  const { standardizePhoto } = await import("../src/modules/owner-portal/photo-standardizer.js");
+  const malformedPng = Buffer.alloc(24);
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(malformedPng);
+  malformedPng.write("IHDR", 12, "ascii");
+  malformedPng.writeUInt32BE(1, 16);
+  malformedPng.writeUInt32BE(1, 20);
+  await assert.rejects(() => standardizePhoto(malformedPng, {
+    policyVersion: "auction-photo-1600-v1",
+    maxLongestSide: 1600,
+    jpegQuality: 80,
+    watermark: false,
+  }), (error: unknown) => (error as Error).message === "invalid_image_content");
+});
 
 process.env.CORE_SAAS_PERSISTENCE = "memory";
 process.env.LOG_LEVEL = "silent";

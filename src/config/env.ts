@@ -326,6 +326,9 @@ export const envSchema = z.object({
   // PORTAL_SESSION_SECRET do owner (isolamento authority×owner×ERP; um token não verifica no outro). Obrigatório em
   // produção (gate abaixo espelha o do PORTAL_SESSION_SECRET).
   PORTAL_AUTHORITY_SESSION_SECRET: z.string().trim().min(1).optional(),
+  PORTAL_AUCTIONEER_LINK_SECRET: z.string().trim().min(32).optional(),
+  AUCTION_LOT_SENDER_DOMAIN: z.string().trim().min(1).default("patiosul.com.br"),
+  AUCTION_LOT_ARTIFACT_PREFIX: z.string().trim().min(1).default("auction-lot-packages"),
   // Segredo do HMAC do PortalAccessLog (query_fingerprint / ip_hash) e da comparação em tempo constante do 2º
   // fator — nunca guarda placa/Renavam/IP crus (I10 §2.8). Obrigatório em produção.
   PORTAL_LOG_SECRET: z.string().trim().min(1).optional(),
@@ -524,6 +527,13 @@ export const envSchema = z.object({
       code: z.ZodIssueCode.custom,
       path: ["PORTAL_LOG_SECRET"],
       message: "PORTAL_LOG_SECRET must be set to a production secret.",
+    });
+  }
+  if (value.NODE_ENV === "production" && !value.PORTAL_AUCTIONEER_LINK_SECRET) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["PORTAL_AUCTIONEER_LINK_SECRET"],
+      message: "PORTAL_AUCTIONEER_LINK_SECRET must be set to an independent production secret.",
     });
   }
   // Ω5P PR-18a — o segredo da sessão do authority-portal é OBRIGATÓRIO e ≠ dev-default em produção (mesma
@@ -944,6 +954,8 @@ export const env = {
   // Ω5P PR-18a — default de dev do authority-portal (rejeitado em produção pelo gate acima). ≠ owner ≠ ERP.
   PORTAL_AUTHORITY_SESSION_SECRET:
     parsedEnv.PORTAL_AUTHORITY_SESSION_SECRET ?? "dev-only-portal-authority-session-change-me",
+  PORTAL_AUCTIONEER_LINK_SECRET:
+    parsedEnv.PORTAL_AUCTIONEER_LINK_SECRET ?? "dev-only-auctioneer-link-secret-change-me",
   // B-O6R-05 — default de DEV do Redis (em produção o gate G5 exige a URL declarada e fora do loopback).
   // Mesma mecânica dos secrets: optional no schema, `??` aqui. O tipo exportado continua `string`.
   REDIS_URL: parsedEnv.REDIS_URL ?? "redis://localhost:6379",

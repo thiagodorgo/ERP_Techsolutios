@@ -92,6 +92,10 @@ export function createAuctionRouter(
     sendResult(response, await dispatchController.create(request))));
   router.get("/auction-events/:eventId/lot-dispatches", eventScreen, eventRead, handleAsyncRoute(async (request, response) =>
     sendResult(response, await dispatchController.list(request))));
+  router.post("/auction-events/:eventId/lot-dispatches/:dispatchId/send", eventScreen, sendLot, handleAsyncRoute(async (request, response) =>
+    sendResult(response, await dispatchController.send(request))));
+  router.post("/auction-events/:eventId/lot-dispatches/:dispatchId/resend", eventScreen, sendLot, handleAsyncRoute(async (request, response) =>
+    sendResult(response, await dispatchController.resend(request))));
   // B-LEG-M06-02: elegibilidade ao evento — GET /auction-events/:eventId/eligible (impound:read)
   router.get("/auction-events/:eventId/eligible", eventScreen, eventRead, handleAsyncRoute(async (request, response) =>
     sendResult(response, await eventController.listEligible(request))));

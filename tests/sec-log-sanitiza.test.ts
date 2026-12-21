@@ -41,6 +41,33 @@ const { default: express } = await import("express");
 
 const RAIZ = fileURLToPath(new URL("..", import.meta.url));
 
+test("EM-C10 redator adicional mascara envelope sem afrouxar sanitização", async () => {
+  const linhas: string[] = [];
+  const destination = new Writable({ write(chunk, _encoding, callback) { linhas.push(String(chunk)); callback(); } });
+  const token = "envelope-super-secreto";
+  const middleware = createHttpLogger({
+    requestPathRedactor: (path: string) => path.replace(/(\/portal\/v1\/auctioneer\/links\/)[^/]+/, "$1:envelope"),
+  }, { destination });
+  const servidor = http.createServer((request, response) => {
+    middleware(request, response);
+    response.end("ok");
+  });
+  await new Promise<void>((resolve) => servidor.listen(0, "127.0.0.1", resolve));
+  const porta = (servidor.address() as net.AddressInfo).port;
+  try {
+    await fetch(`http://127.0.0.1:${porta}/portal/v1/auctioneer/links/${token}?password=raw`, {
+      headers: { authorization: "Bearer raw" },
+    });
+  } finally {
+    await new Promise<void>((resolve, reject) => servidor.close((error) => error ? reject(error) : resolve()));
+  }
+  const output = linhas.join("");
+  assert.match(output, /\/portal\/v1\/auctioneer\/links\/:envelope/);
+  assert.doesNotMatch(output, new RegExp(token));
+  assert.doesNotMatch(output, /Bearer raw|password=raw/);
+  assert.equal(requestPathWithoutQueryOrFragment({ originalUrl: "/unchanged?a=b" }), "/unchanged");
+});
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Captura e formas de erro.
 // ---------------------------------------------------------------------------------------------------------------------

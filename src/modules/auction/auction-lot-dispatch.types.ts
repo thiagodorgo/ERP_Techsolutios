@@ -25,3 +25,25 @@ export type AuctionLotDispatchListItem = {
   readonly createdAt: Date;
   readonly updatedAt: Date;
 };
+
+export type AuctionLotDispatchRecord = AuctionLotDispatchListItem & {
+  readonly tenantId: string;
+  readonly branchId: string | null;
+  readonly recipientEmail: string;
+  readonly artifactRef: string | null;
+  readonly version: number;
+};
+
+export type AuctionLotSendAttemptInput = {
+  readonly tenantId: string;
+  readonly dispatchId: string;
+  readonly actorId: string;
+  readonly senderEmail: string;
+  readonly ccEmails: readonly string[];
+  readonly subject: string;
+  readonly downloadToken: { readonly id: string; readonly hash: string; readonly expiresAt: Date };
+  readonly confirmToken: { readonly id: string; readonly hash: string; readonly expiresAt: Date };
+  readonly resend: boolean;
+};
+
+export type AuctionLotSendAttemptResult = { readonly attemptId: string; readonly attemptNo: number };
