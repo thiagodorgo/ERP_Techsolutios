@@ -1,11 +1,18 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import test from "node:test";
 
+import type { PrismaClient } from "@prisma/client";
+
+import { createPrismaClient } from "../src/database/pg-connection.js";
+import { PrismaLegacyImportRepository } from "../src/modules/legacy-import/legacy-import-prisma.repository.js";
 import {
   planLegacyGeography,
   type LegacyGeographyProjection,
   type LegacyHistoricalRecordInput,
 } from "../src/modules/legacy-import/importers/geographic.js";
+import { ensureGlobalGeographicCatalog } from "../src/modules/registry/geographic-codes/geographic-catalog-platform.writer.js";
+import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
 
 // R-1854.3 · G3 — posse dos artefatos entre o acervo fiscal (M07) e o geográfico (M12).
 //
@@ -57,7 +64,7 @@ function sourceTableToRecords(records: readonly LegacyHistoricalRecordInput[]): 
   return counts;
 }
 
-test("T-DB-OWN-01 · M07 segue dono do histórico de unid_fed e do descritor de tabela_servicos após o M12", () => {
+test("T-DB-OWN-01 · M07 segue dono do histórico de unid_fed e do descritor de tabela_servicos após o M12", async () => {
   const plan = planFor();
 
   // O planejador M12 lê unid_fed só para projetar a UF global; nunca emite histórico para ela.
@@ -77,9 +84,26 @@ test("T-DB-OWN-01 · M07 segue dono do histórico de unid_fed e do descritor de 
   assert.deepEqual(plan.structureOnlyTables, [
     { sourceTable: "tabela_servicos", sourceColumn: "ts_cidade", destination: "structure_only", observedRows: 0 },
   ]);
+  await withExecutor(async ({ admin, tenantId, batchId, repository }) => {
+    await repository.projectGeographicCatalog(tenantId, {
+      sourceSystem: SOURCE_SYSTEM,
+      importBatchId: batchId,
+      projection: plan,
+    });
+    assert.equal(await admin.historicalRecord.count({ where: { tenant_id: tenantId, source_table: "unid_fed" } }), 0);
+    assert.equal(await admin.historicalRecord.count({ where: { tenant_id: tenantId, source_table: "tabela_servicos" } }), 0);
+    assert.deepEqual(
+      await admin.historicalRecord.groupBy({ by: ["source_table"], where: { tenant_id: tenantId }, _count: true, orderBy: { source_table: "asc" } }),
+      [
+        { source_table: "cidades", _count: 2 },
+        { source_table: "cidades_ibge", _count: 3 },
+        { source_table: "uf_atendida", _count: 3 },
+      ],
+    );
+  });
 });
 
-test("T-DB-OWN-02 · escrita do M12 não duplica histórico nem dobra contadores do M07", () => {
+test("T-DB-OWN-02 · escrita do M12 não duplica histórico nem dobra contadores do M07", async () => {
   const plan = planFor();
 
   // Uma linha por chave natural: a segunda execução não pode criar segunda cópia.
@@ -116,4 +140,70 @@ test("T-DB-OWN-02 · escrita do M12 não duplica histórico nem dobra contadores
   assert.equal(byTable.get("cidades_ibge"), accounting.get("cidades_ibge"));
   assert.equal(byTable.get("uf_atendida"), accounting.get("uf_atendida"));
   assert.equal(byTable.get("unid_fed") ?? 0, 0);
+  await withExecutor(async ({ admin, tenantId, batchId, repository }) => {
+    const input = { sourceSystem: SOURCE_SYSTEM, importBatchId: batchId, projection: plan };
+    const first = await repository.projectGeographicCatalog(tenantId, input);
+    const before = {
+      records: await admin.historicalRecord.count({ where: { tenant_id: tenantId } }),
+      maps: await admin.legacyRecordMap.count({ where: { tenant_id: tenantId } }),
+    };
+    const replay = await repository.projectGeographicCatalog(tenantId, input);
+    assert.deepEqual(replay, first);
+    assert.deepEqual(
+      {
+        records: await admin.historicalRecord.count({ where: { tenant_id: tenantId } }),
+        maps: await admin.legacyRecordMap.count({ where: { tenant_id: tenantId } }),
+      },
+      before,
+    );
+  });
 });
+
+async function withExecutor(
+  assertion: (input: {
+    admin: ReturnType<typeof createPrismaClient>;
+    tenantId: string;
+    batchId: string;
+    repository: PrismaLegacyImportRepository;
+  }) => Promise<void>,
+): Promise<void> {
+  const databaseUrl = process.env.DATABASE_URL;
+  if (!databaseUrl) return;
+  const admin = createPrismaClient(databaseUrl);
+  const role = await createEphemeralRole(admin, databaseUrl);
+  const suffix = randomUUID().replaceAll("-", "").slice(0, 10);
+  const tenant = await admin.tenant.create({ data: { name: `Geo owner ${suffix}`, slug: `geo-owner-${suffix}` } });
+  const batch = await admin.legacyImportBatch.create({
+    data: {
+      tenant_id: tenant.id,
+      source_snapshot: `owner-${suffix}`,
+      extractor_version: "1",
+      transformer_version: "1",
+      dictionary_version: "1",
+      scope: "archive",
+    },
+  });
+  try {
+    await ensureGlobalGeographicCatalog(
+      role.client as PrismaClient,
+      planFor().codes.filter((code) => !code.isAttended).map((code) => ({
+        kind: code.kind, code: code.code, name: code.name, uf: code.uf ?? undefined, version: code.version,
+      })),
+    );
+    await assertion({
+      admin,
+      tenantId: tenant.id,
+      batchId: batch.id,
+      repository: new PrismaLegacyImportRepository(role.client as PrismaClient),
+    });
+  } finally {
+    await admin.legacyRecordMap.deleteMany({ where: { tenant_id: tenant.id } });
+    await admin.legacyImportIssue.deleteMany({ where: { tenant_id: tenant.id } });
+    await admin.historicalRecord.deleteMany({ where: { tenant_id: tenant.id } });
+    await admin.legacyImportBatch.deleteMany({ where: { tenant_id: tenant.id } });
+    await admin.geographicCode.deleteMany({ where: { tenant_id: tenant.id } });
+    await admin.tenant.delete({ where: { id: tenant.id } });
+    await role.drop();
+    await admin.$disconnect();
+  }
+}
