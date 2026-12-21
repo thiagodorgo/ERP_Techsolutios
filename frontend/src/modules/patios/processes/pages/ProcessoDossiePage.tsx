@@ -35,6 +35,7 @@ import { ProcessStatusChip } from "../components/ProcessStatusChip";
 import { ProcessTimeline } from "../components/ProcessTimeline";
 import { ProcessExitDetail } from "../components/ProcessExitDetail";
 import { SpotPickerModal } from "../components/SpotPickerModal";
+import { ProcessoAtosPanel } from "../components/ProcessoAtosPanel";
 import { TransicaoFsmPanel } from "../components/TransicaoFsmPanel";
 import { VacateSpotModal } from "../components/VacateSpotModal";
 import { VehicleLookupPanel } from "../components/VehicleLookupPanel";
@@ -42,7 +43,7 @@ import { ProcessoDossieViewA } from "../components/aparencias/ProcessoDossieView
 import type { DossieSections, ProcessoDossieViewProps } from "../components/aparencias/ProcessoDossieViewA";
 import { ProcessoDossieViewB } from "../components/aparencias/ProcessoDossieViewB";
 import { ProcessoDossieViewC } from "../components/aparencias/ProcessoDossieViewC";
-import { getVehicleLabel } from "../processes.adapter";
+import { deriveActiveHold, getVehicleLabel } from "../processes.adapter";
 import type { ProcessExitAct } from "../processes.types";
 import { useCustodyHistory } from "../useCustodyHistory";
 import { useProcessChecklistRuns } from "../useProcessChecklistRuns";
@@ -85,6 +86,8 @@ export function ProcessoDossiePage() {
   const { release, releaseFailed, documentsCount } = useDossieIndicators(processId, context, lastUpdatedAt, Boolean(process));
   // "Agora" das contas de dias e de restrição ativa: o instante da última leitura bem-sucedida da ficha.
   const now = useMemo(() => (lastUpdatedAt ? new Date(lastUpdatedAt) : new Date()), [lastUpdatedAt]);
+  // B-LEG-M01-05 (05c, D2) — bloqueio ativo da 05a, derivado dos eventos do servidor (sem campo novo no servidor).
+  const activeHold = useMemo(() => deriveActiveHold(events), [events]);
 
   const [moveState, setMoveState] = useState<MoveState>(null);
   const [chargeModalOpen, setChargeModalOpen] = useState(false);
@@ -265,17 +268,31 @@ export function ProcessoDossiePage() {
         <ChecklistRunsPanel runs={checklistRuns} loading={checklistLoading} error={checklistError} denied={checklistDenied} onRetry={() => void reloadChecklist()} />
       ) : null,
       fsm: (
-        <TransicaoFsmPanel
-          processId={process.id}
-          status={process.status}
-          inspectionComplete={inspection?.complete ?? false}
-          canTransition={canTransition}
-          context={context}
-          onDone={() => {
-            void reload();
-            void reloadStatement();
-          }}
-        />
+        <>
+          <TransicaoFsmPanel
+            processId={process.id}
+            status={process.status}
+            inspectionComplete={inspection?.complete ?? false}
+            canTransition={canTransition}
+            holdActive={activeHold !== null}
+            context={context}
+            onDone={() => {
+              void reload();
+              void reloadStatement();
+            }}
+          />
+          {/* B-LEG-M01-05 (05c, D4) — Atos do processo (bloquear, levantar, anular, reentrar): painel único, no mesmo
+              espaço da transição de estado nas 3 aparências; cada cartão só existe com a chave e no estado certo. */}
+          <ProcessoAtosPanel
+            process={process}
+            activeHold={activeHold}
+            context={context}
+            onDone={() => {
+              void reload();
+              void reloadStatement();
+            }}
+          />
+        </>
       ),
       debts: (
         <>
