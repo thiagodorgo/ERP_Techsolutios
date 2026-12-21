@@ -54,26 +54,39 @@ if (!connectionString) {
       const sufixo = randomUUID().slice(0, 8);
 
       // ---------- semente ----------
+      // Papéis GLOBAIS (tenant_id NULL), reaproveitando o que já existe, sob a mesma trava consultiva do
+      // wo-leitura-scope-db: papel por organização com chave canônica polui as suítes de grant que contam
+      // `roles.key` no banco compartilhado da CI (desvio declarado da EE-F3; o papel efetivo é o mesmo do catálogo).
       const papeisDaOrg = new Map<string, string>();
-      const papel = async (tenant: string, key: string): Promise<string> => {
-        const chave = `${tenant}:${key}`;
-        const existente = papeisDaOrg.get(chave);
+      const papel = async (_tenant: string, key: string): Promise<string> => {
+        const existente = papeisDaOrg.get(key);
         if (existente) return existente;
-        const [{ id }] = await sql<{ id: string }>(
-          "INSERT INTO roles (tenant_id, key, name, scope) VALUES ($1::uuid, $2, $3, 'tenant') RETURNING id::text",
-          tenant,
-          key,
-          `Papel ${key}`,
-        );
         const permissoes = [...((ROLE_PERMISSIONS as Record<string, readonly string[]>)[key] ?? [])];
         assert.ok(permissoes.length > 0, `o catálogo não tem o papel ${key}`);
-        await sql("INSERT INTO permissions (key, description) SELECT k, k FROM unnest($1::text[]) AS k ON CONFLICT (key) DO NOTHING", permissoes);
-        await sql(
-          "INSERT INTO role_permissions (role_id, permission_id) SELECT $1::uuid, p.id FROM permissions p WHERE p.key = ANY($2::text[]) ON CONFLICT (role_id, permission_id) DO NOTHING",
-          id,
-          permissoes,
-        );
-        papeisDaOrg.set(chave, id);
+        const id = await admin.$transaction(async (tx) => {
+          await tx.$executeRawUnsafe("SELECT pg_advisory_xact_lock(20260863::bigint)");
+          const achado = await tx.$queryRawUnsafe<Array<{ id: string }>>(
+            "SELECT id::text AS id FROM roles WHERE key = $1 AND tenant_id IS NULL ORDER BY created_at ASC LIMIT 1",
+            key,
+          );
+          const roleId =
+            achado[0]?.id ??
+            (
+              await tx.$queryRawUnsafe<Array<{ id: string }>>(
+                "INSERT INTO roles (tenant_id, key, name, scope) VALUES (NULL, $1, $2, 'system') RETURNING id::text AS id",
+                key,
+                `Papel ${key}`,
+              )
+            )[0].id;
+          await tx.$executeRawUnsafe("INSERT INTO permissions (key, description) SELECT k, k FROM unnest($1::text[]) AS k ON CONFLICT (key) DO NOTHING", permissoes);
+          await tx.$executeRawUnsafe(
+            "INSERT INTO role_permissions (role_id, permission_id) SELECT $1::uuid, p.id FROM permissions p WHERE p.key = ANY($2::text[]) ON CONFLICT (role_id, permission_id) DO NOTHING",
+            roleId,
+            permissoes,
+          );
+          return roleId;
+        });
+        papeisDaOrg.set(key, id);
         return id;
       };
       const novaOrgCom = async (tag: string, modulos: "com-modulo" | "sem-modulo"): Promise<string> => {
