@@ -1934,6 +1934,18 @@ contratado, a permissão do ato e a permissão `screen:*`; ausência de qualquer
     *recusar o pagamento* estão registrados em `Q-893-PAN-TEXTO`.
   - `methods` na cobrança on-line **é a lista de meios que o checkout hospedado pode oferecer** (Pix, crédito, débito),
     nunca parcelas nem alocações de uma baixa agrupada; segue válido e cria **uma única intenção bruta**.
+  - **Livro na rota durável, um meio só (B-LEG-M03-05, fatia 05b-1-R2).** Com **um** meio em `methods`, a criação
+    grava, na mesma transação da intenção, o retrato do livro (`impound_payment_ledgers`, as partes YARD, MANAGER e
+    PLATFORM_MARGIN, com bruto = devido + margem + tarifa) e a linha da fila (`patio_charge_outbox`), e responde 202.
+    Com **2 ou 3** meios, ou sem `methods`, a resposta segue 422 `channel_disabled` sem nenhuma linha gravada (a
+    pergunta do dono sobre vários meios está aberta). Recusas do caminho de um meio, todas sem escrita:
+    422 `ONLINE_PAYMENT_UNAVAILABLE` com `reason` na lista fechada `ledger_inputs_unset`, `ledger_yard_unset`,
+    `provider_tariff_not_configured`, `provider_tariff_invalid`, `provider_tariff_overflow`,
+    `provider_tariff_dimensions_unresolved`, `provider_not_found`, `ledger_amount_mismatch`,
+    `recipient_resolution_failed`, `platform_margin_invalid`, `split_amount_mismatch`, `split_destination_invalid`;
+    409 `ONLINE_PAYMENT_CONFLICT` (`ledger_replay_conflict`); falha de banco → 500 `unknown_error`, sem o texto do
+    erro nem nome de tabela no corpo. Sem a porta de entradas configurada, a composição de produção recusa com
+    `ledger_inputs_unset`.
   - `cadastros-1-005` não vira tela nova: taxa e prazo de pagamento pertencem ao M04. O vínculo fiscal pertence ao M07.
   - Ato singular com valor **acima ou abaixo** do devido continua `409 amount_mismatch`, sem escrita e **sem troco
     automático** (o troco da baixa agrupada pertence só ao acervo).

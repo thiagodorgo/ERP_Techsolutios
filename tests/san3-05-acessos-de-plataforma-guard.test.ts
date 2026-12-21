@@ -1503,6 +1503,18 @@ const NOVAS_APOS_CONVERSAO: ReadonlyMap<string, string> = new Map([
     "B-LEG-M09-04b-1: trava os pátios candidatos tenant-first na mesma transação withTenantRls antes de reler o escopo e receber; T-41/T-42/T-45 exercitam o recorte sob papel NOBYPASSRLS.",
   ],
   [
+    k("L1", "src/modules/impound-payments/impound-payment-ledger.prisma.ts", "-.writeLedgerInTx", "tx", "RAW-SQL($executeRaw)", "impound_payment_ledgers", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M03-05 05b-1-R2 (R2.4 item 4): `writeLedgerInTx` é o corpo de `PrismaImpoundPaymentLedgerRepository.createOrReplay` extraído 1:1 (`git diff -w` sem mudança) para o livro gravar no MESMO tx da intenção. Os dois únicos chamadores passam o tx do callback de `withTenantRls` (createOrReplay e `RlsPrismaImpoundPaymentRepository.withProcessLock` → `enqueue`), cujo setter do GUC da organização é a primeira instrução; antes da escrita, `assertRowsBelongToTenant` confere o tenant de cada retrato. As três tabelas têm FORCE ROW LEVEL SECURITY e o teste -db prova a escrita sob papel NOSUPERUSER NOBYPASSRLS. A extração não cria acesso novo sem contexto.",
+  ],
+  [
+    k("L1", "src/modules/impound-payments/impound-payment-ledger.prisma.ts", "-.writeLedgerInTx", "tx.impoundPaymentLedgerPart", "impoundPaymentLedgerPart.create", "impound_payment_ledger_parts", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M03-05 05b-1-R2 (R2.4 item 4): `writeLedgerInTx` é o corpo de `PrismaImpoundPaymentLedgerRepository.createOrReplay` extraído 1:1 (`git diff -w` sem mudança) para o livro gravar no MESMO tx da intenção. Os dois únicos chamadores passam o tx do callback de `withTenantRls` (createOrReplay e `RlsPrismaImpoundPaymentRepository.withProcessLock` → `enqueue`), cujo setter do GUC da organização é a primeira instrução; antes da escrita, `assertRowsBelongToTenant` confere o tenant de cada retrato. As três tabelas têm FORCE ROW LEVEL SECURITY e o teste -db prova a escrita sob papel NOSUPERUSER NOBYPASSRLS. A extração não cria acesso novo sem contexto.",
+  ],
+  [
+    k("L1", "src/modules/impound-payments/impound-payment-ledger.prisma.ts", "-.writeLedgerInTx", "tx.patioChargeOutbox", "patioChargeOutbox.create", "patio_charge_outbox", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M03-05 05b-1-R2 (R2.4 item 4): `writeLedgerInTx` é o corpo de `PrismaImpoundPaymentLedgerRepository.createOrReplay` extraído 1:1 (`git diff -w` sem mudança) para o livro gravar no MESMO tx da intenção. Os dois únicos chamadores passam o tx do callback de `withTenantRls` (createOrReplay e `RlsPrismaImpoundPaymentRepository.withProcessLock` → `enqueue`), cujo setter do GUC da organização é a primeira instrução; antes da escrita, `assertRowsBelongToTenant` confere o tenant de cada retrato. As três tabelas têm FORCE ROW LEVEL SECURITY e o teste -db prova a escrita sob papel NOSUPERUSER NOBYPASSRLS. A extração não cria acesso novo sem contexto.",
+  ],
+  [
     k("L1", "src/modules/legacy-import/legacy-archive-version-gate.ts", "-.assertNoStaleLegacyArchiveVersion", "tx.historicalRecord", "historicalRecord.findFirst", "historical_records", "PARAMETRO(tx)", "×1"),
     "B-GRV-LEGADO-LEITOR-PROJECOES (CA-04/T-04): antes de gravar uma das cinco tabelas promovidas a payload @2, recusa no mesmo tx qualquer registro @1 do tenant, sistema e tabela. O tx vem de withTenantRls no repositório Prisma e a consulta filtra tenant_id explicitamente; somente leitura. Provado em tests/grv-legado-leitor-versao-db.test.ts.",
   ],
