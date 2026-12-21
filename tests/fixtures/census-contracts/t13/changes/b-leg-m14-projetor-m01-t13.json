@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m14-projetor-m01-t13",
+  "reason": "Registra no ratchet T13 as 5 chaves do projetor M01 (applySlice no tx de withTenantRls), com o motivo por chave também em NOVAS do guard.",
+  "decisionRef": "B-LEG-M14-14",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/importers/m01-projection.import.ts\t-.applySlice\ttx.impoundProcess\timpoundProcess.create\timpound_processes\tPARAMETRO(tx)\t×1",
+      "reason": "B-LEG-M14-14 (projetor M01, CA-01/CA-07/CA-08): applySlice recebe o tx do callback de withTenantRls(client, tenantId) de applyLegacyM01Projection, cujo setter do GUC da organização é a 1ª instrução; a cerca lockAndAssertLegacyImportLease roda antes no mesmo tx e o create grava tenant_id do ator e o snapshot do regime do perfil lido no mesmo tx; processo em genesis. Provado em tests/legacy-m01-projection-db.test.ts (T-05, T-07 sob papel NOSUPERUSER NOBYPASSRLS, T-08)."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/importers/m01-projection.import.ts\t-.applySlice\ttx.jurisdictionProfile\tjurisdictionProfile.findFirst\tjurisdiction_profiles\tPARAMETRO(tx)\t×1",
+      "reason": "B-LEG-M14-14 (projetor M01, CA-01/CA-07/CA-08): applySlice recebe o tx do callback de withTenantRls(client, tenantId) de applyLegacyM01Projection, cujo setter do GUC da organização é a 1ª instrução; a cerca lockAndAssertLegacyImportLease roda antes no mesmo tx e a leitura do perfil filtra tenant_id e id do de-para do pátio; perfil de outra organização não é visto e vira espera. Provado em tests/legacy-m01-projection-db.test.ts (T-07)."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/importers/m01-projection.import.ts\t-.applySlice\ttx.jurisdictionProfile\tjurisdictionProfile.findFirst.include.daily_service_catalog\tservice_catalog\tPARAMETRO(tx)\t×1",
+      "reason": "B-LEG-M14-14 (projetor M01, CA-01/CA-07/CA-08): applySlice recebe o tx do callback de withTenantRls(client, tenantId) de applyLegacyM01Projection, cujo setter do GUC da organização é a 1ª instrução; a cerca lockAndAssertLegacyImportLease roda antes no mesmo tx e o include só lê free_allowance e quantity_cap do catálogo de diária do próprio perfil, para o snapshot do regime. Provado em tests/legacy-m01-projection-db.test.ts (T-05)."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/importers/m01-projection.import.ts\t-.applySlice\ttx.legacyRecordMap\tlegacyRecordMap.create\tlegacy_record_maps\tPARAMETRO(tx)\t×1",
+      "reason": "B-LEG-M14-14 (projetor M01, CA-01/CA-07/CA-08): applySlice recebe o tx do callback de withTenantRls(client, tenantId) de applyLegacyM01Projection, cujo setter do GUC da organização é a 1ª instrução; a cerca lockAndAssertLegacyImportLease roda antes no mesmo tx e o mapa veiculos→ImpoundProcess é gravado com tenant_id do ator, depois do processo, na mesma fatia atômica. Provado em tests/legacy-m01-projection-db.test.ts (T-01, T-07, T-08)."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/importers/m01-projection.import.ts\t-.applySlice\ttx.legacyRecordMap\tlegacyRecordMap.findMany\tlegacy_record_maps\tPARAMETRO(tx)\t×1",
+      "reason": "B-LEG-M14-14 (projetor M01, CA-01/CA-07/CA-08): applySlice recebe o tx do callback de withTenantRls(client, tenantId) de applyLegacyM01Projection, cujo setter do GUC da organização é a 1ª instrução; a cerca lockAndAssertLegacyImportLease roda antes no mesmo tx e a leitura D8 filtra tenant_id explícito, sistema, tabela veiculos, alvo ImpoundProcess e as source_key da fatia; a M-07 (filtro removido + GUC de B) fica vermelha em T-07. Provado em tests/legacy-m01-projection-db.test.ts (T-01, T-07)."
+    }
+  ]
+}

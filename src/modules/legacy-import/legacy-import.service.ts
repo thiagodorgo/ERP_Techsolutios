@@ -5,10 +5,12 @@ export class LegacyImportService {
   constructor(private readonly runner: LegacyImportBatchRunner) {}
 
   run(actor: AuthenticatedActor, input: Omit<RunLegacyImportInput, "tenantId"> & { readonly tenantId: string }) {
-    if (
-      !actor.roles.some((role) => role === "platform_admin" || role === "super_admin") ||
-      !actor.permissions.includes("platform:legacy-import:run")
-    ) {
+    const isPlatformRunner =
+      actor.roles.some((role) => role === "platform_admin" || role === "super_admin") &&
+      actor.permissions.includes("platform:legacy-import:run");
+    const isOrganizationRunner =
+      actor.roles.some((role) => role === "tenant_admin") && actor.permissions.includes("legacy_import:run");
+    if (!isPlatformRunner && !isOrganizationRunner) {
       throw new LegacyImportAuthorizationError();
     }
     return this.runner.run(input);

@@ -59,6 +59,7 @@ const AUCTION_SEND_LOT_BORN_BLOCKED: readonly string[] = ["auction:send_lot"];
 // B-GRV-MIGRACAO-MIDIA — `legacy_import:media_upload` NÃO é herança de super_admin nem de platform_admin (born-block
 // no efetivo final e fora de DEFAULT_ADMIN_PERMISSIONS); entra nominalmente SÓ em tenant_admin.
 const LEGACY_MEDIA_UPLOAD_TENANT_ONLY: readonly string[] = ["legacy_import:media_upload"];
+const LEGACY_IMPORT_RUN_TENANT_ONLY: readonly string[] = ["legacy_import:run"];
 
 // B-FROTA-COMPRAS fatia (a) — `suppliers:workshop` nasce BLOQUEADA (D-DONO-1312-SEM-PERMISSAO-NAO-APARECE):
 // fora de DEFAULT_ADMIN_PERMISSIONS, então nenhum dos três administradores a deriva; só concessão explícita.
@@ -86,6 +87,7 @@ const expectedSuperAdmin = withoutFleetScreens(
         ...CATALOG_ONLY_NO_ROLE,
         ...AUCTION_SEND_LOT_BORN_BLOCKED,
         ...LEGACY_MEDIA_UPLOAD_TENANT_ONLY,
+        ...LEGACY_IMPORT_RUN_TENANT_ONLY,
         ...SUPPLIERS_WORKSHOP_BORN_BLOCKED,
         ...DAMAGE_DISCOUNT_APPROVAL_BORN_BLOCKED,
         ...PURCHASE_QUOTE_KEYS_BORN_BLOCKED,
@@ -200,6 +202,7 @@ test("B-LEG-M11-07 herancaAdmM1107: tenant_admin ∪ platform:* === platform_adm
     ...PRESENTATION_ADMIN_BORN_BLOCKED,
     ...DAMAGE_DISCOUNT_APPROVAL_BORN_BLOCKED,
     ...LEGACY_MEDIA_UPLOAD_TENANT_ONLY,
+    ...LEGACY_IMPORT_RUN_TENANT_ONLY,
     ...REVERSE_ADMIN_WITHDRAWN,
     ...AUCTION_SEND_LOT_BORN_BLOCKED,
   ]);
@@ -211,6 +214,7 @@ test("B-LEG-M11-07 herancaAdmM1107: tenant_admin ∪ platform:* === platform_adm
     ...LEGACY_IMPORT_WRITE_EXCEPTION,
     ...DAMAGE_DISCOUNT_APPROVAL_BORN_BLOCKED,
     ...LEGACY_MEDIA_UPLOAD_TENANT_ONLY,
+    ...LEGACY_IMPORT_RUN_TENANT_ONLY,
     ...REVERSE_ADMIN_WITHDRAWN,
     ...AUCTION_SEND_LOT_BORN_BLOCKED,
   ]);
