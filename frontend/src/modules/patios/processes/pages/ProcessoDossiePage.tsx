@@ -257,7 +257,7 @@ export function ProcessoDossiePage() {
           {/* B-LEG-M08-05b (T2) — Notificações e AR, logo depois dos Ofícios recebidos: as notificações do processo, os
               envios com AR de cada uma e as mesmas ações da lista (painel compartilhado). Ler: impound:read; registrar:
               impound:notify; corrigir endereço: parties:update_address (o backend é a autoridade). */}
-          <NotificationsDossierSection processId={process.id} context={context} />
+          <NotificationsDossierSection processId={process.id} vehiclePlate={process.vehiclePlate} context={context} />
         </>
       ),
       // P-DOSSIE-PAGE-TABS — Checklist do Guincho (PR-08): só para quem tem checklist_runs:read (gate duplo).
