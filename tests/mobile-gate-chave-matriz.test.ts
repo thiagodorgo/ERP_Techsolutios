@@ -45,8 +45,8 @@ const PAPEIS = [
   "support",
 ] as const;
 type Papel = (typeof PAPEIS)[number];
-type Gate = "G1" | "G1b" | "G4" | "G6" | "G7";
-const GATES: readonly Gate[] = ["G1", "G1b", "G4", "G6", "G7"];
+type Gate = "G1" | "G1b" | "G4" | "G6" | "G7" | "G9";
+const GATES: readonly Gate[] = ["G1", "G1b", "G4", "G6", "G7", "G9"];
 const MOTIVOS_DE_BLOQUEIO = new Set(["permission_required", "module_not_enabled"]);
 
 type Bootstrap = {
@@ -251,6 +251,20 @@ async function chamarG7(token: string, processId: string, clientActionId: string
   });
 }
 
+// B-J5-ITENS-ENTRADA F2 — G8 já é a pré-entrada do guincho. G9 mede o
+// POST real da composição: 403 bloqueia no módulo/permissão; qualquer outro
+// status prova que os dois portões foram ultrapassados. O processo aleatório
+// evita gravar cobrança durante o censo.
+async function chamarG9(token: string) {
+  return gate.chamar("POST", `/api/v1/impound-processes/${randomUUID()}/entry-charges`, {
+    token,
+    body: {
+      client_action_id: randomUUID(),
+      items: [{ service_catalog_id: randomUUID(), informed_quantity: "1.00" }],
+    },
+  });
+}
+
 // Semeia uma custódia ACTIVE_CUSTODY com modelo TRUCK publicado para a fase de entrada, pelo caminho real de
 // cadastro + o registro de pátio do repositório em memória (o mesmo singleton que o app usa em memória). Sem
 // concessão de recorte o serviço em memória é ORGANIZATION-wide (`resolveScope`), então o processo é alcançável
@@ -316,6 +330,7 @@ async function medirTudo(): Promise<Medicao> {
     const idG7 = `g7-${papel}-${randomUUID()}`;
     const custodia = await semearCustodiaDePatio(tokenAdmin, ator.org.id);
     const g7 = decidirPorAcao(`${papel}/G7`, await chamarG7(ator.token, custodia, idG7), idG7);
+    const r9 = await chamarG9(ator.token);
 
     papeis[papel] = {
       bootstrap,
@@ -325,9 +340,10 @@ async function medirTudo(): Promise<Medicao> {
         G4: decidirPorStatus(`${papel}/G4`, r4),
         G6: decidirPorStatus(`${papel}/G6`, r6),
         G7: g7.libera,
+        G9: decidirPorStatus(`${papel}/G9`, r9),
       },
     };
-    brutos[papel] = { G1: bruto(r1), G1b: g1b.bruto, G4: bruto(r4), G6: bruto(r6), G7: g7.bruto };
+    brutos[papel] = { G1: bruto(r1), G1b: g1b.bruto, G4: bruto(r4), G6: bruto(r6), G7: g7.bruto, G9: bruto(r9) };
   }
 
   // R2.1 — os casos de módulo, sempre com o administrador da organização (tem toda chave; só o módulo decide).
@@ -340,6 +356,7 @@ async function medirTudo(): Promise<Medicao> {
     { nome: "G4_nenhum", gate: "G4", modulos: semModulo("approvals").filter((m) => m !== "work_orders") },
     { nome: "G6_sem_modulo", gate: "G6", modulos: semModulo("patios") },
     { nome: "G7_sem_modulo", gate: "G7", modulos: semModulo("tenant_checklist") },
+    { nome: "G9_sem_modulo", gate: "G9", modulos: semModulo("patios") },
   ];
   const modulos: Matriz["modulos"] = {};
   for (const caso of casos) {
@@ -347,8 +364,12 @@ async function medirTudo(): Promise<Medicao> {
     const bootstrap = normalizarBootstrap(caso.nome, await gate.chamar("GET", "/api/v1/mobile/bootstrap", { token: ator.token }));
     let libera: boolean;
     let registro: Bruto;
-    if (caso.gate === "G1" || caso.gate === "G6") {
-      const r = caso.gate === "G1" ? await chamarG1(ator.token) : await chamarG6(ator.token);
+    if (caso.gate === "G1" || caso.gate === "G6" || caso.gate === "G9") {
+      const r = caso.gate === "G1"
+        ? await chamarG1(ator.token)
+        : caso.gate === "G6"
+          ? await chamarG6(ator.token)
+          : await chamarG9(ator.token);
       libera = decidirPorStatus(caso.nome, r);
       registro = bruto(r);
     } else if (caso.gate === "G4") {
@@ -400,7 +421,7 @@ test("T2 — a matriz papel × gate medida no servidor é a da fixture versionad
   const versionada = readFileSync(FIXTURE, "utf8").replace(/\r\n/g, "\n");
   assert.deepEqual(JSON.parse(versionada), JSON.parse(atual), "a fixture diverge do servidor; regenere com UPDATE_MOBILE_GATE_FIXTURE=1");
   assert.equal(Object.keys(matriz.papeis).length, 9);
-  assert.equal(Object.keys(matriz.modulos).length, 7);
+  assert.equal(Object.keys(matriz.modulos).length, 8);
   for (const papel of PAPEIS) {
     assert.deepEqual(Object.keys(matriz.papeis[papel].libera).sort(), [...GATES].sort());
   }

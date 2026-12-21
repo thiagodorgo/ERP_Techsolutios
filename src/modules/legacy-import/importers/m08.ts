@@ -286,6 +286,8 @@ export type PlannedRole = {
 export type PlannedParty = {
   readonly sourceTable: string;
   readonly sourceKey: string;
+  readonly sourceKeys: readonly string[];
+  readonly mapKey: string;
   readonly organizationCode: string;
   readonly kind: "PERSON" | "COMPANY";
   readonly displayName: string;
@@ -559,9 +561,12 @@ function deduplicateCandidates(candidates: readonly RoleCandidate[]): readonly P
       if (!roleMap.has(candidate.role)) roleMap.set(candidate.role, { role: candidate.role, label: candidate.label, snapshot: snapshotOf(candidate) });
     }
     const kinds = [...new Set(group.flatMap((candidate) => candidate.kinds))];
+    const sourceKeys = [...new Set(group.map((candidate) => candidate.sourceKey))];
     parties.push({
       sourceTable: primary.sourceTable,
       sourceKey: primary.sourceKey,
+      sourceKeys,
+      mapKey: primary.role === null ? primary.sourceKey : `${primary.sourceKey}#${primary.role}`,
       organizationCode: primary.organizationCode,
       kind: primary.kind ?? (primary.document.documentType === "CNPJ" ? "COMPANY" : "PERSON"),
       displayName: primary.name ?? "",
@@ -905,8 +910,9 @@ function toSyntheticParty(party: PlannedParty, index: number): Party {
   };
 }
 
-// §3.15 — métricas puras: autoMerges = reaproveitamentos por documento válido; suggestions via
-// suggestDuplicatePairs (contadas, não persistidas, sem PartyMergeEvent); byReason = contagem por espera.
+// §3.15 — métrica DO PLANO (contagens puras do planejador): autoMerges = reaproveitamentos por documento
+// válido; suggestions via suggestDuplicatePairs (contadas, não persistidas, sem PartyMergeEvent);
+// byReason = contagem por espera. O executor (m08.import.ts) usa apenas `suggestions` desta métrica.
 export function summarizePartyDeduplication(parties: readonly PlannedParty[]): LegacyDeduplicationMetrics {
   const entries = parties.reduce((total, party) => total + party.snapshots.length, 0);
   let autoMerges = 0;

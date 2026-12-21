@@ -44,7 +44,7 @@ const _papeis = [
   'auditor',
   'support',
 ];
-const _gates = ['G1', 'G1b', 'G6', 'G7'];
+const _gates = ['G1', 'G1b', 'G6', 'G7', 'G9'];
 
 final Map<String, dynamic> _fixture =
     jsonDecode(File('test/fixtures/mobile_gate_matrix.json').readAsStringSync())
@@ -184,7 +184,7 @@ void main() {
       expect(gatesDoServidor, contains('G4'), reason: papel);
       expect(gatesDoServidor.difference({'G4'}), _gates.toSet(), reason: papel);
     }
-    expect((_fixture['modulos'] as Map).length, 7);
+    expect((_fixture['modulos'] as Map).length, 8);
   });
 
   test('APP-GRV-01 nenhum bootstrap ou papel publica approvals', () {
@@ -310,6 +310,7 @@ void main() {
     'G1b': MobileGates.responderChecklist,
     'G6': MobileGates.vistoriaPatio,
     'G7': MobileGates.criarVistoriaPatio,
+    'G9': MobileGates.itensCobrancaEntrada,
   };
 
   group('T3 — MobileGates.<g>.permite(sessão) == veredito do servidor', () {
@@ -328,6 +329,7 @@ void main() {
       'G1b_sem_modulo',
       'G6_sem_modulo',
       'G7_sem_modulo',
+      'G9_sem_modulo',
     ]) {
       test('módulo · $nome', () {
         final caso = _caso(nome);

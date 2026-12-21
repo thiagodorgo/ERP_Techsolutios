@@ -433,8 +433,11 @@ function mapTokenUpdate(payload: LoginApiResponse | RefreshApiResponse): AuthTok
   };
 }
 
+export const LOGIN_ORG_SUSPENDED_MESSAGE = "O acesso da sua organização está suspenso. Fale com o administrador da sua organização.";
+
 export function readLoginErrorMessage(status: number, errorCode?: string, errorReason?: string): string {
   if (status === 403 && errorReason === "user_inactive") return PASSWORD_CHANGE_MESSAGES.user_inactive;
+  if (status === 403 && errorReason === "tenant_suspended") return LOGIN_ORG_SUSPENDED_MESSAGE;
 
   // B-O6R-01 — códigos do login sem organização (§6.2): a UI fala "organização", nunca termo
   // técnico (§3 do CLAUDE.md). B-AUTH-LOGIN-PLATAFORMA (§4 do plano) estende a regra aos dois

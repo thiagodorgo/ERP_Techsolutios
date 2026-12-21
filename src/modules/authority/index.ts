@@ -199,3 +199,35 @@ export {
   type PortalQueueProcessRow,
 } from "./authority-portal-queue.repository.js";
 export { AuthorityPortalQueueController, type AuthorityPortalQueueServiceResolver } from "./authority-portal.controller.js";
+// B-APP-AUTORIDADE-a — BFF MÓVEL da AUTORIDADE (PWA): login ÚNICO com PoW manual, sessão JWE PERSISTENTE
+// (x-authority-session, jti revogável), capacidades EXATAS e negação estrutural de approve/reject/release.
+export {
+  AuthorityMobileAuthService,
+  type AuthorityMobileAuthDeps,
+  type AuthorityMobileBootstrapResult,
+  type AuthorityMobileBootstrapValue,
+  type AuthorityMobileChallengeResult,
+  type AuthorityMobileLoginResponse,
+  type AuthorityMobileLoginResult,
+  type AuthorityMobileLogoutResult,
+} from "./authority-mobile-auth.js";
+export {
+  createAuthorityMobileRouter,
+  AUTHORITY_MOBILE_CAPABILITIES,
+  AUTHORITY_MOBILE_FORBIDDEN_ACTIONS,
+} from "./authority-mobile.routes.js";
+export {
+  AUTHORITY_MOBILE_AUDIENCE,
+  AUTHORITY_MOBILE_SESSION_TTL_SECONDS,
+  signAuthorityMobileSession,
+  verifyAuthorityMobileSession,
+  isSessionLive,
+  type AuthorityMobileSessionClaims,
+  type VerifiedAuthorityMobileSession,
+} from "./authority-mobile.session.js";
+export {
+  InMemoryAuthorityMobileSessionRepository,
+  PrismaAuthorityMobileSessionRepository,
+  type AuthorityMobileSession,
+  type AuthorityMobileSessionRepository,
+} from "./authority-mobile-session.repository.js";

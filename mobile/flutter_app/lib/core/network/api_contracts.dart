@@ -144,6 +144,22 @@ class ChecklistSyncActionTypes {
   static const attachmentAttach = 'checklist_attachment.attach';
 }
 
+class EntryChargeApiEndpoints {
+  const EntryChargeApiEndpoints._();
+
+  static String composition(String processId) =>
+      '/api/v1/impound-processes/$processId/entry-charges';
+
+  static String options(String processId) =>
+      '/api/v1/impound-processes/$processId/entry-charge-options';
+}
+
+class EntryChargeSyncActionTypes {
+  const EntryChargeSyncActionTypes._();
+
+  static const compositionCreate = 'entry_charge.composition_create';
+}
+
 class InventoryApiEndpoints {
   const InventoryApiEndpoints._();
 

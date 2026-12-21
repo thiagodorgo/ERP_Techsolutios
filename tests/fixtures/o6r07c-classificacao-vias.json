@@ -795,6 +795,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/impound-processes/:processId/release/legacy-billed-period": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/impound-processes/:processId/release/term": {
   "classe": "LEITURA",
   "n": 1
@@ -1615,6 +1619,10 @@
   "classe": "LEITURA-OS",
   "n": 1
  },
+ "ROTA GET /api/v1/work-orders/:workOrderId/route": {
+  "classe": "LEITURA-OS",
+  "n": 1
+ },
  "ROTA GET /api/v1/work-orders/:workOrderId/timeline": {
   "classe": "LEITURA-OS",
   "n": 1
@@ -1980,6 +1988,14 @@
   "n": 1
  },
  "ROTA POST /api/v1/auction-events/:eventId/lot-dispatches": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/auction-events/:eventId/lot-dispatches/:dispatchId/resend": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/auction-events/:eventId/lot-dispatches/:dispatchId/send": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
@@ -2740,6 +2756,10 @@
   "n": 1
  },
  "ROTA POST /api/v1/operations/dispatches": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/operations/map/routes": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },

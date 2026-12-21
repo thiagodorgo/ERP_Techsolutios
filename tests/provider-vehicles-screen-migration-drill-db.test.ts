@@ -5,7 +5,6 @@ import test from "node:test";
 import { buildApplyOrder } from "../scripts/migration-apply-order.mjs";
 
 const MIGRATION_NAME = "20261220130000_grant_provider_vehicles_screen";
-const LATEST_MIGRATION_NAME = "20261221030100_grant_purchase_order_permissions";
 const MIGRATION_URL = new URL(`../prisma/migrations/${MIGRATION_NAME}/migration.sql`, import.meta.url);
 const PERMISSION = "screen:registry.providerVehicles";
 const ROLES = [
@@ -88,5 +87,8 @@ test("B-LEG-M09-07 M-09: ordem de aplicação (piso congelado + lexical) cobre a
   assert.equal(order.lexical.length, onDisk.length);
   assert.deepEqual(order.lexical, onDisk);
   assert.deepEqual([...order.inputOrder].sort(), onDisk);
-  assert.equal(order.lexical.at(-1), LATEST_MIGRATION_NAME);
+  // Inclusão, não "a última": qualquer migração posterior (ex.: B-MAPA-OPERADOR-ALOCA) tornaria
+  // `.at(-1)` falso sem que a ordem deixasse de cobrir esta migração.
+  assert.ok(order.lexical.includes(MIGRATION_NAME), `${MIGRATION_NAME} fora da ordem de aplicação`);
+  assert.ok(order.inputOrder.includes(MIGRATION_NAME), `${MIGRATION_NAME} fora da ordem de entrada`);
 });

@@ -13,7 +13,16 @@ export type TowDriverMeResolver = (tenantId: string, userId: string) => Promise<
   readonly usualVehicleId?: string;
 } | undefined>;
 
-export function createMeRouter(service: ICoreSaasService, resolveTowDriver?: TowDriverMeResolver): Router {
+export type AccessScopeMeResolver = (
+  tenantId: string,
+  userId: string,
+) => Promise<{ readonly organizationWide: boolean }>;
+
+export function createMeRouter(
+  service: ICoreSaasService,
+  resolveTowDriver?: TowDriverMeResolver,
+  resolveAccessScope?: AccessScopeMeResolver,
+): Router {
   const router = Router();
 
   // Este router é montado no prefixo amplo /api/v1. Limitar os middlewares a
@@ -50,6 +59,7 @@ export function createMeRouter(service: ICoreSaasService, resolveTowDriver?: Tow
         ]);
 
         const towDriver = await resolveTowDriverActor(resolveTowDriver, actor.tenantId, actor.userId);
+        const scope = await resolveAccessScopeActor(resolveAccessScope, actor.tenantId, actor.userId);
 
         response.json({
           data: {
@@ -67,6 +77,7 @@ export function createMeRouter(service: ICoreSaasService, resolveTowDriver?: Tow
             roles: [...actor.roles],
             permissions: [...actor.permissions],
             towDriver: towDriver ?? null,
+            ...meAccessScopeField(scope),
           },
         });
       } catch (err) {
@@ -142,4 +153,22 @@ async function resolveTowDriverActor(
   } catch {
     return undefined;
   }
+}
+
+export async function resolveAccessScopeActor(
+  resolver: AccessScopeMeResolver | undefined,
+  tenantId: string,
+  userId: string,
+): Promise<{ readonly organizationWide: boolean } | undefined> {
+  try {
+    return await resolver?.(tenantId, userId);
+  } catch {
+    return undefined;
+  }
+}
+
+export function meAccessScopeField(
+  scope: { readonly organizationWide: boolean } | undefined,
+): { readonly accessScope: { readonly organizationWide: boolean } | null } {
+  return { accessScope: scope ?? null };
 }

@@ -114,6 +114,7 @@ model Tenant {
   process_notification_dispatches ProcessNotificationDispatch[]
   impound_releases              ImpoundRelease[]
   release_requirement_checks    ReleaseRequirementCheck[]
+  legacy_billed_period_checks   LegacyBilledPeriodCheck[]
   auction_attempts              AuctionAttempt[]
   auction_edicts                AuctionEdict[]
   auction_events                AuctionEvent[]
@@ -136,6 +137,7 @@ model Tenant {
   third_party_vehicle_identity_merge_events ThirdPartyVehicleIdentityMergeEvent[]
   impound_process_checklist_links           ImpoundProcessChecklistLink[]
   authority_credentials                     AuthorityCredential[]
+  authority_mobile_sessions                 AuthorityMobileSession[]
   authority_removal_requests                AuthorityRemovalRequest[]
   release_authority_decisions               ReleaseAuthorityDecision[]
   release_authority_reversals                ReleaseAuthorityReversal[]
@@ -540,6 +542,7 @@ model User {
   external_lookup_reservations     ExternalLookupReservation[]
   release_authority_reversals       ReleaseAuthorityReversal[]
   impound_reentries                 ImpoundReentry[]
+  authority_removal_received        AuthorityRemovalRequest[] @relation("AuthorityRemovalReceivedBy")
   tenant                           Tenant                  @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
 
   @@unique([tenant_id, id])
@@ -4523,6 +4526,7 @@ model Yard {
   yard_payout_profiles YardPayoutProfile[]
   purchase_quotes      PurchaseQuote[]
   purchase_orders      PurchaseOrder[]
+  authority_removal_requests AuthorityRemovalRequest[] @relation("AuthorityRemovalRequestYard")
 
   @@unique([tenant_id, id])
   @@index([tenant_id])
@@ -5337,6 +5341,7 @@ model ImpoundProcess {
   notifications          ProcessNotification[] // Ω5P PR-09 — trilha de notificações legais (I6)
   notification_dispatches ProcessNotificationDispatch[]
   releases               ImpoundRelease[]    // Ω5P PR-10a — liberações do veículo (I5)
+  legacy_billed_period_checks LegacyBilledPeriodCheck[]
   auction_attempts       AuctionAttempt[]    // Ω5P PR-12 — contador append-only de rodadas de leilão desertas (I8)
   auction_edicts         AuctionEdict[]      // Ω5P PR-13a — designação de leilão por rodada (projeção mutável; a prova vive na cadeia)
   auction_lots           AuctionLot[]
@@ -5742,6 +5747,28 @@ model AuthorityCredential {
   @@map("authority_credentials")
 }
 
+// B-APP-AUTORIDADE-a (M-06/M-02) — AuthorityMobileSession: SESSÃO PERSISTENTE do PWA MÓVEL da AUTORIDADE. O jti
+// cunhado no login vive numa LINHA (revoked_at NULL) e o logout a carimba — a revogação é o ÚNICO grampo de
+// invalidação server-side (o token JWE sozinho NÃO prova vida, D-APP-AUTH). TABELA MUTÁVEL (revoke) — SEM trigger
+// append-only: a PROVA do ACESSO fica no PortalAccessLog (append-only, ação LOGIN); aqui é estado operacional.
+// UNIQUE(tenant_id,jti) ⇒ no máx. 1 linha por jti (viva ou revogada); INDEX(tenant_id,revoked_at) acelera a
+// varredura de sessões ativas. RLS ENABLE+FORCE+POLICY clona authority_credentials (o BFF só escreve/lê sob o
+// tenant vinculado — mata o cross-tenant no findByJti/revoke). §2.8: jti/tenant_id/revoked_at NUNCA saem em
+// resposta; a JWE é opaca e o logout devolve só {revoked:true}.
+model AuthorityMobileSession {
+  id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  jti        String    @db.Uuid
+  tenant_id  String    @db.Uuid
+  revoked_at DateTime? @db.Timestamptz(6)
+  created_at DateTime  @default(now()) @db.Timestamptz(6)
+  tenant     Tenant    @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, jti])
+  @@index([tenant_id, revoked_at])
+  @@map("authority_mobile_sessions")
+}
+
 // Ω5P PR-18b — AuthorityRemovalRequest: SOLICITAÇÃO de remoção originada pela AUTORIDADE credenciada no
 // authority-portal (CTB art.269; Res. 1025 art.9º-I identificação da autoridade + art.14 Termo: órgão/fundamento/
 // local). ORIGINA uma WorkOrder(open) quando o catálogo de remoção resolve (D-Ω5P-AUTH-06, exatamente 1 ATIVO com
@@ -5770,7 +5797,10 @@ model AuthorityRemovalRequest {
   vehicle_quantity Int? // B-LEG-M09-04a — quantidade de veículos 1..20 (CHECK > 0)
   vehicle_detail   Json? // B-LEG-M09-04a — {kind, make, model, note}; sem PII do proprietário
   authority_unit_id String?              @db.Uuid // B-LEG-M09-04a — unidade da credencial (server-side)
-  status        String              @default("OPEN") // OPEN | DISPATCHED | CANCELLED (app-validado + CHECK)
+  status        String              @default("OPEN") // OPEN | RECEIVED | DISPATCHED | CANCELLED (app-validado + CHECK)
+  received_at   DateTime?           @db.Timestamptz(6) // B-LEG-M09-04b — timestamp do recebimento (estado RECEIVED)
+  received_by   String?             @db.Uuid // B-LEG-M09-04b — ator que recebeu (FK composta users(tenant_id,id))
+  yard_id       String?             @db.Uuid // B-LEG-M09-04b — pátio escolhido na abertura (E4-1); NULL = sem pátio
   session_ref   String? // ref OPACA da sessão (HMAC truncado; NUNCA a JWE crua)
   requested_at  DateTime            @default(now()) @db.Timestamptz(6)
   created_at    DateTime            @default(now()) @db.Timestamptz(6)
@@ -5779,9 +5809,13 @@ model AuthorityRemovalRequest {
   credential    AuthorityCredential @relation(fields: [tenant_id, credential_id], references: [tenant_id, id], onDelete: Restrict)
   work_order    WorkOrder?          @relation(fields: [tenant_id, work_order_id], references: [tenant_id, id], onDelete: Restrict)
   authority_unit AuthorityUnit?     @relation(fields: [tenant_id, authority_unit_id], references: [tenant_id, id], onDelete: Restrict)
+  received_by_user User?            @relation("AuthorityRemovalReceivedBy", fields: [tenant_id, received_by], references: [tenant_id, id], onDelete: Restrict)
+  yard            Yard?             @relation("AuthorityRemovalRequestYard", fields: [tenant_id, yard_id], references: [tenant_id, id], onDelete: Restrict)
 
   @@unique([tenant_id, id])
   @@index([tenant_id, status])
+  @@index([tenant_id, status, requested_at])
+  @@index([tenant_id, yard_id])
   @@index([tenant_id, credential_id])
   @@index([tenant_id, work_order_id])
   @@map("authority_removal_requests")
@@ -6785,8 +6819,15 @@ model AuctionLotDispatch {
   auctioneer_id   String    @db.Uuid
   recipient_email String
   sender_email    String?
-  status          String    @default("PREPARING") // PREPARING|...
+  status          String    @default("PREPARING") // PREPARING|READY|SENDING|SENT|CONFIRMED|FAILED (CHECK na migração)
   version         Int       @default(1)
+  subject         String?
+  artifact_ref    String?
+  artifact_sha256 String?
+  artifact_bytes  BigInt?
+  ready_at        DateTime? @db.Timestamptz(6)
+  confirmed_at    DateTime? @db.Timestamptz(6)
+  confirmed_ip_prefix String?
   created_by      String    @db.Uuid
   updated_by      String    @db.Uuid
   created_at      DateTime  @default(now()) @db.Timestamptz(6)
@@ -6826,7 +6867,10 @@ model AuctionLotDispatchAttempt {
   tenant_id    String    @db.Uuid
   dispatch_id  String    @db.Uuid
   attempt_no   Int       @default(1)
-  status       String    @default("PENDING")
+  status       String    @default("PENDING") // PENDING|SENT|FAILED (CHECK na migração)
+  sender_email String?
+  cc_emails    String[]  @default([])
+  subject      String?
   message_id   String?
   error_code   String?
   error_reason String?
@@ -6835,8 +6879,10 @@ model AuctionLotDispatchAttempt {
   created_at   DateTime  @default(now()) @db.Timestamptz(6)
   tenant       Tenant    @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   dispatch     AuctionLotDispatch @relation(fields: [tenant_id, dispatch_id], references: [tenant_id, id], onDelete: Restrict)
+  tokens       AuctionLotDispatchToken[]
 
   @@unique([tenant_id, id])
+  @@unique([tenant_id, dispatch_id, attempt_no], map: "auction_lot_dispatch_attempts_tenant_dispatch_attempt_key")
   @@index([tenant_id, dispatch_id])
   @@map("auction_lot_dispatch_attempts")
 }
@@ -6846,17 +6892,21 @@ model AuctionLotDispatchToken {
   id          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id   String    @db.Uuid
   dispatch_id String    @db.Uuid
-  kind        String
+  attempt_id  String    @db.Uuid
+  kind        String // DOWNLOAD|CONFIRM (CHECK na migração)
   token_hash  String
-  expires_at  DateTime? @db.Timestamptz(6)
+  expires_at  DateTime  @db.Timestamptz(6)
+  download_count Int       @default(0)
   used_at     DateTime? @db.Timestamptz(6)
   revoked_at  DateTime? @db.Timestamptz(6)
   created_at  DateTime  @default(now()) @db.Timestamptz(6)
   tenant      Tenant    @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   dispatch    AuctionLotDispatch @relation(fields: [tenant_id, dispatch_id], references: [tenant_id, id], onDelete: Restrict)
+  attempt     AuctionLotDispatchAttempt @relation(fields: [tenant_id, attempt_id], references: [tenant_id, id], onDelete: Restrict)
 
   @@unique([tenant_id, id])
   @@index([tenant_id, dispatch_id])
+  @@index([tenant_id, attempt_id])
   @@map("auction_lot_dispatch_tokens")
 }
 
@@ -7787,6 +7837,26 @@ model LegacyRetentionOrder {
 
 // B-LEG-M14-02 — vínculo somente de acréscimo entre uma linha do arquivo e uma entidade viva do ERP.
 // A existência da entidade-alvo é validada pelo importador do domínio; não há FK polimórfica no banco.
+model LegacyBilledPeriodCheck {
+  id                    String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id             String         @db.Uuid
+  impound_process_id    String         @db.Uuid
+  seq                   BigInt         @default(autoincrement())
+  status                String
+  legacy_billed_through DateTime?      @db.Date
+  note                  String?
+  checked_by            String         @db.Uuid
+  checked_at            DateTime       @default(now()) @db.Timestamptz(6)
+  created_at            DateTime       @default(now()) @db.Timestamptz(6)
+  tenant                Tenant         @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  impound_process       ImpoundProcess @relation(fields: [tenant_id, impound_process_id], references: [tenant_id, id], onDelete: Restrict, map: "legacy_billed_period_checks_process_fkey")
+
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, seq])
+  @@index([tenant_id, impound_process_id, seq(sort: Desc)], map: "legacy_billed_period_checks_process_seq_idx")
+  @@map("legacy_billed_period_checks")
+}
+
 model HistoricalLink {
   id                   String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id            String   @db.Uuid

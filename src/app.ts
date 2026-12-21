@@ -35,6 +35,7 @@ import { createFieldDispatchRouter } from "./modules/field-dispatch/index.js";
 import { createTechnicianPerformanceRouter } from "./modules/technician-performance/index.js";
 import { createWorkOrderTimeseriesRouter } from "./modules/work-order-timeseries/index.js";
 import { createFieldLocationRouter } from "./modules/field-location/index.js";
+import { createGeoRoutingRouter } from "./modules/geo-routing/index.js";
 import { createFieldOpsRealtimeRouter } from "./modules/field-ops-realtime/index.js";
 import { createFuelLogRouter } from "./modules/fuel-logs/index.js";
 import { createMaintenanceOrderRouter } from "./modules/maintenance-orders/index.js";
@@ -54,6 +55,7 @@ import { createYardRouter } from "./modules/yard/index.js";
 import { createJurisdictionRouter } from "./modules/jurisdiction/index.js";
 import { createImpoundRouter } from "./modules/impound/index.js";
 import { createAuthorityCredentialRouter, createAuthorityUnitRouter } from "./modules/authority/index.js";
+import type { AuthorityMobileAuthService } from "./modules/authority/index.js";
 import { createLetterCadastrosRouter } from "./modules/letter-cadastros/index.js";
 import { createChargeRouter } from "./modules/charging/index.js";
 import { createReleaseRouter } from "./modules/release/index.js";
@@ -123,6 +125,7 @@ export type CreateAppOptions = {
   readonly resolveLegacyImportIssuesService?: LegacyImportIssuesServiceResolver;
   readonly resolveLegacyMediaUploadService?: LegacyMediaUploadServiceResolver;
   readonly resolveLegacyReconciliationService?: LegacyReconciliationServiceResolver;
+  readonly getAuthorityMobileAuthService?: (() => Promise<AuthorityMobileAuthService>) | undefined;
 };
 
 function rejectMalformedJson(error: unknown, _request: Request, response: Response, next: NextFunction): void {
@@ -181,7 +184,7 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   // O que essas rotas mudaram neste bloco (claim identity_id, gravações do primeiro login
   // pós-migração) mudou nelas, em auth.routes.ts. git add src/app.ts, senão CI route_not_found.
   app.use("/api/v1/auth", createIdentityLinkRouter(options.getIdentityLinkService));
-  app.use("/api/v1/auth", createAuthRouter({ getCoreSaasService: () => Promise.resolve(service) }));
+  app.use("/api/v1/auth", createAuthRouter({ getCoreSaasService: () => Promise.resolve(service), getAuthorityMobileAuthService: options.getAuthorityMobileAuthService }));
   // B-SAN3-18 (item 16) — o gate de módulo: recusa (403) toda chamada com JWT a uma área que a organização do ator não
   // contratou, e toda rota sem classe. Montado UMA vez, depois de /auth e antes da primeira montagem de organização.
   // A classe de cada rota está em src/modules/navigation/route-modules.ts. git add src/app.ts.
@@ -194,6 +197,14 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   app.use("/api/v1", attachAuthenticatedActor(), createMeRouter(service, async (tenantId, userId) => {
     const tdService = await createDefaultTowDriverService();
     return tdService.getMeInfo(tenantId, userId);
+  }, async (tenantId, userId) => {
+    const [{ prisma }, { resolveActorAccessScope }, { RlsUserAccessScopeRepository }] = await Promise.all([
+      import("./database/prisma.js"),
+      import("./modules/core-saas/access-scope/user-access-scope.js"),
+      import("./modules/core-saas/repositories/user-access-scope.repository.js"),
+    ]);
+    const scope = await resolveActorAccessScope(new RlsUserAccessScopeRepository(prisma), { tenantId, userId });
+    return { organizationWide: scope.organizationWide };
   }));
   // Ω4C PR-11 — Sessões administrativas (listar ativas / revogar / histórico de acessos). Router NOVO
   // sob /api/v1 (git add src/app.ts, senão CI route_not_found). O serviço resolve o Prisma lazy.
@@ -204,6 +215,7 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   app.use("/api/v1", attachAuthenticatedActor(), createChecklistRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createFieldOpsRealtimeRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createFieldLocationRouter());
+  app.use("/api/v1", attachAuthenticatedActor(), createGeoRoutingRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createWorkOrderRouter(undefined, resolveUserName));
   // B-LEG-M14-03 — leitor tenant-scoped do arquivo do sistema antigo. O prefixo é NÚCLEO, mas
   // módulo+tela continuam obrigatórios no router; identidades de plataforma são recusadas no serviço.

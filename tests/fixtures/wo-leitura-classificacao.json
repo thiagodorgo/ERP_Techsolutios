@@ -438,6 +438,9 @@
   "GET /api/v1/impound-processes/:processId/release": {
     "classe": "SEM-DADO-DE-OS"
   },
+  "GET /api/v1/impound-processes/:processId/release/legacy-billed-period": {
+    "classe": "SEM-DADO-DE-OS"
+  },
   "GET /api/v1/impound-processes/:processId/release/term": {
     "classe": "NAO-ALCANCADA"
   },
@@ -1072,6 +1075,10 @@
   "GET /api/v1/work-orders/:workOrderId/map-start-points": {
     "classe": "OS·LEITURA-ESCOPO",
     "marcador": "canario:ENDCANX"
+  },
+  "GET /api/v1/work-orders/:workOrderId/route": {
+    "classe": "OS·LEITURA-ESCOPO",
+    "marcador": "id:os"
   },
   "GET /api/v1/work-orders/:workOrderId/timeline": {
     "classe": "OS·LEITURA-ESCOPO",

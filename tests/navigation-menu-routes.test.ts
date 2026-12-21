@@ -34,8 +34,7 @@ test("Platform Admin acessa menu Platform", async () => {
 
     assert.equal(response.status, 200);
     assert.equal(response.body.metadata.scope, "platform");
-    assert.equal(response.body.data.some((item: { id: string }) => item.id === "platform.tenants"), true);
-    assert.equal(response.body.data.some((item: { id: string }) => item.id === "platform.cloudBilling"), true);
+    assert.equal(response.body.data.length, 0);
   });
 });
 
@@ -87,17 +86,10 @@ test("Query scope=platform nao retorna dados para tenant comum", async () => {
 });
 
 test("Resposta possui formato esperado", async () => {
-  await withNavigationApi(async ({ baseUrl }) => {
-    const token = await signAccessToken({
-      user_id: "usr-platform-jwt",
-      tenant_id: "platform",
-      email: "platform@example.com",
-      roles: ["platform_admin"],
-    });
-    const response = await requestJson(baseUrl, "/api/v1/navigation/menu?scope=platform", {
-      headers: {
-        authorization: `Bearer ${token}`,
-      },
+  await withNavigationApi(async ({ baseUrl, seed }) => {
+    const headers = authHeaders(seed.tenantA, seed.adminA, "tenant_admin");
+    const response = await requestJson(baseUrl, "/api/v1/navigation/menu?scope=tenant", {
+      headers,
     });
     const first = response.body.data[0];
 
@@ -109,6 +101,10 @@ test("Resposta possui formato esperado", async () => {
     assert.equal(typeof first.path, "string");
     assert.equal(typeof first.icon, "string");
     assert.equal(Array.isArray(first.requiredPermissions), true);
+
+    const platformResponse = await requestJson(baseUrl, "/api/v1/navigation/menu?scope=platform", { headers });
+    assert.equal(platformResponse.status, 200);
+    assert.deepEqual(platformResponse.body.data, []);
   });
 });
 

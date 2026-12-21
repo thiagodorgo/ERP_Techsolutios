@@ -1,0 +1,122 @@
+import "dotenv/config";
+
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import test from "node:test";
+
+import type { PrismaClient } from "@prisma/client";
+import { createPrismaClient } from "../src/database/pg-connection.js";
+import { withTenantRls } from "../src/database/rls.js";
+import { AuthorityRemovalQueueService } from "../src/modules/authority/authority-removal-queue.service.js";
+import { parseRemovalRequest } from "../src/modules/authority/authority-removal.validators.js";
+import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
+
+const connectionString = process.env.DATABASE_URL;
+
+test("T-39 location_note preserva endereço e texto livre integrais", () => {
+  const longAddress = "A".repeat(500);
+  const longFreeText = "B".repeat(500);
+  const parsed = parseRemovalRequest({ plate: "ABC1D23", location: { address: longAddress }, freeText: longFreeText });
+  assert.ok(parsed.locationNote?.includes(longFreeText));
+  assert.ok((parsed.locationNote?.length ?? 0) > 500, "T-39: concatenação não é cortada em 500");
+});
+
+if (!connectionString) {
+  test("04b-1 fila exige DATABASE_URL", { skip: "Roda no job backend-postgres." });
+} else {
+  test("T-09/T-11/T-15/T-15b/T-17/T-38/T-39 fila, receive e preferência preservam os contratos", async () => {
+    const { prisma: admin } = await import("../src/database/prisma.js");
+    const seeded = await seed(admin);
+    const role = await createEphemeralRole(admin, connectionString, (url) => createPrismaClient(url, { max: 4 }));
+    try {
+      const service = new AuthorityRemovalQueueService(role.client);
+      const actor = { tenantId: seeded.tenantId, userId: seeded.userId };
+      const page = await service.list(actor, { limit: 20, offset: 0 });
+      assert.equal(page.total, 2);
+      assert.deepEqual(page.items.map((item) => item.id), [seeded.newerCallId, seeded.olderCallId]);
+      assert.deepEqual(Object.keys(page.items[0]).sort(), [
+        "address", "authorityUnitId", "city", "id", "occurrenceType", "plate", "receivedAt", "requestedAt",
+        "state", "status", "towType", "vehicleQuantity", "workOrderId", "yardId", "yardName",
+      ].sort());
+      assert.equal(page.items[0].yardId, seeded.yardId);
+      assert.equal(page.items[0].yardName, "Pátio 04b");
+
+      const filtered = await service.list(actor, { status: "OPEN", towType: "GUINCHO", limit: 20, offset: 0 });
+      assert.equal(filtered.total, 1);
+      assert.equal(filtered.items[0]?.id, seeded.newerCallId);
+
+      const received = await service.receive(actor, seeded.newerCallId);
+      assert.equal(received.kind, "received");
+      const repeated = await service.receive(actor, seeded.newerCallId);
+      assert.deepEqual(repeated, { kind: "already_received" });
+      assert.deepEqual(await service.receive(actor, randomUUID()), { kind: "not_found" });
+
+      const [stored] = await admin.$queryRawUnsafe<Array<{ status: string; received_by: string; audits: number }>>(
+        `SELECT r.status, r.received_by,
+           (SELECT count(*)::int FROM audit_logs a WHERE a.tenant_id=r.tenant_id AND a.entity_id=r.id::text AND a.action='authority_removal.received') AS audits
+         FROM authority_removal_requests r WHERE r.tenant_id=$1::uuid AND r.id=$2::uuid`,
+        seeded.tenantId,
+        seeded.newerCallId,
+      );
+      assert.deepEqual(stored, { status: "RECEIVED", received_by: seeded.userId, audits: 1 });
+
+      assert.deepEqual(await service.getPreference(actor), { alarmSound: false });
+      assert.deepEqual(await service.savePreference(actor, { alarmSound: true }), { alarmSound: true });
+      const [prefs] = await admin.$queryRawUnsafe<Array<{ ui_preferences: Record<string, unknown> }>>(
+        "SELECT ui_preferences FROM users WHERE tenant_id=$1::uuid AND id=$2::uuid",
+        seeded.tenantId,
+        seeded.userId,
+      );
+      assert.deepEqual(prefs.ui_preferences, { partyRegistry: { compact: true }, authorityRemovals: { alarmSound: true } });
+
+    } finally {
+      await role.drop();
+      await cleanup(admin, seeded.tenantId);
+    }
+  });
+}
+
+async function seed(admin: PrismaClient) {
+  const suffix = randomUUID().slice(0, 8);
+  const tenant = await admin.tenant.create({ data: { name: `M09 04b ${suffix}`, slug: `m09-04b-${suffix}` } });
+  return withTenantRls(admin, tenant.id, async (tx) => {
+    const [user] = await tx.$queryRaw<Array<{ id: string }>>`
+      INSERT INTO users (tenant_id,name,email,ui_preferences)
+      VALUES (${tenant.id}::uuid, 'Operador 04b', ${`operador-${suffix}@example.test`}, '{"partyRegistry":{"compact":true}}'::jsonb)
+      RETURNING id
+    `;
+    await tx.$executeRaw`
+      INSERT INTO user_access_scopes (tenant_id,user_id,scope_type,created_by,updated_by)
+      VALUES (${tenant.id}::uuid, ${user.id}::uuid, 'ORGANIZATION', ${user.id}::uuid, ${user.id}::uuid)
+    `;
+    const [yard] = await tx.$queryRaw<Array<{ id: string }>>`
+      INSERT INTO yards (tenant_id,name,address,active) VALUES (${tenant.id}::uuid,'Pátio 04b','Rua Teste',true) RETURNING id
+    `;
+    const [credential] = await tx.$queryRaw<Array<{ id: string }>>`
+      INSERT INTO authority_credentials (tenant_id,authority_name,username,password_hash)
+      VALUES (${tenant.id}::uuid,'Órgão 04b',${`org-${suffix}`},'scrypt$1024$8$1$c2FsdA$aGFzaA') RETURNING id
+    `;
+    const olderCallId = randomUUID();
+    const newerCallId = randomUUID();
+    await tx.$executeRaw`
+      INSERT INTO authority_removal_requests
+        (id,tenant_id,credential_id,plate,status,requested_at,yard_id,tow_type,occurrence_type,city,state,address,vehicle_quantity)
+      VALUES
+        (${olderCallId}::uuid,${tenant.id}::uuid,${credential.id}::uuid,'OLD1A11','CANCELLED','2026-12-20T10:00:00Z',${yard.id}::uuid,'PLATAFORMA','APREENSAO','Cidade','SP','Rua 1',1),
+        (${newerCallId}::uuid,${tenant.id}::uuid,${credential.id}::uuid,'NEW2B22','OPEN','2026-12-20T11:00:00Z',${yard.id}::uuid,'GUINCHO','ACIDENTE','Cidade','SP','Rua 2',2)
+    `;
+    return { tenantId: tenant.id, userId: user.id, yardId: yard.id, olderCallId, newerCallId };
+  });
+}
+
+async function cleanup(admin: PrismaClient, tenantId: string): Promise<void> {
+  await withTenantRls(admin, tenantId, async (tx) => {
+    await tx.auditLog.deleteMany({ where: { tenant_id: tenantId } });
+    await tx.authorityRemovalRequest.deleteMany({ where: { tenant_id: tenantId } });
+    await tx.userAccessScope.deleteMany({ where: { tenant_id: tenantId } });
+    await tx.authorityCredential.deleteMany({ where: { tenant_id: tenantId } });
+    await tx.yard.deleteMany({ where: { tenant_id: tenantId } });
+    await tx.user.deleteMany({ where: { tenant_id: tenantId } });
+  });
+  await admin.tenant.delete({ where: { id: tenantId } });
+}

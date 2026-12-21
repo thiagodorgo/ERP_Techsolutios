@@ -10,7 +10,7 @@ Nesta entrega, o console permite consultar organizações, Cloud Billing e a pro
 
 Cloud Billing é estritamente de leitura: consulta uso, custo bruto, rateio, valor cobrável e margem já calculados pelo backend. Importação, cálculo e edição de regras não são expostos pela tela.
 
-Implementação atual: `PlatformLayout` usa o literal local `PLATFORM_NAV`. O menu contém apenas Visão Geral, Organizações, Cloud Billing e Saúde do Sistema. Auditoria Global, APIs e Credenciais, Planos e Módulos e Configurações ficam fora do menu e mostram uma parada honesta quando acessadas diretamente. A autorização final continua nos guards e endpoints.
+Implementação atual: `PlatformLayout` deriva o menu de `platformNavigation.ts` (fonte única, B-PLAT-MENU-UNICO). O menu contém apenas Visão Geral, Organizações, Custo da nuvem, Cobrança e Saúde do Sistema. Auditoria Global, APIs e Credenciais, Planos e Módulos e Configurações ficam fora do menu e mostram uma parada honesta quando acessadas diretamente. A autorização final continua nos guards e endpoints.
 
 ## Diferenca de escopo
 

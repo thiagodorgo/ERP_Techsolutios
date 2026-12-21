@@ -9,6 +9,9 @@ import { ImpoundService, getMemoryImpoundRepositoryForTests } from "../impound/i
 import { ImpoundError, type ImpoundActorContext } from "../impound/impound.types.js";
 import { getMemoryReleaseRepositoryForTests } from "../release/release.service.js";
 import type { TariffResolver } from "../tariffs/tariff-resolution.js";
+import { SplitAmountMismatchError, SplitDestinationInvalidError } from "../subscription-billing/providers/payment/payment-errors.js";
+import { ProviderTariffError } from "../subscription-billing/providers/provider-tariff.service.js";
+import { ImpoundPaymentLedgerError, buildLedgerSnapshot, type ImpoundPaymentLedgerSnapshot } from "./impound-payment-ledger.service.js";
 import {
   InMemoryImpoundPaymentRepository,
   type ImpoundPaymentRepository,
@@ -21,10 +24,12 @@ import {
   LIVE_LINK_STATUSES,
   PAYMENT_METHODS,
   type ImpoundPaymentActorContext,
+  type ImpoundLedgerInputsPort,
   type ImpoundPaymentIntent,
   type IntentAccount,
   type OnlinePaymentChannelGate,
   type PaymentConnectionPort,
+  type PaymentMethod,
 } from "./impound-payment.types.js";
 import { assertIntentAccount, parseCreateIntentBody, parseRequiredUuid } from "./impound-payment.validators.js";
 
@@ -51,6 +56,31 @@ export const CLOSED_CHANNEL_GATE: OnlinePaymentChannelGate = {
   },
 };
 
+// B-LEG-M03-05 (05b-1-R2, R2.4 item 1) — sem a regra de repasse do pátio e a margem do B-LEG-M05-01 F2, não há entradas do
+// livro: a porta PADRÃO da composição de produção RECUSA com `ledger_inputs_unset`. Margem desconhecida nunca vira zero.
+export const REFUSING_LEDGER_INPUTS_PORT: ImpoundLedgerInputsPort = {
+  async resolve() {
+    return { ok: false, reason: "ledger_inputs_unset" };
+  },
+};
+
+// Lista FECHADA dos `reason` que o POST pode devolver ao montar o livro (API_CONTRACTS.md, cobrança on-line). Recusa da porta
+// com um `reason` fora da lista vira `ledger_inputs_unset` (nunca eco de texto livre).
+export const LEDGER_REFUSAL_REASONS = [
+  "ledger_inputs_unset",
+  "ledger_yard_unset",
+  "provider_tariff_not_configured",
+  "provider_tariff_invalid",
+  "provider_tariff_overflow",
+  "provider_tariff_dimensions_unresolved",
+  "provider_not_found",
+  "ledger_amount_mismatch",
+  "recipient_resolution_failed",
+  "platform_margin_invalid",
+  "split_amount_mismatch",
+  "split_destination_invalid",
+] as const;
+
 // B-SEG-RECORTE-PATIO F01 — o portão de pátio do processo. É o `ImpoundService.get` (leitor canônico
 // `resolveActorAccessScope` + `canAccessScopedResource`), montado com o MESMO client e o MESMO leitor do serviço; nunca um
 // leitor paralelo. Processo fora do recorte, de outra organização ou inexistente → o mesmo 404 da rota.
@@ -68,6 +98,9 @@ export class ImpoundPaymentService {
     // leitura, idempotência, escrita ou auditoria, inclusive para ORGANIZATION. Nunca `organizationWide` por ausência.
     private readonly scopeReader?: UserAccessScopeReader,
     private readonly processes?: ImpoundProcessScopePort,
+    // B-LEG-M03-05 (05b-1-R2) — as entradas do livro. Ausente = nenhum retrato montado (`ledgers: []`): o caminho durável
+    // recusa como hoje (`channel_disabled`) e a memória guarda a linha como hoje. A composição Prisma liga a que RECUSA.
+    private readonly ledgerInputs?: ImpoundLedgerInputsPort,
   ) {}
 
   // POST /impound-processes/:id/online-payment — v3 §5.2, em ordem. (a) e (b) fora da trava; (c) a (g) sob a trava do
@@ -181,7 +214,20 @@ export class ImpoundPaymentService {
         watch: "open",
         nextCheckAt: new Date(now.getTime() + OPEN_WATCH_INTERVAL_MS),
       });
-      await scope.enqueue({ kind: "patio_charge_create", tenantId, intentId: intent.id, reference: `patio:${intent.id}` });
+      // B-LEG-M03-05 (05b-1-R2, emenda 05b-R2-2112) — o livro só nasce com UM meio: com um meio, as duas respostas da
+      // PERGUNTA-DONO-05b-1 dão a mesma cobrança. Com 2 ou 3 meios, a porta não é chamada, `ledgers: []` vai à fila e a
+      // recusa é a de hoje (PARADO-05b1-A…D até a resposta do dono).
+      const ledgerMethods = input.methods.length === 1 ? input.methods : []; // em2-05b-1 parada
+      const ledgers = await this.buildLedgers(ledgerMethods, {
+        tenantId,
+        processId: normalizedId,
+        yardId: state.yardId,
+        serviceDueCents: due.dueCents,
+        intentId: intent.id,
+        actorId: actor.userId,
+        at: now,
+      });
+      await scope.enqueue({ kind: "patio_charge_create", tenantId, intentId: intent.id, reference: `patio:${intent.id}`, ledgers });
       return intent;
     });
     if (!created) {
@@ -218,6 +264,58 @@ export class ImpoundPaymentService {
     return intents;
   }
 
+  // B-LEG-M03-05 (05b-1-R2, R2.4 item 2) — um retrato por meio de `ledgerMethods`, dentro da trava e do `tx` da intenção.
+  // As entradas vêm da porta; organização, intenção, operação, autor, pátio e devido vêm do SERVIDOR e vencem o que a porta
+  // devolver (a conta do livro confere `YARD + MANAGER = devido`). Toda recusa vira 422 com o `reason` da lista fechada.
+  private async buildLedgers(
+    methods: readonly PaymentMethod[],
+    context: {
+      readonly tenantId: string;
+      readonly processId: string;
+      readonly yardId?: string;
+      readonly serviceDueCents: number;
+      readonly intentId: string;
+      readonly actorId: string;
+      readonly at: Date;
+    },
+  ): Promise<readonly ImpoundPaymentLedgerSnapshot[]> {
+    if (methods.length === 0 || !this.ledgerInputs) return [];
+    const yardId = context.yardId;
+    if (!yardId) {
+      throw ledgerUnavailable("ledger_yard_unset");
+    }
+    const ledgers: ImpoundPaymentLedgerSnapshot[] = [];
+    for (const method of methods) {
+      const resolution = await this.ledgerInputs.resolve({
+        tenantId: context.tenantId,
+        yardId,
+        processId: context.processId,
+        serviceDueCents: context.serviceDueCents,
+        method,
+        at: context.at,
+      });
+      if (!resolution.ok) {
+        throw ledgerUnavailable(resolution.reason);
+      }
+      try {
+        ledgers.push(
+          buildLedgerSnapshot({
+            ...resolution.value,
+            tenantId: context.tenantId,
+            yardId,
+            intentId: context.intentId,
+            operation: `charge:${method}`,
+            serviceDueCents: context.serviceDueCents,
+            createdBy: context.actorId,
+          }),
+        );
+      } catch (error) {
+        throw ledgerBuildError(error);
+      }
+    }
+    return ledgers;
+  }
+
   // E3-b — o leitor é conferido ANTES de delegar: sem ele, nem o portão de processo nem o repositório são chamados.
   private requireScope(): ImpoundProcessScopePort {
     if (!this.scopeReader || !this.processes) {
@@ -242,6 +340,23 @@ export class ImpoundPaymentService {
   }
 }
 
+function ledgerUnavailable(reason: string): ImpoundPaymentError {
+  const closed = (LEDGER_REFUSAL_REASONS as readonly string[]).includes(reason) ? reason : "ledger_inputs_unset";
+  return new ImpoundPaymentError(422, "ONLINE_PAYMENT_UNAVAILABLE", closed, "Online payment is not available for this process.");
+}
+
+// O que a montagem do livro lança (tarifa, conta do livro, validação das partes) vira 422 com o código de origem; o resto
+// sobe como está (falha inesperada não vira recusa de negócio).
+function ledgerBuildError(error: unknown): unknown {
+  if (error instanceof ProviderTariffError || error instanceof ImpoundPaymentLedgerError) {
+    return ledgerUnavailable(error.reason);
+  }
+  if (error instanceof SplitAmountMismatchError || error instanceof SplitDestinationInvalidError) {
+    return ledgerUnavailable(error.code);
+  }
+  return error;
+}
+
 function notFound(): ImpoundPaymentError {
   return new ImpoundPaymentError(404, "ONLINE_PAYMENT_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
 }
@@ -256,6 +371,7 @@ export type ImpoundPaymentPorts = {
   readonly connections?: PaymentConnectionPort;
   readonly gate?: OnlinePaymentChannelGate;
   readonly clock?: () => Date;
+  readonly ledgerInputs?: ImpoundLedgerInputsPort;
 };
 
 function memorySources(): MemoryImpoundPaymentSources {
@@ -265,7 +381,7 @@ function memorySources(): MemoryImpoundPaymentSources {
       const process = await getMemoryImpoundRepositoryForTests().findProcessById(tenantId, processId);
       if (!process) return undefined;
       const view = await getMemoryReleaseRepositoryForTests().getActiveReleaseView(tenantId, processId);
-      return { processStatus: process.status, activeReleaseKind: view?.release.kind };
+      return { processStatus: process.status, activeReleaseKind: view?.release.kind, yardId: process.yardId };
     },
     settleableDue: (tenantId, processId) => charges.getSettleableDueCents(tenantId, processId),
   };
@@ -283,7 +399,7 @@ export const ORGANIZATION_SCOPE_READER: UserAccessScopeReader = {
 export function createMemoryImpoundPaymentService(ports: ImpoundPaymentPorts = {}): ImpoundPaymentService {
   const scopeReader = ORGANIZATION_SCOPE_READER;
   const processes = new ImpoundService(getMemoryImpoundRepositoryForTests(), undefined, scopeReader);
-  return new ImpoundPaymentService(memoryRepository, ports.connections, ports.gate, ports.clock, scopeReader, processes);
+  return new ImpoundPaymentService(memoryRepository, ports.connections, ports.gate, ports.clock, scopeReader, processes, ports.ledgerInputs);
 }
 
 export function getMemoryImpoundPaymentRepositoryForTests(): InMemoryImpoundPaymentRepository {
@@ -320,5 +436,15 @@ export async function buildPrismaImpoundPaymentService(client: PrismaClient, por
   ]);
   const scopeReader: UserAccessScopeReader | undefined = new RlsUserAccessScopeRepository(client); // segrecorte:F01 wire
   const processes = scopeReader ? new ImpoundService(new RlsPrismaImpoundRepository(client), undefined, scopeReader) : undefined;
-  return new ImpoundPaymentService(new RlsPrismaImpoundPaymentRepository(client), ports.connections, ports.gate, ports.clock, scopeReader, processes);
+  // B-LEG-M03-05 (05b-1-R2, R2.4 item 7) — sem porta de entradas injetada, a que RECUSA: nenhuma cobrança de um meio nasce
+  // em produção até a fatia que liga a regra de repasse, a tarifa e a margem do M05-01 F2.
+  return new ImpoundPaymentService(
+    new RlsPrismaImpoundPaymentRepository(client),
+    ports.connections,
+    ports.gate,
+    ports.clock,
+    scopeReader,
+    processes,
+    ports.ledgerInputs ?? REFUSING_LEDGER_INPUTS_PORT,
+  );
 }

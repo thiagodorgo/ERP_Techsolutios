@@ -1,7 +1,7 @@
 import { Router, type Response } from "express";
 
 import { createPersistentRbacContextMiddleware } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
-import { requirePermission } from "../core-saas/middleware/rbac.middleware.js";
+import { requireAnyPermission, requirePermission } from "../core-saas/middleware/rbac.middleware.js";
 import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
 import type { Permission } from "../core-saas/permissions/catalog.js";
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
@@ -26,10 +26,12 @@ export function createReportRouter(resolveService?: ReportServiceResolver, resol
   router.get("/reports/financial-titles/export", requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.money), requirePermission(REPORT_PERMISSIONS.export), handleAsyncRoute(async (request, response) => sendExport(response, await reportController.export(request))));
   router.get("/reports/exports/:exportJobId", requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.money), requirePermission(REPORT_PERMISSIONS.export), handleAsyncRoute(async (request, response) => sendExport(response, await reportController.getExport(request))));
   // B-LEG-M13-02 — entrada e saída de veículos e remoções/guarda (read; export nas rotas de arquivo; NUNCA money).
-  router.get("/reports/process-movements", requirePermission(REPORT_PERMISSIONS.read), handleAsyncRoute(async (request, response) => sendJson(response, await controller.processMovements(request))));
+  // B-LEG-M13-02 02b — o perfil do sistema antigo lê pelo equivalente dele (D-DONO-1812-PERMISSOES-LEGADO).
+  router.get("/reports/process-movements", requireAnyPermission([REPORT_PERMISSIONS.read, "reports:yard_in_out"]), handleAsyncRoute(async (request, response) => sendJson(response, await controller.processMovements(request))));
   router.get("/reports/process-movements/export", requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.export), handleAsyncRoute(async (request, response) => sendExport(response, await controller.exportProcessMovements(request))));
   router.get("/reports/process-movements/exports/:exportJobId", requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.export), handleAsyncRoute(async (request, response) => sendExport(response, await controller.getProcessMovementsExport(request))));
-  router.get("/reports/removals", requirePermission(REPORT_PERMISSIONS.read), handleAsyncRoute(async (request, response) => sendJson(response, await controller.removals(request))));
+  // B-LEG-M13-02 02b — o perfil do sistema antigo lê pelo equivalente dele (D-DONO-1812-PERMISSOES-LEGADO).
+  router.get("/reports/removals", requireAnyPermission([REPORT_PERMISSIONS.read, "reports:yard_removals"]), handleAsyncRoute(async (request, response) => sendJson(response, await controller.removals(request))));
   router.get("/reports/removals/export", requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.export), handleAsyncRoute(async (request, response) => sendExport(response, await controller.exportRemovals(request))));
   router.get("/reports/removals/exports/:exportJobId", requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.export), handleAsyncRoute(async (request, response) => sendExport(response, await controller.getRemovalsExport(request))));
   // B-LEG-M13-05a — edital mensal (leitura PURA, sem money): lista JSON (read) e documento de impressão

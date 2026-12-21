@@ -1,0 +1,48 @@
+{
+  "schemaVersion": 1,
+  "id": "B-LEG-M12-01b",
+  "reason": "A escrita geográfica atendida roda dentro da única transação aberta por projectGeographicCatalog, depois de setTenantRlsContext com a organização autenticada; globais são somente leitura.",
+  "decisionRef": "tests/legacy-geographic-import-db.test.ts",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/importers/geographic.import.ts\t-.persistLegacyGeographicProjection\ttx.geographicCode\tgeographicCode.create\tgeographic_codes\tPARAMETRO(tx)\t×1",
+      "reason": "cria somente código atendido com tenant_id recebido da fronteira autenticada; T-DB-03/T-DB-09 provam isolamento sob papel NOSUPERUSER NOBYPASSRLS."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/importers/geographic.import.ts\t-.persistLegacyGeographicProjection\ttx.geographicCode\tgeographicCode.findFirst\tgeographic_codes\tPARAMETRO(tx)\t×1",
+      "reason": "procura a chave atendida somente com tenant_id da organização autenticada antes de criar ou atualizar; global é resolvido por SQL separado com tenant_id IS NULL."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/importers/geographic.import.ts\t-.persistLegacyGeographicProjection\ttx.geographicCode\tgeographicCode.update\tgeographic_codes\tPARAMETRO(tx)\t×1",
+      "reason": "atualiza somente o id encontrado pelo predicado tenant_id da organização autenticada, na mesma transação cercada por RLS."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/importers/geographic.import.ts\t-.persistLegacyGeographicProjection\ttx.historicalRecord\thistoricalRecord.create\thistorical_records\tPARAMETRO(tx)\t×1",
+      "reason": "cria acervo geográfico somente com tenant_id da organização autenticada, dentro da mesma transação da projeção."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/importers/geographic.import.ts\t-.persistLegacyGeographicProjection\ttx.historicalRecord\thistoricalRecord.findUnique\thistorical_records\tPARAMETRO(tx)\t×1",
+      "reason": "confere replay pela chave natural que inclui tenant_id da organização autenticada antes da criação imutável."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/importers/geographic.import.ts\t-.persistLegacyGeographicProjection\ttx.legacyImportIssue\tlegacyImportIssue.upsert\tlegacy_import_issues\tPARAMETRO(tx)\t×1",
+      "reason": "grava pendência com tenant_id e import_batch_id da organização autenticada na transação única."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/importers/geographic.import.ts\t-.persistLegacyGeographicProjection\ttx.legacyRecordMap\tlegacyRecordMap.upsert\tlegacy_record_maps\tPARAMETRO(tx)\t×1",
+      "reason": "grava de-para pela chave natural que inclui tenant_id da organização autenticada e alvo já resolvido dentro da mesma transação."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/importers/geographic.import.ts\t-.resolveGlobalCodes\ttx\tRAW-SQL($queryRaw)\tgeographic_codes\tPARAMETRO(tx)\t×1",
+      "reason": "lê somente catálogo global por tenant_id IS NULL e kind/code/version no tx tenant-scoped; nunca cria ou altera linha global."
+    }
+  ]
+}
