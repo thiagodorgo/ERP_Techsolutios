@@ -5,7 +5,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 const connectionString = process.env.DATABASE_URL;
-const migration = new URL("../prisma/migrations/20261220130000_m09_04b_removal_call_received/migration.sql", import.meta.url);
+const migration = new URL("../prisma/migrations/20261220140000_m09_04b_removal_call_received/migration.sql", import.meta.url);
 
 if (!connectionString) {
   test("04b-1 drill exige DATABASE_URL", { skip: "Roda no job backend-postgres." });
