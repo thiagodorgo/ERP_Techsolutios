@@ -7,8 +7,9 @@ export const MOVEMENT_PRINT_HEADERS = ["Placa", "Marca", "Modelo", "DRV", "Propr
 export const REMOVAL_PRINT_HEADERS = ["Placa", "Marca", "Modelo", "DRV", "Proprietário", "Condutor/Responsável", "UOP", "Pátio", "Entrada", "Saída"] as const;
 
 const TABLE: React.CSSProperties = { width: "100%", borderCollapse: "collapse", fontSize: 10, marginBottom: 12 };
-const CELL: React.CSSProperties = { border: "1px solid #94a3b8", padding: "3px 5px", textAlign: "left", verticalAlign: "top" };
-const HEAD: React.CSSProperties = { ...CELL, background: "#f1f5f9", fontWeight: 700 };
+// Papel: borda na cor do texto (sem hex fora de token; o documento sai igual em qualquer tema da tela).
+const CELL: React.CSSProperties = { border: "1px solid currentColor", padding: "3px 5px", textAlign: "left", verticalAlign: "top" };
+const HEAD: React.CSSProperties = { ...CELL, fontWeight: 700 };
 
 export function ProcessReportPrint(props: { readonly kind: "movements" | "removals"; readonly title: string; readonly rows: readonly ProcessReportRow[]; readonly byVehicleType?: readonly VehicleTypeSummary[]; readonly totalVehicles: number; readonly periodLabel?: string }) {
   const headers = props.kind === "movements" ? MOVEMENT_PRINT_HEADERS : REMOVAL_PRINT_HEADERS;

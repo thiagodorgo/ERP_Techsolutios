@@ -57,13 +57,13 @@ export function RemovalsContent(props: {
   const showList = props.status === "ready" || (!disabled && props.stale && props.data.items.length > 0);
   const chips = props.period.dateType !== DEFAULT_DATE_TYPE ? [{ key: "date", label: DATE_TYPE_LABELS[props.period.dateType] ?? props.period.dateType, clear: () => props.onPeriod?.({ ...props.period, dateType: DEFAULT_DATE_TYPE }) }] : [];
   const actions = (
-    <>
+    <div className="process-report-actions">
       <PeriodSelect period={props.period} onPeriod={props.onPeriod} onCustom={props.onToggleFilters} />
       <FiltersButton open={Boolean(props.filtersOpen)} onToggle={props.onToggleFilters} />
       <ColumnSelector options={all.map((column) => ({ key: column.key, label: column.header, locked: column.key === "plate" }))} visible={visible} onToggle={(key) => setVisible((current) => current.includes(key) ? current.filter((item) => item !== key) : [...current, key])} />
       {canExportProcessReport(props.permissions) ? <ExportButton total={props.data.totalVehicles} status={props.status} state={props.exportState ?? IDLE} onExport={props.onExport} /> : null}
       <PrintButton total={props.data.totalVehicles} status={props.status} state={props.printState ?? IDLE} onPrint={props.onPrint} />
-    </>
+    </div>
   );
   return (
     <section className="page-stack process-reports-page" data-screen="removals">

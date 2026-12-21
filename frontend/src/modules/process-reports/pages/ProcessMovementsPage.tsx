@@ -82,14 +82,14 @@ export function ProcessMovementsContent(props: {
     ...(!props.activeGroup && props.period.dateType !== "auto" ? [{ key: "date", label: DATE_TYPE_LABELS[props.period.dateType] ?? props.period.dateType, clear: () => props.onPeriod?.({ ...props.period, dateType: "auto" }) }] : []),
   ];
   const actions = (
-    <>
+    <div className="process-report-actions">
       <PeriodSelect period={props.period} onPeriod={props.onPeriod} onCustom={props.onToggleFilters} />
       <SearchBar value={props.search ?? ""} onChange={props.onSearch ?? (() => undefined)} placeholder="Buscar por placa…" />
       <FiltersButton open={Boolean(props.filtersOpen)} onToggle={props.onToggleFilters} />
       <ColumnSelector options={movementColumns().map((column) => ({ key: column.key, label: column.header, locked: column.key === "plate" }))} visible={visible} onToggle={(key) => setVisible((current) => current.includes(key) ? current.filter((item) => item !== key) : [...current, key])} />
       {canExportProcessReport(props.permissions) ? <ExportButton total={props.data.totalVehicles} status={props.status} state={props.exportState ?? IDLE} onExport={props.onExport} /> : null}
       <PrintButton total={props.data.totalVehicles} status={props.status} state={props.printState ?? IDLE} onPrint={props.onPrint} />
-    </>
+    </div>
   );
   return (
     <section className="page-stack process-reports-page" data-screen="process-movements">
@@ -190,7 +190,7 @@ export function ExportButton({ total, status, state, onExport }: { readonly tota
         <ArrowDownToLine size={15} aria-hidden="true" /> {state.busy ? "Preparando arquivo…" : reason ? "Exportar" : `Exportar · ${lines}`}
       </Button>
       {open && !reason ? (
-        <div role="menu" aria-label="Formato do arquivo" style={{ position: "absolute", right: 0, top: "calc(100% + 6px)", zIndex: 30, minWidth: 260, padding: 6, background: "var(--surface-panel, #fff)", border: "1px solid var(--border-subtle, #e2e8f0)", borderRadius: 10, boxShadow: "0 10px 30px rgba(15, 23, 42, 0.14)", display: "grid", gap: 2 }}>
+        <div role="menu" aria-label="Formato do arquivo" style={{ position: "absolute", right: 0, top: "calc(100% + 6px)", zIndex: 30, minWidth: 260, padding: 6, background: "var(--surface-panel)", border: "1px solid var(--border-subtle)", borderRadius: 10, boxShadow: "0 10px 30px rgba(15, 23, 42, 0.14)", display: "grid", gap: 2 }}>
           <button type="button" role="menuitem" className="pat-link" style={{ textAlign: "left" }} onClick={() => pick("csv")}>Planilha em CSV · {lines}</button>
           <button type="button" role="menuitem" className="pat-link" style={{ textAlign: "left" }} onClick={() => pick("xlsx")}>Planilha do Excel (XLSX) · {lines}</button>
         </div>
@@ -205,12 +205,14 @@ export function PrintButton({ total, status, state, onPrint }: { readonly total:
 }
 
 /**
- * Ajustes de leiaute só destas duas telas (achado S3): as ações do cabeçalho quebram linha em vez de sair da tela, e a
- * lista larga rola dentro do cartão (sem empurrar a página) em vez de cortar à direita. Escopo pelo `data-screen`.
+ * Ajustes de leiaute só destas duas telas (achado S3). A página é um contêiner de consulta; as ações do cabeçalho vão
+ * num grupo limitado à largura da página (`100cqi`), que quebra linha em vez de sair da tela; e a lista larga rola dentro
+ * do cartão (sem empurrar a página) em vez de cortar à direita. Nada do cabeçalho da biblioteca é redefinido.
  */
 export function ProcessReportStyles() {
   return <style>{`
-[data-screen="process-movements"] .pat-page-header__actions, [data-screen="removals"] .pat-page-header__actions { flex-shrink: 1; min-width: 0; justify-content: flex-end; }
+.process-reports-page { container-type: inline-size; }
+.process-report-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; max-width: 100cqi; }
 .process-report-table { overflow-x: auto; contain: inline-size; }
 .process-report-table > .pat-ab-table { min-width: 860px; }
 `}</style>;
