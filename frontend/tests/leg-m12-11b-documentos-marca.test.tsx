@@ -195,6 +195,20 @@ function installFetch(state: ServerState) {
     if (path === `/impound-processes/${PROCESS_ID}`) {
       return state.processStatus === 200 ? json(200, { data: PROCESS_DATA }) : apiError(state.processStatus, "forbidden");
     }
+    if (path === `/impound-processes/${PROCESS_ID}/issuing-letterhead`) {
+      const branch = state.branches.find((item) => item.id === state.yardBranchId);
+      if (!branch) return apiError(404, "letterhead_not_found");
+      return json(200, {
+        data: {
+          source: "BRANCH",
+          displayName: branch.tradeName ?? branch.name,
+          cnpj: branch.cnpj,
+          phone: branch.phone,
+          companyEmail: branch.companyEmail,
+          address: { postalCode: branch.postalCode, street: branch.street, number: branch.number, district: branch.district, city: branch.city, state: branch.state },
+        },
+      });
+    }
     // B-LEG-IMPRESSOS-F2b — o termo de liberação (rota da F2a) e o logo por pátio (E4.1), derivados do mesmo estado.
     if (path === `/impound-processes/${PROCESS_ID}/release/term`) return json(200, { data: termFor(state) });
     if (path === "/branches/logo-by-yard/yard-1") {

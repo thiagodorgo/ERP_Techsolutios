@@ -11,7 +11,7 @@ import { defaultAppearanceFor, type Appearance } from "../../../appearance/appea
 import { useScreenAppearance } from "../../../appearance/useScreenAppearance";
 import { describeChecklistReopen, reopenChecklistRun } from "../../../checklists/checklist-runtime.service";
 import type { ChecklistApiContext } from "../../../checklists/types";
-import { isIssuingBranchSettled, isIssuingLogoSettled, useIssuingBranch, useIssuingLogo } from "../../../registry/branches/useIssuingBranch";
+import { isIssuingLogoSettled, useIssuingLogo, type IssuingLogoState } from "../../../registry/branches/useIssuingBranch";
 import { AuctionPanel } from "../../auction/components/AuctionPanel";
 import { GuiaDebitos } from "../../charges/components/GuiaDebitos";
 import { LancamentoChargeModal } from "../../charges/components/LancamentoChargeModal";
@@ -36,6 +36,7 @@ import type {
 import { useCustodyHistory } from "../useCustodyHistory";
 import { useInspectionVersions, useProcessChecklistRuns } from "../useProcessChecklistRuns";
 import { useProcessDossie } from "../useProcessDossie";
+import { isIssuingLetterheadSettled, useIssuingLetterhead, type IssuingLetterheadState } from "../useIssuingLetterhead";
 import { ChecklistCorrectionPanel, ChecklistReopenDialog, isAwaitingCorrection, VistoriasCorrecoesPanel } from "./ChecklistRunsPanel";
 // O painel somente leitura fica num import próprio: o censo do B-SAN3-11 (T24) localiza o consumidor por esta linha.
 import { ChecklistRunsPanel } from "./ChecklistRunsPanel";
@@ -86,6 +87,29 @@ const VISTORIAS_TAB = { id: "vistorias" as DossieTabId, label: "Vistorias e corr
 // do guincho é a gestão (`checklist_runs:reopen`, Q5=A/Q6=A), e o guincheiro recebe a tarefa no aplicativo. O backend é a
 // autoridade das duas.
 export const VISTORIA_CORRECAO_APPEARANCE_KEY = "vistoria-correcao";
+
+export function isDossiePrintReady(input: {
+  readonly hasProcess: boolean;
+  readonly loading: boolean;
+  readonly historyLoaded: boolean;
+  readonly canReadCharging: boolean;
+  readonly statementLoaded: boolean;
+  readonly canReadChecklist: boolean;
+  readonly checklistLoaded: boolean;
+  readonly issuingLetterhead: IssuingLetterheadState;
+  readonly printLogo: IssuingLogoState;
+}): boolean {
+  const { issuingLetterhead, printLogo } = input;
+  return Boolean(
+    input.hasProcess &&
+      !input.loading &&
+      input.historyLoaded &&
+      (!input.canReadCharging || input.statementLoaded) &&
+      (!input.canReadChecklist || input.checklistLoaded) &&
+      isIssuingLetterheadSettled(issuingLetterhead) &&
+      isIssuingLogoSettled(printLogo),
+  );
+}
 
 /**
  * A aparência pessoal da correção de vistoria. Sem os provedores de sessão e de organização (render isolado da View nos
@@ -585,17 +609,19 @@ export function VehicleDossieModal({ processId, onClose }: { readonly processId:
   // só libera depois de ela estar decidida (logo decodificado, ou sem logo/sem filial), senão sairia sem a imagem.
   // B-LEG-IMPRESSOS-F2b (E4.1/E5.3) — o logo vem à parte do cadastro (todo membro da organização vê a imagem); o
   // cadastro não baixa imagem (modo external) e o botão espera as DUAS decisões.
-  const issuingBranch = useIssuingBranch(canRead && process ? context : undefined, process?.yardId, undefined, { logoMode: "external" });
+  const issuingLetterhead = useIssuingLetterhead(canRead && process ? context : undefined, process?.id);
   const printLogo = useIssuingLogo(canRead && process ? context : undefined, process?.yardId);
-  const printReady = Boolean(
-    process &&
-      !loading &&
-      historyLoaded &&
-      (!canReadCharging || statementLoaded) &&
-      (!canReadChecklist || checklistLoaded) &&
-      isIssuingBranchSettled(issuingBranch) &&
-      isIssuingLogoSettled(printLogo),
-  );
+  const printReady = isDossiePrintReady({
+    hasProcess: Boolean(process),
+    loading,
+    historyLoaded,
+    canReadCharging,
+    statementLoaded,
+    canReadChecklist,
+    checklistLoaded,
+    issuingLetterhead,
+    printLogo,
+  });
 
   // O carimbo "Emitido em" reflete a HORA do clique. Escopa a supressão do app à classe body.dossie-printing (só
   // durante ESTE print — achado CRÍTICO: uma regra global quebraria todos os outros fluxos de impressão). O effect
@@ -731,7 +757,7 @@ export function VehicleDossieModal({ processId, onClose }: { readonly processId:
                 process={process}
                 issuedAt={issuedAt}
                 orgName={orgName}
-                issuingBranch={issuingBranch}
+                issuingLetterhead={issuingLetterhead}
                 printLogo={printLogo}
                 yardName={yardName}
                 currentSpot={currentSpot}

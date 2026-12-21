@@ -59,6 +59,7 @@ import type {
   VehicleLookupItem,
   VehicleLookupQuota,
 } from "./processes.types";
+import type { IssuingLetterhead } from "../../registry/branches/branches.types";
 
 const EMPTY_PAGINATION = { limit: 20, offset: 0, total: 0 } as const;
 const PROCESS_PAGE_LIMIT = 100;
@@ -188,6 +189,14 @@ export async function listProcessesByYard(context: ProcessesApiContext, yardId: 
 export async function getProcess(context: ProcessesApiContext, processId: string): Promise<ProcessDetail | null> {
   const response = await apiRequest<unknown>(`/impound-processes/${processId}`, context);
   return adaptProcessDetailResponse(response);
+}
+
+export async function getIssuingLetterhead(context: ProcessesApiContext, processId: string): Promise<IssuingLetterhead> {
+  const response = await apiRequest<{ readonly data: IssuingLetterhead }>(
+    `/impound-processes/${encodeURIComponent(processId)}/issuing-letterhead`,
+    context,
+  );
+  return response.data;
 }
 
 // B-LEG-M12-12b — a criação devolve o processo e os avisos da entrada (ex.: sem tarifa vigente).
