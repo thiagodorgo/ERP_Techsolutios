@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -5,6 +7,7 @@ import 'package:go_router/go_router.dart';
 import '../../../core/bootstrap/bootstrap_repository.dart';
 import '../../../core/network/connectivity_repository.dart';
 import '../../../core/permissions/mobile_gates.dart';
+import '../../../core/sync/sync_providers.dart';
 import '../../../shared/theme/ps_cores.dart';
 import '../../../shared/ui/erp_components.dart';
 import '../../../shared/ui/erp_scaffold.dart';
@@ -13,7 +16,13 @@ import '../data/checklist_repository.dart';
 import '../domain/checklist_models.dart';
 import '../domain/yard_process_models.dart';
 import 'checklist_navigation.dart';
+import 'entry_charge_sheet.dart';
 import 'yard_processes_view.dart';
+
+const yardProcessesAutoRefresh = Duration(minutes: 15);
+
+Timer scheduleYardProcessesAutoRefresh(VoidCallback onTick) =>
+    Timer.periodic(yardProcessesAutoRefresh, (_) => onTick());
 
 /// B-LEG-M02-03c — a lista de custódias do pátio, entrada da vistoria sem OS.
 /// Contêiner: decide permissão (G6 lê, G7 cria), carrega a lista estreita
@@ -43,11 +52,23 @@ class _YardProcessesScreenState extends ConsumerState<YardProcessesScreen> {
   YardListBlock? _filtro;
   bool _preparing = false;
   String? _prepareError;
+  Timer? _refreshTimer;
 
   @override
   void initState() {
     super.initState();
     Future.microtask(_load);
+    _refreshTimer = scheduleYardProcessesAutoRefresh(() {
+      if (!mounted || _loading || _preparing) return;
+      _load();
+      _replayEntryCharges();
+    });
+  }
+
+  @override
+  void dispose() {
+    _refreshTimer?.cancel();
+    super.dispose();
   }
 
   bool get _offline => ref.read(networkStatusProvider) == NetworkStatus.offline;
@@ -101,6 +122,35 @@ class _YardProcessesScreenState extends ConsumerState<YardProcessesScreen> {
   void _onFilter(YardListBlock block) =>
       setState(() => _filtro = _filtro == block ? null : block);
 
+  Future<void> _replayEntryCharges() async {
+    final session = ref
+        .read(bootstrapSessionProvider)
+        .maybeWhen(data: (value) => value, orElse: () => null);
+    if (session == null || _offline) return;
+    await ref
+        .read(entryChargeSyncReplayServiceProvider)
+        .replayTenant(session.activeTenant.tenantId);
+  }
+
+  Future<void> _entryCharges(YardProcessItem item) async {
+    final session = ref
+        .read(bootstrapSessionProvider)
+        .maybeWhen(data: (value) => value, orElse: () => null);
+    if (session == null || item.processId.trim().isEmpty) return;
+    await showEntryChargeSheet(
+      context: context,
+      repository: ref.read(entryChargeRepositoryProvider),
+      replay: () => ref
+          .read(entryChargeSyncReplayServiceProvider)
+          .replayTenant(session.activeTenant.tenantId),
+      tenantId: session.activeTenant.tenantId,
+      sessionUserId: session.user.userId,
+      processId: item.processId,
+      vehicleLabel: item.plateLabel,
+      offline: _offline,
+    );
+  }
+
   /// R-03c-ENFILEIRA — prepara a run ANTES de navegar. A criação
   /// `checklist.yard_run_create` fica persistida na fila; erro bloqueia a
   /// navegação com mensagem PT-BR e permite tentar de novo. Run concluída não
@@ -153,6 +203,7 @@ class _YardProcessesScreenState extends ConsumerState<YardProcessesScreen> {
         .maybeWhen(data: (v) => v, orElse: () => null);
     final canRead = MobileGates.vistoriaPatio.permite(session);
     final canCreate = MobileGates.criarVistoriaPatio.permite(session);
+    final canCharge = MobileGates.itensCobrancaEntrada.permite(session);
     final offline = ref.watch(networkStatusProvider) == NetworkStatus.offline;
 
     if (!canRead) {
@@ -264,6 +315,7 @@ class _YardProcessesScreenState extends ConsumerState<YardProcessesScreen> {
       total: page.total,
       now: DateTime.now(),
       canCreate: canCreate,
+      canCharge: canCharge,
       totals: _totals,
       pendingCount: page.localPendingProcessCount,
       aberta: _aberta,
@@ -281,6 +333,7 @@ class _YardProcessesScreenState extends ConsumerState<YardProcessesScreen> {
       onToggle: _onToggle,
       onFilter: _onFilter,
       onVistoriar: _vistoriar,
+      onEntryCharges: _entryCharges,
     );
 
     final Widget view = YardProcessesView(props: props);
