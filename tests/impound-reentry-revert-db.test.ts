@@ -498,15 +498,15 @@ test("T-N1C corrida entre processos com barreira: a perdedora recebe 409 revert_
   }, { timeout: 60_000 });
   await insertedPromise;
   const before = await admin.impoundRelease.findUniqueOrThrow({ where: { id: contender.releaseId }, select: { status: true } });
-  const attempt = releaseRepository.revertReleaseAtomic(revertInput(contender, { clientActionId, requestHash }));
-  await waitForLockWait(30_000);
-  unblock();
-  await blocker;
-  await assert.rejects(
-    attempt,
+  const rejectedAttempt = assert.rejects(
+    releaseRepository.revertReleaseAtomic(revertInput(contender, { clientActionId, requestHash })),
     (error: unknown) => (error as { statusCode?: number; reason?: string }).statusCode === 409
       && (error as { reason?: string }).reason === "revert_client_action_payload_mismatch",
   );
+  await waitForLockWait(30_000);
+  unblock();
+  await blocker;
+  await rejectedAttempt;
   assert.deepEqual(
     await admin.impoundRelease.findUniqueOrThrow({ where: { id: contender.releaseId }, select: { status: true } }),
     before,
