@@ -502,18 +502,21 @@ try {
           clientWidth: row.clientWidth,
           scrollWidth: row.scrollWidth,
           excecao: excecoes.some((seletor) => row.matches(seletor)),
+          // Linha fora da tela (ex.: o documento de impressão do dossiê, portal escondido até o @media print).
+          visivel: row.getClientRects().length > 0 && row.getBoundingClientRect().width > 0,
         };
       }), EXCECOES_CSS);
 
       const medidasUsadas = new Set();
       for (const alvo of linhasAlvo) {
         const seletor = alvo.seletor ?? alvo.ancora;
-        const casadas = medidas.filter((m) => m.html.includes(seletor));
+        const todasCasadas = medidas.filter((m) => m.html.includes(seletor));
+        const casadas = todasCasadas.filter((m) => m.visivel);
         const medida = casadas[0];
         const prefixo = `${alvo.arquivo}#L${alvo.linha_fonte} | ${width}x${height}`;
         if (!medida) {
           falhas += 1;
-          console.log(`${prefixo} | ancora-nao-medida | ${seletor} | FALHA`);
+          console.log(`${prefixo} | ${todasCasadas.length ? "ancora-oculta" : "ancora-nao-medida"} | ${seletor} | FALHA`);
           if (DIAGNOSTICO) {
             console.log(
               `LINHAS_DOM | ${grupo.alvo.url} | ${medidas.map((item) => item.html.replace(/\s+/g, " ").slice(0, 360)).join(" || ") || "nenhuma"}`,
@@ -530,6 +533,10 @@ try {
       // E-3/E-4: toda OUTRA linha de cards da página também passa pelos itens 1 a 7 (falha conta, sem somar combinação).
       for (const [indice, medida] of medidas.entries()) {
         if (medidasUsadas.has(medida)) continue;
+        if (!medida.visivel) {
+          console.log(`EXTRA ${grupo.alvo.url}#${indice} (${grupo.aparencia ?? "padrao"}) | ${width}x${height} | oculta | fora da tela, sem medida`);
+          continue;
+        }
         if (medida.cards === 0) {
           console.log(`EXTRA ${grupo.alvo.url}#${indice} (${grupo.aparencia ?? "padrao"}) | ${width}x${height} | vazia | sem cards para medir`);
           continue;
