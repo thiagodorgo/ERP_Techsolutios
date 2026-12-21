@@ -302,12 +302,12 @@ async function quoteState(db: ReturnType<typeof createPrismaClient>): Promise<Qu
 }
 
 // ══ Fatia (c1) — T-10c: duas migrações nominais, sem vencimento nem rota de recebimento ══
-const ORDER_MIGRATION = "20261221030000_add_purchase_order";
-const ORDER_GRANT_MIGRATION = "20261221030100_grant_purchase_order_permissions";
+const ORDER_MIGRATION = "20261221210000_add_purchase_order";
+const ORDER_GRANT_MIGRATION = "20261221210100_grant_purchase_order_permissions";
 const orderSql = readMigration(ORDER_MIGRATION);
 const orderGrantSql = readMigration(ORDER_GRANT_MIGRATION);
 
-test("[CA-05] migrações 20261221030000 e 20261221030100 aplicam por prefixo, reaplicam e revertem", () => {
+test("[CA-05] migrações 20261221210000 e 20261221210100 aplicam por prefixo, reaplicam e revertem", () => {
   for (const source of [orderSql, orderGrantSql]) {
     const executable = source.split("\n").filter((line) => line.trim() && !line.trimStart().startsWith("--"));
     assert.equal(executable[0]?.trim(), "BEGIN;");
