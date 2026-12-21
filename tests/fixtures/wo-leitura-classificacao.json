@@ -438,6 +438,9 @@
   "GET /api/v1/impound-processes/:processId/release": {
     "classe": "SEM-DADO-DE-OS"
   },
+  "GET /api/v1/impound-processes/:processId/release/carrier-check": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/impound-processes/:processId/release/term": {
     "classe": "NAO-ALCANCADA"
   },

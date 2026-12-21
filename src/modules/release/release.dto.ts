@@ -6,8 +6,9 @@ import type {
   ReleaseStatus,
   ReleaseView,
   ReleaseTerm,
+  TransportMode,
 } from "./release.types.js";
-import { maskDocument, maskName } from "../parties/party.dto.js";
+import { maskDocument, maskName, maskText } from "../parties/party.dto.js";
 
 // Labels PT-BR (neutralidade white-label: "autoridade/órgão/proprietário/quem retira", NUNCA "polícia").
 const KIND_LABELS: Record<ReleaseKind, string> = {
@@ -37,9 +38,20 @@ const INVOICE_RECIPIENT_LABELS: Record<string, string> = {
   DRIVER: "Condutor",
 };
 
+// B-LEG-M01-06a — rótulos PT-BR do transporte (linguagem de papel, nunca termo técnico na UI).
+const TRANSPORT_MODE_LABELS: Record<TransportMode, string> = {
+  CONVENIADO: "Transporte conveniado",
+  THIRD_PARTY: "Transporte por terceiro",
+};
+
 // §allowlist: tenant_id NUNCA é exposto (resolvido pelo ator autenticado). Superfície do CONSOLE AUTENTICADO
 // (release:process / impound:read) — recipient_* são dados de domínio visíveis ao operador autorizado (RLS +
 // permissão), mas JAMAIS entram no payload da cadeia nem no audit. O portal público (Fase 5) usará DTO minimizado.
+// B-LEG-M01-06a (§2.8): os campos de transporte/contato seguem a MESMA regra já documentada — sem
+// parties:read_personal, máscara pelo padrão dos contatos da Party (phone/postalCode → maskDocument;
+// street/city → maskText; number/complement/neighborhood → omitidos); carrierPlate é dado de veículo de
+// terceiro, visível ao operador autorizado (o velho exibia na lista do pátio). Nada disso entra em cadeia,
+// audit, log, telemetria ou resposta de erro.
 export function toImpoundReleaseDto(release: ImpoundRelease, personalDataRead = false) {
   return {
     id: release.id,
@@ -59,6 +71,21 @@ export function toImpoundReleaseDto(release: ImpoundRelease, personalDataRead = 
     recipientPartyId: release.recipientPartyId ?? null,
     invoiceRecipientRole: release.invoiceRecipientRole ?? null,
     invoiceRecipientRoleLabel: release.invoiceRecipientRole ? INVOICE_RECIPIENT_LABELS[release.invoiceRecipientRole] : null,
+    // B-LEG-M01-06a — transporte declarado + retrato do transportador + contato do retirador (§2.8; aditivo).
+    transportMode: release.transportMode ?? null,
+    transportModeLabel: release.transportMode ? TRANSPORT_MODE_LABELS[release.transportMode] : null,
+    carrierPlate: release.carrierPlate ?? null,
+    carrierAuthorizedUntil: release.carrierAuthorizedUntil ? release.carrierAuthorizedUntil.toISOString() : null,
+    // P-06-2=A: data INFORMADA (yyyy-mm-dd); released_at segue sendo o instante real do servidor.
+    releaseDateInformed: release.releaseDateInformed ? release.releaseDateInformed.toISOString().slice(0, 10) : null,
+    recipientPhone: personalDataRead ? release.recipientPhone ?? null : maskDocument(release.recipientPhone),
+    recipientPostalCode: personalDataRead ? release.recipientPostalCode ?? null : maskDocument(release.recipientPostalCode),
+    recipientStreet: personalDataRead ? release.recipientStreet ?? null : maskText(release.recipientStreet),
+    recipientNumber: personalDataRead ? release.recipientNumber ?? null : null,
+    recipientComplement: personalDataRead ? release.recipientComplement ?? null : null,
+    recipientNeighborhood: personalDataRead ? release.recipientNeighborhood ?? null : null,
+    recipientCity: personalDataRead ? release.recipientCity ?? null : maskText(release.recipientCity),
+    recipientState: release.recipientState ?? null,
     releasedAt: release.releasedAt ? release.releasedAt.toISOString() : null,
     repairDeadline: release.repairDeadline ? release.repairDeadline.toISOString() : null,
     // Ω5P PR-10b — observabilidade do estouro do prazo (art. 23 §1º): now > repair_deadline. NÃO muda o estado

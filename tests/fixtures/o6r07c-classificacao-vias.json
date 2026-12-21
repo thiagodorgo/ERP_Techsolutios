@@ -795,6 +795,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/impound-processes/:processId/release/carrier-check": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/impound-processes/:processId/release/term": {
   "classe": "LEITURA",
   "n": 1
@@ -2560,6 +2564,10 @@
   "n": 1
  },
  "ROTA POST /api/v1/impound-processes/:processId/release/start": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/impound-processes/:processId/release/transport": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },

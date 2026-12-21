@@ -112,6 +112,12 @@ export type ReleaseConsumeGateInput = {
   readonly requirementUnmet: boolean;
   readonly authorityMissing: boolean;
   readonly recipientMissing: boolean;
+  // B-LEG-M01-06a (R2): 3 flags PLANAS depois das 7 atuais, nesta ordem — assim nenhum teste existente troca de
+  // reason esperado. O guard puro NÃO lê transport_mode: quem decide se o carrier é exigido é o serviço, que
+  // injeta false nas duas flags de carrier para CONVENIADO/NULL.
+  readonly carrierNotRegistered: boolean;
+  readonly carrierAuthorizationExpired: boolean;
+  readonly recipientContactMissing: boolean;
 };
 
 // Ω5P PR-10b — SAÍDA p/ reparo (ACTIVE_CUSTODY→RELEASED_FOR_REPAIR, art. 271 §2º). NÃO exige quitação/reconciliação/
@@ -121,6 +127,11 @@ export type ReleaseForRepairStartGateInput = {
   readonly repairDeadlineValid: boolean; // deadline presente (≤60d re-checado no validador — 409 defensivo aqui)
   readonly authorityMissing: boolean;
   readonly recipientMissing: boolean;
+  // B-LEG-M01-06a (P-06-1=A, A14): paridade de carrier com o consume definitivo — booleans chatos, sem objeto
+  // aninhado nem aresta nova (plano-470-620:50-52). recipientContactMissing NÃO entra aqui: o contato do
+  // recebedor é exigência só do consume (A6/T-10/T-18); a saída para reparo exige só o carrier (T-19/M15).
+  readonly carrierNotRegistered: boolean;
+  readonly carrierAuthorizationExpired: boolean;
 };
 
 // B-LEG-M09-05 — REVOGAÇÃO PRÉ-SAÍDA (RELEASE_IN_PROGRESS→ACTIVE_CUSTODY). Só o release.service dirige esta
@@ -327,6 +338,18 @@ function guardReleaseGate(_process: ImpoundProcess, inputs: TransitionInputs): v
   if (gate.recipientMissing) {
     throw new ImpoundError(409, "IMPOUND_GUARD_FAILED", "release_recipient_missing", "The person receiving the vehicle must be identified before release.");
   }
+  // B-LEG-M01-06a (R2): as 3 checagens novas vêm DEPOIS das 7 atuais, na ordem fixa carrierNotRegistered →
+  // carrierAuthorizationExpired → recipientContactMissing (R1: reason SEM prefixo release_, código da camada pura
+  // IMPOUND_GUARD_FAILED; a rechecagem atômica em consumeReleaseAtomic usa os MESMOS reasons em RELEASE_GUARD_FAILED).
+  if (gate.carrierNotRegistered) {
+    throw new ImpoundError(409, "IMPOUND_GUARD_FAILED", "carrier_not_registered", "Transportador não autorizado");
+  }
+  if (gate.carrierAuthorizationExpired) {
+    throw new ImpoundError(409, "IMPOUND_GUARD_FAILED", "carrier_authorization_expired", "Autorização do transportador vencida");
+  }
+  if (gate.recipientContactMissing) {
+    throw new ImpoundError(409, "IMPOUND_GUARD_FAILED", "recipient_contact_missing", "The recipient phone and street must be informed before release.");
+  }
 }
 
 // Ω5P PR-10b — SAÍDA p/ reparo (I5 parcial, art. 271 §2º). PURA: só lê as flags que o release.service injeta a
@@ -351,6 +374,17 @@ function guardReleaseForRepairStart(_process: ImpoundProcess, inputs: Transition
   }
   if (gate.recipientMissing) {
     throw new ImpoundError(409, "IMPOUND_GUARD_FAILED", "release_recipient_missing", "The person transporting the vehicle must be identified before releasing it for repair.");
+  }
+  // B-LEG-M01-06a (P-06-1=A, C3 passo 7): as 2 flags de carrier vêm DEPOIS das checagens atuais, na mesma ordem
+  // do gate de consume (carrierNotRegistered → carrierAuthorizationExpired) e com os MESMOS reasons/código da
+  // camada pura (R1: SEM prefixo release_; IMPOUND_GUARD_FAILED aqui, RELEASE_GUARD_FAILED na rechecagem atômica
+  // de exitForRepairAtomic). Mensagens PT-BR literais A2/A3. Âncora da mutação M15 (tratar carrier como
+  // satisfeito na saída para reparo ⇒ T-19 falha). NÃO há recipientContactMissing aqui (só consume — A6/T-10).
+  if (gate.carrierNotRegistered) {
+    throw new ImpoundError(409, "IMPOUND_GUARD_FAILED", "carrier_not_registered", "Transportador não autorizado");
+  }
+  if (gate.carrierAuthorizationExpired) {
+    throw new ImpoundError(409, "IMPOUND_GUARD_FAILED", "carrier_authorization_expired", "Autorização do transportador vencida");
   }
 }
 
