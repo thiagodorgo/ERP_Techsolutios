@@ -63,4 +63,3 @@ function requiredNumber(value: unknown): number {
   if (parsed === null) throw new Error("Número de relatório inválido.");
   return parsed;
 }
-

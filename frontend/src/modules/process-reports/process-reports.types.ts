@@ -49,4 +49,3 @@ export type ProcessMovementFilters = {
 };
 
 export type RemovalFilters = Omit<ProcessMovementFilters, "group" | "status" | "plate">;
-

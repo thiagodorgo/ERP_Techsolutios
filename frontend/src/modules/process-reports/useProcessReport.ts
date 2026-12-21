@@ -37,4 +37,3 @@ function useReport<T extends { readonly items: readonly unknown[] }>(load: () =>
   useEffect(() => { void refresh(); return () => { sequence.current += 1; }; }, [refresh]);
   return { data, status, stale, refresh };
 }
-
