@@ -81,7 +81,7 @@ async function seedDraft(tenantId: string, actorId: string, withLot = false): Pr
   const created = await repo.create(tenantId, actorId, randomUUID(), {
     branchId: null,
     name: "Leilão da tela",
-    auctionOn: new Date("2026-12-20T03:00:00.000Z"),
+    auctionOn: new Date("2027-12-20T03:00:00.000Z"),
     edictOn: null,
     classification: "CONSERVED",
     legacyClassificationLabel: null,
@@ -198,7 +198,7 @@ test("T-01c-S-01 manager sem tela: 13 rotas de /auction-events operam pelo catá
     assert.equal((await as("GET", `/${publishEvent}/eligible`)).status, 200);
 
     // 8 escritas — nunca 403.
-    const created = await as("POST", "", { name: "Novo pelo manager", auction_on: "2026-12-21", client_action_id: randomUUID() });
+    const created = await as("POST", "", { name: "Novo pelo manager", auction_on: "2027-12-21", client_action_id: randomUUID() });
     assert.equal(created.status, 201, JSON.stringify(created));
 
     const patch = await as("PATCH", `/${patchEvent}`, { expectedVersion: 1, name: "Editado pelo manager" });
@@ -262,7 +262,7 @@ test("T-01c-S-02 legado sem tela: 403 nas 13 rotas e estado intacto; com tela (c
       request(base, method, path, tenantId, randomUUID(), body, "impound:read,auction:manage", "legacy_yard_operator");
     const routes: Array<[string, string, unknown?]> = [
       ["GET", ""], ["GET", "/summary"], ["GET", `/${eventId}`], ["GET", `/${eventId}/lots`], ["GET", `/${eventId}/eligible`],
-      ["POST", "", { name: "Invadir", auction_on: "2026-12-21", client_action_id: randomUUID() }],
+      ["POST", "", { name: "Invadir", auction_on: "2027-12-21", client_action_id: randomUUID() }],
       ["PATCH", `/${eventId}`, { expectedVersion: 1, name: "Invadir" }],
       ["POST", `/${eventId}/cancel`, { expectedVersion: 1, reason: "Invadir" }],
       ["POST", `/${eventId}/lots`, { process_id: randomUUID() }],
@@ -327,7 +327,7 @@ test("T-01c-S-04 matriz 31x13: leituras 17, escritas 9, nenhuma regressão (PERD
 
       const canWrite = WRITE_ROLES.has(role);
       const writes = [
-        await as("POST", "", { name: `Novo ${role}`.slice(0, 50), auction_on: "2026-06-30", client_action_id: randomUUID() }),
+        await as("POST", "", { name: `Novo ${role}`.slice(0, 50), auction_on: "2027-06-30", client_action_id: randomUUID() }),
         await as("PATCH", `/${eventId}`, { expectedVersion: 1, name: "Editado" }),
         await as("POST", `/${eventId}/cancel`, { expectedVersion: 1, reason: "Cancelado" }),
         await as("POST", `/${eventId}/lots`, { process_id: await seedProcess(tenantId) }),

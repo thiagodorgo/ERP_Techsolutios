@@ -9,7 +9,6 @@ import { env } from "../../config/env.js";
 import { withTenantRls } from "../../database/rls.js";
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
 import { LocalAuctionLotArtifactStore, S3AuctionLotArtifactStore, type AuctionLotArtifactStore } from "./auction-lot-artifact-store.js";
-import { confirmAuctionLotToken } from "./auction-lot-dispatch-prisma.repository.js";
 import { openLotLink } from "./auction-lot-link.js";
 
 export const LINK_UNAVAILABLE_STATUS = 404;
@@ -53,7 +52,22 @@ export class PrismaAuctionLotPublicRepository implements AuctionLotPublicReposit
     `);
   }
   async confirm(tenantId: string, tokenId: string, ipPrefix: string): Promise<void> {
-    await confirmAuctionLotToken(this.client, tenantId, tokenId, ipPrefix);
+    await withTenantRls(this.client, tenantId, async (tx) => {
+      const rows = await tx.$queryRaw<Array<{ dispatch_id: string }>>`
+        UPDATE auction_lot_dispatch_tokens t SET used_at=now()
+         WHERE t.tenant_id=${tenantId}::uuid AND t.id=${tokenId}::uuid AND t.kind='CONFIRM'
+           AND t.revoked_at IS NULL AND t.expires_at > now()
+           AND t.used_at IS NULL
+         RETURNING t.dispatch_id::text
+      `;
+      if (rows[0]) {
+        await tx.$executeRaw`
+          UPDATE auction_lot_dispatches SET status='CONFIRMED',confirmed_at=coalesce(confirmed_at,now()),
+                 confirmed_ip_prefix=coalesce(confirmed_ip_prefix,${ipPrefix}),updated_at=now()
+           WHERE tenant_id=${tenantId}::uuid AND id=${rows[0].dispatch_id}::uuid
+        `;
+      }
+    });
   }
 }
 
