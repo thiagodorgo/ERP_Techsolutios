@@ -10,6 +10,7 @@ import {
   createMemoryYardService,
   resetYardRuntimeForTests,
 } from "../src/modules/yard/yard.service.js";
+import { criarPatioComFilial } from "./helpers/yard-branch-seed.js";
 import {
   createMemoryImpoundService,
   getMemoryImpoundRepositoryForTests,
@@ -49,7 +50,7 @@ const MINIMUM_ENTRY = {
 // Cria uma VAGA real (pátio→área→vaga) via o serviço de PR-01, para o assignSpot alocar de verdade.
 async function seedSpot(a: ImpoundActorContext, code = "A-01"): Promise<string> {
   const yardService = createMemoryYardService();
-  const yard = await yardService.create(a, { name: "Pátio Central", address: "Rua X, 1" });
+  const yard = await criarPatioComFilial(yardService, a, { name: "Pátio Central", address: "Rua X, 1" });
   const area = await yardService.createArea(a, yard.id, { kind: "block", name: `Quadra ${code}` });
   const spot = await yardService.createSpot(a, area.id, { code });
   return spot.id;

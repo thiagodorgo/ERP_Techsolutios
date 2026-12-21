@@ -1,4 +1,5 @@
 import type {
+  ActiveHold,
   ExitAggregateBucket,
   ExitAggregates,
   ExitMonthlyPoint,
@@ -66,7 +67,7 @@ const REASON_MAX = 400;
 const STATUSES: readonly ImpoundStatus[] = [
   "IN_REMOVAL", "RECEPTION", "ACTIVE_CUSTODY", "RELEASE_IN_PROGRESS", "RELEASED_FOR_REPAIR", "RELEASED",
   "AUCTION_ELIGIBLE", "AUCTION_PREP", "LOTTED", "AUCTIONED", "AUCTION_CLOSED", "DIRECT_RECYCLING",
-  "JUDICIAL_HOLD", "TRANSFERRED_OUT", "RELEASED_BY_COURT", "CLOSED",
+  "JUDICIAL_HOLD", "TRANSFERRED_OUT", "RELEASED_BY_COURT", "CLOSED", "CANCELLED",
 ];
 
 const EVENT_TYPES: readonly CustodyEventType[] = [
@@ -96,6 +97,8 @@ const STATUS_LABELS: Record<ImpoundStatus, string> = {
   // B-LEG-M01-01b — saída por ordem judicial (EM-1).
   RELEASED_BY_COURT: "Ordem judicial",
   CLOSED: "Encerrado",
+  // B-LEG-M01-05 (05c) — anulado (05a): registro e trilha continuam consultáveis.
+  CANCELLED: "Anulado",
 };
 
 const EVENT_TYPE_LABELS: Record<CustodyEventType, string> = {
@@ -135,6 +138,7 @@ const STATUS_TONES: Record<ImpoundStatus, ChipTone> = {
   TRANSFERRED_OUT: "default",
   RELEASED_BY_COURT: "default",
   CLOSED: "default",
+  CANCELLED: "audit",
 };
 
 const SIGNATURE_LABELS: Record<SignatureStatus, string> = {
@@ -1058,6 +1062,22 @@ function adaptPagination(
 
 function coerceStatus(value: string | undefined): ImpoundStatus {
   return value && STATUSES.includes(value as ImpoundStatus) ? (value as ImpoundStatus) : "IN_REMOVAL";
+}
+
+// B-LEG-M01-05 (05c, D2) — bloqueio ativo derivado dos eventos (o servidor grava `payload.action` "HOLD" ou
+// "HOLD_RELEASE" e devolve todos os eventos em ordem de `seq`). Do último para o primeiro: o primeiro marcador achado
+// decide. O bloqueio judicial da FSM antiga não traz `action` e não conta (o caminho judicial da FSM segue igual).
+export function deriveActiveHold(events: readonly CustodyEventItem[]): ActiveHold | null {
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    const item = events[index];
+    const action = typeof item?.payload?.action === "string" ? item.payload.action : null;
+    if (action === "HOLD_RELEASE") return null;
+    if (action === "HOLD" && item) {
+      const from = item.payload?.from;
+      return { originStatus: coerceStatus(typeof from === "string" ? from : undefined), since: item.occurredAt };
+    }
+  }
+  return null;
 }
 
 function coerceEventType(value: string | undefined): CustodyEventType {

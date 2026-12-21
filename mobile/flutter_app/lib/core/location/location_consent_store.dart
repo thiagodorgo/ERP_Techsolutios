@@ -432,7 +432,10 @@ abstract class _OwnerScopedConsentStore
     return LocationConsentStatus(
       hasOwner: true,
       granted: record.granted == true,
-      needsReconfirm: record.needsReconfirm,
+      needsReconfirm:
+          record.needsReconfirm ||
+          (record.granted == true &&
+              record.textVersion != locationConsentTextVersion),
       serverState: record.isDecided
           ? record.serverState
           : LocationConsentServerState.none,

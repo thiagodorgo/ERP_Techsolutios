@@ -139,6 +139,17 @@ export const tenantNavigation: NavigationItem[] = [
     status: "implemented",
   },
   {
+    id: "tenant-registry-provider-vehicles",
+    label: "Reboques",
+    path: "/cadastros/reboques",
+    scope: "registry",
+    mode: "operation",
+    requiredPermissions: ["provider_vehicles:read"],
+    allowedRoles: REGISTRY_READ_ROLES,
+    icon: "Truck",
+    status: "implemented",
+  },
+  {
     id: "tenant-registry-teams",
     label: "Equipes",
     path: "/cadastros/equipes",

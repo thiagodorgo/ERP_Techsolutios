@@ -19,7 +19,7 @@ import {
   todayBusinessDay,
   waitingTone,
 } from "../notifications.adapter";
-import { createDispatch, fetchProcessNotifications, fetchRecipientOptions, returnDispatch, voidDispatch } from "../notifications.service";
+import { createDispatch, fetchProcessNotifications, fetchRecipientOptions, fetchToNotify, returnDispatch, voidDispatch } from "../notifications.service";
 import type {
   DeliverySummary,
   DispatchResult,
@@ -34,6 +34,7 @@ import { useNotificationDispatches } from "../useNotificationDispatches";
 import { CorrigirEnderecoModal } from "./CorrigirEnderecoModal";
 import { CartaEnvioPrint } from "./NotificacaoProprietarioDocument";
 import { NotificationActions } from "./NotificationActions";
+import { RegisterPerformedNotificationButton } from "./RegisterPerformedNotificationModal";
 
 // B-LEG-M08-05b — painel COMPARTILHADO dos envios com AR (T1 na lista e T2 no dossiê): o histórico dos envios (nenhum é
 // apagado; anular guarda o motivo), o selo "endereço antigo" no envio feito antes da correção, e as ações Registrar
@@ -671,17 +672,25 @@ function NotificationDetail({
   );
 }
 
-export function NotificationsDossierSection({ processId, context }: { readonly processId: string; readonly context: NotificationsApiContext }) {
+export function NotificationsDossierSection({ processId, vehiclePlate, context }: { readonly processId: string; readonly vehiclePlate?: string | null; readonly context: NotificationsApiContext }) {
   const { can } = usePermissions();
   const [items, setItems] = useState<ProcessNotificationItem[]>([]);
   const [status, setStatus] = useState<LoadStatus>("loading");
   const [stale, setStale] = useState(false);
   const [openKey, setOpenKey] = useState<string | null>(null);
+  const [unmaterializedOwner, setUnmaterializedOwner] = useState(false);
   const loadedOnce = useRef(false);
 
   const load = useCallback(async () => {
     try {
-      setItems(await fetchProcessNotifications(context, processId));
+      const [notifications, queue] = await Promise.all([
+        fetchProcessNotifications(context, processId),
+        vehiclePlate
+          ? fetchToNotify(context, new URLSearchParams({ plate: vehiclePlate, page: "1", pageSize: "100" }).toString())
+          : Promise.resolve(null),
+      ]);
+      setItems(notifications);
+      setUnmaterializedOwner(Boolean(queue?.items.some((item) => item.processId === processId && item.kind === "OWNER_INITIAL" && !item.notificationId)));
       setStatus("ready");
       setStale(false);
       loadedOnce.current = true;
@@ -690,7 +699,7 @@ export function NotificationsDossierSection({ processId, context }: { readonly p
       else if (loadedOnce.current) setStale(true);
       else setStatus("error");
     }
-  }, [context, processId]);
+  }, [context, processId, vehiclePlate]);
 
   useEffect(() => {
     void load();
@@ -758,6 +767,9 @@ export function NotificationsDossierSection({ processId, context }: { readonly p
       </header>
       {stale ? <StaleDataBanner lastUpdatedAt={null} onRetry={() => void load()} /> : null}
       {body}
+      {status === "ready" && can("impound:notify") && unmaterializedOwner ? (
+        <RegisterPerformedNotificationButton context={context} processId={processId} onDone={() => void load()} />
+      ) : null}
     </section>
   );
 }

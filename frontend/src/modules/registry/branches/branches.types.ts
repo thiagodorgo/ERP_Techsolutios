@@ -31,6 +31,23 @@ export type BranchCompanyFields = {
   readonly accountantPhone: string | null;
 };
 
+/** Timbre textual estreito devolvido pelo processo, sem identificadores do cadastro da filial. */
+export type IssuingLetterhead = {
+  readonly source: "BRANCH";
+  readonly displayName: string;
+  readonly cnpj: string | null;
+  readonly phone: string | null;
+  readonly companyEmail: string | null;
+  readonly address: {
+    readonly postalCode: string | null;
+    readonly street: string | null;
+    readonly number: string | null;
+    readonly district: string | null;
+    readonly city: string | null;
+    readonly state: string | null;
+  };
+};
+
 export type BranchItem = {
   readonly id: string;
   readonly name: string;

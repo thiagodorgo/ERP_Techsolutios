@@ -1,11 +1,10 @@
 import { AlertTriangle, Building2, FileImage, Pencil, Plus, RefreshCw, Users, X } from "lucide-react";
-import type { ReactNode } from "react";
 import { useMemo, useState } from "react";
 
 import { ProportionBars } from "../../../../components/charts/ProportionBars";
 import type { DenseColumn } from "../../../../components/dense-list";
 import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, useDenseList } from "../../../../components/dense-list";
-import { KpiStatCard } from "../../../../components/patterns";
+import { DetailProp, KpiStatCard } from "../../../../components/patterns";
 import { Alert, Button, Card, Chip, EmptyState, SearchBar, Skeleton } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { useAuth } from "../../../../providers/AuthProvider";
@@ -181,22 +180,22 @@ export function FiliaisPage() {
         <div className="pat-ab-detail-grid">
           <div className="pat-ab-detail-col">
             <div className="pat-ab-detail-label" style={sectionTitleStyle}>Dados da empresa</div>
-            <Prop label="Razão social"><strong>{branch.name}</strong></Prop>
-            <Prop label="Nome fantasia">{branch.tradeName ?? <span style={mutedStyle}>não informado</span>}</Prop>
-            <Prop label="CNPJ">{branch.cnpj ? formatCnpj(branch.cnpj) : <Chip tone="danger">não informado</Chip>}</Prop>
-            <Prop label="Inscrição estadual">{branch.stateRegistration ?? <span style={mutedStyle}>não informada</span>}</Prop>
-            <Prop label="Telefone">{branch.phone ?? <span style={mutedStyle}>—</span>}</Prop>
+            <DetailProp label="Razão social"><strong>{branch.name}</strong></DetailProp>
+            <DetailProp label="Nome fantasia">{branch.tradeName ?? <span style={mutedStyle}>não informado</span>}</DetailProp>
+            <DetailProp label="CNPJ">{branch.cnpj ? formatCnpj(branch.cnpj) : <Chip tone="danger">não informado</Chip>}</DetailProp>
+            <DetailProp label="Inscrição estadual">{branch.stateRegistration ?? <span style={mutedStyle}>não informada</span>}</DetailProp>
+            <DetailProp label="Telefone">{branch.phone ?? <span style={mutedStyle}>—</span>}</DetailProp>
           </div>
           <div className="pat-ab-detail-col">
             <div className="pat-ab-detail-label" style={sectionTitleStyle}>Endereço, contato e contador</div>
-            <Prop label="Endereço">{address ?? <span style={mutedStyle}>—</span>}</Prop>
-            <Prop label="E-mail da empresa">{branch.companyEmail ?? <span style={mutedStyle}>—</span>}</Prop>
-            <Prop label="Contato / responsável">
+            <DetailProp label="Endereço">{address ?? <span style={mutedStyle}>—</span>}</DetailProp>
+            <DetailProp label="E-mail da empresa">{branch.companyEmail ?? <span style={mutedStyle}>—</span>}</DetailProp>
+            <DetailProp label="Contato / responsável">
               {branch.contactName || branch.contactPhone
                 ? [branch.contactName, branch.contactPhone].filter(Boolean).join(" · ")
                 : <span style={mutedStyle}>—</span>}
-            </Prop>
-            <Prop label="Contador">
+            </DetailProp>
+            <DetailProp label="Contador">
               {branch.accountantName ? (
                 <>
                   {branch.accountantName}
@@ -207,7 +206,7 @@ export function FiliaisPage() {
               ) : (
                 <Chip tone="warning">sem contador</Chip>
               )}
-            </Prop>
+            </DetailProp>
           </div>
           <div className="pat-ab-detail-col">
             <div className="pat-ab-detail-label" style={sectionTitleStyle}>Marca</div>
@@ -477,15 +476,6 @@ function situationLabel(branch: BranchItem): string {
 function situationTone(branch: BranchItem): "default" | "success" | "warning" {
   if (branch.status === "inactive") return "default";
   return isBranchProfileIncomplete(branch) ? "warning" : "success";
-}
-
-function Prop({ label, children }: { readonly label: string; readonly children: ReactNode }) {
-  return (
-    <div className="pat-ab-detail-field">
-      <span className="pat-ab-detail-label">{label}</span>
-      <span className="pat-ab-detail-val">{children}</span>
-    </div>
-  );
 }
 
 export default FiliaisPage;

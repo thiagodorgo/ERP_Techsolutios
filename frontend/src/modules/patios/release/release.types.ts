@@ -101,6 +101,8 @@ export type ApproveInput = {
 export type RevertInput = {
   readonly reason: string;
   readonly reference: string;
+  // B-LEG-M01-05 (05c, D6) — idempotência do servidor: UUID criado uma vez por cartão e repetido em todo reenvio.
+  readonly clientActionId: string;
 };
 
 // Entrada da saída para reparo (impound:transition) — deadline ≤60d (art. 23 §1º) + quem transporta (recipient).

@@ -7,6 +7,7 @@ import type { ChargeStatementView } from "../../charges/charges.types";
 import { GuiaDebitos } from "../../charges/components/GuiaDebitos";
 import { formatDateTime, getVehicleLabel } from "../processes.adapter";
 import type { ChecklistRunSummaryItem, CustodyEventItem, CustodyHistoryItem, InspectionView, ProcessDetail, ProcessesApiContext, VerifyResult } from "../processes.types";
+import type { IssuingLetterheadState } from "../useIssuingLetterhead";
 import { ChecklistRunsPanel } from "./ChecklistRunsPanel";
 import { CustodyHistoryPanel } from "./CustodyHistoryPanel";
 import { InspectionSection } from "./InspectionSection";
@@ -36,6 +37,7 @@ export type DossiePrintDocumentProps = {
   // B-LEG-M12-11b (emenda E-M12-11b-A2-A3, item 1) — marca da filial do pátio (logo; sem logo, o nome), resolvida
   // pela casca com `useIssuingBranch`. Ausente/indisponível → o nome da organização, como antes.
   readonly issuingBranch?: IssuingBranchState;
+  readonly issuingLetterhead?: IssuingLetterheadState;
   // B-LEG-IMPRESSOS-F2b (E4.1/E5.3) — logo do pátio carregado à parte do cadastro (todo membro da organização vê a
   // imagem). Pronto, entra no cabeçalho mesmo sem o cadastro da filial.
   readonly printLogo?: IssuingLogoState;
@@ -58,6 +60,7 @@ export function DossiePrintDocument({
   issuedAt,
   orgName,
   issuingBranch,
+  issuingLetterhead,
   printLogo,
   yardName,
   currentSpot,
@@ -69,11 +72,13 @@ export function DossiePrintDocument({
   checklistRuns,
   historyItems,
 }: DossiePrintDocumentProps) {
+  const branchState = issuingBranch ?? { status: "unavailable" as const };
+  const letterhead = issuingLetterhead?.status === "ready" ? issuingLetterhead.letterhead : null;
   return (
     <article className="dossie-print__doc">
       <header className="dossie-print__head">
-        {issuingBranch?.status === "ready" || printLogo?.status === "ready" ? (
-          <BranchLetterhead state={issuingBranch ?? { status: "unavailable" }} printLogo={printLogo} fallbackName={orgName} />
+        {letterhead || issuingBranch?.status === "ready" || printLogo?.status === "ready" ? (
+          <BranchLetterhead state={branchState} letterhead={letterhead} printLogo={printLogo} fallbackName={orgName} />
         ) : orgName ? (
           <p style={{ ...metaLine, fontWeight: 700, color: "#0F172A" }}>{orgName}</p>
         ) : null}

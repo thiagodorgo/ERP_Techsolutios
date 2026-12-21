@@ -33,8 +33,21 @@ export class ReleaseActionError extends Error {
     readonly status: number,
     readonly reason: string | null,
   ) {
-    super(releaseActionErrorMessage(reason, status));
+    super(releaseErrorMessage(reason, status));
     this.name = "ReleaseActionError";
+  }
+}
+
+// B-LEG-M01-05 (05c, D6) — as duas recusas da idempotência da revogação (o id ausente ou inválido, e o mesmo id com
+// outros dados), em frase de negócio. As demais seguem `releaseActionErrorMessage`.
+function releaseErrorMessage(reason: string | null, status: number): string {
+  switch (reason) {
+    case "invalid_client_action_id":
+      return "Não foi possível identificar este envio. Recarregue o dossiê e tente de novo.";
+    case "revert_client_action_payload_mismatch":
+      return "Este envio já foi registrado com outros dados. Recarregue o dossiê.";
+    default:
+      return releaseActionErrorMessage(reason, status);
   }
 }
 
@@ -134,7 +147,7 @@ export async function approveRelease(context: ReleaseApiContext, processId: stri
 // sucesso a liberação sai dos status ativos e o processo volta à custódia ativa — o painel relê, não adapta a resposta.
 export async function revertRelease(context: ReleaseApiContext, processId: string, input: RevertInput): Promise<void> {
   try {
-    const body = { reason: input.reason.trim(), reference: input.reference.trim() };
+    const body = { reason: input.reason.trim(), reference: input.reference.trim(), client_action_id: input.clientActionId };
     await apiRequest<unknown>(releasePath(processId, "/revert"), { ...context, method: "POST", body });
   } catch (error) {
     rethrow(error);

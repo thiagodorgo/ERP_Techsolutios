@@ -1,4 +1,4 @@
-const locationNoticeTextVersion = '2026-12.b-loc-gate.v1';
+const locationNoticeTextVersion = '2026-12.b-loc-gate.v2';
 
 const locationGateTitle = 'A localização é condição para usar o app';
 

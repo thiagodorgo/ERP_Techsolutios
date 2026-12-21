@@ -74,7 +74,7 @@ void main() {
   });
 
   test('G3 versão do aviso novo é válida e difere da antiga', () {
-    const newVersion = '2026-12.b-loc-gate.v1';
+    const newVersion = '2026-12.b-loc-gate.v2';
     const oldVersion = '2026-11.b-san3-17.v1';
 
     expect(newVersion, isNot(oldVersion));
