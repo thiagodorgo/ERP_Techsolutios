@@ -299,6 +299,18 @@ export const envSchema = z.object({
   // Ω1b-2 — Geocodificação de endereços de OS (dev-only). Master switch DESLIGADO por default:
   // com false o backend usa o NoopGeocoder (nenhuma chamada externa) — CI e prod ficam seguros.
   GEOCODING_ENABLED: booleanFlag(false),
+  AWS_LOCATION_REGION: z.string().trim().min(1).default("sa-east-1"),
+  AWS_LOCATION_SERVER_KEY: z.string().trim().default(""),
+  AWS_LOCATION_ROUTES_ENABLED: booleanFlag(false),
+  AWS_LOCATION_AUTOCOMPLETE_ENABLED: booleanFlag(false),
+  AWS_LOCATION_CAP_ROUTES_PER_TENANT_DAY: z.coerce.number().int().nonnegative().default(0),
+  AWS_LOCATION_CAP_ROUTES_GLOBAL_DAY: z.coerce.number().int().nonnegative().default(0),
+  AWS_LOCATION_CAP_TOLL_ROUTES_PER_TENANT_DAY: z.coerce.number().int().nonnegative().default(0),
+  AWS_LOCATION_CAP_TOLL_ROUTES_GLOBAL_DAY: z.coerce.number().int().nonnegative().default(0),
+  AWS_LOCATION_CAP_GEOCODE_PER_TENANT_DAY: z.coerce.number().int().nonnegative().default(0),
+  AWS_LOCATION_CAP_GEOCODE_GLOBAL_DAY: z.coerce.number().int().nonnegative().default(0),
+  AWS_LOCATION_CAP_AUTOCOMPLETE_PER_TENANT_DAY: z.coerce.number().int().nonnegative().default(0),
+  AWS_LOCATION_CAP_AUTOCOMPLETE_GLOBAL_DAY: z.coerce.number().int().nonnegative().default(0),
   GEOCODING_PROVIDER: z.enum(["nominatim"]).default("nominatim"),
   NOMINATIM_BASE_URL: z.string().trim().url().default("https://nominatim.openstreetmap.org/search"),
   // B-COMISSAO-MOTOR (P1 = (b), D-DONO-2011-COMISSAO-P1-P4) — quando a comissão calculada vira "a receber" (approved):
@@ -326,6 +338,11 @@ export const envSchema = z.object({
   // PORTAL_SESSION_SECRET do owner (isolamento authority×owner×ERP; um token não verifica no outro). Obrigatório em
   // produção (gate abaixo espelha o do PORTAL_SESSION_SECRET).
   PORTAL_AUTHORITY_SESSION_SECRET: z.string().trim().min(1).optional(),
+  PORTAL_AUCTIONEER_LINK_SECRET: z.string().trim().min(32).optional(),
+  AUCTION_LOT_SENDER_DOMAIN: z.string().trim().min(1).default("patiosul.com.br"),
+  AUCTION_LOT_ARTIFACT_PREFIX: z.string().trim().min(1).default("auction-lot-packages"),
+  // Sessão móvel da Autoridade: segredo próprio, sem default e isolado das três outras audiências.
+  PORTAL_AUTHORITY_MOBILE_SESSION_SECRET: z.string().trim().min(1).optional(),
   // Segredo do HMAC do PortalAccessLog (query_fingerprint / ip_hash) e da comparação em tempo constante do 2º
   // fator — nunca guarda placa/Renavam/IP crus (I10 §2.8). Obrigatório em produção.
   PORTAL_LOG_SECRET: z.string().trim().min(1).optional(),
@@ -538,6 +555,18 @@ export const envSchema = z.object({
       message: "PORTAL_AUTHORITY_SESSION_SECRET must be set to a production secret (never the ERP JWT nor the owner portal secret).",
     });
   }
+  if (
+    value.NODE_ENV === "production" &&
+    (!value.PORTAL_AUTHORITY_MOBILE_SESSION_SECRET ||
+      developmentOnlySecrets.has(value.PORTAL_AUTHORITY_MOBILE_SESSION_SECRET))
+  ) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["PORTAL_AUTHORITY_MOBILE_SESSION_SECRET"],
+      message:
+        "PORTAL_AUTHORITY_MOBILE_SESSION_SECRET must be set to a production secret (never the ERP JWT, the owner portal secret nor the authority-web secret).",
+    });
+  }
   // O binding de tenant do portal é obrigatório em produção (sem ele o portal não resolve qual operador serve).
   if (value.NODE_ENV === "production" && !value.PORTAL_TENANT_ID) {
     context.addIssue({
@@ -602,6 +631,42 @@ export const envSchema = z.object({
       message: "PORTAL_AUTHORITY_SESSION_SECRET must not equal JWT_SECRET (isolamento authority×ERP).",
     });
   }
+
+  if (
+    value.NODE_ENV === "production" &&
+    value.PORTAL_AUTHORITY_MOBILE_SESSION_SECRET &&
+    value.PORTAL_AUTHORITY_MOBILE_SESSION_SECRET === value.JWT_SECRET
+  ) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["PORTAL_AUTHORITY_MOBILE_SESSION_SECRET"],
+      message: "PORTAL_AUTHORITY_MOBILE_SESSION_SECRET must not equal JWT_SECRET (isolamento mobile×ERP).",
+    });
+  }
+  if (
+    value.NODE_ENV === "production" &&
+    value.PORTAL_AUTHORITY_MOBILE_SESSION_SECRET &&
+    value.PORTAL_AUTHORITY_MOBILE_SESSION_SECRET === value.PORTAL_SESSION_SECRET
+  ) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["PORTAL_AUTHORITY_MOBILE_SESSION_SECRET"],
+      message:
+        "PORTAL_AUTHORITY_MOBILE_SESSION_SECRET must not equal PORTAL_SESSION_SECRET (isolamento mobile×owner).",
+    });
+  }
+  if (
+    value.NODE_ENV === "production" &&
+    value.PORTAL_AUTHORITY_MOBILE_SESSION_SECRET &&
+    value.PORTAL_AUTHORITY_MOBILE_SESSION_SECRET === value.PORTAL_AUTHORITY_SESSION_SECRET
+  ) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["PORTAL_AUTHORITY_MOBILE_SESSION_SECRET"],
+      message:
+        "PORTAL_AUTHORITY_MOBILE_SESSION_SECRET must not equal PORTAL_AUTHORITY_SESSION_SECRET (isolamento mobile×authority-web).",
+    });
+  }
   if (
     value.NODE_ENV === "production" &&
     value.PORTAL_AUTHORITY_SESSION_SECRET &&
@@ -626,6 +691,24 @@ export const envSchema = z.object({
       path: ["GEOCODING_ENABLED"],
       message:
         "Geocodificação com a instância pública do Nominatim é proibida em produção (política de uso). Use um provedor próprio ou mantenha GEOCODING_ENABLED=false.",
+    });
+  }
+
+  const routeCaps = [
+    value.AWS_LOCATION_CAP_ROUTES_PER_TENANT_DAY,
+    value.AWS_LOCATION_CAP_ROUTES_GLOBAL_DAY,
+    value.AWS_LOCATION_CAP_TOLL_ROUTES_PER_TENANT_DAY,
+    value.AWS_LOCATION_CAP_TOLL_ROUTES_GLOBAL_DAY,
+  ];
+  if (
+    value.NODE_ENV === "production" &&
+    value.AWS_LOCATION_ROUTES_ENABLED &&
+    (!value.AWS_LOCATION_REGION || !value.AWS_LOCATION_SERVER_KEY || routeCaps.some((cap) => cap <= 0))
+  ) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["AWS_LOCATION_ROUTES_ENABLED"],
+      message: "aws_location_caps_required_in_production",
     });
   }
 
@@ -944,6 +1027,9 @@ export const env = {
   // Ω5P PR-18a — default de dev do authority-portal (rejeitado em produção pelo gate acima). ≠ owner ≠ ERP.
   PORTAL_AUTHORITY_SESSION_SECRET:
     parsedEnv.PORTAL_AUTHORITY_SESSION_SECRET ?? "dev-only-portal-authority-session-change-me",
+  PORTAL_AUCTIONEER_LINK_SECRET:
+    parsedEnv.PORTAL_AUCTIONEER_LINK_SECRET ?? "dev-only-auctioneer-link-secret-change-me",
+  PORTAL_AUTHORITY_MOBILE_SESSION_SECRET: parsedEnv.PORTAL_AUTHORITY_MOBILE_SESSION_SECRET,
   // B-O6R-05 — default de DEV do Redis (em produção o gate G5 exige a URL declarada e fora do loopback).
   // Mesma mecânica dos secrets: optional no schema, `??` aqui. O tipo exportado continua `string`.
   REDIS_URL: parsedEnv.REDIS_URL ?? "redis://localhost:6379",

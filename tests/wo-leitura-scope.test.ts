@@ -446,7 +446,7 @@ test("S-W3 — resolvedor de perfil lançando: toda leitura por objeto (R2–R18
     },
   });
   const checklist = new ck.ChecklistService(new InMemoryChecklistRepository(), async () => service);
-  const despacho = new fdm.FieldDispatchService(new InMemoryFieldDispatchRepository(), service, {} as never, undefined, undefined, undefined, {} as never, (async () => false) as never);
+  const despacho = new fdm.FieldDispatchService(new InMemoryFieldDispatchRepository(), service, {} as never, undefined, undefined, undefined, {} as never, (async () => false) as never, (async () => true) as never);
   const aprovacao = new apm.ApprovalService(getMemoryApprovalRepository(), undefined, apm.createWorkOrderReadScope?.(service));
   const painel = new dbm.DashboardService(new InMemoryDashboardRepository(), (a: unknown) => (service as any).readScopeFor(a));
   const anexos = new ax.WorkOrderAttachmentService(new InMemoryWorkOrderAttachmentRepository(), service);

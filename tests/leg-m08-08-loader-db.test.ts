@@ -369,6 +369,8 @@ function plannedPartyWithDocument(documentKey: string): PlannedParty {
   return {
     sourceTable: "veiculos",
     sourceKey: "1",
+    sourceKeys: ["1"],
+    mapKey: "1",
     organizationCode: "",
     kind: "PERSON",
     displayName: "Pessoa D6",

@@ -19,6 +19,7 @@ process.env.LOG_LEVEL = "silent";
 process.env.PORTAL_TENANT_ID = TENANT;
 process.env.PORTAL_LOG_SECRET = LOG_SECRET;
 process.env.PORTAL_AUTHORITY_SESSION_SECRET = AUTHORITY_SECRET;
+process.env.PORTAL_AUTHORITY_MOBILE_SESSION_SECRET = "authority-mobile-location-gate-secret";
 
 import { createPortalApp } from "../src/portal-app.js";
 import { AuthorityPortalService } from "../src/modules/authority/authority-portal.service.js";

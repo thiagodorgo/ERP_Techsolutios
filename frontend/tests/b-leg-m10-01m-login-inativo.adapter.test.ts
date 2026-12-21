@@ -14,7 +14,7 @@ after(() => {
 test("T-M6 — o reason user_inactive reutiliza a mensagem aprovada sem alterar os demais estados", () => {
   const inactive = adapter.readLoginErrorMessage(403, "FORBIDDEN", "user_inactive");
   assert.equal(inactive, adapter.PASSWORD_CHANGE_MESSAGES.user_inactive);
-  assert.equal(adapter.readLoginErrorMessage(403, "FORBIDDEN", "tenant_suspended"), "Não foi possível autenticar agora.");
+  assert.equal(adapter.readLoginErrorMessage(403, "FORBIDDEN", "tenant_suspended"), adapter.LOGIN_ORG_SUSPENDED_MESSAGE);
   assert.equal(adapter.readLoginErrorMessage(401), "Organização, e-mail ou senha inválidos.");
   assert.equal(adapter.readLoginErrorMessage(409), "Sua senha vale em mais de uma organização. Selecione a organização para entrar.");
   assert.equal(adapter.readLoginErrorMessage(423), "Conta bloqueada. Solicite suporte ao administrador.");

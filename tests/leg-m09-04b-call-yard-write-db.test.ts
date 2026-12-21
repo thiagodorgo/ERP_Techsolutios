@@ -1,0 +1,71 @@
+import "dotenv/config";
+
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import test from "node:test";
+
+import type { PrismaClient } from "@prisma/client";
+import { createPrismaClient } from "../src/database/pg-connection.js";
+import { withTenantRls } from "../src/database/rls.js";
+import { PrismaAuthorityRemovalRepository } from "../src/modules/authority/authority-removal.repository.js";
+import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
+
+const connectionString = process.env.DATABASE_URL;
+
+if (!connectionString) {
+  test("04b-1 escrita de pátio exige DATABASE_URL", { skip: "Roda no job backend-postgres." });
+} else {
+  test("T-46 pátio deve ser ativo e da organização antes de qualquer escrita", async () => {
+    const { prisma: admin } = await import("../src/database/prisma.js");
+    const suffix = randomUUID().slice(0, 8);
+    const tenantA = await admin.tenant.create({ data: { name: `M09 A ${suffix}`, slug: `m09-a-${suffix}` } });
+    const tenantB = await admin.tenant.create({ data: { name: `M09 B ${suffix}`, slug: `m09-b-${suffix}` } });
+    const seed = await withTenantRls(admin, tenantA.id, async (tx) => {
+      const [credential] = await tx.$queryRaw<Array<{ id: string }>>`
+        INSERT INTO authority_credentials (tenant_id,authority_name,username,password_hash) VALUES (${tenantA.id}::uuid,'Órgão A',${`a-${suffix}`},'scrypt$1024$8$1$c2FsdA$aGFzaA') RETURNING id
+      `;
+      const yards = await tx.$queryRaw<Array<{ id: string; active: boolean }>>`
+        INSERT INTO yards (tenant_id,name,address,active) VALUES
+          (${tenantA.id}::uuid,'Ativo','Rua A',true),(${tenantA.id}::uuid,'Inativo','Rua I',false)
+        RETURNING id,active
+      `;
+      return { credentialId: credential.id, active: yards.find((y) => y.active)!.id, inactive: yards.find((y) => !y.active)!.id };
+    });
+    const [yardB] = await withTenantRls(admin, tenantB.id, (tx) => tx.$queryRaw<Array<{ id: string }>>`
+      INSERT INTO yards (tenant_id,name,address,active) VALUES (${tenantB.id}::uuid,'Outro','Rua B',true) RETURNING id
+    `);
+    const role = await createEphemeralRole(admin, connectionString, (url) => createPrismaClient(url, { max: 2 }));
+    try {
+      const repository = new PrismaAuthorityRemovalRepository(role.client);
+      const base = { tenantId: tenantA.id, credentialId: seed.credentialId, legalBasis: "Teste", removalServiceCatalogId: null, requestedAt: new Date() };
+      for (const [yardId, plate] of [[yardB.id, "BAD1A11"], [seed.inactive, "BAD2A22"], [randomUUID(), "BAD3A33"]] as const) {
+        assert.deepEqual(await repository.createRemoval({ ...base, yardId, plate }), { created: false, originated: false, rejected: "invalid_yard" });
+      }
+      assert.equal(await count(admin, tenantA.id), 0);
+      assert.deepEqual(await repository.createRemoval({ ...base, yardId: seed.active, plate: "OKA1A11" }), { created: true, originated: false, workOrderId: undefined });
+      assert.deepEqual(await repository.createRemoval({ ...base, plate: "OKB2B22" }), { created: true, originated: false, workOrderId: undefined });
+      const rows = await admin.$queryRawUnsafe<Array<{ plate: string; yard_id: string | null }>>(
+        "SELECT plate,yard_id FROM authority_removal_requests WHERE tenant_id=$1::uuid ORDER BY plate", tenantA.id,
+      );
+      assert.deepEqual(rows, [{ plate: "OKA1A11", yard_id: seed.active }, { plate: "OKB2B22", yard_id: null }]);
+    } finally {
+      await role.drop();
+      await cleanTenant(admin, tenantA.id);
+      await cleanTenant(admin, tenantB.id);
+    }
+  });
+}
+
+async function count(admin: PrismaClient, tenantId: string): Promise<number> {
+  const [row] = await admin.$queryRawUnsafe<Array<{ total: number }>>("SELECT count(*)::int total FROM authority_removal_requests WHERE tenant_id=$1::uuid", tenantId);
+  return row.total;
+}
+
+async function cleanTenant(admin: PrismaClient, tenantId: string): Promise<void> {
+  await withTenantRls(admin, tenantId, async (tx) => {
+    await tx.authorityRemovalRequest.deleteMany({ where: { tenant_id: tenantId } });
+    await tx.authorityCredential.deleteMany({ where: { tenant_id: tenantId } });
+    await tx.yard.deleteMany({ where: { tenant_id: tenantId } });
+  });
+  await admin.tenant.delete({ where: { id: tenantId } });
+}

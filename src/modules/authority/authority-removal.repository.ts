@@ -8,6 +8,7 @@ import {
   type InMemoryWorkOrderRepository,
 } from "../work-orders/work-order.repository.js";
 import { PrismaWorkOrderRepository } from "../work-orders/work-order-prisma.repository.js";
+import { getMemoryYardRepositoryForTests } from "../yard/yard.service.js";
 import type {
   AuthorityConsumptionContext,
   AuthorityRemovalConsumptionPort,
@@ -81,6 +82,8 @@ type Row = {
   readonly vehicleQuantity: number | null;
   readonly vehicleDetail: Record<string, unknown> | null;
   readonly authorityUnitId: string | null;
+  // B-LEG-M09-04b E4-1 — pátio da abertura (coluna yard_id); null quando não informado.
+  readonly yardId: string | null;
   status: AuthorityRemovalStatus;
   readonly sessionRef: string | null;
   readonly requestedAt: Date;
@@ -94,6 +97,14 @@ export class InMemoryAuthorityRemovalRepository implements AuthorityRemovalRepos
   constructor(private readonly workOrders: InMemoryWorkOrderRepository) {}
 
   async createRemoval(input: CreateAuthorityRemovalInput): Promise<CreateAuthorityRemovalResult> {
+    // E4-1 (B-LEG-M09-04b) — pátio da abertura validado ANTES de qualquer escrita: mesmo tenant E ativo.
+    // Outro tenant OU inativo ⇒ invalid_yard (sem INSERT, sem OS) — espelha o SELECT ... active = true do Prisma.
+    if (input.yardId) {
+      const yards = getMemoryYardRepositoryForTests();
+      const yard = await yards.findYardById(input.tenantId, input.yardId);
+      if (!yard || yard.active === false) return { created: false, originated: false, rejected: "invalid_yard" };
+    }
+
     const hasOpen = this.rows.some(
       (row) => row.tenantId === input.tenantId && row.plate === input.plate && row.status === "OPEN",
     );
@@ -137,6 +148,7 @@ export class InMemoryAuthorityRemovalRepository implements AuthorityRemovalRepos
       vehicleQuantity: input.vehicleQuantity ?? null,
       vehicleDetail: input.vehicleDetail ?? null,
       authorityUnitId: input.authorityUnitId ?? null,
+      yardId: input.yardId ?? null,
       status: "OPEN",
       sessionRef: input.sessionRef ?? null,
       requestedAt: input.requestedAt,
@@ -181,13 +193,24 @@ export class PrismaAuthorityRemovalRepository implements AuthorityRemovalReposit
   async createRemoval(input: CreateAuthorityRemovalInput): Promise<CreateAuthorityRemovalResult> {
     try {
       return await withTenantRls(this.prismaClient, input.tenantId, async (tx) => {
+        // E4-1 (B-LEG-M09-04b) — pátio da abertura: SELECT ... active = true FOR SHARE ANTES de qualquer escrita.
+        // Zero linhas (outro tenant OU inativo) ⇒ rejected:"invalid_yard" — nada escrito, sem OS, sem origem.
+        if (input.yardId) {
+          const yardRows = await tx.$queryRaw<Array<{ id: string }>>`
+            SELECT id FROM yards
+            WHERE tenant_id = ${input.tenantId}::uuid AND id = ${input.yardId}::uuid AND active = true
+            FOR SHARE
+          `;
+          if (yardRows.length === 0) return { created: false, originated: false, rejected: "invalid_yard" };
+        }
+
         // INSERT PRIMEIRO: se já houver uma solicitação ABERTA para a placa, a partial-unique dispara 23505 AQUI
         // (antes de qualquer OS ser criada) → a tx inteira aborta. RAW insert (a partial-unique é raw-only).
         const inserted = await tx.$queryRaw<Array<{ id: string }>>`
           INSERT INTO authority_removal_requests
             (tenant_id, credential_id, plate, legal_basis, location_note, address, latitude, longitude,
              tow_type, occurrence_type, city, state, vehicle_quantity, vehicle_detail, authority_unit_id,
-             status, session_ref, requested_at)
+             yard_id, status, session_ref, requested_at)
           VALUES (
             ${input.tenantId}::uuid,
             ${input.credentialId}::uuid,
@@ -204,6 +227,7 @@ export class PrismaAuthorityRemovalRepository implements AuthorityRemovalReposit
             ${input.vehicleQuantity ?? null},
             ${input.vehicleDetail ? JSON.stringify(input.vehicleDetail) : null}::jsonb,
             ${input.authorityUnitId ?? null}::uuid,
+            ${input.yardId ?? null}::uuid,
             'OPEN',
             ${input.sessionRef ?? null},
             ${input.requestedAt}

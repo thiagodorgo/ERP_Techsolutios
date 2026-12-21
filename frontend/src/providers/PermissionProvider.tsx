@@ -3,6 +3,7 @@ import { createContext, useContext, useMemo, type ReactNode } from "react";
 import type { UserRole } from "../modules/auth/types";
 import type { TenantContext } from "../modules/context/types";
 import { isPlatformAdmin } from "../navigation/types";
+import { platformAccessAllows } from "../navigation/platformNavigation";
 import { useAuth } from "./AuthProvider";
 import { useTenantContext } from "./TenantProvider";
 
@@ -40,6 +41,17 @@ export function PermissionProvider({ children }: { children: ReactNode }) {
     [activeContext, session],
   );
 
+  return <PermissionContext.Provider value={value}>{children}</PermissionContext.Provider>;
+}
+
+// B-PLAT-MENU-UNICO (errata A-01) — dentro do console da plataforma, can/hasAny seguem o predicado do servidor, sem o atalho de isPlatformAdmin.
+export function PlatformPermissionScope({ children }: { children: ReactNode }) {
+  const parent = usePermissions();
+  const value = useMemo<PermissionContextValue>(() => ({
+    ...parent,
+    can: (permission) => platformAccessAllows(parent, [permission]),
+    hasAny: (requiredPermissions) => requiredPermissions.some((permission) => platformAccessAllows(parent, [permission])),
+  }), [parent]);
   return <PermissionContext.Provider value={value}>{children}</PermissionContext.Provider>;
 }
 

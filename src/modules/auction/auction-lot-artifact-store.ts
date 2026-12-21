@@ -1,0 +1,92 @@
+import { createReadStream, createWriteStream } from "node:fs";
+import { mkdir, stat } from "node:fs/promises";
+import path from "node:path";
+import type { Readable } from "node:stream";
+
+import {
+  GetBucketLifecycleConfigurationCommand,
+  GetObjectCommand,
+  HeadObjectCommand,
+  PutObjectCommand,
+  S3Client,
+} from "@aws-sdk/client-s3";
+
+export const PERMANENT_RETENTION = "permanent" as const;
+export const ARTIFACT_STORE_OPERATIONS = ["put", "head", "open", "assertPermanentRetention"] as const;
+
+export type AuctionLotArtifact = { readonly tenantId: string; readonly ref: string };
+export type AuctionLotArtifactInput = {
+  readonly tenantId: string;
+  readonly dispatchId: string;
+  readonly version: number;
+  readonly filePath: string;
+  readonly sha256: string;
+  readonly bytes: number;
+};
+
+export interface AuctionLotArtifactStore {
+  readonly retention: "permanent";
+  put(input: AuctionLotArtifactInput): Promise<{ ref: string }>;
+  head(artifact: AuctionLotArtifact): Promise<{ bytes: number }>;
+  open(input: AuctionLotArtifact): Promise<Readable>;
+  assertPermanentRetention(input: { prefix: string }): Promise<void>;
+}
+
+export class LocalAuctionLotArtifactStore implements AuctionLotArtifactStore {
+  readonly retention = PERMANENT_RETENTION;
+  constructor(private readonly root: string) {}
+  private resolve(ref: string): string {
+    if (!/^[a-f0-9-]+\/v\d+\.zip$/.test(ref)) throw new Error("invalid_artifact_ref");
+    return path.join(this.root, ref);
+  }
+  async put(input: AuctionLotArtifactInput): Promise<{ ref: string }> {
+    const ref = `${input.dispatchId}/v${input.version}.zip`;
+    const target = this.resolve(ref);
+    await mkdir(path.dirname(target), { recursive: true });
+    await new Promise<void>((resolve, reject) => {
+      const source = createReadStream(input.filePath);
+      const destination = createWriteStream(target, { flags: "wx" });
+      source.once("error", reject);
+      destination.once("error", reject);
+      destination.once("finish", resolve);
+      source.pipe(destination);
+    });
+    return { ref };
+  }
+  async head(artifact: AuctionLotArtifact): Promise<{ bytes: number }> {
+    const metadata = await stat(this.resolve(artifact.ref));
+    return { bytes: metadata.size };
+  }
+  async open(input: AuctionLotArtifact): Promise<Readable> { return createReadStream(this.resolve(input.ref)); }
+  async assertPermanentRetention(): Promise<void> {}
+}
+
+export class S3AuctionLotArtifactStore implements AuctionLotArtifactStore {
+  readonly retention = PERMANENT_RETENTION;
+  constructor(private readonly client: S3Client, private readonly bucket: string, private readonly prefix: string) {}
+  private key(input: { tenantId: string; ref: string }): string { return `${this.prefix}/${input.tenantId}/${input.ref}`; }
+  async put(input: AuctionLotArtifactInput): Promise<{ ref: string }> {
+    const ref = `${input.dispatchId}/v${input.version}.zip`;
+    await this.client.send(new PutObjectCommand({ Bucket: this.bucket, Key: this.key({ tenantId: input.tenantId, ref }), Body: createReadStream(input.filePath), ContentType: "application/zip", Metadata: { sha256: input.sha256 } }));
+    return { ref };
+  }
+  async head(artifact: AuctionLotArtifact): Promise<{ bytes: number }> {
+    const result = await this.client.send(new HeadObjectCommand({ Bucket: this.bucket, Key: this.key(artifact) }));
+    return { bytes: result.ContentLength ?? 0 };
+  }
+  async open(input: AuctionLotArtifact): Promise<Readable> {
+    const result = await this.client.send(new GetObjectCommand({ Bucket: this.bucket, Key: this.key(input) }));
+    if (!result.Body || !("pipe" in result.Body)) throw new Error("artifact_unavailable");
+    return result.Body as Readable;
+  }
+  async assertPermanentRetention(input: { prefix: string }): Promise<void> {
+    const result = await this.client.send(new GetBucketLifecycleConfigurationCommand({ Bucket: this.bucket }));
+    const artifactPrefix = `${this.prefix}/${input.prefix}`;
+    const applicable = (result.Rules ?? []).some((rule) => {
+      if (rule.Status !== "Enabled" || !rule.Expiration) return false;
+      const rulePrefix = rule.Filter && "Prefix" in rule.Filter ? rule.Filter.Prefix ?? "" : rule.Prefix ?? "";
+      return artifactPrefix.startsWith(rulePrefix) || rulePrefix.startsWith(artifactPrefix);
+    });
+    if (applicable) throw new Error("artifact_retention_not_permanent");
+  }
+}

@@ -96,6 +96,7 @@ test("alvos: readTarget saneia valor estranho e targetFilter mapeia os cinco blo
   assert.deepEqual(targetFilter("anuladas"), { state: "VOIDED" });
 });
 
+const COMPLETE_PRESENTATION_POST = /apiRequest<unknown>\(`\/impound-processes\/\$\{processId\}\/presentations\/\$\{presentationId\}\/complete`, \{ \.\.\.context, method: "POST" \}\)/;
 test("guardas: rota sob presentation:read, sem cor literal, sem andaime de dev e sem escrita", () => {
   const root = new URL("../src/modules/patios/presentations/", import.meta.url);
   const app = fs.readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
@@ -103,7 +104,11 @@ test("guardas: rota sob presentation:read, sem cor literal, sem andaime de dev e
   for (const file of ["presentations.types.ts", "presentations.adapter.ts", "presentations.service.ts", "usePresentations.ts", "pages/ApresentacoesPage.tsx", "components/ApresentacoesView.tsx"]) {
     const source = fs.readFileSync(new URL(file, root), "utf8");
     assert.doesNotMatch(source, /#[0-9a-fA-F]{3,8}\b|rgba?\(/);
-    assert.doesNotMatch(source, /\b(?:TODO|PLANNED|WIP)\b|method:\s*["']POST["']/);
+    // B-RAP-REPARO-REAPRESENTACAO (F2): a única escrita POST permitida é o completePresentation do service; qualquer
+    // outro POST, neste ou nos demais arquivos, continua vermelho.
+    const checked = file === "presentations.service.ts" ? source.replace(COMPLETE_PRESENTATION_POST, "") : source;
+    if (file === "presentations.service.ts") assert.match(source, COMPLETE_PRESENTATION_POST);
+    assert.doesNotMatch(checked, /\b(?:TODO|PLANNED|WIP)\b|method:\s*["']POST["']/);
   }
 });
 

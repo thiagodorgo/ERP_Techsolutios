@@ -25,4 +25,28 @@ export class AuctionLotDispatchController {
     const items = await (await this.resolveService()).list(actor, readRouteParam(request.params.eventId));
     return { body: { items } };
   }
+
+  async send(request: Request) {
+    const actor = requireTenantContext(request);
+    const result = await (await this.resolveService()).send(
+      actor,
+      readRouteParam(request.params.eventId),
+      readRouteParam(request.params.dispatchId),
+      request.body ?? {},
+      false,
+    );
+    return { status: 202, body: { attempt_id: result.attemptId, status: "queued" } };
+  }
+
+  async resend(request: Request) {
+    const actor = requireTenantContext(request);
+    const result = await (await this.resolveService()).send(
+      actor,
+      readRouteParam(request.params.eventId),
+      readRouteParam(request.params.dispatchId),
+      request.body ?? {},
+      true,
+    );
+    return { status: 202, body: { attempt_id: result.attemptId, status: "queued" } };
+  }
 }

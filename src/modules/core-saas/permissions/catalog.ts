@@ -1187,6 +1187,7 @@ export const ROLE_PERMISSIONS = {
     "impound:notify",
     "parties:read",
     "parties:read_personal",
+    "parties:external_lookup", // B-LEG-M01-13g manager
     "screen:registry.parties",
     "service_quotes:update",
     "service_quotes:approve",
@@ -1536,6 +1537,8 @@ export const ROLE_PERMISSIONS = {
     // Ω-ACESSO — o Operador opera o Mapa Operacional (despacha e acompanha campo): lê as localizações.
     "field_location:read",
     "field_dispatch:read",
+    // B-MAPA-OPERADOR-ALOCA (D-DONO-1512-OPERADOR-ALOCA) — o Operador aloca OS no Mapa (cria despacho atribuído).
+    "field_dispatch:create",
     "field_dispatch:update",
     "commissions:read_own",
     "expense_report:read_own",

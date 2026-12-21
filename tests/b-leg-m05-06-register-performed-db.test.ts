@@ -14,6 +14,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
+import type { AddressInfo } from "node:net";
 import path from "node:path";
 import test, { after, before } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -229,6 +230,114 @@ if (!connectionString) {
       `SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user`,
     );
     assert.deepEqual(posture, [{ rolsuper: false, rolbypassrls: false }], "o papel de runtime é NOSUPERUSER NOBYPASSRLS");
+  });
+
+  // ── T-19-db: GET real da lista por processo ────────────────────────────────────────────────────────────────
+  test("T-19-db · GET autorizado lista somente as notificações do processo pedido e preserva situação/data", async (t) => {
+    process.env.JWT_SECRET = process.env.JWT_SECRET ?? "dev-only-change-me";
+    process.env.JWT_EXPIRES_IN = process.env.JWT_EXPIRES_IN ?? "15m";
+
+    const tenantId = await createTenant("t19");
+    const userId = await createUser(tenantId, "t19");
+    const user = await seedDb.user.findUniqueOrThrow({ where: { id: userId } });
+    await seedDb.tenant.update({ where: { id: tenantId }, data: { modules: ["patios"] } });
+    await grant(tenantId, userId, userId, "ORGANIZATION");
+
+    const roleId = randomUUID();
+    await seedDb.$executeRawUnsafe(
+      `INSERT INTO roles (id, tenant_id, key, name, scope) VALUES ($1::uuid,$2::uuid,'manager','Gestor T-19','tenant')`,
+      roleId,
+      tenantId,
+    );
+    await seedDb.$executeRawUnsafe(
+      `INSERT INTO permissions (key, description) VALUES ('impound:read','Leitura T-19') ON CONFLICT (key) DO NOTHING`,
+    );
+    await seedDb.$executeRawUnsafe(
+      `INSERT INTO role_permissions (role_id, permission_id) SELECT $1::uuid,id FROM permissions WHERE key='impound:read'`,
+      roleId,
+    );
+    await seedDb.$executeRawUnsafe(
+      `INSERT INTO user_role_assignments (tenant_id, user_id, role_id) VALUES ($1::uuid,$2::uuid,$3::uuid)`,
+      tenantId,
+      userId,
+      roleId,
+    );
+
+    const profileId = await createProfile(tenantId, "t19");
+    const yardId = await createYard(tenantId, "t19");
+    const requestedProcessId = await createProcess({ tenantId, profileId, yardId });
+    const otherProcessId = await createProcess({ tenantId, profileId, yardId });
+    const dueAt = new Date("2026-11-20T12:00:00.000Z");
+    const issuedAt = new Date("2026-11-21T13:00:00.000Z");
+    const createdAt = new Date("2026-12-01T14:00:00.000Z");
+    const otherDueAt = new Date("2026-10-10T10:00:00.000Z");
+    const [{ id: requestedNotificationId }] = await seedDb.$queryRawUnsafe<Array<{ id: string }>>(
+      `INSERT INTO process_notifications
+         (tenant_id, process_id, kind, status, due_at, issued_at, channel, created_at, updated_at, created_by, updated_by)
+       VALUES ($1::uuid,$2::uuid,'OWNER_INITIAL','ISSUED',$3,$4,'POSTAL',$5,$5,$6::uuid,$6::uuid)
+       RETURNING id::text`,
+      tenantId,
+      requestedProcessId,
+      dueAt,
+      issuedAt,
+      createdAt,
+      userId,
+    );
+    const [{ id: otherNotificationId }] = await seedDb.$queryRawUnsafe<Array<{ id: string }>>(
+      `INSERT INTO process_notifications
+         (tenant_id, process_id, kind, status, due_at, created_at, updated_at, created_by, updated_by)
+       VALUES ($1::uuid,$2::uuid,'OWNER_INITIAL','DUE',$3,$4,$4,$5::uuid,$5::uuid)
+       RETURNING id::text`,
+      tenantId,
+      otherProcessId,
+      otherDueAt,
+      new Date("2026-12-02T15:00:00.000Z"),
+      userId,
+    );
+
+    const [{ createApp }, { PrismaCoreSaasService }, { PrismaCoreSaasStore }, repos, { signAccessToken }] = await Promise.all([
+      import("../src/app.js"),
+      import("../src/modules/core-saas/services/prisma-core-saas.service.js"),
+      import("../src/modules/core-saas/store/prisma-core-saas.store.js"),
+      import("../src/modules/core-saas/repositories/index.js"),
+      import("../src/modules/auth/index.js"),
+    ]);
+    const core = new PrismaCoreSaasService(
+      new PrismaCoreSaasStore(
+        appPrisma,
+        new repos.TenantRepository(appPrisma),
+        new repos.UserRepository(appPrisma),
+        new repos.RoleRepository(appPrisma),
+        new repos.UserRoleRepository(appPrisma),
+        new repos.AuditLogRepository(appPrisma),
+      ),
+    );
+    const server = createApp(core).listen(0, "127.0.0.1");
+    await new Promise<void>((resolve) => server.once("listening", resolve));
+    t.after(() => new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve()))));
+    const token = await signAccessToken({ user_id: userId, tenant_id: tenantId, email: user.email, roles: ["manager"] as never });
+    const response = await fetch(
+      `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1/impound-processes/${requestedProcessId}/notifications`,
+      { headers: { authorization: `Bearer ${token}` } },
+    );
+    const body = (await response.json()) as {
+      items?: Array<{ id: string; processId: string; status: string; dueAt: string; issuedAt: string | null; createdAt: string }>;
+      error?: unknown;
+    };
+
+    assert.equal(response.status, 200, JSON.stringify(body));
+    assert.deepEqual(body.items?.map((item) => item.id), [requestedNotificationId], "o GET retorna somente o processo pedido");
+    assert.equal(body.items?.some((item) => item.id === otherNotificationId), false, "a notificação do outro processo da mesma organização não aparece");
+    assert.deepEqual(body.items?.[0], {
+      ...body.items?.[0],
+      id: requestedNotificationId,
+      processId: requestedProcessId,
+      status: "ISSUED",
+      dueAt: dueAt.toISOString(),
+      issuedAt: issuedAt.toISOString(),
+      createdAt: createdAt.toISOString(),
+    });
+    assert.notEqual(body.items?.[0]?.dueAt, body.items?.[0]?.createdAt, "M-18: o prazo não pode ser substituído pela data de criação");
   });
 
   // ── T-01-db / T-12-db ────────────────────────────────────────────────────────────────────────────────────────

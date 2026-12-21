@@ -43,12 +43,25 @@ test("T-ROT-1 vermelho-controle: o mesmo enunciado acusa a rota sem o guarda", (
 
 test("T-ROT-2 'Cobrança' está no menu do console (grupo PRINCIPAL, depois do Cloud Billing) e na navegação da plataforma", async () => {
   const layout = read(path.join(SRC, "layouts/PlatformLayout.tsx"));
-  assert.match(layout, /\{ label: "Custo da nuvem", path: "\/platform\/cloud-billing", icon: Cloud \},\s*\{ label: "Cobrança", path: "\/platform\/billing", icon: Receipt \}/);
-  const { platformNavigation } = await import("../src/navigation/platformNavigation");
-  const item = platformNavigation.find((entry) => entry.path === "/platform/billing");
-  assert.equal(item?.label, "Cobrança");
-  assert.deepEqual(item?.requiredPermissions, ["platform:billing:read"]);
-  assert.equal(item?.status, undefined, "ligada, não planejada");
+  assert.match(layout, /platformMenuGroups\(\{ roles, permissions \}\)/);
+  assert.doesNotMatch(layout, /label:\s*"Cobrança"/, "o layout não mantém uma lista própria");
+  const { platformMenuGroups } = await import("../src/navigation/platformNavigation");
+  const actor = {
+    role: "platform_admin",
+    roles: ["Super Admin"],
+    permissions: ["platform:cloud-cost-allocation:read", "platform:billing:read"],
+  } as const;
+  assert.equal(actor.role, "platform_admin");
+  const items = platformMenuGroups(actor).flatMap((group) => group.items.map((item) => ({
+    group: group.label,
+    label: item.label,
+    path: item.path,
+    requiredPermissions: item.requiredPermissions,
+  })));
+  assert.deepEqual(items, [
+    { group: "PRINCIPAL", label: "Custo da nuvem", path: "/platform/cloud-billing", requiredPermissions: ["platform:cloud-cost-allocation:read", "platform:billing:read"] },
+    { group: "PRINCIPAL", label: "Cobrança", path: "/platform/billing", requiredPermissions: ["platform:billing:read"] },
+  ]);
 });
 
 test("T-ROT-3 só o App.tsx importa a página do módulo (a única porta para fora)", () => {

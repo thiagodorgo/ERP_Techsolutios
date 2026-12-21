@@ -62,7 +62,8 @@ App e banco **distintos** do staging, no **Fly.io/gru**. Config-as-code JA no re
 **Secrets** via **GitHub Environment `production`** (`FLY_API_TOKEN`, `PROD_DATABASE_URL`, `PROD_API_URL`,
 opcional `PROD_SMOKE_EMAIL`/`PROD_SMOKE_PASSWORD`) + **Fly secrets do app** (`DATABASE_URL`, `REDIS_URL`,
 `JWT_SECRET`, `JWT_REFRESH_SECRET`, `CORS_ORIGIN`, e os 5 `PORTAL_*`: `PORTAL_SESSION_SECRET`,
-`PORTAL_LOG_SECRET`, `PORTAL_AUTHORITY_SESSION_SECRET`, `PORTAL_TENANT_ID`, `PORTAL_CORS_ORIGIN`).
+`PORTAL_LOG_SECRET`, `PORTAL_AUTHORITY_SESSION_SECRET`, `PORTAL_AUTHORITY_MOBILE_SESSION_SECRET`,
+`PORTAL_TENANT_ID`, `PORTAL_CORS_ORIGIN`).
 Nenhum versionado — os cabecalhos dos `fly.*.toml` trazem so os **nomes**.
 
 **O que o boot passa a EXIGIR em producao (B-O6R-05 — gates fail-closed do `env.ts`).** Alem do

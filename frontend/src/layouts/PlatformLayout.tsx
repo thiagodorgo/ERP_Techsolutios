@@ -4,16 +4,12 @@ import {
   Box,
   ChevronDown,
   ChevronRight,
-  Cloud,
   KeyRound,
-  LayoutDashboard,
   LogOut,
-  Receipt,
   Search,
   Server,
   Settings,
   ShieldCheck,
-  type LucideIcon,
 } from "lucide-react";
 import { useState } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
@@ -21,36 +17,9 @@ import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { PlatformGuard } from "../guards/PlatformGuard";
 import { AppearanceMenu } from "../modules/appearance";
 import { useAuth } from "../providers/AuthProvider";
+import { PlatformPermissionScope, usePermissions } from "../providers/PermissionProvider";
 import { useTenantContext } from "../providers/TenantProvider";
-
-type PlatformNavItem = {
-  readonly label: string;
-  readonly path: string;
-  readonly icon: LucideIcon;
-};
-
-type PlatformNavGroup = {
-  readonly label: string;
-  readonly items: readonly PlatformNavItem[];
-};
-
-const PLATFORM_NAV: readonly PlatformNavGroup[] = [
-  {
-    label: "PRINCIPAL",
-    items: [
-      { label: "Visão Geral", path: "/platform/overview", icon: LayoutDashboard },
-      { label: "Organizações", path: "/platform/tenants", icon: Server },
-      { label: "Custo da nuvem", path: "/platform/cloud-billing", icon: Cloud },
-      { label: "Cobrança", path: "/platform/billing", icon: Receipt },
-    ],
-  },
-  {
-    label: "PLATAFORMA",
-    items: [
-      { label: "Saúde do Sistema", path: "/platform/health", icon: Activity },
-    ],
-  },
-];
+import { platformMenuGroups, type PlatformMenuGroup } from "../navigation/platformNavigation";
 
 const NAVY = "#0D1B2A";
 const ACTIVE = "#2563EB";
@@ -59,8 +28,8 @@ const GROUP_LABEL = "#41607A";
 // B-ASS-10b (T5) — o mesmo gatilho do AppShell (`APPEARANCE_TRIGGER_STYLE`), para o menu de aparência das telas do console.
 const APPEARANCE_TRIGGER_STYLE = { width: 28, height: 28, borderRadius: 8, background: "rgba(255,255,255,.06)", border: "none", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", flexShrink: 0, color: NAV_IDLE, padding: 0 } as const;
 
-function currentTitle(pathname: string): string {
-  for (const group of PLATFORM_NAV) {
+function currentTitle(pathname: string, navigation: readonly PlatformMenuGroup[]): string {
+  for (const group of navigation) {
     for (const item of group.items) {
       if (pathname.startsWith(item.path)) return item.label;
     }
@@ -70,11 +39,13 @@ function currentTitle(pathname: string): string {
 
 export function PlatformLayout() {
   const { signOut } = useAuth();
+  const { roles, permissions } = usePermissions();
   const { clearContext } = useTenantContext();
   const navigate = useNavigate();
   const location = useLocation();
   const [collapsed, setCollapsed] = useState(false);
   const sidebarWidth = collapsed ? 74 : 236;
+  const PLATFORM_NAV = platformMenuGroups({ roles, permissions });
 
   return (
     <PlatformGuard>
@@ -200,7 +171,7 @@ export function PlatformLayout() {
                       fontWeight: isActive ? 700 : 600,
                     })}
                   >
-                    <item.icon size={18} style={{ flexShrink: 0 }} />
+                    {item.iconComponent ? <item.iconComponent size={18} style={{ flexShrink: 0 }} /> : <Activity size={18} style={{ flexShrink: 0 }} />}
                     {!collapsed ? <span style={{ fontSize: 13.5 }}>{item.label}</span> : null}
                   </NavLink>
                 ))}
@@ -276,7 +247,7 @@ export function PlatformLayout() {
               padding: "0 24px",
             }}
           >
-            <div style={{ fontSize: 17, fontWeight: 800, color: "#0F172A" }}>{currentTitle(location.pathname)}</div>
+            <div style={{ fontSize: 17, fontWeight: 800, color: "#0F172A" }}>{currentTitle(location.pathname, PLATFORM_NAV)}</div>
             <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
               <div style={{ display: "flex", alignItems: "center", gap: 9, width: 280, padding: "8px 13px", background: "#F1F5F9", borderRadius: 10 }}>
                 <Search size={16} style={{ color: "#94A3B8" }} />
@@ -294,7 +265,7 @@ export function PlatformLayout() {
             </div>
           </header>
           <div className="scrl" style={{ flex: 1, minHeight: 0, overflowY: "auto", padding: 24 }}>
-            <Outlet />
+            <PlatformPermissionScope><Outlet /></PlatformPermissionScope>
           </div>
         </div>
       </div>
