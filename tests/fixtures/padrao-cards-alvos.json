@@ -33,7 +33,7 @@
     { "linha_fonte": 442, "ancora": "Total de danos", "alvo": { "rota": "/fleet/damages", "url": "/fleet/damages" } }
   ] },
   "frontend/src/modules/group-panel/pages/GroupPanelPage.tsx": { "linhas": [
-    { "linha_fonte": 137, "ancora": "Array.from({ length: 8 })", "alvo": { "rota": "/group", "url": "/group", "estado": "carregando" } },
+    { "linha_fonte": 137, "ancora": "Array.from({ length: 8 })", "seletor": "aria-hidden=\"true\"", "alvo": { "rota": "/group", "url": "/group", "estado": "carregando" } },
     { "linha_fonte": 373, "ancora": "data-scope", "alvo": { "rota": "/group", "url": "/group" } }
   ] },
   "frontend/src/modules/legacy-archive/pages/views/legacy-archive.shared.tsx": { "linhas": [
@@ -49,31 +49,31 @@
   ] },
   "frontend/src/modules/patios/dashboard/components/PainelPatiosView.tsx": { "linhas": [
     { "linha_fonte": 453, "ancora": "aria-hidden=\"true\"", "alvo": { "rota": "/patios/painel", "url": "/patios/painel", "estado": "carregando" } },
-    { "linha_fonte": 464, "ancora": "statistics.indicators", "alvo": { "rota": "/patios/painel", "url": "/patios/painel" } },
-    { "linha_fonte": 583, "ancora": "cardItems.map", "alvo": { "rota": "/patios/painel", "url": "/patios/painel" } }
+    { "linha_fonte": 464, "ancora": "statistics.indicators", "seletor": "aria-live=\"polite\"", "alvo": { "rota": "/patios/painel", "url": "/patios/painel" } },
+    { "linha_fonte": 583, "ancora": "cardItems.map", "seletor": "Entradas em 12 meses", "alvo": { "rota": "/patios/painel", "url": "/patios/painel" } }
   ] },
   "frontend/src/modules/patios/inspection-review/pages/ConferenciaVistoriasPage.tsx": { "linhas": [
-    { "linha_fonte": 268, "ancora": "entryPhotos.stored", "alvo": { "rota": "/patios/conferencia-vistorias", "url": "/patios/conferencia-vistorias" } }
+    { "linha_fonte": 268, "ancora": "entryPhotos.stored", "seletor": "Nenhuma foto de entrada", "alvo": { "rota": "/patios/conferencia-vistorias", "url": "/patios/conferencia-vistorias" } }
   ] },
   "frontend/src/modules/patios/notifications/components/NotificacoesView.tsx": { "linhas": [
-    { "linha_fonte": 178, "ancora": "kpiSpecs(model)", "alvo": { "rota": "/patios/notificacoes", "url": "/patios/notificacoes" } }
+    { "linha_fonte": 178, "ancora": "kpiSpecs(model)", "seletor": "Prazo vencido", "alvo": { "rota": "/patios/notificacoes", "url": "/patios/notificacoes" } }
   ] },
   "frontend/src/modules/patios/presentations/components/ApresentacoesView.tsx": { "linhas": [
-    { "linha_fonte": 46, "ancora": "BLOCKS.slice(0, 2)", "alvo": { "rota": "/patios/apresentacoes", "url": "/patios/apresentacoes" } }
+    { "linha_fonte": 46, "ancora": "BLOCKS.slice(0, 2)", "seletor": "Apresentação vencida", "alvo": { "rota": "/patios/apresentacoes", "url": "/patios/apresentacoes" } }
   ] },
   "frontend/src/modules/patios/processes/components/ChecklistRunsPanel.tsx": { "linhas": [
-    { "linha_fonte": 669, "ancora": "Filtrar a lista de checklists", "alvo": { "rota": "/operations/checklists", "url": "/operations/checklists" } },
-    { "linha_fonte": 1225, "ancora": "Filtrar a lista de versões", "alvo": { "rota": "/administrator/checklists", "url": "/administrator/checklists" } }
+    { "linha_fonte": 669, "ancora": "Filtrar a lista de checklists", "aparencia": "A", "alvo": { "rota": "/patios/patios/:yardId", "url": "/patios/patios/patio-medicao", "busca": "?dossie=demo", "passos": [{ "clicar": "Checklist do Guincho" }] } },
+    { "linha_fonte": 1225, "ancora": "Filtrar a lista de versões", "aparencia": "B", "alvo": { "rota": "/patios/patios/:yardId", "url": "/patios/patios/patio-medicao", "busca": "?dossie=demo", "passos": [{ "clicar": "Vistorias e correções" }] } }
   ] },
   "frontend/src/modules/patios/processes/components/VehicleLookupPanel.tsx": { "linhas": [
     { "linha_fonte": 638, "ancora": "Suas consultas hoje", "aparencia": "B", "alvo": { "rota": "/patios/processos/:processId", "url": "/patios/processos/demo", "passos": [{ "clicar": "Identificação" }] } },
     { "linha_fonte": 663, "ancora": "consultas neste processo", "aparencia": "A", "alvo": { "rota": "/patios/processos/:processId", "url": "/patios/processos/demo" } }
   ] },
   "frontend/src/modules/patios/processes/components/aparencias/ExitQueueViewA.tsx": { "aparencia": "A", "linhas": [
-    { "linha_fonte": 141, "ancora": "kpiRowClass(indicators.length", "alvo": { "rota": "/patios/processos", "url": "/patios/processos" } }
+    { "linha_fonte": 141, "ancora": "kpiRowClass(indicators.length", "seletor": "aria-live=\"polite\"", "alvo": { "rota": "/patios/outros-destinos", "url": "/patios/outros-destinos" } }
   ] },
   "frontend/src/modules/patios/processes/components/aparencias/ExitQueueViewC.tsx": { "aparencia": "C", "linhas": [
-    { "linha_fonte": 147, "ancora": "blocks.map", "alvo": { "rota": "/patios/processos", "url": "/patios/processos" } }
+    { "linha_fonte": 147, "ancora": "blocks.map", "seletor": "aria-live=\"polite\"", "alvo": { "rota": "/patios/outros-destinos", "url": "/patios/outros-destinos" } }
   ] },
   "frontend/src/modules/patios/processes/components/aparencias/ProcessoDossieViewB.tsx": { "aparencia": "B", "linhas": [
     { "linha_fonte": 80, "ancora": "Dias no pátio", "alvo": { "rota": "/patios/processos/:processId", "url": "/patios/processos/demo" } }
@@ -82,10 +82,10 @@
     { "linha_fonte": 103, "ancora": "Fotos obrigatórias", "alvo": { "rota": "/patios/processos/:processId", "url": "/patios/processos/demo" } }
   ] },
   "frontend/src/modules/patios/processes/components/aparencias/ProcessosViewA.tsx": { "aparencia": "A", "linhas": [
-    { "linha_fonte": 164, "ancora": "LIST_INDICATORS.map", "alvo": { "rota": "/patios/processos", "url": "/patios/processos" } }
+    { "linha_fonte": 164, "ancora": "LIST_INDICATORS.map", "seletor": "aria-live=\"polite\"", "alvo": { "rota": "/patios/processos", "url": "/patios/processos" } }
   ] },
   "frontend/src/modules/patios/processes/components/aparencias/ProcessosViewB.tsx": { "aparencia": "B", "linhas": [
-    { "linha_fonte": 65, "ancora": "LIST_INDICATORS.map", "alvo": { "rota": "/patios/processos", "url": "/patios/processos" } }
+    { "linha_fonte": 65, "ancora": "LIST_INDICATORS.map", "seletor": "aria-live=\"polite\"", "alvo": { "rota": "/patios/processos", "url": "/patios/processos" } }
   ] },
   "frontend/src/modules/patios/processes/components/aparencias/ProcessosViewC.tsx": { "aparencia": "C", "linhas": [
     { "linha_fonte": 144, "ancora": "Confirmar entrada", "alvo": { "rota": "/patios/processos", "url": "/patios/processos" } }
@@ -97,7 +97,7 @@
     { "linha_fonte": 97, "ancora": "Pátios ativos", "alvo": { "rota": "/patios/patios", "url": "/patios/patios" } }
   ] },
   "frontend/src/modules/patios/yards/components/aparencias/PatiosViewB.tsx": { "aparencia": "B", "linhas": [
-    { "linha_fonte": 135, "ancora": "hasOccupancy ? 6 : 5", "alvo": { "rota": "/patios/patios", "url": "/patios/patios" } }
+    { "linha_fonte": 135, "ancora": "hasOccupancy ? 6 : 5", "seletor": "aria-live=\"polite\"", "alvo": { "rota": "/patios/patios", "url": "/patios/patios" } }
   ] },
   "frontend/src/modules/registry/authority-credentials/pages/AuthorityCredentialsPage.tsx": { "linhas": [
     { "linha_fonte": 75, "ancora": "Suspensas", "alvo": { "rota": "/cadastros/credenciais-autoridade", "url": "/cadastros/credenciais-autoridade" } }
@@ -120,7 +120,7 @@
   "frontend/src/modules/users/components/UsersAccessPanels.tsx": { "linhas": [
     { "linha_fonte": 56, "ancora": "aria-busy=\"true\"", "alvo": { "rota": "/users", "url": "/users", "estado": "carregando" } },
     { "linha_fonte": 89, "ancora": "Usuários cadastrados", "alvo": { "rota": "/users", "url": "/users" } },
-    { "linha_fonte": 251, "ancora": "Acessaram hoje", "alvo": { "rota": "/users", "url": "/users" } }
+    { "linha_fonte": 251, "ancora": "Acessaram hoje", "seletor": "pat-kpi-row--5", "alvo": { "rota": "/users", "url": "/users" } }
   ] },
   "frontend/src/modules/users/pages/AccessProfilesPage.tsx": { "linhas": [
     { "linha_fonte": 617, "ancora": "height: 96", "alvo": { "rota": "/controle/usuarios/perfis", "url": "/controle/usuarios/perfis", "estado": "carregando" } },

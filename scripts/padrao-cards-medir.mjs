@@ -23,6 +23,7 @@ const JANELAS = [
 const FIXTURE = path.join(ROOT, "tests/fixtures/padrao-cards-alvos.json");
 const APPEARANCE_REGISTRY = path.join(ROOT, "frontend/src/modules/appearance/appearance.registry.ts");
 const FILTRO = process.env.PADRAO_CARDS_FILTRO?.trim();
+const DIAGNOSTICO = process.env.PADRAO_CARDS_DIAGNOSTICO === "1";
 
 if (!BASE || !OUT) {
   console.error("uso: node scripts/padrao-cards-medir.mjs <URL do vite> <pasta de saída>");
@@ -154,6 +155,65 @@ const financialSummary = {
   cashFlow: [],
   recentTitles: [],
 };
+const fiscalDocumentsPage = {
+  items: [],
+  summary: {
+    total: 0,
+    byStatus: { DRAFT: 0, PROCESSING: 0, UNKNOWN: 0, CONFIRMED: 0, REJECTED: 0, CANCELLING: 0, CANCELLED: 0 },
+    stuck: 0,
+    totalAmount: "0.00",
+  },
+  pagination: { page: 1, pageSize: 25, totalItems: 0, totalPages: 0 },
+};
+const dashboardSummary = {
+  occupancy: [{ yardId: "patio-medicao", yardName: "Pátio de medição", totalSpots: 10, occupiedSpots: 4, freeSpots: 6, blockedSpots: 0 }],
+  totalProcesses: 1,
+  processesByPhase: { RECEPTION: 0, CUSTODY: 1, RELEASE: 0, AUCTION: 0, CLOSED: 0 },
+  overdueNotifications: 0,
+  releaseQueueDepth: 0,
+  openLots: 0,
+  auctionRevenue: { currentMonthTotal: "0.00", grandTotal: "0.00", byBeneficiary: [] },
+  deadlineAlerts: [],
+  statistics: {
+    periodStart: "2026-11-01",
+    periodEnd: "2026-12-20",
+    indicators: [
+      { key: "apprehended", label: "Apreendidos", count: 1, percent: "100.00", enabled: true },
+      { key: "released", label: "Liberados", count: 0, percent: "0.00", enabled: true },
+      { key: "renajud", label: "Renajud", count: 0, percent: "0.00", enabled: true },
+      { key: "theft", label: "Furto/Roubo", count: 0, percent: "0.00", enabled: true },
+      { key: "financial_pending", label: "Pendências Financeiras", count: 0, percent: "0.00", enabled: true },
+    ],
+    analyticalList: [],
+    monthlySeries: [],
+    legacyCards: { totalEntries12m: 1, currentMonthEntries: 1, inYard: 1, retired: 0 },
+    twelveMonthEntries: Array.from({ length: 12 }, (_, index) => ({
+      month: `2026-${String(index + 1).padStart(2, "0")}`,
+      entries: index === 11 ? 1 : 0,
+    })),
+  },
+};
+const inspectionReview = {
+  items: [],
+  pagination: { limit: 25, offset: 0, total: 0 },
+  filter: "all",
+  summary: { total: 0, withoutEntryPhotos: 0, inspectionIncomplete: 0, withoutRemovalDocument: 0, complete: 0 },
+  byYard: [],
+  truncated: false,
+  generatedAt: "2026-12-20T12:00:00.000Z",
+};
+const notificationQueue = {
+  items: [], total: 0, page: 1, pageSize: 25,
+  counts: { overdue: 0, dueSoon: 0, due8To14: 0, due15To21: 0, dueAfter21: 0, all: 0 },
+};
+const notificationTrail = {
+  items: [], total: 0, page: 1, pageSize: 25,
+  counts: { DUE: 0, ISSUED: 0, WAIVED: 0, FAILED: 0 },
+};
+const yard = {
+  id: "patio-medicao", name: "Pátio de medição", address: "Rua de medição, 1",
+  capacityHint: 10, timezone: "America/Sao_Paulo", active: true,
+};
 const groupOrganizations = ["grupo-1", "grupo-2"].map((id, index) => ({
   id,
   name: `Pátio ${index + 1}`,
@@ -164,6 +224,18 @@ const groupOrganizations = ["grupo-1", "grupo-2"].map((id, index) => ({
 
 function respostaPara(endpoint) {
   if (endpoint === "/api/v1/financial-summary") return { data: financialSummary };
+  if (endpoint === "/api/v1/fiscal/documents") return { data: fiscalDocumentsPage };
+  if (endpoint === "/api/v1/patios/dashboard/summary") return { data: dashboardSummary };
+  if (endpoint === "/api/v1/impound-inspection-review") return inspectionReview;
+  if (endpoint === "/api/v1/impound-notifications/to-notify") return notificationQueue;
+  if (endpoint === "/api/v1/impound-notifications") return notificationTrail;
+  if (endpoint === "/api/v1/impound-presentations") return { items: [], total: 0 };
+  if (endpoint === "/api/v1/yards") return { data: [yard], pagination: { limit: 100, offset: 0, total: 1 } };
+  if (endpoint === "/api/v1/users") return { items: [], pagination: { limit: 200, offset: 0, total: 0 } };
+  if (endpoint === "/api/v1/roles") return { data: [{ role: "tenant_admin", permissions: ["users.read", "users.manage", "roles.manage"] }] };
+  if (endpoint === "/api/v1/sessions/access-history") return { items: [], pagination: { limit: 200, offset: 0, total: 0 } };
+  if (endpoint === "/api/v1/tenant/checklists") return { data: [] };
+  if (endpoint === "/api/v1/tenant/checklist-components") return { data: [] };
   if (endpoint === "/api/v1/group-panel/scope") {
     return { data: { inGroup: true, overLimit: false, omittedCount: 0, organizations: groupOrganizations } };
   }
@@ -245,7 +317,27 @@ function respostaPara(endpoint) {
       },
     };
   }
+  if (endpoint === "/api/v1/impound-processes/demo/checklist-runs") {
+    // Contrato de 12 chaves do resumo (B-SAN3-11): as 3 chaves de versão são obrigatórias, mesmo nulas.
+    return {
+      data: {
+        items: [{
+          id: "run-medicao-1", templateId: "modelo-medicao", templateName: "Checklist do guincho",
+          templateVersion: 1, role: "driver", status: "completed",
+          relatedEntityType: "impound_process", relatedEntityId: "demo",
+          startedAt: "2026-12-20T11:00:00.000Z", completedAt: "2026-12-20T11:30:00.000Z",
+          reopenedFromRunId: null, supersededByRunId: null, currentRunId: null,
+        }],
+      },
+    };
+  }
+  if (endpoint === "/api/v1/impound-processes/demo/inspection/versions") {
+    // Contrato §3.6.4: sem correção ainda = `currentVersion: 1` e `items: []`.
+    return { data: { currentVersion: 1, items: [] } };
+  }
   if (endpoint.startsWith("/api/v1/impound-processes/demo/")) return { data: [] };
+  if (endpoint === "/api/v1/impound-processes") return { data: [], pagination: { limit: 25, offset: 0, total: 0 } };
+  if (endpoint === "/api/v1/impound-processes/exit-aggregates") return { data: [] };
   return respostaGenerica;
 }
 
@@ -331,7 +423,7 @@ try {
         semDubla.add(endpoint);
         await route.fulfill(json(respostaPara(endpoint)));
       });
-      await page.goto(`${BASE}${grupo.alvo.url}`, { waitUntil: "domcontentloaded", timeout: 20_000 });
+      await page.goto(`${BASE}${grupo.alvo.url}${grupo.alvo.busca ?? ""}`, { waitUntil: "domcontentloaded", timeout: 20_000 });
       await page.waitForTimeout(300);
       if (width <= 768) {
         await recolherSidebar(page);
@@ -375,6 +467,11 @@ try {
         if (!medida) {
           falhas += 1;
           console.log(`${prefixo} | ancora-nao-medida | ${seletor} | FALHA`);
+          if (DIAGNOSTICO) {
+            console.log(
+              `LINHAS_DOM | ${grupo.alvo.url} | ${medidas.map((item) => item.html.replace(/\s+/g, " ").slice(0, 360)).join(" || ") || "nenhuma"}`,
+            );
+          }
           continue;
         }
         const modificador = medida.classes.find((c) => /^pat-kpi-row--/.test(c))?.replace("pat-kpi-row--", "") ?? "?";
