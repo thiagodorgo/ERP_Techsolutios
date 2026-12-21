@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import test from "node:test";
@@ -10,12 +9,74 @@ import { getMenuForCurrentUser, NAVIGATION_REGISTRY } from "../src/modules/navig
 import { SCREEN_ACCESS_CATALOG } from "../src/modules/navigation/screen-access.registry.js";
 
 const root = resolve(import.meta.dirname, "..");
-const mainMerge = execFileSync("git", ["rev-list", "--first-parent", "--merges", "--max-count=1", "HEAD"], {
-  cwd: root,
-  encoding: "utf8",
-}).trim();
-assert.notEqual(mainMerge, "", "o ramo precisa incorporar a main por merge");
-const incorporatedMain = `${mainMerge}^2`;
+
+// Os 4 itens `platformOnly` que este bloco apaga de `navigation.registry.ts`, copiados byte a byte de
+// `origin/main@33b92c095` (iguais em `f3527fd4`). Congelados aqui para o T-11 reconstruir o catálogo que a
+// main gerava SEM ler o histórico git: o checkout do CI é raso, e comparar com a main viva quebraria este
+// teste a cada tela nova de outro PR (emenda em-menu-t11-sem-historico).
+const MAIN_PLATFORM_ONLY_ITEMS = [
+  {
+    id: "platform.dashboard",
+    label: "Visão Geral",
+    description: "Resumo executivo do Console da Plataforma.",
+    path: "/platform/dashboard",
+    icon: "LayoutDashboard",
+    group: "platform",
+    order: 10,
+    status: "planned",
+    requiredPermissions: ["platform:dashboard:read"],
+    platformOnly: true,
+  },
+  {
+    id: "platform.tenants",
+    label: "Tenants",
+    description: "Gestao global de tenants, planos e status.",
+    path: "/platform/tenants",
+    icon: "Building2",
+    group: "platform",
+    order: 20,
+    status: "implemented",
+    requiredPermissions: ["platform:tenants:read"],
+    platformOnly: true,
+    relatedEndpoints: [
+      "GET /api/v1/platform/tenants",
+      "POST /api/v1/platform/tenants",
+      "PATCH /api/v1/platform/tenants/:tenantId/status",
+    ],
+  },
+  {
+    id: "platform.cloudBilling",
+    label: "Billing Cloud",
+    description: "Uso, custo e rateio cloud no boundary Platform.",
+    path: "/platform/cloud-billing",
+    icon: "Receipt",
+    group: "platform",
+    order: 30,
+    status: "implemented",
+    requiredPermissions: ["platform:cloud-cost-allocation:read"],
+    platformOnly: true,
+    relatedEndpoints: [
+      "GET /api/v1/platform/cloud-usage/summary",
+      "GET /api/v1/platform/cloud-costs/summary",
+      "GET /api/v1/platform/cloud-cost-allocations/summary",
+    ],
+  },
+  {
+    id: "platform.audit",
+    label: "Auditoria Platform",
+    description: "Auditoria global e eventos sensiveis da plataforma.",
+    path: "/platform/audit",
+    icon: "ShieldCheck",
+    group: "platform",
+    order: 40,
+    status: "planned",
+    requiredPermissions: ["platform:audit:read"],
+    platformOnly: true,
+  },
+] as const;
+// Planos na main (`origin/main@33b92c095`): `screen("platform.plansModules", ..., ["platform:modules:manage"])`.
+const MAIN_PLANS_ACTION_PERMISSIONS = ["platform:modules:manage"];
+const PLANS_ACTION_PERMISSIONS = ["platform:billing:read"];
 
 function blockFrom(source: string, anchor: string, nextAnchor: RegExp): string {
   const start = source.indexOf(anchor);
@@ -25,21 +86,17 @@ function blockFrom(source: string, anchor: string, nextAnchor: RegExp): string {
   return tail.slice(0, next ? anchor.length + next.index : undefined);
 }
 
-function mainSource(path: string): string {
-  return execFileSync("git", ["show", `${incorporatedMain}:${path}`], { cwd: root, encoding: "utf8" });
-}
-
-function evaluateMainModule(source: string, requireModule: (specifier: string) => unknown): Record<string, unknown> {
+function evaluateModule(source: string, requireModule: (specifier: string) => unknown): Record<string, unknown> {
   const transpiled = ts.transpileModule(source, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText;
-  const mainModule = { exports: {} as Record<string, unknown> };
+  const evaluated = { exports: {} as Record<string, unknown> };
   vm.runInNewContext(transpiled, {
-    module: mainModule,
-    exports: mainModule.exports,
+    module: evaluated,
+    exports: evaluated.exports,
     require: requireModule,
   });
-  return mainModule.exports;
+  return evaluated.exports;
 }
 
 function normalizedCatalog(value: unknown): unknown[] {
@@ -76,24 +133,36 @@ test("B-PLAT-MENU-UNICO T-10 o registro do servidor não tem item de plataforma"
   assert.equal(menu.some((item) => item.group === "platform"), false);
 });
 
-test("B-PLAT-MENU-UNICO T-11 o catálogo preserva a main incorporada exceto Planos", () => {
-  const mainNavigation = evaluateMainModule(
-    mainSource("src/modules/navigation/navigation.registry.ts"),
-    () => ({}),
-  );
-  const mainCatalogModule = evaluateMainModule(
-    mainSource("src/modules/navigation/screen-access.registry.ts"),
+test("B-PLAT-MENU-UNICO T-11 o catálogo preserva o da main exceto Planos, sem depender do histórico git", () => {
+  // Reconstrução da main: o PRÓPRIO screen-access.registry.ts do head, executado com o registro de navegação
+  // que a main tinha (os 4 itens congelados + o registro atual). Uma tela nova de outro PR entra dos dois lados.
+  const mainRegistry = [...MAIN_PLATFORM_ONLY_ITEMS, ...NAVIGATION_REGISTRY];
+  const reconstructed = evaluateModule(
+    readFileSync(resolve(root, "src/modules/navigation/screen-access.registry.ts"), "utf8"),
     (specifier) => {
-      if (specifier.endsWith("navigation.registry.js")) return mainNavigation;
+      if (specifier.endsWith("navigation.registry.js")) return { NAVIGATION_REGISTRY: mainRegistry };
       if (specifier.endsWith("platform-modules.service.js")) return { normalizeModuleKeys: (keys: string[]) => keys };
       return {};
     },
-  );
-  const expected = normalizedCatalog(mainCatalogModule.SCREEN_ACCESS_CATALOG);
-  const plans = expected.find((entry) => (entry as { id: string }).id === "platform.plansModules") as {
-    actionPermissions: string[];
-  };
-  plans.actionPermissions = ["platform:billing:read"];
+  ).SCREEN_ACCESS_CATALOG as Array<{ id: string; actionPermissions: string[] }>;
 
-  assert.deepEqual(normalizedCatalog(SCREEN_ACCESS_CATALOG), expected);
+  // Na main só existia a entrada derivada do registro; a explícita deste bloco é a duplicata e sai.
+  const seen = new Set<string>();
+  const expected = reconstructed.filter((entry) => {
+    if (seen.has(entry.id)) return false;
+    seen.add(entry.id);
+    return true;
+  });
+  for (const item of MAIN_PLATFORM_ONLY_ITEMS) {
+    assert.equal(reconstructed.filter((entry) => entry.id === item.id).length, 2, `${item.id} explícita no head`);
+  }
+  assert.equal(reconstructed.length, expected.length + MAIN_PLATFORM_ONLY_ITEMS.length);
+
+  // Planos é a única diferença autorizada: modules:manage na main, billing:read no head.
+  const plans = expected.find((entry) => entry.id === "platform.plansModules");
+  assert.ok(plans, "platform.plansModules no catálogo");
+  assert.deepEqual([...plans.actionPermissions], PLANS_ACTION_PERMISSIONS);
+  assert.notDeepEqual(MAIN_PLANS_ACTION_PERMISSIONS, PLANS_ACTION_PERMISSIONS);
+
+  assert.deepEqual(normalizedCatalog(SCREEN_ACCESS_CATALOG), normalizedCatalog(expected));
 });
