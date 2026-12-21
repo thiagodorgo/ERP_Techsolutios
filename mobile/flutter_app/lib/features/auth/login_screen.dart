@@ -634,7 +634,7 @@ class _ChoiceRow extends StatelessWidget {
         excludeSemantics: true,
         child: Material(
           color: choosing
-              ? MobilePill.colorsFor(PillTone.info).$1
+              ? MobilePill.colorsFor(PillTone.info, context.psCores).$1
               : context.psCores.superficie,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(12),
