@@ -971,7 +971,8 @@ test("SC1 ET6: perfil pelo admin so com user_id, aceite pela tecnica com o texto
     const aceites = posts(api.chamadas, "/mobile/location-consent");
     assert.equal(aceites.length, 1, "1 aceite");
     assert.equal(aceites[0].ator, EMAIL_TECNICA, "o aceite e da propria tecnica");
-    assert.equal(TEXTO_DO_APP, "2026-12.b-loc-gate.v1", "a versao do texto do app foi lida");
+    // A versao VIGENTE do app (B-MAPA-AWS-08): lida do arquivo, nunca cravada aqui.
+    assert.match(String(TEXTO_DO_APP), /^[a-z0-9][a-z0-9._@-]{0,63}$/, "a versao do texto do app foi lida");
     assert.equal(aceites[0].corpo?.text_version, TEXTO_DO_APP, "o texto do app");
     assert.match(String(aceites[0].corpo?.client_action_id), UUID_RE);
     const perfil = perfilDaTecnica(api);
@@ -1132,7 +1133,8 @@ test("SC6 o motor nunca liga pelo cadastro (fonte)", () => {
   assert.equal(/trackingConsent\s*:/.test(texto), false, "trackingConsent como chave de corpo");
   assert.equal(texto.includes("location-consent/revoke"), false, "revoke no motor");
   assert.equal(texto.split("const corpoPerfil = { user_id: tecnicaId };").length - 1, 1, "a ancora A1");
-  assert.equal(texto.split('const TEXTO_DO_CONSENTIMENTO = "2026-12.b-loc-gate.v1";').length - 1, 1, "a ancora A8");
+  assert.equal(texto.split("const TEXTO_DO_CONSENTIMENTO = lerVersaoDoAviso();").length - 1, 1, "a ancora A8");
+  assert.equal(texto.includes("b-loc-gate"), false, "a versao do aviso nao e cravada no motor");
 });
 
 test("SC7 verificador morde sem consentimento", async () => {

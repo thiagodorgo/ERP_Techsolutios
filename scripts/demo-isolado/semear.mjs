@@ -56,10 +56,20 @@ const CONJUNTOS_DE_FOTO = ["FRONT", "REAR", "LEFT", "RIGHT", "ROOF", "DASH_PANEL
 // A foto da vistoria e so uma URL (o produto nao guarda o binario dela). Dominio reservado: nunca resolve.
 const BASE_DAS_FOTOS = "https://fotos.exemplo.invalid";
 const CHAVE_MARCADOR = "demo_isolado.fixture_sha256";
-// O consentimento de rastreio (B-SAN3-10b-SEED-CONSENT): a versao do texto e a do app
-// (`mobile/flutter_app/lib/core/location/location_consent_store.dart`), e ele so se liga pela rota do app, com a
-// sessao do proprio titular (D-ORQ-568-CONSENTIMENTO-SO-PELO-APP).
-const TEXTO_DO_CONSENTIMENTO = "2026-12.b-loc-gate.v1";
+// O consentimento de rastreio (B-SAN3-10b-SEED-CONSENT): a versao do texto e a VIGENTE do app, lida da fonte unica
+// (`mobile/flutter_app/lib/core/location/location_notice_texts.dart`, B-MAPA-AWS-08), nunca cravada aqui; e ele so
+// se liga pela rota do app, com a sessao do proprio titular (D-ORQ-568-CONSENTIMENTO-SO-PELO-APP).
+export function lerVersaoDoAviso(
+  arquivo = path.resolve(
+    path.dirname(fileURLToPath(import.meta.url)),
+    "../../mobile/flutter_app/lib/core/location/location_notice_texts.dart",
+  ),
+) {
+  const achado = /const locationNoticeTextVersion = '([^']+)';/.exec(fs.readFileSync(arquivo, "utf8"));
+  if (!achado) throw new ErroMotor(1, "a versao do aviso de localizacao do app nao foi encontrada");
+  return achado[1];
+}
+const TEXTO_DO_CONSENTIMENTO = lerVersaoDoAviso();
 const ROTA_DO_ACEITE = "/mobile/location-consent";
 
 // UUID v4 deterministico a partir de uma semente (o aceite exige UUID): a repeticao e a mesma decisao na auditoria.
