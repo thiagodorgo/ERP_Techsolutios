@@ -1,7 +1,6 @@
 import type { LegacyImportBatch } from "@prisma/client";
 
 import type { LegacyColumnPlan } from "./legacy-column-plan.js";
-import { env } from "../../config/env.js";
 import { normalizeModuleKeys } from "../platform/platform-modules.service.js";
 import { reconcileLegacyImportCounters } from "./legacy-import-issues.service.js";
 import type {
@@ -87,7 +86,16 @@ export type RunLegacyImportInput = LegacyImportBatchIdentity & {
 };
 
 export class LegacyImportBatchRunner {
-  constructor(private readonly repository: LegacyImportRepository) {}
+  /**
+   * B-LEG-M14-14 (CA-04, Q1=A): a data da virada vem só da configuração (`env.LEGACY_M14_CUTOVER_DATE`, validada em
+   * `src/config/env.ts`). Quem monta o runner entrega o leitor dela (`() => env.LEGACY_M14_CUTOVER_DATE`); o runner
+   * não importa a configuração para o grafo do importador seguir sem alcançar cobrança/cofre (guarda do B-LEG-M14-05).
+   * Sem leitor, a data é ausente e a carga do M01 recusa antes do lote — nunca relógio nem fallback.
+   */
+  constructor(
+    private readonly repository: LegacyImportRepository,
+    private readonly readCutoverDate: () => string | undefined = () => undefined,
+  ) {}
 
   async run(input: RunLegacyImportInput): Promise<LegacyImportBatch> {
     assertAuthorizedTenant(input.tenantId);
@@ -313,7 +321,7 @@ export class LegacyImportBatchRunner {
 
   private async assertM01Preconditions(input: RunLegacyImportInput): Promise<string | null> {
     if (!input.m01Projection) return null;
-    const cutoverDate = requireLegacyM14CutoverDate(env.LEGACY_M14_CUTOVER_DATE);
+    const cutoverDate = requireLegacyM14CutoverDate(this.readCutoverDate());
     if (!this.repository.readTenantModules) throw new Error("legacy_m01_modules_reader_missing");
     const modules = normalizeModuleKeys(await this.repository.readTenantModules(input.tenantId));
     const required = ["patios"];

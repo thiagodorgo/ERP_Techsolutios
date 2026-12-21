@@ -27,7 +27,9 @@ test("B-LEG-M14-05 M2: catálogo PostgreSQL aplicado preserva o grant exclusivo"
       `SELECT r.key AS role FROM role_permissions rp JOIN roles r ON r.id=rp.role_id JOIN permissions p ON p.id=rp.permission_id WHERE p.key = $1 ORDER BY 1`,
       PERMISSION,
     );
-    assert.deepEqual(rows.map((row) => row.role), ["super_admin"]);
+    // B-LEG-M14-14 (D-DONO-1812-PERMISSOES-LEGADO; plano M14-PROJETOR-M01, ERRATA 3 E3-03): a migração
+    // 20261220200000 concede a mesma chave, exclusivamente, ao administrador da organização. O conjunto segue exato.
+    assert.deepEqual(rows.map((row) => row.role), ["super_admin", "tenant_admin"]);
   } finally {
     await db.$disconnect();
   }

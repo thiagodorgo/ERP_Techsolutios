@@ -16,7 +16,7 @@ test("M14-PROJ-M01 T-13b: catálogo e censo concedem a exceção nominal ao tena
 
   const census = JSON.parse(
     readFileSync(
-      new URL("./fixtures/census-contracts/t13/changes/b-leg-m14-projetor-m01-executor-rbac.json", import.meta.url),
+      new URL("./fixtures/census-contracts/rbac/changes/b-leg-m14-projetor-m01-executor-rbac.json", import.meta.url),
       "utf8",
     ),
   ) as { operations: unknown[] };
