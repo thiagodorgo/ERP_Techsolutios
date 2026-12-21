@@ -87,6 +87,8 @@ const syncActionRoutes = <String, SyncActionRoute>{
   // B-APP-ACEITE-DESPACHO: a resposta do técnico à OS (`FieldDispatchSyncReplayService`,
   // `fieldDispatchBackendActionTypes`).
   FieldDispatchSyncActionTypes.decision: SyncActionRoute.replay,
+  // Itens de cobrança da entrada (`EntryChargeSyncReplayService`).
+  EntryChargeSyncActionTypes.compositionCreate: SyncActionRoute.replay,
 };
 
 /// A pendência dona de cada tipo da rota "aguarda": quem fechá-la dá a rota "envio" ao tipo.
