@@ -1953,8 +1953,8 @@ contratado, a permissão do ato e a permissão `screen:*`; ausência de qualquer
     `settlementNote` no manual; `payerName` no on-line) tem seus dígitos trocados por `*`, **exceto os 4 últimos**, e o
     **pagamento é ACEITO**. O PAN completo nunca é persistido (nem no fingerprint, que usa o texto já mascarado) nem
     ecoado em resposta/log/auditoria. Um falso positivo (CNPJ/telefone Luhn-válido citado na observação) só mascara
-    parte do texto — **nunca recusa**. Residual e a decisão pendente entre *mascarar e aceitar* (recomendação) ou
-    *recusar o pagamento* estão registrados em `Q-893-PAN-TEXTO`.
+    parte do texto — **nunca recusa**. Decisão do dono (21/12, Q-893-PAN-TEXTO): mascarar e aceitar.
+  - **Repasse no MVP — conta Stripe única, sem split (B-LEG-M03-09b).** A cobrança on-line do pátio entra numa única conta Stripe da organização, sem Stripe Connect e sem divisão no provedor. A parte do pátio, a da gestora e a margem ficam só no livro interno de cada intenção, como registro para conferência; receber no Stripe não é repasse feito. Nenhum estado, campo ou resposta declara dinheiro repassado ou dividido enquanto o repasse externo não existir (bloco futuro).
   - `methods` na cobrança on-line **é a lista de meios que o checkout hospedado pode oferecer** (Pix, crédito, débito),
     nunca parcelas nem alocações de uma baixa agrupada; segue válido e cria **uma única intenção bruta**.
   - **Livro na rota durável, um meio só (B-LEG-M03-05, fatia 05b-1-R2).** Com **um** meio em `methods`, a criação
