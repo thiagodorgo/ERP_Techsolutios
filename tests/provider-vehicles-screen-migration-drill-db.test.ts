@@ -2,10 +2,11 @@ import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
 import test from "node:test";
 
+import { buildApplyOrder } from "../scripts/migration-apply-order.mjs";
+
 const MIGRATION_NAME = "20261220130000_grant_provider_vehicles_screen";
 const MIGRATION_URL = new URL(`../prisma/migrations/${MIGRATION_NAME}/migration.sql`, import.meta.url);
 const PERMISSION = "screen:registry.providerVehicles";
-const APPLY_ORDER_URL = new URL("./fixtures/migration-apply-order.json", import.meta.url);
 const ROLES = [
   "super_admin",
   "platform_admin",
@@ -73,20 +74,18 @@ test("B-LEG-M09-07: catálogo aplicado contém a permissão da tela de reboques"
   }
 });
 
-test("B-LEG-M09-07 M-09: fixture lexical cobre a migração nova e todo o disco", async () => {
-  const fixture = JSON.parse(await readFile(APPLY_ORDER_URL, "utf8")) as {
-    total: number;
-    lexical: string[];
-    inputOrder: string[];
-  };
+test("B-LEG-M09-07 M-09: ordem de aplicação (piso congelado + lexical) cobre a migração nova e todo o disco", async () => {
+  // A fixture antiga `migration-apply-order.json` saiu da main no trem #1005 (piso congelado em
+  // `migration-entry-order-frozen.json`); a ordem é gerada por `scripts/migration-apply-order.mjs`.
+  const order = buildApplyOrder() as { lexical: string[]; inputOrder: string[] };
   const migrationRoot = new URL("../prisma/migrations/", import.meta.url);
   const onDisk = (await readdir(migrationRoot, { withFileTypes: true }))
     .filter((entry) => entry.isDirectory())
     .map((entry) => entry.name)
     .sort();
 
-  assert.equal(fixture.total, onDisk.length);
-  assert.deepEqual(fixture.lexical, onDisk);
-  assert.deepEqual([...fixture.inputOrder].sort(), onDisk);
-  assert.equal(fixture.lexical.at(-1), MIGRATION_NAME);
+  assert.equal(order.lexical.length, onDisk.length);
+  assert.deepEqual(order.lexical, onDisk);
+  assert.deepEqual([...order.inputOrder].sort(), onDisk);
+  assert.equal(order.lexical.at(-1), MIGRATION_NAME);
 });
