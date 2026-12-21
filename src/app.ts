@@ -196,6 +196,14 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   app.use("/api/v1", attachAuthenticatedActor(), createMeRouter(service, async (tenantId, userId) => {
     const tdService = await createDefaultTowDriverService();
     return tdService.getMeInfo(tenantId, userId);
+  }, async (tenantId, userId) => {
+    const [{ prisma }, { resolveActorAccessScope }, { RlsUserAccessScopeRepository }] = await Promise.all([
+      import("./database/prisma.js"),
+      import("./modules/core-saas/access-scope/user-access-scope.js"),
+      import("./modules/core-saas/repositories/user-access-scope.repository.js"),
+    ]);
+    const scope = await resolveActorAccessScope(new RlsUserAccessScopeRepository(prisma), { tenantId, userId });
+    return { organizationWide: scope.organizationWide };
   }));
   // Ω4C PR-11 — Sessões administrativas (listar ativas / revogar / histórico de acessos). Router NOVO
   // sob /api/v1 (git add src/app.ts, senão CI route_not_found). O serviço resolve o Prisma lazy.

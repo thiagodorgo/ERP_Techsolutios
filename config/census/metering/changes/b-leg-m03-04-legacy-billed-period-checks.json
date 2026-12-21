@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m03-04-legacy-billed-period-checks",
+  "reason": "B-LEG-M03-04 cria a conferencia tenant-scoped do periodo legado faturado com RLS forcado; entra no censo de medicao.",
+  "decisionRef": "B-LEG-M03-04-SERVIDOR",
+  "operations": [
+    { "kind": "include", "table": "legacy_billed_period_checks" }
+  ]
+}
