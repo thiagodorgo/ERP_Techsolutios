@@ -1495,6 +1495,14 @@ const NOVAS_B_FROTA_TRACCAR_KM: ReadonlyMap<string, string> = new Map([
 
 const NOVAS_APOS_CONVERSAO: ReadonlyMap<string, string> = new Map([
   [
+    k("L1", "src/modules/authority/authority-removal-queue.service.ts", "-.resolveCallYardCandidatesInTx", "tx", "RAW-SQL($queryRaw)", "impound_processes", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M09-04b-1: resolve o pátio do processo na mesma transação withTenantRls do recebimento, com tenant_id explícito e FOR SHARE; T-41/T-42/T-45 exercitam o recorte sob papel NOBYPASSRLS.",
+  ],
+  [
+    k("L1", "src/modules/authority/authority-removal-queue.service.ts", "-.resolveCallYardCandidatesInTx", "tx", "RAW-SQL($queryRaw)", "yards", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M09-04b-1: trava os pátios candidatos tenant-first na mesma transação withTenantRls antes de reler o escopo e receber; T-41/T-42/T-45 exercitam o recorte sob papel NOBYPASSRLS.",
+  ],
+  [
     k("L1", "src/modules/legacy-import/legacy-archive-version-gate.ts", "-.assertNoStaleLegacyArchiveVersion", "tx.historicalRecord", "historicalRecord.findFirst", "historical_records", "PARAMETRO(tx)", "×1"),
     "B-GRV-LEGADO-LEITOR-PROJECOES (CA-04/T-04): antes de gravar uma das cinco tabelas promovidas a payload @2, recusa no mesmo tx qualquer registro @1 do tenant, sistema e tabela. O tx vem de withTenantRls no repositório Prisma e a consulta filtra tenant_id explicitamente; somente leitura. Provado em tests/grv-legado-leitor-versao-db.test.ts.",
   ],
