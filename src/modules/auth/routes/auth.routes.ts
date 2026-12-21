@@ -805,7 +805,9 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
       const body = isRecord(request.body) ? request.body : {};
       const tenantId = readString(body.tenantId).trim();
       const email = readString(body.email).trim().toLowerCase();
-      if (!uuidPattern.test(tenantId) || !isBasicEmail(email)) {
+      // B-FECHA-M11-05R — o `tenantId` passou a ser opcional: ausente ou vazio, o pedido vale só pelo e-mail.
+      // Presente, tem de ser UUID, como antes.
+      if ((tenantId !== "" && !uuidPattern.test(tenantId)) || !isBasicEmail(email)) {
         response.status(400).json({
           error: { code: "BAD_REQUEST", reason: "invalid_request", message: "tenantId and email must be valid." },
         });
@@ -821,11 +823,20 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
         return;
       }
       recoveryBucket.consume(rateKey, nowMs);
-      await (await resolveAccountSecurityService()).requestPasswordRecovery(
-        tenantId,
-        email,
-        `${request.ip ?? "unknown"}:${readHeader(request.headers["user-agent"]) ?? "unknown"}`,
-      );
+      const requestFingerprint = `${request.ip ?? "unknown"}:${readHeader(request.headers["user-agent"]) ?? "unknown"}`;
+      const accountSecurity = await resolveAccountSecurityService();
+      if (tenantId) {
+        await accountSecurity.requestPasswordRecovery(tenantId, email, requestFingerprint);
+      } else if (resolveCoreSaasService) {
+        // Sem organização: a fonte é a entrada única da consulta por e-mail (a do login sem organização). Sem
+        // core-saas configurado não há fonte, e a resposta é a mesma, sem envio.
+        const coreSaasSource = resolveCoreSaasService;
+        await accountSecurity.requestPasswordRecoveryByEmail(
+          email,
+          async (value) => (await coreSaasSource()).listLoginCandidates(value),
+          requestFingerprint,
+        );
+      }
       response.status(202).json({
         data: { accepted: true, message: "If the account is eligible, recovery instructions will be sent." },
       });

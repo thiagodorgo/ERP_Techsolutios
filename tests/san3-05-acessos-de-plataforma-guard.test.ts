@@ -1538,6 +1538,14 @@ const NOVAS_APOS_CONVERSAO: ReadonlyMap<string, string> = new Map([
     k("L1", "src/modules/release/release-legacy-billed-period.ts", "-.readLegacyBilledPeriodTx", "tx.legacyRecordMap", "legacyRecordMap.count", "legacy_record_maps", "PARAMETRO(tx)", "×1"),
     "B-LEG-M03-04-SERVIDOR: conta somente o mapa veiculos para ImpoundProcess do tenant e processo explícitos no tx de withTenantRls; T-07/T-13 cobrem a falha fechada.",
   ],
+  [
+    k("L2", "src/modules/auth/repositories/account-security.repository.ts", "new AuthSessionRepository(tx)", "PARAMETRO(tx)", "×1"),
+    "B-FECHA-M11-05R: `writeRecoveredPasswordToFamily` (o laço de `writePasswordToFamily`) revoga as sessões dos outros pares da família da senha no tx de withTenantRls de consumePasswordRecoveryAndSetPassword, com setTenantRlsContext do par antes de cada escrita e o do token reposto no finally; o repositório repete tenant_id e user_id. T-04/T-05 de tests/b-fecha-m11-05r-recovery-family-db.test.ts provam sob papel NOSUPERUSER NOBYPASSRLS.",
+  ],
+  [
+    k("L2", "src/modules/auth/repositories/account-security.repository.ts", "new LocalAuthCredentialRepository(tx)", "PARAMETRO(tx)", "×1"),
+    "B-FECHA-M11-05R: `writeRecoveredPasswordToFamily` grava o hash recuperado nos outros pares da família da senha (vínculos não-religação da mesma identidade, `readActorPasswordFamily`) no tx de withTenantRls de consumePasswordRecoveryAndSetPassword, com setTenantRlsContext do par antes de cada escrita; o repositório filtra tenant_id + user_id. T-04/T-05 provam sob papel NOSUPERUSER NOBYPASSRLS.",
+  ],
 ]);
 
 const T13_R2_EVENT_FILE = path.join(

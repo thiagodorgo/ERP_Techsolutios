@@ -21,6 +21,7 @@ import {
   type SecondFactorRequirement,
 } from "./second-factor-policy.js";
 import { EmailDeliveryError, type EmailFailureClass } from "../../../infra/email/transactional-email.js";
+import { MAX_LOGIN_CANDIDATES } from "../anonymous-login.constants.js";
 
 export const PASSWORD_RECOVERY_TTL_MS = 30 * 60 * 1000;
 export const INVITATION_TTL_MS = 24 * 60 * 60 * 1000;
@@ -83,6 +84,9 @@ export interface AccountSecurityRepository {
     expiresAt: Date;
   }): Promise<void>;
   consumePasswordRecoveryAndSetPassword(input: PasswordConsumptionInput): Promise<PasswordConsumptionResult | null>;
+  // B-FECHA-M11-05R — os pares (organização, usuário) que guardam a mesma senha que o par dado (a família de
+  // `password-family.ts`, o próprio incluído). Opcional: sem ele, o serviço trata o par como família de um só.
+  familyPairsOf?(tenantId: string, userId: string): Promise<readonly RecoveryPair[]>;
   savePendingEnrollment(input: {
     tenantId: string;
     userId: string;
@@ -124,6 +128,12 @@ export interface AccountSecurityRepository {
     failureClass: EmailFailureClass;
   }): Promise<void>;
 }
+
+// B-FECHA-M11-05R — um par (organização, usuário). Só circula dentro do servidor; nunca sai na resposta.
+export type RecoveryPair = {
+  readonly tenantId: string;
+  readonly userId: string;
+};
 
 // B-EMAIL-SES — os dois propósitos de e-mail de conta. `tenantId`/`userId` servem só ao limite e à auditoria da
 // entrega; nunca são enviados para fora (o e-mail não leva organização nem id).
@@ -228,14 +238,60 @@ export class AccountSecurityService {
     email: string,
     requestFingerprint?: string,
   ): Promise<void> {
+    await this.issuePasswordRecovery(tenantId, email, requestFingerprint);
+  }
+
+  // B-FECHA-M11-05R (F1) — "esqueci a senha" só com o e-mail. As organizações do e-mail vêm da entrada única da
+  // consulta por e-mail (`listCandidates` = `listLoginCandidates` do core-saas, a mesma do login sem organização),
+  // no máximo as 3 primeiras (a 4ª linha é a sentinela do teto e fica de fora). Vai UM link por família de senha
+  // (`password-family.ts`: um login e uma senha em todos os pátios), nunca um por pátio: depois de emitir para um
+  // candidato, os pares da família dele saem da lista. Em série, nunca em paralelo. Toda saída é calada: quem
+  // chama responde sempre o mesmo 202 (anti-enumeração), exista ou não a conta, e a falha da fonte só vira uma
+  // linha de log sem dado.
+  async requestPasswordRecoveryByEmail(
+    email: string,
+    listCandidates: (email: string) => Promise<readonly RecoveryPair[]>,
+    requestFingerprint?: string,
+  ): Promise<void> {
     const normalizedEmail = normalizeEmail(email);
     if (!this.delivery.isAvailable()) return;
+    let candidates: readonly RecoveryPair[];
+    try {
+      candidates = await listCandidates(normalizedEmail);
+    } catch {
+      this.failureLogger?.error("password_recovery_candidates_unavailable");
+      return;
+    }
+    if (candidates.length === 0) return;
+    const servedPairs = new Set<string>();
+    for (const candidate of candidates.slice(0, MAX_LOGIN_CANDIDATES)) {
+      if (servedPairs.has(recoveryPairKey(candidate))) continue;
+      const issued = await this.issuePasswordRecovery(candidate.tenantId, normalizedEmail, requestFingerprint);
+      // Só a família de quem recebeu o link sai da lista: um par inelegível ou acima do limite não tira o link
+      // de um par irmão elegível.
+      if (!issued) continue;
+      const family = this.repository.familyPairsOf
+        ? await this.repository.familyPairsOf(candidate.tenantId, candidate.userId)
+        : [candidate];
+      servedPairs.add(recoveryPairKey(candidate));
+      for (const pair of family) servedPairs.add(recoveryPairKey(pair));
+    }
+  }
+
+  // Devolve `true` quando gravou um desafio novo para o par (o envio pode ainda falhar, calado).
+  private async issuePasswordRecovery(
+    tenantId: string,
+    email: string,
+    requestFingerprint?: string,
+  ): Promise<boolean> {
+    const normalizedEmail = normalizeEmail(email);
+    if (!this.delivery.isAvailable()) return false;
     const user = await this.repository.findSecurityUserByEmail(tenantId, normalizedEmail);
     // Anti-enumeração: inexistente, usuário inativo e organização inativa produzem exatamente o
     // mesmo retorno público e não chamam a entrega.
-    if (!isEligible(user)) return;
+    if (!isEligible(user)) return false;
     // B-EMAIL-SES — acima do limite: mesma resposta pública, sem desafio novo e sem envio.
-    if (this.delivery.admit && !this.delivery.admit({ purpose: "password_recovery", tenantId, userId: user.userId })) return;
+    if (this.delivery.admit && !this.delivery.admit({ purpose: "password_recovery", tenantId, userId: user.userId })) return false;
     const token = sealActionToken(tenantId, user.email, this.rootSecret);
     const expiresAt = new Date(this.clock().getTime() + PASSWORD_RECOVERY_TTL_MS);
     await this.repository.replacePasswordRecovery({
@@ -252,6 +308,7 @@ export class AccountSecurityService {
       // O endpoint público continua uniforme; a indisponibilidade deve ser observada internamente
       // pelo adaptador de entrega, nunca exposta como prova de que a conta existe.
     }
+    return true;
   }
 
   // B-EMAIL-SES — falha de envio do provedor vira auditoria `critical` (só a classe). O limite interno não é auditado.
@@ -516,6 +573,10 @@ export class AccountSecurityService {
 
 export function requiresMfaForPermissions(permissions: readonly string[]): boolean {
   return requiresSecondFactorForAccess({ roles: [], permissions });
+}
+
+function recoveryPairKey(pair: RecoveryPair): string {
+  return `${pair.tenantId}:${pair.userId}`;
 }
 
 function normalizeEmail(email: string): string {
