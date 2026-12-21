@@ -123,11 +123,137 @@ if (!connectionString) {
     }
   });
 
-  async function prepare(tag: string) {
+  // T-07 · CA-07 (ERRATA 2, D-03): sob papel NOSUPERUSER NOBYPASSRLS, a carga de A cria o processo dela mesmo com
+  // B mapeando o MESMO `source_key`; B fica byte a byte intacta; ator restrito ao pátio A1 recebe 404 no processo do
+  // pátio A2; ator de B recebe 404 nos processos de A. O id de B é o literal da M-07 (só do teste).
+  const TENANT_B_ID = "b0000000-0000-0000-0000-0000000000b1";
+
+  test("M14-PROJ-M01: organização B intacta e pátio A2 em 404 sob papel sem bypass; a carga de A cria o processo dela mesmo com B mapeando o mesmo source_key", async (t) => {
+    process.env.LOG_LEVEL ??= "silent";
+    const { createEphemeralRole } = await import("./helpers/auth-identity-fixture.js");
+    const { RlsPrismaImpoundRepository } = await import("../src/modules/impound/impound-prisma.repository.js");
+    const { ImpoundService } = await import("../src/modules/impound/impound.service.js");
+    const { createImpoundRouter } = await import("../src/modules/impound/impound.routes.js");
+    const express = (await import("express")).default;
+
+    const leftover = createPrismaClient(connectionString!);
+    await purgeTenant(leftover, TENANT_B_ID);
+    await leftover.$disconnect();
+
+    const fa = await prepare("iso-a");
+    const fb = await prepare("iso-b", TENANT_B_ID);
+    const role = await createEphemeralRole(fa.db, connectionString!);
+    try {
+      const posture = await role.client.$queryRawUnsafe<Array<{ rolsuper: boolean; rolbypassrls: boolean }>>(
+        "SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user",
+      );
+      assert.deepEqual(posture, [{ rolsuper: false, rolbypassrls: false }], "a carga roda sob papel sem superusuário e sem bypass");
+      const roleDb = role.client as PrismaClient;
+
+      // B projeta antes o MESMO source_key que A vai carregar (W-SHARED) e fica com 1 processo + 1 mapa.
+      await archive(fb, "W-SHARED");
+      const fromB = await applyLegacyM01Projection(roleDb, fb.tenantId, projectionInput(fb), fb.lease);
+      assert.equal(fromB.projected, 1, "controle: B projeta o próprio registro");
+      const snapshotB = async () => ({
+        processes: await fa.db.impoundProcess.findMany({ where: { tenant_id: fb.tenantId }, orderBy: { id: "asc" } }),
+        maps: await fa.db.legacyRecordMap.findMany({ where: { tenant_id: fb.tenantId }, orderBy: { id: "asc" } }),
+        issues: await fa.db.legacyImportIssue.findMany({ where: { tenant_id: fb.tenantId }, orderBy: { id: "asc" } }),
+      });
+      const before = await snapshotB();
+      assert.equal(before.processes.length, 1);
+      assert.equal(before.maps.length, 1);
+      assert.equal(before.issues.length, 0);
+
+      // A: dois pátios (A1 = P1, A2 = P2); W-SHARED vai a A1, W-A2 vai a A2.
+      const yardA2 = await fa.db.yard.create({
+        data: { tenant_id: fa.tenantId, branch_id: fa.branchId, name: `Pátio A2 ${fa.tenantId.slice(0, 8)}`, address: "Endereço de teste" },
+      });
+      await archive(fa, "W-SHARED");
+      await archive(fa, "W-A2", { ve_patio: "P2" });
+      const inputA = projectionInput(fa);
+      const resultA = await applyLegacyM01Projection(
+        roleDb,
+        fa.tenantId,
+        {
+          ...inputA,
+          yardMap: new Map([...inputA.yardMap, ["P2", yardA2.id]]),
+          profileByYardMap: new Map([...inputA.profileByYardMap, ["P2", fa.profileId]]),
+        },
+        fa.lease,
+      );
+      assert.deepEqual(
+        { total: resultA.total, projected: resultA.projected, held: resultA.held, pending: resultA.pendingByReason },
+        { total: 2, projected: 2, held: 0, pending: {} },
+        "A cria os dois processos; o mapa de B para o mesmo source_key não vira réplica em A",
+      );
+      const mapsA = await fa.db.legacyRecordMap.findMany({ where: { tenant_id: fa.tenantId }, orderBy: { source_key: "asc" } });
+      assert.deepEqual(mapsA.map((map) => map.source_key), ["W-A2", "W-SHARED"]);
+      const processA1 = await fa.db.impoundProcess.findFirstOrThrow({ where: { tenant_id: fa.tenantId, yard_id: fa.yardId } });
+      const processA2 = await fa.db.impoundProcess.findFirstOrThrow({ where: { tenant_id: fa.tenantId, yard_id: yardA2.id } });
+      assert.deepEqual(await snapshotB(), before, "B intacta: processos, mapas e pendências iguais byte a byte");
+
+      // Leitura pelas rotas de pátio existentes, com o repositório no papel sem bypass.
+      const userA1 = "00000000-0000-4000-8000-0000000000a1";
+      const userB = "00000000-0000-4000-8000-0000000000b2";
+      const scopeReader = {
+        listByUserForTenant: async (user: string, tenantId: string) =>
+          user === userA1 && tenantId === fa.tenantId
+            ? [{ scope_type: "YARD", yard_id: fa.yardId }]
+            : user === userB && tenantId === fb.tenantId
+              ? [{ scope_type: "YARD", yard_id: fb.yardId }]
+              : [],
+      };
+      const service = new ImpoundService(new RlsPrismaImpoundRepository(roleDb), undefined, scopeReader);
+      const app = express();
+      app.use("/api/v1", createImpoundRouter(async () => service));
+      const server = app.listen(0, "127.0.0.1");
+      await new Promise<void>((resolve) => server.once("listening", resolve));
+      t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
+      const { port } = server.address() as import("node:net").AddressInfo;
+      const base = `http://127.0.0.1:${port}/api/v1/impound-processes`;
+      const headersFor = (tenantId: string, userId: string) => ({
+        "x-tenant-id": tenantId,
+        "x-user-id": userId,
+        "x-role": "manager",
+        "x-permissions": "impound:read",
+      });
+      const status = async (tenantId: string, userId: string, id: string) => {
+        const response = await fetch(`${base}/${id}`, { headers: headersFor(tenantId, userId) });
+        await response.text();
+        return response.status;
+      };
+      const processB = before.processes[0]!.id;
+      assert.equal(await status(fa.tenantId, userA1, processA1.id), 200, "controle: ator A1 abre o processo do pátio A1");
+      assert.equal(await status(fa.tenantId, userA1, processA2.id), 404, "ator A1 recebe 404 no processo do pátio A2");
+      assert.equal(await status(fa.tenantId, userA1, processB), 404, "ator A1 recebe 404 no processo de B");
+      assert.equal(await status(fb.tenantId, userB, processB), 200, "controle: ator de B abre o processo de B");
+      assert.equal(await status(fb.tenantId, userB, processA1.id), 404, "ator de B recebe 404 no processo A1");
+      assert.equal(await status(fb.tenantId, userB, processA2.id), 404, "ator de B recebe 404 no processo A2");
+    } finally {
+      await role.drop();
+      await cleanup(fb);
+      await cleanup(fa);
+    }
+  });
+
+  async function purgeTenant(db: PrismaClient, tenantId: string): Promise<void> {
+    await db.legacyImportTenantLease.deleteMany({ where: { tenant_id: tenantId } });
+    await db.legacyImportIssue.deleteMany({ where: { tenant_id: tenantId } });
+    await db.legacyRecordMap.deleteMany({ where: { tenant_id: tenantId } });
+    await db.historicalRecord.deleteMany({ where: { tenant_id: tenantId } });
+    await db.impoundProcess.deleteMany({ where: { tenant_id: tenantId } });
+    await db.legacyImportBatch.deleteMany({ where: { tenant_id: tenantId } });
+    await db.jurisdictionProfile.deleteMany({ where: { tenant_id: tenantId } });
+    await db.yard.deleteMany({ where: { tenant_id: tenantId } });
+    await db.branch.deleteMany({ where: { tenant_id: tenantId } });
+    await db.tenant.deleteMany({ where: { id: tenantId } });
+  }
+
+  async function prepare(tag: string, fixedTenantId?: string) {
     const db = createPrismaClient(connectionString!);
     const suffix = randomUUID().replaceAll("-", "").slice(0, 12);
     const tenant = await db.tenant.create({
-      data: { name: `M14 ${tag} ${suffix}`, slug: `m14-${tag}-${suffix}`, modules: ["patios"] },
+      data: { ...(fixedTenantId ? { id: fixedTenantId } : {}), name: `M14 ${tag} ${suffix}`, slug: `m14-${tag}-${suffix}`, modules: ["patios"] },
     });
     const branch = await db.branch.create({
       data: { tenant_id: tenant.id, name: `Filial ${suffix}`, code: `F-${suffix}` },
@@ -211,16 +337,7 @@ if (!connectionString) {
   }
 
   async function cleanup(fx: Fixture): Promise<void> {
-    await fx.db.legacyImportTenantLease.deleteMany({ where: { tenant_id: fx.tenantId } });
-    await fx.db.legacyImportIssue.deleteMany({ where: { tenant_id: fx.tenantId } });
-    await fx.db.legacyRecordMap.deleteMany({ where: { tenant_id: fx.tenantId } });
-    await fx.db.historicalRecord.deleteMany({ where: { tenant_id: fx.tenantId } });
-    await fx.db.impoundProcess.deleteMany({ where: { tenant_id: fx.tenantId } });
-    await fx.db.legacyImportBatch.deleteMany({ where: { tenant_id: fx.tenantId } });
-    await fx.db.jurisdictionProfile.deleteMany({ where: { tenant_id: fx.tenantId } });
-    await fx.db.yard.deleteMany({ where: { tenant_id: fx.tenantId } });
-    await fx.db.branch.deleteMany({ where: { tenant_id: fx.tenantId } });
-    await fx.db.tenant.delete({ where: { id: fx.tenantId } });
+    await purgeTenant(fx.db, fx.tenantId);
     await fx.db.$disconnect();
   }
 }
