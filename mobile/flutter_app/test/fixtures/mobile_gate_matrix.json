@@ -1477,6 +1477,7 @@
           "expense_report:update",
           "expense_sync:write",
           "faq:read",
+          "field_dispatch:create",
           "field_dispatch:read",
           "field_dispatch:update",
           "field_location:read",
