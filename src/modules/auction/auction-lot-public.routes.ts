@@ -104,11 +104,13 @@ export function createAuctioneerLinkRouter(repository: AuctionLotPublicRepositor
   router.get("/links/:envelope", handleAsyncRoute(async (request, response) => {
     const resolved = await resolveToken(repository, request.params.envelope as string);
     if (!resolved) return unavailable(response);
-    const action = resolved.row.kind === "DOWNLOAD" ? "download" : "confirm";
+    // Relativo ao próprio link (`…/links/<envelope>`): o action leva o mesmo envelope que já está na URL e resolve para
+    // `…/links/<envelope>/download|confirm`. Um action só com "download" caía em `…/links/download` (404).
+    const action = `${encodeURIComponent(request.params.envelope as string)}/${resolved.row.kind === "DOWNLOAD" ? "download" : "confirm"}`;
     const label = resolved.row.kind === "DOWNLOAD" ? "Baixar ZIP" : "Confirmar recebimento";
     response.set({ ...SAFE_HEADERS, "Content-Type": "text/html; charset=utf-8" }).send(
       "<!doctype html><html lang=pt-BR><meta name=viewport content='width=device-width'><title>Lote</title>" +
-      `<h1>Lote disponível</h1><form method=post action=${action}><button>${label}</button></form></html>`,
+      `<h1>Lote disponível</h1><form method=post action="${action}"><button>${label}</button></form></html>`,
     );
   }));
   router.post("/links/:envelope/download", handleAsyncRoute(async (request, response) => {

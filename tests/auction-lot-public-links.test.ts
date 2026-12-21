@@ -89,6 +89,24 @@ test("confirmação grava uma vez com IP resumido", async () => {
   });
 });
 
+test("o formulário da página do link posta na rota certa (download e confirm)", async () => {
+  for (const kind of ["DOWNLOAD", "CONFIRM"] as const) {
+    const fixture = await createPublicFixture(kind);
+    await fixture.withServer(async (baseUrl) => {
+      const pageUrl = `${baseUrl}/portal/v1/auctioneer/links/${fixture.issued.envelope}`;
+      const page = await (await fetch(pageUrl)).text();
+      const action = /<form[^>]*\saction="?([^"\s>]+)"?/.exec(page)?.[1];
+      assert.ok(action, "a página tem um formulário com action");
+      const target = new URL(action, pageUrl);
+      const suffix = kind === "DOWNLOAD" ? "download" : "confirm";
+      const posted = await fetch(target, { method: "POST" });
+      assert.equal(posted.status, 200, `o botão ${suffix} da página chega à rota`);
+      assert.equal(target.pathname, `/portal/v1/auctioneer/links/${fixture.issued.envelope}/${suffix}`);
+      await posted.arrayBuffer();
+    });
+  }
+});
+
 test("reenvio revoga os links antigos", async () => {
   const fixture = await createPublicFixture("DOWNLOAD");
   fixture.row.revoked_at = new Date();
