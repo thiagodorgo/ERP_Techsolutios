@@ -57,6 +57,41 @@ if (!connectionString) {
       await cleanup(admin, b.tenantId);
     }
   });
+
+  // A1 (conf1025) — 404 uniforme fora do alcance também para chamado NÃO aberto de outro pátio (E3-3 itens 3/6,
+  // E4-2 item 5, CA-07): o estado do chamado alheio não pode vazar (antes: already_received para RECEIVED/CANCELLED).
+  test("A1 chamado RECEIVED/CANCELLED de outro pátio dá not_found sem escrita; dentro do alcance segue already_received", async () => {
+    const { prisma: admin } = await import("../src/database/prisma.js");
+    const a = await seedTenant(admin, "a1", false);
+    const received = randomUUID();
+    const cancelled = randomUUID();
+    await withTenantRls(admin, a.tenantId, async (tx) => {
+      const [credential] = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM authority_credentials WHERE tenant_id = ${a.tenantId}::uuid LIMIT 1`;
+      await tx.$executeRaw`INSERT INTO authority_removal_requests (id,tenant_id,credential_id,yard_id,plate,status,received_at,received_by) VALUES (${received}::uuid,${a.tenantId}::uuid,${credential.id}::uuid,${a.y2}::uuid,'REC2A22','RECEIVED',now(),${a.userOrg}::uuid)`;
+      await tx.$executeRaw`INSERT INTO authority_removal_requests (id,tenant_id,credential_id,yard_id,plate,status) VALUES (${cancelled}::uuid,${a.tenantId}::uuid,${credential.id}::uuid,${a.y2}::uuid,'CAN2A22','CANCELLED')`;
+    });
+    const role = await createEphemeralRole(admin, connectionString, (url) => createPrismaClient(url, { max: 4 }));
+    const snapshot = async (id: string) => admin.$queryRawUnsafe<Array<Record<string, unknown>>>(
+      "SELECT status,received_at,received_by,updated_at,(SELECT count(*)::int FROM audit_logs l WHERE l.tenant_id=r.tenant_id AND l.entity_id=r.id::text) AS audits FROM authority_removal_requests r WHERE r.tenant_id=$1::uuid AND r.id=$2::uuid",
+      a.tenantId,
+      id,
+    );
+    try {
+      const service = new AuthorityRemovalQueueService(role.client);
+      const actorY1 = { tenantId: a.tenantId, userId: a.userY1 };
+      const actorY2 = { tenantId: a.tenantId, userId: a.userY2 };
+      for (const id of [received, cancelled]) {
+        const before = await snapshot(id);
+        assert.deepEqual(await service.receive(actorY1, id), { kind: "not_found" }, "pátio alheio: mesmo resultado do id inexistente");
+        assert.deepEqual(await snapshot(id), before, "linha e auditoria intactas");
+      }
+      assert.deepEqual(await service.receive(actorY1, randomUUID()), { kind: "not_found" });
+      assert.deepEqual(await service.receive(actorY2, received), { kind: "already_received" }, "dentro do alcance o conflito continua visível");
+    } finally {
+      await role.drop();
+      await cleanup(admin, a.tenantId);
+    }
+  });
 }
 
 async function seedTenant(admin: PrismaClient, label: string, divergent: boolean) {

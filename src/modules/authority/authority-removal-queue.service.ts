@@ -71,7 +71,6 @@ export class AuthorityRemovalQueueService {
       `;
       const row = removals[0];
       if (!row) return { kind: "not_found" };
-      if (row.status !== "OPEN") return { kind: "already_received" };
       const removal: LockedRemoval = { id: row.id, status: row.status, yardId: row.yard_id, workOrderId: row.work_order_id };
       const candidates = await resolveCallYardCandidatesInTx(tx, actor.tenantId, removal.yardId, removal.workOrderId);
       const users = await tx.$queryRaw<Array<{ id: string }>>`
@@ -85,7 +84,9 @@ export class AuthorityRemovalQueueService {
       const inScope = candidates.length === 0
         ? scope.organizationWide
         : candidates.some((yardId) => canAccessScopedResource(scope, { yardId }));
+      // Escopo antes do estado: fora do alcance, o chamado já recebido ou cancelado responde como inexistente.
       if (!inScope) return { kind: "not_found" };
+      if (row.status !== "OPEN") return { kind: "already_received" };
       const updated = await tx.$queryRaw<Array<{ received_at: Date }>>`
         UPDATE authority_removal_requests
         SET status = 'RECEIVED', received_at = now(), received_by = ${actor.userId}::uuid, updated_at = now()
