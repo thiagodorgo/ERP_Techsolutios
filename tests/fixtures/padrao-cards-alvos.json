@@ -1,0 +1,129 @@
+{
+  "frontend/src/modules/audit/pages/AuditTenantPage.tsx": { "linhas": [
+    { "linha_fonte": 202, "ancora": "Eventos no período", "alvo": { "rota": "/audit", "url": "/audit" } }
+  ] },
+  "frontend/src/modules/dispatch/pages/DispatchConsolePage.tsx": { "linhas": [
+    { "linha_fonte": 333, "ancora": "kpi-queued", "alvo": { "rota": "/dispatch/console", "url": "/dispatch/console" } }
+  ] },
+  "frontend/src/modules/finance/cheques/components/ChequesViewA.tsx": { "aparencia": "A", "linhas": [
+    { "linha_fonte": 91, "ancora": "aria-busy=\"true\"", "alvo": { "rota": "/finance/cheques", "url": "/finance/cheques" } },
+    { "linha_fonte": 100, "ancora": "A receber pendentes", "alvo": { "rota": "/finance/cheques", "url": "/finance/cheques" } }
+  ] },
+  "frontend/src/modules/finance/fiscal-documents/components/NfseProcessPanel.tsx": { "linhas": [
+    { "linha_fonte": 285, "ancora": "confirmadas pela prefeitura", "alvo": { "rota": "/finance/documentos-fiscais", "url": "/finance/documentos-fiscais" } }
+  ] },
+  "frontend/src/modules/finance/fiscal-documents/components/fiscal-documents.shared.tsx": { "linhas": [
+    { "linha_fonte": 114, "ancora": "aria-busy=\"true\"", "alvo": { "rota": "/finance/documentos-fiscais", "url": "/finance/documentos-fiscais", "estado": "carregando" } },
+    { "linha_fonte": 124, "ancora": "Notas fiscais", "alvo": { "rota": "/finance/documentos-fiscais", "url": "/finance/documentos-fiscais" } }
+  ] },
+  "frontend/src/modules/finance/pages/views/FinanceiroViewA.tsx": { "aparencia": "A", "linhas": [
+    { "linha_fonte": 263, "ancora": "Saldo em caixa", "alvo": { "rota": "/finance", "url": "/finance" } }
+  ] },
+  "frontend/src/modules/finance/pages/views/FinanceiroViewC.tsx": { "aparencia": "C", "linhas": [
+    { "linha_fonte": 465, "ancora": "Passos da rotina do dia", "alvo": { "rota": "/finance", "url": "/finance" } }
+  ] },
+  "frontend/src/modules/finance/period-closes/components/FechamentoViewA.tsx": { "aparencia": "A", "linhas": [
+    { "linha_fonte": 103, "ancora": "aria-busy=\"true\"", "alvo": { "rota": "/finance/fechamento", "url": "/finance/fechamento", "estado": "carregando" } },
+    { "linha_fonte": 109, "ancora": "Meses fechados", "alvo": { "rota": "/finance/fechamento", "url": "/finance/fechamento" } }
+  ] },
+  "frontend/src/modules/fleet/damages/pages/DanosPage.tsx": { "linhas": [
+    { "linha_fonte": 442, "ancora": "Total de danos", "alvo": { "rota": "/fleet/damages", "url": "/fleet/damages" } }
+  ] },
+  "frontend/src/modules/group-panel/pages/GroupPanelPage.tsx": { "linhas": [
+    { "linha_fonte": 137, "ancora": "Array.from({ length: 8 })", "alvo": { "rota": "/group", "url": "/group", "estado": "carregando" } },
+    { "linha_fonte": 373, "ancora": "data-scope", "alvo": { "rota": "/group", "url": "/group" } }
+  ] },
+  "frontend/src/modules/legacy-archive/pages/views/legacy-archive.shared.tsx": { "linhas": [
+    { "linha_fonte": 119, "ancora": "[0, 1, 2, 3, 4].map(kpiSkeleton)", "ocorrencia": 1, "alvo": { "rota": "/legacy-archive", "url": "/legacy-archive", "estado": "carregando" } },
+    { "linha_fonte": 122, "ancora": "model.people.kpis", "alvo": { "rota": "/legacy-archive", "url": "/legacy-archive" } },
+    { "linha_fonte": 399, "ancora": "[0, 1, 2, 3, 4].map(kpiSkeleton)", "ocorrencia": 2, "alvo": { "rota": "/legacy-archive/access-log", "url": "/legacy-archive/access-log", "estado": "carregando" } }
+  ] },
+  "frontend/src/modules/patios/auction/pages/views/leiloes.shared.tsx": { "linhas": [
+    { "linha_fonte": 148, "ancora": "KPIS.map", "alvo": { "rota": "/patios/leiloes", "url": "/patios/leiloes" } }
+  ] },
+  "frontend/src/modules/patios/charges/components/GuiaDebitos.tsx": { "linhas": [
+    { "linha_fonte": 401, "ancora": "Todos os encargos", "alvo": { "rota": "/patios/processos/:processId", "url": "/patios/processos/demo" } }
+  ] },
+  "frontend/src/modules/patios/dashboard/components/PainelPatiosView.tsx": { "linhas": [
+    { "linha_fonte": 453, "ancora": "aria-hidden=\"true\"", "alvo": { "rota": "/patios/painel", "url": "/patios/painel", "estado": "carregando" } },
+    { "linha_fonte": 464, "ancora": "statistics.indicators", "alvo": { "rota": "/patios/painel", "url": "/patios/painel" } },
+    { "linha_fonte": 583, "ancora": "cardItems.map", "alvo": { "rota": "/patios/painel", "url": "/patios/painel" } }
+  ] },
+  "frontend/src/modules/patios/inspection-review/pages/ConferenciaVistoriasPage.tsx": { "linhas": [
+    { "linha_fonte": 268, "ancora": "entryPhotos.stored", "alvo": { "rota": "/patios/conferencia-vistorias", "url": "/patios/conferencia-vistorias" } }
+  ] },
+  "frontend/src/modules/patios/notifications/components/NotificacoesView.tsx": { "linhas": [
+    { "linha_fonte": 178, "ancora": "kpiSpecs(model)", "alvo": { "rota": "/patios/notificacoes", "url": "/patios/notificacoes" } }
+  ] },
+  "frontend/src/modules/patios/presentations/components/ApresentacoesView.tsx": { "linhas": [
+    { "linha_fonte": 46, "ancora": "BLOCKS.slice(0, 2)", "alvo": { "rota": "/patios/apresentacoes", "url": "/patios/apresentacoes" } }
+  ] },
+  "frontend/src/modules/patios/processes/components/ChecklistRunsPanel.tsx": { "linhas": [
+    { "linha_fonte": 669, "ancora": "Filtrar a lista de checklists", "alvo": { "rota": "/operations/checklists", "url": "/operations/checklists" } },
+    { "linha_fonte": 1225, "ancora": "Filtrar a lista de versões", "alvo": { "rota": "/administrator/checklists", "url": "/administrator/checklists" } }
+  ] },
+  "frontend/src/modules/patios/processes/components/VehicleLookupPanel.tsx": { "linhas": [
+    { "linha_fonte": 638, "ancora": "Suas consultas hoje", "alvo": { "rota": "/patios/processos/:processId", "url": "/patios/processos/demo" } },
+    { "linha_fonte": 663, "ancora": "consultas neste processo", "alvo": { "rota": "/patios/processos/:processId", "url": "/patios/processos/demo" } }
+  ] },
+  "frontend/src/modules/patios/processes/components/aparencias/ExitQueueViewA.tsx": { "aparencia": "A", "linhas": [
+    { "linha_fonte": 141, "ancora": "kpiRowClass(indicators.length", "alvo": { "rota": "/patios/processos", "url": "/patios/processos" } }
+  ] },
+  "frontend/src/modules/patios/processes/components/aparencias/ExitQueueViewC.tsx": { "aparencia": "C", "linhas": [
+    { "linha_fonte": 147, "ancora": "blocks.map", "alvo": { "rota": "/patios/processos", "url": "/patios/processos" } }
+  ] },
+  "frontend/src/modules/patios/processes/components/aparencias/ProcessoDossieViewB.tsx": { "aparencia": "B", "linhas": [
+    { "linha_fonte": 80, "ancora": "Dias no pátio", "alvo": { "rota": "/patios/processos/:processId", "url": "/patios/processos/demo" } }
+  ] },
+  "frontend/src/modules/patios/processes/components/aparencias/ProcessoDossieViewC.tsx": { "aparencia": "C", "linhas": [
+    { "linha_fonte": 103, "ancora": "Fotos obrigatórias", "alvo": { "rota": "/patios/processos/:processId", "url": "/patios/processos/demo" } }
+  ] },
+  "frontend/src/modules/patios/processes/components/aparencias/ProcessosViewA.tsx": { "aparencia": "A", "linhas": [
+    { "linha_fonte": 164, "ancora": "LIST_INDICATORS.map", "alvo": { "rota": "/patios/processos", "url": "/patios/processos" } }
+  ] },
+  "frontend/src/modules/patios/processes/components/aparencias/ProcessosViewB.tsx": { "aparencia": "B", "linhas": [
+    { "linha_fonte": 65, "ancora": "LIST_INDICATORS.map", "alvo": { "rota": "/patios/processos", "url": "/patios/processos" } }
+  ] },
+  "frontend/src/modules/patios/processes/components/aparencias/ProcessosViewC.tsx": { "aparencia": "C", "linhas": [
+    { "linha_fonte": 144, "ancora": "Confirmar entrada", "alvo": { "rota": "/patios/processos", "url": "/patios/processos" } }
+  ] },
+  "frontend/src/modules/patios/processes/pages/ProcessosPage.tsx": { "linhas": [
+    { "linha_fonte": 508, "ancora": "Sem proprietário", "alvo": { "rota": "/patios/processos", "url": "/patios/processos" } }
+  ] },
+  "frontend/src/modules/patios/yards/components/aparencias/PatiosViewA.tsx": { "aparencia": "A", "linhas": [
+    { "linha_fonte": 97, "ancora": "Pátios ativos", "alvo": { "rota": "/patios/patios", "url": "/patios/patios" } }
+  ] },
+  "frontend/src/modules/patios/yards/components/aparencias/PatiosViewB.tsx": { "aparencia": "B", "linhas": [
+    { "linha_fonte": 135, "ancora": "hasOccupancy ? 6 : 5", "alvo": { "rota": "/patios/patios", "url": "/patios/patios" } }
+  ] },
+  "frontend/src/modules/registry/authority-credentials/pages/AuthorityCredentialsPage.tsx": { "linhas": [
+    { "linha_fonte": 75, "ancora": "Suspensas", "alvo": { "rota": "/cadastros/credenciais-autoridade", "url": "/cadastros/credenciais-autoridade" } }
+  ] },
+  "frontend/src/modules/registry/branches/pages/FiliaisPage.tsx": { "linhas": [
+    { "linha_fonte": 277, "ancora": "Filiais ativas", "alvo": { "rota": "/cadastros/filiais", "url": "/cadastros/filiais" } }
+  ] },
+  "frontend/src/modules/registry/financial-institutions/pages/FinancialInstitutionsPage.tsx": { "linhas": [
+    { "linha_fonte": 99, "ancora": "aparecem na escolha do dossiê", "alvo": { "rota": "/cadastros/financeiras", "url": "/cadastros/financeiras" } }
+  ] },
+  "frontend/src/modules/registry/parties/pages/DuplicadasPage.tsx": { "linhas": [
+    { "linha_fonte": 140, "ancora": "Possivelmente duplicadas", "alvo": { "rota": "/cadastros/pessoas", "url": "/cadastros/pessoas" } }
+  ] },
+  "frontend/src/modules/registry/parties/pages/PessoasPage.tsx": { "linhas": [
+    { "linha_fonte": 40, "ancora": "Pessoas ativas", "alvo": { "rota": "/cadastros/pessoas", "url": "/cadastros/pessoas" } }
+  ] },
+  "frontend/src/modules/registry/teams/pages/EquipesPage.tsx": { "linhas": [
+    { "linha_fonte": 231, "ancora": "Usuários sem equipe", "alvo": { "rota": "/cadastros/equipes", "url": "/cadastros/equipes" } }
+  ] },
+  "frontend/src/modules/users/components/UsersAccessPanels.tsx": { "linhas": [
+    { "linha_fonte": 56, "ancora": "aria-busy=\"true\"", "alvo": { "rota": "/users", "url": "/users", "estado": "carregando" } },
+    { "linha_fonte": 89, "ancora": "Usuários cadastrados", "alvo": { "rota": "/users", "url": "/users" } },
+    { "linha_fonte": 251, "ancora": "Acessaram hoje", "alvo": { "rota": "/users", "url": "/users" } }
+  ] },
+  "frontend/src/modules/users/pages/AccessProfilesPage.tsx": { "linhas": [
+    { "linha_fonte": 617, "ancora": "height: 96", "alvo": { "rota": "/controle/usuarios/perfis", "url": "/controle/usuarios/perfis", "estado": "carregando" } },
+    { "linha_fonte": 660, "ancora": "Perfis no catálogo", "alvo": { "rota": "/controle/usuarios/perfis", "url": "/controle/usuarios/perfis" } }
+  ] },
+  "frontend/src/modules/work-orders/pages/views/work-orders.shared.tsx": { "linhas": [
+    { "linha_fonte": 404, "ancora": "OS abertas", "alvo": { "rota": "/work-orders", "url": "/work-orders" } }
+  ] }
+}

@@ -5,6 +5,7 @@
 // A guarda é `scripts/padrao-cards-census.mjs` (congelada neste bloco, só leitura). Estes testes
 // a exercitam através das funções exportadas e dos mesmos caminhos de arquivo reais do repositório.
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
@@ -141,6 +142,15 @@ const ROTAS_OBRIGATORIAS = [
   "/patios/patios",
 ];
 const MOTIVOS_EXCLUSAO = new Set(["sem-importador"]);
+const sha256 = (texto) => createHash("sha256").update(texto).digest("hex");
+
+function urlCasaComRota(url, rota) {
+  const padrao = rota
+    .split("/")
+    .map((segmento) => (segmento.startsWith(":") ? "[^/]+" : segmento.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")))
+    .join("/");
+  return new RegExp(`^${padrao}/?$`).test(url);
+}
 
 // Validador do manifesto `tests/fixtures/padrao-cards-alvos.json` (T-10).
 // Checagens (a)–(f): bidirecional censo×manifesto, balizas por linha_fonte+âNCora, rota/url,
@@ -179,15 +189,27 @@ function validarManifesto(manifesto, censo, rotasDoApp) {
       if (!registro.fonte.includes(alvo.ancora)) {
         erros.push({ codigo: "ancora", detalhe: `${arquivo}: âncora "${alvo.ancora}" ausente na fonte de L${alvo.linha_fonte}` });
       }
-      const repetida = doCenso.filter((r) => r.linha !== alvo.linha_fonte && r.fonte.includes(alvo.ancora));
-      if (repetida.length > 0) {
-        erros.push({ codigo: "ancora", detalhe: `${arquivo}: âncora "${alvo.ancora}" repetida em outra linha do mesmo arquivo` });
+      const grupoIdentico = doCenso.filter((r) => sha256(r.fonte) === sha256(registro.fonte));
+      const repetidaForaDoGrupo = doCenso.filter(
+        (r) => sha256(r.fonte) !== sha256(registro.fonte) && r.fonte.includes(alvo.ancora),
+      );
+      if (grupoIdentico.length > 1) {
+        const ordem = [...grupoIdentico].sort((a, b) => a.linha - b.linha);
+        const esperada = ordem.findIndex((r) => r.linha === registro.linha) + 1;
+        if (alvo.ocorrencia !== esperada) {
+          erros.push({ codigo: "ocorrencia", detalhe: `${arquivo}: L${registro.linha} exige ocorrencia ${esperada}` });
+        }
+        if (grupoIdentico.some((r) => !r.fonte.includes(alvo.ancora)) || repetidaForaDoGrupo.length > 0) {
+          erros.push({ codigo: "ancora", detalhe: `${arquivo}: âncora "${alvo.ancora}" não identifica só o grupo SHA ${sha256(registro.fonte)}` });
+        }
+      } else if (alvo.ocorrencia !== undefined || repetidaForaDoGrupo.length > 0) {
+        erros.push({ codigo: "ancora", detalhe: `${arquivo}: âncora "${alvo.ancora}" precisa ser exclusiva` });
       }
       // (c)
       if (!rotasDoApp.includes(alvo.alvo.rota)) {
         erros.push({ codigo: "rota-invalida", detalhe: `${arquivo}: rota ${alvo.alvo.rota}` });
       }
-      if (!alvo.alvo.url.startsWith(alvo.alvo.rota)) {
+      if (!urlCasaComRota(alvo.alvo.url, alvo.alvo.rota)) {
         erros.push({ codigo: "url-invalida", detalhe: `${arquivo}: url ${alvo.alvo.url} não casa com ${alvo.alvo.rota}` });
       }
       if (/\/(?:[A-Za-z0-9]+)View[ABC]\.tsx$/.test(arquivo) && !entrada.aparencia) {
@@ -315,6 +337,17 @@ test("T-07 — 30 amostras da guarda (grupos A–F)", async (t) => {
     assert.ok(Array.isArray(censo.linhas));
     assert.equal(censo.linhas.length, 3);
     for (const l of censo.linhas) assert.equal(l.forma, "L");
+  });
+
+  await t.test("E6 — subárvores idênticas exigem ocorrências ordenadas", () => {
+    const fonte = 'const A = () => (<>\n<div className="pat-kpi-row pat-kpi-row--3">igual</div>\n<div className="pat-kpi-row pat-kpi-row--3">igual</div>\n</>);';
+    const censo = censoDe({ "e6.tsx": fonte });
+    const [primeira, segunda] = censo.linhas;
+    const alvo = (linha_fonte, ocorrencia) => ({ linha_fonte, ancora: "igual", ocorrencia, alvo: { rota: "/r", url: "/r" } });
+    const correto = { "e6.tsx": { linhas: [alvo(primeira.linha, 1), alvo(segunda.linha, 2)] } };
+    assert.equal(validarManifesto(correto, censo, ["/r"]).some((e) => e.codigo === "ocorrencia"), false);
+    const trocado = { "e6.tsx": { linhas: [alvo(primeira.linha, 2), alvo(segunda.linha, 1)] } };
+    assert.ok(validarManifesto(trocado, censo, ["/r"]).some((e) => e.codigo === "ocorrencia"));
   });
 
   // ---- Grupo F — G5 via avaliarCss (mutações no CSS) ----
