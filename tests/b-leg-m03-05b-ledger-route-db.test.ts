@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
@@ -11,7 +12,8 @@ import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
 // B-LEG-M03-05 — fatia 05b-1-R2 (emenda 05b-R2-2112): o POST real da cobrança on-line grava o RETRATO DO LIVRO
 // (`impound_payment_ledgers` + partes + linha de `patio_charge_outbox`) no MESMO `tx` da intenção e da referência, SÓ com
 // um meio. Com 2 ou 3 meios a recusa é a da main (422 channel_disabled, porta não chamada, nada gravado): a
-// PERGUNTA-DONO-05b-1 segue aberta e nada aqui escolhe a cardinalidade. App real (`createApp`) com JWT, módulo de pátio
+// PERGUNTA-DONO-05b-1 segue aberta e nada aqui escolhe a cardinalidade. A MESMA cadeia do `createApp` (JSON, ator, portão de
+// módulo, router de cobrança on-line, conferida contra `src/app.ts` no início) com JWT, módulo de pátio
 // ligado e o serviço montado sobre o papel efêmero NOSUPERUSER NOBYPASSRLS; semeadura, gatilho de falha e contagens pela
 // conexão privilegiada do teste.
 
@@ -52,9 +54,12 @@ if (!connectionString) {
       assert.deepEqual(posture, [{ rolsuper: false, rolbypassrls: false }]);
       (globalThis as { prisma?: unknown }).prisma = role.client;
 
-      const [{ createApp }, { PrismaCoreSaasService }, { PrismaCoreSaasStore }, repositories, { signAccessToken }, { ROLE_PERMISSIONS }, paymentService, types] =
+      const [{ createImpoundPaymentRouter }, { attachAuthenticatedActor }, { createModuleGate }, { default: express }, { PrismaCoreSaasService }, { PrismaCoreSaasStore }, repositories, { signAccessToken }, { ROLE_PERMISSIONS }, paymentService, types] =
         await Promise.all([
-          import("../src/app.js"),
+          import("../src/modules/impound-payments/index.js"),
+          import("../src/modules/auth/middleware/authenticated-actor.middleware.js"),
+          import("../src/modules/navigation/module-gate.middleware.js"),
+          import("express"),
           import("../src/modules/core-saas/services/prisma-core-saas.service.js"),
           import("../src/modules/core-saas/store/prisma-core-saas.store.js"),
           import("../src/modules/core-saas/repositories/index.js"),
@@ -230,7 +235,22 @@ if (!connectionString) {
           new repositories.AuditLogRepository(admin),
         ),
       );
-      server = createApp(coreService, { resolveImpoundPaymentService: async () => scoped }).listen(0, "127.0.0.1");
+      // `src/app.ts` monta o router de cobrança on-line sem resolvedor injetado (guarda T-F01-COMPOSE): o teste reproduz a
+      // MESMA cadeia — JSON, ator + portão de módulo em /api/v1, ator + router — trocando só o resolvedor pelo serviço sobre o
+      // papel sem bypass. As três linhas são conferidas no fonte, para a réplica não divergir do app em silêncio.
+      const appSource = readFileSync(new URL("../src/app.ts", import.meta.url), "utf8");
+      for (const line of [
+        'app.use(express.json({ limit: "2mb" }));',
+        'app.use("/api/v1", attachAuthenticatedActor(), createModuleGate(service));',
+        'app.use("/api/v1", attachAuthenticatedActor(), createImpoundPaymentRouter());',
+      ]) {
+        assert.equal(appSource.split(line).length - 1, 1, `src/app.ts mudou a cadeia replicada: ${line}`);
+      }
+      const app = express();
+      app.use(express.json({ limit: "2mb" }));
+      app.use("/api/v1", attachAuthenticatedActor(), createModuleGate(coreService));
+      app.use("/api/v1", attachAuthenticatedActor(), createImpoundPaymentRouter(async () => scoped));
+      server = app.listen(0, "127.0.0.1");
       await new Promise<void>((resolve) => server!.once("listening", resolve));
       const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
       const post = async (token: string, processId: string, body: Record<string, unknown>) => {
@@ -402,6 +422,9 @@ if (!connectionString) {
           const actor = await newActor(t9, `papel-${key}`, key, { scope: "ORGANIZATION" });
           const response = await post(actor.token, absent, PIX);
           observed[key] = response.status;
+          // Status fora de {403, 404} leva o corpo ao diagnóstico (em máquina carregada, o RBAC persistente pode
+          // responder 500 AUTHORIZATION_CONTEXT_ERROR por tempo de transação: fail-closed, mas o teste nomeia).
+          if (response.status !== 403 && response.status !== 404) t.diagnostic(`T-SERP-09A ${key}: ${response.status} ${response.text}`);
           const passes = (grants[key] ?? []).includes("charging:online_payment") && (grants[key] ?? []).includes("screen:impound_online_payment");
           // Quem passa no RBAC chega ao serviço e recebe o 404 do processo inexistente; quem não passa, 403.
           expected[key] = passes ? 404 : 403;
