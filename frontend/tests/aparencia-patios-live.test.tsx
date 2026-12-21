@@ -339,6 +339,8 @@ const YARDS = [
 
 const YARD_CENTRO_DETAIL = {
   id: "yard-centro",
+  // B-PATIO-FILIAL-OBRIGATORIA: o pátio tem filial (o modal exige o campo).
+  branchId: "fil-1",
   name: "Pátio Centro",
   address: "Rua A, 10",
   capacityHint: 100,
@@ -660,6 +662,31 @@ test("A2 (grave): editar só o nome preserva CNPJ, IBGE, banco e coordenadas —
     await submitForm(form);
     assert.equal(patchBodies.length, 1, "um PATCH enviado");
     assert.deepEqual(patchBodies[0], { name: "Pátio Centro Renomeado" }, "o PATCH carrega SÓ o nome alterado — nada de document/bank/latitude null");
+  } finally {
+    await unmount();
+  }
+});
+
+// B-PATIO-FILIAL-OBRIGATORIA (A1 da junta do #1006): pátio legado SEM filial continua editável até a F2/F3.
+// A filial é obrigatória na criação; na edição de pátio cujo branchId atual é nulo, o modal avisa e não bloqueia.
+const legacyWithoutBranch: FetchOverride = (url, init) =>
+  init?.method === "GET" && /^\/yards\/yard-centro$/.test(url) ? json(200, { data: { ...YARD_CENTRO_DETAIL, branchId: null } }) : undefined;
+
+test("A1-filial: editar pátio legado sem filial chega ao PATCH (sem bloquear), com aviso e sem mandar branchId", async () => {
+  const { container, unmount } = await mount({ overrides: [legacyWithoutBranch] });
+  try {
+    await press(menuItem(container, "B · Analítica"));
+    const centro = rows(container).find((row) => text(row).includes("Pátio Centro"))!;
+    await press(centro);
+    const editBtn = elements(container, (el) => el.localName === "button" && text(el).includes("Editar pátio"))[0];
+    await press(editBtn);
+    assert.match(text(container), /Este pátio ainda não tem filial/, "o modal avisa que falta a filial");
+    const nameInput = elements(container, (el) => el.getAttribute("id") === "yard-field-name")[0];
+    await typeField(nameInput, "Pátio Centro Legado");
+    await submitForm(elements(container, (el) => el.localName === "form")[0]);
+    assert.doesNotMatch(text(container), /Informe a filial do pátio\./, "a edição do legado não é bloqueada pela filial");
+    assert.equal(patchBodies.length, 1, "um PATCH enviado (chegou ao updateYard)");
+    assert.deepEqual(patchBodies[0], { name: "Pátio Centro Legado" }, "o PATCH não manda branchId: o servidor preserva o nulo");
   } finally {
     await unmount();
   }

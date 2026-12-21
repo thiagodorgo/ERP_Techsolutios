@@ -34,17 +34,15 @@ class MobilePill extends StatelessWidget {
   final String label;
   final PillTone tone;
 
-  static (Color bg, Color fg) colorsFor(
-    PillTone tone, [
-    PsCores c = PsCores.claro,
-  ]) => switch (tone) {
-    PillTone.info => (c.informacaoFundo, c.informacao),
-    PillTone.scheduled || PillTone.warning => (c.atencaoFundo, c.atencao),
-    PillTone.done => (c.sucessoFundo, c.sucesso),
-    PillTone.danger => (c.erroFundo, c.erro),
-    PillTone.purple => (c.pendenteFundo, c.pendente),
-    PillTone.neutral => (c.superficie2, c.textoMudo),
-  };
+  static (Color bg, Color fg) colorsFor(PillTone tone, PsCores c) =>
+      switch (tone) {
+        PillTone.info => (c.informacaoFundo, c.informacao),
+        PillTone.scheduled || PillTone.warning => (c.atencaoFundo, c.atencao),
+        PillTone.done => (c.sucessoFundo, c.sucesso),
+        PillTone.danger => (c.erroFundo, c.erro),
+        PillTone.purple => (c.pendenteFundo, c.pendente),
+        PillTone.neutral => (c.superficie2, c.textoMudo),
+      };
 
   @override
   Widget build(BuildContext context) {

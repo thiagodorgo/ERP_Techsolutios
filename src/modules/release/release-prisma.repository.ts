@@ -287,8 +287,14 @@ export class PrismaReleaseRepository implements ReleaseRepository {
       where: { tenant_id: input.tenantId, actor_user_id: input.actorUserId ?? null, client_action_id: input.clientActionId },
     });
     if (existingReversal) {
-      if (existingReversal.request_hash === input.requestHash) return this.revertReplayView(input.tenantId, existingReversal.release_id);
-      throw new ReleaseError(409, "RELEASE_CONFLICT", "revert_client_action_payload_mismatch", "The client action was already used with different data.");
+      const replayRelease = await this.client.impoundRelease.findFirst({
+        where: { tenant_id: input.tenantId, id: existingReversal.release_id },
+        select: { process_id: true },
+      });
+      if (existingReversal.request_hash !== input.requestHash || replayRelease?.process_id !== input.processId) {
+        throw new ReleaseError(409, "RELEASE_CONFLICT", "revert_client_action_payload_mismatch", "The client action was already used with different data.");
+      }
+      return this.revertReplayView(input.tenantId, existingReversal.release_id);
     }
     if (locked.status !== input.expectedFrom) {
       throw new ReleaseError(409, "RELEASE_CONFLICT", "concurrent_custody_append", "The custody process changed concurrently; retry.");
@@ -336,6 +342,7 @@ export class PrismaReleaseRepository implements ReleaseRepository {
         VALUES (${input.tenantId}::uuid, ${input.releaseId}::uuid, ${decisionId}::uuid, 'REVOKED', ${input.actorCredentialId ?? null}::uuid, ${input.actorUserId ?? null}::uuid, ${input.clientActionId}::uuid, ${input.requestHash}, ${input.reason}, ${input.reference}, ${input.occurredAt})
       `;
     } catch (error) {
+      if (isActorActionUniqueViolation(error)) throw new ReleaseError(409, "RELEASE_CONFLICT", "revert_client_action_payload_mismatch", "The client action was already used with different data.");
       if (isUniqueViolation(error)) {
         throw new ReleaseError(409, "RELEASE_CONFLICT", "release_already_revoked", "This authority decision has already been revoked.");
       }
@@ -1000,6 +1007,25 @@ function isUniqueViolation(error: unknown): boolean {
     haystack.includes("impound_releases_active_release_key") ||
     haystack.includes("custody_events_tenant_id_process_id_seq_key")
   );
+}
+
+function isActorActionUniqueViolation(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) return false;
+  const record = error as {
+    readonly message?: unknown;
+    readonly meta?: {
+      readonly message?: unknown;
+      readonly code?: unknown;
+      readonly driverAdapterError?: { readonly cause?: { readonly originalMessage?: unknown } };
+    };
+  };
+  const haystack = [
+    record.message,
+    record.meta?.message,
+    record.meta?.code,
+    record.meta?.driverAdapterError?.cause?.originalMessage,
+  ].map(String).join(" ");
+  return haystack.includes("release_authority_reversals_tenant_actor_action_key");
 }
 
 function compact<T extends Record<string, unknown>>(input: T): Partial<T> {

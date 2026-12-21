@@ -11,6 +11,7 @@ import { useScreenAppearance } from "../../../appearance/useScreenAppearance";
 import { DossieLink, NotificacoesView, NotificationAnomalyNotice, type NotificacoesViewModel } from "../components/NotificacoesView";
 import { NotificationActions } from "../components/NotificationActions";
 import { NotificationDispatchPanel } from "../components/NotificationDispatchPanel";
+import { RegisterPerformedNotificationButton } from "../components/RegisterPerformedNotificationModal";
 import { dueLabel, formatInstantDate, isQueueTarget, queueAvailabilityMessage, queueSituationLabel, readTarget, STATUS_TONES, vehicleLabel } from "../notifications.adapter";
 import type { NotificationsTarget, ToNotifyItem, TrailItem } from "../notifications.types";
 import { useNotificationQueues } from "../useNotificationQueues";
@@ -137,7 +138,10 @@ export function NotificacoesPage() {
     );
   };
 
-  const renderQueueDetail = (item: ToNotifyItem) => (
+  const renderQueueDetail = (item: ToNotifyItem) => {
+    const isUnmaterializedOwner = item.kind === "OWNER_INITIAL" && !item.notificationId;
+    const showPerformedAction = canNotify && isUnmaterializedOwner;
+    return (
     <div className="pat-ab-detail-content">
       <div className="pat-ab-detail-grid">
         <div className="pat-ab-detail-col">
@@ -156,6 +160,8 @@ export function NotificacoesPage() {
       <NotificationAnomalyNotice item={item} />
       {item.notificationId && item.notificationStatus === "DUE" && canNotify ? (
         <NotificationActions context={context} processId={item.processId} notificationId={item.notificationId} kind={item.kind} preferredChannel={queue.preferredChannel} onDone={afterAction} />
+      ) : showPerformedAction ? (
+        <RegisterPerformedNotificationButton context={context} processId={item.processId} preferredChannel={queue.preferredChannel} onDone={afterAction} />
       ) : !item.notificationId ? (
         <p className="pat-ab-detail-note">{queueAvailabilityMessage(item)}</p>
       ) : null}
@@ -163,7 +169,8 @@ export function NotificacoesPage() {
         <DossieLink processId={item.processId} />
       </div>
     </div>
-  );
+    );
+  };
 
   const trailProperties = (item: TrailItem) => (
     <div className="nt-props">
@@ -173,6 +180,7 @@ export function NotificacoesPage() {
         </div>
         <Field label="Prazo">{formatInstantDate(item.dueAt)}</Field>
         <Field label="Emitida">{`${formatInstantDate(item.issuedAt)}${item.channelLabel ? ` · ${item.channelLabel}` : ""}`}</Field>
+        <Field label="Registrada">{formatInstantDate(item.createdAt)}</Field>
         {item.issueNote ? <Field label="Observação">{item.issueNote}</Field> : null}
       </div>
       <div className="nt-props__g">

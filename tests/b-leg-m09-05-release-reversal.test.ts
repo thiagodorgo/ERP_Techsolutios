@@ -257,6 +257,48 @@ test("T-05b auto-reversão: o próprio aprovador é recusado (409 release_author
   );
 });
 
+test("T-N1M memória: mesmo client_action_id em outro processo → 409 revert_client_action_payload_mismatch, sem escrita", async () => {
+  const tenantId = await reset();
+  const firstProcess = await makeActiveProcess(tenantId);
+  const secondProcess = await makeActiveProcess(tenantId);
+  await approveRelease(tenantId, firstProcess.processId);
+  await approveRelease(tenantId, secondProcess.processId);
+  const release = createMemoryReleaseService();
+  const revoker = actor(tenantId, randomUUID());
+  const clientActionId = randomUUID();
+  const body = { reason: "Reanálise", reference: "OF-M0105B", client_action_id: clientActionId };
+
+  await release.revert(revoker, firstProcess.processId, body);
+  await assert.rejects(
+    release.revert(revoker, secondProcess.processId, body),
+    (error: unknown) => (error as { statusCode?: number; reason?: string }).statusCode === 409
+      && (error as { reason?: string }).reason === "revert_client_action_payload_mismatch",
+  );
+  assert.equal(getMemoryReleaseRepositoryForTests().readReversalsForTests().length, 1);
+});
+
+test("T-N1MC memória: duas reversões concorrentes com o mesmo client_action_id gravam uma só", async () => {
+  const tenantId = await reset();
+  const firstProcess = await makeActiveProcess(tenantId);
+  const secondProcess = await makeActiveProcess(tenantId);
+  await approveRelease(tenantId, firstProcess.processId);
+  await approveRelease(tenantId, secondProcess.processId);
+  const release = createMemoryReleaseService();
+  const revoker = actor(tenantId, randomUUID());
+  const clientActionId = randomUUID();
+  const body = { reason: "Reanálise", reference: "OF-M0105B", client_action_id: clientActionId };
+
+  const settled = await Promise.allSettled([
+    release.revert(revoker, firstProcess.processId, body),
+    release.revert(revoker, secondProcess.processId, body),
+  ]);
+  assert.equal(settled.filter((item) => item.status === "fulfilled").length, 1);
+  const rejected = settled.find((item): item is PromiseRejectedResult => item.status === "rejected");
+  assert.ok(rejected);
+  assert.equal((rejected.reason as { reason?: string }).reason, "revert_client_action_payload_mismatch");
+  assert.equal(getMemoryReleaseRepositoryForTests().readReversalsForTests().length, 1);
+});
+
 test("T-07 reimpressão do documento sem novo ato, conservando autoria e referência", async () => {
   const tenantId = await reset();
   const workOrders = new InMemoryWorkOrderRepository();
