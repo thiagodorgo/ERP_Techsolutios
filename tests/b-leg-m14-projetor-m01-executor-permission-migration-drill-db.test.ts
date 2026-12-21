@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 const migration = new URL(
-  "../prisma/migrations/20261220200000_m14_projetor_legacy_import_run_tenant_admin/migration.sql",
+  "../prisma/migrations/20261221200000_m14_projetor_legacy_import_run_tenant_admin/migration.sql",
   import.meta.url,
 );
 
