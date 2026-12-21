@@ -4,6 +4,7 @@ import "dotenv/config";
 
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { Readable } from "node:stream";
 import test from "node:test";
 
 import type { PrismaClient } from "@prisma/client";
@@ -12,6 +13,9 @@ import { createPrismaClient } from "../src/database/pg-connection.js";
 import { withTenantRls } from "../src/database/rls.js";
 import { PrismaAuctionLotDispatchRepository } from "../src/modules/auction/auction-lot-dispatch-prisma.repository.js";
 import { AuctionLotDispatchService } from "../src/modules/auction/auction-lot-dispatch.service.js";
+import { issueLotLink } from "../src/modules/auction/auction-lot-link.js";
+import { FakeAuctionLotMailer } from "../src/modules/auction/auction-lot-mailer.js";
+import { createAuctionLotDispatchPrepareJobHandler, createAuctionLotDispatchSendJobHandler } from "../src/modules/auction/auction-lot-send.job.js";
 import {
   cleanupIdentityFixture,
   createEphemeralRole,
@@ -128,7 +132,136 @@ async function seedLot(admin: PrismaClient, tenantId: string, eventId: string, p
   );
 }
 
-test("B-LEG-M06-09 T-01 · criar dispatch é atômico; segundo dispatch do mesmo par deixa zero linha nova", async () => {
+test("cópia usa a permissão efetiva persistente dentro do recorte", async () => {
+  const admin = createPrismaClient(connectionString!);
+  const role = await createEphemeralRole(admin, connectionString!);
+  const orgs: OrgFixture[] = [];
+  try {
+    const org = await createOrgWithUser(admin, {
+      name: "Org cópia persistente",
+      slug: `lot-copy-${randomUUID().slice(0, 8)}`,
+      email: `lot-copy-owner-${randomUUID().slice(0, 8)}@test.invalid`,
+      password: "P@ssw0rd-copy",
+    });
+    orgs.push(org);
+    const branchA = await seedBranch(admin, org.tenantId, `CA${randomUUID().slice(0, 4)}`);
+    const branchB = await seedBranch(admin, org.tenantId, `CB${randomUUID().slice(0, 4)}`);
+    const permission = await admin.permission.findUniqueOrThrow({ where: { key: "auction:send_lot" } });
+
+    const addUser = async (
+      label: string,
+      roleKey: string,
+      scope: "ORGANIZATION" | "BRANCH",
+      branchId?: string,
+      grantByRole = false,
+    ) => {
+      const assignedRole = await admin.role.findFirst({
+        where: { key: roleKey, OR: [{ tenant_id: null }, { tenant_id: org.tenantId }] },
+        orderBy: { tenant_id: "desc" },
+      }) ?? await admin.role.create({
+        data: { tenant_id: org.tenantId, key: roleKey, name: `Papel ${roleKey}`, scope: "tenant" },
+      });
+      if (grantByRole) {
+        await admin.rolePermission.upsert({
+          where: { role_id_permission_id: { role_id: assignedRole.id, permission_id: permission.id } },
+          create: { role_id: assignedRole.id, permission_id: permission.id },
+          update: {},
+        });
+      }
+      const user = await admin.user.create({
+        data: {
+          tenant_id: org.tenantId,
+          name: `Cópia ${label}`,
+          email: `copy-${label}-${randomUUID().slice(0, 8)}@test.invalid`,
+          status: "active",
+        },
+      });
+      await admin.userRoleAssignment.create({ data: { tenant_id: org.tenantId, user_id: user.id, role_id: assignedRole.id } });
+      await admin.userAccessScope.create({
+        data: {
+          tenant_id: org.tenantId,
+          user_id: user.id,
+          scope_type: scope,
+          branch_id: scope === "BRANCH" ? branchId : null,
+          created_by: org.userId,
+          updated_by: org.userId,
+        },
+      });
+      return user;
+    };
+
+    const expected: string[] = [];
+    for (const roleKey of [
+      "tenant_admin",
+      "manager",
+      "legacy_unit_manager",
+      "legacy_unit_authority_manager",
+      "legacy_yard_supervisor",
+    ]) {
+      const user = await addUser(roleKey, roleKey, "BRANCH", branchA, true);
+      expected.push(user.email.toLowerCase());
+    }
+
+    const individual = await addUser("individual", "field_technician", "ORGANIZATION");
+    await admin.userPermissionGrant.create({
+      data: {
+        tenant_id: org.tenantId,
+        user_id: individual.id,
+        permission_id: permission.id,
+        effect: "allow",
+        expires_at: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+        reason: "teste de permissão efetiva",
+        created_by: org.userId,
+        updated_by: org.userId,
+      },
+    });
+    expected.push(individual.email.toLowerCase());
+
+    const denied = await addUser("denied", "manager", "ORGANIZATION");
+    await admin.userPermissionGrant.create({
+      data: {
+        tenant_id: org.tenantId,
+        user_id: denied.id,
+        permission_id: permission.id,
+        effect: "deny",
+        reason: "teste deny vence",
+        created_by: org.userId,
+        updated_by: org.userId,
+      },
+    });
+
+    const platform = await addUser("platform", "platform_admin", "ORGANIZATION");
+    await admin.userPermissionGrant.create({
+      data: {
+        tenant_id: org.tenantId,
+        user_id: platform.id,
+        permission_id: permission.id,
+        effect: "allow",
+        expires_at: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+        reason: "teste plataforma sem fonte org-role",
+        created_by: org.userId,
+        updated_by: org.userId,
+      },
+    });
+    await addUser("other-branch", "manager", "BRANCH", branchB);
+
+    const repository = new PrismaAuctionLotDispatchRepository(role.client);
+    assert.deepEqual(
+      await repository.listAuthorizedCopyEmails(org.tenantId, branchA),
+      expected.sort(),
+      "cinco papéis + allow individual entram; deny, plataforma e outro pátio ficam fora",
+    );
+  } finally {
+    for (const org of orgs) await admin.userPermissionGrant.deleteMany({ where: { tenant_id: org.tenantId } });
+    for (const org of orgs) await admin.userAccessScope.deleteMany({ where: { tenant_id: org.tenantId } });
+    await role.drop();
+    await cleanupDomain(admin, orgs.map((o) => o.tenantId));
+    await cleanupIdentityFixture(admin, orgs.map((o) => o.tenantId));
+    await admin.$disconnect();
+  }
+});
+
+test("segundo dispatch do mesmo par responde 409 sem escrita", async () => {
   const admin = createPrismaClient(connectionString!);
   const role = await createEphemeralRole(admin, connectionString!);
   const orgs: OrgFixture[] = [];
@@ -146,16 +279,9 @@ test("B-LEG-M06-09 T-01 · criar dispatch é atômico; segundo dispatch do mesmo
     const auctioneerId = await seedAuctioneer(admin, org.tenantId, org.userId, "Leiloeiro T-01", "leiloeiro-t01@test.invalid");
 
     const repo = new PrismaAuctionLotDispatchRepository(role.client);
-    const input = {
-      tenantId: org.tenantId,
-      branchId: null as string | null,
-      eventId,
-      auctioneerId,
-      recipientEmail: "leiloeiro-t01@test.invalid",
-      actorId: org.userId,
-    };
-
-    const first = await repo.createDispatch(input);
+    const service = new AuctionLotDispatchService(repo, { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }] });
+    const actor = { tenantId: org.tenantId, userId: org.userId };
+    const first = await service.create(actor, eventId, { auctioneer_id: auctioneerId });
     assert.ok(first.id, "primeiro dispatch cria o cabeçalho");
 
     const count1 = await dispatchCounts(role.client, org.tenantId, eventId);
@@ -164,12 +290,10 @@ test("B-LEG-M06-09 T-01 · criar dispatch é atômico; segundo dispatch do mesmo
     // CA-01: mesmo par (evento, leiloeiro) repete o idempotency_key do outbox → único → falha e
     // a transação inteira volta: ZERO linha nova de header/item/outbox.
     await assert.rejects(
-      () => repo.createDispatch(input),
-      (error: unknown) => {
-        const message = String((error as { message?: string }).message ?? error);
-        return message.includes("P2002") || message.includes("unique") || message.includes("duplicate") || message.includes("Unique");
-      },
-      "segundo dispatch do mesmo par deve violar a unicidade do outbox",
+      () => service.create(actor, eventId, { auctioneer_id: auctioneerId }),
+      (error: unknown) => (error as { reason?: string; statusCode?: number }).reason === "lot_dispatch_already_exists"
+        && (error as { statusCode?: number }).statusCode === 409,
+      "segundo dispatch do mesmo par deve responder 409",
     );
 
     const count2 = await dispatchCounts(role.client, org.tenantId, eventId);
@@ -235,3 +359,163 @@ test("B-LEG-M06-09 T-10 · pátio alheio e organização alheia respondem 404 se
     await admin.$disconnect();
   }
 });
+
+test("SENT só depois do aceite e erro deixa FAILED", async () => {
+  const admin = createPrismaClient(connectionString!);
+  const role = await createEphemeralRole(admin, connectionString!);
+  const orgs: OrgFixture[] = [];
+  try {
+    const org = await createOrgWithUser(admin, {
+      name: "Org envio", slug: `lot-send-${randomUUID().slice(0, 8)}`,
+      email: `lot-send-${randomUUID().slice(0, 8)}@test.invalid`, password: "P@ssw0rd-send",
+    });
+    orgs.push(org);
+    const eventId = await seedEvent(admin, org.tenantId, org.userId, null, "Leilão envio");
+    const auctioneerId = await seedAuctioneer(admin, org.tenantId, org.userId, "Leiloeiro envio", "leiloeiro-send@test.invalid");
+    const dispatchRows = await admin.$queryRawUnsafe<Array<{ id: string }>>(
+      `INSERT INTO auction_lot_dispatches
+         (tenant_id,event_id,auctioneer_id,recipient_email,status,artifact_ref,created_by,updated_by)
+       VALUES ($1::uuid,$2::uuid,$3::uuid,'leiloeiro-send@test.invalid','READY','opaque/v1.zip',$4::uuid,$4::uuid)
+       RETURNING id`, org.tenantId, eventId, auctioneerId, org.userId,
+    );
+    const dispatchId = dispatchRows[0].id;
+    const repository = new PrismaAuctionLotDispatchRepository(role.client);
+
+    const first = await createAttempt(repository, org.tenantId, org.userId, dispatchId, false);
+    const successMailer = new FakeAuctionLotMailer();
+    await createAuctionLotDispatchSendJobHandler({ client: role.client, mailer: successMailer })(
+      { attempt_id: first.attemptId }, job(org.tenantId, first.attemptId),
+    );
+    assert.equal(successMailer.messages.length, 1);
+    assert.deepEqual(await attemptState(role.client, org.tenantId, dispatchId), { dispatch: "SENT", attempt: "SENT", activeTokens: 2 });
+
+    const second = await createAttempt(repository, org.tenantId, org.userId, dispatchId, true);
+    const failureMailer = new FakeAuctionLotMailer(new Error("smtp_rejected_550"));
+    await assert.rejects(
+      () => createAuctionLotDispatchSendJobHandler({ client: role.client, mailer: failureMailer })(
+        { attempt_id: second.attemptId }, job(org.tenantId, second.attemptId),
+      ),
+      /smtp_rejected_550/,
+    );
+    assert.deepEqual(await attemptState(role.client, org.tenantId, dispatchId), { dispatch: "FAILED", attempt: "FAILED", activeTokens: 0 });
+    const artifact = await withTenantRls(role.client, org.tenantId, (tx) => tx.$queryRawUnsafe<Array<{ artifact_ref: string }>>(
+      `SELECT artifact_ref FROM auction_lot_dispatches WHERE id=$1::uuid`, dispatchId,
+    ));
+    assert.equal(artifact[0].artifact_ref, "opaque/v1.zip", "falha SMTP não apaga o ZIP");
+  } finally {
+    await role.drop();
+    await cleanupDomain(admin, orgs.map((o) => o.tenantId));
+    await cleanupIdentityFixture(admin, orgs.map((o) => o.tenantId));
+    await admin.$disconnect();
+  }
+});
+
+test("dispatch só fica READY com artefato verificado", async () => {
+  const admin = createPrismaClient(connectionString!);
+  const role = await createEphemeralRole(admin, connectionString!);
+  const orgs: OrgFixture[] = [];
+  try {
+    const org = await createOrgWithUser(admin, {
+      name: "Org preparo", slug: `lot-prepare-${randomUUID().slice(0, 8)}`,
+      email: `lot-prepare-${randomUUID().slice(0, 8)}@test.invalid`, password: "P@ssw0rd-prepare",
+    });
+    orgs.push(org);
+    const eventId = await seedEvent(admin, org.tenantId, org.userId, null, "Leilão preparo");
+    const profileId = await seedProfile(admin, org.tenantId);
+    const processId = await seedProcess(admin, org.tenantId, profileId);
+    await seedLot(admin, org.tenantId, eventId, processId, org.userId, "0001");
+    const auctioneerId = await seedAuctioneer(admin, org.tenantId, org.userId, "Leiloeiro preparo", "prepare@test.invalid");
+    const repository = new PrismaAuctionLotDispatchRepository(role.client);
+    const created = await repository.createDispatch({
+      tenantId: org.tenantId, branchId: null, eventId, auctioneerId,
+      recipientEmail: "prepare@test.invalid", actorId: org.userId,
+    });
+    let storedBytes = 0;
+    const failingStore = {
+      retention: "permanent" as const,
+      put: async (input: { bytes: number }) => { storedBytes = input.bytes; return { ref: `${created.id}/v1.zip` }; },
+      head: async () => { throw new Error("head_failed"); },
+      open: async () => Readable.from([]),
+      assertPermanentRetention: async () => undefined,
+    };
+    await assert.rejects(
+      () => createAuctionLotDispatchPrepareJobHandler({ client: role.client, store: failingStore })(
+        { dispatch_id: created.id }, prepareJob(org.tenantId, created.id),
+      ),
+      /head_failed/,
+    );
+    assert.ok(storedBytes > 0);
+    assert.deepEqual(await dispatchArtifactState(role.client, org.tenantId, created.id), { status: "PREPARING", artifactRef: null });
+
+    const verifiedStore = { ...failingStore, head: async () => ({ bytes: storedBytes }) };
+    await createAuctionLotDispatchPrepareJobHandler({ client: role.client, store: verifiedStore })(
+      { dispatch_id: created.id }, prepareJob(org.tenantId, created.id),
+    );
+    assert.deepEqual(await dispatchArtifactState(role.client, org.tenantId, created.id), { status: "READY", artifactRef: `${created.id}/v1.zip` });
+  } finally {
+    await role.drop();
+    await cleanupDomain(admin, orgs.map((o) => o.tenantId));
+    await cleanupIdentityFixture(admin, orgs.map((o) => o.tenantId));
+    await admin.$disconnect();
+  }
+});
+
+async function createAttempt(
+  repository: PrismaAuctionLotDispatchRepository,
+  tenantId: string,
+  actorId: string,
+  dispatchId: string,
+  resend: boolean,
+) {
+  const now = new Date();
+  const downloadId = randomUUID();
+  const confirmId = randomUUID();
+  const [download, confirm] = await Promise.all([
+    issueLotLink({ tenantId, tokenId: downloadId, kind: "DOWNLOAD", now }),
+    issueLotLink({ tenantId, tokenId: confirmId, kind: "CONFIRM", now }),
+  ]);
+  return repository.createSendAttempt({
+    tenantId, dispatchId, actorId, senderEmail: "leilao@test.invalid", ccEmails: [], subject: "Lote",
+    downloadToken: { id: downloadId, hash: download.nonceHash, expiresAt: download.expiresAt },
+    confirmToken: { id: confirmId, hash: confirm.nonceHash, expiresAt: confirm.expiresAt },
+    resend,
+  });
+}
+
+function job(tenantId: string, attemptId: string) {
+  const now = new Date().toISOString();
+  return {
+    id: randomUUID(), name: "auction.lot-dispatch.send" as const, payload: { attempt_id: attemptId },
+    status: "processing" as const, attempts: 1, maxAttempts: 3, backoffMs: 1000,
+    tenantId, correlationId: randomUUID(), runAfter: now, createdAt: now, updatedAt: now,
+  };
+}
+
+function prepareJob(tenantId: string, dispatchId: string) {
+  const now = new Date().toISOString();
+  return {
+    id: randomUUID(), name: "auction.lot-dispatch.prepare" as const, payload: { dispatch_id: dispatchId },
+    status: "processing" as const, attempts: 1, maxAttempts: 3, backoffMs: 1000,
+    tenantId, correlationId: randomUUID(), runAfter: now, createdAt: now, updatedAt: now,
+  };
+}
+
+async function dispatchArtifactState(client: PrismaClient, tenantId: string, dispatchId: string) {
+  const rows = await withTenantRls(client, tenantId, (tx) => tx.$queryRawUnsafe<Array<{ status: string; artifact_ref: string | null }>>(
+    `SELECT status,artifact_ref FROM auction_lot_dispatches WHERE id=$1::uuid`, dispatchId,
+  ));
+  return { status: rows[0].status, artifactRef: rows[0].artifact_ref };
+}
+
+async function attemptState(client: PrismaClient, tenantId: string, dispatchId: string) {
+  return withTenantRls(client, tenantId, async (tx) => {
+    const rows = await tx.$queryRawUnsafe<Array<{ dispatch: string; attempt: string; active_tokens: number }>>(
+      `SELECT d.status AS dispatch,a.status AS attempt,
+              (SELECT count(*)::int FROM auction_lot_dispatch_tokens t WHERE t.dispatch_id=d.id AND t.revoked_at IS NULL) AS active_tokens
+         FROM auction_lot_dispatches d
+         JOIN auction_lot_dispatch_attempts a ON a.dispatch_id=d.id
+        WHERE d.id=$1::uuid ORDER BY a.attempt_no DESC LIMIT 1`, dispatchId,
+    );
+    return { dispatch: rows[0].dispatch, attempt: rows[0].attempt, activeTokens: rows[0].active_tokens };
+  });
+}

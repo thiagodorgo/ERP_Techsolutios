@@ -57,6 +57,14 @@ const PRESIGN_ONLY: Readonly<Record<string, readonly string[]>> = {
   "modules/legacy-import/media/legacy-media-multipart-upload.ts": ["UploadPartCommand"],
 };
 
+/** B-GRV-LEILAO-ENVIO-SEGURO: exceção nominal para o ZIP GERADO pelo servidor, nunca recebido de upload.
+ * O job só materializa o stream do `archiver` na área de staging configurada; o store é a única fronteira que
+ * persiste esse mesmo arquivo no provedor local ou S3. A C5d trava arquivos e operações exatas. */
+const GENERATED_ARTIFACT_WRITES: Readonly<Record<string, readonly string[]>> = {
+  "modules/auction/auction-lot-artifact-store.ts": ["createWriteStream(", "PutObjectCommand"],
+  "modules/auction/auction-lot-send.job.ts": ["createWriteStream("],
+};
+
 const WRITE_PATTERNS = [
   "writeFile(",
   "writeFileSync(",
@@ -187,6 +195,7 @@ test("C5 censo: padrões de ESCRITA em src/** só nos 3 escritores (tripwire de 
     for (const file of filesMatching(files, pattern)) {
       if ((WRITER_ALLOWLIST as readonly string[]).includes(file)) continue;
       if (PRESIGN_ONLY[file]?.includes(pattern)) continue;
+      if (GENERATED_ARTIFACT_WRITES[file]?.includes(pattern)) continue;
       offenders.push(`${file} (${pattern})`);
     }
   }
@@ -203,6 +212,24 @@ test("C5b censo: a allowlist de escritores tem exatamente 3 arquivos, e todos ex
   assert.equal(WRITER_ALLOWLIST.length, 3);
   for (const writer of WRITER_ALLOWLIST) {
     assert.ok(known.has(writer), `escritor da allowlist não existe mais: ${writer}`);
+  }
+});
+
+test("C5d censo: a exceção do ZIP gerado é nominal e só cobre staging + store", async () => {
+  const files = await sourceFiles();
+  const known = new Map(files.map((file) => [file.relativePath, file.code]));
+  assert.deepEqual(Object.keys(GENERATED_ARTIFACT_WRITES).sort(), [
+    "modules/auction/auction-lot-artifact-store.ts",
+    "modules/auction/auction-lot-send.job.ts",
+  ]);
+  for (const [file, patterns] of Object.entries(GENERATED_ARTIFACT_WRITES)) {
+    const code = known.get(file);
+    assert.ok(code, `escritor gerado existe: ${file}`);
+    for (const pattern of patterns) assert.ok(code.includes(pattern), `${file}: operação esperada ${pattern}`);
+    for (const pattern of WRITE_PATTERNS) {
+      if (patterns.includes(pattern)) continue;
+      assert.equal(code.includes(pattern), false, `${file}: operação não autorizada ${pattern}`);
+    }
   }
 });
 
