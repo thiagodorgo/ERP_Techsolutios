@@ -18,7 +18,7 @@ import "dotenv/config";
 
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import type { Server } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -42,6 +42,20 @@ function countFiles(dir: string): number {
   return total;
 }
 
+// Limpeza no padrão aceito do repositório (tests/agents-mirror-guard.test.ts: "Teardown ESCOPADO ao
+// diretório criado pelo próprio caso (mkdtempSync), jamais um alvo largo"): só remove o diretório que
+// ESTE caso criou sob tmpdir() com o prefixo do caso — qualquer outro caminho (montado, largo ou
+// inexistente) é recusado SEM apagar.
+function removeScopedDir(dir: string, prefixo: string): void {
+  const alvo = realpathSync(dir); // lança ENOENT se o caminho não existe — nada é apagado
+  const base = `${realpathSync(tmpdir())}${path.sep}`;
+  assert.ok(
+    alvo.startsWith(base) && path.basename(alvo).startsWith(prefixo),
+    `teardown recusado: "${dir}" não é um diretório criado por este caso sob tmpdir com o prefixo "${prefixo}"`,
+  );
+  rmSync(alvo, { recursive: true, force: true });
+}
+
 if (!connectionString) {
   test("B-SEG-FILIAL-ESCRITA · CA-06 no PostgreSQL requer DATABASE_URL", { skip: "Defina DATABASE_URL para os testes -db." });
 } else {
@@ -59,7 +73,7 @@ if (!connectionString) {
     if (server) await closeServer(server);
     await role?.drop();
     await admin?.$disconnect();
-    rmSync(storageDir, { recursive: true, force: true });
+    removeScopedDir(storageDir, "b-seg-filial-escrita-db-");
   });
 
   const call = async (token: string, method: string, pathName: string, body?: Record<string, unknown> | FormData): Promise<Reply> => {
@@ -241,4 +255,77 @@ if (!connectionString) {
     assert.equal(afterCounts.files, before.files, "nenhum arquivo novo nem apagado");
     assert.deepEqual(await readsOf(seed.tokenA), readsBefore, "as 4 leituras do ator da organização A não mudaram");
   });
+
+  // Teardown de banco (B-GRV-TESTES-1040): o teste apaga no fim TODAS as organizações que semeia —
+  // contagem SQL antes e depois nas 9 tabelas semeadas (tenants, users, roles, user_role_assignments,
+  // user_permission_grants, user_access_scopes, branches, yards, attachments) mais audit_logs, que o
+  // app real grava durante os casos — resíduo zero. Ordem segura de FK (exemplares do repositório:
+  // tests/branch-logo-org-member-db.test.ts e tests/b-grave-hier-atribui-admin-db.test.ts).
+  const residue = async (): Promise<number> => {
+    const [row] = (await admin.$queryRawUnsafe(
+      `SELECT (
+         (SELECT count(*) FROM tenants WHERE id = ANY($1::uuid[])) +
+         (SELECT count(*) FROM users WHERE tenant_id = ANY($1::uuid[])) +
+         (SELECT count(*) FROM roles WHERE tenant_id = ANY($1::uuid[])) +
+         (SELECT count(*) FROM user_role_assignments WHERE tenant_id = ANY($1::uuid[])) +
+         (SELECT count(*) FROM user_permission_grants WHERE tenant_id = ANY($1::uuid[])) +
+         (SELECT count(*) FROM user_access_scopes WHERE tenant_id = ANY($1::uuid[])) +
+         (SELECT count(*) FROM branches WHERE tenant_id = ANY($1::uuid[])) +
+         (SELECT count(*) FROM yards WHERE tenant_id = ANY($1::uuid[])) +
+         (SELECT count(*) FROM attachments WHERE tenant_id = ANY($1::uuid[])) +
+         (SELECT count(*) FROM audit_logs WHERE tenant_id = ANY($1::uuid[]))
+       )::int AS n`,
+      [[seed.tenantA, seed.tenantB]],
+    )) as Array<{ n: number }>;
+    return row!.n;
+  };
+
+  test("teardown: as organizações semeadas são apagadas no fim, com resíduo SQL zero", async () => {
+    const ORGS = [seed.tenantA, seed.tenantB];
+    const antes = await residue();
+    assert.ok(antes >= 21, `o resíduo semeado existe antes do teardown (antes=${antes}, esperado ≥21)`);
+    await admin.auditLog.deleteMany({ where: { tenant_id: { in: ORGS } } });
+    await admin.attachment.deleteMany({ where: { tenant_id: { in: ORGS } } });
+    await admin.yard.deleteMany({ where: { tenant_id: { in: ORGS } } });
+    await admin.branch.deleteMany({ where: { tenant_id: { in: ORGS } } });
+    await admin.userPermissionGrant.deleteMany({ where: { tenant_id: { in: ORGS } } });
+    await admin.userAccessScope.deleteMany({ where: { tenant_id: { in: ORGS } } });
+    await admin.userRoleAssignment.deleteMany({ where: { tenant_id: { in: ORGS } } });
+    await admin.role.deleteMany({ where: { tenant_id: { in: ORGS } } });
+    await admin.user.deleteMany({ where: { tenant_id: { in: ORGS } } });
+    await admin.tenant.deleteMany({ where: { id: { in: ORGS } } });
+    const depois = await residue();
+    assert.equal(depois, 0, `resíduo zero: ${antes} linhas antes do teardown, ${depois} depois`);
+  });
 }
+
+// Sonda do conserto de limpeza (B-GRV-TESTES-1040): removeScopedDir é a forma aceita pelo repositório
+// (tests/agents-mirror-guard.test.ts: "Teardown ESCOPADO ao diretório criado pelo próprio caso
+// (mkdtempSync), jamais um alvo largo"). Sem o conserto, removeScopedDir não existe e esta sonda fica
+// VERMELHA; com ele, fica VERDE provando que caminho montado, alvo largo e prefixo alheio são recusados
+// SEM apagar, e só o diretório do próprio caso é removido. Não precisa de banco — roda sempre.
+test("sonda: limpeza escopada recusa caminho montado, alvo largo e prefixo alheio, e apaga só o dir do caso", () => {
+  const PREFIXO = "b-seg-filial-escrita-db-";
+
+  // (a) caminho montado em variável que não existe → recusado SEM apagar nada (lança ENOENT).
+  const paiDaSonda = mkdtempSync(path.join(tmpdir(), "sonda-montado-db-"));
+  const montado = path.join(paiDaSonda, "fantasma", "sub");
+  assert.throws(() => removeScopedDir(montado, PREFIXO), /ENOENT/, "caminho montado inexistente é recusado");
+  assert.ok(existsSync(paiDaSonda), "a recusa não apaga o diretório pai");
+  removeScopedDir(paiDaSonda, "sonda-montado-db-");
+
+  // (b) alvo largo: o próprio tmpdir() → recusado.
+  assert.throws(() => removeScopedDir(tmpdir(), PREFIXO), /teardown recusado/, "tmpdir inteiro é alvo largo");
+
+  // (c) diretório real de OUTRO prefixo → recusado, continua de pé.
+  const alheio = mkdtempSync(path.join(tmpdir(), "sonda-outro-db-"));
+  assert.throws(() => removeScopedDir(alheio, PREFIXO), /teardown recusado/, "prefixo alheio é recusado");
+  assert.ok(existsSync(alheio), "o diretório de outro prefixo não foi apagado");
+  removeScopedDir(alheio, "sonda-outro-db-");
+
+  // (d) diretório criado pelo próprio caso, com o prefixo do caso → apagado.
+  const proprio = mkdtempSync(path.join(tmpdir(), `${PREFIXO}sonda-`));
+  writeFileSync(path.join(proprio, "arquivo.txt"), "conteúdo da sonda");
+  removeScopedDir(proprio, PREFIXO);
+  assert.equal(existsSync(proprio), false, "o dir do próprio caso com o prefixo do caso é apagado");
+});
