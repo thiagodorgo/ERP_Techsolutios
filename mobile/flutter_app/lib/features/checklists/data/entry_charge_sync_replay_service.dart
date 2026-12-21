@@ -1,6 +1,9 @@
 import '../../../core/network/api_contracts.dart';
+import '../../../core/network/api_error.dart';
 import '../../../core/sync/sync_models.dart';
 import '../../../core/sync/sync_queue_repository.dart';
+import '../../../core/sync/sync_session_changed.dart';
+import '../../../core/sync/sync_session_expired.dart';
 import '../domain/entry_charge_models.dart';
 import 'entry_charge_remote_api.dart';
 
@@ -79,6 +82,18 @@ class EntryChargeSyncReplayService {
       );
       await _queue.update(synced);
       return EntryChargeReplayOutcome(action: synced, receipt: result.receipt);
+      // dart format off
+    } on ApiSessionExpiredError { // sessão morta: itens de cobrança
+      // dart format on
+      final pending = backToPendingSessionExpired(action);
+      await _queue.update(pending);
+      return EntryChargeReplayOutcome(action: pending);
+      // dart format off
+    } on ApiSessionChangedError { // sessão trocou: itens de cobrança
+      // dart format on
+      final pending = backToPendingSessionChanged(action);
+      await _queue.update(pending);
+      return EntryChargeReplayOutcome(action: pending);
     } on EntryChargeApiException catch (error) {
       return _handleApiError(action, processId, error);
     } catch (_) {

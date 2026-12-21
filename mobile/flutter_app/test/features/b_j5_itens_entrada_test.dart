@@ -1,5 +1,6 @@
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_session.dart';
 import 'package:erp_techsolutions_mobile/core/network/api_contracts.dart';
+import 'package:erp_techsolutions_mobile/core/network/api_error.dart';
 import 'package:erp_techsolutions_mobile/core/permissions/mobile_gates.dart';
 import 'package:erp_techsolutions_mobile/core/permissions/permission_resolver.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_action_factory.dart';
@@ -45,7 +46,15 @@ final _registeredReceipt = EntryChargeReceipt(
   createdAt: DateTime.utc(2026, 12, 20, 18),
 );
 
-enum _Reply { success, offline, alreadyRegistered, reused, invalid }
+enum _Reply {
+  success,
+  offline,
+  alreadyRegistered,
+  reused,
+  invalid,
+  sessionExpired,
+  sessionChanged,
+}
 
 class _FakeApi implements EntryChargeRemoteApi {
   _FakeApi();
@@ -105,6 +114,10 @@ class _FakeApi implements EntryChargeRemoteApi {
           reason: 'invalid_item',
           safeMessage: 'Revise os itens informados.',
         );
+      case _Reply.sessionExpired:
+        throw const ApiSessionExpiredError();
+      case _Reply.sessionChanged:
+        throw const ApiSessionChangedError();
     }
   }
 }
@@ -430,6 +443,38 @@ void main() {
       expect(action.tenantId, _tenant);
       expect(action.userId, _userA);
       expect(action.clientActionId, isNotEmpty);
+    },
+  );
+
+  test(
+    'REG-J5F2 sessão expirada ou trocada volta a pending sem gastar tentativa',
+    () async {
+      for (final reply in const [
+        _Reply.sessionExpired,
+        _Reply.sessionChanged,
+      ]) {
+        final queue = InMemorySyncQueueRepository();
+        final api = _FakeApi()..replies.add(reply);
+        final repo = _repository(api, queue);
+        final action = await repo.enqueueComposition(
+          tenantId: _tenant,
+          sessionUserId: _userA,
+          processId: _process,
+          items: const [_item],
+        );
+        final replay = EntryChargeSyncReplayService(queue: queue, api: api);
+
+        final outcome = (await replay.replayTenant(_tenant)).single.action;
+
+        expect(outcome.status, SyncStatus.pending);
+        expect(outcome.retryCount, action.retryCount);
+        expect(
+          outcome.lastErrorCode,
+          reply == _Reply.sessionExpired
+              ? 'SESSION_EXPIRED'
+              : 'SESSION_CHANGED',
+        );
+      }
     },
   );
 }
