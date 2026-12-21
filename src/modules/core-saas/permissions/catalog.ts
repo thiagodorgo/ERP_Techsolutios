@@ -58,7 +58,7 @@ export const PERMISSION_CATALOG = [
   // mantém a chave fora de todos os papéis de organização; só os dois perfis de plataforma
   // recebem o catálogo integral, e o banco persiste a concessão de super_admin na migração.
   "platform:legacy-import:read",
-  // B-LEG-M14-PROJETOR-M01 — executor da migração; tenant_admin recebe exceção nominal abaixo.
+  // B-LEG-M14-05 — ato mutável da plataforma; nunca herdado por papel de organização.
   "platform:legacy-import:run",
   // B-LEG-M11-02 Q11/Q12 — resumo histórico em Usuários. A rota continua exigindo users.read e só
   // inclui contas históricas quando legacy_archive:read_people (declarada acima pelo B-LEG-M14-03) também está presente.
@@ -68,6 +68,9 @@ export const PERMISSION_CATALOG = [
   "legacy_import:read_holds",
   "legacy_import:read_reconciliation",
   "legacy_import:write",
+  // B-LEG-M14-14 (D-DONO-1812-PERMISSOES-LEGADO, decisoes-dono.md:2000) — o administrador da
+  // organização executa a carga do legado na própria organização. Nasce bloqueada para super_admin e platform_admin.
+  "legacy_import:run",
   // B-GRV-MIGRACAO-MIDIA — envio da virada (banco e mídia) por link temporário multipart (decisoes-dono.md:1742).
   // Nasce BLOQUEADA para super_admin e platform_admin (LEGACY_MEDIA_UPLOAD_ADMIN_BORN_BLOCKED); só tenant_admin a
   // recebe, por inserção nominal; a rota exige também requireRole("tenant_admin").
@@ -531,6 +534,7 @@ export const DEFAULT_ADMIN_PERMISSIONS: Permission[] = PERMISSION_CATALOG.filter
   (key) =>
     !(DELEGATED_ONLY_PERMISSIONS as readonly string[]).includes(key) &&
     key !== "legacy_import:write" &&
+    key !== "legacy_import:run" &&
     !LEGACY_MEDIA_UPLOAD_ADMIN_BORN_BLOCKED.has(key) &&
     !M01_ADMIN_BORN_BLOCKED.has(key) &&
     key !== "damages:approve_discount" &&
@@ -784,7 +788,7 @@ const TENANT_ADMIN_PERMISSIONS = withTenantAdminAuctionSendLot(
       "legacy_import:media_upload",
       "legacy_import:write",
     ),
-    "platform:legacy-import:run",
+    "legacy_import:run",
     "legacy_import:write",
   ),
 );
@@ -959,7 +963,7 @@ export type AdminExplicitGrant = {
   decisionRef: string;
 };
 
-const ADMIN_GRANT_REF_REGEX = /^decisoes-dono\.md:(1186|1206|1216|1393|1608|1648-1658|1742|1963|1970|2027|2169|2201-2202)$/;
+const ADMIN_GRANT_REF_REGEX = /^decisoes-dono\.md:(1186|1206|1216|1393|1608|1648-1658|1742|1963|1970|2000|2027|2169|2201-2202)$/;
 
 export const ADMIN_EXPLICIT_GRANTS: readonly AdminExplicitGrant[] = [
   { permission: "payouts:read", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1186" },
@@ -982,6 +986,7 @@ export const ADMIN_EXPLICIT_GRANTS: readonly AdminExplicitGrant[] = [
   { permission: "screen:reports.processMovements", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:1648-1658" },
   { permission: "screen:reports.removals", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:1648-1658" },
   { permission: "legacy_import:write", roles: ["tenant_admin", "platform_admin"], decisionRef: "decisoes-dono.md:1608" },
+  { permission: "legacy_import:run", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:2000" },
   { permission: "screen:registry.authorityCredentials", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:2169" },
   { permission: "screen:registry.providerVehicles", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:1970" },
   { permission: "auction:send_lot", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1963" },

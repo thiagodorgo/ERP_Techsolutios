@@ -132,14 +132,20 @@ test("B-LEG-M14-05 F4: empresa mapeada vira filial e o lote grava a versão do d
   assert.equal(saved.branchId, branchId);
 });
 
-test("M14-PROJ-M01 T-13a: executor exige papel permitido E chave", async () => {
+test("M14-PROJ-M01 T-13a: executor exige papel E chave de cada caminho", async () => {
   const service = new LegacyImportService(new LegacyImportBatchRunner(new MemoryRepository()));
   const input = syntheticInput();
-  const tenantResult = await service.run(actor(["tenant_admin"], ["platform:legacy-import:run"]), input);
+  const tenantResult = await service.run(actor(["tenant_admin"], ["legacy_import:run"]), input);
   assert.equal(tenantResult.state, "done");
   assert.throws(() => service.run(actor(["tenant_admin"], []), input), has403);
-  assert.throws(() => service.run(actor(["operator"], ["platform:legacy-import:run"]), input), has403);
+  assert.throws(() => service.run(actor(["tenant_admin"], ["platform:legacy-import:run"]), input), has403);
+  assert.throws(() => service.run(actor(["operator"], ["legacy_import:run"]), input), has403);
+  assert.throws(() => service.run(actor(["platform_admin"], ["legacy_import:run"]), input), has403);
   assert.throws(() => service.run(actor(["platform_admin"], []), input), has403);
+  const platformResult = await service.run(actor(["platform_admin"], ["platform:legacy-import:run"]), input);
+  assert.equal(platformResult.state, "done");
+  const superResult = await service.run(actor(["super_admin"], ["platform:legacy-import:run"]), input);
+  assert.equal(superResult.state, "done");
 });
 
 test("B-LEG-M14-05 permissão: Admin Plataforma com chave executa o runner", async () => {

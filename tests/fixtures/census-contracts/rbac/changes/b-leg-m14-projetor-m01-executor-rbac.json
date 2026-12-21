@@ -7,7 +7,12 @@
     {
       "kind": "grant",
       "role": "tenant_admin",
-      "permission": "platform:legacy-import:run",
+      "permission": "legacy_import:run",
+      "after": "legacy_import:write"
+    },
+    {
+      "kind": "catalog-only",
+      "key": "legacy_import:run",
       "after": "legacy_import:write"
     }
   ]
