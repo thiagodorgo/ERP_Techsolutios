@@ -1231,6 +1231,7 @@
           "operator_profiles:update",
           "os.manage",
           "os.read",
+          "parties:external_lookup",
           "parties:read",
           "parties:read_personal",
           "pois:create",

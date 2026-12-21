@@ -1187,6 +1187,7 @@ export const ROLE_PERMISSIONS = {
     "impound:notify",
     "parties:read",
     "parties:read_personal",
+    "parties:external_lookup", // B-LEG-M01-13g manager
     "screen:registry.parties",
     "service_quotes:update",
     "service_quotes:approve",
