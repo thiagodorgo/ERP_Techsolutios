@@ -64,40 +64,7 @@ function visitApp(node) {
 }
 visitApp(app);
 
-const layout = sf("frontend/src/layouts/PlatformLayout.tsx");
 const menu = new Map();
-function visitLayout(node) {
-  if (
-    ts.isVariableDeclaration(node) &&
-    node.name.getText(layout) === "PLATFORM_NAV" &&
-    node.initializer
-  ) {
-    for (const group of node.initializer.elements) {
-      const groupLabel = group.properties.find(
-        (property) => property.name.getText(layout) === "label",
-      ).initializer;
-      const items = group.properties.find(
-        (property) => property.name.getText(layout) === "items",
-      ).initializer;
-      for (const item of items.elements) {
-        const values = Object.fromEntries(
-          item.properties.map((property) => [
-            property.name.getText(layout),
-            text(property.initializer, layout),
-          ]),
-        );
-        menu.set(values.path, {
-          group: text(groupLabel, layout),
-          label: values.label,
-          line: layout.getLineAndCharacterOfPosition(item.getStart(layout)).line + 1,
-        });
-      }
-    }
-  }
-  ts.forEachChild(node, visitLayout);
-}
-visitLayout(layout);
-
 const navigation = sf("frontend/src/navigation/platformNavigation.ts");
 const registry = new Map();
 function visitNavigation(node) {
@@ -120,6 +87,13 @@ function visitNavigation(node) {
         permissions: values.requiredPermissions,
         line: navigation.getLineAndCharacterOfPosition(item.getStart(navigation)).line + 1,
       });
+      if (values.status !== "planned") {
+        menu.set(values.path, {
+          group: values.groupLabel,
+          label: values.label,
+          line: navigation.getLineAndCharacterOfPosition(item.getStart(navigation)).line + 1,
+        });
+      }
     }
   }
   ts.forEachChild(node, visitNavigation);
@@ -158,7 +132,7 @@ console.log(
   `# rotas /platform em App.tsx = ${routes.length} · itens PLATFORM_NAV = ${menu.size} · itens platformNavigation = ${registry.size} · LIGADA = ${classifications.filter((value) => value === "LIGADA").length} · PARADA-HONESTA = ${classifications.filter((value) => value === "PARADA-HONESTA").length} · SEM-FONTE = ${classifications.filter((value) => value === "SEM-FONTE").length}`,
 );
 console.log(
-  "path | componente (App.tsx:l) | classificação | guard do App | menu REAL (grupo/label, PlatformLayout:l) | registro (label/status/perms, platformNavigation:l)",
+  "path | componente (App.tsx:l) | classificação | guard do App | menu REAL (grupo/label, platformNavigation:l) | registro (label/status/perms, platformNavigation:l)",
 );
 for (const routePath of [...allPaths].sort()) {
   const route = routes.find((candidate) => candidate.path === routePath);
