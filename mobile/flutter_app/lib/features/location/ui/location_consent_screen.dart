@@ -13,6 +13,14 @@ import '../../../shared/ui/erp_scaffold.dart';
 import '../../../shared/ui/mobile_kit.dart';
 import 'location_consent_view.dart';
 
+/// Texto do aviso de privacidade do guincheiro (B-MAPA-AWS-08, fatia F8):
+/// a posição sai só com latitude e longitude e vai à AWS e aos fornecedores
+/// de dados de mapa dela. Nasce na tela, como manda a emenda em-mapaf8-orq-1617.
+const locationConsentProcessorsText =
+    'Para calcular a rota e o tempo, a posição (só latitude e longitude, sem '
+    'nome, placa ou OS) é enviada à Amazon Web Services e aos fornecedores de '
+    'dados de mapa dela, e pode ser processada fora do Brasil.';
+
 /// Perfil › Privacidade › Localização (B-SAN3-17, itens 18 e 52; opção A da
 /// maquete `localizacao-consentimento-3opcoes.reference.html`).
 ///
@@ -173,6 +181,7 @@ class _LocationConsentScreenState extends ConsumerState<LocationConsentScreen> {
         title: 'Mapa, trajeto e quilometragem',
         lines: [
           'Sua organização usa a sua localização para o mapa do despacho, o trajeto e a quilometragem do dia.',
+          locationConsentProcessorsText,
         ],
       ),
       const _UsageRow(
@@ -442,6 +451,13 @@ class _OrganizationView {
 /// A linha de estado da organização (§2.4 do plano v2; "Aceite retirado" e
 /// "Aviso não aceito" moram no cartão da decisão, E2.6).
 String locationConsentOrganizationLine(LocationConsentStatus status) {
+  // Aceito com o aviso anterior (P-MAPA-2=A): o motivo é o aviso novo, não a
+  // organização (que registrou a decisão anterior).
+  if (status.needsReconfirm &&
+      status.granted &&
+      status.textVersion != locationConsentTextVersion) {
+    return 'O aviso de localização mudou. Aceite de novo na entrada do app.';
+  }
   if (status.needsReconfirm) {
     return 'Confirme de novo: a sua organização não registrou a decisão anterior.';
   }

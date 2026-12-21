@@ -96,7 +96,8 @@ export type YardSpot = {
 
 export type CreateYardInput = {
   readonly tenantId: string;
-  readonly branchId?: string;
+  // B-PATIO-FILIAL-OBRIGATORIA — todo pátio tem filial (D-DONO-1812 PATIO-SEMPRE-COM-FILIAL).
+  readonly branchId: string;
   readonly name: string;
   readonly address: string;
   readonly capacityHint?: number;
@@ -134,7 +135,8 @@ export type CreateYardInput = {
 export type UpdateYardInput = {
   readonly tenantId: string;
   readonly yardId: string;
-  readonly branchId?: string | null;
+  // B-PATIO-FILIAL-OBRIGATORIA — a filial só troca, nunca sai: sem `null`.
+  readonly branchId?: string;
   readonly name?: string;
   readonly address?: string;
   readonly capacityHint?: number | null;
@@ -263,6 +265,13 @@ export type MoveSpotInput = {
   readonly actorId?: string;
   readonly fromSpotId: string;
   readonly toSpotId: string;
+};
+
+/** B-PATIO-FILIAL-OBRIGATORIA — o mínimo da filial que o serviço do pátio lê para validar o vínculo. */
+export type YardBranchRef = {
+  readonly id: string;
+  readonly kind: string;
+  readonly status: string;
 };
 
 export class YardError extends Error {

@@ -72,7 +72,7 @@ const gateOldNoticeVersion = '2026-11.b-san3-17.v1';
 
 /// A versão do aviso novo, escrita aqui à mão (o teste não lê a constante do
 /// produto para conferir o produto).
-const gateNewNoticeVersion = '2026-12.b-loc-gate.v1';
+const gateNewNoticeVersion = '2026-12.b-loc-gate.v2';
 
 LocationConsentOwner? gateOwnerResolver() => gateOwner;
 

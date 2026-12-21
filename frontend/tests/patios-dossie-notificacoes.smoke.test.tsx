@@ -46,11 +46,13 @@ const json = (status: number, body: unknown) => new Response(JSON.stringify(body
 const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
 
 let listResponse: () => Response = () => json(200, { items: [] });
+let queueResponse: () => Response = () => json(200, { items: [], total: 0, page: 1, pageSize: 25, counts: {} });
 const calls: string[] = [];
 globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = String(input);
   calls.push(`${init?.method ?? "GET"} ${url}`);
   if (url.endsWith("/impound-processes/p-dos/notifications")) return listResponse();
+  if (url.includes("/impound-notifications/to-notify")) return queueResponse();
   if (url.endsWith("/notifications/n-dos/dispatches"))
     return json(200, {
       items: [
@@ -85,7 +87,7 @@ async function mountSection(permissions: readonly string[]) {
   dom.doc.body.appendChild(container);
   const root = createRoot(container as unknown as Element);
   await act(async () => {
-    root.render(h(MemoryRouter, null, h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, h(NotificationsDossierSection, { processId: "p-dos", context: { tenantId: "ten-dos" } }))))) as never);
+    root.render(h(MemoryRouter, null, h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, h(NotificationsDossierSection, { processId: "p-dos", vehiclePlate: "TST0D05", context: { tenantId: "ten-dos" } }))))) as never);
   });
   await settle();
   return {
@@ -138,6 +140,30 @@ test("T-F5 · Notificações e AR vem depois de Ofícios recebidos e esconde aç
       assert.equal(hasButton(readOnly.container, label), false, `sem impound:notify, ${label} não aparece`);
   } finally {
     await readOnly.unmount();
+  }
+});
+
+test("T-17 · dossiê mostra o registro do fato somente para OWNER_INITIAL sem id e com impound:notify", async () => {
+  listResponse = () => json(200, { items: [] });
+  queueResponse = () =>
+    json(200, {
+      items: [{ processId: "p-dos", plate: "TST0D05", kind: "OWNER_INITIAL", kindLabel: "Notificação inicial ao proprietário", dueAt: "2026-12-25T12:00:00.000Z", overdue: false, daysToDue: 5, notificationId: null, notificationStatus: null }],
+      total: 1,
+      page: 1,
+      pageSize: 25,
+      counts: {},
+    });
+  const denied = await mountSection(["impound:read"]);
+  try {
+    assert.doesNotMatch(serialize(denied.container), /Registrar notificação realizada/, "sem a chave a entrada não existe no DOM");
+  } finally {
+    await denied.unmount();
+  }
+  const allowed = await mountSection(["impound:read", "impound:notify"]);
+  try {
+    assert.match(serialize(allowed.container), /Registrar notificação realizada/, "o dossiê oferece a mesma ação para a linha sem id");
+  } finally {
+    await allowed.unmount();
   }
 });
 

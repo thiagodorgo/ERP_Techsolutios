@@ -507,7 +507,7 @@ class _PatioHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final (bg, _) = MobilePill.colorsFor(PillTone.info);
+    final (bg, _) = MobilePill.colorsFor(PillTone.info, context.psCores);
     return Row(
       children: [
         ExcludeSemantics(

@@ -1,0 +1,105 @@
+{
+  "documento": "impresso de remunerações (ERP novo, PR #271) — EXCEÇÃO EXPRESSA aprovada: não há contraparte no sistema velho",
+  "decisao": "Q5 = A: remunerações permanecem como estão. Esta fixture transcreve o impresso ATUAL como alvo aprovado e NÃO alega paridade com o legado.",
+  "fonte": "frontend/src/modules/finance/commissions/components/PrintRemuneracoesModal.tsx na main f3527fd4fc8c4d715261f64722638ebb14dfc222; impressão 100% client-side (window.print + @media print), sem rota nem PDF no servidor. Todos os dados são fictícios (repositório público).",
+  "relogioFixo": "2026-12-20T14:30:00.000Z",
+  "modal": { "titulo": "Imprimir remunerações", "papel": "dialog" },
+  "classes": {
+    "areaImprimivel": "rem-print-root",
+    "areaOcultaNaImpressao": "rem-print-hide",
+    "secao": "rem-print-section"
+  },
+  "css": {
+    "regras": [
+      ".rem-print-root { display: none; }",
+      "@media print {",
+      "body * { visibility: hidden !important; }",
+      ".rem-print-hide { display: none !important; }",
+      ".rem-print-root, .rem-print-root * { visibility: visible !important; }",
+      ".rem-print-root { display: block !important; position: absolute !important; left: 0; top: 0; width: 100%; color: #000; }",
+      ".ui-overlay { position: static !important; background: none !important; display: block !important; padding: 0 !important; }",
+      ".ui-modal { position: static !important; overflow: visible !important; max-height: none !important; width: auto !important; border: none !important; box-shadow: none !important; background: none !important; }",
+      ".rem-print-section { page-break-inside: avoid; }"
+    ]
+  },
+  "tipografia": {
+    "nota": "geometria medida no impresso atual; estilos React são normalizados pelo DOM para px",
+    "titulo": { "fontSize": "16px", "margin": "0 0 2px" },
+    "carimbo": { "fontSize": "11px", "marginBottom": "12px" },
+    "tabela": { "width": "100%", "borderCollapse": "collapse" },
+    "cabecalho": { "borderBottom": "1px solid #000" },
+    "celula": { "fontSize": "11px", "padding": "2px 8px 2px 0", "textAlign": "left", "verticalAlign": "top" },
+    "celulaDireita": { "fontSize": "11px", "padding": "2px 8px 2px 0", "textAlign": "right", "verticalAlign": "top", "fontVariantNumeric": "tabular-nums" },
+    "linha": { "borderBottom": "1px solid #CBD5E1" },
+    "total": { "borderTop": "1px solid #000", "fontWeight": "700" }
+  },
+  "caso": {
+    "professionalName": "Profissional Fictício Um",
+    "periodLabel": "01/12/2026 – 31/12/2026",
+    "calculations": [
+      {
+        "id": "calc-ficticio-001",
+        "payeeId": null,
+        "amount": 1250.5,
+        "status": "calculated",
+        "sourceType": "work_order",
+        "sourceId": "os-ficticia-001",
+        "workOrderId": null,
+        "settledAt": "2026-12-18T12:00:00.000Z",
+        "settlementRef": "grupo-ficticio-001",
+        "createdAt": "2026-12-15T09:00:00.000Z"
+      },
+      {
+        "id": "calc-ficticio-002",
+        "payeeId": null,
+        "amount": 500,
+        "status": "calculated",
+        "sourceType": "checklist_run",
+        "sourceId": "checklist-ficticio-002",
+        "workOrderId": null,
+        "settledAt": null,
+        "settlementRef": null,
+        "createdAt": "2026-12-16T10:30:00.000Z"
+      }
+    ],
+    "total": 1750.5
+  },
+  "sequencia": [
+    { "tipo": "titulo", "texto": "Remunerações · Profissional Fictício Um" },
+    { "tipo": "carimbo", "texto": "Período 01/12/2026 – 31/12/2026 · Impresso em 20/12/2026" },
+    { "tipo": "cabecalho", "celulas": ["Data", "Origem", "Valor", "Situação"] },
+    { "tipo": "linha", "celulas": ["15/12/2026", "Ordem de serviço", "R$ 1.250,50", "Liquidado"] },
+    { "tipo": "linha", "celulas": ["16/12/2026", "Checklist", "R$ 500,00", "Pendente"] },
+    { "tipo": "total", "celulas": ["Total a pagar", "R$ 1.750,50", ""] }
+  ],
+  "totalDeSecoes": 1,
+  "totalDeLinhas": 3,
+  "formatacao": {
+    "fonteUnica": "commissions.adapter.ts; formatBRL é re-export de service-catalog.adapter",
+    "campos": [
+      { "rotulo": "Data liquidada", "funcao": "formatCommissionDate", "entrada": "2026-12-15T09:00:00.000Z", "saida": "15/12/2026" },
+      { "rotulo": "Data pendente", "funcao": "formatCommissionDate", "entrada": "2026-12-16T10:30:00.000Z", "saida": "16/12/2026" },
+      { "rotulo": "Origem OS", "funcao": "getCommissionSourceLabel", "entrada": "work_order", "saida": "Ordem de serviço" },
+      { "rotulo": "Origem checklist", "funcao": "getCommissionSourceLabel", "entrada": "checklist_run", "saida": "Checklist" },
+      { "rotulo": "Valor liquidado", "funcao": "formatBRL", "entrada": 1250.5, "saida": "R$ 1.250,50" },
+      { "rotulo": "Valor pendente", "funcao": "formatBRL", "entrada": 500, "saida": "R$ 500,00" },
+      { "rotulo": "Total", "funcao": "formatBRL", "entrada": 1750.5, "saida": "R$ 1.750,50" },
+      { "rotulo": "Situação liquidada", "funcao": "getSettlementLabel(isCalculationSettled)", "entrada": "2026-12-18T12:00:00.000Z", "saida": "Liquidado" },
+      { "rotulo": "Situação pendente", "funcao": "getSettlementLabel(isCalculationSettled)", "entrada": null, "saida": "Pendente" },
+      { "rotulo": "Carimbo", "funcao": "formatCommissionDate", "entrada": "2026-12-20T14:30:00.000Z", "saida": "20/12/2026" }
+    ]
+  },
+  "variantes": [
+    { "nome": "liquidada com origem ordem de serviço", "indice": 0, "origem": "Ordem de serviço", "situacao": "Liquidado" },
+    { "nome": "não liquidada com origem checklist", "indice": 1, "origem": "Checklist", "situacao": "Pendente" }
+  ],
+  "areaOculta": {
+    "descricao": "o que só aparece na tela e fica fora da folha impressa",
+    "intro": "Confira as remunerações antes de imprimir.",
+    "botoes": ["Voltar", "Imprimir"]
+  },
+  "allowlist": {
+    "regra": "§2.8: o profissional sai somente por nome/rótulo; nunca CNH, id técnico, tenant_id ou token",
+    "nuncaNoImpresso": ["calc-ficticio-001", "calc-ficticio-002", "os-ficticia-001", "checklist-ficticio-002", "grupo-ficticio-001", "CNH", "tenant_id", "token"]
+  }
+}

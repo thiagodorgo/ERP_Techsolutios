@@ -102,6 +102,7 @@ const ESCRITAS_CONGELADAS: ReadonlyMap<string, { readonly count: number; readonl
   ["legacy-import-issues-migration-drill-db.test.ts", { count: 2, reason: DRILL_EM_BASE_PROPRIA }],
   ["legacy-reconcile-migration-drill-db.test.ts", { count: 1, reason: DRILL_EM_BASE_PROPRIA }],
   ["plat-perm-migration-drill-db.test.ts", { count: 1, reason: DRILL_EM_BASE_PROPRIA }],
+  ["provider-vehicles-screen-migration-drill-db.test.ts", { count: 1, reason: DRILL_EM_BASE_PROPRIA }],
   ["rec-01-migration-drill-db.test.ts", { count: 1, reason: DRILL_EM_BASE_PROPRIA }],
   ["wo-leitura-scope-db.test.ts", { count: 1, reason: "cria o papel global sob a MESMA trava do provisionamento (pg_advisory_xact_lock 20260863) e não o apaga" }],
   [

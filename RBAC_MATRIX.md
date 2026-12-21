@@ -148,7 +148,7 @@ O Gestor vê dado pessoal completo por `D-DONO-0412-GESTOR-CARTA-ENDERECO`; `par
 ### Pessoas jurídicas e remessa (B-LEG-M08-07)
 
 - `organization_legal:manage` e `parties:bank_account_manage`: somente `tenant_admin`, além dos administradores de plataforma que recebem o catálogo integral. A conta nasce pendente e só outro administrador da mesma organização pode confirmá-la.
-- `parties:screen_authorized_transporters`: administradores e o complemento legado `legacy_complement_transport_authorizations`; nenhuma das chaves remove o recorte obrigatório por organização.
+- `parties:screen_authorized_transporters` e `screen:registry.providerVehicles`: administradores e o complemento legado `legacy_complement_transport_authorizations`; nenhuma das chaves remove o recorte obrigatório por organização.
 
 ### Emissão e impressão dos termos do ato (B-LEG-M02-12a)
 

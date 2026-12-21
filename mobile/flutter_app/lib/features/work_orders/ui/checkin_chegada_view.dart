@@ -431,7 +431,10 @@ class CheckinContatoCard extends StatelessWidget {
       children: [
         CircleAvatar(
           radius: 20,
-          backgroundColor: MobilePill.colorsFor(PillTone.info).$1,
+          backgroundColor: MobilePill.colorsFor(
+            PillTone.info,
+            context.psCores,
+          ).$1,
           child: Icon(Icons.person_outline, color: context.psCores.link),
         ),
         const SizedBox(width: 12),

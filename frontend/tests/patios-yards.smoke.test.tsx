@@ -140,6 +140,60 @@ test("modal de novo pátio traz o fuso horário padrão America/Sao_Paulo", asyn
   assert.doesNotMatch(html, /\btenant\b/i);
 });
 
+// B-PATIO-FILIAL-OBRIGATORIA · T-06 (CA-06) — todo pátio tem filial: o modal pede a filial, a lista é só de filiais
+// ativas do tipo Filial e os erros do servidor viram português, sem termo técnico nem id.
+test("modal de pátio exige a filial, lista só filiais ativas e traduz os erros", async () => {
+  const { validateYard, buildYardUpdatePatch, describeYardSaveError } = await import("../src/modules/patios/yards/yards.adapter");
+  const { YARD_BRANCH_OPTIONS_PATH } = await import("../src/modules/patios/yards/useYardLinkOptions");
+  const { YardFormModal } = await import("../src/modules/patios/yards/components/YardFormModal");
+
+  // Validação local: sem filial → erro no campo branchId; com filial → sem erro nele.
+  const semFilial = validateYard({ name: "Pátio", address: "Rua X, 1" });
+  assert.deepEqual(
+    semFilial.filter((error) => error.field === "branchId"),
+    [{ field: "branchId", message: "Informe a filial do pátio." }],
+  );
+  assert.equal(validateYard({ name: "Pátio", address: "Rua X, 1", branchId: "   " }).some((error) => error.field === "branchId"), true);
+  assert.equal(validateYard({ name: "Pátio", address: "Rua X, 1", branchId: "b-1" }).some((error) => error.field === "branchId"), false);
+
+  // A lista pedida ao servidor é só de filiais ativas do tipo Filial (nem setor, nem UOP, nem inativa).
+  const query = new URLSearchParams(YARD_BRANCH_OPTIONS_PATH.split("?")[1]);
+  assert.equal(YARD_BRANCH_OPTIONS_PATH.split("?")[0], "/branches");
+  assert.equal(query.get("kind"), "FILIAL");
+  assert.equal(query.get("status"), "active");
+
+  // Edição: a filial só vai no PATCH quando mudou (omitir mantém no servidor).
+  const initial = {
+    id: "y-1", name: "P", address: "Rua", capacityHint: null, timezone: "America/Sao_Paulo", active: true, createdAt: "", updatedAt: "",
+    document: null, legalName: null, tradeName: null, cityIbgeCode: null, street: null, addressNumber: null, addressComplement: null,
+    addressNeighborhood: null, addressCity: null, addressState: null, zipCode: null, phone: null, email: null, managerName: null,
+    managerDocument: null, policeStationId: null, financialAccountId: null, bankCode: null, bankAgency: null, bankAgencyDigit: null,
+    bankAccount: null, bankAccountDigit: null, bankAccountType: null, latitude: null, longitude: null, branchId: "b-1",
+  };
+  const draft = {
+    name: "P", address: "Rua", timezone: "America/Sao_Paulo", capacityHint: "", active: true, document: "", legalName: "", tradeName: "",
+    cityIbgeCode: "", street: "", addressNumber: "", addressComplement: "", addressNeighborhood: "", addressCity: "", addressState: "",
+    zipCode: "", phone: "", email: "", managerName: "", managerDocument: "", bankCode: "", bankAgency: "", bankAgencyDigit: "",
+    bankAccount: "", bankAccountDigit: "", bankAccountType: "", latitude: "", longitude: "",
+  };
+  assert.equal("branchId" in buildYardUpdatePatch(initial, { ...draft, branchId: "b-1" }), false, "filial igual não vai no PATCH");
+  assert.equal(buildYardUpdatePatch(initial, { ...draft, branchId: "b-2" }).branchId, "b-2", "filial trocada vai no PATCH");
+
+  // Erros do servidor pelo `reason`, em português.
+  assert.equal(describeYardSaveError(422, "branch_required"), "Informe a filial do pátio.");
+  assert.equal(describeYardSaveError(422, "invalid_branch_reference"), "Filial não encontrada.");
+  assert.equal(describeYardSaveError(422, "branch_not_filial"), "Escolha uma filial (não setor nem UOP).");
+  assert.equal(describeYardSaveError(422, "branch_inactive"), "Esta filial está inativa.");
+  assert.equal(describeYardSaveError(404, "not_found"), "Pátio não encontrado.");
+
+  // O modal renderiza o campo Filial obrigatório (carregando no primeiro quadro) e nenhum termo técnico.
+  const html = renderToString(<YardFormModal yard={null} context={{}} onClose={() => undefined} onSaved={() => undefined} />);
+  assert.match(html, /Filial \*/);
+  assert.match(html, /Carregando filiais/);
+  assert.doesNotMatch(html, /\btenant\b/i);
+  assert.doesNotMatch(html, /branch_id|branchId|FILIAL\b/);
+});
+
 // TELAS PR-D (junta) — funções puras da tela: KPIs do cadastro, faixa de ocupação e o gate do convite honesto.
 test("PR-D: computeYardKpis deriva só do que existe; shouldShowInvite exige 1 pátio REAL, sem filtro e com permissão", async () => {
   const { computeYardKpis, shouldShowInvite, occupancyTone } = await import("../src/modules/patios/yards/pages/PatiosPage");

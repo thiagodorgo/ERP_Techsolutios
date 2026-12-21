@@ -7,9 +7,7 @@ import { ApiError } from "../../../../services/api/client";
 import { BranchLetterhead, branchDisplayName } from "../../../registry/branches/components/BranchLetterhead";
 import { formatBranchAddress, formatCnpj } from "../../../registry/branches/branches.adapter";
 import {
-  isIssuingBranchSettled,
   isIssuingLogoSettled,
-  useIssuingBranch,
   useIssuingLogo,
   type IssuingBranchState,
   type IssuingLogoState,
@@ -17,6 +15,7 @@ import {
 import { formatDateTime } from "../../processes/processes.adapter";
 import { getProcess } from "../../processes/processes.service";
 import type { ProcessDetail } from "../../processes/processes.types";
+import { isIssuingLetterheadSettled, useIssuingLetterhead, type IssuingLetterheadState } from "../../processes/useIssuingLetterhead";
 import { formatInstantDate } from "../notifications.adapter";
 import { fetchDispatchLetter } from "../notifications.service";
 import type {
@@ -67,14 +66,24 @@ export const NOTIFICACAO_COLUMNS = [
   "Cor",
 ] as const;
 
-function issuingCompany(state: IssuingBranchState): { readonly name: string | null; readonly address: string | null; readonly phone: string | null } {
+function issuingCompany(
+  state: IssuingBranchState,
+  letterhead?: IssuingLetterheadState,
+): { readonly name: string | null; readonly address: string | null; readonly phone: string | null } {
+  if (letterhead?.status === "ready") {
+    return {
+      name: letterhead.letterhead.displayName,
+      address: formatBranchAddress(letterhead.letterhead.address),
+      phone: letterhead.letterhead.phone,
+    };
+  }
   if (state.status !== "ready") return { name: null, address: null, phone: null };
   return { name: branchDisplayName(state.branch), address: formatBranchAddress(state.branch), phone: state.branch.phone };
 }
 
 /** Texto fixo do modelo, com o depósito, o endereço e o telefone vindos da filial emissora. */
-export function notificacaoBodyText(process: ProcessDetail, state: IssuingBranchState): string {
-  const company = issuingCompany(state);
+export function notificacaoBodyText(process: ProcessDetail, state: IssuingBranchState, letterhead?: IssuingLetterheadState): string {
+  const company = issuingCompany(state, letterhead);
   const authority = process.originAuthority?.trim() || "A autoridade solicitante";
   const deposit = company.name ? `no depósito ${company.name}` : "no depósito responsável pela guarda";
   const address = company.address ? `, situado em ${company.address}` : "";
@@ -102,14 +111,16 @@ function monthYear(iso: string): string {
 /** Documento PURO (SSR-testável): quem chama resolve o processo e a filial emissora. */
 export function NotificacaoProprietarioDocument({
   process,
-  issuingBranch,
+  issuingBranch = { status: "unavailable" },
+  issuingLetterhead,
   issuedAt,
   recipientLabel,
   fallbackName,
   printLogo,
 }: {
   readonly process: ProcessDetail;
-  readonly issuingBranch: IssuingBranchState;
+  readonly issuingBranch?: IssuingBranchState;
+  readonly issuingLetterhead?: IssuingLetterheadState;
   /** B-LEG-IMPRESSOS-F2b (E4.1/E5.3) — logo do pátio carregado à parte do cadastro. */
   readonly printLogo?: IssuingLogoState;
   readonly issuedAt: string;
@@ -126,12 +137,13 @@ export function NotificacaoProprietarioDocument({
     process.vehicleModel ?? "—",
     process.vehicleColor ?? "—",
   ];
-  const cnpj = issuingBranch.status === "ready" ? formatCnpj(issuingBranch.branch.cnpj) : null;
+  const letterhead = issuingLetterhead?.status === "ready" ? issuingLetterhead.letterhead : null;
+  const cnpj = formatCnpj(letterhead?.cnpj ?? (issuingBranch.status === "ready" ? issuingBranch.branch.cnpj : null));
   return (
     <article className="notificacao-proprietario__doc">
-      <BranchLetterhead state={issuingBranch} fallbackName={fallbackName} printLogo={printLogo} />
+      <BranchLetterhead state={issuingBranch} letterhead={letterhead} fallbackName={fallbackName} printLogo={printLogo} />
       <h1 style={titleStyle}>{`Notificação de retirada de veículo ${monthYear(issuedAt)}`.trim()}</h1>
-      <p style={textStyle}>{notificacaoBodyText(process, issuingBranch)}</p>
+      <p style={textStyle}>{notificacaoBodyText(process, issuingBranch, issuingLetterhead)}</p>
       <table style={table}>
         <thead>
           <tr>
@@ -332,9 +344,9 @@ export function NotificacaoProprietarioPrint({
   const yardId = load.status === "ready" ? load.process.yardId : null;
   // B-LEG-IMPRESSOS-F2b (E4.1/E5.3) — o logo vem à parte do cadastro; o cadastro não baixa imagem (modo external) e
   // Imprimir espera as DUAS decisões. Carregar logo ou imprimir não envia nem grava notificação.
-  const issuingBranch = useIssuingBranch(load.status === "ready" ? context : undefined, yardId, undefined, { logoMode: "external" });
+  const issuingLetterhead = useIssuingLetterhead(load.status === "ready" ? context : undefined, load.status === "ready" ? processId : null);
   const printLogo = useIssuingLogo(load.status === "ready" ? context : undefined, yardId);
-  const printReady = load.status === "ready" && isIssuingBranchSettled(issuingBranch) && isIssuingLogoSettled(printLogo);
+  const printReady = load.status === "ready" && isIssuingLetterheadSettled(issuingLetterhead) && isIssuingLogoSettled(printLogo);
 
   return (
     <div style={overlay} role="presentation">
@@ -372,7 +384,7 @@ export function NotificacaoProprietarioPrint({
           {load.status === "ready" ? (
             <NotificacaoProprietarioDocument
               process={load.process}
-              issuingBranch={issuingBranch}
+              issuingLetterhead={issuingLetterhead}
               printLogo={printLogo}
               issuedAt={issuedAt}
               recipientLabel={recipientLabel}

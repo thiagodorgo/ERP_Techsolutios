@@ -64,6 +64,11 @@ estudo completo e roteiro de teste real FORA do repo).
   endereço, geometria ou texto digitado (LGPD); erro da AWS vira erro próprio **sem** a mensagem
   original. O pedido de rota pode ser processado fora do Brasil pelo fornecedor de dados do mapa
   — aceito pelo dono (P7) com o aviso de privacidade do app atualizado e reaceite (P-MAPA-2).
+- **Operadores do dado de localização do guincheiro (2026-12-20, lista datada sem preço):** a
+  posição do guincheiro sai só com latitude e longitude (sem nome, placa ou OS) e é enviada à
+  **Amazon Web Services** — **Amazon Location** (`sa-east-1`, Maps/Routes/Places) — e aos
+  **fornecedores de dados de mapa** dela, que podem processá-la fora do Brasil (P7). É o mesmo
+  conteúdo do aviso de privacidade do app (fatia F8 — `locationConsentProcessorsText`).
 - **Preço/cota:** valores, estimativas e tetos vivem **só fora do repo público** (estudo + cofre);
   a página oficial traz franquia mensal e desconto por volume (fontes datadas em PD-008). A
   guarda G-SEM-PRECO (`tests/b-mapa-aws-terceiros-guard.test.ts`) reprova PR que trouxer preço a

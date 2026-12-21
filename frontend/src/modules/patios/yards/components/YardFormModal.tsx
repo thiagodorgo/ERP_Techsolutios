@@ -3,15 +3,16 @@ import { useState } from "react";
 
 import { Alert, Button, Checkbox, Input, Modal, Select } from "../../../../components/ui";
 import { ApiError } from "../../../../services/api/client";
-import { buildYardUpdatePatch, validateYard } from "../yards.adapter";
+import { buildYardUpdatePatch, describeYardSaveError, validateYard } from "../yards.adapter";
 import { createYard, updateYard } from "../yards.service";
 import type { YardCreatePayload, YardField, YardFormDraft, YardItem, YardsApiContext } from "../yards.types";
-import { useYardLinkOptions, type YardLinkOption } from "../useYardLinkOptions";
+import { useYardLinkOptions, type YardBranchOptionsStatus, type YardLinkOption } from "../useYardLinkOptions";
 import { TIMEZONE_OPTIONS } from "./aparencias/patiosAparencias.shared";
 
 const DEFAULT_TIMEZONE = "America/Sao_Paulo";
 
 const FIELD_ID: Record<string, string> = {
+  branchId: "yard-field-branch",
   name: "yard-field-name",
   address: "yard-field-address",
   timezone: "yard-field-timezone",
@@ -65,6 +66,8 @@ export function YardFormModal({
   readonly onSaved: (saved?: YardItem) => void;
 }) {
   const isEdit = Boolean(yard);
+  // B-PATIO-FILIAL-OBRIGATORIA — todo pátio tem filial: campo obrigatório, só filiais ativas do tipo Filial.
+  const [branchId, setBranchId] = useState(textOrEmpty(yard?.branchId));
   const [name, setName] = useState(yard?.name ?? "");
   const [address, setAddress] = useState(yard?.address ?? "");
   const [timezone, setTimezone] = useState(yard?.timezone ?? DEFAULT_TIMEZONE);
@@ -110,6 +113,7 @@ export function YardFormModal({
 
   function buildPayload(): YardCreatePayload {
     return {
+      branchId: branchId.trim(),
       name: name.trim(),
       address: address.trim(),
       timezone: timezone.trim() || DEFAULT_TIMEZONE,
@@ -147,7 +151,7 @@ export function YardFormModal({
     setServerError(null);
 
     const payload = buildPayload();
-    const errors = validateYard(payload);
+    const errors = validateYard(payload, { legacyWithoutBranch: isEdit && !yard?.branchId });
     if (errors.length > 0) {
       setFieldErrors(Object.fromEntries(errors.map((error) => [error.field, error.message])) as Partial<Record<YardField, string>>);
       focusField(errors[0].field);
@@ -191,6 +195,7 @@ export function YardFormModal({
           longitude,
           policeStationId,
           financialAccountId,
+          branchId,
         };
         const updated = await updateYard(context, yard.id, buildYardUpdatePatch(yard, draft));
         onSaved(updated ?? undefined);
@@ -199,8 +204,9 @@ export function YardFormModal({
         onSaved(created ?? undefined);
       }
     } catch (error) {
-      if (error instanceof ApiError && error.status === 409) {
-        setServerError("Já existe um pátio com estes dados nesta organização.");
+      const translated = error instanceof ApiError ? describeYardSaveError(error.status, error.reason) : undefined;
+      if (translated) {
+        setServerError(translated);
       } else {
         setServerError(error instanceof Error ? error.message : "Não foi possível salvar o pátio.");
       }
@@ -219,9 +225,18 @@ export function YardFormModal({
         ) : null}
 
         <div style={gridStyle}>
-          <div style={fullWidth}>
-            <Field id={FIELD_ID.name} label="Nome" required value={name} onChange={setName} error={fieldErrors.name} maxLength={160} autoComplete="off" helper="Ex.: Pátio Central" />
-          </div>
+          <Field id={FIELD_ID.name} label="Nome" required value={name} onChange={setName} error={fieldErrors.name} maxLength={160} autoComplete="off" helper="Ex.: Pátio Central" />
+          <BranchSelect
+            id={FIELD_ID.branchId}
+            value={branchId}
+            onChange={setBranchId}
+            options={links.branches}
+            status={links.branchesStatus}
+            currentBranchId={yard?.branchId ?? null}
+            legacyWithoutBranch={isEdit && !yard?.branchId}
+            onRetry={links.reloadBranches}
+            error={fieldErrors.branchId}
+          />
           <div style={fullWidth}>
             <Field id={FIELD_ID.address} label="Endereço" required value={address} onChange={setAddress} error={fieldErrors.address} maxLength={240} autoComplete="off" helper="Ex.: Av. das Indústrias, 1000" />
           </div>
@@ -324,7 +339,7 @@ export function YardFormModal({
           <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>
             Cancelar
           </Button>
-          <Button type="submit" disabled={saving}>
+          <Button type="submit" disabled={saving || (!isEdit && branchesBlockCreate(links.branchesStatus, links.branches.length))}>
             {saving ? "Salvando…" : isEdit ? "Salvar alterações" : "Criar pátio"}
           </Button>
         </footer>
@@ -372,6 +387,82 @@ function Field({
         aria-describedby={error ? `${id}-error` : undefined}
         onChange={(event) => onChange(event.target.value)}
       />
+      {error ? (
+        <small className="form-error" id={`${id}-error`}>
+          {error}
+        </small>
+      ) : null}
+    </div>
+  );
+}
+
+// Sem filial para escolher (lista vazia ou sem acesso), a criação não tem como ser salva: o botão fica desabilitado.
+function branchesBlockCreate(status: YardBranchOptionsStatus, count: number): boolean {
+  return status === "forbidden" || (status === "ready" && count === 0);
+}
+
+function BranchSelect({
+  id,
+  value,
+  onChange,
+  options,
+  status,
+  currentBranchId,
+  legacyWithoutBranch,
+  onRetry,
+  error,
+}: {
+  readonly id: string;
+  readonly value: string;
+  readonly onChange: (value: string) => void;
+  readonly options: readonly YardLinkOption[];
+  readonly status: YardBranchOptionsStatus;
+  readonly currentBranchId: string | null;
+  readonly legacyWithoutBranch: boolean;
+  readonly onRetry: () => void;
+  readonly error?: string;
+}) {
+  // Na edição, a filial atual aparece mesmo fora da lista (ex.: ficou inativa): "Filial atual".
+  const showCurrent = Boolean(currentBranchId) && !options.some((option) => option.id === currentBranchId);
+  const helper =
+    legacyWithoutBranch && !value
+      ? "Este pátio ainda não tem filial. Escolha uma quando puder; salvar sem ela mantém o pátio como está."
+      : status === "loading"
+      ? "Carregando filiais…"
+      : status === "forbidden"
+        ? "Sem acesso às filiais."
+        : status === "error"
+          ? "Não foi possível carregar as filiais."
+          : options.length === 0
+            ? "Nenhuma filial ativa. Cadastre uma filial antes do pátio."
+            : "Filial a que o pátio pertence.";
+  return (
+    <div>
+      <Select
+        id={id}
+        label="Filial *"
+        value={value}
+        required
+        aria-required
+        aria-invalid={error ? true : undefined}
+        aria-describedby={error ? `${id}-error` : undefined}
+        disabled={status === "loading"}
+        onChange={(event) => onChange(event.target.value)}
+      >
+        <option value="">Selecione a filial…</option>
+        {showCurrent && currentBranchId ? <option value={currentBranchId}>Filial atual</option> : null}
+        {options.map((option) => (
+          <option key={option.id} value={option.id}>
+            {option.label}
+          </option>
+        ))}
+      </Select>
+      <small style={helperStyle}>{helper}</small>
+      {status === "error" ? (
+        <Button type="button" variant="ghost" onClick={onRetry}>
+          Tentar de novo
+        </Button>
+      ) : null}
       {error ? (
         <small className="form-error" id={`${id}-error`}>
           {error}

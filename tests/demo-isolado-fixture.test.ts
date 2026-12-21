@@ -10,7 +10,7 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 
-import { validarFixture } from "../scripts/demo-isolado/semear.mjs";
+import { corpoDoPatio, validarFixture } from "../scripts/demo-isolado/semear.mjs";
 
 const ARQUIVO = path.resolve("scripts/demo-isolado/fixture-exemplo.json");
 const MATRIZ = path.resolve("scripts/demo-isolado/matriz-exemplo.tsv");
@@ -23,6 +23,8 @@ const VOCABULARIO = new Set(
     "autoridade", "base", "frente", "traseira", "lado", "esquerdo", "direito", "teto", "painel", "motor", "chassi",
     "hodômetro", "objetos", "internos", "avarias", "encargo", "mobile", "exm", "concluída", "pelo", "app", "ordem",
     "aceita", "a", "caminho", "no", "local", "iniciado", "atribuída", "caixa", "banco", "baixa", "fornecedor",
+    // B-PATIO-FILIAL-OBRIGATORIA: todo pátio da fixture aponta para uma filial da própria fixture.
+    "filial",
   ].map((p) => p.toLowerCase()),
 );
 
@@ -155,5 +157,18 @@ test("C7 a matriz generica usa so papeis da fixture e nao tem e-mail real", () =
     for (const e of l.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g) ?? []) {
       assert.match(e, /@exemplo\.invalid$/, `${id}: e-mail fora de @exemplo.invalid`);
     }
+  }
+});
+
+test("T-12 · CA-12 · demo: todo pátio da fixture tem filial e o corpo do pátio leva branch_id", () => {
+  const filiais = new Map<string, string>(
+    (fixture.filiais ?? []).map((f: { nome: string }, i: number) => [f.nome, `00000000-0000-4000-8000-00000000000${i + 1}`]),
+  );
+  assert.ok((fixture.patios ?? []).length > 0, "a fixture tem pátio");
+  for (const pt of fixture.patios) {
+    assert.ok(filiais.has(pt.filial), `o pátio ${pt.nome} aponta para uma filial da fixture`);
+    const corpo = corpoDoPatio(pt, { filiais: Object.fromEntries(filiais) });
+    assert.equal(corpo.branch_id, filiais.get(pt.filial));
+    assert.equal(corpo.name, pt.nome);
   }
 });

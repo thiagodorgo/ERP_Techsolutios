@@ -4,6 +4,12 @@ import { useState } from "react";
 import { Alert, Button, Card } from "../../../../components/ui";
 import type { RevertInput } from "../release.types";
 
+// B-LEG-M01-05 (05c, D6) — o servidor exige `client_action_id` UUID; sem `crypto.randomUUID` não há recurso alternativo
+// (um id fora do formato seria recusado do mesmo jeito).
+function newRevertActionId(): string {
+  return globalThis.crypto.randomUUID();
+}
+
 // B-LEG-M09-05 — revogar o ato da autoridade (release:revert + impound:transition, decisão do dono Q2: aprovador
 // DIFERENTE, com permissão própria). Espelho do cartão AprovacaoAutoridade: referência do ato (≤120) e motivo (≤500),
 // ambos OBRIGATÓRIOS como no backend. A UI não checa quem aprovou: o 409 release_authority_self_revert do backend é a
@@ -20,6 +26,8 @@ export function EstornarAutoridade({
 }) {
   const [reference, setReference] = useState("");
   const [reason, setReason] = useState("");
+  // Um id por cartão montado: o reenvio do mesmo cartão repete o id (o servidor devolve o registro já gravado).
+  const [clientActionId] = useState(newRevertActionId);
   const ready = reference.trim().length > 0 && reason.trim().length > 0;
 
   return (
@@ -67,7 +75,7 @@ export function EstornarAutoridade({
           <Button
             type="button"
             variant="danger"
-            onClick={() => onRevert({ reference, reason })}
+            onClick={() => onRevert({ reference, reason, clientActionId })}
             disabled={busy || !ready}
             aria-label="Revogar autorização da autoridade"
           >
