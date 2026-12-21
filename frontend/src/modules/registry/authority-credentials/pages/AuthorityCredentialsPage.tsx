@@ -75,7 +75,7 @@ export function AuthorityCredentialsPage() {
     <div className="pat-kpi-row pat-kpi-row--4" aria-busy={loading || undefined}>
       <KpiStatCard icon={CheckCircle2} iconBg="var(--ps-ok-fundo)" iconColor="var(--ps-ok)" value={error && !items.length ? "—" : counts.ACTIVE} label="Ativas" hint="acesso liberado" pressed={filter === "ACTIVE"} onClick={() => setFilter(filter === "ACTIVE" ? null : "ACTIVE")} />
       <KpiStatCard icon={PauseCircle} iconBg="var(--ps-aviso-fundo)" iconColor="var(--ps-aviso)" value={error && !items.length ? "—" : counts.SUSPENDED} label="Suspensas" hint="podem ser reativadas" pressed={filter === "SUSPENDED"} onClick={() => setFilter(filter === "SUSPENDED" ? null : "SUSPENDED")} />
-      <KpiStatCard icon={ShieldX} iconBg="var(--ps-erro-fundo)" iconColor="var(--ps-erro)" value={error && !items.length ? "—" : counts.REVOKED} label="Revogadas" hint="encerradas definitivamente" pressed={filter === "REVOKED"} onClick={() => setFilter(filter === "REVOKED" ? null : "REVOKED")} />
+      <KpiStatCard icon={ShieldX} iconBg="var(--ps-perigo-fundo)" iconColor="var(--ps-perigo)" value={error && !items.length ? "—" : counts.REVOKED} label="Revogadas" hint="encerradas definitivamente" pressed={filter === "REVOKED"} onClick={() => setFilter(filter === "REVOKED" ? null : "REVOKED")} />
       <KpiStatCard icon={Camera} iconBg="var(--surface-panel-muted)" iconColor="var(--color-status-info)" value={error && !items.length ? "—" : counts.PHOTO} label="Com envio de foto" hint="autorizadas a anexar imagens" pressed={filter === "PHOTO"} onClick={() => setFilter(filter === "PHOTO" ? null : "PHOTO")} />
     </div>
     {filter ? <div className="pat-filtro-chip-bar"><span className="pat-filtro-chip">{filterLabels[filter]}<button type="button" aria-label={`Limpar o filtro ${filterLabels[filter]}`} onClick={() => setFilter(null)}><X size={11} aria-hidden /></button></span></div> : null}
@@ -93,7 +93,7 @@ export function AuthorityCredentialsPage() {
 function CredentialStatus({ status }: { readonly status: AuthorityCredentialStatus }) {
   if (status === "ACTIVE") return <StatusPill sm label="Ativa" bg="var(--ps-ok-fundo)" fg="var(--ps-ok)" dot="var(--ps-ok)" />;
   if (status === "SUSPENDED") return <StatusPill sm label="Suspensa" bg="var(--ps-aviso-fundo)" fg="var(--ps-aviso)" dot="var(--ps-aviso)" />;
-  return <StatusPill sm label="Revogada" bg="var(--ps-erro-fundo)" fg="var(--ps-erro)" dot="var(--ps-erro)" />;
+  return <StatusPill sm label="Revogada" bg="var(--ps-perigo-fundo)" fg="var(--ps-perigo)" dot="var(--ps-perigo)" />;
 }
 
 function CredentialDetail({ item, busy, onAction, onPhoto }: { readonly item: AuthorityCredentialItem; readonly busy: boolean; readonly onAction: (action: AuthorityCredentialAction) => void; readonly onPhoto: () => void }) {

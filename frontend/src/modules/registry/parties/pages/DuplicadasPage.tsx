@@ -138,8 +138,8 @@ export function DuplicadasPage() {
         </Alert>
       ) : null}
       <div className="pat-kpis">
-        <KpiStatCard icon={UserSearch} iconBg="var(--warning-bg)" iconColor="var(--warning-text)" value={queue.pending} label="Possivelmente duplicadas" hint="sugestões para conferir" onClick={() => chooseView("pending")} pressed={view === "pending"} />
-        <KpiStatCard icon={GitMerge} iconBg="var(--info-bg)" iconColor="var(--info-text)" value={merges.length} label="Unidas recentemente" hint="podem ser desfeitas" onClick={() => chooseView("merged")} pressed={view === "merged"} />
+        <KpiStatCard icon={UserSearch} iconBg="var(--ps-aviso-fundo)" iconColor="var(--ps-aviso)" value={queue.pending} label="Possivelmente duplicadas" hint="sugestões para conferir" onClick={() => chooseView("pending")} pressed={view === "pending"} />
+        <KpiStatCard icon={GitMerge} iconBg="var(--surface-panel-muted)" iconColor="var(--color-status-info)" value={merges.length} label="Unidas recentemente" hint="podem ser desfeitas" onClick={() => chooseView("merged")} pressed={view === "merged"} />
       </div>
       {partyId ? (
         <div className="pat-filtro-chip-bar">
