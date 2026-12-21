@@ -4,6 +4,7 @@ import { useRef, useState } from "react";
 
 import { Alert, Badge, Button, Card, Chip, EmptyState, Skeleton } from "../../../../components/ui";
 import { usePermissions } from "../../../../providers/PermissionProvider";
+import { OnlinePaymentPanel } from "../../payments/OnlinePaymentPanel";
 import { formatMoney } from "../../charges/charges.adapter";
 import type { ChargeStatementView } from "../../charges/charges.types";
 import { formatDateTime } from "../../processes/processes.adapter";
@@ -88,6 +89,7 @@ export function LiberacaoPanel({
   const canProcess = can("release:process");
   const canApprove = can("release:approve");
   const canSettle = can("charging:settle") && can("screen:impound_settlement");
+  const canSeeOnlinePayment = can("impound_payments:read") && can("screen:impound_online_payment");
   // B-LEG-M04-10 — abrir o recebimento exige o MESMO que o destino: a rota /finance (`financial_entries:read` OU
   // `finance:read`, App.tsx) e a aba A receber (`financial_titles:read`, FinanceiroPage). Quitar não basta.
   const canViewReceipt = can("financial_titles:read") && (can("financial_entries:read") || can("finance:read"));
@@ -286,6 +288,7 @@ export function LiberacaoPanel({
           <DossieLiberacao processId={process.id} context={context} release={release} checks={checks} canProcess={canProcess} busy={busy} savingCodes={savingCodes} automaticCodes={automaticCodes} error={null} onRecipient={handleRecipient} onCheck={handleCheck} />
           <FotosSaidaPanel processId={process.id} context={context} />
           <QuitacaoPanel statement={statement} settleResult={settleResult} canSettle={canSettle} canViewReceipt={canViewReceipt} busy={busy} error={null} onSettle={handleSettle} />
+          {canSeeOnlinePayment ? <OnlinePaymentPanel processId={process.id} /> : null}
           <AprovacaoAutoridade release={release} canApprove={canApprove} busy={busy} error={null} onApprove={handleApprove} />
           {canRevert && release.authorityApprovedAt ? <EstornarAutoridade busy={busy} error={revertError} onRevert={handleRevert} /> : null}
           <GateLiberacaoChecklist preconditions={preconditions} canConsume={canTransition} busy={busy || checksSaving} error={null} onConsume={handleConsume} />
