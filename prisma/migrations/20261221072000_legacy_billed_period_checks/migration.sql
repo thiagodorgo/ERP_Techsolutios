@@ -16,8 +16,10 @@ CREATE TABLE "legacy_billed_period_checks" (
   CONSTRAINT "legacy_billed_period_checks_note_check" CHECK ("note" IS NULL OR char_length("note") <= 500),
   CONSTRAINT "legacy_billed_period_checks_tenant_id_id_key" UNIQUE ("tenant_id", "id"),
   CONSTRAINT "legacy_billed_period_checks_tenant_id_seq_key" UNIQUE ("tenant_id", "seq"),
+  CONSTRAINT "legacy_billed_period_checks_tenant_id_fkey" FOREIGN KEY ("tenant_id")
+    REFERENCES "tenants"("id") ON DELETE RESTRICT ON UPDATE CASCADE,
   CONSTRAINT "legacy_billed_period_checks_process_fkey" FOREIGN KEY ("tenant_id", "impound_process_id")
-    REFERENCES "impound_processes"("tenant_id", "id") ON DELETE RESTRICT
+    REFERENCES "impound_processes"("tenant_id", "id") ON DELETE RESTRICT ON UPDATE CASCADE
 );
 
 CREATE INDEX "legacy_billed_period_checks_process_seq_idx"

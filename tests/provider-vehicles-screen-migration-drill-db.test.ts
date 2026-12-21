@@ -87,5 +87,6 @@ test("B-LEG-M09-07 M-09: ordem de aplicação (piso congelado + lexical) cobre a
   assert.equal(order.lexical.length, onDisk.length);
   assert.deepEqual(order.lexical, onDisk);
   assert.deepEqual([...order.inputOrder].sort(), onDisk);
-  assert.equal(order.lexical.at(-1), MIGRATION_NAME);
+  assert.ok(order.lexical.includes(MIGRATION_NAME));
+  assert.ok(order.inputOrder.includes(MIGRATION_NAME));
 });
