@@ -57,7 +57,7 @@ import { createAuthorityCredentialRouter, createAuthorityUnitRouter } from "./mo
 import { createLetterCadastrosRouter } from "./modules/letter-cadastros/index.js";
 import { createChargeRouter } from "./modules/charging/index.js";
 import { createReleaseRouter } from "./modules/release/index.js";
-import { createImpoundPaymentRouter } from "./modules/impound-payments/index.js";
+import { createImpoundPaymentRouter, type ImpoundPaymentServiceResolver } from "./modules/impound-payments/index.js";
 import { createAuctionRouter } from "./modules/auction/index.js";
 import { createPatiosDashboardRouter } from "./modules/patios-dashboard/index.js";
 import { createVehicleIdentityRouter } from "./modules/vehicle-identities/index.js";
@@ -122,6 +122,9 @@ export type CreateAppOptions = {
   readonly resolveLegacyImportIssuesService?: LegacyImportIssuesServiceResolver;
   readonly resolveLegacyMediaUploadService?: LegacyMediaUploadServiceResolver;
   readonly resolveLegacyReconciliationService?: LegacyReconciliationServiceResolver;
+  // B-LEG-M03-05 (05b-1-R2, R2.4 item 6) — o teste -db serve a rota de cobrança on-line com o serviço montado sobre o papel
+  // sem bypass e as portas abertas. Ausente = o padrão de produção (canal fechado).
+  readonly resolveImpoundPaymentService?: ImpoundPaymentServiceResolver;
 };
 
 function rejectMalformedJson(error: unknown, _request: Request, response: Response, next: NextFunction): void {
@@ -264,7 +267,7 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   // B-PATIO-REC-01 — cobrança on-line da taxa de pátio (domínio, sem rede). Router NOVO sob /api/v1 (git add src/app.ts,
   // senão CI route_not_found). GET .../online-payment|online-payments (impound:read) · POST .../online-payment
   // (charging:online_payment). Sem o REC-04/REC-02a as portas recusam por padrão: 422 channel_disabled / payment_mode_unset.
-  app.use("/api/v1", attachAuthenticatedActor(), createImpoundPaymentRouter());
+  app.use("/api/v1", attachAuthenticatedActor(), createImpoundPaymentRouter(options.resolveImpoundPaymentService));
   // Ω5P PR-12 — Elegibilidade ao leilão + regra dos 2-strikes (I8). Router NOVO sob /api/v1 (git add src/app.ts, senão
   // CI route_not_found). GET .../auction (impound:read) · POST .../auction/eligibility|/attempts (impound:transition,
   // os saltos da FSM de leilão). ZERO permissão nova. Montado APÓS impound/charging/release (paths .../auction não

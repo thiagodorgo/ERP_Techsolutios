@@ -1,0 +1,475 @@
+import "dotenv/config";
+
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import type { Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import test from "node:test";
+
+import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
+
+// B-LEG-M03-05 — fatia 05b-1-R2 (emenda 05b-R2-2112): o POST real da cobrança on-line grava o RETRATO DO LIVRO
+// (`impound_payment_ledgers` + partes + linha de `patio_charge_outbox`) no MESMO `tx` da intenção e da referência, SÓ com
+// um meio. Com 2 ou 3 meios a recusa é a da main (422 channel_disabled, porta não chamada, nada gravado): a
+// PERGUNTA-DONO-05b-1 segue aberta e nada aqui escolhe a cardinalidade. App real (`createApp`) com JWT, módulo de pátio
+// ligado e o serviço montado sobre o papel efêmero NOSUPERUSER NOBYPASSRLS; semeadura, gatilho de falha e contagens pela
+// conexão privilegiada do teste.
+
+const connectionString = process.env.DATABASE_URL;
+
+const ROUTE_PERMISSIONS = ["impound_payments:read", "charging:online_payment", "screen:impound_online_payment"] as const;
+const LEDGER_TABLES = [
+  "impound_payment_intents",
+  "impound_payment_refs",
+  "impound_payment_ledgers",
+  "impound_payment_ledger_parts",
+  "patio_charge_outbox",
+] as const;
+
+if (!connectionString) {
+  test("B-LEG-M03-05b livro na rota durável exige DATABASE_URL", { skip: "Defina DATABASE_URL para a suíte -db." });
+} else {
+  process.env.CORE_SAAS_PERSISTENCE = "prisma";
+  process.env.LOG_LEVEL = "silent";
+  process.env.JWT_SECRET ??= "dev-only-change-me";
+  process.env.JWT_EXPIRES_IN ??= "15m";
+
+  test("B-LEG-M03-05b-1-R2 · livro na rota durável, um meio só (Postgres, papel sem bypass)", async (t) => {
+    const { createPrismaClient } = await import("../src/database/pg-connection.js");
+    const admin = createPrismaClient(connectionString);
+    const role = await createEphemeralRole(admin, connectionString);
+    const tenants: string[] = [];
+    const tariffIds: string[] = [];
+    const marca = randomUUID().slice(0, 8);
+    const triggerFunction = `t8_falha_${marca}`;
+    const triggerName = `t8_falha_${marca}`;
+    let server: Server | undefined;
+    try {
+      const posture = await admin.$queryRawUnsafe<Array<{ rolsuper: boolean; rolbypassrls: boolean }>>(
+        "SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = $1",
+        role.roleName,
+      );
+      assert.deepEqual(posture, [{ rolsuper: false, rolbypassrls: false }]);
+      (globalThis as { prisma?: unknown }).prisma = role.client;
+
+      const [{ createApp }, { PrismaCoreSaasService }, { PrismaCoreSaasStore }, repositories, { signAccessToken }, { ROLE_PERMISSIONS }, paymentService, types] =
+        await Promise.all([
+          import("../src/app.js"),
+          import("../src/modules/core-saas/services/prisma-core-saas.service.js"),
+          import("../src/modules/core-saas/store/prisma-core-saas.store.js"),
+          import("../src/modules/core-saas/repositories/index.js"),
+          import("../src/modules/auth/index.js"),
+          import("../src/modules/core-saas/permissions/catalog.js"),
+          import("../src/modules/impound-payments/impound-payment.service.js"),
+          import("../src/modules/impound-payments/impound-payment.types.js"),
+        ]);
+
+      const permissionRows = await admin.$queryRawUnsafe<Array<{ id: string; key: string }>>(
+        "SELECT id, key FROM permissions WHERE key = ANY($1::text[]) ORDER BY key",
+        [...ROUTE_PERMISSIONS],
+      );
+      assert.deepEqual(permissionRows.map((row) => row.key), [...ROUTE_PERMISSIONS].sort(), "as 3 permissões da rota existem no banco");
+      const grants = ROLE_PERMISSIONS as Record<string, readonly string[]>;
+
+      // ------------------------------------------------------------------ tarifa pix fixa 100 e 0% (global, só deste teste)
+      await admin.billingProviderConfig.upsert({ where: { provider: "stripe" }, create: { provider: "stripe", kind: "payment", environment: "sandbox" }, update: {} });
+      const effectiveFrom = new Date(Date.UTC(2001, 0, 1) + Math.floor(Math.random() * 1_000_000_000) * 1000);
+      const [tariffRow] = await admin.$queryRawUnsafe<Array<{ id: string; created_at: Date }>>(
+        `INSERT INTO billing_provider_tariffs (provider, currency, payment_method, card_region, installment_count, fixed_fee_cents, percentage_rate_micros, calculation_rule, effective_from)
+         VALUES ('stripe', 'BRL', 'pix', 'not_applicable', 0, 100, 0, 'gross_up_minimum_net_v1', $1) RETURNING id, created_at`,
+        effectiveFrom,
+      );
+      tariffIds.push(tariffRow!.id);
+      const tariff = {
+        id: tariffRow!.id,
+        provider: "stripe" as const,
+        currency: "BRL" as const,
+        paymentMethod: "pix" as const,
+        cardRegion: "not_applicable" as const,
+        installmentCount: 0,
+        fixedFeeCents: 100,
+        percentageRateMicros: 0,
+        calculationRule: "gross_up_minimum_net_v1" as const,
+        effectiveFrom,
+        createdBy: null,
+        createdAt: tariffRow!.created_at,
+      };
+
+      // ------------------------------------------------------------------ semeadura (conexão privilegiada)
+      type Tenant = { id: string; ownerId: string; profileId: string; roles: Map<string, string> };
+      const newTenant = async (label: string): Promise<Tenant> => {
+        const tenant = await admin.tenant.create({ data: { name: `M0305b ${label} ${marca}`, slug: `m0305b-${label}-${marca}`, modules: ["patios"] } });
+        tenants.push(tenant.id);
+        const owner = await admin.user.create({ data: { tenant_id: tenant.id, name: `M0305b dono ${label}`, email: `m0305b-dono-${label}-${marca}@example.com` } });
+        const [profile] = await admin.$queryRawUnsafe<Array<{ id: string }>>(
+          "INSERT INTO jurisdiction_profiles (tenant_id, name, scope) VALUES ($1::uuid, $2, 'PUBLIC_AGREEMENT') RETURNING id",
+          tenant.id,
+          `Perfil ${label} ${marca}`,
+        );
+        return { id: tenant.id, ownerId: owner.id, profileId: profile!.id, roles: new Map() };
+      };
+      // O papel da própria organização, com as permissões da rota que o CATÁLOGO (`ROLE_PERMISSIONS`) dá a ele: o conjunto
+      // de quem passa no RBAC é GERADO do catálogo, nunca escrito à mão (CA-05B-3).
+      const roleOf = async (tenant: Tenant, key: string): Promise<string> => {
+        const cached = tenant.roles.get(key);
+        if (cached) return cached;
+        const [row] = await admin.$queryRawUnsafe<Array<{ id: string }>>(
+          "INSERT INTO roles (tenant_id, key, name, scope) VALUES ($1::uuid, $2, $3, 'tenant') RETURNING id",
+          tenant.id,
+          key,
+          `Papel ${key}`,
+        );
+        for (const permission of permissionRows) {
+          if ((grants[key] ?? []).includes(permission.key)) {
+            await admin.$executeRawUnsafe("INSERT INTO role_permissions (role_id, permission_id) VALUES ($1::uuid, $2::uuid)", row!.id, permission.id);
+          }
+        }
+        tenant.roles.set(key, row!.id);
+        return row!.id;
+      };
+      const newBranch = async (tenantId: string, code: string) =>
+        (await admin.$queryRawUnsafe<Array<{ id: string }>>("INSERT INTO branches (tenant_id, name, code) VALUES ($1::uuid, $2, $3) RETURNING id", tenantId, `Filial ${code}`, `${code}-${marca}`))[0]!.id;
+      const newYard = async (tenantId: string, branchId: string | null, label: string) =>
+        (await admin.$queryRawUnsafe<Array<{ id: string }>>(
+          "INSERT INTO yards (tenant_id, branch_id, name, address) VALUES ($1::uuid, $2::uuid, $3, 'Rua Sintética, 1') RETURNING id",
+          tenantId,
+          branchId,
+          `Pátio ${label} ${marca}`,
+        ))[0]!.id;
+      // Processo em liberação STANDARD com uma remoção de R$ 100,00: devido 10_000 centavos (CA-05B-1).
+      const newProcess = async (tenant: Tenant, yardId: string) => {
+        const [proc] = await admin.$queryRawUnsafe<Array<{ id: string }>>(
+          `INSERT INTO impound_processes (tenant_id, profile_id, origin_authority, vehicle_unidentified, unidentified_reason, status, entered_at, frozen_at, custody_seq_head, custody_hash_head, yard_id)
+           VALUES ($1::uuid, $2::uuid, 'Autoridade', true, 'Placa ilegível', 'RELEASE_IN_PROGRESS', now() - interval '3 days', now(), 0, NULL, $3::uuid) RETURNING id`,
+          tenant.id,
+          tenant.profileId,
+          yardId,
+        );
+        await admin.$executeRawUnsafe("INSERT INTO impound_releases (tenant_id, process_id) VALUES ($1::uuid, $2::uuid)", tenant.id, proc!.id);
+        await admin.$executeRawUnsafe(
+          "INSERT INTO process_charges (tenant_id, process_id, kind, unit_amount, total_amount) VALUES ($1::uuid, $2::uuid, 'REMOVAL', 100, 100)",
+          tenant.id,
+          proc!.id,
+        );
+        return proc!.id;
+      };
+      type Scope = { scope: "ORGANIZATION" } | { scope: "YARD"; yardId: string };
+      const newActor = async (tenant: Tenant, label: string, roleKey: string, scope: Scope) => {
+        const user = await admin.user.create({
+          data: { tenant_id: tenant.id, name: `M0305b ${label}`, email: `m0305b-${label}-${randomUUID().slice(0, 8)}@example.com` },
+        });
+        await admin.userRoleAssignment.create({ data: { tenant_id: tenant.id, user_id: user.id, role_id: await roleOf(tenant, roleKey) } });
+        await admin.userAccessScope.create({
+          data: {
+            tenant_id: tenant.id,
+            user_id: user.id,
+            scope_type: scope.scope,
+            yard_id: scope.scope === "YARD" ? scope.yardId : null,
+            created_by: tenant.ownerId,
+            updated_by: tenant.ownerId,
+          },
+        });
+        const token = await signAccessToken({ user_id: user.id, tenant_id: tenant.id, email: user.email, roles: [roleKey] as never });
+        return { userId: user.id, token };
+      };
+
+      const counts = async (tenantId: string) =>
+        Object.fromEntries(
+          await Promise.all(
+            LEDGER_TABLES.map(async (table) => {
+              const [row] = await admin.$queryRawUnsafe<Array<{ n: number }>>(`SELECT count(*)::int AS n FROM ${table} WHERE tenant_id = $1::uuid`, tenantId);
+              return [table, row!.n] as const;
+            }),
+          ),
+        );
+
+      // ------------------------------------------------------------------ portas do serviço (canal aberto, conta da organização)
+      const portCalls: Array<{ method: string; tenantId: string; yardId: string; processId: string; serviceDueCents: number }> = [];
+      // Porta de entradas ABERTA e pronta para QUALQUER meio (CA-05B-6): devolve Y 8_000, R = devido − 8_000, margem "2.5" e a
+      // tarifa pix fixa 100. É dublê de teste; a composição de produção segue com a que recusa.
+      const ledgerInputs = {
+        async resolve(input: { tenantId: string; yardId: string; processId: string; serviceDueCents: number; method: string; at: Date }) {
+          portCalls.push({ method: input.method, tenantId: input.tenantId, yardId: input.yardId, processId: input.processId, serviceDueCents: input.serviceDueCents });
+          return {
+            ok: true as const,
+            value: {
+              yardId: input.yardId,
+              serviceDueCents: input.serviceDueCents,
+              platformMarginPercentage: "2.5",
+              yardAmountCents: 8_000,
+              managerAmountCents: input.serviceDueCents - 8_000,
+              yardRecipientRef: "yard:server",
+              managerRecipientRef: "manager:server",
+              platformRecipientRef: "platform:server",
+              tariff,
+              chargeBusinessAt: input.at,
+            },
+          };
+        },
+      };
+      const scoped = await paymentService.buildPrismaImpoundPaymentService(role.client as never, {
+        connections: {
+          resolve: async (tenantId: string) => ({
+            ok: true as const,
+            account: { scope: "organization" as const, connectionId: randomUUID(), ownerTenantId: tenantId },
+            provider: "stripe",
+            methods: types.PAYMENT_METHODS,
+          }),
+        } as never,
+        gate: { isEnabled: async () => true },
+        ledgerInputs: ledgerInputs as never,
+      });
+
+      const coreService = new PrismaCoreSaasService(
+        new PrismaCoreSaasStore(
+          admin,
+          new repositories.TenantRepository(admin),
+          new repositories.UserRepository(admin),
+          new repositories.RoleRepository(admin),
+          new repositories.UserRoleRepository(admin),
+          new repositories.AuditLogRepository(admin),
+        ),
+      );
+      server = createApp(coreService, { resolveImpoundPaymentService: async () => scoped }).listen(0, "127.0.0.1");
+      await new Promise<void>((resolve) => server!.once("listening", resolve));
+      const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+      const post = async (token: string, processId: string, body: Record<string, unknown>) => {
+        const response = await fetch(`${base}/api/v1/impound-processes/${processId}/online-payment`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        const text = await response.text();
+        return { status: response.status, text, body: JSON.parse(text) as { intent?: { id?: string }; error?: { reason?: string } } };
+      };
+      const PAYER = { payerName: "Maria da Silva", payerDocument: "529.982.247-25" };
+      const PIX = { ...PAYER, methods: ["pix"] };
+
+      const t1 = await newTenant("t1");
+      const branchX = await newBranch(t1.id, "X");
+      const yardA = await newYard(t1.id, branchX, "A");
+      const yardB = await newYard(t1.id, branchX, "B");
+
+      // ------------------------------------------------------------------ CA-05B-1
+      await t.test("T-SERP-06 POST real grava o livro com a tarifa por cima (10_000 + 250 + 100 = 10_350)", async () => {
+        const processId = await newProcess(t1, yardA);
+        const actor = await newActor(t1, "gestor-a", "manager", { scope: "YARD", yardId: yardA });
+        portCalls.length = 0;
+        const response = await post(actor.token, processId, PIX);
+        assert.equal(response.status, 202, response.text);
+        const intentId = response.body.intent?.id;
+        assert.ok(intentId, "a resposta traz a intenção");
+        assert.deepEqual(portCalls, [{ method: "pix", tenantId: t1.id, yardId: yardA, processId, serviceDueCents: 10_000 }], "a porta é chamada uma vez, com o devido e o pátio do servidor");
+
+        const ledgers = await admin.$queryRawUnsafe<Array<Record<string, unknown>>>(
+          `SELECT yard_id, operation, status, provider, currency, service_due_cents, platform_margin_rate_micros::text AS margin_micros, platform_margin_cents,
+                  provider_fee_cents, amount_cents, tariff_id, tariff_payment_method, created_by, external_reference
+             FROM impound_payment_ledgers WHERE tenant_id = $1::uuid AND intent_id = $2::uuid`,
+          t1.id,
+          intentId,
+        );
+        assert.equal(ledgers.length, 1, "um retrato do livro para a intenção de um meio");
+        const ledger = ledgers[0]!;
+        assert.deepEqual(
+          {
+            yard_id: ledger.yard_id,
+            operation: ledger.operation,
+            status: ledger.status,
+            provider: ledger.provider,
+            currency: ledger.currency,
+            service_due_cents: ledger.service_due_cents,
+            margin_micros: ledger.margin_micros,
+            platform_margin_cents: ledger.platform_margin_cents,
+            provider_fee_cents: ledger.provider_fee_cents,
+            amount_cents: ledger.amount_cents,
+            tariff_id: ledger.tariff_id,
+            tariff_payment_method: ledger.tariff_payment_method,
+            created_by: ledger.created_by,
+          },
+          {
+            yard_id: yardA,
+            operation: "charge:pix",
+            status: "PENDING",
+            provider: "stripe",
+            currency: "BRL",
+            service_due_cents: 10_000,
+            margin_micros: "2500000",
+            platform_margin_cents: 250,
+            provider_fee_cents: 100,
+            amount_cents: 10_350,
+            tariff_id: tariff.id,
+            tariff_payment_method: "pix",
+            created_by: actor.userId,
+          },
+        );
+        const parts = await admin.$queryRawUnsafe<Array<{ kind: string; amount_cents: number; recipient_ref: string }>>(
+          `SELECT p.kind, p.amount_cents, p.recipient_ref FROM impound_payment_ledger_parts p
+             JOIN impound_payment_ledgers l ON l.tenant_id = p.tenant_id AND l.id = p.ledger_id
+            WHERE l.tenant_id = $1::uuid AND l.intent_id = $2::uuid ORDER BY p.kind`,
+          t1.id,
+          intentId,
+        );
+        assert.deepEqual(parts, [
+          { kind: "MANAGER", amount_cents: 2_000, recipient_ref: "manager:server" },
+          { kind: "PLATFORM_MARGIN", amount_cents: 250, recipient_ref: "platform:server" },
+          { kind: "YARD", amount_cents: 8_000, recipient_ref: "yard:server" },
+        ]);
+        const outbox = await admin.$queryRawUnsafe<Array<{ kind: string; status: string; reference: string }>>(
+          `SELECT o.kind, o.status, o.reference FROM patio_charge_outbox o
+             JOIN impound_payment_ledgers l ON l.tenant_id = o.tenant_id AND l.id = o.ledger_id
+            WHERE l.tenant_id = $1::uuid AND l.intent_id = $2::uuid`,
+          t1.id,
+          intentId,
+        );
+        assert.deepEqual(outbox, [{ kind: "patio_charge_create", status: "PENDING", reference: ledger.external_reference }], "uma linha de fila, ligada ao livro");
+        const intents = await admin.$queryRawUnsafe<Array<{ amount: string; methods: string[] }>>(
+          "SELECT amount::text AS amount, methods FROM impound_payment_intents WHERE tenant_id = $1::uuid AND id = $2::uuid",
+          t1.id,
+          intentId,
+        );
+        assert.deepEqual(intents, [{ amount: "100.00", methods: ["pix"] }], "a intenção guarda o devido e o meio, sem a tarifa");
+      });
+
+      // ------------------------------------------------------------------ CA-05B-6
+      await t.test("T-SERP-06M POST real com 2 ou 3 meios: 422 channel_disabled, porta não chamada e nenhuma linha em 5 tabelas", async () => {
+        const actor = await newActor(t1, "gestor-org", "manager", { scope: "ORGANIZATION" });
+        const two = await newProcess(t1, yardA);
+        const three = await newProcess(t1, yardB);
+        portCalls.length = 0;
+        const before = await counts(t1.id);
+        const results = {
+          doisMeios: await post(actor.token, two, { ...PAYER, methods: ["pix", "credit_card"] }),
+          semMeios: await post(actor.token, three, PAYER),
+        };
+        assert.deepEqual(
+          Object.fromEntries(Object.entries(results).map(([key, value]) => [key, `${value.status} ${value.body.error?.reason}`])),
+          { doisMeios: "422 channel_disabled", semMeios: "422 channel_disabled" },
+          JSON.stringify(results),
+        );
+        assert.equal(portCalls.length, 0, "a porta de entradas não é chamada com 2 ou 3 meios");
+        assert.deepEqual(await counts(t1.id), before, "nenhuma linha nova nas 5 tabelas");
+      });
+
+      // ------------------------------------------------------------------ CA-05B-2
+      await t.test("T-SERP-08 falha na 2ª parte do livro: 500 e nenhuma linha em 5 tabelas", async () => {
+        const t8 = await newTenant("t8");
+        const yard8 = await newYard(t8.id, null, "T8");
+        const processId = await newProcess(t8, yard8);
+        const actor = await newActor(t8, "gestor-t8", "manager", { scope: "YARD", yardId: yard8 });
+        const zero = Object.fromEntries(LEDGER_TABLES.map((table) => [table, 0]));
+        const before = await counts(t8.id);
+        assert.deepEqual(before, zero);
+        await admin.$executeRawUnsafe(
+          `CREATE FUNCTION ${triggerFunction}() RETURNS trigger LANGUAGE plpgsql AS $fn$ BEGIN RAISE EXCEPTION 'T8-FALHA-INJETADA'; END $fn$`,
+        );
+        try {
+          await admin.$executeRawUnsafe(
+            `CREATE TRIGGER ${triggerName} BEFORE INSERT ON impound_payment_ledger_parts FOR EACH ROW
+               WHEN (NEW.tenant_id = '${t8.id}'::uuid AND NEW.kind = 'MANAGER') EXECUTE FUNCTION ${triggerFunction}()`,
+          );
+          const failed = await post(actor.token, processId, PIX);
+          assert.equal(failed.status, 500, failed.text);
+          assert.doesNotMatch(failed.text, /T8-FALHA-INJETADA|impound_payment_ledger_parts/);
+          assert.deepEqual(await counts(t8.id), before, "nenhuma linha nas 5 tabelas depois da falha");
+        } finally {
+          await admin.$executeRawUnsafe(`DROP TRIGGER IF EXISTS ${triggerName} ON impound_payment_ledger_parts`);
+          await admin.$executeRawUnsafe(`DROP FUNCTION IF EXISTS ${triggerFunction}()`);
+        }
+        // Controle positivo: o MESMO pedido, sem o gatilho, grava tudo (partes YARD, MANAGER e PLATFORM_MARGIN).
+        const ok = await post(actor.token, processId, PIX);
+        assert.equal(ok.status, 202, ok.text);
+        assert.deepEqual(await counts(t8.id), {
+          impound_payment_intents: 1,
+          impound_payment_refs: 1,
+          impound_payment_ledgers: 1,
+          impound_payment_ledger_parts: 3,
+          patio_charge_outbox: 1,
+        });
+      });
+
+      // ------------------------------------------------------------------ CA-05B-3
+      await t.test("T-SERP-09A POST real: 403 gerado do ROLE_PERMISSIONS, release_operator passa, authority_manager não", async () => {
+        assert.equal(
+          (grants.legacy_unit_authority_manager ?? []).includes("charging:online_payment"),
+          false,
+          "a autoridade não gera cobrança on-line (legacy-access.catalog.ts)",
+        );
+        const t9 = await newTenant("t9");
+        const absent = randomUUID();
+        const observed: Record<string, number> = {};
+        const expected: Record<string, number> = {};
+        for (const key of Object.keys(grants).sort()) {
+          const actor = await newActor(t9, `papel-${key}`, key, { scope: "ORGANIZATION" });
+          const response = await post(actor.token, absent, PIX);
+          observed[key] = response.status;
+          const passes = (grants[key] ?? []).includes("charging:online_payment") && (grants[key] ?? []).includes("screen:impound_online_payment");
+          // Quem passa no RBAC chega ao serviço e recebe o 404 do processo inexistente; quem não passa, 403.
+          expected[key] = passes ? 404 : 403;
+        }
+        t.diagnostic(`T-SERP-09A observado: ${JSON.stringify(observed)}`);
+        assert.deepEqual(observed, expected);
+        assert.ok(Object.values(observed).includes(404) && Object.values(observed).includes(403), "o conjunto gerado tem quem passa e quem não passa");
+        assert.notEqual(observed.legacy_release_operator, 403, "legacy_release_operator passa do RBAC");
+        assert.equal(observed.legacy_unit_authority_manager, 403);
+        assert.equal(observed.field_technician, 403);
+        assert.deepEqual(await counts(t9.id), Object.fromEntries(LEDGER_TABLES.map((table) => [table, 0])));
+      });
+
+      // ------------------------------------------------------------------ CA-05B-4
+      await t.test("T-SERP-09B POST real: pátio B da mesma filial 404 sem linha; controle B cria 202", async () => {
+        const pB = await newProcess(t1, yardB);
+        const yardOnlyA = await newActor(t1, "so-patio-a", "manager", { scope: "YARD", yardId: yardA });
+        const yardOnlyB = await newActor(t1, "so-patio-b", "manager", { scope: "YARD", yardId: yardB });
+        const tC = await newTenant("tc");
+        const pC = await newProcess(tC, await newYard(tC.id, null, "C"));
+        portCalls.length = 0;
+        const before = { t1: await counts(t1.id), tC: await counts(tC.id) };
+        const denied = {
+          patioB: await post(yardOnlyA.token, pB, PIX),
+          outraOrganizacao: await post(yardOnlyA.token, pC, PIX),
+        };
+        assert.deepEqual(
+          Object.fromEntries(Object.entries(denied).map(([key, value]) => [key, `${value.status} ${value.body.error?.reason}`])),
+          { patioB: "404 process_not_found", outraOrganizacao: "404 process_not_found" },
+        );
+        assert.equal(denied.patioB.text, denied.outraOrganizacao.text, "404 byte a byte igual");
+        assert.equal(portCalls.length, 0, "fora do recorte, a porta não é chamada");
+        assert.deepEqual({ t1: await counts(t1.id), tC: await counts(tC.id) }, before, "nenhuma linha nova");
+        const control = await post(yardOnlyB.token, pB, PIX);
+        assert.equal(control.status, 202, control.text);
+        const after = await counts(t1.id);
+        assert.equal(after.impound_payment_ledgers, before.t1.impound_payment_ledgers + 1, "o controle grava o livro");
+      });
+    } finally {
+      if (server) await new Promise<void>((resolve) => server!.close(() => resolve()));
+      const { drainCloudUsageBestEffortForTests } = await import("../src/modules/cloud-usage/cloud-usage.service.js");
+      await drainCloudUsageBestEffortForTests();
+      await admin.$executeRawUnsafe(`DROP TRIGGER IF EXISTS ${triggerName} ON impound_payment_ledger_parts`);
+      await admin.$executeRawUnsafe(`DROP FUNCTION IF EXISTS ${triggerFunction}()`);
+      const tables = await admin.$queryRawUnsafe<Array<{ table_name: string }>>(
+        "SELECT c.table_name FROM information_schema.columns c JOIN information_schema.tables t ON t.table_schema = c.table_schema AND t.table_name = c.table_name WHERE c.table_schema = 'public' AND c.column_name = 'tenant_id' AND t.table_type = 'BASE TABLE'",
+      );
+      for (const tenantId of tenants) {
+        await admin.$transaction(async (tx) => {
+          await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
+          for (const { table_name } of tables) {
+            if (table_name === "roles") continue;
+            await tx.$executeRawUnsafe(`DELETE FROM "${table_name}" WHERE tenant_id = $1::uuid`, tenantId);
+          }
+          await tx.$executeRawUnsafe("DELETE FROM role_permissions WHERE role_id IN (SELECT id FROM roles WHERE tenant_id = $1::uuid)", tenantId);
+          await tx.$executeRawUnsafe("DELETE FROM roles WHERE tenant_id = $1::uuid", tenantId);
+          await tx.$executeRawUnsafe("DELETE FROM tenants WHERE id = $1::uuid", tenantId);
+        });
+      }
+      for (const tariffId of tariffIds) {
+        await admin.$transaction(async (tx) => {
+          await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
+          await tx.$executeRawUnsafe("DELETE FROM billing_provider_tariffs WHERE id = $1::uuid", tariffId);
+        });
+      }
+      delete (globalThis as { prisma?: unknown }).prisma;
+      await role.drop();
+      await admin.$disconnect();
+    }
+  });
+}
