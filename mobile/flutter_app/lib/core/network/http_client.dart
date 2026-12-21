@@ -13,6 +13,13 @@ const String kDefaultApiBaseUrl = String.fromEnvironment(
   defaultValue: 'http://10.0.2.2:3000',
 );
 
+/// Portal público, separado do ERP. O login da Autoridade permanece em
+/// [kDefaultApiBaseUrl]; challenge/bootstrap/logout usam esta origem.
+const String kDefaultPortalBaseUrl = String.fromEnvironment(
+  'PORTAL_BASE_URL',
+  defaultValue: 'http://10.0.2.2:3100',
+);
+
 class ApiConfig {
   const ApiConfig({
     this.baseUrl = kDefaultApiBaseUrl,

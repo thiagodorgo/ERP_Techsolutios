@@ -18,6 +18,7 @@ const PROD_BASE = {
   PORTAL_LOG_SECRET: "a-real-production-portal-log-secret",
   // Ω5P PR-18a — o authority-portal somou o secret de sessão próprio obrigatório em produção (≠ owner ≠ ERP).
   PORTAL_AUTHORITY_SESSION_SECRET: "a-real-production-authority-session-secret",
+  PORTAL_AUTHORITY_MOBILE_SESSION_SECRET: "a-real-production-authority-mobile-session-secret",
   PORTAL_TENANT_ID: "00000000-0000-0000-0000-000000000001",
   PORTAL_CORS_ORIGIN: "https://consulta.exemplo.com",
   // B-O6R-05 — os gates de RUNTIME de produção (Ω6R-DAT-001 + Ω6R-DIN-006): persistência prisma, banco

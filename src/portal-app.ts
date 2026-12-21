@@ -5,7 +5,7 @@ import { createHttpLogger, createLogger } from "./infra/logging/logger.js";
 import { installFinalErrorHandler } from "./infra/http/final-error-handler.js";
 
 import { env } from "./config/env.js";
-import { createAuthorityPortalRouter } from "./modules/authority/index.js";
+import { createAuthorityMobileRouter, createAuthorityPortalRouter } from "./modules/authority/index.js";
 import { createOwnerPortalRouter } from "./modules/owner-portal/index.js";
 import { createDefaultAuctioneerLinkRouter } from "./modules/auction/auction-lot-public.routes.js";
 
@@ -20,7 +20,9 @@ import { createDefaultAuctioneerLinkRouter } from "./modules/auction/auction-lot
 //   - trust proxy PERMANECE desligado (default) → req.ip = socket, não X-Forwarded-For spoofável (o rate-limit
 //     por IP não é burlável por header forjado). Em produção, atrás de proxy confiável, configurar a contagem de
 //     saltos exata no deploy (fronteira de ativação humana — D-Ω5P-PORTAL-07).
-export function createPortalApp(options: { ownerRouter?: Router; authorityRouter?: Router; auctioneerRouter?: Router } = {}): Express {
+export function createPortalApp(
+  options: { ownerRouter?: Router; authorityRouter?: Router; auctioneerRouter?: Router; authorityMobileRouter?: Router } = {},
+): Express {
   const app = express();
 
   app.use(helmet());
@@ -49,6 +51,12 @@ export function createPortalApp(options: { ownerRouter?: Router; authorityRouter
   // com secret PRÓPRIO (PORTAL_AUTHORITY_SESSION_SECRET). NUNCA sob /api/v1, NUNCA reusa auth do ERP.
   app.use("/portal/v1/authority", options.authorityRouter ?? createAuthorityPortalRouter());
   app.use("/portal/v1/auctioneer", options.auctioneerRouter ?? createDefaultAuctioneerLinkRouter());
+  // B-APP-AUTORIDADE R2 — superfície móvel isolada do app ERP. O wiring real injeta o mesmo serviço usado pelo
+  // login único; sem segredo/getter, o roteador permanece fechado.
+  app.use(
+    "/portal/v1/authority-mobile",
+    options.authorityMobileRouter ?? createAuthorityMobileRouter(undefined),
+  );
 
   app.use((_request, response) => {
     response.status(404).json({ error: { code: "NOT_FOUND", message: "Route not found." } });
