@@ -79,6 +79,10 @@ test("T-02b-P4 estados obrigatórios e exportação só com permissão", () => {
     const movementHtml = renderMovements(status, []);
     const removalHtml = renderRemovals(status, []);
     assert.match(movementHtml + removalHtml, status === "loading" ? /pat-skel/ : status === "empty" ? /Nenhum veículo com estes filtros/ : status === "error" ? /Tentar novamente/ : /Acesso não permitido/);
+    if (status === "forbidden") {
+      assert.match(movementHtml, /data-state="forbidden"[\s\S]*?Acesso não permitido/);
+      assert.match(removalHtml, /data-state="forbidden"[\s\S]*?Acesso não permitido/);
+    }
   }
   assert.match(renderMovements("ready", ["reports:read"], null, null, null, true), /Dados desatualizados/);
   assert.equal(canExportProcessReport([]), false);
