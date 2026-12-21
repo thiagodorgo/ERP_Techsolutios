@@ -1,4 +1,7 @@
 {
+  "rotas_retiradas": [
+    { "rota": "/cadastros/centros-de-custo", "motivo": "D-DONO-2012-UMA-TELA-CENTRO-DE-CUSTO" }
+  ],
   "frontend/src/modules/audit/pages/AuditTenantPage.tsx": { "linhas": [
     { "linha_fonte": 202, "ancora": "Eventos no período", "alvo": { "rota": "/audit", "url": "/audit" } }
   ] },

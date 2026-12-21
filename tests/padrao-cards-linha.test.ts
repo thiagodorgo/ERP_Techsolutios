@@ -130,7 +130,6 @@ const CSS_BASE_D = [
 ].join("\n");
 
 const ROTAS_OBRIGATORIAS = [
-  "/cadastros/centros-de-custo",
   "/cadastros/credenciais-autoridade",
   "/cadastros/financeiras",
   "/cadastros/pessoas",
@@ -142,6 +141,9 @@ const ROTAS_OBRIGATORIAS = [
   "/patios/patios",
 ];
 const MOTIVOS_EXCLUSAO = new Set(["sem-importador"]);
+const ROTAS_RETIRADAS = new Map([
+  ["/cadastros/centros-de-custo", "D-DONO-2012-UMA-TELA-CENTRO-DE-CUSTO"],
+]);
 const sha256 = (texto) => createHash("sha256").update(texto).digest("hex");
 
 function urlCasaComRota(url, rota) {
@@ -154,9 +156,10 @@ function urlCasaComRota(url, rota) {
 
 // Validador do manifesto `tests/fixtures/padrao-cards-alvos.json` (T-10).
 // Checagens (a)–(f): bidirecional censo×manifesto, balizas por linha_fonte+âNCora, rota/url,
-// aparência para *View[ABC], motivo fechado de exclusão, as 10 rotas obrigatórias.
+// aparência para *View[ABC], motivo fechado de exclusão, as 9 rotas obrigatórias e retiradas nomeadas.
 function validarManifesto(manifesto, censo, rotasDoApp) {
   const erros = [];
+  const { rotas_retiradas: rotasRetiradas = [], ...alvosPorArquivo } = manifesto;
   const linhasPorArquivo = new Map();
   for (const l of censo.linhas) {
     if (!linhasPorArquivo.has(l.arquivo)) linhasPorArquivo.set(l.arquivo, []);
@@ -165,10 +168,10 @@ function validarManifesto(manifesto, censo, rotasDoApp) {
 
   // (a) arquivo do censo sem chave no manifesto — reprova (e vice-versa em "contagem").
   for (const arquivo of linhasPorArquivo.keys()) {
-    if (!(arquivo in manifesto)) erros.push({ codigo: "no-key", detalhe: arquivo });
+    if (!(arquivo in alvosPorArquivo)) erros.push({ codigo: "no-key", detalhe: arquivo });
   }
 
-  for (const [arquivo, entrada] of Object.entries(manifesto)) {
+  for (const [arquivo, entrada] of Object.entries(alvosPorArquivo)) {
     if (entrada.exclusao) {
       if (!MOTIVOS_EXCLUSAO.has(entrada.exclusao.motivo)) {
         erros.push({ codigo: "motivo-invalido", detalhe: String(entrada.exclusao.motivo) });
@@ -220,11 +223,27 @@ function validarManifesto(manifesto, censo, rotasDoApp) {
 
   // (e)
   const rotasNoManifesto = new Set();
-  for (const entrada of Object.values(manifesto)) {
+  for (const entrada of Object.values(alvosPorArquivo)) {
     for (const l of entrada.linhas || []) rotasNoManifesto.add(l.alvo.rota);
   }
   for (const r of ROTAS_OBRIGATORIAS) {
     if (!rotasNoManifesto.has(r)) erros.push({ codigo: "rota-obrigatoria-faltando", detalhe: r });
+  }
+  const retiradasInformadas = new Map(
+    rotasRetiradas.map((item) => [item?.rota, item?.motivo]),
+  );
+  for (const [rota, motivo] of ROTAS_RETIRADAS) {
+    if (retiradasInformadas.get(rota) !== motivo) {
+      erros.push({ codigo: "rota-retirada-faltando", detalhe: `${rota}: ${motivo}` });
+    }
+    if (rotasNoManifesto.has(rota)) {
+      erros.push({ codigo: "rota-retirada-com-linha", detalhe: rota });
+    }
+  }
+  for (const [rota, motivo] of retiradasInformadas) {
+    if (ROTAS_RETIRADAS.get(rota) !== motivo) {
+      erros.push({ codigo: "rota-retirada-invalida", detalhe: `${rota}: ${motivo}` });
+    }
   }
 
   return erros;
