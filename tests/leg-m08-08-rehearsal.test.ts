@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-import { reconcileLegacyImportCounters } from "../src/modules/legacy-import/legacy-import-issues.service.js";
+import { legacyIssueKeyRef, reconcileLegacyImportCounters } from "../src/modules/legacy-import/legacy-import-issues.service.js";
 import { LEGACY_M08_KEY_COLUMNS, type LegacyM08Table } from "../src/modules/legacy-import/importers/m08.js";
 import {
   applyLegacyM08People,
@@ -80,12 +80,13 @@ function syntheticRow(table: LegacyM08Table): Record<string, unknown> {
 }
 
 test("T-R3 reconciliacao fecha", async () => {
-  const checkpoints: Array<{ rowsRead: number; rowsWritten: number; rowsHeld: number; rowsSkippedStructureOnly: number }> = [];
+  const checkpoints: Array<{ table: string; rowsRead: number; rowsWritten: number; rowsHeld: number; rowsSkippedStructureOnly: number }> = [];
+  const holds: Array<Parameters<M08ProjectionTargetTx["hold"]>[0]> = [];
   const tx: M08ProjectionTargetTx = {
     async resolveMap() { return null; },
     async putMap() {},
     async archive() {},
-    async hold() {},
+    async hold(issue) { holds.push(issue); },
     async recordCounterHold() {},
     async resolveProcessId() { return null; },
     async ensureParty() { return { id: "party", created: true }; },
@@ -118,6 +119,18 @@ test("T-R3 reconciliacao fecha", async () => {
   assert.deepEqual(result.reconciliation, { rowsRead: 3, accounted: 3, closed: true });
   assert.equal(checkpoints.length, 3);
   assert.ok(checkpoints.some((checkpoint) => checkpoint.rowsHeld === 1));
+  const checkpointOf = (table: string) => checkpoints.find((checkpoint) => checkpoint.table === table);
+  assert.deepEqual(checkpointOf("atendimento_seguradora"), { table: "atendimento_seguradora", rowsRead: 1, rowsWritten: 0, rowsHeld: 1, rowsSkippedStructureOnly: 0 });
+  assert.deepEqual(checkpointOf("motoristas"), { table: "motoristas", rowsRead: 1, rowsWritten: 1, rowsHeld: 0, rowsSkippedStructureOnly: 0 });
+  assert.deepEqual(checkpointOf("veiculos_emails"), { table: "veiculos_emails", rowsRead: 1, rowsWritten: 0, rowsHeld: 0, rowsSkippedStructureOnly: 1 });
+  assert.equal(holds.length, 1, "atendimento_seguradora: exatamente 1 espera gravada para a unica linha da particao");
+  assert.deepEqual(holds[0], {
+    sourceTable: "atendimento_seguradora",
+    sourceKeyRef: legacyIssueKeyRef("patio_legacy", "atendimento_seguradora", "2"),
+    issueCode: "TABELA_SEM_USO_NO_CODIGO",
+    severity: "info",
+    reason: "tabela_sem_uso_no_codigo",
+  });
   for (const checkpoint of checkpoints) {
     const reconciled = reconcileLegacyImportCounters({
       rowsRead: BigInt(checkpoint.rowsRead),

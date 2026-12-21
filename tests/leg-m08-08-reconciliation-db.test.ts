@@ -9,8 +9,9 @@ import { createPrismaClient } from "../src/database/pg-connection.js";
 import { withTenantRls } from "../src/database/rls.js";
 import type { AuthenticatedActor } from "../src/modules/auth/types/auth.types.js";
 import { PrismaLegacyImportIssueRepository } from "../src/modules/legacy-import/legacy-import-issues-prisma.repository.js";
-import { LegacyImportIssuesService } from "../src/modules/legacy-import/legacy-import-issues.service.js";
+import { legacyIssueKeyRef, LegacyImportIssuesService } from "../src/modules/legacy-import/legacy-import-issues.service.js";
 import { applyLegacyM08People } from "../src/modules/legacy-import/importers/m08.import.js";
+import { LEGACY_M08_KEY_COLUMNS, type LegacyM08Row, type LegacyM08Table } from "../src/modules/legacy-import/importers/m08.js";
 import { createPrismaM08PeopleTarget } from "../src/modules/legacy-import/importers/m08-prisma.target.js";
 import { cleanupIdentityFixture, createEphemeralRole, createOrgWithUser } from "./helpers/auth-identity-fixture.js";
 import { buildLegM0808Fixture } from "./helpers/leg-m08-08-fixture.js";
@@ -52,6 +53,82 @@ if (!connectionString) {
       assert.equal(await world.admin.historicalRecord.count({ where: { tenant_id: world.tenantId, import_batch_id: world.batchId } }), 24);
       assert.equal(await world.admin.party.count({ where: { tenant_id: world.tenantId } }), 12);
       assert.equal(await world.admin.partyMergeEvent.count({ where: { tenant_id: world.tenantId } }), 0);
+
+      // Emenda B-GRV-TESTES-1034 (A2) — recontagem independente por SQL: acervo e pessoas pelos mapas, esperas pelo source_key_ref.
+      const [mapRecount] = await world.admin.$queryRaw<Array<{ acervo: bigint; pessoas: bigint; acervo_orfao: bigint; pessoas_orfao: bigint }>>`
+        SELECT
+          (SELECT COUNT(DISTINCT m.target_id) FROM legacy_record_maps m WHERE m.tenant_id = ${world.tenantId} AND m.import_batch_id = ${world.batchId} AND m.target_model = 'HistoricalRecord')::bigint AS acervo,
+          (SELECT COUNT(DISTINCT m.target_id) FROM legacy_record_maps m WHERE m.tenant_id = ${world.tenantId} AND m.import_batch_id = ${world.batchId} AND m.target_model = 'Party')::bigint AS pessoas,
+          (SELECT COUNT(*) FROM legacy_record_maps m WHERE m.tenant_id = ${world.tenantId} AND m.import_batch_id = ${world.batchId} AND m.target_model = 'HistoricalRecord' AND NOT EXISTS (SELECT 1 FROM historical_records h WHERE h.id::text = m.target_id::text))::bigint AS acervo_orfao,
+          (SELECT COUNT(*) FROM legacy_record_maps m WHERE m.tenant_id = ${world.tenantId} AND m.import_batch_id = ${world.batchId} AND m.target_model = 'Party' AND NOT EXISTS (SELECT 1 FROM parties p WHERE p.id::text = m.target_id::text))::bigint AS pessoas_orfao`;
+      assert.equal(Number(mapRecount!.acervo), 24, "acervo pelo mapa = historicalRecord.count");
+      assert.equal(Number(mapRecount!.pessoas), 12, "pessoas pelo mapa (DISTINCT target_id) = party.count");
+      assert.equal(Number(mapRecount!.acervo_orfao), 0, "todo mapa de acervo aponta para historical_records existente");
+      assert.equal(Number(mapRecount!.pessoas_orfao), 0, "todo mapa de pessoa aponta para parties existente");
+
+      const refsByTable = new Map<string, Set<string>>();
+      for (const [table, tableRows] of Object.entries(fixture.rows) as Array<[LegacyM08Table, readonly LegacyM08Row[] | undefined]>) {
+        for (const row of tableRows ?? []) {
+          const key = String(row[LEGACY_M08_KEY_COLUMNS[table]] ?? "");
+          const refs = refsByTable.get(table) ?? new Set<string>();
+          refs.add(legacyIssueKeyRef("patio_legacy", table, key));
+          refsByTable.set(table, refs);
+        }
+      }
+      const expectedIssuesByCode = new Map<string, number>();
+      for (const entry of Object.values(fixture.expected.byOrganization)) {
+        for (const [code, count] of Object.entries(entry.byReason)) {
+          expectedIssuesByCode.set(code, (expectedIssuesByCode.get(code) ?? 0) + count);
+        }
+      }
+      const expectedIssueTotal = [...expectedIssuesByCode.values()].reduce((sum, count) => sum + count, 0);
+      const issueRows = await world.admin.$queryRaw<Array<{ source_table: string; source_key_ref: string; issue_code: string }>>`
+        SELECT source_table, source_key_ref, issue_code FROM legacy_import_issues
+        WHERE tenant_id = ${world.tenantId} AND import_batch_id = ${world.batchId}
+        ORDER BY source_table, issue_code, source_key_ref`;
+      assert.equal(issueRows.length, expectedIssueTotal, "total de esperas gravadas = soma do byReason da fixture");
+      const issuesByCode = new Map<string, number>();
+      for (const row of issueRows) {
+        assert.ok(
+          refsByTable.get(row.source_table)?.has(row.source_key_ref),
+          `espera com source_key_ref fora do conjunto derivado da tabela ${row.source_table}: ${row.issue_code} ${row.source_key_ref}`,
+        );
+        issuesByCode.set(row.issue_code, (issuesByCode.get(row.issue_code) ?? 0) + 1);
+      }
+      assert.deepEqual(
+        Object.fromEntries([...issuesByCode].sort(([a], [b]) => a.localeCompare(b))),
+        Object.fromEntries([...expectedIssuesByCode].sort(([a], [b]) => a.localeCompare(b))),
+        "esperas por codigo = byReason da fixture",
+      );
+      assert.equal(result.awaitingOwnerDecision, fixture.expected.awaitingOwnerDecision);
+      assert.equal(
+        Number(batch.rows_held),
+        (issuesByCode.get("TABELA_SEM_USO_NO_CODIGO") ?? 0) + result.awaitingOwnerDecision,
+        "rows_held = esperas TABELA_SEM_USO_NO_CODIGO (atendimento_seguradora) + aguardando decisao do dono (conta_corrente)",
+      );
+
+      // Controle negativo da reconciliacao (mata M41/M42): chave duplicada NAO fecha e NAO deixa contador sujo.
+      const dupBatchId = await world.createBatch("c1-duplicate");
+      const duplicatedPeople = fixture.rows.pessoas![0]!;
+      await assert.rejects(
+        applyLegacyM08People({
+          sourceSystem: "patio_legacy", importBatchId: dupBatchId, inventory: inventoryRows(),
+          sourceOrganizationMap: { EMP1: branch1, EMP2: branch2 }, rows: { pessoas: [duplicatedPeople, { ...duplicatedPeople }] },
+          target: await world.peopleTarget(dupBatchId),
+        }),
+        (error: unknown) => typeof error === "object" && error !== null && "reason" in error && error.reason === "legacy_import_rows_not_reconciled",
+      );
+      const dupBatch = await world.admin.legacyImportBatch.findUniqueOrThrow({ where: { id: dupBatchId } });
+      assert.equal(dupBatch.rows_read, 0n, "lote duplicado: rollback nao registra rows_read (M41 deixaria 2n)");
+      assert.equal(dupBatch.rows_written, 0n, "lote duplicado: rollback nao registra rows_written");
+      assert.equal(await world.admin.historicalRecord.count({ where: { tenant_id: world.tenantId, import_batch_id: dupBatchId } }), 0);
+      assert.equal(await world.admin.legacyImportIssue.count({ where: { tenant_id: world.tenantId, import_batch_id: dupBatchId } }), 0);
+      // O lote duplicado nao contamina o principal: a recontagem da fase 1 permanece igual.
+      assert.equal(await world.admin.historicalRecord.count({ where: { tenant_id: world.tenantId, import_batch_id: world.batchId } }), 24);
+      assert.equal(await world.admin.party.count({ where: { tenant_id: world.tenantId } }), 12);
+      const [issueTotalAfterDup] = await world.admin.$queryRaw<Array<{ n: bigint }>>`
+        SELECT COUNT(*)::bigint AS n FROM legacy_import_issues WHERE tenant_id = ${world.tenantId}`;
+      assert.equal(Number(issueTotalAfterDup!.n), expectedIssueTotal, "esperas do world inalteradas apos o lote duplicado");
     } finally {
       await world.close();
     }
@@ -112,6 +189,47 @@ if (!connectionString) {
           issues: await tx.legacyImportIssue.count(),
         }));
         assert.deepEqual(own, { parties: 6, maps: 14, issues: 4 });
+      }
+
+      // Emenda B-GRV-TESTES-1034 (A3): "0 da outra, mesmo pelo id" — sob RLS, a linha de outra
+      // organização não aparece nem consultada diretamente pelo id (findUnique), e a contagem
+      // filtrada pelo tenant_id da outra é 0.
+      for (const [i, world] of worlds.entries()) {
+        for (const [j, other] of worlds.entries()) {
+          if (i === j) continue;
+          const otherParty = await other.admin.party.findFirstOrThrow({
+            where: { tenant_id: other.tenantId },
+            select: { id: true },
+          });
+          const otherMap = await other.admin.legacyRecordMap.findFirstOrThrow({
+            where: { tenant_id: other.tenantId },
+            select: { id: true },
+          });
+          const otherIssue = await other.admin.legacyImportIssue.findFirstOrThrow({
+            where: { tenant_id: other.tenantId },
+            select: { id: true },
+          });
+          const probe = await withTenantRls(world.roleClient, world.tenantId, async (tx) => ({
+            partyById: await tx.party.findUnique({ where: { id: otherParty.id } }),
+            partyCount: await tx.party.count({ where: { tenant_id: other.tenantId } }),
+            mapById: await tx.legacyRecordMap.findUnique({ where: { id: otherMap.id } }),
+            mapCount: await tx.legacyRecordMap.count({ where: { tenant_id: other.tenantId } }),
+            issueById: await tx.legacyImportIssue.findUnique({ where: { id: otherIssue.id } }),
+            issueCount: await tx.legacyImportIssue.count({ where: { tenant_id: other.tenantId } }),
+          }));
+          assert.deepEqual(
+            probe,
+            {
+              partyById: null,
+              partyCount: 0,
+              mapById: null,
+              mapCount: 0,
+              issueById: null,
+              issueCount: 0,
+            },
+            `world ${i} enxerga 0 do world ${j}, mesmo pelo id`,
+          );
+        }
       }
     } finally {
       for (const world of worlds) await world.close();
