@@ -119,23 +119,22 @@ function parseRouteResponse(value: unknown, includeTolls: boolean): CalculateRou
   if (geometry.length < 2 || distanceMeters === undefined || durationSeconds === undefined) {
     throw new AmazonLocationError("upstream_error");
   }
-  const toll = includeTolls ? readToll(leg.Tolls ?? leg.tolls ?? route.Tolls ?? route.tolls) : undefined;
+  const toll = includeTolls ? readTollTotal(route.Summary) : undefined;
   return { distanceMeters, durationSeconds, geometry, ...(toll ? { toll } : {}) };
 }
 
-function readToll(value: unknown): { amount: number; currency: string } | undefined {
-  const entries = Array.isArray(value) ? value : [value];
-  let amount = 0;
-  let currency = "";
-  for (const entry of entries) {
-    const record = asRecord(entry);
-    const price = asRecord(record.Price ?? record.price ?? record.Amount ?? record.amount);
-    const candidate = readFinite(price.Value ?? price.value ?? record.Value ?? record.value);
-    const candidateCurrency = String(price.Currency ?? price.currency ?? record.Currency ?? record.currency ?? "");
-    if (candidate !== undefined) amount += candidate;
-    if (!currency && candidateCurrency) currency = candidateCurrency;
-  }
-  return amount > 0 && currency ? { amount, currency } : undefined;
+/**
+ * Total do pedágio da rota — AWS Routes v2: Routes[0].Summary.Tolls.Total (forma medida em 07/12/2026).
+ * As praças em Legs[].VehicleLegDetails.Tolls[] NÃO são somadas: cada praça traz várias tarifas (Rates[]).
+ * Sem total exato e moeda ISO, não há pedágio (ausente), nunca número inventado.
+ */
+function readTollTotal(summaryValue: unknown): { amount: number; currency: string } | undefined {
+  const total = asRecord(asRecord(asRecord(summaryValue).Tolls).Total);
+  if (total.Range === true) return undefined;
+  const amount = typeof total.Value === "number" ? readFinite(total.Value) : undefined;
+  const currency = typeof total.Currency === "string" ? total.Currency : "";
+  if (amount === undefined || !/^[A-Z]{3}$/.test(currency)) return undefined;
+  return { amount, currency };
 }
 
 function readGeometry(value: unknown): readonly LocationPoint[] {
