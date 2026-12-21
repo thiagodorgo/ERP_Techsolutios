@@ -225,3 +225,33 @@ test("técnico indisponível não recebe alocação (guarda na página); popup t
   assert.match(PAGE_SRC, /if \(!isAllocatableFieldLocationStatus\(location\.status\)\) return/);
   assert.match(PAGE_SRC, /workOrderContextLocations\.filter\(\(location\) => isAllocatableFieldLocationStatus\(location\.status\)\)/);
 });
+
+// B-MAPA-OPERADOR-ALOCA (D-DONO-1512-OPERADOR-ALOCA; D-DONO-1312-SEM-PERMISSAO-NAO-APARECE) — o Operador passa a
+// receber `field_dispatch:create` do servidor. Os gestos de alocação nascem SÓ dessa chave, vinda do login: sem ela,
+// botão, arrastar/soltar, popup e ranking por índice NÃO são renderizados (ausentes, não desabilitados).
+test("B-MAPA-OPERADOR-ALOCA: sem field_dispatch:create todos os gestos de alocação ficam ocultos", () => {
+  // Um predicado só, com a mesma chave da rota POST /operations/dispatches.
+  assert.equal(PAGE_SRC.match(/const canCreateDispatches = can\("field_dispatch:create"\);/g)?.length, 1);
+  // Todo gesto da página consome esse predicado (nenhum gesto ligado a outra chave).
+  const gestos = [...PAGE_SRC.matchAll(/(canAllocate|draggableEnabled)=\{([^}]+)\}/g)].map((m) => `${m[1]}=${m[2]}`);
+  assert.ok(gestos.length >= 3, `gestos encontrados: ${JSON.stringify(gestos)}`);
+  for (const gesto of gestos) assert.match(gesto, /=canCreateDispatches$/, `gesto ligado a outro predicado: ${gesto}`);
+  // Lista e popup NÃO renderizam (null), em vez de desabilitar.
+  assert.match(OPERATOR_LIST_SRC, /canAllocate = false,/, "a lista nasce sem o gesto por padrão");
+  assert.match(OPERATOR_LIST_SRC, /\{canAllocate \? <option value="indice">Índice de conclusão<\/option> : null\}/);
+  assert.match(OPERATOR_LIST_SRC, /const dropEnabled = canAllocate && Boolean\(onDropAllocate\);/);
+  assert.doesNotMatch(`${OPERATOR_LIST_SRC}\n${MARKER_POPUP_SRC}`, /disabled=\{!canAllocate\}/);
+});
+
+test("B-MAPA-OPERADOR-ALOCA: menu usa field_location:read e gesto usa field_dispatch:create", () => {
+  const app = readFileSync(fileURLToPath(new URL("../src/App.tsx", import.meta.url)), "utf8");
+  const registry = readFileSync(fileURLToPath(new URL("../../src/modules/navigation/navigation.registry.ts", import.meta.url)), "utf8");
+  // A entrada do Mapa (rota e menu governado) continua em field_location:read — quem vê o Mapa não precisa alocar.
+  assert.match(app, /path="\/operations\/map"\s*element=\{\s*<PermissionGuard permissions=\{\["field_location:read"\]\}>\s*<OperationsMapPage \/>/);
+  const entrada = registry.slice(registry.indexOf('id: "operations.map"'), registry.indexOf('id: "operations.map"') + 600);
+  assert.match(entrada, /path: "\/operations\/map"/);
+  assert.match(entrada, /requiredPermissions: \["field_location:read"\]/);
+  // O gesto dentro da tela não usa o predicado do menu.
+  assert.doesNotMatch(PAGE_SRC, /const canCreateDispatches = can\("field_location:read"\)/);
+  assert.match(PAGE_SRC, /const canCreateDispatches = can\("field_dispatch:create"\);/);
+});

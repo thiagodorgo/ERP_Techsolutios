@@ -14,6 +14,7 @@ import { WORK_ORDER_STATUS_TRANSITIONS } from "../work-orders/work-order.validat
 import {
   createDefaultWorkOrderService,
   createMemoryWorkOrderService,
+  getMemoryWorkOrderRepositoryForTests,
   type WorkOrderService,
 } from "../work-orders/work-order.service.js";
 import {
@@ -31,6 +32,13 @@ import {
   type FieldDispatchRepository,
 } from "./field-dispatch.repository.js";
 import type { ChecklistRunRole } from "../checklists/checklist.types.js";
+import {
+  buildFieldDispatchAllocationScopeAuthorizer,
+  buildPrismaFieldDispatchWorkOrderScopeResolver,
+  type FieldDispatchAllocationScopeAuthorizer,
+} from "./field-dispatch-allocation-scope.js";
+import { getMemoryUserAccessScopeStoreForTests } from "../core-saas/services/user-access-scope.service.js";
+import { RlsUserAccessScopeRepository } from "../core-saas/repositories/user-access-scope.repository.js";
 import { checklistRoleRank, type WorkOrderChecklistLink } from "../work-orders/work-order-checklists.types.js";
 import type {
   DispatchChecklistLine,
@@ -258,6 +266,11 @@ export class FieldDispatchService {
     // que ele tem na mão não foi enviada; `async () => true` calaria a vistoria que de fato sumiu. Não existe
     // default honesto para "esta vistoria foi ao campo?", então compor sem a leitura é erro de compilação.
     private readonly hasChecklistRun: ChecklistRunLookup,
+    // B-MAPA-OPERADOR-ALOCA — autorizador de escopo do `operator` (opção A). OBRIGATÓRIO pela mesma razão do
+    // `hasChecklistRun`: não existe default honesto para "este operador pode alocar esta OS?". `async () => true`
+    // devolveria a qualquer operador o poder de alocar em qualquer OS do tenant (o furo que o bloco fecha);
+    // `async () => false` bloquearia toda criação e ativação. Compor sem o autorizador é erro de compilação.
+    private readonly allocationScopeAuthorizer: FieldDispatchAllocationScopeAuthorizer,
   ) {}
 
   async list(actor: FieldDispatchActorContext, query: RawRecord): Promise<ListFieldDispatchesResult> {
@@ -304,6 +317,7 @@ export class FieldDispatchService {
     }
 
     const workOrder = await this.assertWorkOrderBelongsToTenant(actor, workOrderId);
+    await this.assertAllocationScope(actor, workOrder); // B-MAPA-OPERADOR-ALOCA:criar
     await this.assertOperatorBelongsToTenant(actor.tenantId, operatorUserId);
     // B-O6R-07c-b1 (crítica, ajuste 3) — o despacho que nasce `assigned` atribui a OS: OS encerrada é recusada
     // ANTES de qualquer escrita (freeze, vistoria, despacho). O rascunho não atribui e passa.
@@ -782,6 +796,7 @@ export class FieldDispatchService {
     if (current.status === "draft" && nextStatus === "assigned") {
       this.assertMayActivateDraft(actor);
       const workOrder = await this.assertWorkOrderBelongsToTenant(actor, current.workOrderId);
+      await this.assertAllocationScope(actor, workOrder); // B-MAPA-OPERADOR-ALOCA:ativar
       this.assertWorkOrderNotTerminal(workOrder);
       // P-TRAVA (ciclo 2) — a mesma trava, antes de o rascunho sair de `draft`.
       await this.workOrderService.assertTechnicianChangeAllowed(actor, workOrder, {
@@ -1427,6 +1442,16 @@ export class FieldDispatchService {
     }
   }
 
+  // B-MAPA-OPERADOR-ALOCA — o autorizador restringe o `operator` ao pátio que a OS exige (opção A). Falso vira o
+  // MESMO 404 uniforme da OS inexistente (não revela a existência de OS fora do escopo do operador).
+  private async assertAllocationScope(
+    actor: FieldDispatchActorContext,
+    workOrder: { id: string },
+  ): Promise<void> {
+    if (await this.allocationScopeAuthorizer(actor, workOrder)) return;
+    throw new FieldDispatchError(404, "WORK_ORDER_NOT_FOUND", "not_found", "Work order was not found.");
+  }
+
   // D1/D3 — valida que o ALVO (operatorUserId) existe no tenant (404) E é técnico de campo (422).
   // Existência é checada ANTES do papel (404 não é mascarado por 422). Guard único → cobre create E
   // reassign. Checa o CONJUNTO `roles` (plural), não só o primeiro (D1.a).
@@ -1693,6 +1718,17 @@ export function createMemoryFieldDispatchService(
     checklistService.snapshotPublishedTemplate(tenantId, checklistId);
   const provisionChecklistRun = buildChecklistRunProvisioner(checklistService);
   const notifyChecklistRunFailure = buildChecklistRunFailureNotifier(createMemoryNotificationService());
+  // B-MAPA-OPERADOR-ALOCA — o autorizador de escopo do `operator` em memória usa o store canônico em memória e a
+  // dimensão `teamId` da própria OS (plano linha 95): em memória não há resolução de pátio/ramo (isso é camada do
+  // Prisma, exercida nos testes `-db`); `yardId`/`branchId` ficam `null`, então a opção A só passa quando o escopo
+  // é ORGANIZATION — exatamente o "ORGANIZATION explícito" que os testes de rota sem intenção de recorte semeiam.
+  const allocationScopeAuthorizer = buildFieldDispatchAllocationScopeAuthorizer({
+    reader: getMemoryUserAccessScopeStoreForTests(),
+    resolveResource: async (tenantId, workOrderId) => {
+      const workOrder = await getMemoryWorkOrderRepositoryForTests().findById(tenantId, workOrderId);
+      return { yardId: null, branchId: null, teamId: workOrder?.teamId ?? null };
+    },
+  });
   return new FieldDispatchService(
     memoryRepository,
     workOrderService,
@@ -1704,6 +1740,7 @@ export function createMemoryFieldDispatchService(
     // A LEITURA sai do MESMO `checklistService` que o provisionador — se viessem de serviços diferentes, a
     // pergunta "esta vistoria foi ao campo?" seria feita a um repositório e respondida por outro.
     buildChecklistRunLookup(checklistService),
+    allocationScopeAuthorizer,
   );
 }
 
@@ -1728,6 +1765,7 @@ export function resetFieldDispatchRuntimeForTests(): void {
 
 async function createPrismaFieldDispatchService(coreService: ICoreSaasService): Promise<FieldDispatchService> {
   const { createPrismaFieldDispatchRepository } = await import("./field-dispatch-prisma.repository.js");
+  const { prisma } = await import("../../database/prisma.js");
   const repository = await createPrismaFieldDispatchRepository();
   const workOrderService = await createDefaultWorkOrderService();
   const checklistService = await createDefaultChecklistService();
@@ -1735,6 +1773,13 @@ async function createPrismaFieldDispatchService(coreService: ICoreSaasService): 
     checklistService.snapshotPublishedTemplate(tenantId, checklistId);
   const provisionChecklistRun = buildChecklistRunProvisioner(checklistService);
   const notifyChecklistRunFailure = buildChecklistRunFailureNotifier(await createDefaultNotificationService());
+  // B-MAPA-OPERADOR-ALOCA — a RAIZ DE PRODUÇÃO do autorizador de escopo (opção A): leitor de escopo RLS por RLS
+  // (`RlsUserAccessScopeRepository`) e resolver Prisma que só seleciona ids e mantém `tenant_id: tenantId`
+  // (M-05). O resolver resolve pátio/ramo tenant-first e cai no 404 uniforme via `assertAllocationScope`.
+  const allocationScopeAuthorizer = buildFieldDispatchAllocationScopeAuthorizer({
+    reader: new RlsUserAccessScopeRepository(prisma),
+    resolveResource: buildPrismaFieldDispatchWorkOrderScopeResolver(prisma),
+  });
 
   return new FieldDispatchService(
     repository,
@@ -1748,6 +1793,7 @@ async function createPrismaFieldDispatchService(coreService: ICoreSaasService): 
     // nunca sobrescreve — proveniência errada, permanente, em cima de prova.
     buildWorkOrderChecklistSetPort(workOrderService),
     buildChecklistRunLookup(checklistService),
+    allocationScopeAuthorizer,
   );
 }
 

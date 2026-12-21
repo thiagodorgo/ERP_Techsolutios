@@ -133,7 +133,6 @@ const PERMISSOES_HERDADAS_DO_SEED = new Set<string>([
   "field_operator:read",
   "field_operator:action",
   "field_dispatch:read",
-  "field_dispatch:create",
   "field_dispatch:update",
   "field_dispatch:cancel",
   "field_dispatch:reassign",
@@ -268,7 +267,7 @@ test("a fronteira histórica não apodrece (linha de base só encolhe)", () => {
   // a passar com a permissão nascendo morta em produção, que é o exato bug que este guard fecha.
   // A linha de base só pode ENCOLHER (dívida sendo paga); crescer exige mexer neste número na cara
   // do revisor, com a justificativa do lado.
-  const TAMANHO_CONGELADO = 189;
+  const TAMANHO_CONGELADO = 188;
   assert.ok(
     PERMISSOES_HERDADAS_DO_SEED.size <= TAMANHO_CONGELADO,
     `A linha de base CRESCEU (${PERMISSOES_HERDADAS_DO_SEED.size} > ${TAMANHO_CONGELADO}). ` +
