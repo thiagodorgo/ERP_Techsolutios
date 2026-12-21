@@ -27,6 +27,7 @@ import {
   parseOptionalSearch,
   parseRequiredUuid,
   readOptionalBoolean,
+  accountHasMovementsError,
 } from "./financial-account.validators.js";
 
 type RawRecord = Record<string, unknown>;
@@ -90,6 +91,10 @@ export class FinancialAccountService {
       notes: parseOptionalNotes(body.notes),
       updatedBy: actor.userId,
     };
+    const hasMovements = await this.repository.hasAnyEntries(input.tenantId, input.financialAccountId);
+    if (hasMovements && (input.openingBalance !== undefined || input.currency !== undefined)) {
+      throw accountHasMovementsError();
+    }
     const updated = await this.repository.update(input);
     if (!updated) {
       throw accountNotFoundError();

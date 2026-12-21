@@ -1067,6 +1067,8 @@ Fontes: `financial-accounts/`, `financial-titles/` (+ `payable-source.routes.ts`
 | Método | Caminho | Permissão RBAC | Descrição |
 |---|---|---|---|
 | GET/POST/GET:id/PATCH:id/DELETE:id | `/financial-accounts` | `financial_accounts:read`/`create`/`update` | Contas financeiras (caixa/banco). |
+
+No `PATCH /financial-accounts/:id`, `opening_balance` e `currency` só podem mudar enquanto a conta nunca teve lançamento. Qualquer lançamento já gravado, inclusive apagado logicamente, retorna `422 FINANCIAL_ACCOUNT_UNPROCESSABLE` com `reason: account_has_movements` e a mensagem `Account has movements: correct the opening balance with an adjustment entry.`; nome e demais dados cadastrais continuam editáveis. A correção financeira é feita por lançamento avulso de ajuste.
 | GET/POST/GET:id/PATCH:id/DELETE:id | `/financial-titles` | `financial_titles:read`/`create`/`update`/`delete` **ou** a chave do lado (`financial_receivables:*` / `financial_payables:*`) | Títulos (a receber/pagar). B-LEG-M04-02a: excluir tem chave própria e o lado do título é cobrado no serviço (contrato abaixo). |
 | PATCH | `/financial-titles/:id/status` | `financial_titles:update` | Muda status por CAS do estado lido (B-SAN3-20, D8). Caso sequencial inalterado; sob corrida, o perdedor relê e recebe o erro do caso sequencial (ex.: liquidação em voo → `422 invalid_status_transition`); estado mudado duas vezes durante a chamada (a retentativa única falhou) → `409 title_status_conflict`. |
 | GET/POST/DELETE | `/financial-titles/:id/payable` | `financial_titles:read`/`create`/`update` | Vínculo conta-a-pagar do título. |

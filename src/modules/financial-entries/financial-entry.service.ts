@@ -62,6 +62,7 @@ import {
   type FinancialEntryRepository,
   type FinancialStatementReader,
 } from "./financial-entry.repository.js";
+import { registerMemoryFinancialAccountEntryReader } from "../financial-accounts/financial-account.repository.js";
 import { isSameActorSameAction, type ReplayAttempt, type ReplayStored } from "./financial-entry-replay.js";
 import {
   InMemoryFinancialAbatementRepository,
@@ -425,6 +426,7 @@ export class FinancialEntryService {
       clientActionId,
       createdBy: actor.userId,
       updatedBy: actor.userId,
+      reserveAccount: true,
     });
   }
 
@@ -1201,6 +1203,7 @@ export async function applyTitlePaymentInUnit(ctx: FinancialUowContext, input: T
     financialCategoryId: input.financialCategoryId,
     createdBy: input.userId,
     updatedBy: input.userId,
+    reserveAccount: true,
   });
 
   // O CAS que decide a corrida. 0 linhas → classifica com leitura ESTÁVEL (FOR UPDATE) e aborta —
@@ -1270,6 +1273,7 @@ async function createAbatementInUnit(ctx: FinancialUowContext, input: CreateFina
 }
 
 const memoryEntryRepository = new InMemoryFinancialEntryRepository();
+registerMemoryFinancialAccountEntryReader((tenantId, accountId) => memoryEntryRepository.hasAnyEntries(tenantId, accountId));
 const memoryAbatementRepository = new InMemoryFinancialAbatementRepository();
 let defaultServicePromise: Promise<FinancialEntryService> | undefined;
 
