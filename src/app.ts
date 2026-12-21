@@ -62,6 +62,7 @@ import { createAuctionRouter } from "./modules/auction/index.js";
 import { createPatiosDashboardRouter } from "./modules/patios-dashboard/index.js";
 import { createVehicleIdentityRouter } from "./modules/vehicle-identities/index.js";
 import { createPurchaseQuoteRouter } from "./modules/purchase-quotes/index.js";
+import { createPurchaseOrderRouter } from "./modules/purchase-orders/index.js";
 import { createServiceQuoteRouter } from "./modules/service-quotes/index.js";
 import { createServiceQuoteItemRouter } from "./modules/service-quote-items/index.js";
 import { createWorkOrderFinancialRouter } from "./modules/work-order-financials/index.js";
@@ -305,6 +306,7 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   app.use("/api/v1", attachAuthenticatedActor(), createSupplierRouter());
   // B-FROTA-COMPRAS fatia (b) — cotação de compra (chaves bloqueadas; 403 a quem não as tem).
   app.use("/api/v1", attachAuthenticatedActor(), createPurchaseQuoteRouter());
+  app.use("/api/v1", attachAuthenticatedActor(), createPurchaseOrderRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createProviderVehicleRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createTowDriverRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createFinancialAccountRouter());

@@ -474,7 +474,12 @@ test("[06a·C3] nenhum literal de caminho para as duas telas em frontend/src", (
     readFileSync(file, "utf8")
       .split(/\r?\n/)
       .forEach((line, index) => {
-        if (literal.test(line)) hits.push(`${path.relative(FRONTEND_DIR, file).replace(/\\/g, "/")}:${index + 1}`);
+        // B-FROTA-COMPRAS c1 reintroduz o recurso somente como endpoint do servidor. A tela nova
+        // responde em /fleet/purchase-orders; chamadas apiRequest não ressuscitam o deep-link aposentado.
+        const approvedApiCall = file.endsWith("purchase-orders.service.ts") && line.includes("apiRequest");
+        if (!approvedApiCall && literal.test(line)) {
+          hits.push(`${path.relative(FRONTEND_DIR, file).replace(/\\/g, "/")}:${index + 1}`);
+        }
       });
   }
   assert.deepEqual(hits, []);

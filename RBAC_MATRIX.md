@@ -58,6 +58,8 @@ Baseline authorization matrix for the ERP Techsolutions multi-tenant SaaS ERP. T
 | Cross-tenant support operations | full | none | none | none | none | none | none | read | scoped-support-only |
 | Commissions engine (rates, reconcile, settlement, overviews) | full | full | manage/read | read-own | full | none | read-own | audit-read | support-view |
 
+Pedido de compra (B-FROTA-COMPRAS c1): `purchase_orders:update` → `operator`, `manager`; `purchase_orders:receive` → `inventory`, `manager`; `purchase_orders:approve` → `finance`, `tenant_admin`. `super_admin` e `platform_admin` não recebem essas três chaves. Fonte: `D-DONO-2012-FROTA-COMPRAS-PERMISSOES`.
+
 > SUPERADO por `D-COBRANCA-ASSINATURA-FRANQUIA` (2026-10-30): a linha histórica "Cloud charge markup rules" fica preservada; suas quatro chaves permanecem órfãs até limpeza, sem apagar a tabela `permissions`.
 
 ## Role semantics
