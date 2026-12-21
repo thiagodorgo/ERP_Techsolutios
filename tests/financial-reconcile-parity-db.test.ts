@@ -204,8 +204,8 @@ if (!connectionString) {
 type Harness = Awaited<ReturnType<typeof bootstrap>>;
 
 async function bootstrap(connection: string) {
-  const [{ PrismaPg }, { PrismaClient }, { env }, { withTenantRls, setTenantRlsContext }, entries, titles, prismaEntries, prismaTitles, { createPrismaFinancialUnitOfWork }, { acquirePeriodLockExclusive }, { FinancialPeriodCloseService }, { PrismaFinancialPeriodCloseStore }] = await Promise.all([
-    import("@prisma/adapter-pg"),
+  const [{ createPgAdapter }, { PrismaClient }, { env }, { withTenantRls, setTenantRlsContext }, entries, titles, prismaEntries, prismaTitles, { createPrismaFinancialUnitOfWork }, { acquirePeriodLockExclusive }, { FinancialPeriodCloseService }, { PrismaFinancialPeriodCloseStore }] = await Promise.all([
+    import("../src/database/pg-connection.js"),
     import("@prisma/client"),
     import("../src/config/env.js"),
     import("../src/database/rls.js"),
@@ -219,7 +219,7 @@ async function bootstrap(connection: string) {
     import("../src/modules/financial-period-closes/financial-period-close-prisma.repository.js"),
   ]);
   assert.equal(env.CORE_SAAS_PERSISTENCE, "prisma");
-  const client = new PrismaClient({ adapter: new PrismaPg({ connectionString: connection }), transactionOptions: { maxWait: 10_000, timeout: 30_000 } });
+  const client = new PrismaClient({ adapter: createPgAdapter(connection), transactionOptions: { maxWait: 10_000, timeout: 30_000 } });
   await assertApplicationNamePropagated(client, applicationName);
   return {
     client,
