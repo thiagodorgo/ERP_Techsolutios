@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "b-app-autoridade-a-mobile-sessions",
+  "reason": "B-APP-AUTORIDADE-a cria sessoes moveis revogaveis da autoridade com RLS forcado por tenant; entra no censo de medicao.",
+  "decisionRef": "B-APP-AUTORIDADE-a",
+  "operations": [
+    { "kind": "include", "table": "authority_mobile_sessions" }
+  ]
+}

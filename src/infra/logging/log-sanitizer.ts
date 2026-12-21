@@ -12,6 +12,7 @@
 //
 // Os valores da R3 e da R4 são lidos UMA vez, do `env` já validado, na carga do módulo.
 import { env } from "../../config/env.js";
+import { locationKeyValues } from "../../integrations/amazon-location/amazon-location.client.js";
 
 export const MAX_ERROR_DEPTH = 3;
 export const DEPTH_MARK = "[profundidade]";
@@ -103,7 +104,18 @@ export function connectionValuesFromUrls(urls: ReadonlyArray<string | undefined>
   };
 }
 
-const CONFIGURED_VALUES = connectionValuesFromUrls([env.DATABASE_URL, env.REDIS_URL]);
+const configuredConnections = connectionValuesFromUrls([env.DATABASE_URL, env.REDIS_URL]);
+const CONFIGURED_VALUES: ConnectionValues = {
+  values: [
+    ...configuredConnections.values,
+    ...locationKeyValues.flatMap((value) =>
+      textForms(value)
+        .filter((form) => form.length >= 2)
+        .map((form) => new RegExp(`(?<![A-Za-z0-9_.-])${escapeRegExp(form)}(?![A-Za-z0-9_.-])`, "gi")),
+    ),
+  ],
+  ports: configuredConnections.ports,
+};
 
 /** R3: host, usuário, senha e banco configurados, em fronteira de token. R4: a porta configurada depois de `:`. */
 export function scrubKnownValues(text: string, known: ConnectionValues = CONFIGURED_VALUES): string {

@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "b-mapa-operador-aloca-rbac",
+  "reason": "Registra no contrato RBAC derivado a chave field_dispatch:create para o papel operator (alocação de OS no Mapa Operacional), logo depois de field_dispatch:read, preservando identidade e ordem.",
+  "decisionRef": "D-DONO-1512-OPERADOR-ALOCA",
+  "operations": [
+    { "kind": "grant", "role": "operator", "permission": "field_dispatch:create", "after": "field_dispatch:read" }
+  ]
+}

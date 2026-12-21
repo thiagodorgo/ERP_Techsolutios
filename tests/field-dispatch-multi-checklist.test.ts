@@ -900,6 +900,8 @@ async function withDispatch(cb: (ctx: DispatchContext) => Promise<void>): Promis
 
       return realLookup(input);
     },
+    // B-MAPA-OPERADOR-ALOCA — autorizador de escopo de pátio (manager nunca é operator → sempre autorizado).
+    async () => true,
   );
 
   const actorContext = { tenantId: tenant.id, userId: manager.id };

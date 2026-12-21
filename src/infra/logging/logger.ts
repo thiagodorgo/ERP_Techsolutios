@@ -83,7 +83,10 @@ export function createLogger(options: CreateLoggerOptions = {}): Logger {
   return sanitizeChildLoggers(root);
 }
 
-export type CreateHttpLoggerOptions = Omit<HttpLoggerOptions, "logger" | "level">;
+export type CreateHttpLoggerOptions = Omit<HttpLoggerOptions, "logger" | "level"> & {
+  /** Redação adicional do caminho, aplicada depois da remoção obrigatória de query/fragmento. */
+  readonly requestPathRedactor?: (path: string) => string;
+};
 
 type HttpRequestLike = {
   readonly method?: string;
@@ -109,8 +112,12 @@ export function requestPathWithoutQueryOrFragment(request: {
   return url.slice(0, firstDelimiter);
 }
 
-function serializeHttpRequest(request: HttpRequestLike): { method?: string; path: string } {
-  return { method: request.method, path: requestPathWithoutQueryOrFragment(request) };
+function serializeHttpRequest(
+  request: HttpRequestLike,
+  requestPathRedactor?: (path: string) => string,
+): { method?: string; path: string } {
+  const sanitizedPath = requestPathWithoutQueryOrFragment(request);
+  return { method: request.method, path: requestPathRedactor ? requestPathRedactor(sanitizedPath) : sanitizedPath };
 }
 
 function serializeHttpResponse(response: HttpResponseLike): { statusCode?: number } {
@@ -129,13 +136,14 @@ export function createHttpLogger(
   options: CreateHttpLoggerOptions = {},
   loggerOptions: CreateLoggerOptions = {},
 ): HttpLogger {
+  const { requestPathRedactor, ...httpOptions } = options;
   return pinoHttp({
-    ...options,
+    ...httpOptions,
     logger: createLogger(loggerOptions),
     wrapSerializers: false,
     serializers: {
-      ...options.serializers,
-      req: serializeHttpRequest,
+      ...httpOptions.serializers,
+      req: (request: HttpRequestLike) => serializeHttpRequest(request, requestPathRedactor),
       res: serializeHttpResponse,
       err: serializeHttpError,
     },

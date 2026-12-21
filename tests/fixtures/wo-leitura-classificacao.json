@@ -1067,6 +1067,10 @@
     "classe": "OS·LEITURA-ESCOPO",
     "marcador": "canario:ENDCANX"
   },
+  "GET /api/v1/work-orders/:workOrderId/route": {
+    "classe": "OS·LEITURA-ESCOPO",
+    "marcador": "id:os"
+  },
   "GET /api/v1/work-orders/:workOrderId/timeline": {
     "classe": "OS·LEITURA-ESCOPO",
     "marcador": "canario:MOTCANX"

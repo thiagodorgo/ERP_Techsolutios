@@ -34,6 +34,7 @@ const REPOSITORY_SPECIFIER = /(^|\/)field-location(-prisma)?\.repository(\.js|\.
 
 const EXPECTED_REPOSITORY_IMPORTERS = ["src/integrations/traccar/traccar-ingestion.service.ts"];
 const EXPECTED_SERVICE_CALLERS: Record<string, readonly string[]> = {
+  "src/modules/geo-routing/geo-routing.service.ts": ["latestLiveForOperator"],
   "src/modules/mobile/mobile-evidence-sync.ts": ["hasOwnTrackingConsent"],
   "src/modules/work-orders/work-order.service.ts": ["latestLiveForOperator"],
 };

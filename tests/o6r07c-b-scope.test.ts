@@ -8,6 +8,7 @@ import path from "node:path";
 import test, { after } from "node:test";
 
 import type { Tenant, User } from "../src/modules/core-saas/types/core-saas.types.js";
+import { getMemoryUserAccessScopeStoreForTests } from "../src/modules/core-saas/services/user-access-scope.service.js";
 import { JPEG_BYTES } from "./helpers/upload-fixtures.js";
 
 // B-O6R-07c-b1 (Ω6R-SEC-002, o último P0) — O DESPACHO GRAVA A ATRIBUIÇÃO; AS 23 VIAS GANHAM ESCOPO; O SERVIDOR
@@ -851,7 +852,7 @@ test("T-COMPOSICAO — WorkOrderService montado SEM o resolver recusa toda troca
 
 // T-ALOCA — ativar rascunho atribui a OS: só quem tem `field_dispatch:create`.
 for (const caso of [
-  { papel: "operator", permite: false },
+  { papel: "operator", permite: true },
   { papel: "field_technician", permite: false },
   { papel: "manager", permite: true },
   { papel: "field_dispatcher", permite: true },
@@ -860,6 +861,14 @@ for (const caso of [
   test(`T-ALOCA — ativar rascunho como ${caso.papel}: ${caso.permite ? "200 e a OS atribuída" : "403 dispatch_activation_requires_dispatcher e a OS intacta"}`, async () => {
     await withApi(async (ctx) => {
       const { seed } = ctx;
+      if (caso.papel === "operator") {
+        await getMemoryUserAccessScopeStoreForTests().replace({
+          tenantId: seed.tenantA.id,
+          userId: seed.gestorA.id,
+          actorUserId: seed.gestorA.id,
+          scopes: [{ scopeType: "ORGANIZATION", resourceId: null }],
+        });
+      }
       const osId = await ctx.criarOs();
       const rascunho = await ctx.despachar(osId, seed.tecnicoA, "draft");
       assert.equal(rascunho.status, 201);

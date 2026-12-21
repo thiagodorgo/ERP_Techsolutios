@@ -7,6 +7,11 @@ import { centsToMoney, moneyToCents } from "../charging/charge.validators.js";
 import { PrismaReleaseRepository } from "../release/release-prisma.repository.js";
 import type { TariffResolver } from "../tariffs/tariff-resolution.js";
 import type { ImpoundPaymentRepository, IntentWriteScope } from "./impound-payment.repository.js";
+// B-LEG-M03-05 (05b-1-R2, R2.4 item 4) — o livro grava no MESMO `tx` (`writeLedgerInTx`). O repositório do livro com transação
+// PRÓPRIA (`PrismaImpoundPaymentLedgerRepository`) é o que a mutação M-R2-03 troca aqui: importado para a mutação medir a
+// propriedade (atomicidade), não um ReferenceError.
+import { ImpoundPaymentLedgerError } from "./impound-payment-ledger.service.js";
+import { PrismaImpoundPaymentLedgerRepository, writeLedgerInTx } from "./impound-payment-ledger.prisma.js";
 import {
   ImpoundPaymentError,
   LIVE_LINK_STATUSES,
@@ -44,12 +49,12 @@ export class PrismaImpoundPaymentRepository {
   }
 
   // SELECT ... FOR UPDATE do processo — a MESMA trava (e a mesma ordem) do settleProcess e da liberação (v3 §5.3).
-  async lockProcess(tenantId: string, processId: string): Promise<{ status: string } | undefined> {
-    const rows = await this.client.$queryRaw<Array<{ status: string; tenant_id: string }>>`
-      SELECT status, tenant_id FROM impound_processes WHERE tenant_id = ${tenantId}::uuid AND id = ${processId}::uuid FOR UPDATE
+  async lockProcess(tenantId: string, processId: string): Promise<{ status: string; yardId?: string } | undefined> {
+    const rows = await this.client.$queryRaw<Array<{ status: string; yard_id: string | null; tenant_id: string }>>`
+      SELECT status, yard_id, tenant_id FROM impound_processes WHERE tenant_id = ${tenantId}::uuid AND id = ${processId}::uuid FOR UPDATE
     `;
     assertRowsBelongToTenant(rows.map(owner), tenantId, PROCESSES_TABLE);
-    return rows[0] ? { status: rows[0].status } : undefined;
+    return rows[0] ? { status: rows[0].status, ...(rows[0].yard_id ? { yardId: rows[0].yard_id } : {}) } : undefined;
   }
 
   async findById(tenantId: string, intentId: string): Promise<ImpoundPaymentIntent | undefined> {
@@ -195,21 +200,41 @@ export class RlsPrismaImpoundPaymentRepository implements ImpoundPaymentReposito
       return work({
         loadReleaseState: async () => {
           const view = await releases.getActiveReleaseView(tenantId, processId);
-          return { processStatus: locked.status, activeReleaseKind: view?.release.kind };
+          return { processStatus: locked.status, activeReleaseKind: view?.release.kind, yardId: locked.yardId };
         },
         settleableDue: () => charges.getSettleableDueCents(tenantId, processId),
         listByProcess: () => repository.listByProcess(tenantId, processId),
         findByClientAction: (_scopeTenantId, actorId, clientActionId) => repository.findByClientAction(tenantId, actorId, clientActionId),
         insertIntent: (input) => repository.insertIntent(input),
         insertRef: (ref) => repository.insertRef(ref),
-        // A fila do pátio nasce no REC-02a (E-REC-1). Até lá não há onde gravar a linha: falha FECHADA, e o `tx` desfaz a
-        // intenção e a referência. Inalcançável em produção enquanto o portão do canal estiver desligado (padrão).
-        enqueue: async () => {
-          throw new ImpoundPaymentError(422, "ONLINE_PAYMENT_UNAVAILABLE", "channel_disabled", "Online payment is not enabled.");
+        // Sem retrato do livro (2 ou 3 meios, PERGUNTA-DONO-05b-1 aberta; ou sem porta de entradas) não há onde gravar a
+        // linha: falha FECHADA com a MESMA recusa de antes, e o `tx` desfaz a intenção e a referência. Com retrato (um meio
+        // só, 05b-1-R2), o livro, as partes e a linha de `patio_charge_outbox` nascem neste MESMO `tx` (R2.4 item 4).
+        enqueue: async (line) => {
+          if (line.ledgers.length === 0) {
+            throw new ImpoundPaymentError(422, "ONLINE_PAYMENT_UNAVAILABLE", "channel_disabled", "Online payment is not enabled.");
+          }
+          assertRowsBelongToTenant(line.ledgers, tenantId, "impound_payment_ledgers");
+          try {
+            for (const ledger of line.ledgers) await writeLedgerInTx(tx, ledger);
+          } catch (error) {
+            throw ledgerWriteError(error);
+          }
         },
       });
     });
   }
+}
+
+// B-LEG-M03-05 (05b-1-R2) — falha ao gravar o livro: a recusa tipada do livro mantém o código; o resto (gatilho, rede, banco)
+// vira 500 genérico, sem texto do SQL, e o `tx` desfaz intenção, referência, livro, partes e fila juntos.
+function ledgerWriteError(error: unknown): ImpoundPaymentError {
+  if (error instanceof ImpoundPaymentLedgerError) {
+    return error.statusCode === 409
+      ? new ImpoundPaymentError(409, "ONLINE_PAYMENT_CONFLICT", error.reason, "The ledger operation was replayed with a different payload.")
+      : new ImpoundPaymentError(422, "ONLINE_PAYMENT_UNAVAILABLE", error.reason, "Online payment is not available for this process.");
+  }
+  return new ImpoundPaymentError(500, "INTERNAL_SERVER_ERROR", "unknown_error", "Unexpected error.");
 }
 
 export async function createPrismaImpoundPaymentRepository(): Promise<RlsPrismaImpoundPaymentRepository> {

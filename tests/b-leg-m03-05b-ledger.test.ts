@@ -1,0 +1,130 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import test from "node:test";
+
+import type { BillingHttpRequest, BillingHttpResponse } from "../src/modules/subscription-billing/providers/http/billing-http.client.js";
+import { StripePaymentAdapter } from "../src/modules/subscription-billing/providers/payment/stripe/stripe.adapter.js";
+
+// B-LEG-M03-05 — fatia 05b-1-R2. CA-05B-5: a tarifa real ausente na reconsulta do Stripe NÃO vira zero (A-SERP-06,
+// PERGUNTA-DONO-05b-3 segue aberta). E, sem banco, a trava da emenda 05b-R2-2112 no serviço: a porta de entradas do livro
+// só é chamada com UM meio; com 2 ou 3, nenhum retrato vai à fila (PERGUNTA-DONO-05b-1 aberta).
+
+class FakeHttpClient {
+  readonly requests: BillingHttpRequest[] = [];
+
+  constructor(private readonly intent: Record<string, unknown>) {}
+
+  async request(input: BillingHttpRequest): Promise<BillingHttpResponse> {
+    this.requests.push(input);
+    const intent = this.intent;
+    return {
+      status: 200,
+      headers: {},
+      async json<T>() {
+        return intent as T;
+      },
+      async text() {
+        return JSON.stringify(intent);
+      },
+    };
+  }
+}
+
+test("T-SERP-07 getCharge sem balance_transaction não devolve providerFeeCents", async () => {
+  const withoutFee: Record<string, Record<string, unknown>> = {
+    "latest_charge ausente": { id: "pi_t07", status: "succeeded", amount_received: 10_350 },
+    "latest_charge sem balance_transaction": { id: "pi_t07", status: "succeeded", amount_received: 10_350, latest_charge: {} },
+    "balance_transaction sem fee": { id: "pi_t07", status: "succeeded", amount_received: 10_350, latest_charge: { balance_transaction: {} } },
+  };
+  for (const [label, intent] of Object.entries(withoutFee)) {
+    const http = new FakeHttpClient(intent);
+    const adapter = new StripePaymentAdapter(http as never, async () => "test-secret");
+    const lookup = await adapter.getCharge("pi_t07");
+    assert.equal(lookup.paidCents, 10_350, label);
+    assert.equal("providerFeeCents" in lookup, false, `${label}: tarifa ausente virou ${JSON.stringify(lookup)}`);
+    assert.equal(http.requests.length, 1, `${label}: sem balance_transaction não há segunda chamada`);
+  }
+
+  // Controle positivo: com a tarifa no balance_transaction expandido, ela vem como está.
+  const http = new FakeHttpClient({ id: "pi_t07", status: "succeeded", amount_received: 10_350, latest_charge: { balance_transaction: { fee: 100 } } });
+  const adapter = new StripePaymentAdapter(http as never, async () => "test-secret");
+  assert.equal((await adapter.getCharge("pi_t07")).providerFeeCents, 100);
+});
+
+test("T-SERP-06M-MEM a porta de entradas do livro só é chamada com UM meio; 2 ou 3 meios levam ledgers [] à fila", async () => {
+  const [{ ImpoundPaymentService }, { InMemoryImpoundPaymentRepository }, types] = await Promise.all([
+    import("../src/modules/impound-payments/impound-payment.service.js"),
+    import("../src/modules/impound-payments/impound-payment.repository.js"),
+    import("../src/modules/impound-payments/impound-payment.types.js"),
+  ]);
+  const tenantId = randomUUID();
+  const yardId = randomUUID();
+  const repository = new InMemoryImpoundPaymentRepository({
+    processState: async () => ({ processStatus: "RELEASE_IN_PROGRESS", activeReleaseKind: "STANDARD", yardId }),
+    settleableDue: async () => ({ dueCents: 10_000, overAccruedUnreconciled: false, currency: "BRL" }),
+  });
+  const calls: string[] = [];
+  const tariff = {
+    id: randomUUID(),
+    provider: "stripe" as const,
+    currency: "BRL" as const,
+    paymentMethod: "pix" as const,
+    cardRegion: "not_applicable" as const,
+    installmentCount: 0,
+    fixedFeeCents: 100,
+    percentageRateMicros: 0,
+    calculationRule: "gross_up_minimum_net_v1" as const,
+    effectiveFrom: new Date("2026-01-01T00:00:00.000Z"),
+    createdBy: null,
+    createdAt: new Date("2026-01-01T00:00:00.000Z"),
+  };
+  const ledgerInputs = {
+    async resolve(input: { method: string; yardId: string; serviceDueCents: number; at: Date }) {
+      calls.push(input.method);
+      return {
+        ok: true as const,
+        value: {
+          yardId: input.yardId,
+          serviceDueCents: input.serviceDueCents,
+          platformMarginPercentage: "2.5",
+          yardAmountCents: 8_000,
+          managerAmountCents: 2_000,
+          yardRecipientRef: "yard:server",
+          managerRecipientRef: "manager:server",
+          platformRecipientRef: "platform:server",
+          tariff,
+          chargeBusinessAt: input.at,
+        },
+      };
+    },
+  };
+  const service = new ImpoundPaymentService(
+    repository,
+    {
+      resolve: async (owner: string) => ({
+        ok: true as const,
+        account: { scope: "organization" as const, connectionId: randomUUID(), ownerTenantId: owner },
+        provider: "stripe",
+        methods: types.PAYMENT_METHODS,
+      }),
+    } as never,
+    { isEnabled: async () => true },
+    () => new Date("2026-12-21T12:00:00.000Z"),
+    { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }] } as never,
+    { get: async () => ({}) },
+    ledgerInputs as never,
+  );
+  const actor = { tenantId, userId: randomUUID(), roles: ["manager"], permissions: [] } as never;
+  const payer = { payerName: "Maria da Silva", payerDocument: "529.982.247-25" };
+
+  await service.create(actor, randomUUID(), { ...payer, methods: ["pix"] });
+  await service.create(actor, randomUUID(), { ...payer, methods: ["pix", "credit_card"] });
+  await service.create(actor, randomUUID(), payer);
+
+  assert.deepEqual(calls, ["pix"], "a porta só é chamada no pedido de um meio");
+  const lines = repository.outboxForTests();
+  assert.deepEqual(
+    lines.map((line) => line.ledgers.map((ledger) => [ledger.operation, ledger.yardId, ledger.serviceDueCents, ledger.platformMarginCents, ledger.providerFeeCents, ledger.amountCents])),
+    [[["charge:pix", yardId, 10_000, 250, 100, 10_350]], [], []],
+  );
+});

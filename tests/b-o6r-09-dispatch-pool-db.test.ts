@@ -96,6 +96,8 @@ if (!connectionString) {
       async () => {},
       fd.buildWorkOrderChecklistSetPort(ordensPrep),
       async () => false,
+      // B-MAPA-OPERADOR-ALOCA — autorizador de escopo de pátio (field_technician nunca é operator → sempre true).
+      async () => true,
     );
     const sufixo = `${tag}-${Date.now()}-${Math.random().toString(16).slice(2)}`;
     const tenant = await admin.tenant.create({ data: { name: `B-O6R-09 pool ${sufixo}`, slug: `b-o6r-09-pool-${sufixo}` } });

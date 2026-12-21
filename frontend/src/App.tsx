@@ -280,13 +280,10 @@ export function App() {
                 </PermissionGuard>
               }
             />
+            {/* B-PLAT-MENU-UNICO (F2) — Planos pede a leitura de cobrança, como o servidor (D-DONO-1812-PLANOS-PERMISSAO-COBRANCA). */}
             <Route
               path="/platform/plans-modules"
-              element={
-                <PermissionGuard permissions={["platform:modules:manage"]}>
-                  <PlatformPlansModulesPage />
-                </PermissionGuard>
-              }
+              element={<PermissionGuard permissions={["platform:billing:read"]}><PlatformPlansModulesPage /></PermissionGuard>}
             />
             <Route
               path="/platform/audit"

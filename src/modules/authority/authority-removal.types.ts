@@ -7,7 +7,9 @@
 // ({received:true}) para {originada, enfileirada, duplicada} — sem oráculo. Idempotência/anti-spam = índice PARCIAL
 // único (tenant, plate) WHERE status='OPEN': no máx. 1 solicitação ABERTA por placa.
 
-export const AUTHORITY_REMOVAL_STATUSES = ["OPEN", "DISPATCHED", "CANCELLED"] as const;
+// B-LEG-M09-04b — status alargado para 4 (RECEIVED entra no ciclo da fila). A fila de chamados de remoção
+// visível por pátio lista/recebe solicitações neste estado.
+export const AUTHORITY_REMOVAL_STATUSES = ["OPEN", "RECEIVED", "DISPATCHED", "CANCELLED"] as const;
 export type AuthorityRemovalStatus = (typeof AUTHORITY_REMOVAL_STATUSES)[number];
 
 // Contexto de CONSUMO resolvido sob RLS (D-Ω5P-AUTH-07): a credencial da sessão + o catálogo de remoção do tenant.
@@ -49,6 +51,9 @@ export type CreateAuthorityRemovalInput = {
   readonly vehicleQuantity?: number; // 1..20 → request.vehicle_quantity + work_orders.service_details.quantity
   readonly vehicleDetail?: { readonly kind?: string; readonly make?: string; readonly model?: string; readonly note?: string } | null;
   readonly authorityUnitId?: string | null; // coluna authority_unit_id (server-side, da credencial)
+  // B-LEG-M09-04b E4-1 — pátio informado na ABERTURA (coluna yard_id). Se vier, é validado server-side
+  // (mesmo tenant + active); inválido ⇒ rejected:"invalid_yard" (sem INSERT nem OS). Ausente ⇒ coluna NULL.
+  readonly yardId?: string | null;
   readonly sessionRef?: string; // ref OPACA da sessão (HMAC truncado; NUNCA a JWE crua)
   readonly removalServiceCatalogId: string | null; // resolvido server-side; null ⇒ enfileirada (sem OS)
   readonly requestedAt: Date;
@@ -61,6 +66,8 @@ export type CreateAuthorityRemovalResult = {
   readonly created: boolean;
   readonly originated: boolean;
   readonly workOrderId?: string;
+  // B-LEG-M09-04b E4-1 — pátio da abertura inválido (outro tenant OU inativo): nada foi escrito.
+  readonly rejected?: "invalid_yard";
 };
 
 // Porta de ESCRITA (memory×prisma). NÃO lança por corrida: a partial-unique é a barreira final (23505 →
