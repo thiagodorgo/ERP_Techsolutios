@@ -1119,7 +1119,7 @@ Corpo `200`:
 }
 ```
 
-Regras (servidor, nunca float — centavos por `(amount*100)::bigint` / `roundMoney`): `opening_balance_cents` = saldo de abertura da conta convertido; `saldo_corrente_cents` de cada linha = `opening_balance_cents + Σ entradas de entrada − Σ saídas` sobre **todas** as entradas ativas (`deleted_at IS NULL`, mesmo tenant/conta) com `(occurred_at, id) <=` a linha, na ordem `occurred_at ASC, id ASC`, calculado **antes** de qualquer filtro/paginação (A2) — `limit`/`offset` só decidem quais linhas voltam e o `offset` NÃO zera o saldo; `totals` (soma no período filtrado) com componentes arredondados antes de derivar `net_cents = inflow_cents − outflow_cents` (R2); `total` = nº de linhas do período filtrado (independe de `limit`/`offset`); `closing_balance_cents` = `saldo_corrente_cents` da **última linha exibida** (asc ou desc) ou, em página vazia, o saldo-limite (= abertura quando não há `from`); `account_balance_cents` = saldo **completo** da conta (≡ `balance`), campo separado calculado sobre todas as ativas (sem filtros) no mesmo snapshot RepeatableRead. Auditoria omite `tenant_id`/`deleted_at`/`client_action_id`. Cross-tenant → 404.
+Regras (servidor, nunca float — centavos por `(amount*100)::bigint` / `roundMoney`): `opening_balance_cents` = saldo de abertura da conta convertido; `saldo_corrente_cents` de cada linha = `opening_balance_cents + Σ entradas de entrada − Σ saídas` sobre **todas** as entradas ativas (`deleted_at IS NULL`, mesmo tenant/conta) com `(occurred_at, id) <=` a linha, na ordem `occurred_at ASC, id ASC`, calculado **antes** de qualquer filtro/paginação (A2) — `limit`/`offset` só decidem quais linhas voltam e o `offset` NÃO zera o saldo; `totals` (soma no período filtrado) com componentes arredondados antes de derivar `net_cents = inflow_cents − outflow_cents` (R2); `total` = nº de linhas do período filtrado (independe de `limit`/`offset`); `closing_balance_cents` = `saldo_corrente_cents` da **última linha exibida** (asc ou desc) ou, em página vazia, o saldo-limite (= abertura quando não há `from`); `account_balance_cents` = saldo **completo** da conta (≡ `balance`), campo separado calculado sobre todas as ativas (sem filtros) no mesmo snapshot RepeatableRead. Auditoria omite `tenant_id`/`deleted_at`/`client_action_id`. Cross-tenant → 404. **Sem caixa por turno (B-LEG-M04-04 F3, R14):** o sistema NÃO tem conceito de turno de caixa — o extrato é por conta e período civil (`from`/`to`), e nenhuma chave de turno/`caixa_aberto` existe neste contrato, no DTO ou no código (`grep -rniE 'turno|caixa[_-]?aberto' src/` = vazio; guardas T26/T26b de `tests/financial-reconcile-parity.test.ts`).
 
 **Painel do grupo — `group_panel@2026-11.b-grupo-gestor-1a`.** As duas rotas são somente leitura e só abrem para a
 identidade com marca ativa no grupo vigente da organização ativa. A marca não concede acesso aos dados: em cada
@@ -1185,6 +1185,14 @@ Erros saem no envelope de sempre `{ error: { code, reason, message } }`; os que 
   → `400 expected_state_required`; o `UPDATE` casa `reconciled = $esperado AND reconciled_at IS NOT DISTINCT FROM
   $esperado`; 0 linhas → `409 reconciliation_stale` (ou `404` se sumiu). Precedência: `404` → `400 invalid_reconciled` →
   `400 expected_state_required` → `403 unreconcile_forbidden` → `400 invalid_divergence_type` → `409`.
+- **Conciliação é METADADO e NÃO é bloqueada por período fechado (D-Ω4-5-RECONCILE-META).** O `reconcile` grava só o
+  estado lógico (`reconciled`, `reconciled_at`, `reconciled_by`, `reconciliation_ref`, `divergence_type`) — não muda
+  valor, direção nem `competencia` — e por isso PASSA em competência fechada; o chokepoint do período (`422
+  period_closed`) vale para as escritas que movem dinheiro ou período: `POST`/`PATCH`/`DELETE` de lançamento. O
+  `estorno` (reverse) NÃO herda a competência do lançamento original: a contrapartida cai na competência CORRENTE
+  (derivada da hora do estorno) e recusa com `422 period_closed` se a competência corrente estiver fechada; estorno de
+  lançamento conciliado segue `422 entry_reconciled` (desconciliar antes). O fechamento grava snapshot MATERIAL
+  imutável no mesmo write; conciliar depois do fechamento não altera o snapshot (history é append-only).
 - **`GET /financial-entries/reconciliation-policy`** → `{ data: { canUnreconcile, delegatedToFinance } }` para o ator.
 - **`GET /financial-entries/aggregate?group_by=none|month|day&account_id&direction&reconciled&divergence_type&from&to`** →
   `{ data: { groupBy, currency: "BRL", timezone: "America/Sao_Paulo", items: [{ bucket, count, inflow, outflow, net }] } }`.
