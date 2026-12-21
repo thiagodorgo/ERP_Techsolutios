@@ -4,7 +4,7 @@ import { Link } from "react-router-dom";
 
 import { DenseTable } from "../../../../components/dense-list";
 import type { DenseColumn } from "../../../../components/dense-list/types";
-import { KpiStatCard, PageHeader, StatusPill, TablePager } from "../../../../components/patterns";
+import { KpiStatCard, PageHeader, StatusPill, TablePager, kpiRowClass } from "../../../../components/patterns";
 import { StaleDataBanner } from "../../../../components/patterns/StaleDataBanner";
 import { StatePanel, StatePanelAction } from "../../../../components/patterns/StatePanel";
 import { FISCAL_SITUATION, RECIPIENT_LABEL, formatBrl, formatDateTime, situationOf, type FiscalSituation } from "../fiscal-documents.labels";
@@ -111,7 +111,7 @@ export function FiscalKpis({ model, columns = 4 }: { readonly model: FiscalDocum
   const loading = model.list.loading && summary === null;
   if (loading) {
     return (
-      <div className={`pat-kpi-row pat-kpi-row--${columns}`} aria-busy="true">
+      <div className={kpiRowClass(columns)} aria-busy="true">
         {Array.from({ length: columns }).map((_, index) => (
           <KpiSkeleton key={index} />
         ))}
@@ -121,7 +121,7 @@ export function FiscalKpis({ model, columns = 4 }: { readonly model: FiscalDocum
   const go = (status: FiscalDocumentStatus | null) => model.onFilter({ ...model.filter, status: model.filter.status === status ? null : status });
   const count = (status: FiscalDocumentStatus) => summary?.byStatus[status] ?? 0;
   return (
-    <div className={`pat-kpi-row pat-kpi-row--${columns}`}>
+    <div className={kpiRowClass(columns)}>
       <KpiStatCard
         icon={ReceiptText}
         iconColor="var(--color-status-info)"

@@ -1,0 +1,31 @@
+{
+  "geradoDe": "scripts/padrao-cards-census.mjs",
+  "pontos": 184,
+  "chaves": [
+    "frontend/src/modules/checklists/components/ChecklistEditorLockViews.tsx#KpiStatCard@kpi-grid",
+    "frontend/src/modules/checklists/components/ChecklistEditorLockViews.tsx#KpiStatCard@kpi-grid",
+    "frontend/src/modules/checklists/components/ChecklistEditorLockViews.tsx#KpiStatCard@kpi-grid",
+    "frontend/src/modules/dashboard/views/dashboard.shared.tsx#node",
+    "frontend/src/modules/patios/charges/components/GuiaDebitos.tsx#kindCard",
+    "frontend/src/modules/patios/processes/components/aparencias/ProcessosViewB.tsx#KpiStatCard@(sem classe)",
+    "frontend/src/modules/patios/processes/pages/ProcessosPage.tsx#extraIndicator",
+    "frontend/src/modules/platform/billing-operations/views/BillingOpsViewA.tsx#ChannelBlock@cb-kpis",
+    "frontend/src/modules/platform/billing-operations/views/BillingOpsViewA.tsx#KpiBlock@cb-kpis",
+    "frontend/src/modules/platform/billing-operations/views/BillingOpsViewB.tsx#KpiBlock@cb-kpis",
+    "frontend/src/modules/platform/cloud-billing/views/CloudBillingViewA.tsx#KpiBlock@cb-kpis",
+    "frontend/src/modules/platform/cloud-billing/views/CloudBillingViewB.tsx#KpiBlock@cb-kpis",
+    "frontend/src/modules/platform/pages/PlatformTenantsPage.tsx#KpiStatCard@platform-organizations__kpis",
+    "frontend/src/modules/platform/pages/PlatformTenantsPage.tsx#KpiStatCard@platform-organizations__kpis",
+    "frontend/src/modules/platform/pages/PlatformTenantsPage.tsx#KpiStatCard@platform-organizations__kpis",
+    "frontend/src/modules/platform/pages/PlatformTenantsPage.tsx#KpiStatCard@platform-organizations__kpis",
+    "frontend/src/modules/registry/financial-classifications/pages/FinancialClassificationsPage.tsx#SummaryCard@(sem classe)",
+    "frontend/src/modules/registry/financial-classifications/pages/FinancialClassificationsPage.tsx#SummaryCard@(sem classe)",
+    "frontend/src/modules/registry/financial-classifications/pages/FinancialClassificationsPage.tsx#SummaryCard@(sem classe)",
+    "frontend/src/modules/registry/financial-classifications/pages/FinancialClassificationsPage.tsx#SummaryCard@(sem classe)",
+    "frontend/src/modules/registry/financial-classifications/pages/FinancialClassificationsPage.tsx#SummaryCard@(sem classe)",
+    "frontend/src/modules/work-orders/components/WorkOrderChecklistsPanel.tsx#KpiBlock@(sem classe)",
+    "frontend/src/modules/work-orders/components/WorkOrderChecklistsPanel.tsx#KpiBlock@(sem classe)",
+    "frontend/src/modules/work-orders/components/WorkOrderChecklistsPanel.tsx#KpiBlock@(sem classe)",
+    "frontend/src/modules/work-orders/components/WorkOrderChecklistsPanel.tsx#KpiBlock@(sem classe)"
+  ]
+}
