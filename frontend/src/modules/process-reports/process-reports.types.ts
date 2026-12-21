@@ -49,3 +49,10 @@ export type ProcessMovementFilters = {
 };
 
 export type RemovalFilters = Omit<ProcessMovementFilters, "group" | "status" | "plate">;
+
+/** Período do relatório: atalho do cabeçalho (referência A) ou intervalo escolhido no Filtrar. Dias civis `YYYY-MM-DD`. */
+export type PeriodPreset = "30d" | "7d" | "month" | "lastMonth" | "custom";
+export type ReportPeriod = { readonly preset: PeriodPreset; readonly from: string; readonly to: string; readonly dateType: string };
+
+/** Estado de uma ação de arquivo (Exportar ou Imprimir): ocupada enquanto busca no servidor; erro com o texto para a tela. */
+export type ReportActionState = { readonly busy: boolean; readonly error: string | null };

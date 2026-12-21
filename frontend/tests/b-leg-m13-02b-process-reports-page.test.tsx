@@ -92,9 +92,90 @@ test("T-02b-P4 estados obrigatórios e exportação só com permissão", () => {
 });
 
 function renderMovements(status: "loading" | "ready" | "empty" | "error" | "forbidden", permissions: string[], activeGroup: string | null = null, vehicleTypeId: string | null = null, expandedId: string | null = null, stale = false): string {
-  return renderToString(<MemoryRouter><ProcessMovementsContent status={status} data={movements} stale={stale} permissions={permissions} activeGroup={activeGroup} selectedVehicleTypeId={vehicleTypeId} expandedId={expandedId} onGroup={() => undefined} onVehicleType={() => undefined} onExpand={() => undefined} onRetry={() => undefined} onPage={() => undefined} onExport={() => undefined} onPrint={() => undefined} /></MemoryRouter>);
+  return renderToString(<MemoryRouter><ProcessMovementsContent status={status} data={movements} stale={stale} permissions={permissions} activeGroup={activeGroup} selectedVehicleTypeId={vehicleTypeId} expandedId={expandedId} onGroup={() => undefined} onVehicleType={() => undefined} onExpand={() => undefined} onRetry={() => undefined} onPage={() => undefined} onExport={() => undefined} onPrint={() => undefined} period={PERIOD} /></MemoryRouter>);
 }
 
 function renderRemovals(status: "loading" | "ready" | "empty" | "error" | "forbidden", permissions: string[]): string {
-  return renderToString(<MemoryRouter><RemovalsContent status={status} data={removals} stale={false} permissions={permissions} expandedId={null} onExpand={() => undefined} onRetry={() => undefined} onPage={() => undefined} onExport={() => undefined} onPrint={() => undefined} /></MemoryRouter>);
+  return renderToString(<MemoryRouter><RemovalsContent status={status} data={removals} stale={false} permissions={permissions} expandedId={null} onExpand={() => undefined} onRetry={() => undefined} onPage={() => undefined} onExport={() => undefined} onPrint={() => undefined} period={{ ...PERIOD, dateType: "entry" }} /></MemoryRouter>);
+}
+
+// ── Conserto do PR #1035 (fix1035-claude-1035): achados M1–M3 e S1–S2 do julgador j1035a-claude-1005 ──
+// Cada teste nasce VERMELHO no head adf551c96. Os módulos entram por import dinâmico para que a falta de uma
+// função derrube só o teste dela, não o arquivo.
+const service = () => import("../src/modules/process-reports/process-reports.service") as Promise<Record<string, unknown>>;
+const PERIOD = { preset: "30d", from: "2026-11-22", to: "2026-12-21", dateType: "auto" };
+
+test("T-FIX-M1 Exportar ligado ao servidor: 202 da fila lido do envelope, erro visível e nenhuma página com Exportar morto", async () => {
+  const mod = await service();
+  assert.equal(typeof mod.readExportJobId, "function", "falta readExportJobId no service");
+  const read = mod.readExportJobId as (input: unknown) => string | null;
+  assert.equal(read({ data: { status: "queued", export_job_id: "job-1" } }), "job-1");
+  assert.equal(read({ data: { status: "queued" } }), null);
+  for (const page of ["ProcessMovementsPage", "RemovalsPage"]) {
+    const source = await readFile(new URL(`../src/modules/process-reports/pages/${page}.tsx`, import.meta.url), "utf8");
+    assert.doesNotMatch(source, /onExport=\{\(\) => undefined\}/, `${page}: Exportar não faz nada`);
+    assert.match(source, /downloadProcessReport|runExport/, `${page}: Exportar não chama o servidor`);
+  }
+  const html = renderToString(<MemoryRouter><ProcessMovementsContent {...movementProps("ready", ["reports:export"])} exportState={{ busy: false, error: "Não foi possível gerar o arquivo." }} /></MemoryRouter>);
+  assert.match(html, /role="alert"[^>]*>[\s\S]*?Não foi possível gerar o arquivo\./);
+});
+
+test("T-FIX-M2 período no cabeçalho e Filtrar abre o card com data considerada, início e fim", async () => {
+  const mod = await service();
+  assert.equal(typeof mod.periodRange, "function", "falta periodRange no service");
+  const range = mod.periodRange as (preset: string, today: string) => { from: string; to: string };
+  assert.deepEqual(range("30d", "2026-12-21"), { from: "2026-11-22", to: "2026-12-21" });
+  assert.deepEqual(range("7d", "2026-12-21"), { from: "2026-12-15", to: "2026-12-21" });
+  assert.deepEqual(range("month", "2026-12-21"), { from: "2026-12-01", to: "2026-12-21" });
+  assert.deepEqual(range("lastMonth", "2026-01-10"), { from: "2025-12-01", to: "2025-12-31" });
+  const closed = renderToString(<MemoryRouter><ProcessMovementsContent {...movementProps("ready", ["reports:read"])} /></MemoryRouter>);
+  assert.match(closed, /aria-label="Período"/, "sem seletor de período no cabeçalho");
+  assert.match(closed, /aria-expanded="false" aria-controls="rel-filtros"/, "Filtrar precisa abrir e fechar o card");
+  const open = renderToString(<MemoryRouter><ProcessMovementsContent {...movementProps("ready", ["reports:read"])} filtersOpen /></MemoryRouter>);
+  assert.equal((open.match(/type="date"/g) ?? []).length, 2, "o card precisa de início e fim");
+  assert.match(open, /Data considerada/);
+  assert.match(open, /Automático pela situação/);
+  const removalsOpen = renderToString(<MemoryRouter><RemovalsContent {...removalProps("ready", ["reports:read"])} filtersOpen /></MemoryRouter>);
+  assert.equal((removalsOpen.match(/type="date"/g) ?? []).length, 2);
+  const page = await readFile(new URL("../src/modules/process-reports/pages/ProcessMovementsPage.tsx", import.meta.url), "utf8");
+  assert.doesNotMatch(page, /dateType: "entry", limit/, "data fixa em entrada, sem período");
+});
+
+test("T-FIX-M3 impressão isolada do sistema e do conjunto filtrado inteiro", async () => {
+  const html = renderToString(<MemoryRouter><ProcessMovementsContent {...movementProps("ready", ["reports:read"])} /></MemoryRouter>);
+  assert.doesNotMatch(html, /Prévia de impressão/, "o documento de impressão não pode aparecer na tela");
+  const removalHtml = renderToString(<MemoryRouter><RemovalsContent {...removalProps("ready", ["reports:read"])} /></MemoryRouter>);
+  assert.doesNotMatch(removalHtml, /Prévia de impressão/);
+  const mod = await service();
+  assert.equal(typeof mod.collectReportPages, "function", "falta collectReportPages no service");
+  const collect = mod.collectReportPages as (load: (offset: number, limit: number) => Promise<{ items: { id: string }[]; total: number }>) => Promise<{ id: string }[]>;
+  const calls: string[] = [];
+  const rows = await collect(async (offset, limit) => { calls.push(`${offset}/${limit}`); const n = Math.max(0, Math.min(limit, 450 - offset)); return { items: Array.from({ length: n }, (_, i) => ({ id: `r-${offset + i}` })), total: 450 }; });
+  assert.deepEqual(calls, ["0/200", "200/200", "400/200"]);
+  assert.equal(rows.length, 450);
+  const print = await readFile(new URL("../src/modules/process-reports/components/ProcessReportPrint.tsx", import.meta.url), "utf8");
+  assert.match(print, /createPortal/, "o documento precisa sair do shell (portal no body)");
+  assert.match(print, /dossie-printing/, "a impressão precisa esconder o app inteiro (classe do padrão do dossiê)");
+});
+
+test("T-FIX-S1 chip de filtro com bloco ativo, que sai com um clique", () => {
+  const html = renderToString(<MemoryRouter><ProcessMovementsContent {...movementProps("ready", ["reports:read"])} activeGroup="still_in_yard" /></MemoryRouter>);
+  assert.match(html, /data-filtro-ativo[\s\S]*?Continuam no pátio no período/);
+  assert.match(html, /aria-label="Limpar filtro"/);
+});
+
+test("T-FIX-S2 faixa de dados desatualizados nunca junto do erro ou do acesso não permitido", () => {
+  for (const status of ["error", "forbidden"] as const) {
+    const movement = renderToString(<MemoryRouter><ProcessMovementsContent {...movementProps(status, ["reports:read"])} stale /></MemoryRouter>);
+    const removal = renderToString(<MemoryRouter><RemovalsContent {...removalProps(status, ["reports:read"])} stale /></MemoryRouter>);
+    assert.doesNotMatch(movement, /Dados desatualizados/, `entradas e saídas: ${status}`);
+    assert.doesNotMatch(removal, /Dados desatualizados/, `remoções: ${status}`);
+  }
+});
+
+function movementProps(status: "loading" | "ready" | "empty" | "error" | "forbidden", permissions: string[]) {
+  return { status, data: movements, stale: false, permissions, activeGroup: null, selectedVehicleTypeId: null, expandedId: null, onGroup: () => undefined, onVehicleType: () => undefined, onExpand: () => undefined, onRetry: () => undefined, onPage: () => undefined, onExport: () => undefined, onPrint: () => undefined, period: PERIOD } as React.ComponentProps<typeof ProcessMovementsContent>;
+}
+function removalProps(status: "loading" | "ready" | "empty" | "error" | "forbidden", permissions: string[]) {
+  return { status, data: removals, stale: false, permissions, expandedId: null, onExpand: () => undefined, onRetry: () => undefined, onPage: () => undefined, onExport: () => undefined, onPrint: () => undefined, period: { ...PERIOD, dateType: "entry" } } as React.ComponentProps<typeof RemovalsContent>;
 }
