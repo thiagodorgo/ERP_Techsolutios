@@ -124,6 +124,8 @@ const workOrderActionReferenceKeys = <String, Set<String>>{
   // B-APP-ACEITE-DESPACHO — a resposta à OS recebida guarda a OS pelo `work_order_id` (serverId): resposta
   // pendente ou em conflito retém a OS no aparelho.
   'field_dispatch_decision': {'work_order_id'},
+  // B-J5-ITENS-ENTRADA — a composição pertence ao processo de pátio, não a uma OS.
+  'entry_charge.composition_create': {},
 };
 
 const _pendingActionStatuses = <SyncStatus>{

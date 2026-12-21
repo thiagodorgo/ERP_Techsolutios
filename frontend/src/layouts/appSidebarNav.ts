@@ -103,6 +103,8 @@ const TABELAS_VALORES: NavItem = { label: "Tabela de Valores", path: "/cadastros
 const TARIFAS: NavItem = { label: "Tarifas", path: "/cadastros/tarifas", icon: Tags };
 const TAGS: NavItem = { label: "Tags", path: "/cadastros/tags", icon: Tag };
 const CLASSIFICACOES_FINANCEIRAS: NavItem = { label: "Classificações do financeiro", path: "/cadastros/classificacoes-financeiras", icon: Tags };
+const ENTRADAS_SAIDAS: NavItem = { label: "Entradas e saídas", path: "/relatorios/entradas-saidas", icon: ClipboardList };
+const REMOCOES_GUARDA: NavItem = { label: "Remoções e guarda", path: "/relatorios/remocoes", icon: Truck };
 const TIPOS_VEICULO: NavItem = { label: "Tipos de Veículo", path: "/cadastros/tipos-veiculo", icon: Car };
 const PONTOS_INTERESSE: NavItem = { label: "Pontos de Interesse", path: "/cadastros/pontos-interesse", icon: MapPin };
 const CIDADES: NavItem = { label: "Cidades", path: "/cadastros/cidades", icon: MapPin };
@@ -208,6 +210,7 @@ const G_TELEMETRIA: NavGroup = {
 // Ω5P PR-04 — grupo PÁTIOS (admin/gestor completo; dispatcher/campo tem os 3 reads → vê a leitura; ações
 // Novo/Editar são gated por :create/:update na tela). finance/support não têm as permissões → o esconde-fino oculta.
 const G_PATIOS: NavGroup = { label: "PÁTIOS", items: [PAINEL_PATIOS, PATIOS, PROCESSOS_CUSTODIA, CONFERENCIA_VISTORIAS, LIBERACOES, OUTROS_DESTINOS, ORDENS_JUDICIAIS, NOTIFICACOES_PATIO, LEILOES, PERFIS_NORMATIVOS, TABELA_VALORES_PATIO] };
+const G_RELATORIOS: NavGroup = { label: "RELATÓRIOS", items: [ENTRADAS_SAIDAS, REMOCOES_GUARDA] };
 
 // B-USERS-ACESSO-POR-MODULO (V4) — mapa módulo → itens do menu. Os módulos são os grupos do §2.1 do plano;
 // um módulo concedido a um usuário insere os itens correspondentes na sidebar (via buildSidebarNav).
@@ -223,7 +226,7 @@ export const MODULE_NAV: Readonly<Record<string, readonly NavItem[]>> = {
   estoque: [ESTOQUE],
   financeiro: [FINANCEIRO, COBRANCAS, PAGAMENTOS, CHEQUES, FECHAMENTO],
   remuneracoes: [REMUNERACOES, EXTRATO_PROFISSIONAL],
-  patios: [PAINEL_PATIOS, PATIOS, PROCESSOS_CUSTODIA, CONFERENCIA_VISTORIAS, LIBERACOES, OUTROS_DESTINOS, ORDENS_JUDICIAIS, NOTIFICACOES_PATIO, LEILOES, PERFIS_NORMATIVOS, TABELA_VALORES_PATIO],
+  patios: [PAINEL_PATIOS, PATIOS, PROCESSOS_CUSTODIA, CONFERENCIA_VISTORIAS, LIBERACOES, OUTROS_DESTINOS, ORDENS_JUDICIAIS, NOTIFICACOES_PATIO, LEILOES, PERFIS_NORMATIVOS, TABELA_VALORES_PATIO, ENTRADAS_SAIDAS, REMOCOES_GUARDA],
   telemetria: [TELE_QUILOMETRAGEM, TELE_ACESSOS, TELE_RECUSAS, TELE_DISPOSITIVOS, TELE_RASTREAMENTO],
 };
 
@@ -236,9 +239,9 @@ export const ACCESS_MODULE_ROLE_PREFIX = "module_";
 // esta camada apenas molda o menu visível.
 export const NAV_BY_ROLE: Record<RoleKind, readonly NavGroup[]> = {
   // tenant_admin — menu completo.
-  admin: [G_VISAO_GERAL_GRUPO, G_OPERACAO_FULL, G_FROTA_FULL, G_GESTAO_FULL, G_PATIOS, G_TELEMETRIA, G_ADMIN_FULL],
+  admin: [G_VISAO_GERAL_GRUPO, G_OPERACAO_FULL, G_FROTA_FULL, G_GESTAO_FULL, G_PATIOS, G_RELATORIOS, G_TELEMETRIA, G_ADMIN_FULL],
   // manager (+ fallback: platform_admin/auditor operam com leitura ampla).
-  gestor: [G_VISAO_GERAL_GRUPO, G_OPERACAO_FULL, G_FROTA_FULL, G_GESTAO_FULL, G_PATIOS, G_TELEMETRIA, G_ADMIN_FULL],
+  gestor: [G_VISAO_GERAL_GRUPO, G_OPERACAO_FULL, G_FROTA_FULL, G_GESTAO_FULL, G_PATIOS, G_RELATORIOS, G_TELEMETRIA, G_ADMIN_FULL],
   // operator / field_technician / field_dispatcher — operação + frota + cadastros (administração limitada).
   // TELEMETRIA para o field_dispatcher (tem telemetry:read); field_technician cai no 403 do backend.
   // PÁTIOS: papéis de campo têm yard/jurisdiction/price_tables:read → veem a leitura; ações gated na tela.
@@ -248,6 +251,7 @@ export const NAV_BY_ROLE: Record<RoleKind, readonly NavGroup[]> = {
     G_FROTA_OPERACIONAL,
     { label: "GESTÃO", items: [PESSOAS, CLIENTES, EQUIPES, SERVICOS, TABELAS_VALORES, TARIFAS, ESTOQUE] },
     G_PATIOS,
+    G_RELATORIOS,
     G_TELEMETRIA,
     // G-01 (B-LEG-M11-08b) — o servidor só devolve o Acervo sob o mesmo predicado da rota; o esconde-fino o
     // remove dos demais operadores. Assim a concessão individual fica descobrível sem ampliar autorização local.
@@ -317,6 +321,8 @@ export const MVP_NAV_PATHS = new Set<string>([
   "/cadastros/tarifas",
   "/cadastros/tags",
   "/cadastros/classificacoes-financeiras",
+  "/relatorios/entradas-saidas",
+  "/relatorios/remocoes",
   "/cadastros/tipos-veiculo",
   "/cadastros/pontos-interesse",
   "/cadastros/cidades",
@@ -460,6 +466,17 @@ export function canAccessFinancialClassifications(permissions: readonly string[]
   return hasRead && permissions.includes("screen:registry.financialClassifications");
 }
 
+export type ProcessReportKey = "movements" | "removals";
+export const PROCESS_REPORT_ACCESS: Readonly<Record<ProcessReportKey, { readonly path: string; readonly read: readonly string[]; readonly screen: string }>> = {
+  movements: { path: ENTRADAS_SAIDAS.path, read: ["reports:read", "reports:yard_in_out"], screen: "screen:reports.processMovements" },
+  removals: { path: REMOCOES_GUARDA.path, read: ["reports:read", "reports:yard_removals"], screen: "screen:reports.removals" },
+};
+
+export function canAccessProcessReport(permissions: readonly string[], report: ProcessReportKey): boolean {
+  const access = PROCESS_REPORT_ACCESS[report];
+  return access.read.some((key) => permissions.includes(key)) && permissions.includes(access.screen);
+}
+
 /** B-LEG-M01-01 (fatia 01c, E-01C-04) — as duas filas de saída: caminho, permissões da fila e chave de tela. */
 export type ExitQueueKey = "otherDestinations" | "judicialRemovals";
 export const EXIT_QUEUE_ACCESS: Readonly<Record<ExitQueueKey, { readonly path: string; readonly permissions: readonly string[]; readonly screenPermission: string }>> = {
@@ -522,6 +539,10 @@ export function computeHiddenNavPaths(
   if (permissions) {
     for (const queue of Object.values(EXIT_QUEUE_ACCESS)) {
       if (!canAccessExitQueue(permissions, backendRoles, queue.permissions, queue.screenPermission)) hidden.add(queue.path);
+    }
+    for (const key of Object.keys(PROCESS_REPORT_ACCESS) as ProcessReportKey[]) {
+      const access = PROCESS_REPORT_ACCESS[key];
+      if (!canAccessProcessReport(permissions, key)) hidden.add(access.path);
     }
   }
   return hidden;

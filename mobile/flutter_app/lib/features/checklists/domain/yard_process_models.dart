@@ -237,11 +237,13 @@ class YardProcessesViewProps {
     required this.total,
     required this.now,
     required this.canCreate,
+    required this.canCharge,
     required this.onBack,
     required this.onRefresh,
     required this.onSearch,
     required this.onToggle,
     required this.onVistoriar,
+    required this.onEntryCharges,
     required this.onFilter,
     this.totals = const {},
     this.pendingCount = 0,
@@ -260,6 +262,7 @@ class YardProcessesViewProps {
   final int total;
   final DateTime now;
   final bool canCreate;
+  final bool canCharge;
 
   /// Os `total` de UMA chamada por bloco da opção C (E-EIX.2).
   final Map<YardEntrySituation, int> totals;
@@ -283,6 +286,7 @@ class YardProcessesViewProps {
   final ValueChanged<String> onSearch;
   final ValueChanged<String> onToggle;
   final ValueChanged<String> onVistoriar;
+  final ValueChanged<YardProcessItem> onEntryCharges;
 
   /// O bloco da opção C que está filtrando (nulo = todos). [onFilter] troca.
   final YardListBlock? filtro;

@@ -28,7 +28,15 @@ if (!connectionString) {
       const tenantId = randomUUID();
       const roleId = randomUUID();
       const actorIds = Array.from({ length: 5 }, () => randomUUID());
-      await db.$executeRawUnsafe(`
+      // P-FLAKY-T7-LEG-M04-03B (causa: poluição commitada entre suítes): o fixture abaixo era COMMITADO via
+      // Prisma antes do drill. Nessa janela commitada, o T6 (leg-m04-03b-reverse-key-db), que roda em
+      // paralelo no mesmo banco no job backend-postgres, re-executa a 03b + retirada COM COMMIT, e as
+      // varreduras GLOBAIS (4)/(5) da migração copiavam as linhas deste tenant para
+      // financial_entries:reverse entre o setup e a checagem de resíduo — resíduo de 1 role_permission
+      // + 3 grants (atores allow-ativo, deny-ativo e futuro) = o `4 !== 0` intermitente. O fixture agora
+      // entra DENTRO da transação BEGIN…ROLLBACK do replay (setupSql abaixo): nunca é commitado, logo
+      // nunca fica visível a nenhuma sessão concorrente, e o resíduo volta a ser determinístico.
+      const setupSql = `
         INSERT INTO tenants (id,name,slug) VALUES ('${tenantId}','T7','t7-${tenantId}');
         INSERT INTO users (id,tenant_id,name,email) VALUES
           ('${actorIds[0]}','${tenantId}','Ativo allow','a-${tenantId}@example.invalid'),
@@ -46,7 +54,7 @@ if (!connectionString) {
         UNION ALL SELECT '${tenantId}','${actorIds[2]}',id,'allow',now()-interval '2 day',now()+interval '1 day',now()-interval '1 day','revogado','${actorIds[2]}','${actorIds[2]}' FROM permissions WHERE key='financial_entries:update'
         UNION ALL SELECT '${tenantId}','${actorIds[3]}',id,'allow',now()-interval '2 day',now()-interval '1 day',NULL::timestamptz,'expirado','${actorIds[3]}','${actorIds[3]}' FROM permissions WHERE key='financial_entries:update'
         UNION ALL SELECT '${tenantId}','${actorIds[4]}',id,'allow',now()+interval '1 day',now()+interval '2 day',NULL::timestamptz,'futuro','${actorIds[4]}','${actorIds[4]}' FROM permissions WHERE key='financial_entries:update';
-      `);
+      `;
       const before = await db.$queryRawUnsafe<Array<{ indexname: string; indexdef: string }>>(
         "SELECT indexname,indexdef FROM pg_indexes WHERE schemaname='public' AND tablename='financial_entries' ORDER BY indexname",
       );
@@ -69,6 +77,9 @@ if (!connectionString) {
       const attemptReplay = async () => {
         await raw.query("BEGIN");
         try {
+          // Fixture DENTRO da transação do drill (nunca commitado) — ver comentário no setupSql.
+          // No retry pós-ROLLBACK as linhas da tentativa anterior já não existem: sem conflito de PK.
+          await raw.query(setupSql);
           await raw.query(replaySql);
           const roleCopies = await raw.query<{ permission_key: string }>(`
             SELECT p.key AS permission_key FROM role_permissions rp JOIN permissions p ON p.id=rp.permission_id

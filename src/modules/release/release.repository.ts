@@ -10,6 +10,11 @@ import type { Attachment } from "../attachments/attachment.types.js";
 import { custodyDocumentRequirementRule } from "./release-document-requirements.js";
 import { assertMemoryFiscalRito } from "../fiscal/fiscal-reversal.guard.js";
 import {
+  decideLegacyBilledPeriod,
+  type LegacyBilledPeriodResult,
+  unconfirmedError,
+} from "./release-legacy-billed-period.js";
+import {
   ReleaseError,
   type ApproveReleaseInput,
   type ConsumeReleaseInput,
@@ -72,6 +77,11 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
   private readonly regimeByProcess = new Map<string, readonly RequirementSnapshot[]>();
   private readonly authorityDecisionsByRelease = new Map<string, string>();
   private readonly reversals: ReleaseAuthorityReversal[] = [];
+  private readonly legacyBilledPeriodByProcess = new Map<string, {
+    legacyMapped: boolean;
+    promotedFromArchive: boolean;
+    latest: { status: string; checkedAt: Date; legacyBilledThrough: Date | null } | null;
+  }>();
 
   constructor(
     private readonly impound: ReleaseImpoundDep,
@@ -129,6 +139,7 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
     if (await this.hasActiveRelease(input.tenantId, input.processId)) {
       throw new ReleaseError(409, "RELEASE_CONFLICT", "release_already_in_progress", "A release is already in progress for this process.");
     }
+    this.assertLegacyBilledPeriodConfirmedInMemory(input.tenantId, input.processId, "start");
     const now = new Date();
     const release: ImpoundRelease = {
       id: randomUUID(),
@@ -261,6 +272,7 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
   async consumeReleaseAtomic(input: ConsumeReleaseInput): Promise<ReleaseView> {
     const index = this.requireActiveIndex(input.tenantId, input.releaseId);
     const release = this.releases[index];
+    this.assertLegacyBilledPeriodConfirmedInMemory(input.tenantId, input.processId, "consume");
     // RE-VERIFICAÇÃO do gate I5 sob "lock" (single-thread). O charging-side (débitos/reconciliação) foi checado
     // pelo serviço via resolveTransition imediatamente antes (single-thread ⇒ sem TOCTOU; a re-verificação
     // DB-authoritative do charging-side vive no Prisma repo). Aqui re-checa o release-side (autoridade/quem-retira/
@@ -587,5 +599,40 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
     this.regimeByProcess.clear();
     this.authorityDecisionsByRelease.clear();
     this.reversals.length = 0;
+    this.legacyBilledPeriodByProcess.clear();
+  }
+
+  setLegacyBilledPeriodForTests(
+    tenantId: string,
+    processId: string,
+    input: {
+      legacyMapped: boolean;
+      promotedFromArchive?: boolean;
+      latest?: { status: string; checkedAt: Date; legacyBilledThrough: Date | null } | null;
+    },
+  ): void {
+    this.legacyBilledPeriodByProcess.set(`${tenantId}:${processId}`, {
+      legacyMapped: input.legacyMapped,
+      promotedFromArchive: input.promotedFromArchive ?? false,
+      latest: input.latest ?? null,
+    });
+  }
+
+  readLegacyBilledPeriodForTests(tenantId: string, processId: string): LegacyBilledPeriodResult {
+    const state = this.legacyBilledPeriodByProcess.get(`${tenantId}:${processId}`) ?? {
+      legacyMapped: false,
+      promotedFromArchive: false,
+      latest: null,
+    };
+    return decideLegacyBilledPeriod(state);
+  }
+
+  private assertLegacyBilledPeriodConfirmedInMemory(
+    tenantId: string,
+    processId: string,
+    _gesture: "start" | "consume",
+  ): void {
+    const result = this.readLegacyBilledPeriodForTests(tenantId, processId);
+    if (result.applies && result.status !== "confirmed") throw unconfirmedError();
   }
 }

@@ -78,7 +78,18 @@ export function createPersistentRbacContextMiddleware(
       request.tenantContext = context;
 
       next();
-    } catch {
+    } catch (error) {
+      // CA-05 (B-GRV-TESTES-1026 F3): registrar ANTES de responder; a resposta não muda (byte a byte).
+      // Contexto limitado a { err, method, path } — path sem query; nada de tenant/user/e-mail/token
+      // (a fábrica do logger saneia `err`).
+      request.log?.error(
+        {
+          err: error,
+          method: request.method,
+          path: (request.originalUrl ?? request.url).split("?")[0],
+        },
+        "authorization context resolution failed",
+      );
       response.status(500).json({
         error: {
           code: "AUTHORIZATION_CONTEXT_ERROR",

@@ -910,8 +910,9 @@ function toSyntheticParty(party: PlannedParty, index: number): Party {
   };
 }
 
-// §3.15 — métricas puras: autoMerges = reaproveitamentos por documento válido; suggestions via
-// suggestDuplicatePairs (contadas, não persistidas, sem PartyMergeEvent); byReason = contagem por espera.
+// §3.15 — métrica DO PLANO (contagens puras do planejador): autoMerges = reaproveitamentos por documento
+// válido; suggestions via suggestDuplicatePairs (contadas, não persistidas, sem PartyMergeEvent);
+// byReason = contagem por espera. O executor (m08.import.ts) usa apenas `suggestions` desta métrica.
 export function summarizePartyDeduplication(parties: readonly PlannedParty[]): LegacyDeduplicationMetrics {
   const entries = parties.reduce((total, party) => total + party.snapshots.length, 0);
   let autoMerges = 0;
