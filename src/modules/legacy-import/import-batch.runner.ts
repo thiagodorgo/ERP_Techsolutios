@@ -21,6 +21,7 @@ import {
 } from "./importers/m10.import.js";
 import { reconcileLegacySnapshot } from "./reconciliation.engine.js";
 import { transformLegacyRow, type LegacySourceRow } from "./legacy-row.transformer.js";
+import type { LegacyGeographyCounters, LegacyGeographyProjection } from "./importers/geographic.js";
 
 export type LegacyImportTableInput = {
   readonly name: string;
@@ -61,6 +62,8 @@ export type RunLegacyImportInput = LegacyImportBatchIdentity & {
     readonly sectorRows: readonly LegacySourceRow[];
     readonly uopRows: readonly LegacySourceRow[];
   };
+  /** B-LEG-M12-01b — projeção pura já planejada; nunca compartilha entrada com as tabelas genéricas. */
+  readonly geographicProjection?: LegacyGeographyProjection;
   /** B-LEG-M09-01 — fundação de remoção e prestadores; a carga real só roda na virada. */
   readonly m09Projection?: Omit<
     import("./legacy-import.types.js").ProjectLegacyM09FoundationInput,
@@ -100,6 +103,10 @@ export class LegacyImportBatchRunner {
   async run(input: RunLegacyImportInput): Promise<LegacyImportBatch> {
     assertAuthorizedTenant(input.tenantId);
     assertManifest(input.columns, input.tables, input.manifest);
+    assertGeographicProjectionChannel(input);
+    if (input.geographicProjection && !this.repository.projectGeographicCatalog) {
+      throw new Error("legacy_geographic_projector_missing");
+    }
     await this.assertBranchesBelongToTenant(input);
     const cutoverDate = await this.assertM01Preconditions(input);
 
@@ -172,6 +179,18 @@ export class LegacyImportBatchRunner {
 
       await this.projectDepartmentTeams(input, batch.id, lease);
       await this.projectBranches(input, batch.id, lease);
+      const previousGeographic = geographicCheckpointOf(batch.checkpoint);
+      const geographicResult = await this.projectGeographicCatalog(input, batch.id, lease);
+      if (geographicResult) {
+        counters = {
+          rowsRead: counters.rowsRead + BigInt(geographicResult.total - (previousGeographic?.total ?? 0)),
+          rowsWritten: counters.rowsWritten + BigInt(geographicResult.projected - (previousGeographic?.projected ?? 0)),
+          rowsHeld: counters.rowsHeld + BigInt(geographicResult.held - (previousGeographic?.held ?? 0)),
+          rowsSkippedStructureOnly:
+            counters.rowsSkippedStructureOnly +
+            BigInt(geographicResult.structureOnly - (previousGeographic?.structureOnly ?? 0)),
+        };
+      }
       await this.projectM09Foundation(input, batch.id, lease);
       await this.projectM05Archive(input, batch.id, lease);
 
@@ -217,8 +236,11 @@ export class LegacyImportBatchRunner {
         m01?: LegacyM01ProjectionCounters;
         m02?: Record<string, number>;
         m10?: LegacyM10ProjectionCounters;
+        geographic?: LegacyGeographyCounters;
       } = { nextTableIndex: input.tables.length, complete: true };
       if (m01Result) nextCheckpoint.m01 = m01Result;
+      if (geographicResult) nextCheckpoint.geographic = geographicResult;
+      else if (previousGeographic) nextCheckpoint.geographic = previousGeographic;
       if (m02Result) {
         nextCheckpoint.m02 = { total: m02Result.total, projected: m02Result.projected, held: m02Result.held };
       }
@@ -284,6 +306,22 @@ export class LegacyImportBatchRunner {
       importBatchId,
       actorUserId: input.actorUserId,
       sourceOrganizationMap: input.sourceOrganizationMap,
+    }, lease);
+  }
+
+  private async projectGeographicCatalog(
+    input: RunLegacyImportInput,
+    importBatchId: string,
+    lease: LegacyImportLeaseIdentity | undefined,
+  ): Promise<LegacyGeographyCounters | null> {
+    if (!input.geographicProjection) return null;
+    const project = this.repository.projectGeographicCatalog;
+    if (!project) throw new Error("legacy_geographic_projector_missing");
+    return project.call(this.repository, input.tenantId, {
+      sourceSystem: input.sourceSystem,
+      importBatchId,
+      actorUserId: input.actorUserId,
+      projection: input.geographicProjection,
     }, lease);
   }
 
@@ -436,6 +474,7 @@ export class LegacyImportBatchRunner {
       complete: boolean;
       m02?: Record<string, number>;
       m10?: LegacyM10ProjectionCounters;
+      geographic?: LegacyGeographyCounters;
     },
     counters: LegacyImportCounters,
     lease: LegacyImportLeaseIdentity | undefined,
@@ -512,6 +551,19 @@ function m10CheckpointOf(value: unknown): LegacyM10ProjectionCounters | null {
   return { total: Number(state.total ?? 0), written: Number(state.written ?? 0), held: Number(state.held ?? 0) };
 }
 
+function geographicCheckpointOf(value: unknown): LegacyGeographyCounters | null {
+  if (typeof value !== "object" || value === null || !("geographic" in value)) return null;
+  const geographic = (value as { geographic?: unknown }).geographic;
+  if (typeof geographic !== "object" || geographic === null) return null;
+  const state = geographic as Record<string, unknown>;
+  return {
+    total: Number(state.total ?? 0),
+    projected: Number(state.projected ?? 0),
+    held: Number(state.held ?? 0),
+    structureOnly: Number(state.structureOnly ?? 0),
+  };
+}
+
 function countersFromBatch(batch: LegacyImportBatch): LegacyImportCounters {
   return {
     rowsRead: batch.rows_read,
@@ -522,6 +574,13 @@ function countersFromBatch(batch: LegacyImportBatch): LegacyImportCounters {
 }
 
 const LEGACY_M14_TABLE_COUNT = 27;
+const GEOGRAPHIC_SOURCE_TABLES = new Set(["cidades", "cidades_ibge", "uf_atendida", "unid_fed"]);
+
+function assertGeographicProjectionChannel(input: RunLegacyImportInput): void {
+  if (!input.geographicProjection) return;
+  const overlap = input.tables.map((table) => table.name).filter((name) => GEOGRAPHIC_SOURCE_TABLES.has(name));
+  if (overlap.length > 0) throw new Error(`legacy_geographic_input_ambiguous:${overlap.sort().join(",")}`);
+}
 
 function assertManifest(
   columns: readonly LegacyColumnPlan[],

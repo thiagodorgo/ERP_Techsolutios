@@ -87,6 +87,8 @@ test("B-LEG-M09-07 M-09: ordem de aplicação (piso congelado + lexical) cobre a
   assert.equal(order.lexical.length, onDisk.length);
   assert.deepEqual(order.lexical, onDisk);
   assert.deepEqual([...order.inputOrder].sort(), onDisk);
-  // Presença, não "última": migração posterior de outro bloco (ex.: B-LEG-M14-14) não pode quebrar este drill.
-  assert.ok(order.lexical.includes(MIGRATION_NAME), "a migração da tela está na ordem de aplicação");
+  // Inclusão, não "a última": qualquer migração posterior (ex.: B-MAPA-OPERADOR-ALOCA) tornaria
+  // `.at(-1)` falso sem que a ordem deixasse de cobrir esta migração.
+  assert.ok(order.lexical.includes(MIGRATION_NAME), `${MIGRATION_NAME} fora da ordem de aplicação`);
+  assert.ok(order.inputOrder.includes(MIGRATION_NAME), `${MIGRATION_NAME} fora da ordem de entrada`);
 });

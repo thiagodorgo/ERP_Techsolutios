@@ -22,6 +22,7 @@ import {
   type LegacyM09FoundationCounters,
   type ProjectLegacyBranchesInput,
   type ProjectLegacyDepartmentTeamsInput,
+  type ProjectLegacyGeographicCatalogInput,
   type ProjectLegacyM02InspectionsInput,
   type ProjectLegacyM01ProcessesInput,
   type ProjectLegacyM09FoundationInput,
@@ -31,6 +32,8 @@ import {
 import { applyLegacyDepartmentTeams } from "./importers/departments.import.js";
 import type { LegacyDepartmentRow, LegacyDepartmentUserRow } from "./importers/departments.js";
 import { planLegacyBranches, type LegacySectorRow, type LegacyUopRow } from "./importers/branches.js";
+import { persistLegacyGeographicProjection } from "./importers/geographic.import.js";
+import type { LegacyGeographyCounters } from "./importers/geographic.js";
 import { applyLegacyM09Foundation, type M09ProjectionTarget } from "./importers/m09.import.js";
 import { applyLegacyM02Inspections } from "./importers/m02.import.js";
 import { applyLegacyM01Projection } from "./importers/m01-projection.import.js";
@@ -60,11 +63,14 @@ export type LegacyM05TaxReader = {
   readTaxRules(tx: Prisma.TransactionClient, tenantId: string, businessDay: Date): Promise<readonly M05TaxRule[]>;
 };
 
+export const LEGACY_GEOGRAPHIC_TX_TIMEOUT_MS = 600_000;
+
 export class PrismaLegacyImportRepository implements LegacyImportRepository {
   constructor(
     private readonly client: PrismaClient,
     private readonly clock: () => Date = () => new Date(),
     private readonly m05TaxReader?: LegacyM05TaxReader,
+    private readonly geographicTxTimeoutMs = LEGACY_GEOGRAPHIC_TX_TIMEOUT_MS,
   ) {}
 
   createBatch(tenantId: string, input: CreateLegacyImportBatchInput): Promise<LegacyImportBatch> {
@@ -779,6 +785,24 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
         }
       }
     });
+  }
+
+  projectGeographicCatalog(
+    tenantId: string,
+    input: ProjectLegacyGeographicCatalogInput,
+    lease?: LegacyImportLeaseIdentity,
+  ): Promise<LegacyGeographyCounters> {
+    return this.client.$transaction(async (tx) => {
+      await setTenantRlsContext(tx, tenantId);
+      if (lease) await lockAndAssertLegacyImportLease(tx, tenantId, lease);
+      const batch = await tx.legacyImportBatch.findFirst({
+        where: { tenant_id: tenantId, id: input.importBatchId },
+        select: { id: true },
+      });
+      if (!batch) throw new LegacyImportError("legacy_import_batch_not_found", "batch_not_found");
+      await persistLegacyGeographicProjection(tx, tenantId, input);
+      return input.projection.counters;
+    }, { timeout: this.geographicTxTimeoutMs });
   }
 
   // B-LEG-M05-05 F2a/F2b: acervo, mapa, issue, leitura fiscal e DRAFT decidem e gravam numa ÚNICA transação em

@@ -87,6 +87,7 @@ services:
       PORTAL_SESSION_SECRET: local-prod-validation-portal-session-not-a-secret
       PORTAL_LOG_SECRET: local-prod-validation-portal-log-not-a-secret
       PORTAL_AUTHORITY_SESSION_SECRET: local-prod-validation-portal-authority-session-not-a-secret
+      PORTAL_AUTHORITY_MOBILE_SESSION_SECRET: local-prod-validation-portal-authority-mobile-session-not-a-secret
       # UUID nulo de propósito: binding de validação local, jamais o id de uma organização real (§2.8).
       PORTAL_TENANT_ID: 00000000-0000-0000-0000-000000000000
       PORTAL_CORS_ORIGIN: http://localhost:8080

@@ -4,6 +4,7 @@ import type { PersistLegacyDictionaryEntry } from "./dictionaries/index.js";
 import type { LegacyImportIssueDraft } from "./legacy-import-issues.types.js";
 import type { M05ArchiveInput, M05ArchiveCounters } from "./importers/m05.import.js";
 import type { M01StatusEntry } from "./contracts/m01-load-contract.js";
+import type { LegacyGeographyCounters, LegacyGeographyProjection } from "./importers/geographic.js";
 
 export const LEGACY_IMPORT_SCOPES = [
   "organization",
@@ -136,6 +137,13 @@ export type ProjectLegacyBranchesInput = {
   readonly uopRows: readonly Readonly<Record<string, unknown>>[];
 };
 
+export type ProjectLegacyGeographicCatalogInput = {
+  readonly sourceSystem: string;
+  readonly importBatchId: string;
+  readonly actorUserId?: string | null;
+  readonly projection: LegacyGeographyProjection;
+};
+
 /** B-LEG-M09-01 — fundação de remoção e prestadores (planner/executor em importers/m09*.ts). */
 export type ProjectLegacyM09FoundationInput = {
   readonly sourceSystem: string;
@@ -262,6 +270,12 @@ export interface LegacyImportRepository {
   projectDepartmentTeams?(tenantId: string, input: ProjectLegacyDepartmentTeamsInput, lease?: LegacyImportLeaseIdentity): Promise<void>;
   /** Projeta setor/UOP em Branch; dependências sem de-para permanecem no acervo/área de espera. */
   projectBranches?(tenantId: string, input: ProjectLegacyBranchesInput, lease?: LegacyImportLeaseIdentity): Promise<void>;
+  /** B-LEG-M12-01b — catálogo, acervo, mapas e issues na mesma transação tenant-scoped. */
+  projectGeographicCatalog?(
+    tenantId: string,
+    input: ProjectLegacyGeographicCatalogInput,
+    lease?: LegacyImportLeaseIdentity,
+  ): Promise<LegacyGeographyCounters>;
   /** B-LEG-M09-01 — fundação de remoção: unidades, reboques, motoristas, credenciais e chamados. */
   projectM09Foundation?(tenantId: string, input: ProjectLegacyM09FoundationInput, lease?: LegacyImportLeaseIdentity): Promise<LegacyM09FoundationCounters>;
   /** Acervo M05 adicional ao manifesto fechado M14; nunca cria regra de pagamento. */

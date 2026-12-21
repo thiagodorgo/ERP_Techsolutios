@@ -254,11 +254,17 @@ test("T36 inventário classifica todas as rotas e mantém só cinco ligadas no m
 test("T37 inventário fica vermelho com parada no menu ou tela sem fonte", () => {
   const first = mkdtempSync(path.join(tmpdir(), "san3-06b-menu-"));
   cpSync(path.join(FRONTEND, "src"), path.join(first, "frontend/src"), { recursive: true });
-  const layout = path.join(first, "frontend/src/layouts/PlatformLayout.tsx");
-  writeFileSync(layout, readFileSync(layout, "utf8").replace("items: [", 'items: [\n      { label: "Auditoria Global", path: "/platform/audit", icon: Activity },'));
+  const navigation = path.join(first, "frontend/src/navigation/platformNavigation.ts");
+  const before = readFileSync(navigation, "utf8");
+  const after = before.replace(
+    /path: "\/platform\/audit",\r?\n    scope: "platform",\r?\n    mode: "platform",\r?\n    requiredPermissions: \["platform:audit:read"\],\r?\n    allowedRoles: \["Super Admin"\],\r?\n    status: "planned",/,
+    'path: "/platform/audit",\n    scope: "platform",\n    mode: "platform",\n    requiredPermissions: ["platform:audit:read"],\n    allowedRoles: ["Super Admin"],',
+  );
+  assert.notEqual(before, after);
+  writeFileSync(navigation, after);
   const menuMutation = run("san3-06b-telas-de-plataforma.mjs", [first]);
   assert.match(menuMutation, /itens PLATFORM_NAV = 6/);
-  assert.match(menuMutation, /\/platform\/audit[^\n]+PARADA-HONESTA[^\n]+PRINCIPAL\/Auditoria Global/);
+  assert.match(menuMutation, /\/platform\/audit[^\n]+PARADA-HONESTA[^\n]+PLATAFORMA\/Auditoria Global/);
 
   const second = mkdtempSync(path.join(tmpdir(), "san3-06b-source-"));
   cpSync(path.join(FRONTEND, "src"), path.join(second, "frontend/src"), { recursive: true });

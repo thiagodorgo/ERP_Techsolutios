@@ -233,27 +233,22 @@ Resposta:
 {
   "data": [
     {
-      "id": "platform.cloudBilling",
-      "label": "Billing Cloud",
-      "path": "/platform/cloud-billing",
-      "icon": "Receipt",
-      "group": "platform",
-      "order": 30,
-      "status": "implemented",
-      "requiredPermissions": ["platform:cloud-charges:read"],
-      "platformOnly": true,
-      "relatedEndpoints": [
-        "GET /api/v1/platform/cloud-usage/summary",
-        "GET /api/v1/platform/cloud-costs/summary",
-        "GET /api/v1/platform/cloud-cost-allocations/summary",
-        "GET /api/v1/platform/cloud-charges/summary"
-      ]
+      "id": "tenant.dashboard",
+      "label": "Dashboard",
+      "description": "Indicadores operacionais do tenant ativo.",
+      "path": "/dashboard",
+      "icon": "LayoutDashboard",
+      "group": "tenant",
+      "order": 100,
+      "status": "partial",
+      "requiredPermissions": ["dashboard:read"],
+      "tenantOnly": true
     }
   ],
   "metadata": {
     "generatedAt": "2026-06-09T12:00:00.000Z",
-    "scope": "platform",
-    "groups": ["platform"]
+    "scope": "tenant",
+    "groups": ["tenant"]
   }
 }
 ```

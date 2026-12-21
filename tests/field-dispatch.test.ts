@@ -180,6 +180,8 @@ test("field dispatch é FAIL-OPEN + auditado quando o provisioner da run do chec
     // não-nulo sempre, e o laço que pergunta só roda para linha com snapshot nulo. `false` aqui é a resposta
     // literal (nenhuma execução existe — o provisioner estoura), não um atalho para calar o laço.
     async () => false,
+    // B-MAPA-OPERADOR-ALOCA — autorizador de escopo de pátio (manager nunca é operator → sempre autorizado).
+    async () => true,
   );
 
   try {
@@ -267,6 +269,8 @@ test("field dispatch reassign REPROVISIONA a run e recupera quando a provisao in
     inertChecklistSetPort(),
     // Idem: snapshot sempre não-nulo ⇒ o laço da vistoria ausente não roda neste caso.
     async () => false,
+    // B-MAPA-OPERADOR-ALOCA — autorizador de escopo de pátio (manager nunca é operator → sempre autorizado).
+    async () => true,
   );
 
   try {

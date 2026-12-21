@@ -213,6 +213,13 @@ if (!connectionString) {
       const h = (usuario: string) => ({ authorization: `Bearer ${tokens.get(usuario)}` });
 
       const s = await semear(http, h, { gestor: u.gestor, A: u.A, B: u.B, C: u.B });
+      await sql(
+        `INSERT INTO field_operator_locations
+           (tenant_id, operator_user_id, source, latitude, longitude, recorded_at, metadata)
+         VALUES ($1::uuid, $2::uuid, 'traccar', -23.55, -46.63, now(), '{}'::jsonb)`,
+        T,
+        u.A,
+      );
       const G = h(u.gestor);
       const os = async (titulo: string, checklistId?: string) => {
         const r = await http("POST", "/api/v1/work-orders", G, { title: titulo, priority: "urgent", ...(checklistId ? { checklistId } : {}) });
@@ -249,7 +256,7 @@ if (!connectionString) {
         classe: INST[x.chave].classe,
         marcador: INST[x.chave].marcador ?? "",
       }));
-      assert.equal(ENTRADAS.length, 21, "as 20 rotas (R10 em duas formas) do bloco no instantâneo");
+      assert.equal(ENTRADAS.length, 22, "as 21 rotas (R10 em duas formas) do bloco no instantâneo");
       type E = (typeof ENTRADAS)[number];
       const metodo = (e: E) => e.chave.slice(0, e.chave.indexOf(" "));
       const aleatoria = (e: E) => {

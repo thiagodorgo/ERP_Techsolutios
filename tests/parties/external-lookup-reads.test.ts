@@ -299,7 +299,7 @@ test("T-L2b · L2: outra organização 404 e fora do escopo 403 SEM ler chamadas
   assert.equal(reads, 1);
 });
 
-test("T-L3a · por papel real do catálogo: L3 operator/manager/auditor 403, tenant_admin 200; L1 operator e tenant_admin 200, manager e auditor 403 (M12)", async () => {
+test("T-L3a · por papel real do catálogo: L3 só tenant_admin 200; L1 operator, manager e tenant_admin 200; auditor 403 (M12)", async () => {
   const s = setup({ now: () => new Date("2026-12-04T15:00:00.000Z") });
   await s.service.configureDailyLimit(s.actor, s.userId, 2);
   const server = await http(s.service);
@@ -307,7 +307,7 @@ test("T-L3a · por papel real do catálogo: L3 operator/manager/auditor 403, ten
     const l3 = async (role: string) => (await server.get("/parties/external-lookups/limits", s.tenantId, s.userId, role)).status;
     const l1 = async (role: string) => (await server.get("/parties/external-lookups/me", s.tenantId, s.userId, role)).status;
     assert.deepEqual([await l3("operator"), await l3("manager"), await l3("auditor"), await l3("tenant_admin")], [403, 403, 403, 200]);
-    assert.deepEqual([await l1("operator"), await l1("tenant_admin"), await l1("manager"), await l1("auditor")], [200, 200, 403, 403]);
+    assert.deepEqual([await l1("operator"), await l1("tenant_admin"), await l1("manager"), await l1("auditor")], [200, 200, 200, 403]);
     const body = (await server.get("/parties/external-lookups/limits", s.tenantId, s.userId, "tenant_admin")).body;
     assert.deepEqual(Object.keys(body.data).sort(), ["businessDate", "items", "nextCursor", "resetsAt"]);
     assert.deepEqual(Object.keys(body.data.items[0]).sort(), L3_ITEM_KEYS);
@@ -497,9 +497,9 @@ test("T-L2c · L2 pela rota: 200 para quem tem parties:external_lookup, 403 para
   try {
     const l2 = async (role: string) => (await server.get(`/impound-processes/${s.processId}/external-owner-lookups`, s.tenantId, s.userId, role)).status;
     // Quem tem parties:external_lookup → 200
-    assert.deepEqual([await l2("operator"), await l2("tenant_admin")], [200, 200]);
+    assert.deepEqual([await l2("operator"), await l2("tenant_admin"), await l2("manager")], [200, 200, 200]);
     // Quem não tem → 403
-    assert.deepEqual([await l2("manager"), await l2("auditor"), await l2("finance"), await l2("inventory"), await l2("field_technician"), await l2("support")], [403, 403, 403, 403, 403, 403]);
+    assert.deepEqual([await l2("auditor"), await l2("finance"), await l2("inventory"), await l2("field_technician"), await l2("support")], [403, 403, 403, 403, 403]);
     // Outra organização → 404
     const other = (await server.get(`/impound-processes/${s.processId}/external-owner-lookups`, randomUUID(), s.userId, "operator")).status;
     assert.equal(other, 404);

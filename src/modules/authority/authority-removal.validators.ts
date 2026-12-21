@@ -115,7 +115,9 @@ function parseLocation(body: Record<string, unknown>): ParsedLocation {
     address,
     latitude,
     longitude,
-    locationNote: note.length === 0 ? undefined : note.length > LOCATION_MAX ? note.slice(0, LOCATION_MAX) : note,
+    // B-LEG-M09-04b R2.6 — NÃO truncar: location_note é TEXT sem CHECK e recebe a concatenação INTEIRA
+    // (endereço ≤500 + coordenada + freeText ≤500 ≈ 1030 chars). O antigo slice perdia o fim do freeText.
+    locationNote: note.length === 0 ? undefined : note,
   };
 }
 

@@ -12,49 +12,56 @@ export class PrismaImpoundPaymentLedgerRepository implements ImpoundPaymentLedge
   constructor(private readonly prisma: PrismaClient) {}
 
   createOrReplay(snapshot: ImpoundPaymentLedgerSnapshot): Promise<{ snapshot: ImpoundPaymentLedgerSnapshot; replay: boolean }> {
-    return withTenantRls(this.prisma, snapshot.tenantId, async (tx) => {
-      const inserted = await tx.$executeRaw`
-        INSERT INTO impound_payment_ledgers (
-          id, tenant_id, yard_id, intent_id, operation, provider, external_reference, status, currency,
-          service_due_cents, platform_margin_rate_micros, platform_margin_cents, provider_fee_cents, amount_cents,
-          tariff_id, tariff_effective_from, tariff_payment_method, tariff_card_region, tariff_installment_count,
-          tariff_fixed_fee_cents, tariff_percentage_rate_micros, tariff_calculation_rule, charge_business_at,
-          request_fingerprint, created_by
-        ) VALUES (
-          ${snapshot.id}::uuid, ${snapshot.tenantId}::uuid, ${snapshot.yardId}::uuid, ${snapshot.intentId}::uuid,
-          ${snapshot.operation}, 'stripe', ${snapshot.externalReference}, 'PENDING', 'BRL',
-          ${snapshot.serviceDueCents}, ${BigInt(snapshot.platformMarginRateMicros)}, ${snapshot.platformMarginCents},
-          ${snapshot.providerFeeCents}, ${snapshot.amountCents}, ${snapshot.tariff.id}::uuid, ${snapshot.tariff.effectiveFrom},
-          ${snapshot.tariff.paymentMethod}, ${snapshot.tariff.cardRegion}, ${snapshot.tariff.installmentCount},
-          ${snapshot.tariff.fixedFeeCents}, ${BigInt(snapshot.tariff.percentageRateMicros)}, ${snapshot.tariff.calculationRule},
-          ${snapshot.chargeBusinessAt}, ${snapshot.requestFingerprint}, ${snapshot.createdBy}::uuid
-        ) ON CONFLICT ("tenant_id", "yard_id", "intent_id", "operation") DO NOTHING
-      `;
-      if (inserted === 0) {
-        const existing = await readSnapshot(tx, snapshot.tenantId, snapshot.yardId, snapshot.intentId, snapshot.operation);
-        if (!existing || existing.requestFingerprint !== snapshot.requestFingerprint) {
-          throw new ImpoundPaymentLedgerError(409, "ledger_replay_conflict", "The operation was replayed with a different payload.");
-        }
-        return { snapshot: existing, replay: true };
-      }
-      for (const part of snapshot.parts) {
-        await tx.impoundPaymentLedgerPart.create({ data: {
-          tenant_id: snapshot.tenantId,
-          ledger_id: snapshot.id,
-          kind: part.kind,
-          amount_cents: part.amountCents,
-          recipient_ref: part.recipientRef,
-        } });
-      }
-      await tx.patioChargeOutbox.create({ data: {
-        tenant_id: snapshot.tenantId,
-        ledger_id: snapshot.id,
-        kind: "patio_charge_create",
-        reference: snapshot.externalReference,
-      } });
-      return { snapshot, replay: false };
-    });
+    return withTenantRls(this.prisma, snapshot.tenantId, (tx) => writeLedgerInTx(tx, snapshot));
   }
+}
+
+// B-LEG-M03-05 (05b-1-R2, R2.4 item 3) — o corpo do `createOrReplay`, MOVIDO sem mudar linha, para que o POST durável grave o
+// livro no MESMO `tx` da intenção, da referência e da fila. Quem chama já abriu a transação com o GUC da organização.
+export async function writeLedgerInTx(
+  tx: Prisma.TransactionClient,
+  snapshot: ImpoundPaymentLedgerSnapshot,
+): Promise<{ snapshot: ImpoundPaymentLedgerSnapshot; replay: boolean }> {
+  const inserted = await tx.$executeRaw`
+    INSERT INTO impound_payment_ledgers (
+      id, tenant_id, yard_id, intent_id, operation, provider, external_reference, status, currency,
+      service_due_cents, platform_margin_rate_micros, platform_margin_cents, provider_fee_cents, amount_cents,
+      tariff_id, tariff_effective_from, tariff_payment_method, tariff_card_region, tariff_installment_count,
+      tariff_fixed_fee_cents, tariff_percentage_rate_micros, tariff_calculation_rule, charge_business_at,
+      request_fingerprint, created_by
+    ) VALUES (
+      ${snapshot.id}::uuid, ${snapshot.tenantId}::uuid, ${snapshot.yardId}::uuid, ${snapshot.intentId}::uuid,
+      ${snapshot.operation}, 'stripe', ${snapshot.externalReference}, 'PENDING', 'BRL',
+      ${snapshot.serviceDueCents}, ${BigInt(snapshot.platformMarginRateMicros)}, ${snapshot.platformMarginCents},
+      ${snapshot.providerFeeCents}, ${snapshot.amountCents}, ${snapshot.tariff.id}::uuid, ${snapshot.tariff.effectiveFrom},
+      ${snapshot.tariff.paymentMethod}, ${snapshot.tariff.cardRegion}, ${snapshot.tariff.installmentCount},
+      ${snapshot.tariff.fixedFeeCents}, ${BigInt(snapshot.tariff.percentageRateMicros)}, ${snapshot.tariff.calculationRule},
+      ${snapshot.chargeBusinessAt}, ${snapshot.requestFingerprint}, ${snapshot.createdBy}::uuid
+    ) ON CONFLICT ("tenant_id", "yard_id", "intent_id", "operation") DO NOTHING
+  `;
+  if (inserted === 0) {
+    const existing = await readSnapshot(tx, snapshot.tenantId, snapshot.yardId, snapshot.intentId, snapshot.operation);
+    if (!existing || existing.requestFingerprint !== snapshot.requestFingerprint) {
+      throw new ImpoundPaymentLedgerError(409, "ledger_replay_conflict", "The operation was replayed with a different payload.");
+    }
+    return { snapshot: existing, replay: true };
+  }
+  for (const part of snapshot.parts) {
+    await tx.impoundPaymentLedgerPart.create({ data: {
+      tenant_id: snapshot.tenantId,
+      ledger_id: snapshot.id,
+      kind: part.kind,
+      amount_cents: part.amountCents,
+      recipient_ref: part.recipientRef,
+    } });
+  }
+  await tx.patioChargeOutbox.create({ data: {
+    tenant_id: snapshot.tenantId,
+    ledger_id: snapshot.id,
+    kind: "patio_charge_create",
+    reference: snapshot.externalReference,
+  } });
+  return { snapshot, replay: false };
 }
 
 type LedgerRow = Prisma.ImpoundPaymentLedgerGetPayload<{ include: { parts: true } }>;

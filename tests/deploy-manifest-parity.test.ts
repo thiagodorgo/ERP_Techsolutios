@@ -266,6 +266,7 @@ const PROD_BASELINE: Record<string, string> = {
   PORTAL_SESSION_SECRET: "a-real-production-portal-session-secret",
   PORTAL_LOG_SECRET: "a-real-production-portal-log-secret",
   PORTAL_AUTHORITY_SESSION_SECRET: "a-real-production-authority-session-secret",
+  PORTAL_AUTHORITY_MOBILE_SESSION_SECRET: "a-real-production-authority-mobile-session-secret",
   PORTAL_TENANT_ID: "00000000-0000-0000-0000-000000000001",
   PORTAL_CORS_ORIGIN: "https://consulta.exemplo.com",
   // B-EVIDENCIA-DURAVEL — a trava G-STORAGE-DURAVEL do env.ts: produção só sobe com o armazenamento durável da D-014.
@@ -309,6 +310,7 @@ const COMPOSE_PLACEHOLDER_SECRET_KEYS = [
   "PORTAL_SESSION_SECRET",
   "PORTAL_LOG_SECRET",
   "PORTAL_AUTHORITY_SESSION_SECRET",
+  "PORTAL_AUTHORITY_MOBILE_SESSION_SECRET",
 ];
 
 const PLACEHOLDER_PATTERN = /^local-prod-validation-[a-z0-9-]*not-a-secret$/;
@@ -421,6 +423,7 @@ for (const manifest of flyManifests) {
       "PORTAL_SESSION_SECRET",
       "PORTAL_LOG_SECRET",
       "PORTAL_AUTHORITY_SESSION_SECRET",
+      "PORTAL_AUTHORITY_MOBILE_SESSION_SECRET",
       "PORTAL_TENANT_ID",
       "PORTAL_CORS_ORIGIN",
     ]) {

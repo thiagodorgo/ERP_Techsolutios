@@ -4,6 +4,9 @@ import type {
   AuctionLotDispatchCreateInput,
   AuctionLotDispatchCreateResult,
   AuctionLotDispatchListItem,
+  AuctionLotDispatchRecord,
+  AuctionLotSendAttemptInput,
+  AuctionLotSendAttemptResult,
 } from "./auction-lot-dispatch.types.js";
 
 // B-LEG-M06-09 (F1) — porta do repositório de dispatch. Fail-closed: todo acesso é tenant-first
@@ -13,6 +16,9 @@ export interface AuctionLotDispatchRepository {
   findAuctioneer(tenantId: string, auctioneerId: string): Promise<{ readonly id: string; readonly email: string | null } | undefined>;
   createDispatch(input: AuctionLotDispatchCreateInput): Promise<AuctionLotDispatchCreateResult>;
   listDispatches(tenantId: string, eventId: string): Promise<readonly AuctionLotDispatchListItem[]>;
+  findDispatch(tenantId: string, eventId: string, dispatchId: string): Promise<AuctionLotDispatchRecord | undefined>;
+  listAuthorizedCopyEmails(tenantId: string, branchId: string | null): Promise<readonly string[]>;
+  createSendAttempt(input: AuctionLotSendAttemptInput): Promise<AuctionLotSendAttemptResult>;
 }
 
 // Implementação memory: SEM evento/leiloeiro semeado — `findEvent`/`findAuctioneer` devolvem
@@ -59,6 +65,18 @@ export class InMemoryAuctionLotDispatchRepository implements AuctionLotDispatchR
         createdAt,
         updatedAt,
       }));
+  }
+
+  async findDispatch(tenantId: string, eventId: string, dispatchId: string): Promise<AuctionLotDispatchRecord | undefined> {
+    const row = this.dispatches.get(`${tenantId}:${dispatchId}`);
+    if (!row || row.eventId !== eventId) return undefined;
+    return { ...row, tenantId, branchId: null, artifactRef: "memory-artifact", version: 1 };
+  }
+
+  async listAuthorizedCopyEmails(): Promise<readonly string[]> { return []; }
+
+  async createSendAttempt(_input: AuctionLotSendAttemptInput): Promise<AuctionLotSendAttemptResult> {
+    return { attemptId: randomUUID(), attemptNo: 1 };
   }
 }
 

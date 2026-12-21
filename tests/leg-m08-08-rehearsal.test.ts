@@ -3,11 +3,55 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import { reconcileLegacyImportCounters } from "../src/modules/legacy-import/legacy-import-issues.service.js";
+import { LEGACY_M08_KEY_COLUMNS, type LegacyM08Table } from "../src/modules/legacy-import/importers/m08.js";
 import {
   applyLegacyM08People,
   type M08ProjectionTarget,
   type M08ProjectionTargetTx,
 } from "../src/modules/legacy-import/importers/m08.import.js";
+import { buildLegM0808Fixture } from "./helpers/leg-m08-08-fixture.js";
+
+function recordingHarness() {
+  const maps = new Map<string, string>();
+  const partiesByDocument = new Map<string, string>();
+  const parties: Array<{ id: string; organizationCode: string }> = [];
+  const contacts: Array<Parameters<M08ProjectionTargetTx["ensurePartyContact"]>[0]> = [];
+  const holds: Array<Parameters<M08ProjectionTargetTx["hold"]>[0]> = [];
+  const archives: Array<Parameters<M08ProjectionTargetTx["archive"]>[0]> = [];
+  const checkpoints: Array<Parameters<M08ProjectionTargetTx["checkpoint"]>[0]> = [];
+  let partySequence = 0;
+  const composite = (sourceTable: string, sourceKey: string, targetModel: string) => `${sourceTable}\u0000${sourceKey}\u0000${targetModel}`;
+  const tx: M08ProjectionTargetTx = {
+    async resolveMap(sourceTable, sourceKey, targetModel) { return maps.get(composite(sourceTable, sourceKey, targetModel)) ?? null; },
+    async putMap(input) { maps.set(composite(input.sourceTable, input.sourceKey, input.targetModel), input.targetId); },
+    async archive(record) { archives.push(record); },
+    async hold(issue) { holds.push(issue); },
+    async recordCounterHold(issue) { holds.push(issue); },
+    async resolveProcessId() { return "process-1"; },
+    async ensureParty(party) {
+      const documentKey = party.document.documentKey === null ? null : `${party.document.documentType}:${party.document.documentKey}`;
+      const existing = documentKey === null ? null : partiesByDocument.get(documentKey) ?? null;
+      if (existing !== null) return { id: existing, created: false };
+      partySequence += 1;
+      const id = `party-${partySequence}`;
+      parties.push({ id, organizationCode: party.organizationCode });
+      if (documentKey !== null) partiesByDocument.set(documentKey, id);
+      return { id, created: true };
+    },
+    async ensurePartyDocument() { return { id: "document", created: true }; },
+    async ensurePartyContact(input) { contacts.push(input); return { id: `contact-${contacts.length}`, created: true }; },
+    async ensurePartyKind() { return { id: "kind", created: true }; },
+    async ensureProcessPartyRole(input) { return { id: `${input.role}:${input.partyId}`, created: true }; },
+    async checkpoint(input) { checkpoints.push(input); },
+  };
+  const target: M08ProjectionTarget = {
+    async resolveBranchId(id) { return id; },
+    async resolveYardId() { return null; },
+    async resolveAuthorityUnitId() { return null; },
+    async runTable(_table, _context, work) { return work(tx); },
+  };
+  return { target, maps, parties, contacts, holds, archives, checkpoints };
+}
 
 function inventoryRows() {
   return readFileSync(new URL("../docs/migracao-legado/inventario-esquema-m08.csv", import.meta.url), "utf8")
@@ -15,6 +59,24 @@ function inventoryRows() {
       const fields = line.split(";");
       return { itemId: fields[0]!, description: fields[3]!, usage: fields[5]! };
     });
+}
+
+function csvColumns(table: string): string[] {
+  return readFileSync(new URL("../docs/migracao-legado/esquema-esperado.csv", import.meta.url), "utf8")
+    .trimEnd().split(/\r?\n/).slice(1)
+    .map((line) => line.split(";"))
+    .filter(([candidate]) => candidate === table)
+    .map(([, column]) => column!);
+}
+
+function syntheticRow(table: LegacyM08Table): Record<string, unknown> {
+  const key = LEGACY_M08_KEY_COLUMNS[table];
+  return Object.fromEntries(csvColumns(table).map((column) => {
+    if (column === key) return [column, "1"];
+    if (/^ve_nome_foto_adicional\d+$/.test(column)) return [column, ""];
+    if (column === "ve_qnt_foto_reparo" || column === "ve_qnt_foto_docto") return [column, "0"];
+    return [column, `sintetico-${column}`];
+  }));
 }
 
 test("T-R3 reconciliacao fecha", async () => {
@@ -55,6 +117,7 @@ test("T-R3 reconciliacao fecha", async () => {
 
   assert.deepEqual(result.reconciliation, { rowsRead: 3, accounted: 3, closed: true });
   assert.equal(checkpoints.length, 3);
+  assert.ok(checkpoints.some((checkpoint) => checkpoint.rowsHeld === 1));
   for (const checkpoint of checkpoints) {
     const reconciled = reconcileLegacyImportCounters({
       rowsRead: BigInt(checkpoint.rowsRead),
@@ -66,4 +129,170 @@ test("T-R3 reconciliacao fecha", async () => {
   }
   const source = readFileSync(new URL("../src/modules/legacy-import/importers/m08.import.ts", import.meta.url), "utf8");
   assert.equal(source.match(/reconcileLegacyImportCounters\(reconciliationCounters\);/g)?.length, 1, "M16: o executor deve recusar lote incoerente");
+});
+
+test("T-R1 ensaio integral por empresa bate com a contagem independente", async () => {
+  const fixture = buildLegM0808Fixture({ organizations: ["EMP1", "EMP2"] });
+  const harness = recordingHarness();
+  const result = await applyLegacyM08People({
+    sourceSystem: "patio_legacy",
+    importBatchId: "batch-t-r1",
+    inventory: inventoryRows(),
+    sourceOrganizationMap: { EMP1: "branch-1", EMP2: "branch-2" },
+    rows: fixture.rows,
+    target: harness.target,
+  });
+  assert.equal(result.rowsRead, fixture.expected.totalRows);
+  assert.equal(result.awaitingOwnerDecision, fixture.expected.awaitingOwnerDecision);
+  assert.deepEqual(result.byOrganization, fixture.expected.byOrganization, JSON.stringify(result.byOrganization));
+  assert.doesNotMatch(JSON.stringify(result), /SENTINELA-NOME-0808F3|52998224725|11144477735/);
+});
+
+test("T-R2 autoMerges conta so documento valido e sugestao nao funde", async () => {
+  const fixture = buildLegM0808Fixture({ organizations: ["EMP1"] });
+  const base = fixture.rows.veiculos![0]!;
+  const vehicles = [
+    { ...base, ve_id: "r2-1", ve_prop_nome: "Documento Igual A", ve_prop_cpfcnpj: "52998224725", ve_prop_fone: "" },
+    { ...base, ve_id: "r2-2", ve_prop_nome: "Documento Igual B", ve_prop_cpfcnpj: "52998224725", ve_prop_fone: "" },
+    { ...base, ve_id: "r2-3", ve_prop_nome: "Mesmo Nome", ve_prop_cpfcnpj: "", ve_prop_fone: "1133334444" },
+    { ...base, ve_id: "r2-4", ve_prop_nome: "Mesmo Nome", ve_prop_cpfcnpj: "", ve_prop_fone: "1133334444" },
+  ];
+  const result = await applyLegacyM08People({
+    sourceSystem: "patio_legacy", importBatchId: "batch-t-r2", inventory: inventoryRows(),
+    sourceOrganizationMap: { EMP1: "branch-1" }, rows: { veiculos: vehicles }, target: recordingHarness().target,
+  });
+  assert.equal(result.autoMerges, 1);
+  assert.ok(result.suggestions >= 1);
+  assert.equal(result.partiesCreated, 3);
+});
+
+test("T-R4 linha sem destino recusa a tabela antes do checkpoint", async () => {
+  const fixture = buildLegM0808Fixture({ organizations: ["EMP1"] });
+  const row = fixture.rows.pessoas![0]!;
+  const harness = recordingHarness();
+  await assert.rejects(
+    applyLegacyM08People({
+      sourceSystem: "patio_legacy", importBatchId: "batch-t-r4", inventory: inventoryRows(),
+      sourceOrganizationMap: { EMP1: "branch-1" }, rows: { pessoas: [row, { ...row }] }, target: harness.target,
+    }),
+    (error: unknown) => typeof error === "object" && error !== null && "reason" in error && error.reason === "legacy_import_rows_not_reconciled",
+  );
+  assert.equal(harness.checkpoints.filter((checkpoint) => checkpoint.table === "pessoas").length, 0);
+});
+
+test("T-R5 medicao misturada aparece no relatorio sem cidade", async () => {
+  const fixture = buildLegM0808Fixture({ organizations: ["EMP1"] });
+  const vehicle = { ...fixture.rows.veiculos![0]!, ve_obs_entrada: "valor deslocado", ve_proc_cidade: "CIDADE-SENTINELA-0808F3" };
+  const harness = recordingHarness();
+  const result = await applyLegacyM08People({
+    sourceSystem: "patio_legacy", importBatchId: "batch-t-r5", inventory: inventoryRows(),
+    sourceOrganizationMap: { EMP1: "branch-1" }, rows: { veiculos: [vehicle] }, target: harness.target,
+  });
+  assert.equal(result.byOrganization.EMP1?.byReason.MEDICAO_MISTURADA, 1);
+  assert.ok(harness.contacts.every((contact) => contact.city !== "CIDADE-SENTINELA-0808F3"));
+});
+
+test("T-R7 conta corrente aguarda a decisao P-D3 e aparece no relatorio", async () => {
+  const fixture = buildLegM0808Fixture({ organizations: ["EMP1"] });
+  const base = fixture.rows.conta_corrente![0]!;
+  const harness = recordingHarness();
+  const result = await applyLegacyM08People({
+    sourceSystem: "patio_legacy", importBatchId: "batch-t-r7", inventory: inventoryRows(),
+    sourceOrganizationMap: { EMP1: "branch-1" },
+    rows: { conta_corrente: [base, { ...base, cc_id: "r7-2" }, { ...base, cc_id: "r7-3" }] },
+    target: harness.target,
+  });
+  assert.equal(result.awaitingOwnerDecision, 3);
+  assert.equal(harness.holds.length, 0);
+  assert.deepEqual(result.reconciliation, { rowsRead: 3, accounted: 3, closed: true });
+});
+
+test("T-R8 empresas da mesma tabela tem filial e espera proprias", async () => {
+  const fixture = buildLegM0808Fixture({ organizations: ["EMP1", "EMP9"] });
+  const harness = recordingHarness();
+  const result = await applyLegacyM08People({
+    sourceSystem: "patio_legacy", importBatchId: "batch-t-r8", inventory: inventoryRows(),
+    sourceOrganizationMap: { EMP1: "branch-1" },
+    rows: {
+      veiculos: ["EMP1", "EMP9"].map((code) => fixture.rows.veiculos!.find((row) => row.ve_empresa === code)!),
+      patio_split: fixture.rows.patio_split,
+    },
+    target: harness.target,
+  });
+  assert.equal(harness.archives.filter((record) => record.branchId === "branch-1").length, 2);
+  assert.equal(harness.archives.filter((record) => record.branchId === null).length, 2);
+  assert.equal(harness.holds.filter((hold) => hold.issueCode === "ORPHAN_PARENT").length, 2);
+  assert.equal(harness.parties.filter((party) => party.organizationCode === "EMP9").length, 0);
+  assert.equal(result.byOrganization.EMP9?.byReason.ORPHAN_PARENT, 2);
+});
+
+test("T-R9 reconciliacao.md tem a secao do M08", () => {
+  const document = readFileSync(new URL("../docs/migracao-legado/reconciliacao.md", import.meta.url), "utf8");
+  assert.match(document, /## M08 — pessoas \(B-LEG-M08-08\)/);
+  for (const destination of ["estrutura", "histórico", "trabalho", "espera", "awaitingOwnerDecision"]) assert.match(document, new RegExp(destination));
+});
+
+test("T-R6 dono e condutor da mesma linha sao duas pessoas", async () => {
+  const maps = new Map<string, string>();
+  const roleParties = new Map<string, string>();
+  let partySequence = 0;
+  const composite = (sourceTable: string, sourceKey: string, targetModel: string) =>
+    `${sourceTable}\u0000${sourceKey}\u0000${targetModel}`;
+  const tx: M08ProjectionTargetTx = {
+    async resolveMap(sourceTable, sourceKey, targetModel) {
+      return maps.get(composite(sourceTable, sourceKey, targetModel)) ?? null;
+    },
+    async putMap(input) {
+      maps.set(composite(input.sourceTable, input.sourceKey, input.targetModel), input.targetId);
+    },
+    async archive() {},
+    async hold() {},
+    async recordCounterHold() {},
+    async resolveProcessId() { return "process-1"; },
+    async ensureParty() {
+      partySequence += 1;
+      return { id: `party-${partySequence}`, created: true };
+    },
+    async ensurePartyDocument() { return { id: "document", created: true }; },
+    async ensurePartyContact() { return { id: "contact", created: true }; },
+    async ensurePartyKind() { return { id: "kind", created: true }; },
+    async ensureProcessPartyRole(input) {
+      roleParties.set(input.role, input.partyId);
+      return { id: `role-${input.role}`, created: true };
+    },
+    async checkpoint() {},
+  };
+  const target: M08ProjectionTarget = {
+    async resolveBranchId(id) { return id; },
+    async resolveYardId() { return null; },
+    async resolveAuthorityUnitId() { return null; },
+    async runTable(_table, _context, work) { return work(tx); },
+  };
+  const vehicle = syntheticRow("veiculos");
+  Object.assign(vehicle, {
+    ve_id: "1",
+    ve_empresa: "EMP1",
+    ve_data_entrada: "2024-03-10",
+    ve_data_saida: "",
+    ve_prop_nome: "Pessoa Proprietaria Sintetica",
+    ve_prop_cpfcnpj: "52998224725",
+    ve_pagador_nome: "",
+    ve_condutor_nome: "Pessoa Condutora Sintetica",
+    ve_condutor_cpf: "11144477735",
+    ve_tem_procurador: "N",
+    ve_proc_nome: "",
+  });
+  const input = {
+    sourceSystem: "patio_legacy",
+    importBatchId: "batch-t-r6",
+    inventory: inventoryRows(),
+    sourceOrganizationMap: { EMP1: "branch-1" },
+    rows: { veiculos: [vehicle] },
+    target,
+  } as const;
+
+  await applyLegacyM08People(input);
+  assert.equal(new Set(roleParties.values()).size, 2, `papeis por pessoa: ${JSON.stringify([...roleParties])}`);
+  await applyLegacyM08People(input);
+  assert.equal(partySequence, 2, "a segunda rodada deve reutilizar os dois mapas por papel");
 });

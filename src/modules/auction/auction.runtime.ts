@@ -27,12 +27,19 @@ async function buildParts(): Promise<{
       accessScopes: new RlsUserAccessScopeRepository(prisma),
     };
   }
-  // memory/dev: sem leitor de escopo → resolveScope organizacional (comportamento de dev honesto).
-  return { repository: getMemoryAuctionLotDispatchRepositoryForTests() };
+  // memory/dev injeta um leitor explícito; o serviço em si continua fail-closed quando o leitor falta.
+  return {
+    repository: getMemoryAuctionLotDispatchRepositoryForTests(),
+    accessScopes: { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }] },
+  };
 }
 
 export async function createDefaultAuctionLotDispatchService(): Promise<AuctionLotDispatchService> {
-  singleton ??= buildParts().then(({ repository, accessScopes }) => new AuctionLotDispatchService(repository, accessScopes));
+  singleton ??= buildParts().then(({ repository, accessScopes }) => new AuctionLotDispatchService(repository, accessScopes, {
+    senderDomain: env.AUCTION_LOT_SENDER_DOMAIN,
+    providerAvailable: false,
+    portalBaseUrl: env.PORTAL_CORS_ORIGINS[0] ?? "",
+  }));
   return singleton;
 }
 
