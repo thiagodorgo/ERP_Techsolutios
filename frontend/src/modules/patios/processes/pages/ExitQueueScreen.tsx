@@ -3,7 +3,17 @@ import type { CSSProperties, ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 
-import { DEFAULT_PAGE_SIZE, DenseListPagination, PAGE_SIZE_OPTIONS } from "../../../../components/dense-list";
+import {
+  ColumnSelector,
+  DEFAULT_PAGE_SIZE,
+  DenseListPagination,
+  PAGE_SIZE_OPTIONS,
+  columnPrefsStorageKey,
+  readColumnPrefs,
+  resolveVisibleColumns,
+  toggleColumn,
+  writeScreenColumns,
+} from "../../../../components/dense-list";
 import type { DenseColumn, DenseListSort } from "../../../../components/dense-list";
 import { StatusPill } from "../../../../components/patterns";
 import { Input, SearchBar, Select } from "../../../../components/ui";
@@ -21,6 +31,7 @@ import { ExitQueueViewB } from "../components/aparencias/ExitQueueViewB";
 import { ExitQueueViewC } from "../components/aparencias/ExitQueueViewC";
 import type { ListFocus } from "../components/aparencias/processos.shared";
 import { formatDate, formatDateTime } from "../processes.adapter";
+import { EXIT_ALTERNATE_COLUMNS, EXIT_COLUMNS_SCREEN_KEY, EXIT_DEFAULT_COLUMNS, exitColumnOptions } from "../exit-queue.columns";
 import { applyExitFocus, daysUntilExit, NO_SERVER_DATA } from "../exit-queue.list";
 import type { ExitQueue, ProcessExitDestinationType, ProcessListItem, ProcessesFilters } from "../processes.types";
 import { useProcesses } from "../useProcesses";
@@ -151,6 +162,28 @@ export function ExitQueueScreen({ queue, appearance }: { readonly queue: ExitQue
   const canOpenOther = canAccessExitQueue(permissions, session?.user?.backendRoles, other.permissions, other.screenPermission);
   const otherQueueLink = canOpenOther ? <OtherQueueLink to={other.path} label={isOther ? "Ordens judiciais" : "Outros destinos"} /> : null;
 
+  // B-FECHA-PATIO-COLUNAS-SAIDA — "Informações Adicionais" (patio-entrada-saida-010): colunas visíveis lembradas por
+  // USUÁRIO (organização + usuário) e por FILA, no molde de `ProcessosPage.tsx`. Só escolhe o que mostrar do que a lista
+  // já trouxe; nenhuma consulta nova.
+  const columnScreenKey = EXIT_COLUMNS_SCREEN_KEY[queue];
+  const columnOptions = exitColumnOptions(queue);
+  const defaultColumns = EXIT_DEFAULT_COLUMNS[queue];
+  const columnPrefsKey = columnPrefsStorageKey(activeContext?.tenantId, session?.user?.id);
+  const [visibleColumns, setVisibleColumns] = useState<readonly string[]>(() =>
+    resolveVisibleColumns(readColumnPrefs(columnPrefsKey), columnScreenKey, columnOptions, defaultColumns),
+  );
+  useEffect(() => {
+    setVisibleColumns(resolveVisibleColumns(readColumnPrefs(columnPrefsKey), columnScreenKey, columnOptions, defaultColumns));
+  }, [columnPrefsKey, columnScreenKey, columnOptions, defaultColumns]);
+  const chooseColumns = useCallback(
+    (next: readonly string[]) => {
+      const resolved = resolveVisibleColumns({ [columnScreenKey]: next }, columnScreenKey, columnOptions, defaultColumns);
+      setVisibleColumns(resolved);
+      writeScreenColumns(columnPrefsKey, columnScreenKey, resolved);
+    },
+    [columnPrefsKey, columnScreenKey, columnOptions, defaultColumns],
+  );
+
   const columns = useMemo<DenseColumn<ProcessListItem>[]>(() => {
     const plate: DenseColumn<ProcessListItem> = {
       key: "plate",
@@ -183,10 +216,36 @@ export function ExitQueueScreen({ queue, appearance }: { readonly queue: ExitQue
         return value === null ? <span style={mutedStyle}>—</span> : <span title="Dias no pátio, da entrada à saída">{value}</span>;
       },
     };
+    const chassis: DenseColumn<ProcessListItem> = {
+      key: "chassis",
+      header: "N. Chassi",
+      width: 170,
+      render: (process) =>
+        process.vehicleChassis ? (
+          <span className="pat-mono" style={ellipsisStyle} title={process.vehicleChassis}>{process.vehicleChassis}</span>
+        ) : (
+          <span style={mutedStyle}>—</span>
+        ),
+    };
+    const removalDocument: DenseColumn<ProcessListItem> = {
+      key: "removalDocument",
+      header: "Documento de remoção",
+      width: 160,
+      render: (process) =>
+        process.removalDocumentNumber ? (
+          <span style={ellipsisStyle} title={process.removalDocumentNumber}>{process.removalDocumentNumber}</span>
+        ) : (
+          <span style={mutedStyle}>—</span>
+        ),
+    };
+    // A ordem da grade é a do array; o seletor só decide quais aparecem (as travadas sempre).
+    const shown = (all: readonly DenseColumn<ProcessListItem>[]) => all.filter((column) => visibleColumns.includes(column.key));
     if (isOther) {
-      return [
+      return shown([
         plate,
         vehicle,
+        chassis,
+        removalDocument,
         { key: "destination", header: "Destino", width: 260, render: (process) => <DestinationCell process={process} /> },
         {
           key: "reason",
@@ -205,11 +264,13 @@ export function ExitQueueScreen({ queue, appearance }: { readonly queue: ExitQue
             return name ? <span style={ellipsisStyle} title={name}>{name}</span> : <span style={mutedStyle}>—</span>;
           },
         },
-      ];
+      ]);
     }
-    return [
+    return shown([
       plate,
       vehicle,
+      chassis,
+      removalDocument,
       {
         key: "courtCase",
         header: "Nº do processo",
@@ -234,8 +295,8 @@ export function ExitQueueScreen({ queue, appearance }: { readonly queue: ExitQue
             <StatusPill label="A emitir" fg="var(--color-status-warning)" bg="color-mix(in srgb, var(--color-status-warning) 12%, var(--surface-panel))" sm />
           ),
       },
-    ];
-  }, [isOther, yardNameById]);
+    ]);
+  }, [isOther, yardNameById, visibleColumns]);
 
   const toggleSort = useCallback(() => undefined, []);
 
@@ -272,6 +333,16 @@ export function ExitQueueScreen({ queue, appearance }: { readonly queue: ExitQue
       ) : null}
       <Input type="date" label="Saída (de)" value={periodStart} onChange={(event) => setPeriodStart(event.target.value)} />
       <Input type="date" label="Saída (até)" value={periodEnd} onChange={(event) => setPeriodEnd(event.target.value)} />
+      <ColumnSelector
+        options={columnOptions}
+        visible={visibleColumns}
+        onToggle={(columnKey) => chooseColumns(toggleColumn(visibleColumns, columnOptions, columnKey))}
+        presets={[
+          { label: "Visão principal", columns: defaultColumns },
+          { label: "Visão alternativa", columns: EXIT_ALTERNATE_COLUMNS[queue] },
+        ]}
+        onPreset={chooseColumns}
+      />
     </div>
   );
 
