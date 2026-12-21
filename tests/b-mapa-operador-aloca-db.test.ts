@@ -7,6 +7,7 @@ import test from "node:test";
 import type { PrismaClient } from "@prisma/client";
 
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { ensureSharedGlobalRole } from "./helpers/shared-global-roles.js";
 
 // B-MAPA-OPERADOR-ALOCA (D-DONO-1512-OPERADOR-ALOCA; P-OPALOCA-RECORTE = A, D-DONO-2012-RESPOSTAS-1730) — o Operador
 // aloca chamado no Mapa, mas só na OS cujo PÁTIO (resolvido no servidor pela unidade da autoridade da OS) está no
@@ -37,8 +38,8 @@ if (!connectionString) {
     process.env.JWT_SECRET = process.env.JWT_SECRET ?? "dev-only-change-me";
     process.env.JWT_EXPIRES_IN = process.env.JWT_EXPIRES_IN ?? "15m";
 
-    const [{ PrismaPg }, { PrismaClient: Client }] = await Promise.all([import("@prisma/adapter-pg"), import("@prisma/client")]);
-    const admin = new Client({ adapter: new PrismaPg({ connectionString }) }) as unknown as PrismaClient;
+    const { createPrismaClient } = await import("../src/database/pg-connection.js");
+    const admin = createPrismaClient(connectionString) as unknown as PrismaClient;
     const efemera = await createEphemeralRole(admin, connectionString);
     (globalThis as { prisma?: unknown }).prisma = efemera.client;
     let server: Server | undefined;
@@ -54,38 +55,23 @@ if (!connectionString) {
       const sufixo = randomUUID().slice(0, 8);
 
       // ---------- semente ----------
-      // Papéis GLOBAIS (tenant_id NULL), reaproveitando o que já existe, sob a mesma trava consultiva do
-      // wo-leitura-scope-db: papel por organização com chave canônica polui as suítes de grant que contam
+      // Papéis GLOBAIS (tenant_id NULL) pelo helper compartilhado (`ensureSharedGlobalRole`, sob a trava consultiva
+      // do provisionamento): papel por organização com chave canônica polui as suítes de grant que contam
       // `roles.key` no banco compartilhado da CI (desvio declarado da EE-F3; o papel efetivo é o mesmo do catálogo).
+      // Papel global de chave provisionada é catálogo: não se apaga no fim.
       const papeisDaOrg = new Map<string, string>();
       const papel = async (_tenant: string, key: string): Promise<string> => {
         const existente = papeisDaOrg.get(key);
         if (existente) return existente;
         const permissoes = [...((ROLE_PERMISSIONS as Record<string, readonly string[]>)[key] ?? [])];
         assert.ok(permissoes.length > 0, `o catálogo não tem o papel ${key}`);
-        const id = await admin.$transaction(async (tx) => {
-          await tx.$executeRawUnsafe("SELECT pg_advisory_xact_lock(20260863::bigint)");
-          const achado = await tx.$queryRawUnsafe<Array<{ id: string }>>(
-            "SELECT id::text AS id FROM roles WHERE key = $1 AND tenant_id IS NULL ORDER BY created_at ASC LIMIT 1",
-            key,
-          );
-          const roleId =
-            achado[0]?.id ??
-            (
-              await tx.$queryRawUnsafe<Array<{ id: string }>>(
-                "INSERT INTO roles (tenant_id, key, name, scope) VALUES (NULL, $1, $2, 'system') RETURNING id::text AS id",
-                key,
-                `Papel ${key}`,
-              )
-            )[0].id;
-          await tx.$executeRawUnsafe("INSERT INTO permissions (key, description) SELECT k, k FROM unnest($1::text[]) AS k ON CONFLICT (key) DO NOTHING", permissoes);
-          await tx.$executeRawUnsafe(
-            "INSERT INTO role_permissions (role_id, permission_id) SELECT $1::uuid, p.id FROM permissions p WHERE p.key = ANY($2::text[]) ON CONFLICT (role_id, permission_id) DO NOTHING",
-            roleId,
-            permissoes,
-          );
-          return roleId;
-        });
+        const { id } = await ensureSharedGlobalRole(admin, { key });
+        await sql("INSERT INTO permissions (key, description) SELECT k, k FROM unnest($1::text[]) AS k ON CONFLICT (key) DO NOTHING", permissoes);
+        await sql(
+          "INSERT INTO role_permissions (role_id, permission_id) SELECT $1::uuid, p.id FROM permissions p WHERE p.key = ANY($2::text[]) ON CONFLICT (role_id, permission_id) DO NOTHING",
+          id,
+          permissoes,
+        );
         papeisDaOrg.set(key, id);
         return id;
       };

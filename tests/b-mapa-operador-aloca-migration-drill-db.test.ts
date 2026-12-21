@@ -7,6 +7,8 @@ import path from "node:path";
 import test, { after } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { ensureSharedGlobalRole } from "./helpers/shared-global-roles.js";
+
 // B-MAPA-OPERADOR-ALOCA (T-02) — drill da migração que concede `field_dispatch:create` ao papel `operator`.
 // Molde: `tests/ass-04-billing-permissions-migration-drill-db.test.ts` — deriva `<db>_drill_<aleatório>` da DATABASE_URL,
 // cria a base pelo cliente admin, roda `prisma migrate deploy` REAL num processo filho e derruba a base no teardown. O
@@ -107,8 +109,8 @@ if (!connectionString) {
   });
 
   test("B-MAPA-OPERADOR-ALOCA migration: grant global e tenant-specific é exato, idempotente e atômico", async () => {
-    const [{ PrismaPg }, { PrismaClient }] = await Promise.all([import("@prisma/adapter-pg"), import("@prisma/client")]);
-    admin = new PrismaClient({ adapter: new PrismaPg({ connectionString: connectionString! }) });
+    const { createPrismaClient } = await import("../src/database/pg-connection.js");
+    admin = createPrismaClient(connectionString!);
     const source = new URL(connectionString!);
     const baseName = decodeURIComponent(source.pathname.replace(/^\//, "")) || "postgres";
     const name = `${baseName}_drill_${randomUUID().replace(/-/g, "").slice(0, 10)}`.slice(0, 63);
@@ -118,7 +120,7 @@ if (!connectionString) {
     const target = new URL(connectionString!);
     target.pathname = `/${name}`;
     execFileSync(process.execPath, [prismaCli(), "migrate", "deploy"], { cwd: ROOT, env: { ...process.env, DATABASE_URL: target.toString() }, stdio: "pipe" });
-    db = new PrismaClient({ adapter: new PrismaPg({ connectionString: target.toString() }) });
+    db = createPrismaClient(target.toString());
     const applied = (await db.$queryRawUnsafe(
       `SELECT count(*)::int AS n FROM _prisma_migrations WHERE migration_name = $1 AND finished_at IS NOT NULL`,
       MIGRATION_NAME,
@@ -136,10 +138,7 @@ if (!connectionString) {
       tenants.push(id);
     }
     for (const key of ["operator", "manager", "auditor"]) {
-      await db.$executeRawUnsafe(
-        "INSERT INTO roles (key, name, scope) SELECT $1, $1, 'system' WHERE NOT EXISTS (SELECT 1 FROM roles WHERE key = $1 AND tenant_id IS NULL)",
-        key,
-      );
+      await ensureSharedGlobalRole(db, { key });
     }
     for (const tenant of tenants) {
       await db.$executeRawUnsafe("INSERT INTO roles (tenant_id, key, name, scope) VALUES ($1::uuid, 'operator', 'operator', 'tenant')", tenant);
