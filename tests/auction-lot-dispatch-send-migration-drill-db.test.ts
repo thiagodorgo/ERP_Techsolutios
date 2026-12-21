@@ -318,6 +318,7 @@ if (!connectionString) {
 
     // 1. status do despacho fora do conjunto → 23514.
     await expectSqlState(inserirDispatch(a, "FOO"), "23514", "status do despacho fora do conjunto");
+    await expectSqlState(inserirDispatch(a, "SENTX"), "23514", "predicado fechado rejeita SENTX");
 
     // 2. status da tentativa fora do conjunto → 23514 (attempt_no = 2 evita o índice único).
     await expectSqlState(inserirAttempt(a, 2, "FOO"), "23514", "status da tentativa fora do conjunto");

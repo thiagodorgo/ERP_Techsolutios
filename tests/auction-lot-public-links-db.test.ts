@@ -2,24 +2,55 @@ import "dotenv/config";
 
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import type { Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { Readable } from "node:stream";
 import test from "node:test";
 
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { PrismaAuctionLotDispatchRepository } from "../src/modules/auction/auction-lot-dispatch-prisma.repository.js";
 import { LOT_DISPATCH_AUDIT_KEYS } from "../src/modules/auction/auction-lot-dispatch.service.js";
 import { issueLotLink } from "../src/modules/auction/auction-lot-link.js";
-import { PrismaAuctionLotPublicRepository } from "../src/modules/auction/auction-lot-public.routes.js";
+import { createAuctioneerLinkRouter, PrismaAuctionLotPublicRepository } from "../src/modules/auction/auction-lot-public.routes.js";
+import { createPortalApp } from "../src/portal-app.js";
 import { cleanupIdentityFixture, createOrgWithUser } from "./helpers/auth-identity-fixture.js";
 
 const connectionString = process.env.DATABASE_URL;
 if (!connectionString) throw new Error("auction lot public links db requer DATABASE_URL");
 
 test("GET do link não consome e download sai com cabeçalhos seguros", async () => {
-  await withFixture(async ({ db, tenantId, downloadId }) => {
+  await withFixture(async ({ db, tenantId, downloadId, downloadEnvelope }) => {
     const repo = new PrismaAuctionLotPublicRepository(db);
+    const store = {
+      retention: "permanent" as const,
+      put: async () => ({ ref: "artifact.zip" }),
+      head: async () => ({ bytes: 9 }),
+      open: async () => Readable.from(["zip-bytes"]),
+      assertPermanentRetention: async () => undefined,
+    };
+    const app = createPortalApp({ auctioneerRouter: createAuctioneerLinkRouter(repo, store) });
+    const server: Server = app.listen(0, "127.0.0.1");
+    await new Promise<void>((resolve) => server.once("listening", resolve));
+    const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    try {
+      for (let index = 0; index < 3; index += 1) {
+        assert.equal((await fetch(`${baseUrl}/portal/v1/auctioneer/links/${downloadEnvelope}`)).status, 200);
+      }
+      const beforeDownload = await db.$queryRawUnsafe<Array<{ n: number }>>(
+        `SELECT download_count AS n FROM auction_lot_dispatch_tokens WHERE id=$1::uuid`, downloadId,
+      );
+      assert.equal(beforeDownload[0].n, 0, "GET não incrementa o contador");
+      const response = await fetch(`${baseUrl}/portal/v1/auctioneer/links/${downloadEnvelope}/download`, { method: "POST" });
+      assert.equal(response.status, 200);
+      assert.equal(response.headers.get("x-content-type-options"), "nosniff");
+      assert.equal(response.headers.get("referrer-policy"), "no-referrer");
+      assert.match(response.headers.get("content-disposition") ?? "", /^attachment;/);
+      assert.equal(await response.text(), "zip-bytes");
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    }
     const before = await repo.findToken(tenantId, downloadId);
     assert.equal(before?.used_at, null);
-    await repo.countDownload(tenantId, downloadId);
     const count = await db.$queryRawUnsafe<Array<{ n: number }>>(`SELECT download_count AS n FROM auction_lot_dispatch_tokens WHERE id=$1::uuid`, downloadId);
     assert.equal(count[0].n, 1);
   });
@@ -71,7 +102,7 @@ test("auditoria e logs do envio não carregam segredo nem PII", async () => {
   });
 });
 
-async function withFixture(callback: (fixture: { db: ReturnType<typeof createPrismaClient>; tenantId: string; userId: string; dispatchId: string; downloadId: string; confirmId: string }) => Promise<void>) {
+async function withFixture(callback: (fixture: { db: ReturnType<typeof createPrismaClient>; tenantId: string; userId: string; dispatchId: string; downloadId: string; confirmId: string; downloadEnvelope: string }) => Promise<void>) {
   const db = createPrismaClient(connectionString!);
   const org = await createOrgWithUser(db, {
     name: "Org public link", slug: `public-link-${randomUUID().slice(0, 8)}`,
@@ -106,7 +137,7 @@ async function withFixture(callback: (fixture: { db: ReturnType<typeof createPri
       downloadId, org.tenantId, dispatch[0].id, attempt[0].id, download.nonceHash, download.expiresAt,
       confirmId, confirm.nonceHash, confirm.expiresAt,
     );
-    await callback({ db, tenantId: org.tenantId, userId: org.userId, dispatchId: dispatch[0].id, downloadId, confirmId });
+    await callback({ db, tenantId: org.tenantId, userId: org.userId, dispatchId: dispatch[0].id, downloadId, confirmId, downloadEnvelope: download.envelope });
   } finally {
     await db.$executeRawUnsafe(`DELETE FROM auction_lot_dispatch_outboxes WHERE tenant_id=$1::uuid`, org.tenantId);
     await db.$executeRawUnsafe(`DELETE FROM auction_lot_dispatch_tokens WHERE tenant_id=$1::uuid`, org.tenantId);

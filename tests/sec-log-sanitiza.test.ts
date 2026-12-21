@@ -58,13 +58,14 @@ test("EM-C10 redator adicional mascara envelope sem afrouxar sanitização", asy
     await fetch(`http://127.0.0.1:${porta}/portal/v1/auctioneer/links/${token}?password=raw`, {
       headers: { authorization: "Bearer raw" },
     });
+    await fetch(`http://127.0.0.1:${porta}/health?password=raw2`);
   } finally {
     await new Promise<void>((resolve, reject) => servidor.close((error) => error ? reject(error) : resolve()));
   }
   const output = linhas.join("");
   assert.match(output, /\/portal\/v1\/auctioneer\/links\/:envelope/);
   assert.doesNotMatch(output, new RegExp(token));
-  assert.doesNotMatch(output, /Bearer raw|password=raw/);
+  assert.doesNotMatch(output, /Bearer raw|password=raw|password=raw2/);
   assert.equal(requestPathWithoutQueryOrFragment({ originalUrl: "/unchanged?a=b" }), "/unchanged");
 });
 
