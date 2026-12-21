@@ -111,6 +111,7 @@ function buildHarness(
     minLatencyMs?: number;
     photoBucketCapacity?: number;
     photoConcurrencyMax?: number;
+    photoConcurrencyGuard?: PhotoConcurrencyGuard;
   } = {},
 ): Harness {
   resetImpoundRuntimeForTests();
@@ -120,7 +121,7 @@ function buildHarness(
   const accessLog = new InMemoryPortalAccessLogRepository();
   const releaseRequests = new InMemoryPortalReleaseRequestRepository();
   const photoCache = new PhotoLruCache();
-  const photoConcurrencyGuard = new PhotoConcurrencyGuard(overrides.photoConcurrencyMax ?? 3);
+  const photoConcurrencyGuard = overrides.photoConcurrencyGuard ?? new PhotoConcurrencyGuard(overrides.photoConcurrencyMax ?? 3);
   const photoRateLimiter = new TokenBucket(new InMemoryTokenBucketStore(), {
     capacity: overrides.photoBucketCapacity ?? 10,
     refillTokens: overrides.photoBucketCapacity ?? 10,
@@ -321,8 +322,43 @@ test("(2) semáforo de concorrência: N=2 em voo + a 3ª chega → PhotoConcurre
   assert.equal(guard.inFlightCountForTests, 0);
 });
 
+// Barreira determinística (conserto do PR #1027): antes, as duas leituras corriam soltas e a 2ª podia chegar ao
+// semáforo DEPOIS de a 1ª ter decodificado e liberado a vaga (a decodificação do jimp é quase toda síncrona e
+// segura o event loop) — o teste dependia de tempo e caiu na CI com [200, 200]. Agora a 1ª leitura ENTRA no
+// semáforo de verdade (vaga ocupada, inFlight = 1) e só começa o trabalho depois que a 2ª tentou entrar. O limite
+// continua sendo o do `PhotoConcurrencyGuard.run` de produção (`super.run`); a barreira só ordena os eventos.
+class BarrierPhotoConcurrencyGuard extends PhotoConcurrencyGuard {
+  calls = 0;
+  inFlightSeenBySecond = -1;
+  private releaseFirst: () => void = () => {};
+  private readonly secondAttempted = new Promise<void>((resolve) => {
+    this.releaseFirst = resolve;
+  });
+
+  override run<T>(task: () => Promise<T>): Promise<T> {
+    this.calls += 1;
+    if (this.calls === 1) {
+      // Rede de segurança: se a 2ª nunca chegar ao semáforo, solta a 1ª em 10 s e o teste falha pela asserção
+      // (nunca fica pendurado).
+      const safety = setTimeout(() => this.releaseFirst(), 10_000);
+      return super.run(async () => {
+        await this.secondAttempted;
+        clearTimeout(safety);
+        return task();
+      });
+    }
+    this.inFlightSeenBySecond = this.inFlightCountForTests;
+    const attempt = super.run(task);
+    // Só solta a 1ª depois que a 2ª tentativa se resolveu (503 imediato com o limite; sem o limite, depois do
+    // trabalho dela — e aí as duas dão 200 e o teste fica vermelho).
+    attempt.then(() => this.releaseFirst(), () => this.releaseFirst());
+    return attempt;
+  }
+}
+
 test("(2b) integração HTTP: balde de concorrência 1 → a 2ª leitura simultânea da MESMA foto recebe 503", async () => {
-  const { service } = buildHarness({ photoConcurrencyMax: 1 });
+  const guard = new BarrierPhotoConcurrencyGuard(1);
+  const { service } = buildHarness({ photoConcurrencyGuard: guard });
   const seeded = await seedProcessWithSession({ plate: "CNC1C11", renavam: "10101010101" });
   const bigPng = await makePngBuffer(1600, 1200);
   await seedPhoto(seeded.processId, bigPng, "image/png");
@@ -334,9 +370,13 @@ test("(2b) integração HTTP: balde de concorrência 1 → a 2ª leitura simult�
       getBinary(baseUrl, `/portal/v1/owner/photos/${refs[0].opaqueRef}`, bearer(seeded.session)),
       getBinary(baseUrl, `/portal/v1/owner/photos/${refs[0].opaqueRef}`, bearer(seeded.session)),
     ]);
+    // As duas leituras chegaram ao semáforo, e a 2ª chegou com a vaga da 1ª ocupada.
+    assert.equal(guard.calls, 2);
+    assert.equal(guard.inFlightSeenBySecond, 1);
     const statuses = [first.status, second.status].sort();
     // 1 delas processa (200), a outra estoura o semáforo (503) — nunca as 2 em 200 com concurrency=1 e cache MISS.
     assert.deepEqual(statuses, [200, 503]);
+    assert.equal(guard.inFlightCountForTests, 0);
   });
 });
 
