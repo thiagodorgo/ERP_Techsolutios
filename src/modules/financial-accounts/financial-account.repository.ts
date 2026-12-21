@@ -8,7 +8,6 @@ import type {
   UpdateFinancialAccountInput,
 } from "./financial-account.types.js";
 import { FinancialAccountError } from "./financial-account.types.js";
-import { accountHasMovementsError } from "./financial-account.validators.js";
 
 export type FinancialAccountEntryReader = (tenantId: string, accountId: string) => Promise<boolean>;
 
@@ -94,10 +93,6 @@ export class InMemoryFinancialAccountRepository implements FinancialAccountRepos
     // Editar currency/opening_balance de uma conta "excluída" corromperia o saldo quando Título/Caixa a
     // referenciarem (Ω4-2/4-4). Reativar, se um dia existir, será endpoint dedicado. (pós-análise M1)
     if (!current || !current.isActive) return undefined;
-
-    if (await this.hasAnyEntries(input.tenantId, input.financialAccountId)) {
-      if (input.openingBalance !== undefined || input.currency !== undefined) throw accountHasMovementsError();
-    }
 
     // Paridade com o índice PARCIAL (WHERE is_active=true): renomear só colide se ESTA conta está ativa —
     // renomear uma conta INATIVA para um nome de conta ativa não fura o índice (a linha inativa não é
