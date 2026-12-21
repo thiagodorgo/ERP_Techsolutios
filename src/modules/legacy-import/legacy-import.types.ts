@@ -3,6 +3,7 @@ import type { HistoricalRecord, LegacyImportBatch, LegacyRecordMap } from "@pris
 import type { PersistLegacyDictionaryEntry } from "./dictionaries/index.js";
 import type { LegacyImportIssueDraft } from "./legacy-import-issues.types.js";
 import type { M05ArchiveInput, M05ArchiveCounters } from "./importers/m05.import.js";
+import type { M01StatusEntry } from "./contracts/m01-load-contract.js";
 
 export const LEGACY_IMPORT_SCOPES = [
   "organization",
@@ -190,6 +191,29 @@ export type LegacyM02InspectionCounters = {
   readonly held: number;
 };
 
+export type LegacyM01ProjectionSource = {
+  readonly statusMap: ReadonlyMap<string, M01StatusEntry>;
+  readonly yardMap: ReadonlyMap<string, string>;
+  readonly testYardKeys: ReadonlySet<string>;
+  readonly branchMap: ReadonlyMap<string, string>;
+  readonly profileByYardMap: ReadonlyMap<string, string>;
+  readonly originAuthorityMap: ReadonlyMap<string, string>;
+};
+
+export type ProjectLegacyM01ProcessesInput = LegacyM01ProjectionSource & {
+  readonly sourceSystem: string;
+  readonly importBatchId: string;
+  readonly actorUserId?: string | null;
+  readonly cutoverDate: string;
+};
+
+export type LegacyM01ProjectionCounters = {
+  readonly total: number;
+  readonly projected: number;
+  readonly held: number;
+  readonly pendingByReason: Readonly<Record<string, number>>;
+};
+
 export interface LegacyImportRepository {
   createBatch(tenantId: string, input: CreateLegacyImportBatchInput): Promise<LegacyImportBatch>;
   /** B-GRV-IDEMPOTENCIA D2 — lote novo + lease na mesma transação (marca `running`). */
@@ -242,6 +266,10 @@ export interface LegacyImportRepository {
   projectM09Foundation?(tenantId: string, input: ProjectLegacyM09FoundationInput, lease?: LegacyImportLeaseIdentity): Promise<LegacyM09FoundationCounters>;
   /** Acervo M05 adicional ao manifesto fechado M14; nunca cria regra de pagamento. */
   projectM05Archive?(tenantId: string, input: M05ArchiveInput, lease?: LegacyImportLeaseIdentity): Promise<M05ArchiveCounters>;
+  /** B-LEG-M14-PROJETOR-M01 — projeta o acervo veiculos@2 em processos genesis. */
+  projectM01Processes?(tenantId: string, input: ProjectLegacyM01ProcessesInput, lease: LegacyImportLeaseIdentity): Promise<LegacyM01ProjectionCounters>;
+  /** Lê módulos sem alterá-los; a guarda M01 exige somente patios. */
+  readTenantModules?(tenantId: string): Promise<readonly string[]>;
   /** B-LEG-M02-15a — projetor de vistorias históricas: planeja e grava ChecklistRun + LegacyInspectionMap em transação única. */
   projectM02Inspections?(tenantId: string, input: ProjectLegacyM02InspectionsInput, lease?: LegacyImportLeaseIdentity): Promise<LegacyM02InspectionCounters>;
   /** Devolve, dentre `branchIds`, só os que são filiais da organização `tenantId` (RLS + filtro explícito). */

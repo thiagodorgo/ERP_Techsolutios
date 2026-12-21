@@ -18,10 +18,12 @@ import {
   type LegacyImportLeaseIdentity,
   type LegacyImportRepository,
   type LegacyM02InspectionCounters,
+  type LegacyM01ProjectionCounters,
   type LegacyM09FoundationCounters,
   type ProjectLegacyBranchesInput,
   type ProjectLegacyDepartmentTeamsInput,
   type ProjectLegacyM02InspectionsInput,
+  type ProjectLegacyM01ProcessesInput,
   type ProjectLegacyM09FoundationInput,
   type PutLegacyRecordMapInput,
   type ResumeLegacyImportBatchInput,
@@ -31,6 +33,7 @@ import type { LegacyDepartmentRow, LegacyDepartmentUserRow } from "./importers/d
 import { planLegacyBranches, type LegacySectorRow, type LegacyUopRow } from "./importers/branches.js";
 import { applyLegacyM09Foundation, type M09ProjectionTarget } from "./importers/m09.import.js";
 import { applyLegacyM02Inspections } from "./importers/m02.import.js";
+import { applyLegacyM01Projection } from "./importers/m01-projection.import.js";
 import {
   decideStoredOutcome,
   lockHistoricalAttachmentByOrigin,
@@ -1278,6 +1281,20 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
         }),
     };
     return applyLegacyM02Inspections(fencedClient as unknown as PrismaClient, tenantId, input);
+  }
+
+  readTenantModules(tenantId: string): Promise<readonly string[]> {
+    return this.client.tenant
+      .findUnique({ where: { id: tenantId }, select: { modules: true } })
+      .then((tenant) => tenant?.modules ?? []);
+  }
+
+  projectM01Processes(
+    tenantId: string,
+    input: ProjectLegacyM01ProcessesInput,
+    lease: LegacyImportLeaseIdentity,
+  ): Promise<LegacyM01ProjectionCounters> {
+    return applyLegacyM01Projection(this.client, tenantId, input, lease);
   }
 
   listRecordMapsByNormalizedSource(

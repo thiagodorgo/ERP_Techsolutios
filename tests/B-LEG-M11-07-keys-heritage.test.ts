@@ -100,7 +100,7 @@ const delegatedOnly = (): KeySet => new Set(DELEGATED_ONLY_PERMISSIONS as readon
 const expectedTenantAdmin = withoutFleetScreens(
   [...catalog()].filter(
     (key) =>
-      !key.startsWith("platform:") &&
+      (key === "platform:legacy-import:run" || !key.startsWith("platform:")) &&
       !delegatedOnly().has(key) &&
       !M01_ADMIN_BORN_BLOCKED.has(key as never) &&
       !CATALOG_ONLY_NO_ROLE.includes(key) &&
@@ -170,11 +170,15 @@ test("B-LEG-M11-07 herancaAdmM1107: super_admin e platform_admin diferem exatame
 test("B-LEG-M11-07 herancaAdmM1107: tenant_admin = catálogo sem platform: (com as 4 chaves born-blocked)", () => {
   sameSet(ROLE_PERMISSIONS.tenant_admin, expectedTenantAdmin);
 
-  // Sem nenhuma chave platform:* (território só dos super-papéis).
+  // Sem chave platform:* além da exceção nominal de execução da importação legada.
   const tenant = new Set(ROLE_PERMISSIONS.tenant_admin);
   for (const key of catalog()) {
     if (key.startsWith("platform:")) {
-      assert.equal(tenant.has(key), false, `tenant_admin não herda ${key}`);
+      assert.equal(
+        tenant.has(key),
+        key === "platform:legacy-import:run",
+        `tenant_admin trata nominalmente ${key}`,
+      );
     }
   }
   // R4 (decisoes-dono.md:1393): as 4 chaves born-blocked ESTÃO; a única só-delegável

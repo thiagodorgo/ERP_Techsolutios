@@ -58,7 +58,7 @@ export const PERMISSION_CATALOG = [
   // mantém a chave fora de todos os papéis de organização; só os dois perfis de plataforma
   // recebem o catálogo integral, e o banco persiste a concessão de super_admin na migração.
   "platform:legacy-import:read",
-  // B-LEG-M14-05 — ato mutável da plataforma; nunca herdado por papel de organização.
+  // B-LEG-M14-PROJETOR-M01 — executor da migração; tenant_admin recebe exceção nominal abaixo.
   "platform:legacy-import:run",
   // B-LEG-M11-02 Q11/Q12 — resumo histórico em Usuários. A rota continua exigindo users.read e só
   // inclui contas históricas quando legacy_archive:read_people (declarada acima pelo B-LEG-M14-03) também está presente.
@@ -769,6 +769,7 @@ function withTenantAdminAuctionSendLot(permissions: readonly Permission[]): Perm
 // fonte do B-SEG-PERM (ADMIN_POST_MARK_WITHDRAWN) a retira de super_admin e platform_admin; tenant_admin conserva.
 const TENANT_ADMIN_PERMISSIONS = withTenantAdminAuctionSendLot(
   insertAfter(
+    insertAfter(
       insertAfter(
         insertAfter(
           withoutPresentationAdminKeys(
@@ -783,6 +784,9 @@ const TENANT_ADMIN_PERMISSIONS = withTenantAdminAuctionSendLot(
       "legacy_import:media_upload",
       "legacy_import:write",
     ),
+    "platform:legacy-import:run",
+    "legacy_import:write",
+  ),
 );
 
 // Distribuição aprovada das 4 chaves (PLANO/M05.md:330-352, R-1866): 28 pares não-administradores + tenant_admin
