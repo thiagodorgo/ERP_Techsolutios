@@ -153,9 +153,10 @@ test("A12/G2 — APIs JWT, segredo do ERP e exceção da sessão restrita ficam 
   const a = analisar();
 
   assert.deepEqual([...a.jose].sort(), [
+    "src/modules/auction/auction-lot-link.ts",
     "src/modules/auth/services/jwt.service.ts",
     "src/modules/portal-shared/portal-session.ts",
-  ], "(a) jose só nos dois pontos");
+  ], "(a) jose só nos pontos fechados de autenticação e links opacos");
   assert.deepEqual([...a.jwtNamespace].sort(), [], "(b) import * de jwt.service.js fora da lista");
   assert.deepEqual([...a.sign].sort(), [
     "src/modules/auth/routes/auth.routes.ts",

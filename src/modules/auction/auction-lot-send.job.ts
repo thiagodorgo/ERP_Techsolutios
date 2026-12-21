@@ -1,8 +1,7 @@
 import type { PrismaClient } from "@prisma/client";
 import { S3Client } from "@aws-sdk/client-s3";
 import { createWriteStream } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import path from "node:path";
 
 import { env } from "../../config/env.js";
@@ -142,7 +141,9 @@ export function createAuctionLotDispatchPrepareJobHandler(dependencies?: {
     const store = dependencies?.store ?? createDefaultArtifactStore();
     if (env.NODE_ENV === "production") await store.assertPermanentRetention({ prefix: tenantId });
     const { version, snapshot } = await loadPrepareSnapshot(client, tenantId, dispatchId);
-    const tempDirectory = await mkdtemp(path.join(tmpdir(), "auction-lot-"));
+    const stagingRoot = path.resolve(env.CHECKLIST_STORAGE_LOCAL_DIR, ".auction-lot-staging");
+    await mkdir(stagingRoot, { recursive: true });
+    const tempDirectory = await mkdtemp(path.join(stagingRoot, "package-"));
     const filePath = path.join(tempDirectory, "package.zip");
     try {
       const result = await buildLotPackage(snapshot, (ref) => readAndStandardizePhoto(client, tenantId, ref), createWriteStream(filePath, { flags: "wx" }));

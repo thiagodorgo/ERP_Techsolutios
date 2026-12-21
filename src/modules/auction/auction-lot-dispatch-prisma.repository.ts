@@ -112,20 +112,25 @@ export class PrismaAuctionLotDispatchRepository implements AuctionLotDispatchRep
   async findDispatch(tenantId: string, eventId: string, dispatchId: string): Promise<AuctionLotDispatchRecord | undefined> {
     return withTenantRls(this.client, tenantId, async (tx) => {
       const rows = await tx.$queryRaw<Array<{
-        id: string; tenant_id: string; branch_id: string | null; event_id: string; auctioneer_id: string;
+        id: string; tenant_id: string; branch_id: string | null; branch_name: string | null;
+        event_id: string; event_name: string; auctioneer_id: string;
         recipient_email: string; status: string; artifact_ref: string | null; version: number;
         item_count: number; created_at: Date; updated_at: Date;
       }>>`
-        SELECT d.id::text, d.tenant_id::text, d.branch_id::text, d.event_id::text, d.auctioneer_id::text,
+        SELECT d.id::text, d.tenant_id::text, d.branch_id::text, b.name AS branch_name,
+               d.event_id::text, e.name AS event_name, d.auctioneer_id::text,
                d.recipient_email, d.status, d.artifact_ref, d.version,
                (SELECT count(*)::int FROM auction_lot_dispatch_items i WHERE i.tenant_id=d.tenant_id AND i.dispatch_id=d.id) AS item_count,
                d.created_at, d.updated_at
           FROM auction_lot_dispatches d
+          JOIN auction_events e ON e.tenant_id=d.tenant_id AND e.id=d.event_id
+          LEFT JOIN branches b ON b.tenant_id=d.tenant_id AND b.id=d.branch_id
          WHERE d.tenant_id=${tenantId}::uuid AND d.event_id=${eventId}::uuid AND d.id=${dispatchId}::uuid
       `;
       const row = rows[0];
       return row ? {
-        id: row.id, tenantId: row.tenant_id, branchId: row.branch_id, eventId: row.event_id,
+        id: row.id, tenantId: row.tenant_id, branchId: row.branch_id, branchName: row.branch_name,
+        eventId: row.event_id, eventName: row.event_name,
         auctioneerId: row.auctioneer_id, recipientEmail: row.recipient_email, status: row.status,
         artifactRef: row.artifact_ref, version: row.version, itemCount: row.item_count,
         createdAt: row.created_at, updatedAt: row.updated_at,

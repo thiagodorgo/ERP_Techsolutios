@@ -37,23 +37,27 @@ const DEV_DEPENDENCIES_MEASURED = [
   "typescript",
 ];
 
-test("T-01 · CA-01: só @aws-sdk/client-sesv2 entra, fixado em 3.1063.0 no lock", () => {
+test("T-01 · CA-01: dependências adicionais ficam no SES e no ZIP autorizado", () => {
   const pkg = JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as {
     dependencies: Record<string, string>;
     devDependencies: Record<string, string>;
   };
   assert.deepEqual(
     Object.keys(pkg.dependencies).sort(),
-    [...DEPENDENCIES_MEASURED, "@aws-sdk/client-sesv2"].sort(),
+    [...DEPENDENCIES_MEASURED, "@aws-sdk/client-sesv2", "archiver"].sort(),
   );
-  assert.deepEqual(Object.keys(pkg.devDependencies).sort(), [...DEV_DEPENDENCIES_MEASURED].sort());
+  assert.deepEqual(Object.keys(pkg.devDependencies).sort(), [...DEV_DEPENDENCIES_MEASURED, "@types/archiver"].sort());
   assert.equal(pkg.dependencies["@aws-sdk/client-sesv2"], "^3.1063.0");
+  assert.equal(pkg.dependencies.archiver, "8.0.0");
+  assert.equal(pkg.devDependencies["@types/archiver"], "8.0.0");
 
   const lock = JSON.parse(readFileSync(path.join(ROOT, "package-lock.json"), "utf8")) as {
-    packages: Record<string, { version?: string; dependencies?: Record<string, string> }>;
+    packages: Record<string, { version?: string; dependencies?: Record<string, string>; devDependencies?: Record<string, string> }>;
   };
   assert.equal(lock.packages["node_modules/@aws-sdk/client-sesv2"]?.version, "3.1063.0");
   assert.equal(lock.packages[""]?.dependencies?.["@aws-sdk/client-sesv2"], "^3.1063.0");
+  assert.equal(lock.packages[""]?.dependencies?.archiver, "8.0.0");
+  assert.equal(lock.packages[""]?.devDependencies?.["@types/archiver"], "8.0.0");
 });
 
 function listTs(dir: string): string[] {

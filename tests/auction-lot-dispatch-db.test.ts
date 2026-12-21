@@ -252,6 +252,7 @@ test("cópia usa a permissão efetiva persistente dentro do recorte", async () =
       "cinco papéis + allow individual entram; deny, plataforma e outro pátio ficam fora",
     );
   } finally {
+    for (const org of orgs) await admin.userPermissionGrant.deleteMany({ where: { tenant_id: org.tenantId } });
     for (const org of orgs) await admin.userAccessScope.deleteMany({ where: { tenant_id: org.tenantId } });
     await role.drop();
     await cleanupDomain(admin, orgs.map((o) => o.tenantId));

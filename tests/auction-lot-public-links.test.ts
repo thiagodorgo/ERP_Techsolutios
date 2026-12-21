@@ -17,6 +17,24 @@ test("envelope do link é opaco e o banco guarda só o hash", async () => {
   assert.doesNotMatch(issued.envelope, /11111111|22222222/);
 });
 
+test("produção sem segredo próprio do leiloeiro falha fechado ao emitir link", async () => {
+  const previousNodeEnv = process.env.NODE_ENV;
+  const previousSecret = process.env.PORTAL_AUCTIONEER_LINK_SECRET;
+  process.env.NODE_ENV = "production";
+  delete process.env.PORTAL_AUCTIONEER_LINK_SECRET;
+  try {
+    await assert.rejects(
+      () => links.issueLotLink({ tenantId: "11111111-1111-4111-8111-111111111111", tokenId: "22222222-2222-4222-8222-222222222222", kind: "DOWNLOAD", now: new Date() }),
+      /auctioneer_link_secret_unavailable/,
+    );
+  } finally {
+    if (previousNodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = previousNodeEnv;
+    if (previousSecret === undefined) delete process.env.PORTAL_AUCTIONEER_LINK_SECRET;
+    else process.env.PORTAL_AUCTIONEER_LINK_SECRET = previousSecret;
+  }
+});
+
 test("link inválido responde igual em todos os casos", async () => {
   const now = new Date("2026-01-01T00:00:00Z");
   const issued = await links.issueLotLink({ tenantId: "11111111-1111-4111-8111-111111111111", tokenId: "22222222-2222-4222-8222-222222222222", kind: "DOWNLOAD", now });

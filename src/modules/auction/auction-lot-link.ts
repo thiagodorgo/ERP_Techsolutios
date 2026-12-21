@@ -9,7 +9,11 @@ type LinkKind = "DOWNLOAD" | "CONFIRM";
 type LinkPayload = { tid: string; lid: string; n: string; k: LinkKind; aud: string; exp_ms: number };
 
 function deriveKey(): Uint8Array {
-  const secret = process.env.PORTAL_AUCTIONEER_LINK_SECRET ?? "dev-only-auctioneer-link-secret-change-me";
+  const configured = process.env.PORTAL_AUCTIONEER_LINK_SECRET?.trim();
+  if (!configured && process.env.NODE_ENV === "production") {
+    throw new Error("auctioneer_link_secret_unavailable");
+  }
+  const secret = configured ?? "dev-only-auctioneer-link-secret-change-me";
   return createHash("sha256").update(secret, "utf8").digest();
 }
 

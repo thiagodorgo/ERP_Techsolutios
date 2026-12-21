@@ -127,14 +127,14 @@ export class AuctionLotDispatchService {
       issueLotLink({ tenantId: actor.tenantId, tokenId: confirmId, kind: "CONFIRM", now }),
     ]);
     const senderEmail = `leilao@${this.sendOptions.senderDomain ?? "patiosul.com.br"}`;
-    const subject = `Lote de leilão ${dispatch.eventId}`;
+    const subject = `Lote ${dispatch.eventName ?? dispatch.eventId} — ${dispatch.branchName ?? "Organização"}`;
     const prefix = (this.sendOptions.portalBaseUrl ?? "").replace(/\/$/, "");
     const mail = buildLotMail({
       from: senderEmail,
       to: dispatch.recipientEmail,
       cc: mailInput.cc ? [mailInput.cc, ...ccEmails.slice(1)] : [],
       subject,
-      text: `O lote está disponível por 1 hora.\nDownload: ${prefix}/portal/v1/auctioneer/links/${download.envelope}\nConfirmação: ${prefix}/portal/v1/auctioneer/links/${confirm.envelope}`,
+      text: `O lote está disponível por 7 dias.\nDownload: ${prefix}/portal/v1/auctioneer/links/${download.envelope}\nConfirmação: ${prefix}/portal/v1/auctioneer/links/${confirm.envelope}`,
     });
     void body;
     const attempt = await this.repository.createSendAttempt({

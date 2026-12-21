@@ -50,7 +50,7 @@ test("remetente assunto e cópia vêm do servidor", async () => {
   const dispatchId = randomUUID();
   const eventId = randomUUID();
   const repository = completeRepository({
-    findDispatch: async () => ({ id: dispatchId, tenantId: ACTOR.tenantId, branchId: BRANCH_ID, eventId, auctioneerId: randomUUID(), recipientEmail: "auctioneer@test.invalid", status: "READY", artifactRef: "artifact", version: 1, itemCount: 1, createdAt: new Date(), updatedAt: new Date() }),
+    findDispatch: async () => ({ id: dispatchId, tenantId: ACTOR.tenantId, branchId: BRANCH_ID, branchName: "Pátio Central", eventId, eventName: "Leilão 42", auctioneerId: randomUUID(), recipientEmail: "auctioneer@test.invalid", status: "READY", artifactRef: "artifact", version: 1, itemCount: 1, createdAt: new Date(), updatedAt: new Date() }),
     listAuthorizedCopyEmails: async () => ["Manager@Test.Invalid", "group@test.invalid", "manager@test.invalid"],
     createSendAttempt: async (input) => { captured = input; return { attemptId: randomUUID(), attemptNo: 1 }; },
   });
@@ -58,6 +58,8 @@ test("remetente assunto e cópia vêm do servidor", async () => {
   const result = await service.send(ACTOR, eventId, dispatchId, { cc: "attacker@test.invalid", from: "evil@test.invalid", subject: "evil" });
   assert.equal(result.mail.from, "leilao@example.test");
   assert.deepEqual(result.mail.cc, ["group@test.invalid", "manager@test.invalid"]);
+  assert.equal(result.mail.subject, "Lote Leilão 42 — Pátio Central");
+  assert.match(result.mail.text, /7 dias/);
   assert.doesNotMatch(JSON.stringify(captured), /attacker|evil/);
 });
 

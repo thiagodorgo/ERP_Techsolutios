@@ -29,6 +29,8 @@ export type AuctionLotDispatchListItem = {
 export type AuctionLotDispatchRecord = AuctionLotDispatchListItem & {
   readonly tenantId: string;
   readonly branchId: string | null;
+  readonly branchName?: string | null;
+  readonly eventName?: string;
   readonly recipientEmail: string;
   readonly artifactRef: string | null;
   readonly version: number;

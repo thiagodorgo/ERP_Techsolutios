@@ -467,6 +467,8 @@
   "POST /api/v1/auction-events": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "POST /api/v1/auction-events/:eventId/cancel": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "POST /api/v1/auction-events/:eventId/lot-dispatches": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
+  "POST /api/v1/auction-events/:eventId/lot-dispatches/:dispatchId/resend": {"escopo":"PATIO","prova":"src/modules/auction/auction-lot-dispatch.service.ts#canAccessScopedResource"},
+  "POST /api/v1/auction-events/:eventId/lot-dispatches/:dispatchId/send": {"escopo":"PATIO","prova":"src/modules/auction/auction-lot-dispatch.service.ts#canAccessScopedResource"},
   "POST /api/v1/auction-events/:eventId/lots": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "POST /api/v1/auction-events/:eventId/lots/:lotId/withdraw": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "POST /api/v1/auction-events/:eventId/publish": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},

@@ -529,13 +529,6 @@ export const envSchema = z.object({
       message: "PORTAL_LOG_SECRET must be set to a production secret.",
     });
   }
-  if (value.NODE_ENV === "production" && !value.PORTAL_AUCTIONEER_LINK_SECRET) {
-    context.addIssue({
-      code: z.ZodIssueCode.custom,
-      path: ["PORTAL_AUCTIONEER_LINK_SECRET"],
-      message: "PORTAL_AUCTIONEER_LINK_SECRET must be set to an independent production secret.",
-    });
-  }
   // Ω5P PR-18a — o segredo da sessão do authority-portal é OBRIGATÓRIO e ≠ dev-default em produção (mesma
   // disciplina do PORTAL_SESSION_SECRET).
   if (
