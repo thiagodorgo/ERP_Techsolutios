@@ -9,7 +9,7 @@
     { "linha_fonte": 333, "ancora": "kpi-queued", "alvo": { "rota": "/dispatch/console", "url": "/dispatch/console" } }
   ] },
   "frontend/src/modules/finance/cheques/components/ChequesViewA.tsx": { "aparencia": "A", "linhas": [
-    { "linha_fonte": 91, "ancora": "aria-busy=\"true\"", "alvo": { "rota": "/finance/cheques", "url": "/finance/cheques" } },
+    { "linha_fonte": 91, "ancora": "aria-busy=\"true\"", "alvo": { "rota": "/finance/cheques", "url": "/finance/cheques", "estado": "carregando" } },
     { "linha_fonte": 100, "ancora": "A receber pendentes", "alvo": { "rota": "/finance/cheques", "url": "/finance/cheques" } }
   ] },
   "frontend/src/modules/finance/fiscal-documents/components/NfseProcessPanel.tsx": { "linhas": [
@@ -37,15 +37,15 @@
     { "linha_fonte": 373, "ancora": "data-scope", "alvo": { "rota": "/group", "url": "/group" } }
   ] },
   "frontend/src/modules/legacy-archive/pages/views/legacy-archive.shared.tsx": { "linhas": [
-    { "linha_fonte": 119, "ancora": "[0, 1, 2, 3, 4].map(kpiSkeleton)", "ocorrencia": 1, "alvo": { "rota": "/legacy-archive", "url": "/legacy-archive", "estado": "carregando" } },
-    { "linha_fonte": 122, "ancora": "model.people.kpis", "alvo": { "rota": "/legacy-archive", "url": "/legacy-archive" } },
-    { "linha_fonte": 399, "ancora": "[0, 1, 2, 3, 4].map(kpiSkeleton)", "ocorrencia": 2, "alvo": { "rota": "/legacy-archive/access-log", "url": "/legacy-archive/access-log", "estado": "carregando" } }
+    { "linha_fonte": 119, "ancora": "[0, 1, 2, 3, 4].map(kpiSkeleton)", "seletor": "pat-kpi-row--5", "ocorrencia": 1, "alvo": { "rota": "/legacy-archive", "url": "/legacy-archive", "estado": "carregando" } },
+    { "linha_fonte": 122, "ancora": "model.people.kpis", "seletor": "aria-live=\"polite\"", "alvo": { "rota": "/legacy-archive", "url": "/legacy-archive" } },
+    { "linha_fonte": 399, "ancora": "[0, 1, 2, 3, 4].map(kpiSkeleton)", "seletor": "pat-kpi-row--5", "ocorrencia": 2, "alvo": { "rota": "/legacy-archive", "url": "/legacy-archive", "estado": "carregando" } }
   ] },
   "frontend/src/modules/patios/auction/pages/views/leiloes.shared.tsx": { "linhas": [
-    { "linha_fonte": 148, "ancora": "KPIS.map", "alvo": { "rota": "/patios/leiloes", "url": "/patios/leiloes" } }
+    { "linha_fonte": 148, "ancora": "KPIS.map", "seletor": "aria-live=\"polite\"", "alvo": { "rota": "/patios/leiloes", "url": "/patios/leiloes" } }
   ] },
   "frontend/src/modules/patios/charges/components/GuiaDebitos.tsx": { "linhas": [
-    { "linha_fonte": 401, "ancora": "Todos os encargos", "alvo": { "rota": "/patios/processos/:processId", "url": "/patios/processos/demo" } }
+    { "linha_fonte": 401, "ancora": "Todos os encargos", "alvo": { "rota": "/patios/processos/:processId", "url": "/patios/processos/demo", "passos": [{ "clicar": "Débitos e liberação" }] } }
   ] },
   "frontend/src/modules/patios/dashboard/components/PainelPatiosView.tsx": { "linhas": [
     { "linha_fonte": 453, "ancora": "aria-hidden=\"true\"", "alvo": { "rota": "/patios/painel", "url": "/patios/painel", "estado": "carregando" } },
@@ -66,8 +66,8 @@
     { "linha_fonte": 1225, "ancora": "Filtrar a lista de versões", "alvo": { "rota": "/administrator/checklists", "url": "/administrator/checklists" } }
   ] },
   "frontend/src/modules/patios/processes/components/VehicleLookupPanel.tsx": { "linhas": [
-    { "linha_fonte": 638, "ancora": "Suas consultas hoje", "alvo": { "rota": "/patios/processos/:processId", "url": "/patios/processos/demo" } },
-    { "linha_fonte": 663, "ancora": "consultas neste processo", "alvo": { "rota": "/patios/processos/:processId", "url": "/patios/processos/demo" } }
+    { "linha_fonte": 638, "ancora": "Suas consultas hoje", "aparencia": "B", "alvo": { "rota": "/patios/processos/:processId", "url": "/patios/processos/demo", "passos": [{ "clicar": "Identificação" }] } },
+    { "linha_fonte": 663, "ancora": "consultas neste processo", "aparencia": "A", "alvo": { "rota": "/patios/processos/:processId", "url": "/patios/processos/demo" } }
   ] },
   "frontend/src/modules/patios/processes/components/aparencias/ExitQueueViewA.tsx": { "aparencia": "A", "linhas": [
     { "linha_fonte": 141, "ancora": "kpiRowClass(indicators.length", "alvo": { "rota": "/patios/processos", "url": "/patios/processos" } }

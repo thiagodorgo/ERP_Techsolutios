@@ -21,6 +21,8 @@ const JANELAS = [
   [360, 800],
 ];
 const FIXTURE = path.join(ROOT, "tests/fixtures/padrao-cards-alvos.json");
+const APPEARANCE_REGISTRY = path.join(ROOT, "frontend/src/modules/appearance/appearance.registry.ts");
+const FILTRO = process.env.PADRAO_CARDS_FILTRO?.trim();
 
 if (!BASE || !OUT) {
   console.error("uso: node scripts/padrao-cards-medir.mjs <URL do vite> <pasta de saída>");
@@ -30,6 +32,9 @@ mkdirSync(OUT, { recursive: true });
 
 const manifestoCompleto = JSON.parse(readFileSync(FIXTURE, "utf8"));
 const { rotas_retiradas: _rotasRetiradas, ...manifesto } = manifestoCompleto;
+const appearanceScreenKeys = [
+  ...readFileSync(APPEARANCE_REGISTRY, "utf8").matchAll(/\bkey:\s*"([^"]+)"/g),
+].map((match) => match[1]);
 const fontes = listarFontes(ROOT)
   .filter((arquivo) => /\.tsx?$/.test(arquivo))
   .map((arquivo) => ({ arquivo: arquivo.replace(/\\/g, "/"), texto: readFileSync(path.join(ROOT, arquivo), "utf8") }));
@@ -54,6 +59,7 @@ for (const [arquivo, entrada] of Object.entries(manifesto)) {
 
 const chavesDeGrupo = new Map();
 for (const alvo of alvos) {
+  if (FILTRO && !alvo.alvo.url.includes(FILTRO) && !alvo.arquivo.includes(FILTRO)) continue;
   const chave = JSON.stringify({ alvo: alvo.alvo, aparencia: alvo.aparencia ?? null });
   if (!chavesDeGrupo.has(chave)) chavesDeGrupo.set(chave, []);
   chavesDeGrupo.get(chave).push(alvo);
@@ -136,6 +142,138 @@ const respostaGenerica = {
   pagination: { limit: 50, offset: 0, page: 1, pageSize: 50, total: 1, totalPages: 1 },
 };
 const json = (body) => ({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
+const financialSummary = {
+  receivable: { openAmount: 0, openCount: 0, overdueAmount: 0, overdueCount: 0, inDisputeCount: 0 },
+  payable: { openAmount: 0, openCount: 0, overdueAmount: 0, overdueCount: 0, inDisputeCount: 0 },
+  settledThisMonth: { competencia: "2026-12", inflow: 0, outflow: 0 },
+  cash: { totalBalance: 0, accountCount: 0, currency: "BRL" },
+  cheques: {
+    pendingReceivedCount: 0, pendingReceivedAmount: 0, pendingIssuedCount: 0,
+    pendingIssuedAmount: 0, linkedPendingCount: 0, linkedPendingAmount: 0,
+  },
+  cashFlow: [],
+  recentTitles: [],
+};
+const groupOrganizations = ["grupo-1", "grupo-2"].map((id, index) => ({
+  id,
+  name: `Pátio ${index + 1}`,
+  finance: true,
+  operations: true,
+  staff: true,
+}));
+
+function respostaPara(endpoint) {
+  if (endpoint === "/api/v1/financial-summary") return { data: financialSummary };
+  if (endpoint === "/api/v1/group-panel/scope") {
+    return { data: { inGroup: true, overLimit: false, omittedCount: 0, organizations: groupOrganizations } };
+  }
+  if (endpoint === "/api/v1/group-panel/summary") {
+    return {
+      data: {
+        generatedAt: "2026-12-20T12:00:00.000Z",
+        coverage: { complete: false, included: 0, failed: ["grupo-1", "grupo-2"], reason: "erro_de_leitura", withoutAccess: [] },
+        consolidated: null,
+        organizations: groupOrganizations.map(({ id, name }) => ({
+          id, name, finance: { status: "erro" }, operations: { status: "erro" }, staff: { status: "erro" },
+        })),
+      },
+    };
+  }
+  if (endpoint === "/api/v1/legacy-archive/records") return { data: [], meta: { next_cursor: null, total: 0 } };
+  if (endpoint === "/api/v1/legacy-archive/summary") {
+    return {
+      data: {
+        screen: "people",
+        sources: [],
+        people: {
+          users: { total: 0, test: 0, bySituation: { ativo: 0, inativo: 0, apagado: 0, oculto: 0 }, lastImportedAt: null },
+          profiles: { total: 0 },
+          byProfile: [],
+          destination: {},
+          accessByMonth: [],
+        },
+      },
+    };
+  }
+  if (endpoint === "/api/v1/parties/registry/preferences") return { data: {} };
+  if (endpoint === "/api/v1/parties/registry") {
+    return {
+      data: {
+        rows: [], total: 0, page: 1, pageSize: 25,
+        summary: { active: 0, noDocument: 0, noAddress: 0, withProcess: 0 },
+        byKind: {}, registrationsByMonth: [],
+      },
+    };
+  }
+  if (endpoint === "/api/v1/parties/duplicates") {
+    return { data: { rows: [], total: 0, page: 1, pageSize: 25, pending: 0, truncated: false } };
+  }
+  if (endpoint === "/api/v1/parties/merges") return { data: [] };
+  if (endpoint === "/api/v1/parties/external-lookups/me") {
+    return { data: { availability: "AVAILABLE", dailyLimit: 10, usedToday: 1, remainingToday: 9, resetsAt: "2026-12-21T03:00:00.000Z" } };
+  }
+  if (endpoint === "/api/v1/impound-processes/demo") {
+    return {
+      data: {
+        id: "demo", vehiclePlate: "ABC1D23", profileId: "perfil-medicao", status: "IN_YARD",
+        yardId: "patio-medicao", branchId: "patio-medicao", branchName: "Pátio de medição",
+        enteredAt: "2026-12-20T12:00:00.000Z", originAuthority: "Autoridade de medição",
+        custodySeqHead: 1, createdAt: "2026-12-20T12:00:00.000Z", updatedAt: "2026-12-20T12:00:00.000Z",
+      },
+    };
+  }
+  if (endpoint === "/api/v1/impound-processes/demo/external-vehicle-lookups") {
+    return {
+      data: {
+        items: [{
+          id: "consulta-1", occurredAt: "2026-12-20T12:00:00.000Z", status: "FOUND",
+          vehicleApplication: "NO_EMPTY_FIELD", filledFields: [],
+          vehicle: { brand: "Marca", model: "Modelo", color: "Branco", year: 2026, chassis: null, renavam: null },
+          restrictions: [], observedAt: "2026-12-20T12:00:00.000Z", performedBy: { name: "Operador" },
+        }],
+        nextCursor: null,
+      },
+    };
+  }
+  if (endpoint === "/api/v1/impound-processes/demo/charges/statement") {
+    return {
+      data: {
+        processId: "demo", currency: "BRL", lines: [], subtotals: [], total: "0.00", paidTotal: "0.00",
+        balance: "0.00", asOfSource: "now", projectedLines: null, projectedTotal: null, projectedBalance: null,
+        projectionBlocked: null, cap: null, asOf: "2026-12-20T12:00:00.000Z", reconciliationPending: false,
+        overAccruedDailies: 0,
+      },
+    };
+  }
+  if (endpoint.startsWith("/api/v1/impound-processes/demo/")) return { data: [] };
+  return respostaGenerica;
+}
+
+async function recolherSidebar(page) {
+  const botao = page.getByRole("button", { name: "Recolher menu", exact: true });
+  try {
+    await botao.waitFor({ state: "visible", timeout: 5_000 });
+    const conteudo = page.locator(".ps-conteudo");
+    let anterior = await conteudo.evaluate((elemento) => elemento.getBoundingClientRect().width);
+    await botao.click({ timeout: 5_000 });
+    await page.waitForFunction(
+      ({ seletor, largura }) => {
+        const elemento = document.querySelector(seletor);
+        return elemento instanceof HTMLElement && Math.abs(elemento.getBoundingClientRect().width - largura) > 1;
+      },
+      { seletor: ".ps-conteudo", largura: anterior },
+      { timeout: 5_000 },
+    );
+    for (let tentativa = 0; tentativa < 10; tentativa += 1) {
+      await page.waitForTimeout(50);
+      const atual = await conteudo.evaluate((elemento) => elemento.getBoundingClientRect().width);
+      if (Math.abs(atual - anterior) <= 0.5) return;
+      anterior = atual;
+    }
+  } catch {
+    console.log(`SIDEBAR_NAO_MONTADA | ${page.url()}`);
+  }
+}
 
 function faixa(largura) {
   if (largura <= 560) return 3;
@@ -158,17 +296,26 @@ try {
     const grupo = JSON.parse(chave);
     for (const [width, height] of JANELAS) {
       combinacoes += linhasAlvo.length;
-      const context = await browser.newContext({ viewport: { width, height }, locale: "pt-BR", timezoneId: "America/Sao_Paulo" });
+      const context = await browser.newContext({
+        viewport: { width, height },
+        locale: "pt-BR",
+        timezoneId: "America/Sao_Paulo",
+        serviceWorkers: "block",
+      });
       await context.addInitScript(({ sessionValue, contextValue, appearance }) => {
         localStorage.setItem("erp-techsolutions.auth-session", JSON.stringify(sessionValue));
         localStorage.setItem("erp-techsolutions.active-context", JSON.stringify(contextValue));
         if (appearance) {
           localStorage.setItem(
             `techsol.aparencia.${contextValue.tenantId}.${sessionValue.user.id}`,
-            JSON.stringify({ patios: appearance, processos: appearance, finance: appearance }),
+            JSON.stringify(Object.fromEntries(appearance.keys.map((key) => [key, appearance.value]))),
           );
         }
-      }, { sessionValue: session, contextValue: activeContext, appearance: grupo.aparencia });
+      }, {
+        sessionValue: session,
+        contextValue: activeContext,
+        appearance: grupo.aparencia ? { keys: appearanceScreenKeys, value: grupo.aparencia } : null,
+      });
       const page = await context.newPage();
       const pendentes = [];
       page.on("pageerror", (erro) => {
@@ -182,18 +329,23 @@ try {
           return;
         }
         semDubla.add(endpoint);
-        await route.fulfill(json(respostaGenerica));
+        await route.fulfill(json(respostaPara(endpoint)));
       });
       await page.goto(`${BASE}${grupo.alvo.url}`, { waitUntil: "domcontentloaded", timeout: 20_000 });
       await page.waitForTimeout(300);
       if (width <= 768) {
-        await page.evaluate(() => {
-          const botao = document.querySelector('button[aria-label="Recolher menu"]');
-          if (botao instanceof HTMLButtonElement) botao.click();
-        });
+        await recolherSidebar(page);
       }
       for (const passo of grupo.alvo.passos ?? []) {
-        await page.getByRole("button", { name: passo.clicar, exact: true }).click({ timeout: 5_000 });
+        try {
+          const botao = page.getByRole("button", { name: passo.clicar, exact: true });
+          const controle = (await botao.count()) > 0
+            ? botao
+            : page.getByRole("tab", { name: passo.clicar, exact: true });
+          await controle.click({ timeout: 5_000 });
+        } catch {
+          console.log(`PASSO_NAO_EXECUTADO | ${grupo.alvo.url} | ${passo.clicar}`);
+        }
       }
       await page.waitForTimeout(grupo.alvo.estado === "carregando" ? 400 : 700);
 
@@ -217,11 +369,12 @@ try {
       }), EXCECOES_CSS);
 
       for (const alvo of linhasAlvo) {
-        const medida = medidas.find((m) => m.html.includes(alvo.ancora));
+        const seletor = alvo.seletor ?? alvo.ancora;
+        const medida = medidas.find((m) => m.html.includes(seletor));
         const prefixo = `${alvo.arquivo}#L${alvo.linha_fonte} | ${width}x${height}`;
         if (!medida) {
           falhas += 1;
-          console.log(`${prefixo} | ancora-nao-medida | ${alvo.ancora} | FALHA`);
+          console.log(`${prefixo} | ancora-nao-medida | ${seletor} | FALHA`);
           continue;
         }
         const modificador = medida.classes.find((c) => /^pat-kpi-row--/.test(c))?.replace("pat-kpi-row--", "") ?? "?";
@@ -257,5 +410,5 @@ try {
 }
 
 console.log(`SEM_DUBLE | ${[...semDubla].sort().join(",")}`);
-console.log(`RESUMO | arquivos=${censo.arquivos} linhas=${censo.total} excluidas=${excluidas} alvos=${chavesDeGrupo.size} janelas=6 combinacoes=${combinacoes} falhas=${falhas}`);
+console.log(`RESUMO | arquivos=${censo.arquivos} linhas=${censo.total} excluidas=${excluidas} alvos=${chavesDeGrupo.size} janelas=6 combinacoes=${combinacoes} falhas=${falhas}${FILTRO ? ` filtro=${FILTRO}` : ""}`);
 process.exitCode = falhas === 0 ? 0 : 1;
