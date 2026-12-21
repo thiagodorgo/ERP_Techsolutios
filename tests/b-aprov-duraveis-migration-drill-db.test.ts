@@ -130,10 +130,12 @@ async function catalog(db: any): Promise<Catalogo> {
 
 // O resto do catálogo público (tudo que NÃO é da tabela nova): relações, restrições, políticas e gatilhos. A volta tem de
 // deixá-lo igual ao de antes da subida.
-// B-FROTA-COMPRAS fatia (b) — a cotação de compra (migração posterior 20261218200000) referencia a pendência por FK
-// composta. A base é descartável e exclusiva do drill: o dependente sai nominalmente, antes do down, nunca por CASCADE.
+// B-FROTA-COMPRAS fatias (b)/(c1) — cotações e pedidos (migrações posteriores) referenciam a pendência por FK
+// composta. A base é descartável e exclusiva do drill: os dependentes saem nominalmente, antes do down, nunca por CASCADE.
 async function removerDependentesPosteriores(db: any): Promise<void> {
-  await db.$executeRawUnsafe('DROP TABLE IF EXISTS "purchase_quote_items", "purchase_quotes"');
+  await db.$executeRawUnsafe(
+    'DROP TABLE IF EXISTS "purchase_order_receipt_items", "purchase_order_receipts", "purchase_order_items", "purchase_orders", "purchase_quote_items", "purchase_quotes"',
+  );
 }
 
 async function restoDoCatalogo(db: any): Promise<string> {

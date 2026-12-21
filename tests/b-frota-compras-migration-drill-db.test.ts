@@ -9,6 +9,8 @@ import path from "node:path";
 import test, { after } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { ensureSharedGlobalRole } from "./helpers/shared-global-roles.js";
+
 import { createPrismaClient } from "../src/database/pg-connection.js";
 
 // B-FROTA-COMPRAS fatia (a) — drill por prefixo da migração aditiva
@@ -346,9 +348,9 @@ if (connectionString) {
     const deploy = () => execFileSync(process.execPath, [prismaCli, "migrate", "deploy"], { cwd: ROOT, env: { ...process.env, DATABASE_URL: drillUrl }, stdio: "pipe", timeout: 900_000 });
     deploy(); deploy();
     c1Db = createPrismaClient(drillUrl);
-    await c1Db.$executeRawUnsafe(`INSERT INTO roles (key, name, scope) VALUES
-      ('operator','Operator','tenant'),('manager','Manager','tenant'),('inventory','Inventory','tenant'),
-      ('finance','Finance','tenant'),('tenant_admin','Tenant admin','tenant') ON CONFLICT (key, tenant_id) DO NOTHING`);
+    for (const role of ["operator", "manager", "inventory", "finance", "tenant_admin"]) {
+      await ensureSharedGlobalRole(c1Db, { key: role, name: role, scope: "tenant" });
+    }
     for (const statement of statementsOf(orderGrantSql)) await c1Db.$executeRawUnsafe(statement);
     const [state] = await c1Db.$queryRawUnsafe<Array<{ indexdef: string; tables: string; grants: string }>>(
       `SELECT

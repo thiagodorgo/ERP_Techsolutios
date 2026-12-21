@@ -2807,7 +2807,7 @@ model PurchaseOrderReceiptItem {
   order_item             PurchaseOrderItem    @relation(fields: [tenant_id, purchase_order_item_id], references: [tenant_id, id], onDelete: Restrict, map: "purchase_order_receipt_items_tenant_order_item_fkey")
 
   @@unique([tenant_id, id])
-  @@unique([tenant_id, receipt_id, purchase_order_item_id])
+  @@unique([tenant_id, receipt_id, purchase_order_item_id], map: "purchase_order_receipt_items_tenant_receipt_item_key")
   @@map("purchase_order_receipt_items")
 }
 

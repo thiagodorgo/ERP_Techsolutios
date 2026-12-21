@@ -89,7 +89,7 @@ CREATE TABLE "purchase_order_receipt_items" (
   "created_at" TIMESTAMPTZ(6) NOT NULL DEFAULT now(),
   CONSTRAINT "purchase_order_receipt_items_pkey" PRIMARY KEY ("id"),
   CONSTRAINT "purchase_order_receipt_items_tenant_id_id_key" UNIQUE ("tenant_id", "id"),
-  CONSTRAINT "purchase_order_receipt_items_tenant_id_receipt_id_purchase_order_item_id_key" UNIQUE ("tenant_id", "receipt_id", "purchase_order_item_id"),
+  CONSTRAINT "purchase_order_receipt_items_tenant_receipt_item_key" UNIQUE ("tenant_id", "receipt_id", "purchase_order_item_id"),
   CONSTRAINT "purchase_order_receipt_items_quantity_check" CHECK ("quantity" > 0),
   CONSTRAINT "purchase_order_receipt_items_tenant_id_fkey" FOREIGN KEY ("tenant_id") REFERENCES "tenants"("id") ON DELETE RESTRICT ON UPDATE CASCADE,
   CONSTRAINT "purchase_order_receipt_items_tenant_receipt_fkey" FOREIGN KEY ("tenant_id", "receipt_id") REFERENCES "purchase_order_receipts"("tenant_id", "id") ON DELETE CASCADE ON UPDATE CASCADE,
