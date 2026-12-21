@@ -76,6 +76,8 @@ const AuthorityCredentialsPage = lazy(() => import("./modules/registry/authority
 const FornecedoresPage = lazy(() => import("./modules/registry/suppliers/pages/FornecedoresPage").then((m) => ({ default: m.FornecedoresPage })));
 const TagsPage = lazy(() => import("./modules/registry/tags/pages/TagsPage").then((m) => ({ default: m.TagsPage })));
 const FinancialClassificationsPage = lazy(() => import("./modules/registry/financial-classifications/pages/FinancialClassificationsPage").then((m) => ({ default: m.FinancialClassificationsPage })));
+const ProcessMovementsPage = lazy(() => import("./modules/process-reports/pages/ProcessMovementsPage").then((m) => ({ default: m.ProcessMovementsPage })));
+const RemovalsPage = lazy(() => import("./modules/process-reports/pages/RemovalsPage").then((m) => ({ default: m.RemovalsPage })));
 const VehicleTypesPage = lazy(() => import("./modules/registry/vehicle-types/pages/VehicleTypesPage").then((m) => ({ default: m.VehicleTypesPage })));
 const CitiesPage = lazy(() => import("./modules/registry/cities/pages/CitiesPage").then((m) => ({ default: m.CitiesPage })));
 const PontosInteressePage = lazy(() => import("./modules/registry/pois/pages/PontosInteressePage").then((m) => ({ default: m.PontosInteressePage })));
@@ -509,6 +511,26 @@ export function App() {
                 <PermissionGuard permissions={["cost_centers:read", "financial_categories:read"]}>
                   <PermissionGuard permissions={["screen:registry.financialClassifications"]}>
                     <FinancialClassificationsPage />
+                  </PermissionGuard>
+                </PermissionGuard>
+              }
+            />
+            <Route
+              path="/relatorios/entradas-saidas"
+              element={
+                <PermissionGuard permissions={["reports:read", "reports:yard_in_out"]}>
+                  <PermissionGuard permissions={["screen:reports.processMovements"]}>
+                    <ProcessMovementsPage />
+                  </PermissionGuard>
+                </PermissionGuard>
+              }
+            />
+            <Route
+              path="/relatorios/remocoes"
+              element={
+                <PermissionGuard permissions={["reports:read", "reports:yard_removals"]}>
+                  <PermissionGuard permissions={["screen:reports.removals"]}>
+                    <RemovalsPage />
                   </PermissionGuard>
                 </PermissionGuard>
               }

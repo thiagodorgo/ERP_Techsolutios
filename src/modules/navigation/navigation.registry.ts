@@ -688,6 +688,38 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
       "POST /api/v1/impound-processes/:processId/judicial-exit",
     ],
   },
+  // B-LEG-M13-02 02b — actionPermissions é a própria chave de tela: a derivação não amplia
+  // quem vê. Sem relatedEndpoints, a chave de tela também não vira portão da API legada.
+  {
+    id: "reports.processMovements",
+    label: "Entradas e saídas",
+    description: "Veículos que entraram e saíram do pátio no período.",
+    path: "/relatorios/entradas-saidas",
+    icon: "ClipboardList",
+    group: "tenant",
+    order: 273,
+    status: "implemented",
+    requiredPermissions: ["reports:read", "reports:yard_in_out"],
+    actionPermissions: ["screen:reports.processMovements"],
+    requiredScreenPermissions: ["screen:reports.processMovements"],
+    requiredModules: ["patios"],
+    tenantOnly: true,
+  },
+  {
+    id: "reports.removals",
+    label: "Remoções e guarda",
+    description: "Veículos removidos e guardados no período.",
+    path: "/relatorios/remocoes",
+    icon: "Truck",
+    group: "tenant",
+    order: 274,
+    status: "implemented",
+    requiredPermissions: ["reports:read", "reports:yard_removals"],
+    actionPermissions: ["screen:reports.removals"],
+    requiredScreenPermissions: ["screen:reports.removals"],
+    requiredModules: ["patios"],
+    tenantOnly: true,
+  },
   // Ω5P PR-15a + B-LEG-M06-01 01c-R — Leilões: a VISIBILIDADE do menu volta a impound:read puro (paridade byte a byte
   // com a main — D-DONO-1512-GESTOR-VE-LEILOES: nenhum dos 17 papéis perde a tela). Papéis ERP entram por
   // impound:read; a chave screen:patios.auctions só é exigida dos perfis legacy_* e essa distinção mora no predicado
