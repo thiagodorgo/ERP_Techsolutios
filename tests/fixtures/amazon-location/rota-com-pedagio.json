@@ -1,0 +1,51 @@
+{
+  "_fonte": "Reconstrucao da forma da resposta da AWS Routes v2 (CalculateRoutes, Car, LegAdditionalFeatures Summary+Tolls) medida no teste real de 07/12/2026 (Fatia 0 do B-MAPA-AWS). A resposta bruta nao foi guardada. Valores de pedagio e distancia medidos; duracao ilustrativa; coordenadas e nomes genericos; sem chave e sem dado pessoal.",
+  "Routes": [
+    {
+      "Summary": {
+        "Distance": 96959,
+        "Duration": 4000,
+        "Tolls": { "Total": { "Currency": "BRL", "Estimate": false, "Range": false, "Value": 28.8 } }
+      },
+      "Legs": [
+        {
+          "Type": "Vehicle",
+          "TravelMode": "Car",
+          "Geometry": { "LineString": [[-46.6, -23.5], [-46.7, -23.4], [-46.8, -23.3], [-47.0, -23.0]] },
+          "VehicleLegDetails": {
+            "Summary": { "Overview": { "Distance": 96959, "Duration": 4000 } },
+            "Tolls": [
+              {
+                "Country": "BRA",
+                "PaymentSites": [{ "Name": "Praca A", "Position": [-46.8, -23.3] }],
+                "Rates": [
+                  {
+                    "Id": "rate-a",
+                    "Name": "Sistema A",
+                    "LocalPrice": { "Currency": "BRL", "Estimate": false, "Range": false, "Value": 14.5 },
+                    "PaymentMethods": ["Cash", "BankCard", "CreditCard", "Transponder"]
+                  }
+                ],
+                "Systems": [0]
+              },
+              {
+                "Country": "BRA",
+                "PaymentSites": [{ "Name": "Praca B", "Position": [-47.0, -23.0] }],
+                "Rates": [
+                  {
+                    "Id": "rate-b",
+                    "Name": "Sistema A",
+                    "LocalPrice": { "Currency": "BRL", "Estimate": false, "Range": false, "Value": 14.3 },
+                    "PaymentMethods": ["Cash", "BankCard", "CreditCard", "Transponder"]
+                  }
+                ],
+                "Systems": [0]
+              }
+            ],
+            "TollSystems": [{ "Name": "Sistema A" }]
+          }
+        }
+      ]
+    }
+  ]
+}
