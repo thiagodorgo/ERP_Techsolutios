@@ -374,6 +374,39 @@ function faixa(largura) {
   return 0;
 }
 
+// Itens 1 a 7 do §3.5 sobre uma linha medida (a exceção de EXCECOES_CSS fica fora só do item 3, E-4).
+function avaliarLinha(medida, width) {
+  const motivos = [];
+  if (medida.cards === 0) return { ok: false, motivos: ["sem-cards"], modificador: "?", menor: 0, maior: 0 };
+  const modificador = medida.classes.find((c) => /^pat-kpi-row--/.test(c))?.replace("pat-kpi-row--", "") ?? "?";
+  const menor = Math.min(...medida.larguras);
+  const maior = Math.max(...medida.larguras);
+  if (maior - menor > 1) motivos.push("1-larguras-diferentes");
+  const colunas = Math.max(1, medida.colunas);
+  for (let i = 0; i < medida.topos.length; i += 1) {
+    const inicio = Math.floor(i / colunas) * colunas;
+    if (Math.abs(medida.topos[i] - medida.topos[inicio]) > 1) { motivos.push("2-topo-na-fileira"); break; }
+  }
+  if (!medida.excecao && maior > TETO_PX + 0.5) motivos.push("3-teto");
+  if (menor < 130) motivos.push("4-piso");
+  let colunasOk = true;
+  if (/^[2-6]$/.test(modificador)) {
+    colunasOk = medida.colunas === Math.min(medida.cards, TABELA[modificador][faixa(width)]);
+  } else if (modificador === "auto") {
+    colunasOk = medida.colunas >= 1 && (width > 560 || medida.cards < 2 || medida.colunas === 2);
+  } else {
+    colunasOk = false;
+  }
+  if (!colunasOk) motivos.push("5-colunas");
+  if (medida.scrollWidth > medida.clientWidth + 1) motivos.push("6-transborda");
+  if (medida.cards >= 2 && medida.colunas < 2) motivos.push("7-uma-coluna");
+  return { ok: motivos.length === 0, motivos, modificador, menor, maior };
+}
+
+function linhaDeMedida(medida, r) {
+  return `${r.modificador} | cards=${medida.cards} | colunas=${medida.colunas} | largura=${r.menor.toFixed(1)}-${r.maior.toFixed(1)} | topo=${medida.tops.join(",")}${medida.excecao ? " | excecao" : ""} | ${r.ok ? "OK" : `FALHA ${r.motivos.join(",")}`}`;
+}
+
 function nomeSeguro(valor) {
   return valor.replace(/^\//, "").replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "") || "raiz";
 }
@@ -440,6 +473,17 @@ try {
         }
       }
       await page.waitForTimeout(grupo.alvo.estado === "carregando" ? 400 : 700);
+      // Estabiliza: espera (até 10 s) cada âncora do alvo aparecer numa linha de cards — o 1º acesso a uma rota
+      // compila o pedaço da tela no Vite e passava do tempo fixo. Não muda o critério: âncora que não vem continua falha.
+      await page.waitForFunction(
+        (seletores) => {
+          const linhas = [...document.querySelectorAll('[class~="pat-kpi-row"]')].map((row) => row.outerHTML);
+          return seletores.every((seletor) => linhas.some((html) => html.includes(seletor)));
+        },
+        linhasAlvo.map((alvo) => alvo.seletor ?? alvo.ancora),
+        { timeout: 10_000 },
+      ).catch(() => undefined);
+      await page.waitForTimeout(150);
 
       const medidas = await page.locator('[class~="pat-kpi-row"]').evaluateAll((rows, excecoes) => rows.map((row) => {
         const cards = [...row.children];
@@ -454,15 +498,18 @@ try {
           colunas: primeiraFileira.length,
           larguras: rects.map((r) => r.width),
           tops,
+          topos: rects.map((r) => r.top),
           clientWidth: row.clientWidth,
           scrollWidth: row.scrollWidth,
           excecao: excecoes.some((seletor) => row.matches(seletor)),
         };
       }), EXCECOES_CSS);
 
+      const medidasUsadas = new Set();
       for (const alvo of linhasAlvo) {
         const seletor = alvo.seletor ?? alvo.ancora;
-        const medida = medidas.find((m) => m.html.includes(seletor));
+        const casadas = medidas.filter((m) => m.html.includes(seletor));
+        const medida = casadas[0];
         const prefixo = `${alvo.arquivo}#L${alvo.linha_fonte} | ${width}x${height}`;
         if (!medida) {
           falhas += 1;
@@ -474,25 +521,22 @@ try {
           }
           continue;
         }
-        const modificador = medida.classes.find((c) => /^pat-kpi-row--/.test(c))?.replace("pat-kpi-row--", "") ?? "?";
-        const menor = Math.min(...medida.larguras);
-        const maior = Math.max(...medida.larguras);
-        const iguais = maior - menor <= 1;
-        const teto = medida.excecao || maior <= TETO_PX + 0.5;
-        const piso = menor >= 130;
-        const cabe = medida.scrollWidth <= medida.clientWidth + 1;
-        const semUmaColuna = medida.cards < 2 || medida.colunas > 1;
-        let colunasOk = true;
-        if (/^[2-6]$/.test(modificador)) {
-          colunasOk = medida.colunas === Math.min(medida.cards, TABELA[modificador][faixa(width)]);
-        } else if (modificador === "auto") {
-          colunasOk = medida.colunas >= 1 && (width > 560 || medida.cards < 2 || medida.colunas === 2);
+        if (casadas.length > 1) console.log(`SELETOR_AMBIGUO | ${prefixo} | ${seletor} | linhas=${casadas.length}`);
+        medidasUsadas.add(medida);
+        const resultado = avaliarLinha(medida, width);
+        if (!resultado.ok) falhas += 1;
+        console.log(`${prefixo} | ${linhaDeMedida(medida, resultado)}`);
+      }
+      // E-3/E-4: toda OUTRA linha de cards da página também passa pelos itens 1 a 7 (falha conta, sem somar combinação).
+      for (const [indice, medida] of medidas.entries()) {
+        if (medidasUsadas.has(medida)) continue;
+        if (medida.cards === 0) {
+          console.log(`EXTRA ${grupo.alvo.url}#${indice} (${grupo.aparencia ?? "padrao"}) | ${width}x${height} | vazia | sem cards para medir`);
+          continue;
         }
-        const ok = iguais && teto && piso && cabe && semUmaColuna && colunasOk;
-        if (!ok) falhas += 1;
-        console.log(
-          `${prefixo} | ${modificador} | cards=${medida.cards} | colunas=${medida.colunas} | largura=${menor.toFixed(1)}-${maior.toFixed(1)} | topo=${medida.tops.join(",")} | ${ok ? "OK" : "FALHA"}`,
-        );
+        const resultado = avaliarLinha(medida, width);
+        if (!resultado.ok) falhas += 1;
+        console.log(`EXTRA ${grupo.alvo.url}#${indice} (${grupo.aparencia ?? "padrao"}) | ${width}x${height} | ${linhaDeMedida(medida, resultado)}`);
       }
       await page.screenshot({
         path: path.join(OUT, `${nomeSeguro(grupo.alvo.url)}-${grupo.aparencia ?? "padrao"}-${grupo.alvo.estado ?? "carregado"}-${width}x${height}.png`),
