@@ -193,6 +193,12 @@ test("T9 abertura editável sem movimento", async () => {
   const account = await svc.create(ctx, { name: "Sem movimento", opening_balance: 100 });
   const updated = await svc.update(ctx, account.id, { opening_balance: 200 });
   assert.equal(updated.openingBalance, 200);
+  // M9: a abertura continua >= 0 também no PATCH (saldo devedor é lançamento, não abertura).
+  await assert.rejects(
+    () => svc.update(ctx, account.id, { opening_balance: -1 }),
+    (error: unknown) => error instanceof FinancialAccountError && error.statusCode === 400 && error.reason === "invalid_opening_balance",
+  );
+  assert.equal((await svc.get(ctx, account.id)).openingBalance, 200);
 });
 
 test("T10/T11 movimento trava abertura e moeda, mas T12 mantém campos seguros editáveis", async () => {
@@ -228,12 +234,33 @@ test("T10b/T10d lançamento apagado trava abertura, explica ajuste e ajuste avul
       error.reason === "account_has_movements" &&
       error.message === "Account has movements: correct the opening balance with an adjustment entry.",
   );
+  await assert.rejects(
+    () => svc.update(ctx, account.id, { currency: "BRL" }),
+    (error: unknown) => error instanceof FinancialAccountError && error.statusCode === 422 && error.reason === "account_has_movements",
+  );
   const after = await svc.get(ctx, account.id);
   assert.equal(after.openingBalance, before.openingBalance);
+  assert.equal(after.currency, before.currency);
   assert.equal(after.updatedAt.getTime(), before.updatedAt.getTime());
+  const balanceBefore = (await entries.balance(ctx, account.id)).balance;
+  assert.equal(balanceBefore, 100, "T10b: o lançamento apagado não conta no saldo; a abertura segue 100");
+  // CA-F2-DONO-3: a correção é por lançamento de ajuste avulso, que continua aceito (201 na rota).
   const adjustment = await addEntry(ctx, account.id, 50);
   assert.equal(adjustment.amount, 50);
+  assert.equal((await entries.balance(ctx, account.id)).balance, balanceBefore + 50);
   assert.equal((await svc.get(ctx, account.id)).openingBalance, 100);
+});
+
+test("F2 precedência: conta inativa com histórico responde 404, não 422", async () => {
+  const svc = service();
+  const ctx = actor();
+  const account = await svc.create(ctx, { name: "Inativa com histórico", opening_balance: 100 });
+  await addEntry(ctx, account.id);
+  await svc.delete(ctx, account.id);
+  await assert.rejects(
+    () => svc.update(ctx, account.id, { opening_balance: 200 }),
+    (error: unknown) => error instanceof FinancialAccountError && error.statusCode === 404,
+  );
 });
 
 test("T10c lançamento apagado de outra conta não trava conta sem movimento", async () => {

@@ -27,7 +27,7 @@ export function accountHasMovementsError(): FinancialAccountError {
     422,
     "FINANCIAL_ACCOUNT_UNPROCESSABLE",
     "account_has_movements",
-    "Account has movements: correct the opening balance with an adjustment entry.",
+    "Account has movements: correct the opening balance with an adjustment entry."
   );
 }
 

@@ -91,6 +91,12 @@ export class FinancialAccountService {
       notes: parseOptionalNotes(body.notes),
       updatedBy: actor.userId,
     };
+    // Precedência pública (§5.2): 400/404 antes de 422 — conta inexistente, de outra organização ou inativa
+    // responde 404 mesmo que tenha histórico. O fast-fail é atalho; a verdade é o re-check sob o row lock.
+    const current = await this.repository.findById(input.tenantId, input.financialAccountId);
+    if (!current?.isActive) {
+      throw accountNotFoundError();
+    }
     const hasMovements = await this.repository.hasAnyEntries(input.tenantId, input.financialAccountId);
     if (hasMovements && (input.openingBalance !== undefined || input.currency !== undefined)) {
       throw accountHasMovementsError();

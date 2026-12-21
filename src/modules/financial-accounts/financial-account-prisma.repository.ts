@@ -57,8 +57,13 @@ export class PrismaFinancialAccountRepository implements FinancialAccountReposit
     return account ? mapRecord(account) : undefined;
   }
 
+  // Guarda do saldo de abertura (B-LEG-M04-04 F2, R3-3): "a conta JÁ TEVE lançamento", em qualquer estado
+  // (ativo, estornado, estorno ou apagado logicamente) — por isso SEM filtro de deleted_at. Decisão do dono
+  // D-DONO-2112-PERGUNTAS-FINANCEIRO item 2: o lançamento apagado também trava. O fast-fail do serviço e o
+  // re-check sob o row lock (update) chamam ESTE método — nunca um "ativo" num lado e um "qualquer" no outro.
   async hasAnyEntries(tenantId: string, accountId: string): Promise<boolean> {
-    const rows = await this.client.$queryRaw<Array<{ found: boolean }>>(Prisma.sql`SELECT EXISTS(SELECT 1 FROM financial_entries WHERE tenant_id = ${tenantId}::uuid AND account_id = ${accountId}::uuid) AS found`);
+    const tx = this.client;
+    const rows = await tx.$queryRaw<Array<{ found: boolean }>>(Prisma.sql`SELECT EXISTS(SELECT 1 FROM financial_entries WHERE tenant_id = ${tenantId}::uuid AND account_id = ${accountId}::uuid) AS found`);
     return rows[0]?.found === true;
   }
 
@@ -70,8 +75,10 @@ export class PrismaFinancialAccountRepository implements FinancialAccountReposit
         FOR UPDATE
       `);
       if (!locked[0]) return undefined;
-      const rows = await this.client.$queryRaw<Array<{ found: boolean }>>(Prisma.sql`SELECT EXISTS(SELECT 1 FROM financial_entries WHERE tenant_id = ${input.tenantId}::uuid AND account_id = ${input.financialAccountId}::uuid) AS found`);
-      if (rows[0]?.found && (input.openingBalance !== undefined || input.currency !== undefined)) {
+      // Re-check SOB o row lock da conta (A1): um create concorrente que reservou a conta antes já commitou
+      // quando este SELECT FOR UPDATE destrava, e o lançamento dele é visto aqui.
+      const hasMovementsUnderLock = await this.hasAnyEntries(input.tenantId, input.financialAccountId);
+      if (hasMovementsUnderLock && (input.openingBalance !== undefined || input.currency !== undefined)) {
         throw accountHasMovementsError();
       }
       const updated = await this.client.financialAccount.updateManyAndReturn({
