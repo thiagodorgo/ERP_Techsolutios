@@ -2,7 +2,7 @@ import { ArrowDownRight, ArrowUpRight, Landmark, Link2, Plus, RotateCcw } from "
 import { useState } from "react";
 import { Link } from "react-router-dom";
 
-import { KpiStatCard, PageHeader } from "../../../../components/patterns";
+import { KpiStatCard, PageHeader, kpiRowClass } from "../../../../components/patterns";
 import { StaleDataBanner } from "../../../../components/patterns/StaleDataBanner";
 import { StatePanel, StatePanelAction } from "../../../../components/patterns/StatePanel";
 import { CHEQUE_STATUS_LABELS } from "../cheque-actions";
@@ -88,7 +88,7 @@ export function ChequesKpis({ model, columns = 4 }: { readonly model: ChequesVie
   const go = (next: Partial<ChequeListFilter>) => model.onFilter({ ...EMPTY_FILTER, accountId: filter.accountId, ...next });
   if (model.summaryLoading) {
     return (
-      <div className={`pat-kpi-row pat-kpi-row--${columns}`} aria-busy="true">
+      <div className={kpiRowClass(columns)} aria-busy="true">
         {Array.from({ length: 4 }).map((_, index) => (
           <KpiSkeleton key={index} />
         ))}
@@ -97,7 +97,7 @@ export function ChequesKpis({ model, columns = 4 }: { readonly model: ChequesVie
   }
   const bounced = model.counts.bounced;
   return (
-    <div className={`pat-kpi-row pat-kpi-row--${columns}`}>
+    <div className={kpiRowClass(columns)}>
       <KpiStatCard
         icon={ArrowUpRight}
         iconColor="#15803D"

@@ -141,7 +141,7 @@ export function ProcessosViewC(props: ProcessosViewProps) {
     <div data-aparencia="C">
       <PageHeader kicker="PÁTIOS" title={PROCESSOS_TITLE} subtitle={PROCESSOS_SUBTITLE} actions={headerActions} />
       <ProcessosBanners {...props} />
-      <div className="pat-kpi-row" style={{ gridTemplateColumns: `repeat(${props.extraIndicator ? 5 : 4}, minmax(0, 1fr))` }} aria-live="polite">
+      <div className={`pat-kpi-row ${props.extraIndicator ? "pat-kpi-row--5" : "pat-kpi-row--4"}`} aria-live="polite">
         <IndicatorCard focusKey="reception" label="Confirmar entrada" hint="processos em recepção" icon={Inbox} tone="amber" value={counts.reception} filters={specs.reception} focus={focus} onFocus={onFocus} />
         <IndicatorCard focusKey="restricted" label="Restrição a tratar" hint="em pátio, com restrição ativa" icon={AlertTriangle} tone="orange" value={counts.restricted} filters={specs.restricted} focus={focus} onFocus={onFocus} />
         <IndicatorCard focusKey="judicial" label="Bloqueio judicial" hint="só sai com ordem judicial" icon={Gavel} tone="red" value={counts.judicial} filters={specs.judicial} focus={focus} onFocus={onFocus} />

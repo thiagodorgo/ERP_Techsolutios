@@ -154,7 +154,7 @@ export function ProcessFinancialInstitutionCard({ process, context, onChanged }:
         </Card>
         {canRead ? (
           <Card title="Na lista de Processos">
-            <div className="pat-kpi-row" style={{ margin: 0 }}>
+            <div>
               <KpiStatCard icon={Car} iconBg="var(--surface-panel-muted)" iconColor="var(--color-status-info)" value={error && items.length === 0 ? "—" : financedTotal} label="Financiados" hint="clique para filtrar a lista" onClick={() => navigate("/patios/processos?financiado=sim")} />
             </div>
             {selectedName ? <Chip tone="info">Este processo conta como financiado</Chip> : null}

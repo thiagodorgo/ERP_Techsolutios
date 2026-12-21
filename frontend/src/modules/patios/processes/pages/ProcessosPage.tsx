@@ -505,7 +505,7 @@ export function ProcessosPage() {
         setFocus((current) => current?.key === "financed" ? null : { key: "financed", label: "Financiados", filters: financedSpecs.financed });
       }}
     />;
-  const personGapPanel = <Card title="Pessoas na lista"><div className="pat-kpi-row" style={{ gridTemplateColumns: "repeat(2, minmax(0, 1fr))" }}>
+  const personGapPanel = <Card title="Pessoas na lista"><div className="pat-kpi-row pat-kpi-row--2">
     <KpiStatCard icon={UserRoundX} iconBg="var(--surface-panel-muted)" iconColor="var(--color-status-warning)" value={formatCount(personGapCounts.missingOwner)} label="Sem proprietário" hint="clique para filtrar" pressed={personGap === "missing_owner"} onClick={() => setPersonGap((current) => current === "missing_owner" ? null : "missing_owner")} />
     <KpiStatCard icon={UserRoundX} iconBg="var(--surface-panel-muted)" iconColor="var(--color-status-warning)" value={formatCount(personGapCounts.ownerWithoutAddress)} label="Proprietário sem endereço" hint="clique para filtrar" pressed={personGap === "owner_missing_address"} onClick={() => setPersonGap((current) => current === "owner_missing_address" ? null : "owner_missing_address")} />
   </div></Card>;

@@ -8201,15 +8201,23 @@ button.opmap-os--atd {
    blocos clicáveis com linha que abre o detalhe (D-PADRAO-BLOCOS-CLICAVEIS, financeiro-ab.reference.html).
    Cores e medidas são as da referência, que já usa a paleta do sistema; nenhuma família nova de token. */
 
-/* Linha de KPIs (4 ou 5 colunas) */
-.pat-kpi-row { display: grid; gap: 12px; margin-bottom: 14px; }
-.pat-kpi-row--3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.pat-kpi-row--4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-.pat-kpi-row--5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+/* B-PADRAO-TRAVA — regra única das linhas de KPIs */
+.pat-kpi-row { --pat-kpi-max: 280px; --pat-kpi-gap: 12px; display: grid; gap: var(--pat-kpi-gap); max-width: calc(var(--pat-kpi-cols) * var(--pat-kpi-max) + (var(--pat-kpi-cols) - 1) * var(--pat-kpi-gap)); margin-bottom: 14px; }
+.pat-kpi-row--2 { --pat-kpi-cols: 2; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.pat-kpi-row--3 { --pat-kpi-cols: 3; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.pat-kpi-row--4 { --pat-kpi-cols: 4; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.pat-kpi-row--5 { --pat-kpi-cols: 5; grid-template-columns: repeat(5, minmax(0, 1fr)); }
 /* 6 indicadores (Financeiro, opção A): valor a 18 px, 15,5 px até 1340 px, sem quebra e com reticências (B-SAN3-12b, E3/R-E3-3) */
-.pat-kpi-row--6 { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.pat-kpi-row--6 { --pat-kpi-cols: 6; grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.pat-kpi-row--auto { grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); max-width: none; }
 .pat-kpi-row--6 .pat-kpi__value { font-size: 18px; letter-spacing: -0.5px; line-height: 1.15; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 @media (max-width: 1340px) { .pat-kpi-row--6 .pat-kpi__value { font-size: 15.5px; letter-spacing: -0.4px; } }
+@media (max-width: 1180px) { .pat-kpi-row--5, .pat-kpi-row--6 { --pat-kpi-cols: 3; grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 900px) { .pat-kpi-row--4 { --pat-kpi-cols: 2; grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 560px) {
+  .pat-kpi-row--3, .pat-kpi-row--5, .pat-kpi-row--6 { --pat-kpi-cols: 2; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .pat-kpi-row--auto { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 
 /* B-LEG-M01-08b · complementos aprovados da tela de notificações. */
 .nt-weeks { margin-bottom: 14px; padding: 14px 16px; background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; }
@@ -8243,8 +8251,6 @@ button.opmap-os--atd {
   .nt-toolbar, .nt-next, .nt-weeks__head { align-items: stretch; flex-direction: column; }
   .nt-refresh { white-space: normal; }
   .nt-weeks__bars button { grid-template-columns: 90px minmax(0, 1fr) 24px; }
-  .pat-kpi-row--6 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .pat-kpi-row--3 { grid-template-columns: minmax(0, 1fr); }
 }
 
 /* Filtro ativo vindo de um bloco clicável: visível e removível */
@@ -8365,13 +8371,8 @@ a.pat-mini--ocupada:focus-visible { outline: 2px solid #2563eb; outline-offset: 
 
 @media (max-width: 1180px) {
   .pat-analitico, .pat-mesa, .pat-b-detalhe { grid-template-columns: minmax(0, 1fr); }
-  .pat-kpi-row--5 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .pat-board { position: static; }
 }
-/* B-LEG-M01-10 (V6/V7) — KPIs da aparência B de Pátios: os 6 (ou 5) indicadores ficam na mesma linha no desktop e
-   empilham pela LARGURA DO CONTÊINER em tela estreita (o mesmo recurso da aparência A: auto-fit com mínimo legível),
-   em vez de espremer colunas de ~70 px no celular. Sem a fonte reduzida do --6 do Financeiro. */
-.pat-kpi-row.pat-kpi-row--patios { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
 /* ═══ Biblioteca (COMPONENT_LIBRARY.md) — hover das abas e gráficos acionáveis: BalanceBridge, ReconcileDonut, DayBars, ColumnBars ═══ */
 .financeiro-b .pat-os-tab, .financeiro-c .pat-os-tab { transition: color .15s ease, background-color .15s ease; }
 .financeiro-b .pat-os-tab:hover:not(.pat-os-tab--active), .financeiro-c .pat-os-tab:hover:not(.pat-os-tab--active) { color: #0f172a; background: rgba(255, 255, 255, .6); }
@@ -8665,7 +8666,7 @@ button.financeiro-bc__group-head:focus-visible { outline: 2px solid #2563eb; out
 .financeiro-b__top { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 12px; margin-bottom: 12px; }
 .financeiro-b__months { margin-bottom: 12px; }
 
-.financeiro-c__loading, .financeiro-c > .pat-kpi-row--4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
+.financeiro-c__loading, .financeiro-c > .pat-kpi-row--4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; max-width: none; margin-bottom: 16px; }
 .financeiro-c .pat-kpi { min-width: 0; padding: 12px; }
 .financeiro-c .pat-kpi--clickable { transition: border-color .15s ease, box-shadow .15s ease, transform .15s ease; }
 .financeiro-c .pat-kpi--clickable:hover { border-color: #2563eb; transform: translateY(-1px); box-shadow: 0 4px 12px rgba(37, 99, 235, .08); }
@@ -8775,7 +8776,7 @@ button.financeiro-bc__group-head:focus-visible { outline: 2px solid #2563eb; out
   .aparos-blocos-c { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 @media (max-width: 760px) {
-  .aparos .pat-kpi-row--4, .aparos .pat-kpi-row--5, .aparos-blocos-c { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .aparos-blocos-c { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .aparos-analitico { grid-template-columns: minmax(0, 1fr); }
   .aparos-ciclo { overflow-x: auto; }
   .aparos-ciclo__passo { min-width: 72px; }

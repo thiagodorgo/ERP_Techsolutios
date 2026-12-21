@@ -666,7 +666,7 @@ export function ChecklistCorrectionPanel({ runs, loading, error, denied, loadedA
           ) : null}
         </Alert>
       ) : null}
-      <div className="pat-kpi-row" style={{ gridTemplateColumns: "repeat(3, minmax(0, 1fr))", marginBottom: 0 }} role="group" aria-label="Filtrar a lista de checklists">
+      <div className="pat-kpi-row pat-kpi-row--3" style={{ marginBottom: 0 }} role="group" aria-label="Filtrar a lista de checklists">
         {indicators.map((item) => (
           <KpiStatCard
             key={item.key}

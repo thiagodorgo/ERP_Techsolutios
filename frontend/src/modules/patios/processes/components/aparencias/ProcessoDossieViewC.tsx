@@ -100,7 +100,7 @@ export function ProcessoDossieViewC(props: ProcessoDossieViewProps) {
     <div data-aparencia="C" className="page-stack">
       {header}
       {banners}
-      <div className="pat-kpi-row" style={{ gridTemplateColumns: "repeat(4, minmax(0, 1fr))" }}>
+      <div className="pat-kpi-row pat-kpi-row--4">
         <KpiStatCard icon={AlertTriangle} iconColor="var(--color-status-escalated)" iconBg="var(--surface-panel-muted)" value={active.length} label="Restrições ativas" hint="registradas no sistema" onClick={() => setOpen("restricoes")} pressed={open === "restricoes"} />
         <KpiStatCard
           icon={Camera}

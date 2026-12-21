@@ -1,7 +1,7 @@
 import { Activity, Clock, Lock, LogIn, MonitorSmartphone, ShieldCheck, UserCheck, UserPlus, Users, UserX } from "lucide-react";
 import type { ReactNode } from "react";
 
-import { KpiStatCard } from "../../../components/patterns";
+import { KpiStatCard, kpiRowClass, type KpiRowColumns } from "../../../components/patterns";
 import {
   ACCESS_LEVEL_LABEL,
   ACCESS_MODULES,
@@ -51,9 +51,9 @@ function kpiPress(props: AlvoProps, key: string | null, label: string, value: nu
   };
 }
 
-export function UsersKpiSkeleton({ count }: { readonly count: number }) {
+export function UsersKpiSkeleton({ count }: { readonly count: KpiRowColumns }) {
   return (
-    <div className={`pat-kpi-row pat-kpi-row--${count}`} aria-busy="true">
+    <div className={kpiRowClass(count)} aria-busy="true">
       {Array.from({ length: count }).map((_, index) => (
         <div key={index} className="pat-kpi" aria-hidden="true">
           <div className="pat-skel" style={{ width: 30, height: 30, borderRadius: 9 }} />

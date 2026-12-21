@@ -2,7 +2,7 @@ import { AlertTriangle, ArrowRight, Ban, CheckCircle2, Check, Clock, Search, Sen
 import { useState, type ReactNode } from "react";
 
 import { DenseExpandableRow } from "../../../../components/dense-list";
-import { KpiStatCard, StatusPill, TablePager, type KpiStatTag } from "../../../../components/patterns";
+import { KpiStatCard, StatusPill, TablePager, kpiRowClass, type KpiStatTag } from "../../../../components/patterns";
 import { StaleDataBanner } from "../../../../components/patterns/StaleDataBanner";
 import { StatePanel, StatePanelAction } from "../../../../components/patterns/StatePanel";
 import { WorkOrderDelayBadge } from "../../components/WorkOrderDelayBadge";
@@ -401,7 +401,7 @@ export function WorkOrdersKpiGrid({
   const sla1h = kpis.sla1h ?? 0;
 
   return (
-    <div className={`pat-kpi-row pat-kpi-row--${count}`} aria-live="polite">
+    <div className={kpiRowClass(count)} aria-live="polite">
       {skeleton ? (
         Array.from({ length: count }).map((_, index) => skeletonCard(index))
       ) : (

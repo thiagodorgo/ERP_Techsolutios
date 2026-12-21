@@ -228,7 +228,7 @@ export function EquipesPage() {
         </div>
       </header>
 
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(4,minmax(0,1fr))", gap: 12, marginBottom: 14 }} aria-live="polite">
+      <div className="pat-kpi-row pat-kpi-row--4" aria-live="polite">
         <KpiStatCard
           icon={UserMinus}
           iconColor="#B45309"

@@ -132,7 +132,7 @@ export function PatiosViewB({ items, missingFiscalItems, missingFiscalTotal, mis
       ) : null}
 
       {/* V6 — o bloco "Sem dado fiscal" fica NA MESMA linha dos outros (6 com o resumo, 5 sem). */}
-      <div className="pat-kpi-row pat-kpi-row--patios" aria-live="polite">
+      <div className="pat-kpi-row pat-kpi-row--auto" aria-live="polite">
         {loading && items.length === 0 ? (
           Array.from({ length: hasOccupancy ? 6 : 5 }).map((_, index) => (
             <div key={index} className="pat-kpi" aria-hidden="true">
