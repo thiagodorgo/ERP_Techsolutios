@@ -1056,10 +1056,45 @@ test("T-J1-03 Clique confirma e volta a processo em custódia ativa", async () =
     [`POST ${REVERT_PATH}`],
     "uma chamada, na URL /release/revert",
   );
-  assert.deepEqual(server.bodies, [{ reason: "Ordem judicial suspendeu a restituição.", reference: "Ofício 0002/2026" }], "corpo { reason, reference }");
+  assert.deepEqual(server.bodies.map((body) => ({ ...(body as Record<string, unknown>), client_action_id: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String((body as Record<string, unknown>).client_action_id)) })), [{ reason: "Ordem judicial suspendeu a restituição.", reference: "Ofício 0002/2026", client_action_id: true }], "corpo { reason, reference, client_action_id UUID }");
   const getsAfter = calls.slice(calls.indexOf(`POST ${REVERT_PATH}`) + 1);
   assert.ok(getsAfter.includes(`GET /impound-processes/${PID}/release`), "a liberação foi relida depois do clique");
   assert.equal(byAria(view.container, REVERT_BUTTON), undefined, "o cartão sai");
   assert.ok(byAria(view.container, "Iniciar liberação"), "o painel voltou ao estágio start (custódia ativa)");
   await view.unmount();
+});
+
+// B-LEG-M01-05 (fatia 05c, D6) — o servidor exige `client_action_id` UUID na revogação desde o trem #1005; sem ele, todo
+// pedido dava 400 `invalid_client_action_id`. O cartão cria o id UMA vez e o repete em todo reenvio do mesmo cartão.
+test("B-LEG-M09-05 — revogar: corpo { reason, reference, client_action_id } com UUID e o mesmo id no reenvio", async () => {
+  seed(DUAL);
+  const server = revertServer({ revert: { status: 503, reason: "service_unavailable" } });
+  const view = await mountRevert(server);
+  await fillRevert(view.container, "Ofício 0003/2026", "Ordem judicial suspendeu a restituição.");
+  await press(byAria(view.container, REVERT_BUTTON), REVERT_BUTTON);
+  assert.ok(byAria(view.container, REVERT_BUTTON), "a falha mantém o cartão para reenviar");
+  server.revert = { status: 200 };
+  await press(byAria(view.container, REVERT_BUTTON), REVERT_BUTTON);
+  assert.equal(server.bodies.length, 2, "dois envios do mesmo cartão");
+  const [first, second] = server.bodies as Record<string, unknown>[];
+  assert.match(String(first!.client_action_id), /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i, "client_action_id é UUID");
+  assert.deepEqual(first, { reason: "Ordem judicial suspendeu a restituição.", reference: "Ofício 0003/2026", client_action_id: first!.client_action_id }, "corpo exato");
+  assert.equal(second!.client_action_id, first!.client_action_id, "o reenvio repete o mesmo id");
+  assert.equal(byAria(view.container, REVERT_BUTTON), undefined, "o segundo envio revogou");
+  await view.unmount();
+
+  // As duas recusas da idempotência viram frase de negócio, sem o código interno.
+  for (const [status, reason, expected] of [
+    [400, "invalid_client_action_id", /Recarregue o dossiê e tente de novo/],
+    [409, "revert_client_action_payload_mismatch", /já foi registrado com outros dados/],
+  ] as const) {
+    seed(DUAL);
+    const refused = await mountRevert(revertServer({ revert: { status, reason } }));
+    await fillRevert(refused.container, "Ofício 0004/2026", "Motivo da revogação.");
+    await press(byAria(refused.container, REVERT_BUTTON), REVERT_BUTTON);
+    const shown = text(refused.container);
+    assert.match(shown, expected, `${reason}: frase de negócio`);
+    assert.doesNotMatch(shown, new RegExp(reason), `${reason}: o código interno não vaza`);
+    await refused.unmount();
+  }
 });

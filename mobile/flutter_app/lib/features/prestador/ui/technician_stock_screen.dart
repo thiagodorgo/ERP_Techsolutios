@@ -418,7 +418,7 @@ class _TechnicianStockScreenState extends ConsumerState<TechnicianStockScreen> {
       leading: Icon(
         Icons.inventory_2_outlined,
         size: 20,
-        color: MobilePill.colorsFor(PillTone.neutral).$2,
+        color: MobilePill.colorsFor(PillTone.neutral, context.psCores).$2,
       ),
       title: item.name,
       meta: ' · ${item.sku} · ${_formatQty(item.available)} ${item.unit}',

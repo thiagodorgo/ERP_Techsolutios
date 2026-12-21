@@ -12,6 +12,7 @@ import { YardPriceSheetError, type YardPriceSheetActorContext } from "../src/mod
 import { YardController } from "../src/modules/yard/yard.controller.js";
 import { PrismaYardRepository } from "../src/modules/yard/yard-prisma.repository.js";
 import { createMemoryYardService, resetYardRuntimeForTests } from "../src/modules/yard/yard.service.js";
+import { criarPatioComFilial, seedMemoryFilial } from "./helpers/yard-branch-seed.js";
 import { YardError, type YardActorContext } from "../src/modules/yard/yard.types.js";
 
 // B-LEG-M01-10 — conserto do VOLTA da 2ª revisão do PR #666 (achados 1, 2, 3 e 5). Dados sintéticos.
@@ -36,7 +37,7 @@ function reset() {
 }
 
 async function yardFor(tenantId: string): Promise<string> {
-  const yard = await createMemoryYardService().create(yardActor(tenantId), { name: `Pátio ${randomUUID().slice(0, 6)}`, address: "Rua Sintética, 1" });
+  const yard = await criarPatioComFilial(createMemoryYardService(), yardActor(tenantId), { name: `Pátio ${randomUUID().slice(0, 6)}`, address: "Rua Sintética, 1" });
   return yard.id;
 }
 
@@ -159,7 +160,7 @@ test("achado 2 · PATCH com número onde se espera texto → 400 invalid_type e 
   reset();
   const service = createMemoryYardService();
   const ctx = yardActor();
-  const yard = await service.create(ctx, FULL);
+  const yard = await criarPatioComFilial(service, ctx, FULL);
 
   const wrongTypes: ReadonlyArray<Record<string, unknown>> = [
     { document: 11222333000181, bankCode: 237, bankAccount: 123456 },
@@ -203,7 +204,7 @@ test("achado 2 · POST com número onde se espera texto → 400 (não grava null
   const service = createMemoryYardService();
   const ctx = yardActor();
   await assert.rejects(
-    () => service.create(ctx, { name: "Pátio Tipo", address: "Rua Tipo, 1", document: 11222333000181, bankCode: 237 }),
+    () => criarPatioComFilial(service, ctx, { name: "Pátio Tipo", address: "Rua Tipo, 1", document: 11222333000181, bankCode: 237 }),
     (error: unknown) => error instanceof YardError && error.statusCode === 400 && error.reason === "invalid_type",
   );
   const list = await service.list(ctx, {});
@@ -218,7 +219,7 @@ test("achado 2 · HTTP real: PATCH /yards/:id com número responde 400 e o GET m
   try {
     const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1`;
     const headers = { "content-type": "application/json", "x-tenant-id": `ten-${randomUUID().slice(0, 8)}`, "x-user-id": "usr-sintetico", "x-role": "tenant_admin" };
-    const created = await fetch(`${base}/yards`, { method: "POST", headers, body: JSON.stringify(FULL) });
+    const created = await fetch(`${base}/yards`, { method: "POST", headers, body: JSON.stringify({ ...FULL, branch_id: seedMemoryFilial(headers["x-tenant-id"]) }) });
     assert.equal(created.status, 201);
     const { data } = (await created.json()) as { data: { id: string } };
 
@@ -317,8 +318,8 @@ test("achado 5 · CPF em document só sai para quem gerencia pátios; CNPJ sai p
   reset();
   const service = createMemoryYardService();
   const ctx = yardActor();
-  const pessoaFisica = await service.create(ctx, { name: "Pátio PF", address: "Rua PF, 1", document: "529.982.247-25", bankAccount: "999888" });
-  const empresa = await service.create(ctx, { name: "Pátio PJ", address: "Rua PJ, 1", document: "11.222.333/0001-81" });
+  const pessoaFisica = await criarPatioComFilial(service, ctx, { name: "Pátio PF", address: "Rua PF, 1", document: "529.982.247-25", bankAccount: "999888" });
+  const empresa = await criarPatioComFilial(service, ctx, { name: "Pátio PJ", address: "Rua PJ, 1", document: "11.222.333/0001-81" });
 
   const controller = new YardController(async () => service);
   const read = (yardId: string, permissions: string[]) =>

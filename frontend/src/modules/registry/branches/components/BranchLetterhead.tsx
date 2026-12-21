@@ -1,7 +1,7 @@
 import type { CSSProperties } from "react";
 
 import { formatBranchAddress, formatCnpj } from "../branches.adapter";
-import type { BranchItem } from "../branches.types";
+import type { BranchItem, IssuingLetterhead } from "../branches.types";
 import type { IssuingBranchState, IssuingLogoState } from "../useIssuingBranch";
 
 // B-LEG-M12-11b (emenda E-M12-11b-A2-A3, item 1) — cabeçalho de documento impresso com a MARCA DA FILIAL emissora
@@ -16,6 +16,18 @@ const metaStyle: CSSProperties = { fontSize: 11, color: "#475569", margin: "1px 
 
 export function branchDisplayName(branch: BranchItem): string {
   return branch.tradeName?.trim() || branch.name;
+}
+
+type PadraoLetterheadSource = Pick<BranchItem, "cnpj" | "phone" | "companyEmail" | "postalCode" | "street" | "number" | "district" | "city" | "state"> & {
+  readonly displayName: string;
+};
+
+/** Única composição das linhas do cabeçalho padrão, usada pelo cadastro e pela leitura estreita. */
+export function padraoLetterheadLines(branch: PadraoLetterheadSource) {
+  const cnpj = formatCnpj(branch.cnpj);
+  const address = formatBranchAddress(branch);
+  const contact = [branch.phone ? `Tel. ${branch.phone}` : null, branch.companyEmail].filter(Boolean).join(" · ");
+  return { name: branch.displayName, cnpj, address, contact } as const;
 }
 
 // ============================== B-LEG-IMPRESSOS-CONF F1 — variante "termo" (molde do velho) ==============================
@@ -162,6 +174,7 @@ function TermoLetterhead({
 
 export function BranchLetterhead({
   state,
+  letterhead,
   fallbackName,
   variant = "padrao",
   issuer,
@@ -169,6 +182,8 @@ export function BranchLetterhead({
   printLogo,
 }: {
   readonly state: IssuingBranchState;
+  /** Leitura estreita do processo; quando presente, substitui somente as linhas cadastrais. */
+  readonly letterhead?: IssuingLetterhead | null;
   /** Nome da organização, usado só quando a filial emissora não pôde ser resolvida (variante "padrao"). */
   readonly fallbackName?: string | null;
   /** "termo" = timbre no molde do termo do sistema velho (F1); "padrao" = o cabeçalho de hoje. */
@@ -185,7 +200,13 @@ export function BranchLetterhead({
 }) {
   if (variant === "termo") return <TermoLetterhead state={state} issuer={issuer} resolved={resolved} />;
   const printedLogoUrl = printLogo?.status === "ready" ? printLogo.logoUrl : null;
-  if (state.status !== "ready") {
+  const cadastralBranch = state.status === "ready" ? state.branch : null;
+  const source: PadraoLetterheadSource | null = letterhead
+    ? { displayName: letterhead.displayName, cnpj: letterhead.cnpj, phone: letterhead.phone, companyEmail: letterhead.companyEmail, ...letterhead.address }
+    : cadastralBranch
+      ? { ...cadastralBranch, displayName: branchDisplayName(cadastralBranch) }
+      : null;
+  if (!source) {
     if (printedLogoUrl) {
       return (
         <div style={wrap} data-doc-letterhead="organizacao">
@@ -201,12 +222,8 @@ export function BranchLetterhead({
       </div>
     );
   }
-  const { branch } = state;
-  const logoUrl = printLogo ? printedLogoUrl : state.logoUrl;
-  const name = branchDisplayName(branch);
-  const cnpj = formatCnpj(branch.cnpj);
-  const address = formatBranchAddress(branch);
-  const contact = [branch.phone ? `Tel. ${branch.phone}` : null, branch.companyEmail].filter(Boolean).join(" · ");
+  const logoUrl = printLogo ? printedLogoUrl : state.status === "ready" ? state.logoUrl : null;
+  const { name, cnpj, address, contact } = padraoLetterheadLines(source);
   return (
     <div style={wrap} data-doc-letterhead="filial">
       {logoUrl ? (

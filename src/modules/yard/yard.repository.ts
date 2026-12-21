@@ -17,6 +17,7 @@ import type {
   VacateSpotInput,
   Yard,
   YardArea,
+  YardBranchRef,
   YardSpot,
 } from "./yard.types.js";
 import { YardError } from "./yard.types.js";
@@ -26,6 +27,8 @@ export interface YardRepository {
   listYards(input: ListYardInput): Promise<ListYardResult>;
   findYardById(tenantId: string, yardId: string): Promise<Yard | undefined>;
   updateYard(input: UpdateYardInput): Promise<Yard | undefined>;
+  // B-PATIO-FILIAL-OBRIGATORIA — lê tipo e situação da filial DA organização (sob RLS no Prisma); sem dados da filial.
+  findBranchForYard(tenantId: string, branchId: string): Promise<YardBranchRef | undefined>;
 
   createArea(input: CreateYardAreaInput): Promise<YardArea>;
   listAreasByYard(input: ListYardAreaInput): Promise<readonly YardArea[]>;
@@ -50,6 +53,22 @@ export class InMemoryYardRepository implements YardRepository {
   private readonly yards = new Map<string, Yard>();
   private readonly areas = new Map<string, YardArea>();
   private readonly spots = new Map<string, YardSpot>();
+  private readonly branches = new Map<string, { readonly tenantId: string; readonly branch: YardBranchRef }>();
+
+  /** Teste: registra uma filial que o serviço do pátio enxerga no modo memória. */
+  registerBranchForTests(tenantId: string, branch: YardBranchRef): void {
+    this.branches.set(branch.id, { tenantId, branch });
+  }
+
+  async findBranchForYard(tenantId: string, branchId: string): Promise<YardBranchRef | undefined> {
+    const registered = this.branches.get(branchId);
+    if (registered) return registered.tenantId === tenantId ? registered.branch : undefined;
+    // Modo memória do servidor: as filiais criadas por POST /branches vivem no repositório em memória das filiais.
+    // Import preguiçoso para não criar ciclo de módulo entre `yard` e `branches`.
+    const { getMemoryBranchRepositoryForTests } = await import("../branches/branch.service.js");
+    const branch = await getMemoryBranchRepositoryForTests().findById(tenantId, branchId);
+    return branch ? { id: branch.id, kind: branch.kind, status: branch.status } : undefined;
+  }
 
   async createYard(input: CreateYardInput): Promise<Yard> {
     const now = new Date();
@@ -131,7 +150,7 @@ export class InMemoryYardRepository implements YardRepository {
 
     const updated: Yard = {
       ...current,
-      branchId: input.branchId === undefined ? current.branchId : input.branchId ?? undefined,
+      branchId: input.branchId ?? current.branchId,
       name: input.name ?? current.name,
       address: input.address ?? current.address,
       capacityHint: input.capacityHint === undefined ? current.capacityHint : input.capacityHint ?? undefined,
@@ -404,6 +423,7 @@ export class InMemoryYardRepository implements YardRepository {
 
   reset(): void {
     this.yards.clear();
+    this.branches.clear();
     this.areas.clear();
     this.spots.clear();
   }

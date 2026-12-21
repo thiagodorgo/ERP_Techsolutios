@@ -33,9 +33,11 @@
       ]
     }
   ],
+  "filiais": [{ "nome": "Filial Exemplo", "codigo": "EXM-FILIAL-01" }],
   "patios": [
     {
       "nome": "Pátio Exemplo",
+      "filial": "Filial Exemplo",
       "endereco": "Rua Exemplo, 100 — Cidade Exemplo",
       "fuso": "America/Sao_Paulo",
       "areas": [

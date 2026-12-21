@@ -50,7 +50,7 @@ const FULL = {
 
 test("B-LEG-M01-10 · cria Pátio com todos os campos fiscais/bancários/contato e normaliza", async () => {
   const service = setup();
-  const yard = await service.create(actor(), FULL);
+  const yard = await criarPatioComFilial(service, actor(), FULL);
   assert.equal(yard.document, "11222333000181");
   assert.equal(yard.legalName, FULL.legalName);
   assert.equal(yard.tradeName, FULL.tradeName);
@@ -79,11 +79,11 @@ test("B-LEG-M01-10 · cria Pátio com todos os campos fiscais/bancários/contato
 test("B-LEG-M01-10 · document inválido → 400 invalid_document", async () => {
   const service = setup();
   await assert.rejects(
-    () => service.create(actor(), { name: "X", address: "Rua X", document: "123" }),
+    () => criarPatioComFilial(service, actor(), { name: "X", address: "Rua X", document: "123" }),
     (error: unknown) => error instanceof YardError && error.statusCode === 400 && error.reason === "invalid_document",
   );
   await assert.rejects(
-    () => service.create(actor(), { name: "X", address: "Rua X", document: "111.111.111-11" }),
+    () => criarPatioComFilial(service, actor(), { name: "X", address: "Rua X", document: "111.111.111-11" }),
     (error: unknown) => error instanceof YardError && error.statusCode === 400 && error.reason === "invalid_document",
   );
 });
@@ -96,7 +96,7 @@ test("B-LEG-M01-10 · CNPJ com DV errado → 400; DV certo normaliza", async () 
     (error: unknown) => error instanceof YardError && error.reason === "invalid_document",
   );
   await assert.rejects(
-    () => setup().create(actor(), { name: "X", address: "Rua X", document: "11.222.333/0001-82" }),
+    () => criarPatioComFilial(setup(), actor(), { name: "X", address: "Rua X", document: "11.222.333/0001-82" }),
     (error: unknown) => error instanceof YardError && error.statusCode === 400 && error.reason === "invalid_document",
   );
 });
@@ -104,7 +104,7 @@ test("B-LEG-M01-10 · CNPJ com DV errado → 400; DV certo normaliza", async () 
 test("B-LEG-M01-10 · CEP inválido → 400 invalid_zip_code", async () => {
   const service = setup();
   await assert.rejects(
-    () => service.create(actor(), { name: "X", address: "Rua X", zipCode: "123" }),
+    () => criarPatioComFilial(service, actor(), { name: "X", address: "Rua X", zipCode: "123" }),
     (error: unknown) => error instanceof YardError && error.statusCode === 400 && error.reason === "invalid_zip_code",
   );
 });
@@ -112,7 +112,7 @@ test("B-LEG-M01-10 · CEP inválido → 400 invalid_zip_code", async () => {
 test("B-LEG-M01-10 · e-mail inválido → 400 invalid_email", async () => {
   const service = setup();
   await assert.rejects(
-    () => service.create(actor(), { name: "X", address: "Rua X", email: "sem-arroba" }),
+    () => criarPatioComFilial(service, actor(), { name: "X", address: "Rua X", email: "sem-arroba" }),
     (error: unknown) => error instanceof YardError && error.statusCode === 400 && error.reason === "invalid_email",
   );
 });
@@ -120,8 +120,8 @@ test("B-LEG-M01-10 · e-mail inválido → 400 invalid_email", async () => {
 test("B-LEG-M01-10 · missing_fiscal lista só os incompletos", async () => {
   const service = setup();
   const tenant = actor();
-  await service.create(tenant, { name: "Completo", address: "Rua X", ...FULL });
-  await service.create(tenant, { name: "Incompleto", address: "Rua Y" });
+  await criarPatioComFilial(service, tenant, { name: "Completo", address: "Rua X", ...FULL });
+  await criarPatioComFilial(service, tenant, { name: "Incompleto", address: "Rua Y" });
 
   const incomplete = await service.list(tenant, { missing_fiscal: true });
   assert.equal(incomplete.total, 1);
@@ -133,7 +133,7 @@ test("B-LEG-M01-10 · missing_fiscal lista só os incompletos", async () => {
 
 test("B-LEG-M01-10 · DTO: detalhe expõe dados sensíveis e lista NÃO", async () => {
   const service = setup();
-  const yard = await service.create(actor(), FULL);
+  const yard = await criarPatioComFilial(service, actor(), FULL);
   const list = await service.list({ tenantId: yard.tenantId, userId: randomUUID(), roles: ["manager"], permissions: ["yard:read"] }, {});
 
   // A5: sem a permissão de gerência, o detalhe NÃO traz bancários nem CPF do responsável (fail-closed).
@@ -155,7 +155,7 @@ test("B-LEG-M01-10 · DTO: detalhe expõe dados sensíveis e lista NÃO", async 
 
 test("B-LEG-M01-10 · PATCH com null limpa campo sensível", async () => {
   const service = setup();
-  const yard = await service.create(actor(), FULL);
+  const yard = await criarPatioComFilial(service, actor(), FULL);
   const updated = await service.update({ tenantId: yard.tenantId, userId: randomUUID(), roles: ["manager"], permissions: ["yard:update"] }, yard.id, { document: null, bankAccount: null });
   assert.equal(updated.document, undefined);
   assert.equal(updated.bankAccount, undefined);
@@ -165,7 +165,7 @@ test("B-LEG-M01-10 · PATCH com null limpa campo sensível", async () => {
 test("B-LEG-M01-10 · A5: controller entrega bancários/CPF só para quem gerencia pátios", async () => {
   const service = setup();
   const tenant = actor();
-  const yard = await service.create(tenant, FULL);
+  const yard = await criarPatioComFilial(service, tenant, FULL);
 
   const controller = new YardController(async () => service);
   const makeRequest = (permissions: string[]) =>
@@ -185,3 +185,4 @@ test("B-LEG-M01-10 · A5: controller entrega bancários/CPF só para quem gerenc
   assert.equal(manage.bankAccount, "123456");
   assert.equal(manage.managerDocument, "52998224725");
 });
+import { criarPatioComFilial } from "./helpers/yard-branch-seed.js";

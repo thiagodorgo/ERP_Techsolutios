@@ -18,6 +18,7 @@ export function TransicaoFsmPanel({
   status,
   inspectionComplete,
   canTransition,
+  holdActive,
   context,
   onDone,
 }: {
@@ -25,6 +26,9 @@ export function TransicaoFsmPanel({
   readonly status: ImpoundStatus;
   readonly inspectionComplete: boolean;
   readonly canTransition: boolean;
+  // B-LEG-M01-05 (05c, D5) — com bloqueio ativo da 05a, a transição genérica a partir do bloqueio é recusada pelo servidor
+  // (409 impound_exit_held): a FSM não oferece ação e aponta o cartão "Levantar bloqueio".
+  readonly holdActive?: boolean;
   readonly context: ProcessesApiContext;
   readonly onDone: () => void;
 }) {
@@ -32,7 +36,7 @@ export function TransicaoFsmPanel({
   const [busy, setBusy] = useState<ImpoundStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const actions = actionsFrom(status);
+  const actions = holdActive ? [] : actionsFrom(status);
 
   async function submit(action: FsmAction) {
     if (busy !== null) return; // B1 — guarda de reentrância (belt-and-suspenders sobre o disabled): duplo-clique.
@@ -57,10 +61,14 @@ export function TransicaoFsmPanel({
           detail="Você não tem permissão para alterar o estado deste processo de custódia."
         />
       ) : actions.length === 0 ? (
-        <EmptyState
-          title="Nenhuma transição disponível"
-          detail="Não há ação de custódia habilitada a partir do estado atual do processo."
-        />
+        holdActive ? (
+          <EmptyState title="Bloqueio ativo" detail="Use Levantar bloqueio, em Atos do processo." />
+        ) : (
+          <EmptyState
+            title="Nenhuma transição disponível"
+            detail="Não há ação de custódia habilitada a partir do estado atual do processo."
+          />
+        )
       ) : (
         <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
           {error ? (

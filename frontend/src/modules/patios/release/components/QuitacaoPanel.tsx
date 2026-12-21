@@ -57,7 +57,7 @@ export function QuitacaoPanel({
           </div>
           <p style={legendStyle}>
             A quitação registra o pagamento presencial (dinheiro/transferência fora do sistema) e reconcilia as
-            diárias acumuladas além do congelamento por estorno. Não há cobrança online.
+            diárias acumuladas além do congelamento por estorno. A cobrança on-line, quando existir, aparece no cartão abaixo.
           </p>
         </>
       ) : (
