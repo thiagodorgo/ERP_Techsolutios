@@ -173,9 +173,12 @@ export function validarFixture(f) {
     exige(texto(x?.nome) && texto(x?.escopo), `perfis_normativos[${i}]`);
     for (const r of lista(x?.requisitos_liberacao)) exige(texto(r?.codigo) && texto(r?.rotulo), `perfis_normativos[${i}].requisitos_liberacao`);
   }
+  for (const [i, x] of lista(f.filiais).entries()) exige(texto(x?.nome) && texto(x?.codigo), `filiais[${i}]`);
+  const filiais = nomes("filiais");
   const vagas = new Set();
   for (const [i, p] of lista(f.patios).entries()) {
     exige(texto(p?.nome) && texto(p?.endereco) && texto(p?.fuso), `patios[${i}]`);
+    exige(filiais.has(p?.filial), `patios[${i}].filial`);
     for (const a of lista(p?.areas)) {
       exige(texto(a?.nome) && texto(a?.tipo), `patios[${i}].areas`);
       for (const v of lista(a?.vagas)) {
@@ -590,6 +593,11 @@ async function et3(ctx) {
   return contagem;
 }
 
+// Corpo do POST /yards (T-12). B-PATIO-FILIAL-OBRIGATORIA: todo pátio leva a filial (ativa, do tipo Filial).
+export function corpoDoPatio(pt, ids) {
+  return { name: pt.nome, address: pt.endereco, timezone: pt.fuso, branch_id: ids.filiais[pt.filial] };
+}
+
 async function et4(ctx) {
   const contagem = contar("ET4");
   const f = ctx.fixture;
@@ -610,11 +618,19 @@ async function et4(ctx) {
     );
     ctx.ids.perfis[p.nome] = item.id;
   }
+  for (const fl of f.filiais ?? []) {
+    const { item: filial } = await garantir(
+      contagem,
+      async () => (await lerLista(ctx, gestao, "/branches?kind=FILIAL", "ET4")).find((i) => i.code === fl.codigo),
+      criador(ctx, gestao, "/branches", { name: fl.nome, code: fl.codigo, kind: "FILIAL" }, "ET4"),
+    );
+    ctx.ids.filiais[fl.nome] = filial.id;
+  }
   for (const pt of f.patios ?? []) {
     const { item: patio } = await garantir(
       contagem,
       async () => (await lerLista(ctx, gestao, "/yards", "ET4")).find((i) => i.name === pt.nome),
-      criador(ctx, gestao, "/yards", { name: pt.nome, address: pt.endereco, timezone: pt.fuso }, "ET4"),
+      criador(ctx, gestao, "/yards", corpoDoPatio(pt, ctx.ids), "ET4"),
     );
     ctx.ids.patios[pt.nome] = patio.id;
     for (const a of pt.areas ?? []) {
@@ -1033,7 +1049,7 @@ export async function semear(opcoes = {}) {
     fetch: opcoes.fetch ?? globalThis.fetch,
     base: String(base).replace(/\/+$/, ""),
     sessoes: {},
-    ids: { usuarios: {}, clientes: {}, viaturas: {}, equipes: {}, servicos: {}, perfis: {}, patios: {}, vagas: {}, contas: {} },
+    ids: { usuarios: {}, clientes: {}, viaturas: {}, equipes: {}, servicos: {}, perfis: {}, filiais: {}, patios: {}, vagas: {}, contas: {} },
   };
   try {
     const senhaPlataforma = exigirSenha(lerSenha(args["--admin-plataforma"]));
