@@ -39,6 +39,17 @@ export class PrismaAccountSecurityRepository implements AccountSecurityRepositor
     });
   }
 
+  readPasswordSetupState(tenantId: string, userId: string): Promise<"none" | "provisional" | "own"> {
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      const credential = await tx.localAuthCredential.findFirst({
+        where: { tenant_id: tenantId, user_id: userId },
+        select: { must_change_password: true },
+      });
+      if (!credential) return "none";
+      return credential.must_change_password ? "provisional" : "own";
+    });
+  }
+
   replaceInvitation(input: Parameters<AccountSecurityRepository["replaceInvitation"]>[0]): Promise<void> {
     return withTenantRls(this.client, input.tenantId, async (tx) => {
       await lockUserSecurityFlow(tx, input.tenantId, input.userId, "invitation");
