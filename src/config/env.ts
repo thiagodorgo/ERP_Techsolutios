@@ -299,6 +299,18 @@ export const envSchema = z.object({
   // Ω1b-2 — Geocodificação de endereços de OS (dev-only). Master switch DESLIGADO por default:
   // com false o backend usa o NoopGeocoder (nenhuma chamada externa) — CI e prod ficam seguros.
   GEOCODING_ENABLED: booleanFlag(false),
+  AWS_LOCATION_REGION: z.string().trim().min(1).default("sa-east-1"),
+  AWS_LOCATION_SERVER_KEY: z.string().trim().default(""),
+  AWS_LOCATION_ROUTES_ENABLED: booleanFlag(false),
+  AWS_LOCATION_AUTOCOMPLETE_ENABLED: booleanFlag(false),
+  AWS_LOCATION_CAP_ROUTES_PER_TENANT_DAY: z.coerce.number().int().nonnegative().default(0),
+  AWS_LOCATION_CAP_ROUTES_GLOBAL_DAY: z.coerce.number().int().nonnegative().default(0),
+  AWS_LOCATION_CAP_TOLL_ROUTES_PER_TENANT_DAY: z.coerce.number().int().nonnegative().default(0),
+  AWS_LOCATION_CAP_TOLL_ROUTES_GLOBAL_DAY: z.coerce.number().int().nonnegative().default(0),
+  AWS_LOCATION_CAP_GEOCODE_PER_TENANT_DAY: z.coerce.number().int().nonnegative().default(0),
+  AWS_LOCATION_CAP_GEOCODE_GLOBAL_DAY: z.coerce.number().int().nonnegative().default(0),
+  AWS_LOCATION_CAP_AUTOCOMPLETE_PER_TENANT_DAY: z.coerce.number().int().nonnegative().default(0),
+  AWS_LOCATION_CAP_AUTOCOMPLETE_GLOBAL_DAY: z.coerce.number().int().nonnegative().default(0),
   GEOCODING_PROVIDER: z.enum(["nominatim"]).default("nominatim"),
   NOMINATIM_BASE_URL: z.string().trim().url().default("https://nominatim.openstreetmap.org/search"),
   // B-COMISSAO-MOTOR (P1 = (b), D-DONO-2011-COMISSAO-P1-P4) — quando a comissão calculada vira "a receber" (approved):
@@ -626,6 +638,24 @@ export const envSchema = z.object({
       path: ["GEOCODING_ENABLED"],
       message:
         "Geocodificação com a instância pública do Nominatim é proibida em produção (política de uso). Use um provedor próprio ou mantenha GEOCODING_ENABLED=false.",
+    });
+  }
+
+  const routeCaps = [
+    value.AWS_LOCATION_CAP_ROUTES_PER_TENANT_DAY,
+    value.AWS_LOCATION_CAP_ROUTES_GLOBAL_DAY,
+    value.AWS_LOCATION_CAP_TOLL_ROUTES_PER_TENANT_DAY,
+    value.AWS_LOCATION_CAP_TOLL_ROUTES_GLOBAL_DAY,
+  ];
+  if (
+    value.NODE_ENV === "production" &&
+    value.AWS_LOCATION_ROUTES_ENABLED &&
+    (!value.AWS_LOCATION_REGION || !value.AWS_LOCATION_SERVER_KEY || routeCaps.some((cap) => cap <= 0))
+  ) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["AWS_LOCATION_ROUTES_ENABLED"],
+      message: "aws_location_caps_required_in_production",
     });
   }
 

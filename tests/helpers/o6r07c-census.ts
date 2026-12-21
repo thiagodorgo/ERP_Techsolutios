@@ -93,6 +93,11 @@ export async function censoCamadas(injecao?: string): Promise<{ res: any; resumo
   const osA = wo.j.data.id;
   const disp = await chamar("POST", "/api/v1/operations/dispatches", H(ADM, "tenant_admin"), { workOrderId: osA, operatorUserId: tecA.id });
   await chamar("POST", "/api/v1/work-orders/" + osA + "/assign", H(ADM, "tenant_admin"), { userId: tecA.id });
+  const { getMemoryFieldLocationRepositoryForTests } = await imp("modules/field-location/field-location.service.ts");
+  await getMemoryFieldLocationRepositoryForTests().record({
+    tenantId: t.id, operatorUserId: tecA.id, source: "traccar", latitude: -23.55, longitude: -46.63,
+    recordedAt: new Date(), metadata: {},
+  });
   const runs = await chamar("GET", "/api/v1/mobile/checklist-runs?workOrderId=" + osA, H(ADM, "tenant_admin"));
   const runA = runs.j?.data?.[0]?.id; const dispA = disp.j?.data?.id;
   if (!osA || !runA || !dispA) { throw new Error("semente incompleta " + JSON.stringify({ osA, runA, dispA })); }
