@@ -22,8 +22,9 @@ import {
 } from "./impound.notification-dispatch.js";
 import type { NotificationDispatchRepository } from "./impound.notification-dispatch.repository.js";
 import type { NotificationDispatch } from "./impound.notification-dispatch.types.js";
+import type { ImpoundAccessScopeFilter } from "./impound-prisma.repository.js";
 import type { ImpoundRepository } from "./impound.repository.js";
-import type { CanonicalValue } from "./impound.types.js";
+import type { CanonicalValue, ImpoundProcess } from "./impound.types.js";
 import {
   NotificationError,
   type IssueNotificationInput,
@@ -81,15 +82,26 @@ export interface NotificationRepository {
   // Candidatos do SWEEP: entered_at set, frozen_at NULL, status != JUDICIAL_HOLD, scope PUBLIC_AGREEMENT. Prisma-only
   // (o sweep é gated por persistence=prisma); o InMemory devolve [] (os testes InMemory chamam markDueProcess direto).
   listNotificationCandidates(tenantId: string, limit: number): Promise<readonly string[]>;
-  // B-LEG-M01-08 — filas da organização inteira (só leitura). O retrato dos processos que correm o rito + a trilha
+  // B-SEG-RECORTE-PATIO F07a — `scope` é OBRIGATÓRIO nas cinco leituras abaixo: quem chama decide o alcance.
+  // `{}` = organização inteira; dimensões presentes e vazias = nenhuma linha.
+  // B-LEG-M01-08 — filas da organização, só leitura. O retrato dos processos que correm o rito + a trilha
   // deles alimenta "Veículos a Notificar"; a trilha paginada no servidor alimenta "Notificações".
-  loadToNotifySnapshot(tenantId: string): Promise<ToNotifySnapshot>;
-  listTrail(tenantId: string, query: TrailQuery): Promise<TrailPage>;
-  countTrailByStatus(tenantId: string, filter: Pick<TrailQuery, "kind" | "plate">): Promise<TrailCounts>;
+  loadToNotifySnapshot(tenantId: string, scope: ImpoundAccessScopeFilter): Promise<ToNotifySnapshot>;
+  listTrail(tenantId: string, query: TrailQuery, scope: ImpoundAccessScopeFilter): Promise<TrailPage>;
+  countTrailByStatus(tenantId: string, filter: Pick<TrailQuery, "kind" | "plate">, scope: ImpoundAccessScopeFilter): Promise<TrailCounts>;
   // B-LEG-M08-05 (E4.5) — quantas notificações aguardam retorno e quantas voltaram sem entrega (tipo e placa).
-  countTrailByDelivery(tenantId: string, filter: Pick<TrailQuery, "kind" | "plate">): Promise<DeliveryCounts>;
-  preferredChannel(tenantId: string): Promise<ProcessNotification["channel"]>;
+  countTrailByDelivery(tenantId: string, filter: Pick<TrailQuery, "kind" | "plate">, scope: ImpoundAccessScopeFilter): Promise<DeliveryCounts>;
+  preferredChannel(tenantId: string, scope: ImpoundAccessScopeFilter): Promise<ProcessNotification["channel"]>;
   reset?(): void;
+}
+
+// B-SEG-RECORTE-PATIO F07a — espelho em memória de `buildImpoundAccessScopeSql`: sem dimensão = organização inteira;
+// dimensões presentes e vazias = nenhum processo.
+function isProcessInScope(process: Pick<ImpoundProcess, "yardId" | "branchId" | "profileId">, scope: ImpoundAccessScopeFilter): boolean {
+  if (scope.allowedYardIds === undefined && scope.allowedBranchIds === undefined && scope.allowedProfileIds === undefined) return true;
+  return (process.yardId !== undefined && (scope.allowedYardIds ?? []).includes(process.yardId))
+    || (process.branchId !== undefined && (scope.allowedBranchIds ?? []).includes(process.branchId))
+    || (scope.allowedProfileIds ?? []).includes(process.profileId);
 }
 
 type StoredProfile = {
@@ -117,7 +129,7 @@ export class InMemoryNotificationRepository implements NotificationRepository {
   async listNotifications(input: ListNotificationsInput): Promise<readonly ProcessNotification[]> {
     const process = await this.impound.findProcessById(input.tenantId, input.processId);
     // B-LEG-M05-06 F1 (R2-1882) — guarda organizacional de EXISTÊNCIA: processo ausente no tenant das claims (ID
-    // inexistente ou de outra organização) ⇒ 404 uniforme, mesmo com lista vazia. Não há recorte de pátio aqui.
+    // inexistente ou de outra organização) ⇒ 404 uniforme, mesmo com lista vazia. O recorte de pátio (F07a) é do serviço, antes daqui.
     if (!process) {
       throw new NotificationError(404, "NOTIFICATION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
@@ -343,10 +355,11 @@ export class InMemoryNotificationRepository implements NotificationRepository {
     return [];
   }
 
-  async loadToNotifySnapshot(tenantId: string): Promise<ToNotifySnapshot> {
+  async loadToNotifySnapshot(tenantId: string, scope: ImpoundAccessScopeFilter = {}): Promise<ToNotifySnapshot> {
     const { items } = await this.impound.listProcesses({ tenantId, limit: Number.MAX_SAFE_INTEGER, offset: 0 });
     const candidates: ToNotifyCandidate[] = [];
     for (const process of items) {
+      if (!isProcessInScope(process, scope)) continue;
       if (!process.enteredAt || process.frozenAt || process.status === "JUDICIAL_HOLD") continue;
       const context = await this.loadScheduleContext(tenantId, process.id);
       if (!context || context.scope !== "PUBLIC_AGREEMENT") continue;
@@ -369,8 +382,8 @@ export class InMemoryNotificationRepository implements NotificationRepository {
     };
   }
 
-  async listTrail(tenantId: string, query: TrailQuery): Promise<TrailPage> {
-    const matching = await this.matchTrail(tenantId, query);
+  async listTrail(tenantId: string, query: TrailQuery, scope: ImpoundAccessScopeFilter = {}): Promise<TrailPage> {
+    const matching = await this.matchTrail(tenantId, query, scope);
     const byStatus = matching.filter((item) => (query.status ? item.notification.status === query.status : true));
     const delivery = query.delivery ? await this.deliveryOf(tenantId, byStatus) : undefined;
     const filtered = byStatus.filter((item) => {
@@ -382,14 +395,14 @@ export class InMemoryNotificationRepository implements NotificationRepository {
     return { items: filtered.slice(start, start + query.pageSize), total: filtered.length };
   }
 
-  async countTrailByStatus(tenantId: string, filter: Pick<TrailQuery, "kind" | "plate">): Promise<TrailCounts> {
+  async countTrailByStatus(tenantId: string, filter: Pick<TrailQuery, "kind" | "plate">, scope: ImpoundAccessScopeFilter = {}): Promise<TrailCounts> {
     const counts = emptyTrailCounts();
-    for (const item of await this.matchTrail(tenantId, filter)) counts[item.notification.status] += 1;
+    for (const item of await this.matchTrail(tenantId, filter, scope)) counts[item.notification.status] += 1;
     return counts;
   }
 
-  async countTrailByDelivery(tenantId: string, filter: Pick<TrailQuery, "kind" | "plate">): Promise<DeliveryCounts> {
-    return countDelivery((await this.deliveryOf(tenantId, await this.matchTrail(tenantId, filter))).values());
+  async countTrailByDelivery(tenantId: string, filter: Pick<TrailQuery, "kind" | "plate">, scope: ImpoundAccessScopeFilter = {}): Promise<DeliveryCounts> {
+    return countDelivery((await this.deliveryOf(tenantId, await this.matchTrail(tenantId, filter, scope))).values());
   }
 
   // Resumo de entrega de cada notificação da lista, pela MESMA função pura do serviço (paridade com o SQL do Prisma).
@@ -399,23 +412,25 @@ export class InMemoryNotificationRepository implements NotificationRepository {
     return summarizeDeliveryByNotification(ids, rows);
   }
 
-  async preferredChannel(tenantId: string): Promise<ProcessNotification["channel"]> {
+  async preferredChannel(tenantId: string, scope: ImpoundAccessScopeFilter = {}): Promise<ProcessNotification["channel"]> {
     const counts = new Map<NonNullable<ProcessNotification["channel"]>, number>();
     for (const notification of this.notifications) {
       if (notification.tenantId !== tenantId || notification.status !== "ISSUED" || !notification.channel) continue;
+      const process = await this.impound.findProcessById(tenantId, notification.processId);
+      if (!process || !isProcessInScope(process, scope)) continue;
       counts.set(notification.channel, (counts.get(notification.channel) ?? 0) + 1);
     }
     return [...counts.entries()].sort((left, right) => right[1] - left[1] || left[0].localeCompare(right[0]))[0]?.[0];
   }
 
-  private async matchTrail(tenantId: string, filter: Pick<TrailQuery, "kind" | "plate">) {
+  private async matchTrail(tenantId: string, filter: Pick<TrailQuery, "kind" | "plate">, scope: ImpoundAccessScopeFilter) {
     const plate = normalizePlateQuery(filter.plate);
     const result: { notification: ProcessNotification; vehicle: QueueVehicleSummary }[] = [];
     for (const notification of this.notifications) {
       if (notification.tenantId !== tenantId) continue;
       if (filter.kind && notification.kind !== filter.kind) continue;
       const process = await this.impound.findProcessById(tenantId, notification.processId);
-      if (!process || !plateMatches(process.vehiclePlate, plate)) continue;
+      if (!process || !isProcessInScope(process, scope) || !plateMatches(process.vehiclePlate, plate)) continue;
       result.push({
         notification,
         vehicle: {

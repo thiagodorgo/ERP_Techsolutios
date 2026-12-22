@@ -236,6 +236,8 @@ if (!connectionString) {
     return role;
   }
 
+  // B-SEG-RECORTE-PATIO F07a — leitor de alcance explícito (organização inteira), o que este cenário já supunha.
+  const organizationReader = { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }] };
   function prismaService(client: EphemeralRole["client"]): NotificationService {
     const notifications = new RlsPrismaNotificationRepository(client);
     return new NotificationService(
@@ -246,7 +248,9 @@ if (!connectionString) {
         new NotificationRecipientAdapter(new RlsPrismaProcessPartyRoleRepository(client), new RlsPrismaPartyRepository(client)),
         createLetterIssuerPort(new RlsPrismaImpoundRepository(client), new RlsPrismaBranchRepository(client)),
         new RlsPrismaPartyRepository(client),
+        organizationReader,
       ),
+      organizationReader,
     );
   }
 
