@@ -1037,6 +1037,11 @@ export class InMemoryManualSettlementStore implements ManualSettlementStore {
       }));
   }
 
+  // B-GRV-ESTORNO-QUITACAO — o lançamento nasceu de uma quitação do pátio? (lido pelo Financeiro ao desfazer.)
+  hasEntry(tenantId: string, entryId: string): boolean {
+    return this.rows.some((row) => row.tenantId === tenantId && row.entryId === entryId);
+  }
+
   reset(): void {
     this.rows.length = 0;
   }
