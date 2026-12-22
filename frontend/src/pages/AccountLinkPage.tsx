@@ -10,13 +10,18 @@ import {
 } from "../modules/auth/auth.adapter";
 import { acceptInvitation, completePasswordRecovery } from "../modules/auth/auth.service";
 import type { LoginNotice } from "./ChangePasswordPage";
-import { AccountLinkViewA, type AccountLinkField, type AccountLinkViewModel } from "./account-link/AccountLinkViewA";
+import {
+  AccountLinkViewA,
+  type AccountLinkField,
+  type AccountLinkStage,
+  type AccountLinkViewModel,
+} from "./account-link/AccountLinkViewA";
 
 // B-USUARIO-CONVITE-EMAIL (F4) — CONTÊINER das páginas públicas que recebem o link do e-mail: `/accept-invitation`
 // (criar a senha pelo convite) e `/reset-password` (nova senha pela recuperação). O link é `/<rota>#t=<token>`
 // (`email-account-security-delivery.ts`). Tela-modelo: `pages/ChangePasswordPage.tsx` (monta UM modelo e entrega a uma
 // view pura). Fora do shell e sem `ProtectedRoute`, como o login.
-// Segurança (CA-11): o token é lido do fragmento UMA vez e, antes de qualquer requisição, sai da barra de endereço
+// Segurança (CA-11): o token é lido do fragmento UMA vez por link e, antes de qualquer requisição, sai da barra de endereço
 // (`history.replaceState`); fica só em memória (ref), nunca em armazenamento, log ou telemetria. UMA requisição por
 // tentativa. A mensagem do servidor nunca aparece: o texto vem do mapa fixo do adapter.
 // Aparência: sempre a A (Q5 = A). Sem usuário logado não há preferência pessoal, então não se usa `useScreenAppearance`.
@@ -51,33 +56,48 @@ const SUCCESS_NOTICE: LoginNotice = "senha-alterada";
 
 const EMPTY_VALUES: Readonly<Record<AccountLinkField, string>> = { next: "", confirm: "" };
 
-type Stage = "reading" | "form" | "invalid";
-
-export function useAccountLinkForm(kind: AccountLinkKind): Omit<AccountLinkViewModel, "stage"> & { readonly stage: Stage } {
+export function useAccountLinkForm(kind: AccountLinkKind): AccountLinkViewModel {
   const navigate = useNavigate();
   const link = useRef<{ read: boolean; token: string | null }>({ read: false, token: null });
   const inFlight = useRef(false);
-  const [stage, setStage] = useState<Stage>("reading");
+  const [stage, setStage] = useState<AccountLinkStage>("reading");
   const [values, setValues] = useState<Readonly<Record<AccountLinkField, string>>>(EMPTY_VALUES);
   const [banner, setBanner] = useState<string | null>(null);
+  const [unavailable, setUnavailable] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [focusField, setFocusField] = useState<AccountLinkViewModel["focusField"]>(null);
 
   // Primeiro efeito: lê o fragmento UMA vez (o StrictMode roda o efeito duas vezes; a 2ª leitura acharia o hash vazio e
-  // mostraria "link inválido") e apaga o token da barra de endereço antes de qualquer requisição.
+  // mostraria "link sem código") e apaga o token da barra de endereço antes de qualquer requisição.
   useEffect(() => {
     if (link.current.read) return;
     link.current.read = true;
     const token = readLinkToken(window.location.hash);
     window.history.replaceState(null, "", window.location.pathname);
     link.current.token = token;
-    if (token) {
+    setStage(token ? "form" : "no-code");
+  }, []);
+
+  // Link novo na MESMA aba: o navegador só troca o fragmento, sem recarregar a página. O token novo sai da barra e do
+  // histórico (o `replaceState` troca a entrada recém-criada) e passa a valer, com o formulário do zero. Um envio do link
+  // anterior que ainda esteja no ar deixa de mandar na tela (`onSubmit` compara o token).
+  useEffect(() => {
+    const onHashChange = () => {
+      const token = readLinkToken(window.location.hash);
+      if (!token) return;
+      window.history.replaceState(null, "", window.location.pathname);
+      if (token === link.current.token) return;
+      link.current.token = token;
+      inFlight.current = false;
+      setSubmitting(false);
+      setValues(EMPTY_VALUES);
+      setBanner(null);
+      setUnavailable(false);
       setStage("form");
-    } else {
-      setBanner(ACCOUNT_LINK_MESSAGES.invalid_link[kind]);
-      setStage("invalid");
-    }
-  }, [kind]);
+    };
+    window.addEventListener("hashchange", onHashChange);
+    return () => window.removeEventListener("hashchange", onHashChange);
+  }, []);
 
   const requestFocus = useCallback((field: AccountLinkField) => {
     setFocusField((previous) => ({ field, seq: (previous?.seq ?? 0) + 1 }));
@@ -96,10 +116,11 @@ export function useAccountLinkForm(kind: AccountLinkKind): Omit<AccountLinkViewM
     if (inFlight.current || stage !== "form") return;
     const token = link.current.token;
     if (!token) {
-      setBanner(ACCOUNT_LINK_MESSAGES.invalid_link[kind]);
-      setStage("invalid");
+      setStage("no-code");
       return;
     }
+
+    setUnavailable(false);
 
     const problem = validateAccountLinkPassword(values);
     if (problem) {
@@ -114,24 +135,25 @@ export function useAccountLinkForm(kind: AccountLinkKind): Omit<AccountLinkViewM
     void (async () => {
       try {
         await SUBMITTERS[kind](token, values.next);
+        if (link.current.token !== token) return;
         link.current.token = null;
         inFlight.current = false;
         navigate("/login", { replace: true, state: { aviso: SUCCESS_NOTICE } });
         return;
       } catch (error) {
+        if (link.current.token !== token) return;
         const failure = error instanceof AccountLinkError ? error.failure : "unavailable";
         if (failure === "invalid_link") {
           // O token não serve mais (vencido, usado ou trocado): some da memória e o formulário sai.
           link.current.token = null;
           setValues(EMPTY_VALUES);
-          setBanner(ACCOUNT_LINK_MESSAGES.invalid_link[kind]);
-          setStage("invalid");
+          setStage("refused");
         } else if (failure === "invalid_password") {
           setBanner(ACCOUNT_LINK_MESSAGES.invalid_password);
           requestFocus("next");
         } else {
           // Erro de rede ou do servidor: o formulário fica como estava, para tentar de novo.
-          setBanner(ACCOUNT_LINK_MESSAGES.unavailable);
+          setUnavailable(true);
         }
       }
       inFlight.current = false;
@@ -148,12 +170,11 @@ export function useAccountLinkForm(kind: AccountLinkKind): Omit<AccountLinkViewM
     onGoToLogin,
     submitting,
     banner,
+    unavailable,
     focusField,
   };
 }
 
 export function AccountLinkPage({ kind }: { readonly kind: AccountLinkKind }) {
-  const { stage, ...model } = useAccountLinkForm(kind);
-  if (stage === "reading") return null;
-  return <AccountLinkViewA model={{ ...model, stage }} />;
+  return <AccountLinkViewA model={useAccountLinkForm(kind)} />;
 }

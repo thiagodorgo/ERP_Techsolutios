@@ -478,6 +478,14 @@ async function fillAndSubmit(root: MiniNode, next: string, confirm = next) {
 }
 
 const banner = (root: MiniNode) => elements(root, (el) => el.getAttribute("role") === "alert")[0];
+/** Ficha de estado (`data-state`) e o seu texto: título e detalhe exatos, e nenhuma outra ficha na tela. */
+const assertPanel = (root: MiniNode, tone: string, title: string, detail: string) => {
+  const panels = elements(root, (el) => el.getAttribute("data-state") !== null);
+  assert.deepEqual(panels.map((el) => el.getAttribute("data-state")), [tone]);
+  assert.equal(text(panels[0]!), `${title}${detail}`);
+  assert.ok(text(banner(root)!).includes(detail), "o motivo é anunciado (role=alert)");
+};
+const assertNoPanel = (root: MiniNode) => assert.equal(byAttr(root, "data-state"), undefined);
 const form = (root: MiniNode) => elements(root, (el) => el.localName === "form")[0];
 
 // =============================== T-11 — /accept-invitation ===============================
@@ -517,7 +525,7 @@ test("T-11 · CA-11: link vencido some com o formulario e senha fora da regra mo
 
     stubFetch({ "POST /auth/invitations/accept": linkError("invalid_or_expired_token") });
     await fillAndSubmit(app.container, NEXT);
-    assert.equal(text(banner(app.container)!), "Link inválido ou vencido. Peça um novo convite ao administrador.");
+    assertPanel(app.container, "forbidden", "Link recusado", "Link inválido ou vencido. Peça um novo convite ao administrador.");
     assert.equal(form(app.container), undefined, "link inválido: sem formulário");
     assert.equal(app.path(), "/accept-invitation");
   });
@@ -543,7 +551,7 @@ test("T-12 · CA-12: redefinir senha pelo link usa a rota de recuperacao", async
   openLink(`#t=${TOKEN}`);
   await withApp("/reset-password", async (app) => {
     await fillAndSubmit(app.container, NEXT);
-    assert.equal(text(banner(app.container)!), "Link inválido ou vencido. Peça uma nova recuperação ao administrador.");
+    assertPanel(app.container, "forbidden", "Link recusado", "Link inválido ou vencido. Peça uma nova recuperação ao administrador.");
     assert.equal(form(app.container), undefined);
     assert.equal(calls.some((call) => call.key.includes("/invitations/accept")), false, "a recuperação nunca chama o convite");
   });
@@ -563,7 +571,7 @@ test("T-13 · CA-13: paginas do link abrem sem sessao, com estados e aparencia A
       assert.equal(app.path(), path, "a página pública não manda ao login");
       assert.match(app.html(), /data-aparencia="A"/);
       assert.equal(form(app.container), undefined);
-      assert.equal(text(banner(app.container)!), message);
+      assertPanel(app.container, "empty", "Endereço sem o código do link", message);
       assert.deepEqual(calls, []);
       await click(buttonLabeled(app.container, "Ir para o login"));
       assert.equal(app.path(), "/login");
@@ -582,6 +590,7 @@ test("T-13 · CA-13: paginas do link abrem sem sessao, com estados e aparencia A
     assert.equal(text(banner(app.container)!), "A senha precisa ter pelo menos 8 caracteres e ser diferente do seu e-mail.");
     await fillAndSubmit(app.container, NEXT, `${NEXT}x`);
     assert.equal(text(banner(app.container)!), "A confirmação não é igual à nova senha.");
+    assertNoPanel(app.container);
     assert.deepEqual(calls, [], "a validação local não chama o servidor");
   });
 
@@ -600,7 +609,7 @@ test("T-13 · CA-13: paginas do link abrem sem sessao, com estados e aparencia A
       pending.resolve(json(503, { error: { code: "SERVICE_UNAVAILABLE", reason: "x", message: SERVER_TEXT } }));
     });
     await settle();
-    assert.equal(text(banner(app.container)!), "Não foi possível concluir agora. Tente de novo.");
+    assertPanel(app.container, "error", "Serviço indisponível", "Não foi possível concluir agora. Tente de novo.");
     assert.ok(form(app.container), "o formulário fica");
     assert.equal(read(byName(app.container, "next")!, "value") ?? byName(app.container, "next")!.value, NEXT, "o valor digitado fica");
   });
@@ -611,7 +620,110 @@ test("T-13 · CA-13: paginas do link abrem sem sessao, com estados e aparencia A
   openLink(`#t=${TOKEN}`);
   await withApp("/reset-password", async (app) => {
     await fillAndSubmit(app.container, NEXT);
-    assert.equal(text(banner(app.container)!), "Não foi possível concluir agora. Tente de novo.");
+    assertPanel(app.container, "error", "Serviço indisponível", "Não foi possível concluir agora. Tente de novo.");
     assert.ok(form(app.container));
   });
+});
+
+test("T-13 · CA-13: carregando mostra o esqueleto e o cabecalho e do padrao nas duas paginas", async () => {
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const { AccountLinkPage } = await import("../src/pages/AccountLinkPage");
+  for (const [kind, title] of [
+    ["invitation", "Crie sua senha"],
+    ["recovery", "Crie uma nova senha"],
+  ] as const) {
+    // Sem efeitos (1ª pintura): o fragmento ainda não foi lido, então não há formulário nem ficha de link.
+    const html = renderToStaticMarkup(h(MemoryRouter, null, h(AccountLinkPage, { kind })));
+    assert.match(html, /class="ui-skeleton" aria-busy="true"/);
+    assert.equal(html.includes("<form"), false);
+    assert.equal(html.includes("data-state"), false);
+    assert.match(html, /class="pat-page-header"/);
+    assert.match(html, new RegExp(`<h1[^>]*><span id="al-tit">${title}</span></h1>`));
+  }
+});
+
+test("T-13 · CA-13: depois da falha, tentar de novo tira a ficha de erro e conclui com a mesma senha", async () => {
+  stubFetch({ "POST /auth/password-recovery/complete": () => json(503, {}) });
+  openLink(`#t=${TOKEN}`);
+  await withApp("/reset-password", async (app) => {
+    assert.equal(app.html().includes("ui-skeleton"), false, "link lido: o esqueleto sai");
+    await fillAndSubmit(app.container, NEXT);
+    assertPanel(app.container, "error", "Serviço indisponível", "Não foi possível concluir agora. Tente de novo.");
+    const pending = deferred<Response>();
+    stubFetch({ "POST /auth/password-recovery/complete": () => pending.promise });
+    await submit(app.container);
+    assertNoPanel(app.container);
+    await act(async () => {
+      pending.resolve(json(200, { data: { password_changed: true, revoked_sessions: 0 } }));
+    });
+    await settle();
+    assert.deepEqual(calls[0]!.body, { token: TOKEN, password: NEXT });
+    assert.equal(app.path(), "/login");
+  });
+});
+
+// =============================== B-06 — link novo na mesma aba ===============================
+
+/** O navegador troca só o fragmento da página aberta: a URL muda e sai um `hashchange`, sem recarregar. */
+async function openLinkInSameTab(hash: string) {
+  openLink(hash);
+  await act(async () => {
+    dom.win.dispatchEvent({ type: "hashchange" });
+  });
+  await settle();
+}
+
+test("T-11/T-12 · B-06: link novo na mesma aba e relido, sai da barra e troca o token em uso", async () => {
+  const NEW_TOKEN = "TOKEN-NOVO-456";
+  for (const [path, key] of [
+    ["/accept-invitation", "POST /auth/invitations/accept"],
+    ["/reset-password", "POST /auth/password-recovery/complete"],
+  ] as const) {
+    // Página aberta sem o código, e depois o link certo.
+    stubFetch({ [key]: linkError("invalid_or_expired_token") });
+    openLink("");
+    await withStrictApp(path, async (app) => {
+      assert.equal(form(app.container), undefined);
+      await openLinkInSameTab(`#t=${TOKEN}`);
+      assert.equal(dom.win.location.hash, "", "o token saiu da barra de endereço");
+      assert.deepEqual(historyCalls, ["/"], "a entrada nova do histórico foi trocada, uma vez só");
+      assertNoPanel(app.container);
+      assert.ok(form(app.container), "o formulário aparece");
+      assert.deepEqual(calls, []);
+
+      // Link recusado, e depois um link novo: vale o token novo, com o formulário do zero.
+      await fillAndSubmit(app.container, NEXT);
+      assert.ok(byAttr(app.container, "data-state", "forbidden"));
+      stubFetch({ [key]: () => json(200, { data: {} }) });
+      await openLinkInSameTab(`#t=${NEW_TOKEN}`);
+      assertNoPanel(app.container);
+      assert.equal(byName(app.container, "next")!.value ?? "", "", "a senha digitada para o outro link não fica");
+      await fillAndSubmit(app.container, NEXT);
+      assert.deepEqual(calls[0]!.body, { token: NEW_TOKEN, password: NEXT });
+      assert.equal(calls[0]!.hashAtCall, "");
+      assert.equal(app.path(), "/login");
+    });
+  }
+});
+
+test("T-11 · B-06: a resposta do link anterior nao mexe no link novo", async () => {
+  for (const late of [linkError("invalid_or_expired_token"), () => json(200, { data: {} })]) {
+    const pending = deferred<Response>();
+    stubFetch({ "POST /auth/invitations/accept": () => pending.promise });
+    openLink(`#t=${TOKEN}`);
+    await withApp("/accept-invitation", async (app) => {
+      await fillAndSubmit(app.container, NEXT);
+      await openLinkInSameTab("#t=TOKEN-NOVO-456");
+      await act(async () => {
+        pending.resolve(late() as Response);
+      });
+      await settle();
+      assert.equal(app.path(), "/accept-invitation");
+      assertNoPanel(app.container);
+      stubFetch({ "POST /auth/invitations/accept": () => json(200, { data: {} }) });
+      await fillAndSubmit(app.container, NEXT);
+      assert.deepEqual(calls.map((call) => call.body), [{ token: "TOKEN-NOVO-456", password: NEXT }]);
+      assert.equal(app.path(), "/login");
+    });
+  }
 });
