@@ -6407,10 +6407,17 @@ model DailyAccrualRun {
   id              String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id       String    @db.Uuid
   run_date        DateTime  @db.Date // data LÓGICA do sweep (≠ refDate por processo, que usa o TZ do pátio)
-  status          String    @default("running") // running|completed|failed (app-validado)
+  status          String    @default("running") // running|partial|completed|failed (app-validado)
   processed_count Int       @default(0) // processos examinados
   accrued_count   Int       @default(0) // diárias criadas
   error_count     Int       @default(0) // fail-closed (sem tarifa / sem serviço-diária)
+  // B-GRV-VARREDURA-DIARIA-500 — a volta percorre TODOS os processos em fatias; aqui fica de onde continuar.
+  cursor_process_id String?   @db.Uuid // último processo visitado (marcador, sem chave estrangeira)
+  lease_token       String?   @db.Uuid // quem está com a volta
+  lease_until       DateTime? @db.Timestamptz(6) // até quando, no relógio do banco
+  last_progress_at  DateTime? @db.Timestamptz(6) // ordem de justiça entre organizações
+  remaining_count   Int? // processos que faltavam quando a volta parou
+  slice_count       Int       @default(0) // fatias da volta
   started_at      DateTime  @default(now()) @db.Timestamptz(6)
   finished_at     DateTime? @db.Timestamptz(6)
   created_at      DateTime  @default(now()) @db.Timestamptz(6)

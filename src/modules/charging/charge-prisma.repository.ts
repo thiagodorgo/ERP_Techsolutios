@@ -1,5 +1,6 @@
-import type { Prisma, PrismaClient } from "@prisma/client";
+import { Prisma, type PrismaClient } from "@prisma/client";
 
+import { acquireNamedLockExclusive } from "../../database/financial-period-lock.js";
 import { withTenantRls } from "../../database/rls.js";
 import { createPrismaRemovalCatalogResolver } from "../authority/authority-removal.repository.js";
 import { createFinancialUowContextForTx } from "../financial-uow/financial-uow-prisma.js";
@@ -25,11 +26,12 @@ import {
   chargeEventType,
   dailyUncoveredPeriodSeqs,
   type ChargeRepository,
-  type FinishRunInput,
+  type CheckpointRunInput,
+  type ClaimRunInput,
+  type ClaimRunResult,
   type ReconcileRemovalExitInput,
   type ReconcileRemovalExitResult,
   type RemovalExitTargetResolver,
-  type StartRunInput,
 } from "./charge.repository.js";
 import {
   ChargeError,
@@ -44,7 +46,6 @@ import {
   type CreateChargeWithItemInput,
   type CreateManualChargeInput,
   type CreateRemovalChargeInput,
-  type DailyAccrualRun,
   type EntryCompositionReceipt,
   type InsertManualSettlementInput,
   type ListChargesInput,
@@ -69,6 +70,29 @@ import {
 } from "./charge.types.js";
 
 type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
+
+type TakenRunRow = {
+  readonly id: string;
+  readonly cursor_process_id: string | null;
+  readonly processed_count: number;
+  readonly accrued_count: number;
+  readonly error_count: number;
+};
+
+// B-GRV-VARREDURA-DIARIA-500 — quem a volta de diárias visita. ÚNICO lugar do filtro: a página e a contagem do que falta
+// usam este mesmo fragmento.
+// Processos com t0 (entered_at) que ainda podem acumular diária: frozen_at NULL (ativa) OU congelado no ARREMATE
+// (AUCTIONED) — o freeze no arremate (B-LEG-M06-04 §2.2) é um T_stop REVERSÍVEL (a inadimplência descongela e volta
+// ao lote), então o processo permanece candidato; o frozen_at limita a varredura ao T_stop (RN-DIA-04). Congelamentos
+// terminais (liberação/reciclagem/encerramento) saem do sweep. O(processos ativos) por tenant.
+function accrualCandidateWhere(tenantId: string): Prisma.Sql {
+  return Prisma.sql`tenant_id = ${tenantId}::uuid AND entered_at IS NOT NULL AND (frozen_at IS NULL OR status = 'AUCTIONED')`;
+}
+
+// Só depois do cursor, na ordem do `id`, que nunca muda (a data de entrada pode ser corrigida no meio da volta).
+function afterCursor(afterId: string | undefined): Prisma.Sql {
+  return afterId ? Prisma.sql`AND id > ${afterId}::uuid` : Prisma.empty;
+}
 
 type LockedProcessRow = {
   readonly status: string;
@@ -750,38 +774,113 @@ export class PrismaChargeRepository implements ChargeRepository {
     };
   }
 
-  async listAccrualCandidates(tenantId: string, limit: number): Promise<readonly string[]> {
-    // Processos com t0 (entered_at) que ainda podem acumular diária: frozen_at NULL (ativa) OU congelado no ARREMATE
-    // (AUCTIONED) — o freeze no arremate (B-LEG-M06-04 §2.2) é um T_stop REVERSÍVEL (a inadimplência descongela e volta
-    // ao lote), então o processo permanece candidato; o frozen_at limita a varredura ao T_stop (RN-DIA-04). Congelamentos
-    // terminais (liberação/reciclagem/encerramento) saem do sweep. O(processos ativos) por tenant.
+  async listAccrualCandidates(tenantId: string, limit: number, afterId?: string): Promise<readonly string[]> {
     const rows = await this.client.$queryRaw<Array<{ id: string }>>`
       SELECT id FROM impound_processes
-      WHERE tenant_id = ${tenantId}::uuid AND entered_at IS NOT NULL AND (frozen_at IS NULL OR status = 'AUCTIONED')
-      ORDER BY entered_at ASC
+      WHERE ${accrualCandidateWhere(tenantId)} ${afterCursor(afterId)}
+      ORDER BY id ASC
       LIMIT ${limit}
     `;
     return rows.map((row) => row.id);
   }
 
-  async startRun(input: StartRunInput): Promise<DailyAccrualRun> {
-    const row = await this.client.dailyAccrualRun.create({
-      data: { tenant_id: input.tenantId, run_date: refDateToDb(input.runDate) as Date, status: "running" },
-    });
-    return mapRun(row);
+  async countAccrualCandidatesAfter(tenantId: string, afterId?: string): Promise<number> {
+    const [row] = await this.client.$queryRaw<Array<{ total: number }>>`
+      SELECT count(*)::int AS total FROM impound_processes
+      WHERE ${accrualCandidateWhere(tenantId)} ${afterCursor(afterId)}
+    `;
+    return row?.total ?? 0;
   }
 
-  async finishRun(input: FinishRunInput): Promise<void> {
-    await this.client.dailyAccrualRun.update({
-      where: { id: input.runId },
-      data: {
-        status: input.status,
-        processed_count: input.processedCount,
-        accrued_count: input.accruedCount,
-        error_count: input.errorCount,
-        finished_at: new Date(),
-      },
-    });
+  // Toma a volta da organização sob trava nominada (só esta transação curta). Prazos no relógio do BANCO:
+  // clock_timestamp(), porque now() é a hora do início da transação e a trava pode ter feito esperar.
+  async claimRun(input: ClaimRunInput): Promise<ClaimRunResult> {
+    await acquireNamedLockExclusive(this.client as Prisma.TransactionClient, `daily_accrual_run:${input.tenantId}`);
+    // `running` sem reserva é resto da versão anterior, que não gravava o ponto: fecha e começa outra.
+    await this.client.$executeRaw`
+      UPDATE daily_accrual_runs SET status = 'failed', finished_at = clock_timestamp()
+      WHERE tenant_id = ${input.tenantId}::uuid AND status = 'running' AND lease_token IS NULL
+    `;
+    // Tomada numa sentença só, com a situação e a reserva vencida no filtro: o ponto atrasado de quem estava com a volta
+    // (que não passa pela trava da organização) ou grava antes, e o filtro é reavaliado sobre a linha nova, ou não grava.
+    // A volta nunca recua. O RETURNING devolve o ponto da linha efetivamente tomada.
+    const [taken] = await this.client.$queryRaw<TakenRunRow[]>`
+      UPDATE daily_accrual_runs
+      SET status = 'running', lease_token = ${input.token}::uuid,
+          lease_until = clock_timestamp() + make_interval(secs => ${input.leaseMs / 1000}::double precision),
+          last_progress_at = clock_timestamp(), remaining_count = NULL, slice_count = slice_count + 1
+      WHERE tenant_id = ${input.tenantId}::uuid
+        AND id = (
+          SELECT id FROM daily_accrual_runs
+          WHERE tenant_id = ${input.tenantId}::uuid AND status IN ('running', 'partial')
+          ORDER BY started_at DESC, id DESC
+          LIMIT 1
+        )
+        AND status IN ('running', 'partial')
+        AND (lease_until IS NULL OR lease_until <= clock_timestamp())
+      RETURNING id, cursor_process_id, processed_count, accrued_count, error_count
+    `;
+    if (taken) {
+      return {
+        kind: "claimed",
+        runId: taken.id,
+        cursorProcessId: taken.cursor_process_id ?? undefined,
+        processedCount: taken.processed_count,
+        accruedCount: taken.accrued_count,
+        errorCount: taken.error_count,
+      };
+    }
+    // Zero linha tomada: ou alguém está com a volta aberta, ou não há volta aberta.
+    const [open] = await this.client.$queryRaw<Array<{ id: string }>>`
+      SELECT id FROM daily_accrual_runs
+      WHERE tenant_id = ${input.tenantId}::uuid AND status IN ('running', 'partial')
+      LIMIT 1
+    `;
+    if (open) return { kind: "busy" };
+    const [lastCompleted] = await this.client.$queryRaw<Array<{ too_recent: boolean }>>`
+      SELECT finished_at > clock_timestamp() - make_interval(secs => ${input.minIntervalMs / 1000}::double precision) AS too_recent
+      FROM daily_accrual_runs
+      WHERE tenant_id = ${input.tenantId}::uuid AND status = 'completed' AND finished_at IS NOT NULL
+      ORDER BY finished_at DESC
+      LIMIT 1
+    `;
+    if (lastCompleted?.too_recent) return { kind: "not_due" };
+    const [created] = await this.client.$queryRaw<Array<{ id: string }>>`
+      INSERT INTO daily_accrual_runs (tenant_id, run_date, status, lease_token, lease_until, last_progress_at, slice_count)
+      VALUES (${input.tenantId}::uuid, ${input.runDate}::date, 'running', ${input.token}::uuid,
+              clock_timestamp() + make_interval(secs => ${input.leaseMs / 1000}::double precision), clock_timestamp(), 1)
+      RETURNING id
+    `;
+    return { kind: "claimed", runId: created.id, processedCount: 0, accruedCount: 0, errorCount: 0 };
+  }
+
+  // O token no filtro é a prova de posse: outra passada tomou a volta ⇒ zero linha ⇒ `false`, sem gravar nada.
+  async checkpointRun(input: CheckpointRunInput): Promise<boolean> {
+    const open = input.status === "running";
+    const completed = input.status === "completed";
+    const affected = await this.client.$executeRaw`
+      UPDATE daily_accrual_runs
+      SET status = ${input.status},
+          cursor_process_id = ${input.cursorProcessId ?? null}::uuid,
+          processed_count = ${input.processedCount}::int,
+          accrued_count = ${input.accruedCount}::int,
+          error_count = ${input.errorCount}::int,
+          remaining_count = ${input.remainingCount ?? null}::int,
+          last_progress_at = clock_timestamp(),
+          lease_token = CASE WHEN ${open}::boolean THEN lease_token END,
+          lease_until = CASE WHEN ${open}::boolean
+            THEN clock_timestamp() + make_interval(secs => ${input.leaseMs / 1000}::double precision) END,
+          finished_at = CASE WHEN ${completed}::boolean THEN clock_timestamp() END
+      WHERE tenant_id = ${input.tenantId}::uuid AND id = ${input.runId}::uuid AND lease_token = ${input.token}::uuid
+    `;
+    return affected === 1;
+  }
+
+  async lastAccrualProgressAt(tenantId: string): Promise<Date | undefined> {
+    const [row] = await this.client.$queryRaw<Array<{ at: Date | null }>>`
+      SELECT max(last_progress_at) AS at FROM daily_accrual_runs WHERE tenant_id = ${tenantId}::uuid
+    `;
+    return row?.at ?? undefined;
   }
 
   // SELECT ... FOR UPDATE do processo — serializa appends concorrentes no MESMO processo (anti-corrida da cadeia).
@@ -987,16 +1086,24 @@ export class RlsPrismaChargeRepository implements ChargeRepository {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaChargeRepository(tx).loadAccrualContext(tenantId, processId));
   }
 
-  listAccrualCandidates(tenantId: string, limit: number): Promise<readonly string[]> {
-    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaChargeRepository(tx).listAccrualCandidates(tenantId, limit));
+  listAccrualCandidates(tenantId: string, limit: number, afterId?: string): Promise<readonly string[]> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaChargeRepository(tx).listAccrualCandidates(tenantId, limit, afterId));
   }
 
-  startRun(input: StartRunInput): Promise<DailyAccrualRun> {
-    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaChargeRepository(tx).startRun(input));
+  countAccrualCandidatesAfter(tenantId: string, afterId?: string): Promise<number> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaChargeRepository(tx).countAccrualCandidatesAfter(tenantId, afterId));
   }
 
-  finishRun(input: FinishRunInput): Promise<void> {
-    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaChargeRepository(tx).finishRun(input));
+  claimRun(input: ClaimRunInput): Promise<ClaimRunResult> {
+    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaChargeRepository(tx).claimRun(input));
+  }
+
+  checkpointRun(input: CheckpointRunInput): Promise<boolean> {
+    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaChargeRepository(tx).checkpointRun(input));
+  }
+
+  lastAccrualProgressAt(tenantId: string): Promise<Date | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaChargeRepository(tx).lastAccrualProgressAt(tenantId));
   }
 }
 
@@ -1126,34 +1233,6 @@ function mapCharge(record: ChargeRecord): ProcessCharge {
     updatedBy: record.updated_by ?? undefined,
     createdAt: record.created_at,
     updatedAt: record.updated_at,
-  };
-}
-
-type RunRecord = {
-  readonly id: string;
-  readonly tenant_id: string;
-  readonly run_date: Date;
-  readonly status: string;
-  readonly processed_count: number;
-  readonly accrued_count: number;
-  readonly error_count: number;
-  readonly started_at: Date;
-  readonly finished_at: Date | null;
-  readonly created_at: Date;
-};
-
-function mapRun(record: RunRecord): DailyAccrualRun {
-  return {
-    id: record.id,
-    tenantId: record.tenant_id,
-    runDate: dbDateToStr(record.run_date),
-    status: record.status as DailyAccrualRun["status"],
-    processedCount: record.processed_count,
-    accruedCount: record.accrued_count,
-    errorCount: record.error_count,
-    startedAt: record.started_at,
-    finishedAt: record.finished_at ?? undefined,
-    createdAt: record.created_at,
   };
 }
 
