@@ -1,4 +1,4 @@
-// B-LEG-M06-05a — drill da migração 20261221210000_auction_pickup, em base própria criada e destruída pelo teste.
+// B-LEG-M06-05a — drill da migração 20261222093000_auction_pickup, em base própria criada e destruída pelo teste.
 // T-A16 catálogo por nome e definição integral (constraints, índices, policies FORCE RLS, triggers) · T-A17 aplica,
 // desfaz pelo rodapé de rollback do próprio arquivo, reaplica e confere o mesmo catálogo · T-A18 o par AUCTION_PICKUP /
 // AUCTION_WINNER no CHECK de process_exits · T-A38 (parte sem ordem judicial) uma raiz, uma sucessora, motivo sem só
@@ -15,7 +15,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const migration = "20261221210000_auction_pickup";
+const migration = "20261222093000_auction_pickup";
 const sql = readFileSync(path.join(root, "prisma", "migrations", migration, "migration.sql"), "utf8");
 const connectionString = process.env.DATABASE_URL;
 const TABLES = ["auction_pickup_authorizations", "auction_pickup_authorization_revocations", "auction_pickups", "process_exits"] as const;
@@ -67,7 +67,7 @@ if (!connectionString) {
     assert.ok(message.includes(name), `${label}: esperava ${state} em ${name}; veio: ${message.slice(0, 300)}`);
   }
 
-  test("T-A16 / T-A17 / T-A18 / T-A38 — drill da migração 20261221210000_auction_pickup", async () => {
+  test("T-A16 / T-A17 / T-A18 / T-A38 — drill da migração 20261222093000_auction_pickup", async () => {
     const databaseName = `m0605a_${randomUUID().replaceAll("-", "").slice(0, 12)}`;
     const target = new URL(connectionString);
     target.pathname = `/${databaseName}`;

@@ -617,6 +617,20 @@ if (!connectionString) {
       await assert.rejects(() => service.replacePickupAuthorization(replacer, ctx.processId, first.authorization.id, body), /falha injetada depois da trilha/);
     });
     assert.deepEqual(await snapshot(ctx.tenantId), before, "(2) fotografia inteira idêntica");
+    // (3) a própria gravação da trilha falha: sem trilha não há correção (o erro não pode ser engolido)
+    await withPatched("replacePickupAuthorizationAtomic", (original) => async function (this: unknown, ...args: unknown[]) {
+      const repository = this as { client: Record<string, unknown> };
+      const client = repository.client;
+      repository.client = new Proxy(client, {
+        get: (target, key) => key === "auditLog"
+          ? { create: async () => { throw new Error("falha injetada na trilha"); } }
+          : Reflect.get(target, key),
+      });
+      return original.apply(this, args);
+    }, async () => {
+      await assert.rejects(() => service.replacePickupAuthorization(replacer, ctx.processId, first.authorization.id, body), /falha injetada na trilha/);
+    });
+    assert.deepEqual(await snapshot(ctx.tenantId), before, "(3) fotografia inteira idêntica");
     const ok = await service.replacePickupAuthorization(replacer, ctx.processId, first.authorization.id, body);
     assert.equal(ok.created, true, "sem falha = 201");
   });

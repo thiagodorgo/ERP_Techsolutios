@@ -305,10 +305,10 @@ if (!connectionString) {
       MIGRATION,
     )) as Array<{ n: number }>;
     assert.equal(n, 1, `a migracao ${MIGRATION} nao foi aplicada`);
-    // B-LEG-M06-05a: a migracao posterior `20261221210000_auction_pickup` alarga os CHECKs de process_exits e pendura
+    // B-LEG-M06-05a: a migracao posterior `20261222093000_auction_pickup` alarga os CHECKs de process_exits e pendura
     // auction_pickups nela. Este drill mede o contrato do M01: desfaz antes a migracao posterior pelo rodape de
     // rollback do proprio arquivo dela (o drill dela, `b-leg-m06-05-auction-pickup-migration-drill-db`, cobre o resto).
-    await db.$executeRawUnsafe(`BEGIN;\n${laterRollback("20261221210000_auction_pickup")}\nCOMMIT;`);
+    await db.$executeRawUnsafe(`BEGIN;\n${laterRollback("20261222093000_auction_pickup")}\nCOMMIT;`);
     assert.deepEqual(await catalog(db), CHEIO, "o catalogo do B-LEG-M01-01a");
   });
 
