@@ -26,6 +26,11 @@ const CONTACT_FIELDS: readonly { readonly key: RecipientContactKey; readonly lab
   { key: "recipientPostalCode", label: "CEP", maxLength: 9 },
   { key: "releaseDateInformed", label: "Data da liberação informada", type: "date", helper: "Hoje ou antes." },
 ];
+// Escolhas e contato sem a moldura do navegador; pessoa e nota lado a lado quando cabem.
+const group: CSSProperties = { border: 0, margin: 0, padding: 0, minWidth: 0 };
+const groupTitle: CSSProperties = { padding: 0, marginBottom: "var(--space-4)", fontSize: "var(--text-sm)", fontWeight: 700, color: "var(--text-secondary)" };
+const choice: CSSProperties = { display: "flex", alignItems: "center", gap: "var(--space-8)", minHeight: 32, fontSize: "var(--text-sm)", cursor: "pointer" };
+const choiceGrid: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))", gap: "var(--space-12)" };
 const contactGrid: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: "var(--space-10)", alignItems: "start" };
 
 export function DossieLiberacao({
@@ -152,24 +157,26 @@ export function DossieLiberacao({
 
       {canProcess ? (
         <div style={{ display: "flex", flexDirection: "column", gap: 10, marginBottom: 8 }}>
-          <fieldset>
-            <legend>Escolha a pessoa que retira</legend>
+          <div style={choiceGrid}>
+          <fieldset style={group}>
+            <legend style={groupTitle}>Escolha a pessoa que retira</legend>
             {people.loading ? <p>Carregando pessoas…</p> : null}
             {people.denied ? <p>Acesso não permitido às pessoas deste processo.</p> : null}
             {people.error ? <p role="alert">{people.error} <Button type="button" variant="secondary" onClick={() => void people.reload()}>Tentar novamente</Button></p> : null}
             {people.stale ? <Alert title="Dados desatualizados" tone="warning">Atualize as pessoas antes de salvar a retirada. <Button type="button" variant="secondary" onClick={() => void people.reload()}>Tentar novamente</Button></Alert> : null}
-            {eligible.map((person) => <label key={person.id} className="ui-field"><input type="radio" name="recipient-party" checked={selectedPartyId === person.partyId} onChange={() => choosePerson(person.partyId)} /> {person.roleLabel} · {person.snapshot.displayName}</label>)}
+            {eligible.map((person) => <label key={person.id} style={choice}><input type="radio" name="recipient-party" checked={selectedPartyId === person.partyId} onChange={() => choosePerson(person.partyId)} /> {person.roleLabel} · {person.snapshot.displayName}</label>)}
             {eligible.length === 0 ? <p>Registre a pessoa no cartão Pessoas do processo antes de indicar quem retira.</p> : null}
           </fieldset>
-          <fieldset>
-            <legend>Quem recebe a nota</legend>
-            {invoiceRoles.map((role) => <label key={role} className="ui-field"><input type="radio" name="invoice-recipient" checked={invoiceRecipient === role} onChange={() => setInvoiceRecipient(role)} /> {role === "OWNER" ? "Proprietário" : role === "ATTORNEY" ? "Procurador" : "Condutor"}</label>)}
+          <fieldset style={group}>
+            <legend style={groupTitle}>Quem recebe a nota</legend>
+            {invoiceRoles.map((role) => <label key={role} style={choice}><input type="radio" name="invoice-recipient" checked={invoiceRecipient === role} onChange={() => setInvoiceRecipient(role)} /> {role === "OWNER" ? "Proprietário" : role === "ATTORNEY" ? "Procurador" : "Condutor"}</label>)}
             {invoiceRoles.length === 0 ? <p>Nenhuma pessoa ativa apta a receber a nota.</p> : null}
           </fieldset>
+          </div>
           {selected && thirdParty ? <label className="ui-field" htmlFor="release-recipient-authorization"><span>Autorização do terceiro *</span><input id="release-recipient-authorization" className="ui-input" value={authorization} onChange={(event) => setAuthorization(event.target.value)} /></label> : null}
           {selected?.role === "ATTORNEY" ? <p>Procurador: confira a referência da procuração no cadastro da pessoa antes de salvar.</p> : null}
-          <fieldset>
-            <legend>Contato de quem retira</legend>
+          <fieldset style={group}>
+            <legend style={groupTitle}>Contato de quem retira</legend>
             {personChanged ? <p>Em branco, valem o telefone e o endereço do cadastro desta pessoa.</p> : null}
             {!personChanged && !canReadPersonal && contactOnFile ? <p>Telefone e rua já informados. Você não vê os dados gravados: preencha só o que for mudar.</p> : null}
             <div style={contactGrid}>
@@ -190,7 +197,7 @@ export function DossieLiberacao({
               ))}
             </div>
           </fieldset>
-          {selected ? <p>Quem retira: {selected.snapshot.displayName} · {selected.snapshot.document ?? "documento não informado"}</p> : null}
+          {selected ? <p style={{ margin: 0, fontSize: "var(--text-sm)", color: "var(--text-secondary)" }}>Quem retira: {selected.snapshot.displayName} · {selected.snapshot.document ?? "documento não informado"}</p> : null}
           <div style={{ display: "flex", justifyContent: "flex-end" }}>
             <Button
               type="button"
@@ -220,7 +227,7 @@ export function DossieLiberacao({
               return (
               <div key={check.id} style={checkRow} role="listitem" aria-busy={saving || undefined}>
                 <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-                  <span style={{ fontSize: 14, color: "#0F172A" }}>
+                  <span style={{ display: "inline-flex", flexWrap: "wrap", alignItems: "center", gap: "var(--space-8)", fontSize: 14, color: "#0F172A" }}>
                     {check.label}
                     {check.required ? <Badge tone="warning">Obrigatório</Badge> : null}
                     {automatic ? <Badge tone="info">Automático</Badge> : null}
