@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { StaleDataBanner } from "../../../../components/patterns/StaleDataBanner";
 import { StatePanel, StatePanelAction } from "../../../../components/patterns/StatePanel";
 import { Alert, Button, Card, Chip, EmptyState, Modal } from "../../../../components/ui";
-import { formatDateTime, groupPhotosBySet } from "../processes.adapter";
+import { formatDateTime } from "../processes.adapter";
 import type {
   InspectionCorrectionField,
   InspectionCorrectionInput,
@@ -17,6 +17,7 @@ import type {
   InspectionView,
   ProcessesApiContext,
 } from "../processes.types";
+import { formatOdometer, photoPositionLabel, signatureSentence } from "../recepcao.logic";
 import { useInspectionPhoto } from "../useInspectionPhoto";
 
 // Vistoria de recepção (LEITURA — art. 14 §1º). Dados do laudo + galeria de fotos AGRUPADA por conjunto (set) +
@@ -54,7 +55,7 @@ export function InspectionSection({ view, context = defaultContext }: { readonly
           {complete ? "Vistoria completa" : "Vistoria incompleta"}
         </Chip>
         <Chip tone={inspection.signatureStatus === "SIGNED" ? "success" : inspection.signatureStatus === "REFUSED" ? "warning" : "default"}>
-          {inspection.signatureStatusLabel}
+          {signatureSentence(inspection.signatureStatus)}
         </Chip>
         <span style={{ fontSize: 12, color: "#64748B" }}>Registrada em {formatDateTime(inspection.inspectedAt)}</span>
       </div>
@@ -64,7 +65,7 @@ export function InspectionSection({ view, context = defaultContext }: { readonly
         <Field label="Lataria" value={inspection.bodyworkState} />
         <Field label="Pintura" value={inspection.paintState} />
         <Field label="Pneus" value={inspection.tiresState} />
-        <Field label="Hodômetro (km)" value={inspection.odometerKm} />
+        <Field label="Hodômetro (km)" value={formatOdometer(inspection.odometerKm)} />
         <Field label="Objetos internos" value={inspection.internalObjects} />
         <Field label="Equipamentos ausentes" value={inspection.missingEquipment} />
         <Field label="Quem assinou" value={inspection.signerName} />
@@ -84,9 +85,14 @@ export function InspectionSection({ view, context = defaultContext }: { readonly
 
 /** Conjuntos fotográficos exigidos + galeria por conjunto (a mesma marcação de antes, agora reaproveitada pela aba com versões). */
 export function InspectionPhotoSets({ view, context = defaultContext }: { readonly view: NonNullable<InspectionView>; readonly context?: ProcessesApiContext }) {
-  const { photos, requiredSets } = view;
-  const groups = groupPhotosBySet(photos);
-  const setsWithPhotos = new Set(groups.map((group) => group.set));
+  const { photos, positions, requiredSets } = view;
+  // Agrupa pelo NOME da posição na etapa da foto: o mesmo código existe em mais de uma etapa.
+  const groups = new Map<string, InspectionPhotoItem[]>();
+  for (const photo of photos) {
+    const label = photoPositionLabel(positions, photo.position ?? photo.set, photo.stage);
+    groups.set(label, [...(groups.get(label) ?? []), photo]);
+  }
+  const setsWithPhotos = new Set(photos.filter((photo) => photo.stage === null || photo.stage === "ENTRY").map((photo) => photo.position ?? photo.set));
   return (
     <>
       {requiredSets.length > 0 ? (
@@ -96,7 +102,7 @@ export function InspectionPhotoSets({ view, context = defaultContext }: { readon
             {requiredSets.map((set) => (
               <div key={set} style={requiredSetRow}>
                 {setsWithPhotos.has(set) ? <CheckCircle2 size={14} color="#059669" aria-hidden /> : <Circle size={14} color="#D97706" aria-hidden />}
-                <span>{set}</span>
+                <span>{photoPositionLabel(positions, set)}</span>
                 <span style={{ color: "#94A3B8" }}>{setsWithPhotos.has(set) ? "registrado" : "pendente"}</span>
               </div>
             ))}
@@ -104,15 +110,15 @@ export function InspectionPhotoSets({ view, context = defaultContext }: { readon
         </div>
       ) : null}
 
-      {groups.length === 0 ? (
+      {groups.size === 0 ? (
         <p style={{ ...valueStyle, color: "#64748B", marginTop: 12 }}>Nenhuma foto de vistoria anexada.</p>
       ) : (
-        groups.map((group) => (
-          <div key={group.set}>
-            <div style={setTitle}>{`Conjunto ${group.set} · ${group.photos.length} ${group.photos.length === 1 ? "foto" : "fotos"}`}</div>
+        [...groups].map(([label, items]) => (
+          <div key={label}>
+            <div style={setTitle}>{`${label} · ${items.length} ${items.length === 1 ? "foto" : "fotos"}`}</div>
             <div style={galleryStyle}>
-              {group.photos.map((photo) => (
-                <InspectionPhoto key={photo.id} photo={photo} context={context} />
+              {items.map((photo) => (
+                <InspectionPhoto key={photo.id} photo={photo} label={label} context={context} />
               ))}
             </div>
           </div>
@@ -122,13 +128,13 @@ export function InspectionPhotoSets({ view, context = defaultContext }: { readon
   );
 }
 
-function InspectionPhoto({ photo, context }: { readonly photo: InspectionPhotoItem; readonly context: ProcessesApiContext }) {
+function InspectionPhoto({ photo, label, context }: { readonly photo: InspectionPhotoItem; readonly label: string; readonly context: ProcessesApiContext }) {
   const { state, retry } = useInspectionPhoto(photo.fileUrl, context);
   if (state.status === "loading") return <span role="status">Carregando foto…</span>;
   if (state.status === "error") return <div role="alert">{state.message} <Button variant="secondary" onClick={retry}>Tentar novamente</Button></div>;
   return (
-    <a href={state.url} target="_blank" rel="noreferrer" aria-label={`Abrir foto do conjunto ${photo.set}`}>
-      <img src={state.url} alt={`Foto da vistoria — conjunto ${photo.set}`} style={thumbStyle} loading="lazy" />
+    <a href={state.url} target="_blank" rel="noreferrer" aria-label={`Abrir foto: ${label}`}>
+      <img src={state.url} alt={`Foto da vistoria: ${label}`} style={thumbStyle} loading="lazy" />
     </a>
   );
 }
@@ -186,7 +192,7 @@ export function laudoText(laudo: InspectionLaudo, key: keyof InspectionLaudo): s
     const value = laudo[key];
     return value ? formatDateTime(value) : "—";
   }
-  const value = laudo[key];
+  const value = key === "odometerKm" ? formatOdometer(laudo.odometerKm) : laudo[key];
   return typeof value === "string" && value.trim() ? value.trim() : "—";
 }
 
