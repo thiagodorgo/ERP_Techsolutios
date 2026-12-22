@@ -8,6 +8,7 @@ import type {
   ProcessCharge,
   RegisterEntryCompositionResult,
   SettleResult,
+  SettlementReceiptListItem,
 } from "./charge.types.js";
 
 // Labels PT-BR (neutralidade white-label: "pátio/autoridade/órgão", NUNCA termo de público-alvo/"polícia").
@@ -157,6 +158,17 @@ export function toManualSettlementDto(result: ManualSettlementResult) {
       currency: receipt.currency,
       paidAt: receipt.paidAt,
     },
+  };
+}
+
+// B-LEG-M03-04d — linha da lista de recibos do processo. Allowlist fechada de 5 chaves, campo a campo.
+export function toSettlementReceiptListItemDto(item: SettlementReceiptListItem) {
+  return {
+    id: item.id,
+    paidAt: item.paidAt.toISOString(),
+    amount: item.amount,
+    currency: item.currency,
+    paymentMethod: item.paymentMethod, // SETTLEMENT_LIST_ALLOWLIST
   };
 }
 

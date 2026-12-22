@@ -156,6 +156,23 @@ export function createReleaseRouter(
       sendResult(response, await controller.returnFromRepair(request));
     }),
   );
+  // B-LEG-M01-06a — transporte da liberação (transportador terceiro + campos) e consulta do
+  // transportador autorizado. Ambas release:process; o escopo (pátio do ator) é assertado no
+  // service — processo fora do escopo devolve 404 uniforme, sem revelar placa/validade/existência.
+  router.post(
+    "/impound-processes/:processId/release/transport",
+    requirePermission(RELEASE_PERMISSIONS.process),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.setTransport(request));
+    }),
+  );
+  router.get(
+    "/impound-processes/:processId/release/carrier-check",
+    requirePermission(RELEASE_PERMISSIONS.process),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.carrierCheck(request));
+    }),
+  );
 
   return router;
 }

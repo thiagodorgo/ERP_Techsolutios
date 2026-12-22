@@ -86,6 +86,7 @@ export type CreateFinancialEntryInput = {
   readonly clientActionId?: string;
   readonly createdBy?: string;
   readonly updatedBy?: string;
+  readonly reserveAccount?: boolean;
 };
 
 // PATCH — editáveis: category/description. IMUTÁVEIS pós-create: amount/direction/account/occurred_at/

@@ -102,6 +102,30 @@ export class ReleaseController {
     return { body: { data: toImpoundReleaseDto(release, this.actorHasPersonalDataRead(actor)) } };
   }
 
+  // POST …/release/transport — B-LEG-M01-06a. §2.8: SÓ id/status no audit — a placa do
+  // transportador NUNCA entra em metadados de auditoria.
+  async setTransport(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const { release, carrierCheck } = await service.setTransport(actor, readRouteParam(request.params.processId), request.body ?? {});
+    await recordRequestAuditBestEffort(request, {
+      action: "release.transport_set",
+      resourceType: "impound_release",
+      resourceId: release.id,
+      outcome: "success",
+      severity: "info",
+      metadata: { status: release.status },
+    });
+    return { body: { data: { ...toImpoundReleaseDto(release, this.actorHasPersonalDataRead(actor)), carrierCheck } } };
+  }
+
+  // GET …/release/carrier-check — B-LEG-M01-06a. Leitura: SEM auditoria — a placa consultada nunca
+  // entra em log (§2.8).
+  async carrierCheck(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const view = await service.carrierCheck(actor, readRouteParam(request.params.processId), request.query as Record<string, unknown>);
+    return { body: { data: view } };
+  }
+
   async setRequirement(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const check = await service.setRequirement(actor, readRouteParam(request.params.processId), request.body ?? {});

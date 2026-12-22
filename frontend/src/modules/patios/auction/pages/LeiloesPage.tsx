@@ -8,6 +8,8 @@ import { useScreenAppearance } from "../../../appearance";
 import { cancelAuctionEvent, createAuctionEvent, getAuctionEvent, listAuctionLots, updateAuctionEvent } from "../auction.service";
 import type { FunnelQuery } from "../useAuctionEvents";
 import { useAuctionEvents } from "../useAuctionEvents";
+import { useAuctionReleased } from "../useAuctionReleased";
+import { AUCTION_RELEASED_PAGE_SIZE } from "../auction.service";
 import type {
   AuctionEventFilters,
   AuctionEventListItem,
@@ -38,7 +40,7 @@ type ModalState =
   | null;
 
 function readTab(raw: string | null): LeiloesTab {
-  return raw === "cancelados" || raw === "veiculos" ? raw : "ativos";
+  return raw === "cancelados" || raw === "veiculos" || raw === "liberados" ? raw : "ativos";
 }
 
 export function LeiloesPage() {
@@ -52,6 +54,7 @@ export function LeiloesPage() {
 
   const [filter, setFilter] = useState<ActiveFilter | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
+  const [releasedPage, setReleasedPage] = useState(1);
   const [detail, setDetail] = useState<OpenEventDetail | null>(null);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [modal, setModal] = useState<ModalState>(null);
@@ -76,13 +79,20 @@ export function LeiloesPage() {
   const { summary, events, eventsTotal, funnel, funnelProcesses, funnelProcessesTotal, status, loading, stale, lastUpdatedAt, canManage, context, refresh } = result;
   useAutoRefresh(refresh, { enabled: Boolean(context.tenantId) });
 
+  // A aba "Liberados por leilão" só consulta quando está ativa; a paginação é do servidor (20 por página).
+  const releasedResult = useAuctionReleased(tab === "liberados", releasedPage);
+  useEffect(() => {
+    // A lista encolheu e a página pedida ficou além do fim: volta à primeira.
+    if (tab === "liberados" && releasedPage > 1 && !releasedResult.loading && releasedResult.status === "ready" && releasedResult.rows.length === 0 && releasedResult.total > 0) setReleasedPage(1);
+  }, [tab, releasedPage, releasedResult.loading, releasedResult.status, releasedResult.rows.length, releasedResult.total]);
+
   const now = new Date();
   const today = summary?.today || todayInSaoPaulo(now);
 
   // O detalhe do leilão (trilha + lote) é buscado ao abrir a linha de UM leilão (não na aba do funil, cuja linha
   // mostra o processo). Troca de aba ou de leilão aberto refaz; a falha deixa o detalhe vazio, sem derrubar a tela.
   useEffect(() => {
-    if (!openId || tab === "veiculos") {
+    if (!openId || tab === "veiculos" || tab === "liberados") {
       setDetail(null);
       return;
     }
@@ -121,6 +131,7 @@ export function LeiloesPage() {
     (next: LeiloesTab) => {
       setOpenId(null);
       setFilter(null);
+      setReleasedPage(1);
       writeParams((params) => {
         if (next === "ativos") params.delete("aba");
         else params.set("aba", next);
@@ -235,6 +246,21 @@ export function LeiloesPage() {
     funnel,
     funnelProcesses,
     funnelProcessesTotal,
+    released: {
+      rows: releasedResult.rows,
+      total: releasedResult.total,
+      page: releasedPage,
+      pageSize: AUCTION_RELEASED_PAGE_SIZE,
+      status: releasedResult.status,
+      loading: releasedResult.loading,
+      stale: releasedResult.stale,
+      lastUpdatedAt: releasedResult.lastUpdatedAt,
+      onPage: (next) => {
+        setOpenId(null);
+        setReleasedPage(Math.max(1, next));
+      },
+      onRetry: () => void releasedResult.refresh(),
+    },
     today,
     now,
     tab,

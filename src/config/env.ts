@@ -207,10 +207,22 @@ function isRedisHostRefusedInProduction(hostname: string): boolean {
   return parsed.kind === "malformed";
 }
 
+function isRealCivilDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const [year, month, day] = value.split("-").map(Number) as [number, number, number];
+  const reconstructed = new Date(Date.UTC(year, month - 1, day));
+  return (
+    reconstructed.getUTCFullYear() === year &&
+    reconstructed.getUTCMonth() === month - 1 &&
+    reconstructed.getUTCDate() === day
+  );
+}
+
 export const envSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   PORT: z.coerce.number().int().positive().default(3000),
   LOG_LEVEL: z.string().default("info"),
+  LEGACY_M14_CUTOVER_DATE: z.string().trim().refine(isRealCivilDate, "Data civil inválida.").optional(),
   // P-SAN-CORS (Ω-INFRA-3) — allowlist de origens (CSV). Vazio = permissivo (reflete a origem da
   // requisição) em dev/test; em PRODUÇÃO o gate abaixo exige allowlist explícita sem curinga.
   CORS_ORIGIN: z.string().trim().default(""),

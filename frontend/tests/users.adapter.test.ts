@@ -199,6 +199,6 @@ test("TB-15 frase fixa do perfil nao atribuivel", async () => {
 
   assert.equal(feedback.reason, "role_not_assignable");
   assert.equal(feedback.field, "roles");
-  assert.equal(feedback.message, "Só o administrador da organização pode dar este perfil.");
+  assert.equal(feedback.message, "Você não pode dar este perfil. Peça ao administrador da organização.");
   assert.ok(!feedback.message.includes("Role is not assignable"), "não ecoa a mensagem crua do servidor");
 });

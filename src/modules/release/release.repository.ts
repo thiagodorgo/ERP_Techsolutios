@@ -15,27 +15,33 @@ import {
   type LegacyBilledPeriodResult,
   unconfirmedError,
 } from "./release-legacy-billed-period.js";
+import { authorizationDayOf, isAuthorizationExpired } from "../provider-vehicles/provider-vehicle-authorization-day.js";
 import {
   ReleaseError,
   type ApproveReleaseInput,
+  type CarrierResolution,
   type ConsumeReleaseInput,
   type ExitForRepairInput,
   type ImpoundRelease,
   type ReleaseRequirementCheck,
   type ReleaseView,
   type RequirementSnapshot,
+  type RecipientContactFields,
   type ReleaseAuthorityReversal,
   type ReturnFromRepairInput,
   type RevertReleaseInput,
   type SetRecipientInput,
   type SetRequirementCheckInput,
+  type SetTransportInput,
   type StartForRepairInput,
   type StartReleaseInput,
 } from "./release.types.js";
 
 // Deps compostas (release DEPENDE de impound+yard; jamais o contrário). Só os métodos usados — sem acoplar o resto.
 export type ReleaseImpoundDep = Pick<ImpoundRepository, "findProcessById" | "applyTransition">;
-export type ReleaseYardDep = Pick<YardRepository, "listSpotsByYard" | "vacate">;
+// B-LEG-M01-06a (E3 espelho): findYardById entra no dep para RE-LER o fuso do pátio na rechecagem do consume.
+// Aditivo ao Pick — todo chamador passa o repo de pátios em memória completo (que implementa findYardById).
+export type ReleaseYardDep = Pick<YardRepository, "listSpotsByYard" | "vacate" | "findYardById">;
 
 export interface ReleaseRepository {
   // Requisitos do perfil (para o SNAPSHOT no start — I9). Prisma lê jurisdiction_profiles; InMemory injeta por teste.
@@ -44,11 +50,22 @@ export interface ReleaseRepository {
   getActiveReleaseView(tenantId: string, processId: string): Promise<ReleaseView | undefined>;
   hasActiveRelease(tenantId: string, processId: string): Promise<boolean>;
   findReleaseById(tenantId: string, releaseId: string): Promise<ImpoundRelease | undefined>;
+  // B-LEG-M01-06a — última liberação do processo INDEPENDENTE do status (inclui COMPLETED pós-consume):
+  // setTransport pela rota precisa do releaseId para o repositório emitir o 409 release_completed (T-01),
+  // e getActiveReleaseView só resolve liberação ATIVA.
+  findLatestReleaseByProcess(tenantId: string, processId: string): Promise<ImpoundRelease | undefined>;
   findReversalByClientAction(tenantId: string, actorUserId: string, clientActionId: string): Promise<ReleaseAuthorityReversal | undefined>;
   // Salto A ATÔMICO: cria a liberação (IN_PROGRESS) + snapshot dos checks + transiciona o processo
   // (ACTIVE_CUSTODY→RELEASE_IN_PROGRESS, setFrozenAt=T_stop) + STATUS_CHANGE na cadeia — tudo numa operação.
   startReleaseAtomic(input: StartReleaseInput): Promise<ReleaseView>;
   setRecipient(input: SetRecipientInput): Promise<ImpoundRelease>;
+  // B-LEG-M01-06a — POST …/release/transport: sobrescreve modo e placa no release ATIVO. Após o consume → 409
+  // release_completed (T-01). O repositório só GRAVA; THIRD_PARTY sem placa (422) é regra do service.
+  setTransport(input: SetTransportInput): Promise<ImpoundRelease>;
+  // B-LEG-M01-06a — resolução do transportador autorizado: provider_vehicles pelo tenant do ATOR + placa
+  // normalizada + is_active=true; vale a linha de DIA mais distante; reboque sem data não está autorizado.
+  // A validade é um dia, comparado com o "hoje" do fuso do pátio (CA-12). `plate` chega já normalizada pelo chamador.
+  findAuthorizedCarrier(tenantId: string, plate: string, now: Date, timezone: string): Promise<CarrierResolution>;
   setRequirementCheck(input: SetRequirementCheckInput): Promise<ReleaseRequirementCheck>;
   approve(input: ApproveReleaseInput): Promise<ImpoundRelease>;
   // Salto B ATÔMICO: RE-VERIFICA o gate I5 sob lock + append RELEASE + status=RELEASED + release COMPLETED + vacate.
@@ -67,6 +84,63 @@ export interface ReleaseRepository {
 }
 
 const ACTIVE_STATUSES = new Set(["IN_PROGRESS", "AUTHORIZED"]);
+
+// B-LEG-M01-06a — store em memória das linhas de provider_vehicles usadas na resolução do transportador.
+// Não existe singleton aproveitável: InMemoryProviderVehicleRepository mantém Map privado e o findByPlate
+// dele exige supplierId. A injeção segue o padrão setMemoryReleaseTermAccessScopesForTests
+// (release.service.ts). O literal de filtro M4/M12 vive em findAuthorizedCarrier, EXATAMENTE UMA vez.
+export type MemoryReleaseCarrierVehicleRow = {
+  readonly tenantId: string;
+  readonly id: string;
+  readonly plate: string; // já normalizada (maiúscula, sem pontuação) — o chamador normaliza via parseCarrierPlate
+  readonly isActive: boolean;
+  readonly authorizedUntil?: Date | null;
+};
+
+let memoryReleaseCarrierVehicles: readonly MemoryReleaseCarrierVehicleRow[] = [];
+
+export function setMemoryReleaseCarrierVehiclesForTests(rows: readonly MemoryReleaseCarrierVehicleRow[]): void {
+  memoryReleaseCarrierVehicles = rows;
+}
+
+// B-LEG-M01-06a (EM-M0106-VALIDADE-DIA-2112) — escolha do transportador entre as linhas ativas da placa e validade por
+// DIA no fuso do pátio. Função pura usada pelos DOIS repositórios: a conta existe uma vez só.
+const NO_AUTHORIZATION_DAY = "";
+type CarrierRow = { readonly id: string; readonly authorizedUntil?: Date | null };
+const carrierDay = (row: CarrierRow): string => (row.authorizedUntil ? authorizationDayOf(row.authorizedUntil) : NO_AUTHORIZATION_DAY);
+
+export function resolveCarrierFromRows(rows: readonly CarrierRow[], now: Date, timezone: string): CarrierResolution {
+  if (rows.length === 0) return { registered: false, authorized: false, denial: "not_registered", vehicleId: null, authorizedUntil: null };
+  const selected = rows.reduce((best, row) => (carrierDay(row) > carrierDay(best) ? row : best));
+  if (!selected.authorizedUntil) {
+    return { registered: true, authorized: false, denial: "authorization_missing", vehicleId: selected.id, authorizedUntil: null };
+  }
+  const authorized = !isAuthorizationExpired(selected.authorizedUntil, now, timezone);
+  return { registered: true, authorized, denial: authorized ? null : "authorization_expired", vehicleId: selected.id, authorizedUntil: selected.authorizedUntil };
+}
+
+export function assertCarrierAuthorized(carrier: CarrierResolution): void {
+  if (carrier.authorized) return;
+  if (carrier.denial === "authorization_missing") {
+    throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "carrier_authorization_missing", "Reboque sem autorização cadastrada");
+  }
+  if (carrier.denial === "authorization_expired") {
+    throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "carrier_authorization_expired", "Autorização do transportador vencida");
+  }
+  throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "carrier_not_registered", "Transportador não autorizado");
+}
+
+const CONTACT_FIELDS = [
+  "recipientPhone", "recipientPostalCode", "recipientStreet", "recipientNumber",
+  "recipientComplement", "recipientNeighborhood", "recipientCity", "recipientState",
+] as const satisfies ReadonlyArray<keyof RecipientContactFields>;
+
+// undefined mantém o gravado; null apaga (espelho do compact + update do Prisma).
+function patchContacts(current: Partial<ImpoundRelease>, input: RecipientContactFields): Pick<ImpoundRelease, (typeof CONTACT_FIELDS)[number]> {
+  return Object.fromEntries(
+    CONTACT_FIELDS.map((field) => [field, input[field] === undefined ? current[field] : input[field] ?? undefined]),
+  );
+}
 
 // InMemory (espelha a lógica do Prisma repo 1:1; a corrida/atomicidade REAL roda no teste DB-gated). Compõe o
 // impound repo de MEMÓRIA (ler o processo + transicionar/encadear a cadeia) e o yard repo de MEMÓRIA (vacate da
@@ -129,6 +203,15 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
 
   async findReleaseById(tenantId: string, releaseId: string): Promise<ImpoundRelease | undefined> {
     return this.releases.find((item) => item.tenantId === tenantId && item.id === releaseId);
+  }
+
+  async findLatestReleaseByProcess(tenantId: string, processId: string): Promise<ImpoundRelease | undefined> {
+    // Varredura de trás para frente: this.releases é append-only, então a última ocorrência é a mais nova.
+    for (let index = this.releases.length - 1; index >= 0; index -= 1) {
+      const item = this.releases[index];
+      if (item && item.tenantId === tenantId && item.processId === processId) return item;
+    }
+    return undefined;
   }
 
   async startReleaseAtomic(input: StartReleaseInput): Promise<ReleaseView> {
@@ -220,11 +303,49 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
       recipientRelationship: input.recipientRelationship ?? current.recipientRelationship,
       recipientPartyId: input.recipientPartyId ?? current.recipientPartyId,
       invoiceRecipientRole: input.invoiceRecipientRole ?? current.invoiceRecipientRole,
+      // B-LEG-M01-06a — contato do retirador (EM-M01-06a A): o service pré-preenche dos contatos PHONE/ADDRESS
+      // correntes da Party; body explícito vence o pré-preenchimento (T-10); null apaga o da pessoa anterior.
+      releaseDateInformed: input.releaseDateInformed ?? current.releaseDateInformed,
+      ...patchContacts(current, input),
       updatedBy: input.actorId ?? current.updatedBy,
       updatedAt: new Date(),
     };
     this.releases[index] = updated;
     return updated;
+  }
+
+  async setTransport(input: SetTransportInput): Promise<ImpoundRelease> {
+    // Checagem própria de status (NÃO usa requireActiveIndex): T-01 exige 409 release_completed após o
+    // consume, e requireActiveIndex lança release_not_active para qualquer não-ATIVO.
+    const index = this.releases.findIndex((item) => item.tenantId === input.tenantId && item.id === input.releaseId);
+    if (index < 0) {
+      throw new ReleaseError(404, "RELEASE_NOT_FOUND", "release_not_found", "The release was not found for this tenant.");
+    }
+    const current = this.releases[index];
+    if (current.status === "COMPLETED") {
+      throw new ReleaseError(409, "RELEASE_CONFLICT", "release_completed", "The release is already completed.");
+    }
+    if (!ACTIVE_STATUSES.has(current.status)) {
+      throw new ReleaseError(409, "RELEASE_CONFLICT", "release_not_active", "The release is no longer in progress.");
+    }
+    const updated: ImpoundRelease = {
+      ...current,
+      transportMode: input.transportMode,
+      carrierPlate: input.carrierPlate ?? undefined,
+      updatedBy: input.actorId ?? current.updatedBy,
+      updatedAt: new Date(),
+    };
+    this.releases[index] = updated;
+    return updated;
+  }
+
+  async findAuthorizedCarrier(tenantId: string, plate: string, now: Date, timezone: string): Promise<CarrierResolution> {
+    // B-LEG-M01-06a — M4/M12: o filtro abaixo é o ANCORADOURO LITERAL de mutação, escrito EXATAMENTE UMA vez
+    // neste arquivo (plano-920-1031:91). Não duplicar nem reformatar.
+    const candidates = memoryReleaseCarrierVehicles.filter(
+      (vehicle) => vehicle.tenantId === tenantId && vehicle.isActive === true && vehicle.plate === plate,
+    );
+    return resolveCarrierFromRows(candidates, now, timezone);
   }
 
   async setRequirementCheck(input: SetRequirementCheckInput): Promise<ReleaseRequirementCheck> {
@@ -284,6 +405,28 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
     if (!release.recipientName) {
       throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "release_recipient_missing", "The person receiving the vehicle must be identified before release.");
     }
+    // B-LEG-M01-06a (E3 espelho, C3 passo 6) — rechecagens de carrier e contato ANTES dos efeitos, com
+    // os MESMOS reasons e código da camada in-tx. Reusa findAuthorizedCarrier (filtro único, âncoras
+    // M4/M12 — não duplicar) e resolve o fuso como o service/E3(b): pátio do processo, fallback
+    // America/Sao_Paulo (T-17 espelho).
+    let carrierVehicleId: string | null = null;
+    let carrierAuthorizedUntil: Date | null = null;
+    if (release.transportMode === "THIRD_PARTY") {
+      if (!release.carrierPlate) {
+        // Defensivo: a regra de rota (422 carrier_plate_missing) já impede THIRD_PARTY sem placa.
+        throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "carrier_not_registered", "Transportador não autorizado");
+      }
+      const process = await this.impound.findProcessById(input.tenantId, input.processId);
+      const yard = process?.yardId ? await this.yard.findYardById(input.tenantId, process.yardId) : undefined;
+      const carrier = await this.findAuthorizedCarrier(input.tenantId, release.carrierPlate, input.occurredAt, yard?.timezone ?? "America/Sao_Paulo");
+      assertCarrierAuthorized(carrier);
+      carrierVehicleId = carrier.vehicleId;
+      carrierAuthorizedUntil = carrier.authorizedUntil;
+    }
+    // A6 (EM-M01-06a OPÇÃO A): telefone e rua do recebedor em TODO release (T-18 espelho).
+    if (!release.recipientPhone || !release.recipientStreet) {
+      throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "recipient_contact_missing", "The recipient phone and street must be informed before release.");
+    }
     if (input.closeDailiesInsideTransaction) {
       if (!this.closeDailiesForConsume) {
         throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "release_daily_charges_unpostable", "Could not post required daily charges due to missing service or active tariff.");
@@ -332,6 +475,10 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
       settledTotal: input.settledTotal,
       updatedBy: input.actorId ?? release.updatedBy,
       updatedAt: new Date(),
+      // B-LEG-M01-06a (E3(e) espelho): retrato da autorização usada, da linha RE-LIDA na rechecagem.
+      // Campos opcionais em ImpoundRelease — null vira undefined para não desrespeitar o tipo.
+      carrierVehicleId: carrierVehicleId ?? undefined,
+      carrierAuthorizedUntil: carrierAuthorizedUntil ?? undefined,
     };
     this.releases[index] = completed;
     await this.vacateProcessSpot(input.tenantId, input.processId, input.actorId);
@@ -360,6 +507,10 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
       recipientRelationship: input.recipientRelationship,
       recipientPartyId: input.recipientPartyId,
       invoiceRecipientRole: input.invoiceRecipientRole,
+      releaseDateInformed: input.releaseDateInformed,
+      transportMode: input.transportMode,
+      carrierPlate: input.carrierPlate,
+      ...patchContacts({}, input),
       repairDeadline: input.repairDeadline,
       createdBy: input.actorId,
       updatedBy: input.actorId,
@@ -387,6 +538,20 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
     }
     if (!release.recipientName) {
       throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "release_recipient_missing", "The person transporting the vehicle must be identified before releasing it for repair.");
+    }
+    // B-LEG-M01-06a (P-06-1=A, E3 espelho p/ SAÍDA-para-reparo, C3 passo 7) — rechecagem do carrier ANTES dos
+    // efeitos, com os MESMOS reasons e código da camada in-tx. Reusa findAuthorizedCarrier (filtro único, âncoras
+    // M4/M12 — não duplicar) e resolve o fuso como o service/E3(b): pátio do processo, fallback America/Sao_Paulo.
+    // NÃO escreve retrato nem exige contato do recebedor (só consume — A6/T-10). Âncora da mutação M15 (T-19).
+    if (release.transportMode === "THIRD_PARTY") {
+      if (!release.carrierPlate) {
+        // Defensivo: a regra de rota (422 carrier_plate_missing) já impede THIRD_PARTY sem placa.
+        throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "carrier_not_registered", "Transportador não autorizado");
+      }
+      const process = await this.impound.findProcessById(input.tenantId, input.processId);
+      const yard = process?.yardId ? await this.yard.findYardById(input.tenantId, process.yardId) : undefined;
+      const carrier = await this.findAuthorizedCarrier(input.tenantId, release.carrierPlate, input.occurredAt, yard?.timezone ?? "America/Sao_Paulo");
+      assertCarrierAuthorized(carrier);
     }
     // Transição SEM congelamento (setFrozenAt=false). O dossiê permanece AUTHORIZED (ativo até o retorno).
     await this.impound.applyTransition({
@@ -595,6 +760,8 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
     return [...this.reversals];
   }
   reset(): void {
+    // B-LEG-M01-06a — limpa também o store de módulos para veículos de um cenário anterior não vazarem.
+    memoryReleaseCarrierVehicles = [];
     this.releases.length = 0;
     this.checks.length = 0;
     this.profileRequirements.clear();

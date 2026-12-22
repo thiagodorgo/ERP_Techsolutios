@@ -9,10 +9,19 @@ import type {
 } from "./financial-account.types.js";
 import { FinancialAccountError } from "./financial-account.types.js";
 
+export type FinancialAccountEntryReader = (tenantId: string, accountId: string) => Promise<boolean>;
+
+let memoryEntryReader: FinancialAccountEntryReader = () => Promise.resolve(false);
+
+export function registerMemoryFinancialAccountEntryReader(reader: FinancialAccountEntryReader): void {
+  memoryEntryReader = reader;
+}
+
 export interface FinancialAccountRepository {
   create(input: CreateFinancialAccountInput): Promise<FinancialAccount>;
   list(input: ListFinancialAccountInput): Promise<ListFinancialAccountResult>;
   findById(tenantId: string, financialAccountId: string): Promise<FinancialAccount | undefined>;
+  hasAnyEntries(tenantId: string, financialAccountId: string): Promise<boolean>;
   update(input: UpdateFinancialAccountInput): Promise<FinancialAccount | undefined>;
   softDelete(tenantId: string, financialAccountId: string, deletedBy?: string): Promise<FinancialAccount | undefined>;
   reset?(): void;
@@ -72,6 +81,10 @@ export class InMemoryFinancialAccountRepository implements FinancialAccountRepos
   async findById(tenantId: string, financialAccountId: string): Promise<FinancialAccount | undefined> {
     const account = this.accounts.get(financialAccountId);
     return account?.tenantId === tenantId ? account : undefined;
+  }
+
+  hasAnyEntries(tenantId: string, financialAccountId: string): Promise<boolean> {
+    return memoryEntryReader(tenantId, financialAccountId);
   }
 
   async update(input: UpdateFinancialAccountInput): Promise<FinancialAccount | undefined> {

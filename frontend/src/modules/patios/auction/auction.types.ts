@@ -256,6 +256,21 @@ export type AuctionFunnelProcessRow = {
   readonly originAuthority: string;
 };
 
+// B-FECHA-PATIO-QR-LEILAO (06L) — a linha da aba "Liberados por leilão" (processos AUCTION_CLOSED). Sem proprietário
+// (dado pessoal fica no dossiê) e sem "saída": `releasedAt` só existe depois da entrega ao arrematante (M06-05).
+export type AuctionReleasedRow = {
+  readonly id: string;
+  readonly plate: string | null;
+  readonly sealNumber: string | null;
+  readonly vehicleLabel: string;
+  readonly auctionEventName: string | null;
+  readonly enteredAt: string | null;
+  readonly daysInYard: number | null;
+  readonly originAuthority: string;
+  readonly statusLabel: string;
+  readonly sectorUop: string | null;
+};
+
 // Filtros da lista (viram querystring do GET /auction-events). page/limit do paginador.
 export type AuctionEventFilters = {
   readonly situation?: AuctionEventSituation;

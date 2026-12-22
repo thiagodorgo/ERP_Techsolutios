@@ -1,4 +1,4 @@
-import type { Prisma, PrismaClient } from "@prisma/client";
+import { Prisma, type PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
 import type {
@@ -10,6 +10,7 @@ import type {
 } from "./financial-account.types.js";
 import { FinancialAccountError } from "./financial-account.types.js";
 import { duplicateAccountError, type FinancialAccountRepository } from "./financial-account.repository.js";
+import { accountHasMovementsError } from "./financial-account.validators.js";
 
 type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
 
@@ -56,8 +57,30 @@ export class PrismaFinancialAccountRepository implements FinancialAccountReposit
     return account ? mapRecord(account) : undefined;
   }
 
+  // Guarda do saldo de abertura (B-LEG-M04-04 F2, R3-3): "a conta JÁ TEVE lançamento", em qualquer estado
+  // (ativo, estornado, estorno ou apagado logicamente) — por isso SEM filtro de deleted_at. Decisão do dono
+  // D-DONO-2112-PERGUNTAS-FINANCEIRO item 2: o lançamento apagado também trava. O fast-fail do serviço e o
+  // re-check sob o row lock (update) chamam ESTE método — nunca um "ativo" num lado e um "qualquer" no outro.
+  async hasAnyEntries(tenantId: string, accountId: string): Promise<boolean> {
+    const tx = this.client;
+    const rows = await tx.$queryRaw<Array<{ found: boolean }>>(Prisma.sql`SELECT EXISTS(SELECT 1 FROM financial_entries WHERE tenant_id = ${tenantId}::uuid AND account_id = ${accountId}::uuid) AS found`);
+    return rows[0]?.found === true;
+  }
+
   async update(input: UpdateFinancialAccountInput): Promise<FinancialAccount | undefined> {
     try {
+      const locked = await this.client.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+        SELECT id FROM financial_accounts
+        WHERE tenant_id = ${input.tenantId}::uuid AND id = ${input.financialAccountId}::uuid AND is_active = true
+        FOR UPDATE
+      `);
+      if (!locked[0]) return undefined;
+      // Re-check SOB o row lock da conta (A1): um create concorrente que reservou a conta antes já commitou
+      // quando este SELECT FOR UPDATE destrava, e o lançamento dele é visto aqui.
+      const hasMovementsUnderLock = await this.hasAnyEntries(input.tenantId, input.financialAccountId);
+      if (hasMovementsUnderLock && (input.openingBalance !== undefined || input.currency !== undefined)) {
+        throw accountHasMovementsError();
+      }
       const updated = await this.client.financialAccount.updateManyAndReturn({
         // is_active:true → PATCH em conta arquivada casa 0 linhas → 404 (pós-análise M1, simétrico ao softDelete).
         where: { tenant_id: input.tenantId, id: input.financialAccountId, is_active: true },
@@ -81,6 +104,12 @@ export class PrismaFinancialAccountRepository implements FinancialAccountReposit
   }
 
   async softDelete(tenantId: string, financialAccountId: string, deletedBy?: string): Promise<FinancialAccount | undefined> {
+    const locked = await this.client.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+      SELECT id FROM financial_accounts
+      WHERE tenant_id = ${tenantId}::uuid AND id = ${financialAccountId}::uuid AND is_active = true
+      FOR UPDATE
+    `);
+    if (!locked[0]) return undefined;
     // Delete LÓGICO: só age em conta ATIVA (is_active=true no WHERE → re-delete casa 0 linhas → 404).
     const updated = await this.client.financialAccount.updateManyAndReturn({
       where: { tenant_id: tenantId, id: financialAccountId, is_active: true },
@@ -103,6 +132,10 @@ export class RlsPrismaFinancialAccountRepository implements FinancialAccountRepo
 
   findById(tenantId: string, financialAccountId: string): Promise<FinancialAccount | undefined> {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaFinancialAccountRepository(tx).findById(tenantId, financialAccountId));
+  }
+
+  hasAnyEntries(tenantId: string, financialAccountId: string): Promise<boolean> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaFinancialAccountRepository(tx).hasAnyEntries(tenantId, financialAccountId));
   }
 
   update(input: UpdateFinancialAccountInput): Promise<FinancialAccount | undefined> {

@@ -125,6 +125,22 @@ if (!url) {
     await assert.rejects(() => process(rows[2]!), is404);
   });
 
+  test("release term prefers current Party phone and falls back to recipient snapshot", async () => {
+    const row = rows[0]!;
+    await admin.impoundRelease.updateMany({ where: { tenant_id: A, process_id: row.processId }, data: { recipient_phone: "11988887777" } });
+    assert.equal((await term(row)).recipient.phone, "11988887777", "sem pessoa do cadastro, vale o retrato");
+    const party = await admin.party.create({ data: { tenant_id: A, kind: "PERSON", display_name: "Retirante", document_type: "NONE", identity_confidence: "PROVISIONAL" } });
+    await admin.partyContact.create({ data: { tenant_id: A, party_id: party.id, kind: "PHONE", source: "test", phone: "11999990011" } });
+    try {
+      await admin.impoundRelease.updateMany({ where: { tenant_id: A, process_id: row.processId }, data: { recipient_party_id: party.id } });
+      assert.equal((await term(row)).recipient.phone, "11999990011", "com contato corrente, vale o do cadastro");
+    } finally {
+      await admin.impoundRelease.updateMany({ where: { tenant_id: A, process_id: row.processId }, data: { recipient_party_id: null, recipient_phone: null } });
+      await admin.partyContact.deleteMany({ where: { tenant_id: A, party_id: party.id } });
+      await admin.party.delete({ where: { id: party.id } });
+    }
+  });
+
   test("T-db-04: pátio sem filial produz cabeçalho YARD sob RLS", async () => {
     const got = await term(rows[0]!);
     assert.equal(got.letterhead.source, "YARD");

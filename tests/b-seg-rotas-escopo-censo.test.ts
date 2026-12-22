@@ -100,7 +100,7 @@ test("SEG-ROTAS C03 · forma por classe, âncora PATIO, NA PLATAFORMA só em cam
   const permitidas = new Set(SEM_ATOR_FORA_401_403.map(linhaSemAtor));
   assert.deepEqual(violacoes.filter((v) => !permitidas.has(v) && v.startsWith("sem-ator-fora-401-403 ")), [], "PATIO/ORGANIZACAO sem ator fora de 401/403");
   const patio = Object.values(instantaneo).filter((valor) => valor.escopo === "PATIO");
-  assert.equal(patio.length, 15, "15 rotas PATIO");
+  assert.equal(patio.length, 21, "21 rotas PATIO (12 + 3 da conferência do período, B-LEG-M03-CONFERENCIA-PERIODO + 2 do transporte da liberação, B-LEG-M01-06a + 3 da retirada do arrematante, B-LEG-M06-05a + 1 da lista de recibos, B-LEG-M03-04 04d)");
   for (const valor of patio) assert.ok(censo.provaConfere(valor.prova), `prova ${valor.prova} existe no código`);
 });
 
