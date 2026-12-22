@@ -6,6 +6,7 @@ import { Alert, Badge, Button, Card, EmptyState } from "../../../../components/u
 import { titleFocusHref } from "../../../finance/pages/financeiro.state";
 import { formatMoney } from "../../charges/charges.adapter";
 import type { ChargeStatementView } from "../../charges/charges.types";
+import { AMOUNT_NOT_AVAILABLE_MESSAGE } from "../release.adapter";
 import type { SettleResult } from "../release.types";
 
 // §11 + honestidade de dinheiro — a quitação registra o ATO DE DINHEIRO (charging:settle, SEM PSP/PIX — D-Ω5P-07).
@@ -20,8 +21,9 @@ export function QuitacaoPanel({
   settleResult,
   canSettle,
   canViewReceipt = false,
+  canSeeAmounts = true,
+  unanswered = false,
   busy,
-  error,
   onSettle,
 }: {
   readonly statement: ChargeStatementView | null;
@@ -29,8 +31,11 @@ export function QuitacaoPanel({
   readonly canSettle: boolean;
   /** B-LEG-M04-10 — a sessão pode abrir o destino (`/finance`, aba A receber). Sem isso, nenhuma ação de abrir o recebimento. */
   readonly canViewReceipt?: boolean;
+  /** Sem `charging:read` o servidor não manda valor: a tela diz isso, nunca R$ 0,00. */
+  readonly canSeeAmounts?: boolean;
+  /** Há um envio desta pessoa ainda sem resposta: abrir a janela confere no servidor antes de qualquer outro. */
+  readonly unanswered?: boolean;
   readonly busy: boolean;
-  readonly error: string | null;
   readonly onSettle: () => void;
 }) {
   const currency = statement?.currency ?? "BRL";
@@ -41,9 +46,9 @@ export function QuitacaoPanel({
 
   return (
     <Card title="Quitação">
-      {error ? (
-        <Alert title="Não foi possível registrar a quitação" tone="danger">
-          {error}
+      {unanswered && canSettle ? (
+        <Alert title="Há um envio sem confirmação" tone="warning">
+          A resposta do servidor não chegou. Abra para conferir se a quitação entrou, antes de receber de novo.
         </Alert>
       ) : null}
 
@@ -53,17 +58,20 @@ export function QuitacaoPanel({
             {/* Honestidade: sob reconciliação pendente o total é "apurado" (memória de cálculo), não "devido" — o
                 ledger append-only ainda inclui diárias que o estorno da quitação corrige. */}
             <span>{underReconciliation ? "Total apurado (memória de cálculo)" : "Total devido"}</span>
-            <span>{formatMoney(statement.total, currency)}</span>
+            <span>{formatMoney(statement.balance, currency)}</span>
           </div>
+          {/[1-9]/.test(statement.paidTotal) ? <p style={legendStyle}>{`Já pago antes: ${formatMoney(statement.paidTotal, currency)}.`}</p> : null}
           <p style={legendStyle}>
-            A quitação registra o pagamento presencial (dinheiro/transferência fora do sistema) e reconcilia as
-            diárias acumuladas além do congelamento por estorno. A cobrança on-line, quando existir, aparece no cartão abaixo.
+            A quitação registra o pagamento presencial que já entrou na conta do pátio e acerta as diárias lançadas além do
+            início da liberação. A cobrança on-line, quando existir, aparece no cartão abaixo.
           </p>
         </>
+      ) : !canSeeAmounts ? (
+        <p style={{ ...legendStyle, fontSize: 14 }}>{AMOUNT_NOT_AVAILABLE_MESSAGE}</p>
       ) : (
         <EmptyState
           title="Guia de débitos indisponível"
-          detail="Sem a guia de débitos deste processo, não é possível apurar nem registrar a quitação."
+          detail="Não foi possível ler a guia de débitos deste processo agora."
         />
       )}
 
@@ -93,15 +101,15 @@ export function QuitacaoPanel({
         </div>
       ) : null}
 
-      {canSettle && statement ? (
+      {canSettle ? (
         <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 12 }}>
-          <Button type="button" variant={settleResult ? "secondary" : "primary"} onClick={onSettle} disabled={busy} aria-label="Registrar quitação">
-            <Coins size={15} aria-hidden /> {busy ? "Registrando…" : settleResult ? "Registrar quitação novamente" : "Registrar quitação"}
+          <Button type="button" variant={settleResult ? "secondary" : "primary"} onClick={onSettle} disabled={busy} aria-label={unanswered ? "Conferir envio da quitação" : "Registrar quitação"} aria-haspopup="dialog">
+            <Coins size={15} aria-hidden /> {unanswered ? "Conferir envio" : "Registrar quitação"}
           </Button>
         </div>
-      ) : !canSettle ? (
+      ) : (
         <p style={{ ...legendStyle, marginTop: 10 }}>Você não tem permissão para registrar a quitação.</p>
-      ) : null}
+      )}
     </Card>
   );
 }

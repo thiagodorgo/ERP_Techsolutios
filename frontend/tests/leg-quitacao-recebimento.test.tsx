@@ -154,6 +154,24 @@ function installFetch(server: Server = {}) {
     const path = parsed.pathname;
     // Liberação do processo (painel de quitação)
     if (method === "GET" && path === `/impound-processes/${PID}/release`) return json(200, { data: RELEASE, checks: [] });
+    if (method === "GET" && path === `/impound-processes/${PID}/charges/settlement-preview`) {
+      const settled = calls.some((call) => call.method === "POST");
+      const reconciliation = (server.settle as { settlement: unknown }).settlement === null;
+      return json(200, {
+        data: {
+          kind: settled ? "nothing_due" : reconciliation ? "reconciliation" : "payment",
+          amount: settled || reconciliation ? "0.00" : "150.00",
+          currency: "BRL",
+          chargeCount: settled || reconciliation ? 0 : 2,
+          reversedDailyCount: 0,
+          account: { id: "7d5b1f0e-0000-4000-8000-000000000001", name: "Caixa do pátio" },
+          accountProblem: null,
+          today: "2026-12-19",
+          earliestPaidOn: "2026-12-19",
+          cashSessionOpen: null,
+        },
+      });
+    }
     if (method === "POST" && path === `/impound-processes/${PID}/charges/settle`) return json(200, { data: server.settle });
     // Financeiro
     if (method === "GET" && path === "/financial-summary") return json(200, { data: SUMMARY });
@@ -318,7 +336,16 @@ async function settledPanel(permissions: readonly string[], settleBody: unknown 
   const view = await mountNode(
     h(MemoryRouter, null, h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, h(LiberacaoPanel, { process: PROCESS, statement: STATEMENT, context: {}, onDone: () => undefined }))))),
   );
+  // O cartão abre o pop-up; lá se escolhe o meio (quando há valor), envia-se e fecha-se.
   await press(settleButton(view.container), "Registrar quitação");
+  const pix = all(view.container, (el) => el.localName === "input" && propsOf(el).value === "pix")[0];
+  if (pix) await act(async () => (propsOf(pix).onChange as () => void)());
+  const form = all(view.container, (el) => el.localName === "form" && el.getAttribute("aria-label") === "Registrar quitação")[0];
+  assert.ok(form, "o pop-up da quitação abriu");
+  await act(async () => (propsOf(form).onSubmit as (event: unknown) => void)({ preventDefault() {} }));
+  await settle();
+  const dialog = all(view.container, (el) => el.getAttribute("role") === "dialog")[0];
+  await press(all(dialog, (el) => el.localName === "button" && text(el) === "Fechar")[0], "Fechar o pop-up");
   assert.ok(calls.some((c) => c.method === "POST" && c.url === `/impound-processes/${PID}/charges/settle`), "a quitação foi enviada");
   assert.match(text(view.container), /Quitação registrada/, "o painel mostra a quitação registrada");
   return view;
