@@ -225,6 +225,7 @@ export function RemuneracoesPage() {
 
         {selected ? (
           <CommissionDetailDrawer
+            key={[selected.id ?? "proprio", from, to].join(":")}
             scope="own"
             payeeId={selected.id}
             payeeName={selected.name}
@@ -242,8 +243,14 @@ export function RemuneracoesPage() {
   // Filtro-modal-ao-entrar (D-Ω4C-REM-MODAL): ao confirmar Período + Profissional, entra na CONFERÊNCIA
   // (grid + liquidação em lote). Sem confirmação, fica o resumo por operador (coexistência D-013/read_own).
   const openConference = (selection: { from: string; to: string; professional: ConferenceProfessional }) => {
-    setParam("from", selection.from);
-    setParam("to", selection.to);
+    // Uma gravação só: `setSearchParams` parte sempre do endereço lido no render, então a 2ª gravação seguida apagava a 1ª.
+    const next = new URLSearchParams(searchParams);
+    for (const [key, value] of [["from", selection.from], ["to", selection.to]] as const) {
+      if (value) next.set(key, value);
+      else next.delete(key);
+    }
+    next.delete("page");
+    setSearchParams(next, { replace: true });
     setConferenceProfile(selection.professional);
     setFilterOpen(false);
   };
@@ -273,7 +280,9 @@ export function RemuneracoesPage() {
 
           {errorBlock}
 
+          {/* Mudou o profissional ou o período, a conferência recomeça: lista, seleção e janela "Liquidar" são de um filtro só. */}
           <ConferenciaRemuneracoesView
+            key={[conferenceProfile.userId, from, to].join(":")}
             professional={conferenceProfile}
             from={from}
             to={to}
@@ -299,6 +308,7 @@ export function RemuneracoesPage() {
         >
           {selected ? (
             <CommissionDetailDrawer
+              key={[selected.id ?? "proprio", from, to].join(":")}
               scope="all"
               payeeId={selected.id}
               payeeName={selected.name}

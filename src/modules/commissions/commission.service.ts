@@ -31,6 +31,7 @@ import { CommissionError } from "./commission.types.js";
 import { isWorkOrderSourceType } from "./work-order-cancellation.gate.js";
 import {
   assertNonEmptyString,
+  isOutsideRange,
   optionalString,
   parseBasisEventStatus,
   parseBoolean,
@@ -327,6 +328,11 @@ export class CommissionService {
     const calculationIds = parseCalculationIds(body.calculationIds ?? body.calculation_ids);
     const settlementDate = parseSettlementDate(body.settlementDate ?? body.settlement_date);
     const description = optionalString(body.description, 200);
+    // O que a pessoa conferiu na tela. Opcionais: pedido sem eles segue sem esta conferência.
+    const expected = {
+      payeeId: parseOptionalUuid(body.payeeId ?? body.payee_id, "payeeId"),
+      ...parseDateRange(body.from, body.to),
+    };
 
     // Passo 1 (antes de qualquer escrita — Emenda 1 §E1.4): carrega os cálculos pedidos e confere que todos
     // pertencem à organização (qualquer id ausente -> 404 calculation_not_found). Agrupa os ids por payee_id.
@@ -341,6 +347,8 @@ export class CommissionService {
       if (!calculation) {
         throw calculationNotFoundError();
       }
+      if (expected.payeeId && calculation.payeeId !== expected.payeeId) throw settlementSelectionChangedError();
+      if (isOutsideRange(calculation.createdAt, expected)) throw settlementSelectionChangedError();
       if (!calculation.payeeId) {
         if (classifyCalculationKey(calculation.idempotencyKey) !== "commission") {
           lineById.set(calculationId, { calculationId, outcome: "not_commission" });
@@ -575,6 +583,16 @@ function calculationNotFoundError(): CommissionError {
     "COMMISSION_NOT_FOUND",
     "calculation_not_found",
     "Commission calculation was not found for this tenant.",
+  );
+}
+
+// 409 — alguma linha não é do profissional ou do período conferidos. O pedido inteiro é recusado antes de qualquer escrita.
+function settlementSelectionChangedError(): CommissionError {
+  return new CommissionError(
+    409,
+    "COMMISSION_SETTLEMENT_CONFLICT",
+    "settlement_selection_changed",
+    "At least one commission calculation does not belong to the reviewed payee or period. Nothing was settled.",
   );
 }
 
