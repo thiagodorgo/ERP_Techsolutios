@@ -14,7 +14,7 @@ import { sweepTenant } from "./helpers/sweep-tenant.js";
 
 // B-GRV-PROCESSO-ENTRADA-REENVIO (F1) — reenviar a entrada do veículo não abre dois processos. PostgreSQL 16, app inteiro no
 // modo prisma, papel efêmero NOSUPERUSER NOBYPASSRLS, duas organizações e dois pátios. Toda chamada manda a página de verdade
-// em X-Screen-Path. Os perfis de pátio usam o papel global no estado que o deploy deixa (migrações + provisionamento).
+// em X-Screen-Path e entra com token de sessão viva: perfil, permissão e recorte são os gravados no banco. Os perfis de pátio usam o papel global no estado que o deploy deixa (migrações + provisionamento).
 // Dados sintéticos; preços fictícios.
 
 const connectionString = process.env.DATABASE_URL;
@@ -26,7 +26,7 @@ const SAME_PLATE = "open_process_same_plate";
 
 type Json = Record<string, any>;
 type Reply = { readonly status: number; readonly body: Json; readonly text: string };
-type Actor = { readonly tenantId: string; readonly userId: string; readonly role: string };
+type Actor = { readonly tenantId: string; readonly userId: string; readonly token: string };
 type Org = {
   readonly id: string; readonly yards: readonly string[]; readonly profileId: string; readonly otherProfileId: string;
   readonly typeId: string; readonly catalogId: string; readonly tariffId: string;
@@ -41,6 +41,7 @@ if (!connectionString) {
   let server: Server | undefined;
   let baseUrl = "";
   let catalog: Record<string, readonly string[]> = {};
+  let signAccessToken: typeof import("../src/modules/auth/services/jwt.service.js").signAccessToken;
   let orgA: Org;
   let orgB: Org;
   let manager: Actor;
@@ -62,7 +63,7 @@ if (!connectionString) {
   async function open(actor: Actor, body: Json): Promise<Reply> {
     const response = await fetch(`${baseUrl}/api/v1/impound-processes`, {
       method: "POST",
-      headers: { "content-type": "application/json", "x-tenant-id": actor.tenantId, "x-user-id": actor.userId, "x-role": actor.role, "x-screen-path": SCREEN },
+      headers: { "content-type": "application/json", authorization: `Bearer ${actor.token}`, "x-screen-path": SCREEN },
       body: JSON.stringify(body),
     });
     const text = await response.text();
@@ -104,7 +105,9 @@ if (!connectionString) {
         ...(scope.yardId ? { yard_id: scope.yardId } : {}), ...(scope.profileId ? { jurisdiction_profile_id: scope.profileId } : {}),
       } });
     }
-    return { tenantId: tenant_id, userId: user.id, role: roleKey };
+    const session = await admin.authSession.create({ data: { tenant_id, user_id: user.id, refresh_token_hash: randomUUID(), expires_at: new Date(Date.now() + 60 * 60 * 1000) } });
+    const token = await signAccessToken({ user_id: user.id, tenant_id, email: user.email, roles: [roleKey], session_id: session.id });
+    return { tenantId: tenant_id, userId: user.id, token };
   }
   async function grantCatalog(role_id: string, roleKey: string, wanted: (key: string) => boolean = () => true): Promise<void> {
     const ids: string[] = [];
@@ -157,6 +160,7 @@ if (!connectionString) {
       import("../src/modules/impound/impound.service.js"),
       import("../src/modules/core-saas/permissions/catalog.js"),
     ]);
+    ({ signAccessToken } = await import("../src/modules/auth/services/jwt.service.js"));
     impound.resetImpoundRuntimeForTests();
     catalog = permissions.ROLE_PERMISSIONS as Record<string, readonly string[]>;
     server = createApp(new PrismaCoreSaasService(new PrismaCoreSaasStore(role.client), role.client)).listen(0, "127.0.0.1");
@@ -189,6 +193,11 @@ if (!connectionString) {
       assert.deepEqual(changed.body.error.details, { processId: first.body.data.id }, roleKey);
       assert.deepEqual(await recorded(orgA.id, body.vehicle_plate), ONCE, roleKey);
     }
+    // Controle: quem não tem a permissão gravada no banco é recusado, com chave ou sem.
+    const consultation = await actorOf(orgA, "legacy_consultation", [{ yardId: orgA.yards[0] }]);
+    const refused = keyed(orgA);
+    assert.equal((await open(consultation, refused)).status, 403);
+    assert.equal((await recorded(orgA.id, refused.vehicle_plate)).processes, 0);
   });
 
   test("T-01c a repetição vale depois de trocar a tarifa e de vencer a autorização do dia", { timeout: TIMEOUT }, async () => {
