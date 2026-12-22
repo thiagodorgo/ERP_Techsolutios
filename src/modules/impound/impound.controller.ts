@@ -28,6 +28,7 @@ import {
   toInspectionViewDto,
   toIntakeInspectionDto,
 } from "./impound.intake.dto.js";
+import { entryDraftRevision } from "./impound.intake.js";
 import type { IntakeInspectionVersion } from "./impound.intake.types.js";
 import { toInspectionReviewDto } from "./impound.inspection-review.dto.js";
 import type { ImpoundService } from "./impound.service.js";
@@ -374,7 +375,9 @@ export class ImpoundController {
       severity: "info",
       metadata: { signatureStatus: inspection.signatureStatus },
     });
-    return { data: toIntakeInspectionDto(inspection) };
+    // A revisão muda a cada gravação: sem devolvê-la aqui, o segundo campo da MESMA pessoa sairia com a revisão
+    // velha e ela receberia um conflito contra si mesma (B-FECHA-RECEPCAO-TELA, E-1).
+    return { data: { ...toIntakeInspectionDto(inspection), draftRevision: entryDraftRevision(inspection) } };
   }
 
   // B-LEG-M02-10b — correção da vistoria concluída por versão nova (201). Auditoria só com versão e id: o
@@ -465,14 +468,20 @@ export class ImpoundController {
 
   async completeInspection(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
+    const requestedAt = Date.now();
     const inspection = await service.completeInspection(actor, readRouteParam(request.params.processId));
-    await recordRequestAuditBestEffort(request, {
-      action: "impound.inspection.completed",
-      resourceType: "impound_intake_inspection",
-      resourceId: inspection.id,
-      outcome: "success",
-      severity: "info",
-    });
+    // Repetir a conclusão devolve o registro existente e não é um novo ato: só entra na auditoria a conclusão feita
+    // por ESTE pedido (B-FECHA-RECEPCAO-TELA, E-7), nunca a repetição atribuída a quem clicou depois.
+    const completedNow = inspection.completedAt !== undefined && inspection.completedAt.getTime() >= requestedAt && inspection.completedBy === actor.userId;
+    if (completedNow) {
+      await recordRequestAuditBestEffort(request, {
+        action: "impound.inspection.completed",
+        resourceType: "impound_intake_inspection",
+        resourceId: inspection.id,
+        outcome: "success",
+        severity: "info",
+      });
+    }
     return { data: toIntakeInspectionDto(inspection) };
   }
 

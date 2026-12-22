@@ -13,7 +13,7 @@ import { PrismaVehicleIdentityRepository } from "../vehicle-identities/vehicle-i
 import { PrismaImpoundChecklistLinkRepository } from "./impound.checklist-link-prisma.repository.js";
 import type { EntryCorrectionScope } from "./impound-entry-correction.js";
 import { computeEventHash, genesisHash, type CrossAnchor } from "./impound.hashchain.js";
-import { entryDraftContentMatches, entryDraftRevision, resolveRequiredPhotoSets } from "./impound.intake.js";
+import { entryDraftContentMatches, entryDraftRevision, hasMinimumIntakeData, resolveRequiredPhotoSets } from "./impound.intake.js";
 import type { InspectionReviewFacts } from "./impound.inspection-review.js";
 import { appendOutboxEventTx, buildOutboxPayloadFromCustodyEvent } from "./impound.outbox.repository.js";
 import {
@@ -1577,26 +1577,41 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     };
   }
 
+  // B-FECHA-RECEPCAO-TELA (F1a) — concluir é UMA vez só. A linha da vistoria é travada primeiro (a mesma ordem
+  // vistoria → processo do salvamento, sem impasse): quem chega depois lê a conclusão já gravada e devolve o
+  // mesmo registro, sem trocar data, autor nem encadear outro evento. Os dados mínimos são relidos SOB a trava,
+  // porque um salvamento concorrente pode ter apagado um campo entre a conferência do serviço e este ponto.
   async completeInspection(input: CompleteInspectionInput): Promise<CompleteInspectionResult> {
-    const inspection = await this.client.intakeInspection.findFirst({ where: { tenant_id: input.tenantId, process_id: input.processId } });
-    if (!inspection) {
+    const inspectionId = await this.lockIntakeInspectionId(input.tenantId, input.processId);
+    const process = await this.findProcessById(input.tenantId, input.processId);
+    if (!inspectionId) {
       throw new ImpoundError(404, "IMPOUND_INSPECTION_NOT_FOUND", "inspection_not_found", "Intake inspection was not found for this process.");
     }
-    const updated = await this.client.intakeInspection.update({
-      where: { id: inspection.id },
+    if (!process) {
+      throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
+    }
+    const inspection = mapInspection(await this.client.intakeInspection.findUniqueOrThrow({ where: { id: inspectionId } }));
+    if (inspection.completedAt) return { inspection, process };
+    if (!hasMinimumIntakeData(inspection)) {
+      throw new ImpoundError(409, "IMPOUND_GUARD_FAILED", "reception_inspection_incomplete", "Reception inspection is incomplete: minimum_data_missing.");
+    }
+    const guarded = await this.client.intakeInspection.updateMany({
+      where: { id: inspectionId, completed_at: null },
       data: { completed_at: input.occurredAt, completed_by: input.actorId ?? null, updated_by: input.actorId ?? null },
     });
+    if (guarded.count !== 1) throw inspectionAlreadyCompletedError();
+    const updated = await this.client.intakeInspection.findUniqueOrThrow({ where: { id: inspectionId } });
     const locked = await this.lockProcess(input.tenantId, input.processId);
     if (!locked) {
       throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
     }
-    const { process } = await this.insertEventTx(input.tenantId, input.processId, locked.custody_seq_head, locked.custody_hash_head, {
+    const { process: withEvent } = await this.insertEventTx(input.tenantId, input.processId, locked.custody_seq_head, locked.custody_hash_head, {
       type: "INSPECTION",
-      payload: { inspectionId: inspection.id },
+      payload: { inspectionId },
       occurredAt: input.occurredAt,
       actorId: input.actorId,
     });
-    return { inspection: mapInspection(updated), process };
+    return { inspection: mapInspection(updated), process: withEvent };
   }
 
   // B-LEG-M02-10b — correção da vistoria CONCLUÍDA por versão nova. Tudo sobre o MESMO executor (a tx que o
