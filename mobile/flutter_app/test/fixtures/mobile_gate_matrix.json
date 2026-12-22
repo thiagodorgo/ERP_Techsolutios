@@ -6527,6 +6527,7 @@
           "provider_vehicles:create",
           "provider_vehicles:read",
           "provider_vehicles:update",
+          "purchase_orders:approve",
           "purchase_orders:create",
           "purchase_orders:read",
           "release:approve",
