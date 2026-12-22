@@ -456,7 +456,7 @@ if (!connectionString) {
       const [old, before] = [await passage(id), await due(next)];
       assert.ok(before > 0);
       const reply = await correct(next, "2026-06-21T10:00");
-      assert.deepEqual([reply.status, reply.body.data?.entryRecordOnly], [200, false]);
+      assert.deepEqual([reply.status, reply.body.data?.entryRecordOnly, "billingEnteredAt" in (reply.body.data ?? {})], [200, false, false]);
       assert.deepEqual([await due(next), await passage(id)], [before + 5_000, old]);
     });
 
