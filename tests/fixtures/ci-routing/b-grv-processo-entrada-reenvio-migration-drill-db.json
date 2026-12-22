@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-grv-processo-entrada-reenvio-migration-drill-db.test.ts",
+  "destination": "postgres",
+  "reason": "O drill cria um banco próprio e aplica a migração por prefixo, com volta e reaplicação."
+}

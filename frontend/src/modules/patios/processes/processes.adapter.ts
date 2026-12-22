@@ -273,7 +273,7 @@ export function adaptProcessCreateResponse(response: unknown): ProcessCreateResu
     .map((item) => readRecord(item))
     .map((item) => ({ code: readString(item, ["code"]) ?? "", message: readString(item, ["message"]) ?? "" }))
     .filter((item): item is ProcessCreateWarning => Boolean(item.code && item.message));
-  return { process: adaptProcessDetailResponse(response), warnings };
+  return { process: adaptProcessDetailResponse(response), warnings, replayed: payload?.replayed === true };
 }
 
 // B-LEG-M12-12b — setores e UOPs do recorte (GET /impound-processes/branch-options). Linha sem id ou nome cai fora.

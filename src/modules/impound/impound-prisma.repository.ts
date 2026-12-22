@@ -100,7 +100,7 @@ import type {
   UpsertOperationalProfileInput,
   VacateSpotAtomicInput,
 } from "./impound.types.js";
-import { IMPOUND_EXIT_DESTINATION_LABELS, ImpoundError, REENTRY_ORIGIN_STATUSES, assertJudicialExitOrigin, assertOtherDestinationExitOrigin } from "./impound.types.js";
+import { IMPOUND_EXIT_DESTINATION_LABELS, ImpoundError, OPEN_PROCESS_STATUSES, REENTRY_ORIGIN_STATUSES, assertJudicialExitOrigin, assertOtherDestinationExitOrigin } from "./impound.types.js";
 import { assertHoldableOrigin } from "./impound.transitions.js";
 import { assertSafeDocumentPayload } from "./impound.document.types.js";
 
@@ -140,6 +140,22 @@ const OUTBOX_MILESTONE_STATUSES: ReadonlySet<ImpoundStatus> = new Set(["ACTIVE_C
 // atualização da âncora + cross-anchor em audit_logs — SEMPRE dentro de uma tx (garantido pelo wrapper RLS).
 export class PrismaImpoundRepository implements ImpoundRepository {
   constructor(private readonly client: PrismaExecutor) {}
+
+  async findProcessByOpenAction(tenantId: string, openActionId: string): Promise<ImpoundProcess & { readonly openRequestHash: string } | undefined> {
+    const process = await this.client.impoundProcess.findFirst({
+      where: { tenant_id: tenantId, open_action_id: openActionId },
+      include: { financial_institution: { select: { id: true, name: true } } },
+    });
+    return process?.open_request_hash ? { ...mapProcess(process), openRequestHash: process.open_request_hash } : undefined;
+  }
+
+  async findOpenProcessesByPlate(tenantId: string, yardId: string, plate: string): Promise<readonly ImpoundProcess[]> {
+    const processes = await this.client.impoundProcess.findMany({
+      where: { tenant_id: tenantId, yard_id: yardId, vehicle_plate: plate, voided_at: null, status: { in: [...OPEN_PROCESS_STATUSES] } },
+      orderBy: [{ created_at: "desc" }, { id: "desc" }],
+    });
+    return processes.map(mapProcess);
+  }
 
   async createProcess(input: CreateImpoundProcessInput): Promise<ImpoundProcess> {
     const regime = await this.requireProfileRegime(input.tenantId, input.profileId);
@@ -203,6 +219,8 @@ export class PrismaImpoundRepository implements ImpoundRepository {
           financial_institution_id: input.financialInstitutionId ?? null,
           identity_id: input.identityId ?? null,
           origin_process_id: input.originProcessId ?? null,
+          open_action_id: input.openAction?.openActionId ?? null,
+          open_request_hash: input.openAction?.openRequestHash ?? null,
           created_by: input.createdBy ?? null,
           updated_by: input.updatedBy ?? null,
         },
@@ -886,12 +904,25 @@ export class PrismaImpoundRepository implements ImpoundRepository {
   // Ω5P PR-16 — read-port do owner-portal: processo MAIS RECENTE por placa (índice tenant_id,vehicle_plate). RLS
   // (wrapper) garante o tenant vinculado; o 2º fator (Renavam) é confrontado em tempo constante FORA do banco.
   async findLatestByPlate(tenantId: string, plate: string): Promise<ImpoundProcess | undefined> {
-    const process = await this.client.impoundProcess.findFirst({
-      where: { tenant_id: tenantId, vehicle_plate: plate },
+    const include = { financial_institution: { select: { id: true, name: true } } } as const;
+    // B-GRV-PROCESSO-ENTRADA-REENVIO — anulado nunca aparece para o proprietário.
+    const latest = await this.client.impoundProcess.findFirst({
+      where: { tenant_id: tenantId, vehicle_plate: plate, voided_at: null },
       orderBy: [{ created_at: "desc" }],
-      include: { financial_institution: { select: { id: true, name: true } } },
+      include,
     });
-    return process ? mapProcess(process) : undefined;
+    if (!latest) return undefined;
+    if (latest.status !== "IN_REMOVAL" || latest.entered_at) return mapProcess(latest);
+    // O mais novo ainda não chegou ao pátio: havendo outro aberto com chegada registrada, é nele que o veículo está.
+    const arrived = await this.client.impoundProcess.findFirst({
+      where: {
+        tenant_id: tenantId, vehicle_plate: plate, voided_at: null,
+        entered_at: { not: null }, status: { in: [...OPEN_PROCESS_STATUSES] },
+      },
+      orderBy: [{ created_at: "desc" }],
+      include,
+    });
+    return mapProcess(arrived ?? latest);
   }
 
   // VOLTA conf-pr676-seg-7-559 (AT-01) — leitura do processo SOB a trava (FOR UPDATE), para a unidade de trabalho da
@@ -2433,6 +2464,14 @@ export class PrismaImpoundRepository implements ImpoundRepository {
 export class RlsPrismaImpoundRepository implements ImpoundRepository {
   constructor(private readonly prismaClient: PrismaClient) {}
   private get client(): PrismaClient { return this.prismaClient; }
+
+  findProcessByOpenAction(tenantId: string, openActionId: string): Promise<ImpoundProcess & { readonly openRequestHash: string } | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundRepository(tx).findProcessByOpenAction(tenantId, openActionId));
+  }
+
+  findOpenProcessesByPlate(tenantId: string, yardId: string, plate: string): Promise<readonly ImpoundProcess[]> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundRepository(tx).findOpenProcessesByPlate(tenantId, yardId, plate));
+  }
 
   createProcess(input: CreateImpoundProcessInput): Promise<ImpoundProcess> {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaImpoundRepository(tx).createProcess(input));
