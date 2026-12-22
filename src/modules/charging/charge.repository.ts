@@ -625,6 +625,8 @@ export class InMemoryChargeRepository implements ChargeRepository {
     if (!process) {
       throw new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
+    // B-GRV-ANULADO-GERA-DIARIA — anulado não recebe diária por porta nenhuma.
+    if (process.status === "CANCELLED") return { created: false };
     const periodSeq =
       input.duePeriodSeq === undefined
         ? await this.legacyDailyPeriodSeq(input.tenantId, input.processId, input.periodSeq, input.occurredAt)
@@ -721,7 +723,8 @@ export class InMemoryChargeRepository implements ChargeRepository {
       tenantId,
       processId,
       enteredAt: process.enteredAt,
-      frozenAt: process.frozenAt,
+      // B-GRV-ANULADO-GERA-DIARIA — anulado antigo, sem congelamento, conta como congelado na data da anulação.
+      frozenAt: process.frozenAt ?? process.voidedAt,
       timezone: this.timezones.get(`${tenantId}:${processId}`) ?? "America/Sao_Paulo",
       scope: regime.scope,
       model: regime.model,
