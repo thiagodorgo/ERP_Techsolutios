@@ -1,0 +1,193 @@
+import { env } from "../../config/env.js";
+import { createLogger } from "../../infra/logging/logger.js";
+import { impoundChargeProcessReader, assertChargeProcessInScope, chargeProcessNotFoundError, type ChargeProcessReader } from "../charging/charge.process-access.js";
+import type { AccrualContext, AccrueProcessResult, ChargeActorContext } from "../charging/charge.types.js";
+import { resolveActorAccessScope, type EffectiveUserAccessScope, type UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
+import type { TariffResolver } from "../tariffs/tariff-resolution.js";
+import {
+  legacyFinancialScopeError,
+  notMappedError,
+  type LegacyCheckQueueFilter,
+  type LegacyCheckRepository,
+} from "./legacy-billed-period-check-prisma.repository.js";
+import { buildLegacyCheckEffect, toLegacyCheckQueueDto, toLegacyCheckReviewDto, type LegacyCheckQueueStatus } from "./legacy-billed-period-check.dto.js";
+import { assertLegacyThroughDay, invalid, legacyCheckDays, parseDay, parseLegacyCheckBody } from "./legacy-billed-period-check.validators.js";
+import { ReleaseError } from "./release.types.js";
+import { parseRequiredUuid } from "./release.validators.js";
+
+const logger = createLogger();
+const QUEUE_STATUSES: readonly LegacyCheckQueueStatus[] = ["pending", "divergent", "confirmed", "promoted"];
+
+export type LegacyCheckPorts = {
+  readonly repository: LegacyCheckRepository;
+  readonly getProcess: ChargeProcessReader; // o leitor da custódia: fora do recorte = 404
+  readonly accessScopes: UserAccessScopeReader;
+  readonly accrueProcess: (tenantId: string, processId: string, now: Date, actorId?: string) => Promise<AccrueProcessResult>;
+  readonly resolveTariff: TariffResolver;
+  readonly clock?: () => Date;
+};
+
+// B-LEG-M03-CONFERENCIA-PERIODO (F2) — a pessoa compara com o recibo antigo e registra "conferido" ou "divergente". O ERP
+// cobra só do dia seguinte ao último dia que o antigo cobrou e recebeu.
+export class LegacyBilledPeriodCheckService {
+  constructor(private readonly ports: LegacyCheckPorts) {}
+
+  async register(actor: ChargeActorContext, processId: string, body: unknown) {
+    const id = await this.assertProcessAccess(actor, processId);
+    const input = parseLegacyCheckBody(body);
+    if ((input.otherCharges?.newItems.length ?? 0) > 0 && !actor.permissions.includes("charging:create")) {
+      throw new ReleaseError(403, "FORBIDDEN", "charge_permission_required", "Acesso não permitido. Lançar cobrança exige a permissão própria; marque uma já lançada ou peça a quem a tem."); // LEGACY_CHECK_CREATE
+    }
+    const now = this.now();
+    const registered = await this.ports.repository.register({ ...input, tenantId: actor.tenantId, processId: id, actor, now });
+    const posting = registered.status === "confirmed"
+      ? await this.postMissingDailies(actor, id, now)
+      : { postedDailies: 0, postingBlocked: false };
+    return {
+      id: registered.id,
+      status: registered.status,
+      legacyBilledThrough: registered.legacyBilledThrough,
+      checkedAt: registered.checkedAt.toISOString(),
+      effect: { reversedDailies: registered.reversedDailies, ...posting },
+    };
+  }
+
+  async review(actor: ChargeActorContext, processId: string, throughQuery: unknown) {
+    const id = await this.assertProcessAccess(actor, processId);
+    // Sem data = "o sistema antigo não cobrou nada".
+    const through = throughQuery === undefined || throughQuery === "" ? null : parseDay(throughQuery);
+    const source = await this.ports.repository.review(actor, id);
+    const now = this.now();
+    if (!source.context?.enteredAt) return toLegacyCheckReviewDto(source, null, null);
+    const context: AccrualContext & { enteredAt: Date } = { ...source.context, enteredAt: source.context.enteredAt };
+    const days = legacyCheckDays(context, now);
+    if (source.block === "legacy_billed_period_not_applicable" || source.block === "legacy_billed_period_promoted_undecided") {
+      return toLegacyCheckReviewDto(source, days, null);
+    }
+    // Só o limite de datas: a revisão mostra o efeito do adiantado antes de a pessoa escrever o motivo.
+    if (through !== null) assertLegacyThroughDay({ prepaid: true }, through, "", days);
+    const tariff = context.dailyServiceCatalogId
+      ? await this.ports.resolveTariff({
+        tenantId: actor.tenantId,
+        serviceCatalogId: context.dailyServiceCatalogId,
+        scope: context.scope,
+        branchId: context.branchId,
+        vehicleCategory: context.vehicleCategory,
+        date: context.enteredAt, // a mesma data que o motor usa: a tarifa vigente na entrada
+      })
+      : undefined;
+    return toLegacyCheckReviewDto(source, days, buildLegacyCheckEffect({ context, lines: source.lines, through, days, unitPrice: tariff?.unitPrice, now }));
+  }
+
+  async queue(actor: ChargeActorContext, query: Record<string, unknown>) {
+    this.assertTenantIdentity(actor);
+    this.assertOrganizationWide(await this.resolveScope(actor));
+    const filter = parseQueueFilter(query);
+    return toLegacyCheckQueueDto(await this.ports.repository.queue(actor, filter), filter);
+  }
+
+  // Depois do commit, o motor lança o que ficou devido. Se faltar tarifa, o registro vale e a varredura tenta de novo; a
+  // liberação segue recusando enquanto faltar diária.
+  private async postMissingDailies(actor: ChargeActorContext, processId: string, now: Date) {
+    try {
+      const result = await this.ports.accrueProcess(actor.tenantId, processId, now, actor.userId);
+      return { postedDailies: result.accrued, postingBlocked: result.errors > 0 };
+    } catch (error) {
+      logger.error({ err: error, tenantId: actor.tenantId, processId }, "legacy-check: a conferência foi gravada e o lançamento das diárias falhou; a varredura tenta de novo");
+      return { postedDailies: 0, postingBlocked: true };
+    }
+  }
+
+  // Fora do recorte, de outra organização ou inexistente: o mesmo 404. Dentro do recorte, sem a organização inteira: 403.
+  private async assertProcessAccess(actor: ChargeActorContext, processId: string): Promise<string> {
+    this.assertTenantIdentity(actor);
+    const id = parseRequiredUuid(processId, "processId");
+    await assertChargeProcessInScope(actor, id, this.ports.getProcess, chargeProcessNotFoundError);
+    this.assertOrganizationWide(await this.resolveScope(actor));
+    return id;
+  }
+
+  private resolveScope(actor: ChargeActorContext): Promise<EffectiveUserAccessScope> {
+    return resolveActorAccessScope(this.ports.accessScopes, actor);
+  }
+
+  // "Já vê o financeiro antigo" é, hoje, ter a organização inteira (regra do arquivo financeiro). O predicado fica só aqui.
+  private assertOrganizationWide(scope: EffectiveUserAccessScope): void {
+    if (!scope.organizationWide) throw legacyFinancialScopeError(); // LEGACY_CHECK_ORG_SCOPE
+  }
+
+  private assertTenantIdentity(actor: ChargeActorContext): void {
+    if (actor.roles.includes("platform_admin") || actor.roles.includes("super_admin")) {
+      throw new ReleaseError(403, "FORBIDDEN", "platform_identity_forbidden", "Acesso não permitido.");
+    }
+  }
+
+  private now(): Date {
+    return this.ports.clock?.() ?? new Date();
+  }
+}
+
+function parseQueueFilter(query: Record<string, unknown>): LegacyCheckQueueFilter {
+  const text = (value: unknown): string | undefined => (typeof value === "string" && value.trim() ? value.trim() : undefined);
+  const status = text(query.status);
+  if (status !== undefined && !(QUEUE_STATUSES as readonly string[]).includes(status)) throw invalid("invalid_status", "Situação inválida.");
+  const q = text(query.q);
+  if (q !== undefined && q.length > 100) throw invalid("invalid_query", "A busca tem no máximo 100 caracteres.");
+  const yardId = text(query.yard_id);
+  return {
+    status: status as LegacyCheckQueueStatus | undefined,
+    yardId: yardId === undefined ? undefined : parseRequiredUuid(yardId, "yard_id"),
+    q,
+    limit: whole(query.limit, 50, 1, 100, "limit"),
+    offset: whole(query.offset, 0, 0, 1_000_000, "offset"),
+  };
+}
+
+function whole(value: unknown, fallback: number, min: number, max: number, field: string): number {
+  if (value === undefined || value === "") return fallback;
+  const parsed = typeof value === "string" && /^\d+$/.test(value) ? Number(value) : Number.NaN;
+  if (!(parsed >= min && parsed <= max)) throw invalid("invalid_page", `${field} tem de ser um número inteiro de ${min} a ${max}.`);
+  return parsed;
+}
+
+// ── runtime ─────────────────────────────────────────────────────────────────────────────────────────────────────
+// Sem banco não existe carga do sistema antigo: todo processo é comum e a fila é vazia.
+const memoryRepository: LegacyCheckRepository = {
+  register: async () => { throw notMappedError({ promotedFromArchive: false }); },
+  review: async () => ({
+    status: "not_applicable", block: "legacy_billed_period_not_applicable", history: [], legacy: { paidOn: null }, lines: [], context: undefined,
+  }),
+  queue: async () => ({ rows: [], total: 0, counts: { pending: 0, divergent: 0, confirmed: 0, promoted: 0 }, pendingByYard: [] }),
+};
+
+let defaultServicePromise: Promise<LegacyBilledPeriodCheckService> | undefined;
+
+export function createDefaultLegacyBilledPeriodCheckService(): Promise<LegacyBilledPeriodCheckService> {
+  defaultServicePromise ??= buildDefaultService();
+  return defaultServicePromise;
+}
+
+async function buildDefaultService(): Promise<LegacyBilledPeriodCheckService> {
+  const { createDefaultChargeService } = await import("../charging/charge.service.js");
+  const { createResolveTariff } = await import("../tariffs/tariff-resolution.js");
+  const shared = {
+    getProcess: impoundChargeProcessReader,
+    accrueProcess: async (...args: Parameters<LegacyCheckPorts["accrueProcess"]>) => (await createDefaultChargeService()).accrueProcess(...args),
+    resolveTariff: await createResolveTariff(),
+  };
+  if (env.CORE_SAAS_PERSISTENCE !== "prisma") {
+    return new LegacyBilledPeriodCheckService({
+      ...shared,
+      repository: memoryRepository,
+      accessScopes: { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }] },
+    });
+  }
+  const { prisma } = await import("../../database/prisma.js");
+  const { RlsUserAccessScopeRepository } = await import("../core-saas/repositories/user-access-scope.repository.js");
+  const { RlsPrismaLegacyCheckRepository } = await import("./legacy-billed-period-check-prisma.repository.js");
+  return new LegacyBilledPeriodCheckService({
+    ...shared,
+    repository: new RlsPrismaLegacyCheckRepository(prisma),
+    accessScopes: new RlsUserAccessScopeRepository(prisma),
+  });
+}

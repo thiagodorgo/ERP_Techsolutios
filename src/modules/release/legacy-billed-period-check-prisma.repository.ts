@@ -1,0 +1,485 @@
+import { randomUUID } from "node:crypto";
+
+import { Prisma, type PrismaClient } from "@prisma/client";
+
+import { withTenantRls, withTenantRlsBudget } from "../../database/rls.js";
+import { PrismaChargeRepository } from "../charging/charge-prisma.repository.js";
+import { assertChargeProcessInScopeInTx, chargeProcessNotFoundError } from "../charging/charge.process-access.js";
+import type { AccrualContext, ChargeActorContext, CreateManualChargeInput, ProcessCharge } from "../charging/charge.types.js";
+import { resolveActorAccessScope } from "../core-saas/access-scope/user-access-scope.js";
+import { resolveCanonicalUserAccessScopes } from "../core-saas/repositories/user-access-scope.repository.js";
+import { PROMOTION_LINK_RELATION, PROMOTION_TARGET_ENTITY_TYPE } from "../legacy-archive/legacy-archive-promotion.types.js";
+import {
+  dailiesCoveredByLegacy,
+  parseLegacyPaidOn,
+  settledDays,
+  standingOtherCharges,
+  type LegacyCheckBlock,
+  type LegacyCheckQueue,
+  type LegacyCheckQueueRow,
+  type LegacyCheckQueueStatus,
+  type LegacyCheckRecord,
+  type LegacyCheckRegistered,
+  type LegacyCheckReviewSource,
+} from "./legacy-billed-period-check.dto.js";
+import {
+  assertLegacyThroughDay,
+  brDay,
+  legacyCheckDays,
+  invalid,
+  normalizeChargeDescription,
+  noteRequiredError,
+  type LegacyCheckBody,
+  type LegacyOtherChargeItem,
+  type LegacyOtherChargesAnswer,
+} from "./legacy-billed-period-check.validators.js";
+import { readLegacyBilledPeriodTx, readLegacyChargeBasisTx, type LegacyBilledPeriodStatus } from "./release-legacy-billed-period.js";
+import { ReleaseError } from "./release.types.js";
+
+// B-LEG-M03-CONFERENCIA-PERIODO (F2) — grava a conferência do que o sistema antigo já cobrou. Dinheiro: tudo numa
+// transação, sob a MESMA trava do processo que a diária, a quitação e a liberação usam.
+
+export type RegisterLegacyCheckInput = LegacyCheckBody & {
+  readonly tenantId: string;
+  readonly processId: string;
+  readonly actor: ChargeActorContext;
+  readonly now: Date;
+};
+
+export type LegacyCheckQueueFilter = {
+  readonly status?: LegacyCheckQueueStatus;
+  readonly yardId?: string;
+  readonly q?: string;
+  readonly limit: number;
+  readonly offset: number;
+};
+
+export interface LegacyCheckRepository {
+  register(input: RegisterLegacyCheckInput): Promise<LegacyCheckRegistered>;
+  review(actor: ChargeActorContext, processId: string): Promise<LegacyCheckReviewSource>;
+  queue(actor: ChargeActorContext, filter: LegacyCheckQueueFilter): Promise<LegacyCheckQueue>;
+}
+
+type ProcessForCheck = {
+  readonly status: string;
+  readonly enteredAt: Date | null;
+  readonly yard_id: string | null;
+  readonly profile_id: string;
+};
+
+type LatestCheck = { readonly id: string; readonly status: string; readonly legacy_billed_through: Date | null };
+
+// O veículo já saiu (ou o processo foi anulado): a conferência não muda mais nada.
+const CLOSED_STATUSES = ["RELEASED", "AUCTION_CLOSED", "DIRECT_RECYCLING", "TRANSFERRED_OUT", "RELEASED_BY_COURT", "CLOSED", "CANCELLED"];
+const REGISTER_BUDGET = { maxWait: 5_000, timeout: 60_000, lockTimeoutMs: 20_000, statementTimeoutMs: 20_000 };
+const ACTIVE_RELEASE_STATUSES = ["IN_PROGRESS", "AUTHORIZED"];
+
+/** A pessoa pagou no ERP dias que o antigo também recebeu: a correção não anda até a devolução. */
+export class LegacyDaysSettledError extends ReleaseError {
+  readonly nextStep = "manual_refund" as const;
+  constructor(readonly days: readonly string[]) {
+    super(
+      409,
+      "RELEASE_LEGACY_CHECK_CONFLICT",
+      "legacy_billed_period_days_settled",
+      `Estes dias já foram pagos no ERP: ${days.map(brDay).join(", ")}. Faça a devolução pelo financeiro e registre. A conferência atual continua valendo.`,
+    );
+  }
+}
+
+export async function registerLegacyCheckInTx(tx: Prisma.TransactionClient, input: RegisterLegacyCheckInput): Promise<LegacyCheckRegistered> {
+  const charges = new PrismaChargeRepository(tx);
+  const locked = await readProcessForCheck(tx, input.tenantId, input.processId, { forUpdate: true }); // LEGACY_CHECK_LOCK
+  await assertChargeProcessInScopeInTx(tx, input.actor, locked); // LEGACY_CHECK_SCOPE
+  await assertOrganizationWideTx(tx, input.actor);
+
+  const { origin } = await readOrigin(tx, input.tenantId, input.processId);
+  if (!origin.legacyMapped) throw notMappedError(origin); // LEGACY_CHECK_P2
+  if (await isReleaseActive(tx, input.tenantId, input.processId, locked.status)) throw releaseActiveError();
+  if (locked.enteredAt === null) throw entryMissingError(); // LEGACY_CHECK_ENTRY
+
+  const latest: LatestCheck | null = await tx.legacyBilledPeriodCheck.findFirst({
+    where: { tenant_id: input.tenantId, impound_process_id: input.processId },
+    orderBy: { seq: "desc" },
+    select: { id: true, status: true, legacy_billed_through: true },
+  });
+  if ((latest?.id ?? null) !== input.expectedCheckId) throw checkChangedError(); // LEGACY_CHECK_EXPECTED
+  if (latest !== null && input.note === null) throw noteRequiredError(); // LEGACY_CHECK_NOTE
+
+  const through = input.legacyBilledThrough;
+  let reversedDailies = 0;
+  let otherChargeIds: readonly string[] = [];
+  if (input.status === "confirmed") {
+    const context = await charges.loadAccrualContext(input.tenantId, input.processId);
+    if (!context) throw chargeProcessNotFoundError();
+    if (through !== null) assertLegacyThroughDay(input, through, input.note, legacyCheckDays({ ...context, enteredAt: locked.enteredAt }, input.now));
+    const lines = await charges.listCharges({ tenantId: input.tenantId, processId: input.processId });
+    // Estorno ANTES de qualquer lançamento: diária positiva fora do novo período cobriria por engano um dia novo.
+    reversedDailies = await reverseCoveredDailies(charges, input, lines);
+    otherChargeIds = await settleOtherCharges(tx, charges, input, lines);
+  }
+
+  const check = await tx.legacyBilledPeriodCheck.create({
+    data: {
+      id: randomUUID(),
+      tenant_id: input.tenantId,
+      impound_process_id: input.processId,
+      status: input.status,
+      legacy_billed_through: toDbDay(through),
+      note: input.note,
+      other_charges: input.otherCharges?.answer ?? null,
+      other_charge_ids: [...otherChargeIds],
+      checked_by: input.actor.userId,
+      checked_at: input.now,
+    },
+  });
+  // O motivo é texto livre: fica no registro e NÃO vai para a auditoria.
+  const auditRow = {
+    tenant_id: input.tenantId,
+    actor_user_id: input.actor.userId,
+    action: latest === null ? "release.legacy_billed_period.registered" : "release.legacy_billed_period.corrected",
+    entity: "legacy_billed_period_check",
+    entity_id: check.id,
+    metadata: {
+      processId: input.processId,
+      status: input.status,
+      previousStatus: latest?.status ?? null,
+      legacyBilledThrough: through,
+      previousLegacyBilledThrough: fromDbDay(latest?.legacy_billed_through ?? null),
+      prepaid: input.prepaid,
+      otherCharges: input.otherCharges?.answer ?? null,
+      otherChargeIds: [...otherChargeIds],
+      reversedDailies,
+    },
+  };
+  await tx.auditLog.create({ data: auditRow }); // LEGACY_CHECK_AUDIT
+  return { id: check.id, status: input.status, legacyBilledThrough: through, checkedAt: input.now, reversedDailies };
+}
+
+async function reverseCoveredDailies(charges: PrismaChargeRepository, input: RegisterLegacyCheckInput, lines: readonly ProcessCharge[]): Promise<number> {
+  const toReverse = dailiesCoveredByLegacy(lines, input.legacyBilledThrough);
+  const daysSettledError = () => new LegacyDaysSettledError(settledDays(toReverse));
+  if (toReverse.some((line) => line.settledAt !== undefined)) throw daysSettledError(); // LEGACY_CHECK_SETTLED
+  if (toReverse.length === 0) return 0;
+  const reversedIds = toReverse.map((line) => line.id);
+  const reversal = {
+    tenantId: input.tenantId,
+    processId: input.processId,
+    estornos: toReverse.map((line) => ({ dailyChargeId: line.id, currency: line.currency })),
+    description: "Estorno: diária já cobrada pelo sistema antigo",
+    actorId: input.actor.userId,
+    occurredAt: input.now,
+  };
+  const reversedDailies = await charges.reverseDailyCharges(reversal); // LEGACY_CHECK_REVERSE
+  // A liberação exige quitação em toda linha; a diária zerada aqui não tem o que pagar.
+  await charges.stampReversedDailies(input.tenantId, input.processId, reversedIds, "estornada na conferência", input.now, input.actor.userId); // LEGACY_CHECK_STAMP
+  return reversedDailies;
+}
+
+// O que o antigo deixou em aberto (reboque, taxas) vira cobrança do processo UMA vez. O que este processo já lançou por
+// conferências anteriores e continua em pé acompanha o registro novo, mesmo que a pessoa não o marque de novo.
+async function settleOtherCharges(
+  tx: Prisma.TransactionClient,
+  charges: PrismaChargeRepository,
+  input: RegisterLegacyCheckInput,
+  lines: readonly ProcessCharge[],
+): Promise<readonly string[]> {
+  const standing = standingOtherCharges(lines);
+  const previous = await tx.legacyBilledPeriodCheck.findMany({
+    where: { tenant_id: input.tenantId, impound_process_id: input.processId },
+    select: { other_charge_ids: true },
+  });
+  const postedBefore = new Set(previous.flatMap((check) => check.other_charge_ids));
+  const stillOpen = standing.filter((line) => postedBefore.has(line.id)).map((line) => line.id);
+  const answer = input.otherCharges;
+  if (answer === null || answer.answer === "none") {
+    if (stillOpen.length > 0) throw otherChargesStillOpenError();
+    return [];
+  }
+  assertOtherChargesAreNew(answer, standing);
+  const postedIds: string[] = [];
+  for (const item of answer.newItems) postedIds.push((await charges.createManualCharge(toManualCharge(item, input))).id);
+  return [...new Set([...stillOpen, ...answer.existingChargeIds, ...postedIds])];
+}
+
+function assertOtherChargesAreNew(answer: LegacyOtherChargesAnswer, standing: readonly ProcessCharge[]): void {
+  const standingIds = new Set(standing.map((line) => line.id));
+  if (answer.existingChargeIds.some((id) => !standingIds.has(id))) {
+    throw invalid("existing_charge_invalid", "Marque só cobranças deste processo que ainda estão valendo: reboque ou adicional, com valor maior que zero.");
+  }
+  const taken = new Set(standing.map((line) => (line.kind === "REMOVAL" ? "reboque" : normalizeChargeDescription(line.description))));
+  if (answer.newItems.some((item) => item.kind === "ADDITIONAL" && taken.has(normalizeChargeDescription(item.description)))) {
+    throw conflict(
+      "legacy_other_charge_already_posted",
+      "Esta cobrança já está lançada no processo. Marque-a na lista das já lançadas; se for outra, use uma descrição diferente.",
+    );
+  }
+}
+
+function toManualCharge(item: LegacyOtherChargeItem, input: RegisterLegacyCheckInput): CreateManualChargeInput {
+  return {
+    tenantId: input.tenantId,
+    processId: input.processId,
+    kind: item.kind,
+    description: item.description,
+    quantity: "1.00",
+    unitAmount: item.amount,
+    totalAmount: item.amount,
+    currency: "BRL",
+    actorId: input.actor.userId,
+    occurredAt: input.now,
+  };
+}
+
+async function readProcessForCheck(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  processId: string,
+  options: { readonly forUpdate: boolean },
+): Promise<ProcessForCheck> {
+  const rows = await tx.$queryRaw<Array<{ status: string; entered_at: Date | null; yard_id: string | null; profile_id: string }>>`
+    SELECT status, entered_at, yard_id, profile_id FROM impound_processes
+    WHERE tenant_id = ${tenantId}::uuid AND id = ${processId}::uuid
+    ${options.forUpdate ? Prisma.sql`FOR UPDATE` : Prisma.empty}
+  `;
+  const row = rows[0];
+  if (!row) throw chargeProcessNotFoundError();
+  return { status: row.status, enteredAt: row.entered_at, yard_id: row.yard_id, profile_id: row.profile_id };
+}
+
+type LegacyOrigin = { readonly legacyMapped: boolean; readonly promotedFromArchive: boolean };
+
+async function readOrigin(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  processId: string,
+): Promise<{ readonly origin: LegacyOrigin; readonly status: LegacyBilledPeriodStatus }> {
+  const basis = await readLegacyChargeBasisTx(tx, tenantId, processId);
+  const period = await readLegacyBilledPeriodTx(tx, tenantId, processId);
+  return { origin: { legacyMapped: basis !== null, promotedFromArchive: basis === null && period.applies }, status: period.status };
+}
+
+// Liberação padrão aberta congela a conta; a saída para reparo não encerra a custódia e não impede a conferência.
+async function isReleaseActive(tx: Prisma.TransactionClient, tenantId: string, processId: string, status: string): Promise<boolean> {
+  if (CLOSED_STATUSES.includes(status)) return true;
+  return (await tx.impoundRelease.count({
+    where: { tenant_id: tenantId, process_id: processId, status: { in: ACTIVE_RELEASE_STATUSES }, kind: { not: "FOR_REPAIR" } },
+  })) > 0;
+}
+
+// "Já vê o financeiro antigo" hoje é ter a organização inteira. Relido aqui porque a concessão pode ter mudado depois do portão.
+async function assertOrganizationWideTx(tx: Prisma.TransactionClient, actor: ChargeActorContext): Promise<void> {
+  const scope = await resolveActorAccessScope(
+    { listByUserForTenant: (userId, tenantId) => resolveCanonicalUserAccessScopes(tx, userId, tenantId) },
+    actor,
+  );
+  if (!scope.organizationWide) throw legacyFinancialScopeError();
+}
+
+async function readReviewTx(tx: Prisma.TransactionClient, actor: ChargeActorContext, processId: string): Promise<LegacyCheckReviewSource> {
+  const { tenantId } = actor;
+  const process = await readProcessForCheck(tx, tenantId, processId, { forUpdate: false });
+  await assertChargeProcessInScopeInTx(tx, actor, process);
+  await assertOrganizationWideTx(tx, actor);
+  const { origin, status } = await readOrigin(tx, tenantId, processId);
+  const charges = new PrismaChargeRepository(tx);
+  const block: LegacyCheckBlock | null = !origin.legacyMapped
+    ? origin.promotedFromArchive ? "legacy_billed_period_promoted_undecided" : "legacy_billed_period_not_applicable"
+    : await isReleaseActive(tx, tenantId, processId, process.status)
+      ? "legacy_billed_period_release_active"
+      : process.enteredAt === null ? "legacy_billed_period_entry_missing" : null;
+  const checks = await tx.legacyBilledPeriodCheck.findMany({
+    where: { tenant_id: tenantId, impound_process_id: processId },
+    orderBy: { seq: "desc" },
+  });
+  const users = await tx.user.findMany({
+    where: { tenant_id: tenantId, id: { in: [...new Set(checks.map((check) => check.checked_by))] } },
+    select: { id: true, name: true },
+  });
+  const names = new Map(users.map((user) => [user.id, user.name]));
+  const history: LegacyCheckRecord[] = checks.map((check) => ({
+    id: check.id,
+    status: check.status,
+    legacyBilledThrough: fromDbDay(check.legacy_billed_through),
+    otherCharges: check.other_charges,
+    note: check.note,
+    checkedAt: check.checked_at,
+    checkedByName: names.get(check.checked_by) ?? null,
+  }));
+  const paid = await tx.$queryRaw<Array<{ paid_on: string | null }>>`
+    SELECT ${legacyPaidOnSql(Prisma.sql`ip`)} AS paid_on FROM impound_processes ip
+    WHERE ip.tenant_id = ${tenantId}::uuid AND ip.id = ${processId}::uuid
+  `;
+  const context: AccrualContext | undefined = await charges.loadAccrualContext(tenantId, processId);
+  return {
+    status,
+    block,
+    history,
+    legacy: { paidOn: parseLegacyPaidOn(paid[0]?.paid_on) },
+    lines: await charges.listCharges({ tenantId, processId }),
+    context,
+  };
+}
+
+// Só a data de pagamento sai do cadastro antigo. "ve_valor_pago" é o valor do leilão e não é lido.
+function legacyPaidOnSql(process: Prisma.Sql): Prisma.Sql {
+  return Prisma.sql`(
+    SELECT hr.payload ->> 've_data_pagto' FROM historical_records hr
+    WHERE hr.tenant_id = ${process}.tenant_id AND hr.source_table = 'veiculos' AND (
+      hr.source_key IN (
+        SELECT lrm.source_key FROM legacy_record_maps lrm
+        WHERE lrm.tenant_id = ${process}.tenant_id AND lrm.source_system = 'patio_legacy' AND lrm.source_table = 'veiculos'
+          AND lrm.target_model = 'ImpoundProcess' AND lrm.target_id = ${process}.id
+      )
+      OR hr.id IN (
+        SELECT hl.historical_record_id FROM historical_links hl
+        WHERE hl.tenant_id = ${process}.tenant_id AND hl.target_entity_type = ${PROMOTION_TARGET_ENTITY_TYPE}
+          AND hl.relation = ${PROMOTION_LINK_RELATION} AND hl.target_entity_id = ${process}.id
+      )
+    )
+    ORDER BY hr.imported_at DESC, hr.id LIMIT 1
+  )`;
+}
+
+// A fila: processos que vieram do antigo e ainda estão no pátio, com a MESMA regra de situação do motor de diárias.
+function queueBaseSql(tenantId: string): Prisma.Sql {
+  return Prisma.sql`
+    SELECT ip.id, ip.tenant_id, ip.vehicle_plate, NULLIF(concat_ws(' ', ip.vehicle_brand, ip.vehicle_model), '') AS vehicle,
+           ip.yard_id, y.name AS yard_name, ip.entered_at, chk.legacy_billed_through, chk.checked_at,
+           CASE
+             WHEN map.hit IS NULL THEN 'promoted'
+             WHEN chk.status = 'divergent' THEN 'divergent'
+             WHEN chk.status = 'confirmed' AND chk.other_charges IS NOT NULL THEN 'confirmed'
+             ELSE 'pending'
+           END AS conference
+    FROM impound_processes ip
+    LEFT JOIN yards y ON y.tenant_id = ip.tenant_id AND y.id = ip.yard_id
+    LEFT JOIN LATERAL (
+      SELECT 1 AS hit FROM legacy_record_maps lrm
+      WHERE lrm.tenant_id = ip.tenant_id AND lrm.source_system = 'patio_legacy' AND lrm.source_table = 'veiculos'
+        AND lrm.target_model = 'ImpoundProcess' AND lrm.target_id = ip.id
+      LIMIT 1
+    ) map ON true
+    LEFT JOIN LATERAL (
+      SELECT lbc.status, lbc.other_charges, lbc.legacy_billed_through, lbc.checked_at FROM legacy_billed_period_checks lbc
+      WHERE lbc.tenant_id = ip.tenant_id AND lbc.impound_process_id = ip.id
+      ORDER BY lbc.seq DESC LIMIT 1
+    ) chk ON true
+    WHERE ip.tenant_id = ${tenantId}::uuid AND ip.status <> ALL(${CLOSED_STATUSES}::text[])
+      AND (map.hit IS NOT NULL OR EXISTS (
+        SELECT 1 FROM historical_links hl
+        WHERE hl.tenant_id = ip.tenant_id AND hl.target_entity_type = ${PROMOTION_TARGET_ENTITY_TYPE}
+          AND hl.relation = ${PROMOTION_LINK_RELATION} AND hl.target_entity_id = ip.id
+      ))`;
+}
+
+type QueueSqlRow = {
+  id: string;
+  vehicle_plate: string | null;
+  vehicle: string | null;
+  yard_id: string | null;
+  yard_name: string | null;
+  entered_at: Date | null;
+  legacy_billed_through: Date | null;
+  checked_at: Date | null;
+  conference: LegacyCheckQueueStatus;
+  paid_on: string | null;
+};
+
+async function readQueueTx(tx: Prisma.TransactionClient, actor: ChargeActorContext, filter: LegacyCheckQueueFilter): Promise<LegacyCheckQueue> {
+  await assertOrganizationWideTx(tx, actor);
+  const base = queueBaseSql(actor.tenantId);
+  const term = filter.q ? `%${filter.q.replace(/[\\%_]/g, (char) => `\\${char}`)}%` : null;
+  const where = Prisma.sql`
+    (${filter.status ?? null}::text IS NULL OR q.conference = ${filter.status ?? null}::text)
+    AND (${filter.yardId ?? null}::uuid IS NULL OR q.yard_id = ${filter.yardId ?? null}::uuid)
+    AND (${term}::text IS NULL OR q.vehicle_plate ILIKE ${term}::text OR q.vehicle ILIKE ${term}::text)`;
+  // Contagens da organização inteira: os cartões e as barras não mudam quando a lista é filtrada.
+  const groups = await tx.$queryRaw<Array<{ conference: LegacyCheckQueueStatus; yard_id: string | null; yard_name: string | null; n: number }>>`
+    SELECT q.conference, q.yard_id, q.yard_name, count(*)::int AS n FROM (${base}) q GROUP BY 1, 2, 3
+  `;
+  const totals = await tx.$queryRaw<Array<{ n: number }>>`SELECT count(*)::int AS n FROM (${base}) q WHERE ${where}`;
+  const rows = await tx.$queryRaw<QueueSqlRow[]>`
+    SELECT q.*, ${legacyPaidOnSql(Prisma.sql`q`)} AS paid_on FROM (
+      SELECT * FROM (${base}) q WHERE ${where} ORDER BY q.entered_at ASC NULLS FIRST, q.id LIMIT ${filter.limit} OFFSET ${filter.offset}
+    ) q ORDER BY q.entered_at ASC NULLS FIRST, q.id
+  `;
+  const counts: Record<LegacyCheckQueueStatus, number> = { pending: 0, divergent: 0, confirmed: 0, promoted: 0 };
+  for (const group of groups) counts[group.conference] += group.n;
+  return {
+    rows: rows.map((row): LegacyCheckQueueRow => ({
+      processId: row.id,
+      plate: row.vehicle_plate,
+      vehicle: row.vehicle,
+      yardId: row.yard_id,
+      yardName: row.yard_name,
+      enteredAt: row.entered_at,
+      status: row.conference,
+      legacyBilledThrough: fromDbDay(row.legacy_billed_through),
+      checkedAt: row.checked_at,
+      legacyPaidOn: parseLegacyPaidOn(row.paid_on),
+    })),
+    total: totals[0]?.n ?? 0,
+    counts,
+    pendingByYard: groups
+      .filter((group) => group.conference === "pending")
+      .map((group) => ({ yardId: group.yard_id, yardName: group.yard_name, count: group.n }))
+      .sort((left, right) => right.count - left.count || (left.yardName ?? "").localeCompare(right.yardName ?? "", "pt-BR")),
+  };
+}
+
+export class RlsPrismaLegacyCheckRepository implements LegacyCheckRepository {
+  constructor(private readonly client: PrismaClient) {}
+
+  // Uma correção pode estornar até 180 diárias, cada uma com o seu evento de custódia: não cabe nos 5 s padrão da
+  // transação do Prisma.
+  register(input: RegisterLegacyCheckInput): Promise<LegacyCheckRegistered> {
+    return withTenantRlsBudget(this.client, input.tenantId, REGISTER_BUDGET, (tx) => registerLegacyCheckInTx(tx, input));
+  }
+
+  review(actor: ChargeActorContext, processId: string): Promise<LegacyCheckReviewSource> {
+    return withTenantRls(this.client, actor.tenantId, (tx) => readReviewTx(tx, actor, processId));
+  }
+
+  queue(actor: ChargeActorContext, filter: LegacyCheckQueueFilter): Promise<LegacyCheckQueue> {
+    return withTenantRls(this.client, actor.tenantId, (tx) => readQueueTx(tx, actor, filter));
+  }
+}
+
+function toDbDay(day: string | null): Date | null {
+  return day === null ? null : new Date(`${day}T00:00:00.000Z`);
+}
+
+function fromDbDay(day: Date | null): string | null {
+  return day?.toISOString().slice(0, 10) ?? null;
+}
+
+function conflict(reason: string, message: string): ReleaseError {
+  return new ReleaseError(409, "RELEASE_LEGACY_CHECK_CONFLICT", reason, message);
+}
+
+export function legacyFinancialScopeError(): ReleaseError {
+  return new ReleaseError(403, "FORBIDDEN", "organization_scope_required", "Acesso não permitido. A conferência exige acesso à organização inteira.");
+}
+
+export function notMappedError(origin: { readonly promotedFromArchive: boolean }): ReleaseError {
+  return origin.promotedFromArchive
+    ? conflict("legacy_billed_period_promoted_undecided", "Veículo trazido do arquivo antigo: a conferência dele ainda aguarda decisão.")
+    : conflict("legacy_billed_period_not_applicable", "Este veículo não veio do sistema antigo. Não há período a conferir.");
+}
+
+function releaseActiveError(): ReleaseError {
+  return conflict("legacy_billed_period_release_active", "Há liberação aberta ou o processo já foi encerrado. Estorne a liberação antes de mudar a conferência.");
+}
+
+function entryMissingError(): ReleaseError {
+  return conflict("legacy_billed_period_entry_missing", "O processo não tem data de entrada. Corrija a entrada antes de conferir.");
+}
+
+function checkChangedError(): ReleaseError {
+  return conflict("legacy_billed_period_changed", "Outra pessoa registrou esta conferência agora. Veja o registro dela antes de continuar.");
+}
+
+function otherChargesStillOpenError(): ReleaseError {
+  return conflict("legacy_other_charges_still_open", "Há cobrança do sistema antigo já lançada neste processo. Estorne-a antes de responder que não ficou nada em aberto.");
+}
