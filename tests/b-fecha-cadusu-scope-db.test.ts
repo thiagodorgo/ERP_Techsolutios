@@ -18,6 +18,7 @@ import type { Server } from "node:http";
 import test, { after } from "node:test";
 
 import { closeServer, createEphemeralRole, getBaseUrl, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { ensurePermission, type PermissionRow } from "./helpers/db-permissions.js";
 import {
   assertApplicationNamePropagated,
   buildApplicationName,
@@ -153,8 +154,9 @@ if (!databaseUrl) {
     seed.tenantB = randomUUID();
     await admin.tenant.create({ data: { id: seed.tenantA, name: `Cadusu A ${tag}`, slug: `cadusu-a-${tag}`, modules: ["master_data"] } });
     await admin.tenant.create({ data: { id: seed.tenantB, name: `Cadusu B ${tag}`, slug: `cadusu-b-${tag}`, modules: ["master_data"] } });
-    const permissionRows = (await admin.$queryRaw`SELECT id, key FROM permissions WHERE key = ANY(${PERMISSIONS}::text[]) ORDER BY key`) as Array<{ id: string; key: string }>;
-    assert.deepEqual(permissionRows.map((row) => row.key), PERMISSIONS, "as 3 chaves existem no banco");
+    // O job `backend` do CI não semeia o catálogo: a suíte garante as próprias chaves, sem alterar linha existente.
+    const permissionRows: PermissionRow[] = [];
+    for (const key of PERMISSIONS) permissionRows.push(await ensurePermission(admin, key));
 
     // Autorização persistida real: papel da organização, concessões individuais das 3 chaves e escopo de organização.
     const newActor = async (tenantId: string, label: string) => {
