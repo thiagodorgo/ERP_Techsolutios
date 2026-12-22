@@ -14,7 +14,6 @@ import { closeServer, createEphemeralRole, getBaseUrl, type EphemeralRole } from
 import { ensurePermission } from "./helpers/db-permissions.js";
 import { sweepTenant } from "./helpers/sweep-tenant.js";
 import { JPEG_BYTES } from "./helpers/upload-fixtures.js";
-import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 
 // B-FECHA-RECEPCAO-TELA F0 — T-REC-11 (CA-11) no PostgreSQL 16, com o app inteiro (`createApp`) no modo prisma, sob papel
 // efêmero NOSUPERUSER NOBYPASSRLS. Duas organizações; dois pátios na primeira.
@@ -101,7 +100,8 @@ if (!connectionString) {
     });
     tenants.push(tenant.id);
     const tenant_id = tenant.id;
-    const branchId = await insertFilialSql(admin, tenant_id);
+    // Filial criada aqui: o auxiliar comum carrega a configuração do servidor antes de este arquivo escolher o modo prisma.
+    const branchId = (await admin.branch.create({ data: { tenant_id, name: `Filial ${label}`, code: `FIL-${tag}`, kind: "FILIAL", status: "active" } })).id;
     const yards: Yard[] = [];
     for (const name of yardNames) {
       const yard = await admin.yard.create({ data: { tenant_id, branch_id: branchId, name, address: "Rua Exemplo, 1" } });
@@ -137,9 +137,9 @@ if (!connectionString) {
     let roleId: string;
     let permissions: readonly string[];
     if (roleKey.startsWith("legacy_")) {
-      const row = await admin.role.findFirstOrThrow({ where: { tenant_id: null, key: roleKey }, include: { permissions: { include: { permission: true } } } });
+      const row = await admin.role.findFirstOrThrow({ where: { tenant_id: null, key: roleKey }, include: { role_permissions: { include: { permission: true } } } });
       roleId = row.id;
-      permissions = row.permissions.map((entry) => entry.permission.key);
+      permissions = row.role_permissions.map((entry) => entry.permission.key);
     } else {
       permissions = catalog[roleKey]!;
       const known = await admin.role.findFirst({ where: { tenant_id, key: roleKey } });
@@ -226,6 +226,7 @@ if (!connectionString) {
       import("../src/modules/attachments/attachment.storage.js"),
       import("../src/modules/evidence/evidence-storage.js"),
     ]);
+    assert.equal((await import("../src/config/env.js")).env.CORE_SAAS_PERSISTENCE, "prisma", "o app lê e grava no PostgreSQL");
     impound.resetImpoundRuntimeForTests();
     storage.configureAttachmentScannerForTests(new evidence.FakeEvidenceScanner({ status: "clean" }));
     catalog = permissions.ROLE_PERMISSIONS as Record<string, readonly string[]>;
@@ -241,8 +242,8 @@ if (!connectionString) {
     orgA = await seedOrg("A", ["Pátio A1", "Pátio A2"]);
     orgB = await seedOrg("B", ["Pátio B1"]);
     for (const key of FIVE) {
-      const row = await admin.role.findFirstOrThrow({ where: { tenant_id: null, key }, include: { permissions: { include: { permission: true } } } });
-      const keys = row.permissions.map((item) => item.permission.key);
+      const row = await admin.role.findFirstOrThrow({ where: { tenant_id: null, key }, include: { role_permissions: { include: { permission: true } } } });
+      const keys = row.role_permissions.map((item) => item.permission.key);
       for (const needed of ["impound:create", "impound:inspect", "impound:transition"]) assert.ok(keys.includes(needed), `${key} tem ${needed}`);
       for (const closed of ["jurisdiction:read", "vehicle_types:read"]) assert.ok(!keys.includes(closed), `${key} não tem ${closed}`);
     }
