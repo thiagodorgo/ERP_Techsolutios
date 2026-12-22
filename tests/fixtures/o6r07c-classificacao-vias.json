@@ -25,7 +25,7 @@
  },
  "MIDDLEWARE /api/v1 · (anônima)": {
   "classe": "MIDDLEWARE",
-  "n": 171
+  "n": 172
  },
  "MIDDLEWARE /api/v1 · moduleGate": {
   "classe": "MIDDLEWARE",
@@ -975,6 +975,14 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/me/account": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/me/preferences": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/me/tenants": {
   "classe": "LEITURA",
   "n": 1
@@ -1812,6 +1820,10 @@
   "n": 1
  },
  "ROTA PATCH /api/v1/maintenance-orders/:maintenanceOrderId/items/:itemId": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA PATCH /api/v1/me/preferences": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
@@ -3237,7 +3249,7 @@
  },
  "ROTEADOR /api/v1": {
   "classe": "ROTEADOR",
-  "n": 89
+  "n": 90
  },
  "ROTEADOR /api/v1/audit-events": {
   "classe": "ROTEADOR",
