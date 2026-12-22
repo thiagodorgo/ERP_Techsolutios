@@ -301,13 +301,19 @@ test("RENAJUD-10: saída para outro destino com Renajud ativo dá 409 exit_block
   });
 });
 
-test("RENAJUD-11: processo arrematado (AUCTION_CLOSED) com Renajud ativo sai por outro destino (201)", async () => {
+test("RENAJUD-11: processo arrematado (AUCTION_CLOSED) com Renajud ativo não sai por outro destino, só pela retirada do arrematante", async () => {
   await withApi(async ({ baseUrl, seed }) => {
     const tenantId = seed.tenantA.id;
     const id = await seedReady(tenantId, { status: "AUCTION_CLOSED", yardId: randomUUID() });
     await restrict(tenantId, id);
     const response = await exitApi(baseUrl, seed)(id, { destination_type: "OTHER" });
-    assert.equal(response.status, 201, JSON.stringify(response.body));
+    // B-LEG-M06-05a — o arrematado só sai pela retirada do arrematante: a recusa é essa, não a do Renajud.
+    assert.deepEqual(outcome(response), { status: 409, reason: "exit_requires_auction_pickup" });
+    // A mudança que a retirada grava passa com o Renajud ativo (a retirada inteira, no banco: T-A36 do B-LEG-M06-05a).
+    await getMemoryImpoundRepositoryForTests().applyTransition({
+      tenantId, processId: id, expectedFrom: "AUCTION_CLOSED", to: "TRANSFERRED_OUT", setEnteredAt: false, setFrozenAt: false,
+      event: { type: "STATUS_CHANGE", payload: { from: "AUCTION_CLOSED", to: "TRANSFERRED_OUT" }, occurredAt: new Date(), actorId: undefined },
+    });
     assert.equal((await fingerprint(tenantId, id)).status, "TRANSFERRED_OUT");
   });
 });

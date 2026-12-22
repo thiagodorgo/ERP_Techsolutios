@@ -113,7 +113,7 @@ if (!baseUrl) {
 
   async function releaseFor(org: Organization, processId: string, kind: "STANDARD" | "FOR_REPAIR"): Promise<string> {
     const row = await admin.impoundRelease.create({ data: {
-      tenant_id: org.tenantId, process_id: processId, kind, status: "AUTHORIZED", recipient_name: "Quem Retira",
+      tenant_id: org.tenantId, process_id: processId, kind, status: "AUTHORIZED", recipient_name: "Quem Retira", recipient_phone: "11987654321", recipient_street: "Rua Um",
       authority_approved_by: org.userId, authority_approved_at: new Date(),
       ...(kind === "FOR_REPAIR" ? { repair_deadline: new Date(Date.now() + 20 * 86_400_000) } : {}),
     } });
@@ -497,11 +497,18 @@ if (!baseUrl) {
     const undone = await auctioned(async (id) => { await sale(org, id, 1, "SOLD"); await sale(org, id, 2, "NO_PAYMENT"); });
     const withoutAuthor = await auctioned((id) => sale(org, id, 1, "SOLD", null));
     const resold = await auctioned(async (id) => { await sale(org, id, 1, "SOLD"); await sale(org, id, 2, "NO_PAYMENT"); await sale(org, id, 3, "SOLD"); });
-    assert.equal(await otherDestination(org, sold), "passou");
+    // B-LEG-M06-05a — a saída genérica recusa todo arrematado; quem o leva é a retirada, que faz esta mudança de situação.
+    const leaveAuctioned = (id: string) => outcomeOf(impound().applyTransition({
+      tenantId: org.tenantId, processId: id, expectedFrom: "AUCTION_CLOSED", to: "TRANSFERRED_OUT", setEnteredAt: false, setFrozenAt: false,
+      event: { type: "STATUS_CHANGE", payload: { from: "AUCTION_CLOSED", to: "TRANSFERRED_OUT" }, occurredAt: new Date(), actorId: undefined },
+    }));
+    const PICKUP = "409 exit_requires_auction_pickup";
+    assert.equal(await otherDestination(org, sold), PICKUP);
+    assert.equal(await leaveAuctioned(sold), "passou");
     assert.equal((await processRow(sold)).status, "TRANSFERRED_OUT");
-    assert.equal(await otherDestination(org, resold), "passou", "revendido depois da inadimplência");
+    assert.equal(await leaveAuctioned(resold), "passou", "revendido depois da inadimplência");
     for (const [id, label] of [[withoutSale, "sem arremate"], [undone, "arremate desfeito por falta de pagamento"], [withoutAuthor, "arremate sem autor"]] as const) {
-      assert.equal(await otherDestination(org, id), EXIT, label);
+      assert.equal(await leaveAuctioned(id), EXIT, label);
       assert.equal((await processRow(id)).status, "AUCTION_CLOSED", label);
     }
 
@@ -519,7 +526,7 @@ if (!baseUrl) {
         body: JSON.stringify({ destination_type: "OTHER", exit_at: new Date().toISOString(), reason: "Retirada", sold_amount: "100.00", winner_ref: "Arrematante 1", outcome: "SOLD" }),
       });
       const body = await response.json() as { error?: { reason?: string } };
-      assert.equal(`${response.status} ${body.error?.reason}`, EXIT);
+      assert.equal(`${response.status} ${body.error?.reason}`, PICKUP);
       assert.equal((await processRow(withoutSale)).status, "AUCTION_CLOSED");
     } finally {
       await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));

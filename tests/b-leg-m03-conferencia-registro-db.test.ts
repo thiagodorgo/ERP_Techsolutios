@@ -128,7 +128,7 @@ if (!url) {
   async function leave(processId: string): Promise<string> {
     await admin.impoundProcess.update({ where: { id: processId }, data: { status: "RELEASE_IN_PROGRESS", frozen_at: NOW } });
     const release = await admin.impoundRelease.create({ data: {
-      tenant_id: own.tenantId, process_id: processId, kind: "STANDARD", status: "AUTHORIZED", recipient_name: "Quem retira",
+      tenant_id: own.tenantId, process_id: processId, kind: "STANDARD", status: "AUTHORIZED", recipient_name: "Quem retira", recipient_phone: "11987654321", recipient_street: "Rua Um",
       authority_approved_at: new Date(), authority_approved_by: own.userId,
     } });
     const state = await charges.getReleaseChargeState(own.tenantId, processId, NOW);

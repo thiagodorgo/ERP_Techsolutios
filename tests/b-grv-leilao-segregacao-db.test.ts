@@ -23,6 +23,7 @@ if (!connectionString) {
   const { withTenantRls } = await import("../src/database/rls.js");
   const { computeEventHash, genesisHash } = await import("../src/modules/impound/impound.hashchain.js");
   const { createDefaultAuctionService } = await import("../src/modules/auction/auction.service.js");
+  const { createDefaultChargeService } = await import("../src/modules/charging/charge.service.js");
   const { RlsPrismaAuctionRepository } = await import("../src/modules/auction/auction-prisma.repository.js");
   const { createEphemeralRole } = await import("./helpers/auth-identity-fixture.js");
 
@@ -462,10 +463,16 @@ if (!connectionString) {
       assert.deepEqual(await snapshot(owner), before, "nada gravado na outra organização");
 
       // O papel de execução, sem privilégio de superusuário, registra a venda do próprio evento (a trava do lote funciona nele).
-      assert.equal((await asRole.recordSaleAtomic({ ...saleInput, tenantId: owner.tenantId, eventId: ownerEvent, actorId: owner.userId } as never)).created, true);
+      // B-LEG-M03-CONFERENCIA-PERIODO: a venda relê o livro sob a trava; a base é a que o serviço passaria (só arranjo).
+      const charge = await createDefaultChargeService();
+      const soldAt = new Date();
+      await charge.accrueProcess(owner.tenantId, owner.processId, soldAt, owner.userId);
+      const state = await charge.getReleaseChargeState(owner.tenantId, owner.processId, soldAt);
+      const chargeBasis = { expectedDailyCount: state!.nAccrueAtFreeze, enteredAt: owner.enteredAt, frozenAt: soldAt };
+      assert.equal((await asRole.recordSaleAtomic({ ...saleInput, chargeBasis, occurredAt: soldAt, tenantId: owner.tenantId, eventId: ownerEvent, actorId: owner.userId } as never)).created, true);
       const sold = await snapshot(owner);
       assert.equal(await outcome(() => auction.closeAuction(actor(stranger), owner.processId, confirm())), "404 process_not_found");
-      const close = { processId: owner.processId, expectedFrom: "AUCTIONED", roundNumber: 1, occurredAt: new Date(), chargeBasis: saleInput.chargeBasis } as const;
+      const close = { processId: owner.processId, expectedFrom: "AUCTIONED", roundNumber: 1, occurredAt: new Date(), chargeBasis } as const;
       assert.equal(await outcome(() => asRole.closeAuctionAtomic({ ...close, tenantId: stranger.tenantId, actorId: stranger.userId })), "404 process_not_found");
       assert.equal(await outcome(() => asRole.closeAuctionAtomic({ ...close, tenantId: owner.tenantId, actorId: owner.userId })), "403 self_confirmation_forbidden");
       assert.deepEqual(await snapshot(owner), sold);
