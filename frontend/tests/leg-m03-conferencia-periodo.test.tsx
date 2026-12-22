@@ -26,6 +26,7 @@ const { createRoot } = await import("react-dom/client");
 const { MemoryRouter } = await import("react-router-dom");
 const { LiberacoesPage } = await import("../src/modules/patios/release/pages/LiberacoesPage");
 const { ConferenciaPeriodoAviso } = await import("../src/modules/patios/legacy-billing/ConferenciaPeriodoAba");
+const { LiberacaoPanel } = await import("../src/modules/patios/release/components/LiberacaoPanel");
 const { adaptReview, legacyBillingErrorMessage } = await import("../src/modules/patios/legacy-billing/legacy-billing.service");
 const { AuthProvider } = await import("../src/providers/AuthProvider");
 const { TenantProvider } = await import("../src/providers/TenantProvider");
@@ -129,6 +130,7 @@ let onQueue: Handler;
 let onReview: Handler;
 let onPost: Handler;
 let onGate: Handler;
+let onRelease: Handler;
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 const refuse = (status: number, reason: string) => json(status, { error: { code: "ERR", reason, message: reason } });
 const offline: Handler = () => {
@@ -143,6 +145,7 @@ function resetNetwork() {
   onQueue = () => json(200, QUEUE);
   onReview = (call) => json(200, review(throughOf(call)));
   onPost = () => json(201, CREATED);
+  onRelease = () => refuse(404, "release_not_found");
   onGate = () => json(200, { data: { applies: true, status: "pending", checkedAt: null, legacyBilledThrough: null } });
 }
 globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -151,6 +154,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   if (call.url.includes("/legacy-billed-periods/queue")) return onQueue(call);
   if (call.url.includes("/legacy-billed-period/review")) return onReview(call);
   if (call.url.includes("/release/legacy-billed-period")) return call.method === "POST" ? onPost(call) : onGate(call);
+  if (call.url.endsWith("/release")) return onRelease(call);
   if (call.url.includes("/impound-processes")) return json(200, { items: [], pagination: { total: 0, limit: 100, offset: 0 } });
   if (call.url.includes("/yards")) return json(200, { items: [], pagination: { total: 0, limit: 100, offset: 0 } });
   return json(404, {});
@@ -268,6 +272,15 @@ test("aba e botao so com as duas chaves", async () => {
   await press(button(notice.container, "Conferir período"), "Conferir período");
   assert.match(text(dialog(notice.container)), /O que o recibo antigo mostra\?/, "o dossiê abre a mesma janela");
   await notice.unmount();
+
+  // Perfil de pátio que o servidor não deixa ler a liberação pelo dossiê: o aviso e o botão continuam lá.
+  resetNetwork();
+  onRelease = () => refuse(403, "screen_permission_required");
+  const process = { id: PID, status: "ACTIVE_CUSTODY", vehiclePlate: "TST1A11", vehicleBrand: null, vehicleModel: null, enteredAt: null };
+  const panel = await mount(h(LiberacaoPanel, { process: process as never, statement: null, context: {}, onDone: () => undefined }), BOTH);
+  assert.match(text(panel.container), /Sem acesso à liberação/);
+  assert.ok(button(panel.container, "Conferir período"), "o botão não some junto com a liberação");
+  await panel.unmount();
 
   resetNetwork();
   onGate = () => json(200, { data: { applies: false, status: "not_applicable", checkedAt: null, legacyBilledThrough: null } });
