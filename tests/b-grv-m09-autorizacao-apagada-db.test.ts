@@ -56,14 +56,14 @@ if (!connectionString) {
             sourceSystem: "patio_legacy", sourceTable: "auto_socorro", sourceKey: "26", targetModel: "Supplier",
             targetId: supplier.id, relationType: "1:1", importBatchId: primeiro.id,
           });
-          const carregar = async (placas: readonly [string, string], autorizacao: LegacyM09Row) => {
+          const carregar = async (placas: readonly string[], ...autorizacoes: LegacyM09Row[]) => {
             const lote = await novoLote();
             return repository.projectM09Foundation!(tenantId, {
               sourceSystem: "patio_legacy", importBatchId: lote.id, inventory,
               reboqueRows: placas.map((placa, index) => ({
                 rb_id: index + 1, rb_empresa: 8, rb_placa: placa, rb_tipo: "Rampa", rb_auto_socorro: 26, rb_apagado: "N",
               })),
-              veiculoAutorizadoRows: [autorizacao],
+              veiculoAutorizadoRows: autorizacoes,
               sourceOrganizationMap: { "8": branch.id },
             });
           };
@@ -76,7 +76,14 @@ if (!connectionString) {
             return maps.map((map) => rows.find((row) => row.id === map.target_id)!);
           });
           const datas = async () => (await reboques()).map((row) => row.authorized_until?.toISOString().slice(0, 10) ?? null);
-          return { carregar, reboques, datas };
+          // Edição de pessoa no cadastro do ERP.
+          const pessoa = async (posicao: number, data: string) => {
+            const { id } = (await reboques())[posicao]!;
+            await withTenantRls(role.client, tenantId, (tx) => tx.providerVehicle.update({
+              where: { tenant_id_id: { tenant_id: tenantId, id } }, data: { authorized_until: new Date(`${data}T00:00:00.000Z`) },
+            }));
+          };
+          return { carregar, reboques, datas, pessoa };
         };
 
         const b = await organizacao("B");
@@ -106,6 +113,33 @@ if (!connectionString) {
           await a.carregar(caso.placas ?? [ABC, DEF], caso.linha);
           assert.deepEqual(await a.datas(), caso.datas, `${caso.nome}: repetida`);
         }
+
+        // A linha que já autorizou vários reboques deixa de valer: nenhum fica autorizado.
+        const quatro = ["AAA1111", "BBB2222", "CCC3333", "DDD4444"];
+        const nenhum = [null, null, null, null];
+        for (const trocas of [1, 2, 3]) {
+          for (const [nome, fim] of [
+            ["data impossível", { va_liberado_ate: "2026-02-31" }],
+            ["empresa sem de-para", { va_empresa: 99 }],
+          ] as const) {
+            const a = await organizacao("T");
+            for (let i = 0; i <= trocas; i += 1) await a.carregar(quatro, linha(`2027-01-1${i}`, { va_placa_reboque: quatro[i] }));
+            assert.deepEqual(await a.datas(), nenhum.map((_, i) => (i === trocas ? `2027-01-1${trocas}` : null)));
+            await a.carregar(quatro, linha(`2027-01-1${trocas}`, { va_placa_reboque: quatro[trocas], ...fim }));
+            assert.deepEqual(await a.datas(), nenhum, `${trocas} troca(s), ${nome}`);
+          }
+        }
+
+        // A data dada por outra linha e a posta por pessoa ficam.
+        const c = await organizacao("C");
+        const tres = quatro.slice(0, 3);
+        await c.carregar(tres, linha("2027-01-10", { va_placa_reboque: tres[0] }));
+        await c.carregar(tres, linha("2027-01-11", { va_placa_reboque: tres[1] }), linha("2027-03-10", { va_id: 2, va_placa_reboque: tres[0] }));
+        await c.carregar(tres, linha("2027-01-12", { va_placa_reboque: tres[2] }));
+        await c.pessoa(1, "2027-05-01");
+        assert.deepEqual(await c.datas(), ["2027-03-10", "2027-05-01", "2027-01-12"]);
+        await c.carregar(tres, linha("2026-02-31", { va_placa_reboque: tres[2] }));
+        assert.deepEqual(await c.datas(), ["2027-03-10", "2027-05-01", null], "só sai a data que a própria linha deu");
 
         assert.deepEqual(await b.reboques(), bAntes, "a organização B não muda em nenhuma coluna");
       } finally {

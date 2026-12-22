@@ -32,7 +32,7 @@ import type { LegacyDepartmentRow, LegacyDepartmentUserRow } from "./importers/d
 import { planLegacyBranches, type LegacySectorRow, type LegacyUopRow } from "./importers/branches.js";
 import { persistLegacyGeographicProjection } from "./importers/geographic.import.js";
 import type { LegacyGeographyCounters } from "./importers/geographic.js";
-import { applyLegacyM09Foundation, type M09ProjectionTarget } from "./importers/m09.import.js";
+import { AUTHORIZATION_GRANT_MODEL_PREFIX, applyLegacyM09Foundation, type M09ProjectionTarget } from "./importers/m09.import.js";
 import { applyLegacyM02Inspections } from "./importers/m02.import.js";
 import {
   decideStoredOutcome,
@@ -1148,6 +1148,24 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
             where: { tenant_id_id: { tenant_id: tenantId, id: providerVehicleId } },
             data: { authorized_until: authorizedUntil, updated_by: actor },
           });
+        },
+        listProviderVehiclesAuthorizedBy: async (sourceKey) => {
+          const maps = await tx.legacyRecordMap.findMany({
+            where: {
+              tenant_id: tenantId, source_system: sourceSystem, source_table: "veiculos_autorizados", source_key: sourceKey,
+              OR: [{ target_model: "ProviderVehicle" }, { target_model: { startsWith: AUTHORIZATION_GRANT_MODEL_PREFIX } }],
+            },
+            select: { target_id: true, target_model: true },
+          });
+          const vehicles = await tx.providerVehicle.findMany({
+            where: { tenant_id: tenantId, id: { in: [...new Set(maps.map((map) => map.target_id))] } },
+            select: { id: true, authorized_until: true },
+          });
+          return vehicles.map((vehicle) => ({
+            providerVehicleId: vehicle.id,
+            authorizedUntil: vehicle.authorized_until,
+            targetModels: maps.filter((map) => map.target_id === vehicle.id).map((map) => map.target_model),
+          }));
         },
         resolveMotoristaUserId: async (sourceKey) => {
           const usId = userByMotorista.get(sourceKey);

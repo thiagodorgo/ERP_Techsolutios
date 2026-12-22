@@ -65,6 +65,15 @@ class Carga {
         this.vehicles.get(id)!.until = until;
         return Promise.resolve();
       },
+      listProviderVehiclesAuthorizedBy: (sourceKey) => {
+        const vinculos = [...this.maps].filter(([mapKey]) => mapKey.startsWith(`veiculos_autorizados|${sourceKey}|ProviderVehicle`));
+        const ids = [...new Set(vinculos.flatMap(([, alvos]) => alvos))];
+        return Promise.resolve(ids.map((id) => ({
+          providerVehicleId: id,
+          authorizedUntil: this.vehicles.get(id)!.until,
+          targetModels: vinculos.filter(([, alvos]) => alvos.includes(id)).map(([mapKey]) => mapKey.split("|")[2]!),
+        })));
+      },
       resolveYardId: naoUsado,
       resolveCityName: naoUsado,
       resolveAuthorityUnit: naoUsado,
@@ -281,4 +290,71 @@ test("T-06 autorização pela placa do caminhão abre aviso", async () => {
     await carga.rodar({ "1": ABC }, [linha(1, "2026-12-28", extra)]);
     assert.deepEqual(carga.esperas(1), [], nome);
   }
+});
+
+// G1 da revisão do PR: a linha pode ter autorizado vários reboques ao longo das cargas.
+const QUATRO = { "1": "AAA1111", "2": "BBB2222", "3": "CCC3333", "4": "DDD4444" };
+const PLACAS = Object.values(QUATRO);
+const pessoa = (carga: Carga, rebId: string, data: string) => {
+  carga.vehicles.get(`reboque-${rebId}`)!.until = new Date(`${data}T00:00:00.000Z`);
+};
+
+for (const trocas of [1, 2, 3]) {
+  test(`T-07 linha que trocou de placa ${trocas} vez(es) e deixa de valer não deixa nenhum reboque autorizado`, async () => {
+    const fins: ReadonlyArray<[string, LegacyM09Row]> = [
+      ["data impossível", { va_liberado_ate: "2026-02-31" }],
+      ["empresa sem de-para", { va_empresa: 99 }],
+      ["placa inválida", { va_placa_reboque: "??" }],
+      ["apagada", { va_apagado: "S" }],
+    ];
+    for (const [nome, fim] of fins) {
+      const carga = new Carga();
+      for (let i = 0; i <= trocas; i += 1) await carga.rodar(QUATRO, [linha(1, `2027-01-1${i}`, { va_placa_reboque: PLACAS[i] })]);
+      const autorizado = String(trocas + 1);
+      assert.deepEqual(["1", "2", "3", "4"].filter((id) => carga.data(id)), [autorizado], `${nome}: só o último reboque está autorizado`);
+      await carga.rodar(QUATRO, [linha(1, `2027-01-1${trocas}`, { va_placa_reboque: PLACAS[trocas], ...fim })]);
+      assert.deepEqual(["1", "2", "3", "4"].map((id) => carga.data(id)), [null, null, null, null], nome);
+    }
+  });
+}
+
+test("T-08 a limpeza não tira a data dada por outra linha de origem", async () => {
+  const antes = { "1": ABC, "2": DEF };
+  for (const fim of [{ va_liberado_ate: "2026-02-31" }, { va_empresa: 99 }, { va_apagado: "S", va_placa_reboque: ABC }]) {
+    const carga = new Carga();
+    await carga.rodar(antes, [linha(1, "2027-01-10")]);
+    await carga.rodar(antes, [linha(1, "2027-02-10", { va_placa_reboque: DEF }), linha(2, "2027-03-10")]);
+    assert.deepEqual([carga.data("1"), carga.data("2")], ["2027-03-10", "2027-02-10"]);
+    // Lote só com a linha 1: a data do reboque 1 é da linha 2 e fica.
+    await carga.rodar(antes, [linha(1, "2027-02-10", { va_placa_reboque: DEF, ...fim })]);
+    assert.deepEqual([carga.data("1"), carga.data("2")], ["2027-03-10", null], JSON.stringify(fim));
+  }
+});
+
+test("T-09 a limpeza não tira a data posta por pessoa no ERP", async () => {
+  const antes = { "1": ABC, "2": DEF };
+  for (const fim of [{}, { va_liberado_ate: "2026-02-31" }, { va_empresa: 99 }, { va_apagado: "S" }]) {
+    const carga = new Carga();
+    await carga.rodar(antes, [linha(1, "2027-01-10")]);
+    await carga.rodar(antes, [linha(1, "2027-02-10", { va_placa_reboque: DEF })]);
+    pessoa(carga, "1", "2027-05-01");
+    await carga.rodar(antes, [linha(1, "2027-02-10", { va_placa_reboque: DEF, ...fim })]);
+    assert.equal(carga.data("1"), "2027-05-01", JSON.stringify(fim));
+  }
+
+  // Linha que só existe apagada não decide nada: a data da pessoa fica, também na repetição.
+  const soApagada = new Carga();
+  await soApagada.rodar(antes, [linha(1, "2027-01-10", { va_apagado: "S" })]);
+  pessoa(soApagada, "1", "2027-05-01");
+  for (let i = 0; i < 2; i += 1) await soApagada.rodar(antes, [linha(1, "2027-01-10", { va_apagado: "S" })]);
+  assert.equal(soApagada.data("1"), "2027-05-01");
+});
+
+test("T-10 vínculo de carga antiga, sem registro da data dada, perde a data", async () => {
+  const carga = new Carga();
+  await carga.rodar({ "1": ABC }, []);
+  carga.maps.set("veiculos_autorizados|1|ProviderVehicle", ["reboque-1"]);
+  pessoa(carga, "1", "2027-05-01");
+  await carga.rodar({ "1": ABC }, [linha(1, "2026-02-31")]);
+  assert.equal(carga.data("1"), null, "na dúvida sobre quem deu a data, não autoriza");
 });

@@ -99,6 +99,11 @@ class MemoryTarget implements M09ProjectionTarget {
     if (vehicle) vehicle.authorizedUntil = authorizedUntil;
     return Promise.resolve();
   }
+  async listProviderVehiclesAuthorizedBy(sourceKey: string) {
+    const id = await this.resolveMap("veiculos_autorizados", sourceKey, "ProviderVehicle");
+    const targetModels = [...this.maps].filter(([mapKey, targetId]) => targetId === id && mapKey.startsWith(`veiculos_autorizados|${sourceKey}|`)).map(([mapKey]) => mapKey.split("|")[2]!);
+    return id ? [{ providerVehicleId: id, authorizedUntil: this.vehicles.get(id)?.authorizedUntil ?? null, targetModels }] : [];
+  }
   resolveMotoristaUserId(sourceKey: string): Promise<string | null> {
     return Promise.resolve(this.driverUserLinks.get(sourceKey) ?? null);
   }

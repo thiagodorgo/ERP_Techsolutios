@@ -391,6 +391,8 @@ export function planLegacyProviderVehicleAuthorizations(rows: readonly LegacyM09
 export type ConsolidatedProviderVehicleAuthorization = {
   readonly plate: string;
   readonly sourceKeys: readonly string[];
+  /** A data com que cada linha contribui; nula na linha apagada ou sem data. */
+  readonly rows: readonly { readonly sourceKey: string; readonly authorizedUntil: Date | null }[];
   /** Nulo = sem autorização: o reboque não retira veículo. */
   readonly authorizedUntil: Date | null;
   readonly branchConflict: boolean;
@@ -429,6 +431,7 @@ export function consolidateLegacyProviderVehicleAuthorizations(
     return {
       plate,
       sourceKeys: group.map((row) => row.sourceKey),
+      rows: group.map((row) => ({ sourceKey: row.sourceKey, authorizedUntil: row.revoked ? null : row.authorizedUntil })),
       authorizedUntil: branchConflict || days.length === 0 ? null : new Date(Math.max(...days)),
       branchConflict,
       reviews,

@@ -32,6 +32,33 @@ import {
   type ProviderVehicleKind,
 } from "./m09.js";
 
+/**
+ * Registro, em LegacyRecordMap, da data que cada linha de `veiculos_autorizados` deu ao reboque
+ * (`<prefixo>AAAA-MM-DD`, ou `<prefixo>none` quando não deu nenhuma). Sem ele não há como saber se a data
+ * atual é da linha, de outra linha ou de pessoa.
+ */
+export const AUTHORIZATION_GRANT_MODEL_PREFIX = "ProviderVehicle.authorized_until:";
+
+export type LegacyAuthorizedProviderVehicle = {
+  readonly providerVehicleId: string;
+  readonly authorizedUntil: Date | null;
+  /** Os `target_model` que ligam a linha a este reboque, inclusive os registros de data dada. */
+  readonly targetModels: readonly string[];
+};
+
+function authorizationGrantModel(until: Date | null): string {
+  return `${AUTHORIZATION_GRANT_MODEL_PREFIX}${until ? until.toISOString().slice(0, 10) : "none"}`;
+}
+
+/** A data atual veio desta linha? Vínculo de carga antiga não registrou a data: na dúvida, sim (não autoriza). */
+function wasAuthorizedByRow(vehicle: LegacyAuthorizedProviderVehicle): boolean {
+  if (!vehicle.authorizedUntil) return false;
+  const grants = vehicle.targetModels.filter((model) => model.startsWith(AUTHORIZATION_GRANT_MODEL_PREFIX));
+  if (grants.length === 0) return true;
+  // A carga grava sempre meia-noite UTC; data com hora é de pessoa.
+  return vehicle.authorizedUntil.getTime() % 86_400_000 === 0 && grants.includes(authorizationGrantModel(vehicle.authorizedUntil));
+}
+
 export type M09ProjectionTarget = {
   /** Mapa origem+id → destino (idempotência). */
   resolveMap(sourceTable: string, sourceKey: string, targetModel: string): Promise<string | null>;
@@ -69,6 +96,8 @@ export type M09ProjectionTarget = {
   }): Promise<{ readonly id: string }>;
   findProviderVehicleIdsByPlate(plate: string): Promise<readonly string[]>;
   setProviderVehicleAuthorization(providerVehicleId: string, authorizedUntil: Date | null): Promise<void>;
+  /** Todos os reboques que a linha de `veiculos_autorizados` já autorizou, em qualquer carga. */
+  listProviderVehiclesAuthorizedBy(sourceKey: string): Promise<readonly LegacyAuthorizedProviderVehicle[]>;
   resolveMotoristaUserId(sourceKey: string): Promise<string | null>;
   ensureTowDriver(input: {
     readonly sourceKey: string;
@@ -281,19 +310,20 @@ export async function applyLegacyM09Foundation(input: ApplyLegacyM09FoundationIn
   }
 
   // 4) Validade do transportador autorizado → ProviderVehicle do reboque (placa normalizada).
-  //    Reboque que nenhuma linha recebida autoriza nem autorizou mantém a data posta no ERP; havendo linha de
-  //    empresa com de-para, mesmo só apagada, a decisão do sistema velho vence a data do ERP (pode virar nula, sem aviso).
-  //    Limites, só em recarga: (a) `resolveMap` devolve o primeiro reboque da linha; se ela já trocou de placa numa carga
-  //    e deixa de valer na seguinte, o segundo reboque guarda a data até vencer; (b) carga só de reboques, sem as
-  //    autorizações, leva a data junto quando a placa do reboque muda. Carregue sempre os dois juntos.
+  //    A linha só tira do reboque a data que ela mesma deu; data de outra linha ou de pessoa no ERP fica. A exceção é o
+  //    vínculo de carga antiga, sem registro da data: na dúvida, perde a data. Duas origens com a mesma data exata não se
+  //    distinguem, e a data sai. Linha ativa com data vence a do ERP.
+  //    Limite: carga só de reboques, sem as autorizações, leva a data junto quando a placa muda. Carregue os dois juntos.
   const authorizationPlan = planLegacyProviderVehicleAuthorizations(input.veiculoAutorizadoRows ?? []);
   for (const item of authorizationPlan.held) {
     await hold("veiculos_autorizados", item.sourceKey, `Autorização fora do domínio: ${item.reason}.`, item.reason === "date_impossible" ? "DATE_IMPOSSIBLE" : "UNKNOWN_CODE", item.reason === "date_impossible" ? "review" : "blocking");
   }
-  // Recarga: o reboque que cada linha autorizou antes perde a data; a decisão desta carga vem depois.
+  // Recarga: todo reboque que a linha já autorizou perde a data que ela deu; a decisão desta carga vem depois.
   for (const { sourceKey } of [...authorizationPlan.authorizations, ...authorizationPlan.held]) {
-    const previousId = await input.target.resolveMap("veiculos_autorizados", sourceKey, "ProviderVehicle");
-    if (previousId) await input.target.setProviderVehicleAuthorization(previousId, null);
+    for (const previous of await input.target.listProviderVehiclesAuthorizedBy(sourceKey)) {
+      if (!wasAuthorizedByRow(previous)) continue;
+      await input.target.setProviderVehicleAuthorization(previous.providerVehicleId, null);
+    }
   }
   const branchBySourceKey = new Map<string, string>();
   for (const { sourceKey, companyCode } of authorizationPlan.authorizations) {
@@ -313,9 +343,12 @@ export async function applyLegacyM09Foundation(input: ApplyLegacyM09FoundationIn
     if (decision.branchConflict) {
       for (const sourceKey of decision.sourceKeys) await hold("veiculos_autorizados", sourceKey, "Placa autorizada em filiais diferentes: nenhuma data foi gravada.", "ORPHAN_PARENT");
     }
-    await input.target.setProviderVehicleAuthorization(vehicleIds[0]!, decision.authorizedUntil);
-    for (const sourceKey of decision.sourceKeys) {
+    // Sem data, nada a gravar: a que estas linhas deram já saiu acima, e a de outra origem não é delas.
+    if (decision.authorizedUntil) await input.target.setProviderVehicleAuthorization(vehicleIds[0]!, decision.authorizedUntil);
+    for (const { sourceKey, authorizedUntil } of decision.rows) {
+      const given = decision.authorizedUntil ? authorizedUntil : null;
       await input.target.putMap({ sourceTable: "veiculos_autorizados", sourceKey, targetModel: "ProviderVehicle", targetId: vehicleIds[0]!, relationType: "1:1" });
+      await input.target.putMap({ sourceTable: "veiculos_autorizados", sourceKey, targetModel: authorizationGrantModel(given), targetId: vehicleIds[0]!, relationType: "1:N" });
       result.authorizations += 1;
     }
   }
