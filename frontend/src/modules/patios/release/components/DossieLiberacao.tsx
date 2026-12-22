@@ -1,12 +1,12 @@
 import { UserCheck } from "lucide-react";
 import type { CSSProperties } from "react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
-import { Alert, Badge, Button, Card, Checkbox } from "../../../../components/ui";
+import { Alert, Badge, Button, Card, Checkbox, Input } from "../../../../components/ui";
 import { useProcessPeople } from "../../processes/useProcessPeople";
 import type { ProcessesApiContext } from "../../processes/processes.types";
-import { isAutomaticallyManagedReleaseCheck } from "../release.adapter";
-import type { InvoiceRecipientRole, RecipientInput, RecipientRelationship, ReleaseCheckDto, ReleaseDto } from "../release.types";
+import { formatAuthorizationDay, isAutomaticallyManagedReleaseCheck } from "../release.adapter";
+import type { InvoiceRecipientRole, RecipientContactInput, RecipientContactKey, RecipientInput, RecipientRelationship, ReleaseCheckDto, ReleaseDto } from "../release.types";
 
 // Dossiê da liberação (release:process) — QUEM RETIRA (nome + documento + relação) + CHECKLIST de requisitos (I9,
 // snapshot do perfil). §2.8: o documento é digitado no console autenticado e renderiza APENAS no comprovante art.
@@ -14,12 +14,27 @@ import type { InvoiceRecipientRole, RecipientInput, RecipientRelationship, Relea
 const summaryBox: CSSProperties = { display: "flex", alignItems: "center", gap: 10, padding: 12, borderRadius: 8, background: "#EFF6FF", border: "1px solid #BFDBFE", marginBottom: 12 };
 const checkRow: CSSProperties = { display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 12, padding: "10px 0", borderTop: "1px solid #F1F5F9" };
 
+// B-LEG-M01-06b — contato de quem retira. Telefone e rua são exigidos na conclusão; o resto do endereço é opcional.
+const CONTACT_FIELDS: readonly { readonly key: RecipientContactKey; readonly label: string; readonly maxLength?: number; readonly type?: "tel" | "date"; readonly helper?: string }[] = [
+  { key: "recipientPhone", label: "Telefone *", maxLength: 20, type: "tel" },
+  { key: "recipientStreet", label: "Rua *", maxLength: 120 },
+  { key: "recipientNumber", label: "Número", maxLength: 20 },
+  { key: "recipientComplement", label: "Complemento", maxLength: 60 },
+  { key: "recipientNeighborhood", label: "Bairro", maxLength: 80 },
+  { key: "recipientCity", label: "Cidade", maxLength: 80 },
+  { key: "recipientState", label: "UF", maxLength: 2 },
+  { key: "recipientPostalCode", label: "CEP", maxLength: 9 },
+  { key: "releaseDateInformed", label: "Data da liberação informada", type: "date", helper: "Hoje ou antes." },
+];
+const contactGrid: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: "var(--space-10)", alignItems: "start" };
+
 export function DossieLiberacao({
   processId,
   context,
   release,
   checks,
   canProcess,
+  canReadPersonal = false,
   busy,
   savingCodes,
   automaticCodes,
@@ -32,6 +47,8 @@ export function DossieLiberacao({
   readonly release: ReleaseDto;
   readonly checks: readonly ReleaseCheckDto[];
   readonly canProcess: boolean;
+  /** Sem isto o servidor manda telefone e endereço mascarados: os campos ficam vazios e só vai o que a pessoa digitar. */
+  readonly canReadPersonal?: boolean;
   readonly busy: boolean;
   /** Requisitos em gravação (código). Ficam indisponíveis e mostram "Salvando…" até o servidor responder. */
   readonly savingCodes?: ReadonlySet<string>;
@@ -50,14 +67,75 @@ export function DossieLiberacao({
   const invoiceRoles = (["OWNER", "ATTORNEY", "DRIVER"] as const).filter((role) => eligible.some((person) => person.role === role));
 
   const thirdParty = !selected || !invoiceRoles.includes(selected.role as InvoiceRecipientRole);
-  const canSubmitRecipient = !busy && !people.loading && !people.denied && !people.error && !people.stale && Boolean(selected && invoiceRecipient && (!thirdParty || authorization.trim().length > 0));
+  const peopleReady = !people.loading && !people.denied && !people.error && !people.stale;
+
+  // Só o que a pessoa digitou. O campo mostra o digitado ou, para quem já está gravado, o que o servidor devolveu.
+  const [typed, setTyped] = useState<RecipientContactInput>({});
+  const personChanged = selectedPartyId !== (release.recipientPartyId ?? "");
+  const invoiceChanged = Boolean(invoiceRecipient) && invoiceRecipient !== release.invoiceRecipientRole;
+  // A data informada não é dado pessoal: vem sempre em claro e não é da pessoa.
+  const savedContact = (key: RecipientContactKey): string =>
+    key === "releaseDateInformed" ? (release.releaseDateInformed ?? "") : canReadPersonal && !personChanged ? (release[key] ?? "") : "";
+  const contactValue = (key: RecipientContactKey): string => typed[key] ?? savedContact(key);
+  const typedContact = Object.fromEntries(
+    CONTACT_FIELDS.flatMap(({ key }) => {
+      const value = typed[key]?.trim();
+      return value && value !== savedContact(key) ? [[key, value]] : [];
+    }),
+  ) as RecipientContactInput;
+  const contactChanged = Object.keys(typedContact).length > 0;
+  const contactOnFile = Boolean(release.recipientPhone && release.recipientStreet);
+
+  // Gravou: o digitado que já voltou do servidor deixa de ser rascunho. Campo esvaziado também sai: o servidor não apaga
+  // o que está gravado, e mostrar vazio diria o contrário.
+  useEffect(() => {
+    setTyped((current) => {
+      const pending = Object.entries(current).filter(([key, value]) => Boolean(value?.trim()) && value?.trim() !== release[key as RecipientContactKey]);
+      return pending.length === Object.keys(current).length ? current : (Object.fromEntries(pending) as RecipientContactInput);
+    });
+  }, [release]);
+
+  // Escolher outra pessoa limpa o contato: o servidor dá preferência ao que vem no envio, e o telefone da pessoa
+  // anterior seria gravado como sendo da nova.
+  function choosePerson(partyId: string): void {
+    if (partyId === selectedPartyId) return;
+    setSelectedPartyId(partyId);
+    setTyped((current) => (current.releaseDateInformed ? { releaseDateInformed: current.releaseDateInformed } : {}));
+  }
+
+  const personComplete = peopleReady && Boolean(selected && invoiceRecipient && (!thirdParty || authorization.trim().length > 0));
+  // Pessoa já gravada: contato, data e nota se salvam sem escolher a pessoa de novo.
+  const samePerson = Boolean(release.recipientName) && !personChanged;
+  const canSubmitRecipient = !busy && (samePerson ? contactChanged || (invoiceChanged && peopleReady) || (personComplete && canReadPersonal) : personComplete);
+
+  function submitRecipient(): void {
+    if (!canSubmitRecipient) return;
+    // Mesma pessoa: reenviá-la faria o servidor trocar o telefone digitado pelo do cadastro. Ela só vai junto quando a
+    // tela tem os valores gravados em claro para mandar com ela.
+    if (samePerson && !(personComplete && canReadPersonal)) {
+      onRecipient({ ...typedContact, invoiceRecipient: invoiceChanged ? invoiceRecipient || undefined : undefined });
+      return;
+    }
+    const contact = samePerson
+      ? (Object.fromEntries(CONTACT_FIELDS.flatMap(({ key }) => (contactValue(key).trim() ? [[key, contactValue(key).trim()]] : []))) as RecipientContactInput)
+      : typedContact;
+    onRecipient({
+      ...contact,
+      recipientRelationship: selected ? (thirdParty ? "THIRD_PARTY" : (selected.role as RecipientRelationship)) : undefined,
+      recipientPartyId: selected?.partyId,
+      invoiceRecipient: invoiceRecipient || undefined,
+      recipientAuthorization: thirdParty ? authorization : undefined,
+    });
+  }
 
   return (
     <Card title="Quem retira e quem recebe a nota">
       {error ? (
-        <Alert title="Não foi possível salvar o dossiê" tone="danger">
-          {error}
-        </Alert>
+        <div role="alert">
+          <Alert title="Não foi possível salvar o dossiê" tone="danger">
+            {error}
+          </Alert>
+        </div>
       ) : null}
 
       {release.recipientName ? (
@@ -80,7 +158,7 @@ export function DossieLiberacao({
             {people.denied ? <p>Acesso não permitido às pessoas deste processo.</p> : null}
             {people.error ? <p role="alert">{people.error} <Button type="button" variant="secondary" onClick={() => void people.reload()}>Tentar novamente</Button></p> : null}
             {people.stale ? <Alert title="Dados desatualizados" tone="warning">Atualize as pessoas antes de salvar a retirada. <Button type="button" variant="secondary" onClick={() => void people.reload()}>Tentar novamente</Button></Alert> : null}
-            {eligible.map((person) => <label key={person.id} className="ui-field"><input type="radio" name="recipient-party" checked={selectedPartyId === person.partyId} onChange={() => setSelectedPartyId(person.partyId)} /> {person.roleLabel} · {person.snapshot.displayName}</label>)}
+            {eligible.map((person) => <label key={person.id} className="ui-field"><input type="radio" name="recipient-party" checked={selectedPartyId === person.partyId} onChange={() => choosePerson(person.partyId)} /> {person.roleLabel} · {person.snapshot.displayName}</label>)}
             {eligible.length === 0 ? <p>Registre a pessoa no cartão Pessoas do processo antes de indicar quem retira.</p> : null}
           </fieldset>
           <fieldset>
@@ -90,19 +168,33 @@ export function DossieLiberacao({
           </fieldset>
           {selected && thirdParty ? <label className="ui-field" htmlFor="release-recipient-authorization"><span>Autorização do terceiro *</span><input id="release-recipient-authorization" className="ui-input" value={authorization} onChange={(event) => setAuthorization(event.target.value)} /></label> : null}
           {selected?.role === "ATTORNEY" ? <p>Procurador: confira a referência da procuração no cadastro da pessoa antes de salvar.</p> : null}
+          <fieldset>
+            <legend>Contato de quem retira</legend>
+            {personChanged ? <p>Em branco, valem o telefone e o endereço do cadastro desta pessoa.</p> : null}
+            {!personChanged && !canReadPersonal && contactOnFile ? <p>Telefone e rua já informados. Você não vê os dados gravados: preencha só o que for mudar.</p> : null}
+            <div style={contactGrid}>
+              {CONTACT_FIELDS.map(({ key, ...field }) => (
+                <Input
+                  key={key}
+                  id={`release-contact-${key}`}
+                  {...field}
+                  label={release.kind === "FOR_REPAIR" ? field.label.replace(" *", "") : field.label}
+                  value={contactValue(key)}
+                  disabled={busy}
+                  autoComplete="off"
+                  onChange={(event) => {
+                    const value = key === "recipientState" ? event.target.value.toUpperCase() : event.target.value;
+                    setTyped((current) => ({ ...current, [key]: value }));
+                  }}
+                />
+              ))}
+            </div>
+          </fieldset>
           {selected ? <p>Quem retira: {selected.snapshot.displayName} · {selected.snapshot.document ?? "documento não informado"}</p> : null}
           <div style={{ display: "flex", justifyContent: "flex-end" }}>
             <Button
               type="button"
-              onClick={() => {
-                if (!canSubmitRecipient) return;
-                onRecipient({
-                  recipientRelationship: selected ? (thirdParty ? "THIRD_PARTY" : selected.role as RecipientRelationship) : undefined,
-                  recipientPartyId: selected?.partyId,
-                  invoiceRecipient: invoiceRecipient || undefined,
-                  recipientAuthorization: thirdParty ? authorization : undefined,
-                });
-              }}
+              onClick={submitRecipient}
               disabled={!canSubmitRecipient}
               aria-label="Salvar quem retira"
             >
@@ -110,9 +202,11 @@ export function DossieLiberacao({
             </Button>
           </div>
         </div>
+      ) : release.releaseDateInformed ? (
+        <p style={{ fontSize: 13, margin: "0 0 12px" }}>Data da liberação informada: {formatAuthorizationDay(release.releaseDateInformed)}.</p>
       ) : null}
 
-      <div style={{ marginTop: 6 }}>
+      <div style={{ marginTop: 6 }} data-liberacao-secao="requisitos">
         <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 4 }}>
           <strong style={{ fontSize: 13, color: "#0F172A" }}>Checklist de requisitos</strong>
         </div>

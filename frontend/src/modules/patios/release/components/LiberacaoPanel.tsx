@@ -9,7 +9,7 @@ import { formatMoney } from "../../charges/charges.adapter";
 import type { ChargeStatementView } from "../../charges/charges.types";
 import { formatDateTime } from "../../processes/processes.adapter";
 import type { ProcessDetail } from "../../processes/processes.types";
-import { deriveReleaseGate, resolveReleaseStage } from "../release.adapter";
+import { CARRIER_DENIAL_MESSAGES, deriveReleaseGate, isCarrierDenial, normalizeCarrierPlate, resolveReleaseStage } from "../release.adapter";
 import {
   approveRelease,
   consumeRelease,
@@ -18,11 +18,12 @@ import {
   revertRelease,
   setRecipient,
   setRequirementCheck,
+  setTransport,
   settleCharges,
   startForRepair,
   startRelease,
 } from "../release.service";
-import type { ApproveInput, ForRepairInput, RecipientInput, ReleaseApiContext, ReleaseCheckDto, RevertInput, SettleResult } from "../release.types";
+import type { ApproveInput, ForRepairInput, RecipientInput, ReleaseApiContext, ReleaseCheckDto, ReleaseSection, RevertInput, SettleResult, TransportInput } from "../release.types";
 import { useRelease } from "../useRelease";
 import { AprovacaoAutoridade } from "./AprovacaoAutoridade";
 import { ComprovanteLiberacao } from "./ComprovanteLiberacao";
@@ -32,6 +33,8 @@ import { FotosSaidaPanel } from "./FotosSaidaPanel";
 import { GateLiberacaoChecklist } from "./GateLiberacaoChecklist";
 import { QuitacaoPanel } from "./QuitacaoPanel";
 import { ReparoPanel } from "./ReparoPanel";
+import { ResumoLiberacao } from "./ResumoLiberacao";
+import { TransporteLiberacao, useCarrierCheck } from "./TransporteLiberacao";
 
 // Ω5P PR-11 — painel de Liberação I5 (inserido no dossiê após a Guia de débitos, aditivo/merge-safe). Orquestra
 // por process.status × liberação em curso: iniciar → dossiê (quem retira + checklist) + quitação + autorização +
@@ -39,6 +42,13 @@ import { ReparoPanel } from "./ReparoPanel";
 // (gate I5, freeze, hash-chain, reconciliação).
 const chipRow: CSSProperties = { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 10 };
 const subtitle: CSSProperties = { fontSize: 13, color: "#475569", margin: "0 0 10px" };
+
+// B-LEG-M01-06b — paisagem: os cartões ficam lado a lado e viram uma coluna onde não cabem (aparência C da ficha).
+const twoColumns: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 400px), 1fr))", gap: "var(--space-16)", alignItems: "start" };
+const vehicleGrid: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: "var(--space-8) var(--space-16)", margin: 0 };
+
+// Onde a recusa aparece: no cartão da ação, perto do botão que a pessoa apertou.
+type ActionScope = "geral" | "quem-retira" | "transporte" | "quitacao" | "autoridade" | "conclusao" | "reparo";
 
 export async function saveRequirementAndReload({
   code,
@@ -88,6 +98,7 @@ export function LiberacaoPanel({
   const canTransition = can("impound:transition");
   const canProcess = can("release:process");
   const canApprove = can("release:approve");
+  const canReadPersonal = can("parties:read_personal");
   const canSettle = can("charging:settle") && can("screen:impound_settlement");
   const canSeeOnlinePayment = can("impound_payments:read") && can("screen:impound_online_payment");
   // B-LEG-M04-10 — abrir o recebimento exige o MESMO que o destino: a rota /finance (`financial_entries:read` OU
@@ -99,7 +110,9 @@ export function LiberacaoPanel({
   const canRevert = permissions.includes("release:revert") && can("impound:transition");
 
   const [busy, setBusy] = useState(false);
-  const [actionError, setActionError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<{ readonly scope: ActionScope; readonly message: string } | null>(null);
+  const [onlyPending, setOnlyPending] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
   const [revertError, setRevertError] = useState<string | null>(null);
   const [settleResult, setSettleResult] = useState<SettleResult | null>(null);
   const [comprovanteOpen, setComprovanteOpen] = useState(false);
@@ -110,32 +123,65 @@ export function LiberacaoPanel({
   const [automaticCodes, setAutomaticCodes] = useState<ReadonlySet<string>>(() => new Set());
 
   const stage = resolveReleaseStage(process.status, release);
-  const preconditions = release ? deriveReleaseGate(release, checks, statement) : [];
+  // Vale a placa SALVA, conferida de novo a cada abertura: a validade pode ter vencido desde a última vez. Sem
+  // `release:process` a consulta seria recusada, então nem é feita.
+  const savedPlate = normalizeCarrierPlate(release?.carrierPlate);
+  const savedCarrier = useCarrierCheck(context, process.id, savedPlate, canProcess && release?.transportMode === "THIRD_PARTY" && (stage === "standard" || stage === "for_repair_prep"));
+  const preconditions = release ? deriveReleaseGate(release, checks, statement, savedCarrier.state) : [];
+  const carrierWarning = isCarrierDenial(savedCarrier.state) ? CARRIER_DENIAL_MESSAGES[savedCarrier.state] : null;
+  const errorIn = (scope: ActionScope): string | null => (actionError?.scope === scope ? actionError.message : null);
 
-  async function run(action: () => Promise<unknown>): Promise<void> {
-    if (busy) return;
+  async function run(scope: ActionScope, action: () => Promise<unknown>): Promise<boolean> {
+    if (busy) return false;
     setBusy(true);
     setActionError(null);
     try {
       await action();
       await reload(true);
       onDone();
+      return true;
     } catch (err) {
-      setActionError(err instanceof ReleaseActionError ? err.message : "Não foi possível concluir a ação de liberação.");
+      setActionError({ scope, message: err instanceof ReleaseActionError ? err.message : "Não foi possível concluir a ação de liberação." });
+      // O servidor viu outro estado (autorização vencida no meio, por exemplo): relê, senão a lista seguiria dizendo
+      // "autorizado" embaixo da recusa.
+      if (err instanceof ReleaseActionError && err.status === 409) {
+        if (savedCarrier.state !== "none") {
+          savedCarrier.setState("checking");
+          await savedCarrier.recheck(savedPlate);
+        }
+        await reload(true);
+      }
+      return false;
     } finally {
       setBusy(false);
     }
   }
 
+  // Leva à seção e põe o foco no título dela.
+  function goToSection(section: ReleaseSection): void {
+    const target = rootRef.current?.querySelector<HTMLElement>(`[data-liberacao-secao='${section}']`);
+    const title = target?.querySelector<HTMLElement>("h2") ?? target?.querySelector<HTMLElement>("strong");
+    if (!title) return;
+    title.setAttribute("tabindex", "-1");
+    title.scrollIntoView?.({ block: "center" });
+    title.focus({ preventScroll: true });
+  }
+
+  function togglePending(): void {
+    setOnlyPending((current) => !current);
+    goToSection("pre-condicoes");
+  }
+
   function handleSettle(): void {
-    void run(async () => {
+    void run("quitacao", async () => {
       const result = await settleCharges(context, process.id);
       setSettleResult(result);
     });
   }
 
-  const handleStart = () => void run(() => startRelease(context, process.id));
-  const handleRecipient = (input: RecipientInput) => void run(() => setRecipient(context, process.id, input));
+  const handleStart = () => void run("geral", () => startRelease(context, process.id));
+  const handleRecipient = (input: RecipientInput) => void run("quem-retira", () => setRecipient(context, process.id, input));
+  const handleTransport = (input: TransportInput) => run("transporte", () => setTransport(context, process.id, input));
   async function saveCheck(code: string, satisfied: boolean): Promise<void> {
     if (busy || savingRef.current.has(code)) return;
     savingRef.current.add(code);
@@ -152,7 +198,7 @@ export function LiberacaoPanel({
       if (result.automatic) {
         setAutomaticCodes((current) => new Set(current).add(code));
       }
-      setActionError(result.error);
+      setActionError(result.error ? { scope: "quem-retira", message: result.error } : null);
       if (result.saved) onDone();
     } finally {
       savingRef.current.delete(code);
@@ -162,8 +208,8 @@ export function LiberacaoPanel({
 
   const handleCheck = (code: string, satisfied: boolean) => void saveCheck(code, satisfied);
   const checksSaving = savingCodes.size > 0;
-  const handleApprove = (input: ApproveInput) => void run(() => approveRelease(context, process.id, input));
-  const handleConsume = () => void run(() => consumeRelease(context, process.id));
+  const handleApprove = (input: ApproveInput) => void run("autoridade", () => approveRelease(context, process.id, input));
+  const handleConsume = () => void run("conclusao", () => consumeRelease(context, process.id));
   // A recusa da revogação aparece NO cartão de revogação (não no topo do painel); o sucesso relê a liberação (404 →
   // sem liberação ativa) e avisa o pai, que relê o processo (de volta à custódia ativa).
   async function revert(input: RevertInput): Promise<void> {
@@ -181,9 +227,9 @@ export function LiberacaoPanel({
     }
   }
   const handleRevert = (input: RevertInput) => void revert(input);
-  const handlePrepareRepair = (input: ForRepairInput) => void run(() => startForRepair(context, process.id, input));
-  const handleEffectRepair = () => void run(() => startForRepair(context, process.id));
-  const handleReturnRepair = () => void run(() => returnFromRepair(context, process.id));
+  const handlePrepareRepair = (input: ForRepairInput) => void run("reparo", () => startForRepair(context, process.id, input));
+  const handleEffectRepair = () => void run("reparo", () => startForRepair(context, process.id));
+  const handleReturnRepair = () => void run("reparo", () => returnFromRepair(context, process.id));
 
   if (denied) {
     return (
@@ -216,12 +262,22 @@ export function LiberacaoPanel({
 
   const comprovanteAvailable = Boolean(release && (release.releasedAt || stage === "for_repair_out"));
 
+  // Lidos do PROCESSO (a liberação não repete estes campos).
+  const vehicleFields: readonly (readonly [string, string | null | undefined])[] = [
+    ["Lacre", process.sealNumber],
+    ["Chassi", process.vehicleChassis],
+    ["RENAVAM", process.vehicleRenavam],
+    ["Documento de remoção", process.removalDocumentNumber],
+    ["Origem", process.originAuthority],
+    ["UOP", process.uopName],
+  ];
+
   return (
-    <>
+    <div ref={rootRef} className="page-stack" data-liberacao="">
       <Card title="Liberação">
-        {actionError ? (
+        {errorIn("geral") ? (
           <Alert title="Não foi possível concluir" tone="danger">
-            {actionError}
+            {errorIn("geral")}
           </Alert>
         ) : null}
 
@@ -274,6 +330,17 @@ export function LiberacaoPanel({
           <EmptyState title="Liberação indisponível" detail="Não há ato de liberação disponível a partir do estado atual do processo." />
         ) : null}
 
+        {stage === "standard" || stage === "for_repair_prep" ? (
+          <dl style={vehicleGrid} aria-label="Dados do veículo">
+            {vehicleFields.map(([label, value]) => (
+              <div key={label} style={{ minWidth: 0 }}>
+                <dt style={{ fontSize: "var(--text-xs)", fontWeight: 700, color: "var(--text-secondary)" }}>{label}</dt>
+                <dd style={{ margin: 0, fontSize: "var(--text-sm)", overflowWrap: "anywhere" }}>{value || "Não informado"}</dd>
+              </div>
+            ))}
+          </dl>
+        ) : null}
+
         {comprovanteAvailable && canProcess ? (
           <div style={{ marginTop: 12 }}>
             <Button type="button" variant="secondary" size="sm" onClick={() => setComprovanteOpen(true)} aria-label="Abrir comprovante de liberação">
@@ -283,36 +350,97 @@ export function LiberacaoPanel({
         ) : null}
       </Card>
 
+      {(stage === "standard" || stage === "for_repair_prep") && release ? (
+        <>
+          <ResumoLiberacao preconditions={preconditions} forRepair={stage === "for_repair_prep"} onlyPending={onlyPending} onTogglePending={togglePending} onGoTo={goToSection} />
+          {stage === "standard" ? (
+            <div data-liberacao-secao="pre-condicoes">
+              <GateLiberacaoChecklist
+                preconditions={preconditions}
+                canConsume={canTransition}
+                busy={busy || checksSaving}
+                error={errorIn("conclusao")}
+                onConsume={handleConsume}
+                onlyPending={onlyPending}
+                onClearFilter={() => setOnlyPending(false)}
+                onGoTo={goToSection}
+              />
+            </div>
+          ) : null}
+          <div style={twoColumns}>
+            <div data-liberacao-secao="quem-retira">
+              <DossieLiberacao
+                key={release.id}
+                processId={process.id}
+                context={context}
+                release={release}
+                checks={checks}
+                canProcess={canProcess}
+                canReadPersonal={canReadPersonal}
+                busy={busy}
+                savingCodes={savingCodes}
+                automaticCodes={automaticCodes}
+                error={errorIn("quem-retira")}
+                onRecipient={handleRecipient}
+                onCheck={handleCheck}
+              />
+            </div>
+            <div data-liberacao-secao="transporte">
+              <TransporteLiberacao
+                key={release.id}
+                processId={process.id}
+                context={context}
+                release={release}
+                savedCheck={savedCarrier}
+                canProcess={canProcess}
+                busy={busy}
+                error={errorIn("transporte")}
+                onSave={handleTransport}
+              />
+            </div>
+          </div>
+        </>
+      ) : null}
+
       {stage === "standard" && release ? (
         <>
-          <DossieLiberacao processId={process.id} context={context} release={release} checks={checks} canProcess={canProcess} busy={busy} savingCodes={savingCodes} automaticCodes={automaticCodes} error={null} onRecipient={handleRecipient} onCheck={handleCheck} />
+          <div style={twoColumns}>
+            {/* Dinheiro: o pop-up de quitação (B-FECHA-BALCAO-QUITACAO-TELA) abre deste cartão, sem mudar o lugar dele. */}
+            <div data-liberacao-secao="quitacao" className="page-stack">
+              <QuitacaoPanel statement={statement} settleResult={settleResult} canSettle={canSettle} canViewReceipt={canViewReceipt} busy={busy} error={errorIn("quitacao")} onSettle={handleSettle} />
+              {canSeeOnlinePayment ? <OnlinePaymentPanel processId={process.id} /> : null}
+            </div>
+            <div data-liberacao-secao="autoridade" className="page-stack">
+              <AprovacaoAutoridade release={release} canApprove={canApprove} busy={busy} error={errorIn("autoridade")} carrierWarning={carrierWarning} onApprove={handleApprove} />
+              {canRevert && release.authorityApprovedAt ? <EstornarAutoridade busy={busy} error={revertError} onRevert={handleRevert} /> : null}
+            </div>
+          </div>
           <FotosSaidaPanel processId={process.id} context={context} />
-          <QuitacaoPanel statement={statement} settleResult={settleResult} canSettle={canSettle} canViewReceipt={canViewReceipt} busy={busy} error={null} onSettle={handleSettle} />
-          {canSeeOnlinePayment ? <OnlinePaymentPanel processId={process.id} /> : null}
-          <AprovacaoAutoridade release={release} canApprove={canApprove} busy={busy} error={null} onApprove={handleApprove} />
-          {canRevert && release.authorityApprovedAt ? <EstornarAutoridade busy={busy} error={revertError} onRevert={handleRevert} /> : null}
-          <GateLiberacaoChecklist preconditions={preconditions} canConsume={canTransition} busy={busy || checksSaving} error={null} onConsume={handleConsume} />
         </>
       ) : null}
 
       {stage === "for_repair_prep" && release ? (
-        <>
-          <DossieLiberacao processId={process.id} context={context} release={release} checks={checks} canProcess={canProcess} busy={busy} savingCodes={savingCodes} automaticCodes={automaticCodes} error={null} onRecipient={handleRecipient} onCheck={handleCheck} />
-          <AprovacaoAutoridade release={release} canApprove={canApprove} busy={busy} error={null} onApprove={handleApprove} />
-          <ReparoPanel mode="effect" release={release} canTransition={canTransition} busy={busy || checksSaving} error={null} onPrepare={handlePrepareRepair} onEffect={handleEffectRepair} onReturn={handleReturnRepair} />
-        </>
+        <div style={twoColumns}>
+          <div data-liberacao-secao="autoridade">
+            <AprovacaoAutoridade release={release} canApprove={canApprove} busy={busy} error={errorIn("autoridade")} carrierWarning={carrierWarning} onApprove={handleApprove} />
+          </div>
+          <ReparoPanel mode="effect" release={release} canTransition={canTransition} busy={busy || checksSaving} error={errorIn("reparo")} onPrepare={handlePrepareRepair} onEffect={handleEffectRepair} onReturn={handleReturnRepair} />
+        </div>
       ) : null}
 
       {stage === "start" ? (
-        <ReparoPanel mode="prepare" release={null} canTransition={canTransition} busy={busy} error={null} onPrepare={handlePrepareRepair} onEffect={handleEffectRepair} onReturn={handleReturnRepair} />
+        <ReparoPanel mode="prepare" release={null} canTransition={canTransition} busy={busy} error={errorIn("reparo")} onPrepare={handlePrepareRepair} onEffect={handleEffectRepair} onReturn={handleReturnRepair} />
       ) : null}
 
       {stage === "for_repair_out" && release ? (
-        <ReparoPanel mode="return" release={release} canTransition={canTransition} busy={busy} error={null} onPrepare={handlePrepareRepair} onEffect={handleEffectRepair} onReturn={handleReturnRepair} />
+        <div style={twoColumns}>
+          <TransporteLiberacao processId={process.id} context={context} release={release} savedCheck={savedCarrier} canProcess={canProcess} readOnly busy={busy} error={null} onSave={handleTransport} />
+          <ReparoPanel mode="return" release={release} canTransition={canTransition} busy={busy} error={errorIn("reparo")} onPrepare={handlePrepareRepair} onEffect={handleEffectRepair} onReturn={handleReturnRepair} />
+        </div>
       ) : null}
 
       {comprovanteOpen && release ? <ComprovanteLiberacao release={release} process={process} context={context} onClose={() => setComprovanteOpen(false)} /> : null}
-    </>
+    </div>
   );
 }
 

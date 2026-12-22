@@ -1,0 +1,358 @@
+// B-LEG-M01-06b — T-13 a T-15: a área de liberação ajustada (dados do veículo, contato, transporte), a tradução das
+// recusas e os estados, no painel REAL montado com os provedores; só o fetch é dublê.
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import { elements, installMiniDom, propsOf, text, type MiniDomElement, type MiniDomNode } from "./helpers/mini-dom";
+
+process.env.VITE_USE_MOCKS = "false";
+const dom = installMiniDom();
+
+const React = await import("react");
+const { createRoot } = await import("react-dom/client");
+const { MemoryRouter } = await import("react-router-dom");
+const { setStoredAuthSession } = await import("../src/modules/auth/auth.storage");
+const { mockSession } = await import("../src/mocks/auth/context");
+const { AuthProvider } = await import("../src/providers/AuthProvider");
+const { TenantProvider } = await import("../src/providers/TenantProvider");
+const { PermissionProvider } = await import("../src/providers/PermissionProvider");
+const { LiberacaoPanel } = await import("../src/modules/patios/release/components/LiberacaoPanel");
+const { deriveReleaseGate, isConsumeEnabled, releaseActionErrorMessage } = await import("../src/modules/patios/release/release.adapter");
+
+const act = (React as unknown as { act: (callback: () => Promise<void> | void) => Promise<void> }).act;
+const h = React.createElement;
+const settle = async () => {
+  for (let step = 0; step < 8; step += 1) await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 0))));
+};
+
+// ── Servidor de mentira COM estado: a única borda trocada é o fetch. Dados fictícios. ─────────────────────────
+const PID = "550e8400-e29b-41d4-a716-446655440000";
+const BASE = `/impound-processes/${PID}/release`;
+const TODAY = "2026-12-22";
+type Vehicle = { id: string; plate: string; kind: string; isActive: boolean; authorizedUntil: string | null };
+const vehicle = (plate: string, authorizedUntil: string | null, extra: Partial<Vehicle> = {}): Vehicle => ({ id: `v-${plate}`, plate, kind: "RAMPA", isActive: true, authorizedUntil, ...extra });
+const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+const refuse = (status: number, reason: string) => json(status, { error: { code: "ERR", reason, message: reason } });
+const PEOPLE = [
+  { id: "r1", partyId: "party-1", role: "OWNER", roleLabel: "Proprietário", endedAt: null, snapshot: { displayName: "Pessoa Um", document: "***001" } },
+  { id: "r2", partyId: "party-2", role: "DRIVER", roleLabel: "Condutor", endedAt: null, snapshot: { displayName: "Pessoa Dois", document: "***002" } },
+];
+const RELEASE = {
+  id: "rel-1", processId: PID, kind: "STANDARD", status: "IN_PROGRESS", authorityApprovedAt: null, recipientName: "Pessoa Um", recipientPartyId: "party-1",
+  recipientRelationship: "OWNER", invoiceRecipientRole: "OWNER", transportMode: null, carrierPlate: null, recipientPhone: "(81) 90000-0000", recipientStreet: "Rua Exemplo",
+  releasedAt: null, repairDeadline: null, settledTotal: null, createdAt: "2026-12-20T10:00:00.000Z", updatedAt: "2026-12-20T10:00:00.000Z",
+};
+type Server = {
+  release: Record<string, unknown>;
+  vehicles: Vehicle[];
+  calls: string[];
+  bodies: { path: string; body: Record<string, unknown> }[];
+  checkFails: boolean;
+  listFails: boolean;
+  releaseStatus: number;
+  consume: () => Response;
+  holdCheck: Map<string, Promise<void>>;
+};
+function serve(release: Record<string, unknown> = {}, vehicles: Vehicle[] = []): Server {
+  const server: Server = {
+    release: { ...RELEASE, ...release },
+    vehicles,
+    calls: [],
+    bodies: [],
+    checkFails: false,
+    listFails: false,
+    releaseStatus: 200,
+    holdCheck: new Map(),
+    consume: () => json(200, { data: { ...server.release, status: "COMPLETED" }, checks: [] }),
+  };
+  const checkOf = (plate: string) => {
+    const rows = server.vehicles.filter((item) => item.isActive && item.plate === plate);
+    const best = rows.map((item) => item.authorizedUntil ?? "").sort().at(-1);
+    if (best === undefined) return { registered: false, authorized: false, authorizedUntil: null, reason: "not_registered" };
+    if (!best) return { registered: true, authorized: false, authorizedUntil: null, reason: "authorization_missing" };
+    const ok = best >= TODAY;
+    return { registered: true, authorized: ok, authorizedUntil: `${best}T23:59:59.999-03:00`, reason: ok ? null : "authorization_expired" };
+  };
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const method = init?.method ?? "GET";
+    const url = new URL(String(input).replace(/^.*\/api\/v1/, ""), "http://x");
+    const path = url.pathname;
+    const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
+    server.calls.push(`${method} ${path}${url.search}`);
+    if (method !== "GET") server.bodies.push({ path, body });
+    if (path === BASE) return server.releaseStatus === 200 ? json(200, { data: server.release, checks: [] }) : refuse(server.releaseStatus, server.releaseStatus === 404 ? "release_not_found" : "x");
+    if (path === `/impound-processes/${PID}/parties`) return json(200, { data: PEOPLE });
+    if (path === `/impound-processes/${PID}/parties/insights`) return json(200, { data: [] });
+    if (path === `${BASE}/carrier-check`) {
+      const plate = url.searchParams.get("plate") ?? "";
+      const answer = checkOf(plate);
+      await server.holdCheck.get(plate);
+      return server.checkFails ? refuse(503, "unavailable") : json(200, { data: answer });
+    }
+    if (path === `${BASE}/transport`) {
+      server.release = { ...server.release, transportMode: body.transport_mode, carrierPlate: body.carrier_plate ?? null };
+      return json(200, { data: server.release });
+    }
+    if (path === `${BASE}/recipient`) {
+      const next: Record<string, unknown> = { ...server.release };
+      for (const [key, value] of Object.entries(body)) next[key.replace(/_([a-z])/g, (_, letter: string) => letter.toUpperCase())] = value;
+      server.release = next;
+      return json(200, { data: next });
+    }
+    if (path === `${BASE}/approve`) {
+      server.release = { ...server.release, authorityApprovedAt: "2026-12-22T12:00:00.000Z" };
+      return json(200, { data: server.release });
+    }
+    if (path === `${BASE}/consume`) return server.consume();
+    if (path === "/provider-vehicles") {
+      if (server.listFails) return refuse(503, "unavailable");
+      const items = server.vehicles.filter((item) => item.plate.includes(url.searchParams.get("search") ?? ""));
+      return json(200, { data: { items, pagination: { limit: 50, offset: 0, total: items.length } } });
+    }
+    if (path.startsWith("/provider-vehicles/") && method === "PATCH") {
+      const found = server.vehicles.find((item) => item.id === path.split("/")[2]);
+      if (!found) return refuse(404, "not_found");
+      found.authorizedUntil = String(body.authorizedUntil);
+      return json(200, { data: found });
+    }
+    return refuse(404, "not_found");
+  }) as typeof fetch;
+  return server;
+}
+
+const PROCESS = {
+  id: PID, vehiclePlate: "FIC1A23", vehicleUnidentified: false, yardId: "yard-1", profileId: "profile-1", status: "RELEASE_IN_PROGRESS", statusLabel: "Liberação em andamento",
+  enteredAt: "2026-12-19T10:00:00.000Z", frozenAt: null, originAuthority: "Órgão de Exemplo", custodySeqHead: 1, createdAt: "2026-12-19T10:00:00.000Z", updatedAt: "2026-12-20T10:00:00.000Z",
+  sealNumber: "LAC-17", vehicleChassis: "9XXEXEMPLO0000001", vehicleRenavam: "00000000000", removalDocumentNumber: "DR-451", uopName: "UOP Exemplo",
+};
+const line = (settledAt: string | null) => ({
+  id: "l1", kind: "REMOVAL", kindLabel: "Remoção", periodSeq: null, refDate: null, description: "Remoção", quantity: "1.00", unitAmount: "150.00", totalAmount: "150.00",
+  currency: "BRL", tariffId: null, adjustmentOfChargeId: null, settledAt,
+});
+const statementWith = (settledAt: string | null) => ({
+  processId: PID, currency: "BRL", lines: [line(settledAt)], subtotals: [], total: "150.00", cap: null, asOf: "2026-12-22T12:00:00.000Z", reconciliationPending: false, overAccruedDailies: 0,
+});
+const PAID = statementWith("2026-12-22T11:00:00.000Z");
+
+const OPERATOR = ["impound:read", "impound:transition", "release:process", "release:approve", "parties:read_personal"];
+
+async function mount(permissions: readonly string[], options: { process?: Record<string, unknown>; statement?: unknown } = {}) {
+  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, id: "user-1", roles: ["operator" as never], permissions: [...permissions] as never } });
+  dom.storage.set(
+    "erp-techsolutions.active-context",
+    JSON.stringify({ tenantId: "org-1", tenantName: "Organização de Teste", tenantStatus: "active", role: "operator", permissions, enabledModules: [], scope: "tenant" }),
+  );
+  const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
+  const root = createRoot(container as unknown as Element);
+  const statement = ("statement" in options ? options.statement : PAID) as never;
+  const panel = h(LiberacaoPanel, { process: { ...PROCESS, ...options.process } as never, statement, context: {}, onDone: () => undefined });
+  await act(async () => root.render(h(MemoryRouter, null, h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, panel))))));
+  await settle();
+  return {
+    container,
+    unmount: async () => {
+      await act(async () => root.unmount());
+      dom.doc.body.removeChild(container);
+    },
+  };
+}
+
+const all = (root: MiniDomNode, match: (el: MiniDomElement) => boolean) => elements(root, match);
+const byId = (root: MiniDomNode, id: string) => all(root, (el) => el.getAttribute("id") === id)[0];
+const section = (root: MiniDomNode, name: string) => all(root, (el) => el.getAttribute("data-liberacao-secao") === name)[0];
+const button = (root: MiniDomNode, label: string) => all(root, (el) => el.localName === "button" && (text(el).trim() === label || el.getAttribute("aria-label") === label))[0];
+const gateRow = (root: MiniDomNode, key: string) => all(root, (el) => el.getAttribute("data-row-key") === key)[0];
+const disabled = (el: MiniDomElement | undefined) => {
+  assert.ok(el, "controle esperado na tela");
+  return Boolean(propsOf(el).disabled);
+};
+async function click(el: MiniDomElement | undefined, what: string) {
+  assert.ok(el, `não achei: ${what}`);
+  await act(async () => (propsOf(el).onClick as (event: unknown) => void)({ preventDefault() {}, stopPropagation() {} }));
+  await settle();
+}
+const radio = (root: MiniDomNode, value: string) => all(root, (el) => el.localName === "input" && propsOf(el).type === "radio" && propsOf(el).value === value)[0];
+async function type(el: MiniDomElement | undefined, value: string) {
+  assert.ok(el, "campo esperado na tela");
+  await act(async () => (propsOf(el).onChange as (event: unknown) => void)({ target: { value } }));
+  await settle();
+}
+const pick = (el: MiniDomElement | undefined) => type(el, "");
+const WITH_FLEET = [...OPERATOR, "provider_vehicles:read", "provider_vehicles:update"];
+
+test("T-13 dados do veículo vêm do processo; transporte, contato e data têm campo e gravam pelo contrato", async () => {
+  // Se a tela lesse estes dois da liberação, apareceria o valor errado.
+  const server = serve({ sealNumber: "ERRADO", uopName: "ERRADA", recipientPhone: null, recipientStreet: null }, [vehicle("REB0A00", "2027-01-31")]);
+  const view = await mount(OPERATOR);
+  const data = text(all(view.container, (el) => el.getAttribute("aria-label") === "Dados do veículo")[0]);
+  for (const value of ["LAC-17", "9XXEXEMPLO0000001", "00000000000", "DR-451", "Órgão de Exemplo", "UOP Exemplo"]) assert.ok(data.includes(value), value);
+  assert.doesNotMatch(text(view.container), /ERRAD[OA]/, "nenhum destes dados sai da liberação");
+
+  assert.match(text(section(view.container, "transporte")), /Forma de saída não informada/);
+  assert.equal(byId(view.container, "release-carrier-plate"), undefined, "sem terceiro, sem placa");
+  await pick(radio(view.container, "THIRD_PARTY"));
+  await type(byId(view.container, "release-carrier-plate"), "reb0");
+  await act(async () => (propsOf(byId(view.container, "release-carrier-plate")).onBlur as () => void)());
+  assert.match(text(section(view.container, "transporte")), /A placa tem 7 letras e números/);
+  assert.equal(server.calls.some((call) => call.includes("carrier-check")), false, "placa incompleta não consulta");
+  await type(byId(view.container, "release-carrier-plate"), "reb-0a00");
+  assert.match(text(section(view.container, "transporte")), /Autorizado até 31\/01\/2027/);
+  assert.equal(server.bodies.length, 0, "nada gravado antes de salvar");
+  await click(button(view.container, "Salvar transporte"), "Salvar transporte");
+  assert.deepEqual(server.bodies.at(-1), { path: `${BASE}/transport`, body: { transport_mode: "THIRD_PARTY", carrier_plate: "REB0A00" } });
+  assert.match(text(section(view.container, "transporte")), /Transporte por terceiro · REB0A00/);
+
+  await type(byId(view.container, "release-contact-recipientPhone"), "(81) 91111-1111");
+  await type(byId(view.container, "release-contact-recipientStreet"), "Rua Nova");
+  await type(byId(view.container, "release-contact-releaseDateInformed"), "2026-12-21");
+  await click(button(view.container, "Salvar quem retira"), "Salvar quem retira");
+  const sent = server.bodies.at(-1)!.body;
+  assert.equal(sent.recipient_phone, "(81) 91111-1111");
+  assert.equal(sent.recipient_street, "Rua Nova");
+  assert.equal(sent.release_date_informed, "2026-12-21");
+  await view.unmount();
+});
+
+test("T-13 trocar de pessoa limpa o contato: o telefone da anterior não vai para a nova", async () => {
+  const server = serve();
+  const view = await mount(OPERATOR);
+  const phone = () => String(propsOf(byId(view.container, "release-contact-recipientPhone")).value);
+  assert.equal(phone(), "(81) 90000-0000");
+  await type(byId(view.container, "release-contact-recipientNumber"), "55");
+  const people = all(view.container, (el) => el.localName === "input" && propsOf(el).name === "recipient-party");
+  await pick(people[1]);
+  assert.equal(phone(), "", "contato limpo na tela");
+  await click(button(view.container, "Salvar quem retira"), "Salvar quem retira");
+  const sent = server.bodies.at(-1)!.body;
+  assert.equal(sent.recipient_party_id, "party-2");
+  assert.equal("recipient_phone" in sent || "recipient_street" in sent || "recipient_number" in sent, false, "nada da pessoa anterior");
+  await view.unmount();
+});
+
+test("T-13 mesma pessoa salva de novo leva o telefone gravado, para o servidor não voltar ao do cadastro", async () => {
+  const server = serve();
+  const view = await mount(OPERATOR);
+  await click(button(view.container, "Salvar quem retira"), "Salvar quem retira");
+  const sent = server.bodies.at(-1)!.body;
+  assert.equal(sent.recipient_party_id, "party-1");
+  assert.equal(sent.recipient_phone, "(81) 90000-0000");
+  assert.equal(sent.recipient_street, "Rua Exemplo");
+  await view.unmount();
+});
+
+test("T-13 dado mascarado não entra no campo nem volta ao servidor", async () => {
+  const server = serve({ recipientPhone: "*********00", recipientStreet: "R." });
+  const view = await mount(OPERATOR.filter((permission) => permission !== "parties:read_personal"));
+  assert.equal(propsOf(byId(view.container, "release-contact-recipientPhone")).value, "");
+  assert.equal(propsOf(byId(view.container, "release-contact-recipientStreet")).value, "");
+  assert.match(text(section(view.container, "quem-retira")), /Telefone e rua já informados/);
+  await type(byId(view.container, "release-contact-recipientNumber"), "100");
+  await click(button(view.container, "Salvar quem retira"), "Salvar quem retira");
+  assert.deepEqual(server.bodies.at(-1)!.body, { recipient_number: "100" }, "só o que a pessoa digitou");
+  await view.unmount();
+});
+
+test("T-14 as pré-condições novas têm motivo em texto e a conclusão só habilita com tudo atendido", () => {
+  const release = { ...RELEASE, authorityApprovedAt: "2026-12-22T12:00:00.000Z", transportMode: "THIRD_PARTY", carrierPlate: "REB0A00" };
+  const gate = (state?: string, extra: object = {}) => deriveReleaseGate({ ...release, ...extra } as never, [], PAID as never, state as never);
+  const carrier = (state?: string) => gate(state).find((item) => item.key === "carrier_not_authorized")!;
+  assert.equal(isConsumeEnabled(gate("authorized")), true);
+  assert.match(carrier("not_registered").detail, /Transportador não autorizado/);
+  assert.match(carrier("authorization_missing").detail, /Reboque sem autorização cadastrada/);
+  assert.match(carrier("authorization_expired").detail, /Autorização do transportador vencida/);
+  for (const state of [undefined, "none", "checking", "unverified", "not_registered", "authorization_missing", "authorization_expired"]) {
+    assert.equal(isConsumeEnabled(gate(state)), false, `${state}`);
+  }
+  for (const extra of [{ recipientPhone: null }, { recipientStreet: null }]) {
+    const rows = gate("authorized", extra);
+    assert.equal(isConsumeEnabled(rows), false);
+    assert.match(rows.find((item) => item.key === "recipient_contact_missing")!.detail, /Informe (o telefone|a rua) de quem retira/);
+  }
+  for (const mode of [null, "CONVENIADO"]) {
+    assert.equal(gate(undefined, { transportMode: mode }).some((item) => item.key === "carrier_not_authorized"), false, `${mode} não pede reboque`);
+  }
+});
+
+test("T-14 toda recusa da liberação tem frase própria em português", () => {
+  const generic = new Set([undefined, 400, 404, 409, 422, 503].map((status) => releaseActionErrorMessage("motivo_desconhecido", status)));
+  for (const reason of [
+    "carrier_not_registered", "carrier_authorization_missing", "carrier_authorization_expired", "carrier_plate_missing", "invalid_carrier_plate", "invalid_transport_mode",
+    "recipient_contact_missing", "recipient_phone_invalid", "release_date_informed_future", "release_date_informed_invalid", "release_completed", "release_not_active",
+    "field_too_long", "procuracao_required", "third_party_authorization_required", "invoice_recipient_role_missing", "yard_exit_inspection_pending",
+    "yard_exit_acknowledgement_pending", "yard_exit_refusal_incomplete", "legacy_billed_period_unconfirmed", "legacy_billed_period_unavailable", "concurrent_custody_append",
+    "recipient_party_not_found",
+  ]) {
+    const message = releaseActionErrorMessage(reason, 409);
+    assert.equal(generic.has(message), false, `${reason} caiu na frase genérica`);
+    assert.doesNotMatch(message, /[a-z]+_[a-z]+|tenant|carrier/i, reason);
+  }
+});
+
+test("T-14 autorização que vence no meio: a recusa diz o motivo, a lista é relida e mostra as saídas", async () => {
+  const server = serve({ transportMode: "THIRD_PARTY", carrierPlate: "REB0A00", authorityApprovedAt: "2026-12-22T12:00:00.000Z" }, [vehicle("REB0A00", "2026-12-22")]);
+  const view = await mount(WITH_FLEET);
+  assert.match(text(gateRow(view.container, "carrier_not_authorized")), /OK/);
+  assert.equal(disabled(button(view.container, "Consumar liberação")), false);
+  server.consume = () => {
+    server.vehicles[0].authorizedUntil = "2026-12-21";
+    return refuse(409, "carrier_authorization_expired");
+  };
+  const reads = server.calls.filter((call) => call === `GET ${BASE}`).length;
+  await click(button(view.container, "Consumar liberação"), "Consumar liberação");
+  assert.match(text(section(view.container, "pre-condicoes")), /Não foi possível consumar a liberação.*Autorização do transportador vencida/);
+  assert.doesNotMatch(text(view.container), /O estado do processo mudou/);
+  assert.match(text(gateRow(view.container, "carrier_not_authorized")), /Pendente/, "a linha não segue dizendo autorizado");
+  assert.equal(disabled(button(view.container, "Consumar liberação")), true);
+  assert.ok(server.calls.filter((call) => call === `GET ${BASE}`).length > reads, "a liberação foi relida");
+  assert.ok(button(section(view.container, "transporte"), "Usar transporte conveniado"), "as saídas aparecem");
+  await view.unmount();
+});
+
+test("T-15 estados da área preservados e textos sem termo técnico", async () => {
+  serve().releaseStatus = 404;
+  const start = await mount(OPERATOR, { process: { status: "ACTIVE_CUSTODY" } });
+  assert.ok(button(start.container, "Iniciar liberação"));
+  assert.equal(section(start.container, "transporte"), undefined, "antes de iniciar não há cartões");
+  await start.unmount();
+
+  const broken = serve();
+  broken.releaseStatus = 500;
+  const failed = await mount(OPERATOR);
+  assert.match(text(failed.container), /Não foi possível carregar a liberação/);
+  broken.releaseStatus = 200;
+  await click(button(failed.container, "Tentar novamente"), "Tentar novamente");
+  assert.ok(section(failed.container, "transporte"));
+  await failed.unmount();
+
+  serve().releaseStatus = 403;
+  const denied = await mount(OPERATOR);
+  assert.match(text(denied.container), /Sem acesso à liberação/);
+  await denied.unmount();
+
+  // Quem só consulta: a consulta do reboque seria recusada, então nem é feita, e não aparece erro.
+  const readOnly = serve({ transportMode: "THIRD_PARTY", carrierPlate: "REB0A00" }, [vehicle("REB0A00", null)]);
+  const reader = await mount(["impound:read"]);
+  assert.equal(readOnly.calls.some((call) => call.includes("carrier-check")), false);
+  assert.match(text(section(reader.container, "transporte")), /Transporte por terceiro · REB0A00/);
+  assert.equal(button(reader.container, "Salvar transporte"), undefined);
+  assert.doesNotMatch(text(reader.container), /Não foi possível conferir|tenant|carrier|\bgate\b/i);
+  await reader.unmount();
+
+  // Depois da saída para reparo o transporte é só leitura.
+  serve({ kind: "FOR_REPAIR", status: "AUTHORIZED", transportMode: "THIRD_PARTY", carrierPlate: "REB0A00" });
+  const out = await mount(OPERATOR, { process: { status: "RELEASED_FOR_REPAIR" } });
+  assert.match(text(out.container), /o transporte não muda mais/);
+  assert.equal(button(out.container, "Salvar transporte"), undefined);
+  assert.ok(button(out.container, "Registrar retorno do reparo"));
+  await out.unmount();
+});
+
+test("T-15 trocar de reboque devolve o foco ao campo da placa", async () => {
+  serve({ transportMode: "THIRD_PARTY", carrierPlate: "REB0A00" }, [vehicle("REB0A00", null)]);
+  const view = await mount(OPERATOR);
+  await click(button(view.container, "Escolher outro reboque"), "Escolher outro reboque");
+  const plate = byId(view.container, "release-carrier-plate");
+  assert.equal(propsOf(plate).value, "");
+  assert.equal(dom.doc.activeElement, plate);
+  await view.unmount();
+});

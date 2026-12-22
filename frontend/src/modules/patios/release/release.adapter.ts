@@ -3,6 +3,9 @@ import { isAutomaticallyManagedReleaseRequirement } from "../../../../../src/mod
 import type { ChargeStatementView } from "../charges/charges.types";
 import type { ImpoundStatus, ProcessListItem } from "../processes/processes.types";
 import type {
+  CarrierCheckDto,
+  CarrierDenial,
+  CarrierState,
   RecipientRelationship,
   ReleaseCheckDto,
   ReleaseDto,
@@ -12,6 +15,7 @@ import type {
   ReleaseTerm,
   ReleaseView,
   SettleResult,
+  TransportMode,
 } from "./release.types";
 
 // (labels PT-BR de FALLBACK — o backend já devolve kindLabel/statusLabel/relationshipLabel; a UI reusa e só cai
@@ -50,6 +54,64 @@ const RELATIONSHIPS: readonly RecipientRelationship[] = ["OWNER", "ATTORNEY", "D
 
 export const RECIPIENT_RELATIONSHIP_OPTIONS: readonly { value: RecipientRelationship; label: string }[] =
   RELATIONSHIPS.map((value) => ({ value, label: RELATIONSHIP_LABELS[value] }));
+
+// ── B-LEG-M01-06b — transporte ────────────────────────────────────────────────────────────────────────────────
+export const TRANSPORT_MODE_LABELS: Record<TransportMode, string> = {
+  CONVENIADO: "Transporte conveniado",
+  THIRD_PARTY: "Transporte por terceiro",
+};
+export const TRANSPORT_NOT_INFORMED = "Forma de saída não informada";
+
+// As três frases são as do sistema antigo e as mesmas do servidor.
+export const CARRIER_DENIAL_MESSAGES: Record<CarrierDenial, string> = {
+  not_registered: "Transportador não autorizado",
+  authorization_missing: "Reboque sem autorização cadastrada",
+  authorization_expired: "Autorização do transportador vencida",
+};
+export const CARRIER_UNVERIFIED_MESSAGE = "Não foi possível conferir o reboque";
+
+// A quem pedir a data da autorização: os perfis de pátio que alteram Reboques. Um teste confere cada um no catálogo de
+// permissões. O nome do perfil vem por inteiro ("gestor de unidade"): o perfil Gestor não cuida desse cadastro.
+export const CARRIER_HELP_PROFILES = [
+  { role: "legacy_yard_supervisor", label: "supervisor de pátio" },
+  { role: "legacy_unit_manager", label: "gestor de unidade" },
+  { role: "tenant_admin", label: "administrador da organização" },
+] as const;
+export const CARRIER_HELP_TEXT = `Peça a quem cuida do cadastro de Reboques: ${CARRIER_HELP_PROFILES.slice(0, -1).map((profile) => profile.label).join(", ")} ou ${CARRIER_HELP_PROFILES[CARRIER_HELP_PROFILES.length - 1].label}.`;
+
+export function isCarrierDenial(state: CarrierState): state is CarrierDenial {
+  return state in CARRIER_DENIAL_MESSAGES;
+}
+
+/** Placa como o servidor a guarda: maiúscula, sem hífen nem espaço. */
+export function normalizeCarrierPlate(value: string | null | undefined): string {
+  return (value ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+}
+
+export function isCarrierPlate(plate: string): boolean {
+  return plate.length === 7;
+}
+
+/** A validade é um DIA: os 10 primeiros caracteres, sem passar pelo fuso do navegador. */
+export function formatAuthorizationDay(value: string | null | undefined): string {
+  const day = /^(\d{4})-(\d{2})-(\d{2})/.exec(value ?? "");
+  return day ? `${day[3]}/${day[2]}/${day[1]}` : "—";
+}
+
+export function adaptCarrierCheck(response: unknown): CarrierCheckDto | null {
+  const payload = readRecord(response);
+  const data = readRecord(payload?.data) ?? payload;
+  const registered = readBoolean(data, ["registered"]);
+  const authorized = readBoolean(data, ["authorized"]);
+  if (registered === undefined || authorized === undefined) return null;
+  const reason = readString(data, ["reason"]);
+  return {
+    registered,
+    authorized,
+    authorizedUntil: readString(data, ["authorizedUntil", "authorized_until"]) ?? null,
+    reason: reason && reason in CARRIER_DENIAL_MESSAGES ? (reason as CarrierDenial) : null,
+  };
+}
 
 export function getReleaseKindLabel(kind: ReleaseKind | string | null | undefined): string {
   return KIND_LABELS[(kind ?? "STANDARD") as ReleaseKind] ?? "Liberação";
@@ -94,6 +156,58 @@ export function releaseActionErrorMessage(reason: string | null | undefined, sta
       return "Identifique quem retira o veículo antes de consumar a liberação.";
     case "release_daily_charges_unpostable":
       return "Não foi possível lançar as diárias devidas: a organização não tem serviço de diária ou tarifa vigente para o período. Peça ao gestor para configurar a tarifa.";
+    // B-LEG-M01-06b — transporte e contato de quem retira
+    case "carrier_not_registered":
+      return `${CARRIER_DENIAL_MESSAGES.not_registered}. O reboque informado não está no cadastro ou está inativo. Veja "Como o veículo sai".`;
+    case "carrier_authorization_missing":
+      return `${CARRIER_DENIAL_MESSAGES.authorization_missing}. Veja "Como o veículo sai".`;
+    case "carrier_authorization_expired":
+      return `${CARRIER_DENIAL_MESSAGES.authorization_expired}. Veja "Como o veículo sai".`;
+    case "carrier_plate_missing":
+      return "Informe a placa do reboque para o transporte por terceiro.";
+    case "invalid_carrier_plate":
+      return "Placa do reboque inválida: são 7 letras e números.";
+    case "invalid_transport_mode":
+      return "Escolha como o veículo sai: transporte conveniado ou por terceiro.";
+    case "recipient_contact_missing":
+      return "Informe o telefone e a rua de quem retira antes de concluir a liberação.";
+    case "recipient_phone_invalid":
+      return "Telefone inválido: informe de 8 a 11 números, com o DDD.";
+    case "release_date_informed_future":
+      return "A data da liberação informada não pode ser depois de hoje.";
+    case "release_date_informed_invalid":
+      return "Data da liberação informada inválida.";
+    case "field_too_long":
+      return "Um dos campos passou do tamanho permitido. Encurte o texto e salve de novo.";
+    case "recipient_party_not_found":
+      return "A pessoa escolhida não foi encontrada. Atualize a lista de pessoas e escolha de novo.";
+    case "procuracao_required":
+      return "O procurador precisa da referência da procuração. Complete no cartão Pessoas do processo.";
+    case "third_party_authorization_required":
+      return "Informe a autorização do terceiro que vai retirar o veículo.";
+    case "invoice_recipient_role_missing":
+      return "Quem recebe a nota precisa estar entre as pessoas ativas do processo.";
+    // Vistoria de saída
+    case "yard_exit_inspection_pending":
+      return "Conclua a vistoria de saída antes de liberar o veículo.";
+    case "yard_exit_acknowledgement_pending":
+      return "A vistoria de saída tem diferenças: registre a ciência de quem retira e a observação.";
+    case "yard_exit_refusal_incomplete":
+      return "A recusa na vistoria de saída precisa do motivo e de duas testemunhas diferentes.";
+    // Período já cobrado no sistema antigo
+    case "legacy_billed_period_unconfirmed":
+      return "Falta conferir o período que o sistema antigo já cobrou deste veículo. Peça a conferência a quem cuida dos débitos.";
+    case "legacy_billed_period_unavailable":
+      return "Não foi possível consultar a conferência do período cobrado no sistema antigo. Tente de novo em instantes.";
+    // Liberação que mudou enquanto a tela estava aberta
+    case "release_completed":
+      return "Esta liberação já foi concluída.";
+    case "release_not_active":
+      return "Esta liberação não está mais em andamento.";
+    case "release_kind_mismatch":
+      return "Esta liberação não é uma saída para reparo.";
+    case "concurrent_custody_append":
+      return "Outra pessoa alterou este processo ao mesmo tempo. Confira os dados e tente de novo.";
     // Saída para reparo (art. 271 §2º)
     case "repair_deadline_invalid":
       return "Informe um prazo de reparo válido (até 60 dias, art. 23 §1º).";
@@ -136,13 +250,15 @@ export function releaseActionErrorMessage(reason: string | null | undefined, sta
 }
 
 // ── Gate I5 (ESPELHO client-side de guardReleaseGate) ────────────────────────────────────────────────────────
-// As 5 pré-condições, na MESMA ordem do backend (reconciliar valor → quitar → checklist → autoridade → quem
-// retira). É HINT: mostra ao operador O QUE FALTA. O backend RE-VERIFICA sob lock (anti-TOCTOU) e é a AUTORIDADE.
+// As pré-condições, na MESMA ordem do backend (reconciliar valor → quitar → checklist → autoridade → quem retira →
+// reboque, só no transporte por terceiro → contato de quem retira). A situação do reboque não vem na liberação: quem
+// chama passa o resultado da consulta da placa SALVA; sem resultado, o item fica pendente. É HINT: mostra ao operador O QUE FALTA. O backend RE-VERIFICA sob lock (anti-TOCTOU) e é a AUTORIDADE.
 // Sem statement carregado (guia indisponível) a UI NÃO afirma que os débitos estão quitados — mantém pendente.
 export function deriveReleaseGate(
   release: ReleaseDto,
   checks: readonly ReleaseCheckDto[],
   statement: ChargeStatementView | null,
+  carrierState: CarrierState = "none",
 ): ReleaseGatePrecondition[] {
   const reconciliationConsistent = statement != null && !statement.reconciliationPending && statement.overAccruedDailies <= 0;
   // Débito exigível = qualquer linha que NÃO seja ADJUSTMENT ainda sem settledAt (espelha o ledger do backend).
@@ -150,10 +266,12 @@ export function deriveReleaseGate(
   const requirementsMet = !checks.some((check) => check.required && !check.satisfied);
   const authorityRegistered = Boolean(release.authorityApprovedAt);
   const recipientIdentified = Boolean(release.recipientName);
+  const recipientContactInformed = Boolean(release.recipientPhone && release.recipientStreet);
 
-  return [
+  const preconditions: ReleaseGatePrecondition[] = [
     {
       key: "reconciliation_pending",
+      section: "quitacao",
       label: "Reconciliação do valor",
       detail: reconciliationConsistent
         ? "Sem diárias acumuladas além do congelamento."
@@ -164,6 +282,7 @@ export function deriveReleaseGate(
     },
     {
       key: "debts_unsettled",
+      section: "quitacao",
       label: "Débitos quitados",
       detail: debtsSettled
         ? "Todos os débitos exigíveis estão quitados (ou dispensados)."
@@ -174,6 +293,7 @@ export function deriveReleaseGate(
     },
     {
       key: "requirement_unmet",
+      section: "requisitos",
       label: "Requisitos do checklist",
       detail: requirementsMet
         ? "Todos os requisitos obrigatórios estão satisfeitos."
@@ -182,6 +302,7 @@ export function deriveReleaseGate(
     },
     {
       key: "authority_missing",
+      section: "autoridade",
       label: "Autorização da autoridade",
       detail: authorityRegistered
         ? "Ato da autoridade solicitante registrado."
@@ -190,6 +311,7 @@ export function deriveReleaseGate(
     },
     {
       key: "recipient_missing",
+      section: "quem-retira",
       label: "Quem retira identificado",
       detail: recipientIdentified
         ? "Pessoa que retira o veículo identificada."
@@ -197,9 +319,41 @@ export function deriveReleaseGate(
       satisfied: recipientIdentified,
     },
   ];
+
+  // Modo nulo (aberta antes desta regra) e conveniado não pedem reboque, como no servidor.
+  if (release.transportMode === "THIRD_PARTY") {
+    preconditions.push({
+      key: "carrier_not_authorized",
+      section: "transporte",
+      label: "Reboque autorizado",
+      detail: carrierGateDetail(carrierState),
+      satisfied: carrierState === "authorized",
+    });
+  }
+  // O contato só é exigido na restituição definitiva; a saída para reparo não o cobra.
+  if (release.kind !== "FOR_REPAIR") {
+    preconditions.push({
+      key: "recipient_contact_missing",
+      section: "quem-retira",
+      label: "Telefone e rua de quem retira",
+      detail: recipientContactInformed
+        ? "Telefone e rua informados."
+        : `Informe ${[release.recipientPhone ? null : "o telefone", release.recipientStreet ? null : "a rua"].filter(Boolean).join(" e ")} de quem retira.`,
+      satisfied: recipientContactInformed,
+    });
+  }
+  return preconditions;
 }
 
-// Predicado PURO de habilitação do "Consumar liberação" — só habilita com as 5 pré-condições satisfeitas
+function carrierGateDetail(state: CarrierState): string {
+  if (isCarrierDenial(state)) return `${CARRIER_DENIAL_MESSAGES[state]}.`;
+  if (state === "authorized") return "O reboque informado está autorizado.";
+  if (state === "checking") return "Conferindo o reboque…";
+  if (state === "unverified") return `${CARRIER_UNVERIFIED_MESSAGE}. Tente novamente.`;
+  return "A situação do reboque ainda não foi conferida.";
+}
+
+// Predicado PURO de habilitação do "Consumar liberação" — só habilita com todas as pré-condições satisfeitas
 // (defense-in-depth: o backend re-checa sob lock e devolve 409 IMPOUND_GUARD_FAILED com o reason real).
 export function isConsumeEnabled(preconditions: readonly ReleaseGatePrecondition[]): boolean {
   return preconditions.length > 0 && preconditions.every((precondition) => precondition.satisfied);
@@ -283,6 +437,8 @@ function adaptRelease(input: Record<string, unknown> | undefined): ReleaseDto | 
   const kind = coerceKind(readString(input, ["kind"]));
   const status = coerceStatus(readString(input, ["status"]));
   const relationship = coerceRelationship(readString(input, ["recipientRelationship", "recipient_relationship"]));
+  const mode = readString(input, ["transportMode", "transport_mode"]);
+  const transportMode = mode && mode in TRANSPORT_MODE_LABELS ? (mode as TransportMode) : null;
   return {
     id,
     processId: readString(input, ["processId", "process_id"]) ?? "",
@@ -300,6 +456,18 @@ function adaptRelease(input: Record<string, unknown> | undefined): ReleaseDto | 
     recipientPartyId: readString(input, ["recipientPartyId", "recipient_party_id"]) ?? null,
     invoiceRecipientRole: (readString(input, ["invoiceRecipientRole", "invoice_recipient_role"]) as ReleaseDto["invoiceRecipientRole"]) ?? null,
     invoiceRecipientRoleLabel: readString(input, ["invoiceRecipientRoleLabel", "invoice_recipient_role_label"]) ?? null,
+    transportMode,
+    transportModeLabel: readString(input, ["transportModeLabel"]) ?? (transportMode ? TRANSPORT_MODE_LABELS[transportMode] : null),
+    carrierPlate: readString(input, ["carrierPlate", "carrier_plate"]) ?? null,
+    releaseDateInformed: readString(input, ["releaseDateInformed", "release_date_informed"]) ?? null,
+    recipientPhone: readString(input, ["recipientPhone", "recipient_phone"]) ?? null,
+    recipientPostalCode: readString(input, ["recipientPostalCode", "recipient_postal_code"]) ?? null,
+    recipientStreet: readString(input, ["recipientStreet", "recipient_street"]) ?? null,
+    recipientNumber: readString(input, ["recipientNumber", "recipient_number"]) ?? null,
+    recipientComplement: readString(input, ["recipientComplement", "recipient_complement"]) ?? null,
+    recipientNeighborhood: readString(input, ["recipientNeighborhood", "recipient_neighborhood"]) ?? null,
+    recipientCity: readString(input, ["recipientCity", "recipient_city"]) ?? null,
+    recipientState: readString(input, ["recipientState", "recipient_state"]) ?? null,
     recipientRelationshipLabel:
       readString(input, ["recipientRelationshipLabel"]) ?? (relationship ? getRelationshipLabel(relationship) : null),
     releasedAt: readString(input, ["releasedAt", "released_at"]) ?? null,
