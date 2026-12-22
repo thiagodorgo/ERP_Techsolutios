@@ -74,7 +74,7 @@ test("T-51 memória: arquivada fica fora dos itens, da contagem e do resumo; arc
   assert.equal(archived.summary.totalAmount, "7.00");
 
   for (const bad of ["false", "1", "sim", "TRUE"]) {
-    await assert.rejects(service.listFiscalDocuments(who, { archived: bad }), (error: { reason?: string; status?: number }) => error.reason === "list_query_invalid" && error.status === 422, `archived=${bad}`);
+    await assert.rejects(service.listFiscalDocuments(who, { archived: bad }), (error: { reason?: string; statusCode?: number }) => error.reason === "list_query_invalid" && error.statusCode === 422, `archived=${bad}`);
   }
 });
 
