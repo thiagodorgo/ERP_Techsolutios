@@ -34,7 +34,7 @@ import { ProcessPeopleCard } from "../components/ProcessPeopleCard";
 import { ProcessStatusChip } from "../components/ProcessStatusChip";
 import { ProcessTimeline } from "../components/ProcessTimeline";
 import { ProcessExitDetail } from "../components/ProcessExitDetail";
-import { InspectionUnreadable, RecepcaoDialog, RecepcaoPanel, useInspectionReading, type ReceptionTarget } from "../components/RecepcaoPanel";
+import { InspectionReadingProvider, InspectionUnreadable, RecepcaoDialog, RecepcaoPanel, useInspectionReading, type ReceptionTarget } from "../components/RecepcaoPanel";
 import { SpotPickerModal } from "../components/SpotPickerModal";
 import { ProcessoAtosPanel } from "../components/ProcessoAtosPanel";
 import { TransicaoFsmPanel } from "../components/TransicaoFsmPanel";
@@ -411,7 +411,11 @@ export function ProcessoDossiePage() {
       now,
     };
     // A aparência é escolha PESSOAL do usuário; as três mostram os mesmos dados e as mesmas ações.
-    view = appearance === "B" ? <ProcessoDossieViewB {...viewProps} /> : appearance === "C" ? <ProcessoDossieViewC {...viewProps} /> : <ProcessoDossieViewA {...viewProps} />;
+    view = (
+      <InspectionReadingProvider value={inspectionReading}>
+        {appearance === "B" ? <ProcessoDossieViewB {...viewProps} /> : appearance === "C" ? <ProcessoDossieViewC {...viewProps} /> : <ProcessoDossieViewA {...viewProps} />}
+      </InspectionReadingProvider>
+    );
   }
 
   return (

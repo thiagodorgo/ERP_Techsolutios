@@ -49,7 +49,7 @@ import { IntegritySeal } from "./IntegritySeal";
 import { ProcessIdentityCard } from "./ProcessIdentityCard";
 import { ProcessStatusChip } from "./ProcessStatusChip";
 import { ProcessTimeline } from "./ProcessTimeline";
-import { InspectionUnreadable, RecepcaoDialog, RecepcaoPanel, useInspectionReading, type InspectionReading, type ReceptionTarget } from "./RecepcaoPanel";
+import { InspectionReadingProvider, InspectionUnreadable, RecepcaoDialog, RecepcaoPanel, useInspectionReading, type InspectionReading, type ReceptionTarget } from "./RecepcaoPanel";
 import { TransicaoFsmPanel } from "./TransicaoFsmPanel";
 
 // Ω-VID PR-07 — Dossiê do veículo num modal GRANDE (Modal size="lg" do PR-06) com ABAS (Tabs do design system),
@@ -681,7 +681,7 @@ export function VehicleDossieModal({ processId, onClose }: { readonly processId:
   };
 
   return (
-    <>
+    <InspectionReadingProvider value={inspectionReading}>
       <Modal title="Dossiê do veículo" open size="lg" onClose={onClose}>
       <VehicleDossieView
         canRead={canRead}
@@ -824,7 +824,7 @@ export function VehicleDossieModal({ processId, onClose }: { readonly processId:
             document.body,
           )
         : null}
-    </>
+    </InspectionReadingProvider>
   );
 }
 

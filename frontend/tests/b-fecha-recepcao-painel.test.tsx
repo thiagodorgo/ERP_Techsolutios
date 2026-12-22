@@ -607,7 +607,7 @@ test("T-REC-04 painel: obrigatórias em falta, primeira gravação libera as fot
     await fresh.unmount();
     server.intercept = () => refusal(503, "unavailable");
     const failed = await mount(panel(null));
-    assert.match(visible(failed.container), /Não foi possível ler a vistoria\. Nada foi gravado\./);
+    assert.match(visible(failed.container), /Não foi possível ler a vistoria\. Confira a conexão e tente de novo\./);
     assert.equal(buttons(failed.container, "Preencher vistoria").length, 0);
     server.intercept = undefined;
     await press(failed.container, "Tentar de novo");
@@ -692,7 +692,7 @@ test("T-REC-04c o painel aparece no topo da aba de vistoria nas três formas da 
         historyItems: [], historyLoading: false, historyError: null, context: CONTEXT,
         activeTab: "inspection", onTabChange: () => undefined, onReload: () => undefined, onReloadStatement: () => undefined, onReloadChecklist: () => undefined,
         onReloadHistory: () => undefined, onReloadAll: () => undefined, onLaunchCharge: () => undefined, onPrint: () => undefined, printReady: true,
-        canInspect: true, inspectionReading: { state: "read", view: adaptInspectionResponse(server.view()), message: null, retry: () => undefined }, onOpenReception: (target: string) => opened.push(target),
+        canInspect: true, inspectionReading: { state: "read", view: adaptInspectionResponse(server.view()), message: null, refused: false, retry: () => undefined }, onOpenReception: (target: string) => opened.push(target),
         correction: {
           appearance, versions: { currentVersion: 1, items: [] }, versionsLoading: false, versionsError: null, versionsDenied: false, versionsLoadedAt: null, checklistLoadedAt: null,
           canReopen: false, canCorrect: true, focusKey: null, notice: null, onReloadVersions: () => undefined, onRequestReopen: () => undefined, onRequestCorrect: () => undefined,
@@ -775,6 +775,45 @@ test("T-REC-04e a leitura da vistoria usa os nomes em português da janela, nas 
             assert.ok(elements(page.container, (el) => el.localName === "img" && el.getAttribute("alt") === "Foto da vistoria: Frente do veículo").length > 0, "a foto carregou, com nome legível");
           }
           await page.unmount();
+        });
+      }
+    }
+  }
+});
+
+test("T-REC-04f a vistoria que não veio: recusa, falha e vazio são três respostas diferentes em cada quadro", async (t) => {
+  const NOT_REGISTERED = /ainda não registrada|ainda não foi registrada/;
+  for (const appearance of ["A", "B", "C"]) {
+    for (const [name, node, path] of [
+      ["página do dossiê", h(Routes, null, h(Route, { path: "/patios/processos/:processId", element: h(ProcessoDossiePage) })), `/patios/processos/${ID}#vistoria-fotos`],
+      ["janela do veículo", h(VehicleDossieModal, { processId: ID, onClose: () => undefined }), "/"],
+    ] as const) {
+      for (const [state, answer] of [["recusa", () => refusal(403, "screen_permission_required")], ["falha", () => refusal(503, "unavailable")], ["vazio", () => refusal(404, "inspection_not_found")]] as const) {
+        await t.test(`${name}, aparência ${appearance}, ${state}`, async () => {
+          const server = createServer({ inspection: { ...COMPLETE_DRAFT }, status: "ACTIVE_CUSTODY" });
+          server.intercept = (method, requested) => (method === "GET" && requested.endsWith("/inspection") ? answer() : undefined);
+          const page = await mountInApp(node, path, appearance);
+          try {
+          // O documento de impressão (fora da janela) leva a mesma seção: o corpo inteiro da página é conferido.
+          if (name === "janela do veículo") await press(page.container, appearance === "A" ? /^Vistoria de Recepção/ : /^Vistorias e correções/);
+          const shown = visible(dom.doc.body);
+          if (state === "vazio") {
+            assert.match(shown, NOT_REGISTERED);
+            assert.doesNotMatch(shown, /Sem acesso à vistoria|A vistoria não pôde ser lida/);
+          } else {
+            assert.doesNotMatch(shown, NOT_REGISTERED, "sem leitura, a tela não afirma que a vistoria não existe");
+            assert.match(shown, state === "recusa" ? /Sem acesso à vistoria/ : /A vistoria não pôde ser lida/);
+            assert.equal(/Tentar de novo/.test(shown.split("A vistoria não pôde ser lida")[1] ?? ""), state === "falha", "só a falha oferece tentar de novo");
+          }
+          if (state === "falha") {
+            server.intercept = undefined;
+            await act(async () => buttons(page.container, "Tentar de novo")[0]!.click());
+            await settle();
+            assert.doesNotMatch(visible(page.container), /A vistoria não pôde ser lida/, "tentar de novo lê a vistoria");
+          }
+          } finally {
+            await page.unmount(); // um caso vermelho não suja o corpo da página do caso seguinte
+          }
         });
       }
     }

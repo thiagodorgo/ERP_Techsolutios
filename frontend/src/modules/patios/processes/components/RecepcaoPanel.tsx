@@ -1,6 +1,6 @@
 import { Camera, CheckCircle2, ClipboardCheck, ShieldCheck } from "lucide-react";
 import type { ReactNode } from "react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 
 import { KpiStatCard } from "../../../../components/patterns";
 import { Alert, Button, Card, Chip, Modal, Skeleton } from "../../../../components/ui";
@@ -59,45 +59,68 @@ export type InspectionReading = {
   readonly state: "reading" | "failed" | "read";
   readonly view: InspectionView;
   readonly message: string | null;
+  /** O servidor recusou (401/403): não é falha, e tentar de novo não resolve. */
+  readonly refused: boolean;
   readonly retry: () => void;
 };
+
+/**
+ * O estado da leitura para as seções que só recebem a vistoria (`null` = não veio). Sem o provedor (vista isolada), vale o
+ * que elas já diziam.
+ */
+const InspectionReadingContext = createContext<InspectionReading | null>(null);
+export const InspectionReadingProvider = InspectionReadingContext.Provider;
+
+/**
+ * O que dizer no lugar da vistoria que não veio. "Ainda não registrada" só vale quando a leitura deu certo e voltou vazia.
+ */
+export function InspectionAbsence({ children }: { readonly children: ReactNode }) {
+  const reading = useContext(InspectionReadingContext);
+  if (reading?.state === "failed") return <InspectionUnreadable reading={reading} />;
+  if (reading?.state === "reading") return <p role="status" style={{ margin: 0 }}>Lendo a vistoria…</p>;
+  return <>{children}</>;
+}
 
 /**
  * O dossiê entrega `null` tanto para "não existe" quanto para "a leitura falhou ou foi recusada". Antes de a tela afirmar
  * que não há vistoria (ou foto), esta leitura própria confirma: só o "não encontrado" do servidor vira vazio.
  */
 export function useInspectionReading(context: ProcessesApiContext, processId: string | undefined, view: InspectionView, enabled: boolean): InspectionReading {
-  const [own, setOwn] = useState<Pick<InspectionReading, "state" | "view" | "message">>({ state: "reading", view: null, message: null });
+  const [own, setOwn] = useState<Pick<InspectionReading, "state" | "view" | "message" | "refused">>({ state: "reading", view: null, message: null, refused: false });
   const [attempt, setAttempt] = useState(0);
   const needed = view === null && enabled && Boolean(processId);
   useEffect(() => {
     if (!needed || !processId) return undefined;
     let active = true;
-    setOwn({ state: "reading", view: null, message: null });
+    setOwn({ state: "reading", view: null, message: null, refused: false });
     getInspection(context, processId)
       .then((read) => {
-        if (active) setOwn({ state: "read", view: read, message: null });
+        if (active) setOwn({ state: "read", view: read, message: null, refused: false });
       })
       .catch((error: unknown) => {
-        if (active) setOwn({ state: "failed", view: null, message: receptionReadErrorMessage(errorStatus(error)) });
+        if (active) setOwn({ state: "failed", view: null, message: receptionReadErrorMessage(errorStatus(error)), refused: [401, 403].includes(errorStatus(error) ?? 0) });
       });
     return () => {
       active = false;
     };
   }, [attempt, context, needed, processId]);
   const retry = useCallback(() => setAttempt((count) => count + 1), []);
-  return view ? { state: "read", view, message: null, retry } : { ...own, retry };
+  return view ? { state: "read", view, message: null, refused: false, retry } : { ...own, retry };
 }
 
 /** O motivo de a vistoria não aparecer, no lugar de "ainda indisponível". */
 export function InspectionUnreadable({ reading }: { readonly reading: InspectionReading }) {
   return (
     <div role="alert">
-      <Alert title="A vistoria não pôde ser lida" tone="warning">
+      <Alert title={reading.refused ? "Sem acesso à vistoria" : "A vistoria não pôde ser lida"} tone="warning">
         {reading.message}{" "}
-        <Button type="button" size="sm" variant="secondary" onClick={reading.retry}>
-          Tentar de novo
-        </Button>
+        {reading.refused ? null : (
+          <span className="dossie-print__hide">
+            <Button type="button" size="sm" variant="secondary" onClick={reading.retry}>
+              Tentar de novo
+            </Button>
+          </span>
+        )}
       </Alert>
     </div>
   );
@@ -334,7 +357,7 @@ export function RecepcaoDialog({
     } catch (error) {
       const known = errorStatus(error);
       const answered = known === 401 || known === 403 || known === 404;
-      setPhase({ kind: "error", message: known === 404 || (writing && answered) ? receptionErrorMessage(known, errorReason(error)) : receptionReadErrorMessage(known) });
+      setPhase({ kind: "error", message: known === 404 || (writing && answered) ? receptionErrorMessage(known, errorReason(error)) : receptionReadErrorMessage(known, true) });
     }
   }, [processId]);
 

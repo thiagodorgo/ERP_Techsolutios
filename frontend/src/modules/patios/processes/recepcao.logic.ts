@@ -231,10 +231,11 @@ export function receptionErrorMessage(status: number | undefined, reason: string
 }
 
 /** A LEITURA da vistoria não voltou: diz se foi recusa do servidor ou falha de conexão, nunca que a vistoria não existe. */
-export function receptionReadErrorMessage(status: number | undefined): string {
+export function receptionReadErrorMessage(status: number | undefined, opening = false): string {
+  const untouched = opening ? " Nada foi gravado." : ""; // só a janela, que cria a vistoria ao abrir, precisa dizer isso
   if (status === 401) return "Sua sessão expirou. Entre de novo para ver a vistoria.";
-  if (status === 403) return "O servidor não permitiu ler a vistoria com o seu perfil nesta tela. Nada foi gravado. Avise o administrador da organização.";
-  return "Não foi possível ler a vistoria. Nada foi gravado. Confira a conexão e tente de novo.";
+  if (status === 403) return `O servidor não permitiu ler a vistoria com o seu perfil nesta tela.${untouched} Avise o administrador da organização.`;
+  return `Não foi possível ler a vistoria.${untouched} Confira a conexão e tente de novo.`;
 }
 
 /** Recusa do envio de foto: tipo, tamanho ou verificação (4xx) × permissão × falha de conexão. */

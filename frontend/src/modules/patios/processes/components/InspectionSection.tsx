@@ -19,6 +19,7 @@ import type {
 } from "../processes.types";
 import { formatOdometer, photoPositionLabel, signatureSentence } from "../recepcao.logic";
 import { useInspectionPhoto } from "../useInspectionPhoto";
+import { InspectionAbsence } from "./RecepcaoPanel";
 
 // Vistoria de recepção (LEITURA — art. 14 §1º). Dados do laudo + galeria de fotos AGRUPADA por conjunto (set) +
 // selo de completude (requiredSets/complete). §2.8: fileUrl é o único link de mídia (console autenticado). Sem
@@ -38,10 +39,12 @@ const defaultContext: ProcessesApiContext = {};
 export function InspectionSection({ view, context = defaultContext }: { readonly view: InspectionView; readonly context?: ProcessesApiContext }) {
   if (!view) {
     return (
-      <EmptyState
-        title="Vistoria de recepção ainda não registrada"
-        detail="Quando a vistoria de entrada for lançada (estado do veículo, objetos, equipamentos e conjuntos fotográficos), ela aparece aqui."
-      />
+      <InspectionAbsence>
+        <EmptyState
+          title="Vistoria de recepção ainda não registrada"
+          detail="Quando a vistoria de entrada for lançada (estado do veículo, objetos, equipamentos e conjuntos fotográficos), ela aparece aqui."
+        />
+      </InspectionAbsence>
     );
   }
 
