@@ -15,7 +15,7 @@ import {
   resetChargeRuntimeForTests,
 } from "../src/modules/charging/charge.service.js";
 import { toChargeStatementDto } from "../src/modules/charging/charge.dto.js";
-import { createMemoryAuctionService } from "../src/modules/auction/auction.service.js";
+import { createMemoryAuctionService, getMemoryAuctionRepositoryForTests, resetAuctionRuntimeForTests } from "../src/modules/auction/auction.service.js";
 import { toOwnerDossierDto, toOwnerPortalProcessDto } from "../src/modules/owner-portal/owner-portal.dto.js";
 import { getMemoryFinancialAccountRepositoryForTests } from "../src/modules/financial-accounts/financial-account.service.js";
 import { getMemoryImpoundRepositoryForTests, resetImpoundRuntimeForTests } from "../src/modules/impound/impound.service.js";
@@ -356,6 +356,32 @@ test("conferencia: quem decide saida ou total nao recebe estado do livro", async
     assert.ok(await service.getReleaseChargeState(ctx.tenantId, ctx.processId, EXIT));
     assert.ok(await service.getCascadeExpenseClaim(ctx.tenantId, ctx.processId, EXIT));
   }
+});
+
+test("conferencia: venda recusada quando a conferencia vira divergente antes de gravar", async () => {
+  const ctx = await setup(ENTRY);
+  resetAuctionRuntimeForTests();
+  conference(ctx, { status: "confirmed", through: null });
+  const auction = getMemoryAuctionRepositoryForTests();
+  const base = { tenantId: ctx.tenantId, processId: ctx.processId, actorId: undefined, roundNumber: 1, occurredAt: new Date() };
+  await getMemoryImpoundRepositoryForTests().applyTransition({
+    tenantId: ctx.tenantId, processId: ctx.processId, expectedFrom: "ACTIVE_CUSTODY", to: "AUCTION_ELIGIBLE", setEnteredAt: false, setFrozenAt: false,
+    event: { type: "STATUS_CHANGE", payload: { from: "ACTIVE_CUSTODY", to: "AUCTION_ELIGIBLE", reason: null }, occurredAt: new Date(), actorId: undefined },
+  });
+  await auction.registerEdictAtomic({ ...base, classification: "CONSERVED", edictReference: "EDITAL-1", publishedAt: new Date("2026-06-01T12:00:00Z"), businessDays: 15 });
+  await auction.setAppraisalAtomic({ ...base, appraisalAmount: "10000.00", minBidAmount: "5000.00" });
+  await auction.prepareAuctionAtomic({ ...base, expectedFrom: "AUCTION_ELIGIBLE" });
+  await auction.lotAuctionAtomic({ ...base, expectedFrom: "AUCTION_PREP" });
+  const sell = () => auction.recordSaleAtomic({
+    ...base, expectedFrom: "LOTTED", winnerRef: "Arrematante 1", soldAmount: "8000.00", saleNoteReference: "NOTA-1",
+    chargeBasis: { expectedDailyCount: 0, enteredAt: ENTRY, frozenAt: base.occurredAt }, debtSnapshotAmount: "0.00", debtSnapshotAt: base.occurredAt,
+  });
+  conference(ctx, { status: "divergent" });
+  await assert.rejects(sell(), reasonIs("auction_gate_unresolved"));
+  const state = await auction.getState(ctx.tenantId, ctx.processId);
+  assert.deepEqual([state?.status, state?.attempts.length], ["LOTTED", 0], "nada foi gravado");
+  conference(ctx, null, "promoted");
+  assert.equal((await sell()).status, "AUCTIONED", "o só promovido não fica preso");
 });
 
 test("conferencia: quem so mostra diz em conferencia", async () => {

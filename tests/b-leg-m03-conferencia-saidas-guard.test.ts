@@ -19,9 +19,10 @@ import { assertLegacyConferenceBeforeExitTx, type LegacyExitDailiesCloser } from
 //   liberação  → assertLegacyBilledPeriodConfirmedTx, na mesma função;
 //   outras     → assertLegacyConferenceBeforeExitTx, na mesma função;
 //   leilão     → a função do SERVIÇO que chama o ato fecha as diárias antes e recusa com `.errors > 0` (em conferência o
-//                fechamento devolve erro). O leilão fica fora do que este bloco pode editar.
+//                fechamento devolve erro) E o repositório relê o livro sob a trava (assertDailiesClosedTx) antes de gravar.
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const FINAL = new Set(["RELEASED", "TRANSFERRED_OUT", "RELEASED_BY_COURT", "AUCTION_CLOSED", "DIRECT_RECYCLING"]);
+// AUCTIONED não encerra a custódia, mas é a venda: registra o arrematante e congela a dívida.
+const FINAL = new Set(["AUCTIONED", "RELEASED", "TRANSFERRED_OUT", "RELEASED_BY_COURT", "AUCTION_CLOSED", "DIRECT_RECYCLING"]);
 const GATES = ["assertLegacyBilledPeriodConfirmedTx", "assertLegacyConferenceBeforeExitTx"] as const;
 // Ato posterior a outro que já passou pela porta: a origem dele só existe depois do ato nomeado.
 const AFTER_GATED: Readonly<Record<string, string>> = {
@@ -89,7 +90,7 @@ test("saidas: todo ato que encerra custodia passa pela conferencia", () => {
   const known = acts.map((act) => `${act.fn}:${act.status}`).sort();
   for (const expected of [
     "closeAuctionAtomic:AUCTION_CLOSED", "consumeReleaseAtomic:RELEASED", "performJudicialExit:RELEASED_BY_COURT",
-    "performOtherDestinationExit:TRANSFERRED_OUT", "reclassifyScrapAtomic:DIRECT_RECYCLING", "reclassifyUnrecoverableAtomic:DIRECT_RECYCLING",
+    "performOtherDestinationExit:TRANSFERRED_OUT", "recordSaleAtomic:AUCTIONED", "reclassifyScrapAtomic:DIRECT_RECYCLING", "reclassifyUnrecoverableAtomic:DIRECT_RECYCLING",
   ]) assert.ok(known.includes(expected), `a varredura deixou de achar ${expected}: ${known.join(", ")}`);
 
   const open: string[] = [];
@@ -98,6 +99,8 @@ test("saidas: todo ato que encerra custodia passa pela conferencia", () => {
     if (act.file.startsWith("src/modules/auction/")) {
       const ungated = auctionServiceCallersWithoutGate(act.fn);
       if (ungated === undefined || ungated.length > 0) open.push(`${act.file} ${act.fn} (${ungated?.join(", ") ?? "sem chamador no serviço"})`);
+      const reread = act.body.indexOf("await this.assertDailiesClosedTx(");
+      if (reread < 0 || reread > act.body.indexOf("this.client.impoundProcess.update(")) open.push(`${act.file} ${act.fn} (não relê o livro sob a trava)`);
       continue;
     }
     // A porta vem ANTES da gravação do estado final e é aguardada.

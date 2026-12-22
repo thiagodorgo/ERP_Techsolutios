@@ -581,6 +581,9 @@ export class PrismaAuctionRepository implements AuctionRepository {
     if (!input.saleNoteReference) {
       throw new AuctionError(409, "AUCTION_GUARD_FAILED", "sale_note_missing", "The sale requires the auction note reference (art. 34).");
     }
+    // B-LEG-M03-CONFERENCIA-PERIODO: relê o livro sob a trava, como o fechamento. O veículo do sistema antigo cuja
+    // conferência virou "divergente" depois da checagem do serviço não é vendido.
+    await this.assertDailiesClosedTx(input.tenantId, input.processId, locked, input.occurredAt, input.chargeBasis); // LEGACY_HOLD_SALE
     let attemptRow;
     try {
       attemptRow = await this.client.auctionAttempt.create({

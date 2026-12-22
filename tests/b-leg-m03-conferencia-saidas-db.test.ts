@@ -8,6 +8,8 @@ import pg from "pg";
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { RlsPrismaChargeRepository } from "../src/modules/charging/charge-prisma.repository.js";
 import { ChargeService } from "../src/modules/charging/charge.service.js";
+import { RlsPrismaAuctionSettlementRepository } from "../src/modules/auction/auction-settlement-prisma.repository.js";
+import { distributeCascade } from "../src/modules/auction/auction.settlement.repository.js";
 import { RlsPrismaAuctionRepository } from "../src/modules/auction/auction-prisma.repository.js";
 import { ImpoundExitService } from "../src/modules/impound/impound.exit.service.js";
 import { RlsPrismaImpoundRepository } from "../src/modules/impound/impound-prisma.repository.js";
@@ -179,26 +181,73 @@ if (!url) {
   });
 
   test("saidas db: divergente registrado enquanto a saida espera a trava", async () => {
-    // Reciclagem direta: a conta foi feita com "nada cobrado" (6 diárias no livro) e é idêntica depois de virar divergente;
-    // só o estado relido sob a trava pode recusar. É o mesmo leitor do encerramento e da liquidação do leilão.
-    const recycle = (seeded: Seeded, occurredAt: Date) => new RlsPrismaAuctionRepository(role.client).reclassifyUnrecoverableAtomic({
-      tenantId, processId: seeded.id, expectedFrom: "ACTIVE_CUSTODY", actorId: userId, occurredAt,
-      chargeBasis: { expectedDailyCount: 6, enteredAt: seeded.enteredAt, frozenAt: occurredAt },
-    });
-    const control = await seed("mapped");
-    await confer(control.id, "confirmed");
+    // Leilão: a conta foi feita com "nada cobrado" (6 diárias no livro) e é idêntica depois de virar divergente; só o
+    // estado relido sob a trava pode recusar. Um caso por ato, cada um com o controle sem corrida.
     const now = new Date();
-    await charges.accrueProcess(tenantId, control.id, now);
-    assert.equal((await recycle(control, now)).status, "DIRECT_RECYCLING", "sem a corrida, o conferido segue");
+    const auction = new RlsPrismaAuctionRepository(role.client);
+    const settlements = new RlsPrismaAuctionSettlementRepository(role.client);
+    // Quem vende não é quem confirma o pagamento.
+    const sellerId = (await admin.user.create({ data: { tenant_id: tenantId, name: "Quem vendeu", email: `venda-${randomUUID().slice(0, 8)}@example.com` } })).id;
+    const act = (seeded: Seeded) => ({
+      tenantId, processId: seeded.id, actorId: userId, occurredAt: now,
+      chargeBasis: { expectedDailyCount: 6, enteredAt: seeded.enteredAt, frozenAt: now },
+    });
+    const place = (seeded: Seeded, status: string, frozen = false) =>
+      admin.impoundProcess.update({ where: { id: seeded.id }, data: { status, ...(frozen ? { frozen_at: now } : {}) } });
+    const edict = (seeded: Seeded, round: number, status: string) => admin.auctionEdict.create({ data: {
+      tenant_id: tenantId, process_id: seeded.id, round_number: round, classification: "CONSERVED", appraisal_amount: "10000.00", min_bid_amount: "5000.00",
+      edict_reference: `EDITAL-${round}`, published_at: new Date(now.getTime() - 30 * DAY), business_days: 15, status,
+    } });
+    const attempt = (seeded: Seeded, round: number, outcome: "SOLD" | "DESERTED") => admin.auctionAttempt.create({ data: {
+      tenant_id: tenantId, process_id: seeded.id, round_number: round, outcome,
+      ...(outcome === "SOLD" ? { winner_ref: "Arrematante", sold_amount: "8000.00", sale_note_reference: "NOTA-1", recorded_by: sellerId } : {}),
+    } });
+    const claims = [
+      { kind: "AUCTION_COST", claimCents: 0 }, { kind: "REMOVAL_STORAGE", claimCents: 27_000 }, { kind: "VEHICLE_TAXES", claimCents: 0 },
+      { kind: "PRIORITY_CREDITORS", claimCents: 0 }, { kind: "REALIZING_AGENCY_FINES", claimCents: 0 }, { kind: "OTHER_SNT_FINES", claimCents: 0 },
+      { kind: "OTHER_DEBITS", claimCents: 0 },
+    ] as const;
 
-    for (const [exit, refusal] of [
-      [(seeded: Seeded) => lockedOtherDestination(seeded.id), "legacy_billed_period_unconfirmed"],
-      [(seeded: Seeded) => lockedJudicial(seeded.id), "legacy_billed_period_unconfirmed"],
-      [(seeded: Seeded) => recycle(seeded, now), "auction_gate_unresolved"],
-    ] as const) {
+    type Race = { name: string; from: string; to: string; refusal: string; prepare?: (seeded: Seeded) => Promise<unknown>; exit: (seeded: Seeded) => Promise<unknown> };
+    const races: readonly Race[] = [
+      { name: "outro destino", from: "ACTIVE_CUSTODY", to: "TRANSFERRED_OUT", refusal: "legacy_billed_period_unconfirmed", exit: (s) => lockedOtherDestination(s.id) },
+      { name: "ordem judicial", from: "ACTIVE_CUSTODY", to: "RELEASED_BY_COURT", refusal: "legacy_billed_period_unconfirmed", exit: (s) => lockedJudicial(s.id) },
+      { name: "reciclagem por inservível", from: "ACTIVE_CUSTODY", to: "DIRECT_RECYCLING", refusal: "auction_gate_unresolved",
+        exit: (s) => auction.reclassifyUnrecoverableAtomic({ ...act(s), expectedFrom: "ACTIVE_CUSTODY" }) },
+      { name: "reciclagem de sucata", from: "AUCTION_ELIGIBLE", to: "DIRECT_RECYCLING", refusal: "auction_gate_unresolved",
+        prepare: async (s) => {
+          for (const round of [1, 2]) { await edict(s, round, "DESIGNATED"); await attempt(s, round, "DESERTED"); }
+          await place(s, "AUCTION_ELIGIBLE");
+        },
+        exit: (s) => auction.reclassifyScrapAtomic({ ...act(s), expectedFrom: "AUCTION_ELIGIBLE", maxAttempts: 2 }) },
+      { name: "venda", from: "LOTTED", to: "AUCTIONED", refusal: "auction_gate_unresolved",
+        prepare: async (s) => { await edict(s, 1, "LOTTED"); await place(s, "LOTTED"); },
+        exit: (s) => auction.recordSaleAtomic({ ...act(s), expectedFrom: "LOTTED", roundNumber: 1, winnerRef: "Arrematante", soldAmount: "8000.00", saleNoteReference: "NOTA-1", debtSnapshotAmount: "270.00", debtSnapshotAt: now }) },
+      { name: "fechamento", from: "AUCTIONED", to: "AUCTION_CLOSED", refusal: "auction_gate_unresolved",
+        prepare: async (s) => { await edict(s, 1, "LOTTED"); await attempt(s, 1, "SOLD"); await place(s, "AUCTIONED", true); },
+        exit: (s) => auction.closeAuctionAtomic({ ...act(s), expectedFrom: "AUCTIONED", roundNumber: 1 }) },
+      { name: "distribuição", from: "AUCTION_CLOSED", to: "AUCTION_CLOSED", refusal: "settlement_gate_unresolved",
+        prepare: async (s) => { await attempt(s, 1, "SOLD"); await place(s, "AUCTION_CLOSED", true); },
+        exit: (s) => settlements.distributeSettlementAtomic({
+          ...act(s), expectedFrom: "AUCTION_CLOSED", soldRound: 1, hammerCents: 800_000, ...distributeCascade(800_000, claims),
+          auctionCostCents: 0, removalStorageCents: 27_000, currency: "BRL", ownerNotifyDueAt: new Date(now.getTime() + 30 * DAY), ownerClaimExpiresAt: new Date(now.getTime() + 1_825 * DAY),
+        }) },
+    ];
+    const ready = async (race: Race): Promise<Seeded> => {
       const seeded = await seed("mapped");
       await confer(seeded.id, "confirmed");
-      await charges.accrueProcess(tenantId, seeded.id, now);
+      assert.equal((await charges.accrueProcess(tenantId, seeded.id, now)).accrued, 6, race.name);
+      await race.prepare?.(seeded);
+      return seeded;
+    };
+
+    for (const race of races) {
+      const control = await ready(race);
+      await race.exit(control);
+      assert.equal((await snapshot(control)).status, race.to, `${race.name}: sem a corrida, o conferido segue`);
+
+      const seeded = await ready(race);
+      const untouched = await snapshot(seeded);
       const writer = new pg.Client({ connectionString: url });
       const monitor = new pg.Client({ connectionString: url });
       await Promise.all([writer.connect(), monitor.connect()]);
@@ -213,7 +262,7 @@ if (!url) {
           [tenantId, seeded.id, userId],
         );
         let settled = false;
-        const operation = exit(seeded).finally(() => { settled = true; });
+        const operation = race.exit(seeded).finally(() => { settled = true; });
         operation.catch(() => undefined);
         let blocked = false;
         for (let attempt = 0; attempt < 5_000 && !settled; attempt += 1) {
@@ -224,11 +273,11 @@ if (!url) {
           if (Number(result.rows[0].n) >= 1) { blocked = true; break; }
           await new Promise(setImmediate);
         }
-        assert.equal(blocked, true, "barreira não atingida");
+        assert.equal(blocked, true, `${race.name}: barreira não atingida`);
         await writer.query("COMMIT");
         open = false;
-        await assert.rejects(operation, reasonIs(refusal));
-        assert.equal((await snapshot(seeded)).status, "ACTIVE_CUSTODY");
+        await assert.rejects(operation, reasonIs(race.refusal), race.name);
+        assert.deepEqual(await snapshot(seeded), untouched, `${race.name}: nada foi gravado`);
       } finally {
         if (open) await writer.query("ROLLBACK");
         await Promise.all([writer.end(), monitor.end()]);
