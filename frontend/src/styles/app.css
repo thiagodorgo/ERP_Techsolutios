@@ -75,6 +75,24 @@
 .inspection-photos__abnormal { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .inspection-photos__abnormal-title { display: inline-flex; align-items: center; gap: 5px; color: var(--color-status-warning); font-size: 12px; font-weight: 700; }
 .inspection-photos__invalidate { display: grid; gap: 8px; }
+.inspection-photos__select { display: grid; gap: 10px; }
+.inspection-photos__select-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.inspection-photos__select-count { font-size: 13px; overflow-wrap: anywhere; }
+.inspection-photos__select-panel { display: grid; gap: 10px; border: 1px solid var(--border-subtle); border-radius: var(--radius-md); background: var(--surface-panel); padding: 10px 12px; }
+.inspection-photos__select-actions { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; }
+.inspection-photos__select-actions .ui-field { min-width: min(100%, 280px); flex: 1; }
+.inspection-photos__select .ui-alert, .inspection-photos__select [role="status"] { overflow-wrap: anywhere; }
+.inspection-photos__select-row { display: grid; grid-template-columns: 44px minmax(0, 1fr); }
+.inspection-photos__select-row > .inspection-photos__detail { grid-column: 1 / -1; }
+.inspection-photos__select-row .inspection-photos__row-button { grid-template-columns: 20px minmax(0, 1fr) 76px 58px 16px; gap: 6px; padding: 6px 8px; }
+.inspection-photos__select-cell { display: grid; min-height: 44px; place-items: center; cursor: pointer; }
+.inspection-photos__select-cell input { width: 18px; height: 18px; accent-color: var(--color-primary); }
+.inspection-photos__select-cell input:disabled { cursor: not-allowed; }
+.inspection-photos__confirm { display: grid; gap: 12px; padding: 4px 0 0; overflow-wrap: anywhere; }
+.inspection-photos__confirm p { margin: 0; }
+.inspection-photos__confirm-warning { display: flex; align-items: flex-start; gap: 6px; color: var(--color-status-warning); }
+.inspection-photos__confirm-warning svg { flex: none; margin-top: 3px; }
+.inspection-photos__confirm-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 4px; }
 @media (max-width: 900px) {
   .inspection-photos__kpis { grid-template-columns: repeat(2, minmax(120px, 1fr)); }
   .inspection-photos__layout { grid-template-columns: 1fr; }
