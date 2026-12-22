@@ -8,6 +8,7 @@ import { OnlinePaymentPanel } from "../../payments/OnlinePaymentPanel";
 import { formatMoney } from "../../charges/charges.adapter";
 import type { ChargeStatementView } from "../../charges/charges.types";
 import { ConferenciaPeriodoAviso } from "../../legacy-billing/ConferenciaPeriodoAba";
+import { activeRestrictions } from "../../processes/components/aparencias/ProcessoDossieViewA";
 import { formatDateTime } from "../../processes/processes.adapter";
 import type { ProcessDetail } from "../../processes/processes.types";
 import { deriveReleaseGate, resolveReleaseStage } from "../release.adapter";
@@ -111,6 +112,9 @@ export function LiberacaoPanel({
   const [automaticCodes, setAutomaticCodes] = useState<ReadonlySet<string>>(() => new Set());
 
   const stage = resolveReleaseStage(process.status, release);
+  // Aviso antes de tentar: quem recusa é o servidor. Só nas etapas em que a liberação ainda pode andar.
+  const renajudActive = activeRestrictions(process, new Date()).some((restriction) => restriction.type === "RENAJUD");
+  const showRenajudWarning = renajudActive && (stage === "start" || stage === "standard" || stage === "for_repair_prep");
   const preconditions = release ? deriveReleaseGate(release, checks, statement) : [];
 
   async function run(action: () => Promise<unknown>): Promise<void> {
@@ -232,6 +236,11 @@ export function LiberacaoPanel({
   return (
     <>
       <Card title="Liberação">
+        {showRenajudWarning ? (
+          <Alert title="Liberação bloqueada: Renajud ativo" tone="danger">
+            O veículo não pode ser liberado nem sair para reparo enquanto a restrição estiver ativa. Dê baixa na restrição, siga pela entrega do leilão ou registre a saída por ordem judicial.
+          </Alert>
+        ) : null}
         {actionError ? (
           <Alert title="Não foi possível concluir" tone="danger">
             {actionError}
@@ -253,7 +262,7 @@ export function LiberacaoPanel({
             <p style={subtitle}>Inicie a restituição definitiva (congela o total para quitação) ou prepare a saída para reparo (art. 271 §2º).</p>
             {canTransition ? (
               <div style={{ display: "flex", justifyContent: "flex-start" }}>
-                <Button type="button" onClick={handleStart} disabled={busy} aria-label="Iniciar liberação">
+                <Button type="button" onClick={handleStart} disabled={busy || renajudActive} aria-label="Iniciar liberação">
                   <Unlock size={15} aria-hidden /> {busy ? "Iniciando…" : "Iniciar liberação"}
                 </Button>
               </div>

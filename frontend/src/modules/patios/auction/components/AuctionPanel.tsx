@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 
 import { Alert, Button, Card, EmptyState, Select, Skeleton } from "../../../../components/ui";
 import { usePermissions } from "../../../../providers/PermissionProvider";
+import { activeRestrictions } from "../../processes/components/aparencias/ProcessoDossieViewA";
 import type { ProcessDetail } from "../../processes/processes.types";
 import { auctionActionErrorMessage, defaultRoundForStage, deriveScrapGate, isNewAuctionRound, resolveAuctionStage } from "../auction.adapter";
 import {
@@ -180,6 +181,9 @@ export function AuctionPanel({
   }
 
   const closeDisabled = busy || auction.closeBlockedReason !== null;
+  // Só avisa: o Renajud não impede o leilão. Fora das etapas do leilão o aviso não se aplica.
+  const showRenajudWarning = stage !== "recycling" && stage !== "unavailable"
+    && activeRestrictions(process, new Date()).some((restriction) => restriction.type === "RENAJUD");
   const showDesertedAfterLot = shouldShowDesertedAfterLot(stage, canRecordResult && canReclaim, auction);
 
   const roundSelector = roundChoices.length > 1 ? (
@@ -194,6 +198,11 @@ export function AuctionPanel({
 
   return (
     <>
+      {showRenajudWarning ? (
+        <Alert title="Veículo com Renajud ativo" tone="warning">
+          {stage === "closed" ? "" : "Pode ir a leilão. "}Confirme com o jurídico a baixa da restrição.
+        </Alert>
+      ) : null}
       {stage === "custody" ? (
         <EligibilityPanel
           canTransition={canManage}

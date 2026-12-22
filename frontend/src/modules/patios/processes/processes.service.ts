@@ -593,6 +593,7 @@ export class ProcessExitError extends Error {
 const EXIT_ERROR_MESSAGES: Readonly<Record<string, string>> = {
   charges_missing: "As diárias ainda não foram calculadas. Calcule o débito na ficha e tente de novo.",
   no_charges_posted: "O processo ainda não tem cobrança lançada. Calcule o débito na ficha e tente de novo.",
+  exit_blocked_by_renajud: "Veículo com Renajud ativo não pode sair do pátio. Dê baixa na restrição ou registre a saída por ordem judicial.",
   debt_not_calculated: "O débito ainda não foi calculado. A ordem judicial dispensa o pagamento, não o cálculo.",
 };
 
@@ -690,6 +691,8 @@ export function impoundActionErrorMessage(reason: string | null, status: number)
   switch (reason) {
     case "void_effect_exists":
       return "Não é possível anular: o processo já tem cobrança emitida, notificação enviada, saída registrada ou bloqueio ativo.";
+    case "void_blocked_by_renajud":
+      return "Cadastro com Renajud ativo não pode ser anulado. Dê baixa na restrição antes.";
     case "hold_already_active":
       return "O processo já está bloqueado.";
     case "hold_not_active":
