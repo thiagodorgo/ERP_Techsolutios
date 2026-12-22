@@ -45,7 +45,8 @@ export const LEGACY_DELETION_MARKS: readonly LegacyDeletionMark[] = [
   { table: "fotos", column: "ft_apagado", alive: ["N"], treatment: "so_arquivo" },
   { table: "historico", column: "ht_apagado", alive: ["N"], treatment: "sem_importador" },
   { table: "imobilizado_veiculos", column: "iv_apagado", alive: ["N"], treatment: "so_arquivo" },
-  { table: "itens_planilha", column: "it_apagado", alive: ["N"], treatment: "so_arquivo" },
+  // Do `itens_planilha` o arquivo guarda só duas colunas, sem a marca.
+  { table: "itens_planilha", column: "it_apagado", alive: ["N"], treatment: "sem_importador" },
   { table: "itens_planilha_setor", column: "its_apagado", alive: ["N"], treatment: "sem_importador" },
   { table: "itens_planilha_setor_antiga", column: "its_apagado", alive: ["N"], treatment: "so_arquivo" },
   { table: "itens_planilha_setor_split", column: "ips_apagado", alive: ["N"], treatment: "so_arquivo" },

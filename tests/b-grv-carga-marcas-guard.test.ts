@@ -76,7 +76,7 @@ const PROOFS: Readonly<Record<string, (mark: string | null) => boolean | Promise
   "autoridades.au_apagado@m08": m08("autoridades", "au_apagado"),
   "autoridades.au_apagado@m09": (mark) => active(planLegacyAuthorityCredentials([{ au_id: "1", au_descricao: "Agente", au_apagado: mark }]).credentials),
   "cidades.cid_apagado@geographic": (mark) => geography({ cidades: [{ cid_id: "1", cid_nome: "Cidade", cid_uf: "XX", cid_cod: "", cid_apagado: mark }] }),
-  "delegacias.de_apagado@m09": (mark) => active(unit({ delegaciaRows: [{ de_id: "1", de_nome: "Delegacia", de_apagado: mark }] })),
+  "delegacias.de_apagado@m09": (mark) => active(unit({ delegaciaRows: [{ de_id: "1", de_nome: "Delegacia", de_setor: "1", de_apagado: mark }] })),
   "departamentos.dt_apagado@departments": (mark) => active(planLegacyDepartmentTeams([{ dt_id: "1", dt_descricao: "Setor", dt_apagado: mark }]).teams),
   "motoristas.mt_apagado@m08": m08("motoristas", "mt_apagado"),
   "motoristas.mt_apagado@m09": (mark) => active(planLegacyTowDrivers([{ mt_id: "1", mt_auto_socorro: "2", mt_apagado: mark }]).drivers),
@@ -89,8 +89,8 @@ const PROOFS: Readonly<Record<string, (mark: string | null) => boolean | Promise
   "tipo_docto.dc_apagado@document-types": (mark) => mapLegacyDocumentType({ legacyId: 1, code: 1, description: "Pix", shortName: "PX", deleted: mark === "S" }).status === "matched",
   "tipo_veiculo.tv_apagado@vehicle-types": (mark) => mapLegacyVehicleType({ legacyId: 1, description: "Motocicleta", deleted: mark === "S" }).status === "matched",
   "uf_atendida.uf_apagado@geographic": (mark) => geography({ ufAtendida: [{ uf_id: "1", uf_sigla: "XX", uf_apagado: mark }] }),
-  "uop.uop_apagado@branches": (mark) => planLegacyBranches([], [{ uop_id: "1", uop_nome: "Uop", uop_empresa: "1", uop_setor: "1", uop_apagado: mark }]).branches[0]!.status === "active",
-  "uop.uop_apagado@m09": (mark) => active(unit({ uopRows: [{ uop_id: "1", uop_nome: "Uop", uop_apagado: mark }] })),
+  "uop.uop_apagado@branches": (mark) => planLegacyBranches([], [{ uop_id: "1", uop_nome: "Uop", uop_empresa: "1", uop_setor: "1", uop_patio: "1", uop_apagado: mark }]).branches[0]!.status === "active",
+  "uop.uop_apagado@m09": (mark) => active(unit({ uopRows: [{ uop_id: "1", uop_nome: "Uop", uop_delegacia: "1", uop_apagado: mark }] })),
   "usuarios.us_apagado@users": (mark) => user(mark),
   "veiculos.ve_apagado@edital": (mark) => edict(mark),
   "veiculos.ve_apagado@m01": (mark) => decideM01VehicleRow(
@@ -117,13 +117,13 @@ test("carga: toda marca de exclusao esta classificada e provada", async (t) => {
     assert.deepEqual(problems(LEGACY_DELETION_MARKS.slice(1), columns, new Map()), ["sem_dono:atendimento_seguradora.at_apagado"]);
   });
 
-  await t.test("so_arquivo está no arquivo histórico e sem_importador não está", () => {
+  await t.test("so_arquivo guarda a marca no arquivo histórico e sem_importador não", () => {
     for (const mark of LEGACY_DELETION_MARKS) {
       const fields = (LEGACY_ARCHIVE_PAYLOAD_SCHEMAS as Readonly<Record<string, { readonly payloadFields: readonly string[]; readonly structureFields: readonly string[] }>>)[mark.table];
-      if (mark.treatment === "so_arquivo" && mark.column !== "cid_apagao") {
-        assert.ok([...(fields?.payloadFields ?? []), ...(fields?.structureFields ?? [])].includes(mark.column), `${keyOf(mark)} guarda a marca no arquivo`);
-      }
-      if (mark.treatment === "sem_importador") assert.equal(fields, undefined, `${mark.table} já tem arquivo: reclassifique`);
+      const archived = [...(fields?.payloadFields ?? []), ...(fields?.structureFields ?? [])].includes(mark.column);
+      // `cidades` tem carregador próprio, que guarda a linha inteira fora deste catálogo.
+      if (mark.treatment === "so_arquivo" && mark.table !== "cidades") assert.ok(archived, `${keyOf(mark)} guarda a marca no arquivo`);
+      if (mark.treatment === "sem_importador") assert.equal(archived, false, `${mark.table} já tem arquivo: reclassifique`);
     }
   });
 

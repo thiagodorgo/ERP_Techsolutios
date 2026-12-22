@@ -2103,7 +2103,7 @@ function matchesSearch(process: ImpoundProcess, search: string): boolean {
   if (normalizedChassis.length > 0 && process.vehicleChassis !== undefined && normalizeChassisKey(process.vehicleChassis).includes(normalizedChassis)) {
     return true;
   }
-  const normalizedRenavam = normalizeRenavamKey(search);
+  const normalizedRenavam = /\p{L}/u.test(search) ? "" : normalizeRenavamKey(search); // placa e chassi não são RENAVAM
   if (normalizedRenavam.length > 0 && process.vehicleRenavam !== undefined && normalizeRenavamKey(process.vehicleRenavam).includes(normalizedRenavam)) {
     return true;
   }

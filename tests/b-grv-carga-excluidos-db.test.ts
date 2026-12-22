@@ -314,6 +314,48 @@ if (!connectionString) {
     }
   });
 
+  test("carga: busca por placa nao traz veiculo pelo RENAVAM", async () => {
+    const { RlsPrismaImpoundRepository } = await import("../src/modules/impound/impound-prisma.repository.js");
+    const { InMemoryImpoundRepository } = await import("../src/modules/impound/impound.repository.js");
+    const world = await createWorld("t09b");
+    try {
+      // Os RENAVAM de 3 a 14 contêm "1234" e "123": eram trazidos pela busca de placa.
+      const rows = [
+        vehicle("1", { ve_veic_placa: "XYZ1234", ve_veic_renavan: "00987650001" }), vehicle("2", { ve_veic_placa: "ABC1D23", ve_veic_chassi: "9BWZZZ377VT004251" }),
+        ...Array.from({ length: 12 }, (_, index) => vehicle(String(3 + index), { ve_veic_placa: `QWE${index % 10}R${10 + index}`, ve_veic_renavan: `0012345${String(6000 + index)}` })),
+      ];
+      await world.archive(rows);
+      await world.project({ excludedSignals: new Map() });
+      const database = new RlsPrismaImpoundRepository(world.role.client as PrismaClient);
+      const memory = new InMemoryImpoundRepository();
+      const keyOf = new Map<string, string>();
+      for (const row of rows) {
+        const id = await world.processIdOf(String(row.ve_id));
+        keyOf.set(id, String(row.ve_id));
+        (memory as unknown as { processes: Map<string, unknown> }).processes.set(id, await database.findProcessById(world.tenantId, id));
+      }
+      const find = async (search: string, page = { limit: 50, offset: 0 }) => {
+        const [db, mem] = await Promise.all([database, memory].map(async (repository) => {
+          const result = await repository.listProcesses({ tenantId: world.tenantId, search, ...page } as never);
+          return { keys: result.items.map((item) => keyOf.get(item.id)!).sort((a, b) => Number(a) - Number(b)), total: result.total };
+        }));
+        assert.equal(mem!.total, db!.total, `memória e banco com o mesmo total: ${search}`);
+        if (page.offset === 0 && page.limit === 50) assert.deepEqual(mem!.keys, db!.keys, `memória e banco iguais: ${search}`);
+        return db!;
+      };
+      for (const search of ["XYZ-1234", "xyz 1234", "XYZ1234"]) assert.deepEqual(await find(search), { keys: ["1"], total: 1 }, search);
+      for (const search of ["ABC1D23", "ABC-1D23", "abc1d23"]) assert.deepEqual(await find(search), { keys: ["2"], total: 1 }, search);
+      for (const search of ["00987650001", "009.876.500-01", "98765", "987.65", "98 765"]) assert.deepEqual(await find(search), { keys: ["1"], total: 1 }, `RENAVAM ${search}`);
+      for (const search of ["9BWZZZ377VT004251", "9bw zzz 377", "377VT"]) assert.deepEqual(await find(search), { keys: ["2"], total: 1 }, `chassi ${search}`);
+      assert.equal((await find("0012345")).total, 12, "parte do RENAVAM acha todos os que a têm");
+      const pages = [await find("0012345", { limit: 5, offset: 0 }), await find("0012345", { limit: 5, offset: 5 }), await find("0012345", { limit: 5, offset: 10 })];
+      assert.deepEqual(pages.map((page) => [page.keys.length, page.total]), [[5, 12], [5, 12], [2, 12]]);
+      assert.equal(new Set(pages.flatMap((page) => page.keys)).size, 12, "nenhum repetido entre as páginas");
+    } finally {
+      await world.close();
+    }
+  });
+
   test("consulta por placa devolve a passagem aberta", async () => {
     const { RlsPrismaImpoundRepository } = await import("../src/modules/impound/impound-prisma.repository.js");
     const { InMemoryImpoundRepository } = await import("../src/modules/impound/impound.repository.js");

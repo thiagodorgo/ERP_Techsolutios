@@ -2859,7 +2859,7 @@ function buildWhere(input: ListImpoundProcessInput): Prisma.ImpoundProcessWhereI
     if (normalizedChassis && normalizedChassis !== search) {
       searchOr.push({ vehicle_chassis: { contains: normalizedChassis, mode: "insensitive" } });
     }
-    const normalizedRenavam = search ? normalizeRenavamKey(search) : undefined;
+    const normalizedRenavam = search && !/\p{L}/u.test(search) ? normalizeRenavamKey(search) : undefined; // placa e chassi não são RENAVAM
     if (normalizedRenavam && normalizedRenavam !== search) {
       searchOr.push({ vehicle_renavam: { contains: normalizedRenavam, mode: "insensitive" } });
     }
