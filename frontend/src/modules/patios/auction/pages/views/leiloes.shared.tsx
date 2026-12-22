@@ -1,5 +1,6 @@
 import { AlertTriangle, Car, ChevronRight, Clock, FileText, Gavel, History, Info, Lock, PencilLine, Plus, Warehouse, X } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 
@@ -197,7 +198,7 @@ export function LeiloesToolbar({ model }: { readonly model: LeiloesViewModel }) 
     model.tab === "veiculos"
       ? `${model.funnelStage ? formatCountDash(model.funnelProcessesTotal) : formatCountDash(model.funnel.total)} veículos`
       : model.tab === "liberados"
-        ? `${model.released.status === "ready" ? model.released.total : "—"} veículos`
+        ? model.released.loading ? "…" : `${model.released.status === "ready" ? model.released.total : "—"} veículos`
         : model.tab === "cancelados"
         ? `${formatCountDash(model.summary?.cancelled ?? null)} leilões`
         : `${model.filter ? `${model.eventsTotal} de ${formatCountDash(model.summary?.active ?? null)}` : formatCountDash(model.summary?.active ?? null)} leilões`;
@@ -600,18 +601,22 @@ function stageLabel(stage: string | null): string {
 // botão, que abre o detalhe embaixo com "Abrir dossiê" (D-PADRAO-BLOCOS-CLICAVEIS). Sem proprietário (dado pessoal
 // fica no dossiê) e sem "Saída": a data de saída só existe depois da entrega ao arrematante (M06-05).
 
-function releasedColumns(): DenseColumn<AuctionReleasedRow>[] {
-  return [
-    { key: "placa", header: "PLACA", width: 100, render: (row) => <strong className="pat-mono">{row.plate ?? "—"}</strong> },
-    { key: "lacre", header: "LACRE", width: 112, render: (row) => <span className="pat-mono" title={row.sealNumber ?? undefined}>{row.sealNumber ?? "—"}</span> },
+// Abaixo desta largura (cartão da aparência C ao lado do painel), Lacre e Lote/leilão saem da linha: seguem no detalhe.
+const RELEASED_NARROW_PX = 560;
+
+function releasedColumns(narrow: boolean): DenseColumn<AuctionReleasedRow>[] {
+  const all: DenseColumn<AuctionReleasedRow>[] = [
+    { key: "placa", header: "PLACA", width: 92, render: (row) => <strong className="pat-mono">{row.plate ?? "—"}</strong> },
+    { key: "lacre", header: "LACRE", width: 96, render: (row) => <span className="pat-mono" title={row.sealNumber ?? undefined}>{row.sealNumber ?? "—"}</span> },
     { key: "veiculo", header: "VEÍCULO", render: (row) => <span title={row.vehicleLabel}>{row.vehicleLabel}</span> },
     { key: "lote", header: "LOTE/LEILÃO", render: (row) => (row.auctionEventName ? <span title={row.auctionEventName}>{row.auctionEventName}</span> : <span style={{ color: NEUTRAL_FG }}>—</span>) },
-    { key: "entrada", header: "ENTRADA", width: 108, tabular: true, render: (row) => <span className="pat-mono">{formatDateBr(row.enteredAt)}</span> },
-    { key: "dias", header: "DIAS", width: 64, align: "right", tabular: true, render: (row) => <strong>{formatCountDash(row.daysInYard)}</strong> },
+    { key: "entrada", header: "ENTRADA", width: 92, tabular: true, render: (row) => <span className="pat-mono">{formatDateBr(row.enteredAt)}</span> },
+    { key: "dias", header: "DIAS", width: 48, align: "right", tabular: true, render: (row) => <strong>{formatCountDash(row.daysInYard)}</strong> },
   ];
+  return narrow ? all.filter((column) => column.key !== "lacre" && column.key !== "lote") : all;
 }
 
-export function ReleasedProcessTable({ model }: { readonly model: LeiloesViewModel }) {
+export function ReleasedProcessTable({ model, narrow }: { readonly model: LeiloesViewModel; readonly narrow: boolean }) {
   const { released } = model;
   const totalPages = Math.max(1, Math.ceil(released.total / released.pageSize));
   const pageStart = (released.page - 1) * released.pageSize + 1;
@@ -621,14 +626,14 @@ export function ReleasedProcessTable({ model }: { readonly model: LeiloesViewMod
       <DenseTable
         rows={released.rows}
         keyForRow={(row) => row.id}
-        columns={releasedColumns()}
+        columns={releasedColumns(narrow)}
         sort={null}
         onSort={() => undefined}
         onRowClick={(row) => model.onToggleRow(row.id)}
         expandedKey={model.openId}
         renderDetail={(row) => (
           <div className="pat-ab-detail-content">
-            <div className="pat-ab-detail-grid">
+            <div className="pat-ab-detail-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))" }}>
               <div className="pat-ab-detail-col">
                 <div className="dcol-tit">
                   <Car size={14} aria-hidden="true" /> Veículo
@@ -663,7 +668,8 @@ export function ReleasedProcessTable({ model }: { readonly model: LeiloesViewMod
           </div>
         )}
       />
-      <DenseListPagination
+      <div style={{ padding: "0 16px 12px" }}>
+        <DenseListPagination
         page={released.page}
         pageSize={released.pageSize}
         pageSizeOptions={[released.pageSize]}
@@ -673,13 +679,26 @@ export function ReleasedProcessTable({ model }: { readonly model: LeiloesViewMod
         pageEnd={pageEnd}
         onPageChange={released.onPage}
         onPageSizeChange={() => undefined}
-      />
+        />
+      </div>
     </>
   );
 }
 
 export function ReleasedTab({ model }: { readonly model: LeiloesViewModel }) {
   const { released } = model;
+  const ref = useRef<HTMLDivElement>(null);
+  const [narrow, setNarrow] = useState(false);
+  useEffect(() => {
+    const node = ref.current;
+    if (!node || typeof ResizeObserver === "undefined") return undefined;
+    const observer = new ResizeObserver((entries) => {
+      const width = entries[0]?.contentRect.width ?? 0;
+      if (width > 0) setNarrow(width < RELEASED_NARROW_PX);
+    });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
   let body: ReactNode;
   if (released.status === "forbidden") {
     body = <StatePanel tone="forbidden" embedded title="Acesso não permitido" detail="O seu perfil não tem permissão para ver os veículos liberados por leilão. Peça acesso ao administrador da organização." />;
@@ -698,10 +717,10 @@ export function ReleasedTab({ model }: { readonly model: LeiloesViewModel }) {
   } else if (released.rows.length === 0) {
     body = <StatePanel tone="empty" embedded title="Nenhum veículo liberado por leilão" detail="Os veículos de leilões já concluídos aparecem aqui, do mais recente ao mais antigo." />;
   } else {
-    body = <ReleasedProcessTable model={model} />;
+    body = <ReleasedProcessTable model={model} narrow={narrow} />;
   }
   return (
-    <div data-aba="liberados">
+    <div data-aba="liberados" ref={ref}>
       {released.stale ? <StaleDataBanner lastUpdatedAt={released.lastUpdatedAt} onRetry={() => released.onRetry()} /> : null}
       {body}
     </div>
@@ -736,10 +755,10 @@ export function LeiloesSkeleton({ label = "Carregando os leilões…" }: { reado
 
 /** O corpo da lista: carregando, acesso negado, erro, vazio ou a tabela — um estado por vez (§7). */
 export function LeiloesListBody({ model }: { readonly model: LeiloesViewModel }) {
-  if (model.tab === "liberados") return <ReleasedTab model={model} />;
   if (model.status === "forbidden") {
     return <StatePanel tone="forbidden" embedded title="Acesso não permitido" detail="O seu perfil não tem permissão para ver os leilões. Peça acesso ao administrador da organização." />;
   }
+  if (model.tab === "liberados") return <ReleasedTab model={model} />;
   if (model.loading && model.events.length === 0 && model.tab !== "veiculos") return <LeiloesSkeleton />;
   if (model.status === "error") {
     return (

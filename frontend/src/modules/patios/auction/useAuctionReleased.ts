@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
 import { useAuth } from "../../../providers/AuthProvider";
@@ -49,6 +49,9 @@ export function useAuctionReleased(enabled: boolean, page: number): UseAuctionRe
   const [stale, setStale] = useState(false);
   const [lastUpdatedAt, setLastUpdatedAt] = useState<string | null>(null);
 
+  // Só a consulta mais recente vale: resposta atrasada (de outra página ou de uma atualização em segundo plano) é descartada.
+  const latest = useRef(0);
+
   const reload = useCallback(
     async (background = false) => {
       if (!enabled) return;
@@ -58,15 +61,23 @@ export function useAuctionReleased(enabled: boolean, page: number): UseAuctionRe
         setStatus(canRead ? "ready" : "forbidden");
         return;
       }
-      if (!background) setLoading(true);
+      const mine = ++latest.current;
+      if (!background) {
+        // Troca de página (ou nova carga): as linhas da consulta anterior não ficam sob o rodapé novo.
+        setRows([]);
+        setTotal(0);
+        setLoading(true);
+      }
       try {
         const result = await listAuctionReleasedProcesses(context, { page });
+        if (mine !== latest.current) return;
         setRows(result.items);
         setTotal(result.total);
         setStatus("ready");
         setStale(false);
         setLastUpdatedAt(new Date().toISOString());
       } catch (error) {
+        if (mine !== latest.current) return;
         if (background) {
           setStale(true);
         } else {
@@ -75,7 +86,7 @@ export function useAuctionReleased(enabled: boolean, page: number): UseAuctionRe
           setStatus(classifyReleasedLoad(error).kind);
         }
       } finally {
-        setLoading(false);
+        if (mine === latest.current) setLoading(false);
       }
     },
     [enabled, context, canRead, activeContext, page],

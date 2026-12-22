@@ -90,6 +90,8 @@ type Mode = { released: (url: URL, call: number) => Response | Promise<Response>
 let mode: Mode = { released: (url) => json(200, releasedPage(Number(url.searchParams.get("offset") ?? 0), 45, Math.min(20, 45 - Number(url.searchParams.get("offset") ?? 0)))) };
 let releasedCalls = 0;
 
+let summaryForbidden = false;
+
 function installFetch() {
   calls.length = 0;
   releasedCalls = 0;
@@ -98,7 +100,7 @@ function installFetch() {
     const method = init?.method ?? "GET";
     calls.push(`${method} ${url}`);
     const id = /^\/auction-events\/([^/?]+)/.exec(url)?.[1];
-    if (/^\/auction-events\/summary$/.test(url)) return json(200, AUCTION_SUMMARY);
+    if (/^\/auction-events\/summary$/.test(url)) return summaryForbidden ? json(403, { error: { code: "FORBIDDEN", reason: "forbidden", message: "sem permissão" } }) : json(200, AUCTION_SUMMARY);
     if (id && /\/lots(\?|$)/.test(url)) return json(200, eventLots(id));
     if (id && /^\/auction-events\/[^/?]+(\?|$)/.test(url)) return json(200, eventDetail(id));
     if (/^\/auction-events(\?|$)/.test(url)) return json(200, { items: AUCTION_EVENTS, total: AUCTION_EVENTS.length });
@@ -325,5 +327,77 @@ test("T-LL-04: estados carregando, vazio, erro, acesso não permitido e desatual
     assert.ok(elements(region, (el) => el.getAttribute("data-state") === "stale")[0], "aviso de dados desatualizados na aba");
   } finally {
     await view.unmount();
+  }
+});
+
+// V3 (revisão do #1060) — resposta atrasada nunca vence a nova; a troca de página não deixa as linhas antigas sob o
+// rodapé novo. A atualização em segundo plano da página 1 fica lenta; o usuário vai para a página 2; a resposta antiga chega.
+test("T-LL-05: resposta atrasada não vence a página nova e a troca de página não mantém as linhas antigas", async () => {
+  let releaseSlow: (response: Response) => void = () => undefined;
+  let slowOnce = false;
+  let slowTaken = false;
+  mode = {
+    released: (url) => {
+      const offset = Number(url.searchParams.get("offset") ?? 0);
+      if (offset === 0 && slowOnce && !slowTaken) {
+        slowTaken = true;
+        return new Promise<Response>((resolve) => { releaseSlow = resolve; });
+      }
+      return json(200, releasedPage(offset, 80, 20));
+    },
+  };
+  const { container, unmount } = await mount();
+  try {
+    assert.equal(rowsOf(tabRegion(container)!).length, 20);
+    slowOnce = true;
+    for (const interval of dom.intervals) await act(async () => { interval.fn?.(); });
+    await settle();
+    await press(elements(container, (el) => el.localName === "button" && el.getAttribute("aria-label") === "Próxima página")[0]);
+    let region = tabRegion(container)!;
+    assert.match(text(region), /21–40 de 80/, "a página 2 está na tela");
+    assert.match(text(rowsOf(region)[0]), /LIB21A23/, "as linhas são as da página 2");
+    await act(async () => releaseSlow(json(200, releasedPage(0, 80, 20))));
+    await settle();
+    region = tabRegion(container)!;
+    assert.match(text(region), /21–40 de 80/, "a resposta antiga da página 1 foi descartada (rodapé)");
+    assert.match(text(rowsOf(region)[0]), /LIB21A23/, "a resposta antiga da página 1 foi descartada (linhas)");
+  } finally {
+    await unmount();
+  }
+
+  // durante a troca de página, as linhas da página anterior não ficam sob o rodapé novo
+  let releasePage2: (response: Response) => void = () => undefined;
+  mode = {
+    released: (url) => {
+      const offset = Number(url.searchParams.get("offset") ?? 0);
+      if (offset === 20) return new Promise<Response>((resolve) => { releasePage2 = resolve; });
+      return json(200, releasedPage(offset, 80, 20));
+    },
+  };
+  const second = await mount();
+  try {
+    await press(elements(second.container, (el) => el.localName === "button" && el.getAttribute("aria-label") === "Próxima página")[0]);
+    const region = tabRegion(second.container)!;
+    assert.equal(rowsOf(region).length, 0, "enquanto a página 2 carrega, nenhuma linha da página 1 fica à vista");
+    assert.doesNotMatch(text(region), /1–20 de 80/, "e o rodapé antigo também sai");
+    await act(async () => releasePage2(json(200, releasedPage(20, 80, 20))));
+    await settle();
+    assert.equal(rowsOf(tabRegion(second.container)!).length, 20);
+  } finally {
+    await second.unmount();
+  }
+});
+
+// V4 (revisão do #1060) — se a tela de Leilões recebe 403, a aba também diz "Acesso não permitido".
+test("T-LL-06: tela de Leilões com 403 mostra acesso não permitido também na aba Liberados por leilão", async () => {
+  mode = { released: () => json(200, releasedPage(0, 2, 2)) };
+  summaryForbidden = true;
+  const { container, unmount } = await mount();
+  try {
+    assert.match(text(container), /Acesso não permitido/);
+    assert.equal(rowsOf(container).length, 0, "nenhuma linha de veículo à vista");
+  } finally {
+    summaryForbidden = false;
+    await unmount();
   }
 });
