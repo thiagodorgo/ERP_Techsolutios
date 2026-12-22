@@ -235,14 +235,14 @@ if (!connectionString) {
       [inativo, substituto].sort(),
     );
 
-    // Corrida: as duas criações chegam juntas à trava da organização (barreira por pg_locks, sem espera por tempo).
+    // Corrida: as duas criações chegam juntas à trava da organização (barreira por pg_stat_activity, sem espera por tempo).
     const orgCorrida = await criarOrganizacao(h, "T02C", false);
     let soltar: () => void = () => undefined;
     const segurar = new Promise<void>((resolve) => { soltar = resolve; });
     let travou: () => void = () => undefined;
     const travada = new Promise<void>((resolve) => { travou = resolve; });
     const dono = h.admin.$transaction(async (tx) => {
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`first-manager-scope:${orgCorrida}`}))`;
+      await tx.$queryRaw`SELECT id FROM "tenants" WHERE id = ${orgCorrida}::uuid FOR NO KEY UPDATE`;
       travou();
       await segurar;
     }, { maxWait: 30_000, timeout: 30_000 });
@@ -260,8 +260,8 @@ if (!connectionString) {
     let esperando = 0;
     while (esperando < 2 && !terminou) {
       const [row] = await h.admin.$queryRaw<Array<{ esperando: number }>>`
-        SELECT count(*)::int AS esperando FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
-        WHERE l.locktype = 'advisory' AND NOT l.granted AND a.usename = ${h.role.roleName}
+        SELECT count(*)::int AS esperando FROM pg_stat_activity
+        WHERE usename = ${h.role.roleName} AND wait_event_type = 'Lock' AND query LIKE '%FOR NO KEY UPDATE%'
       `;
       esperando = row?.esperando ?? 0;
     }
@@ -295,7 +295,7 @@ if (!connectionString) {
 
     await h.admin.tenant.updateMany({
       where: { id: { in: [orgA, orgB] } },
-      data: { modules: ["dashboard", "impound", "field_operations", "work_orders"] },
+      data: { modules: ["dashboard", "patios", "field_operations", "work_orders"] },
     });
     const patio = async (tenantId: string) =>
       (await h.admin.yard.create({

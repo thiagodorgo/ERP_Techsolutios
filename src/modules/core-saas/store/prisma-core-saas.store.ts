@@ -157,6 +157,13 @@ export class PrismaCoreSaasStore implements AsyncCoreSaasStore {
       const txUserRoles = new UserRoleRepository(tx);
       const txAudit = new AuditLogRepository(tx);
 
+      // Step 0 (B-SEG-ADMIN-ESCOPO): a TRAVA DA ORGANIZAÇÃO, a mesma linha e o mesmo modo de `updateUser` (FOR NO KEY
+      // UPDATE não segura as inserções que referenciam a organização). Vem antes de qualquer gravação, na ordem de
+      // `updateUser`: quem espera aqui ainda não segura nada da organização.
+      if (input.firstManagerScope) {
+        await tx.$queryRaw`SELECT id FROM "tenants" WHERE id = ${input.tenantId}::uuid FOR NO KEY UPDATE`;
+      }
+
       // B-APP-ORG-2S (S1) — a trava do e-mail unico no grupo: primeira gravacao e a linha 'em_curso'
       // (o indice unico parcial segura a outra criacao do mesmo e-mail), depois a volta patio a patio.
       const creationSeq = await openCreationLog(tx, input);
@@ -191,12 +198,11 @@ export class PrismaCoreSaasStore implements AsyncCoreSaasStore {
       }
 
       // Step 2a (B-SEG-ADMIN-ESCOPO): o primeiro administrador da organização nasce com alcance na organização inteira.
-      // A trava por organização enfileira duas criações simultâneas: a segunda só conta depois que a primeira confirmou.
+      // A trava do passo 0 enfileira duas criações simultâneas: a segunda só conta depois que a primeira confirmou.
       // `created_by`/`updated_by` são o próprio usuário novo, porque a chave estrangeira exige alguém da organização;
       // quem criou de fato, na plataforma, vai na auditoria abaixo.
       let grantedOrganizationScope = false;
       if (input.firstManagerScope) {
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`first-manager-scope:${input.tenantId}`}))`;
         const activeOrganizationManagers = await tx.userAccessScope.count({
           where: { tenant_id: input.tenantId, scope_type: "ORGANIZATION", user: { status: "active" } },
         });
