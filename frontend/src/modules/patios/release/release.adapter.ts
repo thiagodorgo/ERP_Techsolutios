@@ -599,6 +599,7 @@ export function adaptReleaseTerm(response: unknown): ReleaseTerm | null {
   const charges = readRecord(data?.charges);
   if (!data || !issuer || !letterhead || !vehicle || !recipient || !yard || !amount) return null;
   const text = (input: Record<string, unknown>, key: string): string => (typeof input[key] === "string" ? (input[key] as string) : "");
+  const nullableText = (input: Record<string, unknown>, key: string): string | null => (typeof input[key] === "string" ? (input[key] as string) : null);
   const instant = (input: Record<string, unknown>, key: string): string | null => (typeof input[key] === "string" && (input[key] as string) ? (input[key] as string) : null);
   const chargeItems = (readArray(charges?.items) ?? [])
     .map((item) => readRecord(item))
@@ -608,8 +609,8 @@ export function adaptReleaseTerm(response: unknown): ReleaseTerm | null {
       billingModeLabel: text(item, "billingModeLabel"),
       quantity: text(item, "quantity"),
       maxQuantity: instant(item, "maxQuantity"),
-      unitAmount: text(item, "unitAmount"),
-      total: text(item, "total"),
+      unitAmount: nullableText(item, "unitAmount"),
+      total: nullableText(item, "total"),
       periodText: instant(item, "periodText"),
     }));
   return {
@@ -646,14 +647,14 @@ export function adaptReleaseTerm(response: unknown): ReleaseTerm | null {
       phone: text(recipient, "phone"),
     },
     yard: { addressLine: text(yard, "addressLine"), neighborhood: text(yard, "neighborhood"), cityState: text(yard, "cityState"), city: text(yard, "city") },
-    amount: { receivedTotal: text(amount, "receivedTotal"), paidAt: instant(amount, "paidAt"), releasedAt: instant(amount, "releasedAt") },
+    amount: { receivedTotal: nullableText(amount, "receivedTotal"), paidAt: instant(amount, "paidAt"), releasedAt: instant(amount, "releasedAt") },
     charges: charges
       ? {
           items: chargeItems,
           showMaxQuantity: charges.showMaxQuantity === true,
           showPeriod: charges.showPeriod === true,
-          total: text(charges, "total"),
-          currency: text(charges, "currency"),
+          total: nullableText(charges, "total"),
+          currency: nullableText(charges, "currency"),
           observation: text(charges, "observation"),
         }
       : null,

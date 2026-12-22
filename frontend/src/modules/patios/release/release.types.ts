@@ -217,16 +217,16 @@ export type ReleaseTermRecipient = {
   readonly phone: string;
 };
 export type ReleaseTermYard = { readonly addressLine: string; readonly neighborhood: string; readonly cityState: string; readonly city: string };
-/** receivedTotal = string canônica "0.00" ("" sem quitação); paidAt/releasedAt = instantes ISO ou null. */
-export type ReleaseTermAmount = { readonly receivedTotal: string; readonly paidAt: string | null; readonly releasedAt: string | null };
+/** receivedTotal = string canônica "0.00"; null quando o perfil não pode ver valores. */
+export type ReleaseTermAmount = { readonly receivedTotal: string | null; readonly paidAt: string | null; readonly releasedAt: string | null };
 
 export type TermChargeItem = {
   readonly name: string;
   readonly billingModeLabel: string;
   readonly quantity: string;
   readonly maxQuantity: string | null;
-  readonly unitAmount: string;
-  readonly total: string;
+  readonly unitAmount: string | null;
+  readonly total: string | null;
   readonly periodText: string | null;
 };
 
@@ -234,8 +234,8 @@ export type TermCharges = {
   readonly items: readonly TermChargeItem[];
   readonly showMaxQuantity: boolean;
   readonly showPeriod: boolean;
-  readonly total: string;
-  readonly currency: string;
+  readonly total: string | null;
+  readonly currency: string | null;
   readonly observation: string;
 };
 

@@ -138,7 +138,11 @@ export class ImpoundController {
   async get(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const detail = await service.getDetail(actor, readRouteParam(request.params.processId));
-    return { data: toImpoundProcessDetailDto(detail) };
+    return {
+      data: toImpoundProcessDetailDto(detail, {
+        canReadDeclaredVehicleValue: actor.permissions.includes("charging:read"),
+      }),
+    };
   }
 
   async getIssuingLetterhead(request: Request) {
@@ -208,7 +212,11 @@ export class ImpoundController {
       severity: "info",
       metadata: {},
     });
-    return { data: toOperationalProfileDto(profile) };
+    return {
+      data: toOperationalProfileDto(profile, {
+        canReadDeclaredVehicleValue: actor.permissions.includes("charging:read"),
+      }),
+    };
   }
 
   async update(request: Request) {

@@ -651,6 +651,38 @@ test("T-F2cw-07 adaptador, formatos, observação e predicado da faixa", () => {
   assert.deepEqual(adapted?.charges, chargesFor("items1"), "charges lido por allowlist");
 });
 
+test("G-3: valor redigido não vira zero no termo nem no recibo, mas zero verdadeiro continua R$ 0,00", async () => {
+  const source = termForCharges("items1");
+  const redacted = adaptReleaseTerm({
+    data: {
+      ...source,
+      amount: { ...source.amount, receivedTotal: null },
+      charges: source.charges
+        ? {
+            ...source.charges,
+            total: null,
+            currency: null,
+            items: source.charges.items.map((item) => ({ ...item, unitAmount: null, total: null })),
+          }
+        : null,
+    },
+  });
+  assert.ok(redacted);
+  assert.equal(redacted.amount.receivedTotal, null, "o adaptador preserva a ausência em vez de fabricar string vazia");
+  assert.equal(redacted.charges?.items[0]?.unitAmount, null);
+  assert.equal(redacted.charges?.items[0]?.total, null);
+
+  const hidden = await mount(h(TermoLiberacaoFolha, { term: redacted as never }));
+  assert.match(text(hidden.container), /Valor não disponível para o seu perfil/);
+  assert.doesNotMatch(text(hidden.container), /R\$ 0,00/);
+  await hidden.unmount();
+
+  const zeroTerm = { ...source, amount: { ...source.amount, receivedTotal: "0.00" }, charges: null };
+  const zero = await mount(h(TermoLiberacaoFolha, { term: zeroTerm as never }));
+  assert.match(text(zero.container), /Valor Recebido: R\$ (?:<!-- -->)?0,00/);
+  await zero.unmount();
+});
+
 test("T-F2cw-08 items6WithObservation: descida e rodapé na segunda folha", async () => {
   const geometry = computeTermChargesMoldGeometry(chargesFor("items6WithObservation")!);
   assert.deepEqual([geometry.tableBottom, geometry.observation?.labelY, geometry.observation?.lineYs, geometry.followersDelta], [496.35, 508.05, [518.05], 18.05]);

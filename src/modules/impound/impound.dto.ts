@@ -374,23 +374,27 @@ export function toLegalRestrictionAlertsDto(alerts: readonly { readonly type: Le
 
 // §1.1 — perfil operacional: km CALCULADO da remoção e plataforma do guincho. declaredVehicleValue é somente
 // leitura nesta superfície (a coluna existe para a carga do M14) e não alimenta cobrança.
-export function toOperationalProfileDto(profile: ProcessOperationalProfile | undefined) {
+type OperationalProfileDtoOptions = {
+  readonly canReadDeclaredVehicleValue?: boolean;
+};
+
+export function toOperationalProfileDto(profile: ProcessOperationalProfile | undefined, options: OperationalProfileDtoOptions = {}) {
   if (!profile) return null;
   return {
     removalKm: profile.removalKm ?? null,
     removalPlatformType: profile.removalPlatformType ?? null,
-    declaredVehicleValue: profile.declaredVehicleValue ?? null,
+    ...(options.canReadDeclaredVehicleValue ? { declaredVehicleValue: profile.declaredVehicleValue ?? null } : {}),
     updatedAt: profile.updatedAt.toISOString(),
   };
 }
 
 // A5 — dossiê: o processo do M01 (com o documento de remoção do 03 e o lacre corrente) + restrições + perfil
 // operacional. ADITIVO: nenhuma chave existente foi removida ou renomeada (A12).
-export function toImpoundProcessDetailDto(detail: ImpoundProcessDetail) {
+export function toImpoundProcessDetailDto(detail: ImpoundProcessDetail, options: OperationalProfileDtoOptions = {}) {
   return {
     ...toImpoundProcessDto(detail.process),
     legalRestrictions: detail.legalRestrictions.map(toLegalRestrictionDto),
-    operationalProfile: toOperationalProfileDto(detail.operationalProfile),
+    operationalProfile: toOperationalProfileDto(detail.operationalProfile, options),
     regimeEntryCompositionRequired: detail.process.regime?.entryCompositionRequired === true, // M03-03e-b F-4
   };
 }
