@@ -162,7 +162,7 @@ if (!connectionString) {
         `SELECT (SELECT count(*)::int FROM financial_entries WHERE tenant_id = $1::uuid) AS entries,
                 (SELECT count(*)::int FROM cheques WHERE tenant_id = $1::uuid) AS cheques,
                 (SELECT count(*)::int FROM financial_settlement_batches WHERE tenant_id = $1::uuid) AS batches,
-                (SELECT coalesce(sum(paid_amount), 0)::text FROM financial_titles WHERE tenant_id = $1::uuid) AS paid`,
+                (SELECT coalesce(sum(paid_amount), 0)::numeric(12, 2)::text FROM financial_titles WHERE tenant_id = $1::uuid) AS paid`,
         tenantId,
       );
       return row!;
