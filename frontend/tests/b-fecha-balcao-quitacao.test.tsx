@@ -353,7 +353,7 @@ test("tela: o cartao mostra o que falta, nao o total com o ja pago", async () =>
   const view = await mountPanel();
   const shown = text(view.container).replace(/\u00a0/g, " ");
   assert.match(shown, /Total devidoR\$ 300,00/);
-  assert.match(shown, /Já pago antes: R\$ 200,00/);
+  assert.match(shown, /Já pago: R\$ 200,00/);
   await view.unmount();
 });
 

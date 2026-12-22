@@ -60,7 +60,7 @@ export function QuitacaoPanel({
             <span>{underReconciliation ? "Total apurado (memória de cálculo)" : "Total devido"}</span>
             <span>{formatMoney(statement.balance, currency)}</span>
           </div>
-          {/[1-9]/.test(statement.paidTotal) ? <p style={legendStyle}>{`Já pago antes: ${formatMoney(statement.paidTotal, currency)}.`}</p> : null}
+          {/[1-9]/.test(statement.paidTotal) ? <p style={legendStyle}>{`Já pago: ${formatMoney(statement.paidTotal, currency)}.`}</p> : null}
           <p style={legendStyle}>
             A quitação registra o pagamento presencial que já entrou na conta do pátio e acerta as diárias lançadas além do
             início da liberação. A cobrança on-line, quando existir, aparece no cartão abaixo.
