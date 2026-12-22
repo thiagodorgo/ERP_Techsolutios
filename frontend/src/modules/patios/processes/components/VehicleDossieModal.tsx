@@ -742,6 +742,7 @@ export function VehicleDossieModal({ processId, onClose }: { readonly processId:
             await reloadStatement();
             setChargeModalOpen(false);
           }}
+          onRefresh={() => reloadStatement()}
         />
       ) : null}
       </Modal>
