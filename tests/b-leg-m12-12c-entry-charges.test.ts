@@ -203,10 +203,11 @@ test("T-U15: 13 itens ⇒ 422 too_many_charge_items", async () => {
   await nothingRecorded(ctx);
 });
 
-test("T-U16: ator sem charging:create ⇒ 403 charge_items_forbidden, processo NÃO criado", async () => {
+// B-FECHA-RECEPCAO-TELA F0: o item SUGERIDO passou a entrar sem charging:create (T-REC-12a); qualquer outro segue recusado.
+test("T-U16: ator sem charging:create, com item diferente do sugerido ⇒ 403 charge_items_forbidden, processo NÃO criado", async () => {
   const ctx = await scenario(["impound:read", "impound:create", "charging:read"]);
   await assert.rejects(
-    () => service().create(ctx.actor, entry(ctx, { charge_items: [removalItem(ctx)] })),
+    () => service().create(ctx.actor, entry(ctx, { charge_items: [additionalItem(ctx)] })),
     (error: unknown) => error instanceof ImpoundError && error.statusCode === 403 && error.reason === "charge_items_forbidden",
   );
   await nothingRecorded(ctx);
