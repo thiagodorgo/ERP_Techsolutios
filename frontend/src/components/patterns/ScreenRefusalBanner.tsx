@@ -24,7 +24,7 @@ export function ScreenRefusalBanner({ page }: { readonly page: string }) {
   return (
     <div role="status" data-state="screen-refusal" className="pat-banner pat-banner--warning">
       <AlertTriangle size={14} aria-hidden="true" />
-      <div>
+      <div style={{ flex: "1 1 0", minWidth: 0 }}>
         {reads.length > 0 ? <p>Parte desta tela não carregou: o seu acesso não inclui {joinParts(reads)}. Peça ao administrador.</p> : null}
         {actions.length > 0 ? <p>A ação não foi feita: o seu acesso não inclui {joinParts(actions)}. Peça ao administrador.</p> : null}
         {unread.length > 0 ? <p>Não foi possível ler {joinParts(unread)}.</p> : null}

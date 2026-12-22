@@ -298,7 +298,10 @@ test("T-TOP-02 cabeçalho não decide; sem nenhuma tela ligada é 403; perfil so
   assert.deepEqual([...seguemRecusadas].sort(), congelado.telaDesligadaSegueRecusando);
 
   // Perfis somam: os oito do plano, com um perfil principal e com um complemento (que não traz chave de tela nenhuma). O que
-  // o papel moderno abre sozinho, a soma abre, fora a Frota.
+  // o papel moderno abre sozinho, a soma abre, fora a Frota e o resíduo abaixo.
+  // RESÍDUO NOMEADO: a tela "Acessos" não tem módulo no registro e por isso não deriva; já era recusada e segue recusada.
+  const residuo = "GET /api/v1/sessions/access-history";
+  const comResiduo: string[] = [];
   for (const moderno of ["manager", "tenant_admin", "operator", "field_dispatcher", "auditor", "field_technician", "finance", "inventory"] as const) {
     for (const antigo of ["legacy_yard_operator", "legacy_complement_void_impound"] as const) {
       const perdidas: string[] = [];
@@ -307,9 +310,11 @@ test("T-TOP-02 cabeçalho não decide; sem nenhuma tela ligada é 403; perfil so
         if (await respostaDaRota(rota, ator([antigo, moderno])) !== null) perdidas.push(rota.operacao);
       }
       const semFrota = perdidas.filter((operacao) => !rotas.find((rota) => rota.operacao === operacao)!.telasDepois.some((tela) => FROTA.has(tela.permission)));
-      assert.deepEqual(semFrota, [], `${antigo}+${moderno}`);
+      if (semFrota.includes(residuo)) comResiduo.push(`${antigo}+${moderno}`);
+      assert.deepEqual(semFrota.filter((operacao) => operacao !== residuo), [], `${antigo}+${moderno}`);
     }
   }
+  assert.deepEqual(comResiduo, ["legacy_complement_void_impound+manager"], "só esta soma ainda perde a tela Acessos");
   // A soma não empresta tela: a permissão que só o complemento dá continua pedindo a tela dele, como hoje.
   const titulos = rotas.find((rota) => rota.operacao === "GET /api/v1/financial-titles")!;
   const complemento = ator(["legacy_complement_manage_financial_titles", "field_technician"]);
