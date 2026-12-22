@@ -606,6 +606,8 @@ export class AuctionError extends Error {
     readonly code: string,
     readonly reason: string,
     message: string,
+    // Só nomes de campo (nunca o conteúdo): o que mudou num resultado reenviado.
+    readonly changed?: readonly string[],
   ) {
     super(message);
     this.name = "AuctionError";

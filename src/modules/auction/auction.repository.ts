@@ -47,6 +47,7 @@ import {
   type ReplacePickupAuthorizationInput,
 } from "./auction.types.js";
 import { resolveTransition } from "../impound/impound.transitions.js";
+import { assertSameSale } from "./auction-result-compare.js";
 import { isBelowMinBid, isPositiveMoney, maskEdictReference } from "./auction.validators.js";
 import { LEGAL_RESTRICTION_TYPE_LABELS } from "../impound/impound.dto.js";
 
@@ -1247,6 +1248,7 @@ export class InMemoryAuctionRepository implements AuctionRepository {
     const existing = this.attemptForRound(input.tenantId, input.processId, input.roundNumber);
     if (existing) {
       if (existing.outcome === "SOLD") {
+        assertSameSale(existing, this.attemptsFor(input.tenantId, input.processId), input);
         return { attempt: existing, created: false, status: process.status };
       }
       throw new AuctionError(409, "AUCTION_CONFLICT", "auction_round_conflict", "This round already has a recorded outcome; the sale cannot overwrite it.");
@@ -1521,6 +1523,7 @@ export class InMemoryAuctionRepository implements AuctionRepository {
   }
 
   async thawLegacyFreezeAtomic(tenantId: string, processId: string): Promise<boolean> {
+    if ((await this.impound.findProcessById(tenantId, processId))?.status === "AUCTIONED") return false;
     return this.impound.clearLegacyFreeze(tenantId, processId);
   }
 

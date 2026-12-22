@@ -87,6 +87,7 @@ import { resolveActorAccessScope } from "../core-saas/access-scope/user-access-s
 import { resolveTransition } from "../impound/impound.transitions.js";
 import { AUCTION_PICKUP_EXIT_DESTINATION_LABEL, AUCTION_PICKUP_EXIT_DESTINATION_TYPE, type ImpoundProcess } from "../impound/impound.types.js";
 
+import { assertSameSale } from "./auction-result-compare.js";
 import { isBelowMinBid, isPositiveMoney, maskEdictReference } from "./auction.validators.js";
 import { PrismaImpoundRepository, vacateAuctionPickupSpots } from "../impound/impound-prisma.repository.js";
 import { assertPhysicalExitAllowedTx } from "../impound/impound-renajud.js";
@@ -586,6 +587,7 @@ export class PrismaAuctionRepository implements AuctionRepository {
     if (existingRows.length > 0) {
       const existing = mapAttempt(existingRows[0]);
       if (existing.outcome === "SOLD") {
+        assertSameSale(existing, await this.listAttempts(input.tenantId, input.processId), input);
         return { attempt: existing, created: false, status: locked.status as ImpoundStatus };
       }
       throw new AuctionError(409, "AUCTION_CONFLICT", "auction_round_conflict", "This round already has a recorded outcome; the sale cannot overwrite it.");
@@ -849,8 +851,8 @@ export class PrismaAuctionRepository implements AuctionRepository {
     const thawable = locked.status === "ACTIVE_CUSTODY"
       || locked.status === "AUCTION_ELIGIBLE"
       || locked.status === "AUCTION_PREP"
-      || locked.status === "LOTTED"
-      || locked.status === "AUCTIONED";
+      // AUCTIONED fica de fora: ali o congelamento é o do arremate, e uma venda concorrente que perdeu não o desfaz.
+      || locked.status === "LOTTED";
     if (!thawable || locked.frozen_at === null) {
       return false;
     }

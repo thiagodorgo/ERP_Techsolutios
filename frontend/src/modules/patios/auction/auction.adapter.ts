@@ -130,6 +130,10 @@ export function auctionActionErrorMessage(reason: string | null | undefined, sta
       return "O valor arrematado precisa ser ao menos o lance mínimo da rodada lotada (art. 328).";
     case "sale_note_missing":
       return "Informe a referência da nota do leilão (art. 34) para registrar o arremate.";
+    case "auction_result_differs":
+      return "Este resultado é diferente do que já está gravado nesta rodada. Nada foi alterado. Confira o valor, o arrematante, a nota e se a venda não foi marcada como não paga.";
+    case "auction_date_not_accepted":
+      return "O sistema ainda não registra a data do leilão. Retire a data e envie de novo. Nada foi alterado.";
     // Consumação / inadimplência / reclamado.
     case "close_payment_unconfirmed":
       return "A consumação exige a confirmação do pagamento e da nota (art. 34).";
