@@ -102,6 +102,15 @@ if (!connectionString) {
     return os.id;
   }
 
+  // A entrada tem limite por endereço: quem não muda de alcance nem recebe OS é a mesma pessoa em todos os testes.
+  const fixas = new Map<string, Promise<Pessoa>>();
+  function fixa(m: Mundo, papel: string, alcance: Alcance): Promise<Pessoa> {
+    const chave = `${papel} ${JSON.stringify(alcance)}`;
+    const quem = fixas.get(chave) ?? pessoa(m, [papel], alcance);
+    fixas.set(chave, quem);
+    return quem;
+  }
+
   async function montar(): Promise<Mundo> {
     const h = (harness = await montarSessaoReal(connectionString!));
     const org = (await novaOrganizacao(h, "os-patio-1")).tenantId;
@@ -178,10 +187,10 @@ if (!connectionString) {
 
   test("T-01 lista de OS só dos pátios da pessoa, com total, busca e cursor", async () => {
     const m = await mundo();
-    const doP1 = await pessoa(m, ["operator"], { patios: [m.p1] });
-    const dosDois = await pessoa(m, ["operator"], { patios: [m.p1, m.p2] });
+    const doP1 = await fixa(m, "operator", { patios: [m.p1] });
+    const dosDois = await fixa(m, "operator", { patios: [m.p1, m.p2] });
     const daFilial = await pessoa(m, ["manager"], { filiais: [m.filial] });
-    const daEmpresa = await pessoa(m, ["operator"], "empresa");
+    const daEmpresa = await fixa(m, "operator", "empresa");
 
     assert.deepEqual(await lista(m, doP1), conjunto(m.os.p1));
     assert.deepEqual(await lista(m, dosDois), conjunto(m.os.p1, m.os.p2));
@@ -204,7 +213,7 @@ if (!connectionString) {
   test("T-02 OS de outro pátio responde como inexistente em todas as leituras", async () => {
     const m = await mundo();
     const doP1 = await pessoa(m, ["manager"], { patios: [m.p1] });
-    const daEmpresa = await pessoa(m, ["manager"], "empresa");
+    const daEmpresa = await fixa(m, "manager", "empresa");
     const outro = randomUUID();
     // `medeOk`: a mesma rota responde 200 para quem vê a empresa inteira e para o pátio certo, então o 404 é do recorte.
     const leituras: ReadonlyArray<readonly [string, boolean]> = [
@@ -233,7 +242,7 @@ if (!connectionString) {
     const m = await mundo();
     const doP1 = await pessoa(m, ["operator"], { patios: [m.p1, m.p2, m.p3] });
     const daEquipe = await pessoa(m, ["operator"], { equipes: [m.equipe] });
-    const daEmpresa = await pessoa(m, ["operator"], "empresa");
+    const daEmpresa = await fixa(m, "operator", "empresa");
     const responsavel = await pessoa(m, ["operator"], { patios: [m.p1] });
     const dele = await novaOs(m.h, m.org, { titulo: "Remoção particular dele", tecnico: responsavel.userId });
     try {
@@ -283,9 +292,9 @@ if (!connectionString) {
   test("T-05 despachos seguem o pátio da OS", async () => {
     const m = await mundo();
     const rota = "/operations/dispatches";
-    const doP1 = await pessoa(m, ["operator"], { patios: [m.p1] });
-    const dosDois = await pessoa(m, ["operator"], { patios: [m.p1, m.p2] });
-    const daEmpresa = await pessoa(m, ["operator"], "empresa");
+    const doP1 = await fixa(m, "operator", { patios: [m.p1] });
+    const dosDois = await fixa(m, "operator", { patios: [m.p1, m.p2] });
+    const daEmpresa = await fixa(m, "operator", "empresa");
     assert.deepEqual(await lista(m, doP1, "", rota), conjunto(m.despacho.p1));
     assert.deepEqual(await lista(m, dosDois, "", rota), conjunto(m.despacho.p1, m.despacho.p2));
     assert.deepEqual(await lista(m, daEmpresa, "", rota), conjunto(m.despacho.p1, m.despacho.p2, m.despacho.semPatio));
@@ -339,8 +348,8 @@ if (!connectionString) {
   test("T-06 tempo real entrega só evento do pátio da pessoa", { timeout: 120_000 }, async () => {
     const m = await mundo();
     const { fieldOpsRealtimeBroker } = await import("../src/modules/field-ops-realtime/field-ops-realtime.broker.js");
-    const doP1 = await pessoa(m, ["operator"], { patios: [m.p1] });
-    const daEmpresa = await pessoa(m, ["operator"], "empresa");
+    const doP1 = await pessoa(m, ["operator"], { patios: [m.p1] }); // muda de alcance no meio
+    const daEmpresa = await fixa(m, "operator", "empresa");
     const [streamP1, streamEmpresa] = [await abrirStream(m, doP1), await abrirStream(m, daEmpresa)];
     const publicar = (rotulo: string, name: string, payload: Record<string, unknown>): string => {
       const id = `${rotulo}-${randomUUID()}`;
@@ -373,7 +382,7 @@ if (!connectionString) {
 
   test("T-09 aviso gravado de OS que mudou de pátio não mostra dado da OS, e abrir responde não encontrada", async () => {
     const m = await mundo();
-    const doP1 = await pessoa(m, ["operator"], { patios: [m.p1] });
+    const doP1 = await fixa(m, "operator", { patios: [m.p1] });
     const os = await novaOs(m.h, m.org, { titulo: "OS que muda de pátio", unidade: m.unidade1 });
     try {
       const gravar = (type: string, extra: Record<string, unknown>) =>
@@ -406,29 +415,30 @@ if (!connectionString) {
 
   test("T-10 empresa inteira e administrador, com ou sem alcance gravado, seguem vendo tudo", async () => {
     const m = await mundo();
-    // A filial antiga do cadastro não é acesso gravado: restringe o operador, não o administrador.
-    const filialAntiga = async (papel: string) => {
-      const quem = await pessoa(m, [papel], "nenhum");
-      await m.h.admin.user.update({ where: { id: quem.userId }, data: { branch_id: m.filial } });
-      return quem;
-    };
-    assert.deepEqual(await lista(m, await filialAntiga("operator")), conjunto(m.os.p1, m.os.p3));
+    const administrador = await pessoa(m, ["tenant_admin"], "nenhum");
+    const gestor = await pessoa(m, ["manager"], "nenhum");
+    // A filial antiga do cadastro não é acesso gravado: restringe o gestor, não o administrador.
+    const filialAntiga = (quem: Pessoa, branch_id: string | null) => m.h.admin.user.update({ where: { id: quem.userId }, data: { branch_id } });
     const veemTudo = [
-      ["administrador só com a filial antiga do cadastro", await filialAntiga("tenant_admin")],
-      ["administrador sem alcance", await pessoa(m, ["tenant_admin"], "nenhum")],
-      ["administrador com a empresa inteira", await pessoa(m, ["tenant_admin"], "empresa")],
-      ["gestor com a empresa inteira", await pessoa(m, ["manager"], "empresa")],
-      ["auditor com a empresa inteira", await pessoa(m, ["auditor"], "empresa")],
+      ["administrador sem alcance", administrador, async () => undefined],
+      ["administrador só com a filial antiga do cadastro", administrador, () => filialAntiga(administrador, m.filial)],
+      ["administrador com a empresa inteira", administrador, () => gravarAlcance(m, administrador.userId, "empresa")],
+      ["gestor com a empresa inteira", await fixa(m, "manager", "empresa"), async () => undefined],
+      ["auditor com a empresa inteira", await fixa(m, "auditor", "empresa"), async () => undefined],
     ] as const;
-    for (const [nome, quem] of veemTudo) {
+    for (const [nome, quem, preparar] of veemTudo) {
+      await preparar();
       assert.deepEqual(await lista(m, quem), conjunto(...m.todas), nome);
       assert.deepEqual(await lista(m, quem, "", "/operations/dispatches"), conjunto(...Object.values(m.despacho)), nome);
       for (const id of m.todas) assert.equal((await chamar(m, quem, `/work-orders/${id}`)).status, 200, nome);
       assert.equal((await chamar(m, quem, `/work-orders/${m.os.fora}`)).status, 404, `${nome}: outra organização`);
     }
-    const semNada = await pessoa(m, ["manager"], "nenhum");
-    assert.deepEqual(await lista(m, semNada), conjunto(), "sem acesso gravado, lista vazia");
-    assert.deepEqual(await lista(m, semNada, "", "/operations/dispatches"), conjunto());
-    assert.equal((await chamar(m, semNada, `/work-orders/${m.os.p1}`)).status, 404);
+    assert.deepEqual(await lista(m, gestor), conjunto(), "sem acesso gravado, lista vazia");
+    assert.deepEqual(await lista(m, gestor, "", "/operations/dispatches"), conjunto());
+    assert.equal((await chamar(m, gestor, `/work-orders/${m.os.p1}`)).status, 404);
+    await filialAntiga(gestor, m.filial);
+    assert.deepEqual(await lista(m, gestor), conjunto(m.os.p1, m.os.p3), "a filial antiga vale pelos pátios dela");
+    await gravarAlcance(m, administrador.userId, { patios: [m.p1] });
+    assert.deepEqual(await lista(m, administrador), conjunto(m.os.p1), "administrador com pátio gravado segue o gravado");
   });
 }
