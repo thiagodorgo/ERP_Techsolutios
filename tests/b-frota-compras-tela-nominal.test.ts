@@ -27,7 +27,7 @@ import { CoreSaasRegistry } from "../src/modules/core-saas/services/core-saas.se
 import { MemoryCoreSaasAdapter } from "../src/modules/core-saas/services/memory-core-saas.adapter.js";
 import { PersistentAuthorizationService } from "../src/modules/core-saas/services/persistent-authorization.service.js";
 import { InMemoryCoreSaasStore } from "../src/modules/core-saas/store/core-saas.store.js";
-import type { User } from "../src/modules/core-saas/types/core-saas.types.js";
+import type { User, UserPermissionGrant } from "../src/modules/core-saas/types/core-saas.types.js";
 import { NAVIGATION_REGISTRY } from "../src/modules/navigation/navigation.registry.js";
 import { createNavigationRouter } from "../src/modules/navigation/navigation.routes.js";
 import { getMenuForCurrentUser } from "../src/modules/navigation/navigation.service.js";
@@ -217,7 +217,7 @@ test("[R6] menu e guarda React de pedidos exigem domínio E tela", async () => {
   }
 });
 
-// ---------- Arnês: aplicação real em memória (rota de concessão) + os roteadores reais com o resolvedor persistente ----------
+// ---------- Arnês: armazenamento em memória com a concessão já dada + os roteadores reais com o resolvedor persistente ----------
 type Reply = { readonly status: number; readonly body: any };
 type Api = {
   user(role: Role): User;
@@ -226,14 +226,13 @@ type Api = {
 };
 
 async function withApi(run: (api: Api) => Promise<void>): Promise<void> {
-  const { createApp } = await import("../src/app.js");
   const core = new CoreSaasRegistry(new InMemoryCoreSaasStore());
   const adapter = new MemoryCoreSaasAdapter(core);
   const tenant = core.createTenant({ name: "Frota nominal", modules: [...ALL_MODULES] });
   const user = (role: Role): User =>
     core.createUser({ tenantId: tenant.id, name: role, email: `r6-${randomUUID()}@example.com`, roles: [role] });
 
-  // As concessões são lidas do mesmo armazenamento em que a rota real grava.
+  // As concessões são lidas do mesmo armazenamento em que o serviço de organização grava.
   const authorization = new PersistentAuthorizationService(
     {
       listByUserForTenant: async (userId, tenantId) =>
@@ -263,27 +262,28 @@ async function withApi(run: (api: Api) => Promise<void>): Promise<void> {
   app.use("/api/v1/navigation", createNavigationRouter(adapter, { resolveAuthorization }));
   app.use("/api/v1", createPurchaseOrderRouter({ resolveAuthorization }));
   const server = app.listen(0, "127.0.0.1");
-  const coreServer = createApp(adapter).listen(0, "127.0.0.1");
 
   try {
     const base = await baseUrlOf(server);
-    const coreBase = await baseUrlOf(coreServer);
-    const admin = user("tenant_admin");
     await run({
       user,
       async grantScreen(target, permission) {
-        const response = await fetch(`${coreBase}/api/v1/users/${target.id}/permission-grants`, {
-          method: "POST",
-          headers: { "content-type": "application/json", "x-tenant-id": tenant.id, "x-user-id": admin.id, "x-role": "tenant_admin" },
-          body: JSON.stringify({
+        // F2a: a organização não libera a Frota. A liberação da plataforma entra direto no armazenamento em memória.
+        (core as unknown as { permissionGrants: Map<string, UserPermissionGrant> }).permissionGrants.set(
+          `${tenant.id}:${target.id}:${permission}:allow`,
+          {
+            id: randomUUID(),
+            userId: target.id,
             permission,
             effect: "allow",
-            startsAt: new Date(Date.now() - DAY).toISOString(),
-            expiresAt: new Date(Date.now() + 30 * DAY).toISOString(),
+            startsAt: new Date(Date.now() - DAY),
+            expiresAt: new Date(Date.now() + 30 * DAY),
+            revokedAt: null,
             reason: "liberação nominal da tela",
-          }),
-        });
-        assert.equal(response.status, 200, await response.text());
+            createdAt: new Date(),
+            updatedAt: new Date(),
+          },
+        );
       },
       async call(actor, role, method, path, body) {
         const token = await signAccessToken({ user_id: actor.id, tenant_id: tenant.id, email: actor.email, roles: [role] });
@@ -298,7 +298,6 @@ async function withApi(run: (api: Api) => Promise<void>): Promise<void> {
     });
   } finally {
     await closeServer(server);
-    await closeServer(coreServer);
   }
 }
 

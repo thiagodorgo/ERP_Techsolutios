@@ -9,6 +9,7 @@ import {
   validateRole,
   isValidPermission,
 } from "../permissions/catalog.js";
+import { assertTenantMayGrant } from "../permissions/fleet-grant-authority.js";
 import { assertRoleAssignmentWithinHierarchy, assertTenantAdminAssignmentAllowed } from "./tenant-admin-guard.js";
 import { PrismaCoreSaasStore, mapTenantFromPrisma, mapUserFromPrisma } from "../store/prisma-core-saas.store.js";
 import {
@@ -425,6 +426,7 @@ export class PrismaCoreSaasService {
   ): Promise<UserPermissionGrant> {
     const normalized = validatePermissionGrantInput(input);
     if (actor.tenantId !== normalized.tenantId) throw notFound("user_not_found", "User not found.");
+    assertTenantMayGrant(normalized.permission, normalized.effect);
     const client = await this.identityPrisma();
 
     return withTenantRls(client, normalized.tenantId, async (tx) => {
