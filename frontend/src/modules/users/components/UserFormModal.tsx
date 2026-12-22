@@ -5,6 +5,7 @@ import { Alert, Button, Input, Modal, Select } from "../../../components/ui";
 import { listYardsFromApi } from "../../patios/yards/yards.service";
 import { listProfilesFromApi } from "../../patios/profiles/profiles.service";
 import { listBranchesFromApi } from "../../registry/branches/branches.service";
+import { isAdministrativeTeam } from "../../registry/teams/teams.adapter";
 import { listTeamsFromApi } from "../../registry/teams/teams.service";
 import { GRANT_ACCESS_ACTION_LABEL, USER_ROLE_OPTIONS, interpretUserSubmitError, isEmailInGroupError, userRoleLabel, validateUser } from "../users.adapter";
 import { canPersistUserAccessScope, createUser, getUserAccessScope, interpretAccessScopeSaveError, updateUser, updateUserAccessScope } from "../users.service";
@@ -145,7 +146,8 @@ export function UserFormModal({
         setScopeOptionLists({
           BRANCH: toScopeOptionList(branches),
           YARD: toScopeOptionList(yards),
-          TEAM: toScopeOptionList(teams),
+          // Departamento é rótulo administrativo, nunca recorte de acesso (o servidor recusa com 422).
+          TEAM: toScopeOptionList({ ...teams, items: teams.items.filter((team) => !isAdministrativeTeam(team)) }),
           AUTHORITY: toScopeOptionList(profiles),
         });
         setAccessScopeLoadState("loaded");

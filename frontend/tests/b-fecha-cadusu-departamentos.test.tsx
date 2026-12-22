@@ -1,0 +1,404 @@
+// B-FECHA-CADASTROS-USUARIO · F2 — Departamentos (D-DONO-2112-FECHAR-FLUXOS; M12 pergunta 4 = A: o departamento do
+// sistema anterior é a equipe administrativa). Prende por comportamento executado, com as páginas REAIS e os hooks REAIS:
+//   T-04 · CA-04: "Nova equipe" tem o Tipo, envia `type: "administrative"`, o chip diz "Departamento" e o bloco filtra.
+//   T-05 · CA-05: o detalhe do usuário separa Departamento de Equipes, e o escopo de acesso não oferece departamento.
+//   T-04b: trocar de registro ou de organização, sem recarregar, não deixa nada do anterior na tela nem no que é salvo.
+// A rede (fetch) é o único dublê e responde com os BYTES do backend (toTeamDto/toTeamListDto).
+
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import type { Team } from "../../src/modules/teams/team.types";
+import { elements, installMiniDom, propsOf, text, type MiniDomElement, type MiniDomNode } from "./helpers/mini-dom";
+
+process.env.VITE_USE_MOCKS = "false";
+const dom = installMiniDom();
+
+const React = await import("react");
+const { createRoot } = await import("react-dom/client");
+const { MemoryRouter } = await import("react-router-dom");
+const { toTeamDto, toTeamListDto } = await import("../../src/modules/teams/team.dto");
+const { setStoredAuthSession } = await import("../src/modules/auth/auth.storage");
+const { mockSession } = await import("../src/mocks/auth/context");
+const { AuthProvider } = await import("../src/providers/AuthProvider");
+const { TenantProvider, useTenantContext } = await import("../src/providers/TenantProvider");
+const { PermissionProvider } = await import("../src/providers/PermissionProvider");
+const { EquipesPage } = await import("../src/modules/registry/teams/pages/EquipesPage");
+const { TeamFormModal } = await import("../src/modules/registry/teams/components/TeamFormModal");
+const { UsersPage } = await import("../src/modules/users/pages/UsersPage");
+
+const act = (React as unknown as { act: (callback: () => Promise<void> | void) => Promise<void> }).act;
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const settle = async () => {
+  for (let step = 0; step < 8; step += 1) {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  }
+};
+
+// ============================================ Fixtures (bytes do backend) ============================================
+
+const ORG_A = "org-a";
+const ORG_B = "org-b";
+const PERMISSIONS = ["teams:read", "teams:create", "teams:update", "users.read", "users.manage"];
+const NOW = new Date("2026-12-01T12:00:00.000Z");
+
+function makeTeam(overrides: Partial<Team> & Pick<Team, "id" | "name">): Team {
+  return { tenantId: ORG_A, type: "operational", status: "active", isActive: true, memberCount: 0, createdAt: NOW, updatedAt: NOW, ...overrides } as Team;
+}
+
+const GUINCHO = makeTeam({ id: "t-guincho", name: "Guincho Zona Sul" });
+const RONDA = makeTeam({ id: "t-ronda", name: "Ronda Noturna", isActive: false });
+const COBRANCA = makeTeam({
+  id: "d-cobranca",
+  name: "Cobrança",
+  type: "administrative",
+  notes: "Atende os clientes mensalistas",
+  memberCount: 1,
+  members: [{ id: "m1", tenantId: ORG_A, teamId: "d-cobranca", userId: "u-ana", userName: "Ana Souza", createdAt: NOW, updatedAt: NOW } as never],
+});
+const NORTE = makeTeam({ id: "t-norte", tenantId: ORG_B, name: "Equipe Norte" });
+
+const teamRef = (team: Team) => ({ id: team.id, name: team.name, type: team.type });
+const USERS: Record<string, unknown[]> = {
+  [ORG_A]: [
+    { id: "u-ana", name: "Ana Souza", email: "ana@exemplo.invalid", roles: ["manager"], status: "active", createdAt: NOW.toISOString(), teams: [teamRef(COBRANCA), teamRef(GUINCHO)] },
+    { id: "u-beto", name: "Beto Lima", email: "beto@exemplo.invalid", roles: ["manager"], status: "active", createdAt: NOW.toISOString(), teams: [] },
+  ],
+  [ORG_B]: [{ id: "u-nair", name: "Nair Costa", email: "nair@exemplo.invalid", roles: ["manager"], status: "active", createdAt: NOW.toISOString(), teams: [] }],
+};
+
+type Call = { readonly method: string; readonly path: string; readonly tenant: string | null; readonly body: Record<string, unknown> | null };
+let calls: Call[] = [];
+let teams: Record<string, Team[]> = {};
+/** Resposta forçada da próxima escrita em /teams (o 409 da trava do servidor). */
+let writeReason: string | null = null;
+/** Segura o detalhe da organização A, para chegar depois da troca de organização. */
+let holdDetail: Promise<void> | null = null;
+
+const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+const apiError = (status: number, reason: string) => json(status, { error: { code: "TEAM_CONFLICT", reason, message: reason } });
+
+function installFetch() {
+  calls = [];
+  writeReason = null;
+  holdDetail = null;
+  teams = { [ORG_A]: [GUINCHO, RONDA, COBRANCA], [ORG_B]: [NORTE] };
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const method = init?.method ?? "GET";
+    const path = String(input).replace(/^.*\/api\/v1/, "").replace(/\?.*$/, "");
+    // Como no servidor: a organização vem do token da sessão, nunca de um campo do pedido.
+    const tenant = /^Bearer tok-(.+)$/.exec(new Headers(init?.headers).get("authorization") ?? "")?.[1] ?? null;
+    const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : null;
+    calls.push({ method, path, tenant, body });
+    const own = teams[tenant ?? ""] ?? [];
+
+    if (method === "GET" && path === "/teams") return json(200, { data: toTeamListDto({ items: own, total: own.length, limit: 100, offset: 0 }) });
+    if (method === "GET" && path === "/users") return json(200, { data: USERS[tenant ?? ""] ?? [], items: USERS[tenant ?? ""] ?? [], pagination: { limit: 200, offset: 0, total: 2 } });
+    if (method === "GET" && path.endsWith("/access-scope")) return json(200, { data: { scopes: [] } });
+    if (method === "GET" && /^\/(branches|yards|impound|patios|authority)/.test(path)) return json(200, { data: { items: [], pagination: { limit: 20, offset: 0, total: 0 } } });
+    if ((method === "POST" || method === "PATCH") && writeReason) return apiError(409, writeReason);
+    if (method === "POST" && path === "/teams") {
+      const created = makeTeam({ id: "novo-1", tenantId: String(tenant), name: String(body?.name), type: (body?.type as Team["type"]) ?? "operational" });
+      teams[String(tenant)] = [...own, created];
+      return json(201, { data: toTeamDto(created) });
+    }
+    const id = /^\/teams\/([^/]+)$/.exec(path)?.[1];
+    const found = own.find((team) => team.id === id);
+    if (found && method === "GET") {
+      if (holdDetail) await holdDetail;
+      return json(200, { data: toTeamDto(found) });
+    }
+    if (found && method === "PATCH") {
+      const updated = { ...found, ...(body as Partial<Team>) };
+      teams[String(tenant)] = own.map((team) => (team.id === id ? updated : team));
+      return json(200, { data: toTeamDto(updated) });
+    }
+    return apiError(404, "rota_nao_prevista_no_teste");
+  }) as typeof fetch;
+}
+
+const contextOf = (tenantId: string, tenantName: string) => ({
+  tenantId,
+  tenantName,
+  tenantStatus: "active",
+  branchId: `${tenantId}-matriz`,
+  branchName: "Matriz",
+  role: "manager",
+  permissions: PERMISSIONS,
+  enabledModules: ["dashboard", "users"],
+  scope: "tenant",
+});
+
+function signIn(tenantId: string, permissions: readonly string[]) {
+  setStoredAuthSession({ ...mockSession, accessToken: `tok-${tenantId}`, user: { ...mockSession.user, roles: ["manager" as never], permissions: [...permissions] as never } });
+}
+
+function seed(permissions: readonly string[] = PERMISSIONS) {
+  dom.storage.clear();
+  signIn(ORG_A, permissions);
+  dom.storage.set("erp-techsolutions.active-context", JSON.stringify({ ...contextOf(ORG_A, "Organização A"), permissions }));
+}
+
+// ============================================== Arnês de DOM mínimo ==============================================
+
+const h = React.createElement;
+const classes = (el: MiniDomElement) => (el.getAttribute("class") ?? "").split(/\s+/);
+const byAriaPrefix = (root: MiniDomNode, prefix: string) => elements(root, (el) => (el.getAttribute("aria-label") ?? "").startsWith(prefix))[0];
+const rows = (root: MiniDomNode) => elements(root, (el) => el.localName === "tr" && classes(el).includes("pat-ab-row"));
+const rowNames = (root: MiniDomNode) => rows(root).map((row) => row.getAttribute("data-row-key")).sort();
+const rowOf = (root: MiniDomNode, needle: string) => rows(root).find((row) => text(row).includes(needle));
+const detail = (root: MiniDomNode) => elements(root, (el) => el.localName === "tr" && classes(el).includes("pat-ab-detail-row"))[0];
+const buttonByText = (root: MiniDomNode, needle: string) => elements(root, (el) => el.localName === "button" && text(el).trim() === needle)[0];
+const byId = (root: MiniDomNode, id: string) => elements(root, (el) => el.getAttribute("id") === id)[0];
+const options = (select: MiniDomElement) => elements(select, (el) => el.localName === "option").map((option) => text(option).trim());
+const writes = () => calls.filter((call) => call.method !== "GET");
+
+async function press(el: MiniDomElement | undefined, what: string) {
+  assert.ok(el, `elemento para clicar não encontrado: ${what}`);
+  const onClick = propsOf(el).onClick as ((event: unknown) => void) | undefined;
+  assert.equal(typeof onClick, "function", `onClick ausente em ${what}`);
+  await act(async () => {
+    onClick!({ preventDefault() {}, stopPropagation() {}, target: el, currentTarget: el });
+  });
+  await settle();
+}
+
+async function type(el: MiniDomElement | undefined, value: string, what: string) {
+  assert.ok(el, `campo não encontrado: ${what}`);
+  const onChange = propsOf(el).onChange as (event: unknown) => void;
+  await act(async () => {
+    (el as unknown as { value: string }).value = value;
+    onChange({ target: el, currentTarget: el });
+  });
+  await settle();
+}
+
+async function submitForm(root: MiniDomNode) {
+  const form = elements(root, (el) => el.localName === "form")[0];
+  assert.ok(form, "formulário não encontrado");
+  await act(async () => {
+    (propsOf(form).onSubmit as (event: unknown) => void)({ preventDefault() {}, stopPropagation() {} });
+  });
+  await settle();
+}
+
+let switchContext: ((context: unknown) => void) | null = null;
+function ContextProbe() {
+  switchContext = useTenantContext().setActiveContext as unknown as (context: unknown) => void;
+  return null;
+}
+
+async function mount(node: React.ReactElement) {
+  const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
+  const root = createRoot(container as unknown as Element);
+  await act(async () => {
+    root.render(h(MemoryRouter, null, h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, h(ContextProbe), node)))));
+  });
+  await settle();
+  return {
+    container,
+    unmount: async () => {
+      await act(async () => root.unmount());
+      dom.doc.body.removeChild(container);
+    },
+  };
+}
+
+// ============================================== T-04 ==============================================
+
+test("T-04 · CA-04: criar departamento e filtrar pelo bloco", async () => {
+  seed();
+  installFetch();
+  const page = await mount(h(EquipesPage));
+  try {
+    assert.match(text(rowOf(page.container, "Cobrança")!), /Departamento/, "o chip da equipe administrativa diz Departamento");
+    assert.doesNotMatch(text(page.container), /Administrativa/, "o rótulo antigo sumiu");
+    assert.equal(elements(rowOf(page.container, "Cobrança")!, (el) => el.localName === "button" && /Editar|Desativar/.test(text(el))).length, 0, "nenhuma ação na linha");
+
+    await press(buttonByText(page.container, "Nova equipe"), "Nova equipe");
+    const tipo = byId(page.container, "team-field-type");
+    assert.ok(tipo, "o formulário tem o campo Tipo");
+    assert.deepEqual(options(tipo), ["Operacional", "Departamento"]);
+    const departamento = elements(tipo, (el) => el.localName === "option" && text(el).trim() === "Departamento")[0];
+    await type(byId(page.container, "team-field-name"), "Financeiro", "nome");
+    await type(tipo, String(propsOf(departamento).value), "tipo = Departamento");
+    await submitForm(page.container);
+
+    const post = writes().at(-1);
+    assert.equal(post?.method, "POST");
+    assert.equal(post?.body?.type, "administrative", "o tipo vai no pedido");
+    assert.match(text(rowOf(page.container, "Financeiro")!), /Departamento/, "a linha nova diz Departamento");
+
+    const bloco = byAriaPrefix(page.container, "Departamentos: 2");
+    assert.ok(bloco, "o bloco conta os 2 departamentos");
+    assert.equal(propsOf(bloco)["aria-pressed"], false);
+    await press(bloco, "bloco Departamentos");
+    assert.deepEqual(rowNames(page.container), ["d-cobranca", "novo-1"], "a lista fica só com departamentos");
+    assert.match(text(page.container), /Filtro: departamentos/, "o filtro aparece acima da lista");
+    await press(byAriaPrefix(page.container, "Tirar o filtro de departamentos"), "tirar o filtro");
+    assert.deepEqual(rowNames(page.container), ["d-cobranca", "novo-1", "t-guincho", "t-ronda"], "um clique devolve a lista inteira");
+    assert.doesNotMatch(text(page.container), /Filtro: departamentos/);
+  } finally {
+    await page.unmount();
+  }
+});
+
+test("T-04 · CA-04: o detalhe traz observações e integrantes do servidor, com as ações dentro dele", async () => {
+  seed();
+  installFetch();
+  const page = await mount(h(EquipesPage));
+  try {
+    await press(rowOf(page.container, "Cobrança"), "linha");
+    const aberto = text(detail(page.container)!);
+    assert.match(aberto, /Dados do departamento/);
+    assert.match(aberto, /Atende os clientes mensalistas/, "observações do detalhe, que a lista não traz");
+    assert.match(aberto, /Ana Souza/);
+    await press(byAriaPrefix(detail(page.container)!, "Editar Cobrança"), "editar");
+    assert.equal(propsOf(byId(page.container, "team-field-type")!).value, "administrative");
+    assert.equal(propsOf(byId(page.container, "team-field-notes")!).value, "Atende os clientes mensalistas", "a edição parte do cadastro completo");
+  } finally {
+    await page.unmount();
+  }
+});
+
+test("T-04 · CA-04: equipe usada como escopo de acesso não vira departamento, e o motivo aparece no campo", async () => {
+  seed();
+  installFetch();
+  const page = await mount(h(EquipesPage));
+  try {
+    await press(rowOf(page.container, "Guincho"), "linha");
+    await press(byAriaPrefix(page.container, "Editar Guincho"), "editar");
+    await type(byId(page.container, "team-field-type"), "administrative", "tipo");
+    writeReason = "team_in_access_scope";
+    await submitForm(page.container);
+    assert.equal(writes().at(-1)?.body?.type, "administrative");
+    assert.match(text(byId(page.container, "team-field-type-error")!), /limita o acesso de algum usuário e não pode virar departamento/);
+    assert.ok(byId(page.container, "team-field-name"), "o formulário continua aberto");
+  } finally {
+    await page.unmount();
+  }
+});
+
+test("T-04 · CA-04: quem só lê não vê criação nem ação; o cadastro rápido da OS não escolhe tipo", async () => {
+  seed(["teams:read"]);
+  installFetch();
+  const page = await mount(h(EquipesPage));
+  try {
+    await press(rowOf(page.container, "Cobrança"), "linha");
+    assert.equal(buttonByText(page.container, "Nova equipe"), undefined);
+    assert.equal(byAriaPrefix(page.container, "Editar "), undefined);
+    assert.equal(byAriaPrefix(page.container, "Desativar "), undefined);
+  } finally {
+    await page.unmount();
+  }
+
+  const rapido = await mount(h(TeamFormModal, { team: null, context: { token: `tok-${ORG_A}`, tenantId: ORG_A }, users: [], onClose: () => {}, onSaved: () => {} }));
+  try {
+    assert.equal(byId(rapido.container, "team-field-type"), undefined, "departamento não atende OS: sem o campo Tipo");
+    await type(byId(rapido.container, "team-field-name"), "Equipe da OS", "nome");
+    await submitForm(rapido.container);
+    assert.equal("type" in (writes().at(-1)?.body ?? {}), false, "o servidor cria a equipe operacional, como hoje");
+  } finally {
+    await rapido.unmount();
+  }
+});
+
+// ============================================== T-04b ==============================================
+
+test("T-04b: trocar de registro não leva o tipo nem o texto do anterior para o seguinte", async () => {
+  seed();
+  installFetch();
+  const page = await mount(h(EquipesPage));
+  try {
+    await press(rowOf(page.container, "Cobrança"), "linha do departamento");
+    await press(byAriaPrefix(page.container, "Editar Cobrança"), "editar o departamento");
+    await type(byId(page.container, "team-field-name"), "Nome digitado e abandonado", "nome");
+    await press(buttonByText(page.container, "Cancelar"), "cancelar");
+
+    await press(rowOf(page.container, "Guincho"), "linha da equipe");
+    assert.doesNotMatch(text(detail(page.container)!), /mensalistas|Ana Souza/, "o detalhe do departamento não fica no da equipe");
+    await press(byAriaPrefix(page.container, "Editar Guincho"), "editar a equipe");
+    assert.equal(propsOf(byId(page.container, "team-field-type")!).value, "operational");
+    await submitForm(page.container);
+    const patch = writes().at(-1);
+    assert.equal(patch?.path, "/teams/t-guincho");
+    assert.deepEqual({ name: patch?.body?.name, type: patch?.body?.type, notes: patch?.body?.notes }, { name: "Guincho Zona Sul", type: "operational", notes: undefined });
+  } finally {
+    await page.unmount();
+  }
+});
+
+test("T-04b: trocar de organização sem recarregar não mostra nem salva nada da anterior", async () => {
+  seed();
+  installFetch();
+  const page = await mount(h(EquipesPage));
+  try {
+    // Organização A: filtro ligado, detalhe ainda carregando e formulário preenchido.
+    await press(byAriaPrefix(page.container, "Departamentos: 1"), "bloco Departamentos");
+    let soltar!: () => void;
+    holdDetail = new Promise<void>((resolve) => {
+      soltar = resolve;
+    });
+    await press(rowOf(page.container, "Cobrança"), "linha");
+    await press(byAriaPrefix(page.container, "Editar Cobrança"), "editar");
+    await type(byId(page.container, "team-field-name"), "Rascunho da organização A", "nome");
+
+    // A troca de verdade (useGroupPanel): sessão nova com o token da outra organização e, depois, o contexto.
+    await act(async () => {
+      signIn(ORG_B, PERMISSIONS);
+      switchContext!(contextOf(ORG_B, "Organização B"));
+    });
+    await settle();
+    await act(async () => soltar());
+    await settle();
+
+    assert.deepEqual(rowNames(page.container), ["t-norte"], "só a lista da organização B");
+    assert.doesNotMatch(text(page.container), /Cobrança|Guincho|Rascunho|mensalistas|Ana Souza|Filtro: departamentos/, "nada da organização A na tela");
+    assert.equal(byId(page.container, "team-field-name"), undefined, "o formulário da organização A fechou");
+    assert.equal(writes().length, 0, "nada foi salvo na troca");
+
+    await press(buttonByText(page.container, "Nova equipe"), "Nova equipe em B");
+    assert.equal(propsOf(byId(page.container, "team-field-name")!).value, "");
+    assert.equal(propsOf(byId(page.container, "team-field-type")!).value, "operational");
+    const lideres = options(byId(page.container, "team-field-leader")!);
+    assert.deepEqual(lideres, ["Sem líder", "Nair Costa"], "só pessoas da organização B");
+    await type(byId(page.container, "team-field-name"), "Equipe de B", "nome");
+    await submitForm(page.container);
+    assert.equal(writes().length, 1);
+    assert.equal(writes()[0].tenant, ORG_B);
+    assert.deepEqual({ name: writes()[0].body?.name, type: writes()[0].body?.type }, { name: "Equipe de B", type: "operational" });
+  } finally {
+    await page.unmount();
+  }
+});
+
+// ============================================== T-05 ==============================================
+
+const field = (root: MiniDomNode, label: string) =>
+  text(elements(root, (el) => classes(el).includes("pat-ab-detail-field") && text(el).trim().startsWith(`${label}:`))[0] ?? root).trim();
+
+test("T-05 · CA-05: detalhe do usuário separa departamento e escopo não oferece departamento", async () => {
+  seed();
+  installFetch();
+  const page = await mount(h(UsersPage));
+  try {
+    await press(rowOf(page.container, "Ana Souza"), "linha da Ana");
+    assert.match(field(detail(page.container)!, "Departamento"), /^Departamento:\s*Cobrança$/);
+    assert.match(field(detail(page.container)!, "Equipes"), /^Equipes:\s*Guincho Zona Sul$/);
+
+    await press(rowOf(page.container, "Beto Lima"), "linha do Beto");
+    assert.match(field(detail(page.container)!, "Departamento"), /^Departamento:\s*Sem departamento$/);
+    assert.match(field(detail(page.container)!, "Equipes"), /^Equipes:\s*Sem equipe$/);
+
+    await press(buttonByText(page.container, "Editar usuário"), "editar usuário");
+    await press(buttonByText(page.container, "Ajustar escopo de acesso"), "abrir o escopo");
+    const uop = byId(page.container, "user-field-scope-team");
+    assert.ok(uop, `lista UOP do escopo: ${text(page.container).slice(-300)}`);
+    assert.deepEqual(options(uop), ["Não definido", "Guincho Zona Sul", "Ronda Noturna"], "departamento fica fora do escopo de acesso");
+  } finally {
+    await page.unmount();
+  }
+});

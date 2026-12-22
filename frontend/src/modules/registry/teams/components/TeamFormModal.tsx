@@ -4,12 +4,24 @@ import { useEffect, useMemo, useState } from "react";
 
 import { Alert, Button, Checkbox, Input, Modal, Select } from "../../../../components/ui";
 import { ApiError } from "../../../../services/api/client";
-import { TEAM_STATUS_OPTIONS, validateTeam } from "../teams.adapter";
+import { TEAM_STATUS_OPTIONS, isAdministrativeTeam, validateTeam } from "../teams.adapter";
 import { addTeamMember, createTeam, getTeam, removeTeamMember, updateTeam } from "../teams.service";
 import type { Team, TeamCreatePayload, TeamField, TeamMember, TeamsApiContext, TenantUser } from "../teams.types";
 
+const TEAM_TYPE_OPTIONS = [
+  { value: "operational", label: "Operacional" },
+  { value: "administrative", label: "Departamento" },
+] as const;
+
+type TeamTypeValue = (typeof TEAM_TYPE_OPTIONS)[number]["value"];
+
+// 409 do servidor: a equipe é o escopo de acesso de alguém, e departamento nunca é escopo.
+const TEAM_IN_SCOPE_MESSAGE =
+  "Esta equipe limita o acesso de algum usuário e não pode virar departamento. Tire a equipe do escopo de acesso, em Usuários, e salve de novo.";
+
 const FIELD_ID: Record<string, string> = {
   name: "team-field-name",
+  type: "team-field-type",
   status: "team-field-status",
   leader: "team-field-leader",
   notes: "team-field-notes",
@@ -17,12 +29,22 @@ const FIELD_ID: Record<string, string> = {
 
 const gridStyle: CSSProperties = {
   display: "grid",
-  gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
+  gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))",
   gap: "var(--space-12)",
 };
 
 const fullWidth: CSSProperties = { gridColumn: "1 / -1" };
-const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" };
+// Rodapé preso embaixo: em tela baixa o corpo rola e o botão de salvar continua à vista.
+const footerStyle: CSSProperties = {
+  display: "flex",
+  justifyContent: "flex-end",
+  gap: "var(--space-8)",
+  marginTop: "var(--space-16)",
+  padding: "var(--space-8) 0",
+  position: "sticky",
+  bottom: 0,
+  background: "var(--surface-panel)",
+};
 const hintStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)" };
 const memberRowStyle: CSSProperties = {
   display: "flex",
@@ -41,6 +63,7 @@ export function TeamFormModal({
   onClose,
   onSaved,
   onMembersChanged,
+  allowTypeChoice = false,
 }: {
   readonly team: Team | null;
   readonly context: TeamsApiContext;
@@ -50,9 +73,12 @@ export function TeamFormModal({
   // Callers legados (`() => void`) seguem válidos — o argumento extra é ignorado.
   readonly onSaved: (created?: Team) => void;
   readonly onMembersChanged?: () => void;
+  // Só o cadastro de Equipes escolhe o tipo. O cadastro rápido da OS cria sempre equipe operacional: departamento não atende OS.
+  readonly allowTypeChoice?: boolean;
 }) {
   const isEdit = Boolean(team);
   const [name, setName] = useState(team?.name ?? "");
+  const [type, setType] = useState<TeamTypeValue>(team && isAdministrativeTeam(team) ? "administrative" : "operational");
   const [status, setStatus] = useState(team?.status && TEAM_STATUS_OPTIONS.some((o) => o.value === team.status) ? team.status : "active");
   const [leaderUserId, setLeaderUserId] = useState(team?.leaderUserId ?? "");
   const [notes, setNotes] = useState(team?.notes ?? "");
@@ -105,6 +131,7 @@ export function TeamFormModal({
   function buildPayload(): TeamCreatePayload {
     return {
       name: name.trim(),
+      ...(allowTypeChoice ? { type } : {}),
       leaderUserId: leaderUserId.trim() || undefined,
       status: status.trim() || undefined,
       notes: notes.trim() || undefined,
@@ -134,7 +161,12 @@ export function TeamFormModal({
         onSaved(created ?? undefined);
       }
     } catch (error) {
-      setServerError(error instanceof Error ? error.message : "Não foi possível salvar a equipe.");
+      if (error instanceof ApiError && error.reason === "team_in_access_scope") {
+        setFieldErrors({ type: TEAM_IN_SCOPE_MESSAGE });
+        focusField("type");
+        return;
+      }
+      setServerError(error instanceof ApiError ? error.message : "Não foi possível salvar a equipe. Verifique a conexão e tente de novo.");
     } finally {
       setSaving(false);
     }
@@ -188,7 +220,7 @@ export function TeamFormModal({
   }
 
   return (
-    <Modal title={isEdit ? "Editar equipe" : "Nova equipe"} open onClose={onClose}>
+    <Modal title={!team ? "Nova equipe" : isAdministrativeTeam(team) ? "Editar departamento" : "Editar equipe"} open onClose={onClose} size="lg">
       <form onSubmit={handleSubmit} noValidate>
         {serverError ? (
           <Alert title="Não foi possível salvar" tone="danger">
@@ -198,6 +230,33 @@ export function TeamFormModal({
 
         <div style={gridStyle}>
           <Field id={FIELD_ID.name} label="Nome da equipe" required value={name} onChange={setName} error={fieldErrors.name} maxLength={120} autoComplete="off" />
+          {allowTypeChoice ? (
+            <div>
+              <Select
+                id={FIELD_ID.type}
+                label="Tipo"
+                value={type}
+                aria-invalid={fieldErrors.type ? true : undefined}
+                aria-describedby={fieldErrors.type ? `${FIELD_ID.type}-error` : `${FIELD_ID.type}-hint`}
+                onChange={(event) => setType(event.target.value === "administrative" ? "administrative" : "operational")}
+              >
+                {TEAM_TYPE_OPTIONS.map((option) => (
+                  <option key={option.label} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </Select>
+              {fieldErrors.type ? (
+                <small className="form-error" id={`${FIELD_ID.type}-error`} role="alert">
+                  {fieldErrors.type}
+                </small>
+              ) : (
+                <small style={hintStyle} id={`${FIELD_ID.type}-hint`}>
+                  {type === "administrative" ? "Só organiza as pessoas; não limita o acesso." : "Atende o serviço de campo."}
+                </small>
+              )}
+            </div>
+          ) : null}
           <div>
             <Select id={FIELD_ID.status} label="Situação operacional" value={status} onChange={(event) => setStatus(event.target.value)}>
               {TEAM_STATUS_OPTIONS.map((option) => (
@@ -208,7 +267,7 @@ export function TeamFormModal({
             </Select>
           </div>
 
-          <div style={fullWidth}>
+          <div>
             <Select id={FIELD_ID.leader} label="Líder" value={leaderUserId} onChange={(event) => setLeaderUserId(event.target.value)}>
               <option value="">Sem líder</option>
               {leaderOptions.map((option) => (
@@ -231,8 +290,8 @@ export function TeamFormModal({
             <textarea
               id={FIELD_ID.notes}
               className="ui-input"
-              style={{ minHeight: 92, padding: "var(--space-10)", resize: "vertical" }}
-              rows={3}
+              style={{ minHeight: 64, padding: "var(--space-10)", resize: "vertical" }}
+              rows={2}
               value={notes}
               maxLength={2000}
               onChange={(event) => setNotes(event.target.value)}
