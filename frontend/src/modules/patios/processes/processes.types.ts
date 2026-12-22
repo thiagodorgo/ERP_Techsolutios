@@ -354,7 +354,15 @@ export type InspectionView = {
   readonly complete: boolean;
   readonly stages: InspectionPhotoStageDescriptor[];
   readonly positions: InspectionPhotoPositionDescriptor[];
+  // B-FECHA-RECEPCAO-TELA — valor opaco do rascunho, devolvido em `expected_draft_revision` ao salvar; ausente = não mandar.
+  readonly draftRevision?: string;
 } | null;
+
+/** A vistoria gravada por um salvamento ou pela conclusão, com a revisão nova do rascunho. */
+export type InspectionDraftResult = {
+  readonly inspection: InspectionData;
+  readonly draftRevision?: string;
+};
 
 export type ProcessesPagination = {
   readonly limit: number;
