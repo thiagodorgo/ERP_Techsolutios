@@ -6,7 +6,7 @@ import { useAuth } from "../../../providers/AuthProvider";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
 import { ApiError } from "../../../services/api/client";
-import { mergeReleaseCheck } from "./release.adapter";
+import { mergeReleaseCheck, SCREEN_OPERATION_DENIED_MESSAGE } from "./release.adapter";
 import { getRelease } from "./release.service";
 import type { ReleaseCheckDto, ReleaseDto } from "./release.types";
 
@@ -25,6 +25,7 @@ export function useRelease(processId: string | undefined) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [denied, setDenied] = useState(false);
+  const [deniedDetail, setDeniedDetail] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
   // Só a leitura mais nova vale: uma resposta antiga (auto-refresh, recarga anterior) que chega depois não pinta de
   // novo o estado de ANTES de uma gravação.
@@ -57,6 +58,7 @@ export function useRelease(processId: string | undefined) {
         if (!gate.isLatest(ticket)) return;
         if (err instanceof ApiError && (err.status === 403 || err.status === 401)) {
           setDenied(true);
+          setDeniedDetail(err.reason === "screen_permission_required" ? SCREEN_OPERATION_DENIED_MESSAGE : null);
         } else {
           setError("Não foi possível carregar a liberação deste processo.");
         }
@@ -83,5 +85,5 @@ export function useRelease(processId: string | undefined) {
 
   useAutoRefresh(reload, { enabled: Boolean(processId && activeContext && canRead) });
 
-  return { release, checks, loading, error, denied: denied || !canRead, loaded, reload, applyCheck };
+  return { release, checks, loading, error, denied: denied || !canRead, deniedDetail, loaded, reload, applyCheck };
 }

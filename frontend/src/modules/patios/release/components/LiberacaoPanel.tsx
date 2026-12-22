@@ -93,7 +93,7 @@ export function LiberacaoPanel({
   readonly fiscalTrigger?: ReactNode;
 }) {
   const { can, permissions } = usePermissions();
-  const { release, checks, loading, error, denied, loaded, reload, applyCheck } = useRelease(process.id);
+  const { release, checks, loading, error, denied, deniedDetail, loaded, reload, applyCheck } = useRelease(process.id);
 
   const canTransition = can("impound:transition");
   const canProcess = can("release:process");
@@ -234,7 +234,7 @@ export function LiberacaoPanel({
   if (denied) {
     return (
       <Card title="Liberação">
-        <EmptyState title="Sem acesso à liberação" detail="Você não tem permissão para consultar a liberação deste processo de custódia." />
+        <EmptyState title="Sem acesso à liberação" detail={deniedDetail ?? "Você não tem permissão para consultar a liberação deste processo de custódia."} />
       </Card>
     );
   }

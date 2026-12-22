@@ -1,11 +1,15 @@
 import { ArrowRight, CheckCircle2, Clock, ShieldCheck } from "lucide-react";
+import type { CSSProperties } from "react";
 import { useState } from "react";
 
 import { DenseExpandableRow } from "../../../../components/dense-list";
 import { FilterChip } from "../../../../components/patterns";
-import { Alert, Badge, Button, Card, EmptyState } from "../../../../components/ui";
+import { Alert, Button, Card, EmptyState } from "../../../../components/ui";
 import { isConsumeEnabled, pendingGateCount } from "../release.adapter";
 import type { ReleaseGateKey, ReleaseGatePrecondition, ReleaseSection } from "../release.types";
+
+const OK_PILL: CSSProperties = { background: "var(--ps-ok-fundo)", color: "var(--ps-ok)" };
+const PENDING_PILL: CSSProperties = { background: "var(--ps-aviso-fundo)", color: "var(--ps-aviso)" };
 
 // §11 — as pré-condições em linhas de uma altura que abrem o motivo e o caminho até a seção (uma aberta por vez).
 // Espelho de guardReleaseGate; o botão "Consumar liberação" fica FORA das linhas e só habilita com TODAS atendidas —
@@ -90,7 +94,7 @@ export function GateLiberacaoChecklist({
                     ),
                   },
                   { key: "detail", content: item.detail, title: item.detail },
-                  { key: "status", content: <Badge tone={item.satisfied ? "success" : "warning"}>{item.satisfied ? "OK" : "Pendente"}</Badge> },
+                  { key: "status", content: <span className="pat-pill" style={item.satisfied ? OK_PILL : PENDING_PILL}>{item.satisfied ? "OK" : "Pendente"}</span> },
                 ]}
                 detail={
                   <div className="pat-ab-detail-content">
@@ -112,9 +116,11 @@ export function GateLiberacaoChecklist({
 
       <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: "var(--space-12)", marginTop: "var(--space-12)" }}>
         <p role="status" style={{ margin: 0, fontSize: "var(--text-sm)", color: "var(--text-secondary)" }}>
-          {enabled
-            ? "Todas as pré-condições estão satisfeitas. A liberação pode ser consumada."
-            : `${pending} ${pending === 1 ? "pré-condição pendente" : "pré-condições pendentes"} — resolva os itens acima para habilitar a consumação.`}
+          {enabled && error
+            ? "O servidor recusou a conclusão. Veja o motivo no alto deste cartão."
+            : enabled
+              ? "Todas as pré-condições estão satisfeitas. A liberação pode ser consumada."
+              : `${pending} ${pending === 1 ? "pré-condição pendente" : "pré-condições pendentes"} — resolva os itens acima para habilitar a consumação.`}
         </p>
         {canConsume ? (
           <Button type="button" onClick={onConsume} disabled={!enabled || busy} aria-label="Consumar liberação">

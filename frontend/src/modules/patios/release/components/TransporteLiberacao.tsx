@@ -17,6 +17,7 @@ import {
   isCarrierDenial,
   isCarrierPlate,
   normalizeCarrierPlate,
+  SCREEN_OPERATION_DENIED_MESSAGE,
   TRANSPORT_MODE_LABELS,
   TRANSPORT_NOT_INFORMED,
 } from "../release.adapter";
@@ -279,6 +280,7 @@ export function TransporteLiberacao({
 }
 
 function validityErrorMessage(cause: unknown): string {
+  if (cause instanceof ApiError && cause.reason === "screen_permission_required") return SCREEN_OPERATION_DENIED_MESSAGE;
   if (cause instanceof ApiError && (cause.status === 401 || cause.status === 403)) return `Você não pode alterar este reboque. ${CARRIER_HELP_TEXT}`;
   if (cause instanceof ApiError && cause.status === 400) return "Data inválida. Confira a data e informe de novo.";
   return "Não foi possível gravar a validade. Tente de novo.";
@@ -314,6 +316,9 @@ function InformarValidade({ context, plate, onSaved }: { readonly context: Relea
   if (found.status === "error") {
     return (
       <StateBox tone="aviso" title="Não foi possível consultar o cadastro de Reboques">
+        <p style={{ margin: "0 0 var(--space-8)" }}>
+          Se continuar, informe a validade em <Link className="pat-link" to="/cadastros/reboques">Cadastros › Reboques</Link> e volte aqui.
+        </p>
         <Button type="button" size="sm" variant="secondary" onClick={() => setAttempt((value) => value + 1)}>
           <RefreshCw size={14} aria-hidden /> Tentar novamente
         </Button>

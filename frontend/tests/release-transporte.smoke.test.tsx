@@ -280,7 +280,7 @@ test("T-14 toda recusa da liberação tem frase própria em português", () => {
     "recipient_contact_missing", "recipient_phone_invalid", "release_date_informed_future", "release_date_informed_invalid", "release_completed", "release_not_active",
     "field_too_long", "procuracao_required", "third_party_authorization_required", "invoice_recipient_role_missing", "yard_exit_inspection_pending",
     "yard_exit_acknowledgement_pending", "yard_exit_refusal_incomplete", "legacy_billed_period_unconfirmed", "legacy_billed_period_unavailable", "concurrent_custody_append",
-    "recipient_party_not_found",
+    "recipient_party_not_found", "screen_permission_required",
   ]) {
     const message = releaseActionErrorMessage(reason, 409);
     assert.equal(generic.has(message), false, `${reason} caiu na frase genérica`);
@@ -355,4 +355,42 @@ test("T-15 trocar de reboque devolve o foco ao campo da placa", async () => {
   assert.equal(propsOf(plate).value, "");
   assert.equal(dom.doc.activeElement, plate);
   await view.unmount();
+});
+
+test("T-15 operação não liberada na tela: o motivo aparece em português e nada diz que está tudo atendido", async () => {
+  const DENIED = /Seu perfil não tem esta operação liberada nesta tela/;
+  const blocked = (paths: RegExp) => {
+    const base = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) =>
+      paths.test(`${init?.method ?? "GET"} ${String(input)}`) ? refuse(403, "screen_permission_required") : base(input, init)) as typeof fetch;
+  };
+  serve();
+  blocked(/GET .*\/release$/);
+  const unread = await mount(OPERATOR);
+  assert.match(text(unread.container), DENIED);
+  assert.doesNotMatch(text(unread.container), /satisfeitas|Quitados|Completo/);
+  await unread.unmount();
+
+  serve({ authorityApprovedAt: "2026-12-22T12:00:00.000Z" });
+  blocked(/POST /);
+  const view = await mount(OPERATOR);
+  await click(button(view.container, "Consumar liberação"), "Consumar liberação");
+  assert.match(text(section(view.container, "pre-condicoes")), DENIED);
+  assert.doesNotMatch(text(section(view.container, "pre-condicoes")), /Todas as pré-condições estão satisfeitas/);
+  await click(button(view.container, "Salvar quem retira"), "Salvar quem retira");
+  assert.match(text(section(view.container, "quem-retira")), DENIED);
+  await pick(radio(view.container, "CONVENIADO"));
+  await click(button(view.container, "Salvar transporte"), "Salvar transporte");
+  assert.match(text(section(view.container, "transporte")), DENIED);
+  assert.match(text(section(view.container, "transporte")), /Alteração ainda não salva/, "o que a pessoa escolheu não se perde");
+  await view.unmount();
+
+  serve({ transportMode: "THIRD_PARTY", carrierPlate: "SEM0A00" }, [vehicle("SEM0A00", null)]);
+  blocked(/PATCH /);
+  const fleet = await mount(WITH_FLEET);
+  await type(byId(fleet.container, "release-carrier-until"), "2027-03-31");
+  await click(button(fleet.container, "Informar validade do reboque"), "Informar validade");
+  assert.match(text(section(fleet.container, "transporte")), DENIED);
+  assert.doesNotMatch(text(section(fleet.container, "transporte")), /Reboque autorizado/);
+  await fleet.unmount();
 });

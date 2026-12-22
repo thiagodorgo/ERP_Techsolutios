@@ -126,12 +126,18 @@ export function getRelationshipLabel(rel: RecipientRelationship | string | null 
   return RELATIONSHIP_LABELS[rel as RecipientRelationship] ?? "Quem retira";
 }
 
+export const SCREEN_OPERATION_DENIED_MESSAGE =
+  "Seu perfil não tem esta operação liberada nesta tela. Nada foi gravado. Peça ao administrador da organização para conferir o acesso.";
+
 // ── reason 409/403 → PT-BR (white-label) ────────────────────────────────────────────────────────────────────
 // O `reason` vem do corpo do erro do backend ({ error: { code, reason } }). Cobre os 5 reasons do gate de
 // consumação (guardReleaseGate) + os do start (release_already_in_progress / release_freeze_retroactive) + a
 // saída para reparo (repair_deadline_invalid / release_for_repair_not_active). NUNCA vaza corpo cru.
 export function releaseActionErrorMessage(reason: string | null | undefined, status?: number): string {
   switch (reason) {
+    // Perfil do pátio: o servidor também confere se a operação está liberada na tela de onde ela foi pedida.
+    case "screen_permission_required":
+      return SCREEN_OPERATION_DENIED_MESSAGE;
     // Start (salto A)
     case "release_already_in_progress":
       return "Já existe uma liberação em andamento para este processo.";
