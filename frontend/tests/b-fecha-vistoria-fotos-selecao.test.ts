@@ -50,17 +50,28 @@ type Call = { readonly photoId: string; readonly reason: unknown };
 const calls: Call[] = [];
 /** Resposta por foto; sem entrada = 200. */
 const outcomes = new Map<string, { status: number; reason?: string }>();
+/** Fotos cuja resposta se perde (a conexão cai); `saved` = o servidor gravou antes de a conexão cair. */
+const dropped = new Map<string, { saved: boolean }>();
+const savedInvalid = new Set<string>();
+const historyState = { down: false };
 
 globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = String(input);
   if (url.includes("/inspection/photos/history")) {
-    return new Response(JSON.stringify({ data: [] }), { status: 200, headers: { "Content-Type": "application/json" } });
+    if (historyState.down) throw new TypeError("Failed to fetch");
+    const data = [...savedInvalid].map((id) => ({ id, stage: "ENTRY", position: "FRONT", fileUrl: `/api/v1/x/${id}/download`, status: "invalidated", createdAt: "2026-01-01T00:00:00.000Z" }));
+    return new Response(JSON.stringify({ data }), { status: 200, headers: { "Content-Type": "application/json" } });
   }
   const invalidate = url.match(/\/inspection\/photos\/([^/]+)\/invalidate$/);
   if (invalidate && init?.method === "POST") {
     const photoId = invalidate[1]!;
     const body = JSON.parse(String(init.body ?? "{}")) as { reason?: unknown };
     calls.push({ photoId, reason: body.reason });
+    const drop = dropped.get(photoId);
+    if (drop) {
+      if (drop.saved) savedInvalid.add(photoId);
+      throw new TypeError("Failed to fetch");
+    }
     const outcome = outcomes.get(photoId);
     if (outcome && outcome.status >= 400) {
       return new Response(
@@ -129,6 +140,9 @@ async function mount(view: InspectionView, permissions: string[], onChanged: () 
   dom.storage.clear();
   calls.length = 0;
   outcomes.clear();
+  dropped.clear();
+  savedInvalid.clear();
+  historyState.down = false;
   const container = dom.doc.createElement("div");
   dom.doc.body.appendChild(container);
   const root = createRoot(container as unknown as Element);
@@ -272,4 +286,67 @@ test("T-FVF-02b helpers puros: 404 de outro motivo é falha; posição sem foto 
   );
   assert.equal(summary.alreadyInvalid, 0);
   assert.equal(summary.failed.length, 1, "404 de outro motivo não vira 'já invalidada'");
+});
+
+async function runBatch(view: { container: MiniDomElement }, labels: string[], reason: string) {
+  await click(button(view.container, /^Selecionar itens$/));
+  for (const label of labels) await mark(view.container, `Selecionar ${label}`);
+  await typeReason(view.container, reason);
+  await click(button(view.container, /^Invalidar selecionadas$/));
+  await click(button(view.container, /^Confirmar invalidação$/));
+}
+
+test("T-FVF-03 conexão cai DEPOIS de o servidor gravar: a releitura mostra invalidada e a tela não diz que falhou", async () => {
+  let changed = 0;
+  const view = await mount(viewWith([photo("f1", "FRONT"), photo("f2", "FRONT")]), WITH_INVALIDATE, () => { changed += 1; });
+  try {
+    dropped.set("f1", { saved: true });
+    dropped.set("f2", { saved: true });
+    await runBatch(view, ["Frente"], "Foto errada");
+    const content = text(view.container);
+    assert.match(content, /2 invalidadas/, "pelo estado relido, as 2 estão invalidadas");
+    assert.doesNotMatch(content, /não invalidada|Failed to fetch|sem confirmação/, "nada de falha nem texto em inglês");
+    assert.deepEqual(checkedLabels(view.container), [], "nada fica marcado para repetir");
+    assert.ok(changed >= 1, "a vistoria é relida na tela");
+  } finally {
+    await view.unmount();
+  }
+});
+
+test("T-FVF-04 conexão cai ANTES de gravar: a releitura confirma que a foto continua válida e ela fica marcada", async () => {
+  const view = await mount(viewWith([photo("f1", "FRONT"), photo("r1", "REAR")]), WITH_INVALIDATE);
+  try {
+    dropped.set("f1", { saved: false });
+    await runBatch(view, ["Frente", "Traseira"], "Foto errada");
+    const content = text(view.container);
+    assert.match(content, /1 invalidada/);
+    assert.match(content, /1 não invalidada/, "confirmado pela releitura: esta continua válida");
+    assert.match(content, /Frente: /);
+    assert.doesNotMatch(content, /Failed to fetch/);
+    assert.deepEqual(checkedLabels(view.container), ["Selecionar Frente"]);
+  } finally {
+    await view.unmount();
+  }
+});
+
+test("T-FVF-05 a releitura também cai: diz que não deu para confirmar, oferece Conferir de novo e nunca afirma falha", async () => {
+  const view = await mount(viewWith([photo("f1", "FRONT")]), WITH_INVALIDATE);
+  try {
+    dropped.set("f1", { saved: true });
+    historyState.down = true;
+    await runBatch(view, ["Frente"], "Foto errada");
+    let content = text(view.container);
+    assert.match(content, /não deu para confirmar/);
+    assert.match(content, /1 sem confirmação/);
+    assert.doesNotMatch(content, /não invalidada|Failed to fetch/, "sem releitura não se afirma que falhou");
+    assert.deepEqual(checkedLabels(view.container), ["Selecionar Frente"], "a seleção não se perde");
+    assert.ok(button(view.container, /^Conferir de novo$/));
+    historyState.down = false;
+    await click(button(view.container, /^Conferir de novo$/));
+    content = text(view.container);
+    assert.match(content, /1 invalidada/, "conferindo de novo, o estado relido manda");
+    assert.equal(button(view.container, /^Conferir de novo$/), undefined);
+  } finally {
+    await view.unmount();
+  }
 });

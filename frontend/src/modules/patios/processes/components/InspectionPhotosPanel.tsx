@@ -18,6 +18,7 @@ import {
   photosToInvalidate,
   positionsStillSelected,
   requiredLeftEmpty,
+  resolveUnknown,
   selectablePositions,
   type BatchSummary,
 } from "../inspection-photos.selection";
@@ -216,6 +217,27 @@ export function InspectionPhotosPanel({
     setConfirmOpen(false);
     setBatchResult(null);
   };
+  // Releitura do que o servidor tem hoje (histórico de invalidadas). Se ela também falhar, nada é afirmado.
+  const rereadBatch = async (summary: BatchSummary): Promise<BatchSummary> => {
+    try {
+      const reread = await listInspectionPhotoHistory(context, processId);
+      return resolveUnknown(summary, new Set(reread.filter((item) => item.status === "invalidated").map((item) => item.id)));
+    } catch {
+      return summary;
+    }
+  };
+  const doRecheck = async () => {
+    if (!batchResult || batchResult.unknown.length === 0 || busy) return;
+    setBusy(true);
+    try {
+      const final = await rereadBatch(batchResult);
+      setBatchResult(final);
+      setStageSelection(positionsStillSelected(final));
+      if (final.unknown.length === 0) onChanged();
+    } finally {
+      setBusy(false);
+    }
+  };
   const doBatchInvalidate = async () => {
     const reasonText = batchReason.trim();
     if (!reasonText || batchPhotos.length === 0 || busy) return;
@@ -226,10 +248,12 @@ export function InspectionPhotosPanel({
     setBatchResult(null);
     try {
       const summary = await invalidateInSequence(items, (photoId) => invalidateInspectionPhoto(context, processId, photoId, reasonText));
-      setBatchResult(summary);
-      setStageSelection(positionsStillSelected(summary));
-      if (summary.failed.length === 0) setBatchReason("");
-      if (summary.invalidated + summary.alreadyInvalid > 0) onChanged();
+      const final = summary.unknown.length > 0 ? await rereadBatch(summary) : summary;
+      setBatchResult(final);
+      setStageSelection(positionsStillSelected(final));
+      if (final.failed.length === 0 && final.unknown.length === 0) setBatchReason("");
+      // Com resultado desconhecido ou parcial a vistoria também é relida: a lista na tela tem de bater com o servidor.
+      onChanged();
     } finally {
       setBusy(false);
     }
@@ -291,6 +315,7 @@ export function InspectionPhotosPanel({
           onClear={() => setStageSelection([])}
           onReasonChange={setBatchReason}
           onSubmit={() => setConfirmOpen(true)}
+          onRecheck={() => void doRecheck()}
         />
       ) : null}
 
@@ -552,6 +577,7 @@ export function PhotoSelectionBar({
   onClear,
   onReasonChange,
   onSubmit,
+  onRecheck,
 }: {
   readonly selecting: boolean;
   readonly busy: boolean;
@@ -566,6 +592,7 @@ export function PhotoSelectionBar({
   readonly onClear: () => void;
   readonly onReasonChange: (value: string) => void;
   readonly onSubmit: () => void;
+  readonly onRecheck: () => void;
 }) {
   const summary = result ? describeBatch(result) : null;
   return (
@@ -599,7 +626,12 @@ export function PhotoSelectionBar({
           </div>
         </div>
       ) : null}
-      {summary ? <div role="status"><Alert title={summary.title} tone={summary.tone}>{summary.detail}</Alert></div> : null}
+      {summary ? (
+        <div role="status">
+          <Alert title={summary.title} tone={summary.tone}>{summary.detail}</Alert>
+          {result && result.unknown.length > 0 ? <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={onRecheck}>Conferir de novo</Button> : null}
+        </div>
+      ) : null}
     </div>
   );
 }
