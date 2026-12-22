@@ -242,6 +242,8 @@ if (!connectionString) {
       for (const [nome, quem] of Object.entries(restritos)) {
         for (const linha of fechadas) {
           for (const local of linha.pattern.includes(":") ? [b, a] : [b]) {
+            // Bastam poucos erros para reprovar: um pedido que passa da trava atravessa o app inteiro e custa segundos.
+            if (erros.length >= 5) break;
             const resposta = await chamar(quem, linha.method, preencher(linha, local), linha.method === "GET" ? undefined : {});
             if (resposta.status !== 403 || resposta.texto !== JSON.stringify(RECUSA)) {
               erros.push(`${nome} · ${linha.method} ${linha.pattern}: ${resposta.status} ${resposta.texto.slice(0, 160)}`);
