@@ -1,7 +1,7 @@
 import { ApiError } from "../../../services/api/client";
 
 // B-SAN3-12b — a lista FECHADA de respostas do servidor que a tela do Financeiro traduz (§4.1 do plano; ratificação do
-// orquestrador de 2026-10-26 14:35Z: são 32, iguais, como conjunto, à seção "Lista fechada do que a tela traduz" de
+// orquestrador de 2026-10-26 14:35Z: são 32, mais a do conflito de gravação = 33, iguais, como conjunto, à seção "Lista fechada do que a tela traduz" de
 // API_CONTRACTS.md). Vive UMA vez no código; o teste F4 itera sobre ela e a compara com o contrato. `not_found` e
 // `forbidden` são o 404 e o 403 sem razão própria (cross-tenant é 404, nunca 403). Razão fora da lista → frase genérica
 // honesta; falha de rede → frase de conexão. Nenhuma mensagem leva termo técnico (§B3).
@@ -42,6 +42,8 @@ export const FINANCE_UI_ERROR_REASONS = [
   "cheque_write_conflict",
   "unreconcile_forbidden",
   "unlink_requires_privilege",
+  // conflito de gravação que o servidor não venceu sozinho (1)
+  "ledger_conflict_retry",
 ] as const;
 
 export type FinanceUiErrorReason = (typeof FINANCE_UI_ERROR_REASONS)[number];
@@ -79,6 +81,7 @@ const MESSAGES: Readonly<Record<FinanceUiErrorReason, string>> = {
   cheque_write_conflict: "O cheque mudou enquanto você agia; recarregue.",
   unreconcile_forbidden: "Seu perfil não pode desfazer; peça ao administrador.",
   unlink_requires_privilege: "Só o administrador pode trocar a vinculação do cheque.",
+  ledger_conflict_retry: "Outra pessoa movimentou este título ou esta conta ao mesmo tempo. Nada foi gravado; tente de novo.",
 };
 
 const GENERIC = "Não foi possível concluir a operação. Recarregue a tela e tente de novo.";
