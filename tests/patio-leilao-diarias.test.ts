@@ -879,7 +879,7 @@ function pushAttempt(ctx: Ctx, round: number, outcome: "SOLD" | "NO_PAYMENT", de
     processId: ctx.processId,
     roundNumber: round,
     outcome,
-    ...(outcome === "SOLD" ? { winnerRef: `Arrematante ${round}`, soldAmount: "8000.00", saleNoteReference: `NOTA-${round}` } : { defaultedSaleRound }),
+    ...(outcome === "SOLD" ? { winnerRef: `Arrematante ${round}`, soldAmount: "8000.00", saleNoteReference: `NOTA-${round}`, recordedBy: ctx.userId } : { defaultedSaleRound }),
     createdAt: now,
     updatedAt: now,
   });
