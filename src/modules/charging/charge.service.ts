@@ -986,6 +986,7 @@ export class ChargeService {
   //   nova data de entrada (idempotente por valor: dailyNetCents == 0 ⇒ skip).
   // - Entrada para MAIS CEDO: acumula as diárias faltantes do novo início do horizonte pela COBERTURA líquida por
   //   refDate. Nenhum period_seq persistido é renumerado: a cadeia de custódia antiga não é reescrita.
+  // - Processo CONGELADO, em qualquer sentido (outro dia ou só a hora): lança tudo o que ficou devido até o congelamento.
   async reconcileDailyAccrual(tenantId: string, processId: string, actorId?: string, now: Date = new Date(), previousEnteredAt?: Date): Promise<number> {
     const ctx = await this.repository.loadAccrualContext(tenantId, processId);
     if (!ctx || !ctx.enteredAt) return 0;
@@ -1007,12 +1008,20 @@ export class ChargeService {
         actorId,
         occurredAt: now,
       });
-      // Com a liberação aberta ninguém mais varre o processo: as diárias do fim do teto que a entrada mais tarde tornou
-      // devidas são lançadas aqui. Diária estornada já paga: não lança (o acerto é estornar a quitação).
-      if (ctx.frozenAt && reconciled > 0 && overAccrued.every((line) => line.settledAt === undefined)) reconciled += (await this.accrueProcess(tenantId, processId, now, actorId)).accrued; // CAP_TAIL_AFTER_LATER_ENTRY
     }
     if (previousEnteredAt !== undefined && previousEnteredAt.getTime() > ctx.enteredAt.getTime()) {
       reconciled += await this.accrueEarlierDailies(tenantId, processId, ctx, previousEnteredAt, actorId, now);
+    }
+    // Com a liberação aberta ninguém mais varre o processo: o dia que a correção tornou devido, no começo ou no fim, é
+    // lançado aqui; senão a prévia cobraria a menos e o consumo recusaria a saída. Se a correção estornou diária JÁ PAGA,
+    // não lança (o acerto é estornar a quitação).
+    const reversesPaidDaily = overAccrued.some((line) => line.settledAt !== undefined && dailyNetCents(line.id, lines) !== 0); // PAID_REVERSAL_DOES_NOT_REPOST
+    if (ctx.frozenAt && !reversesPaidDaily) { // FROZEN_CORRECTION_POSTS_ALL_DUE
+      const posted = await this.accrueProcess(tenantId, processId, now, actorId);
+      // Dia devido que não pôde ser lançado (sem tarifa vigente, por exemplo) prenderia o veículo em silêncio: a correção
+      // inteira é recusada e desfeita. Em conferência do sistema antigo nada é lançado, e isso não é falha da correção.
+      if (posted.errors > 0 && !ctx.legacyHold) throw entryCorrectionDailyUnpostableError(); // UNPOSTABLE_REFUSES_CORRECTION
+      reconciled += posted.accrued;
     }
     return reconciled;
   }
@@ -1393,6 +1402,15 @@ function processNotFoundError(): ChargeError {
 
 function legacyHoldSettlementError(): ChargeError {
   return new ChargeError(409, "CHARGE_CONFLICT", "legacy_billed_period_unconfirmed", "The legacy billed period must be confirmed before settling charges.");
+}
+
+function entryCorrectionDailyUnpostableError(): ChargeError {
+  return new ChargeError(
+    422,
+    "CHARGE_INVALID",
+    "entry_correction_daily_unpostable",
+    "A correção não foi salva: falta diária a lançar e não há serviço de diária ou tarifa vigente na nova data de entrada. Cadastre a tarifa e corrija de novo.",
+  );
 }
 
 function settlementBeforeFreezeError(): ChargeError {

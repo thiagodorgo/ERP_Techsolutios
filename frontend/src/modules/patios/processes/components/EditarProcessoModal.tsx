@@ -6,6 +6,7 @@ import { AddressFields, type AddressValue } from "../../../../components/pattern
 import { ApiError } from "../../../../services/api/client";
 import { listVehicleTypesFromApi } from "../../../registry/vehicle-types/vehicle-types.service";
 import type { VehicleTypeItem } from "../../../registry/vehicle-types/vehicle-types.types";
+import { entryDateInputValue, entryDateToIso } from "../processes.adapter";
 import { updateProcess } from "../processes.service";
 import type { ProcessDetail, ProcessesApiContext } from "../processes.types";
 
@@ -45,7 +46,9 @@ export function EditarProcessoModal({
     state: process.ownerAddress?.state ?? "",
     ibge: process.ownerAddress?.ibge ?? "",
   });
-  const [enteredAt, setEnteredAt] = useState(process.enteredAt?.slice(0, 10) ?? "");
+  // Data E hora gravadas, no fuso de quem usa: quem corrige só o dia mantém a hora, e quem errou a hora a vê.
+  const originalEntry = process.enteredAt ? entryDateInputValue(new Date(process.enteredAt)) : ""; // ENTRY_KEEPS_HOUR
+  const [enteredAt, setEnteredAt] = useState(originalEntry);
   const [entryDateReason, setEntryDateReason] = useState("");
   const [caseNumber, setCaseNumber] = useState(process.authorityCaseNumber ?? "");
   const [incidentNumber, setIncidentNumber] = useState(process.incidentReportNumber ?? "");
@@ -66,8 +69,7 @@ export function EditarProcessoModal({
     setSaving(true);
     setError(null);
     try {
-      const originalEnteredDate = process.enteredAt?.slice(0, 10) ?? "";
-      const enteredAtChanged = enteredAt !== originalEnteredDate;
+      const correctedEntry = enteredAt === originalEntry ? undefined : entryDateToIso(enteredAt);
       await updateProcess(context, process.id, {
         vehiclePlate: plate.trim() || null,
         vehicleChassis: chassis.trim() || null,
@@ -81,8 +83,8 @@ export function EditarProcessoModal({
         driverName: driverName.trim() || null,
         ownerName: ownerName.trim() || null,
         ownerAddress,
-        enteredAt: enteredAtChanged ? (enteredAt || null) : undefined,
-        entryDateReason: enteredAtChanged ? (entryDateReason.trim() || null) : undefined,
+        enteredAt: correctedEntry,
+        entryDateReason: correctedEntry ? (entryDateReason.trim() || null) : undefined,
         authorityCaseNumber: caseNumber.trim() || null,
         incidentReportNumber: incidentNumber.trim() || null,
         legalBasis: legalBasis.trim() || null,
@@ -91,6 +93,7 @@ export function EditarProcessoModal({
     } catch (caught) {
       if (caught instanceof ApiError && caught.status === 403) setError("Você não tem permissão para corrigir este processo.");
       else if (caught instanceof ApiError && caught.status === 409) setError("O processo precisa estar confirmado antes da correção.");
+      else if (caught instanceof ApiError && caught.reason === "entry_correction_daily_unpostable") setError("A correção não foi salva: falta diária a lançar e não há tarifa vigente na nova data de entrada. Cadastre a tarifa e corrija de novo.");
       else setError(caught instanceof Error ? caught.message : "Não foi possível salvar a correção.");
     } finally {
       setSaving(false);
@@ -117,8 +120,8 @@ export function EditarProcessoModal({
           <Input label="Motorista" value={driverName} maxLength={160} onChange={(event) => setDriverName(event.target.value)} />
           <Input label="Nome do proprietário" value={ownerName} maxLength={160} onChange={(event) => setOwnerName(event.target.value)} />
           <AddressFields value={ownerAddress} onChange={setOwnerAddress} context={context} />
-          <Input label="Entrada no pátio" type="date" value={enteredAt} onChange={(event) => setEnteredAt(event.target.value)} helper="Corrigir a data de entrada exige uma permissão específica do seu perfil." />
-          <Input label="Motivo da correção da data" value={entryDateReason} maxLength={500} onChange={(event) => setEntryDateReason(event.target.value)} helper="Obrigatório quando a data de entrada for alterada." />
+          <Input label="Entrada no pátio (data e hora)" type="datetime-local" value={enteredAt} max={entryDateInputValue(new Date())} onChange={(event) => setEnteredAt(event.target.value)} helper="Corrigir a data ou a hora da entrada exige uma permissão específica do seu perfil." />
+          <Input label="Motivo da correção da data" value={entryDateReason} maxLength={500} onChange={(event) => setEntryDateReason(event.target.value)} helper="Obrigatório quando a data ou a hora da entrada for alterada." />
           <Input label="Nº do procedimento" value={caseNumber} maxLength={80} onChange={(event) => setCaseNumber(event.target.value)} />
           <Input label="Nº do auto/BO" value={incidentNumber} maxLength={80} onChange={(event) => setIncidentNumber(event.target.value)} />
           <Input label="Fundamento legal" value={legalBasis} maxLength={240} onChange={(event) => setLegalBasis(event.target.value)} />
