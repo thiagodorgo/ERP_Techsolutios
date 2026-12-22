@@ -483,7 +483,7 @@ async function createWorld(label: string) {
   const org = await createOrgWithUser(db, { name: suffix, slug: suffix, email: `${suffix}@example.invalid`, password: "Senha-Carga-123!" });
   const tenantId = org.tenantId;
   await db.tenant.update({ where: { id: tenantId }, data: { modules: ["patios"] } });
-  await db.userAccessScope.create({ data: { tenant_id: tenantId, user_id: org.userId, scope_type: "ORGANIZATION" } });
+  await db.userAccessScope.create({ data: { tenant_id: tenantId, user_id: org.userId, scope_type: "ORGANIZATION", created_by: org.userId, updated_by: org.userId } });
   const branch = await db.branch.create({ data: { tenant_id: tenantId, name: `Filial ${suffix}`, code: suffix } });
   const yard = (name: string) => db.yard.create({ data: { tenant_id: tenantId, branch_id: branch.id, name: `${name} ${suffix}`, address: "Endereço de teste" } });
   const [yard1, yard2] = [await yard("Pátio 1"), await yard("Pátio 2")];

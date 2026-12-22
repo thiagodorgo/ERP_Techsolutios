@@ -32,6 +32,8 @@ const MARK_COLUMN = /_apagad?o$/i;
 const IMPORTERS_DIR = "src/modules/legacy-import/importers";
 /** Palavra igual ao nome da tabela, com outro sentido no arquivo. */
 const HOMONYMS: Readonly<Record<string, readonly string[]>> = { historico: ["m08.import.ts"] };
+/** `collectM01ExcludedSignals` lê estas tabelas só para levantar dinheiro de excluído, tratando a marca; não importa linha. */
+const READ_FOR_SIGNALS: Readonly<Record<string, readonly string[]>> = { contas: ["m01-projection.ts"], veiculos_itens: ["m01-projection.ts"] };
 
 const schema = (): readonly string[] => readFileSync("docs/migracao-legado/esquema-esperado.csv", "utf8")
   .trimEnd().split(/\r?\n/).slice(1).map((line) => line.split(";")).filter(([, column]) => MARK_COLUMN.test(column!))
@@ -54,7 +56,8 @@ function problems(marks: readonly LegacyDeletionMark[], columns: readonly string
     if (mark.treatment !== "sem_importador") continue;
     const cited = new RegExp(String.raw`["'\`]${mark.table}["'\`]|\b${mark.table}\s*:|\b${mark.column}\b`);
     for (const [name, source] of sources) {
-      if (!HOMONYMS[mark.table]?.includes(name) && cited.test(source)) found.push(`importador_novo:${mark.table}:${name}`);
+      const known = [...(HOMONYMS[mark.table] ?? []), ...(READ_FOR_SIGNALS[mark.table] ?? [])];
+      if (!known.includes(name) && cited.test(source)) found.push(`importador_novo:${mark.table}:${name}`);
     }
   }
   return found;
