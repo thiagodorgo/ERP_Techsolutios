@@ -12,7 +12,65 @@ import type { NfseRow } from "../nfse-process-rows";
 // endereço: se o cadastro estiver incompleto, o servidor recusa e a frase diz o que fazer. O valor vem da guia e não se
 // edita. O resultado de cada serviço é o que o SERVIDOR respondeu: nada aparece "emitido" sem a confirmação dele.
 
-export type NfseIssueOutcome = { readonly chargeId: string; readonly ok: boolean; readonly text: string };
+export type NfseIssueOutcome = {
+  readonly chargeId: string;
+  readonly ok: boolean;
+  readonly text: string;
+  /** O nome do serviço quando o pedido saiu: a linha pode sair da lista antes de a pessoa ler o resultado. */
+  readonly service?: string;
+  /** Resultado DESCONHECIDO: o que falta conferir, e com o que comparar (`before` = a nota que o serviço tinha). */
+  readonly followUp?: { readonly kind: "confirm" | "retry"; readonly before: string | null; readonly role: FiscalRecipientRole };
+};
+
+/** O resultado de cada serviço do pedido, com "Conferir de novo" e "Tentar de novo" enquanto algum não se confirmou. */
+export function NfseIssueResults({
+  rows,
+  outcomes,
+  busy,
+  onRecheck,
+  onRetry,
+}: {
+  readonly rows: readonly NfseRow[];
+  readonly outcomes: readonly NfseIssueOutcome[];
+  readonly busy: boolean;
+  readonly onRecheck?: () => void;
+  readonly onRetry?: () => void;
+}) {
+  const pending = outcomes.some((outcome) => outcome.followUp);
+  const retry = outcomes.some((outcome) => outcome.followUp?.kind === "retry");
+  return (
+    <div data-emissao-resultado="">
+      <ul aria-live="polite" style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 4 }}>
+        {outcomes.map((outcome) => (
+          <li
+            key={outcome.chargeId}
+            role={outcome.ok ? "status" : "alert"}
+            className={outcome.ok ? "pat-banner pat-banner--info" : outcome.followUp ? "pat-banner pat-banner--warning" : "pat-banner pat-banner--error"}
+            style={{ margin: 0 }}
+          >
+            <span>
+              <b>{outcome.service ?? rows.find((item) => item.chargeId === outcome.chargeId)?.service ?? "Serviço"}:</b> {outcome.text}
+            </span>
+          </li>
+        ))}
+      </ul>
+      {pending ? (
+        <div className="pat-ab-detail-actions" style={{ marginTop: 8 }}>
+          {onRecheck ? (
+            <button type="button" className="pat-btn" disabled={busy} onClick={onRecheck}>
+              {busy ? "Conferindo…" : "Conferir de novo"}
+            </button>
+          ) : null}
+          {retry && onRetry ? (
+            <button type="button" className="pat-btn" disabled={busy} onClick={onRetry}>
+              Tentar de novo
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}
 
 export function NfseIssueForm({
   rows,
@@ -22,6 +80,8 @@ export function NfseIssueForm({
   outcomes,
   onSubmit,
   onClose,
+  onRecheck,
+  onRetry,
 }: {
   readonly rows: readonly NfseRow[];
   readonly initialSelected: readonly string[];
@@ -30,6 +90,8 @@ export function NfseIssueForm({
   readonly outcomes: readonly NfseIssueOutcome[] | null;
   readonly onSubmit: (role: FiscalRecipientRole, chargeIds: readonly string[]) => void;
   readonly onClose?: () => void;
+  readonly onRecheck?: () => void;
+  readonly onRetry?: () => void;
 }) {
   const [role, setRole] = useState<FiscalRecipientRole | null>(null);
   const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set(initialSelected));
@@ -96,20 +158,7 @@ export function NfseIssueForm({
     </div>
   );
 
-  const results = outcomes ? (
-    <ul aria-live="polite" style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 4 }}>
-      {outcomes.map((outcome) => {
-        const row = rows.find((item) => item.chargeId === outcome.chargeId);
-        return (
-          <li key={outcome.chargeId} role={outcome.ok ? "status" : "alert"} className={outcome.ok ? "pat-banner pat-banner--info" : "pat-banner pat-banner--error"} style={{ margin: 0 }}>
-            <span>
-              <b>{row?.service ?? "Serviço"}:</b> {outcome.text}
-            </span>
-          </li>
-        );
-      })}
-    </ul>
-  ) : null;
+  const results = outcomes ? <NfseIssueResults rows={rows} outcomes={outcomes} busy={busy} onRecheck={onRecheck} onRetry={onRetry} /> : null;
 
   const sendButton = (
     <button type="button" className="pat-btn pat-btn--primary" disabled={!canSend} onClick={() => role && onSubmit(role, chosen.map((row) => row.chargeId))}>
@@ -174,5 +223,7 @@ export function NfseIssueForm({
 /** Frase do resultado de um pedido aceito: a situação que o SERVIDOR gravou (nunca "emitida" por conta própria). */
 export function acceptedText(status: keyof typeof FISCAL_SITUATION): string {
   if (status === "CONFIRMED") return "a prefeitura já confirmou: nota emitida.";
+  // Repetição de um pedido antigo: o servidor devolve a nota daquele pedido, que já se encerrou.
+  if (status === "CANCELLED" || status === "REJECTED") return `a nota deste pedido já está registrada e encerrada — ${FISCAL_SITUATION[status].label.toLocaleLowerCase("pt-BR")}.`;
   return `pedido aceito — ${FISCAL_SITUATION[status].label.toLocaleLowerCase("pt-BR")}. A prefeitura confirma depois.`;
 }
