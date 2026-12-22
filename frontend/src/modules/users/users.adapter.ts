@@ -410,7 +410,7 @@ export const USER_REASON_FEEDBACK: Record<string, UserSubmitFeedback> = {
   role_not_assignable: {
     reason: "role_not_assignable",
     field: "roles",
-    message: "Só o administrador da organização pode dar este perfil.",
+    message: "Você não pode dar este perfil. Peça ao administrador da organização.",
   },
   user_role_required: {
     reason: "user_role_required",

@@ -200,8 +200,8 @@ async function seedReadyRelease(client: BootstrapClient, suffix: string, opts: S
       VALUES (${tenant.id}::uuid, ${proc.id}::uuid, 1, 'STATUS_CHANGE', ${'{"from":null,"to":"IN_REMOVAL"}'}::jsonb, now(), ${custodyPrev}, ${custodyHash})
     `;
     const [release] = await tx.$queryRaw<Array<{ id: string }>>`
-      INSERT INTO impound_releases (tenant_id, process_id, kind, status, recipient_name, authority_approved_by, authority_approved_at)
-      VALUES (${tenant.id}::uuid, ${proc.id}::uuid, 'STANDARD', 'AUTHORIZED', 'Quem Retira', gen_random_uuid(), now())
+      INSERT INTO impound_releases (tenant_id, process_id, kind, status, recipient_name, recipient_phone, recipient_street, authority_approved_by, authority_approved_at)
+      VALUES (${tenant.id}::uuid, ${proc.id}::uuid, 'STANDARD', 'AUTHORIZED', 'Quem Retira', '11987654321', 'Rua Um', gen_random_uuid(), now())
       RETURNING id
     `;
     if (opts.unsettledRemoval) {

@@ -16,6 +16,8 @@ import { NAVIGATION_REGISTRY } from "../src/modules/navigation/navigation.regist
 const PUBLIC_OR_REDIRECT_ROUTES = new Set([
   "/login",
   "/change-password",
+  "/accept-invitation", // B-USUARIO-CONVITE-EMAIL F4: página pública do link do e-mail, sem sessão (como /login)
+  "/reset-password", // B-USUARIO-CONVITE-EMAIL F4: idem, recuperação de senha
   "/select-context",
   "/patios",
   "/finance/charges",

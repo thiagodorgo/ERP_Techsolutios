@@ -282,7 +282,7 @@ if (!connectionString) {
       prepare: seedSettlement,
     },
     {
-      id: "13",
+      id: "14",
       label: "POST settlement-receipt reverse",
       method: "POST",
       okStatus: 201,
@@ -318,6 +318,14 @@ if (!connectionString) {
       okStatus: 200,
       reason: "process_not_found",
       path: (p) => `/api/v1/impound-processes/${p}/entry-charge-options`,
+    },
+    {
+      id: "13",
+      label: "GET settlement-receipts",
+      method: "GET",
+      okStatus: 200,
+      reason: "process_not_found",
+      path: (p) => `/api/v1/impound-processes/${p}/settlement-receipts`,
     },
   ];
 

@@ -34,6 +34,7 @@ import {
 } from "../store/core-saas.store.js";
 import {
   TENANT_ADMIN_ROLE,
+  assertRoleAssignmentWithinHierarchy,
   assertSelfChangeAllowed,
   assertTenantAdminAssignmentAllowed,
   lastTenantAdminError,
@@ -214,6 +215,7 @@ export class CoreSaasRegistry {
     );
 
     assertTenantAdminAssignmentAllowed({ actorRoles: actor?.roles, currentRoles: [], nextRoles: roles });
+    assertRoleAssignmentWithinHierarchy({ actorRoles: actor?.roles, currentRoles: [], nextRoles: roles });
 
     // B-USERS-ACESSO-SEG (S6, ajuste 9 da crítica) — espelho do índice único (tenant_id, email) do
     // caminho Prisma: e-mail repetido na MESMA organização → 409, nada é gravado. Outra organização
@@ -262,6 +264,7 @@ export class CoreSaasRegistry {
     actor: AuthenticatedActor,
   ): GrantedUserAccess {
     if (input.tenantId !== actor.tenantId) throw accessDeniedAcrossTenants();
+    assertRoleAssignmentWithinHierarchy({ actorRoles: actor.roles, currentRoles: [], nextRoles: ["field_technician"] });
     throw new CoreSaasError(
       404,
       "NOT_FOUND",
@@ -354,6 +357,7 @@ export class CoreSaasRegistry {
     });
 
     assertTenantAdminAssignmentAllowed({ actorRoles: actor?.roles, currentRoles: user.roles, nextRoles: hasRoles ? roles : undefined });
+    assertRoleAssignmentWithinHierarchy({ actorRoles: actor?.roles, currentRoles: user.roles, nextRoles: hasRoles ? roles : undefined });
 
     if (removesActiveTenantAdmin(current, next)) {
       const otherActiveAdmins = this.store

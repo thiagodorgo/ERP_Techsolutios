@@ -343,6 +343,8 @@ if (!connectionString) {
     assert.equal(read.status, 200);
     assert.equal(read.body.data.reversal.reason, REASON);
     assert.deepEqual(Object.keys(read.body.data.reversal).sort(), ["reason", "reversedAt", "reversedByName"]);
+    const list = await call(w.org, "GET", `/impound-processes/${p}/settlement-receipts`);
+    assert.equal(list.body.data[0].reversedAt, read.body.data.reversal.reversedAt, "a lista marca o recibo estornado");
     const audit = await rows(`SELECT metadata FROM audit_logs WHERE tenant_id = $1::uuid AND action = 'charging.settlement_reversed'`, w.tenantId);
     assert.equal(audit.length, 1);
     assert.equal(JSON.stringify(audit).includes(REASON), false, "o motivo não vai para a auditoria");

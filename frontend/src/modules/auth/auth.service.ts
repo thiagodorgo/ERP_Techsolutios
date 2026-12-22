@@ -6,6 +6,7 @@ import {
   loginWithJwt,
   logoutWithJwt,
   PasswordChangeError,
+  postAccountLink,
   refreshWithJwt,
   startForcedEnrollment,
   verifySecondFactorWithJwt,
@@ -144,3 +145,13 @@ async function refreshStoredSession(): Promise<AuthSession> {
 }
 
 export { clearStoredAuthSession, getStoredAuthSession, getStoredToken, setStoredAuthSession };
+
+// B-USUARIO-CONVITE-EMAIL (F4) — as duas portas públicas do link do e-mail. Cada página chama a SUA rota: o convite cria a
+// senha (`/accept-invitation`), a recuperação troca a senha (`/reset-password`). Nenhuma sessão é criada aqui.
+export function acceptInvitation(token: string, password: string): Promise<void> {
+  return postAccountLink("/auth/invitations/accept", token, password);
+}
+
+export function completePasswordRecovery(token: string, password: string): Promise<void> {
+  return postAccountLink("/auth/password-recovery/complete", token, password);
+}

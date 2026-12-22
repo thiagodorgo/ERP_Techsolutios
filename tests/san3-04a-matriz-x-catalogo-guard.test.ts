@@ -673,7 +673,7 @@ const ORFAS_ESPERADAS = [
   "audit:read",
   // B-FROTA-COMPRAS (b): `purchase_orders:read` SAIU das órfãs — a porta genérica de aprovações a compara
   // (canReadApprovalEntity, approval.service.ts: pendência de pedido só para quem lê pedidos).
-  "purchase_orders:create",
+  // B-FROTA-COMPRAS c1: `purchase_orders:create` SAIU das órfãs — a rota POST /purchase-orders a compara.
   "field_operator:read",
   "field_operator:action",
   "logistics:read",
@@ -711,7 +711,7 @@ function walkTs(dir: string, acc: string[] = []): string[] {
   return acc;
 }
 
-test("[órfãs] as 27 chaves que nenhuma rota compara são exatamente as nomeadas — órfã nova ou órfã que ganhou rota move o número COM nome", () => {
+test("[órfãs] as 26 chaves que nenhuma rota compara são exatamente as nomeadas — órfã nova ou órfã que ganhou rota move o número COM nome", () => {
   const files = walkTs(SRC_DIR)
     .map((f) => f.split("\\").join("/"))
     .filter((f) =>

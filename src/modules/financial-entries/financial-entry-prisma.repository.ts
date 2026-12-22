@@ -18,6 +18,8 @@ import type {
 } from "./financial-entry.types.js";
 import {
   duplicatePaymentError,
+  accountInactiveError,
+  currencyMismatchError,
   invalidAccountReferenceError,
   periodClosedError,
   toAggregateItem,
@@ -36,6 +38,17 @@ export class PrismaFinancialEntryRepository implements FinancialEntryRepository,
 
   async create(input: CreateFinancialEntryInput): Promise<FinancialEntry> {
     try {
+      if (input.reserveAccount) {
+        const accounts = await this.client.$queryRaw<Array<{ id: string; is_active: boolean; currency: string }>>(Prisma.sql`
+          SELECT id, is_active, currency FROM financial_accounts
+          WHERE tenant_id = ${input.tenantId}::uuid AND id = ${input.accountId}::uuid
+          FOR UPDATE
+        `);
+        const account = accounts[0];
+        if (!account) throw invalidAccountReferenceError();
+        if (!account.is_active) throw accountInactiveError();
+        if (account.currency !== input.currency) throw currencyMismatchError();
+      }
       const record = await this.client.financialEntry.create({
         data: {
           tenant_id: input.tenantId,

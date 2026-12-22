@@ -6,6 +6,7 @@ import {
   adaptAuctionEventSummary,
   adaptAuctionFunnel,
   adaptAuctionFunnelProcessList,
+  adaptAuctionReleasedList,
   adaptAuctionLotList,
   adaptAuctionView,
   auctionActionErrorMessage,
@@ -18,6 +19,7 @@ import type {
   AuctionEventListItem,
   AuctionEventSummary,
   AuctionFunnelProcessRow,
+  AuctionReleasedRow,
   AuctionFunnelSummary,
   AuctionLotRow,
   AuctionView,
@@ -378,4 +380,23 @@ export async function listAuctionFunnelProcesses(
   if (filters.withoutAuctionLot) query.set("without_auction_lot", "true");
   const response = await apiRequest<unknown>(`/impound-processes?${query.toString()}`, context);
   return adaptAuctionFunnelProcessList(response, Date.now());
+}
+
+// B-FECHA-PATIO-QR-LEILAO (06L) — GET /impound-processes?queue=auction&status=AUCTION_CLOSED (impound:read): os veículos
+// "Liberados por leilão", paginados NO SERVIDOR (limit/offset), da entrada mais recente. Mock → vazio honesto (D-007).
+export const AUCTION_RELEASED_PAGE_SIZE = 20;
+
+export async function listAuctionReleasedProcesses(
+  context: AuctionApiContext,
+  filters: { page: number },
+): Promise<{ items: AuctionReleasedRow[]; total: number }> {
+  if (isMockMode()) return { items: [], total: 0 };
+  const query = new URLSearchParams({ queue: "auction" });
+  query.set("status", "AUCTION_CLOSED");
+  query.set("limit", String(AUCTION_RELEASED_PAGE_SIZE));
+  query.set("offset", String(Math.max(0, filters.page - 1) * AUCTION_RELEASED_PAGE_SIZE));
+  query.set("sort_by", "entered_at");
+  query.set("sort_dir", "desc");
+  const response = await apiRequest<unknown>(`/impound-processes?${query.toString()}`, context);
+  return adaptAuctionReleasedList(response, Date.now());
 }

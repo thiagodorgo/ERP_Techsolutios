@@ -11,6 +11,7 @@ import type {
   AuctionEventStatus,
   AuctionEventSummary,
   AuctionFunnelProcessRow,
+  AuctionReleasedRow,
   AuctionFunnelSummary,
   AuctionLotRow,
   AuctionOutcome,
@@ -718,6 +719,49 @@ export function adaptAuctionFunnelProcessList(response: unknown, nowMs: number):
   const items = (readArray(payload?.items) ?? [])
     .map((raw) => adaptAuctionFunnelProcessRow(raw, nowMs))
     .filter((row): row is AuctionFunnelProcessRow => Boolean(row));
+  const pagination = readRecord(payload?.pagination);
+  return { items, total: readCount(pagination, "total") ?? readCount(payload, "total") ?? items.length };
+}
+
+// B-FECHA-PATIO-QR-LEILAO (06L) — a lista "Liberados por leilão" (GET /impound-processes?queue=auction&status=AUCTION_CLOSED).
+// Só o que a tela mostra: nenhum campo de proprietário é lido (dado pessoal fica no dossiê).
+export function adaptAuctionReleasedRow(input: unknown, nowMs: number): AuctionReleasedRow | null {
+  const item = readRecord(input);
+  if (!item) return null;
+  const id = readString(item, ["id"]);
+  if (!id) return null;
+  const plate = readString(item, ["vehiclePlate", "vehicle_plate"]) ?? null;
+  const unidentified = item.vehicleUnidentified === true || item.vehicle_unidentified === true;
+  const brandModelColor = [
+    readString(item, ["vehicleBrand", "vehicle_brand"]),
+    readString(item, ["vehicleModel", "vehicle_model"]),
+    readString(item, ["vehicleColor", "vehicle_color"]),
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const enteredAt = readString(item, ["enteredAt", "entered_at"]) ?? null;
+  const days = enteredAt ? Math.max(0, Math.floor((nowMs - new Date(enteredAt).getTime()) / 86400000)) : null;
+  const event = readRecord(item.activeAuctionEvent ?? item.active_auction_event);
+  const sectorUop = [readString(item, ["branchName", "branch_name"]), readString(item, ["uopName", "uop_name"])].filter(Boolean).join(" · ");
+  return {
+    id,
+    plate,
+    sealNumber: readString(item, ["sealNumber", "seal_number"]) ?? null,
+    vehicleLabel: brandModelColor || (unidentified ? "Não identificado" : "Sem dados do veículo"),
+    auctionEventName: event ? readString(event, ["name"]) ?? null : null,
+    enteredAt,
+    daysInYard: days !== null && Number.isFinite(days) ? days : null,
+    originAuthority: readString(item, ["originAuthority", "origin_authority"]) ?? "",
+    statusLabel: readString(item, ["statusLabel", "status_label"]) ?? "",
+    sectorUop: sectorUop || null,
+  };
+}
+
+export function adaptAuctionReleasedList(response: unknown, nowMs: number): { items: AuctionReleasedRow[]; total: number } {
+  const payload = readRecord(response);
+  const items = (readArray(payload?.items) ?? [])
+    .map((raw) => adaptAuctionReleasedRow(raw, nowMs))
+    .filter((row): row is AuctionReleasedRow => Boolean(row));
   const pagination = readRecord(payload?.pagination);
   return { items, total: readCount(pagination, "total") ?? readCount(payload, "total") ?? items.length };
 }

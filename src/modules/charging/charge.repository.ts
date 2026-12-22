@@ -35,6 +35,7 @@ import {
   type SettlementChargePort,
   type ChargeLockedYardScope,
   type SettlementProcessRef,
+  type SettlementReceiptListItem,
   type SettlementReceiptSources,
   type SettlementUnitRunner,
   type SettleProcessInput,
@@ -952,6 +953,22 @@ export class InMemoryManualSettlementStore implements ManualSettlementStore {
     return this.rows.find((row) => row.tenantId === tenantId && row.id === settlementId);
   }
 
+  async listByProcess(tenantId: string, processId: string): Promise<readonly SettlementReceiptListItem[]> {
+    const rows = this.rows
+      .filter((row) => row.tenantId === tenantId && row.processId === processId)
+      .sort((a, b) => b.paidAt.getTime() - a.paidAt.getTime() || (a.id < b.id ? 1 : -1));
+    return Promise.all(
+      rows.map(async (row) => ({
+        id: row.id,
+        paidAt: row.paidAt,
+        amount: row.amount,
+        currency: row.receipt.currency,
+        paymentMethod: row.paymentMethod,
+        reversedAt: (await this.reversals?.findBySettlement(tenantId, row.id))?.occurredAt ?? null,
+      })),
+    );
+  }
+
   reset(): void {
     this.rows.length = 0;
   }
@@ -1026,6 +1043,7 @@ export function createMemorySettlementUnitRunner(
     findSettlementById: (tenantId, settlementId) => settlements.findById(tenantId, settlementId),
     peekReversal: (tenantId, actorUserId, clientActionId) => reversals.findByAction(tenantId, actorUserId, clientActionId),
     findReversalBySettlement: (tenantId, settlementId) => reversals.findBySettlement(tenantId, settlementId),
+    listSettlementsByProcess: (tenantId, processId) => settlements.listByProcess(tenantId, processId),
   };
 }
 

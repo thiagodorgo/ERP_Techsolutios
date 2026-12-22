@@ -10,6 +10,7 @@ import type {
   ProcessCharge,
   RegisterEntryCompositionResult,
   SettleResult,
+  SettlementReceiptListItem,
 } from "./charge.types.js";
 
 // Labels PT-BR (neutralidade white-label: "pátio/autoridade/órgão", NUNCA termo de público-alvo/"polícia").
@@ -186,6 +187,18 @@ export function toManualSettlementReceiptDetailDto(
     reversal: reversal
       ? { reversedAt: reversal.occurredAt.toISOString(), reversedByName, reason: reversal.reason }
       : null,
+  };
+}
+
+// B-LEG-M03-04d — linha da lista de recibos do processo. Allowlist fechada de 6 chaves (B-LEG-M03-08a: `reversedAt`), campo a campo.
+export function toSettlementReceiptListItemDto(item: SettlementReceiptListItem) {
+  return {
+    id: item.id,
+    paidAt: item.paidAt.toISOString(),
+    amount: item.amount,
+    currency: item.currency,
+    paymentMethod: item.paymentMethod, // SETTLEMENT_LIST_ALLOWLIST
+    reversedAt: item.reversedAt ? item.reversedAt.toISOString() : null,
   };
 }
 

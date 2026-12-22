@@ -48,10 +48,18 @@ export type IssuingLetterhead = {
   };
 };
 
+// F3 (B-FECHA-CADASTROS-USUARIO) — o setor é uma filial tipada (M12 pergunta 1 = A): `kind` separa Filial, Setor e UOP.
+export type BranchKind = "FILIAL" | "SETOR" | "UOP";
+
+export const BRANCH_KINDS: readonly BranchKind[] = ["FILIAL", "SETOR", "UOP"];
+
 export type BranchItem = {
   readonly id: string;
   readonly name: string;
   readonly code: string;
+  readonly kind: BranchKind;
+  /** Filial-mãe (setor) ou setor-mãe (UOP); `null` na filial. */
+  readonly parentBranchId: string | null;
   readonly status: BranchStatus;
   /** B-LEG-M12-11b — id do anexo com o logo (gerenciado pelas rotas de logo; nunca editável no form). */
   readonly logoAttachmentId: string | null;
@@ -81,6 +89,8 @@ export type BranchActiveFilter = "all" | "active" | "inactive";
 export type BranchesFilters = {
   readonly search: string;
   readonly isActive: BranchActiveFilter;
+  /** F3 — tipo pedido ao servidor (`kind`); sem ele o servidor devolve todos os tipos. */
+  readonly kind?: BranchKind;
   // Janela de busca (parâmetro `limit` do backend); ordenação/paginação são client-side.
   readonly limit?: number;
 };
@@ -97,6 +107,9 @@ export type BranchesApiContext = {
 export type BranchCreatePayload = {
   readonly name: string;
   readonly code: string;
+  /** F3 — só `SETOR` é cadastrado pela tela (UOP pede setor e pátio e fica para o fluxo de UOP). */
+  readonly kind?: BranchKind;
+  readonly parentBranchId?: string;
 } & Partial<BranchCompanyFields>;
 
 // Atualização — `code` é IMUTÁVEL (fica fora do payload na edição; input desabilitado com

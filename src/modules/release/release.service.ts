@@ -6,8 +6,9 @@ import { reconcileRemovalToExit } from "../charging/charge.accrual.service.js";
 import { buildPrismaChargeTermItemsReader, createMemoryChargeTermItemsReader } from "../charging/charge.term-items.js";
 import type { AccrueProcessResult, ReleaseChargeState } from "../charging/charge.types.js";
 import type { ImpoundRepository } from "../impound/impound.repository.js";
+import type { ImpoundProcess } from "../impound/impound.types.js";
 import { getMemoryImpoundRepositoryForTests } from "../impound/impound.service.js";
-import { resolveTransition } from "../impound/impound.transitions.js";
+import { resolveTransition, type ReleaseForRepairStartGateInput } from "../impound/impound.transitions.js";
 import type { CanonicalValue } from "../impound/impound.types.js";
 import type { PrismaClient } from "@prisma/client";
 import { canAccessScopedResource, resolveActorAccessScope, type EffectiveUserAccessScope, type UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
@@ -24,6 +25,7 @@ import { RlsPrismaPartyRepository } from "../parties/party-prisma.repository.js"
 import { RlsPrismaImpoundRepository } from "../impound/impound-prisma.repository.js";
 import { getMemoryYardRepositoryForTests } from "../yard/yard.service.js";
 import { buildPartySnapshot, createMemoryProcessPartyService } from "../parties/process-party.service.js";
+import { authorizationUntilIso } from "../provider-vehicles/provider-vehicle-authorization-day.js";
 import { InMemoryReleaseRepository, type ReleaseRepository } from "./release.repository.js";
 import { RELEASE_PERMISSIONS } from "./release.routes.js";
 import { isAutomaticallyManagedReleaseRequirement } from "./release-document-requirements.js";
@@ -36,8 +38,10 @@ import {
 } from "./release-legacy-billed-period.js";
 import {
   ReleaseError,
+  type CarrierCheckView,
   type ImpoundRelease,
   type InvoiceRecipientRole,
+  type RecipientContactFields,
   type RecipientRelationship,
   type ReleasePartiesPort,
   type ReleaseRequirementCheck,
@@ -50,18 +54,25 @@ import {
   maskAuthorityReference,
   optionalString,
   parseAuthorityReference,
+  isRecipientPhone,
+  RECIPIENT_CONTACT_MAX,
+  parseCarrierPlate,
   parseInvoiceRecipientRole,
   parseOptionalUuid,
   parseRecipientDocument,
   parseRecipientName,
+  parseRecipientContacts,
   parseRecipientRelationship,
+  parseReleaseDateInformed,
   parseRepairDeadline,
   parseRequiredUuid,
   parseRequirementCode,
   parseSatisfied,
+  parseTransport,
 } from "./release.validators.js";
 
 type RawRecord = Record<string, unknown>;
+type ReleaseForRepairCarrierFlags = Pick<ReleaseForRepairStartGateInput, "carrierNotRegistered" | "carrierAuthorizationMissing" | "carrierAuthorizationExpired">;
 
 // B-LEG-M09-05 — validação local do contrato de revogação (release.validators.ts está FORA do escopo 05a).
 // Motivo e referência do ato são obrigatórios; campos longos demais são 400.
@@ -112,6 +123,10 @@ const LEGALITY_ONLY_CONSUME_GATE = {
   requirementUnmet: false,
   authorityMissing: false,
   recipientMissing: false,
+  carrierNotRegistered: false,
+  carrierAuthorizationMissing: false,
+  carrierAuthorizationExpired: false,
+  recipientContactMissing: false,
 } as const;
 
 export class ReleaseService {
@@ -181,13 +196,17 @@ export class ReleaseService {
     return this.readLegacyBilledPeriod(actor.tenantId, normalizedId);
   }
 
-  private async assertWriteScope(scope: EffectiveUserAccessScope, actor: { tenantId: string }, processId: string): Promise<void> {
+  // B-LEG-M01-06a: devolve o processo além de assertar — setTransport/carrier-check precisam do
+  // yardId para o fuso do pátio (validação de data e resolução do transportador). Chamadores
+  // anteriores ignoram o retorno.
+  private async assertWriteScope(scope: EffectiveUserAccessScope, actor: { tenantId: string }, processId: string): Promise<ImpoundProcess> {
     const normalizedId = parseRequiredUuid(processId, "processId");
     const process = await this.impound.findProcessById(actor.tenantId, normalizedId);
     if (!process) {
       throw new ReleaseError(404, "RELEASE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
     this.assertScopedToProcess(scope, { yardId: process.yardId, authorityId: process.profileId });
+    return process;
   }
 
   async getTerm(actor: { tenantId: string; userId: string; permissions: readonly string[] }, processId: string): Promise<ReleaseTerm> {
@@ -256,7 +275,7 @@ export class ReleaseService {
       issuer: { legalName: legalParty?.displayName ?? "", document: issuerDocument, configured: Boolean(legalParty) },
       letterhead: { source: branch ? "BRANCH" : "YARD", branchId: branch?.id ?? null, hasLogo: Boolean(branch?.logoAttachmentId), address, phone: source.phone ?? "", email: branch ? branch.companyEmail ?? "" : yard.email ?? "" },
       vehicle: { enteredDate: entered ? new Intl.DateTimeFormat("pt-BR", { timeZone: zone, day: "2-digit", month: "2-digit", year: "numeric" }).format(entered) : "", enteredTime: entered ? new Intl.DateTimeFormat("pt-BR", { timeZone: zone, hour: "2-digit", minute: "2-digit", hour12: false }).format(entered) : "", origin: process.originAuthority, removalDocumentNumber: process.removalDocumentNumber ?? "", typeName: vehicleType?.name ?? "", plate: process.vehiclePlate ?? "", brand: process.vehicleBrand ?? "", model: process.vehicleModel ?? "", color: process.vehicleColor ?? "", chassis: process.vehicleChassis ?? "", renavam: process.vehicleRenavam ?? "", ownerName: process.ownerName ?? "", ownerDocument },
-      recipient: { name: view.release.recipientName ?? "", document: view.release.recipientDocument ?? "", documentKind: recipientParty?.documentType === "FOREIGN" ? "FOREIGN" : "CPF_CNPJ", phone: recipientParty?.contacts.find((contact) => contact.kind === "PHONE" && contact.isCurrent)?.phone ?? "" },
+      recipient: { name: view.release.recipientName ?? "", document: view.release.recipientDocument ?? "", documentKind: recipientParty?.documentType === "FOREIGN" ? "FOREIGN" : "CPF_CNPJ", phone: recipientParty?.contacts.find((contact) => contact.kind === "PHONE" && contact.isCurrent)?.phone ?? view.release.recipientPhone ?? "" },
       yard: { addressLine: yard.address, neighborhood: yard.addressNeighborhood ?? "", cityState: city && state ? `${city} - ${state}` : city || state, city },
       amount: { receivedTotal: view.release.settledTotal ?? "", paidAt: settlement?.occurredAt.toISOString() ?? null, releasedAt: view.release.releasedAt?.toISOString() ?? null },
       charges,
@@ -328,6 +347,40 @@ export class ReleaseService {
       relationship = "THIRD_PARTY";
     }
     return { recipientName: party.displayName, recipientDocument: party.documentKey, recipientRelationship: relationship, recipientPartyId, invoiceRecipientRole };
+  }
+
+  // B-LEG-M01-06a — contato de quem retira (T-09/T-10), usado por setRecipient e pelo dossiê de reparo; o start padrão
+  // não grava contato. Com pessoa escolhida, o retrato sai dos contatos CORRENTES dela (PHONE e ADDRESS) e o corpo
+  // explícito vence campo a campo. Contato do cadastro que não cabe na coluna ou não é telefone válido fica de fora: o
+  // gate cobra o campo, em vez de o ato falhar. changedParty: a pessoa mudou, então o que ela não tem é apagado (null).
+  private async resolveRecipientContacts(
+    tenantId: string,
+    explicit: RecipientContactFields,
+    partyId: string | undefined,
+    changedParty: boolean,
+  ): Promise<RecipientContactFields> {
+    if (!partyId) return explicit;
+    const party = await this.parties!.findParty(tenantId, partyId);
+    const current = (kind: "PHONE" | "ADDRESS") => party?.contacts.find((contact) => contact.isCurrent && contact.kind === kind);
+    const phone = current("PHONE")?.phone;
+    const address = current("ADDRESS");
+    const fromParty: RecipientContactFields = {
+      recipientPhone: isRecipientPhone(phone) ? phone : undefined,
+      recipientPostalCode: address?.postalCode,
+      recipientStreet: address?.street,
+      recipientNumber: address?.number,
+      recipientComplement: address?.complement,
+      recipientNeighborhood: address?.neighborhood,
+      recipientCity: address?.city,
+      recipientState: address?.state,
+    };
+    return Object.fromEntries(
+      (Object.keys(RECIPIENT_CONTACT_MAX) as Array<keyof RecipientContactFields>).map((field) => {
+        const value = fromParty[field];
+        const fits = value && value.length <= RECIPIENT_CONTACT_MAX[field] ? value : undefined;
+        return [field, explicit[field] ?? fits ?? (changedParty ? null : undefined)];
+      }),
+    );
   }
 
   // GET /impound-processes/:id/release — a liberação EM CURSO + checklist (impound:read).
@@ -431,14 +484,111 @@ export class ReleaseService {
   // POST /impound-processes/:id/release/recipient — quem retira (release:process).
   async setRecipient(actor: { tenantId: string; userId?: string }, processId: string, body: RawRecord): Promise<ImpoundRelease> {
     const scope = await this.requireScope(actor);
-    await this.assertWriteScope(scope, actor, processId);
+    const process = await this.assertWriteScope(scope, actor, processId);
     const view = await this.resolveActiveReleaseView(actor, processId);
+    // O corpo inteiro é validado antes: resolveRecipientFields pode registrar o terceiro no processo.
+    const explicit = parseRecipientContacts(body);
+    const releaseDateInformed = await this.resolveReleaseDateInformed(actor.tenantId, process.yardId, body);
+    const fields = await this.resolveRecipientFields(actor, view.release.processId, body);
+    const partyId = fields.recipientPartyId;
     return this.repository.setRecipient({
       tenantId: actor.tenantId,
       releaseId: view.release.id,
-      ...(await this.resolveRecipientFields(actor, view.release.processId, body)),
+      ...fields,
+      ...(await this.resolveRecipientContacts(actor.tenantId, explicit, partyId, partyId !== view.release.recipientPartyId)),
+      releaseDateInformed,
       actorId: actor.userId,
     });
+  }
+
+  // POST /impound-processes/:id/release/transport — modo de transporte + placa do transportador (release:process).
+  // B-LEG-M01-06a (§1 item 3, T-01): sobrescreve a declaração enquanto a liberação está ativa e devolve a situação do
+  // transportador; a trava é do consume. Ordem do precedente de setRecipient: escopo e processo PRIMEIRO (404 uniforme),
+  // depois o corpo. findLatestReleaseByProcess acha também a liberação COMPLETED, para o 409 release_completed.
+  async setTransport(
+    actor: { tenantId: string; userId?: string },
+    processId: string,
+    body: RawRecord,
+  ): Promise<{ readonly release: ImpoundRelease; readonly carrierCheck: CarrierCheckView | null }> {
+    const scope = await this.requireScope(actor);
+    const process = await this.assertWriteScope(scope, actor, processId);
+    const latest = await this.repository.findLatestReleaseByProcess(actor.tenantId, process.id);
+    if (!latest) {
+      throw new ReleaseError(404, "RELEASE_NOT_FOUND", "release_not_found", "No release in progress for this process.");
+    }
+    const { transportMode, carrierPlate } = parseTransport(body);
+    if (!transportMode) {
+      throw new ReleaseError(400, "RELEASE_INVALID", "invalid_transport_mode", "transport_mode is required.");
+    }
+    const release = await this.repository.setTransport({
+      tenantId: actor.tenantId,
+      releaseId: latest.id,
+      transportMode,
+      carrierPlate: carrierPlate ?? null,
+      actorId: actor.userId,
+    });
+    const carrierCheck = transportMode === "THIRD_PARTY"
+      ? await this.checkCarrier(actor.tenantId, process.yardId, carrierPlate!)
+      : null;
+    return { release, carrierCheck };
+  }
+
+  // As 3 flags de transportador do gate, iguais no consume e na saída para reparo (P-06-1=A). Só THIRD_PARTY exige
+  // cadastro; sem placa (defensivo: rota e CHECK do banco já barram) conta como não cadastrado.
+  private async resolveCarrierFlags(
+    release: ImpoundRelease,
+    yardId: string | undefined,
+    occurredAt: Date,
+  ): Promise<ReleaseForRepairCarrierFlags> {
+    const none = { carrierNotRegistered: false, carrierAuthorizationMissing: false, carrierAuthorizationExpired: false };
+    if (release.transportMode !== "THIRD_PARTY") return none;
+    if (!release.carrierPlate) return { ...none, carrierNotRegistered: true };
+    const zone = await this.resolveProcessTimezone(release.tenantId, yardId);
+    const carrier = await this.repository.findAuthorizedCarrier(release.tenantId, release.carrierPlate, occurredAt, zone);
+    return {
+      carrierNotRegistered: carrier.denial === "not_registered",
+      carrierAuthorizationMissing: carrier.denial === "authorization_missing",
+      carrierAuthorizationExpired: carrier.denial === "authorization_expired",
+    };
+  }
+
+  private async resolveReleaseDateInformed(tenantId: string, yardId: string | undefined, body: RawRecord): Promise<Date | undefined> {
+    const value = body.release_date_informed ?? body.releaseDateInformed;
+    return value === undefined ? undefined : parseReleaseDateInformed(value, new Date(), await this.resolveProcessTimezone(tenantId, yardId));
+  }
+
+  private async checkCarrier(tenantId: string, yardId: string | undefined, plate: string): Promise<CarrierCheckView> {
+    const zone = await this.resolveProcessTimezone(tenantId, yardId);
+    const resolution = await this.repository.findAuthorizedCarrier(tenantId, plate, new Date(), zone);
+    return {
+      registered: resolution.registered,
+      authorized: resolution.authorized,
+      authorizedUntil: resolution.authorizedUntil ? authorizationUntilIso(resolution.authorizedUntil) : null,
+      reason: resolution.denial,
+    };
+  }
+
+  // Fuso do pátio do processo para validação de data (parseReleaseDateInformed) e resolução do
+  // transportador (findAuthorizedCarrier). Sem pátio ou sem leitor de pátios: America/Sao_Paulo —
+  // mesmo fallback do consume sob lock (E3(b)).
+  private async resolveProcessTimezone(tenantId: string, yardId: string | null | undefined): Promise<string> {
+    const yard = yardId && this.termReaders ? await this.termReaders.yards.findYardById(tenantId, yardId) : undefined;
+    return yard?.timezone ?? "America/Sao_Paulo";
+  }
+
+  // GET /impound-processes/:id/release/carrier-check?plate=… — consulta o transportador autorizado
+  // (release:process). B-LEG-M01-06a (T-02): escopo e processo PRIMEIRO (404 uniforme anti-oráculo:
+  // não revela placa/validade/existência fora do pátio do ator). A busca é tenant-scoped (tenant do
+  // ator + withTenantRls); a placa da query NUNCA escolhe o tenant (A8). Não exige liberação em
+  // curso (decisão de dev): a consulta serve ao preenchimento do transporte do processo.
+  async carrierCheck(actor: { tenantId: string; userId?: string }, processId: string, query: RawRecord): Promise<CarrierCheckView> {
+    const scope = await this.requireScope(actor);
+    const process = await this.assertWriteScope(scope, actor, processId);
+    const plate = parseCarrierPlate(query.plate);
+    if (!plate) {
+      throw new ReleaseError(400, "RELEASE_INVALID", "invalid_carrier_plate", "carrier_plate must be 7 alphanumeric characters (Brazilian plate format).");
+    }
+    return this.checkCarrier(actor.tenantId, process.yardId, plate);
   }
 
   // POST /impound-processes/:id/release/checks — marca UM requisito do checklist (release:process).
@@ -561,9 +711,18 @@ export class ReleaseService {
     const authorityMissing = view.release.authorityApprovedAt === undefined;
     const recipientMissing = !view.release.recipientName;
 
-    // resolveTransition = portão 1 (RELEASE_IN_PROGRESS→RELEASED) + guardReleaseGate (PURA; 5 reasons distintos).
+    // B-LEG-M01-06a (R2): o gate do carrier vive no SERVIÇO — o guard puro não lê transport_mode. CONVENIADO/NULL
+    // injetam false nas duas flags; THIRD_PARTY resolve o cadastro pelo MESMO método do carrier-check
+    // (findAuthorizedCarrier, mesmo tenant e fuso do pátio) — o consume recusa third-party irregular mesmo sem
+    // carrier-check chamado (A4/CA-04), e a revogação que correr entre aqui e o efeito é re-verificada sob
+    // FOR UPDATE dentro de consumeReleaseAtomic (E3, mesmos reasons em RELEASE_GUARD_FAILED).
+    const carrierFlags = await this.resolveCarrierFlags(view.release, process.yardId, occurredAt);
+    // A6 (EM-M01-06a OPÇÃO A): telefone e rua do recebedor são exigidos em TODO consume — não só em third-party.
+    const recipientContactMissing = !view.release.recipientPhone || !view.release.recipientStreet;
+
+    // resolveTransition = portão 1 (RELEASE_IN_PROGRESS→RELEASED) + guardReleaseGate (PURA; reasons distintos).
     const decision = resolveTransition(process, "RELEASED", {
-      releaseGate: { reconciliationPending, chargesMissing, noChargesPosted, debtsUnsettled, requirementUnmet, authorityMissing, recipientMissing },
+      releaseGate: { reconciliationPending, chargesMissing, noChargesPosted, debtsUnsettled, requirementUnmet, authorityMissing, recipientMissing, ...carrierFlags, recipientContactMissing },
     });
 
     const settledTotal = consumeChargeState.settledTotal;
@@ -623,12 +782,19 @@ export class ReleaseService {
         throw new ReleaseError(409, "RELEASE_TRANSITION_INVALID", "invalid_transition", `Cannot start a repair release from status ${process.status}.`);
       }
       const repairDeadline = parseRepairDeadline(body.repair_deadline ?? body.repairDeadline);
+      const transport = parseTransport(body);
+      const explicit = parseRecipientContacts(body);
+      const releaseDateInformed = await this.resolveReleaseDateInformed(actor.tenantId, process.yardId, body);
+      const fields = await this.resolveRecipientFields(actor, normalizedId, body);
       const view = await this.repository.startForRepairDossier({
         tenantId: actor.tenantId,
         processId: normalizedId,
         expectedStatus: "ACTIVE_CUSTODY",
         repairDeadline,
-        ...(await this.resolveRecipientFields(actor, normalizedId, body)),
+        ...transport,
+        releaseDateInformed,
+        ...fields,
+        ...(await this.resolveRecipientContacts(actor.tenantId, explicit, fields.recipientPartyId, false)),
         actorId: actor.userId,
       });
       return { view, transitioned: false };
@@ -644,8 +810,15 @@ export class ReleaseService {
     const repairDeadlineValid = existing.release.repairDeadline !== undefined;
     const authorityMissing = existing.release.authorityApprovedAt === undefined;
     const recipientMissing = !existing.release.recipientName;
+    // B-LEG-M01-06a (P-06-1=A, C3 passo 7): paridade de carrier com o consume — mesma resolução do serviço
+    // (findAuthorizedCarrier, mesmo tenant e fuso do pátio); CONVENIADO/NULL não exigem cadastro (A14). A
+    // revogação que correr entre aqui e o efeito é re-verificada sob FOR UPDATE dentro de exitForRepairAtomic
+    // (E3 espelho, mesmos reasons em RELEASE_GUARD_FAILED — T-19/M15). recipientContactMissing NÃO se aplica
+    // à saída para reparo (só ao consume — A6/T-10).
+    const occurredAt = new Date();
+    const carrierFlags = await this.resolveCarrierFlags(existing.release, process.yardId, occurredAt);
     const decision = resolveTransition(process, "RELEASED_FOR_REPAIR", {
-      releaseForRepair: { repairDeadlineValid, authorityMissing, recipientMissing },
+      releaseForRepair: { repairDeadlineValid, authorityMissing, recipientMissing, ...carrierFlags },
     });
     const view = await this.repository.exitForRepairAtomic({
       tenantId: actor.tenantId,
@@ -653,7 +826,7 @@ export class ReleaseService {
       releaseId: existing.release.id,
       expectedFrom: decision.from,
       actorId: actor.userId,
-      occurredAt: new Date(),
+      occurredAt,
     });
     return { view, transitioned: true };
   }

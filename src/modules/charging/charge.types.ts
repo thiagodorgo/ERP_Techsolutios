@@ -641,6 +641,8 @@ export interface ManualSettlementStore {
   insert(input: InsertManualSettlementInput): Promise<StoredManualSettlement>;
   findByAction(tenantId: string, actorUserId: string, clientActionId: string): Promise<StoredManualSettlement | undefined>;
   findById(tenantId: string, settlementId: string): Promise<StoredManualSettlement | undefined>;
+  /** B-LEG-M03-04d — atos do processo, do mais novo para o mais antigo (`paid_at` desc, `id` desc). */
+  listByProcess(tenantId: string, processId: string): Promise<readonly SettlementReceiptListItem[]>;
 }
 
 /** B-LEG-M03-08a — o estorno de um ato, como está gravado (impound_settlement_reversals, só-inserção). */
@@ -688,6 +690,16 @@ export type ManualSettlementReceiptDetail = {
   readonly reversal: StoredSettlementReversal | null;
 };
 
+/** B-LEG-M03-04d — item da lista de recibos: só o que a tela mostra na linha (sem organização, ator ou snapshot). */
+export type SettlementReceiptListItem = {
+  readonly id: string;
+  readonly paidAt: Date;
+  readonly amount: string;
+  readonly currency: string;
+  readonly paymentMethod: string;
+  readonly reversedAt: Date | null; // B-LEG-M03-08a — quando o ato foi estornado; nulo enquanto vale
+};
+
 /**
  * Contexto da unidade do ato: as peças financeiras compartilhadas (títulos/lançamentos/cheques + guard de
  * período in-tx), o ledger ligado ao MESMO tx e o depósito do ato. `findProcessForUpdate` trava o processo
@@ -727,6 +739,8 @@ export interface SettlementUnitRunner {
   /** B-LEG-M03-08a — leituras do estorno FORA da unidade (repetição, disputa e leitura do recibo). */
   peekReversal(tenantId: string, actorUserId: string, clientActionId: string): Promise<StoredSettlementReversal | undefined>;
   findReversalBySettlement(tenantId: string, settlementId: string): Promise<StoredSettlementReversal | undefined>;
+  /** B-LEG-M03-04d — leitura tenant-scoped dos atos de um processo, para a lista de recibos. */
+  listSettlementsByProcess(tenantId: string, processId: string): Promise<readonly SettlementReceiptListItem[]>;
 }
 
 export type SettlementUnitResolver = () => Promise<SettlementUnitRunner>;

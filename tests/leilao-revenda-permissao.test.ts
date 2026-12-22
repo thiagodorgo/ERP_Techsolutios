@@ -16,6 +16,7 @@ import { getMemoryPriceTableRepositoryForTests, resetPriceTableRuntimeForTests }
 import { getMemoryReleaseRepositoryForTests, resetReleaseRuntimeForTests } from "../src/modules/release/release.service.js";
 import { getMemoryTariffRepositoryForTests, resetTariffRuntimeForTests } from "../src/modules/tariffs/tariff.service.js";
 import { getMemoryYardRepositoryForTests, resetYardRuntimeForTests } from "../src/modules/yard/yard.service.js";
+import { getMemoryUserAccessScopeStoreForTests } from "../src/modules/core-saas/services/user-access-scope.service.js";
 
 type HttpResult = { status: number; reason?: string; body: Record<string, unknown> };
 type Resale = { tenantId: string; processId: string; custodySeq: number };
@@ -136,12 +137,15 @@ test("RV21 · resgate e relote exigem custody_seq inteiro e não gravam quando i
 test("RV14/RV15 · GET entrega o marcador; relote invalida o resgate formado sobre a leitura anterior", async () => {
   const ctx = await seedResale();
   await withApp(async (baseUrl) => {
-    const reading = await call(baseUrl, getPath(ctx.processId), { method: "GET", headers: headers(ctx.tenantId, "manager") });
+    // B-LEG-M06-05a: o GET aplica o alcance do ator (G-01); o leitor recebe alcance explícito da organização.
+    const reader = randomUUID();
+    await getMemoryUserAccessScopeStoreForTests().replace({ tenantId: ctx.tenantId, userId: reader, actorUserId: reader, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] });
+    const reading = await call(baseUrl, getPath(ctx.processId), { method: "GET", headers: { ...headers(ctx.tenantId, "manager"), "x-user-id": reader } });
     const readingData = reading.body.data as Record<string, unknown>;
     assert.deepEqual({ http: reading.status, pendente: readingData.resalePending, seq: readingData.custodySeq }, { http: 200, pendente: true, seq: ctx.custodySeq });
     const relot = await call(baseUrl, relotPath(ctx.processId), { headers: headers(ctx.tenantId, "manager"), body: { round_number: 3, custody_seq: ctx.custodySeq } });
     const stale = await call(baseUrl, reclaimPath(ctx.processId), { headers: headers(ctx.tenantId, "manager"), body: { reason: "Dono apresentou documentos", custody_seq: ctx.custodySeq } });
-    const after = await call(baseUrl, getPath(ctx.processId), { method: "GET", headers: headers(ctx.tenantId, "manager") });
+    const after = await call(baseUrl, getPath(ctx.processId), { method: "GET", headers: { ...headers(ctx.tenantId, "manager"), "x-user-id": reader } });
     const afterData = after.body.data as Record<string, unknown>;
     assert.deepEqual({ relot: relot.status, stale: [stale.status, stale.reason], pendenteDepois: afterData.resalePending, seqAvancou: Number(afterData.custodySeq) > ctx.custodySeq }, { relot: 200, stale: [409, "auction_reading_stale"], pendenteDepois: false, seqAvancou: true });
   });

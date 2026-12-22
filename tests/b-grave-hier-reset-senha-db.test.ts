@@ -980,7 +980,7 @@ if (!connectionString) {
     assert.deepEqual(await vinculos(h, [home.tenantId, peer.tenantId]), beforeVinculos, "TA-05: vinculos e eventos");
   });
 
-  test("TA-06 senha contorno par plantado: finance + concessao cria em X o par do tenant_admin de Y e pede o reset -> 403, a senha de Y nao muda e nenhuma sessao de Y cai", async () => {
+  test("TA-06 senha contorno par plantado: finance + concessao nao da acesso (403, nada gravado); gestor de unidade cria em X o par do tenant_admin de Y e pede o reset -> 403, a senha de Y nao muda e nenhuma sessao de Y cai", async () => {
     const h = await harness();
     const suffix = `ta06-${Date.now()}-${Math.random().toString(16).slice(2)}`;
     const emailVitima = `vitima-${suffix}@example.test`;
@@ -1016,7 +1016,30 @@ if (!connectionString) {
 
     await armarPar(h, y);
 
-    const actor = await actorOf(h, x, "finance", ["users.manage"]);
+    // B2-SOMA (D-DONO-2212-SO-ADMIN-E-GESTOR-CRIAM-USUARIO): `finance` com concessão nem chega a plantar o par.
+    const semPosicao = await actorOf(h, x, "finance", ["users.manage"]);
+    const fotoDosPatios = () =>
+      Promise.all(
+        [x.tenantId, y.tenantId].map(async (tenantId) => ({
+          usuarios: await h.admin.user.findMany({ where: { tenant_id: tenantId }, select: { id: true, updated_at: true }, orderBy: { id: "asc" } }),
+          papeis: await h.admin.userRoleAssignment.findMany({ where: { tenant_id: tenantId }, select: { id: true }, orderBy: { id: "asc" } }),
+          credenciais: await h.admin.localAuthCredential.count({ where: { tenant_id: tenantId } }),
+          vinculos: await h.admin.authIdentityLink.count({ where: { tenant_id: tenantId } }),
+          criacoes: await h.admin.userCreationLog.count({ where: { tenant_id: tenantId } }),
+          auditorias: await h.admin.auditLog.count({ where: { tenant_id: tenantId, action: { startsWith: "user." } } }),
+        })),
+      );
+    const antesDaRecusa = await fotoDosPatios();
+    const recusada = await call(h, GRANT_PATH, {
+      headers: semPosicao.headers,
+      body: { name: "Par recusado", email: emailVitima },
+    });
+
+    assert.equal(recusada.status, 403, `TA-06: finance com concessao nao da acesso: ${recusada.status}: ${recusada.text}`);
+    assert.equal(recusada.body.error?.reason, "role_not_assignable", "TA-06: motivo da recusa do dar acesso");
+    assert.deepEqual(await fotoDosPatios(), antesDaRecusa, "TA-06: recusa do dar acesso nao grava nada em X nem em Y");
+
+    const actor = await actorOf(h, x, "legacy_unit_manager", ["users.manage"]);
 
     // O contorno A-953-02: pela rota do "dar acesso" o atacante planta em X o par da MESMA identidade
     // do administrador de Y. A montagem é a do teste C3 da sonda `j806-cl-953-sonda-db.test.ts`, que o
@@ -1485,6 +1508,26 @@ if (!connectionString) {
 
       await assertRecusaHierarquia(response, "TA-13(f): supervisor de patio + Gestao de usuarios nao alcancam");
       assertSameSnapshot(await snapshot(h, org.tenantId, alvo.userId), before, "TA-13(f)");
+    }
+  });
+
+  // EMENDA B2-SOMA — a soma de perfis entra só na guarda de dar perfil; a régua dos resets não mudou.
+  test("TA-14 senha com perfil legado somado segue sem alcance: 403 e alvo intacto", async () => {
+    const h = await harness();
+
+    for (const [tag, papeis] of [
+      ["ta14a", ["legacy_unit_manager", "legacy_yard_operator"]],
+      ["ta14b", ["operator", "legacy_complement_manage_users"]],
+    ] as const) {
+      const org = await newOrg(h, tag, `${tag}-${Date.now()}@example.test`, "SenhaAlvoTA14!", { roleKey: "viewer" });
+      const alvo = await alvoArmado(h, org, ["legacy_yard_operator"]);
+      const actor = await atorComPapeis(h, org, papeis, { peloPerfil: ["users.manage"] });
+      const before = await snapshot(h, org.tenantId, alvo.userId);
+
+      const response = await call(h, routeOf(alvo.userId), { headers: actor.headers, body: {} });
+
+      await assertRecusaHierarquia(response, `TA-14 ${papeis.join("+")}`);
+      assertSameSnapshot(await snapshot(h, org.tenantId, alvo.userId), before, `TA-14 ${papeis.join("+")}`);
     }
   });
 }

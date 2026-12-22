@@ -220,6 +220,7 @@ test("consumação com quem retira por pessoa: comprovante persiste e a cadeia N
     const release = createMemoryReleaseService();
     const charge = createMemoryChargeService();
     await release.start(who, processId, { recipient_party_id: owner.party.id, invoice_recipient: "OWNER" });
+    await release.setRecipient(who, processId, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
     await quitFull(charge, tenantId, processId, who);
     await release.approve(who, processId, { authority_reference: "OFICIO-2026-0042" });
     const consumed = await release.consume(who, processId);

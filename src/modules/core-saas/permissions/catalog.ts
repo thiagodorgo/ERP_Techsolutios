@@ -68,6 +68,9 @@ export const PERMISSION_CATALOG = [
   "legacy_import:read_holds",
   "legacy_import:read_reconciliation",
   "legacy_import:write",
+  // B-LEG-M14-14 (D-DONO-1812-PERMISSOES-LEGADO, decisoes-dono.md:2000) — o administrador da
+  // organização executa a carga do legado na própria organização. Nasce bloqueada para super_admin e platform_admin.
+  "legacy_import:run",
   // B-GRV-MIGRACAO-MIDIA — envio da virada (banco e mídia) por link temporário multipart (decisoes-dono.md:1742).
   // Nasce BLOQUEADA para super_admin e platform_admin (LEGACY_MEDIA_UPLOAD_ADMIN_BORN_BLOCKED); só tenant_admin a
   // recebe, por inserção nominal; a rota exige também requireRole("tenant_admin").
@@ -229,6 +232,10 @@ export const PERMISSION_CATALOG = [
   // B-LEG-M06-09 (F1) — envio de lote ao leiloeiro. Por papel só tenant_admin, manager e os gestores/supervisor do
   // legado (B-PERM-LEILAO-ENVIO-ADMIN, decisoes-dono.md:1963); fora de DEFAULT_ADMIN_PERMISSIONS (plataforma nunca).
   "auction:send_lot",
+  // B-LEG-M06-05a (decisoes-dono.md:1129, ideia 5 de :1140) — corrigir a autorização de retirada do arrematante.
+  // Chave INDIVIDUAL: nasce no catálogo e na tabela de permissões com ZERO grants (nenhum papel, perfil ou
+  // composição a herda, nem os três admins); só concessão individual vigente e explícita, deny prevalece.
+  "auction:pickup_authorization_revoke",
   // Ω-VID PR-04 (D-Ω-VID-01) — merge manual de ThirdPartyVehicleIdentity: fundir 2 identidades de veículo de
   // terceiro (irreversível na prática — move ImpoundProcess.identity_id + marca a origem MERGED). EIXO PRÓPRIO,
   // NÃO coberto por impound:update (mesmo padrão de release:approve/auction:appraise: ato de peso maior que
@@ -299,6 +306,9 @@ export const PERMISSION_CATALOG = [
   "cycle_counts:create",
   "purchase_orders:read",
   "purchase_orders:create",
+  "purchase_orders:update",
+  "purchase_orders:receive",
+  "purchase_orders:approve",
   // B-FROTA-COMPRAS fatia (b) — cotação de compra (ler, criar/editar/enviar, decidir). Nascem BLOQUEADAS: fora de
   // DEFAULT_ADMIN_PERMISSIONS (PURCHASE_QUOTE_BORN_BLOCKED) e sem grão por papel; só concessão explícita por pessoa.
   "purchase_quotes:read",
@@ -544,17 +554,26 @@ export const PURCHASE_QUOTE_BORN_BLOCKED: ReadonlySet<Permission> = new Set<Perm
   "purchase_quotes:approve",
 ]);
 
+export const PURCHASE_ORDER_BORN_BLOCKED: ReadonlySet<Permission> = new Set<Permission>([
+  "purchase_orders:update",
+  "purchase_orders:receive",
+  "purchase_orders:approve",
+]);
+
 export const DEFAULT_ADMIN_PERMISSIONS: Permission[] = PERMISSION_CATALOG.filter(
   (key) =>
     !(DELEGATED_ONLY_PERMISSIONS as readonly string[]).includes(key) &&
     key !== "legacy_import:write" &&
+    key !== "legacy_import:run" &&
     !LEGACY_MEDIA_UPLOAD_ADMIN_BORN_BLOCKED.has(key) &&
     !M01_ADMIN_BORN_BLOCKED.has(key) &&
     key !== "damages:approve_discount" &&
     key !== "mobile:tow:intake" &&
     key !== "auction:send_lot" &&
+    key !== "auction:pickup_authorization_revoke" &&
     key !== "suppliers:workshop" &&
-    !PURCHASE_QUOTE_BORN_BLOCKED.has(key),
+    !PURCHASE_QUOTE_BORN_BLOCKED.has(key) &&
+    !PURCHASE_ORDER_BORN_BLOCKED.has(key),
 );
 
 function withoutFleetScreenPermissions(permissions: readonly Permission[]): Permission[] {
@@ -779,13 +798,18 @@ function withTenantAdminAuctionSendLot(permissions: readonly Permission[]): Perm
   return insertAfter(permissions, "auction:send_lot", "auction:reclaim");
 }
 
+function withTenantAdminPurchaseOrderApprove(permissions: readonly Permission[]): Permission[] {
+  return insertAfter(permissions, "purchase_orders:approve", "purchase_orders:create");
+}
+
 // B-GRV-MIGRACAO-MIDIA — `legacy_import:media_upload` sai de DEFAULT_ADMIN_PERMISSIONS (born-block) e volta SÓ para
 // tenant_admin por inserção nominal logo após `legacy_import:write` (decisoes-dono.md:1742).
 // B-J4-FINANCEIRO-DIA — no trem de 20/12 (D-DONO-2012-ESTORNO-PAPEL-MISTO), `financial_entries:reverse` volta a ser
 // herdada de DEFAULT_ADMIN_PERMISSIONS (na posição do catálogo, logo após `financial_entries:update`) e o portão de
 // fonte do B-SEG-PERM (ADMIN_POST_MARK_WITHDRAWN) a retira de super_admin e platform_admin; tenant_admin conserva.
-const TENANT_ADMIN_PERMISSIONS = withTenantAdminAuctionSendLot(
+const TENANT_ADMIN_PERMISSIONS = withTenantAdminPurchaseOrderApprove(withTenantAdminAuctionSendLot(
   insertAfter(
+    insertAfter(
       insertAfter(
         insertAfter(
           withoutPresentationAdminKeys(
@@ -800,7 +824,10 @@ const TENANT_ADMIN_PERMISSIONS = withTenantAdminAuctionSendLot(
       "legacy_import:media_upload",
       "legacy_import:write",
     ),
-);
+    "legacy_import:run",
+    "legacy_import:write",
+  ),
+));
 
 // Distribuição aprovada das 4 chaves (PLANO/M05.md:330-352, R-1866): 28 pares não-administradores + tenant_admin
 // (decisao do dono M05-08 = A, decisoes-dono.md:1393) — 32 pares ao todo. super_admin/platform_admin seguem bloqueados.
@@ -972,7 +999,7 @@ export type AdminExplicitGrant = {
   decisionRef: string;
 };
 
-const ADMIN_GRANT_REF_REGEX = /^decisoes-dono\.md:(1186|1206|1216|1393|1608|1648-1658|1742|1963|1970|2027|2169|2201-2202)$/;
+const ADMIN_GRANT_REF_REGEX = /^decisoes-dono\.md:(1186|1206|1216|1393|1608|1648-1658|1742|1963|1970|2000|2027|2169|2193|2201-2202)$/;
 
 export const ADMIN_EXPLICIT_GRANTS: readonly AdminExplicitGrant[] = [
   { permission: "payouts:read", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1186" },
@@ -995,10 +1022,12 @@ export const ADMIN_EXPLICIT_GRANTS: readonly AdminExplicitGrant[] = [
   { permission: "screen:reports.processMovements", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:1648-1658" },
   { permission: "screen:reports.removals", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:1648-1658" },
   { permission: "legacy_import:write", roles: ["tenant_admin", "platform_admin"], decisionRef: "decisoes-dono.md:1608" },
+  { permission: "legacy_import:run", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:2000" },
   { permission: "screen:registry.authorityCredentials", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:2169" },
   { permission: "screen:registry.providerVehicles", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:1970" },
   { permission: "auction:send_lot", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1963" },
   { permission: "damages:approve_discount", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:2027" },
+  { permission: "purchase_orders:approve", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:2193" },
   // D-DONO-2012-ADMIN-TELAS-CADASTRO (decisoes-dono.md:2201-2202, 20/12): "sim, libera para os três administradores".
   { permission: "screen:registry.costCenters", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:2201-2202" },
   { permission: "screen:registry.financialClassifications", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:2201-2202" },
@@ -1242,6 +1271,8 @@ export const ROLE_PERMISSIONS = {
     // Reports (RBAC_MATRIX "Reports and analytics" dá escopo de relatório a todos os papéis).
     "purchase_orders:read",
     "purchase_orders:create",
+    "purchase_orders:update",
+    "purchase_orders:receive",
     "reports:read",
     SCREEN_REPORTS_PROCESS_MOVEMENTS,
     "screen:reports.removals",
@@ -1543,6 +1574,7 @@ export const ROLE_PERMISSIONS = {
     // de requisição×aprovação. Reports (escopo de relatório a todos os papéis).
     "purchase_orders:read",
     "purchase_orders:create",
+    "purchase_orders:update",
     "reports:read",
     SCREEN_REPORTS_PROCESS_MOVEMENTS,
     SCREEN_REPORTS_REMOVALS,
@@ -1626,6 +1658,7 @@ export const ROLE_PERMISSIONS = {
     // PR-SCALE-1 — Pedidos de Compra: finance consulta (RBAC_MATRIX "Purchasing"=budget-check) → só read;
     // Reports (finance-scoped).
     "purchase_orders:read",
+    "purchase_orders:approve",
     "reports:read",
     "reports:money:read",
     "reports:export",
@@ -1705,6 +1738,7 @@ export const ROLE_PERMISSIONS = {
     // → read+create; Reports (inventory-scoped).
     "purchase_orders:read",
     "purchase_orders:create",
+    "purchase_orders:receive",
     "reports:read",
     "os.read",
     "notifications:read",

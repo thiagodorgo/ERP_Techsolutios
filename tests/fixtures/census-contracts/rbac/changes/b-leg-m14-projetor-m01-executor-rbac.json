@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "b-leg-m14-projetor-m01-executor-rbac",
+  "reason": "D-DONO-1812-PERMISSOES-LEGADO: administrador da organização executa a carga somente com a chave efetiva.",
+  "decisionRef": "D-DONO-1812-PERMISSOES-LEGADO",
+  "operations": [
+    {
+      "kind": "grant",
+      "role": "tenant_admin",
+      "permission": "legacy_import:run",
+      "after": "legacy_import:write"
+    },
+    {
+      "kind": "catalog-only",
+      "key": "legacy_import:run",
+      "after": "legacy_import:write"
+    }
+  ]
+}

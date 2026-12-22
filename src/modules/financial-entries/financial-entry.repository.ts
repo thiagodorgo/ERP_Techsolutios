@@ -248,6 +248,10 @@ export class InMemoryFinancialEntryRepository implements FinancialEntryRepositor
     return entry;
   }
 
+  async hasAnyEntries(tenantId: string, accountId: string): Promise<boolean> {
+    return [...this.entries.values()].some((entry) => entry.tenantId === tenantId && entry.accountId === accountId);
+  }
+
   async list(input: ListFinancialEntryInput): Promise<ListFinancialEntryResult> {
     const filtered = this.sorted()
       .filter((entry) => entry.tenantId === input.tenantId)

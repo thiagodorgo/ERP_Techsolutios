@@ -87,11 +87,15 @@ const CHAVES_DE_APRESENTACAO = ["presentation:read", "presentation:manage", "pre
 // B-FROTA-SEG (CA-01): as 8 telas de Frota também nascem FORA da herança dos administradores (governo por
 // acesso nominal). Seguem catalogadas (catalog-only), mas super_admin/platform_admin/tenant_admin não as herdam.
 const CHAVES_M01 = ["impound:hold", "impound:void", "release:revert"];
+// B-LEG-M06-05a (DONO) — a chave individual da correção da autorização de retirada: cadastrada no catálogo, fora de TODO
+// papel (inclusive os três administradores) e fora do censo de grants; só concessão individual vigente a entrega.
+const CHAVE_INDIVIDUAL_RETIRADA = "auction:pickup_authorization_revoke";
 const CHAVES_ADMIN_BLOQUEADAS = [
   ...CHAVES_DE_APRESENTACAO,
   ...FLEET_SCREEN_PERMISSION_KEYS,
   "impound:record_entry_inspection",
   "legacy_import:write",
+  "legacy_import:run",
   "financial_entries:reverse",
   // B-LEG-M03-08a — o estorno da quitação do pátio segue a mesma regra: sai de super_admin e platform_admin.
   "charging:reverse_settlement",
@@ -112,12 +116,16 @@ const CHAVES_ADMIN_BLOQUEADAS = [
   "purchase_quotes:read",
   "purchase_quotes:create",
   "purchase_quotes:approve",
+  "purchase_orders:update",
+  "purchase_orders:receive",
+  "purchase_orders:approve",
+  CHAVE_INDIVIDUAL_RETIRADA,
   // B-SEG-PERM-NOVA-BLOQUEADA (decisoes-dono.md:1206) — reverse sai de super_admin e platform_admin (trem 20/12: a chave
   // já está na lista acima, pelo B-J4 #979; uma entrada só, senão a conta de bloqueadas fica com uma a mais).
 ];
 // Trem 20/12: no censo do trem a revogação de reverse vem do evento do B-J4 (#979), que mantém a chave na ordem
 // do catálogo (catalog-only); por isso ela não entra mais na lista "fora da ordem" que o #993 tinha posto.
-const CHAVES_FORA_DA_ORDEM_CATALOGO = [...CHAVES_DE_APRESENTACAO, ...CHAVES_M01];
+const CHAVES_FORA_DA_ORDEM_CATALOGO = [...CHAVES_DE_APRESENTACAO, ...CHAVES_M01, CHAVE_INDIVIDUAL_RETIRADA];
 const CATALOGO_SEM_CHAVES_ADMIN_BLOQUEADAS = PERMISSION_CATALOG.filter(
   (permission) => !CHAVES_ADMIN_BLOQUEADAS.includes(permission),
 );
@@ -133,6 +141,9 @@ test("mantem catalogo de permissoes integro", () => {
     "purchase_quotes:read",
     "purchase_quotes:create",
     "purchase_quotes:approve",
+    "purchase_orders:update",
+    "purchase_orders:receive",
+    "purchase_orders:approve",
     ...FLEET_SCREEN_PERMISSION_KEYS,
     "charging:reverse_settlement", // B-LEG-M03-08a
     "financial_entries:reverse",
@@ -142,6 +153,7 @@ test("mantem catalogo de permissoes integro", () => {
     "legacy_import:write",
     "legacy_import:media_upload",
     "screen:patios:termos:imprimir",
+    "legacy_import:run",
     "fiscal_documents:cancel",
     "fiscal_documents:refresh",
     "fiscal_documents:archive_rejected",
@@ -1479,3 +1491,13 @@ async function closeServer(server: Server): Promise<void> {
     });
   });
 }
+
+test("B-LEG-M06-05a — a chave individual da correção da retirada existe no catálogo e em nenhum papel", () => {
+  assert.equal(PERMISSION_CATALOG.filter((permission) => permission === CHAVE_INDIVIDUAL_RETIRADA).length, 1, "uma chave no catálogo");
+  for (const [role, permissions] of Object.entries(ROLE_PERMISSIONS)) {
+    assert.equal(permissions.includes(CHAVE_INDIVIDUAL_RETIRADA), false, `${role} não recebe a chave por padrão`);
+  }
+  for (const [role, permissions] of Object.entries(RBAC_APROVADO.ROLE_PERMISSIONS as Record<string, readonly string[]>)) {
+    assert.equal(permissions.includes(CHAVE_INDIVIDUAL_RETIRADA), false, `censo ${role} sem a chave`);
+  }
+});

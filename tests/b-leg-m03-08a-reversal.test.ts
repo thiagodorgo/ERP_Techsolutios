@@ -193,6 +193,8 @@ test("estorno: caixa, título e débitos reabertos batem centavo a centavo", asy
   assert.deepEqual(detail.receipt, frozenReceipt, "recibo original intacto");
   assert.equal(detail.reversal?.reason, REASON);
   assert.equal(detail.reversal?.actorUserId, w.who.userId);
+  const [listed] = await w.service.listSettlementReceipts(w.who, w.processId);
+  assert.equal(listed?.reversedAt?.getTime(), detail.reversal?.occurredAt.getTime(), "a lista marca o recibo estornado");
 });
 
 test("estorno: quitação parcial reabre só o que ela pagou", async () => {

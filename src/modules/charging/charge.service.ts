@@ -74,6 +74,7 @@ import {
   type ManualSettlementResult,
   type SettlementReversalResult,
   type SettlementProcessRef,
+  type SettlementReceiptListItem,
   type SettlementReceiptSources,
   type ProcessCharge,
   type CreateChargeWithItemInput,
@@ -838,6 +839,19 @@ export class ChargeService {
     const normalizedSettlementId = parseRequiredUuid(settlementId, "settlementId");
     await this.assertProcessInScope(actor, normalizedProcessId, settlementNotFoundError); // recorte-patio-03r receipt-detail
     return this.readSettlementReceiptInScope(actor, normalizedProcessId, normalizedSettlementId);
+  }
+
+  // B-LEG-M03-04d — GET /impound-processes/:processId/settlement-receipts: os atos de quitação do processo, do mais
+  // novo para o mais antigo. Mesmo portão e mesma unidade de leitura do recibo por id; processo inexistente, de
+  // outra organização ou de pátio fora do recorte dá o mesmo 404. Processo sem ato devolve lista vazia.
+  async listSettlementReceipts(actor: ChargeActorContext, processId: string): Promise<readonly SettlementReceiptListItem[]> {
+    const normalizedProcessId = parseRequiredUuid(processId, "processId");
+    await this.assertProcessInScope(actor, normalizedProcessId); // recorte-patio-03r receipt-list
+    const runner = await this.resolveSettlementUnit();
+    return this.withActorReadUnit(actor, normalizedProcessId, processNotFoundError, async (scope) => {
+      await scope.assertActorInScope();
+      return runner.listSettlementsByProcess(actor.tenantId, normalizedProcessId);
+    });
   }
 
   // Leitura do recibo DEPOIS do portão (cada método de ator chama o portão uma vez; este helper não é de ator).

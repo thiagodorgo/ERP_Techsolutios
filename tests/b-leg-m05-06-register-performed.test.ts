@@ -25,7 +25,7 @@ const MS_PER_DAY = 86_400_000;
 type ProfileShape = { scope: ProfileScope; ownerNotifDays: number; noticeEdictDay: number };
 
 // R-1874 NG-05 — o ATO novo exige um leitor de escopo; aqui concedemos organização inteira (o isolamento entre
-// pátios/organizações é provado no -db T-18). O default do serviço, sem leitor, RECUSA (fail-closed) — provado abaixo.
+// pátios/organizações é provado no -db T-18). Ator SEM concessão é RECUSADO (fail-closed) — provado abaixo.
 const ORG_WIDE_READER: UserAccessScopeReader = {
   async listByUserForTenant() {
     return [{ scope_type: "ORGANIZATION", branch_id: null, yard_id: null, team_id: null, jurisdiction_profile_id: null }];
@@ -248,8 +248,8 @@ test("A-09 404 uniforme: escopo fail-closed, outra organização e inexistente",
   const fact = new Date(Date.now() - 5 * MS_PER_DAY).toISOString();
   const processId = await makeProcess(tenantId, t0, FEDERAL);
 
-  // Sem leitor de escopo (default) ⇒ fail-closed ⇒ 404 (nunca escopo universal).
-  const svcClosed = createMemoryNotificationService();
+  // Leitor explícito SEM concessão ⇒ fail-closed ⇒ 404 (nunca escopo universal). Sem leitor é 503 (F07a).
+  const svcClosed = createMemoryNotificationService({ listByUserForTenant: async () => [] });
   await expectReason(() => svcClosed.registerPerformed(who, processId, { channel: "POSTAL", issued_at: fact, ar_number: "AR1" }), 404, "process_not_found");
 
   // Inexistente ⇒ 404 idêntico.

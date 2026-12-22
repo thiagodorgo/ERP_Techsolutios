@@ -65,6 +65,7 @@ import {
   type ReverseDailyChargesInput,
   type ChargeLockedYardScope,
   type SettlementProcessRef,
+  type SettlementReceiptListItem,
   type SettlementReceiptSources,
   type SettlementUnitContext,
   type SettlementUnitRunner,
@@ -1315,6 +1316,22 @@ export class PrismaManualSettlementStore implements ManualSettlementStore {
     }));
     return mapStoredSettlement(record as unknown as SettlementRecord, lines);
   }
+
+  async listByProcess(tenantId: string, processId: string): Promise<readonly SettlementReceiptListItem[]> {
+    const rows = await this.tx.impoundManualSettlement.findMany({
+      where: { tenant_id: tenantId, process_id: processId }, // SETTLEMENT_LIST_BY_PROCESS
+      orderBy: [{ paid_at: "desc" }, { id: "desc" }],
+      select: { id: true, paid_at: true, amount: true, payment_method: true, receipt_snapshot: true, reversal: { select: { occurred_at: true } } },
+    });
+    return rows.map((row) => ({
+      id: row.id,
+      paidAt: row.paid_at,
+      amount: row.amount.toFixed(2),
+      currency: (row.receipt_snapshot as unknown as ManualSettlementReceipt).currency,
+      paymentMethod: row.payment_method,
+      reversedAt: row.reversal?.occurred_at ?? null,
+    }));
+  }
 }
 
 /** B-LEG-M03-08a — depósito do estorno ligado à tx corrente. P2002 (recibo ou chave de ação) vira o erro-marcador. */
@@ -1427,6 +1444,12 @@ export class PrismaSettlementUnitRunner implements SettlementUnitRunner {
   findReversalBySettlement(tenantId: string, settlementId: string): Promise<StoredSettlementReversal | undefined> {
     return withTenantRls(this.prismaClient, tenantId, (tx) =>
       new PrismaSettlementReversalStore(tx).findBySettlement(tenantId, settlementId),
+    );
+  }
+
+  listSettlementsByProcess(tenantId: string, processId: string): Promise<readonly SettlementReceiptListItem[]> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) =>
+      new PrismaManualSettlementStore(tx).listByProcess(tenantId, processId),
     );
   }
 }
