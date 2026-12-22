@@ -5,10 +5,13 @@
 // Imprime `PORT <n>` ao subir. `GET /estado` conta as fontes abertas, as já fechadas e as respostas interrompidas.
 import { randomBytes } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { Readable } from "node:stream";
+import { crc32 } from "node:zlib";
 
+import { S3Client } from "@aws-sdk/client-s3";
 import express, { type Request, type Response } from "express";
 
 process.env.PORTAL_AUCTIONEER_LINK_SECRET = "test-secret-with-more-than-thirty-two-bytes";
@@ -16,7 +19,7 @@ process.env.PORTAL_AUCTIONEER_LINK_SECRET = "test-secret-with-more-than-thirty-t
 const { sendVerifiedFile, sendVerifiedLogoFile } = await import("../../src/modules/evidence/serve-verified-file.js");
 const { LocalChecklistStorageProvider } = await import("../../src/modules/checklists/storage/local-checklist-storage.provider.js");
 const { S3ChecklistStorageProvider } = await import("../../src/modules/checklists/storage/s3-checklist-storage.provider.js");
-const { LocalAuctionLotArtifactStore } = await import("../../src/modules/auction/auction-lot-artifact-store.js");
+const { LocalAuctionLotArtifactStore, S3AuctionLotArtifactStore } = await import("../../src/modules/auction/auction-lot-artifact-store.js");
 const { createAuctioneerLinkRouter } = await import("../../src/modules/auction/auction-lot-public.routes.js");
 const { issueLotLink } = await import("../../src/modules/auction/auction-lot-link.js");
 const { createPortalApp } = await import("../../src/portal-app.js");
@@ -74,7 +77,7 @@ app.use((_request, response, next) => {
   next();
 });
 app.get("/estado", (_request, response) =>
-  void response.json({ abertas: opened.length, fechadas: opened.filter((source) => source.closed).length, esperando: waiting.length, interrompidas }));
+  void response.json({ abertas: opened.length, fechadas: opened.filter((source) => source.closed).length, esperando: waiting.length, interrompidas, soquetesS3: s3Sockets.size, abortosS3: s3Aborted, pedidosComChecksum }));
 app.get("/libera", (_request, response) => {
   for (const release of waiting.splice(0)) release();
   // A resposta só sai depois de as fontes terem corrido (duas voltas do laço de eventos): se algo cair, cai antes dela.
@@ -108,6 +111,37 @@ app.get("/fonte-falha-no-meio", (_request, response) =>
   void sendVerifiedFile(response, { body: sourceFailingMidway(small, 100_000), fileName: "a.pdf", sizeBytes: small.length }));
 app.get("/logo-lento", (_request, response) =>
   void sendVerifiedLogoFile(response, { body: heldSource(small), fileName: "logo.png", sizeBytes: small.length }, 1024 * 1024));
+
+// ── S3 de mentira NESTA máquina, com o cliente real do SDK: é o SDK que embrulha o corpo para conferir o checksum ─────
+const s3Sockets = new Set<object>();
+let s3Aborted = 0;
+let pedidosComChecksum = 0;
+const checksum = Buffer.alloc(4);
+checksum.writeUInt32BE(crc32(BIG));
+const fakeS3 = createServer((request, response) => {
+  if (request.headers["x-amz-checksum-mode"] === "ENABLED") pedidosComChecksum += 1;
+  response.once("close", () => { if (!response.writableFinished) s3Aborted += 1; });
+  response.writeHead(200, {
+    "Content-Length": BIG.length,
+    "Content-Type": "application/pdf",
+    "x-amz-checksum-type": "FULL_OBJECT",
+    "x-amz-checksum-crc32": request.url?.includes("corrompido") ? "AAAAAA==" : checksum.toString("base64"),
+  });
+  response.end(BIG);
+});
+fakeS3.on("connection", (socket) => {
+  s3Sockets.add(socket);
+  socket.once("close", () => s3Sockets.delete(socket));
+});
+await new Promise<void>((resolve) => fakeS3.listen(0, "127.0.0.1", resolve));
+const s3Config = { region: "us-east-1", endpoint: `http://127.0.0.1:${(fakeS3.address() as AddressInfo).port}`, forcePathStyle: true };
+const s3Keys = { accessKeyId: "teste", secretAccessKey: "teste" };
+const s3Real = new S3ChecklistStorageProvider({ ...s3Config, ...s3Keys, bucket: "b", prefix: "" });
+app.get("/s3/:nome", async (request: Request, response: Response) => {
+  const object = await s3Real.getObject({ storageKey: `org/run/${request.params.nome}` });
+  await sendVerifiedFile(response, { body: track(object.body), fileName: "a.pdf", sizeBytes: object.sizeBytes });
+});
+const s3LotStore = new S3AuctionLotArtifactStore(new S3Client({ ...s3Config, credentials: s3Keys }), "b", "lotes");
 
 // ── a janela entre abrir o arquivo e responder (vistoria e custódia gravam o acesso nesse intervalo) ────────────────
 const s3 = new S3ChecklistStorageProvider(
@@ -156,6 +190,7 @@ const lotRouter = createAuctioneerLinkRouter(
     open: async (input) => {
       if (lotMode === "falha-no-meio") return sourceFailingMidway(small, 100_000);
       if (lotMode === "lenta") return heldSource(small);
+      if (lotMode === "s3") return track(await s3LotStore.open(input));
       return track(await localLotStore.open(input));
     },
     assertPermanentRetention: async () => undefined,

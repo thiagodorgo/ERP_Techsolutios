@@ -17,7 +17,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const FILE_BYTES = 9 + 8 * 1024 * 1024;
 const WAIT_MS = 20_000;
 
-type Estado = { abertas: number; fechadas: number; esperando: number; interrompidas: number };
+type Estado = { abertas: number; fechadas: number; esperando: number; interrompidas: number; soquetesS3: number; abortosS3: number; pedidosComChecksum: number };
 type Contexto = {
   readonly server: ChildServer;
   readonly port: number;
@@ -376,5 +376,42 @@ test("CA-5 lote: a contagem falha e o arquivo aberto é fechado", async () => {
     assert.doesNotMatch(cabeca, /200 OK/);
     await contexto.estado("a fonte fecha", (estado) => estado.fechadas === 1);
     await semQueda(contexto);
+  });
+});
+
+// ── armazenamento S3: cliente real do SDK contra um servidor S3 de mentira na própria máquina ───────────────────────
+
+for (const [nome, method] of [["anexo", "GET"], ["lote", "POST"]] as const) {
+  test(`CA-3 S3 (${nome}): 200 downloads cancelados devolvem as conexões, e o seguinte completa`, async () => {
+    await comServidor(async (contexto) => {
+      const route = nome === "lote" ? await lote(contexto, "s3") : "/s3/grande.pdf";
+      // Levas de 50 = o limite de conexões que o cliente do SDK usa por padrão: uma leva presa barra a seguinte.
+      for (let leva = 1; leva <= 4; leva += 1) {
+        const clientes = Array.from({ length: 50 }, () => new Cliente(contexto.port, method, route));
+        await Promise.all(clientes.map((cliente) => cliente.lerAte(1000)));
+        for (const cliente of clientes) cliente.cortar();
+        await contexto.estado("as conexões com o armazenamento são devolvidas", (estado) =>
+          estado.interrompidas === leva * 50 && estado.soquetesS3 === 0);
+      }
+      const inteiro = await fetch(`http://127.0.0.1:${contexto.port}${route}`, { method });
+      assert.equal((await inteiro.arrayBuffer()).byteLength, FILE_BYTES);
+      await semQueda(contexto);
+    });
+  });
+}
+
+test("CA-4 S3: o download completo não aborta nada, reaproveita a conexão e o checksum continua conferido", async () => {
+  await comServidor(async (contexto) => {
+    for (let vez = 0; vez < 3; vez += 1) {
+      const response = await fetch(`http://127.0.0.1:${contexto.port}/s3/grande.pdf`);
+      assert.equal((await response.arrayBuffer()).byteLength, FILE_BYTES);
+    }
+    const estado = await contexto.estado("as fontes terminam", (lido) => lido.fechadas === 3);
+    assert.deepEqual([estado.abortosS3, estado.soquetesS3, estado.pedidosComChecksum], [0, 1, 3]);
+    assert.doesNotMatch(contexto.server.output(), /file download interrupted/);
+
+    await new Cliente(contexto.port, "GET", "/s3/corrompido.pdf").lerTudo();
+    await semQueda(contexto);
+    assert.match(contexto.server.output(), /"code":"SOURCE_ERROR".*file download interrupted/, "checksum divergente é falha da fonte");
   });
 });

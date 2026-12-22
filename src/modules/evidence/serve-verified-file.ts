@@ -193,6 +193,18 @@ export function containSourceFailure<T extends Readable>(source: T): T {
   return source;
 }
 
+/**
+ * Fonte que veio do S3. O SDK embrulha o corpo para conferir o checksum, e fechar o embrulho NÃO fecha a conexão de
+ * baixo: ela ficaria presa, e o cliente do SDK tem um teto de conexões. Por isso o pedido leva um `abortSignal`, e a
+ * fonte fechada antes do fim o aborta. Fonte lida até o fim não aborta nada: a conexão volta para reaproveitamento.
+ */
+export function releaseConnectionWhenInterrupted<T extends Readable>(source: T, request: AbortController): T {
+  source.once("close", () => {
+    if (!source.readableEnded) request.abort();
+  });
+  return containSourceFailure(source);
+}
+
 /** Só o código do erro: a mensagem do sistema de arquivos e a do S3 trazem caminho, chave e nome do arquivo. */
 function logInterruptedDownload(error: unknown, clientGone: boolean): void {
   if (clientGone) {

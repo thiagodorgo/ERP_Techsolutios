@@ -10,7 +10,7 @@ import {
   type S3ClientConfig,
 } from "@aws-sdk/client-s3";
 
-import { containSourceFailure } from "../../evidence/serve-verified-file.js";
+import { releaseConnectionWhenInterrupted } from "../../evidence/serve-verified-file.js";
 import { assertUploadVerification } from "../../evidence/upload-gate.js";
 import { ChecklistError } from "../checklist.types.js";
 import type {
@@ -33,7 +33,7 @@ export type S3ChecklistStorageProviderConfig = {
 
 type S3ClientLike = {
   send(command: PutObjectCommand): Promise<unknown>;
-  send(command: GetObjectCommand): Promise<{ Body?: unknown; ContentType?: string; ContentLength?: number }>;
+  send(command: GetObjectCommand, options?: { abortSignal?: AbortSignal }): Promise<{ Body?: unknown; ContentType?: string; ContentLength?: number }>;
   send(command: DeleteObjectCommand): Promise<unknown>;
 };
 
@@ -86,12 +86,14 @@ export class S3ChecklistStorageProvider implements ChecklistStorageProvider {
   }
 
   async getObject(input: GetChecklistStorageObjectInput): Promise<ChecklistStorageObject> {
+    const request = new AbortController();
     try {
       const result = await this.client.send(
         new GetObjectCommand({
           Bucket: this.config.bucket,
           Key: input.storageKey,
         }),
+        { abortSignal: request.signal },
       );
 
       if (!result.Body) {
@@ -99,7 +101,7 @@ export class S3ChecklistStorageProvider implements ChecklistStorageProvider {
       }
 
       return {
-        body: await toStorageBody(result.Body),
+        body: await toStorageBody(result.Body, request),
         mimeType: result.ContentType,
         sizeBytes: result.ContentLength,
       };
@@ -146,10 +148,10 @@ function createS3Client(config: S3ChecklistStorageProviderConfig): S3Client {
   return new S3Client(clientConfig);
 }
 
-async function toStorageBody(body: unknown): Promise<Buffer | Readable> {
+async function toStorageBody(body: unknown, request: AbortController): Promise<Buffer | Readable> {
   if (Buffer.isBuffer(body)) return body;
   if (body instanceof Uint8Array) return Buffer.from(body);
-  if (body instanceof Readable) return containSourceFailure(body);
+  if (body instanceof Readable) return releaseConnectionWhenInterrupted(body, request);
   if (typeof body === "string") return Buffer.from(body);
   if (isWebReadableStream(body)) return Buffer.from(await new Response(body).arrayBuffer());
 
