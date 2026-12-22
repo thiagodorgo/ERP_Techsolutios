@@ -22,10 +22,11 @@ import { getMemoryUserAccessScopeStoreForTests } from "../core-saas/services/use
 import { getMemoryYardRepositoryForTests } from "../yard/yard.service.js";
 import type { ReleaseChargeBasis } from "../release/release.types.js";
 import { AUCTION_ELIGIBILITY_REASONS, activeLotEligibilityReason, auctionDateIsPast, auctionReferenceInstant, auctionRestrictionReasons, isAuctionDeadlineReached, isOwnerInitialSatisfied, matchesEventBranch } from "./auction.eligibility.js";
-import { assertSecondPerson, auctionLotVehicleLabel, evaluateScrapEdictGate, findActiveSoldRound, isEdictComplete, isResalePending, isRoundNotNew, isSaleAuthor, LOT_NOT_IN_EVENT_MESSAGE, InMemoryAuctionRepository, type AuctionEventLotRef, type AuctionRepository } from "./auction.repository.js";
+import { auctionLotVehicleLabel, evaluateScrapEdictGate, findActiveSoldRound, isEdictComplete, isResalePending, isRoundNotNew, InMemoryAuctionRepository, type AuctionRepository } from "./auction.repository.js";
 import { InMemoryAuctionEventRepository, type AuctionEventRepository } from "./auction.repository.js";
 import { AUCTION_EVENT_SITUATIONS, AUCTION_EVENT_SORT_FIELDS, AUCTION_EVENT_WINDOWS, type AddLotsBody, type AddLotsResult, type AuctionActorContext, type AuctionEventFields, type AuctionEventListQuery, type AuctionEventRecord, type AuctionEventSituation, type AuctionEventSummary, type AuctionEventWindow, type AuctionLotProcessSnapshot, type EligibleListQuery, type EligibleProcessItem } from "./auction.types.js";
 import { custodyDocumentationGap as resolveCustodyDocumentationGap } from "./auction.custody-documentation.js";
+import { assertSecondPerson, isSaleAuthor, LOT_NOT_IN_EVENT_MESSAGE, type AuctionEventLotRef } from "./auction.repository.js";
 import {
   AuctionError,
   RECYCLABLE_CLASSIFICATIONS,
