@@ -92,7 +92,8 @@ ALTER TABLE "financial_cash_sessions" ADD CONSTRAINT "financial_cash_sessions_cl
       AND "difference_amount" = "counted_amount" - "expected_amount"
       AND ("difference_amount" = 0 OR "difference_justification" IS NOT NULL))
 );
-CREATE UNIQUE INDEX "financial_settlement_batches_tenant_actor_action_active_key" ON "financial_settlement_batches"("tenant_id", "actor_user_id", "client_action_id") WHERE true;
+-- Uma chave de envio por usuário: quem decide a corrida de duas repetições com títulos diferentes.
+CREATE UNIQUE INDEX "financial_settlement_batches_tenant_actor_action_active_key" ON "financial_settlement_batches"("tenant_id", "actor_user_id", "client_action_id");
 CREATE UNIQUE INDEX "financial_cash_sessions_one_open_per_yard_account_key" ON "financial_cash_sessions"("tenant_id", "yard_id", "account_id") WHERE "status" = 'open';
 
 -- Isolamento por organização

@@ -11,13 +11,14 @@ process.env.LOG_LEVEL = "silent";
 
 import { InMemoryChequeRepository } from "../src/modules/cheques/cheque.repository.js";
 import { ChequeService } from "../src/modules/cheques/cheque.service.js";
-import type { EffectiveUserAccessScope } from "../src/modules/core-saas/access-scope/user-access-scope.js";
+import { canAccessRequiredYard, type EffectiveUserAccessScope } from "../src/modules/core-saas/access-scope/user-access-scope.js";
 import { ROLE_PERMISSIONS } from "../src/modules/core-saas/permissions/catalog.js";
 import {
   InMemoryFinancialEntryRepository,
   LEGACY_WITHOUT_YARD,
   accountInactiveError,
   cashSessionRequiredError,
+  yardNotFoundError,
   type FinancialYardAccess,
 } from "../src/modules/financial-entries/financial-entry.repository.js";
 import { FinancialEntryService } from "../src/modules/financial-entries/financial-entry.service.js";
@@ -391,7 +392,9 @@ describe("B-J4 pátio na baixa, no avulso, no extrato e no cheque", () => {
     const w = world();
     const access: FinancialYardAccess = {
       resolveScope: async () => who,
-      yardExists: async (_tenantId, yardId) => yardId === YARD_1 || yardId === YARD_2,
+      assertUsable: async (_actor, yardId) => {
+        if (!canAccessRequiredYard(who, yardId) || ![YARD_1, YARD_2].includes(yardId)) throw yardNotFoundError();
+      },
       linkedYardIds: async (_tenantId, accountId) => accountYards[accountId] ?? [],
       involvedYardIds: async (_tenantId, accountId) => [
         ...new Set([

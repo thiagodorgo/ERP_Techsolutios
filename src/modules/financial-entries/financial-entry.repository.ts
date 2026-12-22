@@ -90,7 +90,8 @@ export const LEGACY_WITHOUT_YARD = "" as const;
  */
 export interface FinancialYardAccess {
   resolveScope(actor: { readonly tenantId: string; readonly userId: string }): Promise<EffectiveUserAccessScope>;
-  yardExists(tenantId: string, yardId: string): Promise<boolean>;
+  /** Pátio inexistente, de outra organização ou fora do alcance do ator: 404 yard_not_found, sempre igual. */
+  assertUsable(actor: { readonly tenantId: string; readonly userId: string }, yardId: string): Promise<void>;
   linkedYardIds(tenantId: string, accountId: string): Promise<readonly string[]>;
   /** Vinculados à conta ∪ carimbados nos lançamentos ativos dela (LEGACY_WITHOUT_YARD quando há lançamento sem pátio). */
   involvedYardIds(tenantId: string, accountId: string): Promise<readonly string[]>;

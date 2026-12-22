@@ -3125,6 +3125,7 @@ model FinancialSettlementBatch {
   cheques             Cheque[]
 
   @@unique([tenant_id, id])
+  @@unique([tenant_id, actor_user_id, client_action_id], map: "financial_settlement_batches_tenant_actor_action_active_key")
   @@index([tenant_id, yard_id, created_at])
   @@map("financial_settlement_batches")
 }

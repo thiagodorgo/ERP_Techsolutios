@@ -201,7 +201,7 @@ if (!connectionString) {
     );
     assert.deepEqual(found.map((row) => row.indexdef), [
       "CREATE UNIQUE INDEX financial_cash_sessions_one_open_per_yard_account_key ON public.financial_cash_sessions USING btree (tenant_id, yard_id, account_id) WHERE (status = 'open'::text)",
-      "CREATE UNIQUE INDEX financial_settlement_batches_tenant_actor_action_active_key ON public.financial_settlement_batches USING btree (tenant_id, actor_user_id, client_action_id) WHERE true",
+      "CREATE UNIQUE INDEX financial_settlement_batches_tenant_actor_action_active_key ON public.financial_settlement_batches USING btree (tenant_id, actor_user_id, client_action_id)",
     ]);
   });
 

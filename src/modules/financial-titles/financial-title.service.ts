@@ -1,6 +1,5 @@
 import { findVisibleSupplierById } from "../suppliers/supplier.service.js";
 import { env } from "../../config/env.js";
-import { canAccessRequiredYard } from "../core-saas/access-scope/user-access-scope.js";
 import { getMemoryFinancialAccountRepositoryForTests } from "../financial-accounts/financial-account.service.js";
 import { getMemoryCostCenterRepositoryForTests, getMemoryFinancialCategoryRepositoryForTests } from "../registry/financial-classifications/index.js";
 import {
@@ -16,7 +15,6 @@ import {
   isFinancialTitleListAggregator,
   invalidAccountReferenceError,
   invalidCostCenterReferenceError,
-  titleYardNotFoundError,
   invalidDocumentTypeReferenceError,
   invalidFinancialCategoryReferenceError,
   invalidOriginCategoryReferenceError,
@@ -225,8 +223,8 @@ export class FinancialTitleService {
     // B-LEG-M04-02c (§3.8) — repositório do histórico na LEITURA (GET …/history, fora da unidade; a
     // gravação é sempre ctx.titleChanges DENTRO dela, na mesma transação da alteração).
     private readonly resolveChangeRepository: () => Promise<FinancialTitleChangeRepository> = createDefaultFinancialTitleChangeRepository,
-    // B-J4 (F1) — o pátio pedido existe na organização e está ao alcance do ator? Só a memória aceita qualquer um.
-    private readonly canUseYard: (actor: FinancialTitleActorContext, yardId: string) => Promise<boolean> = async () => true,
+    // B-J4 (F1) — o pátio pedido existe na organização e está ao alcance do ator, ou 404. Só a memória aceita qualquer um.
+    private readonly assertYardUsable: (actor: FinancialTitleActorContext, yardId: string) => Promise<void> = async () => undefined,
   ) {}
 
   async list(actor: FinancialTitleActorContext, query: RawRecord): Promise<ListFinancialTitleResult> {
@@ -376,9 +374,7 @@ export class FinancialTitleService {
       throw invalidFinancialCategoryReferenceError();
     }
     const yardId = parseOptionalUuid(body.yard_id ?? body.yardId, "yardId");
-    if (yardId !== undefined && !(await this.canUseYard(actor, yardId))) {
-      throw titleYardNotFoundError();
-    }
+    if (yardId !== undefined) await this.assertYardUsable(actor, yardId);
     // B-LEG-M04-02b (§3.6) — origem (categoria kind=ORIGEM ativa e visível) e forma prevista (DocumentType
     // ativo da organização). financial_category_id NÃO muda de regra (histórico continua aceitando qualquer
     // tipo; estreitar quebraria contrato em uso — M12-08/#707).
@@ -1528,6 +1524,6 @@ async function createPrismaFinancialTitleService(): Promise<FinancialTitleServic
     undefined,
     undefined,
     undefined,
-    async (actor, yardId) => canAccessRequiredYard(await yards.resolveScope(actor), yardId) && (await yards.yardExists(actor.tenantId, yardId)),
+    (actor, yardId) => yards.assertUsable(actor, yardId),
   );
 }

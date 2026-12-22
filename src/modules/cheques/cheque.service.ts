@@ -1,12 +1,10 @@
 import { env } from "../../config/env.js";
-import { canAccessRequiredYard } from "../core-saas/access-scope/user-access-scope.js";
 import { getMemoryFinancialAccountRepositoryForTests } from "../financial-accounts/financial-account.service.js";
 import {
   currencyMismatchError,
   periodClosedError as entryPeriodClosedError,
   accountNotLinkedToYardError,
   titleRestoreConflictError,
-  yardNotFoundError,
   type FinancialYardAccess,
 } from "../financial-entries/financial-entry.repository.js";
 import {
@@ -616,8 +614,7 @@ export class ChequeService {
     const linked = await this.yardAccess.linkedYardIds(actor.tenantId, accountId);
     if (requestedYardId === undefined) return linked.length === 1 ? linked[0] : undefined;
     const yardId = requestedYardId.toLowerCase();
-    const visible = canAccessRequiredYard(await this.yardAccess.resolveScope(actor), yardId) && (await this.yardAccess.yardExists(actor.tenantId, yardId));
-    if (!visible) throw yardNotFoundError();
+    await this.yardAccess.assertUsable(actor, yardId);
     if (!linked.includes(yardId)) throw accountNotLinkedToYardError();
     return yardId;
   }

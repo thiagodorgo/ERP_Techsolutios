@@ -4,7 +4,7 @@ import type { PrismaClient } from "@prisma/client";
 import { BUSINESS_TIMEZONE } from "../../config/business-time.js";
 import { setTenantRlsContext, withTenantRls } from "../../database/rls.js";
 import { assertPeriodOpenSharedInTx } from "../financial-titles/financial-title-prisma.repository.js";
-import { resolveActorAccessScope } from "../core-saas/access-scope/user-access-scope.js";
+import { canAccessRequiredYard, resolveActorAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import { resolveCanonicalUserAccessScopes } from "../core-saas/repositories/user-access-scope.repository.js";
 import type {
   AggregateFinancialEntryInput,
@@ -31,6 +31,7 @@ import {
   type FinancialEntryReplayReader,
   type FinancialEntryRepository,
   type FinancialStatementReader,
+  yardNotFoundError,
   type FinancialYardAccess,
 } from "./financial-entry.repository.js";
 
@@ -524,8 +525,12 @@ export class RlsPrismaFinancialYardAccess implements FinancialYardAccess {
       resolveActorAccessScope({ listByUserForTenant: (userId, tenantId) => resolveCanonicalUserAccessScopes(tx, userId, tenantId) }, actor),
     );
   }
-  yardExists(tenantId: string, yardId: string): Promise<boolean> {
-    return withTenantRls(this.prismaClient, tenantId, async (tx) => (await tx.yard.count({ where: { tenant_id: tenantId, id: yardId } })) === 1);
+  async assertUsable(actor: { readonly tenantId: string; readonly userId: string }, yardId: string): Promise<void> {
+    const reachable = canAccessRequiredYard(await this.resolveScope(actor), yardId);
+    const exists =
+      reachable &&
+      (await withTenantRls(this.prismaClient, actor.tenantId, (tx) => tx.yard.count({ where: { tenant_id: actor.tenantId, id: yardId } }))) === 1;
+    if (!exists) throw yardNotFoundError();
   }
   linkedYardIds(tenantId: string, accountId: string): Promise<readonly string[]> {
     return withTenantRls(this.prismaClient, tenantId, (tx) => linkedYardIdsTx(tx, tenantId, accountId));

@@ -58,7 +58,6 @@ import {
   reconciliationStaleError,
   settlementEntryImmutableError,
   titleRestoreConflictError,
-  yardNotFoundError,
   yardRequiredError,
   type AccountReader,
   type FinancialAccountRef,
@@ -1111,9 +1110,7 @@ export class FinancialEntryService {
     const linked = await access.linkedYardIds(actor.tenantId, accountId);
     const yardId = (requestedYardId ?? (linked.length === 1 ? linked[0] : undefined))?.toLowerCase();
     if (yardId === undefined) throw yardRequiredError();
-    if (!canAccessRequiredYard(await access.resolveScope(actor), yardId) || !(await access.yardExists(actor.tenantId, yardId))) {
-      throw yardNotFoundError();
-    }
+    await access.assertUsable(actor, yardId);
     if (!linked.includes(yardId)) throw accountNotLinkedToYardError();
     return yardId;
   }

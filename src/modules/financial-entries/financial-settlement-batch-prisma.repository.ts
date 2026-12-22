@@ -103,12 +103,13 @@ export class PrismaFinancialSettlementBatchUow implements FinancialSettlementBat
 }
 
 function codesOf(error: unknown): readonly string[] {
-  const known = error as {
-    code?: unknown;
-    meta?: { code?: unknown; driverAdapterError?: { cause?: { originalCode?: unknown; code?: unknown } } };
-  } | null;
-  const cause = known?.meta?.driverAdapterError?.cause;
-  return [known?.code, known?.meta?.code, cause?.originalCode, cause?.code].filter((code): code is string => typeof code === "string");
+  // O comando cru traz o código em `cause`; o tipado, em `meta.driverAdapterError.cause`.
+  type Cause = { originalCode?: unknown; code?: unknown };
+  const known = error as { code?: unknown; cause?: Cause; meta?: { code?: unknown; driverAdapterError?: { cause?: Cause } } } | null;
+  const causes = [known?.cause, known?.meta?.driverAdapterError?.cause];
+  return [known?.code, known?.meta?.code, ...causes.flatMap((cause) => [cause?.originalCode, cause?.code])].filter(
+    (code): code is string => typeof code === "string",
+  );
 }
 
 // Transação estourada (Prisma), espera por trava e comando longo (PostgreSQL). Nos três a transação já desfez tudo.
