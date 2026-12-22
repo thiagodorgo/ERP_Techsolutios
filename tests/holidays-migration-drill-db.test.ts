@@ -30,6 +30,7 @@ const TABLE = "holiday_dates";
 const KEYS = ["holidays:read", "holidays:manage"] as const;
 const READ_ROLES = ["super_admin", "tenant_admin", "manager", "operator", "field_dispatcher", "technician", "field_technician", "viewer", "auditor", "finance"] as const;
 const MANAGE_ROLES = ["super_admin", "tenant_admin", "manager", "finance"] as const;
+const GRANTS = { "holidays:read": READ_ROLES, "holidays:manage": MANAGE_ROLES } as const;
 const SCREEN_MIGRATION = "20261202020000_grant_holiday_screen";
 const SCREEN_KEY = "screen:registry.holidays";
 const SCREEN_ROLES = ["super_admin", "tenant_admin", "legacy_consultation", "legacy_management_consultation", "legacy_yard_operator", "legacy_release_operator", "legacy_yard_supervisor", "legacy_unit_manager", "legacy_unit_authority_manager", "legacy_finance"] as const;
@@ -185,10 +186,32 @@ if (!connectionString) {
   test(`${GRANT_MIGRATION}: reaplicar o corpo não duplica nenhuma linha (idempotente)`, async () => {
     const statements = grantBodyStatements();
     assert.ok(statements.length >= 3, `corpo da migração lido: ${statements.length} sentença(s)`);
-    const report = await reapplyOwnRows(await getPrisma(), { permissionKeys: KEYS, statements, roleKeys: READ_ROLES });
+    const report = await reapplyOwnRows(await getPrisma(), { grants: GRANTS, scope: "all", statements });
     assert.ok(report.before.filter((row) => row.kind === "permission").length === KEYS.length, "as permissões existem antes de reaplicar");
     assert.deepEqual(report.lost, [], "reaplicar o corpo não apaga nem reescreve linha dela");
     assert.deepEqual(report.unexpected, [], "reaplicar o corpo não cria linha que ela não deva criar");
+  });
+
+  // A migração não filtra `tenant_id IS NULL`: papel de organização da lista, criado antes do instantâneo, também recebe.
+  test(`${GRANT_MIGRATION}: papel de organização criado antes recebe só as chaves dele; chave a mais ou papel fora da lista acusa`, async () => {
+    const slug = `drill-feriado-${randomUUID()}`;
+    const arrange = [
+      `WITH t AS (INSERT INTO tenants (name, slug) VALUES ('${slug}', '${slug}') RETURNING id)
+       INSERT INTO roles (tenant_id, key, name, scope)
+       SELECT t.id, k, k, 'tenant' FROM t CROSS JOIN unnest(ARRAY['manager', 'operator', 'fora-da-lista']) AS k`,
+    ];
+    const run = async (extra: readonly string[] = []) =>
+      reapplyOwnRows(await getPrisma(), { grants: GRANTS, scope: "all", statements: [...grantBodyStatements(), ...extra], arrange });
+    const grantTo = (role: string, permission: string) =>
+      `INSERT INTO role_permissions (role_id, permission_id)
+       SELECT r.id, p.id FROM roles r JOIN tenants t ON t.id = r.tenant_id CROSS JOIN permissions p
+        WHERE t.slug = '${slug}' AND r.key = '${role}' AND p.key = '${permission}'`;
+
+    const clean = await run();
+    assert.deepEqual([clean.lost, clean.unexpected], [[], []]);
+    assert.ok(clean.after.length >= clean.before.length + 3, "gestor recebe ler e gerir; operador, só ler");
+    assert.deepEqual((await run([grantTo("operator", "holidays:manage")])).unexpected.map((row) => row.permissionKey), ["holidays:manage"], "chave a mais");
+    assert.deepEqual((await run([grantTo("fora-da-lista", "holidays:read")])).unexpected.map((row) => row.permissionKey), ["holidays:read"], "papel fora da lista");
   });
 
   test(`${SCREEN_MIGRATION}: a chave existe e os grants batem com o catálogo`, async () => {
@@ -206,7 +229,7 @@ if (!connectionString) {
   test(`${SCREEN_MIGRATION}: reaplicar o corpo não duplica nenhuma linha (idempotente)`, async () => {
     const statements = screenGrantBodyStatements();
     assert.ok(statements.length >= 2, `corpo da migração lido: ${statements.length} sentença(s)`);
-    const report = await reapplyOwnRows(await getPrisma(), { permissionKeys: [SCREEN_KEY], statements, roleKeys: ["platform_admin", ...SCREEN_ROLES] });
+    const report = await reapplyOwnRows(await getPrisma(), { grants: { [SCREEN_KEY]: ["platform_admin", ...SCREEN_ROLES] }, scope: "global", statements });
     assert.ok(report.before.some((row) => row.kind === "permission"), "a permissão da tela existe antes de reaplicar");
     assert.deepEqual(report.lost, [], "reaplicar o corpo não apaga nem reescreve linha dela");
     assert.deepEqual(report.unexpected, [], "reaplicar o corpo não cria linha que ela não deva criar");

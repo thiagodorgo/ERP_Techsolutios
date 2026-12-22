@@ -164,7 +164,7 @@ if (!connectionString) {
   test(`${GRANT_MIGRATION}: reaplicar o corpo não duplica nenhuma linha (idempotente)`, async () => {
     const statements = grantBodyStatements();
     assert.ok(statements.length >= 3, `corpo da migração lido: ${statements.length} sentença(s)`);
-    const report = await reapplyOwnRows(await getPrisma(), { permissionKeys: KEYS, statements, roleKeys: READ_ROLES });
+    const report = await reapplyOwnRows(await getPrisma(), { grants: { "vehicle_types:read": READ_ROLES, "vehicle_types:manage": MANAGE_ROLES }, scope: "all", statements });
     assert.equal(report.before.filter((row) => row.kind === "permission").length, KEYS.length, "as permissões existem antes de reaplicar");
     assert.deepEqual(report.lost, [], "reaplicar o corpo não apaga nem reescreve linha dela");
     assert.deepEqual(report.unexpected, [], "reaplicar o corpo não cria linha que ela não deva criar");
