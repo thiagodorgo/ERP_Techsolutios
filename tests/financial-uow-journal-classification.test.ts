@@ -705,7 +705,7 @@ for (const repositorio of REPOSITORIES) {
   }
 }
 
-test("[P7] a cobertura do harness é a contagem MEDIDA dos contratos: 51 fixtures com PROVA DE VIDA (write: estado mudou durante a unidade; read: retorno asserido) + 7 test_reset", () => {
+test("[P7] a cobertura do harness é a contagem MEDIDA dos contratos: 52 fixtures com PROVA DE VIDA (write: estado mudou durante a unidade; read: retorno asserido) + 7 test_reset", () => {
   // B-SAN3-02 (D4) — o 4º repositório (itens de OS) somou 10 membros write/read + 1 test_reset.
   // B-SAN3-12a (E1.F2) — o `findPendingByTitle` (read) somou 1 ao contrato dos cheques: 11+9+10+10 = 40.
   // B-LEG-M04-02b — as 3 leituras novas de título somam 3 (14) e o 5º repositório (lançamentos: 1 write
@@ -713,7 +713,8 @@ test("[P7] a cobertura do harness é a contagem MEDIDA dos contratos: 51 fixture
   // B-LEG-M04-02c — o 6º repositório (histórico do título: 1 write `record` + 1 read `listByTitle`)
   // soma 2: 14+9+10+10+3+2 = 48, e o `reset` do histórico é o 6º test_reset.
   // B-LEG-M04-03d — abatimentos acrescentam 1 escrita, 2 leituras e 1 test_reset.
-  assert.equal(exercidos, 51, `o harness exerceu ${exercidos} membros write/read (48 existentes + 3 de abatimentos)`);
+  // B-GRV-ESTORNO-QUITACAO — `entries.hasYardSettlement` (read) soma 1: 51+1 = 52.
+  assert.equal(exercidos, 52, `o harness exerceu ${exercidos} membros write/read (48 existentes + 3 de abatimentos + 1 da quitação do pátio)`);
   assert.equal(testReset, 7, `o harness asseverou ${testReset} membros test_reset ausentes do contexto (esperado 7)`);
 });
 
