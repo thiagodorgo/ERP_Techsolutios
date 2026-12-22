@@ -108,7 +108,17 @@ if (!connectionString) {
     return { id: process.id, removalId: removalLine?.id, frozenDay: deriveBusinessDate(frozenAt), dayBeforeFreeze: deriveBusinessDate(new Date(frozenAt.getTime() - 24 * HOUR)) };
   }
 
-  async function person(org: Organization, tag: string, roleKey: string, yardId?: string): Promise<Person> {
+  // Uma pessoa por perfil e alcance, com um login só: o app limita as entradas por origem (30 a cada 5 minutos), e o segundo
+  // fator gasta mais de uma. `fresh` cria outra, para quem vai ter permissão negada.
+  const people = new Map<string, Promise<Person>>();
+  const person = (org: Organization, roleKey: string, yardId?: string): Promise<Person> => {
+    const key = `${org.tenantId}|${roleKey}|${yardId ?? "organização"}`;
+    const known = people.get(key) ?? fresh(org, roleKey, yardId);
+    people.set(key, known);
+    return known;
+  };
+
+  async function fresh(org: Organization, roleKey: string, yardId?: string): Promise<Person> {
     const { h } = await world();
     const { ROLE_PERMISSIONS } = await import("../src/modules/core-saas/permissions/catalog.js");
     const existing = await h.admin.role.findFirst({ where: { tenant_id: org.tenantId, key: roleKey } });
@@ -119,7 +129,7 @@ if (!connectionString) {
         await h.admin.rolePermission.create({ data: { role_id: role.id, permission_id: permission.id } });
       }
     }
-    const created = await novoUsuario(h, org.tenantId, tag, roleKey);
+    const created = await novoUsuario(h, org.tenantId, roleKey.replaceAll("_", "-"), roleKey);
     await h.admin.userAccessScope.create({
       data: {
         tenant_id: org.tenantId, user_id: created.userId, created_by: created.userId, updated_by: created.userId,
@@ -130,7 +140,7 @@ if (!connectionString) {
     return { userId: created.userId, headers: portador(session.accessToken) };
   }
 
-  const request = async (who: Person | undefined, method: string, path: string, body?: unknown): Promise<Reply> => {
+  const request = async (who: Person | undefined, method: string, path: string, body?: Record<string, unknown>): Promise<Reply> => {
     const { h } = await world();
     const reply = await requestJson(h.baseUrl, `/api/v1/impound-processes/${path}`, {
       method, headers: who?.headers ?? {}, ...(body === undefined ? {} : { body }),
@@ -168,29 +178,29 @@ if (!connectionString) {
     };
     for (const role of ALLOWED) {
       const day = await today();
-      const reply = await preview(await person(a, `ok-${role}`.replaceAll("_", "-"), role, a.yardX), process.id);
+      const reply = await preview(await person(a, role, a.yardX), process.id);
       assert.equal(reply.status, 200, `${role}: ${JSON.stringify(reply.body)}`);
       assert.ok([day, await today()].includes(reply.body.data.today), role);
       assert.deepEqual(reply.body, { data: { ...expected, today: reply.body.data.today } }, role);
     }
     for (const role of DENIED) {
-      const who = await person(a, `no-${role}`.replaceAll("_", "-"), role, a.yardX);
+      const who = await person(a, role, a.yardX);
       const reply = await preview(who, process.id);
       assert.deepEqual(refusal(reply), [403, "permission_required"], `${role}: ${JSON.stringify(reply.body)}`);
       assert.doesNotMatch(JSON.stringify(reply.body), /300|Conta do pátio/, `${role}: a recusa não traz valor nem conta`);
       assert.deepEqual(refusal(await settle(who, process.id, { amount: "300.00" })), [403, "permission_required"], `${role}: o ato recusa igual`);
     }
-    assert.equal((await preview(undefined, process.id)).status, 401, "sem sessão");
+    assert.deepEqual(refusal(await preview(undefined, process.id)), [403, "tenant_required"], "sem sessão");
   });
 
   test("previa rota: cada uma das duas chaves e exigida sozinha", async () => {
     const { h, a } = await world();
     const process = await seedProcess(a);
+    const who = await fresh(a, "legacy_release_operator", a.yardX);
     for (const key of ["charging:settle", "screen:impound_settlement"]) {
-      const who = await person(a, `sem-${key}`.replaceAll(/[^a-z]/g, "-"), "legacy_release_operator", a.yardX);
       assert.equal((await preview(who, process.id)).status, 200, `com as duas chaves, antes de negar ${key}`);
       const permission = await ensurePermission(h.admin, key);
-      await h.admin.userPermissionGrant.create({
+      const denial = await h.admin.userPermissionGrant.create({
         data: {
           tenant_id: a.tenantId, user_id: who.userId, permission_id: permission.id, effect: "deny", reason: "Negação sintética de teste",
           expires_at: new Date(Date.now() + 24 * HOUR), created_by: who.userId, updated_by: who.userId,
@@ -199,6 +209,7 @@ if (!connectionString) {
       const reply = await preview(who, process.id);
       assert.deepEqual(refusal(reply), [403, "permission_required"], key);
       assert.ok(String(reply.body.error.message).includes(key), `a recusa é da chave ${key}`);
+      await h.admin.userPermissionGrant.update({ where: { id: denial.id }, data: { revoked_at: new Date() } });
     }
   });
 
@@ -207,8 +218,8 @@ if (!connectionString) {
     const own = await seedProcess(a);
     const neighbour = await seedProcess(a, { yardId: a.yardY });
     const foreign = await seedProcess(b);
-    const yardUser = await person(a, "patio-x", "legacy_release_operator", a.yardX);
-    const manager = await person(a, "gestor", "manager");
+    const yardUser = await person(a, "legacy_release_operator", a.yardX);
+    const manager = await person(a, "manager");
     assert.equal((await preview(yardUser, own.id)).body.data?.amount, "300.00", "o próprio pátio passa");
     assert.equal((await preview(manager, neighbour.id)).body.data?.amount, "300.00", "a organização inteira alcança o pátio Y");
     const unknown = await preview(yardUser, randomUUID());
@@ -222,7 +233,7 @@ if (!connectionString) {
   test("previa rota: nao grava nada, nem na trilha, e solta a trava", async () => {
     const { h, a } = await world();
     const process = await seedProcess(a, { dailies: 3 });
-    const who = await person(a, "leitura", "manager");
+    const who = await person(a, "manager");
     const before = await picture(a.tenantId);
     assert.ok(Object.keys(before).length > 50, "o retrato cobre as tabelas da organização");
     assert.equal((await preview(who, process.id)).status, 200);
@@ -232,7 +243,7 @@ if (!connectionString) {
 
   test("previa rota: o valor mostrado e aceito pelo ato, no total, com parte paga e no acerto de valor zero", async () => {
     const { h, a } = await world();
-    const who = await person(a, "balcao", "legacy_release_operator", a.yardX);
+    const who = await person(a, "legacy_release_operator", a.yardX);
     const pay = async (processId: string, extra: Record<string, unknown> = {}) => {
       const { data } = (await preview(who, processId)).body;
       return settle(who, processId, { amount: data.amount, account_id: data.account.id, payment_method: "pix", occurred_at: data.today, ...extra });
@@ -272,7 +283,7 @@ if (!connectionString) {
 
   test("previa rota: a data vai do dia do congelamento ate hoje; fora disso o ato recusa e nada grava", async () => {
     const { a } = await world();
-    const who = await person(a, "data", "manager");
+    const who = await person(a, "manager");
     const process = await seedProcess(a);
     const { data } = (await preview(who, process.id)).body;
     const body = { amount: data.amount, account_id: data.account.id, payment_method: "pix" };
@@ -287,7 +298,7 @@ if (!connectionString) {
 
   test("previa rota: leilao e conferencia recusam com 409 e sem valor; patio sem conta mostra o valor e o motivo", async () => {
     const { h, a } = await world();
-    const who = await person(a, "recusas", "manager");
+    const who = await person(a, "manager");
     const lotted = await preview(who, (await seedProcess(a, { status: "LOTTED" })).id);
     assert.deepEqual(refusal(lotted), [409, "settle_after_auction_list"]);
 
