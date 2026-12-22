@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-fecha-recepcao-acesso-db.test.ts",
+  "destination": "postgres",
+  "reason": "A abertura pelos cinco perfis lê as concessões gravadas pelas migrações e prova o recorte entre pátios e organizações sob papel sem superusuário e sem bypass de RLS."
+}
