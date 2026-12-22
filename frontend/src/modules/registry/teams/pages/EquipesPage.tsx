@@ -1,6 +1,6 @@
 import { Ban, Building2, Pencil, Plus, RefreshCw, RotateCcw, UserMinus } from "lucide-react";
 import type { CSSProperties, ReactNode } from "react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import type { DenseColumn } from "../../../../components/dense-list";
 import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, useDenseList } from "../../../../components/dense-list";
@@ -68,6 +68,9 @@ function EquipesContent() {
   const [teamDetails, setTeamDetails] = useState<Record<string, Team>>({});
   const [detailLoadingId, setDetailLoadingId] = useState<string | null>(null);
   const [detailErrorId, setDetailErrorId] = useState<string | null>(null);
+  // Só a leitura mais nova do detalhe vale: uma resposta atrasada nunca cobre a que veio depois.
+  const detailRequest = useRef(0);
+  const [openingId, setOpeningId] = useState<string | null>(null);
 
   const canCreate = can("teams:create");
   const canUpdate = can("teams:update");
@@ -108,8 +111,18 @@ function EquipesContent() {
     setModalOpen(true);
   }
 
-  function openEdit(team: Team) {
-    setEditing(team);
+  // A edição parte do cadastro lido agora, nunca do que ficou guardado na página; sem essa leitura, não abre.
+  async function openEdit(team: Team) {
+    setOpeningId(team.id);
+    setActionError(null);
+    const fresh = await loadTeamDetail(team.id);
+    setOpeningId(null);
+    if (fresh === "superseded") return;
+    if (!fresh) {
+      setActionError(`Não foi possível abrir a edição de ${team.name}. Verifique a conexão e tente de novo.`);
+      return;
+    }
+    setEditing(fresh);
     setModalOpen(true);
   }
 
@@ -143,21 +156,27 @@ function EquipesContent() {
       return;
     }
     setExpandedTeamId(team.id);
-    // A lista não traz observações nem integrantes: só o detalhe do servidor os tem.
-    if (teamDetails[team.id]) return;
+    // A lista não traz observações nem integrantes: só o detalhe do servidor os tem, e ele é relido a cada abertura.
     await loadTeamDetail(team.id);
   }
 
-  async function loadTeamDetail(teamId: string) {
+  async function loadTeamDetail(teamId: string): Promise<Team | null | "superseded"> {
+    const request = ++detailRequest.current;
+    const current = () => detailRequest.current === request;
     setDetailLoadingId(teamId);
     setDetailErrorId(null);
     try {
       const detail = await getTeam(context, teamId);
-      if (detail) setTeamDetails((current) => ({ ...current, [teamId]: detail }));
+      if (!current()) return "superseded";
+      if (detail) setTeamDetails((details) => ({ ...details, [teamId]: detail }));
+      else setDetailErrorId(teamId);
+      return detail;
     } catch {
+      if (!current()) return "superseded";
       setDetailErrorId(teamId);
+      return null;
     } finally {
-      setDetailLoadingId((current) => (current === teamId ? null : current));
+      if (current()) setDetailLoadingId(null);
     }
   }
 
@@ -207,7 +226,7 @@ function EquipesContent() {
       width: "17%",
       sortable: true,
       sortValue: (team) => getTeamStatusLabel(team.isActive),
-      render: (team) => <Chip tone={getTeamStatusTone(team.isActive)}>{getTeamStatusLabel(team.isActive)}</Chip>,
+      render: (team) => <Chip tone={getTeamStatusTone(team.isActive)}>{isAdministrativeTeam(team) ? (team.isActive ? "Ativo" : "Inativo") : getTeamStatusLabel(team.isActive)}</Chip>,
     },
   ];
 
@@ -223,7 +242,7 @@ function EquipesContent() {
     if (!canUpdate) return null;
     return (
       <div className="pat-ab-detail-actions">
-        <button type="button" className="pat-btn pat-btn--sm" aria-label={`Editar ${team.name}`} onClick={() => openEdit(team)}>
+        <button type="button" className="pat-btn pat-btn--sm" aria-label={`Editar ${team.name}`} disabled={openingId === team.id} onClick={() => void openEdit(team)}>
           <Pencil size={14} aria-hidden="true" /> {isAdministrativeTeam(team) ? "Editar departamento" : "Editar equipe"}
         </button>
         <button

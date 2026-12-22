@@ -6,7 +6,7 @@ import { Alert, Button, Checkbox, Input, Modal, Select } from "../../../../compo
 import { ApiError } from "../../../../services/api/client";
 import { TEAM_STATUS_OPTIONS, isAdministrativeTeam, validateTeam } from "../teams.adapter";
 import { addTeamMember, createTeam, getTeam, removeTeamMember, updateTeam } from "../teams.service";
-import type { Team, TeamCreatePayload, TeamField, TeamMember, TeamsApiContext, TenantUser } from "../teams.types";
+import type { Team, TeamCreatePayload, TeamField, TeamMember, TeamUpdatePayload, TeamsApiContext, TenantUser } from "../teams.types";
 
 const TEAM_TYPE_OPTIONS = [
   { value: "operational", label: "Operacional" },
@@ -94,6 +94,11 @@ export function TeamFormModal({
   const [addingMember, setAddingMember] = useState(false);
   const [removingUserId, setRemovingUserId] = useState<string | null>(null);
 
+  // O que a pessoa abriu. A edição envia só o que ela mudou em relação a isto: o resto fica como o servidor tem, inclusive o
+  // que outra pessoa acabou de gravar.
+  const [opened, setOpened] = useState({ name, type, leaderUserId, status, notes, isActive });
+  const isDepartment = type === "administrative";
+
   const usersById = useMemo(() => new Map(users.map((user) => [user.id, user.name])), [users]);
 
   // Ao editar, recarrega o detalhe para obter a lista atual de membros.
@@ -138,6 +143,18 @@ export function TeamFormModal({
     };
   }
 
+  // Campo apagado de propósito vai vazio (não é o mesmo que "não mexi").
+  function buildPatch(): TeamUpdatePayload {
+    return {
+      ...(name.trim() !== opened.name ? { name: name.trim() } : {}),
+      ...(allowTypeChoice && type !== opened.type ? { type } : {}),
+      ...(leaderUserId !== opened.leaderUserId ? { leaderUserId } : {}),
+      ...(status !== opened.status ? { status } : {}),
+      ...(notes.trim() !== opened.notes.trim() ? { notes: notes.trim() } : {}),
+      ...(isActive !== opened.isActive ? { isActive } : {}),
+    };
+  }
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setServerError(null);
@@ -154,7 +171,25 @@ export function TeamFormModal({
     setSaving(true);
     try {
       if (isEdit && team) {
-        const updated = await updateTeam(context, team.id, { ...payload, isActive });
+        const patch = buildPatch();
+        if (Object.keys(patch).length === 0) {
+          onClose();
+          return;
+        }
+        const updated = await updateTeam(context, team.id, patch);
+        // O servidor ainda não apaga estes dois campos: dizer a verdade em vez de fechar como se tivesse apagado.
+        const kept = [
+          patch.notes === "" && updated?.notes ? "as observações" : null,
+          patch.leaderUserId === "" && updated?.leaderUserId ? "o líder" : null,
+        ].filter(Boolean);
+        if (updated && kept.length > 0) {
+          setOpened({ name: name.trim(), type, leaderUserId: updated.leaderUserId ?? "", status, notes: updated.notes ?? "", isActive });
+          setNotes(updated.notes ?? "");
+          setLeaderUserId(updated.leaderUserId ?? "");
+          setServerError(`O sistema ainda não permite apagar ${kept.join(" nem ")}. O valor anterior foi mantido; troque por outro. As demais mudanças foram salvas.`);
+          onMembersChanged?.();
+          return;
+        }
         onSaved(updated ?? undefined);
       } else {
         const created = await createTeam(context, payload);
@@ -229,7 +264,7 @@ export function TeamFormModal({
         ) : null}
 
         <div style={gridStyle}>
-          <Field id={FIELD_ID.name} label="Nome da equipe" required value={name} onChange={setName} error={fieldErrors.name} maxLength={120} autoComplete="off" />
+          <Field id={FIELD_ID.name} label={isDepartment ? "Nome do departamento" : "Nome da equipe"} required value={name} onChange={setName} error={fieldErrors.name} maxLength={120} autoComplete="off" />
           {allowTypeChoice ? (
             <div>
               <Select
@@ -281,7 +316,7 @@ export function TeamFormModal({
 
           {isEdit ? (
             <div style={fullWidth}>
-              <Checkbox label="Equipe ativa" checked={isActive} onChange={(event) => setIsActive(event.target.checked)} />
+              <Checkbox label={isDepartment ? "Departamento ativo" : "Equipe ativa"} checked={isActive} onChange={(event) => setIsActive(event.target.checked)} />
             </div>
           ) : null}
 
@@ -310,7 +345,7 @@ export function TeamFormModal({
 
         {isEdit && team ? (
           <section style={{ marginTop: "var(--space-16)" }}>
-            <h3 style={{ fontSize: "var(--text-sm)", fontWeight: 700, marginBottom: "var(--space-8)" }}>Membros da equipe</h3>
+            <h3 style={{ fontSize: "var(--text-sm)", fontWeight: 700, marginBottom: "var(--space-8)" }}>{isDepartment ? "Membros do departamento" : "Membros da equipe"}</h3>
 
             {memberError ? (
               <Alert title="Ação não concluída" tone="danger">

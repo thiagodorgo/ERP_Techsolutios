@@ -322,10 +322,11 @@ test("T-04b: trocar de registro não leva o tipo nem o texto do anterior para o 
     assert.doesNotMatch(text(detail(page.container)!), /mensalistas|Ana Souza/, "o detalhe do departamento não fica no da equipe");
     await press(byAriaPrefix(page.container, "Editar Guincho"), "editar a equipe");
     assert.equal(propsOf(byId(page.container, "team-field-type")!).value, "operational");
+    await type(byId(page.container, "team-field-name"), "Guincho Sul", "nome");
     await submitForm(page.container);
     const patch = writes().at(-1);
     assert.equal(patch?.path, "/teams/t-guincho");
-    assert.deepEqual({ name: patch?.body?.name, type: patch?.body?.type, notes: patch?.body?.notes }, { name: "Guincho Zona Sul", type: "operational", notes: undefined });
+    assert.deepEqual(patch?.body, { name: "Guincho Sul" });
   } finally {
     await page.unmount();
   }
@@ -336,15 +337,16 @@ test("T-04b: trocar de organização sem recarregar não mostra nem salva nada d
   installFetch();
   const page = await mount(h(EquipesPage));
   try {
-    // Organização A: filtro ligado, detalhe ainda carregando e formulário preenchido.
+    // Organização A: filtro ligado, formulário preenchido e, por trás dele, outra leitura do cadastro ainda no ar.
     await press(byAriaPrefix(page.container, "Departamentos: 1"), "bloco Departamentos");
+    await press(rowOf(page.container, "Cobrança"), "linha");
+    await press(byAriaPrefix(page.container, "Editar Cobrança"), "editar");
+    await type(byId(page.container, "team-field-name"), "Rascunho da organização A", "nome");
     let soltar!: () => void;
     holdDetail = new Promise<void>((resolve) => {
       soltar = resolve;
     });
-    await press(rowOf(page.container, "Cobrança"), "linha");
-    await press(byAriaPrefix(page.container, "Editar Cobrança"), "editar");
-    await type(byId(page.container, "team-field-name"), "Rascunho da organização A", "nome");
+    await press(byAriaPrefix(page.container, "Editar Cobrança"), "editar de novo, com a resposta presa");
 
     // A troca de verdade (useGroupPanel): sessão nova com o token da outra organização e, depois, o contexto.
     await act(async () => {
@@ -370,6 +372,151 @@ test("T-04b: trocar de organização sem recarregar não mostra nem salva nada d
     assert.equal(writes().length, 1);
     assert.equal(writes()[0].tenant, ORG_B);
     assert.deepEqual({ name: writes()[0].body?.name, type: writes()[0].body?.type }, { name: "Equipe de B", type: "operational" });
+  } finally {
+    await page.unmount();
+  }
+});
+
+// ============================================== T-04c ==============================================
+// O TeamService REAL do servidor (repositório em memória) atrás da rede: o que se mede é o que ficou GRAVADO.
+
+const { TeamService } = await import("../../src/modules/teams/team.service");
+const { InMemoryTeamRepository } = await import("../../src/modules/teams/team.repository");
+
+async function realServer() {
+  const actor = { tenantId: ORG_A, userId: "u-outra" } as never;
+  const service = new TeamService(new InMemoryTeamRepository());
+  const team = await service.create(actor, { name: "Atendimento", notes: "Texto que eu li", leaderUserId: "u-ana" });
+  const fallback = globalThis.fetch;
+  let detailFails = false;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const method = init?.method ?? "GET";
+    const path = String(input).replace(/^.*\/api\/v1/, "").replace(/\?.*$/, "");
+    if (path === "/teams" && method === "GET") return json(200, { data: toTeamListDto(await service.list(actor, {})) });
+    if (path === `/teams/${team.id}`) {
+      const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : null;
+      calls.push({ method, path, tenant: ORG_A, body });
+      if (method === "GET" && detailFails) return apiError(500, "internal");
+      return json(200, { data: toTeamDto(method === "PATCH" ? await service.update(actor, team.id, body!) : await service.get(actor, team.id)) });
+    }
+    return fallback(input, init);
+  }) as typeof fetch;
+  return {
+    other: (patch: Record<string, unknown>) => service.update(actor, team.id, patch),
+    saved: () => service.get(actor, team.id),
+    failDetail: (value: boolean) => {
+      detailFails = value;
+    },
+  };
+}
+
+const openEditor = async (root: MiniDomNode) => press(byAriaPrefix(root, "Editar Atendimento"), "editar");
+
+test("T-04c: mudar só o nome não desfaz as observações que outra pessoa trocou com a minha página aberta", async () => {
+  seed();
+  installFetch();
+  const server = await realServer();
+  const page = await mount(h(EquipesPage));
+  try {
+    await press(rowOf(page.container, "Atendimento"), "linha");
+    await server.other({ notes: "TEXTO NOVO DA OUTRA PESSOA" });
+    await openEditor(page.container);
+    const shown = propsOf(byId(page.container, "team-field-notes")!).value;
+    await type(byId(page.container, "team-field-name"), "Atendimento Central", "nome");
+    await submitForm(page.container);
+    const saved = await server.saved();
+    assert.deepEqual([saved.name, saved.notes], ["Atendimento Central", "TEXTO NOVO DA OUTRA PESSOA"], "o texto da outra pessoa fica");
+    assert.equal(shown, "TEXTO NOVO DA OUTRA PESSOA", "a edição relê o cadastro ao abrir");
+  } finally {
+    await page.unmount();
+  }
+});
+
+test("T-04c: mudar só o nome não devolve a operacional o departamento que outra pessoa criou com o meu formulário aberto", async () => {
+  seed();
+  installFetch();
+  const server = await realServer();
+  const page = await mount(h(EquipesPage));
+  try {
+    await press(rowOf(page.container, "Atendimento"), "linha");
+    await openEditor(page.container);
+    await server.other({ type: "administrative", notes: "MAIS NOVO AINDA", leaderUserId: "u-beto" });
+    await type(byId(page.container, "team-field-name"), "Atendimento Central", "nome");
+    await submitForm(page.container);
+    const saved = await server.saved();
+    assert.deepEqual(
+      { name: saved.name, type: saved.type, notes: saved.notes, leader: saved.leaderUserId, status: saved.status, isActive: saved.isActive },
+      { name: "Atendimento Central", type: "administrative", notes: "MAIS NOVO AINDA", leader: "u-beto", status: "active", isActive: true },
+      "o resto fica como a outra pessoa gravou",
+    );
+    assert.deepEqual(writes().at(-1)?.body, { name: "Atendimento Central" }, "só o campo mudado vai no pedido");
+  } finally {
+    await page.unmount();
+  }
+});
+
+test("T-04c: o detalhe aberto é relido depois de salvar, e a cada abertura da linha", async () => {
+  seed();
+  installFetch();
+  const server = await realServer();
+  const page = await mount(h(EquipesPage));
+  try {
+    await press(rowOf(page.container, "Atendimento"), "linha");
+    assert.match(text(detail(page.container)!), /Texto que eu li/);
+    await openEditor(page.container);
+    await type(byId(page.container, "team-field-notes"), "Texto que eu gravei", "observações");
+    await submitForm(page.container);
+    assert.match(text(detail(page.container)!), /Texto que eu gravei/, "o detalhe mostra o que acabou de ser gravado");
+
+    await press(rowOf(page.container, "Atendimento"), "fechar a linha");
+    await server.other({ notes: "Trocado por outra pessoa" });
+    await press(rowOf(page.container, "Atendimento"), "abrir de novo");
+    assert.match(text(detail(page.container)!), /Trocado por outra pessoa/);
+  } finally {
+    await page.unmount();
+  }
+});
+
+test("T-04c: sem mudança não há pedido; campo apagado vai vazio e a tela diz que o valor foi mantido", async () => {
+  seed();
+  installFetch();
+  const server = await realServer();
+  const page = await mount(h(EquipesPage));
+  try {
+    await press(rowOf(page.container, "Atendimento"), "linha");
+    await openEditor(page.container);
+    await submitForm(page.container);
+    assert.equal(writes().length, 0, "nada mudou, nada foi enviado");
+    assert.equal(byId(page.container, "team-field-name"), undefined, "o formulário fechou");
+
+    await openEditor(page.container);
+    await type(byId(page.container, "team-field-notes"), "", "observações");
+    await type(byId(page.container, "team-field-leader"), "", "líder");
+    await submitForm(page.container);
+    assert.deepEqual(writes().at(-1)?.body, { leaderUserId: "", notes: "" });
+    const saved = await server.saved();
+    assert.deepEqual([saved.name, saved.notes, saved.leaderUserId], ["Atendimento", "Texto que eu li", "u-ana"], "medida: o servidor de hoje ignora o vazio");
+    assert.match(text(page.container), /ainda não permite apagar as observações nem o líder/);
+    assert.equal(propsOf(byId(page.container, "team-field-notes")!).value, "Texto que eu li");
+  } finally {
+    await page.unmount();
+  }
+});
+
+test("T-04c: se o cadastro não puder ser lido, a edição não abre com campos em branco", async () => {
+  seed();
+  installFetch();
+  const server = await realServer();
+  const page = await mount(h(EquipesPage));
+  try {
+    server.failDetail(true);
+    await press(rowOf(page.container, "Atendimento"), "linha");
+    await openEditor(page.container);
+    assert.equal(byId(page.container, "team-field-name"), undefined);
+    assert.match(text(page.container), /Não foi possível abrir a edição de Atendimento/);
+    server.failDetail(false);
+    await openEditor(page.container);
+    assert.equal(propsOf(byId(page.container, "team-field-notes")!).value, "Texto que eu li");
   } finally {
     await page.unmount();
   }
