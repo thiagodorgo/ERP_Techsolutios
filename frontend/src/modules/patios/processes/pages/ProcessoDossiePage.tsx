@@ -34,6 +34,7 @@ import { ProcessPeopleCard } from "../components/ProcessPeopleCard";
 import { ProcessStatusChip } from "../components/ProcessStatusChip";
 import { ProcessTimeline } from "../components/ProcessTimeline";
 import { ProcessExitDetail } from "../components/ProcessExitDetail";
+import { InspectionUnreadable, RecepcaoDialog, RecepcaoPanel, useInspectionReading, type ReceptionTarget } from "../components/RecepcaoPanel";
 import { SpotPickerModal } from "../components/SpotPickerModal";
 import { ProcessoAtosPanel } from "../components/ProcessoAtosPanel";
 import { TransicaoFsmPanel } from "../components/TransicaoFsmPanel";
@@ -44,7 +45,7 @@ import type { DossieSections, ProcessoDossieViewProps } from "../components/apar
 import { ProcessoDossieViewB } from "../components/aparencias/ProcessoDossieViewB";
 import { ProcessoDossieViewC } from "../components/aparencias/ProcessoDossieViewC";
 import { deriveActiveHold, getVehicleLabel } from "../processes.adapter";
-import type { ProcessExitAct } from "../processes.types";
+import type { ImpoundStatus, ProcessExitAct } from "../processes.types";
 import { useCustodyHistory } from "../useCustodyHistory";
 import { useProcessChecklistRuns } from "../useProcessChecklistRuns";
 import { useDossieIndicators, useProcessDossie } from "../useProcessDossie";
@@ -57,6 +58,7 @@ import { listVehicleTypesFromApi } from "../../../registry/vehicle-types/vehicle
 // "tentar de novo", não encontrado e desatualizado) são do contêiner, iguais nas três.
 const backLinkStyle: CSSProperties = { display: "inline-flex", alignItems: "center", gap: 6, color: "#2563EB", fontSize: 13, fontWeight: 700, marginBottom: 14, textDecoration: "none" };
 
+type ReceptionWindow = { readonly target: ReceptionTarget; readonly processId: string; readonly status: ImpoundStatus; readonly label: string; readonly detail: string };
 type MoveState = { readonly kind: "allocate" } | { readonly kind: "move"; readonly fromSpotId: string } | { readonly kind: "vacate"; readonly spotId: string; readonly spotCode: string } | null;
 
 export function ProcessoDossiePage() {
@@ -72,6 +74,7 @@ export function ProcessoDossiePage() {
   const canCreateCharge = can("charging:create") && can("screen:impound_charges");
   const canReadChecklist = can("checklist_runs:read");
   const canUpdate = can("impound:update");
+  const canInspect = can("impound:inspect");
   const canNotify = can("impound:notify");
   // B-LEG-M01-13 (13b) — o cartão da consulta externa só existe para quem tem a permissão (o backend segue a autoridade:
   // escopo de pátio/autoridade fora → 403/404, que o painel mostra como "Acesso não permitido").
@@ -96,6 +99,10 @@ export function ProcessoDossiePage() {
   const [exitModalOpen, setExitModalOpen] = useState(false);
   const [exitAct, setExitAct] = useState<ProcessExitAct | null>(null);
   const [vehicleTypeName, setVehicleTypeName] = useState<string | null>(null);
+  // B-FECHA-RECEPCAO-TELA — a janela da recepção guarda o veículo de quando foi aberta e fica FORA da vista: a releitura
+  // de fundo que falha (rede, 401, 403) tira a vista da tela, e o que está sendo digitado não pode ir junto.
+  const [reception, setReception] = useState<ReceptionWindow | null>(null);
+  const inspectionReading = useInspectionReading(context, process?.id, inspection, Boolean(process) && !loading);
 
   useEffect(() => {
     if (!process?.vehicleTypeId) {
@@ -243,13 +250,27 @@ export function ProcessoDossiePage() {
       history: <CustodyHistoryPanel items={historyItems} loading={historyLoading} error={historyError} onRetry={() => void reloadHistory()} />,
       inspection: (
         <div id="vistoria-fotos" className="page-stack">
-          <Card title="Vistoria de recepção">
-            <InspectionSection view={inspection} context={context} />
-          </Card>
+          <RecepcaoPanel
+            status={process.status}
+            reading={inspectionReading}
+            canInspect={canInspect}
+            canTransition={canTransition}
+            onOpen={(target) => setReception({ target, processId: process.id, status: process.status, label: getVehicleLabel(process), detail: [process.vehicleBrand, process.vehicleModel, process.vehicleColor, yardName].filter(Boolean).join(" · ") })}
+          />
+          {/* Leitura recusada ou sem rede não é "não há vistoria": o motivo aparece no lugar das duas seções de leitura. */}
+          {inspectionReading.state === "failed" ? (
+            process.status === "RECEPTION" ? null : <InspectionUnreadable reading={inspectionReading} />
+          ) : (
+            <>
+              <Card title="Vistoria de recepção">
+                <InspectionSection view={inspectionReading.view} context={context} />
+              </Card>
 
-          <Card title="Fotos do veículo">
-            <InspectionPhotosPanel processId={process.id} view={inspection} context={context} processSummary={{ status: process.status, enteredAt: process.enteredAt }} onChanged={() => void reload()} />
-          </Card>
+              <Card title="Fotos do veículo">
+                <InspectionPhotosPanel processId={process.id} view={inspectionReading.view} context={context} processSummary={{ status: process.status, enteredAt: process.enteredAt }} onChanged={() => void reload()} />
+              </Card>
+            </>
+          )}
         </div>
       ),
       documents: (
@@ -451,6 +472,23 @@ export function ProcessoDossiePage() {
             // Recarrega a Guia ANTES de fechar: o encargo aparece nela e o modal segue travado até lá.
             await reloadStatement();
             setChargeModalOpen(false);
+          }}
+        />
+      ) : null}
+
+      {reception ? (
+        <RecepcaoDialog
+          processId={reception.processId}
+          vehicleLabel={reception.label}
+          vehicleDetail={reception.detail}
+          status={reception.status}
+          context={context}
+          canTransition={canTransition}
+          initialTarget={reception.target}
+          onClose={() => setReception(null)}
+          onChanged={() => {
+            void reload();
+            void reloadStatement();
           }}
         />
       ) : null}

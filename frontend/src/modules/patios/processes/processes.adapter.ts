@@ -14,6 +14,7 @@ import type {
   CustodyEventType,
   ImpoundStatus,
   InspectionData,
+  InspectionDraftResult,
   InspectionPhotoHistoryItem,
   InspectionPhotoItem,
   InspectionPhotoStage,
@@ -335,7 +336,18 @@ export function adaptInspectionResponse(response: unknown): InspectionView {
     .filter(Boolean);
   const stages = (readArray(record?.stages) ?? []).map(adaptPhotoStageDescriptor).filter((item): item is InspectionPhotoStageDescriptor => item !== null);
   const positions = (readArray(record?.positions) ?? []).map(adaptPhotoPositionDescriptor).filter((item): item is InspectionPhotoPositionDescriptor => item !== null);
-  return { inspection, photos, requiredSets, complete: readBoolean(record, ["complete"]) ?? false, stages, positions };
+  const draftRevision = readString(record, ["draftRevision", "draft_revision"]);
+  return { inspection, photos, requiredSets, complete: readBoolean(record, ["complete"]) ?? false, stages, positions, ...(draftRevision ? { draftRevision } : {}) };
+}
+
+/** B-FECHA-RECEPCAO-TELA — resposta do salvamento e da conclusão da vistoria (`{ data: vistoria }`). */
+export function adaptInspectionDraftResponse(response: unknown): InspectionDraftResult | null {
+  const payload = readRecord(response);
+  const record = readRecord(payload?.data) ?? payload;
+  const inspection = record ? adaptInspection(record) : null;
+  if (!inspection) return null;
+  const draftRevision = readString(record, ["draftRevision", "draft_revision"]);
+  return { inspection, ...(draftRevision ? { draftRevision } : {}) };
 }
 
 export function adaptInspectionPhotoResponse(response: unknown): InspectionPhotoItem | null {

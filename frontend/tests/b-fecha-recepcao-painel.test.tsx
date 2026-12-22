@@ -1,0 +1,729 @@
+import assert from "node:assert/strict";
+import test, { after } from "node:test";
+
+import { elements, hasClass, installMiniDom, propsOf, text, type MiniDomElement, type MiniDomNode } from "./helpers/mini-dom";
+
+// B-FECHA-RECEPCAO-TELA (F1b) — o painel e a janela "Recepção do veículo", com o serviço e o cliente HTTP reais do front
+// contra um servidor simulado que segue o contrato (revisão nova a cada gravação, conflito pela revisão, 404 sem vistoria,
+// foto idempotente pela chave de reenvio). DOM mínimo do repositório, zero dependência nova.
+
+process.env.VITE_USE_MOCKS = "false";
+process.env.VITE_API_BASE_URL = "/api/v1";
+const dom = installMiniDom();
+
+const consoleErrors: string[] = [];
+const originalConsoleError = console.error;
+console.error = (...args: unknown[]) => {
+  consoleErrors.push(args.map((arg) => (arg instanceof Error ? (arg.stack ?? arg.message) : String(arg))).join(" "));
+};
+after(() => {
+  console.error = originalConsoleError;
+  assert.deepEqual(consoleErrors, [], "nenhum console.error em todo o arquivo");
+});
+
+const React = await import("react");
+const { createRoot } = await import("react-dom/client");
+const { MemoryRouter, Route, Routes } = await import("react-router-dom");
+const { RecepcaoDialog, RecepcaoPanel, useInspectionReading } = await import("../src/modules/patios/processes/components/RecepcaoPanel");
+const { VehicleDossieModal, VehicleDossieView } = await import("../src/modules/patios/processes/components/VehicleDossieModal");
+const { ProcessoDossiePage } = await import("../src/modules/patios/processes/pages/ProcessoDossiePage");
+const { adaptInspectionResponse } = await import("../src/modules/patios/processes/processes.adapter");
+const logic = await import("../src/modules/patios/processes/recepcao.logic");
+const { AuthProvider } = await import("../src/providers/AuthProvider");
+const { TenantProvider } = await import("../src/providers/TenantProvider");
+const { PermissionProvider } = await import("../src/providers/PermissionProvider");
+const { setStoredSessionPermissions } = await import("./helpers/session-permissions");
+const { mockSession } = await import("../src/mocks/auth/context");
+
+type Json = Record<string, any>;
+type ActFn = (callback: () => Promise<void> | void) => Promise<void>;
+const h = React.createElement as unknown as (type: unknown, props?: unknown, ...children: unknown[]) => never;
+const act = (React as unknown as { act: ActFn }).act;
+const settle = async (rounds = 10) => {
+  for (let round = 0; round < rounds; round += 1) {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  }
+};
+
+const ID = "00000000-0000-4000-8000-0000000000f1";
+const SETS = [
+  ["FRONT", "Frente do veículo", "Enquadre a frente."],
+  ["ROOF", "Teto", "Enquadre o teto."],
+] as const;
+const PERMISSIONS = ["impound:read", "impound:inspect", "impound:transition", "screen:patios:processo:fotos"];
+const COMPLETE_DRAFT = {
+  bodyworkState: "Sem avarias aparentes",
+  paintState: "Sem riscos aparentes",
+  tiresState: "Em bom estado",
+  internalObjects: "Nenhum",
+  missingEquipment: "Nenhum",
+};
+const FIELD_OF_BODY: Record<string, string> = {
+  inspected_at: "inspectedAt",
+  agent_name: "agentName",
+  bodywork_state: "bodyworkState",
+  paint_state: "paintState",
+  tires_state: "tiresState",
+  internal_objects: "internalObjects",
+  missing_equipment: "missingEquipment",
+  odometer_km: "odometerKm",
+  observations: "observations",
+  signer_name: "signerName",
+  signature_status: "signatureStatus",
+};
+
+const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+const refusal = (status: number, reason: string) => json(status, { error: { code: "IMPOUND", reason, message: "technical message" } });
+
+/** O servidor simulado: guarda a vistoria e registra tudo o que a tela mandou. */
+function createServer(initial?: { inspection?: Json; photos?: string[]; status?: string }) {
+  let revision = 1;
+  const server = {
+    status: initial?.status ?? "RECEPTION",
+    inspection: (initial?.inspection ? { id: "insp-1", processId: ID, inspectedAt: "2026-12-20T12:00:00.000Z", signatureStatus: "ABSENT", ...initial.inspection } : null) as Json | null,
+    photos: (initial?.photos ?? []).map((position, index) => photoOf(`foto-${index}`, position)) as Json[],
+    photoKeys: new Map<string, Json>(),
+    log: [] as { method: string; path: string; body: any }[],
+    /** Devolve uma resposta (ou lança, = sem rede) no lugar do servidor; `undefined` segue o normal. */
+    intercept: undefined as undefined | ((method: string, path: string, body: any) => Response | undefined),
+    revision: () => `rev-${revision}`,
+    /** Outra pessoa grava direto no servidor. */
+    otherSaves(changes: Json) {
+      server.inspection = { ...server.inspection!, ...changes };
+      revision += 1;
+    },
+    puts: () => server.log.filter((item) => item.method === "PUT").map((item) => item.body as Json),
+    view: () => ({
+      inspection: server.inspection,
+      photos: server.photos,
+      requiredSets: SETS.map(([code]) => code),
+      complete: Boolean(server.inspection?.completedAt) && SETS.every(([code]) => server.photos.some((photo) => photo.position === code)),
+      draftRevision: server.revision(),
+      stages: [{ code: "ENTRY", label: "Entrada" }],
+      positions: SETS.map(([code, label, howTo]) => ({ stage: "ENTRY", code, label, howTo, recommended: false, compareKey: code })),
+    }),
+    save(body: Json): Response {
+      const { expected_draft_revision: expected, ...changes } = body;
+      if (server.inspection?.completedAt) return refusal(409, "inspection_already_completed");
+      if (!server.inspection) {
+        server.inspection = { id: "insp-1", processId: ID, signatureStatus: "ABSENT" };
+      } else if (expected !== undefined) {
+        const same = Object.entries(changes).every(([key, value]) => (server.inspection![FIELD_OF_BODY[key]!] ?? "") === value);
+        if (same) return json(200, { data: { ...server.inspection, draftRevision: server.revision() } });
+        if (expected !== server.revision()) return refusal(409, "entry_draft_conflict");
+      }
+      for (const [key, value] of Object.entries(changes)) {
+        assert.ok(FIELD_OF_BODY[key], `campo fora do contrato do rascunho: ${key}`);
+        if (value === null) continue; // o servidor real lê `null` como "não mexer"; só o texto vazio limpa
+        server.inspection[FIELD_OF_BODY[key]!] = value === "" ? null : key === "odometer_km" ? Number(value).toFixed(1) : value;
+      }
+      revision += 1;
+      return json(200, { data: { ...server.inspection, draftRevision: server.revision() } });
+    },
+  };
+  function photoOf(id: string, position: string): Json {
+    return { id, stage: "ENTRY", position, status: "stored", createdAt: "2026-12-20T12:10:00.000Z", downloadPath: `/api/v1/impound-processes/${ID}/inspection/photos/${id}/download`, uploadedByName: "Pessoa de teste", duplicate: false };
+  }
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input).replace(/^.*\/api\/v1/, "").split("?")[0]!;
+    const method = init?.method ?? "GET";
+    const form = init?.body instanceof FormData ? Object.fromEntries(init.body.entries()) : undefined;
+    const body = form ?? (typeof init?.body === "string" ? JSON.parse(init.body) : undefined);
+    server.log.push({ method, path, body });
+    const intercepted = server.intercept?.(method, path, body);
+    if (intercepted) return intercepted;
+    const base = `/impound-processes/${ID}`;
+    if (path === `${base}/inspection` && method === "GET") return server.inspection ? json(200, server.view()) : refusal(404, "inspection_not_found");
+    if (path === `${base}/inspection` && method === "PUT") return server.save(body);
+    if (path === `${base}/inspection/complete`) {
+      const missing = Object.keys(COMPLETE_DRAFT).some((key) => !server.inspection?.[key]) || SETS.some(([code]) => !server.photos.some((photo) => photo.position === code));
+      if (missing) return refusal(409, "reception_inspection_incomplete");
+      server.inspection = { ...server.inspection!, completedAt: server.inspection!.completedAt ?? "2026-12-20T13:00:00.000Z" };
+      return json(200, { data: server.inspection });
+    }
+    if (path === `${base}/inspection/photos` && method === "POST") {
+      const key = String(body.client_action_id ?? "");
+      const known = server.photoKeys.get(key);
+      if (known) return json(201, { data: known });
+      const photo = photoOf(`foto-${server.photos.length + 1}`, String(body.position));
+      server.photos.push(photo);
+      if (key) server.photoKeys.set(key, photo);
+      return json(201, { data: photo });
+    }
+    if (path === `${base}/transitions`) {
+      server.status = String(body.to);
+      return json(200, { data: processDto(server.status) });
+    }
+    if (path === base) return json(200, { data: processDto(server.status) });
+    if (path === "/impound-processes/branch-options") return json(200, { data: {} });
+    return json(200, { data: [], items: [] });
+  }) as typeof fetch;
+  return server;
+}
+
+function processDto(status: string): Json {
+  return {
+    id: ID,
+    vehiclePlate: "TST1A23",
+    vehicleUnidentified: false,
+    vehicleBrand: "Marca",
+    vehicleModel: "Modelo",
+    vehicleColor: "Prata",
+    originAuthority: "Autoridade de teste",
+    status,
+    statusLabel: status === "RECEPTION" ? "Recepção" : "Em custódia",
+    enteredAt: "2026-12-20T11:00:00.000Z",
+    yardId: null,
+  };
+}
+
+const CONTEXT = { tenantId: "org-teste", role: "Operador de Pátio", permissions: PERMISSIONS };
+
+async function mount(node: unknown) {
+  const container = dom.doc.createElement("div");
+  dom.doc.body.appendChild(container);
+  const root = createRoot(container as unknown as Element);
+  await act(async () => root.render(node as never));
+  await settle();
+  return {
+    container,
+    async unmount() {
+      await act(async () => root.unmount());
+      dom.doc.body.removeChild(container);
+    },
+  };
+}
+
+async function openDialog(props: Json = {}) {
+  const calls = { closed: 0, changed: 0 };
+  const mounted = await mount(
+    h(RecepcaoDialog, {
+      processId: ID,
+      vehicleLabel: "TST1A23",
+      status: "RECEPTION",
+      context: CONTEXT,
+      canTransition: true,
+      onClose: () => (calls.closed += 1),
+      onChanged: () => (calls.changed += 1),
+      ...props,
+    }),
+  );
+  return { ...mounted, calls };
+}
+
+const visible = (root: MiniDomNode) => text(root).replace(/\s+/g, " ");
+const buttons = (root: MiniDomNode, label: string | RegExp) =>
+  elements(root, (el) => el.localName === "button").filter((el) => {
+    const name = `${text(el).trim()}|${el.getAttribute("aria-label") ?? ""}`;
+    return typeof label === "string" ? text(el).trim() === label || el.getAttribute("aria-label") === label : label.test(name);
+  });
+function button(root: MiniDomNode, label: string | RegExp): MiniDomElement {
+  const found = buttons(root, label);
+  assert.equal(found.length, 1, `um botão ${label} (achados: ${found.length}) em: ${visible(root).slice(0, 700)}`);
+  return found[0]!;
+}
+const isDisabled = (el: MiniDomElement) => Boolean(propsOf(el).disabled);
+async function press(root: MiniDomNode, label: string | RegExp) {
+  const el = button(root, label);
+  assert.equal(isDisabled(el), false, `o botão ${label} está habilitado`);
+  await act(async () => el.click());
+  await settle();
+}
+function field(root: MiniDomNode, key: string): MiniDomElement {
+  const found = elements(root, (el) => el.getAttribute("data-recepcao-alvo") === `field:${key}`);
+  assert.equal(found.length, 1, `campo ${key}`);
+  return found[0]!;
+}
+const valueOf = (root: MiniDomNode, key: string) => propsOf(field(root, key)).value;
+async function type(root: MiniDomNode, key: string, value: string) {
+  await act(async () => (propsOf(field(root, key)).onChange as (event: unknown) => void)({ target: { value } }));
+}
+async function blur(root: MiniDomNode, key: string) {
+  await act(async () => (propsOf(field(root, key)).onBlur as () => void)());
+  await settle();
+}
+async function fill(root: MiniDomNode, key: string, value: string) {
+  await type(root, key, value);
+  await blur(root, key);
+}
+function photoRow(root: MiniDomNode, code: string): MiniDomElement {
+  return elements(root, (el) => el.getAttribute("data-recepcao-alvo") === `photo:${code}`)[0]!;
+}
+async function chooseFile(root: MiniDomNode, code: string, file: File) {
+  const input = elements(photoRow(root, code), (el) => el.localName === "input")[0]!;
+  await act(async () => (propsOf(input).onChange as (event: unknown) => void)({ target: { files: [file], value: "x" } }));
+  await settle();
+}
+const jpeg = (name = "foto.jpg", type = "image/jpeg") => new File([new Uint8Array([1, 2, 3])], name, { type });
+
+// ── T-REC-03 ─────────────────────────────────────────────────────────────────────────────────────────────────────
+test("T-REC-03 rascunho: só o campo alterado vai; falha e conflito mantêm o digitado; fechar pergunta", async (t) => {
+  await t.test("dois campos seguidos: só o alterado, cada um com a revisão devolvida pelo anterior", async () => {
+    const server = createServer({ inspection: { agentName: "Pessoa Um" } });
+    const page = await openDialog();
+    await fill(page.container, "bodyworkState", "Porta riscada");
+    await fill(page.container, "tiresState", "Careca");
+    assert.deepEqual(server.puts(), [
+      { bodywork_state: "Porta riscada", expected_draft_revision: "rev-1" },
+      { tires_state: "Careca", expected_draft_revision: "rev-2" },
+    ]);
+    assert.match(visible(page.container), /Salvo às \d{2}:\d{2}/);
+    await blur(page.container, "tiresState");
+    assert.equal(server.puts().length, 2, "sair do campo sem mudar nada não grava");
+    await page.unmount();
+  });
+
+  await t.test("hodômetro: vírgula e milhar viram número; o valor gravado volta sem ficar pendente", async () => {
+    const server = createServer({ inspection: {} });
+    const page = await openDialog();
+    await fill(page.container, "odometerKm", "45.210");
+    assert.equal(server.puts().at(-1)!.odometer_km, "45210");
+    assert.equal(valueOf(page.container, "odometerKm"), "45210,0");
+    await fill(page.container, "odometerKm", "abc");
+    assert.equal(server.puts().length, 1, "o que não é número não é enviado");
+    assert.match(visible(page.container), /Informe o hodômetro com um número, por exemplo 45210,5\./);
+    assert.equal(valueOf(page.container, "odometerKm"), "abc", "o digitado fica");
+    await page.unmount();
+  });
+
+  await t.test("apagar um campo limpa no servidor e o texto antigo não volta", async () => {
+    const server = createServer({ inspection: { paintState: "Riscada", odometerKm: "10.0" } });
+    const page = await openDialog();
+    await fill(page.container, "paintState", "");
+    await fill(page.container, "odometerKm", "");
+    assert.deepEqual([server.inspection!.paintState, server.inspection!.odometerKm], [null, null]);
+    assert.deepEqual([valueOf(page.container, "paintState"), valueOf(page.container, "odometerKm")], ["", ""]);
+    assert.ok(buttons(page.container, "Pintura").length === 1, "a pintura volta para a lista do que falta");
+    await page.unmount();
+  });
+
+  await t.test("sem rede e com erro do servidor: o texto fica e 'Tentar de novo' grava", async () => {
+    const server = createServer({ inspection: {} });
+    const page = await openDialog();
+    let failure: "rede" | "500" = "rede";
+    server.intercept = (method) => {
+      if (method !== "PUT") return undefined;
+      if (failure === "rede") throw new TypeError("fetch failed");
+      return refusal(500, "internal");
+    };
+    await fill(page.container, "paintState", "Risco no capô");
+    assert.equal(valueOf(page.container, "paintState"), "Risco no capô");
+    assert.match(visible(page.container), /Não foi possível salvar\. Seu preenchimento continua aqui\./);
+    failure = "500";
+    await press(page.container, "Tentar de novo");
+    assert.equal(valueOf(page.container, "paintState"), "Risco no capô");
+    assert.match(visible(page.container), /Não salvo/);
+    server.intercept = undefined;
+    await press(page.container, "Tentar de novo");
+    assert.equal(server.inspection!.paintState, "Risco no capô");
+    assert.match(visible(page.container), /Salvo às/);
+    assert.doesNotMatch(visible(page.container), /Não foi possível salvar/);
+    await page.unmount();
+  });
+
+  await t.test("resposta perdida depois de gravar: a pessoa não entra em conflito consigo mesma", async () => {
+    const server = createServer({ inspection: {} });
+    const page = await openDialog();
+    server.intercept = (method, _path, body) => {
+      if (method !== "PUT") return undefined;
+      server.save(body); // gravou, e a resposta não chegou
+      throw new TypeError("fetch failed");
+    };
+    await fill(page.container, "paintState", "Riscada");
+    server.intercept = undefined;
+    await fill(page.container, "tiresState", "Careca");
+    assert.equal(server.inspection!.paintState, "Riscada");
+    assert.equal(server.inspection!.tiresState, "Careca");
+    assert.doesNotMatch(visible(page.container), /Outra pessoa alterou/);
+    assert.match(visible(page.container), /Salvo às/);
+    await page.unmount();
+  });
+
+  await t.test("conflito de verdade: mostra os dois textos, não grava sozinho e só salva quando a pessoa manda", async () => {
+    const server = createServer({ inspection: { paintState: "Boa" } });
+    const page = await openDialog();
+    server.otherSaves({ paintState: "Risco na porta", agentName: "Pessoa Dois" });
+    await fill(page.container, "paintState", "Risco no capô");
+    assert.match(visible(page.container), /Outra pessoa alterou esta vistoria\. O que você digitou continua aqui\. Confira e salve de novo\./);
+    assert.match(visible(page.container), /Gravado por outra pessoa: Risco na porta/);
+    assert.equal(valueOf(page.container, "paintState"), "Risco no capô");
+    assert.equal(valueOf(page.container, "agentName"), "Pessoa Dois", "campo que a pessoa não mexeu assume o valor novo");
+    const before = server.puts().length;
+    await blur(page.container, "tiresState");
+    assert.equal(server.puts().length, before, "enquanto há disputa, nada grava sozinho");
+    assert.equal(server.inspection!.paintState, "Risco na porta");
+    await press(page.container, "Salvar de novo");
+    assert.deepEqual(server.puts().at(-1), { paint_state: "Risco no capô", expected_draft_revision: "rev-2" });
+    assert.equal(server.inspection!.agentName, "Pessoa Dois", "o que a outra pessoa gravou não se perde");
+    await page.unmount();
+  });
+
+  await t.test("conflito: 'Usar este' fica com o valor gravado e não regrava", async () => {
+    const server = createServer({ inspection: { paintState: "Boa" } });
+    const page = await openDialog();
+    server.otherSaves({ paintState: "Risco na porta" });
+    await fill(page.container, "paintState", "Risco no capô");
+    const before = server.puts().length;
+    await press(page.container, "Usar este");
+    assert.equal(valueOf(page.container, "paintState"), "Risco na porta");
+    assert.equal(server.puts().length, before);
+    assert.match(visible(page.container), /Salvo às/);
+    await page.unmount();
+  });
+
+  await t.test("concluída por outra pessoa no meio: diz o que não foi gravado", async () => {
+    const server = createServer({ inspection: { ...COMPLETE_DRAFT }, photos: ["FRONT", "ROOF"] });
+    const page = await openDialog();
+    server.otherSaves({ completedAt: "2026-12-20T13:00:00.000Z" });
+    await fill(page.container, "paintState", "Risco no capô");
+    assert.match(visible(page.container), /O que você digitou não foi gravado/);
+    assert.match(visible(page.container), /Pintura: Risco no capô/);
+    assert.match(visible(page.container), /use Corrigir vistoria/);
+    assert.equal(isDisabled(field(page.container, "paintState")), true);
+    await page.unmount();
+  });
+
+  await t.test("fechar: salva antes de sair; se não conseguir, pergunta; reabrir mostra o que foi salvo", async () => {
+    const server = createServer({ inspection: {} });
+    let page = await openDialog();
+    server.intercept = (method) => (method === "PUT" ? refusal(503, "unavailable") : undefined);
+    await type(page.container, "tiresState", "Careca");
+    await press(page.container, "Fechar");
+    assert.equal(page.calls.closed, 0, "não fechou com texto não salvo");
+    assert.match(visible(page.container), /Há dados que não foram salvos\. Fechar mesmo assim\?/);
+    await press(page.container, "Continuar aqui");
+    assert.equal(valueOf(page.container, "tiresState"), "Careca");
+    const warned = { prevented: false, type: "beforeunload", returnValue: "x", preventDefault() { this.prevented = true; } };
+    dom.win.dispatchEvent(warned);
+    assert.equal(warned.prevented, true, "fechar a aba do navegador com texto não salvo avisa");
+    server.intercept = undefined;
+    await press(page.container, "Fechar");
+    assert.deepEqual(page.calls, { closed: 1, changed: 1 });
+    assert.equal(server.inspection!.tiresState, "Careca");
+    await page.unmount();
+    page = await openDialog();
+    assert.equal(valueOf(page.container, "tiresState"), "Careca");
+    await press(page.container, "Fechar");
+    assert.deepEqual(page.calls, { closed: 1, changed: 0 }, "sem mudança, fecha direto e não relê o dossiê");
+    await page.unmount();
+  });
+
+  await t.test("nada do rascunho vai para o armazenamento do navegador", async () => {
+    createServer({ inspection: {} });
+    dom.storage.clear();
+    const page = await openDialog();
+    await fill(page.container, "signerName", "Nome Sintetico");
+    assert.doesNotMatch([...dom.storage.values()].join(" "), /Nome Sintetico/);
+    await page.unmount();
+  });
+
+  await t.test("foto: a resposta perdida é reenviada com a mesma chave e não entra duas vezes", async () => {
+    const server = createServer({ inspection: {} });
+    const page = await openDialog();
+    let lost = true;
+    const stored = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const response = await stored(input, init);
+      if (lost && String(input).endsWith("/photos")) {
+        lost = false;
+        throw new TypeError("fetch failed");
+      }
+      return response;
+    }) as typeof fetch;
+    await chooseFile(page.container, "FRONT", jpeg());
+    assert.match(visible(photoRow(page.container, "FRONT")), /Não foi possível enviar a foto\. Ela continua escolhida aqui\./);
+    await press(page.container, /^Tentar de novo\|Tentar de novo: Frente do veículo$/);
+    const sent = server.log.filter((item) => item.method === "POST" && item.path.endsWith("/photos"));
+    assert.equal(sent.length, 2);
+    assert.ok(sent[0]!.body.client_action_id);
+    assert.equal(sent[0]!.body.client_action_id, sent[1]!.body.client_action_id);
+    assert.equal(server.photos.length, 1, "uma foto só");
+    assert.match(visible(photoRow(page.container, "FRONT")), /Enviada/);
+    await chooseFile(page.container, "ROOF", jpeg("outra.jpg"));
+    assert.notEqual(server.log.at(-2)!.body?.client_action_id ?? "outra", sent[0]!.body.client_action_id, "arquivo novo, chave nova");
+    await page.unmount();
+  });
+});
+
+// ── T-REC-04 ─────────────────────────────────────────────────────────────────────────────────────────────────────
+test("T-REC-04 painel: obrigatórias em falta, primeira gravação libera as fotos, concluir à vista e bloqueado com o que falta, sem permissão some", async (t) => {
+  // Como as telas o montam: a leitura confirmada pelo gancho e o painel por cima dela.
+  const Mounted = ({ view, props }: { view: ReturnType<typeof adaptInspectionResponse>; props: Json }) =>
+    h(RecepcaoPanel, { status: "RECEPTION", reading: useInspectionReading(CONTEXT, ID, view, true), canInspect: true, canTransition: true, onOpen: () => undefined, ...props });
+  const panel = (view: Json | null, props: Json = {}) => h(Mounted, { view: view ? adaptInspectionResponse(view) : null, props });
+
+  await t.test("do zero à custódia ativa: cria ao abrir, resposta pronta só com clique, concluir e ativar", async () => {
+    const server = createServer();
+    const page = await openDialog();
+    assert.equal(server.puts().length, 1, "abrir sem vistoria cria uma vez");
+    assert.deepEqual(Object.keys(server.puts()[0]!).sort(), ["expected_draft_revision", "inspected_at"], "criar manda só a data");
+    assert.match(visible(page.container), /0 de 2/);
+    assert.match(visible(photoRow(page.container, "FRONT")), /Obrigatória — falta/);
+    assert.match(visible(photoRow(page.container, "ROOF")), /Moto ou veículo sem teto: fotografe o veículo de cima\./);
+    for (const key of Object.keys(COMPLETE_DRAFT)) assert.equal(valueOf(page.container, key), "", "nenhuma resposta entra sozinha");
+
+    const conclude = () => button(page.container, "Concluir vistoria");
+    assert.equal(isDisabled(conclude()), true);
+    const pending = visible(elements(page.container, (el) => hasClass(el, "recepcao__pendencias"))[0]!);
+    for (const label of ["Lataria", "Pintura", "Pneus", "Objetos internos", "Equipamentos ausentes", "2 fotos: Frente do veículo, Teto"]) assert.ok(pending.includes(label), `a barra nomeia ${label}`);
+    await press(page.container, "Pneus");
+    assert.equal(dom.doc.activeElement, field(page.container, "tiresState"), "clicar no que falta leva ao campo");
+    await press(page.container, /^2 fotos/);
+    assert.equal(dom.doc.activeElement, photoRow(page.container, "FRONT"), "e à foto");
+
+    for (const [key, answer] of Object.entries(COMPLETE_DRAFT)) {
+      const label = logic.RECEPTION_FIELDS.find((item) => item.key === key)!.label;
+      await press(page.container, `${label}: usar a resposta "${answer}"`);
+      assert.equal(server.inspection![key], answer);
+    }
+    assert.equal(isDisabled(conclude()), true, "faltam as fotos");
+    await chooseFile(page.container, "FRONT", jpeg());
+    await chooseFile(page.container, "ROOF", jpeg("teto.png", "image/png"));
+    assert.match(visible(page.container), /Nada falta nesta vistoria\./);
+    await press(page.container, "Concluir vistoria");
+    assert.match(visible(page.container), /Vistoria concluída/);
+    assert.equal(buttons(page.container, "Concluir vistoria").length, 0);
+    await press(page.container, "Ativar custódia");
+    assert.equal(server.status, "ACTIVE_CUSTODY");
+    assert.deepEqual(page.calls, { closed: 1, changed: 1 });
+    await page.unmount();
+  });
+
+  await t.test("leitura que falha não cria nem regrava a vistoria (E-3)", async () => {
+    const server = createServer({ inspection: { paintState: "Boa" } });
+    server.intercept = (method, path) => (method === "GET" && path.endsWith("/inspection") ? refusal(503, "unavailable") : undefined);
+    const page = await openDialog();
+    assert.equal(server.puts().length, 0, "nenhuma gravação");
+    assert.match(visible(page.container), /Nada foi gravado\. Confira a conexão e tente de novo\./);
+    server.intercept = (method, path) => (method === "GET" && path.endsWith("/inspection") ? refusal(403, "screen_permission_required") : undefined);
+    await press(page.container, "Tentar de novo");
+    assert.match(visible(page.container), /O servidor não permitiu ler a vistoria com o seu perfil nesta tela\./);
+    assert.equal(server.puts().length, 0, "leitura recusada também não cria");
+    server.intercept = undefined;
+    await press(page.container, "Tentar de novo");
+    assert.equal(server.puts().length, 0);
+    assert.equal(valueOf(page.container, "paintState"), "Boa");
+    await page.unmount();
+  });
+
+  await t.test("duas pessoas abrem juntas: quem chega depois lê a vistoria da outra e não troca a data", async () => {
+    const server = createServer();
+    server.intercept = (method) => {
+      if (method !== "PUT" || server.inspection) return undefined;
+      server.inspection = { id: "insp-1", processId: ID, inspectedAt: "2026-12-20T10:00:00.000Z", signatureStatus: "ABSENT", agentName: "Pessoa Dois" };
+      return undefined;
+    };
+    const page = await openDialog();
+    assert.equal(server.inspection!.inspectedAt, "2026-12-20T10:00:00.000Z");
+    assert.equal(valueOf(page.container, "agentName"), "Pessoa Dois");
+    await page.unmount();
+  });
+
+  await t.test("foto invalidada depois de concluir: ativar fica desligado e a linha aceita novo envio (E-4)", async () => {
+    const server = createServer({ inspection: { ...COMPLETE_DRAFT, completedAt: "2026-12-20T13:00:00.000Z" }, photos: ["FRONT"] });
+    const page = await openDialog();
+    assert.equal(isDisabled(button(page.container, "Ativar custódia")), true);
+    assert.match(visible(photoRow(page.container, "ROOF")), /Obrigatória — falta/);
+    await chooseFile(page.container, "ROOF", jpeg());
+    assert.equal(server.photos.length, 2);
+    assert.equal(isDisabled(button(page.container, "Ativar custódia")), false);
+    await page.unmount();
+  });
+
+  await t.test("cada recusa vira a mensagem do plano, sem termo técnico", async () => {
+    const server = createServer({ inspection: { ...COMPLETE_DRAFT }, photos: ["FRONT", "ROOF"] });
+    const page = await openDialog();
+    // Outra pessoa apagou a pintura e uma foto foi invalidada: a lista é recalculada depois de reler.
+    server.otherSaves({ paintState: null });
+    server.photos = server.photos.filter((photo) => photo.position !== "ROOF");
+    await press(page.container, "Concluir vistoria");
+    assert.match(visible(page.container), /Ainda falta: Pintura, Teto\./);
+    assert.equal(isDisabled(button(page.container, "Concluir vistoria")), true);
+    await page.unmount();
+
+    assert.equal(logic.receptionErrorMessage(409, "entry_composition_missing"), "Registre os itens da entrada ou a isenção antes de ativar a custódia.");
+    assert.equal(logic.receptionErrorMessage(400, "invalid_odometer"), "Informe o hodômetro com um número, por exemplo 45210,5.");
+    assert.equal(logic.receptionErrorMessage(403, undefined), "Seu perfil não permite registrar a vistoria.");
+    assert.equal(logic.receptionErrorMessage(404, "not_found"), "Processo não encontrado.");
+    assert.equal(logic.receptionPhotoErrorMessage(400), "A foto não foi aceita: use JPG, PNG ou WEBP de até 10 MB.");
+
+    const activation = createServer({ inspection: { ...COMPLETE_DRAFT, completedAt: "2026-12-20T13:00:00.000Z" }, photos: ["FRONT", "ROOF"] });
+    activation.intercept = (_method, path) => (path.endsWith("/transitions") ? refusal(409, "entry_composition_missing") : undefined);
+    const done = await openDialog();
+    await press(done.container, "Ativar custódia");
+    assert.match(visible(done.container), /Registre os itens da entrada ou a isenção antes de ativar a custódia\./);
+    assert.equal(done.calls.closed, 0);
+    await done.unmount();
+  });
+
+  await t.test("arquivo recusado na tela não é enviado; data no futuro não é gravada", async () => {
+    const server = createServer({ inspection: {} });
+    const page = await openDialog();
+    await chooseFile(page.container, "FRONT", jpeg("nota.pdf", "application/pdf"));
+    assert.equal(server.photos.length, 0);
+    assert.match(visible(photoRow(page.container, "FRONT")), /A foto não foi aceita/);
+    await fill(page.container, "inspectedAt", "2099-01-01T10:00");
+    assert.equal(server.puts().length, 0);
+    assert.match(visible(page.container), /A data da vistoria não pode ser no futuro\./);
+    await page.unmount();
+  });
+
+  await t.test("resumo: em remoção orienta; em recepção conta o que falta; sem permissão não há como preencher; ativado, some", async () => {
+    const server = createServer({ inspection: { ...COMPLETE_DRAFT, paintState: null }, photos: ["FRONT"] });
+    const removal = await mount(panel(null, { status: "IN_REMOVAL" }));
+    assert.match(visible(removal.container), /Registre a chegada do veículo para começar a vistoria\./);
+    assert.equal(buttons(removal.container, /./).length, 0);
+    await removal.unmount();
+
+    const opened: string[] = [];
+    const current = await mount(panel(server.view(), { onOpen: (target: string) => opened.push(target) }));
+    assert.match(visible(current.container), /4 de 5/);
+    assert.match(visible(current.container), /Falta: Pintura/);
+    assert.match(visible(current.container), /1 de 2/);
+    assert.match(visible(current.container), /Próxima: Teto/);
+    await press(current.container, "Abrir as fotos obrigatórias na vistoria");
+    await press(current.container, "Continuar vistoria");
+    assert.deepEqual(opened, ["fotos", "dados"]);
+    await current.unmount();
+
+    const reader = await mount(panel(server.view(), { canInspect: false }));
+    assert.match(visible(reader.container), /4 de 5/);
+    assert.equal(buttons(reader.container, /./).length, 0, "quem só consulta não tem botão de preencher");
+    await reader.unmount();
+
+    const active = await mount(panel(server.view(), { status: "ACTIVE_CUSTODY" }));
+    assert.equal(visible(active.container), "");
+    await active.unmount();
+  });
+
+  await t.test("resumo sem vistoria: só diz 'não iniciada' depois de o servidor confirmar que ela não existe", async () => {
+    const server = createServer();
+    const fresh = await mount(panel(null));
+    assert.match(visible(fresh.container), /Vistoria não iniciada/);
+    assert.equal(buttons(fresh.container, "Preencher vistoria").length, 1);
+    await fresh.unmount();
+    server.intercept = () => refusal(503, "unavailable");
+    const failed = await mount(panel(null));
+    assert.match(visible(failed.container), /Não foi possível ler a vistoria\. Nada foi gravado\./);
+    assert.equal(buttons(failed.container, "Preencher vistoria").length, 0);
+    server.intercept = undefined;
+    await press(failed.container, "Tentar de novo");
+    assert.equal(buttons(failed.container, "Preencher vistoria").length, 1);
+    await failed.unmount();
+  });
+
+  await t.test("nenhum nome técnico na tela", async () => {
+    createServer({ inspection: {} });
+    const page = await openDialog();
+    assert.doesNotMatch(visible(page.container), /ROOF|FRONT|ENTRY|requiredSets|draft|tenant|ABSENT/i);
+    await page.unmount();
+  });
+});
+
+// ── a janela dentro das telas ─────────────────────────────────────────────────────────────────────────────────────
+const ACTIVE_CONTEXT = {
+  tenantId: "org-teste",
+  tenantName: "Organização Sintética",
+  tenantStatus: "active",
+  branchId: "fil-01",
+  branchName: "Matriz",
+  role: "Operador de Pátio",
+  permissions: PERMISSIONS,
+  enabledModules: ["patios"],
+  scope: "tenant",
+};
+
+async function mountInApp(node: unknown, path = "/") {
+  dom.storage.clear();
+  dom.intervals.length = 0;
+  setStoredSessionPermissions({ ...mockSession, user: { ...mockSession.user, roles: [] } }, PERMISSIONS);
+  dom.win.localStorage.setItem("erp-techsolutions.active-context", JSON.stringify(ACTIVE_CONTEXT));
+  return mount(h(MemoryRouter, { initialEntries: [path] }, h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, node)))));
+}
+async function backgroundRefresh() {
+  await act(async () => {
+    for (const interval of [...dom.intervals]) interval.fn?.();
+  });
+  await settle();
+}
+
+test("T-REC-04b a releitura de fundo que falha (rede ou 403) não fecha a janela nem apaga o que foi digitado (E-2)", async (t) => {
+  for (const [name, node, path] of [
+    ["página do dossiê", h(Routes, null, h(Route, { path: "/patios/processos/:processId", element: h(ProcessoDossiePage) })), `/patios/processos/${ID}`],
+    ["janela do veículo", h(VehicleDossieModal, { processId: ID, onClose: () => undefined }), "/"],
+  ] as const) {
+    for (const failure of ["rede", "403"] as const) {
+      await t.test(`${name}, ${failure}`, async () => {
+        const server = createServer({ inspection: { paintState: "Boa" } });
+        const page = await mountInApp(node, path);
+        if (name === "janela do veículo") await press(page.container, /^Vistoria de Recepção/);
+        await press(page.container, "Continuar vistoria");
+        await type(page.container, "tiresState", "Texto que não pode sumir");
+        server.intercept = (method, requested) => {
+          if (method !== "GET" || requested !== `/impound-processes/${ID}`) return undefined;
+          if (failure === "rede") throw new TypeError("fetch failed");
+          return refusal(403, "forbidden");
+        };
+        await backgroundRefresh();
+        assert.equal(valueOf(page.container, "tiresState"), "Texto que não pode sumir");
+        server.intercept = undefined;
+        await blur(page.container, "tiresState");
+        assert.equal(server.inspection!.tiresState, "Texto que não pode sumir", "e ainda grava");
+        await page.unmount();
+      });
+    }
+  }
+});
+
+test("T-REC-04c o painel aparece no topo da aba de vistoria nas três formas da janela do veículo (E-12)", async () => {
+  const server = createServer({ inspection: { paintState: "Boa" } });
+  for (const appearance of ["A", "B", "C"] as const) {
+    const opened: string[] = [];
+    const page = await mountInApp(
+      h(VehicleDossieView, {
+        canRead: true, loading: false, error: null, notFound: false,
+        process: processDto("RECEPTION"), events: [], verify: null, inspection: adaptInspectionResponse(server.view()), yardName: null, currentSpot: null,
+        statement: null, statementLoading: false, statementError: null, statementDenied: false, canCreateCharge: false, canTransition: true,
+        canReadChecklist: false, checklistRuns: [], checklistLoading: false, checklistError: null, checklistDenied: false,
+        historyItems: [], historyLoading: false, historyError: null, context: CONTEXT,
+        activeTab: "inspection", onTabChange: () => undefined, onReload: () => undefined, onReloadStatement: () => undefined, onReloadChecklist: () => undefined,
+        onReloadHistory: () => undefined, onReloadAll: () => undefined, onLaunchCharge: () => undefined, onPrint: () => undefined, printReady: true,
+        canInspect: true, inspectionReading: { state: "read", view: adaptInspectionResponse(server.view()), message: null, retry: () => undefined }, onOpenReception: (target: string) => opened.push(target),
+        correction: {
+          appearance, versions: { currentVersion: 1, items: [] }, versionsLoading: false, versionsError: null, versionsDenied: false, versionsLoadedAt: null, checklistLoadedAt: null,
+          canReopen: false, canCorrect: true, focusKey: null, notice: null, onReloadVersions: () => undefined, onRequestReopen: () => undefined, onRequestCorrect: () => undefined,
+        },
+      }),
+    );
+    const tabpanel = elements(page.container, (el) => el.getAttribute("role") === "tabpanel")[0]!;
+    assert.ok(visible(tabpanel).startsWith("Recepção do veículo"), `aparência ${appearance}: o painel é o primeiro da aba`);
+    await press(page.container, "Continuar vistoria");
+    assert.deepEqual(opened, ["dados"], `aparência ${appearance}`);
+    await page.unmount();
+  }
+});
+
+test("T-REC-04d leitura recusada pelo servidor: a tela diz o motivo, nunca que não há vistoria ou foto", async (t) => {
+  for (const status of ["RECEPTION", "ACTIVE_CUSTODY"]) {
+    for (const [name, node, path] of [
+      ["página do dossiê", h(Routes, null, h(Route, { path: "/patios/processos/:processId", element: h(ProcessoDossiePage) })), `/patios/processos/${ID}`],
+      ["janela do veículo", h(VehicleDossieModal, { processId: ID, onClose: () => undefined }), "/"],
+    ] as const) {
+      await t.test(`${name}, ${status}`, async () => {
+        const server = createServer({ inspection: { paintState: "Boa" }, status });
+        server.intercept = (method, requested) => (method === "GET" && requested.endsWith("/inspection") ? refusal(403, "screen_permission_required") : undefined);
+        const page = await mountInApp(node, path);
+        const tabs = name === "janela do veículo" ? [/^Vistoria de Recepção/, /^Fotos/] : [null];
+        for (const tab of tabs) {
+          if (tab) await press(page.container, tab);
+          const shown = visible(page.container);
+          assert.match(shown, /O servidor não permitiu ler a vistoria com o seu perfil nesta tela\./);
+          assert.doesNotMatch(shown, /Fotos ainda indisponíveis|Vistoria não iniciada|Preencher vistoria/);
+        }
+        await page.unmount();
+      });
+    }
+  }
+});
