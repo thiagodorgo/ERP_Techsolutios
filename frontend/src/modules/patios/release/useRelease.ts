@@ -37,6 +37,8 @@ export function useRelease(processId: string | undefined) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [denied, setDenied] = useState(false);
+  const [stale, setStale] = useState(false);
+  const [lastUpdatedAt, setLastUpdatedAt] = useState<string | null>(null);
   const [deniedDetail, setDeniedDetail] = useState<string | null>(null);
   // Só a leitura mais nova vale: uma resposta antiga (auto-refresh, recarga anterior) que chega depois não pinta de
   // novo o estado de ANTES de uma gravação.
@@ -67,6 +69,8 @@ export function useRelease(processId: string | undefined) {
         setRelease(view?.data ?? null);
         setChecks(view?.checks ?? []);
         setDenied(false);
+        setStale(false);
+        setLastUpdatedAt(new Date().toISOString());
       } catch (err) {
         if (!gate.isLatest(ticket) || identity !== identityRef.current) return;
         if (loadedRef.current !== identity) {
@@ -76,6 +80,9 @@ export function useRelease(processId: string | undefined) {
         if (err instanceof ApiError && (err.status === 403 || err.status === 401)) {
           setDenied(true);
           setDeniedDetail(err.reason === "screen_permission_required" ? SCREEN_OPERATION_DENIED_MESSAGE : null);
+        } else if (background && loadedRef.current === identity) {
+          // Queda momentânea: o que já foi lido continua na tela, com o aviso, e o que a pessoa digitou não se perde.
+          setStale(true);
         } else {
           setError("Não foi possível carregar a liberação deste processo.");
         }
@@ -111,6 +118,8 @@ export function useRelease(processId: string | undefined) {
     error: current ? error : null,
     denied: (current && denied) || !canRead,
     deniedDetail,
+    stale: current && stale,
+    lastUpdatedAt,
     loaded: current,
     reload,
     applyCheck,

@@ -474,3 +474,24 @@ test("T-13 leitura da liberação: a do processo anterior não vale para o novo,
   assert.equal(seen[0], null, "no primeiro desenho do outro processo não há dado do anterior");
   await view.unmount();
 });
+
+test("T-15 queda momentânea na atualização automática avisa e não apaga o que foi digitado", async () => {
+  const server = serve();
+  const view = await mount(OPERATOR);
+  await type(byId(view.container, "release-contact-recipientNumber"), "777");
+  server.releaseStatus = 503;
+  const tick = async () => {
+    await act(async () => { for (const interval of [...dom.intervals]) interval.fn?.(); });
+    await settle();
+  };
+  const before = server.calls.filter((call) => call === `GET ${BASE}`).length;
+  await tick();
+  assert.ok(server.calls.filter((call) => call === `GET ${BASE}`).length > before, "a atualização automática leu de novo");
+  assert.equal(propsOf(byId(view.container, "release-contact-recipientNumber")).value, "777", "o digitado continua");
+  assert.match(text(view.container), /desatualizad/i);
+  server.releaseStatus = 200;
+  await tick();
+  assert.doesNotMatch(text(view.container), /desatualizad/i);
+  assert.equal(propsOf(byId(view.container, "release-contact-recipientNumber")).value, "777");
+  await view.unmount();
+});

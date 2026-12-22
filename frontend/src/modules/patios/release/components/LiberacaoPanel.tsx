@@ -3,6 +3,7 @@ import type { CSSProperties, ReactNode } from "react";
 import { useRef, useState } from "react";
 
 import { Alert, Badge, Button, Card, Chip, EmptyState, Skeleton } from "../../../../components/ui";
+import { StaleDataBanner } from "../../../../components/patterns";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { OnlinePaymentPanel } from "../../payments/OnlinePaymentPanel";
 import { formatMoney } from "../../charges/charges.adapter";
@@ -103,7 +104,7 @@ function ProcessReleasePanel({
   fiscalTrigger,
 }: LiberacaoPanelProps) {
   const { can, permissions } = usePermissions();
-  const { release, checks, loading, error, denied, deniedDetail, loaded, reload, applyCheck } = useRelease(process.id);
+  const { release, checks, loading, error, denied, deniedDetail, stale, lastUpdatedAt, loaded, reload, applyCheck } = useRelease(process.id);
 
   const canTransition = can("impound:transition");
   const canProcess = can("release:process");
@@ -284,6 +285,7 @@ function ProcessReleasePanel({
 
   return (
     <div ref={rootRef} className="page-stack" style={fitColumn} data-liberacao="">
+      {stale ? <StaleDataBanner lastUpdatedAt={lastUpdatedAt} onRetry={() => void reload(true)} /> : null}
       <Card title="Liberação">
         {errorIn("geral") ? (
           <Alert title="Não foi possível concluir" tone="danger">
