@@ -885,6 +885,8 @@ async function mountSwitch(kind: "janela" | "página" | "recepção") {
   return { ...page, go: async (id: string) => { await act(async () => go(id)); await settle(); } };
 }
 
+// Aqui a página é montada SEM a casca: prova a peça sozinha. No sistema montado a página recomeça ao trocar de veículo; o que
+// acontece com a recepção aberta está no T-21 (`b-grv-troca-registro-gravacao.test.tsx`).
 test("T-REC-04g trocar de veículo com a janela da recepção aberta: o que é de A continua em A", async (t) => {
   for (const kind of ["janela", "página"] as const) {
     await t.test(`${kind}: a foto que falhou em A nunca vai para B, e o texto digitado não se perde`, async () => {
