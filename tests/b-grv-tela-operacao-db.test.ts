@@ -15,7 +15,6 @@ import {
   portador,
   type SessaoRealHarness,
 } from "./helpers/users-seg-desativado-sessao.js";
-import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 
 // B-GRV-TELA-OPERACAO-PATIO (F1) — servidor real, login real, perfis e negações lidos do Postgres sob papel sem superusuário
 // e sem bypass de RLS. Duas organizações e dois pátios. Nada depende do seed: o que falta no catálogo nasce aqui.
@@ -25,6 +24,8 @@ const connectionString = process.env.DATABASE_URL;
 if (!connectionString) {
   test("T-TOP-03 exige DATABASE_URL e um PostgreSQL migrado", { skip: "Defina DATABASE_URL e rode as migrações." });
 } else {
+  // Antes de carregar qualquer módulo que leia `config/env` (o job `backend` exporta `memory`): por isso o
+  // `yard-branch-seed`, que importa o serviço de pátio, entra por import dinâmico em `novoLocal`.
   process.env.CORE_SAAS_PERSISTENCE = "prisma";
   process.env.LOG_LEVEL = "silent";
   process.env.JWT_SECRET = process.env.JWT_SECRET || "dev-only-change-me";
@@ -108,6 +109,7 @@ if (!connectionString) {
   }
 
   async function novoLocal(h: SessaoRealHarness, org: string, letra: string): Promise<Local> {
+    const { insertFilialSql } = await import("./helpers/yard-branch-seed.js");
     const filial = await insertFilialSql(h.admin, org, { name: `Filial ${letra}` });
     // A diária do perfil tem serviço e tarifa vigentes: abrir a liberação fecha o livro do processo.
     const diaria = await h.admin.serviceCatalog.create({ data: { tenant_id: org, name: `Diária ${letra}` } });
@@ -195,6 +197,8 @@ if (!connectionString) {
 
   test("T-TOP-03 postura: papel sem superusuário e sem bypass de RLS, permissões lidas do banco", async () => {
     const m = await mundo();
+    const { env } = await import("../src/config/env.js");
+    assert.equal(env.CORE_SAAS_PERSISTENCE, "prisma", "os serviços do app leem o banco, não a memória");
     assert.deepEqual(
       await m.h.client.$queryRaw<unknown[]>`SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user`,
       [{ rolsuper: false, rolbypassrls: false }],
