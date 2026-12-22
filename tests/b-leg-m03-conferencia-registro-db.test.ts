@@ -253,6 +253,9 @@ if (!url) {
     const second = await service.register(own.actor, processId, confirmed("2026-06-16", { expected_check_id: first.id, note: "recibo novo" }));
     assert.deepEqual(second.effect, { reversedDailies: 2, postedDailies: 0, postingBlocked: false });
     assert.deepEqual(await erp(processId), { days: ["17", "18", "19"], total: "135.00" });
+    // O texto é contrato: a quitação distingue por ele o estorno automático da dispensa manual.
+    const reversals = (await lines(processId)).filter((line) => line.kind === "ADJUSTMENT").map((line) => line.description);
+    assert.deepEqual(reversals, Array(2).fill("Estorno: diária já cobrada pelo sistema antigo"));
     const third = await service.register(own.actor, processId, confirmed("2026-06-12", { expected_check_id: second.id, note: "recibo errado" }));
     assert.deepEqual(third.effect, { reversedDailies: 0, postedDailies: 4, postingBlocked: false });
     assert.deepEqual(await erp(processId), { days: ["13", "14", "15", "16", "17", "18", "19"], total: "315.00" });

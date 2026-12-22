@@ -109,8 +109,13 @@ test("T04C-15 C-3 — forma de chamada fecha os três pontos (Emenda 4 V2)", () 
   });
   // .settleProcess( fora de charge*.repository.ts: só os 2 do runManualSettlementInUnit.
   assert.deepEqual(tallyOutside(/\.settleProcess\(/g, [CH_PRISMA, CH_MEMORY]), { [CH_SERVICE]: 2 });
-  // .reverseDailyCharges( fora de charge*.repository.ts: só o chamador reconcileDailyAccrual.
-  assert.deepEqual(tallyOutside(/\.reverseDailyCharges\(/g, [CH_PRISMA, CH_MEMORY]), { [CH_SERVICE]: 1 });
+  // .reverseDailyCharges( fora de charge*.repository.ts: o chamador reconcileDailyAccrual e, desde
+  // B-LEG-M03-CONFERENCIA-PERIODO F2, a correção da conferência do sistema antigo. Ela não grava estorno próprio: passa pela
+  // mesma função, que confere o rito fiscal (D7_ENTRY_CORRECTION) antes da 1ª escrita.
+  assert.deepEqual(tallyOutside(/\.reverseDailyCharges\(/g, [CH_PRISMA, CH_MEMORY]), {
+    [CH_SERVICE]: 1,
+    "src/modules/release/legacy-billed-period-check-prisma.repository.ts": 1,
+  });
 });
 
 // ------------------------------------------------------------------------------------------------- C-4

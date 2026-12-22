@@ -56,6 +56,10 @@ export type LegacyCheckEffect = {
   readonly blocked: "no_current_tariff" | null;
 };
 
+/** Descrição do estorno automático da correção. É CONTRATO: a quitação distingue por este texto o estorno automático da
+ * dispensa manual. Não mude uma letra. */
+export const LEGACY_COVERED_DAILY_REVERSAL_DESCRIPTION = "Estorno: diária já cobrada pelo sistema antigo";
+
 const LIVE_OTHER_KINDS: Readonly<Record<string, string>> = { REMOVAL: "Reboque", ADDITIONAL: "Adicional" };
 
 /** Diárias do ERP que passam a ser dias do antigo: com valor em pé e data até o último dia informado. */

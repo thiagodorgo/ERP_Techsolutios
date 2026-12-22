@@ -10,7 +10,7 @@ import { resolveActorAccessScope } from "../core-saas/access-scope/user-access-s
 import { resolveCanonicalUserAccessScopes } from "../core-saas/repositories/user-access-scope.repository.js";
 import { PROMOTION_LINK_RELATION, PROMOTION_TARGET_ENTITY_TYPE } from "../legacy-archive/legacy-archive-promotion.types.js";
 import {
-  dailiesCoveredByLegacy,
+  dailiesCoveredByLegacy, LEGACY_COVERED_DAILY_REVERSAL_DESCRIPTION,
   parseLegacyPaidOn,
   settledDays,
   standingOtherCharges,
@@ -166,7 +166,7 @@ async function reverseCoveredDailies(charges: PrismaChargeRepository, input: Reg
     tenantId: input.tenantId,
     processId: input.processId,
     estornos: toReverse.map((line) => ({ dailyChargeId: line.id, currency: line.currency })),
-    description: "Estorno: diária já cobrada pelo sistema antigo",
+    description: LEGACY_COVERED_DAILY_REVERSAL_DESCRIPTION,
     actorId: input.actor.userId,
     occurredAt: input.now,
   };
