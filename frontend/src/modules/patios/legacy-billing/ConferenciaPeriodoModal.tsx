@@ -5,6 +5,7 @@ import { Link } from "react-router-dom";
 
 import { DetailProp } from "../../../components/patterns";
 import { Alert, Button, Checkbox, Modal, Skeleton } from "../../../components/ui";
+import { useAuth } from "../../../providers/AuthProvider";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { formatMoneyInput, parseMoneyInput } from "../../finance/entries/useFinanceActions";
 import { localIsoDate } from "../../finance/pages/financeiro.state";
@@ -25,6 +26,7 @@ type Choice = "through" | "nothing" | "divergent";
 type Answer = "none" | "posted";
 type NewItem = { readonly key: number; readonly kind: "REMOVAL" | "ADDITIONAL"; readonly description: string; readonly amountText: string };
 type Phase = "editing" | "sending" | "checking" | "unknown" | "saved";
+type ReviewOf = { readonly processId: string; readonly review: LegacyReview };
 type Notice = { readonly tone: "info" | "warning" | "danger"; readonly title: string; readonly text: string };
 
 export const NOTE_MAX = 500;
@@ -174,26 +176,28 @@ function Option({
   );
 }
 
-function sameRecord(body: LegacyCheckBody, current: LegacyCheckRecord | null): boolean {
-  return (
-    current !== null &&
-    current.id !== body.expected_check_id &&
-    current.status === body.status &&
-    current.billedThrough === body.legacy_billed_through &&
-    current.otherCharges === (body.other_charges?.answer ?? null)
-  );
+const chargeKey = (kind: string, description: string, amount: string) => `${kind}|${description.trim()}|${Math.round(Number(amount) * 100)}`;
+
+/**
+ * O registro atual é PROVADAMENTE o do nosso envio? Só então a tela afirma que gravou. Exige o registro seguinte ao que
+ * a pessoa leu, com a mesma situação, dia, resposta e motivo, no nome dela, e exatamente as cobranças digitadas entre as
+ * que surgiram desde o envio. Cobrança só marcada na lista não volta na revisão: não há prova.
+ */
+export function isOwnRecord(sent: LegacyCheckBody, chargesBefore: ReadonlySet<string>, userName: string | null, latest: LegacyReview): boolean {
+  const { current } = latest;
+  if (!current || !userName || current.checkedByName !== userName) return false;
+  if (current.id === sent.expected_check_id || (latest.history[1]?.id ?? null) !== sent.expected_check_id) return false;
+  const other = sent.other_charges ?? null;
+  if (current.status !== sent.status || current.billedThrough !== sent.legacy_billed_through || current.note !== sent.note) return false;
+  if (current.otherCharges !== (other?.answer ?? null)) return false;
+  if (!other || other.answer === "none") return true;
+  if (other.existing_charge_ids.length > 0) return false;
+  const added = latest.charges.filter((charge) => !chargesBefore.has(charge.id)).map((charge) => chargeKey(charge.kind, charge.description, charge.netAmount));
+  const typed = other.new_items.map((item) => chargeKey(item.kind, item.description, item.amount));
+  return added.sort().join("\n") === typed.sort().join("\n");
 }
 
-export function ConferenciaPeriodoModal({
-  processId,
-  vehicleLabel,
-  yardName,
-  enteredAt,
-  context,
-  dossierPath,
-  onSaved,
-  onClose,
-}: {
+type ModalProps = {
   readonly processId: string;
   readonly vehicleLabel: string;
   readonly yardName?: string | null;
@@ -203,19 +207,39 @@ export function ConferenciaPeriodoModal({
   readonly dossierPath?: string;
   readonly onSaved: () => void;
   readonly onClose: () => void;
-}) {
+};
+
+export function ConferenciaPeriodoModal(props: ModalProps) {
+  // Uma janela por veículo: trocar de veículo começa em branco, mesmo que quem a monta não a feche.
+  return <JanelaDoVeiculo key={props.processId} {...props} />; // LEGACY_CHECK_MODAL_KEY
+}
+
+function JanelaDoVeiculo({
+  processId,
+  vehicleLabel,
+  yardName,
+  enteredAt,
+  context,
+  dossierPath,
+  onSaved,
+  onClose,
+}: ModalProps) {
   const { can } = usePermissions();
   const canCreateCharge = can("charging:create");
+  const { session } = useAuth();
+  const userName = session?.user?.name ?? null;
   const first = useLegacyReview(context, processId, null);
   // Depois de um conflito ou de uma resposta perdida, vale a releitura.
-  const [reread, setReread] = useState<LegacyReview | null>(null);
+  const [reread, setReread] = useState<ReviewOf | null>(null);
   // O registro lido fica: atualizar o contexto da sessão no meio do preenchimento não apaga o formulário.
-  const [loaded, setLoaded] = useState<LegacyReview | null>(null);
+  const [loaded, setLoaded] = useState<ReviewOf | null>(null);
   const firstReview = first.state.status === "ready" ? first.state.review : null;
   useEffect(() => {
-    if (firstReview) setLoaded((current) => current ?? firstReview);
-  }, [firstReview]);
-  const review = reread ?? loaded ?? firstReview;
+    if (firstReview) setLoaded((current) => (current?.processId === processId ? current : { processId, review: firstReview }));
+  }, [firstReview, processId]);
+  // Só vale a revisão DESTE veículo: o que foi lido de outro nunca chega ao formulário nem ao envio.
+  const own = [reread, loaded].find((read) => read?.processId === processId);
+  const review = own?.review ?? firstReview;
 
   const [choice, setChoice] = useState<Choice | null>(null);
   const [day, setDay] = useState("");
@@ -231,6 +255,9 @@ export function ConferenciaPeriodoModal({
   const [readVersion, setReadVersion] = useState(0);
   const busy = useRef(false);
   const lastSent = useRef<LegacyCheckBody | null>(null);
+  const chargesBefore = useRef<ReadonlySet<string>>(new Set());
+  // Algum envio desta janela ficou sem resposta: um registro novo pode ser o nosso.
+  const lostReply = useRef(false);
   const nextKey = useRef(1);
   const alive = useRef(true);
   useEffect(() => {
@@ -317,22 +344,32 @@ export function ConferenciaPeriodoModal({
   /** Relê o registro. `lost` = a resposta do envio se perdeu, então o registro novo pode ser o nosso. */
   async function reconcile(lost: boolean): Promise<void> {
     const sent = lastSent.current;
+    if (lost) lostReply.current = true;
     setPhase("checking");
     try {
       const latest = await getLegacyReview(context, processId, null);
       if (!alive.current) return;
-      setReread(latest);
+      setReread({ processId, review: latest });
       setReadVersion((value) => value + 1);
       setPicked((current) => new Set([...current].filter((id) => latest.charges.some((charge) => charge.id === id))));
-      if (lost && sent && sameRecord(sent, latest.current)) {
+      if (lostReply.current && sent && isOwnRecord(sent, chargesBefore.current, userName, latest)) {
         setSaved(latest.current);
+        // O que a resposta perdida diria: sem tarifa, a conferência está gravada e as diárias não.
+        setResult({ reversedDailies: 0, postedDailies: 0, postingBlocked: sent.status === "confirmed" && latest.effect?.blocked === true });
         setNotice(null);
         setPhase("saved");
         onSaved();
         return;
       }
       setPhase("editing");
-      if (sent && (latest.current?.id ?? null) !== sent.expected_check_id) {
+      if (sent && lostReply.current && (latest.current?.id ?? null) !== sent.expected_check_id) {
+        setNotice({
+          tone: "warning",
+          title: "Não dá para confirmar se o seu envio entrou",
+          text: "Há um registro novo neste veículo e ele pode não ser o seu. O que você preencheu continua aqui. Compare com o registro atual e com as cobranças abaixo. Se faltar algo, escreva o motivo e use Corrigir conferência.",
+        });
+        onSaved();
+      } else if (sent && (latest.current?.id ?? null) !== sent.expected_check_id) {
         setNotice({
           tone: "warning",
           title: "Outra pessoa registrou esta conferência agora",
@@ -364,6 +401,7 @@ export function ConferenciaPeriodoModal({
     busy.current = true;
     const body = buildBody(review);
     lastSent.current = body;
+    chargesBefore.current = new Set(review.charges.map((charge) => charge.id));
     setPhase("sending");
     setNotice(null);
     setConfirmDiscard(false);
@@ -489,6 +527,7 @@ export function ConferenciaPeriodoModal({
               Registro atual: <strong>{describeRecord(review.current)}</strong>
               {describeOther(review.current) ? `, ${describeOther(review.current)}` : ""}
               {recordSignature(review.current) ? `, ${recordSignature(review.current)}` : ""}.{review.current.note ? ` Motivo: ${review.current.note}` : ""}
+              {charges.length > 0 ? ` Cobranças no ERP: ${charges.map((charge) => `${charge.description} ${formatMoney(charge.netAmount)}`).join(", ")}.` : ""}
             </p>
           ) : null}
 

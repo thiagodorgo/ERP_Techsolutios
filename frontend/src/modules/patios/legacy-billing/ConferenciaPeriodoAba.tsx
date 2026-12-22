@@ -11,12 +11,13 @@ import { StaleDataBanner } from "../../../components/patterns/StaleDataBanner";
 import { StatePanel } from "../../../components/patterns/StatePanel";
 import { Alert, Button, Card, SearchBar, Skeleton } from "../../../components/ui";
 import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
+import { isPlatformAdmin } from "../../../navigation/types";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { formatMoney } from "../charges/charges.adapter";
 import { ConferenciaPeriodoModal, describeOther, describeRecord, EffectSummary, formatDay, plural, recordSignature } from "./ConferenciaPeriodoModal";
 import { legacyBillingErrorMessage } from "./legacy-billing.service";
 import type { LegacyBillingApiContext, LegacyCheckStatus, LegacyQueueQuery, LegacyQueueRow, LegacyQueueYard } from "./legacy-billing.types";
-import { useLegacyGate, useLegacyQueue, useLegacyReview } from "./useLegacyBilling";
+import { useLegacyBillingContext, useLegacyGate, useLegacyQueue, useLegacyReview } from "./useLegacyBilling";
 
 // B-LEG-M03-CONFERENCIA-PERIODO (F3) — aba "Conferência do sistema antigo" em Liberações e o aviso do dossiê.
 // Tela-modelo: inspection-review/pages/ConferenciaVistoriasPage.tsx (cartões que filtram, barras por pátio que filtram,
@@ -41,11 +42,11 @@ const muted: CSSProperties = { margin: 0, color: "var(--text-secondary)", fontSi
 const detailTitle: CSSProperties = { margin: 0, fontSize: "var(--text-md)", color: "var(--text-strong)" };
 const historyList: CSSProperties = { margin: 0, padding: 0, listStyle: "none", display: "grid", gap: "var(--space-4)", fontSize: "var(--text-sm)", color: "var(--text-primary)" };
 
-/** Quem confere: as duas chaves do servidor. A tela só esconde; quem recusa é ele. */
+/** Quem confere: as duas chaves do servidor, que recusa sempre o administrador de plataforma. A tela só esconde. */
 export function useCanCheckLegacyBilling(): boolean {
-  const { can } = usePermissions();
+  const { can, roles, permissions } = usePermissions();
   const canCheck = can("charging:settle") && can("legacy_archive:read_financial"); // LEGACY_CHECK_TAB
-  return canCheck;
+  return canCheck && !isPlatformAdmin({ roles, permissions }); // LEGACY_CHECK_PLATFORM
 }
 
 function vehicleLine(row: LegacyQueueRow): string {
@@ -76,7 +77,9 @@ const COLUMNS: readonly DenseColumn<LegacyQueueRow>[] = [
 
 export function ConferenciaPeriodoAba() {
   const canCheck = useCanCheckLegacyBilling();
-  return canCheck ? <ConferenciaPeriodoFila /> : null;
+  const { tenantId } = useLegacyBillingContext();
+  // Trocar de organização começa do zero: nenhum veículo nem janela da anterior continua aberto.
+  return canCheck ? <ConferenciaPeriodoFila key={tenantId} /> : null;
 }
 
 function ConferenciaPeriodoFila() {
@@ -408,17 +411,25 @@ function ConferenciaDetalhe({
 }
 
 /** Dossiê: por que a saída está bloqueada e, para quem pode, o botão que resolve ali mesmo. */
-export function ConferenciaPeriodoAviso({
-  processId,
-  vehicleLabel,
-  enteredAt,
-  onDone,
-}: {
+type AvisoProps = {
   readonly processId: string;
   readonly vehicleLabel: string;
   readonly enteredAt: string | null;
   readonly onDone: () => void;
-}) {
+};
+
+export function ConferenciaPeriodoAviso(props: AvisoProps) {
+  const { tenantId } = useLegacyBillingContext();
+  // Um aviso por veículo: ao trocar de veículo com a janela aberta, ela fecha e nada do anterior sobra.
+  return <AvisoDoVeiculo key={`${tenantId ?? ""}|${props.processId}`} {...props} />; // LEGACY_CHECK_PROCESS_KEY
+}
+
+function AvisoDoVeiculo({
+  processId,
+  vehicleLabel,
+  enteredAt,
+  onDone,
+}: AvisoProps) {
   const canCheck = useCanCheckLegacyBilling();
   const { context, gate, failed, refresh } = useLegacyGate(processId);
   const [open, setOpen] = useState(false);

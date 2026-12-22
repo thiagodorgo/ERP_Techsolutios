@@ -27,6 +27,7 @@ const { MemoryRouter } = await import("react-router-dom");
 const { LiberacoesPage } = await import("../src/modules/patios/release/pages/LiberacoesPage");
 const { ConferenciaPeriodoAviso } = await import("../src/modules/patios/legacy-billing/ConferenciaPeriodoAba");
 const { LiberacaoPanel } = await import("../src/modules/patios/release/components/LiberacaoPanel");
+const { ConferenciaPeriodoModal } = await import("../src/modules/patios/legacy-billing/ConferenciaPeriodoModal");
 const { adaptReview, legacyBillingErrorMessage } = await import("../src/modules/patios/legacy-billing/legacy-billing.service");
 const { AuthProvider } = await import("../src/providers/AuthProvider");
 const { TenantProvider } = await import("../src/providers/TenantProvider");
@@ -47,6 +48,7 @@ const settle = async () => {
 // ================================================ Dados ================================================
 
 const PID = "00000000-0000-4000-8000-000000001001";
+const ME = mockSession.user.name;
 const PID_DIVERGENT = "00000000-0000-4000-8000-000000001002";
 const YARD = "00000000-0000-4000-8000-0000000000a1";
 const YARD_2 = "00000000-0000-4000-8000-0000000000a2";
@@ -164,9 +166,9 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
 
 const BOTH = ["impound:read", "charging:settle", "legacy_archive:read_financial", "charging:create"];
 
-async function mount(node: React.ReactElement, permissions: string[], path = "/patios/liberacoes?aba=conferencia") {
+async function mount(node: React.ReactElement, permissions: string[], path = "/patios/liberacoes?aba=conferencia", roles: string[] = []) {
   dom.storage.clear();
-  setStoredSessionPermissions({ ...mockSession, user: { ...mockSession.user, roles: [] } }, permissions);
+  setStoredSessionPermissions({ ...mockSession, user: { ...mockSession.user, roles: roles as never } }, permissions);
   dom.win.localStorage.setItem(
     "erp-techsolutions.active-context",
     JSON.stringify({ tenantId: "org-teste", tenantName: "Organização Sintética", tenantStatus: "active", branchId: "fil-01", branchName: "Matriz", role: "Gestor", permissions, enabledModules: ["patios"], scope: "tenant" }),
@@ -370,7 +372,7 @@ test("queda de rede e 502, 503 e 504: rele antes de afirmar", async () => {
       written = true;
       return failure(call);
     };
-    onReview = (call) => json(200, review(throughOf(call), written ? record(CHECK_1, "confirmed", "2026-06-14", "Pessoa Um") : null));
+    onReview = (call) => json(200, review(throughOf(call), written ? record(CHECK_1, "confirmed", "2026-06-14", ME) : null));
     page = await mountPage();
     await openModal(page.container);
     await fillConfirmed(page.container);
@@ -395,6 +397,119 @@ test("queda de rede e 502, 503 e 504: rele antes de afirmar", async () => {
   assert.match(text(dialog(container)), /O registro ainda não aparece/);
   assert.equal(posts().length, 1);
   await unmount();
+});
+
+test("resposta perdida: so afirma que gravou com prova de que o registro e o proprio envio", async () => {
+  const charge = (id: string, kind: string, description: string, amount: string) => ({ id, kind, kindLabel: kind, description, amount, settled: false });
+  const REMOVAL_LINE = charge(REMOVAL, "REMOVAL", "Reboque", "164.00");
+  const KM_LINE = charge("00000000-0000-4000-8000-00000000d002", "ADDITIONAL", "Km excedente", "240.00");
+  const NOTE = "Recibo 42";
+  // Quem envia: nada cobrado, reboque de 164,00 e km excedente de 240,00, com motivo. A resposta se perde.
+  async function lose(current: Json, charges: Json[], effect: Json = {}) {
+    resetNetwork();
+    let sent = false;
+    onPost = (call) => {
+      sent = true;
+      return offline(call);
+    };
+    onReview = (call) => json(200, review(throughOf(call), sent ? current : null, { otherCharges: sent ? charges : [] }, effect));
+    const page = await mountPage();
+    await openModal(page.container);
+    await change(input(page.container, "situacao", "nothing"), "nothing", "O antigo não cobrou nada");
+    await change(input(page.container, "outras", "posted"), "posted", "Sim, há cobranças em aberto");
+    await press(button(page.container, "Lançar outra cobrança"), "Lançar outra cobrança");
+    const fields = () => all(dialog(page.container), (el) => el.getAttribute("data-cobranca-nova") !== null).map((line) => all(line, (el) => el.localName === "input"));
+    await change(fields()[0][1], "164,00", "valor do reboque");
+    await change(fields()[1][0], "Km excedente", "descrição");
+    await change(fields()[1][1], "240,00", "valor");
+    await change(input(page.container, "motivo"), NOTE, "motivo");
+    await submit(page.container);
+    assert.equal(posts().length, 1);
+    return page;
+  }
+
+  const notMine: [string, Json, Json[]][] = [
+    ["outra pessoa, só o reboque", record(CHECK_2, "confirmed", null, "Pessoa Dois", "posted"), [REMOVAL_LINE]],
+    ["outra pessoa, tudo igual menos o nome", record(CHECK_2, "confirmed", null, "Pessoa Dois", "posted", NOTE), [REMOVAL_LINE, KM_LINE]],
+    ["mesmo nome, falta uma cobrança", record(CHECK_2, "confirmed", null, ME, "posted", NOTE), [REMOVAL_LINE]],
+    ["mesmo nome, valor diferente", record(CHECK_2, "confirmed", null, ME, "posted", NOTE), [REMOVAL_LINE, { ...KM_LINE, amount: "24.00" }]],
+    ["mesmo nome, motivo diferente", record(CHECK_2, "confirmed", null, ME, "posted", "Outro recibo"), [REMOVAL_LINE, KM_LINE]],
+  ];
+  for (const [what, current, charges] of notMine) {
+    const page = await lose(current, charges);
+    const shown = text(dialog(page.container));
+    assert.doesNotMatch(shown, /Conferência registrada/, `${what}: não afirma que gravou`);
+    assert.match(shown, /Não dá para confirmar se o seu envio entrou/, what);
+    assert.match(shown, /Registro atual: Conferido.*Cobranças no ERP: Reboque R\$\s164,00/s, `${what}: mostra o que está gravado`);
+    const typed = all(dialog(page.container), (el) => el.getAttribute("data-cobranca-nova") !== null).map((line) => all(line, (el) => el.localName === "input").map((el) => propsOf(el).value));
+    assert.deepEqual(typed, [["Reboque", "164,00"], ["Km excedente", "240,00"]], `${what}: o que foi digitado continua`);
+    assert.equal(propsOf(input(page.container, "motivo")).value, NOTE);
+    await page.unmount();
+  }
+
+  const mine = await lose(record(CHECK_1, "confirmed", null, ME, "posted", NOTE), [REMOVAL_LINE, KM_LINE], { blocked: "no_current_tariff", unitAmount: null, total: null });
+  assert.match(text(dialog(mine.container)), /Conferência registrada.*As diárias ainda não foram lançadas/s, "com prova, conclui e avisa a falta de tarifa");
+  await mine.unmount();
+});
+
+test("trocar de veiculo fecha a janela e nunca grava no veiculo errado", async () => {
+  // Voltar/Avançar do navegador ou ?dossie=B: o mesmo painel passa do veículo A para o B com a janela aberta.
+  resetNetwork();
+  let swap!: (id: string) => void;
+  const Host = ({ kind }: { kind: "aviso" | "janela" }) => {
+    const [id, setId] = React.useState(PID);
+    swap = setId;
+    const common = { processId: id, vehicleLabel: id === PID ? "TST1A11" : "TST2B22", enteredAt: null };
+    return kind === "aviso"
+      ? h(ConferenciaPeriodoAviso, { ...common, onDone: () => undefined })
+      : h(ConferenciaPeriodoModal, { ...common, context: { tenantId: "org-teste" }, onSaved: () => undefined, onClose: () => undefined });
+  };
+  const notice = await mount(h(Host, { kind: "aviso" }), BOTH);
+  await press(button(notice.container, "Conferir período"), "Conferir período");
+  await fillConfirmed(notice.container);
+  await act(async () => swap(PID_DIVERGENT));
+  await settle();
+  assert.equal(dialog(notice.container), undefined, "a janela do veículo A fechou");
+  await press(button(notice.container, "Conferir período"), "Conferir período do veículo B");
+  assert.equal(propsOf(input(notice.container, "situacao", "through")).checked, false, "o veículo B começa em branco");
+  assert.equal(posts().length, 0);
+  await notice.unmount();
+
+  // A janela sozinha, sem a chave de quem a monta: enquanto a revisão do veículo B não chega, não há o que enviar.
+  resetNetwork();
+  onReview = (call) => (call.url.includes(PID_DIVERGENT) ? new Promise<Response>(() => undefined) : json(200, review(throughOf(call))));
+  const alone = await mount(h(Host, { kind: "janela" }), BOTH);
+  await fillConfirmed(alone.container);
+  const send = submitForm(alone.container);
+  await act(async () => swap(PID_DIVERGENT));
+  await settle();
+  const form = all(alone.container, (el) => el.localName === "form")[0];
+  await act(async () => (form ? submitForm(alone.container) : send)({ preventDefault() {} }));
+  await settle();
+  assert.deepEqual(posts().filter((call) => call.url.includes(PID_DIVERGENT)), [], "nada do veículo A foi enviado para o B");
+  await alone.unmount();
+
+  // E com a revisão do veículo B na tela, nada do que foi preenchido para o A continua marcado.
+  resetNetwork();
+  const swapped = await mount(h(Host, { kind: "janela" }), BOTH);
+  await fillConfirmed(swapped.container);
+  await act(async () => swap(PID_DIVERGENT));
+  await settle();
+  assert.equal(propsOf(input(swapped.container, "situacao", "through")).checked, false);
+  assert.equal(isDisabled(primary(swapped.container)), true);
+  await swapped.unmount();
+});
+
+test("administrador de plataforma nao ve a acao que o servidor sempre recusa", async () => {
+  resetNetwork();
+  const page = await mount(h(LiberacoesPage), BOTH, undefined, ["Super Admin"]);
+  assert.doesNotMatch(text(page.container), /sistema antigo/i);
+  assert.equal(legacyCalls().length, 0);
+  await page.unmount();
+  const notice = await mount(h(ConferenciaPeriodoAviso, { processId: PID, vehicleLabel: "TST1A11", enteredAt: null, onDone: () => undefined }), BOTH, undefined, ["Super Admin"]);
+  assert.equal(button(notice.container, "Conferir período"), undefined);
+  assert.match(text(notice.container), /Peça a conferência ao gestor ou ao administrador/);
+  await notice.unmount();
 });
 
 test("resposta atrasada ou falha nao apaga a lista", async () => {
