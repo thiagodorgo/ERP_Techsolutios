@@ -2170,13 +2170,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       actorId: input.actorId,
     });
 
-    const spots = await this.client.$queryRaw<Array<{ id: string }>>`
-      SELECT id FROM yard_spots WHERE tenant_id = ${input.tenantId}::uuid AND current_process_id = ${input.processId}::uuid
-    `;
-    const yard = await this.yardRepository();
-    for (const spot of spots) {
-      await yard.vacate({ tenantId: input.tenantId, spotId: spot.id, actorId: input.actorId });
-    }
+    await vacateAuctionPickupSpots(this.client, input);
 
     let linkedProcess: ImpoundProcess | undefined;
     if (input.destinationType === "SAME_TENANT_YARD") {
@@ -2733,6 +2727,22 @@ export class RlsPrismaImpoundRepository implements ImpoundRepository {
       },
       { isolationLevel: "RepeatableRead" },
     );
+  }
+}
+
+// B-LEG-M06-05a — libera, no MESMO executor da transação do chamador, toda vaga ocupada pelo processo (ordem da saída
+// para outro destino). Sem transação interna: quem chama é dono do commit. Reusado pela retirada do arrematante.
+export async function vacateAuctionPickupSpots(
+  executor: PrismaClient | Prisma.TransactionClient,
+  input: { readonly tenantId: string; readonly processId: string; readonly actorId?: string },
+): Promise<void> {
+  const spots = await executor.$queryRaw<Array<{ id: string }>>`
+    SELECT id FROM yard_spots WHERE tenant_id = ${input.tenantId}::uuid AND current_process_id = ${input.processId}::uuid
+  `;
+  const { PrismaYardRepository } = await import("../yard/yard-prisma.repository.js");
+  const yard = new PrismaYardRepository(executor);
+  for (const spot of spots) {
+    await yard.vacate({ tenantId: input.tenantId, spotId: spot.id, actorId: input.actorId });
   }
 }
 

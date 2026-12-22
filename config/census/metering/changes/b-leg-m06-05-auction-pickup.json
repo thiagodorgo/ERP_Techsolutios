@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "id": "B-LEG-M06-05a-auction-pickup",
+  "reason": "Inclui no rateio de uso as três tabelas tenant-scoped com FORCE RLS da retirada física pelo arrematante (B-LEG-M06-05a).",
+  "decisionRef": "prisma/migrations/20261221210000_auction_pickup/migration.sql",
+  "operations": [
+    {
+      "kind": "include",
+      "table": "auction_pickup_authorizations"
+    },
+    {
+      "kind": "include",
+      "table": "auction_pickup_authorization_revocations"
+    },
+    {
+      "kind": "include",
+      "table": "auction_pickups"
+    }
+  ]
+}

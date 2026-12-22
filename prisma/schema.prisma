@@ -68,6 +68,9 @@ model Tenant {
   impound_processes             ImpoundProcess[]
   process_exits                 ProcessExit[]
   impound_holds                ImpoundHold[]
+  auction_pickup_authorizations AuctionPickupAuthorization[]
+  auction_pickup_authorization_revocations AuctionPickupAuthorizationRevocation[]
+  auction_pickups              AuctionPickup[]
   impound_void_actions         ImpoundVoidAction[]
   impound_reentries            ImpoundReentry[]
   process_operational_profiles   ProcessOperationalProfile[]
@@ -4812,6 +4815,9 @@ model Party {
   legal_branches      Branch[]             @relation("BranchLegalParty")
   legal_yards         Yard[]               @relation("YardLegalParty")
   release_recipients  ImpoundRelease[]     @relation("ReleaseRecipientParty")
+  auction_pickup_winner_authorizations    AuctionPickupAuthorization[] @relation("AuctionPickupWinnerParty")
+  auction_pickup_collector_authorizations AuctionPickupAuthorization[] @relation("AuctionPickupCollectorParty")
+  auction_pickups_picked_up               AuctionPickup[]              @relation("AuctionPickupPickedUpBy")
   external_lookup_calls ExternalLookupCall[]
   document_prints     ProcessDocumentPrint[]
   notification_dispatches ProcessNotificationDispatch[]
@@ -4966,6 +4972,8 @@ model ProcessPartyRole {
   process ImpoundProcess @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict)
   party   Party          @relation(fields: [tenant_id, party_id], references: [tenant_id, id], onDelete: Restrict)
   document_prints ProcessDocumentPrint[]
+  auction_pickup_winner_authorizations    AuctionPickupAuthorization[] @relation("AuctionPickupWinnerRole")
+  auction_pickup_collector_authorizations AuctionPickupAuthorization[] @relation("AuctionPickupCollectorRole")
 
   @@unique([tenant_id, id])
   @@index([tenant_id, process_id, role])
@@ -5253,6 +5261,9 @@ model ImpoundProcess {
   presentations          ImpoundPresentation[] // B-LEG-M01-09 — baixa não reabre custódia
   process_exits          ProcessExit[] // B-LEG-M01-01a - saida fisica imutavel (um ato final por processo)
   holds                  ImpoundHold[]
+  auction_pickup_authorizations AuctionPickupAuthorization[] // B-LEG-M06-05a
+  auction_pickup_authorization_revocations AuctionPickupAuthorizationRevocation[]
+  auction_pickups        AuctionPickup[]
   void_actions           ImpoundVoidAction[]
   reentries_as_origin    ImpoundReentry[] @relation("ImpoundReentryOrigin")
   reentry_as_new_process ImpoundReentry?  @relation("ImpoundReentryNewProcess")
@@ -5375,6 +5386,7 @@ model ProcessExit {
   tenant           Tenant         @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   process          ImpoundProcess @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict)
   destination_yard Yard?          @relation("ProcessExitDestinationYard", fields: [tenant_id, destination_yard_id], references: [tenant_id, id], onDelete: Restrict)
+  auction_pickups  AuctionPickup[]
 
   @@unique([tenant_id, id])
   @@unique([tenant_id, process_id])
@@ -5383,6 +5395,101 @@ model ProcessExit {
   @@index([tenant_id, exit_at])
   @@index([tenant_id, destination_yard_id])
   @@map("process_exits")
+}
+
+// B-LEG-M06-05a — retirada física pelo arrematante. Autorização imutável em cadeia de versões (raiz única por
+// processo, uma sucessora por versão; a vigente é a ponta sem sucessora), revogação com motivo e outro aprovador, e
+// a saída física (uma por processo, ligada ao ProcessExit). Append-only (trigger), tenant-first, FORCE RLS.
+model AuctionPickupAuthorization {
+  id                               String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                        String   @db.Uuid
+  process_id                       String   @db.Uuid
+  sold_round                       Int
+  winner_party_id                  String   @db.Uuid
+  winner_role_id                   String   @db.Uuid
+  collector_party_id               String   @db.Uuid
+  collector_role_id                String   @db.Uuid
+  collector_relationship           String?
+  authorization_document_reference String?
+  transport_snapshot               Json
+  party_snapshot                   Json
+  restriction_alerts_snapshot      Json
+  observation                      String?
+  supersedes_id                    String?  @db.Uuid
+  authorized_at                    DateTime @db.Timestamptz(6)
+  authorized_by                    String   @db.Uuid
+  snapshot_version                 Int      @default(1)
+  term_template_version            String
+  created_at                       DateTime @default(now()) @db.Timestamptz(6)
+
+  tenant          Tenant                                 @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  process         ImpoundProcess                         @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict)
+  winner_party    Party                                  @relation("AuctionPickupWinnerParty", fields: [tenant_id, winner_party_id], references: [tenant_id, id], onDelete: Restrict, map: "auction_pickup_authorizations_winner_party_fkey")
+  winner_role     ProcessPartyRole                       @relation("AuctionPickupWinnerRole", fields: [tenant_id, winner_role_id], references: [tenant_id, id], onDelete: Restrict, map: "auction_pickup_authorizations_winner_role_fkey")
+  collector_party Party                                  @relation("AuctionPickupCollectorParty", fields: [tenant_id, collector_party_id], references: [tenant_id, id], onDelete: Restrict, map: "auction_pickup_authorizations_collector_party_fkey")
+  collector_role  ProcessPartyRole                       @relation("AuctionPickupCollectorRole", fields: [tenant_id, collector_role_id], references: [tenant_id, id], onDelete: Restrict, map: "auction_pickup_authorizations_collector_role_fkey")
+  supersedes      AuctionPickupAuthorization?            @relation("AuctionPickupAuthorizationChain", fields: [tenant_id, process_id, supersedes_id], references: [tenant_id, process_id, id], onDelete: Restrict, onUpdate: Restrict, map: "auction_pickup_authorizations_supersedes_fkey")
+  successors      AuctionPickupAuthorization[]           @relation("AuctionPickupAuthorizationChain")
+  revoked_by_rows AuctionPickupAuthorizationRevocation[] @relation("AuctionPickupRevocationRevoked")
+  replacing_rows  AuctionPickupAuthorizationRevocation[] @relation("AuctionPickupRevocationReplacement")
+  pair_rows       AuctionPickupAuthorizationRevocation[] @relation("AuctionPickupRevocationPair")
+  pickups         AuctionPickup[]
+
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, process_id, id], map: "auction_pickup_authorizations_tenant_process_id_key")
+  @@unique([tenant_id, id, supersedes_id], map: "auction_pickup_authorizations_tenant_id_supersedes_key")
+  @@index([tenant_id, process_id])
+  @@map("auction_pickup_authorizations")
+}
+
+model AuctionPickupAuthorizationRevocation {
+  id                           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                    String   @db.Uuid
+  process_id                   String   @db.Uuid
+  revoked_authorization_id     String   @db.Uuid
+  replacement_authorization_id String   @db.Uuid
+  reason                       String
+  revoked_by                   String   @db.Uuid
+  revoked_at                   DateTime @db.Timestamptz(6)
+  created_at                   DateTime @default(now()) @db.Timestamptz(6)
+
+  tenant      Tenant                     @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  process     ImpoundProcess             @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict, map: "auction_pickup_authorization_revocations_process_fkey")
+  revoked     AuctionPickupAuthorization @relation("AuctionPickupRevocationRevoked", fields: [tenant_id, process_id, revoked_authorization_id], references: [tenant_id, process_id, id], onDelete: Restrict, onUpdate: Restrict, map: "auction_pickup_authorization_revocations_revoked_fkey")
+  replacement AuctionPickupAuthorization @relation("AuctionPickupRevocationReplacement", fields: [tenant_id, process_id, replacement_authorization_id], references: [tenant_id, process_id, id], onDelete: Restrict, onUpdate: Restrict, map: "auction_pickup_authorization_revocations_replacement_fkey")
+  pair        AuctionPickupAuthorization @relation("AuctionPickupRevocationPair", fields: [tenant_id, replacement_authorization_id, revoked_authorization_id], references: [tenant_id, id, supersedes_id], onDelete: Restrict, onUpdate: Restrict, map: "auction_pickup_authorization_revocations_pair_fkey")
+
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, revoked_authorization_id], map: "auction_pickup_authorization_revocations_revoked_key")
+  @@unique([tenant_id, replacement_authorization_id], map: "auction_pickup_authorization_revocations_replacement_key")
+  @@index([tenant_id, process_id], map: "auction_pickup_authorization_revocations_tenant_process_idx")
+  @@map("auction_pickup_authorization_revocations")
+}
+
+model AuctionPickup {
+  id                    String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id             String   @db.Uuid
+  process_id            String   @db.Uuid
+  authorization_id      String   @db.Uuid
+  process_exit_id       String   @db.Uuid
+  picked_up_by_party_id String   @db.Uuid
+  picked_up_at          DateTime @db.Timestamptz(6)
+  recorded_by           String   @db.Uuid
+  snapshot_version      Int      @default(1)
+  term_template_version String
+  created_at            DateTime @default(now()) @db.Timestamptz(6)
+
+  tenant        Tenant                     @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  process       ImpoundProcess             @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict, map: "auction_pickups_process_fkey")
+  authorization AuctionPickupAuthorization @relation(fields: [tenant_id, process_id, authorization_id], references: [tenant_id, process_id, id], onDelete: Restrict, onUpdate: Restrict, map: "auction_pickups_authorization_fkey")
+  process_exit  ProcessExit                @relation(fields: [tenant_id, process_exit_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: Restrict, map: "auction_pickups_process_exit_fkey")
+  picked_up_by  Party                      @relation("AuctionPickupPickedUpBy", fields: [tenant_id, picked_up_by_party_id], references: [tenant_id, id], onDelete: Restrict, map: "auction_pickups_party_fkey")
+
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, process_id], map: "auction_pickups_tenant_process_key")
+  @@unique([tenant_id, process_exit_id], map: "auction_pickups_tenant_process_exit_key")
+  @@index([tenant_id, authorization_id])
+  @@map("auction_pickups")
 }
 
 model ProcessOperationalProfile {

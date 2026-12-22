@@ -200,6 +200,18 @@ async function catalog(db: any): Promise<Catalogo> {
   };
 }
 
+function laterRollback(migration: string): string {
+  const lines = readFileSync(path.join(ROOT, "prisma", "migrations", migration, "migration.sql"), "utf8").split("\n");
+  const start = lines.findIndex((line) => line.startsWith("-- Rollback"));
+  assert.ok(start >= 0, `${migration} declara o rollback`);
+  const body: string[] = [];
+  for (const line of lines.slice(start + 1)) {
+    if (!line.startsWith("--   ")) break;
+    body.push(line.slice(5));
+  }
+  return body.join("\n");
+}
+
 async function reset(db: any): Promise<void> {
   await db.$executeRawUnsafe(`DROP TABLE IF EXISTS "process_exits"`);
   await db.$executeRawUnsafe(`ALTER TABLE "impound_processes" DROP CONSTRAINT IF EXISTS "${IMPOUND_ORIGIN_FK}"`);
@@ -293,6 +305,10 @@ if (!connectionString) {
       MIGRATION,
     )) as Array<{ n: number }>;
     assert.equal(n, 1, `a migracao ${MIGRATION} nao foi aplicada`);
+    // B-LEG-M06-05a: a migracao posterior `20261221210000_auction_pickup` alarga os CHECKs de process_exits e pendura
+    // auction_pickups nela. Este drill mede o contrato do M01: desfaz antes a migracao posterior pelo rodape de
+    // rollback do proprio arquivo dela (o drill dela, `b-leg-m06-05-auction-pickup-migration-drill-db`, cobre o resto).
+    await db.$executeRawUnsafe(`BEGIN;\n${laterRollback("20261221210000_auction_pickup")}\nCOMMIT;`);
     assert.deepEqual(await catalog(db), CHEIO, "o catalogo do B-LEG-M01-01a");
   });
 
