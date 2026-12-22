@@ -3,22 +3,24 @@ import "dotenv/config";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import type { Server } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test, { after } from "node:test";
 
-import { closeServer, createEphemeralRole, getBaseUrl, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { ensurePermission } from "./helpers/db-permissions.js";
 import { JPEG_BYTES } from "./helpers/upload-fixtures.js";
+import { desmontarSessaoReal, entrar, montarSessaoReal, novaOrganizacao, novoUsuario, portador, type SessaoRealHarness } from "./helpers/users-seg-desativado-sessao.js";
 
 // B-FECHA-RECEPCAO-TELA (F1b) — T-REC-05: o caminho INTEIRO de um veículo novo pela web, para cada perfil de pátio, no app
 // real sobre PostgreSQL com papel sem bypass de RLS. Cada chamada sai de uma linha de `ROTAS`: antes de usá-la, o teste lê
 // o arquivo da tela e exige o trecho que faz aquela chamada, e manda o cabeçalho com a página de onde ela parte (o servidor
 // confere a tela dos papéis do legado). Pátio, perfil, tipo e item vêm do que as LEITURAS da tela devolveram, nunca dos ids
 // do preparo; leitura recusada derruba o caso. Do processo em diante, nenhuma gravação direta no banco.
+//
+// Cada pessoa ENTRA pelo login do app e manda o token da sessão: perfil, permissões e negações são os GRAVADOS no Postgres.
+// Cabeçalho de desenvolvimento (`x-role`) leria o catálogo do código e não provaria nada sobre o banco.
 
 const connectionString = process.env.DATABASE_URL;
-const adminConnectionString = process.env.ADMIN_DATABASE_URL ?? connectionString;
 const MODULOS = ["dashboard", "patios", "impound", "field_operations", "work_orders"];
 const PERFIS_DE_PATIO = ["legacy_yard_operator", "legacy_release_operator", "legacy_yard_supervisor", "legacy_unit_manager", "legacy_unit_authority_manager"] as const;
 
@@ -44,24 +46,23 @@ const ROTAS = {
 } as const satisfies Record<string, Rota>;
 
 type Json = Record<string, any>;
-type Pessoa = { readonly tenantId: string; readonly userId: string; readonly papel: string };
+type Pessoa = { readonly userId: string; readonly headers: Record<string, string> };
 
 if (!connectionString) {
   test("T-REC-05 requer DATABASE_URL", { skip: "Defina DATABASE_URL e rode as migrations para executar esta suíte." });
 } else {
+  // Antes de carregar qualquer módulo que leia a configuração: o job `backend` do CI exporta `memory`.
+  process.env.CORE_SAAS_PERSISTENCE = "prisma";
+  process.env.LOG_LEVEL = "silent";
+  process.env.JWT_SECRET = process.env.JWT_SECRET || "dev-only-change-me";
   const pastaDeFotos = mkdtempSync(path.join(tmpdir(), "recepcao-e2e-"));
+  process.env.CHECKLIST_STORAGE_LOCAL_DIR = pastaDeFotos;
+  let h: SessaoRealHarness | undefined;
   let admin: any;
-  let role: EphemeralRole;
-  let runtime: any;
-  let server: Server | undefined;
-  let url = "";
   const seed = {} as { orgA: string; orgB: string; patio: string; outroPatio: string; tag: string };
 
   after(async () => {
-    if (server) await closeServer(server);
-    await role?.drop();
-    await runtime?.$disconnect();
-    await admin?.$disconnect();
+    if (h) await desmontarSessaoReal(h);
     rmSync(pastaDeFotos, { recursive: true, force: true });
   });
 
@@ -71,12 +72,10 @@ if (!connectionString) {
     const fonte = readFileSync(rota.arquivo, "utf8");
     for (const trecho of rota.trechos) assert.ok(fonte.includes(trecho), `${rota.arquivo} faz ${rota.metodo} ${rota.caminho} (trecho: ${trecho})`);
     const multipart = corpo instanceof FormData;
-    const resposta = await fetch(`${url}/api/v1${rota.caminho.replace(":id", id ?? "")}${consulta}`, {
+    const resposta = await fetch(`${h!.baseUrl}/api/v1${rota.caminho.replace(":id", id ?? "")}${consulta}`, {
       method: rota.metodo,
       headers: {
-        "x-tenant-id": quem.tenantId,
-        "x-user-id": quem.userId,
-        "x-role": quem.papel,
+        ...quem.headers,
         "x-screen-path": rota.pagina.replace(":id", id ?? ""),
         ...(corpo && !multipart ? { "content-type": "application/json" } : {}),
       },
@@ -99,12 +98,36 @@ if (!connectionString) {
     return form;
   };
 
-  async function pessoa(tenantId: string, papel: string, yardId?: string): Promise<Pessoa> {
-    const user = await admin.user.create({ data: { tenant_id: tenantId, name: "Pessoa de teste", email: `${randomUUID()}@recepcao.test`, status: "active" } });
+  /** O perfil com as permissões do catálogo GRAVADAS no banco da organização (é delas que a sessão vive). */
+  async function gravarPerfil(tenantId: string, papel: string): Promise<void> {
+    const { ROLE_PERMISSIONS } = await import("../src/modules/core-saas/permissions/catalog.js");
+    const role = (await admin.role.findFirst({ where: { tenant_id: tenantId, key: papel } })) ?? (await admin.role.create({ data: { tenant_id: tenantId, key: papel, name: `Papel ${papel}`, scope: "tenant" } }));
+    for (const key of (ROLE_PERMISSIONS as Record<string, readonly string[]>)[papel]!) {
+      const permission = await ensurePermission(admin, key);
+      await admin.rolePermission.upsert({
+        where: { role_id_permission_id: { role_id: role.id, permission_id: permission.id } },
+        update: {},
+        create: { role_id: role.id, permission_id: permission.id },
+      });
+    }
+  }
+
+  /** Pessoa com perfil, alcance e (se houver) negação individual gravados no banco, que entrou pelo login de verdade. */
+  async function pessoa(tenantId: string, papel: string, yardId?: string, negada?: string): Promise<Pessoa> {
+    await gravarPerfil(tenantId, papel);
+    const novo = await novoUsuario(h!, tenantId, papel.replace("legacy_", "").replaceAll("_", "-"), papel);
+    const autoria = { created_by: novo.userId, updated_by: novo.userId };
     await admin.userAccessScope.create({
-      data: { tenant_id: tenantId, user_id: user.id, scope_type: yardId ? "YARD" : "ORGANIZATION", ...(yardId ? { yard_id: yardId } : {}), created_by: user.id, updated_by: user.id },
+      data: { tenant_id: tenantId, user_id: novo.userId, scope_type: yardId ? "YARD" : "ORGANIZATION", ...(yardId ? { yard_id: yardId } : {}), ...autoria },
     });
-    return { tenantId, userId: user.id, papel };
+    if (negada) {
+      const permission = await ensurePermission(admin, negada);
+      await admin.userPermissionGrant.create({
+        data: { tenant_id: tenantId, user_id: novo.userId, permission_id: permission.id, effect: "deny", starts_at: new Date(Date.now() - 3_600_000), reason: "negação individual do teste", ...autoria },
+      });
+    }
+    const sessao = await entrar(h!, { tenantId, email: novo.email, password: novo.password });
+    return { userId: novo.userId, headers: portador(sessao.accessToken) };
   }
 
   /** Tela "Novo processo": lê as opções, pede o item sugerido e abre com o que as leituras devolveram. */
@@ -137,35 +160,24 @@ if (!connectionString) {
   }
 
   test("preparo: app real, papel sem bypass de RLS, organização com dois pátios, perfil e tarifa de remoção", async () => {
-    process.env.NODE_ENV = "test";
-    process.env.LOG_LEVEL = "silent";
-    process.env.JWT_SECRET = "dev-only-change-me";
-    process.env.JWT_EXPIRES_IN = "15m";
-    process.env.CORE_SAAS_PERSISTENCE = "prisma";
-    process.env.CHECKLIST_STORAGE_LOCAL_DIR = pastaDeFotos;
-    const { createPrismaClient } = await import("../src/database/pg-connection.js");
-    admin = createPrismaClient(adminConnectionString!);
-    role = await createEphemeralRole(admin, adminConnectionString!, createPrismaClient);
-    runtime = role.client;
-    const [postura] = (await runtime.$queryRaw`SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user`) as Json[];
+    h = await montarSessaoReal(connectionString!);
+    admin = h.admin;
+    const { env } = await import("../src/config/env.js");
+    assert.equal(env.CORE_SAAS_PERSISTENCE, "prisma", "as permissões vêm do banco");
+    const [postura] = (await h.client.$queryRaw`SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user`) as Json[];
     assert.deepEqual(postura, { rolsuper: false, rolbypassrls: false });
-    (globalThis as { prisma?: unknown }).prisma = runtime;
-    const [{ createApp }, { PrismaCoreSaasService }, { PrismaCoreSaasStore }, impound, attachments, { FakeEvidenceScanner }] = await Promise.all([
-      import("../src/app.js"),
-      import("../src/modules/core-saas/services/prisma-core-saas.service.js"),
-      import("../src/modules/core-saas/store/prisma-core-saas.store.js"),
+    const [impound, attachments, { FakeEvidenceScanner }] = await Promise.all([
       import("../src/modules/impound/impound.service.js"),
       import("../src/modules/attachments/attachment.storage.js"),
       import("../src/modules/evidence/evidence-storage.js"),
     ]);
     impound.resetImpoundRuntimeForTests();
     attachments.configureAttachmentScannerForTests(new FakeEvidenceScanner({ status: "clean" }));
-    server = createApp(new PrismaCoreSaasService(new PrismaCoreSaasStore(runtime), runtime)).listen(0, "127.0.0.1");
-    url = await getBaseUrl(server);
 
     seed.tag = randomUUID().slice(0, 8);
-    const orgA = await admin.tenant.create({ data: { name: `Recepcao Web A ${seed.tag}`, slug: `recepcao-web-a-${seed.tag}`, modules: MODULOS } });
-    const orgB = await admin.tenant.create({ data: { name: `Recepcao Web B ${seed.tag}`, slug: `recepcao-web-b-${seed.tag}`, modules: MODULOS } });
+    const orgA = { id: (await novaOrganizacao(h, "recepcao-web-a")).tenantId };
+    const orgB = { id: (await novaOrganizacao(h, "recepcao-web-b")).tenantId };
+    await admin.$executeRawUnsafe(`UPDATE tenants SET modules = $1::text[] WHERE id = ANY($2::uuid[])`, MODULOS, [orgA.id, orgB.id]);
     seed.orgA = orgA.id;
     seed.orgB = orgB.id;
     const branch = await admin.branch.create({ data: { tenant_id: orgA.id, name: "Setor Um", code: `SET-${seed.tag}`, kind: "SETOR" } });
@@ -230,5 +242,15 @@ if (!connectionString) {
         assert.equal(await situacao(), "RELEASE_IN_PROGRESS");
       });
     }
+  });
+
+  test("T-REC-05b negação individual gravada no banco: o perfil tem a chave, a pessoa não abre o processo e nada é gravado", async () => {
+    // O mesmo perfil, sem a negação, faz a mesma leitura: a diferença é só a linha gravada para a pessoa.
+    exigir(await chamar("opcoes", await pessoa(seed.orgA, "legacy_yard_operator", seed.patio)), 200);
+    const negada = await pessoa(seed.orgA, "legacy_yard_operator", seed.patio, "impound:create");
+    const antes = await admin.impoundProcess.count({ where: { tenant_id: seed.orgA } });
+    exigir(await chamar("opcoes", negada), 403, "permission_required");
+    exigir(await chamar("abrir", negada, undefined, { yard_id: seed.patio, origin_authority: "Autoridade de teste", vehicle_plate: "NEG0A00" }), 403, "permission_required");
+    assert.equal(await admin.impoundProcess.count({ where: { tenant_id: seed.orgA } }), antes, "nada foi gravado");
   });
 }
