@@ -66,6 +66,7 @@ export const M03_FLOW_CONTRACTS = {
       "duplicate_action",
       "invalid_account_reference",
       "invalid_charge_selection",
+      "ledger_conflict_retry",
       "no_pending_charges",
       "period_closed",
       "process_not_found",

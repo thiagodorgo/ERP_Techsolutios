@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-grv-fin-deadlock-db.test.ts",
+  "destination": "postgres",
+  "reason": "Corridas de baixa, estorno e cheque com gatilhos de teste e papel efêmero."
+}

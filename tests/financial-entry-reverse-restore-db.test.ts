@@ -204,7 +204,7 @@ if (!connectionString) {
       });
       await waitForOwnBlockedStatement(client, {
         applicationName,
-        fragment: "financial_entries",
+        fragment: "financial_titles",
         label: "perdedor bloqueado no FOR UPDATE do original",
       });
       assert.equal(loserSettled, false, "o perdedor TEM de estar bloqueado no row lock do original");
