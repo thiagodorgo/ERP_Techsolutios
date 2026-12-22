@@ -9,8 +9,10 @@ import test from "node:test";
 process.env.CORE_SAAS_PERSISTENCE = "memory";
 process.env.LOG_LEVEL = "silent";
 
-const { createMemoryFiscalDocumentService, getMemoryFiscalDocumentRepositoryForTests, resetFiscalDocumentRuntimeForTests } = await import("../src/modules/fiscal/fiscal-document.service.js");
+const { FiscalDocumentService, createMemoryFiscalDocumentService, getMemoryFiscalDocumentRepositoryForTests, resetFiscalDocumentRuntimeForTests } = await import("../src/modules/fiscal/fiscal-document.service.js");
 const { resetFiscalRuntimeForTests } = await import("../src/modules/fiscal/fiscal.service.js");
+const { InMemoryFiscalDocumentRepository, assertChargeAcceptsNewDocument } = await import("../src/modules/fiscal/fiscal-document.repository.js");
+const { parseNfseIssueBody } = await import("../src/modules/fiscal/fiscal-document.validators.js");
 
 function actor(tenantId: string) {
   return { tenantId, userId: randomUUID(), roles: ["manager"], permissions: ["fiscal_documents:read"] };
@@ -102,10 +104,6 @@ test("T-51 memória: o pátio fora do recorte continua fora nos dois modos", asy
 // T-58 (G-1 da revisão do PR 1083) — a regra da reemissão mora no SERVIDOR: emitir para um serviço cuja última nota foi
 // cancelada só passa com `reissue: true`. O serviço e o repositório são os do produto; só o ledger e a configuração
 // fiscal são dublês. Vermelho-controle: no head da revisão, o pedido comum grava a segunda nota.
-
-const { FiscalDocumentService } = await import("../src/modules/fiscal/fiscal-document.service.js");
-const { InMemoryFiscalDocumentRepository, assertChargeAcceptsNewDocument } = await import("../src/modules/fiscal/fiscal-document.repository.js");
-const { parseNfseIssueBody } = await import("../src/modules/fiscal/fiscal-document.validators.js");
 
 function issueHarness() {
   const tenantId = randomUUID();
