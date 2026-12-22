@@ -1,6 +1,7 @@
 import "dotenv/config";
 
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
@@ -9,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import type { PrismaClient } from "@prisma/client";
 
 import { reapplyOwnRows } from "./helpers/migration-own-rows.js";
+import { dropDisposableGlobalRoles, ensureSharedGlobalRole } from "./helpers/shared-global-roles.js";
 
 // -----------------------------------------------------------------------------------------------
 // B-LEG-M02-09 — drill da migração aditiva da tela "Conferência de vistorias", contra o banco aplicado:
@@ -86,7 +88,8 @@ if (!connectionString) {
   // numa transação REPEATABLE READ que termina em ROLLBACK. A contagem do banco inteiro andava com os papéis que
   // outros testes criam em paralelo (rp 2788 contra 2786) e derrubou PRs sem que a migração fizesse nada errado.
   const roleKeys = ["platform_admin", ...SCREEN_ROLES];
-  const reapply = async (statements: readonly string[]) => reapplyOwnRows(await getPrisma(), { permissionKeys: [SCREEN_KEY], statements, roleKeys });
+  const reapply = async (statements: readonly string[], arrange: readonly string[] = []) =>
+    reapplyOwnRows(await getPrisma(), { grants: { [SCREEN_KEY]: roleKeys }, scope: "global", statements, arrange });
 
   test(`${SCREEN_MIGRATION}: reaplicar o corpo não duplica nenhuma linha (idempotente)`, async () => {
     const statements = screenGrantBodyStatements();
@@ -120,12 +123,28 @@ if (!connectionString) {
   });
 
   test(`${SCREEN_MIGRATION}: mutação — migração que CONCEDE a papel fora da lista dela deixa o medidor vermelho`, async () => {
-    const report = await reapply([
-      ...screenGrantBodyStatements(),
-      `WITH r AS (INSERT INTO roles (key, name, scope) VALUES ('mut-fora-da-lista', 'mut', 'tenant') RETURNING id)
-       INSERT INTO role_permissions (role_id, permission_id) SELECT r.id, ${permissionId} FROM r`,
-    ]);
-    assert.equal(report.unexpected.length, 1);
+    const db = await getPrisma();
+    const outsider = await ensureSharedGlobalRole(db, { key: `mut-fora-da-lista-${randomUUID()}` });
+    try {
+      const report = await reapply([
+        ...screenGrantBodyStatements(),
+        `INSERT INTO role_permissions (role_id, permission_id) VALUES ('${outsider.id}', ${permissionId})`,
+      ]);
+      assert.deepEqual(report.unexpected.map((row) => row.roleId), [outsider.id]);
+    } finally {
+      await dropDisposableGlobalRoles(db, [outsider.id]);
+    }
+  });
+
+  test(`${SCREEN_MIGRATION}: mutação — migração que CONCEDE a papel de organização (perdeu o tenant_id IS NULL) deixa o medidor vermelho`, async () => {
+    const slug = `drill-tela-${randomUUID()}`;
+    const arrange = [
+      `WITH t AS (INSERT INTO tenants (name, slug) VALUES ('${slug}', '${slug}') RETURNING id)
+       INSERT INTO roles (tenant_id, key, name, scope) SELECT t.id, 'tenant_admin', 'Administrador', 'tenant' FROM t`,
+    ];
+    assert.deepEqual((await reapply(screenGrantBodyStatements(), arrange)).unexpected, [], "a migração de verdade não alcança o papel da organização");
+    const widened = screenGrantBodyStatements().map((statement) => statement.replace("r.tenant_id IS NULL", "true"));
+    assert.ok((await reapply(widened, arrange)).unexpected.length >= 1);
   });
 
   test(`${SCREEN_MIGRATION}: mutação — migração que DUPLICA a permissão (sem ON CONFLICT) falha`, async () => {
