@@ -1,0 +1,511 @@
+import "dotenv/config";
+
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import test, { after, before } from "node:test";
+
+import { ensurePermission } from "./helpers/db-permissions.js";
+import { TODOS_OS_MODULOS } from "./helpers/san3-18-modulos.js";
+import { JPEG_BYTES } from "./helpers/upload-fixtures.js";
+import { desmontarSessaoReal, entrar, montarSessaoReal, novaOrganizacao, novoUsuario, portador, type SessaoRealHarness } from "./helpers/users-seg-desativado-sessao.js";
+
+// B-DEPLOY-ACESSOS-INICIAIS (F6) — a trava por área, com login de verdade, app de produção e PostgreSQL sob papel sem
+// superusuário e sem bypass de RLS. A classe de cada rota vem de `src/modules/navigation/yard-areas.ts`.
+//   T-23  · toda rota FECHADA recusa quem é de um pátio, de uma filial ou de pátio nenhum, com a mesma resposta fixa e sem
+//           gravar nada; quem vê a empresa inteira não recebe essa recusa;
+//   T-23b · nenhuma rota das outras classes responde com essa recusa, e o que é do pátio B responde como o inexistente;
+//   T-23c · o balcão INTEIRO passa com pessoa restrita: entrada, vistoria, diárias, liberação, quitação, saída e OS;
+//   T-25  · administrador restrito não cria nem redefine pessoa de outro pátio; o da empresa inteira faz as seis ações.
+// A pessoa das T-23, T-23b e T-25 tem TODAS as permissões do catálogo gravadas: a recusa medida é a do alcance.
+const connectionString = process.env.DATABASE_URL;
+const MOTIVO = "area_needs_whole_company";
+const RECUSA = {
+  error: { code: "FORBIDDEN", reason: MOTIVO, message: "Esta área ainda não separa por pátio. Só quem vê a empresa inteira entra." },
+};
+
+type Json = Record<string, any>;
+type Pessoa = { readonly userId: string; readonly email: string; readonly password: string; readonly headers: Record<string, string> };
+type Resposta = { readonly status: number; readonly corpo: Json; readonly texto: string };
+type Local = {
+  readonly filial: string; readonly patio: string; readonly area: string; readonly vaga: string; readonly conta: string; readonly processo: string;
+  readonly equipe: string; readonly tabela: string; readonly evento: string; readonly apresentacao: string; readonly unidade: string; readonly sinal: string;
+};
+
+if (!connectionString) {
+  test("T-23 e T-25 da trava por área exigem DATABASE_URL", { skip: "Defina DATABASE_URL e rode as migrations para executar esta suíte." });
+} else {
+  process.env.CORE_SAAS_PERSISTENCE = "prisma";
+  process.env.LOG_LEVEL = "silent";
+  process.env.JWT_SECRET = process.env.JWT_SECRET || "dev-only-change-me";
+  const pastaDeFotos = mkdtempSync(path.join(tmpdir(), "trava-area-"));
+  process.env.CHECKLIST_STORAGE_LOCAL_DIR = pastaDeFotos;
+
+  let h: SessaoRealHarness | undefined;
+  let admin: any;
+  let org = "";
+  let a: Local;
+  let b: Local;
+  let perfil = "";
+  let areas: typeof import("../src/modules/navigation/yard-areas.js");
+  const restritos: Record<string, Pessoa> = {};
+  let amplo: Pessoa;
+  const tag = randomUUID().slice(0, 8);
+
+  async function chamar(quem: Pessoa, metodo: string, caminho: string, corpo?: Json | FormData): Promise<Resposta> {
+    const multipart = corpo instanceof FormData;
+    const resposta = await fetch(`${h!.baseUrl}/api/v1${caminho}`, {
+      method: metodo,
+      headers: { ...quem.headers, ...(corpo && !multipart ? { "content-type": "application/json" } : {}) },
+      body: corpo === undefined ? undefined : multipart ? corpo : JSON.stringify(corpo),
+    });
+    // O fluxo de eventos não termina: só o corpo JSON é lido.
+    if (!(resposta.headers.get("content-type") ?? "").includes("json")) {
+      await resposta.body?.cancel();
+      return { status: resposta.status, corpo: {}, texto: "" };
+    }
+    const texto = await resposta.text();
+    return { status: resposta.status, corpo: texto ? JSON.parse(texto) : {}, texto };
+  }
+  const motivo = (resposta: Resposta): string | undefined => resposta.corpo.error?.reason;
+
+  /** Pessoa com o perfil gravado no banco, que entrou pelo login. Sem `alcance`, não tem pátio nenhum. */
+  async function pessoa(nome: string, papel: string, permissoes: readonly string[], alcance?: { tipo: "ORGANIZATION" | "YARD" | "BRANCH"; id?: string }): Promise<Pessoa> {
+    const novo = await novoUsuario(h!, org, nome, papel);
+    const role = await admin.role.findFirst({ where: { tenant_id: org, key: papel } });
+    if ((await admin.rolePermission.count({ where: { role_id: role.id } })) === 0) {
+      for (const chave of permissoes) {
+        const permission = await ensurePermission(admin, chave);
+        await admin.rolePermission.create({ data: { role_id: role.id, permission_id: permission.id } });
+      }
+    }
+    if (alcance) {
+      await admin.userAccessScope.create({
+        data: {
+          tenant_id: org, user_id: novo.userId, scope_type: alcance.tipo, created_by: novo.userId, updated_by: novo.userId,
+          ...(alcance.tipo === "YARD" ? { yard_id: alcance.id } : alcance.tipo === "BRANCH" ? { branch_id: alcance.id } : {}),
+        },
+      });
+    }
+    const sessao = await entrar(h!, { tenantId: org, email: novo.email, password: novo.password });
+    return { ...novo, headers: portador(sessao.accessToken) };
+  }
+
+  async function novoLocal(letra: string): Promise<Local> {
+    const sinal = `SINAL${letra}${tag}`.toUpperCase();
+    const filial = await admin.branch.create({ data: { tenant_id: org, name: `Filial ${sinal}`, code: `F${letra}${tag}`, kind: "SETOR" } });
+    const conta = await admin.financialAccount.create({ data: { tenant_id: org, name: `Conta ${sinal}`, kind: "bank", currency: "BRL", opening_balance: 0, status: "active", is_active: true } });
+    const patio = await admin.yard.create({ data: { tenant_id: org, branch_id: filial.id, name: `Pátio ${sinal}`, address: `Rua ${sinal}`, financial_account_id: conta.id } });
+    const area = await admin.yardArea.create({ data: { tenant_id: org, yard_id: patio.id, kind: "BLOCK", name: `Área ${sinal}` } });
+    const vaga = await admin.yardSpot.create({ data: { tenant_id: org, area_id: area.id, code: `V${letra}` } });
+    // O retrato do perfil no processo é preenchido pelo gatilho do banco, por isso a linha entra por SQL.
+    const [processo] = (await admin.$queryRawUnsafe(
+      `INSERT INTO impound_processes (tenant_id, profile_id, yard_id, vehicle_plate, origin_authority, status, entered_at)
+       VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, 'RELEASED_FOR_REPAIR', now() - interval '1 day') RETURNING id::text`,
+      org, perfil, patio.id, sinal, `Órgão ${sinal}`,
+    )) as Json[];
+    const liberacao = await admin.impoundRelease.create({ data: { tenant_id: org, process_id: processo!.id, recipient_name: `Retirada ${sinal}` } });
+    const apresentacao = await admin.impoundPresentation.create({ data: { tenant_id: org, process_id: processo!.id, release_id: liberacao.id, due_at: new Date(Date.now() + 86_400_000) } });
+    const equipe = await admin.team.create({ data: { tenant_id: org, name: `Equipe ${sinal}` } });
+    const tabela = await admin.priceTable.create({ data: { tenant_id: org, branch_id: filial.id, name: `Tabela ${sinal}`, currency: "BRL", status: "published", is_active: true } });
+    const unidade = await admin.authorityUnit.create({ data: { tenant_id: org, kind: "UOP", name: `Unidade ${letra}`, default_yard_id: patio.id } });
+    const [evento] = (await admin.$queryRawUnsafe(
+      `INSERT INTO auction_events (tenant_id, branch_id, name, auction_on, client_action_id) VALUES ($1::uuid, $2::uuid, $3, now()::date + 30, gen_random_uuid()) RETURNING id::text`,
+      org, filial.id, `Leilão ${sinal}`,
+    )) as Json[];
+    return {
+      filial: filial.id, patio: patio.id, area: area.id, vaga: vaga.id, conta: conta.id, processo: processo!.id, equipe: equipe.id,
+      tabela: tabela.id, evento: evento!.id, apresentacao: apresentacao.id, unidade: unidade.id, sinal,
+    };
+  }
+
+  /** O caminho da linha com os ids do local; o que o local não tem vira um id que não existe. */
+  function preencher(linha: { pattern: string }, local?: Local): string {
+    const ids: Record<string, string | undefined> = local
+      ? {
+          processId: local.processo, yardId: local.patio, areaId: local.area, spotId: local.vaga, teamId: local.equipe,
+          priceTableId: local.tabela, eventId: local.evento, presentationId: local.apresentacao,
+        }
+      : {};
+    return linha.pattern.replace(/:([A-Za-z0-9_]+)/g, (_tudo, nome: string) => ids[nome] ?? randomUUID());
+  }
+
+  /** Retrato de tudo o que é da organização. A sessão fica fora: o próprio pedido pode registrar o último uso dela. */
+  async function retrato(): Promise<Record<string, string>> {
+    const tabelas = (await admin.$queryRawUnsafe(
+      `SELECT c.table_name AS nome FROM information_schema.columns c JOIN information_schema.tables t USING (table_schema, table_name)
+        WHERE c.table_schema = 'public' AND c.column_name = 'tenant_id' AND c.data_type = 'uuid' AND t.table_type = 'BASE TABLE' AND c.table_name <> 'auth_sessions'
+        ORDER BY 1`,
+    )) as Json[];
+    const saida: Record<string, string> = {};
+    for (const { nome } of tabelas) {
+      const [linha] = (await admin.$queryRawUnsafe(
+        `SELECT count(*)::text || ':' || coalesce(md5(string_agg(t::text, '|' ORDER BY t::text)), '') AS r FROM "${nome}" t WHERE tenant_id = $1::uuid`,
+        org,
+      )) as Json[];
+      saida[nome] = linha!.r;
+    }
+    assert.ok(Object.keys(saida).length > 100, "o retrato cobre as tabelas da organização");
+    return saida;
+  }
+
+  before(async () => {
+    h = await montarSessaoReal(connectionString!);
+    admin = h.admin;
+    areas = await import("../src/modules/navigation/yard-areas.js");
+    const [{ env }, { PERMISSION_CATALOG }, attachments, { FakeEvidenceScanner }] = await Promise.all([
+      import("../src/config/env.js"),
+      import("../src/modules/core-saas/permissions/catalog.js"),
+      import("../src/modules/attachments/attachment.storage.js"),
+      import("../src/modules/evidence/evidence-storage.js"),
+    ]);
+    attachments.configureAttachmentScannerForTests(new FakeEvidenceScanner({ status: "clean" }));
+    assert.equal(env.CORE_SAAS_PERSISTENCE, "prisma");
+    const [postura] = (await h.client.$queryRaw`SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user`) as Json[];
+    assert.deepEqual(postura, { rolsuper: false, rolbypassrls: false });
+
+    org = (await novaOrganizacao(h, "trava-area")).tenantId;
+    await admin.$executeRawUnsafe(`UPDATE tenants SET modules = $1::text[] WHERE id = $2::uuid`, [...TODOS_OS_MODULOS], org);
+    const diaria = await admin.serviceCatalog.create({ data: { tenant_id: org, name: "Diaria" } });
+    perfil = (await admin.jurisdictionProfile.create({
+      data: {
+        tenant_id: org, name: "Perfil", scope: "PUBLIC_AGREEMENT", daily_model: "ROLLING_24H", daily_cap: "SIX_MONTHS",
+        daily_service_catalog_id: diaria.id, release_requirements: [],
+      },
+    })).id;
+    const remocao = await admin.serviceCatalog.create({ data: { tenant_id: org, name: "Remocao", custody_profile_id: perfil } });
+    const tabela = await admin.priceTable.create({ data: { tenant_id: org, name: "Tabela", currency: "BRL", status: "published", is_active: true } });
+    for (const [servico, preco, cobranca] of [[remocao.id, "210.00", "AMOUNT"], [diaria.id, "40.00", "DAILY"]] as const) {
+      await admin.tariff.create({
+        data: {
+          tenant_id: org, price_table_id: tabela.id, service_catalog_id: servico, name: null, unit_price: preco, currency: "BRL",
+          origin: "test", status: "active", is_active: true, billing_mode: cobranca,
+        },
+      });
+    }
+    await admin.vehicleType.create({ data: { tenant_id: org, name: "Automovel", category: "CAR" } });
+    a = await novoLocal("A");
+    b = await novoLocal("B");
+    restritos["só do pátio A"] = await pessoa("admin-patio", "tenant_admin", PERMISSION_CATALOG, { tipo: "YARD", id: a.patio });
+    restritos["só da filial A"] = await pessoa("admin-filial", "tenant_admin", PERMISSION_CATALOG, { tipo: "BRANCH", id: a.filial });
+    restritos["sem pátio"] = await pessoa("admin-sem-patio", "tenant_admin", PERMISSION_CATALOG);
+    amplo = await pessoa("admin-amplo", "tenant_admin", PERMISSION_CATALOG, { tipo: "ORGANIZATION" });
+  });
+
+  after(async () => {
+    if (h) await desmontarSessaoReal(h);
+    rmSync(pastaDeFotos, { recursive: true, force: true });
+  });
+
+  test("T-23 cada área trancada recusa quem é restrito e aceita a empresa inteira", async (t) => {
+    const fechadas = areas.YARD_AREAS.filter((linha) => linha.class === "FECHADA");
+    assert.ok(fechadas.length >= 150, `rotas trancadas: ${fechadas.length}`);
+
+    await t.test("toda rota trancada dá a mesma recusa a pátio, filial e sem pátio, exista ou não o recurso, e nada é gravado", async () => {
+      const antes = await retrato();
+      const erros: string[] = [];
+      for (const [nome, quem] of Object.entries(restritos)) {
+        for (const linha of fechadas) {
+          for (const local of linha.pattern.includes(":") ? [b, a] : [b]) {
+            const resposta = await chamar(quem, linha.method, preencher(linha, local), linha.method === "GET" ? undefined : {});
+            if (resposta.status !== 403 || resposta.texto !== JSON.stringify(RECUSA)) {
+              erros.push(`${nome} · ${linha.method} ${linha.pattern}: ${resposta.status} ${resposta.texto.slice(0, 160)}`);
+            }
+          }
+        }
+      }
+      assert.deepEqual(erros, []);
+      assert.deepEqual(await retrato(), antes);
+    });
+
+    await t.test("cancelar o leilão da filial B: recusado, a situação fica igual; a empresa inteira cancela", async () => {
+      const situacao = async () => ((await admin.$queryRawUnsafe(`SELECT status FROM auction_events WHERE id = $1::uuid`, b.evento)) as Json[])[0]!.status;
+      const antes = await situacao();
+      const corpo = { reason: "motivo do teste", version: 1, client_action_id: randomUUID() };
+      for (const quem of Object.values(restritos)) {
+        assert.deepEqual((await chamar(quem, "POST", `/auction-events/${b.evento}/cancel`, corpo)).corpo, RECUSA);
+      }
+      assert.equal(await situacao(), antes);
+      const feito = await chamar(amplo, "POST", `/auction-events/${b.evento}/cancel`, corpo);
+      assert.equal(feito.status, 200, feito.texto);
+      assert.notEqual(await situacao(), antes);
+    });
+
+    await t.test("títulos: sem pátio não lê nenhum; a empresa inteira lê", async () => {
+      await admin.financialTitle.create({
+        data: { tenant_id: org, direction: "receivable", party_type: "other", party_name: `Pessoa ${b.sinal}`, amount: 500, due_date: new Date(), competencia: "2026-12" },
+      });
+      for (const quem of Object.values(restritos)) {
+        const lista = await chamar(quem, "GET", "/financial-titles?direction=receivable");
+        assert.equal(lista.status, 403);
+        assert.ok(!lista.texto.includes(b.sinal));
+      }
+      const lista = await chamar(amplo, "GET", "/financial-titles?direction=receivable");
+      assert.equal(lista.status, 200, lista.texto);
+      assert.ok(lista.texto.includes(b.sinal));
+    });
+
+    await t.test("maiúscula, barra final e HEAD também são recusados; texto codificado e barra repetida não abrem", async () => {
+      const quem = restritos["só do pátio A"]!;
+      for (const [metodo, caminho] of [
+        ["GET", "/FINANCIAL-TITLES"],
+        ["GET", "/financial-titles/"],
+        ["GET", "/Users/"],
+        ["POST", `/AUTH/users/${amplo.userId}/RESET-PASSWORD/`],
+      ] as const) {
+        assert.deepEqual((await chamar(quem, metodo, caminho, metodo === "POST" ? {} : undefined)).corpo, RECUSA, caminho);
+      }
+      assert.equal((await chamar(quem, "HEAD", "/financial-titles")).status, 403);
+      for (const [metodo, caminho] of [
+        ["GET", "/us%65rs"],
+        ["GET", "//users"],
+        ["GET", "/%66inancial-titles"],
+        ["POST", `/auth//users/${amplo.userId}/reset-password`],
+        ["POST", `/auth/us%65rs/${amplo.userId}/reset-password`],
+      ] as const) {
+        const resposta = await chamar(quem, metodo, caminho, metodo === "POST" ? {} : undefined);
+        assert.ok(resposta.status === 403 || resposta.status === 404, `${metodo} ${caminho}: ${resposta.status}`);
+      }
+    });
+
+    await t.test("falha ao ler o alcance: 503, e o pedido não passa", async () => {
+      const { createYardAreaGate } = await import("../src/modules/navigation/yard-area-gate.middleware.js");
+      const global = globalThis as { prisma?: unknown };
+      const original = global.prisma;
+      let passou = false;
+      let status = 0;
+      let corpo: Json = {};
+      const resposta = {
+        status(codigo: number) { status = codigo; return this; },
+        json(valor: Json) { corpo = valor; return this; },
+      };
+      global.prisma = { $transaction: async () => { throw new Error("banco fora"); } };
+      try {
+        const pedido = { method: "GET", baseUrl: "/api/v1", path: "/users", actor: { tenantId: org, userId: amplo.userId } };
+        await createYardAreaGate()(pedido as never, resposta as never, () => { passou = true; });
+      } finally {
+        global.prisma = original;
+      }
+      assert.deepEqual([status, corpo.error?.reason, passou], [503, "access_scope_unavailable", false]);
+    });
+
+    await t.test("a empresa inteira não recebe essa recusa em nenhuma rota trancada", async () => {
+      const erros: string[] = [];
+      for (const linha of fechadas) {
+        const resposta = await chamar(amplo, linha.method, preencher(linha), linha.method === "GET" ? undefined : {});
+        if (motivo(resposta) === MOTIVO) erros.push(`${linha.method} ${linha.pattern}`);
+      }
+      assert.deepEqual(erros, []);
+    });
+  });
+
+  test("T-23b as outras áreas não recebem a recusa, e o pátio B responde como o inexistente onde a área já separa", async (t) => {
+    const outras = areas.YARD_AREAS.filter((linha) => linha.class !== "FECHADA" && linha.class !== "FORA_DA_TRAVA");
+
+    await t.test("nenhuma rota SEPARA, DA_ORGANIZACAO ou ABERTA responde com a recusa da área a quem é restrito", async () => {
+      const erros: string[] = [];
+      for (const nome of ["só do pátio A", "sem pátio"]) {
+        for (const linha of outras) {
+          const resposta = await chamar(restritos[nome]!, linha.method, preencher(linha), linha.method === "GET" ? undefined : {});
+          if (motivo(resposta) === MOTIVO) erros.push(`${nome} · ${linha.method} ${linha.pattern}`);
+        }
+      }
+      assert.deepEqual(erros, []);
+    });
+
+    await t.test("SEPARA: recurso do pátio B = inexistente, e nenhuma leitura traz o pátio B", async () => {
+      const quem = restritos["só do pátio A"]!;
+      const erros: string[] = [];
+      let comparadas = 0;
+      for (const linha of outras.filter((item) => item.class === "SEPARA")) {
+        const corpo = linha.method === "GET" ? undefined : {};
+        const deB = await chamar(quem, linha.method, preencher(linha, b), corpo);
+        if (linha.method === "GET" && [b.sinal, b.processo, b.patio].some((marca) => deB.texto.includes(marca))) {
+          erros.push(`mostra o pátio B · ${linha.pattern}: ${deB.texto.slice(0, 200)}`);
+        }
+        if (!/:(processId|yardId|areaId|spotId|teamId|priceTableId|eventId)/.test(linha.pattern)) continue;
+        const inexistente = await chamar(quem, linha.method, preencher(linha), corpo);
+        comparadas += 1;
+        if (deB.status < 400 || deB.status !== inexistente.status || motivo(deB) !== motivo(inexistente)) {
+          erros.push(`${linha.method} ${linha.pattern}: B ${deB.status} ${motivo(deB)} × inexistente ${inexistente.status} ${motivo(inexistente)}`);
+        }
+      }
+      assert.ok(comparadas > 100, `rotas comparadas: ${comparadas}`);
+      assert.deepEqual(erros, []);
+      // Controle: a mesma pessoa abre o que é do pátio dela, e a lista de apresentações traz a de A.
+      assert.equal((await chamar(quem, "GET", `/impound-processes/${a.processo}`)).status, 200);
+      const apresentacoes = await chamar(quem, "GET", "/impound-presentations");
+      assert.equal(apresentacoes.status, 200, apresentacoes.texto);
+      assert.ok(apresentacoes.texto.includes(a.processo), apresentacoes.texto);
+    });
+  });
+
+  type Turno = { readonly quem: Pessoa; readonly autoriza: Pessoa; readonly despacha: Pessoa; readonly reboqueDeTerceiro: boolean };
+
+  test("T-23c o balcão inteiro passa com pessoa de um pátio só: entrada, vistoria, diárias, liberação, quitação, saída e OS", async (t) => {
+    const { ROLE_PERMISSIONS } = await import("../src/modules/core-saas/permissions/catalog.js");
+    const doPatioA = (nome: string, papel: string) =>
+      pessoa(nome, papel, (ROLE_PERMISSIONS as Record<string, readonly string[]>)[papel]!, { tipo: "YARD", id: a.patio });
+    const gestor = await doPatioA("gestor-a", "manager");
+    const supervisor = await doPatioA("supervisor-a", "legacy_yard_supervisor");
+    const operador = await doPatioA("operador-a", "operator");
+    const tecnico = await doPatioA("tecnico-a", "field_technician");
+    await admin.$executeRawUnsafe(`INSERT INTO operator_profiles (tenant_id, user_id) VALUES ($1::uuid, $2::uuid)`, org, tecnico.userId);
+
+    const passo = async (quem: Pessoa, metodo: string, caminho: string, corpo?: Json | FormData): Promise<Json> => {
+      const resposta = await chamar(quem, metodo, caminho, corpo);
+      assert.notEqual(motivo(resposta), MOTIVO, `${metodo} ${caminho} trancou o balcão`);
+      assert.ok(resposta.status >= 200 && resposta.status < 300, `${metodo} ${caminho}: ${resposta.status} ${resposta.texto}`);
+      return (resposta.corpo.data ?? resposta.corpo) as Json;
+    };
+
+    async function balcao({ quem, autoriza, despacha, reboqueDeTerceiro }: Turno, placa: string): Promise<void> {
+      // Entrada, com o que as leituras da tela devolvem.
+      const opcoes = await passo(quem, "GET", "/impound-processes/entry-options");
+      assert.deepEqual(opcoes.yards.map((patio: Json) => patio.id), [a.patio], "só o pátio da pessoa");
+      await passo(quem, "GET", `/impound-processes/branch-options?yard_id=${a.patio}`);
+      const consulta = new URLSearchParams({ profile_id: opcoes.profiles[0].id, yard_id: a.patio, vehicle_type_id: opcoes.vehicleTypes[0].id });
+      const [item] = (await passo(quem, "GET", `/impound-processes/entry-charge-suggestion?${consulta}`)).items as Json[];
+      const aberto = await passo(quem, "POST", "/impound-processes", {
+        profile_id: opcoes.profiles[0].id, yard_id: a.patio, vehicle_type_id: opcoes.vehicleTypes[0].id, origin_authority: "Autoridade de teste",
+        vehicle_plate: placa, vehicle_brand: "Marca", vehicle_model: "Modelo", vehicle_color: "Prata", removal_document_number: `REM-${placa}`,
+        charge_items: [{ tariff_id: item!.tariffId, service_catalog_id: item!.serviceCatalogId, kind: item!.kind, quantity: item!.quantity }],
+      });
+      const processo = `/impound-processes/${((aberto.process ?? aberto) as Json).id as string}`;
+
+      // Vistoria de entrada.
+      await passo(quem, "POST", `${processo}/transitions`, { to: "RECEPTION" });
+      await passo(quem, "PUT", `${processo}/inspection`, { inspected_at: new Date().toISOString(), expected_draft_revision: "vistoria-nova" });
+      const vista = (await chamar(quem, "GET", `${processo}/inspection`)).corpo;
+      let revisao = vista.draftRevision as string;
+      for (const campo of [
+        { bodywork_state: "Sem avarias aparentes" }, { paint_state: "Sem riscos aparentes" }, { tires_state: "Em bom estado" },
+        { internal_objects: "Nenhum" }, { missing_equipment: "Nenhum" },
+      ]) {
+        revisao = (await passo(quem, "PUT", `${processo}/inspection`, { ...campo, expected_draft_revision: revisao })).draftRevision;
+      }
+      for (const posicao of vista.requiredSets as string[]) {
+        const foto = new FormData();
+        foto.set("stage", "ENTRY");
+        foto.set("position", posicao);
+        foto.set("client_action_id", randomUUID());
+        foto.set("file", new Blob([JPEG_BYTES], { type: "image/jpeg" }), "foto.jpg");
+        await passo(quem, "POST", `${processo}/inspection/photos`, foto);
+      }
+      await passo(quem, "POST", `${processo}/inspection/complete`, {});
+      await passo(quem, "POST", `${processo}/transitions`, { to: "ACTIVE_CUSTODY" });
+
+      // Diárias: 3 dias de pátio (única data ajustada direto no banco); abrir a liberação fecha a conta.
+      await admin.$executeRawUnsafe(`UPDATE impound_processes SET entered_at = entered_at - interval '3 days' WHERE tenant_id = $1::uuid AND vehicle_plate = $2`, org, placa);
+      await passo(quem, "GET", `${processo}/charges`);
+
+      // Liberação. O reboque de terceiro está sem validade, e quem atende a informa ali.
+      await passo(quem, "POST", `${processo}/release/start`, { recipient_name: "Pessoa que retira" });
+      await passo(quem, "POST", `${processo}/release/recipient`, { recipient_name: "Pessoa que retira", recipient_phone: "11987654321", recipient_street: "Rua Um" });
+      if (reboqueDeTerceiro) {
+        const placaDoReboque = "RBQ1A23";
+        const { id } = await admin.providerVehicle.create({ data: { tenant_id: org, plate: placaDoReboque, kind: "RAMPA" } });
+        await passo(quem, "PATCH", `/provider-vehicles/${id}`, { authorized_until: new Date(Date.now() + 5 * 86_400_000).toISOString() });
+        await passo(quem, "GET", `${processo}/release/carrier-check?plate=${placaDoReboque}`);
+        await passo(quem, "POST", `${processo}/release/transport`, { transport_mode: "THIRD_PARTY", carrier_plate: placaDoReboque });
+      } else {
+        await passo(quem, "POST", `${processo}/release/transport`, { transport_mode: "CONVENIADO" });
+      }
+      await passo(autoriza, "POST", `${processo}/release/approve`, { authority_reference: "AUT-1" });
+      for (const leitura of ["", "/events", "/release", "/charge-comments", "/settlement-receipts", "/auction", "/notifications", "/custody-history", "/legal-restrictions"]) {
+        await passo(quem, "GET", `${processo}${leitura}`);
+      }
+
+      // Quitação e recibo.
+      const guia = await passo(quem, "GET", `${processo}/charges/statement`);
+      const cobrancas = (await chamar(quem, "GET", `${processo}/charges`)).texto;
+      assert.ok((cobrancas.match(/"kind":"DAILY"/g) ?? []).length >= 3, `as diárias entraram na conta: ${cobrancas}`);
+      await passo(quem, "POST", `${processo}/charges/settle`, { client_action_id: randomUUID(), amount: guia.balance, payment_method: "pix", account_id: a.conta });
+      const recibos = (await chamar(quem, "GET", `${processo}/settlement-receipts`)).corpo;
+      assert.equal((recibos.data as Json[]).length, 1, "um recibo");
+      await passo(quem, "GET", `${processo}/release/term`);
+      const saida = await passo(quem, "POST", `${processo}/release/consume`, {});
+      assert.ok(JSON.stringify(saida).includes("COMPLETED"), JSON.stringify(saida));
+
+      // Caixa: a rota chega em outro PR; o caminho dela já não é trancado pela área.
+      for (const [metodo, caminho] of [
+        ["GET", "/financial-cash-sessions/current"],
+        ["POST", "/financial-cash-sessions/open"],
+        ["POST", `/financial-cash-sessions/${randomUUID()}/close`],
+      ] as const) {
+        assert.notEqual(motivo(await chamar(quem, metodo, caminho, metodo === "GET" ? undefined : {})), MOTIVO, caminho);
+      }
+
+      // OS: criar, ver as listas da tela, alocar e despachar.
+      const os = await passo(gestor, "POST", "/work-orders", { title: `OS ${placa}` });
+      await admin.$executeRawUnsafe(`UPDATE work_orders SET authority_unit_id = $1::uuid WHERE id = $2::uuid`, a.unidade, os.id);
+      for (const caminho of ["/work-orders", `/work-orders/${os.id}`, "/teams", "/operator-profiles", "/customers", "/service-catalog", "/tenant/checklists", "/operations/dispatches"]) {
+        await passo(gestor, "GET", caminho);
+      }
+      for (const alguem of [gestor, operador]) {
+        assert.notEqual(motivo(await chamar(alguem, "GET", "/work-orders/vehicle-options")), MOTIVO, "a lista de veículos da OS não nasce trancada");
+      }
+      await passo(gestor, "POST", `/work-orders/${os.id}/assign`, { assignedUserId: tecnico.userId });
+      await passo(despacha, "POST", "/operations/dispatches", { workOrderId: os.id, operatorUserId: tecnico.userId, status: "assigned" });
+    }
+
+    await t.test("o gestor do pátio faz tudo sozinho", () => balcao({ quem: gestor, autoriza: gestor, despacha: gestor, reboqueDeTerceiro: false }, "BAL1A01"));
+    await t.test("o supervisor atende, o gestor autoriza e o operador despacha", () =>
+      balcao({ quem: supervisor, autoriza: gestor, despacha: operador, reboqueDeTerceiro: true }, "BAL1A02"));
+  });
+
+  test("T-25 administrador restrito não cria nem redefine pessoa de outro pátio", async (t) => {
+    const { ROLE_PERMISSIONS } = await import("../src/modules/core-saas/permissions/catalog.js");
+    const deB = await pessoa("pessoa-b", "operator", ROLE_PERMISSIONS.operator, { tipo: "YARD", id: b.patio });
+    const deA = await pessoa("pessoa-a", "operator", ROLE_PERMISSIONS.operator, { tipo: "YARD", id: a.patio });
+    const acoes = (rotulo: string): ReadonlyArray<readonly [string, string, string, Json]> => [
+      ["criar com a filial B", "POST", "/users", { name: "Pessoa nova", email: `nova-${rotulo}-${tag}@example.com`, roles: ["operator"], branchIds: [b.filial] }],
+      ["dar acesso", "POST", "/users/access-grants", { name: "Pessoa com acesso", email: `acesso-${rotulo}-${tag}@example.com` }],
+      ["editar", "PATCH", `/users/${deB.userId}`, { name: "Nome trocado" }],
+      ["liberar uma tela", "POST", `/users/${deB.userId}/permission-grants`, { permission: "customers:read", effect: "allow", reason: "motivo do teste" }],
+      ["redefinir a senha", "POST", `/auth/users/${deB.userId}/reset-password`, {}],
+      ["redefinir o 2º fator", "POST", `/auth/users/${deB.userId}/reset-second-factor`, {}],
+    ];
+    const contas = async () => ((await admin.$queryRawUnsafe(
+      `SELECT (SELECT count(*)::int FROM users WHERE tenant_id = $1::uuid) AS pessoas,
+              (SELECT md5(string_agg(c::text, '|' ORDER BY c::text)) FROM local_auth_credentials c WHERE tenant_id = $1::uuid) AS senhas,
+              (SELECT count(*)::int FROM auth_sessions WHERE tenant_id = $1::uuid AND revoked_at IS NULL) AS sessoes,
+              (SELECT count(*)::int FROM audit_logs WHERE tenant_id = $1::uuid) AS auditoria`,
+      org,
+    )) as Json[])[0]!;
+
+    await t.test("as seis ações são recusadas ao restrito, e pessoas, senhas, sessões e auditoria ficam iguais", async () => {
+      const antesContas = await contas();
+      const antes = await retrato();
+      for (const [nome, quem] of Object.entries(restritos)) {
+        for (const [acao, metodo, caminho, corpo] of acoes("restrito")) {
+          const resposta = await chamar(quem, metodo, caminho, corpo);
+          assert.deepEqual([resposta.status, resposta.corpo], [403, RECUSA], `${nome} · ${acao}`);
+        }
+      }
+      assert.deepEqual(await contas(), antesContas);
+      assert.deepEqual(await retrato(), antes);
+      assert.equal((await chamar(deB, "GET", "/me")).status, 200, "a sessão da pessoa de B segue viva");
+    });
+
+    await t.test("o que já separa segue: convidar e ler o alcance de quem é do pátio dela; o de B é 404", async () => {
+      const quem = restritos["só do pátio A"]!;
+      const convite = await chamar(quem, "POST", `/auth/users/${deA.userId}/invite`, {});
+      assert.notEqual(motivo(convite), MOTIVO, convite.texto);
+      assert.ok(![403, 404].includes(convite.status), `o convite chegou ao serviço: ${convite.status} ${convite.texto}`);
+      assert.equal((await chamar(quem, "POST", `/auth/users/${deB.userId}/invite`, {})).status, 404);
+      assert.equal((await chamar(quem, "GET", `/users/${deB.userId}/access-scope`)).status, 404);
+      assert.equal((await chamar(quem, "GET", `/users/${deA.userId}/access-scope`)).status, 200);
+    });
+
+    await t.test("o administrador da empresa inteira faz as seis", async () => {
+      for (const [acao, metodo, caminho, corpo] of acoes("amplo")) {
+        const resposta = await chamar(amplo, metodo, caminho, corpo);
+        assert.ok(resposta.status >= 200 && resposta.status < 300, `${acao}: ${resposta.status} ${resposta.texto}`);
+      }
+      assert.equal((await chamar(deB, "GET", "/me")).status, 401, "a senha redefinida derruba a sessão");
+    });
+  });
+}

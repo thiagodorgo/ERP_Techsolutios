@@ -41,6 +41,16 @@ async function scopeOf(reader: UserAccessScopeReader, userId: string, tenantId: 
   return resolveActorAccessScope(reader, { userId, tenantId });
 }
 
+// B-DEPLOY-ACESSOS-INICIAIS (F6) — o alcance do próprio ator, pelo mesmo leitor. Organização que não é UUID (o ator do
+// console da plataforma) não tem linha de escopo: falha fechada, sem levar o valor ao banco.
+export async function resolveActorReach(input: {
+  readonly tenantId: string;
+  readonly actorUserId: string;
+}): Promise<EffectiveUserAccessScope> {
+  if (env.CORE_SAAS_PERSISTENCE === "prisma" && !UUID_RE.test(input.tenantId)) return resolveUserAccessScope([]);
+  return scopeOf(await resolveReader(), input.actorUserId, input.tenantId);
+}
+
 export async function resolveUserTargetReach(input: {
   readonly tenantId: string;
   readonly actorUserId: string;
