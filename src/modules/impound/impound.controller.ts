@@ -29,6 +29,7 @@ import {
   toIntakeInspectionDto,
 } from "./impound.intake.dto.js";
 import { entryDraftRevision } from "./impound.intake.js";
+import { toEntryChargeSuggestionDto, toEntryOptionsDto } from "./impound.entry-options.js";
 import type { IntakeInspectionVersion } from "./impound.intake.types.js";
 import { toInspectionReviewDto } from "./impound.inspection-review.dto.js";
 import type { ImpoundService } from "./impound.service.js";
@@ -95,6 +96,17 @@ export class ImpoundController {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const preview = await service.previewEntryCharges(actor, request.query as Record<string, unknown>);
     return { data: toEntryChargePreviewDto(preview) };
+  }
+
+  // B-FECHA-RECEPCAO-TELA F0 — opções da abertura e item sugerido sem quantia (impound:create; leitura).
+  async listEntryOptions(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    return { data: toEntryOptionsDto(await service.listEntryOptions(actor)) };
+  }
+
+  async suggestEntryCharge(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    return { data: toEntryChargeSuggestionDto(await service.suggestEntryCharge(actor, request.query as Record<string, unknown>)) };
   }
 
   // B-LEG-M12-12b — setores e UOPs do recorte (modal de entrada e filtro da lista).

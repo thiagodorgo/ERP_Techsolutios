@@ -471,6 +471,12 @@
   "GET /api/v1/impound-processes/entry-charge-preview": {
     "classe": "SEM-DADO-DE-OS"
   },
+  "GET /api/v1/impound-processes/entry-charge-suggestion": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/impound-processes/entry-options": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/impound-processes/exit-aggregates": {
     "classe": "SEM-DADO-DE-OS"
   },

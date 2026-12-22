@@ -184,6 +184,8 @@
  "GET /api/v1/impound-processes/auction-funnel": "{patios}",
  "GET /api/v1/impound-processes/branch-options": "{patios}",
  "GET /api/v1/impound-processes/entry-charge-preview": "{patios}",
+ "GET /api/v1/impound-processes/entry-charge-suggestion": "{patios}",
+ "GET /api/v1/impound-processes/entry-options": "{patios}",
  "GET /api/v1/impound-processes/exit-aggregates": "{patios}",
  "GET /api/v1/impound-qr/:code": "{patios}",
  "GET /api/v1/insurance-policies": "{vehicles}",

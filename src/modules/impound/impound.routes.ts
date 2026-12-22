@@ -235,6 +235,22 @@ export function createImpoundRouter(
       sendResult(response, await controller.previewEntryCharges(request));
     }),
   );
+  // B-FECHA-RECEPCAO-TELA F0 — leituras da abertura sob impound:create (quem só consulta não as recebe): opções só com id e
+  // nome, e o item de cobrança sugerido sem valor. Antes de "/impound-processes/:processId".
+  router.get(
+    "/impound-processes/entry-options",
+    requirePermission(IMPOUND_PERMISSIONS.create),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.listEntryOptions(request));
+    }),
+  );
+  router.get(
+    "/impound-processes/entry-charge-suggestion",
+    requirePermission(IMPOUND_PERMISSIONS.create),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.suggestEntryCharge(request));
+    }),
+  );
   router.post(
     "/impound-processes",
     requirePermission(IMPOUND_PERMISSIONS.create),

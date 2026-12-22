@@ -74,6 +74,13 @@ import {
 } from "./impound.inspection-review.js";
 import { runEntryCorrection } from "./impound-entry-correction.js";
 import {
+  createDefaultEntryOptionReaders,
+  loadEntryOptions,
+  type EntryChargeSuggestion,
+  type EntryOptionReaders,
+  type EntryOptions,
+} from "./impound.entry-options.js";
+import {
   parseLegalRestrictionCreate,
   parseLegalRestrictionUpdate,
 } from "./impound.legal-restrictions.validators.js";
@@ -488,6 +495,8 @@ export class ImpoundService {
     private readonly entryCompositionReader?: {
       getEntryComposition(tenantId: string, processId: string): Promise<unknown | undefined>;
     },
+    // B-FECHA-RECEPCAO-TELA F0 — DI opcional (testes); o padrão segue a persistência do processo.
+    private readonly entryOptionReaders?: EntryOptionReaders,
   ) {}
 
   // B-LEG-M12-07 — resolve a financeira (id → nome) dentro do tenant. A FK composta é o backstop DB; esta
@@ -722,6 +731,32 @@ export class ImpoundService {
     };
   }
 
+  // B-FECHA-RECEPCAO-TELA F0 — pátios do recorte, perfis normativos e tipos de veículo da abertura (só id e nome).
+  async listEntryOptions(actor: ImpoundActorContext): Promise<EntryOptions> {
+    const scope = await this.resolveScope(actor);
+    return loadEntryOptions(actor.tenantId, scope, this.entryOptionReaders ?? (await createDefaultEntryOptionReaders()));
+  }
+
+  // B-FECHA-RECEPCAO-TELA F0 — a MESMA conta da prévia, sem quantia nenhuma, para quem não vê preço. O recorte é mais
+  // estreito que o da prévia: exige o pátio do próprio usuário; recorte de autoridade igual ao perfil não abre pátio alheio.
+  async suggestEntryCharge(actor: ImpoundActorContext, query: RawRecord): Promise<EntryChargeSuggestion> {
+    const yardId = parseOptionalUuid(query.yard_id ?? query.yardId, "yardId");
+    if (yardId && !canAccessRequiredYard(await this.resolveScope(actor), yardId)) {
+      throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
+    }
+    const preview = await this.previewEntryCharges(actor, query);
+    return {
+      items: preview.items.map((item) => ({
+        tariffId: item.tariffId,
+        serviceCatalogId: item.serviceCatalogId,
+        serviceCatalogName: item.serviceCatalogName,
+        kind: item.kind,
+        kindLabel: item.kindLabel,
+        quantity: item.quantity,
+      })),
+    };
+  }
+
   // B-LEG-M02-09 — fila de conferência de vistorias e fotos (modo F do velho): todos os veículos em pátio do recorte
   // do ator, com as contagens de foto de entrada/saída, a vistoria (predicado I3) e o documento de remoção.
   async listInspectionReview(actor: ImpoundActorContext, query: RawRecord): Promise<InspectionReviewResult> {
@@ -951,10 +986,8 @@ export class ImpoundService {
     },
   ): Promise<EntryChargeDraft[]> {
     const rawItems = body.charge_items ?? body.chargeItems;
-    if (Array.isArray(rawItems) && rawItems.length > 0 && !actor.permissions.includes("charging:create")) {
-      throw new ImpoundError(403, "IMPOUND_FORBIDDEN", "charge_items_forbidden", "O registro de itens de cobrança exige permissão específica.");
-    }
     const items = parseEntryChargeItems(rawItems);
+    if (items.length > 0) await this.assertEntryChargeItemsAllowed(actor, items, entry);
     if (items.length === 0) {
       await this.assertEntryChargeItemsOptional(actor.tenantId, entry);
       return [];
@@ -995,6 +1028,38 @@ export class ImpoundService {
       });
     }
     return drafts;
+  }
+
+  // B-FECHA-RECEPCAO-TELA F0 — quem pode mandar item na abertura. Com charging:create, como sempre. Sem ela, só UM item, e
+  // só o que o servidor sugere para este pátio: mesma tarifa, mesmo serviço, remoção, quantidade 1, sem descrição própria.
+  // Quem não vê preço (sem charging:read) não manda valor: comparar o palpite com a tarifa revelaria o preço.
+  private async assertEntryChargeItemsAllowed(
+    actor: ImpoundActorContext,
+    items: readonly ParsedEntryChargeItem[],
+    entry: { readonly profileId: string; readonly yardId: string; readonly vehicleCategory: string | undefined; readonly date: Date },
+  ): Promise<void> {
+    const forbidden = () =>
+      new ImpoundError(403, "IMPOUND_FORBIDDEN", "charge_items_forbidden", "O registro de itens de cobrança exige permissão específica.");
+    const canReadCharges = actor.permissions.includes("charging:read");
+    if (!canReadCharges && items.some((item) => item.echoUnitAmount !== undefined)) throw forbidden();
+    if (actor.permissions.includes("charging:create")) return;
+    const context = canAccessRequiredYard(await this.resolveScope(actor), entry.yardId)
+      ? await this.repository.loadEntryPricingContext(actor.tenantId, entry.profileId, entry.yardId)
+      : undefined;
+    if (!context) {
+      throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
+    }
+    const suggested = await this.findSuggestedRemoval(actor.tenantId, entry.profileId, context, entry, await this.resolveTariffFn());
+    const [item] = items;
+    const isSuggested =
+      suggested !== undefined &&
+      items.length === 1 &&
+      item.tariffId === suggested.tariff.id &&
+      item.serviceCatalogId === suggested.catalogId &&
+      item.kind === "REMOVAL" &&
+      item.quantity === toMoneyString(1) &&
+      item.description === undefined;
+    if (!isSuggested) throw forbidden();
   }
 
   // Q8 = A — a prévia é auxílio, nunca portão: se ela não resolve (erro do resolvedor, perfil sem catálogo,
