@@ -3,6 +3,7 @@ import { createReadStream } from "node:fs";
 import { mkdir, stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 
+import { containSourceFailure } from "../../evidence/serve-verified-file.js";
 import { assertUploadVerification } from "../../evidence/upload-gate.js";
 import { ChecklistError } from "../checklist.types.js";
 import type {
@@ -52,7 +53,7 @@ export class LocalChecklistStorageProvider implements ChecklistStorageProvider {
     }
 
     return {
-      body: createReadStream(filePath),
+      body: containSourceFailure(createReadStream(filePath)),
       sizeBytes: fileStat.size,
     };
   }

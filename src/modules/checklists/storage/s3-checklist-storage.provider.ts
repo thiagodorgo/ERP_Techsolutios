@@ -10,6 +10,7 @@ import {
   type S3ClientConfig,
 } from "@aws-sdk/client-s3";
 
+import { containSourceFailure } from "../../evidence/serve-verified-file.js";
 import { assertUploadVerification } from "../../evidence/upload-gate.js";
 import { ChecklistError } from "../checklist.types.js";
 import type {
@@ -148,7 +149,7 @@ function createS3Client(config: S3ChecklistStorageProviderConfig): S3Client {
 async function toStorageBody(body: unknown): Promise<Buffer | Readable> {
   if (Buffer.isBuffer(body)) return body;
   if (body instanceof Uint8Array) return Buffer.from(body);
-  if (body instanceof Readable) return body;
+  if (body instanceof Readable) return containSourceFailure(body);
   if (typeof body === "string") return Buffer.from(body);
   if (isWebReadableStream(body)) return Buffer.from(await new Response(body).arrayBuffer());
 
