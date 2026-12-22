@@ -14,6 +14,9 @@ import {
   getMemoryChargeRepositoryForTests,
   resetChargeRuntimeForTests,
 } from "../src/modules/charging/charge.service.js";
+import { toChargeStatementDto } from "../src/modules/charging/charge.dto.js";
+import { createMemoryAuctionService } from "../src/modules/auction/auction.service.js";
+import { toOwnerDossierDto, toOwnerPortalProcessDto } from "../src/modules/owner-portal/owner-portal.dto.js";
 import { getMemoryFinancialAccountRepositoryForTests } from "../src/modules/financial-accounts/financial-account.service.js";
 import { getMemoryImpoundRepositoryForTests, resetImpoundRuntimeForTests } from "../src/modules/impound/impound.service.js";
 import { getMemoryPriceTableRepositoryForTests, resetPriceTableRuntimeForTests } from "../src/modules/price-tables/price-table.service.js";
@@ -308,6 +311,89 @@ test("quitacao recusada em conferencia", async () => {
   conference(ctx, { status: "confirmed", through: null });
   assert.deepEqual(await service.getSettleableDueCents(ctx.tenantId, ctx.processId), { dueCents: 15_000, overAccruedUnreconciled: false, currency: "BRL" });
   assert.equal((await settle({})).kind, "settlement");
+});
+
+async function withoutEntry(ctx: Ctx): Promise<void> {
+  const impound = getMemoryImpoundRepositoryForTests();
+  impound.seedProcessForTests({ ...(await impound.findProcessById(ctx.tenantId, ctx.processId))!, enteredAt: undefined });
+}
+
+test("conferencia: sem data de entrada tambem fica parado, e nao sai por reciclagem", async () => {
+  const ctx = await setup(ENTRY);
+  await withoutEntry(ctx);
+  const { service } = engine();
+  const recycle = () => createMemoryAuctionService().reclassifyUnrecoverable(actor(ctx.tenantId), ctx.processId, { classification: "UNRECOVERABLE", reason: "Inservível" });
+  for (const check of [null, { status: "divergent" }] as const) {
+    conference(ctx, check);
+    assert.deepEqual(await service.accrueProcess(ctx.tenantId, ctx.processId, EXIT), { examined: true, accrued: 0, errors: 1 });
+    await assert.rejects(recycle(), reasonIs("auction_daily_charges_unpostable"));
+    assert.equal((await getMemoryImpoundRepositoryForTests().findProcessById(ctx.tenantId, ctx.processId))?.status, "ACTIVE_CUSTODY");
+  }
+  // O só promovido do arquivo (P2 aberta) não fica preso.
+  conference(ctx, null, "promoted");
+  assert.deepEqual(await service.accrueProcess(ctx.tenantId, ctx.processId, EXIT), { examined: false, accrued: 0, errors: 0 });
+  await recycle();
+  assert.equal((await getMemoryImpoundRepositoryForTests().findProcessById(ctx.tenantId, ctx.processId))?.status, "DIRECT_RECYCLING");
+});
+
+test("conferencia: quem decide saida ou total nao recebe estado do livro", async () => {
+  const ctx = await setup(ENTRY);
+  const { service } = engine();
+  // "Nada cobrado" com as 10 diárias no livro: contagem idêntica antes e depois de virar divergente.
+  conference(ctx, { status: "confirmed", through: null });
+  await service.accrueProcess(ctx.tenantId, ctx.processId, EXIT);
+  assert.equal((await service.getReleaseChargeState(ctx.tenantId, ctx.processId, EXIT))?.nAccrueAtFreeze, 10);
+  assert.equal((await service.getCascadeExpenseClaim(ctx.tenantId, ctx.processId, EXIT))?.claimCents, 45_000);
+  for (const entered of [true, false]) {
+    if (!entered) await withoutEntry(ctx);
+    for (const check of [{ status: "divergent" }, { status: "confirmed", through: null, otherCharges: null }] as const) {
+      conference(ctx, check);
+      assert.equal(await service.getReleaseChargeState(ctx.tenantId, ctx.processId, EXIT), undefined);
+      assert.equal(await service.getCascadeExpenseClaim(ctx.tenantId, ctx.processId, EXIT), undefined);
+      assert.equal((await service.getSettleableDueCents(ctx.tenantId, ctx.processId, EXIT))?.overAccruedUnreconciled, true);
+    }
+    conference(ctx, null, "promoted");
+    assert.ok(await service.getReleaseChargeState(ctx.tenantId, ctx.processId, EXIT));
+    assert.ok(await service.getCascadeExpenseClaim(ctx.tenantId, ctx.processId, EXIT));
+  }
+});
+
+test("conferencia: quem so mostra diz em conferencia", async () => {
+  const ctx = await setup(new Date(Date.now() - (3 * 86_400_000 + 3_600_000)));
+  const { service } = engine();
+  await getMemoryChargeRepositoryForTests().createManualCharge({
+    tenantId: ctx.tenantId, processId: ctx.processId, kind: "REMOVAL", quantity: "1.00", unitAmount: "150.00", totalAmount: "150.00", currency: "BRL", occurredAt: new Date(),
+  });
+  const localToday = new Intl.DateTimeFormat("en-CA", { timeZone: TZ }).format(new Date());
+  const show = async () => {
+    const process = (await getMemoryImpoundRepositoryForTests().findProcessById(ctx.tenantId, ctx.processId))!;
+    const charges = await service.getPublicItemizedSummary(ctx.tenantId, ctx.processId);
+    const dossier = toOwnerDossierDto({ process, yard: undefined, charges, plan: undefined, photos: [], now: new Date() });
+    return {
+      portal: toOwnerPortalProcessDto(process, undefined, await service.getPublicSummary(ctx.tenantId, ctx.processId)).totalDueLabel,
+      dossier: [dossier.charges.totalDueLabel, ...dossier.charges.items.map((item) => item.subtotalLabel)],
+      statement: toChargeStatementDto(await service.getStatement(actor(ctx.tenantId) as never, ctx.processId, new Date(), localToday)),
+    };
+  };
+  for (const entered of [true, false]) {
+    if (!entered) await withoutEntry(ctx);
+    for (const check of [null, { status: "divergent" }] as const) {
+      conference(ctx, check);
+      const { portal, dossier, statement } = await show();
+      assert.equal(portal, "Em conferência");
+      assert.deepEqual(dossier, ["Em conferência", "Em conferência"]);
+      assert.equal(statement.underReviewLabel, "Em conferência");
+      assert.equal(statement.projectionBlocked, "no_current_tariff");
+      assert.equal(statement.projectionBlockedBy, "legacy_billed_period_unconfirmed");
+      assert.equal(statement.lines.length, 1, "o extrato continua mostrando o livro");
+    }
+    conference(ctx, null, "promoted");
+    const { portal, dossier, statement } = await show();
+    assert.match(portal, /150,00/);
+    assert.match(dossier[1]!, /150,00/);
+    assert.equal("underReviewLabel" in statement, false);
+    assert.equal("projectionBlockedBy" in statement, false);
+  }
 });
 
 test("conferencia: reboque estornado manda lancar como adicional", async () => {

@@ -600,9 +600,12 @@ export class ChargeService {
       }
     } else if (requested) {
       // Processo que ainda não entrou no pátio não acumula diária: a simulação é vazia (nada bloqueado).
-      projection = { lines: [], total: "0.00", balance: centsToMoneyString(balanceCents) };
+      projection = ctx.legacyHold
+        ? { lines: [], total: "0.00", balance: centsToMoneyString(balanceCents), blocked: "no_current_tariff", blockedBy: "legacy_billed_period_unconfirmed" }
+        : { lines: [], total: "0.00", balance: centsToMoneyString(balanceCents) };
     }
     return {
+      ...(ctx.legacyHold ? { underReview: true as const } : {}), // LEGACY_HOLD_STATEMENT
       processId: normalizedId,
       currency,
       lines: this.catalogForNames ? await withChargeCatalogNames(actor.tenantId, lines, this.catalogForNames) : lines,
@@ -806,6 +809,9 @@ export class ChargeService {
   async getReleaseChargeState(tenantId: string, processId: string, now: Date = new Date()): Promise<ReleaseChargeState | undefined> {
     const ctx = await this.repository.loadAccrualContext(tenantId, processId);
     if (!ctx) return undefined;
+    // Do sistema antigo e em conferência, com ou sem data de entrada: o estado não é apurável. É este leitor que o leilão,
+    // a reciclagem e a liquidação chamam SOB a trava do processo; todos recusam com 409 quando não há estado.
+    if (ctx.legacyHold) return undefined; // LEGACY_HOLD_STATE
     const lines = await this.repository.listCharges({ tenantId, processId });
     return computeReleaseChargeState(ctx, lines, now);
   }
@@ -814,10 +820,12 @@ export class ChargeService {
   // resumida), NUNCA linhas itemizadas/tarifa/placa (débitos itemizados = PR-17). Total devido = Σ do LÍQUIDO das
   // linhas EXIGÍVEIS (REMOVAL/DAILY/ADDITIONAL) AINDA NÃO quitadas (settled_at NULL), cada uma somada aos seus
   // ADJUSTMENTs (dailyNetCents é genérico p/ qualquer encargo). Tudo quitado → 0,00. Centavo EXATO (sem float).
-  async getPublicSummary(tenantId: string, processId: string): Promise<{ totalDueCents: number; currency: string }> {
+  // Veículo do sistema antigo em conferência traz `underReview`: o portal troca o valor por "Em conferência".
+  async getPublicSummary(tenantId: string, processId: string): Promise<{ totalDueCents: number; currency: string; underReview?: true }> {
+    const ctx = await this.repository.loadAccrualContext(tenantId, processId);
     const lines = await this.repository.listCharges({ tenantId, processId });
     const currency = lines.find((line) => line.kind !== "ADJUSTMENT")?.currency ?? lines[0]?.currency ?? "BRL";
-    return { totalDueCents: publicDueCents(lines), currency };
+    return { totalDueCents: publicDueCents(lines), currency, ...(ctx?.legacyHold ? { underReview: true as const } : {}) };
   }
 
   // Ω5P PR-17 — READ-PORT do owner-portal (dossiê, débitos ITEMIZADOS §2.8 / RN-POR-02). A "memória de cálculo
@@ -838,6 +846,7 @@ export class ChargeService {
     readonly items: ReadonlyArray<{ readonly kind: Exclude<ChargeKind, "ADJUSTMENT">; readonly subtotalCents: number; readonly count: number }>;
     readonly capReached: boolean;
     readonly totalDueCents: number;
+    readonly underReview?: true;
   }> {
     const lines = await this.repository.listCharges({ tenantId, processId });
     const currency = lines.find((line) => line.kind !== "ADJUSTMENT")?.currency ?? lines[0]?.currency ?? "BRL";
@@ -860,7 +869,7 @@ export class ChargeService {
     // TOTAL DEVIDO byte-idêntico ao da CONSULTA (getPublicSummary): MESMO clamp GLOBAL — max(0, Σ líquido de TODAS as
     // exigíveis). REUSA getPublicSummary; NUNCA soma subtotais clampados por-kind (com um kind de líquido negativo daria
     // REMOVAL +150,00 · ADDITIONAL −0,20 → 150,00 no dossiê × 149,80 na consulta — MÉDIA-1/R-omega5p-pr17).
-    const { totalDueCents } = await this.getPublicSummary(tenantId, processId);
+    const { totalDueCents, underReview } = await this.getPublicSummary(tenantId, processId);
     // capReached: reusa o motor de acumulação (mesma projeção do getStatement) — asOf congelado quando frozen.
     let capReached = false;
     const ctx = await this.repository.loadAccrualContext(tenantId, processId);
@@ -868,7 +877,7 @@ export class ChargeService {
       const asOf = ctx.frozenAt ? new Date(Math.min(now.getTime(), ctx.frozenAt.getTime())) : now;
       capReached = summarizeAccrual(buildAccrualParams(ctx, asOf)).capReached;
     }
-    return { currency, items, capReached, totalDueCents };
+    return { currency, items, capReached, totalDueCents, ...(underReview ? { underReview } : {}) };
   }
 
   // B-LEG-IMPRESSOS-F2c-srv — o livro do processo e o teto do item diária para a tabela de itens do termo de liberação
@@ -1033,10 +1042,12 @@ export class ChargeService {
   // com asOf=frozen_at. Idempotente/DST-safe/fail-closed. Recalculabilidade (RN-DIA-05): só CRIA faltantes.
   async accrueProcess(tenantId: string, processId: string, now: Date, actorId?: string): Promise<AccrueProcessResult> {
     const ctx = await this.repository.loadAccrualContext(tenantId, processId);
-    if (!ctx || !ctx.enteredAt) return { examined: false, accrued: 0, errors: 0 };
+    if (!ctx) return { examined: false, accrued: 0, errors: 0 };
     // Do sistema antigo e ainda não "conferido": nada é lançado. É ERRO, e não "nada a fazer", porque é o erro que faz a
     // liberação e o leilão recusarem. Nenhum dia se perde: a diária é lançada depois, por data que falta.
     if (ctx.legacyHold) return { examined: true, accrued: 0, errors: 1 }; // LEGACY_HOLD_ACCRUAL
+    // DEPOIS da conferência: sem data de entrada não há diária, mas o veículo em conferência também não sai.
+    if (!ctx.enteredAt) return { examined: false, accrued: 0, errors: 0 };
 
     const asOf = ctx.frozenAt ? new Date(Math.min(now.getTime(), ctx.frozenAt.getTime())) : now; // congelamento RN-DIA-04
     const params = buildAccrualParams(ctx, asOf);

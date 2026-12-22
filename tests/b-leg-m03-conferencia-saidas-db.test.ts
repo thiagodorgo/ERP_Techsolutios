@@ -8,6 +8,7 @@ import pg from "pg";
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { RlsPrismaChargeRepository } from "../src/modules/charging/charge-prisma.repository.js";
 import { ChargeService } from "../src/modules/charging/charge.service.js";
+import { RlsPrismaAuctionRepository } from "../src/modules/auction/auction-prisma.repository.js";
 import { ImpoundExitService } from "../src/modules/impound/impound.exit.service.js";
 import { RlsPrismaImpoundRepository } from "../src/modules/impound/impound-prisma.repository.js";
 import { ImpoundService } from "../src/modules/impound/impound.service.js";
@@ -178,9 +179,26 @@ if (!url) {
   });
 
   test("saidas db: divergente registrado enquanto a saida espera a trava", async () => {
-    for (const exit of [lockedOtherDestination, lockedJudicial]) {
+    // Reciclagem direta: a conta foi feita com "nada cobrado" (6 diárias no livro) e é idêntica depois de virar divergente;
+    // só o estado relido sob a trava pode recusar. É o mesmo leitor da venda, do encerramento e da liquidação do leilão.
+    const recycle = (seeded: Seeded, occurredAt: Date) => new RlsPrismaAuctionRepository(role.client).reclassifyUnrecoverableAtomic({
+      tenantId, processId: seeded.id, expectedFrom: "ACTIVE_CUSTODY", actorId: userId, occurredAt,
+      chargeBasis: { expectedDailyCount: 6, enteredAt: seeded.enteredAt, frozenAt: occurredAt },
+    });
+    const control = await seed("mapped");
+    await confer(control.id, "confirmed");
+    const now = new Date();
+    await charges.accrueProcess(tenantId, control.id, now);
+    assert.equal((await recycle(control, now)).status, "DIRECT_RECYCLING", "sem a corrida, o conferido segue");
+
+    for (const [exit, refusal] of [
+      [(seeded: Seeded) => lockedOtherDestination(seeded.id), "legacy_billed_period_unconfirmed"],
+      [(seeded: Seeded) => lockedJudicial(seeded.id), "legacy_billed_period_unconfirmed"],
+      [(seeded: Seeded) => recycle(seeded, now), "auction_gate_unresolved"],
+    ] as const) {
       const seeded = await seed("mapped");
       await confer(seeded.id, "confirmed");
+      await charges.accrueProcess(tenantId, seeded.id, now);
       const writer = new pg.Client({ connectionString: url });
       const monitor = new pg.Client({ connectionString: url });
       await Promise.all([writer.connect(), monitor.connect()]);
@@ -195,7 +213,7 @@ if (!url) {
           [tenantId, seeded.id, userId],
         );
         let settled = false;
-        const operation = exit(seeded.id).finally(() => { settled = true; });
+        const operation = exit(seeded).finally(() => { settled = true; });
         operation.catch(() => undefined);
         let blocked = false;
         for (let attempt = 0; attempt < 5_000 && !settled; attempt += 1) {
@@ -209,7 +227,7 @@ if (!url) {
         assert.equal(blocked, true, "barreira não atingida");
         await writer.query("COMMIT");
         open = false;
-        await assert.rejects(operation, reasonIs("legacy_billed_period_unconfirmed"));
+        await assert.rejects(operation, reasonIs(refusal));
         assert.equal((await snapshot(seeded)).status, "ACTIVE_CUSTODY");
       } finally {
         if (open) await writer.query("ROLLBACK");

@@ -249,6 +249,8 @@ export type ChargeStatementCap = {
 };
 
 export type ChargeStatement = {
+  // B-LEG-M03-CONFERENCIA-PERIODO — veículo do sistema antigo em conferência: o livro aparece, mas o saldo não está fechado.
+  readonly underReview?: true;
   readonly processId: string;
   readonly currency: string;
   readonly lines: readonly ProcessCharge[];
