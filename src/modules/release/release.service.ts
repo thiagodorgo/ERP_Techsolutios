@@ -55,12 +55,13 @@ import {
   optionalString,
   parseAuthorityReference,
   isRecipientPhone,
+  RECIPIENT_CONTACT_MAX,
   parseCarrierPlate,
   parseInvoiceRecipientRole,
   parseOptionalUuid,
   parseRecipientDocument,
   parseRecipientName,
-  parseRecipientPhone,
+  parseRecipientContacts,
   parseRecipientRelationship,
   parseReleaseDateInformed,
   parseRepairDeadline,
@@ -350,30 +351,34 @@ export class ReleaseService {
   // não grava contato. Com pessoa escolhida, o retrato sai dos contatos CORRENTES dela (PHONE e ADDRESS) e o corpo
   // explícito vence campo a campo. Contato do cadastro que não cabe na coluna ou não é telefone válido fica de fora: o
   // gate cobra o campo, em vez de o ato falhar. changedParty: a pessoa mudou, então o que ela não tem é apagado (null).
-  // Limites = tamanhos de coluna do schema.prisma.
   private async resolveRecipientContacts(
     tenantId: string,
-    body: RawRecord,
+    explicit: RecipientContactFields,
     partyId: string | undefined,
     changedParty: boolean,
   ): Promise<RecipientContactFields> {
-    const party = partyId ? await this.parties!.findParty(tenantId, partyId) : undefined;
+    if (!partyId) return explicit;
+    const party = await this.parties!.findParty(tenantId, partyId);
     const current = (kind: "PHONE" | "ADDRESS") => party?.contacts.find((contact) => contact.isCurrent && contact.kind === kind);
     const phone = current("PHONE")?.phone;
     const address = current("ADDRESS");
-    const absent = changedParty ? null : undefined;
-    const text = (explicit: unknown, fromParty: string | undefined, max: number) =>
-      optionalString(explicit, max) ?? (fromParty && fromParty.length <= max ? fromParty : absent);
-    return {
-      recipientPhone: parseRecipientPhone(body.recipient_phone ?? body.recipientPhone) ?? (isRecipientPhone(phone) ? phone : absent),
-      recipientPostalCode: text(body.recipient_postal_code ?? body.recipientPostalCode, address?.postalCode, 9),
-      recipientStreet: text(body.recipient_street ?? body.recipientStreet, address?.street, 120),
-      recipientNumber: text(body.recipient_number ?? body.recipientNumber, address?.number, 20),
-      recipientComplement: text(body.recipient_complement ?? body.recipientComplement, address?.complement, 60),
-      recipientNeighborhood: text(body.recipient_neighborhood ?? body.recipientNeighborhood, address?.neighborhood, 80),
-      recipientCity: text(body.recipient_city ?? body.recipientCity, address?.city, 80),
-      recipientState: text(body.recipient_state ?? body.recipientState, address?.state, 2),
+    const fromParty: RecipientContactFields = {
+      recipientPhone: isRecipientPhone(phone) ? phone : undefined,
+      recipientPostalCode: address?.postalCode,
+      recipientStreet: address?.street,
+      recipientNumber: address?.number,
+      recipientComplement: address?.complement,
+      recipientNeighborhood: address?.neighborhood,
+      recipientCity: address?.city,
+      recipientState: address?.state,
     };
+    return Object.fromEntries(
+      (Object.keys(RECIPIENT_CONTACT_MAX) as Array<keyof RecipientContactFields>).map((field) => {
+        const value = fromParty[field];
+        const fits = value && value.length <= RECIPIENT_CONTACT_MAX[field] ? value : undefined;
+        return [field, explicit[field] ?? fits ?? (changedParty ? null : undefined)];
+      }),
+    );
   }
 
   // GET /impound-processes/:id/release — a liberação EM CURSO + checklist (impound:read).
@@ -479,14 +484,17 @@ export class ReleaseService {
     const scope = await this.requireScope(actor);
     const process = await this.assertWriteScope(scope, actor, processId);
     const view = await this.resolveActiveReleaseView(actor, processId);
+    // O corpo inteiro é validado antes: resolveRecipientFields pode registrar o terceiro no processo.
+    const explicit = parseRecipientContacts(body);
+    const releaseDateInformed = await this.resolveReleaseDateInformed(actor.tenantId, process.yardId, body);
     const fields = await this.resolveRecipientFields(actor, view.release.processId, body);
     const partyId = fields.recipientPartyId;
     return this.repository.setRecipient({
       tenantId: actor.tenantId,
       releaseId: view.release.id,
       ...fields,
-      ...(await this.resolveRecipientContacts(actor.tenantId, body, partyId, partyId !== undefined && partyId !== view.release.recipientPartyId)),
-      releaseDateInformed: await this.resolveReleaseDateInformed(actor.tenantId, process.yardId, body),
+      ...(await this.resolveRecipientContacts(actor.tenantId, explicit, partyId, partyId !== view.release.recipientPartyId)),
+      releaseDateInformed,
       actorId: actor.userId,
     });
   }
@@ -767,16 +775,19 @@ export class ReleaseService {
         throw new ReleaseError(409, "RELEASE_TRANSITION_INVALID", "invalid_transition", `Cannot start a repair release from status ${process.status}.`);
       }
       const repairDeadline = parseRepairDeadline(body.repair_deadline ?? body.repairDeadline);
+      const transport = parseTransport(body);
+      const explicit = parseRecipientContacts(body);
+      const releaseDateInformed = await this.resolveReleaseDateInformed(actor.tenantId, process.yardId, body);
       const fields = await this.resolveRecipientFields(actor, normalizedId, body);
       const view = await this.repository.startForRepairDossier({
         tenantId: actor.tenantId,
         processId: normalizedId,
         expectedStatus: "ACTIVE_CUSTODY",
         repairDeadline,
-        ...parseTransport(body),
-        releaseDateInformed: await this.resolveReleaseDateInformed(actor.tenantId, process.yardId, body),
+        ...transport,
+        releaseDateInformed,
         ...fields,
-        ...(await this.resolveRecipientContacts(actor.tenantId, body, fields.recipientPartyId, false)),
+        ...(await this.resolveRecipientContacts(actor.tenantId, explicit, fields.recipientPartyId, false)),
         actorId: actor.userId,
       });
       return { view, transitioned: false };

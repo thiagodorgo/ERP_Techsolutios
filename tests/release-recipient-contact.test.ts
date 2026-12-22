@@ -8,8 +8,8 @@ process.env.LOG_LEVEL = "silent";
 import { createMemoryChargeService, getMemoryChargeRepositoryForTests, resetChargeRuntimeForTests } from "../src/modules/charging/charge.service.js";
 import { getMemoryFinancialAccountRepositoryForTests } from "../src/modules/financial-accounts/financial-account.service.js";
 import { getMemoryImpoundRepositoryForTests, resetImpoundRuntimeForTests } from "../src/modules/impound/impound.service.js";
-import { resetPartyRuntimeForTests } from "../src/modules/parties/party.service.js";
-import { createMemoryProcessPartyService, resetProcessPartyRuntimeForTests } from "../src/modules/parties/process-party.service.js";
+import { createMemoryPartyService, resetPartyRuntimeForTests } from "../src/modules/parties/party.service.js";
+import { createMemoryProcessPartyService, getMemoryProcessPartyRoleRepositoryForTests, resetProcessPartyRuntimeForTests } from "../src/modules/parties/process-party.service.js";
 import { createMemoryReleaseService, getMemoryReleaseRepositoryForTests, resetReleaseRuntimeForTests } from "../src/modules/release/release.service.js";
 import type { ReleaseActorContext } from "../src/modules/release/release.types.js";
 import { getMemoryYardRepositoryForTests, resetYardRuntimeForTests } from "../src/modules/yard/yard.service.js";
@@ -149,6 +149,14 @@ test("consume requires recipient phone and street and snapshots current Party co
   assert.deepEqual([trocada.recipientName, trocada.recipientPhone, trocada.recipientStreet], ["Condutor Sintético", undefined, undefined]);
   await quitarEAprovar(ctx);
   await assert.rejects(ctx.service.consume(ctx.who, ctx.processId), recusa(409, "recipient_contact_missing", "IMPOUND_GUARD_FAILED"));
+
+  // Corpo inválido não deixa rastro: o terceiro de fora do processo não é registrado quando o telefone é recusado.
+  const terceiro = await createMemoryPartyService().create(ctx.who as never, { kind: "PERSON", display_name: "Terceiro Sintético", document_type: "CPF", document: "39053344705", documents: [], contacts: [], kinds: [] });
+  await assert.rejects(
+    ctx.service.setRecipient(ctx.who, ctx.processId, { recipient_party_id: terceiro.id, recipient_authorization: "AUT-1", recipient_phone: "123" }),
+    recusa(422, "recipient_phone_invalid"),
+  );
+  assert.deepEqual(await getMemoryProcessPartyRoleRepositoryForTests().findActiveByParty(ctx.tenantId, ctx.processId, terceiro.id), []);
 });
 
 test("for-repair dossier accepts the same contact and transport fields", async () => {

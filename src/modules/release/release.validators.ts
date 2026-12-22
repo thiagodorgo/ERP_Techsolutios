@@ -1,5 +1,5 @@
 import { parsePlate } from "../provider-vehicles/provider-vehicle.validators.js";
-import { INVOICE_RECIPIENT_ROLES, RECIPIENT_RELATIONSHIPS, TRANSPORT_MODES, ReleaseError, type InvoiceRecipientRole, type RecipientRelationship, type TransportMode } from "./release.types.js";
+import { INVOICE_RECIPIENT_ROLES, RECIPIENT_RELATIONSHIPS, TRANSPORT_MODES, ReleaseError, type InvoiceRecipientRole, type RecipientContactFields, type RecipientRelationship, type TransportMode } from "./release.types.js";
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -109,11 +109,21 @@ export function parseTransport(body: Record<string, unknown>): { transportMode?:
   return { transportMode, carrierPlate };
 }
 
-const RECIPIENT_PHONE_MAX = 20; // coluna recipient_phone
+// Tamanhos das colunas recipient_* do schema.prisma.
+export const RECIPIENT_CONTACT_MAX: Record<keyof RecipientContactFields, number> = {
+  recipientPhone: 20,
+  recipientPostalCode: 9,
+  recipientStreet: 120,
+  recipientNumber: 20,
+  recipientComplement: 60,
+  recipientNeighborhood: 80,
+  recipientCity: 80,
+  recipientState: 2,
+};
 
 // Dígitos, espaço, hífen, parênteses e + inicial; 8 a 11 dígitos, ou +55 seguido deles.
 export function isRecipientPhone(value: unknown): value is string {
-  if (typeof value !== "string" || value.length > RECIPIENT_PHONE_MAX || !/^\+?[\d\s()-]+$/.test(value)) return false;
+  if (typeof value !== "string" || value.length > RECIPIENT_CONTACT_MAX.recipientPhone || !/^\+?[\d\s()-]+$/.test(value)) return false;
   const digits = value.replace(/\D/g, "");
   if (value.startsWith("+") && !digits.startsWith("55")) return false;
   const national = value.startsWith("+") ? digits.slice(2) : digits;
@@ -134,6 +144,21 @@ export function parseRecipientPhone(value: unknown): string | undefined {
     );
   }
   return normalized;
+}
+
+// B-LEG-M01-06a — contato de quem retira vindo do corpo (o pré-preenchimento pela pessoa é do service).
+export function parseRecipientContacts(body: Record<string, unknown>): RecipientContactFields {
+  const text = (snake: string, camel: keyof RecipientContactFields) => optionalString(body[snake] ?? body[camel], RECIPIENT_CONTACT_MAX[camel]);
+  return {
+    recipientPhone: parseRecipientPhone(body.recipient_phone ?? body.recipientPhone),
+    recipientPostalCode: text("recipient_postal_code", "recipientPostalCode"),
+    recipientStreet: text("recipient_street", "recipientStreet"),
+    recipientNumber: text("recipient_number", "recipientNumber"),
+    recipientComplement: text("recipient_complement", "recipientComplement"),
+    recipientNeighborhood: text("recipient_neighborhood", "recipientNeighborhood"),
+    recipientCity: text("recipient_city", "recipientCity"),
+    recipientState: text("recipient_state", "recipientState"),
+  };
 }
 
 // B-LEG-M01-06a — data INFORMADA da liberação (P-06-2=A, OPÇÃO A: passada/hoje passam; futura recusa com
