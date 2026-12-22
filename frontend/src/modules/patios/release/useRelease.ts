@@ -55,25 +55,28 @@ export function useRelease(processId: string | undefined) {
     [activeContext, session?.accessToken],
   );
 
+  // Devolve a liberação lida; `undefined` = a leitura falhou.
   const reload = useCallback(
-    async (background = false) => {
-      if (!processId || !activeContext || !canRead) return;
+    async (background = false): Promise<ReleaseDto | null | undefined> => {
+      if (!processId || !activeContext || !canRead) return undefined;
       // Recarga pedida por uma ação do processo anterior: não lê nem descarta a leitura do atual.
-      if (identity !== identityRef.current) return;
+      if (identity !== identityRef.current) return undefined;
       const ticket = gate.begin();
       if (!background) setLoading(true);
       setError(null);
       try {
         const view = await getRelease(context, processId);
-        if (!gate.isLatest(ticket) || identity !== identityRef.current) return;
+        // Quem pediu a leitura recebe o que o servidor respondeu, mesmo que uma leitura mais nova já esteja na tela.
+        if (!gate.isLatest(ticket) || identity !== identityRef.current) return view?.data ?? null;
         goodIdentity.current = identity;
         setRelease(view?.data ?? null);
         setChecks(view?.checks ?? []);
         setDenied(false);
         setStale(false);
         setLastUpdatedAt(new Date().toISOString());
+        return view?.data ?? null;
       } catch (err) {
-        if (!gate.isLatest(ticket) || identity !== identityRef.current) return;
+        if (!gate.isLatest(ticket) || identity !== identityRef.current) return undefined;
         if (goodIdentity.current !== identity) {
           setRelease(null);
           setChecks([]);
@@ -87,6 +90,7 @@ export function useRelease(processId: string | undefined) {
         } else {
           setError("Não foi possível carregar a liberação deste processo.");
         }
+        return undefined;
       } finally {
         if (gate.isLatest(ticket) && identity === identityRef.current) {
           setLoading(false);
@@ -110,7 +114,8 @@ export function useRelease(processId: string | undefined) {
     void reload();
   }, [reload]);
 
-  useAutoRefresh(reload, { enabled: Boolean(processId && activeContext && canRead) });
+  const refresh = useCallback(async (background?: boolean): Promise<void> => void (await reload(background)), [reload]);
+  useAutoRefresh(refresh, { enabled: Boolean(processId && activeContext && canRead) });
 
   return {
     release: current ? release : null,

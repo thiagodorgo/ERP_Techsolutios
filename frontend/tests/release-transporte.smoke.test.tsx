@@ -235,14 +235,12 @@ test("T-13 trocar de pessoa limpa o contato: o telefone da anterior não vai par
   await view.unmount();
 });
 
-test("T-13 mesma pessoa salva de novo leva o telefone gravado, para o servidor não voltar ao do cadastro", async () => {
+test("T-13 sem mudança não há o que salvar: a pessoa e o contato gravados não são reenviados", async () => {
   const server = serve();
   const view = await mount(OPERATOR);
+  assert.equal(disabled(button(view.container, "Salvar quem retira")), true);
   await click(button(view.container, "Salvar quem retira"), "Salvar quem retira");
-  const sent = server.bodies.at(-1)!.body;
-  assert.equal(sent.recipient_party_id, "party-1");
-  assert.equal(sent.recipient_phone, "(81) 90000-0000");
-  assert.equal(sent.recipient_street, "Rua Exemplo");
+  assert.equal(server.bodies.length, 0);
   await view.unmount();
 });
 
@@ -383,6 +381,7 @@ test("T-15 operação não liberada na tela: o motivo aparece em português e na
   await click(button(view.container, "Consumar liberação"), "Consumar liberação");
   assert.match(text(section(view.container, "pre-condicoes")), DENIED);
   assert.doesNotMatch(text(section(view.container, "pre-condicoes")), /Todas as pré-condições estão satisfeitas/);
+  await type(byId(view.container, "release-contact-recipientNumber"), "9");
   await click(button(view.container, "Salvar quem retira"), "Salvar quem retira");
   assert.match(text(section(view.container, "quem-retira")), DENIED);
   await pick(radio(view.container, "CONVENIADO"));
@@ -514,5 +513,102 @@ test("T-15 sem nenhuma leitura boa, a falha automática continua sendo erro, nun
   await act(async () => { for (const interval of [...dom.intervals]) interval.fn?.(); });
   await settle();
   assert.match(text(view.container), /Não foi possível carregar a liberação/);
+  await view.unmount();
+});
+
+// ── Duas pessoas na mesma liberação (medido pelo julgador do #1098: S2d e S4) ─────────────────────────────────
+const NEW_PHONE = "(81) 98888-8888";
+const SAVE = "Salvar quem retira";
+const typeNumber = (view: { container: MiniDomNode }, value = "99") => type(byId(view.container, "release-contact-recipientNumber"), value);
+const recipientBodies = (server: Server) => server.bodies.filter((item) => item.path === `${BASE}/recipient`).map((item) => item.body);
+
+test("T-13 duas pessoas: mudar só o número não desfaz o telefone que outra pessoa gravou", async () => {
+  const server = serve();
+  const view = await mount(OPERATOR);
+  await typeNumber(view);
+  server.release = { ...server.release, recipientPhone: NEW_PHONE };
+  await click(button(view.container, SAVE), SAVE);
+  assert.equal(server.release.recipientPhone, NEW_PHONE, "o telefone novo continua gravado");
+  assert.deepEqual(recipientBodies(server), [{ recipient_number: "99" }], "só vai o que esta pessoa mudou");
+  await view.unmount();
+});
+
+test("T-13 com 'Dados desatualizados', Salvar relê primeiro; sem conseguir reler, nada é gravado e o digitado fica", async () => {
+  const server = serve();
+  const view = await mount(OPERATOR);
+  await typeNumber(view);
+  server.releaseStatus = 503;
+  await act(async () => { for (const interval of [...dom.intervals]) interval.fn?.(); });
+  await settle();
+  assert.match(text(view.container), /Dados desatualizados/);
+  server.release = { ...server.release, recipientPhone: NEW_PHONE };
+  await click(button(view.container, SAVE), SAVE);
+  assert.equal(recipientBodies(server).length, 0, "sem reler não grava");
+  assert.match(text(section(view.container, "quem-retira")), /Não foi possível conferir os dados no servidor/);
+  assert.equal(propsOf(byId(view.container, "release-contact-recipientNumber")).value, "99");
+  server.releaseStatus = 200;
+  await click(button(view.container, SAVE), SAVE);
+  assert.equal(server.release.recipientPhone, NEW_PHONE);
+  assert.deepEqual(recipientBodies(server), [{ recipient_number: "99" }]);
+  await view.unmount();
+});
+
+test("T-13 o mesmo campo mudado por duas pessoas: mostra os dois valores e só grava com confirmação", async () => {
+  for (const overwrite of [true, false]) {
+    const server = serve();
+    const view = await mount(OPERATOR);
+    await type(byId(view.container, "release-contact-recipientPhone"), "(81) 97777-7777");
+    server.release = { ...server.release, recipientPhone: NEW_PHONE };
+    await click(button(view.container, SAVE), SAVE);
+    assert.equal(recipientBodies(server).length, 0, "nada gravado antes da confirmação");
+    const card = text(section(view.container, "quem-retira"));
+    assert.ok(card.includes(NEW_PHONE) && card.includes("(81) 97777-7777"), "os dois valores aparecem");
+    await click(button(view.container, overwrite ? "Gravar o que eu informei" : "Ficar com o que está gravado"), "escolha");
+    assert.equal(server.release.recipientPhone, overwrite ? "(81) 97777-7777" : NEW_PHONE);
+    assert.equal(propsOf(byId(view.container, "release-contact-recipientPhone")).value, server.release.recipientPhone);
+    await view.unmount();
+  }
+});
+
+test("T-13 outra pessoa trocou quem retira: a troca não é desfeita e o contato da anterior não vai para a nova", async () => {
+  const server = serve();
+  const view = await mount(OPERATOR);
+  await typeNumber(view);
+  server.release = { ...server.release, recipientPartyId: "party-2", recipientName: "Pessoa Dois", recipientRelationship: "DRIVER", recipientPhone: NEW_PHONE };
+  await click(button(view.container, SAVE), SAVE);
+  assert.equal(recipientBodies(server).length, 0);
+  assert.match(text(section(view.container, "quem-retira")), /gravado agora "Pessoa Dois"/);
+  assert.equal(button(view.container, "Gravar o que eu informei"), undefined);
+  await click(button(view.container, "Ficar com o que está gravado"), "Ficar");
+  assert.equal(server.release.recipientPartyId, "party-2");
+  assert.equal(disabled(button(view.container, SAVE)), true, "não sobrou rascunho da pessoa anterior");
+  await view.unmount();
+});
+
+test("T-13 transporte mudado por outra pessoa: mostra o que está gravado e só troca com confirmação", async () => {
+  for (const overwrite of [true, false]) {
+    const server = serve({ transportMode: "THIRD_PARTY", carrierPlate: "REB0A00" }, [vehicle("REB0A00", "2027-01-31"), vehicle("NOV0A00", "2027-01-31")]);
+    const view = await mount(OPERATOR);
+    await pick(radio(view.container, "CONVENIADO"));
+    server.release = { ...server.release, carrierPlate: "NOV0A00" };
+    await click(button(view.container, "Salvar transporte"), "Salvar transporte");
+    assert.equal(server.release.transportMode, "THIRD_PARTY", "nada gravado antes da confirmação");
+    assert.match(text(section(view.container, "transporte")), /gravado agora "Transporte por terceiro · NOV0A00"; você informou "Transporte conveniado"/);
+    await click(button(view.container, overwrite ? "Gravar o que eu informei" : "Ficar com o que está gravado"), "escolha");
+    assert.equal(server.release.transportMode, overwrite ? "CONVENIADO" : "THIRD_PARTY");
+    assert.equal(server.release.carrierPlate, overwrite ? null : "NOV0A00");
+    await view.unmount();
+  }
+});
+
+test("T-13 validade do reboque informada por outra pessoa não é gravada por cima em silêncio", async () => {
+  const server = serve({ transportMode: "THIRD_PARTY", carrierPlate: "SEM0A00" }, [vehicle("SEM0A00", null)]);
+  const view = await mount(WITH_FLEET);
+  await type(byId(view.container, "release-carrier-until"), "2027-01-10");
+  server.vehicles[0].authorizedUntil = "2027-06-30";
+  await click(button(view.container, "Informar validade do reboque"), "Informar validade");
+  assert.equal(server.vehicles[0].authorizedUntil, "2027-06-30", "a data da outra pessoa continua");
+  assert.equal(server.calls.some((call) => call.startsWith("PATCH ")), false);
+  assert.match(text(section(view.container, "transporte")), /Autorizado até 30\/06\/2027/);
   await view.unmount();
 });

@@ -24,7 +24,7 @@ import {
   startForRepair,
   startRelease,
 } from "../release.service";
-import type { ApproveInput, ForRepairInput, RecipientInput, ReleaseApiContext, ReleaseCheckDto, ReleaseSection, RevertInput, SettleResult, TransportInput } from "../release.types";
+import type { ApproveInput, ForRepairInput, RecipientInput, ReleaseApiContext, ReleaseCheckDto, ReleaseDto, ReleaseSection, RevertInput, SettleResult, TransportInput } from "../release.types";
 import { useRelease } from "../useRelease";
 import { AprovacaoAutoridade } from "./AprovacaoAutoridade";
 import { ComprovanteLiberacao } from "./ComprovanteLiberacao";
@@ -193,6 +193,11 @@ function ProcessReleasePanel({
   }
 
   const handleStart = () => void run("geral", () => startRelease(context, process.id));
+  // Antes de gravar, a tela relê a liberação: outra pessoa pode ter mudado o que está sendo mandado.
+  const readCurrent = async (): Promise<ReleaseDto | undefined> => {
+    const fresh = await reload(true);
+    return fresh && fresh.id === release?.id ? fresh : undefined;
+  };
   const handleRecipient = (input: RecipientInput) => void run("quem-retira", () => setRecipient(context, process.id, input));
   const handleTransport = (input: TransportInput) => run("transporte", () => setTransport(context, process.id, input));
   async function saveCheck(code: string, satisfied: boolean): Promise<void> {
@@ -395,6 +400,7 @@ function ProcessReleasePanel({
                 savingCodes={savingCodes}
                 automaticCodes={automaticCodes}
                 error={errorIn("quem-retira")}
+                readCurrent={readCurrent}
                 onRecipient={handleRecipient}
                 onCheck={handleCheck}
               />
@@ -409,6 +415,7 @@ function ProcessReleasePanel({
                 canProcess={canProcess}
                 busy={busy}
                 error={errorIn("transporte")}
+                readCurrent={readCurrent}
                 onSave={handleTransport}
               />
             </div>

@@ -80,6 +80,11 @@ export function useCarrierCheck(context: ReleaseApiContext, processId: string, p
   return { state: !active ? "none" : (current?.state ?? "checking"), authorizedUntil: current?.authorizedUntil ?? null, recheck, setState };
 }
 
+function transportOf(release: Pick<ReleaseDto, "transportMode" | "carrierPlate">): string {
+  if (!release.transportMode) return "";
+  return release.transportMode === "THIRD_PARTY" ? `${TRANSPORT_MODE_LABELS.THIRD_PARTY} · ${normalizeCarrierPlate(release.carrierPlate)}` : TRANSPORT_MODE_LABELS.CONVENIADO;
+}
+
 const optionRow: CSSProperties = { display: "flex", flexWrap: "wrap", gap: "var(--space-20)", border: 0, padding: 0, margin: 0 };
 const option: CSSProperties = { display: "inline-flex", alignItems: "center", gap: "var(--space-8)", minHeight: 38, fontSize: "var(--text-sm)", cursor: "pointer" };
 const actions: CSSProperties = { display: "flex", flexWrap: "wrap", alignItems: "end", gap: "var(--space-8)" };
@@ -98,6 +103,41 @@ function StateBox({ tone, title, children }: { readonly tone: "ok" | "perigo" | 
   );
 }
 
+export type ServerChange = { readonly key: string; readonly label: string; readonly now: string; readonly mine: string };
+
+/** Outra pessoa gravou enquanto esta editava: mostra os dois valores e só grava por cima com confirmação. */
+export function MudouNoServidor({ items, note: text, onKeepSaved, onOverwrite }: { readonly items: readonly ServerChange[]; readonly note?: string; readonly onKeepSaved: () => void; readonly onOverwrite?: () => void }) {
+  return (
+    <div role="alert" data-mudou-no-servidor="" style={{ display: "grid", gap: "var(--space-8)", padding: "var(--space-12)", borderRadius: "var(--radius-8)", border: "1px solid var(--ps-aviso-borda)", background: "var(--ps-aviso-fundo)", color: "var(--ps-aviso)", fontSize: "var(--text-sm)" }}>
+      <strong>Outra pessoa mudou estes dados enquanto você editava</strong>
+      <ul style={{ margin: 0, paddingLeft: "var(--space-20)" }}>
+        {items.map((item) => (
+          <li key={item.key}>{`${item.label}: gravado agora "${item.now}"; você informou "${item.mine}".`}</li>
+        ))}
+      </ul>
+      <span>{text ?? "Nada foi gravado ainda. Qual vale?"}</span>
+      <div style={actions}>
+        <Button type="button" variant="secondary" onClick={onKeepSaved}>
+          Ficar com o que está gravado
+        </Button>
+        {onOverwrite ? (
+          <Button type="button" onClick={onOverwrite}>
+            Gravar o que eu informei
+          </Button>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+export function NaoConferido() {
+  return (
+    <p role="alert" style={{ ...note, color: "var(--ps-perigo)" }}>
+      Não foi possível conferir os dados no servidor. Nada foi gravado e o que você informou continua aqui. Tente salvar de novo.
+    </p>
+  );
+}
+
 export function TransporteLiberacao({
   processId,
   context,
@@ -107,6 +147,7 @@ export function TransporteLiberacao({
   readOnly = false,
   busy,
   error,
+  readCurrent,
   onSave,
 }: {
   readonly processId: string;
@@ -119,6 +160,8 @@ export function TransporteLiberacao({
   readonly readOnly?: boolean;
   readonly busy: boolean;
   readonly error: string | null;
+  /** Relê a liberação antes de gravar; `undefined` = não deu para reler, e nada é gravado. */
+  readonly readCurrent?: () => Promise<ReleaseDto | undefined>;
   readonly onSave: (input: TransportInput) => Promise<boolean>;
 }) {
   const { can } = usePermissions();
@@ -130,6 +173,18 @@ export function TransporteLiberacao({
   const [draftPlate, setDraftPlate] = useState<string | null>(null);
   const [plateIncomplete, setPlateIncomplete] = useState(false);
   const plateRef = useRef<HTMLInputElement>(null);
+  // O transporte gravado quando a pessoa começou a mexer.
+  const baseRef = useRef<string | null>(null);
+  const [checking, setChecking] = useState(false);
+  const checkingRef = useRef(false);
+  const [unread, setUnread] = useState(false);
+  const [conflict, setConflict] = useState<(ServerChange & { readonly raw: string }) | null>(null);
+  const edit = (change: { readonly mode?: TransportMode; readonly plate?: string }) => {
+    if (draftMode === null && draftPlate === null) baseRef.current = transportOf(release);
+    setConflict(null);
+    if (change.mode !== undefined) setDraftMode(change.mode);
+    if (change.plate !== undefined) setDraftPlate(change.plate);
+  };
 
   const mode = draftMode ?? release.transportMode ?? null;
   const savedPlate = normalizeCarrierPlate(release.carrierPlate);
@@ -139,14 +194,40 @@ export function TransporteLiberacao({
   const { state: carrierState, authorizedUntil, recheck: recheckCarrier, setState: setCarrierState } = isSavedPlate ? savedCheck : draftCheck;
 
   const dirty = mode !== null && (mode !== release.transportMode || (mode === "THIRD_PARTY" && plate !== savedPlate));
-  const canSave = editable && !busy && dirty && (mode === "CONVENIADO" || isCarrierPlate(plate));
+  const canSave = editable && !busy && !checking && dirty && (mode === "CONVENIADO" || isCarrierPlate(plate));
 
-  async function save(): Promise<void> {
-    if (!canSave || !mode) return;
-    const saved = await onSave(mode === "THIRD_PARTY" ? { transportMode: mode, carrierPlate: plate } : { transportMode: mode });
-    if (!saved) return;
+  function dropDrafts(): void {
     setDraftMode(null);
     setDraftPlate(null);
+    setConflict(null);
+  }
+
+  async function save(accepted?: string): Promise<void> {
+    if (!canSave || !mode || checkingRef.current) return;
+    if (readCurrent) {
+      checkingRef.current = true;
+      setChecking(true);
+      setUnread(false);
+      try {
+        const fresh = await readCurrent();
+        if (!fresh) {
+          setUnread(true);
+          return;
+        }
+        const now = transportOf(fresh);
+        const mine = transportOf({ transportMode: mode, carrierPlate: plate });
+        if (now !== baseRef.current && now !== mine && now !== accepted) {
+          setConflict({ key: "transport", label: "Como o veículo sai", now: now || TRANSPORT_NOT_INFORMED, mine, raw: now });
+          return;
+        }
+        setConflict(null);
+      } finally {
+        checkingRef.current = false;
+        setChecking(false);
+      }
+    }
+    const saved = await onSave(mode === "THIRD_PARTY" ? { transportMode: mode, carrierPlate: plate } : { transportMode: mode });
+    if (saved) dropDrafts();
   }
 
   async function refreshCheck(): Promise<void> {
@@ -175,7 +256,7 @@ export function TransporteLiberacao({
               <legend className="sr-only">Como o veículo sai</legend>
               {(Object.keys(TRANSPORT_MODE_LABELS) as TransportMode[]).map((value) => (
                 <label key={value} style={option}>
-                  <input type="radio" name="release-transport-mode" value={value} checked={mode === value} disabled={busy} onChange={() => setDraftMode(value)} />
+                  <input type="radio" name="release-transport-mode" value={value} checked={mode === value} disabled={busy} onChange={() => edit({ mode: value })} />
                   {TRANSPORT_MODE_LABELS[value]}
                 </label>
               ))}
@@ -196,7 +277,7 @@ export function TransporteLiberacao({
                     aria-invalid={plateIncomplete || undefined}
                     aria-describedby="release-carrier-plate-help"
                     onChange={(event) => {
-                      setDraftPlate(event.target.value.toUpperCase());
+                      edit({ plate: event.target.value.toUpperCase() });
                       setPlateIncomplete(false);
                     }}
                     onBlur={() => setPlateIncomplete(plate.length > 0 && !isCarrierPlate(plate))}
@@ -235,6 +316,7 @@ export function TransporteLiberacao({
                         context={context}
                         plate={plate}
                         onSaved={refreshCheck}
+                        onChangedElsewhere={() => recheckCarrier(plate)}
                       />
                     ) : (
                       <p style={note}>{CARRIER_HELP_TEXT}</p>
@@ -245,14 +327,13 @@ export function TransporteLiberacao({
                         variant="secondary"
                         disabled={busy}
                         onClick={() => {
-                          setDraftMode("THIRD_PARTY");
-                          setDraftPlate("");
+                          edit({ mode: "THIRD_PARTY", plate: "" });
                           plateRef.current?.focus();
                         }}
                       >
                         Escolher outro reboque
                       </Button>
-                      <Button type="button" variant="secondary" disabled={busy} onClick={() => setDraftMode("CONVENIADO")}>
+                      <Button type="button" variant="secondary" disabled={busy} onClick={() => edit({ mode: "CONVENIADO" })}>
                         Usar transporte conveniado
                       </Button>
                     </div>
@@ -261,10 +342,13 @@ export function TransporteLiberacao({
               </>
             ) : null}
 
+            {unread ? <NaoConferido /> : null}
+            {conflict ? <MudouNoServidor items={[conflict]} onKeepSaved={dropDrafts} onOverwrite={() => void save(conflict.raw)} /> : null}
+
             <div style={{ ...actions, justifyContent: "flex-end", alignItems: "center" }}>
               {dirty ? <span style={note}>Alteração ainda não salva.</span> : null}
               <Button type="button" onClick={() => void save()} disabled={!canSave} aria-label="Salvar transporte">
-                <Truck size={15} aria-hidden /> {busy ? "Salvando…" : "Salvar transporte"}
+                <Truck size={15} aria-hidden /> {busy ? "Salvando…" : checking ? "Conferindo…" : "Salvar transporte"}
               </Button>
             </div>
           </>
@@ -286,8 +370,14 @@ function validityErrorMessage(cause: unknown): string {
   return "Não foi possível gravar a validade. Tente de novo.";
 }
 
+/** Cadastros ativos da placa. A lista responde "fallback" quando a consulta falha: é erro (null), nunca "não achei". */
+async function findActiveVehicles(context: ReleaseApiContext, plate: string): Promise<ReboqueItem[] | null> {
+  const data = await listReboquesFromApi(context, { search: plate, limit: 50 });
+  return data.source === "fallback" ? null : data.items.filter((item) => item.isActive && normalizeCarrierPlate(item.plate) === plate);
+}
+
 /** Só para quem altera Reboques: acha o cadastro ativo da placa e grava a data que a pessoa informar, sem sugestão. */
-function InformarValidade({ context, plate, onSaved }: { readonly context: ReleaseApiContext; readonly plate: string; readonly onSaved: () => Promise<void> }) {
+function InformarValidade({ context, plate, onSaved, onChangedElsewhere }: { readonly context: ReleaseApiContext; readonly plate: string; readonly onSaved: () => Promise<void>; readonly onChangedElsewhere: () => Promise<void> }) {
   const [found, setFound] = useState<{ readonly status: "loading" | "error" | "ready"; readonly items: readonly ReboqueItem[] }>({ status: "loading", items: [] });
   const [attempt, setAttempt] = useState(0);
   const [vehicleId, setVehicleId] = useState("");
@@ -301,11 +391,9 @@ function InformarValidade({ context, plate, onSaved }: { readonly context: Relea
   useEffect(() => {
     let current = true;
     setFound({ status: "loading", items: [] });
-    void listReboquesFromApi(contextRef.current, { search: plate, limit: 50 }).then((data) => {
+    void findActiveVehicles(contextRef.current, plate).then((items) => {
       if (!current) return;
-      // A lista responde "fallback" quando a consulta falha: é erro, nunca "não achei".
-      if (data.source === "fallback") setFound({ status: "error", items: [] });
-      else setFound({ status: "ready", items: data.items.filter((item) => item.isActive && normalizeCarrierPlate(item.plate) === plate) });
+      setFound(items ? { status: "ready", items } : { status: "error", items: [] });
     });
     return () => {
       current = false;
@@ -336,7 +424,23 @@ function InformarValidade({ context, plate, onSaved }: { readonly context: Relea
     setSaving(true);
     setError(null);
     try {
+      // Outra pessoa pode ter informado a data enquanto esta tela estava aberta: relê antes de gravar por cima.
+      const fresh = await findActiveVehicles(contextRef.current, plate);
+      const now = fresh?.find((item) => item.id === chosenId);
+      if (!fresh || !now) {
+        setError("Não foi possível conferir o cadastro do reboque. Nada foi gravado. Tente de novo.");
+        return;
+      }
+      const seen = formatAuthorizationDay(found.items.find((item) => item.id === chosenId)?.authorizedUntil);
+      if (formatAuthorizationDay(now.authorizedUntil) !== seen) {
+        setFound({ status: "ready", items: fresh });
+        setError(`Outra pessoa já mudou a validade deste reboque: agora está ${now.authorizedUntil ? `até ${formatAuthorizationDay(now.authorizedUntil)}` : "sem data"}. Nada foi gravado. Confira e informe de novo se ainda for preciso.`);
+        await onChangedElsewhere();
+        return;
+      }
       await updateReboque(contextRef.current, chosenId, { authorizedUntil: date });
+      // A data que esta pessoa acabou de gravar não é mudança de outra: a próxima comparação parte dela.
+      setFound({ status: "ready", items: fresh.map((item) => (item.id === chosenId ? { ...item, authorizedUntil: date } : item)) });
       await onSaved();
     } catch (cause) {
       setError(validityErrorMessage(cause));
