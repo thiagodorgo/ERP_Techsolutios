@@ -73,7 +73,7 @@ import {
   type InspectionReviewResult,
 } from "./impound.inspection-review.js";
 import { impoundOpenRequestHash, type OpenRequestParsers } from "./impound.open-request.js";
-import { runEntryCorrection } from "./impound-entry-correction.js";
+import { runEntryCorrection, type EntryCorrectionFacts } from "./impound-entry-correction.js";
 import {
   createDefaultEntryOptionReaders,
   loadEntryOptions,
@@ -1636,10 +1636,11 @@ export class ImpoundService {
       }
     }
     const normalizedProcessId = parseRequiredUuid(processId, "processId");
-    const buildEvent = (fields: readonly string[]): CustodyEventDraft => ({
+    const buildEvent = (fields: readonly string[], facts?: EntryCorrectionFacts): CustodyEventDraft => ({
       type: "ADJUSTMENT",
       payload: entryDateReason
-        ? { fields: [...fields], reason: "entry_date_corrected", correctionReason: entryDateReason, lateEntryGrantId: lateEntryGrantId ?? null }
+        ? { fields: [...fields], reason: "entry_date_corrected", correctionReason: entryDateReason, lateEntryGrantId: lateEntryGrantId ?? null,
+            ...(facts?.recordOnly ? { chargingEffect: "none", previousEnteredAt: facts.previousEnteredAt?.toISOString() ?? null } : {}) }
         : { fields: [...fields], reason: "metadata_corrected" },
       occurredAt: new Date(),
       actorId: actor.userId,

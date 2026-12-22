@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import { getMemoryBranchRepositoryForTests } from "../branches/branch.service.js";
 import { createDefaultFinancialUnitOfWork } from "../financial-uow/index.js";
+import { entryCorrectedNotice } from "../impound/impound-billing-entry.js";
 import type { CanonicalValue, CustodyEventType } from "../impound/impound.types.js";
 import type { ImpoundRepository, MemoryImpoundAuctionDep } from "../impound/impound.repository.js";
 import type { YardRepository } from "../yard/yard.repository.js";
@@ -32,6 +33,7 @@ import {
   type SettlementProcessRef,
   type SettlementReceiptListItem,
   type SettlementReceiptSources,
+  type SettlementUnitContext,
   type SettlementUnitRunner,
   type SettleProcessInput,
   type SettleResult,
@@ -831,7 +833,7 @@ export class InMemoryChargeRepository implements ChargeRepository {
       processId,
       ...(legacyBasis ? { legacyHold: legacyBasis.hold, legacyBilledThrough: legacyBasis.through } : {}),
       processStatus: process.status,
-      enteredAt: process.enteredAt,
+      enteredAt: process.billingEntryLockedAt ? process.billingEnteredAt : process.enteredAt,
       // B-GRV-ANULADO-GERA-DIARIA — anulado antigo, sem congelamento, conta como congelado na data da anulação.
       frozenAt: process.frozenAt ?? process.voidedAt,
       timezone: this.timezones.get(`${tenantId}:${processId}`) ?? "America/Sao_Paulo",
@@ -1083,6 +1085,29 @@ export function getMemoryManualSettlementStoreForTests(): InMemoryManualSettleme
   return memoryManualSettlementStore;
 }
 
+// B-CORRECAO-DEPOIS-DA-SAIDA — quem monta o recibo é o serviço; a unidade do ato só acrescenta ao recibo GRAVADO o aviso de
+// entrada corrigida depois da saída, lido na mesma fotografia. Sem correção, o recibo é gravado como veio.
+export function withReceiptEntryNotice(
+  settlements: ManualSettlementStore,
+  load: SettlementUnitContext["loadReceiptSources"],
+): Pick<SettlementUnitContext, "settlements" | "loadReceiptSources"> {
+  let entryNotice: string | undefined;
+  return {
+    async loadReceiptSources(tenantId, processId, catalogIds) {
+      const sources = await load(tenantId, processId, catalogIds);
+      entryNotice = sources.process.entryNotice;
+      return sources;
+    },
+    settlements: {
+      insert: (input) => settlements.insert(
+        entryNotice && input.receipt.version === 2 ? { ...input, receipt: { ...input.receipt, entryNotice } } : input),
+      findByAction: (tenantId, actorUserId, clientActionId) => settlements.findByAction(tenantId, actorUserId, clientActionId),
+      findById: (tenantId, settlementId) => settlements.findById(tenantId, settlementId),
+      listByProcess: (tenantId, processId) => settlements.listByProcess(tenantId, processId),
+    },
+  };
+}
+
 // Unidade de memória: a unidade financeira é a MemoryFinancialUnitOfWork (mutex por tenant + undo-log), o
 // ledger é o repositório singleton recebido e a "trava" do processo é o findProcessById (memória é
 // single-thread; corrida real só no Postgres).
@@ -1100,7 +1125,6 @@ export function createMemorySettlementUnitRunner(
         work({
           fin,
           charges,
-          settlements,
           async findProcessForUpdate(tenant, processId): Promise<SettlementProcessRef | undefined> {
             const process = await impound.findProcessById(tenant, processId);
             if (!process) return undefined;
@@ -1120,7 +1144,7 @@ export function createMemorySettlementUnitRunner(
             return { yardFinancialAccountId: yard?.financialAccountId ?? null };
           },
           assertFiscalRitoBeforeReversal: (tenant, process) => assertMemoryFiscalRito(tenant, process),
-          loadReceiptSources: (tenant, processId) => loadMemoryReceiptSources(impound, tenant, processId),
+          ...withReceiptEntryNotice(settlements, (tenant, processId) => loadMemoryReceiptSources(impound, tenant, processId)),
           // F2b — memória: a marca de retenção vai ao repositório de anexos de memória (merge de metadata).
           async retainReceiptLogo(tenant, attachmentId): Promise<boolean> {
             const { getMemoryAttachmentRepositoryForTests } = await import("../attachments/attachment.service.js");
@@ -1157,6 +1181,7 @@ async function loadMemoryReceiptSources(
   return {
     process: {
       enteredAt: process.enteredAt ?? null,
+      entryNotice: entryCorrectedNotice(process),
       originAuthority: process.originAuthority,
       removalDocumentNumber: process.removalDocumentNumber ?? null,
       vehicleTypeName: null,

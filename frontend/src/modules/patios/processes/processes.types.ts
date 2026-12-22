@@ -207,6 +207,9 @@ export type ProcessDetail = ProcessListItem & {
   readonly ownerAddress?: ProcessOwnerAddress | null;
   // B-LEG-M12-12C — data de entrada INFORMADA na criação; vira a entrada no pátio quando a recepção confirma.
   readonly declaredEnteredAt?: string | null;
+  // B-CORRECAO-DEPOIS-DA-SAIDA — entrada corrigida depois do encerramento: a cobrança segue pela data de billingEnteredAt.
+  readonly entryRecordOnly?: boolean;
+  readonly billingEnteredAt?: string | null;
   // B-LEG-M01-04 (04b) — restrições legais (ativas e encerradas) e perfil operacional do dossiê (A5 da 04a, aditivo).
   readonly legalRestrictions?: readonly LegalRestriction[];
   readonly operationalProfile?: OperationalProfile | null;

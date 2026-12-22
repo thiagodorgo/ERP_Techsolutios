@@ -5,6 +5,7 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 import { findActiveSoldRound } from "../auction/auction.repository.js";
 import type { AuctionAttempt, AuctionOutcome } from "../auction/auction.types.js";
 import { withTenantRls } from "../../database/rls.js";
+import { entryCorrectedNotice } from "./impound-billing-entry.js";
 import type { ImpoundDocumentRepository } from "./impound.document.repository.js";
 import type {
   AuctionDocumentSubject,
@@ -123,7 +124,7 @@ export class PrismaImpoundDocumentRepository implements ImpoundDocumentRepositor
     }
     const process = await this.client.impoundProcess.findFirst({
       where: { tenant_id: tenantId, id: processId },
-      select: { vehicle_plate: true, vehicle_brand: true, vehicle_model: true, entered_at: true, yard_id: true },
+      select: { vehicle_plate: true, vehicle_brand: true, vehicle_model: true, entered_at: true, billing_entry_locked_at: true, billing_entered_at: true, yard_id: true },
     });
     const yard = process?.yard_id
       ? await this.client.yard.findFirst({ where: { tenant_id: tenantId, id: process.yard_id }, select: { name: true } })
@@ -134,6 +135,11 @@ export class PrismaImpoundDocumentRepository implements ImpoundDocumentRepositor
       vehicleBrand: process?.vehicle_brand ?? undefined,
       vehicleModel: process?.vehicle_model ?? undefined,
       enteredAt: process?.entered_at ?? undefined,
+      entryNotice: entryCorrectedNotice({
+        enteredAt: process?.entered_at ?? undefined,
+        billingEntryLockedAt: process?.billing_entry_locked_at ?? undefined,
+        billingEnteredAt: process?.billing_entered_at ?? undefined,
+      }),
       exitAt: exit.exit_at,
       courtCaseNumber: exit.court_case_number,
       courtName: exit.court_name,

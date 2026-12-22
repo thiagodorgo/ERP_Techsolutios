@@ -956,6 +956,9 @@ export class PrismaImpoundRepository implements ImpoundRepository {
           owner_state: input.ownerState,
           owner_ibge: input.ownerIbge,
           entered_at: input.enteredAt,
+          // Data presa vazia é NULO gravado, nunca campo omitido (`compact` só tira undefined).
+          billing_entry_locked_at: input.billingEntryLock === null ? null : input.billingEntryLock?.lockedAt,
+          billing_entered_at: input.billingEntryLock === null ? null : input.billingEntryLock?.enteredAt,
           origin_agent_name: input.originAgentName,
           authority_case_number: input.authorityCaseNumber,
           incident_report_number: input.incidentReportNumber,
@@ -3073,6 +3076,8 @@ type ProcessRecord = {
   readonly status: string;
   readonly entered_at: Date | null;
   readonly declared_entered_at?: Date | null;
+  readonly billing_entry_locked_at?: Date | null;
+  readonly billing_entered_at?: Date | null;
   readonly frozen_at: Date | null;
   readonly voided_at?: Date | null;
   readonly origin_authority: string;
@@ -3213,6 +3218,8 @@ function mapProcess(record: ProcessRecord): ImpoundProcess {
     status: record.status as ImpoundStatus,
     enteredAt: record.entered_at ?? undefined,
     declaredEnteredAt: record.declared_entered_at ?? undefined,
+    billingEntryLockedAt: record.billing_entry_locked_at ?? undefined,
+    billingEnteredAt: record.billing_entered_at ?? undefined,
     frozenAt: record.frozen_at ?? undefined,
     voidedAt: record.voided_at ?? undefined,
     originAuthority: record.origin_authority,

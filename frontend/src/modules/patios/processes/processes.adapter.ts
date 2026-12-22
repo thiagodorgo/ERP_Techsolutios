@@ -898,6 +898,8 @@ function adaptDetail(input: unknown): ProcessDetail | null {
     removalOriginCity: readString(item, ["removalOriginCity", "removal_origin_city"]) ?? null,
     removalDestinationCity: readString(item, ["removalDestinationCity", "removal_destination_city"]) ?? null,
     declaredEnteredAt: readString(item, ["declaredEnteredAt", "declared_entered_at"]) ?? null,
+    entryRecordOnly: item.entryRecordOnly === true,
+    billingEnteredAt: readString(item, ["billingEnteredAt"]) ?? null,
     ownerName: readString(readRecord(item["owner"]), ["name"]) ?? null,
     ownerAddress: adaptOwnerAddress(readRecord(readRecord(item["owner"])?.["address"])),
     legalRestrictions: (readArray(item.legalRestrictions) ?? readArray(item.legal_restrictions) ?? [])

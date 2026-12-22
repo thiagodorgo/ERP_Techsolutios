@@ -126,6 +126,9 @@ export function toImpoundProcessDto(process: ImpoundProcess) {
     enteredAt: process.enteredAt ? process.enteredAt.toISOString() : null,
     // B-LEG-M12-12C — data de entrada informada na criação; confirma na recepção (vira enteredAt).
     declaredEnteredAt: process.declaredEnteredAt ? process.declaredEnteredAt.toISOString() : null,
+    // B-CORRECAO-DEPOIS-DA-SAIDA — a entrada foi corrigida depois do encerramento: a cobrança segue pela data presa.
+    entryRecordOnly: process.billingEntryLockedAt !== undefined,
+    billingEnteredAt: (process.billingEntryLockedAt ? process.billingEnteredAt : process.enteredAt)?.toISOString() ?? null,
     frozenAt: process.frozenAt ? process.frozenAt.toISOString() : null,
     originAuthority: process.originAuthority,
     originAgentName: process.originAgentName ?? null,
