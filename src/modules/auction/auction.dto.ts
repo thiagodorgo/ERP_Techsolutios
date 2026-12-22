@@ -13,7 +13,7 @@ import type {
   RecordSaleResult,
   RegisterEdictResult,
 } from "./auction.types.js";
-import type { AuctionEventChangeRecord, AuctionEventRecord, AuctionLotProcessSnapshot, AuctionLotRecord } from "./auction.types.js";
+import type { AuctionEventChangeRecord, AuctionEventRecord, AuctionLotProcessSnapshot, AuctionLotRecord, AuctionPickupState, AuthorizeAuctionPickupResult, PickupReplacementResult, RecordAuctionPickupResult } from "./auction.types.js";
 
 export function toAuctionEventDto(event: AuctionEventRecord) {
   return { id: event.id, branch_id: event.branchId,
@@ -240,4 +240,77 @@ export function toWithdrawLotDto(result: unknown) {
   if (!result || typeof result !== "object") return { data: null };
   const lot = result as { lot?: unknown; processStatus?: string };
   return { data: { lot: lot.lot ? toAuctionLotDto(lot.lot as AuctionLotRecord) : null, process_status: lot.processStatus ?? null } };
+}
+
+// ── B-LEG-M06-05a — retirada física pelo arrematante (allowlist §2.8) ──
+// Placa só com os 3 primeiros caracteres; nenhum nome, documento, contato, referência documental ou observação.
+function maskPickupPlate(plate: string | null): string | null {
+  if (!plate) return null;
+  return `${plate.slice(0, 3)}****`;
+}
+
+export function toAuctionPickupProjectionDto(state: AuctionPickupState | undefined) {
+  const authorization = state?.authorization;
+  const pickup = state?.pickup;
+  return {
+    pickupAuthorization: authorization
+      ? {
+          id: authorization.id,
+          soldRound: authorization.soldRound,
+          version: state?.versionCount ?? 1,
+          supersedesId: authorization.supersedesId,
+          collectorIsWinner: authorization.collectorPartyId === authorization.winnerPartyId,
+          collectorRelationship: authorization.collectorRelationship,
+          hasAuthorizationDocument: authorization.authorizationDocumentReference !== null,
+          transport: {
+            modality: authorization.transport.modality,
+            plate: maskPickupPlate(authorization.transport.plate),
+            hasCarrier: authorization.transport.carrierName !== null,
+          },
+          restrictionAlerts: authorization.restrictionAlerts.map((alert) => ({ type: alert.type, label: alert.label })),
+          authorizedAt: authorization.authorizedAt.toISOString(),
+          termTemplateVersion: authorization.termTemplateVersion,
+        }
+      : null,
+    pickup: pickup
+      ? { id: pickup.id, exitId: pickup.processExitId, authorizationId: pickup.authorizationId, pickedUpAt: pickup.pickedUpAt.toISOString(), termTemplateVersion: pickup.termTemplateVersion }
+      : null,
+  };
+}
+
+export function toAuthorizePickupDto(result: AuthorizeAuctionPickupResult) {
+  return {
+    data: {
+      authorizationId: result.authorization.id,
+      soldRound: result.authorization.soldRound,
+      authorizedAt: result.authorization.authorizedAt.toISOString(),
+      restrictionAlerts: result.authorization.restrictionAlerts.map((alert) => ({ type: alert.type, label: alert.label })),
+      created: result.created,
+    },
+  };
+}
+
+export function toRecordPickupDto(result: RecordAuctionPickupResult) {
+  return {
+    data: {
+      pickupId: result.pickup.id,
+      exitId: result.pickup.processExitId,
+      authorizationId: result.pickup.authorizationId,
+      pickedUpAt: result.pickup.pickedUpAt.toISOString(),
+      status: "TRANSFERRED_OUT",
+      created: result.created,
+    },
+  };
+}
+
+export function toReplacePickupDto(result: PickupReplacementResult) {
+  return {
+    data: {
+      authorizationId: result.authorization.id,
+      revokedAuthorizationId: result.revocation.revokedAuthorizationId,
+      revocationId: result.revocation.id,
+      authorizedAt: result.authorization.authorizedAt.toISOString(),
+      created: result.created,
+    },
+  };
 }

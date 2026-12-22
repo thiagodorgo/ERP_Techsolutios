@@ -35,6 +35,10 @@ export const AUCTION_PERMISSIONS = {
   // B-LEG-M06-09 (F1) — envio de lote ao leiloeiro. Identidade BORN-BLOCKED (E5): existe no
   // catálogo mas sem grão por papel até Q10, então a rota responde 403 permission_required.
   sendLot: "auction:send_lot",
+  // B-LEG-M06-05a — retirada física pelo arrematante: autorização e saída (com impound:transition nas duas camadas) e
+  // a correção da autorização, que exige ainda a chave individual (nenhum papel a recebe por padrão).
+  pickup: "auction:pickup",
+  pickupAuthorizationRevoke: "auction:pickup_authorization_revoke",
 } as const;
 
 export function createAuctionRouter(
@@ -203,6 +207,32 @@ export function createAuctionRouter(
     requirePermission(AUCTION_PERMISSIONS.transition),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.recordSale(request));
+    }),
+  );
+  // B-LEG-M06-05a — retirada física pelo arrematante (o GET .../auction projeta a versão vigente e a saída).
+  router.post(
+    "/impound-processes/:processId/auction/pickup-authorization",
+    requirePermission(AUCTION_PERMISSIONS.pickup),
+    requirePermission(AUCTION_PERMISSIONS.transition),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.authorizePickup(request));
+    }),
+  );
+  router.post(
+    "/impound-processes/:processId/auction/pickup-authorizations/:authorizationId/replace",
+    requirePermission(AUCTION_PERMISSIONS.pickup),
+    requirePermission(AUCTION_PERMISSIONS.transition),
+    requirePermission(AUCTION_PERMISSIONS.pickupAuthorizationRevoke),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.replacePickupAuthorization(request));
+    }),
+  );
+  router.post(
+    "/impound-processes/:processId/auction/pickup",
+    requirePermission(AUCTION_PERMISSIONS.pickup),
+    requirePermission(AUCTION_PERMISSIONS.transition),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.recordPickup(request));
     }),
   );
   router.post(

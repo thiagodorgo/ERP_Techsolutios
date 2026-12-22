@@ -232,6 +232,10 @@ export const PERMISSION_CATALOG = [
   // B-LEG-M06-09 (F1) — envio de lote ao leiloeiro. Por papel só tenant_admin, manager e os gestores/supervisor do
   // legado (B-PERM-LEILAO-ENVIO-ADMIN, decisoes-dono.md:1963); fora de DEFAULT_ADMIN_PERMISSIONS (plataforma nunca).
   "auction:send_lot",
+  // B-LEG-M06-05a (decisoes-dono.md:1129, ideia 5 de :1140) — corrigir a autorização de retirada do arrematante.
+  // Chave INDIVIDUAL: nasce no catálogo e na tabela de permissões com ZERO grants (nenhum papel, perfil ou
+  // composição a herda, nem os três admins); só concessão individual vigente e explícita, deny prevalece.
+  "auction:pickup_authorization_revoke",
   // Ω-VID PR-04 (D-Ω-VID-01) — merge manual de ThirdPartyVehicleIdentity: fundir 2 identidades de veículo de
   // terceiro (irreversível na prática — move ImpoundProcess.identity_id + marca a origem MERGED). EIXO PRÓPRIO,
   // NÃO coberto por impound:update (mesmo padrão de release:approve/auction:appraise: ato de peso maior que
@@ -549,6 +553,7 @@ export const DEFAULT_ADMIN_PERMISSIONS: Permission[] = PERMISSION_CATALOG.filter
     key !== "damages:approve_discount" &&
     key !== "mobile:tow:intake" &&
     key !== "auction:send_lot" &&
+    key !== "auction:pickup_authorization_revoke" &&
     key !== "suppliers:workshop" &&
     !PURCHASE_QUOTE_BORN_BLOCKED.has(key) &&
     !PURCHASE_ORDER_BORN_BLOCKED.has(key),

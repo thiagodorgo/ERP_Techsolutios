@@ -3,6 +3,7 @@ import type { Request } from "express";
 import { recordRequestAuditBestEffort } from "../core-saas/audit/audit-request-context.js";
 import { requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
 import { readRouteParam } from "../core-saas/routes/http.js";
+import { toAuctionPickupProjectionDto, toAuthorizePickupDto, toRecordPickupDto, toReplacePickupDto } from "./auction.dto.js";
 import { toAuctionViewDto, toRecordAttemptDto, toRecordSaleDto, toRegisterEdictDto, toSetAppraisalDto, toRecordResultsDto, toImportResultsDto, toWithdrawLotDto } from "./auction.dto.js";
 import { toAuctionEventChangeDto, toAuctionEventDto, toAuctionLotDto, toAuctionLotMassItemDto, toAuctionLotWithProcessDto } from "./auction.dto.js";
 import { createDefaultAuctionEventService, type AuctionEventService } from "./auction.service.js";
@@ -150,7 +151,55 @@ export class AuctionController {
   async get(request: Request) {
     const [service, actor, canAppraise] = await this.resolveServiceWithActor(request);
     const view = await service.get(actor, readRouteParam(request.params.processId));
-    return { body: toAuctionViewDto(view, canAppraise) };
+    return { body: { ...toAuctionViewDto(view, canAppraise), ...toAuctionPickupProjectionDto(view.pickupState) } };
+  }
+
+  // B-LEG-M06-05a — autorização de retirada. §2.8: a trilha leva só IDs opacos (nunca pessoa, documento ou placa).
+  async authorizePickup(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const processId = readRouteParam(request.params.processId);
+    const result = await service.authorizePickup(actor, processId, request.body ?? {});
+    await recordRequestAuditBestEffort(request, {
+      action: "auction.pickup_authorized",
+      resourceType: "impound_process",
+      resourceId: processId,
+      outcome: "success",
+      severity: "info",
+      metadata: { authorizationId: result.authorization.id, created: result.created },
+    });
+    return { status: result.created ? 201 : 200, body: toAuthorizePickupDto(result) };
+  }
+
+  // B-LEG-M06-05a — saída física pelo arrematante (AUCTION_CLOSED→TRANSFERRED_OUT). Corpo ignorado.
+  async recordPickup(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const processId = readRouteParam(request.params.processId);
+    const result = await service.recordPickup(actor, processId);
+    await recordRequestAuditBestEffort(request, {
+      action: "auction.pickup",
+      resourceType: "impound_process",
+      resourceId: processId,
+      outcome: "success",
+      severity: "info",
+      metadata: { pickupId: result.pickup.id, exitId: result.pickup.processExitId, created: result.created },
+    });
+    return { status: result.created ? 201 : 200, body: toRecordPickupDto(result) };
+  }
+
+  // B-LEG-M06-05a — correção da autorização antes da saída (outro aprovador, concessão individual, motivo).
+  async replacePickupAuthorization(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const processId = readRouteParam(request.params.processId);
+    const result = await service.replacePickupAuthorization(actor, processId, readRouteParam(request.params.authorizationId), request.body ?? {});
+    await recordRequestAuditBestEffort(request, {
+      action: "auction.pickup_authorization_replaced",
+      resourceType: "impound_process",
+      resourceId: processId,
+      outcome: "success",
+      severity: "warning",
+      metadata: { authorizationId: result.authorization.id, revokedAuthorizationId: result.revocation.revokedAuthorizationId, created: result.created },
+    });
+    return { status: result.created ? 201 : 200, body: toReplacePickupDto(result) };
   }
 
   async markEligible(request: Request) {

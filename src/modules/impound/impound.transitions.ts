@@ -36,7 +36,8 @@ export const IMPOUND_TRANSITIONS: Readonly<Record<ImpoundStatus, readonly Impoun
   AUCTION_PREP: ["LOTTED"],
   LOTTED: ["AUCTIONED", "ACTIVE_CUSTODY"], // reclamado antes da consumação — art. 26 §1º
   AUCTIONED: ["AUCTION_CLOSED", "LOTTED"], // inadimplência do arrematante → reintegra o lote (art. 42)
-  AUCTION_CLOSED: [], // sink
+  // B-LEG-M06-05a — a única saída do vendido consumado é a retirada pelo arrematante (ato do leilão, gated).
+  AUCTION_CLOSED: ["TRANSFERRED_OUT"],
   DIRECT_RECYCLING: ["CLOSED"],
   JUDICIAL_HOLD: ["ACTIVE_CUSTODY"], // §§14-15 ⇄
   TRANSFERRED_OUT: [], // sink (saída para outro destino — ato imutável ProcessExit)
@@ -93,6 +94,13 @@ export type TransitionInputs = {
   readonly auctionClose?: AuctionCloseGateInput;    // AUCTIONED→AUCTION_CLOSED (consumação: pagamento + nota)
   readonly auctionDefault?: AuctionDefaultGateInput; // AUCTIONED→LOTTED (inadimplência art. 42; reintegração)
   readonly auctionReclaim?: AuctionReclaimGateInput; // LOTTED→ACTIVE_CUSTODY (reclamado art. 26 §1º)
+  readonly auctionPickup?: AuctionPickupGateInput;   // AUCTION_CLOSED→TRANSFERRED_OUT (retirada pelo arrematante)
+};
+
+// B-LEG-M06-05a — RETIRADA PELO ARREMATANTE (AUCTION_CLOSED→TRANSFERRED_OUT). Insumo SÓ interno: o id da autorização
+// vigente lida sob o lock pelo repositório do leilão. Nunca vem do cliente; a transição genérica não o tem e falha.
+export type AuctionPickupGateInput = {
+  readonly authorizationId: string;
 };
 
 // Salto A (ACTIVE_CUSTODY→RELEASE_IN_PROGRESS): abrir a liberação (freeze T_stop). alreadyInProgress = já há
@@ -575,6 +583,16 @@ function guardAuctionSale(_process: ImpoundProcess, inputs: TransitionInputs): v
   }
 }
 
+function guardAuctionPickup(_process: ImpoundProcess, inputs: TransitionInputs): void {
+  const gate = inputs.auctionPickup;
+  if (!gate) {
+    throw new ImpoundError(409, "IMPOUND_GUARD_FAILED", "auction_gate_unresolved", "Auction transitions must be driven by the auction service (gate not resolved).");
+  }
+  if (gate.authorizationId.trim().length === 0) {
+    throw new ImpoundError(409, "IMPOUND_GUARD_FAILED", "pickup_authorization_missing", "The pickup requires a current pickup authorization.");
+  }
+}
+
 function guardAuctionClose(_process: ImpoundProcess, inputs: TransitionInputs): void {
   const gate = inputs.auctionClose;
   if (!gate) {
@@ -651,6 +669,9 @@ const GUARDS: Readonly<Record<string, GuardSpec>> = {
   [edgeKey("AUCTIONED", "LOTTED")]: { kind: "enabled", setFrozenAt: false, guard: guardAuctionDefault },
   // RECLAMADO antes da venda (art. 26 §1º → reabre a liberação PR-10): setFrozenAt=false EXPLÍCITO (nunca congelou).
   [edgeKey("LOTTED", "ACTIVE_CUSTODY")]: { kind: "enabled", setFrozenAt: false, guard: guardAuctionReclaim },
+  // B-LEG-M06-05a — RETIRADA pelo arrematante: não recongela (o frozen_at do arremate fica); o efeito (pickup + exit +
+  // STATUS_CHANGE + vaga) é atômico no repositório do leilão, a partir da autorização vigente lida sob o lock.
+  [edgeKey("AUCTION_CLOSED", "TRANSFERRED_OUT")]: { kind: "enabled", setFrozenAt: false, guard: guardAuctionPickup },
 };
 
 // resolveTransition — portão 1 (legalidade) + portão 2 (guarda). PURA; lança ImpoundError(409). O serviço
@@ -722,6 +743,8 @@ export const ENABLED_EDGES: readonly (readonly [ImpoundStatus, ImpoundStatus])[]
   ["AUCTIONED", "AUCTION_CLOSED"],
   ["AUCTIONED", "LOTTED"],
   ["LOTTED", "ACTIVE_CUSTODY"],
+  // B-LEG-M06-05a — retirada pelo arrematante (gated pela autorização vigente).
+  ["AUCTION_CLOSED", "TRANSFERRED_OUT"],
 ];
 
 export function isEnabledEdge(from: ImpoundStatus, to: ImpoundStatus): boolean {

@@ -107,7 +107,21 @@ test("T-02 hold apos venda bloqueia saida sem desfazer a venda e levantamento li
     && (error as { reason?: string }).reason === "impound_exit_held");
   assert.equal((await repo.findProcessById(tenantId, process.id))?.status, "AUCTION_CLOSED");
   await service.releaseHold(actor, process.id, { reason: "Ordem levantada", document_reference: "OFICIO-123" });
-  const exit = await service.exitToOtherDestination(actor, process.id, body);
+  // B-LEG-M06-05a: levantada a ordem, o arrematado segue sem saída genérica; só a retirada do arrematante o entrega.
+  await assert.rejects(service.exitToOtherDestination(actor, process.id, body), (error: unknown) =>
+    (error as { statusCode?: number; reason?: string }).statusCode === 409
+    && (error as { reason?: string }).reason === "exit_requires_auction_pickup");
+  assert.equal((await repo.findProcessById(tenantId, process.id))?.status, "AUCTION_CLOSED");
+
+  // Em custódia, cuja origem admite a saída, só a ordem ativa a impede: levantada, a saída acontece.
+  const custody: ImpoundProcess = { ...process, id: randomUUID(), status: "ACTIVE_CUSTODY" };
+  repo.seedProcessForTests(custody);
+  await service.holdProcess(actor, custody.id, { foundation: "Ordem judicial documentada" });
+  await assert.rejects(service.exitToOtherDestination(actor, custody.id, body), (error: unknown) =>
+    (error as { statusCode?: number; reason?: string }).statusCode === 409
+    && (error as { reason?: string }).reason === "impound_exit_held");
+  await service.releaseHold(actor, custody.id, { reason: "Ordem levantada", document_reference: "OFICIO-123" });
+  const exit = await service.exitToOtherDestination(actor, custody.id, body);
   assert.equal(exit.process.status, "TRANSFERRED_OUT");
 });
 
