@@ -87,6 +87,9 @@ function recusaCom(error: unknown, mensagem: string): boolean {
 const recusaDePerfil = (error: unknown): boolean => recusaCom(error, MENSAGEM);
 const recusaSemPosicao = (error: unknown): boolean => recusaCom(error, MENSAGEM_SEM_POSICAO);
 
+const recusaDePosicao = (error: unknown): boolean =>
+  (error as { statusCode?: unknown }).statusCode === 403 && (error as { reason?: unknown }).reason === "target_not_manageable";
+
 // Quem DÁ perfil, pela decisão do dono: administrador e gestor de unidade.
 const semPosicao = (role: string): boolean => role !== "tenant_admin" && !GESTORES_DE_UNIDADE.has(role);
 
@@ -222,16 +225,24 @@ test("TC-02b so o complemento Gestao de usuarios nao cria nem promove ninguem", 
   }
 });
 
-test("TC-03 manter perfil alto trocando o nome, e tirar perfil, seguem permitidos", () => {
+// B-HIER-SUPERIOR (D-DONO-2212-RODADA-9 item 2): renomear e tirar perfil só de quem está abaixo de quem age.
+test("TC-03 manter perfil trocando o nome, e tirar perfil, so de quem esta abaixo", () => {
   const { service, tenantId, actor } = montar(["finance"]);
   const gestor = service.createUser({ tenantId, name: "Gestor", email: "gestor@example.com", roles: ["manager", "viewer"] });
 
+  const consulta = service.createUser({ tenantId, name: "Consulta", email: "consulta@example.com", roles: ["viewer", "support"] });
+
+  for (const pedido of [{ name: "Gestor Renomeado", roles: ["manager", "viewer"] as Role[] }, { roles: ["viewer"] as Role[] }]) {
+    assert.throws(() => service.updateUser({ userId: gestor.id, tenantId, ...pedido }, actor), recusaDePosicao);
+    assert.deepEqual(service.getUserForTenant(gestor.id, tenantId), gestor, "nada muda");
+  }
+
   const renomeado = service.updateUser(
-    { userId: gestor.id, tenantId, name: "Gestor Renomeado", roles: ["manager", "viewer"] },
+    { userId: consulta.id, tenantId, name: "Consulta Renomeada", roles: ["viewer", "support"] },
     actor,
   );
-  assert.equal(renomeado.name, "Gestor Renomeado");
-  assert.deepEqual(renomeado.roles, ["manager", "viewer"]);
+  assert.equal(renomeado.name, "Consulta Renomeada");
+  assert.deepEqual(renomeado.roles, ["viewer", "support"]);
 
   assert.deepEqual(
     service.updateUser(
@@ -242,7 +253,7 @@ test("TC-03 manter perfil alto trocando o nome, e tirar perfil, seguem permitido
     "só o papel acrescentado conta",
   );
   assert.deepEqual(
-    service.updateUser({ userId: gestor.id, tenantId, roles: ["viewer"] }, actor).roles,
+    service.updateUser({ userId: consulta.id, tenantId, roles: ["viewer"] }, actor).roles,
     ["viewer"],
     "tirar perfil não é dar",
   );
@@ -300,7 +311,7 @@ test("TD-01 outro perfil somado nao tira nem aumenta a posicao do gestor de unid
           recusaDePerfil,
           `${caso} dá manager`,
         );
-        assert.equal(minActorRoleRank(actorRoles), 11, `${caso}: os resets seguem sem alcance`);
+        assert.equal(minActorRoleRank(actorRoles), 11, `${caso}: a régua de base não muda; quem redefine usa resetActorRank (B-HIER-SUPERIOR)`);
       }
     }
   }
@@ -346,7 +357,7 @@ test("TD-02 gestor de unidade com outro perfil somado cria, promove e da acesso"
   }
 });
 
-test("TD-03 concessao individual de Gestao de usuarios nao da perfil, mas ainda edita o nome", () => {
+test("TD-03 concessao individual de Gestao de usuarios nao da perfil, mas ainda edita o nome de quem esta abaixo", () => {
   for (const papel of ["finance", "operator", "manager", "support"] as Role[]) {
     const { service, tenantId, outro, actor } = montar([papel]);
     const antes = service.listUsersForTenant(tenantId).length;
@@ -369,14 +380,21 @@ test("TD-03 concessao individual de Gestao de usuarios nao da perfil, mas ainda 
     assert.equal(service.listUsersForTenant(tenantId).length, antes, "nada criado");
     assert.deepEqual(service.getUserForTenant(outro.id, tenantId).roles, ["viewer"]);
 
-    const renomeado = service.updateUser({ userId: outro.id, tenantId, name: "Outro Nome", roles: ["viewer"] }, actor);
+    const renomear = () => service.updateUser({ userId: outro.id, tenantId, name: "Outro Nome", roles: ["viewer"] }, actor);
+    // "support" é o único da lista abaixo de "viewer" (B-HIER-SUPERIOR).
+    if (papel === "support") {
+      assert.throws(renomear, recusaDePosicao);
+      assert.equal(service.getUserForTenant(outro.id, tenantId).name, "Outro");
+      continue;
+    }
+    const renomeado = renomear();
     assert.equal(renomeado.name, "Outro Nome");
     assert.deepEqual(renomeado.roles, ["viewer"]);
   }
 });
 
-// EMENDA B2-SOMA — os resets de senha e de 2º fator ficam como estavam: a posição pelo melhor perfil entra só na
-// guarda de dar perfil. A comparação é a de `identity-link.service.ts`; o oráculo é o escrito à mão neste arquivo.
+// A régua de base dos resets de senha e de 2º fator. Desde o B-HIER-SUPERIOR, `identity-link.service.ts` chega a ela por
+// `resetActorRank`, que só difere para o gestor de unidade com outro perfil somado (tabela em `b-hier-superior.test.ts`).
 test("TR-01 tabela par a par de quem pode redefinir o acesso de quem", async () => {
   const { minActorRoleRank, resetTargetRank } = await import("../src/modules/core-saas/permissions/role-hierarchy.js");
   const papeis = [...TENANT_ASSIGNABLE_ROLES];

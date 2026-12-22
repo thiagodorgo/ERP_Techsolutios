@@ -24,6 +24,7 @@ import {
   TENANT_ADMIN_ROLE,
   assertRoleAssignmentWithinHierarchy,
   assertSelfChangeAllowed,
+  assertTargetBelowActor,
   assertTenantAdminAssignmentAllowed,
   lastTenantAdminError,
   removesActiveTenantAdmin,
@@ -451,7 +452,10 @@ export class PrismaCoreSaasStore implements AsyncCoreSaasStore {
         select: {
           name: true,
           status: true,
-          role_assignments: { select: { role: { select: { key: true } } } },
+          role_assignments: {
+            select: { role: { select: { key: true, role_permissions: { select: { permission: { select: { key: true } } } } } } },
+          },
+          permission_grants: { where: { effect: "allow", revoked_at: null }, select: { permission: { select: { key: true } } } },
         },
       });
 
@@ -476,6 +480,15 @@ export class PrismaCoreSaasStore implements AsyncCoreSaasStore {
 
       assertTenantAdminAssignmentAllowed({ actorRoles: input.actorRoles, currentRoles, nextRoles: input.roles });
       assertRoleAssignmentWithinHierarchy({ actorRoles: input.actorRoles, currentRoles, nextRoles: input.roles });
+
+      // B-HIER-SUPERIOR — o poder do alvo pelas mesmas duas fontes da redefinição de senha: as permissões dos perfis
+      // dele nesta organização e as concessões individuais não revogadas (vencida ou negada ainda conta). As chaves
+      // de perfil vão CRUAS, como na senha: perfil fora do catálogo vale como administrador, em vez de sumir da conta.
+      const targetPermissionKeys = [
+        ...current.role_assignments.flatMap(({ role }) => role.role_permissions.map(({ permission }) => permission.key)),
+        ...current.permission_grants.map(({ permission }) => permission.key),
+      ];
+      assertTargetBelowActor({ actorRoles: input.actorRoles, isSelf: input.actorUserId !== undefined && input.actorUserId === input.userId, currentRoles: current.role_assignments.map(({ role }) => role.key), heldPermissionKeys: targetPermissionKeys, changesName: input.name !== undefined && input.name !== current.name, changesStatus: nextState.status !== current.status, nextRoles: input.roles });
 
       if (removesActiveTenantAdmin(currentState, nextState)) {
         // Os OUTROS administradores ATIVOS, contados num statement próprio DEPOIS da trava (nunca junto

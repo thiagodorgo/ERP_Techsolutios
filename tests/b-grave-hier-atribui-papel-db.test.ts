@@ -236,6 +236,19 @@ if (!connectionString) {
         assert.deepEqual(await Promise.all(patios.map(foto)), antes, `${rotulo}: banco intacto`);
       };
 
+      // B-HIER-SUPERIOR (D-DONO-2212-RODADA-9 item 2): a recusa por posição do alvo, com o banco intacto.
+      const recusaPosicao = async (
+        rotulo: string,
+        patios: readonly string[],
+        pedir: () => ReturnType<typeof chamar>,
+      ): Promise<void> => {
+        const antes = await Promise.all(patios.map(foto));
+        const response = await pedir();
+        assert.equal(response.status, 403, `${rotulo}: ${JSON.stringify(response.body)}`);
+        assert.equal(response.body.error?.reason, "target_not_manageable", rotulo);
+        assert.deepEqual(await Promise.all(patios.map(foto)), antes, `${rotulo}: banco intacto`);
+      };
+
       await t.test("TC-06 finance com concessao pela rota: edicao e criacao recusadas com o banco intacto", async () => {
         const { tenantId } = await patio("x");
         const actor = await atorCom(tenantId, ["finance"], "concessao");
@@ -265,9 +278,12 @@ if (!connectionString) {
         }
 
         const gestor = await pessoa(tenantId, ["manager"]);
-        const renomeado = await chamar("PATCH", `/${gestor.id}`, actor.headers, { name: "Gestor Renomeado", roles: ["manager"] });
-        assert.equal(renomeado.status, 200, "manter o perfil alto trocando o nome");
-        assert.deepEqual(await papeisDe(tenantId, gestor.id), ["manager"]);
+        await recusaPosicao("renomear quem está acima", [tenantId], () =>
+          chamar("PATCH", `/${gestor.id}`, actor.headers, { name: "Gestor Renomeado", roles: ["manager"] }),
+        );
+        const renomeado = await chamar("PATCH", `/${outro.id}`, actor.headers, { name: "Consulta Renomeada", roles: ["viewer"] });
+        assert.equal(renomeado.status, 200, "manter o perfil trocando o nome de quem está abaixo");
+        assert.deepEqual(await papeisDe(tenantId, outro.id), ["viewer"]);
       });
 
       await t.test("TC-06 dar acesso pela rota: so o gestor de unidade; os demais recusados, nada criado nos dois patios", async () => {
@@ -392,7 +408,7 @@ if (!connectionString) {
         }
       });
 
-      await t.test("TD-05 concessao individual nao da perfil pela rota, com o banco intacto, e ainda edita o nome", async () => {
+      await t.test("TD-05 concessao individual nao da perfil pela rota, com o banco intacto, e ainda edita o nome de quem esta abaixo", async () => {
         for (const papeis of [
           ["finance"],
           ["operator"],
@@ -435,7 +451,13 @@ if (!connectionString) {
             MENSAGEM_SEM_POSICAO,
           );
 
-          const renomeado = await chamar("PATCH", `/${outro.id}`, actor.headers, { name: "Outro Nome", roles: ["viewer"] });
+          const renomear = () => chamar("PATCH", `/${outro.id}`, actor.headers, { name: "Outro Nome", roles: ["viewer"] });
+          // "support" é o único da lista abaixo de "viewer" (B-HIER-SUPERIOR).
+          if (caso === "support") {
+            await recusaPosicao(`${caso} renomeia`, patios, renomear);
+            continue;
+          }
+          const renomeado = await renomear();
           assert.equal(renomeado.status, 200, `${caso}: ${JSON.stringify(renomeado.body)}`);
           assert.deepEqual(await papeisDe(x.tenantId, outro.id), ["viewer"]);
         }

@@ -1511,8 +1511,9 @@ if (!connectionString) {
     }
   });
 
-  // EMENDA B2-SOMA — a soma de perfis entra só na guarda de dar perfil; a régua dos resets não mudou.
-  test("TA-14 senha com perfil legado somado segue sem alcance: 403 e alvo intacto", async () => {
+  // D-DONO-2212-RODADA-15 item 2 (B-HIER-SUPERIOR) — o gestor de unidade com outro perfil somado redefine a senha de quem
+  // está abaixo dele; quem não é gestor de unidade segue sem alcance.
+  test("TA-14 senha com perfil legado somado: o gestor de unidade alcanca quem esta abaixo; os demais, 403 e alvo intacto", async () => {
     const h = await harness();
 
     for (const [tag, papeis] of [
@@ -1525,6 +1526,13 @@ if (!connectionString) {
       const before = await snapshot(h, org.tenantId, alvo.userId);
 
       const response = await call(h, routeOf(alvo.userId), { headers: actor.headers, body: {} });
+
+      if (tag === "ta14a") {
+        await assertAlcanceSenha(h, `TA-14 ${papeis.join("+")}`, response, [
+          { tenantId: org.tenantId, userId: alvo.userId, hashAntes: before.credential?.hash ?? null },
+        ]);
+        continue;
+      }
 
       await assertRecusaHierarquia(response, `TA-14 ${papeis.join("+")}`);
       assertSameSnapshot(await snapshot(h, org.tenantId, alvo.userId), before, `TA-14 ${papeis.join("+")}`);

@@ -202,3 +202,16 @@ test("TB-15 frase fixa do perfil nao atribuivel", async () => {
   assert.equal(feedback.message, "Você não pode dar este perfil. Peça ao administrador da organização.");
   assert.ok(!feedback.message.includes("Role is not assignable"), "não ecoa a mensagem crua do servidor");
 });
+
+test("recusa por posicao mostra a frase do administrador", async () => {
+  const { interpretUserSubmitError } = await import("../src/modules/users/users.adapter");
+
+  const feedback = interpretUserSubmitError({ status: 403, error: { reason: "target_not_manageable" } }, "update");
+
+  assert.equal(feedback.reason, "target_not_manageable");
+  assert.equal(feedback.field, undefined, "a recusa é da pessoa, não de um campo");
+  assert.equal(
+    feedback.message,
+    "Esta pessoa tem posição igual ou maior que a sua. Peça ao administrador da organização para fazer esta mudança.",
+  );
+});

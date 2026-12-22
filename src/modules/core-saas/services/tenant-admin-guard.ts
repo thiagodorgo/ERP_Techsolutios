@@ -1,5 +1,5 @@
 import { isPlatformRole, RoleNotAssignableError } from "../permissions/catalog.js";
-import { minActorRoleRank, resetTargetRank } from "../permissions/role-hierarchy.js";
+import { minActorRoleRank, minTenantRoleRank, resetTargetRank } from "../permissions/role-hierarchy.js";
 import { CoreSaasError } from "../types/core-saas.types.js";
 
 // -----------------------------------------------------------------------------------------------
@@ -104,8 +104,8 @@ const ROLE_GRANTING_ROLES = new Set<string>(["legacy_unit_manager", "legacy_unit
 // também cuida de acessos (D-DONO-2212-CINCO-NA-RECOMENDACAO item 1). Os perfis da pessoa se somam
 // (D-DONO-2212-PERFIS-SOMAM-SEM-BOTAO): a posição vem só dos perfis de gestor, e qualquer outro perfil dela não
 // aumenta nem tira. `actor.permissions` não entra: concessão individual e complemento não abrem a porta. Vale para o
-// ato de dar o perfil: papel que o alvo já tem não conta. A posição pelo melhor perfil é SÓ desta guarda; os resets
-// de senha e de 2º fator seguem com `minActorRoleRank` sobre todos os papéis. Chamada sem ator é fluxo interno de
+// ato de dar o perfil: papel que o alvo já tem não conta. Os resets de senha e de 2º fator
+// têm régua própria para quem age (`resetActorRank`). Chamada sem ator é fluxo interno de
 // plataforma (censo TB-09).
 export function assertRoleAssignmentWithinHierarchy(input: {
   readonly actorRoles: readonly string[] | undefined;
@@ -121,4 +121,36 @@ export function assertRoleAssignmentWithinHierarchy(input: {
   const actorRank = minActorRoleRank(granting);
   const refused = added.find((role) => resetTargetRank([role], []) <= actorRank);
   if (refused !== undefined) throw new RoleAboveActorError(refused);
+}
+
+function targetNotBelowActorError(): CoreSaasError {
+  return new CoreSaasError(
+    403,
+    "FORBIDDEN",
+    "target_not_manageable",
+    "Você não pode desativar, renomear nem tirar perfil de quem tem posição igual ou maior que a sua. Peça ao administrador da organização.",
+  );
+}
+
+// B-HIER-SUPERIOR (D-DONO-2212-RODADA-9 item 2) — quem não é administrador só desativa, reativa, renomeia ou tira
+// perfil de quem está ABAIXO dele. A posição de quem age é a do melhor perfil (os perfis se somam); permissão avulsa
+// não sobe a posição. A do alvo é a régua da redefinição de senha: quem cuida de acessos vale como administrador.
+// Administrador, plataforma e a própria pessoa ficam fora; reenviar tudo igual não é mudança. Trocar um perfil por
+// outro é tirar o antigo. Acrescentar perfil é assunto da guarda de cima. Chamada sem ator é fluxo interno.
+export function assertTargetBelowActor(input: {
+  readonly actorRoles: readonly string[] | undefined;
+  readonly isSelf: boolean;
+  readonly currentRoles: readonly string[];
+  readonly heldPermissionKeys: readonly string[];
+  readonly changesName: boolean;
+  readonly changesStatus: boolean;
+  readonly nextRoles: readonly string[] | undefined;
+}): void {
+  const { nextRoles } = input;
+  if (input.actorRoles === undefined || input.isSelf) return;
+  if (actorAssignsTenantAdmin(input.actorRoles)) return; // HIER-SUP:administrador
+  const removesRole = nextRoles !== undefined && input.currentRoles.some((role) => !nextRoles.includes(role)); // HIER-SUP:tira
+  if (!input.changesName && !input.changesStatus && !removesRole) return; // HIER-SUP:sem-mudanca
+  const actorRank = minTenantRoleRank(input.actorRoles); // HIER-SUP:ator
+  if (resetTargetRank(input.currentRoles, input.heldPermissionKeys) <= actorRank) throw targetNotBelowActorError(); // HIER-SUP:compara
 }
