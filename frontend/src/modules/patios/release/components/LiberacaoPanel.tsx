@@ -109,6 +109,8 @@ function ProcessReleasePanel({
   const canTransition = can("impound:transition");
   const canProcess = can("release:process");
   const canApprove = can("release:approve");
+  // Decisão do dono: o operador de pátio não vê valores na tela (só no termo).
+  const canSeeAmounts = can("charging:read");
   const canReadPersonal = can("parties:read_personal");
   const canSettle = can("charging:settle") && can("screen:impound_settlement");
   const canSeeOnlinePayment = can("impound_payments:read") && can("screen:impound_online_payment");
@@ -327,7 +329,7 @@ function ProcessReleasePanel({
         {stage === "completed" ? (
           <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
             <p style={subtitle}>Restituição definitiva concluída{release?.releasedAt ? ` em ${formatDateTime(release.releasedAt)}` : ""}.</p>
-            {release?.settledTotal != null ? (
+            {canSeeAmounts && release?.settledTotal != null ? (
               <p style={{ fontSize: 13, color: "#166534", margin: 0 }}>Total quitado: {formatMoney(release.settledTotal, statement?.currency ?? "BRL")}.</p>
             ) : null}
             {fiscalTrigger ?? null}

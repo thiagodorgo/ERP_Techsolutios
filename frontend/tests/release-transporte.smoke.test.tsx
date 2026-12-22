@@ -495,3 +495,13 @@ test("T-15 queda momentânea na atualização automática avisa e não apaga o q
   assert.equal(propsOf(byId(view.container, "release-contact-recipientNumber")).value, "777");
   await view.unmount();
 });
+
+test("T-15 'Total quitado' só aparece para quem consulta valores", async () => {
+  for (const [permissions, visible] of [[OPERATOR, false], [[...OPERATOR, "charging:read"], true]] as const) {
+    serve({ status: "COMPLETED", releasedAt: "2026-12-22T13:00:00.000Z", settledTotal: "150.00" });
+    const view = await mount(permissions, { process: { status: "RELEASED" } });
+    assert.match(text(view.container), /Restituição definitiva concluída/);
+    assert.equal(/Total quitado|150,00/.test(text(view.container)), visible);
+    await view.unmount();
+  }
+});
