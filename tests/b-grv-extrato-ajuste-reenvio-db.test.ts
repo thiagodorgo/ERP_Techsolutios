@@ -6,6 +6,7 @@ import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import test, { after, before } from "node:test";
 
+import type { InMemoryCoreSaasStore } from "../src/modules/core-saas/store/core-saas.store.js";
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { ensurePermission } from "./helpers/db-permissions.js";
 import {
@@ -50,6 +51,7 @@ if (!connectionString) {
   let admin: any;
   let role: EphemeralRole | undefined;
   let server: Server | undefined;
+  let memStore: InMemoryCoreSaasStore | undefined;
   let baseUrl = "";
   let a: Org;
   let b: Org;
@@ -178,6 +180,8 @@ if (!connectionString) {
   async function seedOrg(label: string): Promise<Org> {
     const slug = `extrato-reenvio-${label}-${randomUUID().slice(0, 8)}`;
     const tenantId = await one(`INSERT INTO tenants (name, slug, modules) VALUES ($1, $1, ARRAY['finance']) RETURNING id`, slug);
+    // O portão de módulos lê a organização pelo serviço em memória injetado no app: o INSERT no banco, sozinho, não o satisfaz.
+    memStore!.saveTenant({ id: tenantId, name: slug, status: "active", modules: ["finance"], createdAt: new Date() });
     // Papel da organização SEM permissão nenhuma: tudo o que o ator pode vem da concessão nominal dele.
     const roleId = await one(`INSERT INTO roles (tenant_id, key, name, scope) VALUES ($1::uuid, 'finance', 'Financeiro', 'tenant') RETURNING id`, tenantId);
     return { tenantId, author: await seedActor(tenantId, roleId, "Autor"), other: await seedActor(tenantId, roleId, "Outra pessoa") };
@@ -225,7 +229,8 @@ if (!connectionString) {
       import("../src/modules/core-saas/store/core-saas.store.js"),
     ]);
     (envModule.env as unknown as { CORE_SAAS_PERSISTENCE: string }).CORE_SAAS_PERSISTENCE = "prisma";
-    server = createApp(new MemoryCoreSaasAdapter(new CoreSaasRegistry(new InMemoryCoreSaasStore()))).listen(0, "127.0.0.1");
+    memStore = new InMemoryCoreSaasStore();
+    server = createApp(new MemoryCoreSaasAdapter(new CoreSaasRegistry(memStore))).listen(0, "127.0.0.1");
     await new Promise<void>((resolve) => server!.once("listening", resolve));
     baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
     a = await seedOrg("a");
