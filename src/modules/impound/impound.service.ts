@@ -72,6 +72,7 @@ import {
   parseInspectionReviewQuery,
   type InspectionReviewResult,
 } from "./impound.inspection-review.js";
+import { impoundOpenRequestHash, type OpenRequestParsers } from "./impound.open-request.js";
 import { runEntryCorrection } from "./impound-entry-correction.js";
 import {
   createDefaultEntryOptionReaders,
@@ -94,6 +95,7 @@ import type {
   EntryChargeDraft,
   EntryPricingContext,
   ImpoundActorContext,
+  ImpoundOpenAction,
   ImpoundProcess,
   ImpoundProcessDetail,
   ImpoundProcessExitResult,
@@ -472,6 +474,31 @@ function parseEntryChargeItems(value: unknown): ParsedEntryChargeItem[] {
   return items;
 }
 
+// B-GRV-PROCESSO-ENTRADA-REENVIO — os validadores deste arquivo que a impressão digital do pedido reusa.
+const OPEN_REQUEST_PARSERS: OpenRequestParsers = {
+  enteredAt: parseDeclaredEntryDate,
+  chargeItems: parseEntryChargeItems,
+  postalCode: optionalPostalCode,
+  state: optionalState,
+  ibge: optionalIbge,
+};
+const OPEN_SAME_PLATE_MAX = 5;
+
+function canSeeOpenedProcess(scope: EffectiveUserAccessScope, process: ImpoundProcess): boolean {
+  return canAccessScopedResource(scope, { yardId: process.yardId, authorityId: process.profileId });
+}
+
+function openActionConflictError(processId?: string): ImpoundError {
+  return new ImpoundError(
+    409,
+    "IMPOUND_CONFLICT",
+    "client_action_conflict",
+    "Este envio já abriu um processo, com outros dados.",
+    undefined,
+    processId === undefined ? undefined : { processId },
+  );
+}
+
 export class ImpoundService {
   // occupancy é OPCIONAL: em PR-05 assignSpot é exercitado por teste com o OccupancyService de memória; o wire
   // HTTP (autoridade/impound dirige a alocação) é PR-06.
@@ -784,6 +811,61 @@ export class ImpoundService {
   }
 
   async create(actor: ImpoundActorContext, body: RawRecord): Promise<ImpoundProcess> {
+    return (await this.openOrReplay(actor, body)).process;
+  }
+
+  // B-GRV-PROCESSO-ENTRADA-REENVIO — o mesmo envio devolve o processo que ele já abriu (`replayed`), sem gravar nada. A
+  // identificação e o recorte de pátio vêm antes da chave. A corrida é decidida pelo índice único do banco: a transação
+  // do perdedor se desfaz inteira e ele relê. Qualquer recusa relê a chave: tarifa mudada ou autorização vencida depois do
+  // primeiro envio não transformam a repetição em erro.
+  async openOrReplay(actor: ImpoundActorContext, body: RawRecord): Promise<{ readonly process: ImpoundProcess; readonly replayed: boolean }> {
+    const opening = await this.resolveOpening(actor, body);
+    const openActionId = parseOptionalUuid(body.client_action_id ?? body.clientActionId, "clientActionId")?.toLowerCase();
+    const key = openActionId === undefined ? undefined : { openActionId, openRequestHash: impoundOpenRequestHash(body, OPEN_REQUEST_PARSERS) };
+    if (key !== undefined) {
+      const known = await this.findOpenReplay(actor, opening.scope, key);
+      if (known !== undefined) return { process: known, replayed: true };
+    }
+    try {
+      return { process: await this.createOnce(actor, body, opening, key), replayed: false };
+    } catch (error) {
+      const late = key === undefined ? undefined : await this.findOpenReplay(actor, opening.scope, key);
+      if (late === undefined) throw error;
+      return { process: late, replayed: true };
+    }
+  }
+
+  // A chave só devolve o processo ao MESMO autor, com o MESMO pedido e com o pátio ainda ao alcance. Fora disso, 409; o
+  // número do processo só vai a quem o abriu e ainda o vê.
+  private async findOpenReplay(actor: ImpoundActorContext, scope: EffectiveUserAccessScope, key: ImpoundOpenAction): Promise<ImpoundProcess | undefined> {
+    const found = await this.repository.findProcessByOpenAction(actor.tenantId, key.openActionId);
+    if (found === undefined) return undefined;
+    if (found.createdBy !== actor.userId) throw openActionConflictError();
+    if (!canSeeOpenedProcess(scope, found)) throw openActionConflictError();
+    if (found.openRequestHash !== key.openRequestHash) throw openActionConflictError(found.id);
+    return this.withEntryBranchNames(actor.tenantId, found);
+  }
+
+  // Aviso, nunca trava: a reentrada da mesma placa é legítima e quem chama confirma. Só cita processo que a pessoa vê.
+  private async assertNoOpenSamePlate(actor: ImpoundActorContext, scope: EffectiveUserAccessScope, yardId: string, vehiclePlate: string | undefined): Promise<void> {
+    if (!vehiclePlate) return;
+    const open = await this.repository.findOpenProcessesByPlate(actor.tenantId, yardId, vehiclePlate);
+    if (open.length === 0) return;
+    const processes = open
+      .filter((process) => canSeeOpenedProcess(scope, process))
+      .slice(0, OPEN_SAME_PLATE_MAX)
+      .map((process) => ({ id: process.id, status: process.status, openedAt: process.createdAt.toISOString() }));
+    throw new ImpoundError(
+      409,
+      "IMPOUND_CONFLICT",
+      "open_process_same_plate",
+      "Já existe processo aberto desta placa neste pátio.",
+      undefined,
+      processes.length > 0 ? { processes } : undefined,
+    );
+  }
+
+  private async resolveOpening(actor: ImpoundActorContext, body: RawRecord) {
     const vehicleUnidentified = readOptionalBoolean(body.vehicle_unidentified ?? body.vehicleUnidentified) ?? false;
     const vehiclePlate = parsePlate(body.vehicle_plate ?? body.vehiclePlate);
     const vehicleChassis = parseChassis(body.vehicle_chassis ?? body.vehicleChassis);
@@ -800,6 +882,18 @@ export class ImpoundService {
     if (!canAccessScopedResource(scope, { yardId, authorityId: profileId })) {
       throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
     }
+    return { vehicleUnidentified, vehiclePlate, vehicleChassis, vehicleRenavam, unidentifiedReason, profileId, scope, yardId };
+  }
+
+  private async createOnce(
+    actor: ImpoundActorContext,
+    body: RawRecord,
+    opening: Awaited<ReturnType<ImpoundService["resolveOpening"]>>,
+    openAction: ImpoundOpenAction | undefined,
+  ): Promise<ImpoundProcess> {
+    const { vehicleUnidentified, vehiclePlate, vehicleChassis, vehicleRenavam, unidentifiedReason, profileId, scope, yardId } = opening;
+    const warnOpenProcess = readOptionalBoolean(body.warn_open_process ?? body.warnOpenProcess) ?? false;
+    const confirmOpenProcess = readOptionalBoolean(body.confirm_open_process ?? body.confirmOpenProcess) ?? false;
     const branchId = await this.resolveEntryBranchId(actor.tenantId, body, scope, yardId);
     const uopId = await this.resolveEntryUopId(actor.tenantId, body, yardId);
 
@@ -828,6 +922,7 @@ export class ImpoundService {
       date: entryDate.declaredAt ?? now,
     });
     const financeira = await this.resolveOptionalFinancialInstitution(actor.tenantId, body.financial_institution_id ?? body.financialInstitutionId);
+    if (warnOpenProcess && !confirmOpenProcess) await this.assertNoOpenSamePlate(actor, scope, yardId, vehiclePlate);
     const created = await this.repository.createProcess({
       tenantId: actor.tenantId,
       vehiclePlate,
@@ -875,6 +970,7 @@ export class ImpoundService {
       updatedBy: actor.userId,
       declaredEnteredAt: entryDate.declaredAt,
       charges: charges.length > 0 ? charges : undefined,
+      openAction,
       // Evento de abertura da cadeia (I2): STATUS_CHANGE null→IN_REMOVAL. A chave `entryDate` só existe quando há
       // data declarada (§3.2.7): o hash dos processos sem declaração não muda.
       openingEvent: {

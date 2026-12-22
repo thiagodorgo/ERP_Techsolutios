@@ -572,6 +572,8 @@ export function ProcessosPage() {
       {modalOpen ? (
         <NovoProcessoModal
           context={context}
+          userId={session?.user?.id}
+          onOpenProcess={(processId) => navigate(`/patios/processos/${encodeURIComponent(processId)}`)}
           onClose={() => setModalOpen(false)}
           onCreated={(created, warnings) => {
             setModalOpen(false);

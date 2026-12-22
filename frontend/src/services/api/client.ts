@@ -8,6 +8,9 @@ import { currentPage, reportScreenRefusal } from "./screen-refusal";
  * ESTÁVEL do backend ({ error: { code, reason, message } } — core-saas/routes/http.ts sendRouteError),
  * extraídos de forma ADITIVA: opcionais, a `safeMessage` genérica permanece para todos os callers.
  */
+// B-GRV-PROCESSO-ENTRADA-REENVIO — processo de custódia que um 409 da abertura aponta. Só identificador, situação e data.
+export type ApiErrorProcess = { readonly id: string; readonly status?: string; readonly openedAt?: string };
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -17,6 +20,7 @@ export class ApiError extends Error {
     // B-LEG-M12-12b — campo que o servidor apontou na recusa (ex.: "vehicleModel"); só identificador, nunca texto livre.
     readonly field?: string,
     readonly details?: { readonly itemIndex: number; readonly serviceCatalogId?: string },
+    readonly processes?: readonly ApiErrorProcess[],
   ) {
     super(safeMessage);
     this.name = "ApiError";
@@ -40,11 +44,11 @@ function safeMessageFor(status: number, reason?: string): string {
  * code/reason (comportamento idêntico ao anterior). Consome o body só no caminho de erro (já vamos lançar).
  */
 async function buildApiError(response: Response, call: { readonly method: string; readonly path: string; readonly page: string }): Promise<ApiError> {
-  const { code, reason, field, details } = await readErrorEnvelope(response);
+  const { code, reason, field, details, processes } = await readErrorEnvelope(response);
   if (response.status === 403 && reason === SCREEN_REFUSED) {
     reportScreenRefusal(call);
   }
-  return new ApiError(response.status, safeMessageFor(response.status, reason), code, reason, field, details);
+  return new ApiError(response.status, safeMessageFor(response.status, reason), code, reason, field, details, processes);
 }
 
 const FIELD_NAME = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
@@ -62,11 +66,38 @@ function readEntryItemDetails(value: unknown): { itemIndex: number; serviceCatal
     : { itemIndex: record.itemIndex, serviceCatalogId: record.serviceCatalogId as string };
 }
 
+// As situações que o servidor conhece (IMPOUND_STATUSES). Fora da lista, o processo citado cai fora.
+const PROCESS_STATUSES = new Set([
+  "IN_REMOVAL", "RECEPTION", "ACTIVE_CUSTODY", "RELEASE_IN_PROGRESS", "RELEASED_FOR_REPAIR", "RELEASED", "AUCTION_ELIGIBLE",
+  "AUCTION_PREP", "LOTTED", "AUCTIONED", "AUCTION_CLOSED", "DIRECT_RECYCLING", "JUDICIAL_HOLD", "TRANSFERRED_OUT",
+  "RELEASED_BY_COURT", "CLOSED", "CANCELLED",
+]);
+const ERROR_PROCESSES_MAX = 5;
+
+// Só os dois 409 da abertura do processo; cada item é remontado campo a campo, então nada além do previsto passa.
+function readErrorProcesses(status: number, reason: unknown, details: unknown): readonly ApiErrorProcess[] | undefined {
+  if (status !== 409 || !details || typeof details !== "object") return undefined;
+  const { processId, processes } = details as { processId?: unknown; processes?: unknown };
+  if (reason === "client_action_conflict") {
+    return typeof processId === "string" && UUID.test(processId) ? [{ id: processId }] : undefined;
+  }
+  if (reason !== "open_process_same_plate" || !Array.isArray(processes)) return undefined;
+  const items = processes.flatMap((item: unknown): ApiErrorProcess[] => {
+    const { id, status: situation, openedAt } = (item ?? {}) as { id?: unknown; status?: unknown; openedAt?: unknown };
+    if (typeof id !== "string" || !UUID.test(id) || typeof situation !== "string" || !PROCESS_STATUSES.has(situation)) return [];
+    const opened = typeof openedAt === "string" ? new Date(openedAt) : undefined;
+    if (!opened || Number.isNaN(opened.getTime())) return [];
+    return [{ id, status: situation, openedAt: opened.toISOString() }];
+  });
+  return items.length > 0 ? items.slice(0, ERROR_PROCESSES_MAX) : undefined;
+}
+
 async function readErrorEnvelope(response: Response): Promise<{
   code?: string;
   reason?: string;
   field?: string;
   details?: { readonly itemIndex: number; readonly serviceCatalogId?: string };
+  processes?: readonly ApiErrorProcess[];
 }> {
   try {
     const body: unknown = await response.json();
@@ -84,6 +115,7 @@ async function readErrorEnvelope(response: Response): Promise<{
           reason: typeof reason === "string" ? reason : undefined,
           field: typeof field === "string" && FIELD_NAME.test(field) ? field : undefined,
           details: readEntryItemDetails(envelope.details),
+          processes: readErrorProcesses(response.status, reason, details),
         };
       }
     }

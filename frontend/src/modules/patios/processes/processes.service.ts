@@ -429,6 +429,9 @@ export function buildProcessCreateBody(payload: ProcessCreatePayload): Record<st
     profile_id: payload.profileId,
     origin_authority: payload.originAuthority.trim(),
   };
+  // B-GRV-PROCESSO-ENTRADA-REENVIO — com a chave, o reenvio devolve o mesmo processo; e a tela pede o aviso de placa aberta.
+  if (payload.actionId) Object.assign(body, { client_action_id: payload.actionId, warn_open_process: true });
+  if (payload.confirmOpenProcess) body.confirm_open_process = true;
   if (payload.yardId) body.yard_id = payload.yardId;
   if (payload.branchId) body.branch_id = payload.branchId;
   if (payload.uopId) body.uop_id = payload.uopId;
