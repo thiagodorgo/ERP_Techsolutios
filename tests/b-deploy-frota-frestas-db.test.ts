@@ -1,0 +1,389 @@
+import "dotenv/config";
+
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { mkdtemp, rm } from "node:fs/promises";
+import type { Server } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test, { after, before } from "node:test";
+
+import { closeServer, createEphemeralRole, getBaseUrl, requestJson, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { ensurePermission } from "./helpers/db-permissions.js";
+import { sweepTenant } from "./helpers/sweep-tenant.js";
+import { completarSegundoFator } from "./helpers/users-seg-desativado-sessao.js";
+
+// B-DEPLOY-ACESSOS-INICIAIS · F7 (CA-26, CA-27) — aviso e anexo da Frota só para quem tem a tela da Frota liberada.
+//
+// Tudo pela rede, com SESSÃO DE VERDADE: pessoa com senha no banco, `POST /auth/login`, token no pedido, o aplicativo de
+// produção e um papel de banco NOSUPERUSER NOBYPASSRLS. O perfil é o do catálogo e lê multa, seguro, dano e manutenção; a
+// tela só vem da liberação individual (`user_permission_grants`). Nada depende da semente.
+
+const connectionString = process.env.DATABASE_URL;
+
+const TYPES = [
+  { entityType: "damage", screen: "screen:fleet.damages" },
+  { entityType: "fine", screen: "screen:fleet.fines" },
+  { entityType: "insurance_policy", screen: "screen:fleet.insurance" },
+  { entityType: "maintenance_order", screen: "screen:fleet.maintenance" },
+] as const;
+const SCREENS = TYPES.map((item) => item.screen);
+const FLEET_SOURCES = ["fine", "insurance_policy", "maintenance_order", "maintenance_item"] as const;
+
+const ROLE_PERMISSIONS = [
+  "notifications:read",
+  "notifications:update",
+  ...["damages", "fines", "insurance_policies", "maintenance_orders"].flatMap((area) => [`${area}:read`, `${area}:create`, `${area}:update`]),
+  "impound:read",
+  "impound:create",
+  "impound:update",
+  "impound:notify",
+  "legacy_archive:read_people",
+];
+
+const PDF = Buffer.from("%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n", "latin1");
+
+type LoginReply = Awaited<ReturnType<typeof requestJson>>;
+type Person = { readonly userId: string; readonly token: string };
+type Reply = { readonly status: number; readonly body: Record<string, any>; readonly text: string };
+type Org = {
+  readonly tenantId: string;
+  readonly vehicleId: string;
+  readonly entities: Readonly<Record<string, string>>;
+  readonly person: (name: string, role: "manager" | "tenant_admin", screens?: readonly string[]) => Promise<Person>;
+};
+
+if (!connectionString) {
+  test("T-26 e T-27 (avisos e anexos da Frota) exigem DATABASE_URL", { skip: "PostgreSQL migrado necessário" });
+} else {
+  let admin: any;
+  let role: EphemeralRole | undefined;
+  let server: Server | undefined;
+  let startApp: () => Server;
+  let storageDir = "";
+  let baseUrl = "";
+  const tenantIds: string[] = [];
+  let on: Org;
+  let off: Org;
+
+  const rows = async (sql: string, ...params: unknown[]): Promise<Array<Record<string, any>>> => admin.$queryRawUnsafe(sql, ...params);
+  const one = async (sql: string, ...params: unknown[]): Promise<string> => (await rows(`${sql} RETURNING id::text`, ...params))[0]!.id;
+
+  async function call(person: Person, method: string, path: string, body?: FormData): Promise<Reply> {
+    const response = await fetch(`${baseUrl}/api/v1${path}`, { method, headers: { authorization: `Bearer ${person.token}` }, body });
+    const text = await response.text();
+    let parsed: Record<string, any> = {};
+    try {
+      parsed = text ? JSON.parse(text) : {};
+    } catch {
+      // O download devolve o arquivo, não JSON.
+    }
+    return { status: response.status, body: parsed, text };
+  }
+
+  async function grant(tenantId: string, userId: string, key: string, effect: "allow" | "deny" = "allow", expired = false): Promise<void> {
+    const permission = await ensurePermission(admin, key);
+    await admin.$executeRawUnsafe(
+      `INSERT INTO user_permission_grants (tenant_id, user_id, permission_id, effect, starts_at, expires_at, reason, created_by, updated_by)
+       VALUES ($1::uuid, $2::uuid, $3::uuid, $4, now() - interval '2 hours', now() + CASE WHEN $5 THEN interval '-1 hour' ELSE interval '1 year' END, 'Arranjo do teste', $2::uuid, $2::uuid)`,
+      tenantId,
+      userId,
+      permission.id,
+      effect,
+      expired,
+    );
+  }
+
+  /**
+   * Login de verdade. O freio de tentativas é por endereço e por instância do aplicativo; aqui dezenas de pessoas entram do
+   * mesmo endereço, então cada uma entra por uma instância própria do MESMO aplicativo (o freio continua ligado).
+   */
+  async function signIn(tenantId: string, email: string, password: string): Promise<string> {
+    const door = startApp();
+    try {
+      const doorUrl = await getBaseUrl(door);
+      let login: LoginReply = await requestJson(doorUrl, "/api/v1/auth/login", { method: "POST", body: { tenantId, email, password } });
+      // Perfil de gestão é obrigado ao segundo fator: o teste faz o cadastro e o código, como a pessoa faria.
+      if (login.status === 401 && login.body.error?.code === "MFA_ENROLLMENT_REQUIRED") {
+        login = (await completarSegundoFator(doorUrl, email, login.body.error as { code: string; challenge_token?: string })) as LoginReply;
+      }
+      assert.equal(login.status, 200, JSON.stringify(login.body));
+      return String((login.body.data as { access_token?: string }).access_token);
+    } finally {
+      door.closeAllConnections();
+      await closeServer(door);
+    }
+  }
+
+  async function seedOrg(label: string, modules: readonly string[]): Promise<Org> {
+    const { LocalAuthCredentialRepository, LocalAuthCredentialService } = await import("../src/modules/auth/index.js");
+    const { getRolePermissions } = await import("../src/modules/core-saas/permissions/catalog.js");
+    const slug = `frota-frestas-${label}-${randomUUID().slice(0, 8)}`;
+    const tenantId = await one("INSERT INTO tenants (name, slug, modules) VALUES ($1, $1, $2::text[])", slug, modules);
+    tenantIds.push(tenantId);
+
+    const roleIds: Record<string, string> = {};
+    for (const key of ["manager", "tenant_admin"] as const) {
+      roleIds[key] = await one("INSERT INTO roles (tenant_id, key, name, scope) VALUES ($1::uuid, $2, $2, 'tenant')", tenantId, key);
+      const fromCatalog = getRolePermissions(key) as readonly string[];
+      for (const screen of SCREENS) assert.ok(!fromCatalog.includes(screen), `${key} não pode ter ${screen} pelo papel`);
+      for (const permissionKey of ROLE_PERMISSIONS) {
+        const permission = await ensurePermission(admin, permissionKey);
+        await admin.$executeRawUnsafe("INSERT INTO role_permissions (role_id, permission_id) VALUES ($1::uuid, $2::uuid)", roleIds[key], permission.id);
+      }
+    }
+
+    const vehicleId = await one("INSERT INTO vehicles (tenant_id, plate, model, type, year) VALUES ($1::uuid, $2, 'Guincho', 'PESADO', 2020)", tenantId, `T${slug.slice(-7)}`);
+    const entities = {
+      damage: await one("INSERT INTO damages (tenant_id, vehicle_id, data, gravidade, descricao, discount_status) VALUES ($1::uuid, $2::uuid, now(), 'leve', 'Risco na porta', 'no_driver')", tenantId, vehicleId),
+      fine: await one("INSERT INTO fines (tenant_id, vehicle_id, numero_auto, data_infracao, orgao, valor, prazo_pagamento) VALUES ($1::uuid, $2::uuid, 'AUTO-SIGILO', now() - interval '20 days', 'DER', 100, now() + interval '3 days')", tenantId, vehicleId),
+      insurance_policy: await one("INSERT INTO insurance_policies (tenant_id, vehicle_id, seguradora, numero_apolice, vigencia_inicio, vigencia_fim, valor) VALUES ($1::uuid, $2::uuid, 'Seguradora', 'APOLICE-SIGILO', now() - interval '300 days', now() + interval '5 days', 1000)", tenantId, vehicleId),
+      maintenance_order: await one("INSERT INTO maintenance_orders (tenant_id, vehicle_id, type, status, scheduled_for, description) VALUES ($1::uuid, $2::uuid, 'preventiva', 'agendada', now() + interval '3 days', 'Revisão')", tenantId, vehicleId),
+    };
+
+    const credentials = new LocalAuthCredentialService(new LocalAuthCredentialRepository(admin), {
+      findByIdForTenant: (userId: string, tenant: string) =>
+        admin.user.findFirst({ where: { id: userId, tenant_id: tenant }, select: { id: true, tenant_id: true, email: true } }),
+    });
+
+    const person: Org["person"] = async (name, roleKey, screens = []) => {
+      const email = `frota-frestas-${randomUUID()}@example.invalid`;
+      const password = `Senha-${randomUUID()}`;
+      const userId = await one("INSERT INTO users (tenant_id, name, email, status) VALUES ($1::uuid, $2, $3, 'active')", tenantId, name, email);
+      await admin.userRoleAssignment.create({ data: { tenant_id: tenantId, user_id: userId, role_id: roleIds[roleKey] } });
+      await one("INSERT INTO user_access_scopes (tenant_id, user_id, scope_type, created_by, updated_by) VALUES ($1::uuid, $2::uuid, 'ORGANIZATION', $2::uuid, $2::uuid)", tenantId, userId);
+      await credentials.createCredentialForUser({ tenant_id: tenantId, user_id: userId, email, password });
+      for (const screen of screens) await grant(tenantId, userId, screen);
+      return { userId, token: await signIn(tenantId, email, password) };
+    };
+
+    return { tenantId, vehicleId, entities, person };
+  }
+
+  /** Aviso gravado antes desta regra existir: direto na tabela, com a idade pedida em minutos. */
+  const oldNotice = (org: Org, person: Person, sourceType: string | null, minutes: number, message = "Aviso comum") =>
+    one(
+      `INSERT INTO notifications (tenant_id, recipient_user_id, type, title, message, source_type, metadata, created_at)
+       VALUES ($1::uuid, $2::uuid, 'antigo', 'Aviso', $3, $4, '{}'::jsonb, now() - ($5 || ' minutes')::interval)`,
+      org.tenantId,
+      person.userId,
+      message,
+      sourceType,
+      String(minutes),
+    );
+
+  const listed = async (person: Person, query = ""): Promise<string[]> => {
+    const reply = await call(person, "GET", `/notifications${query}`);
+    assert.equal(reply.status, 200, reply.text);
+    assert.ok(!reply.text.includes("SIGILO"), `a resposta traz dado da Frota: ${reply.text.slice(0, 300)}`);
+    return (reply.body.data as Array<{ id: string }>).map((item) => item.id);
+  };
+  const unread = async (person: Person): Promise<number> => (await call(person, "GET", "/notifications/unread-count")).body.data.count;
+  const storedSources = async (person: Person): Promise<string[]> =>
+    (await rows("SELECT DISTINCT source_type AS s FROM notifications WHERE recipient_user_id = $1::uuid ORDER BY 1", person.userId)).map((row) => row.s);
+
+  before(async () => {
+    const { createPrismaClient } = await import("../src/database/pg-connection.js");
+    admin = createPrismaClient(connectionString);
+    role = await createEphemeralRole(admin, connectionString);
+    const [posture] = await rows("SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = $1", role.roleName);
+    assert.deepEqual(posture, { rolsuper: false, rolbypassrls: false });
+
+    storageDir = await mkdtemp(join(tmpdir(), "frota-frestas-"));
+    process.env.CHECKLIST_STORAGE_PROVIDER = "local";
+    process.env.CHECKLIST_STORAGE_LOCAL_DIR = storageDir;
+    process.env.EVIDENCE_SCANNER = "noop";
+    process.env.CORE_SAAS_PERSISTENCE = "prisma";
+    process.env.LOG_LEVEL = "silent";
+    process.env.JWT_SECRET ||= "dev-only-change-me";
+    process.env.JWT_EXPIRES_IN = "15m";
+    (globalThis as { prisma?: unknown }).prisma = role.client;
+
+    const [{ createApp }, { PrismaCoreSaasService }, { PrismaCoreSaasStore }] = await Promise.all([
+      import("../src/app.js"),
+      import("../src/modules/core-saas/services/prisma-core-saas.service.js"),
+      import("../src/modules/core-saas/store/prisma-core-saas.store.js"),
+    ]);
+    const client = role.client;
+    startApp = () => createApp(new PrismaCoreSaasService(new PrismaCoreSaasStore(client), client)).listen(0, "127.0.0.1");
+    server = startApp();
+    baseUrl = await getBaseUrl(server);
+    on = await seedOrg("ligada", ["vehicles", "notifications", "patios"]);
+    off = await seedOrg("desligada", ["notifications", "patios"]);
+  });
+
+  after(async () => {
+    if (server) await closeServer(server);
+    const { drainCloudUsageBestEffortForTests } = await import("../src/modules/cloud-usage/cloud-usage.service.js");
+    await drainCloudUsageBestEffortForTests();
+    for (const tenantId of tenantIds) {
+      const roleIds = (await rows("SELECT id::text FROM roles WHERE tenant_id = $1::uuid", tenantId)).map((row) => row.id as string);
+      const identities = (await rows("SELECT DISTINCT identity_id::text AS id FROM auth_identity_links WHERE tenant_id = $1::uuid", tenantId)).map((row) => row.id as string);
+      await admin.$transaction(
+        async (tx: any) => {
+          await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
+          await sweepTenant(tx, tenantId, roleIds);
+          await tx.$executeRawUnsafe("DELETE FROM auth_identities WHERE id = ANY($1::uuid[])", identities);
+        },
+        { timeout: 60_000 },
+      );
+    }
+    delete (globalThis as { prisma?: unknown }).prisma;
+    await role?.drop();
+    await admin?.$disconnect();
+    if (storageDir) await rm(storageDir, { recursive: true, force: true });
+  });
+
+  test("T-26 aviso da Frota só aparece com a tela liberada", async (t) => {
+    const manager = await on.person("Gestor sem liberação", "manager");
+    const visible = [await oldNotice(on, manager, null, 60), await oldNotice(on, manager, "checklist_run", 50)];
+    const hidden: string[] = [];
+    // Mais novos que os visíveis: com limite pequeno, ocupariam a página inteira se o recorte viesse depois da consulta.
+    for (const [index, source] of FLEET_SOURCES.entries()) hidden.push(await oldNotice(on, manager, source, 10 + index, `Dado SIGILO ${source}`));
+
+    await t.test("lista, filtro por origem, limite e contagem", async () => {
+      assert.deepEqual((await listed(manager)).sort(), [...visible].sort());
+      for (const source of FLEET_SOURCES) assert.deepEqual(await listed(manager, `?sourceType=${source}`), [], source);
+      assert.deepEqual((await listed(manager, "?limit=2")).sort(), [...visible].sort());
+      assert.equal(await unread(manager), 2);
+    });
+
+    await t.test("ler e arquivar pelo código respondem como aviso que não existe", async () => {
+      for (const action of ["read", "archive"]) {
+        const missing = await call(manager, "POST", `/notifications/${randomUUID()}/${action}`);
+        assert.equal(missing.status, 404);
+        for (const id of hidden) {
+          const reply = await call(manager, "POST", `/notifications/${id}/${action}`);
+          assert.equal(reply.status, 404, `${action} ${reply.text}`);
+          assert.deepEqual(reply.body, missing.body);
+        }
+      }
+    });
+
+    await t.test("ler todos não alcança o aviso escondido", async () => {
+      assert.equal((await call(manager, "POST", "/notifications/read-all")).body.data.updated, 2);
+      const stored = await rows("SELECT status FROM notifications WHERE id = ANY($1::uuid[])", hidden);
+      assert.deepEqual(stored.map((row) => row.status), ["unread", "unread", "unread", "unread"]);
+    });
+
+    await t.test("o disparo só grava para quem tem a tela, e o total não conta o que a pessoa não vê", async () => {
+      const fresh = await on.person("Gestor novo", "manager");
+      const orgAdmin = await on.person("Administrador", "tenant_admin");
+      const onlyFines = await on.person("Gestor com Multas", "manager", ["screen:fleet.fines"]);
+      const everything = await on.person("Gestor com tudo", "manager", SCREENS);
+      const denied = await on.person("Gestor com negação", "manager", SCREENS);
+      for (const screen of SCREENS) await grant(on.tenantId, denied.userId, screen, "deny");
+      const expired = await on.person("Gestor com liberação vencida", "manager");
+      for (const screen of SCREENS) await grant(on.tenantId, expired.userId, screen, "allow", true);
+
+      const run = await call(fresh, "POST", "/notifications/fleet-alerts/run");
+      assert.equal(run.status, 200, run.text);
+      const { maintenance, fines, insurance } = run.body.data;
+      assert.deepEqual({ maintenance, fines, insurance }, { maintenance: 0, fines: 0, insurance: 0 });
+      for (const person of [fresh, orgAdmin, denied, expired]) assert.deepEqual(await storedSources(person), []);
+      assert.deepEqual(await storedSources(onlyFines), ["fine"]);
+      assert.deepEqual(await storedSources(everything), ["fine", "insurance_policy", "maintenance_order"]);
+      assert.equal(await unread(orgAdmin), 0);
+
+      const seen = (await call(everything, "GET", "/notifications")).text;
+      assert.ok(seen.includes("APOLICE-SIGILO") && seen.includes("AUTO-SIGILO"), "com a tela liberada, o aviso continua completo");
+      const total = (await call(everything, "POST", "/notifications/fleet-alerts/run")).body.data;
+      assert.ok(total.fines > 0 && total.insurance > 0 && total.maintenance > 0, JSON.stringify(total));
+    });
+
+    await t.test("liberar Multas mostra só multas; revogar esconde de novo", async () => {
+      await grant(on.tenantId, manager.userId, "screen:fleet.fines");
+      const withFines = (await call(manager, "GET", "/notifications")).body.data as Array<{ id: string }>;
+      assert.deepEqual(withFines.map((item) => item.id).sort(), [...visible, hidden[0]!].sort());
+      assert.equal(await unread(manager), 1);
+      assert.equal((await call(manager, "POST", `/notifications/${hidden[0]}/read`)).status, 200);
+
+      await admin.$executeRawUnsafe("UPDATE user_permission_grants SET revoked_at = now() WHERE user_id = $1::uuid", manager.userId);
+      assert.deepEqual((await listed(manager)).sort(), [...visible].sort());
+      assert.equal((await call(manager, "POST", `/notifications/${hidden[0]}/archive`)).status, 404);
+      const before = await rows("SELECT count(*)::int AS n FROM notifications WHERE recipient_user_id = $1::uuid", manager.userId);
+      assert.equal((await call(manager, "POST", "/notifications/fleet-alerts/run")).status, 200);
+      assert.deepEqual(await rows("SELECT count(*)::int AS n FROM notifications WHERE recipient_user_id = $1::uuid", manager.userId), before);
+    });
+
+    await t.test("com a Frota desligada na organização, o aviso antigo também fica escondido", async () => {
+      const person = await off.person("Gestor", "manager");
+      const plain = await oldNotice(off, person, null, 5);
+      await oldNotice(off, person, "insurance_policy", 1, "Dado SIGILO");
+      assert.deepEqual(await listed(person), [plain]);
+      assert.equal(await unread(person), 1);
+    });
+  });
+
+  const upload = (person: Person, entityType: string, entityId: string) => {
+    const form = new FormData();
+    form.set("entityType", entityType);
+    form.set("entityId", entityId);
+    form.set("file", new Blob([PDF], { type: "application/pdf" }), "documento.pdf");
+    return call(person, "POST", "/attachments", form);
+  };
+  const listFiles = (person: Person, entityType: string, entityId: string) =>
+    call(person, "GET", `/attachments?entityType=${entityType}&entityId=${entityId}`);
+  const activeFiles = async (entityId: string): Promise<number> =>
+    (await rows("SELECT count(*)::int AS n FROM attachments WHERE entity_id = $1::uuid AND deleted_at IS NULL", entityId))[0]!.n;
+
+  test("T-27 anexo da Frota só abre com a tela liberada", async (t) => {
+    for (const [label, org] of [["ligado", () => on], ["desligado", () => off]] as const) {
+      await t.test(`módulo ${label}: 4 tipos × listar, baixar, enviar e apagar`, async () => {
+        const { entities, person } = org();
+        const manager = await person("Gestor sem liberação", "manager");
+        const orgAdmin = await person("Administrador", "tenant_admin");
+        const released = await person("Gestor com tudo", "manager", SCREENS);
+
+        for (const { entityType, screen } of TYPES) {
+          const entityId = entities[entityType]!;
+          const others = await person(`Gestor sem ${entityType}`, "manager", SCREENS.filter((key) => key !== screen));
+          const created = await upload(released, entityType, entityId);
+          assert.equal(created.status, 201, `${entityType}: ${created.text}`);
+          const attachmentId = created.body.data.id as string;
+
+          for (const closed of [manager, orgAdmin, others]) {
+            const replies = {
+              list: (await listFiles(closed, entityType, entityId)).status,
+              download: (await call(closed, "GET", `/attachments/${attachmentId}/download`)).status,
+              upload: (await upload(closed, entityType, entityId)).status,
+              remove: (await call(closed, "DELETE", `/attachments/${attachmentId}`)).status,
+            };
+            assert.deepEqual(replies, { list: 403, download: 403, upload: 403, remove: 403 }, entityType);
+            assert.equal(await activeFiles(entityId), 1, `${entityType}: nada foi enviado nem apagado`);
+          }
+
+          assert.equal((await listFiles(released, entityType, entityId)).body.items.length, 1);
+          const file = await call(released, "GET", `/attachments/${attachmentId}/download`);
+          assert.equal(file.status, 200);
+          assert.ok(file.text.startsWith("%PDF-1.4"));
+          assert.equal((await call(released, "DELETE", `/attachments/${attachmentId}`)).status, 204);
+        }
+      });
+    }
+
+    await t.test("ofício recebido e documento de custódia seguem abertos sem a tela da Frota", async () => {
+      const manager = await on.person("Gestor do pátio", "manager");
+      const branch = await one("INSERT INTO branches (tenant_id, name, code) VALUES ($1::uuid, 'Filial', 'F7')", on.tenantId);
+      const yard = await one("INSERT INTO yards (tenant_id, branch_id, name, address) VALUES ($1::uuid, $2::uuid, 'Pátio', 'Rua 1')", on.tenantId, branch);
+      const profile = await one("INSERT INTO jurisdiction_profiles (tenant_id, name, scope) VALUES ($1::uuid, 'Convênio', 'PUBLIC_AGREEMENT')", on.tenantId);
+      const process_ = await one(
+        `INSERT INTO impound_processes (tenant_id, profile_id, yard_id, vehicle_plate, origin_authority, vehicle_unidentified, unidentified_reason, status, entered_at)
+         VALUES ($1::uuid, $2::uuid, $3::uuid, 'FRE0F07', 'Autoridade', true, 'Teste', 'IN_CUSTODY', now())`,
+        on.tenantId,
+        profile,
+        yard,
+      );
+      const received = await one("INSERT INTO impound_received_documents (tenant_id, process_id, received_on, description) VALUES ($1::uuid, $2::uuid, '2026-12-01', 'Ofício')", on.tenantId, process_);
+
+      for (const [entityType, entityId] of [["impound_received_document", received], ["custody_document", process_]] as const) {
+        const created = await upload(manager, entityType, entityId);
+        assert.equal(created.status, 201, `${entityType}: ${created.text}`);
+        const attachmentId = created.body.data.id as string;
+        assert.equal((await listFiles(manager, entityType, entityId)).status, 200, entityType);
+        assert.equal((await call(manager, "GET", `/attachments/${attachmentId}/download`)).status, 200, entityType);
+        assert.equal((await call(manager, "DELETE", `/attachments/${attachmentId}`)).status, 204, entityType);
+      }
+    });
+  });
+}
