@@ -129,6 +129,8 @@ if (!url) {
     await admin.impoundProcess.update({ where: { id: processId }, data: { status: "RELEASE_IN_PROGRESS", frozen_at: NOW } });
     const release = await admin.impoundRelease.create({ data: {
       tenant_id: own.tenantId, process_id: processId, kind: "STANDARD", status: "AUTHORIZED", recipient_name: "Quem retira",
+      // A guarda A6 (EM-M01-06a) re-checa telefone e rua do recebedor sob lock, em todo release.
+      recipient_phone: "11987654321", recipient_street: "Rua Um",
       authority_approved_at: new Date(), authority_approved_by: own.userId,
     } });
     const state = await charges.getReleaseChargeState(own.tenantId, processId, NOW);

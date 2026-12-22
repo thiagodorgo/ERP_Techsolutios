@@ -178,6 +178,8 @@ if (!url) {
       const processId = await seed(origin, input, { status: "RELEASE_IN_PROGRESS", frozen_at: ENTRY });
       const release = await admin.impoundRelease.create({ data: {
         tenant_id: tenantId, process_id: processId, kind: "STANDARD", status: "AUTHORIZED", recipient_name: "Quem retira",
+        // A guarda A6 (EM-M01-06a) re-checa telefone e rua do recebedor sob lock, em todo release.
+        recipient_phone: "11987654321", recipient_street: "Rua Um",
         authority_approved_at: new Date(), authority_approved_by: userId,
       } });
       return releases.consumeReleaseAtomic({
