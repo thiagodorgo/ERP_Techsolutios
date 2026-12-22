@@ -1,4 +1,5 @@
 import type { BillingProfileInput } from "../subscription-billing/billing-profile/billing-profile.js";
+import type { CreationInvitationStatus } from "../auth/services/creation-invitation.js";
 
 export type PlatformTenantStatus = "active" | "suspended" | "pending";
 export type PlatformPlan = "starter" | "professional" | "business" | "enterprise";
@@ -29,4 +30,5 @@ export type CreatePlatformOrganizationResult = {
   readonly organization: PlatformOrganization;
   readonly provisioning: { readonly group: ProvisioningStep; readonly costCenter: ProvisioningStep; readonly profile: ProvisioningStep; readonly subscription: ProvisioningStep; readonly admin: ProvisioningStep };
   readonly temporaryPassword?: string;
+  readonly invitation?: { readonly status: CreationInvitationStatus };
 };

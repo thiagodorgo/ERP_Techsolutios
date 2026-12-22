@@ -1,6 +1,8 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 
+import { BUSINESS_TIMEZONE, parseBusinessDate } from "../../config/business-time.js";
 import { withTenantRls } from "../../database/rls.js";
+import { authorizationToday } from "./provider-vehicle-authorization-day.js";
 import type {
   ProviderVehicle,
   CreateProviderVehicleInput,
@@ -8,7 +10,7 @@ import type {
   ListProviderVehicleResult,
   UpdateProviderVehicleInput,
 } from "./provider-vehicle.types.js";
-import { ProviderVehicleError } from "./provider-vehicle.types.js";
+import { AUTHORIZATION_EXPIRING_DAYS, ProviderVehicleError, addBusinessDays } from "./provider-vehicle.types.js";
 import type { ChildActor, ProviderVehicleRepository } from "./provider-vehicle.repository.js";
 import { resolveSupplierChildParentWhereInTx } from "../suppliers/supplier-access-scope.repository.js";
 
@@ -101,13 +103,21 @@ export class PrismaProviderVehicleRepository implements ProviderVehicleRepositor
       }
 
       const updated = await this.client.providerVehicle.updateManyAndReturn({
-        where: { tenant_id: input.tenantId, id: input.vehicleId },
+        // Renovação sem atropelar: a validade lida entra no WHERE do próprio UPDATE (janela de 1 ms: a coluna guarda
+        // microssegundos e o Date do JS, milissegundos). Se outra pessoa mudou ou retirou a data, nenhuma linha casa.
+        where: {
+          tenant_id: input.tenantId,
+          id: input.vehicleId,
+          ...(input.expectedAuthorizedUntil !== undefined
+            ? { authorized_until: { gte: input.expectedAuthorizedUntil, lt: new Date(input.expectedAuthorizedUntil.getTime() + 1) } }
+            : {}),
+        },
         data: compactRecord({
           plate: input.plate,
           kind: input.kind,
           supplier_id: nullable(input.supplierId),
           branch_id: nullable(input.branchId),
-          authorized_until: input.authorizedUntil ?? undefined,
+          authorized_until: input.authorizedUntil,
           is_active: input.isActive,
           updated_by: nullable(input.updatedBy),
         }),
@@ -161,15 +171,49 @@ function buildWhere(input: ListProviderVehicleInput): Prisma.ProviderVehicleWher
     ...(input.supplierId !== undefined ? { supplier_id: input.supplierId } : {}),
     ...(input.isActive !== undefined ? { is_active: input.isActive } : {}),
     ...(input.kind !== undefined ? { kind: input.kind } : {}),
-    ...(input.search
-      ? {
-          OR: [
-            { plate: { contains: input.search, mode: "insensitive" } },
-            { kind: { contains: input.search, mode: "insensitive" } },
-          ],
-        }
-      : {}),
+    // Cada condição composta fica no seu próprio AND: nenhuma chave `OR` sobrescreve a outra.
+    AND: [
+      authorizationWhere(input),
+      ...(input.search
+        ? [
+            {
+              OR: [
+                { plate: { contains: input.search, mode: "insensitive" as const } },
+                { kind: { contains: input.search, mode: "insensitive" as const } },
+              ],
+            },
+          ]
+        : []),
+    ],
   };
+}
+
+// "Dia anterior a D" na coluna: antes da meia-noite UTC de D, ou entre a meia-noite UTC e a meia-noite de São Paulo de D
+// (esse intervalo é o dia anterior em São Paulo). A própria meia-noite UTC de D é a data pura de D e NÃO é anterior.
+// É a mesma regra de `authorizationDayOf`, em duas comparações de instante que o índice entende.
+function beforeDay(day: string): Prisma.ProviderVehicleWhereInput {
+  const utcMidnight = new Date(`${day}T00:00:00.000Z`);
+  const businessMidnight = parseBusinessDate(day);
+  return { OR: [{ authorized_until: { lt: utcMidnight } }, { authorized_until: { gt: utcMidnight, lt: businessMidnight } }] };
+}
+
+// Situação da validade como filtro (a mesma conta de `authorizationStatusOf`):
+// EXPIRED = anterior a hoje · EXPIRING = não anterior a hoje e anterior a hoje + 3 · VALID = não anterior a hoje + 3 · NONE = nulo.
+function authorizationWhere(input: ListProviderVehicleInput): Prisma.ProviderVehicleWhereInput {
+  if (input.authorization === undefined) return {};
+  if (input.authorization === "NONE") return { authorized_until: null };
+  const today = authorizationToday(input.now ?? new Date(), BUSINESS_TIMEZONE);
+  const beforeToday = beforeDay(today);
+  const beforeAfterExpiring = beforeDay(addBusinessDays(today, AUTHORIZATION_EXPIRING_DAYS + 1));
+  const hasDate: Prisma.ProviderVehicleWhereInput = { authorized_until: { not: null } };
+  switch (input.authorization) {
+    case "EXPIRED":
+      return beforeToday;
+    case "EXPIRING":
+      return { AND: [hasDate, { NOT: beforeToday }, beforeAfterExpiring] };
+    case "VALID":
+      return { AND: [hasDate, { NOT: beforeAfterExpiring }] };
+  }
 }
 
 function mapVehicleRecord(record: {

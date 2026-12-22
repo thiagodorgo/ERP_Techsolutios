@@ -41,7 +41,8 @@ export interface PresentationRepository {
   complete(input: CompletePresentationInput): Promise<ImpoundPresentation>;
   correct(input: CorrectPresentationInput): Promise<ImpoundPresentation>;
   void(input: VoidPresentationInput): Promise<ImpoundPresentation>;
-  listOverdueCandidates(tenantId: string, now: Date, limit: number): Promise<readonly ImpoundPresentation[]>;
+  // B-GRV-VARREDURA-DIARIA-500 — página por cursor (ordem por `id`, só `id > afterId`).
+  listOverdueCandidates(tenantId: string, now: Date, limit: number, afterId?: string): Promise<readonly ImpoundPresentation[]>;
   reset?(): void;
 }
 
@@ -223,10 +224,11 @@ export class InMemoryPresentationRepository implements PresentationRepository {
     return updated;
   }
 
-  async listOverdueCandidates(tenantId: string, now: Date, limit: number): Promise<readonly ImpoundPresentation[]> {
+  async listOverdueCandidates(tenantId: string, now: Date, limit: number, afterId?: string): Promise<readonly ImpoundPresentation[]> {
     return this.rows
       .filter((row) => row.tenantId === tenantId && !row.presentedAt && !row.voidedAt && row.dueAt.getTime() < now.getTime())
-      .sort((left, right) => left.dueAt.getTime() - right.dueAt.getTime())
+      .filter((row) => afterId === undefined || row.id > afterId)
+      .sort((left, right) => (left.id < right.id ? -1 : 1))
       .slice(0, limit);
   }
 

@@ -15,6 +15,7 @@ import { ChecklistRunsPage } from "./modules/checklists/pages/ChecklistRunsPage"
 import { TenantChecklistsPage } from "./modules/checklists/pages/TenantChecklistsPage";
 import { NotificationsPage } from "./modules/notifications/pages/NotificationsPage";
 import { TenantSettingsPage } from "./modules/settings/pages/TenantSettingsPage";
+import { AccountLinkPage } from "./pages/AccountLinkPage";
 import { ChangePasswordPage } from "./pages/ChangePasswordPage";
 import { ContextSelectionPage } from "./pages/ContextSelectionPage";
 import { DashboardPage } from "./pages/DashboardPage";
@@ -109,6 +110,7 @@ const LeiloesPage = lazy(() => import("./modules/patios/auction/pages/LeiloesPag
 const PainelPatiosPage = lazy(() => import("./modules/patios/dashboard/pages/PainelPatiosPage").then((m) => ({ default: m.PainelPatiosPage })));
 const AbastecimentoPage = lazy(() => import("./modules/fleet/fuel/pages/AbastecimentoPage").then((m) => ({ default: m.AbastecimentoPage })));
 const ManutencaoPage = lazy(() => import("./modules/fleet/maintenance/pages/ManutencaoPage").then((m) => ({ default: m.ManutencaoPage })));
+const PurchaseOrdersPage = lazy(() => import("./modules/fleet/purchasing/pages/PurchaseOrdersPage").then((m) => ({ default: m.PurchaseOrdersPage })));
 const MultasPage = lazy(() => import("./modules/fleet/fines/pages/MultasPage").then((m) => ({ default: m.MultasPage })));
 const SegurosPage = lazy(() => import("./modules/fleet/insurance/pages/SegurosPage").then((m) => ({ default: m.SegurosPage })));
 const DanosPage = lazy(() => import("./modules/fleet/damages/pages/DanosPage").then((m) => ({ default: m.DanosPage })));
@@ -272,6 +274,9 @@ export function App() {
           <Route path="/login" element={<LoginPage />} />
           {/* B-USERS-ACESSO-SEG (T1) — troca da senha provisória: a única tela da sessão restrita, fora do shell como o login. */}
           <Route path="/change-password" element={<ChangePasswordPage />} />
+          {/* B-USUARIO-CONVITE-EMAIL (F4) — as páginas públicas que recebem o link do e-mail, fora do shell e sem sessão. */}
+          <Route path="/accept-invitation" element={<AccountLinkPage kind="invitation" />} />
+          <Route path="/reset-password" element={<AccountLinkPage kind="recovery" />} />
           <Route path="/select-context" element={<ContextSelectionPage />} />
           <Route element={<PlatformLayout />}>
             <Route
@@ -707,6 +712,16 @@ export function App() {
                 <PermissionGuard permissions={["maintenance_orders:read"]}>
                   <PermissionGuard permissions={["screen:fleet.maintenance"]}>
                     <ManutencaoPage />
+                  </PermissionGuard>
+                </PermissionGuard>
+              }
+            />
+            <Route
+              path="/fleet/purchase-orders"
+              element={
+                <PermissionGuard permissions={["purchase_orders:read"]}>
+                  <PermissionGuard permissions={["screen:fleet.purchase-orders"]}>
+                    <PurchaseOrdersPage />
                   </PermissionGuard>
                 </PermissionGuard>
               }

@@ -99,6 +99,11 @@ class MemoryTarget implements M09ProjectionTarget {
     if (vehicle) vehicle.authorizedUntil = authorizedUntil;
     return Promise.resolve();
   }
+  async listProviderVehiclesAuthorizedBy(sourceKey: string) {
+    const id = await this.resolveMap("veiculos_autorizados", sourceKey, "ProviderVehicle");
+    const targetModels = [...this.maps].filter(([mapKey, targetId]) => targetId === id && mapKey.startsWith(`veiculos_autorizados|${sourceKey}|`)).map(([mapKey]) => mapKey.split("|")[2]!);
+    return id ? [{ providerVehicleId: id, authorizedUntil: this.vehicles.get(id)?.authorizedUntil ?? null, targetModels }] : [];
+  }
   resolveMotoristaUserId(sourceKey: string): Promise<string | null> {
     return Promise.resolve(this.driverUserLinks.get(sourceKey) ?? null);
   }
@@ -166,7 +171,7 @@ function baseInput(target: MemoryTarget) {
       { rb_id: 1, rb_empresa: 8, rb_placa: "ABC1234", rb_tipo: "Rampa", rb_auto_socorro: 26, rb_apagado: "N" },
       { rb_id: 2, rb_empresa: 8, rb_placa: "DEF5678", rb_tipo: "Lança", rb_auto_socorro: 26, rb_apagado: "N" },
     ],
-    veiculoAutorizadoRows: [{ va_id: 1, va_placa_reboque: "ABC1234", va_liberado_ate: "2026-02-01", va_apagado: "N" }],
+    veiculoAutorizadoRows: [{ va_id: 1, va_empresa: 8, va_placa_reboque: "ABC1234", va_liberado_ate: "2026-02-01", va_apagado: "N" }],
     motoristaRows: [
       { mt_id: 1, mt_empresa: 8, mt_auto_socorro: 26, mt_apagado: "N", mt_placa: "ABC1234" },
       { mt_id: 2, mt_empresa: 8, mt_auto_socorro: 26, mt_apagado: "N", mt_placa: "" },

@@ -176,6 +176,7 @@ async function makeReleasedProcess(tenantId: string, amounts: readonly string[] 
   const charging = createMemoryChargeService();
   const who = releaseActor(tenantId);
   await release.start(who, process.id, { recipient_name: "Retirante Diferente" });
+  await release.setRecipient(who, process.id, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
   await quitFull(charging, tenantId, process.id, who);
   await release.approve(who, process.id, { authority_reference: "OFICIO-2026-0001" });
   await release.consume(who, process.id);

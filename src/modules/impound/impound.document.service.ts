@@ -312,13 +312,10 @@ export class ImpoundDocumentService {
     return { document, print };
   }
 
+  // B-SEG-RECORTE-PATIO (F06) — portão das rotas de documento: organização + pátio/autoridade do ator. Fora do recorte
+  // responde o mesmo 404 do processo inexistente, antes de consulta, escrita, impressão ou registro de acesso.
   private async requireProcess(actor: ImpoundActorContext, processId: string): Promise<string> {
-    const validProcessId = parseRequiredUuid(processId, "processId");
-    const exists = await this.repository.processExists(actor.tenantId, validProcessId);
-    if (!exists) {
-      throw new ImpoundDocumentError(404, "IMPOUND_NOT_FOUND", "process_not_found", "Custody process was not found.");
-    }
-    return validProcessId;
+    return this.requireScopedProcess(actor, processId, "process");
   }
 
   private async requireScopedProcess(
@@ -326,18 +323,15 @@ export class ImpoundDocumentService {
     processId: string,
     notFoundKind: "process" | "qr",
   ): Promise<string> {
+    // Sem leitor de escopo o serviço não sabe o recorte do ator: falha fechada, nunca organização inteira.
+    if (!this.accessScopes) {
+      throw new ImpoundDocumentError(503, "SCOPE_READER_UNAVAILABLE", "scope_reader_unavailable", "Access scope reader is unavailable.");
+    }
     const validProcessId = parseRequiredUuid(processId, "processId");
     const process = await this.repository.findProcessScope(actor.tenantId, validProcessId);
-    const scope = this.accessScopes
-      ? await resolveActorAccessScope(this.accessScopes, actor)
-      : {
-          organizationWide: true,
-          branchIds: new Set<string>(),
-          yardIds: new Set<string>(),
-          teamIds: new Set<string>(),
-          authorityIds: new Set<string>(),
-        };
-    if (!process || !canAccessScopedResource(scope, { yardId: process.yardId, authorityId: process.authorityId })) {
+    const scope = await resolveActorAccessScope(this.accessScopes, actor);
+    const inScope = process !== undefined && canAccessScopedResource(scope, { yardId: process.yardId, authorityId: process.authorityId }); // segrecorte:F06 predicate
+    if (!process || !inScope) {
       if (notFoundKind === "qr") {
         throw new ImpoundDocumentError(404, "IMPOUND_QR_NOT_FOUND", "qr_process_not_found", "QR code does not match any custody process in this organization.");
       }
@@ -394,7 +388,8 @@ const memoryRepository = new InMemoryImpoundDocumentRepository();
 let defaultServicePromise: Promise<ImpoundDocumentService> | undefined;
 
 export function createMemoryImpoundDocumentService(): ImpoundDocumentService {
-  return new ImpoundDocumentService(memoryRepository);
+  const scopeReader: UserAccessScopeReader = { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }] };
+  return new ImpoundDocumentService(memoryRepository, undefined, scopeReader);
 }
 
 export function getMemoryImpoundDocumentRepositoryForTests(): InMemoryImpoundDocumentRepository {
@@ -405,7 +400,7 @@ export async function createDefaultImpoundDocumentService(): Promise<ImpoundDocu
   if (env.CORE_SAAS_PERSISTENCE !== "prisma") {
     return createMemoryImpoundDocumentService();
   }
-  defaultServicePromise ??= createPrismaImpoundDocumentService();
+  defaultServicePromise ??= import("../../database/prisma.js").then(({ prisma }) => buildPrismaImpoundDocumentService(prisma));
   return defaultServicePromise;
 }
 
@@ -414,15 +409,11 @@ export function resetImpoundDocumentRuntimeForTests(): void {
   defaultServicePromise = undefined;
 }
 
-async function createPrismaImpoundDocumentService(): Promise<ImpoundDocumentService> {
-  const [{ prisma }, { RlsPrismaImpoundDocumentRepository }, { RlsUserAccessScopeRepository }] = await Promise.all([
-    import("../../database/prisma.js"),
+export async function buildPrismaImpoundDocumentService(client: import("@prisma/client").PrismaClient): Promise<ImpoundDocumentService> {
+  const [{ RlsPrismaImpoundDocumentRepository }, { RlsUserAccessScopeRepository }] = await Promise.all([
     import("./impound.document-prisma.repository.js"),
     import("../core-saas/repositories/user-access-scope.repository.js"),
   ]);
-  return new ImpoundDocumentService(
-    new RlsPrismaImpoundDocumentRepository(prisma),
-    undefined,
-    new RlsUserAccessScopeRepository(prisma),
-  );
+  const scopeReader: UserAccessScopeReader | undefined = new RlsUserAccessScopeRepository(client); // segrecorte:F06 wire
+  return new ImpoundDocumentService(new RlsPrismaImpoundDocumentRepository(client), undefined, scopeReader);
 }

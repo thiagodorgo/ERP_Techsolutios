@@ -2,11 +2,15 @@ import type {
   BranchCreatePayload,
   BranchFieldError,
   BranchItem,
+  BranchKind,
   BranchStatus,
   BranchesData,
   BranchesFilters,
   BranchesPagination,
 } from "./branches.types";
+
+/** Mensagem do campo "Filial" do setor — vale para a checagem da tela e para o 422 do servidor. */
+export const SECTOR_PARENT_MESSAGE = "Escolha a filial do setor.";
 
 const NAME_MAX = 160;
 const CODE_MAX = 40;
@@ -25,6 +29,17 @@ export function adaptBranchesResponse(response: unknown, source: BranchesData["s
     source,
     fallbackReason,
   };
+}
+
+export function readBranchKind(value: unknown): BranchKind {
+  return value === "SETOR" || value === "UOP" ? value : "FILIAL";
+}
+
+/** Nome do tipo no singular/plural para a tela (nunca o valor técnico cru). */
+export function getBranchKindLabel(kind: BranchKind, plural = false): string {
+  if (kind === "SETOR") return plural ? "Setores" : "Setor";
+  if (kind === "UOP") return plural ? "UOPs" : "UOP";
+  return plural ? "Filiais" : "Filial";
 }
 
 export function adaptBranchResponse(response: unknown): BranchItem | null {
@@ -48,7 +63,7 @@ export function filterBranches(items: readonly BranchItem[], filters: { search: 
   });
 }
 
-export function validateBranch(input: BranchCreatePayload): BranchFieldError[] {
+export function validateBranch(input: BranchCreatePayload, kind: BranchKind = "FILIAL"): BranchFieldError[] {
   const errors: BranchFieldError[] = [];
 
   const name = (input.name ?? "").trim();
@@ -58,6 +73,13 @@ export function validateBranch(input: BranchCreatePayload): BranchFieldError[] {
   const code = (input.code ?? "").trim();
   if (!code) errors.push({ field: "code", message: "Código é obrigatório." });
   else if (code.length > CODE_MAX) errors.push({ field: "code", message: `Código deve ter no máximo ${CODE_MAX} caracteres.` });
+
+  // F3 — o setor não é empresa: não tem CNPJ nem e-mail, mas exige a filial-mãe (o servidor responde
+  // 422 `sector_parent_required` sem ela).
+  if (kind === "SETOR") {
+    if (!input.parentBranchId) errors.push({ field: "parentBranchId", message: SECTOR_PARENT_MESSAGE });
+    return errors;
+  }
 
   // B-LEG-M12-11b — CNPJ obrigatório no formulário (tela 3 da maquete, item t3-01) com dígito
   // verificador conferido já na UI; o servidor revalida e é a autoridade final.
@@ -196,6 +218,8 @@ function adaptBranch(input: unknown): BranchItem | null {
     id,
     name,
     code: readString(item, ["code"]) ?? "",
+    kind: readBranchKind(item.kind),
+    parentBranchId: readNullableString(item, ["parentBranchId", "parent_branch_id"]),
     status,
     cnpj: readNullableString(item, ["cnpj"]),
     tradeName: readNullableString(item, ["tradeName", "trade_name"]),

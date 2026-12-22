@@ -19,7 +19,7 @@ import { createTenantAdminUser, updatePlatformTenant, updatePlatformTenantStatus
 
 // PR-SCALE-5c — "Detalhe da Organização" (sc tenantDetail). Consome GET
 // /api/v1/platform/tenants/:tenantId/detail via usePlatformTenantDetail, lendo o :tenantId REAL da rota
-// (antes ignorava o parâmetro e mostrava o MESMO mock "Techsolutions BH" para qualquer org — violava
+// (antes ignorava o parâmetro e mostrava o MESMO mock de uma organização fixa para qualquer org — violava
 // D-007). NENHUM número fabricado: stats, módulos e usuários vêm SÓ do endpoint real. O backend não expõe
 // MRR/uptime/saúde do sistema/endereço, então esses blocos são OMITIDOS honestamente — no lugar do par de
 // cards MRR/uptime entra um SELO §7. §2.8: o id da organização só alimenta rota/fetch, nunca é exibido;
