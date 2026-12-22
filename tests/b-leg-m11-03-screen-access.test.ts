@@ -86,8 +86,10 @@ test("A-03: operação de tela exige módulo, tela classificada e ação no back
     json(body: { error?: { reason?: string } }) { reason = body.error?.reason ?? ""; return this; },
   };
 
+  // B-GRV-TELA-OPERACAO-PATIO: sem nenhuma das telas ligadas, 403 — a página informada não substitui a chave.
+  const withoutScreenKey = { ...baseRequest.tenantContext, permissions: ["impound:read"] };
   await middleware(
-    { ...baseRequest, header: () => undefined } as never,
+    { ...baseRequest, tenantContext: withoutScreenKey, header: () => "/patios/processos/process-1" } as never,
     response as never,
     (() => { nextCalls += 1; }) as never,
   );
@@ -104,6 +106,13 @@ test("A-03: operação de tela exige módulo, tela classificada e ação no back
   );
   assert.equal(status, 0);
   assert.equal(nextCalls, 1);
+  await middleware(
+    { ...baseRequest, header: () => undefined } as never,
+    response as never,
+    (() => { nextCalls += 1; }) as never,
+  );
+  assert.equal(status, 0, "com a chave, a falta do cabeçalho não barra");
+  assert.equal(nextCalls, 2);
   assert.deepEqual(
     screensForOperation("GET", "/api/v1/impound-processes/process-1").map((screen) => screen.permission),
     ["screen:patios.processes", permission],

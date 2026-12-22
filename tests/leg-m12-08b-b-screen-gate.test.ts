@@ -58,16 +58,20 @@ test("T-B1 portão classifica GET/POST/PATCH das classificações financeiras pa
   }
 });
 
-test("T-B1 portão exige ação, tela e caminho; negação não chama o serviço", async () => {
+test("T-B1 portão exige ação e a chave da tela, com qualquer página; negação não chama o serviço", async () => {
   for (const attempt of ATTEMPTS) {
     const allowed = await run(attempt, [attempt.action, SCREEN], PATH);
     assert.deepEqual(allowed, { status: 0, reason: "", nextCalls: 1 }, `${attempt.method} permitido`);
 
     const noHeader = await run(attempt, [attempt.action, SCREEN], undefined);
-    assert.deepEqual(noHeader, { status: 403, reason: "screen_permission_required", nextCalls: 0 });
+    assert.deepEqual(noHeader, { status: 0, reason: "", nextCalls: 1 }, "a página informada não decide");
 
     const wrongPath = await run(attempt, [attempt.action, SCREEN], "/cadastros/tags");
-    assert.deepEqual(wrongPath, { status: 403, reason: "screen_permission_required", nextCalls: 0 });
+    assert.deepEqual(wrongPath, { status: 0, reason: "", nextCalls: 1 });
+    for (const path of [undefined, "/cadastros/tags"]) {
+      const noKey = await run(attempt, [attempt.action], path);
+      assert.deepEqual(noKey, { status: 403, reason: "screen_permission_required", nextCalls: 0 });
+    }
 
     const noAction = await run(attempt, [SCREEN], PATH);
     assert.deepEqual(noAction, { status: 403, reason: "permission_required", nextCalls: 0 });

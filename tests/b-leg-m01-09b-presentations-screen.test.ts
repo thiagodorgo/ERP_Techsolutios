@@ -57,15 +57,19 @@ test("tela: ator legado com presentation:read lê a partir de /patios/apresentac
     assert.equal(typeof allowedBody.total, "number");
 
     const withoutHeader = await call({ permissions: ["presentation:read", "screen:patios.presentations"] });
-    assert.equal(withoutHeader.status, 403);
-    assert.equal((await withoutHeader.json()).error.reason, "screen_permission_required");
+    assert.equal(withoutHeader.status, 200, "B-GRV-TELA-OPERACAO-PATIO: a página informada não decide; a chave da tela decide");
+    const withoutHeaderNorKey = await call({ permissions: ["presentation:read"] });
+    assert.equal(withoutHeaderNorKey.status, 403);
+    assert.equal((await withoutHeaderNorKey.json()).error.reason, "screen_permission_required");
 
     const otherScreen = await call({
       screenPath: "/patios/processos",
       permissions: ["presentation:read", "screen:patios.presentations"],
     });
-    assert.equal(otherScreen.status, 403);
-    assert.equal((await otherScreen.json()).error.reason, "screen_permission_required");
+    assert.equal(otherScreen.status, 200);
+    const otherScreenWithoutKey = await call({ screenPath: "/patios/processos", permissions: ["presentation:read"] });
+    assert.equal(otherScreenWithoutKey.status, 403);
+    assert.equal((await otherScreenWithoutKey.json()).error.reason, "screen_permission_required");
   });
 });
 
