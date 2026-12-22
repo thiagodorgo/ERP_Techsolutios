@@ -1,12 +1,12 @@
 import { authorizationUntilIso } from "./provider-vehicle-authorization-day.js";
-import { authorizationStatusOf } from "./provider-vehicle.types.js";
+import { authorizationStatusOf, isAuthorizationUntilInRange } from "./provider-vehicle.types.js";
 import type { ProviderVehicle, ListProviderVehicleResult } from "./provider-vehicle.types.js";
 
 // A situação da validade é calculada no relógio de quem monta a resposta (o do serviço), no fuso de negócio.
 // `authorizedUntil` sai como o fim do dia da validade com o fuso explícito; os 10 primeiros caracteres são o dia.
 function authorizationFields(vehicle: ProviderVehicle, now: Date) {
   return {
-    authorizedUntil: vehicle.authorizedUntil ? authorizationUntilIso(vehicle.authorizedUntil) : null,
+    authorizedUntil: vehicle.authorizedUntil && isAuthorizationUntilInRange(vehicle.authorizedUntil) ? authorizationUntilIso(vehicle.authorizedUntil) : null,
     authorizationStatus: authorizationStatusOf(vehicle.authorizedUntil, now),
   };
 }

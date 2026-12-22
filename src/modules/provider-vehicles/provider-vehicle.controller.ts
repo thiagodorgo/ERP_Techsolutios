@@ -3,12 +3,14 @@ import type { Request } from "express";
 import { recordRequestAuditBestEffort } from "../core-saas/audit/audit-request-context.js";
 import { requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
 import { readRouteParam } from "../core-saas/routes/http.js";
+import { parseRenewAuthorization } from "./provider-vehicle.validators.js";
 import { toProviderVehicleDto, toProviderVehicleListDto } from "./provider-vehicle.dto.js";
 import type { ProviderVehicleService } from "./provider-vehicle.service.js";
 
 /** A ação de auditoria de um PATCH: renovar a autorização, desativar ou atualizar. */
 export function providerVehicleUpdateAuditAction(body: Record<string, unknown>): string {
-  if ((body.renew_authorization ?? body.renewAuthorization) === true) return "provider_vehicle.authorization_renewed";
+  // Mesma leitura do serviço (a grafia em snake_case, quando presente, manda): audita o que de fato aconteceu.
+  if (parseRenewAuthorization(body)) return "provider_vehicle.authorization_renewed";
   return body.is_active === false || body.isActive === false ? "provider_vehicle.deactivated" : "provider_vehicle.updated";
 }
 

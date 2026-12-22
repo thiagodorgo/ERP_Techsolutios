@@ -1,6 +1,6 @@
 import { parseBusinessDate } from "../../config/business-time.js";
 import { authorizationDayOf } from "./provider-vehicle-authorization-day.js";
-import { PROVIDER_VEHICLE_KINDS, ProviderVehicleError, authorizationUntilOf } from "./provider-vehicle.types.js";
+import { PROVIDER_VEHICLE_KINDS, ProviderVehicleError, authorizationUntilOf, isAuthorizationUntilInRange } from "./provider-vehicle.types.js";
 import type { ProviderVehicleAuthorizationStatus, ProviderVehicleKind } from "./provider-vehicle.types.js";
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -75,7 +75,18 @@ export function parseOptionalAuthorizedUntil(value: unknown): Date | undefined {
   if (Number.isNaN(parsed.getTime())) {
     throw new ProviderVehicleError(400, "PROVIDER_VEHICLE_INVALID", "invalid_date", "authorizedUntil must be a valid ISO 8601 date.");
   }
-  return authorizationUntilOf(authorizationDayOf(parsed));
+  const until = authorizationUntilOf(authorizationDayOf(parsed));
+  assertAuthorizationUntilInRange(until);
+  return until;
+}
+
+/** Recusa (400, nada gravado) a data cujo fim do dia não cabe em ano de 4 dígitos. */
+export function assertAuthorizationUntilInRange(until: Date): void {
+  if (!isAuthorizationUntilInRange(until)) throw authorizationOutOfRangeError();
+}
+
+export function authorizationOutOfRangeError(): ProviderVehicleError {
+  return new ProviderVehicleError(400, "PROVIDER_VEHICLE_INVALID", "invalid_date", "A data de autorização é grande demais: o último dia aceito é 30/12/9999.");
 }
 
 /** Chave ausente: não mexe. Nula ou em branco: tira a autorização. O resto passa pela mesma validação do cadastro. */

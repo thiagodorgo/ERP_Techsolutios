@@ -28,8 +28,19 @@ export function addBusinessDays(day: string, days: number): string {
   return new Date(Date.UTC(year!, month! - 1, date! + days)).toISOString().slice(0, 10);
 }
 
+// A data é livre, sem limite máximo prático; o único teto é o que o banco e o JSON guardam: o instante final tem de
+// caber em ano de 4 dígitos (UTC). Depois disso a gravação é recusada (400) e a leitura de uma linha ruim não quebra.
+export const AUTHORIZATION_MAX_UNTIL_MS = Date.parse("9999-12-31T23:59:59.999Z");
+
+export function isAuthorizationUntilInRange(until: Date): boolean {
+  const time = until.getTime();
+  return Number.isFinite(time) && time <= AUTHORIZATION_MAX_UNTIL_MS;
+}
+
 export function authorizationStatusOf(until: Date | undefined, now: Date): ProviderVehicleAuthorizationStatus {
   if (!until) return "NONE";
+  // Linha com data fora da faixa (dado ruim): não autorizado, sem derrubar a leitura.
+  if (!isAuthorizationUntilInRange(until)) return "NONE";
   if (isAuthorizationExpired(until, now, BUSINESS_TIMEZONE)) return "EXPIRED";
   const today = authorizationToday(now, BUSINESS_TIMEZONE);
   const lastExpiringDay = addBusinessDays(today, AUTHORIZATION_EXPIRING_DAYS);

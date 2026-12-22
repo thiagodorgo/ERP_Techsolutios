@@ -509,3 +509,80 @@ test("ER-CRITREB-2212 · F3a: em memória, a renovação que leu a validade ante
     assert.equal(stored?.authorizedUntil?.toISOString(), scenario === "retirada" ? undefined : "2027-06-02T02:59:59.999Z", scenario);
   }
 });
+
+// ===========================================================================
+// Faixa da data (voto do revisor do #1066): a data é livre, mas o fim do dia tem de caber em ano de 4 dígitos
+// ===========================================================================
+
+test("faixa · gravar: 9999-12-31 → 400 em português e nada gravado; 9999-12-30 ainda cabe", async () => {
+  const { service } = world();
+  const ctx = actor();
+  await assert.rejects(
+    () => service.create(ctx, { plate: plate(), kind: "RAMPA", authorizedUntil: "9999-12-31" }),
+    (error: unknown) => error instanceof ProviderVehicleError && error.statusCode === 400 && error.reason === "invalid_date" && /30\/12\/9999/.test(error.message),
+  );
+  assert.equal((await service.list(ctx, { limit: "100" })).total, 0, "nada foi gravado");
+
+  const vehicle = await service.create(ctx, { plate: plate(), kind: "RAMPA", authorizedUntil: "2027-03-01" });
+  await assert.rejects(() => service.update(ctx, vehicle.id, { authorizedUntil: "9999-12-31" }), isErr(400, "invalid_date"));
+  await assert.rejects(() => service.update(ctx, vehicle.id, { authorizedUntil: "12000-01-01" }), isErr(400, "invalid_date"));
+  assert.equal((await service.get(ctx, vehicle.id)).authorizedUntil?.toISOString(), "2027-03-02T02:59:59.999Z", "a data anterior ficou");
+
+  const last = await service.update(ctx, vehicle.id, { authorizedUntil: "9999-12-30" });
+  assert.equal(last.authorizedUntil?.toISOString(), "9999-12-31T02:59:59.999Z");
+  assert.equal(toProviderVehicleDto(last, clock).authorizedUntil, "9999-12-30T23:59:59.999-03:00");
+});
+
+test("faixa · renovar: hoje + 7 que passa do ano 9999 → 400 em português e nada gravado", async () => {
+  const { service } = world();
+  const ctx = actor();
+  clock = new Date("9999-12-20T12:00:00-03:00");
+  const vehicle = await service.create(ctx, { plate: plate(), kind: "RAMPA", authorizedUntil: "9999-12-25" });
+  clock = new Date("9999-12-28T12:00:00-03:00");
+  await assert.rejects(
+    () => service.update(ctx, vehicle.id, { renewAuthorization: true }),
+    (error: unknown) => error instanceof ProviderVehicleError && error.statusCode === 400 && error.reason === "invalid_date" && /30\/12\/9999/.test(error.message),
+  );
+  assert.equal((await service.get(ctx, vehicle.id)).authorizedUntil?.toISOString(), "9999-12-26T02:59:59.999Z", "a validade ficou como estava");
+});
+
+test("faixa · listar: uma linha com data fora da faixa não derruba a lista nem o detalhe", async () => {
+  const { repository, service } = world();
+  const ctx = actor();
+  const good = await service.create(ctx, { plate: plate(), kind: "RAMPA", authorizedUntil: "2027-03-01" });
+  const tooFar = await repository.create({ tenantId: ctx.tenantId, plate: plate(), kind: "RAMPA", authorizedUntil: new Date("9999-12-31T23:59:59.999-03:00") });
+  const broken = await repository.create({ tenantId: ctx.tenantId, plate: plate(), kind: "RAMPA", authorizedUntil: new Date(Number.NaN) });
+
+  const dto = toProviderVehicleListDto(await service.list(ctx, { limit: "100" }), clock);
+  const byId = new Map(dto.items.map((item) => [item.id, item]));
+  assert.equal(dto.items.length, 3, "a lista voltou inteira");
+  assert.equal(byId.get(good.id)?.authorizationStatus, "VALID");
+  for (const bad of [tooFar, broken]) {
+    assert.equal(byId.get(bad.id)?.authorizedUntil, null, "a linha ruim sai sem data");
+    assert.equal(byId.get(bad.id)?.authorizationStatus, "NONE", "e sem autorização (fail-closed)");
+    assert.equal(toProviderVehicleDto(await service.get(ctx, bad.id), clock).authorizationStatus, "NONE");
+  }
+});
+
+// ===========================================================================
+// R4 — a auditoria diz o que de fato aconteceu
+// ===========================================================================
+
+test("R4 · o corpo com as duas grafias de renovar audita o que o serviço fez (a snake_case manda)", async () => {
+  const { service } = world();
+  const ctx = actor();
+  const vehicle = await service.create(ctx, { plate: plate(), kind: "RAMPA", authorizedUntil: "2026-12-28" });
+  for (const body of [
+    { renew_authorization: null, renewAuthorization: true },
+    { renew_authorization: false, renewAuthorization: true },
+  ]) {
+    const before = (await service.get(ctx, vehicle.id)).authorizedUntil?.toISOString();
+    await service.update(ctx, vehicle.id, body);
+    assert.equal((await service.get(ctx, vehicle.id)).authorizedUntil?.toISOString(), before, "não renovou");
+    assert.equal(providerVehicleUpdateAuditAction(body), "provider_vehicle.updated", `não renovou, então não audita como renovação: ${JSON.stringify(body)}`);
+  }
+  const renewing = { renew_authorization: true, renewAuthorization: false };
+  await service.update(ctx, vehicle.id, renewing);
+  assert.equal(providerVehicleUpdateAuditAction(renewing), "provider_vehicle.authorization_renewed");
+  assert.equal(toProviderVehicleDto(await service.get(ctx, vehicle.id), clock).authorizedUntil, "2027-01-03T23:59:59.999-03:00");
+});

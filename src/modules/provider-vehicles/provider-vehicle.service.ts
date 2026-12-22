@@ -14,6 +14,8 @@ import type {
 import { authorizationDayOf } from "./provider-vehicle-authorization-day.js";
 import { ProviderVehicleError, addBusinessDays, authorizationUntilOf } from "./provider-vehicle.types.js";
 import {
+  assertAuthorizationUntilInRange,
+  authorizationOutOfRangeError,
   hasAuthorizedUntilField,
   parseAuthorizationFilter,
   parseAuthorizedUntilChange,
@@ -103,12 +105,15 @@ export class ProviderVehicleService {
         throw new ProviderVehicleError(422, "PROVIDER_VEHICLE_UNPROCESSABLE", "renewal_without_authorization", "Reboque sem autorização cadastrada. Informe a data em Autorizado até.");
       }
       const renewedDay = addBusinessDays(deriveBusinessDate(this.now()), AUTHORIZATION_RENEWAL_DAYS);
+      // hoje + 7 além do ano 9999: o dia já não tem 4 dígitos (recusa antes de qualquer conta com ele).
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(renewedDay)) throw authorizationOutOfRangeError();
       // Por dia, nunca por instante: uma validade antiga em meia-noite UTC de hoje + 8 é MENOR, por instante, que o
       // fim do dia de hoje + 7, e a renovação a encurtaria.
       if (authorizationDayOf(current.authorizedUntil) > renewedDay) {
         throw new ProviderVehicleError(422, "PROVIDER_VEHICLE_UNPROCESSABLE", "renewal_not_due", "A validade atual já passa de 7 dias; a renovação a encurtaria.");
       }
       authorizedUntil = authorizationUntilOf(renewedDay);
+      assertAuthorizationUntilInRange(authorizedUntil);
       expectedAuthorizedUntil = current.authorizedUntil;
     } else {
       authorizedUntil = parseAuthorizedUntilChange(body);
