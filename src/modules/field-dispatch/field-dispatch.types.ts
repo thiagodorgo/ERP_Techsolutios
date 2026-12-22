@@ -1,6 +1,7 @@
 import type { ChecklistRunRole } from "../checklists/checklist.types.js";
 import type { Permission, Role } from "../core-saas/permissions/catalog.js";
 import type { WorkOrderAssignRepository } from "../work-orders/work-order-scope.js";
+import type { WorkOrderYardReadScope } from "../work-orders/work-order.types.js";
 import type { FieldDispatchRepository } from "./field-dispatch.repository.js";
 
 export const FIELD_DISPATCH_STATUSES = [
@@ -116,6 +117,8 @@ export type ListFieldDispatchesInput = {
   // B-WO-LEITURA — só o despacho cuja OS está atribuída a um destes `assigned_operator_id` (o escopo de leitura do
   // papel de campo: user id e perfil). Lista vazia = nenhum despacho.
   readonly workOrderAssignedOperatorIn?: readonly string[];
+  // B-SEG-OS-PATIO — só o despacho cuja OS a pessoa lê (os pátios dela e as OS atribuídas a ela).
+  readonly workOrderYardRead?: WorkOrderYardReadScope;
 };
 
 export type ListFieldDispatchesResult = {

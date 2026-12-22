@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-seg-os-patio-db.test.ts",
+  "destination": "postgres",
+  "reason": "O isolamento da OS por pátio é provado com sessão real e alcance gravado no banco, sob papel efêmero sem bypass de RLS, em duas organizações e dois pátios."
+}

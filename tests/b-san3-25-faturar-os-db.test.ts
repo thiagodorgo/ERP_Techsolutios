@@ -166,6 +166,8 @@ if (!connectionString) {
           data: { tenant_id: tenantId, name: `B-SAN3-25 ${quem}`, email: `b-san3-25-${quem}-${suffix}@example.com` },
         });
         await client.userRoleAssignment.create({ data: { tenant_id: tenantId, user_id: user.id, role_id: roleId } });
+        // B-SEG-OS-PATIO — quem fatura nestes casos vê a empresa inteira.
+        await client.userAccessScope.create({ data: { tenant_id: tenantId, user_id: user.id, scope_type: "ORGANIZATION", created_by: user.id, updated_by: user.id } });
         const token = await signAccessToken({ user_id: user.id, tenant_id: tenantId, email: user.email, roles: [key] });
         return { id: user.id, roleId, token, key, tenantId };
       };

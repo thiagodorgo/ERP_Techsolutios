@@ -15,11 +15,14 @@ import {
   type NotificationRepository,
 } from "./notification.repository.js";
 import { NotificationRecipientResolver } from "./notification.recipient-resolver.js";
+import { hideUnreadableWorkOrders, type ReadableWorkOrdersResolver } from "./notification.work-order-visibility.js";
 
 export class NotificationService {
   constructor(
     private readonly repository: NotificationRepository,
     private readonly recipientResolver = new NotificationRecipientResolver(repository),
+    // B-SEG-OS-PATIO — montado só na raiz com banco; em memória não há alcance gravado.
+    private readonly readableWorkOrders?: ReadableWorkOrdersResolver,
   ) {}
 
   async createNotification(input: CreateNotificationInput): Promise<Notification> {
@@ -48,12 +51,13 @@ export class NotificationService {
     return notifications;
   }
 
-  listMyNotifications(actor: NotificationActorContext, filters: ListNotificationFilters = {}): Promise<readonly Notification[]> {
-    return this.repository.listByRecipient({
+  async listMyNotifications(actor: NotificationActorContext, filters: ListNotificationFilters = {}): Promise<readonly Notification[]> {
+    const notifications = await this.repository.listByRecipient({
       tenantId: actor.tenantId,
       recipientUserId: actor.userId,
       filters,
     });
+    return hideUnreadableWorkOrders(this.readableWorkOrders, actor, notifications);
   }
 
   countUnread(actor: NotificationActorContext): Promise<number> {
@@ -74,7 +78,7 @@ export class NotificationService {
       throw new NotificationRouteError(404, "NOTIFICATION_NOT_FOUND", "notification_not_found", "Notification not found.");
     }
 
-    return notification;
+    return (await hideUnreadableWorkOrders(this.readableWorkOrders, actor, [notification]))[0] ?? notification;
   }
 
   markAllAsRead(actor: NotificationActorContext): Promise<number> {
@@ -95,7 +99,7 @@ export class NotificationService {
       throw new NotificationRouteError(404, "NOTIFICATION_NOT_FOUND", "notification_not_found", "Notification not found.");
     }
 
-    return notification;
+    return (await hideUnreadableWorkOrders(this.readableWorkOrders, actor, [notification]))[0] ?? notification;
   }
 
   /**
@@ -294,5 +298,8 @@ async function createPrismaNotificationService(): Promise<NotificationService> {
   const { createPrismaNotificationRepository } = await import("./notification-prisma.repository.js");
   const repository = await createPrismaNotificationRepository();
 
-  return new NotificationService(repository);
+  // Import preguiçoso: work-orders já importa este módulo.
+  return new NotificationService(repository, undefined, async (actor, workOrderIds) =>
+    (await (await import("../work-orders/work-order.service.js")).createDefaultWorkOrderService()).readableWorkOrderIds(actor, workOrderIds),
+  );
 }

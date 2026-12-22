@@ -48,8 +48,14 @@ export function createFieldOpsRealtimeRouter(): Router {
         connectedAt: new Date().toISOString(),
       });
 
+      // B-SEG-OS-PATIO — cada evento é conferido para esta pessoa, na ordem de chegada (uma fila por conexão). O alcance é
+      // lido a cada evento: perder o pátio vale no seguinte, sem reconectar. Falha na conferência descarta o evento.
+      let deliveries: Promise<void> = Promise.resolve();
       const unsubscribe = fieldOpsRealtimeBroker.subscribe(tenantContext.tenantId, (event) => {
-        writeSseEvent(response, "field_ops_event", event);
+        deliveries = deliveries.then(async () => {
+          if (response.writableEnded || !(await canReceiveEvent(tenantContext, event))) return; // OS-PATIO:tempo-real
+          writeSseEvent(response, "field_ops_event", event);
+        }).catch(() => undefined);
       });
       // B-USERS-SEG-DESATIVADO (P-SESSAO-VIVA; Emenda 1, A1) — o portão confere a sessão só na abertura; a cada
       // tique do keep-alive o stream a confere de novo. Sessão encerrada ou usuário desativado: `event:
@@ -99,6 +105,21 @@ export function createFieldOpsRealtimeRouter(): Router {
   );
 
   return router;
+}
+
+// A posição do técnico não é OS e vai a todos. O evento de OS e o de despacho só vão a quem lê a OS deles; sem o
+// identificador da OS, não vão a quem tem recorte por pátio.
+async function canReceiveEvent(actor: ReturnType<typeof requireTenantContext>, event: FieldOpsRealtimeEvent): Promise<boolean> {
+  if (event.name === "field_location.updated") return true;
+  const { createDefaultWorkOrderService } = await import("../work-orders/work-order.service.js");
+  const workOrderId = workOrderIdOfEvent(event);
+  const readable = await (await createDefaultWorkOrderService()).readableWorkOrderIds(actor, workOrderId ? [workOrderId] : []);
+  return !readable || (workOrderId !== undefined && readable.has(workOrderId));
+}
+
+function workOrderIdOfEvent(event: FieldOpsRealtimeEvent): string | undefined {
+  const id = event.name.startsWith("work_order.") ? event.payload.entity_id : event.payload.work_order_id;
+  return typeof id === "string" ? id : undefined;
 }
 
 function configureSseResponse(response: Response): void {

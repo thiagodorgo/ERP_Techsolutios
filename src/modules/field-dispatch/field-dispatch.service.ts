@@ -284,7 +284,11 @@ export class FieldDispatchService {
       offset: parseOffset(query.offset),
     };
     const readScope = await this.workOrderService.readScopeFor(actor); // B-WO-LEITURA:despacho-lista
-    if (!readScope) return this.repository.list(input);
+    if (!readScope) {
+      // B-SEG-OS-PATIO — o despacho segue o pátio da OS dele; `undefined` = empresa inteira.
+      const workOrderYardRead = await this.workOrderService.yardReadScopeFor(actor);
+      return this.repository.list({ ...input, ...(workOrderYardRead ? { workOrderYardRead } : {}) });
+    }
     // Papel de campo: o alvo é IMPOSTO (pedir outro operador é a interseção vazia, como `?assignedUserId=<colega>` no
     // B-SAN3-13), e só o despacho cuja OS ainda é dele (D-WO-LEITURA-DESPACHO-ALVO, emenda 1). `actor.userId` fora da
     // forma de UUID não chega a consultar o banco (`operator_user_id` é `@db.Uuid`): o repositório Prisma devolve a
@@ -707,11 +711,17 @@ export class FieldDispatchService {
     return dispatch;
   }
 
-  /** B-WO-LEITURA — o despacho para quem vai LER: para o papel de campo, só o que o tem como ALVO e cuja OS ainda é dele. */
+  /**
+   * B-WO-LEITURA — o despacho para quem vai LER: para o papel de campo, só o que o tem como ALVO e cuja OS ainda é dele.
+   * B-SEG-OS-PATIO — para quem não vê a empresa inteira, só o de OS que a pessoa lê. Os dois recortes resolvem ANTES do
+   * `get`: na falha, o despacho que existe e o que não existe respondem o mesmo 503.
+   */
   async getForRead(actor: FieldDispatchActorContext, dispatchId: string): Promise<FieldDispatch> {
     const readScope = await this.workOrderService.readScopeFor(actor);
+    const yardRead = await this.workOrderService.yardReadScopeFor(actor);
     const dispatch = await this.get(actor, dispatchId);
     if (readScope && !(dispatch.operatorUserId === actor.userId && (await this.workOrderStillAssigned(actor, dispatch.workOrderId)))) throw dispatchNotFoundError(); // B-WO-LEITURA:despacho-porta
+    if (yardRead && !(await this.workOrderStillAssigned(actor, dispatch.workOrderId))) throw dispatchNotFoundError(); // OS-PATIO:despacho-porta
     return dispatch;
   }
 

@@ -32,6 +32,7 @@ import { assertCheckinVerdictForStatus } from "./work-order.checkin.js";
 import type { TowIntakePayload } from "./work-order.tow-intake.js";
 import { assignedToActorOperatorIds, hasInvoicedItemsError, towIntakePayloadMismatch } from "./work-order.types.js";
 import { isWorkOrderUuid, WORK_ORDER_TERMINAL_STATUSES } from "./work-order.validators.js";
+import { workOrderYardReadWhere } from "./work-order-yard-scope.js";
 import { PrismaApprovalRepository } from "./approval-prisma.repository.js";
 import { assertApprovalRequestOnlyOnCompletion, completionApprovalRequestInput, type ApprovalRepository } from "./approval.repository.js";
 import {
@@ -1164,6 +1165,9 @@ function buildWhere(input: ListWorkOrdersInput): Prisma.WorkOrderWhereInput {
   if (input.openOnly) {
     and.push({ status: { notIn: [...WORK_ORDER_TERMINAL_STATUSES] } });
   }
+  if (input.yardRead) and.push(workOrderYardReadWhere(input.yardRead)); // OS-PATIO:lista
+  // Dentro do `and` porque o cursor usa a chave `id` no topo.
+  if (input.workOrderIds) and.push({ id: { in: [...input.workOrderIds] } });
 
   return {
     tenant_id: input.tenantId,

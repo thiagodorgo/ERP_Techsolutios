@@ -177,6 +177,12 @@ if (!connectionString) {
         AUD_SO: await novoUsuario(T, "auditor-sozinho", ["auditor"]),
         XT: await novoUsuario(TX, "tec-xt", ["field_technician"]),
       };
+      // B-SEG-OS-PATIO — quem lê a organização inteira nestes casos tem a empresa inteira gravada; o recorte medido aqui é o do
+      // técnico pela OS, que não depende de alcance.
+      await sql(
+        "INSERT INTO user_access_scopes (tenant_id, user_id, scope_type, created_by, updated_by) SELECT tenant_id, id, 'ORGANIZATION', id, id FROM users WHERE tenant_id = ANY($1::uuid[]) ON CONFLICT DO NOTHING",
+        [T, TX],
+      );
       const perfilA = await novoPerfil(T, u.A, "Tecnico A");
       const perfilB = await novoPerfil(T, u.B, "Tecnico B");
       // A2, S, F, V, TEC e AU ficam SEM perfil de propósito (A2 atribuído pelo user id; S/F/V/TEC/AU sem OS atribuída).
