@@ -763,12 +763,12 @@ export class PrismaChargeRepository implements ChargeRepository {
         regime_daily_quantity_cap: unknown;
       }>
     >`
-      SELECT ip.status, ip.entered_at, ip.frozen_at, COALESCE(y.timezone, 'America/Sao_Paulo') AS timezone,
+      SELECT ip.entered_at, ip.frozen_at, COALESCE(y.timezone, 'America/Sao_Paulo') AS timezone,
              ip.regime_scope AS scope, ip.regime_daily_model AS daily_model, ip.regime_daily_cap AS daily_cap,
              COALESCE(ip.regime_daily_service_catalog_id, jp.daily_service_catalog_id) AS daily_service_catalog_id,
              y.branch_id, ip.vehicle_category,
              ip.regime_daily_date_midnight_rule, ip.regime_daily_date_overnight_rule,
-             ip.regime_daily_free_allowance, ip.regime_daily_quantity_cap
+             ip.regime_daily_free_allowance, ip.regime_daily_quantity_cap, ip.status
       FROM impound_processes ip
       JOIN jurisdiction_profiles jp ON jp.tenant_id = ip.tenant_id AND jp.id = ip.profile_id
       LEFT JOIN yards y ON y.tenant_id = ip.tenant_id AND y.id = ip.yard_id

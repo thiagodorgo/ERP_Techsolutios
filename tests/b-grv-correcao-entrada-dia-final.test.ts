@@ -82,6 +82,8 @@ async function open(entry: string, options: Options = {}) {
     // então ele é reposto depois de iniciar.
     impound.seedProcessForTests({ ...(await current()), frozenAt: FROZEN });
     await release.start(who as never, processId, { recipient_name: "Quem retira" });
+    // Telefone e rua de quem retira: a saída passa a exigi-los (#1061).
+    await release.setRecipient(who as never, processId, { recipient_name: "Quem retira", recipient_phone: "11987654321", recipient_street: "Rua Um" });
     impound.seedProcessForTests({ ...(await current()), frozenAt: FROZEN });
     await release.approve(who as never, processId, { authority_reference: "AUT" });
   } else {
