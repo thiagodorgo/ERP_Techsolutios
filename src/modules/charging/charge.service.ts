@@ -937,6 +937,7 @@ export class ChargeService {
           fingerprint,
           paidAt: settlement.paidAt,
           now: new Date(),
+          duePeriods: (accrual, now) => computeDuePeriods(buildAccrualParams(accrual, accrual.frozenAt && accrual.frozenAt < now ? accrual.frozenAt : now)),
         }),
       );
     } catch (error) {

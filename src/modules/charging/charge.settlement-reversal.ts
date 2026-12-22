@@ -5,7 +5,7 @@ import { assertTitlePaymentPeriodInUnit, reverseEntryInUnit } from "../financial
 import { FinancialEntryError, type FinancialEntry } from "../financial-entries/financial-entry.types.js";
 import type { FinancialTitle } from "../financial-titles/financial-title.types.js";
 import type { FinancialUowContext } from "../financial-uow/index.js";
-import { buildAccrualParams, computeDuePeriods } from "./charge.accrual.js";
+import type { DuePeriod } from "./charge.accrual.js";
 import { dailyUncoveredPeriodSeqs, isFullyReversedDaily, isWaivedDaily, settlementStateChangedError } from "./charge.repository.js";
 import {
   ChargeError,
@@ -46,6 +46,8 @@ export type SettlementReversalUnitInput = {
   /** Data do recebimento lida FORA da unidade: só define quais meses travar primeiro (o ato é imutável). */
   readonly paidAt: Date;
   readonly now: Date;
+  /** Os dias devidos até agora (teto e congelamento), pela MESMA conta da varredura — vem do serviço. */
+  readonly duePeriods: (accrual: AccrualContext, now: Date) => readonly DuePeriod[];
 };
 
 export function settlementNotFoundError(): ChargeError {
@@ -211,12 +213,10 @@ async function postDueDailiesOrRefuse(unit: SettlementUnitContext, input: Settle
   const releaseOpen = accrual.frozenAt !== undefined && accrual.processStatus === "RELEASE_IN_PROGRESS";
   if (releaseOpen && posted.errors > 0) throw reversalNeedsDailyReviewError(); // REVERSAL_OPEN_RELEASE
   const ledger = await unit.charges.listCharges({ tenantId, processId: input.processId });
-  if (hasReversedDayStillDue(accrual, ledger, input.now)) throw reversalNeedsDailyReviewError(); // REVERSAL_REVERSED_DAY
+  if (hasReversedDayStillDue(input.duePeriods(accrual, input.now), ledger)) throw reversalNeedsDailyReviewError(); // REVERSAL_REVERSED_DAY
 }
 
-function hasReversedDayStillDue(accrual: AccrualContext, ledger: readonly ProcessCharge[], now: Date): boolean {
-  const asOf = accrual.frozenAt && accrual.frozenAt.getTime() < now.getTime() ? accrual.frozenAt : now;
-  const periods = computeDuePeriods(buildAccrualParams(accrual, asOf));
+function hasReversedDayStillDue(periods: readonly DuePeriod[], ledger: readonly ProcessCharge[]): boolean {
   const uncovered = dailyUncoveredPeriodSeqs(ledger, periods);
   const reversedDays = new Set(ledger.filter((line) => isFullyReversedDaily(line, ledger) && !isWaivedDaily(line, ledger)).map((line) => line.refDate));
   return periods.some((period) => uncovered.has(period.periodSeq) && reversedDays.has(period.refDate));
