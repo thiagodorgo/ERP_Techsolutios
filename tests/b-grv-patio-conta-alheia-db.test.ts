@@ -15,7 +15,18 @@ import test, { after } from "node:test";
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 
 const connectionString = process.env.DATABASE_URL;
-const PERMISSIONS = ["yard:create", "yard:read", "yard:update", "charging:create", "charging:read", "charging:settle", "impound:read"].join(",");
+const PERMISSIONS = [
+  "yard:create",
+  "yard:read",
+  "yard:update",
+  "charging:create",
+  "charging:read",
+  "charging:project",
+  "charging:settle",
+  "impound:read",
+  "screen:impound_charges",
+  "screen:impound_settlement",
+].join(",");
 const AGENCY = "7391";
 const ACCOUNT_NUMBER = "55012-8";
 const ACTION = "yard.financial_account_changed";
