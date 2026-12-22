@@ -612,6 +612,8 @@ export class PrismaChargeRepository implements ChargeRepository {
     if (!locked) {
       throw new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
+    // B-GRV-ANULADO-GERA-DIARIA — anulado não recebe diária por porta nenhuma; decidido SOB a trava, vale também para a corrida.
+    if (locked.status === "CANCELLED") return { created: false };
     const periodSeq =
       input.duePeriodSeq === undefined
         ? await this.legacyDailyPeriodSeq(input.tenantId, input.processId, input.periodSeq, input.occurredAt)
@@ -692,6 +694,7 @@ export class PrismaChargeRepository implements ChargeRepository {
     return (await this.maxDailyPeriodSeq(tenantId, processId)) + 1;
   }
 
+  // B-GRV-ANULADO-GERA-DIARIA — anulado antigo, sem `frozen_at`, conta como congelado na data da anulação.
   async loadAccrualContext(tenantId: string, processId: string): Promise<AccrualContext | undefined> {
     const rows = await this.client.$queryRaw<
       Array<{
@@ -710,7 +713,7 @@ export class PrismaChargeRepository implements ChargeRepository {
         regime_daily_quantity_cap: unknown;
       }>
     >`
-      SELECT ip.entered_at, ip.frozen_at, COALESCE(y.timezone, 'America/Sao_Paulo') AS timezone,
+      SELECT ip.entered_at, COALESCE(ip.frozen_at, ip.voided_at) AS frozen_at, COALESCE(y.timezone, 'America/Sao_Paulo') AS timezone,
              ip.regime_scope AS scope, ip.regime_daily_model AS daily_model, ip.regime_daily_cap AS daily_cap,
              COALESCE(ip.regime_daily_service_catalog_id, jp.daily_service_catalog_id) AS daily_service_catalog_id,
              y.branch_id, ip.vehicle_category,
@@ -754,9 +757,11 @@ export class PrismaChargeRepository implements ChargeRepository {
     // (AUCTIONED) — o freeze no arremate (B-LEG-M06-04 §2.2) é um T_stop REVERSÍVEL (a inadimplência descongela e volta
     // ao lote), então o processo permanece candidato; o frozen_at limita a varredura ao T_stop (RN-DIA-04). Congelamentos
     // terminais (liberação/reciclagem/encerramento) saem do sweep. O(processos ativos) por tenant.
+    // B-GRV-ANULADO-GERA-DIARIA — o anulado nunca é candidato, nem o antigo sem `frozen_at`.
     const rows = await this.client.$queryRaw<Array<{ id: string }>>`
       SELECT id FROM impound_processes
       WHERE tenant_id = ${tenantId}::uuid AND entered_at IS NOT NULL AND (frozen_at IS NULL OR status = 'AUCTIONED')
+        AND voided_at IS NULL
       ORDER BY entered_at ASC
       LIMIT ${limit}
     `;

@@ -1981,6 +1981,8 @@ export class PrismaImpoundRepository implements ImpoundRepository {
   async finishVoidProcess(input: VoidProcessInput, locked: LockedProcessRow, voidAction: ImpoundVoidAction): Promise<ImpoundVoidResult> {
     await this.client.impoundProcess.update({ where: { id: input.processId }, data: {
       status: "CANCELLED", voided_at: input.occurredAt,
+      // B-GRV-ANULADO-GERA-DIARIA — anular congela as diárias no instante do ato; congelamento anterior é preservado.
+      frozen_at: locked.frozen_at ?? input.occurredAt,
     } });
     const appended = await this.insertEventTx(input.tenantId, input.processId, locked.custody_seq_head, locked.custody_hash_head, {
       type: "STATUS_CHANGE", payload: { from: locked.status, to: "CANCELLED", voidActionId: voidAction.id },
