@@ -10,7 +10,7 @@ import { entryDateInputValue, entryDateToIso } from "../processes.adapter";
 import { updateProcess } from "../processes.service";
 import type { ProcessDetail, ProcessesApiContext } from "../processes.types";
 
-const gridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "var(--space-12)" };
+const gridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", alignItems: "start", gap: "var(--space-12)" };
 const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" };
 
 export function EditarProcessoModal({
@@ -101,9 +101,8 @@ export function EditarProcessoModal({
   }
 
   return (
-    <Modal title="Corrigir dados do processo" open onClose={onClose}>
+    <Modal title="Corrigir dados do processo" open onClose={onClose} size="lg">
       <form onSubmit={submit} noValidate>
-        {error ? <Alert title="Não foi possível salvar" tone="danger">{error}</Alert> : null}
         <div style={gridStyle}>
           <Input label="Placa" value={plate} maxLength={16} onChange={(event) => setPlate(event.target.value.toUpperCase())} />
           <Select label="Tipo de veículo" value={vehicleTypeId} onChange={(event) => setVehicleTypeId(event.target.value)}>
@@ -120,12 +119,14 @@ export function EditarProcessoModal({
           <Input label="Motorista" value={driverName} maxLength={160} onChange={(event) => setDriverName(event.target.value)} />
           <Input label="Nome do proprietário" value={ownerName} maxLength={160} onChange={(event) => setOwnerName(event.target.value)} />
           <AddressFields value={ownerAddress} onChange={setOwnerAddress} context={context} />
-          <Input label="Entrada no pátio (data e hora)" type="datetime-local" value={enteredAt} max={entryDateInputValue(new Date())} onChange={(event) => setEnteredAt(event.target.value)} helper="Corrigir a data ou a hora da entrada exige uma permissão específica do seu perfil." />
+          <Input label="Entrada no pátio" type="datetime-local" value={enteredAt} max={entryDateInputValue(new Date())} onChange={(event) => setEnteredAt(event.target.value)} helper="Corrigir a data ou a hora da entrada exige uma permissão específica do seu perfil." />
           <Input label="Motivo da correção da data" value={entryDateReason} maxLength={500} onChange={(event) => setEntryDateReason(event.target.value)} helper="Obrigatório quando a data ou a hora da entrada for alterada." />
           <Input label="Nº do procedimento" value={caseNumber} maxLength={80} onChange={(event) => setCaseNumber(event.target.value)} />
           <Input label="Nº do auto/BO" value={incidentNumber} maxLength={80} onChange={(event) => setIncidentNumber(event.target.value)} />
           <Input label="Fundamento legal" value={legalBasis} maxLength={240} onChange={(event) => setLegalBasis(event.target.value)} />
         </div>
+        {/* Junto do botão: no alto, a recusa ficava fora da tela para quem acabou de salvar. */}
+        {error ? <Alert title="Não foi possível salvar" tone="danger">{error}</Alert> : null}
         <footer style={footerStyle}>
           <Button type="button" variant="ghost" disabled={saving} onClick={onClose}>Cancelar</Button>
           <Button type="submit" disabled={saving}>{saving ? "Salvando…" : "Salvar correção"}</Button>

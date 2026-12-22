@@ -78,9 +78,11 @@ async function open(entry: string, options: Options = {}) {
   const lines = (): Promise<readonly ProcessCharge[]> => repo.listCharges({ tenantId, processId });
 
   if (options.frozen !== false) {
-    // Congelado em 22/06 10:00: a liberação preserva o congelamento que o processo já tem.
+    // Congelado em 22/06 10:00. A liberação de memória grava o congelamento de agora (a do banco preserva o que já existe),
+    // então ele é reposto depois de iniciar.
     impound.seedProcessForTests({ ...(await current()), frozenAt: FROZEN });
     await release.start(who as never, processId, { recipient_name: "Quem retira" });
+    impound.seedProcessForTests({ ...(await current()), frozenAt: FROZEN });
     await release.approve(who as never, processId, { authority_reference: "AUT" });
   } else {
     await charge.accrueProcess(tenantId, processId, FROZEN);
@@ -122,6 +124,8 @@ test("entrada: nenhum dia devido fica sem diaria", async (t) => {
     { label: "caso 22: 14/06 15:00 → 12/06 15:00, hora mantida", from: "2026-06-14T15:00", to: "2026-06-12T15:00", cents: 65_000, dates: june(12, 20), count: 9 },
     // 14/06 08:00 a 22/06 10:00: 8 voltas (14 a 21). 200 + 8 × 50.
     { label: "caso 23: 14/06 15:00 → 14/06 08:00, só a hora", from: "2026-06-14T15:00", to: "2026-06-14T08:00", cents: 60_000, dates: june(14, 21), count: 8 },
+    // O caso mais comum: a hora digitada errada. 18/06 09:00 a 22/06 10:00: 4 voltas (18 a 21). 200 + 4 × 50.
+    { label: "mesmo dia, hora mais cedo: 18/06 15:00 → 18/06 09:00", from: "2026-06-18T15:00", to: "2026-06-18T09:00", cents: 40_000, dates: june(18, 21), count: 4 },
     // Para mais tarde e hora mais cedo: 16/06 08:00 a 22/06 10:00, 6 voltas (16 a 21). 200 + 6 × 50.
     { label: "mais tarde, com hora mais cedo: 14/06 15:00 → 16/06 08:00", from: "2026-06-14T15:00", to: "2026-06-16T08:00", cents: 50_000, dates: [...june(14, 15), ...june(16, 21)], count: 8 },
     // Dia civil: datas de 12 a 22, 11 diárias. 200 + 11 × 50.

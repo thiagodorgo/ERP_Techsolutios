@@ -145,6 +145,7 @@ if (!connectionString) {
     ["caso 21 com a data sem hora, por chamada direta", "2026-06-12", 70_000],
     ["caso 22: 12/06 15:00, 9 voltas", at("2026-06-12T15:00").toISOString(), 65_000],
     ["caso 23: 14/06 08:00, 8 voltas", at("2026-06-14T08:00").toISOString(), 60_000],
+    ["mesmo dia, 15:00 para 09:00, 8 voltas", at("2026-06-14T09:00").toISOString(), 60_000],
   ] as const) {
     test(`entrada: do banco ate a saida (${label})`, async () => {
       const processId = await openRelease();
