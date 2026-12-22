@@ -1358,6 +1358,7 @@ ${thaw.out}`;
     assert.equal((await events(ctx)).some((event) => event.payload?.reason === "settled_before_auction"), true, "motivo na cadeia");
     const release = await createDefaultReleaseService();
     await release.start(actor(ctx) as never, ctx.processId, { recipient_name: "Dono" });
+    await release.setRecipient(actor(ctx) as never, ctx.processId, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
     await release.approve(actor(ctx) as never, ctx.processId, { authority_reference: "AUT-1" });
     await release.consume(actor(ctx) as never, ctx.processId);
     assert.equal((await row(ctx)).status, "RELEASED");
