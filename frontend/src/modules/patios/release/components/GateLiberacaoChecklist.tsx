@@ -1,12 +1,27 @@
 import { ArrowRight, CheckCircle2, Clock, ShieldCheck } from "lucide-react";
 import type { CSSProperties } from "react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { DenseExpandableRow } from "../../../../components/dense-list";
 import { FilterChip } from "../../../../components/patterns";
 import { Alert, Button, Card, EmptyState } from "../../../../components/ui";
 import { isConsumeEnabled, pendingGateCount } from "../release.adapter";
 import type { ReleaseGateKey, ReleaseGatePrecondition, ReleaseSection } from "../release.types";
+
+// Em coluna estreita (aparência C da ficha em janela pequena) o motivo sai da linha e fica só no detalhe: sem isso o
+// nome da pré-condição apareceria cortado.
+const COMPACT_WIDTH = 480;
+function useCompact() {
+  const ref = useRef<HTMLDivElement>(null);
+  const [compact, setCompact] = useState(false);
+  useEffect(() => {
+    if (!ref.current || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(([entry]) => setCompact(entry.contentRect.width > 0 && entry.contentRect.width < COMPACT_WIDTH));
+    observer.observe(ref.current);
+    return () => observer.disconnect();
+  }, []);
+  return { ref, compact };
+}
 
 const OK_PILL: CSSProperties = { background: "var(--ps-ok-fundo)", color: "var(--ps-ok)" };
 const PENDING_PILL: CSSProperties = { background: "var(--ps-aviso-fundo)", color: "var(--ps-aviso)" };
@@ -34,6 +49,7 @@ export function GateLiberacaoChecklist({
   readonly onGoTo?: (section: ReleaseSection) => void;
 }) {
   const [expandedKey, setExpandedKey] = useState<ReleaseGateKey | null>(null);
+  const { ref, compact } = useCompact();
   const enabled = isConsumeEnabled(preconditions);
   const pending = pendingGateCount(preconditions);
   const visible = onlyPending ? preconditions.filter((item) => !item.satisfied) : preconditions;
@@ -48,6 +64,7 @@ export function GateLiberacaoChecklist({
         </div>
       ) : null}
 
+      <div ref={ref} />
       <FilterChip label={onlyPending ? "só pendentes" : null} onClear={() => onClearFilter?.()} />
 
       {visible.length === 0 ? (
@@ -55,15 +72,15 @@ export function GateLiberacaoChecklist({
       ) : (
         <table className="pat-ab-table" aria-label="Pré-condições da liberação">
           <colgroup>
-            <col style={{ width: "36%" }} />
-            <col />
+            <col style={compact ? undefined : { width: "36%" }} />
+            {compact ? null : <col />}
             <col style={{ width: 108 }} />
             <col style={{ width: 38 }} />
           </colgroup>
           <thead>
             <tr>
               <th scope="col">Pré-condição</th>
-              <th scope="col">Motivo</th>
+              {compact ? null : <th scope="col">Motivo</th>}
               <th scope="col">Situação</th>
               <th scope="col">
                 <span className="sr-only">Abrir detalhe</span>
@@ -76,7 +93,7 @@ export function GateLiberacaoChecklist({
                 key={item.key}
                 rowKey={item.key}
                 expanded={expandedKey === item.key}
-                colSpan={4}
+                colSpan={compact ? 3 : 4}
                 onToggle={() => setExpandedKey((current) => (current === item.key ? null : item.key))}
                 cells={[
                   {
@@ -93,12 +110,12 @@ export function GateLiberacaoChecklist({
                       </>
                     ),
                   },
-                  { key: "detail", content: item.detail, title: item.detail },
+                  ...(compact ? [] : [{ key: "detail", content: item.detail, title: item.detail }]),
                   { key: "status", content: <span className="pat-pill" style={item.satisfied ? OK_PILL : PENDING_PILL}>{item.satisfied ? "OK" : "Pendente"}</span> },
                 ]}
                 detail={
                   <div className="pat-ab-detail-content">
-                    <p style={{ margin: 0, fontSize: "var(--text-sm)" }}>{item.detail}</p>
+                    <p style={{ margin: 0, fontSize: "var(--text-sm)" }}>{compact ? `${item.label}: ${item.detail}` : item.detail}</p>
                     {onGoTo ? (
                       <div className="pat-ab-detail-actions">
                         <Button type="button" size="sm" variant="secondary" onClick={() => onGoTo(item.section)} aria-label={`Ir para a seção: ${item.label}`}>
