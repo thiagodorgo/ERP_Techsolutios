@@ -15,6 +15,7 @@ import { ChecklistRunsPage } from "./modules/checklists/pages/ChecklistRunsPage"
 import { TenantChecklistsPage } from "./modules/checklists/pages/TenantChecklistsPage";
 import { NotificationsPage } from "./modules/notifications/pages/NotificationsPage";
 import { TenantSettingsPage } from "./modules/settings/pages/TenantSettingsPage";
+import { AccountLinkPage } from "./pages/AccountLinkPage";
 import { ChangePasswordPage } from "./pages/ChangePasswordPage";
 import { ContextSelectionPage } from "./pages/ContextSelectionPage";
 import { DashboardPage } from "./pages/DashboardPage";
@@ -272,6 +273,9 @@ export function App() {
           <Route path="/login" element={<LoginPage />} />
           {/* B-USERS-ACESSO-SEG (T1) — troca da senha provisória: a única tela da sessão restrita, fora do shell como o login. */}
           <Route path="/change-password" element={<ChangePasswordPage />} />
+          {/* B-USUARIO-CONVITE-EMAIL (F4) — as páginas públicas que recebem o link do e-mail, fora do shell e sem sessão. */}
+          <Route path="/accept-invitation" element={<AccountLinkPage kind="invitation" />} />
+          <Route path="/reset-password" element={<AccountLinkPage kind="recovery" />} />
           <Route path="/select-context" element={<ContextSelectionPage />} />
           <Route element={<PlatformLayout />}>
             <Route
