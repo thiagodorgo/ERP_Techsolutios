@@ -165,7 +165,8 @@ test("T-10 · CA-09: blocos de validade filtram, linha abre detalhe, renovar cha
     for (const [label, total] of [["Vigente", "1"], ["Vencendo", "1"], ["Vencida", "1"], ["Sem autorização", "2"]] as const) {
       const block = blockOf(page.container, label);
       assert.ok(block, `bloco ${label} ausente`);
-      assert.match(text(block), new RegExp(`${total}\\s*${label}`), `${label} usa o total do servidor, só de ativos`);
+      // Com 1 o rótulo é singular; o `(?!s)` impede que "1 Vigentes" passe por "1 Vigente".
+      assert.match(text(block), new RegExp(`${total}\\s*${label}(?!s)`), `${label} usa o total do servidor, só de ativos`);
     }
     assert.ok(server.listCalls().some((c) => c.url.includes("authorization=none") && c.url.includes("is_active=true") && c.url.includes("limit=1")), "o número do bloco vem de uma consulta ao servidor");
     assert.equal(plates(page.container).length, 6, "controle: sem filtro, as 6 linhas");

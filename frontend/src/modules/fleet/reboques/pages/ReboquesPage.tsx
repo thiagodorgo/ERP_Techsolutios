@@ -1,5 +1,5 @@
 import { Building2, CalendarX, CheckCircle2, Clock, List, PauseCircle, Pencil, Plus, RefreshCw, ShieldAlert, ShieldCheck } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
 import type { DenseColumn } from "../../../../components/dense-list";
@@ -45,6 +45,14 @@ const AUTHORIZATION_FILTER_LABELS: Record<ReboqueAuthorizationFilter, string> = 
   expired: "Vencida",
   none: "Sem autorização",
 };
+// O cartão concorda com o número: 1 vigente / 5 vigentes, 1 vencida / 2 vencidas ("vencendo" não muda; sem número, plural).
+function blockLabel(filter: ReboqueAuthorizationFilter, value: number | null): string {
+  if (value === 1 && filter === "valid") return "Vigente";
+  if (value === 1 && filter === "expired") return "Vencida";
+  if (filter === "valid") return "Vigentes";
+  if (filter === "expired") return "Vencidas";
+  return AUTHORIZATION_FILTER_LABELS[filter];
+}
 const SUMMARY_FILTER_LABELS: Record<Exclude<SummaryFilter, "all">, string> = { active: "Ativos", inactive: "Inativos", withoutSupplier: "Sem fornecedor" };
 const CHART_DAYS = 7;
 const AUTHORIZATION_BLOCK_META = {
@@ -82,8 +90,24 @@ export function ReboquesPage() {
   const [summaryFilter, setSummaryFilter] = useState<SummaryFilter>("all");
   const [details, setDetails] = useState<Record<string, ReboqueItem>>({});
   const [dayFilter, setDayFilter] = useState<string | null>(null);
-  const [renewing, setRenewing] = useState(false);
-  const [renewError, setRenewError] = useState<string | null>(null);
+  // A renovação em voo e o erro dela pertencem a UM reboque (id) e a uma organização: o detalhe de outra linha não os herda.
+  const [renewState, setRenewState] = useState<{ readonly id: string; readonly pending: boolean; readonly error: string | null } | null>(null);
+  const tenantId = activeContext?.tenantId ?? "";
+  const tenantRef = useRef(tenantId);
+  tenantRef.current = tenantId;
+  const lastTenant = useRef(tenantId);
+  useEffect(() => {
+    if (lastTenant.current === tenantId) return;
+    // Outra organização na mesma sessão: nada da anterior fica de pé (detalhe aberto, cache de detalhes, pop-up, filtros locais).
+    lastTenant.current = tenantId;
+    setExpandedId(null);
+    setModalOpen(false);
+    setEditing(null);
+    setDetails({});
+    setDayFilter(null);
+    setSummaryFilter("all");
+    setRenewState(null);
+  }, [tenantId]);
 
   const supplierById = useMemo(() => new Map(suppliers.items.map((supplier) => [supplier.id, supplier.name])), [suppliers.items]);
   const counts = useMemo(() => ({
@@ -160,12 +184,12 @@ export function ReboquesPage() {
   );
 
   const columns: DenseColumn<ReboqueItem>[] = [
-    { key: "plate", header: "Placa", width: "14%", sortable: true, sortValue: (item) => item.plate, render: (item) => <strong title={item.plate}>{item.plate}</strong> },
-    { key: "kind", header: "Tipo", width: "18%", sortable: true, sortValue: (item) => getProviderVehicleKindLabel(item.kind), render: (item) => <span title={getProviderVehicleKindLabel(item.kind)}>{getProviderVehicleKindLabel(item.kind)}</span> },
-    { key: "isActive", header: "Situação", width: "11%", sortable: true, sortValue: (item) => (item.isActive ? 1 : 0), render: (item) => <Chip tone={getReboqueStatusTone(item.isActive)}>{getReboqueStatusLabel(item.isActive)}</Chip> },
-    { key: "supplier", header: "Fornecedor", width: "20%", sortable: true, sortValue: (item) => supplierById.get(item.supplierId ?? "") ?? "", render: (item) => <span title={supplierById.get(item.supplierId ?? "")}>{supplierById.get(item.supplierId ?? "") ?? "—"}</span> },
-    { key: "authorizedUntil", header: "Autorizado até", width: "17%", sortable: true, sortValue: (item) => authorizationDay(item.authorizedUntil) ?? "", render: (item) => <span>{formatAuthorizationDay(item.authorizedUntil)}</span> },
-    { key: "authorization", header: "Autorização", width: "20%", sortable: true, sortValue: (item) => getAuthorizationLabel(item.authorizationStatus), render: (item) => (item.isActive ? <Chip tone={getAuthorizationTone(item.authorizationStatus)}>{getAuthorizationLabel(item.authorizationStatus)}</Chip> : <Chip>Inativo</Chip>) },
+    { key: "plate", header: "Placa", width: "96px", sortable: true, sortValue: (item) => item.plate, render: (item) => <strong title={item.plate}>{item.plate}</strong> },
+    { key: "kind", header: "Tipo", width: "64px", sortable: true, sortValue: (item) => getProviderVehicleKindLabel(item.kind), render: (item) => <span title={getProviderVehicleKindLabel(item.kind)}>{getProviderVehicleKindLabel(item.kind)}</span> },
+    { key: "isActive", header: "Situação", width: "72px", sortable: true, sortValue: (item) => (item.isActive ? 1 : 0), render: (item) => <Chip tone={getReboqueStatusTone(item.isActive)}>{getReboqueStatusLabel(item.isActive)}</Chip> },
+    { key: "supplier", header: "Fornecedor", width: "64px", sortable: true, sortValue: (item) => supplierById.get(item.supplierId ?? "") ?? "", render: (item) => <span title={supplierById.get(item.supplierId ?? "")}>{supplierById.get(item.supplierId ?? "") ?? "—"}</span> },
+    { key: "authorizedUntil", header: "Autorizado até", width: "100px", sortable: true, sortValue: (item) => authorizationDay(item.authorizedUntil) ?? "", render: (item) => <span>{formatAuthorizationDay(item.authorizedUntil)}</span> },
+    { key: "authorization", header: "Autorização", width: "142px", sortable: true, sortValue: (item) => getAuthorizationLabel(item.authorizationStatus), render: (item) => (item.isActive ? <Chip tone={getAuthorizationTone(item.authorizationStatus)}>{getAuthorizationLabel(item.authorizationStatus)}</Chip> : <Chip>Inativo</Chip>) },
   ];
 
   const dense = useDenseList({
@@ -184,6 +208,10 @@ export function ReboquesPage() {
     defaultSort: { key: "plate", dir: "asc" },
   });
 
+  // Com um bloco de validade selecionado, carregando e erro são os da lista FILTRADA (a geral pode estar boa).
+  const listLoading = authorizationFilter ? filtered.loading : loading;
+  const listError = authorizationFilter ? filtered.error : error;
+  const listStale = Boolean(listError && summarizedItems.length > 0);
   const stale = Boolean(error && items.length > 0);
 
   function openCreate() {
@@ -194,9 +222,10 @@ export function ReboquesPage() {
   async function loadDetail(item: ReboqueItem): Promise<ReboqueItem> {
     const cached = details[item.id];
     if (cached) return cached;
+    const startedIn = tenantRef.current;
     const detail = await getReboque(context, item.id);
     const resolved = detail ?? item;
-    setDetails((current) => ({ ...current, [item.id]: resolved }));
+    if (tenantRef.current === startedIn) setDetails((current) => ({ ...current, [item.id]: resolved }));
     return resolved;
   }
 
@@ -207,31 +236,36 @@ export function ReboquesPage() {
   }
 
   async function renew(item: ReboqueItem) {
-    setRenewing(true);
-    setRenewError(null);
+    const startedIn = tenantRef.current;
+    const sameTenant = () => tenantRef.current === startedIn;
+    // Só mexe no estado se ele ainda é DESTE reboque (outra linha pode ter assumido enquanto a resposta vinha).
+    const patch = (next: { readonly pending: boolean; readonly error: string | null }) => setRenewState((previous) => (previous === null || previous.id === item.id ? { id: item.id, ...next } : previous));
+    setRenewState({ id: item.id, pending: true, error: null });
     try {
       const renewed = await renewReboqueAuthorization(context, item.id);
+      if (!sameTenant()) return;
       if (renewed) setDetails((current) => ({ ...current, [item.id]: renewed }));
+      patch({ pending: false, error: null });
       refreshAll();
     } catch (cause) {
-      setRenewError(describeReboqueError(cause, "Não foi possível renovar a autorização."));
+      if (!sameTenant()) return;
+      patch({ pending: false, error: describeReboqueError(cause, "Não foi possível renovar a autorização.") });
       // A validade mudou no meio: relê a linha para a tela mostrar a data de agora.
       if (isStaleRenewal(cause)) {
         try {
           const current = await getReboque(context, item.id);
-          if (current) setDetails((all) => ({ ...all, [item.id]: current }));
+          if (current && sameTenant()) setDetails((all) => ({ ...all, [item.id]: current }));
         } catch {
           // A mensagem acima já avisa; a lista é relida logo em seguida.
         }
-        refreshAll();
+        if (sameTenant()) refreshAll();
       }
-    } finally {
-      setRenewing(false);
     }
   }
 
   async function toggleDetail(item: ReboqueItem) {
-    setRenewError(null);
+    // Abrir ou fechar a linha descarta o aviso de uma recusa antiga DESTE reboque; renovação em voo continua.
+    setRenewState((previous) => (previous !== null && previous.id === item.id && !previous.pending ? null : previous));
     if (expandedId === item.id) {
       setExpandedId(null);
       return;
@@ -300,7 +334,7 @@ export function ReboquesPage() {
               iconBg={meta.bg}
               iconColor={meta.fg}
               value={block.value ?? "—"}
-              label={AUTHORIZATION_FILTER_LABELS[block.filter]}
+              label={blockLabel(block.filter, block.value)}
               hint={meta.hint}
               pressed={authorizationFilter === block.filter}
               onClick={() => selectAuthorization(authorizationFilter === block.filter ? null : block.filter)}
@@ -315,20 +349,21 @@ export function ReboquesPage() {
       ) : null}
       <Card title="Reboques cadastrados" action={<span>{dense.total} registro(s)</span>}>
         <FilterChip label={activeFilterLabel} onClear={() => (authorizationFilter ? selectAuthorization(null) : dayFilter ? selectDay(dayFilter) : selectSummary("all"))} />
-        {loading && items.length === 0 ? (
+        {listLoading && summarizedItems.length === 0 ? (
           <>
             <span className="sr-only">Carregando</span>
             <Skeleton lines={7} />
           </>
         ) : null}
-        {!loading && error && !stale ? (
-          <StatePanel embedded tone="error" title="Não foi possível carregar os reboques" detail={error} actions={<StatePanelAction label="Tentar novamente" onClick={() => void refresh()} />} />
+        {!listLoading && listError && !listStale ? (
+          <StatePanel embedded tone="error" title="Não foi possível carregar os reboques" detail={listError} actions={<StatePanelAction label="Tentar novamente" onClick={() => refreshAll()} />} />
         ) : null}
-        {!loading && !error && dense.total === 0 ? (
+        {!listLoading && !listError && dense.total === 0 ? (
           <StatePanel embedded tone="empty" title={dense.search || anyFilter ? "Nenhum reboque neste filtro" : "Nenhum reboque cadastrado"} detail={dense.search || anyFilter ? "Ajuste a busca ou selecione outro resumo." : "Cadastre o primeiro reboque da frota."} />
         ) : null}
         {dense.total > 0 ? (
           <>
+            <div className="reboques-table-scroll">
             <DenseTable
               rows={dense.visibleItems}
               keyForRow={(item) => item.id}
@@ -337,8 +372,9 @@ export function ReboquesPage() {
               onSort={dense.toggleSort}
               onRowClick={(item) => void toggleDetail(item)}
               expandedKey={expandedId}
-              renderDetail={(item) => <ReboqueDetail item={details[item.id] ?? item} supplierName={supplierById.get(item.supplierId ?? "") ?? "—"} canUpdate={canUpdate} renewing={renewing} renewError={renewError} onRenew={() => void renew(details[item.id] ?? item)} onEdit={() => void openEdit(item)} />}
+              renderDetail={(item) => <ReboqueDetail item={details[item.id] ?? item} supplierName={supplierById.get(item.supplierId ?? "") ?? "—"} canUpdate={canUpdate} renewing={renewState?.id === item.id && renewState.pending} renewError={renewState?.id === item.id ? renewState.error : null} onRenew={() => void renew(details[item.id] ?? item)} onEdit={() => void openEdit(item)} />}
             />
+            </div>
             <DenseListPagination page={dense.page} pageSize={dense.pageSize} pageSizeOptions={dense.pageSizeOptions} total={dense.total} totalPages={dense.totalPages} pageStart={dense.pageStart} pageEnd={dense.pageEnd} onPageChange={dense.setPage} onPageSizeChange={dense.setPageSize} />
           </>
         ) : null}
@@ -353,6 +389,7 @@ export function ReboquesPage() {
             setEditing(null);
             // O detalhe guardado ficou velho: editar de novo sem recarregar abriria a data antiga e a gravaria por cima.
             setDetails({});
+            setRenewState(null);
             refreshAll();
           }}
         />
