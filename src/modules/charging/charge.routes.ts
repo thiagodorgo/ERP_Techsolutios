@@ -140,12 +140,30 @@ export function createChargeRouter(
       sendResult(response, await controller.settle(request));
     }),
   );
+  // B-LEG-M03-04d — lista de recibos de quitação do processo: os MESMOS dois guards da leitura por id.
+  router.get(
+    "/impound-processes/:processId/settlement-receipts",
+    requirePermission("impound:read"),
+    requirePermission(M03_SCREEN_PERMISSIONS.financialReceipt), // SETTLEMENT_LIST_SCREEN
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.listSettlementReceipts(request));
+    }),
+  );
   router.get(
     "/impound-processes/:processId/settlement-receipt/:id",
     requirePermission("impound:read"),
     requirePermission(M03_SCREEN_PERMISSIONS.financialReceipt),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.getSettlementReceipt(request));
+    }),
+  );
+  // B-LEG-M03-08a — estorno da quitação lançada errada: a chave do estorno E a tela da quitação (nenhuma chave nova).
+  router.post(
+    "/impound-processes/:processId/settlement-receipt/:id/reverse",
+    requirePermission(M03_POWER_PERMISSIONS.reverseSettlement),
+    requirePermission(M03_SCREEN_PERMISSIONS.settlement),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.reverseSettlement(request));
     }),
   );
   // B-LEG-M03-04b (F2b) — logo CONGELADO do recibo: os mesmos dois guards de leitura, sem permissão nova; entrega

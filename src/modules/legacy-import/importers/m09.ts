@@ -343,6 +343,10 @@ export type PlannedProviderVehicleAuthorization = {
   readonly plateOriginal: string;
   readonly authorizedUntil: Date | null;
   readonly revoked: boolean;
+  /** Empresa antiga que deu a autorização; nulo = linha sem empresa, que não autoriza. */
+  readonly companyCode: string | null;
+  /** Placa do caminhão transportador: o sistema velho também a aceitava, o ERP só avisa. */
+  readonly truckPlate: string | null;
 };
 
 export type LegacyProviderVehicleAuthorizationsPlan = {
@@ -375,10 +379,64 @@ export function planLegacyProviderVehicleAuthorizations(rows: readonly LegacyM09
       plate,
       plateOriginal,
       authorizedUntil,
-      revoked: isDeleted(row.va_apagado),
+      // O sistema velho só lê a linha marcada com N; qualquer outra marca conta como apagada.
+      revoked: text(row.va_apagado)?.toUpperCase() !== "N",
+      companyCode: nonZeroKey(row.va_empresa),
+      truckPlate: normalizeLegacyPlate(row.va_placa),
     });
   }
   return { authorizations, held };
+}
+
+export type ConsolidatedProviderVehicleAuthorization = {
+  readonly plate: string;
+  readonly sourceKeys: readonly string[];
+  /** A data com que cada linha contribui; nula na linha apagada ou sem data. */
+  readonly rows: readonly { readonly sourceKey: string; readonly authorizedUntil: Date | null }[];
+  /** Nulo = sem autorização: o reboque não retira veículo. */
+  readonly authorizedUntil: Date | null;
+  readonly branchConflict: boolean;
+  /** No máximo um aviso por linha, com os motivos juntos. */
+  readonly reviews: readonly { readonly sourceKey: string; readonly reason: string }[];
+};
+
+/**
+ * Uma decisão por placa, sem depender da ordem das linhas. `branchBySourceKey` só tem as linhas cuja empresa tem
+ * de-para aprovado nesta organização; as outras não autorizam.
+ */
+export function consolidateLegacyProviderVehicleAuthorizations(
+  authorizations: readonly PlannedProviderVehicleAuthorization[],
+  branchBySourceKey: ReadonlyMap<string, string>,
+): readonly ConsolidatedProviderVehicleAuthorization[] {
+  const byPlate = new Map<string, PlannedProviderVehicleAuthorization[]>();
+  for (const row of authorizations) {
+    if (!branchBySourceKey.has(row.sourceKey)) continue;
+    byPlate.set(row.plate, [...(byPlate.get(row.plate) ?? []), row]);
+  }
+  return [...byPlate].map(([plate, group]) => {
+    const active = group.filter((row) => !row.revoked);
+    const dated = active.filter((row) => row.authorizedUntil !== null);
+    const days = dated.map((row) => row.authorizedUntil!.getTime());
+    const branchConflict = new Set(dated.map((row) => branchBySourceKey.get(row.sourceKey))).size > 1;
+    const mixedCompanies = new Set(dated.map((row) => row.companyCode)).size > 1;
+    const reviews = active.flatMap((row) => {
+      const reasons: string[] = [];
+      if (days.length === 0) reasons.push("Autorização ativa sem data: o reboque fica sem autorização.");
+      if (row.authorizedUntil && mixedCompanies) reasons.push("Placa autorizada por mais de uma empresa antiga: confira a validade.");
+      if (row.authorizedUntil && row.truckPlate && row.truckPlate !== plate) {
+        reasons.push("O sistema velho também aceitava a placa do caminhão: no ERP só a do reboque autoriza.");
+      }
+      return reasons.length > 0 ? [{ sourceKey: row.sourceKey, reason: reasons.join(" ") }] : [];
+    });
+    return {
+      plate,
+      sourceKeys: group.map((row) => row.sourceKey),
+      rows: group.map((row) => ({ sourceKey: row.sourceKey, authorizedUntil: row.revoked ? null : row.authorizedUntil })),
+      authorizedUntil: branchConflict || days.length === 0 ? null : new Date(Math.max(...days)),
+      branchConflict,
+      reviews,
+    };
+  });
 }
 
 // ── Motoristas terceirizados → TowDriver (sem obrigar conta de usuário) ─────────────────────────

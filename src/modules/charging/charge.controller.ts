@@ -11,9 +11,11 @@ import {
   toChargeStatementDto,
   toEntryCompositionDto,
   toManualSettlementDto,
-  toManualSettlementReceiptDto,
+  toManualSettlementReceiptDetailDto,
   toProcessChargeDto,
   toProcessChargeListDto,
+  toSettlementReversalDto,
+  toSettlementReceiptListItemDto,
 } from "./charge.dto.js";
 import { ChargeEntryItemError } from "./charge.entry.js";
 import type { ChargeService } from "./charge.service.js";
@@ -183,11 +185,49 @@ export class ChargeController {
     return { body: { data: toManualSettlementDto(result) } };
   }
 
+  // B-LEG-M03-08a — estorno da quitação. Auditoria por allowlist: só a contagem e a repetição (motivo e valor ficam na
+  // tabela do estorno).
+  async reverseSettlement(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const processId = readRouteParam(request.params.processId);
+    const settlementId = readRouteParam(request.params.id);
+    const result = await service.reverseSettlement(actor, processId, settlementId, request.body);
+    await recordRequestAuditBestEffort(request, {
+      action: "charging.settlement_reversed",
+      resourceType: "process_charge_settlement",
+      resourceId: settlementId,
+      outcome: "success",
+      severity: "warning",
+      metadata: { reopenedCount: result.reversal.reopenedChargeCount, replayed: result.replayed },
+    });
+    const names = await resolveUserNames(this.resolveUserName, actor.tenantId, [result.reversal.actorUserId]);
+    return {
+      status: result.replayed ? 200 : 201,
+      data: toSettlementReversalDto(result, names.get(result.reversal.actorUserId) ?? null),
+    };
+  }
+
+  // B-LEG-M03-04d — lista de recibos do processo. Auditoria por allowlist: só a contagem.
+  async listSettlementReceipts(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const processId = readRouteParam(request.params.processId);
+    const items = await service.listSettlementReceipts(actor, processId);
+    await recordRequestAuditBestEffort(request, {
+      action: "charging.settlement_receipt.list",
+      resourceType: "process_charge_settlement",
+      resourceId: processId,
+      outcome: "success",
+      severity: "info",
+      metadata: { count: items.length },
+    });
+    return { body: { data: items.map(toSettlementReceiptListItemDto) } };
+  }
+
   async getSettlementReceipt(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const processId = readRouteParam(request.params.processId);
     const settlementId = readRouteParam(request.params.id);
-    const receipt = await service.getSettlementReceipt(actor, processId, settlementId);
+    const { receipt, reversal } = await service.getSettlementReceiptDetail(actor, processId, settlementId);
     await recordRequestAuditBestEffort(request, {
       action: "charging.settlement_receipt.read",
       resourceType: "process_charge_settlement",
@@ -196,7 +236,9 @@ export class ChargeController {
       severity: "info",
       metadata: { version: receipt.version, lineCount: receipt.lines.length },
     });
-    return { body: { data: toManualSettlementReceiptDto(receipt) } };
+    const names = await resolveUserNames(this.resolveUserName, actor.tenantId, [reversal?.actorUserId]);
+    const reversedByName = reversal ? names.get(reversal.actorUserId) ?? null : null;
+    return { body: { data: toManualSettlementReceiptDetailDto(receipt, reversal, reversedByName) } };
   }
 
   // B-LEG-M03-04b (F2b) — binário do logo congelado no recibo. Auditoria por allowlist: só o id do ato.

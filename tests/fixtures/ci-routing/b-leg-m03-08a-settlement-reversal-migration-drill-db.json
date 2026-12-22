@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-leg-m03-08a-settlement-reversal-migration-drill-db.test.ts",
+  "destination": "postgres",
+  "reason": "Drill da migração do estorno exige PostgreSQL: catálogo, um ato vigente por cobrança, RLS e volta atrás em base própria."
+}

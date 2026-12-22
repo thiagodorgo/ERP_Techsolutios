@@ -21,6 +21,7 @@ import {
   getMemoryReleaseRepositoryForTests,
   resetReleaseRuntimeForTests,
 } from "../src/modules/release/release.service.js";
+import { setMemoryReleaseCarrierVehiclesForTests } from "../src/modules/release/release.repository.js";
 import type { ReleaseActorContext } from "../src/modules/release/release.types.js";
 import { getMemoryTariffRepositoryForTests, resetTariffRuntimeForTests } from "../src/modules/tariffs/tariff.service.js";
 import type { TariffResolver } from "../src/modules/tariffs/tariff-resolution.js";
@@ -334,6 +335,7 @@ test("(iii) retorno: dossiê RETURNED + partial-unique liberado (start padrão a
 
   // a liberação PADRÃO passa a poder abrir (restituição definitiva pelo caminho do PR-10a):
   const started = await release.start(who, ctx.processId, { recipient_name: "R" });
+  await release.setRecipient(who, ctx.processId, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
   assert.equal(started.release.status, "IN_PROGRESS");
   assert.equal(started.release.kind, "STANDARD");
 });
@@ -359,6 +361,7 @@ test("(iv) débitos diferidos: saída p/ reparo SUCEDE com débito EM ABERTO (�
   // restituição DEFINITIVA (reapresentação→padrão) BLOQUEIA enquanto o débito não é quitado:
   await release.returnFromRepair(who, ctx.processId);
   await release.start(who, ctx.processId, { recipient_name: "R" });
+  await release.setRecipient(who, ctx.processId, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
   await release.approve(who, ctx.processId, { authority_reference: "OFICIO-FINAL" });
   await expectReason(release.consume(who, ctx.processId), "release_debts_unsettled");
 
@@ -386,6 +389,7 @@ test("(v) frozen_at NULL durante todo o reparo (saída + retorno); só o caminho
 
   // só a abertura da restituição definitiva (salto A do PR-10a) aplica T_stop:
   await release.start(who, ctx.processId, { recipient_name: "R" });
+  await release.setRecipient(who, ctx.processId, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
   assert.ok((await impound.findProcessById(tenantId, ctx.processId))?.frozenAt, "T_stop só na restituição definitiva (RELEASE_IN_PROGRESS)");
 });
 
@@ -408,6 +412,7 @@ test("(vi) restituição definitiva aplica o gate COMPLETO: consumar sem aprova�
 
   // caminho padrão (I5): abre a liberação; o checklist do perfil é snapshot no start.
   const started = await release.start(who, ctx.processId, { recipient_name: "R" });
+  await release.setRecipient(who, ctx.processId, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
   assert.equal(started.checks.length, 1, "checklist do perfil snapshot na abertura (I9)");
   await quitFull(charge, tenantId, ctx.processId, who);
   await release.setRequirement(who, ctx.processId, { code: "MANUAL_RELEASE_CHECK", satisfied: true });
@@ -435,6 +440,7 @@ test("(vii) verify: cadeia permanece valid após saída p/ reparo + retorno + re
   await exitForRepair(release, who, ctx.processId, { recipientName: "T", deadlineDays: 30 });
   await release.returnFromRepair(who, ctx.processId);
   await release.start(who, ctx.processId, { recipient_name: "R" });
+  await release.setRecipient(who, ctx.processId, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
   await quitFull(charge, tenantId, ctx.processId, who);
   await release.approve(who, ctx.processId, { authority_reference: "OFICIO-FINAL" });
   await release.consume(who, ctx.processId);
@@ -470,4 +476,47 @@ test("cross-tenant: startForRepair em processo de outro tenant ⇒ 404 process_n
   const release = createMemoryReleaseService();
   const other = actor(randomUUID());
   await expectReason(release.startForRepair(other, ctx.processId, { repair_deadline: new Date(Date.now() + 20 * MS_PER_DAY).toISOString() }), "process_not_found");
+});
+
+// ── T-19 (B-LEG-M01-06a, P-06-1=A) — a saída para reparo tem a mesma trava de transportador do consume ─────────
+test("for-repair exit enforces the answered third-party carrier gate atomically", async () => {
+  const placa = "ABC1D23";
+  const umDia = MS_PER_DAY;
+  for (const [cadastro, reason] of [
+    [[], "carrier_not_registered"],
+    [[{ isActive: false, authorizedUntil: null }], "carrier_not_registered"],
+    [[{ isActive: true, authorizedUntil: null }], "carrier_authorization_missing"],
+    [[{ isActive: true, authorizedUntil: new Date(Date.now() - 3 * umDia) }], "carrier_authorization_expired"],
+    [[{ isActive: true, authorizedUntil: new Date(Date.now() + 3 * umDia) }], null],
+  ] as const) {
+    const tenantId = await reset();
+    const ctx = await makeActiveProcess(tenantId, { t0: new Date(Date.now() - umDia) });
+    const release = createMemoryReleaseService();
+    const repo = getMemoryReleaseRepositoryForTests();
+    const who = actor(tenantId);
+    const { view } = await release.startForRepair(who, ctx.processId, {
+      repair_deadline: new Date(Date.now() + 20 * umDia).toISOString(), recipient_name: "T", transport_mode: "THIRD_PARTY", carrier_plate: placa,
+    });
+    await release.approve(who, ctx.processId, {});
+    setMemoryReleaseCarrierVehiclesForTests(cadastro.map((veiculo) => ({ tenantId, id: randomUUID(), plate: placa, ...veiculo })));
+    const sairDireto = () => repo.exitForRepairAtomic({ tenantId, processId: ctx.processId, releaseId: view.release.id, expectedFrom: "ACTIVE_CUSTODY", occurredAt: new Date() });
+    if (reason) {
+      // O gate do serviço e a rechecagem do repositório recusam pelo mesmo motivo, e a custódia não muda.
+      await assert.rejects(release.startForRepair(who, ctx.processId, {}), (error: any) => error.statusCode === 409 && error.code === "IMPOUND_GUARD_FAILED" && error.reason === reason);
+      await assert.rejects(sairDireto(), (error: any) => error.statusCode === 409 && error.code === "RELEASE_GUARD_FAILED" && error.reason === reason);
+      assert.equal((await getMemoryImpoundRepositoryForTests().findProcessById(tenantId, ctx.processId))?.status, "ACTIVE_CUSTODY");
+    } else {
+      assert.equal((await release.startForRepair(who, ctx.processId, {})).transitioned, true);
+    }
+  }
+  // Conveniado e sem declaração não exigem cadastro nem o contato de quem retira.
+  for (const transporte of [{ transport_mode: "CONVENIADO" }, {}]) {
+    const tenantId = await reset();
+    const ctx = await makeActiveProcess(tenantId, { t0: new Date(Date.now() - umDia) });
+    const release = createMemoryReleaseService();
+    const who = actor(tenantId);
+    await release.startForRepair(who, ctx.processId, { repair_deadline: new Date(Date.now() + 20 * umDia).toISOString(), recipient_name: "T", ...transporte });
+    await release.approve(who, ctx.processId, {});
+    assert.equal((await release.startForRepair(who, ctx.processId, {})).transitioned, true);
+  }
 });

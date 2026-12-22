@@ -453,6 +453,7 @@ test("T-R1b: DESERTED sobre processo LOTTED exige auction:reclaim e NÃO escreve
   const impound = getMemoryImpoundRepositoryForTests();
   const process = await impound.findProcessById(tenantId, ctx.processId);
   assert.equal(process?.status, "LOTTED", "processo deve permanecer LOTTED (zero escrita)");
+  await grantOrg(tenantId, who.userId); // B-LEG-M06-05a: o GET aplica o alcance
   const view = await auction.get(who, ctx.processId);
   assert.ok(!view.attempts.some((a) => a.outcome === "DESERTED"), "nenhum attempt DESERTED deve ser gravado");
 });

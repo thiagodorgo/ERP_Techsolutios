@@ -72,7 +72,7 @@ const STATUSES: readonly ImpoundStatus[] = [
 
 const EVENT_TYPES: readonly CustodyEventType[] = [
   "RECEPTION", "INSPECTION", "SPOT_ASSIGNED", "SPOT_MOVED", "YARD_TRANSFER", "PHOTO_SET", "CHARGE_ACCRUAL",
-  "NOTIFICATION", "STATUS_CHANGE", "RELEASE", "AUCTION_PREP", "AUCTION_LOTTED", "AUCTION_SOLD",
+  "NOTIFICATION", "STATUS_CHANGE", "RELEASE", "SETTLEMENT_REVERSAL", "AUCTION_PREP", "AUCTION_LOTTED", "AUCTION_SOLD",
   "AUCTION_CLOSED", "ADJUSTMENT",
 ];
 
@@ -112,6 +112,7 @@ const EVENT_TYPE_LABELS: Record<CustodyEventType, string> = {
   NOTIFICATION: "Notificação",
   STATUS_CHANGE: "Mudança de estado",
   RELEASE: "Liberação",
+  SETTLEMENT_REVERSAL: "Estorno de quitação",
   AUCTION_PREP: "Preparação de leilão",
   AUCTION_LOTTED: "Loteamento",
   AUCTION_SOLD: "Arrematação",

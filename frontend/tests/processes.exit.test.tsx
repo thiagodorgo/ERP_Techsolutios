@@ -92,6 +92,8 @@ const R_AUTH = row({
 const R_THEFT = row({
   id: "saida-furto",
   vehiclePlate: "FUR7B88",
+  // B-FECHA-PATIO-COLUNAS-SAIDA — sem documento de remoção: a visão alternativa mostra "—", nunca inventa.
+  removalDocumentNumber: null,
   // O servidor protege o furto: sem tipo, rótulo neutro e sem motivo.
   exit: { kind: "OTHER_DESTINATION", destinationType: null, destinationLabel: "Destino restrito", exitAt: "2026-11-25T10:00:00.000Z", reason: null },
 });
@@ -186,9 +188,9 @@ function installFetch() {
   }) as typeof fetch;
 }
 
-function seed(permissions: readonly string[] = PERMISSIONS) {
-  dom.storage.clear();
-  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, permissions: [...permissions] } });
+function seed(permissions: readonly string[] = PERMISSIONS, userId: string = mockSession.user.id, keepStorage = false) {
+  if (!keepStorage) dom.storage.clear();
+  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, id: userId, permissions: [...permissions] } });
   dom.storage.set(
     "erp-techsolutions.active-context",
     JSON.stringify({ tenantId: TENANT_ID, tenantName: "Organização de Teste", tenantStatus: "active", branchId: "fil-1", branchName: "Matriz", role: "Operação", permissions, enabledModules: ["dashboard", "patios"], scope: "tenant" }),
@@ -198,8 +200,11 @@ function seed(permissions: readonly string[] = PERMISSIONS) {
 type Queue = "other" | "judicial";
 const SCREEN_KEY: Record<Queue, string> = { other: "outros-destinos", judicial: "ordens-judiciais" };
 
-async function mount(queue: Queue, options: { readonly appearance?: "A" | "B" | "C"; readonly permissions?: readonly string[] } = {}) {
-  seed(options.permissions);
+async function mount(
+  queue: Queue,
+  options: { readonly appearance?: "A" | "B" | "C"; readonly permissions?: readonly string[]; readonly userId?: string; readonly keepStorage?: boolean } = {},
+) {
+  seed(options.permissions, options.userId, options.keepStorage);
   installFetch();
   dom.intervals.length = 0;
   const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
@@ -417,6 +422,199 @@ test("T-14e As 3 aparências: mesmos dados, a B e a C pedem os agregados do serv
       } finally {
         await unmount();
       }
+    }
+  }
+});
+
+// ─────────────── B-FECHA-PATIO-COLUNAS-SAIDA (fluxo patio-entrada-saida-010) — "Informações Adicionais" ───────────────
+// O botão "Colunas" da biblioteca nas duas filas, com "Visão principal" (as colunas de antes) e "Visão alternativa"
+// (mais N. Chassi e Documento de remoção). Escolha pessoal por organização + usuário e por fila; Placa e Veículo travadas.
+
+const PRINCIPAL_HEADERS: Record<Queue, readonly string[]> = {
+  other: ["Placa", "Veículo", "Destino", "Motivo", "Saída", "Dias", "Saiu de"],
+  judicial: ["Placa", "Veículo", "Nº do processo", "Saída", "Dias", "Termo"],
+};
+const ALTERNATE_HEADERS: Record<Queue, readonly string[]> = {
+  other: ["Placa", "Veículo", "N. Chassi", "Documento de remoção", "Destino", "Motivo", "Saída", "Dias", "Saiu de"],
+  judicial: ["Placa", "Veículo", "N. Chassi", "Documento de remoção", "Nº do processo", "Saída", "Dias", "Termo"],
+};
+const COLUMN_SCREEN_KEY: Record<Queue, string> = { other: "patios-saidas-outros", judicial: "patios-saidas-judicial" };
+
+/** Cabeçalhos da grade de linhas (a tabela que tem as linhas da fila), sem a coluna vazia do "Abrir detalhe". */
+function gridHeaders(container: MiniDomNode): string[] {
+  const table = elements(container, (el) => el.localName === "table" && elements(el, (node) => node.localName === "tr" && node.hasAttribute("data-row-key")).length > 0)[0];
+  assert.ok(table, "a grade com as linhas da fila");
+  return elements(table!, (el) => el.localName === "th").map((el) => text(el).trim()).filter(Boolean);
+}
+const columnsButton = (container: MiniDomNode) =>
+  elements(container, (el) => el.localName === "button" && el.getAttribute("aria-label") === "Selecionar colunas visíveis")[0];
+const columnsPanel = (container: MiniDomNode) => elements(container, (el) => el.getAttribute("role") === "group" && el.getAttribute("aria-label") === "Colunas visíveis")[0];
+const presetButton = (container: MiniDomNode, label: string) => {
+  const panel = columnsPanel(container);
+  return panel ? elements(panel, (el) => el.localName === "button" && text(el).trim() === label)[0] : undefined;
+};
+async function openColumns(container: MiniDomNode) {
+  if (!columnsPanel(container)) await press(columnsButton(container));
+  assert.ok(columnsPanel(container), "o painel de colunas abre");
+}
+const storedColumns = (userId: string): Record<string, string[]> | null => {
+  const raw = dom.storage.get(`techsol.colunas.${TENANT_ID}.${userId}`);
+  return raw === undefined ? null : (JSON.parse(raw) as Record<string, string[]>);
+};
+
+test("T-14f Filas de saída: botão Colunas com Visão principal e Visão alternativa (chassi e documento de remoção)", async () => {
+  mode = "ok";
+  for (const queue of ["other", "judicial"] as const) {
+    const { container, unmount } = await mount(queue, { userId: `usr-col-f-${queue}` });
+    try {
+      // Sem escolha guardada: a visão principal, igual à grade de antes, na mesma ordem.
+      assert.deepEqual(gridHeaders(container), PRINCIPAL_HEADERS[queue], `principal de ${queue} = colunas de antes`);
+      assert.ok(columnsButton(container), `botão Colunas na fila ${queue}`);
+      await openColumns(container);
+      assert.ok(presetButton(container, "Visão principal"), "visão principal no seletor");
+      assert.ok(presetButton(container, "Visão alternativa"), "visão alternativa no seletor");
+
+      await press(presetButton(container, "Visão alternativa"));
+      assert.deepEqual(gridHeaders(container), ALTERNATE_HEADERS[queue], `alternativa de ${queue}: chassi e documento depois de Veículo`);
+      const id = queue === "other" ? "saida-orgao" : "saida-judicial";
+      const line = tableRow(container, id);
+      assert.ok(line);
+      assert.match(text(line!), /9BWZZZ377VT004251/, "o chassi real da linha");
+      assert.match(text(line!), /REM-1/, "o documento de remoção real da linha");
+      if (queue === "other") {
+        const theft = tableRow(container, "saida-furto");
+        assert.ok(theft);
+        assert.doesNotMatch(text(theft!), /REM-1/, "sem documento no servidor, nenhum valor inventado");
+        const cells = elements(theft!, (el) => el.localName === "td").map((el) => text(el).trim());
+        assert.equal(cells[ALTERNATE_HEADERS.other.indexOf("Documento de remoção")], "—", "documento ausente = —");
+      }
+
+      await press(presetButton(container, "Visão principal"));
+      assert.deepEqual(gridHeaders(container), PRINCIPAL_HEADERS[queue], "volta à principal");
+    } finally {
+      await unmount();
+    }
+  }
+});
+
+test("T-14g Filas de saída: a escolha de colunas é por usuário e por fila", async () => {
+  mode = "ok";
+  const user = "usr-col-g";
+  let mounted = await mount("other", { userId: user });
+  try {
+    await openColumns(mounted.container);
+    await press(presetButton(mounted.container, "Visão alternativa"));
+    const stored = storedColumns(user);
+    assert.ok(stored, "a escolha fica na chave da organização + usuário");
+    assert.ok(stored![COLUMN_SCREEN_KEY.other]?.includes("chassis"), "gravada na tela de Outros destinos");
+    assert.equal(stored![COLUMN_SCREEN_KEY.judicial], undefined, "a fila judicial não é tocada");
+  } finally {
+    await mounted.unmount();
+  }
+
+  // A outra fila do MESMO usuário continua na principal: a escolha não vaza entre filas.
+  mounted = await mount("judicial", { userId: user, keepStorage: true });
+  try {
+    assert.deepEqual(gridHeaders(mounted.container), PRINCIPAL_HEADERS.judicial, "Ordens judiciais segue na principal");
+  } finally {
+    await mounted.unmount();
+  }
+
+  // A mesma fila do mesmo usuário lembra a escolha.
+  mounted = await mount("other", { userId: user, keepStorage: true });
+  try {
+    assert.deepEqual(gridHeaders(mounted.container), ALTERNATE_HEADERS.other, "Outros destinos lembra a alternativa");
+  } finally {
+    await mounted.unmount();
+  }
+
+  // Outro usuário da mesma organização abre na principal e não herda a escolha.
+  mounted = await mount("other", { userId: "usr-col-g-outro", keepStorage: true });
+  try {
+    assert.deepEqual(gridHeaders(mounted.container), PRINCIPAL_HEADERS.other, "outro usuário abre na principal");
+    assert.equal(storedColumns("usr-col-g-outro"), null, "nada gravado para o outro usuário");
+    assert.ok(storedColumns(user)![COLUMN_SCREEN_KEY.other]?.includes("chassis"), "a escolha do primeiro continua dele");
+  } finally {
+    await mounted.unmount();
+  }
+});
+
+test("T-14h Filas de saída: as 3 aparências mostram o seletor e Placa/Veículo nunca somem", async () => {
+  mode = "ok";
+  for (const letter of ["A", "B", "C"] as const) {
+    for (const queue of ["other", "judicial"] as const) {
+      const { container, unmount } = await mount(queue, { appearance: letter, userId: `usr-col-h-${letter}-${queue}` });
+      try {
+        assert.equal(pageRoot(container)?.getAttribute("data-aparencia"), letter);
+        assert.ok(columnsButton(container), `seletor na aparência ${letter} (${queue})`);
+        await openColumns(container);
+        const panel = text(columnsPanel(container)!);
+        assert.doesNotMatch(panel, /Placa/, "Placa não se desliga");
+        assert.doesNotMatch(panel, /Veículo/, "Veículo não se desliga");
+        assert.match(panel, /N\. Chassi/);
+
+        await press(presetButton(container, "Visão alternativa"));
+        const alternate = gridHeaders(container);
+        for (const header of ["Placa", "Veículo", "N. Chassi", "Documento de remoção"]) assert.ok(alternate.includes(header), `${header} na alternativa (${letter}, ${queue})`);
+        // A C continua escondendo o que já escondia.
+        if (letter === "C") assert.ok(!alternate.includes("Saiu de"), "a C segue sem a coluna Saiu de");
+
+        await press(presetButton(container, "Visão principal"));
+        const principal = gridHeaders(container);
+        assert.equal(principal[0], "Placa", `Placa nunca some (${letter}, ${queue})`);
+        assert.equal(principal[1], "Veículo", `Veículo nunca some (${letter}, ${queue})`);
+        assert.ok(!principal.includes("N. Chassi"), "a principal sem o chassi");
+      } finally {
+        await unmount();
+      }
+    }
+  }
+});
+
+// Revisão do #1052 (P1): com as larguras da visão principal, a alternativa somava 1050/1110 px, mais que o cartão da
+// aparência C em 1440 px (792 px, medido no navegador): "Motivo" ficava com largura 0 e "Saída"/"Dias"/"Termo" iam para
+// baixo da lateral. A tabela é de layout fixo: caber = toda coluna com largura própria e a soma dentro do cartão.
+const NARROWEST_CARD_1440: Record<"A" | "B" | "C", number> = { A: 1086, B: 1086, C: 792 };
+
+function gridWidths(container: MiniDomNode): unknown[] {
+  const table = elements(container, (el) => el.localName === "table" && elements(el, (node) => node.hasAttribute("data-row-key")).length > 0)[0];
+  assert.ok(table);
+  return elements(table!, (el) => el.localName === "col").map((el) => (propsOf(el).style as { width?: unknown } | undefined)?.width);
+}
+
+test("T-14i Filas de saída: a visão alternativa cabe no cartão em 1440 px, com toda coluna visível, e a principal não muda", async () => {
+  mode = "ok";
+  for (const letter of ["A", "B", "C"] as const) {
+    for (const queue of ["other", "judicial"] as const) {
+      const { container, unmount } = await mount(queue, { appearance: letter, userId: `usr-col-i-${letter}-${queue}` });
+      try {
+        const before = gridWidths(container);
+        await openColumns(container);
+        await press(presetButton(container, "Visão alternativa"));
+        const widths = gridWidths(container);
+        assert.equal(widths.length, gridHeaders(container).length + 1, "uma largura por coluna, mais a da seta");
+        for (const width of widths) assert.ok(typeof width === "number" && width > 0, `coluna sem largura própria some (${letter}, ${queue}): ${widths.join(", ")}`);
+        const total = (widths as number[]).reduce((sum, width) => sum + width, 0);
+        assert.ok(total <= NARROWEST_CARD_1440[letter], `a grade (${total} px) cabe no cartão da ${letter} (${NARROWEST_CARD_1440[letter]} px), ${queue}`);
+        await press(presetButton(container, "Visão principal"));
+        assert.deepEqual(gridWidths(container), before, "a principal volta às larguras de antes");
+      } finally {
+        await unmount();
+      }
+    }
+  }
+});
+
+test("T-14j Outros destinos na aparência C: o seletor não oferece Saiu de, que a C não desenha", async () => {
+  mode = "ok";
+  for (const letter of ["A", "B", "C"] as const) {
+    const { container, unmount } = await mount("other", { appearance: letter, userId: `usr-col-j-${letter}` });
+    try {
+      await openColumns(container);
+      assert.equal(/Saiu de/.test(text(columnsPanel(container)!)), letter !== "C", `opção Saiu de na ${letter}`);
+      assert.equal(gridHeaders(container).includes("Saiu de"), letter !== "C", `coluna Saiu de na ${letter}`);
+    } finally {
+      await unmount();
     }
   }
 });

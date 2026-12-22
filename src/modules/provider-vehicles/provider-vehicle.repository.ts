@@ -10,7 +10,7 @@ import type {
   UpdateProviderVehicleInput,
   ProviderVehicleKind,
 } from "./provider-vehicle.types.js";
-import { ProviderVehicleError } from "./provider-vehicle.types.js";
+import { ProviderVehicleError, authorizationStatusOf } from "./provider-vehicle.types.js";
 
 export interface ProviderVehicleRepository {
   create(input: CreateProviderVehicleInput): Promise<ProviderVehicle>;
@@ -65,7 +65,8 @@ export class InMemoryProviderVehicleRepository implements ProviderVehicleReposit
       .filter((v) => input.supplierId === undefined || v.supplierId === input.supplierId)
       .filter((v) => input.isActive === undefined || v.isActive === input.isActive)
       .filter((v) => input.kind === undefined || v.kind === input.kind)
-      .filter((v) => matchesSearch(v, input.search));
+      .filter((v) => matchesSearch(v, input.search))
+      .filter((v) => input.authorization === undefined || authorizationStatusOf(v.authorizedUntil, input.now ?? new Date()) === input.authorization);
 
     return {
       items: filtered.slice(input.offset, input.offset + input.limit),
@@ -112,9 +113,18 @@ export class InMemoryProviderVehicleRepository implements ProviderVehicleReposit
       }
     }
 
+    // Renovação sem atropelar: relê a linha de forma síncrona e compara/grava sem nenhum `await` no meio (atômico em memória).
+    const latest = this.vehicles.get(input.vehicleId);
+    if (!latest || latest.tenantId !== input.tenantId) return undefined;
+    if (input.expectedAuthorizedUntil !== undefined && !sameInstant(latest.authorizedUntil, input.expectedAuthorizedUntil)) {
+      return undefined;
+    }
+
+    const { authorizedUntil, expectedAuthorizedUntil: _expected, ...rest } = input;
     const updated: ProviderVehicle = {
-      ...current,
-      ...definedFields(input),
+      ...latest,
+      ...definedFields(rest),
+      authorizedUntil: authorizedUntil === undefined ? latest.authorizedUntil : authorizedUntil ?? undefined,
       updatedAt: new Date(),
     };
     this.vehicles.set(updated.id, updated);
@@ -128,6 +138,10 @@ export class InMemoryProviderVehicleRepository implements ProviderVehicleReposit
   private sorted(): ProviderVehicle[] {
     return [...this.vehicles.values()].sort((left, right) => right.createdAt.getTime() - left.createdAt.getTime());
   }
+}
+
+function sameInstant(left: Date | undefined, right: Date): boolean {
+  return left !== undefined && left.getTime() === right.getTime();
 }
 
 function matchesSearch(vehicle: ProviderVehicle, search: string | undefined): boolean {

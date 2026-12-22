@@ -347,6 +347,76 @@ export async function changePasswordWithJwt(
   }
 }
 
+// B-USUARIO-CONVITE-EMAIL (F4) — as páginas públicas do link do e-mail (`/accept-invitation` e `/reset-password`).
+// Sem sessão: a posse do token, que já carrega a organização, é a credencial. A mensagem do servidor nunca vai à tela; o
+// texto vem deste mapa fixo, por status e motivo (CA-11, CA-12, CA-13).
+
+export type AccountLinkKind = "invitation" | "recovery";
+
+export type AccountLinkFailure = "invalid_link" | "invalid_password" | "unavailable";
+
+/** Regra do servidor (`consumePassword`): de 8 a 256 caracteres e diferente do e-mail da conta. */
+export const ACCOUNT_LINK_PASSWORD_MAX_LENGTH = 256;
+
+export const ACCOUNT_LINK_MESSAGES = {
+  invalid_link: {
+    invitation: "Link inválido ou vencido. Peça um novo convite ao administrador.",
+    recovery: "Link inválido ou vencido. Peça uma nova recuperação ao administrador.",
+  },
+  invalid_password: "A senha precisa ter pelo menos 8 caracteres e ser diferente do seu e-mail.",
+  missing_fields: "Preencha os dois campos.",
+  unavailable: "Não foi possível concluir agora. Tente de novo.",
+} as const;
+
+export class AccountLinkError extends Error {
+  constructor(readonly failure: AccountLinkFailure) {
+    super(failure);
+    this.name = "AccountLinkError";
+  }
+}
+
+/** 400 com o motivo do token ou da senha; todo o resto (429, 5xx, rede, prazo, corpo ilegível) é o texto genérico. */
+export function classifyAccountLinkFailure(status: number, body?: PasswordChangeErrorBody): AccountLinkFailure {
+  if (status === 400 && body?.reason === "invalid_or_expired_token") return "invalid_link";
+  if (status === 400 && body?.reason === "invalid_password") return "invalid_password";
+  return "unavailable";
+}
+
+/**
+ * UMA requisição por tentativa, anônima (sem `Authorization` nem organização), com prazo. O token e a senha vão só no
+ * corpo; nada é guardado no navegador.
+ */
+export async function postAccountLink(
+  path: string,
+  token: string,
+  password: string,
+  options: { readonly timeoutMs?: number } = {},
+): Promise<void> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? PASSWORD_CHANGE_TIMEOUT_MS);
+
+  try {
+    let response: Response;
+
+    try {
+      response = await fetch(`${apiBaseUrl()}${path}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token, password }),
+        signal: controller.signal,
+      });
+    } catch {
+      throw new AccountLinkError("unavailable");
+    }
+
+    if (response.ok) return;
+
+    throw new AccountLinkError(classifyAccountLinkFailure(response.status, await readPasswordChangeErrorBody(response)));
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function readPasswordChangeErrorBody(response: Response): Promise<PasswordChangeErrorBody> {
   try {
     const parsed: unknown = await response.json();

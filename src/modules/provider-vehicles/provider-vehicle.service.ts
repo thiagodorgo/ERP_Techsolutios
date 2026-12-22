@@ -1,3 +1,4 @@
+import { deriveBusinessDate } from "../../config/business-time.js";
 import { env } from "../../config/env.js";
 import {
   InMemoryProviderVehicleRepository,
@@ -10,8 +11,14 @@ import type {
   ListProviderVehicleResult,
   UpdateProviderVehicleInput,
 } from "./provider-vehicle.types.js";
-import { ProviderVehicleError } from "./provider-vehicle.types.js";
+import { authorizationDayOf } from "./provider-vehicle-authorization-day.js";
+import { ProviderVehicleError, addBusinessDays, authorizationUntilOf } from "./provider-vehicle.types.js";
 import {
+  assertAuthorizationUntilInRange,
+  authorizationOutOfRangeError,
+  hasAuthorizedUntilField,
+  parseAuthorizationFilter,
+  parseAuthorizedUntilChange,
   parseKind,
   parseLimit,
   parseOffset,
@@ -19,14 +26,27 @@ import {
   parseOptionalSearch,
   parseOptionalUuid,
   parsePlate,
+  parseRenewAuthorization,
   parseRequiredUuid,
   readOptionalBoolean,
 } from "./provider-vehicle.validators.js";
 
 type RawRecord = Record<string, unknown>;
 
+// "Renovar por 7 dias": a validade passa a ser o fim do dia de negócio de hoje + 7 dias de calendário.
+const AUTHORIZATION_RENEWAL_DAYS = 7;
+
 export class ProviderVehicleService {
-  constructor(private readonly repository: ProviderVehicleRepository) {}
+  // `now` é injetável: a situação da validade e a renovação medem o dia de negócio com ele.
+  constructor(
+    private readonly repository: ProviderVehicleRepository,
+    private readonly now: () => Date = () => new Date(),
+  ) {}
+
+  /** O instante com que este serviço mede a validade (para os DTOs calcularem a situação no mesmo relógio). */
+  currentTime(): Date {
+    return this.now();
+  }
 
   async list(actor: ProviderVehicleActorContext, query: RawRecord): Promise<ListProviderVehicleResult> {
     const input: ListProviderVehicleInput = {
@@ -36,6 +56,8 @@ export class ProviderVehicleService {
       isActive: readOptionalBoolean(query.is_active ?? query.isActive),
       kind: query.kind !== undefined && query.kind !== "" ? parseKind(query.kind) : undefined,
       search: parseOptionalSearch(query.search),
+      authorization: parseAuthorizationFilter(query.authorization),
+      now: this.now(),
       limit: parseLimit(query.limit),
       offset: parseOffset(query.offset),
     };
@@ -65,7 +87,37 @@ export class ProviderVehicleService {
   }
 
   async update(actor: ProviderVehicleActorContext, vehicleId: string, body: RawRecord): Promise<ProviderVehicle> {
+    const renew = parseRenewAuthorization(body);
+    if (renew && hasAuthorizedUntilField(body)) {
+      throw new ProviderVehicleError(400, "PROVIDER_VEHICLE_INVALID", "renewal_conflicting_fields", "renewAuthorization cannot be combined with authorizedUntil.");
+    }
     const existing = await this.get(actor, parseRequiredUuid(vehicleId, "vehicleId"));
+
+    // Renovar: lê a validade atual e só grava se ela ainda for essa (comparação no próprio UPDATE).
+    let authorizedUntil: Date | null | undefined;
+    let expectedAuthorizedUntil: Date | undefined;
+    if (renew) {
+      const current = existing;
+      if (!current.isActive) {
+        throw new ProviderVehicleError(422, "PROVIDER_VEHICLE_UNPROCESSABLE", "renewal_vehicle_inactive", "Um reboque inativo não pode ser renovado.");
+      }
+      if (!current.authorizedUntil) {
+        throw new ProviderVehicleError(422, "PROVIDER_VEHICLE_UNPROCESSABLE", "renewal_without_authorization", "Reboque sem autorização cadastrada. Informe a data em Autorizado até.");
+      }
+      const renewedDay = addBusinessDays(deriveBusinessDate(this.now()), AUTHORIZATION_RENEWAL_DAYS);
+      // hoje + 7 além do ano 9999: o dia já não tem 4 dígitos (recusa antes de qualquer conta com ele).
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(renewedDay)) throw authorizationOutOfRangeError();
+      // Por dia, nunca por instante: uma validade antiga em meia-noite UTC de hoje + 8 é MENOR, por instante, que o
+      // fim do dia de hoje + 7, e a renovação a encurtaria.
+      if (authorizationDayOf(current.authorizedUntil) > renewedDay) {
+        throw new ProviderVehicleError(422, "PROVIDER_VEHICLE_UNPROCESSABLE", "renewal_not_due", "A validade atual já passa de 7 dias; a renovação a encurtaria.");
+      }
+      authorizedUntil = authorizationUntilOf(renewedDay);
+      assertAuthorizationUntilInRange(authorizedUntil);
+      expectedAuthorizedUntil = current.authorizedUntil;
+    } else {
+      authorizedUntil = parseAuthorizedUntilChange(body);
+    }
 
     const input: UpdateProviderVehicleInput = {
       tenantId: actor.tenantId,
@@ -78,14 +130,16 @@ export class ProviderVehicleService {
       branchId: body.branch_id !== undefined || body.branchId !== undefined
         ? parseOptionalUuid(body.branch_id ?? body.branchId, "branchId")
         : undefined,
-      authorizedUntil: body.authorized_until !== undefined || body.authorizedUntil !== undefined
-        ? parseOptionalAuthorizedUntil(body.authorized_until ?? body.authorizedUntil)
-        : undefined,
+      authorizedUntil,
+      expectedAuthorizedUntil,
       isActive: readOptionalBoolean(body.is_active ?? body.isActive),
       updatedBy: actor.userId,
     };
 
     const updated = await this.repository.update(input);
+    if (!updated && renew) {
+      throw new ProviderVehicleError(409, "PROVIDER_VEHICLE_CONFLICT", "renewal_stale", "A validade deste reboque mudou enquanto você renovava. Confira a data atual e tente de novo.");
+    }
     if (!updated) {
       throw new ProviderVehicleError(404, "PROVIDER_VEHICLE_NOT_FOUND", "not_found", "Provider vehicle was not found.");
     }
@@ -94,8 +148,8 @@ export class ProviderVehicleService {
 }
 
 
-export function createMemoryProviderVehicleService(): ProviderVehicleService {
-  return new ProviderVehicleService(new InMemoryProviderVehicleRepository());
+export function createMemoryProviderVehicleService(now?: () => Date): ProviderVehicleService {
+  return new ProviderVehicleService(new InMemoryProviderVehicleRepository(), now);
 }
 let defaultServicePromise: Promise<ProviderVehicleService> | undefined = undefined;
 

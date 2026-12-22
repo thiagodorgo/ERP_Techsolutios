@@ -1,3 +1,4 @@
+import { FLEET_SCREEN_PERMISSION_KEYS } from "../core-saas/permissions/legacy-access.catalog.js";
 import { normalizeModuleKeys } from "../platform/platform-modules.service.js";
 import { NAVIGATION_REGISTRY } from "./navigation.registry.js";
 import type { NavigationItem } from "./navigation.types.js";
@@ -116,6 +117,8 @@ export const TENANT_SCREEN_PERMISSION_KEYS = SCREEN_ACCESS_CATALOG
 // no conjunto efetivo. Grants individuais vigentes são aplicados DEPOIS (o chamador descarta a chave
 // derivada que estiver em deny), então `deny` continua vencendo. `allow` de tela jamais aparece aqui:
 // só o padrão é derivado — ação e módulo não são concedidos por este caminho.
+// EM-FROTAC-R6 (D-DONO-2112-PEDIDOS-COMPRA-ACESSO-NOMINAL; #921): tela de Frota só por concessão nominal auditada.
+const NOMINAL_ONLY_SCREEN_KEYS: ReadonlySet<string> = new Set<string>(FLEET_SCREEN_PERMISSION_KEYS);
 export function deriveScreenPermissions(
   permissions: readonly string[],
   activeModules: readonly string[] | undefined | null,
@@ -133,7 +136,9 @@ export function deriveScreenPermissions(
       || entry.actionPermissions.some((permission) => permissionSet.has(permission));
     if (!actionGranted) continue;
 
-    for (const gateKey of entry.gatePermissions) derived.add(gateKey);
+    for (const gateKey of entry.gatePermissions) {
+      if (!NOMINAL_ONLY_SCREEN_KEYS.has(gateKey)) derived.add(gateKey);
+    }
   }
 
   return [...derived];

@@ -150,9 +150,11 @@ export async function readLoginPasswordPairs(
 // O leitor da TROCA de senha (o gancho de senha, transação nomeada do §3.7): a família do par do ator do
 // JWT, pelo braço de identidade (o setter sancionado). Inclui os pares em que o técnico está inativo: ao
 // voltar, vale a senha atual (P3). O GUC de pátio fica no pátio do ator.
+// B-FECHA-M11-05R — o par também pode vir da posse do link de recuperação (o token validado), não só do JWT: o
+// tipo é só o par (organização, usuário); nenhuma leitura muda.
 export async function readActorPasswordFamily(
   tx: Prisma.TransactionClient,
-  actor: AuthenticatedActor,
+  actor: Pick<AuthenticatedActor, "tenantId" | "userId">,
 ): Promise<readonly FamilyLink[]> {
   const identityId = await setIdentityRlsContext(tx, actor);
   const own: FamilyLink = { tenant_id: actor.tenantId, user_id: actor.userId, attached_via: "" };

@@ -36,7 +36,8 @@ export const IMPOUND_TRANSITIONS: Readonly<Record<ImpoundStatus, readonly Impoun
   AUCTION_PREP: ["LOTTED"],
   LOTTED: ["AUCTIONED", "ACTIVE_CUSTODY"], // reclamado antes da consumação — art. 26 §1º
   AUCTIONED: ["AUCTION_CLOSED", "LOTTED"], // inadimplência do arrematante → reintegra o lote (art. 42)
-  AUCTION_CLOSED: [], // sink
+  // B-LEG-M06-05a — a única saída do vendido consumado é a retirada pelo arrematante (ato do leilão, gated).
+  AUCTION_CLOSED: ["TRANSFERRED_OUT"],
   DIRECT_RECYCLING: ["CLOSED"],
   JUDICIAL_HOLD: ["ACTIVE_CUSTODY"], // §§14-15 ⇄
   TRANSFERRED_OUT: [], // sink (saída para outro destino — ato imutável ProcessExit)
@@ -93,6 +94,13 @@ export type TransitionInputs = {
   readonly auctionClose?: AuctionCloseGateInput;    // AUCTIONED→AUCTION_CLOSED (consumação: pagamento + nota)
   readonly auctionDefault?: AuctionDefaultGateInput; // AUCTIONED→LOTTED (inadimplência art. 42; reintegração)
   readonly auctionReclaim?: AuctionReclaimGateInput; // LOTTED→ACTIVE_CUSTODY (reclamado art. 26 §1º)
+  readonly auctionPickup?: AuctionPickupGateInput;   // AUCTION_CLOSED→TRANSFERRED_OUT (retirada pelo arrematante)
+};
+
+// B-LEG-M06-05a — RETIRADA PELO ARREMATANTE (AUCTION_CLOSED→TRANSFERRED_OUT). Insumo SÓ interno: o id da autorização
+// vigente lida sob o lock pelo repositório do leilão. Nunca vem do cliente; a transição genérica não o tem e falha.
+export type AuctionPickupGateInput = {
+  readonly authorizationId: string;
 };
 
 // Salto A (ACTIVE_CUSTODY→RELEASE_IN_PROGRESS): abrir a liberação (freeze T_stop). alreadyInProgress = já há
@@ -112,6 +120,13 @@ export type ReleaseConsumeGateInput = {
   readonly requirementUnmet: boolean;
   readonly authorityMissing: boolean;
   readonly recipientMissing: boolean;
+  // B-LEG-M01-06a (R2): 4 flags PLANAS depois das 7 atuais, nesta ordem — assim nenhum teste existente troca de
+  // reason esperado. O guard puro NÃO lê transport_mode: quem decide se o carrier é exigido é o serviço, que
+  // injeta false nas flags de carrier para CONVENIADO/NULL.
+  readonly carrierNotRegistered: boolean;
+  readonly carrierAuthorizationMissing: boolean;
+  readonly carrierAuthorizationExpired: boolean;
+  readonly recipientContactMissing: boolean;
 };
 
 // Ω5P PR-10b — SAÍDA p/ reparo (ACTIVE_CUSTODY→RELEASED_FOR_REPAIR, art. 271 §2º). NÃO exige quitação/reconciliação/
@@ -121,6 +136,12 @@ export type ReleaseForRepairStartGateInput = {
   readonly repairDeadlineValid: boolean; // deadline presente (≤60d re-checado no validador — 409 defensivo aqui)
   readonly authorityMissing: boolean;
   readonly recipientMissing: boolean;
+  // B-LEG-M01-06a (P-06-1=A, A14): paridade de carrier com o consume definitivo — booleans chatos, sem objeto
+  // aninhado nem aresta nova (plano-470-620:50-52). recipientContactMissing NÃO entra aqui: o contato do
+  // recebedor é exigência só do consume (A6/T-10/T-18); a saída para reparo exige só o carrier (T-19/M15).
+  readonly carrierNotRegistered: boolean;
+  readonly carrierAuthorizationMissing: boolean;
+  readonly carrierAuthorizationExpired: boolean;
 };
 
 // B-LEG-M09-05 — REVOGAÇÃO PRÉ-SAÍDA (RELEASE_IN_PROGRESS→ACTIVE_CUSTODY). Só o release.service dirige esta
@@ -327,6 +348,21 @@ function guardReleaseGate(_process: ImpoundProcess, inputs: TransitionInputs): v
   if (gate.recipientMissing) {
     throw new ImpoundError(409, "IMPOUND_GUARD_FAILED", "release_recipient_missing", "The person receiving the vehicle must be identified before release.");
   }
+  // B-LEG-M01-06a (R2): as 4 checagens novas vêm DEPOIS das 7 atuais, na ordem fixa carrierNotRegistered →
+  // carrierAuthorizationMissing → carrierAuthorizationExpired → recipientContactMissing (R1: reason SEM prefixo release_, código da camada pura
+  // IMPOUND_GUARD_FAILED; a rechecagem atômica em consumeReleaseAtomic usa os MESMOS reasons em RELEASE_GUARD_FAILED).
+  if (gate.carrierNotRegistered) {
+    throw new ImpoundError(409, "IMPOUND_GUARD_FAILED", "carrier_not_registered", "Transportador não autorizado");
+  }
+  if (gate.carrierAuthorizationMissing) {
+    throw new ImpoundError(409, "IMPOUND_GUARD_FAILED", "carrier_authorization_missing", "Reboque sem autorização cadastrada");
+  }
+  if (gate.carrierAuthorizationExpired) {
+    throw new ImpoundError(409, "IMPOUND_GUARD_FAILED", "carrier_authorization_expired", "Autorização do transportador vencida");
+  }
+  if (gate.recipientContactMissing) {
+    throw new ImpoundError(409, "IMPOUND_GUARD_FAILED", "recipient_contact_missing", "The recipient phone and street must be informed before release.");
+  }
 }
 
 // Ω5P PR-10b — SAÍDA p/ reparo (I5 parcial, art. 271 §2º). PURA: só lê as flags que o release.service injeta a
@@ -351,6 +387,20 @@ function guardReleaseForRepairStart(_process: ImpoundProcess, inputs: Transition
   }
   if (gate.recipientMissing) {
     throw new ImpoundError(409, "IMPOUND_GUARD_FAILED", "release_recipient_missing", "The person transporting the vehicle must be identified before releasing it for repair.");
+  }
+  // B-LEG-M01-06a (P-06-1=A, C3 passo 7): as 3 flags de carrier vêm DEPOIS das checagens atuais, na mesma ordem
+  // do gate de consume (carrierNotRegistered → carrierAuthorizationMissing → carrierAuthorizationExpired) e com os MESMOS reasons/código da
+  // camada pura (R1: SEM prefixo release_; IMPOUND_GUARD_FAILED aqui, RELEASE_GUARD_FAILED na rechecagem atômica
+  // de exitForRepairAtomic). Mensagens PT-BR literais A2/A3. Âncora da mutação M15 (tratar carrier como
+  // satisfeito na saída para reparo ⇒ T-19 falha). NÃO há recipientContactMissing aqui (só consume — A6/T-10).
+  if (gate.carrierNotRegistered) {
+    throw new ImpoundError(409, "IMPOUND_GUARD_FAILED", "carrier_not_registered", "Transportador não autorizado");
+  }
+  if (gate.carrierAuthorizationMissing) {
+    throw new ImpoundError(409, "IMPOUND_GUARD_FAILED", "carrier_authorization_missing", "Reboque sem autorização cadastrada");
+  }
+  if (gate.carrierAuthorizationExpired) {
+    throw new ImpoundError(409, "IMPOUND_GUARD_FAILED", "carrier_authorization_expired", "Autorização do transportador vencida");
   }
 }
 
@@ -533,6 +583,16 @@ function guardAuctionSale(_process: ImpoundProcess, inputs: TransitionInputs): v
   }
 }
 
+function guardAuctionPickup(_process: ImpoundProcess, inputs: TransitionInputs): void {
+  const gate = inputs.auctionPickup;
+  if (!gate) {
+    throw new ImpoundError(409, "IMPOUND_GUARD_FAILED", "auction_gate_unresolved", "Auction transitions must be driven by the auction service (gate not resolved).");
+  }
+  if (gate.authorizationId.trim().length === 0) {
+    throw new ImpoundError(409, "IMPOUND_GUARD_FAILED", "pickup_authorization_missing", "The pickup requires a current pickup authorization.");
+  }
+}
+
 function guardAuctionClose(_process: ImpoundProcess, inputs: TransitionInputs): void {
   const gate = inputs.auctionClose;
   if (!gate) {
@@ -609,6 +669,9 @@ const GUARDS: Readonly<Record<string, GuardSpec>> = {
   [edgeKey("AUCTIONED", "LOTTED")]: { kind: "enabled", setFrozenAt: false, guard: guardAuctionDefault },
   // RECLAMADO antes da venda (art. 26 §1º → reabre a liberação PR-10): setFrozenAt=false EXPLÍCITO (nunca congelou).
   [edgeKey("LOTTED", "ACTIVE_CUSTODY")]: { kind: "enabled", setFrozenAt: false, guard: guardAuctionReclaim },
+  // B-LEG-M06-05a — RETIRADA pelo arrematante: não recongela (o frozen_at do arremate fica); o efeito (pickup + exit +
+  // STATUS_CHANGE + vaga) é atômico no repositório do leilão, a partir da autorização vigente lida sob o lock.
+  [edgeKey("AUCTION_CLOSED", "TRANSFERRED_OUT")]: { kind: "enabled", setFrozenAt: false, guard: guardAuctionPickup },
 };
 
 // resolveTransition — portão 1 (legalidade) + portão 2 (guarda). PURA; lança ImpoundError(409). O serviço
@@ -680,6 +743,8 @@ export const ENABLED_EDGES: readonly (readonly [ImpoundStatus, ImpoundStatus])[]
   ["AUCTIONED", "AUCTION_CLOSED"],
   ["AUCTIONED", "LOTTED"],
   ["LOTTED", "ACTIVE_CUSTODY"],
+  // B-LEG-M06-05a — retirada pelo arrematante (gated pela autorização vigente).
+  ["AUCTION_CLOSED", "TRANSFERRED_OUT"],
 ];
 
 export function isEnabledEdge(from: ImpoundStatus, to: ImpoundStatus): boolean {

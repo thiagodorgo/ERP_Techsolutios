@@ -22,6 +22,11 @@ import { getMemoryUserAccessScopeStoreForTests } from "../core-saas/services/use
 import { getMemoryYardRepositoryForTests } from "../yard/yard.service.js";
 import type { ReleaseChargeBasis } from "../release/release.types.js";
 import { AUCTION_ELIGIBILITY_REASONS, activeLotEligibilityReason, auctionDateIsPast, auctionReferenceInstant, auctionRestrictionReasons, isAuctionDeadlineReached, isOwnerInitialSatisfied, matchesEventBranch } from "./auction.eligibility.js";
+import { assertAuctionPickupScope, pickupError, pickupReplacementError } from "./auction.repository.js";
+import { buildPartySnapshot, getMemoryProcessPartyRoleRepositoryForTests } from "../parties/process-party.service.js";
+import { getMemoryPartyRepositoryForTests } from "../parties/party.service.js";
+import { ImpoundError } from "../impound/impound.types.js";
+import { AUCTION_PICKUP_TRANSPORT_MODALITIES, type AuctionPickupAuthorizationFields, type AuctionPickupTransportModality, type AuthorizeAuctionPickupResult, type PickupReplacementResult, type RecordAuctionPickupResult } from "./auction.types.js";
 import { auctionLotVehicleLabel, evaluateScrapEdictGate, findActiveSoldRound, isEdictComplete, isResalePending, isRoundNotNew, InMemoryAuctionRepository, type AuctionRepository } from "./auction.repository.js";
 import { InMemoryAuctionEventRepository, type AuctionEventRepository } from "./auction.repository.js";
 import { AUCTION_EVENT_SITUATIONS, AUCTION_EVENT_SORT_FIELDS, AUCTION_EVENT_WINDOWS, type AddLotsBody, type AddLotsResult, type AuctionActorContext, type AuctionEventFields, type AuctionEventListQuery, type AuctionEventRecord, type AuctionEventSituation, type AuctionEventSummary, type AuctionEventWindow, type AuctionLotProcessSnapshot, type EligibleListQuery, type EligibleProcessItem } from "./auction.types.js";
@@ -102,16 +107,78 @@ export class AuctionService {
   }
 
   // GET /impound-processes/:id/auction — tentativas + strikeCount derivado + editais designados (impound:read).
-  async get(actor: { tenantId: string }, processId: string): Promise<AuctionView> {
+  // B-LEG-M06-05a (G-01) — o GET passa a aplicar o alcance do ator (pátio/autoridade do processo) ANTES de projetar;
+  // fora do alcance = o mesmo 404 de inexistente. Só aqui a retirada (versão vigente + saída) entra na visão.
+  async get(actor: { tenantId: string; userId?: string }, processId: string): Promise<AuctionView> {
     const normalizedId = parseRequiredUuid(processId, "processId");
     const [snapshot, process] = await Promise.all([
       this.repository.getState(actor.tenantId, normalizedId),
       this.impound.findProcessById(actor.tenantId, normalizedId),
     ]);
-    if (!snapshot) {
+    if (!snapshot || !process) {
       throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
-    return this.toView(snapshot, process?.financialInstitutionId, process?.financialInstitutionName);
+    assertAuctionPickupScope(await this.pickupScope(actor), process);
+    const pickupState = await this.repository.getPickupState?.(actor.tenantId, normalizedId);
+    return { ...this.toView(snapshot, process.financialInstitutionId, process.financialInstitutionName), pickupState };
+  }
+
+  // ── B-LEG-M06-05a — retirada física pelo arrematante ──
+  // Relógio do servidor: um instante por ato (T-A08). Campos temporais do corpo nunca governam o tempo.
+  private pickupClock: () => Date = () => new Date();
+  setPickupClockForTests(clock: () => Date): void { this.pickupClock = clock; }
+
+  private pickupScope(actor: { tenantId: string; userId?: string }): Promise<EffectiveUserAccessScope> {
+    return resolveScope(this.accessScopes, { tenantId: actor.tenantId, userId: actor.userId ?? "", roles: [], permissions: [] });
+  }
+
+  private requirePickupRepository() {
+    const repository = this.repository;
+    if (!repository.authorizeAuctionPickupAtomic || !repository.recordAuctionPickupAtomic || !repository.replacePickupAuthorizationAtomic) {
+      throw new Error("auction_pickup_repository_unavailable");
+    }
+    return repository as Required<Pick<AuctionRepository, "authorizeAuctionPickupAtomic" | "recordAuctionPickupAtomic" | "replacePickupAuthorizationAtomic">>;
+  }
+
+  // Ordem das guardas: permissão (403) → processo e alcance (404 uniforme) → condição/corpo (409/422) → ato atômico,
+  // que rederiva tudo sob o lock (inclusive o alcance pelo leitor transacional no Prisma).
+  private async requirePickupProcess(actor: AuctionActorContext, processId: string, keys: readonly string[]) {
+    assertPickupPermissions(actor, keys);
+    const normalizedId = parseRequiredUuid(processId, "processId");
+    const process = await this.impound.findProcessById(actor.tenantId, normalizedId);
+    if (!process) throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
+    const scope = await this.pickupScope(actor);
+    assertAuctionPickupScope(scope, process);
+    return { process, scope, normalizedId };
+  }
+
+  // POST .../auction/pickup-authorization (auction:pickup + impound:transition). 201 nova; 200 reentrega idêntica.
+  async authorizePickup(actor: AuctionActorContext, processId: string, body: RawRecord): Promise<AuthorizeAuctionPickupResult> {
+    const { process, scope, normalizedId } = await this.requirePickupProcess(actor, processId, PICKUP_WRITE_PERMISSIONS);
+    const fields = parsePickupAuthorizationFields(body);
+    if (process.status !== "AUCTION_CLOSED") throw pickupError(409, "pickup_requires_auction_closed");
+    return this.requirePickupRepository().authorizeAuctionPickupAtomic({ tenantId: actor.tenantId, processId: normalizedId, actorId: actor.userId, fields, occurredAt: this.pickupClock(), scope });
+  }
+
+  // POST .../auction/pickup (auction:pickup + impound:transition). Corpo ignorado: identidade, autorização, documento,
+  // transporte e hora vêm da autorização vigente e do servidor.
+  async recordPickup(actor: AuctionActorContext, processId: string): Promise<RecordAuctionPickupResult> {
+    const { scope, normalizedId } = await this.requirePickupProcess(actor, processId, PICKUP_WRITE_PERMISSIONS);
+    return this.requirePickupRepository().recordAuctionPickupAtomic({ tenantId: actor.tenantId, processId: normalizedId, actorId: actor.userId, occurredAt: this.pickupClock(), scope });
+  }
+
+  // POST .../auction/pickup-authorizations/:authorizationId/replace — correção antes da saída, por OUTRO aprovador com
+  // concessão individual de auction:pickup_authorization_revoke (o Prisma rederiva a concessão e o autor sob o lock).
+  async replacePickupAuthorization(actor: AuctionActorContext, processId: string, authorizationId: string, body: RawRecord): Promise<PickupReplacementResult> {
+    const { scope, normalizedId } = await this.requirePickupProcess(actor, processId, PICKUP_REPLACE_PERMISSIONS);
+    const normalizedAuthorizationId = parseRequiredUuid(authorizationId, "authorizationId");
+    const reason = typeof body.reason === "string" ? body.reason.trim() : "";
+    if (reason.length === 0) {
+      throw pickupReplacementError(422, "replacement_reason_required");
+    }
+    if (reason.length > PICKUP_TEXT_MAX) throw pickupReplacementError(422, "replacement_reason_too_long");
+    const fields = parsePickupAuthorizationFields(body);
+    return this.requirePickupRepository().replacePickupAuthorizationAtomic({ tenantId: actor.tenantId, processId: normalizedId, authorizationId: normalizedAuthorizationId, actorId: actor.userId, reason, fields, occurredAt: this.pickupClock(), scope });
   }
 
   // POST /impound-processes/:id/auction/eligibility — GATE de elegibilidade (impound:transition). O serviço computa as
@@ -1141,6 +1208,7 @@ async function memoryVerifyChain(tenantId: string, processId: string): Promise<V
 }
 
 export function createMemoryAuctionService(): AuctionService {
+  wireMemoryAuctionPickupDeps();
   return new AuctionService(
     memoryAuctionRepository,
     getMemoryImpoundRepositoryForTests(),
@@ -1167,6 +1235,38 @@ export function createMemoryAuctionService(): AuctionService {
     getMemoryUserAccessScopeStoreForTests(),
     (tenantId, processId) => createMemoryNotificationService().dispatchService!.getOwnerArSummary(tenantId, processId),
   );
+}
+
+// B-LEG-M06-05a — paridade de memória da retirada: pessoas, papéis, restrições, ordem M01 e vaga dos stores de memória.
+function wireMemoryAuctionPickupDeps(): void {
+  const impound = getMemoryImpoundRepositoryForTests();
+  const roles = getMemoryProcessPartyRoleRepositoryForTests();
+  memoryAuctionRepository.setPickupDeps({
+    findParty: (tenantId, partyId) => getMemoryPartyRepositoryForTests().findById(tenantId, partyId),
+    findActiveRoles: (tenantId, processId, role) => roles.findActiveByRole(tenantId, processId, role),
+    findRoleById: (tenantId, roleId) => roles.findById(tenantId, roleId),
+    createRole: (input) => roles.create({ ...input, snapshot: input.snapshot as Parameters<typeof roles.create>[0]["snapshot"] }),
+    snapshotOf: (party, extras) => buildPartySnapshot(party as Parameters<typeof buildPartySnapshot>[0], extras),
+    listLegalRestrictions: (tenantId, processId) => impound.listLegalRestrictions(tenantId, processId),
+    hasActiveHold: async (tenantId, processId) => {
+      try {
+        await impound.assertNoActiveExitHold(tenantId, processId);
+        return false;
+      } catch (error) {
+        if (error instanceof ImpoundError && error.reason === "impound_exit_held") return true;
+        throw error;
+      }
+    },
+    vacateSpots: async (tenantId, processId, actorId) => {
+      const process = await impound.findProcessById(tenantId, processId);
+      if (!process?.yardId) return;
+      const yard = getMemoryYardRepositoryForTests();
+      const spots = await yard.listSpotsByYard({ tenantId, yardId: process.yardId });
+      for (const spot of spots.filter((candidate) => candidate.currentProcessId === processId)) {
+        await yard.vacate({ tenantId, spotId: spot.id, actorId });
+      }
+    },
+  });
 }
 
 export function getMemoryAuctionRepositoryForTests(): InMemoryAuctionRepository {
@@ -1385,6 +1485,69 @@ async function snapshotBalanceForLot(
 
 // B-LEG-M06-01c-P2 (P2-1.1) — resolução de escopo compartilhada por AuctionService e AuctionEventService.
 // Sem reader (construção direta legada) equivale a organização toda, preservando o comportamento antigo.
+// ── B-LEG-M06-05a — chaves e corpo dos atos de retirada ──
+const PICKUP_WRITE_PERMISSIONS = ["auction:pickup", "impound:transition"] as const;
+const PICKUP_REPLACE_PERMISSIONS = ["auction:pickup", "impound:transition", "auction:pickup_authorization_revoke"] as const;
+const PICKUP_TEXT_MAX = 500;
+
+// Segunda camada (o middleware é a primeira): cada chave é conferida no serviço, sem atalho de papel.
+function assertPickupPermissions(actor: AuctionActorContext, keys: readonly string[]): void {
+  const granted = new Set<string>(actor.permissions ?? []);
+  for (const key of keys) {
+    if (!granted.has(key)) throw new AuctionError(403, "AUCTION_FORBIDDEN", "permission_required", "Permission is required for this action.");
+  }
+}
+
+function pickupOptionalText(value: unknown, field: string, max: number): string | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== "string") throw pickupError(422, `${field}_invalid`);
+  const trimmed = value.trim();
+  if (trimmed.length === 0) return null;
+  if (trimmed.length > max) throw pickupError(422, `${field}_too_long`);
+  return trimmed;
+}
+
+// Allowlist estrita do corpo (§3.3): pessoas, relação, documento da autorização, transporte e observação. Qualquer
+// outro campo (inclusive hora, autor, organização, papel, arquivo) é ignorado.
+function parsePickupAuthorizationFields(body: RawRecord): AuctionPickupAuthorizationFields {
+  const winnerPartyId = parsePickupPartyId(body.winner_party_id, "winner_party");
+  const collectorPartyId = parsePickupPartyId(body.collector_party_id, "collector_party");
+  const collectorRelationship = pickupOptionalText(body.collector_relationship, "collector_relationship", 120);
+  const authorizationDocumentReference = pickupOptionalText(body.authorization_document_reference, "authorization_document_reference", 120);
+  if (collectorPartyId !== winnerPartyId) {
+    if (!collectorRelationship) throw pickupError(422, "collector_relationship_required");
+    if (!authorizationDocumentReference) throw pickupError(422, "authorization_document_required");
+  }
+  const rawTransport = body.transport;
+  if (rawTransport !== undefined && rawTransport !== null && (typeof rawTransport !== "object" || Array.isArray(rawTransport))) {
+    throw pickupError(422, "transport_invalid");
+  }
+  const transport = (rawTransport ?? {}) as RawRecord;
+  const modality = transport.modality === undefined || transport.modality === null ? null : transport.modality;
+  if (modality !== null && !(AUCTION_PICKUP_TRANSPORT_MODALITIES as readonly unknown[]).includes(modality)) throw pickupError(422, "transport_modality_invalid");
+  return {
+    winnerPartyId,
+    collectorPartyId,
+    collectorRelationship,
+    authorizationDocumentReference,
+    transport: {
+      modality: modality as AuctionPickupTransportModality | null,
+      plate: pickupOptionalText(transport.plate, "transport_plate", 10)?.toUpperCase() ?? null,
+      carrierName: pickupOptionalText(transport.carrier_name, "transport_carrier_name", 120),
+    },
+    observation: pickupOptionalText(body.observation, "observation", PICKUP_TEXT_MAX),
+  };
+}
+
+function parsePickupPartyId(value: unknown, field: string): string {
+  if (value === undefined || value === null || value === "") throw pickupError(422, `${field}_required`);
+  try {
+    return parseRequiredUuid(value, field);
+  } catch {
+    throw pickupError(422, `${field}_invalid`);
+  }
+}
+
 async function resolveScope(reader: UserAccessScopeReader | undefined, actor: AuctionActorContext): Promise<EffectiveUserAccessScope> {
   if (!reader) {
     return { organizationWide: true, branchIds: new Set(), yardIds: new Set(), teamIds: new Set(), authorityIds: new Set() };

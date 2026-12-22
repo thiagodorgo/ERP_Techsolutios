@@ -140,6 +140,8 @@ export const CUSTODY_EVENT_TYPES = [
   // Ω5P PR-10a — SETTLEMENT: registro do ATO DE QUITAÇÃO (settled_*) na cadeia hash (I2). type é TEXT livre no
   // banco; a union é a allowlist da APP. RELEASE já existia (consumação da liberação).
   "SETTLEMENT",
+  // B-LEG-M03-08a — estorno do ato de quitação: as cobranças do recibo voltaram a ficar em aberto.
+  "SETTLEMENT_REVERSAL",
   "AUCTION_PREP",
   "AUCTION_LOTTED",
   "AUCTION_SOLD",
@@ -272,7 +274,8 @@ export type CustodyEventDraft = {
 };
 
 // ── B-LEG-M01-01a — saída para outro destino (ato imutável ProcessExit) ─────────────────────────────────
-export const IMPOUND_EXIT_KINDS = ["OTHER_DESTINATION", "JUDICIAL"] as const;
+// B-LEG-M06-05a — AUCTION_PICKUP: retirada física pelo arrematante (ato próprio do leilão, nunca pela saída genérica).
+export const IMPOUND_EXIT_KINDS = ["OTHER_DESTINATION", "JUDICIAL", "AUCTION_PICKUP"] as const;
 export type ImpoundExitKind = (typeof IMPOUND_EXIT_KINDS)[number];
 
 export const IMPOUND_EXIT_DESTINATION_TYPES = [
@@ -283,6 +286,11 @@ export const IMPOUND_EXIT_DESTINATION_TYPES = [
   "OTHER",
 ] as const;
 export type ImpoundExitDestinationType = (typeof IMPOUND_EXIT_DESTINATION_TYPES)[number];
+// B-LEG-M06-05a — destino exclusivo da retirada pelo arrematante. Fica FORA de IMPOUND_EXIT_DESTINATION_TYPES (a lista
+// que a saída genérica aceita na entrada): o par AUCTION_PICKUP/AUCTION_WINNER só nasce pelo ato do leilão.
+export const AUCTION_PICKUP_EXIT_DESTINATION_TYPE = "AUCTION_WINNER" as const;
+export type ProcessExitDestinationType = ImpoundExitDestinationType | typeof AUCTION_PICKUP_EXIT_DESTINATION_TYPE;
+export const AUCTION_PICKUP_EXIT_DESTINATION_LABEL = "Arrematante";
 
 // Origens permitidas para a saída para outro destino (01a). Leilão ativo (AUCTION_ELIGIBLE/PREP/LOTTED/
 // AUCTIONED) e liberação em curso ficam de fora por guardas próprias (A-12/A-13).
@@ -290,7 +298,6 @@ export const OTHER_DESTINATION_EXIT_ORIGINS = [
   "ACTIVE_CUSTODY",
   "JUDICIAL_HOLD",
   "RELEASED_FOR_REPAIR",
-  "AUCTION_CLOSED",
   "DIRECT_RECYCLING",
 ] as const;
 export type OtherDestinationExitOrigin = (typeof OTHER_DESTINATION_EXIT_ORIGINS)[number];
@@ -309,6 +316,10 @@ export function assertOtherDestinationExitOrigin(status: ImpoundStatus): void {
   }
   if (status === "RELEASE_IN_PROGRESS") {
     throw new ImpoundError(409, "IMPOUND_CONFLICT", "exit_blocked_by_active_release", "Saída bloqueada: liberação em curso.");
+  }
+  // B-LEG-M06-05a — o vendido consumado só sai pela retirada do arrematante (autorização + ato próprio do leilão).
+  if (status === "AUCTION_CLOSED") {
+    throw new ImpoundError(409, "IMPOUND_CONFLICT", "exit_requires_auction_pickup", "Veículo arrematado: a saída exige a retirada pelo arrematante.");
   }
   if (!(OTHER_DESTINATION_EXIT_ORIGINS as readonly string[]).includes(status)) {
     throw new ImpoundError(409, "IMPOUND_CONFLICT", "exit_origin_not_allowed", "Origem não permite saída para outro destino.");
@@ -339,7 +350,7 @@ export type ProcessExit = {
   readonly tenantId: string;
   readonly processId: string;
   readonly kind: ImpoundExitKind;
-  readonly destinationType: ImpoundExitDestinationType;
+  readonly destinationType: ProcessExitDestinationType;
   readonly destinationRef?: string;
   readonly destinationLabel: string;
   readonly destinationYardId?: string;
@@ -399,7 +410,7 @@ export type ImpoundProcessExitResult = {
 // protegido na lista ("Destino restrito", EM-2a). O dado completo vive no detalhe autorizado.
 export type ImpoundProcessExitSummary = {
   readonly kind: ImpoundExitKind;
-  readonly destinationType: ImpoundExitDestinationType;
+  readonly destinationType: ProcessExitDestinationType;
   readonly destinationLabel: string;
   readonly exitAt: Date;
   readonly reason?: string;

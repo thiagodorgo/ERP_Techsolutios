@@ -1,4 +1,4 @@
-import { Prisma, type PrismaClient } from "@prisma/client";
+import { Prisma, type ImpoundSettlementReversal, type PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
 import { createPrismaRemovalCatalogResolver } from "../authority/authority-removal.repository.js";
@@ -24,6 +24,8 @@ import {
   assertSystemDailyReversalText,
   buildChargeEventPayload,
   buildSettlementEventPayload,
+  buildSettlementReversalEventPayload,
+  settlementStateChangedError,
   chargeEventType,
   dailyUncoveredPeriodSeqs,
   SETTLEMENT_DAILY_REVERSAL_TEXT,
@@ -55,6 +57,11 @@ import {
   type ListChargesInput,
   type ManualSettlementReceipt,
   type ManualSettlementStore,
+  type PeekedManualSettlement,
+  type ReopenSettledChargesInput,
+  type SettlementReversalStore,
+  type StoredSettlementReversal,
+  SettlementReversalDuplicateError,
   type ProcessCharge,
   type RegisterEntryCompositionInput,
   type RegisterEntryCompositionResult,
@@ -63,6 +70,7 @@ import {
   type ReverseDailyChargesInput,
   type ChargeLockedYardScope,
   type SettlementProcessRef,
+  type SettlementReceiptListItem,
   type SettlementReceiptSources,
   type SettlementUnitContext,
   type SettlementUnitRunner,
@@ -588,6 +596,41 @@ export class PrismaChargeRepository implements ChargeRepository {
       });
     }
     return { settledTotal, settledCount: chargeIds.length, estornoCount, chargeIds };
+  }
+
+  // B-LEG-M03-08a — reabre as cobranças do ato estornado, sob a trava do processo: UPDATE restrito a settled_*/updated_*
+  // (NUNCA amount), só nos ids do recibo e só com o carimbo DAQUELE ato. Contagem diferente desfaz a unidade inteira.
+  async reopenSettledCharges(input: ReopenSettledChargesInput): Promise<number> {
+    const idsLiteral = `{${input.chargeIds.join(",")}}`;
+    const reopened = await this.client.$queryRaw<Array<{ id: string }>>`
+      UPDATE process_charges
+      SET settled_at = NULL, settlement_note = NULL, updated_by = ${input.actorId}::uuid, updated_at = now()
+      WHERE tenant_id = ${input.tenantId}::uuid AND process_id = ${input.processId}::uuid
+        AND id = ANY(${idsLiteral}::uuid[]) AND settled_at = ${input.settledAt}
+      RETURNING id
+    `;
+    if (reopened.length !== input.chargeIds.length) throw settlementStateChangedError(); // REVERSAL_REOPEN_COUNT
+    const head = await this.lockProcess(input.tenantId, input.processId); // head atual sob o MESMO lock
+    await this.appendChargeEventTx(input.tenantId, input.processId, head!, {
+      type: "SETTLEMENT_REVERSAL",
+      payload: buildSettlementReversalEventPayload(input.settlementId, input.chargeIds),
+      occurredAt: input.occurredAt,
+      actorId: input.actorId,
+    });
+    return reopened.length;
+  }
+
+  // B-LEG-M03-08a — o requisito de quitação da liberação EM ANDAMENTO volta a pendente. A nota e o anexo ficam; a
+  // autorização da autoridade não é tocada.
+  async resetDebtsSettledRequirement(tenantId: string, processId: string): Promise<void> {
+    await this.client.$executeRaw`
+      UPDATE release_requirement_checks c
+      SET satisfied = false, checked_at = NULL, checked_by = NULL, updated_at = now()
+      FROM impound_releases r
+      WHERE r.tenant_id = ${tenantId}::uuid AND r.process_id = ${processId}::uuid
+        AND r.status IN ('IN_PROGRESS', 'AUTHORIZED')
+        AND c.tenant_id = r.tenant_id AND c.release_id = r.id AND c.code = 'DEBTS_SETTLED'
+    `;
   }
 
   // B-LEG-M01-03 (conserto SEG-7-12-01) — estorno de DAILYs sobre-acumuladas (ADJUSTMENT negativo append-only),
@@ -1330,6 +1373,85 @@ export class PrismaManualSettlementStore implements ManualSettlementStore {
     }));
     return mapStoredSettlement(record as unknown as SettlementRecord, lines);
   }
+
+  async listByProcess(tenantId: string, processId: string): Promise<readonly SettlementReceiptListItem[]> {
+    const rows = await this.tx.impoundManualSettlement.findMany({
+      where: { tenant_id: tenantId, process_id: processId }, // SETTLEMENT_LIST_BY_PROCESS
+      orderBy: [{ paid_at: "desc" }, { id: "desc" }],
+      select: { id: true, paid_at: true, amount: true, payment_method: true, receipt_snapshot: true, reversal: { select: { occurred_at: true } } },
+    });
+    return rows.map((row) => ({
+      id: row.id,
+      paidAt: row.paid_at,
+      amount: row.amount.toFixed(2),
+      currency: (row.receipt_snapshot as unknown as ManualSettlementReceipt).currency,
+      paymentMethod: row.payment_method,
+      reversedAt: row.reversal?.occurred_at ?? null,
+    }));
+  }
+}
+
+/** B-LEG-M03-08a — depósito do estorno ligado à tx corrente. P2002 (recibo ou chave de ação) vira o erro-marcador. */
+export class PrismaSettlementReversalStore implements SettlementReversalStore {
+  constructor(private readonly tx: Prisma.TransactionClient) {}
+
+  async insert(record: StoredSettlementReversal): Promise<StoredSettlementReversal> {
+    try {
+      await this.tx.impoundSettlementReversal.create({
+        data: {
+          id: record.id,
+          tenant_id: record.tenantId,
+          process_id: record.processId,
+          settlement_id: record.settlementId,
+          title_id: record.titleId,
+          original_entry_id: record.originalEntryId,
+          counter_entry_id: record.counterEntryId,
+          actor_user_id: record.actorUserId,
+          client_action_id: record.clientActionId,
+          request_fingerprint: record.requestFingerprint,
+          reason: record.reason,
+          reopened_charge_count: record.reopenedChargeCount,
+          occurred_at: record.occurredAt,
+        },
+      });
+      return record;
+    } catch (error) {
+      if (typeof error === "object" && error !== null && (error as { code?: unknown }).code === "P2002") {
+        throw new SettlementReversalDuplicateError("impound_settlement_reversals");
+      }
+      throw error;
+    }
+  }
+
+  async findBySettlement(tenantId: string, settlementId: string): Promise<StoredSettlementReversal | undefined> {
+    const row = await this.tx.impoundSettlementReversal.findFirst({ where: { tenant_id: tenantId, settlement_id: settlementId } });
+    return row ? mapSettlementReversal(row) : undefined;
+  }
+
+  async findByAction(tenantId: string, actorUserId: string, clientActionId: string): Promise<StoredSettlementReversal | undefined> {
+    const row = await this.tx.impoundSettlementReversal.findFirst({
+      where: { tenant_id: tenantId, actor_user_id: actorUserId, client_action_id: clientActionId },
+    });
+    return row ? mapSettlementReversal(row) : undefined;
+  }
+}
+
+function mapSettlementReversal(row: ImpoundSettlementReversal): StoredSettlementReversal {
+  return {
+    id: row.id,
+    tenantId: row.tenant_id,
+    processId: row.process_id,
+    settlementId: row.settlement_id,
+    titleId: row.title_id,
+    originalEntryId: row.original_entry_id,
+    counterEntryId: row.counter_entry_id,
+    actorUserId: row.actor_user_id,
+    clientActionId: row.client_action_id,
+    requestFingerprint: row.request_fingerprint,
+    reason: row.reason,
+    reopenedChargeCount: row.reopened_charge_count,
+    occurredAt: row.occurred_at,
+  };
 }
 
 /** Unidade do ato: UMA withTenantRls por quitação — contexto financeiro tx-bound (createFinancialUowContextForTx),
@@ -1344,6 +1466,8 @@ export class PrismaSettlementUnitRunner implements SettlementUnitRunner {
         fin: createFinancialUowContextForTx(tx, tenantId),
         charges,
         settlements: new PrismaManualSettlementStore(tx),
+        reversals: new PrismaSettlementReversalStore(tx),
+        resetDebtsSettledRequirement: (tenant, processId) => charges.resetDebtsSettledRequirement(tenant, processId),
         findProcessForUpdate: (tenant, processId) => charges.findProcessForUpdate(tenant, processId),
         assertActorScopeAfterProcessLock: (actor, process) => charges.assertActorScopeOnLockedProcess(actor, process),
         assertFiscalRitoBeforeReversal: (tenant, process) => assertFiscalRitoInTx(tx, tenant, process),
@@ -1354,15 +1478,35 @@ export class PrismaSettlementUnitRunner implements SettlementUnitRunner {
     });
   }
 
-  peekSettlement(tenantId: string, actorUserId: string, clientActionId: string): Promise<StoredManualSettlement | undefined> {
-    return withTenantRls(this.prismaClient, tenantId, (tx) =>
-      new PrismaManualSettlementStore(tx).findByAction(tenantId, actorUserId, clientActionId),
-    );
+  peekSettlement(tenantId: string, actorUserId: string, clientActionId: string): Promise<PeekedManualSettlement | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, async (tx) => {
+      const stored = await new PrismaManualSettlementStore(tx).findByAction(tenantId, actorUserId, clientActionId);
+      if (!stored) return undefined;
+      return { ...stored, reversed: (await new PrismaSettlementReversalStore(tx).findBySettlement(tenantId, stored.id)) !== undefined };
+    });
   }
 
   findSettlementById(tenantId: string, settlementId: string): Promise<StoredManualSettlement | undefined> {
     return withTenantRls(this.prismaClient, tenantId, (tx) =>
       new PrismaManualSettlementStore(tx).findById(tenantId, settlementId),
+    );
+  }
+
+  peekReversal(tenantId: string, actorUserId: string, clientActionId: string): Promise<StoredSettlementReversal | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) =>
+      new PrismaSettlementReversalStore(tx).findByAction(tenantId, actorUserId, clientActionId),
+    );
+  }
+
+  findReversalBySettlement(tenantId: string, settlementId: string): Promise<StoredSettlementReversal | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) =>
+      new PrismaSettlementReversalStore(tx).findBySettlement(tenantId, settlementId),
+    );
+  }
+
+  listSettlementsByProcess(tenantId: string, processId: string): Promise<readonly SettlementReceiptListItem[]> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) =>
+      new PrismaManualSettlementStore(tx).listByProcess(tenantId, processId),
     );
   }
 }

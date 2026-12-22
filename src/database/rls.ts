@@ -183,7 +183,7 @@ export async function findFirstTenantRls<T extends { readonly tenantId: string }
 // NUNCA em middleware de request. Religação e active-tenant não usam GUC de identidade.
 export async function setIdentityRlsContext(
   tx: Prisma.TransactionClient,
-  actor: AuthenticatedActor,
+  actor: Pick<AuthenticatedActor, "tenantId" | "userId">,
 ): Promise<string | null> {
   await setTenantRlsContext(tx, actor.tenantId);
 

@@ -360,6 +360,16 @@ export const tenantNavigation: NavigationItem[] = [
     status: "implemented",
   },
   {
+    id: "tenant-fleet-purchase-orders",
+    label: "Pedidos de compra",
+    path: "/fleet/purchase-orders",
+    scope: "fleet",
+    mode: "operation",
+    requiredPermissions: ["purchase_orders:read"],
+    icon: "ShoppingCart",
+    status: "implemented",
+  },
+  {
     id: "tenant-fleet-fines",
     label: "Multas",
     path: "/fleet/fines",

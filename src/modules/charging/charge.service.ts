@@ -26,12 +26,21 @@ import { ChargeEntryItemError, canonicalEntryRequestHash, validateEntryCompositi
 import { buildAccrualParams, computeDuePeriods, localWallClock, summarizeAccrual, type DuePeriod } from "./charge.accrual.js";
 import { assertSettlementBeforeAuctionList } from "./charge.settlement-cutoff.js";
 import {
+  replaySettlementReversal,
+  reversalDuplicateActionError,
+  runSettlementReversalInUnit,
+  settlementAlreadyReversedError,
+  settlementNotFoundError,
+  settlementReversedError,
+} from "./charge.settlement-reversal.js";
+import {
   countsInDailyQueue,
   createMemorySettlementUnitRunner,
   dailyNetCents,
   dailyUncoveredPeriodSeqs,
   ENTRY_CORRECTION_DAILY_REVERSAL_TEXT,
   getMemoryManualSettlementStoreForTests,
+  getMemorySettlementReversalStoreForTests,
   InMemoryChargeRepository,
   InMemoryRemovalUnitRunner,
   isFullyReversedDaily,
@@ -52,6 +61,7 @@ import {
   ChargeError,
   ManualSettlementDuplicateActionError,
   RemovalDuplicateActionError,
+  SettlementReversalDuplicateError,
   type AccrualContext,
   type AccrueProcessResult,
   type ChargeActorContext,
@@ -61,11 +71,14 @@ import {
   type ChargeStatementCap,
   type EstornoInstruction,
   type ManualSettlementReceipt,
+  type ManualSettlementReceiptDetail,
   type ManualSettlementReceiptLineV2,
   type ManualSettlementReceiptPayer,
   type ManualSettlementReceiptV2,
   type ManualSettlementResult,
+  type SettlementReversalResult,
   type SettlementProcessRef,
+  type SettlementReceiptListItem,
   type SettlementReceiptSources,
   type ProcessCharge,
   type CreateChargeWithItemInput,
@@ -79,6 +92,7 @@ import {
 } from "./charge.types.js";
 import {
   buildSettlementFingerprint,
+  buildSettlementReversalFingerprint,
   assertEntryChargeDecimal12_2,
   moneyToCents,
   multiplyMoney,
@@ -92,6 +106,7 @@ import {
   parseOptionalUuid,
   parseRequiredUuid,
   parseSettlementBody,
+  parseSettlementReversalBody,
   toMoneyString,
   type SettlementBody,
 } from "./charge.validators.js";
@@ -748,6 +763,7 @@ export class ChargeService {
         await assertChargeProcessInScope(actor, normalizedId, this.getProcess); // recorte-patio-03r replay-settle
         const winner = await runner.peekSettlement(actor.tenantId, actor.userId, parsed.clientActionId);
         if (winner && winner.requestFingerprint === fingerprint) {
+          if (winner.reversed) throw settlementReversedError();
           return { kind: "settlement", replayed: true, receipt: winner.receipt };
         }
         throw duplicateSettlementActionError();
@@ -787,6 +803,61 @@ export class ChargeService {
     };
   }
 
+  // POST /impound-processes/:processId/settlement-receipt/:id/reverse — ESTORNO da quitação lançada errada, com o
+  // veículo no pátio (fluxo 023, charging:reverse_settlement + screen:impound_settlement; B-LEG-M03-08a). Sempre do ato
+  // inteiro; o corpo não tem valor. Regra e ordem: charge.settlement-reversal.ts.
+  async reverseSettlement(
+    actor: ChargeActorContext,
+    processId: string,
+    settlementId: string,
+    body: unknown,
+  ): Promise<SettlementReversalResult> {
+    const normalizedProcessId = parseRequiredUuid(processId, "processId");
+    const normalizedSettlementId = parseRequiredUuid(settlementId, "settlementId");
+    await this.assertProcessInScope(actor, normalizedProcessId, settlementNotFoundError); // recorte-patio-03r reverse
+    const parsed = parseSettlementReversalBody(body);
+    const fingerprint = buildSettlementReversalFingerprint({
+      processId: normalizedProcessId,
+      settlementId: normalizedSettlementId,
+      reason: parsed.reason,
+    });
+    const runner = await this.resolveSettlementUnit();
+    // Fora da unidade: o ato (só para saber o mês do recebimento) e a repetição do MESMO pedido, que devolve o gravado
+    // sem exigir mês aberto. O recorte é decidido sob a trava desta leitura.
+    const seen = await this.withActorReadUnit(actor, normalizedProcessId, settlementNotFoundError, async (scope) => {
+      await scope.assertActorInScope(); // recorte-patio-03r read-reverse
+      return {
+        settlement: await runner.findSettlementById(actor.tenantId, normalizedSettlementId),
+        byAction: await runner.peekReversal(actor.tenantId, actor.userId, parsed.clientActionId),
+      };
+    });
+    const settlement = seen.settlement;
+    if (!settlement || settlement.processId !== normalizedProcessId) throw settlementNotFoundError();
+    if (seen.byAction) return replaySettlementReversal(seen.byAction, fingerprint, settlement);
+    try {
+      return await runner.run(actor.tenantId, (unit) =>
+        runSettlementReversalInUnit(unit, {
+          actor,
+          processId: normalizedProcessId,
+          settlementId: normalizedSettlementId,
+          parsed,
+          fingerprint,
+          paidAt: settlement.paidAt,
+          now: new Date(),
+          countDueDailies: (accrual, ledger, now) => computeReleaseChargeState(accrual, ledger, now).nAccrueAtFreeze,
+        }),
+      );
+    } catch (error) {
+      if (!(error instanceof SettlementReversalDuplicateError)) throw error;
+      // A unicidade derrubou a transação (NADA foi gravado): relê o vencedor fora dela, com o recorte conferido de novo.
+      await assertChargeProcessInScope(actor, normalizedProcessId, this.getProcess, settlementNotFoundError); // recorte-patio-03r replay-reverse
+      const winner = await runner.peekReversal(actor.tenantId, actor.userId, parsed.clientActionId);
+      if (winner) return replaySettlementReversal(winner, fingerprint, settlement);
+      if (await runner.findReversalBySettlement(actor.tenantId, settlement.id)) throw settlementAlreadyReversedError();
+      throw reversalDuplicateActionError();
+    }
+  }
+
   // GET /impound-processes/:processId/settlement-receipt/:id — leitura pura do snapshot imutável.
   // O filtro explícito de tenant é repetido no repositório mesmo com RLS; processo divergente e outro tenant
   // devolvem o mesmo 404 para não revelar a existência do ato.
@@ -798,7 +869,32 @@ export class ChargeService {
     const normalizedProcessId = parseRequiredUuid(processId, "processId");
     const normalizedSettlementId = parseRequiredUuid(settlementId, "settlementId");
     await this.assertProcessInScope(actor, normalizedProcessId, settlementNotFoundError); // recorte-patio-03r receipt
+    return (await this.readSettlementReceiptInScope(actor, normalizedProcessId, normalizedSettlementId)).receipt;
+  }
+
+  // B-LEG-M03-08a — o mesmo recibo (retrato gravado, sem mudança) mais o estorno, lidos na MESMA unidade.
+  async getSettlementReceiptDetail(
+    actor: ChargeActorContext,
+    processId: string,
+    settlementId: string,
+  ): Promise<ManualSettlementReceiptDetail> {
+    const normalizedProcessId = parseRequiredUuid(processId, "processId");
+    const normalizedSettlementId = parseRequiredUuid(settlementId, "settlementId");
+    await this.assertProcessInScope(actor, normalizedProcessId, settlementNotFoundError); // recorte-patio-03r receipt-detail
     return this.readSettlementReceiptInScope(actor, normalizedProcessId, normalizedSettlementId);
+  }
+
+  // B-LEG-M03-04d — GET /impound-processes/:processId/settlement-receipts: os atos de quitação do processo, do mais
+  // novo para o mais antigo. Mesmo portão e mesma unidade de leitura do recibo por id; processo inexistente, de
+  // outra organização ou de pátio fora do recorte dá o mesmo 404. Processo sem ato devolve lista vazia.
+  async listSettlementReceipts(actor: ChargeActorContext, processId: string): Promise<readonly SettlementReceiptListItem[]> {
+    const normalizedProcessId = parseRequiredUuid(processId, "processId");
+    await this.assertProcessInScope(actor, normalizedProcessId); // recorte-patio-03r receipt-list
+    const runner = await this.resolveSettlementUnit();
+    return this.withActorReadUnit(actor, normalizedProcessId, processNotFoundError, async (scope) => {
+      await scope.assertActorInScope();
+      return runner.listSettlementsByProcess(actor.tenantId, normalizedProcessId);
+    });
   }
 
   // Leitura do recibo DEPOIS do portão (cada método de ator chama o portão uma vez; este helper não é de ator).
@@ -806,17 +902,20 @@ export class ChargeService {
     actor: ChargeActorContext,
     normalizedProcessId: string,
     normalizedSettlementId: string,
-  ): Promise<ManualSettlementReceipt> {
+  ): Promise<ManualSettlementReceiptDetail> {
     const runner = await this.resolveSettlementUnit();
     // B-LEG-M03-03r — o recibo é lido enquanto a unidade segura processo, pátio e ator com o recorte decidido.
     const stored = await this.withActorReadUnit(actor, normalizedProcessId, settlementNotFoundError, async (scope) => {
       await scope.assertActorInScope();
-      return runner.findSettlementById(actor.tenantId, normalizedSettlementId);
+      const settlement = await runner.findSettlementById(actor.tenantId, normalizedSettlementId);
+      if (!settlement || settlement.processId !== normalizedProcessId) return undefined;
+      const reversal = await runner.findReversalBySettlement(actor.tenantId, settlement.id);
+      return { receipt: settlement.receipt, reversal: reversal ?? null };
     });
-    if (!stored || stored.processId !== normalizedProcessId) {
+    if (!stored) {
       throw settlementNotFoundError();
     }
-    return stored.receipt;
+    return stored;
   }
 
   // GET /impound-processes/:processId/settlement-receipt/:id/logo — binário do logo CONGELADO no recibo v2. Os
@@ -826,7 +925,7 @@ export class ChargeService {
     const normalizedProcessId = parseRequiredUuid(processId, "processId");
     const normalizedSettlementId = parseRequiredUuid(settlementId, "settlementId");
     await this.assertProcessInScope(actor, normalizedProcessId, settlementNotFoundError); // recorte-patio-03r receipt-logo
-    const receipt = await this.readSettlementReceiptInScope(actor, normalizedProcessId, normalizedSettlementId);
+    const { receipt } = await this.readSettlementReceiptInScope(actor, normalizedProcessId, normalizedSettlementId);
     if (receipt.version !== 2 || !receipt.letterhead.branchId || !receipt.letterhead.logoAttachmentId) {
       throw settlementLogoNotFoundError();
     }
@@ -1423,10 +1522,6 @@ function reservedDescriptionError(): ChargeError {
   return new ChargeError(422, "CHARGE_INVALID", "reserved_description", "This description is reserved for automatic reversals.");
 }
 
-function settlementNotFoundError(): ChargeError {
-  return new ChargeError(404, "CHARGE_SETTLEMENT_NOT_FOUND", "settlement_not_found", "Settlement receipt was not found.");
-}
-
 function settlementLogoNotFoundError(): ChargeError {
   return new ChargeError(404, "CHARGE_SETTLEMENT_NOT_FOUND", "logo_not_found", "Settlement receipt has no logo.");
 }
@@ -1609,6 +1704,7 @@ async function runManualSettlementInUnit(unit: SettlementUnitContext, input: Man
   const existing = await unit.settlements.findByAction(tenantId, actorUserId, parsed.clientActionId);
   if (existing) {
     if (existing.requestFingerprint === fingerprint) {
+      if (await unit.reversals.findBySettlement(tenantId, existing.id)) throw settlementReversedError(); // SETTLE_REPLAY_REVERSED
       return { kind: "settlement", replayed: true, receipt: existing.receipt };
     }
     throw duplicateSettlementActionError();
@@ -1981,6 +2077,7 @@ export async function createDefaultChargeService(): Promise<ChargeService> {
 export function resetChargeRuntimeForTests(): void {
   memoryRepository.reset();
   getMemoryManualSettlementStoreForTests().reset();
+  getMemorySettlementReversalStoreForTests().reset();
   defaultChargeServicePromise = undefined;
 }
 

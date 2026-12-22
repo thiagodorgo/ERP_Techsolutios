@@ -30,7 +30,9 @@ const blocked = (): KeySet =>
     ...DELEGATED_ONLY_PERMISSIONS,
     ...M01_ADMIN_BORN_BLOCKED,
     ...AUCTION_SEND_LOT_BORN_BLOCKED,
+    "purchase_orders:approve",
     ...DAMAGE_DISCOUNT_APPROVAL_BORN_BLOCKED,
+    ...AUCTION_PICKUP_REVOKE_INDIVIDUAL,
   ]);
 
 const withoutBlocked = (keys: readonly string[]): string[] =>
@@ -56,9 +58,14 @@ const CATALOG_ONLY_NO_ROLE: readonly string[] = ["mobile:tow:intake"];
 // SEM a chave; tenant_admin a recebe nominalmente (B-PERM-LEILAO-ENVIO-ADMIN).
 const AUCTION_SEND_LOT_BORN_BLOCKED: readonly string[] = ["auction:send_lot"];
 
+// B-LEG-M06-05a (decisoes-dono.md:1129 e :1140) — `auction:pickup_authorization_revoke` é chave INDIVIDUAL: nenhum dos
+// três administradores a recebe por papel; só concessão individual vigente.
+const AUCTION_PICKUP_REVOKE_INDIVIDUAL: readonly string[] = ["auction:pickup_authorization_revoke"];
+
 // B-GRV-MIGRACAO-MIDIA — `legacy_import:media_upload` NÃO é herança de super_admin nem de platform_admin (born-block
 // no efetivo final e fora de DEFAULT_ADMIN_PERMISSIONS); entra nominalmente SÓ em tenant_admin.
 const LEGACY_MEDIA_UPLOAD_TENANT_ONLY: readonly string[] = ["legacy_import:media_upload"];
+const LEGACY_IMPORT_RUN_TENANT_ONLY: readonly string[] = ["legacy_import:run"];
 
 // B-FROTA-COMPRAS fatia (a) — `suppliers:workshop` nasce BLOQUEADA (D-DONO-1312-SEM-PERMISSAO-NAO-APARECE):
 // fora de DEFAULT_ADMIN_PERMISSIONS, então nenhum dos três administradores a deriva; só concessão explícita.
@@ -71,12 +78,15 @@ const DAMAGE_DISCOUNT_APPROVAL_BORN_BLOCKED: readonly string[] = ["damages:appro
 // B-FROTA-COMPRAS fatia (b) — as chaves da cotação de compra nascem BLOQUEADAS (CA-08): fora de
 // DEFAULT_ADMIN_PERMISSIONS, nenhum dos três administradores as deriva; só concessão explícita por pessoa.
 const PURCHASE_QUOTE_KEYS_BORN_BLOCKED: readonly string[] = ["purchase_quotes:read", "purchase_quotes:create", "purchase_quotes:approve"];
+const PURCHASE_ORDER_KEYS_BORN_BLOCKED: readonly string[] = ["purchase_orders:update", "purchase_orders:receive", "purchase_orders:approve"];
+const PURCHASE_ORDER_TENANT_BLOCKED: readonly string[] = ["purchase_orders:update", "purchase_orders:receive"];
 
 // B-SEG-PERM-NOVA-BLOQUEADA (R7.8, decisoes-dono.md:1206) — `financial_entries:reverse` sai da herança de
 // super_admin e platform_admin (entram em DELIBERATE_REVOCATIONS no catalog); tenant_admin/finance seguem com ela.
 // B-J4-FINANCEIRO-DIA (trem 20/12, união com o #979) — a mesma retirada, pela EMENDA R2 do B-J4; uma constante só
 // para não duplicar a chave nas uniões abaixo.
-const REVERSE_ADMIN_WITHDRAWN: readonly string[] = ["financial_entries:reverse"];
+// B-LEG-M03-08a — a mesma retirada no estorno da quitação do pátio (plataforma sozinha não estorna).
+const REVERSE_ADMIN_WITHDRAWN: readonly string[] = ["financial_entries:reverse", "charging:reverse_settlement"];
 
 const expectedSuperAdmin = withoutFleetScreens(
   withoutBlocked([...catalog()]).filter(
@@ -86,9 +96,11 @@ const expectedSuperAdmin = withoutFleetScreens(
         ...CATALOG_ONLY_NO_ROLE,
         ...AUCTION_SEND_LOT_BORN_BLOCKED,
         ...LEGACY_MEDIA_UPLOAD_TENANT_ONLY,
+        ...LEGACY_IMPORT_RUN_TENANT_ONLY,
         ...SUPPLIERS_WORKSHOP_BORN_BLOCKED,
         ...DAMAGE_DISCOUNT_APPROVAL_BORN_BLOCKED,
         ...PURCHASE_QUOTE_KEYS_BORN_BLOCKED,
+        ...PURCHASE_ORDER_KEYS_BORN_BLOCKED,
         ...REVERSE_ADMIN_WITHDRAWN,
       ].includes(key),
   ),
@@ -105,7 +117,9 @@ const expectedTenantAdmin = withoutFleetScreens(
       !M01_ADMIN_BORN_BLOCKED.has(key as never) &&
       !CATALOG_ONLY_NO_ROLE.includes(key) &&
       !SUPPLIERS_WORKSHOP_BORN_BLOCKED.includes(key) &&
-      !PURCHASE_QUOTE_KEYS_BORN_BLOCKED.includes(key),
+      !PURCHASE_QUOTE_KEYS_BORN_BLOCKED.includes(key) &&
+      !PURCHASE_ORDER_TENANT_BLOCKED.includes(key) &&
+      !AUCTION_PICKUP_REVOKE_INDIVIDUAL.includes(key),
   ),
 );
 
@@ -200,8 +214,10 @@ test("B-LEG-M11-07 herancaAdmM1107: tenant_admin ∪ platform:* === platform_adm
     ...PRESENTATION_ADMIN_BORN_BLOCKED,
     ...DAMAGE_DISCOUNT_APPROVAL_BORN_BLOCKED,
     ...LEGACY_MEDIA_UPLOAD_TENANT_ONLY,
+    ...LEGACY_IMPORT_RUN_TENANT_ONLY,
     ...REVERSE_ADMIN_WITHDRAWN,
     ...AUCTION_SEND_LOT_BORN_BLOCKED,
+    "purchase_orders:approve",
   ]);
   assert.deepEqual(sorted(union), sorted(platformPlusBlocked));
 
@@ -211,8 +227,10 @@ test("B-LEG-M11-07 herancaAdmM1107: tenant_admin ∪ platform:* === platform_adm
     ...LEGACY_IMPORT_WRITE_EXCEPTION,
     ...DAMAGE_DISCOUNT_APPROVAL_BORN_BLOCKED,
     ...LEGACY_MEDIA_UPLOAD_TENANT_ONLY,
+    ...LEGACY_IMPORT_RUN_TENANT_ONLY,
     ...REVERSE_ADMIN_WITHDRAWN,
     ...AUCTION_SEND_LOT_BORN_BLOCKED,
+    "purchase_orders:approve",
   ]);
   assert.deepEqual(sorted(union), sorted(superPlusBlocked));
 });

@@ -41,6 +41,10 @@ model Tenant {
   maintenance_order_items       MaintenanceOrderItem[]
   purchase_quotes               PurchaseQuote[]
   purchase_quote_items          PurchaseQuoteItem[]
+  purchase_orders               PurchaseOrder[]
+  purchase_order_items          PurchaseOrderItem[]
+  purchase_order_receipts       PurchaseOrderReceipt[]
+  purchase_order_receipt_items  PurchaseOrderReceiptItem[]
   fines                         Fine[]
   insurance_policies            InsurancePolicy[]
   damages                       Damage[]
@@ -68,6 +72,9 @@ model Tenant {
   impound_processes             ImpoundProcess[]
   process_exits                 ProcessExit[]
   impound_holds                ImpoundHold[]
+  auction_pickup_authorizations AuctionPickupAuthorization[]
+  auction_pickup_authorization_revocations AuctionPickupAuthorizationRevocation[]
+  auction_pickups              AuctionPickup[]
   impound_void_actions         ImpoundVoidAction[]
   impound_reentries            ImpoundReentry[]
   process_operational_profiles   ProcessOperationalProfile[]
@@ -99,6 +106,7 @@ model Tenant {
   charge_entry_receipts         ChargeEntryReceipt[]
   impound_manual_settlements    ImpoundManualSettlement[] // B-LEG-M03-04a — atos de quitação manual no balcão
   impound_manual_settlement_lines ImpoundManualSettlementLine[] // B-LEG-M03-04a — linhas quitadas por ato
+  impound_settlement_reversals  ImpoundSettlementReversal[] // B-LEG-M03-08a — estorno da quitação
   impound_payment_intents       ImpoundPaymentIntent[] // B-PATIO-REC-01 — cobranças on-line da taxa de pátio
   impound_payment_refs          ImpoundPaymentRef[]    // B-PATIO-REC-01 — referência GLOBAL (só ids e datas)
   payment_connections           PaymentConnection[] // B-LEG-M03-05a — conexão de pagamento da organização/grupo
@@ -500,6 +508,8 @@ model User {
   requested_operational_approvals  OperationalApproval[]      @relation("OperationalApprovalRequestedBy")
   decided_operational_approvals    OperationalApproval[]      @relation("OperationalApprovalDecidedBy")
   requested_purchase_quotes        PurchaseQuote[]            @relation("PurchaseQuoteRequestedBy")
+  requested_purchase_orders        PurchaseOrder[]            @relation("PurchaseOrderRequestedBy")
+  received_purchase_order_receipts PurchaseOrderReceipt[]     @relation("PurchaseOrderReceiptReceivedBy")
   // CHECKLIST P1 PR-04c-A — quem acrescentou e quem RETIROU vistoria do conjunto de uma ordem. As duas
   // relações são RESTRICT: apagar o usuário que retirou a vistoria apagaria a resposta para "quem tirou isto
   // do conjunto, e por quê" — a pergunta de uma disputa sobre o veículo.
@@ -1837,6 +1847,7 @@ model Vehicle {
   telemetry_events   VehicleTelemetryEvent[]
   // B-FROTA-COMPRAS fatia (b) — cotações de compra desta viatura.
   purchase_quotes    PurchaseQuote[]
+  purchase_orders    PurchaseOrder[]
 
   @@unique([tenant_id, id])
   @@unique([tenant_id, plate])
@@ -2211,6 +2222,7 @@ model InventoryItem {
   fuel_logs           FuelLog[]              @relation("FuelLogStockItem")
   maintenance_items   MaintenanceOrderItem[] @relation("MaintenanceOrderItemStockItem")
   purchase_quote_items PurchaseQuoteItem[]
+  purchase_order_items PurchaseOrderItem[]
 
   @@unique([tenant_id, id])
   @@unique([tenant_id, sku])
@@ -2643,6 +2655,7 @@ model Supplier {
   access_scopes     SupplierAccessScope[]
   // B-FROTA-COMPRAS fatia (b) — cotações de compra do fornecedor (FK composta em purchase_quotes).
   purchase_quotes   PurchaseQuote[]
+  purchase_orders   PurchaseOrder[]
 
   @@unique([tenant_id, id])
   @@unique([tenant_id, name])
@@ -2708,6 +2721,101 @@ model PurchaseQuoteItem {
   @@unique([tenant_id, purchase_quote_id, position])
   @@index([tenant_id, part_number])
   @@map("purchase_quote_items")
+}
+
+// B-FROTA-COMPRAS fatia (c1) — pedido e itens. O recebimento só será exposto pela c2;
+// as tabelas de recebimento já nascem aditivas, tenant-first e sem regra de vencimento.
+model PurchaseOrder {
+  id            String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id     String    @db.Uuid
+  supplier_id   String    @db.Uuid
+  supplier_name String?
+  vehicle_id    String?   @db.Uuid
+  yard_id       String?   @db.Uuid
+  title         String
+  notes         String?
+  status        String    @default("draft")
+  approval_id   String?   @db.Uuid
+  requested_by  String    @db.Uuid
+  submitted_at  DateTime? @db.Timestamptz(6)
+  decided_at    DateTime? @db.Timestamptz(6)
+  ordered_at    DateTime? @db.Timestamptz(6)
+  canceled_at   DateTime? @db.Timestamptz(6)
+  created_at    DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at    DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
+  tenant        Tenant               @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  supplier      Supplier             @relation(fields: [tenant_id, supplier_id], references: [tenant_id, id], onDelete: Restrict, map: "purchase_orders_tenant_supplier_fkey")
+  vehicle       Vehicle?             @relation(fields: [tenant_id, vehicle_id], references: [tenant_id, id], onDelete: Restrict, map: "purchase_orders_tenant_vehicle_fkey")
+  yard          Yard?                @relation(fields: [tenant_id, yard_id], references: [tenant_id, id], onDelete: Restrict, map: "purchase_orders_tenant_yard_fkey")
+  approval      OperationalApproval? @relation(fields: [tenant_id, approval_id], references: [tenant_id, id], onDelete: Restrict, map: "purchase_orders_tenant_approval_fkey")
+  requester     User                 @relation("PurchaseOrderRequestedBy", fields: [tenant_id, requested_by], references: [tenant_id, id], onDelete: Restrict, map: "purchase_orders_tenant_requested_by_fkey")
+  items         PurchaseOrderItem[]
+  receipts      PurchaseOrderReceipt[]
+
+  @@unique([tenant_id, id])
+  @@index([tenant_id, status, created_at(sort: Desc)])
+  @@index([tenant_id, supplier_id])
+  @@index([tenant_id, vehicle_id])
+  @@index([tenant_id, yard_id])
+  @@map("purchase_orders")
+}
+
+model PurchaseOrderItem {
+  id                String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id         String    @db.Uuid
+  purchase_order_id String    @db.Uuid
+  position          Int
+  inventory_item_id String?   @db.Uuid
+  description       String
+  part_number       String?
+  quantity          Decimal   @db.Decimal(10, 3)
+  unit_value        Decimal   @db.Decimal(12, 2)
+  created_at        DateTime  @default(now()) @db.Timestamptz(6)
+  tenant            Tenant         @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  order             PurchaseOrder  @relation(fields: [tenant_id, purchase_order_id], references: [tenant_id, id], onDelete: Cascade, map: "purchase_order_items_tenant_order_fkey")
+  inventory_item    InventoryItem? @relation(fields: [tenant_id, inventory_item_id], references: [tenant_id, id], onDelete: Restrict, map: "purchase_order_items_tenant_inventory_item_fkey")
+  receipt_items     PurchaseOrderReceiptItem[]
+
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, purchase_order_id, position])
+  @@index([tenant_id, part_number])
+  @@map("purchase_order_items")
+}
+
+model PurchaseOrderReceipt {
+  id                String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id         String    @db.Uuid
+  purchase_order_id String    @db.Uuid
+  client_action_id  String    @db.Uuid
+  nf_number         String?
+  nf_series         String?
+  received_at       DateTime  @db.Timestamptz(6)
+  received_by       String    @db.Uuid
+  created_at        DateTime  @default(now()) @db.Timestamptz(6)
+  tenant            Tenant        @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  order             PurchaseOrder @relation(fields: [tenant_id, purchase_order_id], references: [tenant_id, id], onDelete: Restrict, map: "purchase_order_receipts_tenant_order_fkey")
+  receiver          User          @relation("PurchaseOrderReceiptReceivedBy", fields: [tenant_id, received_by], references: [tenant_id, id], onDelete: Restrict, map: "purchase_order_receipts_tenant_received_by_fkey")
+  items             PurchaseOrderReceiptItem[]
+
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, purchase_order_id, client_action_id], map: "purchase_order_receipts_idempotency_key")
+  @@map("purchase_order_receipts")
+}
+
+model PurchaseOrderReceiptItem {
+  id                     String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id              String   @db.Uuid
+  receipt_id             String   @db.Uuid
+  purchase_order_item_id String   @db.Uuid
+  quantity               Decimal  @db.Decimal(10, 3)
+  created_at             DateTime @default(now()) @db.Timestamptz(6)
+  tenant                 Tenant               @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  receipt                PurchaseOrderReceipt @relation(fields: [tenant_id, receipt_id], references: [tenant_id, id], onDelete: Cascade, map: "purchase_order_receipt_items_tenant_receipt_fkey")
+  order_item             PurchaseOrderItem    @relation(fields: [tenant_id, purchase_order_item_id], references: [tenant_id, id], onDelete: Restrict, map: "purchase_order_receipt_items_tenant_order_item_fkey")
+
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, receipt_id, purchase_order_item_id], map: "purchase_order_receipt_items_tenant_receipt_item_key")
+  @@map("purchase_order_receipt_items")
 }
 
 // B-LEG-M09-03a-v (D-DONO-0512-Q-M09-03-VINCULO-B) — vínculo cadastral explícito do prestador com
@@ -2844,6 +2952,7 @@ model FinancialTitle {
   financial_entries FinancialEntry[]
   cheques           Cheque[]
   manual_settlements ImpoundManualSettlement[] // B-LEG-M03-04a — quitação manual no balcão
+  settlement_reversals ImpoundSettlementReversal[] // B-LEG-M03-08a — estorno da quitação
   // B-LEG-M04-02c (§3.8) — histórico de negócio do título: só-inserção, FK composta RESTRICT.
   changes           FinancialTitleChange[]
   abatements        FinancialTitleAbatement[]
@@ -3013,6 +3122,8 @@ model FinancialEntry {
   title              FinancialTitle?  @relation(fields: [tenant_id, title_id], references: [tenant_id, id], onDelete: Restrict)
   financial_category  FinancialCategory? @relation("FinancialEntryHistoryCategory", fields: [financial_category_id], references: [id], onDelete: Restrict)
   manual_settlements   ImpoundManualSettlement[] // B-LEG-M03-04a — quitação manual no balcão
+  settlement_reversals_of ImpoundSettlementReversal[] @relation("settlement_reversal_original") // B-LEG-M03-08a — estorno da quitação (o recebimento desfeito)
+  settlement_reversals_by ImpoundSettlementReversal[] @relation("settlement_reversal_counter") // B-LEG-M03-08a — estorno da quitação (o contra-lançamento)
   title_abatements     FinancialTitleAbatement[]
 
   // Idempotência da liquidação (unique PARCIAL (tenant_id, title_id, client_action_id) WHERE
@@ -3845,6 +3956,7 @@ model OperationalApproval {
   requested_by         User       @relation("OperationalApprovalRequestedBy", fields: [tenant_id, requested_by_user_id], references: [tenant_id, id], onDelete: Restrict)
   decided_by           User?      @relation("OperationalApprovalDecidedBy", fields: [tenant_id, decided_by_user_id], references: [tenant_id, id], onDelete: Restrict)
   purchase_quotes      PurchaseQuote[]
+  purchase_orders      PurchaseOrder[]
 
   @@unique([tenant_id, id])
   @@index([tenant_id, status, requested_at(sort: Desc)])
@@ -4420,6 +4532,7 @@ model Yard {
   payout_rules         PayoutRule[]
   yard_payout_profiles YardPayoutProfile[]
   purchase_quotes      PurchaseQuote[]
+  purchase_orders      PurchaseOrder[]
   authority_removal_requests AuthorityRemovalRequest[] @relation("AuthorityRemovalRequestYard")
 
   @@unique([tenant_id, id])
@@ -4812,6 +4925,9 @@ model Party {
   legal_branches      Branch[]             @relation("BranchLegalParty")
   legal_yards         Yard[]               @relation("YardLegalParty")
   release_recipients  ImpoundRelease[]     @relation("ReleaseRecipientParty")
+  auction_pickup_winner_authorizations    AuctionPickupAuthorization[] @relation("AuctionPickupWinnerParty")
+  auction_pickup_collector_authorizations AuctionPickupAuthorization[] @relation("AuctionPickupCollectorParty")
+  auction_pickups_picked_up               AuctionPickup[]              @relation("AuctionPickupPickedUpBy")
   external_lookup_calls ExternalLookupCall[]
   document_prints     ProcessDocumentPrint[]
   notification_dispatches ProcessNotificationDispatch[]
@@ -4966,6 +5082,8 @@ model ProcessPartyRole {
   process ImpoundProcess @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict)
   party   Party          @relation(fields: [tenant_id, party_id], references: [tenant_id, id], onDelete: Restrict)
   document_prints ProcessDocumentPrint[]
+  auction_pickup_winner_authorizations    AuctionPickupAuthorization[] @relation("AuctionPickupWinnerRole")
+  auction_pickup_collector_authorizations AuctionPickupAuthorization[] @relation("AuctionPickupCollectorRole")
 
   @@unique([tenant_id, id])
   @@index([tenant_id, process_id, role])
@@ -5248,11 +5366,15 @@ model ImpoundProcess {
   checklist_links        ImpoundProcessChecklistLink[] // Ω-VID PR-04 — vínculo dossiê↔checklist do guincho (AUTO/MANUAL)
   payment_intents        ImpoundPaymentIntent[] // B-PATIO-REC-01 — cobranças on-line da taxa de pátio
   manual_settlements     ImpoundManualSettlement[] // B-LEG-M03-04a — quitação manual (vínculo processo–título–lançamento–recibo)
+  settlement_reversals   ImpoundSettlementReversal[] // B-LEG-M03-08a — estorno da quitação
   received_documents     ImpoundReceivedDocument[] // B-LEG-M01-08 — ofícios recebidos (data, descrição, prazo de resposta; arquivo pelo módulo de anexos)
   documents              ImpoundProcessDocument[] // B-LEG-M01-07 — atos versionados (termo de liberação/termo do arrematante) com versão imutável
   presentations          ImpoundPresentation[] // B-LEG-M01-09 — baixa não reabre custódia
   process_exits          ProcessExit[] // B-LEG-M01-01a - saida fisica imutavel (um ato final por processo)
   holds                  ImpoundHold[]
+  auction_pickup_authorizations AuctionPickupAuthorization[] // B-LEG-M06-05a
+  auction_pickup_authorization_revocations AuctionPickupAuthorizationRevocation[]
+  auction_pickups        AuctionPickup[]
   void_actions           ImpoundVoidAction[]
   reentries_as_origin    ImpoundReentry[] @relation("ImpoundReentryOrigin")
   reentry_as_new_process ImpoundReentry?  @relation("ImpoundReentryNewProcess")
@@ -5375,6 +5497,7 @@ model ProcessExit {
   tenant           Tenant         @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   process          ImpoundProcess @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict)
   destination_yard Yard?          @relation("ProcessExitDestinationYard", fields: [tenant_id, destination_yard_id], references: [tenant_id, id], onDelete: Restrict)
+  auction_pickups  AuctionPickup[]
 
   @@unique([tenant_id, id])
   @@unique([tenant_id, process_id])
@@ -5383,6 +5506,101 @@ model ProcessExit {
   @@index([tenant_id, exit_at])
   @@index([tenant_id, destination_yard_id])
   @@map("process_exits")
+}
+
+// B-LEG-M06-05a — retirada física pelo arrematante. Autorização imutável em cadeia de versões (raiz única por
+// processo, uma sucessora por versão; a vigente é a ponta sem sucessora), revogação com motivo e outro aprovador, e
+// a saída física (uma por processo, ligada ao ProcessExit). Append-only (trigger), tenant-first, FORCE RLS.
+model AuctionPickupAuthorization {
+  id                               String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                        String   @db.Uuid
+  process_id                       String   @db.Uuid
+  sold_round                       Int
+  winner_party_id                  String   @db.Uuid
+  winner_role_id                   String   @db.Uuid
+  collector_party_id               String   @db.Uuid
+  collector_role_id                String   @db.Uuid
+  collector_relationship           String?
+  authorization_document_reference String?
+  transport_snapshot               Json
+  party_snapshot                   Json
+  restriction_alerts_snapshot      Json
+  observation                      String?
+  supersedes_id                    String?  @db.Uuid
+  authorized_at                    DateTime @db.Timestamptz(6)
+  authorized_by                    String   @db.Uuid
+  snapshot_version                 Int      @default(1)
+  term_template_version            String
+  created_at                       DateTime @default(now()) @db.Timestamptz(6)
+
+  tenant          Tenant                                 @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  process         ImpoundProcess                         @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict)
+  winner_party    Party                                  @relation("AuctionPickupWinnerParty", fields: [tenant_id, winner_party_id], references: [tenant_id, id], onDelete: Restrict, map: "auction_pickup_authorizations_winner_party_fkey")
+  winner_role     ProcessPartyRole                       @relation("AuctionPickupWinnerRole", fields: [tenant_id, winner_role_id], references: [tenant_id, id], onDelete: Restrict, map: "auction_pickup_authorizations_winner_role_fkey")
+  collector_party Party                                  @relation("AuctionPickupCollectorParty", fields: [tenant_id, collector_party_id], references: [tenant_id, id], onDelete: Restrict, map: "auction_pickup_authorizations_collector_party_fkey")
+  collector_role  ProcessPartyRole                       @relation("AuctionPickupCollectorRole", fields: [tenant_id, collector_role_id], references: [tenant_id, id], onDelete: Restrict, map: "auction_pickup_authorizations_collector_role_fkey")
+  supersedes      AuctionPickupAuthorization?            @relation("AuctionPickupAuthorizationChain", fields: [tenant_id, process_id, supersedes_id], references: [tenant_id, process_id, id], onDelete: Restrict, onUpdate: Restrict, map: "auction_pickup_authorizations_supersedes_fkey")
+  successors      AuctionPickupAuthorization[]           @relation("AuctionPickupAuthorizationChain")
+  revoked_by_rows AuctionPickupAuthorizationRevocation[] @relation("AuctionPickupRevocationRevoked")
+  replacing_rows  AuctionPickupAuthorizationRevocation[] @relation("AuctionPickupRevocationReplacement")
+  pair_rows       AuctionPickupAuthorizationRevocation[] @relation("AuctionPickupRevocationPair")
+  pickups         AuctionPickup[]
+
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, process_id, id], map: "auction_pickup_authorizations_tenant_process_id_key")
+  @@unique([tenant_id, id, supersedes_id], map: "auction_pickup_authorizations_tenant_id_supersedes_key")
+  @@index([tenant_id, process_id])
+  @@map("auction_pickup_authorizations")
+}
+
+model AuctionPickupAuthorizationRevocation {
+  id                           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                    String   @db.Uuid
+  process_id                   String   @db.Uuid
+  revoked_authorization_id     String   @db.Uuid
+  replacement_authorization_id String   @db.Uuid
+  reason                       String
+  revoked_by                   String   @db.Uuid
+  revoked_at                   DateTime @db.Timestamptz(6)
+  created_at                   DateTime @default(now()) @db.Timestamptz(6)
+
+  tenant      Tenant                     @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  process     ImpoundProcess             @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict, map: "auction_pickup_authorization_revocations_process_fkey")
+  revoked     AuctionPickupAuthorization @relation("AuctionPickupRevocationRevoked", fields: [tenant_id, process_id, revoked_authorization_id], references: [tenant_id, process_id, id], onDelete: Restrict, onUpdate: Restrict, map: "auction_pickup_authorization_revocations_revoked_fkey")
+  replacement AuctionPickupAuthorization @relation("AuctionPickupRevocationReplacement", fields: [tenant_id, process_id, replacement_authorization_id], references: [tenant_id, process_id, id], onDelete: Restrict, onUpdate: Restrict, map: "auction_pickup_authorization_revocations_replacement_fkey")
+  pair        AuctionPickupAuthorization @relation("AuctionPickupRevocationPair", fields: [tenant_id, replacement_authorization_id, revoked_authorization_id], references: [tenant_id, id, supersedes_id], onDelete: Restrict, onUpdate: Restrict, map: "auction_pickup_authorization_revocations_pair_fkey")
+
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, revoked_authorization_id], map: "auction_pickup_authorization_revocations_revoked_key")
+  @@unique([tenant_id, replacement_authorization_id], map: "auction_pickup_authorization_revocations_replacement_key")
+  @@index([tenant_id, process_id], map: "auction_pickup_authorization_revocations_tenant_process_idx")
+  @@map("auction_pickup_authorization_revocations")
+}
+
+model AuctionPickup {
+  id                    String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id             String   @db.Uuid
+  process_id            String   @db.Uuid
+  authorization_id      String   @db.Uuid
+  process_exit_id       String   @db.Uuid
+  picked_up_by_party_id String   @db.Uuid
+  picked_up_at          DateTime @db.Timestamptz(6)
+  recorded_by           String   @db.Uuid
+  snapshot_version      Int      @default(1)
+  term_template_version String
+  created_at            DateTime @default(now()) @db.Timestamptz(6)
+
+  tenant        Tenant                     @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  process       ImpoundProcess             @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict, map: "auction_pickups_process_fkey")
+  authorization AuctionPickupAuthorization @relation(fields: [tenant_id, process_id, authorization_id], references: [tenant_id, process_id, id], onDelete: Restrict, onUpdate: Restrict, map: "auction_pickups_authorization_fkey")
+  process_exit  ProcessExit                @relation(fields: [tenant_id, process_exit_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: Restrict, map: "auction_pickups_process_exit_fkey")
+  picked_up_by  Party                      @relation("AuctionPickupPickedUpBy", fields: [tenant_id, picked_up_by_party_id], references: [tenant_id, id], onDelete: Restrict, map: "auction_pickups_party_fkey")
+
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, process_id], map: "auction_pickups_tenant_process_key")
+  @@unique([tenant_id, process_exit_id], map: "auction_pickups_tenant_process_exit_key")
+  @@index([tenant_id, authorization_id])
+  @@map("auction_pickups")
 }
 
 model ProcessOperationalProfile {
@@ -5865,7 +6083,7 @@ model ProcessCharge {
   tenant                  Tenant         @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   process                 ImpoundProcess @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict)
   comments                ProcessChargeComment[]
-  manual_settlement_lines ImpoundManualSettlementLine[] // B-LEG-M03-04a — uma baixa por linha (UNIQUE tenant_id+charge_id)
+  manual_settlement_lines ImpoundManualSettlementLine[] // B-LEG-M03-04a — um ato VIGENTE por linha (gatilho raw-only, B-LEG-M03-08a)
 
   @@unique([tenant_id, id])
   @@index([tenant_id, process_id])
@@ -5948,6 +6166,7 @@ model ImpoundManualSettlement {
   entry               FinancialEntry   @relation(fields: [tenant_id, entry_id], references: [tenant_id, id], onDelete: Restrict)
   account             FinancialAccount @relation(fields: [tenant_id, account_id], references: [tenant_id, id], onDelete: Restrict)
   lines               ImpoundManualSettlementLine[]
+  reversal            ImpoundSettlementReversal? // B-LEG-M03-08a — estorno da quitação (no máximo um)
 
   @@unique([tenant_id, id])
   @@unique([tenant_id, actor_user_id, client_action_id], map: "impound_manual_settlements_actor_action_key")
@@ -5957,7 +6176,8 @@ model ImpoundManualSettlement {
 }
 
 // B-LEG-M03-04a — linhas do ledger REALMENTE quitadas por cada ato (alocação explícita; nunca "baixa
-// integral" inventada para pagamento parcial). UNIQUE (tenant_id, charge_id) = UMA baixa por linha.
+// integral" inventada para pagamento parcial). B-LEG-M03-08a — a mesma linha pode voltar a ser quitada depois do
+// estorno: "um ato VIGENTE por linha" é o gatilho impound_settlement_line_single_active (raw-only, ver a migração).
 model ImpoundManualSettlementLine {
   id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id     String   @db.Uuid
@@ -5970,9 +6190,42 @@ model ImpoundManualSettlementLine {
   charge        ProcessCharge @relation(fields: [tenant_id, charge_id], references: [tenant_id, id], onDelete: Restrict)
 
   @@unique([tenant_id, id])
-  @@unique([tenant_id, charge_id], map: "impound_manual_settlement_lines_charge_key")
+  @@unique([tenant_id, settlement_id, charge_id], map: "impound_manual_settlement_lines_settlement_charge_key")
   @@index([tenant_id, settlement_id])
+  @@index([tenant_id, charge_id])
   @@map("impound_manual_settlement_lines")
+}
+
+// B-LEG-M03-08a — ESTORNO do ato de quitação (fluxo 023): só-inserção (gatilho no SQL), RLS forçada, no máximo UM por
+// recibo. O recibo e as linhas originais nunca mudam; aqui ficam o motivo, o autor, a hora e o contra-lançamento.
+model ImpoundSettlementReversal {
+  id                    String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id             String   @db.Uuid
+  process_id            String   @db.Uuid
+  settlement_id         String   @db.Uuid
+  title_id              String   @db.Uuid // o título cancelado no mesmo ato
+  original_entry_id     String   @db.Uuid // o recebimento desfeito
+  counter_entry_id      String   @db.Uuid // o contra-lançamento
+  actor_user_id         String   @db.Uuid
+  client_action_id      String // 1..120 (CHECK no SQL)
+  request_fingerprint   String // sha-256 (hex) do pedido canônico (CHECK no SQL)
+  reason                String // 3..500 (CHECK no SQL)
+  reopened_charge_count Int // > 0 (CHECK no SQL)
+  occurred_at           DateTime @db.Timestamptz(6)
+  created_at            DateTime @default(now()) @db.Timestamptz(6)
+  tenant                Tenant   @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  process               ImpoundProcess @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict)
+  settlement            ImpoundManualSettlement @relation(fields: [tenant_id, settlement_id], references: [tenant_id, id], onDelete: Restrict)
+  title                 FinancialTitle @relation(fields: [tenant_id, title_id], references: [tenant_id, id], onDelete: Restrict)
+  original_entry        FinancialEntry @relation("settlement_reversal_original", fields: [tenant_id, original_entry_id], references: [tenant_id, id], onDelete: Restrict)
+  counter_entry         FinancialEntry @relation("settlement_reversal_counter", fields: [tenant_id, counter_entry_id], references: [tenant_id, id], onDelete: Restrict)
+
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, settlement_id], map: "impound_settlement_reversals_settlement_key")
+  @@unique([tenant_id, actor_user_id, client_action_id], map: "impound_settlement_reversals_actor_action_key")
+  @@unique([tenant_id, counter_entry_id], map: "impound_settlement_reversals_counter_entry_key")
+  @@index([tenant_id, process_id])
+  @@map("impound_settlement_reversals")
 }
 
 // Ω5P PR-07 — bookkeeping do SWEEP de diárias (durabilidade/observabilidade, NÃO a fonte de idempotência — essa
@@ -6315,6 +6568,20 @@ model ImpoundRelease {
   recipient_relationship String?                          // OWNER|ATTORNEY|DRIVER|THIRD_PARTY (app-validado)
   recipient_party_id     String?   @db.Uuid               // B-LEG-M08-03 — quem retira entre as pessoas do processo (texto acima segue como retrato)
   invoice_recipient_role String?                          // B-LEG-M08-03 — quem recebe a nota: OWNER|ATTORNEY|DRIVER (app-validado; M07 consome)
+  // B-LEG-M01-06a — transporte declarado + contato do retirador (aditivo, anuláveis; retrato no consume; §2.8: nunca no evento/audit)
+  transport_mode           String?                       // CONVENIADO|THIRD_PARTY (app-validado; CHECK prende o predicado)
+  carrier_plate            String?   @db.VarChar(7)      // placa normalizada do terceiro (^[A-Z0-9]{7}$; CHECK format_ck)
+  carrier_vehicle_id       String?   @db.Uuid            // linha de provider_vehicles resolvida no consume (FK composta tenant-first, RESTRICT)
+  carrier_authorized_until DateTime? @db.Timestamptz(6)  // retrato da validade lida no consume (dado de custódia, não pessoal)
+  release_date_informed    DateTime? @db.Date            // data INFORMADA pelo operador (P-06-2=A: passada/hoje passa; futura 422) — released_at segue o instante do servidor
+  recipient_phone          String?   @db.VarChar(20)     // §2.8: PII — só na tabela de domínio, nunca na cadeia hash/audit/log
+  recipient_postal_code    String?   @db.VarChar(9)
+  recipient_street         String?   @db.VarChar(120)
+  recipient_number         String?   @db.VarChar(20)
+  recipient_complement     String?   @db.VarChar(60)
+  recipient_neighborhood   String?   @db.VarChar(80)
+  recipient_city           String?   @db.VarChar(80)
+  recipient_state          String?   @db.VarChar(2)
   released_at            DateTime? @db.Timestamptz(6)      // saída/comprovante (art. 24) — carimbado na consumação
   repair_deadline        DateTime? @db.Timestamptz(6)     // art. 23 §1º <=60d — só FOR_REPAIR (PR-10b); NULL em PR-10a
   settled_total          Decimal?  @db.Decimal(12, 2)      // snapshot do total quitado (Decimal(12,2) — invariante)
@@ -6330,12 +6597,14 @@ model ImpoundRelease {
   authority_reversals    ReleaseAuthorityReversal[]
   presentation           ImpoundPresentation?
   recipient_party        Party?         @relation("ReleaseRecipientParty", fields: [tenant_id, recipient_party_id], references: [tenant_id, id], onDelete: Restrict)
+  carrier_vehicle        ProviderVehicle? @relation(fields: [tenant_id, carrier_vehicle_id], references: [tenant_id, id], onDelete: Restrict) // B-LEG-M01-06a — retrato da autorização USADA (mesmo molde TowDriver.usual_vehicle)
 
   @@unique([tenant_id, id])
   @@index([tenant_id, process_id])
   @@index([tenant_id, status])
   @@index([tenant_id, authority_credential_id])
   @@index([tenant_id, recipient_party_id])
+  @@index([tenant_id, carrier_vehicle_id])
   @@map("impound_releases")
 }
 
@@ -8163,6 +8432,7 @@ model ProviderVehicle {
   branch      Branch?     @relation(fields: [tenant_id, branch_id], references: [tenant_id, id], onDelete: Restrict)
   supplier    Supplier?   @relation(fields: [tenant_id, supplier_id], references: [tenant_id, id], onDelete: Restrict)
   tow_drivers TowDriver[]
+  carrier_releases ImpoundRelease[] // B-LEG-M01-06a — lado reverso da FK composta do retrato do transportador
 
   @@unique([tenant_id, id])
   @@index([tenant_id, plate])

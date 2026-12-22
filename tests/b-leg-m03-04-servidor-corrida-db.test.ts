@@ -55,7 +55,7 @@ if (!url) {
     } });
     const release = await admin.impoundRelease.create({ data: {
       tenant_id: TENANT, process_id: processId, kind: "STANDARD", status: "AUTHORIZED",
-      recipient_name: "Recebedor", authority_approved_at: new Date(), authority_approved_by: TENANT,
+      recipient_name: "Recebedor", recipient_phone: "11987654321", recipient_street: "Rua Um", authority_approved_at: new Date(), authority_approved_by: TENANT,
     } });
     releaseId = release.id;
   });
