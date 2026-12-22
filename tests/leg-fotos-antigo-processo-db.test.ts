@@ -54,9 +54,7 @@ if (!connectionString) {
 
   after(async () => {
     if (server) await closeServer(server);
-    for (const tenantId of tenants) {
-      await admin.$transaction((tx) => sweepTenant(tx as never, tenantId, []), { timeout: 60_000 });
-    }
+    for (const tenantId of tenants) await sweepTenant(admin as never, tenantId, []);
     await role?.drop();
     await admin?.$disconnect();
     rmSync(storageDir, { recursive: true, force: true });
