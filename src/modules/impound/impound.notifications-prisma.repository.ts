@@ -4,6 +4,7 @@ import { withTenantRls } from "../../database/rls.js";
 import { resolveActorAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import { resolveCanonicalUserAccessScopes } from "../core-saas/repositories/user-access-scope.repository.js";
 import type { ProfileScope } from "../jurisdiction/jurisdiction.types.js";
+import { buildImpoundAccessScopeSql, type ImpoundAccessScopeFilter } from "./impound-prisma.repository.js";
 import { appendNotificationEventTx, isUniqueViolation, lockProcessTx, type LockedProcessRow } from "./impound.notification-chain-tx.js";
 import { buildDispatchEventPayload, type DeliveryCounts } from "./impound.notification-dispatch.js";
 import { PrismaNotificationDispatchRepository } from "./impound.notification-dispatch-prisma.repository.js";
@@ -84,7 +85,7 @@ export class PrismaNotificationRepository implements NotificationRepository {
       }),
     ]);
     // B-LEG-M05-06 F1 (R2-1882) — guarda organizacional de EXISTÊNCIA: processo ausente no tenant das claims ⇒ 404
-    // uniforme (indistinguível de ID inexistente), mesmo com lista vazia. Sem recorte de pátio: a trilha é organizacional.
+    // uniforme (indistinguível de ID inexistente), mesmo com lista vazia. O recorte de pátio (F07a) é do serviço, antes daqui.
     if (!process) {
       throw new NotificationError(404, "NOTIFICATION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
@@ -300,7 +301,9 @@ export class PrismaNotificationRepository implements NotificationRepository {
 
   // B-LEG-M01-08 — retrato da fila "Veículos a Notificar": os MESMOS candidatos da varredura (t0 set, não congelado,
   // não suspenso, perfil público) com o regime capturado, mais a trilha deles. Só leitura, dentro do RLS da organização.
-  async loadToNotifySnapshot(tenantId: string): Promise<ToNotifySnapshot> {
+  // B-SEG-RECORTE-PATIO F07a — o recorte de pátio entra ANTES do teto: candidatos de outro pátio não gastam vagas.
+  async loadToNotifySnapshot(tenantId: string, scope: ImpoundAccessScopeFilter = {}): Promise<ToNotifySnapshot> {
+    const scopeSql = buildImpoundAccessScopeSql(scope); // segrecorte:F07a:queue predicate
     const candidates = await this.client.$queryRaw<CandidateRow[]>`
       SELECT ip.id, ip.vehicle_plate, ip.vehicle_brand, ip.vehicle_model, ip.vehicle_color, ip.entered_at, ip.status,
              ip.regime_owner_notif_days, ip.regime_notice_edict_day
@@ -309,6 +312,7 @@ export class PrismaNotificationRepository implements NotificationRepository {
         AND ip.entered_at IS NOT NULL AND ip.frozen_at IS NULL
         AND ip.status <> 'JUDICIAL_HOLD'
         AND ip.regime_scope = 'PUBLIC_AGREEMENT'
+        ${scopeSql}
       ORDER BY ip.entered_at ASC
       LIMIT ${TO_NOTIFY_CANDIDATE_CAP}
     `;
@@ -321,6 +325,7 @@ export class PrismaNotificationRepository implements NotificationRepository {
         AND ip.entered_at IS NOT NULL AND ip.frozen_at IS NULL
         AND ip.status <> 'JUDICIAL_HOLD'
         AND ip.regime_scope = 'PUBLIC_AGREEMENT'
+        ${scopeSql}
     `;
     return {
       candidates: candidates
@@ -337,7 +342,9 @@ export class PrismaNotificationRepository implements NotificationRepository {
 
   // B-LEG-M01-08 — trilha da organização paginada NO SERVIDOR (total real), mais recente primeiro. A placa é comparada
   // sem hífen/espaço/caixa (o filtro só aceita [0-9A-Z] depois de normalizado — não há curinga do usuário no LIKE).
-  async listTrail(tenantId: string, query: TrailQuery): Promise<TrailPage> {
+  async listTrail(tenantId: string, query: TrailQuery, scope: ImpoundAccessScopeFilter = {}): Promise<TrailPage> {
+    const itemsScopeSql = buildImpoundAccessScopeSql(scope); // segrecorte:F07a:trail predicate
+    const totalScopeSql = buildImpoundAccessScopeSql(scope); // segrecorte:F07a:total predicate
     const plate = normalizePlateQuery(query.plate) ?? null;
     const status = query.status ?? null;
     const kind = query.kind ?? null;
@@ -356,6 +363,7 @@ export class PrismaNotificationRepository implements NotificationRepository {
         AND (${plate}::text IS NULL OR regexp_replace(upper(coalesce(ip.vehicle_plate, '')), '[^0-9A-Z]', '', 'g') LIKE '%' || ${plate}::text || '%')
         AND (${delivery}::text IS DISTINCT FROM 'awaiting_return' OR ${AWAITING_RETURN_SQL})
         AND (${delivery}::text IS DISTINCT FROM 'returned_undelivered' OR ${RETURNED_UNDELIVERED_SQL})
+        ${itemsScopeSql}
       ${NOTIFICATION_STABLE_ORDER}
       LIMIT ${query.pageSize} OFFSET ${offset}
     `;
@@ -369,6 +377,7 @@ export class PrismaNotificationRepository implements NotificationRepository {
         AND (${plate}::text IS NULL OR regexp_replace(upper(coalesce(ip.vehicle_plate, '')), '[^0-9A-Z]', '', 'g') LIKE '%' || ${plate}::text || '%')
         AND (${delivery}::text IS DISTINCT FROM 'awaiting_return' OR ${AWAITING_RETURN_SQL})
         AND (${delivery}::text IS DISTINCT FROM 'returned_undelivered' OR ${RETURNED_UNDELIVERED_SQL})
+        ${totalScopeSql}
     `;
     return {
       items: rows.map((row) => ({
@@ -422,7 +431,8 @@ export class PrismaNotificationRepository implements NotificationRepository {
     `;
   }
 
-  async countTrailByStatus(tenantId: string, filter: Pick<TrailQuery, "kind" | "plate">): Promise<TrailCounts> {
+  async countTrailByStatus(tenantId: string, filter: Pick<TrailQuery, "kind" | "plate">, scope: ImpoundAccessScopeFilter = {}): Promise<TrailCounts> {
+    const scopeSql = buildImpoundAccessScopeSql(scope); // segrecorte:F07a:status predicate
     const plate = normalizePlateQuery(filter.plate) ?? null;
     const kind = filter.kind ?? null;
     const rows = await this.client.$queryRaw<Array<{ status: string; total: number }>>`
@@ -432,6 +442,7 @@ export class PrismaNotificationRepository implements NotificationRepository {
       WHERE pn.tenant_id = ${tenantId}::uuid
         AND (${kind}::text IS NULL OR pn.kind = ${kind}::text)
         AND (${plate}::text IS NULL OR regexp_replace(upper(coalesce(ip.vehicle_plate, '')), '[^0-9A-Z]', '', 'g') LIKE '%' || ${plate}::text || '%')
+        ${scopeSql}
       GROUP BY pn.status
     `;
     const counts = emptyTrailCounts();
@@ -441,7 +452,8 @@ export class PrismaNotificationRepository implements NotificationRepository {
     return counts;
   }
 
-  async countTrailByDelivery(tenantId: string, filter: Pick<TrailQuery, "kind" | "plate">): Promise<DeliveryCounts> {
+  async countTrailByDelivery(tenantId: string, filter: Pick<TrailQuery, "kind" | "plate">, scope: ImpoundAccessScopeFilter = {}): Promise<DeliveryCounts> {
+    const scopeSql = buildImpoundAccessScopeSql(scope); // segrecorte:F07a:delivery predicate
     const plate = normalizePlateQuery(filter.plate) ?? null;
     const kind = filter.kind ?? null;
     const rows = await this.client.$queryRaw<Array<{ awaiting_return: number; returned_undelivered: number }>>`
@@ -452,6 +464,7 @@ export class PrismaNotificationRepository implements NotificationRepository {
       WHERE pn.tenant_id = ${tenantId}::uuid
         AND (${kind}::text IS NULL OR pn.kind = ${kind}::text)
         AND (${plate}::text IS NULL OR regexp_replace(upper(coalesce(ip.vehicle_plate, '')), '[^0-9A-Z]', '', 'g') LIKE '%' || ${plate}::text || '%')
+        ${scopeSql}
     `;
     return {
       awaitingReturn: Number(rows[0]?.awaiting_return ?? 0),
@@ -459,13 +472,16 @@ export class PrismaNotificationRepository implements NotificationRepository {
     };
   }
 
-  async preferredChannel(tenantId: string): Promise<NotificationChannel | undefined> {
+  async preferredChannel(tenantId: string, scope: ImpoundAccessScopeFilter = {}): Promise<NotificationChannel | undefined> {
+    const scopeSql = buildImpoundAccessScopeSql(scope); // segrecorte:F07a:channel predicate
     const rows = await this.client.$queryRaw<Array<{ channel: string; total: number }>>`
-      SELECT channel, count(*)::int AS total
-      FROM process_notifications
-      WHERE tenant_id = ${tenantId}::uuid AND status = 'ISSUED' AND channel IS NOT NULL
-      GROUP BY channel
-      ORDER BY total DESC, channel ASC
+      SELECT pn.channel, count(*)::int AS total
+      FROM process_notifications pn
+      JOIN impound_processes ip ON ip.tenant_id = pn.tenant_id AND ip.id = pn.process_id
+      WHERE pn.tenant_id = ${tenantId}::uuid AND pn.status = 'ISSUED' AND pn.channel IS NOT NULL
+        ${scopeSql}
+      GROUP BY pn.channel
+      ORDER BY total DESC, pn.channel ASC
       LIMIT 1
     `;
     return rows[0]?.channel as NotificationChannel | undefined;
@@ -527,28 +543,28 @@ export class RlsPrismaNotificationRepository implements NotificationRepository {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaNotificationRepository(tx).listNotificationCandidates(tenantId, limit));
   }
 
-  loadToNotifySnapshot(tenantId: string): Promise<ToNotifySnapshot> {
-    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaNotificationRepository(tx).loadToNotifySnapshot(tenantId));
+  loadToNotifySnapshot(tenantId: string, scope: ImpoundAccessScopeFilter = {}): Promise<ToNotifySnapshot> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaNotificationRepository(tx).loadToNotifySnapshot(tenantId, scope));
   }
 
-  listTrail(tenantId: string, query: TrailQuery): Promise<TrailPage> {
-    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaNotificationRepository(tx).listTrail(tenantId, query));
+  listTrail(tenantId: string, query: TrailQuery, scope: ImpoundAccessScopeFilter = {}): Promise<TrailPage> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaNotificationRepository(tx).listTrail(tenantId, query, scope));
   }
 
   listEdictNotifications(input: EdictNotificationQuery): Promise<EdictNotificationRow[]> {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaNotificationRepository(tx).listEdictNotifications(input));
   }
 
-  countTrailByStatus(tenantId: string, filter: Pick<TrailQuery, "kind" | "plate">): Promise<TrailCounts> {
-    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaNotificationRepository(tx).countTrailByStatus(tenantId, filter));
+  countTrailByStatus(tenantId: string, filter: Pick<TrailQuery, "kind" | "plate">, scope: ImpoundAccessScopeFilter = {}): Promise<TrailCounts> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaNotificationRepository(tx).countTrailByStatus(tenantId, filter, scope));
   }
 
-  countTrailByDelivery(tenantId: string, filter: Pick<TrailQuery, "kind" | "plate">): Promise<DeliveryCounts> {
-    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaNotificationRepository(tx).countTrailByDelivery(tenantId, filter));
+  countTrailByDelivery(tenantId: string, filter: Pick<TrailQuery, "kind" | "plate">, scope: ImpoundAccessScopeFilter = {}): Promise<DeliveryCounts> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaNotificationRepository(tx).countTrailByDelivery(tenantId, filter, scope));
   }
 
-  preferredChannel(tenantId: string): Promise<NotificationChannel | undefined> {
-    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaNotificationRepository(tx).preferredChannel(tenantId));
+  preferredChannel(tenantId: string, scope: ImpoundAccessScopeFilter = {}): Promise<NotificationChannel | undefined> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaNotificationRepository(tx).preferredChannel(tenantId, scope));
   }
 }
 
