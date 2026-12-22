@@ -7,8 +7,8 @@ import { computeEventHash, genesisHash } from "../impound/impound.hashchain.js";
 import { appendOutboxEventTx, buildOutboxPayloadFromCustodyEvent } from "../impound/impound.outbox.repository.js";
 import type { CanonicalValue, CustodyEventType } from "../impound/impound.types.js";
 import { syncCustodyDocumentReleaseRequirements } from "./release-document-requirements.prisma.js";
-import { assertLegacyBilledPeriodConfirmedTx } from "./release-legacy-billed-period.js";
 import { assertCarrierAuthorized, resolveCarrierFromRows, type ReleaseRepository } from "./release.repository.js";
+import { assertLegacyBilledPeriodConfirmedTx, isLegacyPaidInFull } from "./release-legacy-billed-period.js";
 import { FiscalReversalGuard } from "../fiscal/fiscal-reversal.guard.js";
 import {
   ReleaseError,
@@ -470,7 +470,7 @@ export class PrismaReleaseRepository implements ReleaseRepository {
     if (!locked) {
       throw new ReleaseError(404, "RELEASE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
-    await assertLegacyBilledPeriodConfirmedTx(this.client, input.tenantId, input.processId, "consume");
+    const legacyBilledPeriod = await assertLegacyBilledPeriodConfirmedTx(this.client, input.tenantId, input.processId, "consume");
     // Anti-dupla-liberação + anti-corrida: sob FOR UPDATE, o processo tem de estar AINDA em RELEASE_IN_PROGRESS.
     if (locked.status !== input.expectedFrom) {
       throw new ReleaseError(409, "RELEASE_CONFLICT", "concurrent_custody_append", "The custody process changed concurrently; retry.");
@@ -572,7 +572,9 @@ export class PrismaReleaseRepository implements ReleaseRepository {
     if (consumeDailyCount < input.chargeBasis.expectedDailyCount) {
       throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "release_daily_charges_missing", "Required daily charges are still missing from the ledger.");
     }
-    if (consumeExigibleCount === 0) {
+    // Quem pagou tudo no sistema antigo e sai no mesmo dia tem zero cobrança no ERP: é o único caso que sai assim.
+    const legacyPaidInFull = isLegacyPaidInFull(legacyBilledPeriod, input.chargeBasis.expectedDailyCount);
+    if (consumeExigibleCount === 0 && !legacyPaidInFull) {
       throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "release_no_charges_posted", "At least one charge must be posted before releasing the vehicle.");
     }
     if (unsettledCount > 0) {

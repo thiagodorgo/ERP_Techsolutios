@@ -798,6 +798,9 @@ export class InMemoryAuctionRepository implements AuctionRepository {
   constructor(
     private readonly impound: AuctionImpoundDep,
     private readonly hasActiveReleaseCheck: AuctionActiveReleaseCheck,
+    // B-LEG-M03-CONFERENCIA-PERIODO: estado do livro relido na venda (espelha assertDailiesClosedTx no que a memória tem
+    // de reproduzir: sem estado apurável, por conferência pendente, a venda recusa).
+    private readonly readChargeState?: (tenantId: string, processId: string, now: Date) => Promise<unknown>,
   ) {}
 
   // Perfil injetado por teste (o service o lê via port). Prisma lê jurisdiction_profiles; aqui é o store de memória.
@@ -1222,6 +1225,9 @@ export class InMemoryAuctionRepository implements AuctionRepository {
     }
     if (!input.saleNoteReference) {
       throw new AuctionError(409, "AUCTION_GUARD_FAILED", "sale_note_missing", "The sale requires the auction note reference (art. 34).");
+    }
+    if (this.readChargeState && !await this.readChargeState(input.tenantId, input.processId, input.occurredAt)) {
+      throw new AuctionError(409, "AUCTION_CONFLICT", "auction_gate_unresolved", "Charge state could not be resolved for this process; retry.");
     }
     const now = new Date();
     const attempt: AuctionAttempt = {

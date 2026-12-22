@@ -224,6 +224,11 @@ export type AccrualContext = {
   readonly dailyDateOvernightRule?: boolean;
   readonly dailyFreeAllowance?: number | null; // F — regime_daily_free_allowance
   readonly dailyItemCap?: number | null; // C — regime_daily_quantity_cap
+  // B-LEG-M03-CONFERENCIA-PERIODO — só em processo mapeado do sistema antigo (o só promovido do arquivo segue sem os
+  // dois até a P2). legacyHold = a conferência não está "conferido" com resposta: nenhuma diária é lançada nem débito
+  // quitado. legacyBilledThrough: undefined = não veio do antigo; null = o antigo não cobrou nada (ou ainda parado).
+  readonly legacyHold?: boolean;
+  readonly legacyBilledThrough?: string | null;
 };
 
 export type AccrueProcessResult = {
@@ -247,6 +252,8 @@ export type ChargeStatementCap = {
 };
 
 export type ChargeStatement = {
+  // B-LEG-M03-CONFERENCIA-PERIODO — veículo do sistema antigo em conferência: o livro aparece, mas o saldo não está fechado.
+  readonly underReview?: true;
   readonly processId: string;
   readonly currency: string;
   readonly lines: readonly ProcessCharge[];
@@ -263,6 +270,9 @@ export type ChargeStatement = {
     readonly total: string;
     readonly balance: string;
     readonly blocked?: "no_current_tariff";
+    // B-LEG-M03-CONFERENCIA-PERIODO — a causa, quando é a conferência do sistema antigo. Fica num campo próprio porque o
+    // leilão só recusa o lote ao ler o valor conhecido de `blocked`: um valor novo ali passaria com saldo incompleto.
+    readonly blockedBy?: "legacy_billed_period_unconfirmed";
   };
   readonly cap?: ChargeStatementCap; // ausente se não há t0 (processo não entrou)
   readonly asOf: string; // ISO — instante da projeção (min(now, frozen_at))

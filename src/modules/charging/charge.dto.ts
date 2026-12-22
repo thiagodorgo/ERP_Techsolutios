@@ -90,6 +90,9 @@ export function toChargeStatementDto(statement: ChargeStatement, authorNames: Re
     projectedTotal: statement.projection?.total ?? null,
     projectedBalance: statement.projection?.balance ?? null,
     projectionBlocked: statement.projection?.blocked ?? null,
+    // Só em veículo do sistema antigo em conferência; nos demais as chaves não existem (contrato de hoje).
+    ...(statement.underReview ? { underReviewLabel: "Em conferência" } : {}),
+    ...(statement.projection?.blockedBy ? { projectionBlockedBy: statement.projection.blockedBy } : {}),
     cap: statement.cap
       ? {
           model: statement.cap.model,

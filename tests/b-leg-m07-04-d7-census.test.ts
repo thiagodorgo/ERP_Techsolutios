@@ -87,7 +87,9 @@ test("T04C-15 C-1 — todo sítio que escreve process_charges está nos dois rep
     const n = count(text, writes) + count(text, sql);
     if (n > 0) out[file] = n;
   }
-  assert.deepEqual(out, { [CH_PRISMA]: 8, [IMP_PRISMA]: 1 });
+  // 8 → 9 em B-LEG-M03-CONFERENCIA-PERIODO F1: `stampReversedDailies`. Não é escritor de estorno: o UPDATE só carimba
+  // `settled_*` em diária já zerada por `reverseDailyCharges` (que passa pela guarda D7); não cria linha nem muda valor.
+  assert.deepEqual(out, { [CH_PRISMA]: 9, [IMP_PRISMA]: 1 });
 });
 
 // ------------------------------------------------------------------------------------------------- C-2

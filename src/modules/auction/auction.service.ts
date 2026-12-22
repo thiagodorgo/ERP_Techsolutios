@@ -1196,6 +1196,7 @@ export class AuctionService {
 const memoryAuctionRepository = new InMemoryAuctionRepository(
   getMemoryImpoundRepositoryForTests(),
   (tenantId, processId) => getMemoryReleaseRepositoryForTests().hasActiveRelease(tenantId, processId),
+  (tenantId, processId, now) => memoryChargeService.getReleaseChargeState(tenantId, processId, now),
 );
 const memoryChargeService = createMemoryChargeService();
 let defaultAuctionServicePromise: Promise<AuctionService> | undefined;

@@ -504,13 +504,33 @@ if (!connectionString) {
   }
 
   // O mesmo caminho pelos ATÔMICOS do repositório, sem os portões do serviço (RV6: custódia incompleta; sem tarifa).
+  // B-LEG-M03-CONFERENCIA-PERIODO: a venda relê o livro sob a trava, então quem vende pelo repositório passa a base que o
+  // serviço passaria, no mesmo instante do arremate (só arranjo).
+  async function saleInstant(ctx: Ctx) {
+    const occurredAt = new Date();
+    const state = await (await createDefaultChargeService()).getReleaseChargeState(ctx.tenantId, ctx.processId, occurredAt);
+    return {
+      occurredAt, debtSnapshotAmount: "0.00", debtSnapshotAt: occurredAt,
+      chargeBasis: { expectedDailyCount: state?.nAccrueAtFreeze ?? 0, enteredAt: ctx.enteredAt, frozenAt: occurredAt },
+    };
+  }
+
+  // A mesma base, com o instante lido na hora em que a venda parte.
+  function sameInstant(sale: Awaited<ReturnType<typeof saleInstant>>) {
+    const occurredAt = new Date();
+    return { ...sale, occurredAt, debtSnapshotAt: occurredAt, chargeBasis: { ...sale.chargeBasis, frozenAt: occurredAt } };
+  }
+
   async function resaleViaRepository(label: string, options: SeedOptions = {}): Promise<Ctx> {
     const ctx = await seed(label, { status: "AUCTION_ELIGIBLE", ...options });
     const at = { tenantId: ctx.tenantId, processId: ctx.processId, actorId: ctx.userId };
     await newRound(ctx, 1);
     await auctionRepo.prepareAuctionAtomic({ ...at, expectedFrom: "AUCTION_ELIGIBLE", roundNumber: 1, occurredAt: new Date() });
     await auctionRepo.lotAuctionAtomic({ ...at, expectedFrom: "AUCTION_PREP", roundNumber: 1, occurredAt: new Date() });
-    await auctionRepo.recordSaleAtomic({ ...at, expectedFrom: "LOTTED", roundNumber: 1, winnerRef: "Arrematante 1", soldAmount: "8000.00", saleNoteReference: "NOTA-1", occurredAt: new Date() });
+    // O livro em dia é condição da venda; depois dela as diárias saem do livro, que volta vazio como os casos RV6 esperam.
+    await (await createDefaultChargeService()).accrueProcess(ctx.tenantId, ctx.processId, new Date(), ctx.userId);
+    await auctionRepo.recordSaleAtomic({ ...at, expectedFrom: "LOTTED", roundNumber: 1, winnerRef: "Arrematante 1", soldAmount: "8000.00", saleNoteReference: "NOTA-1", ...await saleInstant(ctx) });
+    await withTenantRls(client, ctx.tenantId, (tx) => tx.processCharge.deleteMany({ where: { tenant_id: ctx.tenantId, process_id: ctx.processId, kind: "DAILY" } }));
     await auctionRepo.defaultAuctionAtomic({ ...at, expectedFrom: "AUCTIONED", roundNumber: 2, occurredAt: new Date() });
     return ctx;
   }
@@ -1078,7 +1098,8 @@ if (!connectionString) {
         await newRound(ctx, 3);
         const seq = await readSeq(ctx);
         const relotNow = () => auctionRepo.relotAtomic({ tenantId: ctx.tenantId, processId: ctx.processId, expectedFrom: "LOTTED", roundNumber: 3, expectedCustodySeq: seq, actorId: ctx.userId, occurredAt: new Date() });
-        const saleNow = () => auctionRepo.recordSaleAtomic({ tenantId: ctx.tenantId, processId: ctx.processId, expectedFrom: "LOTTED", roundNumber: 3, winnerRef: "Arrematante 3", soldAmount: "7000.00", saleNoteReference: "NOTA-3", actorId: ctx.userId, occurredAt: new Date() });
+        const instant = await saleInstant(ctx);
+        const saleNow = () => auctionRepo.recordSaleAtomic({ tenantId: ctx.tenantId, processId: ctx.processId, expectedFrom: "LOTTED", roundNumber: 3, winnerRef: "Arrematante 3", soldAmount: "7000.00", saleNoteReference: "NOTA-3", actorId: ctx.userId, ...sameInstant(instant) });
         const [first, second] = order === "relote-primeiro" ? await inLockOrder(ctx, relotNow, saleNow) : await inLockOrder(ctx, saleNow, relotNow);
         orders.push(`${order}:${first}/${second}`);
         if (order === "venda-primeiro") saleFirstOutcomes.add(first);

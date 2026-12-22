@@ -15,6 +15,7 @@ import type { EntryCorrectionScope } from "./impound-entry-correction.js";
 import { computeEventHash, genesisHash, type CrossAnchor } from "./impound.hashchain.js";
 import { entryDraftContentMatches, entryDraftRevision, resolveRequiredPhotoSets } from "./impound.intake.js";
 import type { InspectionReviewFacts } from "./impound.inspection-review.js";
+import { assertLegacyConferenceBeforeExitTx } from "./legacy-exit-guard.js";
 import { appendOutboxEventTx, buildOutboxPayloadFromCustodyEvent } from "./impound.outbox.repository.js";
 import {
   applyInspectionCorrection,
@@ -2121,6 +2122,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
     }
     assertOtherDestinationExitOrigin(locked.status as ImpoundStatus);
     await this.assertNoActiveExitHold(input.tenantId, input.processId);
+    await assertLegacyConferenceBeforeExitTx(this.client, input.tenantId, input.processId); // LEGACY_EXIT_OTHER_DESTINATION
 
     let destinationYardId: string | undefined;
     let destinationSpotId: string | undefined;
@@ -2221,6 +2223,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
     }
     assertJudicialExitOrigin(locked.status as ImpoundStatus);
+    await assertLegacyConferenceBeforeExitTx(this.client, input.tenantId, input.processId); // LEGACY_EXIT_JUDICIAL
 
     const exitRow = await this.client.processExit.create({
       data: {
