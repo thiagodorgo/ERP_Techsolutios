@@ -1567,6 +1567,50 @@ const NOVAS_APOS_CONVERSAO: ReadonlyMap<string, string> = new Map([
     k("L2", "src/modules/impound/impound-prisma.repository.ts", "new PrismaYardRepository(executor)", "PARAMETRO(executor)", "×1"),
     "B-LEG-M06-05a: o repositório de pátio recebe o mesmo executor transacional do helper vacateAuctionPickupSpots (tx de withTenantRls do chamador) e libera a vaga por tenant_id + spot_id; não abre client raiz nem transação interna.",
   ],
+  [
+    k("L1", "src/modules/release/legacy-billed-period-check-prisma.repository.ts", "-.isReleaseActive", "tx.impoundRelease", "impoundRelease.count", "impound_releases", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M03-CONFERENCIA-PERIODO F2: conta a liberação padrão aberta, com tenant e processo explícitos; entrada register (l.437, withTenantRlsBudget) e entrada review (l.441, withTenantRls). Teste \"corrige estorna quita e sai\" em tests/b-leg-m03-conferencia-registro-db.test.ts (papel NOSUPERUSER NOBYPASSRLS).",
+  ],
+  [
+    k("L1", "src/modules/release/legacy-billed-period-check-prisma.repository.ts", "-.readProcessForCheck", "tx", "RAW-SQL($queryRaw)", "impound_processes", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M03-CONFERENCIA-PERIODO F2: lê o processo por tenant_id e id (FOR UPDATE no registro); entrada register (l.437, withTenantRlsBudget) e entrada review (l.441, withTenantRls). Outra organização dá 404: teste \"isolamento por organizacao e patio\" em tests/b-leg-m03-conferencia-registro-db.test.ts (papel NOSUPERUSER NOBYPASSRLS).",
+  ],
+  [
+    k("L1", "src/modules/release/legacy-billed-period-check-prisma.repository.ts", "-.readQueueTx", "tx", "RAW-SQL($queryRaw) OPACO", "?", "PARAMETRO(tx)", "×3"),
+    "B-LEG-M03-CONFERENCIA-PERIODO F2: três consultas da fila sobre queueBaseSql, que filtra ip.tenant_id do ator e casa todo JOIN por tenant_id (fragmentos Prisma.sql, por isso OPACO); entrada queue (l.445, withTenantRls). Testes \"isolamento por organizacao e patio\" e \"fila e revisao\" em tests/b-leg-m03-conferencia-registro-db.test.ts (papel NOSUPERUSER NOBYPASSRLS).",
+  ],
+  [
+    k("L1", "src/modules/release/legacy-billed-period-check-prisma.repository.ts", "-.readReviewTx", "tx.legacyBilledPeriodCheck", "legacyBilledPeriodCheck.findMany", "legacy_billed_period_checks", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M03-CONFERENCIA-PERIODO F2: histórico da conferência, com tenant e processo explícitos; entrada review (l.441, withTenantRls). Teste \"fila e revisao\" em tests/b-leg-m03-conferencia-registro-db.test.ts (papel NOSUPERUSER NOBYPASSRLS).",
+  ],
+  [
+    k("L1", "src/modules/release/legacy-billed-period-check-prisma.repository.ts", "-.readReviewTx", "tx.user", "user.findMany", "users", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M03-CONFERENCIA-PERIODO F2: só id e nome de quem conferiu, com tenant explícito; entrada review (l.441, withTenantRls). Teste \"fila e revisao\" em tests/b-leg-m03-conferencia-registro-db.test.ts (papel NOSUPERUSER NOBYPASSRLS).",
+  ],
+  [
+    k("L1", "src/modules/release/legacy-billed-period-check-prisma.repository.ts", "-.readReviewTx", "tx", "RAW-SQL($queryRaw)", "impound_processes", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M03-CONFERENCIA-PERIODO F2: data de pagamento do cadastro antigo, com tenant_id no processo, no mapa, no vínculo e no registro histórico; entrada review (l.441, withTenantRls). Teste \"fila e revisao\" em tests/b-leg-m03-conferencia-registro-db.test.ts (papel NOSUPERUSER NOBYPASSRLS).",
+  ],
+  [
+    k("L1", "src/modules/release/legacy-billed-period-check-prisma.repository.ts", "-.registerLegacyCheckInTx", "tx.auditLog", "auditLog.create", "audit_logs", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M03-CONFERENCIA-PERIODO F2: auditoria do registro, com tenant_id do ator, na mesma transação; entrada register (l.437, withTenantRlsBudget). Teste \"auditoria na mesma transacao e motivo\" em tests/b-leg-m03-conferencia-registro-db.test.ts (papel NOSUPERUSER NOBYPASSRLS).",
+  ],
+  [
+    k("L1", "src/modules/release/legacy-billed-period-check-prisma.repository.ts", "-.registerLegacyCheckInTx", "tx.legacyBilledPeriodCheck", "legacyBilledPeriodCheck.create", "legacy_billed_period_checks", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M03-CONFERENCIA-PERIODO F2: grava a conferência com tenant_id do ator, sob a trava do processo; entrada register (l.437, withTenantRlsBudget). Testes \"isolamento por organizacao e patio\" e \"dois registros simultaneos gravam um\" em tests/b-leg-m03-conferencia-registro-db.test.ts (papel NOSUPERUSER NOBYPASSRLS).",
+  ],
+  [
+    k("L1", "src/modules/release/legacy-billed-period-check-prisma.repository.ts", "-.registerLegacyCheckInTx", "tx.legacyBilledPeriodCheck", "legacyBilledPeriodCheck.findFirst", "legacy_billed_period_checks", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M03-CONFERENCIA-PERIODO F2: relê o último registro sob a trava, com tenant e processo explícitos; entrada register (l.437, withTenantRlsBudget). Teste \"dois registros simultaneos gravam um\" em tests/b-leg-m03-conferencia-registro-db.test.ts (papel NOSUPERUSER NOBYPASSRLS).",
+  ],
+  [
+    k("L1", "src/modules/release/legacy-billed-period-check-prisma.repository.ts", "-.settleOtherCharges", "tx.legacyBilledPeriodCheck", "legacyBilledPeriodCheck.findMany", "legacy_billed_period_checks", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M03-CONFERENCIA-PERIODO F2: cobranças já lançadas por conferências anteriores, com tenant e processo explícitos; entrada register (l.437, withTenantRlsBudget). Teste \"outras cobrancas do antigo\" em tests/b-leg-m03-conferencia-registro-db.test.ts (papel NOSUPERUSER NOBYPASSRLS).",
+  ],
+  [
+    k("L2", "src/modules/release/legacy-billed-period-check-prisma.repository.ts", "new PrismaChargeRepository(tx)", "PARAMETRO(tx)", "×2"),
+    "B-LEG-M03-CONFERENCIA-PERIODO F2: entrada register (l.437, withTenantRlsBudget) e entrada review (l.441, withTenantRls): o repositório de cobrança recebe o MESMO tx, e cada método dele filtra tenant_id. Testes \"correcao estorna e relanca\" e \"fila e revisao\" em tests/b-leg-m03-conferencia-registro-db.test.ts (papel NOSUPERUSER NOBYPASSRLS).",
+  ],
 ]);
 
 const T13_R2_EVENT_FILE = path.join(
