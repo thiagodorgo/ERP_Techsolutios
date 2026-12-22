@@ -3,6 +3,7 @@ import { canAccessScopedResource, type EffectiveUserAccessScope } from "../core-
 import type { AuctionClassification, AuctionEventChangeRecord, AuctionEventFields, AuctionEventListQuery, AuctionEventRecord, AuctionEventSummary, AuctionLotListResult, AuctionLotProcessSnapshot, AuctionLotRecord, AuctionResultImportRecord, AuctionResultImportRowRecord } from "./auction.types.js";
 import { AUCTION_CLASSIFICATIONS } from "./auction.types.js";
 
+import { isActiveRenajud, physicalExitBlockedError } from "../impound/impound-renajud.js";
 import type { ImpoundRepository, MemoryImpoundAuctionDep } from "../impound/impound.repository.js";
 import { FEDERAL_DEFAULTS } from "../jurisdiction/jurisdiction.defaults.js";
 import type { ImpoundStatus } from "../impound/impound.types.js";
@@ -539,7 +540,8 @@ export function evaluateScrapEdictGate(
 // Deps compostas (auction DEPENDE de impound; jamais o contrário). Só os métodos usados — sem acoplar o resto. O
 // auction encadeia o CustodyEvent na cadeia EXISTENTE via impound.appendEvent/applyTransition (reusa o código
 // probatório mergeado — NÃO duplica a lógica de hash).
-export type AuctionImpoundDep = Pick<ImpoundRepository, "findProcessById" | "applyTransition" | "appendEvent"> & MemoryImpoundAuctionDep;
+export type AuctionImpoundDep = Pick<ImpoundRepository, "findProcessById" | "applyTransition" | "appendEvent"> & MemoryImpoundAuctionDep
+  & Partial<Pick<ImpoundRepository, "listLegalRestrictions">>;
 
 // Port da checagem de liberação em curso (dono = release), re-verificada sob o lock em markEligibleAtomic (anti-TOCTOU
 // do for-repair-montar, que cria dossiê SEM transicionar o processo). Injetado por DI (testável).
@@ -583,6 +585,8 @@ export interface AuctionRepository {
   reclaimAtomic(input: ReclaimAuctionInput): Promise<AuctionStateSnapshot>;            // LOTTED→ACTIVE_CUSTODY
   relotAtomic(input: RelotForResaleInput): Promise<AuctionStateSnapshot>;
   withdrawSettledAtomic(input: WithdrawSettledInput): Promise<AuctionStateSnapshot>;    // AUCTION_ELIGIBLE/AUCTION_PREP→ACTIVE_CUSTODY
+  // Recusa a reciclagem de veículo com Renajud ANTES de descongelar e de lançar diárias, que gravam em transações próprias.
+  assertRecyclingAllowed(tenantId: string, processId: string, from: ImpoundStatus): Promise<void>;
   thawLegacyFreezeAtomic(tenantId: string, processId: string): Promise<boolean>;       // descongelamento legado em estados não-terminais
   // B-LEG-M06-04 — resultado do certame e retirada de lote (optional para compatibilidade retroativa)
   getLotById?(tenantId: string, eventId: string, lotId: string): Promise<import("./auction.types.js").AuctionLotRecord | undefined>;
@@ -1343,6 +1347,11 @@ export class InMemoryAuctionRepository implements AuctionRepository {
       event: { type: "STATUS_CHANGE", payload: { from: input.expectedFrom, to: "ACTIVE_CUSTODY", reason: "settled_before_auction" }, occurredAt: input.occurredAt, actorId: input.actorId },
     });
     return { status: "ACTIVE_CUSTODY", attempts: this.attemptsFor(input.tenantId, input.processId), edicts: this.edictsFor(input.tenantId, input.processId) };
+  }
+
+  async assertRecyclingAllowed(tenantId: string, processId: string, _from: ImpoundStatus): Promise<void> {
+    const restrictions = (await this.impound.listLegalRestrictions?.(tenantId, processId)) ?? [];
+    if (restrictions.some((restriction) => isActiveRenajud(restriction, new Date()))) throw physicalExitBlockedError("DIRECT_RECYCLING");
   }
 
   async thawLegacyFreezeAtomic(tenantId: string, processId: string): Promise<boolean> {

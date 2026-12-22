@@ -11,12 +11,19 @@
 -- Limite declarado: mudar uma ÁREA inteira de pátio (yard_areas.yard_id) não passa por aqui; nenhum código faz isso.
 BEGIN;
 
+-- Sem o contexto da organização (ou com o de outra) a política esconde as linhas, e "não achei Renajud" pareceria "não tem
+-- Renajud". Por isso a função primeiro exige ENXERGAR o processo: se não enxerga, dá erro, nunca responde que está livre.
 CREATE OR REPLACE FUNCTION public.renajud_ativo(p_tenant uuid, p_process uuid) RETURNS boolean
-LANGUAGE sql VOLATILE SECURITY INVOKER SET search_path = pg_catalog, public, pg_temp AS $f$
-  SELECT EXISTS (SELECT 1 FROM public.process_legal_restrictions
+LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path = pg_catalog, public, pg_temp AS $f$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM public.impound_processes WHERE tenant_id = p_tenant AND id = p_process) THEN
+    RAISE EXCEPTION 'renajud_processo_invisivel' USING ERRCODE = 'insufficient_privilege';
+  END IF;
+  RETURN EXISTS (SELECT 1 FROM public.process_legal_restrictions
     WHERE tenant_id = p_tenant AND process_id = p_process
       AND type = 'RENAJUD' AND valid_from <= clock_timestamp()
       AND (valid_to IS NULL OR valid_to > clock_timestamp()));
+END;
 $f$;
 
 -- "Leiloado" é fato registrado: arremate com autor, que não caiu por falta de pagamento.
@@ -29,10 +36,18 @@ LANGUAGE sql VOLATILE SECURITY INVOKER SET search_path = pg_catalog, public, pg_
           AND d.outcome = 'NO_PAYMENT' AND d.defaulted_sale_round = a.round_number));
 $f$;
 
-CREATE OR REPLACE FUNCTION public.renajud_bloqueia(p_tenant uuid, p_process uuid, p_de_status text) RETURNS boolean
+-- "Ordem judicial" também é fato registrado: o ato, gravado antes de a situação mudar. O nome da situação não basta.
+CREATE OR REPLACE FUNCTION public.renajud_ordem_judicial_registrada(p_tenant uuid, p_process uuid) RETURNS boolean
+LANGUAGE sql VOLATILE SECURITY INVOKER SET search_path = pg_catalog, public, pg_temp AS $f$
+  SELECT EXISTS (SELECT 1 FROM public.process_exits
+    WHERE tenant_id = p_tenant AND process_id = p_process AND kind = 'JUDICIAL');
+$f$;
+
+CREATE OR REPLACE FUNCTION public.renajud_bloqueia(p_tenant uuid, p_process uuid, p_de_status text, p_para_status text) RETURNS boolean
 LANGUAGE sql VOLATILE SECURITY INVOKER SET search_path = pg_catalog, public, pg_temp AS $f$
   SELECT public.renajud_ativo(p_tenant, p_process)
-     AND NOT (p_de_status = 'AUCTION_CLOSED' AND public.renajud_arremate_registrado(p_tenant, p_process));
+     AND NOT (p_de_status = 'AUCTION_CLOSED' AND public.renajud_arremate_registrado(p_tenant, p_process))
+     AND NOT (p_para_status = 'RELEASED_BY_COURT' AND public.renajud_ordem_judicial_registrada(p_tenant, p_process));
 $f$;
 
 CREATE OR REPLACE FUNCTION public.renajud_exige_livre(
@@ -41,9 +56,9 @@ CREATE OR REPLACE FUNCTION public.renajud_exige_livre(
 BEGIN
   IF (p_para_status IS DISTINCT FROM p_de_status AND p_para_status NOT IN (
         'RECEPTION','ACTIVE_CUSTODY','RELEASE_IN_PROGRESS','JUDICIAL_HOLD','AUCTION_ELIGIBLE',
-        'AUCTION_PREP','LOTTED','AUCTIONED','AUCTION_CLOSED','RELEASED_BY_COURT'))
+        'AUCTION_PREP','LOTTED','AUCTIONED','AUCTION_CLOSED'))
      OR (p_de_status <> 'IN_REMOVAL' AND p_de_patio IS NOT NULL AND p_para_patio IS DISTINCT FROM p_de_patio) THEN
-    IF public.renajud_bloqueia(p_tenant, p_process, p_de_status) THEN
+    IF public.renajud_bloqueia(p_tenant, p_process, p_de_status, p_para_status) THEN
       RAISE EXCEPTION 'renajud_saida_bloqueada' USING ERRCODE = 'check_violation', CONSTRAINT = 'renajud_saida_bloqueada';
     END IF;
   END IF;
@@ -85,6 +100,7 @@ COMMIT;
 -- DROP FUNCTION public.renajud_guarda_vaga();
 -- DROP FUNCTION public.renajud_guarda_processo();
 -- DROP FUNCTION public.renajud_exige_livre(uuid, uuid, text, text, uuid, uuid);
--- DROP FUNCTION public.renajud_bloqueia(uuid, uuid, text);
+-- DROP FUNCTION public.renajud_bloqueia(uuid, uuid, text, text);
+-- DROP FUNCTION public.renajud_ordem_judicial_registrada(uuid, uuid);
 -- DROP FUNCTION public.renajud_arremate_registrado(uuid, uuid);
 -- DROP FUNCTION public.renajud_ativo(uuid, uuid);

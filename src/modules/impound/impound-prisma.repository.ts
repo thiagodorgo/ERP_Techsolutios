@@ -2250,6 +2250,8 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       },
     });
 
+    // O ato acima já está gravado nesta transação: é ele, e não o nome da situação, que abre a exceção do Renajud.
+    await assertPhysicalExitAllowedTx(this.client, { tenantId: input.tenantId, processId: input.processId, from: { status: locked.status as ImpoundStatus, yardId: locked.yard_id }, to: { status: "RELEASED_BY_COURT" } }); // renajud judicial prisma
     await this.client.impoundProcess.update({
       where: { id: input.processId },
       data: { status: "RELEASED_BY_COURT", ...(locked.frozen_at ? {} : { frozen_at: input.exitAt }) },

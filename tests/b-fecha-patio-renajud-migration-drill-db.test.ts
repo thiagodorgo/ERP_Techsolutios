@@ -28,7 +28,7 @@ function rollbackStatements(): string[] {
   return roteiro.split("\n").map((line) => line.replace(/^--\s?/, "").trim()).filter((line) => line.startsWith("DROP "));
 }
 
-const FUNCTIONS = ["renajud_arremate_registrado", "renajud_ativo", "renajud_bloqueia", "renajud_exige_livre", "renajud_guarda_processo", "renajud_guarda_vaga"];
+const FUNCTIONS = ["renajud_arremate_registrado", "renajud_ativo", "renajud_bloqueia", "renajud_exige_livre", "renajud_guarda_processo", "renajud_guarda_vaga", "renajud_ordem_judicial_registrada"];
 const TRIGGERS = ["renajud_guarda_processo", "renajud_guarda_vaga"];
 
 test("RENAJUD drill (estático): transação explícita, só funções e gatilhos, nenhuma com privilégio do dono", () => {

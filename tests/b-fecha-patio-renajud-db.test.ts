@@ -46,6 +46,8 @@ if (!baseUrl) {
   after(async () => {
     try {
       await role?.drop();
+      const { prisma } = await import("../src/database/prisma.js");
+      await prisma.$disconnect();
       for (const tenantId of tenants) await dropOrganization(tenantId);
     } finally {
       await admin.$disconnect();
@@ -59,7 +61,7 @@ if (!baseUrl) {
       for (const table of [
         "release_requirement_checks", "impound_releases", "process_charges", "process_exits", "impound_void_actions", "impound_holds",
         "impound_outbox_events", "custody_events", "auction_attempts", "auction_edicts", "process_legal_restrictions", "yard_spots", "yard_areas",
-        "impound_processes", "user_access_scopes", "yards", "jurisdiction_profiles", "audit_logs", "users",
+        "impound_processes", "user_access_scopes", "yards", "jurisdiction_profiles", "audit_logs", "users", "impound_process_documents", "service_catalog", "price_tables", "tariffs",
       ]) await tx.$executeRawUnsafe(`DELETE FROM "${table}" WHERE tenant_id = $1::uuid`, tenantId);
       await tx.$executeRawUnsafe("DELETE FROM tenants WHERE id = $1::uuid", tenantId);
     }, { timeout: 60_000 });
@@ -258,6 +260,55 @@ if (!baseUrl) {
     }
   });
 
+  test("RENAJUD-12 -db: reciclagem recusada por Renajud não descongela, não lança diária e não escreve na cadeia", async () => {
+    const org = await organization();
+    const catalog = await admin.serviceCatalog.create({ data: { tenant_id: org.tenantId, name: "Diária" } });
+    const table = await admin.priceTable.create({ data: { tenant_id: org.tenantId, name: "Tabela", currency: "BRL", status: "published", is_active: true } });
+    await admin.tariff.create({ data: {
+      tenant_id: org.tenantId, price_table_id: table.id, service_catalog_id: catalog.id, name: "Diária", unit_price: "40.00", currency: "BRL",
+      origin: "test", status: "active", is_active: true,
+    } });
+    await admin.jurisdictionProfile.update({ where: { id: org.profileId }, data: { daily_service_catalog_id: catalog.id } });
+    // Congelado de verdade e com diária vencida: é o que a recusa não pode mexer.
+    const frozen = async (status: "ACTIVE_CUSTODY" | "AUCTION_ELIGIBLE"): Promise<string> => {
+      const id = await processIn(org, status);
+      await admin.impoundProcess.update({ where: { id }, data: { frozen_at: FROZEN, regime_daily_service_catalog_id: catalog.id } });
+      if (status === "AUCTION_ELIGIBLE") for (const round of [1, 2]) {
+        await admin.auctionEdict.create({ data: {
+          tenant_id: org.tenantId, process_id: id, round_number: round, classification: "SCRAP", edict_reference: `EDITAL-${round}`,
+          published_at: new Date(), business_days: 15, status: "CLOSED",
+        } });
+        await admin.auctionAttempt.create({ data: { tenant_id: org.tenantId, process_id: id, round_number: round, outcome: "DESERTED" } });
+      }
+      return id;
+    };
+    const state = async (id: string) => {
+      const row = await admin.impoundProcess.findUniqueOrThrow({ where: { id } });
+      return {
+        status: row.status, frozenAt: row.frozen_at?.toISOString(), chainHead: row.custody_seq_head,
+        events: await admin.custodyEvent.count({ where: { tenant_id: org.tenantId, process_id: id } }),
+        charges: (await admin.processCharge.findMany({ where: { tenant_id: org.tenantId, process_id: id } })).map((charge) => charge.kind),
+      };
+    };
+    const { createDefaultAuctionService } = await import("../src/modules/auction/auction.service.js");
+    const service = await createDefaultAuctionService();
+    const actor = { tenantId: org.tenantId, userId: org.userId };
+    const scrap = (id: string) => outcomeOf(service.reclassifyScrap(actor, id));
+    const unrecoverable = (id: string) => outcomeOf(service.reclassifyUnrecoverable(actor, id, { classification: "UNRECOVERABLE", reason: "Laudo de inservibilidade" }));
+    for (const [status, run] of [["AUCTION_ELIGIBLE", scrap], ["ACTIVE_CUSTODY", unrecoverable]] as const) {
+      const blocked = await frozen(status);
+      await renajud(org, blocked);
+      const before = await state(blocked);
+      assert.equal(await run(blocked), RECYCLING, status);
+      assert.deepEqual(await state(blocked), before, `${status}: a recusa não deixa efeito`);
+
+      const control = await frozen(status);
+      assert.equal(await run(control), "passou", `${status}: o mesmo arranjo, sem Renajud, recicla`);
+      const after = await state(control);
+      assert.ok(after.charges.includes("DAILY") && after.frozenAt !== FROZEN.toISOString(), `${status}: e aí sim lança diária e troca o congelamento`);
+    }
+  });
+
   test("RENAJUD-16 -db: troca de pátio recusada desfaz a vaga; todo status que trava é recusado", async () => {
     const org = await organization();
     const [A, B] = [await yard(org), await yard(org)];
@@ -395,6 +446,17 @@ if (!baseUrl) {
       await tx.$executeRaw`UPDATE yard_spots SET status = 'FREE', current_process_id = NULL WHERE id = ${A.spots[0]!}::uuid`;
       return tx.$executeRaw`UPDATE yard_spots SET status = 'OCCUPIED', current_process_id = ${parked}::uuid WHERE id = ${A.spots[1]!}::uuid`;
     }), "passou", "vaga do mesmo pátio");
+    // Ordem judicial: vale o ato registrado, do próprio processo e do tipo judicial. O nome da situação não basta.
+    const byCourt = (kind: "JUDICIAL" | "OTHER_DESTINATION", owner: string) => sql(async (tx) => {
+      await tx.$executeRaw`
+        INSERT INTO process_exits (tenant_id, process_id, kind, destination_type, destination_label, exit_at, recorded_at, court_case_number, court_name, officer_name, order_reference)
+        VALUES (${org.tenantId}::uuid, ${owner}::uuid, ${kind}, 'AUTHORITY', 'Órgão público', now(), now(), '0001', '1a Vara', 'Oficial', 'Oficio 1')`;
+      return tx.$executeRaw`UPDATE impound_processes SET status = 'RELEASED_BY_COURT' WHERE id = ${parked}::uuid`;
+    });
+    assert.equal(await byCourt("JUDICIAL", parked), "passou", "com o ato judicial registrado");
+    assert.equal(await byCourt("OTHER_DESTINATION", parked), "trava", "ato que não é judicial");
+    assert.equal(await byCourt("JUDICIAL", neighbour), "trava", "ato judicial de outro processo");
+
     // Dois passos (E-1): voltar para "em remoção" destravaria a troca de pátio.
     assert.equal(await sql(async (tx) => {
       await tx.$executeRaw`UPDATE impound_processes SET status = 'IN_REMOVAL' WHERE id = ${parked}::uuid`;
@@ -461,9 +523,54 @@ if (!baseUrl) {
       assert.equal((await processRow(withoutSale)).status, "AUCTION_CLOSED");
     } finally {
       await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
-      const { prisma } = await import("../src/database/prisma.js");
-      await prisma.$disconnect();
     }
+  });
+
+  test("RENAJUD-24 -db: sem o contexto da organização, ou com o de outra, o banco dá erro e nunca responde que está livre", async () => {
+    const [org, other] = [await organization(), await organization()];
+    const [restricted, free] = [await processIn(org, "ACTIVE_CUSTODY"), await processIn(org, "ACTIVE_CUSTODY")];
+    await renajud(org, restricted);
+    const { hasActiveRenajudTx, assertPhysicalExitAllowedTx } = await import("../src/modules/impound/impound-renajud.js");
+    const readings: Record<string, (tx: Prisma.TransactionClient, id: string) => Promise<unknown>> = {
+      renajud_ativo: async (tx, id) => (await tx.$queryRaw<Array<{ answer: boolean }>>`SELECT public.renajud_ativo(${org.tenantId}::uuid, ${id}::uuid) AS answer`)[0]!.answer,
+      renajud_bloqueia: async (tx, id) => (await tx.$queryRaw<Array<{ answer: boolean }>>`
+        SELECT public.renajud_bloqueia(${org.tenantId}::uuid, ${id}::uuid, 'ACTIVE_CUSTODY', 'RELEASED') AS answer`)[0]!.answer,
+      hasActiveRenajudTx: (tx, id) => hasActiveRenajudTx(tx, org.tenantId, id),
+      assertPhysicalExitAllowedTx: (tx, id) => assertPhysicalExitAllowedTx(tx, {
+        tenantId: org.tenantId, processId: id, from: { status: "ACTIVE_CUSTODY" }, to: { status: "RELEASED" },
+      }).then(() => false, (error: { reason?: string }) => { if (error.reason) return true; throw error; }),
+    };
+    const answer = async (work: Promise<unknown>) => {
+      try {
+        return await work;
+      } catch (error) {
+        if (String((error as Error).message).includes("renajud_processo_invisivel")) return "erro";
+        throw error;
+      }
+    };
+    for (const [name, read] of Object.entries(readings)) {
+      assert.deepEqual({
+        semContexto: await answer(role.client.$transaction((tx) => read(tx, restricted))),
+        outraOrganizacao: await answer(withTenantRls(role.client, other.tenantId, (tx) => read(tx, restricted))),
+        comRenajud: await answer(withTenantRls(role.client, org.tenantId, (tx) => read(tx, restricted))),
+        semRenajud: await answer(withTenantRls(role.client, org.tenantId, (tx) => read(tx, free))),
+      }, { semContexto: "erro", outraOrganizacao: "erro", comRenajud: true, semRenajud: false }, name);
+    }
+  });
+
+  test("RENAJUD-23 -db: a saída judicial real passa com Renajud ativo e grava o ato antes da situação", async () => {
+    const org = await organization();
+    const A = await yard(org);
+    const id = await processIn(org, "ACTIVE_CUSTODY");
+    await assign(org, id, A.spots[0]!);
+    await renajud(org, id);
+    assert.equal(await outcomeOf(impound().performJudicialExit({
+      tenantId: org.tenantId, processId: id, courtCaseNumber: "0001234-56.2026.8.26.0100", courtName: "1a Vara Civel", officerName: "Oficial",
+      officerFunctionalId: "FUNC-123", orderReference: "Oficio 123/2026", exitAt: new Date(), debtOpenAmount: "150.00", debtSnapshot: {},
+      actorId: org.userId, recordedAt: new Date(),
+    })), "passou");
+    assert.equal((await processRow(id)).status, "RELEASED_BY_COURT");
+    assert.deepEqual(await spotRow(A.spots[0]!), { status: "FREE", processId: null });
   });
 
   test("RENAJUD-22 -db: anular cadastro com Renajud ativo é recusado", async () => {

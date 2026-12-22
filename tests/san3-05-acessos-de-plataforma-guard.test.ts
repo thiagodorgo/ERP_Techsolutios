@@ -1538,6 +1538,14 @@ const NOVAS_APOS_CONVERSAO: ReadonlyMap<string, string> = new Map([
     k("L1", "src/modules/release/release-legacy-billed-period.ts", "-.readLegacyBilledPeriodTx", "tx.legacyRecordMap", "legacyRecordMap.count", "legacy_record_maps", "PARAMETRO(tx)", "×1"),
     "B-LEG-M03-04-SERVIDOR: conta somente o mapa veiculos para ImpoundProcess do tenant e processo explícitos no tx de withTenantRls; T-07/T-13 cobrem a falha fechada.",
   ],
+  [
+    k("L1", "src/modules/impound/impound-renajud.ts", "-.assertPhysicalExitAllowedTx", "client", "RAW-SQL($queryRaw) OPACO", "?", "PARAMETRO(client)", "×1"),
+    "B-FECHA-PATIO-RENAJUD: chama public.renajud_bloqueia (SECURITY INVOKER) com tenant_id e process_id em binds, no client do tx de withTenantRls recebido do chamador; decide se a saída do pátio é recusada. Sem o contexto da organização a função dá erro, nunca responde livre. RENAJUD-19 e RENAJUD-24 em tests/b-fecha-patio-renajud-db.test.ts, papel NOBYPASSRLS.",
+  ],
+  [
+    k("L1", "src/modules/impound/impound-renajud.ts", "-.hasActiveRenajudTx", "client", "RAW-SQL($queryRaw) OPACO", "?", "PARAMETRO(client)", "×1"),
+    "B-FECHA-PATIO-RENAJUD: chama public.renajud_ativo (SECURITY INVOKER) com tenant_id e process_id em binds, no client do tx de withTenantRls recebido do chamador; recusa abrir a liberação e montar o dossiê de reparo. Sem o contexto da organização a função dá erro, nunca responde livre. RENAJUD-05 e RENAJUD-24 em tests/b-fecha-patio-renajud-db.test.ts, papel NOBYPASSRLS.",
+  ],
 ]);
 
 const T13_R2_EVENT_FILE = path.join(

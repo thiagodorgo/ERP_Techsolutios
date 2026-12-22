@@ -827,6 +827,10 @@ export class PrismaAuctionRepository implements AuctionRepository {
     return true;
   }
 
+  async assertRecyclingAllowed(tenantId: string, processId: string, from: ImpoundStatus): Promise<void> {
+    await assertPhysicalExitAllowedTx(this.client, { tenantId, processId, from: { status: from }, to: { status: "DIRECT_RECYCLING" } }); // renajud recycling prisma
+  }
+
   // B-LEG-M06-04 — getLotById: leitura de um lote pelo id, com isolamento tenant.
   async getLotById(tenantId: string, eventId: string, lotId: string): Promise<import("./auction.types.js").AuctionLotRecord | undefined> {
     const row = await this.client.auctionLot.findFirst({
@@ -1235,6 +1239,10 @@ export class RlsPrismaAuctionRepository implements AuctionRepository {
 
   withdrawSettledAtomic(input: WithdrawSettledInput): Promise<AuctionStateSnapshot> {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaAuctionRepository(tx).withdrawSettledAtomic(input));
+  }
+
+  assertRecyclingAllowed(tenantId: string, processId: string, from: ImpoundStatus): Promise<void> {
+    return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaAuctionRepository(tx).assertRecyclingAllowed(tenantId, processId, from));
   }
 
   thawLegacyFreezeAtomic(tenantId: string, processId: string): Promise<boolean> {

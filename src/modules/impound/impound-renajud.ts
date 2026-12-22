@@ -15,7 +15,7 @@ export const SAIDA_POR_STATUS: Readonly<Record<ImpoundStatus, "trava" | "livre">
   CLOSED: "trava",
   CANCELLED: "trava", // anular e abrir outro cadastro sem o Renajud seria uma saída disfarçada
   IN_REMOVAL: "trava", // a chegada parte daqui, não vem para cá; dali a troca de pátio é livre
-  RELEASED_BY_COURT: "livre", // ordem judicial passa
+  RELEASED_BY_COURT: "trava", // só sai com o ato judicial registrado; quem confere o ato é o banco
   RECEPTION: "livre",
   ACTIVE_CUSTODY: "livre",
   RELEASE_IN_PROGRESS: "livre",
@@ -45,6 +45,7 @@ export function isActiveRenajud(restriction: Pick<ProcessLegalRestriction, "type
   return restriction.type === "RENAJUD" && restriction.validFrom <= at && (!restriction.validTo || restriction.validTo > at);
 }
 
+/** Sem o contexto da organização o banco dá erro (`renajud_processo_invisivel`): nunca responde que está livre. */
 export async function hasActiveRenajudTx(client: Prisma.TransactionClient, tenantId: string, processId: string): Promise<boolean> {
   const rows = await client.$queryRaw<Array<{ active: boolean }>>`SELECT public.renajud_ativo(${tenantId}::uuid, ${processId}::uuid) AS active`;
   return rows[0]?.active !== false;
@@ -54,7 +55,7 @@ export async function hasActiveRenajudTx(client: Prisma.TransactionClient, tenan
 export async function assertPhysicalExitAllowedTx(client: Prisma.TransactionClient, change: MudancaDoProcesso): Promise<void> {
   if (!isPhysicalExit(change)) return;
   const rows = await client.$queryRaw<Array<{ blocked: boolean }>>`
-    SELECT public.renajud_bloqueia(${change.tenantId}::uuid, ${change.processId}::uuid, ${change.from.status}) AS blocked`;
+    SELECT public.renajud_bloqueia(${change.tenantId}::uuid, ${change.processId}::uuid, ${change.from.status}, ${change.to.status ?? change.from.status}) AS blocked`;
   if (rows[0]?.blocked !== false) throw physicalExitBlockedError(change.to.status);
 }
 

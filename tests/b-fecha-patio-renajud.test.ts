@@ -231,9 +231,9 @@ test("RENAJUD-07: a trava é do módulo de liberação; o leilão não a importa
   for (const dir of ["src/modules/auction", "src/modules/impound"]) {
     assert.deepEqual(sources(dir).filter(({ text }) => text.includes("release-renajud-guard")).map(({ name }) => name), [], `${dir} não herda a trava da liberação`);
   }
-  // No leilão a guarda única aparece só nas duas reciclagens: encerrar o leilão não a chama.
+  // No leilão a guarda única aparece só na reciclagem: encerrar o leilão não a chama.
   const calls = sources("src/modules/auction").flatMap(({ text }) => text.split("\n").filter((line) => line.includes("await assertPhysicalExitAllowedTx(")));
-  assert.deepEqual(calls.map((line) => line.split("//").at(-1)?.trim()).sort(), ["renajud scrap prisma", "renajud unrecoverable prisma"]);
+  assert.deepEqual(calls.map((line) => line.split("//").at(-1)?.trim()).sort(), ["renajud recycling prisma", "renajud scrap prisma", "renajud unrecoverable prisma"]);
 
   resetAll();
   const tenantId = randomUUID();
@@ -318,8 +318,10 @@ test("RENAJUD-12: reciclagem por sucata e por inservibilidade com Renajud ativo 
   const tenantId = randomUUID();
   const who: AuctionActorContext = { tenantId, userId: randomUUID(), roles: ["manager"], permissions: ["impound:read", "impound:transition"] };
   const auction = createMemoryAuctionService();
+  // Congelado de verdade e com diária vencida: reciclar descongela e lança diária. É o efeito que a recusa não pode deixar.
+  const frozenAt = new Date(Date.now() - 2 * DAY);
   const eligible = async (): Promise<string> => {
-    const id = await seedReleasable(tenantId, { status: "AUCTION_ELIGIBLE" });
+    const id = await seedReleasable(tenantId, { status: "AUCTION_ELIGIBLE", frozenAt });
     for (const round of [1, 2]) {
       await auction.registerEdict(who, id, { round_number: round, edict_reference: `EDITAL-2026/00${round}`, published_at: new Date().toISOString(), business_days: 15 });
       await auction.recordAttempt(who, id, { round_number: round });
@@ -329,17 +331,27 @@ test("RENAJUD-12: reciclagem por sucata e por inservibilidade com Renajud ativo 
   const scrap = (id: string) => auction.reclassifyScrap(who, id);
   const unrecoverable = (id: string) => auction.reclassifyUnrecoverable(who, id, { classification: "UNRECOVERABLE", reason: "Laudo de inservibilidade" });
 
-  for (const [id, run] of [[await eligible(), scrap], [await seedReleasable(tenantId), unrecoverable]] as const) {
+  for (const [id, run] of [[await eligible(), scrap], [await seedReleasable(tenantId, { frozenAt }), unrecoverable]] as const) {
     await restrict(tenantId, id);
-    const { charges: _dailies, ...before } = await fingerprint(tenantId, id);
+    const before = await fingerprint(tenantId, id);
+    assert.equal(before.frozenAt, frozenAt.toISOString());
     assert.deepEqual(await rejection(run(id)), { status: 409, reason: "recycling_blocked_by_renajud" });
-    const { charges: _after, ...after } = await fingerprint(tenantId, id);
-    assert.deepEqual(after, before, "situação, congelamento e cadeia iguais");
+    // A reverificação do repositório recusa sozinha, para o Renajud que chegar depois da conferência do serviço.
+    const direct = getMemoryImpoundRepositoryForTests().applyTransition({
+      tenantId, processId: id, expectedFrom: before.status!, to: "DIRECT_RECYCLING", setEnteredAt: false, setFrozenAt: true,
+      event: { type: "STATUS_CHANGE", payload: { from: before.status!, to: "DIRECT_RECYCLING" }, occurredAt: new Date(), actorId: undefined },
+    });
+    assert.deepEqual(await rejection(direct), { status: 409, reason: "recycling_blocked_by_renajud" });
+    assert.deepEqual(await fingerprint(tenantId, id), before, "nada muda: situação, congelamento, cadeia, cobranças e liberação");
   }
 
-  // Controle: o mesmo arranjo, sem Renajud, recicla nas duas rotas.
-  assert.equal((await scrap(await eligible())).status, "DIRECT_RECYCLING");
-  assert.equal((await unrecoverable(await seedReleasable(tenantId))).status, "DIRECT_RECYCLING");
+  // Controle: o mesmo arranjo, sem Renajud, recicla nas duas rotas, lança diária e troca o congelamento.
+  for (const [id, run] of [[await eligible(), scrap], [await seedReleasable(tenantId, { frozenAt }), unrecoverable]] as const) {
+    assert.equal((await run(id)).status, "DIRECT_RECYCLING");
+    const after = await fingerprint(tenantId, id);
+    assert.ok(after.charges.includes("DAILY"));
+    assert.notEqual(after.frozenAt, frozenAt.toISOString());
+  }
 });
 
 // ── Vaga ────────────────────────────────────────────────────────────────────────────────────────────────────────
