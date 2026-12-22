@@ -82,7 +82,7 @@ export function ProcessoDossiePage() {
 
   // Ω-VID PR-07 — mesma lógica de fetch agora no hook COMPARTILHADO useProcessDossie (reusado pelo VehicleDossieModal).
   // Comportamento da página inalterado (mesmas chamadas/ordem/auto-refresh); a página segue como deep-link/fallback.
-  const { process, events, verify, inspection, yardName, currentSpot, loading, error, notFound, denied, stale, lastUpdatedAt, reload, context } = useProcessDossie(processId);
+  const { process, events, verify, inspection: dossieInspection, yardName, currentSpot, loading, error, notFound, denied, stale, lastUpdatedAt, reload, context } = useProcessDossie(processId);
   // B-LEG-M01-01 (01c): registrar saída (outro destino) exige impound:transition; a ordem judicial exige também
   // release:process (o servidor decide de novo, numa transação só).
   const exitGestures = exitActions(can, process?.status ?? "RECEPTION");
@@ -102,7 +102,8 @@ export function ProcessoDossiePage() {
   // B-FECHA-RECEPCAO-TELA — a janela da recepção guarda o veículo de quando foi aberta e fica FORA da vista: a releitura
   // de fundo que falha (rede, 401, 403) tira a vista da tela, e o que está sendo digitado não pode ir junto.
   const [reception, setReception] = useState<ReceptionWindow | null>(null);
-  const inspectionReading = useInspectionReading(context, process?.id, inspection, Boolean(process) && !loading);
+  const inspectionReading = useInspectionReading(context, process?.id, dossieInspection, Boolean(process) && !loading);
+  const inspection = inspectionReading.view;
 
   useEffect(() => {
     if (!process?.vehicleTypeId) {
@@ -263,11 +264,11 @@ export function ProcessoDossiePage() {
           ) : (
             <>
               <Card title="Vistoria de recepção">
-                <InspectionSection view={inspectionReading.view} context={context} />
+                <InspectionSection view={inspection} context={context} />
               </Card>
 
               <Card title="Fotos do veículo">
-                <InspectionPhotosPanel processId={process.id} view={inspectionReading.view} context={context} processSummary={{ status: process.status, enteredAt: process.enteredAt }} onChanged={() => void reload()} />
+                <InspectionPhotosPanel processId={process.id} view={inspection} context={context} processSummary={{ status: process.status, enteredAt: process.enteredAt }} onChanged={() => void reload()} />
               </Card>
             </>
           )}
@@ -492,6 +493,7 @@ export function ProcessoDossiePage() {
           onClose={() => setReception(null)}
           onChanged={() => {
             void reload();
+            inspectionReading.retry();
             void reloadStatement();
           }}
         />

@@ -23,7 +23,7 @@ after(() => {
 
 const React = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { MemoryRouter, Route, Routes } = await import("react-router-dom");
+const { MemoryRouter, Route, Routes, useNavigate } = await import("react-router-dom");
 const { RecepcaoDialog, RecepcaoPanel, useInspectionReading } = await import("../src/modules/patios/processes/components/RecepcaoPanel");
 const { VehicleDossieModal, VehicleDossieView } = await import("../src/modules/patios/processes/components/VehicleDossieModal");
 const { ProcessoDossiePage } = await import("../src/modules/patios/processes/pages/ProcessoDossiePage");
@@ -809,7 +809,15 @@ test("T-REC-04f a vistoria que não veio: recusa, falha e vazio são três respo
             server.intercept = undefined;
             await act(async () => buttons(page.container, "Tentar de novo")[0]!.click());
             await settle();
-            assert.doesNotMatch(visible(page.container), /A vistoria não pôde ser lida/, "tentar de novo lê a vistoria");
+            // Recuperada a leitura, a vistoria aparece em TODO quadro, inclusive no documento de impressão.
+            const recovered = visible(dom.doc.body);
+            assert.doesNotMatch(recovered, /A vistoria não pôde ser lida/, "tentar de novo lê a vistoria");
+            assert.doesNotMatch(recovered, NOT_REGISTERED, "o veículo TEM vistoria");
+            assert.match(recovered, /Sem avarias aparentes/);
+            if (name === "janela do veículo") {
+              await press(page.container, /^Fotos/);
+              assert.doesNotMatch(visible(page.container), /Fotos ainda indisponíveis/);
+            }
           }
           } finally {
             await page.unmount(); // um caso vermelho não suja o corpo da página do caso seguinte
@@ -817,5 +825,166 @@ test("T-REC-04f a vistoria que não veio: recusa, falha e vazio são três respo
         });
       }
     }
+  }
+});
+
+// ── dois veículos: nada de um aparece no outro nem é gravado nele ────────────────────────────────────────────────
+const OTHER = "00000000-0000-4000-8000-0000000000f2";
+const TEXT_A = "Lataria do veículo A";
+const TEXT_B = "Lataria do veículo B";
+
+/** Dois processos: o de sempre (A) e o B, com vistoria própria. `hold` segura a leitura da vistoria até o teste soltar. */
+function createTwoVehicles() {
+  const server = createServer({ inspection: { ...COMPLETE_DRAFT, bodyworkState: TEXT_A }, photos: ["FRONT"] });
+  const held = new Map<string, (() => void)[]>();
+  const holding = new Set<string>();
+  let answerB: () => Response = () =>
+    json(200, { ...server.view(), inspection: { ...server.inspection, id: "insp-2", processId: OTHER, bodyworkState: TEXT_B }, photos: [], draftRevision: "rev-b" });
+  server.intercept = (_method, path) => {
+    if (path === `/impound-processes/${OTHER}`) return json(200, { data: { ...processDto("RECEPTION"), id: OTHER, vehiclePlate: "TST2B34" } });
+    if (path === `/impound-processes/${OTHER}/inspection`) return answerB();
+    if (path === `/impound-processes/${OTHER}/inspection/photos`) return json(201, { data: null });
+    return undefined;
+  };
+  const direct = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const id = String(input).includes(OTHER) ? OTHER : ID;
+    const response = await direct(input, init);
+    if ((init?.method ?? "GET") === "GET" && /\/inspection$/.test(String(input)) && holding.has(id)) await new Promise<void>((resolve) => held.set(id, [...(held.get(id) ?? []), resolve]));
+    return response;
+  }) as typeof fetch;
+  return {
+    server,
+    setAnswerB: (next: () => Response) => (answerB = next),
+    hold: (id: string) => void holding.add(id),
+    async release(id: string) {
+      holding.delete(id);
+      for (const resolve of held.get(id) ?? []) resolve();
+      held.delete(id);
+      await settle();
+    },
+  };
+}
+
+/** Troca de veículo sem desmontar a tela: a propriedade muda (janela) ou a rota muda (página). */
+async function mountSwitch(kind: "janela" | "página" | "recepção") {
+  let go: (id: string) => void = () => undefined;
+  const Window = () => {
+    const [processId, setProcessId] = React.useState(ID);
+    go = setProcessId;
+    if (kind === "janela") return h(VehicleDossieModal, { processId, onClose: () => undefined });
+    return h(RecepcaoDialog, { processId, vehicleLabel: processId === ID ? "TST1A23" : "TST2B34", status: "RECEPTION", context: CONTEXT, canTransition: true, onClose: () => undefined, onChanged: () => undefined });
+  };
+  const Page = () => {
+    const navigate = useNavigate();
+    go = (id) => void navigate(`/patios/processos/${id}#vistoria-fotos`);
+    return h(ProcessoDossiePage);
+  };
+  const node = kind === "página" ? h(Routes, null, h(Route, { path: "/patios/processos/:processId", element: h(Page) })) : h(Window);
+  const page = await mountInApp(node, `/patios/processos/${ID}#vistoria-fotos`);
+  return { ...page, go: async (id: string) => { await act(async () => go(id)); await settle(); } };
+}
+
+test("T-REC-04g trocar de veículo com a janela da recepção aberta: o que é de A continua em A", async (t) => {
+  for (const kind of ["janela", "página"] as const) {
+    await t.test(`${kind}: a foto que falhou em A nunca vai para B, e o texto digitado não se perde`, async () => {
+      const { server } = createTwoVehicles();
+      const page = await mountSwitch(kind);
+      try {
+        if (kind === "janela") await press(page.container, /^Vistoria de Recepção/);
+        await press(page.container, "Continuar vistoria");
+        const vehicles = server.intercept!;
+        server.intercept = (method, path, body) => (method === "POST" && path.endsWith("/photos") ? refusal(503, "unavailable") : vehicles(method, path, body));
+        await chooseFile(page.container, "ROOF", jpeg());
+        await type(page.container, "observations", "Digitado para A");
+        server.intercept = vehicles;
+        await page.go(OTHER);
+        const dialog = elements(page.container, (el) => el.getAttribute("role") === "dialog" && el.getAttribute("aria-label") === "Recepção do veículo")[0]!;
+        assert.match(visible(dialog), /TST1A23/, "a janela diz de qual veículo é");
+        assert.equal(valueOf(dialog, "observations"), "Digitado para A");
+        const before = server.log.length;
+        await press(dialog, /^Tentar de novo\|Tentar de novo: Teto$/);
+        await blur(dialog, "observations");
+        const writes = server.log.slice(before).filter((item) => item.method !== "GET");
+        assert.ok(writes.length >= 2, "a foto e o texto foram enviados");
+        for (const write of writes) assert.ok(write.path.includes(ID), `gravou no veículo errado: ${write.method} ${write.path}`);
+      } finally {
+        await page.unmount();
+      }
+    });
+  }
+
+  await t.test("resposta atrasada de A não sobrescreve a janela de B, nem o que falhou em A aparece nela", async () => {
+    const two = createTwoVehicles();
+    const page = await mountSwitch("recepção");
+    try {
+      const vehicles = two.server.intercept!;
+      two.server.intercept = (method, path, body) => (method === "POST" && path.endsWith("/photos") ? refusal(503, "unavailable") : vehicles(method, path, body));
+      await chooseFile(page.container, "ROOF", jpeg());
+      two.server.intercept = vehicles;
+      two.hold(ID);
+      await chooseFile(page.container, "FRONT", jpeg()); // a releitura de A fica no ar
+      await page.go(OTHER);
+      assert.equal(valueOf(page.container, "bodyworkState"), TEXT_B);
+      assert.equal(buttons(page.container, /Tentar de novo: Teto/).length, 0, "a foto que falhou em A não fica oferecida em B");
+      await two.release(ID);
+      assert.equal(valueOf(page.container, "bodyworkState"), TEXT_B, "a resposta atrasada de A não entra em B");
+      await fill(page.container, "tiresState", "Pneu de B");
+      const last = two.server.log.filter((item) => item.method === "PUT").at(-1)!;
+      assert.ok(last.path.includes(OTHER));
+      assert.equal(last.body.expected_draft_revision, "rev-b", "a revisão é a de B");
+    } finally {
+      await page.unmount();
+    }
+  });
+});
+
+test("T-REC-04h trocar de veículo: a vistoria de A não aparece no dossiê de B, nem o 'não registrada' de A vale para B", async (t) => {
+  for (const kind of ["janela", "página"] as const) {
+    for (const source of ["leitura própria", "leitura do dossiê"] as const) {
+      await t.test(`${kind}, vistoria de A vinda da ${source}`, async () => {
+        const two = createTwoVehicles();
+        const vehicles = two.server.intercept!;
+        if (source === "leitura própria") {
+          let failures = 1;
+          two.server.intercept = (method, path, body) => (method === "GET" && path === `/impound-processes/${ID}/inspection` && failures-- > 0 ? refusal(503, "unavailable") : vehicles(method, path, body));
+        }
+        const page = await mountSwitch(kind);
+        try {
+          if (kind === "janela") await press(page.container, /^Vistoria de Recepção/);
+          assert.match(visible(dom.doc.body), new RegExp(TEXT_A), "a vistoria de A está na tela");
+          two.setAnswerB(() => refusal(404, "inspection_not_found"));
+          two.hold(OTHER);
+          await page.go(OTHER);
+          assert.match(visible(dom.doc.body), /TST2B34/, "o dossiê já é o de B");
+          assert.doesNotMatch(visible(dom.doc.body), new RegExp(TEXT_A), "com a leitura de B no ar, nada de A aparece");
+          assert.doesNotMatch(visible(dom.doc.body), /ainda não registrada|Vistoria não iniciada/, "sem resposta, a tela não afirma que B não tem vistoria");
+          await two.release(OTHER);
+          assert.match(visible(page.container), /Vistoria não iniciada/);
+          assert.doesNotMatch(visible(dom.doc.body), new RegExp(TEXT_A));
+        } finally {
+          await page.unmount();
+        }
+      });
+    }
+    await t.test(`${kind}: A sem vistoria, B recusado: B não herda o 'não registrada'`, async () => {
+      const two = createTwoVehicles();
+      two.server.inspection = null;
+      two.setAnswerB(() => refusal(403, "screen_permission_required"));
+      const page = await mountSwitch(kind);
+      try {
+        if (kind === "janela") await press(page.container, /^Vistoria de Recepção/);
+        assert.match(visible(page.container), /Vistoria não iniciada/);
+        two.hold(OTHER);
+        await page.go(OTHER);
+        assert.match(visible(dom.doc.body), /TST2B34/);
+        assert.doesNotMatch(visible(dom.doc.body), /ainda não registrada|Vistoria não iniciada/);
+        await two.release(OTHER);
+        assert.match(visible(page.container), /Sem acesso à vistoria/);
+        assert.doesNotMatch(visible(dom.doc.body), /ainda não registrada|Vistoria não iniciada/);
+      } finally {
+        await page.unmount();
+      }
+    });
   }
 });

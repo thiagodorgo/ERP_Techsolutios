@@ -547,7 +547,9 @@ export function VehicleDossieModal({ processId, onClose }: { readonly processId:
   const [tab, setTab] = useState<DossieTabId>("overview");
   const [chargeModalOpen, setChargeModalOpen] = useState(false);
 
-  const { process, events, verify, inspection, yardName, currentSpot, loading, error, notFound, reload, context } = useProcessDossie(processId, canRead);
+  const { process, events, verify, inspection: dossieInspection, yardName, currentSpot, loading, error, notFound, reload, context } = useProcessDossie(processId, canRead);
+  const inspectionReading = useInspectionReading(context, process?.id, dossieInspection, Boolean(process) && !loading);
+  const inspection = inspectionReading.view;
 
   const {
     statement,
@@ -576,7 +578,7 @@ export function VehicleDossieModal({ processId, onClose }: { readonly processId:
   const [dialog, setDialog] = useState<{ readonly kind: "reopen"; readonly runId: string | null } | { readonly kind: "correct" } | null>(null);
   const [focusKey, setFocusKey] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [reception, setReception] = useState<{ readonly target: ReceptionTarget; readonly status: ImpoundStatus; readonly label: string; readonly detail: string } | null>(null);
+  const [reception, setReception] = useState<{ readonly target: ReceptionTarget; readonly processId: string; readonly status: ImpoundStatus; readonly label: string; readonly detail: string } | null>(null);
 
   // Ω-VID PR-09 — histórico de custódias do mesmo veículo (impound:read, a mesma do dossiê — só busca com canRead).
   const {
@@ -594,8 +596,6 @@ export function VehicleDossieModal({ processId, onClose }: { readonly processId:
     void reloadHistory();
     void versions.reload();
   };
-
-  const inspectionReading = useInspectionReading(context, process?.id, inspection, Boolean(process) && !loading);
 
   const checklistContext: ChecklistApiContext | null =
     context.tenantId && context.role ? { token: context.token, tenantId: context.tenantId, branchId: context.branchId, role: context.role, permissions: context.permissions ?? [] } : null;
@@ -724,7 +724,7 @@ export function VehicleDossieModal({ processId, onClose }: { readonly processId:
         inspectionReading={inspectionReading}
         onOpenReception={(target) => {
           if (!process) return;
-          setReception({ target, status: process.status, label: getVehicleLabel(process), detail: [process.vehicleBrand, process.vehicleModel, process.vehicleColor, yardName].filter(Boolean).join(" · ") });
+          setReception({ target, processId: process.id, status: process.status, label: getVehicleLabel(process), detail: [process.vehicleBrand, process.vehicleModel, process.vehicleColor, yardName].filter(Boolean).join(" · ") });
         }}
         correction={{
           appearance,
@@ -766,10 +766,10 @@ export function VehicleDossieModal({ processId, onClose }: { readonly processId:
         />
       ) : null}
 
-      {/* Irmã da vista, como a correção: a vista troca tudo por um aviso quando a releitura falha, e a janela com o texto fica. */}
+      {/* Irmã da vista e presa ao veículo para o qual foi aberta: a vista troca tudo por um aviso quando a releitura falha, e a janela com o texto fica. */}
       {reception ? (
         <RecepcaoDialog
-          processId={processId}
+          processId={reception.processId}
           vehicleLabel={reception.label}
           vehicleDetail={reception.detail}
           status={reception.status}
@@ -777,7 +777,10 @@ export function VehicleDossieModal({ processId, onClose }: { readonly processId:
           canTransition={canTransition}
           initialTarget={reception.target}
           onClose={() => setReception(null)}
-          onChanged={reloadAll}
+          onChanged={() => {
+            reloadAll();
+            inspectionReading.retry();
+          }}
         />
       ) : null}
 

@@ -81,31 +81,38 @@ export function InspectionAbsence({ children }: { readonly children: ReactNode }
   return <>{children}</>;
 }
 
+type OwnReading = Pick<InspectionReading, "state" | "view" | "message" | "refused">;
+const READING: OwnReading = { state: "reading", view: null, message: null, refused: false };
+
 /**
  * O dossiê entrega `null` tanto para "não existe" quanto para "a leitura falhou ou foi recusada". Antes de a tela afirmar
  * que não há vistoria (ou foto), esta leitura própria confirma: só o "não encontrado" do servidor vira vazio.
+ *
+ * Tudo aqui tem dono: ao trocar de veículo sem desmontar a tela, nem a vistoria que o dossiê ainda guarda do anterior nem a
+ * resposta da leitura própria anterior valem para o novo. Quem mostra vistoria usa o `view` daqui, nunca o do dossiê.
  */
 export function useInspectionReading(context: ProcessesApiContext, processId: string | undefined, view: InspectionView, enabled: boolean): InspectionReading {
-  const [own, setOwn] = useState<Pick<InspectionReading, "state" | "view" | "message" | "refused">>({ state: "reading", view: null, message: null, refused: false });
+  const mine = view && (!view.inspection.processId || view.inspection.processId === processId) ? view : null;
+  const [own, setOwn] = useState<{ readonly processId: string | undefined; readonly reading: OwnReading }>({ processId: undefined, reading: READING });
   const [attempt, setAttempt] = useState(0);
-  const needed = view === null && enabled && Boolean(processId);
+  const needed = mine === null && enabled && Boolean(processId);
   useEffect(() => {
     if (!needed || !processId) return undefined;
     let active = true;
-    setOwn({ state: "reading", view: null, message: null, refused: false });
+    const settle = (reading: OwnReading) => {
+      if (active) setOwn({ processId, reading });
+    };
+    settle(READING);
     getInspection(context, processId)
-      .then((read) => {
-        if (active) setOwn({ state: "read", view: read, message: null, refused: false });
-      })
-      .catch((error: unknown) => {
-        if (active) setOwn({ state: "failed", view: null, message: receptionReadErrorMessage(errorStatus(error)), refused: [401, 403].includes(errorStatus(error) ?? 0) });
-      });
+      .then((read) => settle({ state: "read", view: read, message: null, refused: false }))
+      .catch((error: unknown) => settle({ state: "failed", view: null, message: receptionReadErrorMessage(errorStatus(error)), refused: [401, 403].includes(errorStatus(error) ?? 0) }));
     return () => {
       active = false;
     };
   }, [attempt, context, needed, processId]);
   const retry = useCallback(() => setAttempt((count) => count + 1), []);
-  return view ? { state: "read", view, message: null, refused: false, retry } : { ...own, retry };
+  if (mine) return { state: "read", view: mine, message: null, refused: false, retry };
+  return { ...(own.processId === processId ? own.reading : READING), retry };
 }
 
 /** O motivo de a vistoria não aparecer, no lugar de "ainda indisponível". */
@@ -228,17 +235,7 @@ type SaveState =
 type PhotoState = { readonly file: File; readonly actionId: string; readonly sending: boolean; readonly error: string | null };
 type Busy = "concluir" | "ativar" | "fechar" | null;
 
-export function RecepcaoDialog({
-  processId,
-  vehicleLabel,
-  vehicleDetail,
-  status,
-  context,
-  canTransition,
-  initialTarget = "dados",
-  onClose,
-  onChanged,
-}: {
+type RecepcaoDialogProps = {
   readonly processId: string;
   readonly vehicleLabel: string;
   readonly vehicleDetail?: string;
@@ -249,7 +246,24 @@ export function RecepcaoDialog({
   readonly onClose: () => void;
   /** A vistoria ou a custódia mudou no servidor: o dossiê relê. */
   readonly onChanged: () => void;
-}) {
+};
+
+/** Uma janela por veículo: mudou o processo, nasce outra. Rascunho, foto que falhou e resposta atrasada ficam na anterior. */
+export function RecepcaoDialog(props: RecepcaoDialogProps) {
+  return <ReceptionWindow key={props.processId} {...props} />;
+}
+
+function ReceptionWindow({
+  processId,
+  vehicleLabel,
+  vehicleDetail,
+  status,
+  context,
+  canTransition,
+  initialTarget = "dados",
+  onClose,
+  onChanged,
+}: RecepcaoDialogProps) {
   const [phase, setPhase] = useState<{ readonly kind: "loading" | "ready" } | { readonly kind: "error"; readonly message: string }>({ kind: "loading" });
   const [view, setViewState] = useState<LoadedView | null>(null);
   const [values, setValuesState] = useState<ReceptionValues>(emptyReceptionValues);
