@@ -459,14 +459,59 @@ test("[CA-08] chaves novas de cotação e pedido nascem bloqueadas e dão 403", 
       { role: "operator", method: "PATCH", path: `/api/v1/purchase-orders/${randomUUID()}`, body: { title: "X" }, expected: 404 },
       { role: "finance", method: "POST", path: `/api/v1/purchase-orders/${randomUUID()}/approve`, body: {}, expected: 404 },
     ] as const;
-    for (const scenario of routeCases) {
-      const userId = core.createUser({ tenantId: tenant.id, name: scenario.role, email: `pedido-${randomUUID()}@example.com`, roles: [scenario.role as never] }).id;
-      const response = await fetch(`http://127.0.0.1:${port}${scenario.path}`, {
-        method: scenario.method,
-        headers: { "content-type": "application/json", "x-tenant-id": tenant.id, "x-user-id": userId, "x-role": scenario.role },
-        body: JSON.stringify(scenario.body),
-      });
-      assert.equal(response.status, scenario.expected, `${scenario.role} ${scenario.method} usa a chave exata`);
+    // EM-FROTAC-R6: a porta também exige a tela, que só existe por concessão nominal. Os quatro atores a recebem pela
+    // rota real de concessões; assim o 403 continua a ser da chave de ação, e o 404 prova que a porta abriu.
+    const [{ default: express }, { attachAuthenticatedActor }, { signAccessToken }, { PersistentAuthorizationService }, { createPurchaseOrderRouter }] = await Promise.all([
+      import("express"),
+      import("../src/modules/auth/middleware/authenticated-actor.middleware.js"),
+      import("../src/modules/auth/services/jwt.service.js"),
+      import("../src/modules/core-saas/services/persistent-authorization.service.js"),
+      import("../src/modules/purchase-orders/purchase-order.routes.js"),
+    ]);
+    const authorization = new PersistentAuthorizationService(
+      { listByUserForTenant: async (userId, tenantId) => core.getUserForTenant(userId, tenantId).roles.map((key) => ({ role: { id: key, key } })) },
+      { listPermissionsByRoleId: async (role) => ROLE_PERMISSIONS[role as keyof typeof ROLE_PERMISSIONS].map((key) => ({ permission: { key } })) },
+      { findStatusForTenant: async () => ({ status: "active" }) },
+      {
+        listByUserForTenant: async (userId, tenantId) =>
+          core.listUserPermissionGrants(userId, tenantId).map((grant) => ({
+            effect: grant.effect, starts_at: grant.startsAt, expires_at: grant.expiresAt, revoked_at: grant.revokedAt, permission: { key: grant.permission },
+          })),
+      },
+    );
+    const nominalApp = express();
+    nominalApp.use(express.json(), attachAuthenticatedActor());
+    nominalApp.use("/api/v1", createPurchaseOrderRouter({ resolveAuthorization: (input) => authorization.resolveForActor(input) }));
+    const nominalServer = nominalApp.listen(0);
+    try {
+      await new Promise<void>((resolve) => nominalServer.once("listening", resolve));
+      const nominalPort = (nominalServer.address() as { port: number }).port;
+      const adminId = core.createUser({ tenantId: tenant.id, name: "admin", email: `pedido-${randomUUID()}@example.com`, roles: ["tenant_admin"] }).id;
+      for (const scenario of routeCases) {
+        const email = `pedido-${randomUUID()}@example.com`;
+        const userId = core.createUser({ tenantId: tenant.id, name: scenario.role, email, roles: [scenario.role as never] }).id;
+        const granted = await fetch(`http://127.0.0.1:${port}/api/v1/users/${userId}/permission-grants`, {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-tenant-id": tenant.id, "x-user-id": adminId, "x-role": "tenant_admin" },
+          body: JSON.stringify({
+            permission: "screen:fleet.purchase-orders",
+            effect: "allow",
+            startsAt: new Date(Date.now() - 60_000).toISOString(),
+            expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
+            reason: "liberação nominal da tela",
+          }),
+        });
+        assert.equal(granted.status, 200, `${scenario.role}: concessão nominal da tela`);
+        const token = await signAccessToken({ user_id: userId, tenant_id: tenant.id, email, roles: [scenario.role] });
+        const response = await fetch(`http://127.0.0.1:${nominalPort}${scenario.path}`, {
+          method: scenario.method,
+          headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+          body: JSON.stringify(scenario.body),
+        });
+        assert.equal(response.status, scenario.expected, `${scenario.role} ${scenario.method} usa a chave exata`);
+      }
+    } finally {
+      await new Promise<void>((resolve) => nominalServer.close(() => resolve()));
     }
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));

@@ -1346,6 +1346,7 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     order: 607,
     status: "implemented",
     requiredPermissions: ["purchase_orders:read"],
+    requiredScreenPermissions: ["screen:fleet.purchase-orders"],
     requiredModules: ["vehicles"],
     tenantOnly: true,
     relatedEndpoints: [

@@ -716,7 +716,9 @@ export function App() {
               path="/fleet/purchase-orders"
               element={
                 <PermissionGuard permissions={["purchase_orders:read"]}>
-                  <PurchaseOrdersPage />
+                  <PermissionGuard permissions={["screen:fleet.purchase-orders"]}>
+                    <PurchaseOrdersPage />
+                  </PermissionGuard>
                 </PermissionGuard>
               }
             />
