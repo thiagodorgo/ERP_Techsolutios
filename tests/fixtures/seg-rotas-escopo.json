@@ -163,6 +163,8 @@
   "GET /api/v1/impound-processes/:processId/inspection/photos/history": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "GET /api/v1/impound-processes/:processId/inspection/versions": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "GET /api/v1/impound-processes/:processId/issuing-letterhead": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
+  "GET /api/v1/impound-processes/:processId/legacy-photos": {"escopo":"PATIO","prova":"src/modules/legacy-archive/legacy-process-photos.ts#canAccessScopedResource"},
+  "GET /api/v1/impound-processes/:processId/legacy-photos/:photoId/file": {"escopo":"PATIO","prova":"src/modules/legacy-archive/legacy-process-photos.ts#canAccessScopedResource"},
   "GET /api/v1/impound-processes/:processId/legal-restrictions": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "GET /api/v1/impound-processes/:processId/notifications": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "GET /api/v1/impound-processes/:processId/notifications/:notificationId/dispatches": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},

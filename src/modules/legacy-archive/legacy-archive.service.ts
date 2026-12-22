@@ -35,8 +35,7 @@ export class LegacyArchiveService {
   constructor(
     private readonly repository: LegacyArchiveReadRepository,
     private readonly resolveApprovalService: () => Promise<ApprovalService> = createDefaultApprovalService,
-    private readonly getStorageObject: (provider: "local" | "s3", storageKey: string) => Promise<ChecklistStorageObject> =
-      (provider, storageKey) => createChecklistStorageProviderByName(provider).getObject({ storageKey }),
+    private readonly getStorageObject: LegacyArchiveStorageReader = readStorageObject,
     private readonly peopleRepository?: LegacyArchivePeopleRepository,
     private readonly accessScopes?: UserAccessScopeReader,
   ) {}
@@ -129,26 +128,12 @@ export class LegacyArchiveService {
     const attachment = await this.repository.findAttachment(actor.tenantId, recordId, attachmentId);
     if (!attachment) throw legacyArchiveNotFound();
     if (!isVerifiedAttachment(attachment)) throw legacyArchiveNotFound();
-    const provider = attachment.storage_provider === "local" || attachment.storage_provider === "s3" ? attachment.storage_provider : null;
-    if (!provider || !attachment.storage_key || !attachment.checksum_sha256 || attachment.size_bytes === null) throw legacyArchiveNotFound();
-    assertStorageKeyWithinTenant({ provider, storageKey: attachment.storage_key, tenantId: actor.tenantId }, legacyArchiveNotFound);
-    try {
-      const object = await this.getStorageObject(provider, attachment.storage_key);
-      const body = await readAndVerifyLegacyMediaObject({
-        body: object.body,
-        expectedChecksumSha256: attachment.checksum_sha256,
-        expectedSizeBytes: Number(attachment.size_bytes),
-      });
-      return {
-        body,
-        fileName: `arquivo-legado-${attachment.id}`,
-        sizeBytes: body.length,
-      };
-    } catch (error) {
-      if (error instanceof LegacyArchiveError) throw error;
-      if (error instanceof LegacyMediaVerificationError) throw legacyArchiveNotFound();
-      throw new LegacyArchiveError(503, "LEGACY_ARCHIVE_STORAGE_UNAVAILABLE", "storage_unavailable", "Arquivo temporariamente indisponível.");
-    }
+    const body = await readVerifiedAttachmentFile(actor.tenantId, attachment, this.getStorageObject);
+    return {
+      body,
+      fileName: `arquivo-legado-${attachment.id}`,
+      sizeBytes: body.length,
+    };
   }
 
   async requestExportApproval(actor: AuthenticatedActor, filters: LegacyArchiveFilters, purpose: unknown) {
@@ -286,8 +271,36 @@ function canSeeMigrationDestination(actor: AuthenticatedActor): boolean {
     actor.permissions.includes("legacy_archive:read");
 }
 
-function isVerifiedAttachment(attachment: HistoricalAttachment): boolean {
+export function isVerifiedAttachment(attachment: HistoricalAttachment): boolean {
   return attachment.status === "stored" && attachment.integrity_verified_at !== null && attachment.content_check_approved_at !== null;
+}
+
+export type LegacyArchiveStorageReader = (provider: "local" | "s3", storageKey: string) => Promise<ChecklistStorageObject>;
+
+const readStorageObject: LegacyArchiveStorageReader = (provider, storageKey) =>
+  createChecklistStorageProviderByName(provider).getObject({ storageKey });
+
+/** Bytes de uma peça já conferida: chave dentro da organização, tamanho e marca iguais aos gravados. */
+export async function readVerifiedAttachmentFile(
+  tenantId: string,
+  attachment: HistoricalAttachment,
+  getStorageObject: LegacyArchiveStorageReader = readStorageObject,
+): Promise<Buffer> {
+  const provider = attachment.storage_provider === "local" || attachment.storage_provider === "s3" ? attachment.storage_provider : null;
+  if (!provider || !attachment.storage_key || !attachment.checksum_sha256 || attachment.size_bytes === null) throw legacyArchiveNotFound();
+  assertStorageKeyWithinTenant({ provider, storageKey: attachment.storage_key, tenantId }, legacyArchiveNotFound);
+  try {
+    const object = await getStorageObject(provider, attachment.storage_key);
+    return await readAndVerifyLegacyMediaObject({
+      body: object.body,
+      expectedChecksumSha256: attachment.checksum_sha256,
+      expectedSizeBytes: Number(attachment.size_bytes),
+    });
+  } catch (error) {
+    if (error instanceof LegacyArchiveError) throw error;
+    if (error instanceof LegacyMediaVerificationError) throw legacyArchiveNotFound();
+    throw new LegacyArchiveError(503, "LEGACY_ARCHIVE_STORAGE_UNAVAILABLE", "storage_unavailable", "Arquivo temporariamente indisponível.");
+  }
 }
 
 export type LegacyArchiveFile = { readonly body: Buffer | Readable; readonly fileName: string; readonly sizeBytes?: number };
@@ -300,7 +313,7 @@ export class LegacyArchiveError extends Error {
   }
 }
 
-function legacyArchiveNotFound(): LegacyArchiveError {
+export function legacyArchiveNotFound(): LegacyArchiveError {
   return new LegacyArchiveError(404, "LEGACY_ARCHIVE_NOT_FOUND", "not_found", "Registro não encontrado.");
 }
 

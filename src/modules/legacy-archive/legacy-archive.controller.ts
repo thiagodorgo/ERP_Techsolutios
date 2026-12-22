@@ -8,15 +8,18 @@ import { createDefaultTenantSettingService } from "../tenant-settings/tenant-set
 import { TenantSettingError } from "../tenant-settings/tenant-setting.types.js";
 import { toApprovalDto } from "../work-orders/approval.controller.js";
 import { createDefaultLegacyArchiveService, type LegacyArchiveService } from "./legacy-archive.service.js";
+import { createDefaultLegacyProcessPhotoService, type LegacyProcessPhotoService } from "./legacy-process-photos.js";
 import { parseLegacyArchiveFilters, parseLegacyArchiveListInput, parseLegacyArchiveSummaryInput } from "./legacy-archive.validators.js";
 
 export type LegacyArchiveServiceResolver = () => Promise<LegacyArchiveService>;
+export type LegacyProcessPhotoServiceResolver = () => Promise<LegacyProcessPhotoService>;
 export type LegacyArchiveTimezoneResolver = (actor: AuthenticatedActor) => Promise<string>;
 
 export class LegacyArchiveController {
   constructor(
     private readonly resolveService: LegacyArchiveServiceResolver = createDefaultLegacyArchiveService,
     private readonly resolveTimezone: LegacyArchiveTimezoneResolver = resolveOrganizationTimezone,
+    private readonly resolveProcessPhotoService: LegacyProcessPhotoServiceResolver = createDefaultLegacyProcessPhotoService,
   ) {}
 
   async list(request: Request) {
@@ -49,6 +52,18 @@ export class LegacyArchiveController {
       readRouteParam(request.params.attachmentId),
       parseLegacyArchiveFilters(request.query as Record<string, unknown>, timeZone),
     ) };
+  }
+
+  async listProcessPhotos(request: Request) {
+    const actor = requireTenantContext(request);
+    const service = await this.resolveProcessPhotoService();
+    return { data: await service.list(actor, readRouteParam(request.params.processId)) };
+  }
+
+  async downloadProcessPhoto(request: Request) {
+    const actor = requireTenantContext(request);
+    const service = await this.resolveProcessPhotoService();
+    return { file: await service.open(actor, readRouteParam(request.params.processId), readRouteParam(request.params.photoId)) };
   }
 
   async requestExportApproval(request: Request) {
