@@ -1,6 +1,6 @@
 import { AlertTriangle, CheckCircle2, ClipboardCheck, Hourglass } from "lucide-react";
 import type { CSSProperties } from "react";
-import { useCallback, useDeferredValue, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { ProportionBars, type ProportionBarItem } from "../../../components/charts/ProportionBars";
@@ -14,6 +14,7 @@ import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
 import { isPlatformAdmin } from "../../../navigation/types";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { formatMoney } from "../charges/charges.adapter";
+import { useDebouncedValue } from "../notifications/useDebouncedValue";
 import { ConferenciaPeriodoModal, describeOther, describeRecord, EffectSummary, formatDay, plural, recordSignature } from "./ConferenciaPeriodoModal";
 import { legacyBillingErrorMessage } from "./legacy-billing.service";
 import type { LegacyBillingApiContext, LegacyCheckStatus, LegacyQueueQuery, LegacyQueueRow, LegacyQueueYard } from "./legacy-billing.types";
@@ -25,6 +26,8 @@ import { useLegacyBillingContext, useLegacyGate, useLegacyQueue, useLegacyReview
 // contagens, recorte e valores vêm prontos.
 
 const PAGE_SIZE_OPTIONS = [25, 50, 100] as const;
+// A busca espera a pessoa parar de digitar (o mesmo tempo da tela de notificações).
+const SEARCH_DEBOUNCE_MS = 350;
 const OK = { fg: "var(--ps-ok)", bg: "var(--ps-ok-fundo)" } as const;
 const WARN = { fg: "var(--ps-aviso)", bg: "var(--ps-aviso-fundo)" } as const;
 const DANGER = { fg: "var(--ps-perigo)", bg: "var(--ps-perigo-fundo)" } as const;
@@ -84,27 +87,31 @@ export function ConferenciaPeriodoAba() {
 
 function ConferenciaPeriodoFila() {
   const [search, setSearch] = useState("");
-  const deferredSearch = useDeferredValue(search);
+  const settledSearch = useDebouncedValue(search, SEARCH_DEBOUNCE_MS); // LEGACY_QUEUE_DEBOUNCE
   // Abre no que falta fazer: a pessoa do balcão chega com o papel na mão.
   const [filter, setFilter] = useState<LegacyCheckStatus | "all">("pending");
   const [yard, setYard] = useState<{ readonly id: string; readonly name: string } | null>(null);
   const [pageSize, setPageSize] = useState<number>(PAGE_SIZE_OPTIONS[0]);
-  const [page, setPage] = useState(0);
+  // A página vale para a busca em que foi escolhida: busca nova começa na primeira, num pedido só.
+  const [position, setPosition] = useState({ search: "", page: 0 });
+  const page = position.search === settledSearch ? position.page : 0;
+  if (position.search !== settledSearch) setPosition({ search: settledSearch, page: 0 });
+  const setPage = useCallback((next: number) => setPosition({ search: settledSearch, page: Math.max(0, next) }), [settledSearch]);
   const [openId, setOpenId] = useState<string | null>(null);
   const [checking, setChecking] = useState<LegacyQueueRow | null>(null);
   const [version, setVersion] = useState(0);
 
   const query = useMemo<LegacyQueueQuery>(
-    () => ({ status: filter, yardId: yard?.id ?? null, search: deferredSearch, limit: pageSize, offset: page * pageSize }),
-    [deferredSearch, filter, page, pageSize, yard],
+    () => ({ status: filter, yardId: yard?.id ?? null, search: settledSearch, limit: pageSize, offset: page * pageSize }),
+    [settledSearch, filter, page, pageSize, yard],
   );
   const { context, data, hasData, rows, stale, forbidden, lastUpdatedAt, refresh } = useLegacyQueue(query, true);
   useAutoRefresh(() => refresh(), { enabled: hasData });
 
   // A última linha da página saiu da lista (foi conferida): volta uma página em vez de mostrar vazio.
   useEffect(() => {
-    if (rows === "ready" && page > 0 && data.items.length === 0) setPage((current) => Math.max(0, current - 1));
-  }, [data.items.length, page, rows]);
+    if (rows === "ready" && page > 0 && data.items.length === 0) setPage(page - 1);
+  }, [data.items.length, page, rows, setPage]);
 
   function restart() {
     setPage(0);
@@ -170,7 +177,7 @@ function ConferenciaPeriodoFila() {
   const listed = rows === "ready" ? data.items : [];
   const start = data.total === 0 ? 0 : data.offset + 1;
   const end = Math.min(data.offset + listed.length, data.total);
-  const filtered = filter !== "all" || yard !== null || deferredSearch.trim() !== "";
+  const filtered = filter !== "all" || yard !== null || settledSearch.trim() !== "";
 
   return (
     <div className="page-stack" data-screen="conferencia-periodo">
@@ -180,7 +187,7 @@ function ConferenciaPeriodoFila() {
           value={search}
           onChange={(value) => {
             setSearch(value);
-            restart();
+            setOpenId(null);
           }}
           placeholder="Placa ou modelo…"
         />
@@ -265,9 +272,9 @@ function ConferenciaPeriodoFila() {
           <StatePanel
             tone="empty"
             embedded
-            title={filter === "pending" && !yard && !deferredSearch.trim() ? "Nada aguardando conferência" : filtered ? "Nenhum veículo neste filtro" : "Nenhum veículo do sistema antigo"}
+            title={filter === "pending" && !yard && !settledSearch.trim() ? "Nada aguardando conferência" : filtered ? "Nenhum veículo neste filtro" : "Nenhum veículo do sistema antigo"}
             detail={
-              filter === "pending" && !yard && !deferredSearch.trim()
+              filter === "pending" && !yard && !settledSearch.trim()
                 ? "Todos os veículos do sistema antigo já foram conferidos ou estão nos outros cartões."
                 : filtered
                   ? "Tire o filtro ou ajuste a busca para ver os demais."
@@ -296,8 +303,8 @@ function ConferenciaPeriodoFila() {
                 restart();
               }}
               rangeLabel={`${start}–${end} de ${data.total}`}
-              onPrev={() => setPage((current) => Math.max(0, current - 1))}
-              onNext={() => setPage((current) => current + 1)}
+              onPrev={() => setPage(page - 1)}
+              onNext={() => setPage(page + 1)}
               canPrev={page > 0}
               canNext={end < data.total}
             />
