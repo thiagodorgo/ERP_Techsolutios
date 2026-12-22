@@ -62,6 +62,7 @@ import {
   type FinancialEntryRepository,
   type FinancialStatementReader,
 } from "./financial-entry.repository.js";
+import { runLedgerWrite } from "./ledger-conflict-retry.js";
 import { registerMemoryFinancialAccountEntryReader } from "../financial-accounts/financial-account.repository.js";
 import { isSameActorSameAction, type ReplayAttempt, type ReplayStored } from "./financial-entry-replay.js";
 import {
@@ -411,7 +412,7 @@ export class FinancialEntryService {
     // → 422 period_closed). Mesma tabela financial_period_closes do título (chokepoint reusado).
     await this.assertPeriodOpen(actor.tenantId, competencia);
 
-    return this.repository.create({
+    return runLedgerWrite(() => this.repository.create({
       tenantId: actor.tenantId,
       accountId: account.id,
       direction,
@@ -427,7 +428,7 @@ export class FinancialEntryService {
       createdBy: actor.userId,
       updatedBy: actor.userId,
       reserveAccount: true,
-    });
+    }));
   }
 
   async get(actor: FinancialEntryActorContext, financialEntryId: string): Promise<FinancialEntry> {
@@ -477,7 +478,7 @@ export class FinancialEntryService {
     await this.assertPeriodOpen(actor.tenantId, current.competencia);
 
     const uow = await this.resolveUow();
-    return uow.run(actor.tenantId, async (ctx) => {
+    return runLedgerWrite(() => uow.run(actor.tenantId, async (ctx) => {
       // Ordem global de locks: advisory de período ANTES de qualquer row lock (regra do lar único, a
       // MESMA do `reverse`) — sem isso o delete×reverse cruzaria a ordem de aquisição e poderia travar.
       await ctx.assertPeriodOpenShared(current.competencia, periodClosedError);
@@ -499,7 +500,7 @@ export class FinancialEntryService {
         throw entryNotFoundError();
       }
       return removed;
-    });
+    }));
   }
 
   // ESTORNO (P-Ω4-ESTORNO + B-O6R-02 F4, Ω6R-DIN-002) — cria um CONTRA-lançamento (direção invertida,
@@ -541,9 +542,13 @@ export class FinancialEntryService {
     await this.assertPeriodOpen(actor.tenantId, competencia);
 
     const uow = await this.resolveUow();
-    return uow.run(actor.tenantId, async (ctx) => {
+    return runLedgerWrite(() => uow.run(actor.tenantId, async (ctx) => {
       // Ordem global de locks: advisory de período ANTES de qualquer row lock (regra do lar único).
       await ctx.assertPeriodOpenShared(competencia, periodClosedError);
+      // B-GRV-FIN-DEADLOCK — o TÍTULO antes do lançamento e do INSERT: o INSERT prende a conta pela chave estrangeira, e a
+      // baixa pede título → conta. Na ordem inversa as duas se travavam (40P01). O título do lançamento nunca muda depois
+      // de criado, então o da leitura vale.
+      if (original.titleId != null) await ctx.titles.findByIdForUpdate(actor.tenantId, original.titleId);
 
       // FOR UPDATE do ORIGINAL: serializa estornos concorrentes do mesmo lançamento. A tupla travada
       // é a fonte estável dos re-checks e dos valores copiados para a contrapartida.
@@ -610,7 +615,7 @@ export class FinancialEntryService {
         }
       }
       return counter;
-    });
+    }));
   }
 
   // RECONCILE (Ω4-5, fecha P-Ω4-5-DIVERGENCE) — write-path da conciliação bancária. reconciled=true carimba
@@ -812,7 +817,7 @@ export class FinancialEntryService {
 
     const uow = await this.resolveUow();
     try {
-      return await uow.run(actor.tenantId, async (ctx) => {
+      return await runLedgerWrite(() => uow.run(actor.tenantId, async (ctx) => {
         // B-LEG-M03-04a — a sequência in-tx foi EXTRAÍDA sem mudança de comportamento para
         // assertTitlePaymentPeriodInUnit + applyTitlePaymentInUnit (reuso pela quitação manual do
         // charging, que roda na MESMA transação RLS do ato). Ordem preservada: período → título →
@@ -834,7 +839,7 @@ export class FinancialEntryService {
           clientActionId,
           financialCategoryId,
         });
-      });
+      }));
     } catch (error) {
       // B-LEG-M04-03c (R6.2) — SÓ a colisão da chave de idempotência da baixa vira classificação, e
       // SÓ depois que a unidade já desfez (o detentor vencedor está commitado). Qualquer outro erro

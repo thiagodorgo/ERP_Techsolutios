@@ -1227,16 +1227,24 @@ Erros saem no envelope de sempre `{ error: { code, reason, message } }`; os que 
 - **Campos aditivos.** `GET /financial-entries` (lista) ganha `description`, `reconciliationRef`, `reconciledAt`,
   `reconciledBy`, `updatedAt`; `GET /financial-titles` (lista) ganha `workOrderId`; `GET /financial-summary` ganha
   `cheques.linkedPendingCount` e `cheques.linkedPendingAmount` (pendentes COM título).
-- **Lista fechada do que a tela traduz (32, derivada da lista):** existentes (17) — `404` (título/conta/lançamento/cheque,
+- **Lista fechada do que a tela traduz (33, derivada da lista):** existentes (17) — `404` (título/conta/lançamento/cheque,
   cross-tenant inclusive); `400 invalid_amount`, `invalid_payment_method`, `invalid_account_reference`, `invalid_reconciled`,
   `invalid_divergence_type`; `422 title_cancelled`, `title_already_paid`, `overpayment`, `period_closed`, `account_inactive`,
   `currency_mismatch`, `amount_overflow`, `cheque_required`; `409 duplicate_payment`, `duplicate_account`; `403`. Do fluxo de
   cheque (3) — `422 invalid_transition`, `cheque_not_editable`; `409 transition_conflict`. Novos (12) — `422
   title_has_pending_cheque`, `cheque_amount_mismatch`, `cheque_linked_unlink_first`, `cheque_not_linked`,
   `cheque_not_unlinkable`; `400 expected_state_required`, `invalid_justification`, `aggregate_range_too_wide`; `409
-  reconciliation_stale`, `cheque_write_conflict`; `403 unreconcile_forbidden`, `unlink_requires_privilege`.
+  reconciliation_stale`, `cheque_write_conflict`; `403 unreconcile_forbidden`, `unlink_requires_privilege`. Do conflito de
+  gravação (1) — `409 ledger_conflict_retry`.
   Novos FORA da lista da tela (o 12b não os alcança: a devolução é da tela de Cheques, B-SAN3-24; `group_by`/`from`/`to`
   são montados pela própria tela): `400 bounce_reason_required`, `invalid_group_by`, `invalid_from`, `invalid_to`.
+- **Conflito de gravação no caixa (B-GRV-FIN-DEADLOCK-BAIXA-ESTORNO).** Toda porta que grava ou exclui lançamento — `POST
+  /financial-entries`, `POST /financial-titles/:id/pay`, `POST /financial-entries/:id/reverse`, `DELETE /financial-entries/:id`,
+  `POST /cheques/:id/clear`, `POST /cheques/:id/bounce` e `POST /impound-processes/:processId/charges/settle` — repete sozinha,
+  até 3 tentativas, a transação que o banco desfez por conflito. Esgotadas: `409 FINANCIAL_ENTRY_CONFLICT`
+  `ledger_conflict_retry`, mensagem "Outra pessoa movimentou este título ou esta conta ao mesmo tempo. Nada foi gravado; tente de novo.",
+  nada gravado; repetir a mesma ação é seguro. Compensar ou devolver cheque em conta inativada durante a ação → `422
+  account_inactive`; com o cheque desvinculado durante a ação → `409 transition_conflict`; nos dois, nada gravado.
 
 - `POST`/`PATCH` `/financial-titles` com `costCenterId`/`financialCategoryId` referenciando centro de custo
   ou classificação financeira inexistente, de outra organização ou inativa → `400 FINANCIAL_TITLE_INVALID`
