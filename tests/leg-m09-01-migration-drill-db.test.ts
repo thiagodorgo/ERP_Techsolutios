@@ -411,6 +411,8 @@ async function dropLaterLetterCadastrosTables(db: ReturnType<typeof createPrisma
 
 async function removeM09Objects(db: ReturnType<typeof createPrismaClient>): Promise<void> {
   await db.$executeRawUnsafe('DROP TABLE "tow_drivers"');
+  // B-LEG-M01-06a é posterior ao M09-01 e sua FK para provider_vehicles não pertence ao drill histórico.
+  await db.$executeRawUnsafe('ALTER TABLE "impound_releases" DROP CONSTRAINT "impound_releases_tenant_id_carrier_vehicle_id_fkey"');
   await db.$executeRawUnsafe('DROP TABLE "provider_vehicles"');
   // B-LEG-M09-04a é posterior ao M09-01 e sua FK para authority_units não pertence ao drill histórico.
   await db.$executeRawUnsafe('ALTER TABLE "authority_removal_requests" DROP CONSTRAINT "authority_removal_requests_tenant_id_authority_unit_id_fkey"');
