@@ -274,6 +274,37 @@ export function buildYardUpdatePatch(initial: YardItem, draft: YardFormDraft): Y
   return patch as YardUpdatePayload;
 }
 
+// B-GRV-PATIO-CONTA-ALHEIA — frases da conta do pátio.
+const ACCOUNT_NOT_ALLOWED = "Você não pode usar esta conta. Peça a quem vê a empresa inteira para ligá-la ao pátio.";
+const ACCOUNT_REMOVAL_FORBIDDEN = "Só quem vê a empresa inteira pode retirar a conta do pátio.";
+const ACCOUNT_INACTIVE = "Esta conta está inativa.";
+const ACCOUNT_REASONS: ReadonlySet<string> = new Set([
+  "invalid_financial_account_reference",
+  "account_link_forbidden",
+  "financial_account_inactive",
+]);
+
+/** A recusa é da conta escolhida: a frase também aparece no próprio campo. */
+export function isYardAccountRefusal(reason: string | undefined): boolean {
+  return reason !== undefined && ACCOUNT_REASONS.has(reason);
+}
+
+/** Pergunta da conta dividida. Sem a lista de pátios, o aviso é genérico; pátio fora do acesso nunca tem nome. */
+export function sharedAccountQuestion(shared: { readonly yardNames: readonly string[]; readonly outOfReach: boolean } | undefined): string {
+  const receives = shared
+    ? `já recebe de: ${shared.yardNames.join(", ")}${shared.outOfReach ? " e de outro pátio fora do seu acesso" : ""}`
+    : "já recebe de outro pátio";
+  return `Esta conta ${receives}. O dinheiro dos pátios vai ficar junto. Confirmar?`;
+}
+
+/** Efeito no recebimento do balcão quando a conta que o pátio já tinha foi trocada ou retirada; `null` = sem mudança. */
+export function accountChangeNotice(yard: YardItem | null, accountId: string): string | null {
+  const previous = yard?.financialAccountId ?? "";
+  if (!previous || previous === accountId) return null;
+  if (!accountId) return "Sem conta, o balcão deste pátio não recebe.";
+  return "O dinheiro do balcão passa a entrar na conta nova. Se houver caixa aberto na conta antiga, feche-o e abra outro na nova; até lá, o pátio não recebe em dinheiro.";
+}
+
 /**
  * B-PATIO-FILIAL-OBRIGATORIA — mensagem em português para a recusa do servidor ao salvar o pátio, pelo `reason`.
  * Nunca mostra termo técnico nem id; `undefined` = sem tradução específica (a tela usa a mensagem genérica).
@@ -283,6 +314,10 @@ export function describeYardSaveError(status: number, reason: string | undefined
   if (reason === "invalid_branch_reference") return "Filial não encontrada.";
   if (reason === "branch_not_filial") return "Escolha uma filial (não setor nem UOP).";
   if (reason === "branch_inactive") return "Esta filial está inativa.";
+  if (reason === "invalid_financial_account_reference") return ACCOUNT_NOT_ALLOWED;
+  if (reason === "account_link_forbidden") return ACCOUNT_REMOVAL_FORBIDDEN;
+  if (reason === "financial_account_inactive") return ACCOUNT_INACTIVE;
+  if (reason === "shared_account_confirmation_required") return sharedAccountQuestion(undefined);
   if (status === 404) return "Pátio não encontrado.";
   if (status === 409) return "Já existe um pátio com estes dados nesta organização.";
   return undefined;

@@ -1,7 +1,13 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
-import type { YardRepository } from "./yard.repository.js";
+import {
+  canAccessScopedResource,
+  resolveActorAccessScope,
+  type EffectiveUserAccessScope,
+} from "../core-saas/access-scope/user-access-scope.js";
+import { resolveCanonicalUserAccessScopes } from "../core-saas/repositories/user-access-scope.repository.js";
+import { sharedAccountError, type YardRepository } from "./yard.repository.js";
 import type {
   AllocateSpotInput,
   CreateYardAreaInput,
@@ -20,6 +26,7 @@ import type {
   VacateSpotInput,
   VehicleClass,
   Yard,
+  YardAccountLink,
   YardArea,
   YardAreaKind,
   YardBranchRef,
@@ -358,13 +365,162 @@ export class PrismaYardRepository implements YardRepository {
   }
 }
 
+const anyUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+type AccountTarget = { readonly yardId: string } | { readonly branchId: string };
+type LockedAccountTarget = { readonly id: string | null; readonly branch_id: string | null; readonly financial_account_id: string | null };
+type LinkedYardRow = { readonly id: string; readonly branch_id: string | null; readonly name: string };
+type AccountCheck = { readonly previousAccountId: string | null; readonly newAccountId: string | null; readonly shared: boolean };
+type AccountChange = AccountCheck & { readonly tenantId: string; readonly yardId: string; readonly actorUserId: string };
+
+// B-GRV-PATIO-CONTA-ALHEIA — o dinheiro do balcão cai na conta cadastrada no pátio, então ligar uma conta é decidir
+// para onde o dinheiro vai. A conferência, a gravação e o registro correm na MESMA transação: ou saem os três, ou nenhum.
+async function withAccountCheck<T extends Yard | undefined>(
+  tx: Prisma.TransactionClient,
+  input: CreateYardInput | UpdateYardInput,
+  target: AccountTarget,
+  write: () => Promise<T>,
+): Promise<T> {
+  const link = input.accountLink;
+  if (input.financialAccountId !== undefined && link === undefined) throw accountCheckMissing(); // sem conferencia
+  const check = link ? await checkAccountLink(tx, input.tenantId, target, input.financialAccountId ?? null, link) : undefined;
+  const yard = await write();
+  if (check && yard && link) {
+    const change: AccountChange = { ...check, tenantId: input.tenantId, yardId: yard.id, actorUserId: link.actorUserId };
+    await recordAccountChange(tx, change); // registro junto
+  }
+  return yard;
+}
+
+// Ordem única das travas: pátio → pessoa → conta. O pátio fica com FOR NO KEY UPDATE, e não FOR UPDATE, porque a troca
+// de concessões prende a pessoa e depois consulta o pátio pela chave estrangeira: com FOR UPDATE as duas se travariam. A
+// conta fica presa para que duas pessoas ligando a mesma conta livre a dois pátios não passem as duas sem confirmar.
+async function checkAccountLink(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  target: AccountTarget,
+  accountId: string | null,
+  { actorUserId, confirmShared }: YardAccountLink,
+): Promise<AccountCheck | undefined> {
+  const current = await lockAccountTarget(tx, tenantId, target);
+  if (!current) throw yardNotFound();
+  if (accountId === current.financial_account_id) return; // conta igual
+
+  if (!anyUuid.test(actorUserId)) throw yardNotFound();
+  const users = await tx.$queryRaw<Array<{ id: string }>>`
+    SELECT id FROM users WHERE tenant_id = ${tenantId}::uuid AND id = ${actorUserId}::uuid FOR SHARE /* patio-conta scope-lock */
+  `;
+  if (users.length === 0) throw yardNotFound();
+  const scope = await resolveActorAccessScope(
+    { listByUserForTenant: (userId, tenant) => resolveCanonicalUserAccessScopes(tx, userId, tenant) },
+    { userId: actorUserId, tenantId },
+  );
+  if (!canSeeYard(scope, current)) throw yardNotFound();
+
+  const change = { previousAccountId: current.financial_account_id, newAccountId: accountId };
+  if (!scope.organizationWide) {
+    if (accountId === null) throw accountLinkForbidden(); // retirar a conta
+  }
+  if (accountId === null) return { ...change, shared: false };
+
+  const accounts = await tx.$queryRaw<Array<{ status: string; is_active: boolean }>>`
+    SELECT status, is_active FROM financial_accounts
+    WHERE tenant_id = ${tenantId}::uuid AND id = ${accountId}::uuid
+    FOR NO KEY UPDATE /* patio-conta account-lock */
+  `;
+  const linked = await tx.$queryRaw<LinkedYardRow[]>`
+    SELECT id, branch_id, name FROM yards
+    WHERE tenant_id = ${tenantId}::uuid AND financial_account_id = ${accountId}::uuid
+    ORDER BY name, id
+  `;
+  const others = linked.filter((yard) => yard.id !== current.id);
+  // O restrito só usa conta que já serve a um pátio dele. Alheia, sem pátio, de outra organização e inexistente recebem a
+  // MESMA resposta, antes de qualquer outra conferência: a recusa não conta nada sobre a conta.
+  const servesScope = scope.organizationWide || others.some((yard) => canSeeYard(scope, yard));
+  if (!servesScope) throw invalidFinancialAccountReference(); // conta alheia
+  const account = accounts[0];
+  if (!account) throw invalidFinancialAccountReference();
+  if (!account.is_active || account.status !== "active") throw accountInactive();
+  if (others.length > 0) {
+    const sharedAccountConfirmationRequired = (yardNames: readonly string[]) =>
+      sharedAccountError({
+        yardNames,
+        ...(others.some((yard) => !canSeeYard(scope, yard)) ? { hasYardsOutOfReach: true as const } : {}),
+        ...(scope.organizationWide ? { yardCount: others.length } : {}),
+      });
+    const visibleNames = others.filter((yard) => canSeeYard(scope, yard)).map((yard) => yard.name); // nomes no alcance
+    if (!confirmShared) throw sharedAccountConfirmationRequired(visibleNames); // conta dividida
+  }
+  return { ...change, shared: others.length > 0 };
+}
+
+/** O pátio a editar, já preso. Na criação ainda não há pátio: vale a filial em que ele vai nascer. */
+async function lockAccountTarget(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  target: AccountTarget,
+): Promise<LockedAccountTarget | undefined> {
+  if ("branchId" in target) return { id: null, branch_id: target.branchId, financial_account_id: null };
+  const yards = await tx.$queryRaw<LockedAccountTarget[]>`
+    SELECT id, branch_id, financial_account_id FROM yards
+    WHERE tenant_id = ${tenantId}::uuid AND id = ${target.yardId}::uuid
+    FOR NO KEY UPDATE /* patio-conta yard-lock */
+  `;
+  return yards[0];
+}
+
+function canSeeYard(scope: EffectiveUserAccessScope, yard: { readonly id: string | null; readonly branch_id: string | null }): boolean {
+  return canAccessScopedResource(scope, { branchId: yard.branch_id, yardId: yard.id });
+}
+
+/** Só os identificadores: agência, número e nome da conta nunca entram no registro. */
+async function recordAccountChange(tx: Prisma.TransactionClient, change: AccountChange): Promise<void> {
+  await tx.auditLog.create({
+    data: {
+      tenant_id: change.tenantId,
+      actor_user_id: change.actorUserId,
+      action: "yard.financial_account_changed",
+      entity: "yard",
+      entity_id: change.yardId,
+      metadata: {
+        previousAccountId: change.previousAccountId,
+        newAccountId: change.newAccountId,
+        sharedAccount: change.shared,
+      },
+    },
+  });
+}
+
+function yardNotFound(): YardError {
+  return new YardError(404, "YARD_NOT_FOUND", "not_found", "Yard was not found.");
+}
+
+function invalidFinancialAccountReference(): YardError {
+  return new YardError(400, "YARD_INVALID", "invalid_financial_account_reference", "The referenced financial account does not exist for this tenant.");
+}
+
+function accountLinkForbidden(): YardError {
+  return new YardError(403, "YARD_ACCOUNT_FORBIDDEN", "account_link_forbidden", "Only organization-wide access can remove the yard financial account.");
+}
+
+function accountInactive(): YardError {
+  return new YardError(422, "YARD_ACCOUNT_INVALID", "financial_account_inactive", "The financial account is inactive.");
+}
+
+/** Falha de programação, não da pessoa: alguém gravou a conta sem passar pela conferência. */
+function accountCheckMissing(): YardError {
+  return new YardError(500, "YARD_ACCOUNT_CHECK_MISSING", "account_check_missing", "The yard financial account cannot be written without its check.");
+}
+
 // Wrapper RLS: cada método abre uma transação com o contexto app.current_tenant_id (setTenantRlsContext).
 // A ocupação (allocate/vacate/move) roda TODO o fluxo transacional (FOR UPDATE + guarda + update) numa só tx.
 export class RlsPrismaYardRepository implements YardRepository {
   constructor(private readonly prismaClient: PrismaClient) {}
 
   createYard(input: CreateYardInput): Promise<Yard> {
-    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaYardRepository(tx).createYard(input));
+    return withTenantRls(this.prismaClient, input.tenantId, (tx) =>
+      withAccountCheck(tx, input, { branchId: input.branchId }, () => new PrismaYardRepository(tx).createYard(input)),
+    );
   }
 
   listYards(input: ListYardInput): Promise<ListYardResult> {
@@ -376,7 +532,9 @@ export class RlsPrismaYardRepository implements YardRepository {
   }
 
   updateYard(input: UpdateYardInput): Promise<Yard | undefined> {
-    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaYardRepository(tx).updateYard(input));
+    return withTenantRls(this.prismaClient, input.tenantId, (tx) =>
+      withAccountCheck(tx, input, { yardId: input.yardId }, () => new PrismaYardRepository(tx).updateYard(input)),
+    );
   }
 
   findBranchForYard(tenantId: string, branchId: string): Promise<YardBranchRef | undefined> {
@@ -642,7 +800,7 @@ function translateYardError(error: unknown): unknown {
       return new YardError(400, "YARD_INVALID", "invalid_police_station_reference", "The referenced police station does not exist for this tenant.");
     }
     if (constraint.includes("financial_account")) {
-      return new YardError(400, "YARD_INVALID", "invalid_financial_account_reference", "The referenced financial account does not exist for this tenant.");
+      return invalidFinancialAccountReference();
     }
     if (target.includes("branch")) {
       return new YardError(400, "YARD_INVALID", "invalid_branch_reference", "The referenced branch does not exist for this tenant.");
