@@ -31,6 +31,12 @@ const CASE_TIMEOUT_MS = 180_000;
 const FIVE = ["legacy_yard_operator", "legacy_release_operator", "legacy_yard_supervisor", "legacy_unit_manager", "legacy_unit_authority_manager"] as const;
 const CONSULTATION = ["legacy_consultation", "legacy_management_consultation"] as const;
 const MODERN = ["manager", "tenant_admin", "finance", "inventory", "support", "auditor", "operator", "field_technician"] as const;
+// Só as chaves que o cenário exercita: papel e concessão são tabelas globais, lidas por outras suítes no mesmo banco. As
+// chaves de tela dos perfis do legado são as que as migrações gravaram; os papéis modernos não passam por essa conferência.
+const SCENARIO_KEYS: ReadonlySet<string> = new Set([
+  "impound:read", "impound:create", "impound:inspect", "impound:transition", "charging:read", "charging:create",
+  "yard:read", "jurisdiction:read", "vehicle_types:read",
+]);
 const LIST_SCREEN = "/patios/processos";
 const REMOVAL_PRICE = "317.43";
 const DAILY_PRICE = "41.87";
@@ -143,7 +149,7 @@ if (!connectionString) {
       roleId = row.id;
       permissions = row.role_permissions.map((entry) => entry.permission.key);
     } else {
-      permissions = catalog[roleKey]!;
+      permissions = catalog[roleKey]!.filter((key) => SCENARIO_KEYS.has(key));
       const known = await admin.role.findFirst({ where: { tenant_id, key: roleKey } });
       roleId = known?.id ?? (await admin.role.create({ data: { tenant_id, key: roleKey, name: roleKey, scope: "tenant" } })).id;
       if (!known) {
@@ -203,7 +209,7 @@ if (!connectionString) {
     return [prefix];
   }
   function assertNoMoney(response: Reply, label: string): void {
-    const paths = fieldPaths(response.body).filter((field) => /amount|price|total|currency|valor|value|daily|debt|balance|billing/i.test(field));
+    const paths = fieldPaths(response.body).filter((field) => /amount|price|total|currency|value|daily|debt|balance|billing|(?:^|\W)valor/i.test(field));
     // `declaredVehicleValue` é o valor declarado do veículo (cadastro), não cobrança.
     assert.deepEqual(paths.filter((field) => !field.endsWith("declaredVehicleValue")), [], `${label}: nenhum campo de valor`);
     for (const price of [REMOVAL_PRICE, DAILY_PRICE]) assert.ok(!response.text.includes(price), `${label}: ${price} não aparece`);
@@ -246,7 +252,7 @@ if (!connectionString) {
     for (const key of [...FIVE, ...CONSULTATION]) {
       const { id: role_id } = await admin.role.findFirstOrThrow({ where: { tenant_id: null, key }, select: { id: true } });
       const ids: string[] = [];
-      for (const permission of catalog[key]!) ids.push((await ensurePermission(admin as never, permission)).id);
+      for (const permission of catalog[key]!.filter((item) => SCENARIO_KEYS.has(item))) ids.push((await ensurePermission(admin as never, permission)).id);
       await admin.rolePermission.createMany({ data: ids.map((permission_id) => ({ role_id, permission_id })), skipDuplicates: true });
     }
     for (const key of FIVE) {

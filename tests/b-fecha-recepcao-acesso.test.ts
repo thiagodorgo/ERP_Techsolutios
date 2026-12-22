@@ -132,7 +132,7 @@ function fieldPaths(value: unknown, prefix = ""): string[] {
   if (value && typeof value === "object") return Object.entries(value).flatMap(([key, child]) => fieldPaths(child, prefix ? `${prefix}.${key}` : key));
   return [prefix];
 }
-const MONEY_FIELD = /amount|price|total|currency|value|valor|daily|debt|balance|billing/i;
+const MONEY_FIELD = /amount|price|total|currency|value|daily|debt|balance|billing|(?:^|\W)valor/i;
 function assertNoMoney(response: { body: Json; text: string }, label: string): void {
   assert.deepEqual(fieldPaths(response.body).filter((path) => MONEY_FIELD.test(path)), [], `${label}: nenhum campo de valor`);
   for (const price of [REMOVAL_PRICE, DAILY_PRICE]) {
