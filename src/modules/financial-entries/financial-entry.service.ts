@@ -55,6 +55,7 @@ import {
   reconciliationStaleError,
   settlementEntryImmutableError,
   titleRestoreConflictError,
+  yardSettlementEntryImmutableError,
   type AccountReader,
   type FinancialAccountRef,
   type FinancialEntryAggregateReader,
@@ -301,6 +302,8 @@ interface UndoLinkReaders {
   hasActiveReversal(tenantId: string, entryId: string): Promise<boolean>;
   /** Existe cheque ATIVO vinculado a este lançamento (por cleared_entry_id/bounce_entry_id)? */
   hasActiveChequeLink(tenantId: string, entryId: string): Promise<boolean>;
+  /** O lançamento nasceu da quitação de um veículo no pátio (`impound_manual_settlements.entry_id`)? */
+  hasYardSettlement(tenantId: string, entryId: string): Promise<boolean>;
 }
 
 /**
@@ -333,6 +336,10 @@ const UNDO_EXTRA_DETECTORS = {
     delete: (readers, tenantId, entryId) => readers.hasActiveChequeLink(tenantId, entryId),
     reverse: (readers, tenantId, entryId) => readers.hasActiveChequeLink(tenantId, entryId),
   },
+  yard_settlement: {
+    delete: (readers, tenantId, entryId) => readers.hasYardSettlement(tenantId, entryId),
+    reverse: (readers, tenantId, entryId) => readers.hasYardSettlement(tenantId, entryId),
+  },
 } as const satisfies Record<UndoOwnerId, Record<UndoRoute, UndoExtraDetector>>;
 
 export class FinancialEntryService {
@@ -363,6 +370,7 @@ export class FinancialEntryService {
     reversalPairImmutable: reversalPairImmutableError,
     settlementEntryImmutable: settlementEntryImmutableError,
     chequeEntryImmutable: chequeEntryImmutableError,
+    yardSettlementEntryImmutable: yardSettlementEntryImmutableError,
   });
 
   async list(actor: FinancialEntryActorContext, query: RawRecord): Promise<ListFinancialEntryResult> {
@@ -462,9 +470,9 @@ export class FinancialEntryService {
     // ifs escrita à mão e passaram a ser a ORDEM `DELETE_UNDO_ORDER` percorrida contra a tabela de
     // políticas. Mesmas razões, mesma precedência, mesmos códigos — o que muda é que dono novo sem
     // política declarada não COMPILA, em vez de nascer permitido no silêncio entre dois ifs.
-    // Precedência integral desta rota (inalterada):
-    // 404 → entry_reconciled → reversal_pair_immutable → settlement_entry_immutable →
-    // cheque_entry_immutable → period_closed (a identidade do lançamento decide antes da história).
+    // Precedência integral desta rota:
+    // 404 → entry_reconciled → reversal_pair_immutable → cheque_entry_immutable → yard_settlement_entry_immutable →
+    // settlement_entry_immutable → period_closed (a identidade do lançamento decide antes da história).
     //
     // B-O6R-02 ciclo 4 · C1 (P9, Ω6R-DIN-002) — FAST-FAIL fora da unidade: estes pré-checks produzem a
     // precedência PÚBLICA de erros e leem do POOL. Nada aqui muda o contrato. A defesa que DECIDE contra
@@ -525,9 +533,9 @@ export class FinancialEntryService {
     // original já estornado é `already_reversed`, 409, mais abaixo). A tabela preserva a diferença,
     // não a unifica. E `title_settlement` é `allow` aqui — `reverse` É o fluxo do agregado título —,
     // o que antes era a AUSÊNCIA de um if e agora é uma linha assinada.
-    // Precedência integral desta rota (inalterada):
-    // 404 → entry_reconciled → reversal_pair_immutable → cheque_entry_immutable → already_reversed
-    // → period_closed (a IDENTIDADE do lançamento decide antes da HISTÓRIA dele).
+    // Precedência integral desta rota:
+    // 404 → entry_reconciled → reversal_pair_immutable → cheque_entry_immutable → yard_settlement_entry_immutable
+    // → already_reversed → period_closed (a IDENTIDADE do lançamento decide antes da HISTÓRIA dele).
     await this.assertUndoAllowed("reverse", REVERSE_UNDO_ORDER, actor, original, this.poolUndoReaders());
     // FAST-FAIL (precedência de erros preservada); a defesa que decide é o re-check DENTRO da unidade.
     if (await this.repository.findActiveReversalOf(actor.tenantId, original.id)) {
@@ -1080,6 +1088,7 @@ export class FinancialEntryService {
         const chequeLinks = await this.resolveChequeLinkReader();
         return (await chequeLinks.findActiveByLinkedEntry(tenantId, entryId)) != null;
       },
+      hasYardSettlement: (tenantId, entryId) => this.repository.hasYardSettlement(tenantId, entryId),
     };
   }
 
@@ -1090,6 +1099,7 @@ export class FinancialEntryService {
         (await ctx.entries.findActiveReversalOf(tenantId, entryId)) != null,
       hasActiveChequeLink: async (tenantId, entryId) =>
         (await ctx.cheques.findActiveByLinkedEntry(tenantId, entryId)) != null,
+      hasYardSettlement: (tenantId, entryId) => ctx.entries.hasYardSettlement(tenantId, entryId),
     };
   }
 

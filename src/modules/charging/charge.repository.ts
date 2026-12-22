@@ -860,6 +860,11 @@ export class InMemoryManualSettlementStore implements ManualSettlementStore {
     return this.rows.find((row) => row.tenantId === tenantId && row.id === settlementId);
   }
 
+  // B-GRV-ESTORNO-QUITACAO — o lançamento nasceu de uma quitação do pátio? (lido pelo Financeiro ao desfazer.)
+  hasEntry(tenantId: string, entryId: string): boolean {
+    return this.rows.some((row) => row.tenantId === tenantId && row.entryId === entryId);
+  }
+
   reset(): void {
     this.rows.length = 0;
   }

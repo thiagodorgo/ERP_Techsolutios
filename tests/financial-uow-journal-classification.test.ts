@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 
+import { getMemoryManualSettlementStoreForTests } from "../src/modules/charging/charge.repository.js";
 import { getMemoryChequeRepositoryForTests, resetChequeRuntimeForTests } from "../src/modules/cheques/index.js";
 import {
   getMemoryFinancialEntryRepositoryForTests,
@@ -330,6 +331,27 @@ const PREPARES: Record<string, (s: Seed) => Promise<void>> = {
       updatedBy: ATOR,
     });
   },
+  // B-GRV-ESTORNO-QUITACAO — o recibo da quitação do pátio que aponta o lançamento da semente.
+  "entries.hasYardSettlement": async (s) => {
+    getMemoryManualSettlementStoreForTests().reset();
+    await getMemoryManualSettlementStoreForTests().insert({
+      id: randomUUID(),
+      tenantId: TENANT,
+      processId: randomUUID(),
+      actorUserId: ATOR,
+      clientActionId: `p7-${randomUUID()}`,
+      requestFingerprint: "0".repeat(64),
+      titleId: s.titleId,
+      entryId: s.entryId,
+      accountId: s.accountId,
+      paymentMethod: "cash",
+      amount: "100.00",
+      paidAt: new Date("2026-08-02T12:00:00.000Z"),
+      receipt: {} as never,
+      lines: [],
+      createdBy: ATOR,
+    });
+  },
   "cheques.findActiveByLinkedEntry": async (s) => {
     const { cheques } = repos();
     const linked = await cheques.create({
@@ -464,6 +486,7 @@ const ENTRY_CALLS: Record<string, Invoke> = {
   list: (ctx) => ctx.entries.list({ tenantId: TENANT, includeDeleted: true, limit: 100, offset: 0 }),
   findById: (ctx, s) => ctx.entries.findById(TENANT, s.entryId),
   findActiveReversalOf: (ctx, s) => ctx.entries.findActiveReversalOf(TENANT, s.entryId),
+  hasYardSettlement: (ctx, s) => ctx.entries.hasYardSettlement(TENANT, s.entryId),
   findByIdForUpdate: (ctx, s) => ctx.entries.findByIdForUpdate(TENANT, s.entryId),
   sumByAccount: (ctx, s) => ctx.entries.sumByAccount(TENANT, s.accountId),
 };
@@ -559,6 +582,7 @@ const READ_RETURN_NONEMPTY: Record<string, (result: unknown) => boolean> = {
   "entries.list": hasItems,
   "entries.findById": isFound,
   "entries.findActiveReversalOf": isFound,
+  "entries.hasYardSettlement": (r) => r === true,
   "entries.findByIdForUpdate": isFound,
   "entries.sumByAccount": hasMovement,
   "abatements.findActiveBySettlementEntry": isFound,

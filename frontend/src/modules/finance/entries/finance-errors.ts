@@ -1,7 +1,7 @@
 import { ApiError } from "../../../services/api/client";
 
 // B-SAN3-12b — a lista FECHADA de respostas do servidor que a tela do Financeiro traduz (§4.1 do plano; ratificação do
-// orquestrador de 2026-10-26 14:35Z: são 32, iguais, como conjunto, à seção "Lista fechada do que a tela traduz" de
+// orquestrador de 2026-10-26 14:35Z; hoje são 33, iguais, como conjunto, à seção "Lista fechada do que a tela traduz" de
 // API_CONTRACTS.md). Vive UMA vez no código; o teste F4 itera sobre ela e a compara com o contrato. `not_found` e
 // `forbidden` são o 404 e o 403 sem razão própria (cross-tenant é 404, nunca 403). Razão fora da lista → frase genérica
 // honesta; falha de rede → frase de conexão. Nenhuma mensagem leva termo técnico (§B3).
@@ -42,6 +42,8 @@ export const FINANCE_UI_ERROR_REASONS = [
   "cheque_write_conflict",
   "unreconcile_forbidden",
   "unlink_requires_privilege",
+  // da quitação do pátio (1, B-GRV-ESTORNO-QUITACAO)
+  "yard_settlement_entry_immutable",
 ] as const;
 
 export type FinanceUiErrorReason = (typeof FINANCE_UI_ERROR_REASONS)[number];
@@ -79,6 +81,9 @@ const MESSAGES: Readonly<Record<FinanceUiErrorReason, string>> = {
   cheque_write_conflict: "O cheque mudou enquanto você agia; recarregue.",
   unreconcile_forbidden: "Seu perfil não pode desfazer; peça ao administrador.",
   unlink_requires_privilege: "Só o administrador pode trocar a vinculação do cheque.",
+  // A recusa vale para todos os perfis: a frase não manda a pessoa a ninguém que também será recusado.
+  yard_settlement_entry_immutable:
+    "Este recebimento é a quitação de um veículo no pátio e não se desfaz pelo Financeiro. Nada foi alterado. Se a quitação estiver errada, não libere a saída do veículo e avise o responsável pelo pátio com o número do recibo.",
 };
 
 const GENERIC = "Não foi possível concluir a operação. Recarregue a tela e tente de novo.";

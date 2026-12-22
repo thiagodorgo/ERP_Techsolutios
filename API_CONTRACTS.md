@@ -1196,14 +1196,15 @@ Erros saem no envelope de sempre `{ error: { code, reason, message } }`; os que 
 - **Campos aditivos.** `GET /financial-entries` (lista) ganha `description`, `reconciliationRef`, `reconciledAt`,
   `reconciledBy`, `updatedAt`; `GET /financial-titles` (lista) ganha `workOrderId`; `GET /financial-summary` ganha
   `cheques.linkedPendingCount` e `cheques.linkedPendingAmount` (pendentes COM título).
-- **Lista fechada do que a tela traduz (32, derivada da lista):** existentes (17) — `404` (título/conta/lançamento/cheque,
+- **Lista fechada do que a tela traduz (33, derivada da lista):** existentes (17) — `404` (título/conta/lançamento/cheque,
   cross-tenant inclusive); `400 invalid_amount`, `invalid_payment_method`, `invalid_account_reference`, `invalid_reconciled`,
   `invalid_divergence_type`; `422 title_cancelled`, `title_already_paid`, `overpayment`, `period_closed`, `account_inactive`,
   `currency_mismatch`, `amount_overflow`, `cheque_required`; `409 duplicate_payment`, `duplicate_account`; `403`. Do fluxo de
   cheque (3) — `422 invalid_transition`, `cheque_not_editable`; `409 transition_conflict`. Novos (12) — `422
   title_has_pending_cheque`, `cheque_amount_mismatch`, `cheque_linked_unlink_first`, `cheque_not_linked`,
   `cheque_not_unlinkable`; `400 expected_state_required`, `invalid_justification`, `aggregate_range_too_wide`; `409
-  reconciliation_stale`, `cheque_write_conflict`; `403 unreconcile_forbidden`, `unlink_requires_privilege`.
+  reconciliation_stale`, `cheque_write_conflict`; `403 unreconcile_forbidden`, `unlink_requires_privilege`. Da quitação
+  do pátio (1) — `422 yard_settlement_entry_immutable`.
   Novos FORA da lista da tela (o 12b não os alcança: a devolução é da tela de Cheques, B-SAN3-24; `group_by`/`from`/`to`
   são montados pela própria tela): `400 bounce_reason_required`, `invalid_group_by`, `invalid_from`, `invalid_to`.
 
@@ -1454,7 +1455,7 @@ o acervo e para portas internas fora das duas telas.
   válida → **uma** retentativa com o estado fresco; 0 linhas de novo → `409 title_status_conflict`. A liquidação
   só escreve `paid_amount` por CAS incremental (o caminho de sobrescrita absoluta saiu do repositório).
 
-**Invariantes de desfazimento de lançamento (`financial_entry_undo@2026-10-21.b-san3-20`, sucede `@2026-09-02.b-o6r-02-c5`: no `DELETE`, `cheque_link` passa a vir antes de `title_settlement`):**
+**Invariantes de desfazimento de lançamento (`financial_entry_undo@2026-12-22.b-grv-estorno-quitacao`, sucede `@2026-10-21.b-san3-20`: o lançamento da quitação do pátio ganha dono próprio, `yard_settlement`, nas duas rotas):**
 
 **Permissão do estorno (`financial_entry_reverse_permission@2026-12-11.b-leg-m04-03b`):** a rota exige `financial_entries:reverse`. A validação mantém a ordem 400 de forma → 404 do lançamento na organização → 403 `direction_forbidden` quando o lançamento tem título e o ator não pode ler aquele lado → 422 das regras de negócio. Lançamento avulso não passa pela regra de lado. A MESMA regra de lado (404 do título antes, `403 direction_forbidden` depois, 422 por último) vale para a baixa (`POST /financial-titles/:id/pay`), para `POST /cheques` com `title_id`, para `PATCH /cheques/:id` que vincula e para `POST /cheques/:id/clear` de cheque vinculado; cheque sem título não passa pela regra. Resíduo (G2.2): ator com `cheques:create`/`cheques:update` ou `financial_entries:create` só por perfil próprio da organização ou concessão individual, sem nenhuma leitura de título, deixa de baixar, de vincular cheque a título, de compensar cheque vinculado e de estornar lançamento que liquida um título (`403 direction_forbidden`).
 
@@ -1476,17 +1477,20 @@ AGREGADO.** `DELETE /financial-entries/:id` e `POST /financial-entries/:id/rever
 | `reversal_pair_immutable` | O lançamento é contrapartida de estorno, ou (no `DELETE`) já foi estornado. | Nenhuma: o par é indivisível. |
 | `settlement_entry_immutable` | O lançamento liquida um título (`title_id` preenchido) e a rota é `DELETE`. | `POST /:id/reverse` — devolve o pagamento ao título na MESMA unidade. |
 | `cheque_entry_immutable` | O lançamento é ponta de um cheque ativo (`cleared_entry_id` ou `bounce_entry_id`), em qualquer das duas rotas. | `POST /cheques/:id/bounce` — a máquina de estados do cheque. |
+| `yard_settlement_entry_immutable` | O lançamento nasceu da quitação de um veículo no pátio (`impound_manual_settlements.entry_id`), em qualquer das duas rotas e para qualquer papel. | Nenhuma ainda: o Financeiro desfaria só o dinheiro, e a custódia seguiria quitada. O estorno completo da quitação é do bloco M03-08. |
 
 **Precedência pública, por rota** (a IDENTIDADE do lançamento decide antes da HISTÓRIA dele; um
 tenant estranho recebe `404` antes de qualquer regra financeira):
 
 - `DELETE`: `404 entry_not_found` → `422 entry_reconciled` → `422 reversal_pair_immutable` →
-  `422 cheque_entry_immutable` → `422 settlement_entry_immutable` → `422 period_closed`.
+  `422 cheque_entry_immutable` → `422 yard_settlement_entry_immutable` → `422 settlement_entry_immutable` →
+  `422 period_closed`.
 - `reverse`: `404 entry_not_found` → `422 entry_reconciled` → `422 reversal_pair_immutable` →
-  `422 cheque_entry_immutable` → `409 already_reversed` → `422 period_closed`.
+  `422 cheque_entry_immutable` → `422 yard_settlement_entry_immutable` → `409 already_reversed` →
+  `422 period_closed`.
 
 `reverse` de uma liquidação é **permitido** — é o fluxo do agregado título, e devolve o pagamento na
-mesma unidade da contrapartida. Nenhum destes erros inclui `tenant_id`, PII nem detalhe SQL.
+mesma unidade da contrapartida. A exceção é a liquidação feita pela quitação do pátio (linha própria acima). Nenhum destes erros inclui `tenant_id`, PII nem detalhe SQL.
 
 **Indivisibilidade SOB CONCORRÊNCIA (B-O6R-02 ciclos 4–5 · Ω6R-DIN-002 concorrente).** A recusa acima
 não vale só na chamada sequencial: `DELETE` e `reverse` do MESMO par **nunca comprometem ambas** sob
