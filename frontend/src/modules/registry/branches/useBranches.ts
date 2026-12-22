@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useAuth } from "../../../providers/AuthProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
@@ -40,13 +40,18 @@ export function useBranches(filters: BranchesFilters, options: { readonly enable
 
   // WS-UI-REFRESH — refresh(background): em segundo plano NÃO mostra o skeleton (mantém o dado atual
   // visível, sem flicker no auto-refresh); só a 1ª carga / refresh explícito usa `loading`.
+  // Só a resposta do pedido MAIS RECENTE vale: pedido antigo (outro tipo, outro filtro ou a atualização automática
+  // sobreposta) que volta depois é descartado por inteiro — dados, erro e carregando — para não apagar a lista atual.
+  const latestRequest = useRef(0);
   const refresh = useCallback(async (background = false) => {
+    const requestId = ++latestRequest.current;
     if (!activeContext || !enabled) return;
 
     if (background) setIsRefreshing(true);
     else setLoading(true);
     setError(null);
     const nextData = await listBranchesFromApi(context, filters);
+    if (requestId !== latestRequest.current) return;
     setLoaded({ forKind: filters.kind, data: nextData });
     if (nextData.source === "fallback") setError(nextData.fallbackReason ?? "Fallback local ativo.");
     setLoading(false);
@@ -86,7 +91,9 @@ export function useBranchKindTotals(options: { readonly enabled?: boolean } = {}
   const [totals, setTotals] = useState<BranchKindTotals>(NO_TOTALS);
   const [loading, setLoading] = useState(false);
 
+  const latestRequest = useRef(0);
   const refresh = useCallback(async () => {
+    const requestId = ++latestRequest.current;
     if (!activeContext || !enabled) return;
     setLoading(true);
     const results = await Promise.all(
@@ -95,6 +102,7 @@ export function useBranchKindTotals(options: { readonly enabled?: boolean } = {}
         return [kind, result.source === "api" ? result.pagination.total : null] as const;
       }),
     );
+    if (requestId !== latestRequest.current) return;
     setTotals(Object.fromEntries(results) as BranchKindTotals);
     setLoading(false);
   }, [activeContext, context, enabled]);

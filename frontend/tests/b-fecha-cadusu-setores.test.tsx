@@ -88,6 +88,8 @@ type FetchState = {
   totalOverride: Partial<Record<string, number>>;
   /** Resposta forçada do próximo POST (para o 422 do CA-07). */
   postReason: string | null;
+  /** Promessa que segura a 1ª lista de Filiais (para provar o descarte de resposta atrasada). */
+  holdFilialList: Promise<void> | null;
 };
 
 function freshState(): FetchState {
@@ -95,6 +97,7 @@ function freshState(): FetchState {
     branches: [FILIAL_A, FILIAL_B, FILIAL_C, SETOR_1, SETOR_2, UOP_1].map((branch) => ({ ...branch })),
     totalOverride: { SETOR: 7 },
     postReason: null,
+    holdFilialList: null,
   };
 }
 
@@ -115,6 +118,12 @@ function installFetch(state: FetchState) {
 
     if (method === "GET" && path === "/branches") {
       const kind = url.searchParams.get("kind");
+      // Resposta fora de ordem: o primeiro pedido de lista de Filiais (limit=100) fica preso até o teste soltar.
+      if (state.holdFilialList && kind === "FILIAL" && url.searchParams.get("limit") === "100") {
+        const release = state.holdFilialList;
+        state.holdFilialList = null;
+        await release;
+      }
       const status = url.searchParams.get("status");
       const limit = Number(url.searchParams.get("limit") ?? 20);
       const filtered = state.branches.filter((item) => (kind ? item.kind === kind : true) && (status ? item.status === status : true));
@@ -357,6 +366,34 @@ test("T-07 · CA-07: Filial segue sem kind de setor e sem parentBranchId", async
     assert.ok(post, "enviou");
     assert.notEqual(post.body?.kind, "SETOR");
     assert.equal(post.body?.parentBranchId, undefined, "filial não envia filial-mãe");
+  } finally {
+    await page.unmount();
+  }
+});
+
+// ============================================== Corrida de respostas ==============================================
+
+test("T-06b · CA-06: resposta atrasada de OUTRO tipo é descartada (a lista de Setores não vira vazia)", async () => {
+  seed();
+  const state = freshState();
+  let soltar!: () => void;
+  state.holdFilialList = new Promise<void>((resolve) => {
+    soltar = resolve;
+  });
+  installFetch(state);
+  const page = await mountPage();
+  try {
+    // A lista de Filiais ainda não respondeu; os totais já chegaram. O usuário troca para Setores.
+    await press(byAriaPrefix(page.container, "Setores:"), "bloco Setores");
+    assert.deepEqual(rows(page.container).map((row) => row.getAttribute("data-row-key")).sort(), ["set-1", "set-2"], "Setores carregou");
+
+    // Agora a resposta velha (Filiais) chega.
+    await act(async () => {
+      soltar();
+    });
+    await settle();
+    assert.deepEqual(rows(page.container).map((row) => row.getAttribute("data-row-key")).sort(), ["set-1", "set-2"], "a resposta atrasada de Filiais não apaga a lista de Setores");
+    assert.doesNotMatch(text(page.container), /Nenhum setor cadastrado/, "nunca o vazio falso");
   } finally {
     await page.unmount();
   }
