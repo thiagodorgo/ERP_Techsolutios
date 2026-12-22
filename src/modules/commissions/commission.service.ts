@@ -381,6 +381,14 @@ export class CommissionService {
     let settledTotalCents = 0n;
     const payees: SettlementPayeeResult[] = [];
 
+    // Cada guincheiro é pago na sua própria transação: confere TODOS os perfis antes de abrir a primeira, senão a falta de um
+    // recusaria o pedido com os anteriores já pagos. Só leitura, sem trava: a ordem de travas do passo 2 não muda.
+    await this.repository.runCommissionUnit(actor.tenantId, async (unit) => {
+      for (const payeeUserId of idsByPayee.keys()) {
+        if (!(await unit.findOperatorProfileIdByUser(actor.tenantId, payeeUserId))) throw payeeNotAProfessionalError();
+      }
+    });
+
     // Passo 2 (por guincheiro, numa única transação com RLS da organização — Emenda 1 §E1.4):
     for (const [payeeUserId, payeeCalcIds] of idsByPayee.entries()) {
       const payeeOutcome = await this.repository.runCommissionUnit(actor.tenantId, async (unit) => {

@@ -255,6 +255,16 @@ if (!connectionString) {
       assert.deepEqual([now.credits - before.credits, Number(now.total) - Number(before.total), now.audits - before.audits], [2, 100, 1]);
     });
 
+    await t.test("falha no segundo profissional não paga o primeiro", async () => {
+      const [ana, withoutProfile] = [await professional(), await seedUser(org.tenantId, "Pessoa sem cadastro de profissional")];
+      const [valid, invalid] = [await commission(ana, "2026-12-10T10:00:00Z"), await commission(withoutProfile, "2026-12-10T10:00:00Z")];
+      const before = await payments();
+      const reply = await settle({ calculationIds: [valid, invalid] });
+      assert.deepEqual([reply.status, reply.body.error?.reason], [422, "payee_not_a_professional"], JSON.stringify(reply.body));
+      assert.deepEqual(await payments(), before, "nada foi pago");
+      await assertPaid({ calculationIds: [valid] }, [valid], "sozinha, a linha válida paga");
+    });
+
     await t.test("campo inválido é 400, e linha de outra organização continua 404; nada é pago", async () => {
       const ana = await professional();
       const line = await commission(ana, "2026-12-10T10:00:00Z");
