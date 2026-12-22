@@ -274,7 +274,7 @@ if (!connectionString) {
   /** Segura o lançamento em modo compartilhado: pátio e Financeiro param no FOR UPDATE dele, na ordem em que chegam. */
   const holdEntry = (entryId: string) => holdRow("financial_entries", entryId);
 
-  async function holdRow(table: "financial_entries" | "impound_releases", id: string): Promise<() => Promise<void>> {
+  async function holdRow(table: "financial_entries" | "financial_titles" | "impound_releases", id: string): Promise<() => Promise<void>> {
     let free!: () => void;
     let ready!: () => void;
     const freed = new Promise<void>((resolve) => { free = resolve; });
@@ -296,12 +296,12 @@ if (!connectionString) {
     };
   }
 
-  /** Espera `count` atos parados na trava do lançamento OU já respondidos (o que recusa antes não chega à trava). */
+  /** Espera os atos parados na trava do título ou do lançamento OU já respondidos (o que recusa antes não chega à trava). */
   async function untilParkedOrDone(acts: readonly Promise<unknown>[], label: string): Promise<void> {
     let done = 0;
     for (const act of acts) void act.then(() => { done += 1; });
     const deadline = Date.now() + 15_000;
-    while (done + (await countBlockedStatements(admin, { applicationName, fragment: "financial_entries" })) < acts.length) {
+    while (done + (await countBlockedStatements(admin, { applicationName, fragment: "financial_" })) < acts.length) {
       assert.ok(Date.now() < deadline, `${label}: ${acts.length} atos parados ou respondidos`);
       await new Promise((resolve) => setTimeout(resolve, 25));
     }
@@ -762,6 +762,17 @@ if (!connectionString) {
         assert.deepEqual(end, UNDONE);
       }
     }
+
+    // Ordem única das travas: parado no título, o estorno ainda não prendeu o lançamento (com ele preso, a baixa e o
+    // estorno do Financeiro, que pedem o título primeiro, fechariam o ciclo).
+    const t = await paid();
+    const freeT = await holdRow("financial_titles", t.act.titleId);
+    const yardT = undo(w.org, t.p, t.act.id);
+    await untilBlocked(1, "estorno parado no título", "financial_titles");
+    await rows(`SELECT id FROM financial_entries WHERE id = $1::uuid FOR UPDATE NOWAIT`, t.act.entryId);
+    await freeT();
+    assert.equal((await yardT).status, 201);
+    assert.deepEqual(await state(t.p, t.act.entryId), UNDONE, "parado no título");
 
     // Conciliação do recebimento, nas duas ordens.
     const c = await paid();
