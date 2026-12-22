@@ -250,6 +250,8 @@ test("conferencia: libera quem pagou tudo no antigo", async () => {
     const release = createMemoryReleaseService();
     const who = actor(ctx.tenantId);
     await release.start(who, ctx.processId, { recipient_name: "Quem retira" });
+    // A guarda A6 (EM-M01-06a) re-checa telefone e rua do recebedor no consume; o start padrão não grava contato.
+    await release.setRecipient(who, ctx.processId, { recipient_phone: "11987654321", recipient_street: "Rua Um" });
     await release.approve(who, ctx.processId, { authority_reference: "AUT" });
     return { ctx, consume: () => release.consume(who, ctx.processId) };
   };
