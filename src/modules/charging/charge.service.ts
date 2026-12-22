@@ -1340,12 +1340,6 @@ type SettlementSelection =
       readonly stampChargeIds: readonly string[];
     };
 
-// A colisão no índice da chave sem detentor visível é recusa de chave (409), nunca 500. O detentor é procurado depois.
-function rethrowKeyCollision(error: unknown): never {
-  if (typeof error === "object" && error !== null && (error as { code?: unknown }).code === "P2002") throw clientActionConflictError();
-  throw error;
-}
-
 function processNotFoundError(): ChargeError {
   return new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
 }
@@ -1956,4 +1950,10 @@ async function createDefaultSettlementAccountReader(): Promise<AccountReader> {
   }
   const { createPrismaAccountReader } = await import("../financial-entries/financial-entry-prisma.repository.js");
   return createPrismaAccountReader();
+}
+
+// A colisão no índice da chave sem detentor visível é recusa de chave (409), nunca 500. O detentor é procurado depois.
+function rethrowKeyCollision(error: unknown): never {
+  if (typeof error === "object" && error !== null && (error as { code?: unknown }).code === "P2002") throw clientActionConflictError();
+  throw error;
 }
