@@ -6,6 +6,12 @@ import { readRouteParam } from "../core-saas/routes/http.js";
 import { toProviderVehicleDto, toProviderVehicleListDto } from "./provider-vehicle.dto.js";
 import type { ProviderVehicleService } from "./provider-vehicle.service.js";
 
+/** A ação de auditoria de um PATCH: renovar a autorização, desativar ou atualizar. */
+export function providerVehicleUpdateAuditAction(body: Record<string, unknown>): string {
+  if ((body.renew_authorization ?? body.renewAuthorization) === true) return "provider_vehicle.authorization_renewed";
+  return body.is_active === false || body.isActive === false ? "provider_vehicle.deactivated" : "provider_vehicle.updated";
+}
+
 export type ProviderVehicleServiceResolver = () => Promise<ProviderVehicleService>;
 
 export class ProviderVehicleController {
@@ -14,7 +20,7 @@ export class ProviderVehicleController {
   async list(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const result = await service.list(actor, request.query as Record<string, unknown>);
-    return { body: toProviderVehicleListDto(result) };
+    return { body: toProviderVehicleListDto(result, service.currentTime()) };
   }
 
   async create(request: Request) {
@@ -28,29 +34,28 @@ export class ProviderVehicleController {
       severity: "info",
       metadata: { plate: item.plate, kind: item.kind },
     });
-    return { status: 201, data: toProviderVehicleDto(item) };
+    return { status: 201, data: toProviderVehicleDto(item, service.currentTime()) };
   }
 
   async get(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const item = await service.get(actor, readRouteParam(request.params.vehicleId));
-    return { data: toProviderVehicleDto(item) };
+    return { data: toProviderVehicleDto(item, service.currentTime()) };
   }
 
   async update(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const body = (request.body ?? {}) as Record<string, unknown>;
     const item = await service.update(actor, readRouteParam(request.params.vehicleId), body);
-    const deactivating = body.is_active === false || body.isActive === false;
     await recordRequestAuditBestEffort(request, {
-      action: deactivating ? "provider_vehicle.deactivated" : "provider_vehicle.updated",
+      action: providerVehicleUpdateAuditAction(body),
       resourceType: "provider_vehicle",
       resourceId: item.id,
       outcome: "success",
       severity: "info",
       metadata: { plate: item.plate, kind: item.kind },
     });
-    return { data: toProviderVehicleDto(item) };
+    return { data: toProviderVehicleDto(item, service.currentTime()) };
   }
 
   private async resolveServiceWithActor(request: Request) {
