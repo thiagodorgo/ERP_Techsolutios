@@ -7,6 +7,7 @@ import { usePermissions } from "../../../../providers/PermissionProvider";
 import { OnlinePaymentPanel } from "../../payments/OnlinePaymentPanel";
 import { formatMoney } from "../../charges/charges.adapter";
 import type { ChargeStatementView } from "../../charges/charges.types";
+import { ConferenciaPeriodoAviso } from "../../legacy-billing/ConferenciaPeriodoAba";
 import { formatDateTime } from "../../processes/processes.adapter";
 import type { ProcessDetail } from "../../processes/processes.types";
 import { deriveReleaseGate, resolveReleaseStage } from "../release.adapter";
@@ -223,6 +224,16 @@ export function LiberacaoPanel({
           <Alert title="Não foi possível concluir" tone="danger">
             {actionError}
           </Alert>
+        ) : null}
+
+        {/* B-LEG-M03-CONFERENCIA-PERIODO (F3) — veículo do sistema antigo sem conferência: o motivo do bloqueio e o botão. */}
+        {stage !== "completed" && stage !== "unavailable" ? (
+          <ConferenciaPeriodoAviso
+            processId={process.id}
+            vehicleLabel={[process.vehiclePlate ?? "Sem placa", process.vehicleBrand, process.vehicleModel].filter(Boolean).join(" · ")}
+            enteredAt={process.enteredAt}
+            onDone={onDone}
+          />
         ) : null}
 
         {release ? (

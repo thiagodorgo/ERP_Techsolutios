@@ -1,0 +1,516 @@
+// B-LEG-M03-CONFERENCIA-PERIODO (F3) — T-20 e T-21: a aba "Conferência do sistema antigo", a janela de registro e o aviso
+// do dossiê, montados de verdade (React + mini-DOM) com a borda de rede (fetch) como único dublê, no contrato da F2.
+// Todos os dados são fictícios (repositório público).
+
+import assert from "node:assert/strict";
+import test, { after } from "node:test";
+
+import { elements, installMiniDom, propsOf, text, type MiniDomElement, type MiniDomNode } from "./helpers/mini-dom";
+
+process.env.VITE_USE_MOCKS = "false";
+process.env.VITE_API_BASE_URL = "/api/v1";
+const dom = installMiniDom();
+
+const consoleErrors: string[] = [];
+const originalConsoleError = console.error;
+console.error = (...args: unknown[]) => {
+  consoleErrors.push(args.map((arg) => (arg instanceof Error ? (arg.stack ?? arg.message) : String(arg))).join(" "));
+};
+after(() => {
+  console.error = originalConsoleError;
+  assert.deepEqual(consoleErrors, [], "nenhum console.error em todo o arquivo");
+});
+
+const React = await import("react");
+const { createRoot } = await import("react-dom/client");
+const { MemoryRouter } = await import("react-router-dom");
+const { LiberacoesPage } = await import("../src/modules/patios/release/pages/LiberacoesPage");
+const { ConferenciaPeriodoAviso } = await import("../src/modules/patios/legacy-billing/ConferenciaPeriodoAba");
+const { adaptReview, legacyBillingErrorMessage } = await import("../src/modules/patios/legacy-billing/legacy-billing.service");
+const { AuthProvider } = await import("../src/providers/AuthProvider");
+const { TenantProvider } = await import("../src/providers/TenantProvider");
+const { PermissionProvider } = await import("../src/providers/PermissionProvider");
+const { setStoredSessionPermissions } = await import("./helpers/session-permissions");
+const { mockSession } = await import("../src/mocks/auth/context");
+
+const h = React.createElement;
+const act = (React as unknown as { act: (callback: () => Promise<void> | void) => Promise<void> }).act;
+const settle = async () => {
+  for (let round = 0; round < 10; round += 1) {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  }
+};
+
+// ================================================ Dados ================================================
+
+const PID = "00000000-0000-4000-8000-000000001001";
+const PID_DIVERGENT = "00000000-0000-4000-8000-000000001002";
+const YARD = "00000000-0000-4000-8000-0000000000a1";
+const YARD_2 = "00000000-0000-4000-8000-0000000000a2";
+const CHECK_1 = "00000000-0000-4000-8000-00000000c001";
+const CHECK_2 = "00000000-0000-4000-8000-00000000c002";
+const REMOVAL = "00000000-0000-4000-8000-00000000d001";
+
+const row = (processId: string, plate: string, status: string, yardId = YARD) => ({
+  processId,
+  plate,
+  vehicle: "Marca Modelo",
+  yardId,
+  yardName: yardId === YARD ? "Pátio Norte" : "Pátio Sul",
+  enteredAt: "2026-06-10T17:30:00.000Z",
+  status,
+  legacyBilledThrough: null,
+  checkedAt: null,
+  legacyPaidOn: "2026-06-15",
+});
+const QUEUE = {
+  data: [row(PID, "TST1A11", "pending"), row(PID_DIVERGENT, "TST2B22", "divergent", YARD_2)],
+  meta: {
+    total: 2,
+    limit: 25,
+    offset: 0,
+    counts: { pending: 7, divergent: 2, confirmed: 5, promoted: 1 },
+    pendingByYard: [
+      { yardId: YARD, yardName: "Pátio Norte", count: 4 },
+      { yardId: YARD_2, yardName: "Pátio Sul", count: 3 },
+    ],
+  },
+};
+
+type Json = Record<string, unknown>;
+const record = (id: string, status: string, through: string | null, by: string, otherCharges: string | null = "none", note: string | null = null): Json => ({
+  id,
+  status,
+  legacyBilledThrough: through,
+  otherCharges,
+  note,
+  checkedAt: "2026-06-20T13:00:00.000Z",
+  checkedBy: by,
+});
+function review(through: string | null, current: Json | null = null, extra: Json = {}, effect: Json = {}): Json {
+  return {
+    data: {
+      status: current?.status ?? "pending",
+      blockedReason: null,
+      current,
+      history: current ? [current] : [],
+      entryDay: "2026-06-10",
+      today: "2026-06-20",
+      lastCapDay: "2026-12-06",
+      legacy: { paidOn: "2026-06-15", items: null },
+      otherCharges: [],
+      effect: {
+        legacyBilledThrough: through,
+        requiresPrepaid: through !== null && through > "2026-06-20",
+        firstErpDay: through === null ? "2026-06-10" : "2026-06-15",
+        dailyCount: through === null ? 10 : 5,
+        unitAmount: "45.00",
+        total: through === null ? "450.00" : "225.00",
+        remainingCapDays: 100,
+        reversedDailies: 0,
+        settledDays: [],
+        blocked: null,
+        ...effect,
+      },
+      ...extra,
+    },
+  };
+}
+const CREATED = { data: { id: CHECK_1, status: "confirmed", legacyBilledThrough: "2026-06-14", checkedAt: "2026-06-20T13:00:00.000Z", effect: { reversedDailies: 0, postedDailies: 5, postingBlocked: false } } };
+
+// ================================================ Rede ================================================
+
+type Call = { readonly method: string; readonly url: string; readonly body: Json | null };
+type Handler = (call: Call) => Response | Promise<Response>;
+let calls: Call[] = [];
+let onQueue: Handler;
+let onReview: Handler;
+let onPost: Handler;
+let onGate: Handler;
+const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+const refuse = (status: number, reason: string) => json(status, { error: { code: "ERR", reason, message: reason } });
+const offline: Handler = () => {
+  throw new TypeError("Failed to fetch");
+};
+const throughOf = (call: Call) => new URL(call.url, "http://x").searchParams.get("through");
+const legacyCalls = () => calls.filter((call) => call.url.includes("legacy-billed-period"));
+const posts = () => calls.filter((call) => call.method === "POST" && call.url.includes("legacy-billed-period"));
+
+function resetNetwork() {
+  calls = [];
+  onQueue = () => json(200, QUEUE);
+  onReview = (call) => json(200, review(throughOf(call)));
+  onPost = () => json(201, CREATED);
+  onGate = () => json(200, { data: { applies: true, status: "pending", checkedAt: null, legacyBilledThrough: null } });
+}
+globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+  const call: Call = { method: init?.method ?? "GET", url: String(input), body: init?.body ? (JSON.parse(String(init.body)) as Json) : null };
+  calls.push(call);
+  if (call.url.includes("/legacy-billed-periods/queue")) return onQueue(call);
+  if (call.url.includes("/legacy-billed-period/review")) return onReview(call);
+  if (call.url.includes("/release/legacy-billed-period")) return call.method === "POST" ? onPost(call) : onGate(call);
+  if (call.url.includes("/impound-processes")) return json(200, { items: [], pagination: { total: 0, limit: 100, offset: 0 } });
+  if (call.url.includes("/yards")) return json(200, { items: [], pagination: { total: 0, limit: 100, offset: 0 } });
+  return json(404, {});
+}) as typeof fetch;
+
+// ================================================ Arnês ================================================
+
+const BOTH = ["impound:read", "charging:settle", "legacy_archive:read_financial", "charging:create"];
+
+async function mount(node: React.ReactElement, permissions: string[], path = "/patios/liberacoes?aba=conferencia") {
+  dom.storage.clear();
+  setStoredSessionPermissions({ ...mockSession, user: { ...mockSession.user, roles: [] } }, permissions);
+  dom.win.localStorage.setItem(
+    "erp-techsolutions.active-context",
+    JSON.stringify({ tenantId: "org-teste", tenantName: "Organização Sintética", tenantStatus: "active", branchId: "fil-01", branchName: "Matriz", role: "Gestor", permissions, enabledModules: ["patios"], scope: "tenant" }),
+  );
+  const container = dom.doc.createElement("div");
+  dom.doc.body.appendChild(container);
+  const root = createRoot(container as unknown as Element);
+  await act(async () => {
+    root.render(h(MemoryRouter, { initialEntries: [path] }, h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, node))) as never) as never);
+  });
+  await settle();
+  return {
+    container,
+    unmount: async () => {
+      await act(async () => root.unmount());
+      dom.doc.body.removeChild(container);
+    },
+  };
+}
+const mountPage = (permissions = BOTH) => mount(h(LiberacoesPage), permissions);
+
+const all = (root: MiniDomNode, match: (el: MiniDomElement) => boolean) => elements(root, match);
+const button = (root: MiniDomNode, label: string) => all(root, (el) => el.localName === "button" && (text(el).trim() === label || el.getAttribute("aria-label") === label))[0];
+const input = (root: MiniDomNode, name: string, value?: string) =>
+  all(root, (el) => (el.localName === "input" || el.localName === "textarea") && propsOf(el).name === name && (value === undefined || propsOf(el).value === value))[0];
+const dialog = (root: MiniDomNode) => all(root, (el) => el.getAttribute("role") === "dialog")[0];
+const isDisabled = (el: MiniDomElement | undefined) => Boolean(el && propsOf(el).disabled);
+
+async function press(el: MiniDomElement | undefined, what: string) {
+  assert.ok(el, `não achei: ${what}`);
+  assert.equal(isDisabled(el), false, `${what} está desabilitado`);
+  await act(async () => {
+    (propsOf(el).onClick as (event: unknown) => void)({ preventDefault() {}, stopPropagation() {}, target: el, currentTarget: el });
+  });
+  await settle();
+}
+async function change(el: MiniDomElement | undefined, value: string, what: string) {
+  assert.ok(el, `não achei: ${what}`);
+  await act(async () => {
+    (propsOf(el).onChange as (event: unknown) => void)({ target: { value, checked: true } });
+  });
+  await settle();
+}
+const submitForm = (root: MiniDomNode) => {
+  const form = all(root, (el) => el.localName === "form")[0];
+  assert.ok(form, "formulário na janela");
+  return propsOf(form).onSubmit as (event: unknown) => void;
+};
+async function submit(root: MiniDomNode, times = 1) {
+  const send = submitForm(root);
+  await act(async () => {
+    for (let index = 0; index < times; index += 1) send({ preventDefault() {} });
+  });
+  await settle();
+}
+async function openRow(container: MiniDomNode, plate: string) {
+  const line = all(container, (el) => el.localName === "tr" && (el.getAttribute("class") ?? "").includes("pat-ab-row") && text(el).includes(plate))[0];
+  await press(line, `linha ${plate}`);
+}
+async function openModal(container: MiniDomNode, label = "Registrar conferência") {
+  await openRow(container, "TST1A11");
+  await press(button(container, label), label);
+  assert.ok(dialog(container), "a janela abriu");
+}
+async function fillConfirmed(container: MiniDomNode, day = "2026-06-14") {
+  await change(input(container, "situacao", "through"), "through", "Conferido até um dia");
+  await change(input(container, "ultimo-dia"), day, "último dia");
+  await change(input(container, "outras", "none"), "none", "Nenhuma em aberto");
+}
+const primary = (root: MiniDomNode) => all(dialog(root), (el) => el.localName === "button" && propsOf(el).type === "submit")[0];
+
+// ================================================ Testes ================================================
+
+test("aba e botao so com as duas chaves", async () => {
+  for (const missing of ["charging:settle", "legacy_archive:read_financial"]) {
+    resetNetwork();
+    const page = await mountPage(BOTH.filter((key) => key !== missing));
+    assert.doesNotMatch(text(page.container), /sistema antigo/i, `sem ${missing}, a aba não aparece`);
+    assert.equal(legacyCalls().length, 0, `sem ${missing}, nenhuma chamada`);
+    await page.unmount();
+
+    const notice = await mount(h(ConferenciaPeriodoAviso, { processId: PID, vehicleLabel: "TST1A11", enteredAt: null, onDone: () => undefined }), BOTH.filter((key) => key !== missing));
+    assert.match(text(notice.container), /Saída bloqueada: falta conferir.*Peça a conferência ao gestor ou ao administrador\./s);
+    assert.equal(button(notice.container, "Conferir período"), undefined, `sem ${missing}, sem botão no dossiê`);
+    await notice.unmount();
+  }
+
+  resetNetwork();
+  const page = await mountPage();
+  assert.ok(button(page.container, "Conferência do sistema antigo"), "com as duas chaves, a aba aparece");
+  assert.match(text(page.container), /TST1A11/);
+  await page.unmount();
+
+  resetNetwork();
+  onQueue = () => refuse(403, "organization_scope_required");
+  const denied = await mountPage();
+  assert.match(text(denied.container), /Acesso não permitido/);
+  assert.doesNotMatch(text(denied.container), /TST1A11|organization_scope/);
+  await denied.unmount();
+
+  resetNetwork();
+  const notice = await mount(h(ConferenciaPeriodoAviso, { processId: PID, vehicleLabel: "TST1A11", enteredAt: null, onDone: () => undefined }), BOTH);
+  await press(button(notice.container, "Conferir período"), "Conferir período");
+  assert.match(text(dialog(notice.container)), /O que o recibo antigo mostra\?/, "o dossiê abre a mesma janela");
+  await notice.unmount();
+
+  resetNetwork();
+  onGate = () => json(200, { data: { applies: false, status: "not_applicable", checkedAt: null, legacyBilledThrough: null } });
+  const common = await mount(h(ConferenciaPeriodoAviso, { processId: PID, vehicleLabel: "TST1A11", enteredAt: null, onDone: () => undefined }), BOTH);
+  assert.equal(text(common.container), "", "veículo comum: nada muda no dossiê");
+  await common.unmount();
+});
+
+test("efeito antes de confirmar e 409 sem reenvio", async () => {
+  resetNetwork();
+  const mine = record(CHECK_1, "confirmed", "2026-06-12", "Pessoa Um");
+  const theirs = record(CHECK_2, "confirmed", "2026-06-16", "Pessoa Dois");
+  let latest = mine;
+  onReview = (call) => json(200, review(throughOf(call), latest));
+  onPost = () => {
+    latest = theirs;
+    return refuse(409, "legacy_billed_period_changed");
+  };
+  const { container, unmount } = await mountPage();
+
+  // Cartões e barras filtram.
+  assert.match(calls.find((call) => call.url.includes("/queue"))!.url, /status=pending/, "abre no que falta fazer");
+  await press(button(container, "Divergentes"), "cartão Divergentes");
+  assert.match(calls.at(-1)!.url, /status=divergent/);
+  await press(all(container, (el) => el.getAttribute("data-alvo") === YARD_2)[0], "barra do Pátio Sul");
+  assert.match(calls.at(-1)!.url, new RegExp(`status=pending.*yard_id=${YARD_2}`), "a barra conta quem aguarda e a lista mostra os mesmos");
+
+  await openModal(container, "Corrigir conferência");
+  assert.equal(isDisabled(primary(container)), true, "nada vem marcado");
+  await change(input(container, "situacao", "through"), "through", "Conferido até um dia");
+  await change(input(container, "ultimo-dia"), "2026-06-14", "último dia");
+  assert.match(text(dialog(container)), /O ERP cobra a partir de 15\/06\/2026: 5 diárias, R\$\s225,00/, "o efeito do servidor antes de confirmar");
+  assert.match(text(dialog(container)), /Falta responder se ficou alguma cobrança/);
+  await change(input(container, "outras", "none"), "none", "Nenhuma em aberto");
+  assert.match(text(dialog(container)), /Falta escrever o motivo/, "correção pede motivo");
+  await change(input(container, "motivo"), "Recibo conferido de novo", "motivo");
+  await submit(container);
+
+  assert.equal(posts().length, 1, "um envio só: nada de reenvio sozinho");
+  assert.deepEqual(posts()[0].body, {
+    status: "confirmed",
+    legacy_billed_through: "2026-06-14",
+    nothing_billed: false,
+    prepaid: false,
+    other_charges: { answer: "none", new_items: [], existing_charge_ids: [] },
+    note: "Recibo conferido de novo",
+    expected_check_id: CHECK_1,
+  });
+  const after409 = text(dialog(container));
+  assert.match(after409, /Outra pessoa registrou esta conferência agora/);
+  assert.match(after409, /Registro atual: Conferido até 16\/06\/2026.*Pessoa Dois/s);
+  assert.equal(propsOf(input(container, "motivo")).value, "Recibo conferido de novo", "o que a pessoa escreveu continua lá");
+  await unmount();
+});
+
+test("clique duplo grava uma vez e a conclusao diz o que acontece com a saida", async () => {
+  resetNetwork();
+  const { container, unmount } = await mountPage();
+  await openModal(container);
+  await fillConfirmed(container);
+  await submit(container, 2);
+  assert.equal(posts().length, 1);
+  assert.equal(posts()[0].body?.expected_check_id, null);
+  assert.match(text(dialog(container)), /Conferência registrada.*Conferido até 14\/06\/2026.*5 diárias lançadas no ERP.*A conferência não bloqueia mais/s);
+  await unmount();
+});
+
+test("queda de rede e 502, 503 e 504: rele antes de afirmar", async () => {
+  for (const failure of [offline, () => json(502, {}), () => json(503, {}), () => json(504, {})] as Handler[]) {
+    // Não gravou: diz que não consta, guarda o preenchido e deixa registrar de novo.
+    resetNetwork();
+    onPost = failure;
+    let page = await mountPage();
+    await openModal(page.container);
+    await fillConfirmed(page.container);
+    await submit(page.container);
+    assert.match(text(dialog(page.container)), /O registro ainda não aparece/);
+    assert.doesNotMatch(text(page.container), /Failed to fetch|Conferência registrada/);
+    assert.equal(posts().length, 1);
+    assert.equal(isDisabled(primary(page.container)), false);
+    await page.unmount();
+
+    // Gravou e a resposta se perdeu: a releitura acha o registro e a tela conclui sem novo envio.
+    resetNetwork();
+    let written = false;
+    onPost = (call) => {
+      written = true;
+      return failure(call);
+    };
+    onReview = (call) => json(200, review(throughOf(call), written ? record(CHECK_1, "confirmed", "2026-06-14", "Pessoa Um") : null));
+    page = await mountPage();
+    await openModal(page.container);
+    await fillConfirmed(page.container);
+    await submit(page.container);
+    assert.match(text(dialog(page.container)), /Conferência registrada/);
+    assert.equal(posts().length, 1);
+    await page.unmount();
+  }
+
+  // A releitura também falha: não afirma nada e só oferece verificar.
+  resetNetwork();
+  const { container, unmount } = await mountPage();
+  await openModal(container);
+  await fillConfirmed(container);
+  onPost = offline;
+  onReview = offline;
+  await submit(container);
+  assert.match(text(dialog(container)), /Ainda não sabemos se gravou/);
+  assert.equal(primary(container), undefined, "sem botão de registrar enquanto não se sabe");
+  onReview = (call) => json(200, review(throughOf(call)));
+  await press(button(container, "Verificar o registro"), "Verificar o registro");
+  assert.match(text(dialog(container)), /O registro ainda não aparece/);
+  assert.equal(posts().length, 1);
+  await unmount();
+});
+
+test("resposta atrasada ou falha nao apaga a lista", async () => {
+  resetNetwork();
+  const { container, unmount } = await mountPage();
+  assert.match(text(container), /TST1A11/);
+
+  onQueue = offline;
+  const tick = dom.intervals.filter((entry) => entry.fn);
+  await act(async () => tick.forEach((entry) => entry.fn?.()));
+  await settle();
+  assert.match(text(container), /Dados desatualizados/);
+  assert.match(text(container), /TST1A11/, "a lista fica");
+
+  // O recorte antigo responde DEPOIS do novo: vale o novo.
+  let release!: () => void;
+  const slow = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  onQueue = async (call) => {
+    if (call.url.includes("status=divergent")) {
+      await slow;
+      return json(200, { ...QUEUE, data: [row(PID_DIVERGENT, "ATRASADA", "divergent")] });
+    }
+    return json(200, { ...QUEUE, data: [row(PID, "NOVA1A11", "confirmed")] });
+  };
+  await press(button(container, "Divergentes"), "Divergentes");
+  await press(button(container, "Conferidos"), "Conferidos");
+  release();
+  await settle();
+  assert.match(text(container), /NOVA1A11/);
+  assert.doesNotMatch(text(container), /ATRASADA|Failed to fetch/);
+  await unmount();
+});
+
+test("outras cobrancas: resposta obrigatoria, nova linha, ja lancada e perfil sem lancamento", async () => {
+  resetNetwork();
+  const posted = { otherCharges: [{ id: REMOVAL, kind: "REMOVAL", kindLabel: "Reboque", description: "Reboque", amount: "180.00", settled: false }] };
+  onReview = (call) => json(200, review(throughOf(call), null, posted));
+  let page = await mountPage();
+  await openModal(page.container);
+  await fillConfirmed(page.container);
+  await change(input(page.container, "outras", "posted"), "posted", "Sim, há cobranças em aberto");
+  assert.equal(isDisabled(primary(page.container)), true);
+  assert.match(text(dialog(page.container)), /Falta lançar ou marcar ao menos uma cobrança/);
+  const checkbox = all(dialog(page.container), (el) => el.localName === "input" && propsOf(el).type === "checkbox")[0];
+  await change(checkbox, "on", "reboque já lançado");
+  await press(button(page.container, "Lançar outra cobrança"), "Lançar outra cobrança");
+  const line = all(dialog(page.container), (el) => el.getAttribute("data-cobranca-nova") !== null)[0];
+  const fields = all(line, (el) => el.localName === "input");
+  await change(fields[0], "Taxa de vistoria", "descrição");
+  await change(all(line, (el) => el.localName === "input")[1], "1.234,50", "valor");
+  await submit(page.container);
+  assert.deepEqual(posts()[0].body?.other_charges, {
+    answer: "posted",
+    new_items: [{ kind: "ADDITIONAL", description: "Taxa de vistoria", amount: "1234.50" }],
+    existing_charge_ids: [REMOVAL],
+  });
+  assert.match(text(dialog(page.container)), /Só abre depois de quitar as cobranças em aberto/);
+  await page.unmount();
+
+  resetNetwork();
+  page = await mountPage(BOTH.filter((key) => key !== "charging:create"));
+  await openModal(page.container);
+  await change(input(page.container, "outras", "posted"), "posted", "Sim, há cobranças em aberto");
+  assert.equal(button(page.container, "Lançar outra cobrança"), undefined);
+  assert.match(text(dialog(page.container)), /chame o gestor/);
+  await page.unmount();
+});
+
+test("divergente, adiantado, nada cobrado, dia pago duas vezes e sem tarifa", async () => {
+  resetNetwork();
+  let page = await mountPage();
+  await openModal(page.container);
+  await change(input(page.container, "situacao", "divergent"), "divergent", "Divergente");
+  assert.match(text(dialog(page.container)), /A saída do veículo continua bloqueada/);
+  assert.equal(isDisabled(primary(page.container)), true);
+  await change(input(page.container, "motivo"), "Recibo ilegível", "motivo");
+  await submit(page.container);
+  assert.deepEqual(posts()[0].body, { status: "divergent", legacy_billed_through: null, nothing_billed: false, prepaid: false, note: "Recibo ilegível", expected_check_id: null });
+  await page.unmount();
+
+  resetNetwork();
+  onReview = (call) => json(200, review(throughOf(call), null, {}, throughOf(call) ? { firstErpDay: "2026-06-26", dailyCount: 0, total: "0.00" } : {}));
+  page = await mountPage();
+  await openModal(page.container);
+  await fillConfirmed(page.container, "2026-06-25");
+  assert.match(text(dialog(page.container)), /Pagamento adiantado: o ERP volta a cobrar em 26\/06\/2026/);
+  assert.equal(isDisabled(primary(page.container)), true, "adiantado exige motivo");
+  await change(input(page.container, "motivo"), "Pago até 25/06", "motivo");
+  await submit(page.container);
+  assert.equal(posts()[0].body?.prepaid, true);
+  await page.unmount();
+
+  resetNetwork();
+  page = await mountPage();
+  await openModal(page.container);
+  await change(input(page.container, "situacao", "nothing"), "nothing", "O antigo não cobrou nada");
+  await change(input(page.container, "outras", "none"), "none", "Nenhuma em aberto");
+  assert.match(text(dialog(page.container)), /a partir de 10\/06\/2026: 10 diárias, R\$\s450,00/);
+  await submit(page.container);
+  assert.equal(posts()[0].body?.nothing_billed, true);
+  assert.equal(posts()[0].body?.legacy_billed_through, null);
+  await page.unmount();
+
+  resetNetwork();
+  onReview = (call) => json(200, review(throughOf(call), null, {}, { settledDays: ["2026-06-13", "2026-06-14"] }));
+  page = await mountPage();
+  await openModal(page.container);
+  await fillConfirmed(page.container);
+  assert.match(text(dialog(page.container)), /Estes dias já foram pagos no ERP: 13\/06\/2026, 14\/06\/2026.*A conferência atual continua valendo/s);
+  assert.equal(isDisabled(primary(page.container)), true);
+  await page.unmount();
+
+  resetNetwork();
+  onReview = (call) => json(200, review(throughOf(call), null, {}, { blocked: "no_current_tariff", unitAmount: null, total: null }));
+  page = await mountPage();
+  await openModal(page.container);
+  await fillConfirmed(page.container);
+  assert.match(text(dialog(page.container)), /Falta tarifa vigente na data de entrada/);
+  assert.equal(isDisabled(primary(page.container)), false, "a conferência pode ser gravada");
+  await page.unmount();
+});
+
+test("contrato: motivo desconhecido nao vaza, valor do leilao nao aparece e corpo sem registro atual e erro", () => {
+  assert.doesNotMatch(legacyBillingErrorMessage("some_new_reason", 409), /some_new_reason/);
+  const adapted = adaptReview(review(null, null, { legacy: { paidOn: "2026-06-15", items: null, paidAmount: "999.99", ve_valor_pago: "999.99" } }));
+  assert.doesNotMatch(JSON.stringify(adapted), /999\.99/);
+  const broken = review(null) as { data: Json };
+  delete broken.data.current;
+  assert.throws(() => adaptReview(broken), /Não foi possível falar com o sistema/);
+});
