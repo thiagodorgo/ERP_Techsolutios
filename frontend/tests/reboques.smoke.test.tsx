@@ -139,11 +139,12 @@ async function withFetchStub(fn: (calls: StubCall[]) => Promise<void>): Promise<
   }
 }
 
-test("[CA-02] lista usa so o DTO de lista (sem validade na coluna)", async () => {
+test("[CA-02] lista usa so o DTO de lista (com a validade e a situacao da autorizacao nas colunas)", async () => {
   const { REBOQUES_LIST_COLUMN_KEYS } = await import("../src/modules/fleet/reboques/reboques.service");
 
-  assert.deepEqual([...REBOQUES_LIST_COLUMN_KEYS], ["plate", "kind", "isActive", "supplier"]);
-  assert.ok(!REBOQUES_LIST_COLUMN_KEYS.includes("authorizedUntil" as never));
+  assert.deepEqual([...REBOQUES_LIST_COLUMN_KEYS], ["plate", "kind", "isActive", "supplier", "authorizedUntil", "authorization"]);
+  assert.ok(REBOQUES_LIST_COLUMN_KEYS.includes("authorizedUntil"));
+  assert.ok(!REBOQUES_LIST_COLUMN_KEYS.includes("branchId" as never));
 });
 
 test("[CA-03] CRUD usa o recurso provider-vehicles e suppliers", async () => {
