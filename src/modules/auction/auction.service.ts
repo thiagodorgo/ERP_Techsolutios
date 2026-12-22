@@ -1297,7 +1297,7 @@ function wireMemoryAuctionPickupDeps(): void {
       const yard = getMemoryYardRepositoryForTests();
       const spots = await yard.listSpotsByYard({ tenantId, yardId: process.yardId });
       for (const spot of spots.filter((candidate) => candidate.currentProcessId === processId)) {
-        await yard.vacate({ tenantId, spotId: spot.id, actorId });
+        await yard.vacate({ tenantId, spotId: spot.id, actorId, expectedProcessId: processId });
       }
     },
   });
