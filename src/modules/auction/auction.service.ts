@@ -537,7 +537,8 @@ export class AuctionService {
     if (saleCustodyGap) {
       throw new AuctionError(409, "AUCTION_GUARD_FAILED", saleCustodyGap, "Custody documentation is incomplete for auction sale.");
     }
-    const saleThawed = await this.repository.thawLegacyFreezeAtomic(actor.tenantId, normalizedId);
+    // Só em lote: se outra venda confirmou no meio, o congelamento já é o do arremate dela e não se desfaz.
+    const saleThawed = await this.repository.thawLegacyFreezeAtomic(actor.tenantId, normalizedId, "LOTTED");
     void saleThawed;
     const saleOccurredAt = new Date();
     const saleClosing = await this.closeDailies(actor.tenantId, normalizedId, saleOccurredAt, actor.userId);

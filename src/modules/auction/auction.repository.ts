@@ -645,7 +645,8 @@ export interface AuctionRepository {
   withdrawSettledAtomic(input: WithdrawSettledInput): Promise<AuctionStateSnapshot>;    // AUCTION_ELIGIBLE/AUCTION_PREP→ACTIVE_CUSTODY
   // Recusa a reciclagem de veículo com Renajud ANTES de descongelar e de lançar diárias, que gravam em transações próprias.
   assertRecyclingAllowed(tenantId: string, processId: string, from: ImpoundStatus): Promise<void>;
-  thawLegacyFreezeAtomic(tenantId: string, processId: string): Promise<boolean>;       // descongelamento legado em estados não-terminais
+  // `onlyFrom`: só descongela se, sob a trava, o processo ainda estiver neste estado.
+  thawLegacyFreezeAtomic(tenantId: string, processId: string, onlyFrom?: ImpoundStatus): Promise<boolean>;       // descongelamento legado em estados não-terminais
   // B-GRV-LEILAO-SEGREGACAO — lote ATIVO (PLANNED e não retirado) do evento. Obrigatória: opcional viraria passagem livre.
   findActiveLotInEvent(tenantId: string, eventId: string, ref: AuctionEventLotRef): Promise<AuctionLotRecord | undefined>;
   // B-LEG-M06-04 — resultado do certame e retirada de lote (optional para compatibilidade retroativa)
@@ -1522,8 +1523,8 @@ export class InMemoryAuctionRepository implements AuctionRepository {
     if (restrictions.some((restriction) => isActiveRenajud(restriction, new Date()))) throw physicalExitBlockedError("DIRECT_RECYCLING");
   }
 
-  async thawLegacyFreezeAtomic(tenantId: string, processId: string): Promise<boolean> {
-    if ((await this.impound.findProcessById(tenantId, processId))?.status === "AUCTIONED") return false;
+  async thawLegacyFreezeAtomic(tenantId: string, processId: string, onlyFrom?: ImpoundStatus): Promise<boolean> {
+    if (onlyFrom && (await this.impound.findProcessById(tenantId, processId))?.status !== onlyFrom) return false;
     return this.impound.clearLegacyFreeze(tenantId, processId);
   }
 

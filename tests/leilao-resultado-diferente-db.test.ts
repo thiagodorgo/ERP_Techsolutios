@@ -274,10 +274,10 @@ if (!connectionString) {
               const value = Reflect.get(target, property) as unknown;
               if (typeof value !== "function") return value;
               if (property !== "thawLegacyFreezeAtomic") return value.bind(target);
-              return async (tenantId: string, id: string) => {
+              return async (tenantId: string, id: string, onlyFrom?: "LOTTED") => {
                 assert.equal((await auction.recordSale(actor(org), processId, sale())).created, true);
                 winner = await snapshot(org, processId);
-                return target.thawLegacyFreezeAtomic(tenantId, id);
+                return target.thawLegacyFreezeAtomic(tenantId, id, onlyFrom);
               };
             },
           }),
@@ -338,7 +338,7 @@ if (!connectionString) {
       .then(({ created }) => ({ created }), ({ reason, changed }: { reason: string; changed: string[] }) => ({ reason, changed }));
     assert.deepEqual(await run("80000.00"), { created: false });
     assert.deepEqual(await run("8000.00"), { reason: "auction_result_differs", changed: ["sold_amount"] });
-    assert.deepEqual([await repository.thawLegacyFreezeAtomic(ids.tenantId, ids.processId), cleared], [false, 0]);
+    assert.deepEqual([await repository.thawLegacyFreezeAtomic(ids.tenantId, ids.processId, "LOTTED"), cleared], [false, 0]);
     attempts.push({ ...base, id: randomUUID(), roundNumber: 2, outcome: "NO_PAYMENT", defaultedSaleRound: 1 });
     assert.deepEqual(await run("80000.00"), { reason: "auction_result_differs", changed: ["outcome"] });
   });
