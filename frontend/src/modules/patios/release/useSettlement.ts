@@ -46,7 +46,7 @@ export function buildSettlementBody(form: SettlementForm, preview: SettlementPre
 // ── Envio sem resposta, guardado nesta aba ──────────────────────────────────────────────────────────────────────────
 
 export function pendingSettlementKey(tenantId: string | undefined, userId: string | undefined, processId: string): string {
-  return `erp-techsolutions.quitacao-sem-resposta.${tenantId ?? ""}.${userId ?? ""}.${processId}`;
+  return `patio.quitacao-sem-resposta.${tenantId ?? ""}.${userId ?? ""}.${processId}`;
 }
 
 export function readPendingSettlement(key: string): SettlementBody | null {
