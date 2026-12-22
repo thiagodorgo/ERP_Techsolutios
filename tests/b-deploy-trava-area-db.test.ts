@@ -11,6 +11,7 @@ import test, { after, before } from "node:test";
 import { getBaseUrl } from "./helpers/auth-identity-fixture.js";
 import { ensurePermission } from "./helpers/db-permissions.js";
 import { TODOS_OS_MODULOS } from "./helpers/san3-18-modulos.js";
+import { ensureSharedGlobalRole } from "./helpers/shared-global-roles.js";
 import { JPEG_BYTES } from "./helpers/upload-fixtures.js";
 import { desmontarSessaoReal, entrar, montarSessaoReal, novaOrganizacao, novoUsuario, portador, type SessaoRealHarness } from "./helpers/users-seg-desativado-sessao.js";
 
@@ -210,6 +211,11 @@ if (!connectionString) {
           origin: "test", status: "active", is_active: true, billing_mode: cobranca,
         },
       });
+    }
+    // Criar pessoa pela tela usa o papel GLOBAL; num banco só migrado ele não existe.
+    for (const key of ["tenant_admin", "operator"]) {
+      const papel = await ensureSharedGlobalRole(admin, { key });
+      if (papel.created) h.createdGlobalRoleIds.push(papel.id);
     }
     await admin.vehicleType.create({ data: { tenant_id: org, name: "Automovel", category: "CAR" } });
     a = await novoLocal("A");
@@ -423,7 +429,10 @@ if (!connectionString) {
       await passo(quem, "POST", `${processo}/release/recipient`, { recipient_name: "Pessoa que retira", recipient_phone: "11987654321", recipient_street: "Rua Um" });
       if (reboqueDeTerceiro) {
         const placaDoReboque = "RBQ1A23";
-        const { id } = await admin.providerVehicle.create({ data: { tenant_id: org, plate: placaDoReboque, kind: "RAMPA" } });
+        // O reboque é de um prestador que atende o pátio A: é por ele que quem é do pátio o enxerga.
+        const prestador = await admin.supplier.create({ data: { tenant_id: org, name: "Prestador do pátio A" } });
+        await admin.supplierAccessScope.create({ data: { tenant_id: org, supplier_id: prestador.id, scope_type: "YARD", yard_id: a.patio, created_by: autor, updated_by: autor } });
+        const { id } = await admin.providerVehicle.create({ data: { tenant_id: org, supplier_id: prestador.id, plate: placaDoReboque, kind: "RAMPA" } });
         await passo(quem, "PATCH", `/provider-vehicles/${id}`, { authorized_until: new Date(Date.now() + 5 * 86_400_000).toISOString() });
         await passo(quem, "GET", `${processo}/release/carrier-check?plate=${placaDoReboque}`);
         await passo(quem, "POST", `${processo}/release/transport`, { transport_mode: "THIRD_PARTY", carrier_plate: placaDoReboque });
@@ -481,7 +490,7 @@ if (!connectionString) {
       ["criar com a filial B", "POST", "/users", { name: "Pessoa nova", email: `nova-${rotulo}-${tag}@example.com`, roles: ["operator"], branchIds: [b.filial] }],
       ["dar acesso", "POST", "/users/access-grants", { name: "Pessoa com acesso", email: `acesso-${rotulo}-${tag}@example.com` }],
       ["editar", "PATCH", `/users/${deB.userId}`, { name: "Nome trocado" }],
-      ["liberar uma tela", "POST", `/users/${deB.userId}/permission-grants`, { permission: "customers:read", effect: "allow", reason: "motivo do teste" }],
+      ["liberar uma tela", "POST", `/users/${deB.userId}/permission-grants`, { permission: "customers:read", effect: "allow", reason: "motivo do teste", expiresAt: new Date(Date.now() + 86_400_000).toISOString() }],
       ["redefinir a senha", "POST", `/auth/users/${deB.userId}/reset-password`, {}],
       ["redefinir o 2º fator", "POST", `/auth/users/${deB.userId}/reset-second-factor`, {}],
     ];
@@ -564,9 +573,14 @@ if (!connectionString) {
       assert.equal((await chamar(quem, "GET", `/users/${deA.userId}/access-scope`)).status, 200);
     });
 
-    await t.test("o administrador da empresa inteira faz as seis", async () => {
+    await t.test("o administrador da empresa inteira chega ao serviço nas seis", async () => {
       for (const [acao, metodo, caminho, corpo] of acoes("amplo")) {
         const resposta = await chamar(amplo, metodo, caminho, corpo);
+        if (acao === "dar acesso") {
+          // Chegou ao serviço: dar acesso exige login já existente no grupo econômico. O 201 está em bapporg2s_concessao-db.
+          assert.deepEqual([resposta.status, motivo(resposta)], [404, "login_not_found_in_group"], resposta.texto);
+          continue;
+        }
         assert.ok(resposta.status >= 200 && resposta.status < 300, `${acao}: ${resposta.status} ${resposta.texto}`);
       }
       assert.equal((await chamar(deB, "GET", "/me")).status, 401, "a senha redefinida derruba a sessão");
