@@ -164,7 +164,7 @@ if (!connectionString) {
     }
     if (denied) {
       const permission_id = (await ensurePermission(admin as never, denied)).id;
-      await admin.userPermissionGrant.create({ data: { tenant_id, user_id: user.id, permission_id, effect: "deny", reason: "negação individual do teste", created_by: user.id, updated_by: user.id } });
+      await admin.userPermissionGrant.create({ data: { tenant_id, user_id: user.id, permission_id, effect: "deny", starts_at: new Date(Date.now() - 3_600_000), reason: "negação individual do teste", created_by: user.id, updated_by: user.id } });
     }
     return { tenantId: tenant_id, userId: user.id, role: roleKey, permissions };
   }
